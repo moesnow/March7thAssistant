@@ -16,6 +16,7 @@ class Manual:
 
 SIDEBAR = (
     Manual("Tutorial", "使用教程", "FIF.BOOK_SHELF"),
+    Manual("Reference", "功能与设置详解", "UiIcon.LIST"),
     Manual("FAQ", "常见问题", "FIF.HELP", "faq"),
     Manual("Background", "后台运行", "FIF.GAME"),
     Manual("Workflow", "流程编排", "FIF.CODE"),

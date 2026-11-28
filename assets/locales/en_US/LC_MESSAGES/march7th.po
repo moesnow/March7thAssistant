@@ -13503,3 +13503,11 @@ msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式�
 msgstr ""
 "Rotation requires the \"Local client\" run mode on Windows. Runs use a "
 "single account here."
+
+#: module/docs/catalog.py:19
+msgid "功能与设置详解"
+msgstr "Features and Settings"
+
+#: module/search/setting_text.py:228
+msgid "按界面位置查找每个页面和设置的说明。"
+msgstr "Find notes on every page and setting, arranged as in the app."

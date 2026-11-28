@@ -26,7 +26,7 @@ def test_body_search_returns_section_ranges_and_title_priority():
 def test_section_index_refreshes_while_same_global_search_is_open(tmp_path, monkeypatch):
     docs = tmp_path / "assets/docs"
     docs.mkdir(parents=True)
-    for name in ("Tutorial", "Background", "FAQ", "Workflow", "TasksTable", "Changelog"):
+    for name in ("Tutorial", "Reference", "Background", "FAQ", "Workflow", "TasksTable", "Changelog"):
         (docs / (name + ".md")).write_text(f"# {name}\n\n## Topic\n\nExample", encoding="utf-8")
     config = SampleConfig()
     monkeypatch.chdir(tmp_path)

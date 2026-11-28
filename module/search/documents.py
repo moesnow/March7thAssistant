@@ -4,7 +4,7 @@ from functools import lru_cache
 
 from module.docs.catalog import source_for
 from module.docs.model import Heading as BlockHeading, block_text
-from module.docs.reader import _aligned, document_for, outline
+from module.docs.reader import document_for, outline, pairs
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +43,7 @@ def _rows(source, stamp):
 
 @lru_cache(maxsize=48)
 def _pairs(local, local_stamp, original, original_stamp):
-    translated = {h.anchor: src.title for h, src in _aligned(local.id, outline(local), outline(original))}
+    translated = {h.anchor: src.title for h, src in pairs(local, outline(local), outline(original))}
     return tuple((row, translated.get(row.anchor, row.title)) for row in _rows(local, local_stamp))
 
 

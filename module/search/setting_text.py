@@ -225,6 +225,7 @@ PAGE_DESCRIPTIONS = {
     'accounts': '管理本地游戏账号。',
     'settings': '调整助手的程序与环境设置。',
     'Tutorial': '运行前准备',
+    'Reference': '按界面位置查找每个页面和设置的说明。',
     'Workflow': '创建第一个流程',
     'FAQ': '查阅使用教程和常见问题。',
     'Background': '查看本地后台模式与云游戏的使用条件。',

@@ -72,7 +72,7 @@ background_mouse_protection: false
 
 開啟 `雲·星穹鐵道` 後，清體力、每日實訓、貨幣戰爭、差分宇宙等任務不再要求固定視窗，支援後臺執行，也可以開啟無視窗模式；鋤大地和模擬宇宙仍需要保持前臺全屏。
 
-雲遊戲不依賴本機遊戲視窗，也可以在 macOS、Linux、[Docker](/assets/docs/Docker.md) 和 [Termux 安卓](/assets/docs/Termux.md) 上執行，開啟方式見 [使用教程](/assets/docs/Tutorial.md)。雲遊戲保持單賬號執行。
+雲遊戲不依賴本機遊戲視窗，也可以在 macOS、Linux、[Docker](/assets/docs/Docker.md) 和 [Termux 安卓](/assets/docs/Termux.md) 上執行，開啟方式見 [功能與設定詳解](/assets/docs/Reference.md#雲·星穹鐵道) 的「雲·星穹鐵道」。雲遊戲保持單賬號執行。
 
 ## 桌面分身（實驗性）
 

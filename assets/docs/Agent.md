@@ -103,7 +103,7 @@ AI 助手使用的是安装目录里的 `m7a.exe`。它和 `March7th Assistant.e
 
 ### 指定账号与轮流
 
-`m7a.exe` 和图形界面一样支持多账号。前提是先在图形界面添加账号并打开「多账号轮流运行」（见 [使用教程](/assets/docs/Tutorial.md) 的「多账号轮流运行」），并且在 Windows 主桌面使用「本地客户端」运行方式。命令行和 AI 助手不能添加账号或打开开关。
+`m7a.exe` 和图形界面一样支持多账号。前提是先在图形界面添加账号并打开「多账号轮流运行」（见 [功能与设置详解](/assets/docs/Reference.md#账号与多账号轮流) 的「账号与多账号轮流」），并且在 Windows 主桌面使用「本地客户端」运行方式。命令行和 AI 助手不能添加账号或打开开关。
 
 查询 `--status` 的 `accounts`。`enabled` 是已保存的开关，`effective` 表示本次环境可按账号运行，`switch_methods.cn` 是国服账号的切换方式（`game` 为游戏登录记录，`snapshot` 为登录快照）。`current` 是界面当前查看的 UID，`list` 按顺序列出 `uid`、`name`、是否参与轮流的 `rotate`、`server`、本账号使用的 `switch_method` 和 `issue`。`issue` 为 `null` 表示账号页没发现问题，快照内容和游戏里的登录记录要到实际切换时才核对；`no_hint`、`missing`、`stale`、`expired`、`path` 分别表示没填「登录记录中的账号」、没有登录快照、快照需要重新保存、登录已过期、游戏路径无效或与服务器不符。设置好之后，可以使用以下命令。
 

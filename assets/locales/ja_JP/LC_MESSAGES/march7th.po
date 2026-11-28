@@ -12988,3 +12988,11 @@ msgstr "ドラッグで並べ替えます。失敗しても理由を記録して
 #: app/content/account_model.py:253
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "順次実行はWindowsの実行方式「ローカルクライアント」専用です。ここでは単一アカウントで実行します。"
+
+#: module/docs/catalog.py:19
+msgid "功能与设置详解"
+msgstr "機能と設定の詳細"
+
+#: module/search/setting_text.py:228
+msgid "按界面位置查找每个页面和设置的说明。"
+msgstr "画面の配置順に、各ページと設定の説明を探せます。"

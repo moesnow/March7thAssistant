@@ -70,7 +70,7 @@ background_mouse_protection: false
 
 开启 `云·星穹铁道` 后，清体力、每日实训、货币战争、差分宇宙等任务不再要求固定窗口，支持后台运行，也可以开启无窗口模式；锄大地和模拟宇宙仍需要保持前台全屏。
 
-云游戏不依赖本机游戏窗口，也可以在 macOS、Linux、[Docker](/assets/docs/Docker.md) 和 [Termux 安卓](/assets/docs/Termux.md) 上运行，开启方式见 [使用教程](/assets/docs/Tutorial.md)。云游戏保持单账号运行。
+云游戏不依赖本机游戏窗口，也可以在 macOS、Linux、[Docker](/assets/docs/Docker.md) 和 [Termux 安卓](/assets/docs/Termux.md) 上运行，开启方式见 [功能与设置详解](/assets/docs/Reference.md#云·星穹铁道) 的「云·星穹铁道」。云游戏保持单账号运行。
 
 ## 桌面分身（实验性）
 

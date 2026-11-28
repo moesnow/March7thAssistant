@@ -1,5 +1,6 @@
 - **新手入门**
   - [使用教程](/assets/docs/Tutorial.md)
+  - [功能与设置详解](/assets/docs/Reference.md)
   - [安卓版教程](/assets/docs/Android.md)
   - [Shizuku 激活教程](/assets/docs/Shizuku.md)
   - [常见问题](/assets/docs/FAQ.md)

@@ -41,7 +41,8 @@ def link_colors(page):
             if isinstance(text._links.get(fmt.anchorHref()), Link)}
 
 
-def test_tutorial_annotated_checks_use_status_images(reader):
+def test_reference_annotated_checks_use_status_images(reader):
+    assert reader.showDocument("Reference")
     table = reader.currentPage().findChildren(TableView)[0]
     for row, column, expected in ((1, 3, "是（ADB）"), (5, 2, "是（Termux）"), (5, 3, "是（安卓版）")):
         cell = table.cells[row][column]
@@ -50,7 +51,7 @@ def test_tutorial_annotated_checks_use_status_images(reader):
 
 
 def test_list_internal_link_and_back(reader, qtbot):
-    assert list(reader.docList.items) == ["Tutorial", "FAQ", "Background", "Workflow", "TasksTable", "Changelog"]
+    assert list(reader.docList.items) == ["Tutorial", "Reference", "FAQ", "Background", "Workflow", "TasksTable", "Changelog"]
     assert reader.docList.current() == "Tutorial"
     qtbot.mouseClick(reader.docList.items["Background"], Qt.MouseButton.LeftButton)
     page = reader.currentPage()

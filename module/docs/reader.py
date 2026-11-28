@@ -70,7 +70,6 @@ def outline(source):
 
 
 _MISSING = {
-    "Tutorial": {"数据保存在哪里", "流程编排", "安卓设备（ADB）", "运行页", "首次配置向导"},
     "Workflow": {"命令行运行", "列出所有可用的流程名称", "运行整个流程", "仅运行指定步骤（步骤路径的含义见下文）", "仅运行指定步骤"},
     "FAQ": {"Q：手机上能用小助手吗？", "Q：账号提示「登录过期」，怎么恢复？",
             "Q：游戏登录记录里找不到账号怎么办？", "Q：切换账号时遇到安全验证怎么办？", "Q：为什么提示登录的 UID 不符？",
@@ -104,6 +103,17 @@ def _aligned(name, local, original):
     return ()
 
 
+# The Chinese tutorial was rewritten for beginners; these translations still follow the old outline.
+# Matching them by heading order would open unrelated sections, so links fall back to the top.
+_STALE = {"Tutorial": {"en_US", "ja_JP", "ko_KR"}}
+
+
+def pairs(source, local, original):
+    if source.language in _STALE.get(source.id, ()):
+        return ()
+    return _aligned(source.id, local, original)
+
+
 def _match(headings, value, web=False):
     if web:
         exact = next((h for h in headings if h.web_id and h.web_id == value), None)
@@ -126,12 +136,13 @@ def resolve_anchor(source, anchor, *, web=False, written_language=None):
     value = unquote(anchor).removeprefix("#")
     local = outline(source)
     if source.id in DOCUMENTS and written_language and written_language != source.language:
-        written = outline(source_for(source.id, written_language))
+        written_source = source_for(source.id, written_language)
+        written = outline(written_source)
         other = _match(written, value, web)
         if other:
             original = outline(source_for(source.id, "zh_CN"))
-            canonical = next((b for a, b in _aligned(source.id, written, original) if a == other), None)
-            for a, b in _aligned(source.id, local, original):
+            canonical = next((b for a, b in pairs(written_source, written, original) if a == other), None)
+            for a, b in pairs(source, local, original):
                 if b == canonical:
                     return a.anchor
     if hit := _match(local, value, web):
@@ -142,11 +153,7 @@ def resolve_anchor(source, anchor, *, web=False, written_language=None):
     other = _match(original, value, web)
     if not other:
         return ""
-    if source.id == "Tutorial" and other.title == "数据保存在哪里" and not any(h.title == other.title for h in local):
-        # Older translations have no storage section. The registry help button opens the configuration guide.
-        if source.language in ("en_US", "ja_JP", "ko_KR") and len(local) < len(original):
-            other = next((h for h in original if h.title == "配置说明"), other)
-    for h, orig in _aligned(source.id, local, original):
+    for h, orig in pairs(source, local, original):
         if orig == other:
             return h.anchor
     return ""
