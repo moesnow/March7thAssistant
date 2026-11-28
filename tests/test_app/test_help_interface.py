@@ -141,18 +141,23 @@ def test_daily_training_table_opens_from_links_without_a_list_entry(reader):
     assert reader.currentPage().doc.id == "TasksTable" and reader.docList.current() is None
 
 
-def test_website_button_uses_document_language_and_current_section(reader, qtbot, monkeypatch):
+def test_website_button_opens_the_page_top_in_the_document_language(reader, qtbot, monkeypatch):
+    # The button sits above the title and scrolls away with it, so it always opens the top of the page.
     browser = Mock()
     monkeypatch.setattr(QDesktopServices, "openUrl", browser)
+    for doc_id in ("Tutorial", "Background"):
+        assert reader.showDocument(doc_id)
+        reader.currentPage().meta.websiteButton.click()
+        assert browser.call_args.args == (QUrl(f"https://m7a.top/docs/#/assets/docs/{doc_id}"),)
     localization.load_language("en_US")
     reader.retranslateUi()
     assert reader.showDocument("TasksTable")
     reader.currentPage().meta.websiteButton.click()
-    browser.assert_called_once_with(QUrl("https://m7a.top/docs/#/assets/docs/TasksTable_en_US"))
+    assert browser.call_args.args == (QUrl("https://m7a.top/docs/#/assets/docs/TasksTable_en_US"),)
     assert reader.showDocument("Background", "窗口状态变化")
     qtbot.waitUntil(lambda: reader.toc.current() == "window-state-changes")
     reader.currentPage().meta.websiteButton.click()
-    assert browser.call_args.args == (QUrl("https://m7a.top/docs/#/assets/docs/Background_en_US?id=window-state-changes"),)
+    assert browser.call_args.args == (QUrl("https://m7a.top/docs/#/assets/docs/Background_en_US"),)
 
 
 def test_search_hit_and_clickable_empty_suggestions(reader, qtbot):
