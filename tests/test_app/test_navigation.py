@@ -155,12 +155,12 @@ def test_new_window_protocol_for_all_targets(monkeypatch):
 
 def test_search_document_anchors_reach_the_reader_protocol():
     from unittest.mock import Mock
-    from module.docs.catalog import SIDEBAR, source_for
+    from module.docs.catalog import SEARCHABLE, source_for
     from module.docs.reader import resolve_anchor
     from module.search.documents import heading_pairs
     page = Mock()
     window = SimpleNamespace(helpInterface=page, switchTo=Mock())
-    for manual in SIDEBAR:
+    for manual in SEARCHABLE:
         source = source_for(manual.id)
         for heading, _ in heading_pairs(manual.id):
             assert navigate(window, f"doc:{manual.id}#{heading.anchor}")

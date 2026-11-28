@@ -11,7 +11,7 @@ import markdown
 import pytest
 
 from module.docs import reader
-from module.docs.catalog import DOCUMENTS, RELATED, SIDEBAR, current_version, source_for, website_url
+from module.docs.catalog import DOCUMENTS, RELATED, SEARCHABLE, SIDEBAR, current_version, source_for, website_url
 from module.docs.formats import release_for_anchor, split_faq, version_content
 from module.docs.links import classify_link
 from module.docs.markup import list_indentation
@@ -66,7 +66,7 @@ def literal(block):
     return block_text(block)
 
 
-@pytest.mark.parametrize("manual", SIDEBAR, ids=lambda m: m.id)
+@pytest.mark.parametrize("manual", SEARCHABLE, ids=lambda m: m.id)
 @pytest.mark.parametrize("lang", LANGS)
 def test_every_visible_character_and_phase3_anchor(manual, lang):
     doc = load_document(manual.id, lang)
@@ -112,8 +112,10 @@ def test_every_visible_character_and_phase3_anchor(manual, lang):
 
 
 def test_catalog_language_fallback_and_help_actions(isolated_layout):
-    assert [m.id for m in SIDEBAR] == ["Tutorial", "Reference", "FAQ", "Background", "Workflow", "TasksTable", "Changelog"]
-    assert SIDEBAR[1].name == "功能与设置详解" and SIDEBAR[5].name == "每日实训对照表"
+    assert [m.id for m in SIDEBAR] == ["Tutorial", "FAQ", "Reference", "Background", "Workflow", "Changelog"]
+    # The daily training table is searched and linked, but not listed.
+    assert [m.id for m in SEARCHABLE] == [*(m.id for m in SIDEBAR), "TasksTable"]
+    assert SEARCHABLE[-1].name == "每日实训对照表" and SEARCHABLE[-1].kind == "table"
     sidebar = Path("assets/docs/_sidebar.md").read_text(encoding="utf-8")
     for m in RELATED:
         assert f"[{m.name}](/assets/docs/{m.id}.md)" in sidebar

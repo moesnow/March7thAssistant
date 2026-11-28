@@ -51,7 +51,7 @@ def test_reference_annotated_checks_use_status_images(reader):
 
 
 def test_list_internal_link_and_back(reader, qtbot):
-    assert list(reader.docList.items) == ["Tutorial", "Reference", "FAQ", "Background", "Workflow", "TasksTable", "Changelog"]
+    assert list(reader.docList.items) == ["Tutorial", "FAQ", "Reference", "Background", "Workflow", "Changelog"]
     assert reader.docList.current() == "Tutorial"
     qtbot.mouseClick(reader.docList.items["Background"], Qt.MouseButton.LeftButton)
     page = reader.currentPage()
@@ -133,6 +133,12 @@ def test_settings_and_external_links_use_their_destinations(reader, monkeypatch)
     text.linkActivated.emit(link)
     browser.assert_called_once_with(QUrl(link.target))
     assert reader.currentPage() is page
+
+
+def test_daily_training_table_opens_from_links_without_a_list_entry(reader):
+    assert "TasksTable" not in reader.docList.items
+    assert reader.showDocument("TasksTable")
+    assert reader.currentPage().doc.id == "TasksTable" and reader.docList.current() is None
 
 
 def test_website_button_uses_document_language_and_current_section(reader, qtbot, monkeypatch):
