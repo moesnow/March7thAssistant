@@ -1,0 +1,141 @@
+import io
+import sys
+import unittest
+from contextlib import ExitStack
+from itertools import count
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from tools import kitchen_entry as entry, kitchen_flow as flow
+
+
+def rows(*names):
+    return tuple((name, .3 + i * .09) for i, name in enumerate(names))
+
+
+class EntryTests(unittest.TestCase):
+    def record(self, views, pages=(), *, kitchen_prologue=False, resume_story=False):
+        snapshots = [(5, (i, None, None)) for i in range(len(views))]
+        self.clicks = Mock()
+        self.drags = Mock()
+        self.f1 = Mock()
+        with ExitStack() as stack:
+            def use(module, name, **kw):
+                return stack.enter_context(patch.object(module, name, **kw))
+            use(Path, 'mkdir')
+            use(entry, '_save_sample')
+            use(entry, '_wait_for_game', return_value=snapshots[0])
+            use(entry, 'capture_game', side_effect=snapshots[1:])
+            use(entry, 'inspect_entry', side_effect=views)
+            use(entry, '_has_kitchen_prologue', return_value=kitchen_prologue)
+            use(entry, '_open_journal', new=self.f1)
+            use(entry.time, 'sleep')
+            use(entry.time, 'monotonic', side_effect=count(start=10))
+            use(flow, '_click', new=self.clicks)
+            use(flow, '_drag', new=self.drags)
+            use(flow, '_current_page', side_effect=pages)
+            return entry.enter_kitchen(Path('sample-entry'), log=Mock(), resume_story=resume_story)
+
+    def test_left_card_label_can_appear_in_another_row(self):
+        labels = {entry.JOURNAL: '旅情事记', entry.EVENTS: '活动札记', entry.DETAIL_TITLE: '其他活动'}
+        for y in (.28, .52, .84):
+            card_rows = [('别的活动', (.08, .18)), ('剧场版绒绒号：欢闹厨房', (.075, y))]
+            with (self.subTest(y=y), patch.object(entry, '_is_world', return_value=False),
+                  patch.object(entry, '_read_label', side_effect=lambda _, box: labels.get(box, '')),
+                  patch.object(entry, '_event_rows', return_value=card_rows)):
+                result = entry.inspect_entry(object())
+                self.assertEqual(result.kind, 'events')
+                self.assertEqual(result.point, (.075, y))
+
+    def test_search_finds_card_above_start_and_unlocks_then_hands_off_story(self):
+        middle = entry.EntryView('events', rows=rows('丙', '丁', '戊', '己'))
+        bottom = entry.EntryView('events', rows=rows('丁', '戊', '己', '庚'))
+        target = (.07, .41)
+        story = flow.KitchenPage('剧情对话', 'story')
+        result = self.record([
+            entry.EntryView('world'), middle, bottom, bottom, bottom, middle,
+            entry.EntryView('events', target), entry.EntryView('locked', (.86, .91)),
+            entry.EntryView('confirm', (.61, .69)), entry.EntryView('other'), entry.EntryView('other'),
+        ], [flow.KitchenPage('未识别画面'), story])
+        self.assertEqual(result, story)
+        self.f1.assert_called_once()
+        self.assertEqual([args.args[1] for args in self.clicks.call_args_list], [target, (.86, .91), (.61, .69)])
+        drags = [args.args[1:] for args in self.drags.call_args_list]
+        self.assertEqual(drags[:3], [(entry.LEFT_LOW, entry.LEFT_HIGH)] * 3)
+        self.assertEqual(drags[3:], [(entry.LEFT_HIGH, entry.LEFT_LOW)] * 2)
+
+    def test_cannot_unlock_another_event_or_an_unattributed_dialog(self):
+        views = [entry.EntryView('confirm', (.61, .69))]
+        with self.assertRaisesRegex(RuntimeError, '未确认由厨房活动打开'):
+            self.record(views)
+        self.clicks.assert_not_called()
+        self.f1.assert_not_called()
+        views = [entry.EntryView('locked', (.86, .91)), entry.EntryView('events'), entry.EntryView('confirm', (.61, .69))]
+        with self.assertRaisesRegex(RuntimeError, '未确认由厨房活动打开'):
+            self.record(views)
+        self.assertEqual([call.args[1] for call in self.clicks.call_args_list], [(.86, .91)])
+
+    def test_unlocked_activity_and_running_shift_skip_unlock(self):
+        live = flow.KitchenPage('营业中', 'run-shift')
+        result = self.record([entry.EntryView('participate', (.86, .91)), entry.EntryView('other')], [live])
+        self.assertEqual(result, live)
+        self.assertEqual(self.clicks.call_args.args[1], (.86, .91))
+        self.f1.assert_not_called()
+        result = self.record([entry.EntryView('other')], [live])
+        self.assertEqual(result, live)
+        self.clicks.assert_not_called()
+        self.f1.assert_not_called()
+
+    def test_mid_story_restart_checks_kitchen_dialogue_or_explicit_resume(self):
+        generic = entry.EntryView('other')
+        story = flow.KitchenPage('剧情对话', 'story')
+        with self.assertRaisesRegex(RuntimeError, '未能确认属于欢闹厨房'):
+            self.record([generic] * 10, [story] * 10)
+        for options in ({'kitchen_prologue': True}, {'resume_story': True}):
+            with self.subTest(options=options):
+                self.assertEqual(self.record([generic], [story], **options), story)
+                self.clicks.assert_not_called()
+                self.f1.assert_not_called()
+
+    def test_stuck_list_and_alternating_pages_are_bounded(self):
+        a = entry.EntryView('events', rows=rows('甲', '乙', '丙', '丁'))
+        b = entry.EntryView('events', rows=rows('戊', '己', '庚', '辛'))
+        for views in ([a] * 8, [a, b] * 4):
+            with self.subTest(views=views), self.assertRaisesRegex(RuntimeError, '仍未找到'):
+                self.record(views)
+            directions = {call.args[1:] for call in self.drags.call_args_list}
+            self.assertEqual(directions, {(entry.LEFT_HIGH, entry.LEFT_LOW), (entry.LEFT_LOW, entry.LEFT_HIGH)})
+            self.assertLessEqual(self.drags.call_count, 6)
+            self.clicks.assert_not_called()
+
+    def test_one_missing_ocr_line_and_background_animation_do_not_hide_an_edge(self):
+        first = rows('甲', '乙', '丙', '丁', '戊')
+        second = tuple((name, y + .003) for name, y in first if name != '丙')
+        self.assertTrue(entry._same_list(first, second))
+        self.assertFalse(entry._same_list(first, tuple((name, y + .08) for name, y in first)))
+
+
+class EntryCommandTests(unittest.TestCase):
+    def test_regular_command_enters_kitchen_before_starting_flow(self):
+        desktop = SimpleNamespace(PAUSE=.1)
+        actions = Mock()
+        fake_modules = {'pyautogui': desktop, 'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
+                        'module.ocr': SimpleNamespace(ocr=object())}
+        with (patch.object(sys, 'platform', 'win32'), patch.dict(sys.modules, fake_modules),
+              patch.object(entry, 'enter_kitchen', new=actions.enter), patch.object(flow, 'run_flow', new=actions.run)):
+            self.assertEqual(flow.main(['--sample-dir', 'kitchen-samples', '--wait-for-game', '2']), 0)
+        self.assertEqual([call[0] for call in actions.mock_calls], ['enter', 'run'])
+        self.assertEqual(actions.enter.call_args.args, (Path('kitchen-samples/entry'),))
+        self.assertEqual(actions.enter.call_args.kwargs, {'wait_for_game': 2, 'resume_story': False})
+        self.assertEqual(desktop.PAUSE, .1)
+
+    def test_identify_page_reports_the_entry_without_game_input(self):
+        with (patch.object(sys, 'platform', 'win32'), patch.object(sys, 'stdout', new_callable=io.StringIO) as output,
+              patch.object(flow, '_wait_for_game', return_value=(5, (object(), None, None))),
+              patch.object(entry, 'inspect_entry', return_value=entry.EntryView('locked')),
+              patch.object(entry, 'enter_kitchen') as enter, patch.object(flow, 'run_flow') as run):
+            self.assertEqual(flow.main(['--identify-page']), 0)
+        self.assertIn('可提前解锁', output.getvalue())
+        enter.assert_not_called()
+        run.assert_not_called()

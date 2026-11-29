@@ -617,15 +617,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="欢闹厨房活动连续经营")
     parser.add_argument("--sample-dir", type=Path, help="诊断画面和经营记录目录")
     parser.add_argument("--identify-page", action="store_true", help="只识别当前前台游戏页面，不执行点击")
+    parser.add_argument("--resume-kitchen-story", action="store_true", help="从已知属于欢闹厨房的剧情对话继续")
     parser.add_argument("--wait-for-game", type=int, choices=range(61), default=30, metavar="0-60")
     parser.add_argument("--max-minutes", type=int, choices=range(1, 121), default=30, metavar="1-120")
     arguments = parser.parse_args(argv)
     if sys.platform != "win32":
         parser.error("目前只支持 Windows 本地游戏窗口")
+    from tools.kitchen_entry import ENTRY_NAMES, enter_kitchen, inspect_entry
+
     if arguments.identify_page:
         try:
             _, (image, _, _) = _wait_for_game(arguments.wait_for_game)
-            print(f"当前页面：{_current_page(image).description()}", flush=True)
+            description = ENTRY_NAMES.get(inspect_entry(image).kind) or _current_page(image).description()
+            print(f"当前页面：{description}", flush=True)
         except (OSError, RuntimeError, ValueError) as error:
             print(str(error), file=sys.stderr, flush=True)
             return 1
@@ -641,10 +645,11 @@ def main(argv: list[str] | None = None) -> int:
 
     _ = ocr
     try:
-        _wait_for_game(arguments.wait_for_game)
         previous_pause = pyautogui.PAUSE
         pyautogui.PAUSE = 0
         try:
+            enter_kitchen(arguments.sample_dir / "entry", wait_for_game=arguments.wait_for_game,
+                          resume_story=arguments.resume_kitchen_story)
             run_flow(arguments.sample_dir, max_minutes=arguments.max_minutes, wait_for_game=arguments.wait_for_game)
         finally:
             pyautogui.PAUSE = previous_pause
@@ -661,4 +666,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # 各工作台通过包名导入本模块，一律使用同一组操作与异常类型。
+    from tools.kitchen_flow import main as kitchen_main
+    raise SystemExit(kitchen_main())
