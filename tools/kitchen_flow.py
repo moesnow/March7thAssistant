@@ -473,6 +473,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
         print(line, flush=True)
 
     last_action = None
+    retry_intro_at = 0.0
     last_page = None
     attempts = Counter()
     expected_result = None
@@ -525,6 +526,9 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
             expected_result = None
             retry_counted = False
             stalled_since = None
+        if action and action.startswith("first-intro-") and action == last_action and time.monotonic() < retry_intro_at:
+            time.sleep(.08)
+            continue
         if action is not None and attempts[action] >= 3:
             if stalled_since is None:
                 stalled_since = time.monotonic()
@@ -630,7 +634,12 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
         uncertain_since = time.monotonic()
         last_action = action
         log(action)
-        time.sleep(.6)
+        if action.startswith("first-intro-"):
+            # 新提示一出现即可按键；同一提示仍在退场时不重复发键。
+            retry_intro_at = time.monotonic() + .65
+            time.sleep(.10)
+        else:
+            time.sleep(.6)
     raise RuntimeError("活动流程达到时限")
 
 
