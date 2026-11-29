@@ -1,0 +1,560 @@
+"""欢闹厨房活动流程的源码调试入口。"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+
+from tools.kitchen import (
+    BRIEFING_START_LABEL,
+    FRIEND_INTRO_TITLE,
+    GameNotForeground,
+    PREP_PLATE,
+    RESULT_LABEL,
+    RETRY_LABEL,
+    ShiftInterrupted,
+    TIMER_LABEL,
+    TIMER_TEXT,
+    _is_progress_popup,
+    _read_label,
+    _rgb,
+    _save_sample,
+    _tofu_plate_state,
+    _wait_for_game,
+    advance_story,
+    capture_game,
+    finish_fish_intro,
+    inspect_frame,
+    run_shift,
+)
+
+
+HOME_TITLE = (.045, .03, .205, .09)
+HOME_ACTION = (.74, .59, .86, .66)
+HOME_UPGRADE = (.60, .61, .71, .69)
+HOME_CAN_UPGRADE = (.595, .77, .685, .82)
+SHOP_TITLE = (.04, .04, .12, .10)
+SHOP_BALANCE = (.875, .035, .925, .085)
+SHOP_DETAIL_TITLE = (.42, .11, .62, .19)
+SHOP_DETAIL_PRICE = (.405, .475, .455, .52)
+SHOP_DETAIL_BUTTON = (.51, .47, .57, .52)
+SHOP_DETAIL_STATUS = (.31, .468, .69, .525)
+COMIC_TITLE = (.42, .11, .62, .19)
+COMIC_DRAW = (.35, .41, .63, .56)
+COMIC_DONE = (.46, .82, .54, .89)
+BRIEFING_TARGET = (.61, .43, .69, .52)
+BRIEFING_TITLE = (.434, .365, .572, .425)
+BRIEFING_FIRST_CARD = (.294, .11, .38, .205)
+HOME_CHAPTER = (.635, .298, .784, .355)
+LIVE_SCORE = (.804, .047, .91, .085)
+LIVE_SCORE_WIDE = (.82, .025, .94, .105)
+UPGRADE_PROMPT = (.36, .45, .64, .50)
+THIRD_SHIFT_TARGETS = (3300, 4200)
+SHIFT_TARGETS = (800, 1200, 1800, 2400, 4400) + THIRD_SHIFT_TARGETS
+RECIPE_GUIDE_TITLE = (.32, .192, .68, .232)
+RECIPE_GUIDE_CLOSE = (.45, .80, .55, .85)
+EXIT_PROMPT = (.36, .445, .64, .52)
+RESUME_LABEL = (.34, .59, .46, .65)
+TOFU_KEY_LABEL = (.746, .674, .765, .706)
+
+
+@dataclass(frozen=True)
+class KitchenPage:
+    name: str
+    action: str | None = None
+    target: int | None = None
+    can_upgrade: bool = False
+    guide_page: int | None = None
+    chapter: int | None = None
+
+    def description(self) -> str:
+        details = f"，营业目标 {self.target}" if self.target is not None else ""
+        if self.chapter is not None:
+            details += f"，第{self.chapter}话"
+        return self.name + details
+
+# 逐个打开可升级设备的详情，从详情读取按钮状态和独立显示的价格。
+SHOP_ITEMS = (
+    ("冰淇淋机", (.072, .89), ("冰淇淋机",)),
+    ("餐盘", (.375, .89), ("盘",)),
+    ("草莓和蓝莓", (.84, .89), ("草莓", "蓝莓")),
+    ("垃圾糕", (.89, .67), ("垃圾糕",)),
+    ("二维马白巧牌", (.64, .89), ("白巧牌", "二维马")),
+    ("鲷鱼烧", (.145, .68), ("鲷鱼",)),
+)
+
+def _number(text: str) -> int | None:
+    match = re.search(r"\d+", text)
+    return int(match.group()) if match else None
+
+
+def _click(snapshot, point) -> None:
+    import win32gui
+    from module.automation import auto
+
+    hwnd, (image, region, scale) = snapshot
+    if win32gui.GetForegroundWindow() != hwnd:
+        raise GameNotForeground("游戏窗口不在前台，已停止操作")
+    auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
+    (screen_point,) = auto._window_points(point)
+    if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
+        raise RuntimeError("游戏窗口被遮挡，已停止操作")
+    if not auto.click_element_with_pos((screen_point, screen_point), press_duration=.055):
+        raise RuntimeError("点击未发送")
+
+
+def _drag(snapshot, start, end, duration=.35) -> None:
+    import win32gui
+    from module.automation import auto
+
+    hwnd, (image, region, scale) = snapshot
+    if win32gui.GetForegroundWindow() != hwnd:
+        raise RuntimeError("游戏窗口不在前台，已停止操作")
+    auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
+    for screen_point in auto._window_points(start, end):
+        if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
+            raise RuntimeError("游戏窗口被遮挡，已停止操作")
+    if not auto.drag_mouse(start, end, duration=duration, take_screenshot=False):
+        raise RuntimeError("拖拽未发送")
+
+
+def _recipe_guide_page(image) -> tuple[int, int] | None:
+    title = _read_label(image, RECIPE_GUIDE_TITLE)
+    if "菜谱" not in title or not ("揭秘" in title or "解锁" in title):
+        return None
+    # 当前页为实心亮青色圆点，其余圆点为空心。
+    rgb = _rgb(image)[445:462, 560:720].astype("int16")
+    red, green, blue = rgb.transpose(2, 0, 1)
+    dots = ((green - red > 30) & (green > 100) & (blue > 65)).astype("uint8")
+    _, _, regions, centers = cv2.connectedComponentsWithStats(dots)
+    pages = sorted(
+        (int(x), int(y))
+        for (_, _, width, height, _), (x, y) in zip(regions[1:], centers[1:])
+        if 5 <= width <= 12 and 5 <= height <= 12 and 5 <= y <= 11
+    )
+    active = [page for page, (x, y) in enumerate(pages, 1) if dots[y - 2:y + 3, x - 2:x + 3].mean() > .65]
+    return (active[0], len(pages)) if len(active) == 1 else None
+
+
+def _tofu_intro_order(image) -> bool:
+    # 第三话教学的固定顾客，订单图标是蓝盘上的三块豆腐。
+    hsv = cv2.cvtColor(_rgb(image)[206:284, 845:927], cv2.COLOR_RGB2HSV)
+    blue = cv2.inRange(hsv, (92, 65, 85), (132, 255, 255))
+    tofu = cv2.inRange(hsv, (6, 100, 145), (34, 255, 255))
+    return bool(blue.mean() > 20 and tofu.mean() > 32)
+
+
+def _finish_tofu_intro(snapshot, directory: Path) -> None:
+    import win32gui
+    from module.automation import auto
+
+    hwnd = snapshot[0]
+
+    def read_after(key, condition, error):
+        if win32gui.GetForegroundWindow() != hwnd:
+            raise GameNotForeground("新菜谱教学期间游戏窗口不在前台")
+        if auto.press_key(key, wait_time=.085) is False:
+            raise RuntimeError(f"新菜谱教学的 {key} 按键未发送")
+        deadline = time.monotonic() + 2
+        confirmed = False
+        while time.monotonic() < deadline:
+            time.sleep(.15)
+            current = capture_game()
+            if current[0] != hwnd:
+                raise RuntimeError("游戏窗口已变化，已停止教学操作")
+            visible = condition(current[1][0])
+            if confirmed and visible:
+                return current
+            confirmed = visible
+        raise RuntimeError(error)
+
+    has_plate, tofu_count = _tofu_plate_state(snapshot[1][0])
+    if not has_plate:
+        snapshot = read_after("tab", lambda image: _tofu_plate_state(image)[0], "豆豆豆教学未确认空盘")
+    for index in range(tofu_count + 1, 4):
+        snapshot = read_after(
+            "e", lambda image: _tofu_plate_state(image)[1] == index, f"未确认第 {index} 块油豆腐落盘",
+        )
+        _save_sample(snapshot[1][0], directory / f"recipe-tofu-{index}.jpg")
+    if win32gui.GetForegroundWindow() != hwnd or auto.press_key("space", wait_time=.085) is False:
+        raise RuntimeError("豆豆豆教学未能添加白巧片")
+    time.sleep(.35)
+    snapshot = capture_game()
+    if snapshot[0] != hwnd or not _tofu_intro_order(snapshot[1][0]):
+        raise RuntimeError("豆豆豆教学的订单已变化")
+    _drag(snapshot, PREP_PLATE, (.57, .445), duration=.3)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        time.sleep(.18)
+        other, (image, _, _) = capture_game()
+        if other != hwnd:
+            raise RuntimeError("游戏窗口已变化，已停止教学操作")
+        if not _tofu_intro_order(image) and _tofu_plate_state(image)[1] == 0:
+            _save_sample(image, directory / "recipe-tofu-served.jpg")
+            return
+    raise RuntimeError("游戏未确认豆豆豆教学出餐")
+
+
+def _upgrade_shop(log) -> None:
+    """每次选择可支付的最低价升级，资金不足时正常返回。"""
+    def shop_frame():
+        snapshot = capture_game()
+        if "店铺升级" not in _read_label(snapshot[1][0], SHOP_TITLE):
+            raise RuntimeError("店铺页面已变化，已停止升级操作")
+        return snapshot
+
+    def leave_shop(reason):
+        log(reason)
+        _click(shop_frame(), (.966, .061))
+        time.sleep(.8)
+
+    def inspect_item(item, balance):
+        name, point, aliases = item
+        title = button = ""
+        price = None
+        for _ in range(2):
+            _click(shop_frame(), point)
+            deadline = time.monotonic() + 1.5
+            previous = None
+            while time.monotonic() < deadline:
+                time.sleep(.15)
+                selected = capture_game()
+                image = selected[1][0]
+                title = _read_label(image, SHOP_DETAIL_TITLE)
+                if not any(alias in title for alias in aliases) or (name == "餐盘" and "烤盘" in title):
+                    previous = None
+                    continue
+                price = _number(_read_label(image, SHOP_DETAIL_PRICE))
+                button = _read_label(image, SHOP_DETAIL_BUTTON)
+                if price is None:
+                    button = _read_label(image, SHOP_DETAIL_STATUS) or button
+                current = (button, price)
+                if current == previous:
+                    if any(word in button for word in ("金币", "满级", "不可升级", "解锁")):
+                        return None
+                    if price is not None and price > 0:
+                        if price > balance:
+                            return None
+                        if button == "升级":
+                            return selected, title, price
+                previous = current
+        log(f"跳过 {name}，两次读取均未确认详情（{title}，价格 {price}，按钮 {button}）")
+        return None
+
+    for _ in range(12):
+        balance = _number(_read_label(shop_frame()[1][0], SHOP_BALANCE))
+        if balance is None:
+            leave_shop("无法读取金币余额，跳过本次升级")
+            return
+        choices = []
+        for item in SHOP_ITEMS:
+            detail = inspect_item(item, balance)
+            if detail is not None:
+                choices.append((detail[2], item))
+        if not choices:
+            leave_shop("没有可确认且可支付的升级，继续活动")
+            return
+        choices.sort(key=lambda choice: choice[0])
+        log("本轮可升级 " + "、".join(f"{item[0]} {price}" for price, item in choices))
+        detail = None
+        for price, item in choices:
+            detail = inspect_item(item, balance)
+            if detail is not None:
+                break
+        if detail is None:
+            leave_shop("没有可再次确认的升级，继续活动")
+            return
+        selected, title, confirmed_price = detail
+        if confirmed_price != price:
+            log(f"{title}价格识别从 {price} 变为 {confirmed_price}，重新比价")
+            continue
+        _click(selected, (.535, .496))
+        deadline = time.monotonic() + 4
+        while True:
+            time.sleep(.2)
+            new_balance = _number(_read_label(shop_frame()[1][0], SHOP_BALANCE))
+            if new_balance == balance - price or time.monotonic() >= deadline:
+                break
+        if new_balance != balance - price:
+            leave_shop(f"未确认{title}的扣款结果（原余额 {balance}，价格 {price}，当前余额 {new_balance}），本次停止购买")
+            return
+        log(f"已升级{title}，花费 {price}，剩余 {new_balance}")
+    leave_shop("本次升级检查达到上限，继续活动")
+
+
+def identify_page(image) -> KitchenPage:
+    """只读取画面，识别当前页面和画面上可以确认的操作。"""
+    friend_intro = "友人来访" in _read_label(image, FRIEND_INTRO_TITLE)
+    if not friend_intro and inspect_frame(image).serving and TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)):
+        score = re.search(r"[/／](\d+)\D*$", _read_label(image, LIVE_SCORE))
+        if not score:
+            score = re.search(r"[/／](\d+)\D*$", _read_label(image, LIVE_SCORE_WIDE))
+        return KitchenPage("营业中", "run-shift", int(score.group(1)) if score else None)
+    if _is_progress_popup(image):
+        return KitchenPage("赶稿进度提示", "close-progress")
+    prompt = _read_label(image, UPGRADE_PROMPT)
+    if "可升级" in prompt and ("经营" in prompt or "营业" in prompt):
+        direct = _read_label(image, (.32, .59, .47, .65))
+        start = "prompt-continue" if "直接经营" in direct or "直接营业" in direct else None
+        return KitchenPage("升级提醒", start, can_upgrade="店铺升级" in _read_label(image, (.54, .59, .68, .65)))
+    result = _read_label(image, RESULT_LABEL)
+    if "挑战成功" in result or "经营成功" in result:
+        button = _read_label(image, (.46, .86, .54, .93))
+        return KitchenPage("经营成功", "result-success" if "继续" in button else None)
+    if "挑战失败" in result:
+        button = _read_label(image, RETRY_LABEL)
+        return KitchenPage("经营失败", "result-retry" if "重新挑战" in button else None)
+    if "继续经营" in _read_label(image, RESUME_LABEL) and "退出本次经营" in _read_label(image, EXIT_PROMPT):
+        return KitchenPage("退出经营提示", "resume-after-exit-prompt")
+    guide = _recipe_guide_page(image)
+    if guide is not None:
+        page, count = guide
+        action = f"recipe-guide-{page}" if page < count else None
+        if page == count and "关闭" in _read_label(image, RECIPE_GUIDE_CLOSE):
+            action = "close-recipe-guide"
+        return KitchenPage(f"菜谱说明 {page}/{count}", action, guide_page=page)
+    if friend_intro:
+        if _tofu_intro_order(image) and _read_label(image, TOFU_KEY_LABEL) == "E":
+            return KitchenPage("豆豆豆教学", "tofu-intro", 3300)
+        fish_prompt = _read_label(image, (.40, .52, .64, .61))
+        if "烤盘" in _read_label(image, (.32, .60, .55, .68)) or "趁热" in fish_prompt or "熟了" in fish_prompt:
+            return KitchenPage("鲷鱼烧教学", "fish-intro", 1200)
+        return KitchenPage("友人来访")
+    if "神人点评" in _read_label(image, (.17, .09, .26, .15)):
+        if len(_read_label(image, (.60, .70, .88, .79))) >= 3:
+            return KitchenPage("神人点评", "review-option")
+        return KitchenPage("神人点评", "review-return" if "返回" in _read_label(image, (.69, .79, .79, .86)) else None)
+    if "解锁新漫画" in _read_label(image, COMIC_TITLE):
+        if "涂抹绘制" in _read_label(image, COMIC_DRAW):
+            return KitchenPage("解锁新漫画", "comic-draw")
+        return KitchenPage("解锁新漫画", "comic-done" if "完成" in _read_label(image, COMIC_DONE) else None)
+    if "店铺升级" in _read_label(image, SHOP_TITLE):
+        return KitchenPage("店铺升级", "shop")
+    if "欢闹厨房" in _read_label(image, HOME_TITLE):
+        label = _read_label(image, HOME_ACTION)
+        action = None
+        if "进入剧情" in label:
+            action = "enter-story"
+        elif "开始营业" in label or "开始经营" in label:
+            action = "open-briefing"
+        can_upgrade = "店铺升级" in _read_label(image, HOME_UPGRADE) and "可升级" in _read_label(image, HOME_CAN_UPGRADE)
+        chapter = re.search(r"第([1-4])话", _read_label(image, HOME_CHAPTER))
+        return KitchenPage("活动主页", action, can_upgrade=can_upgrade, chapter=int(chapter.group(1)) if chapter else None)
+    if "今日经营目标" in _read_label(image, BRIEFING_TITLE):
+        label = _read_label(image, BRIEFING_START_LABEL)
+        target = _number(_read_label(image, BRIEFING_TARGET))
+        action = "begin-shift" if target and ("开始营业" in label or "开始经营" in label) else None
+        chapter = re.fullmatch(r"([1-4])-1", _read_label(image, BRIEFING_FIRST_CARD))
+        return KitchenPage("今日经营目标", action, target, chapter=int(chapter.group(1)) if chapter else None)
+    return KitchenPage("未识别画面")
+
+
+def _current_page(image) -> KitchenPage:
+    page = identify_page(image)
+    if page.name == "未识别画面":
+        from tasks.tool.autoplot._detector import SceneDetector
+
+        if SceneDetector.is_dialog_scene():
+            return KitchenPage("剧情对话", "story")
+    return page
+
+
+PAGE_CLICKS = {
+    "close-progress": (.5, .89),
+    "prompt-shop": (.61, .622),
+    "prompt-continue": (.39, .622),
+    "result-success": (.5, .9),
+    "result-retry": (.607, .9),
+    "resume-after-exit-prompt": (.39, .62),
+    "close-recipe-guide": (.5, .823),
+    "review-option": (.74, .75),
+    "review-return": (.74, .825),
+    "comic-done": (.5, .86),
+    "open-shop": (.664, .70),
+    "enter-story": (.85, .71),
+    "open-briefing": (.85, .71),
+    "begin-shift": (.5, .857),
+}
+
+
+def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    start = time.monotonic()
+    def log(message: str) -> None:
+        line = f"{time.monotonic() - start:.1f}s {message}"
+        with (directory / "flow.log").open("a", encoding="utf-8") as output:
+            output.write(line + "\n")
+        print(line, flush=True)
+
+    last_action = None
+    last_page = None
+    repeats = 0
+    failed = 0
+    rounds = 0
+    story_count = 0
+    shop_checked = False
+    target = None
+    chapter = None
+    opening = False
+    fish_intro_done = False
+    uncertain_since = time.monotonic()
+    while time.monotonic() - start < max_minutes * 60:
+        try:
+            snapshot = capture_game()
+        except GameNotForeground:
+            log("游戏暂时不在前台，等待重新切回")
+            snapshot = _wait_for_game(10)
+            uncertain_since = time.monotonic()
+        image = snapshot[1][0]
+        page = _current_page(image)
+        if page.chapter is not None:
+            chapter = page.chapter
+        if page != last_page:
+            log(f"当前页面：{page.description()}")
+            last_page = page
+
+        action = page.action
+        if page.name == "活动主页" and page.can_upgrade and not shop_checked:
+            action = "open-shop"
+        elif page.name == "升级提醒" and page.can_upgrade and not shop_checked:
+            action = "prompt-shop"
+        elif action == "fish-intro" and (fish_intro_done or target not in (None, 1200)):
+            action = None
+        elif action == "tofu-intro" and target not in (None, 3300):
+            action = None
+        elif action == "run-shift":
+            target = target or page.target
+            if target is None or (chapter != 3 and target not in SHIFT_TARGETS):
+                action = None
+
+        if action is None:
+            if time.monotonic() - uncertain_since > (30 if opening else 20):
+                _save_sample(image, directory / "unknown-page.jpg")
+                raise RuntimeError(f"当前页面：{page.description()}，等待可执行操作超时，已保存截图")
+            time.sleep(.25 if opening else .4)
+            continue
+        repeats = repeats + 1 if action == last_action else 1
+        if repeats > 3:
+            _save_sample(image, directory / "stalled-page.jpg")
+            raise RuntimeError(f"当前页面：{page.description()}，操作 {action} 多次执行后画面未变化")
+
+        try:
+            if action in PAGE_CLICKS:
+                if action == "result-retry" and failed >= 2:
+                    raise RuntimeError("连续两次重试未通过，已停止重试")
+                _click(snapshot, PAGE_CLICKS[action])
+                if action == "result-success":
+                    failed = 0
+                    shop_checked = False
+                    target = None
+                    opening = False
+                    fish_intro_done = False
+                elif action == "result-retry":
+                    failed += 1
+                    opening = True
+                    fish_intro_done = False
+                elif action == "begin-shift":
+                    target = page.target
+                    opening = True
+                    fish_intro_done = False
+            elif action.startswith("recipe-guide-"):
+                _click(snapshot, (.958, .47))
+                opening = True
+            elif action == "shop":
+                log("进入店铺，检查可升级设备")
+                _upgrade_shop(log)
+                shop_checked = True
+            elif action == "tofu-intro":
+                target = 3300
+                opening = True
+                _finish_tofu_intro(snapshot, directory)
+            elif action == "fish-intro":
+                target = 1200
+                opening = True
+                finish_fish_intro(snapshot)
+                fish_intro_done = True
+            elif action == "run-shift":
+                opening = False
+                rounds += 1
+                third = chapter == 3 or target in THIRD_SHIFT_TARGETS
+                if not run_shift(
+                    directory / f"shift-{rounds:02d}", single_order=False,
+                    second=target != 800 or third, target=target, third=third,
+                ):
+                    log("本局未达成目标，等待结算")
+            elif action == "comic-draw":
+                _drag(snapshot, (.25, .47), (.75, .47))
+            elif action == "story":
+                story_count += 1
+                advance_story(directory / f"story-{story_count:02d}")
+        except GameNotForeground:
+            log("操作期间窗口失焦，重新识别当前页面")
+            _wait_for_game(10)
+            uncertain_since = time.monotonic()
+            continue
+        except ShiftInterrupted as error:
+            log(f"{error}，重新识别当前页面")
+
+        if page.guide_page is not None and action != last_action:
+            _save_sample(image, directory / f"recipe-guide-{page.guide_page}.jpg")
+        uncertain_since = time.monotonic()
+        last_action = action
+        log(action)
+        time.sleep(.6)
+    raise RuntimeError("活动流程达到时限")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="欢闹厨房活动连续经营")
+    parser.add_argument("--sample-dir", type=Path, help="诊断画面和经营记录目录")
+    parser.add_argument("--identify-page", action="store_true", help="只识别当前前台游戏页面，不执行点击")
+    parser.add_argument("--wait-for-game", type=int, choices=range(61), default=30, metavar="0-60")
+    parser.add_argument("--max-minutes", type=int, choices=range(1, 121), default=30, metavar="1-120")
+    arguments = parser.parse_args(argv)
+    if sys.platform != "win32":
+        parser.error("目前只支持 Windows 本地游戏窗口")
+    if arguments.identify_page:
+        try:
+            _, (image, _, _) = _wait_for_game(arguments.wait_for_game)
+            print(f"当前页面：{_current_page(image).description()}", flush=True)
+        except (OSError, RuntimeError, ValueError) as error:
+            print(str(error), file=sys.stderr, flush=True)
+            return 1
+        return 0
+    if arguments.sample_dir is None:
+        parser.error("连续经营需要 --sample-dir")
+    from utils.admin import is_user_admin
+    if not is_user_admin():
+        print("请以管理员身份运行源码以操作游戏", file=sys.stderr)
+        return 1
+    import pyautogui
+    from module.ocr import ocr  # 先初始化 OCR，避免营业后启动占用时间
+
+    _ = ocr
+    try:
+        _wait_for_game(arguments.wait_for_game)
+        previous_pause = pyautogui.PAUSE
+        pyautogui.PAUSE = 0
+        try:
+            run_flow(arguments.sample_dir, max_minutes=arguments.max_minutes)
+        finally:
+            pyautogui.PAUSE = previous_pause
+    except (OSError, RuntimeError, ValueError) as error:
+        arguments.sample_dir.mkdir(parents=True, exist_ok=True)
+        (arguments.sample_dir / "error.txt").write_text(str(error), encoding="utf-8")
+        try:
+            _save_sample(capture_game()[1][0], arguments.sample_dir / "error.jpg")
+        except (OSError, RuntimeError, ValueError):
+            pass
+        print(str(error), file=sys.stderr, flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

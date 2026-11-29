@@ -33,6 +33,10 @@ PREP_PLATE = (.515, .841)
 SERVING_COUNTER = (380, 386, 852, 520)
 COUNTER_DROPS = ((.365, .645), (.49, .645), (.615, .645))
 CUSTOMER_CENTERS = (.268, .481, .694, .907)
+PARFAIT = "标准芭菲"
+TRIPLE_TOFU = "豆豆豆"
+TRIPLE_SCOOP = "球球球"
+PLATED_RECIPES = (PARFAIT, TRIPLE_TOFU, TRIPLE_SCOOP)
 REFILL_BUTTONS = (
     ("3", (969, 629, 1013, 659)),
     ("4", (1152, 629, 1196, 659)),
@@ -103,6 +107,43 @@ def _order_background(hsv):
     hue, saturation, value = hsv.transpose(2, 0, 1)
     # 上菜时格子会短暂闪绿，同一格还可能有第二块待送的豆腐。
     return (value > 165) & ((saturation < 35) | ((hue > 64) & (hue < 80) & (saturation < 110)))
+
+
+def _recognize_stacked_plates(image: Image.Image) -> tuple[Order, ...]:
+    x1, y1, x2, y2 = ORDERS
+    hsv = cv2.cvtColor(_rgb(image)[y1:y2, x1:x2], cv2.COLOR_RGB2HSV)
+    blue = cv2.inRange(hsv, (93, 62, 100), (132, 255, 255))
+    _, _, regions, _ = cv2.connectedComponentsWithStats(blue)
+    result = []
+    for x, y, width, height, area in regions[1:]:
+        if not (35 <= width <= 96 and 10 <= height <= 42 and area >= 180):
+            continue
+        if y < 30:
+            continue
+        part = hsv[max(0, y - int(.78 * width)):y + height, max(0, x - 6):x + width + 6]
+        if _order_background(part).mean() < .38:
+            continue
+        hue, saturation, value = part.transpose(2, 0, 1)
+        orange = (hue >= 6) & (hue < 35) & (saturation > 105) & (value > 146)
+        pink = ((hue < 20) | (hue > 166)) & (saturation >= 23) & (saturation < 135) & (value > 186)
+        red = ((hue < 12) | (hue > 167)) & (saturation > 133) & (value > 113)
+        if orange.mean() > .15:
+            recipe = TRIPLE_TOFU
+        elif pink.mean() > .22 and red.mean() < .07:
+            recipe = TRIPLE_SCOOP
+        else:
+            continue
+        result.append(Order((x1 + x + width / 2) / REFERENCE_WIDTH, (y1 + y + height / 2) / REFERENCE_HEIGHT, recipe))
+    return tuple(result)
+
+
+def _tofu_plate_state(image: Image.Image) -> tuple[bool, int]:
+    hsv = cv2.cvtColor(_rgb(image)[532:626, 611:718], cv2.COLOR_RGB2HSV)
+    blue = cv2.inRange(hsv, (90, 56, 100), (132, 255, 255))
+    tofu = cv2.inRange(hsv, (6, 100, 145), (34, 255, 255))
+    size = cv2.countNonZero(tofu)
+    # 用实测空盘及一、二、三块豆腐的面积区分数量。
+    return bool(blue.mean() > 16), sum(size > threshold for threshold in (1600, 4000, 6300))
 
 
 def inspect_frame(image: Image.Image) -> KitchenFrame:
@@ -401,6 +442,10 @@ class ShiftEnded(Exception):
     pass
 
 
+class ShiftInterrupted(RuntimeError):
+    pass
+
+
 class StepUnconfirmed(RuntimeError):
     pass
 
@@ -492,7 +537,9 @@ def finish_fish_intro(snapshot) -> None:
     raise RuntimeError("等待鲷鱼烧教学完成超时")
 
 
-def run_shift(directory: Path, single_order: bool, second: bool = False, *, target: int | None = None) -> bool:
+def run_shift(
+    directory: Path, single_order: bool, second: bool = False, *, target: int | None = None, third: bool = False,
+) -> bool:
     """在 Windows 游戏前台完成已识别关卡的备货、制作和出餐。"""
     import win32gui
 
@@ -566,12 +613,18 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
         orders = inspect_frame(image).orders
         if second:
             orders += tuple(Order(x, y, "鲷鱼烧") for x, y in fish_orders(image))
+        if third:
+            stacked = _recognize_stacked_plates(image)
+            orders = tuple(
+                order for order in orders
+                if not any(abs(order.x - plate.x) < .05 and -.115 <= order.y - plate.y <= .025 for plate in stacked)
+            ) + stacked
         return orders
 
     def keys(*names, duration=.07):
         for name in names:
             if win32gui.GetForegroundWindow() != hwnd:
-                raise RuntimeError("游戏窗口不在前台，已停止操作")
+                raise GameNotForeground("游戏窗口不在前台，已停止操作")
             if auto.press_key(name, wait_time=duration) is False:
                 raise StepUnconfirmed(f"按键 {name} 未发送")
             if name == "q":
@@ -623,7 +676,10 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
                 lambda frame: _pink_ratio(frame, PARFAIT_PLATE) >= .20,
                 "没有确认冰淇淋已放进芭菲盘",
             )
-        keys("3", "3", "4", "4")
+        if third:
+            keys("3", "4")
+        else:
+            keys("3", "3", "4", "4")
         # 最后一颗水果的动画落地后，空格才会放上装饰。
         time.sleep(.25)
         keys("space")
@@ -631,6 +687,41 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
         image = refresh()[0]
         record(f"parfait-{time.monotonic() - began:.2f}s", image)
         return image
+
+    scoop_count = 0
+
+    def make_stacked_plate(image, recipe):
+        nonlocal scoop_count
+        has_plate, tofu_pieces = _tofu_plate_state(image)
+        if recipe == TRIPLE_TOFU and _pink_ratio(image, PARFAIT_PLATE) >= .20:
+            return False
+        if recipe == TRIPLE_SCOOP and tofu_pieces:
+            return False
+        if not has_plate:
+            keys("tab")
+            image = wait_for(lambda frame: _tofu_plate_state(frame)[0], "未找到备餐位的餐盘")
+        if recipe == TRIPLE_TOFU:
+            for piece in range(tofu_pieces + 1, 4):
+                keys("e")
+                image = wait_for(lambda frame: _tofu_plate_state(frame)[1] >= piece, f"未确认第 {piece} 块油豆腐落盘")
+        else:
+            if scoop_count == 0 and _pink_ratio(image, PARFAIT_PLATE) >= .20:
+                return False
+            if _pink_ratio(image, ICE_CREAM_TRAY) < .11:
+                return False
+            scoop_box = (611, 490, 718, 626)
+            while scoop_count < 3:
+                if _pink_ratio(image, ICE_CREAM_TRAY) < .11:
+                    return False
+                before = _pink_ratio(image, scoop_box)
+                keys("2")
+                image = wait_for(lambda frame: _pink_ratio(frame, scoop_box) > before + .012, "未确认冰淇淋球落盘")
+                scoop_count += 1
+        time.sleep(.25)
+        keys("space")
+        time.sleep(.25)
+        record(f"prepared-{recipe}", refresh()[0])
+        return True
 
     def drag(snapshot, start, end):
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
@@ -654,7 +745,7 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
 
     def deliver(order, snapshot, before_count, start):
         slot = _customer_slot(order)
-        parfait = order.recipe == "标准芭菲"
+        parfait = order.recipe == PARFAIT
         counter_count = len(_counter_parfaits(snapshot[0])) if parfait and start != PREP_PLATE else 0
         def accepted(frame):
             remaining = sum(
@@ -663,6 +754,10 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
             )
             if remaining != before_count - 1:
                 return False
+            if order.recipe == TRIPLE_TOFU:
+                return _tofu_plate_state(frame)[1] == 0
+            if order.recipe == TRIPLE_SCOOP:
+                return _pink_ratio(frame, PARFAIT_PLATE) < .20
             if not parfait:
                 return True
             return (
@@ -679,7 +774,7 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
             "served-counter" if parfait and start != PREP_PLATE
             else "served-parfait" if parfait
             else "served-fish" if order.recipe == "鲷鱼烧"
-            else "served-tofu"
+            else f"served-{order.recipe}"
         )
         record(step, image)
 
@@ -699,7 +794,8 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
 
     record("initial", image)
     arrivals = {}
-    ready = False
+    ready = None
+    preparing = None
     delivered = 0
     grill_attempt = 0.0
     cooked_fish = set()
@@ -820,7 +916,11 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
                 groups.setdefault(_customer_slot(order), []).append(order)
             seen_at = time.monotonic()
             arrivals = {slot: arrivals.get(slot, seen_at) for slot in groups}
-            ready = ready and _pink_ratio(image, PARFAIT_PLATE) >= .20
+            if ready == TRIPLE_TOFU:
+                if _tofu_plate_state(image)[1] != 3:
+                    ready = None
+            elif ready and _pink_ratio(image, PARFAIT_PLATE) < .20:
+                ready = None
             stored = _counter_parfaits(image)
             red, blue, tofu = _stock_ratios(image)
             if _is_restock_mode(image):
@@ -832,16 +932,18 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
 
             rgb = _rgb(image)
             slots = sorted(groups, key=lambda slot: (arrivals[slot], _customer_patience(rgb, slot)))
-            pending_parfait = False
+            pending_plate = None
             pending_tofu = False
             handled = False
             for slot in slots:
                 for order in groups[slot]:
-                    parfait = order.recipe == "标准芭菲"
-                    pending_parfait |= parfait
+                    if pending_plate is None and order.recipe in PLATED_RECIPES:
+                        pending_plate = order.recipe
                     pending_tofu |= order.recipe == "油豆腐"
-                    if parfait:
-                        start = stored[0] if stored else PREP_PLATE if ready else None
+                    if order.recipe == PARFAIT:
+                        start = stored[0] if stored else PREP_PLATE if ready == PARFAIT else None
+                    elif order.recipe in PLATED_RECIPES:
+                        start = PREP_PLATE if ready == order.recipe else None
                     elif order.recipe == "鲷鱼烧":
                         ready_fish = next((i for i in sorted(cooked_fish) if grill[i] != "empty"), None)
                         start = (GRILL_CENTERS[ready_fish] / REFERENCE_WIDTH, .611) if ready_fish is not None else None
@@ -855,8 +957,9 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
                         delivered += 1
                         if order.recipe == "鲷鱼烧":
                             cooked_fish.discard(ready_fish)
-                        if parfait and start == PREP_PLATE:
-                            ready = False
+                        if order.recipe in PLATED_RECIPES and start == PREP_PLATE:
+                            ready = None
+                            scoop_count = 0
                         if len(groups[slot]) == 1:
                             arrivals.pop(slot, None)
                             if single_order:
@@ -874,19 +977,28 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
                 grill_attempt = time.monotonic() + 1
                 continue
             counter_drop = _free_counter_drop(stored)
-            if idle and ready and counter_drop is not None and available("store"):
+            if (idle or pending_plate not in (None, PARFAIT)) and ready == PARFAIT and counter_drop is not None and available("store"):
                 if attempt("store", "store", store_parfait, snapshot, stored, counter_drop, retry_delay=6):
-                    ready = False
+                    ready = None
                 continue
             # 空档剩约两份时提前补；有客人时只在缺对应配料的情况下补。
             fruit_low = red < .18 or blue < .28
-            needs_stock = (pending_parfait and not ready and not stored and fruit_low) or (pending_tofu and tofu < .12)
+            desired = preparing or pending_plate or (PARFAIT if idle else None)
+            needs_fruit = desired == PARFAIT and not ready and not stored and fruit_low
+            needs_tofu = (pending_tofu and tofu < .12) or (
+                desired == TRIPLE_TOFU and tofu < .27 and _tofu_plate_state(image)[1] < 3
+            )
             stock_ahead = idle and (red < .34 or blue < .48 or tofu < .22)
-            if (needs_stock or stock_ahead) and available("restock"):
+            if (needs_fruit or needs_tofu or stock_ahead) and available("restock"):
                 attempt("restock", "restock", restock, image)
-            elif (pending_parfait or idle) and not ready and not fruit_low and available("make"):
+            elif not ready and desired == PARFAIT and not fruit_low and available("make"):
                 if _pink_ratio(image, ICE_CREAM_TRAY) >= .11 and attempt("make", "make", make_parfait, image):
-                    ready = True
+                    ready = PARFAIT
+            elif not ready and desired in (TRIPLE_TOFU, TRIPLE_SCOOP) and available("make"):
+                preparing = desired
+                if attempt("make", "make", make_stacked_plate, image, desired, retry_delay=1.5):
+                    ready = desired
+                    preparing = None
             else:
                 time.sleep(.12)
     except ShiftEnded:
@@ -904,7 +1016,7 @@ def run_shift(directory: Path, single_order: bool, second: bool = False, *, targ
                 print(f"挑战失败，已确认出餐 {delivered} 份", file=sys.stderr)
                 return False
             time.sleep(.18)
-        raise RuntimeError("营业画面结束，未确认结算结果") from None
+        raise ShiftInterrupted("营业画面中断，未确认结算结果") from None
     finally:
         mixer_stop.set()
         if mixer_thread:
