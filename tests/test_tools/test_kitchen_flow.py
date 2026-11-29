@@ -60,6 +60,19 @@ class KitchenFlowTests(unittest.TestCase):
         ):
             self.assertEqual(kitchen_flow.identify_page(object()).action, "resume-after-exit-prompt")
 
+    def test_recognizes_the_heat_tutorial_prompt(self):
+        labels = {
+            kitchen_flow.FRIEND_INTRO_TITLE: "友人来访",
+            kitchen_flow.HEAT_INTRO_RULE: "入「火爆」状态。",
+        }
+        with (
+            patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
+            patch.object(kitchen_flow, "_is_progress_popup", return_value=False),
+            patch.object(kitchen_flow, "_recipe_guide_page", return_value=None),
+            patch.object(kitchen_flow, "_read_label", side_effect=lambda _, box: labels.get(box, "")),
+        ):
+            self.assertEqual(kitchen_flow.identify_page(object()).action, "heat-intro")
+
     def test_reacquires_the_game_using_the_configured_wait(self):
         snapshot = (1, (object(), None, None))
         live = kitchen_flow.KitchenPage("营业中", "run-shift", 4200)
