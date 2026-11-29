@@ -1207,6 +1207,10 @@ class Frame:
         return self.number(RANK_ENEMY, 999, local=True, badge=True)
 
     @cached_property
+    def lowest_rank(self) -> bool:
+        return self.match("screen/currency_wars/s2_lowest_rank.png", RANK_ENEMY, 0.9) is not None
+
+    @cached_property
     def rank_tier(self) -> int | None:
         tags = {int(match[1].upper().replace("O", "0")) for label in self.texts(RANK_TIER)
                 if (match := re.fullmatch(r"A([0-8O])(?:[^\d].*)?", label.text, re.IGNORECASE))}
