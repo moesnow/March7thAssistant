@@ -30,6 +30,7 @@ from tools.kitchen import (
     _read_label,
     _rgb,
     _save_sample,
+    _story_skip_confirm,
     _tofu_plate_state,
     _wait_for_game,
     advance_story,
@@ -357,6 +358,9 @@ def identify_page(image) -> KitchenPage:
             goal = _read_label(image, LIVE_GOAL)
             if goal.isdigit() and int(goal) in KNOWN_GOALS:
                 target = int(goal)
+            elif goal == "1400" and _read_label(image, (.870, .037, .91, .088)) == "400":
+                # 首关实拍里斜线被读作 1，再只读它右侧的三个数字。
+                target = 400
         return KitchenPage("营业中", "run-shift", target)
     if "神人点评" in _read_label(image, (.17, .09, .26, .15)):
         if len(_read_label(image, (.60, .70, .88, .79))) >= 3:
@@ -433,7 +437,7 @@ def _current_page(image) -> KitchenPage:
         guide_action = identify_home_guide(image)
         if guide_action is not None:
             return KitchenPage("首次开业指引", guide_action, chapter=1)
-    if page.name == "未识别画面" and _has_dialog_controls(image):
+    if page.name == "未识别画面" and (_has_dialog_controls(image) or _story_skip_confirm(image)):
         return KitchenPage("剧情对话", "story")
     return page
 

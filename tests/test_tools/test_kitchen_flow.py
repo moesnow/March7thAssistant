@@ -269,6 +269,16 @@ class KitchenSceneRecoveryTests(unittest.TestCase):
             labels[kitchen_flow.RECIPE_GUIDE_TITLE] = "友人来访"
             self.assertIsNone(kitchen_flow._recipe_guide_page(image))
 
+    def test_known_skip_confirmation_survives_restart(self):
+        image = Image.new("RGB", (1280, 720))
+        with (
+            patch.object(kitchen_flow, "identify_page", return_value=kitchen_flow.KitchenPage("未识别画面")),
+            patch.object(kitchen_flow, "_has_dialog_controls", return_value=False),
+            patch.object(kitchen_flow, "_story_skip_confirm", return_value=True) as confirm,
+        ):
+            self.assertEqual(kitchen_flow._current_page(image).action, "story")
+            confirm.assert_called_once_with(image)
+
     def test_story_detection_uses_only_the_supplied_frame(self):
         # 厨房流程离线分析过场时，禁止剧情检测另取桌面画面。
         from tasks.tool.autoplot._detector import SceneDetector
