@@ -21,6 +21,7 @@ class KitchenRecipeTests(unittest.TestCase):
 
                 self.assertEqual(stacked_ingredients(hsv, 111), ingredients)
                 hsv[:48] = (0, 0, 233)
+                hsv[4:23, 45:74] = (19, 190, 245)
                 self.assertEqual(stacked_ingredients(hsv, 111), ())
 
     def test_idle_stock_fills_two_parfaits_and_two_combinations(self):
@@ -43,6 +44,21 @@ class KitchenRecipeTests(unittest.TestCase):
         hsv[53:96, 41:91] = (0, 0, 234)
         hsv[16:59, 41:91] = (9, 70, 240)
         self.assertEqual(stacked_ingredients(hsv, 122), ())
+
+    def test_unlisted_pairs_are_generated_from_ingredients(self):
+        colors_and_sizes = {
+            TOFU: ((19, 190, 245), 42, 38),
+            FISH: ((12, 200, 226), 65, 34),
+            SCOOP: ((9, 70, 240), 49, 42),
+        }
+        for ingredients in product(colors_and_sizes, repeat=2):
+            with self.subTest(ingredients=ingredients):
+                hsv = np.full((145, 132, 3), (0, 0, 234), dtype=np.uint8)
+                for ingredient, bottom in zip(ingredients, (136, 91)):
+                    color, width, height = colors_and_sizes[ingredient]
+                    left = (hsv.shape[1] - width) // 2
+                    hsv[bottom - height:bottom, left:left + width] = color
+                self.assertEqual(stacked_ingredients(hsv, 122), ingredients)
 
     def test_touching_fish_above_a_vertical_fish(self):
         hsv = np.full((105, 110, 3), (0, 0, 234), dtype=np.uint8)

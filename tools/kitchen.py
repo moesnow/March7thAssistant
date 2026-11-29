@@ -32,6 +32,8 @@ LIVE_TARGET = (.836, .035, .938, .095)
 MIXER_LABEL = (.036, .739, .117, .784)
 RESULT_LABEL = (.438, .069, .613, .150)
 ICE_CREAM_TRAY = (225, 560, 321, 625)
+ICE_CREAM_TRAY_BACK = (224, 530, 365, 573)
+MAX_MIXER_HOLD = 7.2
 PARFAIT_PLATE = (630, 570, 682, 612)
 PREP_PLATE = (.515, .841)
 SERVING_COUNTER = (380, 386, 852, 520)
@@ -123,7 +125,7 @@ def _order_background(hsv):
     return (value > 165) & ((saturation < 35) | ((hue > 64) & (hue < 80) & (saturation < 110)))
 
 
-def _stacked_plates(hsv, origin, *, order_icon: bool) -> tuple[Order, ...]:
+def _stacked_plates(hsv, origin, *, order_icon: bool, partial: bool = False) -> tuple[Order, ...]:
     blue = cv2.inRange(hsv, (93, 62, 100), (132, 255, 255))
     _, _, regions, _ = cv2.connectedComponentsWithStats(blue)
     result = []
@@ -140,7 +142,10 @@ def _stacked_plates(hsv, origin, *, order_icon: bool) -> tuple[Order, ...]:
         orange = (hue >= 6) & (hue < 35) & (saturation > 105) & (value > 146)
         pink = ((hue < 20) | (hue > 166)) & (saturation >= 23) & (saturation < 135) & (value > 186)
         red = ((hue < 12) | (hue > 167)) & (saturation > 133) & (value > 113)
-        ingredients = stacked_ingredients(part, width) if orange.mean() > .06 else ()
+        ingredients = (
+            stacked_ingredients(part, width, physical=not order_icon, partial=partial)
+            if orange.mean() > .035 or partial else ()
+        )
         if ingredients == (TOFU, TOFU, TOFU):
             recipe = TRIPLE_TOFU
         elif ingredients:
@@ -153,7 +158,7 @@ def _stacked_plates(hsv, origin, *, order_icon: bool) -> tuple[Order, ...]:
                 recipe = UNKNOWN_PLATE
             else:
                 continue
-        elif order_icon and orange.mean() > .11:
+        elif order_icon and (orange.mean() > .075 or (orange.mean() > .035 and pink.mean() > .075)):
             recipe = UNKNOWN_PLATE
         elif not order_icon:
             recipe = UNKNOWN_PLATE
@@ -543,7 +548,7 @@ def _counter_position(x: float) -> int:
     return min(range(len(COUNTER_DROPS)), key=lambda index: abs(COUNTER_DROPS[index][0] - x))
 
 
-def _idle_recipe(stored: tuple[Order, ...], recent: deque[Recipe]) -> Recipe | None:
+def _idle_recipe(stored: tuple[Order, ...], recent: deque[Recipe], skipped=frozenset()) -> Recipe | None:
     recipes = [plate.recipe for plate in stored]
     if len(recipes) >= len(COUNTER_DROPS) + 1:
         return None
@@ -553,7 +558,7 @@ def _idle_recipe(stored: tuple[Order, ...], recent: deque[Recipe]) -> Recipe | N
         return None
     choices = [recipe for recipe, _ in Counter(recent).most_common()]
     choices.extend((TRIPLE_TOFU, TRIPLE_SCOOP))
-    return next((recipe for recipe in choices if recipe not in recipes), None)
+    return next((recipe for recipe in choices if recipe not in recipes and recipe not in skipped), None)
 
 
 def _counter_stock(image: Image.Image, third: bool) -> tuple[Order, ...]:
@@ -574,10 +579,10 @@ def _counter_stock(image: Image.Image, third: bool) -> tuple[Order, ...]:
     return tuple(result)
 
 
-def _prep_stack_recipe(image: Image.Image) -> Recipe | None:
+def _prep_stack_recipe(image: Image.Image, *, partial: bool = False) -> Recipe | None:
     hsv = cv2.cvtColor(_rgb(image)[490:655, 564:756], cv2.COLOR_RGB2HSV)
     return next(
-        (plate.recipe for plate in _stacked_plates(hsv, (564, 490), order_icon=False)
+        (plate.recipe for plate in _stacked_plates(hsv, (564, 490), order_icon=False, partial=partial)
          if abs(plate.x - PREP_PLATE[0]) < .05 and .76 <= plate.y <= .92),
         None,
     )
@@ -587,8 +592,6 @@ def _finished_prep_recipe(image: Image.Image) -> Recipe | None:
     if not _tofu_plate_state(image)[0]:
         return None
     stacked = _prep_stack_recipe(image)
-    if stacked is not None and stacked != UNKNOWN_PLATE:
-        return stacked
     hsv = cv2.cvtColor(_rgb(image)[524:635, 590:736], cv2.COLOR_RGB2HSV)
     hue, saturation, value = hsv.transpose(2, 0, 1)
     amber = (hue >= 6) & (hue <= 35) & (saturation >= 100) & (value >= 130)
@@ -603,6 +606,33 @@ def _finished_prep_recipe(image: Image.Image) -> Recipe | None:
         and blueberry[42:81, 97:139].mean() > .25
     ):
         return PARFAIT
+    return None if stacked == UNKNOWN_PLATE else stacked
+
+
+def _has_prep_ingredients(image: Image.Image) -> bool:
+    hsv = cv2.cvtColor(_rgb(image)[518:633, 600:725], cv2.COLOR_RGB2HSV)
+    hue, saturation, value = hsv.transpose(2, 0, 1)
+    warm = (hue < 37) & (saturation > 102) & (value > 120)
+    return bool(warm.mean() > .04 or _pink_ratio(image, PARFAIT_PLATE) >= .20)
+
+
+def _prep_ratios(image: Image.Image) -> tuple[float, float, float]:
+    hsv = cv2.cvtColor(_rgb(image)[474:639, 587:744], cv2.COLOR_RGB2HSV)
+    tofu = cv2.inRange(hsv, (18, 115, 170), (35, 255, 255))
+    fish = cv2.inRange(hsv, (4, 145, 150), (15, 255, 255))
+    hue, saturation, value = hsv.transpose(2, 0, 1)
+    pink = ((hue < 18) | (hue > 165)) & (saturation > 30) & (saturation < 127) & (value > 193)
+    return float(tofu.mean() / 255), float(fish.mean() / 255), float(pink.mean())
+
+
+def _discard_target(image: Image.Image) -> tuple[float, float] | None:
+    rgb = _rgb(image).astype(np.int16)
+    for x in (1151, 132):
+        red, green, blue = rgb[555:640, x - 43:x + 43].transpose(2, 0, 1)
+        white = (red > 219) & (green > 208) & (blue > 175) & (red - blue < 73)
+        background = (red - green > 34) & (red - blue > 24) & (green < 130) & (red < 220)
+        if .23 < white.mean() < .42 and white[25:35].mean() > .51 and background.mean() > .48:
+            return x / REFERENCE_WIDTH, 597 / REFERENCE_HEIGHT
     return None
 
 
@@ -749,20 +779,24 @@ def run_shift(
         if second:
             orders += tuple(Order(x, y, "鲷鱼烧") for x, y in fish_orders(image))
         if third:
-            stacked = _recognize_stacked_plates(image)
+            parfaits = tuple(order for order in orders if order.recipe == PARFAIT)
+            stacked = tuple(
+                plate for plate in _recognize_stacked_plates(image)
+                if not any(abs(plate.x - order.x) < .04 and abs(plate.y - order.y) < .035 for order in parfaits)
+            )
             orders = tuple(
                 order for order in orders
                 if not any(abs(order.x - plate.x) < .05 and -.115 <= order.y - plate.y <= .025 for plate in stacked)
             ) + stacked
         return orders
 
-    def keys(*names, duration=.07):
+    def keys(*names, duration=.07, grill_fill=True):
         for name in names:
             if win32gui.GetForegroundWindow() != hwnd:
                 raise GameNotForeground("游戏窗口不在前台，已停止操作")
             if auto.press_key(name, wait_time=duration) is False:
                 raise StepUnconfirmed(f"按键 {name} 未发送")
-            if name == "q":
+            if name == "q" and grill_fill:
                 log_progress("grill-fill")
             time.sleep(.055)
 
@@ -827,42 +861,64 @@ def run_shift(
 
     scoop_count = 0
     mixed_steps = 0
+    mixed_recipe = None
+    mixed_contents = None
+    ingredient_controls = {TOFU: ("e", 0, .025), FISH: ("q", 1, .040), SCOOP: ("2", 2, .023)}
+
+    def prep_matches(image, recipe):
+        if _finished_prep_recipe(image) == recipe:
+            return True
+        if not isinstance(recipe, tuple) or mixed_contents is None or recipe != mixed_contents[0]:
+            return False
+        return _has_prep_ingredients(image) and all(
+            abs(actual - confirmed) <= max(.027, .22 * confirmed)
+            for actual, confirmed in zip(_prep_ratios(image), mixed_contents[1])
+        )
 
     def make_mixed_plate(image, recipe):
-        nonlocal mixed_steps
+        nonlocal mixed_steps, mixed_recipe, mixed_contents
+        if mixed_recipe != recipe or not _has_prep_ingredients(image):
+            mixed_steps = 0
+            mixed_contents = None
+            mixed_recipe = recipe
         if not _tofu_plate_state(image)[0]:
-            if mixed_steps:
-                mixed_steps = 0
+            mixed_steps = 0
             keys("tab")
             image = wait_for(lambda frame: _tofu_plate_state(frame)[0], "未找到组合餐的餐盘")
+        visible = _prep_stack_recipe(image, partial=True)
+        if isinstance(visible, tuple) and recipe[:len(visible)] == visible:
+            mixed_steps = max(mixed_steps, len(visible))
+        elif not mixed_steps and _has_prep_ingredients(image):
+            raise StepUnconfirmed("盘内已有其他配料，不能继续按键")
+
         for ingredient in recipe[mixed_steps:]:
             if ingredient == FISH:
                 grill = grill_states(image)
-                slot = next((index for index in sorted(cooked_fish) if grill[index] != "empty"), None)
-                if slot is None:
+                if "ready" not in grill and not any(grill[index] != "empty" for index in cooked_fish):
                     return False
-                start = (GRILL_CENTERS[slot] / REFERENCE_WIDTH, .611)
-                drag(refresh(), start, PREP_PLATE)
-                image = wait_for(lambda frame: grill_states(frame)[slot] == "empty", "未确认鲷鱼烧离开烤位")
-                cooked_fish.discard(slot)
-            elif ingredient == SCOOP:
-                if _pink_ratio(image, ICE_CREAM_TRAY) < .11:
-                    return False
-                box = (611, 490, 718, 626)
-                before = _pink_ratio(image, box)
-                keys("2")
-                image = wait_for(lambda frame: _pink_ratio(frame, box) > before + .012, "未确认混合餐的冰淇淋球")
-            else:
-                box = (586, 480, 744, 643)
-                before = _gold_ratio(image, box)
-                keys("e")
-                image = wait_for(lambda frame: _gold_ratio(frame, box) > before + .025, "未确认混合餐的油豆腐")
+            elif ingredient == SCOOP and _pink_ratio(image, ICE_CREAM_TRAY) < .11:
+                return False
+            key, channel, threshold = ingredient_controls[ingredient]
+            before = _prep_ratios(image)[channel]
+            prefix = recipe[:mixed_steps + 1]
+            keys(key, grill_fill=False)
+            image = wait_for(
+                lambda frame: _prep_stack_recipe(frame, partial=True) == prefix
+                or _prep_ratios(frame)[channel] > before + threshold,
+                f"按 {key.upper()} 后未确认{ingredient}进盘",
+            )
+            if ingredient == FISH:
+                # Q 可能立即补上空槽，重新识别每条鱼的熟度。
+                cooked_fish.clear()
             mixed_steps += 1
-        # 任一配料拖拽失败或堆叠样式与订单不同，保留截图供定位。
-        wait_for(lambda frame: _prep_stack_recipe(frame) == recipe, "成品配料与组合订单不一致")
+            log_progress("ingredient-added", f"{key.upper()}：{ingredient}（{mixed_steps}/{len(recipe)}）")
         keys("space")
         time.sleep(.25)
-        record(f"prepared-{_recipe_text(recipe)}", refresh()[0])
+        image = refresh()[0]
+        if not _has_prep_ingredients(image):
+            raise StepUnconfirmed("组合餐完成后未确认盘里有配料")
+        mixed_contents = (recipe, _prep_ratios(image))
+        record(f"prepared-{_recipe_text(recipe)}", image)
         return True
 
     def make_stacked_plate(image, recipe):
@@ -913,6 +969,53 @@ def run_shift(
             raise StepUnconfirmed("拖拽未发送")
         time.sleep(.20)
 
+    def discard_stalled_plate(snapshot):
+        auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
+        start, probe = auto._window_points(PREP_PLATE, (.65, .84))
+
+        def require_point(point):
+            if win32gui.GetForegroundWindow() != hwnd:
+                raise GameNotForeground("丢弃半成品时游戏窗口不在前台")
+            if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
+                raise StepUnconfirmed("丢弃半成品的拖拽路径被遮挡")
+
+        require_point(start)
+        require_point(probe)
+        if auto.mouse_down(*start) is False:
+            raise StepUnconfirmed("未能拿起卡住的盘子")
+        dropped = False
+        try:
+            if auto.mouse_move(*probe) is False:
+                raise StepUnconfirmed("未能拖出垃圾桶")
+            deadline = time.monotonic() + 1.2
+            while time.monotonic() < deadline:
+                time.sleep(.14)
+                other, frame = capture_game()
+                if other != hwnd:
+                    raise GameNotForeground("拖动期间游戏窗口已变化")
+                target = _discard_target(frame[0])
+                if target is None:
+                    continue
+                auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = frame
+                (point,) = auto._window_points(target)
+                require_point(point)
+                if auto.mouse_move(*point) is False:
+                    raise StepUnconfirmed("未能移动到垃圾桶")
+                dropped = True
+                break
+            if not dropped:
+                raise StepUnconfirmed("拖起盘子后未确认垃圾桶")
+        finally:
+            try:
+                if not dropped and win32gui.GetForegroundWindow() == hwnd:
+                    if win32gui.GetAncestor(win32gui.WindowFromPoint(start), 2) == hwnd:
+                        auto.input_handler.mouse_move(*start)
+            finally:
+                auto.input_handler.mouse_up()
+        time.sleep(.25)
+        image = wait_for(lambda frame: not _has_prep_ingredients(frame), "未确认制作位已清空", 1.5)
+        record("discarded-stalled-plate", image)
+
     counter_recipes = {}
 
     def read_counter(image):
@@ -924,7 +1027,7 @@ def run_shift(
         )
 
     def store_plate(snapshot, stored, target, recipe):
-        if third and _finished_prep_recipe(snapshot[0]) != recipe:
+        if third and not prep_matches(snapshot[0], recipe):
             raise StepUnconfirmed("暂存位的餐品和待存成品不一致")
         drag(snapshot, PREP_PLATE, target)
         position = _counter_position(target[0])
@@ -943,7 +1046,7 @@ def run_shift(
         slot = _customer_slot(order)
         parfait = order.recipe == PARFAIT
         from_counter = _is_plated(order.recipe) and start != PREP_PLATE
-        if third and _is_plated(order.recipe) and not from_counter and _finished_prep_recipe(snapshot[0]) != order.recipe:
+        if third and _is_plated(order.recipe) and not from_counter and not prep_matches(snapshot[0], order.recipe):
             raise StepUnconfirmed("盘里的配料和当前订单不一致")
         counter_count = len(read_counter(snapshot[0])) if from_counter else 0
         def accepted(frame):
@@ -996,8 +1099,15 @@ def run_shift(
     ready = None
     next_station_check = 0.0
     preparing = None
+    preparing_until = 0.0
+    preparation_failures = Counter()
+    skipped_recipes = set()
+    blocked_plate = False
+    discard_failures = 0
+    idle_plate_since = 0.0
     recent_combos = deque(maxlen=16)
     visible_combos = set()
+    unknown_slots = set()
     delivered = 0
     grill_attempt = 0.0
     cooked_fish = set()
@@ -1008,15 +1118,18 @@ def run_shift(
     mixer_label_after = 0.0
     mixer_transfer_until = 0.0
     mixer_low_ratio = 0.0
+    mixer_started_at = 0.0
+    mixer_retry_after = 0.0
     mixer_last_batch = 0.0
     mixer_transfer_ratio = 0.0
     mixer_transfer_retry = 0.0
 
     def start_mixing(tray_ratio):
-        nonlocal mixer_thread, mixer_low_ratio
+        nonlocal mixer_thread, mixer_low_ratio, mixer_started_at
         import pyautogui
 
         mixer_low_ratio = tray_ratio
+        mixer_started_at = time.monotonic()
         mixer_errors.clear()
         mixer_stop.clear()
 
@@ -1030,7 +1143,7 @@ def run_shift(
                 pyautogui.keyDown("1")
                 pressed = True
                 log_progress("mixer-start")
-                while not mixer_stop.wait(.05):
+                while time.monotonic() - mixer_started_at < MAX_MIXER_HOLD and not mixer_stop.wait(.05):
                     if win32gui.GetForegroundWindow() != hwnd:
                         raise GameNotForeground("游戏窗口不在前台，已停止搅拌")
                     if pause_ctl.is_paused() or pause_ctl.stop_requested:
@@ -1050,12 +1163,13 @@ def run_shift(
 
     def update_mixer(image, rgb):
         nonlocal mixer_thread, mixer_ready, mixer_label_after, mixer_transfer_until
-        nonlocal mixer_low_ratio, mixer_last_batch, mixer_transfer_ratio, mixer_transfer_retry
+        nonlocal mixer_low_ratio, mixer_last_batch, mixer_transfer_ratio, mixer_transfer_retry, mixer_retry_after
         now = time.monotonic()
         tray_ratio = _pink_area(rgb, ICE_CREAM_TRAY)
         if mixer_thread and not mixer_thread.is_alive():
             mixer_thread.join()
             mixer_thread = None
+            mixer_retry_after = now + .25
             if mixer_errors:
                 if isinstance(mixer_errors[0], GameNotForeground):
                     raise mixer_errors[0]
@@ -1063,9 +1177,10 @@ def run_shift(
         if mixer_thread:
             mixer_low_ratio = min(mixer_low_ratio, tray_ratio)
             if tray_ratio >= .11 and tray_ratio > mixer_low_ratio + .14 and now - mixer_last_batch >= 1.2:
-                log_progress("ice-cream-batch", f"{mixer_low_ratio:.2f} → {tray_ratio:.2f}（持续搅拌）")
+                log_progress("ice-cream-batch", f"{mixer_low_ratio:.2f} → {tray_ratio:.2f}（自动转入）")
                 mixer_low_ratio = tray_ratio
                 mixer_last_batch = now
+                mixer_stop.set()
         if not mixer_transfer_until and now >= mixer_label_after:
             mixer_label_after = now + .35
             label = _read_label(image, MIXER_LABEL)
@@ -1097,6 +1212,8 @@ def run_shift(
         elif (
             not mixer_thread and not mixer_ready and not mixer_transfer_until
             and not _is_restock_mode(image)
+            and now >= mixer_retry_after and now - mixer_last_batch > 1
+            and (tray_ratio < .88 or _pink_area(rgb, ICE_CREAM_TRAY_BACK) < .74)
         ):
             start_mixing(tray_ratio)
 
@@ -1112,14 +1229,40 @@ def run_shift(
                 grill_visible, third = _kitchen_stations(image)
                 second = second or grill_visible
                 next_station_check = time.monotonic() + 1
+            orders = read_orders(image)
+            resumable_recipe = None
             if third and ready is None and preparing is None and not _is_restock_mode(image):
-                ready = _finished_prep_recipe(image)
+                visible = _prep_stack_recipe(image, partial=True)
+                if isinstance(visible, tuple):
+                    resumable_recipe = next(
+                        (order.recipe for order in orders if (
+                            isinstance(order.recipe, tuple) and order.recipe not in skipped_recipes
+                            and len(order.recipe) > len(visible) and order.recipe[:len(visible)] == visible
+                        )),
+                        None,
+                    )
+                recovered = _finished_prep_recipe(image)
+                if resumable_recipe is None and (
+                    not isinstance(recovered, tuple) or any(order.recipe == recovered for order in orders)
+                ):
+                    ready = recovered
                 if ready is not None:
+                    blocked_plate = False
+                    idle_plate_since = 0.0
                     keys("space")
                     image, region, scale = refresh()
                     snapshot = (image, region, scale)
                     record(f"recovered-{_recipe_text(ready)}", image)
-            orders = read_orders(image)
+                elif blocked_plate and not _has_prep_ingredients(image):
+                    blocked_plate = False
+                    discard_failures = 0
+                    log_progress("plate-cleared")
+                elif resumable_recipe is None and _has_prep_ingredients(image):
+                    idle_plate_since = idle_plate_since or time.monotonic()
+                    if time.monotonic() - idle_plate_since >= 10:
+                        blocked_plate = True
+                else:
+                    idle_plate_since = 0.0
             grill = grill_states(image) if second else ()
             for index, state in enumerate(grill):
                 if state == "empty":
@@ -1132,7 +1275,7 @@ def run_shift(
             seen_at = time.monotonic()
             arrivals = {slot: arrivals.get(slot, seen_at) for slot in groups}
             if isinstance(ready, tuple):
-                if _prep_stack_recipe(image) != ready:
+                if not prep_matches(image, ready):
                     ready = None
             elif ready == TRIPLE_TOFU:
                 if _tofu_plate_state(image)[1] != 3:
@@ -1163,9 +1306,12 @@ def run_shift(
                         identity = (slot, order.recipe)
                         if identity in current_combos and identity not in visible_combos:
                             recent_combos.append(order.recipe)
-                if any(order.recipe == UNKNOWN_PLATE for order in orders) and available("order-unknown"):
+                unresolved = {_customer_slot(order) for order in orders if order.recipe == UNKNOWN_PLATE}
+                unknown_slots.intersection_update(unresolved)
+                if unresolved - unknown_slots and available("order-unknown"):
                     record("unrecognized-combination", image)
                     retry_after["order-unknown"] = time.monotonic() + 5
+                    unknown_slots.update(unresolved)
                 visible_combos = current_combos
             pending_plate = None
             pending_tofu = False
@@ -1174,7 +1320,7 @@ def run_shift(
                 for order in groups[slot]:
                     if order.recipe == UNKNOWN_PLATE:
                         continue
-                    if pending_plate is None and _is_plated(order.recipe):
+                    if pending_plate is None and _is_plated(order.recipe) and order.recipe not in skipped_recipes:
                         pending_plate = order.recipe
                     pending_tofu |= order.recipe == "油豆腐"
                     if _is_plated(order.recipe):
@@ -1198,6 +1344,7 @@ def run_shift(
                                 ready = None
                                 scoop_count = 0
                                 mixed_steps = 0
+                                mixed_contents = None
                             else:
                                 counter_recipes.pop(_counter_position(start[0]), None)
                         if len(groups[slot]) == 1:
@@ -1210,9 +1357,21 @@ def run_shift(
                     break
             if handled:
                 continue
-            idle = not slots
+            if blocked_plate and ready is None and discard_failures < 2 and available("discard"):
+                if attempt("discard", "discard", discard_stalled_plate, snapshot, retry_delay=2):
+                    blocked_plate = False
+                    discard_failures = 0
+                    idle_plate_since = 0.0
+                    mixed_contents = None
+                else:
+                    discard_failures += 1
+                continue
+            idle = not any(order.recipe != UNKNOWN_PLATE and order.recipe not in skipped_recipes for order in orders)
             # 烤盘空位可提前制作，烤制在后台进行。
-            if second and "empty" in grill and time.monotonic() >= grill_attempt:
+            if (
+                second and "empty" in grill and time.monotonic() >= grill_attempt
+                and (not third or not _has_prep_ingredients(image) or not cooked_fish)
+            ):
                 keys(*(["q"] * grill.count("empty")))
                 grill_attempt = time.monotonic() + 1
                 continue
@@ -1222,11 +1381,12 @@ def run_shift(
                     ready = None
                     scoop_count = 0
                     mixed_steps = 0
+                    mixed_contents = None
                 continue
             # 空档剩约两份时提前补；有客人时只在缺对应配料的情况下补。
             fruit_low = red < .18 or blue < .28
-            idle_recipe = (_idle_recipe(stored, recent_combos) if third else PARFAIT) if idle and not ready else None
-            desired = preparing or pending_plate or idle_recipe
+            idle_recipe = (_idle_recipe(stored, recent_combos, skipped_recipes) if third else PARFAIT) if idle and not ready else None
+            desired = preparing or resumable_recipe or pending_plate or idle_recipe
             needs_fruit = desired == PARFAIT and not ready and not stored and fruit_low
             needs_tofu = (pending_tofu and tofu < .12) or (
                 (desired == TRIPLE_TOFU or isinstance(desired, tuple) and TOFU in desired)
@@ -1235,16 +1395,36 @@ def run_shift(
             stock_ahead = idle and (red < .34 or blue < .48 or tofu < .22)
             if (needs_fruit or needs_tofu or stock_ahead) and available("restock"):
                 attempt("restock", "restock", restock, image)
-            elif not ready and desired == PARFAIT and not fruit_low and available("make"):
+            elif not ready and not blocked_plate and desired == PARFAIT and not fruit_low and available("make"):
                 if _pink_ratio(image, ICE_CREAM_TRAY) >= .11 and attempt("make", "make", make_parfait, image):
                     ready = PARFAIT
-            elif not ready and desired is not None and desired != PARFAIT and _is_plated(desired) and available("make"):
-                preparing = desired
-                if attempt("make", "make", make_stacked_plate, image, desired, retry_delay=1.5):
+            elif (not ready and not blocked_plate and desired is not None and desired != PARFAIT
+                  and _is_plated(desired) and available("make")):
+                if preparing != desired:
+                    preparing = desired
+                    preparing_until = time.monotonic() + 15
+                try:
+                    prepared = make_stacked_plate(image, desired)
+                except StepUnconfirmed as error:
+                    prepared = False
+                    preparation_failures[desired] += 1
+                    record("retry-combination", refresh()[0], str(error))
+                if prepared:
                     ready = desired
                     preparing = None
-                elif not (scoop_count or mixed_steps or _tofu_plate_state(refresh()[0])[1]):
-                    preparing = None
+                    preparation_failures.pop(desired, None)
+                else:
+                    image = refresh()[0]
+                    if preparation_failures[desired] >= 2 or time.monotonic() >= preparing_until:
+                        skipped_recipes.add(desired)
+                        blocked_plate = _has_prep_ingredients(image)
+                        discard_failures = 0
+                        scoop_count = 0
+                        mixed_steps = 0
+                        mixed_contents = None
+                        preparing = None
+                        record("skip-combination", image, f"{_recipe_text(desired)}，继续处理其他订单")
+                    retry_after["make"] = time.monotonic() + 1.2
             else:
                 time.sleep(.12)
     except ShiftEnded:
