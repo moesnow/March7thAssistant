@@ -5,11 +5,16 @@ import argparse
 import re
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import cv2
+import numpy as np
+from PIL import Image
 
+from utils.image_utils import ImageUtils
 from tools.kitchen import (
     BRIEFING_START_LABEL,
     FRIEND_INTRO_TITLE,
@@ -101,6 +106,10 @@ def _score_target(text: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+class _PageActionUnconfirmed(RuntimeError):
+    """操作未确认，回到页面识别后再决定是否需要重试。"""
+
+
 def _click(snapshot, point) -> None:
     import win32gui
     from module.automation import auto
@@ -113,7 +122,7 @@ def _click(snapshot, point) -> None:
     if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
         raise RuntimeError("游戏窗口被遮挡，已停止操作")
     if not auto.click_element_with_pos((screen_point, screen_point), press_duration=.055):
-        raise RuntimeError("点击未发送")
+        raise _PageActionUnconfirmed("点击未发送")
 
 
 def _drag(snapshot, start, end, duration=.35) -> None:
@@ -122,13 +131,13 @@ def _drag(snapshot, start, end, duration=.35) -> None:
 
     hwnd, (image, region, scale) = snapshot
     if win32gui.GetForegroundWindow() != hwnd:
-        raise RuntimeError("游戏窗口不在前台，已停止操作")
+        raise GameNotForeground("游戏窗口不在前台，已停止操作")
     auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
     for screen_point in auto._window_points(start, end):
         if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
             raise RuntimeError("游戏窗口被遮挡，已停止操作")
     if not auto.drag_mouse(start, end, duration=duration, take_screenshot=False):
-        raise RuntimeError("拖拽未发送")
+        raise _PageActionUnconfirmed("拖拽未发送")
 
 
 def _recipe_guide_page(image) -> tuple[int, int] | None:
@@ -167,7 +176,7 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
         if win32gui.GetForegroundWindow() != hwnd:
             raise GameNotForeground("新菜谱教学期间游戏窗口不在前台")
         if auto.press_key(key, wait_time=.085) is False:
-            raise RuntimeError(f"新菜谱教学的 {key} 按键未发送")
+            raise _PageActionUnconfirmed(f"新菜谱教学的 {key} 按键未发送")
         deadline = time.monotonic() + 2
         confirmed = False
         while time.monotonic() < deadline:
@@ -179,7 +188,7 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
             if confirmed and visible:
                 return current
             confirmed = visible
-        raise RuntimeError(error)
+        raise _PageActionUnconfirmed(error)
 
     has_plate, tofu_count = _tofu_plate_state(snapshot[1][0])
     if not has_plate:
@@ -189,12 +198,16 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
             "e", lambda image: _tofu_plate_state(image)[1] == index, f"未确认第 {index} 块油豆腐落盘",
         )
         _save_sample(snapshot[1][0], directory / f"recipe-tofu-{index}.jpg")
-    if win32gui.GetForegroundWindow() != hwnd or auto.press_key("space", wait_time=.085) is False:
-        raise RuntimeError("豆豆豆教学未能添加白巧片")
+    if win32gui.GetForegroundWindow() != hwnd:
+        raise GameNotForeground("新菜谱教学期间游戏窗口不在前台")
+    if auto.press_key("space", wait_time=.085) is False:
+        raise _PageActionUnconfirmed("豆豆豆教学未能添加白巧片")
     time.sleep(.35)
     snapshot = capture_game()
-    if snapshot[0] != hwnd or not _tofu_intro_order(snapshot[1][0]):
-        raise RuntimeError("豆豆豆教学的订单已变化")
+    if snapshot[0] != hwnd:
+        raise RuntimeError("游戏窗口已变化，已停止教学操作")
+    if not _tofu_intro_order(snapshot[1][0]):
+        raise _PageActionUnconfirmed("豆豆豆教学的订单已变化")
     _drag(snapshot, PREP_PLATE, (.57, .445), duration=.3)
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
@@ -205,7 +218,7 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
         if not _tofu_intro_order(image) and _tofu_plate_state(image)[1] == 0:
             _save_sample(image, directory / "recipe-tofu-served.jpg")
             return
-    raise RuntimeError("游戏未确认豆豆豆教学出餐")
+    raise _PageActionUnconfirmed("游戏未确认豆豆豆教学出餐")
 
 
 def _upgrade_shop(log) -> None:
@@ -213,7 +226,7 @@ def _upgrade_shop(log) -> None:
     def shop_frame():
         snapshot = capture_game()
         if "店铺升级" not in _read_label(snapshot[1][0], SHOP_TITLE):
-            raise RuntimeError("店铺页面已变化，已停止升级操作")
+            raise _PageActionUnconfirmed("店铺页面已变化")
         return snapshot
 
     def leave_shop(reason):
@@ -300,14 +313,6 @@ def identify_page(image) -> KitchenPage:
     friend_intro = "友人来访" in _read_label(image, FRIEND_INTRO_TITLE)
     if is_kitchen_exit_prompt(image):
         return KitchenPage("退出经营提示", "resume-after-exit-prompt")
-    if not friend_intro and is_open_kitchen(image):
-        target = _score_target(_read_label(image, LIVE_SCORE)) or _score_target(_read_label(image, LIVE_SCORE_WIDE))
-        if target not in KNOWN_GOALS:
-            # 分隔符和右侧图标会干扰 OCR，单独截取目标数字复核。
-            goal = _read_label(image, LIVE_GOAL)
-            if goal.isdigit() and int(goal) in KNOWN_GOALS:
-                target = int(goal)
-        return KitchenPage("营业中", "run-shift", target)
     if _is_progress_popup(image):
         return KitchenPage("赶稿进度提示", "close-progress")
     prompt = _read_label(image, UPGRADE_PROMPT)
@@ -339,6 +344,14 @@ def identify_page(image) -> KitchenPage:
         if "烤盘" in _read_label(image, (.32, .60, .55, .68)) or "趁热" in fish_prompt or "熟了" in fish_prompt:
             return KitchenPage("鲷鱼烧教学", "fish-intro", 1200)
         return KitchenPage("友人来访")
+    if is_open_kitchen(image):
+        target = _score_target(_read_label(image, LIVE_SCORE)) or _score_target(_read_label(image, LIVE_SCORE_WIDE))
+        if target not in KNOWN_GOALS:
+            # 分隔符和右侧图标会干扰 OCR，单独截取目标数字复核。
+            goal = _read_label(image, LIVE_GOAL)
+            if goal.isdigit() and int(goal) in KNOWN_GOALS:
+                target = int(goal)
+        return KitchenPage("营业中", "run-shift", target)
     if "神人点评" in _read_label(image, (.17, .09, .26, .15)):
         if len(_read_label(image, (.60, .70, .88, .79))) >= 3:
             return KitchenPage("神人点评", "review-option")
@@ -377,13 +390,38 @@ def identify_page(image) -> KitchenPage:
     return KitchenPage("未识别画面")
 
 
+@cache
+def _dialog_template(path: str):
+    return ImageUtils.read_image(Path(__file__).resolve().parents[1] / path)
+
+
+def _has_dialog_controls(image: Image.Image) -> bool:
+    from tasks.tool.autoplot._config import Crop, Img, Threshold
+
+    for crop, templates, threshold in (
+        (Crop.DIALOG_START, Img.START, Threshold.START_MATCH),
+        (Crop.DIALOG_CONTINUE, (Img.CONTINUE,), Threshold.CONTINUE_MATCH),
+        (Crop.DIALOG_HIDE, (Img.HIDE,), Threshold.HIDE_MATCH),
+    ):
+        x, y, w, h = crop
+        box = (
+            round(x * image.width), round(y * image.height),
+            round((x + w) * image.width), round((y + h) * image.height),
+        )
+        # 沿用剧情识别的 1080p 模板，仅缩放原截图上对应的小区域。
+        region = image.crop(box).resize((round(w * 1920), round(h * 1080)), Image.Resampling.BILINEAR)
+        pixels = cv2.cvtColor(np.asarray(region.convert("RGB")), cv2.COLOR_RGB2BGR)
+        for path in templates:
+            score, _ = ImageUtils.scale_and_match_template(pixels, _dialog_template(path))
+            if score >= threshold:
+                return True
+    return False
+
+
 def _current_page(image) -> KitchenPage:
     page = identify_page(image)
-    if page.name == "未识别画面":
-        from tasks.tool.autoplot._detector import SceneDetector
-
-        if SceneDetector.is_dialog_scene():
-            return KitchenPage("剧情对话", "story")
+    if page.name == "未识别画面" and _has_dialog_controls(image):
+        return KitchenPage("剧情对话", "story")
     return page
 
 
@@ -418,7 +456,10 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
 
     last_action = None
     last_page = None
-    repeats = 0
+    attempts = Counter()
+    expected_result = None
+    retry_counted = False
+    stalled_since = None
     failed = 0
     interrupted = 0
     rounds = 0
@@ -460,13 +501,27 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
         elif action == "run-shift":
             target = target or page.target
 
+        if action is not None and action == expected_result:
+            # 营业和流程均已确认同一次结算，下一轮才能重新计算操作次数。
+            attempts.clear()
+            expected_result = None
+            retry_counted = False
+            stalled_since = None
+        if action is not None and attempts[action] >= 3:
+            if stalled_since is None:
+                stalled_since = time.monotonic()
+                log(f"操作 {action} 已执行三次，等待画面自行切换")
+            if time.monotonic() - stalled_since >= 5:
+                _save_sample(image, directory / "stalled-page.jpg")
+                raise RuntimeError(f"当前页面：{page.description()}，反复执行 {action} 仍未确认进展，已保存截图")
+            time.sleep(.35)
+            continue
         if action is None:
             if time.monotonic() - uncertain_since > (30 if opening else 20):
                 _save_sample(image, directory / "unknown-page.jpg")
                 raise RuntimeError(f"当前页面：{page.description()}，等待可执行操作超时，已保存截图")
             time.sleep(.25 if opening else .4)
             continue
-        repeats = repeats + 1 if action == last_action else 1
         if interrupted >= 2 and (
             action == "begin-shift" or (page.name == "主题店主页" and action == "open-briefing")
         ):
@@ -475,13 +530,10 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
             else:
                 _save_sample(image, directory / "interrupted-restart.jpg")
                 raise RuntimeError("同一关连续两次营业中断且未确认结算，已暂停重新开局，诊断截图已保存")
-        if repeats > 3 and action != "run-shift":
-            _save_sample(image, directory / "stalled-page.jpg")
-            raise RuntimeError(f"当前页面：{page.description()}，操作 {action} 多次执行后画面未变化")
 
         try:
             if action in PAGE_CLICKS:
-                if action == "result-retry" and failed >= 2:
+                if action == "result-retry" and not retry_counted and failed >= 2:
                     raise RuntimeError("连续两次重试未通过，已停止重试")
                 _click(snapshot, PAGE_CLICKS[action])
                 if action == "result-success":
@@ -493,7 +545,9 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                     fish_intro_done = False
                 elif action == "result-retry":
                     target = page.target or target
-                    failed += 1
+                    if not retry_counted:
+                        failed += 1
+                        retry_counted = True
                     interrupted = 0
                     opening = True
                     fish_intro_done = False
@@ -525,6 +579,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                     target=target, third=chapter == 3, detect_stations=True,
                 )
                 interrupted = 0
+                expected_result = "result-success" if success else "result-retry"
                 if success and target == 18888:
                     final_shift_cleared = True
                 elif not success:
@@ -541,12 +596,16 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
             _wait_for_game(wait_for_game)
             uncertain_since = time.monotonic()
             continue
+        except _PageActionUnconfirmed as error:
+            log(f"{error}，重新识别当前页面")
         except ShiftInterrupted as error:
             interrupted += 1
             log(f"{error}，重新识别当前页面")
 
         if page.guide_page is not None and action != last_action:
             _save_sample(image, directory / f"recipe-guide-{page.guide_page}.jpg")
+        attempts[action] += 1
+        stalled_since = None
         uncertain_since = time.monotonic()
         last_action = action
         log(action)

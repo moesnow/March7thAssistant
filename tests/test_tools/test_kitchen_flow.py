@@ -1,6 +1,9 @@
 import unittest
+from itertools import cycle, repeat
 from pathlib import Path
 from unittest.mock import mock_open, patch
+
+from PIL import Image
 
 from tools import kitchen_flow
 
@@ -39,6 +42,7 @@ class KitchenFlowTests(unittest.TestCase):
         with (
             patch.object(kitchen_flow, "is_open_kitchen", return_value=True),
             patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
+            patch.object(kitchen_flow, "_is_progress_popup", return_value=False),
             patch.object(kitchen_flow, "_read_label", side_effect=lambda _, box: labels.get(box, "")),
         ):
             self.assertEqual(kitchen_flow.identify_page(object()).target, 4200)
@@ -48,6 +52,7 @@ class KitchenFlowTests(unittest.TestCase):
         with (
             patch.object(kitchen_flow, "is_open_kitchen", return_value=True),
             patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
+            patch.object(kitchen_flow, "_is_progress_popup", return_value=False),
             patch.object(kitchen_flow, "_read_label", side_effect=lambda _, box: labels.get(box, "")),
         ):
             self.assertEqual(kitchen_flow.identify_page(object()).target, 5100)
@@ -163,3 +168,95 @@ class KitchenFlowTests(unittest.TestCase):
             kitchen_flow.PAGE_CLICKS["begin-shift"],
         ])
         self.assertEqual(save.call_args.args[1].name, "interrupted-restart.jpg")
+
+
+class KitchenSceneRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.elapsed = 0.
+        self.directory = Path("test-kitchen-flow")
+        self.enterContext(patch.object(Path, "mkdir"))
+        self.enterContext(patch.object(Path, "open", mock_open()))
+        self.enterContext(patch.object(kitchen_flow.time, "monotonic", side_effect=lambda: self.elapsed))
+        self.enterContext(patch.object(kitchen_flow.time, "sleep", side_effect=self.advance))
+        self.enterContext(patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))))
+        self.click = self.enterContext(patch.object(kitchen_flow, "_click"))
+        self.save = self.enterContext(patch.object(kitchen_flow, "_save_sample"))
+        self.shift = self.enterContext(patch.object(kitchen_flow, "run_shift"))
+
+    def advance(self, seconds):
+        self.elapsed += seconds
+
+    def run_pages(self, pages):
+        with patch.object(kitchen_flow, "_current_page", side_effect=pages):
+            kitchen_flow.run_flow(self.directory)
+
+    def test_two_alternating_pages_cannot_restart_clicks_forever(self):
+        home = kitchen_flow.KitchenPage("活动主页", "open-briefing")
+        briefing = kitchen_flow.KitchenPage("今日经营目标", "begin-shift")
+        with self.assertRaisesRegex(RuntimeError, "仍未确认进展"):
+            self.run_pages(cycle((home, briefing)))
+        self.assertEqual(self.click.call_count, 6)
+        self.assertLess(self.elapsed, 12)
+        self.assertEqual(self.save.call_args.args[1].name, "stalled-page.jpg")
+
+    def test_interrupted_takeovers_stop_after_three_without_a_result(self):
+        live = kitchen_flow.KitchenPage("营业中", "run-shift", 1200)
+        self.shift.side_effect = kitchen_flow.ShiftInterrupted("营业画面重新出现")
+        with self.assertRaisesRegex(RuntimeError, "仍未确认进展"):
+            self.run_pages(repeat(live))
+        self.assertEqual(self.shift.call_count, 3)
+        self.click.assert_not_called()
+
+    def test_popup_clears_while_waiting_and_hands_back_to_service(self):
+        popup = kitchen_flow.KitchenPage("退出经营提示", "resume-after-exit-prompt")
+        live = kitchen_flow.KitchenPage("营业中", "run-shift", 1200)
+        self.shift.side_effect = [kitchen_flow.ShiftInterrupted("出现弹窗"), _StartedShift]
+        with self.assertRaises(_StartedShift):
+            self.run_pages([live, popup, popup, popup, popup, kitchen_flow.KitchenPage("未识别画面"), live])
+        self.assertEqual(self.click.call_count, 3)
+        self.assertEqual(self.shift.call_count, 2)
+        self.save.assert_not_called()
+
+    def test_duplicate_result_clicks_do_not_count_as_failed_rounds(self):
+        failed = kitchen_flow.KitchenPage("经营失败", "result-retry", 800)
+        live = kitchen_flow.KitchenPage("营业中", "run-shift", 800)
+        self.shift.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "连续两次重试未通过"):
+            self.run_pages([failed, failed, failed, live, failed, failed, live, failed])
+        self.assertEqual(self.shift.call_count, 2)
+        self.assertEqual(self.click.call_count, 5)
+
+    def test_a_missed_click_rechecks_the_page_and_recovers(self):
+        briefing = kitchen_flow.KitchenPage("今日经营目标", "begin-shift", 800)
+        live = kitchen_flow.KitchenPage("营业中", "run-shift", 800)
+        self.click.side_effect = [kitchen_flow._PageActionUnconfirmed("点击未发送"), None]
+        self.shift.side_effect = _StartedShift
+        with self.assertRaises(_StartedShift):
+            self.run_pages([briefing, briefing, live])
+        self.assertEqual(self.click.call_count, 2)
+        self.shift.assert_called_once()
+
+    def test_visible_recipe_guide_takes_precedence_over_a_background_timer(self):
+        with (
+            patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
+            patch.object(kitchen_flow, "_is_progress_popup", return_value=False),
+            patch.object(kitchen_flow, "_read_label", return_value=""),
+            patch.object(kitchen_flow, "_recipe_guide_page", return_value=(1, 3)),
+            patch.object(kitchen_flow, "is_open_kitchen", return_value=True),
+        ):
+            self.assertEqual(kitchen_flow.identify_page(object()).action, "recipe-guide-1")
+
+    def test_story_detection_uses_only_the_supplied_frame(self):
+        # 厨房流程离线分析过场时，禁止剧情检测另取桌面画面。
+        from tasks.tool.autoplot._detector import SceneDetector
+
+        image = Image.new("RGB", (1920, 1080))
+        path = Path(kitchen_flow.__file__).resolve().parents[1] / "assets/images/share/plot/start.png"
+        with (
+            patch.object(kitchen_flow, "identify_page", return_value=kitchen_flow.KitchenPage("未识别画面")),
+            patch.object(SceneDetector, "is_dialog_scene", side_effect=AssertionError("另取截图")),
+            Image.open(path) as start,
+        ):
+            self.assertIsNone(kitchen_flow._current_page(image).action)
+            image.paste(start.convert("RGB"), (142, 47))
+            self.assertEqual(kitchen_flow._current_page(image).action, "story")
