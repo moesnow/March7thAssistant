@@ -12039,3 +12039,163 @@ def test_a820_unknown_saved_mode_never_resumes_or_settles(monkeypatch, world, ac
         world.war.start()
     assert not state.clicks and not state.keys
     play.assert_not_called()
+
+
+def recovered_supply_frame(centers, selected=(), *, read_count=True, read_borders=True, displayed_count=None):
+    image = CANVAS.copy()
+    draw = ImageDraw.Draw(image)
+    for x in centers:
+        draw.rectangle((x - 135, 293, x + 135, 595), fill=(16, 16, 20))
+    if read_borders:
+        for x in selected:
+            draw.line((x - 129, 778, x + 129, 778), fill="white", width=3)
+    entries = (("补给阶段", 961, 162), ("2-1", 470, 76))
+    if read_count:
+        count = len(selected) if displayed_count is None else displayed_count
+        entries += ((f"已选择{count}/2", 1683, 924),)
+    return Frame(image, labels(*entries))
+
+
+@pytest.mark.parametrize("configured_strategy", (policy.HIGH_ANAXA, policy.A820_ANAXA))
+@pytest.mark.parametrize("centers", (ui.SUPPLY_CENTERS, ui.SUPPLY_FOUR_CENTERS))
+@pytest.mark.parametrize("already_selected", (False, True))
+def test_supply_rechecks_all_columns_after_attempts_with_unreadable_counts(
+        monkeypatch, world, configured_strategy, centers, already_selected):
+    world.war.lineup = policy.LINEUPS[configured_strategy]
+    world.war.supply_stage = "2-1"
+    world.war.supply_required = 2
+    world.war.supply_layout = centers
+    world.war.supply_attempted = dict.fromkeys(centers)
+    selected = {centers[0]} if already_selected else set()
+    initial = recovered_supply_frame(centers, selected)
+    after = page(Page.BOARD, stage="2-1")
+
+    def click(state, point):
+        if point == (1692, 984):
+            assert len(selected) == 2
+            state.frame = after
+        else:
+            x, y = point
+            assert y == 566 and x in centers and x not in selected
+            selected.add(x)
+            state.frame = recovered_supply_frame(centers, selected)
+
+    state = drive(monkeypatch, world, initial, click)
+    assert world.war._choose(initial) is after
+    expected = [x for x in sorted(centers, key=lambda x: abs(x - 960))
+                if not already_selected or x != centers[0]][:2 - int(already_selected)]
+    assert state.clicks == [(Page.CHOICE, (x, 566)) for x in expected] + [(Page.CHOICE, (1692, 984))]
+    assert len(selected) == 2
+
+
+@pytest.mark.parametrize("entry", ("single", "loop", "takeover", "full_run"))
+@pytest.mark.parametrize("fault", ("stable", "count_late", "border_missed", "receipt_late", "retry_lost", "stop", "deadline"))
+def test_a820_supply_recovery_through_task_entries(monkeypatch, world, entry, fault):
+    world.cfg.currencywars_strategy = policy.A820_ANAXA
+    world.cfg.currencywars_unfinished_match = "resume"
+    world.cfg.currencywars_time_limit = 1
+    centers = ui.SUPPLY_CENTERS
+    lobby = home()
+    saved = mode(("继续进度", 1692, 961), ("标准博弈", 670, 155))
+    supply = recovered_supply_frame(centers)
+    result = page(Page.MATCH_RESULT, ("对局胜利", 960, 233), ("返回货币战争", 960, 899))
+    selected, cards = set(), []
+    seeded = missed_border = False
+    reads, pending_until, pending_count = 0, 0, 0
+    step = world.war._play_step
+
+    def recover_step(frame):
+        nonlocal seeded
+        if not seeded and frame.page == Page.CHOICE:
+            # 注入上一轮漏读计数、输入未生效留下的记录，再走真实选择与输入流程。
+            world.war.supply_stage = "2-1"
+            world.war.supply_required = 2
+            world.war.supply_layout = centers
+            world.war.supply_attempted = dict.fromkeys(centers)
+            seeded = True
+        return step(frame)
+
+    def capture(state):
+        nonlocal reads, missed_border
+        if not seeded or state.frame.page != Page.CHOICE:
+            return
+        reads += 1
+        borders = not (fault == "border_missed" and len(selected) == 1 and not missed_border)
+        missed_border |= not borders
+        state.frame = recovered_supply_frame(
+            centers, selected, read_count=not (fault == "count_late" and reads <= 3), read_borders=borders,
+            displayed_count=pending_count if fault == "receipt_late" and world.now[0] < pending_until else None,
+        )
+
+    def click(state, point):
+        nonlocal pending_until, pending_count
+        if state.frame is lobby:
+            assert point == (1600, 972)
+            state.frame = saved
+        elif state.frame is saved:
+            assert point == (1692, 961)
+            state.frame = supply
+        elif state.frame is result:
+            assert point == (960, 899)
+            state.frame = lobby
+        elif point == (1692, 984):
+            assert len(selected) == 2
+            state.frame = result
+        else:
+            x, y = point
+            assert y == 566 and x in centers and x not in selected
+            cards.append(x)
+            if fault == "retry_lost" and len(cards) == 1:
+                return False
+            pending_count, pending_until = len(selected), world.now[0] + 1.5
+            selected.add(x)
+            if fault == "stop":
+                task.pause_ctl.checkpoint.side_effect = RunStopRequested()
+            elif fault == "deadline":
+                world.now[0] = 60
+        return True
+
+    state = drive(monkeypatch, world, saved if entry == "takeover" else lobby, click, capture)
+    monkeypatch.setattr(world.war, "_play_step", recover_step)
+    monkeypatch.setattr(world.war, "_check_weekly_reward",
+                        lambda f: (f, (100 if world.war.result is True else 0, 100), False))
+    if entry == "full_run":
+        from tasks.daily import daily
+        monkeypatch.setattr(daily, "CurrencyWars", lambda: world.war)
+        run = daily.Daily._run_currency_wars
+    else:
+        run = lambda: world.war.start(resume=entry == "takeover", loop=entry == "loop")
+
+    if fault in ("stop", "deadline"):
+        with pytest.raises(RunStopRequested if fault == "stop" else task.CurrencyWarsBudgetExceeded):
+            run()
+        assert cards == [960] and world.war.result is None
+        assert (Page.CHOICE, (1692, 984)) not in state.clicks
+    else:
+        assert run() and world.war.result is True
+        assert cards == ([960, 605, 1315] if fault == "retry_lost" else [960, 605])
+        assert len(selected) == 2 and world.now[0] < 30
+        assert state.clicks[-2:] == [(Page.CHOICE, (1692, 984)), (Page.MATCH_RESULT, (960, 899))]
+    assert not state.keys
+    assert world.war.deadline is None
+    world.auto.drag_mouse.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ("known_attempts", "unreadable_count", "inconsistent_selection"))
+def test_a820_supply_recovery_waits_with_a_bound_when_cards_cannot_be_verified(monkeypatch, world, fault):
+    centers = ui.SUPPLY_CENTERS
+    world.war.lineup = policy.LINEUPS[policy.A820_ANAXA]
+    world.war.supply_stage = "2-1"
+    world.war.supply_required = 2
+    world.war.supply_layout = centers
+    world.war.supply_attempted = dict.fromkeys(centers, (0, 2) if fault == "known_attempts" else None)
+    initial = recovered_supply_frame(
+        centers, (960,) if fault == "inconsistent_selection" else (),
+        read_count=fault != "unreadable_count", read_borders=False,
+    )
+    state = drive(monkeypatch, world, initial)
+
+    with pytest.raises(task.CurrencyWarsPageBlocked, match="多次复核补给后仍无法继续"):
+        world.war._choose(initial)
+    assert not state.clicks and not state.keys
+    assert world.now[0] < 13

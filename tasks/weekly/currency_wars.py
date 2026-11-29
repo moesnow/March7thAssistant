@@ -5193,12 +5193,13 @@ class CurrencyWars:
             return (current, selected) if len(selected) == current[0] else None
 
         if a820:
-            centers = [label.point[0] for _, label, _ in self._a820_supply_order(frame, layout)]
+            centers = sorted(layout, key=lambda x: abs(x - 960))
+            fresh_centers = iter(label.point[0] for _, label, _ in self._a820_supply_order(frame, layout))
         else:
             choice = self._choice_option(frame) if not confirm(frame) else None
             preferred_x = choice.point[0] if choice else 960
             centers = sorted(layout, key=lambda x: abs(x - preferred_x))
-        fresh_centers = iter(centers)
+            fresh_centers = iter(centers)
         rechecked = set()
         selection = None
 
