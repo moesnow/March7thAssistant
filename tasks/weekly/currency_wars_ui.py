@@ -364,13 +364,15 @@ class Frame:
     def number(self, area: Area, upper: int, *, local=False, badge=False) -> int | None:
         pattern = r"\d{1,7}"
         if badge:
+            # 徽章装饰可能被读成数字间的小数点，例如 71 → [7.1]。
+            pattern = r"\d(?:\.?\d){0,6}"
             pattern = rf"(?:{pattern}|\[{pattern}\])"
         value = self.value(pattern, area)
         if value is None and local:
             value = self.read_local(area)
         if not value or not re.fullmatch(pattern, value):
             return None
-        number = int(value.strip("[]"))
+        number = int(value.strip("[]").replace(".", ""))
         return number if number <= upper else None
 
     def ratio(self, area: Area) -> tuple[int, int] | None:

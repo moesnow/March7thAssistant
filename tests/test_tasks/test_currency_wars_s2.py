@@ -2089,23 +2089,32 @@ def test_start_never_clicks_loading_screen(monkeypatch, world):
 
 
 @pytest.mark.parametrize("read_locally", (False, True))
-def test_overclock_starts_when_ocr_reads_the_enemy_rank_with_brackets(monkeypatch, world, read_locally):
+@pytest.mark.parametrize("raw,expected", (("72", 72), ("[72]", 72), ("[7.1]", 71), ("7.1", 71)))
+def test_overclock_starts_when_ocr_reads_the_enemy_rank_with_brackets(monkeypatch, world, read_locally, raw, expected):
     world.war.mode = "overclock"
     rank_labels = labels(("入画奇航", 151, 80), ("超频博弈", 155, 884),
                          ("A8财富造物主", 168, 321), ("[4]", 674, 965), ("开始对局", 1692, 966))
     if not read_locally:
-        rank_labels += labels(("[72]", 544, 965))
+        rank_labels += labels((raw, 544, 965))
     initial = Frame(CANVAS, rank_labels)
     if read_locally:
-        monkeypatch.setattr(initial, "read_local", lambda area: "[72]" if area == ui.RANK_ENEMY else None)
+        monkeypatch.setattr(initial, "read_local", lambda area: raw if area == ui.RANK_ENEMY else None)
     ready = page(Page.BOARD)
     state = drive(monkeypatch, world, initial, lambda s, _: setattr(s, "frame", ready))
 
     assert initial.page == Page.RANK
-    assert (initial.rank_tier, initial.enemy_rank, initial.rank_affixes) == (8, 72, 4)
-    assert initial.number(ui.RANK_ENEMY, 999) is None
+    assert (initial.rank_tier, initial.enemy_rank, initial.rank_affixes) == (8, expected, 4)
+    assert initial.number(ui.RANK_ENEMY, 999) == (expected if raw.isdecimal() and not read_locally else None)
     assert world.war._launch(initial, False) is ready
     assert state.clicks == [(Page.RANK, (1692, 966))]
+
+
+@pytest.mark.parametrize("raw", ("", "[]", "[7.1", "[7..1]", "71/4", "敌人71", "-71", "[100.0]"))
+def test_badge_number_rejects_unrelated_text_and_out_of_range_values(monkeypatch, raw):
+    frame = Frame(CANVAS, labels((raw, 544, 965)))
+    monkeypatch.setattr(frame, "read_local", lambda _: raw)
+    assert frame.enemy_rank is None
+    assert frame.number(ui.RANK_ENEMY, 999, local=True) is None
 
 
 def test_overclock_starts_on_its_rank_page_and_chooses_lowest(monkeypatch, world):
