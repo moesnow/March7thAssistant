@@ -2,17 +2,22 @@ import unittest
 from collections import deque
 from itertools import product
 
+import cv2
 import numpy as np
+from PIL import Image
 
 from tools.kitchen import (
     COUNTER_DROPS,
     PARFAIT,
     PREP_PLATE,
+    REFERENCE_HEIGHT,
+    REFERENCE_WIDTH,
     TRIPLE_SCOOP,
     UNKNOWN_PLATE,
     Order,
     _counter_can_store,
     _counter_fruit,
+    _finished_prep_recipe,
     _free_counter_drop,
     _idle_recipe,
 )
@@ -65,6 +70,19 @@ class KitchenRecipeTests(unittest.TestCase):
         self.assertFalse(_counter_fruit(hsv, 80, 75))
         hsv[50:76, 111:129] = (109, 180, 170)
         self.assertTrue(_counter_fruit(hsv, 80, 75))
+
+    def test_prep_accepts_blueberries_partly_covered_by_sparkle(self):
+        hsv = np.zeros((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), dtype=np.uint8)
+        hsv[555:635, 590:736] = (105, 110, 235)
+        hsv[570:612, 630:682] = (8, 70, 240)
+        hsv[562:629, 597:630] = (6, 180, 190)
+
+        def recipe():
+            return _finished_prep_recipe(Image.fromarray(cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)))
+
+        self.assertNotEqual(recipe(), PARFAIT)
+        hsv[566:605, 687:696] = (109, 180, 170)
+        self.assertEqual(recipe(), PARFAIT)
 
     def test_two_ingredients_with_a_scoop_over_tofu(self):
         hsv = np.full((145, 132, 3), (0, 0, 234), dtype=np.uint8)
