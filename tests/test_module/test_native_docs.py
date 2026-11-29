@@ -162,6 +162,31 @@ def test_sample_blocks_inline_marks_and_fallback():
         table.align = ()
 
 
+def test_table_status_annotations_keep_text_styles_and_links(tmp_path):
+    path = tmp_path / "status.md"
+    path.write_text("""| 支持情况 |
+| --- |
+| ✅（ADB） |
+| ✔️ (Termux) |
+| ❌（不支持） |
+| ⚠️（部分支持） |
+| **✅**（**[安卓版](https://example.org/android)**） |
+| [✅（链接）](https://example.org/status) |
+| 普通说明 ✅ |
+""", encoding="utf-8")
+    doc = load_file(path)
+    assert not doc.degraded
+    table = next(b for b in doc.blocks if isinstance(b, Table))
+    cells = [row[0] for row in table.rows]
+    assert [isinstance(cell[0], Status) for cell in cells] == [True] * 5 + [False] * 2
+    assert [cell[0].value for cell in cells[:5]] == ["yes", "yes", "no", "partial", "yes"]
+    assert [inline_text(cell) for cell in cells[:5]] == [
+        "✅（ADB）", "✔️ (Termux)", "❌（不支持）", "⚠️（部分支持）", "✅（安卓版）"]
+    assert any(isinstance(s, Text) and s.bold and s.link == Link("external", "https://example.org/android")
+               for s in cells[4])
+    assert cells[5][0].link == Link("external", "https://example.org/status")
+
+
 @pytest.mark.parametrize("raw,kind,target", [
     ("/assets/docs/Android.md", "doc", "doc:Android"), ("./FAQ.md", "doc", "doc:FAQ"),
     ("FAQ_en_US.md", "doc", "doc:FAQ"), ("doc:FAQ", "doc", "doc:FAQ"),
@@ -192,8 +217,9 @@ def test_registry_doc_links_and_canonical_button_labels(lang):
     doc = load_document("Tutorial", lang)
     paths = [s for b in walk_blocks(doc.blocks) for s in block_spans(b) if isinstance(s, SettingPath)]
     if lang in ("zh_CN", "zh_TW"):
-        assert len(paths) == 29
-        assert {"setting:game_path", "setting:refresh_hour", "run:schedule", "setting:setup_wizard"} <= {s.target for s in paths}
+        assert len(paths) == 31
+        assert {"category:run_mode", "setting:game_path", "setting:refresh_hour",
+                "run:schedule", "setting:setup_wizard"} <= {s.target for s in paths}
     for s in paths:
         kind, name, anchor = parse_link(s.target)
         if kind in ("setting", "task") and (kind == "setting" or anchor):
@@ -299,6 +325,16 @@ def test_restore_view_across_two_translations_with_different_revisions():
     assert traditional and english and traditional != english
     assert resolve_anchor(source_for("Tutorial", "en_US"), traditional, written_language="zh_TW") == english
     assert resolve_anchor(source_for("Tutorial", "zh_TW"), english, written_language="en_US") == traditional
+
+
+@pytest.mark.parametrize("language", ["en_US", "ja_JP", "ko_KR"])
+def test_faq_language_switch_skips_untranslated_multi_account_question(language):
+    original = next(h for h in outline(source_for("FAQ", "zh_CN")) if h.title == "Q：完整运行的作用是什么")
+    translated = [h for h in outline(source_for("FAQ", language)) if h.level == 3][6]
+    assert localized_anchor("FAQ", original.anchor, language) == translated.anchor
+    assert resolve_anchor(source_for("FAQ", "zh_CN"), translated.anchor,
+                          written_language=language) == original.anchor
+    assert localized_anchor("FAQ", "Q：命令行 m7a.exe 和 AI 助手能多账号吗？", language) == ""
 
 
 def test_bare_breadcrumb_keeps_surrounding_prose_and_unknown_submenu(tmp_path):

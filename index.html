@@ -609,7 +609,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       <article class="card">
         <span class="ic"><svg class="i"><use href="#i-clock"/></svg></span>
         <h3>定时开工，做完收工</h3>
-        <p>任务刷新或体力回满时自动启动，也能开机自启；完成后可以声音提醒、关闭游戏或者关机。</p>
+        <p>任务刷新或体力回满时自动启动，也能开机自启，本地客户端的多个账号还能按顺序轮流。完成后可以声音提醒、关闭游戏或者关机。</p>
       </article>
       <article class="card">
         <span class="ic"><svg class="i"><use href="#i-bell"/></svg></span>
@@ -629,7 +629,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       <article class="card">
         <span class="ic"><svg class="i"><use href="#i-tool"/></svg></span>
         <h3>实用工具箱</h3>
-        <p>抽卡记录导出（UIGF / SRGF）、自动对话、解锁帧率、触屏模式，以及多账号切换。</p>
+        <p>抽卡记录导出（UIGF / SRGF）、自动对话、解锁帧率和触屏模式。</p>
       </article>
     </div>
   </div>
@@ -679,6 +679,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       <div class="cta">
         <a class="btn btn-primary" href="#download" data-tab="t-and"><svg class="i"><use href="#i-down"/></svg>下载安卓版</a>
         <a class="btn btn-ghost" href="/docs/#/assets/docs/Android"><svg class="i"><use href="#i-book"/></svg>安卓版教程</a>
+        <a class="btn btn-ghost" href="/docs/#/assets/docs/Shizuku"><svg class="i"><use href="#i-shield"/></svg>Shizuku 激活教程</a>
       </div>
     </div>
 
@@ -739,13 +740,14 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 <pre><code>.\m7a.exe --status                    <i># 安装、配置与运行状态（JSON）</i>
 .\m7a.exe --list --json               <i># 全部任务</i>
 .\m7a.exe daily --after-finish None   <i># 运行每日实训</i>
+.\m7a.exe main --account all          <i># 多个账号轮流完整运行</i>
 .\m7a.exe --follow latest             <i># 查看最近一次运行</i></code></pre>
         </div>
       </div>
 
       <ul class="caps">
         <li><svg class="i"><use href="#i-box"/></svg><div><strong>安装与更新</strong>下载官方版本并校验 SHA-256，已有安装会直接复用</div></li>
-        <li><svg class="i"><use href="#i-term"/></svg><div><strong>运行任务</strong>完整运行、每日实训、清体力、差分宇宙……实时回传输出</div></li>
+        <li><svg class="i"><use href="#i-term"/></svg><div><strong>运行任务</strong>完整运行、每日实训、清体力……可以指定账号或多账号轮流，实时回传输出</div></li>
         <li><svg class="i"><use href="#i-gear"/></svg><div><strong>修改设置</strong>按配置说明改体力计划、定时任务与消息推送</div></li>
         <li><svg class="i"><use href="#i-info"/></svg><div><strong>排查问题</strong>读取运行记录、日志与失败截图，对照常见问题处理</div></li>
       </ul>
@@ -953,7 +955,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       </details>
       <details>
         <summary>运行的时候还能用电脑吗？</summary>
-        <div><p>可以。本地游戏默认使用前台模式，运行期间请不要动电脑；在「设置 → 杂项 → 本地操作模式」切换为后台后，游戏窗口留在其他窗口后面也能运行（点击时会短暂借用鼠标，游戏窗口不能最小化）。也可以开启云·星穹铁道的无窗口模式（锄大地、模拟宇宙除外），或者使用远程本地多用户桌面。详见 <a href="/docs/#/assets/docs/Background">后台运行</a>。</p></div>
+        <div><p>可以。本地游戏默认使用前台模式，运行期间请不要动电脑；在「设置 → 运行方式 → 本地操作模式」切换为后台后，游戏窗口留在其他窗口后面也能运行（点击时会短暂借用鼠标，游戏窗口不能最小化）。Windows 专业版、企业版还可以使用<a href="/docs/#/assets/docs/DesktopTwin">桌面分身</a>（实验性），让游戏和小助手在独立的 Windows 桌面里运行，完全不占用键鼠。也可以开启云·星穹铁道的无窗口模式（锄大地、模拟宇宙除外），或者使用远程本地多用户桌面。详见 <a href="/docs/#/assets/docs/Background">后台运行</a>。</p></div>
       </details>
       <details>
         <summary>以后怎么更新？</summary>

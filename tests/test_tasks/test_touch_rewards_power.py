@@ -160,6 +160,86 @@ def test_touch_power_reentry_search(monkeypatch, start_page, target_page, panel_
     assert drags == expected_drags
 
 
+@pytest.mark.parametrize(("kind", "name"), [
+    (power.ECHO, "铁骸的锈冢"),
+    (power.CAVERN, "密伶之径"),
+    (power.CRIMSON_CALYX, "支援舱段"),
+    (power.ORNAMENT, "浴火钢心"),
+])
+def test_touch_entry_confirms_the_target_title_after_transition(monkeypatch, kind, name):
+    """副本图标不可靠时，等待转场并处理传送提示，只识别一次确认成功的副本名。"""
+    auto = Mock()
+    nav = Mock(current_screen=None)
+    enter = Mock()
+    confirm = Mock(return_value=True)
+    attempts = 0
+    now = 0.0
+    title = power.get_raw_instance_names()[kind][name] if kind == power.CRIMSON_CALYX else name
+    crop = power.ORNAMENT_TITLE if kind == power.ORNAMENT else power.INSTANCE_TITLE
+
+    def locate(text, mode, **kwargs):
+        nonlocal attempts
+        assert mode == "text", "进入副本应直接读取副本标题"
+        if text == title:
+            assert kwargs["crop"] == crop
+            attempts += 1
+            return attempts >= 3
+        assert kwargs["crop"] == power.DIALOG
+        return attempts == 1
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    auto.find_element.side_effect = locate
+    monkeypatch.setattr(power, "auto", auto)
+    monkeypatch.setattr(power, "screen", nav)
+    monkeypatch.setattr(power, "_click_instance_entry", enter)
+    monkeypatch.setattr(power, "_click_text", confirm)
+    monkeypatch.setattr("utils.wait.time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+
+    power._enter_instance(kind, name)
+
+    assert attempts == 3
+    assert nav.current_screen == power.INSTANCES[kind][0]
+    enter.assert_called_once_with(kind, name)
+    confirm.assert_called_once_with("确认", power.DIALOG_CONFIRM)
+    nav.check_screen.assert_not_called()
+
+
+@pytest.mark.parametrize("stop", [False, True], ids=["title-unavailable", "user-stop"])
+def test_touch_entry_does_not_accept_an_unconfirmed_title(monkeypatch, stop):
+    auto = Mock()
+    nav = Mock(current_screen=None)
+    enter = Mock()
+    now = 0.0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def locate(*args, **kwargs):
+        if stop:
+            raise RunStopRequested()
+        return None
+
+    auto.find_element.side_effect = locate
+    monkeypatch.setattr(power, "auto", auto)
+    monkeypatch.setattr(power, "screen", nav)
+    monkeypatch.setattr(power, "_click_instance_entry", enter)
+    monkeypatch.setattr(power, "ENTRY_TIMEOUT", 2)
+    monkeypatch.setattr("utils.wait.time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+
+    error = RunStopRequested if stop else power.PowerError
+    with pytest.raises(error):
+        power._enter_instance(power.ECHO, "铁骸的锈冢")
+
+    assert nav.current_screen is None
+    enter.assert_called_once_with(power.ECHO, "铁骸的锈冢")
+    auto.click_element.assert_not_called()
+    auto.click_element_with_pos.assert_not_called()
+
+
 @pytest.mark.parametrize(("requested", "available", "stock", "batch"), [
     (6, 174, 10, (6, 0, 6)),
     (6, 174, 4, (6, 80, 4)),
@@ -274,8 +354,10 @@ def test_touch_power_supplement_keeps_the_callers_frame_retry_window(monkeypatch
             return False
         return frame, (0, 0, 1280, 720), 1
 
-    def find(target, kind, **_kwargs):
+    def find(target, kind, *_args, **_kwargs):
         capture.take_screenshot()
+        if kind == "image" and page == "supplement":
+            return ((490, 291), (566, 363))
         if kind == "crop" or page == "supplement":
             return target
 
@@ -287,7 +369,7 @@ def test_touch_power_supplement_keeps_the_callers_frame_retry_window(monkeypatch
             page = "guide3"
 
     clock = SimpleNamespace(monotonic=lambda: now, sleep=sleep)
-    auto = Mock(find_element=Mock(side_effect=find), click_element_with_pos=Mock(side_effect=click))
+    auto = Mock(screenshot=frame, find_element=Mock(side_effect=find), click_element_with_pos=Mock(side_effect=click))
     stock = Mock(return_value=0)
     cfg = SimpleNamespace(
         power_plan=[[power.GOLDEN_CALYX, "回忆之蕾", 3]], power_plan_keep=False, power_plan_continue=False,
@@ -493,7 +575,7 @@ def test_touch_repeat_requires_battle_evidence_without_observing_pause(monkeypat
             return frame == "victory"
         return False
 
-    auto = Mock(find_element=Mock(side_effect=find))
+    auto = Mock(find_element=Mock(side_effect=find), screenshot=Image.new("RGB", (140, 42)))
     monkeypatch.setattr(power, "auto", auto)
     monkeypatch.setattr(power, "_check_popup", Mock())
     monkeypatch.setattr(power, "battle_speed_visible", lambda _: frame == "battle")
@@ -982,11 +1064,23 @@ def test_sms_pending_thread_accepts_sticker_reply(monkeypatch):
     auto.click_element_with_pos.assert_called_once_with(sticker, offset=(55, 62))
 
 
+def _supplement_auto():
+    auto = Mock(screenshot=SimpleNamespace(width=1280))
+
+    def find(target, kind, *_args, **_kwargs):
+        if kind == "image":
+            x = 528 if target.endswith("/reserve.png") else 640
+            return ((x - 38, 291), (x + 38, 363))
+        return target if target != "获得物品" else None
+
+    auto.find_element.side_effect = find
+    return auto
+
+
 @pytest.mark.parametrize("stocks,after", [([630], 620), ([630], 380), ([0, 7], 440)])
 def test_supplement_uses_maximum_and_accepts_the_actual_balance(monkeypatch, stocks, after):
     cfg = SimpleNamespace(use_reserved_trailblaze_power=True, use_fuel=True)
-    auto = Mock()
-    auto.find_element.side_effect = lambda label, *_args, **_kwargs: label if label != "获得物品" else None
+    auto = _supplement_auto()
     read = Mock(side_effect=stocks)
     monkeypatch.setattr(supplement, "read_number", read)
     navigate = Mock(check_screen=Mock(return_value=True))
@@ -1002,8 +1096,7 @@ def test_supplement_uses_maximum_and_accepts_the_actual_balance(monkeypatch, sto
 @pytest.mark.parametrize("after", [80, power.PowerError("未能确认当前开拓力")])
 def test_supplement_reuses_previous_budget_without_resending_unconfirmed_exchange(monkeypatch, after):
     cfg = SimpleNamespace(use_reserved_trailblaze_power=True, use_fuel=False)
-    auto = Mock()
-    auto.find_element.side_effect = lambda label, *_args, **_kwargs: label if label != "获得物品" else None
+    auto = _supplement_auto()
     screen = Mock(check_screen=Mock(return_value=True))
     read_balance = Mock(side_effect=[after])
     stock = Mock(side_effect=[30])

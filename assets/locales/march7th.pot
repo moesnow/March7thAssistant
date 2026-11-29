@@ -3219,8 +3219,13 @@ msgstr ""
 msgid "AI 助手"
 msgstr ""
 
-#: app/setting_interface.py:2534
+#: module/search/setting_text.py:43
 msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作三月七小助手"
+msgstr ""
+
+#: app/content/settings/about.py
+#, python-brace-format
+msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作{name}"
 msgstr ""
 
 #: app/setting_interface.py:2537
@@ -6485,6 +6490,10 @@ msgstr ""
 msgid "游戏需要手动登录，请在 Android 实体屏或模拟器中完成登录后重试"
 msgstr ""
 
+#: module/game/adb_transport.py:496
+msgid "未能唤醒 Android 设备，请检查设备电源状态后重试"
+msgstr ""
+
 #: module/game/adb.py:152
 msgid "Android 游戏进程已退出，请检查游戏与设备的后台设置后重试"
 msgstr ""
@@ -6945,8 +6954,7 @@ msgstr ""
 
 #: app/tools/adb_service.py:145
 msgid ""
-"安装 Android Platform-Tools 并把它加入 PATH，或在“高级设置”里指定 adb 的位置。装有 MuMu "
-"等模拟器时会自动使用模拟器自带的 adb。"
+"安装 Android Platform-Tools 并把它加入 PATH，或在“高级设置”里指定 adb 的位置，也可以选模拟器自带的 adb。"
 msgstr ""
 
 #: app/tools/adb_service.py:147
@@ -8280,10 +8288,6 @@ msgstr ""
 
 #: module/overview/cards.py:24
 msgid "支援礼盒"
-msgstr ""
-
-#: module/overview/cards.py:24
-msgid "试用姬子"
 msgstr ""
 
 #: module/overview/labels.py:8
@@ -9770,6 +9774,10 @@ msgstr ""
 msgid "Termux 安卓部署"
 msgstr ""
 
+#: module/docs/catalog.py:31
+msgid "Shizuku 激活教程"
+msgstr ""
+
 #: app/help_interface.py:41
 msgid "搜索帮助文档"
 msgstr ""
@@ -10850,10 +10858,6 @@ msgstr ""
 msgid "多账号轮流"
 msgstr ""
 
-#: app/content/account_model.py:234
-msgid "多账号轮流仅支持 Windows 本地客户端，当前按单账号运行"
-msgstr ""
-
 #: app/accounts/panel.py:56
 msgid "多账号轮流运行"
 msgstr ""
@@ -10864,10 +10868,6 @@ msgstr ""
 
 #: app/run/history.py:253
 msgid "失败和异常"
-msgstr ""
-
-#: module/accounts/differences.py:86
-msgid "姬子试用"
 msgstr ""
 
 #: module/accounts/reasons.py:5
@@ -10994,16 +10994,8 @@ msgstr ""
 msgid "找不到指定账号"
 msgstr ""
 
-#: app/accounts/empty.py:79
-msgid "把登录保存下来，换号时不用重新登录；保存两个以上就可以按顺序轮流运行。只支持本地客户端。"
-msgstr ""
-
 #: app/accounts/detail.py:165
 msgid "把这个账号的登录信息写回游戏，需要先退出游戏"
-msgstr ""
-
-#: app/accounts/panel.py:73
-msgid "拖动调整顺序。一个账号失败后会记录原因并继续下一个账号，全部结束后合并发送一条通知。多账号只支持本地客户端。"
 msgstr ""
 
 #: module/accounts/differences.py:86
@@ -12380,4 +12372,296 @@ msgstr ""
 
 #: app/content/run_models.py:377
 msgid "复制定时计划"
+msgstr ""
+
+#: app/content/tasks/assets.py:67
+msgid "缺乏维护，已禁用"
+msgstr ""
+
+#: app/tools/desktop_twin.py:772
+msgid "调整并重试"
+msgstr ""
+
+#: app/tools/desktop_twin.py:774
+msgid "恢复原验证设置"
+msgstr ""
+
+#: app/tools/desktop_twin.py:843
+msgid "Windows 当前使用“仅来宾”验证，可能导致分身登录失败。调整为“经典”后将按实际账户验证，也会影响本机共享资源的访问方式。"
+msgstr ""
+
+#: app/tools/desktop_twin.py:883
+msgid "无法调整账户验证设置，请以管理员身份运行小助手；若电脑受组织管理，请联系管理员。"
+msgstr ""
+
+#: app/tools/desktop_twin.py:886
+msgid "无法调整账户验证设置：{error}"
+msgstr ""
+
+#: app/tools/desktop_twin.py:896
+msgid "恢复原验证设置？"
+msgstr ""
+
+#: app/tools/desktop_twin.py:897
+msgid "将恢复为“仅来宾”验证方式，桌面分身可能再次无法连接。"
+msgstr ""
+
+#: app/tools/desktop_twin.py:907
+msgid "无法恢复账户验证设置：{error}"
+msgstr ""
+
+#: app/tools/desktop_twin_policy.py:32
+msgid "账户验证设置正在其他窗口中调整，请稍后重试。"
+msgstr ""
+
+#: app/tools/desktop_twin_policy.py:67
+msgid "账户验证设置已在其他位置更改，请在 Windows 安全策略中核对。"
+msgstr ""
+
+#: app/tools/desktop_twin_policy.py:78
+msgid "账户验证设置未生效，可能受组织策略管理，请联系管理员。"
+msgstr ""
+
+#: app/tools/desktop_twin_policy.py:90
+msgid "恢复记录有误，请在 Windows 安全策略中检查账户验证设置。"
+msgstr ""
+
+#: app/accounts/detail.py:241
+msgid "还没有填写。填游戏登录框里显示的账号，例如 138******66。"
+msgstr ""
+
+#: app/accounts/detail.py:243
+msgid "这条登录记录已失效。在游戏里重新登录这个账号，退出时选「退出并保留登录记录」。"
+msgstr ""
+
+#: app/accounts/detail.py:245
+msgid "换号时在游戏登录框里选「{hint}」这条登录记录"
+msgstr ""
+
+#: app/accounts/detail.py:246
+msgid "登录记录中的账号"
+msgstr ""
+
+#: app/accounts/detail.py:248
+msgid "填写"
+msgstr ""
+
+#: app/accounts/detail.py:255
+msgid "这是改用游戏登录记录之前保存的，可能已经过期。在游戏里登录这个账号，完全进入游戏后点「重新保存」。"
+msgstr ""
+
+#: app/accounts/dialogs.py:71
+msgid "例如 138******66"
+msgstr ""
+
+#: app/accounts/dialogs.py:85
+msgid "游戏登录框里这个账号显示的样子，换号时用它找保留的登录记录。也可以填完整手机号或邮箱，只保存遮挡后的样子。"
+msgstr ""
+
+#: app/accounts/dialogs.py:90
+msgid "会保存为「{hint}」，换号时用它在游戏登录框里找保留的登录记录。"
+msgstr ""
+
+#: app/accounts/dialogs.py:132
+msgid "登录框里显示的账号"
+msgstr ""
+
+#: app/accounts/dialogs.py:161
+msgid "已经添加过，会更新它的资料"
+msgstr ""
+
+#: app/accounts/dialogs.py:182
+msgid "「{name}」在游戏登录框里显示的账号。换号时在保留的登录记录里找这一条，只比较星号两边露出来的部分。"
+msgstr ""
+
+#: app/accounts/dialogs.py:200
+msgid "改为在游戏登录框里切换？"
+msgstr ""
+
+#: app/accounts/dialogs.py:200
+msgid "改用游戏登录记录"
+msgstr ""
+
+#: app/accounts/dialogs.py:201
+msgid "· 换号时关闭游戏，启动后在标题页登出，再在登录框里选目标账号保留的登录记录，不再写回注册表。"
+msgstr ""
+
+#: app/accounts/dialogs.py:202
+msgid "· 请先在游戏里把每个国服账号登录一次，退出时选「退出并保留登录记录」。"
+msgstr ""
+
+#: app/accounts/dialogs.py:203
+msgid "· 在每个账号的「登录记录中的账号」填写登录框里显示的账号，例如 138******66。"
+msgstr ""
+
+#: app/accounts/dialogs.py:204
+msgid "· 已保存的登录快照会留着，但不再使用；国际服账号仍用登录快照。"
+msgstr ""
+
+#: app/accounts/dialogs.py:206
+msgid "改用登录快照？"
+msgstr ""
+
+#: app/accounts/dialogs.py:206
+msgid "改用登录快照"
+msgstr ""
+
+#: app/accounts/dialogs.py:207
+msgid "· 换号时关闭游戏，写回账号页保存的注册表快照。"
+msgstr ""
+
+#: app/accounts/dialogs.py:208
+msgid "· 之前保存的国服快照可能已经过期，写回会冲掉游戏保留的登录记录，所以每个国服账号要重新保存后才会切换。"
+msgstr ""
+
+#: app/accounts/dialogs.py:209
+msgid "· 多个国服账号轮流时，快照可能在几天后让登录过期。"
+msgstr ""
+
+#: app/accounts/dialogs.py:254
+msgid "· 轮流运行时按顺序切换：关闭游戏，启动后在登录框里选登录记录，进入游戏后核对 UID。"
+msgstr ""
+
+#: app/accounts/dialogs.py:273
+msgid "这会清除该游戏的登录信息、保留的登录记录和画质、分辨率等设置，之后要在游戏里重新登录每个账号。确定继续吗？"
+msgstr ""
+
+#: app/accounts/empty.py:88
+msgid "回到这里点「添加账号」，填写登录框里显示的账号"
+msgstr ""
+
+#: app/accounts/empty.py:89
+msgid "在游戏里登出，选「退出并保留登录记录」，登录下一个账号再添加一次；全部添加好后打开多账号轮流"
+msgstr ""
+
+#: app/accounts/panel.py:75
+msgid "国服账号切换方式"
+msgstr ""
+
+#: app/accounts/panel.py:88
+msgid "游戏登录记录"
+msgstr ""
+
+#: app/accounts/panel.py:89
+msgid "登录快照"
+msgstr ""
+
+#: app/accounts/panel.py:94
+msgid "换号时在游戏标题页登出，再在登录框里选保留的登录记录，不写注册表。国际服账号仍用登录快照。"
+msgstr ""
+
+#: app/accounts/panel.py:96
+msgid "换号时关闭游戏，写回账号页保存的注册表快照。多个国服账号轮流时，快照可能让登录过期。"
+msgstr ""
+
+#: app/accounts/panel.py:113
+msgid "这里记下本地客户端的账号，换号时在游戏登录框里选保留的登录记录。打开上面的开关后，可以按顺序轮流运行。"
+msgstr ""
+
+#: app/accounts_interface.py:151 module/accounts/status.py:23
+msgid "未填写登录记录"
+msgstr ""
+
+#: app/accounts_interface.py:153 module/accounts/status.py:24
+msgid "需重新保存快照"
+msgstr ""
+
+#: app/accounts_interface.py:253
+msgid "已改为在游戏登录框里切换"
+msgstr ""
+
+#: app/accounts_interface.py:253
+msgid "已改为写回登录快照"
+msgstr ""
+
+#: app/accounts_interface.py:260
+msgid "账号已添加"
+msgstr ""
+
+#: app/content/account_model.py:366
+msgid "任务正在运行，结束后才能更改切换方式"
+msgstr ""
+
+#: app/content/account_model.py:460
+msgid "已切换查看的账号，按账号运行时会在游戏登录框里切换"
+msgstr ""
+
+#: app/content/account_model.py:461
+msgid "这个账号在游戏登录框里切换，请在游戏里登出后选择它"
+msgstr ""
+
+#: module/accounts/reasons.py:30
+msgid "没有填写登录记录"
+msgstr ""
+
+#: module/accounts/reasons.py:29
+msgid "登录快照需要重新保存"
+msgstr ""
+
+#: module/accounts/reasons.py:32
+msgid "登录记录无法区分"
+msgstr ""
+
+#: module/accounts/reasons.py:31
+msgid "登录记录里找不到账号"
+msgstr ""
+
+#: module/accounts/reasons.py:33
+msgid "需要安全验证"
+msgstr ""
+
+#: module/accounts/login_records.py:51
+msgid "账号太长，请照游戏登录框里显示的样子填写"
+msgstr ""
+
+#: module/accounts/login_records.py:55
+msgid "请照游戏登录框里显示的样子填写，星号前后都要有字，合起来至少 3 个，例如 138******66"
+msgstr ""
+
+#: module/accounts/login_records.py:65
+msgid "请照游戏登录框里显示的样子填写，例如 138******66"
+msgstr ""
+
+#: app/content/account_model.py:418
+msgid "未找到已登录的游戏账号"
+msgstr ""
+
+#: app/content/account_model.py:420
+msgid "当前登录的 UID 与所选账号不符"
+msgstr ""
+
+#: module/accounts/store.py:361
+msgid "未知的账号设置"
+msgstr ""
+
+#: module/accounts/store.py:385
+msgid "未知的切换方式"
+msgstr ""
+
+#: app/overview/greeting.py:178
+msgid "别戳啦！本姑娘头好晕( ꩜ ᯅ ꩜;)"
+msgstr ""
+
+#: app/gacha/cards.py:319
+msgid "这个卡池有 {count} 条记录缺少星级，没有算进四星和五星，出金和保底统计可能不准。游戏里还能查到的记录可以重新获取补全。"
+msgstr ""
+
+#: app/gacha/cards.py:321
+msgid "这个卡池有 {count} 条记录缺少星级，没有算进四星和五星，出金和保底统计可能不准。"
+msgstr ""
+
+#: app/accounts/empty.py:80
+msgid "记下要轮流的账号，换号时在游戏登录框里选保留的登录记录；添加两个以上就可以按顺序轮流运行。只支持「本地客户端」运行方式。"
+msgstr ""
+
+#: app/accounts/empty.py:81
+msgid "把登录保存下来，换号时不用重新登录；保存两个以上就可以按顺序轮流运行。只支持「本地客户端」运行方式。"
+msgstr ""
+
+#: app/accounts/panel.py:115
+msgid "拖动调整顺序。一个账号失败后会记录原因并继续下一个账号，全部结束后合并发送一条通知。多账号只支持「本地客户端」运行方式。"
+msgstr ""
+
+#: app/content/account_model.py:253
+msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr ""
