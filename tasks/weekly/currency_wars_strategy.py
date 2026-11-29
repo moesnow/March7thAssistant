@@ -1156,7 +1156,8 @@ def _can_expand(board: Board, price: int | None) -> bool:
         return False
     return (price == 4 and board.level is not None and board.level < 10
             and board.front_count > 0 and board.used == board.capacity
-            and (_open_field_count(board) > 0 or _a820_can_unlock_late_shop(board)))
+            and (_open_field_count(replace(board, capacity=board.capacity + 1)) > 0
+                 or _a820_can_unlock_late_shop(board)))
 
 
 def _a820_can_unlock_late_shop(board: Board) -> bool:
@@ -1286,7 +1287,7 @@ def should_buy_exp(board: Board, price: int | None) -> bool:
 
 def should_probe_exp(board: Board, price: int | None) -> bool:
     return (board.exp is None and _can_expand(board, price) and board.gold is not None
-            and (not board.a820 or _open_field_count(board) > 0)
+            and (not board.a820 or _open_field_count(replace(board, capacity=board.capacity + 1)) > 0)
             and board.gold >= price + _experience_reserve(board))
 
 

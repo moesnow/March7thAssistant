@@ -11611,3 +11611,49 @@ def test_a820_equipment_still_caps_guide_items_and_reserves_core_materials():
     current = replace(current, stage="2-1")
     backup = EquipmentOption(carry, Equipment("高周波电锯", ("幸运星", "折叠小刀")), ())
     assert equipment_order(current, (backup,), inventory=("幸运星", "折叠小刀")) == ()
+
+
+def a820_full_front_board(**properties):
+    return board(slot("front", 0, CORE),
+                 slot("front", 1, policy.Unit("花火", True, True, 2, equipment=0)),
+                 slot("front", 2, policy.Unit("星期日", True, True, 2, equipment=0)),
+                 slot("front", 3, policy.Unit("知更鸟", True, False, 2, equipment=0)),
+                 slot("back", 0, BAILU), slot("back", 1), slot("bench", 0, CER), slot("bench", 1),
+                 **(dict(stage="1-6", gold=100, used=5, capacity=5, level=5, exp=(0, 4),
+                         lineup=policy.LINEUPS[policy.A820_ANAXA], final_node="3-7") | properties))
+
+
+@pytest.mark.parametrize("stage", ("1-4", "1-6", "1-9"))
+@pytest.mark.parametrize("experience", ((0, 4), None))
+def test_a820_expansion_checks_seating_after_the_population_increases(world, stage, experience):
+    current = a820_full_front_board(stage=stage, exp=experience)
+    world.war.lineup = current.lineup
+
+    assert world.war._can_buy_exp(current, 4)
+    expanded = replace(current, capacity=6, level=6)
+    assert any(source.unit.name == "刻律德菈" and target.zone == "back"
+               for source, target in policy.deployment(expanded))
+
+
+@pytest.mark.parametrize("condition", ("opening", "coins", "max-level", "locked", "duplicate", "blocked"))
+@pytest.mark.parametrize("experience", ((0, 4), None))
+def test_a820_expansion_keeps_resource_and_deployment_guards(world, condition, experience):
+    current = a820_full_front_board(exp=experience)
+    if condition == "opening":
+        current = replace(current, stage="1-3")
+    elif condition == "coins":
+        current = replace(current, gold=3)
+    elif condition == "max-level":
+        current = replace(current, level=10)
+    else:
+        tiles = list(current.slots)
+        if condition == "locked":
+            tiles[6] = replace(tiles[6], blocked=True)
+        elif condition == "duplicate":
+            tiles[6] = replace(tiles[6], unit=BAILU)
+        else:
+            tiles[5] = replace(tiles[5], blocked=True)
+        current = replace(current, slots=tuple(tiles))
+    world.war.lineup = current.lineup
+
+    assert not world.war._can_buy_exp(current, 4)
