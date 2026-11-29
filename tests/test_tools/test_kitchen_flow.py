@@ -88,6 +88,25 @@ class KitchenFlowTests(unittest.TestCase):
                 kitchen_flow.run_flow(Path("test-kitchen-flow"), wait_for_game=60)
         wait.assert_called_once_with(60)
 
+    def test_final_shift_can_finish_after_the_epilogue_returns_to_the_world(self):
+        pages = [
+            kitchen_flow.KitchenPage("营业中", "run-shift", 18888),
+            kitchen_flow.KitchenPage("经营成功", "result-success"),
+            kitchen_flow.KitchenPage("剧情对话", "story"),
+        ]
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))),
+            patch.object(kitchen_flow, "_current_page", side_effect=pages),
+            patch.object(kitchen_flow, "_click"),
+            patch.object(kitchen_flow.time, "sleep"),
+            patch.object(kitchen_flow, "run_shift", return_value=True),
+            patch.object(kitchen_flow, "advance_story", return_value=True) as story,
+        ):
+            kitchen_flow.run_flow(Path("test-kitchen-flow"))
+        self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
+
     def test_repeated_interruptions_limit_new_starts_but_allow_live_takeover(self):
         live = kitchen_flow.KitchenPage("营业中", "run-shift", 4200)
         home = kitchen_flow.KitchenPage("活动主页", "open-briefing", chapter=3)

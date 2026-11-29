@@ -409,6 +409,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
     interrupted = 0
     rounds = 0
     story_count = 0
+    final_shift_cleared = False
     shop_checked = False
     target = None
     chapter = None
@@ -505,13 +506,17 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                     target=target, third=chapter == 3, detect_stations=True,
                 )
                 interrupted = 0
-                if not success:
+                if success and target == 18888:
+                    final_shift_cleared = True
+                elif not success:
                     log("本局未达成目标，等待结算")
             elif action == "comic-draw":
                 _drag(snapshot, (.25, .47), (.75, .47))
             elif action == "story":
                 story_count += 1
-                advance_story(directory / f"story-{story_count:02d}")
+                if advance_story(directory / f"story-{story_count:02d}", final_shift_cleared=final_shift_cleared):
+                    log("欢闹厨房终局已通过，结束经营")
+                    return
         except GameNotForeground:
             log("操作期间窗口失焦，重新识别当前页面")
             _wait_for_game(wait_for_game)

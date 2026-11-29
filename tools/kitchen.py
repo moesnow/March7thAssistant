@@ -534,7 +534,14 @@ def _is_progress_popup(image: Image.Image) -> bool:
     return False
 
 
-def advance_story(directory: Path) -> None:
+def _is_kitchen_epilogue(image: Image.Image) -> bool:
+    return (
+        "欢闹厨房" in _read_label(image, (.04, .254, .188, .287))
+        and "和幻太子聊聊" in _read_label(image, (.04, .293, .152, .321))
+    )
+
+
+def advance_story(directory: Path, *, final_shift_cleared: bool = False) -> bool:
     """在当前剧情里优先跳过，无法跳过时选择对话选项或推进文字。"""
     import win32gui
     from module.automation import auto
@@ -587,7 +594,9 @@ def advance_story(directory: Path) -> None:
                 _save_sample(image, directory / "after-story.jpg")
                 home = _read_label(image, (.045, .03, .205, .09))
                 if "欢闹厨房" in home:
-                    return
+                    return False
+                if final_shift_cleared and _is_kitchen_epilogue(image):
+                    return True
                 raise RuntimeError("剧情画面已变化，但尚未确认回到欢闹厨房主页")
             time.sleep(.5)
             continue
