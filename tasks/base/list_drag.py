@@ -5,7 +5,7 @@ import re
 import numpy as np
 
 
-def _changed(before, after):
+def changed_ratio(before, after):
     first = np.asarray(before.convert("L"), dtype=np.int16)
     second = np.asarray(after.convert("L"), dtype=np.int16)
     if first.shape != second.shape:
@@ -14,7 +14,7 @@ def _changed(before, after):
 
 
 def drag_list(auto, start, end, *, crop, duration=0.8, settle=1.0, tolerance=0.01, text_pattern=None,
-              end_pause=0.0, poll_interval=0.25):
+              end_pause=0.0, poll_interval=0.25, is_stable=None):
     """只发送一次手势；中断或 16 轮内未静止时返回 False，由调用方重新识别。
 
     drag_mouse 会截全屏；这里在松手后重新截图，不能复用手势开始时的帧。
@@ -29,8 +29,10 @@ def drag_list(auto, start, end, *, crop, duration=0.8, settle=1.0, tolerance=0.0
     for _ in range(16):
         time.sleep(poll_interval)
         current, _, _ = auto.take_screenshot(crop=crop)
-        if text_pattern is None:
-            stable = _changed(previous, current) <= tolerance
+        if is_stable is not None:
+            stable = is_stable(previous, current)
+        elif text_pattern is None:
+            stable = changed_ratio(previous, current) <= tolerance
         else:
             # 忘却之庭的水晶一直在动，只比较关卡数字的位置，避免把动画当成惯性。
             auto.perform_ocr()
@@ -55,7 +57,7 @@ def drag_to_edge(auto, start, end, *, crop, max_drags=8, **kwargs):
         before = before.copy()
         if not drag_list(auto, start, end, crop=crop, **kwargs):
             return False
-        unchanged = unchanged + 1 if _changed(before, auto.screenshot) <= 0.01 else 0
+        unchanged = unchanged + 1 if changed_ratio(before, auto.screenshot) <= 0.01 else 0
         if unchanged >= 2:
             return True
     return False

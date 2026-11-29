@@ -2,6 +2,7 @@ from module.logger import log
 from module.automation import auto
 from module.ocr import ocr
 from tasks.base.list_drag import drag_to_edge
+from tasks.daily.training import full_activity_visible
 import time
 import json
 import sys
@@ -9,11 +10,23 @@ import re  # 用于加载正则表达式
 from utils.console import pause_on_error
 
 
+_LARGE_TASK_POINTS = {
+    "完成1次「差分宇宙」或「货币战争」": 500,
+    "完成1次「差分宇宙」或「模拟宇宙」": 500,
+    "通关「模拟宇宙」（任意世界）的1个区域": 500,
+    "累计消耗120点开拓力": 200,
+    "使用支援角色并获得战斗胜利1次": 200,
+    "累计施放2次秘技": 200,
+    "累计击碎3个可破坏物": 200,
+}
+
+
 class Tasks:
     def __init__(self, config_example_path):
         self.crop = (243.0 / 1920, 377.0 / 1080, 1428.0 / 1920, 528.0 / 1080)
         self.task_mappings = self._load_config(config_example_path)
         self.daily_tasks = {}
+        self.claimable = {}
 
     def _load_config(self, config_example_path):
         try:
@@ -31,23 +44,37 @@ class Tasks:
 
     def detect(self):
         screenshot, _, _ = auto.take_screenshot(crop=self.crop)
-        result = ocr.recognize_multi_lines(screenshot)
-        for coords, text_data in result:
-            if "本日活跃度已满" in text_data[0]:
-                log.info("检测到本日活跃度已满提示，跳过后续任务检测")
-                return False
-        merged_texts = self._merge_ocr_blocks(result, x_gap=100)
+        return self.parse_ocr(ocr.recognize_multi_lines(screenshot))
+
+    def parse_ocr(self, result, *, x_gap=100, require_status=False):
+        if full_activity_visible(result):
+            log.info("检测到本日活跃度已满提示，跳过后续任务检测")
+            return False
+        merged_texts = self._merge_ocr_blocks(result, x_gap=x_gap)
         log.debug(f"每日实训分栏拼接的文本: {merged_texts}")
         progress_pattern = re.compile(r'(\d+)\s*[/／]\s*(\d+)')  # 用于匹配“X/Y”格式的正则表达式
         for text in merged_texts:
+            match = progress_pattern.search(text)
+            claimed = "已领取" in text
+            # “差分宇宙或货币战争”卡优先匹配货币战争，避免短关键词误分类。
+            if "货币战" in text:
+                text = text.replace("差分宇", "")
+            if require_status and not (match or claimed):
+                continue
             for keyword, task_name in self.task_mappings.items():
                 if keyword in text:
-                    match = progress_pattern.search(text)
-                    if (match and match.group(1) == match.group(2)) or "已领取" in text:
+                    complete = match and match.group(1) == match.group(2)
+                    if complete or claimed:
                         self.daily_tasks[task_name] = False
+                        if complete and not claimed:
+                            points = re.search(r"[+＋]\s*(100|200|300|400|500)", text)
+                            self.claimable[task_name] = int(points[1]) if points else _LARGE_TASK_POINTS.get(task_name, 100)
+                        else:
+                            self.claimable.pop(task_name, None)
                         log.debug(f"{task_name}:已完成")
                     else:
                         self.daily_tasks[task_name] = True
+                        self.claimable.pop(task_name, None)
                         log.debug(f"{task_name}:待完成")
                     break
         return True

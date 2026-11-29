@@ -8,6 +8,7 @@ from module.screen import screen
 from module.automation import auto
 from module.config import cfg
 from module.logger import log
+from tasks.base.task_steps import optional_reward
 
 
 class Apocalyptic(BaseChallenge):
@@ -136,6 +137,8 @@ class Apocalyptic(BaseChallenge):
         return count if count is not None and 0 <= count <= 3 else None
 
     def start_challenge(self, level):
+        from utils.runs import DETAIL_TEXT, publish_detail
+        publish_detail(DETAIL_TEXT["challenge"], level=level)
         '''开始挑战'''
         # 每个关卡挑战2次，status 用于判断是否交换配队
         for status in [True, False]:
@@ -187,14 +190,24 @@ class Apocalyptic(BaseChallenge):
                     opened = auto.click_element("前往挑战", "text",
                                                 crop=(0.80, 0.64, 0.20, 0.30), include=False)
             if opened:
-                # 普通关入口仍需依次经过说明页和编队入口，不能直接开始选人。
-                for button in ("下一步", "前往编队"):
-                    if not auto.click_element(button, "text", max_retries=20,
-                                              crop=(0, 0, 1, 1), include=True):
-                        log.error(f"末日幻影普通关点击{button}失败")
-                        return False
-                    time.sleep(1)
-                return True
+                return self._wait_for_regular_teams()
+            time.sleep(1)
+        log.error("未进入末日幻影普通关两队编队界面")
+        return False
+
+    def _wait_for_regular_teams(self):
+        # 普通关可能先显示首领说明，也可能直接进入编队。
+        for _ in range(20):
+            if auto.take_screenshot():
+                button = auto.find_element(["下一步", "前往编队"], "text",
+                                           take_screenshot=False, include=False)
+                if button:
+                    auto.click_element_with_pos(button)
+                elif (auto.find_element("角色列表", "text", need_ocr=False, include=False)
+                      or (auto.find_element(["角色编队", "编队"], "text", need_ocr=False, include=False)
+                          and auto.find_element(["节点一", "节点—"], "text", need_ocr=False, include=True)
+                          and auto.find_element("节点二", "text", need_ocr=False, include=True))):
+                    return True
             time.sleep(1)
         log.error("未进入末日幻影普通关两队编队界面")
         return False
@@ -314,7 +327,7 @@ class Apocalyptic(BaseChallenge):
                         return False
             elif self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.8, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
                 log.info("尝试开启自动战斗")
-                auto.press_key(cfg.get_value("hotkey_auto_battle", "v"))
+                auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
 
             time.sleep(2)
 
@@ -334,7 +347,7 @@ class Apocalyptic(BaseChallenge):
                 return auto.matched_text == "挑战成功"
             if self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.8, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
                 log.info("尝试开启自动战斗")
-                auto.press_key(cfg.get_value("hotkey_auto_battle", "v"))
+                auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
 
             time.sleep(2)
 
@@ -361,6 +374,7 @@ class Apocalyptic(BaseChallenge):
         if not screen.check_screen('apocalyptic'):
             raise RuntimeError("结算后返回末日幻影失败")
 
+    @optional_reward("末日幻影奖励")
     def collect_rewards(self):
         '''领取奖励'''
         # 星启结束后也可领取之前获得的奖励，零分结算不能记为本次通关。

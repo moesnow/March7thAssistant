@@ -39,15 +39,15 @@ def _pump(qapp, seconds):
         time.sleep(0.01)
 
 
-def _build_dialog(qapp, content, theme=None):
+def _build_dialog(qapp, content, size=(952, 635)):
     from PySide6.QtWidgets import QWidget
 
     from app.card.messagebox_custom import MessageBoxUpdate
 
     parent = QWidget()
-    parent.resize(952, 635)
+    parent.resize(*size)
     parent.show()
-    dlg = MessageBoxUpdate("发现新版本：1.0 ——> 2.0", content, parent)
+    dlg = MessageBoxUpdate("发现新版本", content, parent)
     dlg.show()
     _pump(qapp, 0.6)  # 等淡入动画结束（opacity 回到 1）再断言/采样
     return dlg, parent
@@ -55,8 +55,12 @@ def _build_dialog(qapp, content, theme=None):
 
 class TestUpdateDialogLayout:
 
-    def test_long_changelog_keeps_buttons_and_cards_visible(self, qapp):
-        dlg, parent = _build_dialog(qapp, LONG_CHANGELOG)
+    @pytest.mark.parametrize("size", [(952, 635), (1280, 640)])
+    def test_long_changelog_keeps_buttons_and_cards_visible(self, qapp, size):
+        dlg, parent = _build_dialog(qapp, LONG_CHANGELOG, size)
+        assert dlg.banner.titleLabel.text() == "发现新版本"
+        assert dlg.banner.versions.isHidden()
+        assert dlg.rect().contains(dlg.widget.geometry())
         try:
             # 整体不超出遮罩窗口（遮罩尺寸跟随父窗口）
             assert dlg.widget.height() <= dlg.height()
@@ -158,13 +162,17 @@ class TestUpdateDialogHistory:
         dlg.prepareHistory('v1.0', 'v30.0', '- 最新说明\n' * 30)
         dlg.show()
         _pump(qapp, 0.3)
-        before = (dlg.githubUpdateCard.geometry(), dlg.buttonGroup.geometry(), dlg.widget.size())
+        assert dlg.banner.versions.isVisible()
+        assert [p.text() for p in (dlg.banner.currentPill, dlg.banner.targetPill)] == ["v1.0", "v30.0"]
+        fixed = (dlg.banner, dlg.githubUpdateCard, dlg.mirrorchyanUpdateCard, dlg.yesButton, dlg.cancelButton)
+        before = [w.geometry() for w in fixed]
         dlg._scroll.verticalScrollBar().setValue(20)
         assert dlg._scroll.verticalScrollBar().value() == 20
         sections = tuple(VersionNote(f'v{i}.0', f'- 第 {i} 版\n' * 10) for i in range(30, 0, -1))
         dlg.setHistory(UpdateNotes(sections))
         _pump(qapp, 0.1)
-        assert before == (dlg.githubUpdateCard.geometry(), dlg.buttonGroup.geometry(), dlg.widget.size())
+        assert before == [w.geometry() for w in fixed]
+        assert dlg.rect().contains(dlg.widget.geometry())
         assert dlg._scroll.verticalScrollBar().value() == 20
         assert 'v21.0' in dlg.contentLabel.text()
         assert 'v20.0' not in dlg.contentLabel.text()
@@ -180,6 +188,43 @@ class TestUpdateDialogHistory:
         assert 'v30.0/assets/docs/Changelog.md' in dlg.fullHistoryLabel.text()
         dlg.deleteLater()
         parent.deleteLater()
+
+    @pytest.mark.parametrize("outcome", ["loaded", "failed"])
+    def test_short_history_releases_reserved_height(self, qapp, outcome):
+        from module.update.changelog import UpdateNotes, VersionNote
+        from app.card.messagebox_custom import MessageBoxUpdate
+        from PySide6.QtWidgets import QWidget
+
+        parent = QWidget()
+        parent.resize(1280, 736)
+        parent.show()
+        dlg = MessageBoxUpdate('发现新版本', '', parent)
+        note = '- 修复电脑版启动时未能自动执行指定任务的问题'
+        dlg.prepareHistory('v1.0', 'v2.0', note)
+        dlg.show()
+        _pump(qapp, 0.3)
+        scroll = dlg._scroll
+        try:
+            # 加载期间仍按上限预留高度
+            reserved = scroll.height()
+            reserved_widget = dlg.widget.height()
+            assert reserved == scroll.maximumHeight()
+            if outcome == "loaded":
+                dlg.setHistory(UpdateNotes((VersionNote('v2.0', note),)))
+            else:
+                dlg.setHistoryError('历史更新记录暂时无法加载，仍可正常更新')
+            _pump(qapp, 0.5)
+            # 加载结束后按内容收紧：日志完整显示，底部不留大片空白
+            assert scroll.height() < reserved
+            assert dlg.widget.height() < reserved_widget
+            assert scroll.verticalScrollBar().maximum() == 0
+            assert scroll.height() - dlg.fullHistoryLabel.geometry().bottom() <= 12
+            assert dlg.rect().contains(dlg.widget.geometry())
+            buttons_geo = dlg.buttonGroup.geometry()
+            assert dlg.widget.y() + buttons_geo.y() + buttons_geo.height() <= dlg.height()
+        finally:
+            dlg.deleteLater()
+            parent.deleteLater()
 
     def test_closed_dialog_ignores_late_success_and_failure(self, qapp):
         from module.update.changelog import UpdateNotes, VersionNote

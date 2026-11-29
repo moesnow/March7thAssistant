@@ -109,7 +109,7 @@ If you disable `Enable Spend Power` in Power Settings, both `Full Run` and `Dail
 
 ### Currency Wars
 
-The current version supports `Currency Wars: Zero-Sum Game`. The home-page entry offers both `Run Once` and `Loop Run`.
+The current version supports `Currency Wars: Voyage Into the Canvas`. The home-page entry offers `Run Once`, `Loop Run`, and `Currency War Mid-takeover`. Use the Simplified Chinese PC client.
 
 If you enabled `Currency Wars score rewards` in settings, the full workflow checks weekly score rewards automatically.
 
@@ -185,9 +185,13 @@ Usually the default `Brief` level is enough. If you encounter issues, switch to 
 
 #### Game Path / Launcher Path
 
+In Settings → Game connection, set Game location to Local game to configure the game and launcher paths.
+
 If you start the game before launching the assistant, the `Game Path` is usually detected automatically. If you set it manually,
 
 do not accidentally choose the launcher `miHoYo Launcher\launcher.exe`. The actual game executable is `Star Rail Game\StarRail.exe`.
+
+For the Epic edition, select its `StarRail.exe`, expand `Game Path`, and set `Game launch method` to `Launch via Epic`. Before an unattended run, start the Epic Games Launcher as administrator and sign in to avoid a UAC prompt when HoYoPlay opens. If Epic is already running, exit it from the system tray first, then right-click its shortcut and select `Run as administrator`.
 
 If you want to update the game or pre-download through the HoYoverse launcher, you also need to configure the `HoYoverse Launcher Path`.
 
@@ -243,11 +247,12 @@ If you only want to automatically claim all weekly Currency Wars score rewards, 
 Common options include:
 
 - `Category`: Standard Match / Overclock Match
-- `Quick Preset`
+- `Quick Preset` offers `Weekly Score`, `Promotion Points`, and `Rank Climb`. The Promotion Points preset uses Overclock Match at A4-6 or the highest unlocked rank if A4-6 is locked.
 - `Rank Difficulty`
-- `Currency Wars Strategy`
-- `Restart when certain modifiers appear`
+- `Currency Wars Strategy` offers `Default`, `Anaxa Combo (S2)`, and `Anaxa Combo (High Difficulty)`. The default strategy is for earning weekly points at the lowest rank. It deploys higher-cost characters first, breaks ties by star level, skips character purchases, and prioritizes uncollected investments.
 - `Enable Speedrun Mode`
+
+The defaults are Overclock Match and the lowest rank. Unlock Overclock Match in the game first. You can change old Aglaea or Seele settings manually. Starting Currency Wars with either old strategy automatically migrates it to `Anaxa Combo (High Difficulty)`.
 
 ### Divergent Universe / Simulated Universe Settings
 
@@ -296,7 +301,7 @@ It is recommended to configure your teams first, then let the full workflow hand
 
 ### Cloud Honkai: Star Rail
 
-After enabling `Use Cloud Honkai: Star Rail`, the assistant will control the cloud game in a browser to run tasks such as spending Trailblaze Power.
+In Settings → Game connection, set Game location to Cloud Honkai: Star Rail. The assistant will control the cloud game in a browser to run tasks such as spending Trailblaze Power.
 
 Common options include:
 
@@ -315,7 +320,7 @@ Headless mode does not support Simulated Universe (not including Divergent Unive
 
 The `Miscellaneous` page mainly contains helper switches that improve stability and automation. Common ones include:
 
-- `Enable auto battle and 2x speed detection`: Try to enable auto battle and 2x speed before the game starts, and keep them active during built-in combat scenes such as Trailblaze Power farming and Currency Wars.
+- `Enable auto battle and 2x speed detection`: Try to enable auto battle and 2x speed before the game starts, and keep them active during built-in combat scenes such as Trailblaze Power farming.
 - `Enable automatic resolution change and disable Auto HDR`: For local tasks, the assistant tries to set the game window to 1920×1080. An already-running game is resized only if it is in a normal window that can fit the current display’s work area. The assistant disables Auto HDR when it launches the game for a task.
 - `Enable automatic game-path configuration`: Try to detect the path automatically from shortcuts, the official launcher, or a running game process.
 - `Prefer background screenshots`: Recommended by default. It can reduce interference from overlays and floating windows.

@@ -6,19 +6,21 @@ import logging
 import os
 import subprocess
 import sys
-import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from utils import runs
-from utils.pause import CONTROL_FILE_ENV, COMMAND_RESUME, _read_json
+from utils.pause import CONTROL_FILE_ENV, COMMAND_RESUME, RunStopRequested, _read_json
 
 
 @pytest.fixture
 def workdir(tmp_path, monkeypatch):
     """在临时目录中运行：runs_dir() 相对当前目录；隔离控制文件环境变量。"""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runs, "_current_session", None)
+    monkeypatch.setattr(runs.paths, "_layout", runs.paths.select(tmp_path, tmp_path))
     saved = os.environ.pop(CONTROL_FILE_ENV, None)
     yield tmp_path
     os.environ.pop(CONTROL_FILE_ENV, None)
@@ -53,6 +55,14 @@ class TestRunId:
 
 
 class TestRunSession:
+    def test_desktop_twin_filters_live_after_finish_overrides(self, workdir, monkeypatch):
+        session = _begin(invoker=runs.INVOKER_DESKTOP_TWIN)
+        monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "1")
+        for action in runs.AFTER_FINISH_CHOICES:
+            runs.set_after_finish(session.run_id, action)
+            expected = "Exit" if action == "Exit" else "None"
+            assert runs.effective_after_finish("Exit") == expected
+
     def test_begin_writes_running_record(self, workdir):
         session = _begin(argv=["daily", "--non-interactive"], invoker="non_interactive")
         record = runs.load_run(session.run_id)
@@ -249,6 +259,25 @@ class TestRunLockUnavailable:
         assert runs.acquire_run_lock(self._info("20261030-000001-aaaa")) == (True, None)
         assert len(failures) == 2
 
+    def test_release_retries_transient_sharing_violation(self, workdir, monkeypatch):
+        run_id = "20261030-000001-aaaa"
+        assert runs.acquire_run_lock(self._info(run_id)) == (True, None)
+        lock_path = os.path.join(runs.runs_dir(), "active.json")
+        remove = os.remove
+        failures = []
+
+        def temporarily_busy(path, *args, **kwargs):
+            if path == lock_path and not failures:
+                failures.append(path)
+                raise PermissionError(13, "共享冲突", path)
+            remove(path, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(runs.os, "remove", temporarily_busy)
+            runs.release_run_lock(run_id)
+        assert failures == [lock_path]
+        assert runs.read_active_run() is None
+
     def test_unremovable_stale_lock_is_unavailable_not_busy(self, workdir, monkeypatch):
         """陈旧锁删不掉时不能报告成「已有任务在运行」：持有进程早已退出。"""
         pid, create_time = _dead_process()
@@ -304,25 +333,32 @@ class TestRunLockUnavailable:
 
     def test_idle_releases_and_reacquires(self, workdir):
         session = _begin()
-        session.acquire_lock()
-        with runs.idle_without_run_lock(poll_seconds=0.1):
+        assert session.acquire_lock().status == runs.LOCK_ACQUIRED
+        with runs.idle_without_run_lock():
             assert runs.read_active_run() is None
-            # 空闲期间别的运行可以取得锁
-            assert runs.acquire_run_lock(self._info("20261030-000002-bbbb"))[0]
-            threading.Timer(0.3, runs.release_run_lock, args=("20261030-000002-bbbb",)).start()
-        # 退出时锁被占用：等对方释放后重新取得
         assert runs.read_active_run()["run_id"] == session.run_id
         assert session.lock_held
         session.finish(0)
 
-    def test_idle_reports_waiting_holder(self, workdir):
+    def test_idle_reports_waiting_holder(self, workdir, monkeypatch):
         session = _begin()
-        session.acquire_lock()
+        assert session.acquire_lock().status == runs.LOCK_ACQUIRED
+        other_run_id = "20261030-000002-bbbb"
         waited = []
-        with runs.idle_without_run_lock(on_wait=waited.append, poll_seconds=0.1):
-            runs.acquire_run_lock(self._info("20261030-000002-bbbb"))
-            threading.Timer(0.3, runs.release_run_lock, args=("20261030-000002-bbbb",)).start()
-        assert [holder["run_id"] for holder in waited] == ["20261030-000002-bbbb"]
+
+        def finish_other_run(_seconds):
+            # 在第一次等待时释放锁，避免线程调度影响释放时机。
+            assert runs.read_active_run()["run_id"] == other_run_id
+            with monkeypatch.context() as release:
+                release.setattr(runs, "time", time)
+                runs.release_run_lock(other_run_id)
+            assert runs.read_active_run() is None
+
+        with runs.idle_without_run_lock(on_wait=waited.append):
+            assert runs.acquire_run_lock(self._info(other_run_id)) == (True, None)
+            monkeypatch.setattr(runs, "time", SimpleNamespace(sleep=finish_other_run))
+        assert [holder["run_id"] for holder in waited] == [other_run_id]
+        assert runs.read_active_run()["run_id"] == session.run_id
         session.finish(0)
 
     def test_idle_without_session_lock_is_noop(self, workdir):
@@ -330,6 +366,25 @@ class TestRunLockUnavailable:
         with runs.idle_without_run_lock():
             pass
         assert runs.read_active_run() is None
+
+    def test_idle_stop_does_not_wait_for_another_tasks_lock(self, workdir, monkeypatch):
+        session = _begin()
+        assert session.acquire_lock().status == runs.LOCK_ACQUIRED
+        other_run_id = "20261030-000002-bbbb"
+        sleeps = []
+
+        def check_stop():
+            if sleeps:
+                raise RunStopRequested
+
+        monkeypatch.setattr(runs, "pause_ctl", SimpleNamespace(enabled=True, check_stop=check_stop))
+        monkeypatch.setattr(runs, "time", SimpleNamespace(sleep=sleeps.append))
+        with pytest.raises(RunStopRequested):
+            with runs.idle_without_run_lock():
+                assert runs.acquire_run_lock(self._info(other_run_id)) == (True, None)
+        assert sleeps == [1]
+        assert not session.lock_held
+        assert runs.read_active_run()["run_id"] == other_run_id
 
 
 class TestOutputCapture:

@@ -1,14 +1,20 @@
+import configparser
 import os
 import sys
+import time
 import psutil
 import getpass
 import subprocess
+from contextlib import contextmanager
+from pathlib import Path
 from utils import clipboard
 from utils.desktop_twin import in_desktop_twin
 from typing import Optional
 from module.config.config import Config
 from module.game.base import GameControllerBase
+from module.localization import tr
 from utils.logger.logger import Logger
+from utils.pause import pause_ctl
 from utils.temporary_graphics import recover_temporary_graphics, restore_temporary_graphics
 
 
@@ -19,6 +25,7 @@ class LocalGameController(GameControllerBase):
         self.process_name = ""
         self.window_name = ""
         self.window_class = 'UnityWndClass'
+        self.launched_new_process: bool | None = None
         self.reload_config(cfg)
 
     def reload_config(self, cfg: Config) -> None:
@@ -30,18 +37,86 @@ class LocalGameController(GameControllerBase):
         self.launch_method = cfg.get_value("game_launch_method", "direct")
         self._config = cfg
 
+    @contextmanager
+    def launch_touch_game(self, resolution: tuple[int, int]):
+        """为本地触屏开发启动游戏，进入游戏后恢复持久分辨率。"""
+        if self._config.get_value("genshin_starRail_fps_unlocker_allow") is not True:
+            raise PermissionError(tr("请先在工具箱的触屏模式中完成第三方解锁器的风险确认"))
+        if self.is_game_running():
+            yield
+            return
+
+        from utils.registry.star_rail_setting import (
+            parse_game_resolution, read_registry_value, registry_path_for_game,
+            resolution_value_name, set_game_resolution, write_registry_value,
+        )
+        import winreg
+
+        game_path = Path(self.game_path).resolve()
+        if not game_path.is_file():
+            raise FileNotFoundError(tr("请在「设置 → 运行方式 → 游戏路径」中选择正确的游戏文件"))
+        directory = Path(self._config.genshin_starRail_fps_unlocker_path).resolve()
+        unlocker = directory / "unlocker.exe"
+        if not unlocker.is_file():
+            raise FileNotFoundError(tr("未找到触屏解锁器，请先运行 mobileui_update"))
+
+        registry_path = registry_path_for_game(str(game_path))
+        if registry_path is None:
+            raise RuntimeError(tr("请在「设置 → 运行方式 → 游戏路径」中选择正确的游戏文件"))
+        original = read_registry_value(winreg.HKEY_CURRENT_USER, registry_path, resolution_value_name)
+        if parse_game_resolution(original) is None:
+            raise RuntimeError(tr("未找到原始游戏分辨率，请先在游戏内保存分辨率设置"))
+
+        config_path = directory / "hoyofps_config.ini"
+        config = configparser.ConfigParser()
+        config.read(config_path, encoding="utf-16")
+        if not config.has_section("Setting"):
+            config.add_section("Setting")
+        setting = config["Setting"]
+        if setting.get("HKSRPath") != str(game_path) or setting.get("FPS") != "60":
+            setting.update({"HKSRPath": str(game_path), "FPS": "60"})
+            with config_path.open("w", encoding="utf-16") as stream:
+                config.write(stream)
+
+        pause_ctl.checkpoint()
+        try:
+            set_game_resolution(*resolution, False, registry_path=registry_path)
+            launcher = subprocess.Popen(
+                [str(unlocker), "-HKSR", "-EnableMobileUI"],
+                cwd=directory,
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+            )
+            self.log_info("正在启动触屏模式")
+            deadline = time.monotonic() + 90
+            while self.get_resolution() != resolution:
+                pause_ctl.checkpoint()
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(tr("等待 1280×720 触屏游戏窗口超时"))
+                exit_code = launcher.poll()
+                if exit_code:
+                    raise RuntimeError(tr("触屏解锁器启动失败，退出码为 {code}").format(code=exit_code))
+                time.sleep(0.25)
+            # 首次出现 720p 窗口时游戏仍可能在读注册表，须等登录画面加载并进入场景。
+            yield
+        finally:
+            write_registry_value(winreg.HKEY_CURRENT_USER, registry_path, resolution_value_name,
+                                 original, winreg.REG_BINARY)
+
     def start_game_process(self) -> bool:
-        """启动游戏"""
+        """启动游戏。直启标记为 True，复用游戏标记为 False，渠道启动的归属待确认。"""
+        self.launched_new_process = None
         # 包括图形界面的“启动游戏”：先恢复已退出任务的备份，不给手动启动降画质。
         if self.logger is not None:
             recover_temporary_graphics(self.logger)
         if self.is_game_running():
+            self.launched_new_process = False
             self.log_info("游戏已运行，复用现有游戏窗口")
             return True
 
+        from utils.windows_session import process_session_id
+
         if in_desktop_twin():
             from utils.desktop_twin import check_game_config
-            from utils.windows_session import process_session_id
             check_game_config(self._config, process_session_id())
 
         if not os.path.exists(self.game_path):
@@ -55,8 +130,16 @@ class LocalGameController(GameControllerBase):
             self.log_error(f"未知的游戏启动方式：{self.launch_method}")
             return False
 
+        from module.automation.windows_input import WindowsInputApi
+
+        if WindowsInputApi().process_running(self.process_name, session_id=process_session_id()):
+            self.launched_new_process = False
+            self.log_info("游戏进程已在运行，等待游戏窗口就绪")
+            return True
+
         game_folder = self.game_path.rpartition('\\')[0]
         if not os.system(f'cmd /C start "" /D "{game_folder}" "{self.game_path}"'):
+            self.launched_new_process = True
             self.log_info(f"游戏启动：{self.game_path}")
             return True
         else:
@@ -64,6 +147,7 @@ class LocalGameController(GameControllerBase):
             try:
                 # 为什么有的用户环境变量内没有cmd呢？
                 subprocess.Popen(self.game_path)
+                self.launched_new_process = True
                 self.log_info(f"游戏启动：{self.game_path}")
                 return True
             except Exception as e:

@@ -1,6 +1,6 @@
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -41,6 +41,14 @@ def fake_audio(monkeypatch):
     return FakeMuter.instances
 
 
+@pytest.fixture(autouse=True)
+def no_existing_child_session(monkeypatch):
+    from app.tools import desktop_twin as ui
+
+    monkeypatch.setattr(ui, "connection_reserved", lambda session_id=None: False)
+    monkeypatch.setattr(ui, "disconnected_child_session", lambda: None)
+
+
 def test_tools_button_opens_one_desktop_twin_window(qtbot, monkeypatch):
     from PySide6.QtWidgets import QWidget
     from app.tools_interface import ToolsInterface
@@ -48,7 +56,7 @@ def test_tools_button_opens_one_desktop_twin_window(qtbot, monkeypatch):
 
     monkeypatch.setattr(tool, "start", Mock())
     parent = QWidget()
-    parent.logInterface = Mock()
+    parent.runController = Mock()
     qtbot.addWidget(parent)
     page = ToolsInterface(parent)
 
@@ -61,6 +69,36 @@ def test_tools_button_opens_one_desktop_twin_window(qtbot, monkeypatch):
     assert page._desktop_twin is dialog
     assert page.closeDesktopTwin()
     qtbot.waitUntil(lambda: page._desktop_twin is None)
+
+
+def test_window_taskbar_and_launcher_follow_the_theme(qtbot):
+    from pathlib import Path
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QWidget
+    from qfluentwidgets import qconfig, setThemeColor
+    from win32com.propsys import propsys, pscon
+    from app.common.design_tokens import EVERNIGHT_RED, MARCH7TH_PINK
+    from app.common.theme_assets import application_icon_path
+    from app.tools.desktop_twin import DesktopTwinDialog
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    previous = qconfig.get(qconfig.themeColor)
+    try:
+        setThemeColor(EVERNIGHT_RED, save=False)
+        dialog = DesktopTwinDialog(parent, Mock())
+        dialog.show()
+        for connected_view, night in ((False, True), (True, True), (True, False), (False, False)):
+            dialog._set_screen_visible(connected_view)
+            setThemeColor(EVERNIGHT_RED if night else MARCH7TH_PINK, save=False)
+            path = application_icon_path(night)
+            expected = QIcon(path).pixmap(32, 32).toImage()
+            assert dialog.windowIcon().pixmap(32, 32).toImage() == expected
+            assert dialog._assistant_button.icon().pixmap(32, 32).toImage() == expected
+            store = propsys.SHGetPropertyStoreForWindow(int(dialog.winId()))
+            assert store.GetValue(pscon.PKEY_AppUserModel_RelaunchIconResource).GetValue() == str(Path(path).resolve()) + ',0'
+    finally:
+        setThemeColor(previous, save=False)
 
 
 def test_login_opens_gui_and_hide_keeps_session(qtbot, monkeypatch):
@@ -84,6 +122,7 @@ def test_login_opens_gui_and_hide_keeps_session(qtbot, monkeypatch):
     dialog.show()
 
     dialog._poll_connection(0)
+    dialog._log.startDesktopTwinLog.assert_called_once_with(identity)
     launcher.start.assert_called_once_with(identity)
     dialog._poll()
     launcher.remove_registration.assert_called_once()
@@ -182,7 +221,7 @@ def test_confirm_prompt_is_a_separate_window_with_three_choices(qtbot, monkeypat
     dialog.close()
 
 
-def test_intro_offers_docs_and_reports_errors_inline(qtbot, monkeypatch):
+def test_intro_offers_docs_and_reports_errors_inline(qtbot):
     from PySide6.QtWidgets import QWidget
     from app.tools import desktop_twin as ui
 
@@ -199,9 +238,40 @@ def test_intro_offers_docs_and_reports_errors_inline(qtbot, monkeypatch):
     dialog._report("会话 3 已占用桌面分身")
     assert dialog._errorBar.isVisible()
     assert dialog._errorBar.content() == "会话 3 已占用桌面分身"
+    assert dialog._docs_button.text() == ui.tr("常见问题")
+    assert dialog._docs_button.getUrl().toString().endswith("?id=常见问题")
     assert dialog.height() > height
     dialog._errorBar.closeButton.click()
     assert dialog._error == "" and not dialog._errorHolder.isVisible()
+    assert dialog._docs_button.text() == ui.tr("使用文档")
+    assert dialog._docs_button.getUrl().toString() == "https://m7a.top/docs/#/assets/docs/DesktopTwin"
+    dialog.close()
+
+
+@pytest.mark.parametrize(("rdp_code", "section"), [(516, "rdp-516"), (2055, "常见问题")])
+def test_connection_error_opens_matching_docs(qtbot, monkeypatch, rdp_code, section):
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog._timer.stop()
+    dialog.show()
+    dialog._connect_until = float("inf")
+    dialog._set_screen_visible(True)
+    dialog._rdp._events.OnDisconnected(rdp_code)
+    dialog._poll()
+
+    assert dialog._errorBar.isVisible()
+    assert dialog._errorBar.content() == ui.tr("分身连接失败（RDP {code}）").format(code=rdp_code)
+    assert dialog._docs_button.isVisible()
+    open_url = Mock()
+    monkeypatch.setattr(QDesktopServices, "openUrl", open_url)
+    dialog._docs_button.click()
+    open_url.assert_called_once()
+    assert open_url.call_args.args[0].toString() == f"https://m7a.top/docs/#/assets/docs/DesktopTwin?id={section}"
     dialog.close()
 
 
@@ -419,7 +489,7 @@ def test_reopening_minimized_twin_keeps_it_maximized(qtbot, monkeypatch):
 
     monkeypatch.setattr(tool, "start", Mock())
     parent = QWidget()
-    parent.logInterface = Mock()
+    parent.runController = Mock()
     qtbot.addWidget(parent)
     page = ToolsInterface(parent)
     page.desktopTwinCard.button.click()
@@ -548,13 +618,177 @@ def test_reconnect_keeps_the_existing_gui(qtbot, monkeypatch):
     dialog.close()
 
 
+@pytest.mark.parametrize("session_matches", [True, False])
+def test_recover_disconnected_session_from_new_window(qtbot, monkeypatch, session_matches):
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    identity = SessionIdentity(6, 200)
+    monkeypatch.setattr(ui, "disconnected_child_session", lambda: identity)
+    lease, child_lease = Mock(), Mock()
+    reserve_recovery = Mock(return_value=lease)
+    reserve_child = Mock(return_value=child_lease)
+    monkeypatch.setattr(ui, "reserve_disconnected_child", reserve_recovery)
+    monkeypatch.setattr(ui, "reserve_connection", reserve_child)
+    monkeypatch.setattr(ui, "child_sessions_enabled", lambda: True)
+    session_info = Mock(return_value=SimpleNamespace(active=False))
+    monkeypatch.setattr(ui, "owned_session_info", session_info)
+    logoff = Mock()
+    monkeypatch.setattr(ui, "logoff_owned_session", logoff)
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog._rdp.prepare = Mock()
+    dialog._rdp.connect_child = Mock()
+    dialog._rdp.dispose = Mock()
+    dialog._open_assistant = Mock()
+    dialog.show()
+    assert dialog._connect_button.text() == ui.tr("重新连接")
+    assert dialog._logoff_button.isVisible()
+
+    dialog._connect_button.click()
+    reserve_recovery.assert_called_once_with(identity)
+    dialog._rdp.connect_child.assert_called_once()
+    assert not dialog._logoff_button.isVisible()
+    dialog._rdp._events.logged_on = True
+    dialog._poll_connection(0)
+    assert dialog._connect_until and not dialog._connected
+    dialog._open_assistant.assert_not_called()
+    session_info.return_value = SimpleNamespace(active=True) if session_matches else None
+    dialog._poll_connection(0)
+
+    if session_matches:
+        assert dialog._connected and dialog._session == identity
+        assert dialog._replace_assistant
+        reserve_child.assert_called_once_with(identity.session_id)
+        dialog._open_assistant.assert_called_once_with()
+        lease.Close.assert_not_called()
+        dialog._session = None
+    else:
+        assert not dialog.active and not dialog._connected and dialog._session is None
+        assert dialog._recovery_session == identity and dialog._logoff_button.isVisible()
+        reserve_child.assert_not_called()
+        dialog._open_assistant.assert_not_called()
+        lease.Close.assert_called_once_with()
+    logoff.assert_not_called()
+    dialog.close()
+
+
+def test_open_recovery_window_updates_when_child_disconnects(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    candidate = Mock(return_value=None)
+    monkeypatch.setattr(ui, "disconnected_child_session", candidate)
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog.show()
+    assert dialog._connect_button.text() == ui.tr("启动分身")
+
+    candidate.return_value = SessionIdentity(6, 200)
+    dialog._poll()
+    assert dialog._connect_button.text() == ui.tr("重新连接")
+    assert dialog._logoff_button.isVisible()
+    assert not dialog.active
+    dialog.close()
+
+
+def test_recovery_waits_for_old_gui_before_starting_new_one(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog._session = SessionIdentity(6, 200)
+    dialog._connected = True
+    dialog._child_lease = Mock()
+    dialog._replace_assistant = True
+    dialog._contact_assistant = Mock(side_effect=[True, False, False])
+    launcher = Mock()
+    monkeypatch.setattr(ui, "ScheduledLauncher", lambda: launcher)
+
+    dialog._open_assistant()
+    dialog._contact_assistant.assert_called_once_with(b'{"action":"quit-desktop-twin"}')
+    launcher.start.assert_not_called()
+
+    dialog._poll()
+    launcher.start.assert_called_once_with(dialog._session)
+    assert not dialog._replace_assistant
+    dialog._session = None
+    dialog.close()
+
+
+@pytest.mark.parametrize("outcome", ["success", "timeout", "changed"])
+def test_logoff_from_recovery_window(qtbot, monkeypatch, outcome):
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    identity = SessionIdentity(6, 200)
+    candidate = Mock(return_value=identity)
+    lease = Mock()
+    reserve = Mock(return_value=lease)
+    if outcome == "changed":
+        reserve.side_effect = RuntimeError("分身会话已变化")
+    monkeypatch.setattr(ui, "disconnected_child_session", candidate)
+    monkeypatch.setattr(ui, "reserve_disconnected_child", reserve)
+    logoff = Mock(return_value=True)
+    monkeypatch.setattr(ui, "logoff_owned_session", logoff)
+    monkeypatch.setattr(ui, "session_exists", lambda _: True)
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    check_ready = Mock(side_effect=RuntimeError("主桌面任务仍在运行"))
+    dialog = ui.DesktopTwinDialog(parent, Mock(), check_ready)
+    dialog._ask = Mock()
+    dialog._rdp.prepare = Mock()
+    dialog.show()
+
+    dialog._logoff_button.click()
+    reserve.assert_called_once_with(identity)
+    check_ready.assert_not_called()
+    dialog._rdp.prepare.assert_not_called()
+    dialog._ask.assert_not_called()
+    if outcome == "changed":
+        logoff.assert_not_called()
+        assert dialog._error == "分身会话已变化"
+    else:
+        logoff.assert_called_once_with(identity)
+        assert not dialog._connect_button.isEnabled()
+        assert not dialog.close()
+        assert dialog.isVisible()
+        dialog._poll()
+        lease.Close.assert_not_called()
+        if outcome == "success":
+            candidate.return_value = None
+            monkeypatch.setattr(ui, "session_exists", lambda _: False)
+        else:
+            dialog._logoff_until = 0.1
+        dialog._poll()
+        lease.Close.assert_called_once_with()
+        assert dialog.isVisible() and dialog._connect_button.isEnabled()
+        if outcome == "success":
+            assert dialog._connect_button.text() == ui.tr("启动分身")
+            assert not dialog._logoff_button.isVisible()
+        else:
+            assert dialog._logoff_button.isVisible()
+            assert dialog._error == ui.tr("等待分身注销超时")
+    dialog.close()
+
+
 def test_host_leaves_manual_and_scheduled_tasks_to_child():
-    from app.log_interface import LogInterface
+    from app.content.run_controller import RunController
 
     host = SimpleNamespace(_desktop_twin_hosting=True, appendLog=Mock())
-    assert LogInterface.runScheduledTask(host, {"program": "self", "args": "daily"}) is False
-    LogInterface._checkScheduledTime(host)
-    LogInterface.startTask(host, "daily")
+    assert RunController.runScheduledTask(host, {"program": "self", "args": "daily"}) is False
+    RunController._checkScheduledTime(host)
+    RunController.startTask(host, "daily")
     host.appendLog.assert_called_once()
 
 
@@ -580,10 +814,10 @@ def main_window(qtbot, monkeypatch, tmp_path):
         monkeypatch.setattr(module.MainWindow, "initSystemTray",
                             lambda self: setattr(self, "_tray_actions", [Mock() for _ in range(4)]))
         monkeypatch.setattr(module.MainWindow, "closeEvent", lambda self, event: event.accept())
-        monkeypatch.setattr(module.LogInterface, "_LogInterface__initShortcut", lambda _: None)
-        monkeypatch.setattr(module.LogInterface, "_migrate_legacy_schedule", lambda _: None)
-        monkeypatch.setattr(module.LogInterface, "_startScheduleTimer", lambda _: None)
-        monkeypatch.setattr(module.LogInterface, "_initOverlayMonitor", lambda _: None)
+        monkeypatch.setattr(module.RunController, "_RunController__initShortcut", lambda _: None)
+        monkeypatch.setattr(module.RunController, "_migrate_legacy_schedule", lambda _: None)
+        monkeypatch.setattr(module.RunController, "_startScheduleTimer", lambda _: None)
+        monkeypatch.setattr(module.RunController, "_initOverlayMonitor", lambda _: None)
         window = module.MainWindow(start_minimized_to_tray=True)
         qtbot.addWidget(window)
         window.show()
@@ -593,7 +827,7 @@ def main_window(qtbot, monkeypatch, tmp_path):
     yield build
 
 
-def test_host_window_explains_why_pages_are_disabled(main_window):
+def test_host_window_explains_why_pages_are_disabled(main_window, qtbot, monkeypatch):
     from app.tools import desktop_twin as ui
 
     window = main_window()
@@ -603,25 +837,50 @@ def test_host_window_explains_why_pages_are_disabled(main_window):
     window.setDesktopTwinHosting(True)
     notice = window._desktop_twin_notice
     assert notice.isVisible() and not window.homeInterface.isEnabled()
+    save = window.homeInterface.model.config.save_config
+    save.reset_mock()
+    window.homeInterface.model.refresh()
+    assert not window.homeInterface.shortcutsCard.editLink.isEnabled()
+    save.assert_not_called()
     assert notice.titleLabel.text() == ui.tr("桌面分身运行中")
     assert notice.iconWidget.accent  # 与主按钮统一用主题色，而不是 InfoBar 默认的青色
     assert notice.geometry().bottom() < window.stackedWidget.geometry().top()
     assert window.toolsInterface.desktopTwinCard.isEnabled()
+    assert not window.toolsInterface.twinPill.isHidden()
+    assert window.toolsInterface.twinPill.text() == ui.tr("运行中")
+    assert not window.toolsInterface.gameScreenshotCard.fileButton.isEnabled()
+    run_page = window.logInterface
+    window.stackedWidget.setAnimationEnabled(False)
+    window.switchTo(run_page)
+    run_page.showPage("current")
+    panel = run_page.currentPage.log
+    assert panel.isEnabled() and not run_page.currentPage.card.isEnabled()
+    assert not run_page.historyPage.retryButton.isEnabled() and not run_page.schedulePage.isEnabled()
+    window.runController._append("12:34:56 | DEBUG | 分身调试信息\n")
+    panel.chips["all"].click()
+    qtbot.waitUntil(lambda: "分身调试信息" in panel.view.toPlainText())
+    copy = Mock()
+    monkeypatch.setattr("utils.clipboard.copy", copy)
+    panel.copyButton.click()
+    copy.assert_called_once_with(panel.view.toPlainText())
     notice.openButton.click()
     window.toolsInterface.openDesktopTwin.assert_called_once()
 
     # 快捷方式等外部入口请求任务时给出提示，而不是没有任何反应
     from app import main_window as module
     warning = Mock()
-    window.logInterface.startTask = Mock()
+    window.runController.startTask = Mock()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(module.InfoBar, "warning", warning)
         window._onStartTask("daily")
     warning.assert_called_once()
-    window.logInterface.startTask.assert_not_called()
+    window.runController.startTask.assert_not_called()
 
     window.setDesktopTwinHosting(False)
     assert not notice.isVisible() and window.homeInterface.isEnabled()
+    assert run_page.currentPage.card.isEnabled() and run_page.schedulePage.isEnabled()
+    assert window.toolsInterface.twinPill.isHidden()
+    assert window.toolsInterface.gameScreenshotCard.fileButton.isEnabled()
     window.hide()
 
 
@@ -671,6 +930,176 @@ def test_hidden_twin_is_muted_and_restored_when_shown(qtbot):
     dialog._cancel_connection()  # 隐藏期间分身被注销，也要恢复
     assert not audio.muting
     dialog.close()
+
+
+def test_manual_mute_survives_hiding_until_unmuted_or_session_ends(qtbot):
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog._timer.stop()
+    dialog.show()
+    button = dialog._mute_button
+    assert not button.isVisible()
+    dialog._session = SessionIdentity(2, 200)
+    dialog._connected = True
+    dialog.retranslateUi()
+    assert button.isVisible() and not button.isChecked() and not dialog._audio.muting
+    assert button.text() == ui.tr("声音开启") and button.toolTip() == ui.tr("静音")
+
+    button.click()
+    assert dialog.isVisible() and dialog._audio.muting
+    assert button.text() == ui.tr("声音关闭") and button.toolTip() == ui.tr("取消静音")
+    dialog.hide()
+    dialog.show()
+    dialog.showMinimized()
+    dialog.showNormal()
+    assert dialog._audio.muting and "restore" not in dialog._audio.calls
+
+    button.click()
+    assert not dialog._audio.muting and button.text() == ui.tr("声音开启")
+    button.click()
+    dialog._session = None
+    dialog._cancel_connection()
+    assert not dialog._audio.muting and not button.isChecked()
+    dialog.close()
+
+
+@pytest.mark.parametrize("failure_at", ["marker", "enumeration"])
+def test_manual_mute_failure_restores_button_and_allows_retry(qtbot, monkeypatch, failure_at):
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+    from app.tools.process_audio import ProcessAudioMuter
+
+    volume = Mock()
+    volume.muted.return_value = False
+    fail_once = Mock(side_effect=[PermissionError("mute failed"), None])
+
+    def visit_sessions(pid, apply):
+        apply("rdp", volume)
+        if failure_at == "enumeration" and audio.muting:
+            fail_once()  # 一个会话已静音，枚举后续会话时失败。
+
+    audio = ProcessAudioMuter(visit_sessions=visit_sessions)
+    if failure_at == "marker":
+        monkeypatch.setattr(audio, "_write_marker", fail_once)
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    log = Mock()
+    dialog = ui.DesktopTwinDialog(parent, log)
+    dialog._audio = audio
+    dialog._connected = True
+    dialog.retranslateUi()
+    button = dialog._mute_button
+
+    button.click()
+    assert not button.isChecked() and button.text() == ui.tr("声音开启")
+    assert button.toolTip() == ui.tr("静音") and not audio.muting
+    log.appendLog.assert_called_once()
+    if failure_at == "enumeration":
+        volume.set_muted.assert_called_with(False)
+
+    button.click()
+    assert audio.muting and button.isChecked() and button.text() == ui.tr("声音关闭")
+    volume.set_muted.assert_called_with(True)
+    button.click()
+    volume.set_muted.assert_called_with(False)
+
+
+@pytest.fixture
+def audio_dialog(qtbot, tmp_path):
+    from app.tools import desktop_twin as ui
+    from app.tools.process_audio import ProcessAudioMuter
+
+    sessions = {}
+
+    def visit_sessions(pid, apply):
+        for instance, volume in sessions.items():
+            apply(instance, volume)
+
+    dialog = ui.DesktopTwinDialog(None, Mock())
+    dialog._timer.stop()
+    dialog._audio = ProcessAudioMuter(visit_sessions=visit_sessions, marker=str(tmp_path / "muted"))
+    dialog.show()
+    dialog._connected = True
+    dialog.retranslateUi()
+    yield dialog, sessions
+    dialog._session = None
+    dialog.close()
+
+
+@pytest.mark.parametrize("from_hidden", [False, True], ids=["button", "show-window"])
+def test_unmute_failure_keeps_button_off_and_allows_retry(audio_dialog, from_hidden):
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    dialog, sessions = audio_dialog
+    button = dialog._mute_button
+    volume = sessions["rdp"] = Mock()
+    volume.muted.return_value = False
+
+    def set_muted(muted):
+        if not muted and volume.set_muted.call_count == 2:
+            raise OSError("restore failed")
+        volume.muted.return_value = muted
+
+    volume.set_muted.side_effect = set_muted
+    if from_hidden:
+        dialog._session = SessionIdentity(2, 200)
+        dialog.hide()
+        dialog.show()
+    else:
+        button.click()
+        button.click()
+
+    assert volume.muted.return_value and button.isChecked()
+    assert button.text() == ui.tr("声音关闭") and button.toolTip() == ui.tr("取消静音")
+    dialog._poll()
+    assert volume.set_muted.call_args_list == [call(True), call(False)]
+
+    button.click()
+    assert not volume.muted.return_value and not button.isChecked()
+    assert button.text() == ui.tr("声音开启") and button.toolTip() == ui.tr("静音")
+    assert volume.set_muted.call_args_list == [call(True), call(False), call(False)]
+    dialog._log.appendLog.assert_called_once()
+
+
+def test_mute_poll_retries_new_audio_session_after_first_write_fails(audio_dialog, monkeypatch):
+    from app.tools import desktop_twin as ui
+
+    dialog, sessions = audio_dialog
+    button = dialog._mute_button
+    button.click()  # 播放前静音，还没有音频会话。
+    volume = sessions["rdp"] = Mock()
+    volume.muted.return_value = False
+    other = sessions["other"] = Mock()
+    other.muted.return_value = False
+
+    def set_muted(muted):
+        if volume.set_muted.call_count == 1:
+            raise OSError("mute failed")
+        volume.muted.return_value = muted
+
+    volume.set_muted.side_effect = set_muted
+    monkeypatch.setattr(ui, "time", SimpleNamespace(monotonic=Mock(side_effect=[10, 11])))
+    dialog._poll()
+    assert not volume.muted.return_value
+    assert button.isChecked() and button.text() == ui.tr("声音关闭")
+    other_writes_after_failure = other.set_muted.call_args_list.copy()
+
+    dialog._poll()
+    assert volume.muted.return_value
+    assert other_writes_after_failure == [call(True)]
+    assert other.set_muted.call_args_list == [call(True)]
+    assert volume.set_muted.call_args_list == [call(True), call(True)]
+    volume.muted.assert_called_once_with()
+
+    button.click()
+    assert not volume.muted.return_value and button.text() == ui.tr("声音开启")
+    dialog._log.appendLog.assert_called_once()
 
 
 def test_stale_mute_is_cleared_once_twin_is_visible_and_connected(qtbot):

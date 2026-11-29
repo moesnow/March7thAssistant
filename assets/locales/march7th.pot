@@ -42,7 +42,7 @@ msgid "自动短信 (自动点击关闭手机短信页面)"
 msgstr ""
 
 #: app/card/autoplot_setting_card.py:83
-msgid "自动阅读翁法罗斯英雄纪（请先打开该书目录）"
+msgid "自动阅读翁法罗斯英雄纪（请先打开该书目录，非 .exe 版）"
 msgstr ""
 
 #: app/card/autoplot_setting_card.py:93
@@ -141,75 +141,68 @@ msgstr ""
 msgid "删除旧的计划任务失败，请重试"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:207
 msgid "菜单项名称"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:227
+#: app/card/messagebox_custom.py:1215
 msgid "名称："
 msgstr ""
 
-#: app/card/card_edit_dialog.py:229
+#: app/overview/shortcut_dialog.py:77
 msgid "任务："
 msgstr ""
 
-#: app/card/card_edit_dialog.py:280
+#: app/overview/shortcut_dialog.py:77
 msgid "图标"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:292
 msgid "标题："
 msgstr ""
 
-#: app/card/card_edit_dialog.py:295
 msgid "卡片标题"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:323
+#: app/overview/shortcut_dialog.py:76
 msgid "操作类型："
 msgstr ""
 
-#: app/card/card_edit_dialog.py:325
+#: app/overview/shortcut_dialog.py:64
 msgid "单个任务"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:325
+#: app/overview/shortcut_dialog.py:64
 msgid "任务菜单"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:353
+#: app/overview/shortcut_dialog.py:75
 msgid "添加菜单项"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:379
 msgid "选择图标"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:425
 msgid "编辑主页卡片"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:460
 msgid "添加卡片"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:462
+#: app/card/stationprioritysettingcard.py:181
 msgid "恢复默认"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:465
+#: app/warp_interface.py:196
 msgid "确定"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:530
+#: app/overview/shortcut_dialog.py:267
 msgid "保存失败"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:531
 msgid "卡片标题不能为空"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:543
+#: module/overview/shortcuts.py:229
 msgid "任务菜单中的菜单项名称不能为空"
 msgstr ""
 
@@ -270,7 +263,9 @@ msgid "通过 Epic 启动"
 msgstr ""
 
 #: app/card/game_path_setting_card.py:32
-msgid "请选择 Epic 渠道版 StarRail.exe，助手将通过 Epic 打开启动器并自动点击‘开始游戏’。需提前登录 Epic。"
+msgid ""
+"请选择 Epic 渠道版的 StarRail.exe，并提前登录 Epic。助手会打开 HoYoPlay "
+"并点击「开始游戏」。无人值守运行前，请以管理员身份启动 Epic Games 启动器，避免 HoYoPlay 弹出 UAC 确认。"
 msgstr ""
 
 #: app/card/messagebox_custom.py:188
@@ -702,11 +697,9 @@ msgstr[1] ""
 msgid "为特定的副本配置队伍"
 msgstr ""
 
-#: app/card/samplecardview1.py:61
 msgid "执行完成(＾∀＾●)"
 msgstr ""
 
-#: app/card/samplecardview1.py:73
 msgid "执行出错"
 msgstr ""
 
@@ -880,27 +873,23 @@ msgstr ""
 msgid "每日实训"
 msgstr ""
 
-#: app/home_interface.py:28
 msgid "更换背景图片"
 msgstr ""
 
-#: app/home_interface.py:35
 msgid "恢复默认图片"
 msgstr ""
 
-#: app/home_interface.py:42
 msgid "三月七小助手"
 msgstr ""
 
-#: app/home_interface.py:70
+#: app/content/settings/appearance.py:19
 msgid "选择图片"
 msgstr ""
 
-#: app/home_interface.py:165
 msgid "任务 >"
 msgstr ""
 
-#: app/home_interface.py:168
+#: app/overview/cards.py:393
 msgid "编辑"
 msgstr ""
 
@@ -928,22 +917,6 @@ msgstr ""
 msgid "按下 {stop} 停止任务"
 msgstr ""
 
-#: app/log_interface.py:434
-msgid "等待任务..."
-msgstr ""
-
-#: app/log_interface.py:449
-msgid "停止任务"
-msgstr ""
-
-#: app/log_interface.py:458
-msgid "暂停任务"
-msgstr ""
-
-#: app/log_interface.py:463
-msgid "仅内置任务支持暂停，暂停后脚本将停止一切操作"
-msgstr ""
-
 #: app/log_interface.py:465
 msgid "在游戏内显示日志"
 msgstr ""
@@ -956,24 +929,8 @@ msgstr ""
 msgid "未命名"
 msgstr ""
 
-#: app/log_interface.py:975
-msgid "定时任务({count})"
-msgstr ""
-
-#: app/log_interface.py:977
-msgid "已启用 {count} 个按时任务，点击配置"
-msgstr ""
-
-#: app/log_interface.py:989
-msgid "{date}（{weekday}）{time}"
-msgstr ""
-
 #: app/log_interface.py:994
 msgid "下次：{time}"
-msgstr ""
-
-#: app/log_interface.py:996
-msgid "尚未配置定时任务"
 msgstr ""
 
 #: app/log_interface.py:1272
@@ -1022,10 +979,6 @@ msgstr ""
 
 #: app/log_interface.py:2288
 msgid "关闭显示器"
-msgstr ""
-
-#: app/log_interface.py:2357
-msgid "任务完成"
 msgstr ""
 
 #: app/log_interface.py:2360
@@ -1157,10 +1110,6 @@ msgstr ""
 
 #: app/main_window.py:957
 msgid "启动失败"
-msgstr ""
-
-#: app/schedule_dialog.py:113
-msgid "添加/编辑定时任务"
 msgstr ""
 
 #: app/schedule_dialog.py:134
@@ -1310,24 +1259,12 @@ msgstr ""
 msgid "{exe} 的完整路径"
 msgstr ""
 
-#: app/schedule_dialog.py:725
-msgid "定时任务配置"
-msgstr ""
-
 #: app/schedule_dialog.py:745
 msgid "名称"
 msgstr ""
 
 #: app/schedule_dialog.py:745
-msgid "执行计划"
-msgstr ""
-
-#: app/schedule_dialog.py:745
 msgid "程序"
-msgstr ""
-
-#: app/schedule_dialog.py:745
-msgid "参数/任务"
 msgstr ""
 
 #: app/schedule_dialog.py:745
@@ -1338,20 +1275,12 @@ msgstr ""
 msgid "立即运行"
 msgstr ""
 
-#: app/schedule_dialog.py:780
-msgid "冲突："
-msgstr ""
-
 #: app/schedule_dialog.py:784
 msgid "跳过需要运行的任务"
 msgstr ""
 
 #: app/schedule_dialog.py:784
 msgid "停止正在运行的任务"
-msgstr ""
-
-#: app/schedule_dialog.py:802
-msgid "链式失败后："
 msgstr ""
 
 #: app/schedule_dialog.py:805
@@ -1372,42 +1301,6 @@ msgstr ""
 
 #: app/schedule_dialog.py:1033
 msgid "提示"
-msgstr ""
-
-#: app/schedule_dialog.py:1033
-msgid "请先选择要上移的任务"
-msgstr ""
-
-#: app/schedule_dialog.py:1039
-msgid "当前任务已经位于最上方"
-msgstr ""
-
-#: app/schedule_dialog.py:1052
-msgid "请先选择要编辑的任务"
-msgstr ""
-
-#: app/schedule_dialog.py:1068
-msgid "请先选择要删除的任务"
-msgstr ""
-
-#: app/schedule_dialog.py:1073
-msgid "确认删除选中的定时任务？"
-msgstr ""
-
-#: app/schedule_dialog.py:1086
-msgid "请先选择要运行的任务"
-msgstr ""
-
-#: app/schedule_dialog.py:1093
-msgid "确认立即运行任务 \"{name}\" 吗？"
-msgstr ""
-
-#: app/schedule_dialog.py:1126
-msgid "无法运行任务：父组件不支持 runScheduledTask"
-msgstr ""
-
-#: app/schedule_dialog.py:1131
-msgid "启动任务失败：{error}"
 msgstr ""
 
 #: app/setting_interface.py:213
@@ -1466,16 +1359,16 @@ msgstr ""
 msgid "使用后备开拓力"
 msgstr ""
 
-#: app/setting_interface.py:274
-msgid "单次上限300点，全部使用需要将“任务完成后”选项修改为“循环”，然后点击“完整运行”"
-msgstr ""
-
 #: app/setting_interface.py:279
 msgid "使用燃料"
 msgstr ""
 
-#: app/setting_interface.py:280
-msgid "单次上限5个，全部使用需要将“任务完成后”选项修改为“循环”，然后点击“完整运行”"
+#: app/setting_interface.py:303
+msgid "优先使用助燃券（实验）"
+msgstr ""
+
+#: app/setting_interface.py:304
+msgid "PC 花萼、凝滞虚影优先快速刷取，保留支援实训，券不足时普通挑战"
 msgstr ""
 
 #: app/setting_interface.py:287
@@ -1488,14 +1381,6 @@ msgstr ""
 
 #: app/setting_interface.py:292
 msgid "按不匹配推荐角色和副属性 0 次筛选，分解已弃置及四星以下遗器"
-msgstr ""
-
-#: app/setting_interface.py:297
-msgid "体力优先合成沉浸器（建议直接通过饰品提取获取位面饰品）"
-msgstr ""
-
-#: app/setting_interface.py:298
-msgid "达到指定上限后停止"
 msgstr ""
 
 #: app/setting_interface.py:304
@@ -1742,12 +1627,20 @@ msgstr ""
 msgid "上次检测到完成货币战争积分奖励的时间"
 msgstr ""
 
-#: app/setting_interface.py:583
-msgid "提升晋升等级"
+#: app/setting_interface.py:598
+msgid "刷周积分"
 msgstr ""
 
-#: app/setting_interface.py:584
-msgid "提升职级等级"
+#: app/setting_interface.py:599
+msgid "刷晋升点"
+msgstr ""
+
+#: app/setting_interface.py:600
+msgid "冲职级"
+msgstr ""
+
+#: app/setting_interface.py:626
+msgid "晋升点封顶档"
 msgstr ""
 
 #: app/setting_interface.py:586
@@ -2180,18 +2073,6 @@ msgstr ""
 
 #: app/setting_interface.py:911
 msgid "末日幻影配置"
-msgstr ""
-
-#: app/setting_interface.py:914
-msgid "云崩铁设置"
-msgstr ""
-
-#: app/setting_interface.py:919
-msgid "使用“云·星穹铁道”"
-msgstr ""
-
-#: app/setting_interface.py:920
-msgid "开启后，将改用云·星穹铁道来执行清体力等自动化任务。无需固定窗口，可在后台运行。（模拟宇宙和锄大地仍需保持窗口全屏）"
 msgstr ""
 
 #: app/setting_interface.py:925
@@ -3206,10 +3087,6 @@ msgstr ""
 msgid "启用自动战斗和二倍速检测"
 msgstr ""
 
-#: app/setting_interface.py:2448
-msgid "游戏启动前通过修改注册表或本地存储开启自动战斗和二倍速，并在清体力、货币战争和逐光捡金场景中检测并保持自动战斗状态"
-msgstr ""
-
 #: app/setting_interface.py:2454
 msgid "OCR 加速模式"
 msgstr ""
@@ -3246,7 +3123,7 @@ msgstr ""
 msgid "启用自动修改分辨率并关闭自动 HDR"
 msgstr ""
 
-#: app/setting_interface.py:2484
+#: app/content/settings/game.py:95
 msgid "运行任务时尝试将游戏窗口调整至 1920×1080。小助手为任务启动游戏时关闭自动 HDR。"
 msgstr ""
 
@@ -3288,6 +3165,10 @@ msgstr ""
 
 #: app/setting_interface.py:2491
 msgid "仅保护必要的鼠标操作，保留键盘和暂停热键。"
+msgstr ""
+
+#: app/setting_interface.py:2569
+msgid "后台操作模式已移至「游戏连接」"
 msgstr ""
 
 #: app/setting_interface.py:2502
@@ -3338,8 +3219,13 @@ msgstr ""
 msgid "AI 助手"
 msgstr ""
 
-#: app/setting_interface.py:2534
+#: module/search/setting_text.py:43
 msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作三月七小助手"
+msgstr ""
+
+#: app/content/settings/about.py
+#, python-brace-format
+msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作{name}"
 msgstr ""
 
 #: app/setting_interface.py:2537
@@ -3364,10 +3250,6 @@ msgstr ""
 
 #: app/setting_interface.py:2555
 msgid "检查更新"
-msgstr ""
-
-#: app/setting_interface.py:2558
-msgid "当前版本："
 msgstr ""
 
 #: app/setting_interface.py:2563
@@ -3440,10 +3322,6 @@ msgstr ""
 
 #: app/setting_interface.py:2876
 msgid "锄大地"
-msgstr ""
-
-#: app/setting_interface.py:2888
-msgid "云游戏"
 msgstr ""
 
 #: app/setting_interface.py:2889
@@ -3631,38 +3509,6 @@ msgstr ""
 msgid "当前为“{name}”模式"
 msgstr ""
 
-#: app/setting_interface.py:3468
-msgid "当前为“提升晋升等级”模式"
-msgstr ""
-
-#: app/setting_interface.py:3483
-msgid "当前为“提升职级等级”模式"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:31
-msgid "重要：请完全进入游戏（看到角色）后再进行导出，否则会读取前一个账号的UID，导致文件和账号不对应"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:34
-msgid "该功能不支持云·星穹铁道"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:41
-msgid "导出当前游戏账户"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:42
-msgid "导入选中的账户"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:43
-msgid "删除账户"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:44
-msgid "账户更名"
-msgstr ""
-
 #: app/sub_interfaces/accounts_interface.py:45
 msgid "自动登录"
 msgstr ""
@@ -3671,90 +3517,12 @@ msgstr ""
 msgid "刷新"
 msgstr ""
 
-#: app/sub_interfaces/accounts_interface.py:47
-msgid "清除注册表"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:72
-msgid "账户列表刷新成功"
-msgstr ""
-
 #: app/sub_interfaces/accounts_interface.py:77
 msgid "导出"
 msgstr ""
 
-#: app/sub_interfaces/accounts_interface.py:77
-msgid "账户导出成功"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:82
-msgid "请选择要删除的账户"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:84
-msgid "确定要删除选中的账户吗？"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:94
-msgid "请选择要更名的账户"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:97
-msgid "只能选择一个账户"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:101
-msgid "请输入新的账户名"
-msgstr ""
-
 #: app/sub_interfaces/accounts_interface.py:105
 msgid "账户名不能为空"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:113
-msgid "请选择要使用的账户"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:124
-msgid ""
-"当登录过期时尝试自动重新填写账号密码\n"
-" *此功能存在一定风险，请谨慎使用*"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:131
-msgid "请输入用户名"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:135
-msgid "用户名不能为空"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:138
-msgid "请输入密码"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:142
-msgid "密码不能为空"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:150
-msgid "导入"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:158
-msgid "账户导入成功"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:161
-msgid "确定要清除注册表中的账户信息吗？"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:164
-msgid "注册表中的账户信息已清除"
-msgstr ""
-
-#: app/sub_interfaces/accounts_interface.py:184
-msgid "账户设置"
 msgstr ""
 
 #: app/sub_interfaces/hotkey_interface.py:20
@@ -3789,10 +3557,6 @@ msgstr ""
 msgid "按键设置"
 msgstr ""
 
-#: app/sub_interfaces/hotkey_interface.py:87
-msgid "注意：交互（F）和角色详细（C）按键不允许修改，请保持游戏内默认设置。"
-msgstr ""
-
 #: app/tools/agent_prompt.py:16
 msgid ""
 "我在这台电脑上安装了「三月七小助手」（崩坏：星穹铁道自动化工具），版本 {version}，安装目录：{install_dir}\n"
@@ -3802,12 +3566,6 @@ msgstr ""
 
 #: app/tools/check_update.py:62
 msgid "历史更新记录暂时无法加载，仍可正常更新"
-msgstr ""
-
-#: app/tools/check_update.py:149
-msgid ""
-"发现新版本：{cfg.version} ——> {version}\n"
-"更新日志 |･ω･)"
 msgstr ""
 
 #: app/tools/check_update.py:204
@@ -3871,31 +3629,7 @@ msgid "新手跃迁"
 msgstr ""
 
 #: app/tools/warp_export.py:193
-msgid "一共"
-msgstr ""
-
-#: app/tools/warp_export.py:193
 msgid "抽"
-msgstr ""
-
-#: app/tools/warp_export.py:193
-msgid "已累计"
-msgstr ""
-
-#: app/tools/warp_export.py:193
-msgid "抽未出5星"
-msgstr ""
-
-#: app/tools/warp_export.py:197
-msgid "星"
-msgstr ""
-
-#: app/tools/warp_export.py:203
-msgid "5星历史记录"
-msgstr ""
-
-#: app/tools/warp_export.py:204
-msgid "五星平均出货次数为"
 msgstr ""
 
 #: app/tools/warp_export.py:318
@@ -3942,24 +3676,12 @@ msgstr ""
 msgid "跃迁数据获取失败(´▔∀▔`)"
 msgstr ""
 
-#: app/tools/warp_export.py:504
-msgid "正在获取跃迁数据..."
-msgstr ""
-
-#: app/tools/warp_export.py:513
-msgid "跃迁数据获取完成(＾∀＾●)"
-msgstr ""
-
 #: app/tools_interface.py:36
 msgid "自动对话"
 msgstr ""
 
 #: app/tools_interface.py:37
 msgid "进入剧情页面后自动开始运行，支持大于等于 1920*1080 的 16:9 分辨率，不支持云·星穹铁道"
-msgstr ""
-
-#: app/tools_interface.py:40
-msgid "捕获"
 msgstr ""
 
 #: app/tools_interface.py:42
@@ -4096,34 +3818,6 @@ msgstr ""
 msgid "自动对话已停止"
 msgstr ""
 
-#: app/warp_interface.py:24
-msgid "更新数据"
-msgstr ""
-
-#: app/warp_interface.py:25
-msgid "更新完整数据"
-msgstr ""
-
-#: app/warp_interface.py:26
-msgid "导入数据"
-msgstr ""
-
-#: app/warp_interface.py:27
-msgid "导出数据"
-msgstr ""
-
-#: app/warp_interface.py:28
-msgid "导出Excel"
-msgstr ""
-
-#: app/warp_interface.py:29
-msgid "复制链接"
-msgstr ""
-
-#: app/warp_interface.py:30
-msgid "清空"
-msgstr ""
-
 #: app/warp_interface.py:117
 msgid "导入抽卡记录"
 msgstr ""
@@ -4132,32 +3826,12 @@ msgstr ""
 msgid "UIGF / SRGF 格式 (*.json)"
 msgstr ""
 
-#: app/warp_interface.py:144
-msgid "导入成功(＾∀＾●)"
-msgstr ""
-
-#: app/warp_interface.py:154
-msgid "导入失败(╥╯﹏╰╥)"
-msgstr ""
-
 #: app/warp_interface.py:173
 msgid "导出抽卡记录"
 msgstr ""
 
-#: app/warp_interface.py:175
-msgid "UIGF 格式 (*.json);;SRGF 格式 (*.srgf.json)"
-msgstr ""
-
 #: app/warp_interface.py:182
 msgid "UIGF 格式 (*.json)"
-msgstr ""
-
-#: app/warp_interface.py:201
-msgid "导出成功(＾∀＾●)"
-msgstr ""
-
-#: app/warp_interface.py:212
-msgid "导出失败(╥╯﹏╰╥)"
 msgstr ""
 
 #: app/warp_interface.py:228
@@ -4198,23 +3872,6 @@ msgstr ""
 
 #: app/warp_interface.py:351
 msgid "确定要清空抽卡记录吗？此操作不可撤销。"
-msgstr ""
-
-#: app/warp_interface.py:361
-msgid "清空完成(＾∀＾●)"
-msgstr ""
-
-#: app/warp_interface.py:372
-msgid "清空失败(╥╯﹏╰╥)"
-msgstr ""
-
-#: app/warp_interface.py:403
-msgid ""
-"抽卡记录为空，请先打开游戏内抽卡记录，再点击更新数据即可。\n"
-"\n"
-"你也可以从其他支持 UIGF/SRGF 数据格式的应用导入数据，例如 StarRail Warp Export 或 Starward 等。\n"
-"\n"
-"复制链接功能可用于小程序或其他软件。"
 msgstr ""
 
 #: app/workflow_interface.py:86
@@ -5179,7 +4836,7 @@ msgstr ""
 msgid "切换界面"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "原版运行"
 msgstr ""
 
@@ -5203,51 +4860,51 @@ msgstr ""
 msgid "差分宇宙循环"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "差分宇宙循环运行 ⭐"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "差分宇宙运行一次 ⭐"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/overview/labels.py:10
 msgid "循环运行"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "快速启动 ⭐"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:19
+#: module/overview/shortcuts.py:12
 msgid "打开模拟宇宙目录"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "打开模拟宇宙目录（停止维护）"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:19
+#: module/overview/shortcuts.py:12
 msgid "打开模拟宇宙项目主页"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "打开模拟宇宙项目主页（停止维护）"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "打开程序目录"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:19
+#: module/overview/shortcuts.py:12
 msgid "打开锄大地程序目录"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:19
+#: module/overview/shortcuts.py:12
 msgid "打开锄大地项目主页"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/search/setting_text.py:3
 msgid "打开项目主页"
 msgstr ""
 
@@ -5271,7 +4928,7 @@ msgstr ""
 msgid "更新三月七小助手"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "更新模拟宇宙（停止维护）"
 msgstr ""
 
@@ -5279,7 +4936,7 @@ msgstr ""
 msgid "更新游戏"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "更新锄大地"
 msgstr ""
 
@@ -5299,7 +4956,7 @@ msgstr ""
 msgid "查找文字"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "模拟宇宙原版运行（停止维护）"
 msgstr ""
 
@@ -5307,7 +4964,7 @@ msgstr ""
 msgid "模拟宇宙原生界面"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "模拟宇宙快速启动（停止维护）"
 msgstr ""
 
@@ -5371,23 +5028,23 @@ msgstr ""
 msgid "货币战争循环"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "运行一次"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:19
+#: module/overview/shortcuts.py:12
 msgid "重置模拟宇宙配置文件"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: module/task_catalog.py:40
 msgid "重置模拟宇宙配置文件（停止维护）"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:32
+#: app/common/home_actions.py:25
 msgid "重置配置文件"
 msgstr ""
 
-#: app/card/card_edit_dialog.py:19
+#: module/overview/shortcuts.py:12
 msgid "重置锄大地配置文件"
 msgstr ""
 
@@ -6433,10 +6090,6 @@ msgstr ""
 msgid "启用游戏优化"
 msgstr ""
 
-#: app/setting_interface.py:2459
-msgid "展开配置自动战斗、分辨率与临时画质；关闭总开关不会清除各项设置"
-msgstr ""
-
 #: app/setting_interface.py:2489
 msgid "任务期间自动降低画质"
 msgstr ""
@@ -6655,4 +6308,6368 @@ msgstr ""
 
 #: app/tools_interface.py:126
 msgid "分身正在运行，打开窗口可查看分身画面或注销分身"
+msgstr ""
+
+#: module/config/platform.py:18
+msgid "触屏模式不支持 {method}，请改用触摸操作"
+msgstr ""
+
+#: module/config/platform.py:39
+msgid "触屏素材文件不存在：{path}"
+msgstr ""
+
+#: module/config/platform.py:56
+msgid "无效的 control_backend：{value}，可选值为 local、cloud、adb"
+msgstr ""
+
+#: module/config/platform.py:66
+msgid "无效的 ui_profile：{value}，可选值为 pc_1080、touch_720"
+msgstr ""
+
+#: module/screen/screen.py:57
+msgid "界面图文件不存在：{path}"
+msgstr ""
+
+#: module/game/local.py:43
+msgid "请先在工具箱的触屏模式中完成第三方解锁器的风险确认"
+msgstr ""
+
+#: module/game/local.py:60
+msgid "未找到触屏解锁器，请先运行 mobileui_update"
+msgstr ""
+
+#: module/game/local.py:64
+msgid "未找到原始游戏分辨率，请先在游戏内保存分辨率设置"
+msgstr ""
+
+#: module/game/local.py:90
+msgid "等待 1280×720 触屏游戏窗口超时"
+msgstr ""
+
+#: module/game/local.py:93
+msgid "触屏解锁器启动失败，退出码为 {code}"
+msgstr ""
+
+#: tasks/game/__init__.py:114
+msgid "切换到游戏窗口失败"
+msgstr ""
+
+#: tasks/game/__init__.py:116
+msgid "请退出当前游戏，再启动 1280×720 触屏模式"
+msgstr ""
+
+#: tasks/game/__init__.py:118
+msgid "未能进入触屏主界面，请检查游戏登录状态"
+msgstr ""
+
+#: module/game/adb_transport.py:44
+msgid "ADB 设备或设备端服务已断开，请重新连接后再运行"
+msgstr ""
+
+#: module/game/adb_transport.py:88
+msgid "未找到 adb，请配置 adb_path 或把 Android Platform-Tools 加入 PATH"
+msgstr ""
+
+#: module/game/adb_transport.py:168
+msgid "未找到指定的 ADB 设备，请检查连接和 adb_serial"
+msgstr ""
+
+#: module/game/adb_transport.py:181
+msgid "ADB 后端需要 Android 10 或更高版本"
+msgstr ""
+
+#: module/game/adb_transport.py:186
+msgid "adb_device_type 必须为 auto、physical 或 emulator"
+msgstr ""
+
+#: module/game/adb_transport.py:197
+msgid "无法读取 Android display 0 的分辨率"
+msgstr ""
+
+#: module/game/adb_transport.py:165
+msgid "检测到多个 ADB 设备，请设置 adb_serial"
+msgstr ""
+
+#: module/game/adb_transport.py:334
+msgid "ADB 端口转发未返回有效端口"
+msgstr ""
+
+#: module/game/adb_transport.py:339
+msgid "ADB 设备端协议版本不匹配"
+msgstr ""
+
+#: module/game/adb_transport.py:341
+msgid "ADB 设备端服务版本不匹配，请检查 JAR"
+msgstr ""
+
+#: module/game/adb_transport.py:70
+msgid "配置的 adb_path 不存在：{path}"
+msgstr ""
+
+#: module/game/adb_transport.py:170
+msgid "ADB 设备 {serial} 的状态为 {state}，请检查连接并在设备上授权 USB 调试"
+msgstr ""
+
+#: module/game/adb_transport.py:263
+msgid "ADB 设备端服务返回了无效的响应"
+msgstr ""
+
+#: module/game/adb_transport.py:327
+msgid "设备端服务已被占用或仍在清理，请稍后重试"
+msgstr ""
+
+#: module/game/adb_transport.py:329
+msgid "ADB 设备端服务启动超时"
+msgstr ""
+
+#: module/game/adb_transport.py:115
+msgid "ADB 服务端被其他版本重启。请关闭模拟器自带的 adb，并固定使用 {path}"
+msgstr ""
+
+#: module/game/adb_transport.py:124
+msgid "ADB 命令失败：{command}（退出码 {code}）"
+msgstr ""
+
+#: module/game/adb_transport.py:268
+msgid "ADB 设备端服务错误 {code}：{message}"
+msgstr ""
+
+#: module/game/adb_transport.py:108
+msgid "ADB 命令超时：{command}"
+msgstr ""
+
+#: module/game/adb_transport.py:110
+msgid "无法执行 adb：{path}"
+msgstr ""
+
+#: module/game/adb_transport.py:288
+msgid "无法读取设备端 JAR：{path}。请先构建 Android/device-service 或配置 adb_service_jar"
+msgstr ""
+
+#: module/game/adb.py:118
+msgid "ADB 会话尚未启动，请先启动游戏"
+msgstr ""
+
+#: module/game/adb.py:363
+msgid "ADB 设备端服务返回了无效的帧"
+msgstr ""
+
+#: module/game/adb.py:368
+msgid "ADB 设备端服务返回了输入前的帧"
+msgstr ""
+
+#: module/game/adb.py:100
+msgid "ADB 后端需要设置 ui_profile: touch_720"
+msgstr ""
+
+#: module/game/adb.py:103
+msgid "adb_tap_ms 必须是 1 到 10000 毫秒之间的整数"
+msgstr ""
+
+#: module/game/adb.py:212
+msgid "Android 设备未安装国服《崩坏：星穹铁道》"
+msgstr ""
+
+#: module/game/adb.py:328 module/game/adb.py:291
+msgid "ADB 尚未准备游戏画面，请先启动游戏"
+msgstr ""
+
+#: module/game/adb.py:387
+msgid "无法解码模拟器 display 0 的截图"
+msgstr ""
+
+#: module/game/adb.py:308
+msgid "Android 拒绝触摸注入，请检查 USB 调试（安全设置）是否开启"
+msgstr ""
+
+#: module/game/adb.py:199
+msgid "模拟器 display 0 当前为 {width}×{height}。请在模拟器设置中选择 1280×720 横屏后重试"
+msgstr ""
+
+#: module/game/adb.py:150
+msgid "游戏需要手动登录，请在 Android 实体屏或模拟器中完成登录后重试"
+msgstr ""
+
+#: module/game/adb_transport.py:496
+msgid "未能唤醒 Android 设备，请检查设备电源状态后重试"
+msgstr ""
+
+#: module/game/adb.py:152
+msgid "Android 游戏进程已退出，请检查游戏与设备的后台设置后重试"
+msgstr ""
+
+#: module/game/adb.py:290
+msgid "重新启动后，Android 游戏窗口再次消失"
+msgstr ""
+
+#: module/game/adb.py:148
+msgid "游戏未能回到目标 Android 屏幕，请结束游戏后重试"
+msgstr ""
+
+#: module/automation/adb_input.py:46
+msgid "ADB 设备端服务不支持文本输入，请在设备上手动输入"
+msgstr ""
+
+#: tasks/game/adb_check.py:89
+msgid "ADB 自检未能在输入后的画面中确认手机菜单"
+msgstr ""
+
+#: tasks/game/adb_check.py:81
+msgid "未能点开 Android 手机菜单，请检查游戏是否处于主界面"
+msgstr ""
+
+#: tasks/game/adb_check.py:95
+msgid "ADB 路径：{path}"
+msgstr ""
+
+#: tasks/game/adb_check.py:108
+msgid "使用模拟器 display 0（1280×720 横屏）"
+msgstr ""
+
+#: tasks/game/adb_check.py:121
+msgid "ADB 自检未取得游戏画面"
+msgstr ""
+
+#: tasks/game/adb_check.py:129
+msgid "模拟器使用 display 0，无需回迁"
+msgstr ""
+
+#: tasks/game/adb_check.py:29
+msgid "无法读取 ADB 启动所需的触屏素材：{path}"
+msgstr ""
+
+#: tasks/game/adb_check.py:100
+msgid "ADB 设备：{serial} · {model} · Android {version}（API {sdk}）"
+msgstr ""
+
+#: tasks/game/adb_check.py:105
+msgid "ADB 设备端服务版本：{version}"
+msgstr ""
+
+#: tasks/game/adb_check.py:115
+msgid "已在 display {display} 启动游戏，等待进入主界面"
+msgstr ""
+
+#: tasks/game/adb_check.py:117
+msgid "游戏界面就绪，用时 {seconds:.1f} 秒"
+msgstr ""
+
+#: tasks/game/adb_check.py:122
+msgid "取帧速率：{fps:.1f} FPS（{frames} 次取样 / {seconds:.1f} 秒，{updates} 次更新）"
+msgstr ""
+
+#: tasks/game/adb_check.py:131
+msgid "本次启动未发生回迁"
+msgstr ""
+
+#: tasks/game/adb_check.py:141
+msgid "已确认手机菜单，截图：{path}"
+msgstr ""
+
+#: tasks/game/adb_check.py:110
+msgid "已创建 1280×720 虚拟屏，display {display}"
+msgstr ""
+
+#: tasks/game/adb_check.py:127
+msgid "已确认自动回迁 {count} 次"
+msgstr ""
+
+#: main.py:614
+msgid "ADB 自检需要设置 control_backend: adb"
+msgstr ""
+
+#: module/automation/automation.py:237
+msgid "ADB 截图超时，未取得可用的游戏画面"
+msgstr ""
+
+#: utils/tasks.py:46
+msgid "ADB 自检"
+msgstr ""
+
+#: module/game/__init__.py:19
+msgid "ADB 模式不支持「{task}」，请使用本地或云游戏后端"
+msgstr ""
+
+#: module/game/adb.py:200
+msgid ""
+"display 0 的触摸目标校验需要 Android 14 或更高版本，请设置 adb_device_type: physical 使用虚拟屏"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:77
+msgid "本地游戏"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:78
+msgid "云·星穹铁道"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:227
+msgid "实体机"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:227
+msgid "模拟器"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:232
+msgid "未授权 USB 调试"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:233
+msgid "离线"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:234
+msgid "等待授权"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:235
+msgid "没有访问权限"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:241
+msgid "序列号 {serial}"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:257
+msgid "Android 设备"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:257
+msgid "自动选择"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:261
+msgid "点“刷新”查找已连接的设备"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:275
+msgid "模拟器地址，例如 {address}"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:278
+msgid "连接"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:279
+msgid "手动连接"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:280
+msgid "模拟器和无线调试需要输入地址。MuMu 默认是 127.0.0.1:16384"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:327
+msgid "正在刷新…"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:337
+msgid "没有发现设备"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:352
+msgid "地址格式不对"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:352
+msgid "请输入“IP:端口”，例如 {address}"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:389
+msgid "自动选择：{name}"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:391
+msgid "自动选择（只连接了一台设备时可用）"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:395
+msgid "{serial}（未连接）"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:397
+msgid "{name}（{serial}）"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:426
+msgid "只连接了一台设备时直接使用它"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:440
+msgid "当前没有连接这台设备"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:472
+msgid "环境检查"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:473
+msgid "逐项检查电脑和设备能不能运行，不会启动游戏"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:478
+msgid "开始检查"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:489
+msgid "还没有检查"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:507
+msgid "正在检查…"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:512
+msgid "正在检查，通常几秒钟就能完成"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:540
+msgid "重新检查"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:543
+msgid "这一项没有检查"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:548
+msgid "检查中断：{error}"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:550
+msgid "有 {count} 项没有通过，请按提示处理后重新检查"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:552
+msgid "可以运行，有 {count} 项需要留意"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:554
+msgid "全部通过，可以运行任务"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:563
+msgid "没有错误"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:565
+msgid "运行任务后，这里会显示设备的状态"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:565
+msgid "没有使用 Android 设备后端"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:567
+msgid "未启动"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:568
+msgid "未建立"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:569
+msgid "游戏未运行"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:580
+msgid "已连接 {serial}"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:581
+msgid "运行中，版本 {version}"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:584
+msgid "正在连接…"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:585
+msgid "正在启动…"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:593
+msgid "不使用虚拟屏，直接用模拟器画面"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:595
+msgid "1280×720，display {display}"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:600
+msgid "停在登录界面，等待手动登录"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:604
+msgid "在模拟器的其他窗口，正在移回"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:606
+msgid "被登录界面带回了实体屏"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:606
+msgid "游戏启动时，登录界面会把游戏短暂带回手机屏幕，登录完成后小助手会自动把它移回虚拟屏。这段时间手机上出现游戏画面是正常现象，不需要操作。"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:610
+msgid "模拟器画面"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:612
+msgid "虚拟屏，手机屏幕可以照常使用"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:616
+msgid "{fps:.1f} 帧/秒"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:618
+msgid "暂时没有取帧"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:625
+msgid "任务正在启动"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:627
+msgid "任务遇到问题，请看“最近一次错误”"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:629
+msgid "上次运行出错，请看“最近一次错误”"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:631
+msgid "上次运行已被停止"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:633
+msgid "上次运行的进程已退出"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:635
+msgid "上次运行正常结束"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:643
+msgid "运行状态"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:649
+msgid "设备连接"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:650
+msgid "设备端服务"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:651
+msgid "虚拟屏"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:652
+msgid "游戏所在的显示器"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:653
+msgid "取帧速率"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:654
+msgid "最近一次错误"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:714
+msgid "高级设置"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:714
+msgid "adb 路径、设备序列号、设备类型和点按时长，一般不需要修改"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:718
+msgid "adb 路径"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:719
+msgid "选择"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:720
+msgid "自动查找"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:725
+msgid "设备序列号"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:730
+msgid "设备类型"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:731
+msgid "自动判断适合绝大多数设备。实体机使用独立的虚拟屏，模拟器直接使用模拟器画面（需要 Android 14）"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:734
+msgid "自动判断"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:743
+msgid "点按时长（毫秒）"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:744
+msgid "每次点击按住屏幕的时间，默认 50。点击经常没有反应时可以适当调大"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:768
+msgid "自动查找（先找 PATH，再找常见模拟器的安装目录）"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:780
+msgid "选择 adb"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:786
+msgid "留空表示自动选择"
+msgstr ""
+
+#: app/main_window.py:1026
+msgid "Android 设备不需要单独启动游戏"
+msgstr ""
+
+#: app/main_window.py:1027
+msgid "运行任务时会自动在设备上启动游戏"
+msgstr ""
+
+#: app/setting_interface.py:3106
+msgid "环境检查会占用设备，请等任务结束后再检查"
+msgstr ""
+
+#: app/tools/adb_service.py:142
+msgid ""
+"手机上会弹出“允许 USB 调试吗？”，勾选“一律允许”后点“确定”。没有弹窗时重新插拔数据线，或在开发者选项里点“撤销 USB 调试授权”后再连接。"
+msgstr ""
+
+#: app/tools/adb_service.py:145
+msgid ""
+"安装 Android Platform-Tools 并把它加入 PATH，或在“高级设置”里指定 adb 的位置，也可以选模拟器自带的 adb。"
+msgstr ""
+
+#: app/tools/adb_service.py:147
+msgid ""
+"电脑上还有另一个版本的 adb（常见于模拟器和手机助手）在抢占服务端。关闭这些程序，或在“高级设置”里把 adb 路径改成它们使用的那一个，然后重试。"
+msgstr ""
+
+#: app/tools/adb_service.py:149
+msgid "adb 没有响应。重新插拔数据线或重启模拟器后重试。"
+msgstr ""
+
+#: app/tools/adb_service.py:150
+msgid "adb 命令执行失败。重新插拔数据线或重启模拟器后重试。"
+msgstr ""
+
+#: app/tools/adb_service.py:151
+msgid ""
+"用数据线连接手机，并在开发者选项里打开“USB 调试”。模拟器请在“Android 设备”里输入地址连接，MuMu 默认是 "
+"127.0.0.1:16384。"
+msgstr ""
+
+#: app/tools/adb_service.py:153
+msgid "检测到多台设备，请在“Android 设备”里选择要使用的那一台。"
+msgstr ""
+
+#: app/tools/adb_service.py:154
+msgid "设备已连接但还不能使用。重新插拔数据线或重启模拟器，然后点“刷新”。"
+msgstr ""
+
+#: app/tools/adb_service.py:155
+msgid "ADB 模式需要 Android 10 或更高版本，请换一台设备，或改用模拟器。"
+msgstr ""
+
+#: app/tools/adb_service.py:156
+msgid "读不到设备的屏幕分辨率。解锁设备并保持亮屏后重试。"
+msgstr ""
+
+#: app/tools/adb_service.py:157
+msgid "请在“高级设置”里重新选择设备类型。"
+msgstr ""
+
+#: app/tools/adb_service.py:158
+msgid "在模拟器设置里把分辨率改成 1280×720（横屏、240 DPI），重启模拟器后重试。"
+msgstr ""
+
+#: app/tools/adb_service.py:159
+msgid "这台模拟器的 Android 版本低于 14，不能直接使用模拟器画面。请在“高级设置”里把设备类型改回“自动判断”。"
+msgstr ""
+
+#: app/tools/adb_service.py:161
+msgid "在设备上安装国服《崩坏：星穹铁道》，并先手动登录一次账号。"
+msgstr ""
+
+#: app/tools/adb_service.py:162
+msgid ""
+"缺少设备端服务文件。请重新解压完整的程序包；从源码运行时先在 Android 目录执行 gradlew :device-"
+"service:assemble。"
+msgstr ""
+
+#: app/tools/adb_service.py:164
+msgid "设备正被另一个任务占用，或上一次运行还在收尾。等十几秒后重试；有任务在运行时先等它结束。"
+msgstr ""
+
+#: app/tools/adb_service.py:166
+msgid "设备端服务没能启动。重新插拔数据线后重试，仍然失败时重启设备。"
+msgstr ""
+
+#: app/tools/adb_service.py:167
+msgid "设备端服务和本程序的版本不一致，请把程序更新到最新版本后重试。"
+msgstr ""
+
+#: app/tools/adb_service.py:169
+msgid "系统拒绝了触摸注入。小米、红米手机请在开发者选项里打开“USB 调试（安全设置）”，其他品牌请打开名称相近的开关，然后重新插拔数据线。"
+msgstr ""
+
+#: app/tools/adb_service.py:171
+msgid "在手机屏幕或模拟器窗口里完成登录，然后重新运行任务。登录界面这时留在手机屏幕上是正常现象。"
+msgstr ""
+
+#: app/tools/adb_service.py:173
+msgid "设备连接断开了。检查数据线，或确认模拟器还在运行，重新连接后再运行任务。"
+msgstr ""
+
+#: app/tools/adb_service.py:174
+msgid "游戏进程被关闭了，可能是系统清理了后台。请把游戏加入自启动和省电白名单，不要在最近任务里一键清理，然后重新运行任务。"
+msgstr ""
+
+#: app/tools/adb_service.py:176
+msgid "游戏没能回到虚拟屏。请在设备上结束游戏，然后重新运行任务。"
+msgstr ""
+
+#: app/tools/adb_service.py:177
+msgid "游戏没有在限定时间内进入主界面。请确认账号已登录、网络正常，必要时先在设备上手动进入一次游戏。"
+msgstr ""
+
+#: app/tools/adb_service.py:179
+msgid "长时间取不到新的游戏画面。请确认设备没有锁屏，然后重新运行任务。"
+msgstr ""
+
+#: app/tools/adb_service.py:180
+msgid "这个任务只能在本地或云游戏后端运行，请切换设备后端后再运行。"
+msgstr ""
+
+#: app/tools/adb_service.py:181
+msgid "请在 Android 设备上通过游戏自带的更新流程更新游戏。"
+msgstr ""
+
+#: app/tools/adb_service.py:182
+msgid "ADB 模式不能代替你输入文字，请在设备上手动输入。"
+msgstr ""
+
+#: app/tools/adb_service.py:183
+msgid "请在本页把设备后端重新选择为“Android 设备（ADB）”。"
+msgstr ""
+
+#: app/tools/adb_service.py:184
+msgid "请在“高级设置”里把点按时长改为 1 到 10000 毫秒之间的整数。"
+msgstr ""
+
+#: app/tools/adb_service.py:186
+msgid "请按提示处理后重试。仍然失败时，把日志页的内容发给开发者。"
+msgstr ""
+
+#: app/tools/adb_service.py:193
+msgid "adb 工具"
+msgstr ""
+
+#: app/tools/adb_service.py:194
+msgid "adb 服务端"
+msgstr ""
+
+#: app/tools/adb_service.py:195
+msgid "设备连接与 USB 调试授权"
+msgstr ""
+
+#: app/tools/adb_service.py:196
+msgid "Android 版本"
+msgstr ""
+
+#: app/tools/adb_service.py:197
+msgid "触摸注入权限"
+msgstr ""
+
+#: app/tools/adb_service.py:200
+msgid "游戏安装"
+msgstr ""
+
+#: app/tools/adb_service.py:201
+msgid "模拟器分辨率"
+msgstr ""
+
+#: app/tools/adb_service.py:229
+msgid "没能读到系统的触摸注入权限"
+msgstr ""
+
+#: app/tools/adb_service.py:229
+msgid "可以先运行任务试试。如果提示“拒绝触摸注入”，请在开发者选项里打开“USB 调试（安全设置）”或名称相近的开关。"
+msgstr ""
+
+#: app/tools/adb_service.py:232
+msgid "已开启“USB 调试（安全设置）”"
+msgstr ""
+
+#: app/tools/adb_service.py:232
+msgid "系统允许通过 USB 调试注入触摸"
+msgstr ""
+
+#: app/tools/adb_service.py:235
+msgid "没有开启“USB 调试（安全设置）”，小助手无法点击游戏"
+msgstr ""
+
+#: app/tools/adb_service.py:235
+msgid ""
+"打开“设置 → 更多设置 → 开发者选项”，开启“USB 调试（安全设置）”。系统会要求登录小米账号并插入 SIM 卡，开启后重新插拔数据线。"
+msgstr ""
+
+#: app/tools/adb_service.py:238
+msgid "系统没有允许通过 USB 调试注入触摸，小助手无法点击游戏"
+msgstr ""
+
+#: app/tools/adb_service.py:238
+msgid "在开发者选项里打开“USB 调试（安全设置）”“禁止权限监控”或名称相近的开关，然后重新插拔数据线。"
+msgstr ""
+
+#: app/tools/adb_service.py:245
+msgid "模拟器分辨率为 1280×720"
+msgstr ""
+
+#: app/tools/adb_service.py:246
+msgid "模拟器当前分辨率为 {width}×{height}"
+msgstr ""
+
+#: app/tools/adb_service.py:249
+msgid "这台模拟器会改用独立的虚拟屏运行，当前分辨率不影响使用。想直接使用模拟器画面时，再把分辨率改成 1280×720 横屏。"
+msgstr ""
+
+#: app/tools/adb_service.py:276
+msgid "前面的检查没有通过，这一项还没检查"
+msgstr ""
+
+#: app/tools/adb_service.py:291
+msgid "adb 服务端刚被重启，电脑上还有其他版本的 adb 在运行"
+msgstr ""
+
+#: app/tools/adb_service.py:299
+msgid "没有其他版本的 adb 抢占服务端"
+msgstr ""
+
+#: app/tools/adb_service.py:306
+msgid "{name} 已连接并授权"
+msgstr ""
+
+#: app/tools/adb_service.py:307
+msgid "设备"
+msgstr ""
+
+#: app/tools/adb_service.py:315
+msgid "{name}（{serial}）已连接并授权"
+msgstr ""
+
+#: app/tools/adb_service.py:317
+msgid "Android {version}（API {sdk}）"
+msgstr ""
+
+#: app/tools/adb_service.py:322
+msgid "已安装国服《崩坏：星穹铁道》"
+msgstr ""
+
+#: app/tools/adb_service.py:324
+msgid "设备上没有安装国服《崩坏：星穹铁道》"
+msgstr ""
+
+#: app/tools/adb_service.py:336
+msgid "设备端服务已启动，版本 {version}"
+msgstr ""
+
+#: app/tools/adb_service.py:343
+msgid "直接使用模拟器画面（display 0），不需要虚拟屏"
+msgstr ""
+
+#: app/tools/adb_service.py:345
+msgid "已建立 1280×720 虚拟屏（display {display}），检查结束后释放"
+msgstr ""
+
+#: tasks/touch/daily.py:220
+msgid "每日实训活跃度 {activity}/{maximum}"
+msgstr ""
+
+#: tasks/touch/rewards.py:216
+msgid "奖励检查完成，{daily_summary}"
+msgstr ""
+
+#: tasks/touch/power.py:647
+msgid "已完成 {count} 次挑战"
+msgstr ""
+
+#: tasks/touch/power.py:534
+msgid "已完成 {count} 次挑战，剩余开拓力 {power}/300"
+msgstr ""
+
+#: tasks/touch/rewards.py:251
+msgid "；"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:71
+msgid "游戏运行位置"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:78
+msgid "安卓设备（ADB）"
+msgstr ""
+
+#: app/setting_interface.py:284
+msgid "每个副本项最多补充一次，数量以游戏弹窗为准"
+msgstr ""
+
+#: app/setting_interface.py:290
+msgid "同时启用后备开拓力时，后备库存用完才使用燃料"
+msgstr ""
+
+#: app/setting_interface.py:306
+msgid "满包时自动分解遗器"
+msgstr ""
+
+#: app/setting_interface.py:306
+msgid "遇到遗器满包时分解四星及以下遗器"
+msgstr ""
+
+#: app/setting_interface.py:310
+msgid "完成计划后继续清体力"
+msgstr ""
+
+#: app/setting_interface.py:310
+msgid "用剩余资源刷默认副本"
+msgstr ""
+
+#: app/setting_interface.py:925
+msgid "游戏连接"
+msgstr ""
+
+#: app/setting_interface.py:2462
+msgid "控制自动战斗检测及本地游戏的分辨率与画质调整"
+msgstr ""
+
+#: app/setting_interface.py:2468
+msgid "战斗时检测并补开自动战斗和二倍速"
+msgstr ""
+
+#: app/setting_interface.py:3056
+msgid "请先停止任务，再切换游戏运行位置"
+msgstr ""
+
+#: app/tools_interface.py:264
+msgid "请在“设置”→“游戏连接”中配置正确的游戏路径"
+msgstr ""
+
+#: module/game/adb_ready.py:61
+msgid "ADB 启动超时，请在安卓设备上检查是否需要登录或更新游戏"
+msgstr ""
+
+#: utils/tasks.py:50
+msgid "当前后端不支持，未执行"
+msgstr ""
+
+#: app/setting_interface.py:614
+msgid "改用连击那刻夏"
+msgstr ""
+
+#: app/setting_interface.py:616
+msgid "请更新货币战争策略"
+msgstr ""
+
+#: app/setting_interface.py:622
+msgid "仅在首领节点处理装备"
+msgstr ""
+
+#: tasks/weekly/currency_wars_strategy.py:62
+msgid "连击那刻夏"
+msgstr ""
+
+#: tasks/weekly/currency_wars_strategy.py:62
+msgid "寒鸦流萤（高难）"
+msgstr ""
+
+#: tasks/weekly/currency_wars_strategy.py:62
+msgid "寒鸦希露瓦（高难）"
+msgstr ""
+
+#: module/game/adb_transport.py:155
+msgid "未找到 adb"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:485
+msgid "下载 adb"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:370
+msgid "正在下载 adb…"
+msgstr ""
+
+#: app/tools/adb_service.py:148
+msgid "下载 adb 失败"
+msgstr ""
+
+#: app/tools/adb_service.py:153
+msgid "安装 adb 失败"
+msgstr ""
+
+#: app/tools/adb_service.py:232
+msgid "在“Android 设备”中下载 adb，或在“高级设置”里选择已有的 adb。"
+msgstr ""
+
+#: assets/config/character_names.json
+msgid "星神★阿哈"
+msgstr ""
+
+#: assets/config/instance_names.json
+msgid "戏剧中人"
+msgstr ""
+
+#: assets/config/instance_names.json
+msgid "欢愉 / 亚空"
+msgstr ""
+
+#: assets/config/instance_names.json
+msgid "贪欢的月亮"
+msgstr ""
+
+#: assets/config/instance_names.json
+msgid "贪欢的神颅"
+msgstr ""
+
+#: assets/config/character_names.json
+msgid "星神★阿哈·群星乐透"
+msgstr ""
+
+#: app/sub_interfaces/accounts_interface.py:171
+msgid "这会清除该游戏的登录信息和画质、分辨率等设置。确定继续吗？"
+msgstr ""
+
+#: app/sub_interfaces/accounts_interface.py:179
+msgid "游戏登录信息和设置已清除"
+msgstr ""
+
+#: app/tools/warp_import.py:20
+msgid "抽卡记录格式无效。"
+msgstr ""
+
+#: app/tools/warp_import.py:25
+msgid "仅支持单账号导入，请导出只包含一个星铁账号的文件。"
+msgstr ""
+
+#: app/tools/warp_import.py:36
+msgid "文件缺少有效的账号 UID，无法安全导入。"
+msgstr ""
+
+#: app/tools/warp_import.py:42
+msgid "抽卡记录时区无效，无法安全合并。"
+msgstr ""
+
+#: app/tools/warp_import.py:50
+msgid "抽卡记录缺少有效 ID 或必要字段。"
+msgstr ""
+
+#: app/tools/warp_import.py:53
+msgid "抽卡记录包含不支持的卡池或星级。"
+msgstr ""
+
+#: app/tools/warp_import.py:55
+msgid "记录中的账号与文件账号不一致，已停止导入。"
+msgstr ""
+
+#: app/tools/warp_import.py:61
+msgid "抽卡记录时间无效。"
+msgstr ""
+
+#: app/tools/warp_import.py:73
+msgid "相同记录 ID 的内容不一致，已停止导入。"
+msgstr ""
+
+#: app/tools/warp_import.py:97
+msgid "账号不一致：现有 UID {existing}，导入 UID {incoming}。已停止导入，原记录未修改。"
+msgstr ""
+
+#: app/tools/warp_import.py:100
+msgid "文件的语言或时区与现有记录不同，请统一后再导入。原记录未修改。"
+msgstr ""
+
+#: app/tools/warp_import.py:114
+msgid "确认期间本地记录发生变化，请重新导入。"
+msgstr ""
+
+#: app/tools/warp_import.py:133
+msgid "临时文件校验失败，原记录未修改。"
+msgstr ""
+
+#: app/tools/warp_import.py:142
+msgid "备份校验失败，原记录未修改。"
+msgstr ""
+
+#: app/warp_interface.py:143
+msgid "确认导入抽卡记录"
+msgstr ""
+
+#: app/warp_interface.py:150
+msgid "确认合并"
+msgstr ""
+
+#: app/warp_interface.py:142
+msgid "选择导入方式"
+msgstr ""
+
+#: app/warp_interface.py:143
+msgid "默认合并会保留现有记录。只有希望用文件内容覆盖现有记录时，才选择强制替换。"
+msgstr ""
+
+#: app/warp_interface.py:147
+msgid "安全合并（推荐）"
+msgstr ""
+
+#: app/warp_interface.py:147
+msgid "强制替换现有记录"
+msgstr ""
+
+#: app/warp_interface.py:150
+msgid "下一步"
+msgstr ""
+
+#: app/warp_interface.py:167
+msgid "警告：替换现有抽卡记录"
+msgstr ""
+
+#: app/warp_interface.py:173
+msgid "确认替换"
+msgstr ""
+
+#: app/tools/warp_import.py:105
+msgid "现有记录无法读取，不能合并。请重新导入并选择替换现有记录。"
+msgstr ""
+
+#: app/warp_interface.py:174
+msgid "无法统计"
+msgstr ""
+
+#: app/setting_interface.py:624
+msgid "未完成对局"
+msgstr ""
+
+#: app/setting_interface.py:626
+msgid "结算后重新开局"
+msgstr ""
+
+#: app/setting_interface.py:626
+msgid "继续进度"
+msgstr ""
+
+#: app/setting_interface.py:658
+msgid "投资选项优先级"
+msgstr ""
+
+#: app/setting_interface.py:660
+msgid "策略优先"
+msgstr ""
+
+#: app/setting_interface.py:660
+msgid "图鉴优先"
+msgstr ""
+
+#: app/components/evey_animation.py:28
+msgid "忆灵「长夜」"
+msgstr ""
+
+#: app/overview/greeting.py:150
+msgid "别晃啦！本姑娘头好晕( ꩜ ᯅ ꩜;)"
+msgstr ""
+
+msgid "长夜月小助手"
+msgstr ""
+
+#: app/setting_interface.py:615
+msgid "总时限"
+msgstr ""
+
+#: app/setting_interface.py:616
+msgid "单次运行的分钟数，0 表示不限时"
+msgstr ""
+
+#: app/setting_interface.py:2658
+msgid "GitHub Token"
+msgstr ""
+
+#: module/update/version_check.py:374
+msgid "读取 GitHub Releases 页面失败（GitHub API 返回 HTTP 403）"
+msgstr ""
+
+#: module/game/adb.py:515
+msgid "检测到多个显示器，无法确定模拟器 display 0 对应的 SurfaceFlinger ID"
+msgstr ""
+
+#: module/game/adb.py:524
+msgid "模拟器 display 0 的截图输出为空"
+msgstr ""
+
+#: module/game/adb.py:526
+msgid "模拟器 display 0 的截图输出不符合 PNG 格式（{size} 字节）"
+msgstr ""
+
+#: app/tools/desktop_twin.py:713
+msgid "查看排查方法"
+msgstr ""
+
+#: app/setting_interface.py:1163
+msgid "界面主题"
+msgstr ""
+
+#: app/setting_interface.py:1164
+msgid "选择应用的显示主题"
+msgstr ""
+
+#: app/setting_interface.py:1165
+msgid "跟随系统"
+msgstr ""
+
+#: app/setting_interface.py:1165
+msgid "浅色"
+msgstr ""
+
+#: app/setting_interface.py:1165
+msgid "深色"
+msgstr ""
+
+#: app/card/comboboxsettingcard2.py:58 app/main_window.py:452
+msgid "长夜"
+msgstr ""
+
+#: module/game/adb_ready.py:118
+msgid "等待列车补给弹窗关闭并返回主界面超时，请在游戏中检查领取状态"
+msgstr ""
+
+#: app/sub_interfaces/hotkey_interface.py:58
+msgid "自动识别游戏按键"
+msgstr ""
+
+#: app/sub_interfaces/hotkey_interface.py:22
+msgid "交互"
+msgstr ""
+
+#: app/sub_interfaces/hotkey_interface.py:23
+msgid "战斗内角色详情"
+msgstr ""
+
+#: app/card/pushsettingcard1.py:593
+msgid "该按键暂无识别模板"
+msgstr ""
+
+#: app/tools/desktop_twin.py:748
+msgid "取消静音"
+msgstr ""
+
+#: app/tools/desktop_twin.py:748
+msgid "静音"
+msgstr ""
+
+#: app/tools/desktop_twin.py:746
+msgid "声音关闭"
+msgstr ""
+
+#: app/tools/desktop_twin.py:746
+msgid "声音开启"
+msgstr ""
+
+#: app/tools/desktop_twin_password_dialog.py:69
+msgid "已保存分身密码"
+msgstr ""
+
+#: app/tools/desktop_twin.py:725
+msgid "通过“自动登录”保存Windows密码至本地凭证，后续启动无需输入密码"
+msgstr ""
+
+#: app/tools/desktop_twin_credentials.py:24
+msgid "无法读取分身密码，请检查 Windows 凭据服务。"
+msgstr ""
+
+#: app/tools/desktop_twin_credentials.py:63
+msgid "请填写有效的 Windows 账户名。"
+msgstr ""
+
+#: app/tools/desktop_twin_credentials.py:71
+msgid "请输入 Windows 账户密码"
+msgstr ""
+
+#: app/tools/desktop_twin_credentials.py:82
+msgid "无法保存分身密码，请检查账户名和 Windows 凭据服务。"
+msgstr ""
+
+#: app/tools/desktop_twin_credentials.py:90
+msgid "无法删除已保存的分身密码，请检查 Windows 凭据服务。"
+msgstr ""
+
+#: app/tools/desktop_twin_credentials.py:95
+msgid "分身密码仅用于本机连接"
+msgstr ""
+
+#: app/tools/desktop_twin_credentials.py:111
+msgid "已保存的凭据格式有误。请在「自动登录」中删除密码后重新保存。"
+msgstr ""
+
+#: app/tools/desktop_twin_credentials.py:118
+msgid "无法向本机分身提供已保存的凭据"
+msgstr ""
+
+#: app/tools/desktop_twin_password_dialog.py:19
+msgid "MicrosoftAccount\\邮箱 或 计算机名\\用户名"
+msgstr ""
+
+#: app/tools/desktop_twin_password_dialog.py:24
+msgid "Windows 账户"
+msgstr ""
+
+#: app/tools/desktop_twin_password_dialog.py:25
+msgid "账户密码"
+msgstr ""
+
+#: app/tools/desktop_twin_password_dialog.py:47
+msgid "若保存的密码有误，启动分身时仍会要求输入"
+msgstr ""
+
+#: app/tools/desktop_twin_password_dialog.py:56
+msgid "删除密码"
+msgstr ""
+
+#: app/tools/desktop_twin_password_dialog.py:34
+msgid "保存密码"
+msgstr ""
+
+#: app/tools/desktop_twin_credentials.py:100
+msgid "暂时无法更改分身密码，请稍后重试。"
+msgstr ""
+
+#: app/tools/desktop_twin_password_dialog.py:114
+msgid "分身凭据已在其他位置更改，请核对后再操作。"
+msgstr ""
+
+#: app/data_settings.py:30
+msgid "数据已移到 userdata 文件夹"
+msgstr ""
+
+#: app/data_settings.py:31
+msgid "设置、账号、流程编排和记录现在都保存在这个文件夹里，迁移前的副本在 userdata\\backup。"
+msgstr ""
+
+#: app/data_settings.py:32 app/data_settings.py:62
+msgid "打开文件夹"
+msgstr ""
+
+#: app/data_settings.py:61
+msgid "数据与备份"
+msgstr ""
+
+#: app/data_settings.py:62
+msgid "数据文件夹"
+msgstr ""
+
+#: app/data_settings.py:63
+msgid "备份到文件"
+msgstr ""
+
+#: app/data_settings.py:63 app/data_settings.py:85
+msgid "备份数据"
+msgstr ""
+
+#: app/data_settings.py:64
+msgid "把设置、账号、流程编排和各种记录打包成一个 zip 文件，不含日志和云游戏浏览器数据"
+msgstr ""
+
+#: app/data_settings.py:105 app/data_settings.py:65
+msgid "选择备份文件"
+msgstr ""
+
+#: app/data_settings.py:65
+msgid "从备份恢复"
+msgstr ""
+
+#: app/data_settings.py:66
+msgid "恢复前会自动备份当前数据，恢复后需要重启小助手"
+msgstr ""
+
+#: app/data_settings.py:67
+msgid "选择文件夹"
+msgstr ""
+
+#: app/data_settings.py:103 app/data_settings.py:67
+msgid "从旧版文件夹导入"
+msgstr ""
+
+#: app/data_settings.py:68
+msgid "选择以前的小助手文件夹，把其中的设置、账号、流程编排和记录复制过来，导入前会自动备份当前数据"
+msgstr ""
+
+#: app/data_settings.py:69 app/data_settings.py:85
+msgid "导出排查包"
+msgstr ""
+
+#: app/data_settings.py:70
+msgid "隐藏 Token、密码、Cookie 和推送密钥后，导出设置和最近一次运行的日志，可以直接发到群里或 Issue"
+msgstr ""
+
+#: app/data_settings.py:37
+msgid "截图"
+msgstr ""
+
+#: app/data_settings.py:37
+msgid "云游戏浏览器数据"
+msgstr ""
+
+#: app/data_settings.py:38
+msgid "部分数据还在原来的位置"
+msgstr ""
+
+#: app/data_settings.py:100 app/data_settings.py:115
+msgid "请先停止正在运行的任务"
+msgstr ""
+
+#: app/data_settings.py:123
+msgid "请重新启动小助手以使用这份数据。"
+msgstr ""
+
+#: app/data_settings.py:124
+msgid "关闭小助手"
+msgstr ""
+
+#: app/data_settings.py:50
+msgid "数据迁移没有完成"
+msgstr ""
+
+#: app/data_settings.py:23
+msgid "无法打开数据文件夹"
+msgstr ""
+
+#: app/data_settings.py:94
+msgid "文件已保存"
+msgstr ""
+
+#: app/data_settings.py:117 app/data_settings.py:45
+msgid "数据操作没有完成"
+msgstr ""
+
+#: app/data_settings.py:122
+msgid "数据已导入"
+msgstr ""
+
+#: app/data_settings.py:122
+msgid "数据已恢复"
+msgstr ""
+
+#: app/data_settings.py:39
+msgid "{items}暂时沿用原位置，下次启动会再试。"
+msgstr ""
+
+#: app/data_settings.py:92
+msgid "文件保存失败"
+msgstr ""
+
+#: app/data_settings.py:51
+msgid "这次继续使用原来的位置，下次启动会再试。原因：{reason}"
+msgstr ""
+
+#: utils/data_backup.py:106
+msgid "请选择 ZIP 文件"
+msgstr ""
+
+#: utils/data_backup.py:104
+msgid "请选择数据文件以外的位置保存压缩包"
+msgstr ""
+
+#: app/data_settings.py:113 app/data_settings.py:42 utils/data_backup.py:199
+msgid "上次还原尚未完成，请重启小助手后重试"
+msgstr ""
+
+#: utils/data_backup.py:50
+msgid "备份中有无法恢复的项目：{name}"
+msgstr ""
+
+#: utils/data_backup.py:213
+msgid "没有找到可以恢复的数据文件"
+msgstr ""
+
+#: utils/data_backup.py:215
+msgid "备份中的设置文件无效"
+msgstr ""
+
+#: utils/data_backup.py:317
+msgid "运行日志路径是链接"
+msgstr ""
+
+#: utils/data_backup.py:67
+msgid "数据目录中包含链接：{path}"
+msgstr ""
+
+#: utils/data_backup.py:146
+msgid "无法导入文件：{name}"
+msgstr ""
+
+#: utils/data_backup.py:151
+msgid "导入期间文件发生了变化：{name}"
+msgstr ""
+
+#: utils/data_backup.py:126
+msgid "备份中包含无效或重复的文件：{name}"
+msgstr ""
+
+#: utils/data_backup.py:169 utils/data_backup.py:241
+msgid "恢复校验失败：{name}"
+msgstr ""
+
+#: app/setting_interface.py:2976
+msgid "数据"
+msgstr ""
+
+#: utils/data_migration.py:21
+msgid "另一个小助手进程正在使用原来的数据位置"
+msgstr ""
+
+#: utils/data_migration.py:22
+msgid "此安装的其他界面或任务仍在运行"
+msgstr ""
+
+#: utils/data_migration.py:23
+msgid "其他进程仍在处理数据文件"
+msgstr ""
+
+#: utils/data_migration.py:24
+msgid "设置文件不是有效的 YAML 配置"
+msgstr ""
+
+#: utils/data_migration.py:25
+msgid "userdata 与原数据目录重叠，无法安全移动文件"
+msgstr ""
+
+#: utils/data_migration.py:26
+msgid "迁移记录格式无效"
+msgstr ""
+
+#: utils/data_migration.py:27
+msgid "迁移记录中含有未知项目"
+msgstr ""
+
+#: utils/data_migration.py:28
+msgid "迁移备份路径错误"
+msgstr ""
+
+#: utils/data_migration.py:29
+msgid "迁移记录中的目录无效"
+msgstr ""
+
+#: utils/data_migration.py:30
+msgid "迁移后的设置文件与原文件不同"
+msgstr ""
+
+#: utils/data_backup.py:120
+msgid "请选择备份文件，排查包仅用于分享。"
+msgstr ""
+
+#: module/update/extractor.py:136 module/update/update_engine.py:541
+msgid "更新临时路径与用户数据目录重叠：{path}"
+msgstr ""
+
+#: utils/data_backup.py:62
+msgid "文件名与现有目录冲突：{path}"
+msgstr ""
+
+#: utils/data_migration.py:33
+msgid "上次还原尚未完成，请在设置的「数据」标签重新选择备份文件或导入文件夹。"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "{name}没有完成"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "三星光锥叠加"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "下午好，开拓者"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "中午好，开拓者"
+msgstr ""
+
+#: module/overview/cards.py:10
+msgid "仅检查奖励"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "今天的任务都做完了"
+msgstr ""
+
+#: module/overview/cards.py:10
+msgid "今日已完成"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "任务已暂停"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "体力计划 · {count} 项"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "余烬兑换"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "停止"
+msgstr ""
+
+#: module/overview/snapshot.py:11
+msgid "准备"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "叠加三星光锥"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "可以设置自动启动任务的时间。"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "合成自塑尘脂"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "周{day}起执行"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "培养目标"
+msgstr ""
+
+#: module/overview/samples.py
+msgid "完整运行后检查每周积分奖励与日常领取情况"
+msgstr ""
+
+#: app/setting_interface.py
+msgid "定时计划"
+msgstr ""
+
+#: module/overview/cards.py:10
+msgid "将执行"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "尚未设置远程推送"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "就绪"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "差分宇宙固定次数"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "差分宇宙积分奖励"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "已停止"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "已完成"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "开始完整运行"
+msgstr ""
+
+#: module/overview/cards.py:10
+msgid "当前环境不支持"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "待设置"
+msgstr ""
+
+#: module/overview/snapshot.py:11
+msgid "执行任务"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "找不到本地游戏"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "按配置路线运行"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "挑战第 {level} 层"
+msgstr ""
+
+#: module/overview/snapshot.py:11
+msgid "收尾"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "日常准备"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "日常领奖"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "早上好，开拓者"
+msgstr ""
+
+#: app/setting_interface.py
+msgid "星轨背景"
+msgstr ""
+
+#: app/setting_interface.py
+msgid "显示 Q 版小人"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "晚上好，开拓者"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "暂停"
+msgstr ""
+
+#: module/overview/cards.py:10
+msgid "未到执行日"
+msgstr ""
+
+#: module/overview/cards.py:10
+msgid "未开启"
+msgstr ""
+
+#: module/overview/cards.py:10
+msgid "本周已完成"
+msgstr ""
+
+#: module/overview/cards.py:10
+msgid "本月已完成"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "本次完整运行有 {count} 项待执行。"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "本次完整运行的结果已保存。"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "查看原因"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "查看本次结果"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "查看运行"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "查看运行日志了解原因。"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "查询支援实训"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "检查实训活跃度"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "检查已开启的活动"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "检查支援角色需求"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "检查新兑换码"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "每周 {count} 次"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "每周积分奖励"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "每周遗器清理"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "每天 {count} 次"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "每月合成"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "每月购买所选物品"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "没有可运行的定时计划"
+msgstr ""
+
+#: module/overview/plan.py:18
+msgid "活动"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "游戏连接设置需要调整"
+msgstr ""
+
+#: app/setting_interface.py
+msgid "管理"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "继续设置"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "继续运行"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "继续运行时会重新检查已完成的项目。"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "要在其他设备收到任务通知，请开启推送并设置渠道。"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "读取培养目标"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "运行中"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "运行单项"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "还差一步就能开始"
+msgstr ""
+
+#: module/overview/cards.py:10
+msgid "进行中"
+msgstr ""
+
+#: module/overview/samples.py
+msgid "连续几次未能识别副本结算画面，已保存日志供检查。"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "选择游戏的可执行文件后即可开始。"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "速通模式"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "重新运行"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "重试这一项"
+msgstr ""
+
+#: app/setting_interface.py
+msgid "问候区背景图"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "难度 {level} · 周积分"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "需要处理"
+msgstr ""
+
+#: module/overview/cards.py:15
+msgid "领取已开启的奖励"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "上次启动时游戏要求重新登录，请打开本地客户端登录。"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "上次运行需要登录"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "云游戏等待登录超时，请打开云游戏完成登录。"
+msgstr ""
+
+#: module/overview/cards.py:24
+msgid "合成材料"
+msgstr ""
+
+#: module/overview/labels.py:4
+msgid "命令行"
+msgstr ""
+
+#: module/overview/cards.py:24
+msgid "回忆一"
+msgstr ""
+
+#: module/overview/labels.py:4
+msgid "图形界面"
+msgstr ""
+
+#: module/overview/labels.py:4
+msgid "定时"
+msgstr ""
+
+#: module/overview/labels.py:4
+msgid "容器"
+msgstr ""
+
+#: module/overview/labels.py:8
+msgid "已中断"
+msgstr ""
+
+#: module/overview/labels.py:8
+msgid "已跳过"
+msgstr ""
+
+#: module/overview/labels.py:8
+msgid "异常结束"
+msgstr ""
+
+#: module/overview/shortcuts.py
+msgid "快捷启动已在其他窗口修改，请重新打开编辑。"
+msgstr ""
+
+#: module/overview/shortcuts.py
+msgid "快捷启动的名称、图标或操作无效。"
+msgstr ""
+
+#: module/overview/labels.py:4
+msgid "手动"
+msgstr ""
+
+#: module/overview/cards.py:24
+msgid "支援礼盒"
+msgstr ""
+
+#: module/overview/labels.py:8
+msgid "部分失败"
+msgstr ""
+
+#: module/overview/labels.py:4
+msgid "非交互运行"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "{phase} · 已运行 {minutes} 分钟"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "暂时无法读取运行计划。"
+msgstr ""
+
+#: module/overview/cards.py
+msgid "计划次数为零"
+msgstr ""
+
+#: app/overview/cards.py:213
+msgid "完整运行将执行"
+msgstr ""
+
+#: app/overview/cards.py:214
+msgid "按当前设置，已完成和未开启的会自动跳过"
+msgstr ""
+
+#: app/overview/cards.py:321
+msgid "上次运行"
+msgstr ""
+
+#: app/overview/cards.py:392
+msgid "快捷启动"
+msgstr ""
+
+#: app/overview/cards.py:450
+msgid "去设置"
+msgstr ""
+
+#: app/overview/cards.py:489
+msgid "建议检查"
+msgstr ""
+
+#: app/overview/cards.py:502
+msgid "暂时无法检查设置"
+msgstr ""
+
+#: app/overview/cards.py:244
+msgid "暂时读不到完整运行清单"
+msgstr ""
+
+#: app/overview/cards.py:244
+msgid "完整运行没有要执行的项目"
+msgstr ""
+
+#: app/overview/cards.py:248
+msgid "收起未开启的项目"
+msgstr ""
+
+#: app/overview/cards.py:322
+msgid "查看日志"
+msgstr ""
+
+#: app/overview/cards.py:409
+msgid "暂时读不到快捷启动"
+msgstr ""
+
+#: app/overview/cards.py:335
+msgid "暂时读不到运行记录"
+msgstr ""
+
+#: app/overview/cards.py:335
+msgid "还没有运行记录，完成一次运行后会显示每一项的结果"
+msgstr ""
+
+#: app/overview/cards.py:357
+msgid "以及另外 {count} 项"
+msgstr ""
+
+#: app/overview/cards.py:411
+msgid "还没有快捷启动，点「编辑」添加常用操作"
+msgstr ""
+
+#: app/overview/cards.py:411
+msgid "还没有快捷启动"
+msgstr ""
+
+#: app/overview/cards.py:250
+msgid "显示未开启的 {count} 项"
+msgstr ""
+
+#: app/overview/cards.py:348
+msgid "用时 {duration}"
+msgstr ""
+
+#: app/overview/cards.py:350
+msgid "{trigger}触发"
+msgstr ""
+
+#: app/main_window.py:555 app/main_window.py:912 app/overview/greeting.py:270
+msgid "总览"
+msgstr ""
+
+#: app/overview/greeting.py:270
+msgid "暂时读不到运行状态"
+msgstr ""
+
+#: app/overview/greeting.py:270
+msgid "稍后会自动重试。"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:23
+msgid "相机"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:23
+msgid "运行"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:23 app/overview_interface.py:113
+msgid "开拓力"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:24
+msgid "任务清单"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:25
+msgid "宇宙"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:25
+msgid "奖杯"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:26
+msgid "指南针"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:27
+msgid "发送"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:28
+msgid "下载"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:28
+msgid "礼物"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:29
+msgid "列表"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:29
+msgid "星星"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:38
+msgid "编辑快捷启动"
+msgstr ""
+
+#: app/overview/style.py:104
+msgid "不到 1 分钟"
+msgstr ""
+
+#: app/overview/style.py:111
+msgid "{hours} 小时 {minutes} 分钟"
+msgstr ""
+
+#: app/overview/style.py:92
+msgid "今天 {time}"
+msgstr ""
+
+#: app/overview/style.py:94
+msgid "明天 {time}"
+msgstr ""
+
+#: app/overview/style.py:96
+msgid "昨天 {time}"
+msgstr ""
+
+#: app/overview/style.py:107
+msgid "{minutes} 分钟"
+msgstr ""
+
+#: app/overview/style.py:110
+msgid "{hours} 小时"
+msgstr ""
+
+#: app/overview_interface.py:115
+msgid "本周周常"
+msgstr ""
+
+#: app/overview_interface.py:116
+msgid "下次定时运行"
+msgstr ""
+
+#: app/overview_interface.py:216
+msgid "管理定时"
+msgstr ""
+
+#: app/overview_interface.py:170
+msgid "暂时读不到每日实训"
+msgstr ""
+
+#: app/overview_interface.py:189
+msgid "暂时读不到周常进度"
+msgstr ""
+
+#: app/overview_interface.py:206
+msgid "暂时读不到定时计划"
+msgstr ""
+
+#: app/overview_interface.py:209
+msgid "未安排"
+msgstr ""
+
+#: app/overview_interface.py:210
+msgid "还没有定时运行"
+msgstr ""
+
+#: app/overview_interface.py:210
+msgid "添加定时"
+msgstr ""
+
+#: app/overview_interface.py:303
+msgid "更换问候区背景"
+msgstr ""
+
+#: app/overview_interface.py:153
+msgid "暂时读不到开拓力"
+msgstr ""
+
+#: app/overview_interface.py:153
+msgid "运行一次清体力后显示"
+msgstr ""
+
+#: app/overview_interface.py:182
+msgid "今天还没有完成"
+msgstr ""
+
+#: app/overview_interface.py:193
+msgid "/ {count} 项"
+msgstr ""
+
+#: app/overview_interface.py:199
+msgid "本周的都完成了"
+msgstr ""
+
+#: app/overview_interface.py:199
+msgid "没有开启每周任务"
+msgstr ""
+
+#: app/overview_interface.py:305
+msgid "恢复默认背景"
+msgstr ""
+
+#: app/overview_interface.py:308
+msgid "隐藏 Q 版小人"
+msgstr ""
+
+#: app/overview_interface.py:178
+msgid "{time} 完成"
+msgstr ""
+
+#: app/overview_interface.py:197
+msgid "剩余：{names}"
+msgstr ""
+
+#: app/overview_interface.py:162
+msgid "约{time} 回满"
+msgstr ""
+
+#: app/overview_interface.py:180
+msgid "今天还差 {points} 活跃度"
+msgstr ""
+
+#: module/overview/shortcuts.py:231
+msgid "配置写入已暂停，请恢复后再保存。"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:77
+msgid "操作类型"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:78
+msgid "任务"
+msgstr ""
+
+#: module/channel_catalog.py:95
+msgid "Bark"
+msgstr ""
+
+#: module/channel_catalog.py:121
+msgid "Discord"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "GitHub API 认证 Token，选填"
+msgstr ""
+
+#: module/channel_catalog.py:158
+msgid "Go-cqhttp"
+msgstr ""
+
+#: module/channel_catalog.py:130
+msgid "Gotify"
+msgstr ""
+
+#: module/channel_catalog.py:135
+msgid "KOOK"
+msgstr ""
+
+#: module/channel_catalog.py:145
+msgid "Matrix"
+msgstr ""
+
+#: module/channel_catalog.py:127
+msgid "MeoW"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "MirrorChyan CDK"
+msgstr ""
+
+#: module/channel_catalog.py:84
+msgid "OneBot"
+msgstr ""
+
+#: module/channel_catalog.py:154
+msgid "Pushdeer"
+msgstr ""
+
+#: module/channel_catalog.py:115
+msgid "Pushplus"
+msgstr ""
+
+#: module/channel_catalog.py:140
+msgid "Qmsg"
+msgstr ""
+
+#: module/channel_catalog.py:49
+msgid "SMTP"
+msgstr ""
+
+#: module/channel_catalog.py:70
+msgid "Telegram"
+msgstr ""
+
+#: module/channel_catalog.py:165
+msgid "Webhook"
+msgstr ""
+
+#: module/channel_catalog.py:37
+msgid "Windows"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "adb 可执行文件"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "上次完成3次「历战余响」的时间戳"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "上次运行模拟宇宙的时间戳，用于记录和控制运行频率"
+msgstr ""
+
+#: app/content/settings_state.py:62
+msgid "主题切换由主窗口管理"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "云崩铁是否全屏运行"
+msgstr ""
+
+#: module/content_pages.py:34
+msgid "任务结束后"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "保存失败，请稍后重试"
+msgstr ""
+
+#: module/content_pages.py:43
+msgid "全局热键"
+msgstr ""
+
+#: module/search/__init__.py
+msgid "共 {count} 项"
+msgstr ""
+
+#: module/task_catalog.py:57
+msgid "分别配置混沌回忆、虚构叙事和末日幻影。"
+msgstr ""
+
+#: app/content/settings_state.py:62
+msgid "切换更新源会检查更新"
+msgstr ""
+
+#: module/content_pages.py:67
+msgid "刷什么"
+msgstr ""
+
+#: module/content_pages.py:66
+msgid "加入完整运行"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "单次触摸点按的毫秒数"
+msgstr ""
+
+#: module/content_pages.py:95
+msgid "博弈策略"
+msgstr ""
+
+#: module/task_catalog.py:53
+msgid "参加货币战争并获取每周积分。"
+msgstr ""
+
+#: app/content/notify_model.py
+msgid "发送失败"
+msgstr ""
+
+#: module/notification/results.py:12
+msgid "发送失败，请检查渠道配置"
+msgstr ""
+
+#: module/notification/results.py
+msgid "发送成功"
+msgstr ""
+
+#: module/content_pages.py:59
+msgid "启动与权限"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "启动器类型及窗口标题，可选 米哈游启动器、HoYoPlay"
+msgstr ""
+
+#: module/settings_registry.py:163
+msgid "启用「每月自动购买命运的足迹」"
+msgstr ""
+
+#: module/settings_registry.py:157
+msgid "启用「每月自动购买星轨专票」"
+msgstr ""
+
+#: module/settings_registry.py:160
+msgid "启用「每月自动购买星轨通票」"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "启用图片时请填写此项"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "周几开始执行「历战余响」，假设值为4，那么周1、2、3不执行「历战余响」，周4、5、6、7则执行"
+msgstr ""
+
+#: module/settings_registry.py:125
+msgid "周几开始执行历战余响"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "在总览问候区显示 Q 版小人"
+msgstr ""
+
+#: app/content/backend.py
+msgid "在这台电脑上运行 PC 版游戏。"
+msgstr ""
+
+#: module/content_pages.py:85
+msgid "地图与队伍"
+msgstr ""
+
+#: module/task_catalog.py:60
+msgid "处理每月兑换、光锥叠加和遗器清理。"
+msgstr ""
+
+#: module/content_pages.py:54
+msgid "备份与恢复"
+msgstr ""
+
+#: module/content_pages.py:46
+msgid "外观"
+msgstr ""
+
+#: module/content_pages.py:45
+msgid "外观与窗口"
+msgstr ""
+
+#: module/search/setting_text.py:150
+msgid "安卓设备"
+msgstr ""
+
+#: module/content_pages.py:35
+msgid "完成后操作"
+msgstr ""
+
+#: module/task_catalog.py:47
+msgid "完成当天的每日实训。"
+msgstr ""
+
+#: app/content/settings_state.py:62
+msgid "定时计划由运行页管理"
+msgstr ""
+
+#: module/content_pages.py:73
+msgid "实训项目"
+msgstr ""
+
+#: app/content/settings_state.py
+msgid "密钥由编辑表单管理"
+msgstr ""
+
+#: module/tool_catalog.py:20
+msgid "导出角色的属性、光锥、星魂、技能和遗器。"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "已填写 {count} 个字段"
+msgstr ""
+
+#: module/content_pages.py:39
+msgid "已添加的渠道"
+msgstr ""
+
+#: module/search/__init__.py
+msgid "已设置"
+msgstr ""
+
+#: module/content_pages.py:68
+msgid "开拓力不够时"
+msgstr ""
+
+#: app/content/settings_state.py
+msgid "当前值由运行环境指定"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "当日成功通关差分宇宙的次数，任何方式运行并成功通关都会记录此值"
+msgstr ""
+
+#: module/content_pages.py:42
+msgid "快捷键"
+msgstr ""
+
+#: module/content_pages.py:69
+msgid "战斗与高级"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "战斗内角色详情键"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "战斗外交互键"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "执行差分宇宙时的难度等级，取值范围 1-6，数值越大难度越高，其中难度 6 对应常规演算星阶模式"
+msgstr ""
+
+#: module/content_pages.py:91
+msgid "执行时间"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "投资环境和投资策略的选择优先级"
+msgstr ""
+
+#: module/task_catalog.py:50
+msgid "按地图路线清理大世界敌人。"
+msgstr ""
+
+#: module/task_catalog.py:52
+msgid "按所选星期挑战历战余响。"
+msgstr ""
+
+#: module/content_pages.py:108
+msgid "按月和其他"
+msgstr ""
+
+#: module/content_pages.py:40
+msgid "推送内容"
+msgstr ""
+
+#: module/notification/results.py:12
+msgid "推送参数无效，请检查渠道配置"
+msgstr ""
+
+#: module/notification/results.py:12
+msgid "推送服务拒绝了身份验证。请打开此渠道的编辑窗口，核对机器人密钥和收件人，再发送一条测试消息。"
+msgstr ""
+
+#: app/content/settings_state.py
+msgid "操作或进度没有可恢复的设置"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "支援列表滚动查找次数"
+msgstr ""
+
+#: module/notification/results.py:12
+msgid "无法连接推送服务"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否体力优先完成3次「历战余响」"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否使用支援角色"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否使用镜像下载浏览器和驱动"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否允许浏览器保存数据（登录状态/游戏本地数据）"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用「差分宇宙」积分奖励"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用「货币战争」积分奖励"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用日常任务"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用每月自动购买余烬兑换中的「命运的足迹」"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用每月自动购买余烬兑换中的「星轨专票」"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用每月自动购买余烬兑换中的「星轨通票」"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用活动功能"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用清体力总开关"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用资产管理功能"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用锄大地功能"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否启用领取奖励功能"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否在打副本时自动切换队伍"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否在进入副本前进行传送至任意锚点"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否在锄大地时自动切换队伍"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否检查更新"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否通过启动器更新游戏"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否领取兑换码奖励"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否领取委托奖励"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否领取成就奖励"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否领取支援奖励"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否领取无名勋礼奖励"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否领取每日实训奖励"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否领取短信奖励"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "是否领取邮件奖励"
+msgstr ""
+
+#: module/search/__init__.py
+msgid "暂时无法读取"
+msgstr ""
+
+#: module/content_pages.py:49
+msgid "更新"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "更新下载代理，留空则使用系统代理"
+msgstr ""
+
+#: module/notification/results.py:12
+msgid "服务未接受消息，请检查渠道配置"
+msgstr ""
+
+#: module/notification/results.py
+msgid "服务返回 HTTP {status}"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "未知字段"
+msgstr ""
+
+#: module/search/__init__.py
+msgid "未设置"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "末日幻影关卡范围，设置允许尝试的关卡等级范围"
+msgstr ""
+
+#: module/search/setting_text.py:150
+msgid "本地客户端"
+msgstr ""
+
+#: module/task_catalog.py:49
+msgid "检查并领取已选的日常奖励。"
+msgstr ""
+
+#: module/task_catalog.py:48
+msgid "检查签到、双倍掉落和活动热点。"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "模拟宇宙使用的命途"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "模拟宇宙使用的难度"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "模拟宇宙类型，可选 \"差分宇宙\"（divergent）或 \"模拟宇宙\"（universe）"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "模拟宇宙运行方式，可选 \"源码\"（source）或 \"集成\"（exe）"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "模拟宇宙运行频率，可选 \"每周\"（weekly）或 \"每天\"（daily）"
+msgstr ""
+
+#: module/content_pages.py:101
+msgid "模拟宇宙（外部工具，停止维护）"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "每周所选日期清理四星及以下遗器；可在展开项启用智能弃置"
+msgstr ""
+
+#: module/content_pages.py:110
+msgid "每月兑换"
+msgstr ""
+
+#: module/content_pages.py:77
+msgid "活动项目"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "浏览器启动的额外参数，如 \"--auto-open-devtools-for-tabs\""
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "混沌回忆关卡范围，设置允许尝试的关卡等级范围"
+msgstr ""
+
+#: app/content/settings_state.py:62
+msgid "清空路径会影响完成后操作"
+msgstr ""
+
+#: app/content/settings_state.py:62
+msgid "清空路径可能使任务无法启动"
+msgstr ""
+
+#: app/content/settings_state.py
+msgid "渠道字段需要一起校验"
+msgstr ""
+
+#: module/content_pages.py:29
+msgid "游戏与启动"
+msgstr ""
+
+#: module/content_pages.py:31
+msgid "游戏优化"
+msgstr ""
+
+#: module/content_pages.py:32
+msgid "游戏内按键"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "游戏安装路径"
+msgstr ""
+
+#: app/content/notify_model.py
+msgid "点击「开始监听」后，请在 {seconds} 秒内在群聊中 @ 机器人发送验证码 {code}，或将机器人拉进目标群"
+msgstr ""
+
+#: module/content_pages.py:86
+msgid "特殊物品领取"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "用于“回忆一”的队伍配置"
+msgstr ""
+
+#: module/settings_registry.py:370
+msgid "界面语言 / 界面語言 / 日本語 / 인터페이스 언어 / UI Language"
+msgstr ""
+
+#: module/content_pages.py:100
+msgid "积分奖励"
+msgstr ""
+
+#: module/content_pages.py:47
+msgid "窗口"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "端口应在 1 到 65535 之间"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "米哈游启动器安装路径"
+msgstr ""
+
+#: app/content/notify_model.py
+msgid "绑定失败，请检查机器人凭据和网络"
+msgstr ""
+
+#: app/content/notify_model.py
+msgid "绑定超时，请重新发起绑定"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "自动识别 Windows 本地客户端的按键，缺失时使用以下设置"
+msgstr ""
+
+#: module/task_catalog.py:55
+msgid "获取差分宇宙积分，或按配置运行模拟宇宙。"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "虚构叙事关卡范围，设置允许尝试的关卡等级范围"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设备序列号或 IP:端口"
+msgstr ""
+
+#: app/content/settings_state.py:62
+msgid "设备连接由运行方式页面管理"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设置停止任务的全局快捷键（支持后台）"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设置切换自动对话的全局快捷键（支持后台）"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设置打开地图的按键"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设置打开短信的按键"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设置打开跃迁的按键"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设置暂停/继续任务的全局快捷键（支持后台，仅内置任务有效）"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设置游戏内使用秘技的按键"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设置自动战斗的按键"
+msgstr ""
+
+#: app/content/settings_state.py:62
+msgid "语言切换需要重建界面"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "请填写此项"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "请求头应为 JSON 对象"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "请至少填写其中一项"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "请输入完整的 HTTP 或 HTTPS 地址"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "请输入整数"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "请输入有效的 JSON"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "请选择列表中的选项"
+msgstr ""
+
+#: module/notification/channels.py
+msgid "请选择开或关"
+msgstr ""
+
+#: module/content_pages.py:111
+msgid "资产处理"
+msgstr ""
+
+#: module/content_pages.py:108
+msgid "资产管理"
+msgstr ""
+
+#: module/content_pages.py:23
+msgid "运行方式"
+msgstr ""
+
+#: app/content/settings_state.py:62
+msgid "运行方式需要检查任务状态"
+msgstr ""
+
+#: module/notification/results.py:12
+msgid "连接超时，请检查网络或代理"
+msgstr ""
+
+#: app/content/backend.py
+msgid "通过 ADB 连接手机或模拟器。"
+msgstr ""
+
+#: app/content/backend.py
+msgid "通过浏览器运行云游戏。"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "遇到未完成对局时，\"restart\" 结算后重新开局，\"resume\" 按配置的策略继续进度"
+msgstr ""
+
+#: module/content_pages.py:112
+msgid "遗器清理"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "锄大地运行方式，可选 \"源码\"（source）或 \"集成\"（exe）"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "问候区自选背景；留空时使用当前主题的星轨"
+msgstr ""
+
+#: module/content_pages.py:60
+msgid "隐私"
+msgstr ""
+
+#: app/content/settings_state.py:62
+msgid "需要同步系统计划任务"
+msgstr ""
+
+#: module/content_pages.py:79
+msgid "领取奖励"
+msgstr ""
+
+#: module/content_pages.py:81
+msgid "领取项目"
+msgstr ""
+
+#: module/content_pages.py:57
+msgid "高级"
+msgstr ""
+
+#: module/task_catalog.py
+msgid "，另可挑战 {count} 轮"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "使用截图、兑换码和角色面板导出等工具。"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "切换后即时生效"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "创建、编辑和运行自定义流程。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "创建第一个流程"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "刷周积分 / 刷晋升点 / 冲职级"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "加入用户交流群"
+msgstr ""
+
+#: module/search/__init__.py
+msgid "可选项包括 {items}"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "向所有已启用的渠道发送测试消息。"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "数据保存在哪里"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "查看、导入和导出跃迁记录。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "查看各版本的改动。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "查看开拓力、完整运行清单与最近结果。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "查看本地后台模式与云游戏的使用条件。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "查看运行日志、控制任务或管理定时计划。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "查阅使用教程和常见问题。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "检查版本，访问项目主页和社区。"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "管理已添加的推送渠道。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "管理更新源、下载代理和版本检测。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "管理本地游戏账号。"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设备运行状态"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "设置停止、暂停和自动对话的全局热键。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "设置日志、启动权限和隐私选项。"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "设置通知的标题和正文。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "调整助手的程序与环境设置。"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "运行前准备"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "远程一号位锄地 / 黄泉一号位锄地 / 仅获取特殊物品"
+msgstr ""
+
+#: module/search/setting_text.py:216
+msgid "选择任务并调整完整运行的内容。"
+msgstr ""
+
+msgid " 任务相关的内容请到「任务」页查看。"
+msgstr ""
+
+msgid "ADB"
+msgstr ""
+
+msgid "HDR"
+msgstr ""
+
+msgid "Windows / macOS / Linux"
+msgstr ""
+
+msgid "proxy"
+msgstr ""
+
+msgid "{count} 个渠道"
+msgstr ""
+
+msgid "{count} 次"
+msgstr ""
+
+msgid "{enabled} / {total} 已开启"
+msgstr ""
+
+msgid "{name} 测试失败"
+msgstr ""
+
+msgid "{name} 测试消息已发出"
+msgstr ""
+
+msgid "、"
+msgstr ""
+
+msgid "上次发送失败：{reason}"
+msgstr ""
+
+msgid "上次发送成功"
+msgstr ""
+
+msgid "上次完成历战余响"
+msgstr ""
+
+msgid "上次完成每日实训"
+msgstr ""
+
+msgid "上次完成锄大地"
+msgstr ""
+
+msgid "上次拿满本周积分"
+msgstr ""
+
+msgid "上次运行模拟宇宙"
+msgstr ""
+
+msgid "不占鼠标"
+msgstr ""
+
+msgid "也匹配了：{words}"
+msgstr ""
+
+msgid "云游戏"
+msgstr ""
+
+msgid "仅 Windows"
+msgstr ""
+
+msgid "从未完成"
+msgstr ""
+
+msgid "代理"
+msgstr ""
+
+msgid "任务完成或失败时通知你。先添加一个常用的渠道，再点「测试」确认能收到。"
+msgstr ""
+
+msgid "全部"
+msgstr ""
+
+msgid "全部任务结束后要做什么，例如关机、退出小助手或运行脚本。"
+msgstr ""
+
+msgid "分辨率"
+msgstr ""
+
+msgid "切换分类"
+msgstr ""
+
+msgid "刷本"
+msgstr ""
+
+msgid "前往任务页 ›"
+msgstr ""
+
+msgid "副本"
+msgstr ""
+
+msgid "发送测试"
+msgstr ""
+
+msgid "可后台"
+msgstr ""
+
+msgid "启动游戏的方式和等待时间，以及运行期间对画面和按键的调整。"
+msgstr ""
+
+msgid "和默认值不同，悬停卡片可以恢复默认"
+msgstr ""
+
+msgid "在帮助中查看这项设置的说明"
+msgstr ""
+
+msgid "在浏览器中运行云游戏，可以无窗口运行，也能用 Docker 部署。"
+msgstr ""
+
+msgid "在这台电脑上运行 PC 版游戏，支持全部任务。"
+msgstr ""
+
+msgid "差分宇宙今日已完成"
+msgstr ""
+
+msgid "已修改"
+msgstr ""
+
+msgid "已停用"
+msgstr ""
+
+msgid "已添加"
+msgstr ""
+
+msgid "已添加，点击编辑"
+msgstr ""
+
+msgid "开机自启"
+msgstr ""
+
+msgid "当前系统不支持这种运行方式"
+msgstr ""
+
+msgid "当前运行方式不支持这项任务，或者已有任务正在运行"
+msgstr ""
+
+msgid "当前配置无法识别：{error}。请重新选择运行方式。"
+msgstr ""
+
+msgid "想找什么？"
+msgstr ""
+
+msgid "截屏"
+msgstr ""
+
+msgid "打开并定位"
+msgstr ""
+
+msgid "打开开关的任务会加入「完整运行」，每项也可以单独立即运行"
+msgstr ""
+
+msgid "抽卡"
+msgstr ""
+
+msgid "挂机"
+msgstr ""
+
+msgid "按键"
+msgstr ""
+
+msgid "换个说法试试，比如用功能的名字，或者下面这些常用词："
+msgstr ""
+
+msgid "换个说法试试：{words}"
+msgstr ""
+
+msgid "搜索「{query}」"
+msgstr ""
+
+msgid "搜索功能、设置、帮助"
+msgstr ""
+
+msgid "搜索设置"
+msgstr ""
+
+msgid "搜索设置、任务、帮助和工具"
+msgstr ""
+
+msgid "搜索（Ctrl+K）"
+msgstr ""
+
+msgid "收起"
+msgstr ""
+
+msgid "无法停用这个渠道"
+msgstr ""
+
+msgid "无法启用这个渠道"
+msgstr ""
+
+msgid "无窗口"
+msgstr ""
+
+msgid "更多 {count} 个"
+msgstr ""
+
+msgid "更新策略"
+msgstr ""
+
+msgid "最小化"
+msgstr ""
+
+msgid "查看教程"
+msgstr ""
+
+msgid "检查更新的时机、下载来源和代理。"
+msgstr ""
+
+msgid "正在发送测试消息……"
+msgstr ""
+
+msgid "正在测试"
+msgstr ""
+
+msgid "每个任务做什么，在「任务」页设置。"
+msgstr ""
+
+msgid "没有恢复默认"
+msgstr ""
+
+msgid "没有找到「{query}」"
+msgstr ""
+
+msgid "没有找到相关设置。"
+msgstr ""
+
+msgid "测试消息已发出，请确认是否收到"
+msgstr ""
+
+msgid "添加 {name}"
+msgstr ""
+
+msgid "添加渠道"
+msgstr ""
+
+msgid "清除记录后，下次运行会重新执行这一项"
+msgstr ""
+
+msgid "热键"
+msgstr ""
+
+msgid "版本信息、项目主页和社区。"
+msgstr ""
+
+msgid "现在无法运行"
+msgstr ""
+
+msgid "画面"
+msgstr ""
+
+msgid "界面语言、主题、总览的问候区，以及关闭和记忆窗口的方式。"
+msgstr ""
+
+msgid "等 {count} 项"
+msgstr ""
+
+msgid "筛选任务"
+msgstr ""
+
+msgid "编辑 {name}"
+msgstr ""
+
+msgid "自动绑定单聊用户"
+msgstr ""
+
+msgid "自动绑定群聊"
+msgstr ""
+
+msgid "自启动"
+msgstr ""
+
+msgid "设置、账号、运行记录和日志都放在数据文件夹里，可以在这里备份、恢复或导出排查包。"
+msgstr ""
+
+msgid "请到对应应用里确认是否收到"
+msgstr ""
+
+msgid "请在这张卡片上手动修改"
+msgstr ""
+
+msgid "输入功能、设置或问题里的词。用平时的说法也行，比如「挂机」「体力」「刷本」。"
+msgstr ""
+
+msgid "还没有添加渠道。从下面选一个你常用的，填好后点「测试」确认能收到。"
+msgstr ""
+
+msgid "这个渠道不需要填写任何内容。"
+msgstr ""
+
+msgid "选择游戏在哪里运行，以及小助手怎样操作它。切换后从下一次任务开始生效。"
+msgstr ""
+
+msgid "通常不需要修改，排查问题时再来调整。"
+msgstr ""
+
+msgid "通过 ADB 连接手机或模拟器，支持清体力、每日实训、领奖和历战余响。"
+msgstr ""
+
+msgid "部分任务"
+msgstr ""
+
+msgid "重置"
+msgstr ""
+
+msgid "随时停止、暂停任务或切换自动对话的全局快捷键，小助手在后台时也能用。"
+msgstr ""
+
+msgid "请在「设置 → 运行方式 → 游戏路径」中选择正确的游戏文件"
+msgstr ""
+
+msgid "请按提示处理后重试。仍然失败时，把运行页的日志发给开发者。"
+msgstr ""
+
+msgid "工具"
+msgstr ""
+
+msgid "页面"
+msgstr ""
+
+#: module/docs/catalog.py:22
+msgid "每日实训对照表"
+msgstr ""
+
+#: module/docs/catalog.py:26
+msgid "安卓版教程"
+msgstr ""
+
+#: module/docs/catalog.py:29
+msgid "Docker 部署"
+msgstr ""
+
+#: module/docs/catalog.py:30
+msgid "Termux 安卓部署"
+msgstr ""
+
+#: module/docs/catalog.py:31
+msgid "Shizuku 激活教程"
+msgstr ""
+
+#: app/help_interface.py:41
+msgid "搜索帮助文档"
+msgstr ""
+
+#: app/help_interface.py:43
+msgid "本页目录"
+msgstr ""
+
+#: app/help_interface.py:264
+msgid "新"
+msgstr ""
+
+#: app/help/page.py:56
+msgid "返回"
+msgstr ""
+
+#: app/help/page.py:54
+msgid "随 {version} 更新"
+msgstr ""
+
+#: app/help/page.py:103
+msgid "这篇文档的排版出了问题，下面按原文显示。"
+msgstr ""
+
+#: app/help/page.py:161
+msgid "已复制本节的官网链接"
+msgstr ""
+
+#: app/help/blocks.py:87
+msgid "图片"
+msgstr ""
+
+#: app/help/blocks.py:87
+msgid "图片：{name}"
+msgstr ""
+
+#: app/help/blocks.py:102
+msgid "复制本节的官网链接"
+msgstr ""
+
+#: app/help/blocks.py:369
+msgid "已复制"
+msgstr ""
+
+#: app/help/blocks.py:493
+msgid "详细信息"
+msgstr ""
+
+#: app/help/richtext.py:322
+msgid "前往"
+msgstr ""
+
+#: app/help/richtext.py:454
+msgid "前往：{path}"
+msgstr ""
+
+#: app/help/richtext.py:63
+msgid "部分"
+msgstr ""
+
+#: app/help/richtext.py:518
+msgid "复制链接地址"
+msgstr ""
+
+#: app/help/search.py:111
+msgid "没有找到相关内容"
+msgstr ""
+
+#: app/help/search.py:113
+msgid "换个说法试试："
+msgstr ""
+
+#: app/help/search.py:113
+msgid "换个说法，或者少输入几个字试试。"
+msgstr ""
+
+#: app/help/search.py:190
+msgid "找到 {count} 个相关小节"
+msgstr ""
+
+#: app/help/sections.py:173
+msgid "当前版本"
+msgstr ""
+
+#: app/help/sections.py:175
+msgid "测试版"
+msgstr ""
+
+#: app/help/sections.py:183
+msgid "这个版本的说明暂时无法显示。"
+msgstr ""
+
+#: app/help/side.py:254
+msgid "没找到答案？"
+msgstr ""
+
+#: app/help/side.py:263
+msgid "换个说法搜索，或带上日志去 QQ 群提问"
+msgstr ""
+
+#: app/help/side.py:255
+msgid "打开常见问题"
+msgstr ""
+
+#: app/help/side.py:265
+msgid "QQ 群"
+msgstr ""
+
+#: module/channel_catalog.py:37
+msgid "启用 Windows 通知"
+msgstr ""
+
+#: module/channel_catalog.py:39
+msgid "启用 企业微信机器人 通知"
+msgstr ""
+
+#: module/channel_catalog.py:43
+msgid "启用 QQ 官方机器人 通知"
+msgstr ""
+
+#: module/channel_catalog.py:49
+msgid "启用 SMTP 通知"
+msgstr ""
+
+#: module/channel_catalog.py:61
+msgid "启用 飞书 通知"
+msgstr ""
+
+#: module/channel_catalog.py:70
+msgid "启用 Telegram 通知"
+msgstr ""
+
+#: module/channel_catalog.py:77
+msgid "启用 钉钉 通知"
+msgstr ""
+
+#: module/channel_catalog.py:81
+msgid "启用 Server酱³ 通知"
+msgstr ""
+
+#: module/channel_catalog.py:84
+msgid "启用 OneBot 通知"
+msgstr ""
+
+#: module/channel_catalog.py:90
+msgid "启用 Server酱·Turbo版 通知"
+msgstr ""
+
+#: module/channel_catalog.py:95
+msgid "启用 Bark 通知"
+msgstr ""
+
+#: module/channel_catalog.py:108
+msgid "启用 企业微信应用 通知"
+msgstr ""
+
+#: module/channel_catalog.py:115
+msgid "启用 Pushplus 通知"
+msgstr ""
+
+#: module/channel_catalog.py:121
+msgid "启用 Discord 通知"
+msgstr ""
+
+#: module/channel_catalog.py:127
+msgid "启用 MeoW 通知"
+msgstr ""
+
+#: module/channel_catalog.py:130
+msgid "启用 Gotify 通知"
+msgstr ""
+
+#: module/channel_catalog.py:135
+msgid "启用 KOOK 通知"
+msgstr ""
+
+#: module/channel_catalog.py:140
+msgid "启用 Qmsg 通知"
+msgstr ""
+
+#: module/channel_catalog.py:145
+msgid "启用 Matrix 通知"
+msgstr ""
+
+#: module/channel_catalog.py:154
+msgid "启用 Pushdeer 通知"
+msgstr ""
+
+#: module/channel_catalog.py:158
+msgid "启用 Go-cqhttp 通知"
+msgstr ""
+
+#: module/channel_catalog.py:165
+msgid "启用 Webhook 通知"
+msgstr ""
+
+#: module/channel_catalog.py:171
+msgid "启用 自定义通知 通知"
+msgstr ""
+
+#: module/gacha/pools.py
+msgid "角色池"
+msgstr ""
+
+#: module/gacha/pools.py
+msgid "光锥池"
+msgstr ""
+
+#: module/gacha/pools.py
+msgid "常驻池"
+msgstr ""
+
+#: module/gacha/pools.py
+msgid "新手池"
+msgstr ""
+
+#: app/content/gacha_model.py
+msgid "类型"
+msgstr ""
+
+#: app/content/gacha_model.py
+msgid "第几抽（保底内）"
+msgstr ""
+
+#: module/gacha/store.py:44
+msgid "{date} 更新"
+msgstr ""
+
+#: module/gacha/store.py:41
+msgid "今天 {time} 更新"
+msgstr ""
+
+#: module/gacha/store.py:41
+msgid "昨天 {time} 更新"
+msgstr ""
+
+#: module/gacha/update.py:22
+msgid "从游戏更新抽卡记录仅支持 Windows。"
+msgstr ""
+
+#: utils/gacha_transaction.py:33
+msgid "导入中断后文件又发生了变化，请核对原件与备份：{path}"
+msgstr ""
+
+#: module/gacha/transfer.py:31
+msgid "导入文件中有重复的星铁 UID，请核对文件。"
+msgstr ""
+
+#: app/content/gacha_dialogs.py:45
+msgid "导入方式：保留已有记录，补充新记录，自动跳过重复内容。"
+msgstr ""
+
+#: module/gacha/store.py:102
+msgid "当前以只读方式运行，无法修改抽卡记录。"
+msgstr ""
+
+#: utils/gacha_transaction.py:39
+msgid "抽卡导入备份名称无效：{path}"
+msgstr ""
+
+#: module/gacha/store.py:115
+msgid "抽卡导入尚未完成，请在正常启动小助手后重试。"
+msgstr ""
+
+#: utils/gacha_transaction.py:28
+msgid "抽卡导入恢复记录无效：{path}"
+msgstr ""
+
+#: utils/gacha_transaction.py:43
+msgid "抽卡记录备份校验失败：{path}"
+msgstr ""
+
+#: module/gacha/transfer.py:25
+msgid "文件中没有可导入的星铁账号。"
+msgstr ""
+
+#: module/gacha/store.py:66
+msgid "文件名中的 UID 与记录中的 UID 不一致。"
+msgstr ""
+
+#: app/content/gacha_dialogs.py:99
+msgid "文件已导出，无法打开所在文件夹。"
+msgstr ""
+
+#: module/gacha/store.py:131
+msgid "旧抽卡记录尚未合并，请先在抽卡页查看文件：{path}"
+msgstr ""
+
+#: module/gacha/update.py:50
+msgid "未知的更新方式。"
+msgstr ""
+
+#: module/gacha/fetch.py:220
+msgid "本页记录的账号、语言或卡池不一致，已停止更新。"
+msgstr ""
+
+#: app/content/gacha_dialogs.py:44
+msgid "此操作会用导入文件中的记录替换目前保存的全部记录。原有记录不会保留在当前列表中。"
+msgstr ""
+
+#: module/gacha/transfer.py:155
+msgid "没有可导出的抽卡记录。"
+msgstr ""
+
+#: module/gacha/update.py:58
+msgid "游戏未返回含 UID 的抽卡记录。"
+msgstr ""
+
+#: module/gacha/fetch.py:214
+msgid "记录分页没有前进，请重新打开游戏抽卡记录后重试。"
+msgstr ""
+
+#: module/gacha/transfer.py:28
+msgid "请选择 UIGF v4 格式的文件。"
+msgstr ""
+
+#: module/gacha/transfer.py:143
+msgid "请选择抽卡记录数据目录以外的位置导出。"
+msgstr ""
+
+#: module/gacha/transfer.py:145
+msgid "请选择要导出的格式和 UID。"
+msgstr ""
+
+#: module/gacha/store.py:97
+msgid "请选择要操作的 UID。"
+msgstr ""
+
+#: app/content/gacha_dialogs.py:109
+msgid "账号 UID：{uid}"
+msgstr ""
+
+#: app/content/gacha_dialogs.py:36
+msgid "账号 UID：{uid}\n现有记录：{existing} 条\n文件记录：{incoming} 条\n新增记录：{added} 条\n重复记录：{duplicates} 条\n导入后：{total} 条"
+msgstr ""
+
+#: app/content/gacha_update.py:71
+msgid "还没有成功更新过抽卡记录。"
+msgstr ""
+
+#: module/gacha/store.py:83
+msgid "抽卡记录文件无法解析，请检查文件或从备份恢复。"
+msgstr ""
+
+#: module/gacha/update.py:70
+msgid "游戏返回的抽卡记录不完整，请重新打开跃迁记录后重试。"
+msgstr ""
+
+#: utils/data_backup.py:151
+msgid "所选目录的抽卡导入尚未完成，请先在原安装中打开抽卡页。"
+msgstr ""
+
+#: app/gacha/cards.py:135
+msgid "当前保底"
+msgstr ""
+
+#: app/gacha/cards.py:136
+msgid "{category} · {limit} 抽保底"
+msgstr ""
+
+#: app/gacha/cards.py:137
+msgid "四星 {count} / {limit}"
+msgstr ""
+
+#: app/gacha/cards.py:140
+msgid "抽 · 已结束"
+msgstr ""
+
+#: app/gacha/cards.py:142
+msgid "新手跃迁最多 {limit} 抽，已经抽完"
+msgstr ""
+
+#: app/gacha/cards.py:146
+msgid "抽 · 已获得五星"
+msgstr ""
+
+#: app/gacha/cards.py:148
+msgid "还能再抽 {pulls} 抽"
+msgstr ""
+
+#: app/gacha/cards.py:150
+msgid "抽未出五星"
+msgstr ""
+
+#: app/gacha/cards.py:152
+msgid "距离保底 {pulls} 抽（约 {jade} 星琼）"
+msgstr ""
+
+#: app/gacha/cards.py:183
+msgid "五星出货分布"
+msgstr ""
+
+#: app/gacha/cards.py:184
+msgid "按出金时的抽数分段"
+msgstr ""
+
+#: app/gacha/cards.py:189
+msgid "另有 {count} 个五星超过 {limit} 抽，可能是记录不完整"
+msgstr ""
+
+#: app/gacha/cards.py:218
+msgid "五星记录"
+msgstr ""
+
+#: app/gacha/cards.py:218
+msgid "最近在前"
+msgstr ""
+
+#: app/gacha/cards.py:219
+msgid "打开明细表 ›"
+msgstr ""
+
+#: app/gacha/cards.py:230
+msgid "这个卡池还没有记录"
+msgstr ""
+
+#: app/gacha/cards.py:232
+msgid "还没有五星，表格中可按星级、名称筛选"
+msgstr ""
+
+#: app/gacha/cards.py:234
+msgid "共 {count} 个五星，这里显示最近 {shown} 个"
+msgstr ""
+
+#: app/gacha/cards.py:236
+msgid "共 {count} 个五星 · 表格中可按星级、名称筛选"
+msgstr ""
+
+#: app/gacha/cards.py:282
+msgid "还没有记录"
+msgstr ""
+
+#: app/gacha/cards.py:283
+msgid "{start} 至 {end}"
+msgstr ""
+
+#: app/gacha/cards.py:285
+msgid "总抽数"
+msgstr ""
+
+#: app/gacha/cards.py:287
+msgid "最近一次：{date}"
+msgstr ""
+
+#: app/gacha/cards.py:289
+msgid "还没有五星"
+msgstr ""
+
+#: app/gacha/cards.py:290
+msgid "五星"
+msgstr ""
+
+#: app/gacha/cards.py:291
+msgid "出率 {rate}"
+msgstr ""
+
+#: app/gacha/cards.py:293
+msgid "平均出金"
+msgstr ""
+
+#: app/gacha/cards.py:294
+msgid "最快 {fast} 抽 · 最慢 {slow} 抽"
+msgstr ""
+
+#: app/gacha/cards.py:296
+msgid "出过五星后显示"
+msgstr ""
+
+#: app/gacha/cards.py:298
+msgid "平均每 {pulls} 抽一个四星"
+msgstr ""
+
+#: app/gacha/cards.py:300
+msgid "还没有四星"
+msgstr ""
+
+#: app/gacha/cards.py:301
+msgid "四星"
+msgstr ""
+
+#: app/gacha/charts.py:123
+msgid "{pulls} 概率提升"
+msgstr ""
+
+#: app/gacha/charts.py:147
+msgid "{first}～{last} 抽：{count} 个五星"
+msgstr ""
+
+#: app/gacha/charts.py:296
+msgid "日期"
+msgstr ""
+
+#: app/gacha/charts.py:297
+msgid "抽数"
+msgstr ""
+
+#: app/gacha/charts.py:320
+msgid "用了多少抽（竖线为 {pulls} 抽）"
+msgstr ""
+
+#: app/gacha/charts.py:320
+msgid "用了多少抽"
+msgstr ""
+
+#: app/gacha/charts.py:380
+msgid "{name}：用了 {pulls} 抽，{time}"
+msgstr ""
+
+#: app/gacha/charts.py:91
+msgid "第 {soft} 抽起五星概率提升，第 {limit} 抽必定获得五星"
+msgstr ""
+
+#: app/gacha/charts.py:93
+msgid "{limit} 抽内必定获得一个五星"
+msgstr ""
+
+#: app/gacha/chips.py:135
+msgid "{count} · 已结束"
+msgstr ""
+
+#: app/gacha/detail.py:111
+msgid "返回统计"
+msgstr ""
+
+#: app/gacha/detail.py:112
+msgid "三星"
+msgstr ""
+
+#: app/gacha/detail.py:114
+msgid "搜索名称"
+msgstr ""
+
+#: app/gacha/detail.py:118
+msgid "全部时间"
+msgstr ""
+
+#: app/gacha/detail.py:118
+msgid "最近 30 天"
+msgstr ""
+
+#: app/gacha/detail.py:118
+msgid "最近 90 天"
+msgstr ""
+
+#: app/gacha/detail.py:118
+msgid "最近一年"
+msgstr ""
+
+#: app/gacha/detail.py:121
+msgid "全部卡池"
+msgstr ""
+
+#: app/gacha/detail.py:122
+msgid "没有符合条件的记录"
+msgstr ""
+
+#: app/gacha/detail.py:153
+msgid "共 {count} 条"
+msgstr ""
+
+#: app/gacha/detail.py:155
+msgid "筛选出 {count} 条，共 {total} 条"
+msgstr ""
+
+#: app/gacha/empty.py:111
+msgid "还没有抽卡记录"
+msgstr ""
+
+#: app/gacha/empty.py:113
+msgid "小助手读取的是游戏里的跃迁记录页，不会改动游戏数据。三步就好："
+msgstr ""
+
+#: app/gacha/empty.py:115
+msgid "这台电脑上不能从游戏更新抽卡记录，可以导入其他工具导出的文件。"
+msgstr ""
+
+#: app/gacha/empty.py:116
+msgid "在游戏里打开「跃迁」→「查看详情」→「跃迁记录」，等记录页加载出来"
+msgstr ""
+
+#: app/gacha/empty.py:117
+msgid "回到这里点「更新记录」，第一次会读取全部历史，可能需要一两分钟"
+msgstr ""
+
+#: app/gacha/empty.py:118
+msgid "换过电脑？也可以导入其他工具导出的 UIGF / SRGF 文件"
+msgstr ""
+
+#: app/gacha/empty.py:122
+msgid "更新记录"
+msgstr ""
+
+#: app/gacha/empty.py:124
+msgid "导入 UIGF / SRGF 文件"
+msgstr ""
+
+#: app/warp_interface.py:114
+msgid "导入 / 导出"
+msgstr ""
+
+#: app/warp_interface.py:115
+msgid "更多操作"
+msgstr ""
+
+#: app/warp_interface.py:177
+msgid "UID {uid}"
+msgstr ""
+
+#: app/warp_interface.py:179
+msgid "还没有数据"
+msgstr ""
+
+#: app/warp_interface.py:199
+msgid "有 {count} 个抽卡记录文件没能读取，记录暂时不会显示："
+msgstr ""
+
+#: app/warp_interface.py:202
+msgid "还有 {count} 个"
+msgstr ""
+
+#: app/warp_interface.py:204
+msgid "打开所在文件夹"
+msgstr ""
+
+#: app/warp_interface.py:225
+msgid "只获取新记录"
+msgstr ""
+
+#: app/warp_interface.py:226
+msgid "重新获取全部记录"
+msgstr ""
+
+#: app/warp_interface.py:229
+msgid "导入 UIGF / SRGF 文件…"
+msgstr ""
+
+#: app/warp_interface.py:232
+msgid "导出 UIGF"
+msgstr ""
+
+#: app/warp_interface.py:234
+msgid "导出全部 {count} 个 UID（UIGF）"
+msgstr ""
+
+#: app/warp_interface.py:235
+msgid "导出 SRGF"
+msgstr ""
+
+#: app/warp_interface.py:235
+msgid "导出 Excel"
+msgstr ""
+
+#: app/warp_interface.py:242
+msgid "复制抽卡链接"
+msgstr ""
+
+#: app/warp_interface.py:245
+msgid "更新一次记录后可以复制"
+msgstr ""
+
+#: app/warp_interface.py:248
+msgid "打开数据文件夹"
+msgstr ""
+
+#: app/warp_interface.py:250
+msgid "清空这个 UID 的记录…"
+msgstr ""
+
+#: app/warp_interface.py:255
+msgid "UID {uid} · {count} 抽"
+msgstr ""
+
+#: app/warp_interface.py:276
+msgid "不能从游戏更新"
+msgstr ""
+
+#: app/warp_interface.py:284
+msgid "正在更新…"
+msgstr ""
+
+#: app/warp_interface.py:289
+msgid "正在获取跃迁记录…"
+msgstr ""
+
+#: app/warp_interface.py:295
+msgid "{title}：{text}"
+msgstr ""
+
+#: app/warp_interface.py:302
+msgid "UID {uid} 新增 {count} 条记录"
+msgstr ""
+
+#: app/warp_interface.py:303
+msgid "UID {uid} 没有新记录"
+msgstr ""
+
+#: app/warp_interface.py:304
+msgid "抽卡记录已更新"
+msgstr ""
+
+#: app/warp_interface.py:315
+msgid "导入成功"
+msgstr ""
+
+#: app/warp_interface.py:315
+msgid "UID {uids}"
+msgstr ""
+
+#: app/warp_interface.py:340
+msgid "已清空"
+msgstr ""
+
+#: app/warp_interface.py:340
+msgid "UID {uid} 的记录已清空，原文件的备份留在数据文件夹里"
+msgstr ""
+
+#: app/warp_interface.py:342
+msgid "清空失败"
+msgstr ""
+
+#: app/warp_interface.py:348
+msgid "复制失败"
+msgstr ""
+
+#: app/warp_interface.py:350
+msgid "已复制抽卡链接"
+msgstr ""
+
+#: app/warp_interface.py:350
+msgid "链接里有临时登录凭据，只发给你信任的工具"
+msgstr ""
+
+#: app/run/history.py:83
+msgid "{count} 个账号"
+msgstr ""
+
+#: app/accounts/detail.py:449
+msgid "{day} 日"
+msgstr ""
+
+#: module/overview/snapshot.py:40
+msgid "{name} · 第 {index} / {total} 个账号"
+msgstr ""
+
+#: module/accounts/differences.py:46
+msgid "{name} · 队伍 {number}"
+msgstr ""
+
+#: module/accounts/differences.py:54
+msgid "{name} × {count}"
+msgstr ""
+
+#: utils/runs.py:418
+msgid "{name} 第 {index} / {total} 次"
+msgstr ""
+
+#: module/overview/run_data.py:190
+msgid "{name}（{reason}）"
+msgstr ""
+
+#: app/content/run_models.py:362
+msgid "{name}（副本）"
+msgstr ""
+
+#: module/accounts/messages.py:86
+msgid "{result}（{reason}）"
+msgstr ""
+
+#: app/accounts/dialogs.py:159
+msgid "· 「{name}」沿用现在的完成状态，其他账号从空的状态开始。"
+msgstr ""
+
+#: app/accounts/dialogs.py:160
+msgid "· 现在的任务设置成为共享方案，每个账号可以改用独立方案。"
+msgstr ""
+
+#: app/accounts/dialogs.py:161
+msgid "· 轮流运行时按顺序切换：关闭游戏、写回登录、重新启动并核对 UID。"
+msgstr ""
+
+#: app/content/settings/after_run.py:42
+msgid "“退出”会关闭游戏。需要定时运行时，请打开「运行」页的「定时计划」。"
+msgstr ""
+
+#: app/accounts/editing.py:37
+msgid "「{name}」使用共享方案"
+msgstr ""
+
+#: app/accounts/dialogs.py:136
+msgid "「{name}」的登录过期时，小助手会在登录界面自动输入下面的账号密码。"
+msgstr ""
+
+#: app/content/run_models.py:274
+msgid "上一项完成后"
+msgstr ""
+
+#: app/run_interface.py:112
+msgid "上次：{detail}"
+msgstr ""
+
+#: app/content/run_models.py:315
+msgid "下次定时：{time} {name}"
+msgstr ""
+
+#: app/accounts/detail.py:174
+msgid "不参与轮流"
+msgstr ""
+
+#: app/run/cards.py:363
+msgid "不执行完成后操作"
+msgstr ""
+
+#: app/run/cards.py:27
+msgid "中断"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "临时画质尚未恢复"
+msgstr ""
+
+#: app/run/history.py:27
+msgid "今天"
+msgstr ""
+
+#: module/accounts/status.py:15
+msgid "今日失败"
+msgstr ""
+
+#: module/accounts/status.py:135
+msgid "今日失败（{reason}）"
+msgstr ""
+
+#: module/accounts/status.py:15
+msgid "今日完成"
+msgstr ""
+
+#: module/accounts/status.py:15
+msgid "今日未运行"
+msgstr ""
+
+#: module/accounts/status.py:15
+msgid "今日部分完成"
+msgstr ""
+
+#: app/accounts_interface.py:111
+msgid "从另一个游戏客户端导入…"
+msgstr ""
+
+#: app/accounts/switcher.py:134
+msgid "从当前游戏登录导入"
+msgstr ""
+
+#: app/content/account_model.py:302
+msgid "任务或账号操作正在运行，请稍后再试"
+msgstr ""
+
+#: app/accounts/detail.py:359
+msgid "任务方案"
+msgstr ""
+
+#: app/accounts/detail.py:154
+msgid "任务方案：共享"
+msgstr ""
+
+#: app/accounts/detail.py:154
+msgid "任务方案：独立"
+msgstr ""
+
+#: app/content/account_model.py:328
+msgid "任务正在运行，结束后才能更改多账号开关"
+msgstr ""
+
+#: app/run_interface.py:57
+msgid "任务运行时，日志会显示在这里"
+msgstr ""
+
+#: app/accounts/detail.py:160
+msgid "任务页和总览改为查看、编辑这个账号；游戏没在运行时，同时切换登录"
+msgstr ""
+
+#: app/accounts/dialogs.py:168
+msgid "会删除它的登录快照、保存的密码、独立方案和完成状态。抽卡记录和运行记录不受影响，游戏账号本身也不受影响。"
+msgstr ""
+
+#: app/accounts/detail.py:246
+msgid "使用 Windows 加密保存在本机，仅当前 Windows 用户可以解密"
+msgstr ""
+
+#: app/accounts/dialogs.py:142
+msgid "使用 Windows 加密保存在本机，仅当前 Windows 用户可以解密。自动输入密码有一定风险，需要验证码时仍要你自己处理。"
+msgstr ""
+
+#: app/accounts/detail.py:259
+msgid "使用「运行方式」里设置的游戏路径"
+msgstr ""
+
+#: app/accounts/detail.py:360
+msgid "使用哪套任务设置"
+msgstr ""
+
+#: app/accounts/dialogs.py:90
+msgid "例如：小号"
+msgstr ""
+
+#: app/run/log_view.py:22
+msgid "信息"
+msgstr ""
+
+#: app/accounts/dialogs.py:120
+msgid "修改备注名"
+msgstr ""
+
+#: app/run/cards.py:323
+msgid "停止整轮；箭头里可以只跳过当前账号"
+msgstr ""
+
+#: app/accounts_interface.py:218
+msgid "先添加至少一个账号，再打开多账号轮流"
+msgstr ""
+
+#: app/run/cards.py:363
+msgid "全部完成后：{action}"
+msgstr ""
+
+#: app/run/history.py:252
+msgid "全部结果"
+msgstr ""
+
+#: app/run/history.py:248
+msgid "全部账号"
+msgstr ""
+
+#: app/content/run_models.py:272
+msgid "全部账号轮流"
+msgstr ""
+
+#: app/accounts/detail.py:363
+msgid "共享方案"
+msgstr ""
+
+#: app/accounts/detail.py:311
+msgid "共享方案：{value}"
+msgstr ""
+
+#: app/pages/decorations.py:91
+msgid "共享方案：{value}。悬停卡片可以恢复共享"
+msgstr ""
+
+#: app/content/run_controller.py:2216
+msgid "关闭助手"
+msgstr ""
+
+#: app/accounts/detail.py:268
+msgid "其他服务器的刷新时间换算成本机时间后可能不同"
+msgstr ""
+
+#: app/content/run_controller.py:2220
+msgid "切换到「{name}」继续"
+msgstr ""
+
+#: app/content/run_controller.py:2219
+msgid "切换到「{name}」继续，最后{action}"
+msgstr ""
+
+#: app/accounts/detail.py:158
+msgid "切换到此账号"
+msgstr ""
+
+#: app/accounts/detail.py:163
+msgid "切换登录"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "切换登录失败"
+msgstr ""
+
+#: app/content/account_model.py:400
+msgid "切换登录需要 Windows 本地客户端"
+msgstr ""
+
+#: app/accounts/switcher.py:93
+msgid "切换要查看和编辑的账号"
+msgstr ""
+
+#: app/accounts/editing.py:39
+msgid "切换账号"
+msgstr ""
+
+#: app/accounts/detail.py:239
+msgid "切换账号时写回游戏的登录信息 · 上次保存于{time}"
+msgstr ""
+
+#: app/run/schedule.py:420
+msgid "删除…"
+msgstr ""
+
+#: app/accounts/dialogs.py:167
+msgid "删除「{name}」？"
+msgstr ""
+
+#: app/run/schedule.py:403
+msgid "删除定时计划"
+msgstr ""
+
+#: app/accounts_interface.py:290
+msgid "删除账号"
+msgstr ""
+
+#: app/accounts/detail.py:178
+msgid "删除账号…"
+msgstr ""
+
+#: app/accounts_interface.py:100
+msgid "刷新时间"
+msgstr ""
+
+#: module/accounts/differences.py:86
+msgid "助燃券连续挑战"
+msgstr ""
+
+#: app/accounts/detail.py:174
+msgid "参与轮流"
+msgstr ""
+
+#: app/accounts/detail.py:167
+msgid "只运行此账号"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "启动或运行账号时出错"
+msgstr ""
+
+#: module/overview/labels.py:4
+msgid "启动时自动运行"
+msgstr ""
+
+#: app/accounts/empty.py:84
+msgid "启动游戏，登录要添加的账号，完全进入游戏（看到角色）"
+msgstr ""
+
+#: app/run/log_view.py:217
+msgid "回到最新"
+msgstr ""
+
+#: app/accounts/empty.py:85
+msgid "回到这里点「添加账号」，保存它的登录"
+msgstr ""
+
+#: app/accounts/account_list.py:24
+msgid "国服"
+msgstr ""
+
+#: app/accounts/account_list.py:24
+msgid "国际服"
+msgstr ""
+
+#: app/accounts/empty.py:86
+msgid "在游戏里换一个账号，再添加一次；全部添加好后打开多账号轮流"
+msgstr ""
+
+#: app/accounts/detail.py:251
+msgid "填写账号密码"
+msgstr ""
+
+#: app/accounts/dialogs.py:92
+msgid "备注名"
+msgstr ""
+
+#: app/run/schedule.py:418
+msgid "复制一份"
+msgstr ""
+
+#: app/content/run_models.py:280
+msgid "外部程序 {name}"
+msgstr ""
+
+#: module/search/__init__.py:100
+msgid "多账号轮流"
+msgstr ""
+
+#: app/accounts/panel.py:56
+msgid "多账号轮流运行"
+msgstr ""
+
+#: module/accounts/messages.py:79
+msgid "多账号轮流运行结束"
+msgstr ""
+
+#: app/run/history.py:253
+msgid "失败和异常"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "子运行记录缺失"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "子进程意外退出"
+msgstr ""
+
+#: app/content/run_models.py:282
+msgid "完成后{action}"
+msgstr ""
+
+#: app/run_interface.py:106
+msgid "完成后操作：{action}，{seconds} 秒后执行"
+msgstr ""
+
+#: app/content/run_models.py:388
+msgid "定时计划已删除"
+msgstr ""
+
+#: app/accounts/dialogs.py:141
+msgid "密码"
+msgstr ""
+
+#: module/accounts/differences.py:86
+msgid "差分宇宙队伍类型"
+msgstr ""
+
+#: app/accounts/detail.py:247
+msgid "已保存"
+msgstr ""
+
+#: app/accounts/switcher.py:93
+msgid "已保存的账号"
+msgstr ""
+
+#: app/content/account_model.py:411
+msgid "已切换查看的账号，下次运行时切换登录"
+msgstr ""
+
+#: app/content/account_model.py:418
+msgid "已切换登录"
+msgstr ""
+
+#: app/accounts_interface.py:277
+msgid "已加密保存"
+msgstr ""
+
+#: app/content/run_models.py:319
+msgid "已启用 {count} 个按时计划"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "已有任务在运行"
+msgstr ""
+
+#: app/run/schedule.py:331
+msgid "已有任务在运行时"
+msgstr ""
+
+#: app/accounts/dialogs.py:109
+msgid "已经保存过，会更新它的登录快照"
+msgstr ""
+
+#: app/run/cards.py:384
+msgid "已运行 {time}"
+msgstr ""
+
+#: app/content/account_model.py:268
+msgid "开拓者"
+msgstr ""
+
+#: module/accounts/differences.py:86
+msgid "开拓者名称"
+msgstr ""
+
+#: app/content/account_model.py:432
+msgid "当前没有可轮流运行的账号"
+msgstr ""
+
+#: app/accounts/detail.py:163
+msgid "当前登录"
+msgstr ""
+
+#: app/run_interface.py:182
+msgid "当前运行"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "当前运行方式不支持按账号运行"
+msgstr ""
+
+#: app/run/stepper.py:18
+msgid "待执行"
+msgstr ""
+
+#: app/run/cards.py:364
+msgid "恢复"
+msgstr ""
+
+#: app/accounts/detail.py:312
+msgid "恢复共享"
+msgstr ""
+
+#: app/accounts/dialogs.py:138
+msgid "手机号、邮箱或用户名"
+msgstr ""
+
+#: app/accounts/dialogs.py:157
+msgid "打开多账号轮流？"
+msgstr ""
+
+#: app/run/history.py:232
+msgid "打开日志文件"
+msgstr ""
+
+#: app/accounts/detail.py:176
+msgid "打开账号文件夹"
+msgstr ""
+
+#: app/content/account_model.py:387
+msgid "找不到指定账号"
+msgstr ""
+
+#: app/accounts/detail.py:165
+msgid "把这个账号的登录信息写回游戏，需要先退出游戏"
+msgstr ""
+
+#: module/accounts/differences.py:86
+msgid "拟造花萼（金）偏好地区"
+msgstr ""
+
+#: app/schedule_dialog.py:320
+msgid "指定的账号不可用"
+msgstr ""
+
+#: app/content/run_controller.py:606
+msgid "指定的账号不可用，本次任务已跳过"
+msgstr ""
+
+#: app/content/run_models.py:270
+msgid "指定的账号不可用，计划将跳过"
+msgstr ""
+
+#: app/content/run_models.py:284
+msgid "推送通知"
+msgstr ""
+
+#: app/accounts_interface.py:193
+msgid "操作没有完成，详情见日志"
+msgstr ""
+
+#: app/run/cards.py:26
+msgid "收尾中"
+msgstr ""
+
+#: app/content/account_model.py:286
+msgid "无法读写账号文件或登录信息：{error}"
+msgstr ""
+
+#: app/accounts/detail.py:238
+msgid "时间未知"
+msgstr ""
+
+#: app/run/history.py:29
+msgid "昨天"
+msgstr ""
+
+#: app/run/schedule.py:226
+msgid "更多"
+msgstr ""
+
+#: app/accounts/detail.py:471
+msgid "最近 7 天"
+msgstr ""
+
+#: app/content/account_model.py:272
+msgid "未保存账号"
+msgstr ""
+
+#: module/overview/run_data.py:190
+msgid "未完成"
+msgstr ""
+
+#: app/run/cards.py:364
+msgid "本次不执行"
+msgstr ""
+
+#: app/pages/decorations.py:100
+msgid "本账号独有"
+msgstr ""
+
+#: app/run/history.py:226
+msgid "查看截图"
+msgstr ""
+
+#: app/run/history.py:227
+msgid "查看整轮"
+msgstr ""
+
+#: app/run_interface.py:113
+msgid "查看记录"
+msgstr ""
+
+#: app/content/account_model.py:231
+msgid "桌面分身中账号页只读，请在主桌面管理账号"
+msgstr ""
+
+#: app/accounts/detail.py:158
+msgid "正在使用"
+msgstr ""
+
+#: app/run/cards.py:25
+msgid "正在停止"
+msgstr ""
+
+#: app/content/account_model.py:313
+msgid "正在处理账号操作"
+msgstr ""
+
+#: app/content/account_model.py:293
+msgid "正在处理账号操作，请稍后再试"
+msgstr ""
+
+#: app/run/cards.py:25
+msgid "正在暂停"
+msgstr ""
+
+#: app/main_window.py:850
+msgid "正在查看「{name}」"
+msgstr ""
+
+#: app/accounts/editing.py:37
+msgid "正在编辑「{name}」的独立方案"
+msgstr ""
+
+#: module/accounts/status.py:15
+msgid "正在运行"
+msgstr ""
+
+#: app/content/account_model.py:373
+msgid "此账号正在运行或等待轮流，暂时无法删除"
+msgstr ""
+
+#: app/content/account_model.py:426
+msgid "此账号现在无法运行"
+msgstr ""
+
+#: app/accounts/panel.py:57
+msgid "每个账号使用自己的任务方案和完成状态，定时运行按下面的顺序依次切换"
+msgstr ""
+
+#: app/accounts_interface.py:108
+msgid "每个账号有自己的登录和任务方案，可以按顺序轮流运行"
+msgstr ""
+
+#: app/run/cards.py:337
+msgid "没有任务在运行"
+msgstr ""
+
+#: app/accounts/detail.py:429
+msgid "没有完整运行"
+msgstr ""
+
+#: app/pages/decorations.py:118
+msgid "没有恢复共享"
+msgstr ""
+
+#: app/accounts/dialogs.py:103
+msgid "没有检测到登录"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "没有检测到账号登录"
+msgstr ""
+
+#: app/accounts_interface.py:141
+msgid "没有登录快照"
+msgstr ""
+
+#: app/run/schedule.py:330
+msgid "添加后，到点会自动运行任务、流程或外部程序"
+msgstr ""
+
+#: app/run/schedule.py:328
+msgid "添加定时计划"
+msgstr ""
+
+#: app/accounts/dialogs.py:68
+msgid "添加账号"
+msgstr ""
+
+#: app/accounts/dialogs.py:174
+msgid "清除"
+msgstr ""
+
+#: app/accounts/detail.py:221
+msgid "清除保存的密码"
+msgstr ""
+
+#: app/accounts_interface.py:242
+msgid "清除游戏登录信息"
+msgstr ""
+
+#: app/accounts_interface.py:112
+msgid "清除游戏登录信息…"
+msgstr ""
+
+#: app/accounts/dialogs.py:174
+msgid "清除游戏登录信息？"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "游戏仍在运行"
+msgstr ""
+
+#: app/accounts/detail.py:262
+msgid "游戏客户端"
+msgstr ""
+
+#: app/accounts/dialogs.py:109
+msgid "游戏当前登录的账号"
+msgstr ""
+
+#: app/content/account_model.py:412
+msgid "游戏或任务仍在运行，请结束后再切换登录"
+msgstr ""
+
+#: app/accounts/detail.py:268
+msgid "游戏每日刷新时间"
+msgstr ""
+
+#: app/accounts/detail.py:242
+msgid "游戏登录快照"
+msgstr ""
+
+#: app/accounts/detail.py:472
+msgid "点击某天查看当次运行"
+msgstr ""
+
+#: app/accounts/detail.py:364
+msgid "独立方案"
+msgstr ""
+
+#: app/accounts/detail.py:361
+msgid "独立方案从共享方案复制而来，只记录与共享方案不同的地方；共享方案更新时，未改动的项目会一起更新"
+msgstr ""
+
+#: app/run/history.py:318
+msgid "用时 {time}"
+msgstr ""
+
+#: app/accounts/detail.py:232
+msgid "登录"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "登录信息写入失败"
+msgstr ""
+
+#: app/accounts_interface.py:228
+msgid "登录已保存"
+msgstr ""
+
+#: app/accounts/detail.py:236
+msgid "登录已过期。在游戏里重新登录这个账号，完全进入游戏后点「重新保存」。"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "登录快照损坏或不属于这个账号"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "登录的 UID 与指定账号不符"
+msgstr ""
+
+#: app/content/account_model.py:264
+msgid "登录过期"
+msgstr ""
+
+#: app/accounts/detail.py:245
+msgid "登录过期时自动填写账号密码"
+msgstr ""
+
+#: app/run/schedule.py:403
+msgid "确定删除「{name}」吗？"
+msgstr ""
+
+#: module/accounts/differences.py:31
+msgid "第 {level} 层"
+msgstr ""
+
+#: app/run/cards.py:28
+msgid "等待中"
+msgstr ""
+
+#: app/accounts/switcher.py:136
+msgid "管理账号与轮流顺序"
+msgstr ""
+
+#: app/run/cards.py:375
+msgid "继续"
+msgstr ""
+
+#: app/content/run_controller.py:2212
+msgid "继续执行：{task}"
+msgstr ""
+
+#: app/schedule_dialog.py:111
+msgid "编辑定时计划"
+msgstr ""
+
+#: app/accounts/detail.py:387
+msgid "编辑此账号的任务"
+msgstr ""
+
+#: app/accounts_interface.py:97
+msgid "自动填写"
+msgstr ""
+
+#: app/run/log_view.py:22
+msgid "警告"
+msgstr ""
+
+#: app/run/log_view.py:249
+msgid "警告和错误"
+msgstr ""
+
+#: app/content/run_models.py:392
+msgid "计划未能启动，请查看运行日志"
+msgstr ""
+
+#: app/main_window.py:1396
+msgid "请为这个账号设置同一服务器的游戏路径"
+msgstr ""
+
+#: app/accounts/dialogs.py:104
+msgid "请先启动游戏并登录要添加的账号，进入游戏后点「重新检测」。"
+msgstr ""
+
+#: app/accounts/dialogs.py:93
+msgid "请先完全进入游戏（看到角色）再添加。否则读到的是上一个账号的 UID，保存的登录和账号会对不上。"
+msgstr ""
+
+#: app/pages/decorations.py:118
+msgid "请在账号页的任务方案里恢复"
+msgstr ""
+
+#: app/accounts_interface.py:55
+msgid "调整顺序"
+msgstr ""
+
+#: app/run/log_view.py:22
+msgid "调试"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "账号任务失败"
+msgstr ""
+
+#: app/accounts/account_list.py:132
+msgid "账号列表"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "账号和客户端服务器不符"
+msgstr ""
+
+#: app/content/account_model.py:356
+msgid "账号和密码都需要填写"
+msgstr ""
+
+#: app/accounts_interface.py:96
+msgid "账号密码"
+msgstr ""
+
+#: module/search/__init__.py:101
+msgid "账号密码自动填写"
+msgstr ""
+
+#: app/accounts_interface.py:290
+msgid "账号已删除"
+msgstr ""
+
+#: app/content/account_model.py:309
+msgid "账号操作未完成"
+msgstr ""
+
+#: app/content/account_model.py:291
+msgid "账号资料当前只读"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "账号运行超时"
+msgstr ""
+
+#: app/schedule_dialog.py:308
+msgid "账号："
+msgstr ""
+
+#: app/run/cards.py:28
+msgid "超时"
+msgstr ""
+
+#: app/content/run_models.py:286
+msgid "超时 {minutes} 分钟"
+msgstr ""
+
+#: app/accounts/detail.py:271
+msgid "跟随设置（{hour}:00）"
+msgstr ""
+
+#: app/run/cards.py:320
+msgid "跳过当前账号"
+msgstr ""
+
+#: app/accounts_interface.py:110
+msgid "轮流运行全部"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "轮流运行收尾失败"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "轮流运行进程已退出"
+msgstr ""
+
+#: app/accounts/switcher.py:96
+msgid "轮流运行：关"
+msgstr ""
+
+#: app/accounts/switcher.py:96
+msgid "轮流运行：开"
+msgstr ""
+
+#: module/accounts/reasons.py:35
+msgid "运行未完成"
+msgstr ""
+
+#: app/navigation.py:78
+msgid "运行记录"
+msgstr ""
+
+#: app/run/history.py:229
+msgid "运行过的任务会按天列在这里，可以查看步骤、原因和日志。"
+msgstr ""
+
+#: module/overview/run_data.py:193
+msgid "运行进程已退出"
+msgstr ""
+
+#: app/run/schedule.py:120
+msgid "还有 {count} 项"
+msgstr ""
+
+#: app/accounts/detail.py:234
+msgid "还没有保存登录。在游戏里登录这个账号，完全进入游戏后点「保存」。"
+msgstr ""
+
+#: app/accounts/empty.py:82
+msgid "还没有保存账号"
+msgstr ""
+
+#: app/content/run_models.py:320
+msgid "还没有启用的计划"
+msgstr ""
+
+#: app/accounts/detail.py:382
+msgid "还没有和共享方案不同的设置。在任务页修改的内容只对这个账号生效。"
+msgstr ""
+
+#: app/run/schedule.py:329
+msgid "还没有定时计划"
+msgstr ""
+
+#: app/run/history.py:228
+msgid "还没有运行记录"
+msgstr ""
+
+#: app/pages/tasks.py:90
+msgid "这个账号改过，和共享方案不同"
+msgstr ""
+
+#: app/accounts/detail.py:261
+msgid "这个账号是{server}，和「运行方式」里的游戏客户端不同，需要单独选择。"
+msgstr ""
+
+#: app/accounts/detail.py:380
+msgid "这个账号有 {count} 项独立设置，切回独立方案后会恢复。"
+msgstr ""
+
+#: app/navigation.py:78
+msgid "这条运行记录已清理"
+msgstr ""
+
+#: app/accounts/panel.py:74
+msgid "这里保存的是本地客户端的登录快照，换号时不用重新登录。打开上面的开关后，可以按顺序轮流运行。"
+msgstr ""
+
+#: module/overview/labels.py:10
+msgid "退出游戏"
+msgstr ""
+
+#: app/accounts/detail.py:267
+msgid "选择…"
+msgstr ""
+
+#: app/accounts_interface.py:232
+msgid "选择游戏客户端"
+msgstr ""
+
+#: app/accounts/detail.py:428
+msgid "部分完成"
+msgstr ""
+
+#: app/accounts/detail.py:243
+msgid "重新保存"
+msgstr ""
+
+#: app/accounts/detail.py:220
+msgid "重新填写…"
+msgstr ""
+
+#: app/accounts/dialogs.py:76
+msgid "重新检测"
+msgstr ""
+
+#: app/run/log_view.py:247
+msgid "重要信息"
+msgstr ""
+
+#: app/run/schedule.py:332
+msgid "链式任务失败后"
+msgstr ""
+
+#: module/accounts/differences.py:79
+msgid "队伍 {number}"
+msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "需要先完成首次使用确认"
+msgstr ""
+
+#: module/accounts/status.py:15
+msgid "需要设置游戏路径"
+msgstr ""
+
+#: app/accounts/detail.py:247
+msgid "需要重新保存"
+msgstr ""
+
+#: app/run/cards.py:357
+msgid "（{index} / {total}）"
+msgstr ""
+
+#: app/accounts/detail.py:241
+msgid "，运行结束后自动更新"
+msgstr ""
+
+#: module/accounts/store.py:22
+msgid "账号列表曾经损坏，已按登录快照重建，损坏的副本留在账号文件夹里"
+msgstr ""
+
+#: module/accounts/store.py:23
+msgid "{account} 的 {name} 曾经损坏，已从空数据开始，损坏的副本留在账号文件夹里"
+msgstr ""
+
+#: module/accounts/store.py:24
+msgid "旧账号名称无法读取，可重新命名"
+msgstr ""
+
+#: module/accounts/store.py:25
+msgid "部分登录快照无法校验，请在客户端重新保存"
+msgstr ""
+
+#: module/accounts/store.py:26
+msgid "旧快照损坏，已保留此前可用的备份"
+msgstr ""
+
+#: module/accounts/store.py:27
+msgid "暂时无法整理账号目录，本次按只读方式显示资料"
+msgstr ""
+
+#: module/accounts/store.py:28
+msgid "部分旧账号文件尚未转换，原件已保留，下次打开时重试"
+msgstr ""
+
+#: module/accounts/store.py:29
+msgid "旧账号缺少登录快照，相关文件已保留"
+msgstr ""
+
+#: module/accounts/store.py:30
+msgid "{name} 损坏，已按空数据读取"
+msgstr ""
+
+#: module/accounts/store.py:31
+msgid "{name} 暂时无法留存损坏副本，请稍后重试"
+msgstr ""
+
+#: app/setup/steps.py:205
+msgid "Epic 渠道版需要从 Epic 启动，请提前在 Epic 里登录"
+msgstr ""
+
+#: app/content/setup_model.py:52
+msgid "Epic 游戏商城"
+msgstr ""
+
+#: app/setup/steps.py:26
+msgid "Windows、macOS、Linux 都能用"
+msgstr ""
+
+#: app/content/setup_model.py:404
+msgid "{days} {time}"
+msgstr ""
+
+#: module/setup/run_plan.py:228
+msgid "{error}；恢复原开机启动设置失败：{reason}"
+msgstr ""
+
+#: module/setup/tasks.py:108
+msgid "{minutes} 分钟–{hours} 小时"
+msgstr ""
+
+#: app/content/setup_model.py:428
+msgid "{names}等 {count} 项"
+msgstr ""
+
+#: app/content/setup_model.py:424
+msgid "{task}（{category} · {name}）"
+msgstr ""
+
+#: app/content/setup_model.py:432
+msgid "{when} 自动运行"
+msgstr ""
+
+#: app/content/setup_model.py:436
+msgid "{when}，完成后{action}"
+msgstr ""
+
+#: app/setup/dialog.py:84
+msgid "上一步"
+msgstr ""
+
+#: app/setup/steps.py:417
+msgid "云·星穹铁道在浏览器里运行，登录一次就能一直用。"
+msgstr ""
+
+#: app/content/setup_model.py:413
+msgid "什么时候运行"
+msgstr ""
+
+#: app/setup/steps.py:564
+msgid "什么时候运行？"
+msgstr ""
+
+#: app/setup/dialog.py:79
+msgid "以后再设置"
+msgstr ""
+
+#: app/setup/steps.py:118
+msgid "以后可以在「设置 › 运行方式」更换。"
+msgstr ""
+
+#: app/setup/steps.py:703
+msgid "任务完成或失败时告诉你。可以跳过，以后在「设置 › 消息推送」添加。"
+msgstr ""
+
+#: app/setup/steps.py:702
+msgid "做完了怎么通知你？"
+msgstr ""
+
+#: app/setup/steps.py:447
+msgid "先跳过"
+msgstr ""
+
+#: app/content/setup_model.py:301
+msgid "全部打开"
+msgstr ""
+
+#: app/setup/steps.py:210
+msgid "关闭 HDR、N 卡滤镜、帧率显示和微星小飞机等悬浮窗"
+msgstr ""
+
+#: app/setup/steps.py:412
+msgid "准备云游戏"
+msgstr ""
+
+#: app/setup/steps.py:23
+msgid "分辨率会自动调成 1920×1080，不用自己改"
+msgstr ""
+
+#: module/search/terms.py:7
+msgid "初始化"
+msgstr ""
+
+#: app/setup/steps.py:572
+msgid "到点自动开始，需要小助手保持打开。"
+msgstr ""
+
+#: app/setup/steps.py:654
+msgid "{hint}另外还有 {count} 个启用的定时计划，可以在「运行」页调整。"
+msgstr ""
+
+#: app/content/setup_model.py:301
+msgid "只做日常"
+msgstr ""
+
+#: app/setup/steps.py:29
+msgid "只支持清体力、每日实训、领取奖励和历战余响"
+msgstr ""
+
+#: app/content/setup_model.py:382
+msgid "只有 Windows 通知"
+msgstr ""
+
+#: app/main_window.py:790
+msgid "可以在「设置 › 高级」重新打开向导"
+msgstr ""
+
+#: app/setup/steps.py:564
+msgid "可以自己点，也可以让小助手按时开始。"
+msgstr ""
+
+#: app/setup/steps.py:299
+msgid "可执行文件 (*.exe)"
+msgstr ""
+
+#: app/setup/dialog.py:236
+msgid "可跳过"
+msgstr ""
+
+#: module/search/terms.py:7
+msgid "向导"
+msgstr ""
+
+#: app/setup/steps.py:614
+msgid "国际服各服务器不同，请换算成电脑时间，用来判断今天做没做完"
+msgstr ""
+
+#: app/setup/steps.py:335
+msgid "在后台运行，看不到画面；锄大地和模拟宇宙不支持"
+msgstr ""
+
+#: app/setup/steps.py:25
+msgid "在浏览器里运行，不占显卡，也可以无窗口运行"
+msgstr ""
+
+#: module/setup/tasks.py:46
+msgid "委托、邮件、无名勋礼、兑换码等"
+msgstr ""
+
+#: app/setup/dialog.py:235
+msgid "安装位置或连接方式"
+msgstr ""
+
+#: app/setup/dialog.py:90
+msgid "完成"
+msgstr ""
+
+#: module/setup/tasks.py:45
+msgid "完成实训，领取 500 活跃度奖励"
+msgstr ""
+
+#: app/setup/steps.py:715
+msgid "完成设置"
+msgstr ""
+
+#: app/content/setup_model.py:51
+msgid "官方启动器"
+msgstr ""
+
+#: app/setup/dialog.py:236
+msgid "定时与完成后操作"
+msgstr ""
+
+#: app/setup/steps.py:651
+msgid "定时运行需要小助手保持打开，可以最小化到托盘；电脑不能睡眠。"
+msgstr ""
+
+#: app/setup/steps.py:338
+msgid "小助手会打开浏览器，请在里面登录米哈游账号，之后会记住登录"
+msgstr ""
+
+#: app/setup/steps.py:421
+msgid "小助手需要知道 StarRail.exe 的位置，才能替你启动游戏。"
+msgstr ""
+
+#: module/setup/tasks.py:51
+msgid "差分宇宙积分"
+msgstr ""
+
+#: module/setup/tasks.py:79
+msgid "已启用体力计划，清体力时会按计划选择副本。"
+msgstr ""
+
+#: module/setup/tasks.py:81
+msgid "已启用培养目标，清体力时会按培养目标选择副本。"
+msgstr ""
+
+#: app/content/setup_model.py:381
+msgid "已添加 {names}"
+msgstr ""
+
+#: app/content/setup_model.py:400
+msgid "已选 {count} 项"
+msgstr ""
+
+#: app/setup/steps.py:599
+msgid "开始时间"
+msgstr ""
+
+#: app/content/setup_model.py:52
+msgid "开始菜单"
+msgstr ""
+
+#: module/setup/run_plan.py:210
+msgid "开机启动设置失败，请检查 Windows 计划任务权限后重试。"
+msgstr ""
+
+#: module/search/terms.py:7
+msgid "引导"
+msgstr ""
+
+#: app/content/setup_model.py:178
+msgid "当前系统不支持这种运行方式。"
+msgstr ""
+
+#: app/content/setup_model.py:51
+msgid "当前设置"
+msgstr ""
+
+#: app/setup/steps.py:471
+msgid "快速选择"
+msgstr ""
+
+#: app/content/setup_model.py:407
+msgid "我自己点开始"
+msgstr ""
+
+#: app/content/setup_model.py:53
+msgid "手动选择"
+msgstr ""
+
+#: app/setup/steps.py:384
+msgid "手机：在开发者选项打开 USB 调试，用数据线连接后允许调试"
+msgstr ""
+
+#: app/content/settings/advanced.py:25
+msgid "打开向导"
+msgstr ""
+
+#: app/setup/steps.py:570
+msgid "打开小助手，点总览的「开始完整运行」。"
+msgstr ""
+
+#: app/setup/steps.py:493
+msgid "打开的项目会加入「完整运行」，已经做完的会自动跳过。之后可以在「任务」页细调。"
+msgstr ""
+
+#: app/content/setup_model.py:413
+msgid "找到游戏"
+msgstr ""
+
+#: module/setup/tasks.py:45
+msgid "把开拓力用在你选择的副本上"
+msgstr ""
+
+#: module/setup/tasks.py:127
+msgid "按当前选择，每天大约 {daily}（按常见配置估算）。"
+msgstr ""
+
+#: module/setup/tasks.py:125
+msgid "按当前选择，每天大约 {daily}，周常每周另外 {weekly}（按常见配置估算）。"
+msgstr ""
+
+#: app/setup/steps.py:756
+msgid "接下来点「开始完整运行」就可以，以后改主意随时再调。"
+msgstr ""
+
+#: app/setup/steps.py:22
+msgid "支持全部任务，可以在前台运行，也可以设成后台运行，边挂机边用电脑"
+msgstr ""
+
+#: module/search/terms.py:7
+msgid "新手"
+msgstr ""
+
+#: app/main_window.py:788
+msgid "无法保存设置"
+msgstr ""
+
+#: app/content/setup_model.py:125
+msgid "无法保存设置：{error}"
+msgstr ""
+
+#: app/main_window.py:769
+msgid "无法打开首次配置向导"
+msgstr ""
+
+#: app/setup/steps.py:335
+msgid "无窗口运行"
+msgstr ""
+
+#: app/setup/steps.py:339
+msgid "无窗口运行时如果没有登录，会自动换成有窗口让你登录"
+msgstr ""
+
+#: app/content/setup_model.py:301
+msgid "日常 + 周常（推荐）"
+msgstr ""
+
+#: app/setup/steps.py:602
+msgid "最小化到托盘，不会忘记打开"
+msgstr ""
+
+#: app/content/setup_model.py:392
+msgid "有窗口"
+msgstr ""
+
+#: app/content/setup_model.py:134
+msgid "桌面分身正在使用设置，请回到主桌面并结束托管后打开向导。"
+msgstr ""
+
+#: app/setup/steps.py:385
+msgid "模拟器：填地址后点「连接」，MuMu 默认是 127.0.0.1:16384"
+msgstr ""
+
+#: app/setup/dialog.py:119
+msgid "欢迎使用三月七小助手"
+msgstr ""
+
+#: app/setup/steps.py:183
+msgid "正在查找游戏…"
+msgstr ""
+
+#: app/content/setup_model.py:331
+msgid "正在设置「{name}」的任务"
+msgstr ""
+
+#: app/content/setup_model.py:51
+msgid "正在运行的游戏"
+msgstr ""
+
+#: app/setup/dialog.py:121
+msgid "每一步点「下一步」时保存"
+msgstr ""
+
+#: module/setup/tasks.py:47
+msgid "每周 3 次，优先消耗开拓力"
+msgstr ""
+
+#: module/setup/tasks.py:47
+msgid "每周自动完成积分奖励"
+msgstr ""
+
+#: app/content/setup_model.py:413
+msgid "每天做什么"
+msgstr ""
+
+#: app/setup/steps.py:571
+msgid "每天定时运行"
+msgstr ""
+
+#: app/setup/steps.py:492
+msgid "每天想让小助手做什么？"
+msgstr ""
+
+#: app/setup/steps.py:599
+msgid "每天，按电脑时间"
+msgstr ""
+
+#: module/setup/tasks.py:46
+msgid "每日签到和双倍掉落"
+msgstr ""
+
+#: app/setup/steps.py:575
+msgid "每次登录后自动打开小助手，开始完整运行。"
+msgstr ""
+
+#: app/setup/steps.py:261
+msgid "没有自动找到游戏，请选择安装目录里的 StarRail.exe。也可以先跳过，以后在「设置 › 运行方式」设置。"
+msgstr ""
+
+#: app/content/setup_model.py:382
+msgid "没有通知"
+msgstr ""
+
+#: app/setup/steps.py:334
+msgid "浏览器"
+msgstr ""
+
+#: module/setup/tasks.py:48
+msgid "混沌回忆等三项，需要先配好队伍"
+msgstr ""
+
+#: module/setup/run_plan.py:134
+msgid "游戏刷新时间应在 0 至 23 点之间。"
+msgstr ""
+
+#: app/content/setup_model.py:413
+msgid "游戏在哪里运行"
+msgstr ""
+
+#: app/setup/steps.py:118
+msgid "游戏在哪里运行？"
+msgstr ""
+
+#: app/setup/steps.py:421
+msgid "游戏安装在哪里？"
+msgstr ""
+
+#: app/setup/steps.py:208
+msgid "游戏已经登录过一次，能正常进入"
+msgstr ""
+
+#: app/content/setup_model.py:224
+msgid "游戏文件不存在，请重新选择。"
+msgstr ""
+
+#: app/setup/steps.py:209
+msgid "游戏语言是简体中文"
+msgstr ""
+
+#: module/setup/run_plan.py:160
+msgid "现有定时计划无法读取，请到「运行」检查后再设置。"
+msgstr ""
+
+#: app/setup/steps.py:28
+msgid "用数据线或网络连接手机、模拟器，手机屏幕可以照常使用"
+msgstr ""
+
+#: app/setup/dialog.py:235
+msgid "电脑、云游戏或安卓设备"
+msgstr ""
+
+#: app/content/setup_model.py:406
+msgid "登录 Windows 后"
+msgstr ""
+
+#: app/setup/steps.py:602
+msgid "登录 Windows 后自动打开小助手"
+msgstr ""
+
+#: app/content/setup_model.py:434
+msgid "登录 Windows 后自动运行"
+msgstr ""
+
+#: app/setup/steps.py:574
+msgid "登录 Windows 后运行"
+msgstr ""
+
+#: app/setup/steps.py:652
+msgid "登录后大约半分钟开始，小助手会最小化到托盘。今天已经做完的任务会自动跳过。"
+msgstr ""
+
+#: app/setup/dialog.py:248
+msgid "第 {index} 步，共 {total} 步"
+msgstr ""
+
+#: app/setup/steps.py:336
+msgid "第一次运行"
+msgstr ""
+
+#: app/setup/steps.py:775
+msgid "细调每个任务"
+msgstr ""
+
+#: app/setup/dialog.py:119
+msgid "花 1 分钟，设好每天要做的事"
+msgstr ""
+
+#: app/setup/steps.py:756
+msgid "设置好了"
+msgstr ""
+
+#: app/setup/steps.py:386
+msgid "请先在设备上安装国服客户端并登录一次"
+msgstr ""
+
+#: app/content/setup_model.py:222
+msgid "请先选择游戏文件。"
+msgstr ""
+
+#: module/setup/tasks.py:96
+msgid "请选择列表中的副本。"
+msgstr ""
+
+#: module/setup/run_plan.py:200
+msgid "请选择可用的完成后操作。"
+msgstr ""
+
+#: app/content/setup_model.py:269
+msgid "请选择可用的浏览器。"
+msgstr ""
+
+#: module/setup/run_plan.py:166
+msgid "请选择有效的运行时间。"
+msgstr ""
+
+#: app/content/setup_model.py:226
+msgid "请选择游戏目录里的 StarRail.exe。"
+msgstr ""
+
+#: module/setup/tasks.py:51
+msgid "货币战争积分"
+msgstr ""
+
+#: app/setup/steps.py:607
+msgid "跑完之后"
+msgstr ""
+
+#: app/setup/steps.py:775
+msgid "边挂机边用电脑"
+msgstr ""
+
+#: app/setup/steps.py:206
+msgid "运行前请确认"
+msgstr ""
+
+#: app/content/setup_model.py:191
+msgid "运行方式已保存，界面刷新失败：{error}"
+msgstr ""
+
+#: app/setup/steps.py:770
+msgid "还想多了解一点？"
+msgstr ""
+
+#: app/content/setup_model.py:397
+msgid "还没有找到游戏"
+msgstr ""
+
+#: module/setup/tasks.py:118
+msgid "还没有选择任何任务，完整运行不会做任何事。"
+msgstr ""
+
+#: module/setup/run_plan.py:162
+msgid "这个定时计划已被移除，请重新打开向导后再设置。"
+msgstr ""
+
+#: app/setup/steps.py:419
+msgid "连接要运行游戏的手机或模拟器。"
+msgstr ""
+
+#: app/setup/steps.py:412
+msgid "连接设备"
+msgstr ""
+
+#: app/setup/steps.py:298
+msgid "选择 StarRail.exe"
+msgstr ""
+
+#: app/setup/steps.py:192
+msgid "选择其他位置"
+msgstr ""
+
+#: app/setup/dialog.py:235
+msgid "选择要自动完成的内容"
+msgstr ""
+
+#: app/content/setup_model.py:413
+msgid "通知我"
+msgstr ""
+
+#: app/setup/steps.py:194
+msgid "重新查找"
+msgstr ""
+
+#: app/content/settings/advanced.py:26
+msgid "重新设置游戏位置、每天要做的任务、运行时间和通知"
+msgstr ""
+
+#: module/search/terms.py:7
+msgid "重新配置"
+msgstr ""
+
+#: app/content/setup_model.py:260
+msgid "集成浏览器"
+msgstr ""
+
+#: app/setup/steps.py:334
+msgid "集成浏览器会在第一次运行时自动下载，效果最好"
+msgstr ""
+
+#: app/setup/steps.py:27
+msgid "需要云游戏时长；锄大地和模拟宇宙要有窗口才能运行"
+msgstr ""
+
+#: module/setup/tasks.py:49
+msgid "需要前台全屏，通常超过 1 小时"
+msgstr ""
+
+#: app/setup/steps.py:30
+msgid "需要安卓 10 以上、国服客户端，并打开 USB 调试"
+msgstr ""
+
+#: app/setup/steps.py:340
+msgid "需要有云游戏时长，高峰期可能要排队"
+msgstr ""
+
+#: module/search/terms.py:7
+msgid "首次设置"
+msgstr ""
+
+#: app/content/settings/advanced.py:25
+msgid "首次配置向导"
+msgstr ""
+
+#: app/setup/steps.py:24
+msgid "默认在前台运行，任务期间会操作鼠标和键盘，先别用电脑"
+msgstr ""
+
+#: app/content/setup_model.py:52
+msgid "默认安装位置"
+msgstr ""
+
+#: module/game/adb_startup_frames.py:110
+msgid "游戏已启动，但后台虚拟屏持续输出黑帧，请导出本轮日志反馈"
+msgstr ""
+
+#: module/game/adb_startup_frames.py:111
+msgid "游戏已启动，但后台虚拟屏持续没有新帧，请导出本轮日志反馈"
+msgstr ""
+
+#: app/tools_interface.py:114
+msgid "不参与完整运行，需要时单独打开"
+msgstr ""
+
+#: app/tools_interface.py:115
+msgid "游戏辅助"
+msgstr ""
+
+#: app/tools_interface.py:115
+msgid "排查"
+msgstr ""
+
+#: app/tools_interface.py:118
+msgid "选项"
+msgstr ""
+
+#: app/toolbox/autoplot.py:174
+msgid "快捷键 {hotkey}"
+msgstr ""
+
+#: app/tools_interface.py:137
+msgid "第三方程序"
+msgstr ""
+
+#: module/content_pages.py:64
+msgid "社区与工具"
+msgstr ""
+
+#: app/pages/about.py:33
+msgid "崩坏：星穹铁道自动化助手，免费开源"
+msgstr ""
+
+#: app/tools/check_update.py:149
+msgid "发现新版本"
+msgstr ""
+
+#: app/card/messagebox_custom.py:274
+msgid "更新日志 |･ω･)"
+msgstr ""
+
+#: app/content/gacha_dialogs.py:94
+msgid "SRGF 格式 (*.json)"
+msgstr ""
+
+#: app/overview/cards.py:141
+msgid "按上次记录的数值和每 6 分钟恢复 1 点估算，可能和游戏里差几点"
+msgstr ""
+
+#: app/overview/cards.py:149
+msgid "{time} 时为 {value}"
+msgstr ""
+
+#: app/overview/cards.py:154
+msgid "已回满"
+msgstr ""
+
+#: app/pages/nav_search.py:15
+msgid "搜索"
+msgstr ""
+
+#: app/pages/notify.py:50
+msgid "删除渠道"
+msgstr ""
+
+#: app/pages/notify.py:293
+msgid "删除渠道「{name}」？"
+msgstr ""
+
+#: app/pages/notify.py:291
+msgid "填写的内容会一起清除，以后要用得重新填写。"
+msgstr ""
+
+#: app/pages/notify.py:291
+msgid "以后要用可以重新添加。"
+msgstr ""
+
+#: app/pages/notify.py:292
+msgid "只是暂时不用的话，关掉开关就行。"
+msgstr ""
+
+#: app/pages/notify.py:304
+msgid "无法删除这个渠道"
+msgstr ""
+
+#: app/pages/notify.py:306
+msgid "已删除"
+msgstr ""
+
+#: app/pages/power_order.py:87
+msgid "按从上到下的顺序用开拓力：前一步用不上或刷完了，才轮到下一步"
+msgstr ""
+
+#: module/task_catalog.py:114
+msgid "计划刷完就停，不会刷"
+msgstr ""
+
+#: module/task_catalog.py:114
+msgid "计划刷完再刷"
+msgstr ""
+
+#: module/task_catalog.py:116
+msgid "先刷 {count} 项"
+msgstr ""
+
+#: module/task_catalog.py:118
+msgid "计划已刷完，跳过"
+msgstr ""
+
+#: module/task_catalog.py:118
+msgid "暂无计划，跳过"
+msgstr ""
+
+#: module/task_catalog.py:120
+msgid "未启用，跳过"
+msgstr ""
+
+#: module/task_catalog.py:122
+msgid "先刷这里"
+msgstr ""
+
+#: module/task_catalog.py:126
+msgid "没选副本，不会刷"
+msgstr ""
+
+#: module/task_catalog.py:128
+msgid "培养目标用不上时才刷"
+msgstr ""
+
+#: module/task_catalog.py:130
+msgid "直接刷这里"
+msgstr ""
+
+#: module/task_catalog.py:132
+msgid "先刷体力计划"
+msgstr ""
+
+#: module/task_catalog.py:132
+msgid "按列表里的副本和次数"
+msgstr ""
+
+#: module/task_catalog.py:133
+msgid "再刷培养目标"
+msgstr ""
+
+#: module/task_catalog.py:133
+msgid "按游戏里的培养目标自动选副本"
+msgstr ""
+
+#: module/task_catalog.py:134
+msgid "最后刷默认副本"
+msgstr ""
+
+#: module/task_catalog.py:159
+msgid "现在约有 {power} 开拓力，{name}可挑战 {count} 轮"
+msgstr ""
+
+#: module/task_catalog.py:161
+msgid "现在约有 {power} 开拓力，{name}可挑战 {count} 次（每次 {waves} 轮）"
+msgstr ""
+
+#: module/task_catalog.py:47
+msgid "按体力计划、培养目标、默认副本的顺序消耗开拓力。"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "按列表里的副本和次数刷，排在培养目标和默认副本前面"
+msgstr ""
+
+#: module/overview/shortcuts.py:23
+msgid "中途接管"
+msgstr ""
+
+#: app/overview/cards.py:471
+msgid "当前连接方式没有可用的快捷启动"
+msgstr ""
+
+#: app/content/run_models.py:377
+msgid "复制定时计划"
+msgstr ""
+
+#: app/content/tasks/assets.py:67
+msgid "缺乏维护，已禁用"
+msgstr ""
+
+#: app/tools/desktop_twin.py:772
+msgid "调整并重试"
+msgstr ""
+
+#: app/tools/desktop_twin.py:774
+msgid "恢复原验证设置"
+msgstr ""
+
+#: app/tools/desktop_twin.py:843
+msgid "Windows 当前使用“仅来宾”验证，可能导致分身登录失败。调整为“经典”后将按实际账户验证，也会影响本机共享资源的访问方式。"
+msgstr ""
+
+#: app/tools/desktop_twin.py:883
+msgid "无法调整账户验证设置，请以管理员身份运行小助手；若电脑受组织管理，请联系管理员。"
+msgstr ""
+
+#: app/tools/desktop_twin.py:886
+msgid "无法调整账户验证设置：{error}"
+msgstr ""
+
+#: app/tools/desktop_twin.py:896
+msgid "恢复原验证设置？"
+msgstr ""
+
+#: app/tools/desktop_twin.py:897
+msgid "将恢复为“仅来宾”验证方式，桌面分身可能再次无法连接。"
+msgstr ""
+
+#: app/tools/desktop_twin.py:907
+msgid "无法恢复账户验证设置：{error}"
+msgstr ""
+
+#: app/tools/desktop_twin_policy.py:32
+msgid "账户验证设置正在其他窗口中调整，请稍后重试。"
+msgstr ""
+
+#: app/tools/desktop_twin_policy.py:67
+msgid "账户验证设置已在其他位置更改，请在 Windows 安全策略中核对。"
+msgstr ""
+
+#: app/tools/desktop_twin_policy.py:78
+msgid "账户验证设置未生效，可能受组织策略管理，请联系管理员。"
+msgstr ""
+
+#: app/tools/desktop_twin_policy.py:90
+msgid "恢复记录有误，请在 Windows 安全策略中检查账户验证设置。"
+msgstr ""
+
+#: app/accounts/detail.py:241
+msgid "还没有填写。填游戏登录框里显示的账号，例如 138******66。"
+msgstr ""
+
+#: app/accounts/detail.py:243
+msgid "这条登录记录已失效。在游戏里重新登录这个账号，退出时选「退出并保留登录记录」。"
+msgstr ""
+
+#: app/accounts/detail.py:245
+msgid "换号时在游戏登录框里选「{hint}」这条登录记录"
+msgstr ""
+
+#: app/accounts/detail.py:246
+msgid "登录记录中的账号"
+msgstr ""
+
+#: app/accounts/detail.py:248
+msgid "填写"
+msgstr ""
+
+#: app/accounts/detail.py:255
+msgid "这是改用游戏登录记录之前保存的，可能已经过期。在游戏里登录这个账号，完全进入游戏后点「重新保存」。"
+msgstr ""
+
+#: app/accounts/dialogs.py:71
+msgid "例如 138******66"
+msgstr ""
+
+#: app/accounts/dialogs.py:85
+msgid "游戏登录框里这个账号显示的样子，换号时用它找保留的登录记录。也可以填完整手机号或邮箱，只保存遮挡后的样子。"
+msgstr ""
+
+#: app/accounts/dialogs.py:90
+msgid "会保存为「{hint}」，换号时用它在游戏登录框里找保留的登录记录。"
+msgstr ""
+
+#: app/accounts/dialogs.py:132
+msgid "登录框里显示的账号"
+msgstr ""
+
+#: app/accounts/dialogs.py:161
+msgid "已经添加过，会更新它的资料"
+msgstr ""
+
+#: app/accounts/dialogs.py:182
+msgid "「{name}」在游戏登录框里显示的账号。换号时在保留的登录记录里找这一条，只比较星号两边露出来的部分。"
+msgstr ""
+
+#: app/accounts/dialogs.py:200
+msgid "改为在游戏登录框里切换？"
+msgstr ""
+
+#: app/accounts/dialogs.py:200
+msgid "改用游戏登录记录"
+msgstr ""
+
+#: app/accounts/dialogs.py:201
+msgid "· 换号时关闭游戏，启动后在标题页登出，再在登录框里选目标账号保留的登录记录，不再写回注册表。"
+msgstr ""
+
+#: app/accounts/dialogs.py:202
+msgid "· 请先在游戏里把每个国服账号登录一次，退出时选「退出并保留登录记录」。"
+msgstr ""
+
+#: app/accounts/dialogs.py:203
+msgid "· 在每个账号的「登录记录中的账号」填写登录框里显示的账号，例如 138******66。"
+msgstr ""
+
+#: app/accounts/dialogs.py:204
+msgid "· 已保存的登录快照会留着，但不再使用；国际服账号仍用登录快照。"
+msgstr ""
+
+#: app/accounts/dialogs.py:206
+msgid "改用登录快照？"
+msgstr ""
+
+#: app/accounts/dialogs.py:206
+msgid "改用登录快照"
+msgstr ""
+
+#: app/accounts/dialogs.py:207
+msgid "· 换号时关闭游戏，写回账号页保存的注册表快照。"
+msgstr ""
+
+#: app/accounts/dialogs.py:208
+msgid "· 之前保存的国服快照可能已经过期，写回会冲掉游戏保留的登录记录，所以每个国服账号要重新保存后才会切换。"
+msgstr ""
+
+#: app/accounts/dialogs.py:209
+msgid "· 多个国服账号轮流时，快照可能在几天后让登录过期。"
+msgstr ""
+
+#: app/accounts/dialogs.py:254
+msgid "· 轮流运行时按顺序切换：关闭游戏，启动后在登录框里选登录记录，进入游戏后核对 UID。"
+msgstr ""
+
+#: app/accounts/dialogs.py:273
+msgid "这会清除该游戏的登录信息、保留的登录记录和画质、分辨率等设置，之后要在游戏里重新登录每个账号。确定继续吗？"
+msgstr ""
+
+#: app/accounts/empty.py:88
+msgid "回到这里点「添加账号」，填写登录框里显示的账号"
+msgstr ""
+
+#: app/accounts/empty.py:89
+msgid "在游戏里登出，选「退出并保留登录记录」，登录下一个账号再添加一次；全部添加好后打开多账号轮流"
+msgstr ""
+
+#: app/accounts/panel.py:75
+msgid "国服账号切换方式"
+msgstr ""
+
+#: app/accounts/panel.py:88
+msgid "游戏登录记录"
+msgstr ""
+
+#: app/accounts/panel.py:89
+msgid "登录快照"
+msgstr ""
+
+#: app/accounts/panel.py:94
+msgid "换号时在游戏标题页登出，再在登录框里选保留的登录记录，不写注册表。国际服账号仍用登录快照。"
+msgstr ""
+
+#: app/accounts/panel.py:96
+msgid "换号时关闭游戏，写回账号页保存的注册表快照。多个国服账号轮流时，快照可能让登录过期。"
+msgstr ""
+
+#: app/accounts/panel.py:113
+msgid "这里记下本地客户端的账号，换号时在游戏登录框里选保留的登录记录。打开上面的开关后，可以按顺序轮流运行。"
+msgstr ""
+
+#: app/accounts_interface.py:151 module/accounts/status.py:23
+msgid "未填写登录记录"
+msgstr ""
+
+#: app/accounts_interface.py:153 module/accounts/status.py:24
+msgid "需重新保存快照"
+msgstr ""
+
+#: app/accounts_interface.py:253
+msgid "已改为在游戏登录框里切换"
+msgstr ""
+
+#: app/accounts_interface.py:253
+msgid "已改为写回登录快照"
+msgstr ""
+
+#: app/accounts_interface.py:260
+msgid "账号已添加"
+msgstr ""
+
+#: app/content/account_model.py:366
+msgid "任务正在运行，结束后才能更改切换方式"
+msgstr ""
+
+#: app/content/account_model.py:460
+msgid "已切换查看的账号，按账号运行时会在游戏登录框里切换"
+msgstr ""
+
+#: app/content/account_model.py:461
+msgid "这个账号在游戏登录框里切换，请在游戏里登出后选择它"
+msgstr ""
+
+#: module/accounts/reasons.py:30
+msgid "没有填写登录记录"
+msgstr ""
+
+#: module/accounts/reasons.py:29
+msgid "登录快照需要重新保存"
+msgstr ""
+
+#: module/accounts/reasons.py:32
+msgid "登录记录无法区分"
+msgstr ""
+
+#: module/accounts/reasons.py:31
+msgid "登录记录里找不到账号"
+msgstr ""
+
+#: module/accounts/reasons.py:33
+msgid "需要安全验证"
+msgstr ""
+
+#: module/accounts/login_records.py:51
+msgid "账号太长，请照游戏登录框里显示的样子填写"
+msgstr ""
+
+#: module/accounts/login_records.py:55
+msgid "请照游戏登录框里显示的样子填写，星号前后都要有字，合起来至少 3 个，例如 138******66"
+msgstr ""
+
+#: module/accounts/login_records.py:65
+msgid "请照游戏登录框里显示的样子填写，例如 138******66"
+msgstr ""
+
+#: app/content/account_model.py:418
+msgid "未找到已登录的游戏账号"
+msgstr ""
+
+#: app/content/account_model.py:420
+msgid "当前登录的 UID 与所选账号不符"
+msgstr ""
+
+#: module/accounts/store.py:361
+msgid "未知的账号设置"
+msgstr ""
+
+#: module/accounts/store.py:385
+msgid "未知的切换方式"
+msgstr ""
+
+#: app/overview/greeting.py:178
+msgid "别戳啦！本姑娘头好晕( ꩜ ᯅ ꩜;)"
+msgstr ""
+
+#: app/gacha/cards.py:319
+msgid "这个卡池有 {count} 条记录缺少星级，没有算进四星和五星，出金和保底统计可能不准。游戏里还能查到的记录可以重新获取补全。"
+msgstr ""
+
+#: app/gacha/cards.py:321
+msgid "这个卡池有 {count} 条记录缺少星级，没有算进四星和五星，出金和保底统计可能不准。"
+msgstr ""
+
+#: app/accounts/empty.py:80
+msgid "记下要轮流的账号，换号时在游戏登录框里选保留的登录记录；添加两个以上就可以按顺序轮流运行。只支持「本地客户端」运行方式。"
+msgstr ""
+
+#: app/accounts/empty.py:81
+msgid "把登录保存下来，换号时不用重新登录；保存两个以上就可以按顺序轮流运行。只支持「本地客户端」运行方式。"
+msgstr ""
+
+#: app/accounts/panel.py:115
+msgid "拖动调整顺序。一个账号失败后会记录原因并继续下一个账号，全部结束后合并发送一条通知。多账号只支持「本地客户端」运行方式。"
+msgstr ""
+
+#: app/content/account_model.py:253
+msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
+msgstr ""
+
+#: module/docs/catalog.py:19
+msgid "功能与设置详解"
+msgstr ""
+
+#: module/search/setting_text.py:228
+msgid "按界面位置查找每个页面和设置的说明。"
 msgstr ""

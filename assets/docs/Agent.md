@@ -20,7 +20,7 @@ AI 助手会从 GitHub 下载最新正式版，核对官方 SHA-256 后解压到
 
 ### 已经安装
 
-打开小助手，进入「设置 → 关于 → AI 助手」，点击「复制提示词」，粘贴给 AI 助手即可。提示词里带有本机的安装目录和版本号。
+打开小助手，进入「设置 → 关于 → 社区与工具 → AI 助手」，点击「复制提示词」，粘贴给 AI 助手即可。提示词里带有本机的安装目录和版本号。
 
 在安装目录中直接启动 AI 助手时，它会读取根目录的 `AGENTS.md`，自动找到这份说明。
 
@@ -39,6 +39,7 @@ AI 助手会从 GitHub 下载最新正式版，核对官方 SHA-256 后解压到
 | 帮我跑一下每日实训 | 先检查小助手状态，再运行每日实训，把输出和结果告诉你 |
 | 清体力改成刷遗器副本 | 对照配置说明修改体力计划，下次运行生效 |
 | 每天早上 5 点自动做日常 | 修改小助手自己的定时任务（需要图形界面保持运行，最小化到托盘即可） |
+| 让主号和小号依次清体力 | 查询参与轮流的账号，按列表顺序运行并分别汇报结果 |
 | 昨天的完整运行为什么失败了？ | 读取运行记录、日志和失败截图，对照常见问题分析原因 |
 | 帮我更新小助手 | 运行小助手自带的更新，不会用完整包覆盖安装目录 |
 
@@ -59,7 +60,7 @@ AI 助手按照说明操作，下面这些始终由你本人决定：
 
 这时可以开启「免 UAC 运行」：
 
-1. 打开小助手，进入「设置 → 杂项」，打开「免 UAC 运行」。
+1. 打开小助手，进入「设置 → 高级」，打开「免 UAC 运行」。
 2. 阅读弹出的说明，确认后开启。
 
 开启后，AI 助手运行任务时不再弹出 UAC 窗口，其余用法完全不变。想关闭时，回到同一位置关掉开关即可。
@@ -96,7 +97,27 @@ AI 助手使用的是安装目录里的 `m7a.exe`。它和 `March7th Assistant.e
 | 5 | 没有获得管理员权限（UAC 被取消，或免 UAC 运行没能启动任务） |
 | 6 | 任务被停止指令中止 |
 
-每次运行都会在 `logs\runs\` 留下记录：`<运行编号>.log` 是完整输出，`<运行编号>.json` 是状态、原因、错误与失败截图。
+运行 `m7a.exe --status` 可查到数据目录 `data_dir`、配置文件 `config_file` 和日志目录 `logs_dir`。每次运行在 `runs_dir` 指向的目录留下记录：`<运行编号>.log` 是完整输出，`<运行编号>.json` 是状态、原因、错误与失败截图。
+
+抽卡记录按 UID 分文件保存。默认或自定义数据目录使用 `<data_dir>/gacha/<UID>.json`，旧布局使用 `<logs_dir>/gacha/<UID>.json`。在桌面端的「抽卡记录」页打开「更多操作」可找到当前数据文件夹。
+
+### 指定账号与轮流
+
+`m7a.exe` 和图形界面一样支持多账号。前提是先在图形界面添加账号并打开「多账号轮流运行」（见 [功能与设置详解](/assets/docs/Reference.md#账号与多账号轮流) 的「账号与多账号轮流」），并且在 Windows 主桌面使用「本地客户端」运行方式。命令行和 AI 助手不能添加账号或打开开关。
+
+查询 `--status` 的 `accounts`。`enabled` 是已保存的开关，`effective` 表示本次环境可按账号运行，`switch_methods.cn` 是国服账号的切换方式（`game` 为游戏登录记录，`snapshot` 为登录快照）。`current` 是界面当前查看的 UID，`list` 按顺序列出 `uid`、`name`、是否参与轮流的 `rotate`、`server`、本账号使用的 `switch_method` 和 `issue`。`issue` 为 `null` 表示账号页没发现问题，快照内容和游戏里的登录记录要到实际切换时才核对；`no_hint`、`missing`、`stale`、`expired`、`path` 分别表示没填「登录记录中的账号」、没有登录快照、快照需要重新保存、登录已过期、游戏路径无效或与服务器不符。设置好之后，可以使用以下命令。
+
+```powershell
+.\m7a.exe daily --account "开拓者 · 主号" --after-finish None
+.\m7a.exe main --account all --after-finish None --detach
+.\m7a.exe --control <父运行编号> skip
+```
+
+将尖括号中的编号换成启动时返回的编号。名称重复时用 UID；省略 `--account` 会沿用当前登录。轮流按参与顺序逐个启动子运行，`skip` 跳过当前账号，`stop` 停止整轮。在 `runs_dir` 里打开父编号的 JSON，读取 `rotation.accounts` 每项的 `status`、`reason` 和子 `run_id`。子记录的 `parent_run_id` 指回父记录，`steps`、`detail` 和同编号日志说明这个账号执行到哪一步。
+
+遇到 `account_login_expired` 时，使用游戏登录记录的，请账号持有人在游戏里重新登录，登出时选「退出并保留登录记录」；使用登录快照的，请持有人登录后重新保存快照。游戏登录记录还有四种原因：`account_no_login_record` 是没填「登录记录中的账号」，`account_record_missing` 是游戏登录框里没有这个账号的记录，`account_record_ambiguous` 是有几条记录都像填写的号码，`account_verification` 是游戏要求安全验证，需要本人完成。`account_mismatch` 表示 UID 核对失败，`account_server_mismatch` 表示客户端选错服务器。`account_no_login`、`stale_snapshot`、`account_switch_failed` 分别表示缺少可用登录、登录快照需要重新保存和切换失败。`account_unsupported` 或 `account_not_found` 要先核对运行方式、开关和账号标识，B 服和触屏模式要改用登录快照。`account_timeout` 表示该账号超时。`child_crashed`、`child_error`、`child_failed`、`child_record_missing` 指向子运行，`rotation_parent_lost`、`rotation_finish_failed` 指向整轮。先看对应记录的 `error` 和日志，再决定是否重试。
+
+AI 助手可只对本次命令设置环境变量 `M7A_RUN_TRIGGER=ai`，让运行记录标出 AI 来源。计划和启动任务会记录各自的触发方式。
 
 全部参数见 `.\m7a.exe --help`，给 AI 助手看的完整说明见 [SKILL.md](https://github.com/moesnow/March7thAssistant/blob/main/assets/agent/skills/march7th-assistant/SKILL.md)。
 
@@ -114,7 +135,7 @@ AI 助手使用的是安装目录里的 `m7a.exe`。它和 `March7th Assistant.e
 
 运行任务需要管理员权限，请在弹窗中点「是」。如果你经常不在电脑前，可以使用图形界面里的定时任务，或者开启「免 UAC 运行」。
 
-如果已经开启了免 UAC 运行，仍然弹出 UAC 或返回退出码 5，请在「设置 → 杂项」中把「免 UAC 运行」关掉再打开；仍然失败时，检查是否被安全软件拦截。
+如果已经开启了免 UAC 运行，仍然弹出 UAC 或返回退出码 5，请在「设置 → 高级」中把「免 UAC 运行」关掉再打开；仍然失败时，检查是否被安全软件拦截。
 
 ### AI 助手找不到小助手
 

@@ -101,7 +101,10 @@ RUN if [ "$TARGETARCH" != "arm64" ]; then \
 
 COPY . .
 
-RUN python build.py --task ocr \
+RUN python -m tools.i18n compile
+
+RUN M7A_DATA_DIR=/tmp/m7a-build-data python build.py --task ocr \
+    && rm -rf /tmp/m7a-build-data \
     && rm -rf ./logs \
     && rm -f config.yaml
 

@@ -452,6 +452,96 @@ def test_user_mouse_motion_retries_before_click_and_carries_motion_back(backend)
     assert not b.api.protections
 
 
+def test_currency_wars_records_only_gameplay_input_attempted_by_background_backend(backend, monkeypatch):
+    from tasks.weekly import currency_wars
+
+    b = backend
+    war = currency_wars.CurrencyWars()
+    monkeypatch.setattr(currency_wars, "auto", SimpleNamespace(input_handler=b.input))
+    monkeypatch.setattr(currency_wars, "time", SimpleNamespace(monotonic=lambda: b.clock.now))
+    monkeypatch.setattr(currency_wars, "pause_ctl", Mock())
+    mark_sent, mark_operation = Mock(), Mock()
+
+    def moved(_point):
+        b.api.on_move = None
+        nudge(b.api, 40, 25)
+
+    b.api.on_move = moved
+    with module.input_wait_limit(3, deadline=b.clock.now + 3):
+        result = war._dispatch_input(b.input.mouse_click, 300, 400,
+                                     mark_sent=mark_sent, before_input=mark_operation)
+    assert result is False
+    assert not posts(b.api, 0x201)
+    mark_sent.assert_not_called()
+    mark_operation.assert_not_called()
+
+    send_mouse = b.api.send_mouse
+
+    def reject_press(window, message, *args):
+        if message == 0x201:
+            raise PermissionError("系统拒绝发送鼠标按下")
+        return send_mouse(window, message, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(b.api, "send_mouse", reject_press)
+        with module.input_wait_limit(3, deadline=b.clock.now + 3), pytest.raises(PermissionError):
+            war._dispatch_input(b.input.mouse_click, 300, 400,
+                                mark_sent=mark_sent, before_input=mark_operation)
+    assert not posts(b.api, 0x201)
+    assert not posts(b.api, 0x202)
+    mark_sent.assert_not_called()
+    mark_operation.assert_not_called()
+
+    def missing_receipt(message, *_args):
+        if message == 0x201:
+            raise TimeoutError("点击已投递，回执超时")
+
+    b.api.on_post = missing_receipt
+    with module.input_wait_limit(3, deadline=b.clock.now + 3):
+        result = war._dispatch_input(b.input.mouse_click, 300, 400,
+                                     mark_sent=mark_sent, before_input=mark_operation)
+    assert result is False
+    assert len(posts(b.api, 0x201)) == 1
+    mark_sent.assert_called_once()
+    mark_operation.assert_called_once_with()
+
+    b.api.on_post = None
+    mark_sent.reset_mock()
+    mark_operation.reset_mock()
+    assert war._dispatch_input(b.input.press_key, "f", mark_sent=mark_sent, before_input=mark_operation)
+    assert len(posts(b.api, 0x100)) == 1
+    mark_sent.assert_called_once()
+    mark_operation.assert_called_once_with()
+
+
+@pytest.mark.parametrize("rejected", [True, False])
+def test_currency_wars_background_key_records_only_posted_or_uncertain_input(backend, monkeypatch, rejected):
+    from tasks.weekly import currency_wars
+
+    b = backend
+    war = currency_wars.CurrencyWars()
+    monkeypatch.setattr(currency_wars, "auto", SimpleNamespace(input_handler=b.input))
+    monkeypatch.setattr(currency_wars, "time", SimpleNamespace(monotonic=lambda: b.clock.now))
+    monkeypatch.setattr(currency_wars, "pause_ctl", Mock())
+    original_post = b.api.post
+    mark_sent, mark_operation = Mock(), Mock()
+
+    def post(window, message, wparam=0, lparam=0):
+        if rejected and message == 0x0100:
+            raise WindowGoneError("窗口已重建，按键未入队")
+        original_post(window, message, wparam, lparam)
+        if message == 0x0100:
+            raise TimeoutError("按键回执超时")
+
+    monkeypatch.setattr(b.api, "post", post)
+    with module.input_wait_limit(3, deadline=b.clock.now + 3):
+        assert war._dispatch_input(b.input.press_key, "f", mark_sent=mark_sent,
+                                   before_input=mark_operation) is False
+    expected = 0 if rejected else 1
+    assert len(posts(b.api, 0x0100)) == len(posts(b.api, 0x0101)) == expected
+    assert mark_sent.call_count == mark_operation.call_count == expected
+
+
 def test_exception_after_mouse_down_releases_it(backend):
     b=backend
     def fail(msg,*_):
@@ -1300,16 +1390,18 @@ def test_window_missing_for_whole_timeout_is_reported_as_window_lost(backend):
 def test_hidden_window_timeout_names_state(backend):
     b = backend
     b.api.problem = 'hidden'
-    with pytest.raises(InputInterrupted, match='不可见'):
+    with pytest.raises(InputInterrupted, match='不可见') as error:
         b.input.wait_for_window(5)
+    assert error.value.frame_only is False
 
 
 def test_zero_timeout_reports_without_waiting_or_logging(backend):
     """图形界面（自动对话）只尝试一次：不等待，也不刷屏日志。"""
     b = backend
     b.api.minimized = True
-    with pytest.raises(InputInterrupted, match='最小化'):
+    with pytest.raises(InputInterrupted, match='最小化') as error:
         b.input.wait_for_window(0)
+    assert error.value.frame_only is True
     assert b.clock.now == 0
     b.input.logger.warning.assert_not_called()
 
@@ -1459,6 +1551,16 @@ def test_gui_thread_idle_limit_gives_up_quickly_without_clicking(backend, monkey
     b.input.logger.warning.assert_not_called()
 
 
+def test_input_deadline_expires_during_mouse_idle_wait_without_clicking(backend):
+    b = backend
+    with module.input_wait_limit(.5, deadline=b.clock.now + .1):
+        with pytest.raises(InputInterrupted, match="达到任务总时限"):
+            b.input.mouse_down(300, 400)
+    assert not posts(b.api, 0x201)
+    assert b.input._session is None
+    assert b.input.mouse_click(300, 400) is True
+
+
 def test_locked_desktop_reports_clear_reason_and_releases_inputs(backend):
     b = backend
     b.input.press_key_down('alt')
@@ -1581,3 +1683,37 @@ def test_carried_cursor_rules():
     assert near_click == (1500, 900)  # 容差内视为未移动：归还原位置
     assert module._carried_cursor((1500, 900), (300, 400), (380, 360)) == (1580, 860)
     assert module._carried_cursor((1500, 900), (300, 400), (1490, 905)) is None
+
+
+def test_park_keeps_the_cursor_that_rested_inside_the_game_area(backend):
+    """用户光标落在游戏画面范围内时（即使游戏被浏览器等窗口盖住），归还会让游戏重新按那里显示悬停（卡面抬起）。
+    停放后光标留在停放点，之后的操作也归还到这里。"""
+    b = backend
+    b.api.point = (900, 600)
+    assert b.input.mouse_park(112, 212) is not False
+    assert b.api.cursor() == (112, 212)
+    assert [event[4] for event in posts(b.api, 0x200)] == [12 | (12 << 16)]
+    assert [event[3] for event in posts(b.api, 0x6)] == [1, 0]
+    assert b.input._session is None
+    assert b.input.mouse_click(350, 450) is True
+    assert b.api.cursor() == (112, 212)
+
+
+@pytest.mark.parametrize('case', ['outside', 'moved', 'clicked'])
+def test_park_returns_the_cursor_in_other_cases(backend, case):
+    """光标在游戏画面外（例如另一块屏幕）、停放途中用户移动了鼠标，或同一会话停放后又点了别处时，照常归还。"""
+    b = backend
+    b.api.point = (7, 9) if case == 'outside' else (900, 600)
+    if case == 'moved':
+        def moved(_point):
+            b.api.on_move = None
+            nudge(b.api, 40, 25)
+        b.api.on_move = moved
+    if case == 'clicked':
+        b.input.press_key_down('alt')
+    assert b.input.mouse_park(112, 212) is not False
+    if case == 'clicked':
+        assert b.input.mouse_click(350, 450) is True
+        b.input.press_key_up('alt')
+    expected = {'outside': (7, 9), 'moved': (940, 625), 'clicked': (900, 600)}[case]
+    assert b.api.cursor() == expected and b.input._session is None

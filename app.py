@@ -5,10 +5,12 @@ os.chdir(os.path.dirname(sys.executable) if getattr(sys, 'frozen', False)else os
 
 import ctypes
 import argparse
+from utils.console import ensure_utf8_output
 from utils.dpi import configure_dpi_awareness
 from utils.tasks import AVAILABLE_TASKS
 
 
+ensure_utf8_output()
 configure_dpi_awareness()
 
 
@@ -73,6 +75,8 @@ def parse_args():
     )
     optional.add_argument("--desktop-twin-session", nargs=4, help=argparse.SUPPRESS)
 
+    optional.add_argument("--data-dir", help="指定数据文件夹（直接使用，不迁移）")
+    optional.add_argument("--data-session", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.desktop_twin_session and (sys.platform != "win32" or args.task or args.autostart):
         parser.error("桌面分身入口只用于打开分身内的小助手界面")
@@ -83,13 +87,17 @@ def parse_args():
 
     # 处理 --list 参数
     if args.list:
+        from utils.data_migration import initialize
+        # 初始化先识别继承的只读角色。普通启动仍遵循平台的首次迁移策略。
+        initialize(override=args.data_dir, session=args.data_session)
+        os.environ["MARCH7TH_CONFIG_READONLY"] = "1"
         from module.localization import load_language
-        from utils.tasks import task_display_names
+        from utils.tasks import task_display_names, tasks_for_listing
 
         load_language()
         print("\n可用的任务列表:")
         print("-" * 40)
-        for task_id, task_name in task_display_names().items():
+        for task_id, task_name in task_display_names(tasks_for_listing()).items():
             print(f"  {task_id:<20} {task_name}")
         print("-" * 40)
         print("\n使用示例:")
@@ -140,6 +148,9 @@ if sys.platform == 'win32':
         except Exception:
             sys.exit(1)
 
+
+from utils import data_migration
+data_migration.initialize(override=args.data_dir, session=args.data_session)
 
 # 控制台已隐藏，崩溃信息写入 logs/crash.log，否则闪退时什么都留不下
 from utils.crash_log import enable_crash_log, record_crash
@@ -346,12 +357,26 @@ if __name__ == "__main__":
     app.installTranslator(translator)
 
     # 传递任务参数给主窗口
+    if sys.platform == "win32":
+        from module.config import cfg
+        from utils.desktop_twin import in_desktop_twin
+        from module.accounts.layers import bind_desktop
+        from module.accounts.store import AccountStore
+        try:
+            bind_desktop(cfg, AccountStore(role="observer" if in_desktop_twin() else "ui"))
+        except (OSError, ValueError) as error:
+            import logging
+            logging.getLogger("March7thAssistant").warning("账号设置暂时无法读取（%s）", type(error).__name__)
+
     from app.main_window import MainWindow
     w = MainWindow(
         task=_startup_task,
         exit_on_complete=args.exit,
         start_minimized_to_tray=args.start_minimized_to_tray or _autostart_minimized,
     )
+
+    from app.data_settings import show_migration
+    QTimer.singleShot(0, lambda: show_migration(w, data_migration.result))
 
     # 注册主窗口并处理启动期间收到的挂起消息
     _main_window = w
@@ -369,6 +394,9 @@ if __name__ == "__main__":
         if _server is None:
             w.quitApp()
             sys.exit(1)
+        from app.common.desktop_twin_log import TwinLogPublisher, log_server_key
+        _log_publisher = TwinLogPublisher(
+            log_server_key(_desktop_twin_context.session, _desktop_twin_context.host_pid), w.runController)
         _session_timer = QTimer(w, interval=1000)
 
         def check_desktop_twin_host():
@@ -378,8 +406,8 @@ if __name__ == "__main__":
                 _session_timer.stop()
                 w.quitApp()
             else:
-                if not info.active and w.logInterface.isTaskRunning():
-                    w.logInterface.stopTask(user_initiated=False)
+                if not info.active and w.runController._hasActiveStartedProcess():
+                    w.runController.stopTask(user_initiated=False)
 
         _session_timer.timeout.connect(check_desktop_twin_host)
         _session_timer.start()

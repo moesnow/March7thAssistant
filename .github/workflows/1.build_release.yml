@@ -8,11 +8,33 @@ on:
       - "v*.*.*"
 
 jobs:
+  android:
+    name: Build Android release APK
+    if: ${{ startsWith(github.ref, 'refs/tags/') && vars.ANDROID_RELEASE_ENABLED == 'true' }}
+    uses: ./.github/workflows/11.android.yml
+    permissions:
+      contents: read
+    with:
+      version-code: ${{ fromJSON(github.run_number) }}
+    secrets:
+      ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+      ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+      ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+      ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+
   build:
     name: Build
+    needs: android
+    if: ${{ !cancelled() && (needs.android.result == 'success' || needs.android.result == 'skipped') }}
     runs-on: windows-latest
+    permissions:
+      contents: write
+      actions: write
+    concurrency:
+      group: build-release-${{ github.ref }}
+      cancel-in-progress: false
     outputs:
-      mirror_release_ready: ${{ steps.publish_release.outcome == 'success' }}
+      mirror_release_ready: ${{ steps.publish_release.outcome == 'success' && (needs.android.result == 'skipped' || steps.publish_draft.outcome == 'success') }}
     env:
       PYTHONHASHSEED: 0
       SOURCE_DATE_EPOCH: 315532800
@@ -30,6 +52,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           submodules: "false"
+          persist-credentials: false
 
       # 设置 uv 和 Python 环境
       - name: Set up uv
@@ -43,9 +66,13 @@ jobs:
 
       # 安装依赖
       - name: Install dependencies
-        run: |
-          uv sync --group build
-          uv run python build.py --task ocr
+        run: uv sync --group build
+
+      - name: Compile translation catalogs
+        run: uv run --no-sync python -m tools.i18n compile
+
+      - name: Prepare OCR resources
+        run: uv run python build.py --task ocr
 
       # 并行生成程序
       - name: Generate program
@@ -68,6 +95,10 @@ jobs:
           Copy-Item -Path ".\README.md" -Destination ".\dist\March7thAssistant\" -Force
           # 根目录的 AGENTS.md：在安装目录中打开的 AI Agent 会自动读取，指向随包发布的使用说明（Skill）
           Copy-Item -Path ".\assets\agent\AGENTS.md" -Destination ".\dist\March7thAssistant\" -Force
+
+      - name: Build and stage ADB device service
+        shell: pwsh
+        run: ./.github/scripts/stage-adb-service.ps1 -PackageRoot ./dist/March7thAssistant
 
       # 缓存 7-Zip ZS，避免每次发版重复下载二进制。
       # 注意 GitHub 缓存按 ref 隔离：tag 触发的运行只能读默认分支（main）作用域的缓存，
@@ -116,20 +147,16 @@ jobs:
           .\temp\7zzs\7za.exe a -t7z -m0=flzma2 -ms=on -mx=7 .\dist\update.7z .\dist\update\
           Rename-Item -Path .\dist\update -NewName March7thAssistant
 
-      # 获取第三方库最新发布版本
-      - name: Get 3rdparty release tags
+      # 从 GitHub 官方 API 获取附件，并用同一份清单下载和生成缓存键。
+      - name: Resolve Windows release dependencies
         if: startsWith(github.ref, 'refs/tags/')
         id: deps-tags
         run: |
-          $asu = (gh api repos/moesnow/Auto_Simulated_Universe/releases/latest --jq '.tag_name' 2>$null)
-          $fhoe = (gh api repos/linruowuyin/Fhoe-Rail/releases/latest --jq '.tag_name' 2>$null)
-          $fps = (gh api repos/winTEuser/Genshin_StarRail_fps_unlocker/releases/latest --jq '.tag_name' 2>$null)
-          $buildHash = "${{ hashFiles('build.py', 'module/game/cloud.py') }}"
-          $hash = "${asu}-${fhoe}-${fps}-${buildHash}"
-          echo "hash=$hash" >> $env:GITHUB_OUTPUT
-          Write-Host "3rdparty cache key: $hash"
+          $manifestHash = uv run --no-sync python .github/scripts/windows_release_dependencies.py resolve "$env:RUNNER_TEMP/windows-release-dependencies.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "hash=$manifestHash" >> $env:GITHUB_OUTPUT
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
 
       # 缓存第三方库
       - name: Restore 3rdparty cache
@@ -138,12 +165,18 @@ jobs:
         uses: actions/cache@v5
         with:
           path: 3rdparty
-          key: 3rdparty-${{ steps.deps-tags.outputs.hash }}
+          key: windows-release-deps-${{ steps.deps-tags.outputs.hash }}-${{ hashFiles('.github/scripts/windows_release_dependencies.py', 'build.py', 'module/game/cloud.py') }}
 
       # 下载第三方库（缓存未命中时）
       - name: Download 3rdparty
         if: startsWith(github.ref, 'refs/tags/') && steps.cache-3rdparty.outputs.cache-hit != 'true'
-        run: uv run python build.py --task all
+        run: uv run --no-sync python .github/scripts/windows_release_dependencies.py stage "$env:RUNNER_TEMP/windows-release-dependencies.json"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Download integrated browser
+        if: startsWith(github.ref, 'refs/tags/') && steps.cache-3rdparty.outputs.cache-hit != 'true'
+        run: uv run --no-sync python build.py --task browser
 
       # 生成日志并移动第三方库到dist目录
       - name: Move 3rdparty to dist directory
@@ -160,9 +193,37 @@ jobs:
         run: |
           # Compress-Archive -Path .\dist\March7thAssistant_full\ -DestinationPath .\dist\March7thAssistant_full.zip -Force
           .\assets\binary\7za.exe a -tzip .\dist\March7thAssistant_full.zip .\dist\March7thAssistant_full\
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\temp\7zzs\7za.exe a -t7z -m0=flzma2 -ms=on -mx=9 .\dist\March7thAssistant_full.7z .\dist\March7thAssistant_full\
 
-      # 创建GitHub发布
+      - name: Verify Windows full archives
+        if: startsWith(github.ref, 'refs/tags/')
+        run: uv run --no-sync python .github/scripts/windows_release_dependencies.py verify ./dist/March7thAssistant_full
+
+      - name: Download signed Android APK
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: android-release
+          path: dist
+
+      - name: Check Android release tag
+        if: needs.android.result == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" 2>&1); then
+            if ! jq -e '.draft' <<< "$release" >/dev/null; then
+              echo '::error::该标签已公开发布。补传 Mirror 酱请使用 Android 镜像同步工作流。'
+              exit 1
+            fi
+          elif [[ "$release" != *'HTTP 404'* ]]; then
+            echo "$release" >&2
+            exit 1
+          fi
+
+      # 带 APK 的版本先上传到草稿，再核对旧桌面端的选包结果。
       - name: Create release
         id: publish_release
         if: startsWith(github.ref, 'refs/tags/')
@@ -175,17 +236,65 @@ jobs:
             ./dist/March7thAssistant_full.zip
             ./dist/March7thAssistant_full.7z
             ./dist/update.7z
-          prerelease: ${{ contains(github.ref_name, 'beta') }}
-          make_latest: true
+            ${{ needs.android.result == 'success' && './dist/March7thAssistant_full_android.apk' || '' }}
+          draft: ${{ needs.android.result == 'success' }}
+          fail_on_unmatched_files: true
+          overwrite_files: ${{ needs.android.result != 'success' }}
+          preserve_order: ${{ needs.android.result == 'success' }}
+          prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, '-alpha') || contains(github.ref_name, '-rc') }}
+          make_latest: ${{ !contains(github.ref_name, 'beta') && !contains(github.ref_name, '-alpha') && !contains(github.ref_name, '-rc') }}
+
+      - name: Check legacy desktop downloads and publish draft
+        id: publish_draft
+        if: needs.android.result == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.publish_release.outputs.id }}
+        run: |
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+          apk_sha256=$(sha256sum dist/March7thAssistant_full_android.apk | cut -d' ' -f1)
+          if ! jq -e --arg apk_sha256 "$apk_sha256" '
+            def legacy_pick($full):
+              [.assets[] | select((.browser_download_url | contains("full")) == $full) | .name][0];
+            .draft and
+            (.tag_name == env.GITHUB_REF_NAME) and
+            ([.assets[] | select(.state == "uploaded") | .name] | contains([
+              "March7thAssistant_full.7z", "March7thAssistant_full.zip",
+              "update.7z", "March7thAssistant_full_android.apk"
+            ])) and
+            (legacy_pick(true) | . == "March7thAssistant_full.7z" or . == "March7thAssistant_full.zip") and
+            (legacy_pick(false) == "update.7z") and
+            ([.assets[] | select(.name == "March7thAssistant_full_android.apk") | .digest] == ["sha256:" + $apk_sha256])
+          ' <<< "$release" >/dev/null; then
+            echo '::error::请检查草稿附件、APK SHA-256 和旧版桌面端的选包结果。'
+            exit 1
+          fi
+          latest=$(jq -r '.prerelease | not' <<< "$release")
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -f tag_name="$GITHUB_REF_NAME" -F draft=false -f make_latest="$latest" --jq '.html_url'
 
       # 强制触发 MirrorChyan 上传
       - name: Trigger MirrorChyanUploading
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
-          gh workflow run --repo $GITHUB_REPOSITORY 'MirrorChyan Uploading'
-          gh workflow run --repo $GITHUB_REPOSITORY 'MirrorChyan Release Note'
+          gh workflow run --repo "$GITHUB_REPOSITORY" 'MirrorChyan Uploading' -f tag="$GITHUB_REF_NAME"
+          gh workflow run --repo "$GITHUB_REPOSITORY" 'MirrorChyan Release Note' -f tag="$GITHUB_REF_NAME"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  mirror-android:
+    name: Sync APK to MirrorChyan
+    needs: [android, build]
+    if: ${{ !cancelled() && needs.android.result == 'success' && needs.build.outputs.mirror_release_ready == 'true' }}
+    uses: ./.github/workflows/12.upload_mirrorchyan_android.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      MirrorChyanUploadToken: ${{ secrets.MirrorChyanUploadToken }}
 
   notify-mirror:
     name: Refresh mirror metadata

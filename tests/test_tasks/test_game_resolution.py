@@ -167,6 +167,7 @@ def running_game(monkeypatch, controller, clock):
     monkeypatch.setattr(game, "screen", SimpleNamespace(get_current_screen=Mock(return_value="main")))
     monkeypatch.setattr(game, "log", Mock())
     monkeypatch.setattr(game, "time", clock)
+    monkeypatch.setattr(game, "wait_until", Mock(return_value=True))
     return game
 
 

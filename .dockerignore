@@ -22,9 +22,24 @@ Thumbs.db
 .gitignore
 
 # Build artifacts
+assets/locales/*/LC_MESSAGES/march7th.mo
 build/
 dist/
 *.egg-info/
+
+# Local assistant data (including backups and secrets)
+/userdata
+**/gacha/[0-9]*.json
+**/gacha/*.bak
+**/gacha/.*.tmp
+**/gacha/.import-pending.json
+/.pytest_tmp
+/config.yaml*
+/settings
+/config/workflows
+/warp.json*
+/characters*.json
+/screenshots
 
 # WebBrowser UserProfile (very large)
 3rdparty/WebBrowser/UserProfile/

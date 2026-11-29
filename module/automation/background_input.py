@@ -5,7 +5,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from .input_base import InputBase
+from .input_base import InputBase, input_deadline_reached, limit_input_deadline, record_input_dispatch
 from .windows_input import (WINDOW_EMPTY, WINDOW_EXITED, WINDOW_HIDDEN, WINDOW_MINIMIZED, WINDOW_MISSING,
                             CursorUnavailable, WindowGoneError)
 from utils.pause import pause_ctl
@@ -46,6 +46,10 @@ _KEYS = {'esc': 27, 'escape': 27, 'enter': 13, 'return': 13, 'space': 32, 'tab':
          'shift': 16, 'ctrl': 17, 'control': 17, 'alt': 18,
          'shiftleft': 160, 'shiftright': 161, 'ctrlleft': 162, 'ctrlright': 163,
          'altleft': 164, 'altright': 165, 'capslock': 20, 'numlock': 144,
+         ';': 0xba, '=': 0xbb, ',': 0xbc, '-': 0xbd, '.': 0xbe, '/': 0xbf, '`': 0xc0,
+         '[': 0xdb, '\\': 0xdc, ']': 0xdd, "'": 0xde,
+         **{f'num{i}': 0x60 + i for i in range(10)},
+         'multiply': 0x6a, 'add': 0x6b, 'subtract': 0x6d, 'decimal': 0x6e, 'divide': 0x6f,
          **{f'f{i}': 111 + i for i in range(1, 25)}}
 
 
@@ -111,11 +115,12 @@ _input_wait_limit = ContextVar('background_input_wait_limit', default=None)
 
 
 @contextmanager
-def input_wait_limit(seconds):
-    """临时限制后台输入的阻塞等待：图形界面线程里的调用不能长时间阻塞，超时按未完成返回或报告原因。"""
+def input_wait_limit(seconds, *, deadline=None):
+    """限制后台输入的阻塞等待，并按可选的单调时钟截止时间检查输入。"""
     token = _input_wait_limit.set(max(0.0, float(seconds)))
     try:
-        yield
+        with limit_input_deadline(deadline):
+            yield
     finally:
         _input_wait_limit.reset(token)
 
@@ -123,6 +128,7 @@ def input_wait_limit(seconds):
 class BackgroundInput(InputBase):
     handles_pause = True
     is_background = True
+    reports_dispatch = True
 
     def __init__(self, logger, title, process_name, *, protect_mouse=False, api=None, banner=None, controller=None):
         self.logger, self.title, self.process_name = logger, title, process_name
@@ -145,6 +151,7 @@ class BackgroundInput(InputBase):
         self._pointer_active = False
         self._committed = False
         self._settle_until = 0
+        self._parked_at = None  # 本次会话最后一次写入光标是停放指针时，记下停放点
         self._mouse_notice = False
         self._mouse_failures = 0
         self._mouse_interrupted = False
@@ -213,7 +220,10 @@ class BackgroundInput(InputBase):
                 raise GameWindowLost('游戏进程已退出，游戏窗口已关闭')
             if time.monotonic() >= deadline:
                 self._window_wait_expired = timeout > 0
-                raise self._window_timeout(problem, timeout)
+                error = self._window_timeout(problem, timeout)
+                # 零秒探测只确认当前取不到画面。进程退出和持续不可用仍在上面单独报告。
+                error.frame_only = timeout <= 0
+                raise error
             paused_at = time.monotonic()
             self._pause.checkpoint()
             # 暂停期间不计入等待时长。
@@ -236,6 +246,8 @@ class BackgroundInput(InputBase):
 
     def _check(self):
         self._pause.check_stop()
+        if input_deadline_reached(time.monotonic()):
+            raise InputInterrupted('后台输入等待已达到任务总时限')
         if self._closed:
             raise InputInterrupted('后台输入已取消')
         if self._pause.is_paused():
@@ -295,6 +307,7 @@ class BackgroundInput(InputBase):
         self._target_identity = target
 
     def _end(self):
+        parked_at, self._parked_at = self._parked_at, None
         if self._session is None:
             self._release_protection()
             return
@@ -341,7 +354,11 @@ class BackgroundInput(InputBase):
             if (self._written_cursor is not None and self.api.foreground() == foreground
                     and self._foreground_identity is not None
                     and self.api.identity(foreground) == self._foreground_identity):
-                carried = _carried_cursor(self._user_cursor or cursor, self._written_cursor, self.api.cursor())
+                user, current = self._user_cursor or cursor, self.api.cursor()
+                # 停放指针时用户光标原本落在游戏画面范围内：归还会让游戏重新显示那里的悬停，光标留在停放点。
+                kept = (parked_at is not None and parked_at == self._written_cursor and _near(current, parked_at)
+                        and self._cursor_in_game(target, user))
+                carried = None if kept else _carried_cursor(user, self._written_cursor, current)
                 if carried is not None:
                     self.api.move(carried)
         except Exception as error:
@@ -539,7 +556,7 @@ class BackgroundInput(InputBase):
                             # 重试前已释放所有输入，恢复显式按住的键（例如 Alt + 点击）。
                             for vk in held_keys:
                                 if vk not in self._keys:
-                                    self._key(vk, True)
+                                    self._key(vk, True, report_dispatch=False)
                             outcome = operation()
                             done = True
                             if pointer:
@@ -609,6 +626,16 @@ class BackgroundInput(InputBase):
     def _move_screen(self, x, y):
         self._move_client(self.api.screen_to_client(self._session[0], (round(x), round(y))))
 
+    def _cursor_in_game(self, target, point):
+        """光标是否落在游戏客户区内。游戏被其他窗口盖住时，归还到这里的光标仍可能被游戏读到并显示悬停，
+        所以不看上面盖着什么。读不到时按不在处理。"""
+        try:
+            x, y = self.api.screen_to_client(target, point)
+            width, height = self.api.size(target)
+            return 0 <= x < width and 0 <= y < height
+        except Exception:
+            return False
+
     def mouse_move(self, x, y):
         def move():
             if not self._mouse_down:
@@ -628,13 +655,38 @@ class BackgroundInput(InputBase):
                 self._wait(max(0, started + .1*step/steps - time.monotonic()))
         return self._perform(move, pointer=True)
 
+    def mouse_park(self, x, y):
+        """把指针停到（x，y），移开会让游戏显示悬停的指针。用户光标原本落在游戏画面范围内时（即使游戏被其他窗口
+        盖住）留在停放点，因为归还到原处会让游戏重新显示那里的悬停（例如卡面抬起）；在游戏画面外时照常归还。"""
+        def park():
+            self._move_screen(x, y)
+            self._parked_at = None if self._mouse_down else self._written_cursor
+        return self._perform(park, pointer=True)
+
+    def _dispatch_time(self):
+        self._pause.check_stop()
+        now = time.monotonic()
+        if input_deadline_reached(now):
+            raise InputInterrupted('后台输入等待已达到任务总时限')
+        return now
+
     def _down(self):
         self._check()
-        # 先登记，再投递；投递过程出错也会尝试释放。
-        self._committed = True
-        self._mouse_interrupted = False
-        self._mouse_down = True
-        self.api.send_mouse(self._session[0], 0x0201, 1, _position(self._point))
+        attempted_at = self._dispatch_time()
+        was_committed, was_down = self._committed, self._mouse_down
+        self._committed = self._mouse_down = True
+        rejected = False
+        try:
+            self.api.send_mouse(self._session[0], 0x0201, 1, _position(self._point))
+        except PermissionError:
+            # 系统明确拒绝发送。超时或窗口在处理时消失仍可能已经投递。
+            rejected = True
+            self._committed, self._mouse_down = was_committed, was_down
+            raise
+        finally:
+            if not rejected:
+                self._mouse_interrupted = False
+                record_input_dispatch(attempted_at)
         self._last_click = (self._session[0], self._point, self._session[4])
 
     def mouse_down(self, x, y):
@@ -727,21 +779,34 @@ class BackgroundInput(InputBase):
             return True
         return self._perform(drag, pointer=True)
 
-    def _key(self, vk, down, cleanup=False):
+    def _key(self, vk, down, cleanup=False, *, report_dispatch=True):
         if not cleanup:
             self._check()
-        if down and vk not in self._keys:
-            # 通过切窗/暂停检查后才登记；发送过程失败仍会尝试释放。
-            self._keys.append(vk)
         flags = (self.api.scan_code(vk) << 16) | 1
-        if vk in (33,34,35,36,37,38,39,40,45,46,163,165):
+        if vk in (33,34,35,36,37,38,39,40,45,46,111,163,165):
             flags |= 1 << 24
         alt = vk in (18,164,165) or any(key in self._keys for key in (18,164,165))
         if alt:
             flags |= 1 << 29
         if not down:
             flags |= (1 << 30) | (1 << 31)
-        self.api.post(self._session[0], (0x0104 if down else 0x0105) if alt else (0x0100 if down else 0x0101), vk, flags)
+        attempted_at = self._dispatch_time() if down and report_dispatch else None
+        added = down and vk not in self._keys
+        if added:
+            self._keys.append(vk)
+        rejected = False
+        try:
+            self.api.post(self._session[0], (0x0104 if down else 0x0105) if alt else (0x0100 if down else 0x0101),
+                          vk, flags)
+        except OSError as error:
+            # PostMessageW 同步报告是否入队。回执超时仍可能已经投递。
+            rejected = not isinstance(error, TimeoutError)
+            if rejected and added:
+                self._keys.remove(vk)
+            raise
+        finally:
+            if attempted_at is not None and not rejected:
+                record_input_dispatch(attempted_at)
         if not down and not cleanup:
             self._settle_until = time.monotonic() + .12
 

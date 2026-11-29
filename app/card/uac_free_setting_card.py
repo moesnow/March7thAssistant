@@ -19,6 +19,8 @@ from qfluentwidgets import (
     SwitchButton,
 )
 
+from app.common.mascot import Mascot
+from app.components.mascot_dialog import add_mascot
 from module.localization import tr
 from utils import uac_free
 
@@ -59,6 +61,7 @@ class UacFreeSettingCard(SettingCard):
         )
         confirm.yesButton.setText(tr("我已了解，继续开启"))
         confirm.cancelButton.setText(tr("取消"))
+        add_mascot(confirm, Mascot.SERIOUS)
         return bool(confirm.exec())
 
     def __onCheckedChanged(self, isChecked: bool):
@@ -70,7 +73,10 @@ class UacFreeSettingCard(SettingCard):
             self.setValue(not isChecked)
             InfoBar.error(
                 title=tr('免 UAC 运行设置失败'),
-                content=tr('请确认小助手以管理员权限运行，并且没有被安全软件拦截'),
+                content=(
+                    tr('请检查日志后重试') if isChecked
+                    else tr('请确认小助手以管理员权限运行，并且没有被安全软件拦截')
+                ),
                 orient=Qt.Orientation.Horizontal,
                 isClosable=True,
                 position=InfoBarPosition.TOP,
