@@ -43,7 +43,10 @@ AVAILABLE_TASKS = {
     "character_export": "角色面板导出",
 }
 
-CLI_ONLY_TASKS = {"adb_check": "ADB 自检"}
+CLI_ONLY_TASKS = {
+    "adb_check": "ADB 自检",
+    "kitchen": "欢闹厨房",
+}
 
 TOUCH_ROUTINE_TASKS = frozenset({"main", "routine", "daily", "power", "screen_test", "game"})
 HOST_TASKS = frozenset({"app_update", "notify"})
@@ -56,6 +59,8 @@ def task_is_supported(task_id, config=None):
     backend = get_control_backend(config)
     if task_id == "adb_check":
         return backend == "adb"
+    if task_id == "kitchen":
+        return backend == "local" and get_ui_profile(config).name != "touch_720"
     if task_id == "app_update":
         from utils.desktop_twin import in_desktop_twin
 

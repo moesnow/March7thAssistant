@@ -1,5 +1,6 @@
 """直接启动任务时的云游戏模式选择与失败状态回归。"""
 import ast
+import os
 import sys
 from collections import deque
 from contextlib import contextmanager, nullcontext
@@ -68,9 +69,11 @@ def runner():
                  GameRecoveryError=task_steps.GameRecoveryError,
                  GameStartupUnavailable=GameStartupUnavailable,
                  CloudGamePaidTimeExhaustedError=CloudGamePaidTimeExhaustedError)
-    scope.update(sys=sys, contextmanager=contextmanager, nullcontext=nullcontext,
+    scope.update(os=os, sys=sys, contextmanager=contextmanager, nullcontext=nullcontext,
                  pin_game_connection=pin_game_connection, time=SimpleNamespace(time=lambda: 0, sleep=MagicMock()))
-    scope["EXCLUSIVE_ACTIONS"] = PAUSABLE_TASKS | {"game", "game_update", "game_pre_download", "app_update", "adb_check"}
+    scope["EXCLUSIVE_ACTIONS"] = PAUSABLE_TASKS | {
+        "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen",
+    }
     # 仅加载入口函数，避免导入 CLI 时触发权限检查或游戏操作。
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"), scope)
     return SimpleNamespace(
@@ -96,6 +99,21 @@ def test_overview_retry_dispatches_only_requested_full_run_step(runner, monkeypa
         runner.Daily.start.assert_called_once_with(only="echo")
         touch_routine.assert_not_called()
     runner.Daily.routine.assert_not_called()
+
+
+def test_kitchen_cli_uses_the_entry_and_continuous_flow(runner, monkeypatch):
+    from tools import kitchen_entry, kitchen_flow
+
+    calls = []
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", lambda *args, **kwargs: calls.append(("entry", args, kwargs)))
+    monkeypatch.setattr(kitchen_flow, "run_flow", lambda *args, **kwargs: calls.append(("flow", args, kwargs)))
+    runner.cfg.control_backend = "local"
+    runner.cfg.ui_profile = "pc_1080"
+
+    assert runner.main(action="kitchen") is True
+    assert [call[0] for call in calls] == ["entry", "flow"]
+    assert calls[0][2] == {"wait_for_game": 60}
+    assert calls[1][2] == {"max_minutes": 120, "wait_for_game": 60}
 
 
 @pytest.mark.parametrize("page,touch,allowed", [

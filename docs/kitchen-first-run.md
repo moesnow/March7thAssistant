@@ -7,6 +7,14 @@
 .\.venv\Scripts\python.exe -m tools.kitchen_flow --identify-page
 ```
 
+日常无人值守入口使用主程序 CLI，这样可以直接复用项目的运行记录、独占运行检查和免 UAC 计划任务：
+
+```powershell
+.\.venv\Scripts\python.exe main.py kitchen
+```
+
+默认截图和过程日志写到数据目录的 `logs/kitchen/`。调试时可设置 `M7A_KITCHEN_SAMPLE_DIR` 改到其他目录。若要在后续运行中不再重复弹 UAC，请在已管理员运行的小助手图形界面里打开「设置 → 高级 → 免 UAC 运行」；该项目会注册只允许当前 Windows 用户读取和执行的按需计划任务。
+
 ## 新号实际走过的步骤
 
 1. 在大世界按 **F1**，出现「旅情事记」的「活动札记」。

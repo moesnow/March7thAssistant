@@ -471,7 +471,9 @@ if not adb_check_only and not is_docker_started():
         pass
 
 # 会操控游戏或替换程序文件的任务：同一时间只允许一个在运行
-EXCLUSIVE_ACTIONS = PAUSABLE_TASKS | {"game", "game_update", "game_pre_download", "app_update", "adb_check"}
+EXCLUSIVE_ACTIONS = PAUSABLE_TASKS | {
+    "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen",
+}
 
 
 def _force_stop():
@@ -799,6 +801,19 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         publish_progress(phase="execute")
         task_power_request.acquire(log)
         return adb_check.run(game.get_game_controller("adb"))
+
+    if action == "kitchen":
+        from pathlib import Path
+
+        from tools.kitchen_entry import enter_kitchen
+        from tools.kitchen_flow import run_flow
+        from utils.paths import logs_dir
+
+        publish_progress(phase="execute")
+        sample_dir = Path(os.environ.get("M7A_KITCHEN_SAMPLE_DIR", Path(logs_dir()) / "kitchen"))
+        enter_kitchen(sample_dir / "entry", wait_for_game=60)
+        run_flow(sample_dir, max_minutes=120, wait_for_game=60)
+        return True
 
     # 完整运行
     if action is None or action == "main":
