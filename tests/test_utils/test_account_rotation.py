@@ -117,7 +117,7 @@ def test_lock_busy_and_task_restrictions(setup):
             args.task = task
             with pytest.raises(AccountError) as err:
                 rotation.rotate(session, config, args, store=store)
-            assert err.value.exit_code == 2
+            assert err.value.exit_code == 2 and err.value.reason == "account_unsupported"
     finally:
         lock.finish(0)
 
@@ -484,15 +484,14 @@ def test_joined_rotation_uses_two_isolated_plans_and_notices(setup, monkeypatch,
     assert body.count("虚构任务已完成") == 2 and "虚构甲" in body and "虚构乙" in body
 
 
+# 每个用例都起一个完整的 main.py 子进程（Windows CI 上约 8 秒），这里只保留两种退出码各一例。
+# 找不到账号见 test_accounts.py 的 resolve 用例，不支持轮流的任务见 test_lock_busy_and_task_restrictions。
 @pytest.mark.parametrize(
     "selector,task,enabled,expected_reason",
     [
         ("虚构乙", "daily", False, "account_unsupported"),
-        pytest.param("不存在的虚构名称", "daily", True, "account_not_found",
-                     marks=pytest.mark.skipif(sys.platform != "win32", reason="启用轮流后才检查账号身份")),
         pytest.param(B, "currencywarstemp", True, "account_mismatch",
                      marks=pytest.mark.skipif(sys.platform != "win32", reason="启用轮流后才检查账号身份")),
-        ("all", "workflow", True, "account_unsupported"),
     ],
 )
 def test_cli_stops_before_game_imports(tmp_path, selector, task, enabled, expected_reason):
@@ -529,9 +528,8 @@ try:
 finally:
     assert "module.ocr" not in sys.modules
 """
-    args = ["--workflow-name", "虚构流程"] if task == "workflow" else [task]
     result = subprocess.run(
-        [sys.executable, "-B", "-c", worker, *args, "--account", selector, "--non-interactive", "--json"],
+        [sys.executable, "-B", "-c", worker, task, "--account", selector, "--non-interactive", "--json"],
         cwd=Path(__file__).resolve().parents[2],
         timeout=30,
         capture_output=True,

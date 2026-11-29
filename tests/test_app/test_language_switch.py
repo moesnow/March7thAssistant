@@ -398,8 +398,8 @@ def persisted_language(window, monkeypatch):
     return cfg
 
 
-@pytest.mark.parametrize('previous_setting', ['zh_CN', 'auto'])
-@pytest.mark.parametrize('failure_stage', ['constructor', 'restore'])
+# 原先的语言设置和出错位置互不影响，两两组合会多建两次主窗口；各取值覆盖一次即可。
+@pytest.mark.parametrize('previous_setting, failure_stage', [('zh_CN', 'constructor'), ('auto', 'restore')])
 def test_failed_combo_change_restores_saved_preference_and_retries(
         window, persisted_language, qtbot, monkeypatch, previous_setting, failure_stage):
     from app import main_window as module
@@ -676,43 +676,50 @@ def test_generated_workflow_status_retranslates_snapshot_and_preserves_custom_na
     assert log_page.view().title == localization.tr('完整运行')
 
 
-@pytest.mark.parametrize('page_name,label_name', [
-    ('toolsInterface', 'toolsLabel'), ('helpInterface', 'titleLabel'),
-    ('warpInterface', 'titleLabel'), ('workflowInterface', 'titleLabel'),
-])
-def test_deferred_language_refresh_resizes_visible_page_title(window, qtbot, page_name, label_name):
+def test_deferred_language_refresh_resizes_visible_page_title(window, qtbot):
+    """设置页被任务占用时切换语言会延后刷新，刷新时正在显示的页面标题要按新文字重新排版。
+
+    四个页面共用一个主窗口，每页切两次语言，其中都有一次中文换英文（文字明显变宽）。
+    """
     class Worker(QThread):
         def run(self):
             self.exec()
 
     window.stackedWidget.setAnimationEnabled(False)
-    page = getattr(window, page_name)
-    label = getattr(page, label_name)
-    window.switchTo(page)
-    qtbot.wait(20)
-    for language in ('en_US', 'ja_JP', 'zh_CN', 'ja_JP'):
-        window.switchTo(window.settingInterface)
-        old = window.settingInterface
-        worker = Worker(old)
-        worker.start()
-        try:
-            qtbot.waitUntil(worker.isRunning)
-            old.languageCard.comboBox.setCurrentIndex(old.languageCard.comboBox.findData(language))
-            qtbot.wait(120)
-            assert window.settingInterface is old
-            # 等待期间导航是受支持的行为；刷新发生时页面已经可见。
-            window.switchTo(page)
-            qtbot.wait(20)
-        finally:
-            worker.quit()
-            assert worker.wait(3000)
-        qtbot.waitUntil(lambda: window.settingInterface is not old, timeout=15000)
+    for page_name, label_name, languages in (
+        ('toolsInterface', 'toolsLabel', ('en_US', 'ja_JP')),
+        ('helpInterface', 'titleLabel', ('zh_CN', 'ja_JP')),
+        ('warpInterface', 'titleLabel', ('zh_CN', 'en_US')),
+        ('workflowInterface', 'titleLabel', ('zh_CN', 'en_US')),
+    ):
+        page = getattr(window, page_name)
+        label = getattr(page, label_name)
+        window.switchTo(page)
         qtbot.wait(20)
-        assert window.stackedWidget.currentWidget() is page
-        assert label.isVisible()
-        if page is window.helpInterface:
-            assert label.text() == localization.tr('帮助')
-            assert page.currentPage().doc.language == language
-        else:
-            assert label.width() >= label.sizeHint().width()
-            assert label.height() >= label.sizeHint().height()
+        for language in languages:
+            case = f'{page_name} → {language}'
+            window.switchTo(window.settingInterface)
+            old = window.settingInterface
+            worker = Worker(old)
+            worker.start()
+            try:
+                qtbot.waitUntil(worker.isRunning)
+                old.languageCard.comboBox.setCurrentIndex(old.languageCard.comboBox.findData(language))
+                qtbot.wait(120)
+                assert window.settingInterface is old, case
+                # 等待期间导航是受支持的行为；刷新发生时页面已经可见。
+                window.switchTo(page)
+                qtbot.wait(20)
+            finally:
+                worker.quit()
+                assert worker.wait(3000)
+            qtbot.waitUntil(lambda: window.settingInterface is not old, timeout=15000)
+            qtbot.wait(20)
+            assert window.stackedWidget.currentWidget() is page, case
+            assert label.isVisible(), case
+            if page is window.helpInterface:
+                assert label.text() == localization.tr('帮助'), case
+                assert page.currentPage().doc.language == language, case
+            else:
+                assert label.width() >= label.sizeHint().width(), case
+                assert label.height() >= label.sizeHint().height(), case

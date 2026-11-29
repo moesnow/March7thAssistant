@@ -407,8 +407,8 @@ def test_unlocked_theme_survives_settings_reload_and_restart(window, qtbot, monk
     assert restarted._evey_animation is None
 
 
-@pytest.mark.parametrize('source', ['logo', 'mascot'])
-@pytest.mark.parametrize('writes_suspended', [False, True])
+# 点哪里解锁和配置为什么写不进去互不影响，两两组合会多建两次主窗口；各取值覆盖一次即可。
+@pytest.mark.parametrize('source, writes_suspended', [('logo', False), ('mascot', True)])
 def test_unlock_can_be_retried_when_config_is_unwritable(window, qtbot, monkeypatch, writes_suspended, source):
     monkeypatch.setattr(cfg, 'set_values', type(cfg).set_values.__get__(cfg))
     cfg.save_config()
