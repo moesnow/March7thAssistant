@@ -14,12 +14,17 @@ from tools.kitchen import (
     REFERENCE_WIDTH,
     TRIPLE_FISH,
     TRIPLE_SCOOP,
+    TRIPLE_TOFU,
     UNKNOWN_PLATE,
     _counter_fruit,
     _counter_plan,
+    _counter_stack_fallback,
+    _customer_slot,
     _finished_prep_recipe,
     _is_assisted_cooking,
     _surplus_counter_plate,
+    _wide_order_customer,
+    is_open_kitchen,
 )
 from tools.kitchen_recipes import FISH, SCOOP, TOFU, stacked_ingredients
 
@@ -66,6 +71,26 @@ class KitchenRecipeTests(unittest.TestCase):
         self.assertIsNone(_surplus_counter_plate((left, middle, right), (left,), None))
         unknown = tuple(Order(*point, UNKNOWN_PLATE) for point in COUNTER_DROPS)
         self.assertIsNone(_surplus_counter_plate(unknown, waiting, PARFAIT))
+
+    def test_counter_recognizes_the_two_upper_and_one_lower_tofu_pieces(self):
+        rgb = np.zeros((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), dtype=np.uint8)
+        x, y = 466, 460
+        rgb[y - 60:y - 35, x - 41:x - 11] = (245, 183, 68)
+        rgb[y - 60:y - 35, x + 11:x + 40] = (245, 183, 68)
+        rgb[y - 19:y + 12, x - 15:x + 16] = (245, 183, 68)
+        plate = Order(x / REFERENCE_WIDTH, y / REFERENCE_HEIGHT, UNKNOWN_PLATE)
+        self.assertEqual(_counter_stack_fallback(rgb, plate), TRIPLE_TOFU)
+        rgb[y - 60:y - 35, x + 11:x + 40] = 0
+        self.assertNotEqual(_counter_stack_fallback(rgb, plate), TRIPLE_TOFU)
+
+    def test_untimed_wide_order_has_one_customer(self):
+        rgb = np.zeros((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), dtype=np.uint8)
+        rgb[135:315, 600:1085] = (230, 226, 225)
+        self.assertFalse(is_open_kitchen(Image.fromarray(rgb)))
+        rgb[540:638, 390:545] = (61, 115, 222)
+        self.assertTrue(is_open_kitchen(Image.fromarray(rgb)))
+        orders = tuple(Order(x, .33) for x in (.50, .58, .66, .74, .82))
+        self.assertEqual([_customer_slot(order) for order in _wide_order_customer(orders)], [1] * 5)
 
     def test_blue_plate_with_strawberry_color_still_needs_blueberries(self):
         hsv = np.zeros((134, 170, 3), dtype=np.uint8)

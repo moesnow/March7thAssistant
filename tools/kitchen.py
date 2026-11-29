@@ -215,10 +215,23 @@ def _in_service(rgb: np.ndarray) -> bool:
     return bool((left < 120).mean() > .65 and (right < 120).mean() > .55 and _timer_has_red_digits(rgb))
 
 
+def _has_wide_order(rgb: np.ndarray) -> bool:
+    # 终局同一个顾客的横排订单占用多个普通顾客栏，倒计时的位置为空。
+    card = rgb[156:308, 600:1005]
+    if (card.min(axis=2) > 192).mean() <= .72:
+        return False
+    hue, saturation, _ = cv2.cvtColor(rgb[540:638, 390:545], cv2.COLOR_RGB2HSV).transpose(2, 0, 1)
+    return bool(((hue > 92) & (hue < 132) & (saturation > 60)).mean() > .60)
+
+
+def _wide_order_customer(orders: tuple[Order, ...]) -> tuple[Order, ...]:
+    return tuple(Order(CUSTOMER_CENTERS[1], order.y, order.recipe) for order in orders)
+
+
 def is_open_kitchen(image: Image.Image) -> bool:
     rgb = _rgb(image)
     if not _in_service(rgb):
-        return False
+        return _has_wide_order(rgb)
     hsv = cv2.cvtColor(rgb[26:67, 555:602], cv2.COLOR_RGB2HSV)
     gold = cv2.inRange(hsv, (8, 55, 125), (38, 255, 255))
     contours, _ = cv2.findContours(gold, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -582,6 +595,13 @@ def _counter_stack_fallback(rgb: np.ndarray, plate: Order) -> Recipe:
     x, y = round(plate.x * REFERENCE_WIDTH), round(plate.y * REFERENCE_HEIGHT)
     hsv = cv2.cvtColor(rgb[y - 108:y + 12, x - 48:x + 44], cv2.COLOR_RGB2HSV)
     hue, saturation, value = hsv.transpose(2, 0, 1)
+    amber = (hue >= 16) & (hue <= 35) & (saturation >= 105) & (value >= 158)
+    if (
+        min(amber[48:73, 7:37].mean(), amber[48:73, 59:88].mean()) > .63
+        and amber[89:, 33:64].mean() > .42
+        and max(amber[98:119, 4:22].mean(), amber[98:119, 73:92].mean()) < .15
+    ):
+        return TRIPLE_TOFU
     cube_top = (hue >= 13) & (hue <= 35) & (saturation >= 113) & (value >= 192)
     eye = (hue <= 17) & (saturation > 130) & (value <= 202)
     # 狂热滤镜会把豆腐下半截染成橙色。仍需看到上沿与豆腐脸上分开的两只眼睛。
@@ -620,8 +640,10 @@ def _counter_stock(image: Image.Image, third: bool, *, rgb=None) -> tuple[Order,
             candidates = [plate for plate in other if abs(plate.x - x) < .055 and .59 <= plate.y <= .70]
             known = min(candidates, key=lambda plate: abs(plate.x - x), default=None)
         if known is not None:
-            if known.recipe == UNKNOWN_PLATE:
-                known = Order(known.x, known.y, _counter_stack_fallback(rgb, known))
+            if known.recipe == UNKNOWN_PLATE or (isinstance(known.recipe, tuple) and known.recipe != TRIPLE_FISH):
+                precise = _counter_stack_fallback(rgb, known)
+                if precise != UNKNOWN_PLATE:
+                    known = Order(known.x, known.y, precise)
             result.append(known)
     return tuple(result)
 
@@ -824,9 +846,12 @@ def run_shift(
         if time.monotonic() >= deadline:
             raise RuntimeError("未检测到营业倒计时")
         time.sleep(.2)
+    initial_rgb = _rgb(image)
+    wide_order = not _in_service(initial_rgb) and _has_wide_order(initial_rgb)
     if detect_stations:
         second, combined = _kitchen_stations(image)
-        third = third or combined
+        second = second or wide_order
+        third = third or combined or wide_order
     elif target is None and second:
         deadline = time.monotonic() + 4
         while True:
@@ -877,7 +902,7 @@ def run_shift(
             if other != hwnd:
                 raise RuntimeError("游戏窗口已变化，已停止输入")
             rgb = _rgb(frame[0])
-            if _in_service(rgb):
+            if _in_service(rgb) or (wide_order and _has_wide_order(rgb)):
                 if first_missing is not None:
                     log_progress("service-resumed", "营业画面恢复")
                 latest_snapshot, latest_rgb, latest_capture_at = frame, rgb, captured_at
@@ -925,6 +950,8 @@ def run_shift(
                 order for order in orders
                 if not any(abs(order.x - plate.x) < .05 and -.115 <= order.y - plate.y <= .025 for plate in stacked)
             ) + stacked
+        if wide_order:
+            orders = _wide_order_customer(orders)
         orders_image, orders_stations, orders_read = image, stations, orders
         return orders
 
