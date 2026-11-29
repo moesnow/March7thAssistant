@@ -149,6 +149,138 @@ class ParfaitRound:
                                      target=target)
 
 
+class RefillObserved(Exception):
+    pass
+
+
+class PriorityObserved(Exception):
+    pass
+
+
+class FishRefillRound:
+    """卖掉一条鲷鱼烧后，验证下一轮先补回空烤位。"""
+
+    def __init__(self):
+        self.now = 0.
+        self.states = ['ready', 'cooking', 'cooking', 'cooking']
+        self.served = False
+        self.events = []
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def screenshot(self):
+        self.now += .12
+        return 1, (Image.new('RGB', (1280, 720)), (0, 0), 1)
+
+    def press(self, key, wait_time):
+        self.events.append(('key', key))
+        self.sleep(wait_time)
+        if self.served and key == 'q':
+            raise RefillObserved
+        if key == 'q':
+            for index, state in enumerate(self.states):
+                if state == 'empty':
+                    self.states[index] = 'cooking'
+                    break
+        return True
+
+    def drag(self, start, end, **kwargs):
+        self.events.append(('drag', start, end))
+        if abs(start[1] - .611) < .02 and not self.served:
+            self.served = True
+            self.states[0] = 'empty'
+        return True
+
+    def play(self):
+        window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
+        auto = Mock(press_key=self.press, drag_mouse=self.drag, _window_points=lambda *points: points,
+                    input_handler=Mock(mouse_up=Mock()))
+        modules = {
+            'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
+            'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
+            'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
+        }
+        labels = {kitchen.MIXER_LABEL: '制作完成', kitchen.TIMER_LABEL: '0:20'}
+        def fish_orders(image, hsv=None):
+            return () if self.served else ((.694, .32),)
+
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(kitchen_fish, 'grill_states', lambda rgb: tuple(self.states)),
+            patch.object(kitchen_fish, 'fish_orders', fish_orders),
+            patch.multiple(
+                kitchen, capture_game=self.screenshot,
+                time=SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep),
+                _read_label=lambda image, box: labels.get(box, ''), _save_sample=Mock(),
+                _in_service=lambda rgb: True, _stock_ratios=lambda rgb: (1, 1, 1),
+                _recognize_parfaits=lambda hsv: (), _recognize_tofu=lambda hsv: (),
+                _counter_stock=lambda image, third, rgb=None: (),
+                _pink_area=lambda rgb, box: .99,
+            ),
+        ):
+            kitchen.run_shift(MagicMock(), single_order=False, second=True, third=True, target=1200)
+
+
+class CounterDeliveryPriorityRound:
+    """当前顾客缺货时，后面顾客桌上已有的成品也必须先送出去。"""
+
+    def __init__(self):
+        self.now = 0.
+        self.counter_served = False
+        self.events = []
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def screenshot(self):
+        self.now += .12
+        return 1, (Image.new('RGB', (1280, 720)), (0, 0), 1)
+
+    def press(self, key, wait_time):
+        self.events.append(('key', key))
+        self.sleep(wait_time)
+        if not self.counter_served:
+            raise PriorityObserved
+        return True
+
+    def drag(self, start, end, **kwargs):
+        self.events.append(('drag', start, end))
+        if abs(start[0] - .365) < .04:
+            self.counter_served = True
+            raise PriorityObserved
+        return True
+
+    def play(self):
+        window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
+        auto = Mock(press_key=self.press, drag_mouse=self.drag, _window_points=lambda *points: points,
+                    input_handler=Mock(mouse_up=Mock()))
+        modules = {
+            'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
+            'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
+            'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
+        }
+        labels = {kitchen.MIXER_LABEL: '长按搅拌', kitchen.TIMER_LABEL: '0:20'}
+        counter = () if self.counter_served else (kitchen.Order(.365, .645, kitchen.PARFAIT),)
+        with (
+            patch.dict(sys.modules, modules),
+            patch.multiple(
+                kitchen, capture_game=self.screenshot,
+                time=SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep),
+                _read_label=lambda image, box: labels.get(box, ''), _save_sample=Mock(),
+                _in_service=lambda rgb: True, _stock_ratios=lambda rgb: (1, 1, 1),
+                _recognize_parfaits=lambda hsv: (),
+                _recognize_tofu=lambda hsv: (
+                    (kitchen.Order(.481, .32, kitchen.TRIPLE_TOFU),)
+                    + (() if self.counter_served else (kitchen.Order(.694, .32, kitchen.PARFAIT),))
+                ),
+                _counter_stock=lambda image, third, rgb=None: counter,
+                _pink_area=lambda rgb, box: .99,
+            ),
+        ):
+            kitchen.run_shift(MagicMock(), single_order=False, third=False, target=3300)
+
+
 class KitchenProductionTests(unittest.TestCase):
     def test_waiting_for_the_game_also_requires_the_action_point_to_be_clear(self):
         snapshot = (1, (Image.new('RGB', (1280, 720)), (0, 0), 1))
@@ -268,6 +400,22 @@ class KitchenProductionTests(unittest.TestCase):
         self.assertTrue(game.play(third=True))
         self.assertEqual(game.keys[:4], ['q'] * 4)
         self.assertEqual(game.grill_empty, 0)
+
+    def test_each_sold_fish_refills_its_empty_grill_slot_before_starting_new_work(self):
+        game = FishRefillRound()
+        with self.assertRaises(RefillObserved):
+            game.play()
+        served = next(i for i, event in enumerate(game.events) if event[0] == 'drag')
+        refilled = next(i for i, event in enumerate(game.events) if i > served and event == ('key', 'q'))
+        self.assertGreater(refilled, served)
+
+    def test_counter_meal_for_a_later_customer_is_served_before_starting_the_focused_recipe(self):
+        game = CounterDeliveryPriorityRound()
+        with self.assertRaises(PriorityObserved):
+            game.play()
+        self.assertTrue(game.counter_served)
+        self.assertEqual(game.events[0][0], 'drag')
+        self.assertFalse(any(event[0] == 'key' for event in game.events))
 
     def test_two_blocked_pickups_do_not_disable_cooking_for_the_round(self):
         game = ParfaitRound()

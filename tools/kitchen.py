@@ -479,6 +479,25 @@ def _is_restock_mode(image: PixelFrame) -> bool:
     return _gold_ratio(image, (1056, 339, 1113, 391)) > .4
 
 
+def _restock_panel_visible(rgb: np.ndarray) -> bool:
+    # 自动切回制作时，黄色切换图标会多留几帧，补货区下沿的白色虚线先消失。
+    strip = rgb[690:702, 930:1260].astype(np.int16)
+    white = (strip.min(axis=2) > 220) & (np.ptp(strip, axis=2) < 31)
+    return white.mean(axis=1).max() > .32
+
+
+def _restock_lit_buttons(rgb: np.ndarray) -> list[str]:
+    result = []
+    for name, box in REFILL_BUTTONS:
+        left, top, right, bottom = box
+        dark = rgb[top:bottom, left:right].max(axis=2) < 145
+        # 只识别黄色按钮中央的深色加号，避免把金色豆腐和果篮当作按钮。
+        if (dark[9:25, 20:24].mean() > .78 and dark[17:22, 10:34].mean() > .78
+                and _gold_ratio(rgb, box) >= .35):
+            result.append(name)
+    return result
+
+
 def enter_first_shift() -> None:
     from utils.admin import is_user_admin
 
@@ -1244,7 +1263,7 @@ def run_shift(
     def keys(*names, duration=.05, interval=.04, grill_fill=True, independent=False):
         if cooking_assisted:
             raise StepUnconfirmed("刃已接管制作")
-        if latest_supply_orders:
+        if latest_supply_orders and any(name != "r" for name in names):
             raise StepUnconfirmed("当前需要交付整件食材或设备")
         for index, name in enumerate(names):
             if index:
@@ -1279,44 +1298,30 @@ def run_shift(
     def wait_for_pixels(check, error, seconds=2):
         return wait_for(lambda _: check(latest_rgb), error, seconds)
 
-    def restock(image):
+    def restock(image, *, rounds=4):
         from contextlib import ExitStack
         import pyautogui
-
-        def panel_visible(rgb):
-            # 自动切回制作时，黄色切换图标会多留几帧，补货区下沿的白色虚线先消失。
-            strip = rgb[690:702, 930:1260].astype(np.int16)
-            white = (strip.min(axis=2) > 220) & (np.ptp(strip, axis=2) < 31)
-            return white.mean(axis=1).max() > .32
-
-        def lit_buttons(rgb):
-            result = []
-            for name, box in REFILL_BUTTONS:
-                left, top, right, bottom = box
-                dark = rgb[top:bottom, left:right].max(axis=2) < 145
-                # 只识别黄色按钮中央的深色加号，避免把金色豆腐和果篮当作按钮。
-                if (dark[9:25, 20:24].mean() > .78 and dark[17:22, 10:34].mean() > .78
-                        and _gold_ratio(rgb, box) >= .35):
-                    result.append(name)
-            return result
 
         refill_started = time.monotonic()
         if not _is_restock_mode(latest_rgb):
             keys("r")
             image = wait_for_pixels(_is_restock_mode, "没有切换到补货模式", 1)
-        if not panel_visible(latest_rgb):
-            image = wait_for_pixels(lambda rgb: panel_visible(rgb) or not _is_restock_mode(rgb), "补货界面没有稳定显示", 1)
-        for _ in range(4):
-            if not _is_restock_mode(latest_rgb) or not panel_visible(latest_rgb):
+        if not _restock_panel_visible(latest_rgb):
+            image = wait_for_pixels(
+                lambda rgb: _restock_panel_visible(rgb) or not _is_restock_mode(rgb),
+                "补货界面没有稳定显示", 1,
+            )
+        for _ in range(max(1, rounds)):
+            if not _is_restock_mode(latest_rgb) or not _restock_panel_visible(latest_rgb):
                 break
-            buttons = lit_buttons(latest_rgb)
+            buttons = _restock_lit_buttons(latest_rgb)
             if not buttons:
                 # 按钮若正切换颜色，只多取一帧；仍全灰就回到制作。
                 time.sleep(.05)
                 image = refresh()[0]
-                if not _is_restock_mode(latest_rgb) or not panel_visible(latest_rgb):
+                if not _is_restock_mode(latest_rgb) or not _restock_panel_visible(latest_rgb):
                     break
-                buttons = lit_buttons(latest_rgb)
+                buttons = _restock_lit_buttons(latest_rgb)
                 if not buttons:
                     break
             if cooking_assisted or latest_supply_orders:
@@ -1337,7 +1342,7 @@ def run_shift(
             time.sleep(.055)
             image = refresh()[0]
         if _is_restock_mode(latest_rgb):
-            if panel_visible(latest_rgb):
+            if _restock_panel_visible(latest_rgb):
                 keys("r")
             image = wait_for_pixels(lambda rgb: not _is_restock_mode(rgb), "暂时无法回到制作模式", 1)
         red, blue, tofu = _stock_ratios(latest_rgb)
@@ -1438,6 +1443,10 @@ def run_shift(
             abs(actual - confirmed) <= max(.027, .22 * confirmed)
             for actual, confirmed in zip(_prep_ratios(rgb), mixed_contents[1])
         )
+
+    def leave_restock():
+        if _is_restock_mode(latest_rgb):
+            keys("r")
 
     def make_mixed_plate(image, recipe):
         nonlocal mixed_steps, mixed_recipe, mixed_contents
@@ -1726,9 +1735,9 @@ def run_shift(
     def available(action):
         return time.monotonic() >= retry_after.get(action, 0)
 
-    def attempt(action, label, operation, *args, retry_delay=3):
+    def attempt(action, label, operation, *args, retry_delay=3, **kwargs):
         try:
-            if operation(*args) is not False:
+            if operation(*args, **kwargs) is not False:
                 return True
         except StepUnconfirmed as error:
             record(f"retry-{label}", refresh()[0], str(error))
@@ -1889,6 +1898,12 @@ def run_shift(
                 grill_visible, third = _kitchen_stations(image)
                 second = second or grill_visible
                 next_station_check = time.monotonic() + 1
+            grill = grill_states(latest_rgb) if second else ()
+            if second and "empty" in grill and not latest_supply_orders and available("grill"):
+                # 每卖掉一条鱼，下一帧先补回空烤位，不等待当前半成品或补货结束。
+                if attempt("grill", "grill", keys, *(["q"] * grill.count("empty")), retry_delay=.15):
+                    retry_after["grill"] = time.monotonic() + .15
+                continue
             was_making_parfait = parfait_stage is not None
             if cooking_assisted:
                 ready = _assisted_prep_recipe(image, latest_rgb)
@@ -1970,7 +1985,6 @@ def run_shift(
                         blocked_plate = True
                 else:
                     idle_plate_since = 0.0
-            grill = grill_states(latest_rgb) if second else ()
             for index, state in enumerate(grill):
                 if state == "empty":
                     cooked_fish.discard(index)
@@ -2025,10 +2039,15 @@ def run_shift(
                 portions[ready] += 1
             red, blue, tofu = _stock_ratios(latest_rgb)
             if not cooking_assisted and _is_restock_mode(latest_rgb):
-                if available("restock"):
-                    attempt("restock", "restock", restock, image)
+                if orders or stored or ready is not None:
+                    # 已经有人等餐或桌板有成品时，立刻退出补货页，把交付放到下一步。
+                    attempt("leave-restock", "leave-restock", leave_restock, retry_delay=.25)
                 else:
-                    time.sleep(.12)
+                    # 空闲时只补一轮，避免补货页长期占住制作输入。
+                    if available("restock"):
+                        attempt("restock", "restock", restock, image, rounds=1, retry_delay=1)
+                    else:
+                        time.sleep(.12)
                 continue
 
             rgb = latest_rgb
@@ -2111,25 +2130,10 @@ def run_shift(
             make_parfait_now = start_parfait and available("make") and (
                 tray_has_scoop or _pink_area(latest_rgb, PARFAIT_PLATE) >= .20
             )
-            refill_grill = (
-                second and "empty" in grill and available("grill")
-                and (not third or not _has_prep_ingredients(latest_rgb) or not cooked_fish)
-            )
             prep_expired = preparing is not None and seen_at >= preparing_until
-            prep_can_refill = prep_available and (
-                refill_grill or ((needs_fruit or needs_tofu) and available("restock"))
-            )
             store_drop = parfait_drop if ready == PARFAIT else fish_drop if ready == TRIPLE_FISH else None
-            focus_can_prepare = focus_missing is not None and (
-                (desired == focus_missing and (make_combo or make_parfait_now or prep_can_refill))
-                or prep_expired
-                or discard_due
-                or (store_drop is not None and ready not in ordered_recipes and available("store"))
-            )
             handled = False
             for slot in slots:
-                if slot != focused_slot and focus_can_prepare:
-                    break
                 for order in groups[slot]:
                     if order.recipe == UNKNOWN_PLATE:
                         continue
@@ -2239,13 +2243,14 @@ def run_shift(
             if store_drop is not None and available("store"):
                 attempt("store", "store", park_ready, snapshot, store_drop)
                 continue
-            if refill_grill and not (focus_can_prepare and (make_combo or make_parfait_now)):
-                if attempt("grill", "grill", keys, *(["q"] * grill.count("empty")), retry_delay=2):
-                    retry_after["grill"] = time.monotonic() + 1
-                continue
             stock_ahead = idle and (red < .34 or blue < .48 or tofu < .22)
             if (needs_fruit or needs_tofu or stock_ahead) and available("restock"):
-                attempt("restock", "restock", restock, image)
+                # 有顾客时只做一轮并行补货，随后立刻回到制作和交付；空闲时再补满。
+                attempt(
+                    "restock", "restock", restock, image,
+                    rounds=1 if groups else 4,
+                    retry_delay=.35 if groups else 1,
+                )
             elif make_parfait_now:
                 advance_parfait(image, start=True)
             elif make_combo or prep_expired:

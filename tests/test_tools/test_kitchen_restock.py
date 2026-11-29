@@ -9,9 +9,10 @@ from PIL import Image, ImageDraw
 from tools import kitchen
 
 
-def frame(*buttons, panel=True, yellow=True, full=False):
+def frame(*buttons, panel=True, yellow=True, full=False, ice_low=False):
     image = Image.new('RGB', (1280, 720))
-    image.paste((240, 192, 174), kitchen.ICE_CREAM_TRAY)
+    if not ice_low:
+        image.paste((240, 192, 174), kitchen.ICE_CREAM_TRAY)
     gold = (250, 201, 100)
     if yellow:
         image.paste(gold, (1056, 339, 1113, 391))
@@ -35,8 +36,13 @@ class RefillRecorded(Exception):
 
 
 class KitchenRestockTests(unittest.TestCase):
+    def test_ice_cream_long_press_stays_out_of_the_restock_key_batch(self):
+        image = frame('3', '4', 'e', ice_low=True)
+        self.assertEqual(kitchen._restock_lit_buttons(kitchen._rgb(image)), ['3', '4', 'e'])
+
     def play(self, frames, *, fail_key=None):
         captures = iter([frames[0], *frames])
+        last = frames[-1]
         self.events, self.held = [], set()
         self.now = 0.
 
@@ -44,9 +50,14 @@ class KitchenRestockTests(unittest.TestCase):
             self.now += seconds
 
         def capture():
-            self.assertFalse(self.held, '补货键须先释放，再识别下一帧')
+            self.assertFalse(self.held - {'1'}, '3/4/E 补货键须先释放，再识别下一帧')
             sleep(.02)
-            return 1, (next(captures), (0, 0), 1)
+            nonlocal last
+            try:
+                last = next(captures)
+            except StopIteration:
+                pass
+            return 1, (last, (0, 0), 1)
 
         def down(key, **_):
             self.events.append(('down', key))
@@ -80,8 +91,12 @@ class KitchenRestockTests(unittest.TestCase):
         final = frame(panel=False, yellow=False, full=True)
         result = self.play([cooking, frame('3', '4', 'e'), frame('4'), auto_switch, final])
         self.assertIn('-stocked-', result)
-        self.assertEqual(self.events, [('tap', 'r'), ('down', '3'), ('down', '4'), ('down', 'e'),
-                                       ('up', 'e'), ('up', '4'), ('up', '3'), ('down', '4'), ('up', '4')])
+        self.assertEqual(self.events, [
+            ('tap', 'r'),
+            ('down', '3'), ('down', '4'), ('down', 'e'),
+            ('up', 'e'), ('up', '4'), ('up', '3'),
+            ('down', '4'), ('up', '4'),
+        ])
 
     def test_gray_buttons_leave_once_without_retrying_the_four_refill_rounds(self):
         gray = frame()
@@ -89,11 +104,11 @@ class KitchenRestockTests(unittest.TestCase):
         self.assertIn('-stock-partial-', result)
         self.assertEqual(self.events, [('tap', 'r')])
 
-    def test_button_that_stays_lit_has_a_retry_limit(self):
+    def test_button_that_stays_lit_does_not_block_for_four_rounds(self):
         stuck = frame('e')
         result = self.play([stuck] * 5 + [frame(panel=False, yellow=False)])
         self.assertIn('-stock-partial-', result)
-        self.assertEqual(self.events, [('down', 'e'), ('up', 'e')] * 4 + [('tap', 'r')])
+        self.assertEqual(self.events, [('down', 'e'), ('up', 'e'), ('tap', 'r')])
 
     def test_interruption_releases_each_held_key(self):
         result = self.play([frame('3', '4', 'e')] * 2, fail_key='4')
