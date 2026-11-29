@@ -398,6 +398,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
     def start_local_game(starrail):
         nonlocal started_local_process
         resolution = get_ui_profile(cfg).resolution
+        auto_set_resolution = game_option_enabled(cfg, "auto_set_resolution_enable")
 
         def switch_to_window():
             pause_ctl.checkpoint()
@@ -405,7 +406,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
 
         def check_local_resolution():
             try:
-                starrail.check_resolution(*resolution)
+                starrail.check_resolution(*resolution, auto_resize=auto_set_resolution)
             except (GameWindowLost, InputInterrupted):
                 raise
             except (OSError, RuntimeError) as error:
@@ -418,7 +419,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
             switched = True
         if not switched:
             try:
-                if game_option_enabled(cfg, "auto_set_resolution_enable"):
+                if auto_set_resolution:
                     starrail.change_resolution(*resolution)
                     starrail.change_auto_hdr("disable")
 

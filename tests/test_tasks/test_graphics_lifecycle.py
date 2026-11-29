@@ -57,10 +57,12 @@ def test_pc_local_start_uses_profile_resolution(startup, already_running):
 
     if already_running:
         controller.change_resolution.assert_not_called()
-        controller.check_resolution.assert_called_once_with(*resolution)
+        controller.check_resolution.assert_called_once_with(*resolution, auto_resize=True)
     else:
         controller.change_resolution.assert_called_once_with(*resolution)
-        assert controller.check_resolution.call_args_list == [call(*resolution), call(*resolution)]
+        assert controller.check_resolution.call_args_list == [
+            call(*resolution, auto_resize=True), call(*resolution, auto_resize=True),
+        ]
 
 
 def test_start_recognizes_task_screen_before_generic_navigation(startup, monkeypatch):
