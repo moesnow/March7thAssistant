@@ -7,7 +7,7 @@ import re
 import sys
 import threading
 import time
-from collections import Counter, deque
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -566,36 +566,6 @@ def _counter_position(x: float) -> int:
     return min(range(len(COUNTER_DROPS)), key=lambda index: abs(COUNTER_DROPS[index][0] - x))
 
 
-def _idle_recipe(stored: tuple[Order, ...], recent: deque[Recipe], skipped=frozenset()) -> Recipe | None:
-    recipes = [plate.recipe for plate in stored]
-    if len(recipes) >= len(COUNTER_DROPS) + 1:
-        return None
-    if recipes.count(PARFAIT) < PARFAIT_RESERVE:
-        return PARFAIT
-    if UNKNOWN_PLATE in recipes or len(recipes) - recipes.count(PARFAIT) >= 2:
-        return None
-    choices = [recipe for recipe, _ in Counter(recent).most_common()]
-    choices.extend((TRIPLE_TOFU, TRIPLE_SCOOP))
-    return next((recipe for recipe in choices if recipe not in recipes and recipe not in skipped), None)
-
-
-def _counter_can_store(stored: tuple[Order, ...], recipe: Recipe) -> bool:
-    return recipe == PARFAIT or all(plate.recipe not in (recipe, UNKNOWN_PLATE) for plate in stored)
-
-
-def _counter_signature(image: Image.Image, plate: Order) -> np.ndarray:
-    x, y = round(plate.x * REFERENCE_WIDTH), round(plate.y * REFERENCE_HEIGHT)
-    hsv = cv2.cvtColor(_rgb(image)[y - 54:y + 25, x - 52:x + 52], cv2.COLOR_RGB2HSV)
-    hue, saturation, value = hsv.transpose(2, 0, 1)
-    masks = (
-        (hue > 6) & (hue < 35) & (saturation > 108) & (value > 130),
-        ((hue < 18) | (hue > 165)) & (saturation > 30) & (saturation < 127) & (value > 193),
-        (hue > 93) & (hue < 132) & (saturation > 100) & (value < 190),
-        ((hue < 10) | (hue > 169)) & (saturation > 145) & (value > 110),
-    )
-    return np.stack([cv2.resize(mask.astype("float32"), (8, 6), interpolation=cv2.INTER_AREA) for mask in masks])
-
-
 def _counter_stock(image: Image.Image, third: bool) -> tuple[Order, ...]:
     parfaits = tuple(Order(x, y) for x, y in _counter_parfaits(image))
     if not third:
@@ -816,7 +786,8 @@ def run_shift(
             if _in_service(rgb):
                 if first_missing is not None:
                     log_progress("service-resumed", "营业画面恢复")
-                update_mixer(frame[0], rgb)
+                if not mixer_suspended:
+                    update_mixer(frame[0], rgb)
                 return frame
             if first_missing is None:
                 first_missing = frame[0]
@@ -1050,6 +1021,17 @@ def run_shift(
             raise StepUnconfirmed("拖拽未发送")
 
     def discard_stalled_plate(snapshot):
+        nonlocal mixer_suspended
+        mixer_suspended = True
+        try:
+            if mixer_thread:
+                mixer_stop.set()
+                mixer_thread.join()
+            drag_plate_to_bin(snapshot)
+        finally:
+            mixer_suspended = False
+
+    def drag_plate_to_bin(snapshot):
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
         start, probe = auto._window_points(PREP_PLATE, (.65, .84))
 
@@ -1064,6 +1046,7 @@ def run_shift(
         if auto.mouse_down(*start) is False:
             raise StepUnconfirmed("未能拿起卡住的盘子")
         dropped = False
+        frame = snapshot
         try:
             if auto.mouse_move(*probe) is False:
                 raise StepUnconfirmed("未能拖出垃圾桶")
@@ -1084,6 +1067,7 @@ def run_shift(
                 dropped = True
                 break
             if not dropped:
+                record("discard-bin-not-visible", frame[0])
                 raise StepUnconfirmed("拖起盘子后未确认垃圾桶")
         finally:
             try:
@@ -1096,30 +1080,9 @@ def run_shift(
         image = wait_for(lambda frame: not _has_prep_ingredients(frame), "未确认制作位已清空", 1.5)
         record("discarded-stalled-plate", image)
 
-    counter_recipes: dict[int, tuple[Recipe, np.ndarray]] = {}
-
-    def read_counter(image):
-        plates = []
-        for plate in _counter_stock(image, third):
-            position = _counter_position(plate.x)
-            saved = counter_recipes.get(position)
-            if saved is not None:
-                recipe, signature = saved
-                if plate.recipe != recipe:
-                    difference = np.abs(_counter_signature(image, plate) - signature)
-                    if difference.mean() < .05 and (difference > .28).mean() < .12:
-                        confirmed = recipe if plate.recipe == UNKNOWN_PLATE else UNKNOWN_PLATE
-                        plate = Order(plate.x, plate.y, confirmed)
-                    elif plate.recipe != UNKNOWN_PLATE:
-                        counter_recipes.pop(position, None)
-            plates.append(plate)
-        return tuple(plates)
-
-    def store_plate(snapshot, stored, target, recipe):
-        if third and not prep_matches(snapshot[0], recipe):
-            raise StepUnconfirmed("暂存位的餐品和待存成品不一致")
-        if not _counter_can_store(read_counter(snapshot[0]), recipe):
-            raise StepUnconfirmed("小桌板已有同款组合")
+    def store_parfait(snapshot, stored, target):
+        if third and not prep_matches(snapshot[0], PARFAIT):
+            raise StepUnconfirmed("未确认暂存位是标准芭菲")
         drag(snapshot, PREP_PLATE, target)
         position = _counter_position(target[0])
 
@@ -1128,17 +1091,14 @@ def run_shift(
             if len(plates) <= len(stored) or (third and _has_prep_ingredients(frame)):
                 return False
             return any(_counter_position(plate.x) == position and (
-                plate.recipe == recipe or (recipe != PARFAIT and plate.recipe == UNKNOWN_PLATE)
+                plate.recipe == PARFAIT
             ) for plate in plates)
 
         image = wait_for(
             new_plate_in_slot,
             "未确认成品已放到小桌板", 1.4,
         )
-        if recipe != PARFAIT:
-            plate = next(plate for plate in _counter_stock(image, third) if _counter_position(plate.x) == position)
-            counter_recipes[position] = (recipe, _counter_signature(image, plate))
-        record(f"stored-{_recipe_text(recipe)}", image)
+        record(f"stored-{PARFAIT}", image)
         return image
 
     def deliver(order, snapshot, before_count, start, start_parfait):
@@ -1149,7 +1109,7 @@ def run_shift(
         if from_counter:
             position = _counter_position(start[0])
             snapshot = refresh()
-            source = next((plate for plate in read_counter(snapshot[0]) if (
+            source = next((plate for plate in _counter_stock(snapshot[0], third) if (
                 _counter_position(plate.x) == position and plate.recipe == order.recipe
             )), None)
             if source is None:
@@ -1170,7 +1130,7 @@ def run_shift(
             if remaining != before_count - 1:
                 return False
             if from_counter:
-                return all(_counter_position(plate.x) != position for plate in read_counter(frame))
+                return all(_counter_position(plate.x) != position for plate in _counter_stock(frame, third))
             if isinstance(order.recipe, tuple):
                 return _prep_stack_recipe(frame) != order.recipe
             if order.recipe == TRIPLE_TOFU:
@@ -1224,13 +1184,13 @@ def run_shift(
     blocked_plate = False
     discard_failures = 0
     idle_plate_since = 0.0
-    recent_combos = deque(maxlen=16)
-    visible_combos = set()
+    orphaned_since = None
     unknown_slots = set()
     delivered = 0
     grill_attempt = 0.0
     cooked_fish = set()
     mixer_thread = None
+    mixer_suspended = False
     mixer_stop = threading.Event()
     mixer_errors = []
     mixer_ready = "制作完成" in _read_label(image, MIXER_LABEL)
@@ -1245,7 +1205,7 @@ def run_shift(
 
     def park_ready(snapshot, stored, counter_drop, start_next):
         nonlocal ready, scoop_count, mixed_steps, mixed_contents
-        image = store_plate(snapshot, stored, counter_drop, ready)
+        image = store_parfait(snapshot, stored, counter_drop)
         ready = None
         scoop_count = 0
         mixed_steps = 0
@@ -1362,6 +1322,7 @@ def run_shift(
             if was_making_parfait:
                 advance_parfait(image)
             orders = read_orders(image)
+            ordered_recipes = {order.recipe for order in orders}
             resumable_recipe = None
             if third and ready is None and preparing is None and not was_making_parfait and not _is_restock_mode(image):
                 visible = _prep_stack_recipe(image, partial=True)
@@ -1374,10 +1335,11 @@ def run_shift(
                         None,
                     )
                 recovered = _finished_prep_recipe(image)
-                if resumable_recipe is None and (
-                    not isinstance(recovered, tuple) or any(order.recipe == recovered for order in orders)
-                ):
-                    ready = recovered
+                if resumable_recipe is None and recovered is not None:
+                    if recovered == PARFAIT or recovered in ordered_recipes:
+                        ready = recovered
+                    else:
+                        blocked_plate = True
                 if ready is not None:
                     blocked_plate = False
                     idle_plate_since = 0.0
@@ -1414,7 +1376,19 @@ def run_shift(
                     ready = None
             elif ready and _pink_ratio(image, PARFAIT_PLATE) < .20:
                 ready = None
-            stored = read_counter(image)
+            special_plate = preparing or (ready if ready != PARFAIT else None)
+            if special_plate is not None and special_plate not in ordered_recipes:
+                if orphaned_since is None:
+                    orphaned_since = seen_at
+                elif seen_at - orphaned_since >= 1:
+                    ready = preparing = mixed_contents = None
+                    scoop_count = mixed_steps = discard_failures = 0
+                    blocked_plate = _has_prep_ingredients(image)
+                    orphaned_since = None
+                    log_progress("abandoned-combination", _recipe_text(special_plate))
+            else:
+                orphaned_since = None
+            stored = _counter_stock(image, third)
             counter_drop = _free_counter_drop(tuple((plate.x, plate.y) for plate in stored))
             portions = Counter(plate.recipe for plate in stored)
             parfaits_on_counter = portions[PARFAIT]
@@ -1423,9 +1397,6 @@ def run_shift(
                 log_progress("opening-stock-ready" if parfaits_on_counter >= PARFAIT_RESERVE else "opening-stock-timeout")
             if ready is not None:
                 portions[ready] += 1
-            positions = {_counter_position(plate.x) for plate in stored}
-            for position in counter_recipes.keys() - positions:
-                del counter_recipes[position]
             red, blue, tofu = _stock_ratios(image)
             if _is_restock_mode(image):
                 if available("restock"):
@@ -1437,22 +1408,12 @@ def run_shift(
             rgb = _rgb(image)
             slots = sorted(groups, key=lambda slot: (arrivals[slot], _customer_patience(rgb, slot)))
             if third:
-                current_combos = {
-                    (slot, order.recipe) for slot, items in groups.items()
-                    for order in items if _is_plated(order.recipe) and order.recipe != PARFAIT
-                }
-                for slot in slots:
-                    for order in groups[slot]:
-                        identity = (slot, order.recipe)
-                        if identity in current_combos and identity not in visible_combos:
-                            recent_combos.append(order.recipe)
                 unresolved = {_customer_slot(order) for order in orders if order.recipe == UNKNOWN_PLATE}
                 unknown_slots.intersection_update(unresolved)
                 if unresolved - unknown_slots and available("order-unknown"):
                     record("unrecognized-combination", image)
                     retry_after["order-unknown"] = time.monotonic() + 5
                     unknown_slots.update(unresolved)
-                visible_combos = current_combos
             pending_plate = None
             pending_tofu = any(order.recipe == "油豆腐" for order in orders)
             for slot in slots:
@@ -1466,18 +1427,21 @@ def run_shift(
                         pending_plate = recipe
             idle = not any(order.recipe != UNKNOWN_PLATE and order.recipe not in skipped_recipes for order in orders)
             fruit_low = red < .18 or blue < .28
-            idle_recipe = (_idle_recipe(stored, recent_combos, skipped_recipes) if third else PARFAIT) if idle and not ready else None
             demand = preparing or resumable_recipe or pending_plate
             reserve_needed = not single_order and counter_drop is not None and parfaits_on_counter < PARFAIT_RESERVE
             prioritize_reserve = reserve_needed and (
                 opening_stock or (not fruit_low and parfaits_on_counter == 0 and available("reserve-priority"))
             )
             reserve_recipe = PARFAIT if reserve_needed else None
-            desired = preparing or resumable_recipe or (PARFAIT if prioritize_reserve else demand) or reserve_recipe or idle_recipe
-            can_start_parfait = ready is None and not blocked_plate and not fruit_low
+            desired = preparing or resumable_recipe or (PARFAIT if prioritize_reserve else demand) or reserve_recipe
+            can_start_parfait = ready is None and orphaned_since is None and not blocked_plate and not fruit_low
             start_parfait = can_start_parfait and desired == PARFAIT
+            fish_for_combo = 0
+            if isinstance(desired, tuple) and ready is None and orphaned_since is None and not blocked_plate:
+                ingredients_left = desired[mixed_steps:] if mixed_recipe == desired and preparing else desired
+                fish_for_combo = ingredients_left.count(FISH)
             if ready == PARFAIT and reserve_needed and available("store") and (
-                opening_stock or not any(order.recipe == PARFAIT for order in orders)
+                opening_stock or PARFAIT not in ordered_recipes
             ):
                 start_next = (
                     parfaits_on_counter + 1 < PARFAIT_RESERVE and not fruit_low
@@ -1499,7 +1463,7 @@ def run_shift(
                         else:
                             start = (plate.x, plate.y) if plate else None
                     elif order.recipe == "鲷鱼烧":
-                        ready_fish = next((i for i in sorted(cooked_fish) if grill[i] != "empty"), None)
+                        ready_fish = min(cooked_fish) if len(cooked_fish) > fish_for_combo else None
                         start = (GRILL_CENTERS[ready_fish] / REFERENCE_WIDTH, .611) if ready_fish is not None else None
                     else:
                         start = (.702, .635) if tofu >= .12 else None
@@ -1515,14 +1479,11 @@ def run_shift(
                         delivered += 1
                         if order.recipe == "鲷鱼烧":
                             cooked_fish.discard(ready_fish)
-                        if _is_plated(order.recipe):
-                            if start == PREP_PLATE:
-                                ready = None
-                                scoop_count = 0
-                                mixed_steps = 0
-                                mixed_contents = None
-                            else:
-                                counter_recipes.pop(_counter_position(start[0]), None)
+                        if start == PREP_PLATE:
+                            ready = None
+                            scoop_count = 0
+                            mixed_steps = 0
+                            mixed_contents = None
                         if len(groups[slot]) == 1:
                             arrivals.pop(slot, None)
                             if single_order:
@@ -1534,6 +1495,9 @@ def run_shift(
             if handled:
                 continue
             if parfait_stage is not None:
+                continue
+            if orphaned_since is not None:
+                time.sleep(.12)
                 continue
             if blocked_plate and ready is None and discard_failures < 2 and available("discard"):
                 if attempt("discard", "discard", discard_stalled_plate, snapshot, retry_delay=2):
@@ -1552,9 +1516,7 @@ def run_shift(
                 keys(*(["q"] * grill.count("empty")))
                 grill_attempt = time.monotonic() + 1
                 continue
-            if (ready and (idle or pending_plate not in (None, ready) or (ready == PARFAIT and reserve_needed))
-                    and counter_drop is not None
-                    and _counter_can_store(stored, ready) and available("store")):
+            if ready == PARFAIT and reserve_needed and available("store"):
                 attempt("store", "store", park_ready, snapshot, stored, counter_drop, False)
                 continue
             needs_fruit = desired == PARFAIT and not ready and fruit_low

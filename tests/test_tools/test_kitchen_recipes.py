@@ -1,5 +1,4 @@
 import unittest
-from collections import deque
 from itertools import product
 
 import cv2
@@ -9,17 +8,11 @@ from PIL import Image
 from tools.kitchen import (
     COUNTER_DROPS,
     PARFAIT,
-    PREP_PLATE,
     REFERENCE_HEIGHT,
     REFERENCE_WIDTH,
-    TRIPLE_SCOOP,
-    UNKNOWN_PLATE,
-    Order,
-    _counter_can_store,
     _counter_fruit,
     _finished_prep_recipe,
     _free_counter_drop,
-    _idle_recipe,
 )
 from tools.kitchen_recipes import FISH, SCOOP, TOFU, stacked_ingredients
 
@@ -40,28 +33,9 @@ class KitchenRecipeTests(unittest.TestCase):
                 hsv[4:23, 45:74] = (19, 190, 245)
                 self.assertEqual(stacked_ingredients(hsv, 111), ())
 
-    def test_idle_stock_fills_two_parfaits_and_two_combinations(self):
-        mixed = (TOFU, FISH, TOFU)
-        recent = deque([mixed, mixed, TRIPLE_SCOOP])
-        first, second = tuple(Order(*point) for point in COUNTER_DROPS[:2])
-        third = Order(*COUNTER_DROPS[2], mixed)
-
-        self.assertEqual(_idle_recipe((first,), recent), PARFAIT)
-        self.assertEqual(_idle_recipe((first, second), recent), mixed)
-        self.assertEqual(_idle_recipe((first, second, third), recent), TRIPLE_SCOOP)
-        self.assertIsNone(_idle_recipe((first, second, third, Order(*PREP_PLATE, TRIPLE_SCOOP)), recent))
+    def test_counter_drops_only_use_empty_slots(self):
+        self.assertEqual(_free_counter_drop(COUNTER_DROPS[:2]), COUNTER_DROPS[2])
         self.assertIsNone(_free_counter_drop(COUNTER_DROPS))
-
-    def test_only_parfait_can_be_stored_twice(self):
-        rare = (TOFU, SCOOP)
-        first, second = tuple(Order(*point) for point in COUNTER_DROPS[:2])
-        stored = (first, second, Order(*COUNTER_DROPS[2], rare))
-        self.assertTrue(_counter_can_store(stored, PARFAIT))
-        self.assertFalse(_counter_can_store(stored, rare))
-        self.assertTrue(_counter_can_store(stored, TRIPLE_SCOOP))
-        unknown = (first, second, Order(*COUNTER_DROPS[2], UNKNOWN_PLATE))
-        self.assertFalse(_counter_can_store(unknown, rare))
-        self.assertIsNone(_idle_recipe(unknown, deque([rare])))
 
     def test_blue_plate_with_strawberry_color_still_needs_blueberries(self):
         hsv = np.zeros((134, 170, 3), dtype=np.uint8)
