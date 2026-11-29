@@ -15,7 +15,6 @@ from app.common.theme_assets import application_icon_path
 from app.common.accent import EVERNIGHT_RED, MARCH7TH_PINK
 from app.common.window_icon import set_application_icon
 from app.components.evey_animation import EveyAnimation
-from app.overview.style import animations_enabled
 from module.config import cfg
 from tests.test_app.test_language_switch import window, switch_language
 
@@ -117,7 +116,7 @@ def test_greeting_background_crossfades_at_midpoint_below_text_and_buttons(windo
     intro.timeline.setCurrentTime(intro.DURATION_MS // 2)
     fade.animation.pause()
     assert mascot._pixmap.cacheKey() not in (0, march7th)
-    assert (mascot.animation.state() == mascot.animation.State.Running) == animations_enabled()
+    assert mascot.animation.state() == mascot.animation.State.Running  # 测试里「显示动画」固定为开启，见 conftest
     assert fade.isVisible() and fade.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     assert greeting._mode() == "evernight"
     layers = greeting.children()

@@ -29,6 +29,19 @@ def _use_compiled_locales(compiled_locales):
     localization.load_language(language)
 
 
+@pytest.fixture(autouse=True)
+def _system_animations_enabled(monkeypatch):
+    """「显示动画」跟随 Windows 系统设置，CI 机器和开发机可能不同，测试里一律按开启处理。
+
+    要测关闭动画的用例，在用例里再 monkeypatch 对应模块的 animations_enabled。
+    """
+    from app.overview import greeting, style
+    from app.run import stepper
+    from app.setup import dialog
+    for module in (style, greeting, stepper, dialog):
+        monkeypatch.setattr(module, "animations_enabled", lambda: True)
+
+
 @pytest.fixture
 def page_config(tmp_path, monkeypatch):
     """Load a real YAML into the same singleton used by existing cards."""

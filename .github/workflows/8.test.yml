@@ -92,6 +92,9 @@ jobs:
             pytest-args: tests --ignore=tests/test_app
 
     env:
+      # 漏写 encoding 时发出 EncodingWarning，pyproject.toml 把项目代码里的这类警告当作错误，
+      # 这样 CI 的 Windows（cp1252）和中文 Windows（cp936）不会出现「只在一边失败」。
+      PYTHONWARNDEFAULTENCODING: "1"
       # 翻译目录由上面的 i18n 作业检查一次，这里不再重复；顺便列出最慢的用例，便于发现变慢的测试。
       PYTEST_ADDOPTS: --durations=20 --deselect tests/test_module/test_i18n_catalog.py::TestCatalogs::test_check_no_error
 

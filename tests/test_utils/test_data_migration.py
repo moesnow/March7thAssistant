@@ -143,7 +143,7 @@ def test_active_process_defers(install, monkeypatch, busy):
     if busy == "gui":
         monkeypatch.setattr(migration, "is_gui_running", lambda path: True)
     else:
-        (install / "logs/runs/active.json").write_text(json.dumps({"pid": os.getpid()}))
+        (install / "logs/runs/active.json").write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
     assert start(install, monkeypatch)["status"] == "deferred"
     assert paths.layout().mode == "legacy"
     assert all((install / name).exists() for name in ALL)
@@ -153,9 +153,9 @@ def test_new_wins_and_old_files_are_retained(install, monkeypatch):
     populate(install, ALL)
     new = install / paths.USERDATA
     new.mkdir()
-    (new / paths.CONFIG).write_text("new: 1")
+    (new / paths.CONFIG).write_text("new: 1", encoding="utf-8")
     start(install, monkeypatch)
-    assert (new / paths.CONFIG).read_text() == "new: 1"
+    assert (new / paths.CONFIG).read_text(encoding="utf-8") == "new: 1"
     retained, = (new / "backup").glob("旧位置残留_*")
     assert all((retained / name).is_file() for name in ALL if not name.endswith(".acc"))
     assert not list((new / "backup").rglob("*.acc"))
@@ -300,9 +300,9 @@ def test_non_windows_startup_only_selects_paths(install, monkeypatch, caplog, pl
     if scenario in ("both", "pending", "interrupted"):
         populate(new, [paths.CONFIG])
     if scenario == "pending":
-        (new / migration.RECORD).write_text(json.dumps({"phase": "ready", "pending": ["logs"], "notice": "success"}))
+        (new / migration.RECORD).write_text(json.dumps({"phase": "ready", "pending": ["logs"], "notice": "success"}), encoding="utf-8")
     if scenario == "interrupted":
-        (new / migration.RECORD).write_text(json.dumps({"phase": "moving"}))
+        (new / migration.RECORD).write_text(json.dumps({"phase": "moving"}), encoding="utf-8")
 
     def tree():
         return {p.relative_to(install): (p.read_bytes(), p.stat().st_mtime_ns) if p.is_file() else None
@@ -366,7 +366,7 @@ def test_timeout_during_backup_pins_old_layout(install, monkeypatch):
     assert outcomes[0][0].mode == "legacy"
     assert all((install / n).is_file() for n in ALL)
     for pin in (install / "userdata/backup").glob(".in-use-*.json"):
-        pin.write_text('{"pid": -1, "created": null}')
+        pin.write_text('{"pid": -1, "created": null}', encoding="utf-8")
     assert start(install, monkeypatch)["status"] == "success"
 
 

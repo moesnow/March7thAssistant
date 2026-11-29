@@ -174,7 +174,7 @@ def test_migrate_from_old_mount_and_protect_updater(tmp_path, monkeypatch):
     store.write("111", data((3,), uid="111"))
     old = {p.name: p.read_bytes() for p in store.directory.iterdir()}
     config = layout.path(paths.CONFIG)
-    config.write_text("setting: true\n")
+    config.write_text("setting: true\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(paths, "_layout", layout)
     engine = UpdateEngine(logger=Mock())

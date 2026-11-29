@@ -374,7 +374,7 @@ def test_module_import_does_not_initialize_logger():
     from pathlib import Path
 
     code = "import sys, utils.pause; print('module.logger' in sys.modules, 'module.config' in sys.modules)"
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                            cwd=str(Path(__file__).resolve().parents[2]), timeout=60)
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", cwd=str(Path(__file__).resolve().parents[2]), timeout=60)
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["False", "False"]

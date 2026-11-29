@@ -64,7 +64,7 @@ def test_dialog_failure_logs_and_exits(marker_root, ui):
 
 
 def test_marker_failure_keeps_running_and_tells_user(marker_root, ui):
-    marker_dir(marker_root).write_text("")  # 同名文件占位，makedirs 必然失败
+    marker_dir(marker_root).write_text("", encoding="utf-8")  # 同名文件占位，makedirs 必然失败
     window = MagicMock()
     owner = MagicMock(window=MagicMock(return_value=window))
 

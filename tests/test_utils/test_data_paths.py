@@ -1,5 +1,6 @@
 import ast
 import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -160,19 +161,34 @@ def test_page_ids_do_not_exempt_file_access(relative, declaration):
     assert not any(error.startswith(f'{relative}:1:') for error in errors)
 
 
+def _python_sources():
+    """会进入仓库的 Python 文件。
+
+    本机 .gitignore 和 .git/info/exclude 排除的目录（例如个人调试工具）不参与检查，
+    否则同一份代码会在开发机上失败、在 CI 上通过。没有 git 时退回遍历目录。
+    """
+    try:
+        listed = subprocess.run(
+            ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '*.py', '*.pyw'],
+            cwd=ROOT, capture_output=True, check=True,
+        ).stdout.decode('utf-8').split('\0')
+    except (OSError, subprocess.CalledProcessError):
+        listed = []
+        for directory, folders, files in os.walk(ROOT):
+            folders[:] = [d for d in folders if not d.startswith('.') and d != '__pycache__']
+            listed += [Path(directory, f).relative_to(ROOT).as_posix() for f in files if f.endswith(('.py', '.pyw'))]
+    for relative in listed:
+        parts = relative.split('/')
+        # Ignore hidden tooling dirs and generated files, including pytest's private working directory.
+        if not relative or parts[0] in EXCLUDED_TREES or any(p.startswith('.') or p == '__pycache__' for p in parts[:-1]):
+            continue
+        if relative not in EXCLUDED_FILES and (ROOT / relative).is_file():
+            yield relative
+
+
 def test_runtime_uses_central_paths():
     errors = []
-    for directory, folders, files in os.walk(ROOT):
-        # Ignore hidden tooling dirs and generated files, including pytest's private working directory.
-        folders[:] = [d for d in folders if not d.startswith('.') and d != '__pycache__'
-                      and not (Path(directory) == ROOT and d in EXCLUDED_TREES)]
-        for filename in files:
-            if not filename.endswith(('.py', '.pyw')):
-                continue
-            path = Path(directory, filename)
-            relative = path.relative_to(ROOT).as_posix()
-            if relative in EXCLUDED_FILES:
-                continue
-            source = path.read_text(encoding='utf-8-sig')
-            errors.extend(_unmanaged_paths(source, relative))
+    for relative in _python_sources():
+        source = (ROOT / relative).read_text(encoding='utf-8-sig')
+        errors.extend(_unmanaged_paths(source, relative))
     assert not errors, '\n' + '\n'.join(errors)

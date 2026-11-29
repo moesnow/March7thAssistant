@@ -78,7 +78,7 @@ def test_settings_and_migration_notices(qtbot, tmp_path, monkeypatch):
         bar.close()
         failed = tmp_path / "old"
         failed.mkdir()
-        (failed / paths.CONFIG).write_text("[]")
+        (failed / paths.CONFIG).write_text("[]", encoding="utf-8")
         monkeypatch.delenv(paths.SESSION_ENV)
         failure = data_migration.initialize(failed)
         assert failure["status"] == "failed"
