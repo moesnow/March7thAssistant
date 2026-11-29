@@ -37,12 +37,12 @@ def fish_orders(image: Image.Image, *, hsv: np.ndarray | None = None) -> tuple[t
     return tuple(sorted(result))
 
 
-def grill_states(image: Image.Image) -> tuple[str, ...]:
+def grill_states(image: Image.Image | np.ndarray) -> tuple[str, ...]:
     """返回四个烤位状态，只有看到星光时才报告 ready。
 
     星光会闪烁，调用方应在同一条鱼仍在烤位时保留已确认的 ready 状态。
     """
-    hsv = _hsv(image)
+    hsv = cv2.cvtColor(image, cv2.COLOR_RGB2HSV) if isinstance(image, np.ndarray) else _hsv(image)
     states = []
     for x in GRILL_CENTERS:
         hue, saturation, value = hsv[419:461, x - 24:x + 24].transpose(2, 0, 1)
