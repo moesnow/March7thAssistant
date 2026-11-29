@@ -333,6 +333,7 @@ def test_languages_themes_and_sizes(panel, qtbot, compiled_locales, lang, monkey
         localization.load_language(original)
 
 
+@pytest.mark.full_window
 @pytest.mark.skipif(sys.platform != "win32", reason="首次本地客户端配置")
 def test_full_window_from_disclaimer_to_saved_setup(qtbot, isolated_layout, tmp_path, monkeypatch):
     from app import main_window as main

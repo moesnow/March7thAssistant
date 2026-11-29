@@ -455,6 +455,7 @@ def test_unavailable_saved_theme_keeps_the_unlocked_option(unavailable_evernight
     assert cfg.get_value('evernight_unlocked') is True
 
 
+@pytest.mark.macos  # 标题栏装饰在 macOS 上对齐原生红绿灯按钮
 def test_evey_artwork_positions_preserve_controls(window, qtbot, monkeypatch, tmp_path):
     from PySide6.QtCore import QRect
     monkeypatch.setattr(cfg, 'set_value', Mock(side_effect=lambda key, value: cfg.config.__setitem__(key, value)))
@@ -954,6 +955,7 @@ def test_shell_group_rebuilds_for_each_icon_and_restores_original_identity(qtbot
     assert owner._taskbar_properties.store is None
 
 
+@pytest.mark.full_window
 def test_locked_session_does_not_decode_evernight_artwork(qtbot, monkeypatch, request):
     from app.common import evernight_artwork as artwork
     from app.components import evey_animation
@@ -995,6 +997,7 @@ def test_locked_session_does_not_decode_evernight_artwork(qtbot, monkeypatch, re
         artwork.evernight_artwork.cache_clear()
 
 
+@pytest.mark.full_window
 def test_unreadable_optional_icon_leaves_ordinary_app_usable(qtbot, monkeypatch, request, tmp_path):
     from app.common import evernight_artwork as artwork
 

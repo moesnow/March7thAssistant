@@ -124,6 +124,8 @@
 
 需要目视检查界面或调试窗口焦点时，使用 `uv run pytest --show-ui`；也可指定文件，例如 `uv run pytest tests/test_app/test_update_dialog.py --show-ui`。
 
+会新建真实主窗口的测试带有 `full_window` 标记，单个就要几秒。改动不涉及主窗口时，可以先用 `uv run pytest -m "not full_window"` 跑其余部分。
+
 ---
 
 ### 2. 提交信息（Commit Message）规范
