@@ -8,14 +8,18 @@ from PIL import Image
 
 from tools.kitchen import (
     COUNTER_DROPS,
+    Order,
     PARFAIT,
     REFERENCE_HEIGHT,
     REFERENCE_WIDTH,
     TRIPLE_FISH,
+    TRIPLE_SCOOP,
+    UNKNOWN_PLATE,
     _counter_fruit,
     _counter_plan,
     _finished_prep_recipe,
     _is_assisted_cooking,
+    _surplus_counter_plate,
 )
 from tools.kitchen_recipes import FISH, SCOOP, TOFU, stacked_ingredients
 
@@ -48,6 +52,20 @@ class KitchenRecipeTests(unittest.TestCase):
             self.assertFalse(_is_assisted_cooking(image, rgb))
             self.assertTrue(_is_assisted_cooking(image, rgb))
             self.assertFalse(_is_assisted_cooking(image, rgb))
+
+    def test_full_counter_only_discards_a_plate_beyond_current_demand(self):
+        scoop_tofu = (TOFU, SCOOP)
+        fish_tofu = (TOFU, FISH, TOFU)
+        left, middle, right = (
+            Order(*point, recipe) for point, recipe in zip(COUNTER_DROPS, (scoop_tofu, scoop_tofu, fish_tofu))
+        )
+        waiting = (Order(.91, .29, scoop_tofu), Order(.91, .42, TRIPLE_SCOOP), Order(.48, .29))
+        self.assertEqual(_surplus_counter_plate((left, middle, right), waiting, PARFAIT), right)
+        self.assertEqual(_surplus_counter_plate((left, middle, right), waiting + (right,), PARFAIT), left)
+        self.assertIsNone(_surplus_counter_plate((left, right), waiting, PARFAIT))
+        self.assertIsNone(_surplus_counter_plate((left, middle, right), (left,), None))
+        unknown = tuple(Order(*point, UNKNOWN_PLATE) for point in COUNTER_DROPS)
+        self.assertIsNone(_surplus_counter_plate(unknown, waiting, PARFAIT))
 
     def test_blue_plate_with_strawberry_color_still_needs_blueberries(self):
         hsv = np.zeros((134, 170, 3), dtype=np.uint8)
