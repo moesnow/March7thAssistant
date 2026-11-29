@@ -81,7 +81,8 @@ jobs:
             os: macos
             runner: macos-latest
             pytest-args: tests -m "not full_window or macos"
-          # Linux 只跑 x86：ARM64 只用于 Docker 镜像，纯 Python 逻辑与 x86 相同。
+          # Linux 只跑 x86：ARM64 只用于 Docker 镜像，纯 Python 逻辑与 x86 相同；
+          # 依赖在 ARM64 上能否安装和加载由 13.check_arm64_dependencies.yml 在依赖变化时检查。
           - name: linux, app
             os: linux
             runner: ubuntu-latest
