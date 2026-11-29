@@ -10,17 +10,23 @@ FISH = "鲷鱼烧"
 SCOOP = "冰淇淋球"
 
 
-def _three_fish_layout(fish: np.ndarray, width: int) -> bool:
+def _three_fish_layout(fish: np.ndarray, width: int, *, physical: bool) -> bool:
     # 上面两只横着相接，下面只剩中间的一只竖着。用占比容忍缩放时鱼的轮廓连在一起。
     rows = np.flatnonzero(fish.sum(axis=1) > .18 * width)
     cols = np.flatnonzero(fish.sum(axis=0) > .13 * width)
     if not len(rows) or not len(cols):
         return False
-    if not (.65 * width <= rows[-1] - rows[0] <= .85 * width and cols[-1] - cols[0] >= .89 * width):
+    height = rows[-1] - rows[0]
+    min_height = .43 if physical else .65
+    if not (min_height * width <= height <= .85 * width and cols[-1] - cols[0] >= .89 * width):
         return False
     start = rows[0]
-    upper = fish[start + int(.09 * width):start + int(.25 * width)]
-    lower = fish[start + int(.45 * width):start + int(.64 * width)]
+    if physical:
+        upper = fish[start + int(.16 * height):start + int(.42 * height)]
+        lower = fish[start + int(.64 * height):start + int(.89 * height)]
+    else:
+        upper = fish[start + int(.09 * width):start + int(.25 * width)]
+        lower = fish[start + int(.45 * width):start + int(.64 * width)]
     middle = fish.shape[1] // 2
     left = slice(middle - int(.44 * width), middle - int(.17 * width))
     center = slice(middle - int(.16 * width), middle + int(.16 * width))
@@ -80,8 +86,11 @@ def stacked_ingredients(
             and area > .055 * plate_width**2
         ):
             add_part(x, y, width, height, SCOOP)
-    if len(parts) < 3 and all(part[2] == FISH for part in parts) and _three_fish_layout(fish_mask > 0, plate_width):
-        return FISH, FISH, FISH
+    if len(parts) < 3 and all(part[2] == FISH for part in parts):
+        # 现场的蓝盘更宽，烤鱼背光处也比订单图标暗。
+        fish_outline = cv2.inRange(hsv, (4, 125, 133), (17, 255, 255)) if physical else fish_mask
+        if _three_fish_layout(fish_outline > 0, plate_width, physical=physical):
+            return FISH, FISH, FISH
     parts.sort(key=lambda item: -item[1])
     if len(parts) == 2:
         bottom, top = parts

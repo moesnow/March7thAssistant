@@ -10,9 +10,10 @@ from tools.kitchen import (
     PARFAIT,
     REFERENCE_HEIGHT,
     REFERENCE_WIDTH,
+    TRIPLE_FISH,
     _counter_fruit,
+    _counter_plan,
     _finished_prep_recipe,
-    _free_counter_drop,
 )
 from tools.kitchen_recipes import FISH, SCOOP, TOFU, stacked_ingredients
 
@@ -33,9 +34,10 @@ class KitchenRecipeTests(unittest.TestCase):
                 hsv[4:23, 45:74] = (19, 190, 245)
                 self.assertEqual(stacked_ingredients(hsv, 111), ())
 
-    def test_counter_drops_only_use_empty_slots(self):
-        self.assertEqual(_free_counter_drop(COUNTER_DROPS[:2]), COUNTER_DROPS[2])
-        self.assertIsNone(_free_counter_drop(COUNTER_DROPS))
+    def test_opening_reserve_has_a_fixed_right_slot_for_triple_fish(self):
+        left, middle, right = COUNTER_DROPS
+        self.assertEqual(_counter_plan(True), ((PARFAIT, left), (TRIPLE_FISH, right), (PARFAIT, middle)))
+        self.assertEqual(_counter_plan(False), ((PARFAIT, left), (PARFAIT, middle), (PARFAIT, right)))
 
     def test_blue_plate_with_strawberry_color_still_needs_blueberries(self):
         hsv = np.zeros((134, 170, 3), dtype=np.uint8)
@@ -89,3 +91,11 @@ class KitchenRecipeTests(unittest.TestCase):
         self.assertEqual(stacked_ingredients(hsv, 92), (FISH, FISH, FISH))
         hsv[50:] = (0, 0, 234)
         self.assertEqual(stacked_ingredients(hsv, 92), ())
+
+    def test_compact_three_fish_on_the_counter_needs_the_lower_fish(self):
+        hsv = np.full((93, 132, 3), (0, 0, 234), dtype=np.uint8)
+        hsv[13:41, 7:125] = (12, 140, 148)
+        hsv[40:74, 45:86] = (12, 140, 148)
+        self.assertEqual(stacked_ingredients(hsv, 120, physical=True), TRIPLE_FISH)
+        hsv[41:] = (0, 0, 234)
+        self.assertNotEqual(stacked_ingredients(hsv, 120, physical=True), TRIPLE_FISH)
