@@ -13,7 +13,7 @@
 import re
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .errors import AccountError
 
@@ -25,6 +25,8 @@ BOTTOM = (520, 760, 880, 320)  # 「点击进入」「开始游戏」
 CENTER = (400, 150, 1120, 800)  # 安全验证一类的弹窗
 TRIANGLE_X = 1198  # 登录框号码右侧的下拉三角；展开后同一列往下是各条记录的删除按钮
 ROW_CLICK_MAX_X = 940  # 点记录行时不越过登录框中线
+# 原尺寸识别时，星号旁边的数字偶尔被吞掉（155******22 认成 155*****2），这两块有号码时放大重认一次。
+ZOOM_AREAS = (DIALOG, BANNER)
 
 STARS = str.maketrans({c: "*" for c in "＊∗⁎✱✲✳※٭"})
 # OCR 容易认混的字，比对账号前两边都换成同一个：邮箱里的字母 o 常被认成 0，l、i 常被认成 1，点被认成逗号。
@@ -101,6 +103,11 @@ class Line:
     y: float
     w: float
     h: float
+    zoomed: str = ""  # 放大重认的读法，没有重认时为空
+
+    @property
+    def readings(self):
+        return (self.text, self.zoomed) if self.zoomed else (self.text,)
 
     @property
     def cx(self):
@@ -127,14 +134,42 @@ def find(lines, text, area=None, *, exact=False):
     return None
 
 
+def _looks_like_account(text):
+    text = clean(text)
+    return ("*" in text or "@" in text) and any(c.isalnum() for c in text)
+
+
 def accounts_in(lines):
     """登录框里像脱敏账号的行，从上到下。第一行是当前选中的账号。"""
-    found = []
-    for line in lines:
-        text = clean(line.text)
-        if line.inside(DIALOG) and ("*" in text or "@" in text) and "欢迎" not in text and any(c.isalnum() for c in text):
-            found.append(line)
+    found = [line for line in lines if line.inside(DIALOG) and _looks_like_account(line.text) and "欢迎" not in line.text]
     return sorted(found, key=lambda line: line.cy)
+
+
+def zoom_areas(lines):
+    """这一帧里有号码、要放大重认的区域。"""
+    return [area for area in ZOOM_AREAS if any(line.inside(area) and _looks_like_account(line.text) for line in lines)]
+
+
+def with_zoomed(lines, area, zoomed):
+    """把放大重认的读法记到区域里的号码行上，坐标仍用原来的。放大后一行可能拆成几段，同一行的从左到右拼起来。"""
+
+    def same_row(line, piece):
+        return (abs(piece.cy - line.cy) <= max(line.h, piece.h) / 2
+                and line.x - line.h <= piece.cx <= line.x + line.w + line.h)
+
+    merged = []
+    for line in lines:
+        if line.inside(area) and _looks_like_account(line.text):
+            text = "".join(piece.text for piece in sorted(zoomed, key=lambda piece: piece.x) if same_row(line, piece))
+            if _looks_like_account(text):
+                line = replace(line, zoomed=text)
+        merged.append(line)
+    return merged
+
+
+def shows_account(hint, line):
+    """这一行是不是这个账号。原尺寸和放大重认的读法有一个对上就算。"""
+    return any(same_account(hint, text) for text in line.readings)
 
 
 def classify(lines):
@@ -283,7 +318,7 @@ class LoginSwitch:
         if not shown:
             return "waiting"
         rows = [line for line in shown[1:] if line.cy > shown[0].cy + 30]
-        hits = [line for line in rows if same_account(self.hint, line.text)]
+        hits = [line for line in rows if shows_account(self.hint, line)]
         if len(hits) > 1:
             raise AccountError(
                 "account_record_ambiguous",
@@ -308,7 +343,7 @@ class LoginSwitch:
         enter = find(lines, "进入游戏", DIALOG, exact=True)
         if not shown or not enter:
             return "waiting"
-        if same_account(self.hint, shown[0].text):
+        if shows_account(self.hint, shown[0]):
             result = self._act("enter", 3, 5, enter.cx, enter.cy)
             if result == "acted":
                 self.entered = True
@@ -317,9 +352,10 @@ class LoginSwitch:
 
     def _on_welcome(self, lines):
         banner = find(lines, "欢迎进入游戏", BANNER)
-        shown = banner_account(banner.text) if banner else ""
+        readings = [banner_account(text) for text in banner.readings] if banner else []
+        shown = next((text for text in readings if text), "")
         if self.hint and shown:
-            same = same_account(self.hint, shown)
+            same = any(same_account(self.hint, text) for text in readings)
             if self.entered and not same:
                 raise AccountError("account_mismatch", f"进入的是「{shown}」，不是「{self.hint}」，已停止本账号任务")
             if not self.entered:
