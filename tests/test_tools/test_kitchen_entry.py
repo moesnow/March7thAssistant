@@ -20,6 +20,7 @@ class EntryTests(unittest.TestCase):
         self.clicks = Mock()
         self.drags = Mock()
         self.f1 = Mock()
+        self.approach = Mock()
         with ExitStack() as stack:
             def use(module, name, **kw):
                 return stack.enter_context(patch.object(module, name, **kw))
@@ -30,6 +31,7 @@ class EntryTests(unittest.TestCase):
             use(entry, 'inspect_entry', side_effect=views)
             use(entry, '_has_kitchen_prologue', return_value=kitchen_prologue)
             use(entry, '_open_journal', new=self.f1)
+            use(entry, '_approach_kitchen', new=self.approach)
             use(entry.time, 'sleep')
             use(entry.time, 'monotonic', side_effect=count(start=10))
             use(flow, '_click', new=self.clicks)
@@ -82,10 +84,58 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(result, live)
         self.assertEqual(self.clicks.call_args.args[1], (.86, .91))
         self.f1.assert_not_called()
+        result = self.record([entry.EntryView('teleport', (.91, .918)), entry.EntryView('other')], [live])
+        self.assertEqual(result, live)
+        self.assertEqual([call.args[1] for call in self.clicks.call_args_list], [(.91, .918)])
+        self.f1.assert_not_called()
+        result = self.record([entry.EntryView('near-kitchen'), entry.EntryView('other')], [live])
+        self.assertEqual(result, live)
+        self.approach.assert_called_once()
+        self.clicks.assert_not_called()
+        self.f1.assert_not_called()
         result = self.record([entry.EntryView('other')], [live])
         self.assertEqual(result, live)
         self.clicks.assert_not_called()
         self.f1.assert_not_called()
+
+    def test_unlocked_event_map_requires_teleport(self):
+        labels = {
+            entry.MAP_TITLE: '剧场版绒绒号：欢闹厨房',
+            entry.MAP_TRACK: '停止追踪',
+            entry.MAP_TELEPORT: '传送',
+        }
+        with (
+            patch.object(entry, '_is_world', return_value=False),
+            patch.object(entry, '_read_label', side_effect=lambda _, box: labels.get(box, '')),
+        ):
+            view = entry.inspect_entry(object())
+        self.assertEqual(view.kind, 'teleport')
+        self.assertEqual(view.point, (.91, .918))
+
+    def test_teleported_bakery_prompt_walks_into_the_kitchen(self):
+        labels = {
+            entry.NEAR_TITLE: '剧场版绒绒号：欢闹厨房',
+            entry.NEAR_OBJECTIVE: '前往任务目标',
+        }
+        with (
+            patch.object(entry, '_is_world', return_value=False),
+            patch.object(entry, '_read_label', side_effect=lambda _, box: labels.get(box, '')),
+        ):
+            view = entry.inspect_entry(object())
+        self.assertEqual(view.kind, 'near-kitchen')
+
+    def test_accidentally_opened_chat_is_closed_before_entering(self):
+        labels = {
+            entry.CHAT_TITLE: '聊天对话',
+            entry.CHAT_CONTACT: '发起聊天',
+        }
+        with (
+            patch.object(entry, '_is_world', return_value=False),
+            patch.object(entry, '_read_label', side_effect=lambda _, box: labels.get(box, '')),
+        ):
+            view = entry.inspect_entry(object())
+        self.assertEqual(view.kind, 'chat-dialog')
+        self.assertEqual(view.point, (.972, .067))
 
     def test_mid_story_restart_checks_kitchen_dialogue_or_explicit_resume(self):
         generic = entry.EntryView('other')

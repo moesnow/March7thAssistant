@@ -27,6 +27,14 @@ SIDEBAR = (.026, .094, .145, .895)
 DETAIL_TITLE = (.630, .181, .971, .248)
 DETAIL_BUTTON = (.823, .892, .910, .931)
 EARLY_AVAILABLE = (.724, .836, .793, .866)
+MAP_TITLE = (.72, .10, .98, .18)
+MAP_TRACK = (.73, .885, .835, .945)
+MAP_TELEPORT = (.84, .885, .965, .95)
+NEAR_TITLE = (.04, .25, .28, .31)
+NEAR_OBJECTIVE = (.04, .33, .22, .39)
+CHAT_TITLE = (.03, .02, .12, .08)
+CHAT_CONTACT = (.04, .88, .20, .95)
+CHAT_CLOSE = (.95, .035, .99, .10)
 DIALOG_TITLE = (.387, .290, .466, .339)
 DIALOG_CANCEL = (.387, .670, .420, .705)
 DIALOG_CONFIRM = (.604, .670, .640, .705)
@@ -35,7 +43,8 @@ LEFT_LOW = (.082, .730)
 ENTRY_NAMES = {
     'world': '大世界', 'events': '活动札记', 'kitchen-card': '欢闹厨房活动卡片',
     'locked': '欢闹厨房（可提前解锁）', 'participate': '欢闹厨房（前往参与）',
-    'confirm': '提前解锁确认框',
+    'teleport': '欢闹厨房地图传送', 'near-kitchen': '欢闹厨房门前',
+    'chat-dialog': '游戏聊天窗口', 'confirm': '提前解锁确认框',
 }
 
 
@@ -77,6 +86,11 @@ def _event_rows(image):
 
 def inspect_entry(image: Image.Image) -> EntryView:
     """只看这一帧。通用解锁弹窗的归属由调用方从上一动作核实。"""
+    if '聊天对话' in _read_label(image, CHAT_TITLE) and '发起聊天' in _read_label(image, CHAT_CONTACT):
+        return EntryView('chat-dialog', (.972, .067))
+    if ('欢闹厨房' in _read_label(image, NEAR_TITLE)
+            and '前往任务目标' in _read_label(image, NEAR_OBJECTIVE)):
+        return EntryView('near-kitchen')
     if _is_world(image):
         return EntryView('world')
     if _read_label(image, JOURNAL) == '旅情事记' and _read_label(image, EVENTS) == '活动札记':
@@ -93,6 +107,9 @@ def inspect_entry(image: Image.Image) -> EntryView:
     if (_read_label(image, DIALOG_TITLE) == '提前解锁' and _read_label(image, DIALOG_CANCEL) == '取消'
             and _read_label(image, DIALOG_CONFIRM) == '解锁'):
         return EntryView('confirm', (.612, .688))
+    if ('欢闹厨房' in _read_label(image, MAP_TITLE) and '停止追踪' in _read_label(image, MAP_TRACK)
+            and '传送' in _read_label(image, MAP_TELEPORT)):
+        return EntryView('teleport', (.91, .918))
     return EntryView('other')
 
 
@@ -148,6 +165,23 @@ def _open_journal(snapshot):
     if auto.press_key('f1', wait_time=.09) is False:
         from tools.kitchen_flow import _PageActionUnconfirmed
         raise _PageActionUnconfirmed('未发送打开活动列表的 F1 按键')
+
+
+def _approach_kitchen(snapshot):
+    import win32gui
+    from module.automation import auto
+
+    if win32gui.GetForegroundWindow() != snapshot[0]:
+        raise GameNotForeground('走近厨房前游戏窗口失焦')
+    if auto.press_key('w', wait_time=.55) is False:
+        from tools.kitchen_flow import _PageActionUnconfirmed
+        raise _PageActionUnconfirmed('未发送走近厨房的 W 按键')
+    time.sleep(.25)
+    if win32gui.GetForegroundWindow() != snapshot[0]:
+        raise GameNotForeground('走近厨房后游戏窗口失焦')
+    if auto.press_key('f', wait_time=.08) is False:
+        from tools.kitchen_flow import _PageActionUnconfirmed
+        raise _PageActionUnconfirmed('未发送进入厨房的 F 按键')
 
 
 def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=110, resume_story=False):
@@ -238,6 +272,13 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             action = '立即解锁'
         elif view.kind == 'participate':
             action = '前往参与'
+        elif view.kind == 'teleport':
+            entered = True
+            action = '确认传送'
+        elif view.kind == 'near-kitchen':
+            action = '走近厨房'
+        elif view.kind == 'chat-dialog':
+            action = '关闭聊天窗口'
         if gesture:
             direction = '向上查找' if search.reverse else '向下查找'
             log(f'活动左栏{direction}')
@@ -265,6 +306,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 try:
                     if action == '打开活动札记':
                         _open_journal(snapshot)
+                    elif action == '走近厨房':
+                        _approach_kitchen(snapshot)
                     else:
                         _click(snapshot, view.point)
                 except GameNotForeground as error:
@@ -280,7 +323,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                     foreground_lost_since = None
                     if action == '立即解锁':
                         unlock_until = time.monotonic() + 14
-                    elif action in ('确认解锁', '前往参与'):
+                    elif action in ('确认解锁', '前往参与', '确认传送', '走近厨房'):
                         entered = True
                 last_input[action] = time.monotonic()
                 time.sleep(.65)
