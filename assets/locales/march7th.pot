@@ -12673,3 +12673,7 @@ msgstr ""
 #: module/search/setting_text.py:228
 msgid "按界面位置查找每个页面和设置的说明。"
 msgstr ""
+
+#: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
+msgid "那刻夏（A820）"
+msgstr ""

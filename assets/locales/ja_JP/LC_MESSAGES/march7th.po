@@ -12996,3 +12996,7 @@ msgstr "機能と設定の詳細"
 #: module/search/setting_text.py:228
 msgid "按界面位置查找每个页面和设置的说明。"
 msgstr "画面の配置順に、各ページと設定の説明を探せます。"
+
+#: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
+msgid "那刻夏（A820）"
+msgstr "アナイクス（A820）"
