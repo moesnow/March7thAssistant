@@ -115,6 +115,20 @@ class EntryTests(unittest.TestCase):
         self.assertTrue(entry._same_list(first, second))
         self.assertFalse(entry._same_list(first, tuple((name, y + .08) for name, y in first)))
 
+    def test_persistent_entry_foreground_loss_has_a_clear_exit(self):
+        first = (5, (object(), None, None))
+        with (
+            patch.object(Path, 'mkdir'),
+            patch.object(entry, '_save_sample'),
+            patch.object(entry, '_wait_for_game', side_effect=[first, entry.GameNotForeground('仍失焦')]),
+            patch.object(entry, 'capture_game', side_effect=entry.GameNotForeground('失焦')),
+            patch.object(entry, 'inspect_entry', return_value=entry.EntryView('world')),
+            patch.object(entry, '_open_journal', return_value=None),
+            patch.object(entry.time, 'sleep'),
+        ):
+            with self.assertRaisesRegex(RuntimeError, '失焦或被其他窗口遮挡'):
+                entry.enter_kitchen(Path('sample-entry'), wait_for_game=3, log=Mock())
+
 
 class EntryCommandTests(unittest.TestCase):
     def test_regular_command_enters_kitchen_before_starting_flow(self):

@@ -11,7 +11,14 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from tools.kitchen import GameNotForeground, _crop, _read_label, _save_sample, _wait_for_game, capture_game
+from tools.kitchen import (
+    GameNotForeground,
+    _crop,
+    _read_label,
+    _save_sample,
+    _wait_for_game,
+    capture_game,
+)
 
 
 JOURNAL = (.052, .035, .105, .060)
@@ -159,6 +166,30 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
 
     snapshot = _wait_for_game(wait_for_game)
     window = snapshot[0]
+    foreground_lost_since = None
+    recovery_budget = max(1, min(wait_for_game, 60, max_seconds))
+
+    def recover_game(error):
+        nonlocal foreground_lost_since
+        now = time.monotonic()
+        if foreground_lost_since is None:
+            foreground_lost_since = now
+        remaining = recovery_budget - (now - foreground_lost_since)
+        if remaining <= 0:
+            raise RuntimeError(
+                f'游戏窗口连续 {recovery_budget} 秒失焦或被其他窗口遮挡，已停止输入；请关闭弹窗后重新运行'
+            ) from error
+        point = getattr(error, 'screen_point', None)
+        try:
+            return _wait_for_game(
+                min(remaining, max(0, deadline - time.monotonic())),
+                required_points=(point,) if point is not None else (),
+            )
+        except GameNotForeground as wait_error:
+            raise RuntimeError(
+                f'游戏窗口连续 {recovery_budget} 秒失焦或被其他窗口遮挡，已停止输入；请关闭弹窗后重新运行'
+            ) from wait_error
+
     search = _CardSearch()
     attempts = Counter()
     last_input = {}
@@ -214,6 +245,11 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 _drag(snapshot, *gesture, duration=.65)
             except (GameNotForeground, _PageActionUnconfirmed) as error:
                 log(f'{error}，重新读取活动列表')
+                if isinstance(error, GameNotForeground):
+                    snapshot = recover_game(error)
+                    continue
+            else:
+                foreground_lost_since = None
             time.sleep(.65)
             unseen_since = None
         elif action:
@@ -236,9 +272,12 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                     unlock_until = None
                     attempts[action] -= 1
                     log(f'{error}，回到前台后重新确认活动入口')
+                    snapshot = recover_game(error)
+                    continue
                 except _PageActionUnconfirmed as error:
                     log(f'{error}，重新识别页面')
                 else:
+                    foreground_lost_since = None
                     if action == '立即解锁':
                         unlock_until = time.monotonic() + 14
                     elif action in ('确认解锁', '前往参与'):
@@ -256,10 +295,10 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
         time.sleep(.20)
         try:
             snapshot = capture_game()
-        except GameNotForeground:
-            log('游戏失焦，回到前台后重新确认活动入口')
+        except GameNotForeground as error:
+            log('游戏失焦或被其他窗口遮挡，等待恢复')
             unlock_until = None
             entered = resume_story = False
-            snapshot = _wait_for_game(min(wait_for_game, max(0, deadline - time.monotonic())))
+            snapshot = recover_game(error)
     _save_sample(snapshot[1][0], directory / 'entry-timeout.jpg')
     raise RuntimeError('欢闹厨房入口查找达到时限，已保存当前画面')
