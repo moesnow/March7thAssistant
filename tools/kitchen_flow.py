@@ -389,7 +389,7 @@ PAGE_CLICKS = {
 }
 
 
-def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
+def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     def log(message: str) -> None:
@@ -416,7 +416,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
             snapshot = capture_game()
         except GameNotForeground:
             log("游戏暂时不在前台，等待重新切回")
-            snapshot = _wait_for_game(10)
+            snapshot = _wait_for_game(wait_for_game)
             uncertain_since = time.monotonic()
         image = snapshot[1][0]
         page = _current_page(image)
@@ -510,7 +510,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
                 advance_story(directory / f"story-{story_count:02d}")
         except GameNotForeground:
             log("操作期间窗口失焦，重新识别当前页面")
-            _wait_for_game(10)
+            _wait_for_game(wait_for_game)
             uncertain_since = time.monotonic()
             continue
         except ShiftInterrupted as error:
@@ -558,7 +558,7 @@ def main(argv: list[str] | None = None) -> int:
         previous_pause = pyautogui.PAUSE
         pyautogui.PAUSE = 0
         try:
-            run_flow(arguments.sample_dir, max_minutes=arguments.max_minutes)
+            run_flow(arguments.sample_dir, max_minutes=arguments.max_minutes, wait_for_game=arguments.wait_for_game)
         finally:
             pyautogui.PAUSE = previous_pause
     except (OSError, RuntimeError, ValueError) as error:

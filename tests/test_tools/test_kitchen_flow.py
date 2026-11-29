@@ -60,6 +60,21 @@ class KitchenFlowTests(unittest.TestCase):
         ):
             self.assertEqual(kitchen_flow.identify_page(object()).action, "resume-after-exit-prompt")
 
+    def test_reacquires_the_game_using_the_configured_wait(self):
+        snapshot = (1, (object(), None, None))
+        live = kitchen_flow.KitchenPage("营业中", "run-shift", 4200)
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", side_effect=kitchen_flow.GameNotForeground),
+            patch.object(kitchen_flow, "_wait_for_game", return_value=snapshot) as wait,
+            patch.object(kitchen_flow, "_current_page", return_value=live),
+            patch.object(kitchen_flow, "run_shift", side_effect=_StartedShift),
+        ):
+            with self.assertRaises(_StartedShift):
+                kitchen_flow.run_flow(Path("test-kitchen-flow"), wait_for_game=60)
+        wait.assert_called_once_with(60)
+
     def test_repeated_interruptions_limit_new_starts_but_allow_live_takeover(self):
         live = kitchen_flow.KitchenPage("营业中", "run-shift", 4200)
         home = kitchen_flow.KitchenPage("活动主页", "open-briefing", chapter=3)
