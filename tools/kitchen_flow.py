@@ -51,6 +51,10 @@ BRIEFING_TARGET = (.61, .43, .69, .52)
 BRIEFING_TITLE = (.434, .365, .572, .425)
 BRIEFING_FIRST_CARD = (.294, .11, .38, .205)
 HOME_CHAPTER = (.635, .298, .784, .355)
+THEME_BANNER = (.657, .293, .905, .355)
+THEME_RECORD = (.60, .439, .96, .493)
+THEME_ROUND_COUNT = (.895, .749, .94, .829)
+REWARD_LIST_TITLE = (.258, .238, .355, .301)
 LIVE_SCORE = (.804, .047, .91, .085)
 LIVE_SCORE_WIDE = (.82, .025, .94, .105)
 LIVE_GOAL = (.859, .046, .909, .084)
@@ -345,6 +349,8 @@ def identify_page(image) -> KitchenPage:
         return KitchenPage("解锁新漫画", "comic-done" if "完成" in _read_label(image, COMIC_DONE) else None)
     if "店铺升级" in _read_label(image, SHOP_TITLE):
         return KitchenPage("店铺升级", "shop")
+    if "开店酬劳" in _read_label(image, REWARD_LIST_TITLE):
+        return KitchenPage("开店酬劳", "close-reward-list")
     if "欢闹厨房" in _read_label(image, HOME_TITLE):
         label = _read_label(image, HOME_ACTION)
         action = None
@@ -353,6 +359,13 @@ def identify_page(image) -> KitchenPage:
         elif "开始营业" in label or "开始经营" in label:
             action = "open-briefing"
         can_upgrade = "店铺升级" in _read_label(image, HOME_UPGRADE) and "可升级" in _read_label(image, HOME_CAN_UPGRADE)
+        if "神的甜品店" in _read_label(image, THEME_BANNER):
+            count = _read_label(image, THEME_ROUND_COUNT)
+            if re.fullmatch(r"[1-9]\d*", count):
+                return KitchenPage("主题店主页", "theme-complete")
+            if "暂无记录" in _read_label(image, THEME_RECORD):
+                return KitchenPage("主题店主页", action, can_upgrade=can_upgrade)
+            return KitchenPage("主题店主页")
         chapter = re.search(r"第([1-4])话", _read_label(image, HOME_CHAPTER))
         return KitchenPage("活动主页", action, can_upgrade=can_upgrade, chapter=int(chapter.group(1)) if chapter else None)
     if "今日经营目标" in _read_label(image, BRIEFING_TITLE):
@@ -375,6 +388,7 @@ def _current_page(image) -> KitchenPage:
 
 
 PAGE_CLICKS = {
+    "close-reward-list": (.782, .270),
     "close-progress": (.5, .89),
     "prompt-shop": (.61, .622),
     "prompt-continue": (.39, .622),
@@ -434,7 +448,10 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
             last_page = page
 
         action = page.action
-        if page.name == "活动主页" and page.can_upgrade and not shop_checked:
+        if action == "theme-complete":
+            log("已确认「神的甜品店」主题店经营记录，结束活动")
+            return
+        if page.name in ("活动主页", "主题店主页") and page.can_upgrade and not shop_checked:
             action = "open-shop"
         elif page.name == "升级提醒" and page.can_upgrade and not shop_checked:
             action = "prompt-shop"
@@ -450,7 +467,9 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
             time.sleep(.25 if opening else .4)
             continue
         repeats = repeats + 1 if action == last_action else 1
-        if interrupted >= 2 and action == "begin-shift":
+        if interrupted >= 2 and (
+            action == "begin-shift" or (page.name == "主题店主页" and action == "open-briefing")
+        ):
             if page.target is not None and target is not None and page.target != target:
                 interrupted = 0
             else:

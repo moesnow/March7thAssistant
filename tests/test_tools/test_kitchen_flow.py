@@ -107,6 +107,39 @@ class KitchenFlowTests(unittest.TestCase):
             kitchen_flow.run_flow(Path("test-kitchen-flow"))
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
 
+    def test_theme_store_starts_once_until_a_record_is_confirmed(self):
+        empty, settled = object(), object()
+        labels = {
+            kitchen_flow.HOME_TITLE: "剧场版绒绒号：欢闹厨房",
+            kitchen_flow.HOME_ACTION: "开始营业",
+            kitchen_flow.THEME_BANNER: "「神的甜品店」主题店正式开业！",
+        }
+
+        def read_label(image, box):
+            if box == kitchen_flow.THEME_RECORD:
+                return "暂无记录" if image is empty else ""
+            if box == kitchen_flow.THEME_ROUND_COUNT:
+                return "" if image is empty else "1"
+            return labels.get(box, "")
+
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", side_effect=[
+                (1, (empty, None, None)), (1, (settled, None, None)),
+            ]),
+            patch.object(kitchen_flow, "_read_label", side_effect=read_label),
+            patch.object(kitchen_flow, "is_open_kitchen", return_value=False),
+            patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
+            patch.object(kitchen_flow, "_is_progress_popup", return_value=False),
+            patch.object(kitchen_flow, "_recipe_guide_page", return_value=None),
+            patch.object(kitchen_flow, "_click") as click,
+            patch.object(kitchen_flow.time, "sleep"),
+        ):
+            kitchen_flow.run_flow(Path("test-kitchen-flow"))
+        self.assertEqual(click.call_count, 1)
+        self.assertEqual(click.call_args.args[1], kitchen_flow.PAGE_CLICKS["open-briefing"])
+
     def test_repeated_interruptions_limit_new_starts_but_allow_live_takeover(self):
         live = kitchen_flow.KitchenPage("营业中", "run-shift", 4200)
         home = kitchen_flow.KitchenPage("活动主页", "open-briefing", chapter=3)
