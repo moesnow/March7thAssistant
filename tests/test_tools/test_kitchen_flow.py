@@ -38,6 +38,39 @@ class KitchenFlowTests(unittest.TestCase):
         }
         with (
             patch.object(kitchen_flow, "is_open_kitchen", return_value=True),
+            patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
             patch.object(kitchen_flow, "_read_label", side_effect=lambda _, box: labels.get(box, "")),
         ):
             self.assertEqual(kitchen_flow.identify_page(object()).target, 4200)
+
+    def test_pause_prompt_takes_precedence_over_the_timer(self):
+        with (
+            patch.object(kitchen_flow, "_read_label", return_value=""),
+            patch.object(kitchen_flow, "is_open_kitchen", return_value=True),
+            patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=True),
+        ):
+            self.assertEqual(kitchen_flow.identify_page(object()).action, "resume-after-exit-prompt")
+
+    def test_repeated_interruptions_limit_new_starts_but_allow_live_takeover(self):
+        live = kitchen_flow.KitchenPage("营业中", "run-shift", 4200)
+        home = kitchen_flow.KitchenPage("活动主页", "open-briefing", chapter=3)
+        briefing = kitchen_flow.KitchenPage("今日经营目标", "begin-shift", 4200)
+        interruption = kitchen_flow.ShiftInterrupted("模拟营业中断")
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))),
+            patch.object(kitchen_flow, "_current_page", side_effect=[live, home, briefing, live, live, briefing]),
+            patch.object(kitchen_flow, "_click") as click,
+            patch.object(kitchen_flow, "_save_sample") as save,
+            patch.object(kitchen_flow.time, "sleep"),
+            patch.object(kitchen_flow, "run_shift", side_effect=[interruption] * 3) as shift,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "已暂停重新开局"):
+                kitchen_flow.run_flow(Path("test-kitchen-flow"))
+        self.assertEqual(shift.call_count, 3)
+        self.assertEqual([call.args[1] for call in click.call_args_list], [
+            kitchen_flow.PAGE_CLICKS["open-briefing"],
+            kitchen_flow.PAGE_CLICKS["begin-shift"],
+        ])
+        self.assertEqual(save.call_args.args[1].name, "interrupted-restart.jpg")

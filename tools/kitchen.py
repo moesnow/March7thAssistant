@@ -31,6 +31,8 @@ RETRY_LABEL = (0.568, 0.875, 0.649, 0.927)
 LIVE_TARGET = (.836, .035, .938, .095)
 MIXER_LABEL = (.036, .739, .117, .784)
 RESULT_LABEL = (.438, .069, .613, .150)
+EXIT_PROMPT = (.36, .445, .64, .52)
+RESUME_LABEL = (.34, .59, .46, .65)
 ICE_CREAM_TRAY = (225, 560, 321, 625)
 ICE_CREAM_TRAY_BACK = (224, 530, 365, 573)
 MAX_MIXER_HOLD = 7.2
@@ -227,6 +229,10 @@ def is_open_kitchen(image: Image.Image) -> bool:
             if 4 * np.pi * area > .78 * cv2.arcLength(contour, True)**2:
                 return True
     return TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)) is not None
+
+
+def is_kitchen_exit_prompt(image: Image.Image) -> bool:
+    return "继续经营" in _read_label(image, RESUME_LABEL) and "退出本次经营" in _read_label(image, EXIT_PROMPT)
 
 
 def _kitchen_stations(image: Image.Image) -> tuple[bool, bool]:
@@ -742,17 +748,26 @@ def run_shift(
         raise PermissionError("请以管理员身份运行源码以操作游戏")
     directory.mkdir(parents=True, exist_ok=True)
     handled_intro = False
+    service_seen = False
     deadline = time.monotonic() + 20
     while True:
         snapshot = capture_game()
         hwnd, (image, _, _) = snapshot
         if "友人来访" in _read_label(image, FRIEND_INTRO_TITLE):
+            service_seen = False
             if second and target in (None, 1200) and not handled_intro:
                 finish_fish_intro(snapshot)
                 handled_intro = True
                 deadline = time.monotonic() + 20
         elif (is_open_kitchen(image) if detect_stations else inspect_frame(image).serving):
-            break
+            if not detect_stations or service_seen:
+                if detect_stations and is_kitchen_exit_prompt(image):
+                    _save_sample(image, directory / "opening-exit-prompt.jpg")
+                    raise ShiftInterrupted("接管前检测到退出经营提示")
+                break
+            service_seen = True
+        else:
+            service_seen = False
         if time.monotonic() >= deadline:
             raise RuntimeError("未检测到营业倒计时")
         time.sleep(.2)
@@ -791,17 +806,25 @@ def run_shift(
         log_progress(step, detail)
 
     def refresh():
-        for attempt in range(4):
+        recover_until = time.monotonic() + 3
+        first_missing = None
+        while True:
             other, frame = capture_game()
             if other != hwnd:
                 raise RuntimeError("游戏窗口已变化，已停止输入")
             rgb = _rgb(frame[0])
             if _in_service(rgb):
+                if first_missing is not None:
+                    log_progress("service-resumed", "营业画面恢复")
                 update_mixer(frame[0], rgb)
                 return frame
-            if attempt < 3:
-                time.sleep(.15)
-        raise ShiftEnded
+            if first_missing is None:
+                first_missing = frame[0]
+                mixer_stop.set()
+            if time.monotonic() >= recover_until:
+                record("service-interrupted", first_missing)
+                raise ShiftEnded
+            time.sleep(.15)
 
     def read_orders(image):
         orders = inspect_frame(image).orders
@@ -1587,7 +1610,13 @@ def run_shift(
                 record("failed", image)
                 print(f"挑战失败，已确认出餐 {delivered} 份", file=sys.stderr)
                 return False
+            if is_kitchen_exit_prompt(image):
+                record("exit-prompt", image)
+                raise ShiftInterrupted("检测到退出经营提示") from None
+            if is_open_kitchen(image):
+                raise ShiftInterrupted("营业画面重新出现") from None
             time.sleep(.18)
+        record("unconfirmed-result", image)
         raise ShiftInterrupted("营业画面中断，未确认结算结果") from None
     finally:
         mixer_stop.set()

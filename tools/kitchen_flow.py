@@ -28,6 +28,7 @@ from tools.kitchen import (
     advance_story,
     capture_game,
     finish_fish_intro,
+    is_kitchen_exit_prompt,
     is_open_kitchen,
     run_shift,
 )
@@ -58,8 +59,6 @@ UPGRADE_PROMPT = (.36, .45, .64, .50)
 KNOWN_GOALS = (800, 1200, 1800, 2400, 3300, 4200, 4400)
 RECIPE_GUIDE_TITLE = (.32, .192, .68, .232)
 RECIPE_GUIDE_CLOSE = (.45, .80, .55, .85)
-EXIT_PROMPT = (.36, .445, .64, .52)
-RESUME_LABEL = (.34, .59, .46, .65)
 
 
 @dataclass(frozen=True)
@@ -294,6 +293,8 @@ def _upgrade_shop(log) -> None:
 def identify_page(image) -> KitchenPage:
     """只读取画面，识别当前页面和画面上可以确认的操作。"""
     friend_intro = "友人来访" in _read_label(image, FRIEND_INTRO_TITLE)
+    if is_kitchen_exit_prompt(image):
+        return KitchenPage("退出经营提示", "resume-after-exit-prompt")
     if not friend_intro and is_open_kitchen(image):
         target = _score_target(_read_label(image, LIVE_SCORE)) or _score_target(_read_label(image, LIVE_SCORE_WIDE))
         if target is None:
@@ -317,8 +318,6 @@ def identify_page(image) -> KitchenPage:
         button = _read_label(image, RETRY_LABEL)
         target = _score_target(_read_label(image, RESULT_SCORE))
         return KitchenPage("经营失败", "result-retry" if "重新挑战" in button else None, target)
-    if "继续经营" in _read_label(image, RESUME_LABEL) and "退出本次经营" in _read_label(image, EXIT_PROMPT):
-        return KitchenPage("退出经营提示", "resume-after-exit-prompt")
     guide = _recipe_guide_page(image)
     if guide is not None:
         page, count = guide
@@ -403,6 +402,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
     last_page = None
     repeats = 0
     failed = 0
+    interrupted = 0
     rounds = 0
     story_count = 0
     shop_checked = False
@@ -421,6 +421,8 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
         image = snapshot[1][0]
         page = _current_page(image)
         if page.chapter is not None:
+            if chapter is not None and chapter != page.chapter:
+                interrupted = 0
             chapter = page.chapter
         if page != last_page:
             log(f"当前页面：{page.description()}")
@@ -434,7 +436,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
         elif action == "fish-intro" and fish_intro_done:
             action = None
         elif action == "run-shift":
-            target = target or page.target
+            target = page.target or target
 
         if action is None:
             if time.monotonic() - uncertain_since > (30 if opening else 20):
@@ -443,7 +445,13 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
             time.sleep(.25 if opening else .4)
             continue
         repeats = repeats + 1 if action == last_action else 1
-        if repeats > 3:
+        if interrupted >= 2 and action == "begin-shift":
+            if page.target is not None and target is not None and page.target != target:
+                interrupted = 0
+            else:
+                _save_sample(image, directory / "interrupted-restart.jpg")
+                raise RuntimeError("同一关连续两次营业中断且未确认结算，已暂停重新开局，诊断截图已保存")
+        if repeats > 3 and action != "run-shift":
             _save_sample(image, directory / "stalled-page.jpg")
             raise RuntimeError(f"当前页面：{page.description()}，操作 {action} 多次执行后画面未变化")
 
@@ -454,6 +462,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
                 _click(snapshot, PAGE_CLICKS[action])
                 if action == "result-success":
                     failed = 0
+                    interrupted = 0
                     shop_checked = False
                     target = None
                     opening = False
@@ -461,6 +470,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
                 elif action == "result-retry":
                     target = page.target or target
                     failed += 1
+                    interrupted = 0
                     opening = True
                     fish_intro_done = False
                 elif action == "begin-shift":
@@ -486,10 +496,12 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
             elif action == "run-shift":
                 opening = False
                 rounds += 1
-                if not run_shift(
+                success = run_shift(
                     directory / f"shift-{rounds:02d}", single_order=False,
                     target=target, third=chapter == 3, detect_stations=True,
-                ):
+                )
+                interrupted = 0
+                if not success:
                     log("本局未达成目标，等待结算")
             elif action == "comic-draw":
                 _drag(snapshot, (.25, .47), (.75, .47))
@@ -502,6 +514,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
             uncertain_since = time.monotonic()
             continue
         except ShiftInterrupted as error:
+            interrupted += 1
             log(f"{error}，重新识别当前页面")
 
         if page.guide_page is not None and action != last_action:
