@@ -1385,11 +1385,18 @@ def run_shift(
                 parfait_deadline = parfait_after + 2
             elif parfait_stage == "fruit":
                 red, blue = _parfait_full_fruit(latest_rgb)
-                if red and blue and _finished_prep_recipe(latest_rgb) == PARFAIT:
-                    keys("space")
-                    parfait_stage = "finish"
-                    parfait_after = time.monotonic() + .65
-                    parfait_deadline = parfait_after + 1.5
+                if red and blue:
+                    if _parfait_has_badge(latest_rgb):
+                        # 店铺升级后，水果摆满时游戏可以直接补上白巧牌。
+                        ready = PARFAIT
+                        parfait_stage = None
+                        record(f"parfait-{now - parfait_started:.2f}s", image)
+                    else:
+                        # 前期不会自动插牌：水果齐全后必须再按一次空格。
+                        keys("space")
+                        parfait_stage = "finish"
+                        parfait_after = time.monotonic() + .65
+                        parfait_deadline = parfait_after + 1.5
                 elif now >= parfait_deadline:
                     raise StepUnconfirmed("芭菲盘前沿仍缺草莓或蓝莓")
                 elif now >= parfait_after and not (red and blue):

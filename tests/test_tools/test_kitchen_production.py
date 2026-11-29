@@ -11,7 +11,10 @@ from tools import kitchen, kitchen_fish
 class ParfaitRound:
     """一位顾客的一局。用模拟的游戏截图和键盘回执驱动正式经营入口。"""
 
-    def __init__(self, *, missed=None, rejected=None, delayed=None, prepared=False, empty_tray=False, fruit_needed=1):
+    def __init__(
+        self, *, missed=None, rejected=None, delayed=None, prepared=False, empty_tray=False,
+        fruit_needed=1, hide_recipe_until_badge=False,
+    ):
         self.now = 0.
         self.missed = missed
         self.rejected = rejected
@@ -26,6 +29,7 @@ class ParfaitRound:
         self.badge_delay = .22
         self.premature_drags = 0
         self.customers = (kitchen.Order(.48, .32),)
+        self.hide_recipe_until_badge = hide_recipe_until_badge
         self.served = False
         self.grill_empty = 0
         self.blocked_pickups = 0
@@ -123,6 +127,13 @@ class ParfaitRound:
             'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
         }
         labels = {kitchen.MIXER_LABEL: '制作完成', kitchen.TIMER_LABEL: '0:20'}
+        original_finished_recipe = kitchen._finished_prep_recipe
+
+        def finished_recipe(frame):
+            if self.hide_recipe_until_badge and not kitchen._parfait_has_badge(kitchen._rgb(frame)):
+                return None
+            return original_finished_recipe(frame)
+
         def grill_states(rgb):
             return ('empty',) * self.grill_empty + ('cooking',) * (4 - self.grill_empty)
 
@@ -130,6 +141,7 @@ class ParfaitRound:
             kitchen, capture_game=self.screenshot, time=SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep),
             _read_label=lambda image, box: labels.get(box, ''), _save_sample=Mock(), _in_service=lambda rgb: True,
             _stock_ratios=lambda rgb: (1, 1, 1),
+            _finished_prep_recipe=finished_recipe,
             _recognize_parfaits=lambda hsv: () if self.served or self.grill_empty else self.customers,
             _discard_target=lambda image: (.9, .82) if self.holding else None,
         )):
@@ -160,6 +172,12 @@ class KitchenProductionTests(unittest.TestCase):
 
     def test_inaugural_recipe_fills_both_front_rows_before_badge_and_delivery(self):
         game = ParfaitRound(fruit_needed=3)
+        self.assertTrue(game.play(third=False, target=400))
+        self.assertEqual(game.keys, ['tab', '2', '3', '3', '3', '4', '4', '4', 'space'])
+        self.assertEqual(game.premature_drags, 0)
+
+    def test_full_fruit_still_presses_space_when_the_unbadged_plate_is_not_recognized_as_a_recipe(self):
+        game = ParfaitRound(fruit_needed=3, hide_recipe_until_badge=True)
         self.assertTrue(game.play(third=False, target=400))
         self.assertEqual(game.keys, ['tab', '2', '3', '3', '3', '4', '4', '4', 'space'])
         self.assertEqual(game.premature_drags, 0)
