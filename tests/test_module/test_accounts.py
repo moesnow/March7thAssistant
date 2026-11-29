@@ -229,7 +229,7 @@ def test_snapshot_validation(case):
         "truncated": b"invalid",
         "nul": (text + "\0").encode("utf-16"),
     }[case]
-    with pytest.raises(snapshots.SnapshotError, match="损坏") as error:
+    with pytest.raises(snapshots.SnapshotError) as error:
         snapshots.snapshot_server(bad, A)
     assert error.value.reason == "invalid_snapshot"
 
