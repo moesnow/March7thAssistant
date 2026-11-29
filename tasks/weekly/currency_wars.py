@@ -82,6 +82,7 @@ LANDING_SETTLE_SECONDS = 3
 # 奇遇「菇菇兔」在第三位面首领节点前的奖励节点触发一次：每 4 秒强制刷新商店、共 7 次，约 28 秒刷完。
 SHOP_FORCED_REFRESH_SECONDS = 36
 RANK_CLICK_BATCH = 80
+LOWEST_RANK_CLICK_BATCH = 6
 RANK_CLICK_HOLD = 0.03
 PROMOTION_CAP_ENEMY_RANK = 28  # 入画奇航超频博弈 A4 冰钛 6
 PREP_OVERLAYS = frozenset((Page.SHOP, Page.TIMED_SHOP, Page.RAIL_SHOP, Page.BLACK_MARKET, Page.REVEAL, Page.CHOICE,
@@ -819,19 +820,21 @@ class CurrencyWars:
         def rank_page(f):
             return f.page == Page.RANK and f.rank_mode == self.mode
 
-        if not rank_page(frame) or frame.enemy_rank is None:
-            frame = self._expect(lambda f: rank_page(f) and f.enemy_rank is not None,
-                                 8, "未确认同模式的职级页和敌人难度")
+        if not rank_page(frame):
+            frame = self._expect(rank_page, 8, "未确认同模式的职级页")
+        if promotion_cap and frame.enemy_rank is None:
+            log.warning("敌人难度暂未识别，跳过晋升点封顶档调整，沿用当前职级")
+            return frame
         return_to_highest = difficulty == "highest" or (
             promotion_cap and frame.enemy_rank < PROMOTION_CAP_ENEMY_RANK
         )
         if return_to_highest and (promotion_cap or frame.find("返回最高职级", area=ui.RANK_RETURN)):
-            previous = None
+            previous = False
 
             def at_highest(f):
                 nonlocal previous
-                candidate = f.enemy_rank if rank_page(f) and not f.find("返回最高职级", area=ui.RANK_RETURN) else None
-                settled = candidate is not None and candidate == previous
+                candidate = rank_page(f) and not f.find("返回最高职级", area=ui.RANK_RETURN)
+                settled = candidate and previous
                 previous = candidate
                 return settled
 
@@ -843,7 +846,10 @@ class CurrencyWars:
             frame = self._select_lowest_rank(frame, rank_page)
         if promotion_cap:
             frame = self._select_promotion_rank(frame, rank_page)
-        log.info(f"已确认{ui.MODE_NAMES[self.mode]}，敌人难度 {frame.enemy_rank}")
+        if frame.enemy_rank is None:
+            log.warning(f"已确认{ui.MODE_NAMES[self.mode]}，敌人难度暂未识别，按当前选择继续开局")
+        else:
+            log.info(f"已确认{ui.MODE_NAMES[self.mode]}，敌人难度 {frame.enemy_rank}")
         return frame
 
     def _tap_rank_batch(self, frame, point, count, *, mark_sent):
@@ -854,48 +860,29 @@ class CurrencyWars:
         return True
 
     def _select_lowest_rank(self, frame, rank_page):
-        stalled = False
-        for _ in range(3):
-            level = frame.enemy_rank
-            if level == 1:
-                return frame
-            previous = None
-
-            def locate(f):
-                if not rank_page(f) or f.enemy_rank in (None, 1):
-                    return None
-                point = f.match("screen/currency_wars/level_down.png", ui.RANK_DOWN, 0.85)
-                return (point,) if point is not None else None
-
-            def send(f, point, *, mark_sent):
-                return self._tap_rank_batch(f, point, f.enemy_rank + 2, mark_sent=mark_sent)
-
-            def lowered(f):
-                nonlocal previous
-                candidate = f.enemy_rank if rank_page(f) else None
-                stable = candidate is not None and candidate == previous and candidate < level
-                previous = candidate
-                return stable
-
-            try:
-                frame = self._action(frame, locate, send, lowered, "连续降级后未确认敌人难度下降",
-                                     seconds=8, attempts=1)
-                stalled = False
-            except CurrencyWarsRecoverable:
-                # 降级不消耗资源。同模式重新看到箭头时，允许一个无进展批次。
-                frame = self._expect(lambda f: rank_page(f) and f.enemy_rank is not None, 5,
-                                     "无法重新确认职级页")
-                if frame.enemy_rank == level and stalled:
-                    raise
-                stalled = frame.enemy_rank == level
-        if frame.enemy_rank == 1:
+        if frame.lowest_rank:
             return frame
-        raise CurrencyWarsReadTimeout("达到最低职级选择上限，仍未确认敌人难度 1")
+
+        def locate(f):
+            if not rank_page(f) or f.lowest_rank:
+                return None
+            point = f.match("screen/currency_wars/level_down.png", ui.RANK_DOWN, 0.85)
+            return (point,) if point is not None else None
+
+        # 降级不消耗资源。固定批量点击，以难度 1 的徽章确认到底，不依赖中间档位的 OCR。
+        return self._action(
+            frame, locate,
+            lambda f, point, *, mark_sent: self._tap_rank_batch(f, point, LOWEST_RANK_CLICK_BATCH, mark_sent=mark_sent),
+            lambda f: rank_page(f) and f.lowest_rank, "连续降级后未确认最低职级",
+            seconds=8, attempts=16, retry_after=0.5,
+        )
 
     def _select_promotion_rank(self, frame, rank_page):
         target = PROMOTION_CAP_ENEMY_RANK
         for _ in range(12):
             level = frame.enemy_rank
+            if level is None:
+                raise CurrencyWarsReadTimeout("敌人难度暂未识别，无法继续调整晋升点封顶档")
             if level == target:
                 return frame
             if level < target and not frame.find("返回最高职级", area=ui.RANK_RETURN):
@@ -1296,16 +1283,17 @@ class CurrencyWars:
                 raise CurrencyWarsUnavailable("旧对局结算后仍有未完成进度，保留当前现场")
         try:
             frame = self._select_rank(frame)
-        except CurrencyWarsRecoverable as error:
+        except CurrencyWarsTerminalError:
+            raise
+        except Exception as error:
             current = self.frame
-            if current is None or current.page != Page.RANK or current.rank_mode != self.mode or current.enemy_rank is None:
+            if current is None or current.page != Page.RANK or current.rank_mode != self.mode:
                 raise
-            log.warning(f"职级调整未完成，使用已确认的敌人难度 {current.enemy_rank}：{error}")
+            log.warning(f"职级调整未完成，沿用当前选择继续开局：{error}")
             frame = current
-        level = frame.enemy_rank
 
         def start_button(f):
-            if f.enemy_rank == level and f.rank_mode == self.mode:
+            if f.page == Page.RANK and f.rank_mode == self.mode:
                 button = f.find("开始对局", area=ui.BOTTOM_RIGHT)
                 if button is not None:
                     return button.point

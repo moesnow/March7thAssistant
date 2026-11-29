@@ -1,6 +1,7 @@
 """本地账号数据、快照、配置和身份隔离。只使用 tmp_path 和假的客户端。"""
 
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -8,9 +9,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from module.accounts import layers, runtime, snapshots, switching
+from module.accounts import layers, runtime, snapshots, status, switching
 from module.accounts.differences import differences
-from module.accounts.store import AccountStore, masked_uid, xor_encrypt_to_base64
+from module.accounts.store import AccountStore, masked_uid, switch_method, xor_encrypt_to_base64
 from module.settings_registry import Scope
 from utils import paths
 from utils.registry import gameaccount
@@ -181,6 +182,37 @@ def test_delete_never_archives_password(store):
     assert not list(store.storage.rglob("secret.bin"))
     assert list((store.storage / "backup" / "已删除账号").rglob("login.reg"))
     store.delete(A)
+
+
+@pytest.mark.parametrize("role", ["observer", "ui", "task"])
+def test_removed_training_option_is_cleaned_from_account_plans(store, role):
+    from module.accounts.files import read_yaml
+
+    path = store.path(A, "plan.yaml")
+    original = "daily_himeko_try_enable: true\ndaily_material_enable: false\ndaily_memory_one_enable: true\n"
+    path.write_text(original, encoding="utf-8")
+    reader = AccountStore(store.root, role=role)
+    expected = {"daily_material_enable": False, "daily_memory_one_enable": True}
+
+    assert reader.read(A, "plan.yaml") == expected
+    if role == "observer":
+        assert path.read_text(encoding="utf-8") == original
+    else:
+        assert read_yaml(path, issue=store.issue) == expected
+        path.write_text(original, encoding="utf-8")
+        expected["daily_memory_one_enable"] = False
+        assert reader.modify(A, "plan.yaml", lambda data: data.update(daily_memory_one_enable=False)) == expected
+        assert read_yaml(path, issue=store.issue) == expected
+
+
+def test_removed_training_option_is_ignored_when_account_cleanup_cannot_be_saved(store, monkeypatch):
+    path = store.path(A, "plan.yaml")
+    original = "daily_himeko_try_enable: true\ndaily_material_enable: false\n"
+    path.write_text(original, encoding="utf-8")
+    monkeypatch.setattr("module.accounts.store.write_yaml", Mock(side_effect=PermissionError("文件暂时不可写")))
+
+    assert store.read(A, "plan.yaml") == {"daily_material_enable": False}
+    assert path.read_text(encoding="utf-8") == original
 
 
 @pytest.mark.parametrize(
@@ -379,8 +411,9 @@ def test_identity_mismatch_blocks_writes(config, store, monkeypatch, task):
 @pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
 def test_unsupported_and_implicit_binding(config, store, monkeypatch):
     session = Mock()
-    with pytest.raises(runtime.AccountError, match="启用多账号"):
+    with pytest.raises(runtime.AccountError) as error:
         runtime.prepare(config, A, "daily", session, store=store)
+    assert error.value.reason == "account_unsupported"
     layers.set_enabled(store, config, True, logged_uid=A)
     monkeypatch.setattr(runtime, "gamereg_uid", lambda _: int(B))
     monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "1")
@@ -761,3 +794,187 @@ def test_snapshot_is_kept_when_it_should_not_be_renewed(config, store, client, m
         assert not store.path(A, "login.reg").exists()
     else:
         assert store.path(A, "login.reg").read_bytes() == snapshot(A)
+
+
+HINT = "155******08"
+
+
+@pytest.mark.parametrize(("method", "server", "case", "expected"), [
+    ("game", "cn", "no_hint", "no_hint"),
+    ("snapshot", "cn", "missing", "missing"),
+    ("snapshot", "cn", "stale", "stale"),
+    ("snapshot", "cn", "stale_mtime", "stale"),
+    ("game", "cn", "expired", "expired"),
+    ("snapshot", "cn", "expired", "expired"),
+    ("game", "cn", "invalid_path", "path"),
+    ("snapshot", "cn", "wrong_server", "path"),
+    ("game", "cn", "ready", None),
+    ("snapshot", "cn", "ready", None),
+    ("game", "cn", "excluded", None),
+    ("game", "global", "ready", None),
+])
+def test_cli_status_account_issues(config, store, tmp_path, monkeypatch, method, server, case, expected):
+    client = tmp_path / "StarRail.exe"
+    client.touch()
+    store.set_switch_method(method)
+    store.update(A, name="开拓者 · 主号", server=server, game_path=str(client),
+                 login_hint="" if case in ("no_hint", "expired") else HINT, rotate=case != "excluded")
+    # 同时留下较低优先级的路径问题，核对 expired/no_hint/missing/stale 不被覆盖。
+    if case not in ("ready", "excluded", "wrong_server"):
+        client.unlink()
+    if case == "missing" or (method == "game" and server == "cn" and case in ("expired", "ready")):
+        store.path(A, "login.reg").unlink()
+    if case == "expired":
+        store.modify(A, "state.yaml", lambda state: state.update(login_status="expired"))
+    if case in ("stale", "stale_mtime"):
+        since = store.path(A, "login.reg").stat().st_mtime + 10
+        store.edit_index(lambda index: index.update(snapshot_since=since))
+        if case == "stale":
+            store.modify(A, "state.yaml", lambda state: state.update(snapshot_saved_at=since - 1))
+    monkeypatch.setattr(status, "server_for_path", lambda path: "global" if case == "wrong_server" else server)
+    # CLI 不允许扫描记录、取当前登录或读取密码状态。
+    blocked = Mock(side_effect=AssertionError("账号状态查询不应访问运行记录、当前登录或密码"))
+    monkeypatch.setattr(status, "_history", blocked)
+    monkeypatch.setattr(status.runs, "list_run_ids", blocked)
+    monkeypatch.setattr(status, "current_login", blocked)
+    monkeypatch.setattr(store, "password_status", blocked)
+    result = status.cli_status(config, store)
+    assert result["switch_methods"] == {"cn": method}
+    row = next(row for row in result["list"] if row["uid"] == A)
+    assert row == {
+        "uid": A, "name": "开拓者 · 主号", "rotate": case != "excluded", "server": server,
+        "switch_method": "snapshot" if server == "global" else method, "issue": expected,
+    }
+    # 账号页仍把不参与轮流显示为 excluded，其他问题保持同一优先级。
+    monkeypatch.setattr(status, "_history", lambda *args: ({}, {}))
+    monkeypatch.setattr(store, "password_status", lambda uid: "none")
+    listed = next(row for row in status.list_accounts(config, store, logged_uid=A, records=[]) if row["uid"] == A)
+    assert listed["status"] == (expected or ("excluded" if case == "excluded" else "idle"))
+    assert "issue" not in listed
+
+
+@pytest.mark.parametrize("result", ["running", "success", "failed"])
+def test_cli_status_ignores_daily_results(config, store, monkeypatch, result):
+    store.set_switch_method("game")
+    now = status.datetime(2026, 11, 24, 8)
+    history = ({A: result}, {}) if result == "running" else (
+        {}, {(A, status.game_day(now, config.shared_value("refresh_hour", 4))): (None, result, "sample", None)})
+    monkeypatch.setattr(status, "_history", lambda *args: history)
+    listed = next(row for row in status.list_accounts(config, store, now=now, logged_uid=A, records=[]) if row["uid"] == A)
+    assert listed["status"] == result
+    row = next(row for row in status.cli_status(config, store)["list"] if row["uid"] == A)
+    assert row["issue"] == "no_hint"
+
+
+@pytest.mark.parametrize("failure", [OSError("unreadable"), ValueError("invalid")])
+@pytest.mark.parametrize("operation", ["index", "read"])
+def test_cli_status_unavailable(config, store, monkeypatch, failure, operation):
+    monkeypatch.setattr(store, operation, Mock(side_effect=failure))
+    assert status.cli_status(config, store) == {
+        "effective": False, "enabled": False, "current": None, "switch_methods": {},
+        "list": [], "unavailable": True,
+    }
+
+
+def test_switch_method_defaults_and_login_hints(tmp_path, config, store):
+    fresh = AccountStore(tmp_path / "fresh", role="ui")
+    assert fresh.index()["switch_methods"] == {"cn": "game"}  # 新安装默认在游戏登录框里切换
+    # 测试版里已经保存过快照的账号继续用快照，并写进账号列表。
+    assert store.index()["switch_methods"] == {"cn": "snapshot"}
+    assert "switch_methods" in store.index_path.read_text(encoding="utf-8")
+    assert switch_method(store.index(), "global") == "snapshot"
+    store.update(A, login_hint="15512345608")
+    assert store.account(A)["login_hint"] == HINT
+    with pytest.raises(ValueError):
+        store.update(A, login_hint="昵称")
+    store.add("100000123", server="cn", login_hint=HINT, name="")
+    row = store.account("100000123")
+    assert row["login_hint"] == HINT and row["name"] == masked_uid("100000123")
+    assert not store.path("100000123", "login.reg").exists()
+    store.set_switch_method("game")
+    rows = {row["uid"]: row for row in status.list_accounts(config, store, logged_uid=A, records=[])}
+    assert rows[B]["status"] == "no_hint" and rows[B]["switch_method"] == "game"
+    assert rows[A]["status"] != "no_hint"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
+def test_in_game_switch_never_touches_the_registry(config, store, client, monkeypatch):
+    store.set_switch_method("game")
+    store.update(A, login_hint="15512345608")
+    store.path(A, "login.reg").unlink()  # 在游戏登录框里切换不需要快照
+    runtime.prepare(config, A, "main", Mock(), store=worker(store))
+    runtime.prepare_launch(config)
+    layer = config._account_layer
+    assert client["calls"] == ["close"] and client["uid"] == B
+    assert layer.switch_method == "game" and layer.login_switch == "logout" and layer.previous_uid == B
+    # 进入游戏前注册表还是上一个账号；登录页属于目标账号，记过期、取密码都不因此拒绝。
+    monkeypatch.setattr("module.config.cfg", config)
+    monkeypatch.setattr(runtime, "AccountStore", lambda: store)
+    assert runtime.load_acc_and_pwd(int(B)) == (None, None)
+    runtime.mark_expired(config)
+    assert store.read(A, "state.yaml")["login_status"] == "expired"
+    waited = []
+
+    def enter_world(seconds):
+        waited.append(seconds)
+        client["uid"] = A  # 进入游戏后注册表才变成目标账号
+
+    monkeypatch.setattr(runtime.time, "sleep", enter_world)
+    runtime.verify_ready(config)
+    assert waited and layer.login_switch == "done"
+    assert store.read(A, "state.yaml")["login_status"] == "ready"
+    assert not switching.renew(config)  # 不导出快照
+    config.save_timestamp("last_run_timestamp")
+    assert store.read(A, "state.yaml")["last_run_timestamp"] and not store.read(B, "state.yaml")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
+def test_in_game_switch_refuses_a_third_account(config, store, client, monkeypatch):
+    store.set_switch_method("game")
+    store.update(A, login_hint=HINT)
+    runtime.prepare(config, A, "main", Mock(), store=worker(store))
+    runtime.prepare_launch(config)
+    client["uid"] = "100000123"
+    monkeypatch.setattr(runtime.time, "sleep", Mock(side_effect=AssertionError("不应等待")))
+    with pytest.raises(runtime.AccountError) as error:
+        runtime.verify_ready(config)
+    assert error.value.reason == "account_mismatch"
+
+
+@pytest.mark.parametrize("case", ["no_hint", "touch"])
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
+def test_in_game_switch_checks_before_closing_the_game(config, store, client, monkeypatch, case):
+    store.set_switch_method("game")
+    if case == "touch":
+        store.update(A, login_hint=HINT)
+        monkeypatch.setattr("module.config.platform.get_ui_profile", lambda *_: SimpleNamespace(name="touch_720"))
+    with pytest.raises(runtime.AccountError) as error:
+        runtime.prepare(config, A, "main", Mock(), store=worker(store))
+    assert error.value.reason == ("account_no_login_record" if case == "no_hint" else "account_unsupported")
+    assert client["calls"] == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
+def test_signed_in_target_keeps_the_game_and_only_guards_the_login_box(config, store, client):
+    store.set_switch_method("game")
+    client["uid"] = A
+    runtime.prepare(config, A, "main", Mock(), store=worker(store))
+    runtime.prepare_launch(config)
+    assert client["calls"] == [] and config._account_layer.login_switch == "keep"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
+def test_old_snapshots_need_resaving_after_switching_back(config, store, client):
+    store.set_switch_method("game")
+    store.set_switch_method("snapshot")
+    since = store.index()["snapshot_since"]
+    with pytest.raises(runtime.AccountError) as error:
+        runtime.prepare(config, A, "main", Mock(), store=worker(store))
+    assert error.value.reason == "stale_snapshot" and client["calls"] == []
+    rows = {row["uid"]: row for row in status.list_accounts(config, store, logged_uid=B, records=[])}
+    assert rows[A]["status"] == "stale" and rows[A]["stale_snapshot"]
+    # 重新保存过的快照照常写回。
+    os.utime(store.path(A, "login.reg"), (since + 1, since + 1))
+    runtime.prepare(config, A, "main", Mock(), store=worker(store))
+    runtime.prepare_launch(config)
+    assert client["uid"] == A

@@ -214,7 +214,8 @@ def point(label: "Label | None") -> Point | None:
 
 
 def normalized(text: str) -> str:
-    return re.sub(r'[\s「」『』【】]', '', text).replace("／", "/").replace("－", "-").replace("•", "·")
+    return (re.sub(r'[\s「」『』【】]', '', text).replace("／", "/").replace("－", "-")
+            .replace("•", "·").replace("（", "(").replace("）", ")"))
 
 
 @dataclass(frozen=True)
@@ -419,13 +420,15 @@ class Frame:
     def number(self, area: Area, upper: int, *, local=False, badge=False) -> int | None:
         pattern = r"\d{1,7}"
         if badge:
+            # 徽章装饰可能被读成数字间的小数点，例如 71 → [7.1]。
+            pattern = r"\d(?:\.?\d){0,6}"
             pattern = rf"(?:{pattern}|\[{pattern}\])"
         value = self.value(pattern, area)
         if value is None and local:
             value = self.read_local(area)
         if not value or not re.fullmatch(pattern, value):
             return None
-        number = int(value.strip("[]"))
+        number = int(value.strip("[]").replace(".", ""))
         return number if number <= upper else None
 
     def ratio(self, area: Area) -> tuple[int, int] | None:
@@ -1315,6 +1318,10 @@ class Frame:
     def enemy_rank(self) -> int | None:
         # OCR 可能把数字徽章的边框和数字一起识别为 [72]。
         return self.number(RANK_ENEMY, 999, local=True, badge=True)
+
+    @cached_property
+    def lowest_rank(self) -> bool:
+        return self.match("screen/currency_wars/s2_lowest_rank.png", RANK_ENEMY, 0.9) is not None
 
     @cached_property
     def rank_tier(self) -> int | None:

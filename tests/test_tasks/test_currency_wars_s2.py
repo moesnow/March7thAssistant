@@ -1556,7 +1556,7 @@ def mode(*extra):
 
 
 def rank():
-    return page(Page.RANK, ("标准博弈", 154, 884), ("1", 545, 963), ("开始对局", 1680, 965))
+    return page(Page.RANK, ("标准博弈", 154, 884), ("1", 545, 963), ("开始对局", 1680, 965), lowest_rank=True)
 
 
 def battle(auto_on):
@@ -2089,23 +2089,32 @@ def test_start_never_clicks_loading_screen(monkeypatch, world):
 
 
 @pytest.mark.parametrize("read_locally", (False, True))
-def test_overclock_starts_when_ocr_reads_the_enemy_rank_with_brackets(monkeypatch, world, read_locally):
+@pytest.mark.parametrize("raw,expected", (("72", 72), ("[72]", 72), ("[7.1]", 71), ("7.1", 71)))
+def test_overclock_starts_when_ocr_reads_the_enemy_rank_with_brackets(monkeypatch, world, read_locally, raw, expected):
     world.war.mode = "overclock"
     rank_labels = labels(("入画奇航", 151, 80), ("超频博弈", 155, 884),
                          ("A8财富造物主", 168, 321), ("[4]", 674, 965), ("开始对局", 1692, 966))
     if not read_locally:
-        rank_labels += labels(("[72]", 544, 965))
+        rank_labels += labels((raw, 544, 965))
     initial = Frame(CANVAS, rank_labels)
     if read_locally:
-        monkeypatch.setattr(initial, "read_local", lambda area: "[72]" if area == ui.RANK_ENEMY else None)
+        monkeypatch.setattr(initial, "read_local", lambda area: raw if area == ui.RANK_ENEMY else None)
     ready = page(Page.BOARD)
     state = drive(monkeypatch, world, initial, lambda s, _: setattr(s, "frame", ready))
 
     assert initial.page == Page.RANK
-    assert (initial.rank_tier, initial.enemy_rank, initial.rank_affixes) == (8, 72, 4)
-    assert initial.number(ui.RANK_ENEMY, 999) is None
+    assert (initial.rank_tier, initial.enemy_rank, initial.rank_affixes) == (8, expected, 4)
+    assert initial.number(ui.RANK_ENEMY, 999) == (expected if raw.isdecimal() and not read_locally else None)
     assert world.war._launch(initial, False) is ready
     assert state.clicks == [(Page.RANK, (1692, 966))]
+
+
+@pytest.mark.parametrize("raw", ("", "[]", "[7.1", "[7..1]", "71/4", "敌人71", "-71", "[100.0]"))
+def test_badge_number_rejects_unrelated_text_and_out_of_range_values(monkeypatch, raw):
+    frame = Frame(CANVAS, labels((raw, 544, 965)))
+    monkeypatch.setattr(frame, "read_local", lambda _: raw)
+    assert frame.enemy_rank is None
+    assert frame.number(ui.RANK_ENEMY, 999, local=True) is None
 
 
 def test_overclock_starts_on_its_rank_page_and_chooses_lowest(monkeypatch, world):
@@ -2113,8 +2122,8 @@ def test_overclock_starts_on_its_rank_page_and_chooses_lowest(monkeypatch, world
     world.cfg.currencywars_rank_difficulty = "lowest"
     mode_label = ("超频博弈", 154, 884)
     start_label = ("开始对局", 1680, 965)
-    upper = page(Page.RANK, mode_label, start_label, enemy_rank=2)
-    floor = page(Page.RANK, mode_label, start_label, enemy_rank=1)
+    upper = page(Page.RANK, mode_label, start_label, enemy_rank=None, lowest_rank=False)
+    floor = page(Page.RANK, mode_label, start_label, enemy_rank=None, lowest_rank=True)
     monkeypatch.setattr(upper, "match", lambda *args: (960, 845))
     ready = page(Page.BOARD)
 
@@ -2123,14 +2132,14 @@ def test_overclock_starts_on_its_rank_page_and_chooses_lowest(monkeypatch, world
     monkeypatch.setattr(world.war, "_play", lambda f: setattr(world.war, "result", f is ready) or home())
     monkeypatch.setattr(world.war, "get_reward", lambda f: (f, (18000, 18000), False))
     assert world.war.start()
-    assert state.clicks == [(Page.RANK, (960, 845))] * 4 + [(Page.RANK, (1680, 965))]
+    assert state.clicks == [(Page.RANK, (960, 845))] * task.LOWEST_RANK_CLICK_BATCH + [(Page.RANK, (1680, 965))]
 
 
 @pytest.mark.parametrize("ignored", (0, 4, 8))
 def test_lowest_rank_batches_clicks_and_rechecks_real_progress(monkeypatch, world, ignored):
     mode_label = ("标准博弈", 154, 884)
     control = (960, 846)
-    levels = tuple(page(Page.RANK, mode_label, enemy_rank=i) for i in range(1, 32))
+    levels = tuple(page(Page.RANK, mode_label, enemy_rank=None, lowest_rank=i == 1) for i in range(1, 32))
     for frame in levels:
         monkeypatch.setattr(frame, "match", lambda *_: control)
     captures = []
@@ -2139,31 +2148,32 @@ def test_lowest_rank_batches_clicks_and_rechecks_real_progress(monkeypatch, worl
     def click(state, point):
         assert point == control
         if len(state.clicks) > ignored:
-            state.frame = levels[max(0, state.frame.enemy_rank - 2)]
+            state.frame = levels[max(0, levels.index(state.frame) - 1)]
 
     state = drive(monkeypatch, world, start, click, lambda s: captures.append(len(s.clicks)))
     assert world.war._select_rank(start, "lowest") is levels[0]
     assert all(click == (Page.RANK, control) for click in state.clicks)
-    assert len(state.clicks) == (33 if ignored < 4 else 33 + ignored)
-    assert not set(range(1, 33)) & set(captures)
+    assert len(state.clicks) == ((30 + ignored + task.LOWEST_RANK_CLICK_BATCH - 1)
+                                 // task.LOWEST_RANK_CLICK_BATCH * task.LOWEST_RANK_CLICK_BATCH)
+    assert all(n % task.LOWEST_RANK_CLICK_BATCH == 0 for n in captures)
     assert not state.keys
 
 
 @pytest.mark.parametrize("recovers", (False, True))
-def test_lowest_rank_gets_one_retry_after_a_stalled_batch(monkeypatch, world, recovers):
+def test_lowest_rank_retries_stalled_batches_with_a_fixed_limit(monkeypatch, world, recovers):
     mode = ("标准博弈", 154, 884)
-    frame = page(Page.RANK, mode, enemy_rank=31)
-    minimum = page(Page.RANK, mode, enemy_rank=1)
+    frame = page(Page.RANK, mode, enemy_rank=None, lowest_rank=False)
+    minimum = page(Page.RANK, mode, enemy_rank=None, lowest_rank=True)
     control = (960, 846)
     monkeypatch.setattr(frame, "match", lambda *_: control)
     state = drive(monkeypatch, world, frame, lambda s, _: setattr(s, "frame", minimum)
-                  if recovers and len(s.clicks) == 63 else None)
+                  if recovers and len(s.clicks) == 2 * task.LOWEST_RANK_CLICK_BATCH else None)
     if recovers:
         assert world.war._select_rank(frame, "lowest") is minimum
     else:
-        with pytest.raises(task.CurrencyWarsReceiptTimeout, match="难度下降"):
+        with pytest.raises(task.CurrencyWarsReceiptTimeout, match="最低职级"):
             world.war._select_rank(frame, "lowest")
-    assert state.clicks == [(Page.RANK, control)] * 66
+    assert state.clicks == [(Page.RANK, control)] * task.LOWEST_RANK_CLICK_BATCH * (2 if recovers else 16)
 
 
 @pytest.mark.parametrize("selection", ("current", "highest"))
@@ -2176,6 +2186,133 @@ def test_rank_current_keeps_selection_and_highest_uses_its_own_control(monkeypat
     target = highest if selection == "highest" else current
     assert world.war._select_rank(current, selection) is target
     assert state.clicks == ([(Page.RANK, back[1:])] if selection == "highest" else [])
+
+
+def test_lowest_rank_template_confirms_one_without_ocr_and_rejects_other_badges():
+    image = CANVAS.copy()
+    image.paste(Image.open("assets/images/screen/currency_wars/s2_lowest_rank.png"), (505, 926))
+    assert Frame(image, ()).lowest_rank
+    assert not Frame(CANVAS, labels(("1", 544, 960))).lowest_rank
+    ImageDraw.Draw(image).text((518, 937), "7", fill="white", font_size=38)
+    assert not Frame(image, ()).lowest_rank
+
+
+@pytest.mark.parametrize("mode", ("normal", "overclock"))
+@pytest.mark.parametrize("selection", ("current", "highest", "lowest", policy.PROMOTION_CAP_DIFFICULTY))
+def test_rank_entry_continues_when_enemy_number_is_unreadable(monkeypatch, world, mode, selection):
+    world.war.mode = world.cfg.currencywars_type = mode
+    world.cfg.currencywars_rank_difficulty = selection
+    start = (1680, 965)
+    top = (1380, 960)
+    initial = page(Page.RANK, ("开始对局", *start), ("返回最高职级", *top),
+                   rank_mode=mode, enemy_rank=None, lowest_rank=True)
+    highest = page(Page.RANK, ("开始对局", *start), rank_mode=mode, enemy_rank=None)
+    ready = page(Page.CHOICE)
+    warning = Mock()
+    monkeypatch.setattr(task.log, "warning", warning)
+    state = drive(monkeypatch, world, initial, lambda s, p: setattr(s, "frame", highest if p == top else ready))
+
+    assert world.war._enter_with_recovery(initial, resume=False) is ready
+    assert state.clicks == ([(Page.RANK, top)] if selection == "highest" else []) + [(Page.RANK, start)]
+    assert warning.called
+    assert not state.keys
+
+
+@pytest.mark.parametrize("entry", ("single", "loop", "takeover", "full"))
+def test_task_entry_keeps_running_after_unreadable_enemy_number(monkeypatch, world, entry):
+    initial = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="normal", enemy_rank=None)
+    ready = page(Page.BOARD)
+    state = drive(monkeypatch, world, ready if entry == "takeover" else initial,
+                  lambda s, _: setattr(s, "frame", ready))
+    monkeypatch.setattr(world.war, "_play", lambda f: setattr(world.war, "result", f is ready) or home())
+    monkeypatch.setattr(world.war, "_check_weekly_reward", lambda f: (f, (0 if f is initial else 18000, 18000), False))
+    monkeypatch.setattr(world.war, "_homepage", lambda f, **kw: f)
+    assert world.war.start(loop=entry == "loop", resume=entry == "takeover", weekly=entry == "full")
+    assert state.clicks == ([] if entry == "takeover" else [(Page.RANK, (1680, 965))])
+
+
+@pytest.mark.parametrize("fault", ("template", "unavailable", "stop", "deadline"))
+def test_optional_rank_selection_preserves_stop_and_terminal_errors(monkeypatch, world, fault):
+    initial = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="normal", enemy_rank=None, lowest_rank=False)
+    ready = page(Page.BOARD)
+    state = drive(monkeypatch, world, initial, lambda s, _: setattr(s, "frame", ready))
+    world.cfg.currencywars_rank_difficulty = "lowest"
+    error = {"template": RuntimeError("模板识别异常"), "unavailable": task.CurrencyWarsUnavailable("持续不可用"),
+             "stop": RunStopRequested(), "deadline": task.CurrencyWarsBudgetExceeded("总时限")}[fault]
+    def fail(*_):
+        raise error
+    monkeypatch.setattr(initial, "match", fail)
+    if fault == "template":
+        assert world.war._launch(initial, False) is ready
+        assert state.clicks == [(Page.RANK, (1680, 965))]
+    else:
+        with pytest.raises(type(error)):
+            world.war._launch(initial, False)
+        assert not state.clicks
+
+
+@pytest.mark.parametrize("fault", ("stop", "deadline"))
+def test_lowest_rank_batch_stops_before_further_input(monkeypatch, world, fault):
+    initial = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="normal", enemy_rank=None, lowest_rank=False)
+    monkeypatch.setattr(initial, "match", lambda *_: (960, 845))
+    world.cfg.currencywars_rank_difficulty = "lowest"
+    def click(state, _):
+        if len(state.clicks) == 3:
+            if fault == "stop":
+                task.pause_ctl.checkpoint.side_effect = RunStopRequested()
+            else:
+                world.war.deadline = world.now[0]
+    state = drive(monkeypatch, world, initial, click)
+    with pytest.raises(RunStopRequested if fault == "stop" else task.CurrencyWarsBudgetExceeded):
+        world.war._launch(initial, False)
+    assert state.clicks == [(Page.RANK, (960, 845))] * 3
+
+
+@pytest.mark.parametrize("fault", ("missed_page", "late_receipt"))
+def test_rank_entry_waits_through_missed_pages_and_late_receipts(monkeypatch, world, fault):
+    initial = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="normal", enemy_rank=None)
+    ready, pending = page(Page.BOARD), page(Page.UNKNOWN)
+    captures = [0]
+    def observe(state):
+        captures[0] += 1
+        if state.clicks:
+            state.frame = ready if world.now[0] >= 4.8 or fault == "missed_page" else pending
+        else:
+            state.frame = pending if fault == "missed_page" and captures[0] < 4 else initial
+    state = drive(monkeypatch, world, initial, after_capture=observe)
+    assert world.war._enter_with_recovery(initial, resume=False) is ready
+    assert state.clicks == [(Page.RANK, (1680, 965))]
+
+
+@pytest.mark.parametrize("arrow_visible", (False, True))
+def test_unconfirmed_lowest_rank_warns_and_starts_at_current_selection(monkeypatch, world, arrow_visible):
+    initial = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="normal", enemy_rank=None, lowest_rank=False)
+    monkeypatch.setattr(initial, "match", lambda *_: (960, 845) if arrow_visible else None)
+    world.cfg.currencywars_rank_difficulty = "lowest"
+    ready = page(Page.BOARD)
+    state = drive(monkeypatch, world, initial, lambda s, p: setattr(s, "frame", ready) if p == (1680, 965) else None)
+    warning = Mock()
+    monkeypatch.setattr(task.log, "warning", warning)
+    assert world.war._enter_with_recovery(initial, resume=False) is ready
+    assert state.clicks == [(Page.RANK, (960, 845))] * (96 if arrow_visible else 0) + [(Page.RANK, (1680, 965))]
+    assert any("职级调整未完成" in str(call) for call in warning.call_args_list)
+    assert world.now[0] < 140
+
+
+@pytest.mark.parametrize("fault", ("stop", "deadline"))
+def test_rank_entry_checks_stop_after_resolving_the_input_target(monkeypatch, world, fault):
+    initial = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="normal", enemy_rank=None)
+    state = drive(monkeypatch, world, initial)
+    def lookup(*_, **kw):
+        if fault == "stop":
+            task.pause_ctl.checkpoint.side_effect = RunStopRequested()
+        else:
+            world.war.deadline = world.now[0]
+        return (1680, 965)
+    world.auto.find_element.side_effect = lookup
+    with pytest.raises(RunStopRequested if fault == "stop" else task.CurrencyWarsBudgetExceeded):
+        world.war._enter_with_recovery(initial, resume=False)
+    assert not state.clicks
 
 
 @pytest.mark.parametrize("initial,maximum", ((1, 67), (1, 19), (19, 19), (1, 28), (35, 67), (28, 67)))
@@ -4958,7 +5095,7 @@ def test_dreamscape_dance_ignores_bright_employee_tab_behind_confirmation(monkey
     both = Frame(enabled, common + first_badge + labels(("已选择", 1118, 192)))
     won = page(Page.MATCH_RESULT, ("对局胜利", 960, 233), ("返回货币战争", *settlement))
     lobby, modes = home(), mode(("进入超频博弈", 1638, 960))
-    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1)
+    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1, lowest_rank=True)
     routes = {(lobby, (1600, 972)): modes, (modes, (1638, 960)): rank_page, (rank_page, (1680, 965)): before,
               (before, left): first, (first, right): both, (both, confirm): won, (won, settlement): lobby}
     world.cfg.currencywars_type = "overclock"
@@ -5355,7 +5492,7 @@ def test_rail_shop_recovers_through_the_task_entry(monkeypatch, world, entry, fa
     exit_prompt = active_match_exit_dialog()
     result = page(Page.MATCH_RESULT, ("对局胜利", 960, 233), ("返回货币战争", 960, 899))
     lobby, modes = home(), mode(("进入超频博弈", 1638, 960))
-    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1)
+    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1, lowest_rank=True)
     routes = {(lobby, (1600, 972)): modes, (modes, (1638, 960)): rank_page, (rank_page, (1680, 965)): free,
               (result, (960, 899)): lobby}
     state = SimpleNamespace(frame=free if entry == "takeover" else lobby, after=None, resume_at=None)
@@ -6578,7 +6715,7 @@ def test_dragon_bond_recovers_to_preparation_through_the_task_entry(monkeypatch,
     won = page(Page.MATCH_RESULT, ("对局胜利", 960, 233), ("返回货币战争", 960, 899))
     mode_name, mode_button = ("normal", "进入标准博弈") if default else ("overclock", "进入超频博弈")
     lobby, modes = home(), mode((mode_button, 1638, 960))
-    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode=mode_name, enemy_rank=1)
+    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode=mode_name, enemy_rank=1, lowest_rank=True)
     entered = {"single": before_move, "loop": overlay, "takeover": selected, "daily": partial}[entry]
     routes = {(lobby, (1600, 972)): modes, (modes, (1638, 960)): rank_page, (rank_page, (1680, 965)): entered,
               (ready, (1818, 750)): won, (won, (960, 899)): lobby}
@@ -6969,12 +7106,24 @@ def test_treasury_claim_during_takeover(monkeypatch, world, treasury, fault, cla
     world.auto.drag_mouse.assert_not_called()
 
 
-def test_start_advances_counted_skip_without_spending_again_when_the_count_changes(monkeypatch, world):
+@pytest.mark.parametrize(("before_text", "consumed_text"), (
+    ("跳过(2/2)", "跳过(1/2)"),
+    ("跳过（2/2）", "跳过（1/2）"),
+    ("跳过（2/2)", "跳过(1/2）"),
+    ("跳过（ 2 ／ 2 ）", "跳过(1/2)"),
+))
+def test_start_advances_counted_skip_without_spending_again_when_the_count_changes(
+        monkeypatch, world, before_text, consumed_text):
     stage, skip_point = "2-1", (1816, 751)
     common = (("备战阶段", 471, 46), (stage, 469, 78), ("商店", 1624, 982),
               ("前台区域", 974, 314), ("后台区域", 961, 576))
-    before = Frame(CANVAS, labels(*common, ("跳过(2/2)", *skip_point)))
-    consumed = Frame(CANVAS, labels(*common, ("跳过(1/2)", *skip_point)))
+    def observed(text):
+        return Frame.from_ocr(CANVAS, tuple(
+            (((x - 10, y - 10), (x + 10, y - 10), (x + 10, y + 10), (x - 10, y + 10)), (caption, 0.99))
+            for caption, x, y in (*common, (text, *skip_point))
+        ))
+
+    before, consumed = observed(before_text), observed(consumed_text)
     won = page(Page.MATCH_RESULT, ("对局胜利", 960, 260), ("返回货币战争", 960, 899))
     lobby = home()
     team = board(stage=stage)
@@ -7704,7 +7853,7 @@ def test_second_halo_uses_occupied_front_slot_when_name_is_unreadable(monkeypatc
     match_halo_at(monkeypatch, (empty, placed), ui.HALO_FRONT[1] if portrait_matches else None)
     won = page(Page.MATCH_RESULT, ("对局胜利", 960, 260), ("返回货币战争", *finish))
     lobby, modes = home(), mode(("进入超频博弈", 1638, 960))
-    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1)
+    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1, lowest_rank=True)
     world.cfg.currencywars_type = "overclock"
     world.cfg.currencywars_rank_difficulty = "lowest"
     routes = {(lobby, (1600, 972)): modes, (modes, (1638, 960)): rank_page,
@@ -10706,7 +10855,7 @@ def test_anaxa_node_reads_each_card_once_through_the_task_entry(monkeypatch, wor
     notice = page(Page.HALO_TIP, stage=stage)
     won = page(Page.MATCH_RESULT, ("对局胜利", 960, 233), ("返回货币战争", *settlement))
     lobby, modes = home(), mode(("进入超频博弈", 1638, 960))
-    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1)
+    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1, lowest_rank=True)
     routes = {(lobby, (1600, 972)): modes, (modes, (1638, 960)): rank_page, (rank_page, (1680, 965)): clean,
               (notice, tip): clean, (won, settlement): lobby}
     world.cfg.currencywars_type = "overclock"
@@ -11345,7 +11494,7 @@ def test_anaxa_swap_survives_a_lifted_card_through_the_task_entry(monkeypatch, w
                for name, role in (("那刻夏", "前台"), ("桂乃芬", "前后台"), ("长夜月", "前后台"), ("刻律德菈", "后台"))}
     won = page(Page.MATCH_RESULT, ("对局胜利", 960, 233), ("返回货币战争", *settlement))
     lobby, modes = home(), mode(("进入超频博弈", 1638, 960))
-    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1)
+    rank_page = page(Page.RANK, ("开始对局", 1680, 965), rank_mode="overclock", enemy_rank=1, lowest_rank=True)
     routes = {(lobby, (1600, 972)): modes, (modes, (1638, 960)): rank_page, (rank_page, (1680, 965)): clean,
               (won, settlement): lobby}
     world.cfg.currencywars_type = "overclock"

@@ -7,7 +7,7 @@ from module.channel_catalog import CHANNELS
 from module.content_visibility import Visibility
 from module.connection_values import configured_backend
 from module.content_pages import GROUP_BY_ID, PAGES, PAGE_BY_ID
-from module.docs.catalog import SIDEBAR
+from module.docs.catalog import SEARCHABLE
 from module.localization import get_current_language, tr
 from module.localization.languages import available_languages
 from module.navigation import TOP_PAGES
@@ -104,7 +104,7 @@ def _entries(files):
         yield _entry("page", title, (group,), group, link, icon)
     for tool in TOOLS:
         yield _entry("tool", tr(tool.name), ("工具箱",), tr(tool.description), "tool:" + tool.id, tool.icon, original=tool.name, source_description=tool.description)
-    for manual, (source, stamp) in zip(SIDEBAR, files):
+    for manual, (source, stamp) in zip(SEARCHABLE, files):
         name, label = manual.id, manual.name
         indexed = {s.anchor: s for s in sections(source, stamp)}
         root = _entry("doc", tr(label), ("帮助",), tr(PAGE_DESCRIPTIONS[name]), "doc:" + name,

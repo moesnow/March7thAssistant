@@ -190,14 +190,24 @@ class Apocalyptic(BaseChallenge):
                     opened = auto.click_element("前往挑战", "text",
                                                 crop=(0.80, 0.64, 0.20, 0.30), include=False)
             if opened:
-                # 普通关入口仍需依次经过说明页和编队入口，不能直接开始选人。
-                for button in ("下一步", "前往编队"):
-                    if not auto.click_element(button, "text", max_retries=20,
-                                              crop=(0, 0, 1, 1), include=True):
-                        log.error(f"末日幻影普通关点击{button}失败")
-                        return False
-                    time.sleep(1)
-                return True
+                return self._wait_for_regular_teams()
+            time.sleep(1)
+        log.error("未进入末日幻影普通关两队编队界面")
+        return False
+
+    def _wait_for_regular_teams(self):
+        # 普通关可能先显示首领说明，也可能直接进入编队。
+        for _ in range(20):
+            if auto.take_screenshot():
+                button = auto.find_element(["下一步", "前往编队"], "text",
+                                           take_screenshot=False, include=False)
+                if button:
+                    auto.click_element_with_pos(button)
+                elif (auto.find_element("角色列表", "text", need_ocr=False, include=False)
+                      or (auto.find_element(["角色编队", "编队"], "text", need_ocr=False, include=False)
+                          and auto.find_element(["节点一", "节点—"], "text", need_ocr=False, include=True)
+                          and auto.find_element("节点二", "text", need_ocr=False, include=True))):
+                    return True
             time.sleep(1)
         log.error("未进入末日幻影普通关两队编队界面")
         return False
