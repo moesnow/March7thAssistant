@@ -108,3 +108,24 @@ class KitchenStoryTests(unittest.TestCase):
         self.assertAlmostEqual(first[1] * 1080, 686.5, delta=1)
         self.assertAlmostEqual(second[0] * 1920, 958, delta=1)
         self.assertAlmostEqual(second[1] * 1080, 1010, delta=1)
+
+
+class KitchenSkipPromptTests(unittest.TestCase):
+    def test_visible_dialog_controls_do_not_trigger_confirmation_ocr(self):
+        image = Image.new("RGB", (1920, 1080))
+        controls = Path(kitchen.__file__).resolve().parents[1] / "assets/images/share/plot/continue.png"
+        with Image.open(controls) as icon:
+            image.paste(icon.convert("RGB"), (946, 1004))
+        with patch.object(kitchen, "_read_label") as read:
+            self.assertFalse(kitchen._story_skip_confirm(image))
+            read.assert_not_called()
+
+    def test_native_confirm_button_requires_the_skip_question(self):
+        image = Image.new("RGB", (1920, 1080))
+        button = Path(kitchen.__file__).resolve().parents[1] / "assets/images/zh_CN/base/confirm.png"
+        with Image.open(button) as icon:
+            image.paste(icon.convert("RGB"), (1123, 656))
+        for text, expected in (("是否跳过当前段落对话？", True), ("是否提前解锁？", False)):
+            with self.subTest(text=text), patch.object(kitchen, "_read_label", return_value=text) as read:
+                self.assertEqual(kitchen._story_skip_confirm(image), expected)
+                read.assert_called_once()

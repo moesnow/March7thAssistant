@@ -594,10 +594,21 @@ def _story_skip_point(image: Image.Image) -> tuple[float, float] | None:
 
 
 def _story_skip_confirm(image: Image.Image) -> bool:
-    text = _read_label(image, (.43, .455, .57, .492))
-    if not all(word in text for word in ("是否", "跳过", "对话")):
+    from tasks.tool.autoplot._config import Img, Threshold
+    from tools.kitchen_flow import _dialog_template, _has_dialog_controls
+
+    # 普通剧情帧显示对话控件；确认弹窗会把背景和这些控件一起模糊。
+    # 先核对原生小助手的确认按钮，只在可能有弹窗时读取问题，避免每一帧都跑 OCR。
+    button = _crop(image, (.58, .595, .64, .65)).convert("RGB").resize((115, 59), Image.Resampling.BILINEAR)
+    pixels = cv2.cvtColor(np.asarray(button), cv2.COLOR_RGB2BGR)
+    score = cv2.minMaxLoc(cv2.matchTemplate(pixels, _dialog_template(Img.CONFIRM), cv2.TM_CCOEFF_NORMED))[1]
+    button_matches = score >= Threshold.CONFIRM_MATCH
+    if not button_matches and _has_dialog_controls(image):
         return False
-    return "确认" in _read_label(image, (.59, .60, .632, .643))
+    question = _read_label(image, (.412, .463, .590, .509))
+    if not all(word in question for word in ("是否", "跳过", "对话")):
+        return False
+    return button_matches or "确认" in _read_label(image, (.59, .60, .632, .643))
 
 
 def _story_choice_or_continue(image: Image.Image):
