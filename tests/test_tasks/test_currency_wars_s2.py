@@ -11657,3 +11657,236 @@ def test_a820_expansion_keeps_resource_and_deployment_guards(world, condition, e
     world.war.lineup = current.lineup
 
     assert not world.war._can_buy_exp(current, 4)
+
+
+@pytest.mark.parametrize("entry", ({}, {"weekly": True}, {"loop": True}))
+@pytest.mark.parametrize("configured_mode", ("normal", "overclock"))
+@pytest.mark.parametrize("saved_mode", (None, "normal", "overclock"))
+def test_a820_strategy_follows_the_new_or_saved_match_mode(monkeypatch, world, entry, configured_mode, saved_mode):
+    world.cfg.currencywars_strategy = policy.A820_ANAXA
+    world.cfg.currencywars_type = configured_mode
+    world.cfg.currencywars_unfinished_match = "resume"
+    world.cfg.set_value = Mock()
+    actual_mode = saved_mode or configured_mode
+    expected_strategy = policy.A820_ANAXA if actual_mode == "normal" else policy.HIGH_ANAXA
+    lobby = home()
+    menu = (mode(("继续进度", 1692, 961), ("结束并结算", 1397, 961),
+                 (ui.MODE_NAMES[saved_mode], 670, 155)) if saved_mode else
+            mode(("进入" + ui.MODE_NAMES[configured_mode], 1692, 961)))
+    ranks = page(Page.RANK, (ui.MODE_NAMES[configured_mode], 154, 884), ("开始对局", 1680, 965), enemy_rank=1)
+    ready = page(Page.BOARD, stage="2-1", capacity=(5, 5))
+    played = []
+    routes = {(lobby, (1600, 972)): menu, (menu, (1692, 961)): ready if saved_mode else ranks,
+              (ranks, (1680, 965)): ready}
+    state = drive(monkeypatch, world, lobby,
+                  lambda s, p: setattr(s, "frame", routes.get((s.frame, p), s.frame)))
+
+    def play(frame):
+        assert frame is ready and world.war.mode == actual_mode
+        assert world.war.lineup is policy.LINEUPS[expected_strategy]
+        assert world.war.equipment_focus == policy.EQUIPMENT_FOCUS.get(expected_strategy)
+        assert not world.war.default_strategy
+        captured = Frame(CANVAS, ())
+        world.auto.screenshot, world.auto.ocr_result = CANVAS, ()
+        monkeypatch.setattr(ui.Frame, "from_ocr", Mock(return_value=captured))
+        assert world.war._capture().a820 is (expected_strategy == policy.A820_ANAXA)
+        played.append(actual_mode)
+        world.war.result = True
+        state.frame = lobby
+        return lobby
+
+    monkeypatch.setattr(world.war, "_play", play)
+    monkeypatch.setattr(world.war, "_check_weekly_reward",
+                        lambda f: (f, (100 if played else 0, 100), False))
+    assert world.war.start(**entry)
+    assert played == [actual_mode]
+    assert state.clicks == ([(Page.HOME, (1600, 972)), (Page.MODES, (1692, 961))]
+                            + ([] if saved_mode else [(Page.RANK, (1680, 965))]))
+    assert not state.keys
+    assert world.war._loop_matches == int(entry.get("loop", False))
+    world.cfg.set_value.assert_not_called()
+    assert world.cfg.currencywars_strategy == policy.A820_ANAXA
+
+
+def test_a820_weekly_run_restores_a820_after_finishing_an_overclock_save(monkeypatch, world):
+    world.cfg.currencywars_strategy = policy.A820_ANAXA
+    world.cfg.currencywars_unfinished_match = "resume"
+    lobby = home()
+    saved = mode(("继续进度", 1692, 961), ("结束并结算", 1397, 961), ("超频博弈", 670, 155))
+    fresh = mode(("进入标准博弈", 1692, 961))
+    ranks = page(Page.RANK, ("标准博弈", 154, 884), ("开始对局", 1680, 965), enemy_rank=1)
+    ready = page(Page.BOARD, stage="1-1", capacity=(0, 3))
+    played = []
+
+    def click(state, point):
+        routes = {(lobby, (1600, 972)): fresh if played else saved,
+                  (saved, (1692, 961)): ready, (fresh, (1692, 961)): ranks, (ranks, (1680, 965)): ready}
+        state.frame = routes.get((state.frame, point), state.frame)
+
+    state = drive(monkeypatch, world, lobby, click)
+
+    def play(frame):
+        expected_mode, expected_strategy = (("normal", policy.A820_ANAXA) if played else
+                                            ("overclock", policy.HIGH_ANAXA))
+        assert frame is ready and world.war.mode == expected_mode
+        assert world.war.lineup is policy.LINEUPS[expected_strategy]
+        played.append(expected_mode)
+        world.war.result = True
+        state.frame = lobby
+        return lobby
+
+    monkeypatch.setattr(world.war, "_play", play)
+    monkeypatch.setattr(world.war, "_check_weekly_reward", lambda f: (f, (50 * len(played), 100), False))
+    assert world.war.start(weekly=True)
+    assert played == ["overclock", "normal"]
+    assert state.clicks == [(Page.HOME, (1600, 972)), (Page.MODES, (1692, 961)),
+                            (Page.HOME, (1600, 972)), (Page.MODES, (1692, 961)), (Page.RANK, (1680, 965))]
+
+
+def test_a820_live_takeover_checks_the_save_mode_before_using_the_strategy(monkeypatch, world):
+    world.cfg.currencywars_strategy = policy.A820_ANAXA
+    current = page(Page.BOARD, stage="1-6", capacity=(5, 5))
+    prompt = active_match_exit_dialog()
+    saved = mode(("继续进度", 1692, 961), ("结束并结算", 1397, 961), ("超频博弈", 670, 155))
+    ready = page(Page.BOARD, stage="1-6", capacity=(5, 5))
+    lobby = home()
+    routes = {(prompt, (1188, 744)): saved, (saved, (1692, 961)): ready}
+    state = drive(monkeypatch, world, current,
+                  lambda s, p: setattr(s, "frame", routes.get((s.frame, p), s.frame)))
+
+    def press(key):
+        assert key == "esc"
+        state.keys.append((state.frame.page, key))
+        state.frame = prompt
+        return True
+
+    def play(frame):
+        assert frame is ready and world.war.mode == "overclock"
+        assert world.war.lineup is policy.LINEUPS[policy.HIGH_ANAXA]
+        world.war.result = True
+        return lobby
+
+    world.auto.press_key.side_effect = press
+    monkeypatch.setattr(world.war, "_play", play)
+    monkeypatch.setattr(world.war, "_check_weekly_reward", lambda f: (f, (100, 100), False))
+    assert world.war.start(resume=True)
+    assert state.keys == [(Page.BOARD, "esc")]
+    assert state.clicks == [(Page.END_MATCH_CONFIRM, (1188, 744)), (Page.MODES, (1692, 961))]
+
+
+@pytest.mark.parametrize("configured_strategy", (policy.HIGH_ANAXA, policy.A820_ANAXA))
+@pytest.mark.parametrize("entry", ("single", "loop", "takeover", "full_run"))
+@pytest.mark.parametrize("fault", ("screenshot", "ocr", "page", "mode_read", "late", "deadline", "stop", "unavailable"))
+def test_a820_overclock_fallback_keeps_existing_recovery_and_input_limits(
+        monkeypatch, world, configured_strategy, entry, fault):
+    world.cfg.currencywars_strategy = configured_strategy
+    world.cfg.currencywars_type = "overclock"
+    world.cfg.currencywars_time_limit = 1
+    lobby = home()
+    menu = mode(("进入超频博弈", 1692, 961))
+    saved = mode(("继续进度", 1692, 961), ("超频博弈", 670, 155))
+    ranks = page(Page.RANK, ("超频博弈", 154, 884), ("开始对局", 1680, 965), enemy_rank=1)
+    ready = page(Page.BOARD, stage="2-1", capacity=(5, 5))
+    state = SimpleNamespace(frame=saved if entry == "takeover" else lobby, clicks=[], pending=None)
+    routes = {(lobby, (1600, 972)): menu, (menu, (1692, 961)): ranks,
+              (ranks, (1680, 965)): ready, (saved, (1692, 961)): ready}
+    screenshots = parses = mode_reads = 0
+    played = []
+
+    def checkpoint():
+        if state.clicks and fault == "stop":
+            raise RunStopRequested()
+        if state.clicks and fault == "deadline":
+            world.now[0] = 60
+
+    def screenshot():
+        nonlocal screenshots
+        screenshots += 1
+        if fault == "unavailable" or fault == "screenshot" and screenshots == 1:
+            return False
+        return True
+
+    def parse(*_):
+        nonlocal parses, mode_reads
+        parses += 1
+        if fault == "page" and parses == 1:
+            raise RuntimeError("页面解析短暂失败")
+        if state.pending is not None:
+            if world.now[0] < state.pending:
+                return page(Page.UNKNOWN)
+            state.frame, state.pending = ready, None
+        if fault == "mode_read" and state.frame in (ranks, saved):
+            mode_reads += 1
+            if mode_reads == 1:
+                return (page(Page.RANK, ("开始对局", 1680, 965), rank_mode=None, enemy_rank=1)
+                        if state.frame is ranks else
+                        page(Page.MODES, ("继续进度", 1692, 961), unfinished_match=True, menu_mode=None))
+        return state.frame
+
+    def click(point, **_):
+        state.clicks.append((state.frame.page, point))
+        target = routes[state.frame, point]
+        if fault == "late" and target is ready:
+            state.pending = world.now[0] + 2
+            state.frame = page(Page.UNKNOWN)
+        else:
+            state.frame = target
+        return True
+
+    def play(frame):
+        assert frame is ready and world.war.lineup is policy.LINEUPS[policy.HIGH_ANAXA]
+        assert world.war.equipment_focus == policy.EQUIPMENT_FOCUS[policy.HIGH_ANAXA]
+        played.append(True)
+        world.war.result, state.frame = True, lobby
+        return lobby
+
+    task.pause_ctl.checkpoint.side_effect = checkpoint
+    world.auto.screenshot, world.auto.ocr_result = CANVAS, ()
+    world.auto.take_screenshot.side_effect = screenshot
+    if fault == "ocr":
+        world.auto.perform_ocr.side_effect = [RuntimeError("OCR 短暂失败"), *([None] * 100)]
+    world.auto.click_element_with_pos.side_effect = click
+    monkeypatch.setattr(ui.Frame, "from_ocr", parse)
+    monkeypatch.setattr(world.war, "_play", play)
+    monkeypatch.setattr(world.war, "_check_weekly_reward", lambda f: (f, (100 if played else 0, 100), False))
+    if entry == "full_run":
+        from tasks.daily import daily
+        monkeypatch.setattr(daily, "CurrencyWars", lambda: world.war)
+        run = daily.Daily._run_currency_wars
+    else:
+        run = lambda: world.war.start(loop=entry == "loop", resume=entry == "takeover")
+
+    errors = {"deadline": task.CurrencyWarsBudgetExceeded, "stop": RunStopRequested,
+              "unavailable": task.CurrencyWarsUnavailable}
+    if fault in errors:
+        with pytest.raises(errors[fault]):
+            run()
+        assert not played and world.war.result is None
+        assert state.clicks == ([] if fault == "unavailable" else
+                                [(Page.MODES, (1692, 961))] if entry == "takeover" else
+                                [(Page.HOME, (1600, 972))])
+        assert screenshots <= task.MAX_CAPTURE_ATTEMPTS + 1
+    else:
+        assert run() and played == [True]
+        assert state.clicks == ([(Page.MODES, (1692, 961))] if entry == "takeover" else
+                                [(Page.HOME, (1600, 972)), (Page.MODES, (1692, 961)), (Page.RANK, (1680, 965))])
+        assert world.now[0] < 60
+    assert world.war.deadline is None
+    world.auto.press_key.assert_not_called()
+    world.auto.drag_mouse.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ("resume", "restart"))
+def test_a820_unknown_saved_mode_never_resumes_or_settles(monkeypatch, world, action):
+    world.cfg.currencywars_strategy = policy.A820_ANAXA
+    world.cfg.currencywars_unfinished_match = action
+    unknown = page(Page.MODES, ("继续进度", 1692, 961), ("结束并结算", 1397, 961),
+                   unfinished_match=True, menu_mode=None)
+    state = drive(monkeypatch, world, unknown)
+    play = Mock()
+    monkeypatch.setattr(world.war, "_play", play)
+
+    with pytest.raises(task.CurrencyWarsUnavailable, match="未确认未完成对局的博弈模式"):
+        world.war.start()
+    assert not state.clicks and not state.keys
+    play.assert_not_called()

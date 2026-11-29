@@ -282,6 +282,7 @@ class CurrencyWars:
         self.screenshot = None
         self.result = None
         self._loop_matches = 0
+        self.configured_strategy = None
         self.default_strategy = False
         self.lineup = None
         self.last_board = None
@@ -974,8 +975,7 @@ class CurrencyWars:
                 "入画奇航模式菜单没有可确认的续局入口，保留对局",
             )
         mode = frame.menu_mode
-        if self.lineup and self.lineup.a820 and mode != "normal":
-            raise CurrencyWarsUnavailable("那刻夏（A820）只适用于标准博弈，已保留原存档")
+        self._set_strategy_for_mode(mode)
 
         def continue_match():
             self.mode = mode
@@ -1175,7 +1175,7 @@ class CurrencyWars:
     def _a820_resume_from_live_board(self, frame):
         # 关闭已确认的预览，再从游戏的存档入口重新核对模式。
         if self._a820_node_result_ready(frame):
-            log.info("A820 已确认节点结算，继续核对原标准博弈存档")
+            log.info("A820 已确认节点结算，继续核对原货币战争存档")
             frame = self._result_page(frame)
         saved_stage = frame.stage
         for _ in range(4):
@@ -1237,7 +1237,7 @@ class CurrencyWars:
                                seconds=20, attempts=1)
         if frame.page != Page.MODES:
             frame = self._mode_menu(self._homepage(frame), resume_match=True)
-        return self._resume_saved_match(frame, expected_mode="normal")
+        return self._resume_saved_match(frame)
 
     @staticmethod
     def _a820_final_fortune_reward(frame):
@@ -1284,8 +1284,8 @@ class CurrencyWars:
             raise CurrencyWarsError("入画奇航模式菜单没有可确认的未完成对局")
         frame = self._rank_page(frame)
         if frame.page == Page.MODES:
-            if self.lineup and self.lineup.a820 and frame.menu_mode != "normal":
-                raise CurrencyWarsUnavailable("未确认未完成对局属于标准博弈，已保留原存档")
+            if self.lineup and self.lineup.a820 and frame.menu_mode is None:
+                raise CurrencyWarsUnavailable("未确认未完成对局的博弈模式，已保留原存档")
             action = cfg.get_value("currencywars_unfinished_match", "restart")
             if action != "restart":
                 if action != "resume":
@@ -6754,7 +6754,7 @@ class CurrencyWars:
                     resumed_from_world = True
                     log.warning("A820 已返回朝露公馆入口，尝试继续标准博弈存档")
                     menu = self._mode_menu(self._homepage(frame), resume_match=True)
-                    frame = self._resume_saved_match(menu, expected_mode="normal") if menu.page == Page.MODES else menu
+                    frame = self._resume_saved_match(menu) if menu.page == Page.MODES else menu
                     continue
                 if frame.page not in (Page.CHOICE, Page.UNKNOWN, Page.CONFLICT):
                     self._reset_supply()
@@ -7093,6 +7093,19 @@ class CurrencyWars:
         self._log_pending_reward(error)
         return frame, None, False
 
+    def _set_strategy_for_mode(self, mode):
+        if self.configured_strategy is None:
+            return
+        selected = self.configured_strategy
+        if selected == strategy.A820_ANAXA and mode == "overclock":
+            selected = strategy.HIGH_ANAXA
+            if self.lineup is not strategy.LINEUPS[selected]:
+                log.info("A820 策略检测到超频博弈，本局自动使用「连击那刻夏」")
+        self.default_strategy = selected == strategy.DEFAULT_STRATEGY
+        self.lineup = strategy.LINEUPS.get(selected)
+        self.equipment_focus = strategy.EQUIPMENT_FOCUS.get(selected)
+        return selected
+
     def start(self, *, weekly=False, resume=False, loop=False):
         """开始或接管一局，或在同一个总时限内处理本周积分奖励。循环入口跨调用保留局号。"""
         configured = cfg.get_value("currencywars_strategy", strategy.DEFAULT_STRATEGY)
@@ -7106,8 +7119,6 @@ class CurrencyWars:
         if mode not in ("normal", "overclock") or cfg.currencywars_rank_difficulty not in (
                 "lowest", "current", "highest", strategy.PROMOTION_CAP_DIFFICULTY):
             raise CurrencyWarsError("货币战争模式或职级难度配置无效")
-        if selected == strategy.A820_ANAXA and mode != "normal":
-            raise CurrencyWarsUnavailable("那刻夏（A820）仅用于标准博弈，请在货币战争设置中切换类别")
         if configured in strategy.LEGACY_STRATEGIES:
             label = strategy.STRATEGY_NAMES[selected]
             try:
@@ -7116,10 +7127,9 @@ class CurrencyWars:
                 log.warning(f"货币战争旧策略 {configured} 保存失败，本次使用「{label}」（{selected}）。{error}")
             else:
                 log.info(f"货币战争旧策略 {configured} 已自动迁移为「{label}」（{selected}）")
-        self.default_strategy = selected == strategy.DEFAULT_STRATEGY
-        self.lineup = strategy.LINEUPS.get(selected)
-        self.equipment_focus = strategy.EQUIPMENT_FOCUS.get(selected)
-        log.hr(f"准备货币战争·入画奇航 ({selected})", "0")
+        self.configured_strategy = selected
+        active_strategy = self._set_strategy_for_mode(mode)
+        log.hr(f"准备货币战争·入画奇航 ({active_strategy})", "0")
         started = time.monotonic()
         limit = task_limit_seconds(cfg.get_value("currencywars_time_limit"))
         self.deadline = None if limit is None else started + limit
@@ -7137,7 +7147,7 @@ class CurrencyWars:
         try:
             with screenshot_retry_timeout(CAPTURE_SECONDS):
                 frame = self._observe()
-                if (selected == strategy.A820_ANAXA and (resume or cfg.get_value("currencywars_unfinished_match") == "resume")
+                if (self.lineup and self.lineup.a820 and (resume or cfg.get_value("currencywars_unfinished_match") == "resume")
                         and (frame.page in (Page.BOARD, Page.INVENTORY_CRAFT, Page.HALO, Page.SHOP, Page.PREP_COLLAPSED)
                              or mode == "normal" and self._a820_final_fortune_reward(frame)
                              or self._a820_saved_reveal_ready(frame)
@@ -7162,8 +7172,9 @@ class CurrencyWars:
                         self.result = self.screenshot = None
                         self.mode = mode
                         self.mode_confirmed = False
+                        self._set_strategy_for_mode(mode)
                     if self._can_take_over(frame, resume=resume):
-                        if selected == strategy.A820_ANAXA and not self.mode_confirmed:
+                        if self.lineup and self.lineup.a820 and not self.mode_confirmed:
                             raise CurrencyWarsUnavailable("当前局内画面无法确认博弈模式，请从标准博弈存档入口继续")
                         log.info(f"从「{frame.choice or frame.page.value}」接管当前货币战争对局")
                     elif self.result is None:
@@ -7178,7 +7189,7 @@ class CurrencyWars:
                         if entered is None:
                             break
                         frame = entered
-                    if selected == strategy.A820_ANAXA and not (self.mode_confirmed and self.mode == "normal"):
+                    if self.lineup and self.lineup.a820 and not (self.mode_confirmed and self.mode == "normal"):
                         raise CurrencyWarsUnavailable("未确认已进入标准博弈，已保留当前画面")
                     matches += 1
                     if loop:
