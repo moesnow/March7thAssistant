@@ -56,7 +56,7 @@ LIVE_SCORE_WIDE = (.82, .025, .94, .105)
 LIVE_GOAL = (.859, .046, .909, .084)
 RESULT_SCORE = (.545, .566, .706, .643)
 UPGRADE_PROMPT = (.36, .45, .64, .50)
-KNOWN_GOALS = (800, 1200, 1800, 2400, 3300, 4200, 4400)
+KNOWN_GOALS = (800, 1200, 1800, 2400, 3300, 4200, 4400, 5100)
 RECIPE_GUIDE_TITLE = (.32, .192, .68, .232)
 RECIPE_GUIDE_CLOSE = (.45, .80, .55, .85)
 
@@ -297,8 +297,8 @@ def identify_page(image) -> KitchenPage:
         return KitchenPage("退出经营提示", "resume-after-exit-prompt")
     if not friend_intro and is_open_kitchen(image):
         target = _score_target(_read_label(image, LIVE_SCORE)) or _score_target(_read_label(image, LIVE_SCORE_WIDE))
-        if target is None:
-            # 零分时 OCR 可能把斜杠读成 1，单独截取目标数字。
+        if target not in KNOWN_GOALS:
+            # 分隔符和右侧图标会干扰 OCR，单独截取目标数字复核。
             goal = _read_label(image, LIVE_GOAL)
             if goal.isdigit() and int(goal) in KNOWN_GOALS:
                 target = int(goal)
@@ -436,7 +436,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
         elif action == "fish-intro" and fish_intro_done:
             action = None
         elif action == "run-shift":
-            target = page.target or target
+            target = target or page.target
 
         if action is None:
             if time.monotonic() - uncertain_since > (30 if opening else 20):

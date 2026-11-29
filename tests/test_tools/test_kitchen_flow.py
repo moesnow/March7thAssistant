@@ -43,6 +43,15 @@ class KitchenFlowTests(unittest.TestCase):
         ):
             self.assertEqual(kitchen_flow.identify_page(object()).target, 4200)
 
+    def test_live_goal_is_rechecked_when_ocr_adds_a_digit(self):
+        labels = {kitchen_flow.LIVE_SCORE: "0/51002", kitchen_flow.LIVE_GOAL: "5100"}
+        with (
+            patch.object(kitchen_flow, "is_open_kitchen", return_value=True),
+            patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
+            patch.object(kitchen_flow, "_read_label", side_effect=lambda _, box: labels.get(box, "")),
+        ):
+            self.assertEqual(kitchen_flow.identify_page(object()).target, 5100)
+
     def test_pause_prompt_takes_precedence_over_the_timer(self):
         with (
             patch.object(kitchen_flow, "_read_label", return_value=""),
