@@ -97,6 +97,15 @@
     /* 提示词等纯文本代码块自动换行，长链接不用横向滚动 */
     .markdown-section pre[data-lang=text] code { white-space: pre-wrap; word-break: break-all; }
     .markdown-section h1 { letter-spacing: -.01em; }
+    /* 找不到文档时的提示页（docs/_404.md），与站点 404 页同一套图和按钮 */
+    .markdown-section .not-found { max-width: 440px; margin: 3rem auto 0; text-align: center; }
+    .markdown-section .not-found img { display: block; width: 170px; height: auto; margin: 0 auto 16px; }
+    .markdown-section .not-found h1 { margin: 0 0 .5rem; font-size: 1.75rem; }
+    .markdown-section .not-found p { text-wrap: balance; }
+    .markdown-section .not-found-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 1.75rem; }
+    .markdown-section .not-found-links a { display: inline-flex; align-items: center; height: 44px; padding: 0 20px; border: 1px solid var(--sidebar-border-color); border-radius: 999px; color: var(--heading-color); font-weight: 700; text-decoration: none; }
+    .markdown-section .not-found-links a:first-child { background: #c8337a; border-color: #c8337a; color: #fff; }
+    .markdown-section .not-found-links a:hover { border-color: var(--theme-color); }
     .markdown-section .page-foot { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--sidebar-border-color); font-size: .875rem; opacity: .8; }
 
     /* 加载占位：docsify 挂载时会整体替换 #app */
@@ -131,6 +140,8 @@
       loadSidebar: true,
       // 所有目录共用一份侧边栏，避免逐级向上请求 _sidebar.md 产生多次 404
       alias: { '.*/_sidebar.md': '/assets/docs/_sidebar.md' },
+      // 找不到文档时显示与站点 404 页同款的提示，而不是 docsify 默认的一行「404 - Not found」
+      notFoundPage: 'docs/_404.md',
       subMaxLevel: 3,
       auto2top: true,
       markdown: function (marked, renderer) {
@@ -143,6 +154,8 @@
       plugins: [
         function (hook, vm) {
           hook.beforeEach(function (md) {
+            // 找不到文档时的提示页没有对应的源文件，不加「编辑此页」
+            if (md.indexOf('class="not-found"') !== -1) return md;
             var file = (vm.route.file || '').replace(/^\//, '');
             return md + '\n\n<p class="page-foot">内容有误或已过时？<a href="https://github.com/moesnow/March7thAssistant/edit/main/' + file +
               '" target="_blank" rel="noopener">在 GitHub 上编辑此页</a> · <a href="https://github.com/moesnow/March7thAssistant/issues" target="_blank" rel="noopener">反馈问题</a></p>';
