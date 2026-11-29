@@ -5,7 +5,7 @@ from itertools import product
 import numpy as np
 
 from tools.kitchen import COUNTER_DROPS, PARFAIT, PREP_PLATE, TRIPLE_SCOOP, Order, _free_counter_drop, _idle_recipe
-from tools.kitchen_recipes import FISH, TOFU, stacked_ingredients
+from tools.kitchen_recipes import FISH, SCOOP, TOFU, stacked_ingredients
 
 
 class KitchenRecipeTests(unittest.TestCase):
@@ -34,3 +34,20 @@ class KitchenRecipeTests(unittest.TestCase):
         self.assertEqual(_idle_recipe((first, second, third), recent), TRIPLE_SCOOP)
         self.assertIsNone(_idle_recipe((first, second, third, Order(*PREP_PLATE, TRIPLE_SCOOP)), recent))
         self.assertIsNone(_free_counter_drop(COUNTER_DROPS))
+
+    def test_two_ingredients_with_a_scoop_over_tofu(self):
+        hsv = np.full((145, 132, 3), (0, 0, 234), dtype=np.uint8)
+        hsv[98:136, 45:87] = (19, 190, 245)
+        hsv[53:96, 41:91] = (9, 70, 240)
+        self.assertEqual(stacked_ingredients(hsv, 122), (TOFU, SCOOP))
+        hsv[53:96, 41:91] = (0, 0, 234)
+        hsv[16:59, 41:91] = (9, 70, 240)
+        self.assertEqual(stacked_ingredients(hsv, 122), ())
+
+    def test_touching_fish_above_a_vertical_fish(self):
+        hsv = np.full((105, 110, 3), (0, 0, 234), dtype=np.uint8)
+        hsv[20:50, 7:103] = (12, 200, 226)
+        hsv[49:89, 38:72] = (12, 200, 226)
+        self.assertEqual(stacked_ingredients(hsv, 92), (FISH, FISH, FISH))
+        hsv[50:] = (0, 0, 234)
+        self.assertEqual(stacked_ingredients(hsv, 92), ())

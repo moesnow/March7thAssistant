@@ -18,8 +18,7 @@ from tools.kitchen import (
     RESULT_LABEL,
     RETRY_LABEL,
     ShiftInterrupted,
-    TIMER_LABEL,
-    TIMER_TEXT,
+    TOFU_KEY_LABEL,
     _is_progress_popup,
     _read_label,
     _rgb,
@@ -29,7 +28,7 @@ from tools.kitchen import (
     advance_story,
     capture_game,
     finish_fish_intro,
-    inspect_frame,
+    is_open_kitchen,
     run_shift,
 )
 
@@ -53,14 +52,14 @@ BRIEFING_FIRST_CARD = (.294, .11, .38, .205)
 HOME_CHAPTER = (.635, .298, .784, .355)
 LIVE_SCORE = (.804, .047, .91, .085)
 LIVE_SCORE_WIDE = (.82, .025, .94, .105)
+LIVE_GOAL = (.859, .046, .909, .084)
+RESULT_SCORE = (.545, .566, .706, .643)
 UPGRADE_PROMPT = (.36, .45, .64, .50)
-THIRD_SHIFT_TARGETS = (3300, 4200)
-SHIFT_TARGETS = (800, 1200, 1800, 2400, 4400) + THIRD_SHIFT_TARGETS
+KNOWN_GOALS = (800, 1200, 1800, 2400, 3300, 4200, 4400)
 RECIPE_GUIDE_TITLE = (.32, .192, .68, .232)
 RECIPE_GUIDE_CLOSE = (.45, .80, .55, .85)
 EXIT_PROMPT = (.36, .445, .64, .52)
 RESUME_LABEL = (.34, .59, .46, .65)
-TOFU_KEY_LABEL = (.746, .674, .765, .706)
 
 
 @dataclass(frozen=True)
@@ -91,6 +90,11 @@ SHOP_ITEMS = (
 def _number(text: str) -> int | None:
     match = re.search(r"\d+", text)
     return int(match.group()) if match else None
+
+
+def _score_target(text: str) -> int | None:
+    match = re.search(r"[/／](\d+)\D*$", text)
+    return int(match.group(1)) if match else None
 
 
 def _click(snapshot, point) -> None:
@@ -290,11 +294,14 @@ def _upgrade_shop(log) -> None:
 def identify_page(image) -> KitchenPage:
     """只读取画面，识别当前页面和画面上可以确认的操作。"""
     friend_intro = "友人来访" in _read_label(image, FRIEND_INTRO_TITLE)
-    if not friend_intro and inspect_frame(image).serving and TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)):
-        score = re.search(r"[/／](\d+)\D*$", _read_label(image, LIVE_SCORE))
-        if not score:
-            score = re.search(r"[/／](\d+)\D*$", _read_label(image, LIVE_SCORE_WIDE))
-        return KitchenPage("营业中", "run-shift", int(score.group(1)) if score else None)
+    if not friend_intro and is_open_kitchen(image):
+        target = _score_target(_read_label(image, LIVE_SCORE)) or _score_target(_read_label(image, LIVE_SCORE_WIDE))
+        if target is None:
+            # 零分时 OCR 可能把斜杠读成 1，单独截取目标数字。
+            goal = _read_label(image, LIVE_GOAL)
+            if goal.isdigit() and int(goal) in KNOWN_GOALS:
+                target = int(goal)
+        return KitchenPage("营业中", "run-shift", target)
     if _is_progress_popup(image):
         return KitchenPage("赶稿进度提示", "close-progress")
     prompt = _read_label(image, UPGRADE_PROMPT)
@@ -308,7 +315,8 @@ def identify_page(image) -> KitchenPage:
         return KitchenPage("经营成功", "result-success" if "继续" in button else None)
     if "挑战失败" in result:
         button = _read_label(image, RETRY_LABEL)
-        return KitchenPage("经营失败", "result-retry" if "重新挑战" in button else None)
+        target = _score_target(_read_label(image, RESULT_SCORE))
+        return KitchenPage("经营失败", "result-retry" if "重新挑战" in button else None, target)
     if "继续经营" in _read_label(image, RESUME_LABEL) and "退出本次经营" in _read_label(image, EXIT_PROMPT):
         return KitchenPage("退出经营提示", "resume-after-exit-prompt")
     guide = _recipe_guide_page(image)
@@ -348,7 +356,7 @@ def identify_page(image) -> KitchenPage:
     if "今日经营目标" in _read_label(image, BRIEFING_TITLE):
         label = _read_label(image, BRIEFING_START_LABEL)
         target = _number(_read_label(image, BRIEFING_TARGET))
-        action = "begin-shift" if target and ("开始营业" in label or "开始经营" in label) else None
+        action = "begin-shift" if "开始营业" in label or "开始经营" in label else None
         chapter = re.fullmatch(r"([1-4])-1", _read_label(image, BRIEFING_FIRST_CARD))
         return KitchenPage("今日经营目标", action, target, chapter=int(chapter.group(1)) if chapter else None)
     return KitchenPage("未识别画面")
@@ -423,14 +431,10 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
             action = "open-shop"
         elif page.name == "升级提醒" and page.can_upgrade and not shop_checked:
             action = "prompt-shop"
-        elif action == "fish-intro" and (fish_intro_done or target not in (None, 1200)):
-            action = None
-        elif action == "tofu-intro" and target not in (None, 3300):
+        elif action == "fish-intro" and fish_intro_done:
             action = None
         elif action == "run-shift":
             target = target or page.target
-            if target is None or (chapter != 3 and target not in SHIFT_TARGETS):
-                action = None
 
         if action is None:
             if time.monotonic() - uncertain_since > (30 if opening else 20):
@@ -455,6 +459,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
                     opening = False
                     fish_intro_done = False
                 elif action == "result-retry":
+                    target = page.target or target
                     failed += 1
                     opening = True
                     fish_intro_done = False
@@ -481,10 +486,9 @@ def run_flow(directory: Path, *, max_minutes: int = 30) -> None:
             elif action == "run-shift":
                 opening = False
                 rounds += 1
-                third = chapter == 3 or target in THIRD_SHIFT_TARGETS
                 if not run_shift(
                     directory / f"shift-{rounds:02d}", single_order=False,
-                    second=target != 800 or third, target=target, third=third,
+                    target=target, third=chapter == 3, detect_stations=True,
                 ):
                     log("本局未达成目标，等待结算")
             elif action == "comic-draw":

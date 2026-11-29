@@ -26,12 +26,12 @@ BRIEFING_START_LABEL = (0.460, 0.831, 0.539, 0.881)
 FRIEND_INTRO_TITLE = (.43, .035, .57, .095)
 TIMER_LABEL = (.475, .04, .54, .095)
 TIMER_TEXT = re.compile(r"(?:(\d+):)?(\d{1,2})")
+TOFU_KEY_LABEL = (.746, .674, .765, .706)
 RETRY_LABEL = (0.568, 0.875, 0.649, 0.927)
 LIVE_TARGET = (.836, .035, .938, .095)
 MIXER_LABEL = (.036, .739, .117, .784)
 RESULT_LABEL = (.438, .069, .613, .150)
 ICE_CREAM_TRAY = (225, 560, 321, 625)
-ICE_CREAM_TRAY_BACK = (224, 530, 365, 573)
 PARFAIT_PLATE = (630, 570, 682, 612)
 PREP_PLATE = (.515, .841)
 SERVING_COUNTER = (380, 386, 852, 520)
@@ -145,8 +145,14 @@ def _stacked_plates(hsv, origin, *, order_icon: bool) -> tuple[Order, ...]:
             recipe = TRIPLE_TOFU
         elif ingredients:
             recipe = ingredients
-        elif orange.mean() < .035 and pink.mean() > (.22 if order_icon else .17) and red.mean() < .07:
-            recipe = TRIPLE_SCOOP
+        elif orange.mean() < .035 and red.mean() < .07:
+            _, _, regions, _ = cv2.connectedComponentsWithStats(pink.astype("uint8"))
+            if any(tall >= .60 * width and size >= .13 * width**2 for _, _, _, tall, size in regions[1:]):
+                recipe = TRIPLE_SCOOP
+            elif not order_icon:
+                recipe = UNKNOWN_PLATE
+            else:
+                continue
         elif order_icon and orange.mean() > .11:
             recipe = UNKNOWN_PLATE
         elif not order_icon:
@@ -198,6 +204,28 @@ def _in_service(rgb: np.ndarray) -> bool:
     left = rgb[35:63, 601:611].max(axis=2)
     right = rgb[35:63, 706:725].max(axis=2)
     return bool((left < 120).mean() > .65 and (right < 120).mean() > .55 and _timer_has_red_digits(rgb))
+
+
+def is_open_kitchen(image: Image.Image) -> bool:
+    rgb = _rgb(image)
+    if not _in_service(rgb):
+        return False
+    hsv = cv2.cvtColor(rgb[26:67, 555:602], cv2.COLOR_RGB2HSV)
+    gold = cv2.inRange(hsv, (8, 55, 125), (38, 255, 255))
+    contours, _ = cv2.findContours(gold, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in contours:
+        _, _, width, height = cv2.boundingRect(contour)
+        area = cv2.contourArea(contour)
+        if 29 <= width <= 37 and 26 <= height <= 35 and area >= 550:
+            if 4 * np.pi * area > .78 * cv2.arcLength(contour, True)**2:
+                return True
+    return TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)) is not None
+
+
+def _kitchen_stations(image: Image.Image) -> tuple[bool, bool]:
+    grill = _rgb(image)[465:488, 20:347].max(axis=2)
+    has_grill = bool((grill < 100).mean() > .5)
+    return has_grill, has_grill and _read_label(image, TOFU_KEY_LABEL) == "E"
 
 
 def capture_game():
@@ -555,6 +583,29 @@ def _prep_stack_recipe(image: Image.Image) -> Recipe | None:
     )
 
 
+def _finished_prep_recipe(image: Image.Image) -> Recipe | None:
+    if not _tofu_plate_state(image)[0]:
+        return None
+    stacked = _prep_stack_recipe(image)
+    if stacked is not None and stacked != UNKNOWN_PLATE:
+        return stacked
+    hsv = cv2.cvtColor(_rgb(image)[524:635, 590:736], cv2.COLOR_RGB2HSV)
+    hue, saturation, value = hsv.transpose(2, 0, 1)
+    amber = (hue >= 6) & (hue <= 35) & (saturation >= 100) & (value >= 130)
+    # 豆豆豆的两块上层豆腐并排，第三块在下层中间。夹鲷鱼烧的长条堆叠不会命中这三格。
+    if all(part.mean() > .60 for part in (amber[10:53, 27:64], amber[10:53, 86:123], amber[70:101, 59:89])):
+        return TRIPLE_TOFU
+    strawberry = ((hue < 12) | (hue > 167)) & (saturation > 140) & (value > 130)
+    blueberry = (hue >= 95) & (hue <= 132) & (saturation > 95) & (value < 225)
+    if (
+        _pink_ratio(image, PARFAIT_PLATE) >= .20
+        and strawberry[38:105, 7:55].mean() > .30
+        and blueberry[42:81, 97:139].mean() > .25
+    ):
+        return PARFAIT
+    return None
+
+
 def _stock_ratios(image: Image.Image) -> tuple[float, float, float]:
     hsv = cv2.cvtColor(_rgb(image)[351:640, 865:1246], cv2.COLOR_RGB2HSV)
     hue, saturation, value = hsv.transpose(2, 0, 1)
@@ -617,6 +668,7 @@ def finish_fish_intro(snapshot) -> None:
 
 def run_shift(
     directory: Path, single_order: bool, second: bool = False, *, target: int | None = None, third: bool = False,
+    detect_stations: bool = False,
 ) -> bool:
     """在 Windows 游戏前台完成已识别关卡的备货、制作和出餐。"""
     import win32gui
@@ -624,7 +676,7 @@ def run_shift(
     from module.automation import auto
     from utils.admin import is_user_admin
     from utils.pause import pause_ctl
-    if second:
+    if second or detect_stations:
         from tools.kitchen_fish import GRILL_CENTERS, fish_orders, grill_states
 
     if not is_user_admin():
@@ -640,12 +692,15 @@ def run_shift(
                 finish_fish_intro(snapshot)
                 handled_intro = True
                 deadline = time.monotonic() + 20
-        elif inspect_frame(image).serving:
+        elif (is_open_kitchen(image) if detect_stations else inspect_frame(image).serving):
             break
         if time.monotonic() >= deadline:
             raise RuntimeError("未检测到营业倒计时")
         time.sleep(.2)
-    if target is None and second:
+    if detect_stations:
+        second, combined = _kitchen_stations(image)
+        third = third or combined
+    elif target is None and second:
         deadline = time.monotonic() + 4
         while True:
             target = _read_label(image, (.82, .025, .92, .105))
@@ -765,6 +820,8 @@ def run_shift(
         keys("space")
         time.sleep(.30)
         image = refresh()[0]
+        if third:
+            image = wait_for(lambda frame: _finished_prep_recipe(frame) == PARFAIT, "未确认芭菲的配料已配齐")
         record(f"parfait-{time.monotonic() - began:.2f}s", image)
         return image
 
@@ -840,7 +897,8 @@ def run_shift(
         time.sleep(.25)
         keys("space")
         time.sleep(.25)
-        record(f"prepared-{recipe}", refresh()[0])
+        finished = wait_for(lambda frame: _finished_prep_recipe(frame) == recipe, "未确认组合餐的配料已配齐")
+        record(f"prepared-{recipe}", finished)
         return True
 
     def drag(snapshot, start, end):
@@ -849,7 +907,7 @@ def run_shift(
             raise GameNotForeground("游戏窗口不在前台，已停止操作")
         for point in auto._window_points(start, end):
             if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
-                raise RuntimeError("出餐路径被其他窗口挡住，已停止操作")
+                raise StepUnconfirmed("拖拽路径暂时被其他窗口遮挡")
 
         if not auto.drag_mouse(start, end, duration=.27, take_screenshot=False):
             raise StepUnconfirmed("拖拽未发送")
@@ -866,6 +924,8 @@ def run_shift(
         )
 
     def store_plate(snapshot, stored, target, recipe):
+        if third and _finished_prep_recipe(snapshot[0]) != recipe:
+            raise StepUnconfirmed("暂存位的餐品和待存成品不一致")
         drag(snapshot, PREP_PLATE, target)
         position = _counter_position(target[0])
         old_count = len(stored)
@@ -883,6 +943,8 @@ def run_shift(
         slot = _customer_slot(order)
         parfait = order.recipe == PARFAIT
         from_counter = _is_plated(order.recipe) and start != PREP_PLATE
+        if third and _is_plated(order.recipe) and not from_counter and _finished_prep_recipe(snapshot[0]) != order.recipe:
+            raise StepUnconfirmed("盘里的配料和当前订单不一致")
         counter_count = len(read_counter(snapshot[0])) if from_counter else 0
         def accepted(frame):
             remaining = sum(
@@ -932,6 +994,7 @@ def run_shift(
     record("initial", image)
     arrivals = {}
     ready = None
+    next_station_check = 0.0
     preparing = None
     recent_combos = deque(maxlen=16)
     visible_combos = set()
@@ -941,61 +1004,55 @@ def run_shift(
     mixer_thread = None
     mixer_stop = threading.Event()
     mixer_errors = []
-    mixer_interrupted = []
     mixer_ready = "制作完成" in _read_label(image, MIXER_LABEL)
-    mixer_confirm_until = 0.0
+    mixer_label_after = 0.0
     mixer_transfer_until = 0.0
-    mixer_retry_after = 0.0
-    mixer_start_ratio = 0.0
+    mixer_low_ratio = 0.0
+    mixer_last_batch = 0.0
     mixer_transfer_ratio = 0.0
     mixer_transfer_retry = 0.0
 
     def start_mixing(tray_ratio):
-        nonlocal mixer_thread, mixer_start_ratio
+        nonlocal mixer_thread, mixer_low_ratio
         import pyautogui
 
-        mixer_start_ratio = tray_ratio
+        mixer_low_ratio = tray_ratio
         mixer_errors.clear()
-        mixer_interrupted.clear()
         mixer_stop.clear()
 
         def hold():
+            pressed = False
             try:
                 if win32gui.GetForegroundWindow() != hwnd:
                     raise GameNotForeground("游戏窗口不在前台，已停止搅拌")
                 if pause_ctl.is_paused() or pause_ctl.stop_requested:
-                    mixer_interrupted.append(True)
                     return
                 pyautogui.keyDown("1")
+                pressed = True
                 log_progress("mixer-start")
-                hold_until = time.monotonic() + 5.2
-                while not mixer_stop.wait(.05) and time.monotonic() < hold_until:
+                while not mixer_stop.wait(.05):
                     if win32gui.GetForegroundWindow() != hwnd:
                         raise GameNotForeground("游戏窗口不在前台，已停止搅拌")
                     if pause_ctl.is_paused() or pause_ctl.stop_requested:
-                        mixer_interrupted.append(True)
                         break
-                if mixer_stop.is_set() and not mixer_interrupted:
-                    mixer_interrupted.append(True)
             except Exception as error:
                 mixer_errors.append(error)
             finally:
-                try:
-                    pyautogui.keyUp("1")
-                    log_progress("mixer-release")
-                except Exception as error:
-                    mixer_errors.append(error)
+                if pressed:
+                    try:
+                        pyautogui.keyUp("1")
+                        log_progress("mixer-release")
+                    except Exception as error:
+                        mixer_errors.append(error)
 
         mixer_thread = threading.Thread(target=hold, name="kitchen-mixer")
         mixer_thread.start()
 
     def update_mixer(image, rgb):
-        nonlocal mixer_thread, mixer_ready, mixer_confirm_until, mixer_transfer_until, mixer_retry_after
-        nonlocal mixer_start_ratio, mixer_transfer_ratio, mixer_transfer_retry
+        nonlocal mixer_thread, mixer_ready, mixer_label_after, mixer_transfer_until
+        nonlocal mixer_low_ratio, mixer_last_batch, mixer_transfer_ratio, mixer_transfer_retry
         now = time.monotonic()
         tray_ratio = _pink_area(rgb, ICE_CREAM_TRAY)
-        if mixer_thread or mixer_confirm_until:
-            mixer_start_ratio = min(mixer_start_ratio, tray_ratio)
         if mixer_thread and not mixer_thread.is_alive():
             mixer_thread.join()
             mixer_thread = None
@@ -1003,34 +1060,33 @@ def run_shift(
                 if isinstance(mixer_errors[0], GameNotForeground):
                     raise mixer_errors[0]
                 raise RuntimeError(f"冰淇淋搅拌按键失败：{mixer_errors[0]}")
-            if mixer_interrupted:
-                mixer_retry_after = now + 1
-            else:
-                mixer_confirm_until = now + 3
-        if mixer_confirm_until:
-            transferred = tray_ratio >= .11 and tray_ratio > mixer_start_ratio + .10
-            if transferred:
-                mixer_confirm_until = 0
-                record("ice-cream-batch", image)
-            elif "制作完成" in _read_label(image, MIXER_LABEL):
+        if mixer_thread:
+            mixer_low_ratio = min(mixer_low_ratio, tray_ratio)
+            if tray_ratio >= .11 and tray_ratio > mixer_low_ratio + .14 and now - mixer_last_batch >= 1.2:
+                log_progress("ice-cream-batch", f"{mixer_low_ratio:.2f} → {tray_ratio:.2f}（持续搅拌）")
+                mixer_low_ratio = tray_ratio
+                mixer_last_batch = now
+        if not mixer_transfer_until and now >= mixer_label_after:
+            mixer_label_after = now + .35
+            label = _read_label(image, MIXER_LABEL)
+            if "长按搅拌" in label:
+                mixer_ready = False
+            elif not mixer_ready and "制作完成" in label and now - mixer_last_batch > .75:
                 mixer_ready = True
-                mixer_confirm_until = 0
-            elif now >= mixer_confirm_until:
-                mixer_confirm_until = 0
-                mixer_retry_after = now + .8
-                record("retry-mix", image, "没有确认冰淇淋制作完成")
+                if mixer_thread:
+                    log_progress("mixer-ready")
+                    mixer_stop.set()
         if mixer_transfer_until:
             if tray_ratio >= .11 and tray_ratio > mixer_transfer_ratio + .08:
                 mixer_transfer_until = 0
                 record("ice-cream-batch", image)
             elif now >= mixer_transfer_until:
                 mixer_transfer_until = 0
-                mixer_retry_after = now + .7
                 mixer_transfer_retry = now + (1 if tray_ratio < .11 else 2)
                 mixer_ready = "制作完成" in _read_label(image, MIXER_LABEL)
                 record("retry-transfer", image, "没有确认冰淇淋已收进方盘")
         if (
-            mixer_ready and not mixer_transfer_until and tray_ratio < .72
+            mixer_ready and not mixer_thread and not mixer_transfer_until and tray_ratio < .72
             and (now >= mixer_transfer_retry or tray_ratio < mixer_transfer_ratio - .12)
             and not _is_restock_mode(image)
         ):
@@ -1039,9 +1095,7 @@ def run_shift(
             mixer_transfer_ratio = tray_ratio
             mixer_transfer_until = now + 1.1
         elif (
-            not mixer_thread and not mixer_ready
-            and not mixer_confirm_until and not mixer_transfer_until and now >= mixer_retry_after
-            and (tray_ratio < .88 or _pink_area(rgb, ICE_CREAM_TRAY_BACK) < .74)
+            not mixer_thread and not mixer_ready and not mixer_transfer_until
             and not _is_restock_mode(image)
         ):
             start_mixing(tray_ratio)
@@ -1054,6 +1108,17 @@ def run_shift(
             pause_ctl.checkpoint()
             snapshot = refresh()
             image = snapshot[0]
+            if detect_stations and not third and time.monotonic() >= next_station_check:
+                grill_visible, third = _kitchen_stations(image)
+                second = second or grill_visible
+                next_station_check = time.monotonic() + 1
+            if third and ready is None and preparing is None and not _is_restock_mode(image):
+                ready = _finished_prep_recipe(image)
+                if ready is not None:
+                    keys("space")
+                    image, region, scale = refresh()
+                    snapshot = (image, region, scale)
+                    record(f"recovered-{_recipe_text(ready)}", image)
             orders = read_orders(image)
             grill = grill_states(image) if second else ()
             for index, state in enumerate(grill):
