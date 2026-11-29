@@ -661,7 +661,7 @@ class TestPowerLoopMigration:
         config.__init__(str(root / "assets/config/version.txt"),
                         str(root / "assets/config/config.example.yaml"), str(path))
         assert config.loop_mode == "scheduled"
-        assert config.scheduled_time == (scheduled_time or "4:00")
+        assert config.scheduled_time == (scheduled_time or "04:00")
         assert config.after_finish == "Loop"
         assert config.power_enable is False
         assert config.power_plan == []
