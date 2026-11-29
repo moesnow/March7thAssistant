@@ -42,7 +42,7 @@ SERVING_COUNTER = (380, 386, 852, 520)
 COUNTER_DROPS = ((.365, .645), (.49, .645), (.615, .645))
 CUSTOMER_CENTERS = (.268, .481, .694, .907)
 PARFAIT = "标准芭菲"
-PARFAIT_RESERVE = 2
+PARFAIT_RESERVE = 3
 TRIPLE_TOFU = "豆豆豆"
 TRIPLE_SCOOP = "球球球"
 PLATED_RECIPES = (PARFAIT, TRIPLE_TOFU, TRIPLE_SCOOP)
@@ -1048,6 +1048,7 @@ def run_shift(
         dropped = False
         frame = snapshot
         try:
+            time.sleep(.06)
             if auto.mouse_move(*probe) is False:
                 raise StepUnconfirmed("未能拖出垃圾桶")
             deadline = time.monotonic() + 1.2
@@ -1064,6 +1065,7 @@ def run_shift(
                 require_point(point)
                 if auto.mouse_move(*point) is False:
                     raise StepUnconfirmed("未能移动到垃圾桶")
+                time.sleep(.08)
                 dropped = True
                 break
             if not dropped:
@@ -1076,6 +1078,7 @@ def run_shift(
                         auto.input_handler.mouse_move(*start)
             finally:
                 auto.input_handler.mouse_up()
+        record("discard-bin-visible", frame[0])
         time.sleep(.25)
         image = wait_for(lambda frame: not _has_prep_ingredients(frame), "未确认制作位已清空", 1.5)
         record("discarded-stalled-plate", image)
@@ -1090,9 +1093,10 @@ def run_shift(
             plates = _counter_stock(frame, third)
             if len(plates) <= len(stored) or (third and _has_prep_ingredients(frame)):
                 return False
-            return any(_counter_position(plate.x) == position and (
-                plate.recipe == PARFAIT
-            ) for plate in plates)
+            return any(
+                _counter_position(plate.x) == position and plate.recipe == PARFAIT
+                for plate in plates
+            )
 
         image = wait_for(
             new_plate_in_slot,
