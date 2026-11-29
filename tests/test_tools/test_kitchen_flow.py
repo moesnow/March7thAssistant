@@ -3,7 +3,7 @@ from itertools import cycle, repeat
 from pathlib import Path
 from unittest.mock import mock_open, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from tools import kitchen_flow
 
@@ -245,6 +245,29 @@ class KitchenSceneRecoveryTests(unittest.TestCase):
             patch.object(kitchen_flow, "is_open_kitchen", return_value=True),
         ):
             self.assertEqual(kitchen_flow.identify_page(object()).action, "recipe-guide-1")
+
+    def test_first_recipe_review_advances_three_pages_and_closes_only_when_visible(self):
+        labels = {kitchen_flow.RECIPE_GUIDE_TITLE: "如何制作芭菲"}
+        with (
+            patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
+            patch.object(kitchen_flow, "_is_progress_popup", return_value=False),
+            patch.object(kitchen_flow, "is_open_kitchen", return_value=True),
+            patch.object(kitchen_flow, "_read_label", side_effect=lambda _, box: labels.get(box, "")),
+        ):
+            for page in range(1, 5):
+                with self.subTest(page=page):
+                    image = Image.new("RGB", (1280, 720))
+                    draw = ImageDraw.Draw(image)
+                    for n, x in enumerate((618, 632, 646, 661), 1):
+                        dot = (65, 181, 157)
+                        draw.ellipse((x-4, 448, x+4, 456), outline=dot, fill=dot if n == page else None)
+                    result = kitchen_flow.identify_page(image)
+                    self.assertEqual(result.name, f"菜谱说明 {page}/4")
+                    self.assertEqual(result.action, f"recipe-guide-{page}" if page < 4 else None)
+            labels[kitchen_flow.RECIPE_GUIDE_CLOSE] = "关闭"
+            self.assertEqual(kitchen_flow.identify_page(image).action, "close-recipe-guide")
+            labels[kitchen_flow.RECIPE_GUIDE_TITLE] = "友人来访"
+            self.assertIsNone(kitchen_flow._recipe_guide_page(image))
 
     def test_story_detection_uses_only_the_supplied_frame(self):
         # 厨房流程离线分析过场时，禁止剧情检测另取桌面画面。

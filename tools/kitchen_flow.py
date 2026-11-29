@@ -144,7 +144,8 @@ def _drag(snapshot, start, end, duration=.35) -> None:
 
 def _recipe_guide_page(image) -> tuple[int, int] | None:
     title = _read_label(image, RECIPE_GUIDE_TITLE)
-    if "菜谱" not in title or not ("揭秘" in title or "解锁" in title):
+    unlock = "菜谱" in title and ("揭秘" in title or "解锁" in title)
+    if not (title.startswith("如何制作") or unlock):
         return None
     # 当前页为实心亮青色圆点，其余圆点为空心。
     rgb = _rgb(image)[445:462, 560:720].astype("int16")
