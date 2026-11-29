@@ -15,6 +15,8 @@ import numpy as np
 from PIL import Image
 
 from utils.image_utils import ImageUtils
+from tools.kitchen_home_guide import HOME_GUIDE_POINTS, identify_home_guide
+from tools.kitchen_intro import identify_intro_step, run_intro_step
 from tools.kitchen import (
     BRIEFING_START_LABEL,
     FRIEND_INTRO_TITLE,
@@ -65,7 +67,7 @@ LIVE_SCORE_WIDE = (.82, .025, .94, .105)
 LIVE_GOAL = (.859, .046, .909, .084)
 RESULT_SCORE = (.545, .566, .706, .643)
 UPGRADE_PROMPT = (.36, .45, .64, .50)
-KNOWN_GOALS = (800, 1200, 1800, 2400, 3300, 4200, 4400, 5100, 6000, 6500, 10000, 18888)
+KNOWN_GOALS = (400, 800, 1200, 1800, 2400, 3300, 4200, 4400, 5100, 6000, 6500, 10000, 18888)
 RECIPE_GUIDE_TITLE = (.32, .192, .68, .232)
 RECIPE_GUIDE_CLOSE = (.45, .80, .55, .85)
 HEAT_INTRO_RULE = (.44, .319, .54, .342)
@@ -343,6 +345,9 @@ def identify_page(image) -> KitchenPage:
         fish_prompt = _read_label(image, (.40, .52, .64, .61))
         if "烤盘" in _read_label(image, (.32, .60, .55, .68)) or "趁热" in fish_prompt or "熟了" in fish_prompt:
             return KitchenPage("鲷鱼烧教学", "fish-intro", 1200)
+        step = identify_intro_step(image)
+        if step is not None:
+            return KitchenPage("首单制作教学", f"first-intro-{step}", chapter=1)
         return KitchenPage("友人来访")
     if is_open_kitchen(image):
         target = _score_target(_read_label(image, LIVE_SCORE)) or _score_target(_read_label(image, LIVE_SCORE_WIDE))
@@ -386,6 +391,9 @@ def identify_page(image) -> KitchenPage:
         target = _number(_read_label(image, BRIEFING_TARGET))
         action = "begin-shift" if "开始营业" in label or "开始经营" in label else None
         chapter = re.fullmatch(r"([1-4])-1", _read_label(image, BRIEFING_FIRST_CARD))
+        # 第一话只有两张卡片，1-1 位于中央偏左。
+        if target == 400 and _read_label(image, (.410, .120, .472, .189)) == "1-1":
+            return KitchenPage("今日经营目标", action, target, chapter=1)
         return KitchenPage("今日经营目标", action, target, chapter=int(chapter.group(1)) if chapter else None)
     return KitchenPage("未识别画面")
 
@@ -420,12 +428,17 @@ def _has_dialog_controls(image: Image.Image) -> bool:
 
 def _current_page(image) -> KitchenPage:
     page = identify_page(image)
+    if page.name in ("活动主页", "未识别画面"):
+        guide_action = identify_home_guide(image)
+        if guide_action is not None:
+            return KitchenPage("首次开业指引", guide_action, chapter=1)
     if page.name == "未识别画面" and _has_dialog_controls(image):
         return KitchenPage("剧情对话", "story")
     return page
 
 
 PAGE_CLICKS = {
+    **HOME_GUIDE_POINTS,
     "close-reward-list": (.782, .270),
     "close-progress": (.5, .89),
     "prompt-shop": (.61, .622),
@@ -562,6 +575,9 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                 log("进入店铺，检查可升级设备")
                 _upgrade_shop(log)
                 shop_checked = True
+            elif action.startswith("first-intro-"):
+                opening = True
+                run_intro_step(snapshot, action.removeprefix("first-intro-"))
             elif action == "tofu-intro":
                 target = 3300
                 opening = True
