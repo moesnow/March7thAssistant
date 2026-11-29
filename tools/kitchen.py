@@ -541,77 +541,142 @@ def _is_kitchen_epilogue(image: Image.Image) -> bool:
     )
 
 
-def advance_story(directory: Path, *, final_shift_cleared: bool = False) -> bool:
-    """在当前剧情里优先跳过，无法跳过时选择对话选项或推进文字。"""
-    import win32gui
+def _story_skip_point(image: Image.Image) -> tuple[float, float] | None:
+    """在传入的游戏截图中用自动对话的 YOLO 模型定位跳过按钮。"""
     from module.automation import auto
-    from tasks.tool.autoplot._detector import SceneDetector
+    from tasks.tool.autoplot._config import Crop, Img, Threshold
+
+    x, y, w, h = Crop.SKIP_BUTTON
+    left, top = round(x * image.width), round(y * image.height)
+    right, bottom = round((x + w) * image.width), round((y + h) * image.height)
+    crop = cv2.cvtColor(np.asarray(image.crop((left, top, right, bottom)).convert("RGB")), cv2.COLOR_RGB2BGR)
+    model_path, classes, wanted, input_size = auto._get_yolo_target_config(Img.SKIP_MODEL)
+    session = auto._get_yolo_session(model_path)
+    tensor, scale = auto._yolo_preprocess(crop, auto._resolve_yolo_input_size(session, input_size))
+    prediction = session.run(None, {session.get_inputs()[0].name: tensor})[0][0]
+    matches = auto._yolo_postprocess(prediction, scale, classes, wanted, Threshold.SKIP_YOLO)
+    if matches:
+        _, _, x1, y1, x2, y2 = matches[0]
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        if 0 <= cx < right - left and 0 <= cy < bottom - top:
+            return (left + float(cx)) / image.width, (top + float(cy)) / image.height
+    return None
+
+
+def _story_skip_confirm(image: Image.Image) -> bool:
+    text = _read_label(image, (.43, .455, .57, .492))
+    if not all(word in text for word in ("是否", "跳过", "对话")):
+        return False
+    return "确认" in _read_label(image, (.59, .60, .632, .643))
+
+
+def _story_choice_or_continue(image: Image.Image):
+    from tasks.tool.autoplot._config import Crop, Img, Threshold
+    from tools.kitchen_flow import _dialog_template
+    from utils.image_utils import ImageUtils
+
+    for action, crop, templates, threshold in (
+        ("choose-option", Crop.DIALOG_OPTIONS, (Img.SELECT, Img.MESSAGE, Img.EXIT), Threshold.DIALOG_OPTION_MATCH),
+        ("continue", Crop.DIALOG_CONTINUE, (Img.CONTINUE,), Threshold.CONTINUE_MATCH),
+    ):
+        x, y, w, h = crop
+        # 所有剧情模板都使用 1920×1080 的界面坐标。
+        box = (
+            round(x * image.width), round(y * image.height),
+            round((x + w) * image.width), round((y + h) * image.height),
+        )
+        region = image.crop(box).resize((round(w * 1920), round(h * 1080)), Image.Resampling.BILINEAR)
+        pixels = cv2.cvtColor(np.asarray(region.convert("RGB")), cv2.COLOR_RGB2BGR)
+        for path in templates:
+            template = _dialog_template(path)
+            score, (left, top) = ImageUtils.scale_and_match_template(pixels, template)
+            if score >= threshold:
+                height, width = template.shape[:2]
+                return action, (x + (left + width / 2) / 1920, y + (top + height / 2) / 1080)
+    return None
+
+
+def _story_subtitles(image: Image.Image) -> np.ndarray:
+    return np.asarray(_crop(image, (.18, .80, .82, .93)).convert("L").resize((160, 30)), dtype=np.int16)
+
+
+def advance_story(directory: Path, *, final_shift_cleared: bool = False) -> bool:
+    """逐帧推进剧情。终局尾声返回 True，进入活动或营业页面时将控制交回流程。"""
+    from tools.kitchen_flow import _click, _current_page, _has_dialog_controls
     from utils.admin import is_user_admin
 
     if not is_user_admin():
         raise PermissionError("请以管理员身份运行源码以操作游戏")
     directory.mkdir(parents=True, exist_ok=True)
-    started = time.monotonic()
-    last_dialog = started
-    last_skip = 0.0
-    seen_dialog = False
-    sequence = 0
+    started = last_dialog = time.monotonic()
+    last_action = None
+    last_text = ignored_skip_text = None
+    last_sent = 0.0
+    attempts = sequence = 0
     while time.monotonic() - started < 180:
-        hwnd, (image, region, scale) = capture_game()
-        auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
-        confirmation = _read_label(image, (.38, .45, .62, .53))
-        if _is_progress_popup(image):
-            point = (.5, .89)
-            action = "close-progress"
-            seen_dialog = True
-            last_dialog = time.monotonic()
-        elif "是否" in confirmation and "对话" in confirmation:
-            point = (.61, .622)
-            action = "confirm-skip"
-            seen_dialog = True
-            last_dialog = time.monotonic()
-        elif SceneDetector.is_dialog_scene():
-            seen_dialog = True
-            last_dialog = time.monotonic()
-            if time.monotonic() - last_skip > 4:
-                point = (.76, .055)
-                action = "skip"
-                last_skip = time.monotonic()
-            elif SceneDetector.has_dialog_options():
-                if win32gui.GetForegroundWindow() != hwnd:
-                    raise GameNotForeground("游戏窗口不在前台，已停止操作")
-                SceneDetector.click_dialog_option()
-                time.sleep(.6)
-                continue
-            elif SceneDetector.click_continue():
-                time.sleep(.5)
-                continue
-            else:
-                time.sleep(.35)
+        snapshot = capture_game()
+        image = snapshot[1][0]
+        if _story_skip_confirm(image):
+            step = "confirm-skip", (.611, .622)
+            ignored_skip_text = None
+        elif (skip := _story_skip_point(image)) is not None:
+            step = "skip", skip
+            ignored = last_action == "skip" and attempts >= 2 and time.monotonic() - last_sent >= .65
+            if ignored or ignored_skip_text is not None:
+                if _has_dialog_controls(image):
+                    text = _story_subtitles(image)
+                    if ignored or np.abs(text - ignored_skip_text).mean() < 3:
+                        step = _story_choice_or_continue(image) or step
+                    ignored_skip_text = text if step[0] != "skip" else None
+        elif _is_progress_popup(image):
+            step = "close-progress", (.5, .89)
+        elif _has_dialog_controls(image):
+            step = _story_choice_or_continue(image)
+            if step is None:
+                # 正在播放文字，还没有可选项或下一句箭头。
+                if time.monotonic() - last_dialog > 25:
+                    _save_sample(image, directory / "stalled-story.jpg")
+                    raise RuntimeError("剧情对话持续 25 秒未出现可用操作，已保存截图")
+                time.sleep(.12)
                 continue
         else:
-            if seen_dialog and time.monotonic() - last_dialog > 12:
+            if final_shift_cleared and _is_kitchen_epilogue(image):
                 _save_sample(image, directory / "after-story.jpg")
-                home = _read_label(image, (.045, .03, .205, .09))
-                if "欢闹厨房" in home:
-                    return False
-                if final_shift_cleared and _is_kitchen_epilogue(image):
-                    return True
-                raise RuntimeError("剧情画面已变化，但尚未确认回到欢闹厨房主页")
-            time.sleep(.5)
+                return True
+            page = _current_page(image)
+            kitchen_page = page.name != "未识别画面" and page.action != "story"
+            if kitchen_page or "友人来访" in _read_label(image, (.556, .445, .729, .527)):
+                _save_sample(image, directory / "after-story.jpg")
+                return False
+            if time.monotonic() - last_dialog > 25:
+                _save_sample(image, directory / "unknown-after-story.jpg")
+                raise RuntimeError("剧情转场后仍未识别到活动或教学页面，已保存截图")
+            time.sleep(.15)
             continue
 
-        auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
-        (screen_point,) = auto._window_points(point)
-        if win32gui.GetForegroundWindow() != hwnd or win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
-            raise GameNotForeground("游戏窗口不在前台或被遮挡，已停止操作")
-        if auto.mouse_click(*screen_point) is False:
-            raise RuntimeError(f"剧情操作 {action} 未发送")
+        action, point = step
+        now = last_dialog = time.monotonic()
+        # 对话选项和下一句可以连续出现。比较字幕区，避免反复点同一段停滞的文字。
+        text = None
+        if action in ("choose-option", "continue"):
+            text = _story_subtitles(image)
+        same_text = text is None or (last_text is not None and np.abs(text - last_text).mean() < 3)
+        repeated = last_action == action and same_text
+        if repeated and (now - last_sent < .65 or attempts >= 3):
+            if attempts >= 3 and now - last_sent >= 5:
+                _save_sample(image, directory / "stalled-story.jpg")
+                raise RuntimeError(f"剧情操作 {action} 已尝试三次，画面仍未变化，已保存截图")
+            time.sleep(.10)
+            continue
+        _click(snapshot, point)
+        attempts = attempts + 1 if repeated else 1
+        last_action, last_text, last_sent = action, text, now
         sequence += 1
         with (directory / "story.log").open("a", encoding="utf-8") as progress:
-            progress.write(f"{sequence} {action}\n")
-        time.sleep(.7)
-    raise RuntimeError("剧情推进达到时限，已停止操作")
+            progress.write(f"{sequence} {action} {point[0]:.3f},{point[1]:.3f}\n")
+        time.sleep(.15)
+    _save_sample(image, directory / "stalled-story.jpg")
+    raise RuntimeError("剧情推进达到时限，已保存截图")
 
 
 class ShiftEnded(Exception):
