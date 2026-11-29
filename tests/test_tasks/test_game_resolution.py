@@ -100,7 +100,192 @@ def test_resolution_rechecks_actual_size_after_request(monkeypatch, controller, 
         with pytest.raises(ValueError, match="游戏分辨率不正确"):
             controller.check_resolution(1920, 1080, auto_resize=True)
 
-    controller.resize_game_window.assert_called_once_with(1920, 1080)
+    controller.resize_game_window.assert_called_once()
+    assert controller.resize_game_window.call_args.args == (1920, 1080)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = SimpleNamespace(now=0, waits=[])
+
+    def sleep(seconds):
+        assert seconds >= 0
+        clock.waits.append(seconds)
+        clock.now += seconds
+
+    clock.sleep = sleep
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(module, "time", clock)
+    return clock
+
+
+@pytest.fixture
+def window(monkeypatch, controller, clock):
+    window = SimpleNamespace(delay=0, ready_at=None, move_at=None, reads=[], requests=[])
+    controller.get_window_handle = Mock(return_value=123)
+
+    def get_client_rect(hwnd):
+        window.reads.append(clock.now)
+        size = (1920, 1080) if window.ready_at is not None and clock.now >= window.ready_at else (1433, 792)
+        return (0, 0, *size)
+
+    def set_window_pos(*args):
+        window.requests.append(clock.now)
+        window.ready_at = clock.now + window.delay
+
+    def monitor_from_window(*args):
+        return 1 if window.move_at is not None and clock.now < window.move_at else 2
+
+    monkeypatch.setattr(win32gui, "GetClientRect", Mock(side_effect=get_client_rect))
+    monkeypatch.setattr(win32gui, "GetWindowRect", Mock(return_value=(-1460, 350, -11, 1181)))
+    monkeypatch.setattr(win32gui, "GetWindowLong", Mock(return_value=win32con.WS_OVERLAPPEDWINDOW))
+    monkeypatch.setattr(win32gui, "SetWindowPos", Mock(side_effect=set_window_pos))
+    monkeypatch.setattr(module, "win32api", SimpleNamespace(
+        MonitorFromWindow=Mock(side_effect=monitor_from_window),
+        GetMonitorInfo=Mock(side_effect=lambda monitor: {
+            "Work": (0, 0, 1920, 1040) if monitor == 1 else (-2560, 0, 0, 1440),
+        }),
+    ))
+    return window
+
+
+@pytest.fixture
+def running_game(monkeypatch, controller, clock):
+    import tasks.game as game
+
+    controller.launch_method = "direct"
+    controller.switch_to_game = Mock(return_value=True)
+    controller.start_game_process = Mock()
+    controller.stop_game = Mock()
+    monkeypatch.setattr(game, "StarRailController", Mock(return_value=controller))
+    monkeypatch.setattr(game, "cfg", SimpleNamespace(
+        cloud_game_enable=False, game_optimization_enable=True,
+        auto_set_resolution_enable=True, auto_set_game_path_enable=False,
+        update_via_launcher=False,
+    ))
+    monkeypatch.setattr(game, "auto", SimpleNamespace(input_handler=SimpleNamespace(is_background=False)))
+    monkeypatch.setattr(game, "screen", SimpleNamespace(get_current_screen=Mock(return_value="main")))
+    monkeypatch.setattr(game, "log", Mock())
+    monkeypatch.setattr(game, "time", clock)
+    return game
+
+
+@pytest.mark.parametrize("delay", [1, 35, 40])
+def test_delayed_resize_does_not_restart_running_game(controller, window, running_game, delay):
+    window.delay = delay
+
+    running_game.start_game()
+
+    assert window.requests == [0]
+    assert window.reads[-1] == (1 if delay == 1 else 40)
+    controller.stop_game.assert_not_called()
+    controller.start_game_process.assert_not_called()
+
+
+@pytest.mark.parametrize("delay, checked_at", [(0, 11), (25, 40)])
+def test_moving_to_larger_monitor_retries_unsent_resize(controller, window, running_game, delay, checked_at):
+    window.move_at = 5
+    window.delay = delay
+
+    running_game.start_game()
+
+    assert window.requests == [10]
+    assert window.reads[-1] == checked_at
+    controller.stop_game.assert_not_called()
+    controller.start_game_process.assert_not_called()
+
+
+@pytest.mark.parametrize("auto_resize", [True, False])
+def test_resolution_timeout_keeps_original_wait_budget(controller, window, clock, auto_resize):
+    window.delay = 41
+
+    with pytest.raises(ValueError, match="游戏分辨率不正确"):
+        controller.check_resolution(1920, 1080, auto_resize=auto_resize)
+
+    assert clock.now == 40
+    assert window.requests == ([0] if auto_resize else [])
+    # 调窗前还需读取一次客户区，用于计算边框；1 秒快检不占用原有检查。
+    assert window.reads == ([0, 0, 1, 10, 20, 30, 40] if auto_resize else [0, 10, 20, 30, 40])
+
+
+@pytest.mark.parametrize("move_at", [40, 41])
+def test_unsuitable_monitor_stops_retrying_at_deadline(controller, window, clock, move_at):
+    window.move_at = move_at
+
+    with pytest.raises(ValueError, match="游戏分辨率不正确"):
+        controller.check_resolution(1920, 1080, auto_resize=True)
+
+    assert clock.now == 40
+    assert window.requests == []
+
+
+def test_deadline_during_window_read_prevents_resize(monkeypatch, controller, window, clock):
+    get_client_rect = win32gui.GetClientRect
+
+    def slow_read(hwnd):
+        clock.now += 40
+        return get_client_rect(hwnd)
+
+    monkeypatch.setattr(win32gui, "GetClientRect", Mock(side_effect=slow_read))
+
+    with pytest.raises(ValueError, match="游戏分辨率不正确"):
+        controller.check_resolution(1920, 1080, auto_resize=True)
+
+    assert clock.now == 40
+    assert window.reads == [40]
+    assert window.requests == []
+
+
+def test_deadline_during_monitor_lookup_prevents_resize(monkeypatch, controller, window, clock):
+    get_monitor_info = module.win32api.GetMonitorInfo
+
+    def slow_lookup(monitor):
+        clock.now += 40
+        return get_monitor_info(monitor)
+
+    monkeypatch.setattr(module.win32api, "GetMonitorInfo", Mock(side_effect=slow_lookup))
+
+    with pytest.raises(ValueError, match="游戏分辨率不正确"):
+        controller.check_resolution(1920, 1080, auto_resize=True)
+
+    assert clock.now == 40
+    assert window.requests == []
+
+
+def test_stop_during_monitor_lookup_prevents_resize(monkeypatch, controller, window, running_game):
+    from utils.pause import RunStopRequested
+
+    get_monitor_info = module.win32api.GetMonitorInfo
+
+    def stop_during_lookup(monitor):
+        info = get_monitor_info(monitor)
+        monkeypatch.setattr(module.pause_ctl, "check_stop", Mock(side_effect=RunStopRequested()))
+        return info
+
+    monkeypatch.setattr(module.win32api, "GetMonitorInfo", Mock(side_effect=stop_during_lookup))
+
+    with pytest.raises(RunStopRequested):
+        running_game.start_game()
+
+    assert window.requests == []
+    controller.stop_game.assert_not_called()
+    controller.start_game_process.assert_not_called()
+
+
+def test_resolution_stop_during_fast_check_does_not_restart(monkeypatch, controller, window, clock, running_game):
+    from utils.pause import RunStopRequested
+
+    def stop(seconds):
+        raise RunStopRequested()
+
+    monkeypatch.setattr(clock, "sleep", stop)
+
+    with pytest.raises(RunStopRequested):
+        running_game.start_game()
+
+    assert window.requests == [0]
+    controller.stop_game.assert_not_called()
+    controller.start_game_process.assert_not_called()
 
 
 def test_resize_sets_native_windows_client_size(controller):

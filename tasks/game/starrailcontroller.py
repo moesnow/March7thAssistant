@@ -12,6 +12,7 @@ if sys.platform == 'win32':
     from utils.registry.game_auto_hdr import get_game_auto_hdr, set_game_auto_hdr
     from utils.registry.gameaccount import gamereg_uid
 from utils.logger.logger import Logger
+from utils.pause import pause_ctl
 
 
 class StarRailController(LocalGameController):
@@ -71,7 +72,7 @@ class StarRailController(LocalGameController):
         except Exception as e:
             self.log_debug(f"恢复游戏自动 HDR 设置时发生错误：{e}")
 
-    def resize_game_window(self, width: int, height: int) -> bool:
+    def resize_game_window(self, width: int, height: int, *, deadline: Optional[float] = None) -> bool:
         """在当前显示器的工作区内调整普通窗口的客户区尺寸。"""
         try:
             hwnd = self.get_window_handle()
@@ -97,6 +98,9 @@ class StarRailController(LocalGameController):
             x = min(max(left, work_left), work_right - outer_width)
             y = min(max(top, work_top), work_bottom - outer_height)
             flags = win32con.SWP_NOACTIVATE | win32con.SWP_NOZORDER | win32con.SWP_ASYNCWINDOWPOS
+            pause_ctl.check_stop()
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
             win32gui.SetWindowPos(hwnd, 0, x, y, outer_width, outer_height, flags)
             self.log_info(f"已请求将游戏窗口调整为 {width}x{height}，正在重新检查")
             return True
@@ -117,7 +121,13 @@ class StarRailController(LocalGameController):
         """
         max_checks = 5
         check_interval = 10
-        for attempt in range(1, max_checks + 1):
+        started_at = time.monotonic()
+        deadline = started_at + (max_checks - 1) * check_interval
+        next_check = started_at + check_interval
+        resize_requested = False
+        attempt = 1
+        while attempt <= max_checks:
+            pause_ctl.check_stop()
             resolution = self.get_resolution()
             if not resolution:
                 raise RuntimeError("游戏分辨率获取失败")
@@ -127,17 +137,24 @@ class StarRailController(LocalGameController):
                 self.log_debug(f"游戏分辨率: {window_width}x{window_height}")
                 return
 
-            if attempt == 1 and auto_resize and self.resize_game_window(target_width, target_height):
-                time.sleep(1)
-                continue
+            if auto_resize and not resize_requested and time.monotonic() < deadline:
+                resize_requested = self.resize_game_window(target_width, target_height, deadline=deadline)
+                if resize_requested:
+                    # 快检是额外检查，不占用原有次数，也不推迟第 40 秒的最后一次检查。
+                    time.sleep(min(1, max(0, deadline - time.monotonic())))
+                    continue
 
             self.log_error(
                 f"游戏分辨率: {window_width}x{window_height}，请在游戏设置内手动切换为 {target_width}x{target_height} 窗口（没有窗口再选择全屏幕）运行"
             )
 
-            if attempt < max_checks:
-                self.log_error(f"将在 {check_interval} 秒后重新检查分辨率（第 {attempt}/{max_checks} 次）")
-                time.sleep(check_interval)
+            if attempt == max_checks or time.monotonic() >= deadline:
+                break
+            wait_seconds = max(0, next_check - time.monotonic())
+            self.log_error(f"将在 {wait_seconds:.0f} 秒后重新检查分辨率（第 {attempt}/{max_checks} 次）")
+            time.sleep(wait_seconds)
+            next_check += check_interval
+            attempt += 1
 
         raise ValueError("游戏分辨率不正确")
 
