@@ -45,6 +45,7 @@ TRIPLE_SCOOP = "球球球"
 PLATED_RECIPES = (PARFAIT, TRIPLE_TOFU, TRIPLE_SCOOP)
 UNKNOWN_PLATE = "未确认组合"
 Recipe = str | tuple[str, ...]
+INGREDIENT_KEYS = {TOFU: "e", FISH: "q", SCOOP: "2"}
 REFILL_BUTTONS = (
     ("3", (969, 629, 1013, 659)),
     ("4", (1152, 629, 1196, 659)),
@@ -517,6 +518,15 @@ class StepUnconfirmed(RuntimeError):
     pass
 
 
+def _counter_fruit(hsv, x: int, y: int) -> bool:
+    # 草莓和蓝莓必须各自在这只蓝盘里。浅蓝盘底和旁边盘子的果肉都不计入。
+    red_hue, red_saturation, red_value = hsv[max(0, y - 34):y + 20, max(0, x - 57):max(0, x - 8)].transpose(2, 0, 1)
+    blue_hue, blue_saturation, blue_value = hsv[max(0, y - 31):y + 17, x + 16:x + 60].transpose(2, 0, 1)
+    strawberry = ((red_hue < 10) | (red_hue > 169)) & (red_saturation > 145) & (red_value > 100)
+    blueberry = (blue_hue > 93) & (blue_hue < 132) & (blue_saturation > 118) & (blue_value < 190)
+    return bool(strawberry.size and blueberry.size and strawberry.mean() > .27 and blueberry.mean() > .10)
+
+
 def _counter_parfaits(image: Image.Image) -> tuple[tuple[float, float], ...]:
     left, top, right, bottom = SERVING_COUNTER
     hsv = cv2.cvtColor(_rgb(image)[top:bottom, left:right], cv2.COLOR_RGB2HSV)
@@ -533,8 +543,9 @@ def _counter_parfaits(image: Image.Image) -> tuple[tuple[float, float], ...]:
         hue, saturation, value = part.transpose(2, 0, 1)
         red = ((hue < 12) | (hue > 168)) & (saturation > 105) & (value > 75)
         scoop = ((hue < 23) | (hue > 170)) & (saturation > 18) & (saturation < 134) & (value > 195)
-        if red.mean() > .18 and scoop.mean() > .12:
-            point = ((left + x) / REFERENCE_WIDTH, (top + y + .6 * height) / REFERENCE_HEIGHT)
+        center_y = round(y + .6 * height)
+        if red.mean() > .18 and scoop.mean() > .12 and _counter_fruit(hsv, x, center_y):
+            point = ((left + x) / REFERENCE_WIDTH, (top + center_y) / REFERENCE_HEIGHT)
             if not any(abs(point[0] - other[0]) < .045 for other in result):
                 result.append(point)
     return tuple(sorted(result))
@@ -554,11 +565,28 @@ def _idle_recipe(stored: tuple[Order, ...], recent: deque[Recipe], skipped=froze
         return None
     if recipes.count(PARFAIT) < 2:
         return PARFAIT
-    if len(recipes) - recipes.count(PARFAIT) >= 2:
+    if UNKNOWN_PLATE in recipes or len(recipes) - recipes.count(PARFAIT) >= 2:
         return None
     choices = [recipe for recipe, _ in Counter(recent).most_common()]
     choices.extend((TRIPLE_TOFU, TRIPLE_SCOOP))
     return next((recipe for recipe in choices if recipe not in recipes and recipe not in skipped), None)
+
+
+def _counter_can_store(stored: tuple[Order, ...], recipe: Recipe) -> bool:
+    return recipe == PARFAIT or all(plate.recipe not in (recipe, UNKNOWN_PLATE) for plate in stored)
+
+
+def _counter_signature(image: Image.Image, plate: Order) -> np.ndarray:
+    x, y = round(plate.x * REFERENCE_WIDTH), round(plate.y * REFERENCE_HEIGHT)
+    hsv = cv2.cvtColor(_rgb(image)[y - 54:y + 25, x - 52:x + 52], cv2.COLOR_RGB2HSV)
+    hue, saturation, value = hsv.transpose(2, 0, 1)
+    masks = (
+        (hue > 6) & (hue < 35) & (saturation > 108) & (value > 130),
+        ((hue < 18) | (hue > 165)) & (saturation > 30) & (saturation < 127) & (value > 193),
+        (hue > 93) & (hue < 132) & (saturation > 100) & (value < 190),
+        ((hue < 10) | (hue > 169)) & (saturation > 145) & (value > 110),
+    )
+    return np.stack([cv2.resize(mask.astype("float32"), (8, 6), interpolation=cv2.INTER_AREA) for mask in masks])
 
 
 def _counter_stock(image: Image.Image, third: bool) -> tuple[Order, ...]:
@@ -840,7 +868,7 @@ def run_shift(
         if _pink_ratio(image, PARFAIT_PLATE) < .20:
             if _pink_ratio(image, ICE_CREAM_TRAY) < .11:
                 return False
-            keys("tab", "2")
+            keys("tab", INGREDIENT_KEYS[SCOOP])
             wait_for(
                 lambda frame: _pink_ratio(frame, PARFAIT_PLATE) >= .20,
                 "没有确认冰淇淋已放进芭菲盘",
@@ -863,7 +891,7 @@ def run_shift(
     mixed_steps = 0
     mixed_recipe = None
     mixed_contents = None
-    ingredient_controls = {TOFU: ("e", 0, .025), FISH: ("q", 1, .040), SCOOP: ("2", 2, .023)}
+    ingredient_checks = {TOFU: (0, .025), FISH: (1, .040), SCOOP: (2, .023)}
 
     def prep_matches(image, recipe):
         if _finished_prep_recipe(image) == recipe:
@@ -898,7 +926,8 @@ def run_shift(
                     return False
             elif ingredient == SCOOP and _pink_ratio(image, ICE_CREAM_TRAY) < .11:
                 return False
-            key, channel, threshold = ingredient_controls[ingredient]
+            key = INGREDIENT_KEYS[ingredient]
+            channel, threshold = ingredient_checks[ingredient]
             before = _prep_ratios(image)[channel]
             prefix = recipe[:mixed_steps + 1]
             keys(key, grill_fill=False)
@@ -935,7 +964,7 @@ def run_shift(
             image = wait_for(lambda frame: _tofu_plate_state(frame)[0], "未找到备餐位的餐盘")
         if recipe == TRIPLE_TOFU:
             for piece in range(tofu_pieces + 1, 4):
-                keys("e")
+                keys(INGREDIENT_KEYS[TOFU])
                 image = wait_for(lambda frame: _tofu_plate_state(frame)[1] >= piece, f"未确认第 {piece} 块油豆腐落盘")
         else:
             if scoop_count == 0 and _pink_ratio(image, PARFAIT_PLATE) >= .20:
@@ -947,7 +976,7 @@ def run_shift(
                 if _pink_ratio(image, ICE_CREAM_TRAY) < .11:
                     return False
                 before = _pink_ratio(image, scoop_box)
-                keys("2")
+                keys(INGREDIENT_KEYS[SCOOP])
                 image = wait_for(lambda frame: _pink_ratio(frame, scoop_box) > before + .012, "未确认冰淇淋球落盘")
                 scoop_count += 1
         time.sleep(.25)
@@ -1016,39 +1045,71 @@ def run_shift(
         image = wait_for(lambda frame: not _has_prep_ingredients(frame), "未确认制作位已清空", 1.5)
         record("discarded-stalled-plate", image)
 
-    counter_recipes = {}
+    counter_recipes: dict[int, tuple[Recipe, np.ndarray]] = {}
 
     def read_counter(image):
-        plates = _counter_stock(image, third)
-        return tuple(
-            Order(plate.x, plate.y, counter_recipes.get(_counter_position(plate.x), plate.recipe))
-            if plate.recipe == UNKNOWN_PLATE else plate
-            for plate in plates
-        )
+        plates = []
+        for plate in _counter_stock(image, third):
+            position = _counter_position(plate.x)
+            saved = counter_recipes.get(position)
+            if saved is not None:
+                recipe, signature = saved
+                if plate.recipe != recipe:
+                    difference = np.abs(_counter_signature(image, plate) - signature)
+                    if difference.mean() < .05 and (difference > .28).mean() < .12:
+                        confirmed = recipe if plate.recipe == UNKNOWN_PLATE else UNKNOWN_PLATE
+                        plate = Order(plate.x, plate.y, confirmed)
+                    elif plate.recipe != UNKNOWN_PLATE:
+                        counter_recipes.pop(position, None)
+            plates.append(plate)
+        return tuple(plates)
 
     def store_plate(snapshot, stored, target, recipe):
         if third and not prep_matches(snapshot[0], recipe):
             raise StepUnconfirmed("暂存位的餐品和待存成品不一致")
+        if not _counter_can_store(read_counter(snapshot[0]), recipe):
+            raise StepUnconfirmed("小桌板已有同款组合")
         drag(snapshot, PREP_PLATE, target)
         position = _counter_position(target[0])
-        old_count = len(stored)
+
+        def new_plate_in_slot(frame):
+            plates = _counter_stock(frame, third)
+            if len(plates) <= len(stored) or (third and _has_prep_ingredients(frame)):
+                return False
+            return any(_counter_position(plate.x) == position and (
+                plate.recipe == recipe or (recipe != PARFAIT and plate.recipe == UNKNOWN_PLATE)
+            ) for plate in plates)
+
         image = wait_for(
-            lambda frame: (
-                len(plates := read_counter(frame)) > old_count
-                and any(_counter_position(plate.x) == position for plate in plates)
-            ),
+            new_plate_in_slot,
             "未确认成品已放到小桌板", 1.4,
         )
-        counter_recipes[position] = recipe
+        if recipe != PARFAIT:
+            plate = next(plate for plate in _counter_stock(image, third) if _counter_position(plate.x) == position)
+            counter_recipes[position] = (recipe, _counter_signature(image, plate))
         record(f"stored-{_recipe_text(recipe)}", image)
 
     def deliver(order, snapshot, before_count, start):
         slot = _customer_slot(order)
         parfait = order.recipe == PARFAIT
         from_counter = _is_plated(order.recipe) and start != PREP_PLATE
+        position = None
+        if from_counter:
+            position = _counter_position(start[0])
+            snapshot = refresh()
+            source = next((plate for plate in read_counter(snapshot[0]) if (
+                _counter_position(plate.x) == position and plate.recipe == order.recipe
+            )), None)
+            if source is None:
+                raise StepUnconfirmed("出餐前未能确认小桌板上的盘子与订单一致")
+            before_count = sum(
+                other.recipe == order.recipe and _customer_slot(other) == slot for other in read_orders(snapshot[0])
+            )
+            if not before_count:
+                raise StepUnconfirmed("出餐前订单已变化")
+            start = (source.x, source.y)
         if third and _is_plated(order.recipe) and not from_counter and not prep_matches(snapshot[0], order.recipe):
             raise StepUnconfirmed("盘里的配料和当前订单不一致")
-        counter_count = len(read_counter(snapshot[0])) if from_counter else 0
         def accepted(frame):
             remaining = sum(
                 other.recipe == order.recipe and _customer_slot(other) == slot
@@ -1057,7 +1118,7 @@ def run_shift(
             if remaining != before_count - 1:
                 return False
             if from_counter:
-                return len(read_counter(frame)) < counter_count
+                return all(_counter_position(plate.x) != position for plate in read_counter(frame))
             if isinstance(order.recipe, tuple):
                 return _prep_stack_recipe(frame) != order.recipe
             if order.recipe == TRIPLE_TOFU:
@@ -1283,6 +1344,7 @@ def run_shift(
             elif ready and _pink_ratio(image, PARFAIT_PLATE) < .20:
                 ready = None
             stored = read_counter(image)
+            stocked_recipes = {plate.recipe for plate in stored}
             positions = {_counter_position(plate.x) for plate in stored}
             for position in counter_recipes.keys() - positions:
                 del counter_recipes[position]
@@ -1320,12 +1382,18 @@ def run_shift(
                 for order in groups[slot]:
                     if order.recipe == UNKNOWN_PLATE:
                         continue
-                    if pending_plate is None and _is_plated(order.recipe) and order.recipe not in skipped_recipes:
+                    if (
+                        pending_plate is None and _is_plated(order.recipe)
+                        and order.recipe not in skipped_recipes and order.recipe not in stocked_recipes
+                    ):
                         pending_plate = order.recipe
                     pending_tofu |= order.recipe == "油豆腐"
                     if _is_plated(order.recipe):
                         plate = next((plate for plate in stored if plate.recipe == order.recipe), None)
-                        start = (plate.x, plate.y) if plate else PREP_PLATE if ready == order.recipe else None
+                        if ready == order.recipe and (plate is None or order.recipe != PARFAIT):
+                            start = PREP_PLATE
+                        else:
+                            start = (plate.x, plate.y) if plate else None
                     elif order.recipe == "鲷鱼烧":
                         ready_fish = next((i for i in sorted(cooked_fish) if grill[i] != "empty"), None)
                         start = (GRILL_CENTERS[ready_fish] / REFERENCE_WIDTH, .611) if ready_fish is not None else None
@@ -1376,7 +1444,8 @@ def run_shift(
                 grill_attempt = time.monotonic() + 1
                 continue
             counter_drop = _free_counter_drop(tuple((plate.x, plate.y) for plate in stored))
-            if ready and (idle or pending_plate not in (None, ready)) and counter_drop is not None and available("store"):
+            if (ready and (idle or pending_plate not in (None, ready)) and counter_drop is not None
+                    and _counter_can_store(stored, ready) and available("store")):
                 if attempt("store", "store", store_plate, snapshot, stored, counter_drop, ready, retry_delay=3):
                     ready = None
                     scoop_count = 0

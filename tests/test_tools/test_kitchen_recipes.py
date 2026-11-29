@@ -4,7 +4,18 @@ from itertools import product
 
 import numpy as np
 
-from tools.kitchen import COUNTER_DROPS, PARFAIT, PREP_PLATE, TRIPLE_SCOOP, Order, _free_counter_drop, _idle_recipe
+from tools.kitchen import (
+    COUNTER_DROPS,
+    PARFAIT,
+    PREP_PLATE,
+    TRIPLE_SCOOP,
+    UNKNOWN_PLATE,
+    Order,
+    _counter_can_store,
+    _counter_fruit,
+    _free_counter_drop,
+    _idle_recipe,
+)
 from tools.kitchen_recipes import FISH, SCOOP, TOFU, stacked_ingredients
 
 
@@ -35,6 +46,25 @@ class KitchenRecipeTests(unittest.TestCase):
         self.assertEqual(_idle_recipe((first, second, third), recent), TRIPLE_SCOOP)
         self.assertIsNone(_idle_recipe((first, second, third, Order(*PREP_PLATE, TRIPLE_SCOOP)), recent))
         self.assertIsNone(_free_counter_drop(COUNTER_DROPS))
+
+    def test_only_parfait_can_be_stored_twice(self):
+        rare = (TOFU, SCOOP)
+        first, second = tuple(Order(*point) for point in COUNTER_DROPS[:2])
+        stored = (first, second, Order(*COUNTER_DROPS[2], rare))
+        self.assertTrue(_counter_can_store(stored, PARFAIT))
+        self.assertFalse(_counter_can_store(stored, rare))
+        self.assertTrue(_counter_can_store(stored, TRIPLE_SCOOP))
+        unknown = (first, second, Order(*COUNTER_DROPS[2], UNKNOWN_PLATE))
+        self.assertFalse(_counter_can_store(unknown, rare))
+        self.assertIsNone(_idle_recipe(unknown, deque([rare])))
+
+    def test_blue_plate_with_strawberry_color_still_needs_blueberries(self):
+        hsv = np.zeros((134, 170, 3), dtype=np.uint8)
+        hsv[40:95, 22:72] = (6, 180, 163)
+        hsv[44:93, 96:140] = (105, 95, 222)
+        self.assertFalse(_counter_fruit(hsv, 80, 75))
+        hsv[50:76, 111:129] = (109, 180, 170)
+        self.assertTrue(_counter_fruit(hsv, 80, 75))
 
     def test_two_ingredients_with_a_scoop_over_tofu(self):
         hsv = np.full((145, 132, 3), (0, 0, 234), dtype=np.uint8)
