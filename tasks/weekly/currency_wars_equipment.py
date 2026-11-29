@@ -448,7 +448,7 @@ def equipment_order(board: Board, options: tuple[EquipmentOption, ...], *, inven
             continue
         if use_dream:
             pair = option.slot.unit.name, option.action.name
-            if not guide_complete and option.worn.count(option.action.name) >= targets[pair]:
+            if not guide_complete and pair in targets and option.worn.count(option.action.name) >= targets[pair]:
                 continue
             spending = materials or Counter((option.action.name,))
             if spending - counts:

@@ -11568,3 +11568,46 @@ def test_sold_reserve_forgets_the_slot_name(monkeypatch, world):
     drive(monkeypatch, world, before, lambda s, p: setattr(s, "frame", detail if p == tile.point else after))
     assert world.war._sell_reserve(before, tile) == (after, True)
     assert set(world.war.slot_cache) == {("bench", 0)}
+
+
+@pytest.mark.parametrize(("item", "ingredients", "inventory"), (
+    ("高周波电锯", (), ("高周波电锯",)),
+    ("冷笑话引擎", (), ("冷笑话引擎",)),
+    ("战场进化手册", (), ("战场进化手册",)),
+    ("高周波电锯", ("幸运星", "折叠小刀"), ("幸运星", "折叠小刀")),
+))
+def test_a820_equipment_uses_available_backup_damage_in_final_battle(item, ingredients, inventory):
+    from tasks.weekly.currency_wars_equipment import Equipment, EquipmentOption, equipment_order
+
+    carry = slot("front", 0, CORE)
+    current = board(carry, stage="3-7", final_node="3-7", used=1, capacity=1,
+                    lineup=policy.LINEUPS[policy.A820_ANAXA])
+    option = EquipmentOption(carry, Equipment(item, ingredients), ())
+
+    assert equipment_order(current, (option,), inventory=inventory) == (option,)
+
+
+def test_a820_equipment_uses_combo_emblem_to_complete_four_combo():
+    from tasks.weekly.currency_wars_equipment import Equipment, EquipmentOption, equipment_order
+
+    support = slot("front", 1, policy.Unit("花火", True, True, 2, equipment=0))
+    current = board(slot("front", 0, CORE), support, slot("back", 0, CER), slot("back", 1, BAILU),
+                    stage="3-7", final_node="3-7", used=4, capacity=4,
+                    lineup=policy.LINEUPS[policy.A820_ANAXA])
+    option = EquipmentOption(support, Equipment("连击星徽"), ())
+
+    assert equipment_order(current, (option,), inventory=("连击星徽",)) == (option,)
+
+
+def test_a820_equipment_still_caps_guide_items_and_reserves_core_materials():
+    from tasks.weekly.currency_wars_equipment import Equipment, EquipmentOption, equipment_order
+
+    carry = slot("front", 0, replace(CORE, equipment=2))
+    current = board(carry, stage="3-7", final_node="3-7", used=1, capacity=1,
+                    lineup=policy.LINEUPS[policy.A820_ANAXA])
+    duplicate = EquipmentOption(carry, Equipment("火力风暴潮"), ("火力风暴潮", "反螺旋舞步"))
+    assert equipment_order(current, (duplicate,), inventory=("火力风暴潮",)) == ()
+
+    current = replace(current, stage="2-1")
+    backup = EquipmentOption(carry, Equipment("高周波电锯", ("幸运星", "折叠小刀")), ())
+    assert equipment_order(current, (backup,), inventory=("幸运星", "折叠小刀")) == ()
