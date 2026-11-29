@@ -26,6 +26,7 @@ BRIEFING_START_LABEL = (0.460, 0.831, 0.539, 0.881)
 FRIEND_INTRO_TITLE = (.43, .035, .57, .095)
 TIMER_LABEL = (.475, .04, .54, .095)
 TIMER_TEXT = re.compile(r"(?:(\d+):)?(\d{1,2})")
+ASSIST_BANNER = (.483, .118, .568, .164)
 TOFU_KEY_LABEL = (.746, .674, .765, .706)
 RETRY_LABEL = (0.568, 0.875, 0.649, 0.927)
 LIVE_TARGET = (.836, .035, .938, .095)
@@ -229,6 +230,12 @@ def is_open_kitchen(image: Image.Image) -> bool:
             if 4 * np.pi * area > .78 * cv2.arcLength(contour, True)**2:
                 return True
     return TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)) is not None
+
+
+def _is_assisted_cooking(image: Image.Image, rgb: np.ndarray) -> bool:
+    # 普通计数条显示数字。狂热时刻的白色描边汉字占据中间一段。
+    letters = rgb[91:113, 629:711]
+    return bool((letters.min(axis=2) > 220).mean() > .32 and "狂热时刻" in _read_label(image, ASSIST_BANNER))
 
 
 def is_kitchen_exit_prompt(image: Image.Image) -> bool:
@@ -780,6 +787,7 @@ def run_shift(
         log_progress(step, detail)
 
     def refresh():
+        nonlocal cooking_assisted
         recover_until = time.monotonic() + 3
         first_missing = None
         while True:
@@ -790,7 +798,14 @@ def run_shift(
             if _in_service(rgb):
                 if first_missing is not None:
                     log_progress("service-resumed", "营业画面恢复")
-                if not mixer_suspended:
+                assisted = _is_assisted_cooking(frame[0], rgb)
+                if assisted != cooking_assisted:
+                    cooking_assisted = assisted
+                    if assisted and mixer_thread:
+                        mixer_stop.set()
+                        mixer_thread.join()
+                    log_progress("chef-assist-on" if assisted else "chef-assist-off")
+                if not mixer_suspended and not cooking_assisted:
                     update_mixer(frame[0], rgb)
                 return frame
             if first_missing is None:
@@ -818,6 +833,8 @@ def run_shift(
         return orders
 
     def keys(*names, duration=.07, interval=.055, grill_fill=True):
+        if cooking_assisted:
+            raise StepUnconfirmed("刃已接管制作")
         for name in names:
             if win32gui.GetForegroundWindow() != hwnd:
                 raise GameNotForeground("游戏窗口不在前台，已停止操作")
@@ -827,10 +844,12 @@ def run_shift(
                 log_progress("grill-fill")
             time.sleep(interval)
 
-    def wait_for(check, error, seconds=2, *, during_wait=None):
+    def wait_for(check, error, seconds=2, *, during_wait=None, production=True):
         deadline = time.monotonic() + seconds
         while True:
             frame = refresh()[0]
+            if production and cooking_assisted:
+                raise StepUnconfirmed("刃已接管制作")
             confirmed = check(frame)
             if not confirmed and time.monotonic() >= deadline:
                 raise StepUnconfirmed(error)
@@ -873,6 +892,8 @@ def run_shift(
 
     def advance_parfait(image, *, start=False, during_handoff=False):
         nonlocal parfait_stage, parfait_started, parfait_after, parfait_deadline, ready
+        if cooking_assisted:
+            return
         now = time.monotonic()
         try:
             if parfait_stage is None:
@@ -1063,6 +1084,8 @@ def run_shift(
                 other, frame = capture_game()
                 if other != hwnd:
                     raise GameNotForeground("拖动期间游戏窗口已变化")
+                if _is_assisted_cooking(frame[0], _rgb(frame[0])):
+                    raise StepUnconfirmed("刃已接管制作")
                 target = _discard_target(frame[0])
                 if target is None:
                     continue
@@ -1139,6 +1162,8 @@ def run_shift(
             )
             if remaining != before_count - 1:
                 return False
+            if cooking_assisted:
+                return True
             if from_counter:
                 return all(_counter_position(plate.x) != position for plate in _counter_stock(frame, third))
             if isinstance(order.recipe, tuple):
@@ -1158,6 +1183,7 @@ def run_shift(
         image = wait_for(
             accepted, f"游戏没有确认{_recipe_text(order.recipe)}出餐", 1.2,
             during_wait=continue_prep if start != PREP_PLATE else None,
+            production=False,
         )
         step = (
             f"served-counter-{_recipe_text(order.recipe)}" if from_counter
@@ -1201,6 +1227,7 @@ def run_shift(
     grill_attempt = 0.0
     cooked_fish = set()
     mixer_thread = None
+    cooking_assisted = False
     mixer_suspended = False
     mixer_stop = threading.Event()
     mixer_errors = []
@@ -1330,7 +1357,14 @@ def run_shift(
                 second = second or grill_visible
                 next_station_check = time.monotonic() + 1
             was_making_parfait = parfait_stage is not None
-            if was_making_parfait:
+            if cooking_assisted:
+                ready = _finished_prep_recipe(image)
+                preparing = parfait_stage = mixed_contents = None
+                scoop_count = mixed_steps = 0
+                blocked_plate = opening_stock = False
+                idle_plate_since = 0.0
+                orphaned_since = None
+            elif was_making_parfait:
                 advance_parfait(image)
             orders = read_orders(image)
             ordered_recipes = {order.recipe for order in orders}
@@ -1339,13 +1373,16 @@ def run_shift(
             plan = _counter_plan(third)
             free_reserves = [
                 (recipe, point) for recipe, point in plan
-                if not single_order and recipe not in skipped_recipes and _counter_position(point[0]) not in stocked
+                if not cooking_assisted and not single_order and recipe not in skipped_recipes
+                and _counter_position(point[0]) not in stocked
             ]
             parfait_drop = next((point for recipe, point in free_reserves if recipe == PARFAIT), None)
             fish_drop = next((point for recipe, point in free_reserves if recipe == TRIPLE_FISH), None)
             fish_reserve_needed = fish_drop is not None
             resumable_recipe = None
-            if third and ready is None and preparing is None and not was_making_parfait and not _is_restock_mode(image):
+            if third and not cooking_assisted and ready is None and preparing is None and (
+                not was_making_parfait and not _is_restock_mode(image)
+            ):
                 visible = _prep_stack_recipe(image, partial=True)
                 if isinstance(visible, tuple):
                     resumable_recipe = next(
@@ -1422,7 +1459,7 @@ def run_shift(
             if ready is not None:
                 portions[ready] += 1
             red, blue, tofu = _stock_ratios(image)
-            if _is_restock_mode(image):
+            if not cooking_assisted and _is_restock_mode(image):
                 if available("restock"):
                     attempt("restock", "restock", restock, image)
                 else:
@@ -1475,7 +1512,10 @@ def run_shift(
                 reserve_recipe = PARFAIT
             priority_recipe = reserve_recipe if opening_stock else (PARFAIT if prioritize_parfait else None)
             desired = preparing or resumable_recipe or priority_recipe or demand or reserve_recipe
-            prep_available = ready is None and orphaned_since is None and not blocked_plate and parfait_stage is None
+            prep_available = (
+                not cooking_assisted and ready is None and orphaned_since is None
+                and not blocked_plate and parfait_stage is None
+            )
             can_start_parfait = prep_available and not fruit_low
             start_parfait = can_start_parfait and desired == PARFAIT
             ingredients_left = ()
@@ -1584,6 +1624,9 @@ def run_shift(
                 if handled:
                     break
             if handled:
+                continue
+            if cooking_assisted:
+                time.sleep(.12)
                 continue
             if parfait_stage is not None:
                 continue

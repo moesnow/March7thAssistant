@@ -1,5 +1,6 @@
 import unittest
 from itertools import product
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -14,6 +15,7 @@ from tools.kitchen import (
     _counter_fruit,
     _counter_plan,
     _finished_prep_recipe,
+    _is_assisted_cooking,
 )
 from tools.kitchen_recipes import FISH, SCOOP, TOFU, stacked_ingredients
 
@@ -38,6 +40,14 @@ class KitchenRecipeTests(unittest.TestCase):
         left, middle, right = COUNTER_DROPS
         self.assertEqual(_counter_plan(True), ((PARFAIT, left), (TRIPLE_FISH, right), (PARFAIT, middle)))
         self.assertEqual(_counter_plan(False), ((PARFAIT, left), (PARFAIT, middle), (PARFAIT, right)))
+
+    def test_assisted_cooking_requires_the_active_banner(self):
+        rgb = np.full((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), 255, dtype=np.uint8)
+        image = Image.fromarray(rgb)
+        with patch("tools.kitchen._read_label", side_effect=["5/6", "狂热时刻", "0/6"]):
+            self.assertFalse(_is_assisted_cooking(image, rgb))
+            self.assertTrue(_is_assisted_cooking(image, rgb))
+            self.assertFalse(_is_assisted_cooking(image, rgb))
 
     def test_blue_plate_with_strawberry_color_still_needs_blueberries(self):
         hsv = np.zeros((134, 170, 3), dtype=np.uint8)
