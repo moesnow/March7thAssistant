@@ -137,7 +137,7 @@ class TestDecodeOutput:
         Unix=UTF-8），不钉死时 GBK 用例只有 cp936 环境能通过——cp1252 会把 GBK
         字节「成功」解成乱码、UTF-8 则落到替换兜底，两种都断言失败。
         """
-        monkeypatch.setattr(locale, "getpreferredencoding", lambda do_setlocale=True: encoding)
+        monkeypatch.setattr(locale, "getencoding", lambda: encoding)
 
     def test_utf8_line_whose_bytes_are_also_valid_gbk(self, qapp, monkeypatch):
         # 这行的 UTF-8 字节恰好也是合法 GBK 序列：先按 GBK 解就会整行变乱码
