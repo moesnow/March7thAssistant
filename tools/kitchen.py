@@ -5,6 +5,7 @@ import argparse
 import json
 import re
 import sys
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -19,6 +20,9 @@ REFERENCE_HEIGHT = 720
 ORDERS = (220, 120, 1230, 335)
 HOME_START_LABEL = (0.738, 0.595, 0.842, 0.657)
 BRIEFING_START_LABEL = (0.460, 0.831, 0.539, 0.881)
+FRIEND_INTRO_TITLE = (.43, .035, .57, .095)
+TIMER_LABEL = (.475, .04, .54, .095)
+TIMER_TEXT = re.compile(r"(?:(\d+):)?(\d{1,2})")
 RETRY_LABEL = (0.568, 0.875, 0.649, 0.927)
 LIVE_TARGET = (.836, .035, .938, .095)
 MIXER_LABEL = (.036, .739, .117, .784)
@@ -27,7 +31,7 @@ ICE_CREAM_TRAY = (225, 560, 321, 625)
 PARFAIT_PLATE = (630, 570, 682, 612)
 PREP_PLATE = (.515, .841)
 SERVING_COUNTER = (380, 386, 852, 520)
-COUNTER_DROP = (.49, .645)
+COUNTER_DROPS = ((.365, .645), (.49, .645), (.615, .645))
 CUSTOMER_CENTERS = (.268, .481, .694, .907)
 REFILL_BUTTONS = (
     ("3", (969, 629, 1013, 659)),
@@ -312,6 +316,87 @@ def sample_shift(directory: Path, seconds: int) -> bool:
     return saw_orders
 
 
+def _is_progress_popup(image: Image.Image) -> bool:
+    if "点击空白处关闭" not in _read_label(image, (.43, .86, .56, .91)):
+        return False
+    # 解锁设备时标题偏上，只有进度变化时标题位于画面中央。
+    for box in ((.64, .34, .89, .43), (.64, .43, .89, .54)):
+        if "赶稿进度提升" in _read_label(image, box):
+            return True
+    return False
+
+
+def advance_story(directory: Path) -> None:
+    """在当前剧情里优先跳过，无法跳过时选择对话选项或推进文字。"""
+    import win32gui
+    from module.automation import auto
+    from tasks.tool.autoplot._detector import SceneDetector
+    from utils.admin import is_user_admin
+
+    if not is_user_admin():
+        raise PermissionError("请以管理员身份运行源码以操作游戏")
+    directory.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    last_dialog = started
+    last_skip = 0.0
+    seen_dialog = False
+    sequence = 0
+    while time.monotonic() - started < 180:
+        hwnd, (image, region, scale) = capture_game()
+        auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
+        confirmation = _read_label(image, (.38, .45, .62, .53))
+        if _is_progress_popup(image):
+            point = (.5, .89)
+            action = "close-progress"
+            seen_dialog = True
+            last_dialog = time.monotonic()
+        elif "是否" in confirmation and "对话" in confirmation:
+            point = (.61, .622)
+            action = "confirm-skip"
+            seen_dialog = True
+            last_dialog = time.monotonic()
+        elif SceneDetector.is_dialog_scene():
+            seen_dialog = True
+            last_dialog = time.monotonic()
+            if time.monotonic() - last_skip > 4:
+                point = (.76, .055)
+                action = "skip"
+                last_skip = time.monotonic()
+            elif SceneDetector.has_dialog_options():
+                if win32gui.GetForegroundWindow() != hwnd:
+                    raise GameNotForeground("游戏窗口不在前台，已停止操作")
+                SceneDetector.click_dialog_option()
+                time.sleep(.6)
+                continue
+            elif SceneDetector.click_continue():
+                time.sleep(.5)
+                continue
+            else:
+                time.sleep(.35)
+                continue
+        else:
+            if seen_dialog and time.monotonic() - last_dialog > 12:
+                _save_sample(image, directory / "after-story.jpg")
+                home = _read_label(image, (.045, .03, .205, .09))
+                if "欢闹厨房" in home:
+                    return
+                raise RuntimeError("剧情画面已变化，但尚未确认回到欢闹厨房主页")
+            time.sleep(.5)
+            continue
+
+        auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
+        (screen_point,) = auto._window_points(point)
+        if win32gui.GetForegroundWindow() != hwnd or win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
+            raise GameNotForeground("游戏窗口不在前台或被遮挡，已停止操作")
+        if auto.mouse_click(*screen_point) is False:
+            raise RuntimeError(f"剧情操作 {action} 未发送")
+        sequence += 1
+        with (directory / "story.log").open("a", encoding="utf-8") as progress:
+            progress.write(f"{sequence} {action}\n")
+        time.sleep(.7)
+    raise RuntimeError("剧情推进达到时限，已停止操作")
+
+
 class ShiftEnded(Exception):
     pass
 
@@ -320,11 +405,12 @@ class StepUnconfirmed(RuntimeError):
     pass
 
 
-def _counter_parfait(image: Image.Image) -> tuple[float, float] | None:
+def _counter_parfaits(image: Image.Image) -> tuple[tuple[float, float], ...]:
     left, top, right, bottom = SERVING_COUNTER
     hsv = cv2.cvtColor(_rgb(image)[top:bottom, left:right], cv2.COLOR_RGB2HSV)
     blue = cv2.inRange(hsv, (97, 90, 70), (132, 255, 255))
     _, _, regions, _ = cv2.connectedComponentsWithStats(blue)
+    result = []
     for x, y, width, height, area in regions[1:]:
         if not (35 <= width <= 160 and 22 <= height <= 105 and area >= 700):
             continue
@@ -336,8 +422,14 @@ def _counter_parfait(image: Image.Image) -> tuple[float, float] | None:
         red = ((hue < 12) | (hue > 168)) & (saturation > 105) & (value > 75)
         scoop = ((hue < 23) | (hue > 170)) & (saturation > 18) & (saturation < 134) & (value > 195)
         if red.mean() > .18 and scoop.mean() > .12:
-            return ((left + x) / REFERENCE_WIDTH, (top + y + .6 * height) / REFERENCE_HEIGHT)
-    return None
+            point = ((left + x) / REFERENCE_WIDTH, (top + y + .6 * height) / REFERENCE_HEIGHT)
+            if not any(abs(point[0] - other[0]) < .045 for other in result):
+                result.append(point)
+    return tuple(sorted(result))
+
+
+def _free_counter_drop(stored: tuple[tuple[float, float], ...]) -> tuple[float, float] | None:
+    return next((point for point in COUNTER_DROPS if all(abs(point[0] - item[0]) >= .105 for item in stored)), None)
 
 
 def _stock_ratios(image: Image.Image) -> tuple[float, float, float]:
@@ -364,44 +456,117 @@ def _customer_patience(rgb: np.ndarray, slot: int) -> float:
     return float(((saturation > 42) & (value > 148)).mean())
 
 
-def run_shift(directory: Path, single_order: bool) -> bool:
-    """在 Windows 游戏前台完成 1-2 的备货、制作和出餐。"""
+def finish_fish_intro(snapshot) -> None:
+    import win32gui
+
+    from module.automation import auto
+    from tools.kitchen_fish import GRILL_CENTERS, grill_states
+
+    hwnd, (image, region, scale) = snapshot
+    deadline = time.monotonic() + 15
+    filled = False
+    while time.monotonic() < deadline:
+        if win32gui.GetForegroundWindow() != hwnd:
+            raise GameNotForeground("鲷鱼烧教学期间游戏窗口不在前台")
+        if inspect_frame(image).serving and TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)):
+            return
+        if not filled and "烤盘" in _read_label(image, (.32, .60, .55, .68)):
+            filled = auto.press_key("q", wait_time=.08) is not False
+        prompt = _read_label(image, (.40, .52, .64, .61))
+        states = grill_states(image)
+        if "ready" in states and ("趁热" in prompt or "熟了" in prompt or ("起来" in prompt and "尝" in prompt)):
+            slot = states.index("ready")
+            auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
+            start = (GRILL_CENTERS[slot] / REFERENCE_WIDTH, .611)
+            end = (.36, .445)
+            for point in auto._window_points(start, end):
+                if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
+                    raise RuntimeError("鲷鱼烧教学被窗口遮挡")
+            if not auto.drag_mouse(start, end, duration=.27, take_screenshot=False):
+                raise RuntimeError("鲷鱼烧教学拖拽未发送")
+            return
+        time.sleep(.25)
+        other, (image, region, scale) = capture_game()
+        if other != hwnd:
+            raise RuntimeError("游戏窗口已变化，已停止输入")
+    raise RuntimeError("等待鲷鱼烧教学完成超时")
+
+
+def run_shift(directory: Path, single_order: bool, second: bool = False, *, target: int | None = None) -> bool:
+    """在 Windows 游戏前台完成已识别关卡的备货、制作和出餐。"""
     import win32gui
 
     from module.automation import auto
     from utils.admin import is_user_admin
+    from utils.pause import pause_ctl
+    if second:
+        from tools.kitchen_fish import GRILL_CENTERS, fish_orders, grill_states
 
     if not is_user_admin():
         raise PermissionError("请以管理员身份运行源码以操作游戏")
     directory.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + 12
+    handled_intro = False
+    deadline = time.monotonic() + 20
     while True:
-        hwnd, (image, _, _) = capture_game()
-        if inspect_frame(image).serving:
+        snapshot = capture_game()
+        hwnd, (image, _, _) = snapshot
+        if "友人来访" in _read_label(image, FRIEND_INTRO_TITLE):
+            if second and target in (None, 1200) and not handled_intro:
+                finish_fish_intro(snapshot)
+                handled_intro = True
+                deadline = time.monotonic() + 20
+        elif inspect_frame(image).serving:
             break
         if time.monotonic() >= deadline:
             raise RuntimeError("未检测到营业倒计时")
         time.sleep(.2)
-    if not _has_initial_shift_target(image):
+    if target is None and second:
+        deadline = time.monotonic() + 4
+        while True:
+            target = _read_label(image, (.82, .025, .92, .105))
+            if re.search(r"(1200|1800|2400|4400)\D*$", target):
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"未确认第二话的营业目标，识别为 {target}")
+            time.sleep(.2)
+            _, (image, _, _) = capture_game()
+    elif target is None and not _has_initial_shift_target(image):
         raise RuntimeError("未确认 1-2 的营业目标")
     started = time.monotonic()
+    timer = TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL))
+    remaining = int(timer.group(1) or 0) * 60 + int(timer.group(2)) if timer else 255
+    deadline = started + (28 if single_order else remaining + 45)
     sequence = 0
+    progress_lock = threading.Lock()
+
+    def log_progress(step, detail=""):
+        elapsed = time.monotonic() - started
+        with progress_lock:
+            with (directory / "progress.log").open("a", encoding="utf-8") as progress:
+                progress.write(f"{elapsed:.2f}s {step} {detail}\n".rstrip() + "\n")
 
     def record(step, image, detail=""):
         nonlocal sequence
         sequence += 1
-        elapsed = time.monotonic() - started
         _save_sample(image, directory / f"{sequence:03d}-{step}.jpg")
-        with (directory / "progress.log").open("a", encoding="utf-8") as progress:
-            progress.write(f"{elapsed:.2f}s {step} {detail}\n".rstrip() + "\n")
+        log_progress(step, detail)
 
     def refresh():
-        other, frame = capture_game()
-        if other != hwnd:
-            raise RuntimeError("游戏窗口已变化，已停止输入")
-        if not _in_service(_rgb(frame[0])):
-            raise ShiftEnded
-        return frame
+        for attempt in range(4):
+            other, frame = capture_game()
+            if other != hwnd:
+                raise RuntimeError("游戏窗口已变化，已停止输入")
+            if _in_service(_rgb(frame[0])):
+                return frame
+            if attempt < 3:
+                time.sleep(.15)
+        raise ShiftEnded
+
+    def read_orders(image):
+        orders = inspect_frame(image).orders
+        if second:
+            orders += tuple(Order(x, y, "鲷鱼烧") for x, y in fish_orders(image))
+        return orders
 
     def keys(*names, duration=.07):
         for name in names:
@@ -409,6 +574,8 @@ def run_shift(directory: Path, single_order: bool) -> bool:
                 raise RuntimeError("游戏窗口不在前台，已停止操作")
             if auto.press_key(name, wait_time=duration) is False:
                 raise StepUnconfirmed(f"按键 {name} 未发送")
+            if name == "q":
+                log_progress("grill-fill")
             time.sleep(.055)
 
     def wait_for(check, error, seconds=2):
@@ -446,27 +613,11 @@ def run_shift(directory: Path, single_order: bool) -> bool:
         record(f"{status}-{time.monotonic() - refill_started:.2f}s", image)
         return status == "stocked"
 
-    def mix_ice_cream(image):
-        if "制作完成" in _read_label(image, MIXER_LABEL):
-            return image
-        keys("1", duration=5.2)
-        return wait_for(
-            lambda frame: "制作完成" in _read_label(frame, MIXER_LABEL),
-            "冰淇淋制作超时", 3,
-        )
-
     def make_parfait(image):
         began = time.monotonic()
         if _pink_ratio(image, PARFAIT_PLATE) < .20:
             if _pink_ratio(image, ICE_CREAM_TRAY) < .11:
-                # 长按制作，松开后另外点一次 1 才能收进方盘。
-                mix_ice_cream(image)
-                keys("1")
-                image = wait_for(
-                    lambda frame: _pink_ratio(frame, ICE_CREAM_TRAY) >= .11,
-                    "没有确认冰淇淋已收进方盘",
-                )
-                record("ice-cream-batch", image)
+                return False
             keys("tab", "2")
             wait_for(
                 lambda frame: _pink_ratio(frame, PARFAIT_PLATE) >= .20,
@@ -493,10 +644,10 @@ def run_shift(directory: Path, single_order: bool) -> bool:
             raise StepUnconfirmed("拖拽未发送")
         time.sleep(.20)
 
-    def store_parfait(snapshot):
-        drag(snapshot, PREP_PLATE, COUNTER_DROP)
+    def store_parfait(snapshot, stored, target):
+        drag(snapshot, PREP_PLATE, target)
         image = wait_for(
-            lambda frame: _counter_parfait(frame) is not None and _pink_ratio(frame, PARFAIT_PLATE) < .20,
+            lambda frame: len(_counter_parfaits(frame)) > len(stored) and _pink_ratio(frame, PARFAIT_PLATE) < .20,
             "未确认芭菲已放到小桌板", 1.4,
         )
         record("stored-parfait", image)
@@ -504,22 +655,32 @@ def run_shift(directory: Path, single_order: bool) -> bool:
     def deliver(order, snapshot, before_count, start):
         slot = _customer_slot(order)
         parfait = order.recipe == "标准芭菲"
+        counter_count = len(_counter_parfaits(snapshot[0])) if parfait and start != PREP_PLATE else 0
         def accepted(frame):
             remaining = sum(
                 other.recipe == order.recipe and _customer_slot(other) == slot
-                for other in inspect_frame(frame).orders
+                for other in read_orders(frame)
             )
             if remaining != before_count - 1:
                 return False
             if not parfait:
                 return True
-            return _pink_ratio(frame, PARFAIT_PLATE) < .20 if start == PREP_PLATE else _counter_parfait(frame) is None
+            return (
+                _pink_ratio(frame, PARFAIT_PLATE) < .20
+                if start == PREP_PLATE
+                else len(_counter_parfaits(frame)) < counter_count
+            )
 
         drag(snapshot, start, (CUSTOMER_CENTERS[slot] - .12, .445))
         image = wait_for(
             accepted, f"游戏没有确认{order.recipe}出餐", 1.2,
         )
-        step = "served-counter" if parfait and start != PREP_PLATE else "served-parfait" if parfait else "served-tofu"
+        step = (
+            "served-counter" if parfait and start != PREP_PLATE
+            else "served-parfait" if parfait
+            else "served-fish" if order.recipe == "鲷鱼烧"
+            else "served-tofu"
+        )
         record(step, image)
 
     retry_after = {}
@@ -539,20 +700,128 @@ def run_shift(directory: Path, single_order: bool) -> bool:
     record("initial", image)
     arrivals = {}
     ready = False
-    premixed = False
     delivered = 0
+    grill_attempt = 0.0
+    cooked_fish = set()
+    mixer_thread = None
+    mixer_stop = threading.Event()
+    mixer_errors = []
+    mixer_interrupted = []
+    mixer_ready = "制作完成" in _read_label(image, MIXER_LABEL)
+    mixer_confirm_until = 0.0
+    mixer_transfer_until = 0.0
+    mixer_retry_after = 0.0
+    mixer_start_ratio = 0.0
+
+    def start_mixing(tray_ratio):
+        nonlocal mixer_thread, mixer_start_ratio
+        import pyautogui
+
+        mixer_start_ratio = tray_ratio
+        mixer_errors.clear()
+        mixer_interrupted.clear()
+        mixer_stop.clear()
+
+        def hold():
+            try:
+                if win32gui.GetForegroundWindow() != hwnd:
+                    raise GameNotForeground("游戏窗口不在前台，已停止搅拌")
+                if pause_ctl.is_paused() or pause_ctl.stop_requested:
+                    mixer_interrupted.append(True)
+                    return
+                pyautogui.keyDown("1")
+                log_progress("mixer-start")
+                hold_until = time.monotonic() + 5.2
+                while not mixer_stop.wait(.05) and time.monotonic() < hold_until:
+                    if win32gui.GetForegroundWindow() != hwnd:
+                        raise GameNotForeground("游戏窗口不在前台，已停止搅拌")
+                    if pause_ctl.is_paused() or pause_ctl.stop_requested:
+                        mixer_interrupted.append(True)
+                        break
+                if mixer_stop.is_set() and not mixer_interrupted:
+                    mixer_interrupted.append(True)
+            except Exception as error:
+                mixer_errors.append(error)
+            finally:
+                try:
+                    pyautogui.keyUp("1")
+                    log_progress("mixer-release")
+                except Exception as error:
+                    mixer_errors.append(error)
+
+        mixer_thread = threading.Thread(target=hold, name="kitchen-mixer")
+        mixer_thread.start()
+
+    def update_mixer(image):
+        nonlocal mixer_thread, mixer_ready, mixer_confirm_until, mixer_transfer_until, mixer_retry_after
+        now = time.monotonic()
+        tray_ratio = _pink_ratio(image, ICE_CREAM_TRAY)
+        if mixer_thread and not mixer_thread.is_alive():
+            mixer_thread.join()
+            mixer_thread = None
+            if mixer_errors:
+                raise RuntimeError(f"冰淇淋搅拌按键失败：{mixer_errors[0]}")
+            if mixer_interrupted:
+                mixer_retry_after = now + 1
+            else:
+                mixer_confirm_until = now + 3
+        if mixer_confirm_until:
+            transferred = tray_ratio >= .11 and (
+                mixer_start_ratio < .11 or tray_ratio >= .82 and tray_ratio > mixer_start_ratio + .12
+            )
+            if transferred:
+                mixer_confirm_until = 0
+                record("ice-cream-batch", image)
+            elif "制作完成" in _read_label(image, MIXER_LABEL):
+                mixer_ready = True
+                mixer_confirm_until = 0
+            elif now >= mixer_confirm_until:
+                mixer_confirm_until = 0
+                mixer_retry_after = now + 3
+                record("retry-mix", image, "没有确认冰淇淋制作完成")
+        if mixer_transfer_until:
+            if tray_ratio >= .11:
+                mixer_transfer_until = 0
+                record("ice-cream-batch", image)
+            elif now >= mixer_transfer_until:
+                mixer_transfer_until = 0
+                mixer_retry_after = now + 3
+                mixer_ready = "制作完成" in _read_label(image, MIXER_LABEL)
+                record("retry-transfer", image, "没有确认冰淇淋已收进方盘")
+        if mixer_ready and tray_ratio < .11 and not mixer_transfer_until:
+            keys("1")
+            mixer_ready = False
+            mixer_transfer_until = now + 3
+        elif (
+            tray_ratio < .65 and not _is_restock_mode(image)
+            and not mixer_thread and not mixer_ready
+            and not mixer_confirm_until and not mixer_transfer_until and now >= mixer_retry_after
+        ):
+            start_mixing(tray_ratio)
+
     try:
-        while time.monotonic() - started < (28 if single_order else 100):
+        while time.monotonic() < deadline:
+            if (pause_ctl.is_paused() or pause_ctl.stop_requested) and mixer_thread:
+                mixer_stop.set()
+                mixer_thread.join()
+            pause_ctl.checkpoint()
             snapshot = refresh()
             image = snapshot[0]
-            orders = inspect_frame(image).orders
+            update_mixer(image)
+            orders = read_orders(image)
+            grill = grill_states(image) if second else ()
+            for index, state in enumerate(grill):
+                if state == "empty":
+                    cooked_fish.discard(index)
+                elif state == "ready":
+                    cooked_fish.add(index)
             groups = {}
             for order in orders:
                 groups.setdefault(_customer_slot(order), []).append(order)
             seen_at = time.monotonic()
             arrivals = {slot: arrivals.get(slot, seen_at) for slot in groups}
             ready = ready and _pink_ratio(image, PARFAIT_PLATE) >= .20
-            stored = _counter_parfait(image)
+            stored = _counter_parfaits(image)
             red, blue, tofu = _stock_ratios(image)
             if _is_restock_mode(image):
                 if available("restock"):
@@ -570,14 +839,22 @@ def run_shift(directory: Path, single_order: bool) -> bool:
                 for order in groups[slot]:
                     parfait = order.recipe == "标准芭菲"
                     pending_parfait |= parfait
-                    pending_tofu |= not parfait
-                    start = (stored or (PREP_PLATE if ready else None)) if parfait else (.702, .635) if tofu >= .12 else None
+                    pending_tofu |= order.recipe == "油豆腐"
+                    if parfait:
+                        start = stored[0] if stored else PREP_PLATE if ready else None
+                    elif order.recipe == "鲷鱼烧":
+                        ready_fish = next((i for i in sorted(cooked_fish) if grill[i] != "empty"), None)
+                        start = (GRILL_CENTERS[ready_fish] / REFERENCE_WIDTH, .611) if ready_fish is not None else None
+                    else:
+                        start = (.702, .635) if tofu >= .12 else None
                     action = (slot, order.recipe)
                     if start is None or not available(action):
                         continue
                     count = sum(other.recipe == order.recipe for other in groups[slot])
                     if attempt(action, "serve", deliver, order, snapshot, count, start):
                         delivered += 1
+                        if order.recipe == "鲷鱼烧":
+                            cooked_fish.discard(ready_fish)
                         if parfait and start == PREP_PLATE:
                             ready = False
                         if len(groups[slot]) == 1:
@@ -591,26 +868,25 @@ def run_shift(directory: Path, single_order: bool) -> bool:
             if handled:
                 continue
             idle = not slots
-            if idle and ready and stored is None and available("store"):
-                if attempt("store", "store", store_parfait, snapshot, retry_delay=6):
+            # 烤盘空位可提前制作，烤制在后台进行。
+            if second and "empty" in grill and time.monotonic() >= grill_attempt:
+                keys(*(["q"] * grill.count("empty")))
+                grill_attempt = time.monotonic() + 1
+                continue
+            counter_drop = _free_counter_drop(stored)
+            if idle and ready and counter_drop is not None and available("store"):
+                if attempt("store", "store", store_parfait, snapshot, stored, counter_drop, retry_delay=6):
                     ready = False
                 continue
             # 空档剩约两份时提前补；有客人时只在缺对应配料的情况下补。
             fruit_low = red < .18 or blue < .28
-            needs_stock = (pending_parfait and not ready and stored is None and fruit_low) or (pending_tofu and tofu < .12)
+            needs_stock = (pending_parfait and not ready and not stored and fruit_low) or (pending_tofu and tofu < .12)
             stock_ahead = idle and (red < .34 or blue < .48 or tofu < .22)
             if (needs_stock or stock_ahead) and available("restock"):
                 attempt("restock", "restock", restock, image)
             elif (pending_parfait or idle) and not ready and not fruit_low and available("make"):
-                tray_empty = _pink_ratio(image, ICE_CREAM_TRAY) < .11
-                if attempt("make", "make", make_parfait, image):
+                if _pink_ratio(image, ICE_CREAM_TRAY) >= .11 and attempt("make", "make", make_parfait, image):
                     ready = True
-                    if tray_empty:
-                        premixed = False
-            elif idle and ready and not premixed and _pink_ratio(image, ICE_CREAM_TRAY) < .65 and available("mix"):
-                if attempt("mix", "mix", mix_ice_cream, image):
-                    record("premixed", refresh()[0])
-                    premixed = True
             else:
                 time.sleep(.12)
     except ShiftEnded:
@@ -629,6 +905,10 @@ def run_shift(directory: Path, single_order: bool) -> bool:
                 return False
             time.sleep(.18)
         raise RuntimeError("营业画面结束，未确认结算结果") from None
+    finally:
+        mixer_stop.set()
+        if mixer_thread:
+            mixer_thread.join()
     raise RuntimeError("营业调试已达到时限")
 
 
@@ -646,12 +926,18 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--screenshot", type=Path, help="保存一张游戏截图并遮住账号标识，无需管理员权限")
     mode.add_argument("--prepare", action="store_true", help="校准 1-2 的备料和第一位顾客")
     mode.add_argument("--run-shift", action="store_true", help="持续经营 1-2，直到结算")
+    mode.add_argument("--run-second", action="store_true", help="持续经营已支持的第二话关卡，直到结算")
+    mode.add_argument("--advance-story", action="store_true", help="跳过当前剧情并自动选择对话")
     arguments = parser.parse_args(argv)
-    operating = arguments.prepare or arguments.run_shift
+    operating = arguments.prepare or arguments.run_shift or arguments.run_second or arguments.advance_story
     if (arguments.image or arguments.screenshot) and (arguments.enter_first_shift or arguments.sample_dir):
         parser.error("--image 和 --screenshot 不能与游戏窗口操作或连续采样一起使用")
     if operating and not arguments.sample_dir:
-        parser.error("--prepare 和 --run-shift 需要 --sample-dir")
+        parser.error("--prepare、--run-shift、--run-second 和 --advance-story 需要 --sample-dir")
+    if arguments.run_second and arguments.enter_first_shift:
+        parser.error("--run-second 需要先进入 2-1，不支持 --enter-first-shift")
+    if arguments.advance_story and arguments.enter_first_shift:
+        parser.error("--advance-story 不能与 --enter-first-shift 同时使用")
     if arguments.retry_failed and not (arguments.run_shift and arguments.enter_first_shift):
         parser.error("--retry-failed 需要同时使用 --run-shift 和 --enter-first-shift")
     directory = arguments.sample_dir
@@ -664,12 +950,15 @@ def main(argv: list[str] | None = None) -> int:
             pause = pyautogui.PAUSE
             pyautogui.PAUSE = 0
             try:
+                if arguments.advance_story:
+                    advance_story(directory)
+                    return 0
                 for attempt in range(arguments.retry_failed + 1):
                     if arguments.retry_failed:
                         directory = arguments.sample_dir / f"attempt-{attempt + 1:02d}"
                     if arguments.enter_first_shift:
                         enter_first_shift()
-                    if run_shift(directory, single_order=arguments.prepare):
+                    if run_shift(directory, single_order=arguments.prepare, second=arguments.run_second):
                         return 0
                 return 1
             finally:
