@@ -2334,7 +2334,8 @@ def bind_currency_wars_local_startup(runner, state, monkeypatch, action):
     controller.switch_to_game.return_value = True
     controller.get_resolution.return_value = (1920, 1080)
     controller.screen_resolution = (2560, 1440)
-    controller.check_resolution.side_effect = lambda *size: controller_type.check_resolution(controller, *size)
+    controller.resize_game_window.return_value = False
+    controller.check_resolution.side_effect = lambda *size, **options: controller_type.check_resolution(controller, *size, **options)
     monkeypatch.setattr(game, "StarRailController", MagicMock(return_value=controller))
     screen = MagicMock()
     screen.get_current_screen.return_value = True
@@ -2388,7 +2389,8 @@ def test_currency_wars_startup_rechecks_resolution_without_closing_the_window(
 
     record = run_currency_wars_cli(runner, action)
 
-    controller.check_resolution.assert_any_call(1920, 1080)
+    controller.check_resolution.assert_any_call(
+        1920, 1080, auto_resize=game.game_option_enabled(game.cfg, "auto_set_resolution_enable"))
     controller.start_game_process.assert_not_called()
     controller.stop_game.assert_not_called()
     if outcome in ("missing_once", "read_error_once", "manual_adjustment"):
@@ -2470,7 +2472,8 @@ def test_currency_wars_startup_uses_local_restart_to_apply_resolution(
 
     record = run_currency_wars_cli(runner, action)
 
-    controller.check_resolution.assert_any_call(1920, 1080)
+    controller.check_resolution.assert_any_call(
+        1920, 1080, auto_resize=game.game_option_enabled(game.cfg, "auto_set_resolution_enable"))
     applied = outcome in ("applied", "detected_path")
     if applied or outcome == "stop_failed":
         controller.stop_game.assert_called_once_with()
