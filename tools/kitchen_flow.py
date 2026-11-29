@@ -20,6 +20,7 @@ from tools.kitchen_intro import identify_intro_step, run_intro_step
 from tools.kitchen import (
     BRIEFING_START_LABEL,
     FRIEND_INTRO_TITLE,
+    GameObscured,
     GameNotForeground,
     PREP_PLATE,
     RESULT_LABEL,
@@ -123,7 +124,7 @@ def _click(snapshot, point) -> None:
     auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
     (screen_point,) = auto._window_points(point)
     if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
-        raise RuntimeError("游戏窗口被遮挡，已停止操作")
+        raise GameObscured("游戏窗口在操作位置被其他窗口遮挡", screen_point)
     if not auto.click_element_with_pos((screen_point, screen_point), press_duration=.055):
         raise _PageActionUnconfirmed("点击未发送")
 
@@ -138,7 +139,7 @@ def _drag(snapshot, start, end, duration=.35) -> None:
     auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
     for screen_point in auto._window_points(start, end):
         if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
-            raise RuntimeError("游戏窗口被遮挡，已停止操作")
+            raise GameObscured("游戏窗口在拖拽路径被其他窗口遮挡", screen_point)
     if not auto.drag_mouse(start, end, duration=duration, take_screenshot=False):
         raise _PageActionUnconfirmed("拖拽未发送")
 
@@ -490,13 +491,35 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
     opening = False
     fish_intro_done = False
     uncertain_since = time.monotonic()
+    foreground_lost_since = None
+    recovery_budget = max(1, min(wait_for_game, 60))
+
+    def recover_game(error):
+        nonlocal foreground_lost_since, uncertain_since
+        now = time.monotonic()
+        if foreground_lost_since is None:
+            foreground_lost_since = now
+        remaining = recovery_budget - (now - foreground_lost_since)
+        if remaining <= 0:
+            raise RuntimeError(
+                f"游戏窗口连续 {recovery_budget} 秒失焦或被其他窗口遮挡，已停止输入；请关闭弹窗后重新运行"
+            ) from error
+        points = (error.screen_point,) if isinstance(error, GameObscured) else ()
+        try:
+            snapshot = _wait_for_game(remaining, required_points=points)
+        except GameNotForeground as wait_error:
+            raise RuntimeError(
+                f"游戏窗口连续 {recovery_budget} 秒失焦或被其他窗口遮挡，已停止输入；请关闭弹窗后重新运行"
+            ) from wait_error
+        uncertain_since = time.monotonic()
+        return snapshot
+
     while time.monotonic() - start < max_minutes * 60:
         try:
             snapshot = capture_game()
-        except GameNotForeground:
-            log("游戏暂时不在前台，等待重新切回")
-            snapshot = _wait_for_game(wait_for_game)
-            uncertain_since = time.monotonic()
+        except GameNotForeground as error:
+            log("游戏暂时失焦或被弹窗遮挡，等待恢复")
+            snapshot = recover_game(error)
         image = snapshot[1][0]
         page = _current_page(image)
         if page.chapter is not None:
@@ -553,6 +576,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                 _save_sample(image, directory / "interrupted-restart.jpg")
                 raise RuntimeError("同一关连续两次营业中断且未确认结算，已暂停重新开局，诊断截图已保存")
 
+        action_succeeded = False
         try:
             if action in PAGE_CLICKS:
                 if action == "result-retry" and not retry_counted and failed >= 2:
@@ -616,10 +640,10 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                 if advance_story(directory / f"story-{story_count:02d}", final_shift_cleared=final_shift_cleared):
                     log("欢闹厨房终局已通过，结束经营")
                     return
-        except GameNotForeground:
-            log("操作期间窗口失焦，重新识别当前页面")
-            _wait_for_game(wait_for_game)
-            uncertain_since = time.monotonic()
+            action_succeeded = True
+        except GameNotForeground as error:
+            log("操作期间窗口失焦或被弹窗遮挡，等待恢复")
+            recover_game(error)
             continue
         except _PageActionUnconfirmed as error:
             log(f"{error}，重新识别当前页面")
@@ -632,6 +656,8 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
         attempts[action] += 1
         stalled_since = None
         uncertain_since = time.monotonic()
+        if action_succeeded:
+            foreground_lost_since = None
         last_action = action
         log(action)
         if action.startswith("first-intro-"):

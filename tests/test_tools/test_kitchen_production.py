@@ -138,6 +138,21 @@ class ParfaitRound:
 
 
 class KitchenProductionTests(unittest.TestCase):
+    def test_waiting_for_the_game_also_requires_the_action_point_to_be_clear(self):
+        snapshot = (1, (Image.new('RGB', (1280, 720)), (0, 0), 1))
+        window = SimpleNamespace(
+            GetAncestor=lambda *_: 2,
+            WindowFromPoint=lambda *_: 2,
+        )
+        with (
+            patch.dict(sys.modules, {'win32gui': window}),
+            patch.object(kitchen, 'capture_game', return_value=snapshot),
+            patch.object(kitchen.time, 'sleep'),
+        ):
+            with self.assertRaises(kitchen.GameObscured) as raised:
+                kitchen._wait_for_game(0, [(10, 20)])
+        self.assertEqual(raised.exception.screen_point, (10, 20))
+
     def test_early_parfait_waits_for_all_four_fruit_keys(self):
         game = ParfaitRound()
         self.assertTrue(game.play(third=False))

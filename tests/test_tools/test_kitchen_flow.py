@@ -91,7 +91,18 @@ class KitchenFlowTests(unittest.TestCase):
         ):
             with self.assertRaises(_StartedShift):
                 kitchen_flow.run_flow(Path("test-kitchen-flow"), wait_for_game=60)
-        wait.assert_called_once_with(60)
+        wait.assert_called_once_with(60, required_points=())
+
+    def test_persistent_foreground_loss_stops_with_a_clear_error(self):
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", side_effect=kitchen_flow.GameNotForeground("失焦")),
+            patch.object(kitchen_flow, "_wait_for_game", side_effect=kitchen_flow.GameNotForeground("仍失焦")),
+            patch.object(kitchen_flow.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "连续 3 秒失焦或被其他窗口遮挡"):
+                kitchen_flow.run_flow(Path("test-kitchen-flow"), wait_for_game=3)
 
     def test_final_shift_can_finish_after_the_epilogue_returns_to_the_world(self):
         pages = [

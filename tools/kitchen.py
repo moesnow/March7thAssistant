@@ -80,6 +80,14 @@ class GameNotForeground(RuntimeError):
     pass
 
 
+class GameObscured(GameNotForeground):
+    """游戏窗口仍在前台，但操作位置被弹窗或通知覆盖。"""
+
+    def __init__(self, message: str, screen_point: tuple[int, int]):
+        super().__init__(message)
+        self.screen_point = screen_point
+
+
 @dataclass(frozen=True)
 class Order:
     x: float
@@ -380,14 +388,27 @@ def capture_game():
     return window._hWnd, result
 
 
-def _wait_for_game(seconds: int):
+def _wait_for_game(seconds: int, required_points=()):
     deadline = time.monotonic() + seconds
+    required_points = tuple(required_points)
     while True:
         try:
-            return capture_game()
-        except GameNotForeground:
+            snapshot = capture_game()
+            if required_points:
+                import win32gui
+
+                hwnd = snapshot[0]
+                blocked = next(
+                    (point for point in required_points
+                     if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd),
+                    None,
+                )
+                if blocked is not None:
+                    raise GameObscured("游戏窗口在操作位置仍被其他窗口遮挡", blocked)
+            return snapshot
+        except GameNotForeground as error:
             if time.monotonic() >= deadline:
-                raise
+                raise error
         time.sleep(.20)
 
 
@@ -475,7 +496,7 @@ def enter_first_shift() -> None:
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
         (x, y), = auto._window_points(point)
         if win32gui.GetAncestor(win32gui.WindowFromPoint((x, y)), 2) != hwnd:
-            raise RuntimeError("开始营业按钮被其他窗口挡住，已停止操作")
+            raise GameObscured("开始营业按钮被其他窗口挡住，已停止操作", (x, y))
         if auto.mouse_click(x, y) is False:
             raise RuntimeError("开始营业点击未发送")
         deadline = time.monotonic() + 4
@@ -1037,7 +1058,7 @@ def finish_fish_intro(snapshot) -> None:
             end = (.36, .445)
             for point in auto._window_points(start, end):
                 if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
-                    raise RuntimeError("鲷鱼烧教学被窗口遮挡")
+                    raise GameObscured("鲷鱼烧教学被窗口遮挡", point)
             if not auto.drag_mouse(start, end, duration=.27, take_screenshot=False):
                 raise RuntimeError("鲷鱼烧教学拖拽未发送")
             return
@@ -1500,7 +1521,7 @@ def run_shift(
             raise GameNotForeground("游戏窗口不在前台，已停止操作")
         for point in auto._window_points(start, end):
             if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
-                raise StepUnconfirmed("拖拽路径暂时被其他窗口遮挡")
+                raise GameObscured("拖拽路径被其他窗口遮挡", point)
 
         if not auto.drag_mouse(start, end, duration=duration, take_screenshot=False):
             raise StepUnconfirmed("拖拽未发送")
@@ -1556,7 +1577,7 @@ def run_shift(
             if win32gui.GetForegroundWindow() != hwnd:
                 raise GameNotForeground("丢弃半成品时游戏窗口不在前台")
             if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
-                raise StepUnconfirmed("丢弃半成品的拖拽路径被遮挡")
+                raise GameObscured("丢弃半成品的拖拽路径被遮挡", point)
 
         require_point(start)
         require_point(probe)
