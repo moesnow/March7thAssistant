@@ -8,6 +8,7 @@ from PIL import Image
 
 from tools.kitchen import (
     BULK_TRAYS,
+    KITCHEN_EQUIPMENT,
     COUNTER_DROPS,
     Order,
     PARFAIT,
@@ -21,9 +22,11 @@ from tools.kitchen import (
     _bulk_tray_orders,
     _counter_plan,
     _counter_stack_fallback,
+    _equipment_orders,
     _customer_slot,
     _finished_prep_recipe,
     _is_assisted_cooking,
+    _last_supply_order,
     _surplus_counter_plate,
     _wide_order_customer,
     is_open_kitchen,
@@ -101,6 +104,27 @@ class KitchenRecipeTests(unittest.TestCase):
         self.assertEqual(tuple(order.recipe for order in _bulk_tray_orders(hsv)), tuple(BULK_TRAYS))
         hsv[217:240, 624:652] = (79, 130, 200)
         self.assertEqual(tuple(order.recipe for order in _bulk_tray_orders(hsv)), tuple(BULK_TRAYS)[1:])
+
+    def test_wide_equipment_order_uses_whole_devices_and_skips_checked_icons(self):
+        hsv = np.full((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), (0, 0, 232), dtype=np.uint8)
+        hsv[183:197, 649:821] = (0, 0, 70)
+        hsv[203:252, 655:812] = (17, 160, 200)
+        hsv[210:254, 910:930] = (92, 120, 190)
+        hsv[210:254, 930:950] = (22, 140, 195)
+        hsv[194:263, 1008:1054] = (7, 80, 215)
+        hsv[204:256, 1095:1157] = (108, 120, 210)
+        four_devices = tuple(KITCHEN_EQUIPMENT)
+        self.assertEqual(tuple(order.recipe for order in _equipment_orders(hsv)), four_devices)
+        hsv[219:239, 721:751] = (79, 130, 200)
+        self.assertEqual(tuple(order.recipe for order in _equipment_orders(hsv)), four_devices[1:])
+
+    def test_final_decoration_order_is_a_separate_supply_order(self):
+        hsv = np.full((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), (0, 0, 225), dtype=np.uint8)
+        hsv[194:213, 622:654] = (22, 84, 211)
+        hsv[254:267, 611:666] = (89, 65, 140)
+        self.assertEqual(tuple(order.recipe for order in _last_supply_order(hsv)), ("整盒装饰牌",))
+        hsv[550:635, 402:535] = (101, 95, 207)
+        self.assertFalse(_last_supply_order(hsv))
 
     def test_blue_plate_with_strawberry_color_still_needs_blueberries(self):
         hsv = np.zeros((134, 170, 3), dtype=np.uint8)

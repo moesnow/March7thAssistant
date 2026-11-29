@@ -47,6 +47,14 @@ BULK_TRAYS = {
     "整筐蓝莓": (.901, .835),
     "整盘油豆腐": (.744, .638),
 }
+KITCHEN_EQUIPMENT = {
+    "整台鲷鱼烧烤盘": (.150, .679),
+    "整台搅拌机": (.078, .837),
+    "整盒冰淇淋": (.212, .833),
+    "整摞餐盘": (.369, .833),
+}
+DECORATION_RACK = "整盒装饰牌"
+BULK_SOURCES = BULK_TRAYS | KITCHEN_EQUIPMENT | {DECORATION_RACK: (.634, .833)}
 PARFAIT = "标准芭菲"
 TRIPLE_FISH = (FISH, FISH, FISH)
 TRIPLE_TOFU = "豆豆豆"
@@ -222,11 +230,13 @@ def _in_service(rgb: np.ndarray) -> bool:
 
 def _has_wide_order(rgb: np.ndarray) -> bool:
     # 终局同一个顾客的横排订单占用多个普通顾客栏，倒计时的位置为空。
-    card = rgb[156:308, 600:885]
-    if (card.min(axis=2) > 192).mean() <= .67:
-        return False
+    card_edges = (rgb[151:174, 610:880], rgb[292:313, 609:870])
+    if any((edge.min(axis=2) > 192).mean() <= .88 for edge in card_edges):
+        return bool(_last_supply_order(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)))
     hue, saturation, _ = cv2.cvtColor(rgb[540:638, 390:545], cv2.COLOR_RGB2HSV).transpose(2, 0, 1)
-    return bool(((hue > 92) & (hue < 132) & (saturation > 60)).mean() > .60)
+    if ((hue > 92) & (hue < 132) & (saturation > 60)).mean() > .60:
+        return True
+    return bool(_equipment_orders(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)))
 
 
 def _wide_order_customer(orders: tuple[Order, ...]) -> tuple[Order, ...]:
@@ -249,6 +259,43 @@ def _bulk_tray_orders(hsv: np.ndarray) -> tuple[Order, ...]:
         if ingredient.mean() > (.44 if index == 2 else .40):
             orders.append(Order(CUSTOMER_CENTERS[1], 230 / REFERENCE_HEIGHT, recipe))
     return tuple(orders)
+
+
+def _equipment_orders(hsv: np.ndarray) -> tuple[Order, ...]:
+    hue, saturation, value = hsv.transpose(2, 0, 1)
+    orange = (hue >= 4) & (hue <= 29) & (saturation > 117) & (value > 148)
+    aqua = (hue >= 80) & (hue <= 106) & (saturation > 90) & (value > 85)
+    pink = ((hue < 16) | (hue > 162)) & (saturation > 26) & (saturation < 129) & (value > 167)
+    blue = (hue >= 91) & (hue <= 132) & (saturation > 58) & (value > 110)
+    visible = (
+        (value[183:197, 649:821] < 122).mean() > .75 and orange[203:252, 655:812].mean() > .32,
+        aqua[210:254, 910:950].mean() > .08 and orange[210:254, 910:950].mean() > .12,
+        pink[194:263, 1008:1054].mean() > .70,
+        blue[204:256, 1095:1157].mean() > .36,
+    )
+    checked = (hue >= 65) & (hue <= 83) & (saturation >= 65) & (value >= 140)
+    return tuple(
+        Order(CUSTOMER_CENTERS[1], 230 / REFERENCE_HEIGHT, recipe)
+        for x, recipe, shown in zip((736, 932, 1031, 1129), KITCHEN_EQUIPMENT, visible)
+        if shown and checked[213:243, x - 18:x + 18].mean() < .10
+    )
+
+
+def _last_supply_order(hsv: np.ndarray) -> tuple[Order, ...]:
+    # 装饰牌出现在单独一格，主厨装备和盘子堆都已经交付。
+    plate_hue, plate_sat, _ = hsv[550:635, 402:535].transpose(2, 0, 1)
+    if ((plate_hue >= 93) & (plate_hue <= 132) & (plate_sat > 55)).mean() > .10:
+        return ()
+    hue, saturation, value = hsv[194:267, 611:666].transpose(2, 0, 1)
+    paper = (hue >= 10) & (hue <= 37) & (saturation >= 30) & (saturation <= 155) & (value > 140)
+    base = (hue >= 72) & (hue <= 106) & (saturation >= 22) & (value > 70) & (value < 184)
+    if paper[:19, 11:43].mean() > .65 and base[60:].mean() > .45:
+        return (Order(CUSTOMER_CENTERS[1], 230 / REFERENCE_HEIGHT, DECORATION_RACK),)
+    return ()
+
+
+def _wide_supply_orders(hsv: np.ndarray) -> tuple[Order, ...]:
+    return _equipment_orders(hsv) or _bulk_tray_orders(hsv) or _last_supply_order(hsv)
 
 
 def is_open_kitchen(image: Image.Image) -> bool:
@@ -909,6 +956,7 @@ def run_shift(
     latest_snapshot = None
     latest_rgb = None
     latest_capture_at = 0.0
+    latest_supply_orders = ()
     next_service_frame = None
     orders_image = orders_stations = None
     orders_read = ()
@@ -917,6 +965,7 @@ def run_shift(
 
     def refresh():
         nonlocal cooking_assisted, latest_snapshot, latest_rgb, latest_capture_at, assist_glyphs, assist_hold_until
+        nonlocal latest_supply_orders
         recover_until = time.monotonic() + 3
         first_missing = None
         while True:
@@ -939,11 +988,13 @@ def run_shift(
                 assisted = captured_at < assist_hold_until
                 if assisted != cooking_assisted:
                     cooking_assisted = assisted
-                    if assisted and mixer_thread:
+                    log_progress("chef-assist-on" if assisted else "chef-assist-off")
+                latest_supply_orders = _wide_supply_orders(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)) if wide_order else ()
+                if cooking_assisted or latest_supply_orders:
+                    if mixer_thread and mixer_thread.is_alive():
                         mixer_stop.set()
                         mixer_thread.join()
-                    log_progress("chef-assist-on" if assisted else "chef-assist-off")
-                if not mixer_suspended and not cooking_assisted:
+                elif not mixer_suspended:
                     update_mixer(frame[0], rgb)
                 return frame
             if first_missing is None:
@@ -962,7 +1013,7 @@ def run_shift(
         rgb = latest_rgb if latest_snapshot is not None and image is latest_snapshot[0] else _rgb(image)
         hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
         if wide_order:
-            trays = _bulk_tray_orders(hsv)
+            trays = latest_supply_orders if latest_snapshot is not None and image is latest_snapshot[0] else _wide_supply_orders(hsv)
             if trays or not _has_wide_order(rgb):
                 orders_image, orders_stations, orders_read = image, stations, trays
                 return trays
@@ -987,6 +1038,8 @@ def run_shift(
     def keys(*names, duration=.07, interval=.055, grill_fill=True):
         if cooking_assisted:
             raise StepUnconfirmed("刃已接管制作")
+        if latest_supply_orders:
+            raise StepUnconfirmed("当前需要交付整件食材或设备")
         for name in names:
             if win32gui.GetForegroundWindow() != hwnd:
                 raise GameNotForeground("游戏窗口不在前台，已停止操作")
@@ -1002,6 +1055,8 @@ def run_shift(
             frame = refresh()[0]
             if production and cooking_assisted:
                 raise StepUnconfirmed("刃已接管制作")
+            if production and latest_supply_orders:
+                raise StepUnconfirmed("当前需要交付整件食材或设备")
             confirmed = check(frame)
             if not confirmed and time.monotonic() >= deadline:
                 raise StepUnconfirmed(error)
@@ -1550,7 +1605,7 @@ def run_shift(
             elif was_making_parfait:
                 advance_parfait(image)
             orders = read_orders(image)
-            bulk_order = any(order.recipe in BULK_TRAYS for order in orders)
+            bulk_order = any(order.recipe in BULK_SOURCES for order in orders)
             ordered_recipes = {order.recipe for order in orders}
             stored = _counter_stock(image, third, rgb=latest_rgb)
             stocked = {_counter_position(plate.x): plate.recipe for plate in stored}
@@ -1764,8 +1819,8 @@ def run_shift(
                             keep = 0
                         ready_fish = min(cooked_fish) if len(cooked_fish) > keep else None
                         start = (GRILL_CENTERS[ready_fish] / REFERENCE_WIDTH, .611) if ready_fish is not None else None
-                    elif order.recipe in BULK_TRAYS:
-                        start = BULK_TRAYS[order.recipe]
+                    elif order.recipe in BULK_SOURCES:
+                        start = BULK_SOURCES[order.recipe]
                     else:
                         start = (.702, .635) if tofu >= .12 else None
                     action = (slot, order.recipe)
