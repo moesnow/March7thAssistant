@@ -281,7 +281,63 @@ class CounterDeliveryPriorityRound:
             kitchen.run_shift(MagicMock(), single_order=False, third=False, target=3300)
 
 
+class OpeningReserveRound:
+    """开局备货：左格已有芭菲、烤鱼还没熟时，应先去做中间格的芭菲，而不是原地等三鱼。"""
+
+    def __init__(self):
+        self.now = 0.
+        self.first_key_at = None
+        self.events = []
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def screenshot(self):
+        self.now += .12
+        return 1, (Image.new('RGB', (1280, 720)), (0, 0), 1)
+
+    def press(self, key, wait_time):
+        self.events.append(('key', key))
+        self.first_key_at = self.now
+        raise PriorityObserved
+
+    def play(self):
+        window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
+        auto = Mock(press_key=self.press, drag_mouse=Mock(), _window_points=lambda *points: points,
+                    input_handler=Mock(mouse_up=Mock()))
+        modules = {
+            'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
+            'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
+            'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
+        }
+        labels = {kitchen.MIXER_LABEL: '制作完成', kitchen.TIMER_LABEL: '0:40'}
+        tray = (kitchen.ICE_CREAM_TRAY, kitchen.ICE_CREAM_TRAY_BACK)
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(kitchen_fish, 'grill_states', lambda rgb: ('cooking',) * 4),
+            patch.object(kitchen_fish, 'fish_orders', lambda image, hsv=None: ()),
+            patch.multiple(
+                kitchen, capture_game=self.screenshot,
+                time=SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep),
+                _read_label=lambda image, box: labels.get(box, ''), _save_sample=Mock(),
+                _in_service=lambda rgb: True, _stock_ratios=lambda rgb: (1, 1, 1),
+                _recognize_parfaits=lambda hsv: (), _recognize_tofu=lambda hsv: (),
+                _counter_stock=lambda image, third, rgb=None: (kitchen.Order(.365, .645, kitchen.PARFAIT),),
+                _pink_area=lambda rgb, box: .99 if box in tray else 0.,
+            ),
+        ):
+            kitchen.run_shift(MagicMock(), single_order=False, second=True, third=True, target=2400)
+
+
 class KitchenProductionTests(unittest.TestCase):
+    def test_opening_stock_fills_parfait_slots_while_fish_are_still_cooking(self):
+        round_ = OpeningReserveRound()
+        with self.assertRaises(PriorityObserved):
+            round_.play()
+        self.assertEqual(round_.events[0], ('key', 'tab'))
+        # 以前要等 18 秒开局备货结束才会去做第二份芭菲。
+        self.assertLess(round_.first_key_at, 2)
+
     def test_waiting_for_the_game_also_requires_the_action_point_to_be_clear(self):
         snapshot = (1, (Image.new('RGB', (1280, 720)), (0, 0), 1))
         window = SimpleNamespace(
@@ -449,3 +505,48 @@ class KitchenProductionTests(unittest.TestCase):
         self.assertTrue(retries.due(scoop, 92.6))
         retries.failed(scoop, 92.6)
         self.assertTrue(retries.due(scoop, 94.6))
+
+
+class StaleCounterPlateTests(unittest.TestCase):
+    plan = kitchen._counter_plan(True)
+
+    def plates(self, *recipes):
+        return tuple(kitchen.Order(x, .645, recipe) for (x, _), recipe in zip(kitchen.COUNTER_DROPS, recipes) if recipe)
+
+    def test_unrecognized_plate_is_discarded_when_the_full_counter_blocks_new_food(self):
+        # 实机 4-1：刃在左格留下认不出的组合，三格占满后卡住。
+        stored = self.plates(kitchen.UNKNOWN_PLATE, kitchen.PARFAIT, kitchen.PARFAIT)
+        seen = {0: (kitchen.UNKNOWN_PLATE, 0.)}
+        plate = kitchen._stale_counter_plate(stored, (), self.plan, seen, 5., needs_space=True)
+        self.assertEqual(plate.recipe, kitchen.UNKNOWN_PLATE)
+        # 刚认不出不到 4 秒（例如狂热滤镜一闪）时不丢。
+        self.assertIsNone(kitchen._stale_counter_plate(stored, (), self.plan, seen, 3., needs_space=True))
+        # 桌板没满、或者没有东西要放时也不丢。
+        self.assertIsNone(kitchen._stale_counter_plate(stored[:2], (), self.plan, seen, 5., needs_space=True))
+        self.assertIsNone(kitchen._stale_counter_plate(stored, (), self.plan, seen, 5., needs_space=False))
+
+    def test_leftover_plate_nobody_ordered_is_cleared_after_fifteen_seconds(self):
+        stored = self.plates(kitchen.TRIPLE_SCOOP, None, None)
+        seen = {0: (kitchen.TRIPLE_SCOOP, 0.)}
+        self.assertIsNone(kitchen._stale_counter_plate(stored, (), self.plan, seen, 10., needs_space=False))
+        self.assertEqual(
+            kitchen._stale_counter_plate(stored, (), self.plan, seen, 16., needs_space=False).recipe,
+            kitchen.TRIPLE_SCOOP,
+        )
+        # 有顾客正在点这道菜时保留。
+        order = (kitchen.Order(.48, .32, kitchen.TRIPLE_SCOOP),)
+        self.assertIsNone(kitchen._stale_counter_plate(stored, order, self.plan, seen, 16., needs_space=False))
+
+    def test_planned_reserve_is_never_cleared(self):
+        stored = self.plates(kitchen.PARFAIT, None, kitchen.TRIPLE_FISH)
+        seen = {0: (kitchen.PARFAIT, 0.), 2: (kitchen.TRIPLE_FISH, 0.)}
+        self.assertIsNone(kitchen._stale_counter_plate(stored, (), self.plan, seen, 60., needs_space=True))
+
+
+class TimeStopServiceTests(unittest.TestCase):
+    def test_frozen_ice_blue_timer_after_feeding_the_cat_is_still_service(self):
+        # 实机：喂猫猫触发时停，计时器变成冰蓝底板。以前被当成营业中断，反复重进营业后报错退出。
+        image = Image.new('RGB', (1280, 720))
+        image.paste((150, 225, 245), (601, 34, 705, 64))
+        self.assertTrue(kitchen._in_service(kitchen._rgb(image)))
+        self.assertFalse(kitchen._in_service(kitchen._rgb(Image.new('RGB', (1280, 720), (230, 230, 230)))))

@@ -6,6 +6,7 @@ import re
 import sys
 import time
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -48,11 +49,10 @@ HOME_ACTION = (.74, .59, .86, .66)
 HOME_UPGRADE = (.60, .61, .71, .69)
 HOME_CAN_UPGRADE = (.595, .77, .685, .82)
 SHOP_TITLE = (.04, .04, .12, .10)
-SHOP_BALANCE = (.875, .035, .925, .085)
+SHOP_BALANCE = (.866, .041, .92, .08)  # 只框住金币后的深色底条：太宽会读进右侧华夫饼纹理，太窄会裁掉首位数字
 SHOP_DETAIL_TITLE = (.42, .11, .62, .19)
 SHOP_DETAIL_PRICE = (.405, .475, .455, .52)
 SHOP_DETAIL_BUTTON = (.51, .47, .57, .52)
-SHOP_DETAIL_STATUS = (.31, .468, .69, .525)
 COMIC_TITLE = (.42, .11, .62, .19)
 COMIC_DRAW = (.35, .41, .63, .56)
 COMIC_DONE = (.46, .82, .54, .89)
@@ -61,8 +61,6 @@ BRIEFING_TITLE = (.434, .365, .572, .425)
 BRIEFING_FIRST_CARD = (.294, .11, .38, .205)
 HOME_CHAPTER = (.635, .298, .784, .355)
 THEME_BANNER = (.657, .293, .905, .355)
-THEME_RECORD = (.60, .439, .96, .493)
-THEME_ROUND_COUNT = (.895, .749, .94, .829)
 REWARD_LIST_TITLE = (.258, .238, .355, .301)
 LIVE_SCORE = (.804, .047, .91, .085)
 LIVE_SCORE_WIDE = (.82, .025, .94, .105)
@@ -83,6 +81,8 @@ class KitchenPage:
     can_upgrade: bool = False
     guide_page: int | None = None
     chapter: int | None = None
+    # 和 PAGE_CLICKS 默认位置不同时，由页面识别给出实际要点的位置。
+    click: tuple[float, float] | None = None
 
     def description(self) -> str:
         details = f"，营业目标 {self.target}" if self.target is not None else ""
@@ -90,19 +90,71 @@ class KitchenPage:
             details += f"，第{self.chapter}话"
         return self.name + details
 
-# 逐个打开可升级设备的详情，从详情读取按钮状态和独立显示的价格。
+@dataclass(frozen=True)
+class ShopItem:
+    name: str
+    point: tuple[float, float]
+    label: tuple[float, float, float, float]
+    aliases: tuple[str, ...]
+    excludes: tuple[str, ...] = ()
+
+
+# 店铺页每台设备下方的标签直接显示升级价格，或「已满级」「暂不可升级」；未解锁的设备不显示标签。
+# 详情弹窗打开时这些标签仍然可见，所以整页只读一次截图，只点开真正要买的那一项。
 SHOP_ITEMS = (
-    ("冰淇淋机", (.072, .89), ("冰淇淋机",)),
-    ("餐盘", (.375, .89), ("盘",)),
-    ("草莓和蓝莓", (.84, .89), ("草莓", "蓝莓")),
-    ("垃圾糕", (.89, .67), ("垃圾糕",)),
-    ("二维马白巧牌", (.64, .89), ("白巧牌", "二维马")),
-    ("鲷鱼烧", (.145, .68), ("鲷鱼",)),
+    ShopItem("鲷鱼烧", (.145, .68), (.125, .655, .215, .71), ("鲷鱼",)),
+    ShopItem("油豆腐", (.76, .672), (.725, .645, .81, .70), ("豆腐",)),
+    ShopItem("垃圾糕", (.89, .67), (.865, .645, .955, .70), ("垃圾糕",)),
+    ShopItem("冰淇淋机", (.072, .89), (.055, .868, .14, .922), ("冰淇淋机",)),
+    ShopItem("冰淇淋盒", (.235, .89), (.20, .868, .29, .922), ("冰淇淋",), ("冰淇淋机",)),
+    ShopItem("餐盘", (.375, .89), (.35, .868, .445, .922), ("盘",), ("烤盘",)),
+    ShopItem("二维马白巧牌", (.64, .89), (.62, .868, .705, .922), ("白巧牌", "二维马")),
+    ShopItem("草莓和蓝莓", (.84, .89), (.81, .868, .905, .922), ("草莓", "蓝莓")),
 )
+
 
 def _number(text: str) -> int | None:
     match = re.search(r"\d+", text)
     return int(match.group()) if match else None
+
+
+def _shop_label_price(text: str) -> int | None:
+    """标签上的升级价格；满级、暂不可升级或看不到标签时返回 None。"""
+    if any(word in text for word in ("满级", "不可", "解锁")):
+        return None
+    # 只取三位以上的数字，避免把等级角标「Lv.1」或金币图标误读成价格。
+    match = re.search(r"\d{3,}", text.replace(",", "").replace("，", ""))
+    return int(match.group()) if match else None
+
+
+def _shop_label_lit(image, box) -> bool:
+    """游戏自己的「买得起」提示：钱够的设备标签是浅色底加绿色箭头，钱不够或不可升级时是深色底。
+
+    这个判断不依赖金币数字的 OCR，余额读错时仍能发现可以买的升级。
+    """
+    rgb = _rgb(image)
+    height, width = rgb.shape[:2]
+    left, top, right, bottom = box
+    patch = rgb[round(top * height):round(bottom * height), round(left * width):round(right * width)]
+    return bool(patch.size and (patch.min(axis=2) > 200).mean() > .3)
+
+
+def _shop_offers(image, maxed: set | None = None) -> list[tuple[int | None, ShopItem, bool]]:
+    """从店铺页一次读出可升级设备：(价格, 设备, 标签是否亮起)。
+
+    价格读不出、但标签亮起的设备也保留（价格为 None，排在最后），点开详情时再读价格。
+    传入 maxed 时顺便记下显示「已满级」的设备。
+    """
+    offers = []
+    for item in SHOP_ITEMS:
+        text = _read_label(image, item.label)
+        if maxed is not None and "满级" in text:
+            maxed.add(item.name)
+        price = _shop_label_price(text)
+        lit = _shop_label_lit(image, item.label)
+        if price is not None or lit:
+            offers.append((price, item, lit))
+    return sorted(offers, key=lambda offer: (offer[0] is None, offer[0] or 0))
 
 
 def _score_target(text: str) -> int | None:
@@ -226,8 +278,20 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
     raise _PageActionUnconfirmed("游戏未确认豆豆豆教学出餐")
 
 
-def _upgrade_shop(log) -> None:
-    """每次选择可支付的最低价升级，资金不足时正常返回。"""
+def _upgrade_shop(log, directory: Path | None = None, status: dict | None = None) -> None:
+    """每次选择可支付的最低价升级，资金不足时正常返回。
+
+    status 传入字典时，写入 status["maxed"]：最后一次读到「已满级」的设备名。
+    """
+    shots = 0
+
+    def keep(image, reason):
+        # 每次在店铺做决定时留一张截图，余额或价格读错时可以直接对照。
+        nonlocal shots
+        if directory is not None:
+            shots += 1
+            _save_sample(image, directory / f"shop-{shots:02d}-{reason}.jpg")
+
     def shop_frame():
         snapshot = capture_game()
         if "店铺升级" not in _read_label(snapshot[1][0], SHOP_TITLE):
@@ -239,77 +303,105 @@ def _upgrade_shop(log) -> None:
         _click(shop_frame(), (.966, .061))
         time.sleep(.8)
 
-    def inspect_item(item, balance):
-        name, point, aliases = item
+    def stable_offers():
+        # 进店和刚升级完时，入场横幅、金币数字和标签都有动画。
+        # 间隔约 0.4 秒连续三次读到相同的余额和价格表才采用，最多等约 4 秒。
+        history = []
+        image = None
+        for _ in range(10):
+            image = shop_frame()[1][0]
+            maxed = set()
+            history.append((_number(_read_label(image, SHOP_BALANCE)), _shop_offers(image, maxed)))
+            if status is not None:
+                status["maxed"] = maxed
+            if len(history) >= 3 and history[-1] == history[-2] == history[-3]:
+                break
+            time.sleep(.4)
+        keep(image, "prices")
+        return history[-1]
+
+    def open_detail(item, price):
+        """点开要买的设备，确认详情里的名称、价格和「升级」按钮都对得上。"""
         title = button = ""
-        price = None
+        detail_price = None
         for _ in range(2):
-            _click(shop_frame(), point)
-            deadline = time.monotonic() + 1.5
+            _click(shop_frame(), item.point)
+            deadline = time.monotonic() + 2
             previous = None
             while time.monotonic() < deadline:
                 time.sleep(.15)
                 selected = capture_game()
                 image = selected[1][0]
                 title = _read_label(image, SHOP_DETAIL_TITLE)
-                if not any(alias in title for alias in aliases) or (name == "餐盘" and "烤盘" in title):
+                if not any(alias in title for alias in item.aliases) or any(word in title for word in item.excludes):
                     previous = None
                     continue
-                price = _number(_read_label(image, SHOP_DETAIL_PRICE))
+                detail_price = _number(_read_label(image, SHOP_DETAIL_PRICE))
                 button = _read_label(image, SHOP_DETAIL_BUTTON)
-                if price is None:
-                    button = _read_label(image, SHOP_DETAIL_STATUS) or button
-                current = (button, price)
-                if current == previous:
-                    if any(word in button for word in ("金币", "满级", "不可升级", "解锁")):
-                        return None
-                    if price is not None and price > 0:
-                        if price > balance:
-                            return None
-                        if button == "升级":
-                            return selected, title, price
+                current = (detail_price, button)
+                price_matches = detail_price == price if price is not None else detail_price is not None
+                if current == previous and price_matches and "升级" in button and "不可" not in button:
+                    return selected, title, detail_price
                 previous = current
-        log(f"跳过 {name}，两次读取均未确认详情（{title}，价格 {price}，按钮 {button}）")
+        log(
+            f"跳过 {item.name}：店铺页显示 {price or '价格未读出'} 可升级，但点开后没有确认到对应的升级按钮"
+            f"（详情标题 {title or '无'}，价格 {detail_price}，按钮 {button or '无'}）"
+        )
         return None
 
+    def label_state(image, item):
+        # 比较解析后的价格和亮暗，而不是原始文字，避免 OCR 多读一个符号就误判为「已变化」。
+        return _shop_label_price(_read_label(image, item.label)), _shop_label_lit(image, item.label)
+
+    skipped = set()
     for _ in range(12):
-        balance = _number(_read_label(shop_frame()[1][0], SHOP_BALANCE))
-        if balance is None:
-            leave_shop("无法读取金币余额，跳过本次升级")
+        balance, offers = stable_offers()
+        # 两层判断：金币数字够，或者游戏把这台设备的标签点亮（游戏自己判断钱够）。任一成立就尝试。
+        # 余额数字读错时，标签亮起仍能兜底；真买不起时游戏不会扣钱，下面的扣款确认会发现并停止。
+        candidates = [
+            (price, item, lit) for price, item, lit in offers
+            if item.name not in skipped and (lit or (balance is not None and price is not None and price <= balance))
+        ]
+        summary = "、".join(
+            f"{item.name} {price if price is not None else '?'}{'（标签亮起）' if lit else ''}"
+            for price, item, lit in offers
+        ) or "无"
+        if not candidates:
+            if balance is None:
+                leave_shop(f"没有读出金币余额，标签也都没有亮起；可升级设备：{summary}，继续活动")
+            else:
+                leave_shop(f"金币 {balance}，可升级设备：{summary}；没有买得起的升级，继续活动")
             return
-        choices = []
-        for item in SHOP_ITEMS:
-            detail = inspect_item(item, balance)
-            if detail is not None:
-                choices.append((detail[2], item))
-        if not choices:
-            leave_shop("没有可确认且可支付的升级，继续活动")
-            return
-        choices.sort(key=lambda choice: choice[0])
-        log("本轮可升级 " + "、".join(f"{item[0]} {price}" for price, item in choices))
-        detail = None
-        for price, item in choices:
-            detail = inspect_item(item, balance)
-            if detail is not None:
-                break
+        price, item, lit = candidates[0]
+        if lit and (balance is None or price is None or price > balance):
+            log(f"金币读数 {balance} 显示买不起{item.name}，但游戏已点亮它的标签，以游戏提示为准继续尝试")
+        log(f"金币 {balance}，可升级设备：{summary}；先升级最便宜的{item.name}")
+        detail = open_detail(item, price)
         if detail is None:
-            leave_shop("没有可再次确认的升级，继续活动")
-            return
-        selected, title, confirmed_price = detail
-        if confirmed_price != price:
-            log(f"{title}价格识别从 {price} 变为 {confirmed_price}，重新比价")
+            skipped.add(item.name)
             continue
+        selected, title, price = detail
+        before = label_state(selected[1][0], item)
         _click(selected, (.535, .496))
         deadline = time.monotonic() + 4
         while True:
             time.sleep(.2)
-            new_balance = _number(_read_label(shop_frame()[1][0], SHOP_BALANCE))
-            if new_balance == balance - price or time.monotonic() >= deadline:
+            image = shop_frame()[1][0]
+            new_balance = _number(_read_label(image, SHOP_BALANCE))
+            # 扣款确认也有两层：余额正好减少了价格，或者这台设备的标签变了（价格变成下一级、变暗或满级）。
+            paid = balance is not None and new_balance == balance - price
+            changed = label_state(image, item) != before
+            if paid or changed or time.monotonic() >= deadline:
                 break
-        if new_balance != balance - price:
-            leave_shop(f"未确认{title}的扣款结果（原余额 {balance}，价格 {price}，当前余额 {new_balance}），本次停止购买")
+        if not (paid or changed):
+            keep(image, "unconfirmed")
+            leave_shop(
+                f"点了升级但没有确认{title}升级成功（原余额 {balance}，价格 {price}，当前余额 {new_balance}，标签没有变化），"
+                "本次停止购买"
+            )
             return
-        log(f"已升级{title}，花费 {price}，剩余 {new_balance}")
+        evidence = "余额已扣除" if paid else "设备标签已变化"
+        log(f"已升级{title}，花费 {price}，剩余 {new_balance}（{evidence}）")
     leave_shop("本次升级检查达到上限，继续活动")
 
 
@@ -328,7 +420,12 @@ def identify_page(image) -> KitchenPage:
     result = _read_label(image, RESULT_LABEL)
     if "挑战成功" in result or "经营成功" in result:
         button = _read_label(image, (.46, .86, .54, .93))
-        return KitchenPage("经营成功", "result-success" if "继续" in button else None)
+        if "继续" in button:
+            return KitchenPage("经营成功", "result-success")
+        # 神的甜品店主题店的结算页没有「继续」，只有左「重新挑战」、右「返回」：点返回。
+        if "返回" in _read_label(image, (.53, .875, .68, .925)):
+            return KitchenPage("经营成功", "result-success", click=(.607, .9))
+        return KitchenPage("经营成功")
     if "挑战失败" in result:
         button = _read_label(image, RETRY_LABEL)
         target = _score_target(_read_label(image, RESULT_SCORE))
@@ -384,12 +481,8 @@ def identify_page(image) -> KitchenPage:
             action = "open-briefing"
         can_upgrade = "店铺升级" in _read_label(image, HOME_UPGRADE) and "可升级" in _read_label(image, HOME_CAN_UPGRADE)
         if "神的甜品店" in _read_label(image, THEME_BANNER):
-            count = _read_label(image, THEME_ROUND_COUNT)
-            if re.fullmatch(r"[1-9]\d*", count):
-                return KitchenPage("主题店主页", "theme-complete")
-            if "暂无记录" in _read_label(image, THEME_RECORD):
-                return KitchenPage("主题店主页", action, can_upgrade=can_upgrade)
-            return KitchenPage("主题店主页")
+            # 主题店不管以前有没有记录，每次运行脚本都要营业一轮；是否结束由流程按本次营业结果决定。
+            return KitchenPage("主题店主页", action, can_upgrade=can_upgrade)
         chapter = re.search(r"第([1-4])话", _read_label(image, HOME_CHAPTER))
         return KitchenPage("活动主页", action, can_upgrade=can_upgrade, chapter=int(chapter.group(1)) if chapter else None)
     if "今日经营目标" in _read_label(image, BRIEFING_TITLE):
@@ -464,6 +557,23 @@ PAGE_CLICKS = {
 }
 
 
+@contextmanager
+def fast_input():
+    """厨房期间关掉 pyautogui 每次按下/松开后默认的 0.1 秒停顿。
+
+    不关的话每按一个键要约 0.25 秒，一份芭菲光按键就多花一秒多，补货、搅拌和出餐也一起变慢。
+    源码调试入口和主程序 `main.py kitchen` 都必须经过这里。
+    """
+    import pyautogui
+
+    previous = pyautogui.PAUSE
+    pyautogui.PAUSE = 0
+    try:
+        yield
+    finally:
+        pyautogui.PAUSE = previous
+
+
 def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
@@ -485,7 +595,13 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
     rounds = 0
     story_count = 0
     final_shift_cleared = False
+    theme_visited = False
+    # 本次运行在主题店成功营业的轮数；只认这次运行的结果，不看游戏里以前的记录。
+    in_theme = False
+    theme_rounds = 0
     shop_checked = False
+    # 进过店铺时记下哪些设备已满级；没进过时由营业中自动判断。
+    shop_status = {}
     target = None
     chapter = None
     opening = False
@@ -531,9 +647,11 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
             last_page = page
 
         action = page.action
-        if action == "theme-complete":
-            log("已确认「神的甜品店」主题店经营记录，结束活动")
-            return
+        if page.name == "主题店主页":
+            if theme_rounds:
+                log("本次已在「神的甜品店」完成一轮营业，结束活动")
+                return
+            in_theme = True
         if page.name in ("活动主页", "主题店主页") and page.can_upgrade and not shop_checked:
             action = "open-shop"
         elif page.name == "升级提醒" and page.can_upgrade and not shop_checked:
@@ -581,7 +699,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
             if action in PAGE_CLICKS:
                 if action == "result-retry" and not retry_counted and failed >= 2:
                     raise RuntimeError("连续两次重试未通过，已停止重试")
-                _click(snapshot, PAGE_CLICKS[action])
+                _click(snapshot, page.click or PAGE_CLICKS[action])
                 if action == "result-success":
                     failed = 0
                     interrupted = 0
@@ -606,8 +724,10 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                 opening = True
             elif action == "shop":
                 log("进入店铺，检查可升级设备")
-                _upgrade_shop(log)
+                _upgrade_shop(log, directory, shop_status)
                 shop_checked = True
+                if shop_status.get("maxed"):
+                    log("已满级设备：" + "、".join(sorted(shop_status["maxed"])))
             elif action.startswith("first-intro-"):
                 opening = True
                 run_intro_step(snapshot, action.removeprefix("first-intro-"))
@@ -626,9 +746,12 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                 success = run_shift(
                     directory / f"shift-{rounds:02d}", single_order=False,
                     target=target, third=chapter == 3, detect_stations=True,
+                    fish_maxed="鲷鱼烧" in shop_status.get("maxed", ()),
                 )
                 interrupted = 0
                 expected_result = "result-success" if success else "result-retry"
+                if success and in_theme:
+                    theme_rounds += 1
                 if success and target == 18888:
                     final_shift_cleared = True
                 elif not success:
@@ -638,8 +761,18 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
             elif action == "story":
                 story_count += 1
                 if advance_story(directory / f"story-{story_count:02d}", final_shift_cleared=final_shift_cleared):
-                    log("欢闹厨房终局已通过，结束经营")
-                    return
+                    if theme_visited:
+                        log("欢闹厨房终局已通过，结束经营")
+                        return
+                    # 终局后还差两步才能拿满奖励：和幻太子对话，再在「神的甜品店」营业一轮。
+                    theme_visited = True
+                    log("欢闹厨房终局已通过，前往「神的甜品店」和幻太子对话并营业一轮")
+                    from tools.kitchen_entry import enter_kitchen
+                    try:
+                        enter_kitchen(directory / "theme-entry", wait_for_game=wait_for_game, log=log, max_seconds=180)
+                    except RuntimeError as error:
+                        log(f"未能自动进入神的甜品店：{error}。主线已完成，请手动和幻太子对话后营业一轮")
+                        return
             action_succeeded = True
         except GameNotForeground as error:
             log("操作期间窗口失焦或被弹窗遮挡，等待恢复")
@@ -696,19 +829,14 @@ def main(argv: list[str] | None = None) -> int:
     if not is_user_admin():
         print("请以管理员身份运行源码以操作游戏", file=sys.stderr)
         return 1
-    import pyautogui
     from module.ocr import ocr  # 先初始化 OCR，避免营业后启动占用时间
 
     _ = ocr
     try:
-        previous_pause = pyautogui.PAUSE
-        pyautogui.PAUSE = 0
-        try:
+        with fast_input():
             enter_kitchen(arguments.sample_dir / "entry", wait_for_game=arguments.wait_for_game,
                           resume_story=arguments.resume_kitchen_story)
             run_flow(arguments.sample_dir, max_minutes=arguments.max_minutes, wait_for_game=arguments.wait_for_game)
-        finally:
-            pyautogui.PAUSE = previous_pause
     except (OSError, RuntimeError, ValueError) as error:
         arguments.sample_dir.mkdir(parents=True, exist_ok=True)
         (arguments.sample_dir / "error.txt").write_text(str(error), encoding="utf-8")

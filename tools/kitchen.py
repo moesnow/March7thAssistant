@@ -41,6 +41,9 @@ PARFAIT_PLATE = (630, 570, 682, 612)
 PREP_PLATE = (.515, .841)
 SERVING_COUNTER = (380, 386, 852, 520)
 COUNTER_DROPS = ((.365, .645), (.49, .645), (.615, .645))
+# 垃圾桶里的猫猫升满级后会冒气泡要芭菲，送过去能触发时停。气泡在猫头顶，订单区之外。
+CAT_BUBBLE = (1040, 340, 1225, 425)
+CAT_POINT = (.885, .655)
 CUSTOMER_CENTERS = (.268, .481, .694, .907)
 BULK_TRAYS = {
     "整筐草莓": (.748, .835),
@@ -69,6 +72,12 @@ REFILL_BUTTONS = (
     ("4", (1152, 629, 1196, 659)),
     ("e", (943, 459, 987, 489)),
 )
+# 补货页里食材上方的进度条。游戏接受补货键后进度条立即开始变黄，没接受时保持深色。
+REFILL_BARS = {
+    "3": (906, 524, 1015, 538),
+    "4": (1096, 524, 1209, 538),
+    "e": (895, 355, 1008, 369),
+}
 # 结算页的固定标题和按钮。另行读取 800 的关卡目标。
 FAILED_SHIFT_MARKS = (
     (RESULT_LABEL, "51321363ccdcecd8c8d8e6d4daac932a"),
@@ -127,6 +136,24 @@ def _recognize_parfaits(hsv) -> tuple[Order, ...]:
         if red.mean() >= 0.22 and light.mean() >= 0.42:
             orders.append(Order((x + width / 2) / REFERENCE_WIDTH, (y + height / 2) / REFERENCE_HEIGHT))
     return tuple(sorted(orders, key=lambda order: (order.x, order.y)))
+
+
+def _cat_wants_parfait(rgb: np.ndarray) -> bool:
+    """猫猫头顶的白色气泡里有一份芭菲（蓝盘 + 草莓）。"""
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    x1, y1, x2, y2 = CAT_BUBBLE
+    blue = cv2.inRange(hsv[y1:y2, x1:x2], (97, 90, 70), (132, 255, 255))
+    _, _, regions, _ = cv2.connectedComponentsWithStats(blue)
+    for x, y, width, height, area in regions[1:]:
+        if not (35 <= width <= 80 and 1.7 < width / height < 4.5 and area >= 200):
+            continue
+        x, y = int(x + x1), int(y + y1)
+        hue, saturation, value = hsv[y - 23:y + 14, x - 12:x + int(width) // 2].transpose(2, 0, 1)
+        red = ((hue < 12) | (hue > 168)) & (saturation > 105) & (value > 75)
+        light = _order_background(hsv[y - 28:y + 22, x - 12:x + int(width) + 12])
+        if red.mean() >= .2 and light.mean() >= .42:
+            return True
+    return False
 
 
 def _recognize_tofu(hsv) -> tuple[Order, ...]:
@@ -228,6 +255,10 @@ def _in_service(rgb: np.ndarray) -> bool:
     # 营业倒计时是深色底板加金色数字。主页和结算弹窗不能当作营业画面。
     hue, saturation, value = cv2.cvtColor(rgb[34:64, 601:705], cv2.COLOR_RGB2HSV).transpose(2, 0, 1)
     gold = (hue > 11) & (hue < 35) & (saturation > 60) & (value > 165)
+    # 喂猫猫触发时停后，计时器变成冰蓝底板，整个画面结霜，仍然是营业画面。
+    # 实测时停画面这一块 71%~75% 是冰蓝色，其他营业、主页和结算画面最多 15%。
+    if ((hue > 82) & (hue < 108) & (saturation > 70) & (value > 170)).mean() > .45:
+        return True
     # 最后 30 秒会改用红色数字，仍然是营业画面。
     if (value < 110).mean() > .55 and gold.mean() > .035:
         return True
@@ -496,6 +527,18 @@ def _restock_lit_buttons(rgb: np.ndarray) -> list[str]:
                 and _gold_ratio(rgb, box) >= .35):
             result.append(name)
     return result
+
+
+def _restock_full(rgb: np.ndarray) -> bool:
+    red, blue, tofu = _stock_ratios(rgb)
+    if red >= .64 and blue >= .85 and tofu >= .48:
+        return True
+    # 满货特效会短时遮住食材，三个进度条同时点满也算补满。
+    # 但回到制作页后空竹筐本身也是金黄色，所以还要求每种食材至少看得到一部分，避免把空筐当成补满。
+    return (
+        all(_gold_ratio(rgb, bar) > .90 for bar in REFILL_BARS.values())
+        and red >= .18 and blue >= .28 and tofu >= .12
+    )
 
 
 def enter_first_shift() -> None:
@@ -1000,6 +1043,31 @@ def _surplus_counter_plate(stored, orders, ready) -> Order | None:
     return min(candidates, key=lambda plate: wanted[plate.recipe], default=None)
 
 
+def _stale_counter_plate(stored, orders, plan, seen, now, *, needs_space: bool) -> Order | None:
+    """找出该丢掉的桌板餐品，避免某一格被永久占住。
+
+    - 认不出的餐品：桌板三格全满、又有餐品要放时，连续 4 秒仍认不出就丢。
+      实机：刃接手时在左格留下程序认不出的组合，三格占满后一直卡在那里。
+    - 认得出但没人点、也不是这一格预定备货的餐品（如刃留下的球球球）：放了 15 秒以上就丢，把位置让给备货。
+    seen 记录每一格当前餐品第一次出现的时间；识别结果一变就重新计时，狂热滤镜下的短暂误判不会触发丢弃。
+    """
+    full = len(stored) == len(COUNTER_DROPS)
+    wanted = {order.recipe for order in orders}
+    planned = {_counter_position(point[0]): recipe for recipe, point in plan}
+    for plate in stored:
+        position = _counter_position(plate.x)
+        recipe, since = seen.get(position, (plate.recipe, now))
+        if recipe != plate.recipe:
+            continue
+        age = now - since
+        if plate.recipe == UNKNOWN_PLATE:
+            if full and needs_space and age >= 4:
+                return plate
+        elif plate.recipe not in wanted and plate.recipe != planned.get(position) and age >= 15:
+            return plate
+    return None
+
+
 def _has_prep_ingredients(image: PixelFrame) -> bool:
     rgb = _rgb(image)
     hsv = cv2.cvtColor(rgb[518:633, 600:725], cv2.COLOR_RGB2HSV)
@@ -1090,7 +1158,7 @@ def finish_fish_intro(snapshot) -> None:
 
 def run_shift(
     directory: Path, single_order: bool, second: bool = False, *, target: int | None = None, third: bool = False,
-    detect_stations: bool = False,
+    detect_stations: bool = False, fish_maxed: bool = False,
 ) -> bool:
     """在 Windows 游戏前台完成已识别关卡的备货、制作和出餐。"""
     import win32gui
@@ -1299,65 +1367,105 @@ def run_shift(
         return wait_for(lambda _: check(latest_rgb), error, seconds)
 
     def restock(image, *, rounds=4):
-        from contextlib import ExitStack
+        """进补货页，依次按下缺货食材，然后留在补货页等游戏补满后自动切回制作页。
+
+        实机规律：
+        - 补货开始后游戏会锁在补货页，按 R 无效；全部补满后才自动切回「制作」。
+          所以补货中途绝不按 R：以前按不动就每圈再按，正赶上游戏自动切回时又被切进补货页，
+          来回切换，制作时按的 3/4 也会变成补货键。
+        - 3、4、E 同时按下时，游戏同一帧只认 3 和 4 中的一个，所以逐个按，并给每个键留出单独的帧。
+        rounds 保留给调用方，补货是否完成以游戏自动切回为准。
+        """
         import pyautogui
 
         refill_started = time.monotonic()
+        nonlocal restock_switch_failures
         if not _is_restock_mode(latest_rgb):
             keys("r")
-            image = wait_for_pixels(_is_restock_mode, "没有切换到补货模式", 1)
-        if not _restock_panel_visible(latest_rgb):
-            image = wait_for_pixels(
-                lambda rgb: _restock_panel_visible(rgb) or not _is_restock_mode(rgb),
-                "补货界面没有稳定显示", 1,
-            )
-        for _ in range(max(1, rounds)):
-            if not _is_restock_mode(latest_rgb) or not _restock_panel_visible(latest_rgb):
-                break
-            buttons = _restock_lit_buttons(latest_rgb)
-            if not buttons:
-                # 按钮若正切换颜色，只多取一帧；仍全灰就回到制作。
-                time.sleep(.05)
-                image = refresh()[0]
-                if not _is_restock_mode(latest_rgb) or not _restock_panel_visible(latest_rgb):
-                    break
-                buttons = _restock_lit_buttons(latest_rgb)
-                if not buttons:
-                    break
+            try:
+                image = wait_for_pixels(_is_restock_mode, "没有切换到补货模式", 1)
+            except StepUnconfirmed:
+                # 草莓和蓝莓升满级后，补货由游戏自动完成，按 R 不会再进入补货页。
+                # 连续两次按 R 都进不去，就在这一班里停止手动补货，免得每次白等 1 秒。
+                restock_switch_failures += 1
+                if restock_switch_failures >= 2:
+                    retry_after["restock"] = float("inf")
+                    log_progress("restock-auto", "连续两次按 R 都没有进入补货页，视为游戏自动补货，本班不再手动补货")
+                raise
+            restock_switch_failures = 0
+        deadline = time.monotonic() + 8
+        levels = {}
+        last_rise = {}
+        pressed_at = {}
+        repress_logged = set()
+        idle_since = None
+        while _is_restock_mode(latest_rgb):
+            now = time.monotonic()
             if cooking_assisted or latest_supply_orders:
                 raise StepUnconfirmed("当前需要出餐，已暂停补货")
-            with ExitStack() as held:
-                for name in buttons:
+            for name, bar in REFILL_BARS.items():
+                level = _gold_ratio(latest_rgb, bar)
+                if name in levels and level > levels[name] + .02:
+                    last_rise[name] = now
+                levels[name] = level
+            # 补货区的白色虚线消失时可能正在切回制作页，这时不按 3/4/E，免得被当成制作按键。
+            panel = _restock_panel_visible(latest_rgb)
+            lit = _restock_lit_buttons(latest_rgb) if panel else []
+            # 亮着的按钮要按：从没按过，或按过 0.5 秒后进度条仍没有上涨（游戏没接受这次按键）。
+            due = [
+                name for name in lit
+                if name not in pressed_at
+                or (now - pressed_at[name] >= .5 and last_rise.get(name, -1.) < pressed_at[name])
+            ]
+            if due:
+                idle_since = None
+                retried = [name for name in due if name in pressed_at and name not in repress_logged]
+                if retried:
+                    repress_logged.update(retried)
+                    log_progress("refill-repress", "、".join(name.upper() for name in retried) + " 的补货还没开始，补按")
+                for index, name in enumerate(due):
                     pause_ctl.check_stop()
                     if pause_ctl.is_paused():
                         raise StepUnconfirmed("游戏操作已暂停，补货将在恢复后重新确认")
                     if win32gui.GetForegroundWindow() != hwnd:
                         raise GameNotForeground("补货时游戏窗口不在前台")
-                    held.callback(pyautogui.keyUp, name, _pause=False)
+                    if index:
+                        time.sleep(.06)
                     try:
                         pyautogui.keyDown(name, _pause=False)
+                        time.sleep(.05)
                     except OSError as error:
                         raise StepUnconfirmed(f"未能按下补货键 {name.upper()}，将重新识别库存") from error
-                time.sleep(.05)
-            time.sleep(.055)
+                    finally:
+                        pyautogui.keyUp(name, _pause=False)
+                    pressed_at[name] = time.monotonic()
+            elif panel and not lit and now - max(last_rise.values(), default=-1.) > .4:
+                # 补货页里没有缺货、进度条也没在走，游戏却没有自动切回：按一次 R 离开。
+                idle_since = idle_since or now
+                if now - idle_since >= .8:
+                    keys("r")
+                    image = wait_for_pixels(lambda rgb: not _is_restock_mode(rgb), "暂时无法回到制作模式", 1)
+                    break
+            else:
+                idle_since = None
+            if now >= deadline:
+                raise StepUnconfirmed("补货 8 秒仍没有补满并切回制作页")
+            time.sleep(.08)
             image = refresh()[0]
-        if _is_restock_mode(latest_rgb):
-            if _restock_panel_visible(latest_rgb):
-                keys("r")
-            image = wait_for_pixels(lambda rgb: not _is_restock_mode(rgb), "暂时无法回到制作模式", 1)
-        red, blue, tofu = _stock_ratios(latest_rgb)
-        # 满货特效会短时遮住食材，三个库存条同时点满也能确认补满。
-        bars = ((906, 524, 1015, 538), (1096, 524, 1209, 538), (895, 355, 1008, 369))
-        full = (red >= .64 and blue >= .85 and tofu >= .48) or all(_gold_ratio(latest_rgb, bar) > .90 for bar in bars)
+        full = _restock_full(latest_rgb)
         status = "stocked" if full else "stock-partial"
         record(f"{status}-{time.monotonic() - refill_started:.2f}s", image)
         return full
 
     parfait_stage = None
     parfait_started = parfait_after = parfait_deadline = 0.0
+    # 每种水果一次按几下：新号第一关每下只放一份；之后按实际摆盘情况自动加。
+    fruit_portions = 3 if target == 400 else (1 if third else 2)
+    parfait_fruit_bumped = False
 
     def advance_parfait(image, *, start=False, during_handoff=False):
         nonlocal parfait_stage, parfait_started, parfait_after, parfait_deadline, ready
+        nonlocal fruit_portions, parfait_fruit_bumped
         if cooking_assisted:
             return
         now = time.monotonic()
@@ -1371,13 +1479,14 @@ def run_shift(
                     return
                 parfait_started = now
                 log_progress("parfait-start", "出餐确认期间" if during_handoff else "")
+                parfait_fruit_bumped = False
                 if _pink_ratio(latest_rgb, PARFAIT_PLATE) < .20:
                     keys("tab", INGREDIENT_KEYS[SCOOP])
                 parfait_stage = "scoop"
                 parfait_deadline = time.monotonic() + 2
             elif parfait_stage == "scoop" and _pink_ratio(latest_rgb, PARFAIT_PLATE) >= .20:
                 # 新号第一关每次只能放一份；后续升级能一次放更多。实际是否放足由盘面确认。
-                portions = 3 if target == 400 else (1 if third else 2)
+                portions = fruit_portions
                 red, blue = _parfait_full_fruit(latest_rgb)
                 fruit_keys = []
                 if not red:
@@ -1406,6 +1515,11 @@ def run_shift(
                     raise StepUnconfirmed("芭菲盘前沿仍缺草莓或蓝莓")
                 elif now >= parfait_after and not (red and blue):
                     missing = [key for key, full in (("3", red), ("4", blue)) if not full]
+                    if not parfait_fruit_bumped and fruit_portions < 3:
+                        # 一轮水果没摆满：之后每份多按一下，省掉每份都要等 0.4 秒再补按。
+                        parfait_fruit_bumped = True
+                        fruit_portions += 1
+                        log_progress("fruit-portions", f"每种水果改为一次按 {fruit_portions} 下")
                     keys(*missing, independent=True)
                     parfait_after = time.monotonic() + .40
             elif parfait_stage in ("finish", "retry-finish"):
@@ -1443,10 +1557,6 @@ def run_shift(
             abs(actual - confirmed) <= max(.027, .22 * confirmed)
             for actual, confirmed in zip(_prep_ratios(rgb), mixed_contents[1])
         )
-
-    def leave_restock():
-        if _is_restock_mode(latest_rgb):
-            keys("r")
 
     def make_mixed_plate(image, recipe):
         nonlocal mixed_steps, mixed_recipe, mixed_contents
@@ -1585,6 +1695,26 @@ def run_shift(
         record(f"discarded-counter-{_recipe_text(current.recipe)}", finished)
         return True
 
+    def discard_stale_plate(plate):
+        snapshot = refresh()
+        position = _counter_position(plate.x)
+        current = next(
+            (item for item in _counter_stock(snapshot[0], third, rgb=latest_rgb) if _counter_position(item.x) == position),
+            None,
+        )
+        if current is None or current.recipe != plate.recipe:
+            return False
+        drag_plate_to_bin(snapshot, (current.x, current.y), counter=True)
+        finished = wait_for(
+            lambda frame: all(
+                _counter_position(item.x) != position for item in _counter_stock(frame, third, rgb=latest_rgb)
+            ),
+            "未确认桌板上的多余餐品已丢弃", 1.2, production=False,
+        )
+        counter_seen.pop(position, None)
+        record(f"discarded-stale-{_recipe_text(current.recipe)}", finished)
+        return True
+
     def drag_plate_to_bin(snapshot, source=PREP_PLATE, *, counter=False):
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
         start, probe = auto._window_points(source, (.65, .84))
@@ -1659,6 +1789,18 @@ def run_shift(
         record(f"stored-{_recipe_text(recipe)}", image)
         return image
 
+    def feed_cat(snapshot, start):
+        nonlocal ready, scoop_count, mixed_steps, mixed_contents
+        drag(snapshot, start, CAT_POINT, duration=.2)
+        image = wait_for(
+            lambda frame: not _cat_wants_parfait(latest_rgb), "猫猫没有收下芭菲", 1.2, production=False,
+        )
+        if start == PREP_PLATE:
+            ready = None
+            scoop_count = mixed_steps = 0
+            mixed_contents = None
+        record("served-cat", image)
+
     def deliver(order, snapshot, before_count, start, start_parfait):
         nonlocal next_service_frame
         slot = _customer_slot(order)
@@ -1713,12 +1855,23 @@ def run_shift(
             advance_parfait(frame, start=start_parfait, during_handoff=True)
 
         quick = cooking_assisted
-        drag(snapshot, start, (CUSTOMER_CENTERS[slot] - .12, .445), duration=.16 if quick else .27)
-        image = wait_for(
-            accepted, f"游戏没有确认{_recipe_text(order.recipe)}出餐", .85 if quick else 1.2,
-            during_wait=continue_prep if not quick and start != PREP_PLATE else None,
-            production=False,
-        )
+        # 单块油豆腐和鲷鱼烧直接从料盒和烤盘拿，不占制作区。实机一位顾客常要 4~6 件，
+        # 每件都干等游戏确认动画会让制作区连续停好几秒，所以拖得快一点、只短等一下。
+        single = order.recipe in ("油豆腐", "鲷鱼烧") and not cooking_assisted
+        drag(snapshot, start, (CUSTOMER_CENTERS[slot] - .12, .445), duration=.16 if quick or single else .27)
+        try:
+            image = wait_for(
+                accepted, f"游戏没有确认{_recipe_text(order.recipe)}出餐", .45 if single else .85 if quick else 1.2,
+                during_wait=continue_prep if not quick and start != PREP_PLATE else None,
+                production=False,
+            )
+        except StepUnconfirmed:
+            if not single:
+                raise
+            # 确认动画还没播完：先去做别的，下一帧再核对。0.8 秒内不再给这位顾客送同一样，避免重复送。
+            retry_after[(slot, order.recipe)] = time.monotonic() + .8
+            log_progress("served-pending", f"位置 {slot + 1} 的{_recipe_text(order.recipe)}已送出，稍后核对")
+            return
         if cooking_assisted and image is latest_snapshot[0]:
             next_service_frame = latest_snapshot
         step = (
@@ -1730,6 +1883,9 @@ def run_shift(
         record(step, image)
 
     retry_after = {}
+    restock_switch_failures = 0
+    counter_seen = {}
+    fish_served_since_fill = 0
     plate_failures = Counter()
 
     def available(action):
@@ -1899,6 +2055,8 @@ def run_shift(
                 second = second or grill_visible
                 next_station_check = time.monotonic() + 1
             grill = grill_states(latest_rgb) if second else ()
+            if second and "empty" in grill:
+                fish_served_since_fill = 0
             if second and "empty" in grill and not latest_supply_orders and available("grill"):
                 # 每卖掉一条鱼，下一帧先补回空烤位，不等待当前半成品或补货结束。
                 if attempt("grill", "grill", keys, *(["q"] * grill.count("empty")), retry_delay=.15):
@@ -1920,6 +2078,10 @@ def run_shift(
             stored = _counter_stock(image, third, rgb=latest_rgb)
             stocked = {_counter_position(plate.x): plate.recipe for plate in stored}
             plan = _counter_plan(third)
+            if fish_maxed or TRIPLE_FISH in skipped_recipes:
+                # 鲷鱼烧烤盘满级后自动补鱼、烤得也快，现做就来得及，不必预留三鱼盘。
+                # 三鱼盘在本关做不出来（例如第二话没有组合餐）时也一样：这一格改放芭菲，不让它一直空着。
+                plan = tuple((PARFAIT if recipe == TRIPLE_FISH else recipe, point) for recipe, point in plan)
             free_reserves = [
                 (recipe, point) for recipe, point in plan
                 if not cooking_assisted and not single_order and recipe not in skipped_recipes
@@ -1995,6 +2157,14 @@ def run_shift(
                 groups.setdefault(_customer_slot(order), []).append(order)
             seen_at = time.monotonic()
             arrivals = {slot: arrivals.get(slot, seen_at) for slot in groups}
+            occupied = set()
+            for plate in stored:
+                position = _counter_position(plate.x)
+                occupied.add(position)
+                if counter_seen.get(position, (None,))[0] != plate.recipe:
+                    counter_seen[position] = (plate.recipe, seen_at)
+            for position in set(counter_seen) - occupied:
+                del counter_seen[position]
             if not cooking_assisted:
                 if isinstance(ready, tuple):
                     if not prep_matches(image, ready):
@@ -2039,15 +2209,12 @@ def run_shift(
                 portions[ready] += 1
             red, blue, tofu = _stock_ratios(latest_rgb)
             if not cooking_assisted and _is_restock_mode(latest_rgb):
-                if orders or stored or ready is not None:
-                    # 已经有人等餐或桌板有成品时，立刻退出补货页，把交付放到下一步。
-                    attempt("leave-restock", "leave-restock", leave_restock, retry_delay=.25)
+                # 补货页由 restock 统一处理：补完等游戏自动切回，只有确实无事可做时才按一次 R。
+                # 这里不能每圈都按 R，否则会和游戏的自动切回撞在一起，在补货和制作之间来回切换。
+                if available("restock"):
+                    attempt("restock", "restock", restock, image, rounds=1, retry_delay=1)
                 else:
-                    # 空闲时只补一轮，避免补货页长期占住制作输入。
-                    if available("restock"):
-                        attempt("restock", "restock", restock, image, rounds=1, retry_delay=1)
-                    else:
-                        time.sleep(.12)
+                    time.sleep(.12)
                 continue
 
             rgb = latest_rgb
@@ -2085,9 +2252,12 @@ def run_shift(
             fruit_low = red < .18 or blue < .28
             demand = preparing or resumable_recipe or pending_plate
             reserve_recipe = None
-            if opening_stock and free_reserves:
-                reserve_recipe = free_reserves[0][0]
-            elif fish_reserve_needed and len(cooked_fish) >= 3:
+            fish_cooked = len(cooked_fish) >= 3
+            # 鱼还没烤好时先去填其他空位。以前开局按顺序轮到三鱼位就原地等烤鱼，其余空位一直不做。
+            makeable_reserves = [recipe for recipe, _ in free_reserves if recipe != TRIPLE_FISH or fish_cooked]
+            if opening_stock and makeable_reserves:
+                reserve_recipe = makeable_reserves[0]
+            elif fish_reserve_needed and fish_cooked:
                 reserve_recipe = TRIPLE_FISH
             elif parfait_drop is not None:
                 reserve_recipe = PARFAIT
@@ -2132,6 +2302,15 @@ def run_shift(
             )
             prep_expired = preparing is not None and seen_at >= preparing_until
             store_drop = parfait_drop if ready == PARFAIT else fish_drop if ready == TRIPLE_FISH else None
+            if _cat_wants_parfait(latest_rgb) and available("cat"):
+                # 先喂猫猫：时停期间顾客耐心不掉，比先给顾客多赚得多。优先用桌板上的芭菲，不打断制作区。
+                cat_plate = next((plate for plate in stored if plate.recipe == PARFAIT), None)
+                cat_start = (cat_plate.x, cat_plate.y) if cat_plate is not None else (
+                    PREP_PLATE if ready == PARFAIT and not cooking_assisted else None
+                )
+                if cat_start is not None:
+                    attempt("cat", "cat", feed_cat, snapshot, cat_start, retry_delay=2)
+                    continue
             handled = False
             for slot in slots:
                 for order in groups[slot]:
@@ -2175,6 +2354,11 @@ def run_shift(
                         delivered += 1
                         if order.recipe == "鲷鱼烧":
                             cooked_fish.discard(ready_fish)
+                            fish_served_since_fill += 1
+                            if not fish_maxed and fish_served_since_fill >= 2:
+                                # 连续送出两条鱼都没看到空烤位：烤盘已满级、会自动补鱼，不必再预留三鱼盘。
+                                fish_maxed = True
+                                log_progress("grill-auto", "烤盘会自动补鱼，小桌板改为全部备芭菲")
                         if source is not None:
                             plate_failures.pop(source, None)
                             retry_after.pop(source, None)
@@ -2213,6 +2397,13 @@ def run_shift(
                 continue
             if bulk_order:
                 time.sleep(.12)
+                continue
+            stale = _stale_counter_plate(
+                stored, orders, plan, counter_seen, seen_at,
+                needs_space=cooking_assisted or pending_plate is not None or reserve_recipe is not None,
+            )
+            if stale is not None and available("discard-stale"):
+                attempt("discard-stale", "discard-stale", discard_stale_plate, stale, retry_delay=3)
                 continue
             if cooking_assisted:
                 surplus = _surplus_counter_plate(stored, orders, ready)

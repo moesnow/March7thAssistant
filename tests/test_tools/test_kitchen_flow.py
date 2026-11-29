@@ -1,6 +1,7 @@
 import unittest
 from itertools import cycle, repeat
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import mock_open, patch
 
 from PIL import Image, ImageDraw
@@ -119,42 +120,47 @@ class KitchenFlowTests(unittest.TestCase):
             patch.object(kitchen_flow.time, "sleep"),
             patch.object(kitchen_flow, "run_shift", return_value=True),
             patch.object(kitchen_flow, "advance_story", return_value=True) as story,
+            # 终局后要去神的甜品店和幻太子对话、再营业一轮；这里模拟入口失败，流程应安全结束并提示手动完成。
+            patch("tools.kitchen_entry.enter_kitchen", side_effect=RuntimeError("模拟入口失败")) as theme,
         ):
             kitchen_flow.run_flow(Path("test-kitchen-flow"))
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
+        theme.assert_called_once()
 
-    def test_theme_store_starts_once_until_a_record_is_confirmed(self):
-        empty, settled = object(), object()
-        labels = {
-            kitchen_flow.HOME_TITLE: "剧场版绒绒号：欢闹厨房",
-            kitchen_flow.HOME_ACTION: "开始营业",
-            kitchen_flow.THEME_BANNER: "「神的甜品店」主题店正式开业！",
-        }
-
-        def read_label(image, box):
-            if box == kitchen_flow.THEME_RECORD:
-                return "暂无记录" if image is empty else ""
-            if box == kitchen_flow.THEME_ROUND_COUNT:
-                return "" if image is empty else "1"
-            return labels.get(box, "")
-
+    def test_theme_store_always_runs_one_round_per_run_even_with_an_old_record(self):
+        # 主题店以前有记录也要营业一轮；本次营业成功、回到主题店主页后才结束。
+        pages = [
+            kitchen_flow.KitchenPage("主题店主页", "open-briefing"),
+            kitchen_flow.KitchenPage("今日经营目标", "begin-shift"),
+            kitchen_flow.KitchenPage("营业中", "run-shift"),
+            kitchen_flow.KitchenPage("经营成功", "result-success", click=(.607, .9)),
+            kitchen_flow.KitchenPage("主题店主页", "open-briefing"),
+        ]
         with (
             patch.object(Path, "mkdir"),
             patch.object(Path, "open", mock_open()),
-            patch.object(kitchen_flow, "capture_game", side_effect=[
-                (1, (empty, None, None)), (1, (settled, None, None)),
-            ]),
-            patch.object(kitchen_flow, "_read_label", side_effect=read_label),
-            patch.object(kitchen_flow, "is_open_kitchen", return_value=False),
-            patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
-            patch.object(kitchen_flow, "_is_progress_popup", return_value=False),
-            patch.object(kitchen_flow, "_recipe_guide_page", return_value=None),
+            patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))),
+            patch.object(kitchen_flow, "_current_page", side_effect=pages),
             patch.object(kitchen_flow, "_click") as click,
             patch.object(kitchen_flow.time, "sleep"),
+            patch.object(kitchen_flow, "run_shift", return_value=True) as shift,
         ):
             kitchen_flow.run_flow(Path("test-kitchen-flow"))
-        self.assertEqual(click.call_count, 1)
-        self.assertEqual(click.call_args.args[1], kitchen_flow.PAGE_CLICKS["open-briefing"])
+        shift.assert_called_once()
+        self.assertEqual(
+            [call.args[1] for call in click.call_args_list],
+            [kitchen_flow.PAGE_CLICKS["open-briefing"], kitchen_flow.PAGE_CLICKS["begin-shift"], (.607, .9)],
+        )
+
+    def test_theme_result_page_clicks_return(self):
+        labels = {kitchen_flow.RESULT_LABEL: "挑战成功", (.53, .875, .68, .925): "返回"}
+        with (
+            patch.object(kitchen_flow, "_read_label", side_effect=lambda image, box: labels.get(box, "")),
+            patch.object(kitchen_flow, "is_kitchen_exit_prompt", return_value=False),
+            patch.object(kitchen_flow, "_is_progress_popup", return_value=False),
+        ):
+            page = kitchen_flow.identify_page(object())
+        self.assertEqual((page.name, page.action, page.click), ("经营成功", "result-success", (.607, .9)))
 
     def test_repeated_interruptions_limit_new_starts_but_allow_live_takeover(self):
         live = kitchen_flow.KitchenPage("营业中", "run-shift", 4200)
@@ -179,6 +185,118 @@ class KitchenFlowTests(unittest.TestCase):
             kitchen_flow.PAGE_CLICKS["begin-shift"],
         ])
         self.assertEqual(save.call_args.args[1].name, "interrupted-restart.jpg")
+
+
+class FakeShop:
+    """店铺页：标签常驻显示价格；点哪台设备就弹出哪台的详情，点「升级」扣钱。"""
+
+    def __init__(self, balance, prices, *, unclickable=(), shown_balance=None):
+        self.balance = balance
+        # 模拟 OCR 读错余额：程序读到的数字和真实余额不同。
+        self.shown_balance = shown_balance
+        self.prices = dict(prices)
+        self.unclickable = set(unclickable)
+        self.detail = None
+        self.clicks = []
+        self.logs = []
+        self.items = {item.name: item for item in kitchen_flow.SHOP_ITEMS}
+
+    def read(self, image, box):
+        if box == kitchen_flow.SHOP_TITLE:
+            return "店铺升级"
+        if box == kitchen_flow.SHOP_BALANCE:
+            return str(self.balance if self.shown_balance is None else self.shown_balance)
+        for item in kitchen_flow.SHOP_ITEMS:
+            if box == item.label:
+                price = self.prices.get(item.name, "")
+                return str(price) if isinstance(price, int) else price
+        detail = self.detail and self.items[self.detail]
+        if box == kitchen_flow.SHOP_DETAIL_TITLE:
+            return detail.aliases[0] if detail else ""
+        if box == kitchen_flow.SHOP_DETAIL_PRICE:
+            price = self.prices.get(self.detail)
+            return f"×{price}" if isinstance(price, int) else ""
+        if box == kitchen_flow.SHOP_DETAIL_BUTTON:
+            return "升级" if isinstance(self.prices.get(self.detail), int) else ""
+        return ""
+
+    def click(self, snapshot, point):
+        name = next((item.name for item in kitchen_flow.SHOP_ITEMS if item.point == point), None)
+        self.clicks.append(name or point)
+        if name is not None and name not in self.unclickable:
+            self.detail = name
+        elif point == (.535, .496) and self.detail:
+            if self.balance >= self.prices[self.detail]:
+                self.balance -= self.prices[self.detail]
+                self.prices[self.detail] = "暂不可升级"
+
+    def lit(self, image, box):
+        # 游戏按真实余额点亮买得起的设备标签，与程序读到的余额无关。
+        for item in kitchen_flow.SHOP_ITEMS:
+            if box == item.label:
+                price = self.prices.get(item.name)
+                return isinstance(price, int) and price <= self.balance
+        return False
+
+    def run(self):
+        clock = [0.]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)
+        with (
+            patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))),
+            patch.object(kitchen_flow, "_read_label", side_effect=self.read),
+            patch.object(kitchen_flow, "_click", side_effect=self.click),
+            patch.object(kitchen_flow, "_shop_label_lit", side_effect=self.lit),
+            patch.object(kitchen_flow, "time", fake_time),
+        ):
+            kitchen_flow._upgrade_shop(self.logs.append)
+
+
+class KitchenShopTests(unittest.TestCase):
+    def test_reads_prices_from_the_shop_labels_and_only_opens_what_it_buys(self):
+        shop = FakeShop(1827, {
+            "鲷鱼烧": 3500, "油豆腐": "已满级", "垃圾糕": 2200, "冰淇淋机": 1400,
+            "冰淇淋盒": "已满级", "餐盘": "暂不可升级", "二维马白巧牌": 1500, "草莓和蓝莓": "暂不可升级",
+        })
+        shop.run()
+        self.assertEqual(shop.clicks, ["冰淇淋机", (.535, .496), (.966, .061)])
+        self.assertEqual(shop.balance, 427)
+
+    def test_keeps_buying_the_cheapest_affordable_upgrade_until_money_runs_out(self):
+        shop = FakeShop(2075, {"冰淇淋机": 1000, "垃圾糕": 1000, "二维马白巧牌": 1500, "草莓和蓝莓": "暂不可升级"})
+        shop.run()
+        self.assertEqual(
+            shop.clicks,
+            ["垃圾糕", (.535, .496), "冰淇淋机", (.535, .496), (.966, .061)],
+        )
+        self.assertEqual(shop.balance, 75)
+
+    def test_an_item_whose_detail_never_opens_does_not_block_the_other_upgrades(self):
+        shop = FakeShop(3000, {"冰淇淋机": 1000, "二维马白巧牌": 1500}, unclickable={"冰淇淋机"})
+        shop.run()
+        self.assertEqual(shop.clicks, ["冰淇淋机", "冰淇淋机", "二维马白巧牌", (.535, .496), (.966, .061)])
+        self.assertTrue(any("跳过 冰淇淋机" in line for line in shop.logs))
+
+    def test_lit_label_still_buys_when_the_balance_is_misread(self):
+        # 实机：真实 3444 被读成 344。游戏已点亮买得起的标签，必须照样升级。
+        shop = FakeShop(3444, {"鲷鱼烧": 3500, "冰淇淋机": 1400, "二维马白巧牌": 1500}, shown_balance=344)
+        shop.run()
+        self.assertEqual(shop.clicks, ["冰淇淋机", (.535, .496), "二维马白巧牌", (.535, .496), (.966, .061)])
+        self.assertEqual(shop.balance, 544)
+        self.assertTrue(any("以游戏提示为准" in line for line in shop.logs))
+
+    def test_dark_labels_and_short_balance_leave_without_clicking_any_item(self):
+        shop = FakeShop(344, {"冰淇淋机": 1400, "二维马白巧牌": 1500})
+        shop.run()
+        self.assertEqual(shop.clicks, [(.966, .061)])
+
+    def test_level_badge_digits_are_not_read_as_a_price(self):
+        self.assertIsNone(kitchen_flow._shop_label_price("Lv.1 暂不可升级"))
+        self.assertIsNone(kitchen_flow._shop_label_price("Lv.1"))
+        self.assertEqual(kitchen_flow._shop_label_price("$1500"), 1500)
 
 
 class KitchenSceneRecoveryTests(unittest.TestCase):
@@ -304,3 +422,16 @@ class KitchenSceneRecoveryTests(unittest.TestCase):
             self.assertIsNone(kitchen_flow._current_page(image).action)
             image.paste(start.convert("RGB"), (142, 47))
             self.assertEqual(kitchen_flow._current_page(image).action, "story")
+
+
+class KitchenFastInputTests(unittest.TestCase):
+    def test_main_entry_runs_without_pyautogui_pauses_and_restores_them(self):
+        # main.py kitchen 曾漏掉这一步：每按一个键多停 0.2 秒，芭菲和补货全都变慢。
+        import sys
+        from types import SimpleNamespace
+
+        fake = SimpleNamespace(PAUSE=.1)
+        with patch.dict(sys.modules, {"pyautogui": fake}):
+            with kitchen_flow.fast_input():
+                self.assertEqual(fake.PAUSE, 0)
+            self.assertEqual(fake.PAUSE, .1)

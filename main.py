@@ -806,13 +806,14 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         from pathlib import Path
 
         from tools.kitchen_entry import enter_kitchen
-        from tools.kitchen_flow import run_flow
+        from tools.kitchen_flow import fast_input, run_flow
         from utils.paths import logs_dir
 
         publish_progress(phase="execute")
         sample_dir = Path(os.environ.get("M7A_KITCHEN_SAMPLE_DIR", Path(logs_dir()) / "kitchen"))
-        enter_kitchen(sample_dir / "entry", wait_for_game=60)
-        run_flow(sample_dir, max_minutes=120, wait_for_game=60)
+        with fast_input():
+            enter_kitchen(sample_dir / "entry", wait_for_game=60)
+            run_flow(sample_dir, max_minutes=120, wait_for_game=60)
         return True
 
     # 完整运行

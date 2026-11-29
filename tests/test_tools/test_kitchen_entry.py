@@ -203,3 +203,21 @@ class EntryCommandTests(unittest.TestCase):
         self.assertIn('可提前解锁', output.getvalue())
         enter.assert_not_called()
         run.assert_not_called()
+
+
+class ThemeStoreEntryTests(unittest.TestCase):
+    def view(self, labels, world):
+        with (
+            patch.object(entry, '_is_world', return_value=world),
+            patch.object(entry, '_read_label', side_effect=lambda _, box: labels.get(box, '')),
+        ):
+            return entry.inspect_entry(object())
+
+    def test_post_ending_map_teleports_to_the_dessert_shop(self):
+        view = self.view({entry.MAP_TITLE: '神的甜品店', entry.THEME_MAP_TELEPORT: '传送'}, world=False)
+        self.assertEqual((view.kind, view.point), ('theme-teleport', (.86, .9)))
+
+    def test_world_prompts_for_prince_and_business(self):
+        self.assertEqual(self.view({entry.WORLD_PROMPT: 'F幻太子'}, world=True).kind, 'talk-prince')
+        self.assertEqual(self.view({entry.WORLD_PROMPT: 'F开始营业吧！'}, world=True).kind, 'start-business')
+        self.assertEqual(self.view({}, world=True).kind, 'world')

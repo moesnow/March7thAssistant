@@ -9,8 +9,13 @@ from PIL import Image, ImageDraw
 from tools import kitchen
 
 
-def frame(*buttons, panel=True, yellow=True, full=False, ice_low=False):
+def frame(*buttons, panel=True, yellow=True, full=False, ice_low=False, levels=None):
     image = Image.new('RGB', (1280, 720))
+    if full:
+        # 补满后三种食材都看得到：草莓、蓝莓和油豆腐。
+        image.paste((220, 30, 30), (892, 543, 1044, 640))
+        image.paste((40, 60, 200), (1088, 533, 1246, 640))
+        image.paste((250, 150, 40), (865, 351, 1027, 478))
     if not ice_low:
         image.paste((240, 192, 174), kitchen.ICE_CREAM_TRAY)
     gold = (250, 201, 100)
@@ -26,8 +31,13 @@ def frame(*buttons, panel=True, yellow=True, full=False, ice_low=False):
             image.paste((85, 72, 89), (left + 19, top + 3, left + 25, top + 27))
             image.paste((85, 72, 89), (left + 5, top + 17, left + 38, top + 23))
     if full:
-        for box in ((906, 524, 1015, 538), (1096, 524, 1209, 538), (895, 355, 1008, 369)):
+        for box in kitchen.REFILL_BARS.values():
             image.paste(gold, box)
+    for key, level in (levels or {}).items():
+        # 补货进度条从左往右变黄，level 是已补的比例。
+        left, top, right, bottom = kitchen.REFILL_BARS[key]
+        if level > 0:
+            image.paste(gold, (left, top, left + round((right - left) * level), bottom))
     return image
 
 
@@ -40,11 +50,11 @@ class KitchenRestockTests(unittest.TestCase):
         image = frame('3', '4', 'e', ice_low=True)
         self.assertEqual(kitchen._restock_lit_buttons(kitchen._rgb(image)), ['3', '4', 'e'])
 
-    def play(self, frames, *, fail_key=None):
+    def play(self, frames, *, fail_key=None, start=0.):
         captures = iter([frames[0], *frames])
         last = frames[-1]
         self.events, self.held = [], set()
-        self.now = 0.
+        self.now = start
 
         def sleep(seconds):
             self.now += seconds
@@ -85,33 +95,66 @@ class KitchenRestockTests(unittest.TestCase):
                 kitchen.run_shift(Path('test-kitchen-restock'), single_order=True, target=800)
         return str(result.exception)
 
-    def test_lit_ingredients_are_pressed_together_and_only_remaining_buttons_repeat(self):
+    def refill_keys(self):
+        return [event for event in self.events if event[1] != '1']
+
+    def test_refill_keys_are_pressed_one_by_one_and_r_is_never_pressed_while_refilling(self):
         cooking = frame(panel=False, yellow=False)
-        auto_switch = frame('3', '4', 'e', panel=False)  # 切换图标还是黄色，加号及白色虚线已消失
+        lit = frame('3', '4', 'e')
+        rising = [frame('3', '4', 'e', levels={'3': x, '4': x, 'e': x}) for x in (.2, .4, .6, .8)]
+        auto_switch = frame(panel=False)  # 游戏补满后自动切回：切换图标还黄着，补货区的虚线已消失
         final = frame(panel=False, yellow=False, full=True)
-        result = self.play([cooking, frame('3', '4', 'e'), frame('4'), auto_switch, final])
+        result = self.play([cooking, lit, *rising, auto_switch, final])
         self.assertIn('-stocked-', result)
-        self.assertEqual(self.events, [
+        self.assertEqual(self.refill_keys(), [
             ('tap', 'r'),
-            ('down', '3'), ('down', '4'), ('down', 'e'),
-            ('up', 'e'), ('up', '4'), ('up', '3'),
-            ('down', '4'), ('up', '4'),
+            ('down', '3'), ('up', '3'), ('down', '4'), ('up', '4'), ('down', 'e'), ('up', 'e'),
         ])
 
-    def test_gray_buttons_leave_once_without_retrying_the_four_refill_rounds(self):
-        gray = frame()
-        result = self.play([gray, gray, frame(panel=False, yellow=False)])
-        self.assertIn('-stock-partial-', result)
-        self.assertEqual(self.events, [('tap', 'r')])
+    def test_refill_the_game_did_not_accept_is_pressed_again(self):
+        # 草莓、油豆腐的进度条在涨，蓝莓的一直不动：0.5 秒后补按 4，涨起来以后就不再按。
+        lit = frame('3', '4', 'e')
+        waiting = [frame('3', '4', 'e', levels={'3': .1 * n, 'e': .1 * n}) for n in range(1, 7)]
+        started = [frame('3', '4', 'e', levels={'3': .9, '4': .1 * n, 'e': .9}) for n in range(1, 6)]
+        self.play([lit, lit, *waiting, *started, frame(panel=False), frame(panel=False, yellow=False)])
+        self.assertEqual(self.refill_keys().count(('down', '4')), 2)
+        self.assertNotIn(('tap', 'r'), self.refill_keys())
 
-    def test_button_that_stays_lit_does_not_block_for_four_rounds(self):
-        stuck = frame('e')
-        result = self.play([stuck] * 5 + [frame(panel=False, yellow=False)])
+    def test_nothing_to_refill_leaves_with_a_single_r(self):
+        gray = frame()
+        result = self.play([gray] * 14 + [frame(panel=False, yellow=False)])
         self.assertIn('-stock-partial-', result)
-        self.assertEqual(self.events, [('down', 'e'), ('up', 'e'), ('tap', 'r')])
+        self.assertEqual(self.refill_keys(), [('tap', 'r')])
+
+    def test_refill_that_never_starts_gives_up_after_eight_seconds_without_toggling(self):
+        stuck = frame('4')
+        result = self.play([stuck] * 200)
+        self.assertIn('-retry-restock', result)
+        presses = self.refill_keys().count(('down', '4'))
+        self.assertGreater(presses, 5)
+        self.assertLess(presses, 20)
+        self.assertNotIn(('tap', 'r'), self.refill_keys())
 
     def test_interruption_releases_each_held_key(self):
         result = self.play([frame('3', '4', 'e')] * 2, fail_key='4')
         self.assertIn('-retry-restock', result)
-        self.assertEqual(self.events, [('down', '3'), ('down', '4'), ('up', '4'), ('up', '3')])
+        self.assertEqual(self.refill_keys(), [('down', '3'), ('up', '3'), ('down', '4'), ('up', '4')])
         self.assertFalse(self.held)
+
+    def test_mixer_keeps_running_while_restocking(self):
+        # 实测证明补货排队和长按 1 无关，补货时不松开搅拌，免得白白耽误冰淇淋。
+        cooking = frame(panel=False, yellow=False)
+        rising = [frame('3', '4', 'e', levels={'3': x, '4': x, 'e': x}) for x in (.3, .6)]
+        final = frame(panel=False, yellow=False, full=True)
+        self.play([cooking, frame('3', '4', 'e'), *rising, frame(panel=False), final], start=5.)
+        self.assertEqual(self.events[0], ('down', '1'))
+        refill = self.events.index(('down', '3'))
+        self.assertNotIn(('up', '1'), self.events[:refill])
+
+    def test_empty_basket_is_not_reported_as_fully_stocked(self):
+        # 回到制作页后，空蓝莓筐的竹编颜色和满进度条一样是金黄色，不能据此判定补满。
+        image = frame(panel=False, yellow=False, full=True)
+        with patch.object(kitchen, '_stock_ratios', return_value=(.70, 0., .50)):
+            self.assertFalse(kitchen._restock_full(kitchen._rgb(image)))
+        with patch.object(kitchen, '_stock_ratios', return_value=(.70, .60, .50)):
+            self.assertTrue(kitchen._restock_full(kitchen._rgb(image)))

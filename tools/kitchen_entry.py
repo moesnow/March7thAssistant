@@ -30,6 +30,10 @@ EARLY_AVAILABLE = (.724, .836, .793, .866)
 MAP_TITLE = (.72, .10, .98, .18)
 MAP_TRACK = (.73, .885, .835, .945)
 MAP_TELEPORT = (.84, .885, .965, .95)
+# 终局后的地图页：标题变成「神的甜品店」，传送按钮加宽到整行。
+THEME_MAP_TELEPORT = (.765, .875, .955, .925)
+# 大世界里靠近可交互对象时，角色右侧出现的「F + 名称」提示。
+WORLD_PROMPT = (.59, .545, .86, .595)
 NEAR_TITLE = (.04, .25, .28, .31)
 NEAR_OBJECTIVE = (.04, .33, .22, .39)
 CHAT_TITLE = (.03, .02, .12, .08)
@@ -45,6 +49,8 @@ ENTRY_NAMES = {
     'locked': '欢闹厨房（可提前解锁）', 'participate': '欢闹厨房（前往参与）',
     'teleport': '欢闹厨房地图传送', 'near-kitchen': '欢闹厨房门前',
     'chat-dialog': '游戏聊天窗口', 'confirm': '提前解锁确认框',
+    'theme-teleport': '神的甜品店地图传送', 'talk-prince': '幻太子对话提示',
+    'start-business': '神的甜品店开始营业提示',
 }
 
 
@@ -88,10 +94,18 @@ def inspect_entry(image: Image.Image) -> EntryView:
     """只看这一帧。通用解锁弹窗的归属由调用方从上一动作核实。"""
     if '聊天对话' in _read_label(image, CHAT_TITLE) and '发起聊天' in _read_label(image, CHAT_CONTACT):
         return EntryView('chat-dialog', (.972, .067))
+    world = _is_world(image)
+    if world:
+        # 交互提示优先：终局任务「和幻太子聊聊」时左上角仍显示欢闹厨房，但此时应该先按 F 对话。
+        prompt = _read_label(image, WORLD_PROMPT)
+        if '幻太子' in prompt:
+            return EntryView('talk-prince')
+        if '开始营业' in prompt:
+            return EntryView('start-business')
     if ('欢闹厨房' in _read_label(image, NEAR_TITLE)
             and '前往任务目标' in _read_label(image, NEAR_OBJECTIVE)):
         return EntryView('near-kitchen')
-    if _is_world(image):
+    if world:
         return EntryView('world')
     if _read_label(image, JOURNAL) == '旅情事记' and _read_label(image, EVENTS) == '活动札记':
         if '欢闹厨房' in _read_label(image, DETAIL_TITLE):
@@ -107,6 +121,8 @@ def inspect_entry(image: Image.Image) -> EntryView:
     if (_read_label(image, DIALOG_TITLE) == '提前解锁' and _read_label(image, DIALOG_CANCEL) == '取消'
             and _read_label(image, DIALOG_CONFIRM) == '解锁'):
         return EntryView('confirm', (.612, .688))
+    if '神的甜品店' in _read_label(image, MAP_TITLE) and '传送' in _read_label(image, THEME_MAP_TELEPORT):
+        return EntryView('theme-teleport', (.86, .9))
     if ('欢闹厨房' in _read_label(image, MAP_TITLE) and '停止追踪' in _read_label(image, MAP_TRACK)
             and '传送' in _read_label(image, MAP_TELEPORT)):
         return EntryView('teleport', (.91, .918))
@@ -184,6 +200,35 @@ def _approach_kitchen(snapshot):
         raise _PageActionUnconfirmed('未发送进入厨房的 F 按键')
 
 
+def _press(snapshot, key, seconds, what):
+    import win32gui
+    from module.automation import auto
+
+    if win32gui.GetForegroundWindow() != snapshot[0]:
+        raise GameNotForeground(f'{what}前游戏窗口失焦')
+    if auto.press_key(key, wait_time=seconds) is False:
+        from tools.kitchen_flow import _PageActionUnconfirmed
+        raise _PageActionUnconfirmed(f'未发送{what}的 {key.upper()} 按键')
+
+
+def _talk_to_prince(snapshot, log, max_seconds=90):
+    """按 F 和幻太子对话，一直点对白（有选项时点较靠前的一项）直到回到大世界。"""
+    from tools.kitchen_flow import _click
+
+    _press(snapshot, 'f', .08, '和幻太子对话')
+    deadline = time.monotonic() + max_seconds
+    time.sleep(1.5)
+    while time.monotonic() < deadline:
+        snapshot = capture_game()
+        if _is_world(snapshot[1][0]):
+            log('幻太子对话结束')
+            return snapshot
+        # 对白和选项共用这个位置：有选项时选中较靠前的一项，没有选项时推进对白。
+        _click(snapshot, (.75, .625))
+        time.sleep(1.2)
+    raise RuntimeError('幻太子对话超过 90 秒仍未结束，已停止操作')
+
+
 def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=110, resume_story=False):
     """从大世界、活动札记或已打开的厨房接管，返回已确认的厨房页面。"""
     from tools.kitchen_flow import _PageActionUnconfirmed, _click, _current_page, _drag
@@ -229,6 +274,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
     last_input = {}
     unlock_until = None
     entered = False
+    theme_arrived = False
+    theme_steps = 0
     sequence = 0
     unseen_since = None
     while time.monotonic() < deadline:
@@ -236,6 +283,9 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             raise GameNotForeground('游戏窗口发生变化，已停止活动入口操作')
         image = snapshot[1][0]
         view = inspect_entry(image)
+        if theme_arrived and view.kind == 'near-kitchen':
+            # 传送到神的甜品店后统一用「向前走直到出现提示」，不受「走近厨房」两次上限影响。
+            view = EntryView('world')
         now = time.monotonic()
         action = None
         gesture = None
@@ -255,8 +305,37 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             action = '确认解锁'
         elif view.kind == 'world':
             unlock_until = None
-            if not entered:
+            if theme_arrived:
+                # 终局后传送到「神的甜品店」门口：往前走，直到出现幻太子或「开始营业吧」的提示。
+                if theme_steps >= 12:
+                    _save_sample(image, directory / 'theme-walk-stalled.jpg')
+                    raise RuntimeError('传送到神的甜品店后往前走了 12 步仍没有出现交互提示，已保留截图')
+                theme_steps += 1
+                log(f'神的甜品店：向前走（第 {theme_steps} 步）')
+                try:
+                    _press(snapshot, 'w', .45, '向前走')
+                except GameNotForeground as error:
+                    snapshot = recover_game(error)
+                    continue
+                time.sleep(.3)
+            elif not entered:
                 action = '打开活动札记'
+        elif view.kind == 'talk-prince':
+            sequence += 1
+            _save_sample(image, directory / f'entry-{sequence:02}.jpg')
+            log('活动入口：和幻太子对话')
+            try:
+                snapshot = _talk_to_prince(snapshot, log)
+            except GameNotForeground as error:
+                snapshot = recover_game(error)
+            theme_steps = 0
+            continue
+        elif view.kind == 'start-business':
+            action = '开始营业'
+        elif view.kind == 'theme-teleport':
+            entered = True
+            theme_arrived = True
+            action = '传送到神的甜品店'
         elif view.kind == 'events':
             unlock_until = None
             entered = False
@@ -308,6 +387,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                         _open_journal(snapshot)
                     elif action == '走近厨房':
                         _approach_kitchen(snapshot)
+                    elif action == '开始营业':
+                        _press(snapshot, 'f', .08, '开始营业')
                     else:
                         _click(snapshot, view.point)
                 except GameNotForeground as error:
@@ -323,7 +404,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                     foreground_lost_since = None
                     if action == '立即解锁':
                         unlock_until = time.monotonic() + 14
-                    elif action in ('确认解锁', '前往参与', '确认传送', '走近厨房'):
+                    elif action in ('确认解锁', '前往参与', '确认传送', '走近厨房', '传送到神的甜品店', '开始营业'):
                         entered = True
                 last_input[action] = time.monotonic()
                 time.sleep(.65)
