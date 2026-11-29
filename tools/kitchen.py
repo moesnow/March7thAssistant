@@ -879,6 +879,30 @@ def _parfait_fruit(rgb: np.ndarray) -> tuple[bool, bool]:
     return bool(red.mean() > .30), bool(blue.mean() > .18)
 
 
+def _parfait_full_fruit(rgb: np.ndarray) -> tuple[bool, bool]:
+    # 水果从盘后往前摆。每种水果放足时，最后一份会填到盘子前沿。
+    red = cv2.cvtColor(rgb[623:638, 635:663], cv2.COLOR_RGB2HSV)
+    h, s, v = red.transpose(2, 0, 1)
+    strawberry = ((h < 14) | (h > 165)) & (s > 130) & (v > 92)
+    blue = cv2.cvtColor(rgb[629:638, 675:688], cv2.COLOR_RGB2HSV)
+    h, s, v = blue.transpose(2, 0, 1)
+    blueberry = (h >= 96) & (h <= 132) & (s >= 96) & (v < 225)
+    return bool(strawberry.mean() > .38), bool(blueberry.mean() > .14)
+
+
+def _parfait_has_badge(rgb: np.ndarray) -> bool:
+    # 空格生效后，冰淇淋上方会出现带深色描边的浅色标牌。飞向盘子的标牌还不能出餐。
+    patch = rgb[530:559, 667:706]
+    h, s, v = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV).transpose(2, 0, 1)
+    cream = (h < 31) & (s < 104) & (v > 187)
+    if cream.mean() > .21 and (v < 137).mean() > .07:
+        return True
+    # 首关备餐教学的青色高亮会给白巧牌染色，轮廓和牌上的图案仍然可见。
+    gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY).astype(np.int16)
+    return bool((np.abs(np.diff(gray, axis=1)) > 15).mean() > .28
+                and (np.abs(np.diff(gray, axis=0)) > 15).mean() > .30)
+
+
 def _finished_prep_recipe(image: PixelFrame) -> Recipe | None:
     rgb = _rgb(image)
     if not _tofu_plate_state(rgb)[0]:
@@ -1235,29 +1259,73 @@ def run_shift(
         return wait_for(lambda _: check(latest_rgb), error, seconds)
 
     def restock(image):
+        from contextlib import ExitStack
+        import pyautogui
+
+        def panel_visible(rgb):
+            # 自动切回制作时，黄色切换图标会多留几帧，补货区下沿的白色虚线先消失。
+            strip = rgb[690:702, 930:1260].astype(np.int16)
+            white = (strip.min(axis=2) > 220) & (np.ptp(strip, axis=2) < 31)
+            return white.mean(axis=1).max() > .32
+
+        def lit_buttons(rgb):
+            result = []
+            for name, box in REFILL_BUTTONS:
+                left, top, right, bottom = box
+                dark = rgb[top:bottom, left:right].max(axis=2) < 145
+                # 只识别黄色按钮中央的深色加号，避免把金色豆腐和果篮当作按钮。
+                if (dark[9:25, 20:24].mean() > .78 and dark[17:22, 10:34].mean() > .78
+                        and _gold_ratio(rgb, box) >= .35):
+                    result.append(name)
+            return result
+
         refill_started = time.monotonic()
         if not _is_restock_mode(latest_rgb):
             keys("r")
             image = wait_for_pixels(_is_restock_mode, "没有切换到补货模式", 1)
+        if not panel_visible(latest_rgb):
+            image = wait_for_pixels(lambda rgb: panel_visible(rgb) or not _is_restock_mode(rgb), "补货界面没有稳定显示", 1)
         for _ in range(4):
-            for name, button in REFILL_BUTTONS:
-                if not _is_restock_mode(latest_rgb):
-                    break
-                if _gold_ratio(latest_rgb, button) >= .35:
-                    keys(name)
-                    image = refresh()[0]
-            if not _is_restock_mode(latest_rgb):
+            if not _is_restock_mode(latest_rgb) or not panel_visible(latest_rgb):
                 break
-            time.sleep(.12)
+            buttons = lit_buttons(latest_rgb)
+            if not buttons:
+                # 按钮若正切换颜色，只多取一帧；仍全灰就回到制作。
+                time.sleep(.05)
+                image = refresh()[0]
+                if not _is_restock_mode(latest_rgb) or not panel_visible(latest_rgb):
+                    break
+                buttons = lit_buttons(latest_rgb)
+                if not buttons:
+                    break
+            if cooking_assisted or latest_supply_orders:
+                raise StepUnconfirmed("当前需要出餐，已暂停补货")
+            with ExitStack() as held:
+                for name in buttons:
+                    pause_ctl.check_stop()
+                    if pause_ctl.is_paused():
+                        raise StepUnconfirmed("游戏操作已暂停，补货将在恢复后重新确认")
+                    if win32gui.GetForegroundWindow() != hwnd:
+                        raise GameNotForeground("补货时游戏窗口不在前台")
+                    held.callback(pyautogui.keyUp, name, _pause=False)
+                    try:
+                        pyautogui.keyDown(name, _pause=False)
+                    except OSError as error:
+                        raise StepUnconfirmed(f"未能按下补货键 {name.upper()}，将重新识别库存") from error
+                time.sleep(.05)
+            time.sleep(.055)
             image = refresh()[0]
         if _is_restock_mode(latest_rgb):
-            # 某个补货键暂时不可用时，退出补货继续使用手头库存。
-            keys("r")
+            if panel_visible(latest_rgb):
+                keys("r")
             image = wait_for_pixels(lambda rgb: not _is_restock_mode(rgb), "暂时无法回到制作模式", 1)
         red, blue, tofu = _stock_ratios(latest_rgb)
-        status = "stocked" if red >= .64 and blue >= .85 and tofu >= .48 else "stock-partial"
+        # 满货特效会短时遮住食材，三个库存条同时点满也能确认补满。
+        bars = ((906, 524, 1015, 538), (1096, 524, 1209, 538), (895, 355, 1008, 369))
+        full = (red >= .64 and blue >= .85 and tofu >= .48) or all(_gold_ratio(latest_rgb, bar) > .90 for bar in bars)
+        status = "stocked" if full else "stock-partial"
         record(f"{status}-{time.monotonic() - refill_started:.2f}s", image)
-        return status == "stocked"
+        return full
 
     parfait_stage = None
     parfait_started = parfait_after = parfait_deadline = 0.0
@@ -1271,7 +1339,7 @@ def run_shift(
             if parfait_stage is None:
                 if (
                     not start or ready is not None or not available("make") or _is_restock_mode(latest_rgb)
-                    or _pink_ratio(latest_rgb, ICE_CREAM_TRAY) < .11
+                    or (_pink_ratio(latest_rgb, ICE_CREAM_TRAY) < .11 and _pink_area(latest_rgb, PARFAIT_PLATE) < .20)
                     or (third and _has_prep_ingredients(latest_rgb))
                 ):
                     return
@@ -1282,28 +1350,41 @@ def run_shift(
                 parfait_stage = "scoop"
                 parfait_deadline = time.monotonic() + 2
             elif parfait_stage == "scoop" and _pink_ratio(latest_rgb, PARFAIT_PLATE) >= .20:
-                # 一种水果漏按仍可放另一种，下一帧按盘面只补缺少的水果。
-                keys(*(("3", "4") if third else ("3", "3", "4", "4")), independent=True)
+                # 新号第一关每次只能放一份；后续升级能一次放更多。实际是否放足由盘面确认。
+                portions = 3 if target == 400 else (1 if third else 2)
+                red, blue = _parfait_full_fruit(latest_rgb)
+                fruit_keys = []
+                if not red:
+                    fruit_keys.extend(["3"] * portions)
+                if not blue:
+                    fruit_keys.extend(["4"] * portions)
+                keys(*fruit_keys, independent=True)
                 parfait_stage = "fruit"
                 parfait_after = time.monotonic() + .35
                 parfait_deadline = parfait_after + 2
-            elif parfait_stage in ("fruit", "fruit-retry"):
-                red, blue = _parfait_fruit(latest_rgb)
+            elif parfait_stage == "fruit":
+                red, blue = _parfait_full_fruit(latest_rgb)
                 if red and blue and _finished_prep_recipe(latest_rgb) == PARFAIT:
                     keys("space")
                     parfait_stage = "finish"
-                    parfait_after = time.monotonic() + .10
-                    parfait_deadline = parfait_after + 2
-                elif parfait_stage == "fruit" and now >= parfait_after and red != blue:
-                    keys("4" if red else "3")
-                    parfait_stage = "fruit-retry"
-                    parfait_deadline = time.monotonic() + 2
+                    parfait_after = time.monotonic() + .65
+                    parfait_deadline = parfait_after + 1.5
                 elif now >= parfait_deadline:
-                    raise StepUnconfirmed("芭菲盘内未确认草莓和蓝莓")
-            elif parfait_stage == "finish" and now >= parfait_after and _finished_prep_recipe(latest_rgb) == PARFAIT:
-                ready = PARFAIT
-                parfait_stage = None
-                record(f"parfait-{now - parfait_started:.2f}s", image)
+                    raise StepUnconfirmed("芭菲盘前沿仍缺草莓或蓝莓")
+                elif now >= parfait_after and not (red and blue):
+                    missing = [key for key, full in (("3", red), ("4", blue)) if not full]
+                    keys(*missing, independent=True)
+                    parfait_after = time.monotonic() + .40
+            elif parfait_stage in ("finish", "retry-finish"):
+                if _parfait_has_badge(latest_rgb) and _pink_ratio(latest_rgb, PARFAIT_PLATE) >= .20:
+                    ready = PARFAIT
+                    parfait_stage = None
+                    record(f"parfait-{now - parfait_started:.2f}s", image)
+                elif now >= parfait_deadline:
+                    raise StepUnconfirmed("空格后未看到盘中标牌，暂缓出餐")
+                elif parfait_stage == "finish" and now >= parfait_after:
+                    keys("space")
+                    parfait_stage = "retry-finish"
             elif now >= parfait_deadline:
                 raise StepUnconfirmed(f"芭菲制作等待超时（{parfait_stage}）")
         except StepUnconfirmed as error:
@@ -1319,6 +1400,8 @@ def run_shift(
 
     def prep_matches(image, recipe):
         rgb = latest_rgb if latest_snapshot is not None and latest_snapshot[0] is image else _rgb(image)
+        if recipe == PARFAIT and not _parfait_has_badge(rgb):
+            return False
         if _finished_prep_recipe(rgb) == recipe:
             return True
         if not isinstance(recipe, tuple) or mixed_contents is None or recipe != mixed_contents[0]:
@@ -1610,6 +1693,7 @@ def run_shift(
         record(step, image)
 
     retry_after = {}
+    plate_failures = Counter()
 
     def available(action):
         return time.monotonic() >= retry_after.get(action, 0)
@@ -1816,6 +1900,10 @@ def run_shift(
                         None,
                     )
                 recovered = _finished_prep_recipe(latest_rgb)
+                if (recovered is None and resumable_recipe is None and _pink_area(latest_rgb, PARFAIT_PLATE) >= .20
+                        and any(_parfait_full_fruit(latest_rgb)) and any(_parfait_fruit(latest_rgb))):
+                    # 只有一侧水果放齐时，也能从半盘接回芭菲制作。
+                    recovered = PARFAIT
                 if resumable_recipe is None and recovered is not None:
                     if recovered == PARFAIT or recovered in ordered_recipes or (
                         recovered == TRIPLE_FISH and fish_reserve_needed
@@ -1826,7 +1914,18 @@ def run_shift(
                 if needs_finish or resumable_recipe is not None:
                     blocked_plate = False
                     idle_plate_since = 0.0
-                    if needs_finish and available("finish"):
+                    if needs_finish and recovered == PARFAIT:
+                        if _parfait_has_badge(latest_rgb):
+                            ready = PARFAIT
+                        elif available("make"):
+                            red_full, blue_full = _parfait_full_fruit(latest_rgb)
+                            red_stock, blue_stock, _ = _stock_ratios(latest_rgb)
+                            if (red_full or red_stock >= .18) and (blue_full or blue_stock >= .28):
+                                # 从盘内现有的水果接回。缺货时让本轮继续调度补货。
+                                parfait_stage = "fruit"
+                                parfait_started = parfait_after = time.monotonic()
+                                parfait_deadline = parfait_started + 2
+                    elif needs_finish and available("finish"):
                         if attempt("finish", "finish", keys, "space", retry_delay=1):
                             ready = recovered
                             retry_after["finish"] = time.monotonic() + .5
@@ -1863,6 +1962,14 @@ def run_shift(
                         ready = None
                 elif ready and _pink_ratio(latest_rgb, PARFAIT_PLATE) < .20:
                     ready = None
+            # 换顾客不会使原盘变成另一盘。餐品离开原位后，新盘才重新获得重试次数。
+            if plate_failures:
+                visible_sources = {("plate", _counter_position(p.x), p.recipe) for p in stored}
+                if ready is not None:
+                    visible_sources.add(("plate", -1, ready))
+                for source in plate_failures.keys() - visible_sources:
+                    del plate_failures[source]
+                    retry_after.pop(source, None)
             special_plate = preparing or (ready if ready != PARFAIT else None)
             if special_plate is not None and special_plate not in ordered_recipes and not (
                 special_plate == TRIPLE_FISH and fish_reserve_needed
@@ -1973,7 +2080,9 @@ def run_shift(
                 prep_available and desired is not None and desired != PARFAIT
                 and _is_plated(desired) and available("make") and not combination_waiting
             )
-            make_parfait_now = start_parfait and available("make") and tray_has_scoop
+            make_parfait_now = start_parfait and available("make") and (
+                tray_has_scoop or _pink_area(latest_rgb, PARFAIT_PLATE) >= .20
+            )
             refill_grill = (
                 second and "empty" in grill and available("grill")
                 and (not third or not _has_prep_ingredients(latest_rgb) or not cooked_fish)
@@ -1996,12 +2105,18 @@ def run_shift(
                 for order in groups[slot]:
                     if order.recipe == UNKNOWN_PLATE:
                         continue
+                    source = None
                     if _is_plated(order.recipe):
-                        plate = next((plate for plate in stored if plate.recipe == order.recipe), None)
-                        if ready == order.recipe and (plate is None or order.recipe != PARFAIT):
-                            start = PREP_PLATE
+                        plate = next((p for p in stored if p.recipe == order.recipe
+                                      and available(("plate", _counter_position(p.x), p.recipe))), None)
+                        prep = ("plate", -1, order.recipe)
+                        if ready == order.recipe and available(prep) and (plate is None or order.recipe != PARFAIT):
+                            start, source = PREP_PLATE, prep
+                        elif plate is not None:
+                            start = (plate.x, plate.y)
+                            source = ("plate", _counter_position(plate.x), plate.recipe)
                         else:
-                            start = (plate.x, plate.y) if plate else None
+                            start = None
                     elif order.recipe == "鲷鱼烧":
                         keep = fish_to_keep
                         if slot == focused_slot and preparing is None and (
@@ -2028,6 +2143,9 @@ def run_shift(
                         delivered += 1
                         if order.recipe == "鲷鱼烧":
                             cooked_fish.discard(ready_fish)
+                        if source is not None:
+                            plate_failures.pop(source, None)
+                            retry_after.pop(source, None)
                         if start == PREP_PLATE:
                             ready = None
                             scoop_count = 0
@@ -2040,6 +2158,21 @@ def run_shift(
                                 focused_slot = None
                             if single_order:
                                 return True
+                    elif source is not None:
+                        if start == PREP_PLATE and order.recipe == PARFAIT and not cooking_assisted and not _parfait_has_badge(latest_rgb):
+                            ready = None
+                            if _pink_ratio(latest_rgb, PARFAIT_PLATE) >= .20:
+                                parfait_stage = "fruit"
+                                parfait_started = parfait_after = time.monotonic()
+                                parfait_deadline = parfait_started + 2
+                            log_progress("recheck-parfait", "原盘未见白巧牌，返回制作")
+                        else:
+                            plate_failures[source] += 1
+                            attempts = plate_failures[source]
+                            delay = (.8, 2.5, float("inf"))[min(attempts, 3) - 1]
+                            retry_after[source] = time.monotonic() + delay
+                            if attempts == 3:
+                                log_progress("hold-plate", "同一原位的餐品交付三次未确认，等待盘面变化")
                     handled = True
                     break
                 if handled:

@@ -11,7 +11,7 @@ from tools import kitchen, kitchen_fish
 class ParfaitRound:
     """一位顾客的一局。用模拟的游戏截图和键盘回执驱动正式经营入口。"""
 
-    def __init__(self, *, missed=None, rejected=None, delayed=None, prepared=False, empty_tray=False):
+    def __init__(self, *, missed=None, rejected=None, delayed=None, prepared=False, empty_tray=False, fruit_needed=1):
         self.now = 0.
         self.missed = missed
         self.rejected = rejected
@@ -20,6 +20,12 @@ class ParfaitRound:
         self.next_frame_delay = .12
         self.keys = []
         self.plate = {'tab', '2', '3', '4'} if prepared else set()
+        self.fruit_needed = fruit_needed
+        self.fruit = {key: fruit_needed if prepared else 0 for key in ('3', '4')}
+        self.badge_at = 0.
+        self.badge_delay = .22
+        self.premature_drags = 0
+        self.customers = (kitchen.Order(.48, .32),)
         self.served = False
         self.grill_empty = 0
         self.blocked_pickups = 0
@@ -47,6 +53,12 @@ class ParfaitRound:
             image.paste((190, 72, 56), (597, 562, 630, 629))
         if '4' in self.plate:
             image.paste((50, 94, 170), (687, 566, 704, 605))
+        if '3' in self.plate and self.fruit['3'] >= self.fruit_needed:
+            image.paste((190, 42, 34), (631, 621, 668, 641))
+        if '4' in self.plate and self.fruit['4'] >= self.fruit_needed:
+            image.paste((50, 94, 170), (674, 627, 690, 641))
+        if 'space' in self.plate and self.now >= self.badge_at:
+            image.paste((221, 208, 190), (670, 533, 696, 553))
         if self.overlay_frames and '2' in self.plate:
             image.paste((220, 220, 220), (320, 240, 960, 416))
             image.paste((39, 39, 39), (320, 416, 960, 480))
@@ -62,6 +74,12 @@ class ParfaitRound:
         if key == self.missed:
             self.missed = None
         else:
+            if key in self.fruit:
+                self.fruit[key] = min(self.fruit_needed, self.fruit[key] + 1)
+            if key == 'space' and min(self.fruit.values()) < self.fruit_needed:
+                return True   # 游戏收到了空格，但配料不足时不允许放入标牌。
+            if key == 'space' and key not in self.plate:
+                self.badge_at = self.now + self.badge_delay
             self.plate.add(key)
             if key == 'q':
                 self.grill_empty -= 1
@@ -73,7 +91,10 @@ class ParfaitRound:
         return True
 
     def drag(self, start, end, **kwargs):
-        if start == kitchen.PREP_PLATE and {'2', '3', '4', 'space'} <= self.plate:
+        if start == kitchen.PREP_PLATE:
+            if 'space' not in self.plate or self.now < self.badge_at:
+                self.premature_drags += 1
+                return True
             self.served = True
             self.plate.clear()
         return True
@@ -92,7 +113,7 @@ class ParfaitRound:
             self.plate.clear()
         self.holding = self.at_bin = False
 
-    def play(self, third):
+    def play(self, third, target=800):
         window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
         auto = Mock(press_key=self.press, drag_mouse=self.drag, _window_points=lambda *points: points,
                     mouse_down=self.pickup, mouse_move=self.move, input_handler=Mock(mouse_up=self.release))
@@ -109,11 +130,11 @@ class ParfaitRound:
             kitchen, capture_game=self.screenshot, time=SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep),
             _read_label=lambda image, box: labels.get(box, ''), _save_sample=Mock(), _in_service=lambda rgb: True,
             _stock_ratios=lambda rgb: (1, 1, 1),
-            _recognize_parfaits=lambda hsv: () if self.served or self.grill_empty else (kitchen.Order(.48, .32),),
+            _recognize_parfaits=lambda hsv: () if self.served or self.grill_empty else self.customers,
             _discard_target=lambda image: (.9, .82) if self.holding else None,
         )):
             return kitchen.run_shift(MagicMock(), single_order=True, second=bool(self.grill_empty), third=third,
-                                     target=800)
+                                     target=target)
 
 
 class KitchenProductionTests(unittest.TestCase):
@@ -121,6 +142,47 @@ class KitchenProductionTests(unittest.TestCase):
         game = ParfaitRound()
         self.assertTrue(game.play(third=False))
         self.assertEqual(game.keys, ['tab', '2', '3', '3', '4', '4', 'space'])
+
+    def test_inaugural_recipe_fills_both_front_rows_before_badge_and_delivery(self):
+        game = ParfaitRound(fruit_needed=3)
+        self.assertTrue(game.play(third=False, target=400))
+        self.assertEqual(game.keys, ['tab', '2', '3', '3', '3', '4', '4', '4', 'space'])
+        self.assertEqual(game.premature_drags, 0)
+
+    def test_inaugural_lost_portion_only_replenishes_the_unfinished_side(self):
+        game = ParfaitRound(fruit_needed=3, missed='3')
+        self.assertTrue(game.play(third=False, target=400))
+        self.assertEqual(game.keys[-2:], ['3', 'space'])
+        self.assertEqual(game.keys.count('4'), 3)
+        self.assertEqual(game.premature_drags, 0)
+
+    def test_recovered_mixed_fruit_plate_finishes_missing_fruit_then_the_badge(self):
+        game = ParfaitRound(fruit_needed=3, prepared=True)
+        game.fruit['3'] = 2
+        self.assertTrue(game.play(third=True))
+        self.assertEqual(game.keys, ['3', 'space'])
+        self.assertEqual(game.premature_drags, 0)
+
+    def test_recovered_plate_with_one_fruit_keeps_its_scoop_and_completes_the_other_side(self):
+        game = ParfaitRound(prepared=True, fruit_needed=3)
+        game.fruit['4'] = 0
+        game.plate.remove('4')
+        self.assertTrue(game.play(third=True))
+        self.assertEqual(game.keys, ['4', '4', '4', 'space'])
+        self.assertEqual(game.premature_drags, 0)
+
+    def test_only_retry_space_when_fruit_is_full_but_the_badge_is_missing(self):
+        game = ParfaitRound(missed='space')
+        self.assertTrue(game.play(third=True))
+        self.assertEqual(game.keys, ['tab', '2', '3', '4', 'space', 'space'])
+        self.assertEqual(game.premature_drags, 0)
+
+    def test_recovered_badged_plate_can_go_straight_to_the_guest(self):
+        game = ParfaitRound(prepared=True)
+        game.plate.add('space')
+        self.assertTrue(game.play(third=True))
+        self.assertEqual(game.keys, [])
+        self.assertEqual(game.premature_drags, 0)
 
     def test_retries_only_the_missing_fruit(self):
         for missing in ('3', '4'):
@@ -181,6 +243,15 @@ class KitchenProductionTests(unittest.TestCase):
         self.assertTrue(game.play(third=True))
         self.assertEqual(game.pickups, 3)
         self.assertEqual(game.keys, ['tab', '2', '3', '4', 'space'])
+
+    def test_an_unchanged_plate_stops_after_three_drags_across_two_customers(self):
+        game = ParfaitRound()
+        game.customers = (kitchen.Order(.27, .32), kitchen.Order(.48, .32))
+        game.drag = Mock(return_value=True)  # 输入已送达，顾客没有收下，原盘也没有变化。
+        with self.assertRaisesRegex(RuntimeError, '营业调试已达到时限'):
+            game.play(third=False)
+        self.assertEqual(game.drag.call_count, 3)
+        self.assertTrue(all(c.args[0] == kitchen.PREP_PLATE for c in game.drag.call_args_list))
 
     def test_bin_retries_back_off_until_the_plate_changes(self):
         retries = kitchen._DiscardRetries()
