@@ -42,6 +42,11 @@ PREP_PLATE = (.515, .841)
 SERVING_COUNTER = (380, 386, 852, 520)
 COUNTER_DROPS = ((.365, .645), (.49, .645), (.615, .645))
 CUSTOMER_CENTERS = (.268, .481, .694, .907)
+BULK_TRAYS = {
+    "整筐草莓": (.748, .835),
+    "整筐蓝莓": (.901, .835),
+    "整盘油豆腐": (.744, .638),
+}
 PARFAIT = "标准芭菲"
 TRIPLE_FISH = (FISH, FISH, FISH)
 TRIPLE_TOFU = "豆豆豆"
@@ -217,8 +222,8 @@ def _in_service(rgb: np.ndarray) -> bool:
 
 def _has_wide_order(rgb: np.ndarray) -> bool:
     # 终局同一个顾客的横排订单占用多个普通顾客栏，倒计时的位置为空。
-    card = rgb[156:308, 600:1005]
-    if (card.min(axis=2) > 192).mean() <= .72:
+    card = rgb[156:308, 600:885]
+    if (card.min(axis=2) > 192).mean() <= .67:
         return False
     hue, saturation, _ = cv2.cvtColor(rgb[540:638, 390:545], cv2.COLOR_RGB2HSV).transpose(2, 0, 1)
     return bool(((hue > 92) & (hue < 132) & (saturation > 60)).mean() > .60)
@@ -226,6 +231,24 @@ def _has_wide_order(rgb: np.ndarray) -> bool:
 
 def _wide_order_customer(orders: tuple[Order, ...]) -> tuple[Order, ...]:
     return tuple(Order(CUSTOMER_CENTERS[1], order.y, order.recipe) for order in orders)
+
+
+def _bulk_tray_orders(hsv: np.ndarray) -> tuple[Order, ...]:
+    orders = []
+    for index, (x, recipe) in enumerate(zip((639, 739, 840), BULK_TRAYS)):
+        hue, saturation, value = hsv[192:268, x - 34:x + 34].transpose(2, 0, 1)
+        checked = (hue >= 66) & (hue <= 91) & (saturation >= 70) & (value >= 135)
+        if checked[22:52, 15:53].mean() > .10:
+            continue
+        if index == 0:
+            ingredient = ((hue < 10) | (hue > 167)) & (saturation > 132) & (value >= 110)
+        elif index == 1:
+            ingredient = (hue >= 95) & (hue <= 132) & (saturation > 100) & (value >= 105)
+        else:
+            ingredient = (hue >= 10) & (hue <= 36) & (saturation >= 116) & (value >= 155)
+        if ingredient.mean() > (.44 if index == 2 else .40):
+            orders.append(Order(CUSTOMER_CENTERS[1], 230 / REFERENCE_HEIGHT, recipe))
+    return tuple(orders)
 
 
 def is_open_kitchen(image: Image.Image) -> bool:
@@ -902,7 +925,8 @@ def run_shift(
             if other != hwnd:
                 raise RuntimeError("游戏窗口已变化，已停止输入")
             rgb = _rgb(frame[0])
-            if _in_service(rgb) or (wide_order and _has_wide_order(rgb)):
+            untimed = wide_order and (_has_wide_order(rgb) or _is_assisted_cooking(frame[0], rgb))
+            if _in_service(rgb) or untimed:
                 if first_missing is not None:
                     log_progress("service-resumed", "营业画面恢复")
                 latest_snapshot, latest_rgb, latest_capture_at = frame, rgb, captured_at
@@ -937,6 +961,11 @@ def run_shift(
             return orders_read
         rgb = latest_rgb if latest_snapshot is not None and image is latest_snapshot[0] else _rgb(image)
         hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+        if wide_order:
+            trays = _bulk_tray_orders(hsv)
+            if trays or not _has_wide_order(rgb):
+                orders_image, orders_stations, orders_read = image, stations, trays
+                return trays
         orders = _recognize_parfaits(hsv) + _recognize_tofu(hsv)
         if second:
             orders += tuple(Order(x, y, "鲷鱼烧") for x, y in fish_orders(image, hsv=hsv))
@@ -1521,6 +1550,7 @@ def run_shift(
             elif was_making_parfait:
                 advance_parfait(image)
             orders = read_orders(image)
+            bulk_order = any(order.recipe in BULK_TRAYS for order in orders)
             ordered_recipes = {order.recipe for order in orders}
             stored = _counter_stock(image, third, rgb=latest_rgb)
             stocked = {_counter_position(plate.x): plate.recipe for plate in stored}
@@ -1663,7 +1693,7 @@ def run_shift(
                 reserve_recipe = PARFAIT
             desired = demand or reserve_recipe
             prep_available = (
-                not cooking_assisted and ready is None and orphaned_since is None
+                not cooking_assisted and not bulk_order and ready is None and orphaned_since is None
                 and not blocked_plate and parfait_stage is None
             )
             can_start_parfait = prep_available and not fruit_low
@@ -1734,6 +1764,8 @@ def run_shift(
                             keep = 0
                         ready_fish = min(cooked_fish) if len(cooked_fish) > keep else None
                         start = (GRILL_CENTERS[ready_fish] / REFERENCE_WIDTH, .611) if ready_fish is not None else None
+                    elif order.recipe in BULK_TRAYS:
+                        start = BULK_TRAYS[order.recipe]
                     else:
                         start = (.702, .635) if tofu >= .12 else None
                     action = (slot, order.recipe)
@@ -1767,6 +1799,9 @@ def run_shift(
                 if handled:
                     break
             if handled:
+                continue
+            if bulk_order:
+                time.sleep(.12)
                 continue
             if cooking_assisted:
                 surplus = _surplus_counter_plate(stored, orders, ready)

@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image
 
 from tools.kitchen import (
+    BULK_TRAYS,
     COUNTER_DROPS,
     Order,
     PARFAIT,
@@ -17,6 +18,7 @@ from tools.kitchen import (
     TRIPLE_TOFU,
     UNKNOWN_PLATE,
     _counter_fruit,
+    _bulk_tray_orders,
     _counter_plan,
     _counter_stack_fallback,
     _customer_slot,
@@ -91,6 +93,14 @@ class KitchenRecipeTests(unittest.TestCase):
         self.assertTrue(is_open_kitchen(Image.fromarray(rgb)))
         orders = tuple(Order(x, .33) for x in (.50, .58, .66, .74, .82))
         self.assertEqual([_customer_slot(order) for order in _wide_order_customer(orders)], [1] * 5)
+
+    def test_wide_ingredient_order_uses_whole_trays_and_skips_checked_icons(self):
+        hsv = np.full((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), (0, 0, 232), dtype=np.uint8)
+        for x, hue in zip((639, 739, 840), (5, 109, 24)):
+            hsv[194:265, x - 31:x + 31] = (hue, 173, 205)
+        self.assertEqual(tuple(order.recipe for order in _bulk_tray_orders(hsv)), tuple(BULK_TRAYS))
+        hsv[217:240, 624:652] = (79, 130, 200)
+        self.assertEqual(tuple(order.recipe for order in _bulk_tray_orders(hsv)), tuple(BULK_TRAYS)[1:])
 
     def test_blue_plate_with_strawberry_color_still_needs_blueberries(self):
         hsv = np.zeros((134, 170, 3), dtype=np.uint8)
