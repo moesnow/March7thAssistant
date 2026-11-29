@@ -18,9 +18,9 @@ def _hsv(image: Image.Image) -> np.ndarray:
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
 
 
-def fish_orders(image: Image.Image) -> tuple[tuple[float, float], ...]:
+def fish_orders(image: Image.Image, *, hsv: np.ndarray | None = None) -> tuple[tuple[float, float], ...]:
     """返回待交付鲷鱼烧的订单图标中心，坐标按游戏客户区归一化。"""
-    hsv = _hsv(image)
+    hsv = _hsv(image) if hsv is None else hsv
     orange = cv2.inRange(hsv[120:335, 220:1230], (3, 125, 155), (30, 255, 255))
     _, _, regions, _ = cv2.connectedComponentsWithStats(orange)
     result = []

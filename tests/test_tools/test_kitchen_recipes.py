@@ -70,6 +70,20 @@ class KitchenRecipeTests(unittest.TestCase):
         hsv[566:605, 687:696] = (109, 180, 170)
         self.assertEqual(recipe(), PARFAIT)
 
+    def test_prep_recognizes_fish_between_two_tofu_pieces(self):
+        hsv = np.zeros((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), dtype=np.uint8)
+        hsv[529:635, 590:736] = (105, 110, 235)
+        hsv[478:510, 641:688] = (22, 174, 225)
+        hsv[584:620, 641:688] = (22, 150, 205)
+        hsv[534:570, 609:710] = (11, 155, 190)
+
+        def recipe():
+            return _finished_prep_recipe(Image.fromarray(cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)))
+
+        self.assertEqual(recipe(), (TOFU, FISH, TOFU))
+        hsv[478:510, 641:688] = 0
+        self.assertNotEqual(recipe(), (TOFU, FISH, TOFU))
+
     def test_two_ingredients_with_a_scoop_over_tofu(self):
         hsv = np.full((145, 132, 3), (0, 0, 234), dtype=np.uint8)
         hsv[98:136, 45:87] = (19, 190, 245)
