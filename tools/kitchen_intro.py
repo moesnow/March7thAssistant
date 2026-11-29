@@ -8,8 +8,9 @@ import numpy as np
 from PIL import Image
 
 from tools.kitchen import (
-    FRIEND_INTRO_TITLE, MIXER_LABEL, PARFAIT, PREP_PLATE, GameNotForeground, _finished_prep_recipe,
-    _is_restock_mode, _read_label, _recognize_parfaits, _rgb, _stock_ratios, capture_game,
+    FRIEND_INTRO_TITLE, ICE_CREAM_TRAY, MIXER_LABEL, PARFAIT, PREP_PLATE, GameNotForeground, _counter_parfaits,
+    _finished_prep_recipe, _pink_area,
+    _is_restock_mode, _read_label, _recognize_parfaits, _recognize_tofu, _rgb, _stock_ratios, capture_game,
 )
 
 
@@ -18,6 +19,14 @@ PROMPT_MARKS = {
     "hold-mixer": ("长按", "冰淇淋机"),
     "collect-mixer": ("等一段时间", "别的工作"),
     "enter-restock": ("敲醒垃圾糕", "补货"),
+    "opening-restock": ("店员拍打到", "补货"),
+    "refill-tofu": ("油豆腐", "点击补货"),
+    "leave-restock": ("再点一次", "退出补货"),
+    "show-patience": ("客人的耐心", "有限"),
+    "explain-patience": ("耐心耗尽", "离店"),
+    "serve-tofu": ("试吃", "油豆腐"),
+    "explain-storage": ("备餐区", "储存", "甜品"),
+    "store-parfait": ("做好一份甜品", "放到备餐区"),
     "refill-strawberry": ("草莓", "补满"),
     "refill-blueberry": ("蓝莓", "补满"),
     "transfer-to-tray": ("冰淇淋球", "备餐区"),
@@ -33,9 +42,16 @@ PROMPT_MARKS = {
 }
 
 KEYS = {
-    "collect-mixer": "1", "take-plate": "tab", "add-scoop": "2", "add-badge": "space",
+    "enter-restock": "r", "opening-restock": "r", "leave-restock": "r", "transfer-to-tray": "1",
+    "collect-mixer": "1", "take-plate": "tab", "add-scoop": "2", "add-badge": "space", "refill-tofu": "e",
     "add-strawberry": "3", "extra-strawberry": "3", "last-strawberry": "3",
     "add-blueberry": "4", "extra-blueberry": "4", "last-blueberry": "4",
+}
+
+
+KEY_POINTS = {
+    "r": (.884, .602), "1": (.070, .819), "tab": (.37, .813), "2": (.21, .811),
+    "3": (.775, .83), "4": (.92, .83), "space": (.635, .821), "e": (.744, .645),
 }
 
 
@@ -73,15 +89,26 @@ def _highlighted_fruit(image):
     return highlights[0] if len(highlights) == 1 else None
 
 
-def _delivery_point(image):
+def _order_point(image, step):
     rgb = _rgb(image)
-    if _finished_prep_recipe(rgb) != PARFAIT:
-        return None
-    orders = _recognize_parfaits(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV))
-    if len(orders) != 1:
-        return None
-    # 首位顾客身体在订单气泡左下方，拖到实测能收餐的身体位置。
-    return orders[0].x - .110, orders[0].y + .104
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    if step == "serve-parfait":
+        if _finished_prep_recipe(rgb) != PARFAIT:
+            return None
+        orders = _recognize_parfaits(hsv)
+        offset = (-.110, .104)
+    else:
+        orders = _recognize_tofu(hsv)
+        if step == "serve-tofu":
+            if _stock_ratios(rgb)[2] < .05:
+                return None
+            offset = (-.118, .090)
+        else:
+            # 高亮的耐心条在豆腐订单图标左边。
+            offset = (-.048, .004)
+    if len(orders) == 1:
+        return orders[0].x + offset[0], orders[0].y + offset[1]
+    return None
 
 
 def identify_intro_step(image: Image.Image) -> str | None:
@@ -96,11 +123,15 @@ def identify_intro_step(image: Image.Image) -> str | None:
     if step == "add-highlighted-fruit":
         fruit = _highlighted_fruit(image)
         return f"extra-{fruit}" if fruit else None
-    if step == "serve-parfait" and _delivery_point(image) is None:
+    if step in ("serve-parfait", "show-patience", "explain-patience", "serve-tofu") and _order_point(image, step) is None:
         return None
+    if step == "store-parfait":
+        rgb = _rgb(image)
+        if _finished_prep_recipe(rgb) != PARFAIT or len(_counter_parfaits(rgb)) >= 3:
+            return None
     if step == "collect-mixer" and "制作完成" not in _read_label(image, MIXER_LABEL):
         return None
-    if step.startswith("refill-") and not _is_restock_mode(image):
+    if (step.startswith("refill-") or step == "leave-restock") and not _is_restock_mode(image):
         return None
     if step == "transfer-to-tray" and _is_restock_mode(image):
         # 刚补满时会先显示下一句，等游戏自行收起补货界面。
@@ -153,18 +184,56 @@ def _hold_mixer(hwnd):
         pyautogui.keyUp("1")
 
 
-def _refill_fruit(snapshot, step):
-    hwnd, (image, _, _) = snapshot
-    index, key = (0, "3") if step == "refill-strawberry" else (1, "4")
-    # 从中途接手时库存可能已经有一份或两份。每次确认库存增加、提示没变才继续。
-    for _ in range(3):
-        before = _stock_ratios(image)[index]
+def _target_changed(before, after, key):
+    if key == "r":
+        return _is_restock_mode(before) != _is_restock_mode(after)
+    if key == "1":
+        return abs(_pink_area(_rgb(after), ICE_CREAM_TRAY) - _pink_area(_rgb(before), ICE_CREAM_TRAY)) > .05
+    if key == "e":
+        return abs(_stock_ratios(before)[2] - _stock_ratios(after)[2]) > .04
+    # 出盘和加料会改变制作区。文字尚未翻页而食材已经落盘时不能重复点击。
+    old = _rgb(before)[506:645, 580:748].astype(np.int16)
+    new = _rgb(after)[506:645, 580:748].astype(np.int16)
+    return (np.max(np.abs(new - old), axis=2) > 35).mean() > .055
+
+
+def _read_same_window(hwnd):
+    other = capture_game()
+    if other[0] != hwnd:
+        raise GameNotForeground("教学操作期间游戏窗口已切换")
+    return other
+
+
+def _key_or_click(snapshot, step, key, *, fruit_index=None):
+    from tools.kitchen_flow import _PageActionUnconfirmed, _click
+
+    hwnd, (before, _, _) = snapshot
+    try:
         _press(hwnd, key)
-        time.sleep(.18)
-        other, (image, _, _) = capture_game()
-        if other != hwnd:
-            raise GameNotForeground("补货教学时游戏窗口已切换")
-        if identify_intro_step(image) != step or _stock_ratios(image)[index] <= before + .04:
+    except _PageActionUnconfirmed:
+        pass  # 仍要复核画面，按键返回失败也可能已经送到游戏。
+    for delay in (.18, .20):
+        time.sleep(delay)
+        current = _read_same_window(hwnd)
+        after = current[1][0]
+        if identify_intro_step(after) != step:
+            return None
+        if fruit_index is None:
+            changed = _target_changed(before, after, key)
+        else:
+            changed = _stock_ratios(after)[fruit_index] > _stock_ratios(before)[fruit_index] + .04
+        if changed:
+            return current
+    # 两次复核仍是同一句教学，目标也没有变化。只对当前控件补一次鼠标。
+    _click(current, KEY_POINTS[key])
+    return None
+
+
+def _refill_fruit(snapshot, step):
+    index, key = (0, "3") if step == "refill-strawberry" else (1, "4")
+    for _ in range(3):
+        snapshot = _key_or_click(snapshot, step, key, fruit_index=index)
+        if snapshot is None:
             return
 
 
@@ -181,17 +250,21 @@ def run_intro_step(snapshot, step: str) -> None:
     if step == "hold-mixer":
         _hold_mixer(hwnd)
     elif step in KEYS:
-        _press(hwnd, KEYS[step])
-    elif step == "enter-restock":
-        _click(snapshot, (.884, .602))
+        _key_or_click(snapshot, step, KEYS[step])
     elif step in ("refill-strawberry", "refill-blueberry"):
         _refill_fruit(snapshot, step)
-    elif step == "transfer-to-tray":
-        _click(snapshot, (.070, .819))
-    elif step == "serve-parfait":
-        point = _delivery_point(snapshot[1][0])
+    elif step == "explain-storage":
+        _click(snapshot, (.485, .639))
+    elif step == "store-parfait":
+        _click(snapshot, (.519, .84))
+    elif step in ("serve-parfait", "show-patience", "explain-patience", "serve-tofu"):
+        point = _order_point(snapshot[1][0], step)
         if point is None:
-            raise _PageActionUnconfirmed("教学顾客订单或盘中芭菲已变化")
-        _drag(snapshot, PREP_PLATE, point, duration=.45)
+            raise _PageActionUnconfirmed("教学顾客订单或食材已变化")
+        if step in ("show-patience", "explain-patience"):
+            _click(snapshot, point)
+        else:
+            source = (.744, .645) if step == "serve-tofu" else PREP_PLATE
+            _drag(snapshot, source, point, duration=.45)
     else:
         raise ValueError(f"没有对应的第一关教学操作：{step}")
