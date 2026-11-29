@@ -1183,6 +1183,7 @@ def run_shift(
 
     record("initial", image)
     arrivals = {}
+    focused_slot = None
     ready = None
     opening_stock = not single_order and not read_orders(image)
     opening_stock_until = started + 18
@@ -1430,6 +1431,13 @@ def run_shift(
 
             rgb = _rgb(image)
             slots = sorted(groups, key=lambda slot: (arrivals[slot], _customer_patience(rgb, slot)))
+            if focused_slot not in groups:
+                focused_slot = slots[0] if slots else None
+                if focused_slot is not None:
+                    log_progress("focus-customer", f"位置 {focused_slot + 1}，待出 {len(groups[focused_slot])} 项")
+            elif slots[0] != focused_slot:
+                slots.remove(focused_slot)
+                slots.insert(0, focused_slot)
             if third:
                 unresolved = {_customer_slot(order) for order in orders if order.recipe == UNKNOWN_PLATE}
                 unknown_slots.intersection_update(unresolved)
@@ -1438,6 +1446,7 @@ def run_shift(
                     retry_after["order-unknown"] = time.monotonic() + 5
                     unknown_slots.update(unresolved)
             pending_plate = None
+            focus_missing = None
             pending_tofu = any(order.recipe == "油豆腐" for order in orders)
             for slot in slots:
                 for order in groups[slot]:
@@ -1446,12 +1455,15 @@ def run_shift(
                         continue
                     if portions[recipe]:
                         portions[recipe] -= 1
-                    elif pending_plate is None:
-                        pending_plate = recipe
+                    else:
+                        if pending_plate is None:
+                            pending_plate = recipe
+                        if slot == focused_slot and focus_missing is None:
+                            focus_missing = recipe
             idle = not any(order.recipe != UNKNOWN_PLATE and order.recipe not in skipped_recipes for order in orders)
             fruit_low = red < .18 or blue < .28
             demand = preparing or resumable_recipe or pending_plate
-            prioritize_parfait = parfait_drop is not None and (
+            prioritize_parfait = focus_missing is None and parfait_drop is not None and (
                 not fruit_low and parfaits_on_counter == 0 and available("reserve-priority")
             )
             reserve_recipe = None
@@ -1463,10 +1475,12 @@ def run_shift(
                 reserve_recipe = PARFAIT
             priority_recipe = reserve_recipe if opening_stock else (PARFAIT if prioritize_parfait else None)
             desired = preparing or resumable_recipe or priority_recipe or demand or reserve_recipe
-            can_start_parfait = ready is None and orphaned_since is None and not blocked_plate and not fruit_low
+            prep_available = ready is None and orphaned_since is None and not blocked_plate and parfait_stage is None
+            can_start_parfait = prep_available and not fruit_low
             start_parfait = can_start_parfait and desired == PARFAIT
+            ingredients_left = ()
             fish_for_combo = 0
-            if isinstance(desired, tuple) and ready is None and orphaned_since is None and not blocked_plate:
+            if isinstance(desired, tuple) and prep_available:
                 if mixed_recipe == desired and preparing:
                     ingredients_left = desired[mixed_steps:]
                 elif resumable_recipe == desired:
@@ -1477,14 +1491,48 @@ def run_shift(
             fish_to_keep = fish_for_combo
             if fish_reserve_needed and ready != TRIPLE_FISH and desired != TRIPLE_FISH:
                 fish_to_keep = max(fish_to_keep, 3)
+            needs_fruit = desired == PARFAIT and not ready and fruit_low
+            needs_tofu = (pending_tofu and tofu < .12) or (
+                (desired == TRIPLE_TOFU or isinstance(desired, tuple) and TOFU in desired)
+                and tofu < .27 and _tofu_plate_state(image)[1] < 3
+            )
+            tray_has_scoop = _pink_ratio(image, ICE_CREAM_TRAY) >= .11
+            next_ingredient = ingredients_left[0] if ingredients_left else None
+            combination_waiting = (
+                (desired == TRIPLE_FISH and len(cooked_fish) < fish_for_combo)
+                or (next_ingredient == FISH and not cooked_fish)
+                or ((next_ingredient == SCOOP or desired == TRIPLE_SCOOP) and not tray_has_scoop)
+            )
+            make_combo = (
+                prep_available and desired is not None and desired != PARFAIT
+                and _is_plated(desired) and available("make") and not combination_waiting
+            )
+            make_parfait_now = start_parfait and available("make") and tray_has_scoop
+            refill_grill = (
+                second and "empty" in grill and seen_at >= grill_attempt
+                and (not third or not _has_prep_ingredients(image) or not cooked_fish)
+            )
+            prep_expired = preparing is not None and seen_at >= preparing_until
+            prep_can_refill = prep_available and (
+                refill_grill or ((needs_fruit or needs_tofu) and available("restock"))
+            )
+            focus_can_prepare = focus_missing is not None and (
+                (desired == focus_missing and (make_combo or make_parfait_now or prep_can_refill))
+                or prep_expired
+                or (blocked_plate and discard_failures < 2 and available("discard"))
+            )
             store_drop = parfait_drop if ready == PARFAIT else fish_drop if ready == TRIPLE_FISH else None
-            if store_drop is not None and available("store") and (opening_stock or ready not in ordered_recipes):
+            if store_drop is not None and available("store") and (
+                opening_stock or (focus_missing is not None and ready not in ordered_recipes)
+            ):
                 next_recipe = next((recipe for recipe, point in free_reserves if point != store_drop), None)
                 start_next = next_recipe == PARFAIT and not fruit_low and (opening_stock or demand in (None, PARFAIT))
                 attempt("store", "store", park_ready, snapshot, store_drop, start_next)
                 continue
             handled = False
             for slot in slots:
+                if slot != focused_slot and focus_can_prepare:
+                    break
                 for order in groups[slot]:
                     if order.recipe == UNKNOWN_PLATE:
                         continue
@@ -1497,7 +1545,12 @@ def run_shift(
                         else:
                             start = (plate.x, plate.y) if plate else None
                     elif order.recipe == "鲷鱼烧":
-                        ready_fish = min(cooked_fish) if len(cooked_fish) > fish_to_keep else None
+                        keep = fish_to_keep
+                        if slot == focused_slot and not opening_stock and preparing is None and (
+                            focus_missing is None or desired != focus_missing
+                        ):
+                            keep = 0
+                        ready_fish = min(cooked_fish) if len(cooked_fish) > keep else None
                         start = (GRILL_CENTERS[ready_fish] / REFERENCE_WIDTH, .611) if ready_fish is not None else None
                     else:
                         start = (.702, .635) if tofu >= .12 else None
@@ -1521,6 +1574,9 @@ def run_shift(
                             mixed_contents = None
                         if len(groups[slot]) == 1:
                             arrivals.pop(slot, None)
+                            log_progress("customer-completed", f"位置 {slot + 1}")
+                            if slot == focused_slot:
+                                focused_slot = None
                             if single_order:
                                 return True
                     handled = True
@@ -1544,34 +1600,24 @@ def run_shift(
                     discard_failures += 1
                 continue
             # 烤盘空位可提前制作，烤制在后台进行。
-            if (
-                second and "empty" in grill and time.monotonic() >= grill_attempt
-                and (not third or not _has_prep_ingredients(image) or not cooked_fish)
-            ):
+            if refill_grill and not (focus_can_prepare and (make_combo or make_parfait_now)):
                 keys(*(["q"] * grill.count("empty")))
                 grill_attempt = time.monotonic() + 1
                 continue
             if store_drop is not None and available("store"):
                 attempt("store", "store", park_ready, snapshot, store_drop, False)
                 continue
-            needs_fruit = desired == PARFAIT and not ready and fruit_low
-            needs_tofu = (pending_tofu and tofu < .12) or (
-                (desired == TRIPLE_TOFU or isinstance(desired, tuple) and TOFU in desired)
-                and tofu < .27 and _tofu_plate_state(image)[1] < 3
-            )
             stock_ahead = idle and (red < .34 or blue < .48 or tofu < .22)
             if (needs_fruit or needs_tofu or stock_ahead) and available("restock"):
                 attempt("restock", "restock", restock, image)
-            elif start_parfait and available("make") and _pink_ratio(image, ICE_CREAM_TRAY) >= .11:
+            elif make_parfait_now:
                 advance_parfait(image, start=True)
-            elif (not ready and not blocked_plate and desired is not None and desired != PARFAIT
-                  and _is_plated(desired) and available("make")
-                  and (desired != TRIPLE_FISH or len(cooked_fish) >= fish_for_combo)):
+            elif make_combo or prep_expired:
                 if preparing != desired:
                     preparing = desired
                     preparing_until = time.monotonic() + 15
                 try:
-                    prepared = make_stacked_plate(image, desired)
+                    prepared = not prep_expired and make_stacked_plate(image, desired)
                 except StepUnconfirmed as error:
                     prepared = False
                     preparation_failures[desired] += 1
