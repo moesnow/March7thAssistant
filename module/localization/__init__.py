@@ -61,6 +61,7 @@ def _s2t(text: str):
 
 
 # cache for character names
+_character_names_cache_raw = None
 _character_names_cache = None
 
 
@@ -315,6 +316,22 @@ def get_available_languages() -> dict:
     return available_languages()
 
 
+def get_raw_character_names() -> dict:
+    """Load raw Chinese character names from assets/config/character_names.json (no localization)."""
+    global _character_names_cache_raw
+    if _character_names_cache_raw is None:
+        names_path = str(paths.resource_dir() / "assets" / "config" / "character_names.json")
+        try:
+            if os.path.exists(names_path):
+                with open(names_path, 'r', encoding='utf-8') as f:
+                    _character_names_cache_raw = json.load(f)
+            else:
+                _character_names_cache_raw = {}
+        except Exception:
+            _character_names_cache_raw = {}
+    return dict(_character_names_cache_raw)
+
+
 def get_character_names(include_none: bool = False) -> dict:
     """
     Load character names from assets/config/character_names.json and wrap values with `tr()`.
@@ -325,15 +342,7 @@ def get_character_names(include_none: bool = False) -> dict:
     """
     global _character_names_cache
     if _character_names_cache is None:
-        names_path = str(paths.resource_dir() / "assets" / "config" / "character_names.json")
-        try:
-            if os.path.exists(names_path):
-                with open(names_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-            else:
-                data = {}
-        except Exception:
-            data = {}
+        data = get_raw_character_names()
 
         # Wrap values with tr() so they are localized at runtime
         try:
