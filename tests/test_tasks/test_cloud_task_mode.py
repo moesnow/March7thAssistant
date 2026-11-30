@@ -290,6 +290,7 @@ PC_TASK_HANDLERS = {
     "redemption": "Redemption.start",
     "screen_test": "screen_test.run",
     "character_export": "character_export.run",
+    "preset_sync": "challenge.sync_presets",
 }
 
 

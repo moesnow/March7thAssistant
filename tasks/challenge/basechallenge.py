@@ -2,7 +2,8 @@ from abc import ABC, abstractmethod
 from typing import Optional
 from module.automation import auto
 from module.logger import log
-from tasks.base.list_drag import drag_list
+from tasks.base.list_drag import changed_ratio, drag_list
+from tasks.challenge.presets import PresetTeam
 import time
 
 
@@ -68,8 +69,84 @@ class BaseChallenge(ABC):
                     return False
         return False
 
+    def uses_preset_teams(self):
+        '''是否使用游戏内「预设编队」配队'''
+        teams = [getattr(self, "team1", None), getattr(self, "team2", None)]
+        stellar = getattr(self, "stellar", None)
+        if stellar is not None:
+            teams.append(getattr(stellar, "team3", None))
+        return any(isinstance(team, PresetTeam) for team in teams)
+
+    @staticmethod
+    def _snapshot_image(screenshot):
+        if screenshot is not None and hasattr(screenshot, "convert") and hasattr(screenshot, "copy"):
+            return screenshot.copy()
+        return None
+
+    def select_preset_team(self, preset_name, team_image_path, *, switch_team=True):
+        '''通过游戏内「预设编队」标签选择队伍'''
+        preset_name = str(preset_name or "").strip()
+        if not preset_name:
+            log.error("预设编队名称为空")
+            return False
+        if switch_team and not auto.click_element(
+            team_image_path, "image", 0.8, max_retries=10,
+            crop=(592.0 / 1920, 556.0 / 1080, 256.0 / 1920, 424.0 / 1080),
+        ):
+            return False
+        time.sleep(0.8)
+
+        preset_tab_crop = (6 / 1920, 8 / 1080, 578 / 1920, 168 / 1080)
+        preset_list_crop = (6 / 1920, 116 / 1080, 520 / 1920, 880 / 1080)
+        if not auto.click_element("预设编队", "text", crop=preset_tab_crop, max_retries=5, retry_delay=0.3, include=False):
+            log.error("未找到「预设编队」标签页")
+            return False
+        time.sleep(0.8)
+
+        found = auto.click_element(preset_name, "text", crop=preset_list_crop, max_retries=2, retry_delay=0.3, include=False)
+        if not found:
+            # 依次向下、向上有限翻页查找，兼顾游戏记忆上次列表滚动位置的场景。
+            for start, end in (
+                ((300 / 1920, 840 / 1080), (300 / 1920, 350 / 1080)),
+                ((300 / 1920, 350 / 1080), (300 / 1920, 840 / 1080)),
+            ):
+                unchanged = 0
+                for _ in range(8):
+                    before = self._snapshot_image(getattr(auto, "screenshot", None))
+                    if not drag_list(auto, start, end, crop=preset_list_crop, duration=0.8):
+                        break
+                    after = self._snapshot_image(getattr(auto, "screenshot", None))
+                    time.sleep(0.3)
+                    if auto.click_element(preset_name, "text", crop=preset_list_crop, max_retries=2, retry_delay=0.3, include=False):
+                        found = True
+                        break
+                    if before is not None and after is not None:
+                        unchanged = unchanged + 1 if changed_ratio(before, after) <= 0.01 else 0
+                        if unchanged >= 2:
+                            break
+                if found:
+                    break
+
+        if not found:
+            log.error(f"未找到预设编队「{preset_name}」")
+            return False
+
+        log.info(f"已选择预设编队：{preset_name}")
+        time.sleep(0.6)
+        # 仅在识别到居中双按钮弹窗（「取消」与「确认」同屏）时点击确认，避免误触末日幻影右下角「确认」。
+        if (auto.find_element("取消", "text", crop=(0.24, 0.56, 0.28, 0.22), include=False)
+                and auto.find_element("确认", "text", crop=(0.48, 0.56, 0.28, 0.22), include=False)):
+            auto.click_element("确认", "text", crop=(0.48, 0.56, 0.28, 0.22), max_retries=3, retry_delay=0.3, include=False)
+            time.sleep(0.6)
+        # 尝试关闭命途切换窗口
+        if auto.click_element("切换命途", "text", offset=(0, -68), crop=(804 / 1920, 8 / 1080, 154 / 1920, 294 / 1080)):
+            time.sleep(0.5)
+        return True
+
     def select_characters(self, team_config, team_image_path, *, switch_team=True):
-        '''选择角色'''
+        '''选择角色（预设编队模式下改为通过游戏内「预设编队」标签选择）'''
+        if isinstance(team_config, PresetTeam):
+            return self.select_preset_team(team_config.name, team_image_path, switch_team=switch_team)
         # 切换队伍
         if not switch_team or auto.click_element(team_image_path, "image", 0.8, max_retries=10, crop=(592.0 / 1920, 556.0 / 1080, 256.0 / 1920, 424.0 / 1080)):
             time.sleep(1)

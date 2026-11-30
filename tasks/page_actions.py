@@ -8,6 +8,7 @@ def run_page(page_id, config, *, touch=False):
     from tasks.base.task_steps import run_steps
 
     switches = BY_ID[page_id].switches
+    enabled_before = frozenset(switch for switch in switches if config.get_value(switch, False))
     if page_id == "echo":
         switches += ("power_enable",)
     with config.standalone_switches(switches):
@@ -49,4 +50,21 @@ def run_page(page_id, config, *, touch=False):
             actions = {"relic_cleanup": Power.run_weekly_relic_cleanup, "resin": Synthesis.self_molding_resin,
                        "ember": EmberExchange.start, "lc3": Synthesis.lc3star_superimpose}
             return run_steps(plan.select_steps(tuple(actions), config, actions))
+        if page_id == "challenge":
+            import tasks.challenge as challenge
+            from module.logger import log
+            all_modes = (
+                ("forgottenhall_enable", "forgottenhall", "混沌回忆", "memoryofchaos"),
+                ("purefiction_enable", "purefiction", "虚构叙事", "purefiction"),
+                ("apocalyptic_enable", "apocalyptic", "末日幻影", "apocalyptic"),
+            )
+            steps = [
+                (label, observe_step(step_id, lambda m=mode: challenge.start(m)))
+                for switch, step_id, label, mode in all_modes
+                if switch in enabled_before
+            ]
+            if not steps:
+                log.warning("逐光捡金未启用任何模式，请至少启用混沌回忆、虚构叙事或末日幻影中的一个模式")
+                return False
+            return run_steps(steps)
     return False

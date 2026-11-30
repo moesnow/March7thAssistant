@@ -173,7 +173,8 @@ class Apocalyptic(BaseChallenge):
             return False
         time.sleep(1)
         for _ in range(10):
-            if auto.find_element("角色列表", "text", crop=(0, 0.10, 0.30, 0.15), include=False):
+            panel_target = ["角色列表", "预设编队"] if self.uses_preset_teams() else "角色列表"
+            if auto.find_element(panel_target, "text", crop=(0, 0.10, 0.30, 0.15), include=False):
                 return True
             # 未挑战关卡的“前往挑战”位于主页下方中央。
             opened = auto.click_element("前往挑战", "text",
@@ -197,13 +198,14 @@ class Apocalyptic(BaseChallenge):
 
     def _wait_for_regular_teams(self):
         # 普通关可能先显示首领说明，也可能直接进入编队。
+        panel_target = ["角色列表", "预设编队"] if self.uses_preset_teams() else "角色列表"
         for _ in range(20):
             if auto.take_screenshot():
                 button = auto.find_element(["下一步", "前往编队"], "text",
                                            take_screenshot=False, include=False)
                 if button:
                     auto.click_element_with_pos(button)
-                elif (auto.find_element("角色列表", "text", need_ocr=False, include=False)
+                elif (auto.find_element(panel_target, "text", need_ocr=False, include=False)
                       or (auto.find_element(["角色编队", "编队"], "text", need_ocr=False, include=False)
                           and auto.find_element(["节点一", "节点—"], "text", need_ocr=False, include=True)
                           and auto.find_element("节点二", "text", need_ocr=False, include=True))):

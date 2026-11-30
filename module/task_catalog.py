@@ -63,6 +63,7 @@ TASK_MENUS = {
         "_open_universe_homepage": "打开模拟宇宙项目主页（停止维护）",
     },
     "challenge": {
+        "challenge": "运行已启用的模式 ⭐",
         "forgottenhall": "混沌回忆",
         "purefiction": "虚构叙事",
         "apocalyptic": "末日幻影",
@@ -83,14 +84,14 @@ TASKS = (
     Task("universe", "获取差分宇宙积分，或按配置运行模拟宇宙。", ("weekly_divergent_enable",), "divergent",
          ("weekly_divergent", "divergent_count", "universe"), tuple(TASK_MENUS["universe"].items())),
     Task("challenge", "分别配置混沌回忆、虚构叙事和末日幻影。",
-         ("forgottenhall_enable", "purefiction_enable", "apocalyptic_enable"), "forgottenhall",
+         ("forgottenhall_enable", "purefiction_enable", "apocalyptic_enable"), "challenge",
          ("forgottenhall", "purefiction", "apocalyptic"), tuple(TASK_MENUS["challenge"].items())),
     Task("assets", "处理每月兑换、光锥叠加和遗器清理。", ("asset_manager_enable",), "assets",
          ("resin", "ember", "lc3", "relic_cleanup")),
 )
 BY_ID = {task.id: task for task in TASKS}
 # Only operations without an existing one-shot CLI action use a scoped routine.
-PAGE_ACTIONS = ("activity", "echo", "reward", "assets")
+PAGE_ACTIONS = ("activity", "echo", "reward", "assets", "challenge")
 
 
 def step_page(step_id):
