@@ -607,6 +607,9 @@ class MainWindow(FluentWindow):
         self.settingInterface.themeCard.setEvernightMode(active)
         self._evey_settings_decoration.setActive(active)
         self.homeInterface.setEvernightMode(active, animate=self._evey_animation is not None)
+        if self._evernight.unlocked:
+            # 解锁就收起提示文字，三月七保持眩晕直到长夜月接替她或用户取消切换。
+            self.homeInterface.dismissLogoHint(keep_dizzy=selected and not active)
         self._refreshWindowTitleBar()
         # 先让深色三月七界面重绘，再播放首次替换动画。
         if selected and not self._evernight.animation_played:
@@ -625,9 +628,9 @@ class MainWindow(FluentWindow):
             return
         if result != 'unlocked':
             return
-        self.homeInterface.dismissLogoHint()
         if not self.set_ui_theme('evernight', unlock_evernight=True):
             self._evernight.unlocked = False
+            self.homeInterface.dismissLogoHint()
             return
         self.settingInterface.themeCard.showEvernightOption()
 

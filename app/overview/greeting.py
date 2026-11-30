@@ -435,9 +435,9 @@ class GreetingCard(QWidget):
             self.mascot.setOverride(Mascot.DIZZY)
         self.logoHint.play(source)
 
-    def dismissLogoHint(self):
+    def dismissLogoHint(self, *, keep_dizzy=False):
         self.logoHint.dismiss()
-        self.mascot.setOverride(None)
+        self.mascot.setOverride(Mascot.DIZZY if keep_dizzy else None)
 
     # ---------- 布局与绘制 ----------
     def _hintRight(self):
