@@ -6664,6 +6664,12 @@ class CurrencyWars:
                     )
                 restarts += int(ended)
                 resume_current = not ended
+                if ended:
+                    # 旧局已放弃并开了新局：_inmatch_guide_pending 在首局 1-1 已消耗，
+                    # 若不重新挂起，新局会用上一局的动态阵容、不再读当前推荐。
+                    import os as _os3
+                    self._inmatch_guide_pending = _os3.environ.get("M7A_INMATCH_GUIDE", "") == "1"
+                    log.info("内部重开新局，已重新挂起对局内推荐攻略读取")
         finally:
             self.in_match = False
             self.unidentified_since = None

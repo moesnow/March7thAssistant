@@ -109,8 +109,10 @@ def _read_detail(auto, logger):
     # 找不到才退回固定坐标 FIRST_TITLE。
     first_box = next((b for t, b in texts if t.startswith("【") and "】" in t), None)
     if first_box:
-        opened = _click(auto, (max(first_box[0] - 5, 0), max(first_box[1] - 5, 0),
-                               first_box[2] + 5, first_box[3] + 5))
+        # recognize_multi_lines 的 box 是四个 [x,y] 顶点，不是 (x1,y1,x2,y2)，
+        # 必须像 rec 那样逐点解包，否则 first_box[0]-5 会 TypeError。
+        opened = _click(auto, (max(first_box[0][0] - 5, 0), max(first_box[0][1] - 5, 0),
+                               first_box[2][0] + 5, first_box[2][1] + 5))
     else:
         opened = _click(auto, FIRST_TITLE)
     if not opened:

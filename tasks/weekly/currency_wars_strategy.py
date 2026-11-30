@@ -308,10 +308,10 @@ def slot_priority(board: Board, unit: Unit, zone: Zone) -> int:
     if lineup is None:
         # 默认策略的棋盘按卡位命名，只比较星级。
         return 10 + 5 * (unit.stars or 1)
-    if unit.name in lineup.cores:
-        if unit.name == "希露瓦" and (unit.stars or 0) < 2:
-            return 124 if zone == "front" else 0
-        return 155 if zone == "front" else 0
+    if unit.name in lineup.cores and zone == "front":
+        # 前台核心最高优先。后台核心不能在这里返回 0——那会让它永远上不了场；
+        # 落到下面的通用逻辑按 lineup.back 站位 + 星级质量算分，与攻略内其他后台角色一致。
+        return 124 if (unit.name == "希露瓦" and (unit.stars or 0) < 2) else 155
     preferred = lineup.front if zone == "front" else lineup.back
     quality = 16 * ((unit.stars or 1) - 1)
     if unit.name in preferred:
