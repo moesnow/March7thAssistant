@@ -814,6 +814,10 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
     if board.lineup and not overflow and board.used == board.capacity and spare is not None and front:
         main = next((s for s in candidates if board.is_core(s.unit.name)), None)
         first = front[0]
+        # 首格已是核心时不能用候补核心替换它：_move() 拒绝把核心移到备战位，
+        # 会进入恢复并暂缓本节点，第二核心反而上不了场。
+        if main is not None and first.unit and board.is_core(first.unit.name):
+            main = None
         # 核心是辅助(本攻略星期日 output=False)时，别用它挤掉前台唯一的真输出(瓦尔特)，
         # 否则和"后台/候补输出补前台"互相打架，造成 front↔bench 振荡。
         first_is_only_output = (first.unit and first.unit.is_output

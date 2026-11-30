@@ -6671,7 +6671,7 @@ class CurrencyWars:
                     if self.configured_strategy is not None:
                         self._set_strategy_for_mode(self.mode)
                     import os as _os3
-                    self._inmatch_guide_pending = _os3.environ.get("M7A_INMATCH_GUIDE", "") == "1"
+                    self._inmatch_guide_pending = _os3.environ.get("M7A_INMATCH_GUIDE", "1") != "0"
                     log.info("内部重开新局，已恢复配置阵容并重新挂起推荐攻略读取")
         finally:
             self.in_match = False
@@ -7244,7 +7244,7 @@ class CurrencyWars:
                     # 只有真点「开始对局」才会置 _start_match_sent=True。
                     import os as _os2
                     self._inmatch_guide_pending = (
-                        _os2.environ.get("M7A_INMATCH_GUIDE", "") == "1" and self._start_match_sent
+                        _os2.environ.get("M7A_INMATCH_GUIDE", "1") != "0" and self._start_match_sent
                     )
                     frame = self._play_with_restarts(frame)
                     if self.result is None:
