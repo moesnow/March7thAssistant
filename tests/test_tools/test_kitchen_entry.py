@@ -205,6 +205,36 @@ class EntryTests(unittest.TestCase):
             use(flow, '_current_page', return_value=home)
             self.assertEqual(entry.enter_kitchen(Path('sample-entry'), log=Mock()), home)
 
+    def test_unlock_dialog_stays_valid_across_a_pause(self):
+        # 点「立即解锁」后暂停 20 秒（超过 14 秒有效期）：暂停不计入有效期，恢复后仍确认解锁。
+        clock = [0.0]
+        snapshots = [(5, (i, None, None)) for i in range(4)]
+        clicks = []
+
+        def click(snapshot, point):
+            clicks.append(point)
+            if len(clicks) == 1:
+                clock[0] += 20
+                flow._paused_total += 20
+
+        home = flow.KitchenPage('活动主页', 'open-briefing')
+        views = [entry.EntryView('locked', (.865, .912)), entry.EntryView('confirm', (.612, .688)), entry.EntryView('other')]
+        with ExitStack() as stack:
+            def use(module, name, **kw):
+                return stack.enter_context(patch.object(module, name, **kw))
+            use(Path, 'mkdir')
+            use(entry, '_save_sample')
+            use(entry, '_wait_for_game', return_value=snapshots[0])
+            use(entry, 'capture_game', side_effect=snapshots[1:])
+            use(entry, 'inspect_entry', side_effect=views)
+            use(entry, '_has_kitchen_prologue', return_value=False)
+            use(entry.time, 'sleep', side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+            use(entry.time, 'monotonic', side_effect=lambda: clock[0])
+            use(flow, '_click', new=click)
+            use(flow, '_current_page', return_value=home)
+            self.assertEqual(entry.enter_kitchen(Path('sample-entry'), log=Mock()), home)
+        self.assertEqual(clicks, [(.865, .912), (.612, .688)])
+
     def test_unreachable_prince_falls_back_to_journal_teleport(self):
         # 标记在身后、走不过去时，不再报错退出，改走 F1 活动札记传送到幻太子身边。
         approach = Mock(side_effect=entry.PrinceUnreachable('幻太子的任务标记在身后或侧面'))
@@ -262,6 +292,20 @@ class ThemeStoreEntryTests(unittest.TestCase):
         ):
             self.assertIs(entry._talk_to_prince(dialogue, Mock()), world)
         self.assertEqual(click.call_count, 2)
+
+    def test_prince_dialogue_waits_for_focus_and_continues(self):
+        # 对话开始后游戏短暂失焦：在对话流程里等回到前台再继续，不能交回入口丢掉对话上下文。
+        dialogue, world = (5, (object(), None, None)), (5, (object(), None, None))
+        recover = Mock(return_value=dialogue)
+        with (
+            patch.object(entry, "_press"),
+            patch.object(entry, "capture_game", side_effect=[entry.GameNotForeground("失焦"), dialogue, world]),
+            patch.object(entry, "_is_world", side_effect=[False, True]),
+            patch.object(flow, "_click"),
+            patch.object(entry.time, "sleep"),
+        ):
+            self.assertIs(entry._talk_to_prince(dialogue, Mock(), recover=recover), world)
+        recover.assert_called_once()
 
     def test_post_ending_map_teleports_to_the_dessert_shop(self):
         view = self.view({entry.MAP_TITLE: '神的甜品店', entry.THEME_MAP_TELEPORT: '传送'}, world=False)

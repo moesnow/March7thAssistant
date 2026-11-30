@@ -351,11 +351,12 @@ def _approach_prince(snapshot, log, directory: Path, max_steps=18):
     raise PrinceUnreachable(f'走向幻太子 {max_steps} 步仍没有出现交互提示')
 
 
-def _talk_to_prince(snapshot, log, max_seconds=90):
+def _talk_to_prince(snapshot, log, max_seconds=90, recover=None):
     """按 F 和幻太子对话，一直点对白（有选项时点较靠前的一项）直到回到大世界。
 
-    对话中途暂停：恢复后留在这里重新截图继续推进，暂停时长不计入对话时限。
-    不能把暂停抛给入口，否则入口认不出这段对白属于厨房，会当成无法确认的剧情报错。
+    对话开始后，暂停或短暂失焦都留在这里处理：恢复后重新截图继续推进，这段时间不计入对话时限。
+    不能交回入口，否则入口认不出这段对白属于厨房，会当成无法确认的剧情报错。
+    recover 接收 GameNotForeground，等游戏回到前台后返回新截图；超出等待预算时由它抛出错误。
     """
     from tools.kitchen_flow import _PausedAction, _click
 
@@ -363,16 +364,23 @@ def _talk_to_prince(snapshot, log, max_seconds=90):
     deadline = time.monotonic() + max_seconds
     time.sleep(1.5)
     while time.monotonic() < deadline:
-        snapshot = capture_game()
-        if _is_world(snapshot[1][0]):
-            log('幻太子对话结束')
-            return snapshot
-        # 对白和选项共用这个位置：有选项时选中较靠前的一项，没有选项时推进对白。
-        clicked_at = time.monotonic()
+        interrupted_at = time.monotonic()
         try:
+            snapshot = capture_game()
+            if _is_world(snapshot[1][0]):
+                log('幻太子对话结束')
+                return snapshot
+            # 对白和选项共用这个位置：有选项时选中较靠前的一项，没有选项时推进对白。
             _click(snapshot, (.75, .625))
         except _PausedAction:
-            deadline += time.monotonic() - clicked_at
+            deadline += time.monotonic() - interrupted_at
+            continue
+        except GameNotForeground as error:
+            if recover is None:
+                raise
+            log('幻太子对话中游戏失焦，等待恢复后继续对话')
+            recover(error)
+            deadline += time.monotonic() - interrupted_at
             continue
         time.sleep(1.2)
     raise RuntimeError('幻太子对话超过 90 秒仍未结束，已停止操作')
@@ -478,7 +486,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 log(f'已进入{page.description()}，交给厨房流程')
                 return page
         elif view.kind == 'confirm':
-            if unlock_until is None or now > unlock_until:
+            # 弹窗有效期按实际经过的时间算，暂停的时长不计入。
+            if unlock_until is None or now > unlock_until[0] + paused_seconds() - unlock_until[1]:
                 _save_sample(image, directory / 'unverified-unlock.jpg')
                 raise RuntimeError('当前是通用提前解锁弹窗，未确认由厨房活动打开')
             action = '确认解锁'
@@ -508,7 +517,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             _save_sample(image, directory / f'entry-{sequence:02}.jpg')
             log('活动入口：和幻太子对话')
             try:
-                snapshot = _talk_to_prince(snapshot, log)
+                snapshot = _talk_to_prince(snapshot, log, recover=recover_game)
             except GameNotForeground as error:
                 snapshot = recover_game(error)
             except _PausedAction:
@@ -612,7 +621,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 else:
                     foreground_lost_since = None
                     if action == '立即解锁':
-                        unlock_until = time.monotonic() + 14
+                        unlock_until = (time.monotonic() + 14, paused_seconds())
                     elif action in ('确认解锁', '前往参与', '确认传送', '走近厨房', '传送到神的甜品店', '开始营业'):
                         entered = True
                 last_input[action] = time.monotonic()

@@ -214,6 +214,12 @@ class KitchenFlowTests(unittest.TestCase):
         self.assertEqual(story.call_count, 2)
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
 
+    def test_misread_goal_is_treated_as_unknown(self):
+        # 18888 被读成 188882 时不能当成已知关卡，否则终局既对不上目标，也走不到「关卡未知」的兜底。
+        self.assertIsNone(kitchen_flow._known_goal(188882))
+        self.assertIsNone(kitchen_flow._known_goal(None))
+        self.assertEqual(kitchen_flow._known_goal(18888), 18888)
+
     def test_theme_store_always_runs_one_round_per_run_even_with_an_old_record(self):
         # 主题店以前有记录也要营业一轮；本次营业成功、回到主题店主页后才结束。
         pages = [

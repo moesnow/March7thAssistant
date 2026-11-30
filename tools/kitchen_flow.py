@@ -160,6 +160,15 @@ def _shop_offers(image, maxed: set | None = None) -> list[tuple[int | None, Shop
     return sorted(offers, key=lambda offer: (offer[0] is None, offer[0] or 0))
 
 
+def _known_goal(value: int | None) -> int | None:
+    """只认已知关卡的营业目标。读不准的数字一律当成未知，
+
+    不能把误读的目标（例如 18888 读成 188882）当成已知关卡传下去，否则终局通关既对不上目标，
+    也走不到「关卡未知、由尾声确认」的兜底。
+    """
+    return value if value in KNOWN_GOALS else None
+
+
 def _score_target(text: str) -> int | None:
     match = re.search(r"[/／](\d+)\D*$", text)
     return int(match.group(1)) if match else None
@@ -487,7 +496,7 @@ def identify_page(image) -> KitchenPage:
         return KitchenPage("经营成功")
     if "挑战失败" in result:
         button = _read_label(image, RETRY_LABEL)
-        target = _score_target(_read_label(image, RESULT_SCORE))
+        target = _known_goal(_score_target(_read_label(image, RESULT_SCORE)))
         return KitchenPage("经营失败", "result-retry" if "重新挑战" in button else None, target)
     guide = _recipe_guide_page(image)
     if guide is not None:
@@ -518,7 +527,7 @@ def identify_page(image) -> KitchenPage:
             elif goal == "1400" and _read_label(image, (.870, .037, .91, .088)) == "400":
                 # 首关实拍里斜线被读作 1，再只读它右侧的三个数字。
                 target = 400
-        return KitchenPage("营业中", "run-shift", target)
+        return KitchenPage("营业中", "run-shift", _known_goal(target))
     if "神人点评" in _read_label(image, (.17, .09, .26, .15)):
         if len(_read_label(image, (.60, .70, .88, .79))) >= 3:
             return KitchenPage("神人点评", "review-option")
@@ -546,7 +555,7 @@ def identify_page(image) -> KitchenPage:
         return KitchenPage("活动主页", action, can_upgrade=can_upgrade, chapter=int(chapter.group(1)) if chapter else None)
     if "今日经营目标" in _read_label(image, BRIEFING_TITLE):
         label = _read_label(image, BRIEFING_START_LABEL)
-        target = _number(_read_label(image, BRIEFING_TARGET))
+        target = _known_goal(_number(_read_label(image, BRIEFING_TARGET)))
         action = "begin-shift" if "开始营业" in label or "开始经营" in label else None
         chapter = re.fullmatch(r"([1-4])-1", _read_label(image, BRIEFING_FIRST_CARD))
         # 第一话只有两张卡片，1-1 位于中央偏左。

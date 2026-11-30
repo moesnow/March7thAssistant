@@ -874,12 +874,19 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False) -> bool
     if not is_user_admin():
         raise PermissionError("请以管理员身份运行源码以操作游戏")
     directory.mkdir(parents=True, exist_ok=True)
+    from tools.kitchen_flow import _wait_out_pause, paused_seconds
+
     started = last_dialog = time.monotonic()
     last_action = None
     last_text = ignored_skip_text = None
     last_sent = 0.0
     attempts = sequence = 0
-    while time.monotonic() - started < 180:
+    pause_mark = paused_seconds()
+    # 暂停时长不计入剧情的总时限和「多久没有可用操作」的等待。
+    while time.monotonic() - started - (paused_seconds() - pause_mark) < 180:
+        if _wait_out_pause():
+            last_dialog = time.monotonic()
+            continue
         snapshot = capture_game()
         image = snapshot[1][0]
         if _story_skip_confirm(image):
