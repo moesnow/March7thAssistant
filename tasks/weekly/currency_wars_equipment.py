@@ -126,9 +126,9 @@ def equipment_score(board: Board, option: EquipmentOption) -> int:
     if item in worn and item == "蓄能帆":
         return 0
     imminent = board.hp is not None and board.hp <= 60 or board.stage == board.final_node
-    # 多核心：任一 C 标志输出核心都走核心配装优先级（board.core 只返回第一个核心）。
+    # 多核心：任一 C 标志的真输出核心都走核心配装优先级（board.core 只返回第一个）。辅助 C（output=False）走辅助评分。
     # 不限制 zone：核心也可以是后台输出，站后台时同样要优先拿关键装备。
-    core = unit.name in board.cores
+    core = unit.name in board.cores and unit.is_output
     main_support = unit.name in {"寒鸦", "白露", "星期日", "刻律德菈", "雪衣"}
     sustain = unit.name in board.sustain
     score = 8
