@@ -67,16 +67,24 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(drags[:3], [(entry.LEFT_LOW, entry.LEFT_HIGH)] * 3)
         self.assertEqual(drags[3:], [(entry.LEFT_HIGH, entry.LEFT_LOW)] * 2)
 
-    def test_cannot_unlock_another_event_or_an_unattributed_dialog(self):
-        views = [entry.EntryView('confirm', (.61, .69))]
-        with self.assertRaisesRegex(RuntimeError, '未确认由厨房活动打开'):
+    def test_unattributed_unlock_dialog_is_cancelled_never_confirmed(self):
+        # 无法确认来自厨房的提前解锁弹窗：只点「取消」，绝不点「解锁」；两次取消仍回不去才停下。
+        views = [entry.EntryView('confirm', (.61, .69))] * 12
+        with self.assertRaisesRegex(RuntimeError, '两次取消未确认的解锁弹窗后画面未推进'):
             self.record(views)
-        self.clicks.assert_not_called()
+        self.assertEqual([call.args[1] for call in self.clicks.call_args_list], [entry.DIALOG_CANCEL_POINT] * 2)
         self.f1.assert_not_called()
-        views = [entry.EntryView('locked', (.86, .91)), entry.EntryView('events'), entry.EntryView('confirm', (.61, .69))]
-        with self.assertRaisesRegex(RuntimeError, '未确认由厨房活动打开'):
-            self.record(views)
-        self.assertEqual([call.args[1] for call in self.clicks.call_args_list], [(.86, .91)])
+
+    def test_lost_unlock_source_reopens_the_dialog_from_the_kitchen_card(self):
+        # 点「立即解锁」后失焦等原因丢了弹窗来源：取消后回到厨房卡片重新打开，再确认解锁。
+        home = flow.KitchenPage('活动主页', 'open-briefing')
+        views = [
+            entry.EntryView('locked', (.86, .91)), entry.EntryView('events'), entry.EntryView('confirm', (.61, .69)),
+            entry.EntryView('locked', (.86, .91)), entry.EntryView('confirm', (.61, .69)), entry.EntryView('other'),
+        ]
+        self.assertEqual(self.record(views, [home]), home)
+        self.assertEqual([call.args[1] for call in self.clicks.call_args_list],
+                         [(.86, .91), entry.DIALOG_CANCEL_POINT, (.86, .91), (.61, .69)])
 
     def test_unlocked_activity_and_running_shift_skip_unlock(self):
         live = flow.KitchenPage('营业中', 'run-shift')

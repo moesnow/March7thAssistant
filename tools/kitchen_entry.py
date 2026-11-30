@@ -48,6 +48,7 @@ CHAT_CONTACT = (.04, .88, .20, .95)
 CHAT_CLOSE = (.95, .035, .99, .10)
 DIALOG_TITLE = (.387, .290, .466, .339)
 DIALOG_CANCEL = (.387, .670, .420, .705)
+DIALOG_CANCEL_POINT = (.404, .688)
 DIALOG_CONFIRM = (.604, .670, .640, .705)
 LEFT_HIGH = (.082, .468)
 LEFT_LOW = (.082, .730)
@@ -511,9 +512,14 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
         elif view.kind == 'confirm':
             # 弹窗有效期按实际经过的时间算，暂停的时长不计入。
             if unlock_until is None or now > unlock_until[0] + paused_seconds() - unlock_until[1]:
+                # 无法确认弹窗来自厨房（例如点「立即解锁」后失焦，或接管时就开着）：不点「解锁」也不直接退出，
+                # 先点「取消」关掉弹窗（对任何活动都无害），回到活动卡片后重新点「立即解锁」，弹窗来源就能确认。
+                # 连续两次取消仍回不到可确认的流程时，由通用的两次上限停下并保留截图。
                 _save_sample(image, directory / 'unverified-unlock.jpg')
-                raise RuntimeError('当前是通用提前解锁弹窗，未确认由厨房活动打开')
-            action = '确认解锁'
+                action = '取消未确认的解锁弹窗'
+                view = EntryView('confirm', DIALOG_CANCEL_POINT)
+            else:
+                action = '确认解锁'
         elif view.kind == 'world':
             unlock_until = None
             if theme_arrived:
