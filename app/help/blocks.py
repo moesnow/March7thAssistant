@@ -403,12 +403,13 @@ class CalloutView(QWidget):
         layout.addLayout(column, 1)
 
     def paintEvent(self, event):
-        background, foreground = style.callout_colors(self.kind)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        background, foreground = style.callout_colors(self.kind, rect)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(with_alpha(foreground, 0.18), 1))
         painter.setBrush(background)
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+        painter.drawRoundedRect(rect, 8, 8)
 
 
 def _trim(tokens):

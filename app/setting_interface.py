@@ -7,6 +7,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, ExpandSettingCard, SearchLineEdit, StrongBodyLabel, TitleLabel, qconfig
 
+from app.common.design_tokens import DARK
 from app.common.scroll_area import PageScrollArea
 from app.content import PAGES, PageHost, build_page
 from app.content.base import card_for
@@ -188,7 +189,7 @@ class SettingInterface(QWidget):
         self.searchBox = SearchLineEdit(self.sidePanel)
         self.searchBox.setPlaceholderText(tr("搜索设置"))
         self.categoryList = CategoryList(self.sidePanel)
-        self.hint = NoticeStrip(self.sidePanel, kind="info", stacked=True)
+        self.hint = NoticeStrip(self.sidePanel, kind="info", stacked=True, regular_link_color=DARK.deep_pink)
         self.hint.setText(tr("每个任务做什么，在「任务」页设置。"))
         self.hint.setAction(tr("前往任务页 ›"))
         self.hint.actionClicked.connect(self._openTasks)
@@ -226,6 +227,7 @@ class SettingInterface(QWidget):
         self.searchBox.searchSignal.connect(lambda _: self._search())
         self.categoryList.currentChanged.connect(self.showCategory)
         self.notifyModel.changed.connect(self._refreshHints)
+        qconfig.themeChanged.connect(self._restyle)
         qconfig.themeColorChanged.connect(self._restyle)
         self._refreshHints()
         self._restyle()

@@ -14,7 +14,7 @@ from module.overview.labels import result_label, trigger_label
 from module.overview.readings import POWER_CAP, SECONDS_PER_POWER, next_power_in, power_now
 
 from .style import CHECK_TONES, PLAN_TONES, RESULT_TONES, accent, brand, format_duration, format_when, resolve_icon, \
-    tone, with_alpha
+    notice_colors, with_alpha
 from .widgets import ElidedLabel, IconTile, LinkButton, MeterBar, Pill, RecoveryBadge
 
 SECONDARY = (QColor(96, 96, 96), QColor(206, 206, 206))
@@ -554,8 +554,9 @@ class CheckItem(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(tone(self._kind, self._evernight)[0])
-        painter.drawRoundedRect(QRectF(self.rect()), 6, 6)
+        rect = QRectF(self.rect())
+        painter.setBrush(notice_colors(self._kind, self._evernight, rect)[0])
+        painter.drawRoundedRect(rect, 6, 6)
 
 
 class ChecksCard(OverviewCard):
