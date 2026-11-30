@@ -1468,6 +1468,8 @@ def run_shift(
         for index, name in enumerate(names):
             if index:
                 time.sleep(interval)
+            # 先过暂停卡点再核对前台：暂停期间用户可能切走窗口，恢复后要重新确认。
+            pause_ctl.checkpoint()
             if win32gui.GetForegroundWindow() != hwnd:
                 raise GameNotForeground("游戏窗口不在前台，已停止操作")
             if auto.press_key(name, wait_time=duration) is False:
@@ -1817,6 +1819,11 @@ def run_shift(
         return True
 
     def drag(snapshot, start, end, *, duration=.27):
+        if pause_ctl.is_paused():
+            # 暂停期间窗口可能移动或被遮挡，暂停前的坐标不能再用，恢复后重新截图确认。
+            pause_ctl.checkpoint()
+            raise StepUnconfirmed("暂停已恢复，重新确认画面后再拖拽")
+        pause_ctl.checkpoint()
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
         if win32gui.GetForegroundWindow() != hwnd:
             raise GameNotForeground("游戏窗口不在前台，已停止操作")

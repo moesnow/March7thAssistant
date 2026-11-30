@@ -106,7 +106,7 @@ def test_kitchen_cli_uses_the_entry_and_continuous_flow(runner, monkeypatch):
 
     calls = []
     monkeypatch.setattr(kitchen_entry, "enter_kitchen", lambda *args, **kwargs: calls.append(("entry", args, kwargs)))
-    monkeypatch.setattr(kitchen_flow, "run_flow", lambda *args, **kwargs: calls.append(("flow", args, kwargs)))
+    monkeypatch.setattr(kitchen_flow, "run_flow", lambda *args, **kwargs: calls.append(("flow", args, kwargs)) or True)
     runner.cfg.control_backend = "local"
     runner.cfg.ui_profile = "pc_1080"
 
@@ -117,6 +117,20 @@ def test_kitchen_cli_uses_the_entry_and_continuous_flow(runner, monkeypatch):
     assert entry_echo is flow_echo and callable(flow_echo)
     assert calls[0][2] == {"wait_for_game": 60}
     assert calls[1][2] == {"max_minutes": 120, "wait_for_game": 60}
+
+
+def test_kitchen_reports_failure_when_the_theme_store_round_is_unfinished(runner, monkeypatch):
+    # 主线完成、神的甜品店营业一轮未完成：任务结果为失败并写明原因，不能记成成功。
+    from tools import kitchen_entry, kitchen_flow
+
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", lambda *args, **kwargs: None)
+    monkeypatch.setattr(kitchen_flow, "run_flow", lambda *args, **kwargs: False)
+    runner.cfg.control_backend = "local"
+    runner.cfg.ui_profile = "pc_1080"
+
+    assert runner.main(action="kitchen") is False
+    errors = [call.kwargs.get("error", "") for call in runner.run_session.note.call_args_list]
+    assert any("神的甜品店" in error for error in errors)
 
 
 @pytest.mark.parametrize("page,touch,allowed", [

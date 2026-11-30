@@ -142,8 +142,9 @@ def identify_intro_step(image: Image.Image) -> str | None:
 def _press(hwnd, key):
     import win32gui
     from module.automation import auto
-    from tools.kitchen_flow import _PageActionUnconfirmed
+    from tools.kitchen_flow import _PageActionUnconfirmed, _hold_for_pause
 
+    _hold_for_pause()
     if win32gui.GetForegroundWindow() != hwnd:
         raise GameNotForeground("教学按键前游戏窗口失焦")
     if auto.press_key(key, wait_time=.08) is False:
@@ -151,18 +152,21 @@ def _press(hwnd, key):
 
 
 def _hold_mixer(hwnd):
+    """长按 1 搅拌。暂停时先松开按键，再在卡点等到恢复，由流程重新识别当前教学步骤。
+
+    以前暂停时直接返回，流程会把它当成执行过一次，暂停几次就耗尽同一提示的重试次数。
+    """
     import pyautogui
     import win32gui
+    from tools.kitchen_flow import _hold_for_pause
     from utils.pause import pause_ctl
 
     def check_window():
         if win32gui.GetForegroundWindow() != hwnd:
             raise GameNotForeground("搅拌教学时游戏窗口失焦")
 
+    _hold_for_pause()
     check_window()
-    pause_ctl.check_stop()
-    if pause_ctl.is_paused():
-        return
     deadline = time.monotonic() + 5.5
     next_read = time.monotonic() + .45
     try:
@@ -182,6 +186,8 @@ def _hold_mixer(hwnd):
             time.sleep(.05)
     finally:
         pyautogui.keyUp("1")
+    # 搅拌中途收到暂停：按键已松开，在这里等到恢复，然后要求重新识别。
+    _hold_for_pause()
 
 
 def _target_changed(before, after, key):

@@ -814,7 +814,13 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         # 进度经日志模块输出，图形界面才能显示时间和级别；只打印纯文本时两列都是空的。
         with fast_input():
             enter_kitchen(sample_dir / "entry", wait_for_game=60, echo=log.info)
-            run_flow(sample_dir, max_minutes=120, wait_for_game=60, echo=log.info)
+            completed = run_flow(sample_dir, max_minutes=120, wait_for_game=60, echo=log.info)
+        if not completed:
+            # 主线已完成，但「神的甜品店」营业一轮没有自动完成：按未完成结束，不能记成成功。
+            message = "欢闹厨房主线已完成，但未能自动完成「神的甜品店」营业一轮，请手动和幻太子对话后营业一轮"
+            log.warning(message)
+            run_session.note(error=message)
+            return False
         return True
 
     # 完整运行

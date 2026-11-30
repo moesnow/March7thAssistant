@@ -65,13 +65,40 @@ class KitchenIntroTests(unittest.TestCase):
                     intro._refill_fruit(snapshot("半满"), "refill-strawberry")
                 self.assertEqual([call.args for call in press.call_args_list], [(7, "3")] * count)
 
+    def test_pause_while_mixing_releases_the_key_then_waits_and_reidentifies(self):
+        # 暂停时先松开 1，再在卡点等到恢复，然后要求流程重新识别；不能当成已执行一次而消耗重试次数。
+        clock = [0.0]
+        keys = Mock()
+        state = {"resumed": False, "released_before_wait": None}
+
+        def is_paused():
+            return clock[0] >= .15 and not state["resumed"]
+
+        def checkpoint():
+            if is_paused():
+                state["released_before_wait"] = keys.keyUp.called
+                state["resumed"] = True
+
+        pause = SimpleNamespace(check_stop=lambda: None, is_paused=is_paused, checkpoint=checkpoint)
+        with (patch.dict(sys.modules, {"pyautogui": keys, "win32gui": SimpleNamespace(GetForegroundWindow=lambda: 7),
+                                       "utils.pause": SimpleNamespace(pause_ctl=pause)}),
+              patch.object(intro.time, "monotonic", side_effect=lambda: clock[0]),
+              patch.object(intro.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)),
+              patch.object(intro, "capture_game", return_value=snapshot("完成")),
+              patch.object(intro, "_read_label", return_value="友人来访")):
+            with self.assertRaises(kitchen_flow._PausedAction):
+                intro._hold_mixer(7)
+        keys.keyDown.assert_called_once_with("1")
+        keys.keyUp.assert_called_once_with("1")
+        self.assertTrue(state["released_before_wait"])
+
     def test_mixer_releases_immediately_on_focus_loss_and_on_completion(self):
         for lose_focus in (False, True):
             with self.subTest(lose_focus):
                 clock = [0.0]
                 keys = Mock()
                 foreground = lambda: 3 if lose_focus and clock[0] >= .15 else 7
-                pause = SimpleNamespace(check_stop=lambda: None, is_paused=lambda: False)
+                pause = SimpleNamespace(check_stop=lambda: None, is_paused=lambda: False, checkpoint=lambda: None)
                 with (patch.dict(sys.modules, {"pyautogui": keys, "win32gui": SimpleNamespace(GetForegroundWindow=foreground), "utils.pause": SimpleNamespace(pause_ctl=pause)}),
                       patch.object(intro.time, "monotonic", side_effect=lambda: clock[0]),
                       patch.object(intro.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)),

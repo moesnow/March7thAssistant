@@ -190,7 +190,9 @@ class _CardSearch:
 def _open_journal(snapshot):
     import win32gui
     from module.automation import auto
+    from tools.kitchen_flow import _hold_for_pause
 
+    _hold_for_pause()
     if win32gui.GetForegroundWindow() != snapshot[0]:
         raise GameNotForeground('打开活动列表前游戏窗口失焦')
     if auto.press_key('f1', wait_time=.09) is False:
@@ -201,13 +203,16 @@ def _open_journal(snapshot):
 def _approach_kitchen(snapshot):
     import win32gui
     from module.automation import auto
+    from tools.kitchen_flow import _hold_for_pause
 
+    _hold_for_pause()
     if win32gui.GetForegroundWindow() != snapshot[0]:
         raise GameNotForeground('走近厨房前游戏窗口失焦')
     if auto.press_key('w', wait_time=.55) is False:
         from tools.kitchen_flow import _PageActionUnconfirmed
         raise _PageActionUnconfirmed('未发送走近厨房的 W 按键')
     time.sleep(.25)
+    _hold_for_pause()
     if win32gui.GetForegroundWindow() != snapshot[0]:
         raise GameNotForeground('走近厨房后游戏窗口失焦')
     if auto.press_key('f', wait_time=.08) is False:
@@ -218,7 +223,9 @@ def _approach_kitchen(snapshot):
 def _press(snapshot, key, seconds, what):
     import win32gui
     from module.automation import auto
+    from tools.kitchen_flow import _hold_for_pause
 
+    _hold_for_pause()
     if win32gui.GetForegroundWindow() != snapshot[0]:
         raise GameNotForeground(f'{what}前游戏窗口失焦')
     if auto.press_key(key, wait_time=seconds) is False:
@@ -360,7 +367,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
 
     不传 log 时写 entry.log；echo 接收给用户看的进度（主程序传入日志模块），不传则带秒数直接打印。
     """
-    from tools.kitchen_flow import _PageActionUnconfirmed, _click, _current_page, _drag
+    from tools.kitchen_flow import _PageActionUnconfirmed, _PausedAction, _click, _current_page, _drag
+    from utils.pause import pause_ctl
 
     directory.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -412,7 +420,24 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
     prince_teleport = False
     sequence = 0
     unseen_since = None
+    def fresh_snapshot():
+        # 暂停恢复后窗口和画面都可能变了，重新截图再识别。
+        try:
+            return capture_game()
+        except GameNotForeground as error:
+            log('游戏失焦或被其他窗口遮挡，等待恢复')
+            return recover_game(error)
+
     while time.monotonic() < deadline:
+        if pause_ctl.is_paused():
+            # 暂停期间阻塞在这里，暂停的时长不计入入口时限和等待时间。
+            paused_at = time.monotonic()
+            pause_ctl.checkpoint()
+            deadline += time.monotonic() - paused_at
+            unseen_since = None
+            snapshot = fresh_snapshot()
+            continue
+        pause_ctl.checkpoint()
         if snapshot[0] != window:
             raise GameNotForeground('游戏窗口发生变化，已停止活动入口操作')
         image = snapshot[1][0]
@@ -453,6 +478,10 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 except GameNotForeground as error:
                     snapshot = recover_game(error)
                     continue
+                except _PausedAction:
+                    theme_steps -= 1
+                    snapshot = fresh_snapshot()
+                    continue
                 time.sleep(.3)
             elif not entered:
                 action = '打开活动札记'
@@ -464,6 +493,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 snapshot = _talk_to_prince(snapshot, log)
             except GameNotForeground as error:
                 snapshot = recover_game(error)
+            except _PausedAction:
+                snapshot = fresh_snapshot()
             theme_steps = 0
             continue
         elif view.kind == 'find-prince':
@@ -473,6 +504,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 snapshot = _approach_prince(snapshot, log, directory)
             except GameNotForeground as error:
                 snapshot = recover_game(error)
+            except _PausedAction:
+                snapshot = fresh_snapshot()
             except PrinceUnreachable as error:
                 if prince_teleport or theme_arrived:
                     raise RuntimeError(f'{error}，传送到神的甜品店后仍走不到幻太子身边，已保留截图') from None
@@ -513,6 +546,9 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             log(f'活动左栏{direction}')
             try:
                 _drag(snapshot, *gesture, duration=.65)
+            except _PausedAction:
+                snapshot = fresh_snapshot()
+                continue
             except (GameNotForeground, _PageActionUnconfirmed) as error:
                 log(f'{error}，重新读取活动列表')
                 if isinstance(error, GameNotForeground):
@@ -547,6 +583,11 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                     attempts[action] -= 1
                     log(f'{error}，回到前台后重新确认活动入口')
                     snapshot = recover_game(error)
+                    continue
+                except _PausedAction:
+                    # 暂停不是操作失败，不占用这一步的两次机会。
+                    attempts[action] -= 1
+                    snapshot = fresh_snapshot()
                     continue
                 except _PageActionUnconfirmed as error:
                     log(f'{error}，重新识别页面')

@@ -168,10 +168,29 @@ class _PageActionUnconfirmed(RuntimeError):
     """操作未确认，回到页面识别后再决定是否需要重试。"""
 
 
+class _PausedAction(_PageActionUnconfirmed):
+    """暂停打断了这次操作：已在卡点等到恢复。画面和窗口可能都变了，重新截图识别，不计入重试次数。"""
+
+
+def _hold_for_pause() -> None:
+    """发送输入前调用，必须放在前台和遮挡检查之前。
+
+    暂停中先阻塞到恢复（停止指令照常抛出），然后要求调用方重新截图，
+    不能用暂停前的截图和窗口位置继续点击。没有暂停时立即返回。
+    """
+    from utils.pause import pause_ctl
+
+    if pause_ctl.is_paused():
+        pause_ctl.checkpoint()
+        raise _PausedAction("暂停已恢复，重新识别当前画面")
+    pause_ctl.checkpoint()
+
+
 def _click(snapshot, point) -> None:
     import win32gui
     from module.automation import auto
 
+    _hold_for_pause()
     hwnd, (image, region, scale) = snapshot
     if win32gui.GetForegroundWindow() != hwnd:
         raise GameNotForeground("游戏窗口不在前台，已停止操作")
@@ -187,6 +206,7 @@ def _drag(snapshot, start, end, duration=.35) -> None:
     import win32gui
     from module.automation import auto
 
+    _hold_for_pause()
     hwnd, (image, region, scale) = snapshot
     if win32gui.GetForegroundWindow() != hwnd:
         raise GameNotForeground("游戏窗口不在前台，已停止操作")
@@ -578,9 +598,16 @@ def fast_input():
         pyautogui.PAUSE = previous
 
 
-def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30, echo=None) -> None:
-    """echo 接收给用户看的进度。主程序传入日志模块，图形界面才能按「时间 | 级别」显示；
-    不传时（源码调试）照旧带秒数直接打印。"""
+def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30, echo=None) -> bool:
+    """连续经营到终局，再到「神的甜品店」营业一轮。
+
+    返回 True 表示全部完成；返回 False 表示主线已完成，但没能自动完成神的甜品店这一轮，
+    调用方应按未完成处理。无法继续时抛出 RuntimeError。
+    echo 接收给用户看的进度。主程序传入日志模块，图形界面才能按「时间 | 级别」显示；
+    不传时（源码调试）照旧带秒数直接打印。
+    """
+    from utils.pause import pause_ctl
+
     directory.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     def log(message: str) -> None:
@@ -640,6 +667,13 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
         return snapshot
 
     while time.monotonic() - start < max_minutes * 60:
+        if pause_ctl.is_paused():
+            # 暂停期间阻塞在这里，不截图也不计入等待和重试；恢复后重新识别当前页面。
+            pause_ctl.checkpoint()
+            uncertain_since = time.monotonic()
+            stalled_since = None
+            continue
+        pause_ctl.checkpoint()
         try:
             snapshot = capture_game()
         except GameNotForeground as error:
@@ -660,7 +694,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
         # 本次已在主题店营业成功，回到任一主页就结束。
         if theme_rounds and page.name in ("活动主页", "主题店主页"):
             log("本次已在「神的甜品店」完成一轮营业，结束活动")
-            return
+            return True
         if page.name == "主题店主页":
             in_theme = True
         if page.name in ("活动主页", "主题店主页") and page.can_upgrade and not shop_checked:
@@ -781,8 +815,11 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                 story_count += 1
                 if advance_story(directory / f"story-{story_count:02d}", final_shift_cleared=final_shift_cleared):
                     if theme_visited:
-                        log("欢闹厨房终局已通过，结束经营")
-                        return
+                        if theme_rounds:
+                            log("欢闹厨房终局已通过，结束经营")
+                            return True
+                        log("欢闹厨房终局已通过，但没有在「神的甜品店」完成营业，请手动和幻太子对话后营业一轮")
+                        return False
                     # 终局后还差两步才能拿满奖励：和幻太子对话，再在「神的甜品店」营业一轮。
                     theme_visited = True
                     log("欢闹厨房终局已通过，前往「神的甜品店」和幻太子对话并营业一轮")
@@ -791,11 +828,15 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                         enter_kitchen(directory / "theme-entry", wait_for_game=wait_for_game, log=log, max_seconds=180)
                     except RuntimeError as error:
                         log(f"未能自动进入神的甜品店：{error}。主线已完成，请手动和幻太子对话后营业一轮")
-                        return
+                        return False
             action_succeeded = True
         except GameNotForeground as error:
             log("操作期间窗口失焦或被弹窗遮挡，等待恢复")
             recover_game(error)
+            continue
+        except _PausedAction:
+            # 暂停不是操作失败：不计入同一操作的重试次数，恢复后重新识别。
+            uncertain_since = time.monotonic()
             continue
         except _PageActionUnconfirmed as error:
             log(f"{error}，重新识别当前页面")
@@ -855,7 +896,8 @@ def main(argv: list[str] | None = None) -> int:
         with fast_input():
             enter_kitchen(arguments.sample_dir / "entry", wait_for_game=arguments.wait_for_game,
                           resume_story=arguments.resume_kitchen_story)
-            run_flow(arguments.sample_dir, max_minutes=arguments.max_minutes, wait_for_game=arguments.wait_for_game)
+            completed = run_flow(arguments.sample_dir, max_minutes=arguments.max_minutes,
+                                 wait_for_game=arguments.wait_for_game)
     except (OSError, RuntimeError, ValueError) as error:
         arguments.sample_dir.mkdir(parents=True, exist_ok=True)
         (arguments.sample_dir / "error.txt").write_text(str(error), encoding="utf-8")
@@ -865,7 +907,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
         print(str(error), file=sys.stderr, flush=True)
         return 1
-    return 0
+    return 0 if completed else 1
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
+import sys
 import unittest
 from itertools import cycle, repeat
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import mock_open, patch
+from unittest.mock import Mock, mock_open, patch
 
 from PIL import Image, ImageDraw
 
@@ -123,7 +124,8 @@ class KitchenFlowTests(unittest.TestCase):
             # 终局后要去神的甜品店和幻太子对话、再营业一轮；这里模拟入口失败，流程应安全结束并提示手动完成。
             patch("tools.kitchen_entry.enter_kitchen", side_effect=RuntimeError("模拟入口失败")) as theme,
         ):
-            kitchen_flow.run_flow(Path("test-kitchen-flow"))
+            # 主线已完成但神的甜品店没完成：返回 False，由主程序按未完成结束，不能记成成功。
+            self.assertIs(kitchen_flow.run_flow(Path("test-kitchen-flow")), False)
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
         theme.assert_called_once()
 
@@ -145,12 +147,41 @@ class KitchenFlowTests(unittest.TestCase):
             patch.object(kitchen_flow.time, "sleep"),
             patch.object(kitchen_flow, "run_shift", return_value=True) as shift,
         ):
-            kitchen_flow.run_flow(Path("test-kitchen-flow"))
+            self.assertIs(kitchen_flow.run_flow(Path("test-kitchen-flow")), True)
         shift.assert_called_once()
         self.assertEqual(
             [call.args[1] for call in click.call_args_list],
             [kitchen_flow.PAGE_CLICKS["open-briefing"], kitchen_flow.PAGE_CLICKS["begin-shift"], (.607, .9)],
         )
+
+    def test_pause_does_not_use_up_retries_of_the_same_step(self):
+        # 同一页面上的操作被暂停打断四次，也不能算作三次失败后报「反复执行仍未确认进展」。
+        page = kitchen_flow.KitchenPage("今日经营目标", "begin-shift")
+        paused = kitchen_flow._PausedAction("暂停已恢复，重新识别当前画面")
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))),
+            patch.object(kitchen_flow, "_current_page", side_effect=[page] * 6),
+            patch.object(kitchen_flow, "_click", side_effect=[paused] * 4 + [None, None]) as click,
+            patch.object(kitchen_flow.time, "sleep"),
+        ):
+            with self.assertRaises(StopIteration):
+                kitchen_flow.run_flow(Path("test-kitchen-flow"))
+        self.assertEqual(click.call_count, 6)
+
+    def test_click_waits_out_a_pause_then_asks_for_a_fresh_screenshot(self):
+        # 暂停发生在前台和遮挡检查之前：恢复后不能用暂停前的截图和坐标点击。
+        state = {"paused": True}
+        pause = SimpleNamespace(is_paused=lambda: state["paused"], checkpoint=lambda: state.update(paused=False))
+        auto = Mock()
+        with patch.dict(sys.modules, {"utils.pause": SimpleNamespace(pause_ctl=pause),
+                                      "module.automation": SimpleNamespace(auto=auto),
+                                      "win32gui": Mock(GetForegroundWindow=lambda: 1)}):
+            with self.assertRaises(kitchen_flow._PausedAction):
+                kitchen_flow._click((1, (object(), (0, 0, 10, 10), 1)), (.5, .5))
+        self.assertFalse(state["paused"])
+        auto.click_element_with_pos.assert_not_called()
 
     def test_theme_result_page_clicks_return(self):
         labels = {kitchen_flow.RESULT_LABEL: "挑战成功", (.53, .875, .68, .925): "返回"}
