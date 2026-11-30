@@ -588,7 +588,7 @@ class MainWindow(FluentWindow):
         self._apply_ui_theme(selected)
         return True
 
-    def _on_theme_changed(self):
+    def _on_theme_changed(self, palette_theme=None):
         selected = self._evernight.selected
         if not selected and self._evey_animation is not None:
             self._evey_animation.close()  # closed 回调按当前主题统一刷新。
@@ -599,7 +599,8 @@ class MainWindow(FluentWindow):
                        or self._evey_animation.timeline.currentValue() >= 0.5))
         if active != self._evernight_active:
             self._evernight_active = active
-            set_accent_color(EVERNIGHT_RED if active else MARCH7TH_PINK)
+            # Fluent 的 setTheme 在发出 themeChanged 后会统一刷新样式；只换强调色时才需自行刷新。
+            set_accent_color(EVERNIGHT_RED if active else MARCH7TH_PINK, refresh_styles=palette_theme is None)
             self.setWindowTitle(self._assistant_name())
             self._refreshDesktopTwinIndicators()
             set_application_icon(self, application_icon_path(active), self._assistant_name())
