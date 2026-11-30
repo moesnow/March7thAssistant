@@ -858,7 +858,10 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
                             or not can_move(board, yielding, spare)
                             or not can_move(board, source, _empty(yielding))):
                         continue
-                    return ((yielding, spare), (source, _empty(yielding)), (yielding, _empty(source)))
+                    # 第三步源必须是存到 spare 的那张卡（此时 yielding 原格已是 source），
+                    # 否则 _next_deployment 姓名不符清空计划、本节点暂缓部署。
+                    stored = replace(spare, occupied=True, unit=yielding.unit)
+                    return ((yielding, spare), (source, _empty(yielding)), (stored, _empty(source)))
     if board.lineup and not overflow and not has_rear_sustain:
         reserve = next((s for s in front if s.unit and s.unit.name in board.sustain and s.unit.back
                         and not board.is_core(s.unit.name)), None)
