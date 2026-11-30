@@ -8083,6 +8083,14 @@ msgid "查看原因"
 msgstr ""
 
 #: module/overview/snapshot.py
+msgid "返回首页"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "返回运行结果"
+msgstr ""
+
+#: module/overview/snapshot.py
 msgid "查看本次结果"
 msgstr ""
 
