@@ -1,0 +1,390 @@
+import sys
+
+import pytest
+from PySide6.QtCore import QAbstractAnimation, QEvent, QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QImage, QMouseEvent, QPainter
+from PySide6.QtWidgets import QApplication, QWidget
+from qfluentwidgets import NavigationSeparator
+
+from app.components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH
+from module.config import cfg
+from tests.test_app.test_language_switch import window
+
+
+@pytest.mark.parametrize('window', [{'ui_theme': 'light', 'evernight_unlocked': True}], indirect=True)
+def test_evernight_navigation_rows_survive_clicks_and_sidebar_toggle(window, qtbot):
+    nav = window.navigationInterface
+    assert window.set_ui_theme('evernight')
+    assert window._evernight_active
+    for rail_width in (EXPANDED_WIDTH, COMPACT_WIDTH, EXPANDED_WIDTH):
+        if nav.width() != rail_width:
+            qtbot.mouseClick(window.sidebar.button, Qt.MouseButton.LeftButton)
+        qtbot.waitUntil(lambda: window.sidebar.animation.state() == QAbstractAnimation.State.Stopped)
+        assert nav.width() == rail_width
+        for route in ('toolsInterface', 'settingInterface', 'homeInterface'):
+            row = nav.widget(route)
+            point = row.itemWidget.mapTo(window, QPoint(20, 18))
+            assert window.childAt(point) is row.itemWidget, route
+            qtbot.mouseClick(row.itemWidget, Qt.MouseButton.LeftButton, pos=QPoint(20, 18))
+            qtbot.wait(180)  # Fluent 在点击后还会播放导航项动画。
+            assert window.stackedWidget.currentWidget().objectName() == route
+            assert row.width() == row.itemWidget.width() == window.searchBox.width()
+            assert window.childAt(point) is row.itemWidget, (route, row.size(), row.itemWidget.size())
+        assert window.childAt(window.sidebar.button.geometry().center()) is window.sidebar.button
+
+
+def test_icons_keep_their_vertical_alignment_when_toggled(window, qtbot):
+    panel = window.navigationInterface.panel
+
+    def centers():
+        return {key: item.widget.mapTo(window, item.widget.rect().center()).y() for key, item in panel.items.items()}
+
+    before = centers()
+    qtbot.mouseClick(window.sidebar.button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(panel.isCollapsed)
+    assert centers() == before
+    assert not panel.findChildren(NavigationSeparator)
+
+
+def test_dragging_either_edge_only_resizes_the_page(window, qtbot):
+    nav = window.navigationInterface
+    page = window.stackedWidget
+    button = window.sidebar.button
+    default = window.minimumWidth() - EXPANDED_WIDTH
+    for rail in (EXPANDED_WIDTH, COMPACT_WIDTH, EXPANDED_WIDTH):
+        if rail != nav.width():
+            qtbot.keyClick(button, Qt.Key.Key_Space)
+            qtbot.waitUntil(lambda: window.sidebar.animation.state() == QAbstractAnimation.State.Stopped)
+        assert window.minimumWidth() == default + rail
+        for edge in ('left', 'right'):
+            for extra in (120, 55, -100):
+                rect = window.geometry()
+                width = default + rail + extra
+                if edge == 'left':
+                    rect.setLeft(rect.right() + 1 - width)
+                else:
+                    rect.setWidth(width)
+                window.setGeometry(rect)
+                QApplication.processEvents()
+                assert nav.width() == nav.panel.width() == rail
+                assert page.width() == default + max(extra, 0)
+                assert window.width() == rail + page.width()
+                assert abs(button.geometry().center().x() - page.x()) <= 1
+                assert window.childAt(button.geometry().center()) is button
+
+
+@pytest.mark.parametrize('window, rail', [
+    ({'window_width': 1290, 'window_sidebar_width': 120}, COMPACT_WIDTH),
+    ({'window_width': 1350, 'window_sidebar_width': 180}, EXPANDED_WIDTH),
+], indirect=['window'])
+def test_legacy_partial_sidebar_preserves_page_width(window, rail):
+    assert window.navigationInterface.width() == rail
+    assert window.stackedWidget.width() == min(1170, window.screen().availableGeometry().width() - rail)
+    window._saveWindowState()
+    values, = cfg.set_values.call_args.args
+    assert values['window_width'] == window.width()
+    assert values['window_sidebar_width'] == rail
+
+
+@pytest.mark.parametrize('window', [{'window_memory': mode} for mode in ('none', 'position', 'size', 'size_and_position')],
+                         indirect=True)
+def test_manual_sidebar_choice_survives_restart(window, qtbot, monkeypatch, tmp_path):
+    from app.main_window import MainWindow
+    from module.config import EXAMPLE_PATH, VERSION_PATH, Config
+
+    def read_config():
+        instance = object.__new__(Config)
+        instance.__init__(VERSION_PATH, EXAMPLE_PATH, str(tmp_path / 'sidebar.yaml'))
+        return instance
+
+    mode = cfg.get_value('window_memory')
+    saved = read_config()
+    saved.set_value('window_memory', mode)
+    cfg.set_values.side_effect = saved.set_values
+    assert saved.get_value('window_sidebar_width') == window.navigationInterface.width() == EXPANDED_WIDTH
+    original_page_width = window.stackedWidget.width()
+    with qtbot.waitSignal(window.sidebar.settled):
+        window.sidebar.button.click()
+    reopened = read_config()
+    assert reopened.get_value('window_sidebar_width') == COMPACT_WIDTH
+    assert ('window_width' in cfg.set_values.call_args.args[0]) == (mode in ('size', 'size_and_position'))
+
+    window.hide()
+    monkeypatch.setattr(cfg, 'config', reopened.config)
+    restored = MainWindow(start_minimized_to_tray=True)
+    qtbot.addWidget(restored)
+    restored.show()
+    QApplication.processEvents()
+    assert restored.navigationInterface.width() == COMPACT_WIDTH
+    assert restored.stackedWidget.width() == original_page_width
+    with qtbot.waitSignal(restored.sidebar.settled):
+        restored.sidebar.button.click()
+    assert read_config().get_value('window_sidebar_width') == EXPANDED_WIDTH
+
+
+@pytest.mark.parametrize('window', [{'ui_theme': 'light', 'evernight_unlocked': True}], indirect=True)
+def test_button_art_follows_theme_and_state(window, monkeypatch):
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
+    button = window.sidebar.button
+    animation = window.sidebar.animation
+
+    def artwork():
+        image = QImage(56, 56, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        button._drawIcon(button.icon(), painter, QRectF(4, 4, 48, 48))
+        painter.end()
+        assert image.pixelColor(28, 28).alpha() > 0
+        return image
+
+    def toggle():
+        button.click()
+        animation.setCurrentTime(animation.duration() // 2)
+        # 转到 45° 时正上方露出花瓣间隙；只缩放或只切换两张静态图都不满足。
+        assert artwork().pixelColor(28, 12).alpha() < 40
+        animation.setCurrentTime(animation.duration())
+        assert artwork().pixelColor(28, 12).alpha() > 100
+
+    march_open = artwork()
+    toggle()
+    assert button.accessibleName() == '展开侧边栏'
+    march_closed = artwork()
+    assert window.set_ui_theme('evernight') and window._evernight_active
+    night_closed = artwork()
+    toggle()
+    assert button.toolTip() == '收起侧边栏'
+    night_open = artwork()
+    images = [march_open, march_closed, night_closed, night_open]
+    for i, image in enumerate(images):
+        assert all(image != other for other in images[:i])
+    assert window.set_ui_theme('dark')
+    assert artwork() == march_open
+
+
+def test_maximizing_preserves_normal_size_and_sidebar(window, qtbot):
+    button = window.sidebar.button
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(window.navigationInterface.panel.isCollapsed)
+    normal = window.size()
+    window.showMaximized()
+    QApplication.processEvents()
+    window.showNormal()
+    QApplication.processEvents()
+    assert window.size() == normal
+    assert window.minimumWidth() == normal.width()
+    assert window.navigationInterface.panel.isCollapsed()
+
+
+def test_toggle_from_maximized_only_removes_sidebar_width(window, qtbot):
+    window.showMaximized()
+    QApplication.processEvents()
+    page_width = window.stackedWidget.width()
+    height = window.height()
+    qtbot.mouseClick(window.sidebar.button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(window.navigationInterface.panel.isCollapsed)
+    assert not window.isMaximized()
+    assert window.navigationInterface.width() == COMPACT_WIDTH
+    assert window.width() == page_width + COMPACT_WIDTH
+    assert window.minimumWidth() == window.sidebar.minimumPageWidth + COMPACT_WIDTH
+    assert (window.stackedWidget.width(), window.height()) == (page_width, height)
+
+
+def test_toggle_animates_left_edge_and_can_reverse_midflight(window, qtbot, monkeypatch):
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
+    sidebar = window.sidebar
+    settings = window.settingInterface
+    window.switchTo(settings)
+    assert settings.showCategory('appearance')
+    qtbot.wait(300)
+    appearance = settings.pages['appearance']
+    controls = (window.stackedWidget, settings.titleLabel, appearance.titleLabel,
+                appearance.host.overviewBackgroundCard.rightButton, sidebar.button)
+
+    def screen_rects():
+        return [QRect(window.geometry().topLeft() + widget.mapTo(window, QPoint()), widget.size()) for widget in controls]
+
+    original = window.geometry()
+    stationary = screen_rects()
+
+    def advance(fraction):
+        sidebar.animation.setCurrentTime(round(sidebar.animation.duration() * fraction))
+        assert screen_rects() == stationary
+        rect = window.geometry()
+        assert rect.right() == original.right() and rect.top() == original.top()
+        assert window.mask().isEmpty()
+        assert window.navigationInterface.panel.mapToGlobal(QPoint()).x() == window.mapToGlobal(QPoint()).x()
+        assert window.titleBar.x() == 0
+        assert rect.width() == window.navigationInterface.width() + stationary[0].width()
+        return rect.left()
+
+    sidebar.button.click()
+    first, midway = advance(0.25), advance(0.5)
+    assert original.left() < first < midway < original.left() + EXPANDED_WIDTH - COMPACT_WIDTH
+    assert sidebar.button.accessibleName() == '展开侧边栏'
+    window._saveWindowState()
+    values, = cfg.set_values.call_args.args
+    assert values['window_sidebar_width'] == COMPACT_WIDTH
+    assert values['window_width'] == stationary[0].width() + COMPACT_WIDTH
+    sidebar.button.click()
+    assert advance(0) == midway
+    assert original.left() < advance(0.5) < midway
+    assert advance(1) == original.left()
+    assert window.geometry() == original and window.mask().isEmpty()
+
+    # 完整收放时，每一帧真实左边缘都贴着侧栏，固定内容保持原来的屏幕坐标。
+    sidebar.button.click()
+    assert original.left() < advance(0.5) < advance(0.9)
+    compact_left = advance(1)
+    assert compact_left == original.left() + EXPANDED_WIDTH - COMPACT_WIDTH
+    assert window.mask().isEmpty()
+    sidebar.button.click()
+    left_edges = [compact_left] + [advance(t) for t in (0.25, 0.5, 0.75, 1)]
+    assert all(a > b for a, b in zip(left_edges, left_edges[1:]))
+    assert left_edges[-1] == original.left()
+    assert window.mask().isEmpty() and window.geometry() == original
+
+
+def test_toggle_without_system_animations_still_anchors_right(window, qtbot, monkeypatch):
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: False)
+    right = window.geometry().right()
+    for width in (COMPACT_WIDTH, EXPANDED_WIDTH):
+        qtbot.mouseClick(window.sidebar.button, Qt.MouseButton.LeftButton)
+        assert window.navigationInterface.width() == width
+        assert window.geometry().right() == right
+
+
+def test_click_queued_before_the_window_moved_still_reverses_the_sidebar(window, monkeypatch):
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
+    sidebar = window.sidebar
+    old_local = QPointF(sidebar.button.mapTo(window, sidebar.button.rect().center()))
+    sidebar.button.click()
+    sidebar.animation.setCurrentTime(sidebar.animation.duration() // 2)
+    global_pos = QPointF(sidebar.button.mapToGlobal(sidebar.button.rect().center()))
+    assert abs(window.mapFromGlobal(global_pos).x() - old_local.x()) > sidebar.button.width()
+    left = Qt.MouseButton.LeftButton
+    for kind, buttons in ((QEvent.Type.MouseButtonDblClick, left),
+                          (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
+        event = QMouseEvent(kind, old_local, old_local, global_pos, left, buttons, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(window.windowHandle(), event)
+    assert sidebar.targetWidth == EXPANDED_WIDTH
+
+
+def test_hiding_mid_slide_restores_the_window_for_the_next_show(window, monkeypatch):
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
+    sidebar = window.sidebar
+    sidebar.button.click()
+    sidebar.animation.setCurrentTime(sidebar.animation.duration() // 2)
+    window.hide()
+    assert window.mask().isEmpty()
+    assert sidebar.animation.state() == QAbstractAnimation.State.Stopped
+    window.show()
+    QApplication.processEvents()
+    assert window.navigationInterface.width() == COMPACT_WIDTH
+    assert window.minimumWidth() == sidebar.minimumPageWidth + COMPACT_WIDTH
+    assert window.childAt(sidebar.button.geometry().center()) is sidebar.button
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='检查 Windows 桌面合成后的像素')
+def test_windows_keeps_the_presented_page_until_the_new_frame_is_ready(window, qtbot, request):
+    if not request.config.getoption('--show-ui') or QApplication.platformName() != 'windows':
+        pytest.skip('需要可见的 Windows 桌面')
+    import win32gui
+    from ctypes import windll
+    from app.components.sidebar_frame import hold_sidebar_frame
+
+    window.raise_()
+    window.activateWindow()
+    window.switchTo(window.settingInterface)
+    assert window.settingInterface.showCategory('appearance')
+    qtbot.wait(600)
+    if win32gui.GetForegroundWindow() != int(window.winId()):
+        pytest.skip('测试窗口需要在前台')
+    page = window.settingInterface.pages['appearance']
+    labels = (page.titleLabel, page.host.overviewBackgroundCard.rightButton)
+
+    spots = []
+    for widget in labels:
+        screen = widget.screen()
+        pos = widget.mapToGlobal(QPoint()) - screen.geometry().topLeft()
+        width = min(widget.width(), widget.sizeHint().width())
+        spots.append((screen, pos.x(), pos.y(), width, widget.height()))
+
+    def desktop_pixels():
+        return [screen.grabWindow(0, x, y, w, h).toImage() for screen, x, y, w, h in spots]
+
+    before = desktop_pixels()
+    assert all(not image.isNull() for image in before)
+    flower = window.sidebar.button
+    screen = flower.screen()
+    point = flower.mapToGlobal(QPoint(flower.width() // 2, 0)) - screen.geometry().topLeft()
+
+    def flower_right_half():
+        return screen.grabWindow(0, point.x(), point.y(), flower.width() // 2, flower.height()).toImage()
+
+    initial_flower = flower_right_half()
+    with hold_sidebar_frame(window):
+        # 制造一个可辨认的中间帧，即使机器足够快也能检验桌面合成时看到哪一帧。
+        page.titleLabel.setText('■■■■■')
+        page.host.overviewBackgroundCard.rightButton.setText('■■■■')
+        flower.setSidebarWidth((EXPANDED_WIDTH + COMPACT_WIDTH) // 2)
+        window.repaint()
+        windll.gdi32.GdiFlush()
+        windll.dwmapi.DwmFlush()
+        assert desktop_pixels() == before
+        assert flower_right_half() != initial_flower
+    qtbot.waitUntil(lambda: all(a != b for a, b in zip(desktop_pixels(), before)))
+
+
+@pytest.mark.parametrize('window', [{'ui_theme': 'light'}, {'ui_theme': 'evernight', 'evernight_unlocked': True}],
+                         indirect=True)
+def test_visible_sidebar_edge_uncovers_desktop_and_preserves_backdrop(window, qtbot, monkeypatch, request):
+    if not request.config.getoption('--show-ui') or QApplication.platformName() != 'windows':
+        pytest.skip('需要可见的 Windows 桌面')
+    from ctypes import windll
+
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
+    sidebar = window.sidebar
+    # 放一块颜色已知的窗口在侧栏后面，检测真实桌面有没有被多余的 Mica 底板挡住。
+    witness = window.mapToGlobal(QPoint(24, window.height() // 2))
+    behind = QWidget(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+    qtbot.addWidget(behind)
+    behind.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    behind.setStyleSheet('background: #327baa')
+    behind.setGeometry(witness.x() - 6, witness.y() - 6, 24, 24)
+    behind.show()
+    window.raise_()
+    window.activateWindow()
+    qtbot.wait(600)
+    screen = window.screen()
+    title = window.mapToGlobal(QPoint(window.width() - 190, 19))
+    body = window.homeInterface.greeting.mapToGlobal(QPoint(12, -10))
+
+    def sample(point):
+        offset = point - screen.geometry().topLeft()
+        image = screen.grabWindow(0, offset.x(), offset.y(), 5, 5).toImage()
+        assert not image.isNull()
+        colors = [image.pixelColor(x, y).getRgb()[:3] for y in range(image.height()) for x in range(image.width())]
+        return tuple(sum(channel) / len(colors) for channel in zip(*colors))
+
+    def assert_color(point, expected):
+        assert sample(point) == pytest.approx(expected, abs=2)
+
+    backdrop = [sample(title), sample(body)]
+    page_left = window.geometry().left() + EXPANDED_WIDTH
+    for target in (COMPACT_WIDTH, EXPANDED_WIDTH):
+        sidebar.button.click()
+        sidebar.animation.pause()
+        for fraction in (0.125, 0.375, 0.5, 0.625, 0.875):
+            sidebar.animation.setCurrentTime(round(sidebar.animation.duration() * fraction))
+            QApplication.processEvents()
+            windll.dwmapi.DwmFlush()
+            assert window.geometry().left() == page_left - sidebar.animation.currentValue()
+            if window.geometry().left() > witness.x() + 28:  # 避开系统窗口阴影。
+                assert_color(witness, (50, 123, 170))
+            elif window.geometry().left() < witness.x() - 8:
+                assert sample(witness) != pytest.approx((50, 123, 170), abs=2)
+            assert_color(title, backdrop[0])
+            assert_color(body, backdrop[1])
+        sidebar.animation.resume()
+        sidebar.animation.setCurrentTime(sidebar.animation.duration())
+        assert window.navigationInterface.width() == target
