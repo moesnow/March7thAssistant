@@ -112,6 +112,9 @@ def test_kitchen_cli_uses_the_entry_and_continuous_flow(runner, monkeypatch):
 
     assert runner.main(action="kitchen") is True
     assert [call[0] for call in calls] == ["entry", "flow"]
+    # 进度经日志模块输出（echo），图形界面才能显示时间和级别。
+    entry_echo, flow_echo = calls[0][2].pop("echo"), calls[1][2].pop("echo")
+    assert entry_echo is flow_echo and callable(flow_echo)
     assert calls[0][2] == {"wait_for_game": 60}
     assert calls[1][2] == {"max_minutes": 120, "wait_for_game": 60}
 
@@ -167,7 +170,7 @@ PC_TASK_HANDLERS = {
 }
 
 
-@pytest.mark.parametrize("action", AVAILABLE_TASKS)
+@pytest.mark.parametrize("action", [k for k in AVAILABLE_TASKS if k != "kitchen"])
 def test_pc_command_dispatches_to_expected_handler(runner, action):
     handler = runner
     for attribute in PC_TASK_HANDLERS[action].split("."):

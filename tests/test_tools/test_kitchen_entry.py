@@ -179,6 +179,16 @@ class EntryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, '失焦或被其他窗口遮挡'):
                 entry.enter_kitchen(Path('sample-entry'), wait_for_game=3, log=Mock())
 
+    def test_unreachable_prince_falls_back_to_journal_teleport(self):
+        # 标记在身后、走不过去时，不再报错退出，改走 F1 活动札记传送到幻太子身边。
+        approach = Mock(side_effect=entry.PrinceUnreachable('幻太子的任务标记在身后或侧面'))
+        home = flow.KitchenPage('活动主页', 'open-briefing')
+        with patch.object(entry, '_approach_prince', new=approach):
+            self.record([entry.EntryView('find-prince'), entry.EntryView('find-prince'), entry.EntryView('other')],
+                        [home])
+        approach.assert_called_once()
+        self.f1.assert_called_once()
+
 
 class EntryCommandTests(unittest.TestCase):
     def test_regular_command_enters_kitchen_before_starting_flow(self):
@@ -221,3 +231,9 @@ class ThemeStoreEntryTests(unittest.TestCase):
         self.assertEqual(self.view({entry.WORLD_PROMPT: 'F幻太子'}, world=True).kind, 'talk-prince')
         self.assertEqual(self.view({entry.WORLD_PROMPT: 'F开始营业吧！'}, world=True).kind, 'start-business')
         self.assertEqual(self.view({}, world=True).kind, 'world')
+
+    def test_prince_quest_walks_toward_him_until_the_prompt_appears(self):
+        quest = {entry.QUEST_OBJECTIVE: '和幻太子聊聊', entry.NEAR_TITLE: '剧场版绒绒号：欢闹厨房',
+                 entry.NEAR_OBJECTIVE: '前往任务目标'}
+        self.assertEqual(self.view(quest, world=True).kind, 'find-prince')
+        self.assertEqual(self.view({**quest, entry.WORLD_PROMPT: 'F幻太子'}, world=True).kind, 'talk-prince')

@@ -50,7 +50,7 @@ class KitchenRestockTests(unittest.TestCase):
         image = frame('3', '4', 'e', ice_low=True)
         self.assertEqual(kitchen._restock_lit_buttons(kitchen._rgb(image)), ['3', '4', 'e'])
 
-    def play(self, frames, *, fail_key=None, start=0.):
+    def play(self, frames, *, fail_key=None, start=0., expect=RefillRecorded, **options):
         captures = iter([frames[0], *frames])
         last = frames[-1]
         self.events, self.held = [], set()
@@ -80,7 +80,8 @@ class KitchenRestockTests(unittest.TestCase):
             self.held.discard(key)
 
         def record(_, path):
-            if '-stock' in path.name or '-retry-restock' in path.name:
+            # 只有等补货结果的用例在第一次记录时结束；其余用例跑到营业时限。
+            if expect is RefillRecorded and ('-stock' in path.name or '-retry-restock' in path.name):
                 raise RefillRecorded(path.name)
 
         auto = Mock(press_key=lambda key, **_: self.events.append(('tap', key)))
@@ -91,8 +92,8 @@ class KitchenRestockTests(unittest.TestCase):
               patch.multiple(kitchen, capture_game=capture, _save_sample=record, _in_service=lambda _: True,
                              _read_label=lambda *_: '', _is_assisted_cooking=lambda *_: False,
                              time=SimpleNamespace(monotonic=lambda: self.now, sleep=sleep))):
-            with self.assertRaises(RefillRecorded) as result:
-                kitchen.run_shift(Path('test-kitchen-restock'), single_order=True, target=800)
+            with self.assertRaises(expect) as result:
+                kitchen.run_shift(Path('test-kitchen-restock'), single_order=True, target=800, **options)
         return str(result.exception)
 
     def refill_keys(self):
@@ -126,13 +127,36 @@ class KitchenRestockTests(unittest.TestCase):
         self.assertIn('-stock-partial-', result)
         self.assertEqual(self.refill_keys(), [('tap', 'r')])
 
-    def test_refill_that_never_starts_gives_up_after_eight_seconds_without_toggling(self):
+    def test_refill_that_never_starts_gives_up_after_a_few_presses_without_toggling(self):
+        # 按键一直没被游戏接收：补按几次后交回调度，不按 R，也不干等到整体兜底。
         stuck = frame('4')
+        self.now = 0.
         result = self.play([stuck] * 200)
         self.assertIn('-retry-restock', result)
-        presses = self.refill_keys().count(('down', '4'))
-        self.assertGreater(presses, 5)
-        self.assertLess(presses, 20)
+        self.assertEqual(self.refill_keys().count(('down', '4')), kitchen.RESTOCK_MISSES + 1)
+        self.assertNotIn(('tap', 'r'), self.refill_keys())
+        self.assertLess(self.now, kitchen.RESTOCK_LIMIT)
+
+    def test_bar_that_stops_after_one_step_is_pressed_again(self):
+        # 实机：按一下只补一格，进度条停在一半、按钮仍亮，要再按才会补满（以前会干等 8 秒）。
+        cooking = frame(panel=False, yellow=False)
+        first = [frame('3', levels={'3': x}) for x in (0, .25, .5)]
+        settled = [frame('3', levels={'3': .5})] * 4
+        second = [frame('3', levels={'3': x}) for x in (.75, 1.)]
+        result = self.play([cooking, *first, *settled, *second, frame(panel=False), frame(panel=False, yellow=False)])
+        self.assertNotIn('-retry-restock', result)
+        self.assertEqual(self.refill_keys().count(('down', '3')), 2)
+        self.assertEqual(self.refill_keys().count(('tap', 'r')), 1)
+
+    def test_two_failed_r_switch_to_auto_restock_for_the_rest_of_the_shift(self):
+        # 补货已满级时按 R 进不了补货页。以前判定后仍被 attempt 覆盖成几百毫秒后重试，整班反复按 R。
+        learned = {}
+        self.play([frame(panel=False, yellow=False)] * 400, expect=RuntimeError, learned=learned)
+        self.assertEqual(self.refill_keys().count(('tap', 'r')), 2)
+        self.assertIs(learned['auto_restock'], True)
+
+    def test_known_auto_restock_never_presses_r_for_idle_stocking(self):
+        self.play([frame(panel=False, yellow=False)] * 400, expect=RuntimeError, auto_restock=True)
         self.assertNotIn(('tap', 'r'), self.refill_keys())
 
     def test_interruption_releases_each_held_key(self):

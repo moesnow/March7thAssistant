@@ -811,9 +811,10 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
 
         publish_progress(phase="execute")
         sample_dir = Path(os.environ.get("M7A_KITCHEN_SAMPLE_DIR", Path(logs_dir()) / "kitchen"))
+        # 进度经日志模块输出，图形界面才能显示时间和级别；只打印纯文本时两列都是空的。
         with fast_input():
-            enter_kitchen(sample_dir / "entry", wait_for_game=60)
-            run_flow(sample_dir, max_minutes=120, wait_for_game=60)
+            enter_kitchen(sample_dir / "entry", wait_for_game=60, echo=log.info)
+            run_flow(sample_dir, max_minutes=120, wait_for_game=60, echo=log.info)
         return True
 
     # 完整运行

@@ -1,6 +1,8 @@
 """从大世界的 F1 活动札记进入欢闹厨房，支持首次提前解锁。"""
 from __future__ import annotations
 
+import re
+import sys
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -35,6 +37,10 @@ THEME_MAP_TELEPORT = (.765, .875, .955, .925)
 # 大世界里靠近可交互对象时，角色右侧出现的「F + 名称」提示。
 WORLD_PROMPT = (.59, .545, .86, .595)
 NEAR_TITLE = (.04, .25, .28, .31)
+# 任务追踪栏第一行目标，例如终局后的「和幻太子聊聊」。
+QUEST_OBJECTIVE = (.04, .29, .22, .33)
+# 任务目标标记（◇ 加「N米」）可能出现的范围：避开左侧任务栏、右侧队伍栏和底部按钮。
+MARKER_AREA = (.16, .12, .84, .75)
 NEAR_OBJECTIVE = (.04, .33, .22, .39)
 CHAT_TITLE = (.03, .02, .12, .08)
 CHAT_CONTACT = (.04, .88, .20, .95)
@@ -51,6 +57,7 @@ ENTRY_NAMES = {
     'chat-dialog': '游戏聊天窗口', 'confirm': '提前解锁确认框',
     'theme-teleport': '神的甜品店地图传送', 'talk-prince': '幻太子对话提示',
     'start-business': '神的甜品店开始营业提示',
+    'find-prince': '走向幻太子',
 }
 
 
@@ -63,7 +70,12 @@ class EntryView:
 
 @cache
 def _world_template():
-    path = Path(__file__).resolve().parents[1] / 'assets/images/screen/main.png'
+    # 打包版的 assets 与 exe 同级，模块的 __file__ 则位于 libraries 下。
+    if getattr(sys, 'frozen', False):
+        root = Path(sys.executable).resolve().parent
+    else:
+        root = Path(__file__).resolve().parents[1]
+    path = root / 'assets/images/screen/main.png'
     with Image.open(path) as image:
         return np.asarray(image.convert('L'))
 
@@ -102,6 +114,9 @@ def inspect_entry(image: Image.Image) -> EntryView:
             return EntryView('talk-prince')
         if '开始营业' in prompt:
             return EntryView('start-business')
+        # 终局剧情结束后人物正对幻太子，但还没进入交互范围：顺着任务标记走过去。
+        if '幻太子' in _read_label(image, QUEST_OBJECTIVE):
+            return EntryView('find-prince')
     if ('欢闹厨房' in _read_label(image, NEAR_TITLE)
             and '前往任务目标' in _read_label(image, NEAR_OBJECTIVE)):
         return EntryView('near-kitchen')
@@ -211,6 +226,117 @@ def _press(snapshot, key, seconds, what):
         raise _PageActionUnconfirmed(f'未发送{what}的 {key.upper()} 按键')
 
 
+# 任务目标标记 ◇ 的青色部分：1920×1080 画面下 36×36，取自实机截图，按位压缩。
+_MARKER_SHAPE = (
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAABwAAAAD4AAAAD8AAAAH+AAAAP+AAAAffAAAAfPgAAA+PwAAB+H4AAH8T8AAP4R/AA/h4/gB/H8P4'
+    'B+D8H4A/B4fwAfx4/gAP4R+AAD8B4AAB+H4AAA+HwAAAfPgAAAPfAAAAH+AAAAH8AAAAD8AAAAB4AAAABwAAAAAQAAAAAAAAAAAAAAAAAAAA'
+)
+# 找 ◇ 时不看的界面：左上小地图、左侧任务栏（它的图标也是 ◇）。
+_MARKER_IGNORE = ((0, 0, .15, .25), (0, .24, .22, .40))
+
+
+class PrinceUnreachable(RuntimeError):
+    """走不到幻太子身边：由调用方改用活动札记传送。"""
+
+
+@cache
+def _marker_template():
+    import base64
+
+    bits = np.unpackbits(np.frombuffer(base64.b64decode(_MARKER_SHAPE), np.uint8))[:36 * 36]
+    return (bits.reshape(36, 36) * 255).astype(np.uint8)
+
+
+def _marker_icon(image: Image.Image):
+    """找任务标记 ◇（包括被挤到屏幕边缘、没有米数的情况），返回屏幕比例坐标。
+
+    只认孤立的 ◇：周围也是一大片青色（例如换人时的光柱）的不算。
+    """
+    rgb = np.asarray(image.convert('RGB').resize((1920, 1080), Image.Resampling.BILINEAR))
+    mask = cv2.inRange(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV), (80, 90, 120), (100, 255, 255))
+    for left, top, right, bottom in _MARKER_IGNORE:
+        mask[int(top * 1080):int(bottom * 1080), int(left * 1920):int(right * 1920)] = 0
+    best = None
+    for scale in (.9, 1.0, 1.12):
+        shape = cv2.resize(_marker_template(), None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+        height, width = shape.shape
+        scores = cv2.matchTemplate(mask, shape, cv2.TM_CCOEFF_NORMED)
+        for y, x in zip(*np.nonzero(scores >= .78)):
+            cx, cy = x + width // 2, y + height // 2
+            around = mask[max(0, cy - height):cy + height, max(0, cx - width):cx + width]
+            if (around > 0).sum() <= 1.6 * (shape > 0).sum():
+                if best is None or scores[y, x] > best[0]:
+                    best = (scores[y, x], cx / 1920, cy / 1080)
+    return (float(best[1]), float(best[2])) if best else None
+
+
+def _quest_marker(image: Image.Image):
+    """找任务目标标记下方的「N米」，返回 (横坐标, 纵坐标, 米数)，屏幕比例坐标。"""
+    from module.ocr import ocr
+
+    left, top, right, bottom = MARKER_AREA
+    found = []
+    for box, (text, score) in ocr.recognize_multi_lines(_crop(image, MARKER_AREA)) or ():
+        match = re.fullmatch(r'(\d{1,3})米', ''.join(text.split()))
+        if match is None or score < .6:
+            continue
+        x = left + sum(p[0] for p in box) / len(box) / image.width
+        y = top + sum(p[1] for p in box) / len(box) / image.height
+        found.append((x, y, int(match.group(1))))
+    # 同屏有多个标记时取最近的一个。
+    return min(found, key=lambda marker: marker[2]) if found else None
+
+
+def _approach_prince(snapshot, log, directory: Path, max_steps=18):
+    """顺着任务标记走到幻太子身边，直到右侧出现「F 幻太子」的交互提示。
+
+    终局剧情结束后人物一般正对幻太子，往前走几步即可。每一步重新截图：标记偏左右先横移对准，
+    再按距离向前走一段。下列情况抛出 PrinceUnreachable，由调用方改用活动札记传送：
+    标记在身后或侧面（屏幕边缘只有 ◇ 没有米数）、连续 3 次读不到米数、距离连续 5 步不缩短、
+    走满 max_steps 步。不在大世界时立即交回调用方。
+    """
+    best = None
+    stalled = unseen = 0
+    for step in range(1, max_steps + 1):
+        image = snapshot[1][0]
+        if not _is_world(image) or '幻太子' in _read_label(image, WORLD_PROMPT):
+            return snapshot
+        marker = _quest_marker(image)
+        if marker is None:
+            icon = _marker_icon(image)
+            if icon is not None and (icon[1] > .62 or icon[0] < .2 or icon[0] > .8):
+                _save_sample(image, directory / 'prince-marker-behind.jpg')
+                raise PrinceUnreachable('幻太子的任务标记在身后或侧面')
+            unseen += 1
+            if unseen >= 3:
+                _save_sample(image, directory / 'prince-marker-missing.jpg')
+                raise PrinceUnreachable('连续 3 次读不到幻太子的任务标记距离')
+            log(f'走向幻太子：暂时看不到任务标记距离，向前走一小步（第 {step} 步）')
+            _press(snapshot, 'w', .3, '走向幻太子')
+        else:
+            unseen = 0
+            x, _, meters = marker
+            if best is None or meters < best:
+                best, stalled = meters, 0
+            else:
+                stalled += 1
+                if stalled >= 5:
+                    _save_sample(image, directory / 'prince-approach-stalled.jpg')
+                    raise PrinceUnreachable(f'走向幻太子连续 5 步距离没有缩短（约 {meters} 米）')
+            offset = x - .5
+            if abs(offset) > .08:
+                # 镜头不会跟着横移转向，往标记那一侧横移就能把它拉回中间。
+                _press(snapshot, 'a' if offset < 0 else 'd', min(.45, .12 + abs(offset)), '对准幻太子')
+                time.sleep(.15)
+            walk = .8 if meters >= 5 else .45 if meters >= 3 else .25
+            log(f'走向幻太子：距离约 {meters} 米（第 {step} 步）')
+            _press(snapshot, 'w', walk, '走向幻太子')
+        time.sleep(.35)
+        snapshot = capture_game()
+    _save_sample(snapshot[1][0], directory / 'prince-approach-stalled.jpg')
+    raise PrinceUnreachable(f'走向幻太子 {max_steps} 步仍没有出现交互提示')
+
+
 def _talk_to_prince(snapshot, log, max_seconds=90):
     """按 F 和幻太子对话，一直点对白（有选项时点较靠前的一项）直到回到大世界。"""
     from tools.kitchen_flow import _click
@@ -229,8 +355,11 @@ def _talk_to_prince(snapshot, log, max_seconds=90):
     raise RuntimeError('幻太子对话超过 90 秒仍未结束，已停止操作')
 
 
-def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=110, resume_story=False):
-    """从大世界、活动札记或已打开的厨房接管，返回已确认的厨房页面。"""
+def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=110, resume_story=False, echo=None):
+    """从大世界、活动札记或已打开的厨房接管，返回已确认的厨房页面。
+
+    不传 log 时写 entry.log；echo 接收给用户看的进度（主程序传入日志模块），不传则带秒数直接打印。
+    """
     from tools.kitchen_flow import _PageActionUnconfirmed, _click, _current_page, _drag
 
     directory.mkdir(parents=True, exist_ok=True)
@@ -241,7 +370,10 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             line = f'{time.monotonic() - started:.1f}s {message}'
             with (directory / 'entry.log').open('a', encoding='utf-8') as output:
                 output.write(line + '\n')
-            print(line, flush=True)
+            if echo is None:
+                print(line, flush=True)
+            else:
+                echo(message)
 
     snapshot = _wait_for_game(wait_for_game)
     window = snapshot[0]
@@ -276,6 +408,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
     entered = False
     theme_arrived = False
     theme_steps = 0
+    # 走不到幻太子身边时改走「F1 活动札记 → 前往参与 → 传送到神的甜品店」，落地就在幻太子旁边。
+    prince_teleport = False
     sequence = 0
     unseen_since = None
     while time.monotonic() < deadline:
@@ -283,6 +417,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             raise GameNotForeground('游戏窗口发生变化，已停止活动入口操作')
         image = snapshot[1][0]
         view = inspect_entry(image)
+        if view.kind == 'find-prince' and prince_teleport and not theme_arrived:
+            view = EntryView('world')
         if theme_arrived and view.kind == 'near-kitchen':
             # 传送到神的甜品店后统一用「向前走直到出现提示」，不受「走近厨房」两次上限影响。
             view = EntryView('world')
@@ -329,6 +465,20 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             except GameNotForeground as error:
                 snapshot = recover_game(error)
             theme_steps = 0
+            continue
+        elif view.kind == 'find-prince':
+            sequence += 1
+            _save_sample(image, directory / f'entry-{sequence:02}.jpg')
+            try:
+                snapshot = _approach_prince(snapshot, log, directory)
+            except GameNotForeground as error:
+                snapshot = recover_game(error)
+            except PrinceUnreachable as error:
+                if prince_teleport or theme_arrived:
+                    raise RuntimeError(f'{error}，传送到神的甜品店后仍走不到幻太子身边，已保留截图') from None
+                log(f'{error}，改用活动札记传送到幻太子身边')
+                prince_teleport = True
+                entered = False
             continue
         elif view.kind == 'start-business':
             action = '开始营业'
@@ -411,6 +561,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
         else:
             if unseen_since is None:
                 unseen_since = now
+            # 确认解锁后可能先播放动画，等下一张可识别的剧情或活动画面再操作。
             if now - unseen_since >= (32 if entered else 12):
                 _save_sample(image, directory / 'entry-unrecognized.jpg')
                 if view.kind == 'other' and page.action == 'story':

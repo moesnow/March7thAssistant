@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from utils.autoplot_config import Crop, Img, Threshold
 from utils.image_utils import ImageUtils
 from tools.kitchen_home_guide import HOME_GUIDE_POINTS, identify_home_guide
 from tools.kitchen_intro import identify_intro_step, run_intro_step
@@ -41,6 +42,7 @@ from tools.kitchen import (
     is_kitchen_exit_prompt,
     is_open_kitchen,
     run_shift,
+    AUTO_RESTOCK_EQUIPMENT,
 )
 
 
@@ -499,12 +501,14 @@ def identify_page(image) -> KitchenPage:
 
 @cache
 def _dialog_template(path: str):
-    return ImageUtils.read_image(Path(__file__).resolve().parents[1] / path)
+    if getattr(sys, "frozen", False):
+        root = Path(sys.executable).resolve().parent
+    else:
+        root = Path(__file__).resolve().parents[1]
+    return ImageUtils.read_image(root / path)
 
 
 def _has_dialog_controls(image: Image.Image) -> bool:
-    from tasks.tool.autoplot._config import Crop, Img, Threshold
-
     for crop, templates, threshold in (
         (Crop.DIALOG_START, Img.START, Threshold.START_MATCH),
         (Crop.DIALOG_CONTINUE, (Img.CONTINUE,), Threshold.CONTINUE_MATCH),
@@ -574,14 +578,19 @@ def fast_input():
         pyautogui.PAUSE = previous
 
 
-def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30) -> None:
+def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30, echo=None) -> None:
+    """echo 接收给用户看的进度。主程序传入日志模块，图形界面才能按「时间 | 级别」显示；
+    不传时（源码调试）照旧带秒数直接打印。"""
     directory.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     def log(message: str) -> None:
         line = f"{time.monotonic() - start:.1f}s {message}"
         with (directory / "flow.log").open("a", encoding="utf-8") as output:
             output.write(line + "\n")
-        print(line, flush=True)
+        if echo is None:
+            print(line, flush=True)
+        else:
+            echo(message)
 
     last_action = None
     retry_intro_at = 0.0
@@ -647,10 +656,12 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
             last_page = page
 
         action = page.action
+        # 主题店结算后先显示约 1 秒普通活动主页才换成主题店主页，以前在这一秒里又开了一班。
+        # 本次已在主题店营业成功，回到任一主页就结束。
+        if theme_rounds and page.name in ("活动主页", "主题店主页"):
+            log("本次已在「神的甜品店」完成一轮营业，结束活动")
+            return
         if page.name == "主题店主页":
-            if theme_rounds:
-                log("本次已在「神的甜品店」完成一轮营业，结束活动")
-                return
             in_theme = True
         if page.name in ("活动主页", "主题店主页") and page.can_upgrade and not shop_checked:
             action = "open-shop"
@@ -728,6 +739,9 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                 shop_checked = True
                 if shop_status.get("maxed"):
                     log("已满级设备：" + "、".join(sorted(shop_status["maxed"])))
+                if AUTO_RESTOCK_EQUIPMENT <= shop_status.get("maxed", set()) and shop_status.get("auto_restock") is False:
+                    # 之前营业时确认过要手动补货，现在店铺显示已满级：下一班重新按自动补货处理。
+                    del shop_status["auto_restock"]
             elif action.startswith("first-intro-"):
                 opening = True
                 run_intro_step(snapshot, action.removeprefix("first-intro-"))
@@ -746,7 +760,12 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30)
                 success = run_shift(
                     directory / f"shift-{rounds:02d}", single_order=False,
                     target=target, third=chapter == 3, detect_stations=True,
-                    fish_maxed="鲷鱼烧" in shop_status.get("maxed", ()),
+                    fish_maxed="鲷鱼烧" in shop_status.get("maxed", ()), echo=echo,
+                    # 店铺显示补货设备都已满级，或之前的营业已确认按 R 进不了补货页：由游戏自动补货。
+                    auto_restock=shop_status.get(
+                        "auto_restock", AUTO_RESTOCK_EQUIPMENT <= shop_status.get("maxed", set()),
+                    ),
+                    learned=shop_status,
                 )
                 interrupted = 0
                 expected_result = "result-success" if success else "result-retry"
