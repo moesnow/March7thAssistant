@@ -243,6 +243,31 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(entry.enter_kitchen(Path('sample-entry'), log=Mock()), home)
         self.assertEqual(clicks, [(.865, .912), (.612, .688)])
 
+    def test_pause_while_first_waiting_for_the_game_extends_the_entry_limit(self):
+        # 任务刚启动、首次等待游戏回到前台时暂停 120 秒（超过 110 秒入口时限）：恢复后仍要接着识别。
+        clock = [0.0]
+        snapshots = [(5, (i, None, None)) for i in range(2)]
+
+        def wait_for_game(*_, **__):
+            clock[0] += 120
+            flow._paused_total += 120
+            return snapshots[0]
+
+        home = flow.KitchenPage('活动主页', 'open-briefing')
+        with ExitStack() as stack:
+            def use(module, name, **kw):
+                return stack.enter_context(patch.object(module, name, **kw))
+            use(Path, 'mkdir')
+            use(entry, '_save_sample')
+            use(entry, '_wait_for_game', side_effect=wait_for_game)
+            use(entry, 'capture_game', side_effect=snapshots[1:])
+            use(entry, 'inspect_entry', return_value=entry.EntryView('other'))
+            use(entry, '_has_kitchen_prologue', return_value=False)
+            use(entry.time, 'sleep', side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+            use(entry.time, 'monotonic', side_effect=lambda: clock[0])
+            use(flow, '_current_page', return_value=home)
+            self.assertEqual(entry.enter_kitchen(Path('sample-entry'), log=Mock()), home)
+
     def test_unreachable_prince_falls_back_to_journal_teleport(self):
         # 标记在身后、走不过去时，不再报错退出，改走 F1 活动札记传送到幻太子身边。
         approach = Mock(side_effect=entry.PrinceUnreachable('幻太子的任务标记在身后或侧面'))

@@ -190,17 +190,29 @@ class _PausedAction(_PageActionUnconfirmed):
 _paused_total = 0.0
 
 
-def paused_seconds() -> float:
-    """本进程在厨房暂停卡点上累计等待的秒数。
+def _controller_paused(pause_ctl) -> float | None:
+    """暂停控制器自己累计的暂停秒数；测试替身等不提供时返回 None。"""
+    total = getattr(pause_ctl, "paused_seconds", None)
+    return float(total) if isinstance(total, (int, float)) else None
 
-    入口、流程等带时限的循环记下开始时的值，把期间增加的部分加回时限，
-    这样无论暂停发生在循环顶部还是某个操作内部，暂停时长都不会被算成超时。
+
+def paused_seconds() -> float:
+    """本进程在暂停卡点上累计等待的秒数。
+
+    以暂停控制器的累计值为准，覆盖所有卡点：厨房自己的卡点、auto 输入方法的卡点，
+    以及后台输入后端在拖拽途中自己等待的卡点。入口、流程、营业等带时限的循环记下开始时的值，
+    把期间增加的部分加回时限，暂停时长就不会被算成超时。
     """
-    return _paused_total
+    from utils.pause import pause_ctl
+
+    return _paused_total + (_controller_paused(pause_ctl) or 0.0)
 
 
 def _wait_out_pause() -> bool:
-    """暂停中则阻塞到恢复（停止指令照常抛出），并计入累计暂停时长。返回这次是否暂停过。"""
+    """暂停中则阻塞到恢复（停止指令照常抛出）。返回这次是否暂停过。
+
+    暂停时长由暂停控制器自己累计；控制器不提供累计值时（测试替身）才在这里计时，避免重复计算。
+    """
     global _paused_total
     from utils.pause import pause_ctl
 
@@ -211,7 +223,8 @@ def _wait_out_pause() -> bool:
     try:
         pause_ctl.checkpoint()
     finally:
-        _paused_total += time.monotonic() - paused_at
+        if _controller_paused(pause_ctl) is None:
+            _paused_total += time.monotonic() - paused_at
     return True
 
 

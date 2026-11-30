@@ -420,6 +420,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
     directory.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     deadline = started + max_seconds
+    # 暂停基准在首次等待游戏前就记下：首次等待窗口时的暂停也要加回入口时限。
+    pause_mark = paused_seconds()
     if log is None:
         def log(message):
             line = f'{time.monotonic() - started:.1f}s {message}'
@@ -485,7 +487,6 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             log('游戏失焦或被其他窗口遮挡，等待恢复')
             return recover_game(error)
 
-    pause_mark = paused_seconds()
     base_deadline = deadline
     while True:
         # 暂停时长一律不计入入口时限：不论停在循环顶部，还是停在某个点击、按键或幻太子对话里。
