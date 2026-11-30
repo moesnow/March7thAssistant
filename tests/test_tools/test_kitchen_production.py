@@ -291,6 +291,72 @@ class CounterDeliveryPriorityRound:
             kitchen.run_shift(MagicMock(), single_order=False, third=False, target=3300)
 
 
+class TofuServed(Exception):
+    pass
+
+
+class MissedTofuBadgeRound:
+    """豆豆豆最后一下空格被游戏漏收：未摆白巧牌的盘子拖不起来，要先补按空格再出餐。"""
+
+    def __init__(self, missed=True, paused_drags=0):
+        self.now = 0.
+        self.badge = False
+        self.missed = missed
+        self.paused_drags = paused_drags
+        self.space_presses = 0
+        self.events = []
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def screenshot(self):
+        self.now += .12
+        return 1, (Image.new('RGB', (1280, 720)), (0, 0), 1)
+
+    def press(self, key, wait_time):
+        self.events.append(('key', key))
+        self.sleep(wait_time)
+        if key == 'space':
+            self.space_presses += 1
+            self.badge = self.space_presses > 1 or not self.missed  # missed 时第一下空格没生效
+        return True
+
+    def drag(self, start, end, **kwargs):
+        self.events.append(('drag', start))
+        if self.paused_drags:
+            self.paused_drags -= 1
+            raise kitchen.StepPaused("暂停已恢复，重新确认画面后再拖拽")
+        if start == kitchen.PREP_PLATE and self.badge:
+            raise TofuServed
+        return True
+
+    def play(self):
+        window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
+        auto = automation(self.press, self.drag)
+        modules = {
+            'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
+            'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
+            'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
+        }
+        labels = {kitchen.MIXER_LABEL: '长按搅拌', kitchen.TIMER_LABEL: '0:40'}
+        with (
+            patch.dict(sys.modules, modules),
+            patch.multiple(
+                kitchen, capture_game=self.screenshot,
+                time=SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep),
+                _read_label=lambda image, box: labels.get(box, ''), _save_sample=Mock(),
+                _in_service=lambda rgb: True, _stock_ratios=lambda rgb: (1, 1, 1),
+                _recognize_parfaits=lambda hsv: (),
+                _recognize_tofu=lambda hsv: (kitchen.Order(.481, .32, kitchen.TRIPLE_TOFU),),
+                _counter_stock=lambda image, third, rgb=None: (),
+                _tofu_plate_state=lambda image: (True, 3),
+                _finished_prep_recipe=lambda image: kitchen.TRIPLE_TOFU,
+                _pink_area=lambda rgb, box: 0.,
+            ),
+        ):
+            kitchen.run_shift(MagicMock(), single_order=False, third=False, target=3300)
+
+
 class OpeningReserveRound:
     """开局备货：左格已有芭菲、烤鱼还没熟时，应先去做中间格的芭菲，而不是原地等三鱼。"""
 
@@ -481,6 +547,24 @@ class KitchenProductionTests(unittest.TestCase):
         self.assertTrue(game.counter_served)
         self.assertEqual(game.events[0][0], 'drag')
         self.assertFalse(any(event[0] == 'key' for event in game.events))
+
+    def test_unbadged_combo_gets_one_more_space_before_counting_a_failed_delivery(self):
+        game = MissedTofuBadgeRound()
+        with self.assertRaises(TofuServed):
+            game.play()
+        self.assertEqual(game.space_presses, 2)
+        first_space, second_space = [i for i, event in enumerate(game.events) if event == ('key', 'space')]
+        # 第一次交付失败后补按空格，然后再次交付成功。
+        self.assertTrue(any(event[0] == 'drag' for event in game.events[first_space:second_space]))
+        self.assertEqual(game.events[-1], ('drag', kitchen.PREP_PLATE))
+
+    def test_paused_delivery_is_neither_a_failure_nor_a_reason_to_refinish(self):
+        # 交付拖拽被暂停打断：恢复后直接再送，不补按空格、不计交付失败。
+        game = MissedTofuBadgeRound(missed=False, paused_drags=2)
+        with self.assertRaises(TofuServed):
+            game.play()
+        self.assertEqual(game.space_presses, 1)
+        self.assertEqual([event for event in game.events if event[0] == 'drag'], [('drag', kitchen.PREP_PLATE)] * 3)
 
     def test_two_blocked_pickups_do_not_disable_cooking_for_the_round(self):
         game = ParfaitRound()

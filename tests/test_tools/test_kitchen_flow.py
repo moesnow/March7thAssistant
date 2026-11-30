@@ -171,6 +171,49 @@ class KitchenFlowTests(unittest.TestCase):
             kitchen_flow.run_flow(Path("test-kitchen-flow"))
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
 
+    def test_successful_shift_with_an_unread_target_lets_the_epilogue_confirm_the_clear(self):
+        # 从终局营业画面接管但没读出目标数字：营业成功后，尾声出现「和幻太子聊聊」仍要据此确认通关。
+        pages = [
+            kitchen_flow.KitchenPage("营业中", "run-shift"),
+            kitchen_flow.KitchenPage("经营成功", "result-success"),
+            kitchen_flow.KitchenPage("剧情对话", "story"),
+        ]
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))),
+            patch.object(kitchen_flow, "_current_page", side_effect=pages),
+            patch.object(kitchen_flow, "_click"),
+            patch.object(kitchen_flow.time, "sleep"),
+            patch.object(kitchen_flow, "run_shift", return_value=True),
+            patch.object(kitchen_flow, "advance_story", return_value=True) as story,
+            patch("tools.kitchen_entry.enter_kitchen", side_effect=RuntimeError("模拟入口失败")),
+        ):
+            kitchen_flow.run_flow(Path("test-kitchen-flow"))
+        self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
+
+    def test_pause_during_the_story_keeps_the_unknown_level_for_the_epilogue(self):
+        # 接管成功结算页后，剧情途中暂停：恢复重进剧情时仍要允许由尾声确认通关。
+        pages = [
+            kitchen_flow.KitchenPage("经营成功", "result-success"),
+            kitchen_flow.KitchenPage("剧情对话", "story"),
+            kitchen_flow.KitchenPage("剧情对话", "story"),
+        ]
+        story = Mock(side_effect=[kitchen_flow._PausedAction("暂停已恢复"), True])
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))),
+            patch.object(kitchen_flow, "_current_page", side_effect=pages),
+            patch.object(kitchen_flow, "_click"),
+            patch.object(kitchen_flow.time, "sleep"),
+            patch.object(kitchen_flow, "advance_story", new=story),
+            patch("tools.kitchen_entry.enter_kitchen", side_effect=RuntimeError("模拟入口失败")),
+        ):
+            kitchen_flow.run_flow(Path("test-kitchen-flow"))
+        self.assertEqual(story.call_count, 2)
+        self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
+
     def test_theme_store_always_runs_one_round_per_run_even_with_an_old_record(self):
         # 主题店以前有记录也要营业一轮；本次营业成功、回到主题店主页后才结束。
         pages = [

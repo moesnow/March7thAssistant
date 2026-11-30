@@ -672,6 +672,7 @@ def _shift_event_text(step: str, detail: str = "") -> str | None:
         "unrecognized-combination": "有顾客点了认不出的组合餐，先处理其他订单",
         "abandoned-combination": f"{detail}已经没人点了，放弃这一盘",
         "recheck-parfait": detail,
+        "refinish-plate": detail,
         "service-overlay": f"营业画面出现{detail}，暂停操作",
         "service-interrupted": "营业画面结束，等待结算结果",
         "service-resumed": detail,
@@ -954,6 +955,10 @@ class ShiftInterrupted(RuntimeError):
 
 class StepUnconfirmed(RuntimeError):
     pass
+
+
+class StepPaused(StepUnconfirmed):
+    """暂停打断了这一步：恢复后重新识别画面，不算失败，也不占用重试次数。"""
 
 
 @dataclass
@@ -1645,7 +1650,7 @@ def run_shift(
                 for index, name in enumerate(due):
                     pause_ctl.check_stop()
                     if pause_ctl.is_paused():
-                        raise StepUnconfirmed("游戏操作已暂停，补货将在恢复后重新确认")
+                        raise StepPaused("游戏操作已暂停，补货将在恢复后重新确认")
                     if win32gui.GetForegroundWindow() != hwnd:
                         raise GameNotForeground("补货时游戏窗口不在前台")
                     if index:
@@ -1873,7 +1878,7 @@ def run_shift(
         if pause_ctl.is_paused():
             # 暂停期间窗口可能移动或被遮挡，暂停前的坐标不能再用，恢复后重新截图确认。
             pause_ctl.checkpoint()
-            raise StepUnconfirmed("暂停已恢复，重新确认画面后再拖拽")
+            raise StepPaused("暂停已恢复，重新确认画面后再拖拽")
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
         points = auto._window_points(start, end)
 
@@ -2141,9 +2146,12 @@ def run_shift(
         return time.monotonic() >= retry_after.get(action, 0)
 
     def attempt(action, label, operation, *args, retry_delay=3, **kwargs):
+        """执行一步操作：成功返回 True，失败返回 False 并延后重试；被暂停打断返回 None，不计失败。"""
         try:
             if operation(*args, **kwargs) is not False:
                 return True
+        except StepPaused:
+            return None
         except StepUnconfirmed as error:
             record(f"retry-{label}", refresh()[0], str(error))
         retry_after[action] = time.monotonic() + retry_delay
@@ -2175,6 +2183,8 @@ def run_shift(
     unknown_since = {}
     # 每个订单（位置、餐品）连续出现的起始时间，用来确认组合餐订单不是一闪而过的误识别。
     order_since = {}
+    # 制作区这一盘组合餐交付未确认时是否已补按过空格。
+    prep_refinished = False
     delivered = 0
     cooked_fish = set()
     mixer_thread = None
@@ -2440,6 +2450,8 @@ def run_shift(
                         ready = None
                 elif ready and _pink_ratio(latest_rgb, PARFAIT_PLATE) < .20:
                     ready = None
+            if ready is None:
+                prep_refinished = False
             # 换顾客不会使原盘变成另一盘。餐品离开原位后，新盘才重新获得重试次数。
             if plate_failures:
                 visible_sources = {("plate", _counter_position(p.x), p.recipe) for p in stored}
@@ -2622,8 +2634,9 @@ def run_shift(
                         and order.recipe == PARFAIT and start != PREP_PLATE
                         and desired in (None, PARFAIT)
                     )
-                    if attempt(action, "serve", deliver, order, snapshot, count, start,
-                               start_parfait or replace_parfait, retry_delay=.65 if cooking_assisted else 3):
+                    served = attempt(action, "serve", deliver, order, snapshot, count, start,
+                                     start_parfait or replace_parfait, retry_delay=.65 if cooking_assisted else 3)
+                    if served:
                         delivered += 1
                         if order.recipe == "鲷鱼烧":
                             cooked_fish.discard(ready_fish)
@@ -2637,6 +2650,7 @@ def run_shift(
                             retry_after.pop(source, None)
                         if start == PREP_PLATE:
                             ready = None
+                            prep_refinished = False
                             scoop_count = 0
                             mixed_steps = 0
                             mixed_contents = None
@@ -2647,8 +2661,16 @@ def run_shift(
                                 focused_slot = None
                             if single_order:
                                 return True
-                    elif source is not None:
-                        if start == PREP_PLATE and order.recipe == PARFAIT and not cooking_assisted and not _parfait_has_badge(latest_rgb):
+                    elif served is False and source is not None:
+                        # served 为 None 是被暂停打断，不算交付失败。
+                        if (start == PREP_PLATE and order.recipe != PARFAIT and not cooking_assisted
+                                and not prep_refinished):
+                            # 组合餐的白巧牌位置随叠放高度变化，没有可靠的识别；游戏漏收最后一下空格时，
+                            # 未摆牌的盘子拖不起来。先补按一次空格完成摆盘，再按交付失败计数。
+                            prep_refinished = True
+                            attempt("finish", "finish", keys, "space", retry_delay=.5)
+                            log_progress("refinish-plate", f"{_recipe_text(order.recipe)}交付未确认，补按一次空格完成摆盘")
+                        elif start == PREP_PLATE and order.recipe == PARFAIT and not cooking_assisted and not _parfait_has_badge(latest_rgb):
                             ready = None
                             if _pink_ratio(latest_rgb, PARFAIT_PLATE) >= .20:
                                 parfait_stage = "fruit"
@@ -2747,6 +2769,7 @@ def run_shift(
                     record("retry-combination", refresh()[0], str(error))
                 if prepared:
                     ready = desired
+                    prep_refinished = False
                     preparing = None
                     preparation_failures.pop(desired, None)
                 else:

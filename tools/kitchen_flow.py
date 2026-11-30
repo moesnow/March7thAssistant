@@ -668,7 +668,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
     final_shift_cleared = False
     # 本局是否已由 run_shift 正常返回成功并记过账；结算页据此补记，避免重复或漏记。
     shift_success_recorded = False
-    # 接管成功结算页时不知道是哪一关，由随后的剧情是否出现终局尾声来确认。
+    # 成功的这一局不知道是哪一关时，由随后的剧情是否出现终局尾声来确认是否通关。
     cleared_unknown = False
     theme_visited = False
     # 本次运行在主题店成功营业的轮数；只认这次运行的结果，不看游戏里以前的记录。
@@ -791,9 +791,9 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                             final_shift_cleared = True
                         if in_theme:
                             theme_rounds += 1
-                    # 直接接管了成功结算页、不知道是哪一关：接下来的剧情若出现已核对的终局尾声，
-                    # 就据此确认通关；知道关卡时仍只认终局目标。
-                    cleared_unknown = not shift_success_recorded and target is None
+                    # 这一局不知道是哪一关（直接接管结算页，或营业时没读出目标数字）：接下来的剧情若出现
+                    # 已核对的终局尾声，就据此确认通关；知道关卡时仍只认终局目标。
+                    cleared_unknown = target is None
                     shift_success_recorded = False
                     failed = 0
                     interrupted = 0
@@ -866,9 +866,12 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                 _drag(snapshot, (.25, .47), (.75, .47))
             elif action == "story":
                 story_count += 1
-                epilogue_allowed = final_shift_cleared or cleared_unknown
+                # 剧情途中暂停会抛出 _PausedAction，恢复后重新进入剧情；所以等剧情正常结束后才清掉「关卡未知」。
+                epilogue = advance_story(
+                    directory / f"story-{story_count:02d}", final_shift_cleared=final_shift_cleared or cleared_unknown,
+                )
                 cleared_unknown = False
-                if advance_story(directory / f"story-{story_count:02d}", final_shift_cleared=epilogue_allowed):
+                if epilogue:
                     final_shift_cleared = True
                     if theme_visited:
                         if theme_rounds:
