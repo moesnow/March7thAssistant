@@ -10,7 +10,14 @@ import re
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+import sys
+
+def _asset_root() -> Path:
+    """冻结后 __file__ 在 libraries/ 下，而 assets 随 exe 放在同级（见 module/localization）。"""
+    base = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    return base if (base / "assets").is_dir() else Path(__file__).resolve().parent
+
+ROOT = _asset_root()
 CH_DIR = ROOT / "assets" / "images" / "share" / "character"
 NAMES = json.loads((ROOT / "assets" / "config" / "character_names.json").read_text(encoding="utf-8"))
 from utils.paths import error_screenshots_dir
@@ -261,7 +268,11 @@ def read_and_build_lineup(auto, logger, save=True):
         from tasks.weekly.currency_wars_strategy import Lineup
         lineup = Lineup(
             cores=cores, front=tuple(front), back=tuple(back), stars=stars,
-            compatible_front=frozenset(front), combo=frozenset(front + back), combo_goal=0,
+            compatible_front=frozenset(front),
+            # _zone_allowed 只看 card 的 front/back 标记和 guide_front，不看 lineup.front。
+            # 攻略把只标后台的角色排前台时（如刻律德菈），若不填 guide_front 就永远上不了前台。
+            guide_front=frozenset(front),
+            combo=frozenset(front + back), combo_goal=0,
             key_supports=key_supports, level_from=op["level_from"],
             three_star_level=op["three_star_level"], settle_with=(), halos=(), emblems=(),
         )
