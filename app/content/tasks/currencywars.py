@@ -52,6 +52,13 @@ def build(host):
         with QSignalBlocker(host.currencywarsStrategySelectCard.comboBox):
             host.currencywarsStrategySelectCard.comboBox.setCurrentIndex(-1)
         host.currencywarsStrategySelectCard.comboBox.setPlaceholderText(tr("实验性"))
+    host.currencywarsInmatchGuideCard = SwitchSettingCard1(
+        UiIcon.OPTIONS,
+        tr('启用局内自动推荐攻略阵容'),
+        tr('当读取自动推荐阵容失败时，会用你上面选的货币战争策略阵容'),
+        "currencywars_inmatch_guide",
+        parent=host.card_parent,
+    )
     host.currencywarsInvestmentPriorityCard = ComboBoxSettingCard2(
         "currencywars_investment_priority",
         UiIcon.OPTIONS,
@@ -84,5 +91,5 @@ def build(host):
         parent=host.card_parent,
     )
     return host.finish("currencywars", (
-        ("currencywarsStrategySelectCard", ('currencywarsInvestmentPriorityCard', 'currencywarsUnfinishedMatchCard')),
+        ("currencywarsStrategySelectCard", ('currencywarsInmatchGuideCard', 'currencywarsInvestmentPriorityCard', 'currencywarsUnfinishedMatchCard')),
     ))

@@ -45,7 +45,9 @@ Point = tuple[int, int]
 
 @dataclass(frozen=True)
 class Lineup:
-    core: str
+    # 核心角色（可能多个）：主C用 C 标志检测，辅助核心用「主角光环推荐」区块检测。
+    # core 属性返回第一个作为主核心，兼容旧调用；多核心判断用 Board.is_core()。
+    cores: tuple[str, ...]
     front: tuple[str, ...]
     back: tuple[str, ...]
     stars: tuple[tuple[str, int], ...]
@@ -75,8 +77,13 @@ class Lineup:
     a820: bool = False
 
     @property
+    def core(self) -> str:
+        """主核心（第一个），兼容旧调用。"""
+        return self.cores[0] if self.cores else ""
+
+    @property
     def preferences(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys((self.core, *(name for name, _ in self.stars), *self.front, *self.back)))
+        return tuple(dict.fromkeys((*self.cores, *(name for name, _ in self.stars), *self.front, *self.back)))
 
 
 COMBO_SUPPORT = ("刻律德菈", "白露", "寒鸦", "星期日")
@@ -117,24 +124,24 @@ REAR_SUPPORT = (*COMBO_SUPPORT, "缇宝", "符玄", "藿藿", "镜流", "砂金"
 ANAXA_FRONT = (CORE, "花火", "知更鸟", "昔涟", "星期日", BACK_LEAD)
 ANAXA_BACK = (BACK_LEAD, "寒鸦", "星期日", "风堇", "千冶·刃", "白露", "缇宝", "不死途")
 LINEUPS = {
-    HIGH_ANAXA: Lineup(CORE, ANAXA_FRONT, ANAXA_BACK,
+    HIGH_ANAXA: Lineup((CORE,), ANAXA_FRONT, ANAXA_BACK,
                       ((CORE, 3), (BACK_LEAD, 3), ("星期日", 2), ("寒鸦", 2), ("花火", 2)),
                       frozenset(("花火", "知更鸟", "昔涟", "星期日")),
                       halos=("逐日",), level_from=(1, 4), three_star_level=9, emblems=("梦境交织星徽",),
                       dancers=(CORE, "花火"), settle_with=("花火",), combo=frozenset((CORE, *COMBO_SUPPORT)),
                       combo_goal=4, key_supports=("昔涟", "知更鸟", "寒鸦", "风堇", "千冶·刃"),
                       guide_front=frozenset((BACK_LEAD,)), dragon_bond="连击"),
-    A820_ANAXA: Lineup(CORE, (CORE, "花火", "星期日", "昔涟", "知更鸟", BACK_LEAD),
+    A820_ANAXA: Lineup((CORE,), (CORE, "花火", "星期日", "昔涟", "知更鸟", BACK_LEAD),
                       (BACK_LEAD, "白露", "星期日", "赛飞儿", "万敌", "寒鸦", "风堇", EVERNIGHT, "千冶·刃", "知更鸟·晴歌",
                        "符玄", "藿藿"),
                       ((CORE, 3), (BACK_LEAD, 2), ("白露", 2), ("花火", 2), ("星期日", 2),
                        ("万敌", 2), ("赛飞儿", 2), ("寒鸦", 2), ("风堇", 2), ("昔涟", 2),
                        ("千冶·刃", 2), ("知更鸟", 2)),
                       frozenset((*FRONT_SUPPORT, "昔涟")), a820=True),
-    HIGH_FIREFLY: Lineup("流萤", ("流萤", *FRONT_SUPPORT, "雪衣", "忘归人"), (*REAR_SUPPORT, "大丽花"),
+    HIGH_FIREFLY: Lineup(("流萤",), ("流萤", *FRONT_SUPPORT, "雪衣", "忘归人"), (*REAR_SUPPORT, "大丽花"),
                         (("流萤", 3), ("寒鸦", 2), ("白露", 2), ("刻律德菈", 2), ("星期日", 2), ("花火", 2)),
                         frozenset(FRONT_SUPPORT)),
-    HIGH_SERVAL: Lineup("希露瓦", ("希露瓦", "星期日", "椒丘", "雪衣", "花火"),
+    HIGH_SERVAL: Lineup(("希露瓦",), ("希露瓦", "星期日", "椒丘", "雪衣", "花火"),
                        (*COMBO_SUPPORT, "海瑟音", "黑天鹅", "桑博", "千冶·刃", "缇宝", "藿藿"),
                        (("希露瓦", 2), ("寒鸦", 2), ("白露", 2), ("刻律德菈", 2), ("星期日", 2),
                         ("海瑟音", 2), ("椒丘", 2)),
@@ -226,7 +233,17 @@ class Board:
 
     @property
     def core(self) -> str:
+        """主核心（第一个），兼容旧调用。"""
         return self.lineup.core if self.lineup else CORE
+
+    @property
+    def cores(self) -> tuple[str, ...]:
+        """全部核心角色。"""
+        return self.lineup.cores if self.lineup else (CORE,)
+
+    def is_core(self, name: str | None) -> bool:
+        """多核心判断：名字命中任一核心即为真。"""
+        return name is not None and name in self.cores
 
     @property
     def healers(self):
@@ -250,12 +267,19 @@ class Board:
 
     @property
     def core_ready(self) -> bool:
-        return any(slot.zone == "front" and slot.unit and slot.unit.name == self.core
+        # 核心可站后台（动态攻略的后台 C 核心），成型判断也要算上它们。
+        return any(slot.unit and self.is_core(slot.unit.name)
                    and (slot.unit.stars or 0) >= 2 for slot in self.field)
 
     @property
     def core_upgraded(self) -> bool:
-        return any(slot.unit and not slot.blocked and slot.unit.name == self.core
+        return any(slot.unit and not slot.blocked and self.is_core(slot.unit.name)
+                   and (slot.unit.stars or 0) >= 2 for slot in self.slots)
+
+    def core_upgraded_for(self, name: str | None) -> bool:
+        """指定核心是否已升星。多核心时不能用全局 core_upgraded：
+        一个核心二星不代表另一个也二星。"""
+        return any(slot.unit and not slot.blocked and slot.unit.name == name
                    and (slot.unit.stars or 0) >= 2 for slot in self.slots)
 
     @property
@@ -264,7 +288,7 @@ class Board:
 
     @property
     def front_output_count(self) -> int:
-        return sum(slot.zone == "front" and slot.unit is not None and (slot.unit.is_output or slot.unit.name == self.core)
+        return sum(slot.zone == "front" and slot.unit is not None and (slot.unit.is_output or self.is_core(slot.unit.name))
                    for slot in self.field)
 
     @property
@@ -285,16 +309,21 @@ def slot_priority(board: Board, unit: Unit, zone: Zone) -> int:
     if lineup is None:
         # 默认策略的棋盘按卡位命名，只比较星级。
         return 10 + 5 * (unit.stars or 1)
-    if unit.name == lineup.core:
-        if lineup.core == "希露瓦" and (unit.stars or 0) < 2:
-            return 124 if zone == "front" else 0
-        return 155 if zone == "front" else 0
+    if unit.name in lineup.cores and zone == "front":
+        # 前台核心最高优先。后台核心不能在这里返回 0——那会让它永远上不了场；
+        # 落到下面的通用逻辑按 lineup.back 站位 + 星级质量算分，与攻略内其他后台角色一致。
+        return 124 if (unit.name == "希露瓦" and (unit.stars or 0) < 2) else 155
     preferred = lineup.front if zone == "front" else lineup.back
     quality = 16 * ((unit.stars or 1) - 1)
     if unit.name in preferred:
         base = 96 - 5 * preferred.index(unit.name)
     elif board.a820 and unit.name in board.sustain:
         base = 62
+    elif zone == "front" and unit.front and unit.name in lineup.front + lineup.back:
+        # 攻略安排在后台、但卡面本就能站前台的角色（如瓦尔特 front=True back=True）：
+        # 过渡期确实能在前台行动，应优先于阵容外的普通输出；纯后台角色(front=False)不加，
+        # 免得攻略后台角色占前台位置却不生效。
+        base = 60
     else:
         base = 26 if zone == "front" and unit.is_output else 20
     if zone == "back" and unit.name in lineup.dot and unit.name in preferred:
@@ -318,10 +347,12 @@ def _a820_guide_rows(board: Board) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return A820_SEATING[phase]
 
 
-def _can_use_zone(unit: Unit, zone: Zone, core=CORE) -> bool:
+def _can_use_zone(unit: Unit, zone: Zone) -> bool:
+    """只按卡面站位标记判断。核心不特殊处理：核心该站前还是后由 slot_priority 加分决定
+    （后台输出核心也能站后台），硬禁核心站后台是原策略的错误假设，动态阵容下有害。"""
     if zone == "front":
         return unit.front
-    return zone == "back" and unit.back and unit.name != core
+    return zone == "back" and unit.back
 
 
 def _prefers_back(board: Board, name: str) -> bool:
@@ -332,7 +363,7 @@ def _zone_allowed(board: Board, unit: Unit, zone: Zone) -> bool:
     """卡面标记是游戏推荐的站位，多数角色照推荐站；攻略有特殊要求的角色（lineup.guide_front）也能站前台。"""
     if board.a820 and unit.name == BACK_LEAD:
         return zone == ("front" if _a820_opening_lead(board) else "back")
-    if _can_use_zone(unit, zone, board.core):
+    if _can_use_zone(unit, zone):
         return True
     return zone == "front" and board.lineup is not None and unit.name in board.lineup.guide_front
 
@@ -349,7 +380,16 @@ def _guards_front(board: Board) -> bool:
 
 
 def _front_competitor(board: Board, unit: Unit) -> bool:
-    return (_guards_front(board) and unit.is_output and unit.name != board.core
+    # 核心守前台时才把其它输出赶去后台。但这份攻略核心(星期日)是辅助(output=False)，
+    # 它守着前台却没伤害，此时赶走唯一真输出(瓦尔特)会造成 front↔back 振荡。
+    # 核心自己不能输出时，不触发"赶走其它输出"。
+    core_guard = _guards_front(board)
+    if core_guard:
+        core_unit = next((s.unit for s in board.field if s.zone == "front" and s.unit
+                          and board.is_core(s.unit.name)), None)
+        if core_unit is not None and not core_unit.is_output:
+            core_guard = False
+    return (core_guard and unit.is_output and not board.is_core(unit.name)
             and unit.name not in board.lineup.compatible_front and unit.name not in board.sustain | SPECIAL)
 
 
@@ -374,7 +414,7 @@ def _lead_holds_front(board: Board) -> bool:
 
 
 def _front_fill_candidate(board: Board, unit: Unit) -> bool:
-    return (unit.name not in SPECIAL and unit.name != board.core and _can_deploy_to(board, unit, "front")
+    return (unit.name not in SPECIAL and not board.is_core(unit.name) and _can_deploy_to(board, unit, "front")
             and not _front_competitor(board, unit) and (unit.name != BACK_LEAD or _lead_holds_front(board)))
 
 
@@ -401,7 +441,7 @@ def _front_yielders(board: Board, front: tuple[Slot, ...], seat: Slot) -> tuple[
     """前台坐满时可以退到后台 seat 的角色：核心以外、卡面推荐也能站后台的角色。"""
     if board.lineup is None:
         return ()
-    return tuple(slot for slot in front if slot.unit and not slot.blocked and slot.unit.name != board.core
+    return tuple(slot for slot in front if slot.unit and not slot.blocked and not board.is_core(slot.unit.name)
                  and slot.unit.name not in SPECIAL and _can_deploy_to(board, slot.unit, "back")
                  and can_move(board, slot, seat))
 
@@ -442,6 +482,10 @@ def can_move(board: Board, source: Slot, target: Slot, *, replacing_same_name=Fa
             or target.occupied or target.blocked):
         return False
     if target.zone == "bench":
+        # 核心不能移入备战位：_move() 会拒绝，计划必然进入恢复暂缓。
+        # 同名升星替换是唯一例外（两张同名卡交换，核心已留在场上）。
+        if board.is_core(unit.name) and not replacing_same_name:
+            return False
         return source.zone != "bench" and (not unit.has_halo or replacing_same_name)
     if not _zone_allowed(board, unit, target.zone):
         return False
@@ -450,7 +494,10 @@ def can_move(board: Board, source: Slot, target: Slot, *, replacing_same_name=Fa
             slot.unit is None or slot.unit.name != unit.name for slot in board.field
         )
     if source.zone == "front" and target.zone == "back":
-        return board.front_count > 1 and (not (unit.is_output or unit.name == board.core) or board.front_output_count > 1)
+        # 真输出计数：辅助核心(星期日 output=False)被 front_output_count 算成输出时，
+        # 会把前台唯一真输出误判成"还有第二个输出"而放行退到后台，最终前台全是辅助。
+        real_outputs = sum(s.zone == "front" and s.unit and s.unit.is_output for s in board.field)
+        return board.front_count > 1 and (not (unit.is_output or board.is_core(unit.name)) or real_outputs > 1)
     return True
 
 
@@ -589,7 +636,11 @@ def _front_lead_moves(board: Board, front: tuple[Slot, ...], spare: Slot | None)
     if board.lineup is None or not front:
         return ()
     first = front[0]
-    core = next((slot for slot in front[1:] if slot.unit and slot.unit.name == board.core), None)
+    # 首格已是核心就无需置顶：多核心阵容里若继续找后面的核心，会生成
+    # 「首格核心移到备战位」的方案，而 _move() 禁止移走核心 → 每节点恢复并暂缓部署。
+    if first.unit and board.is_core(first.unit.name):
+        return ()
+    core = next((slot for slot in front[1:] if slot.unit and board.is_core(slot.unit.name)), None)
     if core is None or not can_move(board, core, _empty(first)):
         return ()
     if not first.occupied:
@@ -742,7 +793,7 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
     rows = (("front", front), ("back", rear))
     front_output = board.front_output_count
     def front_damage(unit):
-        return unit.front and (unit.is_output or unit.name == board.core)
+        return unit.front and (unit.is_output or board.is_core(unit.name))
 
     bench_outputs = {s for s in candidates if _can_deploy_to(board, s.unit, "front") and front_damage(s.unit)}
     need_output = not front_output and bool(bench_outputs)
@@ -757,7 +808,7 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
     has_rear_sustain = any(s.unit and s.unit.name in board.sustain for s in rear)
 
     if not overflow and spare is not None:
-        for deployed in sorted(board.field, key=lambda s: s.unit is not None and s.unit.name == board.core,
+        for deployed in sorted(board.field, key=lambda s: s.unit is not None and board.is_core(s.unit.name),
                                reverse=True):
             if incoming := stronger_bench_copy(board, deployed):
                 if can_move(board, deployed, spare, replacing_same_name=True):
@@ -765,10 +816,19 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
     if not overflow and (positioning := _front_lead_moves(board, front, spare)):
         return positioning
     if board.lineup and not overflow and board.used == board.capacity and spare is not None and front:
-        main = next((s for s in candidates if s.unit.name == board.core), None)
+        main = next((s for s in candidates if board.is_core(s.unit.name)), None)
         first = front[0]
+        # 首格已是核心时不能用候补核心替换它：_move() 拒绝把核心移到备战位，
+        # 会进入恢复并暂缓本节点，第二核心反而上不了场。
+        if main is not None and first.unit and board.is_core(first.unit.name):
+            main = None
+        # 核心是辅助(本攻略星期日 output=False)时，别用它挤掉前台唯一的真输出(瓦尔特)，
+        # 否则和"后台/候补输出补前台"互相打架，造成 front↔bench 振荡。
+        first_is_only_output = (first.unit and first.unit.is_output
+                                and not any(s is not first and s.unit and s.unit.is_output for s in front))
         if (main is not None and main.unit.front and not first.blocked and first.unit
                 and first.unit.name not in board.sustain | SPECIAL
+                and not (main.unit.is_output is False and first_is_only_output)
                 and can_move(board, first, spare)
                 and (first.unit.equipment == 0 or not board.front_output_count)):
             # 用核心直接替换前台首位，避免先腾后台再转移两个前台角色。
@@ -777,9 +837,42 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
         target = next((s for s in rear if can_move(board, source, s)), None)
         if target is not None:
             return ((source, target),)
+    # 过渡期前台全是辅助、输出却站在后台：把后台能站前台的输出换上来。
+    # 原逻辑只从候补席找输出（bench_outputs），漏了已在后台的输出，导致前台没伤害。
+    # 两种落位：①前台有空位→输出一步移上；②前台满→候补空位中转三步。
+    # 注意：不能用 board.front_output_count——它把「核心站前台」也算输出，
+    # 而这份攻略核心(星期日)是辅助、主C(瓦尔特)在后台，front_output_count=1 会误判成"有输出"。
+    real_front_output = any(s.unit and s.unit.is_output for s in front)
+    if not overflow and not real_front_output:
+        empty_front = next((s for s in front if not s.occupied and not s.blocked), None)
+        if empty_front is not None:
+            # 前台有空位：从后台或候补席找一个能站前台的真输出，一步补上。
+            # 官方 need_output 只查候补席且被 front_output_count(核心凑数) 拦住，这里统一兜底。
+            outputs = [s for s in board.slots if s.zone in ("back", "bench") and s.unit
+                       and s.unit.is_output and _can_deploy_to(board, s.unit, "front")]
+            # 按前台打分降序：攻略内输出(瓦尔特60+)优先于阵容外输出(火花26)。
+            # 不排序会按 slot 顺序抓到 index 小的火花，把攻略主C留在候补。
+            outputs.sort(key=lambda s: slot_priority(board, s.unit, "front"), reverse=True)
+            for source in outputs:
+                if can_move(board, source, empty_front):
+                    return ((source, empty_front),)
+        back_outputs = [s for s in rear if s.unit and s.unit.is_output
+                        and _can_deploy_to(board, s.unit, "front")]
+        for source in back_outputs:
+            if spare is not None:
+                for yielding in front:
+                    if (not yielding.unit or yielding.unit.is_output or board.is_core(yielding.unit.name)
+                            or not _can_deploy_to(board, yielding.unit, "back")
+                            or not can_move(board, yielding, spare)
+                            or not can_move(board, source, _empty(yielding))):
+                        continue
+                    # 第三步源必须是存到 spare 的那张卡（此时 yielding 原格已是 source），
+                    # 否则 _next_deployment 姓名不符清空计划、本节点暂缓部署。
+                    stored = replace(spare, occupied=True, unit=yielding.unit)
+                    return ((yielding, spare), (source, _empty(yielding)), (stored, _empty(source)))
     if board.lineup and not overflow and not has_rear_sustain:
         reserve = next((s for s in front if s.unit and s.unit.name in board.sustain and s.unit.back
-                        and s.unit.name != board.core), None)
+                        and not board.is_core(s.unit.name)), None)
         if reserve is not None and (target := next((s for s in rear if can_move(board, reserve, s)), None)):
             return ((reserve, target),)
     if not overflow and not front_output and not need_output:
@@ -847,12 +940,18 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
             if (not _can_deploy_to(board, source.unit, zone) or zone == "front" and is_competitor(source.unit)
                     or zone == "back" and straight_to_front(source.unit)):
                 continue
-            adds_output = zone == "front" and front_damage(source.unit)
+            # 用真输出判断，不用 front_damage（它把辅助核心也算输出）。
+            # 否则辅助核心(星期日)上前台被当成"补了输出"，就会放行换掉唯一真输出(瓦尔特)。
+            adds_output = zone == "front" and source.unit.is_output
             incoming = slot_priority(board, source.unit, zone) + (120 if need_output and adds_output else 0)
             empty = next((s for s in row if not s.occupied and not s.blocked), None)
             for victim in board.field:
                 unit = victim.unit
-                if (unit is None or unit.name in (board.core, BACK_LEAD)
+                # 刻律德菈保护只在阵容确实需要她时生效：固定策略里她是必备位；
+                # 动态攻略若不含她，过渡期的刻律德菈是阵容外卡，满人口时该让位给攻略角色。
+                back_lead_needed = (board.lineup is None or BACK_LEAD in board.lineup.preferences)
+                if (unit is None or unit.name in board.cores
+                        or (unit.name == BACK_LEAD and back_lead_needed)
                         or not can_move(board, victim, spare)):
                     continue
                 shifts = (None,)
@@ -863,7 +962,10 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
                     shifts = _front_yielders(board, front, _empty(victim))
                 if board.front_count - (victim.zone == "front") + (zone == "front") == 0:
                     continue
-                if victim.zone == "front" and front_damage(unit) and front_output == 1 and not adds_output:
+                # 前台唯一真输出不能被换下，除非换上来的是真输出。
+                # 这里必须数真 is_output：辅助核心(如星期日)被 front_output_count 计入会误判成"还有输出"。
+                real_outputs = sum(s.zone == "front" and s.unit and s.unit.is_output for s in board.field)
+                if victim.zone == "front" and unit.is_output and real_outputs == 1 and not adds_output:
                     continue
                 combo_delta = 0
                 if board.lineup:
@@ -1053,7 +1155,8 @@ def _a820_deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
                     continue
                 if board.front_count - (victim.zone == "front") + (zone == "front") == 0:
                     continue
-                if victim.zone == "front" and front_damage(unit) and front_output == 1 and not adds_output:
+                real_outputs = sum(s.zone == "front" and s.unit and s.unit.is_output for s in board.field)
+                if victim.zone == "front" and front_damage(unit) and real_outputs == 1 and not adds_output:
                     continue
                 if (source.unit.name == board.core and not board.core_upgraded
                         and victim.zone == "front" and front_damage(unit) and (unit.stars or 0) >= 2
@@ -1671,7 +1774,7 @@ def _high_target(board: Board, name: str, stars: int, copies: tuple[Slot, ...]) 
     if stars >= 3 and lineup is not None and lineup.three_star_level is not None and not urgent:
         # 追三星排在上人口之后：人口等级到了才收第三星的同名卡。小队扛不住时按位面照常补强。
         return 3 if (board.level or 0) >= lineup.three_star_level else 2
-    if stars >= 3 and (plane > 1 or name == board.core and (node >= 5 or _merge_ready(copies))):
+    if stars >= 3 and (plane > 1 or board.is_core(name) and (node >= 5 or _merge_ready(copies))):
         return 3
     return min(stars, 2)
 
@@ -1904,8 +2007,8 @@ def _high_purchase(board: Board, offers: tuple[Offer, ...], experience_price: in
             continue
         preferred = name in preferences
         unit = _potential_offer(board, offer)
-        if offer.stars > 1 and offer.stars > best_star and can_deploy and (name == board.core or preferred):
-            value = 139 if name == board.core else 105
+        if offer.stars > 1 and offer.stars > best_star and can_deploy and (board.is_core(name) or preferred):
+            value = 139 if board.is_core(name) else 105
         elif copies:
             if name in targets:
                 target = targets[name]
@@ -1924,7 +2027,7 @@ def _high_purchase(board: Board, offers: tuple[Offer, ...], experience_price: in
             if reason := _copy_block_reason(board, name, target, copies):
                 skip(offer, reason)
                 continue
-            core_two = name == board.core and not board.core_upgraded
+            core_two = board.is_core(name) and not board.core_upgraded_for(name)
             if not merging and open_bench < 2 and not (core_two and _spare_to_sell(board)):
                 skip(offer, "保留最后一格供调位，买入无法立即合成")
                 continue
@@ -1936,17 +2039,17 @@ def _high_purchase(board: Board, offers: tuple[Offer, ...], experience_price: in
                 continue
             # 最优先核对能立即到账的升星。高费辅助的对子和单张仍留出人口预算。
             if merging:
-                value = 118 if core_two or name == board.core else 100 if name in field else 83
+                value = 118 if core_two or board.is_core(name) else 100 if name in field else 83
             else:
-                value = 94 if core_two else 80 if name == board.core else 58 if name in field else 43
+                value = 94 if core_two else 80 if board.is_core(name) else 58 if name in field else 43
         else:
             if not can_deploy:
                 skip(offer, "已满编，留一格供调位")
                 continue
             first_output = (not board.front_output_count and _can_deploy_to(board, unit, "front")
-                            and (offer.front or name == board.core))
-            if name == board.core or first_output:
-                value = 145 if name == board.core else 111
+                            and (offer.front or board.is_core(name)))
+            if board.is_core(name) or first_output:
+                value = 145 if board.is_core(name) else 111
                 if name == "希露瓦" and plane == 1 and deployed_healer and board.front_output_count:
                     value = 89
             elif preferred:
@@ -2266,7 +2369,7 @@ def search_settled(board: Board) -> bool:
     lineup = board.lineup
     if lineup is None or not lineup.combo_goal:
         return False
-    core_on_front = any(slot.zone == "front" and slot.unit and slot.unit.name == board.core for slot in board.field)
+    core_on_front = any(slot.zone == "front" and slot.unit and board.is_core(slot.unit.name) for slot in board.field)
     if not (board.core_ready or core_on_front and _progress(board)[0] >= 2):
         return False
     if board.hp is not None and board.hp <= 55:
@@ -2318,14 +2421,14 @@ def _high_refresh(board: Board, price: int, refreshes: int, experience_price: in
     for name, stars in _search_targets(board):
         copies = _owned(board, name)
         can_buy = (open_bench >= 2 or _merge_ready(copies) or not copies and board.used < board.capacity
-                   or name == board.core and not board.core_upgraded and _spare_to_sell(board))
+                   or board.is_core(name) and not board.core_upgraded and _spare_to_sell(board))
         if can_buy and _needs_copy(board, name, stars, copies):
             needed.append((name, copies))
     if not needed:
         return False
     if final and not any(_merge_ready(copies) or not copies for _, copies in needed):
         return False
-    core_missing_quality = any(name == board.core for name, _ in needed)
+    core_missing_quality = any(board.is_core(name) for name, _ in needed)
     late_critical = plane == 3 and urgent and pressure >= 2
     limit = 4 if plane >= 2 or node >= 5 else 3
     if final:
