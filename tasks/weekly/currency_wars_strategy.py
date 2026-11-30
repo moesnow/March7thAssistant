@@ -482,6 +482,10 @@ def can_move(board: Board, source: Slot, target: Slot, *, replacing_same_name=Fa
             or target.occupied or target.blocked):
         return False
     if target.zone == "bench":
+        # 核心不能移入备战位：_move() 会拒绝，计划必然进入恢复暂缓。
+        # 同名升星替换是唯一例外（两张同名卡交换，核心已留在场上）。
+        if board.is_core(unit.name) and not replacing_same_name:
+            return False
         return source.zone != "bench" and (not unit.has_halo or replacing_same_name)
     if not _zone_allowed(board, unit, target.zone):
         return False
