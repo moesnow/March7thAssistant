@@ -117,9 +117,10 @@ class RecoveryBadge(QWidget):
 class LinkButton(QPushButton):
     """强调色的文字链接。"""
 
-    def __init__(self, text="", parent=None, *, size=13):
+    def __init__(self, text="", parent=None, *, size=13, regular_color=None):
         super().__init__(text, parent)
         self._evernight = False
+        self._regular_color = regular_color
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFlat(True)
         setFont(self, size)
@@ -130,7 +131,7 @@ class LinkButton(QPushButton):
         self.refreshStyle()
 
     def refreshStyle(self):
-        color = accent(self._evernight)
+        color = self._regular_color if self._regular_color and not self._evernight else accent(self._evernight)
         self.setStyleSheet(
             f"QPushButton {{ background: transparent; border: none; padding: 0px; color: {css(color)}; }}"
             f"QPushButton:hover {{ text-decoration: underline; }}"

@@ -113,8 +113,8 @@ class OverviewInterface(PageScrollArea):
     def playLogoHint(self, source="logo"):
         self.greeting.playLogoHint(source)
 
-    def dismissLogoHint(self):
-        self.greeting.dismissLogoHint()
+    def dismissLogoHint(self, *, keep_dizzy=False):
+        self.greeting.dismissLogoHint(keep_dizzy=keep_dizzy)
 
     # ---------- 显示 ----------
     def _retranslateStatic(self):

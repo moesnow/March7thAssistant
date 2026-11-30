@@ -1,4 +1,5 @@
-# check_theme_change.py
+from contextlib import contextmanager
+
 from qfluentwidgets import setTheme, Theme, qconfig
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtCore import QTimer
@@ -18,29 +19,53 @@ def current_theme_preference(window):
     return 'auto' if preference == 'evernight' else preference
 
 
+@contextmanager
+def _hold_mica_frame(window):
+    if (window is None or not window.isVisible() or window.isMinimized()
+            or not window.isMicaEffectEnabled() or not window.updatesEnabled()):
+        yield
+        return
+
+    # Mica 由 Windows 单独合成。仅暂停 Qt 重绘时，旧文字下面的透明区域仍会立刻透出新底色。
+    previous_background = window.backgroundColor
+    backdrop = window._darkBackgroundColor if qconfig.theme == Theme.DARK else window._lightBackgroundColor
+    try:
+        window.setBackgroundColor(backdrop)
+        window.repaint()
+        window.setUpdatesEnabled(False)
+        yield
+    finally:
+        # Fluent 在主题切换时会启动背景动画，避免它把临时的不透明底色带到下一帧。
+        window.backgroundColorAni.stop()
+        window.setBackgroundColor(previous_background)
+        window.setUpdatesEnabled(True)
+
+
 def applyTheme(window, theme=None):
     """Apply the current theme preference, following the system in auto mode."""
     preference = current_theme_preference(window)
+    scheme = None
     if theme is not None:
         if preference != 'auto':
             return
     else:
         # 系统切换深浅色时，Qt 会把所有窗口的 Mica 深色标记和调色板改成系统配色，
         # 而 qfluentwidgets 主题没变就不会重设 Mica。固定主题时要让 Qt 不再跟随系统。
-        app = QApplication.instance()
-        if app is not None:
-            app.styleHints().setColorScheme(_QT_COLOR_SCHEMES.get(preference, Qt.ColorScheme.Unknown))
+        scheme = _QT_COLOR_SCHEMES.get(preference, Qt.ColorScheme.Unknown)
         theme = {'light': Theme.LIGHT, 'dark': Theme.DARK, 'evernight': Theme.DARK}.get(preference)
         if theme is None:
             theme = Theme.DARK if darkdetect.isDark() else Theme.LIGHT
     # setTheme() 会刷新全部控件的样式，即使传入的主题没有变化。
-    if theme == qconfig.theme:
-        return
-
-    is_minimized_to_tray = hasattr(window, 'tray_icon') and not window.isVisible() and window.tray_icon.isVisible()
-    setTheme(theme, lazy=not is_minimized_to_tray)
+    changed = theme != qconfig.theme
+    with _hold_mica_frame(window if changed else None):
+        if changed:
+            is_minimized_to_tray = hasattr(window, 'tray_icon') and not window.isVisible() and window.tray_icon.isVisible()
+            setTheme(theme, lazy=not is_minimized_to_tray)
+        # Qt 可立即改变原生背景，等 Fluent 的文字和装饰都切换完再应用。
+        if scheme is not None and (app := QApplication.instance()) is not None:
+            app.styleHints().setColorScheme(scheme)
     # Refresh Mica after the light-to-dark transition (PyQt-Frameless-Window #158).
-    if window is not None:
+    if changed and window is not None:
         QTimer.singleShot(500, window, lambda: window.setMicaEffectEnabled(True))
 
 

@@ -171,6 +171,27 @@ def switch_language(qtbot, window, language):
     assert localization.get_current_language() == language
 
 
+def test_language_title_fits_narrow_appearance_page(window, qtbot):
+    settings = window.settingInterface
+    window.stackedWidget.setAnimationEnabled(False)
+    window.switchTo(settings)
+    settings.showCategory('appearance')
+    page = settings.pages['appearance']
+    card = settings.languageCard
+    title = card.titleLabel
+    full_title = title.text()
+
+    page.setFixedWidth(460)
+    qtbot.waitUntil(lambda: page.view.width() == page.viewport().width())
+    assert title.width() < title.fontMetrics().horizontalAdvance(full_title)
+    assert title.toolTip() == full_title
+    assert card.rect().contains(card.comboBox.geometry())
+
+    page.setFixedWidth(1000)
+    qtbot.waitUntil(lambda: title.width() >= title.fontMetrics().horizontalAdvance(full_title))
+    assert title.text() == full_title and not title.toolTip()
+
+
 def test_github_token_is_the_last_update_source_card_and_edits_as_password(window, monkeypatch):
     from app.card.messagebox_custom import MessageBoxEdit
     from module.config import cfg
@@ -220,6 +241,9 @@ def test_actual_language_combo_keeps_settings_tab_scroll_and_expansion(window, q
             old.languageCard.comboBox.setCurrentIndex(old.languageCard.comboBox.findData(code))
             qtbot.waitUntil(lambda: window.settingInterface is not old, timeout=15000)
             qtbot.wait(10)
+            language = window.settingInterface.languageCard
+            assert language.titleLabel.text().split(' / ')[2] == '表示言語'
+            assert language.comboBox.itemText(language.comboBox.findData('ja_JP')) == '日本語'
             assert window.stackedWidget.currentWidget() is window.settingInterface
             assert window.settingInterface.currentCategory() == 'game'
             assert window.settingInterface.pages["game"].verticalScrollBar().value() == 80

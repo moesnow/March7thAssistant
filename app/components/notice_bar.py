@@ -6,6 +6,8 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, FluentIcon, InfoBarIcon, StrongBodyLabel, TransparentToolButton,
                             isDarkTheme, qconfig, themeColor)
 from qfluentwidgets.common.icon import drawIcon
+from app.overview.style import hint_gradient
+from app.pages.common import is_evernight
 
 # (浅色, 深色)，取自 qfluentwidgets InfoBar 的配色
 _BACKGROUND = {
@@ -86,6 +88,7 @@ class NoticeBar(QFrame):
         self.hBoxLayout.addWidget(self.closeButton, 0, Qt.AlignmentFlag.AlignTop)
 
         qconfig.themeChanged.connect(self._onThemeChanged)
+        qconfig.themeColorChanged.connect(self._onThemeChanged)
 
     def setIcon(self, icon):
         self._icon = icon
@@ -116,9 +119,12 @@ class NoticeBar(QFrame):
 
     def paintEvent(self, e):
         dark = isDarkTheme()
-        background = _BACKGROUND.get(self._icon, _BACKGROUND[InfoBarIcon.INFORMATION])[dark]
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        background = QColor(*_BACKGROUND.get(self._icon, _BACKGROUND[InfoBarIcon.INFORMATION])[dark])
+        if self._icon == InfoBarIcon.INFORMATION and is_evernight():
+            background = hint_gradient(rect, True)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(QColor(*_BORDER[dark]), 1))
-        painter.setBrush(QColor(*background))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+        painter.setBrush(background)
+        painter.drawRoundedRect(rect, 6, 6)

@@ -1,7 +1,7 @@
 """总览页的配色、时间文字和几个小工具。颜色取自 app.common.design_tokens。"""
 import sys
 
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QLinearGradient
 from qfluentwidgets import FluentIcon, isDarkTheme
 
 from app.common.design_tokens import DARK, LIGHT
@@ -72,6 +72,22 @@ def tone(kind, evernight=False):
         color, light_background = named[kind]
         return (with_alpha(color, 0.16) if dark else QColor(light_background)), QColor(color)
     return (QColor(255, 255, 255, 22) if dark else QColor(0, 0, 0, 12)), text_color(secondary=True)
+
+
+def hint_gradient(rect, evernight):
+    gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    gradient.setColorAt(0, with_alpha(brand(evernight), 0.16))
+    sky = QColor(palette().sky_blue)
+    sky.setAlpha(34 if isDarkTheme() else 40)
+    gradient.setColorAt(1, sky)
+    return gradient
+
+
+def notice_colors(kind, evernight, rect):
+    background, foreground = tone(kind, evernight)
+    if evernight and kind == "info":
+        background = hint_gradient(rect, evernight)
+    return background, foreground
 
 
 def resolve_icon(name, default=FluentIcon.APPLICATION):
