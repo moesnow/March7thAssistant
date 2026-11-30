@@ -1954,11 +1954,12 @@ class CurrencyWars:
             return frame
         known = {slot.point: slot.unit.name for slot in board.slots if slot.unit} if board else {}
         preferred = set(board.lineup.preferences if board and board.lineup else ())
-        core = board.core if board else strategy.CORE
+        # 保护全部核心：多核心阵容里第二个核心（如一费那刻夏）不能被排到最前卖掉。
         candidates = sorted((
             slot for slot in visual.slots if slot.zone == "bench" and slot.unit
             and not slot.blocked and slot.unit.equipment == 0
-        ), key=lambda slot: (known.get(slot.point) == core, known.get(slot.point) in preferred,
+        ), key=lambda slot: (board.is_core(known.get(slot.point)) if board else False,
+                            known.get(slot.point) in preferred,
                             *strategy.default_priority(slot)))
         saleable = self._reserve_sale_candidates(frame, candidates)
         if not saleable:

@@ -94,13 +94,26 @@ def _read_detail(auto, logger):
     rec = next((b for t, b in texts if "推荐攻略" in t), None)
     if rec:
         _click(auto, (rec[0][0] - 5, rec[0][1] - 5, rec[2][0] + 5, rec[2][1] + 5))
-        time.sleep(0.7)
-        auto.take_screenshot()
-        texts = _texts(auto)
+        # 等列表真正切换：轮询到带【】的攻略标题出现（推荐条目都带【】）。
+        # 只 sleep 固定时间是竞态——切 tab 慢时会点到旧热门攻略的第一条。
+        for _ in range(6):
+            time.sleep(0.4)
+            auto.take_screenshot()
+            texts = _texts(auto)
+            if any(t.startswith("【") and "】" in t for t, _ in texts):
+                break
         logger.debug("动态攻略：已点选下层「推荐攻略」tab")
     else:
         logger.warning("动态攻略：未识别到「推荐攻略」tab，沿用默认选中项")
-    if not _click(auto, FIRST_TITLE):
+    # 优先点 OCR 定位到的第一条【】标题（列表刷新后仍是实际首条），
+    # 找不到才退回固定坐标 FIRST_TITLE。
+    first_box = next((b for t, b in texts if t.startswith("【") and "】" in t), None)
+    if first_box:
+        opened = _click(auto, (max(first_box[0] - 5, 0), max(first_box[1] - 5, 0),
+                               first_box[2] + 5, first_box[3] + 5))
+    else:
+        opened = _click(auto, FIRST_TITLE)
+    if not opened:
         logger.warning("动态攻略：无法打开第一条攻略，跳过")
         _back_to_battle(auto)
         return None, None
