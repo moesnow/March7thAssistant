@@ -112,7 +112,7 @@ def status(task, rows, config, *, supported=True):
         kind = "unsupported"
     else:
         states = {row.status for row in steps}
-        kind = next((s for s in ("running", "pending", "claim_only", "not_due", "zero_count",
+        kind = next((s for s in ("running", "pending", "claim_only", "done_repeat", "not_due", "zero_count",
                                  "done_day", "done_week", "done_month", "unsupported", "disabled")
                      if s in states), "unknown")
     progress = tuple((key, config.get_value(key)) for item in SETTINGS if item.page == task.id

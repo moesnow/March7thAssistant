@@ -76,7 +76,10 @@ class TaskRow(QWidget):
     def setState(self, status, enabled, available):
         self._available = available
         detail = next((step.summary for step in status.steps if getattr(step, "summary", "")), "")
-        self.statusLabel.setFullText(f"{status.text} · {detail}" if detail and status.kind not in ("disabled", "unsupported") else status.text)
+        text = f"{status.text} ↻" if status.kind == "done_repeat" else status.text
+        if detail and status.kind not in ("disabled", "unsupported"):
+            text += f" · {detail}"
+        self.statusLabel.setFullText(text)
         self.switch.blockSignals(True)
         self.switch.setChecked(bool(enabled))
         self.switch.blockSignals(False)
@@ -355,7 +358,12 @@ class TaskHeader(SimpleCardWidget):
     def refresh(self):
         status = self.model.status(self.task.id)
         available = self.model.available(self.task.id)
-        self.statusPill.setPill(status.text, STATUS_TONES.get(status.kind, "neutral"), evernight=is_evernight())
+        repeat = status.kind == "done_repeat"
+        self.statusPill.setPill(status.text, STATUS_TONES.get(status.kind, "neutral"), evernight=is_evernight(),
+                                repeat=repeat)
+        hint = tr("今日已完成，将再次执行") if repeat else ""
+        self.statusPill.setToolTip(hint)
+        self.statusPill.setAccessibleName(hint or status.text)
         self.joinSwitch.blockSignals(True)
         self.joinSwitch.setChecked(self.model.enabled(self.task.id))
         self.joinSwitch.blockSignals(False)
