@@ -8273,6 +8273,18 @@ msgstr "一括実行後に週間ポイント報酬と日課の受取状況を確
 msgid "定时计划"
 msgstr "スケジュール"
 
+#: app/overview/cards.py
+msgid "今日已完成，将再次执行"
+msgstr "本日完了・再実行予定"
+
+#: app/overview/cards.py
+msgid "↻ 表示再次进行“完整运行”时，会重复执行"
+msgstr "↻ は次の一括実行でも実行される項目です"
+
+#: app/overview/cards.py
+msgid "按当前设置预览下次完整运行"
+msgstr "現在の設定で次の一括実行の予定を表示"
+
 #: module/overview/cards.py:10
 msgid "将执行"
 msgstr "実行予定"

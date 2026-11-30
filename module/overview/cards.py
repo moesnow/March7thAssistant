@@ -13,6 +13,7 @@ from .types import Check, PlanItem, ScheduledRun, WeeklyItem
 STATUS_TEXT = {
     "pending": "将执行", "running": "进行中", "done_day": "今日已完成", "done_week": "本周已完成",
     "done_month": "本月已完成", "disabled": "未开启", "not_due": "未到执行日",
+    "done_repeat": "今日已完成", "suspended": "已停用",
     "unsupported": "当前环境不支持", "claim_only": "仅检查奖励", "zero_count": "计划次数为零",
 }
 SUMMARY_TEXT = {
@@ -61,7 +62,7 @@ def summary(key, cfg, touch=False):
     return tr("挑战第 {level} 层").format(level="–".join(map(str, levels)) if isinstance(levels, (tuple, list)) else levels)
 
 
-def preview(config, now, *, touch=False, backend="local", current_step=None):
+def preview(config, now, *, touch=False, backend="local", current_step=None, completed_steps=()):
     rows = []
     for key in plan.plan_order(config, touch):
         step = plan.STEPS[key]
@@ -70,6 +71,8 @@ def preview(config, now, *, touch=False, backend="local", current_step=None):
             state = plan.detail_state(key, config, now=now, backend=backend, headless=lambda: config.browser_headless_enable)
         if key == current_step:
             state = "running"
+        elif state == "pending" and key in completed_steps and plan.rechecks_each_run(key):
+            state = "done_repeat"
         detail = summary(key, config, touch)
         if get_current_language() in ("zh_CN", "zh_TW") and len(detail) > 16:
             detail = detail[:15] + "…"

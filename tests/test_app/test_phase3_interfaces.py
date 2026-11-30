@@ -151,6 +151,24 @@ def test_pages_keep_theme_language_and_task_state(window, editable, qtbot):
         assert window._search_popup.pills[group]._text.startswith(label)
 
 
+def test_task_list_and_header_refresh_repeat_status(window, monkeypatch):
+    from module.overview.samples import sample_snapshot
+
+    tasks = window.taskInterface
+    assert window.navigate("task:power")
+    row = tasks.listPanel.rows["power"]
+    pill = tasks.pages["power"].header.statusPill
+    for scenario, label, repeat in (("completed", "今日已完成", True), ("running", "进行中", False)):
+        monkeypatch.setattr(window.homeInterface.model, "snapshot", sample_snapshot(scenario))
+        tasks.refresh()
+        assert row.statusLabel.fullText().startswith((label + " ↻" if repeat else label) + " · ")
+        assert pill.text() == label
+        assert pill.width() == pill.widthForText(label, repeat=repeat)
+        assert pill._kind == ("success" if repeat else "accent")
+        assert pill.toolTip() == ("今日已完成，将再次执行" if repeat else "")
+        assert pill.accessibleName() == (pill.toolTip() or label)
+
+
 def test_task_switch_reward_strategy_and_default_control(editable, qtbot):
     from app.content.settings_state import defaults_for
     from module.settings_registry import find_setting

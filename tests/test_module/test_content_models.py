@@ -140,6 +140,23 @@ def test_samples_and_plan_agree(scenario):
     assert estimate("power", cfg) is None
 
 
+def test_repeatable_task_status_respects_unfinished_steps():
+    cfg = SampleConfig()
+    cfg.set_values({"power_enable": True, "activity_enable": True, "reward_enable": True,
+                    "reward_redemption_code_enable": True})
+    now = datetime(2026, 11, 23, 13, 20)
+    completed = {"power", "activity", "reward", "redemption"}
+    rows = preview(cfg, now, completed_steps=completed)
+    for task_id in ("power", "activity", "reward"):
+        result = status(BY_ID[task_id], rows, cfg)
+        assert (result.kind, result.text) == ("done_repeat", "今日已完成")
+
+    rows = preview(cfg, now, completed_steps=completed - {"redemption"})
+    assert status(BY_ID["reward"], rows, cfg).kind == "pending"
+    rows = preview(cfg, now, completed_steps=completed, current_step="redemption")
+    assert status(BY_ID["reward"], rows, cfg).kind == "running"
+
+
 PLAN = [["凝滞虚影", "空海之形", 2]]
 
 

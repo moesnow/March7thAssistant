@@ -9,12 +9,11 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, CardWidget, ExpandSettingCa
 
 from app.common import design_tokens as tokens
 from app.common.icon import BrandIcon, UiIcon
-from app.overview.style import accent, notice_colors, text_color, with_alpha
+from app.overview.style import PLAN_TONES, accent, notice_colors, text_color, with_alpha
 from app.overview.widgets import ElidedLabel, LinkButton, MeterBar
 from module.localization import tr
 
-STATUS_TONES = {"running": "accent", "pending": "accent", "claim_only": "accent", "done_day": "success",
-                "done_week": "success", "done_month": "success", "unknown": "warning"}
+STATUS_TONES = {**PLAN_TONES, "unknown": "warning"}
 SECONDARY = (QColor(96, 96, 96), QColor(206, 206, 206))
 
 

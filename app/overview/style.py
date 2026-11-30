@@ -12,7 +12,7 @@ from module.overview.labels import format_duration
 GREETING_TONES = {"ready": "success", "running": "accent", "completed": "success", "failed": "error",
                   "setup": "warning", "stopped": "neutral"}
 PLAN_TONES = {"pending": "accent", "running": "accent", "claim_only": "accent",
-              "done_day": "success", "done_week": "success", "done_month": "success"}
+              "done_day": "success", "done_week": "success", "done_month": "success", "done_repeat": "success"}
 RESULT_TONES = {"success": "success", "failed": "error", "partial": "error", "aborted": "error",
                 "interrupted": "warning", "blocked": "warning", "running": "accent"}
 CHECK_TONES = {"error": "error", "warning": "warning", "info": "info"}
