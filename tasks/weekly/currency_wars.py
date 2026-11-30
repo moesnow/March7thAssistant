@@ -6670,8 +6670,7 @@ class CurrencyWars:
                     # 再重新挂起本局读取。
                     if self.configured_strategy is not None:
                         self._set_strategy_for_mode(self.mode)
-                    import os as _os3
-                    self._inmatch_guide_pending = _os3.environ.get("M7A_INMATCH_GUIDE", "1") != "0"
+                    self._inmatch_guide_pending = self._inmatch_guide_enabled()
                     log.info("内部重开新局，已恢复配置阵容并重新挂起推荐攻略读取")
         finally:
             self.in_match = False
@@ -6731,6 +6730,15 @@ class CurrencyWars:
         self._last_match_page = None
         self._battle_entry_stage = None
         self._escaped_pages.clear()
+
+    @staticmethod
+    def _inmatch_guide_enabled():
+        """局内推荐攻略开关：显式环境变量优先，否则读配置（默认关闭）。"""
+        import os as _os
+        env = _os.environ.get("M7A_INMATCH_GUIDE")
+        if env is not None:
+            return env != "0"
+        return bool(cfg.get_value("currencywars_inmatch_guide", False))
 
     def _apply_inmatch_guide(self, frame):
         """对局内点书本读「推荐攻略」第一条，覆盖阵容。返回刷新后 frame；失败沿用旧阵容。"""
@@ -7235,17 +7243,14 @@ class CurrencyWars:
                     matches += 1
                     if loop:
                         self._loop_matches += 1
-                    # 对局内读推荐攻略（M7A_INMATCH_GUIDE=1）：推荐攻略只在「对局内书本图标」面板里，
+                    # 对局内读推荐攻略（配置开关启用时）：推荐攻略只在「对局内书本图标」面板里，
                     # 按当前阵容动态推荐。首页「攻略大全」是另一个面板（只有热门榜），读不到推荐。
                     # 开新局时挂 pending，等 _play 第一次进入备战页(1-1，还没买卡)时读并覆盖阵容。
                     # 接管/续局阵容已成型，不换攻略。
                     # 用 _start_match_sent 而非 took_over：从首页/模式菜单恢复 1-1 存档时
                     # took_over 还是 False，但 _enter_with_recovery 走的是 _resume_saved_match，
                     # 只有真点「开始对局」才会置 _start_match_sent=True。
-                    import os as _os2
-                    self._inmatch_guide_pending = (
-                        _os2.environ.get("M7A_INMATCH_GUIDE", "1") != "0" and self._start_match_sent
-                    )
+                    self._inmatch_guide_pending = self._inmatch_guide_enabled() and self._start_match_sent
                     frame = self._play_with_restarts(frame)
                     if self.result is None:
                         log.warning("已离开对局，整局胜负仍待核对")

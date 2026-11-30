@@ -155,6 +155,8 @@ SETTINGS = (
     _plan('currencywarsRankDifficultyCard', '职级难度', 'currencywars', 'strategy', ('currencywars_rank_difficulty',)),
     _plan('', '请更新货币战争策略', 'currencywars', 'header', role='header', link_id='currencywarsStrategyCard'),
     _plan('currencywarsStrategySelectCard', '货币战争策略', 'currencywars', 'strategy', ('currencywars_strategy',)),
+    _plan('currencywarsInmatchGuideCard', '启用局内自动推荐攻略阵容', 'currencywars', 'strategy',
+        ('currencywars_inmatch_guide',)),
     _plan('currencywarsInvestmentPriorityCard', '投资选项优先级', 'currencywars', 'strategy',
         ('currencywars_investment_priority',)),
     _plan('currencywarsUnfinishedMatchCard', '未完成对局', 'currencywars', 'strategy', ('currencywars_unfinished_match',)),
