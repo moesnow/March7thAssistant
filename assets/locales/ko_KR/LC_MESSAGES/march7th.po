@@ -8388,6 +8388,14 @@ msgid "查看原因"
 msgstr "원인 보기"
 
 #: module/overview/snapshot.py
+msgid "返回首页"
+msgstr "홈으로 돌아가기"
+
+#: module/overview/snapshot.py
+msgid "返回运行结果"
+msgstr "실행 결과로 돌아가기"
+
+#: module/overview/snapshot.py
 msgid "查看本次结果"
 msgstr "이번 실행 결과 보기"
 

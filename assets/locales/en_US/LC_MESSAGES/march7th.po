@@ -8730,6 +8730,14 @@ msgid "查看原因"
 msgstr "View cause"
 
 #: module/overview/snapshot.py
+msgid "返回首页"
+msgstr "Back to home"
+
+#: module/overview/snapshot.py
+msgid "返回运行结果"
+msgstr "Back to run result"
+
+#: module/overview/snapshot.py
 msgid "查看本次结果"
 msgstr "View run results"
 

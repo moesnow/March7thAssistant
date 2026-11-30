@@ -25,6 +25,7 @@ class OverviewModel(QObject):
         self.config = config
         self.clock = clock
         self._config_changed = config_changed
+        self._dismissed_results = {}
         self.page = window.runController
         self._config_path = Path(config.config_path).absolute()
         self._runs_path = Path(runs.runs_dir())
@@ -98,7 +99,9 @@ class OverviewModel(QObject):
         except Exception as exc:
             log.warning(f"总览读取运行页状态失败：{exc}")
             live = None
-        self.snapshot = build_snapshot(self.config, now=self.clock(), live=live)
+        account = getattr(self.config, "bound_account", None)
+        self.snapshot = build_snapshot(self.config, now=self.clock(), live=live,
+                                       dismissed_result=self._dismissed_results.get(account))
         accounts = getattr(self.window, "accountModel", None)
         if (accounts and self.snapshot.greeting and self.snapshot.greeting.state == "ready" and accounts.active()
                 and sum(a.rotate for a in accounts.accounts()) >= 2):
@@ -109,6 +112,16 @@ class OverviewModel(QObject):
                                     Button("start_all", tr("轮流运行全部")))))
         self.changed.emit(self.snapshot)
         return self.snapshot
+
+    def return_home(self, run_id):
+        self._dismissed_results[getattr(self.config, "bound_account", None)] = run_id
+        self.refresh()
+
+    def restore_result(self, run_id):
+        account = getattr(self.config, "bound_account", None)
+        if run_id and self._dismissed_results.get(account) == run_id:
+            del self._dismissed_results[account]
+        self.refresh()
 
     def start_full(self):
         self.window.startFullTask()

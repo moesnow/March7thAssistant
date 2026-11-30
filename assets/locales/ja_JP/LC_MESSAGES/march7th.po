@@ -8390,6 +8390,14 @@ msgid "查看原因"
 msgstr "原因を確認"
 
 #: module/overview/snapshot.py
+msgid "返回首页"
+msgstr "ホームに戻る"
+
+#: module/overview/snapshot.py
+msgid "返回运行结果"
+msgstr "実行結果に戻る"
+
+#: module/overview/snapshot.py
 msgid "查看本次结果"
 msgstr "今回の結果を表示"
 

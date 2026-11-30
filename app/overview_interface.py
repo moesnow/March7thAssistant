@@ -257,6 +257,12 @@ class OverviewInterface(PageScrollArea):
         model = self.model
         if model is None:
             return
+        if button.id == "return_home":
+            model.return_home(button.target)
+            return
+        if button.id == "restore_result":
+            model.restore_result(button.target)
+            return
         if button.id in ("start_full", "continue"):
             model.start_full()
         elif button.id == "start_all":

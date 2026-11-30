@@ -61,6 +61,19 @@ def test_sample_renders(page, state, theme):
         setTheme(previous, save=False)
 
 
+@pytest.mark.parametrize("width", [760, 1060])
+def test_result_actions_place_home_next_to_primary_button(page, width):
+    page.resize(width, 740)
+    for state in ("completed", "failed", "stopped"):
+        page.render(sample_snapshot(state))
+        QApplication.processEvents()
+        primary, home, *others = page.greeting._buttons
+        assert home.text() == tr("返回首页") and not home.icon().isNull()
+        assert primary.geometry().left() == 0
+        assert home.x() - (primary.x() + primary.width()) == page.greeting.buttonLayout.spacing()
+        assert all(b.x() > home.geometry().right() for b in others)
+
+
 @pytest.mark.parametrize("save_fails", [False, True])
 def test_evernight_theme_button_opens_the_theme_setting_only_once(page, monkeypatch, save_fails):
     from module.navigation import resolve_link
@@ -106,7 +119,9 @@ def test_greeting_buttons_dispatch(page, state):
         page.model.reset_mock()
         page.window().navigate.reset_mock()
         widget.click()
-        if action.id in methods:
+        if action.id == "return_home":
+            assert page.model.method_calls == [call.return_home(action.target)]
+        elif action.id in methods:
             args = (action.target,) if action.id in ("start_task", "retry_step") else ()
             assert page.model.method_calls == [getattr(call, methods[action.id])(*args), call.request_refresh()]
         else:
