@@ -13000,3 +13000,11 @@ msgstr "画面の配置順に、各ページと設定の説明を探せます。
 #: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr "アナイクス（A820）"
+
+#: app/components/window_sidebar.py:47
+msgid "展开侧边栏"
+msgstr "サイドバーを展開"
+
+#: app/components/window_sidebar.py:47
+msgid "收起侧边栏"
+msgstr "サイドバーを折りたたむ"

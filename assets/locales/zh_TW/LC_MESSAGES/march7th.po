@@ -12893,3 +12893,11 @@ msgstr "按介面位置查詢每個頁面和設定的說明。"
 #: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr "那刻夏（A820）"
+
+#: app/components/window_sidebar.py:47
+msgid "展开侧边栏"
+msgstr "展開側邊欄"
+
+#: app/components/window_sidebar.py:47
+msgid "收起侧边栏"
+msgstr "收合側邊欄"

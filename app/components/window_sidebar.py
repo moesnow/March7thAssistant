@@ -1,0 +1,207 @@
+"""固定宽度的主窗口侧栏，通过中线上的主题按钮收放。"""
+from contextlib import ExitStack
+
+from PySide6.QtCore import (QAbstractAnimation, QCoreApplication, QEasingCurve, QEvent, QObject, QSignalBlocker,
+                            Signal, QSize, Qt, QTimer, QVariantAnimation)
+from PySide6.QtGui import QIcon, QMouseEvent
+from qfluentwidgets import NavigationTreeWidget, ToolButton, ToolTipFilter, setCustomStyleSheet
+
+from app.components.sidebar_frame import hold_sidebar_frame
+from app.overview import style
+from module.localization import tr
+
+
+COMPACT_WIDTH = 48
+EXPANDED_WIDTH = 240
+
+
+class _FlowerButton(ToolButton):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.folded = 0.0
+
+    def setSidebarWidth(self, width):
+        self.folded = (EXPANDED_WIDTH - width) / (EXPANDED_WIDTH - COMPACT_WIDTH)
+        self.update()
+
+    def _drawIcon(self, icon, painter, rect, state=QIcon.State.Off):
+        # 两款花饰都从正面绘制，围绕花心转动。两端相差整整一瓣，停稳时都端正。
+        painter.save()
+        center = rect.center()
+        painter.translate(center)
+        painter.rotate(90 * self.folded)
+        scale = 1 - 0.16 * self.folded
+        painter.scale(scale, scale)
+        painter.translate(-center)
+        super()._drawIcon(icon, painter, rect, state)
+        painter.restore()
+
+
+class WindowSidebar(QObject):
+    settled = Signal()
+
+    def __init__(self, window, initial_width):
+        super().__init__(window)
+        self.window = window
+        self.navigation = window.navigationInterface
+        self.minimumPageWidth = window.minimumWidth() - initial_width
+        self.targetWidth = initial_width
+        self._pageBounds = None
+        self._frame = ExitStack()
+        self._flowerPressed = False
+        self.navigation.panel.expandAni.setDuration(0)
+        self.navigation.setCollapsible(False)
+
+        self.button = _FlowerButton(window)
+        self.button.setFixedSize(32, 36)
+        self.button.setIconSize(QSize(28, 28))
+        self.button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.button.installEventFilter(ToolTipFilter(self.button, 300))
+        # 实色底挡住侧栏与页面的分界线。
+        def button_style(base, hover, pressed):
+            return (f"ToolButton {{ background-color: {base}; border-radius: 10px; }}"
+                    f"ToolButton:hover {{ background-color: {hover}; }}"
+                    f"ToolButton:pressed {{ background-color: {pressed}; }}")
+        setCustomStyleSheet(self.button, button_style('#fdfdfd', '#f6f6f6', '#f0f0f0'),
+                           button_style('#373737', '#404040', '#323232'))
+        self.button.clicked.connect(self.toggle)
+        self.animation = QVariantAnimation(self)
+        self.animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self.animation.valueChanged.connect(self._layoutAtWidth)
+        self.animation.finished.connect(self._finishSlide)
+        window.installEventFilter(self)
+        if window.windowHandle() is not None:
+            window.windowHandle().installEventFilter(self)
+        self._setWidth(initial_width)
+        self.retranslateUi()
+        self.button.show()
+
+    def retranslateUi(self):
+        compact = self.targetWidth == COMPACT_WIDTH
+        label = tr("展开侧边栏") if compact else tr("收起侧边栏")
+        motif = 'evernight-brooch' if self.window._evernight_active else 'march-clasp'
+        self.button.setIcon(QIcon(f'./assets/app/images/sidebar/{motif}.svg'))
+        self.button.setAccessibleName(label)
+        self.button.setToolTip(label)
+
+    def positionButton(self):
+        self.button.move(self.navigation.width() - self.button.width() // 2,
+                         (self.window.height() - self.button.height()) // 2)
+
+    def _setWidth(self, width):
+        panel = self.navigation.panel
+        compact = width == COMPACT_WIDTH
+        if compact != panel.isCollapsed():
+            if compact:
+                panel.collapse()
+            else:
+                panel.expand(useAni=False)
+        row_width = max(40, width - 10)
+        for item in panel.items.values():
+            row = item.widget
+            if isinstance(row, NavigationTreeWidget):
+                row.expandAni.stop()
+                row.itemWidget.setFixedWidth(row_width)
+            row.setFixedWidth(row_width)
+        panel.resize(width, panel.height())
+        self.navigation.setFixedWidth(width)
+        self.button.setSidebarWidth(width)
+        self.positionButton()
+
+    def settledGeometry(self):
+        if self._pageBounds is not None:
+            return self._pageBounds.adjusted(-self.targetWidth, 0, 0, 0)
+        return self.window.geometry()
+
+    def _layoutAtWidth(self, width):
+        window = self.window
+        if self.navigation.width() != width:
+            self._setWidth(width)
+        if window.isMaximized() or window.isFullScreen() or window.isMinimized():
+            return
+        target = self._pageBounds.adjusted(-width, 0, 0, 0)
+        minimum = self.minimumPageWidth + width
+        if window.minimumWidth() > minimum:
+            window.setMinimumWidth(minimum)
+        # 让系统窗口的左边缘就是图标栏的左边缘，连同 Mica 背景一起收放。
+        window.setGeometry(target)
+        window.setMinimumWidth(minimum)
+        window.hBoxLayout.activate()
+
+    def _finishSlide(self):
+        try:
+            self._layoutAtWidth(self.targetWidth)
+        finally:
+            self._pageBounds = None
+            self._frame.close()
+        self.settled.emit()
+
+    def toggle(self):
+        self.animation.stop()
+        window = self.window
+        if self._pageBounds is None:
+            self._pageBounds = window.geometry().adjusted(self.navigation.width(), 0, 0, 0)
+            self._frame.enter_context(hold_sidebar_frame(window))
+            if window.isMaximized() or window.isFullScreen():
+                window.showNormal()
+                self._layoutAtWidth(self.navigation.width())
+        self.targetWidth = COMPACT_WIDTH if self.targetWidth == EXPANDED_WIDTH else EXPANDED_WIDTH
+        self.retranslateUi()
+        distance = abs(self.targetWidth - self.navigation.width())
+        if not distance or not style.animations_enabled():
+            self._finishSlide()
+            return
+        with QSignalBlocker(self.animation):
+            self.animation.setStartValue(self.navigation.width())
+            self.animation.setEndValue(self.targetWidth)
+            self.animation.setDuration(max(1, round(200 * distance / (EXPANDED_WIDTH - COMPACT_WIDTH))))
+        self.animation.start()
+
+    def _restoreMinimumWidth(self):
+        if not (self.window.isMaximized() or self.window.isFullScreen() or self.window.isMinimized()):
+            self.window.setMinimumWidth(self.minimumPageWidth + self.navigation.width())
+
+    def _routeFlowerClick(self, event):
+        # 原生窗口移动后，排队的鼠标事件仍可能指向上一帧的子控件。
+        # 花饰的屏幕位置固定，用实际按下和松开的位置完成这一次点击。
+        kind = event.type()
+        if kind not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseButtonRelease):
+            return False
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        pos = self.button.mapFromGlobal(event.globalPosition())
+        if kind == QEvent.Type.MouseButtonRelease:
+            if not self._flowerPressed:
+                return False
+            self._flowerPressed = False
+        elif self._pageBounds is not None and self.button.rect().contains(pos.toPoint()):
+            self._flowerPressed = True
+            if event.flags() & Qt.MouseEventFlag.MouseEventCreatedDoubleClick:
+                return True
+        else:
+            return False
+        click = QMouseEvent(kind, pos, event.globalPosition(), event.button(), event.buttons(),
+                            event.modifiers(), event.pointingDevice())
+        click.setTimestamp(event.timestamp())
+        QCoreApplication.sendEvent(self.button, click)
+        return True
+
+    def eventFilter(self, watched, event):
+        if watched is not self.window:
+            return self._routeFlowerClick(event)
+        if event.type() in (QEvent.Type.NonClientAreaMouseButtonPress, QEvent.Type.WindowStateChange,
+                            QEvent.Type.WindowDeactivate, QEvent.Type.Hide):
+            if self._flowerPressed:
+                self._flowerPressed = False
+                self.button.setDown(False)
+            if self.animation.state() == QAbstractAnimation.State.Running:
+                self.animation.stop()
+                self._finishSlide()
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.window.isMaximized() or self.window.isFullScreen():
+                self.window.setMinimumWidth(0)
+            else:
+                # Windows 还原时先计入系统边框，待普通窗口就位后再恢复下限。
+                QTimer.singleShot(0, self, self._restoreMinimumWidth)
+        return False

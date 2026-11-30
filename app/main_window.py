@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QGraphicsEffec
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .components.evey_decoration import EveyControlDecoration, EveyTitleDecoration
+from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
 from .common.accent import MARCH7TH_PINK, EVERNIGHT_RED, set_accent_color
 
 from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, isDarkTheme, setThemeColor, themeColor, qconfig
@@ -392,24 +393,34 @@ class MainWindow(FluentWindow):
         # self.setWindowFlags(Qt.WindowCloseButtonHint)
         # self.setWindowFlags(Qt.WindowMinimizeButtonHint | Qt.WindowCloseButtonHint)
 
-        # 设置最小尺寸：侧栏常驻展开后，这是所有设置卡和任务卡都能完整显示的最小宽度。
-        # 屏幕比它还窄时（如 1080p 屏幕 150% 缩放）以屏幕为准，卡片说明会省略显示，按钮不会溢出。
-        available = QApplication.primaryScreen().availableGeometry()
+        window_memory = cfg.get_value('window_memory', 'size')
+        saved_x = cfg.get_value('window_x', None)
+        saved_y = cfg.get_value('window_y', None)
+        screen = QApplication.primaryScreen()
+        restore_position = (window_memory in ('position', 'size_and_position')
+                            and saved_x is not None and saved_y is not None)
+        if restore_position:
+            screen = QApplication.screenAt(QPoint(int(saved_x), int(saved_y))) or screen
+        available = screen.availableGeometry()
         min_width = min(MIN_WINDOW_WIDTH, available.width())
         min_height = min(MIN_WINDOW_HEIGHT, available.height())
-        self.setMinimumWidth(min_width)
-        self.setMinimumHeight(min_height)
 
-        window_memory = cfg.get_value('window_memory', 'size')
-        # 从配置文件读取窗口尺寸，确保不低于最小值
+        # 侧栏的开合是独立偏好。旧版的中间宽度归到最近的一档。
+        saved_rail = cfg.get_value('window_sidebar_width', EXPANDED_WIDTH)
+        if isinstance(saved_rail, bool) or not isinstance(saved_rail, int):
+            saved_rail = EXPANDED_WIDTH
+        saved_rail = max(COMPACT_WIDTH, min(EXPANDED_WIDTH, saved_rail))
+        rail_width = COMPACT_WIDTH if saved_rail < (COMPACT_WIDTH + EXPANDED_WIDTH) // 2 else EXPANDED_WIDTH
+        minimum_page_width = min_width - EXPANDED_WIDTH
+        window_width, window_height = minimum_page_width + rail_width, min_height
         if window_memory in ('size', 'size_and_position'):
-            saved_width = cfg.get_value('window_width', min_width)
+            saved_page = cfg.get_value('window_width', minimum_page_width + saved_rail) - saved_rail
             saved_height = cfg.get_value('window_height', DEFAULT_WINDOW_HEIGHT)
-            window_width = max(saved_width, min_width)
+            window_width = min(available.width(), max(minimum_page_width, saved_page) + rail_width)
             window_height = max(saved_height, min_height)
-            self.resize(window_width, window_height)
-        else:
-            self.resize(min_width, min_height)
+        self._initial_sidebar_width = rail_width
+        self.setMinimumSize(minimum_page_width + rail_width, min_height)
+        self.resize(window_width, window_height)
 
         # 标题栏从窗口最左边开始，给图标留出和侧栏一致的左边距。
         self.titleBar.hBoxLayout.setContentsMargins(14, 0, 0, 0)
@@ -428,23 +439,14 @@ class MainWindow(FluentWindow):
         self.splashScreen.titleBar.maxBtn.setHidden(True)
         self.splashScreen.raise_()
 
-        primary_screen = QApplication.primaryScreen().availableGeometry()
-        w, h = primary_screen.width(), primary_screen.height()
-
-        saved_x = cfg.get_value('window_x', None)
-        saved_y = cfg.get_value('window_y', None)
-
-        if window_memory in ('position', 'size_and_position') and saved_x is not None and saved_y is not None:
-            # 尝试找到保存位置所在的屏幕，找不到则回退到主屏幕
-            target_screen = QApplication.screenAt(QPoint(int(saved_x), int(saved_y)))
-            screen = target_screen.availableGeometry() if target_screen else primary_screen
-            max_x = max(screen.left(), screen.right() - self.width())
-            max_y = max(screen.top(), screen.bottom() - self.height())
-            restored_x = max(screen.left(), min(int(saved_x), max_x))
-            restored_y = max(screen.top(), min(int(saved_y), max_y))
+        if restore_position:
+            max_x = max(available.left(), available.right() - self.width() + 1)
+            max_y = max(available.top(), available.bottom() - self.height() + 1)
+            restored_x = max(available.left(), min(int(saved_x), max_x))
+            restored_y = max(available.top(), min(int(saved_y), max_y))
             self.move(restored_x, restored_y)
         else:
-            self.move(w // 2 - self.width() // 2, h // 2 - self.height() // 2)
+            self.move(available.center() - self.rect().center())
 
         # 记录期望的窗口几何（尺寸与位置）
         target_geometry = self.geometry()
@@ -606,6 +608,7 @@ class MainWindow(FluentWindow):
         self._evey_title_decoration.setActive(active)
         self.settingInterface.themeCard.setEvernightMode(active)
         self._evey_settings_decoration.setActive(active)
+        self.sidebar.retranslateUi()
         self.homeInterface.setEvernightMode(active, animate=self._evey_animation is not None)
         self._refreshWindowTitleBar()
         # 先让深色三月七界面重绘，再播放首次替换动画。
@@ -713,7 +716,7 @@ class MainWindow(FluentWindow):
         self._page_slots[name] = slot
         self.navigationInterface.addItem(
             routeKey=name, icon=icon, text=text,
-            onClick=lambda: self.openPage(name), position=position,
+            onClick=lambda: self.openPage(name), position=position, tooltip=text,
         )
 
     def builtPage(self, name):
@@ -799,9 +802,9 @@ class MainWindow(FluentWindow):
         navigation = self.navigationInterface
         self._speedUpNavigationIndicator(navigation)
         navigation.setReturnButtonVisible(False)
-        # 侧栏常驻展开：只看图标很难分辨页面。标题栏占满窗口宽度，侧栏从标题栏下方开始。
+        # 标题栏占满窗口宽度，侧栏从标题栏下方开始。
         navigation.setMenuButtonVisible(False)
-        navigation.setExpandWidth(240)
+        navigation.setExpandWidth(EXPANDED_WIDTH)
         navigation.panel.vBoxLayout.insertSpacing(0, 42)
         from .accounts.nav_card import AccountNavCard
         self.accountNavCard = AccountNavCard(self)
@@ -816,12 +819,11 @@ class MainWindow(FluentWindow):
         self._addLazySubInterface('warpInterface', FIF.SHARE, tr('抽卡记录'), NavigationItemPosition.TOP)
         self._addLazySubInterface('toolsInterface', FIF.DEVELOPER_TOOLS, tr('工具箱'), NavigationItemPosition.TOP)
         self._addLazySubInterface('workflowInterface', FIF.CODE, tr('流程编排'), NavigationItemPosition.TOP)
-        navigation.addSeparator()
         self._addLazySubInterface('helpInterface', FIF.BOOK_SHELF, tr('帮助'), NavigationItemPosition.TOP)
         # self.addSubInterface(self.changelogInterface, FIF.UPDATE, '更新日志')
 
         navigation.addItem('startGameButton', FIF.PLAY, tr('启动游戏'), self.startGame, selectable=False,
-                           position=NavigationItemPosition.BOTTOM)
+                           position=NavigationItemPosition.BOTTOM, tooltip=tr('启动游戏'))
 
         # self.navigationInterface.addWidget(
         #     'refreshButton',
@@ -837,7 +839,7 @@ class MainWindow(FluentWindow):
                 sponsor_image_path(self._evernight_active, isDarkTheme()),
                 self
             ).exec(),
-            selectable=False, position=NavigationItemPosition.BOTTOM
+            selectable=False, position=NavigationItemPosition.BOTTOM, tooltip=tr('赞赏')
         )
         self.stackedWidget.addWidget(self.accountsInterface)
         self._refreshAccountNavigation()
@@ -849,7 +851,8 @@ class MainWindow(FluentWindow):
             'evey-decoration-upright.png', (-4, -9, 4, 3))
         self._searchShortcut = QShortcut(QKeySequence('Ctrl+K'), self)
         self._searchShortcut.activated.connect(self.openSearch)
-        navigation.setCollapsible(False)
+        self.sidebar = WindowSidebar(self, self._initial_sidebar_width)
+        self.sidebar.settled.connect(self._saveWindowState)
 
         self.splashScreen.finish()
 
@@ -920,9 +923,11 @@ class MainWindow(FluentWindow):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        # 侧栏常驻展开，标题栏从窗口最左边开始（FluentWindow 默认给收起按钮让出 46 像素）。
+        # 侧栏按钮位于分界线中点，标题栏从窗口最左边开始。
         self.titleBar.move(0, 0)
         self.titleBar.resize(self.width(), self.titleBar.height())
+        if hasattr(self, 'sidebar'):
+            self.sidebar.positionButton()
 
     def openSetup(self, *, automatic=False):
         if reason := self.setupModel.blocked_reason():
@@ -1279,11 +1284,14 @@ class MainWindow(FluentWindow):
         labels = {
             'homeInterface': tr('总览'), 'taskInterface': tr('任务'), 'helpInterface': tr('帮助'),
             'warpInterface': tr('抽卡记录'), 'toolsInterface': tr('工具箱'),
-            'workflowInterface': tr('流程编排'), 'logInterface': tr('运行'), 'accountsInterface': tr('账号'),
+            'workflowInterface': tr('流程编排'), 'logInterface': tr('运行'),
             'settingInterface': tr('设置'), 'startGameButton': tr('启动游戏'), 'avatar': tr('赞赏'),
         }
         for route, text in labels.items():
-            self.navigationInterface.widget(route).setText(text)
+            item = self.navigationInterface.widget(route)
+            item.setText(text)
+            item.setToolTip(text)
+        self.sidebar.retranslateUi()
         self.searchBox.setText(tr('搜索功能、设置、帮助'))
         self.searchBox.setToolTip(tr('搜索（Ctrl+K）'))
         if self._search_popup is not None:
@@ -1413,27 +1421,29 @@ class MainWindow(FluentWindow):
         self._do_quit()
 
     def _saveWindowState(self):
-        """保存窗口尺寸、位置和最大化状态到配置文件（批量一次落盘）"""
+        """保存侧栏开合状态，并按窗口记忆设置一并保存窗口几何。"""
         try:
             is_maximized = self.isMaximized()
-            log.debug(f"[config-save] 退出保存窗口状态开始: maximized={is_maximized}")
+            log.debug(f"[config-save] 保存窗口状态开始: maximized={is_maximized}")
 
             # 只在非最大化状态下保存窗口尺寸和位置
-            values = {'window_maximized': is_maximized}
+            values = {'window_maximized': is_maximized, 'window_sidebar_width': self.sidebar.targetWidth}
             if not is_maximized:
                 window_memory = cfg.get_value('window_memory', 'size')
+                geometry = self.sidebar.settledGeometry()
                 if window_memory in ('size', 'size_and_position'):
-                    values['window_width'] = self.width()
+                    # 动画中退出也保存按钮选择的最终档位与对应的窗口边界。
+                    values['window_width'] = geometry.width()
                     values['window_height'] = self.height()
                 if window_memory in ('position', 'size_and_position'):
-                    values['window_x'] = self.x()
+                    values['window_x'] = geometry.x()
                     values['window_y'] = self.y()
             # 批量一次落盘：逐项 set_value 会保存多次，放大与更新器并发写的冲突窗口
             cfg.set_values(values)
-            log.debug("[config-save] 退出保存窗口状态完成")
+            log.debug("[config-save] 保存窗口状态完成")
         except Exception as e:
             import traceback
-            log.error(f"[config-save] 退出保存窗口状态失败: {e}\n{traceback.format_exc()}")
+            log.error(f"[config-save] 保存窗口状态失败: {e}\n{traceback.format_exc()}")
 
     def _on_config_file_changed(self):
         """重新加载配置文件并刷新界面"""
