@@ -207,7 +207,7 @@ class NoticeStrip(QWidget):
     ICONS = {"info": InfoBarIcon.INFORMATION, "warning": InfoBarIcon.WARNING, "error": InfoBarIcon.ERROR,
              "success": InfoBarIcon.SUCCESS}
 
-    def __init__(self, parent=None, *, kind="info", stacked=False):
+    def __init__(self, parent=None, *, kind="info", stacked=False, regular_link_color=None):
         super().__init__(parent)
         self._kind = kind
         self._evernight = is_evernight()
@@ -217,7 +217,7 @@ class NoticeStrip(QWidget):
         self.textLabel.setWordWrap(True)
         self.meter = MeterBar(self, height=4)
         self.meter.hide()
-        self.actionButton = LinkButton("", self, size=13)
+        self.actionButton = LinkButton("", self, size=13, regular_color=regular_link_color)
         self.actionButton.hide()
         self.actionButton.clicked.connect(self.actionClicked)
         layout = QHBoxLayout(self)

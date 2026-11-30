@@ -7,7 +7,7 @@ import sys
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon, QPalette, QPixmap
 from qfluentwidgets import FluentIcon, Theme, isDarkTheme, setTheme, themeColor
 
 from app.common.mascot import Mascot
@@ -84,6 +84,25 @@ def test_theme_preferences_follow_system_only_in_auto_without_icon_refresh(windo
         assert isDarkTheme() is (not expected_dark if mode == 'auto' else expected_dark)
     refresh_icon.assert_not_called()
     assert window.windowIcon().pixmap(32, 32).toImage() == QIcon('./assets/logo/March7th.ico').pixmap(32, 32).toImage()
+
+
+@pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'evernight'}], indirect=True)
+def test_settings_task_link_color_is_independent_of_theme_switch_order(window, qtbot, monkeypatch):
+    from app.common.design_tokens import DARK
+
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
+    settings = window.settingInterface
+    window.stackedWidget.setAnimationEnabled(False)
+    window.switchTo(settings)
+    settings.showCategory('appearance')
+    link = settings.hint.actionButton
+    qtbot.waitUntil(link.isVisible)
+    combo = settings.themeCard.comboBox
+    for theme in ('evernight', 'dark', 'light', 'evernight', 'light', 'dark'):
+        combo.setCurrentIndex(combo.findData(theme))
+        link.ensurePolished()
+        expected = DARK.evernight_accent if theme == 'evernight' else DARK.deep_pink
+        assert link.palette().color(QPalette.ColorRole.ButtonText).name() == expected, theme
 
 
 def test_fixed_themes_stop_qt_following_the_system_color_scheme(window, monkeypatch):
