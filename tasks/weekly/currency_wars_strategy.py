@@ -267,7 +267,8 @@ class Board:
 
     @property
     def core_ready(self) -> bool:
-        return any(slot.zone == "front" and slot.unit and self.is_core(slot.unit.name)
+        # 核心可站后台（动态攻略的后台 C 核心），成型判断也要算上它们。
+        return any(slot.unit and self.is_core(slot.unit.name)
                    and (slot.unit.stars or 0) >= 2 for slot in self.field)
 
     @property
@@ -932,7 +933,11 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
             empty = next((s for s in row if not s.occupied and not s.blocked), None)
             for victim in board.field:
                 unit = victim.unit
-                if (unit is None or unit.name in board.cores or unit.name == BACK_LEAD
+                # 刻律德菈保护只在阵容确实需要她时生效：固定策略里她是必备位；
+                # 动态攻略若不含她，过渡期的刻律德菈是阵容外卡，满人口时该让位给攻略角色。
+                back_lead_needed = (board.lineup is None or BACK_LEAD in board.lineup.preferences)
+                if (unit is None or unit.name in board.cores
+                        or (unit.name == BACK_LEAD and back_lead_needed)
                         or not can_move(board, victim, spare)):
                     continue
                 shifts = (None,)
