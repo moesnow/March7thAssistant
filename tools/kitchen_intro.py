@@ -141,13 +141,17 @@ def identify_intro_step(image: Image.Image) -> str | None:
 
 def _press(hwnd, key):
     import win32gui
-    from module.automation import auto
     from tools.kitchen_flow import _PageActionUnconfirmed, _hold_for_pause
 
+    from tools.kitchen import _send_checked
+
     _hold_for_pause()
-    if win32gui.GetForegroundWindow() != hwnd:
-        raise GameNotForeground("教学按键前游戏窗口失焦")
-    if auto.press_key(key, wait_time=.08) is False:
+
+    def foreground():
+        if win32gui.GetForegroundWindow() != hwnd:
+            raise GameNotForeground("教学按键前游戏窗口失焦")
+
+    if _send_checked(foreground, "press_key", key, wait_time=.08) is False:
         raise _PageActionUnconfirmed(f"教学按键 {key} 未发送")
 
 

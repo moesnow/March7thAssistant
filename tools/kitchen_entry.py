@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image
 
 from tools.kitchen import (
+    _send_checked,
     GameNotForeground,
     _crop,
     _read_label,
@@ -189,46 +190,52 @@ class _CardSearch:
 
 def _open_journal(snapshot):
     import win32gui
-    from module.automation import auto
     from tools.kitchen_flow import _hold_for_pause
 
     _hold_for_pause()
-    if win32gui.GetForegroundWindow() != snapshot[0]:
-        raise GameNotForeground('打开活动列表前游戏窗口失焦')
-    if auto.press_key('f1', wait_time=.09) is False:
+
+    def foreground():
+        if win32gui.GetForegroundWindow() != snapshot[0]:
+            raise GameNotForeground('打开活动列表前游戏窗口失焦')
+
+    if _send_checked(foreground, 'press_key', 'f1', wait_time=.09) is False:
         from tools.kitchen_flow import _PageActionUnconfirmed
         raise _PageActionUnconfirmed('未发送打开活动列表的 F1 按键')
 
 
 def _approach_kitchen(snapshot):
     import win32gui
-    from module.automation import auto
     from tools.kitchen_flow import _hold_for_pause
 
     _hold_for_pause()
-    if win32gui.GetForegroundWindow() != snapshot[0]:
-        raise GameNotForeground('走近厨房前游戏窗口失焦')
-    if auto.press_key('w', wait_time=.55) is False:
+
+    def foreground(when):
+        def check():
+            if win32gui.GetForegroundWindow() != snapshot[0]:
+                raise GameNotForeground(f'走近厨房{when}游戏窗口失焦')
+        return check
+
+    if _send_checked(foreground('前'), 'press_key', 'w', wait_time=.55) is False:
         from tools.kitchen_flow import _PageActionUnconfirmed
         raise _PageActionUnconfirmed('未发送走近厨房的 W 按键')
     time.sleep(.25)
     _hold_for_pause()
-    if win32gui.GetForegroundWindow() != snapshot[0]:
-        raise GameNotForeground('走近厨房后游戏窗口失焦')
-    if auto.press_key('f', wait_time=.08) is False:
+    if _send_checked(foreground('后'), 'press_key', 'f', wait_time=.08) is False:
         from tools.kitchen_flow import _PageActionUnconfirmed
         raise _PageActionUnconfirmed('未发送进入厨房的 F 按键')
 
 
 def _press(snapshot, key, seconds, what):
     import win32gui
-    from module.automation import auto
     from tools.kitchen_flow import _hold_for_pause
 
     _hold_for_pause()
-    if win32gui.GetForegroundWindow() != snapshot[0]:
-        raise GameNotForeground(f'{what}前游戏窗口失焦')
-    if auto.press_key(key, wait_time=seconds) is False:
+
+    def foreground():
+        if win32gui.GetForegroundWindow() != snapshot[0]:
+            raise GameNotForeground(f'{what}前游戏窗口失焦')
+
+    if _send_checked(foreground, 'press_key', key, wait_time=seconds) is False:
         from tools.kitchen_flow import _PageActionUnconfirmed
         raise _PageActionUnconfirmed(f'未发送{what}的 {key.upper()} 按键')
 
@@ -345,8 +352,12 @@ def _approach_prince(snapshot, log, directory: Path, max_steps=18):
 
 
 def _talk_to_prince(snapshot, log, max_seconds=90):
-    """按 F 和幻太子对话，一直点对白（有选项时点较靠前的一项）直到回到大世界。"""
-    from tools.kitchen_flow import _click
+    """按 F 和幻太子对话，一直点对白（有选项时点较靠前的一项）直到回到大世界。
+
+    对话中途暂停：恢复后留在这里重新截图继续推进，暂停时长不计入对话时限。
+    不能把暂停抛给入口，否则入口认不出这段对白属于厨房，会当成无法确认的剧情报错。
+    """
+    from tools.kitchen_flow import _PausedAction, _click
 
     _press(snapshot, 'f', .08, '和幻太子对话')
     deadline = time.monotonic() + max_seconds
@@ -357,7 +368,12 @@ def _talk_to_prince(snapshot, log, max_seconds=90):
             log('幻太子对话结束')
             return snapshot
         # 对白和选项共用这个位置：有选项时选中较靠前的一项，没有选项时推进对白。
-        _click(snapshot, (.75, .625))
+        clicked_at = time.monotonic()
+        try:
+            _click(snapshot, (.75, .625))
+        except _PausedAction:
+            deadline += time.monotonic() - clicked_at
+            continue
         time.sleep(1.2)
     raise RuntimeError('幻太子对话超过 90 秒仍未结束，已停止操作')
 

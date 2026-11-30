@@ -90,6 +90,8 @@ RESTOCK_MISSES = 3
 # 按 R 没能离开补货页后，这么多秒内不再按 R，等游戏自己切回。
 RESTOCK_LEAVE_COOLDOWN = 4.0
 RESTOCK_AUTO_RETURN = "游戏补满后自动切回制作页"
+# 组合餐订单连续出现这么多秒才开始制作，避开气泡淡入和送达动画时的误识别。
+COMBO_SETTLE = .6
 # 自动补货模式下，食材连续不足这么多秒才试按一次 R 核实，之后至少隔这么久再试。
 AUTO_RESTOCK_PROBE_AFTER = 6.0
 AUTO_RESTOCK_PROBE_EVERY = 20.0
@@ -112,6 +114,24 @@ class GameObscured(GameNotForeground):
     def __init__(self, message: str, screen_point: tuple[int, int]):
         super().__init__(message)
         self.screen_point = screen_point
+
+
+def _send_checked(verify, name, *args, pause=True, **kwargs):
+    """先过暂停卡点，再核对窗口，然后立即发送输入。
+
+    auto 上的输入方法入口都有暂停卡点：如果核对窗口之后才停在那里，恢复时会不经核对直接发送，
+    可能把点击或按键送到暂停期间切出来的其他窗口。所以这里先过卡点、再调用 verify 核对
+    （不通过时由它抛出异常），最后直接调用输入后端，中间不再有会阻塞的卡点。
+    pause=False 用于已按住鼠标的拖动途中：暂停卡点会松开按键，等拖完再响应暂停。
+    """
+    from module.automation import auto
+
+    if pause:
+        from utils.pause import pause_ctl
+
+        pause_ctl.checkpoint()
+    verify()
+    return getattr(auto.input_handler, name)(*args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -196,6 +216,13 @@ def _order_background(hsv):
     return (value > 165) & ((saturation < 35) | ((hue > 64) & (hue < 80) & (saturation < 110)))
 
 
+def _order_delivering(part) -> bool:
+    """订单格正在播放送达动画：底色闪成薄荷绿。实测待出订单最多 13%，送达动画超过 20%。"""
+    hue, saturation, value = part.transpose(2, 0, 1)
+    mint = (hue >= 55) & (hue <= 85) & (saturation >= 25) & (saturation <= 110) & (value > 165)
+    return bool(mint.mean() > .2)
+
+
 def _stacked_plates(hsv, origin, *, order_icon: bool, partial: bool = False) -> tuple[Order, ...]:
     blue = cv2.inRange(hsv, (93, 62, 100), (132, 255, 255))
     _, _, regions, _ = cv2.connectedComponentsWithStats(blue)
@@ -213,6 +240,13 @@ def _stacked_plates(hsv, origin, *, order_icon: bool, partial: bool = False) -> 
         orange = (hue >= 6) & (hue < 35) & (saturation > 105) & (value > 146)
         pink = ((hue < 20) | (hue > 166)) & (saturation >= 23) & (saturation < 135) & (value > 186)
         red = ((hue < 12) | (hue > 167)) & (saturation > 133) & (value > 113)
+        if order_icon and _order_delivering(part):
+            # 刚送达的那一格会闪薄荷绿并飘金色星星，餐品图标正在消失，不再是待出的订单。
+            continue
+        _, _, regions, _ = cv2.connectedComponentsWithStats(pink.astype("uint8"))
+        tall_scoop = red.mean() < .07 and any(
+            tall >= .60 * width and size >= .13 * width**2 for _, _, _, tall, size in regions[1:]
+        )
         ingredients = (
             stacked_ingredients(part, width, physical=not order_icon, partial=partial)
             if orange.mean() > .035 or partial else ()
@@ -221,9 +255,12 @@ def _stacked_plates(hsv, origin, *, order_icon: bool, partial: bool = False) -> 
             recipe = TRIPLE_TOFU
         elif ingredients:
             recipe = ingredients
+        elif order_icon and tall_scoop:
+            # 球球球在气泡里位于鲷鱼烧或油豆腐下一行时，取样区会带进上一行的橙色；
+            # 以前因此落到「未确认组合」，这类订单永远不会被制作。
+            recipe = TRIPLE_SCOOP
         elif orange.mean() < .035 and red.mean() < .07:
-            _, _, regions, _ = cv2.connectedComponentsWithStats(pink.astype("uint8"))
-            if any(tall >= .60 * width and size >= .13 * width**2 for _, _, _, tall, size in regions[1:]):
+            if tall_scoop:
                 recipe = TRIPLE_SCOOP
             elif not order_icon:
                 recipe = UNKNOWN_PLATE
@@ -657,13 +694,16 @@ def enter_first_shift() -> None:
 
     def guarded_click(snapshot, point, label, text="开始营业"):
         hwnd, (image, region, scale) = snapshot
-        if win32gui.GetForegroundWindow() != hwnd:
-            raise RuntimeError("游戏窗口不在前台，已停止操作")
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
         (x, y), = auto._window_points(point)
-        if win32gui.GetAncestor(win32gui.WindowFromPoint((x, y)), 2) != hwnd:
-            raise GameObscured("开始营业按钮被其他窗口挡住，已停止操作", (x, y))
-        if auto.mouse_click(x, y) is False:
+
+        def verify():
+            if win32gui.GetForegroundWindow() != hwnd:
+                raise RuntimeError("游戏窗口不在前台，已停止操作")
+            if win32gui.GetAncestor(win32gui.WindowFromPoint((x, y)), 2) != hwnd:
+                raise GameObscured("开始营业按钮被其他窗口挡住，已停止操作", (x, y))
+
+        if _send_checked(verify, "mouse_click", x, y) is False:
             raise RuntimeError("开始营业点击未发送")
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
@@ -1236,7 +1276,11 @@ def finish_fish_intro(snapshot) -> None:
         if inspect_frame(image).serving and TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)):
             return
         if not filled and "烤盘" in _read_label(image, (.32, .60, .55, .68)):
-            filled = auto.press_key("q", wait_time=.08) is not False
+            def foreground():
+                if win32gui.GetForegroundWindow() != hwnd:
+                    raise GameNotForeground("鲷鱼烧教学期间游戏窗口不在前台")
+
+            filled = _send_checked(foreground, "press_key", "q", wait_time=.08) is not False
         prompt = _read_label(image, (.40, .52, .64, .61))
         states = grill_states(image)
         if "ready" in states and ("趁热" in prompt or "熟了" in prompt or ("起来" in prompt and "尝" in prompt)):
@@ -1244,10 +1288,16 @@ def finish_fish_intro(snapshot) -> None:
             auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
             start = (GRILL_CENTERS[slot] / REFERENCE_WIDTH, .611)
             end = (.36, .445)
-            for point in auto._window_points(start, end):
-                if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
-                    raise GameObscured("鲷鱼烧教学被窗口遮挡", point)
-            if not auto.drag_mouse(start, end, duration=.27, take_screenshot=False):
+            points = auto._window_points(start, end)
+
+            def unobscured():
+                if win32gui.GetForegroundWindow() != hwnd:
+                    raise GameNotForeground("鲷鱼烧教学期间游戏窗口不在前台")
+                for point in points:
+                    if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
+                        raise GameObscured("鲷鱼烧教学被窗口遮挡", point)
+
+            if not _send_checked(unobscured, "mouse_drag", *points[0], *points[1], .27):
                 raise RuntimeError("鲷鱼烧教学拖拽未发送")
             return
         time.sleep(.25)
@@ -1460,6 +1510,10 @@ def run_shift(
         orders_image, orders_stations, orders_read = image, stations, orders
         return orders
 
+    def foreground():
+        if win32gui.GetForegroundWindow() != hwnd:
+            raise GameNotForeground("游戏窗口不在前台，已停止操作")
+
     def keys(*names, duration=.05, interval=.04, grill_fill=True, independent=False):
         if cooking_assisted:
             raise StepUnconfirmed("刃已接管制作")
@@ -1469,10 +1523,7 @@ def run_shift(
             if index:
                 time.sleep(interval)
             # 先过暂停卡点再核对前台：暂停期间用户可能切走窗口，恢复后要重新确认。
-            pause_ctl.checkpoint()
-            if win32gui.GetForegroundWindow() != hwnd:
-                raise GameNotForeground("游戏窗口不在前台，已停止操作")
-            if auto.press_key(name, wait_time=duration) is False:
+            if _send_checked(foreground, "press_key", name, wait_time=duration) is False:
                 if independent:
                     log_progress("key-unconfirmed", f"按键 {name} 未发送")
                     continue
@@ -1823,15 +1874,16 @@ def run_shift(
             # 暂停期间窗口可能移动或被遮挡，暂停前的坐标不能再用，恢复后重新截图确认。
             pause_ctl.checkpoint()
             raise StepUnconfirmed("暂停已恢复，重新确认画面后再拖拽")
-        pause_ctl.checkpoint()
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
-        if win32gui.GetForegroundWindow() != hwnd:
-            raise GameNotForeground("游戏窗口不在前台，已停止操作")
-        for point in auto._window_points(start, end):
-            if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
-                raise GameObscured("拖拽路径被其他窗口遮挡", point)
+        points = auto._window_points(start, end)
 
-        if not auto.drag_mouse(start, end, duration=duration, take_screenshot=False):
+        def unobscured():
+            foreground()
+            for point in points:
+                if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
+                    raise GameObscured("拖拽路径被其他窗口遮挡", point)
+
+        if not _send_checked(unobscured, "mouse_drag", *points[0], *points[1], duration):
             raise StepUnconfirmed("拖拽未发送")
 
     def discard_stalled_plate(recipes, contents):
@@ -1849,6 +1901,12 @@ def run_shift(
                 or any(order.recipe not in recipes for order in read_orders(snapshot[0]))
             ):
                 return False
+            if not _parfait_has_badge(latest_rgb):
+                # 实测只有摆上白巧牌的盘子拖得起来，半成品拖不动、垃圾桶也不会出现，以前因此反复「等待清理」。
+                # 先按空格完成摆盘，再拖去丢弃。
+                keys("space")
+                time.sleep(.35)
+                snapshot = refresh()
             drag_plate_to_bin(snapshot)
             image = wait_for_pixels(lambda rgb: not _has_prep_ingredients(rgb), "未确认制作位已清空", 1.5)
             record("discarded-stalled-plate", image)
@@ -1907,15 +1965,14 @@ def run_shift(
             if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
                 raise GameObscured("丢弃半成品的拖拽路径被遮挡", point)
 
-        require_point(start)
-        require_point(probe)
-        if auto.mouse_down(*start) is False:
+        if _send_checked(lambda: (require_point(start), require_point(probe)), "mouse_down", *start) is False:
             raise StepUnconfirmed("未能拿起卡住的盘子")
         dropped = False
         frame = snapshot
         try:
             time.sleep(.06)
-            if auto.mouse_move(*probe) is False:
+            # 已按住盘子：途中不过暂停卡点（卡点会松开按键），拖完再响应暂停。
+            if _send_checked(lambda: require_point(probe), "mouse_move", *probe, pause=False) is False:
                 raise StepUnconfirmed("未能拖出垃圾桶")
             deadline = time.monotonic() + 1.2
             while time.monotonic() < deadline:
@@ -1930,8 +1987,7 @@ def run_shift(
                     continue
                 auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = frame
                 (point,) = auto._window_points(target)
-                require_point(point)
-                if auto.mouse_move(*point) is False:
+                if _send_checked(lambda: require_point(point), "mouse_move", *point, pause=False) is False:
                     raise StepUnconfirmed("未能移动到垃圾桶")
                 time.sleep(.08)
                 dropped = True
@@ -2115,6 +2171,10 @@ def run_shift(
     idle_plate_since = 0.0
     orphaned_since = None
     unknown_slots = set()
+    # 认不出的订单格第一次出现的时间。送达动画、气泡弹出只持续一瞬，持续 1.2 秒才算真的认不出。
+    unknown_since = {}
+    # 每个订单（位置、餐品）连续出现的起始时间，用来确认组合餐订单不是一闪而过的误识别。
+    order_since = {}
     delivered = 0
     cooked_fish = set()
     mixer_thread = None
@@ -2308,6 +2368,10 @@ def run_shift(
                         and any(_parfait_full_fruit(latest_rgb)) and any(_parfait_fruit(latest_rgb))):
                     # 只有一侧水果放齐时，也能从半盘接回芭菲制作。
                     recovered = PARFAIT
+                elif (recovered is None and resumable_recipe is None and visible == (SCOOP,)
+                        and not any(_parfait_fruit(latest_rgb)) and not _parfait_has_badge(latest_rgb)):
+                    # 组合餐放弃后只剩一球冰淇淋：补上水果和白巧牌做成标准芭菲，不再堵着制作区干等清理。
+                    recovered = PARFAIT
                 if resumable_recipe is None and recovered is not None:
                     if recovered == PARFAIT or recovered in ordered_recipes or (
                         recovered == TRIPLE_FISH and fish_reserve_needed
@@ -2356,6 +2420,9 @@ def run_shift(
                 groups.setdefault(_customer_slot(order), []).append(order)
             seen_at = time.monotonic()
             arrivals = {slot: arrivals.get(slot, seen_at) for slot in groups}
+            order_since = {
+                key: order_since.get(key, seen_at) for key in {(_customer_slot(order), order.recipe) for order in orders}
+            }
             occupied = set()
             for plate in stored:
                 position = _counter_position(plate.x)
@@ -2428,11 +2495,13 @@ def run_shift(
                 slots.insert(0, focused_slot)
             if third:
                 unresolved = {_customer_slot(order) for order in orders if order.recipe == UNKNOWN_PLATE}
-                unknown_slots.intersection_update(unresolved)
-                if unresolved - unknown_slots and available("order-unknown"):
+                unknown_since = {slot: unknown_since.get(slot, seen_at) for slot in unresolved}
+                lasting = {slot for slot, since in unknown_since.items() if seen_at - since >= 1.2}
+                unknown_slots.intersection_update(lasting)
+                if lasting - unknown_slots and available("order-unknown"):
                     record("unrecognized-combination", image)
                     retry_after["order-unknown"] = time.monotonic() + 5
-                    unknown_slots.update(unresolved)
+                    unknown_slots.update(lasting)
             pending_plate = None
             focus_missing = None
             pending_tofu = any(order.recipe == "油豆腐" for order in orders)
@@ -2440,6 +2509,10 @@ def run_shift(
                 for order in groups[slot]:
                     recipe = order.recipe
                     if not _is_plated(recipe) or recipe in skipped_recipes:
+                        continue
+                    if recipe != PARFAIT and seen_at - order_since.get((slot, recipe), seen_at) < COMBO_SETTLE:
+                        # 组合餐订单要连续看到一会儿才开工：气泡淡入、送达闪烁时图标会被看错，
+                        # 以前因此在小桌板已放满芭菲时还为不存在的「球球球」开工，留下一球冰淇淋堵住制作区。
                         continue
                     if portions[recipe]:
                         portions[recipe] -= 1

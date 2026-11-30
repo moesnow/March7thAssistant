@@ -20,6 +20,7 @@ from utils.image_utils import ImageUtils
 from tools.kitchen_home_guide import HOME_GUIDE_POINTS, identify_home_guide
 from tools.kitchen_intro import identify_intro_step, run_intro_step
 from tools.kitchen import (
+    _send_checked,
     BRIEFING_START_LABEL,
     FRIEND_INTRO_TITLE,
     GameObscured,
@@ -192,14 +193,22 @@ def _click(snapshot, point) -> None:
 
     _hold_for_pause()
     hwnd, (image, region, scale) = snapshot
-    if win32gui.GetForegroundWindow() != hwnd:
-        raise GameNotForeground("游戏窗口不在前台，已停止操作")
     auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
     (screen_point,) = auto._window_points(point)
-    if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
-        raise GameObscured("游戏窗口在操作位置被其他窗口遮挡", screen_point)
-    if not auto.click_element_with_pos((screen_point, screen_point), press_duration=.055):
+
+    def unobscured():
+        if win32gui.GetForegroundWindow() != hwnd:
+            raise GameNotForeground("游戏窗口不在前台，已停止操作")
+        if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
+            raise GameObscured("游戏窗口在操作位置被其他窗口遮挡", screen_point)
+
+    # 核对后立即按下；按住期间不过暂停卡点，松开必须执行。
+    if _send_checked(unobscured, "mouse_down", *screen_point) is False:
         raise _PageActionUnconfirmed("点击未发送")
+    try:
+        time.sleep(.055)
+    finally:
+        auto.input_handler.mouse_up()
 
 
 def _drag(snapshot, start, end, duration=.35) -> None:
@@ -208,13 +217,17 @@ def _drag(snapshot, start, end, duration=.35) -> None:
 
     _hold_for_pause()
     hwnd, (image, region, scale) = snapshot
-    if win32gui.GetForegroundWindow() != hwnd:
-        raise GameNotForeground("游戏窗口不在前台，已停止操作")
     auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
-    for screen_point in auto._window_points(start, end):
-        if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
-            raise GameObscured("游戏窗口在拖拽路径被其他窗口遮挡", screen_point)
-    if not auto.drag_mouse(start, end, duration=duration, take_screenshot=False):
+    points = auto._window_points(start, end)
+
+    def unobscured():
+        if win32gui.GetForegroundWindow() != hwnd:
+            raise GameNotForeground("游戏窗口不在前台，已停止操作")
+        for screen_point in points:
+            if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
+                raise GameObscured("游戏窗口在拖拽路径被其他窗口遮挡", screen_point)
+
+    if not _send_checked(unobscured, "mouse_drag", *points[0], *points[1], duration):
         raise _PageActionUnconfirmed("拖拽未发送")
 
 
@@ -251,10 +264,12 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
 
     hwnd = snapshot[0]
 
-    def read_after(key, condition, error):
+    def foreground():
         if win32gui.GetForegroundWindow() != hwnd:
             raise GameNotForeground("新菜谱教学期间游戏窗口不在前台")
-        if auto.press_key(key, wait_time=.085) is False:
+
+    def read_after(key, condition, error):
+        if _send_checked(foreground, "press_key", key, wait_time=.085) is False:
             raise _PageActionUnconfirmed(f"新菜谱教学的 {key} 按键未发送")
         deadline = time.monotonic() + 2
         confirmed = False
@@ -277,9 +292,7 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
             "e", lambda image: _tofu_plate_state(image)[1] == index, f"未确认第 {index} 块油豆腐落盘",
         )
         _save_sample(snapshot[1][0], directory / f"recipe-tofu-{index}.jpg")
-    if win32gui.GetForegroundWindow() != hwnd:
-        raise GameNotForeground("新菜谱教学期间游戏窗口不在前台")
-    if auto.press_key("space", wait_time=.085) is False:
+    if _send_checked(foreground, "press_key", "space", wait_time=.085) is False:
         raise _PageActionUnconfirmed("豆豆豆教学未能添加白巧片")
     time.sleep(.35)
     snapshot = capture_game()
@@ -631,6 +644,8 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
     rounds = 0
     story_count = 0
     final_shift_cleared = False
+    # 本局是否已由 run_shift 正常返回成功并记过账；结算页据此补记，避免重复或漏记。
+    shift_success_recorded = False
     theme_visited = False
     # 本次运行在主题店成功营业的轮数；只认这次运行的结果，不看游戏里以前的记录。
     in_theme = False
@@ -746,6 +761,13 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                     raise RuntimeError("连续两次重试未通过，已停止重试")
                 _click(snapshot, page.click or PAGE_CLICKS[action])
                 if action == "result-success":
+                    if not shift_success_recorded:
+                        # 营业途中失焦或被打断，但结算页显示成功：在这里补记终局通关和主题店轮次。
+                        if target == 18888:
+                            final_shift_cleared = True
+                        if in_theme:
+                            theme_rounds += 1
+                    shift_success_recorded = False
                     failed = 0
                     interrupted = 0
                     shop_checked = False
@@ -753,6 +775,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                     opening = False
                     fish_intro_done = False
                 elif action == "result-retry":
+                    shift_success_recorded = False
                     target = page.target or target
                     if not retry_counted:
                         failed += 1
@@ -791,6 +814,8 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
             elif action == "run-shift":
                 opening = False
                 rounds += 1
+                # 先清掉上一局的记账：本局若中途抛出异常，结算页要按未记账处理。
+                shift_success_recorded = False
                 success = run_shift(
                     directory / f"shift-{rounds:02d}", single_order=False,
                     target=target, third=chapter == 3, detect_stations=True,
@@ -803,6 +828,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                 )
                 interrupted = 0
                 expected_result = "result-success" if success else "result-retry"
+                shift_success_recorded = bool(success)
                 if success and in_theme:
                     theme_rounds += 1
                 if success and target == 18888:

@@ -8,6 +8,19 @@ from PIL import Image
 from tools import kitchen, kitchen_fish
 
 
+def automation(press, drag=None, *, pickup=None, move=None, release=None):
+    """模拟 auto。核对窗口后的输入直接走输入后端（auto.input_handler），这里把它接回同一组记录函数。"""
+    drag = drag or Mock()
+
+    def mouse_drag(start_x, start_y, end_x, end_y, duration=.5, *_):
+        return drag((start_x, start_y), (end_x, end_y), duration=duration)
+
+    handler = Mock(press_key=press, mouse_drag=mouse_drag, mouse_down=pickup or Mock(),
+                   mouse_move=move or Mock(), mouse_up=release or Mock())
+    return Mock(press_key=press, drag_mouse=drag, _window_points=lambda *points: points,
+                mouse_down=handler.mouse_down, mouse_move=handler.mouse_move, input_handler=handler)
+
+
 class ParfaitRound:
     """一位顾客的一局。用模拟的游戏截图和键盘回执驱动正式经营入口。"""
 
@@ -119,8 +132,7 @@ class ParfaitRound:
 
     def play(self, third, target=800):
         window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
-        auto = Mock(press_key=self.press, drag_mouse=self.drag, _window_points=lambda *points: points,
-                    mouse_down=self.pickup, mouse_move=self.move, input_handler=Mock(mouse_up=self.release))
+        auto = automation(self.press, self.drag, pickup=self.pickup, move=self.move, release=self.release)
         modules = {
             'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
             'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
@@ -194,8 +206,7 @@ class FishRefillRound:
 
     def play(self):
         window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
-        auto = Mock(press_key=self.press, drag_mouse=self.drag, _window_points=lambda *points: points,
-                    input_handler=Mock(mouse_up=Mock()))
+        auto = automation(self.press, self.drag)
         modules = {
             'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
             'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
@@ -253,8 +264,7 @@ class CounterDeliveryPriorityRound:
 
     def play(self):
         window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
-        auto = Mock(press_key=self.press, drag_mouse=self.drag, _window_points=lambda *points: points,
-                    input_handler=Mock(mouse_up=Mock()))
+        auto = automation(self.press, self.drag)
         modules = {
             'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
             'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
@@ -303,8 +313,7 @@ class OpeningReserveRound:
 
     def play(self):
         window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
-        auto = Mock(press_key=self.press, drag_mouse=Mock(), _window_points=lambda *points: points,
-                    input_handler=Mock(mouse_up=Mock()))
+        auto = automation(self.press)
         modules = {
             'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
             'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
@@ -475,11 +484,21 @@ class KitchenProductionTests(unittest.TestCase):
 
     def test_two_blocked_pickups_do_not_disable_cooking_for_the_round(self):
         game = ParfaitRound()
-        game.plate = {'tab', '2'}
+        # 已摆白巧牌的单球拖得动，也补不成芭菲，只能丢弃。
+        game.plate = {'tab', '2', 'space'}
         game.blocked_pickups = 2
         self.assertTrue(game.play(third=True))
         self.assertEqual(game.pickups, 3)
         self.assertEqual(game.keys, ['tab', '2', '3', '4', 'space'])
+
+    def test_lone_scoop_left_by_an_abandoned_combo_becomes_a_parfait(self):
+        # 组合餐放弃后制作区只剩一球冰淇淋：补水果和白巧牌做成芭菲出餐，不再干等清理。
+        game = ParfaitRound()
+        game.plate = {'tab', '2'}
+        self.assertTrue(game.play(third=True))
+        self.assertEqual(game.pickups, 0)
+        self.assertEqual(game.keys, ['3', '4', 'space'])
+        self.assertTrue(game.served)
 
     def test_an_unchanged_plate_stops_after_three_drags_across_two_customers(self):
         game = ParfaitRound()
@@ -550,3 +569,30 @@ class TimeStopServiceTests(unittest.TestCase):
         image.paste((150, 225, 245), (601, 34, 705, 64))
         self.assertTrue(kitchen._in_service(kitchen._rgb(image)))
         self.assertFalse(kitchen._in_service(kitchen._rgb(Image.new('RGB', (1280, 720), (230, 230, 230)))))
+
+
+class OrderIconTests(unittest.TestCase):
+    @staticmethod
+    def icon(background=(250, 250, 250), above=True):
+        import cv2
+        import numpy as np
+        from PIL import ImageDraw
+
+        image = Image.new("RGB", (200, 200), background)
+        draw = ImageDraw.Draw(image)
+        if above:
+            draw.rectangle((60, 66, 130, 80), fill=(250, 150, 40))  # 上一行鲷鱼烧或油豆腐的橙色
+        draw.ellipse((78, 88, 112, 134), fill=(240, 192, 174))      # 竖高的三球冰淇淋
+        draw.rectangle((65, 132, 125, 146), fill=(70, 110, 220))     # 蓝色盘子
+        return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2HSV)
+
+    def test_triple_scoop_under_an_orange_row_is_still_recognized(self):
+        # 以前上一行的橙色混进取样区，球球球被当成「未确认组合」，这类订单永远不会被制作。
+        for above in (True, False):
+            with self.subTest(above=above):
+                orders = kitchen._stacked_plates(self.icon(above=above), (0, 0), order_icon=True)
+                self.assertEqual([order.recipe for order in orders], [kitchen.TRIPLE_SCOOP])
+
+    def test_cell_flashing_mint_after_delivery_is_not_an_order(self):
+        orders = kitchen._stacked_plates(self.icon(background=(200, 240, 215)), (0, 0), order_icon=True)
+        self.assertEqual(orders, ())

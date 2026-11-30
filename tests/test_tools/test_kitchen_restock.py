@@ -84,7 +84,11 @@ class KitchenRestockTests(unittest.TestCase):
             if expect is RefillRecorded and ('-stock' in path.name or '-retry-restock' in path.name):
                 raise RefillRecorded(path.name)
 
-        auto = Mock(press_key=lambda key, **_: self.events.append(('tap', key)))
+        def tap(key, **_):
+            self.events.append(('tap', key))
+
+        # 核对窗口后的按键直接走输入后端（auto.input_handler）。
+        auto = Mock(press_key=tap, input_handler=Mock(press_key=tap))
         modules = {'win32gui': Mock(GetForegroundWindow=lambda: 1), 'pyautogui': SimpleNamespace(keyDown=down, keyUp=up),
                    'utils.admin': SimpleNamespace(is_user_admin=lambda: True), 'module.automation': SimpleNamespace(auto=auto),
                    'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False))}

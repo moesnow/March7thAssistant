@@ -223,6 +223,20 @@ class ThemeStoreEntryTests(unittest.TestCase):
         ):
             return entry.inspect_entry(object())
 
+    def test_prince_dialogue_continues_after_a_pause(self):
+        # 对话中途暂停再恢复：留在幻太子对话里继续推进，不能交回入口当成无法确认的剧情。
+        dialogue, world = (5, (object(), None, None)), (5, (object(), None, None))
+        click = Mock(side_effect=[flow._PausedAction("暂停已恢复"), None])
+        with (
+            patch.object(entry, "_press"),
+            patch.object(entry, "capture_game", side_effect=[dialogue, dialogue, world]),
+            patch.object(entry, "_is_world", side_effect=[False, False, True]),
+            patch.object(flow, "_click", new=click),
+            patch.object(entry.time, "sleep"),
+        ):
+            self.assertIs(entry._talk_to_prince(dialogue, Mock()), world)
+        self.assertEqual(click.call_count, 2)
+
     def test_post_ending_map_teleports_to_the_dessert_shop(self):
         view = self.view({entry.MAP_TITLE: '神的甜品店', entry.THEME_MAP_TELEPORT: '传送'}, world=False)
         self.assertEqual((view.kind, view.point), ('theme-teleport', (.86, .9)))

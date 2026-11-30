@@ -129,6 +129,28 @@ class KitchenFlowTests(unittest.TestCase):
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
         theme.assert_called_once()
 
+    def test_final_clear_is_recorded_from_the_result_page_after_an_interrupted_shift(self):
+        # 终局营业途中被打断（run_shift 没有正常返回成功），结算页显示成功：仍要记下终局已通过，
+        # 否则尾声剧情等不到通关确认，无法去神的甜品店。
+        pages = [
+            kitchen_flow.KitchenPage("营业中", "run-shift", 18888),
+            kitchen_flow.KitchenPage("经营成功", "result-success"),
+            kitchen_flow.KitchenPage("剧情对话", "story"),
+        ]
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))),
+            patch.object(kitchen_flow, "_current_page", side_effect=pages),
+            patch.object(kitchen_flow, "_click"),
+            patch.object(kitchen_flow.time, "sleep"),
+            patch.object(kitchen_flow, "run_shift", side_effect=kitchen_flow.ShiftInterrupted("营业画面中断")),
+            patch.object(kitchen_flow, "advance_story", return_value=True) as story,
+            patch("tools.kitchen_entry.enter_kitchen", side_effect=RuntimeError("模拟入口失败")),
+        ):
+            kitchen_flow.run_flow(Path("test-kitchen-flow"))
+        self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
+
     def test_theme_store_always_runs_one_round_per_run_even_with_an_old_record(self):
         # 主题店以前有记录也要营业一轮；本次营业成功、回到主题店主页后才结束。
         pages = [
