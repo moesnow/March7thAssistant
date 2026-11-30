@@ -1,7 +1,7 @@
 import unittest
 from itertools import repeat
 from pathlib import Path
-from unittest.mock import mock_open, patch
+from unittest.mock import Mock, mock_open, patch
 
 from PIL import Image
 
@@ -53,6 +53,38 @@ class KitchenStoryTests(unittest.TestCase):
             self.assertTrue(self.run_story([world], final_shift_cleared=True))
         epilogue.assert_called_once_with(world)
         self.click.assert_not_called()
+
+    def test_focus_loss_before_the_epilogue_waits_and_still_verifies_it(self):
+        # 跳过终局剧情后短暂失焦，在「和幻太子聊聊」的大世界尾声恢复：留在剧情流程里等前台恢复后核对尾声，
+        # 不能交回流程（大世界不会再被识别成剧情）。
+        world = object()
+        frames = iter([kitchen.GameNotForeground("失焦"), (1, (world, None, None))])
+
+        def capture():
+            item = next(frames)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        recover = Mock()
+        with (
+            patch.object(kitchen, "capture_game", side_effect=capture),
+            patch.object(kitchen, "_is_kitchen_epilogue", return_value=True),
+        ):
+            self.assertTrue(kitchen.advance_story(self.directory, final_shift_cleared=True, recover=recover))
+        recover.assert_called_once()
+
+    def test_pause_during_a_story_click_stays_in_the_story(self):
+        # 剧情点击被暂停打断：恢复后留在剧情流程里继续，随后到达尾声仍能核对。
+        dialog, world = object(), object()
+        self.dialog.side_effect = lambda frame: frame is dialog
+        self.click.side_effect = [kitchen_flow._PausedAction("暂停已恢复")]
+        with (
+            patch.object(kitchen, "_story_choice_or_continue", return_value=("continue", (.5, .9))),
+            patch.object(kitchen, "_story_subtitles", return_value=None),
+            patch.object(kitchen, "_is_kitchen_epilogue", side_effect=lambda frame: frame is world),
+        ):
+            self.assertTrue(self.run_story([dialog, world], final_shift_cleared=True))
 
     def test_three_ignored_skip_clicks_leave_diagnostics(self):
         self.skip.return_value = (.762, .055)

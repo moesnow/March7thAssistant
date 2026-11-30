@@ -866,9 +866,14 @@ def _story_subtitles(image: Image.Image) -> np.ndarray:
     return np.asarray(_crop(image, (.18, .80, .82, .93)).convert("L").resize((160, 30)), dtype=np.int16)
 
 
-def advance_story(directory: Path, *, final_shift_cleared: bool = False) -> bool:
-    """逐帧推进剧情。终局尾声返回 True，进入活动或营业页面时将控制交回流程。"""
-    from tools.kitchen_flow import _click, _current_page, _has_dialog_controls
+def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover=None) -> bool:
+    """逐帧推进剧情。终局尾声返回 True，进入活动或营业页面时将控制交回流程。
+
+    剧情途中暂停或短暂失焦都留在这里处理，恢复后继续核对：终局尾声回到的是大世界，
+    交回流程后不会再被识别成剧情，也就不会再核对尾声。recover 接收 GameNotForeground，
+    等游戏回到前台后返回；不传时照旧抛出。暂停和失焦的时长不计入剧情时限。
+    """
+    from tools.kitchen_flow import _PausedAction, _click, _current_page, _has_dialog_controls
     from utils.admin import is_user_admin
 
     if not is_user_admin():
@@ -882,12 +887,27 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False) -> bool
     last_sent = 0.0
     attempts = sequence = 0
     pause_mark = paused_seconds()
-    # 暂停时长不计入剧情的总时限和「多久没有可用操作」的等待。
-    while time.monotonic() - started - (paused_seconds() - pause_mark) < 180:
+    lost = 0.0
+
+    def wait_for_focus(error):
+        nonlocal lost, last_dialog
+        if recover is None:
+            raise error
+        lost_at = time.monotonic()
+        recover(error)
+        lost += time.monotonic() - lost_at
+        last_dialog = time.monotonic()
+
+    # 暂停和失焦的时长不计入剧情的总时限和「多久没有可用操作」的等待。
+    while time.monotonic() - started - lost - (paused_seconds() - pause_mark) < 180:
         if _wait_out_pause():
             last_dialog = time.monotonic()
             continue
-        snapshot = capture_game()
+        try:
+            snapshot = capture_game()
+        except GameNotForeground as error:
+            wait_for_focus(error)
+            continue
         image = snapshot[1][0]
         if _story_skip_confirm(image):
             step = "confirm-skip", (.611, .622)
@@ -941,7 +961,14 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False) -> bool
                 raise RuntimeError(f"剧情操作 {action} 已尝试三次，画面仍未变化，已保存截图")
             time.sleep(.10)
             continue
-        _click(snapshot, point)
+        try:
+            _click(snapshot, point)
+        except _PausedAction:
+            last_dialog = time.monotonic()
+            continue
+        except GameNotForeground as error:
+            wait_for_focus(error)
+            continue
         attempts = attempts + 1 if repeated else 1
         last_action, last_text, last_sent = action, text, now
         sequence += 1

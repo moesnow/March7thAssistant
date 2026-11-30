@@ -214,6 +214,36 @@ class KitchenFlowTests(unittest.TestCase):
         self.assertEqual(story.call_count, 2)
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
 
+    def test_focus_loss_after_minutes_of_normal_play_gets_a_fresh_wait(self):
+        # 失焦恢复后正常营业两分钟再短暂失焦：只限制连续失焦，不能把中间的营业时间算进去而立即结束。
+        clock = [0.0]
+        frame = (1, (object(), None, None))
+        captures = iter([kitchen_flow.GameNotForeground("失焦"), frame])
+
+        def capture():
+            item = next(captures)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        def shift(*args, **kwargs):
+            clock[0] += 120
+            raise kitchen_flow.GameNotForeground("营业中失焦")
+
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", side_effect=capture),
+            patch.object(kitchen_flow, "_wait_for_game", return_value=frame) as wait,
+            patch.object(kitchen_flow, "_current_page", side_effect=[kitchen_flow.KitchenPage("营业中", "run-shift", 800)]),
+            patch.object(kitchen_flow, "run_shift", side_effect=shift),
+            patch.object(kitchen_flow.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)),
+            patch.object(kitchen_flow.time, "monotonic", side_effect=lambda: clock[0]),
+        ):
+            with self.assertRaises(StopIteration):
+                kitchen_flow.run_flow(Path("test-kitchen-flow"), wait_for_game=3)
+        self.assertEqual(wait.call_count, 2)
+
     def test_misread_goal_is_treated_as_unknown(self):
         # 18888 被读成 188882 时不能当成已知关卡，否则终局既对不上目标，也走不到「关卡未知」的兜底。
         self.assertIsNone(kitchen_flow._known_goal(188882))

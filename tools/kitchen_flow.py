@@ -160,6 +160,10 @@ def _shop_offers(image, maxed: set | None = None) -> list[tuple[int | None, Shop
     return sorted(offers, key=lambda offer: (offer[0] is None, offer[0] or 0))
 
 
+# 失焦恢复后游戏在前台持续这么多秒，下一次失焦重新计时。
+FOREGROUND_STABLE_SECONDS = 15.0
+
+
 def _known_goal(value: int | None) -> int | None:
     """只认已知关卡的营业目标。读不准的数字一律当成未知，
 
@@ -694,10 +698,16 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
     foreground_lost_since = None
     recovery_budget = max(1, min(wait_for_game, 60))
 
+    recovered_at = None
+
     def recover_game(error):
-        nonlocal foreground_lost_since, uncertain_since
+        nonlocal foreground_lost_since, uncertain_since, recovered_at
         now = time.monotonic()
-        if foreground_lost_since is None:
+        # 只限制连续失焦：上次恢复后游戏已在前台正常运行一阵（例如营业了好几分钟），这次按新的一次计时；
+        # 恢复后很快又失焦或被遮挡，仍累计在同一次里，避免弹窗反复遮挡时无限等待。
+        if foreground_lost_since is None or (
+            recovered_at is not None and now - recovered_at >= FOREGROUND_STABLE_SECONDS
+        ):
             foreground_lost_since = now
         remaining = recovery_budget - (now - foreground_lost_since)
         if remaining <= 0:
@@ -711,7 +721,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
             raise RuntimeError(
                 f"游戏窗口连续 {recovery_budget} 秒失焦或被其他窗口遮挡，已停止输入；请关闭弹窗后重新运行"
             ) from wait_error
-        uncertain_since = time.monotonic()
+        uncertain_since = recovered_at = time.monotonic()
         return snapshot
 
     pause_mark = paused_seconds()
@@ -878,6 +888,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                 # 剧情途中暂停会抛出 _PausedAction，恢复后重新进入剧情；所以等剧情正常结束后才清掉「关卡未知」。
                 epilogue = advance_story(
                     directory / f"story-{story_count:02d}", final_shift_cleared=final_shift_cleared or cleared_unknown,
+                    recover=recover_game,
                 )
                 cleared_unknown = False
                 if epilogue:

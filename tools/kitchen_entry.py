@@ -407,7 +407,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
     不传 log 时写 entry.log；echo 接收给用户看的进度（主程序传入日志模块），不传则带秒数直接打印。
     """
     from tools.kitchen_flow import (
-        _PageActionUnconfirmed, _PausedAction, _click, _current_page, _drag, _wait_out_pause, paused_seconds,
+        FOREGROUND_STABLE_SECONDS, _PageActionUnconfirmed, _PausedAction, _click, _current_page, _drag,
+        _wait_out_pause, paused_seconds,
     )
 
     directory.mkdir(parents=True, exist_ok=True)
@@ -428,10 +429,15 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
     foreground_lost_since = None
     recovery_budget = max(1, min(wait_for_game, 60, max_seconds))
 
+    recovered_at = None
+
     def recover_game(error):
-        nonlocal foreground_lost_since
+        nonlocal foreground_lost_since, recovered_at
         now = time.monotonic()
-        if foreground_lost_since is None:
+        # 只限制连续失焦：恢复后在前台正常运行一阵再失焦，按新的一次计时。
+        if foreground_lost_since is None or (
+            recovered_at is not None and now - recovered_at >= FOREGROUND_STABLE_SECONDS
+        ):
             foreground_lost_since = now
         remaining = recovery_budget - (now - foreground_lost_since)
         if remaining <= 0:
@@ -440,10 +446,12 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             ) from error
         point = getattr(error, 'screen_point', None)
         try:
-            return _wait_for_game(
+            snapshot = _wait_for_game(
                 min(remaining, max(0, deadline - time.monotonic())),
                 required_points=(point,) if point is not None else (),
             )
+            recovered_at = time.monotonic()
+            return snapshot
         except GameNotForeground as wait_error:
             raise RuntimeError(
                 f'游戏窗口连续 {recovery_budget} 秒失焦或被其他窗口遮挡，已停止输入；请关闭弹窗后重新运行'
