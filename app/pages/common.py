@@ -9,7 +9,7 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, CardWidget, ExpandSettingCa
 
 from app.common import design_tokens as tokens
 from app.common.icon import BrandIcon, UiIcon
-from app.overview.style import accent, text_color, tone, with_alpha
+from app.overview.style import accent, notice_colors, text_color, with_alpha
 from app.overview.widgets import ElidedLabel, LinkButton, MeterBar
 from module.localization import tr
 
@@ -210,7 +210,7 @@ class NoticeStrip(QWidget):
     def __init__(self, parent=None, *, kind="info", stacked=False):
         super().__init__(parent)
         self._kind = kind
-        self._evernight = False
+        self._evernight = is_evernight()
         self.iconWidget = IconWidget(self)
         self.iconWidget.setFixedSize(16, 16)
         self.textLabel = BodyLabel(self)
@@ -256,12 +256,13 @@ class NoticeStrip(QWidget):
         self.actionButton.setVisible(bool(text))
 
     def paintEvent(self, event):
-        background, foreground = tone(self._kind, self._evernight)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        background, foreground = notice_colors(self._kind, self._evernight, rect)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(with_alpha(foreground, 0.22), 1))
         painter.setBrush(background)
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+        painter.drawRoundedRect(rect, 6, 6)
 
 
 class CollapseHeader(CardWidget):

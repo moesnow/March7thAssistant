@@ -2,12 +2,12 @@
 import html
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import isDarkTheme, setFont
 
 from app.common.mascot import Mascot, load_mascot
-from app.overview.style import accent, brand, css, text_color, tone, with_alpha
+from app.overview.style import accent, brand, css, hint_gradient, text_color, tone
 from app.overview.widgets import LinkButton
 from app.pages.common import border_color, icon_of, is_evernight
 from module.localization import tr
@@ -281,13 +281,7 @@ class SupportCard(QWidget):
         path = QPainterPath()
         path.addRoundedRect(rect, 10, 10)
         evernight = is_evernight()
-        dark = isDarkTheme()
-        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        pink = with_alpha(brand(evernight), 0.16 if dark else 0.16)
-        sky = QColor(124, 195, 242, 34) if dark else QColor(100, 181, 236, 40)
-        gradient.setColorAt(0, pink)
-        gradient.setColorAt(1, sky)
-        painter.fillPath(path, gradient)
+        painter.fillPath(path, hint_gradient(rect, evernight))
         if self._pixmap is None:
             self._pixmap = load_mascot(Mascot.SERIOUS, self.MASCOT_HEIGHT, self.devicePixelRatioF(), evernight=evernight)
         if self._pixmap is not None and not self._pixmap.isNull():

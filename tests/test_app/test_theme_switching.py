@@ -8,7 +8,7 @@ import sys
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
-from qfluentwidgets import FluentIcon, Theme, isDarkTheme, setTheme
+from qfluentwidgets import FluentIcon, Theme, isDarkTheme, setTheme, themeColor
 
 from app.common.mascot import Mascot
 from module.config import cfg
@@ -161,13 +161,53 @@ def test_overview_refresh_allows_window_to_apply_external_settings(qtbot, tmp_pa
 ], indirect=['window'])
 def test_sponsor_code_follows_theme(window, monkeypatch, theme, image):
     from app import main_window as module
-    box = Mock()
-    monkeypatch.setattr(module, 'MessageBoxSupport', box)
+    dialogs = []
+    monkeypatch.setattr(module.MessageBoxSupport, 'exec', lambda box: dialogs.append(box))
     setTheme(theme)
     window.navigationInterface.widget('avatar').clicked.emit(True)
-    path = Path(box.call_args.args[2])
-    assert path.name == image and path.is_file()
-    box.return_value.exec.assert_called_once_with()
+    box, = dialogs
+    artwork = box._supportPixmap.toImage()
+    assert not artwork.isNull()
+    assert artwork == QPixmap(str(Path('assets/app/images') / image)).toImage()
+    if image == 'sponsor_evernight.webp':
+        run = window.workflowInterface.runButton
+        run.setEnabled(True)
+        red = themeColor().name()
+        assert run.grab().toImage().pixelColor(9, 7).name() == red
+        assert box.yesButton.grab().toImage().pixelColor(9, 7).name() == red
+        assert artwork.pixelColor(330, 235).name() == red  # 点赞圆底的左侧，避开白色手势。
+
+
+@pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'evernight'}], indirect=True)
+def test_evernight_information_notices_match_help_card(window):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QWidget
+    from app.components.notice_bar import NoticeBar
+    from app.help.blocks import CalloutView
+    from app.help.side import SupportCard
+    from app.overview.cards import CheckItem
+    from app.pages.common import NoticeStrip
+    from module.docs.model import Callout
+    from module.overview.types import Check
+
+    def background_samples(widget):
+        widget.setFixedSize(320, 140)
+        image = QImage(widget.size(), QImage.Format.Format_RGB32)
+        image.fill('#202020')
+        widget.render(image, renderFlags=QWidget.RenderFlag(0))
+        return [image.pixelColor(x, 8) for x in (15, 160, 305)]
+
+    reference = background_samples(SupportCard(window))
+    assert reference[0].red() > reference[0].blue() and reference[-1].blue() > reference[-1].red()
+    strip = NoticeStrip(window)
+    check = CheckItem(Check('push', 'info', '', '', ''), evernight=True, parent=window)
+    callout = CalloutView(Callout('info', (), ()), None, window)
+    for widget in (strip, check, callout, NoticeBar(parent=window)):
+        for actual, expected in zip(background_samples(widget), reference):
+            assert max(abs(a - b) for a, b in zip(actual.getRgb(), expected.getRgb())) <= 1
+
+    strip.setKind('warning', True)
+    assert len({color.name() for color in background_samples(strip)}) == 1
 
 
 def test_unrelated_config_reload_in_tray_does_not_reapply_theme(window, monkeypatch):
