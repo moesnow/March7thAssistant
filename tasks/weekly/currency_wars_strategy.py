@@ -490,7 +490,10 @@ def can_move(board: Board, source: Slot, target: Slot, *, replacing_same_name=Fa
             slot.unit is None or slot.unit.name != unit.name for slot in board.field
         )
     if source.zone == "front" and target.zone == "back":
-        return board.front_count > 1 and (not (unit.is_output or board.is_core(unit.name)) or board.front_output_count > 1)
+        # 真输出计数：辅助核心(星期日 output=False)被 front_output_count 算成输出时，
+        # 会把前台唯一真输出误判成"还有第二个输出"而放行退到后台，最终前台全是辅助。
+        real_outputs = sum(s.zone == "front" and s.unit and s.unit.is_output for s in board.field)
+        return board.front_count > 1 and (not (unit.is_output or board.is_core(unit.name)) or real_outputs > 1)
     return True
 
 

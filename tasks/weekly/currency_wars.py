@@ -6750,10 +6750,16 @@ class CurrencyWars:
             else:
                 log.warning("对局内推荐攻略读取失败，沿用启动时的阵容")
             frame = self._observe()
+        except CurrencyWarsTerminalError:
+            # 任务时限/OCR 耗尽等终止异常必须上抛：否则会把可能仍停在攻略面板的
+            # 画面当棋盘继续操作，绕过原有退出条件。
+            raise
         except Exception as error:
             log.warning(f"对局内推荐攻略读取异常，沿用旧阵容：{type(error).__name__}: {error}")
             try:
                 frame = self._observe()
+            except CurrencyWarsTerminalError:
+                raise
             except Exception:
                 pass
         return frame
