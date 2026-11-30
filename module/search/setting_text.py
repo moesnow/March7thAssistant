@@ -74,6 +74,8 @@ DESCRIPTIONS = {
     'build_target_ornament_weekly_count': '目标有足够资源后，执行饰品提取的次数，其余时间执行侵蚀隧洞',
     'build_target_scheme': '副本名称识别会进入挑战页读取副本信息；掉落物识别根据列表中的掉落物匹配副本，异常时可尝试切换方案',
     'build_target_use_user_instance_when_only_erosion_and_ornament': '开启后，当培养目标仅包含侵蚀隧洞和饰品提取时，清体力将改用你在体力设置中配置的副本',
+    'challenge_preset_auto_sync_enable': '开启后，每次进入游戏时自动识别「编队」页中的所有预设编队名称和 1~4 号位人员，并保留已设置的秘技顺序',
+    'challenge_preset_teams': '自动同步或手动管理游戏内预设编队名称、人员组成与秘技顺序，供混沌回忆、虚构叙事、末日幻影下拉选择',
     'check_update': '是否检查更新',
     'close_window_action': '选择关闭窗口时的默认行为，也可以在关闭时由对话框询问',
     'cloud_game_fullscreen_enable': '云崩铁是否全屏运行',

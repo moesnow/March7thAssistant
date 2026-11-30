@@ -134,6 +134,8 @@ class TaskModel(QObject):
         task = BY_ID[task_id]
         action = action or task.action
         if action in (*PAGE_ACTIONS, "daily"):
+            if action == "challenge" and not self.enabled("challenge"):
+                return False
             self.window._onStartTask({"program": "self", "args": "routine", "page_task": action, "name": tr(task.name)})
             return True
         return self.overview.launch_shortcut(action)

@@ -1,0 +1,617 @@
+"""游戏内「编队」自动扫描、名称/成员解析与合并同步测试。"""
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, patch
+
+from PIL import Image, ImageDraw
+import pytest
+
+from tasks.challenge.presets import build_synced_config_updates, merge_synced_presets
+
+
+def _box(cx, cy, w=80, h=24):
+    return (
+        (cx - w / 2, cy - h / 2),
+        (cx + w / 2, cy - h / 2),
+        (cx + w / 2, cy + h / 2),
+        (cx - w / 2, cy + h / 2),
+    )
+
+
+def _load_preset_sync(auto_mock=None, screen_mock=None, cfg_mock=None, char_names=None):
+    auto_obj = auto_mock or Mock()
+    screen_obj = screen_mock or Mock()
+    cfg_obj = cfg_mock or Mock()
+    names = char_names if char_names is not None else {
+        "Acheron": "黄泉",
+        "Jiaoqiu": "椒丘",
+        "Pela": "佩拉",
+        "Aventurine": "砂金",
+        "RuanMei": "阮·梅",
+        "Bronya": "布洛妮娅",
+        "Firefly": "流萤",
+        "March7th": "三月七（冰）",
+        "March7thImaginary": "三月七（虚数）",
+        "StelleRemembrance": "星（记忆）",
+        "CaelumImaginary": "穹（同谐）",
+        "TheHerta": "大黑塔",
+    }
+    stubs = {}
+    for mod_name, members in {
+        "module.automation": {"auto": auto_obj},
+        "module.config": {"cfg": cfg_obj},
+        "module.config.platform": {"get_ui_profile": lambda _c=None: SimpleNamespace(name="pc_1080")},
+        "module.localization": {
+            "get_raw_character_names": lambda: names,
+            # 故意放入英文译名，验证扫描流程不会错用受界面语言影响的 get_character_names()
+            "get_character_names": lambda: {k: k for k in names},
+        },
+        "module.logger": {"log": Mock()},
+        "module.screen": {"screen": screen_obj},
+    }.items():
+        stub = ModuleType(mod_name)
+        stub.__dict__.update(members)
+        stubs[mod_name] = stub
+
+    path = Path(__file__).parents[2] / "tasks/challenge/preset_sync.py"
+    spec = importlib.util.spec_from_file_location("_preset_sync_test", path)
+    module = importlib.util.module_from_spec(spec)
+    stubs[spec.name] = module
+    with patch.dict(sys.modules, stubs):
+        spec.loader.exec_module(module)
+    return module, auto_obj, screen_obj, cfg_obj, names
+
+
+def test_parse_team_name_supports_top_left_bottom_left_and_fallback():
+    mod, _, _, _, _ = _load_preset_sync()
+    # 情况 1：左上角“编队”下方显示自定义队名，同时清洗全角标点与编辑图标残留
+    top = [(_box(80, 20), ("编队", 0.99)), (_box(120, 62), ("黄泉队✎", 0.96))]
+    bottom = [(_box(90, 40), ("队伍详情", 0.98))]
+    assert mod.parse_team_name(top, bottom, 1) == "黄泉队"
+    assert mod.parse_team_name([(_box(120, 62), ("队伍4：", 0.97))], [], 4) == "队伍4"
+    assert mod.parse_team_name([(_box(120, 62), ("队伍6，", 0.97))], [], 6) == "队伍6"
+
+    # 情况 2：左上角仅有“编队”，左下角显示自定义队名
+    top_only = [(_box(80, 20), ("编队", 0.99))]
+    bottom_name = [(_box(120, 45), ("流萤击破队", 0.97))]
+    assert mod.parse_team_name(top_only, bottom_name, 2) == "流萤击破队"
+
+    # 情况 3：两处均无自定义名时回退默认“队伍N”
+    assert mod.parse_team_name(top_only, bottom, 3) == "队伍3"
+
+
+def test_parse_roster_members_resolves_paths_special_chars_and_new_characters():
+    mod, _, _, _, names = _load_preset_sync()
+    # 相对 ROSTER_SCAN (60, 660) 的 4 槽位坐标
+    roster_ocr = [
+        # 1号位 (x ~ 250 -> 310)
+        (_box(250, 40), ("黄泉", 0.99)),
+        (_box(250, 95), ("虚无", 0.98)),
+        (_box(250, 145), ("等级 80", 0.99)),
+        # 2号位 (x ~ 660 -> 720): 中间点误识别 + 命途区分三月七
+        (_box(660, 40), ("三月七", 0.98)),
+        (_box(660, 95), ("巡猎", 0.98)),
+        (_box(660, 145), ("Lv.80", 0.98)),
+        # 3号位 (x ~ 1080 -> 1140): 阮·梅中间点容错
+        (_box(1080, 40), ("阮?梅", 0.95)),
+        (_box(1080, 95), ("同谐", 0.99)),
+        (_box(1080, 145), ("等级80", 0.99)),
+        # 4号位 (x ~ 1500 -> 1560): 未收录新角色保留原名
+        (_box(1500, 40), ("未收录新角色", 0.97)),
+        (_box(1500, 95), ("欢愉", 0.96)),
+    ]
+    assert mod.parse_roster_members(roster_ocr, character_names=names) == [
+        "Acheron",
+        "March7thImaginary",
+        "RuanMei",
+        "未收录新角色",
+    ]
+
+    # 空槽位保持中间站位索引（1号位和4号位有人，2/3号位为空）
+    sparse_ocr = [
+        (_box(250, 40), ("星", 0.99)),
+        (_box(250, 95), ("记忆", 0.99)),
+        (_box(1500, 40), ("大黑塔", 0.99)),
+        (_box(1500, 95), ("智识", 0.99)),
+    ]
+    assert mod.parse_roster_members(sparse_ocr, character_names=names) == [
+        "StelleRemembrance", "", "", "TheHerta",
+    ]
+
+    # 全空队伍返回空列表
+    assert mod.parse_roster_members([(_box(250, 80), ("点击添加", 0.99))], character_names=names) == []
+
+
+def test_merge_synced_presets_preserves_techniques_and_tracks_renames():
+    existing = [
+        {"slot": 1, "name": "队伍1", "members": [["Acheron", -1], ["Jiaoqiu", 1], ["Pela", 0], ["Aventurine", 1]]},
+        {"slot": 2, "name": "流萤队", "members": [["Firefly", -1], ["RuanMei", 1]]},
+    ]
+    scanned = [
+        # 槽位 1 改名为“黄泉队”，且 3 号位从佩拉换成布洛妮娅
+        {"slot": 1, "name": "黄泉队", "members": ["Acheron", "Jiaoqiu", "Bronya", "Aventurine"]},
+        # 槽位 2 顺序微调，保留各自秘技次数
+        {"slot": 2, "name": "流萤队", "members": ["RuanMei", "Firefly"]},
+        # 槽位 3 新增编队，默认首位开怪 (-1)
+        {"slot": 3, "name": "大黑塔队", "members": ["TheHerta", "Pela"]},
+    ]
+    merged, renamed = merge_synced_presets(existing, scanned)
+    assert renamed == {"队伍1": "黄泉队"}
+    assert merged == [
+        {"slot": 1, "name": "黄泉队", "members": [["Acheron", -1], ["Jiaoqiu", 1], ["Bronya", 0], ["Aventurine", 1]]},
+        {"slot": 2, "name": "流萤队", "members": [["RuanMei", 1], ["Firefly", -1]]},
+        {"slot": 3, "name": "大黑塔队", "members": [["TheHerta", -1], ["Pela", 0]]},
+    ]
+
+    cfg = Mock()
+    values = {
+        "challenge_preset_teams": existing,
+        "forgottenhall_preset_team1": "队伍1",
+        "forgottenhall_preset_team2": "流萤队",
+        "purefiction_preset_team1": "队伍1",
+    }
+    cfg.get_value.side_effect = lambda key, default=None: values.get(key, default)
+    updates, _ = build_synced_config_updates(cfg, scanned, timestamp=1700000000)
+    assert updates["forgottenhall_preset_team1"] == "黄泉队"
+    assert updates["purefiction_preset_team1"] == "黄泉队"
+    assert "forgottenhall_preset_team2" not in updates
+    assert updates["challenge_preset_sync_timestamp"] == 1700000000
+
+
+def test_scan_in_game_preset_teams_sweeps_multiple_pages_without_activating(monkeypatch):
+    teams_db = {
+        "01": ("黄泉队", [("黄泉", "虚无"), ("椒丘", "虚无")]),
+        "02": ("流萤队", [("流萤", "毁灭"), ("阮·梅", "同谐")]),
+        "03": ("空队伍", []),
+        "08": ("大黑塔队", [("大黑塔", "智识"), ("佩拉", "虚无")]),
+    }
+
+    class FakeAuto:
+        def __init__(self):
+            self.page = 0
+            self.selected = "02"
+            self.positions = {}
+            self.ocr_result = []
+            self.clicked_activate = False
+
+        def take_screenshot(self, crop=None):
+            if crop == mod.TEAM_TABS:
+                labels = ("01", "02", "03") if self.page == 0 else ("02", "03", "08")
+                frame = Image.new("RGB", (930, 88))
+                self.ocr_result = []
+                self.positions = {}
+                for idx, label in enumerate(labels):
+                    center = 90 + idx * 140
+                    if label == self.selected:
+                        ImageDraw.Draw(frame).rectangle((center - 45, 76, center + 45, 78), fill="white")
+                    box = ((center - 20, 14), (center + 20, 14), (center + 20, 49), (center - 20, 49))
+                    self.ocr_result.append((box, (label, 0.99)))
+                    self.positions[self.calculate_text_position(box, False)] = label
+                return frame, (0, 0, 930, 88), 1
+            name, members = teams_db[self.selected]
+            if crop == mod.TEAM_NAME_TOP_LEFT:
+                self.ocr_result = [(_box(60, 15), ("编队", 0.99)), (_box(120, 58), (name, 0.98))]
+            elif crop == mod.TEAM_NAME_BOTTOM_LEFT:
+                self.ocr_result = []
+            elif crop == mod.ROSTER_SCAN:
+                self.ocr_result = []
+                for idx, (char_name, path) in enumerate(members):
+                    x = 250 + idx * 420
+                    self.ocr_result.append((_box(x, 35), (char_name, 0.99)))
+                    self.ocr_result.append((_box(x, 90), (path, 0.99)))
+            return Image.new("RGB", (100, 100)), (0, 0, 100, 100), 1
+
+        def perform_ocr(self):
+            pass
+
+        def calculate_text_position(self, box, relative=False):
+            return box[0], box[2]
+
+        def click_element_with_pos(self, pos):
+            if pos in self.positions:
+                self.selected = self.positions[pos]
+            return True
+
+        def find_element(self, target, *args, **kwargs):
+            return True
+
+    fake_auto = FakeAuto()
+    fake_screen = Mock()
+    fake_cfg = Mock()
+    fake_cfg.get_value.side_effect = lambda key, default=None: True if key == "challenge_preset_auto_sync_enable" else default
+    mod, _, _, _, _ = _load_preset_sync(auto_mock=fake_auto, screen_mock=fake_screen, cfg_mock=fake_cfg)
+
+    def fake_drag(auto_obj, start, end, *, crop, **kwargs):
+        auto_obj.page = 1 if start[0] > end[0] else 0
+        return True
+
+    monkeypatch.setattr(mod, "drag_list", fake_drag)
+    monkeypatch.setattr(mod, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0, time=lambda: 1700000123))
+    monkeypatch.setitem(mod._choose_tab.__globals__, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0))
+
+    assert mod.auto_sync_on_game_entry() is True
+    fake_screen.change_to.assert_any_call("configure_team")
+    fake_screen.change_to.assert_any_call("main", max_recursion=1)
+    fake_cfg.set_values.assert_called_once()
+    saved = fake_cfg.set_values.call_args.args[0]
+    assert [entry["name"] for entry in saved["challenge_preset_teams"]] == ["黄泉队", "流萤队", "大黑塔队"]
+    assert saved["challenge_preset_teams"][0]["members"] == [["Acheron", -1], ["Jiaoqiu", 0]]
+    assert saved["challenge_preset_teams"][2]["members"] == [["TheHerta", -1], ["Pela", 0]]
+    assert saved["challenge_preset_sync_timestamp"] == 1700000123
+
+
+def test_merge_synced_presets_inherits_blank_slot_techniques_when_characters_identified():
+    existing = [
+        {"name": "队伍1", "members": [["", 1], ["", -1]]},
+        {"slot": 2, "name": "队伍2", "members": [["Acheron", -1], ["", 2], ["", 0], ["", 1]]},
+    ]
+    scanned = [
+        {"slot": 1, "name": "队伍1", "members": ["Acheron", "Pela"]},
+        {"slot": 2, "name": "队伍2", "members": ["Acheron", "Jiaoqiu", "Pela", "Aventurine"]},
+    ]
+    merged, renamed = merge_synced_presets(existing, scanned)
+    assert renamed == {}
+    assert merged == [
+        {"slot": 1, "name": "队伍1", "members": [["Acheron", 1], ["Pela", -1]]},
+        {"slot": 2, "name": "队伍2", "members": [["Acheron", -1], ["Jiaoqiu", 2], ["Pela", 0], ["Aventurine", 1]]},
+    ]
+
+
+def test_merge_synced_presets_incomplete_preserves_unscanned_entries():
+    existing = [
+        {"slot": 1, "name": "队伍1", "members": [["Acheron", -1], ["Pela", 1]]},
+        {"slot": 2, "name": "流萤队", "members": [["Firefly", -1], ["RuanMei", 1]]},
+        {"name": "手动编队", "members": [["", 1], ["", -1]]},
+    ]
+    scanned = [
+        {"slot": 1, "name": "黄泉队", "members": ["Acheron", "Jiaoqiu"]},
+    ]
+    merged, renamed = merge_synced_presets(existing, scanned, complete=False)
+    assert renamed == {"队伍1": "黄泉队"}
+    assert [entry["name"] for entry in merged] == ["黄泉队", "流萤队", "手动编队"]
+    assert merged[0]["members"] == [["Acheron", -1], ["Jiaoqiu", 0]]
+    assert merged[1] == {"slot": 2, "name": "流萤队", "members": [["Firefly", -1], ["RuanMei", 1]]}
+    assert merged[2] == {"name": "手动编队", "members": [["", 1], ["", -1]]}
+
+
+def test_raw_character_names_ignores_ui_language_for_ocr_resolution():
+    from module.localization import (
+        get_current_language,
+        get_raw_character_names,
+        load_language,
+    )
+
+    previous = get_current_language()
+    try:
+        load_language("en_US")
+        raw = get_raw_character_names()
+        assert raw["Acheron"] == "黄泉"
+        assert raw["Pela"] == "佩拉"
+
+        mod, _, _, _, _ = _load_preset_sync(char_names=raw)
+        roster_ocr = [
+            (_box(250, 40), ("黄泉", 0.99)),
+            (_box(250, 95), ("虚无", 0.98)),
+            (_box(660, 40), ("佩拉", 0.99)),
+            (_box(660, 95), ("虚无", 0.98)),
+        ]
+        assert mod.parse_roster_members(roster_ocr) == ["Acheron", "Pela"]
+    finally:
+        load_language(previous)
+
+
+def test_auto_sync_is_disabled_by_default(monkeypatch):
+    fake_cfg = Mock()
+    fake_cfg.get_value.side_effect = lambda key, default=None: default
+    mod, _, _, _, _ = _load_preset_sync(cfg_mock=fake_cfg)
+    scan_mock = Mock()
+    monkeypatch.setattr(mod, "scan_in_game_preset_teams", scan_mock)
+
+    assert mod.auto_sync_on_game_entry() is False
+    scan_mock.assert_not_called()
+
+    example_yaml = (Path(__file__).parents[2] / "assets/config/config.example.yaml").read_text(encoding="utf-8")
+    assert "challenge_preset_auto_sync_enable: false" in example_yaml
+
+
+def test_incomplete_scan_preserves_existing_presets_and_reports_failure(monkeypatch):
+    existing = [
+        {"slot": 1, "name": "队伍1", "members": [["Acheron", -1], ["Jiaoqiu", 1]]},
+        {"slot": 2, "name": "流萤队", "members": [["Firefly", -1], ["RuanMei", 1]]},
+    ]
+
+    class TimeoutOnSecondTabAuto:
+        def __init__(self):
+            self.selected = "01"
+            self.positions = {}
+            self.ocr_result = []
+
+        def take_screenshot(self, crop=None):
+            if crop == mod.TEAM_TABS:
+                frame = Image.new("RGB", (930, 88))
+                self.ocr_result = []
+                self.positions = {}
+                for idx, label in enumerate(("01", "02")):
+                    center = 90 + idx * 140
+                    if label == self.selected:
+                        ImageDraw.Draw(frame).rectangle((center - 45, 76, center + 45, 78), fill="white")
+                    box = ((center - 20, 14), (center + 20, 14), (center + 20, 49), (center - 20, 49))
+                    self.ocr_result.append((box, (label, 0.99)))
+                    self.positions[self.calculate_text_position(box, False)] = label
+                return frame, (0, 0, 930, 88), 1
+            if crop == mod.TEAM_NAME_TOP_LEFT:
+                self.ocr_result = [(_box(60, 15), ("编队", 0.99)), (_box(120, 58), ("黄泉队", 0.98))]
+            elif crop == mod.ROSTER_SCAN:
+                self.ocr_result = [
+                    (_box(250, 35), ("黄泉", 0.99)),
+                    (_box(250, 90), ("虚无", 0.99)),
+                ]
+            else:
+                self.ocr_result = []
+            return Image.new("RGB", (100, 100)), (0, 0, 100, 100), 1
+
+        def perform_ocr(self):
+            pass
+
+        def calculate_text_position(self, box, relative=False):
+            return box[0], box[2]
+
+        def click_element_with_pos(self, pos):
+            return True
+
+        def find_element(self, target, *args, **kwargs):
+            return True
+
+    fake_auto = TimeoutOnSecondTabAuto()
+    fake_screen = Mock()
+    saved_state = {
+        "challenge_preset_auto_sync_enable": True,
+        "challenge_preset_teams": existing,
+        "challenge_preset_sync_timestamp": 1600000000,
+    }
+    fake_cfg = Mock()
+    fake_cfg.get_value.side_effect = lambda key, default=None: saved_state.get(key, default)
+    mod, _, _, _, _ = _load_preset_sync(auto_mock=fake_auto, screen_mock=fake_screen, cfg_mock=fake_cfg)
+
+    # 切到 02 号页签失败，导致扫描不完整
+    monkeypatch.setattr(mod, "_choose_tab", Mock(return_value=False))
+    monkeypatch.setattr(mod, "drag_list", Mock(return_value=True))
+    monkeypatch.setattr(mod, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0, time=lambda: 1700000999))
+
+    assert mod.sync_preset_teams(allow_skip_on_error=True) is False
+    fake_cfg.set_values.assert_called_once()
+    updates = fake_cfg.set_values.call_args.args[0]
+    assert [entry["name"] for entry in updates["challenge_preset_teams"]] == ["黄泉队", "流萤队"]
+    assert updates["challenge_preset_teams"][1] == existing[1]
+    assert "challenge_preset_sync_timestamp" not in updates
+
+
+def test_auto_sync_restores_main_when_enter_configure_team_fails_and_escalates_recovery_error():
+    from tasks.base.task_steps import GameRecoveryError
+
+    # 情况 1：进入编队页半路失败，但 restore_main 成功退回主界面 -> 安全跳过并返回 False
+    fake_screen = Mock()
+    fake_screen.change_to.side_effect = [RuntimeError("导航停在菜单"), None]
+    fake_cfg = Mock()
+    fake_cfg.get_value.side_effect = lambda key, default=None: (
+        True if key == "challenge_preset_auto_sync_enable" else default
+    )
+    mod, _, _, _, _ = _load_preset_sync(screen_mock=fake_screen, cfg_mock=fake_cfg)
+    assert mod.auto_sync_on_game_entry() is False
+    fake_screen.change_to.assert_any_call("configure_team")
+    fake_screen.change_to.assert_any_call("main", max_recursion=1)
+
+    # 情况 2：进入编队页失败且无法退回主界面 -> 抛出 GameRecoveryError，不允许静默吞掉
+    fake_screen_stuck = Mock()
+    fake_screen_stuck.change_to.side_effect = [RuntimeError("导航卡死"), RuntimeError("无法返回主界面")]
+    mod2, _, _, _, _ = _load_preset_sync(screen_mock=fake_screen_stuck, cfg_mock=fake_cfg)
+    with pytest.raises(GameRecoveryError, match="无法返回主界面"):
+        mod2.auto_sync_on_game_entry()
+
+
+def test_unconfirmed_team_name_marks_scan_incomplete_without_false_rename(monkeypatch):
+    existing = [
+        {"slot": 1, "name": "黄泉队", "members": [["Acheron", -1], ["Jiaoqiu", 1]]},
+        {"slot": 2, "name": "流萤队", "members": [["Firefly", -1], ["RuanMei", 1]]},
+    ]
+
+    class MissingNameOnFirstTabAuto:
+        def __init__(self):
+            self.selected = "01"
+            self.positions = {}
+            self.ocr_result = []
+
+        def take_screenshot(self, crop=None):
+            if crop == mod.TEAM_TABS:
+                frame = Image.new("RGB", (930, 88))
+                self.ocr_result = []
+                self.positions = {}
+                for idx, label in enumerate(("01", "02")):
+                    center = 90 + idx * 140
+                    if label == self.selected:
+                        ImageDraw.Draw(frame).rectangle((center - 45, 76, center + 45, 78), fill="white")
+                    box = ((center - 20, 14), (center + 20, 14), (center + 20, 49), (center - 20, 49))
+                    self.ocr_result.append((box, (label, 0.99)))
+                    self.positions[self.calculate_text_position(box, False)] = label
+                return frame, (0, 0, 930, 88), 1
+            if self.selected == "01":
+                if crop == mod.ROSTER_SCAN:
+                    self.ocr_result = [
+                        (_box(250, 35), ("黄泉", 0.99)),
+                        (_box(250, 90), ("虚无", 0.99)),
+                    ]
+                else:
+                    # 左上角与左下角均临时未读出队名
+                    self.ocr_result = [(_box(60, 15), ("编队", 0.99))]
+            else:
+                if crop == mod.ROSTER_SCAN:
+                    self.ocr_result = [
+                        (_box(250, 35), ("流萤", 0.99)),
+                        (_box(250, 90), ("毁灭", 0.99)),
+                    ]
+                elif crop == mod.TEAM_NAME_TOP_LEFT:
+                    self.ocr_result = [(_box(60, 15), ("编队", 0.99)), (_box(120, 58), ("流萤队", 0.98))]
+                else:
+                    self.ocr_result = []
+            return Image.new("RGB", (100, 100)), (0, 0, 100, 100), 1
+
+        def perform_ocr(self):
+            pass
+
+        def calculate_text_position(self, box, relative=False):
+            return box[0], box[2]
+
+        def click_element_with_pos(self, pos):
+            if pos in self.positions:
+                self.selected = self.positions[pos]
+            return True
+
+        def find_element(self, target, *args, **kwargs):
+            return True
+
+    fake_auto = MissingNameOnFirstTabAuto()
+    fake_screen = Mock()
+    saved_state = {
+        "challenge_preset_auto_sync_enable": True,
+        "challenge_preset_teams": existing,
+        "forgottenhall_preset_team1": "黄泉队",
+        "challenge_preset_sync_timestamp": 1600000000,
+    }
+    fake_cfg = Mock()
+    fake_cfg.get_value.side_effect = lambda key, default=None: saved_state.get(key, default)
+    mod, _, _, _, _ = _load_preset_sync(auto_mock=fake_auto, screen_mock=fake_screen, cfg_mock=fake_cfg)
+    monkeypatch.setattr(mod, "drag_list", Mock(return_value=True))
+    monkeypatch.setattr(mod, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0, time=lambda: 1700000999))
+    monkeypatch.setitem(mod._choose_tab.__globals__, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0))
+
+    assert mod.sync_preset_teams(allow_skip_on_error=True) is False
+    fake_cfg.set_values.assert_called_once()
+    updates = fake_cfg.set_values.call_args.args[0]
+    names = [entry["name"] for entry in updates["challenge_preset_teams"]]
+    assert "黄泉队" in names
+    assert "队伍1" not in names
+    assert "forgottenhall_preset_team1" not in updates
+    assert "challenge_preset_sync_timestamp" not in updates
+
+    # 直接调用 merge_synced_presets 且 name_confirmed=False 时，也不会把原自定义名改写成「队伍1」
+    merged, renamed = merge_synced_presets(
+        existing,
+        [{"slot": 1, "name": "队伍1", "name_confirmed": False, "members": ["Acheron", "Jiaoqiu"]}],
+        complete=False,
+    )
+    assert renamed == {}
+    assert merged[0]["name"] == "黄泉队"
+
+
+def test_custom_trailblazer_name_resolves_and_preserves_techniques():
+    mod, _, _, _, names = _load_preset_sync()
+    roster_ocr = [
+        (_box(250, 40), ("星宝", 0.99)),
+        (_box(250, 95), ("记忆", 0.99)),
+        (_box(660, 40), ("黄泉", 0.99)),
+        (_box(660, 95), ("虚无", 0.99)),
+    ]
+    # 已配置自定义开拓者名时，结合命途与偏好性别直接映射为规范 ID
+    assert mod.parse_roster_members(
+        roster_ocr, character_names=names, trailblazer_name="星宝", prefer_caelum=False,
+    ) == ["StelleRemembrance", "Acheron"]
+    assert mod.parse_roster_members(
+        roster_ocr, character_names=names, trailblazer_name="星宝", prefer_caelum=True,
+    ) == ["CaelumRemembrance", "Acheron"]
+
+    # 未配置自定义开拓者名、但旧预设库来自“导入现有配队”（含 Stelle/Caelum ID）时，
+    # 首次同步扫出自定义昵称仍保留该号位秘技次数和开怪标记，且不会误继承给其他已知角色。
+    existing = [
+        {"name": "队伍1", "members": [["Acheron", -1], ["StelleRemembrance", 1]]},
+        {"name": "队伍2", "members": [["CaelumImaginary", -1], ["Pela", 1]]},
+        {"name": "队伍3", "members": [["StelleFuturePath", -1], ["Pela", 0]]},
+    ]
+    scanned = [
+        {"slot": 1, "name": "队伍1", "members": ["Acheron", "未登记昵称"]},
+        {"slot": 2, "name": "队伍2", "members": ["Bronya", "Pela"]},
+        {"slot": 3, "name": "队伍3", "members": ["未登记昵称", "Pela"]},
+    ]
+    merged, _ = merge_synced_presets(existing, scanned, known_character_ids=set(names.keys()))
+    assert merged[0]["members"] == [["Acheron", -1], ["未登记昵称", 1]]
+    assert merged[1]["members"] == [["Bronya", 0], ["Pela", 1]]
+    assert merged[2]["members"] == [["未登记昵称", -1], ["Pela", 0]]
+
+
+def test_auto_sync_skips_gracefully_on_non_fatal_error(monkeypatch):
+    fake_cfg = Mock()
+    fake_cfg.get_value.side_effect = lambda key, default=None: True if key == "challenge_preset_auto_sync_enable" else default
+    mod, _, _, _, _ = _load_preset_sync(cfg_mock=fake_cfg)
+    monkeypatch.setattr(mod, "scan_in_game_preset_teams", Mock(side_effect=RuntimeError("临时 OCR 波动")))
+    assert mod.auto_sync_on_game_entry() is False
+    fake_cfg.set_values.assert_not_called()
+
+
+def test_run_page_challenge_runs_only_enabled_modes_and_warns_when_none(monkeypatch):
+    from contextlib import nullcontext
+    from tasks import page_actions
+    import tasks.challenge as challenge_pkg
+    import tasks.base.task_steps as task_steps
+    import module.logger as logger_mod
+
+    called = []
+    warn_mock = Mock()
+    monkeypatch.setattr(challenge_pkg, "start", lambda mode: called.append(mode))
+    monkeypatch.setattr(page_actions, "observe_step", lambda _step, fn: fn)
+    monkeypatch.setattr(task_steps, "run_steps", lambda steps: [fn() for _, fn in steps] and True)
+    monkeypatch.setattr(logger_mod.log, "warning", warn_mock)
+
+    cfg = Mock()
+    cfg.standalone_switches.return_value = nullcontext()
+    # 仅启用混沌回忆与末日幻影 -> 按固定顺序只跑这俩
+    state = {"forgottenhall_enable": True, "purefiction_enable": False, "apocalyptic_enable": True}
+    cfg.get_value.side_effect = lambda key, default=False: state.get(key, default)
+    assert page_actions.run_page("challenge", cfg, touch=False) is True
+    assert called == ["memoryofchaos", "apocalyptic"]
+
+    # 三个都启用 -> 按固定顺序依次运行
+    called.clear()
+    state = {"forgottenhall_enable": True, "purefiction_enable": True, "apocalyptic_enable": True}
+    assert page_actions.run_page("challenge", cfg, touch=False) is True
+    assert called == ["memoryofchaos", "purefiction", "apocalyptic"]
+
+    # 三个都未启用 -> 提示至少启用一个模式，不执行任何挑战
+    called.clear()
+    warn_mock.reset_mock()
+    state = {"forgottenhall_enable": False, "purefiction_enable": False, "apocalyptic_enable": False}
+    assert page_actions.run_page("challenge", cfg, touch=False) is False
+    assert called == []
+    warn_mock.assert_called_once()
+    assert "至少启用" in warn_mock.call_args.args[0]
+
+
+def test_run_page_challenge_propagates_soft_failure_and_recovers_before_next_mode(monkeypatch):
+    from contextlib import nullcontext
+    from tasks import page_actions
+    import tasks.challenge as challenge_pkg
+    import tasks.base.task_steps as task_steps
+
+    events = []
+    def fake_start(mode):
+        events.append(("start", mode))
+        return mode != "memoryofchaos"  # 混沌回忆软失败，末日幻影成功
+
+    fake_screen = Mock()
+    fake_screen.change_to.side_effect = lambda target, **kw: events.append(("recover", target))
+    monkeypatch.setattr(challenge_pkg, "start", fake_start)
+    monkeypatch.setattr(page_actions, "observe_step", lambda _step, fn: fn)
+    monkeypatch.setattr(task_steps, "screen", fake_screen)
+
+    cfg = Mock()
+    cfg.standalone_switches.return_value = nullcontext()
+    state = {"forgottenhall_enable": True, "purefiction_enable": False, "apocalyptic_enable": True}
+    cfg.get_value.side_effect = lambda key, default=False: state.get(key, default)
+
+    assert page_actions.run_page("challenge", cfg, touch=False) is False
+    assert events == [
+        ("start", "memoryofchaos"),
+        ("recover", "main"),
+        ("start", "apocalyptic"),
+    ]

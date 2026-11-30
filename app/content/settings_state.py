@@ -172,7 +172,7 @@ def refresh_card(item, host):
         card._update_content_text()
     if hasattr(card, "refreshTimestampContent"):
         card.refreshTimestampContent()
-    if key in ("forgottenhall_level", "purefiction_level", "apocalyptic_level"):
+    if key in ("challenge_preset_teams", "forgottenhall_level", "purefiction_level", "apocalyptic_level"):
         card.refresh()
 
 
