@@ -71,8 +71,7 @@ class WindowSidebar(QObject):
         self.animation.valueChanged.connect(self._layoutAtWidth)
         self.animation.finished.connect(self._finishSlide)
         window.installEventFilter(self)
-        if window.windowHandle() is not None:
-            window.windowHandle().installEventFilter(self)
+        self._watchWindowHandle()
         self._setWidth(initial_width)
         self.retranslateUi()
         self.button.show()
@@ -162,6 +161,11 @@ class WindowSidebar(QObject):
         if not (self.window.isMaximized() or self.window.isFullScreen() or self.window.isMinimized()):
             self.window.setMinimumWidth(self.minimumPageWidth + self.navigation.width())
 
+    def _watchWindowHandle(self):
+        handle = self.window.windowHandle()
+        if handle is not None:
+            handle.installEventFilter(self)
+
     def _routeFlowerClick(self, event):
         # 原生窗口移动后，排队的鼠标事件仍可能指向上一帧的子控件。
         # 花饰的屏幕位置固定，用实际按下和松开的位置完成这一次点击。
@@ -190,6 +194,9 @@ class WindowSidebar(QObject):
     def eventFilter(self, watched, event):
         if watched is not self.window:
             return self._routeFlowerClick(event)
+        if event.type() == QEvent.Type.WinIdChange:
+            # 从托盘启动时，原生窗口可能直到首次显示才创建。
+            self._watchWindowHandle()
         if event.type() in (QEvent.Type.NonClientAreaMouseButtonPress, QEvent.Type.WindowStateChange,
                             QEvent.Type.WindowDeactivate, QEvent.Type.Hide):
             if self._flowerPressed:
