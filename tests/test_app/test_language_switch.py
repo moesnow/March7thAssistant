@@ -220,6 +220,9 @@ def test_actual_language_combo_keeps_settings_tab_scroll_and_expansion(window, q
             old.languageCard.comboBox.setCurrentIndex(old.languageCard.comboBox.findData(code))
             qtbot.waitUntil(lambda: window.settingInterface is not old, timeout=15000)
             qtbot.wait(10)
+            language = window.settingInterface.languageCard
+            assert language.titleLabel.text().split(' / ')[2] == '表示言語'
+            assert language.comboBox.itemText(language.comboBox.findData('ja_JP')) == '日本語'
             assert window.stackedWidget.currentWidget() is window.settingInterface
             assert window.settingInterface.currentCategory() == 'game'
             assert window.settingInterface.pages["game"].verticalScrollBar().value() == 80

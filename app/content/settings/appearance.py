@@ -12,6 +12,7 @@ from module.config import cfg
 from module.localization import tr
 from module.localization.languages import AUTO_LANGUAGE, available_languages
 from module.overview.cards import background_path
+from module.settings_registry import find_setting
 
 
 def build(host):
@@ -54,7 +55,7 @@ def build(host):
     host.languageCard = ComboBoxSettingCardLanguage(
         "ui_language",
         FIF.LANGUAGE,
-        '界面语言 / 界面語言 / 日本語 / 인터페이스 언어 / UI Language',
+        find_setting('ui_language').title,
         '切换后即时生效 / 切換後即時生效 / 切り替え後すぐ適用 / 변경 즉시 적용 / Takes effect immediately',
         texts={tr('自动'): AUTO_LANGUAGE, **available_languages()},
         parent=host.card_parent,
