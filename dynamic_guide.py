@@ -34,8 +34,12 @@ RATIO = 1.5
 
 
 def _click(auto, box, retries=3):
+    # 截图可能被缩放到 1920 宽（4K 下 screenshot_scale_factor < 1），
+    # 点击前须乘回缩放系数，否则点在约一半位置。
     ox, oy = auto.screenshot_pos[0], auto.screenshot_pos[1]
-    sb = ((ox + box[0], oy + box[1]), (ox + box[2], oy + box[3]))
+    scale = getattr(auto, "screenshot_scale_factor", 1) or 1
+    sb = ((ox + box[0] * scale, oy + box[1] * scale),
+          (ox + box[2] * scale, oy + box[3] * scale))
     for _ in range(retries):
         if auto.click_element_with_pos(sb):
             return True
@@ -56,9 +60,8 @@ def _dismiss_overlays(auto, logger):
         words = [t for t, _ in _texts(auto)]
         if not any("点击空白处继续" in t or "本局奇遇" in t or "节点说明" in t for t in words):
             return True
-        # 点画面中央空白处关弹窗（避开按钮/卡片）
-        ox, oy = auto.screenshot_pos[0], auto.screenshot_pos[1]
-        auto.click_element_with_pos(((ox + 700, oy + 560), (ox + 760, oy + 620)))
+        # 点画面中央空白处关弹窗（避开按钮/卡片），_click 已处理 4K 缩放
+        _click(auto, (700, 560, 760, 620), retries=1)
         import time as _t
         _t.sleep(0.7)
     return False
@@ -219,9 +222,12 @@ def read_and_build_lineup(auto, logger, save=True):
         operation = next((t for t, _ in texts if len(t) >= 30 and ("开局" in t or "升" in t or "阵容" in t)), "")
 
         front, back, details, c_cards = _match_avatars(image)
-        if not front:
+        # 识别不完整时宁可回退旧阵容，不能拿残缺阵容覆盖：
+        # 漏识别的角色会被 off_roster_bench() 当成阵容外卡卖掉。
+        # 详情页共有 4 前台 + 5 后台框，正常攻略至少识别出 2 前台、合计 4 个。
+        if len(front) < 2 or len(front) + len(back) < 4:
             tops = {k: (v[0]["cn"], v[0]["score"]) for k, v in details.items()}
-            logger.warning(f"动态攻略：头像配对失败，top1={tops} 图尺寸={image.size}")
+            logger.warning(f"动态攻略：头像配对不完整 front={front} back={back} top1={tops} 图尺寸={image.size}")
             image.save(OUT_DIR / "reread_match_fail.png")
             _back_to_battle(auto)
             return None, None

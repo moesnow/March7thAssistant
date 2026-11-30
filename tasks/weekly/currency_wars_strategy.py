@@ -275,6 +275,12 @@ class Board:
         return any(slot.unit and not slot.blocked and self.is_core(slot.unit.name)
                    and (slot.unit.stars or 0) >= 2 for slot in self.slots)
 
+    def core_upgraded_for(self, name: str | None) -> bool:
+        """指定核心是否已升星。多核心时不能用全局 core_upgraded：
+        一个核心二星不代表另一个也二星。"""
+        return any(slot.unit and not slot.blocked and slot.unit.name == name
+                   and (slot.unit.stars or 0) >= 2 for slot in self.slots)
+
     @property
     def front_count(self) -> int:
         return sum(slot.occupied for slot in self.slots if slot.zone == "front")
@@ -622,6 +628,10 @@ def _front_lead_moves(board: Board, front: tuple[Slot, ...], spare: Slot | None)
     if board.lineup is None or not front:
         return ()
     first = front[0]
+    # 首格已是核心就无需置顶：多核心阵容里若继续找后面的核心，会生成
+    # 「首格核心移到备战位」的方案，而 _move() 禁止移走核心 → 每节点恢复并暂缓部署。
+    if first.unit and board.is_core(first.unit.name):
+        return ()
     core = next((slot for slot in front[1:] if slot.unit and board.is_core(slot.unit.name)), None)
     if core is None or not can_move(board, core, _empty(first)):
         return ()
@@ -934,7 +944,9 @@ def deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
                 if board.front_count - (victim.zone == "front") + (zone == "front") == 0:
                     continue
                 # 前台唯一真输出不能被换下，除非换上来的是真输出。
-                if victim.zone == "front" and unit.is_output and front_output == 1 and not adds_output:
+                # 这里必须数真 is_output：辅助核心(如星期日)被 front_output_count 计入会误判成"还有输出"。
+                real_outputs = sum(s.zone == "front" and s.unit and s.unit.is_output for s in board.field)
+                if victim.zone == "front" and unit.is_output and real_outputs == 1 and not adds_output:
                     continue
                 combo_delta = 0
                 if board.lineup:
@@ -1124,7 +1136,8 @@ def _a820_deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
                     continue
                 if board.front_count - (victim.zone == "front") + (zone == "front") == 0:
                     continue
-                if victim.zone == "front" and front_damage(unit) and front_output == 1 and not adds_output:
+                real_outputs = sum(s.zone == "front" and s.unit and s.unit.is_output for s in board.field)
+                if victim.zone == "front" and front_damage(unit) and real_outputs == 1 and not adds_output:
                     continue
                 if (source.unit.name == board.core and not board.core_upgraded
                         and victim.zone == "front" and front_damage(unit) and (unit.stars or 0) >= 2
@@ -1995,7 +2008,7 @@ def _high_purchase(board: Board, offers: tuple[Offer, ...], experience_price: in
             if reason := _copy_block_reason(board, name, target, copies):
                 skip(offer, reason)
                 continue
-            core_two = board.is_core(name) and not board.core_upgraded
+            core_two = board.is_core(name) and not board.core_upgraded_for(name)
             if not merging and open_bench < 2 and not (core_two and _spare_to_sell(board)):
                 skip(offer, "保留最后一格供调位，买入无法立即合成")
                 continue
