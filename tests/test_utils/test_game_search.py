@@ -64,7 +64,7 @@ def test_manifest_conflict_and_non_windows(tmp_path, monkeypatch):
     root = r"D:\Epic\TestInstall"
     path = root + r"\Game\StarRail.exe"
     for i in (1, 2):
-        (directory / f"{i}.item").write_text(json.dumps({"InstallLocation": root, "AppName": str(i)}))
+        (directory / f"{i}.item").write_text(json.dumps({"InstallLocation": root, "AppName": str(i)}), encoding="utf-8")
         assert search.epic_managed(path) == (i == 1)
     with pytest.raises(epic_install.EpicLaunchError):
         epic_install.find_epic_install(path)

@@ -426,7 +426,7 @@ def _choose(install, override, session):
             return chosen, {
                 "status": "manual",
                 "reason": "继续使用原位置的数据。要换到 userdata，请先停止小助手并备份，再按 "
-                          "assets/docs/Tutorial.md 导入。Termux 和 Docker 的挂载步骤见 "
+                          "assets/docs/Reference.md 的「数据保存在哪里」导入。Termux 和 Docker 的挂载步骤见 "
                           "assets/docs/Termux.md 和 assets/docs/Docker.md。",
             }
         return chosen, {"status": "unchanged"}

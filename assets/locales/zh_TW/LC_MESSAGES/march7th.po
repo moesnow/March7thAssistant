@@ -915,9 +915,9 @@ msgstr "ONNXRuntime（CPU）"
 msgid "启用自动修改分辨率并关闭自动 HDR"
 msgstr "啟用自動修改解析度並關閉自動 HDR"
 
-#: app/setting_interface.py:2468
-msgid "通过软件启动游戏会自动修改 1920x1080 分辨率并关闭自动 HDR，不影响手动启动游戏（支持国服和国际服）"
-msgstr "透過軟體啟動遊戲會自動修改 1920x1080 解析度並關閉自動 HDR，不影響手動啟動遊戲（支援陸服和國際服）"
+#: app/content/settings/game.py:95
+msgid "运行任务时尝试将游戏窗口调整至 1920×1080。小助手为任务启动游戏时关闭自动 HDR。"
+msgstr "執行任務時嘗試將遊戲視窗調整至 1920×1080。小助手為任務啟動遊戲時會關閉自動 HDR。"
 
 #: app/setting_interface.py:2473
 msgid "启用自动配置游戏路径"
@@ -12893,3 +12893,15 @@ msgstr "歡鬧廚房"
 #: app/tools_interface.py:136
 msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。需要管理员权限，运行期间请保持游戏窗口在前台"
 msgstr "自動完成「劇場版絨絨號：歡鬧廚房」：升級店鋪、營業到終局，再到神的甜品店營業一輪。需要系統管理員權限，執行期間請保持遊戲視窗在前景"
+
+#: module/docs/catalog.py:19
+msgid "功能与设置详解"
+msgstr "功能與設定詳解"
+
+#: module/search/setting_text.py:228
+msgid "按界面位置查找每个页面和设置的说明。"
+msgstr "按介面位置查詢每個頁面和設定的說明。"
+
+#: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
+msgid "那刻夏（A820）"
+msgstr "那刻夏（A820）"

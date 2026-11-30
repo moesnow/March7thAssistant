@@ -180,7 +180,7 @@ def test_tenth_page_wait_and_concurrent_write(game, monkeypatch):
     original_get = server.get
     def replace_local(url, *, timeout):
         if parse_qs(urlparse(url).query)["gacha_type"] == ["2"]:
-            before.write_text(json.dumps(concurrent))
+            before.write_text(json.dumps(concurrent), encoding="utf-8")
         return original_get(url, timeout=timeout)
     monkeypatch.setattr(fetch.requests, "get", replace_local)
     assert not update.update_records(store).success

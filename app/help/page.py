@@ -165,7 +165,9 @@ class DocPage(PageScrollArea):
     def openWebsite(self):
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        QDesktopServices.openUrl(QUrl(website_url(self.doc.id, self.currentAnchor(), self.doc.language)))
+        # The button sits above the title and scrolls away with it, so it is only reachable at the top of the page.
+        # A section link is copied with the # button beside its heading instead.
+        QDesktopServices.openUrl(QUrl(website_url(self.doc.id, "", self.doc.language)))
 
     def restyle(self):
         for text in self.findChildren(RichText):

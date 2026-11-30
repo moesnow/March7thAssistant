@@ -9,7 +9,7 @@ from urllib.parse import quote
 from module.localization import get_current_language
 from module.search.terms import normalize, query_terms, suggestions
 from .anchors import source_text
-from .catalog import SIDEBAR, source_for
+from .catalog import SEARCHABLE, source_for
 from .formats import releases, split_faq
 from .model import Heading, block_text
 from .reader import document_for
@@ -43,7 +43,7 @@ class HelpResults:
 
 
 def signatures(language=None):
-    sources = (source_for(m.id, language) for m in SIDEBAR)
+    sources = (source_for(m.id, language) for m in SEARCHABLE)
     return tuple((s, s.stamp) for s in sources)
 
 

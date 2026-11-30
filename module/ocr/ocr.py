@@ -333,6 +333,7 @@ class OCR:
                     ["sysctl", "-n", "machdep.cpu.brand_string"],
                     stderr=subprocess.DEVNULL,
                     text=True,
+                    encoding="locale",
                 ).strip()
                 if brand_string:
                     return brand_string.lower()
@@ -367,6 +368,7 @@ class OCR:
                             ["sysctl", "-n", sysctl_name],
                             stderr=subprocess.DEVNULL,
                             text=True,
+                            encoding="locale",
                         ).strip()
                     except Exception:
                         continue

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from module.accounts.login_records import RIGHT_BUTTONS, Line, LoginSwitch, find
+from module.accounts.login_records import RIGHT_BUTTONS, Line, LoginSwitch, find, with_zoomed, zoom_areas
 from module.automation import auto
 from module.logger import log
 from module.ocr import ocr
@@ -11,6 +11,7 @@ from utils.pause import pause_ctl
 DESIGN_WIDTH = 1920
 # 选中的单选框是实心黄点，没选中只有灰色圆圈。
 YELLOW_RATIO = 0.08
+ZOOM = 2  # 号码区域放大到设计分辨率的两倍再认
 SCREENS = {
     "title": "标题页",
     "logout_dialog": "登出弹窗",
@@ -39,9 +40,24 @@ def frame():
     for box, (text, _confidence) in auto.ocr_result or []:
         (x1, y1), (x2, y2) = auto.calculate_text_position(box, True)
         lines.append(Line(text, x1 / k, y1 / k, (x2 - x1) / k, (y2 - y1) / k))
+    for area in zoom_areas(lines):
+        lines = with_zoomed(lines, area, _read_zoomed(area, k, factor))
     if not (find(lines, "登出", RIGHT_BUTTONS, exact=True) or find(lines, "登入", RIGHT_BUTTONS, exact=True)):
         lines.extend(_right_buttons(k, factor))
     return lines
+
+
+def _read_zoomed(area, k, factor):
+    """把一块区域放大到设计分辨率的两倍再认，和窗口大小无关。原尺寸下号码偶尔被吞掉星号旁边的数字。"""
+    scale = k * factor
+    left, top, width, height = (round(value * scale) for value in area)
+    image = auto.screenshot.crop((left, top, left + width, top + height))
+    image = image.resize((area[2] * ZOOM, area[3] * ZOOM))
+    found = []
+    for box, (text, _confidence) in ocr.recognize_multi_lines(np.array(image)) or []:
+        (x1, y1), (x2, y2) = box[0], box[2]
+        found.append(Line(text, area[0] + x1 / ZOOM, area[1] + y1 / ZOOM, (x2 - x1) / ZOOM, (y2 - y1) / ZOOM))
+    return found
 
 
 def _right_buttons(k, factor):

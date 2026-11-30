@@ -122,6 +122,7 @@ def test_external_config_reload_applies_theme_and_updates_setting(window, monkey
     assert window.settingInterface.themeCard.comboBox.currentData() == 'dark'
 
 
+@pytest.mark.full_window
 def test_overview_refresh_allows_window_to_apply_external_settings(qtbot, tmp_path, request, monkeypatch):
     from module import notification
 

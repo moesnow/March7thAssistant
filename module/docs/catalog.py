@@ -17,11 +17,13 @@ class Manual:
 SIDEBAR = (
     Manual("Tutorial", "使用教程", "FIF.BOOK_SHELF"),
     Manual("FAQ", "常见问题", "FIF.HELP", "faq"),
+    Manual("Reference", "功能与设置详解", "UiIcon.LIST"),
     Manual("Background", "后台运行", "FIF.GAME"),
     Manual("Workflow", "流程编排", "FIF.CODE"),
-    Manual("TasksTable", "每日实训对照表", "UiIcon.CLIPBOARD_TASK", "table"),
     Manual("Changelog", "更新日志", "FIF.UPDATE", "changelog"),
 )
+# Searched like the listed manuals, but too niche for the document list; opened from links.
+SEARCHABLE = (*SIDEBAR, Manual("TasksTable", "每日实训对照表", "UiIcon.CLIPBOARD_TASK", "table"))
 RELATED = (
     Manual("Android", "安卓版教程", "FIF.PHONE"),
     Manual("Agent", "AI 助手", "FIF.ROBOT"),
@@ -30,7 +32,7 @@ RELATED = (
     Manual("Termux", "Termux 安卓部署", "FIF.COMMAND_PROMPT"),
     Manual("Shizuku", "Shizuku 激活教程", "FIF.PHONE"),
 )
-DOCUMENTS = {manual.id: manual for manual in (*SIDEBAR, *RELATED)}
+DOCUMENTS = {manual.id: manual for manual in (*SEARCHABLE, *RELATED)}
 
 
 @dataclass(frozen=True, slots=True)

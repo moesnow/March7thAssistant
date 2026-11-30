@@ -91,7 +91,7 @@ runpy.run_path(entry, run_name="__main__")
     script = CONFIG_LOADER + script
     result = subprocess.run(
         [sys.executable, "-c", script, str(ROOT), str(entry), str(frozen), json.dumps(startup_args)],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
+        cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
     )
     assert result.returncode == 0, result.stderr
     expected_disk = "direct" if expected_readonly else "epic"
@@ -111,6 +111,6 @@ print(json.dumps(config.get_value("game_launch_method")))
 """
     result = subprocess.run(
         [sys.executable, "-c", reader, str(ROOT)], cwd=tmp_path, env=env,
-        capture_output=True, text=True, check=True, timeout=30,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=30,
     )
     assert json.loads(result.stdout) == expected_disk

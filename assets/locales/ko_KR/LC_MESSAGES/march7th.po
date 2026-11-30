@@ -919,9 +919,9 @@ msgstr "ONNXRuntime (CPU)"
 msgid "启用自动修改分辨率并关闭自动 HDR"
 msgstr "자동 해상도 변경 및 자동 HDR 끄기 활성화"
 
-#: app/setting_interface.py:2468
-msgid "通过软件启动游戏会自动修改 1920x1080 分辨率并关闭自动 HDR，不影响手动启动游戏（支持国服和国际服）"
-msgstr "소프트웨어로 게임 시작 시 1920x1080 및 자동 HDR 끄기 적용. 수동 실행 시 영향 없음 (중국/글로벌 서버 지원)"
+#: app/content/settings/game.py:95
+msgid "运行任务时尝试将游戏窗口调整至 1920×1080。小助手为任务启动游戏时关闭自动 HDR。"
+msgstr "작업 실행 시 게임 창을 1920×1080으로 조정합니다. 어시스턴트가 게임을 시작할 때 자동 HDR을 끕니다."
 
 #: app/setting_interface.py:2473
 msgid "启用自动配置游戏路径"
@@ -13021,3 +13021,15 @@ msgstr "왁자지껄 주방"
 #: app/tools_interface.py:136
 msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。需要管理员权限，运行期间请保持游戏窗口在前台"
 msgstr "이벤트 「왁자지껄 주방」을 자동으로 진행합니다: 매장 업그레이드, 최종 단계까지 영업, 마지막으로 「신의 디저트 가게」에서 한 번 영업합니다. 관리자 권한이 필요하며, 실행 중에는 게임 창을 맨 앞에 두세요"
+
+#: module/docs/catalog.py:19
+msgid "功能与设置详解"
+msgstr "기능 및 설정 상세"
+
+#: module/search/setting_text.py:228
+msgid "按界面位置查找每个页面和设置的说明。"
+msgstr "화면 배치 순서대로 각 페이지와 설정의 설명을 찾을 수 있습니다."
+
+#: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
+msgid "那刻夏（A820）"
+msgstr "아낙사 (A820)"

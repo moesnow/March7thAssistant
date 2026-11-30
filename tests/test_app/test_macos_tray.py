@@ -112,7 +112,7 @@ def test_native_tray_handles_system_events_and_keeps_menu_actions():
     environment = dict(os.environ, QT_QPA_PLATFORM="cocoa")
     result = subprocess.run(
         [sys.executable, "-c", source], cwd=Path(__file__).resolve().parents[2],
-        env=environment, capture_output=True, text=True, timeout=30,
+        env=environment, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "native tray regression passed" in result.stdout

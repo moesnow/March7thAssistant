@@ -1,6 +1,22 @@
+from pathlib import Path
+
 import pytest
 
 from module import localization
+
+# 会新建真实主窗口的夹具。用到它们的用例自动加上 full_window 标记：
+# CI 在 Windows 上把这类用例单独分一台机器跑，在 macOS 上不跑（见 .github/workflows/8.test.yml）。
+# 在用例里直接构造 MainWindow 或用 request.getfixturevalue 取这些夹具时，请给用例手动加 @pytest.mark.full_window；
+# 断言里有 macOS 专有分支的整窗用例再加 @pytest.mark.macos，macOS CI 仍会跑它。
+FULL_WINDOW_FIXTURES = frozenset({"window", "main_window", "exit_window"})
+
+
+@pytest.hookimpl(tryfirst=True)  # 要赶在 -m 按标记筛选之前
+def pytest_collection_modifyitems(items):
+    here = Path(__file__).parent
+    for item in items:
+        if here in item.path.parents and FULL_WINDOW_FIXTURES.intersection(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.full_window)
 
 
 @pytest.fixture(scope="package", autouse=True)
@@ -11,6 +27,19 @@ def _use_compiled_locales(compiled_locales):
         localization.load_language(language)
         yield
     localization.load_language(language)
+
+
+@pytest.fixture(autouse=True)
+def _system_animations_enabled(monkeypatch):
+    """「显示动画」跟随 Windows 系统设置，CI 机器和开发机可能不同，测试里一律按开启处理。
+
+    要测关闭动画的用例，在用例里再 monkeypatch 对应模块的 animations_enabled。
+    """
+    from app.overview import greeting, style
+    from app.run import stepper
+    from app.setup import dialog
+    for module in (style, greeting, stepper, dialog):
+        monkeypatch.setattr(module, "animations_enabled", lambda: True)
 
 
 @pytest.fixture

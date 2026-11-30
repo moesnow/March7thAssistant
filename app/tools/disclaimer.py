@@ -39,7 +39,7 @@ a {
         else:
             path = os.path.join(os.path.expanduser("~"),base64.b64decode("Lm1hcmNoN3RoYXNzaXN0YW50L2Rpc2NsYWltZXI=").decode("utf-8"))
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, 'a').close()
+        open(path, 'a', encoding='utf-8').close()
     except Exception as e:
         # 用户已经确认，保存失败不退出：直接退出时用户只会看到一次没有日志的闪退
         log.error(f"保存免责声明确认状态失败：{e}\n{traceback.format_exc()}")

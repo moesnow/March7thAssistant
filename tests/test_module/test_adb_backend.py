@@ -445,7 +445,7 @@ def test_desktop_adb_reports_persistent_sleep_without_launching_game(adb, s1, mo
     s1.interactive = False
     fake.wake_effective = False
     monkeypatch.setattr(transport, "_WAKE_TIMEOUT_SECONDS", 0.05, raising=False)
-    with pytest.raises(transport.AdbError, match="未能唤醒") as error:
+    with pytest.raises(transport.AdbError) as error:
         controller.start_game_process()
     assert error.value.code == "wake_timeout"
     assert len(fake.wake_inputs) == 1
@@ -658,8 +658,9 @@ def test_watchdog_blocks_input_until_recovered_and_stops_on_manual_login(adb, s1
 
     s1.event("manual_action_required", display_id=0)
     assert controller.get_runtime_status().error_code == "manual_action_required"
-    with pytest.raises(transport.AdbError, match="手动登录"):
+    with pytest.raises(transport.AdbError) as error:
         controller.capture_frame()
+    assert error.value.code == "manual_action_required"
 
 
 def test_emulator_network_address_uses_display_zero_and_checks_actual_orientation(adb, s1):
@@ -882,8 +883,9 @@ def test_windows_adb_resolution_prefers_existing_tools(monkeypatch, tmp_path):
     pending = transport.managed_adb_directory() / ".download-test" / "platform-tools" / "adb.exe"
     pending.parent.mkdir(parents=True)
     pending.touch()
-    with pytest.raises(transport.AdbError, match="未找到 adb"):
+    with pytest.raises(transport.AdbError) as error:
         transport.resolve_adb_path()
+    assert error.value.code == "adb_not_found"
 
     cached.parent.mkdir()
     cached.touch()

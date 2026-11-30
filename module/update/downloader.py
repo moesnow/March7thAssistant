@@ -512,6 +512,7 @@ class Downloader:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="locale",
             creationflags=_creationflags(),
         )
         self._set_active_process(process)

@@ -155,12 +155,12 @@ def test_new_window_protocol_for_all_targets(monkeypatch):
 
 def test_search_document_anchors_reach_the_reader_protocol():
     from unittest.mock import Mock
-    from module.docs.catalog import SIDEBAR, source_for
+    from module.docs.catalog import SEARCHABLE, source_for
     from module.docs.reader import resolve_anchor
     from module.search.documents import heading_pairs
     page = Mock()
     window = SimpleNamespace(helpInterface=page, switchTo=Mock())
-    for manual in SIDEBAR:
+    for manual in SEARCHABLE:
         source = source_for(manual.id)
         for heading, _ in heading_pairs(manual.id):
             assert navigate(window, f"doc:{manual.id}#{heading.anchor}")
@@ -168,35 +168,37 @@ def test_search_document_anchors_reach_the_reader_protocol():
             assert resolve_anchor(source, heading.anchor) == heading.anchor
 
 
-@pytest.mark.parametrize("backend, profile, strategy", [
-    ("local", "pc_1080", "retired"), ("cloud", "pc_1080", "default"), ("adb", "touch_720", "default"),
-])
-def test_every_settings_link_respects_visibility_and_highlights(host, qtbot, monkeypatch, backend, profile, strategy):
+def test_every_settings_link_respects_visibility_and_highlights(host, qtbot):
+    """三种运行方式依次切换，共用一个主窗口，与用户在设置里改运行方式时一样。"""
     from app.content.visibility import setting_visible
     from module.config import cfg
     from module.settings_registry import SETTINGS
-    old = cfg.config.copy()
-    cfg.config.update(control_backend=backend, ui_profile=profile, currencywars_strategy=strategy)
-    cfg._notify_changes(old, reloaded=True)
-    host.taskInterface.refresh()
-    for item in SETTINGS:
-        visible = setting_visible(item)
-        assert host.navigate("setting:" + item.id) == visible, item.id
-        if not visible:
-            continue
-        if item.page == "run":
-            assert host.logInterface.page() == "schedule"
-            continue
-        elif item.page in host.settingInterface.pages:
-            page = host.settingInterface.pages[item.page]
-            target = page.target(item)
-        else:
-            page = host.taskInterface.pages[item.page]
-            target = host.taskInterface._target(page, item)
-        QApplication.processEvents()
-        target = getattr(target, "card", target)
-        assert any(mark.isVisibleTo(host) for mark in target.findChildren(
-            _CardHighlight, options=Qt.FindChildOption.FindDirectChildrenOnly)), item.id
+    for backend, profile, strategy in (
+        ("local", "pc_1080", "retired"), ("cloud", "pc_1080", "default"), ("adb", "touch_720", "default"),
+    ):
+        old = cfg.config.copy()
+        cfg.config.update(control_backend=backend, ui_profile=profile, currencywars_strategy=strategy)
+        cfg._notify_changes(old, reloaded=True)
+        host.taskInterface.refresh()
+        for item in SETTINGS:
+            case = f"{backend}: {item.id}"
+            visible = setting_visible(item)
+            assert host.navigate("setting:" + item.id) == visible, case
+            if not visible:
+                continue
+            if item.page == "run":
+                assert host.logInterface.page() == "schedule", case
+                continue
+            elif item.page in host.settingInterface.pages:
+                page = host.settingInterface.pages[item.page]
+                target = page.target(item)
+            else:
+                page = host.taskInterface.pages[item.page]
+                target = host.taskInterface._target(page, item)
+            QApplication.processEvents()
+            target = getattr(target, "card", target)
+            assert any(mark.isVisibleTo(host) for mark in target.findChildren(
+                _CardHighlight, options=Qt.FindChildOption.FindDirectChildrenOnly)), case
 
 
 def test_about_search_and_stable_links_highlight_header_and_home_button(host, qtbot):

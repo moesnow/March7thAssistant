@@ -369,7 +369,13 @@ class TestStrictRules:
 
     @pytest.mark.parametrize("fault", ["missing", "syntax", "write", "unreadable", "wrong_translation", "tempdir"])
     def test_cli_check_reports_catalog_failure(self, catalogs, monkeypatch, capsys, fault):
+        import tools.i18n as i18n
         from tools.i18n.__main__ import main
+
+        # 只校验上面这套临时目录，不再扫描整个仓库的源码和文档（每个用例省下几秒）。
+        monkeypatch.setattr(i18n, "collect_code_literals", lambda: (set(), set(), 0))
+        monkeypatch.setattr(i18n, "collect_code_extras", lambda: (set(), {}, {}))
+        monkeypatch.setattr(i18n, "check_docs", lambda *_: [])
 
         source = catalogs.po_path("en_US")
         if fault == "missing":

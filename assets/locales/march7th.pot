@@ -3123,8 +3123,8 @@ msgstr ""
 msgid "启用自动修改分辨率并关闭自动 HDR"
 msgstr ""
 
-#: app/setting_interface.py:2468
-msgid "通过软件启动游戏会自动修改 1920x1080 分辨率并关闭自动 HDR，不影响手动启动游戏（支持国服和国际服）"
+#: app/content/settings/game.py:95
+msgid "运行任务时尝试将游戏窗口调整至 1920×1080。小助手为任务启动游戏时关闭自动 HDR。"
 msgstr ""
 
 #: app/setting_interface.py:2473
@@ -12676,4 +12676,16 @@ msgstr ""
 
 #: app/tools_interface.py:136
 msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。需要管理员权限，运行期间请保持游戏窗口在前台"
+msgstr ""
+
+#: module/docs/catalog.py:19
+msgid "功能与设置详解"
+msgstr ""
+
+#: module/search/setting_text.py:228
+msgid "按界面位置查找每个页面和设置的说明。"
+msgstr ""
+
+#: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
+msgid "那刻夏（A820）"
 msgstr ""

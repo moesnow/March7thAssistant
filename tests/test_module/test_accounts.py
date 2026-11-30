@@ -229,7 +229,7 @@ def test_snapshot_validation(case):
         "truncated": b"invalid",
         "nul": (text + "\0").encode("utf-16"),
     }[case]
-    with pytest.raises(snapshots.SnapshotError, match="损坏") as error:
+    with pytest.raises(snapshots.SnapshotError) as error:
         snapshots.snapshot_server(bad, A)
     assert error.value.reason == "invalid_snapshot"
 
@@ -406,6 +406,16 @@ def test_identity_mismatch_blocks_writes(config, store, monkeypatch, task):
     with pytest.raises(runtime.AccountError):
         config.set_value("already_used_codes", ["fake"])
     assert not store.read(B, "state.yaml")
+
+
+def test_unknown_or_ambiguous_name_is_not_resolved():
+    rows = [{"uid": A, "name": "虚构甲"}, {"uid": B, "name": "虚构乙"}, {"uid": "100000999", "name": "虚构乙"}]
+    assert runtime.resolve({"accounts": rows}, A) is rows[0]
+    assert runtime.resolve({"accounts": rows}, "虚构甲") is rows[0]
+    for selector in ("不存在的虚构名称", "虚构乙"):
+        with pytest.raises(runtime.AccountError) as error:
+            runtime.resolve({"accounts": rows}, selector)
+        assert error.value.reason == "account_not_found" and error.value.exit_code == 2
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")

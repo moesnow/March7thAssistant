@@ -1310,7 +1310,7 @@ class RunController(QObject):
                     while stack:
                         p = stack.pop()
                         try:
-                            out = sp.run(['pgrep', '-P', str(p)], capture_output=True, text=True, timeout=2)
+                            out = sp.run(['pgrep', '-P', str(p)], capture_output=True, text=True, encoding='locale', timeout=2)
                         except Exception:
                             out = None
                         if out and out.stdout:
@@ -1603,8 +1603,9 @@ class RunController(QObject):
         字符串 0 条能通过 UTF-8 校验），所以 UTF-8 优先对老的 GBK 子进程也安全 —— 它们会落到
         下面的系统编码兜底，显示照旧正常。
         """
-        # 获取系统默认编码（根据「非 Unicode 程序的语言」设置），仅作兜底
-        system_encoding = locale.getpreferredencoding(False)
+        # 获取系统默认编码（根据「非 Unicode 程序的语言」设置），仅作兜底。
+        # getencoding 不受 UTF-8 模式影响，老式子进程按 ANSI 代码页输出时照样能解开。
+        system_encoding = locale.getencoding()
         decoded = None
 
         # 优先尝试 UTF-8

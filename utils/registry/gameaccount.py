@@ -44,7 +44,7 @@ def _full_reg_path(game_path=None):
 
 
 def _run_reg(*args):
-    result = subprocess.run(["reg", *args], capture_output=True, text=True, errors="replace", timeout=15)
+    result = subprocess.run(["reg", *args], capture_output=True, text=True, encoding="locale", errors="replace", timeout=15)
     if result.returncode:
         raise OSError(f"注册表操作失败（错误码 {result.returncode}）：{result.stderr.strip()}")
 

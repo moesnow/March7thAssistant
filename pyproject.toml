@@ -93,3 +93,13 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 addopts = "-v --tb=short"
+markers = [
+    "full_window: 用例会新建真实的主窗口（CI 在 Windows 上单独分一台机器跑，在 macOS 上不跑）",
+    "macos: 断言里有 macOS 专有的分支，即使是整窗测试也在 macOS CI 上跑",
+]
+filterwarnings = [
+    # 设置 PYTHONWARNDEFAULTENCODING=1 时，漏写 encoding 的文本读写会发出 EncodingWarning（CI 默认设置）。
+    # 项目自己的代码一律当作错误，第三方库的不管。
+    "ignore::EncodingWarning",
+    "error::EncodingWarning:(app|module|tasks|utils|tools|tests)(\\.|$)",
+]

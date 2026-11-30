@@ -12,6 +12,7 @@ on:
       - "requirements.txt"
       - "pyproject.toml"
       - "uv.lock"
+      - ".github/workflows/8.test.yml"
 
   pull_request:
     branches:
@@ -23,31 +24,80 @@ on:
       - "requirements.txt"
       - "pyproject.toml"
       - "uv.lock"
+      - ".github/workflows/8.test.yml"
+
+# 同一分支或 PR 又有新提交时取消还没跑完的旧运行，只看最新一次的结果。
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  i18n:
+    name: Translation catalogs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          version: "0.13.0"
+          python-version: "3.14.8"
+          enable-cache: true
+          cache-python: true
+          prune-cache: false
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Check translation catalogs
+        run: uv run python -m tools.i18n check
+
   test:
-    name: Test (${{ matrix.os }}, ${{ matrix.arch }})
+    name: Test (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows
-            arch: x86
+          # Windows 最慢，分三台机器并行。每台机器仍按顺序跑，不会因为同机并发带来计时误差。
+          # full_window 标记见 tests/test_app/conftest.py：用例会新建真实的主窗口。
+          - name: windows, full window
+            os: windows
             runner: windows-latest
-            python-version: "3.14.8"
-          - os: macos
-            arch: arm64
+            pytest-args: tests/test_app -m full_window
+          - name: windows, app
+            os: windows
+            runner: windows-latest
+            pytest-args: tests/test_app tests/test_utils -m "not full_window"
+          - name: windows, core
+            os: windows
+            runner: windows-latest
+            pytest-args: tests --ignore=tests/test_app --ignore=tests/test_utils
+          # macOS 没有发行包、只能源码运行，不跑整窗测试：其中与平台无关的界面逻辑由 Windows 和 Linux 覆盖，
+          # 含 macOS 专有分支的整窗用例标了 macos，照常跑。
+          - name: macos
+            os: macos
             runner: macos-latest
-            python-version: "3.14.8"
-          - os: linux
-            arch: x86
+            pytest-args: tests -m "not full_window or macos"
+          # Linux 只跑 x86：ARM64 只用于 Docker 镜像，纯 Python 逻辑与 x86 相同；
+          # 依赖在 ARM64 上能否安装和加载由 13.check_arm64_dependencies.yml 在依赖变化时检查。
+          - name: linux, app
+            os: linux
             runner: ubuntu-latest
-            python-version: "3.14.8"
-          - os: linux
-            arch: arm64
-            runner: ubuntu-24.04-arm
-            python-version: "3.14.8"
+            pytest-args: tests/test_app
+          - name: linux, core
+            os: linux
+            runner: ubuntu-latest
+            pytest-args: tests --ignore=tests/test_app
+
+    env:
+      # 漏写 encoding 时发出 EncodingWarning，pyproject.toml 把项目代码里的这类警告当作错误，
+      # 这样 CI 的 Windows（cp1252）和中文 Windows（cp936）不会出现「只在一边失败」。
+      PYTHONWARNDEFAULTENCODING: "1"
+      # 翻译目录由上面的 i18n 作业检查一次，这里不再重复；顺便列出最慢的用例，便于发现变慢的测试。
+      PYTEST_ADDOPTS: --durations=20 --deselect tests/test_module/test_i18n_catalog.py::TestCatalogs::test_check_no_error
 
     steps:
       - name: Checkout code
@@ -63,7 +113,7 @@ jobs:
         uses: astral-sh/setup-uv@v8.1.0
         with:
           version: "0.13.0"
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.14.8"
           enable-cache: true
           cache-python: true
           prune-cache: false
@@ -71,15 +121,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --group dev
 
-      - name: Check translation catalogs
-        run: uv run python -m tools.i18n check
-
       - name: Run tests (Linux, offscreen)
         if: matrix.os == 'linux'
         env:
           QT_QPA_PLATFORM: offscreen
-        run: uv run pytest tests/ -v --tb=short
+        run: uv run pytest ${{ matrix.pytest-args }}
 
       - name: Run tests (Windows and macOS)
         if: matrix.os != 'linux'
-        run: uv run pytest tests/ -v --tb=short
+        run: uv run pytest ${{ matrix.pytest-args }}

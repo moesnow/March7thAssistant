@@ -5,9 +5,11 @@
 | 方式 | 适用 | 对你的键鼠 | 配置难度 |
 |------|------|-----------|---------|
 | Windows 后台模式（推荐） | Windows 本地游戏 | 点击时短暂借用鼠标，完成后归还 | 设置里切换即可 |
+| [桌面分身](/assets/docs/DesktopTwin.md)（实验性） | Windows 专业版、企业版的本地游戏 | 不占用 | 工具箱里打开，需要账户登录密码 |
 | 云·星穹铁道 | 云游戏 | 不占用 | 设置里开启 |
-| 桌面分身（实验性） | Windows 专业版、企业版的本地游戏 | 不占用 | 工具箱里打开，需要账户登录密码 |
-| 远程本地多用户桌面（进阶） | Windows 本地游戏 | 不占用当前桌面 | 需要修改系统组件 |
+| 远程本地多用户桌面（不推荐） | Windows 本地游戏 | 不占用当前桌面 | 需要给系统打补丁，已被桌面分身取代 |
+
+一般用 Windows 后台模式就够了。需要完全不占用键鼠时，请使用 [桌面分身](/assets/docs/DesktopTwin.md)，开启步骤、窗口操作和常见问题都在它的独立页面里。
 
 ## Windows 后台模式（推荐）
 
@@ -70,9 +72,11 @@ background_mouse_protection: false
 
 开启 `云·星穹铁道` 后，清体力、每日实训、货币战争、差分宇宙等任务不再要求固定窗口，支持后台运行，也可以开启无窗口模式；锄大地和模拟宇宙仍需要保持前台全屏。
 
-云游戏不依赖本机游戏窗口，也可以在 macOS、Linux、[Docker](/assets/docs/Docker.md) 和 [Termux 安卓](/assets/docs/Termux.md) 上运行，开启方式见 [使用教程](/assets/docs/Tutorial.md)。云游戏保持单账号运行。
+云游戏不依赖本机游戏窗口，也可以在 macOS、Linux、[Docker](/assets/docs/Docker.md) 和 [Termux 安卓](/assets/docs/Termux.md) 上运行，开启方式见 [功能与设置详解](/assets/docs/Reference.md#云·星穹铁道) 的「云·星穹铁道」。云游戏保持单账号运行。
 
 ## 桌面分身（实验性）
+
+开启步骤、窗口操作和常见问题见 [桌面分身](/assets/docs/DesktopTwin.md) 的独立页面，这里只做简要介绍。
 
 在 `工具箱 → 桌面分身` 中点“打开”，小助手会用你的 Windows 账户在这台电脑上再登录一个独立的桌面，游戏和小助手在里面以前台模式运行，画面显示在一个窗口中。任务运行时不占用你的鼠标、键盘和当前窗口；分身窗口可以隐藏或最小化，不影响任务。它使用 Windows 自带的本地子会话，不需要像远程本地多用户桌面那样给系统打补丁。
 
@@ -82,39 +86,21 @@ background_mouse_protection: false
 
 桌面分身沿用已登录账号的任务方案和完成状态。要管理快照、切换登录或按顺序轮流运行，请回到 Windows 主桌面。
 
-开启步骤、窗口操作和常见问题见 [桌面分身](/assets/docs/DesktopTwin.md)。
+## 远程本地多用户桌面（不推荐）
 
-## 远程本地多用户桌面（进阶）
+> 有了[桌面分身](/assets/docs/DesktopTwin.md)以后，一般不再需要这种方式，不建议新用户使用。它要给系统打补丁，让同一台电脑能同时登录多个用户。配置复杂，Windows 更新后补丁常常失效，打过补丁的系统还可能用不了桌面分身。以前推荐的第三方教程已经失效，本节仅供已经在用这种方式的用户参考。
 
-> 在同一台电脑上（不需要第二台电脑）通过本机远程桌面再登录一个 Windows 用户会话，让游戏和小助手在那个会话里以前台模式运行，完全不占用你当前桌面的键鼠。需要给系统打补丁以允许多用户同时登录，配置较复杂，系统更新后补丁也可能失效。一般情况下建议优先使用 Windows 后台模式；需要完全不占用键鼠时，可以先试试不用打补丁的[桌面分身](/assets/docs/DesktopTwin.md)。
-
- * 模拟器运行拥有卡顿，性能消耗大等诸多缺点，在电脑上直接运行的性能消耗要小于模拟器
- * 我们推荐使用 Windows 自带的远程桌面服务
- * Windows 开启远程桌面多用户教程：
-   * [详细教程 by_Rin](https://www.bilibili.com/read/cv24286313/)（⭐推荐⭐）
-   * [RDPWrap 方法](https://blog.sena.moe/win10-multiple-RDP/)
-   * [修改文件方法](https://www.wyr.me/post/701)
- * [详细教程 by_Rin](https://www.bilibili.com/read/cv24286313/) 中所有相关文件：[下载链接](https://github.com/CHNZYX/asu_version_latest/releases/download/RDP/LocalRemoteDesktop1.191_by_lin.zip)
-   * 备用链接
-     * [百度网盘](https://pan.baidu.com/s/13aoll4n1gmKlPT9WwNYeEw?pwd=jbha) 提取码：jbha
-     * [GitHub镜像](https://github.kotori.top/https://github.com/CHNZYX/asu_version_latest/releases/download/RDP/LocalRemoteDesktop1.191_by_lin.zip)
+做法是在同一台电脑上，通过本机远程桌面再登录一个 Windows 用户会话，让游戏和小助手在那个会话里以前台模式运行，完全不占用你当前桌面的键鼠。
 
 小助手在远程会话里运行时，请保持远程桌面连接，不要断开会话。默认情况下，远程桌面窗口最小化后远程会话会停止绘制画面，可能导致截图失败；需要最小化时，可在你当前用户的注册表 `HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client` 下新建 DWORD 值 `RemoteDesktop_SuppressWhenMinimized`，数据设为 `2`，然后重新打开远程桌面连接。
 
 ### 对于 Windows 11 用户
 
-在 [详细教程 by_Rin](https://www.bilibili.com/read/cv24286313/) 中提到的 `SuperRDP` 软件可能已无法使用，建议改用 [TermsrvPatcher](https://github.com/fabianosrc/TermsrvPatcher)。如果你在国内使用，可以通过备用链接下载：[蓝奏云](https://wwsj.lanzout.com/i4V8u2np8dna)。
+多用户同时登录的补丁可以使用 [TermsrvPatcher](https://github.com/fabianosrc/TermsrvPatcher)，国内可以从 [蓝奏云](https://wwsj.lanzout.com/i4V8u2np8dna) 下载备份。下载并解压后，找到 `TermsrvPatcher.ps1`，右键选择“运行”，脚本会自动完成修改。
 
-**注意：** 此方法仅实现了[详细教程 by_Rin](https://www.bilibili.com/read/cv24286313/)中`4. 多用户同时登陆补丁`的功能，其余步骤请继续按照原教程进行。
+想手动修改系统文件，可以参考 [修改文件方法](https://www.wyr.me/post/701)。其中部分操作在 Windows 11 上不适用，需要改用下面的字符串：
 
-**使用方法：**
+- **搜索的字符串（正则）：** `39 81 3C 06 00 00 0F (?:[0-9A-F]{2} ){4}00`（实际仅需搜索 `39 81 3C 06 00 00 0F`，再确认后面两个十六进制数符合正则）
+- **替换为：** `8B 81 38 06 00 00 39 81 3C 06 00 00 75`
 
-1. 使用 `git clone` 克隆仓库，或直接下载压缩包。
-2. 下载完成后，解压压缩包，找到 `TermsrvPatcher.ps1` 文件，右键点击选择“运行”，脚本将自动完成所有操作。
-
-此外，如果你希望手动修改文件，可以参考博客文章：[修改文件方法](https://www.wyr.me/post/701)。不过需要注意的是，该博客中的部分操作在 Windows 11 上可能不适用，具体如下：
-
-- **在 Windows 11 中需搜索的字符串（正则）：**
-   `39 81 3C 06 00 00 0F (?:[0-9A-F]{2} ){4}00`（实际操作中，仅需搜索`39 81 3C 06 00 00 0F`即可，剩下的两个16进制数符合正则表达式再进行修改）
-- **替换为的字符串：**
-   `8B 81 38 06 00 00 39 81 3C 06 00 00 75`
+装过这类补丁后想改用桌面分身，请先用原工具的卸载或恢复功能还原 Windows 原生远程桌面服务，详见 [桌面分身](/assets/docs/DesktopTwin.md) 的常见问题。

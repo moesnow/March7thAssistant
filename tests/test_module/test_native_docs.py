@@ -11,7 +11,7 @@ import markdown
 import pytest
 
 from module.docs import reader
-from module.docs.catalog import DOCUMENTS, RELATED, SIDEBAR, current_version, source_for, website_url
+from module.docs.catalog import DOCUMENTS, RELATED, SEARCHABLE, SIDEBAR, current_version, source_for, website_url
 from module.docs.formats import release_for_anchor, split_faq, version_content
 from module.docs.links import classify_link
 from module.docs.markup import list_indentation
@@ -26,6 +26,7 @@ from module.localization.languages import LANGS
 from module.navigation import parse_link
 from module.search.documents import heading_pairs
 from module.settings_registry import SETTINGS, find_setting
+from tools.i18n import DOC_BASES, ZH_TW_DOC_BASES
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "tests/fixtures/docs/reader.md"
@@ -65,12 +66,15 @@ def literal(block):
     return block_text(block)
 
 
-@pytest.mark.parametrize("manual", SIDEBAR, ids=lambda m: m.id)
+@pytest.mark.parametrize("manual", SEARCHABLE, ids=lambda m: m.id)
 @pytest.mark.parametrize("lang", LANGS)
 def test_every_visible_character_and_phase3_anchor(manual, lang):
     doc = load_document(manual.id, lang)
     source = doc.path.read_text(encoding="utf-8-sig")
-    assert doc.language == lang and doc.path.is_absolute() and doc.title and not doc.degraded
+    # Manuals kept only in Simplified and Traditional Chinese fall back to Simplified Chinese elsewhere.
+    translated = lang == "zh_CN" or manual.id in DOC_BASES or lang == "zh_TW" and manual.id in ZH_TW_DOC_BASES
+    assert doc.language == (lang if translated else "zh_CN")
+    assert doc.path.is_absolute() and doc.title and not doc.degraded
     assert not doc.broken_links
     # Structural whitespace is flexible; letters, punctuation, symbols and repeated text must match in order.
     oracle = VisibleHTML()
@@ -103,13 +107,15 @@ def test_every_visible_character_and_phase3_anchor(manual, lang):
         assert len(faq.questions) == len(doc.toc) == sum(level == 3 for level, _ in legacy.headings)
         assert faq.intro and not any(q.title.startswith(("Q:", "Q：")) for q in faq.questions)
         assert not any(block_text(q.blocks[0]).startswith(("A:", "A：")) for q in faq.questions)
-    if lang != "zh_CN" and doc.id != "TasksTable":
+    if doc.language != "zh_CN" and doc.id != "TasksTable":
         assert doc.blocks[1].kind == "declaration"
 
 
 def test_catalog_language_fallback_and_help_actions(isolated_layout):
-    assert [m.id for m in SIDEBAR] == ["Tutorial", "FAQ", "Background", "Workflow", "TasksTable", "Changelog"]
-    assert SIDEBAR[4].name == "每日实训对照表"
+    assert [m.id for m in SIDEBAR] == ["Tutorial", "FAQ", "Reference", "Background", "Workflow", "Changelog"]
+    # The daily training table is searched and linked, but not listed.
+    assert [m.id for m in SEARCHABLE] == [*(m.id for m in SIDEBAR), "TasksTable"]
+    assert SEARCHABLE[-1].name == "每日实训对照表" and SEARCHABLE[-1].kind == "table"
     sidebar = Path("assets/docs/_sidebar.md").read_text(encoding="utf-8")
     for m in RELATED:
         assert f"[{m.name}](/assets/docs/{m.id}.md)" in sidebar
@@ -190,9 +196,13 @@ def test_table_status_annotations_keep_text_styles_and_links(tmp_path):
 @pytest.mark.parametrize("raw,kind,target", [
     ("/assets/docs/Android.md", "doc", "doc:Android"), ("./FAQ.md", "doc", "doc:FAQ"),
     ("FAQ_en_US.md", "doc", "doc:FAQ"), ("doc:FAQ", "doc", "doc:FAQ"),
-    ("Tutorial.md#定时运行", "doc", "doc:Tutorial#定时运行"), ("#运行前准备", "doc", "doc:Tutorial#运行前准备"),
-    ("#/assets/docs/Tutorial?id=副本类型-副本名称", "doc", "doc:Tutorial#副本类型--副本名称"),
-    ("https://m7a.top/docs/#/assets/docs/Tutorial_en_US?id=before-you-run", "doc", "doc:Tutorial#运行前准备"),
+    ("Tutorial.md#每天自动运行", "doc", "doc:Tutorial#每天自动运行"), ("#开始前的准备", "doc", "doc:Tutorial#开始前的准备"),
+    ("#/assets/docs/Reference?id=云·星穹铁道", "doc", "doc:Reference#云星穹铁道"),
+    ("/assets/docs/Reference.md#云·星穹铁道", "doc", "doc:Reference#云星穹铁道"),
+    ("https://m7a.top/docs/#/assets/docs/Background_en_US?id=effects-on-your-mouse-and-keyboard", "doc",
+     "doc:Background#对鼠标和键盘的影响"),
+    # The English tutorial still follows the old outline, so its sections open the Chinese tutorial at the top.
+    ("https://m7a.top/docs/#/assets/docs/Tutorial_en_US?id=before-you-run", "doc", "doc:Tutorial"),
     ("https://m7a.top/#/assets/docs/FAQ", "doc", "doc:FAQ"), ("#/assets/docs/Termux?id=gone", "doc", "doc:Termux"),
     ("setting:local_control_mode", "app", "setting:local_control_mode"), ("run:schedule", "app", "run:schedule"),
     ("task:power#instance_type", "app", "task:power#instance_type"), ("category:game", "app", "category:game"),
@@ -214,10 +224,10 @@ def test_registry_doc_links_and_canonical_button_labels(lang):
         translated = localized_anchor(name, anchor, lang)
         assert translated and translated in {h.anchor for h in outline(source_for(name, lang))}
     assert localized_anchor("Tutorial", "definitely-absent", lang) == ""
-    doc = load_document("Tutorial", lang)
-    paths = [s for b in walk_blocks(doc.blocks) for s in block_spans(b) if isinstance(s, SettingPath)]
+    paths = [s for name in ("Tutorial", "Reference") for b in walk_blocks(load_document(name, lang).blocks)
+             for s in block_spans(b) if isinstance(s, SettingPath)]
     if lang in ("zh_CN", "zh_TW"):
-        assert len(paths) == 31
+        assert len(paths) == 29
         assert {"category:run_mode", "setting:game_path", "setting:refresh_hour",
                 "run:schedule", "setting:setup_wizard"} <= {s.target for s in paths}
     for s in paths:
@@ -319,12 +329,20 @@ assert not {'PySide6', 'qfluentwidgets', 'module.config'} & sys.modules.keys()
 
 
 def test_restore_view_across_two_translations_with_different_revisions():
-    chinese = "使用后备开拓力--使用燃料"
-    traditional = localized_anchor("Tutorial", chinese, "zh_TW")
-    english = localized_anchor("Tutorial", chinese, "en_US")
+    chinese = "对鼠标和键盘的影响"
+    traditional = localized_anchor("Background", chinese, "zh_TW")
+    english = localized_anchor("Background", chinese, "en_US")
     assert traditional and english and traditional != english
-    assert resolve_anchor(source_for("Tutorial", "en_US"), traditional, written_language="zh_TW") == english
-    assert resolve_anchor(source_for("Tutorial", "zh_TW"), english, written_language="en_US") == traditional
+    assert resolve_anchor(source_for("Background", "en_US"), traditional, written_language="zh_TW") == english
+    assert resolve_anchor(source_for("Background", "zh_TW"), english, written_language="en_US") == traditional
+
+
+@pytest.mark.parametrize("language", ["en_US", "ja_JP", "ko_KR"])
+def test_stale_tutorial_translation_is_not_matched_by_heading_order(language):
+    # A section of the rewritten Chinese tutorial must not open an unrelated section of the old translation.
+    assert localized_anchor("Tutorial", "首次配置向导", language) == ""
+    english = outline(source_for("Tutorial", language))[2].anchor
+    assert resolve_anchor(source_for("Tutorial", "zh_CN"), english, written_language=language) == ""
 
 
 @pytest.mark.parametrize("language", ["en_US", "ja_JP", "ko_KR"])

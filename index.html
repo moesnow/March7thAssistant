@@ -13,7 +13,7 @@
 <meta name="keywords" content="三月七小助手,March7thAssistant,M7A,崩坏星穹铁道,星穹铁道,星铁,崩铁,自动化,清体力,每日实训,差分宇宙,货币战争,锄大地,模拟宇宙,AI 助手,安卓版,手机,Shizuku">
 <link rel="canonical" href="https://m7a.top/">
 <meta name="theme-color" content="#fff7fb" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0e1124" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#1d1f20" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:type" content="website">
@@ -43,12 +43,13 @@
   --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC","Source Han Sans SC",system-ui,sans-serif;
   --mono:"Cascadia Mono","Cascadia Code",Consolas,"SF Mono",Menlo,monospace,var(--font);
 }
+/* 深色用接近中性的灰阶（与 Google 深色模式同一档），不带蓝调；文档页、404 页用同一组值 */
 @media (prefers-color-scheme:dark){:root{
-  --ink:#f4f2fb;--text:#c7cae0;--muted:#a3a8c6;--line:#262b4a;--line-2:#353b60;
-  --bg:#0e1124;--bg-soft:#12162f;--card:#171c39;--nav:rgba(14,17,36,.84);
+  --ink:#f1f3f4;--text:#c6cacd;--muted:#9ea3a7;--line:#34373a;--line-2:#45494d;
+  --bg:#1d1f20;--bg-soft:#222426;--card:#282a2c;--nav:rgba(29,31,32,.84);
   --pink:#ff8cc6;--pink-soft:rgba(255,140,198,.12);--pink-line:rgba(255,140,198,.35);
   --blue:#8ab8ff;--blue-soft:rgba(138,184,255,.12);
-  --stage:radial-gradient(70% 60% at 72% 26%,rgba(255,120,190,.3),transparent 70%),radial-gradient(60% 55% at 26% 88%,rgba(110,160,255,.28),transparent 70%),linear-gradient(160deg,#1c2044,#141a3a);
+  --stage:radial-gradient(70% 60% at 72% 26%,rgba(255,120,190,.3),transparent 70%),radial-gradient(60% 55% at 26% 88%,rgba(110,160,255,.28),transparent 70%),linear-gradient(160deg,#2b2e31,#232527);
   --shadow:0 1px 2px rgba(0,0,0,.3),0 12px 32px -14px rgba(0,0,0,.7);
   --shadow-lg:0 32px 64px -24px rgba(0,0,0,.8);
 }}
@@ -236,7 +237,7 @@ h2{font-size:clamp(1.75rem,1.2rem + 1.9vw,2.6rem)}
 .droid-art::before{content:"";position:absolute;inset:24% -20px 4% 6%;border-radius:40px;background:var(--stage);border:1px solid var(--line)}
 .ph{--p-bg:#fff8fa;--p-card:#fff;--p-ink:#221a1e;--p-mut:#5a474f;--p-line:#efd9e0;--p-pri:#c2397b;--p-pc:#ffd9e7;--p-opc:#3e0424;--p-okc:#d5f3e0;--p-onok:#0b3a22;--p-hero:linear-gradient(135deg,#ffe0eb,#e2edff);--p-pill:rgba(255,255,255,.72);--p-track:rgba(194,57,123,.25);--p-off:rgba(34,26,30,.12);--p-nav:#fff1f5;--p-stop:#382e32;--p-onstop:#ffecf1;
   position:relative;width:min(100%,300px);margin-left:auto;padding:9px;border-radius:46px;background:#1e2547;box-shadow:var(--shadow-lg)}
-@media (prefers-color-scheme:dark){.ph{--p-bg:#17131a;--p-card:#211b24;--p-ink:#f0dfe5;--p-mut:#d3bfc8;--p-line:#3e333a;--p-pri:#ffb0ce;--p-pc:#7b2850;--p-opc:#ffd9e7;--p-okc:#12492d;--p-onok:#c5f2d6;--p-hero:linear-gradient(135deg,#4b2139,#1f2f52);--p-pill:rgba(33,27,36,.72);--p-track:rgba(255,176,206,.25);--p-off:rgba(240,223,229,.12);--p-nav:#1e1921;--p-stop:#f0dfe5;--p-onstop:#382e32;background:#2b3157;box-shadow:0 0 0 1px rgba(255,255,255,.1),var(--shadow-lg)}}
+@media (prefers-color-scheme:dark){.ph{--p-bg:#17131a;--p-card:#211b24;--p-ink:#f0dfe5;--p-mut:#d3bfc8;--p-line:#3e333a;--p-pri:#ffb0ce;--p-pc:#7b2850;--p-opc:#ffd9e7;--p-okc:#12492d;--p-onok:#c5f2d6;--p-hero:linear-gradient(135deg,#4b2139,#1f2f52);--p-pill:rgba(33,27,36,.72);--p-track:rgba(255,176,206,.25);--p-off:rgba(240,223,229,.12);--p-nav:#1e1921;--p-stop:#f0dfe5;--p-onstop:#382e32;background:#3a3d41;box-shadow:0 0 0 1px rgba(255,255,255,.1),var(--shadow-lg)}}
 .ph-scr{position:relative;display:flex;flex-direction:column;gap:9px;padding:32px 11px 0;border-radius:37px;background:var(--p-bg);color:var(--p-ink);font-size:11.5px;line-height:1.45;overflow:hidden}
 .ph-scr::before{content:"";position:absolute;top:11px;left:50%;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:#0b0f22}
 .ph-app{display:flex;align-items:center;gap:8px;padding:0 3px;font-size:14px;font-weight:800}
@@ -1006,7 +1007,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
         <p>日常交给三月七，开拓留给你。免费开源的《崩坏：星穹铁道》自动化助手。</p>
       </div>
       <div><h4>产品</h4><ul><li><a href="#download">下载</a></li><li><a href="#android">安卓版</a></li><li><a href="/docs/#/assets/docs/Changelog">更新日志</a></li><li><a href="/docs/#/assets/docs/TasksTable">每日实训支持表</a></li><li><a href="https://github.com/moesnow/March7thAssistant/releases" target="_blank" rel="noopener">历史版本</a></li></ul></div>
-      <div><h4>文档</h4><ul><li><a href="/docs/#/assets/docs/Tutorial">使用教程</a></li><li><a href="/docs/#/assets/docs/Android">安卓版教程</a></li><li><a href="/docs/#/assets/docs/FAQ">常见问题</a></li><li><a href="/docs/#/assets/docs/Workflow">流程编排</a></li><li><a href="/docs/#/assets/docs/Background">后台运行</a></li></ul></div>
+      <div><h4>文档</h4><ul><li><a href="/docs/#/assets/docs/Tutorial">使用教程</a></li><li><a href="/docs/#/assets/docs/Reference">功能与设置详解</a></li><li><a href="/docs/#/assets/docs/Android">安卓版教程</a></li><li><a href="/docs/#/assets/docs/FAQ">常见问题</a></li><li><a href="/docs/#/assets/docs/Workflow">流程编排</a></li><li><a href="/docs/#/assets/docs/Background">后台运行</a></li></ul></div>
       <div><h4>AI 助手</h4><ul><li><a href="/docs/#/assets/docs/Agent">使用说明</a></li><li><a href="/assets/agent/skills/march7th-assistant/SKILL.md">SKILL.md</a></li><li><a href="https://github.com/moesnow/March7thAssistant/tree/main/assets/agent/skills/march7th-assistant" target="_blank" rel="noopener">Skill 源文件</a></li></ul></div>
       <div><h4>Language</h4><ul><li><a href="/docs/#/README_TW">繁體中文</a></li><li><a href="/docs/#/README_EN">English</a></li><li><a href="/docs/#/README_JA">日本語</a></li><li><a href="/docs/#/README_KR">한국어</a></li></ul></div>
     </div>

@@ -7,7 +7,7 @@
   <meta name="description" content="三月七小助手（March7thAssistant）使用教程、安卓版教程、常见问题、流程编排、AI 助手与部署文档。">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fff7fb" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1b2036" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#1d1f20" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <script>
@@ -52,12 +52,20 @@
     @media (prefers-color-scheme: dark) {
       /* 以下两段取自 docsify-themeable 的 theme-simple-dark.css（它与浅色主题只差这两段变量），免去整份暗色主题的下载 */
       :root{--code-theme-background: #222;--code-theme-comment: #516e7a;--code-theme-function: #f07178;--code-theme-keyword: #c2e78c;--code-theme-operator: #ffcb6b;--code-theme-punctuation: #89ddff;--code-theme-selector: #ffcb6b;--code-theme-tag: #f07178;--code-theme-text: #f3f3f3;--code-theme-variable: #ffcb6b}:root{--mono-hue: 201;--mono-saturation: 18%;--mono-shade3: hsl(var(--mono-hue), var(--mono-saturation), 13%);--mono-shade2: hsl(var(--mono-hue), var(--mono-saturation), 15%);--mono-shade1: hsl(var(--mono-hue), var(--mono-saturation), 17%);--mono-base: hsl(var(--mono-hue), var(--mono-saturation), 19%);--mono-tint1: hsl(var(--mono-hue), var(--mono-saturation), 25%);--mono-tint2: hsl(var(--mono-hue), var(--mono-saturation), 35%);--mono-tint3: hsl(var(--mono-hue), var(--mono-saturation), 43%);--spinner-track-color: rgba(255, 255, 255, 0.15);--base-background-color: var(--mono-base);--base-color: #d3d3d3;--hr-border: 1px solid var(--mono-tint2);--mark-background: #ffcb6b;--mark-color: var(--base-background-color);--selection-color: rgba(94, 131, 175, 0.75);--blockquote-background: var(--mono-shade2);--code-inline-background: var(--mono-tint1);--code-theme-background: var(--mono-shade2);--heading-color: #fff;--heading-h2-border-color: var(--mono-tint2);--kbd-background: var(--mono-shade2);--kbd-border: none;--kbd-color: var(--strong-color);--notice-important-background: var(--mono-shade2);--notice-tip-background: var(--mono-shade2);--table-cell-border-color: var(--mono-tint1);--table-row-odd-background: var(--mono-shade2);--cover-background-color: var(--base-background-color);--cover-background-image: radial-gradient(ellipse at center bottom, var(--mono-tint3), transparent);--cover-blockquote-color: var(--mark-background);--cover-button-border: 1px solid var(--mono-tint3);--cover-button-color: #fff;--navbar-menu-background: var(--mono-tint1);--navbar-menu-box-shadow: rgba(0,0,0,0.05) 0px 0px 1px, rgba(0,0,0,0.05) 0px 1px 2px, rgba(0,0,0,0.05) 0px 2px 4px, rgba(0,0,0,0.05) 0px 4px 8px, rgba(0,0,0,0.05) 0px 8px 16px, rgba(0,0,0,0.05) 0px 16px 32px;--copycode-background: var(--mono-tint1);--copycode-color: #fff;--docsifytabs-border-color: var(--mono-tint2);--docsifytabs-tab-background: var(--mono-shade1);--docsifytabs-tab-color: var(--mono-tint2);--pagination-border-top: 1px solid var(--mono-tint2);--pagination-title-color: #fff;--search-input-background-color: var(--mono-shade2);--search-input-background-image: url("data:image/svg+xml,%3Csvg height='20px' width='20px' viewBox='0 0 24 24' fill='none' stroke='rgba(255, 255, 255, 0.3)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' preserveAspectRatio='xMidYMid meet' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='10.5' cy='10.5' r='7.5' vector-effect='non-scaling-stroke'%3E%3C/circle%3E%3Cline x1='21' y1='21' x2='15.8' y2='15.8' vector-effect='non-scaling-stroke'%3E%3C/line%3E%3C/svg%3E");--search-input-border-color: var(--mono-tint1);--search-input-placeholder-color: rgba(255, 255, 255, 0.4);--search-clear-icon-color1: rgba(255, 255, 255, 0.3);--sidebar-background: var(--mono-shade1);--sidebar-border-color: var(--mono-tint1);--sidebar-nav-pagelink-background: no-repeat 2px calc(50% - 2.5px) / 6px 5px linear-gradient(45deg, transparent 2.75px, var(--mono-tint2) 2.75px 4.25px, transparent 4px), no-repeat 2px calc(50% + 2.5px) / 6px 5px linear-gradient(135deg, transparent 2.75px, var(--mono-tint2) 2.75px 4.25px, transparent 4px);--sidebar-nav-pagelink-background--loaded: no-repeat 0px center / 5px 6px linear-gradient(225deg, transparent 2.75px, var(--mono-tint2) 2.75px 4.25px, transparent 4.25px), no-repeat 5px center / 5px 6px linear-gradient(135deg, transparent 2.75px, var(--mono-tint2) 2.75px 4.25px, transparent 4.25px)}
+      /* 与官网深色同一组中性灰：正文底色 #1d1f20，侧边栏、代码块依次更深，行内代码、分隔线依次更浅 */
       :root {
-        --mono-hue: 230;
-        --mono-saturation: 26%;
+        --mono-hue: 200;
+        --mono-saturation: 5%;
+        --mono-shade3: hsl(var(--mono-hue), var(--mono-saturation), 6%);
+        --mono-shade2: hsl(var(--mono-hue), var(--mono-saturation), 8%);
+        --mono-shade1: hsl(var(--mono-hue), var(--mono-saturation), 10%);
+        --mono-base: hsl(var(--mono-hue), var(--mono-saturation), 12%);
+        --mono-tint1: hsl(var(--mono-hue), var(--mono-saturation), 18%);
+        --mono-tint2: hsl(var(--mono-hue), var(--mono-saturation), 28%);
+        --mono-tint3: hsl(var(--mono-hue), var(--mono-saturation), 36%);
         --theme-color: #ff8cc6;
         --link-color: #ff8cc6;
-        --base-color: #c7cae0;
+        --base-color: #c6cacd;
         --heading-color: #fff;
         --sidebar-background: var(--mono-shade1);
         --sidebar-border-color: var(--mono-tint1);
@@ -89,13 +97,22 @@
     /* 提示词等纯文本代码块自动换行，长链接不用横向滚动 */
     .markdown-section pre[data-lang=text] code { white-space: pre-wrap; word-break: break-all; }
     .markdown-section h1 { letter-spacing: -.01em; }
+    /* 找不到文档时的提示页（docs/_404.md），与站点 404 页同一套图和按钮 */
+    .markdown-section .not-found { max-width: 440px; margin: 3rem auto 0; text-align: center; }
+    .markdown-section .not-found img { display: block; width: 170px; height: auto; margin: 0 auto 16px; }
+    .markdown-section .not-found h1 { margin: 0 0 .5rem; font-size: 1.75rem; }
+    .markdown-section .not-found p { text-wrap: balance; }
+    .markdown-section .not-found-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 1.75rem; }
+    .markdown-section .not-found-links a { display: inline-flex; align-items: center; height: 44px; padding: 0 20px; border: 1px solid var(--sidebar-border-color); border-radius: 999px; color: var(--heading-color); font-weight: 700; text-decoration: none; }
+    .markdown-section .not-found-links a:first-child { background: #c8337a; border-color: #c8337a; color: #fff; }
+    .markdown-section .not-found-links a:hover { border-color: var(--theme-color); }
     .markdown-section .page-foot { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--sidebar-border-color); font-size: .875rem; opacity: .8; }
 
     /* 加载占位：docsify 挂载时会整体替换 #app */
     .boot { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 80vh; color: #5f6688; font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
     .boot img { width: 56px; height: 56px; animation: boot 1s ease-in-out infinite alternate; }
     @keyframes boot { to { transform: translateY(-6px); } }
-    @media (prefers-color-scheme: dark) { html { background: #1b2036; } .boot { color: #a3a8c6; } }
+    @media (prefers-color-scheme: dark) { html { background: #1d1f20; } .boot { color: #9ea3a7; } }
     @media (prefers-reduced-motion: reduce) { .boot img { animation: none; } }
   </style>
 </head>
@@ -123,6 +140,8 @@
       loadSidebar: true,
       // 所有目录共用一份侧边栏，避免逐级向上请求 _sidebar.md 产生多次 404
       alias: { '.*/_sidebar.md': '/assets/docs/_sidebar.md' },
+      // 找不到文档时显示与站点 404 页同款的提示，而不是 docsify 默认的一行「404 - Not found」
+      notFoundPage: 'docs/_404.md',
       subMaxLevel: 3,
       auto2top: true,
       markdown: function (marked, renderer) {
@@ -135,6 +154,8 @@
       plugins: [
         function (hook, vm) {
           hook.beforeEach(function (md) {
+            // 找不到文档时的提示页没有对应的源文件，不加「编辑此页」
+            if (md.indexOf('class="not-found"') !== -1) return md;
             var file = (vm.route.file || '').replace(/^\//, '');
             return md + '\n\n<p class="page-foot">内容有误或已过时？<a href="https://github.com/moesnow/March7thAssistant/edit/main/' + file +
               '" target="_blank" rel="noopener">在 GitHub 上编辑此页</a> · <a href="https://github.com/moesnow/March7thAssistant/issues" target="_blank" rel="noopener">反馈问题</a></p>';

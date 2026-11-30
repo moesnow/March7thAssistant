@@ -1141,16 +1141,23 @@ def test_tray_menu_shrinks_after_text_gets_shorter(qtbot):
 
 
 def test_twin_notice_icon_uses_theme_color(qtbot):
-    from qfluentwidgets import InfoBarIcon, themeColor
+    from qfluentwidgets import InfoBarIcon, qconfig, setThemeColor, themeColor
+    from app.common.accent import MARCH7TH_PINK
     from app.components.notice_bar import NoticeBar
 
-    for accent in (True, False):
-        notice = NoticeBar(InfoBarIcon.INFORMATION, accent=accent)
-        qtbot.addWidget(notice)
-        image = notice.iconWidget.grab().toImage()
-        scale = image.devicePixelRatio()
-        color = image.pixelColor(int(3 * scale), int(8 * scale))  # 底圆左侧，避开中间的符号
-        expected = themeColor()
-        close = all(abs(a - b) < 40 for a, b in ((color.red(), expected.red()), (color.green(), expected.green()),
-                                                 (color.blue(), expected.blue())))
-        assert close is accent
+    # 自己设定主题色：Fluent 默认的主题色和普通信息图标都是蓝色，不能指望前面的用例已经换成三月七粉。
+    previous = qconfig.get(qconfig.themeColor)
+    setThemeColor(MARCH7TH_PINK, save=False)
+    try:
+        for accent in (True, False):
+            notice = NoticeBar(InfoBarIcon.INFORMATION, accent=accent)
+            qtbot.addWidget(notice)
+            image = notice.iconWidget.grab().toImage()
+            scale = image.devicePixelRatio()
+            color = image.pixelColor(int(3 * scale), int(8 * scale))  # 底圆左侧，避开中间的符号
+            expected = themeColor()
+            close = all(abs(a - b) < 40 for a, b in ((color.red(), expected.red()), (color.green(), expected.green()),
+                                                     (color.blue(), expected.blue())))
+            assert close is accent
+    finally:
+        setThemeColor(previous, save=False)

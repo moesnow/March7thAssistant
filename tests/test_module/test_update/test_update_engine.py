@@ -154,7 +154,7 @@ print(json.dumps({"readonly": module.Config._readonly,
 """
         result = subprocess.run([sys.executable, "-c", script, str(root)],
                                 cwd=tmp_path, env=env, capture_output=True,
-                                text=True, check=True, timeout=30)
+                                text=True, encoding="utf-8", errors="replace", check=True, timeout=30)
         assert json.loads(result.stdout) == {
             "readonly": not application, "memory": False, "disk": not application,
         }

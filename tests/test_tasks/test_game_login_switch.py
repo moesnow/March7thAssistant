@@ -76,6 +76,37 @@ def test_no_switch_needed_enters_at_once(startup, monkeypatch):
     assert switch.step.call_count == 1 and clicks[0][1].endswith("/click_enter.png")
 
 
+def test_frame_rereads_accounts_zoomed_at_any_window_size(monkeypatch):
+    # issue #1486：号码区域按设计分辨率放大两倍重认，坐标换回设计分辨率；点击仍用原尺寸认出的位置。
+    from PIL import Image
+
+    import tasks.game.login_switch as executor
+
+    def box(x1, y1, x2, y2, scale=1280 / 1920, left=0, top=0):
+        x1, y1, x2, y2 = ((x1 - left) * scale, (y1 - top) * scale, (x2 - left) * scale, (y2 - top) * scale)
+        return [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
+
+    native = [[box(1810, 193, 1852, 224), ("登入", 0.99)], [box(787, 638, 901, 663), ("155*****2", 0.87)]]
+    zoomed = [[box(787, 638, 838, 663, 2, 600, 300), ("155", 0.99)],
+              [box(840, 638, 878, 663, 2, 600, 300), ("******", 0.97)],
+              [box(880, 638, 901, 663, 2, 600, 300), ("22", 0.99)]]
+    sizes = []
+
+    def recognize(image):
+        sizes.append(image.shape[:2])
+        return zoomed
+
+    monkeypatch.setattr(executor, "auto", SimpleNamespace(
+        screenshot=Image.new("RGB", (1280, 720)), screenshot_pos=(0, 0, 1280, 720), screenshot_scale_factor=1,
+        ocr_result=native, take_screenshot=lambda: None, perform_ocr=lambda **_: None,
+        calculate_text_position=lambda points, _relative: (tuple(points[0]), tuple(points[2]))))
+    monkeypatch.setattr(executor, "ocr", SimpleNamespace(recognize_multi_lines=recognize))
+    row = next(item for item in executor.frame() if "*" in item.text)
+    assert sizes == [(1400, 1440)]
+    assert row.readings == ("155*****2", "155******22")
+    assert (round(row.x), round(row.y)) == (787, 638)
+
+
 def test_switch_failure_keeps_the_game_and_stops(startup, monkeypatch):
     game, controller = startup
     switch = Mock(step=Mock(side_effect=game.AccountError("account_verification", "需要安全验证")))

@@ -44,6 +44,11 @@ def compiled_locales():
         yield root
 
 
+def pytest_report_header(config):
+    if not sys.flags.warn_default_encoding:
+        return "提示：未设置 PYTHONWARNDEFAULTENCODING=1，漏写 encoding 的文件读写在本机不会报错，CI 上会（见 CONTRIBUTING.md）"
+
+
 def pytest_addoption(parser):
     parser.addoption(
         "--show-ui",
