@@ -374,7 +374,7 @@ def _talk_to_prince(snapshot, log, max_seconds=90, recover=None):
     不能交回入口，否则入口认不出这段对白属于厨房，会当成无法确认的剧情报错。
     recover 接收 GameNotForeground，等游戏回到前台后返回新截图；超出等待预算时由它抛出错误。
     """
-    from tools.kitchen_flow import _PausedAction, _click
+    from tools.kitchen_flow import _PageActionUnconfirmed, _PausedAction, _click
 
     _press(snapshot, _interact_key(), .08, '和幻太子对话')
     deadline = time.monotonic() + max_seconds
@@ -390,6 +390,10 @@ def _talk_to_prince(snapshot, log, max_seconds=90, recover=None):
             _click(snapshot, (.75, .625))
         except _PausedAction:
             deadline += time.monotonic() - interrupted_at
+            continue
+        except _PageActionUnconfirmed:
+            # 一次对白点击没送达（例如后台投递被打断）：留在对话里重新截图重试，在对话时限内有限重试。
+            time.sleep(.3)
             continue
         except GameNotForeground as error:
             if recover is None:
@@ -538,6 +542,10 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                     theme_steps -= 1
                     snapshot = fresh_snapshot()
                     continue
+                except _PageActionUnconfirmed as error:
+                    log(f'{error}，重新识别页面')
+                    snapshot = fresh_snapshot()
+                    continue
                 time.sleep(.3)
             elif not entered:
                 action = '打开活动札记'
@@ -551,6 +559,10 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 snapshot = recover_game(error)
             except _PausedAction:
                 snapshot = fresh_snapshot()
+            except _PageActionUnconfirmed as error:
+                # 开始对话的交互键没送达：重新识别后再按，由入口时限兜底。
+                log(f'{error}，重新识别页面')
+                snapshot = fresh_snapshot()
             theme_steps = 0
             continue
         elif view.kind == 'find-prince':
@@ -561,6 +573,9 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             except GameNotForeground as error:
                 snapshot = recover_game(error)
             except _PausedAction:
+                snapshot = fresh_snapshot()
+            except _PageActionUnconfirmed as error:
+                log(f'{error}，重新识别页面')
                 snapshot = fresh_snapshot()
             except PrinceUnreachable as error:
                 if prince_teleport or theme_arrived:

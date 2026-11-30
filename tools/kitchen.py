@@ -890,7 +890,7 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
     交回流程后不会再被识别成剧情，也就不会再核对尾声。recover 接收 GameNotForeground，
     等游戏回到前台后返回；不传时照旧抛出。暂停和失焦的时长不计入剧情时限。
     """
-    from tools.kitchen_flow import _PausedAction, _click, _current_page, _has_dialog_controls
+    from tools.kitchen_flow import _PageActionUnconfirmed, _PausedAction, _click, _current_page, _has_dialog_controls
     from utils.admin import is_user_admin
 
     if not is_user_admin():
@@ -985,6 +985,10 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
             continue
         except GameNotForeground as error:
             wait_for_focus(error)
+            continue
+        except _PageActionUnconfirmed:
+            # 点击没送达：留在剧情里下一帧重试。交回流程的话，大世界尾声不会再被识别成剧情。
+            time.sleep(.15)
             continue
         attempts = attempts + 1 if repeated else 1
         last_action, last_text, last_sent = action, text, now

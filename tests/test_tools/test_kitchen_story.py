@@ -86,6 +86,18 @@ class KitchenStoryTests(unittest.TestCase):
         ):
             self.assertTrue(self.run_story([dialog, world], final_shift_cleared=True))
 
+    def test_undelivered_story_click_stays_in_the_story(self):
+        # 剧情点击没送达：留在剧情流程里重试，随后到达尾声仍能核对。
+        dialog, world = object(), object()
+        self.dialog.side_effect = lambda frame: frame is dialog
+        self.click.side_effect = [kitchen_flow._PageActionUnconfirmed("点击未发送")]
+        with (
+            patch.object(kitchen, "_story_choice_or_continue", return_value=("continue", (.5, .9))),
+            patch.object(kitchen, "_story_subtitles", return_value=None),
+            patch.object(kitchen, "_is_kitchen_epilogue", side_effect=lambda frame: frame is world),
+        ):
+            self.assertTrue(self.run_story([dialog, world], final_shift_cleared=True))
+
     def test_three_ignored_skip_clicks_leave_diagnostics(self):
         self.skip.return_value = (.762, .055)
         with self.assertRaisesRegex(RuntimeError, "已尝试三次"):
