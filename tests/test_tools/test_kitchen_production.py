@@ -428,6 +428,41 @@ class KitchenProductionTests(unittest.TestCase):
                 kitchen._wait_for_game(0, [(10, 20)])
         self.assertEqual(raised.exception.screen_point, (10, 20))
 
+    def test_moved_window_stops_waiting_for_an_old_screen_point(self):
+        # 等待遮挡消失期间用户把游戏窗口移开：旧坐标已不在游戏画面里，交回调用方按新画面换算，不再一直等。
+        snapshot = (1, (Image.new('RGB', (1280, 720)), (400, 300, 1280, 720), 1))
+        window = SimpleNamespace(GetAncestor=lambda *_: 2, WindowFromPoint=lambda *_: 2)
+        with (
+            patch.dict(sys.modules, {'win32gui': window}),
+            patch.object(kitchen, 'capture_game', return_value=snapshot),
+            patch.object(kitchen.time, 'sleep'),
+        ):
+            self.assertIs(kitchen._wait_for_game(0, [(10, 20)]), snapshot)
+
+    def test_pause_while_sending_input_counts_toward_paused_time(self):
+        # 营业中在按键卡点暂停 6 分钟：暂停时长要计入累计值，本局和外层时限据此扣除。
+        from tools import kitchen_flow
+
+        clock = [0.0]
+        state = {"paused": True}
+
+        def checkpoint():
+            if state["paused"]:
+                clock[0] += 360
+                state["paused"] = False
+
+        pause = SimpleNamespace(is_paused=lambda: state["paused"], checkpoint=checkpoint)
+        handler = Mock(press_key=Mock(return_value=True))
+        before = kitchen_flow.paused_seconds()
+        with (
+            patch.dict(sys.modules, {"utils.pause": SimpleNamespace(pause_ctl=pause),
+                                     "module.automation": SimpleNamespace(auto=Mock(input_handler=handler))}),
+            patch.object(kitchen_flow.time, "monotonic", side_effect=lambda: clock[0]),
+        ):
+            kitchen._send_checked(lambda: None, "press_key", "e", wait_time=.05)
+        self.assertEqual(kitchen_flow.paused_seconds() - before, 360)
+        handler.press_key.assert_called_once_with("e", wait_time=.05)
+
     def test_early_parfait_waits_for_all_four_fruit_keys(self):
         game = ParfaitRound()
         self.assertTrue(game.play(third=False))

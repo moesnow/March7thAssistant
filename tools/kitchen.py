@@ -127,9 +127,10 @@ def _send_checked(verify, name, *args, pause=True, **kwargs):
     from module.automation import auto
 
     if pause:
-        from utils.pause import pause_ctl
+        from tools.kitchen_flow import _wait_out_pause
 
-        pause_ctl.checkpoint()
+        # 经同一个卡点等待，暂停时长计入累计值，各级时限据此扣除。
+        _wait_out_pause()
     verify()
     return getattr(auto.input_handler, name)(*args, **kwargs)
 
@@ -482,9 +483,18 @@ def _wait_for_game(seconds: int, required_points=()):
             if required_points:
                 import win32gui
 
-                hwnd = snapshot[0]
+                hwnd, (_, region, scale) = snapshot
+                # 等待期间窗口可能被移动或缩放：已不在游戏客户区里的旧坐标不再等待，交回调用方按新画面重新换算。
+                points = required_points
+                if region is not None and len(region) >= 4:
+                    left, top = region[0], region[1]
+                    width, height = region[2] / (scale or 1), region[3] / (scale or 1)
+                    points = tuple(
+                        point for point in required_points
+                        if left <= point[0] < left + width and top <= point[1] < top + height
+                    )
                 blocked = next(
-                    (point for point in required_points
+                    (point for point in points
                      if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd),
                     None,
                 )
@@ -1377,6 +1387,7 @@ def run_shift(
     import win32gui
 
     from module.automation import auto
+    from tools.kitchen_flow import _wait_out_pause, paused_seconds
     from utils.admin import is_user_admin
     from utils.pause import pause_ctl
     if second or detect_stations:
@@ -1925,9 +1936,8 @@ def run_shift(
         return True
 
     def drag(snapshot, start, end, *, duration=.27):
-        if pause_ctl.is_paused():
+        if _wait_out_pause():
             # 暂停期间窗口可能移动或被遮挡，暂停前的坐标不能再用，恢复后重新截图确认。
-            pause_ctl.checkpoint()
             raise StepPaused("暂停已恢复，重新确认画面后再拖拽")
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
         points = auto._window_points(start, end)
@@ -2359,12 +2369,14 @@ def run_shift(
         ):
             start_mixing(tray_ratio)
 
+    pause_mark = paused_seconds()
     try:
-        while time.monotonic() < deadline:
+        # 本局时限扣除暂停时长：读不到计时器的终局横排订单只有固定期限，暂停几分钟不能算成营业超时。
+        while time.monotonic() < deadline + paused_seconds() - pause_mark:
             if (pause_ctl.is_paused() or pause_ctl.stop_requested) and mixer_thread:
                 mixer_stop.set()
                 mixer_thread.join()
-            pause_ctl.checkpoint()
+            _wait_out_pause()
             snapshot, next_service_frame = next_service_frame, None
             if snapshot is None or time.monotonic() - latest_capture_at > .18:
                 snapshot = refresh()
