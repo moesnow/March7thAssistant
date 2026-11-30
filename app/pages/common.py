@@ -363,12 +363,8 @@ class SectionView(QWidget):
             self.header.setSummary(text)
 
 
-class _ElideDescription(QObject):
-    """说明放不下时画成省略号，完整内容放进提示。
-
-    不改 QLabel 的文字，首选宽度仍按全文计算：窗口够宽时照常完整显示，
-    窄的时候只压缩说明，不会把右侧的按钮挤出窗口。
-    """
+class _ElideText(QObject):
+    """保留 QLabel 全文和首选宽度，空间不足时绘制省略号并提示全文。"""
 
     def __init__(self, label):
         super().__init__(label)
@@ -408,6 +404,12 @@ class _ElideDescription(QObject):
         return False
 
 
+def elide_label(label):
+    if not label.property("m7aElide"):
+        label.setProperty("m7aElide", True)
+        _ElideText(label)
+
+
 def elide_descriptions(card):
     """卡片（含可展开卡片里的子卡）的说明文字放不下时省略，避免按钮溢出窗口。"""
     labels = card.findChildren(QLabel, "contentLabel")
@@ -415,10 +417,7 @@ def elide_descriptions(card):
     if isinstance(own, QLabel) and own not in labels:
         labels.append(own)
     for label in labels:
-        if label.property("m7aElide"):
-            continue
-        label.setProperty("m7aElide", True)
-        _ElideDescription(label)
+        elide_label(label)
 
 
 def card_title_safe(card):

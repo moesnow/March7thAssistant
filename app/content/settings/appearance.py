@@ -8,6 +8,7 @@ from app.card.comboboxsettingcard2 import (
 )
 from app.card.switchsettingcard1 import SwitchSettingCard1
 from app.card.pushsettingcard1 import DualPushSettingCard
+from app.pages.common import elide_label
 from module.config import cfg
 from module.localization import tr
 from module.localization.languages import AUTO_LANGUAGE, available_languages
@@ -60,6 +61,7 @@ def build(host):
         texts={tr('自动'): AUTO_LANGUAGE, **available_languages()},
         parent=host.card_parent,
     )
+    elide_label(host.languageCard.titleLabel)
     host.overviewBackgroundCard.leftClicked.connect(choose_background)
     host.overviewBackgroundCard.rightClicked.connect(lambda: set_background(''))
     return host.finish("appearance")
