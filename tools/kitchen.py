@@ -116,6 +116,13 @@ class GameObscured(GameNotForeground):
         self.screen_point = screen_point
 
 
+def _work_clock() -> float:
+    """不含暂停时长的时钟：制作、教学等步骤的时限用它计算，暂停多久都不会被算成超时。"""
+    from tools.kitchen_flow import paused_seconds
+
+    return time.monotonic() - paused_seconds()
+
+
 def _send_checked(verify, name, *args, pause=True, **kwargs):
     """先过暂停卡点，再核对窗口，然后立即发送输入。
 
@@ -1317,9 +1324,10 @@ def finish_fish_intro(snapshot) -> None:
     from tools.kitchen_fish import GRILL_CENTERS, grill_states
 
     hwnd, (image, region, scale) = snapshot
-    deadline = time.monotonic() + 15
+    # 教学时限不含暂停时长：首次填烤盘的按键卡点暂停再久，恢复后也接着做。
+    deadline = _work_clock() + 15
     filled = False
-    while time.monotonic() < deadline:
+    while _work_clock() < deadline:
         if win32gui.GetForegroundWindow() != hwnd:
             raise GameNotForeground("鲷鱼烧教学期间游戏窗口不在前台")
         if inspect_frame(image).serving and TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)):
@@ -1598,7 +1606,8 @@ def run_shift(
                 log_progress("grill-fill")
 
     def wait_for(check, error, seconds=2, *, during_wait=None, production=True):
-        deadline = time.monotonic() + seconds
+        # 等待期间 during_wait 可能发送按键并停在暂停卡点，暂停时长不计入确认时限。
+        deadline = _work_clock() + seconds
         while True:
             frame = refresh()[0]
             if production and cooking_assisted:
@@ -1606,7 +1615,7 @@ def run_shift(
             if production and latest_supply_orders:
                 raise StepUnconfirmed("当前需要交付整件食材或设备")
             confirmed = check(frame)
-            if not confirmed and time.monotonic() >= deadline:
+            if not confirmed and _work_clock() >= deadline:
                 raise StepUnconfirmed(error)
             if during_wait is not None:
                 during_wait(frame)
@@ -1762,7 +1771,8 @@ def run_shift(
         nonlocal fruit_portions, parfait_fruit_bumped
         if cooking_assisted:
             return
-        now = time.monotonic()
+        # 各阶段时限按不含暂停时长的时钟计算，阶段之间或按键时暂停不会让芭菲判成超时。
+        now = _work_clock()
         try:
             if parfait_stage is None:
                 if (
@@ -1777,7 +1787,7 @@ def run_shift(
                 if _pink_ratio(latest_rgb, PARFAIT_PLATE) < .20:
                     keys("tab", INGREDIENT_KEYS[SCOOP])
                 parfait_stage = "scoop"
-                parfait_deadline = time.monotonic() + 2
+                parfait_deadline = _work_clock() + 2
             elif parfait_stage == "scoop" and _pink_ratio(latest_rgb, PARFAIT_PLATE) >= .20:
                 # 新号第一关每次只能放一份；后续升级能一次放更多。实际是否放足由盘面确认。
                 portions = fruit_portions
@@ -1789,7 +1799,7 @@ def run_shift(
                     fruit_keys.extend(["4"] * portions)
                 keys(*fruit_keys, independent=True)
                 parfait_stage = "fruit"
-                parfait_after = time.monotonic() + .35
+                parfait_after = _work_clock() + .35
                 parfait_deadline = parfait_after + 2
             elif parfait_stage == "fruit":
                 red, blue = _parfait_full_fruit(latest_rgb)
@@ -1803,7 +1813,7 @@ def run_shift(
                         # 前期不会自动插牌：水果齐全后必须再按一次空格。
                         keys("space")
                         parfait_stage = "finish"
-                        parfait_after = time.monotonic() + .65
+                        parfait_after = _work_clock() + .65
                         parfait_deadline = parfait_after + 1.5
                 elif now >= parfait_deadline:
                     raise StepUnconfirmed("芭菲盘前沿仍缺草莓或蓝莓")
@@ -1815,7 +1825,7 @@ def run_shift(
                         fruit_portions += 1
                         log_progress("fruit-portions", f"每种水果改为一次按 {fruit_portions} 下")
                     keys(*missing, independent=True)
-                    parfait_after = time.monotonic() + .40
+                    parfait_after = _work_clock() + .40
             elif parfait_stage in ("finish", "retry-finish"):
                 if _parfait_has_badge(latest_rgb) and _pink_ratio(latest_rgb, PARFAIT_PLATE) >= .20:
                     ready = PARFAIT
@@ -2463,7 +2473,7 @@ def run_shift(
                             if (red_full or red_stock >= .18) and (blue_full or blue_stock >= .28):
                                 # 从盘内现有的水果接回。缺货时让本轮继续调度补货。
                                 parfait_stage = "fruit"
-                                parfait_started = parfait_after = time.monotonic()
+                                parfait_started = parfait_after = _work_clock()
                                 parfait_deadline = parfait_started + 2
                     elif needs_finish and available("finish"):
                         if attempt("finish", "finish", keys, "space", retry_delay=1):
@@ -2647,7 +2657,7 @@ def run_shift(
             make_parfait_now = start_parfait and available("make") and (
                 tray_has_scoop or _pink_area(latest_rgb, PARFAIT_PLATE) >= .20
             )
-            prep_expired = preparing is not None and seen_at >= preparing_until
+            prep_expired = preparing is not None and _work_clock() >= preparing_until
             store_drop = parfait_drop if ready == PARFAIT else fish_drop if ready == TRIPLE_FISH else None
             if _cat_wants_parfait(latest_rgb) and available("cat"):
                 # 先喂猫猫：时停期间顾客耐心不掉，比先给顾客多赚得多。优先用桌板上的芭菲，不打断制作区。
@@ -2736,7 +2746,7 @@ def run_shift(
                             ready = None
                             if _pink_ratio(latest_rgb, PARFAIT_PLATE) >= .20:
                                 parfait_stage = "fruit"
-                                parfait_started = parfait_after = time.monotonic()
+                                parfait_started = parfait_after = _work_clock()
                                 parfait_deadline = parfait_started + 2
                             log_progress("recheck-parfait", "原盘未见白巧牌，返回制作")
                         else:
@@ -2820,7 +2830,7 @@ def run_shift(
             elif make_combo or prep_expired:
                 if preparing != desired:
                     preparing = desired
-                    preparing_until = time.monotonic() + 15
+                    preparing_until = _work_clock() + 15
                 retry_delay = .20
                 try:
                     prepared = not prep_expired and make_stacked_plate(image, desired)
@@ -2836,7 +2846,7 @@ def run_shift(
                     preparation_failures.pop(desired, None)
                 else:
                     image = refresh()[0]
-                    if preparation_failures[desired] >= 2 or time.monotonic() >= preparing_until:
+                    if preparation_failures[desired] >= 2 or _work_clock() >= preparing_until:
                         skipped_recipes.add(desired)
                         blocked_plate = _has_prep_ingredients(latest_rgb)
                         scoop_count = 0

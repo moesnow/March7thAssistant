@@ -714,6 +714,37 @@ class FishIntroTests(unittest.TestCase):
         ):
             kitchen.finish_fish_intro(frame)
 
+    def test_pause_while_filling_the_grill_does_not_time_out_the_fish_intro(self):
+        # 首次填烤盘的按键卡点暂停 20 秒（超过教学 15 秒时限）：恢复后接着出餐，不能报教学超时。
+        from tools import kitchen_flow
+
+        clock = [0.0]
+        frame = (1, (Image.new("RGB", (1280, 720)), (0, 0, 1280, 720), 1))
+        grill = iter([("empty",) * 4, ("ready", "empty", "empty", "empty"), ("empty",) * 4])
+
+        def send(verify, name, *args, **kwargs):
+            if name == "press_key":
+                clock[0] += 20
+                kitchen_flow._paused_total += 20
+            return True
+
+        labels = {(.32, .60, .55, .68): "烤盘", (.40, .52, .64, .61): "趁热尝尝"}
+        modules = {
+            "win32gui": Mock(GetForegroundWindow=lambda: 1),
+            "module.automation": SimpleNamespace(auto=Mock(_window_points=lambda *points: points)),
+        }
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(kitchen, "_send_checked", side_effect=send),
+            patch.object(kitchen, "capture_game", return_value=frame),
+            patch.object(kitchen, "inspect_frame", return_value=SimpleNamespace(serving=False)),
+            patch.object(kitchen, "_read_label", side_effect=lambda image, box: labels.get(box, "")),
+            patch.object(kitchen_fish, "grill_states", side_effect=lambda image: next(grill)),
+            patch.object(kitchen.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)),
+            patch.object(kitchen.time, "monotonic", side_effect=lambda: clock[0]),
+        ):
+            kitchen.finish_fish_intro(frame)
+
     def test_fish_intro_returns_after_the_game_takes_the_fish(self):
         self.finish(accepted=True)
 
