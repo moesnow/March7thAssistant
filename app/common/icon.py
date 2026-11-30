@@ -1,7 +1,25 @@
 # coding: utf-8
 from enum import Enum
+from functools import lru_cache
 
+from PySide6.QtCore import QRectF
+from PySide6.QtSvg import QSvgRenderer
 from qfluentwidgets import FluentIconBase, getIconColor, Theme
+from qfluentwidgets.common.icon import writeSvg
+
+
+@lru_cache(maxsize=64)
+def _tinted_svg(path, fill):
+    return QSvgRenderer(writeSvg(path, fill=fill).encode())
+
+
+def paint_tinted_icon(symbol, painter, rect, color):
+    """总览与侧栏重绘时复用已解析的图标。主题或前景色改变会使用新的缓存项。"""
+    path = symbol.path()
+    if path.endswith('.svg'):
+        _tinted_svg(path, color.name()).render(painter, QRectF(rect))
+    else:
+        symbol.icon(color=color).paint(painter, rect)
 
 
 class UiIcon(FluentIconBase, Enum):
