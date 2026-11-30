@@ -655,6 +655,40 @@ class TimeStopServiceTests(unittest.TestCase):
         self.assertFalse(kitchen._in_service(kitchen._rgb(Image.new('RGB', (1280, 720), (230, 230, 230)))))
 
 
+class FishIntroTests(unittest.TestCase):
+    def finish(self, accepted):
+        # 第二话鲷鱼烧教学：熟鱼拖给顾客后，只有烤位变化或提示翻页才算出餐成功。
+        clock = [0.0]
+        frame = (1, (Image.new("RGB", (1280, 720)), (0, 0, 1280, 720), 1))
+        grill = iter([("ready", "empty", "empty", "empty")] + [
+            ("empty" if accepted else "ready", "empty", "empty", "empty")
+        ] * 20)
+        modules = {
+            "win32gui": Mock(GetForegroundWindow=lambda: 1),
+            "module.automation": SimpleNamespace(auto=Mock(_window_points=lambda *points: points)),
+        }
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(kitchen, "_send_checked", return_value=True),
+            patch.object(kitchen, "capture_game", return_value=frame),
+            patch.object(kitchen, "inspect_frame", return_value=SimpleNamespace(serving=False)),
+            patch.object(kitchen, "_read_label", side_effect=lambda image, box: "趁热尝尝" if box == (.40, .52, .64, .61) else ""),
+            patch.object(kitchen_fish, "grill_states", side_effect=lambda image: next(grill)),
+            patch.object(kitchen.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)),
+            patch.object(kitchen.time, "monotonic", side_effect=lambda: clock[0]),
+        ):
+            kitchen.finish_fish_intro(frame)
+
+    def test_fish_intro_returns_after_the_game_takes_the_fish(self):
+        self.finish(accepted=True)
+
+    def test_fish_intro_is_not_marked_done_when_the_drag_is_not_accepted(self):
+        from tools.kitchen_flow import _PageActionUnconfirmed
+
+        with self.assertRaises(_PageActionUnconfirmed):
+            self.finish(accepted=False)
+
+
 class OrderIconTests(unittest.TestCase):
     @staticmethod
     def icon(background=(250, 250, 250), above=True):

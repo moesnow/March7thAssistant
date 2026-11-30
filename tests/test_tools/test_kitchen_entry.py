@@ -307,6 +307,20 @@ class ThemeStoreEntryTests(unittest.TestCase):
             self.assertIs(entry._talk_to_prince(dialogue, Mock(), recover=recover), world)
         recover.assert_called_once()
 
+    def test_entering_the_kitchen_uses_the_configured_interact_key(self):
+        # 用户把游戏交互键从 F 改成 G：走到门口后要按 G，输入后端不会自动换键。
+        sent = []
+        cfg = SimpleNamespace(get_game_hotkey=lambda key, default=None: "g" if key == "hotkey_interact" else default)
+        with (
+            patch.dict(sys.modules, {"module.config": SimpleNamespace(cfg=cfg),
+                                     "win32gui": Mock(GetForegroundWindow=lambda: 5)}),
+            patch.object(entry, "_send_checked", side_effect=lambda check, name, key, **_: sent.append(key)),
+            patch.object(flow, "_hold_for_pause"),
+            patch.object(entry.time, "sleep"),
+        ):
+            entry._approach_kitchen((5, (object(), None, None)))
+        self.assertEqual(sent, ["w", "g"])
+
     def test_post_ending_map_teleports_to_the_dessert_shop(self):
         view = self.view({entry.MAP_TITLE: '神的甜品店', entry.THEME_MAP_TELEPORT: '传送'}, world=False)
         self.assertEqual((view.kind, view.point), ('theme-teleport', (.86, .9)))

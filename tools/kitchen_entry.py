@@ -203,6 +203,20 @@ def _open_journal(snapshot):
         raise _PageActionUnconfirmed('未发送打开活动列表的 F1 按键')
 
 
+def _interact_key() -> str:
+    """游戏里设置的交互键（默认 F）。
+
+    输入后端只按字面发送按键，用户在游戏里改了交互键时必须按改后的键，
+    否则走到门口或幻太子身边也无法交互。读不到配置时退回 F。
+    """
+    try:
+        from module.config import cfg
+
+        return cfg.get_game_hotkey("hotkey_interact", "f") or "f"
+    except Exception:
+        return "f"
+
+
 def _approach_kitchen(snapshot):
     import win32gui
     from tools.kitchen_flow import _hold_for_pause
@@ -220,9 +234,10 @@ def _approach_kitchen(snapshot):
         raise _PageActionUnconfirmed('未发送走近厨房的 W 按键')
     time.sleep(.25)
     _hold_for_pause()
-    if _send_checked(foreground('后'), 'press_key', 'f', wait_time=.08) is False:
+    key = _interact_key()
+    if _send_checked(foreground('后'), 'press_key', key, wait_time=.08) is False:
         from tools.kitchen_flow import _PageActionUnconfirmed
-        raise _PageActionUnconfirmed('未发送进入厨房的 F 按键')
+        raise _PageActionUnconfirmed(f'未发送进入厨房的 {key.upper()} 按键')
 
 
 def _press(snapshot, key, seconds, what):
@@ -360,7 +375,7 @@ def _talk_to_prince(snapshot, log, max_seconds=90, recover=None):
     """
     from tools.kitchen_flow import _PausedAction, _click
 
-    _press(snapshot, 'f', .08, '和幻太子对话')
+    _press(snapshot, _interact_key(), .08, '和幻太子对话')
     deadline = time.monotonic() + max_seconds
     time.sleep(1.5)
     while time.monotonic() < deadline:
@@ -601,7 +616,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                     elif action == '走近厨房':
                         _approach_kitchen(snapshot)
                     elif action == '开始营业':
-                        _press(snapshot, 'f', .08, '开始营业')
+                        _press(snapshot, _interact_key(), .08, '开始营业')
                     else:
                         _click(snapshot, view.point)
                 except GameNotForeground as error:

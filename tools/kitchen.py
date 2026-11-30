@@ -1311,7 +1311,23 @@ def finish_fish_intro(snapshot) -> None:
 
             if not _send_checked(unobscured, "mouse_drag", *points[0], *points[1], .27):
                 raise RuntimeError("鲷鱼烧教学拖拽未发送")
-            return
+            # 拖拽发出不等于游戏收下：等烤位不再是熟鱼、教学提示翻页或进入营业，才算完成。
+            # 未确认时交回流程有限重试，不能直接当成教学已完成。
+            confirm_until = time.monotonic() + 2
+            while time.monotonic() < confirm_until:
+                time.sleep(.2)
+                other, (image, region, scale) = capture_game()
+                if other != hwnd:
+                    raise RuntimeError("游戏窗口已变化，已停止输入")
+                if (
+                    (inspect_frame(image).serving and TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)))
+                    or grill_states(image)[slot] != "ready"
+                    or _read_label(image, (.40, .52, .64, .61)) != prompt
+                ):
+                    return
+            from tools.kitchen_flow import _PageActionUnconfirmed
+
+            raise _PageActionUnconfirmed("鲷鱼烧教学的出餐没有被游戏确认")
         time.sleep(.25)
         other, (image, region, scale) = capture_game()
         if other != hwnd:
