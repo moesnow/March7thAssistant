@@ -439,6 +439,34 @@ class KitchenProductionTests(unittest.TestCase):
         ):
             self.assertIs(kitchen._wait_for_game(0, [(10, 20)]), snapshot)
 
+    def test_waiting_for_focus_honours_a_pause_without_spending_the_budget(self):
+        # 游戏失焦等待恢复时用户点了暂停 100 秒（远超 3 秒等待）：要停在卡点上，恢复后游戏回来照常继续。
+        clock = [0.0]
+        state = {"paused": True}
+
+        def checkpoint():
+            if state["paused"]:
+                clock[0] += 100
+                state["paused"] = False
+
+        pause = SimpleNamespace(is_paused=lambda: state["paused"], checkpoint=checkpoint)
+        snapshot = (1, (Image.new('RGB', (1280, 720)), (0, 0, 1280, 720), 1))
+        captures = iter([kitchen.GameNotForeground("失焦"), snapshot])
+
+        def capture():
+            item = next(captures)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        with (
+            patch.dict(sys.modules, {"utils.pause": SimpleNamespace(pause_ctl=pause)}),
+            patch.object(kitchen, "capture_game", side_effect=capture),
+            patch.object(kitchen.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)),
+            patch.object(kitchen.time, "monotonic", side_effect=lambda: clock[0]),
+        ):
+            self.assertIs(kitchen._wait_for_game(3), snapshot)
+
     def test_pause_while_sending_input_counts_toward_paused_time(self):
         # 营业中在按键卡点暂停 6 分钟：暂停时长要计入累计值，本局和外层时限据此扣除。
         from tools import kitchen_flow
@@ -744,6 +772,27 @@ class FishIntroTests(unittest.TestCase):
             patch.object(kitchen.time, "monotonic", side_effect=lambda: clock[0]),
         ):
             kitchen.finish_fish_intro(frame)
+
+    def test_unsent_fish_intro_drag_is_retried_by_the_flow(self):
+        # 后台操作时拖拽投递被干扰而未完成：交回流程有限重试，不能直接结束整个任务。
+        from tools.kitchen_flow import _PageActionUnconfirmed
+
+        frame = (1, (Image.new("RGB", (1280, 720)), (0, 0, 1280, 720), 1))
+        modules = {
+            "win32gui": Mock(GetForegroundWindow=lambda: 1),
+            "module.automation": SimpleNamespace(auto=Mock(_window_points=lambda *points: points)),
+        }
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(kitchen, "_send_checked", return_value=False),
+            patch.object(kitchen, "capture_game", return_value=frame),
+            patch.object(kitchen, "inspect_frame", return_value=SimpleNamespace(serving=False)),
+            patch.object(kitchen, "_read_label", side_effect=lambda image, box: "趁热尝尝" if box == (.40, .52, .64, .61) else ""),
+            patch.object(kitchen_fish, "grill_states", return_value=("ready", "empty", "empty", "empty")),
+            patch.object(kitchen.time, "sleep"),
+        ):
+            with self.assertRaises(_PageActionUnconfirmed):
+                kitchen.finish_fish_intro(frame)
 
     def test_fish_intro_returns_after_the_game_takes_the_fish(self):
         self.finish(accepted=True)

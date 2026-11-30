@@ -15,6 +15,7 @@ from PIL import Image
 
 from tools.kitchen import (
     _send_checked,
+    _work_clock,
     GameNotForeground,
     _crop,
     _read_label,
@@ -438,7 +439,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
 
     def recover_game(error):
         nonlocal foreground_lost_since, recovered_at
-        now = time.monotonic()
+        # 连续失焦预算按不含暂停的时钟计算，失焦期间暂停多久都不算进去。
+        now = _work_clock()
         # 只限制连续失焦：恢复后在前台正常运行一阵再失焦，按新的一次计时。
         if foreground_lost_since is None or (
             recovered_at is not None and now - recovered_at >= FOREGROUND_STABLE_SECONDS
@@ -451,11 +453,13 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             ) from error
         point = getattr(error, 'screen_point', None)
         try:
+            # 入口剩余时限按当前已扣除的暂停时长换算。
+            entry_left = base_deadline + paused_seconds() - pause_mark - time.monotonic()
             snapshot = _wait_for_game(
-                min(remaining, max(0, deadline - time.monotonic())),
+                min(remaining, max(0, entry_left)),
                 required_points=(point,) if point is not None else (),
             )
-            recovered_at = time.monotonic()
+            recovered_at = _work_clock()
             return snapshot
         except GameNotForeground as wait_error:
             raise RuntimeError(

@@ -482,9 +482,17 @@ def capture_game():
 
 
 def _wait_for_game(seconds: int, required_points=()):
-    deadline = time.monotonic() + seconds
+    """等游戏回到前台（且操作点没被遮挡）。
+
+    等待期间照常响应暂停和停止：失焦时用户切到小助手点暂停，要能停在卡点上；
+    暂停时长不计入这里的等待时限，也不计入调用方的连续失焦预算（都按不含暂停的时钟计算）。
+    """
+    from tools.kitchen_flow import _wait_out_pause
+
+    deadline = _work_clock() + seconds
     required_points = tuple(required_points)
     while True:
+        _wait_out_pause()
         try:
             snapshot = capture_game()
             if required_points:
@@ -509,7 +517,7 @@ def _wait_for_game(seconds: int, required_points=()):
                     raise GameObscured("游戏窗口在操作位置仍被其他窗口遮挡", blocked)
             return snapshot
         except GameNotForeground as error:
-            if time.monotonic() >= deadline:
+            if _work_clock() >= deadline:
                 raise error
         time.sleep(.20)
 
@@ -1359,7 +1367,10 @@ def finish_fish_intro(snapshot) -> None:
                         raise GameObscured("鲷鱼烧教学被窗口遮挡", point)
 
             if not _send_checked(unobscured, "mouse_drag", *points[0], *points[1], .27):
-                raise RuntimeError("鲷鱼烧教学拖拽未发送")
+                # 后台操作时鼠标投递可能被干扰而未完成，这是可恢复的：交回流程重新截图，在现有次数内重试。
+                from tools.kitchen_flow import _PageActionUnconfirmed
+
+                raise _PageActionUnconfirmed("鲷鱼烧教学拖拽未发送")
             # 拖拽发出不等于游戏收下：等烤位不再是熟鱼、教学提示翻页或进入营业，才算完成。
             # 未确认时交回流程有限重试，不能直接当成教学已完成。
             confirm_until = time.monotonic() + 2

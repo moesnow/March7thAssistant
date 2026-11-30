@@ -21,6 +21,7 @@ from tools.kitchen_home_guide import HOME_GUIDE_POINTS, identify_home_guide
 from tools.kitchen_intro import identify_intro_step, run_intro_step
 from tools.kitchen import (
     _send_checked,
+    _work_clock,
     BRIEFING_START_LABEL,
     FRIEND_INTRO_TITLE,
     GameObscured,
@@ -702,7 +703,8 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
 
     def recover_game(error):
         nonlocal foreground_lost_since, uncertain_since, recovered_at
-        now = time.monotonic()
+        # 连续失焦预算按不含暂停的时钟计算：失焦期间用户点了暂停，暂停多久都不会被算成失焦超时。
+        now = _work_clock()
         # 只限制连续失焦：上次恢复后游戏已在前台正常运行一阵（例如营业了好几分钟），这次按新的一次计时；
         # 恢复后很快又失焦或被遮挡，仍累计在同一次里，避免弹窗反复遮挡时无限等待。
         if foreground_lost_since is None or (
@@ -721,7 +723,8 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
             raise RuntimeError(
                 f"游戏窗口连续 {recovery_budget} 秒失焦或被其他窗口遮挡，已停止输入；请关闭弹窗后重新运行"
             ) from wait_error
-        uncertain_since = recovered_at = time.monotonic()
+        uncertain_since = time.monotonic()
+        recovered_at = _work_clock()
         return snapshot
 
     pause_mark = paused_seconds()
