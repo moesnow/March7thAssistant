@@ -948,6 +948,8 @@ class RunController(QObject):
             env.insert("PYTHONUNBUFFERED", "1")
             # 与 _startTask 分支保持一致写 "true"（is_gui_started() 宽容接受 "true"/"1"）
             env.insert("MARCH7TH_GUI_STARTED", "true")
+            # 货币战争：开新局后自动读局内推荐攻略（与 _startTask 分支一致）
+            env.insert("M7A_INMATCH_GUIDE", "1")
             # 支持暂停的目标（workflow）：注入暂停控制文件路径并清理陈旧状态
             if self._pause_supported:
                 self._injectPauseControlEnv(env)
@@ -1105,6 +1107,8 @@ class RunController(QObject):
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONUNBUFFERED", "1")
         env.insert("MARCH7TH_GUI_STARTED", "true")  # 标记为图形界面启动
+        # 货币战争：开新局后在 1-1 备战页自动读「对局内推荐攻略」（按当前阵容动态推荐）。
+        env.insert("M7A_INMATCH_GUIDE", "1")
         # 内置任务：注入暂停控制文件路径并清理陈旧状态，使 CLI 侧支持暂停/继续
         if self._pause_supported:
             self._injectPauseControlEnv(env)
