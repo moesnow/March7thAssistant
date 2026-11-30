@@ -173,18 +173,42 @@ class _PausedAction(_PageActionUnconfirmed):
     """暂停打断了这次操作：已在卡点等到恢复。画面和窗口可能都变了，重新截图识别，不计入重试次数。"""
 
 
+_paused_total = 0.0
+
+
+def paused_seconds() -> float:
+    """本进程在厨房暂停卡点上累计等待的秒数。
+
+    入口、流程等带时限的循环记下开始时的值，把期间增加的部分加回时限，
+    这样无论暂停发生在循环顶部还是某个操作内部，暂停时长都不会被算成超时。
+    """
+    return _paused_total
+
+
+def _wait_out_pause() -> bool:
+    """暂停中则阻塞到恢复（停止指令照常抛出），并计入累计暂停时长。返回这次是否暂停过。"""
+    global _paused_total
+    from utils.pause import pause_ctl
+
+    if not pause_ctl.is_paused():
+        pause_ctl.checkpoint()
+        return False
+    paused_at = time.monotonic()
+    try:
+        pause_ctl.checkpoint()
+    finally:
+        _paused_total += time.monotonic() - paused_at
+    return True
+
+
 def _hold_for_pause() -> None:
     """发送输入前调用，必须放在前台和遮挡检查之前。
 
     暂停中先阻塞到恢复（停止指令照常抛出），然后要求调用方重新截图，
     不能用暂停前的截图和窗口位置继续点击。没有暂停时立即返回。
     """
-    from utils.pause import pause_ctl
-
-    if pause_ctl.is_paused():
-        pause_ctl.checkpoint()
+    if _wait_out_pause():
         raise _PausedAction("暂停已恢复，重新识别当前画面")
-    pause_ctl.checkpoint()
 
 
 def _click(snapshot, point) -> None:
@@ -619,8 +643,6 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
     echo 接收给用户看的进度。主程序传入日志模块，图形界面才能按「时间 | 级别」显示；
     不传时（源码调试）照旧带秒数直接打印。
     """
-    from utils.pause import pause_ctl
-
     directory.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     def log(message: str) -> None:
@@ -646,6 +668,8 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
     final_shift_cleared = False
     # 本局是否已由 run_shift 正常返回成功并记过账；结算页据此补记，避免重复或漏记。
     shift_success_recorded = False
+    # 接管成功结算页时不知道是哪一关，由随后的剧情是否出现终局尾声来确认。
+    cleared_unknown = False
     theme_visited = False
     # 本次运行在主题店成功营业的轮数；只认这次运行的结果，不看游戏里以前的记录。
     in_theme = False
@@ -681,14 +705,14 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
         uncertain_since = time.monotonic()
         return snapshot
 
-    while time.monotonic() - start < max_minutes * 60:
-        if pause_ctl.is_paused():
+    pause_mark = paused_seconds()
+    # 暂停时长不计入经营总时限。
+    while time.monotonic() - start - (paused_seconds() - pause_mark) < max_minutes * 60:
+        if _wait_out_pause():
             # 暂停期间阻塞在这里，不截图也不计入等待和重试；恢复后重新识别当前页面。
-            pause_ctl.checkpoint()
             uncertain_since = time.monotonic()
             stalled_since = None
             continue
-        pause_ctl.checkpoint()
         try:
             snapshot = capture_game()
         except GameNotForeground as error:
@@ -767,6 +791,9 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                             final_shift_cleared = True
                         if in_theme:
                             theme_rounds += 1
+                    # 直接接管了成功结算页、不知道是哪一关：接下来的剧情若出现已核对的终局尾声，
+                    # 就据此确认通关；知道关卡时仍只认终局目标。
+                    cleared_unknown = not shift_success_recorded and target is None
                     shift_success_recorded = False
                     failed = 0
                     interrupted = 0
@@ -839,7 +866,10 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                 _drag(snapshot, (.25, .47), (.75, .47))
             elif action == "story":
                 story_count += 1
-                if advance_story(directory / f"story-{story_count:02d}", final_shift_cleared=final_shift_cleared):
+                epilogue_allowed = final_shift_cleared or cleared_unknown
+                cleared_unknown = False
+                if advance_story(directory / f"story-{story_count:02d}", final_shift_cleared=epilogue_allowed):
+                    final_shift_cleared = True
                     if theme_visited:
                         if theme_rounds:
                             log("欢闹厨房终局已通过，结束经营")

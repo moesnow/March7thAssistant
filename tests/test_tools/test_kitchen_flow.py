@@ -151,6 +151,26 @@ class KitchenFlowTests(unittest.TestCase):
             kitchen_flow.run_flow(Path("test-kitchen-flow"))
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
 
+    def test_taking_over_a_success_page_lets_the_verified_epilogue_confirm_the_final_clear(self):
+        # 在终局成功结算页重新启动任务：没经过营业，不知道是哪一关。随后剧情若出现已核对的
+        # 「和幻太子聊聊」尾声，就据此确认通关，不能因为不知道目标而 25 秒后报错。
+        pages = [
+            kitchen_flow.KitchenPage("经营成功", "result-success"),
+            kitchen_flow.KitchenPage("剧情对话", "story"),
+        ]
+        with (
+            patch.object(Path, "mkdir"),
+            patch.object(Path, "open", mock_open()),
+            patch.object(kitchen_flow, "capture_game", return_value=(1, (object(), None, None))),
+            patch.object(kitchen_flow, "_current_page", side_effect=pages),
+            patch.object(kitchen_flow, "_click"),
+            patch.object(kitchen_flow.time, "sleep"),
+            patch.object(kitchen_flow, "advance_story", return_value=True) as story,
+            patch("tools.kitchen_entry.enter_kitchen", side_effect=RuntimeError("模拟入口失败")),
+        ):
+            kitchen_flow.run_flow(Path("test-kitchen-flow"))
+        self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
+
     def test_theme_store_always_runs_one_round_per_run_even_with_an_old_record(self):
         # 主题店以前有记录也要营业一轮；本次营业成功、回到主题店主页后才结束。
         pages = [

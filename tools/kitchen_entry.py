@@ -383,8 +383,9 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
 
     不传 log 时写 entry.log；echo 接收给用户看的进度（主程序传入日志模块），不传则带秒数直接打印。
     """
-    from tools.kitchen_flow import _PageActionUnconfirmed, _PausedAction, _click, _current_page, _drag
-    from utils.pause import pause_ctl
+    from tools.kitchen_flow import (
+        _PageActionUnconfirmed, _PausedAction, _click, _current_page, _drag, _wait_out_pause, paused_seconds,
+    )
 
     directory.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -444,16 +445,17 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             log('游戏失焦或被其他窗口遮挡，等待恢复')
             return recover_game(error)
 
-    while time.monotonic() < deadline:
-        if pause_ctl.is_paused():
-            # 暂停期间阻塞在这里，暂停的时长不计入入口时限和等待时间。
-            paused_at = time.monotonic()
-            pause_ctl.checkpoint()
-            deadline += time.monotonic() - paused_at
+    pause_mark = paused_seconds()
+    base_deadline = deadline
+    while True:
+        # 暂停时长一律不计入入口时限：不论停在循环顶部，还是停在某个点击、按键或幻太子对话里。
+        deadline = base_deadline + paused_seconds() - pause_mark
+        if time.monotonic() >= deadline:
+            break
+        if _wait_out_pause():
             unseen_since = None
             snapshot = fresh_snapshot()
             continue
-        pause_ctl.checkpoint()
         if snapshot[0] != window:
             raise GameNotForeground('游戏窗口发生变化，已停止活动入口操作')
         image = snapshot[1][0]
