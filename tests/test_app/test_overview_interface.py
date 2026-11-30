@@ -43,6 +43,42 @@ def test_sample_renders(page, state, theme):
         QApplication.processEvents()
         assert page.greeting._mode() == theme and page.greeting.pill.text() == snapshot.greeting.badge
         assert page.greeting.titleLabel.fullText() == snapshot.greeting.title
+        if state == "completed":
+            pill = next(row.pill for row in page.planCard.rows if row.item.id == "power")
+            assert page.greeting.pill.text() == pill.text() == "今日已完成"
+            assert pill.toolTip() == pill.accessibleName() == "今日已完成，将再次执行"
+            weekly = next(row.pill for row in page.planCard.rows if row.item.id == "echo")
+            assert weekly.text() == "本周已完成" and not weekly.toolTip()
+            daily = next(row.pill for row in page.planCard.rows if row.item.id == "support")
+            assert daily.text() == "今日已完成" and not daily.toolTip()
+            assert daily.geometry() == weekly.geometry() == pill.geometry()
+            assert daily.width() > daily.sizeHint().width()
+            assert "↻" in page.planCard.subtitleLabel.fullText()
+            image = pill.grab().toImage()
+            # 「完成」仍在绿色区域，主题强调色从文字与 ↻ 的间隙才开始。
+            pending = next(row.pill for row in page.planCard.rows if row.item.status == "claim_only")
+            completed_image = weekly.grab().toImage()
+            pending_image = pending.grab().toImage()
+            scale = image.devicePixelRatio()
+            y = round(3 * scale)
+            completed_color = completed_image.pixelColor(completed_image.width() // 2, y)
+            accent_color = pending_image.pixelColor(pending_image.width() // 2, y)
+            assert completed_color != accent_color
+            padding = pill.widthForText("") / 2
+            text_end = round((pill.widthForText(pill.text()) - padding) * scale)
+            assert all(image.pixelColor(x, y) == completed_color for x in range(image.width() // 2, text_end))
+            icon_center = (text_end + image.width() - round(padding * scale)) // 2
+            assert image.pixelColor(icon_center, y) == accent_color
+            # 将普通标签的文字起点与带图标的标签对齐，直接比较字形，兼容 Windows 次像素抗锯齿。
+            daily.setFixedWidth(daily.sizeHint().width())
+            reference = daily.grab().toImage()
+            daily.setFixedWidth(pill.width())
+            text_x = round(padding * scale)
+            text_area = (text_x, y, text_end - text_x, image.height() - 2 * y)
+            assert image.copy(*text_area) == reference.copy(*text_area)
+            assert any(image.pixelColor(x, row_y).red() > image.pixelColor(x, row_y).green() + 30
+                       for x in range(text_end, image.width())
+                       for row_y in range(image.height() // 4, image.height() * 3 // 4))
         assert page.greeting.phaseBox.isVisible() == (state == "running")
         assert page.greeting.mascot.pose().value == snapshot.greeting.mascot
         art = page.greeting.mascot.imageRect()  # 压到底和弹起时都不会被裁掉
@@ -188,7 +224,7 @@ def test_fold_and_breakpoint(page, qtbot):
     snapshot = sample_snapshot("ready")
     page.render(snapshot)
     card = page.planCard
-    active = [item for item in snapshot.plan if item.status not in ("disabled", "unsupported")]
+    active = [item for item in snapshot.plan if item.status not in ("disabled", "unsupported", "suspended")]
     assert 0 < len(active) < len(snapshot.plan)
     assert [row.item for row in card.rows] == active
     card.foldLink.click()

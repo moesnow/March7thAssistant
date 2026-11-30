@@ -70,6 +70,7 @@ class StepResult:
     name: str
     status: str
     seconds: float | None
+    ended_at: datetime | None = None
 
 
 @dataclass(frozen=True)

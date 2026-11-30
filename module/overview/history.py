@@ -35,7 +35,11 @@ def _step_result(item, terminal):
     seconds = item.get("seconds")
     if not isinstance(seconds, (float, int)) or not isfinite(seconds) or seconds < 0:
         seconds = None
-    return StepResult(key, tr(name), status, seconds)
+    try:
+        ended = _local(item["ended_at"]) if item.get("ended_at") else None
+    except (ValueError, TypeError, OverflowError):
+        ended = None
+    return StepResult(key, tr(name), status, seconds, ended)
 
 
 def read_record(run_id, record):
@@ -72,6 +76,18 @@ class History:
     full: RunInfo | None = None
     live: LiveRun | None = None
     unreadable: bool = False
+    completed_steps: frozenset[str] = frozenset()
+
+
+def completed_steps_today(info, now, hour):
+    today = game_day(now, hour)
+    finished = info.ended_at or now
+    # 旧记录没有步骤完成时间。仅当整轮都在当前游戏日内时才能归属到今天。
+    same_day = game_day(info.started_at, hour) == today == game_day(finished, hour)
+    if not info.steps and same_day and info.status == "success" and info.task in STEP_NAMES:
+        return {info.task}
+    return {step.id for step in info.steps if step.status == "success"
+            and (game_day(step.ended_at, hour) == today if step.ended_at else same_day)}
 
 
 def record_uid(record, inherited):
@@ -87,8 +103,9 @@ def read_history(now, config=None):
         config = getattr(sys.modules.get("module.config"), "cfg", None)
     uid = getattr(config, "bound_account", None)
     inherited = getattr(config, "account_inherited", None)
-    hour = config.refresh_hour if isinstance(uid, str) else 4
+    hour = getattr(config, "refresh_hour", 4)
     last = full = live = None
+    completed = set()
     unreadable = False
     holder = runs.read_active_run() or {}
     active_id = holder.get("run_id")
@@ -116,6 +133,9 @@ def read_history(now, config=None):
                                    index + 1, len(rows), row.get("name"))
                 continue
             info = read_record(run_id, record)
+            account = record_uid(record, inherited)
+            if account == uid:
+                completed.update(completed_steps_today(info, now, hour))
             if info.status == "running":
                 if live is None:
                     from utils.pause import read_state
@@ -129,7 +149,7 @@ def read_history(now, config=None):
                                    supported, supported, state == "paused", run_id, info.started_at,
                                    account_name=(record.get("account") or {}).get("name"))
                 continue
-            if isinstance(uid, str) and record_uid(record, inherited) != uid:
+            if isinstance(uid, str) and account != uid:
                 continue
             # 运行锁允许部分任务并存；较早启动的长任务可能最后才结束。
             finished = info.ended_at or info.started_at
@@ -141,4 +161,4 @@ def read_history(now, config=None):
         except (TypeError, ValueError, KeyError, OverflowError, OSError) as exc:
             unreadable = True
             logging.getLogger("March7thAssistant").warning("跳过无效的运行记录 %s：%s", run_id, exc)
-    return History(last, full, live, unreadable and last is None)
+    return History(last, full, live, unreadable and last is None, frozenset(completed))

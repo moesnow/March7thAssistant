@@ -484,7 +484,7 @@ def observe_step(key, action, skipped=None):
             state = "failed"
             raise
         finally:
-            item.update(status=state, seconds=round(time.monotonic() - started, 2))
+            item.update(status=state, seconds=round(time.monotonic() - started, 2), ended_at=_now_iso())
             publish_progress(current_step=None, steps=items)
 
     return observed

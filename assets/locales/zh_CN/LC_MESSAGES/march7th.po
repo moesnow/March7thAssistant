@@ -8188,6 +8188,18 @@ msgstr "完整运行后检查每周积分奖励与日常领取情况"
 msgid "定时计划"
 msgstr "定时计划"
 
+#: app/overview/cards.py
+msgid "今日已完成，将再次执行"
+msgstr "今日已完成，将再次执行"
+
+#: app/overview/cards.py
+msgid "↻ 表示再次进行“完整运行”时，会重复执行"
+msgstr "↻ 表示再次进行“完整运行”时，会重复执行"
+
+#: app/overview/cards.py
+msgid "按当前设置预览下次完整运行"
+msgstr "按当前设置预览下次完整运行"
+
 #: module/overview/cards.py:10
 msgid "将执行"
 msgstr "将执行"

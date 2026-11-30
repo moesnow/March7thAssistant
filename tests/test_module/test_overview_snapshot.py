@@ -193,6 +193,45 @@ def test_each_check_and_isolated_failure():
     assert snapshot.daily and snapshot.weekly and snapshot.greeting
 
 
+def test_repeatable_steps_use_the_accounts_game_day_and_observed_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(runs, "runs_dir", lambda: str(tmp_path))
+    cfg = _Config(**YAML(typ="safe").load(Path("assets/config/config.example.yaml")))
+    cfg.bound_account, cfg.account_inherited, cfg.refresh_hour = "A", "A", 6
+    cfg.activity_enable = cfg.reward_enable = cfg.power_enable = True
+    cfg.reward_redemption_code_enable = cfg.asset_manager_enable = cfg.asset_lc3_star_superimpose_enable = True
+    now = datetime(2026, 11, 23, 8)
+
+    def save(serial, task, status, start, end, **fields):
+        record = dict(task=task, status=status, started_at=f"2026-11-23T{start}:00",
+                      ended_at=f"2026-11-23T{end}:00", **fields)
+        (tmp_path / f"20261123-050000-{serial:04d}.json").write_text(json.dumps(record), encoding="utf-8")
+
+    save(1, "main", "failed", "05:55", "06:12", steps=[
+        {"id": "redemption", "status": "success", "ended_at": "2026-11-23T05:59:59"},
+        {"id": "activity", "status": "success", "ended_at": "2026-11-23T06:00:00"},
+        {"id": "support", "status": "success"},  # 跨刷新点的旧记录无法归属到今天
+        {"id": "reward", "status": "failed"},
+    ])
+    save(2, "power", "success", "06:20", "06:22")  # 只有整次结果的旧单项记录
+    save(3, "routine", "stopped", "06:30", "06:32", steps=[{"id": "reward", "status": "skipped"}])
+    save(4, "redemption", "success", "06:40", "06:41", account={"uid": "B"})
+    save(5, "main", "success", "07:00", "07:01")  # 缺少明细，不能推断所有项目成功
+
+    hist = history.read_history(now, cfg)
+    assert hist.completed_steps == {"activity", "power"}
+    snapshot = build_snapshot(cfg, now=now, connection=("local", False, None), is_file=lambda _: True)
+    states = {row.id: row.status for row in snapshot.plan}
+    assert states["activity"] == states["power"] == "done_repeat"
+    assert states["reward"] == states["redemption"] == "pending"
+    assert states["lc3"] == "suspended"
+    cfg.activity_enable = False
+    rows = cards.preview(cfg, now, current_step="power", completed_steps=hist.completed_steps)
+    assert {r.id: r.status for r in rows if r.id in ("power", "activity")} == {"power": "running", "activity": "disabled"}
+    assert not history.read_history(now + timedelta(days=1), cfg).completed_steps
+    cfg.bound_account = cfg.account_inherited = None
+    assert "redemption" not in history.read_history(now, cfg).completed_steps
+
+
 @pytest.mark.parametrize("backend,saved,shown,hidden", [
     ("local", None, 4, False), ("adb", None, 2, False), ("nonsense", None, 0, True),
     ("adb", [{"id": "currencywars"}], 0, True), ("local", [{"id": "currencywars"}], 1, False),

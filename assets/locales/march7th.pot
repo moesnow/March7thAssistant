@@ -7966,6 +7966,18 @@ msgstr ""
 msgid "定时计划"
 msgstr ""
 
+#: app/overview/cards.py
+msgid "今日已完成，将再次执行"
+msgstr ""
+
+#: app/overview/cards.py
+msgid "↻ 表示再次进行“完整运行”时，会重复执行"
+msgstr ""
+
+#: app/overview/cards.py
+msgid "按当前设置预览下次完整运行"
+msgstr ""
+
 #: module/overview/cards.py:10
 msgid "将执行"
 msgstr ""

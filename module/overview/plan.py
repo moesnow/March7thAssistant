@@ -105,6 +105,10 @@ def cycle_for(step, cfg):
     return step.cycle
 
 
+def rechecks_each_run(key):
+    return not STEPS[key].timestamp and key not in ("daily", "relic_cleanup", "ember")
+
+
 def entry_state(key, cfg, *, touch=False, full_run=True, now=None):
     """是否将该函数加入 run_steps。内层自行跳过的操作仍进入原有日志和恢复流程。"""
     step = STEPS[key]
@@ -191,6 +195,9 @@ def desktop_extra_supported(backend, is_headless):
 
 def detail_state(key, cfg, *, now=None, backend="local", headless=lambda: False):
     """已进入步骤后，游戏操作前已有的跳过条件。实时画面才能决定的内容留待运行确认。"""
+    if key == "lc3":
+        # Synthesis.lc3star_superimpose 已停用，即使旧配置仍然开启也只会跳过。
+        return "suspended"
     if key == "support" and not support_query_enabled(cfg, full_run=True, now=now):
         return "done_day" if cfg.daily_enable and not training_due(cfg, full_run=True, now=now) else "disabled"
     if key == "divergent_count":

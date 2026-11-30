@@ -71,19 +71,19 @@ def make_greeting(now, live, setup, history, rows, daily, refresh_hour=4):
         def settled(row):
             if row.status == "claim_only":
                 return daily.completed or row.id in covered
-            if row.status != "pending":
+            if row.status not in ("pending", "done_repeat"):
                 return True
-            if plan.STEPS[row.id].timestamp or row.id in ("daily", "relic_cleanup", "ember"):
+            if not plan.rechecks_each_run(row.id):
                 return False
             return not full.steps or row.id in covered
 
         if all(settled(row) for row in rows):
-            return Greeting("completed", tr("已完成"), tr("今天的任务都做完了"), tr("本次完整运行的结果已保存。"),
+            return Greeting("completed", tr("今日已完成"), tr("今天的任务都做完了"), tr("本次完整运行的结果已保存。"),
                             "chibi_wave", (Button("view_result", tr("查看本次结果"), full.link),))
     if rows is None:
         description = tr("暂时无法读取运行计划。")
     else:
-        count = sum(row.status in ("pending", "claim_only") for row in rows)
+        count = sum(row.status in ("pending", "done_repeat", "claim_only") for row in rows)
         description = tr("本次完整运行有 {count} 项待执行。").format(count=count)
     return Greeting("ready", tr("就绪"), time_greeting(now.hour), description,
                     "chibi_full", (Button("start_full", tr("开始完整运行")), Button("choose_task", tr("运行单项"))))
@@ -129,9 +129,10 @@ def build_snapshot(config, *, now=None, live=None, history_reader=read_history, 
     live = live or recorded
     setup = block("setup", lambda: cards.setup_check(config, backend, error, lambda p: is_file(Path(p))))
     rows = block("plan", lambda: cards.preview(config, now, touch=touch, backend=backend,
+                                               completed_steps=history.completed_steps if history else (),
                                                current_step=(live.step or live.task) if live and live.phase == "execute" else None))
     daily = block("daily", lambda: daily_training(config, now))
-    hour = config.refresh_hour if isinstance(getattr(config, "bound_account", None), str) else 4
+    hour = getattr(config, "refresh_hour", 4)
     greeting = block("greeting", lambda: make_greeting(now, live, setup, history, rows, daily, hour))
     power = block("power", lambda: power_reading(config))
     weekly = block("weekly", lambda: cards.weekly_items(config, now, touch))

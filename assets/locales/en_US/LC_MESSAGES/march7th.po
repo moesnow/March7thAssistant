@@ -8613,6 +8613,18 @@ msgstr "Check weekly points rewards and daily claims after the full run"
 msgid "定时计划"
 msgstr "Schedule"
 
+#: app/overview/cards.py
+msgid "今日已完成，将再次执行"
+msgstr "Completed today, will run again"
+
+#: app/overview/cards.py
+msgid "↻ 表示再次进行“完整运行”时，会重复执行"
+msgstr "↻ means this task will run again on the next full run"
+
+#: app/overview/cards.py
+msgid "按当前设置预览下次完整运行"
+msgstr "Preview of the next full run with your current settings"
+
 #: module/overview/cards.py:10
 msgid "将执行"
 msgstr "Will run"
