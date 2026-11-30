@@ -77,4 +77,6 @@ class Visibility:
             return not self.touch and self.backend != "adb"
         if key == "screen_test":
             return not (self.touch and self.backend == "cloud")
+        if key == "kitchen":
+            return self.backend == "local" and not self.touch
         return True

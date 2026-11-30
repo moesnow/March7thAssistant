@@ -41,11 +41,11 @@ AVAILABLE_TASKS = {
     "redemption": "兑换码",
     "screen_test": "界面可切换性测试",
     "character_export": "角色面板导出",
+    "kitchen": "欢闹厨房",
 }
 
 CLI_ONLY_TASKS = {
     "adb_check": "ADB 自检",
-    "kitchen": "欢闹厨房",
 }
 
 TOUCH_ROUTINE_TASKS = frozenset({"main", "routine", "daily", "power", "screen_test", "game"})
@@ -120,6 +120,7 @@ PAUSABLE_TASKS = frozenset({
     "redemption",
     "screen_test",
     "character_export",
+    "kitchen",
 })
 
 

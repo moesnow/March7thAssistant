@@ -12665,3 +12665,15 @@ msgstr ""
 #: app/content/account_model.py:253
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr ""
+
+#: app/tools_interface.py:117
+msgid "限时活动"
+msgstr ""
+
+#: app/tools_interface.py:135
+msgid "欢闹厨房"
+msgstr ""
+
+#: app/tools_interface.py:136
+msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。需要管理员权限，运行期间请保持游戏窗口在前台"
+msgstr ""
