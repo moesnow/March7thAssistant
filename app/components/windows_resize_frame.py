@@ -1,0 +1,126 @@
+"""用 Windows 分层窗口一次提交完整的 Qt 画面和屏幕坐标，避免系统先搬动旧帧。"""
+import ctypes
+from contextlib import ExitStack, contextmanager
+from ctypes import wintypes
+
+import win32con as wc
+import win32gui as gui
+from PySide6.QtCore import QCoreApplication, QEvent, QRect
+from PySide6.QtGui import QImage, QPainter, QRegion
+
+from .windows_resize_backdrop import capture_backdrop, paint_backdrop
+
+
+class _BitmapInfoHeader(ctypes.Structure):
+    _fields_ = [
+        ('size', wintypes.DWORD), ('width', wintypes.LONG), ('height', wintypes.LONG),
+        ('planes', wintypes.WORD), ('depth', wintypes.WORD), ('compression', wintypes.DWORD),
+        ('image_size', wintypes.DWORD), ('x_ppm', wintypes.LONG), ('y_ppm', wintypes.LONG),
+        ('colors', wintypes.DWORD), ('important', wintypes.DWORD),
+    ]
+
+
+_create_dib = ctypes.windll.gdi32.CreateDIBSection
+_create_dib.argtypes = [wintypes.HDC, ctypes.POINTER(_BitmapInfoHeader), wintypes.UINT,
+                        ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD]
+_create_dib.restype = wintypes.HBITMAP
+
+
+class _Surface:
+    """Qt 直接画进 Windows 要显示的位图。宽度留有余量，连续拉宽时复用同一块内存。"""
+
+    def __init__(self, width, height):
+        self.width = (width + 511) // 512 * 512
+        self.height = height
+        stride = self.width * 4
+        header = _BitmapInfoHeader(ctypes.sizeof(_BitmapInfoHeader), self.width, -height, 1, 32)
+        bits = ctypes.c_void_p()
+        with ExitStack() as resources:
+            bitmap = _create_dib(None, ctypes.byref(header), 0, ctypes.byref(bits), None, 0)
+            if not bitmap:
+                raise OSError("CreateDIBSection failed")
+            resources.callback(gui.DeleteObject, bitmap)
+            self.dc = gui.CreateCompatibleDC(0)
+            resources.callback(gui.DeleteDC, self.dc)
+            previous = gui.SelectObject(self.dc, bitmap)
+            resources.callback(gui.SelectObject, self.dc, previous)
+            self.memory = (ctypes.c_ubyte * (stride * height)).from_address(bits.value)
+            self.image = QImage(self.memory, self.width, height, stride, QImage.Format.Format_RGB32)
+            if self.image.isNull():
+                raise MemoryError("Cannot create resize surface")
+            self.resources = resources.pop_all()
+
+    def close(self):
+        self.image = self.memory = None
+        self.resources.close()
+
+
+@contextmanager
+def _painted_frame(window):
+    # 先画完这个宽度的脏区域。Qt 的像素缓冲只在 beginPaint/endPaint 之间有效。
+    QCoreApplication.sendPostedEvents(window, QEvent.Type.UpdateRequest)
+    store = window.backingStore()
+    if store and store.size() == window.size():
+        store.beginPaint(QRegion())
+        try:
+            image = store.paintDevice()
+            if isinstance(image, QImage) and not image.isNull():
+                yield image
+                return
+        finally:
+            store.endPaint()
+    yield window.grab().toImage()
+
+
+class ResizeFrame:
+    def __init__(self, window):
+        self.window = window
+        self.hwnd = int(window.winId())
+        self.right, self.top = gui.ClientToScreen(self.hwnd, (gui.GetClientRect(self.hwnd)[2], 0))
+        self.surface = self.backdrop = None
+        flags = wc.WS_EX_LAYERED | wc.WS_EX_TRANSPARENT | wc.WS_EX_TOOLWINDOW | wc.WS_EX_NOACTIVATE
+        self.layer = gui.CreateWindowEx(flags, 'STATIC', '', wc.WS_POPUP, 0, 0, 0, 0, self.hwnd, 0, 0, None)
+        try:
+            self.draw()
+            gui.ShowWindow(self.layer, wc.SW_SHOWNOACTIVATE)
+        except Exception:
+            self.close()
+            raise
+
+    def draw(self):
+        with _painted_frame(self.window) as image:
+            if not self.layer:  # 完成待处理的重绘时，窗口可能已关闭或离开拖动状态。
+                return
+            width, height = image.width(), image.height()
+            if not width or not height:
+                raise RuntimeError("Window has no drawable frame")
+            if self.backdrop is None:
+                self.backdrop = capture_backdrop(self.window, self.hwnd, image)
+            if self.surface is None or width > self.surface.width or height != self.surface.height:
+                replacement = _Surface(width, height)
+                if self.surface:
+                    self.surface.close()
+                self.surface = replacement
+            area = QRect(0, 0, width, height)
+            with QPainter(self.surface.image) as painter:
+                painter.setClipRect(area)
+                paint_backdrop(painter, self.backdrop, width, height)
+                painter.drawImage(area, image, area)
+
+        gui.UpdateLayeredWindow(self.layer, 0, (self.right - width, self.top), (width, height),
+                                self.surface.dc, (0, 0), 0, (0, 0, 255, 0), wc.ULW_OPAQUE)
+
+    def flush_window(self):
+        # 松手时让真实窗口的最后一帧先上屏，再移除预览。
+        self.window.repaint()
+        ctypes.windll.dwmapi.DwmFlush()
+
+    def close(self):
+        layer, self.layer = self.layer, 0
+        try:
+            if gui.IsWindow(layer):
+                gui.DestroyWindow(layer)
+        finally:
+            if self.surface:
+                self.surface.close()
+                self.surface = None
