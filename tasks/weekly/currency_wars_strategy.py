@@ -483,10 +483,13 @@ def can_move(board: Board, source: Slot, target: Slot, *, replacing_same_name=Fa
         return False
     if target.zone == "bench":
         # 核心不能移入备战位：_move() 会拒绝，计划必然进入恢复暂缓。
-        # 同名升星替换是唯一例外（两张同名卡交换，核心已留在场上）。
-        if board.is_core(unit.name) and not replacing_same_name:
+        # 同名升星替换是例外：从棋盘直接推导（候补席有更高星同名卡），
+        # 不依赖调用方额外传 replacing_same_name——deployment() 生成的计划
+        # 必须能被 can_move 直接判定可执行。
+        upgrade = stronger_bench_copy(board, source)
+        if board.is_core(unit.name) and not replacing_same_name and upgrade is None:
             return False
-        return source.zone != "bench" and (not unit.has_halo or replacing_same_name)
+        return source.zone != "bench" and (not unit.has_halo or replacing_same_name or upgrade is not None)
     if not _zone_allowed(board, unit, target.zone):
         return False
     if source.zone == "bench":
