@@ -161,6 +161,7 @@ class FakeAdb(transport.Adb):
         self.launch_attempts = 0
         self.wake_inputs = []
         self.wake_effective = True
+        self.packages = {transport.GAME_PACKAGE}
 
     def devices(self):
         return self.devices_found
@@ -195,7 +196,7 @@ class FakeAdb(transport.Adb):
         if command == "wm size":
             return f"Physical size: {self.display_size}"
         if command.startswith("pm list packages"):
-            return f"package:{transport.GAME_PACKAGE}"
+            return "\n".join(f"package:{name}" for name in self.packages if command.split()[-1] in name)
         if command.startswith(("if [ -f ", "mv ", "rm -f ", "pidof ")):
             return ""
         if command == "dumpsys -t 2 window displays":
@@ -251,6 +252,79 @@ def adb(s1, monkeypatch, tmp_path):
         yield controller, fake_adb
     finally:
         controller.close()
+
+
+@pytest.mark.parametrize("client_name", ["cn", "cloud"])
+def test_selected_android_app_owns_probe_launch_status_and_stop(adb, s1, monkeypatch, client_name):
+    controller, fake = adb
+    controller.cfg.adb_game_client = client_name
+    client = transport.get_adb_game_client(controller.cfg)
+    fake.packages = {client.package}
+    s1.features.append("multiple_main_activities")
+    shell = Mock(wraps=fake.shell)
+    monkeypatch.setattr(fake, "shell", shell)
+
+    controller.start_game_process()
+    assert controller._environment.game_installed
+    dog = next(request for request in s1.requests if request["cmd"] == "watchdog")
+    assert dog["package"] == client.package
+    assert dog["main_activity"] == client.main_activities[0]
+    if client.cloud:
+        assert dog["main_activities"] == list(client.main_activities)
+    else:
+        assert "main_activities" not in dog
+    assert next(request for request in s1.requests if request["cmd"] == "launch")["component"] == client.component
+    controller.cfg.adb_game_client = "cn" if client.cloud else "cloud"
+    assert controller.game_client is client
+    controller.is_game_running()
+    shell.assert_called_with(f"pidof {client.package} || true")
+    controller.stop_game()
+    assert next(request for request in s1.requests if request["cmd"] == "stop_app")["package"] == client.package
+
+
+@pytest.mark.parametrize("name", ["bili", "global", "unknown", 7, ["cn"]])
+def test_unsupported_android_clients_are_rejected_before_service_launch(adb, s1, name):
+    controller, _ = adb
+    controller.cfg.adb_game_client = name
+    with pytest.raises(transport.AdbError) as error:
+        controller.start_game_process()
+    assert error.value.code == "game_client"
+    assert not s1.requests
+
+
+def test_cloud_app_checks_the_selected_package_and_service_capability(adb, s1):
+    controller, fake = adb
+    controller.cfg.adb_game_client = "cloud"
+    with pytest.raises(transport.AdbError, match="云·星穹铁道") as error:
+        controller.start_game_process()
+    assert error.value.code == "game_not_installed"
+    assert all(request["cmd"] != "launch" for request in s1.requests)
+    controller.close()
+    fake.packages = {"com.miHoYo.cloudgames.hkrpg"}
+    with pytest.raises(transport.AdbError) as error:
+        controller.start_game_process()
+    assert error.value.code == "service_version"
+    assert all(request["cmd"] != "launch" for request in s1.requests)
+
+
+@pytest.mark.parametrize("activity", ["com.mihoyo.cloudgame.main.MiHoYoCloudMainActivity",
+                                     "com.mihoyo.gamecloud.playcenter.main.MainActivity"])
+def test_cloud_emulator_focus_accepts_both_app_pages_and_rejects_login(adb, s1, activity):
+    controller, fake = adb
+    controller.cfg.adb_device_type = "emulator"
+    controller.cfg.adb_game_client = "cloud"
+    fake.packages = {"com.miHoYo.cloudgames.hkrpg"}
+    fake.sdk = 34
+    fake.display_size = "1280x720"
+    fake.image = Image.new("RGB", transport.RESOLUTION, "white")
+    s1.features.append("multiple_main_activities")
+    s1.top_activity = f"com.miHoYo.cloudgames.hkrpg/{activity}"
+    fake.focus_output = f"  Display: mDisplayId=0\n  mCurrentFocus=Window{{123abc u0 {s1.top_activity}}}"
+    controller.start_game_process()
+    assert controller.capture_frame()
+    assert controller.get_input_handler().mouse_click(20, 30)
+    s1.top_activity = "com.miHoYo.cloudgames.hkrpg/com.miHoYo.sdk.platform.SdkActivity"
+    assert not controller.get_input_handler().mouse_click(20, 30)
 
 
 def test_authentication_and_protocol(s1):

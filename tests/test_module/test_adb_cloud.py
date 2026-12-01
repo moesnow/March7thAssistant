@@ -1,0 +1,336 @@
+"""从 ADB 任务入口注入云 App 画面、识别和回执故障，不连接真实设备。"""
+from collections import deque
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from PIL import Image
+import pytest
+
+from module.game import adb as adb_module, adb_cloud, adb_ready
+from module.game.adb import AdbGameController
+from module.game.adb_transport import AdbDevice, AdbEnvironment, AdbError
+from utils.pause import RunStopRequested, pause_ctl
+
+
+def row(text, x=400, y=300, width=200, height=25):
+    return [[[x, y], [x + width, y], [x + width, y + height], [x, y + height]], (text, 0.99)]
+
+
+def lobby(free="598分钟", paid="0分钟", season=None):
+    rows = [row("免费时长", 415, 605), row(free, 415, 633), row("星云币时长", 415, 435),
+            row(paid, 415, 463), row("开始游戏", 1020, 635, 100)]
+    if season:
+        rows.append(row(season, 100, 480))
+    return rows
+
+
+class Clock:
+    now = 100.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+        assert self.now < 300, "模拟运行超过 200 秒，疑似没有生效的截止时间"
+
+
+class CloudSession:
+    def __init__(self, clock):
+        self.clock = clock
+        self.client = SimpleNamespace(hello={"version": "0.1.1", "features": ["frame_after_ns", "multiple_main_activities"]})
+        self.scene = "lobby"
+        self.rows = {"lobby": lobby(), "loading": [], "main": [], "click_enter": []}
+        self.images = {}
+        for index, scene in enumerate(self.rows):
+            self.images[scene] = Image.new("RGB", (1280, 720), (index + 20, 30, 40))
+        for name, point in (("main", (15, 50)), ("click_enter", (550, 640))):
+            template = adb_ready._load_template(name)
+            self.images[name].paste(Image.fromarray(template[:, :, ::-1]), point)
+        self.next_scene = {"lobby": "click_enter", "click_enter": "main"}
+        self.delayed_until = 0
+        self.delayed_scene = None
+        self.tap_delay = 0.0
+        self.delivered = True
+        self.requests = []
+        self.taps = []
+        self.ocr_errors = deque()
+        self.frame_errors = deque()
+        self.status_errors = deque()
+        self.seq = 1
+        self.before_tap = None
+        self.on_ocr = None
+        self.on_events = None
+
+    def add_scene(self, name, rows):
+        self.rows[name] = rows
+        self.images[name] = Image.new("RGB", (1280, 720), (20 + len(self.images), 30, 40))
+
+    def request(self, cmd, **params):
+        self.requests.append((cmd, params))
+        if cmd == "create_display":
+            return {"display_id": 42}, b""
+        if cmd in ("watchdog", "launch", "stop_app"):
+            return {}, b""
+        if cmd == "events":
+            if self.on_events:
+                self.on_events()
+            event = {"event": "task_display_changed", "event_seq": 1, "to": 42}
+            return {"events": [event] if params["after"] == 0 else [], "event_seq": 1}, b""
+        if cmd == "status":
+            if self.status_errors:
+                raise self.status_errors.popleft()
+            streaming = self.scene in ("stream_loading", "click_enter", "main")
+            activity = ("com.mihoyo.gamecloud.playcenter.main.MainActivity" if streaming
+                        else "com.mihoyo.cloudgame.main.MiHoYoCloudMainActivity")
+            return {"watchdog": {"task": {"display_id": 42, "visible": True,
+                                         "top_activity": f"com.miHoYo.cloudgames.hkrpg/{activity}"}}}, b""
+        if cmd == "tap":
+            if self.before_tap:
+                self.before_tap()
+            self.taps.append((self.scene, self.clock.now, params["x"], params["y"]))
+            if self.delivered:
+                target = self.next_scene.get(self.scene)
+                if target:
+                    if self.tap_delay:
+                        self.delayed_until = self.clock.now + self.tap_delay
+                        self.delayed_scene = target
+                        self.scene = "loading"
+                    else:
+                        self.scene = target
+            return {"delivered": self.delivered, "seq": self.seq, "input_ns": int(self.clock.now * 1e9)}, b""
+        if cmd == "frame":
+            stale = False
+            if self.frame_errors:
+                error = self.frame_errors.popleft()
+                if error.frame_only:
+                    stale = True
+                else:
+                    raise error
+            if self.delayed_scene and self.clock.now >= self.delayed_until:
+                self.scene, self.delayed_scene = self.delayed_scene, None
+            self.seq += 1
+            image = self.images[self.scene]
+            return {"seq": self.seq, "display_id": 42, "crop": params["crop"], "encoding": "rgb", "stale": stale,
+                    "timestamp_comparable": True, "image_ns": int(self.clock.now * 1e9) + 1}, image.tobytes()
+        raise AssertionError((cmd, params))
+
+    def recognize(self, image):
+        if self.on_ocr:
+            self.on_ocr()
+        if self.ocr_errors:
+            raise self.ocr_errors.popleft()
+        return self.rows[self.scene]
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def cloud_run(monkeypatch):
+    import tasks.game as game
+
+    clock = Clock()
+    config = SimpleNamespace(control_backend="adb", ui_profile="touch_720", adb_tap_ms=50,
+                             adb_game_client="cloud", start_game_timeout=20 / 60,
+                             cloud_game_use_paid_time=False, cloud_game_max_queue_time=0.5)
+    session = CloudSession(clock)
+    controller = AdbGameController(config)
+    controller.attach_virtual_session(AdbEnvironment(None, AdbDevice("test", "device", "test"), 35, "15",
+                                                    "physical", (1080, 2340), True), session)
+    monkeypatch.setattr(adb_module, "time", clock)
+    monkeypatch.setattr(adb_ready, "time", clock)
+    monkeypatch.setattr(adb_cloud, "time", clock)
+    monkeypatch.setattr(adb_cloud.ocr, "recognize_multi_lines", session.recognize)
+    monkeypatch.setattr(game, "cfg", config)
+    monkeypatch.setattr(game, "get_game_controller", lambda *_: controller)
+    monkeypatch.setattr(game, "auto", Mock(find_element=Mock(return_value=False)))
+    monkeypatch.setattr(game, "screen", Mock(get_current_screen=Mock(return_value=False)))
+    monkeypatch.setattr(pause_ctl, "_enabled", True)
+    monkeypatch.setattr(pause_ctl, "_stop_requested", False)
+    yield SimpleNamespace(game=game, controller=controller, config=config, session=session, clock=clock,
+                          run=game.start_game)
+    controller.close()
+
+
+@pytest.mark.parametrize("fault", ["none", "ocr", "frame", "transition"])
+def test_cloud_start_reaches_native_main_after_local_failures(cloud_run, fault):
+    run = cloud_run
+    if fault == "ocr":
+        run.session.ocr_errors.append(RuntimeError("短暂 OCR 不可用"))
+    elif fault == "frame":
+        run.session.frame_errors.append(AdbError("invalid_response", "短暂坏帧", frame_only=True))
+    elif fault == "transition":
+        run.session.tap_delay = 3
+    run.run()
+    assert [tap[0] for tap in run.session.taps] == ["lobby", "click_enter"]
+    assert run.session.scene == "main"
+
+
+def test_missing_input_ack_does_not_repeat_before_a_new_frame_confirms_the_page(cloud_run):
+    run = cloud_run
+    run.session.delivered = False
+
+    def sent_but_late():
+        run.session.delayed_until = run.clock.now + 3
+        run.session.delayed_scene = "main"
+
+    run.session.before_tap = sent_but_late
+    run.run()
+    assert [tap[0] for tap in run.session.taps] == ["lobby"]
+
+
+@pytest.mark.parametrize("paid,expected", [(False, "普通队列"), (True, "星云币时长快速通道队列")])
+def test_queue_selection_and_wait_share_a_fixed_deadline(cloud_run, paid, expected):
+    run = cloud_run
+    run.config.cloud_game_use_paid_time = paid
+    run.session.rows["lobby"] = lobby(paid="120分钟")
+    run.session.add_scene("queue_select", lobby() + [row("请选择排队队列"), row("星云币时长快速通道队列", 250, 400),
+                                                      row("普通队列", 750, 400)])
+    run.session.add_scene("queue", lobby() + [row("排队中"), row("预计等待时间"), row("1分钟", 500, 430)])
+    run.session.next_scene = {"lobby": "queue_select", "queue_select": "queue"}
+    with pytest.raises(AdbError) as error:
+        run.run()
+    assert error.value.code == "cloud_queue_timeout"
+    assert [tap[0] for tap in run.session.taps] == ["lobby", "queue_select"]
+    assert run.session.taps[1][2] == (350 if paid else 850)
+    assert 30 <= run.clock.now - run.session.taps[-1][1] < 34
+
+
+def test_queue_exit_keeps_time_for_game_loading(cloud_run):
+    run = cloud_run
+    run.config.start_game_timeout = 10 / 60
+    run.config.cloud_game_max_queue_time = 0.2
+    run.session.status_errors.append(AdbError("timeout", "状态取样短暂超时"))
+    run.session.add_scene("queue", [row("排队中"), row("预计等待时间")])
+    run.session.add_scene("stream_loading", [])
+    run.session.next_scene["lobby"] = "queue"
+    def leave_queue():
+        if run.session.scene == "queue" and run.clock.now > 112:
+            run.session.delayed_scene = "click_enter"
+            run.session.delayed_until = run.clock.now + 6
+            run.session.scene = "stream_loading"
+
+    run.session.on_ocr = leave_queue
+    run.run()
+    assert [tap[0] for tap in run.session.taps] == ["lobby", "click_enter"]
+    assert run.clock.now > 118
+
+
+@pytest.mark.parametrize("minutes", [float("inf"), float("nan"), 1e308, -1, "invalid"])
+def test_invalid_queue_time_never_becomes_an_unbounded_wait(cloud_run, minutes):
+    run = cloud_run
+    run.config.cloud_game_max_queue_time = minutes
+    run.session.add_scene("queue", [row("排队中"), row("预计等待时间")])
+    run.session.scene = "queue"
+    with pytest.raises(AdbError) as error:
+        run.run()
+    assert error.value.code == "cloud_queue_time_config"
+    assert not run.session.taps
+
+
+@pytest.mark.parametrize("fault,code", [("ocr", "cloud_app_start_timeout"), ("frame", "cloud_app_start_timeout"),
+                                      ("ack", "cloud_app_input_unconfirmed"), ("disconnect", "disconnected")])
+def test_persistent_unavailability_finishes_with_an_explicit_reason(cloud_run, fault, code):
+    run = cloud_run
+    if fault == "ocr":
+        run.session.ocr_errors.extend(RuntimeError("OCR unavailable") for _ in range(100))
+    elif fault == "frame":
+        run.session.frame_errors.extend(AdbError("invalid_response", "坏帧", frame_only=True) for _ in range(100))
+    elif fault == "ack":
+        run.session.delivered = False
+    else:
+        run.session.frame_errors.append(AdbError("disconnected", "测试设备断线"))
+    with pytest.raises(AdbError) as error:
+        run.run()
+    assert error.value.code == code
+    assert len(run.session.taps) <= 3
+    assert run.clock.now <= 121
+
+
+@pytest.mark.parametrize("interruption", ["stop", "deadline"])
+def test_stop_or_deadline_during_recognition_prevents_the_following_tap(cloud_run, interruption, monkeypatch):
+    run = cloud_run
+
+    def interrupt():
+        if interruption == "stop":
+            monkeypatch.setattr(pause_ctl, "_stop_requested", True)
+        else:
+            run.clock.now += 25
+
+    run.session.on_ocr = interrupt
+    with pytest.raises(RunStopRequested if interruption == "stop" else AdbError):
+        run.run()
+    assert not run.session.taps
+
+
+@pytest.mark.parametrize("interruption", ["stop", "deadline"])
+def test_stop_or_deadline_during_input_layer_poll_prevents_dispatch(cloud_run, interruption, monkeypatch):
+    run = cloud_run
+
+    def arm():
+        run.clock.now += 1
+        run.session.on_events = interrupt
+
+    def interrupt():
+        if interruption == "stop":
+            monkeypatch.setattr(pause_ctl, "_stop_requested", True)
+        else:
+            run.clock.now += 25
+
+    run.session.on_ocr = arm
+    with pytest.raises(RunStopRequested if interruption == "stop" else AdbError):
+        run.run()
+    assert not run.session.taps
+
+
+@pytest.mark.parametrize("free,paid,allow,season,success", [
+    ("0分钟", "120分钟", False, None, False), ("0分钟", "120分钟", True, None, True),
+    ("0分钟", "0分钟", False, "42天", True), ("0分钟", "0分钟", True, None, False),
+])
+def test_cloud_time_configuration_allows_free_paid_or_active_pass(cloud_run, free, paid, allow, season, success):
+    run = cloud_run
+    run.config.cloud_game_use_paid_time = allow
+    run.session.rows["lobby"] = lobby(free, paid, season)
+    if success:
+        run.run()
+        assert run.session.scene == "main"
+    else:
+        with pytest.raises(AdbError) as error:
+            run.run()
+        assert error.value.code == "cloud_time_exhausted"
+        assert not run.session.taps
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_paid_time_popup_obeys_configuration(cloud_run, allow):
+    run = cloud_run
+    run.config.cloud_game_use_paid_time = allow
+    run.session.add_scene("paid", [row("是否使用星云币时长进入游戏"), row("确认使用", 300, 500), row("暂不使用", 800, 500)])
+    run.session.scene = "paid"
+    run.session.next_scene["paid"] = "main"
+    run.run()
+    assert len(run.session.taps) == 1
+    assert run.session.taps[0][2] == (400 if allow else 900)
+
+
+@pytest.mark.parametrize("scene,rows", [
+    ("pass", [row("计费提示"), row("本次游戏将使用畅玩卡无限畅玩"), row("进入游戏(9s)", 700, 500)]),
+    ("network", [row("网络提示"), row("使用流量进行游戏", 600, 500)]),
+    ("disconnect", [row("连接中断"), row("因为您长时间未操作游戏，已中断连接"), row("退出游戏", 600, 500)]),
+])
+def test_known_cloud_popups_continue_through_the_existing_startup(cloud_run, scene, rows):
+    run = cloud_run
+    run.session.add_scene(scene, lobby() + rows)
+    run.session.scene = scene
+    run.session.next_scene[scene] = "lobby"
+    run.run()
+    assert [tap[0] for tap in run.session.taps] == [scene, "lobby", "click_enter"]
+
+
+def test_loading_overlay_does_not_replay_the_lobby_button(cloud_run):
+    run = cloud_run
+    run.session.rows["loading"] = lobby() + [row("游戏加载中，请耐心等待~")]
+    run.session.tap_delay = 8
+    run.run()
+    assert [tap[0] for tap in run.session.taps] == ["lobby", "click_enter"]

@@ -83,15 +83,30 @@ class _MonthlyCard:
 def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=None):
     """点按标题进入，处理列车补给弹窗，等待游戏可操作。"""
     deadline = time.monotonic() + timeout
+    cloud = None
+    if getattr(getattr(controller, "game_client", None), "cloud", False) is True:
+        from module.game.adb_cloud import CloudAppStartup
+        cloud = CloudAppStartup(controller.cfg, timeout, deadline)
     templates = {name: _load_template(name) for name in _TEMPLATES}
     inputs = controller.get_input_handler()
     monthly_card = _MonthlyCard()
     next_enter = 0.0
     next_recovery = 0.0
-    while time.monotonic() < deadline:
+    while time.monotonic() < (cloud.deadline if cloud else deadline):
+        if cloud:
+            deadline = cloud.deadline
         pause_ctl.checkpoint()
-        frame = controller.capture_frame(fresh=monthly_card.seen, health_deadline=deadline)
+        try:
+            frame = controller.capture_frame(fresh=monthly_card.seen, health_deadline=deadline)
+        except AdbError as error:
+            if not cloud or not error.frame_only:
+                raise
+            log.debug(f"ADB 云 App 取帧暂时不可用，等待新画面：{error}")
+            frame = False
         pause_ctl.check_stop()
+        if cloud:
+            cloud.check_queue_exit(controller)
+            deadline = cloud.deadline
         if time.monotonic() >= deadline:
             break
         if frame:
@@ -103,10 +118,16 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
                 if point := _match(image, name, templates[name]):
                     return name, point
             if time.monotonic() >= next_enter and (point := _match(image, "click_enter", templates["click_enter"])):
+                if cloud:
+                    cloud.game_frame_seen()
+                    deadline = cloud.deadline
                 with limit_input_deadline(deadline):
                     if time.monotonic() < deadline and inputs.mouse_click(*point):
                         controller.log_info("ADB 已点按标题进入")
                         next_enter = time.monotonic() + 4
+            elif cloud and cloud.handle(image, inputs):
+                time.sleep(0.35)
+                continue
             elif recover is not None and max(next_enter, next_recovery) <= time.monotonic() < deadline:
                 with limit_input_deadline(deadline):
                     recover()
@@ -116,4 +137,6 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
         time.sleep(0.35)
     if monthly_card.seen:
         raise AdbError("game_start_timeout", tr("等待列车补给弹窗关闭并返回主界面超时，请在游戏中检查领取状态"))
+    if cloud:
+        raise cloud.timeout_error()
     raise AdbError("game_start_timeout", tr("ADB 启动超时，请在安卓设备上检查是否需要登录或更新游戏"))

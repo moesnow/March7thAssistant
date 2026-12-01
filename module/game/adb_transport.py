@@ -49,6 +49,44 @@ class AdbError(RuntimeError):
         super().__init__(message)
 
 
+@dataclass(frozen=True)
+class AdbGameClient:
+    package: str
+    title: str
+    launch_activity: str
+    main_activities: tuple[str, ...]
+    cloud: bool = False
+
+    @property
+    def component(self):
+        return f"{self.package}/{self.launch_activity}"
+
+    def is_main_component(self, component):
+        if not isinstance(component, str):
+            return False
+        package, _, activity = component.partition("/")
+        if activity.startswith("."):
+            activity = package + activity
+        return package == self.package and activity in self.main_activities
+
+
+_GAME_CLIENTS = {
+    "cn": AdbGameClient(GAME_PACKAGE, "《崩坏：星穹铁道》国服", "com.mihoyo.combosdk.ComboSDKActivity",
+                        ("com.mihoyo.combosdk.ComboSDKActivity",)),
+    "cloud": AdbGameClient("com.miHoYo.cloudgames.hkrpg", "《云·星穹铁道》国服",
+                           "com.mihoyo.cloudgame.ui.SplashActivity",
+                           ("com.mihoyo.cloudgame.main.MiHoYoCloudMainActivity",
+                            "com.mihoyo.gamecloud.playcenter.main.MainActivity"), cloud=True),
+}
+
+
+def get_adb_game_client(config) -> AdbGameClient:
+    name = getattr(config, "adb_game_client", None) or "cn"
+    if not isinstance(name, str) or name not in _GAME_CLIENTS:
+        raise AdbError("game_client", tr("adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"))
+    return _GAME_CLIENTS[name]
+
+
 def disconnected(detail: str | None = None):
     message = tr("ADB 设备或设备端服务已断开，请重新连接后再运行")
     return AdbError("disconnected", f"{message} ({detail})" if detail else message)
@@ -252,6 +290,7 @@ def check_adb_environment(config=None) -> AdbEnvironment:
 
 
 def _probe_environment(adb: Adb, config) -> AdbEnvironment:
+    client = get_adb_game_client(config)
     serial = str(config.adb_serial or "").strip()
     devices = adb.devices()
     device = next((item for item in devices if item.serial == serial), None)
@@ -297,9 +336,9 @@ def _probe_environment(adb: Adb, config) -> AdbEnvironment:
         raise AdbError("display_size", tr("无法读取 Android display 0 的分辨率"))
     width, height = map(int, sizes[-1])
     # pm path 未安装时返回 1。列出匹配的包则在两种情况下都能读到状态。
-    packages = adb.shell(f"pm list packages {GAME_PACKAGE}").splitlines()
+    packages = adb.shell(f"pm list packages {client.package}").splitlines()
     return AdbEnvironment(adb.path, device, int(sdk), values.get("ro.build.version.release", ""),
-                          device_type, (width, height), f"package:{GAME_PACKAGE}" in packages, virtual_auto_focus)
+                          device_type, (width, height), f"package:{client.package}" in packages, virtual_auto_focus)
 
 
 class ServiceClient:
@@ -518,8 +557,8 @@ class AdbService:
     def request(self, cmd, **params):
         return self.client.request(cmd, **params)
 
-    def is_game_running(self):
-        return bool(self.adb.shell(f"pidof {GAME_PACKAGE} || true"))
+    def is_game_running(self, package=GAME_PACKAGE):
+        return bool(self.adb.shell(f"pidof {package} || true"))
 
     def _wait_for_exit(self, pid: int):
         deadline = time.monotonic() + _SHUTDOWN_TIMEOUT_SECONDS

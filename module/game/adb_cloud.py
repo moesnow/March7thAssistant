@@ -1,0 +1,239 @@
+"""国服云·星穹铁道 Android App 的大厅入口；游戏内沿用触屏启动流程。"""
+from collections import defaultdict
+from dataclasses import dataclass
+import math
+import re
+import time
+
+from module.automation.input_base import observe_input_dispatch
+from module.game.adb_transport import AdbError
+from module.localization import tr
+from module.logger import log
+from module.ocr import ocr
+from utils.pause import RunStopRequested, pause_ctl
+
+
+@dataclass(frozen=True)
+class _Text:
+    text: str
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+    @property
+    def point(self):
+        return (self.left + self.right) / 2, (self.top + self.bottom) / 2
+
+
+def _read_text(image):
+    rows = ocr.recognize_multi_lines(image) or ()
+    return [_Text(re.sub(r"\s+", "", text), min(x for x, _ in box), min(y for _, y in box),
+                  max(x for x, _ in box), max(y for _, y in box))
+            for box, (text, score) in rows if score >= 0.65]
+
+
+def _find(rows, names, region=(0, 0, 1280, 720)):
+    left, top, right, bottom = region
+    return next((row for row in rows if row.text in names
+                 and left <= row.point[0] <= right and top <= row.point[1] <= bottom), None)
+
+
+def _minutes(rows, label):
+    for row in rows:
+        if match := re.fullmatch(re.escape(label) + r"(\d+)分钟.*", row.text):
+            return int(match[1])
+    title = _find(rows, (label,), (40, 350, 650, 700))
+    if title is not None:
+        for row in rows:
+            if (abs(row.left - title.left) < 30 and title.bottom <= row.top < title.bottom + 45
+                    and (match := re.search(r"(\d+)分钟", row.text))):
+                return int(match[1])
+    return None
+
+
+def _has_active_pass(rows):
+    # tvRemindTime 只显示“42 天”“5 小时”等剩余时间，不能依赖“已激活”之类的标签。
+    return any(50 <= row.left < 400 and 400 <= row.top < 700
+               and (match := re.fullmatch(r"(?:剩余)?(\d+)(?:天|小时|分钟)", row.text))
+               and int(match[1]) > 0 for row in rows)
+
+
+class CloudAppStartup:
+    def __init__(self, config, timeout, deadline):
+        self.config = config
+        self.timeout = timeout
+        self.deadline = deadline
+        self.queue_deadline = None
+        self.queue_finished = False
+        self.next_read = 0.0
+        self.next_queue_check = 0.0
+        self.attempts = defaultdict(int)
+        self.retry_at = defaultdict(float)
+        self.wallet_misses = 0
+        self.paid_time = None
+        self.pass_active = False
+        self.state = None
+
+    @property
+    def use_paid(self):
+        return getattr(self.config, "cloud_game_use_paid_time", False) is True
+
+    def _state(self, state, message):
+        if self.state != state:
+            log.info(message)
+            self.state = state
+
+    def _click(self, action, row, inputs):
+        pause_ctl.check_stop()
+        now = time.monotonic()
+        if now >= self.deadline or now < self.retry_at[action]:
+            return
+        if self.attempts[action] >= 3:
+            raise AdbError("cloud_app_input_unconfirmed", tr("云 App 页面持续未响应，已停止本次启动，请检查设备上的云游戏提示"))
+
+        def sent(sent_at):
+            self.attempts[action] += 1
+            self.retry_at[action] = sent_at + 5
+
+        with observe_input_dispatch(sent, deadline=self.deadline):
+            if inputs.mouse_click(*row.point):
+                log.info(f"ADB 云 App 已点按{row.text}")
+
+    def game_frame_seen(self):
+        if self.queue_deadline is not None and not self.queue_finished:
+            self.queue_finished = True
+            self.deadline = time.monotonic() + self.timeout
+            self._state("game", "ADB 云 App 排队结束，等待游戏进入主界面")
+
+    def check_queue_exit(self, controller):
+        if self.queue_deadline is not None and not self.queue_finished and time.monotonic() >= self.next_queue_check:
+            self.next_queue_check = time.monotonic() + 1
+            try:
+                streaming = controller.is_cloud_streaming(self.deadline)
+            except AdbError as error:
+                if error.code != "timeout":
+                    raise
+                log.debug(f"ADB 云 App 队列状态暂时不可用，等待复核：{error}")
+                return
+            if streaming:
+                self.game_frame_seen()
+
+    def handle(self, image, inputs):
+        if time.monotonic() < self.next_read:
+            return True
+        self.next_read = time.monotonic() + 2
+        try:
+            rows = _read_text(image)
+        except RunStopRequested:
+            raise
+        except Exception as error:
+            log.debug(f"ADB 云 App 文字暂时不可用，等待新画面：{error}")
+            return True
+        pause_ctl.check_stop()
+        if time.monotonic() >= self.deadline:
+            return True
+        text = "\n".join(row.text for row in rows)
+
+        if any(word in text for word in ("账号密码", "短信验证码", "安全验证")):
+            raise AdbError("manual_action_required", tr("云 App 需要登录或安全验证，本次任务已中断，请先在设备上完成登录"))
+        if "是否使用星云币时长进入游戏" in text:
+            if not self.use_paid:
+                cancel = _find(rows, ("暂不使用",), (160, 180, 1120, 680))
+                if cancel:
+                    self._click("paid_decline", cancel, inputs)
+                    return True
+                raise AdbError("cloud_paid_time_disabled", tr("云 App 要求使用星云币时长，当前未允许付费时长，本次任务已中断"))
+            confirm = _find(rows, ("确认使用", "确认", "确定"), (160, 180, 1120, 680))
+            if confirm:
+                self._click("paid_confirm", confirm, inputs)
+            return True
+        if any(word in text for word in ("时长不足", "星云币不足", "时长已用尽", "免费时长已耗尽", "游戏时间已耗尽")):
+            raise AdbError("cloud_time_exhausted", tr("云 App 可用时长不足，本次任务已中断，请在云·星穹铁道 App 中检查剩余时长"))
+
+        if "计费提示" in text and "本次游戏将使用畅玩卡无限畅玩" in text:
+            enter = next((row for row in rows if re.fullmatch(r"进入游戏(?:[（(]\d+[sS秒][）)])?", row.text)
+                          and 160 < row.point[0] < 1120 and 180 < row.point[1] < 680), None)
+            if enter:
+                self._click("pass_confirm", enter, inputs)
+            return True
+        if "网络提示" in text:
+            proceed = _find(rows, ("使用流量进行游戏",), (160, 180, 1120, 680))
+            if proceed:
+                self._click("mobile_network", proceed, inputs)
+            return True
+        if "连接中断" in text:
+            leave = _find(rows, ("退出游戏",), (160, 180, 1120, 680))
+            if leave:
+                self._click("disconnect_exit", leave, inputs)
+            return True
+
+        normal = _find(rows, ("普通队列",), (160, 120, 1120, 690))
+        priority = _find(rows, ("星云币时长快速通道队列", "畅玩卡快速通道队列"), (160, 120, 1120, 690))
+        if "请选择排队队列" in text or (normal and priority):
+            # 快速通道只消耗星云币，不能使用免费时长；余额不足时仍走普通队列。
+            prior = self.pass_active or (self.use_paid and (self.paid_time or 0) > 0)
+            queue = priority if prior else normal
+            if queue:
+                self._click("select_queue", queue, inputs)
+            return True
+        if any(word in text for word in ("正在排队", "排队中", "前方还有", "预计等待", "退出排队")):
+            if self.queue_deadline is None:
+                try:
+                    minutes = float(getattr(self.config, "cloud_game_max_queue_time", 60))
+                    seconds = minutes * 60
+                    if not math.isfinite(seconds) or minutes < 0:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError) as error:
+                    raise AdbError("cloud_queue_time_config", tr("cloud_game_max_queue_time 必须是有限的非负分钟数")) from error
+                self.queue_deadline = time.monotonic() + seconds
+                self.deadline = self.queue_deadline
+            self._state("queue", "ADB 云 App 正在排队，等待进入游戏")
+            return True
+
+        if any(word in text for word in ("网络连接失败", "网络错误", "连接已断开", "连接超时")):
+            retry = _find(rows, ("重试", "重新连接", "确认"), (240, 180, 1040, 680))
+            if retry:
+                self._click("reconnect", retry, inputs)
+            return True
+        claim = _find(rows, ("领取", "立即领取"), (240, 180, 1040, 680))
+        if claim and "免费时长" in text and any(word in text for word in ("每日", "赠送")):
+            self._click("claim", claim, inputs)
+            return True
+        reward_close = _find(rows, ("点击空白区域关闭",), (0, 400, 1280, 720))
+        if reward_close and "免费时长" in text:
+            self._click("reward_close", reward_close, inputs)
+            return True
+        # 加载遮罩、排队框会透出大厅按钮，先处理前景，避免再次点按背景的开始游戏。
+        if any(row.text.startswith("游戏加载中") or row.text in ("加载中", "加载中...", "加载中…") for row in rows):
+            return True
+        if "计费提示" in text:
+            return True
+        entry = _find(rows, ("点击任意处开始游戏", "点击任意地方登录", "进入游戏"), (160, 150, 1120, 710))
+        if entry:
+            self._click("login_entry", entry, inputs)
+            return True
+        start = _find(rows, ("开始游戏",), (900, 590, 1250, 705))
+        if start and "免费时长" in text:
+            self._state("lobby", "ADB 云 App 已登录，准备进入游戏")
+            free, paid = _minutes(rows, "免费时长"), _minutes(rows, "星云币时长")
+            self.paid_time = paid
+            self.pass_active = _has_active_pass(rows)
+            if not self.pass_active and not self.use_paid and free is None:
+                self.wallet_misses += 1
+                if self.wallet_misses >= 3:
+                    raise AdbError("cloud_time_unreadable", tr("暂时无法确认云 App 的免费时长，本次启动已中断，请检查云游戏大厅"))
+                return True
+            if not self.pass_active and free == 0:
+                if not self.use_paid:
+                    raise AdbError("cloud_time_exhausted", tr("云 App 的免费时长已用完；允许使用星云币时长时，请设置 cloud_game_use_paid_time: true"))
+                if paid == 0:
+                    raise AdbError("cloud_time_exhausted", tr("云 App 的免费时长和星云币时长均已用完，本次任务已中断"))
+            self._click("start", start, inputs)
+            return True
+        return False
+
+    def timeout_error(self):
+        if self.queue_deadline is not None and not self.queue_finished:
+            return AdbError("cloud_queue_timeout", tr("云 App 排队超时，本次任务已中断，已保留当前排队现场"))
+        return AdbError("cloud_app_start_timeout", tr("云 App 启动超时，本次任务已中断，请在设备上检查登录、网络或云游戏提示"))
