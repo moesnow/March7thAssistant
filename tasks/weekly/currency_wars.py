@@ -3643,8 +3643,7 @@ class CurrencyWars:
 
             def same_unit(slot):
                 return (slot.unit and slot.unit.name == original.unit.name
-                        and (not board.lineup and not board.is_core(original.unit.name) or original.unit.stars is None
-                             or slot.unit.stars == original.unit.stars))
+                        and slot.unit.stars == original.unit.stars)
 
             if source and destination:
                 # 暂存核心前重新从当前棋盘确认两张卡；补位时核对原计划的星级。
