@@ -230,18 +230,19 @@ def read_and_build_lineup(auto, logger, save=True):
     texts, image = _read_detail(auto, logger)
     if texts is None:
         return None, None
-    # 头像图片异步加载：文字("攻略详情")先渲染，头像可能还是占位色块。
-    # 用识别结果本身当就绪判据，不完整就在当前详情页重截重试，不重新导航。
-    front, back, details, c_cards = _match_avatars(image)
-    for attempt in range(3):
-        if len(front) >= 2 and len(front) + len(back) >= 4:
-            break
-        logger.debug(f"动态攻略：头像未加载完(第{attempt+1}次) front={front} back={back}，等待重截")
-        time.sleep(0.8)
-        auto.take_screenshot()
-        image = auto.screenshot.copy()
-        front, back, details, c_cards = _match_avatars(image)
     try:
+        # 头像图片异步加载：文字("攻略详情")先渲染，头像可能还是占位色块。
+        # 用识别结果本身当就绪判据，不完整就在当前详情页重截重试，不重新导航。
+        # 识别必须在 try 内：OpenCV/SIFT 异常时 finally 仍会关闭攻略面板返回棋盘。
+        front, back, details, c_cards = _match_avatars(image)
+        for attempt in range(3):
+            if len(front) >= 2 and len(front) + len(back) >= 4:
+                break
+            logger.debug(f"动态攻略：头像未加载完(第{attempt+1}次) front={front} back={back}，等待重截")
+            time.sleep(0.8)
+            auto.take_screenshot()
+            image = auto.screenshot.copy()
+            front, back, details, c_cards = _match_avatars(image)
         title = next((t for t, _ in texts if t.startswith("【") and "】" in t), "")
         title_targets = dict(re.findall(r"(\d+)\s*([\u4e00-\u9fa5]{2,6})", title))
         bonds = []
