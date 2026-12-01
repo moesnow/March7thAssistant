@@ -124,8 +124,10 @@ def test_all_input_aliases_go_through_checkpoint(automation, blocking_controller
 
 @pytest.mark.skipif(sys.platform != "win32", reason="本地输入后端仅在 Windows 使用")
 def test_local_secret_typing_releases_the_current_key_and_stops_before_the_next(monkeypatch):
+    import win32api
     from module.automation import local_input
 
+    monkeypatch.setattr(win32api, "GetKeyState", lambda _: 0)
     controller = PauseController()
     controller._enabled = True
     controller._resume_event.set()

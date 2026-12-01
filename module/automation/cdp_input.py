@@ -491,24 +491,53 @@ class CdpInput(InputBase):
             self.logger.error(f"按下鼠标左键出错：{e}")
 
     def secretly_write(self, text, interval=0.1):
+        pause_ctl.check_stop()
+        if not self._has_driver() or input_deadline_reached(time.monotonic()):
+            return False
         try:
             self.focus()
             for ch in text:
+                pause_ctl.check_stop()
                 if ch.lower() in self.CHAR_KEY_MAP:
                     info = self.CHAR_KEY_MAP[ch.lower()]
+                    modifiers = self.active_modifiers | (8 if ch.isupper() else 0)
                     payload = {
-                        "key": info["key"],
+                        "key": ch,
                         "code": info["code"],
                         "windowsVirtualKeyCode": info["vk"],
                         "nativeVirtualKeyCode": info["vk"],
-                        "modifiers": 0,
+                        "modifiers": modifiers,
                         "text": ""
                     }
-                    self.cloud_game.execute_cdp_cmd("Input.dispatchKeyEvent", {"type": "keyDown", **payload})
-                    self.cloud_game.execute_cdp_cmd("Input.dispatchKeyEvent", {"type": "keyUp", **payload})
+                    release_shift = False
+                    try:
+                        # 云端游戏按物理键位处理大小写，需要实际的 Shift 事件，不能只修改 key 字段。
+                        if ch.isupper() and not self.active_modifiers & 8:
+                            if not self._begin_dispatch():
+                                return False
+                            release_shift = True  # 回执异常时按键仍可能已送达，收尾必须释放。
+                            self.cloud_game.execute_cdp_cmd("Input.dispatchKeyEvent", {
+                                "type": "keyDown", **self._get_key_payload("shift", "keyDown"),
+                            })
+                        if not self._begin_dispatch():
+                            return False
+                        try:
+                            self.cloud_game.execute_cdp_cmd("Input.dispatchKeyEvent", {"type": "keyDown", **payload})
+                        finally:
+                            self.cloud_game.execute_cdp_cmd("Input.dispatchKeyEvent", {"type": "keyUp", **payload})
+                    finally:
+                        if release_shift:
+                            self.cloud_game.execute_cdp_cmd("Input.dispatchKeyEvent", {
+                                "type": "keyUp", **self._get_key_payload("shift", "keyUp"),
+                            })
                 else:
-                    self.logger.warning(f"secretly_write 出错")
+                    self.logger.error("云游戏不支持自动输入此字符，已停止填写")
+                    return False
                 time.sleep(interval)
+            pause_ctl.check_stop()
             self.logger.debug("键盘输入 ***")
-        except Exception as e:
-            self.logger.error(f"键盘输入 *** 出错")
+            return True
+        except Exception:
+            pause_ctl.check_stop()
+            self.logger.error("键盘输入 *** 出错")
+            return False

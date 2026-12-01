@@ -1054,7 +1054,8 @@ def auto_login(*, before_credentials=None):
         ensure_IME_lang_en()
         if before_credentials is not None:
             before_credentials()
-        auto.secretly_write(text, interval=0.1)
+        if auto.secretly_write(text, interval=0.1) is False:
+            raise PermissionError("自动填写账号密码未完成，已保留登录界面")
 
     account, password = load_acc_and_pwd(gamereg_uid())
     if auto.click_element("./assets/images/screen/account_and_password.png", "image", 0.9, max_retries=10):
@@ -1076,7 +1077,8 @@ def auto_login_os(*, before_credentials=None):
         time.sleep(1)
         if before_credentials is not None:
             before_credentials()
-        auto.secretly_write(text, interval=0.1)
+        if auto.secretly_write(text, interval=0.1) is False:
+            raise PermissionError("自动填写账号密码未完成，已保留登录界面")
 
     account, password = load_acc_and_pwd(gamereg_uid())
     if auto.click_element("./assets/images/screen/account_field_os.png", "image", 0.9, max_retries=10):

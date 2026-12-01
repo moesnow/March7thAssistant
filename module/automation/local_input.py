@@ -1,4 +1,5 @@
 import pyautogui
+import sys
 import time
 from math import ceil
 
@@ -160,10 +161,21 @@ class LocalInput(InputBase):
     def secretly_write(self, text, interval=0.1):
         '''模拟键盘输入字符串，可以指定字符输入间隔'''
         try:
+            if sys.platform == "win32":
+                from win32api import GetKeyState
             for character in text:
                 pause_ctl.check_stop()
+                # PyAutoGUI 按字符决定是否按 Shift；Caps Lock 开启时需反向补偿，不能切换用户的锁定键。
+                if (sys.platform == "win32" and character.isascii() and character.isalpha()
+                        and GetKeyState(0x14) & 1):
+                    character = character.swapcase()
+                if not begin_input_dispatch(time.monotonic()):
+                    return False
                 pyautogui.write(character, interval=interval, _pause=False)
             pause_ctl.check_stop()
             self.logger.debug("键盘输入 ***")
-        except Exception as e:
-            self.logger.error(f"键盘输入 *** 出错：{e}")
+            return True
+        except Exception:
+            pause_ctl.check_stop()
+            self.logger.error("键盘输入 *** 出错")
+            return False
