@@ -126,22 +126,24 @@ def equipment_score(board: Board, option: EquipmentOption) -> int:
     if item in worn and item == "蓄能帆":
         return 0
     imminent = board.hp is not None and board.hp <= 60 or board.stage == board.final_node
-    core = option.slot.zone == "front" and unit.name == board.core
+    # 多核心：任一 C 标志的真输出核心都走核心配装优先级（board.core 只返回第一个）。辅助 C（output=False）走辅助评分。
+    # 不限制 zone：核心也可以是后台输出，站后台时同样要优先拿关键装备。
+    core = unit.name in board.cores and unit.is_output
     main_support = unit.name in {"寒鸦", "白露", "星期日", "刻律德菈", "雪衣"}
     sustain = unit.name in board.sustain
     score = 8
     if core:
         if item in DAMAGE:
             score = max(score, 115 if not worn & DAMAGE else 72)
-        if board.core == "那刻夏" and item in {"火力风暴潮", "反螺旋舞步"}:
+        if unit.name == "那刻夏" and item in {"火力风暴潮", "反螺旋舞步"}:
             score = max(score, 126 if item not in worn else 91)
         if item in SPEED | OPENING:
             score = max(score, 106 if not worn & (SPEED | OPENING) else 67)
         if item in DEFENSE:
             score = max(score, 109 if imminent and not worn & DEFENSE else 69)
-        if board.core == "流萤" and item in {"光速螺旋桨", "反重力皮靴", "星航履"}:
+        if unit.name == "流萤" and item in {"光速螺旋桨", "反重力皮靴", "星航履"}:
             score = max(score, 124 if not worn & SPEED else 86)
-        if board.core == "希露瓦" and item in {"火力风暴潮", "反螺旋舞步", "蓄能帆", "星航履", "光速螺旋桨"}:
+        if unit.name == "希露瓦" and item in {"火力风暴潮", "反螺旋舞步", "蓄能帆", "星航履", "光速螺旋桨"}:
             score = max(score, 120 if item not in worn else 70)
         if item is None:
             score = 42

@@ -1,6 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
+
+import pytest
 
 from PySide6.QtCore import QObject, Signal
 from ruamel.yaml import YAML
@@ -95,6 +97,60 @@ def test_run_navigation(monkeypatch, tmp_path):
     window.logInterface.showRun.return_value = True
     assert navigate(window, "run:" + run_id)
     window.logInterface.showRun.assert_called_with(run_id)
+
+
+@pytest.mark.parametrize("status,banner", [("success", "completed"), ("failed", "failed"), ("stopped", "stopped")])
+def test_round_trip_between_result_and_home_until_a_new_result(qtbot, monkeypatch, tmp_path, status, banner):
+    import json
+    from PySide6.QtWidgets import QWidget
+    from app.overview_interface import OverviewInterface
+
+    cfg = _Config(**YAML(typ="safe").load(Path("assets/config/config.example.yaml")))
+    for key in vars(cfg):
+        if key.endswith("_enable"):
+            setattr(cfg, key, False)
+    cfg.power_enable = True
+    cfg.config_path = cfg.game_path = str(tmp_path / "config.yaml")
+    Path(cfg.config_path).touch()
+    monkeypatch.setattr(runs, "runs_dir", lambda: str(tmp_path))
+    now = datetime(2026, 11, 23, 13)
+    record = dict(task="main", started_at=now.isoformat(), ended_at=now.isoformat(), status=status,
+                  steps=[{"id": "power", "status": "success" if status == "success" else "failed"}])
+    (tmp_path / "20261123-130000-aaaa.json").write_text(json.dumps(record), encoding="utf-8")
+    window = QWidget()
+    qtbot.addWidget(window)
+    window.startFullTask = Mock()
+    window.runController = Page(window)
+    window.runController.isTaskRunning = lambda: False
+    model = OverviewModel(window, config=cfg, clock=lambda: now)
+    page = OverviewInterface(window)
+    page.attachModel(model)
+
+    def click(text):
+        next(b for b in page.greeting._buttons if b.text() == text).click()
+
+    result = model.snapshot.greeting
+    assert result.state == banner
+    click("返回首页")
+    model._minute.timeout.emit()
+    assert model.snapshot.greeting.state == "ready" and model.snapshot.last_run.status == status
+    click("返回运行结果")
+    model._minute.timeout.emit()
+    assert model.snapshot.greeting == result
+    window.startFullTask.assert_not_called()
+    click("返回首页")
+    click("开始完整运行")
+    window.startFullTask.assert_called_once()
+
+    record.update(ended_at="2026-11-23T13:01:00", status="failed")
+    (tmp_path / "20261123-130100-bbbb.json").write_text(json.dumps(record), encoding="utf-8")
+    assert model.refresh().greeting.state == "failed"
+    click("返回首页")
+    click("返回运行结果")
+    assert next(b.target for b in model.snapshot.greeting.buttons if b.id == "return_home") == "20261123-130100-bbbb"
+    click("返回首页")
+    now += timedelta(days=1)
+    assert [b.id for b in model.refresh().greeting.buttons] == ["start_full", "choose_task"]
 
 
 def test_appearance_controls_offscreen(qtbot, monkeypatch, tmp_path):

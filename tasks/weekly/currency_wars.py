@@ -294,6 +294,8 @@ class CurrencyWars:
         # 因备战席已满没能收下的晶矿位置，按节点记录。满席时先收其余晶矿并腾位，不再反复扫它。
         self.blocked_orbs = {}
         self.equipment_checks = {}
+        # 开新局后在对局内读推荐攻略（按当前阵容动态推荐），首次备战页触发
+        self._inmatch_guide_pending = False
         # 核心穿满三件前只给这些角色配装。None 表示不限。
         self.equipment_focus = None
         # 最近一次开始备战前移开指针的节点。
@@ -1695,7 +1697,7 @@ class CurrencyWars:
             raise CurrencyWarsActionUnready("角色移动前的卡位或部署人数已变化")
         wanted = board.used + int(source.zone == "bench") - int(destination.zone == "bench")
         portrait = frame.slot_mark(source.point)
-        core = source.unit.name == board.core
+        core = board.is_core(source.unit.name)
         if sends_to_bench and (core or (board.lineup and upgrade is not None)) and not replacing_same_name:
             raise CurrencyWarsActionUnready("移出角色前未核对高星同名替换计划")
         upgrade_portrait = frame.slot_mark(upgrade.point) if upgrade else None
@@ -1923,7 +1925,7 @@ class CurrencyWars:
             if board.used == board.capacity:
                 leftovers = tuple(slot for slot in board.slots if slot.zone == "bench" and not slot.blocked
                                   and slot.unit and slot.unit.stars == 1 and slot.unit.equipment == 0
-                                  and slot.unit.name not in strategy.SPECIAL | {board.core, "昔涟", "砂金·戏浪"})
+                                  and slot.unit.name not in strategy.SPECIAL | set(board.cores) | {"昔涟", "砂金·戏浪"})
                 usual = (*usual, *(slot for slot in leftovers if slot not in usual))
         reserves = strategy.overflow_reserves(board) if overflow else ()
         candidates = (*usual, *(slot for slot in reserves if slot not in usual))
@@ -1952,11 +1954,12 @@ class CurrencyWars:
             return frame
         known = {slot.point: slot.unit.name for slot in board.slots if slot.unit} if board else {}
         preferred = set(board.lineup.preferences if board and board.lineup else ())
-        core = board.core if board else strategy.CORE
+        # 保护全部核心：多核心阵容里第二个核心（如一费那刻夏）不能被排到最前卖掉。
         candidates = sorted((
             slot for slot in visual.slots if slot.zone == "bench" and slot.unit
             and not slot.blocked and slot.unit.equipment == 0
-        ), key=lambda slot: (known.get(slot.point) == core, known.get(slot.point) in preferred,
+        ), key=lambda slot: (board.is_core(known.get(slot.point)) if board else False,
+                            known.get(slot.point) in preferred,
                             *strategy.default_priority(slot)))
         saleable = self._reserve_sale_candidates(frame, candidates)
         if not saleable:
@@ -2640,7 +2643,7 @@ class CurrencyWars:
         if board.stage == board.final_node or board.hp is not None and board.hp < threshold:
             # 不再等核心穿满：她的推荐页可能整局配不上第三件，物品栏里的装备会一直闲置。
             return None
-        core = next((s for s in board.field if s.unit and s.unit.name == board.core), None)
+        core = next((s for s in board.field if s.unit and board.is_core(s.unit.name)), None)
         if core is None or frame.card_equipment(core) != 3:
             return f"{board.core}未配满"
         return f"留到最终节点或生命值低于 {threshold} 再配"
@@ -3579,9 +3582,9 @@ class CurrencyWars:
                 frame = detail
         else:
             target = max(fronts, key=lambda slot: (
-                slot.unit.name == board.core and (not board.a820 or board.core_ready),
+                board.is_core(slot.unit.name) and (not board.a820 or board.core_ready),
                 board.a820 and board.core_ready and slot.unit.name in {"花火", "星期日", "知更鸟", "昔涟"},
-                slot.unit.is_output and (not board.a820 or (slot.unit.stars or 0) >= 2 or slot.unit.name == board.core),
+                slot.unit.is_output and (not board.a820 or (slot.unit.stars or 0) >= 2 or board.is_core(slot.unit.name)),
                 strategy.slot_priority(board, slot.unit, "front")))
         ordered = (target, *(slot for slot in fronts if slot.index != target.index))
         self.halo_candidate = HaloSelection(
@@ -3640,13 +3643,13 @@ class CurrencyWars:
 
             def same_unit(slot):
                 return (slot.unit and slot.unit.name == original.unit.name
-                        and (not board.lineup and original.unit.name != board.core or original.unit.stars is None
+                        and (not board.lineup and not board.is_core(original.unit.name) or original.unit.stars is None
                              or slot.unit.stars == original.unit.stars))
 
             if source and destination:
                 # 暂存核心前重新从当前棋盘确认两张卡；补位时核对原计划的星级。
                 if (same_unit(source) and strategy.can_move(board, source, destination)
-                        and (original.unit.name != board.core and not board.lineup or destination.zone != "bench")):
+                        and (not board.is_core(original.unit.name) and not board.lineup or destination.zone != "bench")):
                     return source, destination
                 if not source.occupied and same_unit(destination):
                     # 页面遮罩可能先到，回到棋盘后只根据实际落位消化这一条。
@@ -4071,6 +4074,13 @@ class CurrencyWars:
         frame = self._settle_board(frame)
         if frame.page != Page.BOARD or frame.stage != stage:
             return frame
+        # 对局内读推荐攻略（开新局 1-1、买第一张卡之前）：_settle_board 已用项目自己的
+        # 稳定判据等掉「本局奇遇/入场动画」，这里棋盘才真正可操作，书本图标不会被弹窗挡住。
+        if self._inmatch_guide_pending and stage == "1-1":
+            self._inmatch_guide_pending = False
+            frame = self._apply_inmatch_guide(frame)
+            if frame.page != Page.BOARD or frame.stage != stage:
+                return frame
         if frame.halo_preview():
             # 从光环临时返回的预览棋盘会锁住商店，先恢复主角选择。正常准备页仍先运营。
             frame, board = (self._read_default_board(frame) if self.default_strategy
@@ -6654,6 +6664,14 @@ class CurrencyWars:
                     )
                 restarts += int(ended)
                 resume_current = not ended
+                if ended:
+                    # 旧局已放弃并开了新局：_inmatch_guide_pending 在首局 1-1 已消耗。
+                    # 先恢复配置阵容作为干净基线（否则新局读攻略失败会沿用上一局阵容），
+                    # 再重新挂起本局读取。
+                    if self.configured_strategy is not None:
+                        self._set_strategy_for_mode(self.mode)
+                    self._inmatch_guide_pending = self._inmatch_guide_enabled()
+                    log.info("内部重开新局，已恢复配置阵容并重新挂起推荐攻略读取")
         finally:
             self.in_match = False
             self.unidentified_since = None
@@ -6712,6 +6730,47 @@ class CurrencyWars:
         self._last_match_page = None
         self._battle_entry_stage = None
         self._escaped_pages.clear()
+
+    @staticmethod
+    def _inmatch_guide_enabled():
+        """局内推荐攻略开关：显式环境变量优先，否则读配置（默认关闭）。"""
+        import os as _os
+        env = _os.environ.get("M7A_INMATCH_GUIDE")
+        if env is not None:
+            return env != "0"
+        return bool(cfg.get_value("currencywars_inmatch_guide", False))
+
+    def _apply_inmatch_guide(self, frame):
+        """对局内点书本读「推荐攻略」第一条，覆盖阵容。返回刷新后 frame；失败沿用旧阵容。"""
+        try:
+            from dynamic_guide import read_and_build_lineup
+            fresh, info = read_and_build_lineup(auto, log)
+            if fresh is not None:
+                self.lineup = fresh
+                self.default_strategy = False
+                # 阵容变了，之前按旧阵容认的卡位/配装缓存要清掉。
+                # equipment_focus 也必须清：它来自旧策略的固定角色集合，留着会让新阵容
+                # 的核心在非终局、血量高于阈值时被 _equipment_waiting 拒绝配装。
+                self.slot_cache.clear()
+                self.equipment_checks.clear()
+                self.equipment_focus = None
+                log.info(f"对局内已选推荐攻略第一条：{info.get('title') if info else '?'} 核心={fresh.core}")
+            else:
+                log.warning("对局内推荐攻略读取失败，沿用启动时的阵容")
+            frame = self._observe()
+        except CurrencyWarsTerminalError:
+            # 任务时限/OCR 耗尽等终止异常必须上抛：否则会把可能仍停在攻略面板的
+            # 画面当棋盘继续操作，绕过原有退出条件。
+            raise
+        except Exception as error:
+            log.warning(f"对局内推荐攻略读取异常，沿用旧阵容：{type(error).__name__}: {error}")
+            try:
+                frame = self._observe()
+            except CurrencyWarsTerminalError:
+                raise
+            except Exception:
+                pass
+        return frame
 
     def _play(self, frame, *, resume_current=False):
         if not resume_current:
@@ -7162,7 +7221,8 @@ class CurrencyWars:
                         self.mode = mode
                         self.mode_confirmed = False
                         self._set_strategy_for_mode(mode)
-                    if self._can_take_over(frame, resume=resume):
+                    took_over = self._can_take_over(frame, resume=resume)
+                    if took_over:
                         if self.lineup and self.lineup.a820 and not self.mode_confirmed:
                             raise CurrencyWarsUnavailable("当前局内画面无法确认博弈模式，请从标准博弈存档入口继续")
                         log.info(f"从「{frame.choice or frame.page.value}」接管当前货币战争对局")
@@ -7183,6 +7243,14 @@ class CurrencyWars:
                     matches += 1
                     if loop:
                         self._loop_matches += 1
+                    # 对局内读推荐攻略（配置开关启用时）：推荐攻略只在「对局内书本图标」面板里，
+                    # 按当前阵容动态推荐。首页「攻略大全」是另一个面板（只有热门榜），读不到推荐。
+                    # 开新局时挂 pending，等 _play 第一次进入备战页(1-1，还没买卡)时读并覆盖阵容。
+                    # 接管/续局阵容已成型，不换攻略。
+                    # 用 _start_match_sent 而非 took_over：从首页/模式菜单恢复 1-1 存档时
+                    # took_over 还是 False，但 _enter_with_recovery 走的是 _resume_saved_match，
+                    # 只有真点「开始对局」才会置 _start_match_sent=True。
+                    self._inmatch_guide_pending = self._inmatch_guide_enabled() and self._start_match_sent
                     frame = self._play_with_restarts(frame)
                     if self.result is None:
                         log.warning("已离开对局，整局胜负仍待核对")

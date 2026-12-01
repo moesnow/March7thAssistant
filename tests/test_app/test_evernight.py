@@ -186,7 +186,7 @@ def test_real_button_changes_all_branding_and_restores_without_starting_tasks(wi
         animation.timeline.setCurrentTime(moment)
         assert page.greeting._mode() == 'dark'
         assert window.windowTitle() == 'March7th Assistant'
-        assert mascot.pose() == original_pose
+        assert mascot.pose() == Mascot.DIZZY
         assert window.windowIcon().pixmap(32, 32).toImage() == dark_march_icon
         assert window.titleBar.iconLabel.pixmap().toImage() == dark_march_titlebar
         assert all(art.isHidden() for art in (
@@ -325,6 +325,7 @@ def test_tenth_logo_click_saves_unlock_and_theme(
         assert window.windowTitle() == 'Evernight Assistant'
     combo.setCurrentIndex(combo.findData(cancel_theme))
     assert window._evey_animation is None
+    assert window.homeInterface.greeting.mascot.pose() != Mascot.DIZZY
     assert window.homeInterface.greeting.crossfade.isHidden()
     assert window.homeInterface.greeting.crossfade._previous is None
     assert window.windowTitle() == 'March7th Assistant'
@@ -779,8 +780,10 @@ def test_mascot_unlocks_after_ten_and_five_more_then_stays_quiet(window, qtbot, 
     assert combo.currentData() == 'evernight'
     animation = window._evey_animation
     assert animation is not None
+    assert mascot.pose() == Mascot.DIZZY
     animation.timeline.setCurrentTime(animation.DURATION_MS // 2)
     assert greeting._mode() == 'evernight' and greeting.themeButton.isVisible()
+    assert mascot.pose() == original_pose and mascot._evernight
 
     # 解锁以后再连点：小人照样弹，但不出提示、不换眼花，也不改用户选的主题。
     combo.setCurrentIndex(combo.findData('light'))

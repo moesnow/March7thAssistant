@@ -198,7 +198,7 @@ class MessageBoxSupport(MessageBoxImage):
         self.imageLabel.setScaledContents(False)
         # 先排好完整的文字和小人，图片只使用剩余高度，避免触发文字滚动。
         self.vBoxLayout.removeWidget(self.imageLabel)
-        add_mascot(self, Mascot.LATER)
+        add_mascot(self, Mascot.LATER, style_button=not is_evernight())
         self._supportHeader = self.vBoxLayout.itemAt(0).layout()
         self.vBoxLayout.insertWidget(1, self.imageLabel, 0, Qt.AlignmentFlag.AlignCenter)
         self.vBoxLayout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetNoConstraint)

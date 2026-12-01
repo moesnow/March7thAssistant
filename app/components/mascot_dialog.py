@@ -10,7 +10,7 @@ MASCOT_HEIGHT = 108
 MIN_WIDTH = 420
 
 
-def add_mascot(box, pose, *, height=MASCOT_HEIGHT):
+def add_mascot(box, pose, *, height=MASCOT_HEIGHT, style_button=True):
     """小人放在文字右侧，站在按钮栏上沿。长夜主题里有对应的图时是长夜月。"""
     text = getattr(box, "textLayout", None)
     if not isinstance(text, QVBoxLayout):
@@ -44,5 +44,6 @@ def add_mascot(box, pose, *, height=MASCOT_HEIGHT):
     size = box.widget.size()
     box.widget.setFixedSize(max(MIN_WIDTH, size.width() + width + 24),
                             max(size.height(), height + 20 + box.buttonGroup.maximumHeight()))
-    style_primary(box.yesButton, evernight)
+    if style_button:
+        style_primary(box.yesButton, evernight)
     return box

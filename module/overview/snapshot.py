@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime
 import logging
 from pathlib import Path
@@ -71,29 +72,49 @@ def make_greeting(now, live, setup, history, rows, daily, refresh_hour=4):
         def settled(row):
             if row.status == "claim_only":
                 return daily.completed or row.id in covered
-            if row.status != "pending":
+            if row.status not in ("pending", "done_repeat"):
                 return True
-            if plan.STEPS[row.id].timestamp or row.id in ("daily", "relic_cleanup", "ember"):
+            if not plan.rechecks_each_run(row.id):
                 return False
             return not full.steps or row.id in covered
 
         if all(settled(row) for row in rows):
-            return Greeting("completed", tr("已完成"), tr("今天的任务都做完了"), tr("本次完整运行的结果已保存。"),
+            return Greeting("completed", tr("今日已完成"), tr("今天的任务都做完了"), tr("本次完整运行的结果已保存。"),
                             "chibi_wave", (Button("view_result", tr("查看本次结果"), full.link),))
+    return ready_greeting(now, rows)
+
+
+def ready_greeting(now, rows, result_id=None):
     if rows is None:
         description = tr("暂时无法读取运行计划。")
     else:
-        count = sum(row.status in ("pending", "claim_only") for row in rows)
+        count = sum(row.status in ("pending", "done_repeat", "claim_only") for row in rows)
         description = tr("本次完整运行有 {count} 项待执行。").format(count=count)
-    return Greeting("ready", tr("就绪"), time_greeting(now.hour), description,
-                    "chibi_full", (Button("start_full", tr("开始完整运行")), Button("choose_task", tr("运行单项"))))
+    buttons = [Button("start_full", tr("开始完整运行"))]
+    if result_id:
+        buttons.append(Button("restore_result", tr("返回运行结果"), target=result_id))
+    buttons.append(Button("choose_task", tr("运行单项")))
+    return Greeting("ready", tr("就绪"), time_greeting(now.hour), description, "chibi_full", tuple(buttons))
+
+
+def with_result_navigation(greeting, history, dismissed_result, now, rows):
+    if greeting.state == "completed":
+        run = history.full
+    elif greeting.state in ("failed", "stopped"):
+        run = history.last
+    else:
+        return greeting
+    if run.id == dismissed_result:
+        return ready_greeting(now, rows, run.id)
+    home = Button("return_home", tr("返回首页"), target=run.id)
+    return replace(greeting, buttons=(*greeting.buttons, home))
 
 
 THEME_BUTTON_USED = "evernight_theme_button_used"  # 点过问候区的「界面主题」按钮后由界面写入
 
 
-def build_snapshot(config, *, now=None, live=None, history_reader=read_history, shortcuts_reader=display_shortcuts,
-                   connection=None, is_file=Path.is_file):
+def build_snapshot(config, *, now=None, live=None, dismissed_result=None, history_reader=read_history,
+                   shortcuts_reader=display_shortcuts, connection=None, is_file=Path.is_file):
     """now 为本机墙上时间。传入 connection=(backend, touch, error) 可离线构造。"""
     now = now or datetime.now()
     unavailable = []
@@ -123,16 +144,18 @@ def build_snapshot(config, *, now=None, live=None, history_reader=read_history, 
     # GUI 的暂停、停止状态来自运行页。相同进程的细分步骤由工作进程补充。
     recorded = history.live if history else None
     if live and recorded and (live.run_id == recorded.run_id or (not live.run_id and live.task == recorded.task)):
-        from dataclasses import replace
         live = replace(live, phase=recorded.phase, step=recorded.step, run_id=recorded.run_id, started_at=recorded.started_at,
                        account_number=recorded.account_number, account_total=recorded.account_total, account_name=recorded.account_name)
     live = live or recorded
     setup = block("setup", lambda: cards.setup_check(config, backend, error, lambda p: is_file(Path(p))))
     rows = block("plan", lambda: cards.preview(config, now, touch=touch, backend=backend,
+                                               completed_steps=history.completed_steps if history else (),
                                                current_step=(live.step or live.task) if live and live.phase == "execute" else None))
     daily = block("daily", lambda: daily_training(config, now))
-    hour = config.refresh_hour if isinstance(getattr(config, "bound_account", None), str) else 4
+    hour = getattr(config, "refresh_hour", 4)
     greeting = block("greeting", lambda: make_greeting(now, live, setup, history, rows, daily, hour))
+    if greeting:
+        greeting = with_result_navigation(greeting, history, dismissed_result, now, rows)
     power = block("power", lambda: power_reading(config))
     weekly = block("weekly", lambda: cards.weekly_items(config, now, touch))
     schedule = block("schedule", lambda: cards.scheduled_run(config, now))

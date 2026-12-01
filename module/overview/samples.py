@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from ruamel.yaml import YAML
 
 from module.localization import tr
-from .history import History
+from .history import History, completed_steps_today
 from .cards import preview
 from .plan import STEP_NAMES, STEPS
 from .snapshot import build_snapshot
@@ -48,7 +48,7 @@ def sample_snapshot(state: str, *, now=None):
         for key in vars(config):
             if key.endswith("_timestamp"):
                 setattr(config, key, end.timestamp())
-        keys = [row.id for row in preview(config, now) if row.status not in ("disabled", "unsupported", "not_due")
+        keys = [row.id for row in preview(config, now) if row.status not in ("disabled", "unsupported", "suspended", "not_due")
                 and all(getattr(config, key) for key in STEPS[row.id].switches)]
     if state == "stopped":
         keys = ("activity", "power")
@@ -63,7 +63,9 @@ def sample_snapshot(state: str, *, now=None):
     live = LiveRun("main", tr("完整运行"), "execute", "power", True, True, started_at=now - timedelta(minutes=22)) if state == "running" else None
     if state == "running":
         config.scheduled_tasks[0]["name"] = tr("完整运行后检查每周积分奖励与日常领取情况")
+    history = History() if state == "setup" else History(last, last if state == "completed" else None,
+                                                         completed_steps=frozenset(completed_steps_today(last, now, 4)))
     return build_snapshot(config, now=now, live=live, connection=("local", False, None),
-                          history_reader=lambda _: History(None if state == "setup" else last, last if state == "completed" else None),
+                          history_reader=lambda _: history,
                           is_file=lambda _: state != "setup",
                           shortcuts_reader=lambda cfg: display_shortcuts(cfg, choices=ACTIONS))

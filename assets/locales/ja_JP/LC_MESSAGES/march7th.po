@@ -8273,6 +8273,18 @@ msgstr "一括実行後に週間ポイント報酬と日課の受取状況を確
 msgid "定时计划"
 msgstr "スケジュール"
 
+#: app/overview/cards.py
+msgid "今日已完成，将再次执行"
+msgstr "本日完了・再実行予定"
+
+#: app/overview/cards.py
+msgid "↻ 表示再次进行“完整运行”时，会重复执行"
+msgstr "↻ は次の一括実行でも実行される項目です"
+
+#: app/overview/cards.py
+msgid "按当前设置预览下次完整运行"
+msgstr "現在の設定で次の一括実行の予定を表示"
+
 #: module/overview/cards.py:10
 msgid "将执行"
 msgstr "実行予定"
@@ -8388,6 +8400,14 @@ msgstr "一括実行の結果を保存しました。"
 #: module/overview/snapshot.py
 msgid "查看原因"
 msgstr "原因を確認"
+
+#: module/overview/snapshot.py
+msgid "返回首页"
+msgstr "ホームに戻る"
+
+#: module/overview/snapshot.py
+msgid "返回运行结果"
+msgstr "実行結果に戻る"
 
 #: module/overview/snapshot.py
 msgid "查看本次结果"
@@ -9448,8 +9468,8 @@ msgid "用于“回忆一”的队伍配置"
 msgstr "記憶・1で使う編成"
 
 #: module/settings_registry.py:370
-msgid "界面语言 / 界面語言 / 日本語 / 인터페이스 언어 / UI Language"
-msgstr "界面语言 / 界面語言 / 日本語 / 인터페이스 언어 / UI Language"
+msgid "界面语言 / 界面語言 / 表示言語 / 인터페이스 언어 / UI Language"
+msgstr "界面语言 / 界面語言 / 表示言語 / 인터페이스 언어 / UI Language"
 
 #: module/content_pages.py:100
 msgid "积分奖励"

@@ -14,12 +14,12 @@ from module.overview.labels import result_label, trigger_label
 from module.overview.readings import POWER_CAP, SECONDS_PER_POWER, next_power_in, power_now
 
 from .style import CHECK_TONES, PLAN_TONES, RESULT_TONES, accent, brand, format_duration, format_when, resolve_icon, \
-    tone, with_alpha
+    notice_colors, with_alpha
 from .widgets import ElidedLabel, IconTile, LinkButton, MeterBar, Pill, RecoveryBadge
 
 SECONDARY = (QColor(96, 96, 96), QColor(206, 206, 206))
 CHEVRON = FIF.CHEVRON_RIGHT_MED.colored(QColor(138, 138, 138), QColor(160, 160, 160))
-FOLDED = ("disabled", "unsupported")
+FOLDED = ("disabled", "unsupported", "suspended")
 
 
 def secondary(label):
@@ -179,7 +179,7 @@ class PlanRow(QWidget):
         if item.link:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
         kind = PLAN_TONES.get(item.status, "neutral")
-        muted = item.status in ("disabled", "unsupported")
+        muted = item.status in FOLDED
         self.tile = IconTile(self)
         self.tile.setIcon(resolve_icon(item.icon), "accent" if kind == "accent" else "neutral", evernight=evernight)
         self.nameLabel = StrongBodyLabel(item.name, self)
@@ -190,7 +190,15 @@ class PlanRow(QWidget):
         self.summaryLabel = secondary(ElidedLabel(self, size=13))
         self.summaryLabel.setFullText(item.summary)
         self.pill = Pill(self, height=22)
-        self.pill.setPill(item.status_text, kind, evernight=evernight)
+        repeat = item.status == "done_repeat"
+        self.pill.setPill(item.status_text, kind, evernight=evernight, repeat=repeat)
+        if item.status in ("done_day", "done_week", "done_repeat"):
+            self.pill.setFixedWidth(max(self.pill.widthForText(tr("今日已完成"), repeat=True),
+                                        self.pill.widthForText(tr("本周已完成"))))
+        description = tr("今日已完成，将再次执行") if repeat else item.status_text
+        self.pill.setAccessibleName(description)
+        if repeat:
+            self.pill.setToolTip(description)
         self.chevron = IconWidget(CHEVRON, self)
         self.chevron.setFixedSize(10, 10)
         self.chevron.setVisible(bool(item.link))
@@ -273,7 +281,6 @@ class PlanCard(OverviewCard):
 
     def retranslateUi(self):
         self.titleLabel.setText(tr("完整运行将执行"))
-        self.subtitleLabel.setFullText(tr("按当前设置，已完成和未开启的会自动跳过"))
         self._rebuild()
 
     def setItems(self, items, *, unavailable=False, evernight=False):
@@ -293,6 +300,8 @@ class PlanCard(OverviewCard):
             row.deleteLater()
         self.rows = []
         items = self._items
+        self.subtitleLabel.setFullText(tr("↻ 表示再次进行“完整运行”时，会重复执行") if any(item.status == "done_repeat" for item in items)
+                                       else tr("按当前设置预览下次完整运行"))
         folded = [item for item in items if item.status in FOLDED]
         shown = [item for item in items if self._showFolded or item.status not in FOLDED]
         metrics = QFontMetrics(getFont(14, QFont.Weight.DemiBold))
@@ -545,8 +554,9 @@ class CheckItem(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(tone(self._kind, self._evernight)[0])
-        painter.drawRoundedRect(QRectF(self.rect()), 6, 6)
+        rect = QRectF(self.rect())
+        painter.setBrush(notice_colors(self._kind, self._evernight, rect)[0])
+        painter.drawRoundedRect(rect, 6, 6)
 
 
 class ChecksCard(OverviewCard):

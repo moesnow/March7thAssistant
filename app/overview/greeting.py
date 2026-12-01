@@ -29,10 +29,10 @@ SPRING_DAMPING, SPRING_STIFFNESS = 0.30, 700.0
 SPRING_DECAY = SPRING_DAMPING * math.sqrt(SPRING_STIFFNESS)
 SPRING_SPEED = math.sqrt(SPRING_STIFFNESS) * math.sqrt(1 - SPRING_DAMPING ** 2)
 STRETCH = math.exp(-math.pi * SPRING_DECAY / SPRING_SPEED)  # 第一次弹起的幅度，相对压到底
-LINK_ACTIONS = {"view_run", "view_result", "view_reason"}
-SECONDARY_ACTIONS = {"choose_task", "toggle_pause"}
+LINK_ACTIONS = {"view_run", "view_reason"}
+SECONDARY_ACTIONS = {"choose_task", "toggle_pause", "restore_result"}
 ICONS = {"start_full": FIF.PLAY, "continue": FIF.PLAY, "retry_step": FIF.SYNC, "start_task": FIF.SYNC,
-         "configure": FIF.SETTING}
+         "configure": FIF.SETTING, "view_result": FIF.DOCUMENT}
 
 
 def squash_amount(elapsed, start=0.0):
@@ -256,7 +256,6 @@ class GreetingCard(QWidget):
         self._surface_cache = None
         self._buttons_key = None
         self._buttons = []
-        self._state = "ready"
         self._themeWanted = True  # 快照里记的：还没点过「界面主题」按钮
         self._themeUsed = False  # 本次运行点过；保存失败时也不再出现
 
@@ -319,7 +318,6 @@ class GreetingCard(QWidget):
         else:
             state, badge, title, description = greeting.state, greeting.badge, greeting.title, greeting.description
             pose, buttons, phase = greeting.mascot, greeting.buttons, greeting.phase
-        self._state = state
         surface = QColor(0, 0, 0, 72) if (isDarkTheme() or evernight) else QColor(255, 255, 255, 235)
         self.pill.setPill(badge, GREETING_TONES.get(state, "neutral"), evernight=evernight, surface=surface)
         self.titleLabel.setFullText(title)
@@ -349,6 +347,8 @@ class GreetingCard(QWidget):
 
     @staticmethod
     def _category(action, has_button):
+        if action == "return_home":
+            return "home"
         if action in LINK_ACTIONS:
             return "link" if has_button else "secondary"
         if action == "stop":
@@ -370,8 +370,8 @@ class GreetingCard(QWidget):
             widget.hide()
             widget.deleteLater()
         self._buttons = []
-        has_button = any(button.id not in LINK_ACTIONS for button in buttons)
-        order = {"primary": 0, "danger": 0, "secondary": 1, "link": 2}
+        has_button = any(button.id not in LINK_ACTIONS and button.id != "return_home" for button in buttons)
+        order = {"primary": 0, "danger": 0, "secondary": 1, "home": 2, "link": 3}
         for button in sorted(buttons, key=lambda b: order[self._category(b.id, has_button)]):
             widget = self._makeButton(button, self._category(button.id, has_button))
             widget.clicked.connect(lambda _=False, b=button, w=widget: self.actionTriggered.emit(b, w))
@@ -381,6 +381,8 @@ class GreetingCard(QWidget):
 
     def _makeButton(self, button, category):
         parent = self.buttonBox
+        if button.id in ("return_home", "restore_result"):
+            return PushButton(FIF.LEFT_ARROW, button.text, parent)
         if category == "link":
             widget = LinkButton(button.text + " ›", parent, size=14)
             widget.setEvernight(self._evernight)
@@ -435,9 +437,9 @@ class GreetingCard(QWidget):
             self.mascot.setOverride(Mascot.DIZZY)
         self.logoHint.play(source)
 
-    def dismissLogoHint(self):
+    def dismissLogoHint(self, *, keep_dizzy=False):
         self.logoHint.dismiss()
-        self.mascot.setOverride(None)
+        self.mascot.setOverride(Mascot.DIZZY if keep_dizzy else None)
 
     # ---------- 布局与绘制 ----------
     def _hintRight(self):

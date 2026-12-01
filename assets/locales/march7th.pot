@@ -7966,6 +7966,18 @@ msgstr ""
 msgid "定时计划"
 msgstr ""
 
+#: app/overview/cards.py
+msgid "今日已完成，将再次执行"
+msgstr ""
+
+#: app/overview/cards.py
+msgid "↻ 表示再次进行“完整运行”时，会重复执行"
+msgstr ""
+
+#: app/overview/cards.py
+msgid "按当前设置预览下次完整运行"
+msgstr ""
+
 #: module/overview/cards.py:10
 msgid "将执行"
 msgstr ""
@@ -8080,6 +8092,14 @@ msgstr ""
 
 #: module/overview/snapshot.py
 msgid "查看原因"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "返回首页"
+msgstr ""
+
+#: module/overview/snapshot.py
+msgid "返回运行结果"
 msgstr ""
 
 #: module/overview/snapshot.py
@@ -9143,7 +9163,7 @@ msgid "用于“回忆一”的队伍配置"
 msgstr ""
 
 #: module/settings_registry.py:370
-msgid "界面语言 / 界面語言 / 日本語 / 인터페이스 언어 / UI Language"
+msgid "界面语言 / 界面語言 / 表示言語 / 인터페이스 언어 / UI Language"
 msgstr ""
 
 #: module/content_pages.py:100

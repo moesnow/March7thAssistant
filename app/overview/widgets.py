@@ -12,6 +12,8 @@ PHASES = ("prepare", "launch", "execute", "finish")
 class Pill(QWidget):
     """圆角胶囊标签，可带一个状态圆点。"""
 
+    _REPEAT_GAP = 4
+
     def __init__(self, parent=None, *, dot=False, strong=False, height=22):
         super().__init__(parent)
         self._text = ""
@@ -19,12 +21,14 @@ class Pill(QWidget):
         self._dot = dot
         self._evernight = False
         self._surface = None
+        self._repeat = False
         self._font = getFont(12, QFont.Weight.DemiBold if strong else QFont.Weight.Normal)
         self.setFixedHeight(height)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
-    def setPill(self, text, kind="neutral", *, evernight=False, surface=None):
+    def setPill(self, text, kind="neutral", *, evernight=False, surface=None, repeat=False):
         self._text, self._kind, self._evernight, self._surface = text or "", kind, evernight, surface
+        self._repeat = repeat
         self.setFixedWidth(self.sizeHint().width())
         self.update()
 
@@ -34,9 +38,14 @@ class Pill(QWidget):
     def _padding(self):
         return 10 if self.height() <= 22 else 12
 
+    def widthForText(self, text, *, repeat=False):
+        width = QFontMetrics(self._font).horizontalAdvance(text) + self._padding() * 2 + (12 if self._dot else 0)
+        if repeat:
+            width += self._REPEAT_GAP + QFontMetrics(getFont(14)).horizontalAdvance("↻")
+        return width
+
     def sizeHint(self):
-        width = QFontMetrics(self._font).horizontalAdvance(self._text) + self._padding() * 2 + (12 if self._dot else 0)
-        return QSize(width, self.height())
+        return QSize(self.widthForText(self._text, repeat=self._repeat), self.height())
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -45,10 +54,27 @@ class Pill(QWidget):
         if self._surface is not None:
             background = self._surface
         rect = QRectF(self.rect())
+        inset = self._padding() + (rect.width() - self.sizeHint().width()) / 2
         painter.setPen(Qt.PenStyle.NoPen)
+        radius = rect.height() / 2
+        if self._repeat:
+            icon_font = getFont(14)
+            icon_width = QFontMetrics(icon_font).horizontalAdvance("↻")
+            split = round(rect.width() - inset - icon_width - self._REPEAT_GAP / 2)
+            icon_background, icon_color = tone("accent", self._evernight)
+            painter.save()
+            painter.setClipRect(split, 0, self.width() - split, self.height())
+            painter.setBrush(icon_background)
+            painter.drawRoundedRect(rect, radius, radius)
+            painter.setPen(icon_color)
+            painter.setFont(icon_font)
+            painter.drawText(rect.adjusted(0, 0, -inset, 0),
+                             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "↻")
+            painter.restore()
+            painter.setClipRect(0, 0, split, self.height())
         painter.setBrush(background)
-        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        x = self._padding()
+        painter.drawRoundedRect(rect, radius, radius)
+        x = inset
         if self._dot:
             painter.setBrush(foreground)
             painter.drawEllipse(QPointF(x + 3, rect.center().y()), 3.2, 3.2)
@@ -117,9 +143,10 @@ class RecoveryBadge(QWidget):
 class LinkButton(QPushButton):
     """强调色的文字链接。"""
 
-    def __init__(self, text="", parent=None, *, size=13):
+    def __init__(self, text="", parent=None, *, size=13, regular_color=None):
         super().__init__(text, parent)
         self._evernight = False
+        self._regular_color = regular_color
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFlat(True)
         setFont(self, size)
@@ -130,7 +157,7 @@ class LinkButton(QPushButton):
         self.refreshStyle()
 
     def refreshStyle(self):
-        color = accent(self._evernight)
+        color = self._regular_color if self._regular_color and not self._evernight else accent(self._evernight)
         self.setStyleSheet(
             f"QPushButton {{ background: transparent; border: none; padding: 0px; color: {css(color)}; }}"
             f"QPushButton:hover {{ text-decoration: underline; }}"

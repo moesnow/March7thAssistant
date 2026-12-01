@@ -9,12 +9,11 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, CardWidget, ExpandSettingCa
 
 from app.common import design_tokens as tokens
 from app.common.icon import BrandIcon, UiIcon
-from app.overview.style import accent, text_color, tone, with_alpha
+from app.overview.style import PLAN_TONES, accent, notice_colors, text_color, with_alpha
 from app.overview.widgets import ElidedLabel, LinkButton, MeterBar
 from module.localization import tr
 
-STATUS_TONES = {"running": "accent", "pending": "accent", "claim_only": "accent", "done_day": "success",
-                "done_week": "success", "done_month": "success", "unknown": "warning"}
+STATUS_TONES = {**PLAN_TONES, "unknown": "warning"}
 SECONDARY = (QColor(96, 96, 96), QColor(206, 206, 206))
 
 
@@ -207,17 +206,17 @@ class NoticeStrip(QWidget):
     ICONS = {"info": InfoBarIcon.INFORMATION, "warning": InfoBarIcon.WARNING, "error": InfoBarIcon.ERROR,
              "success": InfoBarIcon.SUCCESS}
 
-    def __init__(self, parent=None, *, kind="info", stacked=False):
+    def __init__(self, parent=None, *, kind="info", stacked=False, regular_link_color=None):
         super().__init__(parent)
         self._kind = kind
-        self._evernight = False
+        self._evernight = is_evernight()
         self.iconWidget = IconWidget(self)
         self.iconWidget.setFixedSize(16, 16)
         self.textLabel = BodyLabel(self)
         self.textLabel.setWordWrap(True)
         self.meter = MeterBar(self, height=4)
         self.meter.hide()
-        self.actionButton = LinkButton("", self, size=13)
+        self.actionButton = LinkButton("", self, size=13, regular_color=regular_link_color)
         self.actionButton.hide()
         self.actionButton.clicked.connect(self.actionClicked)
         layout = QHBoxLayout(self)
@@ -256,12 +255,13 @@ class NoticeStrip(QWidget):
         self.actionButton.setVisible(bool(text))
 
     def paintEvent(self, event):
-        background, foreground = tone(self._kind, self._evernight)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        background, foreground = notice_colors(self._kind, self._evernight, rect)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(with_alpha(foreground, 0.22), 1))
         painter.setBrush(background)
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+        painter.drawRoundedRect(rect, 6, 6)
 
 
 class CollapseHeader(CardWidget):
@@ -362,12 +362,8 @@ class SectionView(QWidget):
             self.header.setSummary(text)
 
 
-class _ElideDescription(QObject):
-    """说明放不下时画成省略号，完整内容放进提示。
-
-    不改 QLabel 的文字，首选宽度仍按全文计算：窗口够宽时照常完整显示，
-    窄的时候只压缩说明，不会把右侧的按钮挤出窗口。
-    """
+class _ElideText(QObject):
+    """保留 QLabel 全文和首选宽度，空间不足时绘制省略号并提示全文。"""
 
     def __init__(self, label):
         super().__init__(label)
@@ -407,6 +403,12 @@ class _ElideDescription(QObject):
         return False
 
 
+def elide_label(label):
+    if not label.property("m7aElide"):
+        label.setProperty("m7aElide", True)
+        _ElideText(label)
+
+
 def elide_descriptions(card):
     """卡片（含可展开卡片里的子卡）的说明文字放不下时省略，避免按钮溢出窗口。"""
     labels = card.findChildren(QLabel, "contentLabel")
@@ -414,10 +416,7 @@ def elide_descriptions(card):
     if isinstance(own, QLabel) and own not in labels:
         labels.append(own)
     for label in labels:
-        if label.property("m7aElide"):
-            continue
-        label.setProperty("m7aElide", True)
-        _ElideDescription(label)
+        elide_label(label)
 
 
 def card_title_safe(card):

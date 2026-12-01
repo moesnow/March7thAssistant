@@ -8613,6 +8613,18 @@ msgstr "Check weekly points rewards and daily claims after the full run"
 msgid "定时计划"
 msgstr "Schedule"
 
+#: app/overview/cards.py
+msgid "今日已完成，将再次执行"
+msgstr "Completed today, will run again"
+
+#: app/overview/cards.py
+msgid "↻ 表示再次进行“完整运行”时，会重复执行"
+msgstr "↻ means this task will run again on the next full run"
+
+#: app/overview/cards.py
+msgid "按当前设置预览下次完整运行"
+msgstr "Preview of the next full run with your current settings"
+
 #: module/overview/cards.py:10
 msgid "将执行"
 msgstr "Will run"
@@ -8728,6 +8740,14 @@ msgstr "The full run results have been saved."
 #: module/overview/snapshot.py
 msgid "查看原因"
 msgstr "View cause"
+
+#: module/overview/snapshot.py
+msgid "返回首页"
+msgstr "Back to home"
+
+#: module/overview/snapshot.py
+msgid "返回运行结果"
+msgstr "Back to run result"
 
 #: module/overview/snapshot.py
 msgid "查看本次结果"
@@ -9802,8 +9822,8 @@ msgid "用于“回忆一”的队伍配置"
 msgstr "Team for Memory Stage 1"
 
 #: module/settings_registry.py:370
-msgid "界面语言 / 界面語言 / 日本語 / 인터페이스 언어 / UI Language"
-msgstr "界面语言 / 界面語言 / 日本語 / 인터페이스 언어 / UI Language"
+msgid "界面语言 / 界面語言 / 表示言語 / 인터페이스 언어 / UI Language"
+msgstr "界面语言 / 界面語言 / 表示言語 / 인터페이스 언어 / UI Language"
 
 #: module/content_pages.py:100
 msgid "积分奖励"
