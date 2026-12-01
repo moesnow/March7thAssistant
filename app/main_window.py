@@ -1449,16 +1449,16 @@ class MainWindow(FluentWindow):
             values = {'window_sidebar_width': self.sidebar.targetWidth}
             if not self.isFullScreen():
                 values['window_maximized'] = is_maximized
-            if not (is_maximized or self.isFullScreen()):
+            geometry = self.sidebar.settledGeometry()
+            if geometry is not None:
                 window_memory = cfg.get_value('window_memory', 'size')
-                geometry = self.sidebar.settledGeometry()
                 if window_memory in ('size', 'size_and_position'):
                     # 动画中退出也保存按钮选择的最终档位与对应的窗口边界。
                     values['window_width'] = geometry.width()
-                    values['window_height'] = self.height()
+                    values['window_height'] = geometry.height()
                 if window_memory in ('position', 'size_and_position'):
                     values['window_x'] = geometry.x()
-                    values['window_y'] = self.y()
+                    values['window_y'] = geometry.y()
             # 批量一次落盘：逐项 set_value 会保存多次，放大与更新器并发写的冲突窗口
             cfg.set_values(values)
             log.debug("[config-save] 保存窗口状态完成")

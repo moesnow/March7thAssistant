@@ -50,6 +50,7 @@ class WindowSidebar(QObject):
         self.targetWidth = initial_width
         self._dragWindowWidth = None
         self._pageBounds = None
+        self._pendingNormalGeometry = None
         self._frame = ExitStack()
         self._flowerPressed = False
         self._pointer = None
@@ -149,16 +150,24 @@ class WindowSidebar(QObject):
         self.button.setSidebarWidth(width)
         self.positionButton()
 
+    def _isNormalWindow(self):
+        return not (self.window.isMaximized() or self.window.isFullScreen() or self.window.isMinimized())
+
     def settledGeometry(self):
+        """普通窗口的最终边界，供窗口记忆使用。"""
         if self._pageBounds is not None:
             return self._pageBounds.adjusted(-self.targetWidth, 0, 0, 0)
+        if self._pendingNormalGeometry is not None:
+            return self._pendingNormalGeometry
+        if self.window.isMaximized() or self.window.isFullScreen():
+            return None
         return self.window.geometry()
 
     def _layoutAtWidth(self, width):
         window = self.window
         if self.navigation.width() != width:
             self._setWidth(width)
-        if self._pageBounds is None or window.isMaximized() or window.isFullScreen() or window.isMinimized():
+        if self._pageBounds is None or not self._isNormalWindow():
             window.hBoxLayout.activate()
             return
         target = self._pageBounds.adjusted(-width, 0, 0, 0)
@@ -172,6 +181,9 @@ class WindowSidebar(QObject):
 
     def _finishSlide(self):
         try:
+            if self._pageBounds is not None and not self._isNormalWindow():
+                # 系统记住的是动画中途的窗口；还原时补上这次开合原本要到达的位置和尺寸。
+                self._pendingNormalGeometry = self.settledGeometry()
             self._layoutAtWidth(self.targetWidth)
         finally:
             self._pageBounds = None
@@ -187,7 +199,8 @@ class WindowSidebar(QObject):
         self.animation.stop()
         window = self.window
         self._updateVisibility(sliding=True)
-        if self._pageBounds is None and not (window.isMaximized() or window.isFullScreen() or window.isMinimized()):
+        if self._pageBounds is None and self._isNormalWindow():
+            self._restoreNormalWindow()
             self._pageBounds = window.geometry().adjusted(self.navigation.width(), 0, 0, 0)
             self._frame.enter_context(hold_sidebar_frame(window))
         self.targetWidth = target
@@ -204,11 +217,12 @@ class WindowSidebar(QObject):
 
     def beginLeftResize(self):
         window = self.window
-        if self._dragWindowWidth is not None or window.isMaximized() or window.isFullScreen() or window.isMinimized():
+        if self._dragWindowWidth is not None or not self._isNormalWindow():
             return
         if self.animation.state() != QAbstractAnimation.State.Stopped:
             self.animation.stop()
             self._finishSlide()
+        self._restoreNormalWindow()
         self._dragWindowWidth = window.width()
         # 系统开始拖动时就要允许缩到图标栏，否则从默认窗口宽度向内拖不动。
         window.setMinimumWidth(self.minimumPageWidth + COMPACT_WIDTH)
@@ -235,13 +249,20 @@ class WindowSidebar(QObject):
         else:
             self.targetWidth = target
             self.retranslateUi()
-            self._restoreMinimumWidth()
+            self._restoreNormalWindow()
             self._updateVisibility()
             self.settled.emit()
 
-    def _restoreMinimumWidth(self):
-        if not (self.window.isMaximized() or self.window.isFullScreen() or self.window.isMinimized()):
-            self.window.setMinimumWidth(self.minimumPageWidth + self.navigation.width())
+    def _restoreNormalWindow(self):
+        if not self._isNormalWindow() or self._dragWindowWidth is not None:
+            return
+        minimum = self.minimumPageWidth + self.navigation.width()
+        if self._pendingNormalGeometry is not None:
+            geometry, self._pendingNormalGeometry = self._pendingNormalGeometry, None
+            if self.window.minimumWidth() > minimum:
+                self.window.setMinimumWidth(minimum)
+            self.window.setGeometry(geometry)
+        self.window.setMinimumWidth(minimum)
 
     def _watchWindowHandle(self):
         handle = self.window.windowHandle()
@@ -335,5 +356,5 @@ class WindowSidebar(QObject):
                 self.window.setMinimumWidth(0)
             else:
                 # Windows 还原时先计入系统边框，待普通窗口就位后再恢复下限。
-                QTimer.singleShot(0, self, self._restoreMinimumWidth)
+                QTimer.singleShot(0, self, self._restoreNormalWindow)
         return False

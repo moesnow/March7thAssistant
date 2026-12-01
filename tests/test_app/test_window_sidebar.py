@@ -228,6 +228,41 @@ def test_maximizing_preserves_normal_size_and_sidebar(window, qtbot):
     assert window.navigationInterface.panel.isCollapsed()
 
 
+@pytest.mark.parametrize(('window', 'state'), [
+    ({'window_sidebar_width': EXPANDED_WIDTH, 'window_memory': 'size_and_position'}, Qt.WindowState.WindowMaximized),
+    ({'window_sidebar_width': COMPACT_WIDTH, 'window_memory': 'size_and_position'}, Qt.WindowState.WindowFullScreen),
+], indirect=['window'])
+def test_restore_after_state_change_mid_slide(window, qtbot, monkeypatch, state):
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
+    sidebar = window.sidebar
+    page = window.stackedWidget
+    original = window.geometry()
+    page_bounds = QRect(original.topLeft() + page.mapTo(window, QPoint()), page.size())
+    start = sidebar.navigation.width()
+    target = COMPACT_WIDTH if start == EXPANDED_WIDTH else EXPANDED_WIDTH
+    expected = original.adjusted(start - target, 0, 0, 0)
+
+    sidebar.button.click()
+    sidebar.animation.setCurrentTime(sidebar.animation.duration() // 2)
+    assert COMPACT_WIDTH < sidebar.navigation.width() < EXPANDED_WIDTH
+    window.setWindowState(state)
+    QApplication.processEvents()
+    assert window.windowState() & state and sidebar.navigation.width() == target
+
+    def assert_saved_normal_geometry():
+        window._saveWindowState()
+        saved, = cfg.set_values.call_args.args
+        assert (saved['window_x'], saved['window_y'], saved['window_width'], saved['window_height']) == expected.getRect()
+        assert saved['window_sidebar_width'] == target
+
+    assert_saved_normal_geometry()  # 此时退出也应保存普通窗口的最终边界。
+    window.showNormal()
+    qtbot.waitUntil(lambda: window.minimumWidth() == sidebar.minimumPageWidth + target)
+    assert window.geometry() == expected
+    assert QRect(window.geometry().topLeft() + page.mapTo(window, QPoint()), page.size()) == page_bounds
+    assert_saved_normal_geometry()
+
+
 @pytest.mark.parametrize('state', [Qt.WindowState.WindowMaximized, Qt.WindowState.WindowFullScreen])
 def test_toggle_in_fixed_window_state_only_resizes_page(window, qtbot, state, monkeypatch):
     from app.components import window_sidebar
