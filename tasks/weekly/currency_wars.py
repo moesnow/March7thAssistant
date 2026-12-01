@@ -337,6 +337,7 @@ class CurrencyWars:
         self.equipment_deferred_stage = None
         self.default_equipment_attempted = set()
         self.default_deployment_skips = set()
+        self.default_replacements = {}
         self.default_sale_skips = set()
         self.overflow_moves = set()
         self.reserve_sales = {}
@@ -3843,6 +3844,21 @@ class CurrencyWars:
             zones = ("front", "back") if isinstance(error, CurrencyWarsDuplicateUnit) else (zone,)
             self.default_deployment_skips.update((stage, source.point, skipped_zone) for skipped_zone in zones)
 
+    def _default_replaced_slots(self, frame, board):
+        # 成功换下的卡在本节点不再换回原位；升星后仍可重新参与比较，也不限制补空位。
+        replaced = set()
+        history = [(point, units) for (stage, point), units in self.default_replacements.items()
+                   if stage == board.stage]
+        for source in strategy.default_bench(board):
+            for point, units in history:
+                for stars, portrait in units:
+                    if source.unit.stars is not None and stars is not None and source.unit.stars > stars:
+                        continue
+                    if frame.slot_portrait_matches(source.point, portrait):
+                        replaced.add((source.point, point))
+                        break
+        return replaced
+
     def _prepare_default_team(self, frame, *, make_space=False, deploy_only=False, minimum_free=1):
         stage = frame.stage
         board_page = frame.page
@@ -3865,7 +3881,8 @@ class CurrencyWars:
             skipped = deferred_moves | {
                 (point, zone) for saved_stage, point, zone in self.default_deployment_skips if saved_stage == stage
             }
-            move = strategy.default_deployment(board, copies, skipped, overflow=make_space)
+            move = strategy.default_deployment(board, copies, skipped, overflow=make_space,
+                                               replaced=self._default_replaced_slots(frame, board))
             if ((deploy_only or opening and not make_space)
                     and move is None and not board.front_count and board.used < board.capacity):
                 target = next((s for s in board.slots if s.zone == "front" and not s.occupied and not s.blocked), None)
@@ -3978,7 +3995,14 @@ class CurrencyWars:
             if (target is None or source is None or source.unit is None
                     or cv2.absdiff(frame.slot_mark(source.point), incoming_portrait).mean() > 20):
                 raise CurrencyWarsActionUnready("补位前候补角色已变化")
-            return self._move(frame, actual, source, target, named=False)
+            benched = slots.get(spare.point)
+            # 记录备战席里的肖像和星级，避免前后台卡面大小不同或落位时费用漏读影响防往返判断。
+            previous = ((benched.unit.stars if benched.unit.stars is not None else outgoing.unit.stars,
+                         frame.slot_mark(spare.point).copy()) if benched and benched.unit else None)
+            updated = self._move(frame, actual, source, target, named=False)
+            if previous is not None and updated.page == Page.BOARD and updated.stage == board.stage:
+                self.default_replacements.setdefault((board.stage, outgoing.point), []).append(previous)
+            return updated
         except CurrencyWarsRecoverable as error:
             self._defer_default_move(board.stage, incoming, outgoing.zone, error, deferred_moves)
             frame = self._recover_default_board(board.stage, "换位", error)
@@ -6713,6 +6737,7 @@ class CurrencyWars:
         self.equipment_deferred_stage = None
         self.default_equipment_attempted.clear()
         self.default_deployment_skips.clear()
+        self.default_replacements.clear()
         self.default_sale_skips.clear()
         self.overflow_moves.clear()
         self.reserve_sales.clear()

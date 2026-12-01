@@ -561,8 +561,20 @@ def _default_fits(source: Slot, zone: Zone) -> bool:
     return zone == "front" and source.unit.front or zone == "back" and source.unit.back
 
 
+def _default_improvement(source: Slot, target: Slot, *, same_copy=False) -> bool | None:
+    """按已确认的数据比较强弱；漏读不作为换人或出售候补的依据。"""
+    if not same_copy:
+        if source.unit.cost is None or target.unit.cost is None:
+            return None
+        if source.unit.cost != target.unit.cost:
+            return source.unit.cost > target.unit.cost
+    if source.unit.stars is None or target.unit.stars is None:
+        return None
+    return source.unit.stars > target.unit.stars
+
+
 def default_deployment(board: Board, copies: dict[Slot, Slot], skipped: set[tuple[Point, Zone]],
-                       *, overflow=False) -> Move | None:
+                       *, overflow=False, replaced: Set[tuple[Point, Point]] = frozenset()) -> Move | None:
     """先补空位，再按费用和星级换掉较弱且没有装备的角色。"""
     candidates = default_bench(board)
     empty = {zone: next((slot for slot in board.slots if slot.zone == zone and not slot.occupied
@@ -600,9 +612,10 @@ def default_deployment(board: Board, copies: dict[Slot, Slot], skipped: set[tupl
                     key=default_priority)
     for source in candidates:
         for target in weaker:
+            if (source.point, target.point) in replaced:
+                continue
             copy = copies.get(source)
-            better = ((source.unit.stars or 1) > (target.unit.stars or 1) if copy == target
-                      else default_priority(source) > default_priority(target))
+            better = _default_improvement(source, target, same_copy=copy == target)
             if better and (copy is None or copy == target) and fits(source, target):
                 return source, target
     return None
@@ -615,8 +628,13 @@ def default_surplus(board: Board, copies: dict[Slot, Slot], *, make_space=False)
 
     def surplus(slot):
         if deployed := copies.get(slot):
-            return (slot.unit.stars or 1) <= (deployed.unit.stars or 1)
-        return not (can_expand and any(_default_fits(slot, zone) for zone in open_zones))
+            return _default_improvement(slot, deployed, same_copy=True) is False
+        if can_expand and any(_default_fits(slot, zone) for zone in open_zones):
+            return False
+        # 满人口时，暂不能比较的候补仍可能在下一节点换入，不能因本轮漏读直接卖掉。
+        return not any(target.unit and target.unit.equipment == 0 and not target.unit.has_halo
+                       and _default_fits(slot, target.zone)
+                       and _default_improvement(slot, target) is not False for target in board.field)
 
     extras = tuple(slot for slot in saleable if surplus(slot))
     return (*extras, *(slot for slot in saleable if slot not in extras)) if make_space else extras
