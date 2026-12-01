@@ -13,7 +13,7 @@ from app.overview.style import accent, brand, primary_button_qss, text_color, to
 from app.overview.widgets import ElidedLabel, IconTile, LinkButton, Pill
 from module.localization import tr
 from module.search import normalize
-from .common import STATUS_TONES, bare_switch, icon_of, is_evernight, secondary, style_primary
+from .common import STATUS_TONES, SideActions, bare_switch, column_width, icon_of, is_evernight, secondary, style_primary
 
 GROUPS = ("每天", "每周", "按月和其他")
 EDITABLE = {"echo_of_war_timestamp", "universe_timestamp"}
@@ -257,7 +257,7 @@ class ProgressRow(QWidget):
                 button.setEvernight(is_evernight())
 
 
-class TaskHeader(SimpleCardWidget):
+class TaskHeader(SideActions, SimpleCardWidget):
     def __init__(self, task, model, window, parent=None):
         super().__init__(parent)
         self.task, self.model, self.window_ = task, model, window
@@ -329,15 +329,12 @@ class TaskHeader(SimpleCardWidget):
         self.restyle()
 
     def _wideWidth(self):
+        # 左边一栏取标题行、说明和进度行里最宽的那一项（进度行的文字可能比标题长），至少留 220 给说明。
         title = self.titleLabel.sizeHint().width() + 10 + self.statusPill.sizeHint().width()
-        return 40 + 52 + 16 + max(title, 220) + 16 + self.actions.sizeHint().width()
+        column = max(title, column_width(self.textColumn, skip=self.actions), 220)
+        return 40 + 52 + 16 + column + 16 + self.actions.sizeHint().width()
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        narrow = event.size().width() < self._wideWidth()
-        if narrow == self._narrow:
-            return
-        self._narrow = narrow
+    def _placeActions(self, narrow):
         side = Qt.AlignmentFlag.AlignLeft if narrow else Qt.AlignmentFlag.AlignRight
         if self.presetButton is not None:
             self.actionsLayout.setAlignment(self.presetButton, side)
@@ -382,6 +379,7 @@ class TaskHeader(SimpleCardWidget):
         values = dict(status.progress)
         for row in self.progressRows:
             row.setValue(values.get(row.key))
+        self.fitWidth()  # 状态和进度行变了，宽版需要的宽度也跟着变
 
     def _toggled(self, enabled):
         if not self.model.set_enabled(self.task.id, enabled):

@@ -12,7 +12,7 @@ from app.overview.style import accent, notice_colors, palette, text_color, with_
 from app.overview.widgets import ElidedLabel, IconTile, LinkButton, Pill
 from module.localization import tr
 from module.search import normalize
-from .common import Chevron, NoticeStrip, icon_of, is_evernight, secondary, style_primary
+from .common import Chevron, NoticeStrip, SideActions, column_width, icon_of, is_evernight, secondary, style_primary
 
 FAINT = (QColor(0, 0, 0, 120), QColor(255, 255, 255, 120))
 NORMAL = (QColor(0, 0, 0), QColor(255, 255, 255))
@@ -330,10 +330,8 @@ class SpecialListPanel(SimpleCardWidget):
         return self._current
 
 
-class SpecialHeader(SimpleCardWidget):
+class SpecialHeader(SideActions, SimpleCardWidget):
     """页头：没有「加入完整运行」开关，换成活动时间、上次运行和「标为已领完」。"""
-    # 从窄版变回宽版时多留的宽度，见 resizeEvent。
-    WIDE_MARGIN = 24
 
     def __init__(self, task, model, window, parent=None):
         super().__init__(parent)
@@ -408,19 +406,10 @@ class SpecialHeader(SimpleCardWidget):
     def _wideWidth(self):
         title = (self.titleLabel.sizeHint().width() + 20 + self.typePill.sizeHint().width()
                  + self.statusPill.sizeHint().width())
-        return 40 + 52 + 16 + max(title, 220) + 16 + self.actions.sizeHint().width()
+        column = max(title, column_width(self.textColumn, skip=self.actions), 220)
+        return 40 + 52 + 16 + column + 16 + self.actions.sizeHint().width()
 
-    def fitWidth(self, width):
-        """按页面能给的宽度换排版：放不下时把按钮挪到说明下面。
-
-        width 由页面按视口算好传进来，不用页头自己的宽度：宽版的最小宽度正好卡在界线上，滚动区会把页面撑到
-        这个宽度，按自己的宽度判断就一直以为放得下，右边被裁掉，换页时还会来回切换到栈溢出。
-        变回宽版要多留 WIDE_MARGIN，免得在界线附近来回换。
-        """
-        narrow = width < self._wideWidth() + (self.WIDE_MARGIN if self._narrow else 0)
-        if narrow == self._narrow:
-            return
-        self._narrow = narrow
+    def _placeActions(self, narrow):
         if narrow:
             self.top.removeWidget(self.actions)
             self.textColumn.addWidget(self.actions, 0, Qt.AlignmentFlag.AlignLeft)
@@ -452,6 +441,7 @@ class SpecialHeader(SimpleCardWidget):
         self.runButton.setEnabled(self.model.can_run(self.task.id))
         for action, item in self.menuActions.items():
             item.setEnabled(self.model.can_run(self.task.id, action))
+        self.fitWidth()  # 状态胶囊的文字变了，宽版需要的宽度也跟着变
 
     def _toggleDone(self):
         done = self.model.done_at(self.task.id) is not None

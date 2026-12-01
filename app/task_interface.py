@@ -71,6 +71,12 @@ class TaskPage(PageScrollArea):
         for view in self.views.values():
             view.refresh()
 
+    def resizeEvent(self, event):
+        # 视口变了（含竖向滚动条出现或消失）就重新给页头排版，见 SideActions。
+        super().resizeEvent(event)
+        margins = self.vBoxLayout.contentsMargins()
+        self.header.fitWidth(self.viewport().width() - margins.left() - margins.right())
+
     def refresh(self):
         model = self.interface.model
         task_id = self.task.id

@@ -424,3 +424,31 @@ def card_title_safe(card):
         return card_title(card)
     except RuntimeError:
         return ""
+
+
+def column_width(layout, skip=None):
+    """竖排布局里各项最小宽度的最大值；skip 是要跳过的控件。"""
+    items = (layout.itemAt(index) for index in range(layout.count()))
+    return max((item.minimumSize().width() for item in items if skip is None or item.widget() is not skip), default=0)
+
+
+class SideActions:
+    """页头的开关和按钮：放得下时排在右侧，放不下时挪到说明下面。
+
+    页面按视口宽度调用 fitWidth，页头刷新后沿用上次的宽度再判断一次。不能按页头自己的宽度判断：宽版的
+    最小宽度超过视口时，滚动区会把页面撑到这个宽度，页头就一直以为放得下，右边被裁掉；换页时还可能
+    来回切换直到栈溢出。子类提供 _wideWidth（按钮在右侧时页头至少要多宽）和 _placeActions（按宽窄摆放）。
+    """
+    WIDE_MARGIN = 24  # 从窄版变回宽版时多留的宽度，免得在界线附近来回换
+    _narrow = False
+    _room = None
+
+    def fitWidth(self, width=None):
+        width = self._room if width is None else width
+        if width is None:
+            return
+        self._room = width
+        narrow = width < self._wideWidth() + (self.WIDE_MARGIN if self._narrow else 0)
+        if narrow != self._narrow:
+            self._narrow = narrow
+            self._placeActions(narrow)

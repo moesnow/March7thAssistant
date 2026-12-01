@@ -73,7 +73,7 @@ class SpecialPage(PageScrollArea):
             view.refresh()
 
     def resizeEvent(self, event):
-        # 视口变了（含竖向滚动条出现或消失）就重新给页头排版。
+        # 视口变了（含竖向滚动条出现或消失）就重新给页头排版，见 SideActions。
         super().resizeEvent(event)
         self._fitHeader()
 
@@ -88,7 +88,6 @@ class SpecialPage(PageScrollArea):
         model = self.interface.model
         try:
             self.header.refresh()
-            self._fitHeader()  # 状态胶囊的文字变了，宽版需要的宽度也跟着变
             checks = model.checks(self.task.id)
             failed = any(check.state == "fail" for check in checks)
             action = tr("去设置运行方式") if failed else tr("完整说明") if self.task.doc else ""
