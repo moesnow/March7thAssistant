@@ -13535,3 +13535,15 @@ msgstr "Find notes on every page and setting, arranged as in the app."
 #: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr "Anaxa (A820)"
+
+#: app/content/tasks/currencywars.py:56
+msgid "启用局内自动推荐攻略阵容"
+msgstr "Enable in-match auto-recommended lineup"
+
+#: module/search/setting_text.py:83
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr "Enable in-match auto-recommended lineup; falls back to the selected Currency Wars strategy on failure"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr "If auto-reading the recommended lineup fails, the Currency Wars strategy selected above will be used"

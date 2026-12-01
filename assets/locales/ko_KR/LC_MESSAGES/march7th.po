@@ -13041,3 +13041,15 @@ msgstr "화면 배치 순서대로 각 페이지와 설정의 설명을 찾을 �
 #: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr "아낙사 (A820)"
+
+#: app/content/tasks/currencywars.py:56
+msgid "启用局内自动推荐攻略阵容"
+msgstr "대국 중 추천 편성 자동 읽기 활성화"
+
+#: module/search/setting_text.py:83
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr "대국 중 추천 편성 자동 읽기 활성화; 실패 시 선택한 화폐 전략으로 폴백"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr "추천 편성 자동 읽기에 실패하면 위에서 선택한 화폐 전략을 사용합니다"
