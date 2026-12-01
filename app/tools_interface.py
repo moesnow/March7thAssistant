@@ -401,7 +401,7 @@ class ToolsInterface(ScrollArea):
         self.redemptionCodeCard.setVisible(task_is_supported("redemption", connection))
         self.screenTestCard.setVisible(task_is_supported("screen_test", connection))
         self.characterExportCard.setVisible(task_is_supported("character_export", connection))
-        # 欢闹厨房只支持本地客户端、非触屏模式；其他运行方式下整组隐藏。
+        # 欢闹厨房使用本地或云游戏的电脑界面。
         self.kitchenCard.setVisible(task_is_supported("kitchen", connection))
         self.grid.arrange()
 

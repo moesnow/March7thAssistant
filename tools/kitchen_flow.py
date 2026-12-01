@@ -39,6 +39,9 @@ from tools.kitchen import (
     _wait_for_game,
     advance_story,
     capture_game,
+    _control_backend,
+    _require_game_control,
+    prepare_game,
     finish_fish_intro,
     is_kitchen_exit_prompt,
     is_open_kitchen,
@@ -629,6 +632,10 @@ def fast_input():
     不关的话每按一个键要约 0.25 秒，一份芭菲光按键就多花一秒多，补货、搅拌和出餐也一起变慢。
     源码调试入口和主程序 `main.py kitchen` 都必须经过这里。
     """
+    if _control_backend() == "cloud":
+        yield
+        return
+
     import pyautogui
 
     previous = pyautogui.PAUSE
@@ -941,10 +948,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wait-for-game", type=int, choices=range(61), default=30, metavar="0-60")
     parser.add_argument("--max-minutes", type=int, choices=range(1, 121), default=30, metavar="1-120")
     arguments = parser.parse_args(argv)
-    if sys.platform != "win32":
-        parser.error("目前只支持 Windows 本地游戏窗口")
     from tools.kitchen_entry import ENTRY_NAMES, enter_kitchen, inspect_entry
 
+    if not arguments.identify_page and arguments.sample_dir is None:
+        parser.error("连续经营需要 --sample-dir")
+    try:
+        prepare_game()
+        if not arguments.identify_page:
+            _require_game_control()
+    except (OSError, RuntimeError, ValueError) as error:
+        print(str(error), file=sys.stderr, flush=True)
+        return 1
     if arguments.identify_page:
         try:
             _, (image, _, _) = _wait_for_game(arguments.wait_for_game)
@@ -954,12 +968,6 @@ def main(argv: list[str] | None = None) -> int:
             print(str(error), file=sys.stderr, flush=True)
             return 1
         return 0
-    if arguments.sample_dir is None:
-        parser.error("连续经营需要 --sample-dir")
-    from utils.admin import is_user_admin
-    if not is_user_admin():
-        print("请以管理员身份运行源码以操作游戏", file=sys.stderr)
-        return 1
     from module.ocr import ocr  # 先初始化 OCR，避免营业后启动占用时间
 
     _ = ocr

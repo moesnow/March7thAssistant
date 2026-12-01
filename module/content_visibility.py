@@ -78,5 +78,5 @@ class Visibility:
         if key == "screen_test":
             return not (self.touch and self.backend == "cloud")
         if key == "kitchen":
-            return self.backend == "local" and not self.touch
+            return self.backend in {"local", "cloud"} and not self.touch
         return True

@@ -290,7 +290,10 @@ if sys.platform == 'win32':
         try:
             backend = get_control_backend(cfg)
             get_ui_profile(cfg)
-            requires_admin = task_is_supported(requested, cfg) and not (requested == "screen_test" and backend == "adb")
+            requires_admin = task_is_supported(requested, cfg) and not (
+                (requested == "screen_test" and backend == "adb")
+                or (requested == "kitchen" and backend == "cloud")
+            )
         except InvalidGameConnection:
             requires_admin = False  # 由运行记录入口报告无效配置，无需提权。
     # 带 --run-id 的是入口转交出来的管理员进程：即使没拿到管理员权限也不能再转交一次，否则会不断重复启动自己
@@ -809,6 +812,11 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         from tools.kitchen_flow import fast_input, run_flow
         from utils.paths import logs_dir
 
+        if backend == "cloud":
+            publish_progress(phase="launch")
+            task_power_request.acquire(log)
+            if not game.connect_to_running_cloud_game():
+                raise GameStartupUnavailable("连续无法连接正在运行的云游戏，请先进入云游戏后重新运行欢闹厨房")
         publish_progress(phase="execute")
         sample_dir = Path(os.environ.get("M7A_KITCHEN_SAMPLE_DIR", Path(logs_dir()) / "kitchen"))
         # 进度经日志模块输出，图形界面才能显示时间和级别；只打印纯文本时两列都是空的。

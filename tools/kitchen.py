@@ -108,6 +108,36 @@ class GameUnavailable(RuntimeError):
     """游戏窗口或截图暂时不可用。"""
 
 
+def _control_backend():
+    from module.config import cfg
+    from module.config.platform import get_control_backend, get_ui_profile
+
+    backend = get_control_backend(cfg)
+    if backend not in {"local", "cloud"} or get_ui_profile(cfg).name != "pc_1080":
+        raise ValueError("欢闹厨房目前支持本地和云游戏的电脑界面")
+    if backend == "local" and sys.platform != "win32":
+        raise ValueError("本地游戏仅支持 Windows，其他平台请使用云游戏")
+    return backend
+
+
+def _require_game_control():
+    if _control_backend() == "local":
+        from utils.admin import is_user_admin
+
+        if not is_user_admin():
+            raise PermissionError("请以管理员身份运行源码以操作本地游戏")
+
+
+def prepare_game():
+    """源码调试入口连接已有游戏，不重启游戏或跳出当前活动。"""
+    backend = _control_backend()
+    from tasks import game
+
+    game.prepare_game_connection(backend, "pc_1080")
+    if backend == "cloud" and not game.connect_to_running_cloud_game():
+        raise GameUnavailable("连续无法连接正在运行的云游戏，请先进入云游戏后重新运行欢闹厨房")
+
+
 def _work_clock() -> float:
     """不含暂停时长的时钟：制作、教学等步骤的时限用它计算，暂停多久都不会被算成超时。"""
     from tools.kitchen_flow import paused_seconds
@@ -450,25 +480,37 @@ def _kitchen_stations(image: Image.Image) -> tuple[bool, bool]:
 
 
 def capture_game():
-    if sys.platform != "win32":
-        raise ValueError("目前只支持 Windows 本地游戏窗口")
-
+    """取得当前后端的画面和会话标识，云游戏不依赖原生窗口句柄。"""
     from module.automation.input_base import background_enabled
     from module.automation.screenshot import Screenshot
     from module.config import cfg
-    from module.config.platform import get_control_backend
-    from utils.dpi import configure_dpi_awareness
 
-    if get_control_backend(cfg) != "local":
-        raise ValueError("目前只支持 Windows 本地游戏窗口")
-    configure_dpi_awareness()
-    window = Screenshot.get_window(cfg.game_title_name)
-    if not window:
-        raise GameUnavailable("没有找到星穹铁道窗口，请打开游戏")
-    result = Screenshot.take_screenshot(cfg.game_title_name, require_background=background_enabled(cfg))
+    backend = _control_backend()
+    if backend == "cloud":
+        from module.game import get_game_controller
+        from selenium.common.exceptions import WebDriverException
+
+        controller = get_game_controller(backend)
+        driver = controller.driver
+        if driver is None:
+            raise GameUnavailable("云游戏尚未连接，请先进入云游戏")
+        identity = ("cloud", id(driver))
+        try:
+            result = Screenshot.take_screenshot(cfg.game_title_name)
+        except (OSError, WebDriverException) as error:
+            raise GameUnavailable(f"云游戏截图暂时不可用：{error}") from error
+    else:
+        from utils.dpi import configure_dpi_awareness
+
+        configure_dpi_awareness()
+        window = Screenshot.get_window(cfg.game_title_name)
+        if not window:
+            raise GameUnavailable("没有找到星穹铁道窗口，请打开游戏")
+        identity = window._hWnd
+        result = Screenshot.take_screenshot(cfg.game_title_name, require_background=background_enabled(cfg))
     if not result:
-        raise GameUnavailable("无法截取星穹铁道窗口，请确认游戏窗口可用")
-    return window._hWnd, result
+        raise GameUnavailable("无法截取游戏画面，请确认游戏窗口或云游戏会话可用")
+    return identity, result
 
 
 def _wait_for_game(seconds: int):
@@ -676,10 +718,7 @@ def _shift_event_text(step: str, detail: str = "") -> str | None:
 
 
 def enter_first_shift() -> None:
-    from utils.admin import is_user_admin
-
-    if not is_user_admin():
-        raise PermissionError("星穹铁道以管理员身份运行，请用管理员权限运行源码，或手动点「开始营业」")
+    _require_game_control()
 
     from module.automation import auto
 
@@ -858,10 +897,7 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
     等游戏窗口和截图恢复后返回；不传时照旧抛出。暂停和窗口恢复的时长不计入剧情时限。
     """
     from tools.kitchen_flow import _PageActionUnconfirmed, _PausedAction, _click, _current_page, _has_dialog_controls
-    from utils.admin import is_user_admin
-
-    if not is_user_admin():
-        raise PermissionError("请以管理员身份运行源码以操作游戏")
+    _require_game_control()
     directory.mkdir(parents=True, exist_ok=True)
     from tools.kitchen_flow import _wait_out_pause, paused_seconds
 
@@ -1344,7 +1380,7 @@ def run_shift(
     detect_stations: bool = False, fish_maxed: bool = False, echo: Callable[[str], None] | None = None,
     auto_restock: bool = False, learned: dict | None = None,
 ) -> bool:
-    """在 Windows 本地游戏中完成已识别关卡的备货、制作和出餐。
+    """在本地或云游戏中完成已识别关卡的备货、制作和出餐。
 
     echo 接收给用户看的营业进度（补货、出餐、等待原因、结算），默认直接打印；
     逐帧诊断细节只写 progress.log。
@@ -1353,13 +1389,11 @@ def run_shift(
     """
     from module.automation import auto
     from tools.kitchen_flow import _wait_out_pause, paused_seconds
-    from utils.admin import is_user_admin
     from utils.pause import pause_ctl
     if second or detect_stations:
         from tools.kitchen_fish import GRILL_CENTERS, fish_orders, grill_states
 
-    if not is_user_admin():
-        raise PermissionError("请以管理员身份运行源码以操作游戏")
+    _require_game_control()
     directory.mkdir(parents=True, exist_ok=True)
     handled_intro = False
     service_seen = False
@@ -2870,14 +2904,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--retry-failed 需要同时使用 --run-shift 和 --enter-first-shift")
     directory = arguments.sample_dir
     try:
+        if not arguments.image:
+            prepare_game()
         if operating:
-            import pyautogui
+            from tools.kitchen_flow import fast_input
 
             if arguments.wait_for_game:
                 _wait_for_game(arguments.wait_for_game)
-            pause = pyautogui.PAUSE
-            pyautogui.PAUSE = 0
-            try:
+            with fast_input():
                 if arguments.advance_story:
                     advance_story(directory)
                     return 0
@@ -2889,8 +2923,6 @@ def main(argv: list[str] | None = None) -> int:
                     if run_shift(directory, single_order=arguments.prepare, second=arguments.run_second):
                         return 0
                 return 1
-            finally:
-                pyautogui.PAUSE = pause
         if arguments.image:
             with Image.open(arguments.image) as image:
                 result = inspect_frame(image)
