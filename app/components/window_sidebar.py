@@ -1,4 +1,5 @@
-"""固定宽度的主窗口侧栏，鼠标靠近时显示用于收放的花饰。"""
+"""支持花饰开合和窗口左边缘拖动的主窗口侧栏。"""
+import sys
 from contextlib import ExitStack
 
 from PySide6.QtCore import (QAbstractAnimation, QCoreApplication, QEasingCurve, QEvent, QObject, QPropertyAnimation,
@@ -47,6 +48,7 @@ class WindowSidebar(QObject):
         self.navigation = window.navigationInterface
         self.minimumPageWidth = window.minimumWidth() - initial_width
         self.targetWidth = initial_width
+        self._dragWindowWidth = None
         self._pageBounds = None
         self._frame = ExitStack()
         self._flowerPressed = False
@@ -108,7 +110,7 @@ class WindowSidebar(QObject):
         self.button.move(x, y)
 
     def _updateVisibility(self, *, sliding=False):
-        if sliding or self.animation.state() != QAbstractAnimation.State.Stopped:
+        if sliding or self._dragWindowWidth is not None or self.animation.state() != QAbstractAnimation.State.Stopped:
             self.fade.stop()
             self.opacity.setOpacity(1)
             return
@@ -178,13 +180,17 @@ class WindowSidebar(QObject):
         self.settled.emit()
 
     def toggle(self):
+        target = COMPACT_WIDTH if self.targetWidth == EXPANDED_WIDTH else EXPANDED_WIDTH
+        self._slideTo(target)
+
+    def _slideTo(self, target):
         self.animation.stop()
         window = self.window
         self._updateVisibility(sliding=True)
         if self._pageBounds is None and not (window.isMaximized() or window.isFullScreen() or window.isMinimized()):
             self._pageBounds = window.geometry().adjusted(self.navigation.width(), 0, 0, 0)
             self._frame.enter_context(hold_sidebar_frame(window))
-        self.targetWidth = COMPACT_WIDTH if self.targetWidth == EXPANDED_WIDTH else EXPANDED_WIDTH
+        self.targetWidth = target
         self.retranslateUi()
         distance = abs(self.targetWidth - self.navigation.width())
         if not distance or not style.animations_enabled():
@@ -195,6 +201,43 @@ class WindowSidebar(QObject):
             self.animation.setEndValue(self.targetWidth)
             self.animation.setDuration(max(1, round(200 * distance / (EXPANDED_WIDTH - COMPACT_WIDTH))))
         self.animation.start()
+
+    def beginLeftResize(self):
+        window = self.window
+        if self._dragWindowWidth is not None or window.isMaximized() or window.isFullScreen() or window.isMinimized():
+            return
+        if self.animation.state() != QAbstractAnimation.State.Stopped:
+            self.animation.stop()
+            self._finishSlide()
+        self._dragWindowWidth = window.width()
+        # 系统开始拖动时就要允许缩到图标栏，否则从默认窗口宽度向内拖不动。
+        window.setMinimumWidth(self.minimumPageWidth + COMPACT_WIDTH)
+        self._updateVisibility()
+
+    def resizeFromLeft(self, width):
+        if self._dragWindowWidth is None:
+            return
+        delta = width - self._dragWindowWidth
+        self._dragWindowWidth = width
+        rail = max(COMPACT_WIDTH, min(EXPANDED_WIDTH, self.navigation.width() + delta))
+        if rail != self.navigation.width():
+            self._setWidth(rail)
+            self.window.hBoxLayout.activate()
+
+    def endLeftResize(self):
+        if self._dragWindowWidth is None:
+            return
+        self._dragWindowWidth = None
+        width = self.navigation.width()
+        target = EXPANDED_WIDTH if width * 2 >= COMPACT_WIDTH + EXPANDED_WIDTH else COMPACT_WIDTH
+        if width != target:
+            self._slideTo(target)
+        else:
+            self.targetWidth = target
+            self.retranslateUi()
+            self._restoreMinimumWidth()
+            self._updateVisibility()
+            self.settled.emit()
 
     def _restoreMinimumWidth(self):
         if not (self.window.isMaximized() or self.window.isFullScreen() or self.window.isMinimized()):
@@ -246,6 +289,24 @@ class WindowSidebar(QObject):
                 self._updateVisibility()
             return False
         if watched is not self.window:
+            # X11/Wayland 无边框窗口从客户区发起系统缩放，macOS 也可能投递非客户区事件。
+            if sys.platform != 'win32':
+                if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.NonClientAreaMouseButtonPress):
+                    pos = self.window.mapFromGlobal(event.globalPosition()).toPoint()
+                    border = getattr(self.window, 'BORDER_WIDTH', 5)
+                    if (event.button() == Qt.MouseButton.LeftButton and -border <= pos.x() < border
+                            and border <= pos.y() < self.window.height() - border):
+                        self.beginLeftResize()
+                        if (kind == QEvent.Type.MouseButtonPress and self._dragWindowWidth is not None
+                                and watched.startSystemResize(Qt.Edge.LeftEdge)):
+                            return True
+                    else:
+                        self.endLeftResize()
+                elif kind in (QEvent.Type.MouseButtonRelease, QEvent.Type.NonClientAreaMouseButtonRelease):
+                    if event.button() == Qt.MouseButton.LeftButton:
+                        self.endLeftResize()
+                elif kind == QEvent.Type.MouseMove and not (event.buttons() & Qt.MouseButton.LeftButton):
+                    self.endLeftResize()
             if kind in (QEvent.Type.Enter, QEvent.Type.MouseMove):
                 self._pointer = event.globalPosition().toPoint()
                 self._updateVisibility()
@@ -256,6 +317,8 @@ class WindowSidebar(QObject):
         if kind == QEvent.Type.WinIdChange:
             # 从托盘启动时，原生窗口可能直到首次显示才创建。
             self._watchWindowHandle()
+        if kind in (QEvent.Type.WindowDeactivate, QEvent.Type.WindowStateChange, QEvent.Type.Hide):
+            self.endLeftResize()
         if kind in (QEvent.Type.Show, QEvent.Type.Hide):
             self._pointer = QCursor.pos() if kind == QEvent.Type.Show and self.window.underMouse() else None
             self._updateVisibility()

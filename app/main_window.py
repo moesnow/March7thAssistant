@@ -53,6 +53,10 @@ import base64
 import os
 import sys
 
+if sys.platform == 'win32':
+    from ctypes.wintypes import MSG
+    import win32con
+
 
 def fit_menu_width(menu):
     """按当前菜单项文字重新计算 Fluent 菜单宽度。
@@ -926,12 +930,24 @@ class MainWindow(FluentWindow):
         return navigate(self, link)
 
     def resizeEvent(self, e):
+        if hasattr(self, 'sidebar'):
+            self.sidebar.resizeFromLeft(e.size().width())
         super().resizeEvent(e)
         # 标题栏从窗口最左边开始。
         self.titleBar.move(0, 0)
         self.titleBar.resize(self.width(), self.titleBar.height())
         if hasattr(self, 'sidebar'):
             self.sidebar.positionButton()
+
+    if sys.platform == 'win32':
+        def nativeEvent(self, eventType, message):
+            if hasattr(self, 'sidebar'):
+                msg = MSG.from_address(int(message))
+                if msg.message == win32con.WM_NCLBUTTONDOWN and msg.wParam == win32con.HTLEFT:
+                    self.sidebar.beginLeftResize()
+                elif msg.message == win32con.WM_EXITSIZEMOVE:
+                    self.sidebar.endLeftResize()
+            return super().nativeEvent(eventType, message)
 
     def openSetup(self, *, automatic=False):
         if reason := self.setupModel.blocked_reason():

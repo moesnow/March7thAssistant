@@ -46,7 +46,7 @@ def test_icons_keep_their_vertical_alignment_when_toggled(window, qtbot):
     assert not panel.findChildren(NavigationSeparator)
 
 
-def test_dragging_either_edge_only_resizes_the_page(window, qtbot):
+def test_right_edge_and_programmatic_resizes_only_change_page_width(window, qtbot):
     nav = window.navigationInterface
     page = window.stackedWidget
     button = window.sidebar.button
@@ -71,6 +71,59 @@ def test_dragging_either_edge_only_resizes_the_page(window, qtbot):
                 assert window.width() == rail + page.width()
                 assert abs(button.geometry().center().x() - page.x()) <= 1
                 assert window.childAt(button.geometry().center()) is button
+
+
+def test_left_edge_uses_sidebar_first_in_both_directions(window):
+    sidebar = window.sidebar
+    page = window.stackedWidget
+    default = sidebar.minimumPageWidth
+    window.resize(default + EXPANDED_WIDTH + 100, window.height())
+    right = window.geometry().right()
+
+    def drag(width, expected_rail, expected_page):
+        rect = window.geometry()
+        width = max(window.minimumWidth(), width)
+        rect.setLeft(right + 1 - width)
+        window.setGeometry(rect)
+        QApplication.processEvents()
+        assert window.geometry().right() == right
+        assert window.navigationInterface.width() == expected_rail
+        assert page.width() == expected_page
+
+    sidebar.beginLeftResize()
+    drag(default + 250, 150, default + 100)
+    drag(default + 148, COMPACT_WIDTH, default + 100)
+    drag(default + 90, COMPACT_WIDTH, default + 42)
+    drag(default - 100, COMPACT_WIDTH, default)
+    sidebar.endLeftResize()
+    assert sidebar.targetWidth == COMPACT_WIDTH
+    sidebar.beginLeftResize()
+    drag(default + 120, 120, default)
+    drag(default + 100, 100, default)  # 同一次拖动中反向。
+    drag(default + 280, EXPANDED_WIDTH, default + 40)
+    sidebar.endLeftResize()
+    assert window.minimumWidth() == default + EXPANDED_WIDTH
+    assert cfg.set_values.call_args.args[0]['window_sidebar_width'] == EXPANDED_WIDTH
+
+
+@pytest.mark.parametrize('width, endpoint', [(110, COMPACT_WIDTH), (180, EXPANDED_WIDTH)])
+def test_releasing_partway_settles_without_moving_the_page(window, qtbot, width, endpoint):
+    sidebar = window.sidebar
+    page = window.stackedWidget
+    sidebar.beginLeftResize()
+    rect = window.geometry()
+    rect.setLeft(rect.left() + EXPANDED_WIDTH - width)
+    window.setGeometry(rect)
+    def bounds():
+        return QRect(window.geometry().topLeft() + page.mapTo(window, QPoint()), page.size())
+
+    before = bounds()
+    with qtbot.waitSignal(sidebar.settled):
+        sidebar.endLeftResize()
+    assert window.navigationInterface.width() == endpoint
+    assert bounds() == before
+    assert window.minimumWidth() == sidebar.minimumPageWidth + endpoint
+    assert cfg.set_values.call_args.args[0]['window_sidebar_width'] == endpoint
 
 
 @pytest.mark.parametrize('window, rail', [
