@@ -21,8 +21,7 @@ class AccountNavCard(NavigationWidget):
 
     def setCompacted(self, isCompacted):
         super().setCompacted(isCompacted)
-        if not isCompacted:
-            self.setFixedSize(self.EXPAND_WIDTH, HEIGHT)
+        self.setFixedHeight(HEIGHT)
         self.update()
 
     def setAccount(self, color, name, line, kind=""):
@@ -48,8 +47,9 @@ class AccountNavCard(NavigationWidget):
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         dark = isDarkTheme()
-        if self.isCompacted:
-            paint_avatar(painter, QRectF(self.rect()).adjusted(6, 4, -6, -4), self._color, self._name)
+        # 两侧的头像和箭头占满一行时，只保留头像，避免拖到窄处时互相遮挡。
+        if self.isCompacted or self.width() < 94:
+            paint_avatar(painter, QRectF(6, (self.height() - 28) / 2, 28, 28), self._color, self._name)
             return
         rect = QRectF(4, 1, self.width() - 8, self.height() - 2)
         painter.setPen(QPen(QColor(255, 255, 255, 22) if dark else QColor(0, 0, 0, 26), 1))

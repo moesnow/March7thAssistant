@@ -12697,3 +12697,11 @@ msgstr ""
 #: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr ""
+
+#: app/components/window_sidebar.py:47
+msgid "展开侧边栏"
+msgstr ""
+
+#: app/components/window_sidebar.py:47
+msgid "收起侧边栏"
+msgstr ""

@@ -13041,3 +13041,11 @@ msgstr "화면 배치 순서대로 각 페이지와 설정의 설명을 찾을 �
 #: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr "아낙사 (A820)"
+
+#: app/components/window_sidebar.py:47
+msgid "展开侧边栏"
+msgstr "사이드바 펼치기"
+
+#: app/components/window_sidebar.py:47
+msgid "收起侧边栏"
+msgstr "사이드바 접기"

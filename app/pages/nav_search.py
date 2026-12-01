@@ -29,12 +29,19 @@ class NavigationSearchBox(NavigationWidget):
         box = QRectF(4, 1, self.width() - 8, self.height() - 2)
         key_width = QFontMetricsF(getFont(12)).horizontalAdvance(self._shortcut) + 12
         key = QRectF(box.right() - key_width - 6, box.center().y() - 9, key_width, 18)
-        return box, key, QRectF(35, 0, key.left() - 41, self.height())
+        # 空间优先留给搜索文字；只有「搜索」和快捷键都放得下时才显示键帽。
+        if key.left() - 41 < QFontMetricsF(getFont(13)).horizontalAdvance(self._short):
+            key = QRectF()
+        right = key.left() if not key.isEmpty() else box.right()
+        return box, key, QRectF(35, 0, max(0, right - 41), self.height())
 
     def shownText(self):
         """放不下全文时只写「搜索」，不留半截文字。"""
-        width = QFontMetricsF(getFont(13)).horizontalAdvance(self._text)
-        return self._text if width <= self._rects()[2].width() else self._short
+        metrics = QFontMetricsF(getFont(13))
+        available = self._rects()[2].width()
+        if metrics.horizontalAdvance(self._text) <= available:
+            return self._text
+        return self._short if metrics.horizontalAdvance(self._short) <= available else ""
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -55,11 +62,13 @@ class NavigationSearchBox(NavigationWidget):
         painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
         secondary = text_color(secondary=True)
         FluentIcon.SEARCH.icon(color=secondary).paint(painter, 14, 11, 14, 14)
-        painter.setFont(getFont(12))
-        painter.setPen(QPen(QColor(255, 255, 255, 40) if dark else QColor(0, 0, 0, 40), 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(key_rect, 4, 4)
+        if not key_rect.isEmpty():
+            painter.setFont(getFont(12))
+            painter.setPen(QPen(QColor(255, 255, 255, 40) if dark else QColor(0, 0, 0, 40), 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(key_rect, 4, 4)
+            painter.setPen(secondary)
+            painter.drawText(key_rect, Qt.AlignmentFlag.AlignCenter, self._shortcut)
         painter.setPen(secondary)
-        painter.drawText(key_rect, Qt.AlignmentFlag.AlignCenter, self._shortcut)
         painter.setFont(getFont(13))
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.shownText())

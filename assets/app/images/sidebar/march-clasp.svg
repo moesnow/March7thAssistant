@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="32" height="32" viewBox="0 0 144 144">
+  <defs>
+    <g id="petal">
+      <path d="M72 75 C63 64 48 49 44 33 C40 18 45 10 57 6 Q72 2 87 6
+               C99 10 104 18 100 33 C96 49 81 64 72 75Z"
+            fill="#c3b8e7" stroke="#716583" stroke-width="2.4" stroke-linejoin="round"/>
+      <path d="M72 70 C63 60 50 44 47 31 C44 18 49 11 60 8 Q72 5 84 8
+               C95 11 100 18 97 31 C94 44 81 60 72 70Z" fill="#fffefe"/>
+      <path d="M72 72 C64 58 55 43 55 32 C55 23 62 18 72 18
+               C82 18 89 23 89 32 C89 43 80 58 72 72Z" fill="#f5b9e6"/>
+      <path d="M72 75 C68 61 62 42 63 35 C64 30 67 28 72 28
+               C77 28 80 30 81 35 C82 42 76 61 72 75Z" fill="#7afcfb"/>
+    </g>
+  </defs>
+  <use xlink:href="#petal"/>
+  <use xlink:href="#petal" transform="rotate(90 72 72)"/>
+  <use xlink:href="#petal" transform="rotate(180 72 72)"/>
+  <use xlink:href="#petal" transform="rotate(270 72 72)"/>
+  <path d="M72 59 Q74 70 85 72 Q74 74 72 85 Q70 74 59 72 Q70 70 72 59Z" fill="#7afcfb"/>
+  <circle cx="72" cy="72" r="3.6" fill="#fff"/>
+</svg>
