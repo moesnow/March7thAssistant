@@ -2,6 +2,7 @@
 import ctypes
 from contextlib import ExitStack, contextmanager
 from ctypes import wintypes
+from math import ceil
 
 import win32con as wc
 import win32gui as gui
@@ -45,7 +46,7 @@ class _Surface:
             previous = gui.SelectObject(self.dc, bitmap)
             resources.callback(gui.SelectObject, self.dc, previous)
             self.memory = (ctypes.c_ubyte * (stride * self.height)).from_address(bits.value)
-            self.image = QImage(self.memory, self.width, self.height, stride, QImage.Format.Format_RGB32)
+            self.image = QImage(self.memory, self.width, self.height, stride, QImage.Format.Format_ARGB32_Premultiplied)
             if self.image.isNull():
                 raise MemoryError("Cannot create resize surface")
             self.resources = resources.pop_all()
@@ -80,6 +81,9 @@ class ResizeFrame:
         self.right, self.bottom = gui.ClientToScreen(self.hwnd, gui.GetClientRect(self.hwnd)[2:])
         self.from_left = bool(edges & Qt.Edge.LeftEdge)
         self.from_top = bool(edges & Qt.Edge.TopEdge)
+        scale = window.devicePixelRatioF()
+        self.border = ceil(scale)
+        self.corner = round(8 * scale)
         self.surface = self.backdrop = None
         flags = wc.WS_EX_LAYERED | wc.WS_EX_TRANSPARENT | wc.WS_EX_TOOLWINDOW | wc.WS_EX_NOACTIVATE
         self.layer = gui.CreateWindowEx(flags, 'STATIC', '', wc.WS_POPUP, 0, 0, 0, 0, self.hwnd, 0, 0, None)
@@ -111,11 +115,17 @@ class ResizeFrame:
                 y = height - self.backdrop.height() if self.from_top else 0
                 paint_backdrop(painter, self.backdrop, width, height, x, y)
                 painter.drawImage(area, image, area)
+                # 四角露出真实窗口的系统圆角；紧贴直边的内容仍随预览一次提交。
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+                for cx in (0, width - self.corner):
+                    for cy in (0, height - self.corner):
+                        painter.fillRect(cx, cy, self.corner, self.corner, Qt.GlobalColor.transparent)
 
         left = self.right - width if self.from_left else self.left
         top = self.bottom - height if self.from_top else self.top
-        gui.UpdateLayeredWindow(self.layer, 0, (left, top), (width, height),
-                                self.surface.dc, (0, 0), 0, (0, 0, 255, 0), wc.ULW_OPAQUE)
+        inset = min(self.border, (width - 1) // 2, (height - 1) // 2)
+        gui.UpdateLayeredWindow(self.layer, 0, (left + inset, top + inset), (width - 2 * inset, height - 2 * inset),
+                                self.surface.dc, (inset, inset), 0, (0, 0, 255, wc.AC_SRC_ALPHA), wc.ULW_ALPHA)
 
     def flush_window(self):
         # 松手时让真实窗口的最后一帧先上屏，再移除预览。

@@ -1,6 +1,7 @@
 """拖动窗口边缘和角时固定对侧，结束和取消时清理原生预览。"""
 import ctypes
 import sys
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -301,3 +302,34 @@ def test_backdrop_stays_in_place_and_extends_nearest_pixels(left, top, width, he
             source_x = max(0, min(texture.width() - 1, x - offset_x))
             source_y = max(0, min(texture.height() - 1, y - offset_y))
             assert output.pixelColor(x, y) == texture.pixelColor(source_x, source_y)
+
+
+@pytest.mark.parametrize('hit, from_left, from_top', [
+    (wc.HTTOPLEFT, True, True), (wc.HTBOTTOMLEFT, True, False), (wc.HTTOPRIGHT, False, True),
+])
+def test_preview_preserves_native_decoration_and_fixed_corner(qtbot, monkeypatch, hit, from_left, from_top):
+    window = QWidget()
+    qtbot.addWidget(window)
+    image = QImage(130, 100, QImage.Format.Format_RGB32)
+    image.fill(QColor('red'))
+    monkeypatch.setattr(frame, '_painted_frame', lambda _: nullcontext(image))
+    monkeypatch.setattr(frame, 'capture_backdrop', lambda *_: image)
+    monkeypatch.setattr(window, 'devicePixelRatioF', lambda: 1.5)
+    monkeypatch.setattr(frame.gui, 'ClientToScreen', lambda _, pt: (200 + pt[0], 40 + pt[1]))
+    monkeypatch.setattr(frame.gui, 'GetClientRect', lambda _: (0, 0, 108, 82))
+    publish = Mock()
+    monkeypatch.setattr(frame.gui, 'UpdateLayeredWindow', publish)
+    monkeypatch.setattr(frame.gui, 'ShowWindow', lambda *_: None)
+    preview = frame.ResizeFrame(window, resize.RESIZE_EDGES[hit])
+    try:
+        left = 308 - 130 if from_left else 200
+        top = 122 - 100 if from_top else 40
+        publish.assert_called_once_with(preview.layer, 0, (left + 2, top + 2), (126, 96),
+                                        preview.surface.dc, (2, 2), 0, (0, 0, 255, wc.AC_SRC_ALPHA), wc.ULW_ALPHA)
+        pixels = preview.surface.image
+        for x in (3, 126):
+            for y in (3, 96):
+                assert pixels.pixelColor(x, y).alpha() == 0
+            assert pixels.pixelColor(x, 30) == QColor('red')
+    finally:
+        preview.close()
