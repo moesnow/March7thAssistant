@@ -13483,3 +13483,7 @@ msgstr ""
 #: module/overview/order.py:58
 msgid "完整运行顺序已在其他窗口修改，请重新打开调整。"
 msgstr "다른 창에서 전체 실행 순서를 수정했습니다. 다시 열어 주세요."
+
+#: module/overview/plan.py:19
+msgid "货币战争积分奖励"
+msgstr "화폐 전쟁 포인트 보상"

@@ -113,7 +113,7 @@ class Daily:
             "prepare": Daily.prepare_daily if only is None else lambda: Daily.prepare_daily(only=only),
             "resin": Synthesis.self_molding_resin,
             "ember": EmberExchange.start,
-            "currencywars": Daily._run_currency_wars,
+            "weekly_currencywars": Daily._run_currency_wars,
             "weekly_divergent": Daily._run_weekly_divergent,
             "fight": lambda: _run_desktop_extra("锄大地", Fight.start),
             "divergent_count": lambda: Daily._run_scheduled_divergent_universe(DivergentUniverse()),

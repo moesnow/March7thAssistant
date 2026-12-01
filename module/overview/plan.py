@@ -27,7 +27,7 @@ STEP_NAMES = {
     "power": "清体力",
     "resin": "合成自塑尘脂",
     "ember": "余烬兑换",
-    "currencywars": "货币战争",
+    "weekly_currencywars": "货币战争积分奖励",
     "weekly_divergent": "差分宇宙积分奖励",
     "fight": "锄大地",
     "divergent_count": "差分宇宙固定次数",
@@ -52,7 +52,7 @@ STEPS = {
     "power": Step("UiIcon.BATTERY_CHARGE", "power_enable", ("power_enable",)),
     "resin": Step("UiIcon.BOX", "asset_self_molding_resin_enable", ("asset_manager_enable", "asset_self_molding_resin_enable"), "asset_self_molding_resin_timestamp", "month"),
     "ember": Step("UiIcon.COIN", "asset_manager_enable", ("asset_manager_enable",)),
-    "currencywars": Step("UiIcon.COIN_STACK", "currencywars_enable", ("currencywars_enable",), "currencywars_timestamp", "week"),
+    "weekly_currencywars": Step("UiIcon.COIN_STACK", "currencywars_enable", ("currencywars_enable",), "currencywars_timestamp", "week"),
     "weekly_divergent": Step("UiIcon.PLANET", "weekly_divergent_enable", ("weekly_divergent_enable",), "weekly_divergent_timestamp", "week"),
     "fight": Step("UiIcon.MAP", "fight_enable", ("fight_enable",), "fight_timestamp", "day"),
     "divergent_count": Step("UiIcon.PLANET", "universe_enable", ("universe_enable",), "universe_timestamp", "frequency"),
@@ -70,7 +70,7 @@ TOUCH = ("redemption", "build_target", "support", "echo", "power", "reward", "da
 # 完整运行里可以调整先后的单位，按账号保存在 full_run_order。日常准备整组移动：查询支援与活动、历战余响、清体力
 # 共用同一份支援需求，遗器清理和培养目标也要在开打前做完。universe 按 universe_category 换成差分宇宙固定次数。
 ORDER_KEY = "full_run_order"
-ORDER_UNITS = ("prepare", "resin", "ember", "currencywars", "weekly_divergent", "fight", "universe",
+ORDER_UNITS = ("prepare", "resin", "ember", "weekly_currencywars", "weekly_divergent", "fight", "universe",
                "forgottenhall", "purefiction", "apocalyptic", "lc3", "reward", "daily")
 # 余烬兑换和已停用的三星光锥叠加不会补上实训卡片或无名勋礼任务。
 NO_CLAIMS = ("ember", "lc3")

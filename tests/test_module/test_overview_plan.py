@@ -52,8 +52,10 @@ def legacy(cfg, *, touch, full):
                 result.append("resin")
             if cfg.asset_ember_special_pass_enable or cfg.asset_ember_regular_pass_enable or cfg.asset_ember_tracks_of_destiny_enable:
                 result.append("ember")
-        for key, cycle in (("currencywars", "week"), ("weekly_divergent", "week"), ("fight", "day")):
-            if getattr(cfg, key + "_enable") and expired(key + "_timestamp", cycle):
+        # 完整运行里货币战争这一步编号是 weekly_currencywars，配置仍是 currencywars_*。
+        for key, base, cycle in (("weekly_currencywars", "currencywars", "week"),
+                                 ("weekly_divergent", "weekly_divergent", "week"), ("fight", "fight", "day")):
+            if getattr(cfg, base + "_enable") and expired(base + "_timestamp", cycle):
                 result.append(key)
         if cfg.universe_enable and expired("universe_timestamp", "week" if cfg.universe_frequency == "weekly" else "day"):
             result.append("divergent_count" if cfg.universe_category == "divergent" else "universe")
@@ -223,8 +225,8 @@ def test_saved_order_is_normalized_and_keeps_daily_after_preparation():
     units = plan.order_units(["daily", "prepare", "bogus", 3, "divergent_count", "daily"])
     assert units[:2] == ("prepare", "daily") and sorted(units) == sorted(plan.ORDER_UNITS)
     # 漏写的项排在默认顺序里它前一项的后面。
-    assert plan.order_units(["currencywars", "prepare", "daily"])[:4] == (
-        "currencywars", "weekly_divergent", "fight", "universe")
+    assert plan.order_units(["weekly_currencywars", "prepare", "daily"])[:4] == (
+        "weekly_currencywars", "weekly_divergent", "fight", "universe")
 
 
 @pytest.mark.parametrize("category", ["divergent", "universe"])
@@ -274,7 +276,7 @@ def test_wrap_up_claims_only_what_later_tasks_can_still_add(monkeypatch):
     cfg.full_run_order = [key for key in plan.ORDER_UNITS if key not in ("ember", "lc3")] + ["ember", "lc3"]
     assert plan.wrap_up_parts(plan.unit_order(cfg)) == () and "wrap_up" not in plan.main_order(cfg)
 
-    cfg.full_run_order = ["prepare", "daily", "currencywars", "reward"]
+    cfg.full_run_order = ["prepare", "daily", "weekly_currencywars", "reward"]
     assert plan.wrap_up_claims(cfg) == ("daily",)
     assert daily.Daily.wrap_up() is True
     settle.assert_called_once_with()
@@ -286,7 +288,7 @@ def test_wrap_up_claims_only_what_later_tasks_can_still_add(monkeypatch):
     assert daily.Daily.wrap_up() is True
     settle.assert_called_once_with()
 
-    cfg.full_run_order = ["prepare", "reward", "currencywars", "daily"]
+    cfg.full_run_order = ["prepare", "reward", "weekly_currencywars", "daily"]
     assert plan.wrap_up_claims(cfg) == ("srpass",)
     assert plan.detail_state("wrap_up", cfg) == "pending"
     assert daily.Daily.wrap_up() is True

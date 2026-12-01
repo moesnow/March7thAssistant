@@ -109,7 +109,7 @@ browser_mirror_urls:
 
 # 完整运行顺序：在总览「完整运行将执行」里点「调整顺序」修改，留空为默认顺序。
 # 可写的项：prepare（日常准备：兑换码、遗器清理、培养目标、查询支援实训、活动、历战余响、清体力，整组移动）、resin、ember、
-# currencywars、weekly_divergent、fight、universe（模拟宇宙或差分宇宙固定次数）、forgottenhall、purefiction、apocalyptic、lc3、reward、daily。
+# weekly_currencywars、weekly_divergent、fight、universe（模拟宇宙或差分宇宙固定次数）、forgottenhall、purefiction、apocalyptic、lc3、reward、daily。
 # daily（每日实训）总在日常准备之后；漏写的项排在默认顺序里它前一项的后面。
 full_run_order: []
 

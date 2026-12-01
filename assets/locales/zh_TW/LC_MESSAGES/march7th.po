@@ -13351,3 +13351,7 @@ msgstr ""
 #: module/overview/order.py:58
 msgid "完整运行顺序已在其他窗口修改，请重新打开调整。"
 msgstr "其他視窗已修改完整執行順序，請重新開啟調整。"
+
+#: module/overview/plan.py:19
+msgid "货币战争积分奖励"
+msgstr "貨幣戰爭積分獎勵"

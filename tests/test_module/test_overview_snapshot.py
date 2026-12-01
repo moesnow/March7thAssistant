@@ -305,8 +305,8 @@ def test_weeklies_keep_completion_when_disabled_and_respect_refresh_hour():
     cfg.currencywars_timestamp = datetime(2026, 11, 22, 18).timestamp()
     def weekly(at):
         return {item.id: item for item in cards.weekly_items(cfg, at, False)}
-    before = weekly(datetime(2026, 11, 23, 8, 59, 59))["currencywars"]
-    after = weekly(datetime(2026, 11, 23, 9))["currencywars"]
+    before = weekly(datetime(2026, 11, 23, 8, 59, 59))["weekly_currencywars"]
+    after = weekly(datetime(2026, 11, 23, 9))["weekly_currencywars"]
     assert before.completed and not before.enabled and not after.completed
     assert [i.id for i in cards.weekly_items(cfg, datetime(2026, 11, 23, 9), True)] == ["echo"]
 
@@ -317,3 +317,31 @@ def test_only_the_desktop_full_run_order_can_be_adjusted(touch):
     snapshot = build_snapshot(cfg, history_reader=lambda now: None, shortcuts_reader=lambda config: (),
                               connection=("adb" if touch else "local", touch, None), is_file=lambda path: False)
     assert snapshot.plan_orderable is not touch
+
+
+def test_single_currency_wars_run_and_the_full_run_step_are_named_and_retried_separately():
+    from module.overview.run_data import run_steps, task_name
+    # 单独运行货币战争记作 currencywars，完整运行里领每周积分奖励的一步记作 weekly_currencywars。
+    assert task_name("currencywars", step="currencywars") == "货币战争"
+    assert task_name("routine", step="weekly_currencywars") == "货币战争积分奖励"
+    record = {"task": "currencywars", "started_at": "2026-11-23T10:00:00", "ended_at": "2026-11-23T10:40:00",
+              "status": "failed", "steps": [{"id": "currencywars", "status": "failed", "seconds": 2400}]}
+    single = history.read_record("20261123-100000-abcd", record)
+    full = history.read_record("20261123-100000-abce", {**record, "task": "main", "steps": [
+        {"id": "weekly_currencywars", "status": "failed", "seconds": 2400}]})
+    assert [step.name for step in single.steps] == ["货币战争"]
+    assert [step.name for step in full.steps] == ["货币战争积分奖励"]
+    now = datetime(2026, 11, 23, 11)
+    greeting = make_greeting(now, None, None, history.History(single), (), None)
+    assert greeting.title == "货币战争没有完成"
+    assert (greeting.buttons[-1].id, greeting.buttons[-1].target) == ("start_task", "currencywars")
+    greeting = make_greeting(now, None, None, history.History(full), (), None)
+    assert greeting.title == "货币战争积分奖励没有完成"
+    assert (greeting.buttons[-1].id, greeting.buttons[-1].target) == ("retry_step", "weekly_currencywars")
+    # 升级前的完整运行记录里，这一步还叫 currencywars，按任务名显示。
+    assert [step.name for step in run_steps({**record, "task": "main"}, "main", "failed")] == ["货币战争"]
+    assert task_name("routine", step="currencywars") == "货币战争"
+    live = LiveRun("currencywars", "货币战争", "execute", "currencywars")
+    assert make_greeting(now, live, None, None, (), None).title == "正在运行：货币战争"
+    live = replace(live, task="main", name="完整运行", step="weekly_currencywars")
+    assert make_greeting(now, live, None, None, (), None).title == "正在运行：货币战争积分奖励"

@@ -55,7 +55,7 @@ def summary(key, cfg, touch=False):
     if key in ("echo", "relic_cleanup"):
         day = cfg.echo_of_war_start_day_of_week if key == "echo" else cfg.weekly_relic_cleanup_day_of_week
         return tr("周{day}起执行").format(day=day)
-    if key == "currencywars":
+    if key == "weekly_currencywars":
         return tr("速通模式") if cfg.currencywars_fast_mode else tr("每周积分奖励")
     if key == "weekly_divergent":
         return tr("难度 {level} · 周积分").format(level=cfg.weekly_divergent_level)
