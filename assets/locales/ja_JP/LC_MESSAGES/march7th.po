@@ -13032,3 +13032,11 @@ msgstr "対局内のおすすめ編成自動読み込みを有効にする。失
 #: app/content/tasks/currencywars.py:58
 msgid "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
 msgstr "おすすめ編成の自動読み込みに失敗した場合、上記で選択した貨幣戦争ストラテジーを使用します"
+
+#: app/components/window_sidebar.py:47
+msgid "展开侧边栏"
+msgstr "サイドバーを展開"
+
+#: app/components/window_sidebar.py:47
+msgid "收起侧边栏"
+msgstr "サイドバーを折りたたむ"

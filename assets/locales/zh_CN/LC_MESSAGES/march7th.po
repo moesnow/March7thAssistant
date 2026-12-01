@@ -12924,3 +12924,11 @@ msgstr "启用局内自动推荐攻略阵容，失败时回退到所选货币战
 #: app/content/tasks/currencywars.py:58
 msgid "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
 msgstr "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
+
+#: app/components/window_sidebar.py:47
+msgid "展开侧边栏"
+msgstr "展开侧边栏"
+
+#: app/components/window_sidebar.py:47
+msgid "收起侧边栏"
+msgstr "收起侧边栏"
