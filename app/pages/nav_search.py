@@ -1,9 +1,10 @@
 """侧栏顶部的搜索入口：展开时像一个搜索框，收起时只剩放大镜。点击打开全局搜索。"""
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from qfluentwidgets import FluentIcon, getFont, isDarkTheme
 from qfluentwidgets.components.navigation.navigation_widget import NavigationWidget
 
+from app.common.icon import paint_tinted_icon
 from app.overview.style import text_color
 from module.localization import tr
 
@@ -53,7 +54,7 @@ class NavigationSearchBox(NavigationWidget):
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(c, c, c, 10))
                 painter.drawRoundedRect(QRectF(self.rect()), 5, 5)
-            FluentIcon.SEARCH.icon(color=text_color()).paint(painter, 12, 10, 16, 16)
+            paint_tinted_icon(FluentIcon.SEARCH, painter, QRect(12, 10, 16, 16), text_color())
             return
         rect, key_rect, text_rect = self._rects()
         painter.setPen(QPen(QColor(255, 255, 255, 22) if dark else QColor(0, 0, 0, 26), 1))
@@ -61,7 +62,7 @@ class NavigationSearchBox(NavigationWidget):
                          else QColor(255, 255, 255, 230 if self.isEnter else 190))
         painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
         secondary = text_color(secondary=True)
-        FluentIcon.SEARCH.icon(color=secondary).paint(painter, 14, 11, 14, 14)
+        paint_tinted_icon(FluentIcon.SEARCH, painter, QRect(14, 11, 14, 14), secondary)
         if not key_rect.isEmpty():
             painter.setFont(getFont(12))
             painter.setPen(QPen(QColor(255, 255, 255, 40) if dark else QColor(0, 0, 0, 40), 1))

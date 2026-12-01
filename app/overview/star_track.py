@@ -1,9 +1,10 @@
 """问候区背景：渐变底色和星轨图形（椭圆轨道、虚线轨道、透视铁轨、渐变星球、四角星、冰晶、星座连线）。
 全部由程序绘制，颜色按浅色、深色、长夜三种外观给出。"""
 import math
+from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QPainterPath, QPolygonF, QRadialGradient
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QPainterPath, QPicture, QPolygonF, QRadialGradient
 
 COLORS = {
     "light": {
@@ -50,7 +51,7 @@ def paint_star_track(painter, rect, mode, anchor_x, fade_from=None):
     local = QRectF(0, 0, rect.width(), rect.height())
     sub = QPainter(layer)
     sub.setRenderHint(QPainter.RenderHint.Antialiasing)
-    _paint_shapes(sub, local, COLORS[mode], anchor_x - rect.left())
+    sub.drawPicture(QPointF(anchor_x - rect.left(), 0), _track_picture(mode, rect.height(), rect.right() - anchor_x))
     if fade_from is not None:
         start = fade_from - rect.left()
         mask = QLinearGradient(QPointF(start - 40, 0), QPointF(start + 140, 0))
@@ -60,6 +61,17 @@ def paint_star_track(painter, rect, mode, anchor_x, fade_from=None):
         sub.fillRect(local, mask)
     sub.end()
     painter.drawImage(rect.topLeft(), layer)
+
+
+@lru_cache(maxsize=8)
+def _track_picture(mode, height, right_margin):
+    # 星轨形状只取决于高度和小人到右边缘的距离。改变宽度时平移绘图指令，
+    # 文字区的淡出遮罩仍按当前宽度绘制。
+    picture = QPicture()
+    with QPainter(picture) as recorder:
+        recorder.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _paint_shapes(recorder, QRectF(0, 0, right_margin, height), COLORS[mode], 0)
+    return picture
 
 
 def _paint_shapes(painter, rect, colors, cx):

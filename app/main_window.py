@@ -54,8 +54,7 @@ import os
 import sys
 
 if sys.platform == 'win32':
-    from ctypes.wintypes import MSG
-    import win32con
+    from .components.windows_resize import handle_resize_message
 
 
 def fit_menu_width(menu):
@@ -941,12 +940,8 @@ class MainWindow(FluentWindow):
 
     if sys.platform == 'win32':
         def nativeEvent(self, eventType, message):
-            if hasattr(self, 'sidebar'):
-                msg = MSG.from_address(int(message))
-                if msg.message == win32con.WM_NCLBUTTONDOWN and msg.wParam == win32con.HTLEFT:
-                    self.sidebar.beginLeftResize()
-                elif msg.message == win32con.WM_EXITSIZEMOVE:
-                    self.sidebar.endLeftResize()
+            if eventType == b'windows_generic_MSG' and handle_resize_message(self, message):
+                return True, 0
             return super().nativeEvent(eventType, message)
 
     def openSetup(self, *, automatic=False):
