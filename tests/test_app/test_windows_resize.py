@@ -14,7 +14,7 @@ from ctypes.wintypes import MSG
 
 import numpy as np
 import win32con as wc
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QAbstractAnimation, QRect
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
@@ -101,7 +101,8 @@ def test_left_drag_tracks_latest_pointer_and_clamps_width(session):
     preview.close.assert_called_once()
 
 
-def test_main_window_settles_sidebar_only_for_left_edge_and_restores_it_on_escape(window, monkeypatch):
+@pytest.fixture
+def native_resize_event(window, monkeypatch, request):
     mouse = Mock(spec=resize.win32api)
     mouse.GetSystemMetrics.return_value = 0
     mouse.GetAsyncKeyState.side_effect = lambda key: -1 if key == wc.VK_LBUTTON else 0
@@ -110,20 +111,31 @@ def test_main_window_settles_sidebar_only_for_left_edge_and_restores_it_on_escap
     monkeypatch.setattr(resize.gui, 'SetCapture', lambda _: None)
     monkeypatch.setattr(resize.gui, 'GetCapture', lambda: hwnd)
     monkeypatch.setattr(resize.gui, 'ReleaseCapture', lambda: None)
-    monkeypatch.setattr(frame, 'ResizeFrame', Mock())
+    if not request.config.getoption('--show-ui'):
+        monkeypatch.setattr(frame, 'ResizeFrame', Mock())
+    scale = window.devicePixelRatioF()
+
+    def event(message, key=0, x=0, y=0):
+        point = round(x * scale), round(y * scale)
+        mouse.GetCursorPos.return_value = point
+        msg = MSG(hWnd=hwnd, message=message, wParam=key)
+        msg.pt.x, msg.pt.y = point
+        assert window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(msg)) == (True, 0)
+
+    yield event
+    if getattr(window, '_edge_drag', None) is not None:
+        event(wc.WM_KEYDOWN, wc.VK_ESCAPE)
+
+
+def test_main_window_settles_sidebar_only_for_left_edge_and_restores_it_on_escape(
+        window, native_resize_event, monkeypatch):
     monkeypatch.setattr('app.overview.style.animations_enabled', lambda: False)
-    monkeypatch.setattr(window, 'devicePixelRatioF', lambda: 1.0)
+    event = native_resize_event
     sidebar = window.sidebar
     rail = window.navigationInterface
     page = window.stackedWidget
     origin = window.geometry()
     page_width = page.width()
-
-    def event(message, key=0, x=0, y=0):
-        mouse.GetCursorPos.return_value = (x, y)
-        msg = MSG(hWnd=hwnd, message=message, wParam=key)
-        msg.pt.x, msg.pt.y = x, y
-        assert window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(msg)) == (True, 0)
 
     # 先拉宽主页再拖回原处，窗口边界相同，侧栏却已变窄。Esc 应一并还原两者。
     event(wc.WM_NCLBUTTONDOWN, wc.HTLEFT)
@@ -146,6 +158,33 @@ def test_main_window_settles_sidebar_only_for_left_edge_and_restores_it_on_escap
     event(wc.WM_NCLBUTTONDOWN, wc.HTTOPLEFT)
     event(wc.WM_LBUTTONUP, x=-48, y=-30)
     assert rail.width() == COMPACT_WIDTH and page.width() == page_width + 48
+
+
+@pytest.mark.parametrize('edge, adjustment', [
+    (wc.HTTOP, (0, -20, 0, 0)),
+    (wc.HTTOPLEFT, (-16, -20, 0, 0)),
+    (wc.HTBOTTOMLEFT, (-16, 0, 0, 20)),
+    (wc.HTTOPRIGHT, (0, -20, 16, 0)),
+])
+def test_resize_mid_slide_uses_settled_window_geometry(window, native_resize_event, monkeypatch, edge, adjustment):
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
+    sidebar = window.sidebar
+    left, top, right, bottom = adjustment
+    for target in (COMPACT_WIDTH, EXPANDED_WIDTH):
+        settled = window.geometry().adjusted(sidebar.navigation.width() - target, 0, 0, 0)
+        page_width = window.stackedWidget.width()
+        sidebar.button.click()
+        sidebar.animation.setCurrentTime(sidebar.animation.duration() // 2)
+        assert COMPACT_WIDTH < sidebar.navigation.width() < EXPANDED_WIDTH
+
+        native_resize_event(wc.WM_NCLBUTTONDOWN, edge)
+        native_resize_event(wc.WM_MOUSEMOVE, x=left + right, y=top + bottom)
+        assert window.geometry() == settled.adjusted(*adjustment)
+        assert window.stackedWidget.width() == page_width + right - left
+        assert sidebar.navigation.width() == target
+        assert sidebar.animation.state() == QAbstractAnimation.State.Stopped
+        native_resize_event(wc.WM_KEYDOWN, wc.VK_ESCAPE)
+        assert window.geometry() == settled
 
 
 def test_system_left_drag_settles_sidebar_when_preview_cannot_start(session):

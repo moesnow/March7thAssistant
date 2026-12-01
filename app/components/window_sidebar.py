@@ -215,13 +215,19 @@ class WindowSidebar(QObject):
             self.animation.setDuration(max(1, round(200 * distance / (EXPANDED_WIDTH - COMPACT_WIDTH))))
         self.animation.start()
 
+    def finishPendingSlide(self):
+        if self._flowerPressed:
+            self._flowerPressed = False
+            self.button.setDown(False)
+        if self.animation.state() != QAbstractAnimation.State.Stopped:
+            self.animation.stop()
+            self._finishSlide()
+
     def beginLeftResize(self):
         window = self.window
         if self._dragWindowWidth is not None or not self._isNormalWindow():
             return
-        if self.animation.state() != QAbstractAnimation.State.Stopped:
-            self.animation.stop()
-            self._finishSlide()
+        self.finishPendingSlide()
         self._restoreNormalWindow()
         self._dragWindowWidth = window.width()
         # 系统开始拖动时就要允许缩到图标栏，否则从默认窗口宽度向内拖不动。
@@ -353,12 +359,7 @@ class WindowSidebar(QObject):
             self._updateVisibility()
         if kind in (QEvent.Type.NonClientAreaMouseButtonPress, QEvent.Type.WindowStateChange,
                     QEvent.Type.WindowDeactivate, QEvent.Type.Hide):
-            if self._flowerPressed:
-                self._flowerPressed = False
-                self.button.setDown(False)
-            if self.animation.state() == QAbstractAnimation.State.Running:
-                self.animation.stop()
-                self._finishSlide()
+            self.finishPendingSlide()
         if kind == QEvent.Type.WindowStateChange:
             if self.window.isMaximized() or self.window.isFullScreen():
                 self.window.setMinimumWidth(0)

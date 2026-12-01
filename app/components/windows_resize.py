@@ -109,8 +109,12 @@ def handle_resize_message(window, message):
             window.sidebar.endLeftResize()
         if msg.message != wc.WM_NCLBUTTONDOWN or msg.wParam not in RESIZE_EDGES:
             return False
-        if msg.wParam == wc.HTLEFT and hasattr(window, 'sidebar'):
-            window.sidebar.beginLeftResize()
+        if hasattr(window, 'sidebar'):
+            # 接管按下消息后 Qt 不会再收到非客户区点击，必须在记录起始边界前收尾动画。
+            if msg.wParam == wc.HTLEFT:
+                window.sidebar.beginLeftResize()
+            else:
+                window.sidebar.finishPendingSlide()
         try:
             window._edge_drag = EdgeDrag(window, msg.hWnd, RESIZE_EDGES[msg.wParam])
         except WINDOW_ERRORS as error:
