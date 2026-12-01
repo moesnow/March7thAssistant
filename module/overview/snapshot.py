@@ -168,4 +168,5 @@ def build_snapshot(config, *, now=None, live=None, dismissed_result=None, histor
     mascot = block("show_mascot", lambda: bool(config.get_value("overview_show_mascot", True)), True)
     theme_button = block("theme_button", lambda: config.get_value(THEME_BUTTON_USED, False) is not True, True)
     return OverviewSnapshot(now, greeting, power, daily, weekly, schedule, rows, history.last if history else None,
-                            checks, shortcuts, background, mascot, tuple(unavailable), hidden, theme_button)
+                            checks, shortcuts, background, mascot, tuple(unavailable), hidden, theme_button,
+                            plan_orderable=not touch)

@@ -83,6 +83,7 @@ class OverviewInterface(PageScrollArea):
             card.linkActivated.connect(self._navigate)
         self.shortcutsCard.shortcutTriggered.connect(self._launchShortcut)
         self.shortcutsCard.editRequested.connect(self._editShortcuts)
+        self.planCard.orderRequested.connect(self._editOrder)
         # 绑定方法：页面销毁后 PySide 会自动断开这条全局信号。
         qconfig.themeChanged.connect(self._onThemeChanged)
         self._retranslateStatic()
@@ -145,7 +146,8 @@ class OverviewInterface(PageScrollArea):
         self._renderDaily(snapshot.daily, now, "daily" in unavailable)
         self._renderWeekly(snapshot.weekly, "weekly" in unavailable)
         self._renderSchedule(snapshot.schedule, now, "schedule" in unavailable)
-        self.planCard.setItems(snapshot.plan, unavailable="plan" in unavailable, evernight=evernight)
+        self.planCard.setItems(snapshot.plan, unavailable="plan" in unavailable, evernight=evernight,
+                               orderable=snapshot.plan_orderable)
         self.lastRunCard.setRun(snapshot.last_run, now, unavailable="last_run" in unavailable, evernight=evernight)
         self.shortcutsCard.setShortcuts(snapshot.shortcuts, hidden=snapshot.shortcuts_hidden,
                                         unavailable="shortcuts" in unavailable,
@@ -304,6 +306,11 @@ class OverviewInterface(PageScrollArea):
             return
         from .overview.shortcut_dialog import ShortcutEditDialog
         if ShortcutEditDialog(self.window()).exec() and self.model is not None:
+            self.model.request_refresh()
+
+    def _editOrder(self):
+        from .overview.order_dialog import RunOrderDialog
+        if RunOrderDialog(self.window()).exec() and self.model is not None:
             self.model.request_refresh()
 
     def _showGreetingMenu(self, position):

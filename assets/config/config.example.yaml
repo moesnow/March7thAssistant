@@ -107,6 +107,12 @@ browser_mirror_urls:
   chromedriver: https://registry.npmmirror.com/-/binary/chrome-for-testing/
   edgedriver: https://registry.npmmirror.com/-/binary/edgedriver/
 
+# 完整运行顺序：在总览「完整运行将执行」里点「调整顺序」修改，留空为默认顺序。
+# 可写的项：prepare（日常准备：兑换码、遗器清理、培养目标、查询支援实训、活动、历战余响、清体力，整组移动）、resin、ember、
+# currencywars、weekly_divergent、fight、universe（模拟宇宙或差分宇宙固定次数）、forgottenhall、purefiction、apocalyptic、lc3、reward、daily。
+# daily（每日实训）总在日常准备之后；漏写的项排在默认顺序里它前一项的后面。
+full_run_order: []
+
 # 副本设置
 # 体力计划列表，每项包含副本类型、副本名称和剩余次数，例如：[["拟造花萼（金）", "回忆之蕾", 10], ["侵蚀隧洞", "睿治之径", 5]]
 power_enable: true # 是否启用清体力总开关。false 时完整运行和“日常”中的历战余响与清体力都会跳过，但单独执行“清体力”任务不受影响。

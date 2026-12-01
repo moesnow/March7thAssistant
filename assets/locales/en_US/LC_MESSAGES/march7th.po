@@ -13987,3 +13987,32 @@ msgid "先进入游戏，停在大世界、活动札记或厨房里"
 msgstr ""
 "Enter the game first and stay in the overworld, on the event page, or in the"
 " kitchen"
+
+#: module/overview/plan.py:19
+msgid "收尾领奖"
+msgstr "Final reward claim"
+
+#: module/accounts/differences.py:93
+msgid "默认顺序"
+msgstr "Default order"
+
+#: module/accounts/differences.py:100
+msgid "完整运行顺序"
+msgstr "Full Run order"
+
+#: app/overview/order_dialog.py:26
+msgid "调整完整运行顺序"
+msgstr "Reorder Full Run"
+
+#: app/overview/order_dialog.py:27
+msgid ""
+"日常准备里的几项互相依赖，只能整组移动，每日实训要排在它后面。每日实训或日常领奖排到其他任务前面时，完整运行最后会再领一次实训和无名勋礼奖励。"
+msgstr ""
+"Items in Daily preparation depend on each other, so they move as one group, "
+"and Daily Training must stay after it. If Daily Training or Claim daily "
+"rewards runs before other tasks, Full Run claims Daily Training and Nameless"
+" Honor rewards once more at the end."
+
+#: module/overview/order.py:58
+msgid "完整运行顺序已在其他窗口修改，请重新打开调整。"
+msgstr "Full Run order changed in another window. Reopen the dialog."

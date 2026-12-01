@@ -35,6 +35,10 @@ OPTIONS = {
 
 
 def summary(key, cfg, touch=False):
+    if key == "wrap_up":
+        names = {"daily": tr("每日实训"), "srpass": tr("无名勋礼")}
+        parts = plan.wrap_up_claims(cfg) or plan.wrap_up_parts(plan.unit_order(cfg))
+        return " · ".join(names[part] for part in parts)
     if key in OPTIONS:
         selected = [tr(label) for switch, label in OPTIONS[key].items() if cfg.get_value(switch, False)]
         if selected:

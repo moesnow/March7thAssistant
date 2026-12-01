@@ -13325,3 +13325,29 @@ msgstr "轉視角需暫時切換遊戲到前景"
 #: module/special_catalog.py:72
 msgid "先进入游戏，停在大世界、活动札记或厨房里"
 msgstr "先進入遊戲，停在大世界、活動札記或廚房裡"
+
+#: module/overview/plan.py:19
+msgid "收尾领奖"
+msgstr "收尾領獎"
+
+#: module/accounts/differences.py:93
+msgid "默认顺序"
+msgstr "預設順序"
+
+#: module/accounts/differences.py:100
+msgid "完整运行顺序"
+msgstr "完整執行順序"
+
+#: app/overview/order_dialog.py:26
+msgid "调整完整运行顺序"
+msgstr "調整完整執行順序"
+
+#: app/overview/order_dialog.py:27
+msgid ""
+"日常准备里的几项互相依赖，只能整组移动，每日实训要排在它后面。每日实训或日常领奖排到其他任务前面时，完整运行最后会再领一次实训和无名勋礼奖励。"
+msgstr ""
+"日常準備裡的幾項互相依賴，只能整組移動，每日實訓要排在它後面。每日實訓或領取日常獎勵排到其他任務前面時，完整執行最後會再領一次實訓和無名勳禮獎勵。"
+
+#: module/overview/order.py:58
+msgid "完整运行顺序已在其他窗口修改，请重新打开调整。"
+msgstr "其他視窗已修改完整執行順序，請重新開啟調整。"

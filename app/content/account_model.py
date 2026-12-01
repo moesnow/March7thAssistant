@@ -300,7 +300,12 @@ class AccountModel(QObject):
 
     def diffs(self, uid):
         from module.task_catalog import BY_ID
-        return tuple(Diff(d.key, BY_ID[d.page].icon if d.page in BY_ID else "FIF.SETTING", d.page_title, d.title,
+
+        def icon(page):
+            # 完整运行顺序在总览里调整，用总览的图标。
+            return BY_ID[page].icon if page in BY_ID else "FIF.HOME" if page == "overview" else "FIF.SETTING"
+
+        return tuple(Diff(d.key, icon(d.page), d.page_title, d.title,
                           d.account_text, d.shared_text, d.subkey) for d in differences(self.config, uid, store=self.store))
 
     def _outcome(self, operation):

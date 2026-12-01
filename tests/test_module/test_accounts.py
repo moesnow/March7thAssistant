@@ -591,6 +591,21 @@ def test_instance_difference_translates_stored_names_once(monkeypatch):
     assert translate.call_count == 2
 
 
+def test_full_run_order_difference_reads_as_an_order_and_links_to_the_overview():
+    from types import SimpleNamespace
+    from module.accounts.differences import differences, value_text
+    from module.overview.plan import ORDER_UNITS
+
+    custom = ["prepare", "reward", "daily", *(key for key in ORDER_UNITS if key not in ("prepare", "reward", "daily"))]
+    assert value_text("full_run_order", []) == value_text("full_run_order", list(ORDER_UNITS)) == "默认顺序"
+    assert value_text("full_run_order", custom) == "日常准备 → 日常领奖 → 每日实训 → 合成自塑尘脂 → …"
+    config = SimpleNamespace(account_overrides=lambda uid=None, store=None: {"full_run_order": custom},
+                             shared_value=lambda key: [])
+    (row,) = differences(config)
+    assert (row.title, row.page, row.page_title, row.link) == ("完整运行顺序", "overview", "总览", "page:overview")
+    assert (row.account_text, row.shared_text) == (value_text("full_run_order", custom), "默认顺序")
+
+
 def test_team_difference_identifies_character_and_technique():
     from module.accounts.differences import value_text
 

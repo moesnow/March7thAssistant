@@ -309,3 +309,11 @@ def test_weeklies_keep_completion_when_disabled_and_respect_refresh_hour():
     after = weekly(datetime(2026, 11, 23, 9))["currencywars"]
     assert before.completed and not before.enabled and not after.completed
     assert [i.id for i in cards.weekly_items(cfg, datetime(2026, 11, 23, 9), True)] == ["echo"]
+
+
+@pytest.mark.parametrize("touch", [False, True])
+def test_only_the_desktop_full_run_order_can_be_adjusted(touch):
+    cfg = _Config(**YAML(typ="safe").load(Path("assets/config/config.example.yaml")))
+    snapshot = build_snapshot(cfg, history_reader=lambda now: None, shortcuts_reader=lambda config: (),
+                              connection=("adb" if touch else "local", touch, None), is_file=lambda path: False)
+    assert snapshot.plan_orderable is not touch
