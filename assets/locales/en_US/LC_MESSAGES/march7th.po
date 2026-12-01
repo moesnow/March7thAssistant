@@ -13543,3 +13543,421 @@ msgstr "Expand sidebar"
 #: app/components/window_sidebar.py:47
 msgid "收起侧边栏"
 msgstr "Collapse sidebar"
+
+#: app/content/special/unknowable.py:17
+msgid "玩法"
+msgstr "Mode"
+
+#: app/content/special/unknowable.py:18
+msgid "分形档案可以选难题和次数；庸众集按顺序挑战六关，跳过已打勾的关卡"
+msgstr ""
+"Fractal Archive lets you pick the difficulty and clear count; Commonfolk "
+"Anthology challenges the six stages in order and skips the ones already "
+"checked"
+
+#: app/content/special/unknowable.py:25
+msgid "演算倾向"
+msgstr "Extrapolation focus"
+
+#: app/content/special/unknowable.py:26
+msgid "新开局时选择；继续已有对局时沿用那一局的倾向"
+msgstr "Chosen when a new run starts; a resumed run keeps its own focus"
+
+#: app/content/special/unknowable.py:33
+msgid "预设队伍"
+msgstr "Preset team"
+
+#: app/content/special/unknowable.py:34
+msgid "角色槽全空时下载这一队；已有角色就沿用当前编队"
+msgstr ""
+"Loaded only when every character slot is empty; otherwise the current lineup"
+" is kept"
+
+#: app/content/special/unknowable.py:44
+msgid "难题等级"
+msgstr "Difficulty"
+
+#: app/content/special/unknowable.py:45
+msgid "没解锁时自动用已解锁的最高等级"
+msgstr "Uses the highest unlocked level until this one is unlocked"
+
+#: app/content/special/unknowable.py:51
+msgid "目标通关次数"
+msgstr "Clears to complete"
+
+#: app/content/special/unknowable.py:52
+msgid "只算通关，战败和重开不计"
+msgstr "Only clears count; defeats and restarts do not"
+
+#: app/content/special/unknowable.py:60
+msgid "挑战第四位面"
+msgstr "Challenge the Fourth Plane"
+
+#: app/content/special/unknowable.py:61
+msgid "第三位面获胜后继续；额外轮次不够时正常结算退出"
+msgstr ""
+"Continues after winning the Third Plane; settles and exits normally when "
+"extra rounds run short"
+
+#: app/content/special/unknowable.py:67
+msgid "战败后继续下一轮"
+msgstr "Keep going after a defeat"
+
+#: app/content/special/unknowable.py:68
+msgid "直到达到通关次数或总时限，不占用异常重开次数"
+msgstr ""
+"Until the clear count or the time limit is reached; does not use up error "
+"restarts"
+
+#: app/content/special/unknowable.py:75
+msgid "使用造物调试台"
+msgstr "Use the Creation Workbench"
+
+#: app/content/special/unknowable.py:76
+msgid "改装权杖、合成和覆写组件，顺路推进「重整模型」累计目标"
+msgstr ""
+"Upgrades scepters, synthesizes and rewrites components, and advances the "
+"cumulative Model Overhaul goals along the way"
+
+#: app/content/special/unknowable.py:82
+msgid "本次最多覆写几次"
+msgstr "Max rewrites this run"
+
+#: app/content/special/unknowable.py:83
+msgid "0 表示不覆写；会先留够后面改装权杖要用的碎片"
+msgstr ""
+"0 means no rewrites; fragments needed for later scepter upgrades are kept "
+"first"
+
+#: app/content/special/unknowable.py:92
+msgid "总时限（分钟）"
+msgstr "Time limit (minutes)"
+
+#: app/content/special/unknowable.py:93
+msgid "「自动」：分形档案 120 分钟，庸众集 720 分钟"
+msgstr "Auto: 120 minutes for Fractal Archive, 720 for Commonfolk Anthology"
+
+#: app/content/special/unknowable.py:101
+msgid "异常重开上限"
+msgstr "Error restart limit"
+
+#: app/content/special/unknowable.py:102
+msgid "识别或操作出错、对局没法继续时，最多结算重开几次"
+msgstr ""
+"How many times to settle and restart when recognition or input fails and the"
+" run cannot continue"
+
+#: app/content/special_model.py:77
+msgid "庸众集 {done}/{total}"
+msgstr "Commonfolk Anthology {done}/{total}"
+
+#: app/content/special_model.py:81
+msgid "通关 {count} 次"
+msgstr "{count} clears"
+
+#: app/content/special_model.py:84
+msgid "难题 {level}"
+msgstr "Difficulty {level}"
+
+#: app/content/special_model.py:144
+msgid "只能在 Windows 上用本地客户端运行"
+msgstr "Only runs on Windows with the local client"
+
+#: app/content/special_model.py:146
+msgid "运行方式：本地客户端"
+msgstr "Run mode: Local client"
+
+#: app/content/special_model.py:149
+msgid "运行方式：{name}，需要本地客户端"
+msgstr "Run mode: {name}; the local client is required"
+
+#: app/content/special_model.py:151
+msgid "运行方式需要改成本地客户端"
+msgstr "Switch the run mode to the local client"
+
+#: app/content/special_model.py:154
+msgid "游戏界面：触屏模式，需要电脑版界面"
+msgstr "Game UI: Touch Mode; the PC UI is required"
+
+#: app/content/special_model.py:156
+msgid "游戏界面：电脑版"
+msgstr "Game UI: PC"
+
+#: app/content/special_model.py:219
+msgid "已领完 · {date}"
+msgstr "Claimed · {date}"
+
+#: app/content/special_model.py:224
+msgid "上次 {date}"
+msgstr "Last {date}"
+
+#: app/content/special_model.py:227
+msgid "还剩 {days} 天"
+msgstr "{days} days left"
+
+#: app/content/special_model.py:227
+msgid "今天结束"
+msgstr "Ends today"
+
+#: app/main_window.py:829
+msgid "专项任务"
+msgstr "Special Tasks"
+
+#: app/overview/shortcut_dialog.py:30
+msgid "权杖"
+msgstr "Scepter"
+
+#: app/pages/special.py:58
+msgid "运行前须知"
+msgstr "Before you run"
+
+#: app/pages/special.py:157
+msgid "限时"
+msgstr "Limited"
+
+#: app/pages/special.py:226
+msgid "筛选"
+msgstr "Filter"
+
+#: app/pages/special.py:240
+msgid "已领完 · 已结束"
+msgstr "Claimed · Ended"
+
+#: app/pages/special.py:276
+msgid "{count} 项"
+msgstr "{count} items"
+
+#: app/pages/special.py:351
+msgid "标为已领完"
+msgstr "Mark as claimed"
+
+#: app/pages/special.py:434
+msgid "限时 · {date} 截止"
+msgstr "Limited · ends {date}"
+
+#: app/pages/special.py:437
+msgid "常驻"
+msgstr "Permanent"
+
+#: app/pages/special.py:440
+msgid "还没运行过"
+msgstr "Never run"
+
+#: app/pages/special.py:443
+msgid "恢复到进行中"
+msgstr "Move back to In progress"
+
+#: app/pages/special.py:452
+msgid "已标为已领完"
+msgstr "Marked as claimed"
+
+#: app/pages/special.py:452
+msgid "它收到了列表最下面，想再运行时点开就行"
+msgstr ""
+"It moved to the bottom of the list. Open it whenever you want to run it "
+"again"
+
+#: app/pages/special.py:479
+msgid "奖励都领完了"
+msgstr "All rewards claimed"
+
+#: app/pages/special.py:481
+msgid "新的专项任务上线后会出现在这里；已领完的在左边，随时能再跑一次。"
+msgstr ""
+"New special tasks will show up here. Claimed ones stay on the left, ready to"
+" run again."
+
+#: app/special_interface.py:84
+msgid "去设置运行方式"
+msgstr "Change run mode"
+
+#: app/special_interface.py:84
+msgid "完整说明"
+msgstr "Full guide"
+
+#: module/search/__init__.py:148
+msgid "还没领完"
+msgstr "Not claimed yet"
+
+#: module/special_catalog.py:53
+msgid "1 号位放远程普攻角色"
+msgstr "Put a character with a ranged basic attack in slot 1"
+
+#: app/content/special_model.py:17
+msgid "上次完成"
+msgstr "Last run completed"
+
+#: app/content/special_model.py:17
+msgid "上次已停止"
+msgstr "Last run stopped"
+
+#: app/content/special_model.py:17
+msgid "上次没完成"
+msgstr "Last run not completed"
+
+#: utils/tasks.py:15
+msgid "不可知域中途接管"
+msgstr "Unknowable Domain Mid-takeover"
+
+#: module/search/setting_text.py:192
+msgid "击破"
+msgstr "Break"
+
+#: module/search/setting_text.py:192
+msgid "分形档案"
+msgstr "Fractal Archive"
+
+#: app/content/special_model.py:28
+msgid "到了总时限，对局已保留"
+msgstr "Time limit reached; the run is kept"
+
+#: module/search/setting_text.py:3
+msgid "奖励领完后标记，任务会收到列表最下面"
+msgstr ""
+"Mark it after claiming all rewards; the task moves to the bottom of the list"
+
+#: app/content/special_model.py:17
+msgid "已结束"
+msgstr "Ended"
+
+#: app/content/special_model.py:17
+msgid "已领完"
+msgstr "Claimed"
+
+#: module/search/setting_text.py:192
+msgid "庸众集"
+msgstr "Commonfolk Anthology"
+
+#: app/special_interface.py:26
+msgid "庸众集按顺序挑战六关、跳过已打勾的关卡；难题、次数等设置只对分形档案生效。"
+msgstr ""
+"Commonfolk Anthology challenges the six stages in order and skips the "
+"checked ones. Settings such as difficulty and clear count apply only to "
+"Fractal Archive."
+
+#: module/special_catalog.py:53
+msgid "庸众集要先在游戏里完成「混沌涟漪」剧情"
+msgstr ""
+"Commonfolk Anthology requires finishing the Chaos Ripple story in the game "
+"first"
+
+#: app/content/special_model.py:28
+msgid "开发模式下已停住，对局已保留"
+msgstr "Paused in developer mode; the run is kept"
+
+#: app/content/special_model.py:17
+msgid "当前不支持"
+msgstr "Not supported"
+
+#: app/content/special_model.py:26
+msgid "当前运行方式不支持"
+msgstr "Not supported by the current run mode"
+
+#: module/search/setting_text.py:192
+msgid "持续伤害"
+msgstr "DoT"
+
+#: module/special_catalog.py:53
+msgid "按设置运行"
+msgstr "Run with settings"
+
+#: module/content_pages.py:119
+msgid "时限与恢复"
+msgstr "Time limit & recovery"
+
+#: app/content/special_model.py:17
+msgid "未运行"
+msgstr "Not run"
+
+#: utils/tasks.py:15
+msgid "模拟宇宙·不可知域"
+msgstr "Simulated Universe: Unknowable Domain"
+
+#: app/content/special_model.py:35
+msgid "没有完成"
+msgstr "Not completed"
+
+#: app/content/special_model.py:28
+msgid "没能继续，对局已保留"
+msgstr "Could not continue; the run is kept"
+
+#: module/special_catalog.py:53
+msgid "游戏语言用简体中文"
+msgstr "Set the game language to Simplified Chinese"
+
+#: module/content_pages.py:117
+msgid "玩法与队伍"
+msgstr "Mode & team"
+
+#: module/special_catalog.py:53
+msgid "用权杖构筑挑战分形档案和庸众集，领取一次性奖励。"
+msgstr ""
+"Build around scepters to clear Fractal Archive and Commonfolk Anthology and "
+"collect their one-time rewards."
+
+#: module/search/setting_text.py:192
+msgid "终结技"
+msgstr "Ultimate"
+
+#: app/content/special_model.py:28
+msgid "要先在游戏里完成「混沌涟漪」"
+msgstr "Finish Chaos Ripple in the game first"
+
+#: module/search/setting_text.py:232
+msgid "运行限时活动和一次性玩法，奖励领完就不用再开。"
+msgstr ""
+"Run limited-time events and one-off modes; once the rewards are claimed you "
+"won't need them again."
+
+#: module/search/setting_text.py:192
+msgid "追加攻击"
+msgstr "Follow-up ATK"
+
+#: app/special_interface.py:23
+msgid "限时活动和新玩法，奖励领完就不用再开。不加入完整运行，需要时单独运行。"
+msgstr ""
+"Limited-time events and new modes you won't need once the rewards are "
+"claimed. They are not part of the full run; run them on their own when "
+"needed."
+
+#: module/content_pages.py:116
+msgid "领奖进度"
+msgstr "Reward progress"
+
+#: app/content/special/unknowable.py:68
+msgid "直到达到通关次数，不占用异常重开次数；每局重新计时"
+msgstr ""
+"Retry until the target clear count is reached; each run has its own timer "
+"and defeats do not count as error restarts"
+
+#: app/content/special/unknowable.py:92
+msgid "单局时限"
+msgstr "Time limit per run"
+
+#: app/content/special/unknowable.py:93
+msgid "每局挑战的分钟数，0 表示不限时"
+msgstr "Minutes per run; 0 means no time limit"
+
+#: app/content/tasks/currencywars.py:57
+msgid "启用局内自动推荐攻略阵容"
+msgstr "Use the recommended in-game guide lineup"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当读取自动推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr ""
+"If the recommended lineup cannot be read, use the Currency Wars strategy "
+"lineup selected above"
+
+#: app/content/special_model.py:28
+msgid "到了单局时限，对局已保留"
+msgstr "Run time limit reached; progress preserved"
+
+#: module/search/setting_text.py:3
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr ""
+"Use the recommended in-game guide lineup; fall back to the selected Currency"
+" Wars strategy if it cannot be read"
+
+#: module/automation/background_input.py:965
+msgid "转视角需临时切换游戏到前台"
+msgstr "Rotating the camera briefly brings the game to the foreground"

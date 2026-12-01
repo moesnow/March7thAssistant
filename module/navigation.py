@@ -10,6 +10,7 @@ from module.tool_catalog import TOOL_BY_ID
 TOP_PAGES = {
     "overview": ("总览", "homeInterface", "FIF.HOME"),
     "tasks": ("任务", "taskInterface", "UiIcon.CLIPBOARD_TASK"),
+    "special": ("专项任务", "specialInterface", "FIF.FLAG"),
     "run": ("运行", "logInterface", "FIF.COMMAND_PROMPT"),
     "warp": ("抽卡记录", "warpInterface", "FIF.SHARE"),
     "tools": ("工具箱", "toolsInterface", "FIF.DEVELOPER_TOOLS"),
@@ -26,7 +27,7 @@ def parse_link(link: str) -> tuple[str, str, str] | None:
     kind, colon, target = link.partition(":")
     page, fragment, anchor = target.partition("#")
     page, anchor = unquote(page), unquote(anchor)
-    if not colon or not page.strip() or fragment and (kind not in ("doc", "task") or not anchor):
+    if not colon or not page.strip() or fragment and (kind not in ("doc", "task", "special") or not anchor):
         return None
     if kind == "setting" and page == "scheduled_time":
         return ("run", "schedule", "")
@@ -37,9 +38,9 @@ def parse_link(link: str) -> tuple[str, str, str] | None:
         valid = find_setting(page) is not None
     elif kind == "category":
         valid = page in PAGE_BY_ID and PAGE_BY_ID[page].kind == "setting"
-    elif kind == "task":
+    elif kind in ("task", "special"):
         item = find_setting(anchor)
-        valid = page in PAGE_BY_ID and PAGE_BY_ID[page].kind == "task" and (not anchor or item and item.page == page)
+        valid = page in PAGE_BY_ID and PAGE_BY_ID[page].kind == kind and (not anchor or item and item.page == page)
     elif kind == "doc":
         page = next((name for name in DOCUMENTS if name.casefold() == page.casefold()), "")
         valid = bool(page)
@@ -66,12 +67,12 @@ def resolve_link(link):
     if route is None:
         return None
     kind, name, anchor = route
-    if kind in ("setting", "task"):
+    if kind in ("setting", "task", "special"):
         item = find_setting(name if kind == "setting" else anchor)
         page = item.page if item else name
         if page == "run":
             return Target("logInterface", "schedule", kind="run")
-        attr = "taskInterface" if PAGE_BY_ID[page].kind == "task" else "settingInterface"
+        attr = {"task": "taskInterface", "special": "specialInterface"}.get(PAGE_BY_ID[page].kind, "settingInterface")
         return Target(attr, page, item, kind=kind)
     if kind == "page":
         return Target(TOP_PAGES[name][1], name)

@@ -23,6 +23,7 @@ class Visibility:
     invalid: bool
     known_strategy: bool
     twin: bool
+    collection: bool = False  # 不可知域选了庸众集：分形档案的设置不生效
 
     @classmethod
     def read(cls, config, platform=None):
@@ -34,7 +35,8 @@ class Visibility:
         invalid_profile = profile not in ("pc_1080", "touch_720")
         touch = backend == "adb" if invalid_profile else profile == "touch_720"
         return cls(backend, touch, windows, invalid_backend or invalid_profile,
-                   config.get_value("currencywars_strategy") in tuple(STRATEGY_NAMES), in_desktop_twin())
+                   config.get_value("currencywars_strategy") in tuple(STRATEGY_NAMES), in_desktop_twin(),
+                   config.get_value("unknowable_mode") == "庸众集")
 
     def page(self, page):
         if page == "accounts":
@@ -62,6 +64,8 @@ class Visibility:
         if item.id in {"currencywarsStrategyCard", "currencywars_strategy", "currencywars_investment_priority",
                        "currencywars_unfinished_match"}:
             return not self.known_strategy if item.role == "header" else self.known_strategy
+        if item.page == "unknowable" and item.section == "fractal":
+            return not self.collection
         return True
 
     def tool(self, key):

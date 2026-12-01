@@ -19,7 +19,8 @@ GROUP_LABELS = {"setting": "设置", "task": "任务", "doc": "帮助", "tool": 
 
 
 def result_group(result):
-    return "setting" if result.kind == "category" else result.kind
+    # 专项任务归到「任务」一组，不单独占一个筛选按钮。
+    return "setting" if result.kind == "category" else "task" if result.kind == "special" else result.kind
 
 
 class FilterPill(QWidget):

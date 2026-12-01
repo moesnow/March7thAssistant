@@ -127,6 +127,9 @@ def refresh_card(item, host):
     if key in ("game_path", "launcher_path", "script_path", "banner_path"):
         card.setContent(value or (tr("星轨背景") if key == "banner_path" else ""))
         return
+    if hasattr(card, "setConfigValue"):
+        card.setConfigValue(value)
+        return
     if hasattr(card, "switchButton"):
         with QSignalBlocker(card.switchButton):
             card.setValue(bool(value))

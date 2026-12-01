@@ -112,6 +112,12 @@ PAGES = (
         Group("materials", "资产处理"),
         Group("relics", "遗器清理", True),
     )),
+    Page("unknowable", "模拟宇宙·不可知域", "special", "UiIcon.WAND", "常驻", (
+        Group("header", "领奖进度"),
+        Group("mode", "玩法与队伍"),
+        Group("fractal", "分形档案"),
+        Group("recovery", "时限与恢复", True),
+    )),
     Page("run", "运行", "page", "FIF.PLAY", "", (
         Group("schedule", "定时计划"),
     )),

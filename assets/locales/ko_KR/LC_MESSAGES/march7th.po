@@ -13049,3 +13049,386 @@ msgstr "사이드바 펼치기"
 #: app/components/window_sidebar.py:47
 msgid "收起侧边栏"
 msgstr "사이드바 접기"
+
+#: app/content/special/unknowable.py:17
+msgid "玩法"
+msgstr "모드"
+
+#: app/content/special/unknowable.py:18
+msgid "分形档案可以选难题和次数；庸众集按顺序挑战六关，跳过已打勾的关卡"
+msgstr ""
+"프랙털 아카이브는 난제와 횟수를 고를 수 있습니다. 용중집은 6개 스테이지에 순서대로 도전하며 이미 체크된 스테이지는 건너뜁니다"
+
+#: app/content/special/unknowable.py:25
+msgid "演算倾向"
+msgstr "연산 성향"
+
+#: app/content/special/unknowable.py:26
+msgid "新开局时选择；继续已有对局时沿用那一局的倾向"
+msgstr "새로 시작할 때 고릅니다. 진행 중인 판을 이어서 할 때는 그 판의 성향을 그대로 씁니다"
+
+#: app/content/special/unknowable.py:33
+msgid "预设队伍"
+msgstr "프리셋 파티"
+
+#: app/content/special/unknowable.py:34
+msgid "角色槽全空时下载这一队；已有角色就沿用当前编队"
+msgstr "캐릭터 칸이 모두 비어 있을 때만 이 파티를 불러옵니다. 캐릭터가 있으면 현재 편성을 그대로 씁니다"
+
+#: app/content/special/unknowable.py:44
+msgid "难题等级"
+msgstr "난제 등급"
+
+#: app/content/special/unknowable.py:45
+msgid "没解锁时自动用已解锁的最高等级"
+msgstr "아직 해금되지 않았으면 해금된 가장 높은 등급을 씁니다"
+
+#: app/content/special/unknowable.py:51
+msgid "目标通关次数"
+msgstr "목표 클리어 횟수"
+
+#: app/content/special/unknowable.py:52
+msgid "只算通关，战败和重开不计"
+msgstr "클리어만 세며 패배와 재시작은 세지 않습니다"
+
+#: app/content/special/unknowable.py:60
+msgid "挑战第四位面"
+msgstr "제4 위면 도전"
+
+#: app/content/special/unknowable.py:61
+msgid "第三位面获胜后继续；额外轮次不够时正常结算退出"
+msgstr "제3 위면에서 승리한 뒤 계속합니다. 추가 라운드가 부족하면 정상적으로 정산하고 종료합니다"
+
+#: app/content/special/unknowable.py:67
+msgid "战败后继续下一轮"
+msgstr "패배 후 다음 판 계속"
+
+#: app/content/special/unknowable.py:68
+msgid "直到达到通关次数或总时限，不占用异常重开次数"
+msgstr "클리어 횟수나 총 제한 시간에 도달할 때까지 계속하며, 오류 재시작 횟수는 쓰지 않습니다"
+
+#: app/content/special/unknowable.py:75
+msgid "使用造物调试台"
+msgstr "조물 조정대 사용"
+
+#: app/content/special/unknowable.py:76
+msgid "改装权杖、合成和覆写组件，顺路推进「重整模型」累计目标"
+msgstr "셉터 개조, 부품 합성과 덮어쓰기를 하며 「모델 재정비」 누적 목표도 함께 진행합니다"
+
+#: app/content/special/unknowable.py:82
+msgid "本次最多覆写几次"
+msgstr "이번 최대 덮어쓰기 횟수"
+
+#: app/content/special/unknowable.py:83
+msgid "0 表示不覆写；会先留够后面改装权杖要用的碎片"
+msgstr "0이면 덮어쓰지 않습니다. 나중에 셉터를 개조할 조각을 먼저 남겨 둡니다"
+
+#: app/content/special/unknowable.py:92
+msgid "总时限（分钟）"
+msgstr "총 제한 시간(분)"
+
+#: app/content/special/unknowable.py:93
+msgid "「自动」：分形档案 120 分钟，庸众集 720 分钟"
+msgstr "「자동」: 프랙털 아카이브 120분, 용중집 720분"
+
+#: app/content/special/unknowable.py:101
+msgid "异常重开上限"
+msgstr "오류 재시작 한도"
+
+#: app/content/special/unknowable.py:102
+msgid "识别或操作出错、对局没法继续时，最多结算重开几次"
+msgstr "인식이나 조작 오류로 판을 이어 갈 수 없을 때 정산 후 재시작하는 최대 횟수"
+
+#: app/content/special_model.py:77
+msgid "庸众集 {done}/{total}"
+msgstr "용중집 {done}/{total}"
+
+#: app/content/special_model.py:81
+msgid "通关 {count} 次"
+msgstr "{count}회 클리어"
+
+#: app/content/special_model.py:84
+msgid "难题 {level}"
+msgstr "난제 {level}"
+
+#: app/content/special_model.py:144
+msgid "只能在 Windows 上用本地客户端运行"
+msgstr "Windows의 로컬 클라이언트에서만 실행할 수 있습니다"
+
+#: app/content/special_model.py:146
+msgid "运行方式：本地客户端"
+msgstr "실행 방식: 로컬 클라이언트"
+
+#: app/content/special_model.py:149
+msgid "运行方式：{name}，需要本地客户端"
+msgstr "실행 방식: {name}, 로컬 클라이언트가 필요합니다"
+
+#: app/content/special_model.py:151
+msgid "运行方式需要改成本地客户端"
+msgstr "실행 방식을 로컬 클라이언트로 바꿔야 합니다"
+
+#: app/content/special_model.py:154
+msgid "游戏界面：触屏模式，需要电脑版界面"
+msgstr "게임 화면: 터치스크린 모드, PC 화면이 필요합니다"
+
+#: app/content/special_model.py:156
+msgid "游戏界面：电脑版"
+msgstr "게임 화면: PC"
+
+#: app/content/special_model.py:219
+msgid "已领完 · {date}"
+msgstr "수령 완료 · {date}"
+
+#: app/content/special_model.py:224
+msgid "上次 {date}"
+msgstr "최근 {date}"
+
+#: app/content/special_model.py:227
+msgid "还剩 {days} 天"
+msgstr "{days}일 남음"
+
+#: app/content/special_model.py:227
+msgid "今天结束"
+msgstr "오늘 종료"
+
+#: app/main_window.py:829
+msgid "专项任务"
+msgstr "특별 작업"
+
+#: app/overview/shortcut_dialog.py:30
+msgid "权杖"
+msgstr "셉터"
+
+#: app/pages/special.py:58
+msgid "运行前须知"
+msgstr "실행 전 확인"
+
+#: app/pages/special.py:157
+msgid "限时"
+msgstr "기간 한정"
+
+#: app/pages/special.py:226
+msgid "筛选"
+msgstr "필터"
+
+#: app/pages/special.py:240
+msgid "已领完 · 已结束"
+msgstr "수령 완료 · 종료"
+
+#: app/pages/special.py:276
+msgid "{count} 项"
+msgstr "{count}개"
+
+#: app/pages/special.py:351
+msgid "标为已领完"
+msgstr "수령 완료로 표시"
+
+#: app/pages/special.py:434
+msgid "限时 · {date} 截止"
+msgstr "기간 한정 · {date} 종료"
+
+#: app/pages/special.py:437
+msgid "常驻"
+msgstr "상시"
+
+#: app/pages/special.py:440
+msgid "还没运行过"
+msgstr "아직 실행하지 않음"
+
+#: app/pages/special.py:443
+msgid "恢复到进行中"
+msgstr "진행 중으로 되돌리기"
+
+#: app/pages/special.py:452
+msgid "已标为已领完"
+msgstr "수령 완료로 표시했습니다"
+
+#: app/pages/special.py:452
+msgid "它收到了列表最下面，想再运行时点开就行"
+msgstr "목록 맨 아래로 옮겼습니다. 다시 실행하고 싶을 때 열면 됩니다"
+
+#: app/pages/special.py:479
+msgid "奖励都领完了"
+msgstr "보상을 모두 받았습니다"
+
+#: app/pages/special.py:481
+msgid "新的专项任务上线后会出现在这里；已领完的在左边，随时能再跑一次。"
+msgstr "새 특별 작업이 추가되면 여기에 표시됩니다. 수령 완료한 작업은 왼쪽에 있으며 언제든 다시 실행할 수 있습니다."
+
+#: app/special_interface.py:84
+msgid "去设置运行方式"
+msgstr "실행 방식 설정"
+
+#: app/special_interface.py:84
+msgid "完整说明"
+msgstr "자세한 설명"
+
+#: module/search/__init__.py:148
+msgid "还没领完"
+msgstr "아직 수령 전"
+
+#: module/special_catalog.py:53
+msgid "1 号位放远程普攻角色"
+msgstr "1번 자리에 원거리 일반 공격 캐릭터 배치"
+
+#: app/content/special_model.py:17
+msgid "上次完成"
+msgstr "최근 실행 완료"
+
+#: app/content/special_model.py:17
+msgid "上次已停止"
+msgstr "최근 실행 중지"
+
+#: app/content/special_model.py:17
+msgid "上次没完成"
+msgstr "최근 실행 미완료"
+
+#: utils/tasks.py:15
+msgid "不可知域中途接管"
+msgstr "불가지 영역 중간 인수"
+
+#: module/search/setting_text.py:192
+msgid "击破"
+msgstr "격파"
+
+#: module/search/setting_text.py:192
+msgid "分形档案"
+msgstr "프랙털 아카이브"
+
+#: app/content/special_model.py:28
+msgid "到了总时限，对局已保留"
+msgstr "총 제한 시간에 도달했습니다. 판은 그대로 남아 있습니다"
+
+#: module/search/setting_text.py:3
+msgid "奖励领完后标记，任务会收到列表最下面"
+msgstr "보상을 다 받은 뒤 표시하면 목록 맨 아래로 옮겨집니다"
+
+#: app/content/special_model.py:17
+msgid "已结束"
+msgstr "종료됨"
+
+#: app/content/special_model.py:17
+msgid "已领完"
+msgstr "수령 완료"
+
+#: module/search/setting_text.py:192
+msgid "庸众集"
+msgstr "용중집"
+
+#: app/special_interface.py:26
+msgid "庸众集按顺序挑战六关、跳过已打勾的关卡；难题、次数等设置只对分形档案生效。"
+msgstr ""
+"용중집은 6개 스테이지에 순서대로 도전하고 체크된 스테이지는 건너뜁니다. 난제, 횟수 등의 설정은 프랙털 아카이브에만 적용됩니다."
+
+#: module/special_catalog.py:53
+msgid "庸众集要先在游戏里完成「混沌涟漪」剧情"
+msgstr "용중집은 먼저 게임에서 「혼돈의 파문」 스토리를 완료해야 합니다"
+
+#: app/content/special_model.py:28
+msgid "开发模式下已停住，对局已保留"
+msgstr "개발 모드에서 멈췄습니다. 판은 그대로 남아 있습니다"
+
+#: app/content/special_model.py:17
+msgid "当前不支持"
+msgstr "현재 미지원"
+
+#: app/content/special_model.py:26
+msgid "当前运行方式不支持"
+msgstr "현재 실행 방식에서 지원하지 않음"
+
+#: module/search/setting_text.py:192
+msgid "持续伤害"
+msgstr "지속 피해"
+
+#: module/special_catalog.py:53
+msgid "按设置运行"
+msgstr "설정대로 실행"
+
+#: module/content_pages.py:119
+msgid "时限与恢复"
+msgstr "제한 시간과 복구"
+
+#: app/content/special_model.py:17
+msgid "未运行"
+msgstr "실행 안 함"
+
+#: utils/tasks.py:15
+msgid "模拟宇宙·不可知域"
+msgstr "시뮬레이션 우주·불가지 영역"
+
+#: app/content/special_model.py:35
+msgid "没有完成"
+msgstr "완료하지 못함"
+
+#: app/content/special_model.py:28
+msgid "没能继续，对局已保留"
+msgstr "계속하지 못했습니다. 판은 그대로 남아 있습니다"
+
+#: module/special_catalog.py:53
+msgid "游戏语言用简体中文"
+msgstr "게임 언어를 중국어 간체로 설정"
+
+#: module/content_pages.py:117
+msgid "玩法与队伍"
+msgstr "모드와 파티"
+
+#: module/special_catalog.py:53
+msgid "用权杖构筑挑战分形档案和庸众集，领取一次性奖励。"
+msgstr "셉터로 빌드를 짜서 프랙털 아카이브와 용중집에 도전하고 일회성 보상을 받습니다."
+
+#: module/search/setting_text.py:192
+msgid "终结技"
+msgstr "필살기"
+
+#: app/content/special_model.py:28
+msgid "要先在游戏里完成「混沌涟漪」"
+msgstr "먼저 게임에서 「혼돈의 파문」을 완료하세요"
+
+#: module/search/setting_text.py:232
+msgid "运行限时活动和一次性玩法，奖励领完就不用再开。"
+msgstr "기간 한정 이벤트와 일회성 모드를 실행합니다. 보상을 다 받으면 다시 열 필요가 없습니다."
+
+#: module/search/setting_text.py:192
+msgid "追加攻击"
+msgstr "추가 공격"
+
+#: app/special_interface.py:23
+msgid "限时活动和新玩法，奖励领完就不用再开。不加入完整运行，需要时单独运行。"
+msgstr ""
+"기간 한정 이벤트와 새 모드입니다. 보상을 다 받으면 다시 열 필요가 없습니다. 전체 실행에 포함되지 않으며 필요할 때 따로 실행합니다."
+
+#: module/content_pages.py:116
+msgid "领奖进度"
+msgstr "보상 진행"
+
+#: app/content/special/unknowable.py:68
+msgid "直到达到通关次数，不占用异常重开次数；每局重新计时"
+msgstr "목표 클리어 횟수까지 재도전합니다. 매 도전마다 시간을 새로 재며 패배는 오류 재시작 횟수에 포함되지 않습니다"
+
+#: app/content/special/unknowable.py:92
+msgid "单局时限"
+msgstr "1회 도전 제한 시간"
+
+#: app/content/special/unknowable.py:93
+msgid "每局挑战的分钟数，0 表示不限时"
+msgstr "1회 도전의 제한 시간(분). 0이면 무제한"
+
+#: app/content/tasks/currencywars.py:57
+msgid "启用局内自动推荐攻略阵容"
+msgstr "게임 내 자동 추천 공략 편성 사용"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当读取自动推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr "추천 편성을 읽지 못하면 위에서 선택한 화폐 전쟁 전략 편성을 사용합니다"
+
+#: app/content/special_model.py:28
+msgid "到了单局时限，对局已保留"
+msgstr "1회 도전 제한 시간에 도달했습니다. 진행 상황이 보존되었습니다"
+
+#: module/search/setting_text.py:3
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr "게임 내 자동 추천 공략 편성을 사용하고, 읽지 못하면 선택한 화폐 전쟁 전략 편성으로 대체합니다"
+
+#: module/automation/background_input.py:965
+msgid "转视角需临时切换游戏到前台"
+msgstr "시점 전환을 위해 잠시 게임을 앞으로 가져옵니다"

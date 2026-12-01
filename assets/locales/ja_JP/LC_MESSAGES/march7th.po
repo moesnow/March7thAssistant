@@ -13028,3 +13028,384 @@ msgstr "サイドバーを展開"
 #: app/components/window_sidebar.py:47
 msgid "收起侧边栏"
 msgstr "サイドバーを折りたたむ"
+
+#: app/content/special/unknowable.py:17
+msgid "玩法"
+msgstr "モード"
+
+#: app/content/special/unknowable.py:18
+msgid "分形档案可以选难题和次数；庸众集按顺序挑战六关，跳过已打勾的关卡"
+msgstr "フラクタルアーカイブでは難題と回数を選べます。庸衆集は 6 つのステージに順番に挑戦し、チェック済みのステージは飛ばします"
+
+#: app/content/special/unknowable.py:25
+msgid "演算倾向"
+msgstr "演算傾向"
+
+#: app/content/special/unknowable.py:26
+msgid "新开局时选择；继续已有对局时沿用那一局的倾向"
+msgstr "新しく開始するときに選びます。続きから再開する場合はその回の傾向のままです"
+
+#: app/content/special/unknowable.py:33
+msgid "预设队伍"
+msgstr "プリセットチーム"
+
+#: app/content/special/unknowable.py:34
+msgid "角色槽全空时下载这一队；已有角色就沿用当前编队"
+msgstr "キャラ枠が全部空のときだけこのチームを読み込みます。キャラがいれば現在の編成のままです"
+
+#: app/content/special/unknowable.py:44
+msgid "难题等级"
+msgstr "難題レベル"
+
+#: app/content/special/unknowable.py:45
+msgid "没解锁时自动用已解锁的最高等级"
+msgstr "未解放のときは解放済みの最高レベルを使います"
+
+#: app/content/special/unknowable.py:51
+msgid "目标通关次数"
+msgstr "目標クリア回数"
+
+#: app/content/special/unknowable.py:52
+msgid "只算通关，战败和重开不计"
+msgstr "クリアだけを数え、敗北とやり直しは数えません"
+
+#: app/content/special/unknowable.py:60
+msgid "挑战第四位面"
+msgstr "第四位面に挑戦"
+
+#: app/content/special/unknowable.py:61
+msgid "第三位面获胜后继续；额外轮次不够时正常结算退出"
+msgstr "第三位面の勝利後に続けます。追加ラウンドが足りなければ通常どおり精算して終了します"
+
+#: app/content/special/unknowable.py:67
+msgid "战败后继续下一轮"
+msgstr "敗北後も次の回へ"
+
+#: app/content/special/unknowable.py:68
+msgid "直到达到通关次数或总时限，不占用异常重开次数"
+msgstr "クリア回数か制限時間に達するまで続けます。エラー時のやり直し回数は消費しません"
+
+#: app/content/special/unknowable.py:75
+msgid "使用造物调试台"
+msgstr "造物調整台を使う"
+
+#: app/content/special/unknowable.py:76
+msgid "改装权杖、合成和覆写组件，顺路推进「重整模型」累计目标"
+msgstr "王笏の改造、コンポーネントの合成と上書きを行い、ついでに「モデル再構築」の累計目標を進めます"
+
+#: app/content/special/unknowable.py:82
+msgid "本次最多覆写几次"
+msgstr "今回の最大上書き回数"
+
+#: app/content/special/unknowable.py:83
+msgid "0 表示不覆写；会先留够后面改装权杖要用的碎片"
+msgstr "0 は上書きしません。後で王笏を改造する分の欠片を先に残します"
+
+#: app/content/special/unknowable.py:92
+msgid "总时限（分钟）"
+msgstr "制限時間（分）"
+
+#: app/content/special/unknowable.py:93
+msgid "「自动」：分形档案 120 分钟，庸众集 720 分钟"
+msgstr "「自動」：フラクタルアーカイブは 120 分、庸衆集は 720 分"
+
+#: app/content/special/unknowable.py:101
+msgid "异常重开上限"
+msgstr "エラー時のやり直し上限"
+
+#: app/content/special/unknowable.py:102
+msgid "识别或操作出错、对局没法继续时，最多结算重开几次"
+msgstr "認識や操作の失敗で続けられないとき、精算してやり直す最大回数"
+
+#: app/content/special_model.py:77
+msgid "庸众集 {done}/{total}"
+msgstr "庸衆集 {done}/{total}"
+
+#: app/content/special_model.py:81
+msgid "通关 {count} 次"
+msgstr "{count} 回クリア"
+
+#: app/content/special_model.py:84
+msgid "难题 {level}"
+msgstr "難題 {level}"
+
+#: app/content/special_model.py:144
+msgid "只能在 Windows 上用本地客户端运行"
+msgstr "Windows のローカルクライアントでのみ実行できます"
+
+#: app/content/special_model.py:146
+msgid "运行方式：本地客户端"
+msgstr "実行方法：ローカルクライアント"
+
+#: app/content/special_model.py:149
+msgid "运行方式：{name}，需要本地客户端"
+msgstr "実行方法：{name}（ローカルクライアントが必要です）"
+
+#: app/content/special_model.py:151
+msgid "运行方式需要改成本地客户端"
+msgstr "実行方法をローカルクライアントに変更してください"
+
+#: app/content/special_model.py:154
+msgid "游戏界面：触屏模式，需要电脑版界面"
+msgstr "ゲーム画面：タッチモード（PC 版の画面が必要です）"
+
+#: app/content/special_model.py:156
+msgid "游戏界面：电脑版"
+msgstr "ゲーム画面：PC 版"
+
+#: app/content/special_model.py:219
+msgid "已领完 · {date}"
+msgstr "受取済み · {date}"
+
+#: app/content/special_model.py:224
+msgid "上次 {date}"
+msgstr "前回 {date}"
+
+#: app/content/special_model.py:227
+msgid "还剩 {days} 天"
+msgstr "残り {days} 日"
+
+#: app/content/special_model.py:227
+msgid "今天结束"
+msgstr "本日終了"
+
+#: app/main_window.py:829
+msgid "专项任务"
+msgstr "特別タスク"
+
+#: app/overview/shortcut_dialog.py:30
+msgid "权杖"
+msgstr "王笏"
+
+#: app/pages/special.py:58
+msgid "运行前须知"
+msgstr "実行前の確認"
+
+#: app/pages/special.py:157
+msgid "限时"
+msgstr "期間限定"
+
+#: app/pages/special.py:226
+msgid "筛选"
+msgstr "絞り込み"
+
+#: app/pages/special.py:240
+msgid "已领完 · 已结束"
+msgstr "受取済み · 終了"
+
+#: app/pages/special.py:276
+msgid "{count} 项"
+msgstr "{count} 件"
+
+#: app/pages/special.py:351
+msgid "标为已领完"
+msgstr "受取済みにする"
+
+#: app/pages/special.py:434
+msgid "限时 · {date} 截止"
+msgstr "期間限定 · {date} まで"
+
+#: app/pages/special.py:437
+msgid "常驻"
+msgstr "常設"
+
+#: app/pages/special.py:440
+msgid "还没运行过"
+msgstr "まだ実行していません"
+
+#: app/pages/special.py:443
+msgid "恢复到进行中"
+msgstr "進行中に戻す"
+
+#: app/pages/special.py:452
+msgid "已标为已领完"
+msgstr "受取済みにしました"
+
+#: app/pages/special.py:452
+msgid "它收到了列表最下面，想再运行时点开就行"
+msgstr "リストの一番下に移しました。また実行したいときは開いてください"
+
+#: app/pages/special.py:479
+msgid "奖励都领完了"
+msgstr "報酬はすべて受け取りました"
+
+#: app/pages/special.py:481
+msgid "新的专项任务上线后会出现在这里；已领完的在左边，随时能再跑一次。"
+msgstr "新しい特別タスクはここに表示されます。受取済みのものは左にあり、いつでも再実行できます。"
+
+#: app/special_interface.py:84
+msgid "去设置运行方式"
+msgstr "実行方法を設定"
+
+#: app/special_interface.py:84
+msgid "完整说明"
+msgstr "詳しい説明"
+
+#: module/search/__init__.py:148
+msgid "还没领完"
+msgstr "未受取"
+
+#: module/special_catalog.py:53
+msgid "1 号位放远程普攻角色"
+msgstr "1 枠目に遠距離通常攻撃のキャラを置く"
+
+#: app/content/special_model.py:17
+msgid "上次完成"
+msgstr "前回完了"
+
+#: app/content/special_model.py:17
+msgid "上次已停止"
+msgstr "前回停止"
+
+#: app/content/special_model.py:17
+msgid "上次没完成"
+msgstr "前回未完了"
+
+#: utils/tasks.py:15
+msgid "不可知域中途接管"
+msgstr "不可知域を途中から引き継ぐ"
+
+#: module/search/setting_text.py:192
+msgid "击破"
+msgstr "撃破"
+
+#: module/search/setting_text.py:192
+msgid "分形档案"
+msgstr "フラクタルアーカイブ"
+
+#: app/content/special_model.py:28
+msgid "到了总时限，对局已保留"
+msgstr "制限時間に達しました。進行状況は残っています"
+
+#: module/search/setting_text.py:3
+msgid "奖励领完后标记，任务会收到列表最下面"
+msgstr "報酬を受け取り終えたら印を付けると、リストの一番下に移ります"
+
+#: app/content/special_model.py:17
+msgid "已结束"
+msgstr "終了"
+
+#: app/content/special_model.py:17
+msgid "已领完"
+msgstr "受取済み"
+
+#: module/search/setting_text.py:192
+msgid "庸众集"
+msgstr "庸衆集"
+
+#: app/special_interface.py:26
+msgid "庸众集按顺序挑战六关、跳过已打勾的关卡；难题、次数等设置只对分形档案生效。"
+msgstr ""
+"庸衆集は 6 つのステージに順番に挑戦し、チェック済みのステージは飛ばします。難題や回数などの設定はフラクタルアーカイブにだけ適用されます。"
+
+#: module/special_catalog.py:53
+msgid "庸众集要先在游戏里完成「混沌涟漪」剧情"
+msgstr "庸衆集は先にゲーム内で「混沌の漣」のストーリーを終える必要があります"
+
+#: app/content/special_model.py:28
+msgid "开发模式下已停住，对局已保留"
+msgstr "開発モードで停止しました。進行状況は残っています"
+
+#: app/content/special_model.py:17
+msgid "当前不支持"
+msgstr "現在非対応"
+
+#: app/content/special_model.py:26
+msgid "当前运行方式不支持"
+msgstr "現在の実行方法では非対応"
+
+#: module/search/setting_text.py:192
+msgid "持续伤害"
+msgstr "持続ダメージ"
+
+#: module/special_catalog.py:53
+msgid "按设置运行"
+msgstr "設定どおり実行"
+
+#: module/content_pages.py:119
+msgid "时限与恢复"
+msgstr "制限時間と復旧"
+
+#: app/content/special_model.py:17
+msgid "未运行"
+msgstr "未実行"
+
+#: utils/tasks.py:15
+msgid "模拟宇宙·不可知域"
+msgstr "模擬宇宙・不可知域"
+
+#: app/content/special_model.py:35
+msgid "没有完成"
+msgstr "未完了"
+
+#: app/content/special_model.py:28
+msgid "没能继续，对局已保留"
+msgstr "続行できませんでした。進行状況は残っています"
+
+#: module/special_catalog.py:53
+msgid "游戏语言用简体中文"
+msgstr "ゲームの言語を簡体字中国語にする"
+
+#: module/content_pages.py:117
+msgid "玩法与队伍"
+msgstr "モードとチーム"
+
+#: module/special_catalog.py:53
+msgid "用权杖构筑挑战分形档案和庸众集，领取一次性奖励。"
+msgstr "王笏で構築を組み、フラクタルアーカイブと庸衆集に挑戦して一度きりの報酬を受け取ります。"
+
+#: module/search/setting_text.py:192
+msgid "终结技"
+msgstr "必殺技"
+
+#: app/content/special_model.py:28
+msgid "要先在游戏里完成「混沌涟漪」"
+msgstr "先にゲーム内で「混沌の漣」を終えてください"
+
+#: module/search/setting_text.py:232
+msgid "运行限时活动和一次性玩法，奖励领完就不用再开。"
+msgstr "期間限定イベントや一度きりのモードを実行します。報酬を受け取り終えたらもう開く必要はありません。"
+
+#: module/search/setting_text.py:192
+msgid "追加攻击"
+msgstr "追加攻撃"
+
+#: app/special_interface.py:23
+msgid "限时活动和新玩法，奖励领完就不用再开。不加入完整运行，需要时单独运行。"
+msgstr "期間限定イベントや新しいモードです。報酬を受け取り終えたらもう開く必要はありません。完全実行には含まれず、必要なときに単独で実行します。"
+
+#: module/content_pages.py:116
+msgid "领奖进度"
+msgstr "報酬の進捗"
+
+#: app/content/special/unknowable.py:68
+msgid "直到达到通关次数，不占用异常重开次数；每局重新计时"
+msgstr "目標クリア回数に達するまで再挑戦します。各周で時間を計り直し、敗北はエラーによる再開回数に含みません"
+
+#: app/content/special/unknowable.py:92
+msgid "单局时限"
+msgstr "1周の制限時間"
+
+#: app/content/special/unknowable.py:93
+msgid "每局挑战的分钟数，0 表示不限时"
+msgstr "1周の制限時間（分）。0で無制限"
+
+#: app/content/tasks/currencywars.py:57
+msgid "启用局内自动推荐攻略阵容"
+msgstr "ゲーム内の自動おすすめ攻略編成を使用"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当读取自动推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr "おすすめ編成を読み取れない場合、上で選択したマネーウォーズの戦略編成を使用します"
+
+#: app/content/special_model.py:28
+msgid "到了单局时限，对局已保留"
+msgstr "1周の制限時間に達しました。進行状況は保持されています"
+
+#: module/search/setting_text.py:3
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr "ゲーム内の自動おすすめ攻略編成を使用し、読み取れない場合は選択したマネーウォーズの戦略編成を使用します"
+
+#: module/automation/background_input.py:965
+msgid "转视角需临时切换游戏到前台"
+msgstr "視点操作のため一時的にゲームを前面に切り替えます"

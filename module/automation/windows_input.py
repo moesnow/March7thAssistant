@@ -145,7 +145,7 @@ class WindowIdentity:
 
 
 class ForegroundWatch:
-    """记录滚轮回退期间的焦点让渡，切走后再切回也不恢复旧窗口。"""
+    """记录临时前台期间的焦点让渡，用户切走后再切回也不恢复旧窗口。"""
 
     def __init__(self, api, hwnd):
         self.api, self.hwnd = api, hwnd
@@ -486,3 +486,6 @@ class WindowsInputApi:
     def scroll(self, direction, pause):
         import pyautogui
         pyautogui.scroll(direction, _pause=pause)
+
+    def mouse_move_relative(self, dx, dy):
+        self.user32.mouse_event(0x0001, dx, dy, 0, 0)

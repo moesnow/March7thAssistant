@@ -39,6 +39,7 @@ ACTION_ICONS = {
     "autoplot": "UiIcon.PEOPLE_CHAT", "screenshot": "FIF.CAMERA", "notify": "UiIcon.SEND",
     "app_update": "UiIcon.REFRESH", "game_update": "UiIcon.REFRESH", "game_pre_download": "UiIcon.CLOUD_DOWNLOAD",
     "mobileui_update": "UiIcon.REFRESH",
+    "unknowable": "UiIcon.WAND",
 }
 ICONS = tuple(sorted(set(ACTION_ICONS.values()) | {"UiIcon.TOOLBOX", "UiIcon.GIFT", "UiIcon.LIST", "UiIcon.STAR"}))
 
@@ -46,7 +47,7 @@ ICONS = tuple(sorted(set(ACTION_ICONS.values()) | {"UiIcon.TOOLBOX", "UiIcon.GIF
 def icon_for(action):
     if action in ACTION_ICONS:
         return ACTION_ICONS[action]
-    for family in ("currencywars", "divergent", "universe", "fight"):
+    for family in ("currencywars", "divergent", "universe", "fight", "unknowable"):
         if action.startswith(family) or action in HOME_EXTRA_TASKS and family in action:
             return ACTION_ICONS[family]
     return "UiIcon.TOOLBOX"

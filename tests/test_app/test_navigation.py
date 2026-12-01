@@ -139,6 +139,9 @@ def test_new_window_protocol_for_all_targets(monkeypatch):
         elif page.kind == "task":
             assert navigate(window, "task:" + page.id)
             window.taskInterface.showTask.assert_called_with(page.id)
+        elif page.kind == "special":
+            assert navigate(window, "special:" + page.id)
+            window.specialInterface.showTask.assert_called_with(page.id)
     for key, (_, attr, _) in TOP_PAGES.items():
         assert navigate(window, "page:" + key)
         window.switchTo.assert_called_with(getattr(window, attr))

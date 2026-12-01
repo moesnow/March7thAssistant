@@ -1,5 +1,6 @@
 """Cached, language-aware desktop search. Index text is independent of the user's secrets."""
 from dataclasses import dataclass, replace
+from datetime import datetime
 import re
 from urllib.parse import quote
 
@@ -12,6 +13,7 @@ from module.localization import get_current_language, tr
 from module.localization.languages import available_languages
 from module.navigation import TOP_PAGES
 from module.settings_registry import SETTINGS, Scope
+from module.special_catalog import SPECIAL_TASKS
 from module.task_catalog import TASKS
 from module.tool_catalog import TOOLS
 from .documents import heading_pairs
@@ -61,7 +63,7 @@ def _entries(files):
     providers = {c.enable_key: c for c in CHANNELS}
     for item in SETTINGS:
         page, group = PAGE_BY_ID[item.page], GROUP_BY_ID[item.page, item.section]
-        path = [{"setting": "设置", "task": "任务", "page": "运行"}[page.kind], page.name, group.title]
+        path = [{"setting": "设置", "task": "任务", "special": "专项任务", "page": "运行"}[page.kind], page.name, group.title]
         path = list(dict.fromkeys(path))
         desc = DESCRIPTIONS.get(item.id, "")
         if item.id in fields:
@@ -95,6 +97,9 @@ def _entries(files):
             yield _entry("category", tr(page.name), ("设置",), explanation, "category:" + page.id, page.icon, original=page.name)
     for task in TASKS:
         yield _entry("task", tr(task.name), ("任务", task.group), tr(task.description), "task:" + task.id, task.icon, original=task.name, source_description=task.description)
+    for special in SPECIAL_TASKS:
+        yield _entry("special", tr(special.name), ("专项任务",), tr(special.description), "special:" + special.id,
+                     special.icon, original=special.name, source_description=special.description)
     for key, (name, _, icon) in TOP_PAGES.items():
         yield _entry("page", tr(name), (), tr(PAGE_DESCRIPTIONS[key]), "page:" + key, icon, original=name)
     for title, link, icon in ((tr("多账号轮流"), "page:accounts", "FIF.PEOPLE"),
@@ -138,6 +143,11 @@ def current_value(item, config):
         value = configured_backend(config)
         if value not in ("local", "cloud", "adb"):
             return tr("暂时无法读取")
+    if item.role == "state" and key.endswith("_done_at"):
+        try:
+            return datetime.fromtimestamp(float(value)).strftime("%m-%d") if value else tr("还没领完")
+        except (TypeError, ValueError, OSError, OverflowError):
+            return tr("还没领完")
     if isinstance(value, (dict, list, tuple)):
         return tr("共 {count} 项").format(count=len(value))
     if key == "ui_language":
@@ -240,7 +250,7 @@ class SearchIndex:
             if entry.setting and not visibility.setting(entry.setting):
                 continue
             kind, key = entry.result.kind, entry.result.link.partition(":")[2]
-            if kind in ("page", "task") and not visibility.page(key) or kind == "tool" and not visibility.tool(key):
+            if kind in ("page", "task", "special") and not visibility.page(key) or kind == "tool" and not visibility.tool(key):
                 continue
             seen.add(entry.result.link)
             value = current_value(entry.setting, self.config) if entry.setting else ""

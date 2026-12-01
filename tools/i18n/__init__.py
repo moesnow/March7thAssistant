@@ -242,6 +242,8 @@ TABLE_SOURCES = [
     ("app/setting_interface.py", (("DESCRIPTIONS", None),)),
     ("app/pages/run_mode.py", (("TAGS", None), ("DETAILS", None))),
     ("app/pages/tasks.py", (("PROGRESS_LABELS", None), ("GROUPS", None))),
+    ("app/content/special_model.py", (("STATE_TEXT", None), ("ROW_TEXT", None), ("REASONS", None), ("OUTCOMES", None))),
+    ("app/special_interface.py", (("SUBTITLE", None), ("NOTE_TEXT", None))),
     ("module/search/terms.py", (("SYNONYMS", None),)),
     ("app/content/settings_state.py", (("MANUAL", None),)),
     ("module/notification/results.py", (("REASONS", None),)),
@@ -337,6 +339,7 @@ def collect_table_literals() -> tuple[set[str], dict[str, str]]:
         "module/channel_catalog.py": {"Channel": (1, 3), "Field": (1, 3)},
         "module/task_catalog.py": {"Task": (1,)},
         "module/tool_catalog.py": {"Tool": (1, 2)},
+        "module/special_catalog.py": {"SpecialTask": (1, 3, 4)},
         "module/settings_registry.py": {"_plan": (1,), "_global": (1,)},
     }
     for rel, specs in constructors.items():
@@ -571,7 +574,7 @@ def check_docs(docs_dir: Path | None = None) -> list[str]:
 # ---------------------------------------------------------------------------
 
 # 同步桌面帮助（含只有简繁中文的功能与设置详解）和另有繁体版本的安卓教程（含 Shizuku 激活教程）。
-ZH_TW_DOC_BASES = (*DOC_BASES, "Reference", "Android", "Shizuku")
+ZH_TW_DOC_BASES = (*DOC_BASES, "Reference", "Android", "Shizuku", "Unknowable")
 
 # 生成器把转换声明放在标题后的第一个引用块，阅读器按声明文字识别。
 ZH_TW_DOC_NOTE = "> 本文件由簡體中文版經 OpenCC 簡繁轉換產生，用語以台灣習慣為準；內容如有差異，請以簡體中文版為準。"

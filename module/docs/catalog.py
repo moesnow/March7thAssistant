@@ -31,6 +31,7 @@ RELATED = (
     Manual("Docker", "Docker 部署", "FIF.COMMAND_PROMPT"),
     Manual("Termux", "Termux 安卓部署", "FIF.COMMAND_PROMPT"),
     Manual("Shizuku", "Shizuku 激活教程", "FIF.PHONE"),
+    Manual("Unknowable", "模拟宇宙·不可知域", "UiIcon.WAND"),
 )
 DOCUMENTS = {manual.id: manual for manual in (*SEARCHABLE, *RELATED)}
 

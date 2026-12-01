@@ -96,6 +96,7 @@ class CloudGameController(GameControllerBase):
     INTEGRATED_BROWSER_VERSION = "140.0.7339.207"      # 浏览器版本
     DISABLE_POINTER_LOCK_SCRIPT = """
         (() => {
+            if (window[Symbol.for('March7thAssistant.relativeMouse')]) return;
             const blocked = function () {
                 return Promise.reject(new DOMException(
                     'Pointer Lock is disabled in background mode.',
@@ -476,6 +477,11 @@ class CloudGameController(GameControllerBase):
                 self.driver = webdriver_type(service=service, options=options)
                 pause_ctl.checkpoint()
                 self._configure_pointer_lock(headless)
+                result = self.driver.execute_cdp_cmd("Runtime.evaluate", {
+                    "expression": "!!window[Symbol.for('March7thAssistant.relativeMouse')]",
+                    "returnByValue": True,
+                })
+                self._relative_mouse_active = result.get("result", {}).get("value") is True
                 self.log_info("已连接到现有浏览器")
                 return True
             except Exception:

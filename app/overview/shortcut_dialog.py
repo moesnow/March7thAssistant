@@ -27,6 +27,7 @@ def _icon_names():
         "UiIcon.PEOPLE_CHAT": tr("自动对话"), "UiIcon.SEND": tr("发送"), "UiIcon.REFRESH": tr("刷新"),
         "UiIcon.CLOUD_DOWNLOAD": tr("下载"), "UiIcon.TOOLBOX": tr("工具箱"), "UiIcon.GIFT": tr("礼物"),
         "UiIcon.LIST": tr("列表"), "UiIcon.STAR": tr("星星"),
+        "UiIcon.WAND": tr("权杖"),
     }
 
 

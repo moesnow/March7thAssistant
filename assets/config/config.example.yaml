@@ -250,9 +250,6 @@ weekly_divergent_level: 5 # 执行差分宇宙时的难度等级，取值范围 
 weekly_divergent_timestamp: 0 # 上次检测到完成差分宇宙积分奖励的时间戳，用于记录和控制运行频率。
 weekly_divergent_bonus_enable: false # 在领取积分奖励后自动执行饰品提取消耗沉浸器。true 开启，false 关闭。
 weekly_divergent_stable_mode: false # 是否启用差分宇宙低性能兼容模式，建议仅在低性能设备开启，可以提高事件和随意门交互的成功率（云游戏强制使用此模式）。true 开启，false 关闭。
-divergent_auto_save_enable: true # 探索成功后自动保存到第一个空存档位；没有空位时跳过。true 开启，false 关闭。
-
-# 差分宇宙站点优先级配置
 divergent_station_priority_enable: false # 是否启用自定义站点优先级。true 开启，false 关闭。关闭时使用默认优先级。
 divergent_station_priority:
   战斗: 1
@@ -265,6 +262,22 @@ divergent_station_priority:
   商店: 3
   财富: 3
 divergent_station_disabled: [] # 禁用的站点列表，在有重抽次数时会尝试重抽避开这些站点
+divergent_auto_save_enable: true # 探索成功后自动保存到第一个空存档位；没有空位时跳过。true 开启，false 关闭。
+
+# 模拟宇宙·不可知域
+unknowable_mode: 分形档案 # 玩法：分形档案、庸众集。庸众集按顺序通关六关并跳过已打勾关卡，无需设置难题和次数。
+unknowable_tendency: 终结技 # 两种玩法共用的演算倾向：终结技、持续伤害、追加攻击、击破；庸众集继续已有对局时沿用本局倾向。
+unknowable_difficulty: 0 # 难题等级，0–6；未解锁时自动选择不高于配置值的已解锁最高等级。
+unknowable_team_number: 1 # 两种玩法共用：没有下载角色时使用的预设队伍编号，1–19；已有角色时沿用当前编队。
+unknowable_fourth_plane: false # 第三位面获胜后尝试挑战第四位面；轮次不足时记录日志并正常结算退出。true 开启，false 关闭。
+unknowable_workbench: true # 两种玩法共用：使用造物调试台改装权杖、合成及覆写组件，顺路推进累计目标。
+unknowable_rewrite_limit: 20 # 本次任务最多覆写多少次组件，0 跳过；优先保留后续权杖改装资金。
+unknowable_count: 1 # 本次启动的目标通关次数，首位角色需使用远程普攻。
+unknowable_retry_defeat: true # 战败结算后继续新一轮，直到满足通关次数；不占用异常重开次数，新一局重新计时。
+unknowable_time_limit: 240 # 两种玩法共用的单局时限（分钟），默认 4 小时，0 表示不限时；下一轮、下一关或重开新一局时重新计时，同局暂离重进不重置。
+unknowable_max_restarts: 3 # 两种玩法共用：识别、操作等异常导致对局无法继续时，允许自动结算重开的最大次数。
+unknowable_debug: false # 开发时设为 true：识别、操作异常保留对局等待修复；庸众集连续两次战败后停止，分形档案战败按 unknowable_retry_defeat 配置处理。
+unknowable_done_at: 0 # 在「专项任务」页标为已领完的时间，0 表示还没领完；开了多账号时按账号分别记。
 
 universe_enable: false # 是否启用模拟宇宙功能。true 开启，false 关闭。
 universe_operation_mode: exe # 模拟宇宙运行方式，可选 "源码"（source）或 "集成"（exe）。

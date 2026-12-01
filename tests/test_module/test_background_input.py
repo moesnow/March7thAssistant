@@ -48,6 +48,7 @@ class Api:
         self.events = []
         self.watchers = []
         self.on_post = self.on_scroll = self.on_move = self.on_focus = self.on_sync = self.on_release = None
+        self.on_relative = None
         self.focus_denied = set()
         self.buttons_down = False
         self.protections = []
@@ -80,7 +81,7 @@ class Api:
     def change_focus(self, hwnd):
         self.fg = hwnd
         for watch in self.watchers:
-            if hwnd != self.game.hwnd:
+            if hwnd not in (self.game.hwnd, watch.focus_requested):
                 watch.lost = True
 
     def focus(self, window, expected, watch=None):
@@ -150,6 +151,13 @@ class Api:
         self.events.append(('scroll',direction,pause,self.fg,self.point))
         if self.on_scroll:
             self.on_scroll()
+
+    def mouse_move_relative(self, dx, dy):
+        self.events.append(('relative', dx, dy, self.fg))
+        if not self.captured:
+            self.point = self.point[0]+dx, self.point[1]+dy
+        if self.on_relative:
+            self.on_relative()
 
     def mouse_buttons_down(self):
         return self.buttons_down

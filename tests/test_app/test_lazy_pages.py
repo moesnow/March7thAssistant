@@ -13,7 +13,7 @@ def test_startup_builds_only_overview(window):
     """启动后不为用户看不到的页面付构建成本。"""
     assert window.homeInterface is not None
     built = set(window._pages)
-    for name in ("taskInterface", "settingInterface", "warpInterface", "toolsInterface",
+    for name in ("taskInterface", "specialInterface", "settingInterface", "warpInterface", "toolsInterface",
                  "workflowInterface", "helpInterface"):
         assert name not in built, f"{name} 不应该在启动时构建"
         # 占位页占住堆栈与导航位置，导航项已经存在。
@@ -25,7 +25,7 @@ def test_navigation_builds_page_in_place(window):
     """点开页面后真实控件顶替占位页，堆栈数量与导航高亮都不变。"""
     window.stackedWidget.setAnimationEnabled(False)
     count = window.stackedWidget.count()
-    assert count == 9
+    assert count == 10
 
     task = window.taskInterface
     assert window._pages["taskInterface"] is task

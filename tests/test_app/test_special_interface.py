@@ -1,0 +1,167 @@
+"""专项任务页：侧栏入口、按状态分组、运行入口、已领完、庸众集的显隐和按设置定位。"""
+from unittest.mock import Mock
+
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from module.config import cfg
+from module.localization import tr
+from tests.test_app.test_language_switch import window, switch_language
+
+
+@pytest.fixture
+def editable(window, monkeypatch):
+    for method in ("set_value", "set_values"):
+        monkeypatch.setattr(cfg, method, getattr(type(cfg), method).__get__(cfg))
+    return window
+
+
+def test_sidebar_entry_sits_under_tasks_and_builds_on_demand(window):
+    navigation = window.navigationInterface
+    layout = navigation.panel.topLayout
+    assert layout.indexOf(navigation.widget("specialInterface")) == layout.indexOf(navigation.widget("taskInterface")) + 1
+    assert "specialInterface" not in window._pages
+    window.stackedWidget.setAnimationEnabled(False)
+    assert window.navigate("page:special")
+    page = window.specialInterface
+    assert window.stackedWidget.currentWidget() is page
+    assert page.currentTask() == "unknowable"
+    assert list(page.pages.built()) == ["unknowable"]
+    assert page.listPanel.activeHeader.countLabel.text() == "1 项"
+
+
+def test_run_button_and_menu_start_each_action(window, monkeypatch):
+    page = window.specialInterface
+    launched = []
+    monkeypatch.setattr(page.model, "can_run", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(window.homeInterface.model, "launch_shortcut", lambda action: launched.append(action) or True)
+    header = page.pages["unknowable"].header
+    header.refresh()
+    assert header.runButton.isEnabled()
+    header._run(None)
+    header.menuActions["unknowabletemp"].trigger()
+    assert launched == ["unknowable", "unknowabletemp"]
+
+
+def test_unsupported_backend_explains_why_it_cannot_run(window, monkeypatch):
+    monkeypatch.setitem(cfg.config, "control_backend", "adb")
+    page = window.specialInterface
+    page.refresh()
+    detail = page.pages["unknowable"]
+    assert page.model.state("unknowable").kind == "unsupported"
+    assert not detail.header.runButton.isEnabled()
+    assert all(check.text != tr("运行方式") for check in page.model.checks("unknowable"))
+    assert detail.strip.kind() == "warning" and detail.strip.actionButton.text() == "去设置运行方式"
+    assert page.listPanel.rows["unknowable"].statusLabel.fullText() == "当前运行方式不支持"
+
+
+def test_cloud_pc_backend_can_run_unknowable(window, monkeypatch):
+    monkeypatch.setitem(cfg.config, "control_backend", "cloud")
+    monkeypatch.setitem(cfg.config, "ui_profile", "pc_1080")
+    page = window.specialInterface
+    page.refresh()
+    assert page.model.state("unknowable").kind != "unsupported"
+    assert page.pages["unknowable"].header.runButton.isEnabled()
+
+
+def test_marking_done_moves_the_task_and_can_be_undone(editable):
+    from app.special_interface import SpecialInterface
+    page = editable.specialInterface
+    header = page.pages["unknowable"].header
+    header.markButton.click()
+    assert cfg.get_value("unknowable_done_at") > 0
+    page.refresh()
+    panel = page.listPanel
+    assert panel._finished == ("unknowable",) and panel.activeHeader.isHidden()
+    assert panel.rows["unknowable"].statusLabel.fullText().startswith("已领完 · ")
+    assert header.markButton.text() == "恢复到进行中"
+    # 新建页面时没有进行中的任务，右侧是抱礼盒的空状态。
+    fresh = SpecialInterface(editable)
+    assert fresh.stack.currentWidget() is fresh.empty and fresh.currentTask() is None
+    fresh.deleteLater()
+    header.markButton.click()
+    page.refresh()
+    assert not cfg.get_value("unknowable_done_at")
+    assert panel._active == ("unknowable",) and header.markButton.text() == "标为已领完"
+
+
+def test_collection_hides_fractal_settings_and_explains_why(editable):
+    page = editable.specialInterface
+    detail = page.pages["unknowable"]
+    assert not detail.views["fractal"].isHidden() and detail.note.isHidden()
+    cfg.set_value("unknowable_mode", "庸众集")
+    QApplication.processEvents()
+    assert detail.views["fractal"].isHidden() and not detail.note.isHidden()
+    assert not editable.navigate("special:unknowable#unknowable_difficulty")
+    # 造物调试台两种玩法共用，选了庸众集也留在页面上，覆写次数照样能定位。
+    assert not detail.host.unknowableWorkbenchCard.isHidden()
+    assert editable.navigate("special:unknowable#unknowable_rewrite_limit")
+    assert detail.host.unknowableWorkbenchCard.isExpand
+    cfg.set_value("unknowable_mode", "分形档案")
+    QApplication.processEvents()
+    assert not detail.views["fractal"].isHidden() and detail.note.isHidden()
+
+
+def test_locate_opens_nested_and_collapsed_settings(window):
+    window.stackedWidget.setAnimationEnabled(False)
+    page = window.specialInterface
+    detail = page.pages["unknowable"]
+    assert not detail.views["recovery"].isExpanded()
+    assert window.navigate("special:unknowable#unknowable_time_limit")
+    assert detail.views["recovery"].isExpanded()
+    assert window.navigate("setting:unknowable_rewrite_limit")
+    assert detail.host.unknowableWorkbenchCard.isExpand
+
+
+def test_time_limit_defaults_to_four_hours_and_stores_zero_as_unlimited(editable):
+    from app.content.settings_state import refresh_card
+    from module.settings_registry import find_setting
+    host = editable.specialInterface.pages["unknowable"].host
+    card = host.unknowableTimeLimitCard
+    assert card.spinBox.specialValueText() == "" and card.spinBox.value() == 240
+    assert (card.spinBox.minimum(), card.spinBox.maximum()) == (0, 1440)
+    card.spinBox.setValue(90)
+    assert cfg.get_value("unknowable_time_limit") == 90
+    card.spinBox.setValue(0)
+    assert cfg.get_value("unknowable_time_limit") == 0
+    cfg.config["unknowable_time_limit"] = None
+    refresh_card(find_setting("unknowable_time_limit"), host)
+    assert card.spinBox.value() == 240 and cfg.get_value("unknowable_time_limit") is None
+    cfg.config["unknowable_time_limit"] = 45
+    refresh_card(find_setting("unknowable_time_limit"), host)
+    assert card.spinBox.value() == 45 and cfg.get_value("unknowable_time_limit") == 45
+
+
+def test_last_run_reads_the_latest_record_of_its_actions(window, monkeypatch):
+    records = {
+        "20261130-100000-aaaa": {"task": "unknowable", "status": "success",
+                                 "started_at": "2026-11-30T10:00:00+08:00", "unknowable_completed": 2,
+                                 "unknowable_difficulty": 4},
+        "20261201-213000-abcd": {"task": "unknowabletemp", "status": "failed", "reason": "unknowable_timeout",
+                                 "started_at": "2026-12-01T21:30:00+08:00",
+                                 "unknowable_collection_done": ["伟大谎言", "记住他们"]},
+        "20261202-080000-ffff": {"task": "daily", "status": "success", "started_at": "2026-12-02T08:00:00+08:00"},
+    }
+    monkeypatch.setattr(window.runHistory, "records", lambda: records.items())
+    model = window.specialInterface.model
+    last = model.last_run("unknowable")
+    assert last.run_id == "20261201-213000-abcd" and last.progress == "庸众集 2/6"
+    assert last.text.endswith("庸众集 2/6 · 到了单局时限，对局已保留")
+    monkeypatch.setattr(model, "supported", lambda _task_id: True)
+    state = model.state("unknowable")
+    assert (state.kind, state.text, state.tone) == ("stopped", "上次已停止", "warning")
+    del records["20261201-213000-abcd"]
+    last = model.last_run("unknowable")
+    assert last.text.endswith("通关 2 次 · 难题 4") and model.state("unknowable").kind == "success"
+
+
+def test_language_switch_rebuilds_the_page_in_place(window, qtbot):
+    window.stackedWidget.setAnimationEnabled(False)
+    window.openPage("specialInterface")
+    switch_language(qtbot, window, "en_US")
+    page = window.specialInterface
+    assert page.currentTask() == "unknowable"
+    assert page.titleLabel.text() == tr("专项任务")
+    assert window.navigationInterface.widget("specialInterface").text() == tr("专项任务")
+    switch_language(qtbot, window, "zh_CN")
+    assert window.specialInterface.titleLabel.text() == "专项任务"

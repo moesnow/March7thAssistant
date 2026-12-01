@@ -1,6 +1,72 @@
-from module.automation.input_base import InputBase, begin_input_dispatch, input_deadline_reached
+from module.automation.input_base import InputBase, begin_input_dispatch, input_deadline, input_deadline_reached
 from utils.pause import pause_ctl
+import json
+import math
 import time
+
+
+_RELATIVE_MOUSE_SCRIPT = """
+async (dx, dy, expires) => {
+    const expired = () => expires !== null && Date.now() >= expires;
+    const player = document.querySelector('.game-player');
+    const layer = player?.querySelector('.game-player__event-layer');
+    if (expired() || !player || !layer || !layer.getClientRects().length
+            || getComputedStyle(layer).visibility === 'hidden') return false;
+
+    // 仅转向时启用网页内的锁定；有窗口和无窗口模式均不占用系统光标。
+    const key = Symbol.for('March7thAssistant.relativeMouse');
+    if (!window[key]) {
+        const request = Object.getOwnPropertyDescriptor(Element.prototype, 'requestPointerLock');
+        const pointer = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+        const exit = Object.getOwnPropertyDescriptor(document, 'exitPointerLock');
+        const nativePointer = Object.getOwnPropertyDescriptor(Document.prototype, 'pointerLockElement');
+        const nativeExit = document.exitPointerLock;
+        const nativeElement = document.pointerLockElement;
+        if (nativeElement && !player.contains(nativeElement)) return false;
+        const state = window[key] = {element: nativeElement, restore() {
+            Object.defineProperty(Element.prototype, 'requestPointerLock', request);
+            if (pointer) Object.defineProperty(document, 'pointerLockElement', pointer);
+            else delete document.pointerLockElement;
+            if (exit) Object.defineProperty(document, 'exitPointerLock', exit);
+            else delete document.exitPointerLock;
+            delete window[key];
+        }};
+        Object.defineProperty(document, 'pointerLockElement', {configurable:true, get() {
+            return state.element?.isConnected ? state.element : nativePointer?.get.call(document);
+        }});
+        Object.defineProperty(Element.prototype, 'requestPointerLock', {configurable:true, writable:true,
+            value:function(...args) {
+                if (!this.closest('.game-player')) return request.value.apply(this, args);
+                state.element = this;
+                document.dispatchEvent(new Event('pointerlockchange'));
+                return Promise.resolve();
+            }});
+        Object.defineProperty(document, 'exitPointerLock', {configurable:true, writable:true, value:function() {
+            if (!state.element) return nativeExit.call(document);
+            state.element = null;
+            document.dispatchEvent(new Event('pointerlockchange'));
+        }});
+        // 先保留网页的锁定回执，再释放真实锁定，避免游戏误收到解锁而打开暂停页。
+        if (nativeElement) nativeExit.call(document);
+    }
+    // 鼠标离开浏览器后，网页会暂停接收游戏输入。
+    // 用正常的进入事件恢复画面内状态，让网页自己同步锁定与光标状态。
+    layer.dispatchEvent(new MouseEvent('mouseenter', {view:window}));
+    const mouse = document.querySelector('#app')?.__vue_app__?.config.globalProperties.$pinia?._s.get('gameMouse');
+    if (mouse && typeof mouse.setCursorStatus === 'function') {
+        await mouse.setCursorStatus();
+        if (mouse.isOutside || !mouse.isCursorStatusSynced) return false;
+    } else if (!document.pointerLockElement) {
+        await layer.requestPointerLock();
+    }
+    const target = document.pointerLockElement;
+    if (expired() || !target || !player.contains(target)) return false;
+    const rect = layer.getBoundingClientRect();
+    target.dispatchEvent(new MouseEvent('mousemove', {bubbles:true, cancelable:true, view:window,
+        clientX:rect.x+rect.width/2, clientY:rect.y+rect.height/2, movementX:dx, movementY:dy}));
+    return true;
+}
+"""
 
 
 class CdpInput(InputBase):
@@ -93,6 +159,25 @@ class CdpInput(InputBase):
     def focus(self):
         """当鼠标移浏览器时，失去焦点时，键盘输入命令可能失效，这时候需要让浏览器判定鼠标还留在云游戏内"""
         try:
+            if getattr(self.cloud_game, "_relative_mouse_active", False) is True:
+                # 转向期间只更新网页内的指针位置，避免聚焦用的绝对坐标带动游戏视角。
+                result = self.cloud_game.execute_cdp_cmd("Runtime.evaluate", {
+                    "expression": """((x,y) => {
+                        const state = window[Symbol.for('March7thAssistant.relativeMouse')];
+                        if (!state) return false;
+                        document.querySelector('.game-player__event-layer')?.dispatchEvent(
+                            new MouseEvent('mouseenter', {view:window}));
+                        const target = state.element?.isConnected ? state.element : document.elementFromPoint(x,y);
+                        if (!target) return false;
+                        target.dispatchEvent(new MouseEvent('mousemove', {bubbles:true, cancelable:true,
+                            view:window, clientX:x, clientY:y, movementX:0, movementY:0}));
+                        return true;
+                    })(...""" + json.dumps([self.last_x, self.last_y]) + ")",
+                    "returnByValue": True,
+                })
+                if result.get("result", {}).get("value") is True:
+                    return
+                self.cloud_game._relative_mouse_active = False
             self.cloud_game.execute_cdp_cmd("Input.dispatchMouseEvent", {
                 "type": "mouseMoved",
                 "x": self.last_x, "y": self.last_y,
@@ -103,12 +188,7 @@ class CdpInput(InputBase):
 
     # ---------------- Mouse ----------------
     def mouse_move(self, x, y):
-        """
-        TODO 
-        由于 pointer lock 原因，mouse_move 无法实现视角旋转
-        这个问题可以之后通过注入脚本 + 发送伪造的移动数据来绕过
-        当前小助手暂时还没有需要视角旋转的功能
-        """
+        """移动界面指针；游戏视角使用 mouse_move_relative。"""
         self.last_x, self.last_y = x, y
         try:
             self.cloud_game.execute_cdp_cmd("Input.dispatchMouseEvent", {
@@ -119,6 +199,43 @@ class CdpInput(InputBase):
             self.logger.debug(f"鼠标移动 ({x}, {y})")
         except Exception as e:
             self.logger.error(f"鼠标移动出错：{e}")
+
+    def mouse_move_relative(self, dx, dy=0):
+        """向云游戏发送相对位移，不改变界面指针坐标，也不切换桌面焦点。"""
+        dx, dy = float(dx), float(dy)
+        if not math.isfinite(dx) or not math.isfinite(dy):
+            raise ValueError("相对鼠标位移必须为有限数值")
+        pause_ctl.check_stop()
+        if not self._has_driver() or input_deadline_reached(time.monotonic()):
+            return False
+        now = time.monotonic()
+        deadline = input_deadline.get()
+        client = getattr(getattr(getattr(self.cloud_game, "driver", None), "command_executor", None),
+                         "_client_config", None)
+        previous_timeout = client.timeout if client is not None else None
+        remaining = 3 if deadline is None else max(0, deadline-now)
+        budget = min(value for value in (3, remaining, previous_timeout) if value is not None)
+        expires = time.time()*1000 + budget*1000
+        dispatch_until = now + budget
+        arguments = json.dumps([dx, dy, expires], allow_nan=False)
+        try:
+            if time.monotonic() >= dispatch_until or not self._begin_dispatch():
+                return False
+            if client is not None:
+                client.timeout = max(.001, dispatch_until-time.monotonic())
+            self.cloud_game._relative_mouse_active = True
+            result = self.cloud_game.execute_cdp_cmd("Runtime.evaluate", {
+                "expression": f"({_RELATIVE_MOUSE_SCRIPT})(...{arguments})",
+                "awaitPromise": True, "returnByValue": True,
+            })
+            pause_ctl.check_stop()
+            return result.get("result", {}).get("value") is True
+        except Exception as error:
+            self.logger.error(f"云游戏视角转动失败：{error}")
+            return False
+        finally:
+            if client is not None:
+                client.timeout = previous_timeout
 
     def mouse_drag(self, start_x, start_y, end_x, end_y, duration=0.5, end_pause=0.0, repeats=1):
         '''按住鼠标左键从起点拖动到终点'''

@@ -419,6 +419,8 @@ class BackgroundInput(InputBase):
 
     def _check_mouse_context(self, context):
         self._pause.check_stop()
+        if input_deadline_reached(time.monotonic()):
+            raise InputInterrupted('后台输入等待已达到任务总时限')
         if self._closed:
             raise InputInterrupted('后台输入已取消')
         if self._pause.is_paused():
@@ -887,6 +889,19 @@ class BackgroundInput(InputBase):
             raise ValueError('滚轮次数必须为非负整数，方向必须为整数')
         if not count or not direction:
             return
+        return self._perform_foreground_mouse(count, lambda: self.api.scroll(direction, pause))
+
+    def mouse_move_relative(self, dx, dy=0):
+        dx, dy = float(dx), float(dy)
+        if not math.isfinite(dx) or not math.isfinite(dy):
+            raise ValueError('相对鼠标位移必须为有限数值')
+        dx, dy = round(dx), round(dy)
+        if not dx and not dy:
+            return True
+        return self._perform_foreground_mouse(1, lambda: self.api.mouse_move_relative(dx, dy), relative=True)
+
+    def _perform_foreground_mouse(self, count, action, *, relative=False):
+        """滚轮和视角共用临时前台、用户切窗检测和恢复流程。"""
         self._pause.checkpoint()
         try:
             with self._lock:
@@ -898,7 +913,7 @@ class BackgroundInput(InputBase):
                     while remaining[0]:
                         try:
                             self._prepare_mouse(context, failures)
-                            result = self._scroll_foreground(remaining, direction, pause, context)
+                            result = self._mouse_foreground(remaining, action, context, relative=relative)
                             self._mouse_failures = 0
                             return result
                         except _MouseConflict:
@@ -919,7 +934,7 @@ class BackgroundInput(InputBase):
         except CursorUnavailable as error:
             raise self._cursor_unavailable(error) from error
 
-    def _scroll_foreground(self, remaining, direction, pause, context):
+    def _mouse_foreground(self, remaining, action, context, *, relative=False):
         self._check_mouse_context(context)
         target, foreground, original, _geometry = context
         self._adopt_target(target)
@@ -929,18 +944,15 @@ class BackgroundInput(InputBase):
         owned_cursor = None
         acquired = False
         succeeded = False
+        operation = '转视角' if relative else '滚轮操作'
 
         def check():
-            self._pause.check_stop()
-            if self._closed:
-                raise InputInterrupted('后台输入已取消')
-            if self._pause.is_paused():
-                raise _PauseRequested()
-            if not self.api.usable(target):
-                raise _WindowLost('游戏窗口已关闭或最小化，滚轮操作已取消')
+            self._check()
+            if not self.api.usable(target) or self._geometry(target) != _geometry:
+                raise _WindowLost(f'游戏窗口已关闭、最小化或改变位置，{operation}已取消')
             if (watch and watch.lost) or self.api.foreground() != target.hwnd:
                 raise _ForegroundChanged()
-            if owned_cursor is not None and not _near(self.api.cursor(), owned_cursor):
+            if not relative and owned_cursor is not None and not _near(self.api.cursor(), owned_cursor):
                 raise _MouseConflict('滚轮位置发生变化')
             if self._protection is not None and not self._protection.active:
                 raise _MouseConflict('鼠标保护已到期')
@@ -948,14 +960,18 @@ class BackgroundInput(InputBase):
         try:
             if temporary:
                 # 必须先显示提示且成功建立焦点观察，才允许切换游戏到前台。
-                self.banner.show(target)
+                if relative:
+                    from module.localization import tr
+                    self.banner.show(target, message=tr('转视角需临时切换游戏到前台'))
+                else:
+                    self.banner.show(target)
             watch = self.api.watch_foreground(target)
             expected = original.hwnd if original else 0
             if temporary:
                 if not self.api.focus(target, expected, watch):
                     if watch.lost or self.api.foreground() != expected:
                         raise _ForegroundChanged()
-                    raise InputInterrupted('无法安全切换游戏到前台，滚轮操作已取消')
+                    raise InputInterrupted(f'无法安全切换游戏到前台，{operation}已取消')
             acquired = True
             watch.arm()
             watch.sync()
@@ -965,23 +981,27 @@ class BackgroundInput(InputBase):
                 # 恢复游戏内部输入状态，需在确认前台归属后补齐激活并等待处理。
                 self.api.post(target, 0x0006, 1)
                 self._wait(.08, check)
-            point = self._point or tuple(value//2 for value in self.api.size(target))
             width, height = self.api.size(target)
+            point = (width//2, height//2) if relative else self._point or (width//2, height//2)
             if not (0 <= point[0] < width and 0 <= point[1] < height):
                 raise _WindowLost('滚轮位置超出游戏客户区，请重新定位')
             # 切换前台期间用户仍在移动时，以写入前的位置作为归还基准；激活后游戏自己把光标居中的情况除外。
             current = self.api.cursor()
             if not _near(current, self.api.client_to_screen(target, ((width - 1)//2, (height - 1)//2))):
                 cursor = current
+            check()
             owned_cursor = self.api.client_to_screen(target, point)
             self.api.move(owned_cursor)
             self._wait(.05, check)
             while remaining[0]:
                 check()
-                remaining[0] -= 1  # 已发出的滚轮不能因鼠标冲突重放。
-                self.api.scroll(direction, pause)
+                attempted_at = self._dispatch_time()
+                remaining[0] -= 1  # 已发出的输入不能因鼠标冲突重放。
+                if relative:
+                    record_input_dispatch(attempted_at)
+                action()
                 check()
-            # 系统注入的滚轮异步分发，pause=False 时不能发完立刻挪开光标/失活。
+            # 系统注入异步分发，不能发完立刻挪开光标或让游戏失活。
             self._wait(.2, check)
             succeeded = True
             return True
@@ -991,17 +1011,35 @@ class BackgroundInput(InputBase):
                     watch.sync()
                 requested = watch is not None and watch.focus_requested == target.hwnd
                 still_owned = (acquired or requested) and watch and not watch.lost and self.api.foreground() == target.hwnd
-                if still_owned and owned_cursor is not None:
+                if not relative and still_owned and owned_cursor is not None:
                     carried = _carried_cursor(cursor, owned_cursor, self.api.cursor())
                     if carried is not None:
                         self.api.move(carried)
                 if (temporary and still_owned and original and self.api.usable(original)
                         and not watch.lost and self.api.foreground() == target.hwnd):
-                    if not self.api.focus(original, target.hwnd, watch) and self.logger:
+                    restored = self.api.focus(original, target.hwnd, watch)
+                    if relative and restored:
+                        # 大世界会把光标锁在中心，先切回原窗口并等游戏解除捕获，再归还光标。
+                        try:
+                            until = time.monotonic()+.3
+                            while self.api.cursor_locked(target) and time.monotonic() < until:
+                                watch.sync()
+                                if watch.lost or self.api.foreground() != original.hwnd:
+                                    break
+                                time.sleep(.02)
+                            watch.sync()
+                            if (not watch.lost and self.api.foreground() == original.hwnd
+                                    and self.api.identity(original.hwnd) == original
+                                    and not self.api.cursor_locked(target)):
+                                self.api.move(cursor)
+                        except Exception as error:
+                            if self.logger:
+                                self.logger.warning(f'恢复光标位置失败：{error}')
+                    if not restored and self.logger:
                         if watch.lost or self.api.foreground() != target.hwnd:
-                            self.logger.debug('滚轮结束时前台窗口已变化，保留当前窗口')
+                            self.logger.debug(f'{operation}结束时前台窗口已变化，保留当前窗口')
                         else:
-                            self.logger.warning('滚轮操作结束，但系统未允许恢复原窗口')
+                            self.logger.warning(f'{operation}结束，但系统未允许恢复原窗口')
             finally:
                 if watch:
                     watch.close()

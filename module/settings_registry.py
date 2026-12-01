@@ -39,15 +39,16 @@ class Setting:
     def destination(self):
         page = PAGE_BY_ID[self.page]
         group = GROUP_BY_ID[self.page, self.section]
-        prefix = {'setting': '设置', 'task': '任务'}.get(page.kind)
+        prefix = {'setting': '设置', 'task': '任务', 'special': '专项任务'}.get(page.kind)
         return ' › '.join(filter(None, (prefix, page.name, group.title)))
 
     @property
     def link(self):
         if self.page == 'run':
             return 'run:schedule'
-        if PAGE_BY_ID[self.page].kind == 'task':
-            return f'task:{self.page}#{self.id}'
+        kind = PAGE_BY_ID[self.page].kind
+        if kind in ('task', 'special'):
+            return f'{kind}:{self.page}#{self.id}'
         return f'setting:{self.id}'
 
     def key_scope(self, key: str) -> Scope:
@@ -224,6 +225,20 @@ SETTINGS = (
     _plan('ApocalypticConfigCard', '末日幻影配置', 'challenge', 'apocalyptic',
         ('apocalyptic_level', 'apocalyptic_stellar_enable', 'apocalyptic_team1',
          'apocalyptic_team2', 'apocalyptic_team3',)),
+
+    # 专项任务
+    _plan('', '已领完', 'unknowable', 'header', ('unknowable_done_at',), scope=Scope.STATE, role='state'),
+    _plan('unknowableModeCard', '玩法', 'unknowable', 'mode', ('unknowable_mode',)),
+    _plan('unknowableTendencyCard', '演算倾向', 'unknowable', 'mode', ('unknowable_tendency',)),
+    _plan('unknowableTeamNumberCard', '预设队伍', 'unknowable', 'mode', ('unknowable_team_number',)),
+    _plan('unknowableWorkbenchCard', '使用造物调试台', 'unknowable', 'mode', ('unknowable_workbench',)),
+    _plan('unknowableRewriteLimitCard', '本次最多覆写几次', 'unknowable', 'mode', ('unknowable_rewrite_limit',)),
+    _plan('unknowableDifficultyCard', '难题等级', 'unknowable', 'fractal', ('unknowable_difficulty',)),
+    _plan('unknowableCountCard', '目标通关次数', 'unknowable', 'fractal', ('unknowable_count',)),
+    _plan('unknowableFourthPlaneCard', '挑战第四位面', 'unknowable', 'fractal', ('unknowable_fourth_plane',)),
+    _plan('unknowableRetryDefeatCard', '战败后继续下一轮', 'unknowable', 'fractal', ('unknowable_retry_defeat',)),
+    _plan('unknowableTimeLimitCard', '单局时限', 'unknowable', 'recovery', ('unknowable_time_limit',)),
+    _plan('unknowableMaxRestartsCard', '异常重开上限', 'unknowable', 'recovery', ('unknowable_max_restarts',)),
 
     # 程序
     _global('setupWizardCard', '首次配置向导', 'advanced', 'general', link_id='setup_wizard'),

@@ -79,7 +79,7 @@ def navigate(window, link: str) -> bool:
             return False
         if target.item is not None:
             return bool(page.locate(target.item))
-        if kind == 'task':
+        if kind in ('task', 'special'):
             return page.showTask(name) is not False
         if kind == 'category':
             return page.showCategory(name) is not False

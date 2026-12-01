@@ -1,0 +1,726 @@
+"""不可知域 PC 画面识别，坐标统一为 1920×1080。"""
+
+from dataclasses import dataclass
+from functools import cached_property, lru_cache
+import re
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from utils.image_utils import ImageUtils
+
+
+WHOLE = (0, 0, 1920, 1080)
+TENDENCIES = ("终结技", "持续伤害", "追加攻击", "击破")
+MODES = ("分形档案", "庸众集")
+COLLECTION_LEVELS = ("伟大谎言", "记住他们", "发条世界", "打印真实", "熄灭火焰", "躯壳迁移")
+PLANE_LENGTHS = (4, 8, 6)
+PORTAL_LABELS = ("区域-战斗", "区域-首领", "区域-精英", "区域-遭遇", "区域-事件", "区域-奖励", "区域-休整", "区域-谬误")
+
+
+def portal_color(text):
+    match = re.fullmatch(r"区域[-·]?(战斗|精英|首领|遭遇|事件|奖励|休整|谬误)", text)
+    if not match:
+        return None
+    return ("red" if match[1] in ("战斗", "精英", "首领", "遭遇") else "green" if match[1] == "休整"
+            else "purple" if match[1] == "谬误" else "blue")
+
+
+@dataclass(frozen=True)
+class Stage:
+    plane: int
+    area: int
+    kind: str
+
+    @property
+    def key(self):
+        return self.plane, self.area
+
+    @property
+    def boss(self):
+        return self.area == self.total
+
+    @property
+    def total(self):
+        return 1 if self.plane == 4 else PLANE_LENGTHS[self.plane - 1]
+
+    @property
+    def final(self):
+        return self.key == (3, 6)
+
+
+def parse_stage(text):
+    text = re.sub(r"\s", "", text).replace("（", "(").replace("）", ")")
+    text = text.replace("第—位面", "第一位面")
+    match = re.search(r"(?<!\d)\(?(\d+)/([1468])\)?第([一二三四]?)位面", text)
+    if not match:
+        if re.search(r"第四位面.*?区域[-·]?(谬误|首领)", text):
+            return Stage(4, 1, "谬误")
+        return None
+    area, total, plane = match.groups()
+    plane = "一二三四".index(plane) + 1 if plane else (4 if total == "1" else PLANE_LENGTHS.index(int(total)) + 1)
+    if int(total) != (1 if plane == 4 else PLANE_LENGTHS[plane - 1]) or not 1 <= int(area) <= int(total):
+        return None
+    suffix = text[match.end():]
+    kind = re.search(r"战斗|首领|精英|遭遇|事件|奖励|休整|谬误", suffix)
+    # 悬浮装置名称可能盖住区域类型；固定首领、精英和休整区仍可按编号确认。
+    fixed = {(1, 4): "首领", (2, 4): "精英", (2, 8): "首领",
+             (3, 5): "休整", (3, 6): "首领", (4, 1): "谬误"}
+    kind = kind[0] if kind else fixed.get((plane, int(area))) if "区域" in suffix else None
+    return Stage(plane, int(area), kind) if kind else None
+
+
+@dataclass(frozen=True)
+class Label:
+    text: str
+    point: tuple[int, int]
+
+
+@dataclass(frozen=True)
+class CollectionCard:
+    name: str
+    point: tuple[int, int]
+    completed: bool | None
+
+
+@dataclass(frozen=True)
+class Choice:
+    index: int
+    point: tuple[int, int]
+    name: str
+    catalog: bool = False
+    tendency: int = 0
+    green: int = 0
+    synthesis: bool = False
+
+    @property
+    def rank(self):
+        return self.catalog, self.tendency, self.green, self.synthesis
+
+
+@dataclass(frozen=True)
+class UpgradeCard:
+    index: int
+    point: tuple[int, int]
+    name: str
+    full: bool
+
+
+def upgrade_cards(frame):
+    result = []
+    for label in sorted(frame.texts((30, 320, 1400, 395)), key=lambda label: label.point[0]):
+        index = round((label.point[0]-150)/225)
+        if not 0 <= index <= 2 or abs(label.point[0]-(150+225*index)) > 90:
+            continue
+        x = 150+225*index
+        result.append(UpgradeCard(index, (x, 280), label.text,
+                                  frame.has("已满级", area=(x-100, 395, x+100, 465))))
+    return tuple(result)
+
+
+def upgrade_selection(frame, point):
+    if frame.page != "bench_upgrade":
+        return None
+    card = next((card for card in upgrade_cards(frame) if card.point == point), None)
+    return card if card and frame.has(card.name, area=(1400, 110, 1900, 180)) else None
+
+
+def green_tag_rank(frame, area, tendency):
+    left, top, right, bottom = area
+    tags = []
+    for label in frame.texts(area):
+        x, y = label.point
+        hsv = cv2.cvtColor(frame.crop((max(left, x-65), max(top, y-14), min(right, x+65), min(bottom, y+14))), cv2.COLOR_RGB2HSV)
+        if np.count_nonzero(cv2.inRange(hsv, (35, 45, 90), (95, 255, 255))) >= 20:
+            tags.append(label.text)
+    return sum(tendency in tag for tag in tags), sum(tendency not in tag for tag in tags)
+
+
+@dataclass(frozen=True)
+class InventoryCard:
+    point: tuple[int, int]
+    rarity: int
+    selected: bool
+    protected: bool
+    highlighted: bool = False
+
+
+def inventory_cards(frame):
+    result = []
+    for row in range(6):
+        for column in range(6):
+            left, top = 48+115*column, 240+127*row
+            strip = cv2.cvtColor(frame.crop((left+5, top+99, left+92, top+107)), cv2.COLOR_RGB2HSV)
+            hue, saturation, value = np.median(strip, axis=(0, 1))
+            rarity = (1 if 80 <= hue <= 115 else 2 if 116 <= hue <= 155 else 3 if 5 <= hue <= 45 else 0)
+            if not rarity or saturation < 45 or value < 45:
+                continue
+            pixels = frame.crop((left, top, left+97, top+109)).astype(np.int16)
+            edges = np.zeros(pixels.shape[:2], dtype=bool)
+            edges[:4] = edges[-4:] = True
+            edges[:, :4] = edges[:, -4:] = True
+            red = (pixels[:, :, 0] > 110) & (pixels[:, :, 0] > pixels[:, :, 1]+50) & (pixels[:, :, 0] > pixels[:, :, 2]+50)
+            protected = np.count_nonzero(red & edges) > 25
+            badge = frame.crop((left-8, top-8, left+26, top+26))
+            selected = np.count_nonzero(np.min(badge, axis=2) > 190) > 150
+            outer = cv2.cvtColor(frame.crop((left-6, top-6, left+103, top+115)), cv2.COLOR_RGB2HSV)
+            outer_edges = np.zeros(outer.shape[:2], dtype=bool)
+            outer_edges[:4] = outer_edges[-4:] = True
+            outer_edges[:, :4] = outer_edges[:, -4:] = True
+            mint = cv2.inRange(outer, (50, 60, 150), (100, 255, 255))
+            highlighted = np.count_nonzero(mint.astype(bool) & outer_edges) > 40
+            result.append(InventoryCard((left+49, top+55), rarity, bool(selected), bool(protected), bool(highlighted)))
+    return tuple(result)
+
+
+def synthesis_slots(frame):
+    return sum(np.count_nonzero(np.min(frame.crop((x-23, 754, x+23, 800)), axis=2) > 170) > 100
+               for x in (1092, 1253, 1412, 1571))
+
+
+def workbench_remaining(frame):
+    for label in frame.texts((1100, 900, 1560, 1055)):
+        if match := re.search(r"剩余次数(\d+)", label.text):
+            return int(match[1])
+    return None
+
+
+def rewrite_name(frame):
+    labels = frame.texts((1120, 435, 1540, 515))
+    return labels[0].text if len(labels) == 1 else None
+
+
+def replacement_selected(frame, index):
+    y = (532, 669, 807)[index]
+    pixels = cv2.cvtColor(frame.crop((75, y-58, 125, y+58)), cv2.COLOR_RGB2HSV)
+    return np.count_nonzero(cv2.inRange(pixels, (50, 60, 150), (100, 255, 255))) > 150
+
+
+def choose_option(options, kind):
+    """图鉴、词条、合成依次比较；相同时三选中、二选左。"""
+    if not options:
+        return None
+    preferred = 1 if len(options) == 3 else 0
+    return max(options, key=lambda item: (
+        (item.catalog,) if kind == "curio" else item.rank,
+        item.index == preferred, -item.index,
+    ))
+
+
+@lru_cache(maxsize=24)
+def template(path):
+    return ImageUtils.read_image(path)
+
+
+class Frame:
+    def __init__(self, image, labels=()):
+        self.image = image.convert("RGB").resize((1920, 1080))
+        self.labels = tuple(labels)
+
+    @classmethod
+    def read(cls, image, *, areas=None):
+        from module.ocr import ocr
+
+        frame = cls(image)
+        labels = []
+        for area in areas or (WHOLE,):
+            result = ocr.recognize_multi_lines(frame.crop(area))
+            labels.extend(Label(re.sub(r"\s", "", text), (
+                area[0]+round(sum(p[0] for p in box) / len(box)),
+                area[1]+round(sum(p[1] for p in box) / len(box)),
+            )) for box, (text, confidence) in (result or []) if confidence >= 0.50)
+        frame.labels = tuple(labels)
+        if frame.page == "unknown":
+            # 场景背景复杂时全图可能漏掉左上角小字，用同一帧局部复核区域标题。
+            area = (0, 10, 700, 65)
+            result = ocr.recognize_multi_lines(frame.crop(area))
+            frame.labels += tuple(Label(re.sub(r"\s", "", text), (
+                area[0]+round(sum(p[0] for p in box)/len(box)),
+                area[1]+round(sum(p[1] for p in box)/len(box)),
+            )) for box, (text, confidence) in result or [] if confidence >= .5)
+            frame.__dict__.pop("stage", None)
+            frame.__dict__.pop("page", None)
+        if (frame.page == "home" and frame.home_mode == "庸众集"
+                and len(frame.collection_cards) != len(COLLECTION_LEVELS)):
+            area = (280, 300, 1780, 1030)
+            result = ocr.recognize_multi_lines(frame.crop(area))
+            frame.labels += tuple(Label(re.sub(r"\s", "", text), (
+                area[0]+round(sum(p[0] for p in box)/len(box)),
+                area[1]+round(sum(p[1] for p in box)/len(box)),
+            )) for box, (text, confidence) in result or [] if confidence >= .5)
+            frame.__dict__.pop("collection_cards", None)
+        if frame.page in ("scepter", "component", "curio") and not frame.choices(""):
+            # 翻牌时全图文字可能合并卡名和说明；仅重读同一帧的卡名区域。
+            area = (275, 400, 1645, 560)
+            result = ocr.recognize_multi_lines(frame.crop(area))
+            names = tuple(Label(re.sub(r"\s", "", text), (
+                area[0]+round(sum(p[0] for p in box)/len(box)),
+                area[1]+round(sum(p[1] for p in box)/len(box)),
+            )) for box, (text, confidence) in result or [] if confidence >= .5)
+            frame.labels = tuple(label for label in frame.labels
+                                 if not (275 <= label.point[0] < 1645 and 440 <= label.point[1] < 525)) + names
+        if frame.page in ("bench_synthesis", "bench_rewrite") and workbench_remaining(frame) is None:
+            area = (1100, 900, 1560, 1055)
+            result = ocr.recognize_multi_lines(frame.crop(area))
+            frame.labels += tuple(Label(re.sub(r"\s", "", text), (
+                area[0]+round(sum(p[0] for p in box)/len(box)),
+                area[1]+round(sum(p[1] for p in box)/len(box)),
+            )) for box, (text, confidence) in result or [] if confidence >= .5)
+        if frame.page == "setup" and frame.difficulty is None and frame.has("难题等级", contains=True):
+            # 标题中的孤立数字（尤其是 1）容易被文本检测漏掉，定位后直接识别这一行。
+            result = ocr.recognize_multi_lines(frame.crop((620, 125, 795, 180)), recognition_only=True)
+            for _, (text, confidence) in result or []:
+                if confidence >= .8 and re.fullmatch(r"难题等级[0-6]", re.sub(r"\s", "", text)):
+                    frame.labels += (Label(re.sub(r"\s", "", text), (710, 153)),)
+        return frame
+
+    @cached_property
+    def pixels(self):
+        return np.asarray(self.image)
+
+    def crop(self, area):
+        left, top, right, bottom = area
+        return self.pixels[top:bottom, left:right]
+
+    def light_button(self, area):
+        pixels = self.crop(area)
+        return bool(pixels.size and np.mean(np.min(pixels, axis=2) > 140) > .30)
+
+    def texts(self, area=WHOLE):
+        left, top, right, bottom = area
+        return tuple(label for label in self.labels
+                     if left <= label.point[0] < right and top <= label.point[1] < bottom)
+
+    def find(self, *targets, area=WHOLE, contains=False):
+        return next((label for label in self.texts(area)
+                     if label.text in targets or contains and any(text in label.text for text in targets)), None)
+
+    def has(self, *targets, **kwargs):
+        return self.find(*targets, **kwargs) is not None
+
+    @cached_property
+    def empty_team(self):
+        return all(self.match("./assets/images/share/universe/empty_character_slot.png",
+                              (x-28, 940, x+28, 995), .8) for x in (1150, 1240, 1330, 1425))
+
+    @cached_property
+    def team_size(self):
+        # 空槽只有灰白人形；角色头像的中央具有肤色、头发或服装颜色。
+        return sum(np.count_nonzero(cv2.inRange(
+            cv2.cvtColor(self.crop((x-20, 949, x+20, 989)), cv2.COLOR_RGB2HSV),
+            (0, 35, 55), (179, 255, 255))) >= 120 for x in (1150, 1240, 1330, 1425))
+
+    @property
+    def team_panel(self):
+        return self.has("角色列表", "预设编队", area=(0, 0, 580, 170))
+
+    @property
+    def home_mode(self):
+        if self.has("分形档案", area=(1550, 860, 1910, 1040), contains=True):
+            return "庸众集"
+        if self.has("庸众集", area=(1550, 860, 1910, 1040), contains=True) or self.has("谁人的陵寝", area=(300, 150, 1700, 950)):
+            return "分形档案"
+        return None
+
+    @property
+    def collection_level(self):
+        return next((name for name in COLLECTION_LEVELS if self.has(name, area=(50, 30, 550, 170))), None)
+
+    @property
+    def selected_tendency(self):
+        if self.page == "tendency":
+            return next((value for value in TENDENCIES
+                         if self.has(value, area=(600, 850, 1400, 930), contains=True)), None)
+        label = self.find(*TENDENCIES, area=(1100, 790, 1550, 880))
+        return label.text if label else None
+
+    @cached_property
+    def collection_cards(self):
+        cards = []
+        for name in COLLECTION_LEVELS:
+            label = self.find(name, area=(280, 300, 1780, 1030))
+            if label is None:
+                continue
+            x, y = label.point
+            area = (max(0, x-340), max(0, y-45), x-140, min(1080, y+75))
+            complete = bool(self.match("./assets/images/share/unknowable/collection_complete.png", area, .85, (.85, 1.15)))
+            opened = bool(self.match("./assets/images/share/unknowable/collection_open.png", area, .85, (.9, 1.1)))
+            cards.append(CollectionCard(name, label.point, complete if complete != opened else None))
+        return tuple(cards)
+
+    def preset_enabled(self, number):
+        label = self.find(f"队伍{number}", area=(0, 115, 350, 1015))
+        return bool(label and self.team_size and self.has(
+            "已启用", area=(420, label.point[1]-32, 570, label.point[1]+32)))
+
+    @property
+    def difficulty(self):
+        for area, pattern in (((580, 110, 815, 190), r"难题等级([0-6])"),
+                              ((270, 250, 450, 315), r"追加难题\+([0-6])")):
+            for label in self.texts(area):
+                if match := re.search(pattern, label.text):
+                    return int(match[1])
+        if self.has("难题模式", area=(300, 250, 750, 600)) and self.has("后解锁", contains=True):
+            return 0
+        return None
+
+    def difficulty_button_enabled(self, increase):
+        if self.has("难题模式", area=(300, 250, 750, 600)) and self.has("后解锁", contains=True):
+            return False
+        area = (812, 530, 835, 566) if increase else (235, 530, 258, 566)
+        pixels = self.crop(area).astype(np.int16)
+        # 可用按钮和边框呈红色；达到已解锁上限时变为灰色。
+        return np.count_nonzero((pixels[:, :, 0] > pixels[:, :, 1]+40) & (pixels[:, :, 0] > 100)) >= 20
+
+    @property
+    def fourth_rounds(self):
+        return next((int(match[1]) for label in self.texts((600, 300, 1400, 390))
+                     if (match := re.search(r"额外轮次计数[：:]?(\d+)", label.text))), None)
+
+    @property
+    def fourth_cost(self):
+        return next((int(match[1]) for label in self.texts((600, 385, 1780, 450))
+                     if (match := re.search(r"需要消耗(\d+)额外轮次计数", label.text))), None)
+
+    def match(self, path, area=WHOLE, threshold=.86, scales=None):
+        sample = template(path)
+        pixels = cv2.cvtColor(self.crop(area), cv2.COLOR_RGB2BGR)
+        if sample is None or min(pixels.shape[:2]) == 0:
+            return None
+        if scales is not None:
+            score, (x, y) = ImageUtils.scale_and_match_template(pixels, sample, scale_range=scales)
+        elif pixels.shape[0] >= sample.shape[0] and pixels.shape[1] >= sample.shape[1]:
+            _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(pixels, sample, cv2.TM_CCOEFF_NORMED))
+        else:
+            return None
+        if score < threshold:
+            return None
+        return (area[0] + x + sample.shape[1] // 2, area[1] + y + sample.shape[0] // 2)
+
+    @cached_property
+    def stage(self):
+        labels = self.texts((0, 15, 650, 55))
+        found = next((stage for label in labels if (stage := parse_stage(label.text))), None)
+        return found or parse_stage("".join(label.text for label in sorted(labels, key=lambda label: label.point[0])))
+
+    @cached_property
+    def battle(self):
+        return bool(self.match("./assets/images/purefiction/battle_speed.png", (1520, 0, 1840, 100), .88, (.58, 1.05))
+                    or self.match("./assets/images/purefiction/battle_pause.png", (1770, 0, 1920, 100), .88))
+
+    def round_key(self, area):
+        # 场景明暗会改变键帽底色，核对金色圆环的尺寸、封闭轮廓与黑色中心。
+        pixels = self.crop(area)
+        hsv = cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV)
+        mask = cv2.inRange(hsv, (12, 55, 100), (45, 255, 255))
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            x, y, width, height = cv2.boundingRect(contour)
+            if not (26 <= width <= 48 and 26 <= height <= 48 and .80 < width/height < 1.25):
+                continue
+            area = cv2.contourArea(contour)
+            perimeter = cv2.arcLength(contour, True)
+            if perimeter and 4*np.pi*area/perimeter**2 > .75:
+                core = hsv[y+height//3:y+2*height//3, x+width//3:x+2*width//3]
+                if np.mean(core[:, :, 2]) < 190:
+                    return True
+        return False
+
+    @cached_property
+    def target_locked(self):
+        # 暂停使用原锁定识别，保留以便后续对照。
+        # area = (550, 20, 1400, 95)
+        # if self.round_key(area):
+        #     return True
+        # # 金色布景会和键帽外圈连成一片，改从黑色圆心核对周围的金色圆环。
+        # hsv = cv2.cvtColor(self.crop(area), cv2.COLOR_RGB2HSV)
+        # dark = cv2.inRange(hsv, (0, 0, 0), (179, 255, 100))
+        # gold = cv2.inRange(hsv, (12, 55, 100), (45, 255, 255)) > 0
+        # contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        # for contour in contours:
+        #     x, y, width, height = cv2.boundingRect(contour)
+        #     if not (26 <= width <= 42 and 26 <= height <= 42 and .80 < width/height < 1.25):
+        #         continue
+        #     perimeter = cv2.arcLength(contour, True)
+        #     if not perimeter or 4*np.pi*cv2.contourArea(contour)/perimeter**2 <= .75:
+        #         continue
+        #     if x < 4 or y < 4 or x+width+4 > hsv.shape[1] or y+height+4 > hsv.shape[0]:
+        #         continue
+        #     yy, xx = np.ogrid[:height+8, :width+8]
+        #     radius = ((xx-(width-1)/2-4)/(width/2))**2 + ((yy-(height-1)/2-4)/(height/2))**2
+        #     rim = (radius >= 1) & (radius <= 1.5)
+        #     if np.mean(gold[y-4:y+height+4, x-4:x+width+4][rim]) >= .45:
+        #         return True
+        # # 细金边可能无法分割成完整圆环，模板也必须在 OCR 前参与即时锁定检测。
+        # return bool(self.match("./assets/images/share/unknowable/target_lock.png", (550, 20, 1400, 160), .86))
+        # 与差分宇宙使用相同的敌对目标模板、裁剪范围和阈值。
+        return bool(self.match("./assets/images/screen/divergent_universe/enemy.png", (675, 41, 949, 78), .9))
+
+    @cached_property
+    def interaction_ready(self):
+        return self.round_key((1050, 560, 1135, 665))
+
+    @cached_property
+    def page(self):
+        from tasks.weekly.weekly_reward import WEEKLY_TITLE
+
+        if self.has("混沌涟漪", contains=True):
+            return "story_required"
+        if self.has("点击空白处关闭", "点击领取今日补给", area=(700, 740, 1220, 1080)):
+            return "close"
+        if self.has("权限解锁", area=(750, 80, 1180, 220)):
+            return "unlock"
+        if self.has("积分奖励", area=WEEKLY_TITLE):
+            return "weekly_reward"
+        if self.has("积分线已更新", area=(700, 420, 1220, 650)):
+            return "score_update"
+        if (self.has("结束本场战斗并重置", area=(500, 450, 1450, 570), contains=True)
+                and self.has("取消", area=(550, 610, 900, 750))
+                and self.has("确认", area=(1000, 610, 1450, 750))):
+            return "exit"
+        if (self.has("替换权杖", area=(50, 30, 350, 170))
+                or self.has("替换权杖", area=(700, 40, 1250, 135))):
+            return "scepter_replace"
+        if self.has("不可知域", area=(650, 170, 1300, 320), contains=True):
+            return "domain_tutorial"
+        if (self.has("第四位面开启", area=(100, 550, 600, 710))
+                and self.has("确认前往", area=(980, 690, 1450, 810))):
+            return "fourth_entry"
+        if self.has("合成", area=(1100, 930, 1600, 1055)) and workbench_remaining(self) is not None:
+            return "bench_synthesis"
+        if self.has("改装预览", area=(700, 50, 1250, 180)) and self.has("改装", area=(1550, 930, 1900, 1060)):
+            return "bench_preview"
+        for title, page in (("组件覆写", "bench_rewrite"), ("组件合成", "bench_synthesis"),
+                            ("权杖改装", "bench_upgrade")):
+            if self.has(title, area=(50, 30, 550, 170)):
+                return page
+        # 场景内的悬浮名称也可能移到左上角，菜单还须有右侧功能选项。
+        if (self.has("造物调试台", area=(50, 30, 550, 170))
+                and self.has("组件覆写", "组件合成", "权杖改装", area=(1100, 180, 1850, 900))):
+            return "bench_menu"
+        choices = (("选择权杖", "scepter"), ("选择组件", "component"), ("选择奇物", "curio"))
+        for title, page in choices + (("事件", "event"),):
+            if self.has(title, area=(50, 30, 350, 170), contains=title != "事件"):
+                return page
+        for title, page in choices:
+            if self.has(title, area=(600, 70, 1320, 205), contains=True):
+                return page
+        if self.has("获得额外组件", area=(550, 90, 1380, 210), contains=True):
+            return "component"
+        if self.has("请选择倾向", area=(600, 120, 1320, 300)):
+            return "tendency"
+        if self.has("返回主界面", area=(450, 880, 1500, 1050)):
+            return "result"
+        if (self.has("战斗失败", "挑战失败", area=(500, 100, 1400, 650))
+                or self.has("全队已倒下", area=(500, 100, 1400, 650), contains=True)):
+            return "defeat"
+        if self.has("继续进度", area=(1400, 900, 1910, 1040)):
+            return "resume"
+        if self.has("启动「模拟宇宙」", area=(1400, 900, 1910, 1040)):
+            return "setup"
+        if (self.home_mode == "庸众集" and self.has("不可知域", area=(50, 20, 350, 150))
+                or self.has("谁人的陵寝", area=(300, 150, 1700, 950))
+                or self.has("不可知域", area=(50, 20, 350, 150)) and self.has("重整模型")):
+            return "home"
+        if (self.has("结束并结算", "结束探索", "确认结算", "暂离", "继续挑战", "继续探索", area=(100, 600, 1840, 1050))
+                or self.has("结束并结算", "结束探索", "确认结束进程", "结算并重置进度", contains=True)
+                and self.has("确认", "确定", area=(600, 600, 1600, 1050))):
+            return "exit"
+        if self.stage:
+            return "field"
+        if self.battle:
+            return "battle"
+        if self.has("扩展装置", area=(80, 20, 300, 120)):
+            return "expansion"
+        if self.match("./assets/images/screen/divergent_universe/event_option.png", threshold=.90):
+            return "event"
+        if any(self.match(f"./assets/images/screen/divergent_universe/event_{kind}.png", threshold=.9)
+               for kind in ("next", "choose", "leave")):
+            return "event"
+        return "unknown"
+
+    @cached_property
+    def single_card_layout(self):
+        gray = cv2.cvtColor(self.pixels, cv2.COLOR_RGB2GRAY)
+        edges = np.abs(cv2.Sobel(gray, cv2.CV_16S, 1, 0, ksize=3))
+        columns = np.count_nonzero(edges[270:820] > 40, axis=0)
+        def border(x):
+            return np.max(columns[x-15:x+16]) >= 250
+        return border(755) and border(1165) and not any(border(x) for x in (285, 695, 1225, 1635))
+
+    def choices(self, tendency):
+        # 卡名位于插图和说明之间。动画背面没有卡名，等待翻面再选择。
+        names = self.texts((275, 440, 1645, 525))
+        groups = []
+        for label in sorted(names, key=lambda item: item.point[0]):
+            if not groups or abs(label.point[0] - groups[-1].point[0]) > 150:
+                groups.append(label)
+        if len(groups) not in (1, 2, 3) or len(groups) == 1 and not self.single_card_layout:
+            return ()
+        centers = (490, 960, 1430) if len(groups) == 3 else (725, 1195) if len(groups) == 2 else (960,)
+        if len(groups) == 1:
+            groups = [min(names, key=lambda label: abs(label.point[1]-500))]
+        if any(abs(label.point[0] - x) > 100 for label, x in zip(groups, centers)):
+            return ()
+        result = []
+        for index, (name, center) in enumerate(zip(groups, centers)):
+            left, right = center - 205, center + 205
+            catalog = bool(self.match("./assets/images/share/unknowable/catalog.png", (left, 225, right, 340), .85))
+            green_labels = []
+            for label in self.texts((left, 780, right, 860)):
+                x, y = label.point
+                hsv = cv2.cvtColor(self.crop((max(left, x-65), y-14, min(right, x+65), y+14)), cv2.COLOR_RGB2HSV)
+                if np.count_nonzero(cv2.inRange(hsv, (35, 45, 90), (95, 255, 255))) >= 20:
+                    green_labels.append(label.text)
+            count = any(re.search(r"[×xX]2", label.text) for label in self.texts((left, 240, left+120, 345)))
+            result.append(Choice(index, (center, 470), name.text, catalog,
+                                 sum(tendency in label for label in green_labels),
+                                 sum(tendency not in label for label in green_labels), count))
+        return tuple(result)
+
+
+@dataclass(frozen=True)
+class Portal:
+    color: str
+    point: tuple[int, int]
+    size: int
+
+
+def find_portals(image):
+    """先按颜色取候选，再核对中央图案，排除地毯、符文与角色特效。"""
+    pixels = np.asarray(image.convert("RGB").resize((1920, 1080)))
+    hsv = cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV)
+    result = []
+    for color, ranges in (("red", (((0, 110, 170), (24, 255, 255)), ((170, 110, 170), (179, 255, 255)))),
+                          ("blue", (((95, 100, 175), (125, 255, 255)),)),
+                          ("green", (((35, 80, 130), (94, 255, 255)),)),
+                          ("purple", (((126, 80, 160), (169, 255, 255)),))):
+        mask = np.zeros((1080, 1920), np.uint8)
+        for low, high in ranges:
+            mask |= cv2.inRange(hsv, low, high)
+        mask[:150] = mask[850:] = 0
+        mask[:180, :480] = 0
+        mask[170:800, 1640:] = 0
+        mask[:, :30] = mask[:, 1900:] = 0
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        count, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
+        for index in range(1, count):
+            x, y, width, height, area = stats[index]
+            if not (12 <= width <= 650 and 15 <= height <= 760 and .25 < width/height < 2):
+                continue
+            if not .12 < area / (width * height) < .90:
+                continue
+            left, top = max(0, x-20), max(80, y-80)
+            patch = cv2.cvtColor(pixels[top:min(850, y+height+20), left:min(1920, x+width+20)], cv2.COLOR_RGB2GRAY)
+            best = (0, None, 0, None)
+            sources = ((f"portal_{color}_far", 20, 150),
+                       ("portal_combat" if color == "red" else "portal_blue", 28, 300))
+            if color == "green":
+                sources = (("portal_rest", 20, 200),)
+            elif color == "purple":
+                sources = (("portal_purple", 18, 240),)
+            elif color == "blue":
+                sources += (("portal_question", 18, 140), ("portal_reward", 18, 220))
+            if color == "red":
+                sources += (("portal_boss", 20, 220), ("portal_boss_face", 18, 140), ("portal_elite", 20, 140),
+                            ("portal_encounter", 18, 140), ("portal_purple", 18, 140))
+            for filename, minimum, maximum in sources:
+                source = cv2.cvtColor(template(f"./assets/images/share/unknowable/{filename}.png"), cv2.COLOR_BGR2GRAY)
+                upper = min(width*1.8, maximum)
+                if upper < minimum:
+                    continue
+                for size in np.geomspace(minimum, upper, 24):
+                    tw = round(size)
+                    th = round(tw*source.shape[0]/source.shape[1])
+                    if th > patch.shape[0] or tw > patch.shape[1]:
+                        continue
+                    sample = cv2.resize(source, (tw, th), interpolation=cv2.INTER_AREA)
+                    _, score, _, position = cv2.minMaxLoc(cv2.matchTemplate(patch, sample, cv2.TM_CCOEFF_NORMED))
+                    if score > best[0]:
+                        best = score, (int(left+position[0]+tw//2), int(top+position[1]+th//2)), tw, source
+            if .78 <= best[0] < .84:
+                # 尖冠图案也用于红色首领入口。补查相邻整数尺寸，避免粗采样漏掉正面图案。
+                source = best[3]
+                for tw in range(max(18, best[2]-3), best[2]+4):
+                    th = round(tw*source.shape[0]/source.shape[1])
+                    if th > patch.shape[0] or tw > patch.shape[1]:
+                        continue
+                    sample = cv2.resize(source, (tw, th), interpolation=cv2.INTER_AREA)
+                    _, score, _, position = cv2.minMaxLoc(cv2.matchTemplate(patch, sample, cv2.TM_CCOEFF_NORMED))
+                    if score > best[0]:
+                        best = score, (int(left+position[0]+tw//2), int(top+position[1]+th//2)), tw, source
+            # 靠近后的首领图案受火焰动画影响会轻微波动；只给足够大的红色图案留出余量。
+            threshold = .82 if color == "red" and best[2] >= 32 else .84
+            if best[0] >= threshold and not any(item.color == color and abs(item.point[0]-best[1][0]) < 20
+                                         and abs(item.point[1]-best[1][1]) < 20 for item in result):
+                result.append(Portal(color, best[1], int(max(width, height))))
+    return tuple(sorted(result, key=lambda portal: (portal.color != "red", abs(portal.point[0]-960))))
+
+
+def portal_targets(frame):
+    result = list(find_portals(frame.image))
+    for label in frame.texts((100, 90, 1620, 850)):
+        if 1020 <= label.point[0] < 1620 and 550 <= label.point[1] < 720:
+            continue  # 交互面板属于 HUD，不能用它的位置调整视角。
+        color = portal_color(label.text)
+        if color:
+            nearby = [item for item in result if abs(item.point[0]-label.point[0]) < max(90, min(item.size, 160))]
+            if nearby:
+                # 遭遇也可能是红色入口，以实拍颜色为准，文字只补充没有图案识别结果的目标。
+                continue
+            if not any(item.color == color and abs(item.point[0]-label.point[0]) < 40 for item in result):
+                result.append(Portal(color, (label.point[0], label.point[1]+50), 40))
+    return tuple(sorted(result, key=lambda item: (item.color != "red", abs(item.point[0]-960))))
+
+
+def track_portal(frame, previous, expected_point):
+    """只跟踪已经核验的红色入口，图案暂被遮挡时不重新按颜色选择任意目标。"""
+    if previous is None or previous.color != "red" or expected_point is None:
+        return None
+    expected_x, expected_y = expected_point
+    if not 30 <= expected_x < 1640 or not 150 <= expected_y < 650:
+        return None
+    pixels = np.asarray(frame.image.convert("RGB").resize((1920, 1080)))
+    hsv = cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV)
+    # 缩窄橙色范围，防止入口火焰与休整区金色背景连成一片。
+    mask = cv2.inRange(hsv, (0, 110, 170), (13, 255, 255))
+    mask |= cv2.inRange(hsv, (170, 110, 170), (179, 255, 255))
+    mask[:150] = mask[650:] = 0
+    mask[:, :30] = mask[:, 1640:] = 0
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    count, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+    candidates = []
+    for x, y, width, height, area in stats[1:count]:
+        if not (15 <= width <= 350 and 45 <= height <= min(500, max(150, previous.size*2.5))
+                and .12 < width/height < 1.5 and .12 < area/(width*height) < .95):
+            continue
+        point = int(x+width/2), int(y+height/2)
+        dx, dy = abs(point[0]-expected_x), abs(point[1]-expected_y)
+        if dx <= 180 and dy <= 90:
+            score = dx/180+dy/90+.1*abs(np.log(max(width, height)/max(1, previous.size)))
+            candidates.append((score, Portal("red", point, int(max(previous.size, width, height)))))
+    return min(candidates, key=lambda item: item[0])[1] if candidates else None
+
+
+def distinct_event_boxes(boxes, tolerance=(30, 30)):
+    """合并全图、局部以及同次推理重复报告的画框，保留彼此不同的事件。"""
+    result = []
+    for box in boxes:
+        (x1, y1), (x2, y2) = box
+        area = max(0, x2-x1)*max(0, y2-y1)
+        if not area:
+            continue
+        duplicate = False
+        for (left, top), (right, bottom) in result:
+            other_area = (right-left)*(bottom-top)
+            intersection = max(0, min(x2, right)-max(x1, left))*max(0, min(y2, bottom)-max(y1, top))
+            close = (abs((x1+x2-left-right)/2) < tolerance[0]
+                     and abs((y1+y2-top-bottom)/2) < tolerance[1])
+            if (close or intersection/(area+other_area-intersection) >= .5
+                    or intersection/min(area, other_area) >= .8):
+                duplicate = True
+                break
+        if not duplicate:
+            result.append(box)
+    return result

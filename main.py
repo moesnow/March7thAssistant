@@ -442,6 +442,7 @@ from tasks.weekly.universe import Universe
 from tasks.daily.redemption import Redemption
 from tasks.weekly.currency_wars import CurrencyWars
 from tasks.weekly.divergent_universe import DivergentUniverse
+from tasks.weekly.unknowable import UnknowableDomain
 from tasks.base.genshin_starRail_fps_unlocker import Genshin_StarRail_fps_unlocker
 from tasks.base import screen_test
 from tasks import character_export
@@ -592,7 +593,8 @@ def run_main_actions(no_run_immediately=False):
                 run_session.update_record(last_failed_round={
                     "reason": error.reason, "error": str(error), "screenshot": error.screenshot,
                 })
-                notif.notify(content=message, image=error.screenshot, level=NotificationLevel.ERROR)
+                notif.notify(content=getattr(error, "notification_message", None) or message,
+                             image=error.screenshot, level=NotificationLevel.ERROR)
                 game.after_finish_is_loop(preserve_game=error.preserve_game and get_control_backend(cfg) == "local")
             except Exception:
                 telemetry.track_task_complete("main", False, time.time() - main_start_time)
@@ -609,7 +611,9 @@ def run_sub_task(action, task_override=None):
     success = True
     if action in ("currencywars", "currencywarsloop"):
         game.start(headless=None, screen_ready=CurrencyWars.game_screen_ready, preserve_cloud_session=True)
-    elif action not in ("currencywarstemp", "divergenttemp"):
+    elif action == "unknowable":
+        game.start(screen_ready=UnknowableDomain.game_screen_ready)
+    elif action not in ("currencywarstemp", "divergenttemp", "unknowabletemp"):
         game.start(headless=False if action in visible_cloud_tasks else None)
     else:
         task_power_request.acquire(log)
@@ -662,6 +666,8 @@ def run_sub_task(action, task_override=None):
         "divergent": lambda: divergent(),
         "divergentloop": lambda: divergent("loop"),
         "divergenttemp": lambda: divergent("temp"),
+        "unknowable": lambda: UnknowableDomain().start(),
+        "unknowabletemp": lambda: UnknowableDomain().start(resume=True),
         "fight": Fight.start,
         "screen_test": screen_test.run,
         "character_export": character_export.run,
@@ -805,7 +811,7 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         return run_main_actions(no_run_immediately)
 
     # 子任务
-    elif action in ["routine", "daily", "power", "currencywars", "currencywarsloop", "currencywarstemp", "divergent", "divergentloop", "divergenttemp", "fight", "universe", "forgottenhall", "purefiction", "apocalyptic", "redemption", "screen_test", "character_export"]:
+    elif action in ["routine", "daily", "power", "currencywars", "currencywarsloop", "currencywarstemp", "divergent", "divergentloop", "divergenttemp", "unknowable", "unknowabletemp", "fight", "universe", "forgottenhall", "purefiction", "apocalyptic", "redemption", "screen_test", "character_export"]:
         page_task = run_session.record.get("page_task")
         if action == "routine" and isinstance(page_task, str):
             from tasks.page_actions import run_page
@@ -963,7 +969,7 @@ if __name__ == "__main__":
             notif.flush_batch()
             # 发送通知，如果有截图则附带截图
             notify_kwargs = {
-                'content': cfg.notify_template['ErrorOccurred'].format(error=e),
+                'content': getattr(e, "notification_message", None) or cfg.notify_template['ErrorOccurred'].format(error=e),
                 'level': NotificationLevel.ERROR
             }
             if screenshot_path:

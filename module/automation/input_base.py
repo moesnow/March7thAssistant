@@ -93,6 +93,10 @@ class InputBase(ABC):
         '''把光标停到屏幕上的（x，y）位置并留在那里，避免悬停改变游戏画面；光标本来就留在原处的后端与移动相同'''
         return self.mouse_move(x, y)
 
+    def mouse_move_relative(self, dx, dy=0):
+        """转动游戏视角；由支持相对输入的后端实现。"""
+        raise NotImplementedError("当前输入后端不支持相对鼠标位移")
+
     @abstractmethod
     def mouse_drag(self, start_x, start_y, end_x, end_y, duration=0.5, end_pause=0.0, repeats=1):
         '''连续执行相同拖动，仅最后一次在松手前停留 end_pause 秒'''

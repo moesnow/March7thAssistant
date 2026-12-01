@@ -29,6 +29,8 @@ EXTERNAL = {
                 ("电池", "应用耗电管理"), ("安全和隐私",)},
 }
 HISTORICAL = {("设置", "按键"), ("设置", "宇宙"), ("设置", "程序")}
+# 页面种类在界面路径里的第一段。
+ROOTS = {"task": "任务", "special": "专项任务"}
 
 
 @lru_cache(maxsize=2048)
@@ -52,9 +54,9 @@ def _registry():
     for page in PAGES:
         if page.kind == "page":
             continue
-        root = "任务" if page.kind == "task" else "设置"
+        root = ROOTS.get(page.kind, "设置")
         page_path = (root, page.name)
-        link = ("task:" if page.kind == "task" else "category:") + page.id
+        link = {"task": "task:", "special": "special:"}.get(page.kind, "category:") + page.id
         paths[page_path] = Destination(page_path, link)
         for group in page.groups:
             parts = (*page_path, group.title)
@@ -64,7 +66,7 @@ def _registry():
         page = PAGE_BY_ID[item.page]
         if page.kind == "page":
             continue
-        root = "任务" if page.kind == "task" else "设置"
+        root = ROOTS.get(page.kind, "设置")
         group = GROUP_BY_ID[page.id, item.section].title
         full = (root, page.name, group, item.title)
         dest = Destination(tuple(dict.fromkeys(full)), item.link)

@@ -12705,3 +12705,383 @@ msgstr ""
 #: app/components/window_sidebar.py:47
 msgid "收起侧边栏"
 msgstr ""
+
+#: app/content/special/unknowable.py:17
+msgid "玩法"
+msgstr ""
+
+#: app/content/special/unknowable.py:18
+msgid "分形档案可以选难题和次数；庸众集按顺序挑战六关，跳过已打勾的关卡"
+msgstr ""
+
+#: app/content/special/unknowable.py:25
+msgid "演算倾向"
+msgstr ""
+
+#: app/content/special/unknowable.py:26
+msgid "新开局时选择；继续已有对局时沿用那一局的倾向"
+msgstr ""
+
+#: app/content/special/unknowable.py:33
+msgid "预设队伍"
+msgstr ""
+
+#: app/content/special/unknowable.py:34
+msgid "角色槽全空时下载这一队；已有角色就沿用当前编队"
+msgstr ""
+
+#: app/content/special/unknowable.py:44
+msgid "难题等级"
+msgstr ""
+
+#: app/content/special/unknowable.py:45
+msgid "没解锁时自动用已解锁的最高等级"
+msgstr ""
+
+#: app/content/special/unknowable.py:51
+msgid "目标通关次数"
+msgstr ""
+
+#: app/content/special/unknowable.py:52
+msgid "只算通关，战败和重开不计"
+msgstr ""
+
+#: app/content/special/unknowable.py:60
+msgid "挑战第四位面"
+msgstr ""
+
+#: app/content/special/unknowable.py:61
+msgid "第三位面获胜后继续；额外轮次不够时正常结算退出"
+msgstr ""
+
+#: app/content/special/unknowable.py:67
+msgid "战败后继续下一轮"
+msgstr ""
+
+#: app/content/special/unknowable.py:68
+msgid "直到达到通关次数或总时限，不占用异常重开次数"
+msgstr ""
+
+#: app/content/special/unknowable.py:75
+msgid "使用造物调试台"
+msgstr ""
+
+#: app/content/special/unknowable.py:76
+msgid "改装权杖、合成和覆写组件，顺路推进「重整模型」累计目标"
+msgstr ""
+
+#: app/content/special/unknowable.py:82
+msgid "本次最多覆写几次"
+msgstr ""
+
+#: app/content/special/unknowable.py:83
+msgid "0 表示不覆写；会先留够后面改装权杖要用的碎片"
+msgstr ""
+
+#: app/content/special/unknowable.py:92
+msgid "总时限（分钟）"
+msgstr ""
+
+#: app/content/special/unknowable.py:93
+msgid "「自动」：分形档案 120 分钟，庸众集 720 分钟"
+msgstr ""
+
+#: app/content/special/unknowable.py:101
+msgid "异常重开上限"
+msgstr ""
+
+#: app/content/special/unknowable.py:102
+msgid "识别或操作出错、对局没法继续时，最多结算重开几次"
+msgstr ""
+
+#: app/content/special_model.py:77
+msgid "庸众集 {done}/{total}"
+msgstr ""
+
+#: app/content/special_model.py:81
+msgid "通关 {count} 次"
+msgstr ""
+
+#: app/content/special_model.py:84
+msgid "难题 {level}"
+msgstr ""
+
+#: app/content/special_model.py:144
+msgid "只能在 Windows 上用本地客户端运行"
+msgstr ""
+
+#: app/content/special_model.py:146
+msgid "运行方式：本地客户端"
+msgstr ""
+
+#: app/content/special_model.py:149
+msgid "运行方式：{name}，需要本地客户端"
+msgstr ""
+
+#: app/content/special_model.py:151
+msgid "运行方式需要改成本地客户端"
+msgstr ""
+
+#: app/content/special_model.py:154
+msgid "游戏界面：触屏模式，需要电脑版界面"
+msgstr ""
+
+#: app/content/special_model.py:156
+msgid "游戏界面：电脑版"
+msgstr ""
+
+#: app/content/special_model.py:219
+msgid "已领完 · {date}"
+msgstr ""
+
+#: app/content/special_model.py:224
+msgid "上次 {date}"
+msgstr ""
+
+#: app/content/special_model.py:227
+msgid "还剩 {days} 天"
+msgstr ""
+
+#: app/content/special_model.py:227
+msgid "今天结束"
+msgstr ""
+
+#: app/main_window.py:829
+msgid "专项任务"
+msgstr ""
+
+#: app/overview/shortcut_dialog.py:30
+msgid "权杖"
+msgstr ""
+
+#: app/pages/special.py:58
+msgid "运行前须知"
+msgstr ""
+
+#: app/pages/special.py:157
+msgid "限时"
+msgstr ""
+
+#: app/pages/special.py:226
+msgid "筛选"
+msgstr ""
+
+#: app/pages/special.py:240
+msgid "已领完 · 已结束"
+msgstr ""
+
+#: app/pages/special.py:276
+msgid "{count} 项"
+msgstr ""
+
+#: app/pages/special.py:351
+msgid "标为已领完"
+msgstr ""
+
+#: app/pages/special.py:434
+msgid "限时 · {date} 截止"
+msgstr ""
+
+#: app/pages/special.py:437
+msgid "常驻"
+msgstr ""
+
+#: app/pages/special.py:440
+msgid "还没运行过"
+msgstr ""
+
+#: app/pages/special.py:443
+msgid "恢复到进行中"
+msgstr ""
+
+#: app/pages/special.py:452
+msgid "已标为已领完"
+msgstr ""
+
+#: app/pages/special.py:452
+msgid "它收到了列表最下面，想再运行时点开就行"
+msgstr ""
+
+#: app/pages/special.py:479
+msgid "奖励都领完了"
+msgstr ""
+
+#: app/pages/special.py:481
+msgid "新的专项任务上线后会出现在这里；已领完的在左边，随时能再跑一次。"
+msgstr ""
+
+#: app/special_interface.py:84
+msgid "去设置运行方式"
+msgstr ""
+
+#: app/special_interface.py:84
+msgid "完整说明"
+msgstr ""
+
+#: module/search/__init__.py:148
+msgid "还没领完"
+msgstr ""
+
+#: module/special_catalog.py:53
+msgid "1 号位放远程普攻角色"
+msgstr ""
+
+#: app/content/special_model.py:17
+msgid "上次完成"
+msgstr ""
+
+#: app/content/special_model.py:17
+msgid "上次已停止"
+msgstr ""
+
+#: app/content/special_model.py:17
+msgid "上次没完成"
+msgstr ""
+
+#: utils/tasks.py:15
+msgid "不可知域中途接管"
+msgstr ""
+
+#: module/search/setting_text.py:192
+msgid "击破"
+msgstr ""
+
+#: module/search/setting_text.py:192
+msgid "分形档案"
+msgstr ""
+
+#: app/content/special_model.py:28
+msgid "到了总时限，对局已保留"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "奖励领完后标记，任务会收到列表最下面"
+msgstr ""
+
+#: app/content/special_model.py:17
+msgid "已结束"
+msgstr ""
+
+#: app/content/special_model.py:17
+msgid "已领完"
+msgstr ""
+
+#: module/search/setting_text.py:192
+msgid "庸众集"
+msgstr ""
+
+#: app/special_interface.py:26
+msgid "庸众集按顺序挑战六关、跳过已打勾的关卡；难题、次数等设置只对分形档案生效。"
+msgstr ""
+
+#: module/special_catalog.py:53
+msgid "庸众集要先在游戏里完成「混沌涟漪」剧情"
+msgstr ""
+
+#: app/content/special_model.py:28
+msgid "开发模式下已停住，对局已保留"
+msgstr ""
+
+#: app/content/special_model.py:17
+msgid "当前不支持"
+msgstr ""
+
+#: app/content/special_model.py:26
+msgid "当前运行方式不支持"
+msgstr ""
+
+#: module/search/setting_text.py:192
+msgid "持续伤害"
+msgstr ""
+
+#: module/special_catalog.py:53
+msgid "按设置运行"
+msgstr ""
+
+#: module/content_pages.py:119
+msgid "时限与恢复"
+msgstr ""
+
+#: app/content/special_model.py:17
+msgid "未运行"
+msgstr ""
+
+#: utils/tasks.py:15
+msgid "模拟宇宙·不可知域"
+msgstr ""
+
+#: app/content/special_model.py:35
+msgid "没有完成"
+msgstr ""
+
+#: app/content/special_model.py:28
+msgid "没能继续，对局已保留"
+msgstr ""
+
+#: module/special_catalog.py:53
+msgid "游戏语言用简体中文"
+msgstr ""
+
+#: module/content_pages.py:117
+msgid "玩法与队伍"
+msgstr ""
+
+#: module/special_catalog.py:53
+msgid "用权杖构筑挑战分形档案和庸众集，领取一次性奖励。"
+msgstr ""
+
+#: module/search/setting_text.py:192
+msgid "终结技"
+msgstr ""
+
+#: app/content/special_model.py:28
+msgid "要先在游戏里完成「混沌涟漪」"
+msgstr ""
+
+#: module/search/setting_text.py:232
+msgid "运行限时活动和一次性玩法，奖励领完就不用再开。"
+msgstr ""
+
+#: module/search/setting_text.py:192
+msgid "追加攻击"
+msgstr ""
+
+#: app/special_interface.py:23
+msgid "限时活动和新玩法，奖励领完就不用再开。不加入完整运行，需要时单独运行。"
+msgstr ""
+
+#: module/content_pages.py:116
+msgid "领奖进度"
+msgstr ""
+
+#: app/content/special/unknowable.py:68
+msgid "直到达到通关次数，不占用异常重开次数；每局重新计时"
+msgstr ""
+
+#: app/content/special/unknowable.py:92
+msgid "单局时限"
+msgstr ""
+
+#: app/content/special/unknowable.py:93
+msgid "每局挑战的分钟数，0 表示不限时"
+msgstr ""
+
+#: app/content/tasks/currencywars.py:57
+msgid "启用局内自动推荐攻略阵容"
+msgstr ""
+
+#: app/content/tasks/currencywars.py:58
+msgid "当读取自动推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr ""
+
+#: module/automation/background_input.py:965
+msgid "转视角需临时切换游戏到前台"
+msgstr ""
+
+#: app/content/special_model.py:28
+msgid "到了单局时限，对局已保留"
+msgstr ""
+
+#: module/search/setting_text.py:3
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr ""

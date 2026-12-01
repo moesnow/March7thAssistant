@@ -31,6 +31,8 @@ AVAILABLE_TASKS = {
     "currencywarstemp": "货币战争中途接管",
     "divergentloop": "差分宇宙循环",
     "divergenttemp": "差分宇宙中途接管",
+    "unknowable": "模拟宇宙·不可知域",
+    "unknowabletemp": "不可知域中途接管",
     "universe_gui": "模拟宇宙原生界面",
     "fight_gui": "锄大地原生界面",
     "universe_update": "模拟宇宙更新",
@@ -56,6 +58,10 @@ def task_is_supported(task_id, config=None):
     backend = get_control_backend(config)
     if task_id == "adb_check":
         return backend == "adb"
+    if task_id in ("unknowable", "unknowabletemp"):
+        import sys
+        return (get_ui_profile(config).name == "pc_1080"
+                and (backend == "cloud" or sys.platform == "win32" and backend == "local"))
     if task_id == "app_update":
         from utils.desktop_twin import in_desktop_twin
 
@@ -107,6 +113,8 @@ PAUSABLE_TASKS = frozenset({
     "divergent",
     "divergentloop",
     "divergenttemp",
+    "unknowable",
+    "unknowabletemp",
     "fight",
     "universe",
     "forgottenhall",

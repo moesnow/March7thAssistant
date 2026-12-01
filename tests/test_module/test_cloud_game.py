@@ -221,7 +221,12 @@ class TestCloudGameWorkflowConnection(unittest.TestCase):
         self.browser(False)
         stale_driver, next_driver = self.driver(), self.driver()
         stale_driver.service.process.poll.return_value = None
-        stale_driver.execute_cdp_cmd.side_effect = WebDriverException("viewport unavailable")
+        def stale_command(command, arguments):
+            if command == "Emulation.setDeviceMetricsOverride":
+                raise WebDriverException("viewport unavailable")
+            return {"result": {"value": False}}
+
+        stale_driver.execute_cdp_cmd.side_effect = stale_command
 
         with patch("module.game.cloud.webdriver.Chrome", side_effect=[stale_driver, next_driver]) as connect:
             self.assertFalse(self.controller.connect_to_running_game())
@@ -230,7 +235,23 @@ class TestCloudGameWorkflowConnection(unittest.TestCase):
 
         self.assertEqual(connect.call_count, 2)
         stale_driver.service.process.terminate.assert_called_once_with()
-        next_driver.execute_cdp_cmd.assert_called_once()
+        next_driver.execute_cdp_cmd.assert_any_call("Emulation.setDeviceMetricsOverride", {
+            "width": 1920, "height": 1080, "deviceScaleFactor": 1, "mobile": False,
+        })
+        self.assertEqual(next_driver.execute_cdp_cmd.call_count, 2)
+        self.controller.close_all_m7a_browser.assert_not_called()
+
+    def test_existing_camera_state_is_read_when_attaching_to_the_browser(self):
+        self.browser(False)
+        for active in (False, True):
+            with self.subTest(active=active):
+                driver = self.driver()
+                driver.execute_cdp_cmd.side_effect = lambda command, arguments: (
+                    {"result": {"value": active}} if command == "Runtime.evaluate" else {})
+                self.controller.driver = None
+                with patch("module.game.cloud.webdriver.Chrome", return_value=driver):
+                    self.assertTrue(self.controller.connect_to_running_game())
+                self.assertIs(self.controller._relative_mouse_active, active)
         self.controller.close_all_m7a_browser.assert_not_called()
 
     def test_failed_player_probe_drops_stale_driver_before_next_attach(self):

@@ -7,6 +7,7 @@
 - **进阶使用**
   - [功能与设置详解](/assets/docs/Reference.md)
   - [流程编排](/assets/docs/Workflow.md)
+  - [模拟宇宙·不可知域](/assets/docs/Unknowable.md)
   - [AI 助手](/assets/docs/Agent.md)
   - [后台运行](/assets/docs/Background.md)
   - [桌面分身](/assets/docs/DesktopTwin.md)

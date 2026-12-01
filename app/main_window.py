@@ -23,6 +23,7 @@ from .tools_interface import ToolsInterface
 from .workflow_interface import WorkflowInterface
 from .setting_interface import SettingInterface
 from .task_interface import TaskInterface
+from .special_interface import SpecialInterface
 from .accounts_interface import AccountsInterface
 from .pages.nav_search import NavigationSearchBox
 from .content.run_controller import RunController
@@ -245,6 +246,7 @@ class MainWindow(FluentWindow):
     TASK_EXIT_DELAY_MS = 5000
     # 这些页面启动时先放占位页，取用时才真正构造（见 _lazy_interface）。
     taskInterface = _lazy_interface('taskInterface')
+    specialInterface = _lazy_interface('specialInterface')
     settingInterface = _lazy_interface('settingInterface')
     warpInterface = _lazy_interface('warpInterface')
     toolsInterface = _lazy_interface('toolsInterface')
@@ -689,6 +691,7 @@ class MainWindow(FluentWindow):
         # 而启动后只会显示总览。
         self._page_builders = {
             'taskInterface': lambda: TaskInterface(self),
+            'specialInterface': lambda: SpecialInterface(self),
             'settingInterface': lambda: SettingInterface(self),
             'warpInterface': lambda: WarpInterface(self),
             'toolsInterface': lambda: ToolsInterface(self),
@@ -743,7 +746,7 @@ class MainWindow(FluentWindow):
         # 构造成功后才摘除构建器：构造失败时下次访问仍会重试，不会把页面变成死键。
         self._page_builders.pop(name, None)
         page.setProperty('isStackedTransparent', False)
-        if self._desktop_twin_hosting and name in ('taskInterface', 'settingInterface',
+        if self._desktop_twin_hosting and name in ('taskInterface', 'specialInterface', 'settingInterface',
                                                     'workflowInterface', 'warpInterface'):
             # 桌面分身接管期间新建的页面同样要禁用，否则会出现可操作窗口期。
             page.setDisabled(True)
@@ -823,6 +826,7 @@ class MainWindow(FluentWindow):
         navigation.addWidget('searchBox', self.searchBox, self.openSearch, NavigationItemPosition.TOP)
         self.addSubInterface(self.homeInterface, FIF.HOME, tr('总览'))
         self._addLazySubInterface('taskInterface', FIF.CHECKBOX, tr('任务'), NavigationItemPosition.TOP)
+        self._addLazySubInterface('specialInterface', FIF.FLAG, tr('专项任务'), NavigationItemPosition.TOP)
         self.addSubInterface(self.logInterface, FIF.COMMAND_PROMPT, tr('运行'))
         self._addLazySubInterface('warpInterface', FIF.SHARE, tr('抽卡记录'), NavigationItemPosition.TOP)
         self._addLazySubInterface('toolsInterface', FIF.DEVELOPER_TOOLS, tr('工具箱'), NavigationItemPosition.TOP)
@@ -1115,6 +1119,12 @@ class MainWindow(FluentWindow):
         except Exception as exc:
             # 切账号后重建任务页失败不应该让绑定流程整体失败。
             log.warning(f'切换账号后刷新任务页失败：{type(exc).__name__}: {exc}')
+        special = self.builtPage('specialInterface')
+        if special is not None:
+            try:
+                special.rebuild(account_changed=True)
+            except Exception as exc:
+                log.warning(f'切换账号后刷新专项任务页失败：{type(exc).__name__}: {exc}')
         self.searchIndex.invalidate()
         self.homeInterface.model.request_refresh()
 
@@ -1184,7 +1194,7 @@ class MainWindow(FluentWindow):
         self.accountNavCard.setDisabled(active)
         for page in (self.homeInterface, self.builtPage('taskInterface'), self.builtPage('settingInterface'),
                      self.builtPage('workflowInterface'), self.builtPage('warpInterface'),
-                     self.accountsInterface):
+                     self.builtPage('specialInterface'), self.accountsInterface):
             if page is not None:
                 page.setDisabled(active)
         self.logInterface.setDesktopTwinHosting(active)
@@ -1302,7 +1312,8 @@ class MainWindow(FluentWindow):
         # 抽卡记录页的页头固定，统计和明细各自滚动、保留位置。
         self.warpInterface.retranslateUi()
         labels = {
-            'homeInterface': tr('总览'), 'taskInterface': tr('任务'), 'helpInterface': tr('帮助'),
+            'homeInterface': tr('总览'), 'taskInterface': tr('任务'), 'specialInterface': tr('专项任务'),
+            'helpInterface': tr('帮助'),
             'warpInterface': tr('抽卡记录'), 'toolsInterface': tr('工具箱'),
             'workflowInterface': tr('流程编排'), 'logInterface': tr('运行'),
             'settingInterface': tr('设置'), 'startGameButton': tr('启动游戏'), 'avatar': tr('赞赏'),
@@ -1317,6 +1328,9 @@ class MainWindow(FluentWindow):
         if self._search_popup is not None:
             self._search_popup.retranslateUi()
         self.taskInterface.rebuild()
+        special = self.builtPage('specialInterface')
+        if special is not None:
+            special.rebuild()
         self.accountsInterface.retranslateUi()
         for action, text in zip(self._tray_actions, [tr('显示主界面'), tr('完整运行'), tr('设置'), tr('退出')]):
             action.setText(text)
@@ -1503,6 +1517,9 @@ class MainWindow(FluentWindow):
             state = self.settingInterface.captureViewState()
             replacement = SettingInterface(self)
             self.taskInterface.rebuild()
+            special = self.builtPage('specialInterface')
+            if special is not None:
+                special.rebuild()
             self._replace_settings_interface(replacement, state)
             replacement = None
             if self._search_popup is not None and self._search_popup.isVisible():
