@@ -141,6 +141,15 @@ def test_power_summary_follows_the_order_of_use():
     assert cards.summary("power", cfg) == "体力计划 · 1 项"
 
 
+def test_currency_wars_summary_shows_mode_and_rank_difficulty():
+    cfg = _Config(**YAML(typ="safe").load(Path("assets/config/config.example.yaml")))
+    assert cards.summary("weekly_currencywars", cfg) == "超频博弈 · 最低职级"
+    cfg.currencywars_type, cfg.currencywars_rank_difficulty = "normal", "promotion_cap"
+    assert cards.summary("weekly_currencywars", cfg) == "标准博弈 · 晋升点封顶档"
+    cfg.currencywars_rank_difficulty = "unknown"
+    assert cards.summary("weekly_currencywars", cfg) == "标准博弈"
+
+
 @pytest.mark.parametrize("material,memory,expected", [
     (False, False, "检查实训活跃度"),
     (True, False, "合成材料"),
