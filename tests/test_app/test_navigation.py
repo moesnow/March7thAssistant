@@ -195,6 +195,9 @@ def test_every_settings_link_respects_visibility_and_highlights(host, qtbot):
             elif item.page in host.settingInterface.pages:
                 page = host.settingInterface.pages[item.page]
                 target = page.target(item)
+            elif item.page in host.specialInterface.pages:
+                page = host.specialInterface.pages[item.page]
+                target = host.specialInterface._target(page, item)
             else:
                 page = host.taskInterface.pages[item.page]
                 target = host.taskInterface._target(page, item)
