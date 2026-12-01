@@ -12914,6 +12914,18 @@ msgstr "按介面位置查詢每個頁面和設定的說明。"
 msgid "那刻夏（A820）"
 msgstr "那刻夏（A820）"
 
+#: app/content/tasks/currencywars.py:56
+msgid "启用局内自动推荐攻略阵容"
+msgstr "啟用局內自動推薦攻略陣容"
+
+#: module/search/setting_text.py:83
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr "啟用局內自動推薦攻略陣容，失敗時回退到所選貨幣戰爭策略陣容"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr "當自動讀取推薦陣容失敗時，會用你上面選的貨幣戰爭策略陣容"
+
 #: app/components/window_sidebar.py:47
 msgid "展开侧边栏"
 msgstr "展開側邊欄"

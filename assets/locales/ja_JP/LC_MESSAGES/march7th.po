@@ -13021,6 +13021,18 @@ msgstr "画面の配置順に、各ページと設定の説明を探せます。
 msgid "那刻夏（A820）"
 msgstr "アナイクス（A820）"
 
+#: app/content/tasks/currencywars.py:56
+msgid "启用局内自动推荐攻略阵容"
+msgstr "対局内のおすすめ編成自動読み込みを有効にする"
+
+#: module/search/setting_text.py:83
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr "対局内のおすすめ編成自動読み込みを有効にする。失敗時は選択した貨幣戦争ストラテジーにフォールバック"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr "おすすめ編成の自動読み込みに失敗した場合、上記で選択した貨幣戦争ストラテジーを使用します"
+
 #: app/components/window_sidebar.py:47
 msgid "展开侧边栏"
 msgstr "サイドバーを展開"

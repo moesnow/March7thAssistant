@@ -55,7 +55,7 @@ def build(host):
     host.currencywarsInmatchGuideCard = SwitchSettingCard1(
         UiIcon.OPTIONS,
         tr('启用局内自动推荐攻略阵容'),
-        tr('当读取自动推荐阵容失败时，会用你上面选的货币战争策略阵容'),
+        tr('当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容'),
         "currencywars_inmatch_guide",
         parent=host.card_parent,
     )
