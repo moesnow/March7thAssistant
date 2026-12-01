@@ -198,7 +198,7 @@ PC_TASK_HANDLERS = {
     "currencywarsloop": "CurrencyWars.return_value.start",
     "currencywarstemp": "CurrencyWars.return_value.start",
     "divergentloop": "DivergentUniverse.return_value.start",
-    "divergenttemp": "DivergentUniverse.return_value.loop",
+    "divergenttemp": "DivergentUniverse.return_value.start",
     "unknowable": "UnknowableDomain.return_value.start",
     "unknowabletemp": "UnknowableDomain.return_value.start",
     "universe_gui": "Universe.gui",
@@ -240,7 +240,7 @@ def test_pc_command_dispatches_to_expected_handler(runner, action):
         handler.assert_called_once_with("memoryofchaos" if action == "forgottenhall" else action)
     if action == "universe":
         handler.assert_called_once_with(category="universe")
-    if action in ("currencywarstemp", "unknowabletemp"):
+    if action in ("currencywarstemp", "divergenttemp", "unknowabletemp"):
         handler.assert_called_once_with(resume=True)
     runner.publish_status.assert_not_called()
 
@@ -969,14 +969,14 @@ def test_divergent_takeover_retains_browser_start_and_forced_window_switch(
     runner.cloud_game.start_game_process.side_effect = calls.start_browser
     runner.game.switch_to_game.side_effect = game.switch_to_game
     controller.switch_to_game.side_effect = calls.switch_window
-    runner.DivergentUniverse.return_value.loop.side_effect = calls.play
+    runner.DivergentUniverse.return_value.start.side_effect = calls.play
 
     record = run_currency_wars_cli(runner, "divergenttemp")
 
     assert record["exit_code"] == (EXIT_OK if browser_started else EXIT_FAILED)
     expected = [("start_browser", (), {})] if backend == "cloud" else []
     if browser_started:
-        expected += [("switch_window", (), {"force": True}), ("play", (), {})]
+        expected += [("switch_window", (), {"force": True}), ("play", (), {"resume": True})]
     assert calls.mock_calls == expected
     runner.game.prepare_local_takeover.assert_not_called()
     runner.game.connect_to_running_cloud_game.assert_not_called()

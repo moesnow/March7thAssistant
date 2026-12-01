@@ -64,9 +64,10 @@ class DivergentUniverse:
         cfg.set_values(values)
         return counts
 
-    def start(self, universe_type: Optional[Literal["normal", "cycle"]] = None) -> bool:
-        log.hr('准备差分宇宙', '0')
-        success = self.run(universe_type)
+    def start(self, universe_type: Optional[Literal["normal", "cycle"]] = None, *, resume: bool = False) -> bool:
+        log.hr('接管差分宇宙' if resume else '准备差分宇宙', '0')
+        # 中途接管只是不重新开局：打完和运行一次一样领奖、核对本周积分。
+        success = self.loop() if resume else self.run(universe_type)
         if success:
             Base.send_notification_with_screenshot("差分宇宙已完成", NotificationLevel.ALL, self.screenshot)
             self.screenshot = None
