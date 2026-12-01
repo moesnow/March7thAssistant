@@ -2,6 +2,7 @@ package org.march7th.deviceservice.core;
 
 import android.os.SystemClock;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.march7th.deviceservice.protocol.FrameSequencer;
@@ -23,6 +24,8 @@ final class Watchdog {
         String packageName;
         /** 游戏主 Activity 的完整类名，可由后续成功的同包 launch 补齐。 */
         volatile String mainActivity;
+        /** 同一个 App 的其他正常页面，例如云游戏大厅和串流页。登录 SDK 不在其中。 */
+        final java.util.Set<String> mainActivities = new java.util.HashSet<>();
         /** 目标屏；-1 表示跟随当前的虚拟屏。 */
         int displayId = -1;
         int intervalMs = 500;
@@ -55,6 +58,19 @@ final class Watchdog {
                 String activity = request.optString("main_activity", "").trim();
                 if (!activity.isEmpty()) {
                     config.mainActivity = expandActivity(config.packageName, activity);
+                }
+            }
+            if (request.has("main_activities")) {
+                JSONArray activities = request.optJSONArray("main_activities");
+                if (activities == null || activities.length() > 16 || config.mainActivity == null) {
+                    throw new CommandException(Protocol.E_BAD_REQUEST, "main_activities needs main_activity and an array of at most 16 activities");
+                }
+                for (int i = 0; i < activities.length(); i++) {
+                    Object value = activities.opt(i);
+                    if (!(value instanceof String) || !((String) value).matches("[A-Za-z0-9_.$]+")) {
+                        throw new CommandException(Protocol.E_BAD_REQUEST, "invalid main activity");
+                    }
+                    config.mainActivities.add(expandActivity(config.packageName, (String) value));
                 }
             }
             if (request.has("display_id")) {
@@ -411,7 +427,7 @@ final class Watchdog {
         String mainActivity = config.mainActivity;
         return mainActivity != null && entry.topActivity != null
                 && entry.topActivity.startsWith(config.packageName + "/")
-                && mainActivity.equals(entry.topActivityClass());
+                && (mainActivity.equals(entry.topActivityClass()) || config.mainActivities.contains(entry.topActivityClass()));
     }
 
     private boolean isSdkWindow(StackEntry entry) {
