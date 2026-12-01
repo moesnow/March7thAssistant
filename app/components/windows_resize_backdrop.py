@@ -81,8 +81,13 @@ def capture_backdrop(window, hwnd, image):
 
 
 def paint_backdrop(painter, image, width, height):
-    # 固定右侧的屏幕坐标；向左拉宽时仅延伸原背景的最左一列。
-    inset = width - image.width()
-    if inset > 0:
-        painter.drawImage(QRect(0, 0, inset, height), image, QRect(0, 0, 1, image.height()))
-    painter.drawImage(QRect(inset, 0, image.width(), height), image)
+    if image.width() == image.height() == 1:
+        painter.fillRect(0, 0, width, height, image.pixelColor(0, 0))
+        return
+    # 窗口每次只沿一个方向缩放。原背景锚定在右下角，新露出的区域延伸首行或首列。
+    x, y = width - image.width(), height - image.height()
+    if x > 0:
+        painter.drawImage(QRect(0, 0, x, height), image, QRect(0, 0, 1, image.height()))
+    if y > 0:
+        painter.drawImage(QRect(0, 0, width, y), image, QRect(0, 0, image.width(), 1))
+    painter.drawImage(x, y, image)

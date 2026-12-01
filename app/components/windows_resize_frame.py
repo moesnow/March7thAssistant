@@ -27,13 +27,13 @@ _create_dib.restype = wintypes.HBITMAP
 
 
 class _Surface:
-    """Qt 直接画进 Windows 要显示的位图。宽度留有余量，连续拉宽时复用同一块内存。"""
+    """Qt 直接画进 Windows 要显示的位图，连续拉宽或拉高时复用内存。"""
 
     def __init__(self, width, height):
         self.width = (width + 511) // 512 * 512
-        self.height = height
+        self.height = (height + 127) // 128 * 128
         stride = self.width * 4
-        header = _BitmapInfoHeader(ctypes.sizeof(_BitmapInfoHeader), self.width, -height, 1, 32)
+        header = _BitmapInfoHeader(ctypes.sizeof(_BitmapInfoHeader), self.width, -self.height, 1, 32)
         bits = ctypes.c_void_p()
         with ExitStack() as resources:
             bitmap = _create_dib(None, ctypes.byref(header), 0, ctypes.byref(bits), None, 0)
@@ -44,8 +44,8 @@ class _Surface:
             resources.callback(gui.DeleteDC, self.dc)
             previous = gui.SelectObject(self.dc, bitmap)
             resources.callback(gui.SelectObject, self.dc, previous)
-            self.memory = (ctypes.c_ubyte * (stride * height)).from_address(bits.value)
-            self.image = QImage(self.memory, self.width, height, stride, QImage.Format.Format_RGB32)
+            self.memory = (ctypes.c_ubyte * (stride * self.height)).from_address(bits.value)
+            self.image = QImage(self.memory, self.width, self.height, stride, QImage.Format.Format_RGB32)
             if self.image.isNull():
                 raise MemoryError("Cannot create resize surface")
             self.resources = resources.pop_all()
@@ -76,7 +76,7 @@ class ResizeFrame:
     def __init__(self, window):
         self.window = window
         self.hwnd = int(window.winId())
-        self.right, self.top = gui.ClientToScreen(self.hwnd, (gui.GetClientRect(self.hwnd)[2], 0))
+        self.right, self.bottom = gui.ClientToScreen(self.hwnd, gui.GetClientRect(self.hwnd)[2:])
         self.surface = self.backdrop = None
         flags = wc.WS_EX_LAYERED | wc.WS_EX_TRANSPARENT | wc.WS_EX_TOOLWINDOW | wc.WS_EX_NOACTIVATE
         self.layer = gui.CreateWindowEx(flags, 'STATIC', '', wc.WS_POPUP, 0, 0, 0, 0, self.hwnd, 0, 0, None)
@@ -96,7 +96,7 @@ class ResizeFrame:
                 raise RuntimeError("Window has no drawable frame")
             if self.backdrop is None:
                 self.backdrop = capture_backdrop(self.window, self.hwnd, image)
-            if self.surface is None or width > self.surface.width or height != self.surface.height:
+            if self.surface is None or width > self.surface.width or height > self.surface.height:
                 replacement = _Surface(width, height)
                 if self.surface:
                     self.surface.close()
@@ -107,7 +107,7 @@ class ResizeFrame:
                 paint_backdrop(painter, self.backdrop, width, height)
                 painter.drawImage(area, image, area)
 
-        gui.UpdateLayeredWindow(self.layer, 0, (self.right - width, self.top), (width, height),
+        gui.UpdateLayeredWindow(self.layer, 0, (self.right - width, self.bottom - height), (width, height),
                                 self.surface.dc, (0, 0), 0, (0, 0, 255, 0), wc.ULW_OPAQUE)
 
     def flush_window(self):

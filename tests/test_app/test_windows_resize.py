@@ -1,4 +1,4 @@
-"""左边缘拖动只更新变化的宽度，取消、丢失捕获和正常松手都必须清理原生预览。"""
+"""拖动左边缘或上边缘时固定对侧，结束和取消时清理原生预览。"""
 import ctypes
 import sys
 from types import SimpleNamespace
@@ -22,9 +22,9 @@ from app.components import windows_resize_backdrop as backdrop
 from app.components import windows_resize_frame as frame
 
 
-def send(window, message, key=0, *, x=0):
+def send(window, message, key=0, *, x=0, y=0):
     msg = MSG(hWnd=42, message=message, wParam=key)
-    msg.pt.x = x
+    msg.pt.x, msg.pt.y = x, y
     return resize.handle_resize_message(window, ctypes.addressof(msg))
 
 
@@ -34,11 +34,16 @@ def session(qtbot, monkeypatch):
     qtbot.addWidget(window)
     window.setMinimumWidth(550)
     window.setMaximumWidth(700)
+    window.setMinimumHeight(420)
+    window.setMaximumHeight(560)
     window.setGeometry(QRect(120, 70, 600, 480))
     monkeypatch.setattr(window, 'devicePixelRatioF', lambda: 1.5)
-    state = SimpleNamespace(x=-100, capture=0)
-    monkeypatch.setattr(resize.win32api, 'GetCursorPos', lambda: (state.x, 0))
-    monkeypatch.setattr(resize.win32api, 'GetAsyncKeyState', lambda key: -1 if key == wc.VK_LBUTTON else 0)
+    state = SimpleNamespace(x=-100, y=-80, capture=0, pressed_button=wc.VK_LBUTTON)
+    mouse = Mock(spec=resize.win32api)
+    mouse.GetCursorPos.side_effect = lambda: (state.x, state.y)
+    mouse.GetAsyncKeyState.side_effect = lambda key: -1 if key == state.pressed_button else 0
+    mouse.GetSystemMetrics.return_value = 0
+    monkeypatch.setattr(resize, 'win32api', mouse)
     monkeypatch.setattr(resize.gui, 'SetCapture', lambda hwnd: setattr(state, 'capture', hwnd))
     monkeypatch.setattr(resize.gui, 'GetCapture', lambda: state.capture)
 
@@ -52,10 +57,30 @@ def session(qtbot, monkeypatch):
     return window, state, preview
 
 
+@pytest.mark.parametrize('edge', [wc.HTLEFT, wc.HTTOP])
+def test_swapped_primary_button_keeps_dragging_until_physical_right_release(session, edge):
+    window, state, preview = session
+    resize.win32api.GetSystemMetrics.return_value = 1
+    state.pressed_button = wc.VK_RBUTTON
+    assert send(window, wc.WM_NCLBUTTONDOWN, edge)
+    state.x -= 30
+    state.y -= 30
+    assert send(window, wc.WM_MOUSEMOVE)
+    assert state.capture == 42
+    preview.draw.assert_called_once()
+
+    # 即使物理左键仍按着，轮询也应在主键松开后结束拖动。
+    state.pressed_button = wc.VK_LBUTTON
+    window._edge_drag.timer.timeout.emit()
+    assert state.capture == 0 and window._edge_drag is None
+    preview.close.assert_called_once()
+    resize.win32api.GetSystemMetrics.assert_called_once_with(wc.SM_SWAPBUTTON)
+
+
 def test_left_drag_tracks_latest_pointer_and_clamps_width(session):
     window, state, preview = session
     origin = window.geometry()
-    for edge in (wc.HTRIGHT, wc.HTTOPLEFT, wc.HTBOTTOMLEFT):
+    for edge in (wc.HTRIGHT, wc.HTBOTTOM, wc.HTTOPLEFT, wc.HTTOPRIGHT, wc.HTBOTTOMLEFT, wc.HTBOTTOMRIGHT):
         assert not send(window, wc.WM_NCLBUTTONDOWN, edge)
     assert send(window, wc.WM_NCLBUTTONDOWN, wc.HTLEFT)
     state.x -= 300
@@ -69,18 +94,40 @@ def test_left_drag_tracks_latest_pointer_and_clamps_width(session):
     assert window.width() == 550
     assert window.geometry().right() == origin.right()
     assert state.capture == 0
-    assert window._left_edge_drag is None
+    assert window._edge_drag is None
     preview.close.assert_called_once()
 
 
-@pytest.mark.parametrize('message', [wc.WM_KEYDOWN, wc.WM_CAPTURECHANGED, wc.WM_CANCELMODE])
-def test_cancel_restores_geometry_and_preserves_new_mouse_owner(session, message):
+def test_top_drag_anchors_bottom_and_uses_release_height(session):
     window, state, preview = session
     origin = window.geometry()
-    send(window, wc.WM_NCLBUTTONDOWN, wc.HTLEFT)
-    state.x -= 45
+    assert send(window, wc.WM_NCLBUTTONDOWN, wc.HTTOP)
+    state.x += 75  # 斜向移动鼠标也只改变高度。
+    state.y -= 45
     send(window, wc.WM_MOUSEMOVE)
-    assert window.width() == origin.width() + 30
+    assert window.geometry() == origin.adjusted(0, -30, 0, 0)
+    state.y -= 300
+    send(window, wc.WM_MOUSEMOVE)
+    assert window.height() == window.maximumHeight()
+    assert window.geometry().bottomLeft() == origin.bottomLeft()
+    send(window, wc.WM_MOUSEMOVE)
+    assert preview.draw.call_count == 2
+    assert send(window, wc.WM_LBUTTONUP, x=state.x, y=90)
+    assert window.geometry() == origin.adjusted(0, origin.height() - window.minimumHeight(), 0, 0)
+    assert window._edge_drag is None and state.capture == 0
+    preview.close.assert_called_once()
+
+
+@pytest.mark.parametrize('edge', [wc.HTLEFT, wc.HTTOP])
+@pytest.mark.parametrize('message', [wc.WM_KEYDOWN, wc.WM_CAPTURECHANGED, wc.WM_CANCELMODE])
+def test_cancel_restores_geometry_and_preserves_new_mouse_owner(session, message, edge):
+    window, state, preview = session
+    origin = window.geometry()
+    send(window, wc.WM_NCLBUTTONDOWN, edge)
+    state.x -= 45
+    state.y -= 45
+    send(window, wc.WM_MOUSEMOVE)
+    assert window.geometry() != origin
     if message == wc.WM_CAPTURECHANGED:
         state.capture = 99
     send(window, message, wc.VK_ESCAPE)
@@ -89,18 +136,33 @@ def test_cancel_restores_geometry_and_preserves_new_mouse_owner(session, message
     preview.close.assert_called_once()
 
 
-def test_preview_failure_falls_back_to_resizing(session):
+@pytest.mark.parametrize('edge', [wc.HTLEFT, wc.HTTOP])
+def test_preview_failure_falls_back_to_resizing(session, edge):
     window, state, preview = session
     preview.draw.side_effect = MemoryError()
-    send(window, wc.WM_NCLBUTTONDOWN, wc.HTLEFT)
+    send(window, wc.WM_NCLBUTTONDOWN, edge)
     state.x -= 30
+    state.y -= 30
     send(window, wc.WM_MOUSEMOVE)
     state.x -= 30
+    state.y -= 30
     send(window, wc.WM_MOUSEMOVE)
-    assert window.width() == 640
-    send(window, wc.WM_LBUTTONUP, x=state.x)
+    assert window.size().toTuple() == ((640, 480) if edge == wc.HTLEFT else (600, 520))
+    send(window, wc.WM_LBUTTONUP, x=state.x, y=state.y)
     preview.close.assert_called_once()
     assert state.capture == 0
+
+
+@pytest.mark.parametrize(('message', 'key'), [(resize.WM_DPICHANGED, 0), (wc.WM_SIZE, wc.SIZE_MINIMIZED)])
+def test_top_drag_releases_preview_before_system_state_changes(session, message, key):
+    window, state, preview = session
+    assert send(window, wc.WM_NCLBUTTONDOWN, wc.HTTOP)
+    state.y -= 30
+    send(window, wc.WM_MOUSEMOVE)
+    assert not send(window, message, key)
+    assert state.capture == 0 and window._edge_drag is None
+    preview.flush_window.assert_not_called()
+    preview.close.assert_called_once()
 
 
 def test_backdrop_ignores_opaque_controls_and_other_windows(monkeypatch):
@@ -134,3 +196,17 @@ def test_backdrop_ignores_opaque_controls_and_other_windows(monkeypatch):
     texture = backdrop.capture_backdrop(window, 42, foreground)
     for x, y in ((20, 20), (60, 20), (20, 60), (60, 60)):
         assert texture.pixelColor(x, y).getRgb() == (60, 100, 140, 255)
+
+
+@pytest.mark.parametrize('height', [2, 6])
+def test_top_drag_keeps_backdrop_rows_at_their_screen_positions(height):
+    texture = QImage(2, 4, QImage.Format.Format_RGB32)
+    for y, color in enumerate(('red', 'green', 'blue', 'yellow')):
+        for x in range(texture.width()):
+            texture.setPixelColor(x, y, QColor(color))
+    output = QImage(texture.width(), height, texture.format())
+    with QPainter(output) as painter:
+        backdrop.paint_backdrop(painter, texture, output.width(), height)
+    for y in range(height):
+        source_y = max(0, y + texture.height() - height)
+        assert output.pixelColor(1, y) == texture.pixelColor(1, source_y)
