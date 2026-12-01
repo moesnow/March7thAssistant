@@ -72,6 +72,15 @@ class SpecialPage(PageScrollArea):
         for view in self.views.values():
             view.refresh()
 
+    def resizeEvent(self, event):
+        # 视口变了（含竖向滚动条出现或消失）就重新给页头排版。
+        super().resizeEvent(event)
+        self._fitHeader()
+
+    def _fitHeader(self):
+        margins = self.vBoxLayout.contentsMargins()
+        self.header.fitWidth(self.viewport().width() - margins.left() - margins.right())
+
     def _failed(self):
         return any(check.state == "fail" for check in self.interface.model.checks(self.task.id))
 
@@ -79,6 +88,7 @@ class SpecialPage(PageScrollArea):
         model = self.interface.model
         try:
             self.header.refresh()
+            self._fitHeader()  # 状态胶囊的文字变了，宽版需要的宽度也跟着变
             checks = model.checks(self.task.id)
             failed = any(check.state == "fail" for check in checks)
             action = tr("去设置运行方式") if failed else tr("完整说明") if self.task.doc else ""

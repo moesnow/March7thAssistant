@@ -90,6 +90,25 @@ def test_kitchen_shows_its_deadline_and_has_no_settings(window, clock, monkeypat
     assert not row.tag.isHidden() and row.statusLabel.fullText() == "还剩 1 天 · 还没运行过"
 
 
+def test_header_follows_the_page_width_and_never_overflows(window, clock):
+    window.stackedWidget.setAnimationEnabled(False)
+    window.resize(1100, 760)
+    assert window.navigate("special:kitchen")
+    QApplication.processEvents()
+    page = window.specialInterface.pages["kitchen"]
+    header = page.header
+    # 按视口宽度排版：放不下就把按钮挪到说明下面，页面不比视口宽，右边不会被裁掉。
+    room = page.viewport().width() - 12
+    assert header._narrow == (room < header._wideWidth())
+    assert page.view.width() <= page.viewport().width()
+    # 变回宽版要多留一点，免得在界线附近来回切换。
+    wide = header._wideWidth()
+    for width, narrow in ((wide - 1, True), (wide, True), (wide + header.WIDE_MARGIN, False), (wide, False),
+                          (wide - 1, True)):
+        header.fitWidth(width)
+        assert header._narrow == narrow, width
+
+
 def test_marking_done_moves_the_task_and_can_be_undone(editable, clock):
     from app.special_interface import SpecialInterface
     page = editable.specialInterface
