@@ -1,9 +1,10 @@
-"""固定宽度的主窗口侧栏，通过中线上的主题按钮收放。"""
+"""固定宽度的主窗口侧栏，鼠标靠近时显示用于收放的花饰。"""
 from contextlib import ExitStack
 
-from PySide6.QtCore import (QAbstractAnimation, QCoreApplication, QEasingCurve, QEvent, QObject, QSignalBlocker,
-                            Signal, QSize, Qt, QTimer, QVariantAnimation)
-from PySide6.QtGui import QIcon, QMouseEvent
+from PySide6.QtCore import (QAbstractAnimation, QCoreApplication, QEasingCurve, QEvent, QObject, QPropertyAnimation,
+                            QSignalBlocker, Signal, QSize, Qt, QTimer, QVariantAnimation)
+from PySide6.QtGui import QCursor, QIcon, QMouseEvent
+from PySide6.QtWidgets import QGraphicsOpacityEffect
 from qfluentwidgets import NavigationTreeWidget, ToolButton, ToolTipFilter, setCustomStyleSheet
 
 from app.components.sidebar_frame import hold_sidebar_frame
@@ -49,6 +50,8 @@ class WindowSidebar(QObject):
         self._pageBounds = None
         self._frame = ExitStack()
         self._flowerPressed = False
+        self._pointer = None
+        self._keyboardFocus = False
         self.navigation.panel.expandAni.setDuration(0)
         self.navigation.setCollapsible(False)
 
@@ -66,15 +69,26 @@ class WindowSidebar(QObject):
         setCustomStyleSheet(self.button, button_style('#fdfdfd', '#f6f6f6', '#f0f0f0'),
                            button_style('#373737', '#404040', '#323232'))
         self.button.clicked.connect(self.toggle)
+        self.opacity = QGraphicsOpacityEffect(self.button)
+        self.opacity.setOpacity(0)
+        self.button.setGraphicsEffect(self.opacity)
+        self.fade = QPropertyAnimation(self.opacity, b'opacity', self)
+        self.fade.setDuration(140)
+        self.fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.animation = QVariantAnimation(self)
         self.animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self.animation.valueChanged.connect(self._layoutAtWidth)
         self.animation.finished.connect(self._finishSlide)
+        self.button.installEventFilter(self)
+        self.navigation.panel.scrollArea.installEventFilter(self)
         window.installEventFilter(self)
         self._watchWindowHandle()
         self._setWidth(initial_width)
         self.retranslateUi()
         self.button.show()
+        if window.underMouse():
+            self._pointer = QCursor.pos()
+            self._updateVisibility()
 
     def retranslateUi(self):
         compact = self.targetWidth == COMPACT_WIDTH
@@ -85,8 +99,33 @@ class WindowSidebar(QObject):
         self.button.setToolTip(label)
 
     def positionButton(self):
-        self.button.move(self.navigation.width() - self.button.width() // 2,
-                         (self.window.height() - self.button.height()) // 2)
+        # 上下导航组之间的弹性区域随窗口高度和导航行布局一起变化。
+        gap = self.navigation.panel.scrollArea
+        y = gap.mapTo(self.window, gap.rect().center()).y() - self.button.rect().center().y()
+        x = self.navigation.width()
+        if gap.height() >= self.button.height():
+            x -= self.button.width() // 2
+        self.button.move(x, y)
+
+    def _updateVisibility(self, *, sliding=False):
+        if sliding or self.animation.state() != QAbstractAnimation.State.Stopped:
+            self.fade.stop()
+            self.opacity.setOpacity(1)
+            return
+        pos = self.window.mapFromGlobal(self._pointer) if self._pointer is not None else None
+        near = pos is not None and self.window.rect().contains(pos) and pos.x() <= self.button.geometry().right() + 8
+        target = float(near or self._keyboardFocus)
+        if self.fade.state() == QAbstractAnimation.State.Running and self.fade.endValue() == target:
+            return
+        self.fade.stop()
+        if self.opacity.opacity() == target:
+            return
+        if not style.animations_enabled():
+            self.opacity.setOpacity(target)
+            return
+        self.fade.setStartValue(self.opacity.opacity())
+        self.fade.setEndValue(target)
+        self.fade.start()
 
     def _setWidth(self, width):
         panel = self.navigation.panel
@@ -117,7 +156,8 @@ class WindowSidebar(QObject):
         window = self.window
         if self.navigation.width() != width:
             self._setWidth(width)
-        if window.isMaximized() or window.isFullScreen() or window.isMinimized():
+        if self._pageBounds is None or window.isMaximized() or window.isFullScreen() or window.isMinimized():
+            window.hBoxLayout.activate()
             return
         target = self._pageBounds.adjusted(-width, 0, 0, 0)
         minimum = self.minimumPageWidth + width
@@ -134,17 +174,16 @@ class WindowSidebar(QObject):
         finally:
             self._pageBounds = None
             self._frame.close()
+        self._updateVisibility()
         self.settled.emit()
 
     def toggle(self):
         self.animation.stop()
         window = self.window
-        if self._pageBounds is None:
+        self._updateVisibility(sliding=True)
+        if self._pageBounds is None and not (window.isMaximized() or window.isFullScreen() or window.isMinimized()):
             self._pageBounds = window.geometry().adjusted(self.navigation.width(), 0, 0, 0)
             self._frame.enter_context(hold_sidebar_frame(window))
-            if window.isMaximized() or window.isFullScreen():
-                window.showNormal()
-                self._layoutAtWidth(self.navigation.width())
         self.targetWidth = COMPACT_WIDTH if self.targetWidth == EXPANDED_WIDTH else EXPANDED_WIDTH
         self.retranslateUi()
         distance = abs(self.targetWidth - self.navigation.width())
@@ -192,20 +231,43 @@ class WindowSidebar(QObject):
         return True
 
     def eventFilter(self, watched, event):
+        kind = event.type()
+        if watched is self.navigation.panel.scrollArea:
+            if kind in (QEvent.Type.Move, QEvent.Type.Resize):
+                self.positionButton()
+            return False
+        if watched is self.button:
+            if kind == QEvent.Type.FocusIn:
+                self._keyboardFocus = event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
+                                                         Qt.FocusReason.ShortcutFocusReason)
+                self._updateVisibility()
+            elif kind in (QEvent.Type.FocusOut, QEvent.Type.MouseButtonPress):
+                self._keyboardFocus = False
+                self._updateVisibility()
+            return False
         if watched is not self.window:
+            if kind in (QEvent.Type.Enter, QEvent.Type.MouseMove):
+                self._pointer = event.globalPosition().toPoint()
+                self._updateVisibility()
+            elif kind == QEvent.Type.Leave:
+                self._pointer = None
+                self._updateVisibility()
             return self._routeFlowerClick(event)
-        if event.type() == QEvent.Type.WinIdChange:
+        if kind == QEvent.Type.WinIdChange:
             # 从托盘启动时，原生窗口可能直到首次显示才创建。
             self._watchWindowHandle()
-        if event.type() in (QEvent.Type.NonClientAreaMouseButtonPress, QEvent.Type.WindowStateChange,
-                            QEvent.Type.WindowDeactivate, QEvent.Type.Hide):
+        if kind in (QEvent.Type.Show, QEvent.Type.Hide):
+            self._pointer = QCursor.pos() if kind == QEvent.Type.Show and self.window.underMouse() else None
+            self._updateVisibility()
+        if kind in (QEvent.Type.NonClientAreaMouseButtonPress, QEvent.Type.WindowStateChange,
+                    QEvent.Type.WindowDeactivate, QEvent.Type.Hide):
             if self._flowerPressed:
                 self._flowerPressed = False
                 self.button.setDown(False)
             if self.animation.state() == QAbstractAnimation.State.Running:
                 self.animation.stop()
                 self._finishSlide()
-        if event.type() == QEvent.Type.WindowStateChange:
+        if kind == QEvent.Type.WindowStateChange:
             if self.window.isMaximized() or self.window.isFullScreen():
                 self.window.setMinimumWidth(0)
             else:

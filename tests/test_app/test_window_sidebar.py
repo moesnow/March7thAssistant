@@ -175,18 +175,79 @@ def test_maximizing_preserves_normal_size_and_sidebar(window, qtbot):
     assert window.navigationInterface.panel.isCollapsed()
 
 
-def test_toggle_from_maximized_only_removes_sidebar_width(window, qtbot):
-    window.showMaximized()
+@pytest.mark.parametrize('state', [Qt.WindowState.WindowMaximized, Qt.WindowState.WindowFullScreen])
+def test_toggle_in_fixed_window_state_only_resizes_page(window, qtbot, state, monkeypatch):
+    from app.components import window_sidebar
+
+    monkeypatch.setattr(window_sidebar, 'hold_sidebar_frame', lambda *_: pytest.fail('固定窗口应实时布局页面'))
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
+    normal = window.geometry()
+    window.setWindowState(state)
     QApplication.processEvents()
-    page_width = window.stackedWidget.width()
-    height = window.height()
-    qtbot.mouseClick(window.sidebar.button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(window.navigationInterface.panel.isCollapsed)
-    assert not window.isMaximized()
-    assert window.navigationInterface.width() == COMPACT_WIDTH
-    assert window.width() == page_width + COMPACT_WIDTH
-    assert window.minimumWidth() == window.sidebar.minimumPageWidth + COMPACT_WIDTH
-    assert (window.stackedWidget.width(), window.height()) == (page_width, height)
+    fixed = window.geometry()
+    sidebar = window.sidebar
+    for width in (COMPACT_WIDTH, EXPANDED_WIDTH, COMPACT_WIDTH):
+        qtbot.mouseClick(sidebar.button, Qt.MouseButton.LeftButton)
+        for fraction in (0.5, 1):
+            sidebar.animation.setCurrentTime(round(sidebar.animation.duration() * fraction))
+            assert window.windowState() & state
+            assert window.geometry() == fixed
+            assert window.stackedWidget.width() == fixed.width() - sidebar.navigation.width()
+        values, = cfg.set_values.call_args.args
+        assert sidebar.navigation.width() == values['window_sidebar_width'] == width
+        assert not {'window_width', 'window_height', 'window_x', 'window_y'} & values.keys()
+    window.showNormal()
+    qtbot.waitUntil(lambda: window.minimumWidth() == sidebar.minimumPageWidth + COMPACT_WIDTH)
+    assert window.geometry() == normal
+
+
+def test_flower_stays_in_gap_as_window_and_sidebar_resize(window, qtbot):
+    sidebar = window.sidebar
+    nav = sidebar.navigation
+    for height in (window.minimumHeight(), window.minimumHeight() + 100):
+        window.resize(window.width(), height)
+        for _ in range(2):
+            with qtbot.waitSignal(sidebar.settled):
+                sidebar.button.click()
+            help_row, start_row = nav.widget('helpInterface'), nav.widget('startGameButton')
+            top = help_row.mapTo(window, QPoint(0, help_row.height())).y()
+            bottom = start_row.mapTo(window, QPoint()).y()
+            flower = sidebar.button.geometry()
+            assert abs(flower.center().y() - (top + bottom) // 2) <= 1
+            if bottom - top >= flower.height():
+                assert top <= flower.top() < flower.bottom() < bottom
+                assert abs(flower.center().x() - nav.width()) <= 1
+
+
+def test_flower_fades_on_hover_and_stays_visible_during_slide(window, qtbot, monkeypatch):
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
+    sidebar = window.sidebar
+    handle = window.windowHandle()
+    row = sidebar.navigation.widget('helpInterface')
+    page = QPoint(sidebar.navigation.width() + 100, row.mapTo(window, QPoint()).y())
+    qtbot.mouseMove(handle, page)
+    qtbot.waitUntil(lambda: sidebar.opacity.opacity() == 0)
+    for pos in (row.mapTo(window, row.rect().center()), QPoint(sidebar.navigation.width() + 10, page.y())):
+        qtbot.mouseMove(handle, pos)
+        qtbot.waitUntil(lambda: 0 < sidebar.opacity.opacity() < 1)
+        qtbot.waitUntil(lambda: sidebar.opacity.opacity() == 1)
+        qtbot.mouseMove(handle, page)
+        qtbot.waitUntil(lambda: 0 < sidebar.opacity.opacity() < 1)
+        qtbot.waitUntil(lambda: sidebar.opacity.opacity() == 0)
+    sidebar.button.click()
+    sidebar.animation.pause()
+    sidebar.animation.setCurrentTime(sidebar.animation.duration() // 2)
+    QApplication.sendEvent(handle, QEvent(QEvent.Type.Leave))
+    qtbot.wait(160)
+    assert sidebar.opacity.opacity() == 1
+    sidebar.animation.resume()
+    qtbot.waitUntil(lambda: sidebar.opacity.opacity() == 0)
+    QApplication.setActiveWindow(window)
+    sidebar.button.setFocus(Qt.FocusReason.TabFocusReason)
+    assert sidebar.button.hasFocus()
+    qtbot.waitUntil(lambda: sidebar.opacity.opacity() == 1)
+    qtbot.keyClick(sidebar.button, Qt.Key.Key_Space)
+    qtbot.waitUntil(lambda: sidebar.navigation.width() == EXPANDED_WIDTH)
 
 
 def test_toggle_animates_left_edge_and_can_reverse_midflight(window, qtbot, monkeypatch):
@@ -315,6 +376,8 @@ def test_windows_keeps_the_presented_page_until_the_new_frame_is_ready(window, q
     before = desktop_pixels()
     assert all(not image.isNull() for image in before)
     flower = window.sidebar.button
+    qtbot.mouseMove(window.windowHandle(), flower.geometry().center())
+    qtbot.waitUntil(lambda: window.sidebar.opacity.opacity() == 1)
     screen = flower.screen()
     point = flower.mapToGlobal(QPoint(flower.width() // 2, 0)) - screen.geometry().topLeft()
 
@@ -341,6 +404,8 @@ def test_visible_sidebar_edge_uncovers_desktop_and_preserves_backdrop(window, qt
     if not request.config.getoption('--show-ui') or QApplication.platformName() != 'windows':
         pytest.skip('需要可见的 Windows 桌面')
     from ctypes import windll
+    import win32con
+    import win32gui
 
     monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
     sidebar = window.sidebar
@@ -352,9 +417,13 @@ def test_visible_sidebar_edge_uncovers_desktop_and_preserves_backdrop(window, qt
     behind.setStyleSheet('background: #327baa')
     behind.setGeometry(witness.x() - 6, witness.y() - 6, 24, 24)
     behind.show()
-    window.raise_()
     window.activateWindow()
     qtbot.wait(600)
+    # 将色块排在主窗口的正下方，以免采到其他应用或被色块盖住的侧栏。
+    flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+    win32gui.SetWindowPos(int(window.winId()), win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+    win32gui.SetWindowPos(int(behind.winId()), int(window.winId()), 0, 0, 0, 0, flags)
+    windll.dwmapi.DwmFlush()
     screen = window.screen()
     title = window.mapToGlobal(QPoint(window.width() - 190, 19))
     body = window.homeInterface.greeting.mapToGlobal(QPoint(12, -10))

@@ -923,7 +923,7 @@ class MainWindow(FluentWindow):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        # 侧栏按钮位于分界线中点，标题栏从窗口最左边开始。
+        # 标题栏从窗口最左边开始。
         self.titleBar.move(0, 0)
         self.titleBar.resize(self.width(), self.titleBar.height())
         if hasattr(self, 'sidebar'):
@@ -1426,9 +1426,10 @@ class MainWindow(FluentWindow):
             is_maximized = self.isMaximized()
             log.debug(f"[config-save] 保存窗口状态开始: maximized={is_maximized}")
 
-            # 只在非最大化状态下保存窗口尺寸和位置
-            values = {'window_maximized': is_maximized, 'window_sidebar_width': self.sidebar.targetWidth}
-            if not is_maximized:
+            values = {'window_sidebar_width': self.sidebar.targetWidth}
+            if not self.isFullScreen():
+                values['window_maximized'] = is_maximized
+            if not (is_maximized or self.isFullScreen()):
                 window_memory = cfg.get_value('window_memory', 'size')
                 geometry = self.sidebar.settledGeometry()
                 if window_memory in ('size', 'size_and_position'):
