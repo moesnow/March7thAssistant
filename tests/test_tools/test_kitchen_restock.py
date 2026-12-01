@@ -50,7 +50,7 @@ class KitchenRestockTests(unittest.TestCase):
         image = frame('3', '4', 'e', ice_low=True)
         self.assertEqual(kitchen._restock_lit_buttons(kitchen._rgb(image)), ['3', '4', 'e'])
 
-    def play(self, frames, *, fail_key=None, start=0., expect=RefillRecorded, **options):
+    def play(self, frames, *, fail_key=None, reject_key=None, start=0., expect=RefillRecorded, **options):
         captures = iter([frames[0], *frames])
         last = frames[-1]
         self.events, self.held = [], set()
@@ -70,7 +70,11 @@ class KitchenRestockTests(unittest.TestCase):
             return 1, (last, (0, 0), 1)
 
         def down(key, **_):
+            nonlocal reject_key
             self.events.append(('down', key))
+            if key == reject_key:
+                reject_key = None
+                return False
             self.held.add(key)
             if key == fail_key:
                 raise OSError('模拟按键中断')
@@ -87,10 +91,8 @@ class KitchenRestockTests(unittest.TestCase):
         def tap(key, **_):
             self.events.append(('tap', key))
 
-        # 核对窗口后的按键直接走输入后端（auto.input_handler）。
-        auto = Mock(press_key=tap, input_handler=Mock(press_key=tap))
-        modules = {'win32gui': Mock(GetForegroundWindow=lambda: 1), 'pyautogui': SimpleNamespace(keyDown=down, keyUp=up),
-                   'utils.admin': SimpleNamespace(is_user_admin=lambda: True), 'module.automation': SimpleNamespace(auto=auto),
+        auto = Mock(press_key=tap, input_handler=Mock(press_key=tap, press_key_down=down, press_key_up=up))
+        modules = {'utils.admin': SimpleNamespace(is_user_admin=lambda: True), 'module.automation': SimpleNamespace(auto=auto),
                    'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False))}
         with (patch.object(Path, 'mkdir'), patch.object(Path, 'open', mock_open()), patch.dict(sys.modules, modules),
               patch.multiple(kitchen, capture_game=capture, _save_sample=record, _in_service=lambda _: True,
@@ -167,6 +169,16 @@ class KitchenRestockTests(unittest.TestCase):
         result = self.play([frame('3', '4', 'e')] * 2, fail_key='4')
         self.assertIn('-retry-restock', result)
         self.assertEqual(self.refill_keys(), [('down', '3'), ('up', '3'), ('down', '4'), ('up', '4')])
+        self.assertFalse(self.held)
+
+    def test_rejected_mixer_input_does_not_interrupt_restocking(self):
+        cooking = frame(panel=False, yellow=False)
+        rising = [frame('3', levels={'3': level}) for level in (.3, .6)]
+        frames = [cooking, frame('3'), *rising, frame(panel=False), frame(panel=False, yellow=False, full=True)]
+        result = self.play(frames, reject_key='1', start=5.)
+        self.assertIn('-stocked-', result)
+        self.assertIn(('down', '1'), self.events)
+        self.assertIn(('up', '1'), self.events)
         self.assertFalse(self.held)
 
     def test_mixer_keeps_running_while_restocking(self):

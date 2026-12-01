@@ -9,7 +9,7 @@ from tools import kitchen, kitchen_fish
 
 
 def automation(press, drag=None, *, pickup=None, move=None, release=None):
-    """模拟 auto。核对窗口后的输入直接走输入后端（auto.input_handler），这里把它接回同一组记录函数。"""
+    """模拟 auto。输入直接走配置的输入后端（auto.input_handler），这里把它接回同一组记录函数。"""
     drag = drag or Mock()
 
     def mouse_drag(start_x, start_y, end_x, end_y, duration=.5, *_):
@@ -131,10 +131,9 @@ class ParfaitRound:
         self.holding = self.at_bin = False
 
     def play(self, third, target=800):
-        window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
         auto = automation(self.press, self.drag, pickup=self.pickup, move=self.move, release=self.release)
         modules = {
-            'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
+            'module.automation': SimpleNamespace(auto=auto),
             'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
             'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
         }
@@ -205,10 +204,9 @@ class FishRefillRound:
         return True
 
     def play(self):
-        window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
         auto = automation(self.press, self.drag)
         modules = {
-            'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
+            'module.automation': SimpleNamespace(auto=auto),
             'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
             'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
         }
@@ -263,10 +261,9 @@ class CounterDeliveryPriorityRound:
         return True
 
     def play(self):
-        window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
         auto = automation(self.press, self.drag)
         modules = {
-            'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
+            'module.automation': SimpleNamespace(auto=auto),
             'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
             'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
         }
@@ -331,10 +328,9 @@ class MissedTofuBadgeRound:
         return True
 
     def play(self):
-        window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
         auto = automation(self.press, self.drag)
         modules = {
-            'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
+            'module.automation': SimpleNamespace(auto=auto),
             'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
             'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
         }
@@ -378,10 +374,9 @@ class OpeningReserveRound:
         raise PriorityObserved
 
     def play(self):
-        window = Mock(GetForegroundWindow=lambda: 1, GetAncestor=lambda *args: 1)
         auto = automation(self.press)
         modules = {
-            'win32gui': window, 'pyautogui': Mock(), 'module.automation': SimpleNamespace(auto=auto),
+            'module.automation': SimpleNamespace(auto=auto),
             'utils.admin': SimpleNamespace(is_user_admin=lambda: True),
             'utils.pause': SimpleNamespace(pause_ctl=Mock(is_paused=lambda: False, stop_requested=False)),
         }
@@ -413,34 +408,8 @@ class KitchenProductionTests(unittest.TestCase):
         # 以前要等 18 秒开局备货结束才会去做第二份芭菲。
         self.assertLess(round_.first_key_at, 2)
 
-    def test_waiting_for_the_game_also_requires_the_action_point_to_be_clear(self):
-        snapshot = (1, (Image.new('RGB', (1280, 720)), (0, 0), 1))
-        window = SimpleNamespace(
-            GetAncestor=lambda *_: 2,
-            WindowFromPoint=lambda *_: 2,
-        )
-        with (
-            patch.dict(sys.modules, {'win32gui': window}),
-            patch.object(kitchen, 'capture_game', return_value=snapshot),
-            patch.object(kitchen.time, 'sleep'),
-        ):
-            with self.assertRaises(kitchen.GameObscured) as raised:
-                kitchen._wait_for_game(0, [(10, 20)])
-        self.assertEqual(raised.exception.screen_point, (10, 20))
-
-    def test_moved_window_stops_waiting_for_an_old_screen_point(self):
-        # 等待遮挡消失期间用户把游戏窗口移开：旧坐标已不在游戏画面里，交回调用方按新画面换算，不再一直等。
-        snapshot = (1, (Image.new('RGB', (1280, 720)), (400, 300, 1280, 720), 1))
-        window = SimpleNamespace(GetAncestor=lambda *_: 2, WindowFromPoint=lambda *_: 2)
-        with (
-            patch.dict(sys.modules, {'win32gui': window}),
-            patch.object(kitchen, 'capture_game', return_value=snapshot),
-            patch.object(kitchen.time, 'sleep'),
-        ):
-            self.assertIs(kitchen._wait_for_game(0, [(10, 20)]), snapshot)
-
-    def test_waiting_for_focus_honours_a_pause_without_spending_the_budget(self):
-        # 游戏失焦等待恢复时用户点了暂停 100 秒（远超 3 秒等待）：要停在卡点上，恢复后游戏回来照常继续。
+    def test_waiting_for_window_honours_a_pause_without_spending_the_budget(self):
+        # 游戏窗口不可用等待恢复时用户点了暂停 100 秒（远超 3 秒等待）：要停在卡点上，恢复后游戏回来照常继续。
         clock = [0.0]
         state = {"paused": True}
 
@@ -449,9 +418,9 @@ class KitchenProductionTests(unittest.TestCase):
                 clock[0] += 100
                 state["paused"] = False
 
-        pause = SimpleNamespace(is_paused=lambda: state["paused"], checkpoint=checkpoint)
+        pause = SimpleNamespace(is_paused=lambda: state["paused"], checkpoint=checkpoint, check_stop=lambda: None)
         snapshot = (1, (Image.new('RGB', (1280, 720)), (0, 0, 1280, 720), 1))
-        captures = iter([kitchen.GameNotForeground("失焦"), snapshot])
+        captures = iter([kitchen.GameUnavailable("窗口不可用"), snapshot])
 
         def capture():
             item = next(captures)
@@ -479,7 +448,7 @@ class KitchenProductionTests(unittest.TestCase):
                 clock[0] += 360
                 state["paused"] = False
 
-        pause = SimpleNamespace(is_paused=lambda: state["paused"], checkpoint=checkpoint)
+        pause = SimpleNamespace(is_paused=lambda: state["paused"], checkpoint=checkpoint, check_stop=lambda: None)
         handler = Mock(press_key=Mock(return_value=True))
         before = kitchen_flow.paused_seconds()
         with (
@@ -487,7 +456,7 @@ class KitchenProductionTests(unittest.TestCase):
                                      "module.automation": SimpleNamespace(auto=Mock(input_handler=handler))}),
             patch.object(kitchen_flow.time, "monotonic", side_effect=lambda: clock[0]),
         ):
-            kitchen._send_checked(lambda: None, "press_key", "e", wait_time=.05)
+            kitchen._send_input("press_key", "e", wait_time=.05)
         self.assertEqual(kitchen_flow.paused_seconds() - before, 360)
         handler.press_key.assert_called_once_with("e", wait_time=.05)
 
@@ -727,12 +696,11 @@ class FishIntroTests(unittest.TestCase):
             ("empty" if accepted else "ready", "empty", "empty", "empty")
         ] * 20)
         modules = {
-            "win32gui": Mock(GetForegroundWindow=lambda: 1),
             "module.automation": SimpleNamespace(auto=Mock(_window_points=lambda *points: points)),
         }
         with (
             patch.dict(sys.modules, modules),
-            patch.object(kitchen, "_send_checked", return_value=True),
+            patch.object(kitchen, "_send_input", return_value=True),
             patch.object(kitchen, "capture_game", return_value=frame),
             patch.object(kitchen, "inspect_frame", return_value=SimpleNamespace(serving=False)),
             patch.object(kitchen, "_read_label", side_effect=lambda image, box: "趁热尝尝" if box == (.40, .52, .64, .61) else ""),
@@ -750,7 +718,7 @@ class FishIntroTests(unittest.TestCase):
         frame = (1, (Image.new("RGB", (1280, 720)), (0, 0, 1280, 720), 1))
         grill = iter([("empty",) * 4, ("ready", "empty", "empty", "empty"), ("empty",) * 4])
 
-        def send(verify, name, *args, **kwargs):
+        def send(name, *args, **kwargs):
             if name == "press_key":
                 clock[0] += 20
                 kitchen_flow._paused_total += 20
@@ -758,12 +726,11 @@ class FishIntroTests(unittest.TestCase):
 
         labels = {(.32, .60, .55, .68): "烤盘", (.40, .52, .64, .61): "趁热尝尝"}
         modules = {
-            "win32gui": Mock(GetForegroundWindow=lambda: 1),
             "module.automation": SimpleNamespace(auto=Mock(_window_points=lambda *points: points)),
         }
         with (
             patch.dict(sys.modules, modules),
-            patch.object(kitchen, "_send_checked", side_effect=send),
+            patch.object(kitchen, "_send_input", side_effect=send),
             patch.object(kitchen, "capture_game", return_value=frame),
             patch.object(kitchen, "inspect_frame", return_value=SimpleNamespace(serving=False)),
             patch.object(kitchen, "_read_label", side_effect=lambda image, box: labels.get(box, "")),
@@ -779,12 +746,11 @@ class FishIntroTests(unittest.TestCase):
 
         frame = (1, (Image.new("RGB", (1280, 720)), (0, 0, 1280, 720), 1))
         modules = {
-            "win32gui": Mock(GetForegroundWindow=lambda: 1),
             "module.automation": SimpleNamespace(auto=Mock(_window_points=lambda *points: points)),
         }
         with (
             patch.dict(sys.modules, modules),
-            patch.object(kitchen, "_send_checked", return_value=False),
+            patch.object(kitchen, "_send_input", return_value=False),
             patch.object(kitchen, "capture_game", return_value=frame),
             patch.object(kitchen, "inspect_frame", return_value=SimpleNamespace(serving=False)),
             patch.object(kitchen, "_read_label", side_effect=lambda image, box: "趁热尝尝" if box == (.40, .52, .64, .61) else ""),

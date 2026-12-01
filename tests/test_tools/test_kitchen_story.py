@@ -54,11 +54,11 @@ class KitchenStoryTests(unittest.TestCase):
         epilogue.assert_called_once_with(world)
         self.click.assert_not_called()
 
-    def test_focus_loss_before_the_epilogue_waits_and_still_verifies_it(self):
-        # 跳过终局剧情后短暂失焦，在「和幻太子聊聊」的大世界尾声恢复：留在剧情流程里等前台恢复后核对尾声，
+    def test_window_loss_before_the_epilogue_waits_and_still_verifies_it(self):
+        # 跳过终局剧情后短暂窗口不可用，在「和幻太子聊聊」的大世界尾声恢复：留在剧情流程里等窗口和截图恢复后核对尾声，
         # 不能交回流程（大世界不会再被识别成剧情）。
         world = object()
-        frames = iter([kitchen.GameNotForeground("失焦"), (1, (world, None, None))])
+        frames = iter([kitchen.GameUnavailable("窗口不可用"), (1, (world, None, None))])
 
         def capture():
             item = next(frames)

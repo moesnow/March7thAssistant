@@ -76,7 +76,7 @@ class EntryTests(unittest.TestCase):
         self.f1.assert_not_called()
 
     def test_lost_unlock_source_reopens_the_dialog_from_the_kitchen_card(self):
-        # 点「立即解锁」后失焦等原因丢了弹窗来源：取消后回到厨房卡片重新打开，再确认解锁。
+        # 点「立即解锁」后窗口不可用等原因丢了弹窗来源：取消后回到厨房卡片重新打开，再确认解锁。
         home = flow.KitchenPage('活动主页', 'open-briefing')
         views = [
             entry.EntryView('locked', (.86, .91)), entry.EntryView('events'), entry.EntryView('confirm', (.61, .69)),
@@ -173,18 +173,18 @@ class EntryTests(unittest.TestCase):
         self.assertTrue(entry._same_list(first, second))
         self.assertFalse(entry._same_list(first, tuple((name, y + .08) for name, y in first)))
 
-    def test_persistent_entry_foreground_loss_has_a_clear_exit(self):
+    def test_persistent_entry_window_loss_has_a_clear_exit(self):
         first = (5, (object(), None, None))
         with (
             patch.object(Path, 'mkdir'),
             patch.object(entry, '_save_sample'),
-            patch.object(entry, '_wait_for_game', side_effect=[first, entry.GameNotForeground('仍失焦')]),
-            patch.object(entry, 'capture_game', side_effect=entry.GameNotForeground('失焦')),
+            patch.object(entry, '_wait_for_game', side_effect=[first, entry.GameUnavailable('仍窗口不可用')]),
+            patch.object(entry, 'capture_game', side_effect=entry.GameUnavailable('窗口不可用')),
             patch.object(entry, 'inspect_entry', return_value=entry.EntryView('world')),
             patch.object(entry, '_open_journal', return_value=None),
             patch.object(entry.time, 'sleep'),
         ):
-            with self.assertRaisesRegex(RuntimeError, '失焦或被其他窗口遮挡'):
+            with self.assertRaisesRegex(RuntimeError, '窗口或截图连续'):
                 entry.enter_kitchen(Path('sample-entry'), wait_for_game=3, log=Mock())
 
     def test_pause_inside_an_action_does_not_count_toward_the_entry_time_limit(self):
@@ -244,7 +244,7 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(clicks, [(.865, .912), (.612, .688)])
 
     def test_pause_while_first_waiting_for_the_game_extends_the_entry_limit(self):
-        # 任务刚启动、首次等待游戏回到前台时暂停 120 秒（超过 110 秒入口时限）：恢复后仍要接着识别。
+        # 任务刚启动、首次等待游戏窗口可用时暂停 120 秒（超过 110 秒入口时限）：恢复后仍要接着识别。
         clock = [0.0]
         snapshots = [(5, (i, None, None)) for i in range(2)]
 
@@ -326,13 +326,13 @@ class ThemeStoreEntryTests(unittest.TestCase):
             self.assertIs(entry._talk_to_prince(dialogue, Mock()), world)
         self.assertEqual(click.call_count, 2)
 
-    def test_prince_dialogue_waits_for_focus_and_continues(self):
-        # 对话开始后游戏短暂失焦：在对话流程里等回到前台再继续，不能交回入口丢掉对话上下文。
+    def test_prince_dialogue_waits_for_window_and_continues(self):
+        # 对话开始后游戏短暂窗口不可用：在对话流程里等待窗口恢复再继续，不能交回入口丢掉对话上下文。
         dialogue, world = (5, (object(), None, None)), (5, (object(), None, None))
         recover = Mock(return_value=dialogue)
         with (
             patch.object(entry, "_press"),
-            patch.object(entry, "capture_game", side_effect=[entry.GameNotForeground("失焦"), dialogue, world]),
+            patch.object(entry, "capture_game", side_effect=[entry.GameUnavailable("窗口不可用"), dialogue, world]),
             patch.object(entry, "_is_world", side_effect=[False, True]),
             patch.object(flow, "_click"),
             patch.object(entry.time, "sleep"),
@@ -345,9 +345,8 @@ class ThemeStoreEntryTests(unittest.TestCase):
         sent = []
         cfg = SimpleNamespace(get_game_hotkey=lambda key, default=None: "g" if key == "hotkey_interact" else default)
         with (
-            patch.dict(sys.modules, {"module.config": SimpleNamespace(cfg=cfg),
-                                     "win32gui": Mock(GetForegroundWindow=lambda: 5)}),
-            patch.object(entry, "_send_checked", side_effect=lambda check, name, key, **_: sent.append(key)),
+            patch.dict(sys.modules, {"module.config": SimpleNamespace(cfg=cfg)}),
+            patch.object(entry, "_send_input", side_effect=lambda name, key, **_: sent.append(key)),
             patch.object(flow, "_hold_for_pause"),
             patch.object(entry.time, "sleep"),
         ):

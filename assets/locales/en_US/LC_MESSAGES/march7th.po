@@ -13513,8 +13513,8 @@ msgid "欢闹厨房"
 msgstr "Bustling Kitchen"
 
 #: app/tools_interface.py:136
-msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。需要管理员权限，运行期间请保持游戏窗口在前台"
-msgstr "Automatically plays the Bustling Kitchen event: upgrades the shop, runs every shift through the finale, then runs one shift at the God's Dessert Shop. Requires administrator rights; keep the game window in the foreground while it runs"
+msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。需要管理员权限"
+msgstr "Automatically plays the Bustling Kitchen event: upgrades the shop, runs every shift through the finale, then runs one shift at the God's Dessert Shop. Requires administrator rights"
 
 #: module/docs/catalog.py:19
 msgid "功能与设置详解"

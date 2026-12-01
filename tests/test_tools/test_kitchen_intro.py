@@ -76,11 +76,11 @@ class KitchenIntroTests(unittest.TestCase):
 
         def checkpoint():
             if is_paused():
-                state["released_before_wait"] = keys.keyUp.called
+                state["released_before_wait"] = keys.press_key_up.called
                 state["resumed"] = True
 
         pause = SimpleNamespace(check_stop=lambda: None, is_paused=is_paused, checkpoint=checkpoint)
-        with (patch.dict(sys.modules, {"pyautogui": keys, "win32gui": SimpleNamespace(GetForegroundWindow=lambda: 7),
+        with (patch.dict(sys.modules, {"module.automation": SimpleNamespace(auto=Mock(input_handler=keys)),
                                        "utils.pause": SimpleNamespace(pause_ctl=pause)}),
               patch.object(intro.time, "monotonic", side_effect=lambda: clock[0]),
               patch.object(intro.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)),
@@ -88,27 +88,27 @@ class KitchenIntroTests(unittest.TestCase):
               patch.object(intro, "_read_label", return_value="友人来访")):
             with self.assertRaises(kitchen_flow._PausedAction):
                 intro._hold_mixer(7)
-        keys.keyDown.assert_called_once_with("1")
-        keys.keyUp.assert_called_once_with("1")
+        keys.press_key_down.assert_called_once_with("1")
+        keys.press_key_up.assert_called_once_with("1")
         self.assertTrue(state["released_before_wait"])
 
-    def test_mixer_releases_immediately_on_focus_loss_and_on_completion(self):
-        for lose_focus in (False, True):
-            with self.subTest(lose_focus):
+    def test_mixer_uses_the_input_backend_and_releases_on_window_change_or_completion(self):
+        for window_changed in (False, True):
+            with self.subTest(window_changed):
                 clock = [0.0]
                 keys = Mock()
-                foreground = lambda: 3 if lose_focus and clock[0] >= .15 else 7
                 pause = SimpleNamespace(check_stop=lambda: None, is_paused=lambda: False, checkpoint=lambda: None)
-                with (patch.dict(sys.modules, {"pyautogui": keys, "win32gui": SimpleNamespace(GetForegroundWindow=foreground), "utils.pause": SimpleNamespace(pause_ctl=pause)}),
+                with (patch.dict(sys.modules, {"module.automation": SimpleNamespace(auto=Mock(input_handler=keys)),
+                                               "utils.pause": SimpleNamespace(pause_ctl=pause)}),
                       patch.object(intro.time, "monotonic", side_effect=lambda: clock[0]),
                       patch.object(intro.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)),
-                      patch.object(intro, "capture_game", return_value=snapshot("完成")),
+                      patch.object(intro, "capture_game", return_value=snapshot("完成", 3 if window_changed else 7)),
                       patch.object(intro, "_read_label", return_value="制作完成")):
-                    if lose_focus:
-                        with self.assertRaises(intro.GameNotForeground):
+                    if window_changed:
+                        with self.assertRaises(intro.GameUnavailable):
                             intro._hold_mixer(7)
                     else:
                         intro._hold_mixer(7)
-                keys.keyDown.assert_called_once_with("1")
-                keys.keyUp.assert_called_once_with("1")
+                keys.press_key_down.assert_called_once_with("1")
+                keys.press_key_up.assert_called_once_with("1")
                 self.assertLess(clock[0], 1)

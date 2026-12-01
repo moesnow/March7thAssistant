@@ -104,16 +104,8 @@ FAILED_SHIFT_MARKS = (
 )
 
 
-class GameNotForeground(RuntimeError):
-    pass
-
-
-class GameObscured(GameNotForeground):
-    """游戏窗口仍在前台，但操作位置被弹窗或通知覆盖。"""
-
-    def __init__(self, message: str, screen_point: tuple[int, int]):
-        super().__init__(message)
-        self.screen_point = screen_point
+class GameUnavailable(RuntimeError):
+    """游戏窗口或截图暂时不可用。"""
 
 
 def _work_clock() -> float:
@@ -123,22 +115,20 @@ def _work_clock() -> float:
     return time.monotonic() - paused_seconds()
 
 
-def _send_checked(verify, name, *args, pause=True, **kwargs):
-    """先过暂停卡点，再核对窗口，然后立即发送输入。
+def _send_input(name, *args, pause=True, **kwargs):
+    """经过暂停卡点后交给配置的输入后端，沿用前台或后台模式。
 
-    auto 上的输入方法入口都有暂停卡点：如果核对窗口之后才停在那里，恢复时会不经核对直接发送，
-    可能把点击或按键送到暂停期间切出来的其他窗口。所以这里先过卡点、再调用 verify 核对
-    （不通过时由它抛出异常），最后直接调用输入后端，中间不再有会阻塞的卡点。
     pause=False 用于已按住鼠标的拖动途中：暂停卡点会松开按键，等拖完再响应暂停。
     """
     from module.automation import auto
+    from utils.pause import pause_ctl
 
     if pause:
         from tools.kitchen_flow import _wait_out_pause
 
         # 经同一个卡点等待，暂停时长计入累计值，各级时限据此扣除。
         _wait_out_pause()
-    verify()
+    pause_ctl.check_stop()
     return getattr(auto.input_handler, name)(*args, **kwargs)
 
 
@@ -462,8 +452,8 @@ def _kitchen_stations(image: Image.Image) -> tuple[bool, bool]:
 def capture_game():
     if sys.platform != "win32":
         raise ValueError("目前只支持 Windows 本地游戏窗口")
-    import win32gui
 
+    from module.automation.input_base import background_enabled
     from module.automation.screenshot import Screenshot
     from module.config import cfg
     from module.config.platform import get_control_backend
@@ -473,50 +463,27 @@ def capture_game():
         raise ValueError("目前只支持 Windows 本地游戏窗口")
     configure_dpi_awareness()
     window = Screenshot.get_window(cfg.game_title_name)
-    if not window or win32gui.GetForegroundWindow() != window._hWnd:
-        raise GameNotForeground("请先将星穹铁道窗口切到前台")
-    result = Screenshot.take_screenshot(cfg.game_title_name, use_background_screenshot=False, require_background=False)
-    if not result or win32gui.GetForegroundWindow() != window._hWnd:
-        raise GameNotForeground("无法截取游戏，请打开星穹铁道并将窗口切到前台")
+    if not window:
+        raise GameUnavailable("没有找到星穹铁道窗口，请打开游戏")
+    result = Screenshot.take_screenshot(cfg.game_title_name, require_background=background_enabled(cfg))
+    if not result:
+        raise GameUnavailable("无法截取星穹铁道窗口，请确认游戏窗口可用")
     return window._hWnd, result
 
 
-def _wait_for_game(seconds: int, required_points=()):
-    """等游戏回到前台（且操作点没被遮挡）。
+def _wait_for_game(seconds: int):
+    """等游戏窗口和截图恢复可用。
 
-    等待期间照常响应暂停和停止：失焦时用户切到小助手点暂停，要能停在卡点上；
-    暂停时长不计入这里的等待时限，也不计入调用方的连续失焦预算（都按不含暂停的时钟计算）。
+    等待期间照常响应暂停和停止，暂停时长不计入等待时限。
     """
     from tools.kitchen_flow import _wait_out_pause
 
     deadline = _work_clock() + seconds
-    required_points = tuple(required_points)
     while True:
         _wait_out_pause()
         try:
-            snapshot = capture_game()
-            if required_points:
-                import win32gui
-
-                hwnd, (_, region, scale) = snapshot
-                # 等待期间窗口可能被移动或缩放：已不在游戏客户区里的旧坐标不再等待，交回调用方按新画面重新换算。
-                points = required_points
-                if region is not None and len(region) >= 4:
-                    left, top = region[0], region[1]
-                    width, height = region[2] / (scale or 1), region[3] / (scale or 1)
-                    points = tuple(
-                        point for point in required_points
-                        if left <= point[0] < left + width and top <= point[1] < top + height
-                    )
-                blocked = next(
-                    (point for point in points
-                     if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd),
-                    None,
-                )
-                if blocked is not None:
-                    raise GameObscured("游戏窗口在操作位置仍被其他窗口遮挡", blocked)
-            return snapshot
-        except GameNotForeground as error:
+            return capture_game()
+        except GameUnavailable as error:
             if _work_clock() >= deadline:
                 raise error
         time.sleep(.20)
@@ -714,8 +681,6 @@ def enter_first_shift() -> None:
     if not is_user_admin():
         raise PermissionError("星穹铁道以管理员身份运行，请用管理员权限运行源码，或手动点「开始营业」")
 
-    import win32gui
-
     from module.automation import auto
 
     def guarded_click(snapshot, point, label, text="开始营业"):
@@ -723,13 +688,7 @@ def enter_first_shift() -> None:
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
         (x, y), = auto._window_points(point)
 
-        def verify():
-            if win32gui.GetForegroundWindow() != hwnd:
-                raise RuntimeError("游戏窗口不在前台，已停止操作")
-            if win32gui.GetAncestor(win32gui.WindowFromPoint((x, y)), 2) != hwnd:
-                raise GameObscured("开始营业按钮被其他窗口挡住，已停止操作", (x, y))
-
-        if _send_checked(verify, "mouse_click", x, y) is False:
+        if _send_input("mouse_click", x, y) is False:
             raise RuntimeError("开始营业点击未发送")
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
@@ -894,9 +853,9 @@ def _story_subtitles(image: Image.Image) -> np.ndarray:
 def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover=None) -> bool:
     """逐帧推进剧情。终局尾声返回 True，进入活动或营业页面时将控制交回流程。
 
-    剧情途中暂停或短暂失焦都留在这里处理，恢复后继续核对：终局尾声回到的是大世界，
-    交回流程后不会再被识别成剧情，也就不会再核对尾声。recover 接收 GameNotForeground，
-    等游戏回到前台后返回；不传时照旧抛出。暂停和失焦的时长不计入剧情时限。
+    剧情途中暂停或窗口暂时不可用都留在这里处理，恢复后继续核对：终局尾声回到的是大世界，
+    交回流程后不会再被识别成剧情，也就不会再核对尾声。recover 接收 GameUnavailable，
+    等游戏窗口和截图恢复后返回；不传时照旧抛出。暂停和窗口恢复的时长不计入剧情时限。
     """
     from tools.kitchen_flow import _PageActionUnconfirmed, _PausedAction, _click, _current_page, _has_dialog_controls
     from utils.admin import is_user_admin
@@ -914,7 +873,7 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
     pause_mark = paused_seconds()
     lost = 0.0
 
-    def wait_for_focus(error):
+    def wait_for_window(error):
         nonlocal lost, last_dialog
         if recover is None:
             raise error
@@ -923,15 +882,15 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
         lost += time.monotonic() - lost_at
         last_dialog = time.monotonic()
 
-    # 暂停和失焦的时长不计入剧情的总时限和「多久没有可用操作」的等待。
+    # 暂停和窗口恢复的时长不计入剧情的总时限和「多久没有可用操作」的等待。
     while time.monotonic() - started - lost - (paused_seconds() - pause_mark) < 180:
         if _wait_out_pause():
             last_dialog = time.monotonic()
             continue
         try:
             snapshot = capture_game()
-        except GameNotForeground as error:
-            wait_for_focus(error)
+        except GameUnavailable as error:
+            wait_for_window(error)
             continue
         image = snapshot[1][0]
         if _story_skip_confirm(image):
@@ -991,8 +950,8 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
         except _PausedAction:
             last_dialog = time.monotonic()
             continue
-        except GameNotForeground as error:
-            wait_for_focus(error)
+        except GameUnavailable as error:
+            wait_for_window(error)
             continue
         except _PageActionUnconfirmed:
             # 点击没送达：留在剧情里下一帧重试。交回流程的话，大世界尾声不会再被识别成剧情。
@@ -1330,8 +1289,6 @@ def _customer_patience(rgb: np.ndarray, slot: int) -> float:
 
 
 def finish_fish_intro(snapshot) -> None:
-    import win32gui
-
     from module.automation import auto
     from tools.kitchen_fish import GRILL_CENTERS, grill_states
 
@@ -1340,16 +1297,10 @@ def finish_fish_intro(snapshot) -> None:
     deadline = _work_clock() + 15
     filled = False
     while _work_clock() < deadline:
-        if win32gui.GetForegroundWindow() != hwnd:
-            raise GameNotForeground("鲷鱼烧教学期间游戏窗口不在前台")
         if inspect_frame(image).serving and TIMER_TEXT.fullmatch(_read_label(image, TIMER_LABEL)):
             return
         if not filled and "烤盘" in _read_label(image, (.32, .60, .55, .68)):
-            def foreground():
-                if win32gui.GetForegroundWindow() != hwnd:
-                    raise GameNotForeground("鲷鱼烧教学期间游戏窗口不在前台")
-
-            filled = _send_checked(foreground, "press_key", "q", wait_time=.08) is not False
+            filled = _send_input("press_key", "q", wait_time=.08) is not False
         prompt = _read_label(image, (.40, .52, .64, .61))
         states = grill_states(image)
         if "ready" in states and ("趁热" in prompt or "熟了" in prompt or ("起来" in prompt and "尝" in prompt)):
@@ -1359,14 +1310,7 @@ def finish_fish_intro(snapshot) -> None:
             end = (.36, .445)
             points = auto._window_points(start, end)
 
-            def unobscured():
-                if win32gui.GetForegroundWindow() != hwnd:
-                    raise GameNotForeground("鲷鱼烧教学期间游戏窗口不在前台")
-                for point in points:
-                    if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
-                        raise GameObscured("鲷鱼烧教学被窗口遮挡", point)
-
-            if not _send_checked(unobscured, "mouse_drag", *points[0], *points[1], .27):
+            if not _send_input("mouse_drag", *points[0], *points[1], .27):
                 # 后台操作时鼠标投递可能被干扰而未完成，这是可恢复的：交回流程重新截图，在现有次数内重试。
                 from tools.kitchen_flow import _PageActionUnconfirmed
 
@@ -1400,15 +1344,13 @@ def run_shift(
     detect_stations: bool = False, fish_maxed: bool = False, echo: Callable[[str], None] | None = None,
     auto_restock: bool = False, learned: dict | None = None,
 ) -> bool:
-    """在 Windows 游戏前台完成已识别关卡的备货、制作和出餐。
+    """在 Windows 本地游戏中完成已识别关卡的备货、制作和出餐。
 
     echo 接收给用户看的营业进度（补货、出餐、等待原因、结算），默认直接打印；
     逐帧诊断细节只写 progress.log。
     auto_restock 为真时（店铺显示草莓和蓝莓、油豆腐都已满级，或之前的营业已确认）不主动按 R 补货；
     本班判断出的结果写回 learned["auto_restock"]，供下一班沿用。
     """
-    import win32gui
-
     from module.automation import auto
     from tools.kitchen_flow import _wait_out_pause, paused_seconds
     from utils.admin import is_user_admin
@@ -1599,10 +1541,6 @@ def run_shift(
         orders_image, orders_stations, orders_read = image, stations, orders
         return orders
 
-    def foreground():
-        if win32gui.GetForegroundWindow() != hwnd:
-            raise GameNotForeground("游戏窗口不在前台，已停止操作")
-
     def keys(*names, duration=.05, interval=.04, grill_fill=True, independent=False):
         if cooking_assisted:
             raise StepUnconfirmed("刃已接管制作")
@@ -1611,8 +1549,7 @@ def run_shift(
         for index, name in enumerate(names):
             if index:
                 time.sleep(interval)
-            # 先过暂停卡点再核对前台：暂停期间用户可能切走窗口，恢复后要重新确认。
-            if _send_checked(foreground, "press_key", name, wait_time=duration) is False:
+            if _send_input("press_key", name, wait_time=duration) is False:
                 if independent:
                     log_progress("key-unconfirmed", f"按键 {name} 未发送")
                     continue
@@ -1663,8 +1600,6 @@ def run_shift(
         - 连续 RESTOCK_STALL 秒没有任何进度（切页卡住、按键全没反应）：交回调度先处理订单。
         rounds 保留给调用方，补货是否完成以游戏自动切回为准。
         """
-        import pyautogui
-
         refill_started = time.monotonic()
         nonlocal restock_switch_failures, restock_leave_refused_at
         if not _is_restock_mode(latest_rgb):
@@ -1736,17 +1671,16 @@ def run_shift(
                     pause_ctl.check_stop()
                     if pause_ctl.is_paused():
                         raise StepPaused("游戏操作已暂停，补货将在恢复后重新确认")
-                    if win32gui.GetForegroundWindow() != hwnd:
-                        raise GameNotForeground("补货时游戏窗口不在前台")
                     if index:
                         time.sleep(.06)
                     try:
-                        pyautogui.keyDown(name, _pause=False)
+                        if _send_input("press_key_down", name, pause=False) is False:
+                            raise StepUnconfirmed(f"补货键 {name.upper()} 未发送，将重新识别库存")
                         time.sleep(.05)
                     except OSError as error:
                         raise StepUnconfirmed(f"未能按下补货键 {name.upper()}，将重新识别库存") from error
                     finally:
-                        pyautogui.keyUp(name, _pause=False)
+                        auto.input_handler.press_key_up(name)
                     pressed_at[name] = time.monotonic()
             elif panel and not lit and now - max(last_rise.values(), default=-1.) > .4:
                 # 补货页里没有缺货、进度条也没在走，游戏却没有自动切回：按一次 R 离开。
@@ -1962,18 +1896,12 @@ def run_shift(
 
     def drag(snapshot, start, end, *, duration=.27):
         if _wait_out_pause():
-            # 暂停期间窗口可能移动或被遮挡，暂停前的坐标不能再用，恢复后重新截图确认。
+            # 暂停期间窗口可能移动，暂停前的坐标不能再用，恢复后重新截图确认。
             raise StepPaused("暂停已恢复，重新确认画面后再拖拽")
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
         points = auto._window_points(start, end)
 
-        def unobscured():
-            foreground()
-            for point in points:
-                if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
-                    raise GameObscured("拖拽路径被其他窗口遮挡", point)
-
-        if not _send_checked(unobscured, "mouse_drag", *points[0], *points[1], duration):
+        if not _send_input("mouse_drag", *points[0], *points[1], duration):
             raise StepUnconfirmed("拖拽未发送")
 
     def discard_stalled_plate(recipes, contents):
@@ -2049,27 +1977,21 @@ def run_shift(
         auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = snapshot
         start, probe = auto._window_points(source, (.65, .84))
 
-        def require_point(point):
-            if win32gui.GetForegroundWindow() != hwnd:
-                raise GameNotForeground("丢弃半成品时游戏窗口不在前台")
-            if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
-                raise GameObscured("丢弃半成品的拖拽路径被遮挡", point)
-
-        if _send_checked(lambda: (require_point(start), require_point(probe)), "mouse_down", *start) is False:
+        if _send_input("mouse_down", *start) is False:
             raise StepUnconfirmed("未能拿起卡住的盘子")
         dropped = False
         frame = snapshot
         try:
             time.sleep(.06)
             # 已按住盘子：途中不过暂停卡点（卡点会松开按键），拖完再响应暂停。
-            if _send_checked(lambda: require_point(probe), "mouse_move", *probe, pause=False) is False:
+            if _send_input("mouse_move", *probe, pause=False) is False:
                 raise StepUnconfirmed("未能拖出垃圾桶")
             deadline = time.monotonic() + 1.2
             while time.monotonic() < deadline:
                 time.sleep(.14)
                 other, frame = capture_game()
                 if other != hwnd:
-                    raise GameNotForeground("拖动期间游戏窗口已变化")
+                    raise GameUnavailable("拖动期间游戏窗口已变化")
                 if not counter and _is_assisted_cooking(frame[0], _rgb(frame[0])):
                     raise StepUnconfirmed("刃已接管制作")
                 target = _discard_target(frame[0])
@@ -2077,7 +1999,7 @@ def run_shift(
                     continue
                 auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = frame
                 (point,) = auto._window_points(target)
-                if _send_checked(lambda: require_point(point), "mouse_move", *point, pause=False) is False:
+                if _send_input("mouse_move", *point, pause=False) is False:
                     raise StepUnconfirmed("未能移动到垃圾桶")
                 time.sleep(.08)
                 dropped = True
@@ -2087,9 +2009,8 @@ def run_shift(
                 raise StepUnconfirmed("拖起盘子后未确认垃圾桶")
         finally:
             try:
-                if not dropped and win32gui.GetForegroundWindow() == hwnd:
-                    if win32gui.GetAncestor(win32gui.WindowFromPoint(start), 2) == hwnd:
-                        auto.input_handler.mouse_move(*start)
+                if not dropped:
+                    auto.input_handler.mouse_move(*start)
             finally:
                 auto.input_handler.mouse_up()
         record("discard-bin-visible", frame[0])
@@ -2297,7 +2218,6 @@ def run_shift(
 
     def start_mixing(tray_ratio):
         nonlocal mixer_thread, mixer_low_ratio, mixer_started_at
-        import pyautogui
 
         mixer_low_ratio = tray_ratio
         mixer_started_at = time.monotonic()
@@ -2307,16 +2227,13 @@ def run_shift(
         def hold():
             pressed = False
             try:
-                if win32gui.GetForegroundWindow() != hwnd:
-                    raise GameNotForeground("游戏窗口不在前台，已停止搅拌")
                 if pause_ctl.is_paused() or pause_ctl.stop_requested:
                     return
-                pyautogui.keyDown("1")
                 pressed = True
+                if _send_input("press_key_down", "1", pause=False) is False:
+                    raise StepUnconfirmed("搅拌按键未发送")
                 log_progress("mixer-start")
                 while time.monotonic() - mixer_started_at < MAX_MIXER_HOLD and not mixer_stop.wait(.05):
-                    if win32gui.GetForegroundWindow() != hwnd:
-                        raise GameNotForeground("游戏窗口不在前台，已停止搅拌")
                     if pause_ctl.is_paused() or pause_ctl.stop_requested:
                         break
             except Exception as error:
@@ -2324,7 +2241,7 @@ def run_shift(
             finally:
                 if pressed:
                     try:
-                        pyautogui.keyUp("1")
+                        auto.input_handler.press_key_up("1")
                         log_progress("mixer-release")
                     except Exception as error:
                         mixer_errors.append(error)
@@ -2342,9 +2259,12 @@ def run_shift(
             mixer_thread = None
             mixer_retry_after = now + .25
             if mixer_errors:
-                if isinstance(mixer_errors[0], GameNotForeground):
+                if isinstance(mixer_errors[0], StepUnconfirmed):
+                    log_progress("mixer-unconfirmed", str(mixer_errors[0]))
+                elif isinstance(mixer_errors[0], GameUnavailable):
                     raise mixer_errors[0]
-                raise RuntimeError(f"冰淇淋搅拌按键失败：{mixer_errors[0]}")
+                else:
+                    raise RuntimeError(f"冰淇淋搅拌按键失败：{mixer_errors[0]}")
         if mixer_thread:
             mixer_low_ratio = min(mixer_low_ratio, tray_ratio)
             if tray_ratio >= .11 and tray_ratio > mixer_low_ratio + .14 and now - mixer_last_batch >= 1.2:
@@ -2926,7 +2846,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sample-dir", type=Path, help="将短时校准采样写入指定目录")
     parser.add_argument("--sample-seconds", type=int, choices=range(1, 91), metavar="1-90", default=30)
     parser.add_argument("--wait-for-game", type=int, choices=range(61), default=0, metavar="0-60",
-                        help="最多等待多少秒，让游戏切到前台")
+                        help="最多等待多少秒，让游戏窗口和截图恢复可用")
     parser.add_argument("--retry-failed", type=int, choices=range(4), default=0, metavar="0-3",
                         help="在同一次启动内重试已确认挑战失败的 1-2 关卡")
     mode = parser.add_mutually_exclusive_group()

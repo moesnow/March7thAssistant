@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from tools.kitchen import (
-    FRIEND_INTRO_TITLE, ICE_CREAM_TRAY, MIXER_LABEL, PARFAIT, PREP_PLATE, GameNotForeground, _counter_parfaits,
+    FRIEND_INTRO_TITLE, ICE_CREAM_TRAY, MIXER_LABEL, PARFAIT, PREP_PLATE, GameUnavailable, _counter_parfaits,
     _finished_prep_recipe, _pink_area,
     _is_restock_mode, _read_label, _recognize_parfaits, _recognize_tofu, _rgb, _stock_ratios, capture_game,
 )
@@ -140,18 +140,13 @@ def identify_intro_step(image: Image.Image) -> str | None:
 
 
 def _press(hwnd, key):
-    import win32gui
     from tools.kitchen_flow import _PageActionUnconfirmed, _hold_for_pause
 
-    from tools.kitchen import _send_checked
+    from tools.kitchen import _send_input
 
     _hold_for_pause()
 
-    def foreground():
-        if win32gui.GetForegroundWindow() != hwnd:
-            raise GameNotForeground("教学按键前游戏窗口失焦")
-
-    if _send_checked(foreground, "press_key", key, wait_time=.08) is False:
+    if _send_input("press_key", key, wait_time=.08) is False:
         raise _PageActionUnconfirmed(f"教学按键 {key} 未发送")
 
 
@@ -160,36 +155,31 @@ def _hold_mixer(hwnd):
 
     以前暂停时直接返回，流程会把它当成执行过一次，暂停几次就耗尽同一提示的重试次数。
     """
-    import pyautogui
-    import win32gui
-    from tools.kitchen_flow import _hold_for_pause
+    from module.automation import auto
+    from tools.kitchen import _send_input
+    from tools.kitchen_flow import _PageActionUnconfirmed, _hold_for_pause
     from utils.pause import pause_ctl
 
-    def check_window():
-        if win32gui.GetForegroundWindow() != hwnd:
-            raise GameNotForeground("搅拌教学时游戏窗口失焦")
-
     _hold_for_pause()
-    check_window()
     deadline = time.monotonic() + 5.5
     next_read = time.monotonic() + .45
     try:
-        pyautogui.keyDown("1")
+        if _send_input("press_key_down", "1") is False:
+            raise _PageActionUnconfirmed("搅拌教学按键未发送")
         while time.monotonic() < deadline:
-            check_window()
             pause_ctl.check_stop()
             if pause_ctl.is_paused():
                 break
             if time.monotonic() >= next_read:
                 other, (image, _, _) = capture_game()
                 if other != hwnd:
-                    raise GameNotForeground("搅拌教学时游戏窗口已切换")
+                    raise GameUnavailable("搅拌教学时游戏窗口已切换")
                 if "制作完成" in _read_label(image, MIXER_LABEL) or "友人来访" not in _read_label(image, FRIEND_INTRO_TITLE):
                     break
                 next_read = time.monotonic() + .40
             time.sleep(.05)
     finally:
-        pyautogui.keyUp("1")
+        auto.input_handler.press_key_up("1")
     # 搅拌中途收到暂停：按键已松开，在这里等到恢复，然后要求重新识别。
     _hold_for_pause()
 
@@ -210,7 +200,7 @@ def _target_changed(before, after, key):
 def _read_same_window(hwnd):
     other = capture_game()
     if other[0] != hwnd:
-        raise GameNotForeground("教学操作期间游戏窗口已切换")
+        raise GameUnavailable("教学操作期间游戏窗口已切换")
     return other
 
 
@@ -254,7 +244,7 @@ def run_intro_step(snapshot, step: str) -> None:
     hwnd = snapshot[0]
     snapshot = capture_game()
     if snapshot[0] != hwnd:
-        raise GameNotForeground("执行教学步骤前游戏窗口已切换")
+        raise GameUnavailable("执行教学步骤前游戏窗口已切换")
     if identify_intro_step(snapshot[1][0]) != step:
         raise _PageActionUnconfirmed("教学提示已变化，重新识别下一步")
     if step == "hold-mixer":

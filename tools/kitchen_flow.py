@@ -20,12 +20,11 @@ from utils.image_utils import ImageUtils
 from tools.kitchen_home_guide import HOME_GUIDE_POINTS, identify_home_guide
 from tools.kitchen_intro import identify_intro_step, run_intro_step
 from tools.kitchen import (
-    _send_checked,
+    _send_input,
     _work_clock,
     BRIEFING_START_LABEL,
     FRIEND_INTRO_TITLE,
-    GameObscured,
-    GameNotForeground,
+    GameUnavailable,
     PREP_PLATE,
     RESULT_LABEL,
     RETRY_LABEL,
@@ -161,8 +160,8 @@ def _shop_offers(image, maxed: set | None = None) -> list[tuple[int | None, Shop
     return sorted(offers, key=lambda offer: (offer[0] is None, offer[0] or 0))
 
 
-# 失焦恢复后游戏在前台持续这么多秒，下一次失焦重新计时。
-FOREGROUND_STABLE_SECONDS = 15.0
+# 窗口和截图恢复后持续可用这么多秒，下一次恢复重新计时。
+GAME_STABLE_SECONDS = 15.0
 
 
 def _known_goal(value: int | None) -> int | None:
@@ -229,7 +228,7 @@ def _wait_out_pause() -> bool:
 
 
 def _hold_for_pause() -> None:
-    """发送输入前调用，必须放在前台和遮挡检查之前。
+    """发送输入前调用。
 
     暂停中先阻塞到恢复（停止指令照常抛出），然后要求调用方重新截图，
     不能用暂停前的截图和窗口位置继续点击。没有暂停时立即返回。
@@ -239,7 +238,6 @@ def _hold_for_pause() -> None:
 
 
 def _click(snapshot, point) -> None:
-    import win32gui
     from module.automation import auto
 
     _hold_for_pause()
@@ -247,14 +245,8 @@ def _click(snapshot, point) -> None:
     auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
     (screen_point,) = auto._window_points(point)
 
-    def unobscured():
-        if win32gui.GetForegroundWindow() != hwnd:
-            raise GameNotForeground("游戏窗口不在前台，已停止操作")
-        if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
-            raise GameObscured("游戏窗口在操作位置被其他窗口遮挡", screen_point)
-
-    # 核对后立即按下；按住期间不过暂停卡点，松开必须执行。
-    if _send_checked(unobscured, "mouse_down", *screen_point) is False:
+    # 按住期间不过暂停卡点，松开必须执行。
+    if _send_input("mouse_down", *screen_point) is False:
         raise _PageActionUnconfirmed("点击未发送")
     try:
         time.sleep(.055)
@@ -263,7 +255,6 @@ def _click(snapshot, point) -> None:
 
 
 def _drag(snapshot, start, end, duration=.35) -> None:
-    import win32gui
     from module.automation import auto
 
     _hold_for_pause()
@@ -271,14 +262,7 @@ def _drag(snapshot, start, end, duration=.35) -> None:
     auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = image, region, scale
     points = auto._window_points(start, end)
 
-    def unobscured():
-        if win32gui.GetForegroundWindow() != hwnd:
-            raise GameNotForeground("游戏窗口不在前台，已停止操作")
-        for screen_point in points:
-            if win32gui.GetAncestor(win32gui.WindowFromPoint(screen_point), 2) != hwnd:
-                raise GameObscured("游戏窗口在拖拽路径被其他窗口遮挡", screen_point)
-
-    if not _send_checked(unobscured, "mouse_drag", *points[0], *points[1], duration):
+    if not _send_input("mouse_drag", *points[0], *points[1], duration):
         raise _PageActionUnconfirmed("拖拽未发送")
 
 
@@ -310,17 +294,10 @@ def _tofu_intro_order(image) -> bool:
 
 
 def _finish_tofu_intro(snapshot, directory: Path) -> None:
-    import win32gui
-    from module.automation import auto
-
     hwnd = snapshot[0]
 
-    def foreground():
-        if win32gui.GetForegroundWindow() != hwnd:
-            raise GameNotForeground("新菜谱教学期间游戏窗口不在前台")
-
     def read_after(key, condition, error):
-        if _send_checked(foreground, "press_key", key, wait_time=.085) is False:
+        if _send_input("press_key", key, wait_time=.085) is False:
             raise _PageActionUnconfirmed(f"新菜谱教学的 {key} 按键未发送")
         deadline = time.monotonic() + 2
         confirmed = False
@@ -343,7 +320,7 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
             "e", lambda image: _tofu_plate_state(image)[1] == index, f"未确认第 {index} 块油豆腐落盘",
         )
         _save_sample(snapshot[1][0], directory / f"recipe-tofu-{index}.jpg")
-    if _send_checked(foreground, "press_key", "space", wait_time=.085) is False:
+    if _send_input("press_key", "space", wait_time=.085) is False:
         raise _PageActionUnconfirmed("豆豆豆教学未能添加白巧片")
     time.sleep(.35)
     snapshot = capture_game()
@@ -709,32 +686,31 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
     opening = False
     fish_intro_done = False
     uncertain_since = time.monotonic()
-    foreground_lost_since = None
+    unavailable_since = None
     recovery_budget = max(1, min(wait_for_game, 60))
 
     recovered_at = None
 
     def recover_game(error):
-        nonlocal foreground_lost_since, uncertain_since, recovered_at
-        # 连续失焦预算按不含暂停的时钟计算：失焦期间用户点了暂停，暂停多久都不会被算成失焦超时。
+        nonlocal unavailable_since, uncertain_since, recovered_at
+        # 连续不可用的预算不含暂停时长。
         now = _work_clock()
-        # 只限制连续失焦：上次恢复后游戏已在前台正常运行一阵（例如营业了好几分钟），这次按新的一次计时；
-        # 恢复后很快又失焦或被遮挡，仍累计在同一次里，避免弹窗反复遮挡时无限等待。
-        if foreground_lost_since is None or (
-            recovered_at is not None and now - recovered_at >= FOREGROUND_STABLE_SECONDS
+        # 恢复后稳定运行一阵再次不可用时，按新的一次计时；
+        # 恢复后很快又不可用，仍累计在同一次里，避免无限等待。
+        if unavailable_since is None or (
+            recovered_at is not None and now - recovered_at >= GAME_STABLE_SECONDS
         ):
-            foreground_lost_since = now
-        remaining = recovery_budget - (now - foreground_lost_since)
+            unavailable_since = now
+        remaining = recovery_budget - (now - unavailable_since)
         if remaining <= 0:
             raise RuntimeError(
-                f"游戏窗口连续 {recovery_budget} 秒失焦或被其他窗口遮挡，已停止输入；请关闭弹窗后重新运行"
+                f"游戏窗口或截图连续 {recovery_budget} 秒不可用，已停止输入；请检查游戏窗口后重新运行"
             ) from error
-        points = (error.screen_point,) if isinstance(error, GameObscured) else ()
         try:
-            snapshot = _wait_for_game(remaining, required_points=points)
-        except GameNotForeground as wait_error:
+            snapshot = _wait_for_game(remaining)
+        except GameUnavailable as wait_error:
             raise RuntimeError(
-                f"游戏窗口连续 {recovery_budget} 秒失焦或被其他窗口遮挡，已停止输入；请关闭弹窗后重新运行"
+                f"游戏窗口或截图连续 {recovery_budget} 秒不可用，已停止输入；请检查游戏窗口后重新运行"
             ) from wait_error
         uncertain_since = time.monotonic()
         recovered_at = _work_clock()
@@ -750,8 +726,8 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
             continue
         try:
             snapshot = capture_game()
-        except GameNotForeground as error:
-            log("游戏暂时失焦或被弹窗遮挡，等待恢复")
+        except GameUnavailable as error:
+            log("游戏窗口或截图暂时不可用，等待恢复")
             snapshot = recover_game(error)
         image = snapshot[1][0]
         page = _current_page(image)
@@ -821,7 +797,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                 _click(snapshot, page.click or PAGE_CLICKS[action])
                 if action == "result-success":
                     if not shift_success_recorded:
-                        # 营业途中失焦或被打断，但结算页显示成功：在这里补记终局通关和主题店轮次。
+                        # 营业途中窗口不可用或被打断，但结算页显示成功：在这里补记终局通关和主题店轮次。
                         if target == 18888:
                             final_shift_cleared = True
                         if in_theme:
@@ -925,8 +901,8 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                         log(f"未能自动进入神的甜品店：{error}。主线已完成，请手动和幻太子对话后营业一轮")
                         return False
             action_succeeded = True
-        except GameNotForeground as error:
-            log("操作期间窗口失焦或被弹窗遮挡，等待恢复")
+        except GameUnavailable as error:
+            log("操作期间游戏窗口或截图不可用，等待恢复")
             recover_game(error)
             continue
         except _PausedAction:
@@ -945,7 +921,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
         stalled_since = None
         uncertain_since = time.monotonic()
         if action_succeeded:
-            foreground_lost_since = None
+            unavailable_since = None
         last_action = action
         log(action)
         if action.startswith("first-intro-"):
@@ -960,7 +936,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="欢闹厨房活动连续经营")
     parser.add_argument("--sample-dir", type=Path, help="诊断画面和经营记录目录")
-    parser.add_argument("--identify-page", action="store_true", help="只识别当前前台游戏页面，不执行点击")
+    parser.add_argument("--identify-page", action="store_true", help="只识别当前游戏页面，不执行点击")
     parser.add_argument("--resume-kitchen-story", action="store_true", help="从已知属于欢闹厨房的剧情对话继续")
     parser.add_argument("--wait-for-game", type=int, choices=range(61), default=30, metavar="0-60")
     parser.add_argument("--max-minutes", type=int, choices=range(1, 121), default=30, metavar="1-120")

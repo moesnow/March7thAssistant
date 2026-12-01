@@ -86,24 +86,24 @@ class KitchenFlowTests(unittest.TestCase):
         with (
             patch.object(Path, "mkdir"),
             patch.object(Path, "open", mock_open()),
-            patch.object(kitchen_flow, "capture_game", side_effect=kitchen_flow.GameNotForeground),
+            patch.object(kitchen_flow, "capture_game", side_effect=kitchen_flow.GameUnavailable),
             patch.object(kitchen_flow, "_wait_for_game", return_value=snapshot) as wait,
             patch.object(kitchen_flow, "_current_page", return_value=live),
             patch.object(kitchen_flow, "run_shift", side_effect=_StartedShift),
         ):
             with self.assertRaises(_StartedShift):
                 kitchen_flow.run_flow(Path("test-kitchen-flow"), wait_for_game=60)
-        wait.assert_called_once_with(60, required_points=())
+        wait.assert_called_once_with(60)
 
-    def test_persistent_foreground_loss_stops_with_a_clear_error(self):
+    def test_persistent_window_loss_stops_with_a_clear_error(self):
         with (
             patch.object(Path, "mkdir"),
             patch.object(Path, "open", mock_open()),
-            patch.object(kitchen_flow, "capture_game", side_effect=kitchen_flow.GameNotForeground("失焦")),
-            patch.object(kitchen_flow, "_wait_for_game", side_effect=kitchen_flow.GameNotForeground("仍失焦")),
+            patch.object(kitchen_flow, "capture_game", side_effect=kitchen_flow.GameUnavailable("窗口不可用")),
+            patch.object(kitchen_flow, "_wait_for_game", side_effect=kitchen_flow.GameUnavailable("仍窗口不可用")),
             patch.object(kitchen_flow.time, "sleep"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "连续 3 秒失焦或被其他窗口遮挡"):
+            with self.assertRaisesRegex(RuntimeError, "窗口或截图连续 3 秒不可用"):
                 kitchen_flow.run_flow(Path("test-kitchen-flow"), wait_for_game=3)
 
     def test_final_shift_can_finish_after_the_epilogue_returns_to_the_world(self):
@@ -214,11 +214,11 @@ class KitchenFlowTests(unittest.TestCase):
         self.assertEqual(story.call_count, 2)
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
 
-    def test_focus_loss_after_minutes_of_normal_play_gets_a_fresh_wait(self):
-        # 失焦恢复后正常营业两分钟再短暂失焦：只限制连续失焦，不能把中间的营业时间算进去而立即结束。
+    def test_window_loss_after_minutes_of_normal_play_gets_a_fresh_wait(self):
+        # 窗口不可用恢复后正常营业两分钟再短暂窗口不可用：只限制连续窗口不可用，不能把中间的营业时间算进去而立即结束。
         clock = [0.0]
         frame = (1, (object(), None, None))
-        captures = iter([kitchen_flow.GameNotForeground("失焦"), frame])
+        captures = iter([kitchen_flow.GameUnavailable("窗口不可用"), frame])
 
         def capture():
             item = next(captures)
@@ -228,7 +228,7 @@ class KitchenFlowTests(unittest.TestCase):
 
         def shift(*args, **kwargs):
             clock[0] += 120
-            raise kitchen_flow.GameNotForeground("营业中失焦")
+            raise kitchen_flow.GameUnavailable("营业中窗口不可用")
 
         with (
             patch.object(Path, "mkdir"),
@@ -292,13 +292,12 @@ class KitchenFlowTests(unittest.TestCase):
         self.assertEqual(click.call_count, 6)
 
     def test_click_waits_out_a_pause_then_asks_for_a_fresh_screenshot(self):
-        # 暂停发生在前台和遮挡检查之前：恢复后不能用暂停前的截图和坐标点击。
+        # 暂停发生在发送输入之前：恢复后不能用暂停前的截图和坐标点击。
         state = {"paused": True}
         pause = SimpleNamespace(is_paused=lambda: state["paused"], checkpoint=lambda: state.update(paused=False))
         auto = Mock()
         with patch.dict(sys.modules, {"utils.pause": SimpleNamespace(pause_ctl=pause),
-                                      "module.automation": SimpleNamespace(auto=auto),
-                                      "win32gui": Mock(GetForegroundWindow=lambda: 1)}):
+                                      "module.automation": SimpleNamespace(auto=auto)}):
             with self.assertRaises(kitchen_flow._PausedAction):
                 kitchen_flow._click((1, (object(), (0, 0, 10, 10), 1)), (.5, .5))
         self.assertFalse(state["paused"])
