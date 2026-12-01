@@ -9,6 +9,14 @@ from qfluentwidgets import (SettingCard, FluentIconBase, SwitchButton, Indicator
 from module.config import cfg
 
 
+class _Slider(Slider):
+    """平时排 268 宽；页面窄时最窄缩到 140，免得把整张卡片撑出视口。"""
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        return QSize(max(hint.width(), 268), hint.height())
+
+
 class RangeSettingCard1(SettingCard):
     """ Setting card with a slider """
 
@@ -35,9 +43,9 @@ class RangeSettingCard1(SettingCard):
         """
         super().__init__(icon, title, content, parent)
         self.configname = configname
-        self.slider = Slider(Qt.Horizontal, self)
+        self.slider = _Slider(Qt.Horizontal, self)
         self.valueLabel = QLabel(self)
-        self.slider.setMinimumWidth(268)
+        self.slider.setMinimumWidth(140)
 
         self.minusButton = QToolButton()  # 新增减按钮
         self.plusButton = QToolButton()   # 新增加按钮

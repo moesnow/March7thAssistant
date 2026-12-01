@@ -109,6 +109,23 @@ def test_header_follows_the_page_width_and_never_overflows(window, clock):
         assert header._narrow == narrow, width
 
 
+def test_long_titles_give_way_in_narrow_pages(window, clock):
+    """英文标题长：页头先把胶囊挪到标题下面一行；列表里的名称、页面副标题放不下时省略，全文在提示里。"""
+    window.stackedWidget.setAnimationEnabled(False)
+    assert window.navigate("special:unknowable")
+    page = window.specialInterface
+    assert page.listPanel.rows["unknowable"].nameLabel.property("m7aElide")
+    assert page.subtitleLabel.property("m7aElide")
+    header = page.pages["unknowable"].header
+    row = header.titleLabel.sizeHint().width() + 10 + header.pills.sizeHint().width()
+    header.fitWidth(row + 108 - 1)
+    assert header._narrow and header._pillsBelow and header.textColumn.indexOf(header.pills) == 1
+    header.fitWidth(row + 108)
+    assert header._narrow and not header._pillsBelow and header.titleRow.indexOf(header.pills) == 1
+    header.fitWidth(10000)
+    assert not header._narrow and not header._pillsBelow
+
+
 def test_marking_done_moves_the_task_and_can_be_undone(editable, clock):
     from app.special_interface import SpecialInterface
     page = editable.specialInterface

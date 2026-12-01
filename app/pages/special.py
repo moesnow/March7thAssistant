@@ -12,7 +12,8 @@ from app.overview.style import accent, notice_colors, palette, text_color, with_
 from app.overview.widgets import ElidedLabel, IconTile, LinkButton, Pill
 from module.localization import tr
 from module.search import normalize
-from .common import Chevron, NoticeStrip, SideActions, column_width, icon_of, is_evernight, secondary, style_primary
+from .common import (Chevron, NoticeStrip, SideActions, column_width, elide_label, icon_of, is_evernight, secondary,
+                     style_primary)
 
 FAINT = (QColor(0, 0, 0, 120), QColor(255, 255, 255, 120))
 NORMAL = (QColor(0, 0, 0), QColor(255, 255, 255))
@@ -133,6 +134,7 @@ class SpecialRow(QWidget):
         self.iconWidget = IconWidget(icon_of(task.icon), self)
         self.iconWidget.setFixedSize(18, 18)
         self.nameLabel = StrongBodyLabel(tr(task.name), self)
+        elide_label(self.nameLabel)  # 列表固定宽度，英文的「Simulated Universe: Unknowable Domain」放不下
         self.statusLabel = secondary(ElidedLabel(self, size=12))
         self.tag = Pill(self, height=20)
         self.tag.setVisible(task.ends is not None)
@@ -364,15 +366,21 @@ class SpecialHeader(SideActions, SimpleCardWidget):
             self.runButton = PrimaryPushButton(FluentIcon.PLAY, tr("立即运行"), self)
             self.menuActions = {}
         self.runButton.clicked.connect(lambda: self._run(None))
-        titleRow = QHBoxLayout()
-        titleRow.setSpacing(10)
-        titleRow.addWidget(self.titleLabel)
-        titleRow.addWidget(self.typePill, 0, Qt.AlignmentFlag.AlignVCenter)
-        titleRow.addWidget(self.statusPill, 0, Qt.AlignmentFlag.AlignVCenter)
-        titleRow.addStretch(1)
+        # 两个胶囊放在一个容器里：标题加胶囊一行放不下时（英文标题长），整体挪到标题下面一行，见 _placePills。
+        self.pills = QWidget(self)
+        pillRow = QHBoxLayout(self.pills)
+        pillRow.setContentsMargins(0, 0, 0, 0)
+        pillRow.setSpacing(10)
+        pillRow.addWidget(self.typePill, 0, Qt.AlignmentFlag.AlignVCenter)
+        pillRow.addWidget(self.statusPill, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.titleRow = QHBoxLayout()
+        self.titleRow.setSpacing(10)
+        self.titleRow.addWidget(self.titleLabel)
+        self.titleRow.addWidget(self.pills, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.titleRow.addStretch(1)
         self.textColumn = QVBoxLayout()
         self.textColumn.setSpacing(4)
-        self.textColumn.addLayout(titleRow)
+        self.textColumn.addLayout(self.titleRow)
         self.textColumn.addWidget(self.descriptionLabel)
         # 开关和按钮放在一个容器里：宽时在右侧，窄时挪到说明下面，避免页面被撑出视口。
         self.actions = QWidget(self)
@@ -401,13 +409,34 @@ class SpecialHeader(SideActions, SimpleCardWidget):
         layout.addLayout(self.top)
         layout.addLayout(last)
         self._narrow = False
+        self._pillsBelow = False
+        elide_label(self.titleLabel)  # 标题单独一行也放不下时省略，全文在提示里
         self.restyle()
 
     def _wideWidth(self):
-        title = (self.titleLabel.sizeHint().width() + 20 + self.typePill.sizeHint().width()
-                 + self.statusPill.sizeHint().width())
+        title = self.titleLabel.sizeHint().width() + 10 + self.pills.sizeHint().width()
         column = max(title, column_width(self.textColumn, skip=self.actions), 220)
         return 40 + 52 + 16 + column + 16 + self.actions.sizeHint().width()
+
+    def fitWidth(self, width=None):
+        super().fitWidth(width)
+        self._placePills()
+
+    def _placePills(self):
+        # 窄版时标题加胶囊一行放不下，把胶囊挪到标题下面一行；宽版的界线已经算上了这一行。
+        if self._room is None:
+            return
+        row = self.titleLabel.sizeHint().width() + 10 + self.pills.sizeHint().width()
+        below = self._narrow and row > self._room - (40 + 52 + 16)
+        if below == self._pillsBelow:
+            return
+        self._pillsBelow = below
+        if below:
+            self.titleRow.removeWidget(self.pills)
+            self.textColumn.insertWidget(1, self.pills, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            self.textColumn.removeWidget(self.pills)
+            self.titleRow.insertWidget(1, self.pills, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def _placeActions(self, narrow):
         if narrow:

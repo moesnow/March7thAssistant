@@ -16,7 +16,7 @@ from app.content.visibility import setting_visible
 from module.localization import tr
 from module.logger import log
 from .accounts.editing import EditingAccount
-from .pages.common import LazyPageMap, NoticeStrip, SectionView, is_evernight, secondary, shared
+from .pages.common import LazyPageMap, NoticeStrip, SectionView, elide_label, is_evernight, secondary, shared
 from .pages.decorations import CardDecorations
 from .pages.special import EmptyDone, RequirementStrip, SpecialHeader, SpecialListPanel
 
@@ -115,6 +115,7 @@ class SpecialInterface(QWidget):
         self.model = shared(parent, "specialModel", lambda: SpecialModel(parent))
         self.titleLabel = TitleLabel(tr("专项任务"), self)
         self.subtitleLabel = secondary(BodyLabel(tr(SUBTITLE), self))
+        elide_label(self.subtitleLabel)  # 窄窗口下英文副标题放不下时省略，不在窗口边上被截断
         self.accountModel = shared(parent, "accountModel", lambda: AccountModel(parent))
         self.editing = EditingAccount(self.accountModel, parent, self)
         title = QHBoxLayout()

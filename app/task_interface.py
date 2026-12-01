@@ -15,7 +15,7 @@ from module.localization import tr
 from module.logger import log
 from app.content.account_model import AccountModel
 from .accounts.editing import EditingAccount
-from .pages.common import LazyPageMap, NoticeStrip, SectionView, is_evernight, secondary, shared
+from .pages.common import LazyPageMap, NoticeStrip, SectionView, elide_label, is_evernight, secondary, shared
 from .pages.decorations import CardDecorations
 from .pages.power_order import PowerOrderView
 from .pages.tasks import ChecksCard, TaskHeader, TaskListPanel
@@ -108,6 +108,7 @@ class TaskInterface(QWidget):
         self.model = shared(parent, "taskModel", lambda: TaskModel(parent))
         self.titleLabel = TitleLabel(tr("任务"), self)
         self.subtitleLabel = secondary(BodyLabel(tr("打开开关的任务会加入「完整运行」，每项也可以单独立即运行"), self))
+        elide_label(self.subtitleLabel)  # 窄窗口下英文副标题放不下时省略，不在窗口边上被截断
         self.accountModel = shared(parent, "accountModel", lambda: AccountModel(parent))
         self.editing = EditingAccount(self.accountModel, parent, self)
         title = QHBoxLayout()

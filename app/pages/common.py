@@ -5,7 +5,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, CardWidget, ExpandSettingCard, FluentIcon, IconWidget,
-                            InfoBarIcon, StrongBodyLabel, SwitchButton, isDarkTheme, qconfig)
+                            InfoBarIcon, SettingCard, StrongBodyLabel, SwitchButton, isDarkTheme, qconfig)
 
 from app.common import design_tokens as tokens
 from app.common.icon import BrandIcon, UiIcon
@@ -410,11 +410,16 @@ def elide_label(label):
 
 
 def elide_descriptions(card):
-    """卡片（含可展开卡片里的子卡）的说明文字放不下时省略，避免按钮溢出窗口。"""
+    """卡片（含可展开卡片里的子卡）的标题和说明放不下时省略，避免按钮溢出窗口。"""
     labels = card.findChildren(QLabel, "contentLabel")
     own = getattr(card, "contentLabel", None)
     if isinstance(own, QLabel) and own not in labels:
         labels.append(own)
+    # 标题也一样：英文的标题常比中文长一截，窄窗口下会把开关和按钮挤出视口。
+    for item in (card, *card.findChildren(SettingCard)):
+        title = getattr(item, "titleLabel", None)
+        if isinstance(title, QLabel) and not title.wordWrap() and title not in labels:
+            labels.append(title)
     for label in labels:
         elide_label(label)
 
