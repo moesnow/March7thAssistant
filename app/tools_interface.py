@@ -133,7 +133,7 @@ class ToolsInterface(ScrollArea):
             tr('角色面板导出'), tr('读取全部角色的属性、光锥、星魂、技能和遗器，保存到程序目录的 characters.json'), tr('导出'))
         self.kitchenCard.setTexts(
             tr('欢闹厨房'),
-            tr('自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。需要管理员权限'),
+            tr('自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。'),
             tr('启动'))
         self._refreshDesktopTwinCard()
         self._restyle()
