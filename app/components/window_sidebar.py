@@ -238,11 +238,19 @@ class WindowSidebar(QObject):
             self._setWidth(rail)
             self.window.hBoxLayout.activate()
 
-    def endLeftResize(self):
+    def endLeftResize(self, *, cancelled=False):
         if self._dragWindowWidth is None:
             return
         self._dragWindowWidth = None
         width = self.navigation.width()
+        if cancelled:
+            # 鼠标来回拖过两端后，相同的窗口宽度也可能对应不同的侧栏宽度。
+            if width != self.targetWidth:
+                self._setWidth(self.targetWidth)
+                self.window.hBoxLayout.activate()
+            self._restoreNormalWindow()
+            self._updateVisibility()
+            return
         target = EXPANDED_WIDTH if width * 2 >= COMPACT_WIDTH + EXPANDED_WIDTH else COMPACT_WIDTH
         if width != target:
             self._slideTo(target)

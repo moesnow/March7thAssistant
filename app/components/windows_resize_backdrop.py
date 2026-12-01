@@ -80,14 +80,19 @@ def capture_backdrop(window, hwnd, image):
                         Qt.TransformationMode.SmoothTransformation).convertToFormat(QImage.Format.Format_RGB32)
 
 
-def paint_backdrop(painter, image, width, height):
+def paint_backdrop(painter, image, width, height, x, y):
     if image.width() == image.height() == 1:
         painter.fillRect(0, 0, width, height, image.pixelColor(0, 0))
         return
-    # 窗口每次只沿一个方向缩放。原背景锚定在右下角，新露出的区域延伸首行或首列。
-    x, y = width - image.width(), height - image.height()
-    if x > 0:
-        painter.drawImage(QRect(0, 0, x, height), image, QRect(0, 0, 1, image.height()))
-    if y > 0:
-        painter.drawImage(QRect(0, 0, width, y), image, QRect(0, 0, image.width(), 1))
+    # 原材质留在原屏幕位置，新露出的边带延续最近一行/列，对角的交集延续角点。
+    iw, ih = image.width(), image.height()
+    extra_w, extra_h = width - iw, height - ih
+    strip_x, source_x = (0, 0) if x > 0 else (iw, iw - 1)
+    strip_y, source_y = (0, 0) if y > 0 else (ih, ih - 1)
+    if extra_w > 0:
+        painter.drawImage(QRect(strip_x, y, extra_w, ih), image, QRect(source_x, 0, 1, ih))
+    if extra_h > 0:
+        painter.drawImage(QRect(x, strip_y, iw, extra_h), image, QRect(0, source_y, iw, 1))
+    if extra_w > 0 and extra_h > 0:
+        painter.fillRect(strip_x, strip_y, extra_w, extra_h, image.pixelColor(source_x, source_y))
     painter.drawImage(x, y, image)

@@ -1,4 +1,4 @@
-"""拖动左边缘或上边缘时固定对侧，结束和取消时清理原生预览。"""
+"""拖动窗口边缘和角时固定对侧，结束和取消时清理原生预览。"""
 import ctypes
 import sys
 from types import SimpleNamespace
@@ -20,6 +20,8 @@ from PySide6.QtWidgets import QWidget
 from app.components import windows_resize as resize
 from app.components import windows_resize_backdrop as backdrop
 from app.components import windows_resize_frame as frame
+from app.components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH
+from tests.test_app.test_language_switch import window
 
 
 def send(window, message, key=0, *, x=0, y=0):
@@ -80,7 +82,7 @@ def test_swapped_primary_button_keeps_dragging_until_physical_right_release(sess
 def test_left_drag_tracks_latest_pointer_and_clamps_width(session):
     window, state, preview = session
     origin = window.geometry()
-    for edge in (wc.HTRIGHT, wc.HTBOTTOM, wc.HTTOPLEFT, wc.HTTOPRIGHT, wc.HTBOTTOMLEFT, wc.HTBOTTOMRIGHT):
+    for edge in (wc.HTRIGHT, wc.HTBOTTOM, wc.HTBOTTOMRIGHT):
         assert not send(window, wc.WM_NCLBUTTONDOWN, edge)
     assert send(window, wc.WM_NCLBUTTONDOWN, wc.HTLEFT)
     state.x -= 300
@@ -96,6 +98,64 @@ def test_left_drag_tracks_latest_pointer_and_clamps_width(session):
     assert state.capture == 0
     assert window._edge_drag is None
     preview.close.assert_called_once()
+
+
+def test_main_window_settles_sidebar_only_for_left_edge_and_restores_it_on_escape(window, monkeypatch):
+    mouse = Mock(spec=resize.win32api)
+    mouse.GetSystemMetrics.return_value = 0
+    mouse.GetAsyncKeyState.side_effect = lambda key: -1 if key == wc.VK_LBUTTON else 0
+    monkeypatch.setattr(resize, 'win32api', mouse)
+    hwnd = int(window.winId())
+    monkeypatch.setattr(resize.gui, 'SetCapture', lambda _: None)
+    monkeypatch.setattr(resize.gui, 'GetCapture', lambda: hwnd)
+    monkeypatch.setattr(resize.gui, 'ReleaseCapture', lambda: None)
+    monkeypatch.setattr(frame, 'ResizeFrame', Mock())
+    monkeypatch.setattr('app.overview.style.animations_enabled', lambda: False)
+    monkeypatch.setattr(window, 'devicePixelRatioF', lambda: 1.0)
+    sidebar = window.sidebar
+    rail = window.navigationInterface
+    page = window.stackedWidget
+    origin = window.geometry()
+    page_width = page.width()
+
+    def event(message, key=0, x=0, y=0):
+        mouse.GetCursorPos.return_value = (x, y)
+        msg = MSG(hWnd=hwnd, message=message, wParam=key)
+        msg.pt.x, msg.pt.y = x, y
+        assert window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(msg)) == (True, 0)
+
+    # 先拉宽主页再拖回原处，窗口边界相同，侧栏却已变窄。Esc 应一并还原两者。
+    event(wc.WM_NCLBUTTONDOWN, wc.HTLEFT)
+    event(wc.WM_MOUSEMOVE, x=-160)
+    event(wc.WM_MOUSEMOVE)
+    assert rail.width() == EXPANDED_WIDTH - 160
+    event(wc.WM_KEYDOWN, wc.VK_ESCAPE)
+    assert (window.geometry(), rail.width(), page.width()) == (origin, EXPANDED_WIDTH, page_width)
+
+    # 从半途松手，侧栏自动吸附到收起档位，主页和窗口右边缘保持原位。
+    event(wc.WM_NCLBUTTONDOWN, wc.HTLEFT)
+    event(wc.WM_MOUSEMOVE, x=140)
+    assert rail.width() == EXPANDED_WIDTH - 140 and page.width() == page_width
+    event(wc.WM_LBUTTONUP, x=140)
+    assert rail.width() == sidebar.targetWidth == COMPACT_WIDTH
+    assert page.width() == page_width and window.geometry().right() == origin.right()
+    assert window.minimumWidth() == sidebar.minimumPageWidth + COMPACT_WIDTH
+
+    # 左上角属于双轴缩放，不能意外重新展开图标栏。
+    event(wc.WM_NCLBUTTONDOWN, wc.HTTOPLEFT)
+    event(wc.WM_LBUTTONUP, x=-48, y=-30)
+    assert rail.width() == COMPACT_WIDTH and page.width() == page_width + 48
+
+
+def test_system_left_drag_settles_sidebar_when_preview_cannot_start(session):
+    window, _, _ = session
+    window.sidebar = Mock()
+    frame.ResizeFrame.side_effect = MemoryError()
+    assert not send(window, wc.WM_NCLBUTTONDOWN, wc.HTLEFT)
+    window.sidebar.beginLeftResize.assert_called_once_with()
+    window.sidebar.endLeftResize.assert_not_called()
+    assert not send(window, wc.WM_EXITSIZEMOVE)
+    window.sidebar.endLeftResize.assert_called_once_with()
 
 
 def test_top_drag_anchors_bottom_and_uses_release_height(session):
@@ -118,7 +178,32 @@ def test_top_drag_anchors_bottom_and_uses_release_height(session):
     preview.close.assert_called_once()
 
 
-@pytest.mark.parametrize('edge', [wc.HTLEFT, wc.HTTOP])
+@pytest.mark.parametrize('edge, moved, released', [
+    (wc.HTTOPLEFT, (-100, -30, 0, 0), (50, 60, 0, 0)),
+    (wc.HTBOTTOMLEFT, (-100, 0, 0, 30), (50, 0, 0, -60)),
+    (wc.HTTOPRIGHT, (0, -30, 100, 0), (0, 60, -50, 0)),
+])
+def test_corner_drag_clamps_each_axis_and_keeps_opposite_corner(session, edge, moved, released):
+    window, state, preview = session
+    origin = window.geometry()
+    assert send(window, wc.WM_NCLBUTTONDOWN, edge)
+    right = edge == wc.HTTOPRIGHT
+    bottom = edge == wc.HTBOTTOMLEFT
+    start_x, start_y = state.x, state.y
+    state.x += 300 if right else -300
+    state.y += 45 if bottom else -45
+    assert send(window, wc.WM_MOUSEMOVE)
+    assert window.geometry() == origin.adjusted(*moved)
+    preview.draw.assert_called_once()
+    release_x = start_x - 300 if right else start_x + 300
+    release_y = start_y - 180 if bottom else start_y + 180
+    assert send(window, wc.WM_LBUTTONUP, x=release_x, y=release_y)
+    assert window.geometry() == origin.adjusted(*released)
+    assert window._edge_drag is None and state.capture == 0
+    preview.close.assert_called_once()
+
+
+@pytest.mark.parametrize('edge', [wc.HTLEFT, wc.HTTOP, wc.HTTOPLEFT, wc.HTBOTTOMLEFT, wc.HTTOPRIGHT])
 @pytest.mark.parametrize('message', [wc.WM_KEYDOWN, wc.WM_CAPTURECHANGED, wc.WM_CANCELMODE])
 def test_cancel_restores_geometry_and_preserves_new_mouse_owner(session, message, edge):
     window, state, preview = session
@@ -198,15 +283,21 @@ def test_backdrop_ignores_opaque_controls_and_other_windows(monkeypatch):
         assert texture.pixelColor(x, y).getRgb() == (60, 100, 140, 255)
 
 
-@pytest.mark.parametrize('height', [2, 6])
-def test_top_drag_keeps_backdrop_rows_at_their_screen_positions(height):
-    texture = QImage(2, 4, QImage.Format.Format_RGB32)
-    for y, color in enumerate(('red', 'green', 'blue', 'yellow')):
+@pytest.mark.parametrize('left, top', [(True, True), (True, False), (False, True)])
+@pytest.mark.parametrize('width, height', [(6, 5), (2, 2), (2, 5), (6, 2)])
+def test_backdrop_stays_in_place_and_extends_nearest_pixels(left, top, width, height):
+    texture = QImage(4, 3, QImage.Format.Format_RGB32)
+    for y in range(texture.height()):
         for x in range(texture.width()):
-            texture.setPixelColor(x, y, QColor(color))
-    output = QImage(texture.width(), height, texture.format())
+            texture.setPixelColor(x, y, QColor(40 * x, 60 * y, 120))
+    offset_x = width - texture.width() if left else 0
+    offset_y = height - texture.height() if top else 0
+    output = QImage(width, height, texture.format())
+    output.fill(QColor('magenta'))
     with QPainter(output) as painter:
-        backdrop.paint_backdrop(painter, texture, output.width(), height)
+        backdrop.paint_backdrop(painter, texture, width, height, offset_x, offset_y)
     for y in range(height):
-        source_y = max(0, y + texture.height() - height)
-        assert output.pixelColor(1, y) == texture.pixelColor(1, source_y)
+        for x in range(width):
+            source_x = max(0, min(texture.width() - 1, x - offset_x))
+            source_y = max(0, min(texture.height() - 1, y - offset_y))
+            assert output.pixelColor(x, y) == texture.pixelColor(source_x, source_y)

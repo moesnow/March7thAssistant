@@ -5,7 +5,7 @@ from ctypes import wintypes
 
 import win32con as wc
 import win32gui as gui
-from PySide6.QtCore import QCoreApplication, QEvent, QRect
+from PySide6.QtCore import QCoreApplication, QEvent, QRect, Qt
 from PySide6.QtGui import QImage, QPainter, QRegion
 
 from .windows_resize_backdrop import capture_backdrop, paint_backdrop
@@ -73,10 +73,13 @@ def _painted_frame(window):
 
 
 class ResizeFrame:
-    def __init__(self, window):
+    def __init__(self, window, edges):
         self.window = window
         self.hwnd = int(window.winId())
+        self.left, self.top = gui.ClientToScreen(self.hwnd, (0, 0))
         self.right, self.bottom = gui.ClientToScreen(self.hwnd, gui.GetClientRect(self.hwnd)[2:])
+        self.from_left = bool(edges & Qt.Edge.LeftEdge)
+        self.from_top = bool(edges & Qt.Edge.TopEdge)
         self.surface = self.backdrop = None
         flags = wc.WS_EX_LAYERED | wc.WS_EX_TRANSPARENT | wc.WS_EX_TOOLWINDOW | wc.WS_EX_NOACTIVATE
         self.layer = gui.CreateWindowEx(flags, 'STATIC', '', wc.WS_POPUP, 0, 0, 0, 0, self.hwnd, 0, 0, None)
@@ -104,10 +107,14 @@ class ResizeFrame:
             area = QRect(0, 0, width, height)
             with QPainter(self.surface.image) as painter:
                 painter.setClipRect(area)
-                paint_backdrop(painter, self.backdrop, width, height)
+                x = width - self.backdrop.width() if self.from_left else 0
+                y = height - self.backdrop.height() if self.from_top else 0
+                paint_backdrop(painter, self.backdrop, width, height, x, y)
                 painter.drawImage(area, image, area)
 
-        gui.UpdateLayeredWindow(self.layer, 0, (self.right - width, self.bottom - height), (width, height),
+        left = self.right - width if self.from_left else self.left
+        top = self.bottom - height if self.from_top else self.top
+        gui.UpdateLayeredWindow(self.layer, 0, (left, top), (width, height),
                                 self.surface.dc, (0, 0), 0, (0, 0, 255, 0), wc.ULW_OPAQUE)
 
     def flush_window(self):
