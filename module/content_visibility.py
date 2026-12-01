@@ -62,7 +62,7 @@ class Visibility:
         if self.touch and item.id == "reward_redemption_code_enable" and self.backend != "adb":
             return False
         if item.id in {"currencywarsStrategyCard", "currencywars_strategy", "currencywars_investment_priority",
-                       "currencywars_unfinished_match"}:
+                       "currencywars_unfinished_match", "currencywars_inmatch_guide"}:
             return not self.known_strategy if item.role == "header" else self.known_strategy
         if item.page == "unknowable" and item.section == "fractal":
             return not self.collection
@@ -81,4 +81,6 @@ class Visibility:
             return not self.touch and self.backend != "adb"
         if key == "screen_test":
             return not (self.touch and self.backend == "cloud")
+        if key == "kitchen":
+            return self.backend in {"local", "cloud"} and not self.touch
         return True

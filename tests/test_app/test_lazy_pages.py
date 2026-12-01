@@ -116,7 +116,7 @@ def test_startup_schedules_remembered_autoplot(window, monkeypatch, qtbot):
     ('external', 'power', False), ('manual', 'main', False),
     ('full', 'main', False), ('overview', 'power', False), ('shortcut', 'daily', False),
     ('tools', 'screen_test', False), ('tools', 'character_export', False),
-    ('tools', 'redemption', False),
+    ('tools', 'kitchen', False), ('tools', 'redemption', False),
     pytest.param('tools', 'mobileui_update', False,
                  marks=pytest.mark.skipif(sys.platform != 'win32', reason='触屏模式入口仅支持 Windows')),
     ('notify', 'notify', False),
@@ -161,7 +161,8 @@ def test_task_launch_signal_reaches_process_with_metadata(window, monkeypatch, q
                               genshin_starRail_fps_unlocker_path=str(tmp_path / 'missing-unlocker'))
         page = window.toolsInterface
         card = {'screen_test': page.screenTestCard, 'character_export': page.characterExportCard,
-                'redemption': page.redemptionCodeCard, 'mobileui_update': page.cloudTouchCard}[task_id]
+                'kitchen': page.kitchenCard, 'redemption': page.redemptionCodeCard,
+                'mobileui_update': page.cloudTouchCard}[task_id]
         card.button.click()
 
     startup = source in ('startup', 'external')

@@ -13030,6 +13030,18 @@ msgstr ""
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "순차 실행은 Windows의 \"로컬 클라이언트\" 실행 방식에서만 지원합니다. 현재는 단일 계정으로 실행합니다."
 
+#: app/tools_interface.py:117
+msgid "限时活动"
+msgstr "기간 한정 이벤트"
+
+#: app/tools_interface.py:135
+msgid "欢闹厨房"
+msgstr "왁자지껄 주방"
+
+#: app/tools_interface.py:136
+msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。"
+msgstr "이벤트 「왁자지껄 주방」을 자동으로 진행합니다: 매장 업그레이드, 최종 단계까지 영업, 마지막으로 「신의 디저트 가게」에서 한 번 영업합니다."
+
 #: module/docs/catalog.py:19
 msgid "功能与设置详解"
 msgstr "기능 및 설정 상세"
@@ -13041,6 +13053,18 @@ msgstr "화면 배치 순서대로 각 페이지와 설정의 설명을 찾을 �
 #: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr "아낙사 (A820)"
+
+#: app/content/tasks/currencywars.py:56
+msgid "启用局内自动推荐攻略阵容"
+msgstr "대국 중 추천 편성 자동 읽기 활성화"
+
+#: module/search/setting_text.py:83
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr "대국 중 추천 편성 자동 읽기 활성화; 실패 시 선택한 화폐 전략으로 폴백"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr "추천 편성 자동 읽기에 실패하면 위에서 선택한 화폐 전략을 사용합니다"
 
 #: app/components/window_sidebar.py:47
 msgid "展开侧边栏"

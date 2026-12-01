@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QLabel, QPushButton, QSizePolicy, QWidget
 from qfluentwidgets import BodyLabel, TitleLabel, getFont, isDarkTheme, setFont
 
+from app.common.icon import paint_tinted_icon
 from .style import accent, bar_success, css, text_color, tone, track_color, with_alpha
 
 PHASES = ("prepare", "launch", "execute", "finish")
@@ -282,7 +283,7 @@ class IconTile(QWidget):
         painter.drawRoundedRect(QRectF(self.rect()), 6, 6)
         if self._icon is not None:
             offset = (self.width() - self._icon_size) // 2
-            self._icon.icon(color=color).paint(painter, QRect(offset, offset, self._icon_size, self._icon_size))
+            paint_tinted_icon(self._icon, painter, QRect(offset, offset, self._icon_size, self._icon_size), color)
 
 
 class _Elided:

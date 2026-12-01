@@ -12902,6 +12902,18 @@ msgstr "拖曳調整順序。一個帳號失敗後會記錄原因並繼續下一
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "多帳號輪流僅支援 Windows 上的「本地客戶端」執行方式，目前按單帳號執行"
 
+#: app/tools_interface.py:117
+msgid "限时活动"
+msgstr "限時活動"
+
+#: app/tools_interface.py:135
+msgid "欢闹厨房"
+msgstr "歡鬧廚房"
+
+#: app/tools_interface.py:136
+msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。"
+msgstr "自動完成「劇場版絨絨號：歡鬧廚房」：升級店鋪、營業到終局，再到神的甜品店營業一輪。"
+
 #: module/docs/catalog.py:19
 msgid "功能与设置详解"
 msgstr "功能與設定詳解"
@@ -12913,6 +12925,18 @@ msgstr "按介面位置查詢每個頁面和設定的說明。"
 #: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr "那刻夏（A820）"
+
+#: app/content/tasks/currencywars.py:56
+msgid "启用局内自动推荐攻略阵容"
+msgstr "啟用局內自動推薦攻略陣容"
+
+#: module/search/setting_text.py:83
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr "啟用局內自動推薦攻略陣容，失敗時回退到所選貨幣戰爭策略陣容"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr "當自動讀取推薦陣容失敗時，會用你上面選的貨幣戰爭策略陣容"
 
 #: app/components/window_sidebar.py:47
 msgid "展开侧边栏"

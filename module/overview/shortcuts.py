@@ -36,7 +36,7 @@ ACTION_ICONS = {
     "universe": "UiIcon.PLANET", "fight": "UiIcon.MAP", "forgottenhall": "UiIcon.TROPHY",
     "purefiction": "UiIcon.TROPHY", "apocalyptic": "UiIcon.TROPHY", "redemption": "UiIcon.TICKET",
     "character_export": "UiIcon.EXPORT", "game": "FIF.PLAY", "screen_test": "UiIcon.COMPASS",
-    "autoplot": "UiIcon.PEOPLE_CHAT", "screenshot": "FIF.CAMERA", "notify": "UiIcon.SEND",
+    "kitchen": "UiIcon.FOOD", "autoplot": "UiIcon.PEOPLE_CHAT", "screenshot": "FIF.CAMERA", "notify": "UiIcon.SEND",
     "app_update": "UiIcon.REFRESH", "game_update": "UiIcon.REFRESH", "game_pre_download": "UiIcon.CLOUD_DOWNLOAD",
     "mobileui_update": "UiIcon.REFRESH",
     "unknowable": "UiIcon.WAND",

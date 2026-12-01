@@ -79,8 +79,10 @@ def _read_detail(auto, logger):
     if not _dismiss_overlays(auto, logger):
         logger.warning("动态攻略：备战页弹窗未关掉，跳过")
         return None, None
-    auto.take_screenshot()
-    if not _click(auto, GUIDE_ICON):
+    # 先在游戏截图里识别书本图标再点（找不到就不点，避免盲点误操作）。
+    # 项目标准做法：click_element 内部 find_element 定位后走统一输入通道，前后台一致。
+    if not auto.click_element("./assets/images/screen/currency_wars/s2_guide_book.png", "image", 0.9,
+                              max_retries=3, crop=(1550 / 1920, 20 / 1080, 390 / 1920, 100 / 1080)):
         logger.warning("动态攻略：未找到攻略面板入口（书本图标），跳过")
         return None, None
     # 面板加载需要时间（任务内 OCR 上下文更重），轮询直到出现列表或超时
@@ -229,6 +231,18 @@ def read_and_build_lineup(auto, logger, save=True):
     if texts is None:
         return None, None
     try:
+        # 头像图片异步加载：文字("攻略详情")先渲染，头像可能还是占位色块。
+        # 用识别结果本身当就绪判据，不完整就在当前详情页重截重试，不重新导航。
+        # 识别必须在 try 内：OpenCV/SIFT 异常时 finally 仍会关闭攻略面板返回棋盘。
+        front, back, details, c_cards = _match_avatars(image)
+        for attempt in range(3):
+            if len(front) >= 2 and len(front) + len(back) >= 4:
+                break
+            logger.debug(f"动态攻略：头像未加载完(第{attempt+1}次) front={front} back={back}，等待重截")
+            time.sleep(0.8)
+            auto.take_screenshot()
+            image = auto.screenshot.copy()
+            front, back, details, c_cards = _match_avatars(image)
         title = next((t for t, _ in texts if t.startswith("【") and "】" in t), "")
         title_targets = dict(re.findall(r"(\d+)\s*([\u4e00-\u9fa5]{2,6})", title))
         bonds = []
@@ -243,7 +257,6 @@ def read_and_build_lineup(auto, logger, save=True):
                 bonds.append({"name": name, "target": target, "thresholds": [int(x) for x in m.groups()]})
         operation = next((t for t, _ in texts if len(t) >= 30 and ("开局" in t or "升" in t or "阵容" in t)), "")
 
-        front, back, details, c_cards = _match_avatars(image)
         # 识别不完整时宁可回退旧阵容，不能拿残缺阵容覆盖：
         # 漏识别的角色会被 off_roster_bench() 当成阵容外卡卖掉。
         # 详情页共有 4 前台 + 5 后台框，正常攻略至少识别出 2 前台、合计 4 个。
@@ -278,14 +291,14 @@ def read_and_build_lineup(auto, logger, save=True):
         )
         info = {"title": title, "bonds": bonds, "operation": operation,
                 "front": front, "back": back, "core": core, "details": details}
-        # 把读到的攻略完整写入日志：标题/羁绊/运营思路/每个头像的 top3 匹配分。
-        # 事后对不上"当时到底用的哪份攻略"时，日志能追溯，不用靠记忆猜。
+        # 完整诊断（含每个头像 top3 匹配分）只在 DEBUG 输出：普通用户日志里太长看不懂。
+        # 事后追溯"当时用的哪份攻略"用 auto_guide.json（下面照常写），不必刷在普通日志。
         top3 = {k: [(x["cn"], x["score"]) for x in v[:3]] for k, v in details.items()}
-        logger.info(f"动态攻略详情 title={title!r} bonds={bonds} operation={operation!r} "
-                    f"front={front} back={back} core={core} top3={top3}")
+        logger.debug(f"动态攻略详情 title={title!r} bonds={bonds} operation={operation!r} "
+                     f"front={front} back={back} core={core} top3={top3}")
         if save:
             (OUT_DIR / "auto_guide.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
-        logger.info(f"动态攻略（每局自动读取）：{title} 核心={core} 前台={tuple(front)} 后台={tuple(back)}")
+        logger.info(f"动态攻略（每局自动读取）：{title} 核心={cores} 前台={tuple(front)} 后台={tuple(back)}")
     except Exception as e:
         logger.warning(f"动态攻略读取失败：{type(e).__name__}: {e}")
         lineup = info = None

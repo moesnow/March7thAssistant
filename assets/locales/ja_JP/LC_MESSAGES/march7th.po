@@ -13009,6 +13009,18 @@ msgstr "ドラッグで並べ替えます。失敗しても理由を記録して
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "順次実行はWindowsの実行方式「ローカルクライアント」専用です。ここでは単一アカウントで実行します。"
 
+#: app/tools_interface.py:117
+msgid "限时活动"
+msgstr "期間限定イベント"
+
+#: app/tools_interface.py:135
+msgid "欢闹厨房"
+msgstr "にぎやかキッチン"
+
+#: app/tools_interface.py:136
+msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。"
+msgstr "イベント「にぎやかキッチン」を自動で進めます：店舗のアップグレード、最終日までの営業、最後に「神のスイーツ店」で1回営業します。"
+
 #: module/docs/catalog.py:19
 msgid "功能与设置详解"
 msgstr "機能と設定の詳細"
@@ -13020,6 +13032,18 @@ msgstr "画面の配置順に、各ページと設定の説明を探せます。
 #: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr "アナイクス（A820）"
+
+#: app/content/tasks/currencywars.py:56
+msgid "启用局内自动推荐攻略阵容"
+msgstr "対局内のおすすめ編成自動読み込みを有効にする"
+
+#: module/search/setting_text.py:83
+msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr "対局内のおすすめ編成自動読み込みを有効にする。失敗時は選択した貨幣戦争ストラテジーにフォールバック"
+
+#: app/content/tasks/currencywars.py:58
+msgid "当自动读取推荐阵容失败时，会用你上面选的货币战争策略阵容"
+msgstr "おすすめ編成の自動読み込みに失敗した場合、上記で選択した貨幣戦争ストラテジーを使用します"
 
 #: app/components/window_sidebar.py:47
 msgid "展开侧边栏"

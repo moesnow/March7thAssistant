@@ -3643,8 +3643,7 @@ class CurrencyWars:
 
             def same_unit(slot):
                 return (slot.unit and slot.unit.name == original.unit.name
-                        and (not board.lineup and not board.is_core(original.unit.name) or original.unit.stars is None
-                             or slot.unit.stars == original.unit.stars))
+                        and slot.unit.stars == original.unit.stars)
 
             if source and destination:
                 # 暂存核心前重新从当前棋盘确认两张卡；补位时核对原计划的星级。
@@ -6754,7 +6753,7 @@ class CurrencyWars:
                 self.slot_cache.clear()
                 self.equipment_checks.clear()
                 self.equipment_focus = None
-                log.info(f"对局内已选推荐攻略第一条：{info.get('title') if info else '?'} 核心={fresh.core}")
+                log.info(f"对局内已选推荐攻略第一条：{info.get('title') if info else '?'} 核心={fresh.cores}")
             else:
                 log.warning("对局内推荐攻略读取失败，沿用启动时的阵容")
             frame = self._observe()
