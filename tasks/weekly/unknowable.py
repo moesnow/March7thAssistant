@@ -15,6 +15,7 @@ from module.game import get_game_controller
 from module.logger import log
 from module.screen import screen
 from tasks.base.task_steps import GameRecoveryError
+from tasks.base.universe_expansion import ExpansionSelectionError, select_expansion, selected_expansion
 from tasks.weekly import unknowable_ui as ui
 from utils.desktop_twin import SessionContext
 from utils.pause import pause_ctl
@@ -512,14 +513,16 @@ class UnknowableDomain:
                     self._check()
                     frame = self._observe()
         if frame.page == "expansion":
-            # 先点文字选中对应扩展，再点右侧的立绘进入。
-            label = frame.find("不可知域")
-            if label:
-                self._click(frame, label.point)
-                self._sleep(.5)
-                frame = self._observe()
-            frame = self._action(frame, lambda f: (1270, 570) if f.page == "expansion" else None,
-                                 lambda f: f.page == "home", "进入不可知域失败", seconds=20)
+            with self._operation(35):
+                try:
+                    frame = select_expansion(
+                        frame, "不可知域", observe=self._observe, sleep=self._sleep, check=self._check,
+                        swipe=lambda start, end: self._send(
+                            auto.drag_mouse, start, end, duration=.8, take_screenshot=False))
+                except ExpansionSelectionError as exc:
+                    raise UnknowableError(str(exc)) from exc
+                frame = self._action(frame, lambda f: (1270, 570) if selected_expansion(f) == "不可知域" else None,
+                                     lambda f: f.page == "home", "进入不可知域失败", seconds=20)
         return frame
 
     def _enter(self, *, resume_only=False):

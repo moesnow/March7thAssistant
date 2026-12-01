@@ -35,6 +35,192 @@ def test_stage(text, expected):
     assert result == (ui.Stage(*expected) if expected else None)
 
 
+def expansion_frame(image, index, *, hide_selected=False):
+    from tasks.base.universe_expansion import EXPANSIONS
+
+    labels = [ui.Label("扩展装置", (150, 66))]
+    if not hide_selected:
+        labels.append(ui.Label(EXPANSIONS[index], (890, 560)))
+    if index:
+        labels.append(ui.Label(EXPANSIONS[index-1], (910, 222)))
+    if index < 2:
+        labels.append(ui.Label(EXPANSIONS[index+1], (910, 942)))
+    return ui.Frame(image, labels)
+
+
+@pytest.mark.parametrize("initial", range(3))
+@pytest.mark.parametrize("target", range(3))
+def test_all_expansion_modes_share_bidirectional_selection(initial, target):
+    from tasks.base.universe_expansion import EXPANSIONS, select_expansion, selected_expansion
+
+    image = Image.new("RGB", (1920, 1080))
+    state = dict(index=initial)
+    directions = []
+    def swipe(start, end):
+        delta = 1 if end[1] < start[1] else -1
+        directions.append(delta)
+        state['index'] += delta
+    observe = lambda: expansion_frame(image, state['index'])
+    result = select_expansion(observe(), EXPANSIONS[target], observe=observe, swipe=swipe, sleep=Mock(), check=Mock())
+    assert selected_expansion(result) == EXPANSIONS[target]
+    assert directions == [1 if target > initial else -1] * abs(target-initial)
+
+
+def test_expansion_selection_ignores_adjacent_titles_and_other_pages():
+    from tasks.base.universe_expansion import selected_expansion
+
+    image = Image.new("RGB", (1920, 1080))
+    assert selected_expansion(expansion_frame(image, 1, hide_selected=True)) is None
+    assert selected_expansion(ui.Frame(image, [ui.Label("不可知域", (890, 560))])) is None
+
+
+def expansion_entry_world(runtime, monkeypatch, *, initial=0, fault="normal", task_class=None):
+    """从实际任务入口经过导航、截图/OCR、滑动和进入回执；不运行对局。"""
+    from utils.pause import RunStopRequested
+
+    module, clock, _, control, auto = runtime
+    task = (task_class or module.UnknowableDomain)(preserve_run=True)
+    task._run_one = Mock()
+    task._configure_difficulty = task._configure_tendency = task._choose_team = lambda frame: frame
+    state = dict(index=initial, page="office" if fault == "navigation" else "expansion",
+                 captures=0, reads=0, actions=[], pending=None, swipes=0)
+
+    def capture():
+        state['captures'] += 1
+        clock.sleep(.05)
+        if fault == "stop_before_send" and state['captures'] == 2:
+            control.checkpoint.side_effect = RunStopRequested()
+        if fault == "lookup_deadline" and state['captures'] == 2:
+            clock.sleep(1)
+        if fault == "step_deadline" and state['captures'] == 3:
+            clock.sleep(34.4)
+        if fault == "persistent_capture" or fault == "capture" and state['captures'] == 2:
+            raise RuntimeError("截图暂不可用")
+        if state['pending'] and clock.now >= state['pending'][0]:
+            _, key, value = state['pending']
+            state[key] = value
+            state['pending'] = None
+
+    def read(image, **kwargs):
+        state['reads'] += 1
+        if fault == "ocr" and state['reads'] == 2:
+            raise RuntimeError("OCR 暂不可用")
+        if state['page'] == "expansion":
+            hide = fault == "unreadable" or fault == "missed_title" and state['reads'] <= 3
+            if fault == "transition" and state['pending']:
+                return ui.Frame(image)
+            return expansion_frame(image, state['index'], hide_selected=hide)
+        labels = {
+            "office": [ui.Label("黑塔的办公室", (123, 28))],
+            "home": [ui.Label("不可知域", (153, 80)), ui.Label("重整模型", (120, 1001)),
+                     ui.Label("谁人的陵寝", (1180, 518))],
+            "setup": [ui.Label("启动「模拟宇宙」", (1676, 969))],
+            "field": [ui.Label("(1/4)第一位面-区域-战斗", (168, 28))],
+            "wrong_home": [],
+        }[state['page']]
+        return ui.Frame(image, labels)
+
+    def swipe(start, end, **kwargs):
+        assert kwargs == dict(duration=.8, take_screenshot=False)
+        assert state['page'] == "expansion"
+        state['swipes'] += 1
+        state['actions'].append(("swipe", state['index'], clock.now))
+        if fault in ("window_lost", "input_interrupted"):
+            raise (module.GameWindowLost if fault == "window_lost" else module.InputInterrupted)("输入已中止")
+        if fault == "rejected" and state['swipes'] == 1 or fault == "persistent_input":
+            return False
+        if fault == "ignored" and state['swipes'] == 1:
+            return True
+        index = state['index'] + (1 if end[1] < start[1] else -1)
+        assert 0 <= index <= 2
+        if fault in ("late", "transition"):
+            state['pending'] = (clock.now+2, "index", index)
+        else:
+            state['index'] = index
+        if fault == "stop":
+            control.checkpoint.side_effect = RunStopRequested()
+        if fault == "deadline":
+            clock.sleep(1)
+        if fault == "receipt_false":
+            return False
+        if fault == "receipt_error":
+            raise RuntimeError("输入已发出但回执丢失")
+        return True
+
+    def click(points, **kwargs):
+        point = points[0]
+        state['actions'].append(("click", state['index'], point))
+        if state['page'] == "expansion":
+            if point[0] < 1100:  # 兼容基线点击相邻玩法文字的路径。
+                state['index'] = 2
+            elif state['index'] != 2:
+                state['page'] = "wrong_home"
+            elif fault == "late_entry":
+                state['pending'] = (clock.now+2, "page", "home")
+            else:
+                state['page'] = "home"
+        else:
+            state['page'] = {"home": "setup", "setup": "field"}[state['page']]
+
+    auto.take_screenshot.side_effect = capture
+    auto.click_element_with_pos.side_effect = click
+    auto.drag_mouse = Mock(side_effect=swipe)
+    monkeypatch.setattr(ui.Frame, "read", read)
+    monkeypatch.setattr(ui.Frame, "match", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "screen", SimpleNamespace(
+        change_to=Mock(side_effect=lambda target: state.update(page="expansion"))))
+    if fault in ("deadline", "lookup_deadline"):
+        # start() 开始后由同一真实检查层读取此预算。
+        task._start_match_timer = lambda: setattr(task, "deadline", clock.now+.5)
+    return task, state
+
+
+@pytest.mark.parametrize("initial", range(3))
+def test_task_entry_finds_unknowable_from_every_expansion(runtime, monkeypatch, initial):
+    task, state = expansion_entry_world(runtime, monkeypatch, initial=initial)
+    assert task.start() is True
+    assert task.completed == 1 and state['page'] == "field"
+    assert state['swipes'] == 2-initial
+    assert all(action[1] == 2 for action in state['actions'] if action[0] == "click")
+    task._run_one.assert_called_once()
+
+
+@pytest.mark.parametrize("fault", [
+    "navigation", "capture", "ocr", "missed_title", "late", "transition", "ignored",
+    "rejected", "receipt_false", "receipt_error", "late_entry",
+])
+def test_expansion_entry_recovers_local_faults_without_entering_other_modes(runtime, monkeypatch, fault):
+    task, state = expansion_entry_world(runtime, monkeypatch, fault=fault)
+    assert task.start() is True
+    assert state['page'] == "field" and task.restarts == 0
+    assert all(action[1] == 2 for action in state['actions'] if action[0] == "click")
+    assert state['swipes'] == (3 if fault in ("ignored", "rejected") else 2)
+    if fault == "late_entry":
+        assert len([action for action in state['actions'] if action[0] == "click"]) == 3
+
+
+@pytest.mark.parametrize("fault", [
+    "persistent_capture", "unreadable", "persistent_input", "stop", "stop_before_send", "deadline", "lookup_deadline",
+    "step_deadline", "window_lost", "input_interrupted",
+])
+def test_expansion_entry_has_bounded_failures_and_preserves_stop(runtime, monkeypatch, fault):
+    from utils.pause import RunStopRequested
+
+    module, clock, _, _, _ = runtime
+    task, state = expansion_entry_world(runtime, monkeypatch, fault=fault)
+    error = (module.GameWindowLost if fault == "window_lost" else module.InputInterrupted if fault == "input_interrupted"
+             else RunStopRequested if fault in ("stop", "stop_before_send") else module.UnknowableTimeout
+             if fault in ("deadline", "lookup_deadline") else module.UnknowableReviewRequired)
+    with pytest.raises(error):
+        task.start()
+    assert task.completed == task.restarts == 0
+    assert not [action for action in state['actions'] if action[0] == "click"]
+    assert state['swipes'] <= 6 and clock.now < 136
+    assert state['swipes'] == (1 if fault in ("stop", "deadline", "step_deadline", "window_lost", "input_interrupted")
+                               else 6 if fault == "persistent_input" else 0)
+    task._run_one.assert_not_called()
+
+
 def test_unknown_frame_rechecks_top_left_title_on_the_same_image(monkeypatch):
     from module.ocr import ocr
 
@@ -1358,7 +1544,7 @@ def test_reenter_uses_leave_and_continue_preserving_match_and_difficulty(runtime
         "field": [ui.Label("(2/4)第一位面-区域-事件", (168, 28))],
         "exit": [ui.Label("暂离", (1350, 897)), ui.Label("结束并结算", (1300, 981))],
         "office": [ui.Label("黑塔的办公室", (123, 28))],
-        "expansion": [ui.Label("扩展装置", (126, 65))],
+        "expansion": [ui.Label("扩展装置", (126, 65)), ui.Label("不可知域", (878, 560))],
         "home": [ui.Label("不可知域", (153, 80)), ui.Label("重整模型", (120, 1001)), ui.Label("谁人的陵寝", (1180, 518))],
         "resume": [ui.Label("谁人的陵寝", (164, 79)), ui.Label("追加难题+1", (357, 285)),
                    ui.Label("结束并结算", (1299, 969)), ui.Label("继续进度", (1693, 969))],
