@@ -2,7 +2,7 @@
 import sys
 import time
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 
 from PySide6.QtCore import QObject, Signal
 
@@ -195,16 +195,15 @@ class SpecialModel(QObject):
         parts += [part for part in (progress, outcome) if part]
         return LastRun(run_id, started, status, reason, progress, " · ".join(parts))
 
-    def state(self, task_id, today=None):
+    def state(self, task_id, at=None):
         task = BY_ID[task_id]
-        today = today or date.today()
         done = self.done_at(task_id)
         last = self.last_run(task_id)
         if self.running(task_id):
             kind = "running"
         elif done is not None:
             kind = "done"
-        elif task.ended(today):
+        elif task.ended(at):
             kind = "ended"
         elif not self.supported(task_id):
             kind = "unsupported"
@@ -223,7 +222,7 @@ class SpecialModel(QObject):
             summary = last.progress or tr(text)
             row = summary + " · " + tr("上次 {date}").format(date=last.started.strftime("%m-%d")) if last.started else summary
         if task.ends is not None and kind not in ("done", "ended"):
-            days = (task.ends - today).days
+            days = task.days_left(at)
             row = tr("还剩 {days} 天").format(days=days) + " · " + row if days > 0 else tr("今天结束") + " · " + row
         return SpecialState(kind, tr(text), tone, row)
 

@@ -13524,10 +13524,6 @@ msgstr ""
 "Rotation requires the \"Local client\" run mode on Windows. Runs use a "
 "single account here."
 
-#: app/tools_interface.py:117
-msgid "限时活动"
-msgstr "Limited-time Events"
-
 #: app/tools_interface.py:135
 msgid "欢闹厨房"
 msgstr "Bustling Kitchen"
@@ -13985,3 +13981,9 @@ msgstr ""
 #: module/automation/background_input.py:965
 msgid "转视角需临时切换游戏到前台"
 msgstr "Rotating the camera briefly brings the game to the foreground"
+
+#: module/special_catalog.py:72
+msgid "先进入游戏，停在大世界、活动札记或厨房里"
+msgstr ""
+"Enter the game first and stay in the overworld, on the event page, or in the"
+" kitchen"

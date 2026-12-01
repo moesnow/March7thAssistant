@@ -1,4 +1,5 @@
 """专项任务页：侧栏入口、按状态分组、运行入口、已领完、庸众集的显隐和按设置定位。"""
+from datetime import datetime
 from unittest.mock import Mock
 
 import pytest
@@ -16,7 +17,16 @@ def editable(window, monkeypatch):
     return window
 
 
-def test_sidebar_entry_sits_under_tasks_and_builds_on_demand(window):
+@pytest.fixture
+def clock(monkeypatch):
+    """把服务器时间定在欢闹厨房结束前一天，活动结没结束不随跑测试的日期变化。"""
+    from module import special_catalog
+    moment = {"at": datetime(2026, 12, 22, 12, 0, tzinfo=special_catalog.SERVER_TIME)}
+    monkeypatch.setattr(special_catalog, "now", lambda: moment["at"])
+    return moment
+
+
+def test_sidebar_entry_sits_under_tasks_and_builds_on_demand(window, clock):
     navigation = window.navigationInterface
     layout = navigation.panel.topLayout
     assert layout.indexOf(navigation.widget("specialInterface")) == layout.indexOf(navigation.widget("taskInterface")) + 1
@@ -25,9 +35,10 @@ def test_sidebar_entry_sits_under_tasks_and_builds_on_demand(window):
     assert window.navigate("page:special")
     page = window.specialInterface
     assert window.stackedWidget.currentWidget() is page
-    assert page.currentTask() == "unknowable"
-    assert list(page.pages.built()) == ["unknowable"]
-    assert page.listPanel.activeHeader.countLabel.text() == "1 项"
+    # 限时活动排在最前面，打开时选中它，其余页面点开时再建。
+    assert page.currentTask() == "kitchen"
+    assert list(page.pages.built()) == ["kitchen"]
+    assert page.listPanel.activeHeader.countLabel.text() == "2 项"
 
 
 def test_run_button_and_menu_start_each_action(window, monkeypatch):
@@ -64,7 +75,22 @@ def test_cloud_pc_backend_can_run_unknowable(window, monkeypatch):
     assert page.pages["unknowable"].header.runButton.isEnabled()
 
 
-def test_marking_done_moves_the_task_and_can_be_undone(editable):
+def test_kitchen_shows_its_deadline_and_has_no_settings(window, clock, monkeypatch):
+    monkeypatch.setitem(cfg.config, "control_backend", "cloud")
+    monkeypatch.setitem(cfg.config, "ui_profile", "pc_1080")
+    page = window.specialInterface
+    page.refresh()
+    detail = page.pages["kitchen"]
+    assert detail.views == {} and detail.note is None
+    assert detail.header.typePill.text() == "限时 · 12-23 03:59 截止"
+    assert detail.header.runButton.isEnabled() and detail.header.menuActions == {}
+    assert [check.state for check in page.model.checks("kitchen")] == ["ok", "note", "note"]
+    assert detail.strip.kind() == "info" and detail.strip.actionButton.isHidden()
+    row = page.listPanel.rows["kitchen"]
+    assert not row.tag.isHidden() and row.statusLabel.fullText() == "还剩 1 天 · 还没运行过"
+
+
+def test_marking_done_moves_the_task_and_can_be_undone(editable, clock):
     from app.special_interface import SpecialInterface
     page = editable.specialInterface
     header = page.pages["unknowable"].header
@@ -72,9 +98,15 @@ def test_marking_done_moves_the_task_and_can_be_undone(editable):
     assert cfg.get_value("unknowable_done_at") > 0
     page.refresh()
     panel = page.listPanel
-    assert panel._finished == ("unknowable",) and panel.activeHeader.isHidden()
+    assert panel._active == ("kitchen",) and panel._finished == ("unknowable",)
     assert panel.rows["unknowable"].statusLabel.fullText().startswith("已领完 · ")
     assert header.markButton.text() == "恢复到进行中"
+    # 过了欢闹厨房的结束时间，它也收到下面。
+    from module.special_catalog import SERVER_TIME
+    clock["at"] = datetime(2026, 12, 23, 4, 0, tzinfo=SERVER_TIME)
+    page.refresh()
+    assert panel._finished == ("kitchen", "unknowable") and panel.activeHeader.isHidden()
+    assert panel.rows["kitchen"].statusLabel.fullText() == "已结束"
     # 新建页面时没有进行中的任务，右侧是抱礼盒的空状态。
     fresh = SpecialInterface(editable)
     assert fresh.stack.currentWidget() is fresh.empty and fresh.currentTask() is None
@@ -155,9 +187,10 @@ def test_last_run_reads_the_latest_record_of_its_actions(window, monkeypatch):
     assert last.text.endswith("通关 2 次 · 难题 4") and model.state("unknowable").kind == "success"
 
 
-def test_language_switch_rebuilds_the_page_in_place(window, qtbot):
+def test_language_switch_rebuilds_the_page_in_place(window, clock, qtbot):
     window.stackedWidget.setAnimationEnabled(False)
     window.openPage("specialInterface")
+    assert window.specialInterface.showTask("unknowable")
     switch_language(qtbot, window, "en_US")
     page = window.specialInterface
     assert page.currentTask() == "unknowable"

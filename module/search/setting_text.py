@@ -123,6 +123,7 @@ DESCRIPTIONS = {
     'hotkey_toggle_autoplot': '设置切换自动对话的全局快捷键（支持后台）',
     'hotkey_warp': '设置打开跃迁的按键',
     'instance_team_enable': '是否在打副本时自动切换队伍',
+    'kitchen_done_at': '奖励领完后标记，任务会收到列表最下面',
     'launcher_path': '米哈游启动器安装路径',
     'launcher_title_name': '启动器类型及窗口标题，可选 米哈游启动器、HoYoPlay',
     'local_control_mode': '后台操作遇到鼠标干扰时会等待并重试；下次启动任务生效。',

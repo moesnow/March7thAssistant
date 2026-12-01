@@ -227,6 +227,7 @@ SETTINGS = (
          'apocalyptic_team2', 'apocalyptic_team3',)),
 
     # 专项任务
+    _plan('', '已领完', 'kitchen', 'header', ('kitchen_done_at',), scope=Scope.STATE, role='state'),
     _plan('', '已领完', 'unknowable', 'header', ('unknowable_done_at',), scope=Scope.STATE, role='state'),
     _plan('unknowableModeCard', '玩法', 'unknowable', 'mode', ('unknowable_mode',)),
     _plan('unknowableTendencyCard', '演算倾向', 'unknowable', 'mode', ('unknowable_tendency',)),

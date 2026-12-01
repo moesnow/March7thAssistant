@@ -1,4 +1,5 @@
 """专项任务：目录、设置登记、链接、显隐、账号规则、搜索和快捷启动。不需要图形界面。"""
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ from module.content_pages import PAGE_BY_ID
 from module.content_visibility import Visibility
 from module.navigation import TOP_PAGES, parse_link, resolve_link
 from module.settings_registry import SETTINGS, Scope, find_setting
-from module.special_catalog import BY_ACTION, SPECIAL_TASKS
+from module.special_catalog import BY_ACTION, BY_ID, SERVER_TIME, SPECIAL_TASKS
 from utils.tasks import AVAILABLE_TASKS, CLI_ONLY_TASKS, PAUSABLE_TASKS
 
 UNKNOWABLE_KEYS = {
@@ -34,9 +35,26 @@ def test_catalog_entries_run_from_the_gui():
         assert item.key_scope(task.done_key) == Scope.STATE
 
 
+def test_kitchen_is_a_limited_event_until_the_announced_time():
+    from module.tool_catalog import TOOL_BY_ID
+    kitchen = BY_ID["kitchen"]
+    # 限时活动排在最前面，只放在专项任务页，不再进工具箱。
+    assert SPECIAL_TASKS[0] is kitchen and "kitchen" not in TOOL_BY_ID
+    assert kitchen.menu == (("kitchen", "立即运行"),) and not kitchen.doc
+    # 本地客户端和云游戏的电脑界面都能运行。
+    assert kitchen.requires == ("pc",)
+    assert kitchen.ends == datetime(2026, 12, 23, 3, 59, tzinfo=SERVER_TIME) and kitchen.deadline == "12-23 03:59"
+    assert not kitchen.ended(datetime(2026, 12, 23, 3, 59, tzinfo=SERVER_TIME))
+    assert kitchen.ended(datetime(2026, 12, 23, 4, 0, tzinfo=SERVER_TIME))
+    # 按服务器时间判断：UTC 12-22 20:00 已经是北京时间 12-23 04:00。
+    assert kitchen.ended(datetime(2026, 12, 22, 20, 0, tzinfo=timezone.utc))
+    assert kitchen.days_left(datetime(2026, 12, 22, 23, 0, tzinfo=SERVER_TIME)) == 1
+    assert kitchen.days_left(datetime(2026, 12, 23, 1, 0, tzinfo=SERVER_TIME)) == 0
+
+
 def test_special_settings_open_the_special_page():
     items = special_settings()
-    assert {key for item in items for key in item.keys} == UNKNOWABLE_KEYS
+    assert {key for item in items for key in item.keys} == UNKNOWABLE_KEYS | {"kitchen_done_at"}
     for item in items:
         assert item.link == f"special:{item.page}#{item.id}"
         assert item.destination.startswith("专项任务 › ")
@@ -71,8 +89,8 @@ def test_fractal_settings_hide_for_the_collection(mode, fractal):
 
 def test_takeover_only_accepts_the_logged_in_account():
     from module.accounts.runtime import ROTATABLE, TAKEOVER
-    assert "unknowabletemp" in TAKEOVER and "unknowable" not in TAKEOVER
-    assert not {"unknowable", "unknowabletemp"} & ROTATABLE
+    assert {"unknowabletemp", "kitchen"} <= TAKEOVER and "unknowable" not in TAKEOVER
+    assert not {"unknowable", "unknowabletemp", "kitchen"} & ROTATABLE
 
 
 def test_search_finds_the_page_and_its_settings():
@@ -84,6 +102,8 @@ def test_search_finds_the_page_and_its_settings():
     tendency = next(result for result in index.query("演算倾向") if result.link.startswith("special:unknowable#"))
     assert tendency.link == "special:unknowable#unknowable_tendency"
     assert tendency.location == "专项任务 › 模拟宇宙·不可知域 › 玩法与队伍"
+    kitchen = {result.link: result for result in index.query("欢闹厨房", limit=40)}
+    assert kitchen["special:kitchen"].kind == "special" and "tool:kitchen" not in kitchen
 
 
 def test_done_state_reads_as_a_date_in_search():

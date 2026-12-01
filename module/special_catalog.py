@@ -4,9 +4,17 @@
 翻译工具按位置读取 SpecialTask 的说明、菜单名和运行前须知（见 tools/i18n 的 constructors）。
 """
 from dataclasses import dataclass
-from datetime import date
+from datetime import datetime, timedelta, timezone
 
 from module.content_pages import PAGE_BY_ID
+
+# 活动公告按国服服务器时间（北京时间）写结束时间。
+SERVER_TIME = timezone(timedelta(hours=8))
+
+
+def now():
+    """现在的服务器时间，判断限时活动结束了没有都以它为准。"""
+    return datetime.now(SERVER_TIME)
 
 
 @dataclass(frozen=True)
@@ -17,7 +25,7 @@ class SpecialTask:
     labels: tuple[str, ...]  # 和 actions 一一对应的菜单名
     notes: tuple[str, ...] = ()  # 运行前要自己确认、程序判断不了的事
     requires: tuple[str, ...] = ("local", "pc")  # 程序能核对的条件：local 本地客户端，pc 电脑版游戏界面
-    ends: date | None = None  # 限时活动按公告的结束日期；常驻玩法留空
+    ends: datetime | None = None  # 限时活动按公告的结束时间（服务器时间）；常驻玩法留空
     doc: str = ""  # 「完整说明」的链接
 
     @property
@@ -45,11 +53,31 @@ class SpecialTask:
         """标为已领完的时间（按账号保存），0 表示还没领完。"""
         return f"{self.id}_done_at"
 
-    def ended(self, today=None):
-        return self.ends is not None and (today or date.today()) > self.ends
+    def ended(self, at=None):
+        return self.ends is not None and (at or now()) > self.ends
+
+    def days_left(self, at=None):
+        """离结束还剩几天，按服务器时间的日期算；0 表示今天结束。"""
+        today = (at or now()).astimezone(SERVER_TIME).date()
+        return (self.ends.astimezone(SERVER_TIME).date() - today).days
+
+    @property
+    def deadline(self):
+        """页头显示的截止时间，和公告一样按服务器时间写。"""
+        return self.ends.astimezone(SERVER_TIME).strftime("%m-%d %H:%M")
 
 
 SPECIAL_TASKS = (
+    # 限时活动排在前面，过了结束时间会自动收进「已领完 · 已结束」。
+    SpecialTask(
+        "kitchen",
+        "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。",
+        ("kitchen",),
+        ("立即运行",),
+        ("先进入游戏，停在大世界、活动札记或厨房里", "游戏语言用简体中文"),
+        requires=("pc",),
+        ends=datetime(2026, 12, 23, 3, 59, tzinfo=SERVER_TIME),
+    ),
     SpecialTask(
         "unknowable",
         "用权杖构筑挑战分形档案和庸众集，领取一次性奖励。",

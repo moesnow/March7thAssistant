@@ -12901,10 +12901,6 @@ msgstr "拖动调整顺序。一个账号失败后会记录原因并继续下一
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 
-#: app/tools_interface.py:117
-msgid "限时活动"
-msgstr "限时活动"
-
 #: app/tools_interface.py:135
 msgid "欢闹厨房"
 msgstr "欢闹厨房"
@@ -13324,3 +13320,7 @@ msgstr "启用局内自动推荐攻略阵容，失败时回退到所选货币战
 #: module/automation/background_input.py:965
 msgid "转视角需临时切换游戏到前台"
 msgstr "转视角需临时切换游戏到前台"
+
+#: module/special_catalog.py:72
+msgid "先进入游戏，停在大世界、活动札记或厨房里"
+msgstr "先进入游戏，停在大世界、活动札记或厨房里"

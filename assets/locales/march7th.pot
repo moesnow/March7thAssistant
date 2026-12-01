@@ -12686,10 +12686,6 @@ msgstr ""
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr ""
 
-#: app/tools_interface.py:117
-msgid "限时活动"
-msgstr ""
-
 #: app/tools_interface.py:135
 msgid "欢闹厨房"
 msgstr ""
@@ -13108,4 +13104,8 @@ msgstr ""
 
 #: module/search/setting_text.py:3
 msgid "启用局内自动推荐攻略阵容，失败时回退到所选货币战争策略阵容"
+msgstr ""
+
+#: module/special_catalog.py:72
+msgid "先进入游戏，停在大世界、活动札记或厨房里"
 msgstr ""

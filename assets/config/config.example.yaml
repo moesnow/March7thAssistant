@@ -264,6 +264,9 @@ divergent_station_priority:
 divergent_station_disabled: [] # 禁用的站点列表，在有重抽次数时会尝试重抽避开这些站点
 divergent_auto_save_enable: true # 探索成功后自动保存到第一个空存档位；没有空位时跳过。true 开启，false 关闭。
 
+# 欢闹厨房
+kitchen_done_at: 0 # 在「专项任务」页标为已领完的时间，0 表示还没领完；开了多账号时按账号分别记。
+
 # 模拟宇宙·不可知域
 unknowable_mode: 分形档案 # 玩法：分形档案、庸众集。庸众集按顺序通关六关并跳过已打勾关卡，无需设置难题和次数。
 unknowable_tendency: 终结技 # 两种玩法共用的演算倾向：终结技、持续伤害、追加攻击、击破；庸众集继续已有对局时沿用本局倾向。

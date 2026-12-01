@@ -13009,10 +13009,6 @@ msgstr "ドラッグで並べ替えます。失敗しても理由を記録して
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "順次実行はWindowsの実行方式「ローカルクライアント」専用です。ここでは単一アカウントで実行します。"
 
-#: app/tools_interface.py:117
-msgid "限时活动"
-msgstr "期間限定イベント"
-
 #: app/tools_interface.py:135
 msgid "欢闹厨房"
 msgstr "にぎやかキッチン"
@@ -13433,3 +13429,7 @@ msgstr "ゲーム内の自動おすすめ攻略編成を使用し、読み取れ
 #: module/automation/background_input.py:965
 msgid "转视角需临时切换游戏到前台"
 msgstr "視点操作のため一時的にゲームを前面に切り替えます"
+
+#: module/special_catalog.py:72
+msgid "先进入游戏，停在大世界、活动札记或厨房里"
+msgstr "先にゲームに入り、フィールド・イベント画面・キッチンのいずれかにいる必要があります"

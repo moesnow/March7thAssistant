@@ -431,7 +431,7 @@ class SpecialHeader(SimpleCardWidget):
         evernight = is_evernight()
         state = self.model.state(self.task.id)
         if self.task.ends is not None:
-            self.typePill.setPill(tr("限时 · {date} 截止").format(date=self.task.ends.strftime("%m-%d")), "accent",
+            self.typePill.setPill(tr("限时 · {date} 截止").format(date=self.task.deadline), "accent",
                                   evernight=evernight)
         else:
             self.typePill.setPill(tr("常驻"), "neutral", evernight=evernight)

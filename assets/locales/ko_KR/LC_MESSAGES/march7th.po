@@ -13030,10 +13030,6 @@ msgstr ""
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "순차 실행은 Windows의 \"로컬 클라이언트\" 실행 방식에서만 지원합니다. 현재는 단일 계정으로 실행합니다."
 
-#: app/tools_interface.py:117
-msgid "限时活动"
-msgstr "기간 한정 이벤트"
-
 #: app/tools_interface.py:135
 msgid "欢闹厨房"
 msgstr "왁자지껄 주방"
@@ -13456,3 +13452,7 @@ msgstr "게임 내 자동 추천 공략 편성을 사용하고, 읽지 못하면
 #: module/automation/background_input.py:965
 msgid "转视角需临时切换游戏到前台"
 msgstr "시점 전환을 위해 잠시 게임을 앞으로 가져옵니다"
+
+#: module/special_catalog.py:72
+msgid "先进入游戏，停在大世界、活动札记或厨房里"
+msgstr "먼저 게임에 들어가 필드, 이벤트 화면 또는 주방에 있어야 합니다"

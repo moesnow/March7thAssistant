@@ -19,6 +19,5 @@ TOOLS = (
     Tool("desktop_twin", "桌面分身", "在独立的 Windows 桌面中运行小助手和游戏", "desktopTwinCard", "FIF.APPLICATION"),
     Tool("character_export", "角色面板导出", "导出角色的属性、光锥、星魂、技能和遗器。", "characterExportCard", "FIF.PEOPLE"),
     Tool("screen_test", "界面可切换性测试", "以最短路径遍历所有可达界面，验证界面切换是否正常", "screenTestCard", "UiIcon.BEAKER"),
-    Tool("kitchen", "欢闹厨房", "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。", "kitchenCard", "UiIcon.FOOD"),
 )
 TOOL_BY_ID = {tool.id: tool for tool in TOOLS}

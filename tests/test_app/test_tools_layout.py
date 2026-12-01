@@ -54,11 +54,11 @@ def test_grid_packs_all_visibility_combinations(toolbox):
 
 
 @pytest.mark.parametrize("backend,profile,error,visible", [
-    ("local", "pc_1080", None, "111111111"),
-    ("cloud", "pc_1080", None, "111111111"),
-    ("adb", "touch_720", None, "000111001"),
-    ("cloud", "touch_720", None, "111100001"),
-    ("local", "pc_1080", "invalid", "011111111"),
+    ("local", "pc_1080", None, "11111111"),
+    ("cloud", "pc_1080", None, "11111111"),
+    ("adb", "touch_720", None, "00011101"),
+    ("cloud", "touch_720", None, "11110001"),
+    ("local", "pc_1080", "invalid", "01111111"),
 ])
 def test_backend_cards_and_groups(toolbox, backend, profile, error, visible):
     from module.content_visibility import Visibility
