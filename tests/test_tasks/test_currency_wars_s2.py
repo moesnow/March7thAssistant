@@ -5395,6 +5395,163 @@ def test_dreamscape_dance_replays_three_candidates_and_preserves_current_selecti
     world.auto.press_key.assert_not_called()
 
 
+@pytest.mark.parametrize("entry", ("single", "loop", "takeover", "full_run"))
+@pytest.mark.parametrize("ocr_seconds", (0.2, 2.25))
+@pytest.mark.parametrize("missed_card", (1, 2))
+def test_dreamscape_dance_recovers_a_card_click_that_did_not_select(monkeypatch, world, entry, ocr_seconds,
+                                                                 missed_card):
+    _, left, right = DANCE_CARD_POINTS
+    confirm, settlement = DANCE_CONFIRM_POINT, (960, 899)
+
+    def dialog(*chosen):
+        frame = dance_dialog(*chosen, enabled=len(chosen) == 2)
+        # 与 #1504 的双卡布局一致，仍经由真实的页面、卡位和选中标记识别。
+        return Frame(frame.image, tuple(label for label in frame.labels
+                                       if label.text != "白露" and label.point != (699, 412)))
+
+    initial = dialog()
+    lobby = Frame(CANVAS, home().labels + labels(("入画奇航", 160, 110)))
+    modes = Frame(CANVAS, mode(("进入超频博弈", 1638, 960)).labels + labels(("入画奇航", 160, 110)))
+    ranks = Frame(CANVAS, labels(("入画奇航", 160, 110), ("超频博弈", 154, 884), ("1", 545, 963),
+                                 ("开始对局", 1680, 965)))
+    won = page(Page.MATCH_RESULT, ("对局胜利", 960, 233), ("返回货币战争", *settlement))
+    chosen, missed = set(), False
+    world.cfg.currencywars_type = "overclock"
+    world.cfg.currencywars_rank_difficulty = "current"
+    world.cfg.currencywars_strategy = "default"
+    monkeypatch.setattr(task.screen, "change_to", Mock(side_effect=AssertionError("离线模拟不应导航真实游戏")))
+
+    def click(state, point):
+        nonlocal missed
+        if point in (left, right):
+            # 所有选卡都必须仍未选中，重复点击已选卡会取消选择。
+            assert point not in chosen
+            if point == (left, right)[missed_card - 1] and not missed:
+                missed = True
+                return
+            chosen.add(point)
+            state.frame = dialog(*chosen)
+        elif point == confirm:
+            assert chosen == {left, right}
+            state.frame = won
+        elif point == settlement:
+            state.frame = lobby
+        else:
+            state.frame = {(1600, 972): modes, (1638, 960): ranks, (1680, 965): initial}[point]
+            if state.frame is initial:
+                chosen.clear()
+                missed = False
+
+    state = replay_dreamscape_dance(monkeypatch, world, initial if entry == "takeover" else lobby, click,
+                                    ocr_seconds=ocr_seconds)
+    monkeypatch.setattr(world.war, "_check_weekly_reward", lambda f: (
+        f, (18000 if world.war.result else 15000, 18000), False))
+    if entry == "full_run":
+        from tasks.daily import daily
+
+        world.cfg.currencywars_enable = True
+        monkeypatch.setattr(daily, "cfg", world.cfg)
+        monkeypatch.setattr(daily, "CurrencyWars", lambda: world.war)
+        monkeypatch.setattr(daily.Date, "is_next_mon_x_am", lambda *args: True)
+        assert daily.Daily.start(only="currencywars")
+    else:
+        for _ in range(2 if entry == "loop" else 1):
+            assert world.war.start(resume=entry == "takeover", loop=entry == "loop")
+
+    selected = [left, left, right] if missed_card == 1 else [left, right, right]
+    rounds = 2 if entry == "loop" else 1
+    assert [point for point in state.clicks if point in (left, right, confirm)] == [*selected, confirm] * rounds
+    assert state.frame is lobby and world.war.result is True
+    world.auto.press_key.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ("late_receipt", "ocr", "screenshot", "input_receipt", "marker_changed", "candidate_shift",
+                                   "transition", "stop_on_retry", "task_limit_on_retry", "popup_limit_on_retry"))
+def test_dreamscape_dance_rechecks_receipts_and_limits_before_retrying(monkeypatch, world, fault):
+    _, anaxa, sparkle = DANCE_CARD_POINTS
+    initial = dance_dialog()
+    won = page(Page.MATCH_RESULT, ("对局胜利", 960, 233), ("返回货币战争", 960, 899))
+    chosen = set()
+    interrupted = False
+    shifted = False
+
+    def capture(state):
+        nonlocal interrupted
+        if fault == "screenshot" and state.clicks and not interrupted:
+            interrupted = True
+            return False
+
+    def click(state, point):
+        nonlocal shifted
+        point = anaxa if point == (anaxa[0] + 9, 355) else point
+        if point in (anaxa, sparkle):
+            assert point not in chosen
+            if fault.endswith("on_retry"):
+                return  # 输入已派发，但游戏未选中，随后会走到实际重试输入层。
+            if fault == "candidate_shift" and not shifted:
+                shifted = True
+                state.frame = Frame(initial.image, tuple(label for label in initial.labels if label.text != "那刻夏"))
+                return
+            chosen.add(point)
+            state.frame = dance_dialog(*chosen, enabled=len(chosen) == 2)
+            if point == anaxa:
+                if fault == "late_receipt":
+                    state.pending[:] = [initial] * 3
+                elif fault == "marker_changed":
+                    # 已选标记暂时不满足 OCR/黄色阈值，变化的标记图像仍须阻止重选。
+                    image = initial.image.copy()
+                    ImageDraw.Draw(image).rectangle((anaxa[0] - 75, 184, anaxa[0] - 29, 207), fill=(150, 120, 180))
+                    state.frame = Frame(image, initial.labels)
+                elif fault == "input_receipt":
+                    raise RuntimeError("输入回执短暂丢失")
+        elif point == DANCE_CONFIRM_POINT:
+            state.frame = won
+            if fault == "transition":
+                state.pending[:] = [page(Page.UNKNOWN)] * 2
+        else:
+            assert point == (960, 899)
+            state.frame = Frame(CANVAS, home().labels + labels(("入画奇航", 160, 110)))
+
+    state = replay_dreamscape_dance(monkeypatch, world, initial, click, before_capture=capture)
+    if fault == "ocr":
+        original_ocr = world.auto.perform_ocr.side_effect
+
+        def ocr(**kwargs):
+            nonlocal interrupted
+            if state.clicks and not interrupted:
+                interrupted = True
+                raise RuntimeError("OCR 短暂失败")
+            original_ocr(**kwargs)
+
+        world.auto.perform_ocr.side_effect = ocr
+
+    if fault.endswith("on_retry"):
+        original_mapping = world.auto.find_element.side_effect
+
+        def map_before_retry(*args, **kwargs):
+            point = original_mapping(*args, **kwargs)
+            if state.clicks:
+                if fault == "stop_on_retry":
+                    task.pause_ctl.checkpoint.side_effect = RunStopRequested
+                elif fault == "task_limit_on_retry":
+                    world.now[0] = world.war.deadline
+                else:
+                    world.now[0] += task.DANCE_SECONDS
+            return point
+
+        world.auto.find_element.side_effect = map_before_retry
+        error = {"stop_on_retry": RunStopRequested, "task_limit_on_retry": task.CurrencyWarsBudgetExceeded,
+                 "popup_limit_on_retry": task.CurrencyWarsUnavailable}[fault]
+        with pytest.raises(error):
+            world.war.start(resume=True)
+        assert state.clicks == [anaxa]
+    else:
+        assert world.war.start(resume=True)
+        expected = [anaxa, (anaxa[0] + 9, 355), sparkle] if fault == "candidate_shift" else [anaxa, sparkle]
+        assert state.clicks == [*expected, DANCE_CONFIRM_POINT, (960, 899)]
+    world.auto.press_key.assert_not_called()
+
+
 @pytest.mark.parametrize(("fault", "diagnosis"), (
     ("no_candidates", "未确认两个共舞候选卡位"),
     ("wrong_stage", "选卡未派发"),
@@ -5454,7 +5611,8 @@ def test_dreamscape_dance_reports_the_blocked_phase_and_sends_no_background_inpu
     error = {"task_limit": task.CurrencyWarsBudgetExceeded, "stop": RunStopRequested}.get(fault, task.CurrencyWarsUnavailable)
     with pytest.raises(error, match=diagnosis) as failure:
         world.war.start(resume=True)
-    expected = {"missing_receipt": [anaxa, sparkle], "gray_confirm": [anaxa, sparkle], "stuck_confirm": [confirm],
+    expected = {"missing_receipt": [anaxa] * 3 + [sparkle] * 3,
+                "gray_confirm": [anaxa, sparkle], "stuck_confirm": [confirm],
                 "popup_limit": [anaxa], "task_limit": [anaxa], "stop": [anaxa]}.get(fault, [])
     assert state.clicks == expected
     if error == task.CurrencyWarsUnavailable:
