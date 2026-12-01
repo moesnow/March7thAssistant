@@ -1139,7 +1139,8 @@ class Frame:
             right = np.median(self.crop((x + 23, top, x + 38, bottom)), axis=1).astype(np.int16)
             left_distance = np.abs(left[:, None] - CARD_COST_PALETTE).sum(axis=2)
             right_distance = np.abs(right[:, None] - CARD_COST_PALETTE).sum(axis=2)
-            hits = np.count_nonzero((left_distance <= 38) & (right_distance <= 38), axis=0)
+            # 截图中的轻微增亮会让蓝、金费用条超出原先的色差；仍要求左右两端共同命中唯一档位。
+            hits = np.count_nonzero((left_distance <= 50) & (right_distance <= 50), axis=0)
             if hits.max() >= 2 and np.count_nonzero(hits == hits.max()) == 1:
                 return int(hits.argmax()) + 1
         return None
