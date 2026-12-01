@@ -13030,6 +13030,18 @@ msgstr ""
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "순차 실행은 Windows의 \"로컬 클라이언트\" 실행 방식에서만 지원합니다. 현재는 단일 계정으로 실행합니다."
 
+#: app/tools_interface.py:117
+msgid "限时活动"
+msgstr "기간 한정 이벤트"
+
+#: app/tools_interface.py:135
+msgid "欢闹厨房"
+msgstr "왁자지껄 주방"
+
+#: app/tools_interface.py:136
+msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。"
+msgstr "이벤트 「왁자지껄 주방」을 자동으로 진행합니다: 매장 업그레이드, 최종 단계까지 영업, 마지막으로 「신의 디저트 가게」에서 한 번 영업합니다."
+
 #: module/docs/catalog.py:19
 msgid "功能与设置详解"
 msgstr "기능 및 설정 상세"

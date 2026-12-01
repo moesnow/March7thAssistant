@@ -190,6 +190,8 @@ class PauseController:
         # 持有键鼠状态的输入后端（后台输入）；暂停与停止时先释放它们
         self._inputs = weakref.WeakSet()
         self._inputs_lock = threading.Lock()
+        # 本进程在暂停卡点上累计等待的秒数（含各输入后端内部的卡点），供任务把暂停时长从自身时限中扣除
+        self._paused_total = 0.0
 
     def register_input(self, handler):
         with self._inputs_lock:
@@ -281,7 +283,16 @@ class PauseController:
                 log.warning(PAUSE_LOG_MESSAGE)
                 self._write_state(STATE_PAUSED)
         # 阻塞至 watcher 线程收到恢复指令并置位事件
-        self._resume_event.wait()
+        paused_at = time.monotonic()
+        try:
+            self._resume_event.wait()
+        finally:
+            self._paused_total += time.monotonic() - paused_at
+
+    @property
+    def paused_seconds(self):
+        """本进程在暂停卡点上累计等待的秒数，不论卡点位于任务代码还是输入后端内部。"""
+        return self._paused_total
 
     # ---------- 指令侧（GUI / 测试可直接调用）----------
 

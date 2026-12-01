@@ -12901,6 +12901,18 @@ msgstr "拖动调整顺序。一个账号失败后会记录原因并继续下一
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 
+#: app/tools_interface.py:117
+msgid "限时活动"
+msgstr "限时活动"
+
+#: app/tools_interface.py:135
+msgid "欢闹厨房"
+msgstr "欢闹厨房"
+
+#: app/tools_interface.py:136
+msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。"
+msgstr "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。"
+
 #: module/docs/catalog.py:19
 msgid "功能与设置详解"
 msgstr "功能与设置详解"

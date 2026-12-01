@@ -131,6 +131,21 @@ def test_checkpoint_blocks_during_pause_and_announces_once(controller, log_stub)
     assert read_state(controller._control_path) == STATE_RUNNING
 
 
+def test_paused_seconds_accumulate_while_blocked(controller, log_stub):
+    """卡点阻塞的时长累计到 paused_seconds，供任务把暂停时长从自身时限中扣除（含输入后端内部的卡点）。"""
+    assert controller.paused_seconds == 0
+    controller.request_pause()
+    worker = threading.Thread(target=controller.checkpoint)
+    worker.start()
+    time.sleep(0.3)
+    controller.request_resume()
+    worker.join(timeout=5)
+    assert 0.2 <= controller.paused_seconds < 5
+    before = controller.paused_seconds
+    controller.checkpoint()  # 运行中经过卡点不计入
+    assert controller.paused_seconds == before
+
+
 def test_resume_log_precedes_release(controller, log_stub):
     """恢复日志先于卡点放行输出。"""
     controller.request_pause()

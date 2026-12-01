@@ -388,7 +388,7 @@ def test_disabled_same_config_bytes(config, store):
     assert not store.path(A, "state.yaml").exists()
 
 
-@pytest.mark.parametrize("task", ["currencywarstemp", "divergenttemp", "workflow"])
+@pytest.mark.parametrize("task", ["currencywarstemp", "divergenttemp", "workflow", "kitchen"])
 @pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
 def test_identity_mismatch_blocks_writes(config, store, monkeypatch, task):
     layers.set_enabled(store, config, True, logged_uid=A)

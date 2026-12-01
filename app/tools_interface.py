@@ -52,6 +52,7 @@ class ToolsInterface(ScrollArea):
         self.screenTestCard = ToolCard(UiIcon.BEAKER, self.scrollWidget)
         self.redemptionCodeCard = RedemptionCodeCard(UiIcon.TICKET, self)
         self.characterExportCard = ToolCard(FIF.PEOPLE, self.scrollWidget)
+        self.kitchenCard = ToolCard(UiIcon.FOOD, self.scrollWidget)
         self.desktopTwinCard = ToolCard(FIF.APPLICATION, self.scrollWidget)
         self.twinPill = Pill(self.desktopTwinCard)
         self.desktopTwinCard.head.addWidget(self.twinPill)
@@ -63,6 +64,7 @@ class ToolsInterface(ScrollArea):
             self.grid.addGroup(self.automaticPlotCard, self.unlockfpsCard, self.cloudTouchCard),
             self.grid.addGroup(self.gameScreenshotCard, self.screenTestCard),
             self.grid.addGroup(self.redemptionCodeCard, self.characterExportCard),
+            self.grid.addGroup(self.kitchenCard),
             self.grid.addGroup(self.desktopTwinCard, beside=True),
         )
         head = QHBoxLayout()
@@ -112,7 +114,7 @@ class ToolsInterface(ScrollArea):
     def _setTexts(self):
         self.toolsLabel.setText(tr('工具箱'))
         self.subtitleLabel.setText(tr('不参与完整运行，需要时单独打开'))
-        for label, text in zip(self.groupLabels, (tr('游戏辅助'), tr('排查'), tr('数据'), tr('高级'))):
+        for label, text in zip(self.groupLabels, (tr('游戏辅助'), tr('排查'), tr('数据'), tr('限时活动'), tr('高级'))):
             label.setText(text)
         self.automaticPlotCard.setTexts(
             tr('自动对话'), tr('进入剧情页面后自动开始运行，支持大于等于 1920*1080 的 16:9 分辨率，不支持云·星穹铁道'), tr('选项'))
@@ -129,6 +131,10 @@ class ToolsInterface(ScrollArea):
             tr('兑换码'), tr('批量使用兑换码，每行一个，自动过滤空格等无效字符'), tr('执行'))
         self.characterExportCard.setTexts(
             tr('角色面板导出'), tr('读取全部角色的属性、光锥、星魂、技能和遗器，保存到程序目录的 characters.json'), tr('导出'))
+        self.kitchenCard.setTexts(
+            tr('欢闹厨房'),
+            tr('自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。'),
+            tr('启动'))
         self._refreshDesktopTwinCard()
         self._restyle()
 
@@ -329,6 +335,7 @@ class ToolsInterface(ScrollArea):
         self.cloudTouchCard.clicked.connect(self.__onCloudTouchCardClicked)
         self.screenTestCard.clicked.connect(self.__onScreenTestCardClicked)
         self.characterExportCard.clicked.connect(self.__onCharacterExportCardClicked)
+        self.kitchenCard.clicked.connect(self.__onKitchenCardClicked)
         self.desktopTwinCard.clicked.connect(self.openDesktopTwin)
 
     def openDesktopTwin(self):
@@ -369,7 +376,8 @@ class ToolsInterface(ScrollArea):
         self._refreshDesktopTwinCard()
         for card in (self.automaticPlotCard, self.unlockfpsCard, self.cloudTouchCard):
             card.setDisabled(active or sys.platform != "win32")
-        for card in (self.gameScreenshotCard, self.redemptionCodeCard, self.screenTestCard, self.characterExportCard):
+        for card in (self.gameScreenshotCard, self.redemptionCodeCard, self.screenTestCard, self.characterExportCard,
+                     self.kitchenCard):
             card.setDisabled(active)
         if active:
             tool.stop_plot()
@@ -393,6 +401,8 @@ class ToolsInterface(ScrollArea):
         self.redemptionCodeCard.setVisible(task_is_supported("redemption", connection))
         self.screenTestCard.setVisible(task_is_supported("screen_test", connection))
         self.characterExportCard.setVisible(task_is_supported("character_export", connection))
+        # 欢闹厨房使用本地或云游戏的电脑界面。
+        self.kitchenCard.setVisible(task_is_supported("kitchen", connection))
         self.grid.arrange()
 
     def __onScreenTestCardClicked(self):
@@ -400,6 +410,9 @@ class ToolsInterface(ScrollArea):
 
     def __onCharacterExportCardClicked(self):
         start_task("character_export")
+
+    def __onKitchenCardClicked(self):
+        start_task("kitchen")
 
     def __onAutoPlotSwitchChanged(self, isChecked: bool):
         """Handle auto plot switch state change"""

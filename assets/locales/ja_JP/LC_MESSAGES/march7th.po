@@ -13009,6 +13009,18 @@ msgstr "ドラッグで並べ替えます。失敗しても理由を記録して
 msgid "多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行"
 msgstr "順次実行はWindowsの実行方式「ローカルクライアント」専用です。ここでは単一アカウントで実行します。"
 
+#: app/tools_interface.py:117
+msgid "限时活动"
+msgstr "期間限定イベント"
+
+#: app/tools_interface.py:135
+msgid "欢闹厨房"
+msgstr "にぎやかキッチン"
+
+#: app/tools_interface.py:136
+msgid "自动完成「剧场版绒绒号：欢闹厨房」：升级店铺、营业到终局，再到神的甜品店营业一轮。"
+msgstr "イベント「にぎやかキッチン」を自動で進めます：店舗のアップグレード、最終日までの営業、最後に「神のスイーツ店」で1回営業します。"
+
 #: module/docs/catalog.py:19
 msgid "功能与设置详解"
 msgstr "機能と設定の詳細"

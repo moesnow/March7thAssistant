@@ -1,5 +1,6 @@
 """直接启动任务时的云游戏模式选择与失败状态回归。"""
 import ast
+import os
 import sys
 from collections import deque
 from contextlib import contextmanager, nullcontext
@@ -68,9 +69,11 @@ def runner():
                  GameRecoveryError=task_steps.GameRecoveryError,
                  GameStartupUnavailable=GameStartupUnavailable,
                  CloudGamePaidTimeExhaustedError=CloudGamePaidTimeExhaustedError)
-    scope.update(sys=sys, contextmanager=contextmanager, nullcontext=nullcontext,
+    scope.update(os=os, sys=sys, contextmanager=contextmanager, nullcontext=nullcontext,
                  pin_game_connection=pin_game_connection, time=SimpleNamespace(time=lambda: 0, sleep=MagicMock()))
-    scope["EXCLUSIVE_ACTIONS"] = PAUSABLE_TASKS | {"game", "game_update", "game_pre_download", "app_update", "adb_check"}
+    scope["EXCLUSIVE_ACTIONS"] = PAUSABLE_TASKS | {
+        "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen",
+    }
     # 仅加载入口函数，避免导入 CLI 时触发权限检查或游戏操作。
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"), scope)
     return SimpleNamespace(
@@ -96,6 +99,66 @@ def test_overview_retry_dispatches_only_requested_full_run_step(runner, monkeypa
         runner.Daily.start.assert_called_once_with(only="echo")
         touch_routine.assert_not_called()
     runner.Daily.routine.assert_not_called()
+
+
+@pytest.mark.parametrize("backend", ["local", "cloud"])
+def test_kitchen_cli_uses_the_entry_and_continuous_flow(runner, monkeypatch, backend):
+    from tools import kitchen_entry, kitchen_flow
+
+    calls = []
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", lambda *args, **kwargs: calls.append(("entry", args, kwargs)))
+    monkeypatch.setattr(kitchen_flow, "run_flow", lambda *args, **kwargs: calls.append(("flow", args, kwargs)) or True)
+    runner.cfg.control_backend = backend
+    runner.cfg.ui_profile = "pc_1080"
+
+    assert runner.main(action="kitchen") is True
+    assert [call[0] for call in calls] == ["entry", "flow"]
+    # 进度经日志模块输出（echo），图形界面才能显示时间和级别。
+    entry_echo, flow_echo = calls[0][2].pop("echo"), calls[1][2].pop("echo")
+    assert entry_echo is flow_echo and callable(flow_echo)
+    assert calls[0][2] == {"wait_for_game": 60}
+    assert calls[1][2] == {"max_minutes": 120, "wait_for_game": 60}
+    if backend == "cloud":
+        runner.game.connect_to_running_cloud_game.assert_called_once_with()
+        runner.task_power_request.acquire.assert_called_once_with(runner.log)
+    else:
+        runner.game.connect_to_running_cloud_game.assert_not_called()
+    runner.game.start.assert_not_called()
+
+
+def test_kitchen_cloud_connection_failure_keeps_the_activity_untouched(runner, monkeypatch):
+    from tools import kitchen_entry, kitchen_flow
+
+    entry = MagicMock()
+    flow = MagicMock()
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", entry)
+    monkeypatch.setattr(kitchen_flow, "run_flow", flow)
+    runner.cfg.control_backend = "cloud"
+    runner.cfg.ui_profile = "pc_1080"
+    runner.game.connect_to_running_cloud_game.return_value = False
+
+    with pytest.raises(GameStartupUnavailable, match="先进入云游戏"):
+        runner.main(action="kitchen")
+
+    entry.assert_not_called()
+    flow.assert_not_called()
+    runner.game.start.assert_not_called()
+    runner.task_power_request.release.assert_called_once_with(runner.log)
+
+
+@pytest.mark.parametrize("backend", ["local", "cloud"])
+def test_kitchen_reports_failure_when_the_theme_store_round_is_unfinished(runner, monkeypatch, backend):
+    # 主线完成、神的甜品店营业一轮未完成：任务结果为失败并写明原因，不能记成成功。
+    from tools import kitchen_entry, kitchen_flow
+
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", lambda *args, **kwargs: None)
+    monkeypatch.setattr(kitchen_flow, "run_flow", lambda *args, **kwargs: False)
+    runner.cfg.control_backend = backend
+    runner.cfg.ui_profile = "pc_1080"
+
+    assert runner.main(action="kitchen") is False
+    errors = [call.kwargs.get("error", "") for call in runner.run_session.note.call_args_list]
+    assert any("神的甜品店" in error for error in errors)
 
 
 @pytest.mark.parametrize("page,touch,allowed", [
@@ -149,7 +212,7 @@ PC_TASK_HANDLERS = {
 }
 
 
-@pytest.mark.parametrize("action", AVAILABLE_TASKS)
+@pytest.mark.parametrize("action", [k for k in AVAILABLE_TASKS if k != "kitchen"])
 def test_pc_command_dispatches_to_expected_handler(runner, action):
     handler = runner
     for attribute in PC_TASK_HANDLERS[action].split("."):

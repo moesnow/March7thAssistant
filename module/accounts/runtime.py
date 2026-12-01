@@ -20,7 +20,8 @@ IGNORED = HOST_TASKS | {
     "universe_gui",
     "fight_gui",
 }
-TAKEOVER = {"currencywarstemp", "divergenttemp", "workflow"}
+# 接管已在运行的游戏、不负责启动和切号的任务：只认当前登录的账号，与所选账号不符就拒绝。
+TAKEOVER = {"currencywarstemp", "divergenttemp", "workflow", "kitchen"}
 # 在游戏登录框里换号后，注册表里的 UID 要等进入游戏才变成新账号。
 IN_GAME_VERIFY_SECONDS = 60.0
 _worker = None
