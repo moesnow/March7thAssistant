@@ -6754,7 +6754,7 @@ class CurrencyWars:
                 self.slot_cache.clear()
                 self.equipment_checks.clear()
                 self.equipment_focus = None
-                log.info(f"对局内已选推荐攻略第一条：{info.get('title') if info else '?'} 核心={fresh.core}")
+                log.info(f"对局内已选推荐攻略第一条：{info.get('title') if info else '?'} 核心={fresh.cores}")
             else:
                 log.warning("对局内推荐攻略读取失败，沿用启动时的阵容")
             frame = self._observe()

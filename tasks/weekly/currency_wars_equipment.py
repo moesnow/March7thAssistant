@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from tasks.weekly.currency_wars_strategy import (
-    A820_CRITICAL_HP, A820_GARDEN, A820_GIANTS, COMBO_MEMBERS, Board, Slot, a820_under_pressure,
+    A820_CRITICAL_HP, A820_GARDEN, A820_GIANTS, COMBO_MEMBERS, Board, Slot, _can_use_zone, a820_under_pressure,
 )
 
 
@@ -121,6 +121,9 @@ def equipment_score(board: Board, option: EquipmentOption) -> int:
     if board.a820:
         return a820_equipment_score(board, option)
     unit = option.slot.unit
+    # 攻略可能把卡面前台角色排到后台凑羁绊（guide_front），她不在前台战斗，不该拿装备。
+    if not _can_use_zone(unit, option.slot.zone):
+        return 0
     item = option.action.name
     worn = set(option.worn)
     if item in worn and item == "蓄能帆":
