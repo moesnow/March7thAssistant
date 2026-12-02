@@ -32,6 +32,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import top.m7a.CatalogItem
+import top.m7a.GameClient
 import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.TaskState
@@ -48,11 +50,60 @@ internal fun SettingsScreen(
     val scheme = MaterialTheme.colorScheme
     val telemetryTitle = tr(R.string.settings_telemetry)
     var telemetryInfo by rememberSaveable { mutableStateOf(false) }
+    var clientPicker by rememberSaveable { mutableStateOf(false) }
+    var queuePicker by rememberSaveable { mutableStateOf(false) }
+    var paidConfirm by rememberSaveable { mutableStateOf(false) }
+    val config = state.config
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenTitle(tr(R.string.settings_title))
+
+        SectionLabel(tr(R.string.settings_game))
+        PanelCard(padding = PaddingValues(0.dp)) {
+            val client = config.gameClient
+            SettingRow(
+                tr(R.string.game_client),
+                icon = M7Icons.Game,
+                iconTone = if (client in state.installedClients) Tone.ACTIVE else Tone.WARNING,
+                summary = tr(
+                    R.string.game_client_summary, tr(client.label),
+                    tr(if (client in state.installedClients) R.string.client_installed else R.string.client_not_installed),
+                ),
+                enabled = !state.busy,
+                onClick = { clientPicker = true },
+            )
+            if (client.cloud) {
+                RowDivider()
+                SwitchRow(
+                    tr(R.string.cloud_paid_time),
+                    config.cloudPaidTime,
+                    { on -> if (on) paidConfirm = true else actions.updateConfig(config.copy(cloudPaidTime = false)) },
+                    icon = M7Icons.Ticket,
+                    summary = tr(R.string.cloud_paid_time_summary),
+                    enabled = !state.busy,
+                )
+                RowDivider()
+                SettingRow(
+                    tr(R.string.cloud_queue_minutes),
+                    icon = M7Icons.Hourglass,
+                    value = tr(R.string.minutes_value, config.cloudQueueMinutes),
+                    summary = tr(R.string.cloud_queue_minutes_summary),
+                    enabled = !state.busy,
+                    onClick = { queuePicker = true },
+                )
+                RowDivider()
+                SwitchRow(
+                    tr(R.string.cloud_mobile_data),
+                    config.cloudMobileData,
+                    { actions.updateConfig(config.copy(cloudMobileData = it)) },
+                    icon = M7Icons.MobileData,
+                    summary = tr(R.string.cloud_mobile_data_summary),
+                    enabled = !state.busy,
+                )
+            }
+        }
 
         SectionLabel(tr(R.string.settings_run))
         PanelCard(padding = PaddingValues(0.dp)) {
@@ -190,6 +241,46 @@ internal fun SettingsScreen(
             )
         }
     }
+    if (clientPicker) {
+        ChoiceDialog(
+            tr(R.string.game_client),
+            GameClient.entries.map { client ->
+                val installed = tr(if (client in state.installedClients) R.string.client_installed else R.string.client_not_installed)
+                val detail = if (client.available) tr(R.string.game_client_detail, tr(client.detail), installed) else tr(client.detail)
+                CatalogItem(client.name, tr(client.label), detail, enabled = client.available)
+            },
+            config.gameClient.name,
+            onSelect = { name ->
+                GameClient.entries.firstOrNull { it.name == name && it.available }?.let { actions.updateConfig(config.copy(gameClient = it)) }
+                clientPicker = false
+            },
+            onDismiss = { clientPicker = false },
+        )
+    }
+    if (queuePicker) {
+        ChoiceDialog(
+            tr(R.string.cloud_queue_minutes),
+            (QUEUE_CHOICES + config.cloudQueueMinutes).distinct().sorted().map {
+                CatalogItem(it.toString(), tr(R.string.minutes_value, it))
+            },
+            config.cloudQueueMinutes.toString(),
+            onSelect = { value ->
+                value.toIntOrNull()?.let { actions.updateConfig(config.copy(cloudQueueMinutes = it)) }
+                queuePicker = false
+            },
+            onDismiss = { queuePicker = false },
+        )
+    }
+    if (paidConfirm) {
+        ConfirmDialog(
+            tr(R.string.cloud_paid_confirm_title), tr(R.string.cloud_paid_confirm_body),
+            onConfirm = {
+                actions.updateConfig(config.copy(cloudPaidTime = true))
+                paidConfirm = false
+            },
+            onDismiss = { paidConfirm = false },
+        )
+    }
     if (telemetryInfo) {
         AlertDialog(
             onDismissRequest = { telemetryInfo = false },
@@ -199,3 +290,6 @@ internal fun SettingsScreen(
         )
     }
 }
+
+/** 最长排队时间的可选值（分钟），与电脑版滑块的 1～120 同一范围。 */
+private val QUEUE_CHOICES = listOf(10, 20, 30, 45, 60, 90, 120)

@@ -90,7 +90,6 @@ internal class DeviceAccess(private val context: Context, trace: (String) -> Uni
             "com.churan.shizako",
             "eu.darken.porter",
         )
-        const val GAME_PACKAGE = "com.miHoYo.hkrpg"
         const val PERMISSION_REQUEST = 1802
     }
 }

@@ -63,11 +63,19 @@ class TaskModelTest {
         "already_used_codes" to emptyList<Any>(),
         "daily_enable" to true,
         "daily_material_enable" to true,
+        "adb_game_client" to "cn",
+        "cloud_game_use_paid_time" to false,
+        "cloud_game_max_queue_time" to 60,
+        "cloud_game_use_mobile_data" to false,
     )
 
     private val custom = TaskConfig(
         panelOff = true,
         muteGame = false,
+        gameClient = GameClient.CLOUD,
+        cloudPaidTime = true,
+        cloudQueueMinutes = 90,
+        cloudMobileData = true,
         powerEnable = false,
         powerPlan = listOf(
             PlanItem(InstanceType.CRIMSON_CALYX, "支援舱段", 6),
@@ -117,7 +125,7 @@ class TaskModelTest {
         val settings = TaskConfig().toSettings(catalog)
 
         assertEquals(defaultSettings, settings)
-        assertEquals(37, settings.size)
+        assertEquals(41, settings.size)
         assertEquals("6", settings["instance_team_number"])
     }
 
@@ -167,6 +175,10 @@ class TaskModelTest {
             "already_used_codes" to listOf("OLD1", "OLD2"),
             "daily_enable" to false,
             "daily_material_enable" to false,
+            "adb_game_client" to "cloud",
+            "cloud_game_use_paid_time" to true,
+            "cloud_game_max_queue_time" to 90,
+            "cloud_game_use_mobile_data" to true,
         )
 
         assertEquals(expected, custom.toSettings(catalog))
@@ -190,6 +202,21 @@ class TaskModelTest {
             Json.decode(Json.encode(custom.toSettings(catalog))),
             Json.decode(Json.encode(decodeTaskConfig(custom.encode()).toSettings(catalog))),
         )
+    }
+
+    @Test
+    fun unsupportedClientsAndQueueLimitsFallBackToDefaults() {
+        // B 服、国际服还不能选：存了也按官服读，界面校验也不放行。
+        val stored = custom.encode().replace("\"CLOUD\"", "\"GLOBAL\"").replace("\"cloudQueueMinutes\":90", "\"cloudQueueMinutes\":600")
+        val decoded = decodeTaskConfig(stored)
+
+        assertEquals(GameClient.CN, decoded.gameClient)
+        assertEquals(TaskConfig.DEFAULT_QUEUE_MINUTES, decoded.cloudQueueMinutes)
+        assertTrue(decoded.cloudPaidTime)
+        assertTrue(decoded.cloudMobileData)
+        assertFalse(custom.copy(gameClient = GameClient.BILIBILI).isValid)
+        assertFalse(custom.copy(cloudQueueMinutes = 0).isValid)
+        assertTrue(custom.isValid)
     }
 
     @Test

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import top.m7a.GameClient
 import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.LogLevel
@@ -94,7 +95,7 @@ internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, actions: AppActi
                 helpTarget = state.errorCode
                 section = LogsSection.HELP
             }
-            LogsSection.HELP -> HelpList(state.errorCode, helpTarget, state.shizukuAndroid17Warning)
+            LogsSection.HELP -> HelpList(state.errorCode, helpTarget, state.shizukuAndroid17Warning, state.config.gameClient)
         }
     }
 }
@@ -314,7 +315,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
 }
 
 @Composable
-private fun HelpList(current: String?, target: String?, shizukuAndroid17Warning: Boolean) {
+private fun HelpList(current: String?, target: String?, shizukuAndroid17Warning: Boolean, client: GameClient) {
     val currentTitle = errorInfo(current)?.title
     val targetTitle = errorInfo(target)?.title
     // 共用同一条说明的错误码只列一次，也按说明匹配跳转目标。
@@ -337,7 +338,7 @@ private fun HelpList(current: String?, target: String?, shizukuAndroid17Warning:
             BodyText(tr(R.string.help_intro), Modifier.padding(horizontal = 4.dp))
         }
         items(codes, key = { it }) { code ->
-            val info = errorInfo(code, shizukuAndroid17Warning = shizukuAndroid17Warning) ?: return@items
+            val info = errorInfo(code, shizukuAndroid17Warning = shizukuAndroid17Warning, client = client) ?: return@items
             val active = currentTitle == info.title
             var open by rememberSaveable { mutableStateOf(active || targetTitle == info.title) }
             PanelCard(onClick = { open = !open }, padding = PaddingValues(16.dp)) {

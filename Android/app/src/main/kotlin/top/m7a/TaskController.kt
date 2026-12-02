@@ -30,6 +30,8 @@ import java.util.zip.ZipInputStream
 enum class ServiceState { IDLE, RECOVERING, STARTING, CONNECTED, CLEANING }
 enum class GameState { OFF, STARTING, FLASHING, RETURNING, READY, MANUAL_LOGIN }
 enum class TaskPhase { IDLE, PREPARING, WAITING_FOR_GAME, RUNNING, STOPPING, CLEANING, SUCCEEDED, STOPPED, FAILED }
+/** 云·星穹铁道启动时所在的页面，Python 的 CloudAppStartup 按大厅、排队、进入游戏报来。 */
+enum class CloudStage { LOBBY, QUEUE, GAME }
 
 data class TaskState(
     val privilege: Privilege = Privilege.SHIZUKU,
@@ -51,6 +53,11 @@ data class TaskState(
     /** Python 记下的上次完成每日实训和历战余响的时间（毫秒），没有记录时为空。 */
     val lastDailyDone: Long? = null,
     val lastEchoDone: Long? = null,
+    /** 手机上装了的游戏客户端，回到前台和开始前刷新。 */
+    val installedClients: Set<GameClient> = emptySet(),
+    /** 本轮云·星穹铁道的启动阶段和最新排队进度（Python 记录的原文），不是云游戏时为空。 */
+    val cloudStage: CloudStage? = null,
+    val cloudProgress: String? = null,
 ) {
     val busy: Boolean
         get() = service == ServiceState.RECOVERING || phase in setOf(
@@ -157,8 +164,12 @@ class TaskController private constructor(private val context: Context) {
         return state.copy(
             privilege = privilege, permission = permission,
             shizukuAndroid17Warning = needsAndroid17ShizukuWarning(Build.VERSION.SDK_INT, manager, permission),
+            installedClients = installedClients(),
         )
     }
+
+    private fun installedClients() =
+        GameClient.entries.filter { client -> client.packageName?.let(context::hasPackage) == true }.toSet()
 
     private fun permissionFor(privilege: Privilege) =
         if (privilege == Privilege.ROOT && rootProbeInFlight.get()) PermissionState.CHECKING else access.state(privilege)
@@ -224,13 +235,22 @@ class TaskController private constructor(private val context: Context) {
         }
         val steps = plannedSteps(snapshot.task, snapshot.config, LocalDate.now().dayOfWeek.value)
         if (steps.idle) return false
-        if (!context.hasPackage(DeviceAccess.GAME_PACKAGE)) return failToStart("game_not_installed")
+        val installed = installedClients()
+        stateData.update { it.copy(installedClients = installed) }
+        val client = snapshot.config.gameClient
+        if (client !in installed) {
+            // 装的是另一个客户端时，首页错误卡提供「改用」按钮。
+            return failToStart(if (installed.any { it != client }) "game_client_other" else "game_not_installed")
+        }
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
             return failToStart("keyguard_locked")
         }
         active = TaskRun(snapshot)
         stateData.update {
-            it.copy(phase = TaskPhase.PREPARING, game = GameState.OFF, errorCode = null, summary = null, steps = steps)
+            it.copy(
+                phase = TaskPhase.PREPARING, game = GameState.OFF, errorCode = null, summary = null, steps = steps,
+                cloudStage = null, cloudProgress = null,
+            )
         }
         return try {
             context.startForegroundService(Intent(context, TaskRunnerService::class.java))
@@ -369,7 +389,7 @@ class TaskController private constructor(private val context: Context) {
             )
             var result = "runtime_error"
             try {
-                usageRun = usage.startTask(snapshot.task, snapshot.privilege, snapshot.config.panelOff)
+                usageRun = usage.startTask(snapshot.task, snapshot.privilege, snapshot.config.panelOff, snapshot.config.gameClient)
                 synchronized(logLock) {
                     logFile.writeText("")
                     diagnostics.clear()
@@ -563,6 +583,14 @@ class TaskController private constructor(private val context: Context) {
                 else -> GameState.STARTING
             },
         )
+
+        /** stage 是 lobby、queue 或 game。progress 是排队进度原文，只在排队时有，可能为空。 */
+        fun cloudState(stage: String, progress: String?) {
+            val value = CloudStage.entries.firstOrNull { it.name.equals(stage, ignoreCase = true) } ?: return
+            stateData.update {
+                it.copy(cloudStage = value, cloudProgress = if (value == CloudStage.QUEUE) progress ?: it.cloudProgress else null)
+            }
+        }
 
         fun gameReady(elapsedMs: Long) {
             timings["game_ready_seconds"] = elapsedMs

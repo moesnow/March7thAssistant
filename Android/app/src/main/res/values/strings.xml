@@ -23,6 +23,8 @@
     <string name="go_authorize">去完成授权</string>
     <string name="open_guide">查看权限引导</string>
     <string name="open_app_settings">打开应用系统设置</string>
+    <string name="open_game_settings">去设置</string>
+    <string name="switch_client_start">改用%1$s并开始</string>
     <string name="view_logs">查看日志</string>
     <string name="export_log">导出</string>
     <string name="log_saved">日志已导出</string>
@@ -134,6 +136,12 @@
     <string name="home_game_preview_waiting">正在等待虚拟屏画面…</string>
     <string name="home_game_preview_unavailable">暂时无法预览，收起后可重新打开。</string>
     <string name="home_tip_cold_start">启动游戏需要一到两分钟。期间登录界面会把游戏画面带到屏幕上闪现几秒，随后自动移回后台，这是正常现象，这时先别碰屏幕。</string>
+    <string name="home_tip_cloud">云·星穹铁道在后台的虚拟屏里运行，可能需要排队。运行期间会用掉云游戏时长，每轮结束后小助手会退出云游戏并关闭它。</string>
+    <string name="home_cloud_queue">正在排队</string>
+    <string name="home_cloud_queue_waiting">还没读到预计等待时间。</string>
+    <string name="home_cloud_queue_limit">最多等 %1$d 分钟，超过就停止本轮，可以在设置里调整。</string>
+    <string name="home_cloud_entering">排队结束，正在进入游戏。</string>
+    <string name="home_cloud_launching_detail">正在打开云·星穹铁道。可能需要排队，最多等 %1$d 分钟。</string>
     <string name="home_tip_mobile_stability">手机版还在完善，运行中可能遇到异常。我们会通过后续更新逐步改善稳定性。遇到问题，欢迎从「日志」页导出日志反馈。有截图的话，也可以一并附上。</string>
 
     <!-- 任务页 -->
@@ -488,7 +496,20 @@
     <string name="error_root_title">没有拿到 Root 权限</string>
     <string name="error_root_advice">1. 在 Root 管理应用（如 Magisk）里允许三月七小助手使用超级用户权限。\n2. 到权限引导点「检查 Root」。\n3. 没有 Root 的设备请改用 Shizuku。</string>
     <string name="error_game_title">没有找到游戏</string>
-    <string name="error_game_advice">请先安装国服《崩坏：星穹铁道》，手动打开一次，完成登录和资源下载后再开始。</string>
+    <string name="error_game_advice">请先安装官服《崩坏：星穹铁道》，手动打开一次，完成登录和资源下载后再开始。玩云·星穹铁道的话，到设置里改选游戏客户端。</string>
+    <string name="error_game_cloud_advice">请先安装云·星穹铁道，手动打开一次并登录后再开始。玩官服的话，到设置里改选游戏客户端。</string>
+    <string name="error_game_client_title">手机上装的是另一个游戏</string>
+    <string name="error_game_client_advice">设置里选的游戏客户端在手机上没有找到，但装了另一个。点下面的按钮改用它，会直接开始；以后也可以在设置里换回来。</string>
+    <string name="error_cloud_time_title">云游戏时长不够了</string>
+    <string name="error_cloud_time_advice">云·星穹铁道的可用时长用完了。等有新的免费时长后再开始；有星云币时长又想用的话，在设置里打开「使用付费时长」。</string>
+    <string name="error_cloud_paid_title">需要使用星云币时长</string>
+    <string name="error_cloud_paid_advice">云·星穹铁道要求用星云币时长才能进入游戏，当前设置不允许。确定要用的话，在设置里打开「使用付费时长」。</string>
+    <string name="error_cloud_queue_title">排队时间太长</string>
+    <string name="error_cloud_queue_advice">排队超过了设置里的最长排队时间，本轮已停止。可以错开高峰再开始，或在设置里调大「最长排队时间」。</string>
+    <string name="error_cloud_mobile_title">正在使用移动数据</string>
+    <string name="error_cloud_mobile_advice">云·星穹铁道提示正在用流量，本轮已停止。连上 Wi-Fi 后再开始；确定要用流量的话，在设置里打开「允许使用移动数据」。</string>
+    <string name="error_cloud_start_title">云·星穹铁道没能进入游戏</string>
+    <string name="error_cloud_start_advice">打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，处理好后再开始。需要反馈时，请先到「日志」页点「导出」，保存本轮日志。</string>
     <string name="error_game_exited_title">游戏已退出</string>
     <string name="error_display_failed_title">无法创建后台虚拟屏</string>
     <string name="error_display_failed_advice">系统未能创建游戏使用的虚拟屏。请在「日志」页导出本轮日志反馈。</string>
@@ -522,6 +543,28 @@
     <!-- 设置 -->
     <string name="settings_title">设置</string>
     <string name="settings_run">权限与运行</string>
+    <string name="settings_game">游戏</string>
+    <string name="game_client">游戏客户端</string>
+    <string name="game_client_summary">%1$s · %2$s</string>
+    <string name="game_client_detail">%1$s · %2$s</string>
+    <string name="client_cn">官服</string>
+    <string name="client_cn_detail">《崩坏：星穹铁道》官方客户端</string>
+    <string name="client_cloud">云·星穹铁道</string>
+    <string name="client_cloud_detail">云游戏 App，不用下载游戏，可能要排队</string>
+    <string name="client_bilibili">B 服</string>
+    <string name="client_global">国际服</string>
+    <string name="client_unsupported">暂不支持</string>
+    <string name="client_installed">已安装</string>
+    <string name="client_not_installed">手机上没有找到</string>
+    <string name="cloud_paid_time">使用付费时长</string>
+    <string name="cloud_paid_time_summary">排队时用星云币时长走快速通道；免费时长用完时也会继续用星云币时长。</string>
+    <string name="cloud_paid_confirm_title">使用星云币时长？</string>
+    <string name="cloud_paid_confirm_body">打开后，排队会优先走星云币时长的快速通道，免费时长用完时也会继续消耗星云币时长。用掉的时长无法恢复。</string>
+    <string name="cloud_queue_minutes">最长排队时间</string>
+    <string name="cloud_queue_minutes_summary">排队超过这个时间就停止本轮。</string>
+    <string name="minutes_value">%1$d 分钟</string>
+    <string name="cloud_mobile_data">允许使用移动数据</string>
+    <string name="cloud_mobile_data_summary">没连 Wi-Fi 时，云·星穹铁道会提示正在用流量。关闭时停止本轮，打开后继续用流量玩。</string>
     <string name="settings_permission_summary">%1$s · %2$s</string>
     <string name="panel_off">游戏就绪后关闭屏幕</string>
     <string name="panel_off_summary">只关闭屏幕面板，系统保持唤醒，任务照常运行，结束后自动点亮。不要用电源键息屏。</string>

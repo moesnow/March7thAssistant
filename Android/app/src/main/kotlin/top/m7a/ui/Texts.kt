@@ -9,6 +9,7 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import top.m7a.BuildTargetScheme
 import top.m7a.Catalog
+import top.m7a.GameClient
 import top.m7a.GameState
 import top.m7a.InstanceType
 import top.m7a.PermissionState
@@ -181,8 +182,23 @@ internal val BuildTargetScheme.detail: Int
         BuildTargetScheme.DROP -> R.string.build_target_scheme_drop_detail
     }
 
-/** 出错后界面能直接带用户去的地方。 */
-internal enum class ErrorFix { NONE, GUIDE, LOGS, APP_SETTINGS }
+internal val GameClient.label: Int
+    get() = when (this) {
+        GameClient.CN -> R.string.client_cn
+        GameClient.CLOUD -> R.string.client_cloud
+        GameClient.BILIBILI -> R.string.client_bilibili
+        GameClient.GLOBAL -> R.string.client_global
+    }
+
+internal val GameClient.detail: Int
+    get() = when (this) {
+        GameClient.CN -> R.string.client_cn_detail
+        GameClient.CLOUD -> R.string.client_cloud_detail
+        GameClient.BILIBILI, GameClient.GLOBAL -> R.string.client_unsupported
+    }
+
+/** 出错后界面能直接带用户去的地方。SWITCH_CLIENT 改用手机上装着的另一个客户端并重新开始。 */
+internal enum class ErrorFix { NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT }
 
 internal class ErrorInfo(
     @param:StringRes val title: Int,
@@ -205,6 +221,7 @@ internal fun errorInfo(
     brand: String? = Build.BRAND,
     manufacturer: String? = Build.MANUFACTURER,
     shizukuAndroid17Warning: Boolean = false,
+    client: GameClient = GameClient.CN,
 ): ErrorInfo? = when (code) {
     null -> null
     "service_busy" -> ErrorInfo(R.string.error_busy_title, R.string.error_busy_advice, ErrorFix.NONE)
@@ -218,7 +235,16 @@ internal fun errorInfo(
         additionalAdvice = R.string.shizuku_android17_advice.takeIf { shizukuAndroid17Warning },
     )
     "root_unavailable" -> ErrorInfo(R.string.error_root_title, R.string.error_root_advice, ErrorFix.GUIDE)
-    "game_not_installed" -> ErrorInfo(R.string.error_game_title, R.string.error_game_advice, ErrorFix.NONE)
+    "game_not_installed" -> ErrorInfo(
+        R.string.error_game_title, if (client.cloud) R.string.error_game_cloud_advice else R.string.error_game_advice, ErrorFix.SETTINGS,
+    )
+    "game_client_other" -> ErrorInfo(R.string.error_game_client_title, R.string.error_game_client_advice, ErrorFix.SWITCH_CLIENT)
+    "cloud_time_exhausted" -> ErrorInfo(R.string.error_cloud_time_title, R.string.error_cloud_time_advice, ErrorFix.SETTINGS)
+    "cloud_paid_time_disabled" -> ErrorInfo(R.string.error_cloud_paid_title, R.string.error_cloud_paid_advice, ErrorFix.SETTINGS)
+    "cloud_queue_timeout" -> ErrorInfo(R.string.error_cloud_queue_title, R.string.error_cloud_queue_advice, ErrorFix.SETTINGS)
+    "cloud_mobile_data_disabled" -> ErrorInfo(R.string.error_cloud_mobile_title, R.string.error_cloud_mobile_advice, ErrorFix.SETTINGS)
+    "cloud_app_start_timeout", "cloud_time_unreadable", "cloud_app_input_unconfirmed" ->
+        ErrorInfo(R.string.error_cloud_start_title, R.string.error_cloud_start_advice, ErrorFix.LOGS)
     "game_exited" -> ErrorInfo(R.string.error_game_exited_title, R.string.error_game_exited_advice, ErrorFix.LOGS)
     "display_failed" -> ErrorInfo(R.string.error_display_failed_title, R.string.error_display_failed_advice, ErrorFix.LOGS)
     "frame_timeout" -> ErrorInfo(R.string.error_frame_timeout_title, R.string.error_frame_timeout_advice, ErrorFix.LOGS)

@@ -48,6 +48,7 @@ SETTING_KEYS = frozenset({
     "reward_enable", "reward_dispatch_enable", "reward_mail_enable", "reward_assist_enable",
     "reward_quest_enable", "reward_srpass_enable", "reward_redemption_code_enable", "reward_message_enable",
     "redemption_code", "already_used_codes", "daily_enable", "daily_material_enable",
+    "adb_game_client", "cloud_game_use_paid_time", "cloud_game_max_queue_time", "cloud_game_use_mobile_data",
 })
 
 
@@ -140,11 +141,13 @@ class _AppSession:
         self.client = client
         self.bridge = bridge
         self._muted_package = None
+        # 收尾时即使已经按了停止，也要能关闭云·星穹铁道。
+        self.cleaning = False
 
     def request(self, command, **params):
         from utils.pause import RunStopRequested
 
-        if self.bridge.isCancelled() and params.get("action") != "up":
+        if self.bridge.isCancelled() and not self.cleaning and params.get("action") != "up":
             raise RunStopRequested()
         return self.client.request(command, **params)
 
@@ -159,6 +162,10 @@ class _AppSession:
 
     def record_event(self, event):
         name = event["event"]
+        if name == "cloud_state":
+            # 云·星穹铁道的大厅、排队和进入游戏，进度原文 Python 日志里已经记过。
+            self.bridge.cloudState(str(event.get("state") or ""), event.get("progress"))
+            return
         if name in {"game_exited", "recovery_failed"} or (name == "move_back_failed" and event.get("final")):
             level = "ERROR"
         elif name in {"watchdog_error", "manual_action_required", "move_back_failed",
@@ -249,7 +256,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         from module.game import get_game_controller
         from module.game.adb_ready import wait_for_game
         from module.game.adb_transport import (
-            GAME_PACKAGE, AdbDevice, AdbEnvironment, AdbError, ServiceClient, check_service_hello)
+            AdbDevice, AdbEnvironment, AdbError, ServiceClient, check_service_hello, get_adb_game_client)
         from module.ocr import ocr
         target = reduce(getattr, entry.split("."), importlib.import_module(module_name))
         # App 进程会连续执行多轮，培养目标读到的副本缓存在类上。每轮和电脑版一样重新读取。
@@ -289,7 +296,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             log.warning("设备端服务不支持保持系统唤醒")
         # 关闭时也发一次，让设备端修复旧版本留下的静音记录。静音失败不影响任务。
         try:
-            result = session.set_game_mute(GAME_PACKAGE, mute_game)
+            result = session.set_game_mute(get_adb_game_client(cfg).package, mute_game)
             if mute_game:
                 log.info("已静音游戏，任务结束后恢复")
             elif result["original_mode"] == "ignore":
@@ -362,8 +369,11 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             report_progress()
         bridge.cleaning()
         try:
+            if session is not None:
+                session.cleaning = True
             if controller is not None:
-                controller.close()
+                # 云·星穹铁道每轮结束都关闭 App；按了停止时不再走正常退出，直接强行停止。
+                controller.finish_run(graceful=not bridge.isCancelled())
             if session is not None and not session.client.closed:
                 session.close()
         except Exception as error:

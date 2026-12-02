@@ -67,8 +67,8 @@ data class Support(val key: String, val owner: String = "")
 /** 给某个副本单独指定队伍。Python 只按副本名称匹配。 */
 data class TeamRule(val instance: String, val team: Int)
 
-/** 可选的副本或角色。id 写入配置，title 和 detail 用于显示。 */
-class CatalogItem(val id: String, val title: String, val detail: String? = null)
+/** 可选的副本或角色。id 写入配置，title 和 detail 用于显示。enabled 为 false 的显示为灰色，不能选。 */
+class CatalogItem(val id: String, val title: String, val detail: String? = null, val enabled: Boolean = true)
 
 /** 随 APK 打包的游戏数据里可选的副本和支援角色。 */
 class Catalog(val instances: Map<InstanceType, List<CatalogItem>>, val characters: List<CatalogItem>)
@@ -77,6 +77,13 @@ class Catalog(val instances: Map<InstanceType, List<CatalogItem>>, val character
 data class TaskConfig(
     val panelOff: Boolean = false,
     val muteGame: Boolean = true,
+    /** 手机上用来玩的游戏。下面三项只对云·星穹铁道生效。 */
+    val gameClient: GameClient = GameClient.CN,
+    /** 允许用星云币时长：排队走快速通道，免费时长用完时继续。 */
+    val cloudPaidTime: Boolean = false,
+    val cloudQueueMinutes: Int = DEFAULT_QUEUE_MINUTES,
+    /** 云·星穹铁道提示正在用移动数据时继续玩；关闭时停止本轮。 */
+    val cloudMobileData: Boolean = false,
     val powerEnable: Boolean = true,
     val powerPlan: List<PlanItem> = emptyList(),
     val planKeep: Boolean = false,
@@ -122,7 +129,9 @@ data class TaskConfig(
 ) {
     /** 是否都在 Windows 设置页允许的范围内。 */
     val isValid: Boolean
-        get() = powerPlan.size <= MAX_PLAN_ITEMS &&
+        get() = gameClient.available &&
+            cloudQueueMinutes in 1..MAX_QUEUE_MINUTES &&
+            powerPlan.size <= MAX_PLAN_ITEMS &&
             powerPlan.all { it.count in 1..MAX_PLAN_COUNT && it.name.isNotBlank() } &&
             instanceType != InstanceType.ECHO &&
             instanceNames.values.all { it.isNotBlank() } &&
@@ -161,6 +170,9 @@ data class TaskConfig(
         const val MAX_CODES = 20
         const val MAX_CODE_LENGTH = 32
         const val MAX_USED_CODES = 200
+        /** 与电脑版「最大排队等待时间（分钟）」的范围相同。 */
+        const val DEFAULT_QUEUE_MINUTES = 60
+        const val MAX_QUEUE_MINUTES = 120
 
         // 取自 config.example.yaml。模板里凝滞虚影是「无」，没有记录时取清单第一项。
         val DEFAULT_INSTANCE_NAMES = mapOf(
@@ -238,6 +250,10 @@ fun TaskConfig.toSettings(catalog: Catalog): Map<String, Any> = linkedMapOf(
     "already_used_codes" to usedCodes,
     "daily_enable" to dailyEnable,
     "daily_material_enable" to synthesis,
+    "adb_game_client" to gameClient.id,
+    "cloud_game_use_paid_time" to cloudPaidTime,
+    "cloud_game_max_queue_time" to cloudQueueMinutes,
+    "cloud_game_use_mobile_data" to cloudMobileData,
 )
 
 /** 保存到偏好的写法。枚举存名称，读取见 [decodeTaskConfig]。 */
@@ -245,6 +261,10 @@ fun TaskConfig.encode(): String = Json.encode(
     linkedMapOf(
         "panelOff" to panelOff,
         "muteGame" to muteGame,
+        "gameClient" to gameClient.name,
+        "cloudPaidTime" to cloudPaidTime,
+        "cloudQueueMinutes" to cloudQueueMinutes,
+        "cloudMobileData" to cloudMobileData,
         "powerEnable" to powerEnable,
         "powerPlan" to powerPlan.map { listOf(it.type.name, it.name, it.count) },
         "planKeep" to planKeep,
@@ -323,6 +343,10 @@ fun decodeTaskConfig(text: String?): TaskConfig {
     return TaskConfig(
         panelOff = flag("panelOff", default.panelOff),
         muteGame = flag("muteGame", default.muteGame),
+        gameClient = GameClient.entries.firstOrNull { it.name == root["gameClient"] && it.available } ?: default.gameClient,
+        cloudPaidTime = flag("cloudPaidTime", default.cloudPaidTime),
+        cloudQueueMinutes = number("cloudQueueMinutes", 1..TaskConfig.MAX_QUEUE_MINUTES, default.cloudQueueMinutes),
+        cloudMobileData = flag("cloudMobileData", default.cloudMobileData),
         powerEnable = flag("powerEnable", default.powerEnable),
         powerPlan = plan,
         planKeep = flag("planKeep", default.planKeep),

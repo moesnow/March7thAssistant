@@ -7,6 +7,7 @@ import inspect
 import json
 import logging
 from pathlib import Path
+import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -41,7 +42,7 @@ WINDOWS_TARGETS = {
 # 兑换码沿用 Windows 的 main.py redemption 子任务。
 WINDOWS_REDEEM = "tasks.daily.redemption.Redemption.start"
 APP_TASKS = {"ROUTINE": "routine", "DAILY": "daily", "POWER": "power", "REDEEM": "redemption"}
-# 界面契约里设置对照表的 37 个键。
+# 界面契约里设置对照表的 41 个键。
 SETTING_KEYS = {
     "power_enable", "power_plan", "power_plan_keep", "power_plan_continue", "instance_type", "instance_names",
     "use_reserved_trailblaze_power", "use_fuel", "build_target_enable", "build_target_scheme",
@@ -53,6 +54,7 @@ SETTING_KEYS = {
     "reward_mail_enable", "reward_assist_enable", "reward_quest_enable", "reward_srpass_enable",
     "reward_redemption_code_enable", "reward_message_enable", "redemption_code", "already_used_codes",
     "daily_enable", "daily_material_enable",
+    "adb_game_client", "cloud_game_use_paid_time", "cloud_game_max_queue_time", "cloud_game_use_mobile_data",
 }
 
 
@@ -112,7 +114,7 @@ def test_single_steps_use_the_routine_step_names(entry):
 
 def test_setting_keys_match_the_contract_and_exist_in_the_template(entry):
     assert entry.SETTING_KEYS == SETTING_KEYS
-    assert len(SETTING_KEYS) == 37
+    assert len(SETTING_KEYS) == 41
     template = YAML(typ="safe").load((ROOT / "assets" / "config" / "config.example.yaml").read_text(encoding="utf-8"))
     assert SETTING_KEYS <= template.keys()
     assert entry.FIXED_SETTINGS.keys() <= template.keys()
@@ -177,6 +179,30 @@ class Bridge:
     def __getattr__(self, name):
         # displayReady、gameEvent、gameReady、panelChanged 只记调用。
         return lambda *args: self.calls.append((name, *args))
+
+
+def test_game_clients_match_the_app_and_its_manifest():
+    """App 的 GameClient、Manifest 的 queries 和 module/game_clients.py 是同一份清单。"""
+    from module.game_clients import GAME_CLIENTS
+
+    source = (ROOT / "Android" / "app" / "src" / "main" / "kotlin" / "top" / "m7a" / "GameClient.kt").read_text(encoding="utf-8")
+    entries = re.findall(r'^\s+[A-Z]+\("(\w+)", (null|"[^"]*")(, cloud = true)?\)', source, re.M)
+    app = {name: (None if package == "null" else package.strip('"'), bool(cloud)) for name, package, cloud in entries}
+    assert app == {client.id: (client.package, client.cloud) for client in GAME_CLIENTS}
+    assert all(client.available == (client.package is not None) for client in GAME_CLIENTS)
+    manifest = (ROOT / "Android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+    for client in GAME_CLIENTS:
+        if client.package:
+            assert f'<package android:name="{client.package}" />' in manifest
+
+
+def test_cloud_progress_goes_to_the_app_without_a_watchdog_log(entry):
+    bridge = Bridge()
+    session = entry._AppSession(Mock(closed=False), bridge)
+
+    session.record_event({"event": "cloud_state", "state": "queue", "progress": "预计等待时间，10～20分钟"})
+
+    assert bridge.calls == [("cloudState", "queue", "预计等待时间，10～20分钟")]
 
 
 def record(level, message, **extra):
@@ -1249,3 +1275,34 @@ def test_stop_before_the_task_keeps_the_progress_report(entry, device, monkeypat
     assert start(entry, "DAILY", bridge) == "stopped"
     assert bridge.steps == [("每日实训", "started", None)]
     assert bridge.progress is not None
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_cleanup_closes_the_cloud_app_even_after_stop(entry, device, monkeypatch, cancelled):
+    client = module.game.adb_transport.ServiceClient.return_value
+    controller = module.game.get_game_controller.return_value
+    client.closed = False
+    client.close.side_effect = lambda: setattr(client, "closed", True)
+    bridge = Bridge()
+    cleanup = []
+
+    def finish_run(*, graceful):
+        session = controller.attach_virtual_session.call_args.args[1]
+        cleanup.append((graceful, session.cleaning))
+        # 按了停止之后，收尾仍要能把 stop_app 发到设备端。
+        session.request("stop_app", package="com.miHoYo.cloudgames.hkrpg")
+
+    def run_task(**_):
+        bridge.cancelled = cancelled
+        return True
+
+    controller.finish_run.side_effect = finish_run
+    monkeypatch.setattr(rewards, "run_daily_training", run_task)
+
+    assert start(entry, "DAILY", bridge, adb_game_client="cloud") == ("stopped" if cancelled else "success")
+    assert cleanup == [(not cancelled, True)]
+    commands = [call.args[0] for call in client.request.call_args_list]
+    assert "stop_app" in commands
+    mutes = [call.kwargs["package"] for call in client.request.call_args_list if call.args[0] == "mute"]
+    assert mutes and set(mutes) == {"com.miHoYo.cloudgames.hkrpg"}
+    controller.close.assert_not_called()

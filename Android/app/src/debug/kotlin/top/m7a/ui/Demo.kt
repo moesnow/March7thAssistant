@@ -1,6 +1,8 @@
 package top.m7a.ui
 
 import android.content.Intent
+import top.m7a.CloudStage
+import top.m7a.GameClient
 import top.m7a.GameState
 import top.m7a.LogCategory
 import top.m7a.LogEntry
@@ -29,8 +31,10 @@ internal fun demoFrom(intent: Intent): Demo? {
     // 演示用周一，历战余响不会因为开始日期被跳过；兑换码任务带几个示例兑换码。
     val config = if (task == TaskId.REDEEM) TaskConfig(redemptionCodes = DEMO_CODES, usedCodes = listOf("OLDCODE1")) else TaskConfig()
     val planned = plannedSteps(task, config, 1)
-    val ready = TaskState(permission = PermissionState.READY, task = task, config = config)
+    val ready = TaskState(permission = PermissionState.READY, task = task, config = config, installedClients = setOf(GameClient.CN))
     val live = ready.copy(service = ServiceState.CONNECTED, displayId = 65, gameDisplayId = 65, game = GameState.STARTING)
+    // 云·星穹铁道的场景：设置页多出三项，首页显示排队进度。
+    val cloud = config.copy(gameClient = GameClient.CLOUD)
     val state = when (name) {
         "ready" -> ready
         "install" -> ready.copy(permission = PermissionState.NOT_INSTALLED)
@@ -40,6 +44,15 @@ internal fun demoFrom(intent: Intent): Demo? {
         "root" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.NOT_AUTHORIZED)
         "root-unchecked" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.NOT_CHECKED)
         "idle" -> ready.copy(config = TaskConfig(powerEnable = false, rewardEnable = false, dailyEnable = false))
+        "cloud" -> ready.copy(config = cloud, installedClients = setOf(GameClient.CN, GameClient.CLOUD))
+        "cloud-launching" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, config = cloud, steps = planned, cloudStage = CloudStage.LOBBY)
+        "cloud-queue" -> live.copy(
+            phase = TaskPhase.WAITING_FOR_GAME, config = cloud, steps = planned,
+            cloudStage = CloudStage.QUEUE, cloudProgress = "预计等待时间，10～20分钟",
+        )
+        "game_client_other" -> ready.copy(
+            phase = TaskPhase.FAILED, errorCode = name, steps = planned, installedClients = setOf(GameClient.CLOUD),
+        )
         "preparing" -> ready.copy(phase = TaskPhase.PREPARING, service = ServiceState.STARTING, steps = planned)
         "launching" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, steps = planned)
         "flashing" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.FLASHING, gameDisplayId = 0, steps = planned)
@@ -57,7 +70,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         else -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = planned)
     }
     val logs = when {
-        name in setOf("ready", "install", "start", "grant", "android17-shizuku", "root", "root-unchecked", "idle") -> emptyList()
+        name in setOf("ready", "install", "start", "grant", "android17-shizuku", "root", "root-unchecked", "idle", "cloud") -> emptyList()
         state.phase == TaskPhase.FAILED ->
             SAMPLE + FAILURE + sample("21:47:10", "本轮结束：${state.errorCode}", LogLevel.ERROR, LogCategory.APP)
         state.phase == TaskPhase.SUCCEEDED ->

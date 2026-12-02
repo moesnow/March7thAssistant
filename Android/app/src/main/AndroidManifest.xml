@@ -15,6 +15,7 @@
         <package android:name="com.churan.shizako" />
         <package android:name="eu.darken.porter" />
         <package android:name="com.miHoYo.hkrpg" />
+        <package android:name="com.miHoYo.cloudgames.hkrpg" />
     </queries>
 
     <application

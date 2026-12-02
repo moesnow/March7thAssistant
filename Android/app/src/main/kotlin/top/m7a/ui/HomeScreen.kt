@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import top.m7a.CloudStage
 import top.m7a.GameState
 import top.m7a.GamePreviewSource
 import top.m7a.PermissionState
@@ -81,6 +82,11 @@ private fun headline(state: TaskState): Headline {
         )
         state.phase == TaskPhase.PREPARING -> Headline(
             R.string.pill_running, Tone.ACTIVE, tr(R.string.phase_preparing), tr(R.string.home_preparing_detail), R.drawable.chibi_typing
+        )
+        state.phase == TaskPhase.WAITING_FOR_GAME && state.config.gameClient.cloud && state.game != GameState.MANUAL_LOGIN -> Headline(
+            R.string.pill_running, Tone.ACTIVE,
+            tr(if (state.cloudStage == CloudStage.QUEUE) R.string.home_cloud_queue else R.string.home_launching),
+            cloudDetail(state), R.drawable.chibi_typing,
         )
         state.phase == TaskPhase.WAITING_FOR_GAME -> Headline(
             R.string.pill_running, Tone.ACTIVE, tr(R.string.home_launching),
@@ -150,7 +156,9 @@ internal fun HomeScreen(
     val started = state.steps.any { it.status in setOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.STOPPED) }
     // 有步骤失败时结果卡已经说清了情况，不再显示通用的错误卡。
     val stepFailure = state.errorCode == TASK_FAILED && state.steps.isNotEmpty()
-    val error = errorInfo(state.errorCode, shizukuAndroid17Warning = state.shizukuAndroid17Warning).takeUnless { state.busy || stepFailure }
+    val error = errorInfo(
+        state.errorCode, shizukuAndroid17Warning = state.shizukuAndroid17Warning, client = state.config.gameClient,
+    ).takeUnless { state.busy || stepFailure }
     val showResult = finished && state.steps.isNotEmpty() && (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
     val idle = plannedSteps(state.task, state.config, LocalDate.now().dayOfWeek.value).idle
     Column(Modifier.fillMaxSize()) {
@@ -202,7 +210,7 @@ internal fun HomeScreen(
                 GamePreviewCard(gamePreview, previewDisplay, gameOnVirtualScreen = state.gameDisplayId == previewDisplay)
             }
             if (error != null) {
-                ErrorCard(error, state.errorCode.orEmpty(), actions, navigator)
+                ErrorCard(error, state, actions, navigator)
             }
             if (showResult) {
                 ResultCard(state.steps, navigator)
@@ -252,7 +260,7 @@ internal fun HomeScreen(
                 }
             }
             if (!state.busy) {
-                Notice(tr(R.string.home_tip_cold_start))
+                Notice(tr(if (state.config.gameClient.cloud) R.string.home_tip_cloud else R.string.home_tip_cold_start))
                 Notice(tr(R.string.home_tip_mobile_stability))
             }
         }
@@ -428,9 +436,19 @@ private fun ResultCard(steps: List<StepResult>, navigator: Navigator) {
     }
 }
 
+/** 云·星穹铁道启动时的说明：排队时显示 Python 读到的进度原文和最长等待时间。 */
 @Composable
-private fun ErrorCard(error: ErrorInfo, code: String, actions: AppActions, navigator: Navigator) {
+private fun cloudDetail(state: TaskState): String = when (state.cloudStage) {
+    CloudStage.QUEUE -> (state.cloudProgress ?: tr(R.string.home_cloud_queue_waiting)) + "\n" +
+        tr(R.string.home_cloud_queue_limit, state.config.cloudQueueMinutes)
+    CloudStage.GAME -> tr(R.string.home_cloud_entering)
+    else -> tr(R.string.home_cloud_launching_detail, state.config.cloudQueueMinutes)
+}
+
+@Composable
+private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, navigator: Navigator) {
     val scheme = MaterialTheme.colorScheme
+    val code = state.errorCode.orEmpty()
     PanelCard(padding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(M7Icons.Error, null, Modifier.size(22.dp), tint = scheme.error)
@@ -445,6 +463,13 @@ private fun ErrorCard(error: ErrorInfo, code: String, actions: AppActions, navig
             when (error.fix) {
                 ErrorFix.GUIDE -> TextButton({ navigator.open(SubPage.GUIDE) }) { Text(tr(R.string.open_guide)) }
                 ErrorFix.APP_SETTINGS -> TextButton(actions.openAppSettings) { Text(tr(R.string.open_app_settings)) }
+                ErrorFix.SETTINGS -> TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
+                ErrorFix.SWITCH_CLIENT -> state.installedClients.firstOrNull { it != state.config.gameClient && it.available }?.let { other ->
+                    TextButton({
+                        actions.updateConfig(state.config.copy(gameClient = other))
+                        actions.start()
+                    }) { Text(tr(R.string.switch_client_start, tr(other.label))) }
+                }
                 else -> Unit
             }
             TextButton({ navigator.openTab(Tab.LOGS) }) { Text(tr(R.string.view_logs)) }

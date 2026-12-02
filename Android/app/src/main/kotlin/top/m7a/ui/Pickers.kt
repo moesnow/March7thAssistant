@@ -31,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import top.m7a.CatalogItem
 import top.m7a.R
 
+/** 暂不支持、不能选的选项按 Material 的停用样式变淡。 */
+private const val DISABLED_ALPHA = 0.38f
+
 @Composable
 private fun ChoiceText(choice: CatalogItem) {
     Column(Modifier.padding(vertical = 8.dp)) {
@@ -79,11 +82,14 @@ internal fun ChoiceDialog(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .selectable(selected = choice.id == selected, role = Role.RadioButton) { onSelect(choice.id) }
-                                .heightIn(min = 56.dp),
+                                .selectable(selected = choice.id == selected, enabled = choice.enabled, role = Role.RadioButton) {
+                                    onSelect(choice.id)
+                                }
+                                .heightIn(min = 56.dp)
+                                .alpha(if (choice.enabled) 1f else DISABLED_ALPHA),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RadioButton(choice.id == selected, null, Modifier.padding(end = 16.dp))
+                            RadioButton(choice.id == selected, null, Modifier.padding(end = 16.dp), enabled = choice.enabled)
                             ChoiceText(choice)
                         }
                     }
