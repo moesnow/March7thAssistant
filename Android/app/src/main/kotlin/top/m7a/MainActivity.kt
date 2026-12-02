@@ -1,22 +1,29 @@
 package top.m7a
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,10 +36,14 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.m7a.ui.App
 import top.m7a.ui.AndroidAppUpdater
 import top.m7a.ui.AppActions
+import top.m7a.ui.Appearance
+import top.m7a.ui.EvernightIntro
 import top.m7a.ui.DeviceInfo
 import top.m7a.ui.GitHubUpdateReleases
 import top.m7a.ui.M7ATheme
@@ -47,10 +58,9 @@ import top.m7a.ui.unknownApkSourcesIntent
 /** 正式界面的宿主。任务状态和操作都走 TaskController，这里只处理系统权限、文件选择和外部跳转。 */
 class MainActivity : ComponentActivity() {
     private val controller by lazy { TaskController.get(this) }
-    private val preferences by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
+    private lateinit var appearance: Appearance
     private val updatePreferences by lazy { UpdatePreferences(applicationContext) }
     private val usage by lazy { UsageTelemetry.get(this) }
-    private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
     private var notificationsAllowed by mutableStateOf(true)
     private var telemetryEnabled by mutableStateOf(true)
     private var preparingShizukuInstall = false
@@ -66,19 +76,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         telemetryEnabled = usage.enabled
-        themeMode = ThemeMode.entries.firstOrNull { it.name == preferences.getString("theme", null) } ?: ThemeMode.SYSTEM
         val demo = demoFrom(intent)
-        demo?.theme?.let { themeMode = it }
+        appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
         val liveUpdater by lazy {
             val updates = ViewModelProvider(this)[AndroidUpdateViewModel::class.java]
             updates.updater
         }
         val actions = actions()
         setContent {
-            val dark = when (themeMode) {
+            val dark = when (appearance.mode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
+                ThemeMode.DARK, ThemeMode.EVERNIGHT -> true
             }
             DisposableEffect(dark) {
                 val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
@@ -96,22 +105,54 @@ class MainActivity : ComponentActivity() {
                     version = demo?.installedVersion ?: BuildConfig.VERSION_NAME,
                 )
             }
-            M7ATheme(dark) {
-                if (demo != null) {
-                    val preview = rememberDemoUpdater(intent, updatePreferences)
-                    App(
-                        demo.state, demo.logs, controller::catalog, device, themeMode, actions, updatePreferences,
-                        initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
-                    )
-                } else {
-                    val gamePreview by controller.preview.collectAsStateWithLifecycle()
-                    App(
-                        state, logs, controller::catalog, device, themeMode, actions, updatePreferences,
-                        updater = liveUpdater, gamePreview = gamePreview, telemetryEnabled = telemetryEnabled,
-                    )
+            val evernight = appearance.evernightActive
+            LaunchedEffect(evernight) {
+                val name = tr(if (evernight) R.string.evernight_app_name else R.string.app_name)
+                title = name
+                val icon = if (evernight) R.drawable.evernight_logo else R.drawable.brand_logo
+                @Suppress("DEPRECATION")
+                setTaskDescription(ActivityManager.TaskDescription(name, BitmapFactory.decodeResource(resources, icon)))
+            }
+            M7ATheme(dark, appearance) {
+                Box(Modifier.fillMaxSize()) {
+                    if (demo != null) {
+                        val preview = rememberDemoUpdater(intent, updatePreferences)
+                        App(
+                            demo.state, demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
+                            initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
+                        )
+                    } else {
+                        val gamePreview by controller.preview.collectAsStateWithLifecycle()
+                        App(
+                            state, logs, controller::catalog, device, appearance, actions, updatePreferences,
+                            updater = liveUpdater, gamePreview = gamePreview, telemetryEnabled = telemetryEnabled,
+                        )
+                    }
+                    if (appearance.intro != null) EvernightIntro(appearance)
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        appearance.visible = true
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) {
+            appearance.visible = false
+            appearance.finishIntro()
+        }
+        super.onStop()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && appearance.intro != null) {
+            if (event.action == KeyEvent.ACTION_UP) appearance.finishIntro()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onResume() {
@@ -149,10 +190,6 @@ class MainActivity : ComponentActivity() {
             open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         },
         exportLog = { runCatching { exportRequest.launch(LOG_NAME) }.onFailure { toast(R.string.no_app_to_open) } },
-        setThemeMode = {
-            themeMode = it
-            preferences.edit().putString("theme", it.name).apply()
-        },
         setTelemetryEnabled = {
             usage.setEnabled(it)
             telemetryEnabled = usage.enabled
@@ -235,6 +272,36 @@ class MainActivity : ComponentActivity() {
         private val XIAOMI_BRANDS = setOf("xiaomi", "redmi", "poco")
         private var askedForNotifications = false
     }
+}
+
+/** 旋转和多窗口调整沿用同一套连点窗口与动画时钟，重新启动应用时只恢复已保存的选择。 */
+internal class AppearanceViewModel(private val app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("ui", Application.MODE_PRIVATE)
+    private val writes = Mutex()
+    private var appearance: Appearance? = null
+
+    fun load(preview: Boolean, previewTheme: ThemeMode?): Appearance = appearance ?: Appearance(
+        savedTheme = previewTheme ?: ThemeMode.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM,
+        unlocked = prefs.getBoolean("evernight_unlocked", false) || previewTheme == ThemeMode.EVERNIGHT,
+        shortcutUsed = prefs.getBoolean("evernight_shortcut_used", false),
+        saveTheme = { theme, unlocked, done ->
+            if (preview) done(true) else viewModelScope.launch {
+                writes.withLock {
+                    val saved = withContext(Dispatchers.IO) {
+                        val previous = prefs.getString("theme", null)
+                        val wasUnlocked = prefs.getBoolean("evernight_unlocked", false)
+                        val ok = prefs.edit().putString("theme", theme.name).putBoolean("evernight_unlocked", unlocked).commit()
+                        // commit 失败时 SharedPreferences 也会改内存值，须一起还原。
+                        if (!ok) prefs.edit().putString("theme", previous).putBoolean("evernight_unlocked", wasUnlocked).apply()
+                        ok
+                    }
+                    done(saved)
+                    if (!saved) Toast.makeText(app, R.string.theme_save_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+        saveShortcutUsed = { if (!preview) prefs.edit().putBoolean("evernight_shortcut_used", true).apply() },
+    ).also { appearance = it }
 }
 
 internal class AndroidUpdateViewModel(application: Application) : AndroidViewModel(application) {

@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** 外观设置。只影响界面，保存在界面自己的偏好里。 */
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class ThemeMode { SYSTEM, LIGHT, DARK, EVERNIGHT }
 
 /** Material 配色之外的品牌色和状态色。 */
 @Immutable
@@ -139,6 +139,31 @@ private val DarkBrand = BrandColors(
     onWarningContainer = Color(0xFFFFE2A8),
 )
 
+// 与桌面长夜共用绯红强调色和问候区的紫红渐变。
+private val EvernightScheme = DarkScheme.copy(
+    primary = Color(0xFFE0656D),
+    onPrimary = Color(0xFF390E18),
+    primaryContainer = Color(0xFF622830),
+    onPrimaryContainer = Color(0xFFFFDADD),
+    inversePrimary = Color(0xFFBA3032),
+    secondary = Color(0xFFC8B8F2),
+    onSecondary = Color(0xFF302641),
+    secondaryContainer = Color(0xFF473852),
+    onSecondaryContainer = Color(0xFFEEDFFF),
+    surfaceTint = Color(0xFFE0656D),
+    error = Color(0xFFFF99A4),
+)
+private val EvernightBrand = DarkBrand.copy(
+    heroStart = Color(0xFF1C1A2C),
+    heroEnd = Color(0xFF321A2B),
+    actionStart = Color(0xFFEC8087),
+    actionEnd = Color(0xFFEC8087),
+    onAction = Color(0xFF1B1B1B),
+    success = Color(0xFF6CCB5F),
+    warning = Color(0xFFFCE100),
+)
+
+internal val LocalEvernight = staticCompositionLocalOf { false }
 internal val LocalBrand = staticCompositionLocalOf { LightBrand }
 
 private val Base = Typography()
@@ -164,10 +189,13 @@ private val AppShapes = Shapes(
 )
 
 @Composable
-internal fun M7ATheme(dark: Boolean, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalBrand provides if (dark) DarkBrand else LightBrand) {
+internal fun M7ATheme(dark: Boolean, appearance: Appearance, content: @Composable () -> Unit) {
+    val evernight = appearance.evernightActive
+    val brand = if (evernight) EvernightBrand else if (dark) DarkBrand else LightBrand
+    val scheme = if (evernight) EvernightScheme else if (dark) DarkScheme else LightScheme
+    CompositionLocalProvider(LocalAppearance provides appearance, LocalEvernight provides evernight, LocalBrand provides brand) {
         MaterialTheme(
-            colorScheme = if (dark) DarkScheme else LightScheme,
+            colorScheme = scheme,
             typography = AppTypography,
             shapes = AppShapes,
             content = content,

@@ -1,18 +1,19 @@
 package top.m7a.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -21,13 +22,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,11 +42,20 @@ import top.m7a.TaskState
 internal fun SettingsScreen(
     state: TaskState,
     device: DeviceInfo,
-    themeMode: ThemeMode,
+    appearance: Appearance,
     actions: AppActions,
     navigator: Navigator,
     telemetryEnabled: Boolean,
+    focusTheme: Boolean,
+    onThemeFocused: () -> Unit,
 ) {
+    val themeCard = remember { BringIntoViewRequester() }
+    LaunchedEffect(focusTheme) {
+        if (focusTheme) {
+            themeCard.bringIntoView()
+            onThemeFocused()
+        }
+    }
     val scheme = MaterialTheme.colorScheme
     val telemetryTitle = tr(R.string.settings_telemetry)
     var telemetryInfo by rememberSaveable { mutableStateOf(false) }
@@ -52,7 +63,7 @@ internal fun SettingsScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ScreenTitle(tr(R.string.settings_title))
+        ScreenTitle(tr(R.string.settings_title), Modifier.fillMaxWidth().then(LocalTitleArtworkSpace.current))
 
         SectionLabel(tr(R.string.settings_run))
         PanelCard(padding = PaddingValues(0.dp)) {
@@ -98,7 +109,7 @@ internal fun SettingsScreen(
         }
 
         SectionLabel(tr(R.string.settings_appearance))
-        PanelCard {
+        PanelCard(modifier = Modifier.bringIntoViewRequester(themeCard)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(M7Icons.Palette)
                 Spacer(Modifier.width(14.dp))
@@ -106,12 +117,14 @@ internal fun SettingsScreen(
             }
             Spacer(Modifier.height(12.dp))
             Segmented(
-                listOf(
-                    ThemeMode.SYSTEM to tr(R.string.theme_system),
-                    ThemeMode.LIGHT to tr(R.string.theme_light),
-                    ThemeMode.DARK to tr(R.string.theme_dark),
-                ),
-                themeMode, actions.setThemeMode,
+                buildList {
+                    add(ThemeMode.SYSTEM to tr(R.string.theme_system))
+                    add(ThemeMode.LIGHT to tr(R.string.theme_light))
+                    add(ThemeMode.DARK to tr(R.string.theme_dark))
+                    if (appearance.unlocked) add(ThemeMode.EVERNIGHT to tr(R.string.theme_evernight))
+                },
+                appearance.mode, appearance::select,
+                selectedArtwork = if (LocalEvernight.current) painterResource(R.drawable.evey_wide) else null,
             )
         }
 
@@ -140,10 +153,10 @@ internal fun SettingsScreen(
         SectionLabel(tr(R.string.settings_about))
         PanelCard(padding = PaddingValues(0.dp)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.brand_logo), null, Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
+                BrandLogo(52.dp)
                 Spacer(Modifier.width(14.dp))
                 Column {
-                    Text(tr(R.string.app_name), style = MaterialTheme.typography.titleMedium)
+                    Text(assistantName(), style = MaterialTheme.typography.titleMedium)
                     Text(
                         tr(R.string.settings_version, device.version),
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,

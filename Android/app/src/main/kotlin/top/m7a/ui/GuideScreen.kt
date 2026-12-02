@@ -85,7 +85,7 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                             Text(tr(R.string.guide_ready_title), style = MaterialTheme.typography.titleMedium)
                             BodyText(tr(R.string.guide_ready_detail), Modifier.padding(top = 4.dp))
                         }
-                        Image(painterResource(R.drawable.chibi_ok), null, Modifier.padding(start = 8.dp).width(112.dp))
+                        Image(painterResource(themeArt(R.drawable.chibi_ok)), null, Modifier.padding(start = 8.dp).width(112.dp))
                     }
                     Button({ navigator.openTab(Tab.HOME) }, Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp)) {
                         Text(tr(R.string.guide_back_home))

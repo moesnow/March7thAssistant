@@ -72,7 +72,7 @@ internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, actions: AppActi
     var section by rememberSaveable { mutableStateOf(LogsSection.LOG) }
     var helpTarget by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().then(LocalTitleArtworkSpace.current), verticalAlignment = Alignment.CenterVertically) {
             ScreenTitle(tr(R.string.logs_title), Modifier.weight(1f))
             OutlinedButton(actions.exportLog, Modifier.heightIn(min = 44.dp), enabled = logs.isNotEmpty()) {
                 Icon(M7Icons.Download, null, Modifier.size(18.dp))
@@ -165,7 +165,7 @@ private fun LogList(state: TaskState, logs: List<LogEntry>, onHelp: () -> Unit) 
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Image(painterResource(R.drawable.chibi_ok), null, Modifier.width(150.dp))
+                    Image(painterResource(themeArt(R.drawable.chibi_ok)), null, Modifier.width(150.dp))
                     Spacer(Modifier.height(12.dp))
                     Text(
                         tr(if (logs.isEmpty()) R.string.logs_empty else R.string.logs_no_match),
