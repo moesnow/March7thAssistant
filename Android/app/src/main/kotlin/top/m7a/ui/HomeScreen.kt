@@ -48,21 +48,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import top.m7a.GamePreviewSource
@@ -383,6 +387,21 @@ private fun ThemeShortcut(onClick: () -> Unit) {
 
 @Composable
 private fun HeroArt(art: Int, revealing: Boolean, onClick: () -> Unit) {
+    val painter = painterResource(art)
+    val seated = art == R.drawable.chibi_typing || art == R.drawable.evernight_typing
+    // 发顶在原图中的纵向比例。伞尖、发饰和眩晕星星均在发顶上方。
+    val crown = when (art) {
+        R.drawable.evernight_wave -> 0.178f
+        R.drawable.chibi_dizzy -> 0.092f
+        R.drawable.evernight_lost, R.drawable.evernight_overview_ok -> 0.042f
+        R.drawable.evernight_full -> 0.02f
+        else -> 0.01f
+    }
+    val originalWidth = 104.dp
+    val aspect = painter.intrinsicSize.width / painter.intrinsicSize.height
+    // 站姿以原版就绪时的身高为基准。
+    val targetHeight = 144.dp / (1f - crown)
+    val artWidth = maxOf(originalWidth, targetHeight * aspect)
     val squashValue = remember { mutableFloatStateOf(0f) }
     var clicks by remember { mutableIntStateOf(0) }
     val alreadyRevealed = remember { revealing }
@@ -403,21 +422,47 @@ private fun HeroArt(art: Int, revealing: Boolean, onClick: () -> Unit) {
             squashValue.floatValue = amount
         }
     }
+    fun GraphicsLayerScope.squash(maxScaleY: Float = Float.POSITIVE_INFINITY) {
+        val amount = squashValue.floatValue
+        transformOrigin = TransformOrigin(0.5f, 1f)
+        scaleX = 1f + 0.14f * amount
+        scaleY = minOf(1f - 0.22f * amount, maxScaleY)
+    }
+    // 坐姿沿用原版的画框，电脑桌随文字行高一起贴住内容区底边。
+    val frame = if (seated) {
+        Modifier.padding(top = 16.dp).width(originalWidth).heightIn(min = 136.dp)
+    } else {
+        Modifier.width(artWidth).heightIn(min = 160.dp)
+    }
     Box(
-        Modifier.padding(start = 4.dp, end = 12.dp, top = 16.dp).width(104.dp).heightIn(min = 136.dp).fillMaxHeight()
+        Modifier.padding(start = 4.dp, end = 12.dp).then(frame).fillMaxHeight()
             .clickable(interactionSource = null, indication = null, role = Role.Button) {
                 onClick()
                 clicks++
             },
     ) {
         Image(
-            painterResource(art),
+            painter,
             tr(if (LocalEvernight.current) R.string.evernight_mascot else R.string.home_march7th),
-            Modifier.matchParentSize().graphicsLayer {
-                val amount = squashValue.floatValue
-                transformOrigin = TransformOrigin(0.5f, 1f)
-                scaleX = 1f + 0.14f * amount
-                scaleY = 1f - 0.22f * amount
+            if (seated) Modifier.matchParentSize().graphicsLayer { squash() }
+            else Modifier.matchParentSize().layout { measurable, bounds ->
+                // matchParentSize 在实际摆放时给出精确尺寸；固有高度测量时上限可以是无限大。
+                val slotWidth = bounds.minWidth
+                val slotHeight = bounds.minHeight
+                val inset = 1.dp.roundToPx()
+                val headY = 16.dp.toPx()
+                val originalHeight = minOf(originalWidth.toPx() / aspect, slotHeight - headY)
+                val height = minOf(maxOf(originalHeight, targetHeight.toPx()), slotWidth / aspect,
+                    (slotHeight - 2 * inset).toFloat()).roundToInt().coerceAtLeast(1)
+                val width = (height * aspect).roundToInt().coerceIn(0, slotWidth)
+                val image = measurable.measure(Constraints.fixed(width, height))
+                // 从上沿定位发顶。黑伞放大后，伞尖最多到上边缘内侧。
+                val top = maxOf(inset, (headY - height * crown).roundToInt())
+                layout(slotWidth, slotHeight) {
+                    image.placeWithLayer((slotWidth - width) / 2, top) {
+                        squash(1f + (top - inset).toFloat() / height)
+                    }
+                }
             },
             alignment = Alignment.BottomCenter, contentScale = ContentScale.Fit,
         )
