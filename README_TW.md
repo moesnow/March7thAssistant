@@ -54,6 +54,8 @@
 
 ![README](assets/screenshot/README.png)
 
+![安卓版](assets/screenshot/README_Android.png)
+
 ## 注意事項
 
 - 遇到錯誤請在 [Issue](https://github.com/moesnow/March7thAssistant/issues) 反饋，提問討論可以在 [Discussions](https://github.com/moesnow/March7thAssistant/discussions)，群聊隨緣看。
