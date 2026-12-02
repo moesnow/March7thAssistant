@@ -33,6 +33,8 @@ private val reportedErrors = setOf(
     "manual_action_required", "move_back_failed", "device_asleep", "inject_denied", "inject_failed",
     "disconnected", "timeout", "invalid_response", "frame_clock_unavailable", "frame_timeout", "virtual_display_black", "game_not_on_display",
     "template_missing", "task_failed", "runtime_error", "cleanup_pending", "interrupted",
+    "game_client_other", "cloud_time_exhausted", "cloud_paid_time_disabled", "cloud_time_unreadable", "cloud_queue_timeout",
+    "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled",
 )
 private val reportedTimings = setOf("ocr_init_seconds", "device_service_seconds", "game_ready_seconds")
 
@@ -103,7 +105,7 @@ internal class UsageTelemetry private constructor(context: Context) {
         }
     }
 
-    fun startTask(task: TaskId, privilege: Privilege, panelOff: Boolean): Run? = record {
+    fun startTask(task: TaskId, privilege: Privilege, panelOff: Boolean, gameClient: GameClient): Run? = record {
         val id = randomId()
         val properties = environment + mapOf(
             "run_id" to id,
@@ -111,6 +113,7 @@ internal class UsageTelemetry private constructor(context: Context) {
             "privilege" to privilege.name.lowercase(),
             "panel_off" to panelOff,
             "game_runtime" to "adb_game",
+            "game_client" to gameClient.id,
         )
         val run = Run(id, SystemClock.elapsedRealtime(), properties)
         val active = activePayload(run, UsageStage.PREPARING, emptyMap())

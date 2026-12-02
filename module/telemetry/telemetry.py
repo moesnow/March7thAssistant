@@ -8,6 +8,7 @@ from typing import Any
 
 import requests
 
+from module.game_clients import DEFAULT_GAME_CLIENT
 from module.telemetry.events import (
     EventName,
     GAME_RUNTIME_BY_BACKEND,
@@ -380,6 +381,8 @@ class Telemetry(metaclass=SingletonMeta):
         props = dict(self._system_context)
         try:
             props["game_runtime"] = GAME_RUNTIME_BY_BACKEND.get(backend)
+            if backend == "adb":
+                props["game_client"] = _read_config_value("adb_game_client") or DEFAULT_GAME_CLIENT
             props.update(_collect_startup_configuration_snapshot())
             props["ocr_mode"] = _resolve_effective_ocr_mode()
             props["language"] = _resolve_effective_language()
