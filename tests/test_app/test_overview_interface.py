@@ -3,7 +3,7 @@ from dataclasses import replace
 from unittest.mock import Mock, call
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
 from qfluentwidgets import Theme, qconfig, setTheme
 from shiboken6 import isValid
@@ -85,7 +85,8 @@ def test_sample_renders(page, state, theme):
         assert art.width() * (1 + greeting.SQUASH_WIDTH) <= page.greeting.mascot.width()
         mascot = page.greeting.mascot
         mascot._squash = -greeting.STRETCH
-        assert round(art.height() * mascot._scale()[1]) <= mascot.y() + art.y() + art.height()
+        floor = mascot.mapTo(page.view, art.bottomLeft()).y() + 1
+        assert round(art.height() * mascot._scale()[1]) <= floor
         mascot._squash = 0
         button = page.greeting.themeButton  # 只在长夜主题下出现，放在状态胶囊那一行、小人左边
         assert button.isVisible() == (theme == "evernight")
@@ -391,6 +392,30 @@ def test_mascot_squash_follows_android(page, monkeypatch, qtbot):
     assert mascot._scale() == pytest.approx((1.14, 0.78))
     animation.setCurrentTime(greeting.BOUNCE_MS)
     assert mascot._scale() == (1, 1)
+
+
+def test_umbrella_bounces_into_page_margin_and_returns(page, monkeypatch, qtbot):
+    monkeypatch.setattr(greeting, "animations_enabled", lambda: True)
+    page.setEvernightMode(True)
+    page.render(sample_snapshot("completed"))
+    QApplication.processEvents()
+    card = page.greeting
+    mascot = card.mascot
+    margin = QRect(mascot.mapTo(page.view, QPoint()).x(), 0, mascot.width(), card.y())
+
+    def margin_image():
+        return page.view.grab(margin).toImage()
+
+    original = margin_image()
+    qtbot.mouseClick(mascot, Qt.MouseButton.LeftButton)
+    mascot.animation.pause()
+    mascot.animation.setCurrentTime(70)
+    assert margin_image() == original
+    mascot.animation.setCurrentTime(194)
+    assert mascot._scale()[1] == pytest.approx(1.082, abs=0.001)
+    assert margin_image() != original
+    mascot.animation.setCurrentTime(greeting.BOUNCE_MS)
+    assert margin_image() == original
 
 
 @pytest.mark.parametrize("accepted", [True, False])

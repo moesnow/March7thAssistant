@@ -142,11 +142,7 @@ class MascotWidget(QWidget):
         self.update()
 
     def _scale(self):
-        sy = 1 - SQUASH_HEIGHT * self._squash
-        if self.alignsHead() and sy > 1 and not self._pixmap.isNull():
-            # 伞尖已贴近横幅上沿时，只用剩余空间回弹。
-            sy = min(sy, (self.height() - 2) / self.imageSize().height())
-        return 1 + SQUASH_WIDTH * self._squash, sy
+        return 1 + SQUASH_WIDTH * self._squash, 1 - SQUASH_HEIGHT * self._squash
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -160,9 +156,11 @@ class MascotWidget(QWidget):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
+        self.paintArtwork(QPainter(self))
+
+    def paintArtwork(self, painter):
         if self._pixmap.isNull():
             return
-        painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
         size = self.imageSize()
         sx, sy = self._scale()

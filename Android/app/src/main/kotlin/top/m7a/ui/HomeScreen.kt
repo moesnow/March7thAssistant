@@ -327,11 +327,14 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
         if (active && revealing) fade.animateTo(1f, tween(600, easing = { ((1 - cos(PI * it)) / 2).toFloat() }))
         else fade.snapTo(if (active) 1f else 0f)
     }
-    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)) {
-        Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd))))
-        if (appearance.intro != null) EvernightSky(night = false, modifier = Modifier.matchParentSize())
-        if (active) {
-            EvernightSky(night = true, modifier = Modifier.matchParentSize().graphicsLayer { alpha = if (revealing) fade.value else 1f })
+    val shape = MaterialTheme.shapes.extraLarge
+    Box(Modifier.fillMaxWidth()) {
+        // 背景和星轨保留圆角，前景人偶可以弹到横幅上方。
+        Box(Modifier.matchParentSize().clip(shape).background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd)))) {
+            if (appearance.intro != null) EvernightSky(night = false, modifier = Modifier.matchParentSize())
+            if (active) {
+                EvernightSky(night = true, modifier = Modifier.matchParentSize().graphicsLayer { alpha = if (revealing) fade.value else 1f })
+            }
         }
         Column {
             Row(Modifier.height(IntrinsicSize.Min)) {
@@ -361,7 +364,7 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
                 PhaseBar(state.phase, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp))
             }
         }
-        appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize()) }
+        appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize().clip(shape)) }
     }
 }
 
@@ -422,11 +425,11 @@ private fun HeroArt(art: Int, revealing: Boolean, onClick: () -> Unit) {
             squashValue.floatValue = amount
         }
     }
-    fun GraphicsLayerScope.squash(maxScaleY: Float = Float.POSITIVE_INFINITY) {
+    fun GraphicsLayerScope.squash() {
         val amount = squashValue.floatValue
         transformOrigin = TransformOrigin(0.5f, 1f)
         scaleX = 1f + 0.14f * amount
-        scaleY = minOf(1f - 0.22f * amount, maxScaleY)
+        scaleY = 1f - 0.22f * amount
     }
     // 坐姿沿用原版的画框，电脑桌随文字行高一起贴住内容区底边。
     val frame = if (seated) {
@@ -459,9 +462,7 @@ private fun HeroArt(art: Int, revealing: Boolean, onClick: () -> Unit) {
                 // 从上沿定位发顶。黑伞放大后，伞尖最多到上边缘内侧。
                 val top = maxOf(inset, (headY - height * crown).roundToInt())
                 layout(slotWidth, slotHeight) {
-                    image.placeWithLayer((slotWidth - width) / 2, top) {
-                        squash(1f + (top - inset).toFloat() / height)
-                    }
+                    image.placeWithLayer((slotWidth - width) / 2, top) { squash() }
                 }
             },
             alignment = Alignment.BottomCenter, contentScale = ContentScale.Fit,
