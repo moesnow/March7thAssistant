@@ -531,7 +531,8 @@ def _game_connection(task_id):
                 try:
                     yield
                 finally:
-                    controller.close()
+                    # 出错或被停止时也要关闭云·星穹铁道；官服只结束设备端会话。
+                    controller.finish_run()
         else:
             if "adb_status_endpoint" in run_session.record:
                 run_session.record.pop("adb_status_endpoint")

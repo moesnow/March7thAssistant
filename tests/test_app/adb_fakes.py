@@ -118,6 +118,9 @@ class FakeController:
         self.adb._raise("connect")
         return self.adb.check_adb_environment(self.config)
 
+    def service_features(self):
+        return tuple(getattr(self.adb, "features", ("multiple_main_activities",)))
+
     def get_runtime_status(self):
         return AdbRuntimeStatus(True, self.config.adb_serial, "0.1.1", None, None, False, False, 0.0, None, None)
 

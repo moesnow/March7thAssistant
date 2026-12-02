@@ -456,6 +456,11 @@ class AdbGameController(GameControllerBase):
         with self._lock:
             self._startup = None
 
+    def service_features(self):
+        """设备端服务 hello 里声明的功能。未连接时为空。"""
+        with self._lock:
+            return tuple(self._service.client.hello.get("features", ())) if self._service is not None else ()
+
     def is_cloud_streaming(self, deadline):
         """队列结束后按新任务状态确认串流页，加载游戏另用启动时间预算。"""
         with self._lock:
@@ -487,14 +492,41 @@ class AdbGameController(GameControllerBase):
         # 实体机上切换桌面焦点会干扰用户。虚拟屏的任务归属由看门狗保证。
         return self.is_game_running()
 
-    def stop_game(self) -> bool:
+    def stop_game(self, *, graceful=True) -> bool:
+        """关闭游戏 App 并结束设备端会话。云·星穹铁道先在串流页正常退出，再强行停止兜底。"""
         with self._lock:
             try:
                 if self._service is not None:
-                    self._service.request("stop_app", package=self.game_client.package, timeout=3)
+                    client = self.game_client
+                    if graceful and client.cloud:
+                        from module.game.adb_cloud import leave_cloud_game
+                        leave_cloud_game(self)
+                    self._service.request("stop_app", package=client.package, timeout=3)
                 return True
             finally:
                 self.close()
+
+    def cloud_session_active(self) -> bool:
+        """当前会话连着云·星穹铁道。"""
+        with self._lock:
+            return self._service is not None and self._game_client is not None and self._game_client.cloud
+
+    def finish_run(self, *, graceful=True) -> bool:
+        """一轮任务结束时调用。官服只结束设备端会话、保留游戏；云·星穹铁道一定关闭，避免继续占用云游戏。"""
+        with self._lock:
+            if not self.cloud_session_active():
+                self.close()
+                return True
+            try:
+                return self.stop_game(graceful=graceful)
+            except Exception as error:
+                self.log_warning(f"关闭云·星穹铁道 App 失败：{error}")
+                return False
+
+    def report_cloud_state(self, state, progress=None):
+        """云 App 进入大厅、排队或进入游戏时调用，安卓 App 首页据此显示排队进度。"""
+        if self._on_event is not None:
+            self._on_event({"event": "cloud_state", "state": state, "progress": progress})
 
     def run_script(self) -> bool:
         self.script_path = self.cfg.script_path

@@ -15,9 +15,10 @@ from module.config import cfg
 from module.config.platform import get_control_backend, get_ui_profile
 from module.game.adb import AdbGameController
 from module.game.adb_transport import (
-    RESOLUTION, Adb, AdbError, check_adb_environment, find_managed_adb, list_adb_devices,
+    RESOLUTION, Adb, AdbError, check_adb_environment, find_managed_adb, get_adb_game_client, list_adb_devices,
     managed_adb_directory, resolve_adb_path,
 )
+from module.game_clients import DEFAULT_GAME_CLIENT, find_game_client
 from module.localization import tr
 from module.logger import log
 from module.update.download_proxy import get_update_download_requests_proxies
@@ -39,7 +40,7 @@ CHECK_KEYS = ("adb", "server", "device", "android", "inject", "service", "displa
 
 PASS, WARN, FAIL, SKIP = "pass", "warn", "fail", "skip"
 
-_ADB_CONFIG_KEYS = ("adb_path", "adb_serial", "adb_device_type", "adb_service_jar", "adb_tap_ms")
+_ADB_CONFIG_KEYS = ("adb_path", "adb_serial", "adb_device_type", "adb_game_client", "adb_service_jar", "adb_tap_ms")
 
 
 @dataclass(frozen=True)
@@ -241,8 +242,22 @@ def connect_device(address, config=None):
 
 # ---------- 错误指引 ----------
 
+def configured_game_client(config=None):
+    """配置里的游戏客户端。值无效时按官服显示，运行时另有报错。"""
+    config = cfg if config is None else config
+    value = vars(config).get("adb_game_client") if isinstance(config, SimpleNamespace) else config.get_value("adb_game_client")
+    client = find_game_client(value or DEFAULT_GAME_CLIENT)
+    return client if client is not None and client.available else find_game_client(DEFAULT_GAME_CLIENT)
+
+
+def _install_guide(client):
+    return tr("在设备上安装{game}，并先手动登录一次账号。").format(game=tr(client.title))
+
+
 def error_guide(code, state=None):
     """错误码对应的下一步做法。未收录的错误码返回通用提示。"""
+    if code == "game_not_installed":
+        return _install_guide(configured_game_client())
     if code == "device_not_ready" and state == "unauthorized":
         return tr("手机上会弹出“允许 USB 调试吗？”，勾选“一律允许”后点“确定”。没有弹窗时重新插拔数据线，"
                   "或在开发者选项里点“撤销 USB 调试授权”后再连接。")
@@ -267,7 +282,17 @@ def error_guide(code, state=None):
         "emulator_resolution": tr("在模拟器设置里把分辨率改成 1280×720（横屏、240 DPI），重启模拟器后重试。"),
         "emulator_input_unsupported": tr("这台模拟器的 Android 版本低于 14，不能直接使用模拟器画面。"
                                          "请在“高级设置”里把设备类型改回“自动判断”。"),
-        "game_not_installed": tr("在设备上安装国服《崩坏：星穹铁道》，并先手动登录一次账号。"),
+        "game_client": tr("请在“游戏客户端”里重新选择设备上安装的游戏。"),
+        "cloud_time_exhausted": tr("云·星穹铁道的可用时长不够了。等有新的免费时长后再运行；"
+                                   "有星云币时长又想用的话，在本页“云·星穹铁道”里打开“使用付费时长”。"),
+        "cloud_paid_time_disabled": tr("云·星穹铁道要求用星云币时长才能进入游戏。确定要用的话，"
+                                       "在本页“云·星穹铁道”里打开“使用付费时长”。"),
+        "cloud_time_unreadable": tr("在设备上打开云·星穹铁道，确认大厅能正常显示免费时长，然后重新运行。"),
+        "cloud_queue_timeout": tr("排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间。"),
+        "cloud_queue_time_config": tr("在本页“云·星穹铁道”里重新设置“最大排队等待时间”。"),
+        "cloud_app_start_timeout": tr("在设备上打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，然后重新运行。"),
+        "cloud_app_input_unconfirmed": tr("云·星穹铁道的页面一直没有响应点按。在设备上打开它，关掉弹窗后重新运行。"),
+        "cloud_mobile_data_disabled": tr("让设备连上 Wi-Fi 后重新运行。确定要用流量的话，在本页“云·星穹铁道”里打开“允许使用移动数据”。"),
         "jar_not_found": tr("缺少设备端服务文件。请重新解压完整的程序包；"
                             "从源码运行时先在 Android 目录执行 gradlew :device-service:assemble。"),
         "service_busy": tr("设备正被另一个任务占用，或上一次运行还在收尾。"
@@ -354,6 +379,13 @@ def run_environment_checks(report, config=None, controller_factory=None):
     """
     config = adb_config(config)
     pending = [key for key in CHECK_KEYS if key != "resolution"]
+    try:
+        client = get_adb_game_client(config)
+    except AdbError as error:
+        # 客户端配置无效时只标出这一项，其余按官服继续检查连接。
+        client = None
+        config = adb_config(config, adb_game_client=DEFAULT_GAME_CLIENT)
+        game_error = error
 
     def done(key, status, detail, guide=""):
         if key in pending:
@@ -407,10 +439,15 @@ def run_environment_checks(report, config=None, controller_factory=None):
         version=environment.android_version, sdk=environment.sdk))
     injection = _check_injection(environment)
     done(injection.key, injection.status, injection.detail, injection.guide)
-    if environment.game_installed:
-        done("game", PASS, tr("已安装国服《崩坏：星穹铁道》"))
+    if client is None:
+        done("game", FAIL, str(game_error), error_guide(game_error.code))
+    elif environment.game_installed:
+        done("game", PASS, tr("已安装{game}").format(game=tr(client.title)))
     else:
-        done("game", FAIL, tr("设备上没有安装国服《崩坏：星穹铁道》"), error_guide("game_not_installed"))
+        others = [other for name in environment.other_clients if (other := find_game_client(name))]
+        guide = (tr("设备上装的是{game}，可以在上方“游戏客户端”里改选。").format(
+            game="、".join(tr(other.label) for other in others)) if others else _install_guide(client))
+        done("game", FAIL, tr("设备上没有安装{game}").format(game=tr(client.title)), guide)
     if environment.device_type == "emulator":
         report(_check_resolution(environment, config))
 
@@ -421,6 +458,10 @@ def run_environment_checks(report, config=None, controller_factory=None):
             version = controller.get_runtime_status().service_version
         except AdbError as error:
             done("service", FAIL, str(error), error_guide(error.code))
+            return skip_rest()
+        if client is not None and client.cloud and "multiple_main_activities" not in controller.service_features():
+            done("service", FAIL, tr("启动云·星穹铁道 App 需要新版设备端服务，请更新 adb_service_jar"),
+                 error_guide("service_version"))
             return skip_rest()
         done("service", PASS, tr("设备端服务已启动，版本 {version}").format(version=version))
         try:

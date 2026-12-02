@@ -36,7 +36,9 @@ def _progress_text(rows):
 
 
 class CloudQueueProgress:
-    def __init__(self):
+    def __init__(self, on_progress=None):
+        # on_progress(progress)：播报新进度时同时交给界面，例如安卓 App 首页。
+        self.on_progress = on_progress
         self.last_progress = None
         self.last_seen = None
         self.seen_at = None
@@ -50,6 +52,8 @@ class CloudQueueProgress:
         self.pending = None
         self.pending_reads = 0
         log.info(f"ADB 云 App 排队进度：{progress}")
+        if self.on_progress is not None:
+            self.on_progress(progress)
 
     def _heartbeat(self, now):
         if now - self.reported_at < _HEARTBEAT_INTERVAL:

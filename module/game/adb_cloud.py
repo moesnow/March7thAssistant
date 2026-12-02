@@ -61,8 +61,10 @@ def _has_active_pass(rows):
 
 
 class CloudAppStartup:
-    def __init__(self, config, timeout, deadline):
+    def __init__(self, config, timeout, deadline, notify=None):
         self.config = config
+        # notify(state, progress)：大厅、排队、进入游戏时通知控制器，安卓 App 首页据此显示进度。
+        self.notify = notify
         self.timeout = timeout
         self.deadline = deadline
         self.queue_deadline = None
@@ -75,16 +77,31 @@ class CloudAppStartup:
         self.paid_time = None
         self.pass_active = False
         self.state = None
-        self.progress = CloudQueueProgress()
+        self.progress = CloudQueueProgress(on_progress=lambda progress: self._notify("queue", progress))
 
     @property
     def use_paid(self):
         return getattr(self.config, "cloud_game_use_paid_time", False) is True
 
+    @property
+    def use_mobile_data(self):
+        return getattr(self.config, "cloud_game_use_mobile_data", False) is True
+
     def _state(self, state, message):
         if self.state != state:
             log.info(message)
             self.state = state
+            self._notify(state)
+
+    def _notify(self, state, progress=None):
+        if self.notify is None:
+            return
+        try:
+            self.notify(state, progress)
+        except RunStopRequested:
+            raise
+        except Exception as error:
+            log.debug(f"ADB 云 App 状态未能交给界面：{error}")
 
     def _click(self, action, row, inputs):
         pause_ctl.check_stop()
@@ -160,10 +177,20 @@ class CloudAppStartup:
             if enter:
                 self._click("pass_confirm", enter, inputs)
             return True
-        if "网络提示" in text:
-            proceed = _find(rows, ("使用流量进行游戏",), (160, 180, 1120, 680))
-            if proceed:
-                self._click("mobile_network", proceed, inputs)
+        if "网络提示" in text or "移动网络" in text:
+            # 启动前的提示按钮是「使用流量开始游戏」「返回主界面」，游戏中是「使用流量进行游戏」「退出游戏」。
+            proceed = _find(rows, ("使用流量进行游戏", "使用流量开始游戏"), (160, 180, 1120, 680))
+            leave = _find(rows, ("退出游戏", "返回主界面"), (160, 180, 1120, 680))
+            if self.use_mobile_data:
+                if proceed:
+                    self._click("mobile_network", proceed, inputs)
+                return True
+            if proceed or leave:
+                if leave:
+                    self._click("mobile_network_leave", leave, inputs)
+                raise AdbError("cloud_mobile_data_disabled", tr(
+                    "云 App 提示正在使用移动数据，当前设置不允许用流量玩云游戏，本次任务已中断。"
+                    "连上 Wi-Fi 后重试，或在设置里打开「允许使用移动数据」"))
             return True
         if "连接中断" in text:
             leave = _find(rows, ("退出游戏",), (160, 180, 1120, 680))
@@ -231,7 +258,7 @@ class CloudAppStartup:
                 return True
             if not self.pass_active and free == 0:
                 if not self.use_paid:
-                    raise AdbError("cloud_time_exhausted", tr("云 App 的免费时长已用完；允许使用星云币时长时，请设置 cloud_game_use_paid_time: true"))
+                    raise AdbError("cloud_time_exhausted", tr("云 App 的免费时长已用完。要用星云币时长继续，请在设置里打开「使用付费时长」"))
                 if paid == 0:
                     raise AdbError("cloud_time_exhausted", tr("云 App 的免费时长和星云币时长均已用完，本次任务已中断"))
             self._click("start", start, inputs)
@@ -240,5 +267,52 @@ class CloudAppStartup:
 
     def timeout_error(self):
         if self.queue_deadline is not None and not self.queue_finished:
-            return AdbError("cloud_queue_timeout", tr("云 App 排队超时，本次任务已中断，已保留当前排队现场"))
+            return AdbError("cloud_queue_timeout", tr("云 App 排队超时，本次任务已中断"))
         return AdbError("cloud_app_start_timeout", tr("云 App 启动超时，本次任务已中断，请在设备上检查登录、网络或云游戏提示"))
+
+
+_LEAVE_STATUS_SECONDS = 4
+_LEAVE_PROMPT_SECONDS = 5
+_LEAVE_LOBBY_SECONDS = 10
+
+
+def leave_cloud_game(controller):
+    """任务结束时在串流页按返回键并确认「退出游戏」，让云端会话正常结束。
+
+    只在确认正在串流时操作。任何一步没有成功都只记日志，由调用方接着强行停止 App。
+    返回是否已确认回到大厅。
+    """
+    try:
+        if not controller.is_cloud_streaming(time.monotonic() + _LEAVE_STATUS_SECONDS):
+            return False
+        if not controller.send_input("key", keycode="BACK"):
+            log.info("ADB 云 App 暂时无法发送返回键，改为直接关闭云 App")
+            return False
+        inputs = controller.get_input_handler()
+        deadline = time.monotonic() + _LEAVE_PROMPT_SECONDS
+        confirmed = False
+        while not confirmed and time.monotonic() < deadline:
+            frame = controller.capture_frame(fresh=True)
+            if frame:
+                rows = _read_text(frame[0])
+                if any("确认退出游戏" in row.text for row in rows):
+                    # 弹窗左边是「继续游戏」，只点右边的「退出游戏」。
+                    button = _find(rows, ("退出游戏",), (620, 360, 1000, 480))
+                    confirmed = button is not None and inputs.mouse_click(*button.point)
+            if not confirmed:
+                time.sleep(0.3)
+        if not confirmed:
+            log.info("ADB 云 App 没有出现退出确认，改为直接关闭云 App")
+            return False
+        deadline = time.monotonic() + _LEAVE_LOBBY_SECONDS
+        while time.monotonic() < deadline:
+            if not controller.is_cloud_streaming(deadline):
+                log.info("ADB 云 App 已退出云游戏")
+                return True
+            time.sleep(0.5)
+        log.info("ADB 云 App 退出后没有回到大厅，改为直接关闭云 App")
+    except RunStopRequested:
+        log.info("收到停止指令，直接关闭云 App")
+    except Exception as error:
+        log.info(f"ADB 云 App 没能正常退出云游戏，改为直接关闭云 App：{error}")
+    return False

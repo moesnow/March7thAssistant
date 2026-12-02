@@ -104,7 +104,7 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
     cloud = None
     if getattr(getattr(controller, "game_client", None), "cloud", False) is True:
         from module.game.adb_cloud import CloudAppStartup
-        cloud = CloudAppStartup(controller.cfg, timeout, deadline)
+        cloud = CloudAppStartup(controller.cfg, timeout, deadline, notify=getattr(controller, "report_cloud_state", None))
     templates = {name: _load_template(name) for name in _TEMPLATES}
     inputs = controller.get_input_handler()
     monthly_card = _MonthlyCard()

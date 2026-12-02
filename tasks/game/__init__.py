@@ -799,15 +799,18 @@ def stop(detect_loop=False, *, success=True):
             notify_after_finish_not_loop()
         if cfg.play_audio and not child:
             play_finish_audio()
+        # 云·星穹铁道退出时要认确认弹窗，趁 OCR 还在先收尾；官服仍由下面的完成后操作关闭或保留。
+        if get_control_backend(cfg) == "adb" and get_game_controller("adb").cloud_session_active() is True:
+            get_game_controller("adb").finish_run()
         # 在关闭游戏前优先退出 OCR 避免内存占用
         ocr.exit_ocr()
         if action in ["Exit", "Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript"]:
             if get_game_controller().shutdown(action, on_stopped=_finish_game_run) is False:
                 raise RuntimeError(f"任务完成后的操作失败：{action}")
         else:
-            # 无完成后操作时也要在 CLI 等待回车前结束 ADB 会话。
+            # 无完成后操作时也要在 CLI 等待回车前结束 ADB 会话；云·星穹铁道同时关闭 App。
             if get_control_backend(cfg) == "adb":
-                get_game_controller("adb").close()
+                get_game_controller("adb").finish_run()
             _finish_game_run()
         log.hr("完成", 2)
         if success and not child and action not in ["Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript"]:

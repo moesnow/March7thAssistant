@@ -1,4 +1,5 @@
 """ADB 界面的服务层：后端切换写入的配置、设备发现和环境检查。全部使用模拟数据。"""
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -228,6 +229,31 @@ def test_emulator_reports_resolution_only_for_emulators(adb):
     assert "resolution" not in run_checks(FakeConfig())
 
 
+def test_game_check_names_the_selected_client_and_suggests_the_installed_one(adb):
+    adb.environments[PHONE.serial] = replace(environment(installed=False), other_clients=("cloud",))
+    game = run_checks(FakeConfig())["game"]
+    assert game.status == service.FAIL
+    assert "官服" in game.detail
+    assert "云·星穹铁道" in game.guide and "游戏客户端" in game.guide
+
+
+def test_cloud_client_needs_the_newer_device_service(adb):
+    results = run_checks(FakeConfig(adb_game_client="cloud"))
+    assert results["game"].status == service.PASS and "云·星穹铁道" in results["game"].detail
+    assert results["service"].status == service.PASS
+    adb.features = ()
+    results = run_checks(FakeConfig(adb_game_client="cloud"))
+    assert results["service"].status == service.FAIL
+    assert results["display"].status == service.SKIP
+
+
+@pytest.mark.parametrize("client", ["global", "not-a-client"])
+def test_unusable_client_only_fails_the_game_check(adb, client):
+    results = run_checks(FakeConfig(adb_game_client=client))
+    assert results["game"].status == service.FAIL
+    assert results["device"].status == results["service"].status == service.PASS
+
+
 def test_emulator_resolution_mismatch_depends_on_display_path(adb):
     adb.devices = [EMULATOR]
     adb.environments[EMULATOR.serial] = environment(EMULATOR, sdk=32, version="12", device_type="emulator",
@@ -244,7 +270,9 @@ def test_emulator_resolution_mismatch_depends_on_display_path(adb):
     "adb_not_found", "adb_server_restarted", "device_not_found", "multiple_devices", "device_not_ready",
     "android_version", "emulator_resolution", "game_not_installed", "jar_not_found", "service_busy",
     "service_version", "protocol_mismatch", "emulator_input_unsupported", "desktop_task_unsupported",
-    "inject_denied", "manual_action_required", "disconnected",
+    "inject_denied", "manual_action_required", "disconnected", "game_client", "cloud_time_exhausted",
+    "cloud_paid_time_disabled", "cloud_time_unreadable", "cloud_queue_timeout", "cloud_queue_time_config",
+    "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled",
 ])
 def test_every_documented_error_code_has_its_own_guide(code):
     assert service.error_guide(code) != service.error_guide("not-a-known-code")

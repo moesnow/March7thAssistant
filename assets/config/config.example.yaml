@@ -73,7 +73,7 @@ control_backend: null # 设备后端：local、cloud、adb。留空时沿用 clo
 adb_path: null # adb 可执行文件。自动查找优先用 PATH，Windows 还会查找常见模拟器、Android SDK 和小助手下载的 adb。
 adb_serial: null # 设备序列号或 IP:端口。只有一台设备时可留空。
 adb_device_type: auto # auto（Android 14+ 模拟器用 display 0，其余用虚拟屏）、physical（虚拟屏）、emulator（强制 display 0）。
-adb_game_client: cn # cn（国服原生 App）、cloud（国服云·星穹铁道 App）。暂不支持 B 服和国际服。
+adb_game_client: cn # 设备上的游戏：cn（官服）、cloud（云·星穹铁道 App）。B 服（bilibili）和国际服（global）暂不支持。
 adb_service_jar: null # 默认查找 assets/binary/m7a-device-service.jar，其次查找 Android/device-service/build/outputs/m7a-device-service.jar。
 adb_tap_ms: 50 # 单次触摸点按的毫秒数。
 
@@ -82,6 +82,7 @@ cloud_game_enable: False # 是否启动云游戏
 cloud_game_fullscreen_enable: True # 云崩铁是否全屏运行
 cloud_game_use_paid_time: False # 是否使用付费时长（浏览器和 ADB 云 App 共用）
 cloud_game_max_queue_time: 60 # 最大排队等待时间（分钟，浏览器和 ADB 云 App 共用）
+cloud_game_use_mobile_data: False # 云·星穹铁道 App 提示正在用移动数据时是否继续，关闭时中断任务（仅 ADB 云 App 和安卓版）
 cloud_game_login_timeout: 20 # 等待登录的超时时间（分钟），超时后终止运行
 # cloud_game_video_quality: '0' # 云崩铁画质 '0'(超高清)，'1'（高清）, '2'（标清）, '3'（低清）
 # cloud_game_smooth_first_enable: False # 是否流畅优先

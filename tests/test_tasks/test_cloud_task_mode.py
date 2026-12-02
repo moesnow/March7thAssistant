@@ -1520,7 +1520,8 @@ def test_touch_subtasks_run_without_pc_tasks(runner, monkeypatch, backend, actio
     if backend == "adb":
         runner.game.get_game_controller.assert_called_once_with("adb")
         runner.publish_status.assert_called_once_with(runner.game.get_game_controller.return_value, runner.run_session)
-        runner.game.get_game_controller.return_value.close.assert_called_once_with()
+        # 收尾统一走 finish_run：官服只结束会话，云·星穹铁道同时关闭 App。
+        runner.game.get_game_controller.return_value.finish_run.assert_called_once_with()
 
 
 @pytest.mark.parametrize("action, workflow, backend", [
@@ -1665,7 +1666,7 @@ def test_adb_cli_returns_failure_without_screenshot_or_pause(runner):
 
     assert raised.value.code == EXIT_FAILED
     scope["run_session"].note.assert_called_once_with(error=str(runner.adb_check.run.side_effect))
-    runner.game.get_game_controller.return_value.close.assert_called_once_with()
+    runner.game.get_game_controller.return_value.finish_run.assert_called_once_with()
     runner.task_power_request.acquire.assert_called_once_with(runner.log)
     runner.task_power_request.release.assert_called_once_with(runner.log)
     scope["run_session"].finish.assert_called_once_with(EXIT_FAILED)

@@ -341,6 +341,7 @@ def collect_table_literals() -> tuple[set[str], dict[str, str]]:
         "module/tool_catalog.py": {"Tool": (1, 2)},
         "module/special_catalog.py": {"SpecialTask": (1, 3, 4)},
         "module/settings_registry.py": {"_plan": (1,), "_global": (1,)},
+        "module/game_clients.py": {"AdbGameClient": (1, 2)},
     }
     for rel, specs in constructors.items():
         for node in ast.walk(ast.parse((ROOT / rel).read_text(encoding="utf-8"))):

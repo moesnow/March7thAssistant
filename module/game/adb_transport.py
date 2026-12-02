@@ -17,6 +17,7 @@ import time
 from module.config import cfg
 from module.localization import tr
 from module.logger import log
+from module.game_clients import DEFAULT_GAME_CLIENT, GAME_CLIENTS, AdbGameClient, find_game_client
 
 
 GAME_PACKAGE = "com.miHoYo.hkrpg"
@@ -49,42 +50,11 @@ class AdbError(RuntimeError):
         super().__init__(message)
 
 
-@dataclass(frozen=True)
-class AdbGameClient:
-    package: str
-    title: str
-    launch_activity: str
-    main_activities: tuple[str, ...]
-    cloud: bool = False
-
-    @property
-    def component(self):
-        return f"{self.package}/{self.launch_activity}"
-
-    def is_main_component(self, component):
-        if not isinstance(component, str):
-            return False
-        package, _, activity = component.partition("/")
-        if activity.startswith("."):
-            activity = package + activity
-        return package == self.package and activity in self.main_activities
-
-
-_GAME_CLIENTS = {
-    "cn": AdbGameClient(GAME_PACKAGE, "《崩坏：星穹铁道》国服", "com.mihoyo.combosdk.ComboSDKActivity",
-                        ("com.mihoyo.combosdk.ComboSDKActivity",)),
-    "cloud": AdbGameClient("com.miHoYo.cloudgames.hkrpg", "《云·星穹铁道》国服",
-                           "com.mihoyo.cloudgame.ui.SplashActivity",
-                           ("com.mihoyo.cloudgame.main.MiHoYoCloudMainActivity",
-                            "com.mihoyo.gamecloud.playcenter.main.MainActivity"), cloud=True),
-}
-
-
 def get_adb_game_client(config) -> AdbGameClient:
-    name = getattr(config, "adb_game_client", None) or "cn"
-    if not isinstance(name, str) or name not in _GAME_CLIENTS:
+    client = find_game_client(getattr(config, "adb_game_client", None) or DEFAULT_GAME_CLIENT)
+    if client is None or not client.available:
         raise AdbError("game_client", tr("adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"))
-    return _GAME_CLIENTS[name]
+    return client
 
 
 def disconnected(detail: str | None = None):
@@ -117,6 +87,8 @@ class AdbEnvironment:
     display_size: tuple[int, int]
     game_installed: bool
     virtual_auto_focus: bool = False
+    # 没装所选客户端时，设备上装了的其他客户端 id，环境检查据此提示改选。
+    other_clients: tuple[str, ...] = ()
 
     def check_touch_injection(self) -> AdbTouchInjectionStatus:
         """读取当前设备的 shell 注入权限和 MIUI 安全设置。无法判断时 allowed 为 None。"""
@@ -336,9 +308,13 @@ def _probe_environment(adb: Adb, config) -> AdbEnvironment:
         raise AdbError("display_size", tr("无法读取 Android display 0 的分辨率"))
     width, height = map(int, sizes[-1])
     # pm path 未安装时返回 1。列出匹配的包则在两种情况下都能读到状态。
-    packages = adb.shell(f"pm list packages {client.package}").splitlines()
+    installed = f"package:{client.package}" in adb.shell(f"pm list packages {client.package}").splitlines()
+    others = () if installed else tuple(
+        other.id for other in GAME_CLIENTS
+        if other.available and other.package and other is not client
+        and f"package:{other.package}" in adb.shell(f"pm list packages {other.package}").splitlines())
     return AdbEnvironment(adb.path, device, int(sdk), values.get("ro.build.version.release", ""),
-                          device_type, (width, height), f"package:{client.package}" in packages, virtual_auto_focus)
+                          device_type, (width, height), installed, virtual_auto_focus, others)
 
 
 class ServiceClient:
