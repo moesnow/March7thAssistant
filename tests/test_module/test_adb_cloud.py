@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from PIL import Image
 import pytest
 
-from module.game import adb as adb_module, adb_cloud, adb_ready
+from module.game import adb as adb_module, adb_cloud, adb_cloud_progress, adb_ready
 from module.game.adb import AdbGameController
 from module.game.adb_transport import AdbDevice, AdbEnvironment, AdbError
 from utils.pause import RunStopRequested, pause_ctl
@@ -141,6 +141,7 @@ def cloud_run(monkeypatch):
     monkeypatch.setattr(adb_module, "time", clock)
     monkeypatch.setattr(adb_ready, "time", clock)
     monkeypatch.setattr(adb_cloud, "time", clock)
+    monkeypatch.setattr(adb_cloud_progress, "time", clock)
     monkeypatch.setattr(adb_cloud.ocr, "recognize_multi_lines", session.recognize)
     monkeypatch.setattr(game, "cfg", config)
     monkeypatch.setattr(game, "get_game_controller", lambda *_: controller)
@@ -334,3 +335,48 @@ def test_loading_overlay_does_not_replay_the_lobby_button(cloud_run):
     run.session.tap_delay = 8
     run.run()
     assert [tap[0] for tap in run.session.taps] == ["lobby", "click_enter"]
+
+
+@pytest.mark.parametrize("reporter", ["disabled", "enabled", "format_failure"])
+def test_progress_reporting_keeps_queue_inputs_and_deadline_unchanged(cloud_run, monkeypatch, reporter):
+    run = cloud_run
+    progress_log = Mock()
+    monkeypatch.setattr(adb_cloud_progress, "log", progress_log)
+    if reporter == "disabled":
+        monkeypatch.setattr(adb_cloud, "CloudQueueProgress", lambda: SimpleNamespace(observe=lambda _: None,
+                                                                                  heartbeat=lambda: None))
+    elif reporter == "format_failure":
+        monkeypatch.setattr(adb_cloud_progress, "_progress_text", Mock(side_effect=ValueError("未知进度格式")))
+    run.session.add_scene("queue", [])
+    run.session.next_scene["lobby"] = "queue"
+    entered = None
+
+    def update_progress():
+        nonlocal entered
+        if run.session.scene != "queue":
+            return
+        if entered is None:
+            entered = run.clock.now
+        elapsed = run.clock.now - entered
+        progress = ("云端正在协调资源，请耐心等候" if elapsed >= 20 else
+                    "预计等待20~30分钟" if elapsed >= 12 else
+                    "预估排队时间30分钟以上，建议开拓者错峰进行游戏～")
+        run.session.rows["queue"] = [row("排队中..", 394, 144), row(progress, 408, 321, 430),
+                                    row("购买限时特惠礼包，赠5日畅玩卡", 413, 454), row("退出排队", 577, 554)]
+
+    run.session.on_ocr = update_progress
+    with pytest.raises(AdbError) as error:
+        run.run()
+    assert error.value.code == "cloud_queue_timeout"
+    assert [tap[0] for tap in run.session.taps] == ["lobby"]
+    assert entered + 30 <= run.clock.now < entered + 30.36
+    progress_log.error.assert_not_called()
+    progress_log.warning.assert_not_called()
+    messages = [call.args[0] for call in progress_log.info.call_args_list]
+    if reporter == "enabled":
+        assert any("30分钟以上" in message for message in messages)
+        assert any("20～30分钟" in message for message in messages)
+        assert any("云端正在协调资源" in message for message in messages)
+        assert all("购买" not in message and "退出排队" not in message for message in messages)
+    else:
+        assert not messages

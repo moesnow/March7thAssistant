@@ -6,6 +6,7 @@ import re
 import time
 
 from module.automation.input_base import observe_input_dispatch
+from module.game.adb_cloud_progress import CloudQueueProgress
 from module.game.adb_transport import AdbError
 from module.localization import tr
 from module.logger import log
@@ -74,6 +75,7 @@ class CloudAppStartup:
         self.paid_time = None
         self.pass_active = False
         self.state = None
+        self.progress = CloudQueueProgress()
 
     @property
     def use_paid(self):
@@ -108,6 +110,7 @@ class CloudAppStartup:
 
     def check_queue_exit(self, controller):
         if self.queue_deadline is not None and not self.queue_finished and time.monotonic() >= self.next_queue_check:
+            self.progress.heartbeat()
             self.next_queue_check = time.monotonic() + 1
             try:
                 streaming = controller.is_cloud_streaming(self.deadline)
@@ -188,7 +191,9 @@ class CloudAppStartup:
                     raise AdbError("cloud_queue_time_config", tr("cloud_game_max_queue_time 必须是有限的非负分钟数")) from error
                 self.queue_deadline = time.monotonic() + seconds
                 self.deadline = self.queue_deadline
-            self._state("queue", "ADB 云 App 正在排队，等待进入游戏")
+            if not self.queue_finished:
+                self._state("queue", "ADB 云 App 正在排队，等待进入游戏")
+                self.progress.observe(rows)
             return True
 
         if any(word in text for word in ("网络连接失败", "网络错误", "连接已断开", "连接超时")):
