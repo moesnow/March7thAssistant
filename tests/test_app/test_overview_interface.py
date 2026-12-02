@@ -83,7 +83,10 @@ def test_sample_renders(page, state, theme):
         assert page.greeting.mascot.pose().value == snapshot.greeting.mascot
         art = page.greeting.mascot.imageRect()  # 压到底和弹起时都不会被裁掉
         assert art.width() * (1 + greeting.SQUASH_WIDTH) <= page.greeting.mascot.width()
-        assert art.height() * (1 + greeting.SQUASH_HEIGHT * greeting.STRETCH) < page.greeting.height() - 1
+        mascot = page.greeting.mascot
+        mascot._squash = -greeting.STRETCH
+        assert round(art.height() * mascot._scale()[1]) <= mascot.y() + art.y() + art.height()
+        mascot._squash = 0
         button = page.greeting.themeButton  # 只在长夜主题下出现，放在状态胶囊那一行、小人左边
         assert button.isVisible() == (theme == "evernight")
         if button.isVisible():
@@ -95,6 +98,43 @@ def test_sample_renders(page, state, theme):
         assert image.width() >= 900 and image.height() >= page.greeting.height() and not image.isNull()
     finally:
         setTheme(previous, save=False)
+
+
+@pytest.mark.parametrize("width", [760, 1060])
+def test_overview_head_position_survives_pose_theme_and_card_height_changes(page, width):
+    page.resize(width, 740)
+    # 在 512 像素高的原画上量发顶（普通打字图高 498），不计黑伞、星星和发饰。
+    landmarks = {
+        "ready": (4 / 512, 9 / 512),
+        "setup": (6 / 512, 21 / 512),
+        "running": (13 / 498, 22 / 512),
+        "failed": (4 / 512, 21 / 512),
+        "completed": (6 / 512, 91 / 512),
+    }
+    card = page.greeting
+    heights = []
+    for night in (False, True):
+        page.setEvernightMode(night)
+        for state, crowns in landmarks.items():
+            page.render(sample_snapshot(state))
+            QApplication.processEvents()
+            rect = card.mascot.imageRect().translated(card.mascot.pos())
+            assert card.rect().contains(rect)
+            assert rect.height() >= 172  # 原版站姿的插画高度
+            if state == "running":
+                assert rect.height() == 172 and rect.bottom() == card.height() - 3
+            elif night and state == "completed":
+                # 撑伞图用满标准横幅中的可用高度；文字换行时插画仍停在原位。
+                assert rect.top() == 1 and rect.bottom() == greeting.GREETING_MIN_HEIGHT - 3
+            else:
+                heights.append(rect.y() + rect.height() * crowns[int(night)])
+            if not night and state == "ready":
+                assert rect.height() == 172
+    page.setEvernightMode(False)
+    page.playLogoHint("logo")
+    rect = card.mascot.imageRect().translated(card.mascot.pos())
+    heights.append(rect.y() + rect.height() * 47 / 512)
+    assert all(14 <= y <= 19 for y in heights)
 
 
 @pytest.mark.parametrize("width", [760, 1060])
