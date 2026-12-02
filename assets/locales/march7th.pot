@@ -13190,3 +13190,111 @@ msgstr ""
 #: module/game/adb_transport.py:86
 msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
 msgstr ""
+
+#: app/card/adb_setting_cards.py:461
+msgid "选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长"
+msgstr ""
+
+#: app/card/adb_setting_cards.py:464
+msgid "{name}（暂不支持）"
+msgstr ""
+
+#: app/content/settings/run_mode.py:155
+msgid "允许使用移动数据"
+msgstr ""
+
+#: app/content/settings/run_mode.py:156
+msgid "设备没连 Wi-Fi 时，云·星穹铁道会提示正在用流量。关闭时小助手会停止本次任务，打开后继续用流量玩"
+msgstr ""
+
+#: app/setup/steps.py:407
+msgid "请先在设备上安装上面选的游戏，并手动登录一次"
+msgstr ""
+
+#: app/tools/adb_service.py:254
+msgid "在设备上安装{game}，并先手动登录一次账号。"
+msgstr ""
+
+#: app/tools/adb_service.py:285
+msgid "请在“游戏客户端”里重新选择设备上安装的游戏。"
+msgstr ""
+
+#: app/tools/adb_service.py:286
+msgid "云·星穹铁道的可用时长不够了。等有新的免费时长后再运行；有星云币时长又想用的话，在本页“云·星穹铁道”里打开“使用付费时长”。"
+msgstr ""
+
+#: app/tools/adb_service.py:288
+msgid "云·星穹铁道要求用星云币时长才能进入游戏。确定要用的话，在本页“云·星穹铁道”里打开“使用付费时长”。"
+msgstr ""
+
+#: app/tools/adb_service.py:290
+msgid "在设备上打开云·星穹铁道，确认大厅能正常显示免费时长，然后重新运行。"
+msgstr ""
+
+#: app/tools/adb_service.py:291
+msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间。"
+msgstr ""
+
+#: app/tools/adb_service.py:292
+msgid "在本页“云·星穹铁道”里重新设置“最大排队等待时间”。"
+msgstr ""
+
+#: app/tools/adb_service.py:293
+msgid "在设备上打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，然后重新运行。"
+msgstr ""
+
+#: app/tools/adb_service.py:294
+msgid "云·星穹铁道的页面一直没有响应点按。在设备上打开它，关掉弹窗后重新运行。"
+msgstr ""
+
+#: app/tools/adb_service.py:295
+msgid "让设备连上 Wi-Fi 后重新运行。确定要用流量的话，在本页“云·星穹铁道”里打开“允许使用移动数据”。"
+msgstr ""
+
+#: app/tools/adb_service.py:445
+msgid "已安装{game}"
+msgstr ""
+
+#: app/tools/adb_service.py:448
+msgid "设备上装的是{game}，可以在上方“游戏客户端”里改选。"
+msgstr ""
+
+#: app/tools/adb_service.py:450
+msgid "设备上没有安装{game}"
+msgstr ""
+
+#: module/game/adb_cloud.py:191
+msgid "云 App 提示正在使用移动数据，当前设置不允许用流量玩云游戏，本次任务已中断。连上 Wi-Fi 后重试，或在设置里打开「允许使用移动数据」"
+msgstr ""
+
+#: module/game/adb_cloud.py:261
+msgid "云 App 的免费时长已用完。要用星云币时长继续，请在设置里打开「使用付费时长」"
+msgstr ""
+
+#: module/game/adb_cloud.py:270
+msgid "云 App 排队超时，本次任务已中断"
+msgstr ""
+
+#: module/search/setting_text.py:195
+msgid "B 服"
+msgstr ""
+
+#: module/game_clients.py:42
+msgid "《云·星穹铁道》"
+msgstr ""
+
+#: module/game_clients.py:46
+msgid "《崩坏：星穹铁道》B 服"
+msgstr ""
+
+#: module/game_clients.py:47
+msgid "《崩坏：星穹铁道》国际服"
+msgstr ""
+
+#: module/game_clients.py:40
+msgid "《崩坏：星穹铁道》官服"
+msgstr ""
+
+#: module/search/setting_text.py:195
+msgid "官服"
+msgstr ""

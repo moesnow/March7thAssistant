@@ -406,6 +406,26 @@ def test_status_card_ignores_reader_errors(qtbot, config):
 
 # ---------- 高级设置 ----------
 
+def test_game_client_card_greys_out_unsupported_clients(qtbot, config):
+    from app.card import adb_setting_cards as cards
+    config.values["adb_game_client"] = "cloud"
+    card = cards.AdbGameClientCard()
+    qtbot.addWidget(card)
+    combo = card.comboBox
+
+    assert [combo.itemData(index) for index in range(combo.count())] == ["cn", "cloud", "bilibili", "global"]
+    assert [item.isEnabled for item in combo.items] == [True, True, False, False]
+    assert combo.itemText(2).endswith("（暂不支持）")
+    assert combo.currentData() == "cloud"
+    combo.setCurrentIndex(0)
+    assert config.values["adb_game_client"] == "cn"
+    # 暂不支持的选项即使被选中也不写入，回到配置里的值。
+    combo.setCurrentIndex(3)
+    assert combo.currentData() == "cn" and config.values["adb_game_client"] == "cn"
+    card.setConfigValue("global")
+    assert combo.currentData() == "cn"
+
+
 def test_advanced_card_is_collapsed_and_writes_values(qtbot, config):
     from app.card.adb_setting_cards import AdbAdvancedCard
     config.values.update(adb_tap_ms=80, adb_device_type="physical", adb_serial=PHONE.serial)

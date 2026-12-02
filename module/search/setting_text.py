@@ -36,6 +36,7 @@ DESCRIPTIONS = {
     'activity_journey_highlights_notification_enable': '每次运行时发送带有活动热点截图的通知',
     'activity_planarfissure_enable': '存在双倍次数时体力优先「饰品提取」',
     'activity_realmofthestrange_enable': '存在双倍次数时体力优先「侵蚀隧洞」',
+    'adb_game_client': '选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长',
     'adb_path': 'adb 可执行文件',
     'adb_serial': '设备序列号或 IP:端口',
     'adb_tap_ms': '单次触摸点按的毫秒数',
@@ -78,6 +79,7 @@ DESCRIPTIONS = {
     'cloud_game_fullscreen_enable': '云崩铁是否全屏运行',
     'cloud_game_login_timeout': '等待用户完成登录的最长时间，超时后将终止运行',
     'cloud_game_max_queue_time': '最大排队等待时间（分钟）',
+    'cloud_game_use_mobile_data': '设备没连 Wi-Fi 时，云·星穹铁道会提示正在用流量。关闭时小助手会停止本次任务，打开后继续用流量玩',
     'cloud_game_use_paid_time': '打开后可在使用云游戏时使用付费时长免除排队',
     'currencywars_bonus_enable': '在领取积分奖励后自动执行位面饰品快速提取消耗深度沉浸器',
     'currencywars_enable': '是否启用「货币战争」积分奖励',
@@ -193,6 +195,7 @@ DESCRIPTIONS = {
 CHOICES = {
     'instance_type': {'拟造花萼（金）': '拟造花萼（金）', '拟造花萼（赤）': '拟造花萼（赤）', '凝滞虚影': '凝滞虚影', '侵蚀隧洞': '侵蚀隧洞', '饰品提取': '饰品提取'},
     'adb_device_type': {'auto': '自动判断', 'emulator': '模拟器', 'physical': '实体机'},
+    'adb_game_client': {'cn': '官服', 'cloud': '云·星穹铁道', 'bilibili': 'B 服', 'global': '国际服'},
     'after_finish': {'None': '无', 'Exit': '退出', 'Shutdown': '关机', 'Sleep': '睡眠', 'Hibernate': '休眠', 'Restart': '重启', 'Logoff': '注销', 'TurnOffDisplay': '关闭显示器', 'RunScript': '运行脚本', 'Loop': '循环'},
     'browser_scale_factor': {1.0: '无缩放（100%）'},
     'browser_type': {'integrated': '集成（Chrome For Testing）', 'chrome': 'Chrome', 'edge': 'Edge'},

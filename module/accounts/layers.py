@@ -28,7 +28,7 @@ _EXTRA = {
         "scheduled_run_enable autoplot_phone_detect_enable window_x adb_service_jar autoplot_enable "
         "window_height auto_update browser_dump_cookies_enable log_retention_days autoplot_hero_chronicle_enable "
         "window_width window_sidebar_width evernight_unlocked evernight_theme_button_used scheduled_on_conflict game_title_name fight_path "
-        "game_process_name universe_path unknowable_debug adb_game_client"
+        "game_process_name universe_path unknowable_debug"
     ),
 }
 for scope, names in _EXTRA.items():

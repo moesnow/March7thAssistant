@@ -13407,3 +13407,112 @@ msgstr "雲 App 啟動超時，本次任務已中斷，請在裝置上檢查登�
 #: module/game/adb_transport.py:86
 msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
 msgstr "adb_game_client 必須為 cn（國服原生 App）或 cloud（國服雲·星穹鐵道 App）"
+
+#: app/card/adb_setting_cards.py:461
+msgid "选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长"
+msgstr "選擇裝置上安裝的那一個。雲·星穹鐵道不用下載遊戲，但可能要排隊，會用掉雲遊戲時長"
+
+#: app/card/adb_setting_cards.py:464
+msgid "{name}（暂不支持）"
+msgstr "{name}（暫不支援）"
+
+#: app/content/settings/run_mode.py:155
+msgid "允许使用移动数据"
+msgstr "允許使用行動數據"
+
+#: app/content/settings/run_mode.py:156
+msgid "设备没连 Wi-Fi 时，云·星穹铁道会提示正在用流量。关闭时小助手会停止本次任务，打开后继续用流量玩"
+msgstr "裝置沒連 Wi-Fi 時，雲·星穹鐵道會提示正在用行動數據。關閉時小助手會停止本次任務，開啟後繼續用行動數據玩"
+
+#: app/setup/steps.py:407
+msgid "请先在设备上安装上面选的游戏，并手动登录一次"
+msgstr "請先在裝置上安裝上面選的遊戲，並手動登入一次"
+
+#: app/tools/adb_service.py:254
+msgid "在设备上安装{game}，并先手动登录一次账号。"
+msgstr "在裝置上安裝{game}，並先手動登入一次賬號。"
+
+#: app/tools/adb_service.py:285
+msgid "请在“游戏客户端”里重新选择设备上安装的游戏。"
+msgstr "請在「遊戲客戶端」裡重新選擇裝置上安裝的遊戲。"
+
+#: app/tools/adb_service.py:286
+msgid "云·星穹铁道的可用时长不够了。等有新的免费时长后再运行；有星云币时长又想用的话，在本页“云·星穹铁道”里打开“使用付费时长”。"
+msgstr "雲·星穹鐵道的可用時長不夠了。等有新的免費時長後再執行；有星雲幣時長又想用的話，在本頁「雲·星穹鐵道」裡開啟「使用付費時長」。"
+
+#: app/tools/adb_service.py:288
+msgid "云·星穹铁道要求用星云币时长才能进入游戏。确定要用的话，在本页“云·星穹铁道”里打开“使用付费时长”。"
+msgstr "雲·星穹鐵道要求用星雲幣時長才能進入遊戲。確定要用的話，在本頁「雲·星穹鐵道」裡開啟「使用付費時長」。"
+
+#: app/tools/adb_service.py:290
+msgid "在设备上打开云·星穹铁道，确认大厅能正常显示免费时长，然后重新运行。"
+msgstr "在裝置上開啟雲·星穹鐵道，確認大廳能正常顯示免費時長，然後重新執行。"
+
+#: app/tools/adb_service.py:291
+msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间。"
+msgstr "排隊超過了「最大排隊等待時間」。可以錯開高峰再執行，或在本頁「雲·星穹鐵道」裡調大這個時間。"
+
+#: app/tools/adb_service.py:292
+msgid "在本页“云·星穹铁道”里重新设置“最大排队等待时间”。"
+msgstr "在本頁「雲·星穹鐵道」裡重新設定「最大排隊等待時間」。"
+
+#: app/tools/adb_service.py:293
+msgid "在设备上打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，然后重新运行。"
+msgstr "在裝置上開啟雲·星穹鐵道，看看是否需要登入、網路是否正常、有沒有彈窗擋住，然後重新執行。"
+
+#: app/tools/adb_service.py:294
+msgid "云·星穹铁道的页面一直没有响应点按。在设备上打开它，关掉弹窗后重新运行。"
+msgstr "雲·星穹鐵道的頁面一直沒有回應點按。在裝置上開啟它，關掉彈窗後重新執行。"
+
+#: app/tools/adb_service.py:295
+msgid "让设备连上 Wi-Fi 后重新运行。确定要用流量的话，在本页“云·星穹铁道”里打开“允许使用移动数据”。"
+msgstr "讓裝置連上 Wi-Fi 後重新執行。確定要用行動數據的話，在本頁「雲·星穹鐵道」裡開啟「允許使用行動數據」。"
+
+#: app/tools/adb_service.py:445
+msgid "已安装{game}"
+msgstr "已安裝{game}"
+
+#: app/tools/adb_service.py:448
+msgid "设备上装的是{game}，可以在上方“游戏客户端”里改选。"
+msgstr "裝置上裝的是{game}，可以在上方「遊戲客戶端」裡改選。"
+
+#: app/tools/adb_service.py:450
+msgid "设备上没有安装{game}"
+msgstr "裝置上沒有安裝{game}"
+
+#: module/game/adb_cloud.py:191
+msgid "云 App 提示正在使用移动数据，当前设置不允许用流量玩云游戏，本次任务已中断。连上 Wi-Fi 后重试，或在设置里打开「允许使用移动数据」"
+msgstr ""
+"雲 App 提示正在使用行動數據，目前的設定不允許用行動數據玩雲遊戲，本次任務已中斷。連上 Wi-Fi 後重試，或在設定中開啟「允許使用行動數據」"
+
+#: module/game/adb_cloud.py:261
+msgid "云 App 的免费时长已用完。要用星云币时长继续，请在设置里打开「使用付费时长」"
+msgstr "雲 App 的免費時長已用完。要用星雲幣時長繼續，請在設定中開啟「使用付費時長」"
+
+#: module/game/adb_cloud.py:270
+msgid "云 App 排队超时，本次任务已中断"
+msgstr "雲 App 排隊超時，本次任務已中斷"
+
+#: module/search/setting_text.py:195
+msgid "B 服"
+msgstr "B 服"
+
+#: module/game_clients.py:42
+msgid "《云·星穹铁道》"
+msgstr "《雲·星穹鐵道》"
+
+#: module/game_clients.py:46
+msgid "《崩坏：星穹铁道》B 服"
+msgstr "《崩壞：星穹鐵道》B 服"
+
+#: module/game_clients.py:47
+msgid "《崩坏：星穹铁道》国际服"
+msgstr "《崩壞：星穹鐵道》國際服"
+
+#: module/game_clients.py:40
+msgid "《崩坏：星穹铁道》官服"
+msgstr "《崩壞：星穹鐵道》官服"
+
+#: module/search/setting_text.py:195
+msgid "官服"
+msgstr "官服"

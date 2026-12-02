@@ -3,7 +3,7 @@
 import os
 import sys
 
-from PySide6.QtCore import QCoreApplication, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QSignalBlocker, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtWidgets import QButtonGroup, QFileDialog, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, ExpandSettingCard, FluentIcon as FIF, IconWidget,
                             InfoBarIcon, LineEdit, PushButton, RadioButton, SettingCard)
@@ -15,6 +15,7 @@ from app.components.ascii_spin_box import AsciiSpinBox
 from app.tools import adb_service
 from module.config import cfg
 from module.game.adb_status import AdbRunStatus, read_adb_run_status
+from module.game_clients import DEFAULT_GAME_CLIENT, GAME_CLIENTS, find_game_client
 from module.game.adb_transport import AdbError
 from module.localization import tr
 from .messagebox_custom import MessageBoxEdit
@@ -450,6 +451,39 @@ class AdbDeviceCard(_PanelCard):
 
     def deviceRows(self):
         return [row for row in self._rows if hasattr(row, "radio")]
+
+
+class AdbGameClientCard(SettingCard):
+    """设备上的游戏客户端。暂不支持的客户端显示为灰色，不能选。"""
+
+    def __init__(self, parent=None):
+        super().__init__(FIF.GAME, tr("游戏客户端"),
+                         tr("选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长"), parent)
+        self.comboBox = ComboBox(self)
+        for client in GAME_CLIENTS:
+            text = tr(client.label) if client.available else tr("{name}（暂不支持）").format(name=tr(client.label))
+            self.comboBox.addItem(text, userData=client.id)
+            if not client.available:
+                self.comboBox.setItemEnabled(self.comboBox.count() - 1, False)
+        self.comboBox.setMinimumWidth(180)
+        self.setConfigValue(cfg.get_value("adb_game_client"))
+        self.hBoxLayout.addWidget(self.comboBox, 0, Qt.AlignmentFlag.AlignRight)
+        self.hBoxLayout.addSpacing(16)
+        self.comboBox.currentIndexChanged.connect(self._onIndexChanged)
+
+    def setConfigValue(self, value):
+        """按配置选中客户端。值无效或暂不支持时显示官服，等用户重新选择。"""
+        client = find_game_client(value or DEFAULT_GAME_CLIENT)
+        name = client.id if client is not None and client.available else DEFAULT_GAME_CLIENT
+        with QSignalBlocker(self.comboBox):
+            self.comboBox.setCurrentIndex(max(self.comboBox.findData(name), 0))
+
+    def _onIndexChanged(self, index):
+        client = find_game_client(self.comboBox.itemData(index))
+        if client is None or not client.available:
+            self.setConfigValue(cfg.get_value("adb_game_client"))
+            return
+        cfg.set_value("adb_game_client", client.id)
 
 
 class AdbEnvironmentCard(_PanelCard):

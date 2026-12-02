@@ -13542,3 +13542,127 @@ msgstr ""
 #: module/game/adb_transport.py:86
 msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
 msgstr "adb_game_client는 cn(중국 서버 기본 앱) 또는 cloud(중국 서버 클라우드 스타레일 앱)여야 합니다"
+
+#: app/card/adb_setting_cards.py:461
+msgid "选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长"
+msgstr ""
+"기기에 설치된 것을 고르세요. 클라우드·붕괴: 스타레일은 게임을 내려받지 않아도 되지만 대기열이 생길 수 있고 클라우드 게임 시간을 "
+"사용합니다"
+
+#: app/card/adb_setting_cards.py:464
+msgid "{name}（暂不支持）"
+msgstr "{name} (아직 지원하지 않음)"
+
+#: app/content/settings/run_mode.py:155
+msgid "允许使用移动数据"
+msgstr "모바일 데이터 사용 허용"
+
+#: app/content/settings/run_mode.py:156
+msgid "设备没连 Wi-Fi 时，云·星穹铁道会提示正在用流量。关闭时小助手会停止本次任务，打开后继续用流量玩"
+msgstr ""
+"기기가 Wi-Fi에 연결되어 있지 않으면 클라우드·붕괴: 스타레일이 모바일 데이터 사용을 알립니다. 끄면 이번 작업을 중단하고, 켜면 "
+"모바일 데이터로 계속 플레이합니다"
+
+#: app/setup/steps.py:407
+msgid "请先在设备上安装上面选的游戏，并手动登录一次"
+msgstr "위에서 고른 게임을 기기에 설치하고 한 번 수동으로 로그인하세요."
+
+#: app/tools/adb_service.py:254
+msgid "在设备上安装{game}，并先手动登录一次账号。"
+msgstr "기기에 {game}을(를) 설치하고 먼저 한 번 수동으로 로그인하세요."
+
+#: app/tools/adb_service.py:285
+msgid "请在“游戏客户端”里重新选择设备上安装的游戏。"
+msgstr "'게임 클라이언트'에서 기기에 설치된 게임을 다시 고르세요."
+
+#: app/tools/adb_service.py:286
+msgid "云·星穹铁道的可用时长不够了。等有新的免费时长后再运行；有星云币时长又想用的话，在本页“云·星穹铁道”里打开“使用付费时长”。"
+msgstr ""
+"클라우드·붕괴: 스타레일의 이용 가능 시간이 부족합니다. 새 무료 이용 시간이 생긴 뒤 다시 실행하세요. 성운 코인 이용 시간을 쓰려면 "
+"이 페이지의 '클라우드·붕괴: 스타레일'에서 '유료 시간 사용'을 켜세요."
+
+#: app/tools/adb_service.py:288
+msgid "云·星穹铁道要求用星云币时长才能进入游戏。确定要用的话，在本页“云·星穹铁道”里打开“使用付费时长”。"
+msgstr ""
+"클라우드·붕괴: 스타레일에 들어가려면 성운 코인 이용 시간이 필요합니다. 사용하려면 이 페이지의 '클라우드·붕괴: 스타레일'에서 '유료 "
+"시간 사용'을 켜세요."
+
+#: app/tools/adb_service.py:290
+msgid "在设备上打开云·星穹铁道，确认大厅能正常显示免费时长，然后重新运行。"
+msgstr "기기에서 클라우드·붕괴: 스타레일을 열어 로비에 무료 이용 시간이 표시되는지 확인한 뒤 다시 실행하세요."
+
+#: app/tools/adb_service.py:291
+msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间。"
+msgstr ""
+"대기 시간이 '최대 대기열 대기 시간'을 넘었습니다. 붐비는 시간을 피해 다시 실행하거나 이 페이지의 '클라우드·붕괴: 스타레일'에서 이"
+" 시간을 늘리세요."
+
+#: app/tools/adb_service.py:292
+msgid "在本页“云·星穹铁道”里重新设置“最大排队等待时间”。"
+msgstr "이 페이지의 '클라우드·붕괴: 스타레일'에서 '최대 대기열 대기 시간'을 다시 설정하세요."
+
+#: app/tools/adb_service.py:293
+msgid "在设备上打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，然后重新运行。"
+msgstr ""
+"기기에서 클라우드·붕괴: 스타레일을 열어 로그인이 필요한지, 네트워크가 정상인지, 팝업이 가리고 있지 않은지 확인한 뒤 다시 실행하세요."
+
+#: app/tools/adb_service.py:294
+msgid "云·星穹铁道的页面一直没有响应点按。在设备上打开它，关掉弹窗后重新运行。"
+msgstr "클라우드·붕괴: 스타레일 화면이 탭에 계속 반응하지 않았습니다. 기기에서 열어 팝업을 닫은 뒤 다시 실행하세요."
+
+#: app/tools/adb_service.py:295
+msgid "让设备连上 Wi-Fi 后重新运行。确定要用流量的话，在本页“云·星穹铁道”里打开“允许使用移动数据”。"
+msgstr ""
+"기기를 Wi-Fi에 연결한 뒤 다시 실행하세요. 모바일 데이터를 쓰려면 이 페이지의 '클라우드·붕괴: 스타레일'에서 '모바일 데이터 사용"
+" 허용'을 켜세요."
+
+#: app/tools/adb_service.py:445
+msgid "已安装{game}"
+msgstr "{game}이(가) 설치되어 있습니다"
+
+#: app/tools/adb_service.py:448
+msgid "设备上装的是{game}，可以在上方“游戏客户端”里改选。"
+msgstr "기기에는 {game}이(가) 설치되어 있습니다. 위의 '게임 클라이언트'에서 바꿀 수 있습니다."
+
+#: app/tools/adb_service.py:450
+msgid "设备上没有安装{game}"
+msgstr "기기에 {game}이(가) 설치되어 있지 않습니다"
+
+#: module/game/adb_cloud.py:191
+msgid "云 App 提示正在使用移动数据，当前设置不允许用流量玩云游戏，本次任务已中断。连上 Wi-Fi 后重试，或在设置里打开「允许使用移动数据」"
+msgstr ""
+"클라우드 앱이 모바일 데이터를 사용 중이라고 알렸습니다. 현재 설정에서는 모바일 데이터로 클라우드 게임을 할 수 없어 이번 작업을 "
+"중단했습니다. Wi-Fi에 연결한 뒤 다시 시도하거나 설정에서 '모바일 데이터 사용 허용'을 켜 주세요"
+
+#: module/game/adb_cloud.py:261
+msgid "云 App 的免费时长已用完。要用星云币时长继续，请在设置里打开「使用付费时长」"
+msgstr ""
+"클라우드 앱의 무료 이용 시간을 모두 사용했습니다. 성운 코인 이용 시간으로 계속하려면 설정에서 '유료 시간 사용'을 켜 주세요"
+
+#: module/game/adb_cloud.py:270
+msgid "云 App 排队超时，本次任务已中断"
+msgstr "클라우드 앱의 대기 시간이 초과되어 이번 작업을 중단했습니다"
+
+#: module/search/setting_text.py:195
+msgid "B 服"
+msgstr "중국 본토 bilibili 서버"
+
+#: module/game_clients.py:42
+msgid "《云·星穹铁道》"
+msgstr "《클라우드·붕괴: 스타레일》"
+
+#: module/game_clients.py:46
+msgid "《崩坏：星穹铁道》B 服"
+msgstr "《붕괴: 스타레일》 중국 본토 bilibili 서버"
+
+#: module/game_clients.py:47
+msgid "《崩坏：星穹铁道》国际服"
+msgstr "《붕괴: 스타레일》 글로벌 서버"
+
+#: module/game_clients.py:40
+msgid "《崩坏：星穹铁道》官服"
+msgstr "《붕괴: 스타레일》 중국 본토 공식 서버"
+
+#: module/search/setting_text.py:195
+msgid "官服"
+msgstr "중국 본토 공식 서버"

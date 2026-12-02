@@ -395,19 +395,21 @@ class AndroidGame(QWidget):
 
     def __init__(self, step):
         super().__init__(step.view)
-        from app.card.adb_setting_cards import AdbDeviceCard, AdbEnvironmentCard
+        from app.card.adb_setting_cards import AdbDeviceCard, AdbEnvironmentCard, AdbGameClientCard
         from app.content.backend import block_while_running
         self.deviceCard = AdbDeviceCard(parent=self)
+        self.clientCard = AdbGameClientCard(parent=self)
         self.environmentCard = AdbEnvironmentCard(
             blocker=lambda: block_while_running(step.dialog, tr("环境检查会占用设备，请等任务结束后再检查")), parent=self)
         self.notes = Notes(self)
         self.notes.setNotes((("dot", tr("手机：在开发者选项打开 USB 调试，用数据线连接后允许调试")),
                              ("dot", tr("模拟器：填地址后点「连接」，MuMu 默认是 127.0.0.1:16384")),
-                             ("dot", tr("请先在设备上安装国服客户端并登录一次"))))
+                             ("dot", tr("请先在设备上安装上面选的游戏，并手动登录一次"))))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         layout.addWidget(self.deviceCard)
+        layout.addWidget(self.clientCard)
         layout.addWidget(self.environmentCard)
         layout.addSpacing(6)
         layout.addWidget(self.notes)
