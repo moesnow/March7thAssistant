@@ -209,11 +209,11 @@ h2{font-size:clamp(1.75rem,1.2rem + 1.9vw,2.6rem)}
 /* 界面与流程 */
 .flow{background:var(--bg-soft);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .flow .wrap{display:grid;gap:48px;align-items:center}
-.shot{position:relative;padding:0 9% 13% 0}
+.shot{position:relative;padding:0 9% 23% 0}
 /* 截图自带 Windows 11 窗口圆角（透明像素），阴影用 drop-shadow 才能贴合圆角 */
 .shot img{width:100%;height:auto}
 .shot>picture img{filter:drop-shadow(0 2px 4px rgba(30,37,71,.08)) drop-shadow(0 28px 40px rgba(30,37,71,.22))}
-.shot .phone{position:absolute;right:0;bottom:0;width:26%;transform:rotate(5deg)}
+.shot .phone{position:absolute;right:0;bottom:0;width:22%;transform:rotate(5deg)}
 .shot .phone img{filter:drop-shadow(0 22px 30px rgba(30,37,71,.35))}
 .steps{display:grid;gap:26px;margin-top:32px;counter-reset:s}
 .steps li{display:grid;grid-template-columns:44px 1fr;gap:16px}
@@ -640,14 +640,18 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
   <div class="wrap">
     <figure class="shot">
       <picture>
+        <source type="image/avif" media="(prefers-color-scheme: dark)" srcset="/website/img/app-home-dark-800.avif 800w, /website/img/app-home-dark-1200.avif 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
+        <source type="image/webp" media="(prefers-color-scheme: dark)" srcset="/website/img/app-home-dark-800.webp 800w, /website/img/app-home-dark-1200.webp 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
         <source type="image/avif" srcset="/website/img/app-home-800.avif 800w, /website/img/app-home-1200.avif 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
         <source type="image/webp" srcset="/website/img/app-home-800.webp 800w, /website/img/app-home-1200.webp 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
-        <img src="/website/img/app-home-800.webp" width="1920" height="1280" alt="三月七小助手的图形界面：首页列出完整运行、日常、货币战争、差分宇宙、锄大地、逐光捡金等任务" loading="lazy" decoding="async">
+        <img src="/website/img/app-home-800.webp" width="1320" height="758" alt="三月七小助手的总览页：开拓力、每日实训、本周周常和下次定时运行一目了然，下方列出完整运行将执行的任务" loading="lazy" decoding="async">
       </picture>
       <picture class="phone">
-        <source type="image/avif" srcset="/website/img/app-phone-360.avif 360w, /website/img/app-phone-480.avif 480w" sizes="(min-width: 960px) 160px, 24vw">
-        <source type="image/webp" srcset="/website/img/app-phone-360.webp 360w, /website/img/app-phone-480.webp 480w" sizes="(min-width: 960px) 160px, 24vw">
-        <img src="/website/img/app-phone-360.webp" width="860" height="1714" alt="手机 QQ 收到的推送：每日实训已完成、货币战争奖励已领取、开拓力剩余 37/240" loading="lazy" decoding="async">
+        <source type="image/avif" media="(prefers-color-scheme: dark)" srcset="/website/img/app-phone-dark-360.avif 360w, /website/img/app-phone-dark-480.avif 480w" sizes="(min-width: 960px) 130px, 20vw">
+        <source type="image/webp" media="(prefers-color-scheme: dark)" srcset="/website/img/app-phone-dark-360.webp 360w, /website/img/app-phone-dark-480.webp 480w" sizes="(min-width: 960px) 130px, 20vw">
+        <source type="image/avif" srcset="/website/img/app-phone-360.avif 360w, /website/img/app-phone-480.avif 480w" sizes="(min-width: 960px) 130px, 20vw">
+        <source type="image/webp" srcset="/website/img/app-phone-360.webp 360w, /website/img/app-phone-480.webp 480w" sizes="(min-width: 960px) 130px, 20vw">
+        <img src="/website/img/app-phone-360.webp" width="962" height="1985" alt="手机 QQ 收到的推送：每日实训已完成、货币战争奖励已领取、开拓力剩余 37/300" loading="lazy" decoding="async">
       </picture>
     </figure>
     <div>
