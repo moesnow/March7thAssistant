@@ -280,6 +280,10 @@ class EntryTests(unittest.TestCase):
 
 
 class EntryCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch('module.config.cfg', SimpleNamespace(control_backend='local', ui_profile='pc_1080')))
+        self.prepare = self.enterContext(patch.object(flow, 'prepare_game'))
+
     def test_regular_command_enters_kitchen_before_starting_flow(self):
         desktop = SimpleNamespace(PAUSE=.1)
         actions = Mock()
@@ -292,6 +296,7 @@ class EntryCommandTests(unittest.TestCase):
         self.assertEqual(actions.enter.call_args.args, (Path('kitchen-samples/entry'),))
         self.assertEqual(actions.enter.call_args.kwargs, {'wait_for_game': 2, 'resume_story': False})
         self.assertEqual(desktop.PAUSE, .1)
+        self.prepare.assert_called_once_with()
 
     def test_identify_page_reports_the_entry_without_game_input(self):
         with (patch.object(sys, 'platform', 'win32'), patch.object(sys, 'stdout', new_callable=io.StringIO) as output,
@@ -300,6 +305,7 @@ class EntryCommandTests(unittest.TestCase):
               patch.object(entry, 'enter_kitchen') as enter, patch.object(flow, 'run_flow') as run):
             self.assertEqual(flow.main(['--identify-page']), 0)
         self.assertIn('可提前解锁', output.getvalue())
+        self.prepare.assert_called_once_with()
         enter.assert_not_called()
         run.assert_not_called()
 

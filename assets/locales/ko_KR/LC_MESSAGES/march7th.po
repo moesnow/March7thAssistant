@@ -13487,3 +13487,58 @@ msgstr "다른 창에서 전체 실행 순서를 수정했습니다. 다시 열�
 #: module/overview/plan.py:19
 msgid "货币战争积分奖励"
 msgstr "화폐 전쟁 포인트 보상"
+
+#: module/game/adb.py:397
+msgid "Android 设备未安装 {game}"
+msgstr "Android 기기에 {game}이(가) 설치되어 있지 않습니다"
+
+#: module/game/adb.py:399
+msgid "启动云·星穹铁道 App 需要新版设备端服务，请更新 adb_service_jar"
+msgstr "클라우드 스타레일 앱을 실행하려면 최신 기기 서비스가 필요합니다. adb_service_jar를 업데이트해 주세요"
+
+#: module/game/adb_cloud.py:93
+msgid "云 App 页面持续未响应，已停止本次启动，请检查设备上的云游戏提示"
+msgstr "클라우드 앱 화면이 계속 응답하지 않아 이번 실행을 중단했습니다. 기기에 표시된 클라우드 게임 안내를 확인해 주세요"
+
+#: module/game/adb_cloud.py:139
+msgid "云 App 需要登录或安全验证，本次任务已中断，请先在设备上完成登录"
+msgstr "클라우드 앱에서 로그인 또는 보안 인증이 필요해 이번 작업을 중단했습니다. 먼저 기기에서 로그인을 완료해 주세요"
+
+#: module/game/adb_cloud.py:146
+msgid "云 App 要求使用星云币时长，当前未允许付费时长，本次任务已中断"
+msgstr "클라우드 앱에서 성운 코인 이용 시간이 필요하지만 유료 시간 사용이 허용되지 않아 이번 작업을 중단했습니다"
+
+#: module/game/adb_cloud.py:152
+msgid "云 App 可用时长不足，本次任务已中断，请在云·星穹铁道 App 中检查剩余时长"
+msgstr "클라우드 앱의 이용 시간이 부족해 이번 작업을 중단했습니다. 클라우드 스타레일 앱에서 남은 시간을 확인해 주세요"
+
+#: module/game/adb_cloud.py:188
+msgid "cloud_game_max_queue_time 必须是有限的非负分钟数"
+msgstr "cloud_game_max_queue_time은 유한한 0 이상의 분 단위 값이어야 합니다"
+
+#: module/game/adb_cloud.py:225
+msgid "暂时无法确认云 App 的免费时长，本次启动已中断，请检查云游戏大厅"
+msgstr "클라우드 앱의 무료 이용 시간을 확인할 수 없어 이번 실행을 중단했습니다. 클라우드 게임 로비를 확인해 주세요"
+
+#: module/game/adb_cloud.py:229
+msgid "云 App 的免费时长已用完；允许使用星云币时长时，请设置 cloud_game_use_paid_time: true"
+msgstr ""
+"클라우드 앱의 무료 이용 시간을 모두 사용했습니다. 성운 코인 이용 시간을 허용하려면 cloud_game_use_paid_time: "
+"true로 설정해 주세요"
+
+#: module/game/adb_cloud.py:231
+msgid "云 App 的免费时长和星云币时长均已用完，本次任务已中断"
+msgstr "클라우드 앱의 무료 시간과 성운 코인 이용 시간을 모두 사용해 이번 작업을 중단했습니다"
+
+#: module/game/adb_cloud.py:238
+msgid "云 App 排队超时，本次任务已中断，已保留当前排队现场"
+msgstr "클라우드 앱의 대기 시간이 초과되어 이번 작업을 중단했습니다. 현재 대기 상태는 유지됩니다"
+
+#: module/game/adb_cloud.py:239
+msgid "云 App 启动超时，本次任务已中断，请在设备上检查登录、网络或云游戏提示"
+msgstr ""
+"클라우드 앱의 실행 시간이 초과되어 이번 작업을 중단했습니다. 기기의 로그인, 네트워크 또는 클라우드 게임 안내를 확인해 주세요"
+
+#: module/game/adb_transport.py:86
+msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
+msgstr "adb_game_client는 cn(중국 서버 기본 앱) 또는 cloud(중국 서버 클라우드 스타레일 앱)여야 합니다"

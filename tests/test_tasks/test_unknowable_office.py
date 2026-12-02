@@ -25,7 +25,7 @@ def office_reentry_world(runtime, monkeypatch, *, fault=None, key='f', task_clas
         'exit': [ui.Label('暂离', (1350, 897))],
         'office': [ui.Label('黑塔的办公室', (123, 28)),
                    ui.Label('黑塔' if fault == 'other_target' else '「模拟宇宙」', (1270, 612))],
-        'expansion': [ui.Label('扩展装置', (126, 65)), ui.Label('不可知域', (500, 300))],
+        'expansion': [ui.Label('扩展装置', (126, 65)), ui.Label('不可知域', (920, 560))],
         'home': [ui.Label('谁人的陵寝', (1180, 518))],
         'resume': [ui.Label('谁人的陵寝', (164, 79)), ui.Label('追加难题+1', (357, 285)), ui.Label('继续进度', (1693, 969))],
     }
@@ -72,8 +72,8 @@ def office_reentry_world(runtime, monkeypatch, *, fault=None, key='f', task_clas
         point = box[0]
         page = state['page']
         state['clicks'].append((page, point))
-        if page == 'expansion' and point == (500, 300):
-            return
+        if page == 'expansion':
+            assert point == (1270, 570)
         state['page'] = dict(exit='office', expansion='home', home='resume', resume='field')[page]
         if page == 'resume':
             state['continued'] = True

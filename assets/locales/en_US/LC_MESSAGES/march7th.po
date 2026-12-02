@@ -14020,3 +14020,78 @@ msgstr "Full Run order changed in another window. Reopen the dialog."
 #: module/overview/plan.py:19
 msgid "货币战争积分奖励"
 msgstr "Currency Wars point rewards"
+
+#: module/game/adb.py:397
+msgid "Android 设备未安装 {game}"
+msgstr "The Android device does not have {game} installed"
+
+#: module/game/adb.py:399
+msgid "启动云·星穹铁道 App 需要新版设备端服务，请更新 adb_service_jar"
+msgstr ""
+"Starting the Cloud Star Rail app requires a newer device service. Please "
+"update adb_service_jar"
+
+#: module/game/adb_cloud.py:93
+msgid "云 App 页面持续未响应，已停止本次启动，请检查设备上的云游戏提示"
+msgstr ""
+"The Cloud app remained unresponsive. Startup has stopped. Please check the "
+"cloud gaming messages on the device"
+
+#: module/game/adb_cloud.py:139
+msgid "云 App 需要登录或安全验证，本次任务已中断，请先在设备上完成登录"
+msgstr ""
+"The Cloud app requires login or security verification. This task has "
+"stopped. Please complete login on the device first"
+
+#: module/game/adb_cloud.py:146
+msgid "云 App 要求使用星云币时长，当前未允许付费时长，本次任务已中断"
+msgstr ""
+"The Cloud app requires Nebula Coin playtime, but paid playtime is not "
+"enabled. This task has stopped"
+
+#: module/game/adb_cloud.py:152
+msgid "云 App 可用时长不足，本次任务已中断，请在云·星穹铁道 App 中检查剩余时长"
+msgstr ""
+"The Cloud app has insufficient playtime. This task has stopped. Please check"
+" the remaining time in the Cloud Star Rail app"
+
+#: module/game/adb_cloud.py:188
+msgid "cloud_game_max_queue_time 必须是有限的非负分钟数"
+msgstr ""
+"cloud_game_max_queue_time must be a finite, non-negative number of minutes"
+
+#: module/game/adb_cloud.py:225
+msgid "暂时无法确认云 App 的免费时长，本次启动已中断，请检查云游戏大厅"
+msgstr ""
+"The Cloud app's free playtime could not be confirmed. Startup has stopped. "
+"Please check the cloud gaming lobby"
+
+#: module/game/adb_cloud.py:229
+msgid "云 App 的免费时长已用完；允许使用星云币时长时，请设置 cloud_game_use_paid_time: true"
+msgstr ""
+"The Cloud app's free playtime has run out. To allow Nebula Coin playtime, "
+"set cloud_game_use_paid_time: true"
+
+#: module/game/adb_cloud.py:231
+msgid "云 App 的免费时长和星云币时长均已用完，本次任务已中断"
+msgstr ""
+"The Cloud app's free and Nebula Coin playtime have both run out. This task "
+"has stopped"
+
+#: module/game/adb_cloud.py:238
+msgid "云 App 排队超时，本次任务已中断，已保留当前排队现场"
+msgstr ""
+"The Cloud app queue timed out. This task has stopped, and the current queue "
+"has been preserved"
+
+#: module/game/adb_cloud.py:239
+msgid "云 App 启动超时，本次任务已中断，请在设备上检查登录、网络或云游戏提示"
+msgstr ""
+"The Cloud app startup timed out. This task has stopped. Please check login, "
+"network, or cloud gaming messages on the device"
+
+#: module/game/adb_transport.py:86
+msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
+msgstr ""
+"adb_game_client must be cn (Chinese native app) or cloud (Chinese Cloud Star"
+" Rail app)"

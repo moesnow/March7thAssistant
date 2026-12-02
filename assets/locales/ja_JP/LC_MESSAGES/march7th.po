@@ -13463,3 +13463,58 @@ msgstr "ほかのウィンドウで完全実行の順序が変更されました
 #: module/overview/plan.py:19
 msgid "货币战争积分奖励"
 msgstr "貨幣戦争のポイント報酬"
+
+#: module/game/adb.py:397
+msgid "Android 设备未安装 {game}"
+msgstr "Android デバイスに {game} がインストールされていません"
+
+#: module/game/adb.py:399
+msgid "启动云·星穹铁道 App 需要新版设备端服务，请更新 adb_service_jar"
+msgstr "クラウド版スターレイルの起動には新しいデバイス側サービスが必要です。adb_service_jar を更新してください"
+
+#: module/game/adb_cloud.py:93
+msgid "云 App 页面持续未响应，已停止本次启动，请检查设备上的云游戏提示"
+msgstr "クラウドアプリの画面が応答しないため、今回の起動を中断しました。デバイス上のクラウドゲームのメッセージを確認してください"
+
+#: module/game/adb_cloud.py:139
+msgid "云 App 需要登录或安全验证，本次任务已中断，请先在设备上完成登录"
+msgstr "クラウドアプリでログインまたはセキュリティ認証が必要なため、今回のタスクを中断しました。先にデバイス上でログインを完了してください"
+
+#: module/game/adb_cloud.py:146
+msgid "云 App 要求使用星云币时长，当前未允许付费时长，本次任务已中断"
+msgstr "クラウドアプリで星雲コインのプレイ時間が必要ですが、有料時間の使用が許可されていないため、今回のタスクを中断しました"
+
+#: module/game/adb_cloud.py:152
+msgid "云 App 可用时长不足，本次任务已中断，请在云·星穹铁道 App 中检查剩余时长"
+msgstr "クラウドアプリの利用可能時間が不足しているため、今回のタスクを中断しました。クラウド版スターレイルで残り時間を確認してください"
+
+#: module/game/adb_cloud.py:188
+msgid "cloud_game_max_queue_time 必须是有限的非负分钟数"
+msgstr "cloud_game_max_queue_time は有限の 0 以上の分数で指定してください"
+
+#: module/game/adb_cloud.py:225
+msgid "暂时无法确认云 App 的免费时长，本次启动已中断，请检查云游戏大厅"
+msgstr "クラウドアプリの無料プレイ時間を確認できないため、今回の起動を中断しました。クラウドゲームのロビーを確認してください"
+
+#: module/game/adb_cloud.py:229
+msgid "云 App 的免费时长已用完；允许使用星云币时长时，请设置 cloud_game_use_paid_time: true"
+msgstr ""
+"クラウドアプリの無料プレイ時間を使い切りました。星雲コインの時間を使用する場合は cloud_game_use_paid_time: true "
+"を設定してください"
+
+#: module/game/adb_cloud.py:231
+msgid "云 App 的免费时长和星云币时长均已用完，本次任务已中断"
+msgstr "クラウドアプリの無料時間と星雲コインの時間を両方使い切ったため、今回のタスクを中断しました"
+
+#: module/game/adb_cloud.py:238
+msgid "云 App 排队超时，本次任务已中断，已保留当前排队现场"
+msgstr "クラウドアプリの待機列がタイムアウトしたため、今回のタスクを中断しました。現在の待機列は維持しています"
+
+#: module/game/adb_cloud.py:239
+msgid "云 App 启动超时，本次任务已中断，请在设备上检查登录、网络或云游戏提示"
+msgstr ""
+"クラウドアプリの起動がタイムアウトしたため、今回のタスクを中断しました。デバイス上のログイン、ネットワーク、クラウドゲームのメッセージを確認してください"
+
+#: module/game/adb_transport.py:86
+msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
+msgstr "adb_game_client は cn（中国版ネイティブアプリ）または cloud（中国版クラウドスターレイル）を指定してください"

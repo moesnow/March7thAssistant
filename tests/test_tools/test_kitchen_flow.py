@@ -582,7 +582,11 @@ class KitchenFastInputTests(unittest.TestCase):
         from types import SimpleNamespace
 
         fake = SimpleNamespace(PAUSE=.1)
-        with patch.dict(sys.modules, {"pyautogui": fake}):
+        with (
+            patch('module.config.cfg', SimpleNamespace(control_backend='local', ui_profile='pc_1080')),
+            patch.object(sys, 'platform', 'win32'),
+            patch.dict(sys.modules, {"pyautogui": fake}),
+        ):
             with kitchen_flow.fast_input():
                 self.assertEqual(fake.PAUSE, 0)
             self.assertEqual(fake.PAUSE, .1)

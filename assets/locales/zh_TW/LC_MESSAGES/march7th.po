@@ -13355,3 +13355,55 @@ msgstr "其他視窗已修改完整執行順序，請重新開啟調整。"
 #: module/overview/plan.py:19
 msgid "货币战争积分奖励"
 msgstr "貨幣戰爭積分獎勵"
+
+#: module/game/adb.py:397
+msgid "Android 设备未安装 {game}"
+msgstr "Android 裝置未安裝 {game}"
+
+#: module/game/adb.py:399
+msgid "启动云·星穹铁道 App 需要新版设备端服务，请更新 adb_service_jar"
+msgstr "啟動雲·星穹鐵道 App 需要新版裝置端服務，請更新 adb_service_jar"
+
+#: module/game/adb_cloud.py:93
+msgid "云 App 页面持续未响应，已停止本次启动，请检查设备上的云游戏提示"
+msgstr "雲 App 頁面持續未響應，已停止本次啟動，請檢查裝置上的雲遊戲提示"
+
+#: module/game/adb_cloud.py:139
+msgid "云 App 需要登录或安全验证，本次任务已中断，请先在设备上完成登录"
+msgstr "雲 App 需要登入或安全驗證，本次任務已中斷，請先在裝置上完成登入"
+
+#: module/game/adb_cloud.py:146
+msgid "云 App 要求使用星云币时长，当前未允许付费时长，本次任务已中断"
+msgstr "雲 App 要求使用星雲幣時長，當前未允許付費時長，本次任務已中斷"
+
+#: module/game/adb_cloud.py:152
+msgid "云 App 可用时长不足，本次任务已中断，请在云·星穹铁道 App 中检查剩余时长"
+msgstr "雲 App 可用時長不足，本次任務已中斷，請在雲·星穹鐵道 App 中檢查剩餘時長"
+
+#: module/game/adb_cloud.py:188
+msgid "cloud_game_max_queue_time 必须是有限的非负分钟数"
+msgstr "cloud_game_max_queue_time 必須是有限的非負分鐘數"
+
+#: module/game/adb_cloud.py:225
+msgid "暂时无法确认云 App 的免费时长，本次启动已中断，请检查云游戏大厅"
+msgstr "暫時無法確認雲 App 的免費時長，本次啟動已中斷，請檢查雲遊戲大廳"
+
+#: module/game/adb_cloud.py:229
+msgid "云 App 的免费时长已用完；允许使用星云币时长时，请设置 cloud_game_use_paid_time: true"
+msgstr "雲 App 的免費時長已用完；允許使用星雲幣時長時，請設定 cloud_game_use_paid_time: true"
+
+#: module/game/adb_cloud.py:231
+msgid "云 App 的免费时长和星云币时长均已用完，本次任务已中断"
+msgstr "雲 App 的免費時長和星雲幣時長均已用完，本次任務已中斷"
+
+#: module/game/adb_cloud.py:238
+msgid "云 App 排队超时，本次任务已中断，已保留当前排队现场"
+msgstr "雲 App 排隊超時，本次任務已中斷，已保留當前排隊現場"
+
+#: module/game/adb_cloud.py:239
+msgid "云 App 启动超时，本次任务已中断，请在设备上检查登录、网络或云游戏提示"
+msgstr "雲 App 啟動超時，本次任務已中斷，請在裝置上檢查登入、網路或雲遊戲提示"
+
+#: module/game/adb_transport.py:86
+msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
+msgstr "adb_game_client 必須為 cn（國服原生 App）或 cloud（國服雲·星穹鐵道 App）"
