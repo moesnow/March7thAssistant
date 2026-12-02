@@ -4096,7 +4096,7 @@ def fuel_ticket_reward(monkeypatch, world):
             from tasks.daily import daily
             monkeypatch.setattr(daily, "CurrencyWars", lambda: world.war)
             monkeypatch.setattr(daily.plan, "select_steps", lambda order, cfg, actions, **kwargs: [
-                ("货币战争", actions["currencywars"]),
+                ("货币战争积分奖励", actions["weekly_currencywars"]),
                 ("后续任务", lambda: scene.following.append(True)),
             ])
             return daily.Daily.start()
@@ -4358,7 +4358,7 @@ def test_full_run_uses_existing_currency_wars_weekly_timestamp(monkeypatch, worl
     monkeypatch.setattr(daily.Date, "is_next_mon_x_am", due)
     monkeypatch.setattr(daily, "run_steps", lambda steps: [name for name, _ in steps])
 
-    assert ("货币战争" in daily.Daily.start()) is after_reset
+    assert ("货币战争积分奖励" in daily.Daily.start()) is after_reset
     due.assert_called_once_with(cfg.currencywars_timestamp, cfg.refresh_hour)
 
 
@@ -5453,7 +5453,7 @@ def test_dreamscape_dance_recovers_a_card_click_that_did_not_select(monkeypatch,
         monkeypatch.setattr(daily, "cfg", world.cfg)
         monkeypatch.setattr(daily, "CurrencyWars", lambda: world.war)
         monkeypatch.setattr(daily.Date, "is_next_mon_x_am", lambda *args: True)
-        assert daily.Daily.start(only="currencywars")
+        assert daily.Daily.start(only="weekly_currencywars")
     else:
         for _ in range(2 if entry == "loop" else 1):
             assert world.war.start(resume=entry == "takeover", loop=entry == "loop")

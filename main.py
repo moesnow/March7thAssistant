@@ -657,7 +657,7 @@ def run_sub_task(action, task_override=None):
         if mode == "loop":
             _run_loop_task_with_telemetry("divergentloop", universe.start)
         elif mode == "temp":
-            return universe.loop()
+            return universe.start(resume=True)
         else:
             return universe.start()
 

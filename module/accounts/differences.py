@@ -23,6 +23,8 @@ class Difference:
 
 def value_text(key, value, subkey=None):
     """把方案里持久化的原始选项、游戏名称或计数转换为当前语言。"""
+    if key == "full_run_order":
+        return _order_text(value)
     if value is None or value == "":
         return tr("未设置")
     if isinstance(value, (list, tuple, dict)):
@@ -84,12 +86,23 @@ def value_text(key, value, subkey=None):
     return tr(str(value))
 
 
-# 隐藏的兼容设置没有独立设置卡，链接到管理它的任务页。
+def _order_text(value):
+    from module.overview.plan import ORDER_UNITS, STEP_NAMES, order_units
+    units = order_units(value)
+    if units == ORDER_UNITS:
+        return tr("默认顺序")
+    # 模拟宇宙和差分宇宙固定次数共用一个位置，用任务页的名字。
+    names = [tr(PAGE_BY_ID["universe"].name if unit == "universe" else STEP_NAMES[unit]) for unit in units[:4]]
+    return " → ".join(names) + " → …"
+
+
+# 没有独立设置卡的方案设置，链接到管理它的页面：隐藏的兼容设置在任务页，完整运行顺序在总览。
 _HIDDEN = {
     "power": {"calyx_golden_preference": "拟造花萼（金）偏好地区", "fuel_ticket_batch_enable": "助燃券连续挑战"},
     "daily": {"daily_tasks": "每日实训"},
     "universe": {"divergent_team_type": "差分宇宙队伍类型"},
     "currencywars": {"currencywars_remembrance_trailblazer_name": "开拓者名称"},
+    "overview": {"full_run_order": "完整运行顺序"},
 }
 _HIDDEN_SETTINGS = {key: (page, title) for page, settings in _HIDDEN.items() for key, title in settings.items()}
 
@@ -104,7 +117,7 @@ def differences(config, uid=None, *, store=None):
             page, title, link = setting.page, setting.title, setting.link
         else:
             page, title = _HIDDEN_SETTINGS[key]
-            link = "task:" + page
+            link = "page:overview" if page == "overview" else "task:" + page
         base = config.shared_value(key)
         parts = own.items() if isinstance(own, dict) and isinstance(base, dict) else [(None, own)]
         for subkey, value in parts:
@@ -117,7 +130,7 @@ def differences(config, uid=None, *, store=None):
                         subkey,
                         label,
                         page,
-                        tr(PAGE_BY_ID[page].name),
+                        tr(PAGE_BY_ID[page].name) if page in PAGE_BY_ID else tr("总览"),
                         link,
                         value_text(key, value, subkey),
                         value_text(key, shared, subkey),

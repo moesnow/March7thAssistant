@@ -113,7 +113,7 @@ class Daily:
             "prepare": Daily.prepare_daily if only is None else lambda: Daily.prepare_daily(only=only),
             "resin": Synthesis.self_molding_resin,
             "ember": EmberExchange.start,
-            "currencywars": Daily._run_currency_wars,
+            "weekly_currencywars": Daily._run_currency_wars,
             "weekly_divergent": Daily._run_weekly_divergent,
             "fight": lambda: _run_desktop_extra("锄大地", Fight.start),
             "divergent_count": lambda: Daily._run_scheduled_divergent_universe(DivergentUniverse()),
@@ -124,9 +124,25 @@ class Daily:
             "lc3": Synthesis.lc3star_superimpose,
             "reward": reward.start,
             "daily": lambda: Daily.run(full_run=True),
+            "wrap_up": Daily.wrap_up,
         }
         steps = plan.select_steps(plan.main_order(cfg), cfg, actions, only=only)
         return run_steps(steps) if steps or only is None else False
+
+    @staticmethod
+    def wrap_up():
+        """调整顺序后，排在每日实训、日常领奖后面的任务可能补上了实训卡片和无名勋礼任务，最后再领一次。"""
+        log.hr("收尾领奖", 0)
+        claims = plan.wrap_up_claims(cfg)
+        success = True
+        if "daily" in claims:
+            if plan.due("day", cfg.last_run_timestamp, cfg.refresh_hour):
+                success = Quest.settle()
+            else:
+                log.info("今天的实训活跃度已满，不用再领")
+        if "srpass" in claims:
+            reward.start_specific("srpass")
+        return success
 
     @staticmethod
     def _run_currency_wars():

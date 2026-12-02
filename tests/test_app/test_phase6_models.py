@@ -316,6 +316,24 @@ def test_history_filters_retry_account_and_caches_unchanged_records(host, monkey
     spy.assert_not_called()
 
 
+def test_history_reruns_a_single_currency_wars_run_instead_of_the_full_run_step(host):
+    # 单独运行货币战争失败后重新运行它本身，只有完整运行里的积分奖励一步按 --retry-step 重试。
+    h = host.runHistory
+    single, full = runs.new_run_id(), runs.new_run_id()
+    account = {"uid": A, "name": "虚构甲"}
+    save(single, status="failed", task="currencywars", account=account, steps=[{"id": "currencywars", "status": "failed"}])
+    save(full, status="failed", account=account, steps=[{"id": "weekly_currencywars", "status": "failed"}])
+    h.refresh()
+    if sys.platform == "win32":
+        assert h.retry_text(h.entry(single)) == "重新运行" and h.retry(h.entry(single))
+        host._onStartTask.assert_called_with({"program": "self", "args": "currencywars", "account": A})
+        assert h.retry_text(h.entry(full)) == "重试这一项" and h.retry(h.entry(full))
+        host._onStartTask.assert_called_with(
+            {"program": "self", "args": "routine", "retry_step": "weekly_currencywars", "account": A})
+    else:
+        assert not h.retry_text(h.entry(single)) and not h.retry_text(h.entry(full))
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地多账号生效")
 def test_account_binding_state_only_refresh_and_snapshot_failures(host, qtbot, monkeypatch):
     m = host.accountModel

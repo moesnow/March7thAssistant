@@ -78,7 +78,7 @@ TASKS = (
     Task("fight", "按地图路线清理大世界敌人。", ("fight_enable",), "fight", ("fight",), tuple(TASK_MENUS["fight"].items()),
          (("ranged", "远程一号位锄地"), ("acheron", "黄泉一号位锄地"), ("reward_only", "仅获取特殊物品"))),
     Task("echo", "按所选星期挑战历战余响。", ("echo_of_war_enable",), "echo", ("echo",), touch=True),
-    Task("currencywars", "参加货币战争并获取每周积分。", ("currencywars_enable",), "currencywars", ("currencywars",),
+    Task("currencywars", "参加货币战争并获取每周积分。", ("currencywars_enable",), "currencywars", ("weekly_currencywars",),
          tuple(TASK_MENUS["currencywars"].items()), (("weekly", "刷周积分"), ("promotion", "刷晋升点"), ("rank", "冲职级"))),
     Task("universe", "获取差分宇宙积分，或按配置运行模拟宇宙。", ("weekly_divergent_enable",), "divergent",
          ("weekly_divergent", "divergent_count", "universe"), tuple(TASK_MENUS["universe"].items())),

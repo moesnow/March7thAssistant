@@ -35,6 +35,10 @@ OPTIONS = {
 
 
 def summary(key, cfg, touch=False):
+    if key == "wrap_up":
+        names = {"daily": tr("每日实训"), "srpass": tr("无名勋礼")}
+        parts = plan.wrap_up_claims(cfg) or plan.wrap_up_parts(plan.unit_order(cfg))
+        return " · ".join(names[part] for part in parts)
     if key in OPTIONS:
         selected = [tr(label) for switch, label in OPTIONS[key].items() if cfg.get_value(switch, False)]
         if selected:
@@ -51,8 +55,11 @@ def summary(key, cfg, touch=False):
     if key in ("echo", "relic_cleanup"):
         day = cfg.echo_of_war_start_day_of_week if key == "echo" else cfg.weekly_relic_cleanup_day_of_week
         return tr("周{day}起执行").format(day=day)
-    if key == "currencywars":
-        return tr("速通模式") if cfg.currencywars_fast_mode else tr("每周积分奖励")
+    if key == "weekly_currencywars":
+        # 显示模式和职级难度，三种快捷配置正好在这两项上各不相同。
+        from module.search.setting_text import CHOICES
+        texts = (CHOICES[name].get(getattr(cfg, name)) for name in ("currencywars_type", "currencywars_rank_difficulty"))
+        return " · ".join(tr(text) for text in texts if text)
     if key == "weekly_divergent":
         return tr("难度 {level} · 周积分").format(level=cfg.weekly_divergent_level)
     if key in ("divergent_count", "universe"):

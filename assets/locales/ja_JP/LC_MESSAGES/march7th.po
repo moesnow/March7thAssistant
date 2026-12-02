@@ -13433,3 +13433,33 @@ msgstr "視点操作のため一時的にゲームを前面に切り替えます
 #: module/special_catalog.py:72
 msgid "先进入游戏，停在大世界、活动札记或厨房里"
 msgstr "先にゲームに入り、フィールド・イベント画面・キッチンのいずれかにいる必要があります"
+
+#: module/overview/plan.py:19
+msgid "收尾领奖"
+msgstr "最後の報酬受取"
+
+#: module/accounts/differences.py:93
+msgid "默认顺序"
+msgstr "既定の順序"
+
+#: module/accounts/differences.py:100
+msgid "完整运行顺序"
+msgstr "完全実行の順序"
+
+#: app/overview/order_dialog.py:26
+msgid "调整完整运行顺序"
+msgstr "完全実行の順序を変更"
+
+#: app/overview/order_dialog.py:27
+msgid ""
+"日常准备里的几项互相依赖，只能整组移动，每日实训要排在它后面。每日实训或日常领奖排到其他任务前面时，完整运行最后会再领一次实训和无名勋礼奖励。"
+msgstr ""
+"日課の準備に含まれる項目は互いに関係しているため、まとめて移動します。デイリー訓練はその後ろに置いてください。デイリー訓練または日課の報酬受取をほかのタスクより前にすると、完全実行の最後にデイリー訓練とナナシビトの勲礼の報酬をもう一度受け取ります。"
+
+#: module/overview/order.py:58
+msgid "完整运行顺序已在其他窗口修改，请重新打开调整。"
+msgstr "ほかのウィンドウで完全実行の順序が変更されました。開き直してください。"
+
+#: module/overview/plan.py:19
+msgid "货币战争积分奖励"
+msgstr "貨幣戦争のポイント報酬"

@@ -52,8 +52,10 @@ def legacy(cfg, *, touch, full):
                 result.append("resin")
             if cfg.asset_ember_special_pass_enable or cfg.asset_ember_regular_pass_enable or cfg.asset_ember_tracks_of_destiny_enable:
                 result.append("ember")
-        for key, cycle in (("currencywars", "week"), ("weekly_divergent", "week"), ("fight", "day")):
-            if getattr(cfg, key + "_enable") and expired(key + "_timestamp", cycle):
+        # 完整运行里货币战争这一步编号是 weekly_currencywars，配置仍是 currencywars_*。
+        for key, base, cycle in (("weekly_currencywars", "currencywars", "week"),
+                                 ("weekly_divergent", "weekly_divergent", "week"), ("fight", "fight", "day")):
+            if getattr(cfg, base + "_enable") and expired(base + "_timestamp", cycle):
                 result.append(key)
         if cfg.universe_enable and expired("universe_timestamp", "week" if cfg.universe_frequency == "weekly" else "day"):
             result.append("divergent_count" if cfg.universe_category == "divergent" else "universe")
@@ -216,3 +218,82 @@ def test_fixed_count_refresh_and_zero_do_not_run_extra_games():
     assert plan.detail_state("divergent_count", cfg, now=NOW) == "pending"
     cfg.universe_count = 0
     assert plan.detail_state("divergent_count", cfg, now=NOW) == "zero_count"
+
+
+def test_saved_order_is_normalized_and_keeps_daily_after_preparation():
+    assert plan.order_units([]) == plan.order_units(None) == plan.ORDER_UNITS
+    units = plan.order_units(["daily", "prepare", "bogus", 3, "divergent_count", "daily"])
+    assert units[:2] == ("prepare", "daily") and sorted(units) == sorted(plan.ORDER_UNITS)
+    # 漏写的项排在默认顺序里它前一项的后面。
+    assert plan.order_units(["weekly_currencywars", "prepare", "daily"])[:4] == (
+        "weekly_currencywars", "weekly_divergent", "fight", "universe")
+
+
+@pytest.mark.parametrize("category", ["divergent", "universe"])
+def test_custom_order_runs_in_that_order_and_claims_again_at_the_end(monkeypatch, category):
+    from tasks.daily import daily
+    cfg = Config(**DEFAULT)
+    for key in vars(cfg):
+        if key.endswith("_enable"):
+            setattr(cfg, key, True)
+        if key.endswith("_timestamp"):
+            setattr(cfg, key, 0)
+    cfg.universe_category = category
+    later = [key for key in plan.ORDER_UNITS if key not in ("prepare", "reward", "daily")]
+    cfg.full_run_order = ["prepare", "reward", "daily", *later]
+    monkeypatch.setattr(daily, "cfg", cfg)
+    group = []
+    by_name = {name: key for key, name in plan.STEP_NAMES.items()}
+
+    def collect(steps, **_):
+        for name, fn in steps:
+            if name == "日常准备":
+                fn()
+            else:
+                group.append(by_name[name])
+
+    monkeypatch.setattr(daily, "run_steps", collect)
+    daily.Daily.start()
+    universe = "divergent_count" if category == "divergent" else "universe"
+    tail = ["reward", "daily", *(universe if key == "universe" else key for key in later), "wrap_up"]
+    assert group[group.index("reward"):] == tail
+    assert set(group[:group.index("reward")]) <= set(plan.PREPARATION)
+    assert list(plan.plan_order(cfg)) == [*plan.PREPARATION, *tail]
+    assert [row.id for row in cards.preview(cfg, NOW)] == list(plan.plan_order(cfg))
+
+
+def test_wrap_up_claims_only_what_later_tasks_can_still_add(monkeypatch):
+    from tasks.daily import daily
+    cfg = Config(**DEFAULT)
+    cfg.reward_enable = cfg.reward_quest_enable = cfg.reward_srpass_enable = True
+    cfg.last_run_timestamp = 0
+    monkeypatch.setattr(daily, "cfg", cfg)
+    settle, srpass = Mock(return_value=True), Mock()
+    monkeypatch.setattr(daily.Quest, "settle", settle)
+    monkeypatch.setattr(daily.reward, "start_specific", srpass)
+
+    # 只有余烬兑换和已停用的光锥叠加排在后面时，不用收尾。
+    cfg.full_run_order = [key for key in plan.ORDER_UNITS if key not in ("ember", "lc3")] + ["ember", "lc3"]
+    assert plan.wrap_up_parts(plan.unit_order(cfg)) == () and "wrap_up" not in plan.main_order(cfg)
+
+    cfg.full_run_order = ["prepare", "daily", "weekly_currencywars", "reward"]
+    assert plan.wrap_up_claims(cfg) == ("daily",)
+    assert daily.Daily.wrap_up() is True
+    settle.assert_called_once_with()
+    srpass.assert_not_called()
+
+    # 实训今天已满：只剩实训要领时不再进实训页。
+    cfg.last_run_timestamp = datetime.now().timestamp()
+    assert plan.detail_state("wrap_up", cfg) == "done_day"
+    assert daily.Daily.wrap_up() is True
+    settle.assert_called_once_with()
+
+    cfg.full_run_order = ["prepare", "reward", "weekly_currencywars", "daily"]
+    assert plan.wrap_up_claims(cfg) == ("srpass",)
+    assert plan.detail_state("wrap_up", cfg) == "pending"
+    assert daily.Daily.wrap_up() is True
+    srpass.assert_called_once_with("srpass")
+    settle.assert_called_once_with()
+
+    cfg.reward_srpass_enable = False
+    assert plan.entry_state("wrap_up", cfg) == "disabled"

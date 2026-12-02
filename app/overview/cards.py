@@ -245,6 +245,7 @@ class PlanRow(QWidget):
 
 class PlanCard(OverviewCard):
     """完整运行将执行：按实际顺序列出每一项。"""
+    orderRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -254,8 +255,12 @@ class PlanCard(OverviewCard):
         header.setSpacing(10)
         self.titleLabel = card_title(self)
         self.subtitleLabel = secondary(ElidedLabel(self, size=12))
+        self.orderLink = LinkButton("", self, size=13)
+        self.orderLink.clicked.connect(self.orderRequested)
+        self.orderLink.hide()
         header.addWidget(self.titleLabel)
         header.addWidget(self.subtitleLabel, 1)
+        header.addWidget(self.orderLink)
         self.rowsLayout = QVBoxLayout()
         self.rowsLayout.setSpacing(0)
         self.emptyLabel = secondary(CaptionLabel(self))
@@ -281,9 +286,12 @@ class PlanCard(OverviewCard):
 
     def retranslateUi(self):
         self.titleLabel.setText(tr("完整运行将执行"))
+        self.orderLink.setText(tr("调整顺序"))
         self._rebuild()
 
-    def setItems(self, items, *, unavailable=False, evernight=False):
+    def setItems(self, items, *, unavailable=False, evernight=False, orderable=False):
+        self.orderLink.setEvernight(evernight)
+        self.orderLink.setVisible(orderable and not unavailable)
         self._items = tuple(items or ())
         self._unavailable = unavailable
         self._evernight = evernight

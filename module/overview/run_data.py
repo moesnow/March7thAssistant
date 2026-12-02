@@ -166,7 +166,7 @@ def run_steps(record, task, status, preview=()):
             note = format_duration(seconds)
         elif state in ("failed", "skipped", "interrupted"):
             note = reason_text(item.get("reason"), item.get("error"))
-        name = task_name(task, page=record.get("page_task"), step=key) if single else STEP_NAMES.get(key, key)
+        name = task_name(task, page=record.get("page_task"), step=key) if single else STEP_NAMES.get(key) or TASK_NAMES.get(key, key)
         result.append(Step(key, tr(name), state, note, seconds))
     return tuple(result)
 
@@ -175,7 +175,7 @@ def task_name(task, *, page=None, step=None):
     from module.task_catalog import BY_ID
     if page in BY_ID:
         return BY_ID[page].name
-    return STEP_NAMES.get(step) or TASK_NAMES.get(task, task or "")
+    return STEP_NAMES.get(step) or TASK_NAMES.get(step) or TASK_NAMES.get(task, task or "")
 
 
 def history_entry(run_id, record, colors):

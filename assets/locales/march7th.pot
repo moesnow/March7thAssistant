@@ -13109,3 +13109,32 @@ msgstr ""
 #: module/special_catalog.py:72
 msgid "先进入游戏，停在大世界、活动札记或厨房里"
 msgstr ""
+
+#: module/overview/plan.py:19
+msgid "收尾领奖"
+msgstr ""
+
+#: module/accounts/differences.py:93
+msgid "默认顺序"
+msgstr ""
+
+#: module/accounts/differences.py:100
+msgid "完整运行顺序"
+msgstr ""
+
+#: app/overview/order_dialog.py:26
+msgid "调整完整运行顺序"
+msgstr ""
+
+#: app/overview/order_dialog.py:27
+msgid ""
+"日常准备里的几项互相依赖，只能整组移动，每日实训要排在它后面。每日实训或日常领奖排到其他任务前面时，完整运行最后会再领一次实训和无名勋礼奖励。"
+msgstr ""
+
+#: module/overview/order.py:58
+msgid "完整运行顺序已在其他窗口修改，请重新打开调整。"
+msgstr ""
+
+#: module/overview/plan.py:19
+msgid "货币战争积分奖励"
+msgstr ""

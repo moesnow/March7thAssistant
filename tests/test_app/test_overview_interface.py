@@ -364,3 +364,24 @@ def test_edit_link_refreshes_only_after_save(page, monkeypatch, accepted):
     page.shortcutsCard.editLink.click()
     dialog.assert_called_once_with(page.window())
     assert page.model.request_refresh.call_count == int(accepted)
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_order_link_refreshes_only_after_save(page, monkeypatch, accepted):
+    from app.overview import order_dialog
+    dialog = Mock()
+    dialog.return_value.exec.return_value = accepted
+    monkeypatch.setattr(order_dialog, "RunOrderDialog", dialog)
+    page.render(sample_snapshot("ready"))
+    assert page.planCard.orderLink.isVisible() and page.planCard.orderLink.text() == tr("调整顺序")
+    page.planCard.orderLink.click()
+    dialog.assert_called_once_with(page.window())
+    assert page.model.request_refresh.call_count == int(accepted)
+
+
+def test_order_link_is_hidden_for_touch_or_an_unreadable_plan(page):
+    snapshot = sample_snapshot("ready")
+    page.render(replace(snapshot, plan_orderable=False))
+    assert not page.planCard.orderLink.isVisible()
+    page.render(replace(snapshot, unavailable=("plan",)))
+    assert not page.planCard.orderLink.isVisible()
