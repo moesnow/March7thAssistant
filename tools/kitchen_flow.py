@@ -76,7 +76,7 @@ UPGRADE_PROMPT = (.36, .45, .64, .50)
 KNOWN_GOALS = (400, 800, 1200, 1800, 2400, 3300, 4200, 4400, 5100, 6000, 6500, 10000, 18888)
 RECIPE_GUIDE_TITLE = (.32, .192, .68, .232)
 RECIPE_GUIDE_CLOSE = (.45, .80, .55, .85)
-HEAT_INTRO_RULE = (.44, .319, .54, .342)
+HEAT_INTRO_RULE = (.43, .310, .56, .350)
 
 
 @dataclass(frozen=True)
@@ -504,7 +504,8 @@ def identify_page(image) -> KitchenPage:
             action = "close-recipe-guide"
         return KitchenPage(f"菜谱说明 {page}/{count}", action, guide_page=page)
     if friend_intro:
-        if "火爆" in _read_label(image, HEAT_INTRO_RULE):
+        heat_rule = _read_label(image, HEAT_INTRO_RULE)
+        if "火爆" in heat_rule or ("爆" in heat_rule and "状态" in heat_rule):
             return KitchenPage("火爆教学", "heat-intro")
         if _tofu_intro_order(image) and _read_label(image, TOFU_KEY_LABEL) == "E":
             return KitchenPage("豆豆豆教学", "tofu-intro", 3300)
