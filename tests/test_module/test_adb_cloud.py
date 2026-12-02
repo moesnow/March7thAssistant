@@ -3,6 +3,8 @@ from collections import deque
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import cv2
+import numpy as np
 from PIL import Image
 import pytest
 
@@ -380,3 +382,20 @@ def test_progress_reporting_keeps_queue_inputs_and_deadline_unchanged(cloud_run,
         assert all("购买" not in message and "退出排队" not in message for message in messages)
     else:
         assert not messages
+
+
+def test_main_icon_matches_when_a_bright_scene_replaces_the_template_background():
+    template = adb_ready._load_template("main")
+    image = Image.new("RGB", (1280, 720), (250, 250, 250))
+    # 图标本身不变，四周的暗色背景换成亮色，并按串流画面略微模糊。
+    icon = template.copy()
+    icon[:3, :] = icon[-3:, :] = 250
+    icon[:, :3] = icon[:, -3:] = 250
+    icon = cv2.GaussianBlur(icon, (3, 3), 0)
+    image.paste(Image.fromarray(icon[:, :, ::-1]), (15, 50))
+    crop = cv2.cvtColor(np.asarray(image.crop(adb_ready._TEMPLATES["main"])), cv2.COLOR_RGB2BGR)
+    plain = cv2.matchTemplate(crop, template, cv2.TM_CCOEFF_NORMED).max()
+
+    assert plain < 0.90
+    assert adb_ready._match(image, "main", template) is not None
+    assert adb_ready._match(Image.new("RGB", (1280, 720), (250, 250, 250)), "main", template) is None

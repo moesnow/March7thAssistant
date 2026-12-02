@@ -22,6 +22,9 @@ _TEMPLATES = {
     "monthly_card_reward": (587, 298, 693, 417),
     "monthly_card_prompt": (548, 663, 733, 710),
 }
+# 主界面手机图标的模板外圈带着暗色背景。图标后面是亮场景、云游戏画面又偏糊时，只比图标本身。
+_MAIN_ICON_MARGIN = 3
+_MAIN_ICON_THRESHOLD = 0.85
 _MONTHLY_CARD_RETRY_DELAY = 4.0
 _MONTHLY_CARD_MAX_TAPS = 2
 
@@ -39,10 +42,25 @@ def _match(image, name, template):
     crop = cv2.cvtColor(np.asarray(image.crop((x, y, right, bottom))), cv2.COLOR_RGB2BGR)
     score, (left, top) = ImageUtils.scale_and_match_template(crop, template)
     log.debug(f"ADB 启动模板 {name} 区域={_TEMPLATES[name]} 相似度={score:.3f} 阈值=0.90")
-    if score < 0.90:
+    if score < 0.90 and name == "main":
+        score, (left, top) = _match_icon(crop, template)
+        log.debug(f"ADB 启动模板 main 只比图标 相似度={score:.3f} 阈值={_MAIN_ICON_THRESHOLD}")
+        if score < _MAIN_ICON_THRESHOLD:
+            return None
+    elif score < 0.90:
         return None
     height, width = template.shape[:2]
     return x + left + width // 2, y + top + height // 2
+
+
+def _match_icon(crop, template):
+    height, width = template.shape[:2]
+    mask = np.zeros((height, width), np.uint8)
+    mask[_MAIN_ICON_MARGIN:height - _MAIN_ICON_MARGIN, _MAIN_ICON_MARGIN:width - _MAIN_ICON_MARGIN] = 255
+    result = cv2.matchTemplate(crop, template, cv2.TM_CCOEFF_NORMED, mask=mask)
+    result[~np.isfinite(result)] = -1  # 掩码匹配遇到纯色区域会得到 NaN 或无穷
+    _, score, _, location = cv2.minMaxLoc(result)
+    return score, location
 
 
 class _MonthlyCard:
