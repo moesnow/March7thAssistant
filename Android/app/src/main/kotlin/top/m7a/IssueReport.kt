@@ -142,7 +142,8 @@ internal fun romLabel(rom: Map<*, *>): String? {
             // One UI 写成 60100 这样的数字，对应 6.1。
             value.toIntOrNull()?.let { "One UI ${it / 10000}.${it / 100 % 100}" } ?: "One UI $value"
         }
-        ?: property("ro.lineage.build.version")?.let { "LineageOS $it" }
+        ?: property("ro.crdroid.display.version")?.let { "crDroid $it" }
+        ?: (property("ro.lineage.build.version") ?: property("ro.lineage.display.version"))?.let { "LineageOS $it" }
         ?: property("ro.build.display.id")
     return label?.take(80)
 }

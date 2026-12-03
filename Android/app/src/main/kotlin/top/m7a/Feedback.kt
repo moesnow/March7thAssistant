@@ -138,16 +138,21 @@ private val romKeys = setOf(
     "ro.build.display.id", "ro.mi.os.version.name", "ro.mi.os.version.incremental", "ro.miui.ui.version.name",
     "ro.build.version.oplusrom", "ro.build.version.opporom", "ro.vivo.os.version", "ro.vivo.os.build.display.id",
     "ro.build.version.magic", "ro.build.version.emui", "hw_sc.build.platform.version", "ro.build.version.oneui",
-    "ro.lineage.build.version",
+    "ro.lineage.build.version", "ro.lineage.display.version", "ro.crdroid.display.version",
 )
 private val propertyLine = Regex("\\[([^\\]]+)]: \\[(.*)]")
 
-/** 只取上面两组白名单里的系统属性。getprop 卡住时三秒后放弃。 */
-private fun systemProperties(): Map<String, String> = runCatching {
-    val process = ProcessBuilder("getprop").redirectErrorStream(true).start()
+/** 只留上面两组白名单里的系统属性。 */
+internal fun parseSystemProperties(lines: Sequence<String>): Map<String, String> = lines
+    .mapNotNull { propertyLine.matchEntire(it)?.destructured }
+    .filter { (key, value) -> value.isNotBlank() && (key in romKeys || key in marketNameKeys) }
+    .associate { (key, value) -> key to value.take(120) }
+
+/** 读一个 getprop 进程的输出。三秒没读完就结束进程。 */
+internal fun readSystemProperties(process: Process, timeoutSeconds: Long = 3): Map<String, String> {
     val watchdog = Thread {
         try {
-            if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroy()
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) process.destroy()
         } catch (_: InterruptedException) {
             // 读完输出后由下面的 finally 结束等待。
         }
@@ -156,16 +161,33 @@ private fun systemProperties(): Map<String, String> = runCatching {
         start()
     }
     try {
-        process.inputStream.bufferedReader().useLines { lines ->
-            lines.mapNotNull { propertyLine.matchEntire(it)?.destructured }
-                .filter { (key, value) -> value.isNotBlank() && (key in romKeys || key in marketNameKeys) }
-                .associate { (key, value) -> key to value.take(120) }
-        }
+        return process.inputStream.bufferedReader().useLines(::parseSystemProperties)
     } finally {
+        runCatching { process.outputStream.close() }
+        runCatching { process.errorStream.close() }
         process.destroy()
         watchdog.interrupt()
     }
-}.getOrDefault(emptyMap())
+}
+
+private fun systemProperties(): Map<String, String> =
+    runCatching { readSystemProperties(ProcessBuilder("getprop").redirectErrorStream(true).start()) }.getOrDefault(emptyMap())
+
+/**
+ * 定制系统的版本属性（比如 crDroid 的 ro.crdroid.*）普通应用没有权限读。
+ * 授权就绪时经 Shizuku 或 Root 以 shell 身份再读一次，读不到就只用 App 自己读到的那份。
+ */
+private fun privilegedSystemProperties(privilege: Privilege, permission: PermissionState): Map<String, String> {
+    if (permission != PermissionState.READY) return emptyMap()
+    return runCatching {
+        readSystemProperties(
+            when (privilege) {
+                Privilege.SHIZUKU -> startShizukuCommand(arrayOf("/system/bin/getprop"))
+                Privilege.ROOT -> startRootCommand("exec /system/bin/getprop")
+            }
+        )
+    }.getOrDefault(emptyMap())
+}
 
 private fun deviceName(properties: Map<String, String>): String =
     marketNameKeys.firstNotNullOfOrNull { properties[it] } ?: Build.MODEL
@@ -195,7 +217,7 @@ private fun Context.shizukuSnapshot(): Map<String, Any?> {
 
 /** 反馈文件里的手机和小助手信息。只取排查要用的，不读序列号、IMEI、账号这类标识。 */
 internal fun Context.environmentSnapshot(privilege: Privilege, permission: PermissionState, client: GameClient): Map<String, Any?> {
-    val properties = systemProperties()
+    val properties = systemProperties() + privilegedSystemProperties(privilege, permission)
     val activities = getSystemService(ActivityManager::class.java)
     val memory = runCatching { ActivityManager.MemoryInfo().also(activities::getMemoryInfo) }.getOrNull()
     val storage = runCatching { StatFs(filesDir.path) }.getOrNull()

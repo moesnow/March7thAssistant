@@ -92,6 +92,35 @@ class FeedbackTest {
         assertEquals("march7th-android-feedback-19700101-080000.zip", feedbackFileName(0, ZoneId.of("Asia/Shanghai")))
     }
 
+    @Test
+    fun systemPropertiesKeepOnlyTheWhitelistAndEndTheProcess() {
+        // 经 Shizuku 读到的 getprop 输出里什么都有，只留系统名和机型名，序列号这类标识不要。
+        val output = listOf(
+            "[ro.build.display.id]: [CP2A.260605.016 release-keys]",
+            "[ro.crdroid.display.version]: [v13.1-20261110]",
+            "[ro.serialno]: [4e6780d5]",
+            "[ro.product.marketname]: []",
+            "[persist.sys.timezone]: [Asia/Shanghai]",
+            "不是属性的一行",
+        ).joinToString("\n")
+        var destroyed = false
+        val process = object : Process() {
+            override fun getOutputStream() = ByteArrayOutputStream()
+            override fun getInputStream() = output.byteInputStream()
+            override fun getErrorStream() = ByteArray(0).inputStream()
+            override fun waitFor() = 0
+            override fun exitValue() = 0
+            override fun destroy() {
+                destroyed = true
+            }
+        }
+        assertEquals(
+            mapOf("ro.build.display.id" to "CP2A.260605.016 release-keys", "ro.crdroid.display.version" to "v13.1-20261110"),
+            readSystemProperties(process),
+        )
+        assertTrue(destroyed)
+    }
+
     private fun sources(includeRecord: Boolean = true): FeedbackSources {
         val log = folder.newFile("last-run.log").apply { writeText("[12:00:00 INFO TASK -] 当前账号 UID:100937547\n") }
         val diagnostics = listOf(

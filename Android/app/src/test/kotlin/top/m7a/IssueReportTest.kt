@@ -130,6 +130,12 @@ class IssueReportTest {
         assertEquals("ColorOS V15.0", romLabel(mapOf("ro.build.version.oplusrom" to "V15.0")))
         assertEquals("One UI 6.1", romLabel(mapOf("ro.build.version.oneui" to "60100")))
         assertEquals("LineageOS 23.0", romLabel(mapOf("ro.lineage.build.version" to "23.0", "ro.build.display.id" to "x")))
+        assertEquals("LineageOS 23.0-20261120-NIGHTLY-lavender", romLabel(mapOf("ro.lineage.display.version" to "23.0-20261120-NIGHTLY-lavender")))
+        // 验收用的 Redmi Note 7 刷的是 crDroid，build 号看不出是什么系统。
+        assertEquals(
+            "crDroid v13.1-20261110",
+            romLabel(mapOf("ro.crdroid.display.version" to "v13.1-20261110", "ro.build.display.id" to "CP2A.260605.016 release-keys")),
+        )
         assertEquals("AP4A.261105.001", romLabel(mapOf("ro.build.display.id" to "AP4A.261105.001")))
         assertNull(romLabel(emptyMap<String, String>()))
     }

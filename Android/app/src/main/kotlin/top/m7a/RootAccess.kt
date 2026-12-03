@@ -5,6 +5,21 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** 用 su 跑一条短命令。和下面一样只传 UID，命令从标准输入写进去；输出合并在标准输出里。 */
+internal fun startRootCommand(command: String): java.lang.Process {
+    val process = ProcessBuilder("su", "0").redirectErrorStream(true).start()
+    try {
+        process.outputStream.bufferedWriter().use {
+            it.write(command)
+            it.newLine()
+        }
+    } catch (error: IOException) {
+        process.destroy()
+        throw error
+    }
+    return process
+}
+
 internal class RootAccess(
     private val launcher: File,
     private val startProcess: (List<String>) -> java.lang.Process = {

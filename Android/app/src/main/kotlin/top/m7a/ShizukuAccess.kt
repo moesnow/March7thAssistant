@@ -13,6 +13,7 @@ import rikka.shizuku.Shizuku
 import rikka.sui.Sui
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CompletableFuture
@@ -116,6 +117,15 @@ internal fun startShizukuProcess(context: Context, recoverAudio: Boolean, trace:
         val code = if (error.message.orEmpty().contains("unimplemented", ignoreCase = true)) "shizuku_unsupported" else "service_start"
         throw DeviceFailure(code, "Shizuku 进程接口调用失败：${error.message}")
     }
+}
+
+/** 以 Shizuku 的身份跑一条短命令，比如读普通应用读不到的系统属性。调用方读完输出后结束进程。 */
+internal fun startShizukuCommand(argv: Array<String>): Process {
+    val binder = Shizuku.getBinder()?.takeIf { it.pingBinder() } ?: throw IOException("Shizuku Binder 未连接")
+    if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) throw IOException("Shizuku 未授权")
+    val remote = IShizukuService.Stub.asInterface(binder).newProcess(argv, null, null)
+        ?: throw IOException("Shizuku 未提供进程接口")
+    return RemoteLauncher.connect(remote)
 }
 
 internal fun shizukuLaunchArgs(api: Int, uid: Int, launcher: File, apk: String, recoverAudio: Boolean): Array<String> {
