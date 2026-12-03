@@ -5,6 +5,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -44,11 +48,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -60,6 +68,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import top.m7a.R
 import top.m7a.StepResult
 import top.m7a.StepStatus
@@ -103,15 +112,25 @@ internal fun PanelCard(
 }
 
 @Composable
-internal fun StatusPill(text: String, tone: Tone, modifier: Modifier = Modifier, container: Color? = null) {
+internal fun StatusPill(
+    text: String, tone: Tone, modifier: Modifier = Modifier, container: Color? = null,
+    indicator: ImageVector? = null,
+) {
     val colors = tone.colors()
     Row(
         modifier.clip(CircleShape).background(container ?: colors.container).padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(colors.accent))
+        Box(Modifier.size(8.dp), contentAlignment = Alignment.Center) {
+            if (indicator == null) Spacer(Modifier.size(8.dp).clip(CircleShape).background(colors.accent))
+            else Icon(indicator, null, Modifier.requiredSize(14.dp), tint = colors.accent)
+        }
         Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium, color = if (container == null) colors.content else MaterialTheme.colorScheme.onSurface)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = when {
+            container == null -> colors.content
+            LocalEvernight.current -> colors.accent
+            else -> MaterialTheme.colorScheme.onSurface
+        })
     }
 }
 
@@ -392,16 +411,20 @@ internal fun RowDivider() {
 @Composable
 internal fun Notice(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.NEUTRAL, icon: ImageVector = M7Icons.Info) {
     val colors = tone.colors()
+    val info = LocalEvernight.current && tone == Tone.NEUTRAL && icon == M7Icons.Info
+    val background = if (info) Modifier.background(Brush.linearGradient(listOf(
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), Color(0x227CC3F2),
+    ))) else Modifier.background(colors.container)
     Row(
-        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(colors.container).padding(12.dp),
+        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(background).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = colors.accent)
+        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = if (info) Color(0xFF99C9FF) else colors.accent)
         Text(text, style = MaterialTheme.typography.bodySmall, color = colors.content)
     }
 }
 
-/** 等宽分段选择，单手点按时每段都足够大。 */
+/** 分段选择默认等宽，较长的标签可以按内容分配空间。 */
 @Composable
 internal fun <T> Segmented(
     options: List<Pair<T, String>>,
@@ -409,30 +432,46 @@ internal fun <T> Segmented(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    selectedArtwork: Painter? = null,
+    labelWeights: List<Float>? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val track = if (selectedArtwork == null) Modifier.clip(CircleShape) else Modifier
     Row(
-        modifier.fillMaxWidth().clip(CircleShape).background(scheme.surfaceContainerHigh).padding(4.dp)
+        modifier.fillMaxWidth().then(track).background(scheme.surfaceContainerHigh, CircleShape).padding(4.dp)
             .alpha(if (enabled) 1f else 0.5f),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        for ((value, label) in options) {
+        options.forEachIndexed { index, (value, label) ->
             val active = value == selected
+            val artwork = if (active && selectedArtwork != null) Modifier.drawBehind {
+                val ratio = selectedArtwork.intrinsicSize.width / selectedArtwork.intrinsicSize.height
+                val width = minOf(size.width * 2, (size.height + 32.dp.toPx()) * ratio)
+                val height = width / ratio
+                // 原画伞帽在从左数约七成处。让伞帽衬在字后，触须向左舒展。
+                val left = minOf(size.width / 2 - width * 0.70f, size.width + 4.dp.toPx() - width)
+                translate(left, (size.height - height) / 2) {
+                    with(selectedArtwork) { draw(Size(width, height), alpha = 0.54f) }
+                }
+            } else Modifier
             Box(
                 Modifier
-                    .weight(1f)
+                    .weight(labelWeights?.get(index) ?: 1f)
+                    .zIndex(if (active && selectedArtwork != null) -1f else 0f)
+                    .background(if (active) scheme.primary else Color.Transparent, CircleShape)
+                    .then(artwork)
                     .clip(CircleShape)
-                    .background(if (active) scheme.primary else Color.Transparent)
                     .selectable(selected = active, enabled = enabled, role = Role.RadioButton) { onSelect(value) }
                     .heightIn(min = 40.dp)
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = if (labelWeights == null) 8.dp else 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                    color = if (active) scheme.onPrimary else if (selectedArtwork != null) scheme.onSurface else scheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
+                    maxLines = if (labelWeights == null) 1 else Int.MAX_VALUE,
                 )
             }
         }
@@ -454,9 +493,20 @@ internal fun BigActionButton(
 ) {
     val scheme = MaterialTheme.colorScheme
     val brand = LocalBrand.current
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val hovered by interactions.collectIsHoveredAsState()
+    val nightButton = LocalEvernight.current && style != ActionStyle.PLAIN
     val (brush, content) = when (style) {
-        ActionStyle.START -> Brush.horizontalGradient(listOf(brand.actionStart, brand.actionEnd)) to brand.onAction
-        ActionStyle.STOP -> Brush.horizontalGradient(listOf(scheme.inverseSurface, scheme.inverseSurface)) to scheme.inverseOnSurface
+        ActionStyle.START -> when {
+            nightButton && pressed -> SolidColor(Color(0xFFDF7078)) to Color(0xFF3A2224)
+            nightButton && hovered -> SolidColor(Color(0xFFF0959B)) to brand.onAction
+            else -> Brush.horizontalGradient(listOf(brand.actionStart, brand.actionEnd)) to brand.onAction
+        }
+        ActionStyle.STOP -> if (nightButton) {
+            val opacity = if (pressed) 0.24f else if (hovered) 0.18f else 0.12f
+            SolidColor(scheme.primary.copy(alpha = opacity)) to scheme.primary
+        } else SolidColor(scheme.inverseSurface) to scheme.inverseOnSurface
         ActionStyle.PLAIN -> Brush.horizontalGradient(listOf(scheme.secondaryContainer, scheme.secondaryContainer)) to scheme.onSecondaryContainer
     }
     Row(
@@ -466,7 +516,9 @@ internal fun BigActionButton(
             .alpha(if (enabled) 1f else 0.55f)
             .clip(CircleShape)
             .background(brush)
-            .clickable(enabled, role = Role.Button, onClick = onClick)
+            .then(if (nightButton && style == ActionStyle.STOP) Modifier.border(1.dp, scheme.primary.copy(alpha = 0.35f), CircleShape) else Modifier)
+            .clickable(interactionSource = interactions, indication = if (nightButton) null else androidx.compose.foundation.LocalIndication.current,
+                enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 24.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -485,7 +537,10 @@ internal fun BigActionButton(
 /** 二级页顶部：返回和标题。 */
 @Composable
 internal fun SubPageBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.fillMaxWidth().height(56.dp).evernightBackground().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box(
             Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = tr(R.string.back), onClick = onBack),
             contentAlignment = Alignment.Center,

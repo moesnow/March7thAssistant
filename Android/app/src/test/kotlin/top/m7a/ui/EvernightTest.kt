@@ -1,0 +1,138 @@
+package top.m7a.ui
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class EvernightTest {
+    private var now = 0L
+    private var saved = ThemeMode.SYSTEM
+    private var unlocked = false
+    private var used = false
+    private fun restore() = Appearance(saved, unlocked, used, { theme, egg, done ->
+        saved = theme
+        unlocked = egg
+        done(true)
+    }, { used = true }, { now })
+    private var appearance = restore()
+    private fun taps(source: TapSource, count: Int) = repeat(count) { appearance.tap(source) }
+
+    @Test fun logoAcceptsBothFiveSecondBoundaries() {
+        taps(TapSource.LOGO, 4)
+        now = 5_000
+        taps(TapSource.LOGO, 1)
+        assertEquals(TapHint(TapSource.LOGO, 10_000), appearance.hint)
+        now = 10_000
+        taps(TapSource.LOGO, 5)
+        assertTrue(unlocked)
+        assertEquals(ThemeMode.EVERNIGHT, saved)
+        assertNull(appearance.hint)
+        assertFalse(appearance.evernightActive)
+        assertTrue(appearance.mascotDizzy)
+        appearance.reveal()
+        assertFalse(appearance.mascotDizzy)
+        assertTrue(appearance.evernightActive)
+        appearance.finishIntro()
+        assertNull(appearance.intro)
+    }
+
+    @Test fun mascotAndLogoNeverPoolTapsOrWarnings() {
+        taps(TapSource.MASCOT, 9)
+        taps(TapSource.LOGO, 4)
+        assertNull(appearance.hint)
+        now = 10_000
+        taps(TapSource.MASCOT, 1)
+        assertEquals(TapSource.MASCOT, appearance.hint?.source)
+        taps(TapSource.LOGO, 4)
+        taps(TapSource.MASCOT, 4)
+        assertFalse(unlocked)
+        taps(TapSource.MASCOT, 1)
+        assertTrue(unlocked)
+    }
+
+    @Test fun expiredWindowsRestartWithTheCurrentTap() {
+        taps(TapSource.LOGO, 4)
+        now = 5_001
+        taps(TapSource.LOGO, 1)
+        assertNull(appearance.hint)
+        taps(TapSource.LOGO, 4)
+        val firstHint = appearance.hint!!
+        now = firstHint.until + 1
+        taps(TapSource.LOGO, 5)
+        assertFalse(unlocked)
+        val secondHint = appearance.hint!!
+        appearance.dismissHint(firstHint)
+        assertEquals(secondHint, appearance.hint)
+        appearance.dismissHint(secondHint)
+        assertNull(appearance.hint)
+        taps(TapSource.LOGO, 5)
+        assertTrue(unlocked)
+    }
+
+    @Test fun onlyFirstUnlockPlaysAnIntroAndSelectionSurvivesRestart() {
+        appearance.select(ThemeMode.EVERNIGHT)
+        assertEquals(ThemeMode.SYSTEM, saved)
+        taps(TapSource.LOGO, 10)
+        appearance.finishIntro()
+        assertTrue(appearance.evernightActive)
+        appearance = restore()
+        assertTrue(appearance.evernightActive)
+        assertNull(appearance.intro)
+        appearance.useShortcut()
+        appearance.select(ThemeMode.LIGHT)
+        appearance = restore()
+        assertTrue(appearance.shortcutUsed)
+        assertTrue(appearance.unlocked)
+        taps(TapSource.MASCOT, 20)
+        assertNull(appearance.hint)
+        assertEquals(ThemeMode.LIGHT, appearance.mode)
+        appearance.select(ThemeMode.EVERNIGHT)
+        assertTrue(appearance.evernightActive)
+        assertNull(appearance.intro)
+    }
+
+    @Test fun switchingAwayDuringIntroCancelsPendingReveal() {
+        taps(TapSource.MASCOT, 15)
+        appearance.select(ThemeMode.DARK)
+        appearance.reveal()
+        assertNull(appearance.intro)
+        assertFalse(appearance.evernightActive)
+        assertEquals(ThemeMode.DARK, saved)
+        assertTrue(unlocked)
+    }
+
+    @Test fun failedSaveDoesNotUnlockAndNextSequenceCanRetry() {
+        var result: ((Boolean) -> Unit)? = null
+        appearance = Appearance(ThemeMode.LIGHT, false, false, { _, _, done -> result = done }, {}, { now })
+        taps(TapSource.LOGO, 10)
+        assertFalse(appearance.unlocked)
+        result!!(false)
+        assertEquals(ThemeMode.LIGHT, appearance.mode)
+        assertFalse(appearance.mascotDizzy)
+        taps(TapSource.MASCOT, 15)
+        now = 700
+        result!!(true)
+        assertTrue(appearance.unlocked)
+        assertEquals(700L, appearance.introStartedAt)
+        appearance.select(ThemeMode.DARK)
+        result!!(false)
+        assertEquals(ThemeMode.EVERNIGHT, appearance.mode)
+    }
+
+    @Test fun hidingBeforeSaveCompletesSkipsIntro() {
+        var result: ((Boolean) -> Unit)? = null
+        appearance = Appearance(ThemeMode.LIGHT, false, false, { _, _, done -> result = done }, {}, { now })
+        taps(TapSource.LOGO, 10)
+        appearance.visible = false
+        result!!(true)
+        assertTrue(appearance.evernightActive)
+        assertNull(appearance.intro)
+        assertFalse(appearance.mascotDizzy)
+    }
+
+    @Test fun staleSelectionCannotRevealLockedTheme() {
+        saved = ThemeMode.EVERNIGHT
+        appearance = restore()
+        assertFalse(appearance.unlocked)
+        assertEquals(ThemeMode.SYSTEM, appearance.mode)
+    }
+}

@@ -1,5 +1,6 @@
 package top.m7a.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -18,15 +19,17 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import top.m7a.Catalog
 import top.m7a.GamePreviewSource
 import top.m7a.LogCategory
@@ -55,7 +58,6 @@ internal class AppActions(
     val openAppSettings: () -> Unit,
     val openNotificationSettings: () -> Unit,
     val exportLog: () -> Unit,
-    val setThemeMode: (ThemeMode) -> Unit,
     val setTelemetryEnabled: (Boolean) -> Unit,
     val openShizukuSettings: () -> Unit,
 )
@@ -98,7 +100,7 @@ internal fun App(
     logs: List<LogEntry>,
     catalog: () -> Catalog,
     device: DeviceInfo,
-    themeMode: ThemeMode,
+    appearance: Appearance,
     actions: AppActions,
     updatePreferences: UpdatePreferences,
     initialTab: Tab = Tab.HOME,
@@ -109,6 +111,14 @@ internal fun App(
 ) {
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var page by rememberSaveable { mutableStateOf(initialPage) }
+    var focusTheme by rememberSaveable { mutableStateOf(false) }
+    val hint = appearance.hint
+    LaunchedEffect(hint) {
+        if (hint != null) {
+            delay((hint.until - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            appearance.dismissHint(hint)
+        }
+    }
     val update by updater.snapshot.collectAsStateWithLifecycle()
     // 每个页面的折叠状态和滚动位置单独保存，进出子页面后保持原样。
     val pages = rememberSaveableStateHolder()
@@ -155,7 +165,6 @@ internal fun App(
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "screen",
         ) { (currentPage, currentTab) ->
-            // 横屏和平板上内容居中，不随屏幕拉宽。
             Box(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 640.dp)) {
                 pages.SaveableStateProvider(currentPage?.name ?: currentTab.name) {
                     when (currentPage) {
@@ -169,12 +178,21 @@ internal fun App(
                         )
                         null -> when (currentTab) {
                             Tab.HOME -> HomeScreen(
-                                state, latestTaskLog, actions, navigator, update.detectedVersion,
-                                gamePreview.takeIf { page == null && tab == Tab.HOME },
+                                state, latestTaskLog, actions, navigator, appearance,
+                                openTheme = {
+                                    appearance.useShortcut()
+                                    focusTheme = true
+                                    navigator.openTab(Tab.SETTINGS)
+                                },
+                                updateVersion = update.detectedVersion,
+                                gamePreview = gamePreview.takeIf { page == null && tab == Tab.HOME },
                             )
                             Tab.TASKS -> TasksScreen(state, catalog, actions, navigator)
                             Tab.LOGS -> LogsScreen(state, logs, actions)
-                            Tab.SETTINGS -> SettingsScreen(state, device, themeMode, actions, navigator, telemetryEnabled)
+                            Tab.SETTINGS -> SettingsScreen(
+                                state, device, appearance, actions, navigator, telemetryEnabled, focusTheme,
+                                onThemeFocused = { focusTheme = false },
+                            )
                         }
                     }
                 }

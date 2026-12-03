@@ -1,7 +1,6 @@
 package top.m7a.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import top.m7a.BundledShizuku
@@ -85,7 +83,7 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                             Text(tr(R.string.guide_ready_title), style = MaterialTheme.typography.titleMedium)
                             BodyText(tr(R.string.guide_ready_detail), Modifier.padding(top = 4.dp))
                         }
-                        Image(painterResource(R.drawable.chibi_ok), null, Modifier.padding(start = 8.dp).width(112.dp))
+                        MascotImage(R.drawable.chibi_ok, themeArt(R.drawable.chibi_ok), null, Modifier.padding(start = 8.dp).width(112.dp))
                     }
                     Button({ navigator.openTab(Tab.HOME) }, Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp)) {
                         Text(tr(R.string.guide_back_home))

@@ -37,6 +37,8 @@ internal fun demoFrom(intent: Intent): Demo? {
     val cloud = config.copy(gameClient = GameClient.CLOUD)
     val state = when (name) {
         "ready" -> ready
+        "checking" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.CHECKING)
+        "recovering" -> ready.copy(service = ServiceState.RECOVERING)
         "install" -> ready.copy(permission = PermissionState.NOT_INSTALLED)
         "start" -> ready.copy(permission = PermissionState.NOT_RUNNING)
         "grant" -> ready.copy(permission = PermissionState.NOT_AUTHORIZED)
