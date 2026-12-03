@@ -106,44 +106,122 @@ def test_kitchen_cli_uses_the_entry_and_continuous_flow(runner, monkeypatch, bac
     from tools import kitchen_entry, kitchen_flow
 
     calls = []
+    runner.game.start.side_effect = lambda **kwargs: calls.append(("start", (), kwargs))
     monkeypatch.setattr(kitchen_entry, "enter_kitchen", lambda *args, **kwargs: calls.append(("entry", args, kwargs)))
     monkeypatch.setattr(kitchen_flow, "run_flow", lambda *args, **kwargs: calls.append(("flow", args, kwargs)) or True)
     runner.cfg.control_backend = backend
     runner.cfg.ui_profile = "pc_1080"
 
     assert runner.main(action="kitchen") is True
-    assert [call[0] for call in calls] == ["entry", "flow"]
+    assert [call[0] for call in calls] == ["start", "entry", "flow"]
     # 进度经日志模块输出（echo），图形界面才能显示时间和级别。
-    entry_echo, flow_echo = calls[0][2].pop("echo"), calls[1][2].pop("echo")
+    entry_echo, flow_echo = calls[1][2].pop("echo"), calls[2][2].pop("echo")
     assert entry_echo is flow_echo and callable(flow_echo)
-    assert calls[0][2] == {"wait_for_game": 60}
-    assert calls[1][2] == {"max_minutes": 120, "wait_for_game": 60}
-    if backend == "cloud":
-        runner.game.connect_to_running_cloud_game.assert_called_once_with()
-        runner.task_power_request.acquire.assert_called_once_with(runner.log)
-    else:
-        runner.game.connect_to_running_cloud_game.assert_not_called()
-    runner.game.start.assert_not_called()
+    assert calls[1][2] == {"wait_for_game": 60}
+    assert calls[2][2] == {"max_minutes": 120, "wait_for_game": 60}
+    runner.game.start.assert_called_once_with(
+        screen_ready=kitchen_flow.game_screen_ready, preserve_cloud_session=True,
+    )
+    runner.game.connect_to_running_cloud_game.assert_not_called()
 
 
-def test_kitchen_cloud_connection_failure_keeps_the_activity_untouched(runner, monkeypatch):
+@pytest.mark.parametrize("backend", ["local", "cloud"])
+@pytest.mark.parametrize("error", [GameStartupUnavailable("游戏启动持续不可用"), RunStopRequested()])
+def test_kitchen_startup_failure_keeps_the_activity_untouched(runner, monkeypatch, backend, error):
     from tools import kitchen_entry, kitchen_flow
 
     entry = MagicMock()
     flow = MagicMock()
     monkeypatch.setattr(kitchen_entry, "enter_kitchen", entry)
     monkeypatch.setattr(kitchen_flow, "run_flow", flow)
-    runner.cfg.control_backend = "cloud"
+    runner.cfg.control_backend = backend
     runner.cfg.ui_profile = "pc_1080"
-    runner.game.connect_to_running_cloud_game.return_value = False
+    runner.game.start.side_effect = error
 
-    with pytest.raises(GameStartupUnavailable, match="先进入云游戏"):
+    with pytest.raises(type(error)):
         runner.main(action="kitchen")
 
     entry.assert_not_called()
     flow.assert_not_called()
-    runner.game.start.assert_not_called()
+    runner.game.start.assert_called_once()
     runner.task_power_request.release.assert_called_once_with(runner.log)
+
+
+@pytest.mark.parametrize("scenario", ["running", "cold", "resize", "frame_recovers", "unavailable", "stopped"])
+def test_kitchen_uses_shared_local_startup_and_resolution_checks(runner, monkeypatch, scenario):
+    from tasks import game
+    from tasks.game import starrailcontroller as local
+    from tools import kitchen_entry, kitchen_flow
+    from utils import wait
+
+    now = [0.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    for module in (game, local, wait):
+        monkeypatch.setattr(module, "time", clock)
+    config = SimpleNamespace(control_backend="local", ui_profile="pc_1080", start_game_timeout=1,
+                             auto_set_game_path_enable=False, auto_set_resolution_enable=True)
+    monkeypatch.setattr(game, "cfg", config)
+    monkeypatch.setattr(game, "task_power_request", MagicMock())
+    controller = MagicMock(launch_method="direct", launched_new_process=True)
+    controller.switch_to_game.return_value = scenario != "cold"
+    controller.is_game_running.return_value = scenario != "cold"
+    controller.start_game_process.side_effect = lambda: setattr(controller.switch_to_game, "return_value", True) or True
+    controller.get_resolution.side_effect = [(2560, 1440), (1920, 1080)] if scenario == "resize" else None
+    controller.get_resolution.return_value = (1920, 1080)
+    controller.check_resolution.side_effect = lambda *args, **kwargs: local.StarRailController.check_resolution(
+        controller, *args, **kwargs,
+    )
+    monkeypatch.setattr(game, "StarRailController", MagicMock(return_value=controller))
+    auto = MagicMock()
+    auto.input_handler.is_background = False
+    auto.find_element.return_value = None
+    monkeypatch.setattr(game, "auto", auto)
+    navigator = MagicMock()
+    navigator.get_current_screen.return_value = False
+    monkeypatch.setattr(game, "screen", navigator)
+
+    def checkpoint():
+        if scenario == "stopped" and now[0] >= 2:
+            raise RunStopRequested()
+
+    monkeypatch.setattr(game, "pause_ctl", SimpleNamespace(checkpoint=checkpoint, check_stop=checkpoint))
+    image = object()
+    capture = MagicMock(return_value=(1, (image, None, None)))
+    if scenario in ("frame_recovers", "unavailable", "stopped"):
+        def capture_frame():
+            if scenario != "frame_recovers" or now[0] < 3:
+                raise kitchen_flow.GameUnavailable("截图暂时不可用")
+            return 1, (image, None, None)
+        capture.side_effect = capture_frame
+    monkeypatch.setattr(kitchen_flow, "capture_game", capture)
+    monkeypatch.setattr(kitchen_entry, "inspect_entry", lambda _: kitchen_entry.EntryView("other"))
+    monkeypatch.setattr(kitchen_flow, "_current_page", lambda _: kitchen_flow.KitchenPage("营业中", "run-shift"))
+    entry = MagicMock()
+    flow = MagicMock(return_value=True)
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", entry)
+    monkeypatch.setattr(kitchen_flow, "run_flow", flow)
+    runner.cfg.control_backend = "local"
+    runner.cfg.ui_profile = "pc_1080"
+    runner.game.start.side_effect = game.start
+
+    if scenario in ("unavailable", "stopped"):
+        with pytest.raises(GameStartupUnavailable if scenario == "unavailable" else RunStopRequested):
+            runner.main(action="kitchen")
+        entry.assert_not_called()
+        flow.assert_not_called()
+    else:
+        assert runner.main(action="kitchen") is True
+        entry.assert_called_once()
+        flow.assert_called_once()
+    controller.check_resolution.assert_any_call(1920, 1080, auto_resize=True)
+    if scenario == "cold":
+        controller.start_game_process.assert_called_once_with()
+    else:
+        controller.start_game_process.assert_not_called()
+    if scenario == "resize":
+        controller.resize_game_window.assert_called_once()
+    controller.stop_game.assert_not_called()
+    navigator.recover_current_screen.assert_not_called()
 
 
 @pytest.mark.parametrize("backend", ["local", "cloud"])

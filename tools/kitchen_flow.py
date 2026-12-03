@@ -605,6 +605,14 @@ def _current_page(image) -> KitchenPage:
     return page
 
 
+def game_screen_ready():
+    """补充通用启动检查的活动画面识别，保留已进入厨房的进度。"""
+    from tools.kitchen_entry import inspect_entry
+
+    _, (image, _, _) = capture_game()
+    return inspect_entry(image).kind != "other" or _current_page(image).name != "未识别画面"
+
+
 PAGE_CLICKS = {
     **HOME_GUIDE_POINTS,
     "close-reward-list": (.782, .270),

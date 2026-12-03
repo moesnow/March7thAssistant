@@ -1,5 +1,6 @@
 import sys
 import unittest
+import pytest
 from itertools import cycle, repeat
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +9,24 @@ from unittest.mock import Mock, mock_open, patch
 from PIL import Image, ImageDraw
 
 from tools import kitchen_flow
+
+
+@pytest.mark.parametrize("entry,page,ready", [
+    ("world", "未识别画面", True), ("locked", "未识别画面", True),
+    ("other", "活动主页", True), ("other", "营业中", True),
+    ("other", "剧情对话", True), ("other", "未识别画面", False),
+])
+def test_startup_recognizes_entry_and_kitchen_pages_from_one_frame(monkeypatch, entry, page, ready):
+    from tools import kitchen_entry
+
+    image = object()
+    capture = Mock(return_value=(1, (image, None, None)))
+    monkeypatch.setattr(kitchen_flow, "capture_game", capture)
+    monkeypatch.setattr(kitchen_entry, "inspect_entry", Mock(return_value=kitchen_entry.EntryView(entry)))
+    monkeypatch.setattr(kitchen_flow, "_current_page", Mock(return_value=kitchen_flow.KitchenPage(page)))
+    assert kitchen_flow.game_screen_ready() is ready
+    capture.assert_called_once_with()
+    kitchen_entry.inspect_entry.assert_called_once_with(image)
 
 
 class _StartedShift(Exception):
