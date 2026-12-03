@@ -6,6 +6,9 @@ import android.content.ContextWrapper;
 import android.os.Build;
 import android.os.Looper;
 import android.os.Process;
+import android.util.Log;
+
+import org.march7th.deviceservice.protocol.Protocol;
 
 import java.util.StringJoiner;
 
@@ -32,6 +35,11 @@ final class ShellContext extends ContextWrapper {
 
     /** API 34+ 的第一次调用在服务启动线程上进行，构造系统 Context 需要它已准备好的 Looper。 */
     static synchronized ShellContext get() throws ReflectiveOperationException {
+        return get(true);
+    }
+
+    /** 善后进程的 stdout 用于命令回执，初始化日志只能写 logcat。 */
+    static synchronized ShellContext get(boolean logToStdout) throws ReflectiveOperationException {
         if (initFailure != null) {
             throw initFailure;
         }
@@ -49,7 +57,11 @@ final class ShellContext extends ContextWrapper {
                 throw e;
             } finally {
                 initTrace = steps.toString();
-                Logger.i(initTrace);
+                if (logToStdout) {
+                    Logger.i(initTrace);
+                } else {
+                    Log.i(Protocol.LOG_TAG, initTrace);
+                }
             }
         }
         return instance;

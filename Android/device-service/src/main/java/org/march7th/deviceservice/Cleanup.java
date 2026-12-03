@@ -1,5 +1,6 @@
 package org.march7th.deviceservice;
 
+import android.os.Looper;
 import android.util.Log;
 
 import org.march7th.deviceservice.core.GameAudio;
@@ -45,7 +46,9 @@ public final class Cleanup {
     private Cleanup() {
     }
 
+    @SuppressWarnings("deprecation") // 独立 app_process 初始化音频 Context 也需要主 Looper。
     public static void main(String[] args) {
+        Looper.prepareMainLooper();
         try {
             CleanupHandoff.runWorker(CleanupHandoff.LOCK_PATH, () -> {
                 BufferedReader commands = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));

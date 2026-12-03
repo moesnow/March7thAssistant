@@ -1,7 +1,9 @@
 package org.march7th.deviceservice.core;
 
+import android.content.Context;
 import android.media.AudioManager;
 import android.media.AudioPlaybackConfiguration;
+import android.os.Build;
 import android.os.DeadObjectException;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -55,8 +57,14 @@ final class PlayerVolumeFallback implements GameAudio.Players {
             getPlayer = AudioPlaybackConfiguration.class.getDeclaredMethod("getIPlayer");
             getPlayer.setAccessible(true);
             setVolume = Class.forName("android.media.IPlayer").getMethod("setVolume", float.class);
-            // 只有播放配置与回调接口，不需要 Context。
-            audio = AudioManager.class.getConstructor().newInstance();
+            if (Build.VERSION.SDK_INT >= 34) {
+                // 部分 ROM 注册播放回调时会读取 Context 的调用方包名。
+                // 善后进程的 stdout 是回执通道，Context 初始化日志只写 logcat。
+                audio = AudioManager.class.getConstructor(Context.class).newInstance(ShellContext.get(false));
+            } else {
+                // 旧版有参构造会读取 Resources；这些版本的 ShellContext 没有系统底座。
+                audio = AudioManager.class.getConstructor().newInstance();
+            }
         } catch (ReflectiveOperationException | RuntimeException error) {
             throw new IOException("player volume API unavailable: " + Logger.describe(error), error);
         }
