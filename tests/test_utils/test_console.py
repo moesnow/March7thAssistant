@@ -110,6 +110,51 @@ class TestNonInteractive:
         assert exc.value.code == 1
 
 
+@pytest.mark.parametrize("parent,create,expected_allocate", [
+    (True, False, False),
+    (False, False, False),
+    (False, True, True),
+])
+def test_launcher_connects_missing_output(monkeypatch, parent, create, expected_allocate):
+    import ctypes
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from utils import console
+
+    kernel32 = Mock()
+    kernel32.GetConsoleWindow.return_value = 0
+    kernel32.AttachConsole.return_value = parent
+    kernel32.AllocConsole.return_value = True
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel32), raising=False)
+    redirected = object()
+    streams = SimpleNamespace(platform="win32", stdout=redirected, stderr=None)
+    monkeypatch.setattr(console, "sys", streams)
+    open_output = Mock()
+    monkeypatch.setattr(console, "open", open_output, raising=False)
+
+    console.connect_launcher_console(create=create)
+
+    assert streams.stdout is redirected
+    kernel32.AttachConsole.assert_called_once_with(-1)
+    assert kernel32.AllocConsole.called == expected_allocate
+    if parent or expected_allocate:
+        assert streams.stderr is open_output.return_value
+    else:
+        assert streams.stderr is None
+        open_output.assert_not_called()
+
+
+def test_redirected_launcher_leaves_pipes_intact(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+    from utils import console
+
+    streams = SimpleNamespace(platform="win32", stdout=object(), stderr=object())
+    monkeypatch.setattr(console, "sys", streams)
+    monkeypatch.setattr(ctypes, "windll", None, raising=False)
+    console.connect_launcher_console(create=True)
+
+
 class TestMinimizeConsoleWindow:
     def test_minimizes_without_activation(self, monkeypatch):
         """免 UAC 计划任务启动的管理员进程：与 UAC 启动的窗口一致（SW_SHOWMINNOACTIVE）"""
