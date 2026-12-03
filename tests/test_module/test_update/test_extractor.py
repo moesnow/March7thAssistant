@@ -2,12 +2,19 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from module.update import extractor
-from module.update.extractor import ExtractionError, _find_root_dirs, _to_windows_long_path
+from module.update.extractor import (
+    ExtractionError,
+    _find_root_dirs,
+    _to_windows_long_path,
+    strip_windows_long_path,
+    to_windows_long_path,
+)
 
 
 class TestFindRootDirs:
@@ -55,6 +62,13 @@ class TestWindowsLongPath:
         assert _to_windows_long_path(r"\\server\share\dir") == r"\\?\UNC\server\share\dir"
         drive = _to_windows_long_path(r"C:\foo\bar\..")
         assert drive == r"\\?\C:\foo"
+        assert to_windows_long_path is _to_windows_long_path
+
+    def test_strip_windows_long_path(self):
+        assert strip_windows_long_path("") == ""
+        assert strip_windows_long_path(r"C:\foo\bar") == r"C:\foo\bar"
+        assert strip_windows_long_path(r"\\?\C:\foo\bar") == r"C:\foo\bar"
+        assert strip_windows_long_path(r"\\?\UNC\server\share\dir") == r"\\server\share\dir"
 
 
 class TestExtractWith7za:
@@ -124,3 +138,81 @@ class TestExtractWith7za:
         assert "7za 解压失败 (exit=2)" in msg
         assert "ERROR:" in msg
         assert any(level == "error" and "exit=2" in text and "stderr=" in text for level, text in logs)
+
+    def test_run_subprocess_drains_large_output_without_deadlock(self):
+        # 输出远超系统管道缓冲区（~64 KiB），验证不会因写满管道阻塞导致死锁
+        script = (
+            "import sys; "
+            "sys.stdout.buffer.write(b'HEAD_OUT\\n' + b'o' * (180 * 1024) + b'\\nTAIL_OUT\\n'); "
+            "sys.stderr.buffer.write(b'ERROR: head_err\\n' + b'e' * (120 * 1024) + b'\\nTAIL_ERR\\n'); "
+            "sys.exit(2)"
+        )
+        started = time.monotonic()
+        with pytest.raises(subprocess.CalledProcessError) as exc_info:
+            extractor._run_subprocess_with_cancel(
+                [sys.executable, "-c", script],
+                capture_output=True,
+            )
+        elapsed = time.monotonic() - started
+        assert elapsed < 5.0
+        assert exc_info.value.returncode == 2
+        assert b"HEAD_OUT" in exc_info.value.stdout
+        assert b"TAIL_OUT" in exc_info.value.stdout
+        assert b"ERROR: head_err" in exc_info.value.stderr
+        assert b"TAIL_ERR" in exc_info.value.stderr
+
+    def test_run_subprocess_preserves_cancel_while_draining(self):
+        class _Cancelled(RuntimeError):
+            pass
+
+        script = (
+            "import sys, time\n"
+            "for i in range(100):\n"
+            "    sys.stdout.write(f'line {i}\\n'); sys.stdout.flush()\n"
+            "    sys.stderr.write(f'err {i}\\n'); sys.stderr.flush()\n"
+            "    time.sleep(0.05)\n"
+        )
+        started = time.monotonic()
+
+        def cancel_after():
+            if time.monotonic() - started >= 0.2:
+                raise _Cancelled("cancelled")
+
+        with pytest.raises(_Cancelled):
+            extractor._run_subprocess_with_cancel(
+                [sys.executable, "-c", script],
+                cancel_check=cancel_after,
+                capture_output=True,
+            )
+        assert time.monotonic() - started < 3.0
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="仅在 Windows 使用随包 7za.exe 测试不可写路径")
+    def test_7za_unwritable_output_dir_fails_promptly(self, tmp_path):
+        py7zr = pytest.importorskip("py7zr")
+        exe_7za = Path("assets/binary/7za.exe")
+        if not exe_7za.is_file():
+            pytest.skip("缺少 assets/binary/7za.exe")
+
+        archive_path = tmp_path / "many.7z"
+        sample = tmp_path / "sample.txt"
+        sample.write_text("payload", encoding="utf-8")
+        with py7zr.SevenZipFile(archive_path, mode="w") as archive:
+            for i in range(120):
+                archive.write(sample, arcname=f"March7thAssistant_full/dir_{i:03d}/item_{i:03d}.txt")
+
+        # 构造同名文件阻断解压目录创建，促使 7za 输出大量错误信息后快速返回失败而不卡死
+        blocker = tmp_path / "March7thAssistant_full"
+        blocker.write_text("blocker", encoding="utf-8")
+        logs = []
+        started = time.monotonic()
+        with pytest.raises(ExtractionError) as exc_info:
+            extractor.extract(
+                str(archive_path),
+                str(tmp_path),
+                exe_path=str(exe_7za),
+                log_fn=lambda level, msg: logs.append((level, msg)),
+            )
+        elapsed = time.monotonic() - started
+        assert elapsed < 10.0
+        assert "7za 解压失败" in str(exc_info.value)
+        assert any(level == "error" and "7za 解压失败" in text for level, text in logs)
