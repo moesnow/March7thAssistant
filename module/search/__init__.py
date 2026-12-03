@@ -2,7 +2,7 @@
 from dataclasses import dataclass, replace
 from datetime import datetime
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from module.channel_catalog import CHANNELS
 from module.content_visibility import Visibility
@@ -211,11 +211,17 @@ class SearchIndex:
             if settings_only and (entry.setting is None or
                                   PAGE_BY_ID[entry.setting.page].kind != "setting" and entry.result.link != "run:schedule"):
                 continue
+            extra_terms = ()
+            if entry.setting and entry.setting.id == "custom_update_source":
+                raw_custom = str(self.config.get_value("custom_update_source") or "").strip()
+                if raw_custom:
+                    host = normalize(urlsplit(raw_custom).hostname or "")
+                    extra_terms = tuple(dict.fromkeys(v for v in (normalize(raw_custom), host) if v))
             score = 0
             for word, aliases in tokens:
                 if word in entry.names or word in entry.titles:
                     score += 130
-                elif word in entry.keywords:
+                elif word in entry.keywords or word in extra_terms:
                     score += 120
                 elif any(alias in entry.titles for alias in aliases):
                     score += 117 if any(n.startswith(word) for n in entry.titles) else 115
@@ -225,7 +231,7 @@ class SearchIndex:
                     score += 85
                 elif any(alias in entry.keywords for alias in aliases):
                     score += 80
-                elif any(word in n for n in entry.names) or any(word in k for k in entry.keywords):
+                elif any(word in n for n in entry.names) or any(word in k for k in entry.keywords) or any(word in t for t in extra_terms):
                     score += 65
                 elif any(alias in n for n in entry.names for alias in aliases):
                     score += 58

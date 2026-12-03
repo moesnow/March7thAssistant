@@ -13,7 +13,13 @@ from urllib.parse import quote, parse_qs, urljoin, urlsplit
 import requests
 
 from module.update.download_proxy import get_update_download_requests_proxies
-from module.update.version_check import GITHUB_API_BASE, GITHUB_API_BASES, GITHUB_REPO, get_github_api_auth_headers
+from module.update.version_check import (
+    GITHUB_API_BASE,
+    GITHUB_API_BASES,
+    GITHUB_REPO,
+    _build_mirror_url,
+    get_github_api_auth_headers,
+)
 from utils.version import Version
 
 
@@ -107,9 +113,9 @@ def collect_update_notes(document: str, current_version: str, target_version: st
     return UpdateNotes(tuple(result), partial)
 
 
-def fetch_changelog(target_version: str, *, preferred_base: str | None = "", timeout: float = 5,
-                    cancelled=lambda: False) -> str:
-    """读取目标 tag 的更新记录。来自 Releases 页面时使用 GitHub 原始文件。"""
+def fetch_changelog(target_version: str, *, preferred_base: str | None = "", mirror_base: str = "",
+                    timeout: float = 5, cancelled=lambda: False) -> str:
+    """读取目标 tag 的更新记录。来自 Releases 页面时使用 GitHub 原始文件或镜像文件。"""
     Version(target_version, strict=True)
     if cancelled():
         raise ChangelogCancelled()
@@ -119,10 +125,13 @@ def fetch_changelog(target_version: str, *, preferred_base: str | None = "", tim
             _CACHE.move_to_end(target_version)
             return cached[1]
 
-    bases = [None] if preferred_base is None else list(GITHUB_API_BASES)
-    if preferred_base in bases:
-        bases.remove(preferred_base)
-        bases.insert(0, preferred_base)
+    if mirror_base:
+        bases = [None] if preferred_base is None else ([preferred_base, None] if preferred_base else [None])
+    else:
+        bases = [None] if preferred_base is None else list(GITHUB_API_BASES)
+        if preferred_base in bases:
+            bases.remove(preferred_base)
+            bases.insert(0, preferred_base)
     deadline = time.monotonic() + max(0, min(timeout, 5))
     proxies = get_update_download_requests_proxies()
     last_error = None
@@ -135,7 +144,8 @@ def fetch_changelog(target_version: str, *, preferred_base: str | None = "", tim
         try:
             if base is None:
                 tag = quote(target_version, safe="")
-                url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/assets/docs/Changelog.md"
+                raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/assets/docs/Changelog.md"
+                url = _build_mirror_url(mirror_base, raw_url) if mirror_base else raw_url
                 params, headers = None, {}
             else:
                 url = base + "/contents/assets/docs/Changelog.md"

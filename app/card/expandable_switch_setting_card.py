@@ -396,7 +396,13 @@ class ExpandableComboBoxSettingCardUpdateSource(ExpandSettingCard):
 
     def __onComboBoxChanged(self, index: int):
         """ComboBox changed slot"""
-        self.cfg.set_value(self.configname, self.comboBox.itemData(index))
+        value = self.comboBox.itemData(index)
+        self.cfg.set_value(self.configname, value)
+        if value == "Custom":
+            if not self.isExpand:
+                self.setExpand(True)
+            if not str(self.cfg.get_value("custom_update_source") or "").strip():
+                return
         self.checkUpdate(self.update_callback)
 
     def __onSecondaryComboBoxChanged(self, index: int):

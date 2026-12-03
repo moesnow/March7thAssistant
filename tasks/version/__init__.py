@@ -15,6 +15,9 @@ def start():
             source=getattr(cfg, "update_source", "GitHub"),
             cdk=getattr(cfg, "mirrorchyan_cdk", ""),
             prerelease=bool(getattr(cfg, "update_prerelease_enable", False)),
+            full=bool(getattr(cfg, "update_full_enable", True)),
+            mirrorchyan_fallback=False,
+            custom_url=getattr(cfg, "custom_update_source", ""),
         )
         if info is not None:
             notif.notify(
@@ -25,5 +28,5 @@ def start():
         else:
             log.info(f"已经是最新版本：{cfg.version}")
         log.hr("完成", 2)
-    except Exception:
-        pass
+    except Exception as error:
+        log.warning(f"检测更新失败：{error}")

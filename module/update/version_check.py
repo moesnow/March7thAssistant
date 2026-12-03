@@ -26,17 +26,35 @@ from module.update.download_proxy import (
 from utils.version import Version
 
 
+UPDATE_SOURCE_GITHUB = "GitHub"
+UPDATE_SOURCE_GHFAST = "GhFast"
+UPDATE_SOURCE_MIRRORCHYAN = "MirrorChyan"
+UPDATE_SOURCE_CUSTOM = "Custom"
+GHFAST_MIRROR_BASE = "https://ghfast.top"
+
+
 @dataclass
 class UpdateInfo:
     """标准化的更新信息，供所有消费方使用。"""
-    source: str          # "GitHub" | "MirrorChyan"
+    source: str          # "GitHub" | "GhFast" | "MirrorChyan" | "Custom"
     url: str             # 下载链接
     file_name: str       # 文件名
     version: str         # 远程版本号（tag_name）
     sha256: str = ""      # 下载文件 SHA-256（如果更新源提供）
     release_note: str = ""   # 更新日志（Markdown）
-    html_url: str = ""       # 发布页面 URL（仅 GitHub 来源有值）
+    html_url: str = ""       # 发布页面 URL（仅 GitHub 系列来源有值）
     api_base: str | None = ""  # GitHub API 地址（含镜像前缀），None 表示来自 Releases 页面
+    mirror_base: str = ""      # 镜像前缀（如 https://ghfast.top）
+
+
+@dataclass(frozen=True)
+class SourceTestResult:
+    """自定义更新源连通性测试结果。"""
+    ok: bool
+    message: str
+    version: str = ""
+    latency_ms: int = 0
+    download_url: str = ""
 
 
 class VersionCheckError(RuntimeError):
@@ -376,17 +394,20 @@ def _check_github(
 
 
 def _github_update_info(version: str, assets: list[dict], full: bool, *,
-                        html_url: str, release_note: str = "", api_base: str | None = None) -> UpdateInfo:
+                        html_url: str, release_note: str = "", api_base: str | None = None,
+                        source: str = UPDATE_SOURCE_GITHUB, mirror_base: str = "") -> UpdateInfo:
     asset = pick_asset(assets, full=full)
     if not asset:
         raise VersionCheckError(tr("没有找到合适的下载URL"))
 
     download_url = asset.get("browser_download_url", "")
-    file_name = asset.get("name") or download_url.rsplit("/", 1)[-1]
+    if mirror_base:
+        download_url = _rewrite_download_url(download_url, mirror_base)
+    file_name = os.path.basename(asset.get("name") or urlsplit(download_url).path.rsplit("/", 1)[-1])
     sha256 = normalize_sha256(asset.get("digest") or asset.get("sha256"))
-    log.info(f"GitHub 发现新版本: {version}")
+    log.info(f"{source} 发现新版本: {version}，下载地址: {download_url}")
     return UpdateInfo(
-        source="GitHub",
+        source=source,
         url=download_url,
         file_name=file_name,
         version=version,
@@ -394,7 +415,119 @@ def _github_update_info(version: str, assets: list[dict], full: bool, *,
         release_note=release_note,
         html_url=html_url,
         api_base=api_base,
+        mirror_base=mirror_base,
     )
+
+
+# ── GitHub 镜像与自定义更新源辅助 ───────────────────────────────────
+
+def normalize_custom_update_source(url: str | None) -> str:
+    """规范化并严格校验自定义源 URL 前缀。"""
+    if url is None:
+        return ""
+    value = str(url).strip()
+    if not value:
+        return ""
+    if any(ch.isspace() for ch in value):
+        raise VersionCheckError(tr("自定义源地址不能包含空白字符，例如 https://ghfast.top/"))
+    if "{" in value or "}" in value:
+        raise VersionCheckError(tr("自定义源地址只需填写镜像 URL 前缀，无需占位符，例如 https://ghfast.top/"))
+
+    lowered = value.lower()
+    if not (lowered.startswith("http://") or lowered.startswith("https://")):
+        raise VersionCheckError(tr("自定义源地址必须以 http:// 或 https:// 开头，例如 https://ghfast.top/"))
+
+    if "?" in value:
+        raise VersionCheckError(tr("自定义源地址只需填写 URL 前缀，不能包含查询参数（?），例如 https://ghfast.top/"))
+    if "#" in value:
+        raise VersionCheckError(tr("自定义源地址只需填写 URL 前缀，不能包含锚点（#），例如 https://ghfast.top/"))
+
+    parts = urlsplit(value)
+    if parts.username is not None or parts.password is not None:
+        raise VersionCheckError(tr("自定义源地址不能包含用户名或密码"))
+    if not parts.hostname:
+        raise VersionCheckError(tr("自定义源地址缺少有效域名，例如 https://ghfast.top/"))
+
+    path_lower = parts.path.lower()
+    if (
+        "github.com/" in lowered
+        or "api.github.com" in lowered
+        or path_lower.endswith((".zip", ".7z", ".exe", ".tar.gz", ".json"))
+    ):
+        raise VersionCheckError(tr("自定义源地址只需填写镜像 URL 前缀，而不是具体文件或发布链接，例如 https://ghfast.top/"))
+
+    clean_path = parts.path.rstrip("/")
+    return f"{parts.scheme.lower()}://{parts.netloc}{clean_path}/"
+
+
+def _build_mirror_url(mirror_base: str, target_url: str) -> str:
+    base = mirror_base.strip()
+    if "{url}" in base:
+        return base.replace("{url}", target_url)
+    return f"{base.rstrip('/')}/{target_url}"
+
+
+def _rewrite_download_url(download_url: str, mirror_base: str) -> str:
+    if not download_url or not mirror_base:
+        return download_url
+    clean_base = mirror_base.rstrip("/")
+    if "{url}" not in mirror_base and download_url.startswith(clean_base + "/"):
+        return download_url
+    parts = urlsplit(download_url)
+    if parts.scheme in ("http", "https") and parts.netloc.lower() in ("github.com", "objects.githubusercontent.com"):
+        return _build_mirror_url(mirror_base, download_url)
+    if not parts.scheme and not parts.netloc and download_url.startswith(f"/{GITHUB_REPO}/"):
+        return _build_mirror_url(mirror_base, f"https://github.com{download_url}")
+    return download_url
+
+
+def _extract_mirrored_github_path(link: str, mirror_base: str = "") -> str:
+    if not link:
+        return ""
+    text = link.strip()
+    if not mirror_base:
+        return _github_release_path(text)
+
+    if "{url}" in mirror_base:
+        template_prefix = mirror_base.split("{url}", 1)[0]
+        template_parts = urlsplit(template_prefix)
+        joined = urljoin(f"{template_parts.scheme}://{template_parts.netloc}/", text)
+        parts = urlsplit(joined)
+        if parts.query or parts.fragment:
+            return ""
+        if parts.scheme == "https" and parts.netloc == "github.com":
+            path = unquote(parts.path)
+            return path if path.startswith(_GITHUB_RELEASES_PATH) else ""
+        if parts.scheme == template_parts.scheme and parts.netloc == template_parts.netloc:
+            path = unquote(parts.path)
+            for gh_prefix in ("/https://github.com", "/http://github.com", "https://github.com", "http://github.com"):
+                if path.startswith(gh_prefix):
+                    path = path[len(gh_prefix):]
+                    break
+            return path if path.startswith(_GITHUB_RELEASES_PATH) else ""
+        return ""
+
+    mirror_parts = urlsplit(mirror_base)
+    joined = urljoin(f"{mirror_base.rstrip('/')}/", text)
+    parts = urlsplit(joined)
+    if parts.query or parts.fragment:
+        return ""
+    if parts.scheme in ("http", "https") and parts.netloc == mirror_parts.netloc:
+        path = unquote(parts.path)
+        base_path = mirror_parts.path.rstrip("/")
+        if base_path and path.startswith(base_path + "/"):
+            path = path[len(base_path):]
+        for gh_prefix in ("/https://github.com", "/http://github.com", "https://github.com", "http://github.com"):
+            if path.startswith(gh_prefix):
+                path = path[len(gh_prefix):]
+                break
+        if path.startswith(_GITHUB_RELEASES_PATH):
+            return path
+    elif parts.scheme == "https" and parts.netloc == "github.com":
+        path = unquote(parts.path)
+        if path.startswith(_GITHUB_RELEASES_PATH):
+            return path
+    return ""
 
 
 # ── GitHub Releases 页面 ─────────────────────────────────────────────
@@ -406,9 +539,9 @@ def _github_release_path(link: str) -> str:
     return ""
 
 
-def _release_tag(link: str, endpoint: str) -> str:
+def _release_tag(link: str, endpoint: str, mirror_base: str = "") -> str:
     prefix = f"{_GITHUB_RELEASES_PATH}/{endpoint}/"
-    path = _github_release_path(link)
+    path = _extract_mirrored_github_path(link, mirror_base)
     if not path.startswith(prefix):
         return ""
     tag = path.removeprefix(prefix)
@@ -422,9 +555,10 @@ def _release_tag(link: str, endpoint: str) -> str:
 class _GitHubReleasesParser(HTMLParser):
     """读取发布列表的资源片段地址，或读取指定版本的资源片段。"""
 
-    def __init__(self, version: str = ""):
+    def __init__(self, version: str = "", mirror_base: str = ""):
         super().__init__()
         self.version = version
+        self.mirror_base = mirror_base
         self.assets: list[dict] = []
         self._download_prefix = f"{_GITHUB_RELEASES_PATH}/download/{version}/" if version else ""
         self._asset = None
@@ -432,14 +566,16 @@ class _GitHubReleasesParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "include-fragment" and not self.version:
-            self.version = _release_tag(attrs.get("src") or "", "expanded_assets")
+            self.version = _release_tag(attrs.get("src") or "", "expanded_assets", self.mirror_base)
         elif tag == "a" and self._download_prefix:
-            path = _github_release_path(attrs.get("href") or "")
+            path = _extract_mirrored_github_path(attrs.get("href") or "", self.mirror_base)
             if not path.startswith(self._download_prefix):
                 return
             name = path.removeprefix(self._download_prefix)
             if name and "/" not in name and "\\" not in name:
                 url = f"{_GITHUB_RELEASES_URL}/download/{quote(self.version, safe='')}/{quote(name, safe='')}"
+                if self.mirror_base:
+                    url = _build_mirror_url(self.mirror_base, url)
                 self._asset = {"name": name, "browser_download_url": url}
                 self.assets.append(self._asset)
         elif tag == "clipboard-copy" and self._asset is not None:
@@ -453,14 +589,31 @@ class _GitHubReleasesParser(HTMLParser):
 
 
 def _check_github_releases_page(prerelease: bool, current_version: str, full: bool,
-                                proxies: dict[str, str] | None) -> UpdateInfo | None:
+                                proxies: dict[str, str] | None, *,
+                                mirror_base: str = "", source_name: str = UPDATE_SOURCE_GITHUB) -> UpdateInfo | None:
+    def _wrap(target: str) -> str:
+        return _build_mirror_url(mirror_base, target) if mirror_base else target
+
     # 正式版由 /latest 重定向指定，公测频道取发布列表的第一项（可能是正式版）。
-    url = _GITHUB_RELEASES_URL if prerelease else _GITHUB_RELEASES_URL + "/latest"
+    url = _wrap(_GITHUB_RELEASES_URL if prerelease else _GITHUB_RELEASES_URL + "/latest")
     page = requests.get(url, timeout=10, proxies=proxies, allow_redirects=False)
-    if not prerelease and page.status_code in (301, 302, 303, 307, 308):
-        version = _release_tag(page.headers.get("Location", ""), "tag")
+    # 部分镜像（如 ghfast.top）屏蔽 /releases 列表页但允许 /releases/latest 重定向，公测频道退回 /releases/latest
+    if prerelease and mirror_base and page.status_code in (403, 404):
+        log.warning(f"镜像 {mirror_base} 不支持 /releases 列表（HTTP {page.status_code}），改用 /releases/latest")
+        url = _wrap(_GITHUB_RELEASES_URL + "/latest")
+        page = requests.get(url, timeout=10, proxies=proxies, allow_redirects=False)
+        if page.status_code in (301, 302, 303, 307, 308):
+            version = _release_tag(page.headers.get("Location", ""), "tag", mirror_base)
+        elif page.status_code == 200:
+            parser = _GitHubReleasesParser(mirror_base=mirror_base)
+            parser.feed(page.text)
+            version = parser.version
+        else:
+            raise VersionCheckError(f"HTTP {page.status_code}")
+    elif not prerelease and page.status_code in (301, 302, 303, 307, 308):
+        version = _release_tag(page.headers.get("Location", ""), "tag", mirror_base)
     elif page.status_code == 200:
-        parser = _GitHubReleasesParser()
+        parser = _GitHubReleasesParser(mirror_base=mirror_base)
         parser.feed(page.text)
         version = parser.version
     else:
@@ -469,45 +622,186 @@ def _check_github_releases_page(prerelease: bool, current_version: str, full: bo
         raise VersionCheckError(tr("更新接口未返回有效版本信息，请稍后重试"))
 
     if not is_update_available(version, current_version):
-        log.info(f"GitHub 确认已是最新版本: {current_version}")
+        log.info(f"{source_name} 确认已是最新版本: {current_version}")
         return None
 
     tag = quote(version, safe="")
-    assets = requests.get(f"{_GITHUB_RELEASES_URL}/expanded_assets/{tag}", timeout=10,
+    assets = requests.get(_wrap(f"{_GITHUB_RELEASES_URL}/expanded_assets/{tag}"), timeout=10,
                           proxies=proxies, allow_redirects=False)
     if assets.status_code != 200:
         raise VersionCheckError(f"HTTP {assets.status_code}")
-    parser = _GitHubReleasesParser(version)
+    parser = _GitHubReleasesParser(version, mirror_base=mirror_base)
     parser.feed(assets.text)
-    return _github_update_info(version, parser.assets, full, html_url=f"{_GITHUB_RELEASES_URL}/tag/{tag}")
+    return _github_update_info(
+        version,
+        parser.assets,
+        full,
+        html_url=f"{_GITHUB_RELEASES_URL}/tag/{tag}",
+        api_base=None,
+        source=source_name,
+        mirror_base=mirror_base,
+    )
+
+
+def _check_github_mirror(
+    mirror_base: str,
+    prerelease: bool,
+    current_version: str,
+    full: bool,
+    proxies: dict[str, str] | None,
+    *,
+    source_name: str,
+) -> UpdateInfo | None:
+    """仅通过指定 GitHub 镜像源检测更新，不携带认证头也不回落直连 GitHub。"""
+    api_base = _build_mirror_url(mirror_base, GITHUB_API_BASE)
+    api_url = api_base + ("/releases?per_page=1" if prerelease else "/releases/latest")
+    log.debug(f"{source_name} 镜像 API: {api_url}")
+
+    api_error: Exception | None = None
+    try:
+        resp = requests.get(api_url, timeout=10, proxies=proxies)
+        if resp.status_code == 200:
+            raw = resp.json()
+            if prerelease:
+                if not isinstance(raw, list) or not raw:
+                    raise ValueError("发布列表为空或类型错误")
+                release = raw[0]
+            else:
+                release = raw
+            if not isinstance(release, dict):
+                raise ValueError("发布信息不是对象")
+            version = release.get("tag_name")
+            if not isinstance(version, str) or not version.strip():
+                raise ValueError("发布信息缺少有效版本号")
+            Version(version.lstrip("v"))
+            if not is_update_available(version, current_version):
+                log.info(f"{source_name} 确认已是最新版本: {current_version}")
+                return None
+            return _github_update_info(
+                version,
+                release.get("assets", []),
+                full,
+                release_note=release.get("body", ""),
+                html_url=release.get("html_url", "") or f"{_GITHUB_RELEASES_URL}/tag/{quote(version, safe='')}",
+                api_base=api_base,
+                source=source_name,
+                mirror_base=mirror_base,
+            )
+        api_error = VersionCheckError(f"HTTP {resp.status_code}")
+        log.warning(f"{source_name} 镜像 API 返回 HTTP {resp.status_code}，改用同镜像 Releases 页面")
+    except Exception as error:
+        api_error = error
+        log.warning(f"{source_name} 镜像 API 不可用（{error}），改用同镜像 Releases 页面")
+
+    try:
+        return _check_github_releases_page(
+            prerelease,
+            current_version,
+            full,
+            proxies,
+            mirror_base=mirror_base,
+            source_name=source_name,
+        )
+    except Exception as page_error:
+        if str(page_error).strip() == "HTTP 404":
+            raise VersionCheckError(
+                f"{tr('检测更新失败')}: HTTP 404（{tr('该站点可能不支持 GitHub Releases 前缀代理，请使用如 https://ghfast.top/、https://gh-proxy.com/ 等 GitHub 加速镜像')}）"
+            ) from (page_error or api_error)
+        raise VersionCheckError(f"{tr('检测更新失败')}: {page_error}") from (page_error or api_error)
+
+
+def _check_custom_source(
+    custom_url: str,
+    prerelease: bool,
+    current_version: str,
+    full: bool,
+    proxies: dict[str, str] | None,
+) -> UpdateInfo | None:
+    normalized = normalize_custom_update_source(custom_url)
+    if not normalized:
+        raise VersionCheckError(tr("尚未配置自定义源地址，请先在设置中填写镜像 URL 前缀"))
+
+    return _check_github_mirror(
+        normalized,
+        prerelease,
+        current_version,
+        full,
+        proxies,
+        source_name=UPDATE_SOURCE_CUSTOM,
+    )
+
+
+def test_custom_update_source(
+    custom_url: str,
+    *,
+    prerelease: bool = False,
+    full: bool = True,
+    timeout: int = 10,
+) -> SourceTestResult:
+    """测试自定义更新源是否可用：验证版本检测与下载链接可达性。"""
+    started = time.monotonic()
+    try:
+        normalized = normalize_custom_update_source(custom_url)
+        if not normalized:
+            return SourceTestResult(ok=False, message=tr("请先填写自定义更新源地址"))
+
+        proxies = get_update_download_requests_proxies()
+        info = _check_custom_source(normalized, prerelease, "0.0.0", full, proxies)
+        if info is None or not info.url:
+            return SourceTestResult(ok=False, message=tr("更新源未返回有效的版本或下载地址"))
+
+        resp = requests.head(info.url, timeout=timeout, allow_redirects=True, proxies=proxies)
+        if resp.status_code in (405, 501):
+            with requests.get(
+                info.url,
+                headers={"Range": "bytes=0-0"},
+                stream=True,
+                timeout=timeout,
+                allow_redirects=True,
+                proxies=proxies,
+            ) as range_resp:
+                status_code = range_resp.status_code
+        else:
+            status_code = resp.status_code
+
+        if status_code not in (200, 206):
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            return SourceTestResult(
+                ok=False,
+                message=tr("下载地址不可用（HTTP {code}）").format(code=status_code),
+                version=info.version,
+                latency_ms=elapsed_ms,
+                download_url=info.url,
+            )
+
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        return SourceTestResult(
+            ok=True,
+            message=tr("可用：检测到版本 {version}（{ms} ms）").format(version=info.version, ms=elapsed_ms),
+            version=info.version,
+            latency_ms=elapsed_ms,
+            download_url=info.url,
+        )
+    except Exception as error:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        return SourceTestResult(
+            ok=False,
+            message=str(error) or tr("测试自定义更新源失败"),
+            latency_ms=elapsed_ms,
+        )
 
 
 # ── 统一入口 ─────────────────────────────────────────────────────────
 
 def check_for_update(
-    source: str = "GitHub",
+    source: str = UPDATE_SOURCE_GITHUB,
     cdk: str = "",
     prerelease: bool = False,
     full: bool = True,
-    mirrorchyan_fallback: bool = True,
+    mirrorchyan_fallback: bool = False,
+    custom_url: str = "",
 ) -> UpdateInfo | None:
-    """检测更新的统一入口。
-
-    根据 source 参数选择更新源。mirrorchyan_fallback 控制 Mirror酱 失败时是否回退到 GitHub。
-
-    Args:
-        source: "GitHub" 或 "MirrorChyan"
-        cdk: Mirror酱 CDK 密钥
-        prerelease: 是否检测公测版
-        full: 是否优先下载完整包
-        mirrorchyan_fallback: Mirror酱 失败时是否回退到 GitHub（默认 True）
-
-    Returns:
-        UpdateInfo 如果有新版本；None 如果已是最新。
-
-    Raises:
-        VersionCheckError: 检测失败。mirrorchyan_fallback=False 时 Mirror酱 错误会直接抛出。
-    """
+    """检测更新的统一入口，严格使用用户指定的更新源进行检查。"""
     current_version = get_local_version()
     request_proxies = get_update_download_requests_proxies()
     proxy_desc = get_update_requests_proxy_description()
@@ -516,21 +810,60 @@ def check_for_update(
     if proxy_desc:
         log.info(f"更新检测使用代理: {proxy_desc}")
 
-    # 优先尝试 Mirror酱
-    if source == "MirrorChyan" and cdk:
+    if source == UPDATE_SOURCE_MIRRORCHYAN:
+        if not cdk:
+            if not mirrorchyan_fallback:
+                raise VersionCheckError(tr("尚未配置 Mirror 酱 CDK，请先在设置中填写有效 CDK"))
+            log.warning("Mirror酱 CDK 为空，回退到 GitHub")
+            return _check_github(prerelease, current_version, full, request_proxies)
         try:
             result = _check_mirrorchyan(cdk, prerelease, current_version, request_proxies)
             if result is not None:
                 log.debug(f"Mirror酱 检测结果: {result}")
                 return result
-            return None  # Mirror酱 确认已是最新
+            return None
         except Exception as e:
             if not mirrorchyan_fallback:
                 log.warning(f"Mirror酱 检测失败: {e}")
                 raise
             log.warning(f"Mirror酱 检测失败，回退到 GitHub: {e}")
+            return _check_github(prerelease, current_version, full, request_proxies)
 
-    # GitHub（含 source == "GitHub" 或 Mirror酱 失败的回退）
-    result = _check_github(prerelease, current_version, full, request_proxies)
-    log.debug(f"GitHub 检测结果: {result}")
-    return result
+    if source == UPDATE_SOURCE_GHFAST:
+        result = _check_github_mirror(
+            GHFAST_MIRROR_BASE,
+            prerelease,
+            current_version,
+            full,
+            request_proxies,
+            source_name=UPDATE_SOURCE_GHFAST,
+        )
+        log.debug(f"GhFast 检测结果: {result}")
+        return result
+
+    if source == UPDATE_SOURCE_CUSTOM:
+        result = _check_custom_source(custom_url, prerelease, current_version, full, request_proxies)
+        log.debug(f"Custom 检测结果: {result}")
+        return result
+
+    if source == UPDATE_SOURCE_GITHUB:
+        result = _check_github(prerelease, current_version, full, request_proxies)
+        log.debug(f"GitHub 检测结果: {result}")
+        return result
+
+    raise VersionCheckError(tr("无效的更新源：{source}").format(source=source))
+
+
+def check_for_configured_update(config=None, *, mirrorchyan_fallback: bool = False) -> UpdateInfo | None:
+    """根据配置对象执行版本检测，确保所有入口参数一致。"""
+    if config is None:
+        from module.config import cfg
+        config = cfg
+    return check_for_update(
+        source=getattr(config, "update_source", UPDATE_SOURCE_GITHUB),
+        cdk=getattr(config, "mirrorchyan_cdk", ""),
+        prerelease=bool(getattr(config, "update_prerelease_enable", False)),
+        full=bool(getattr(config, "update_full_enable", True)),
+        mirrorchyan_fallback=mirrorchyan_fallback,
+        custom_url=getattr(config, "custom_update_source", ""),
+    )

@@ -336,3 +336,204 @@ def test_403_rejects_unofficial_latest_redirect(github_api):
     with pytest.raises(version_check.VersionCheckError, match="GitHub API 返回 HTTP 403"):
         version_check._check_github(False, "v2026.11.8")
     assert get.call_count == 2
+
+
+class TestGhFastAndCustomSources:
+    @pytest.fixture(autouse=True)
+    def setup_env(self, monkeypatch):
+        monkeypatch.setattr(version_check, "get_local_version", lambda: "v2026.11.17")
+        monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
+        monkeypatch.setattr(version_check, "get_update_requests_proxy_description", lambda: "")
+
+    def test_ghfast_api_403_uses_mirrored_releases_and_assets(self, monkeypatch):
+        tag = "v2026.12.2"
+        releases = "https://github.com/moesnow/March7thAssistant/releases"
+        assets_html = f'''
+            <li><a href="/moesnow/March7thAssistant/releases/download/{tag}/March7thAssistant_full.7z">完整包</a>
+                <clipboard-copy value="sha256:{'a' * 64}"></clipboard-copy></li>
+            <li><a href="/moesnow/March7thAssistant/releases/download/{tag}/update.7z">更新包</a>
+                <clipboard-copy value="sha256:{'b' * 64}"></clipboard-copy></li>
+        '''
+        get = Mock(side_effect=[
+            Mock(status_code=403),
+            Mock(status_code=302, headers={"Location": f"/https://github.com/moesnow/March7thAssistant/releases/tag/{tag}"}),
+            Mock(status_code=200, text=assets_html),
+        ])
+        monkeypatch.setattr(version_check.requests, "get", get)
+
+        result = version_check.check_for_update("GhFast", prerelease=False, full=True)
+
+        assert result is not None
+        assert result.source == "GhFast"
+        assert result.version == tag
+        assert result.file_name == "March7thAssistant_full.7z"
+        assert result.sha256 == "a" * 64
+        assert result.mirror_base == "https://ghfast.top"
+        assert result.api_base is None
+        assert result.url == f"https://ghfast.top/{releases}/download/{tag}/March7thAssistant_full.7z"
+        assert [c.args[0] for c in get.call_args_list] == [
+            "https://ghfast.top/https://api.github.com/repos/moesnow/March7thAssistant/releases/latest",
+            "https://ghfast.top/https://github.com/moesnow/March7thAssistant/releases/latest",
+            f"https://ghfast.top/https://github.com/moesnow/March7thAssistant/releases/expanded_assets/{tag}",
+        ]
+
+    def test_ghfast_prerelease_falls_back_to_mirrored_latest_when_list_forbidden(self, monkeypatch):
+        tag = "v2026.12.2"
+        get = Mock(side_effect=[
+            Mock(status_code=403),  # mirrored API
+            Mock(status_code=403),  # mirrored /releases
+            Mock(status_code=302, headers={"Location": f"/https://github.com/moesnow/March7thAssistant/releases/tag/{tag}"}),
+        ])
+        monkeypatch.setattr(version_check.requests, "get", get)
+        monkeypatch.setattr(version_check, "get_local_version", lambda: tag)
+
+        assert version_check.check_for_update("GhFast", prerelease=True, full=True) is None
+        assert [c.args[0] for c in get.call_args_list] == [
+            "https://ghfast.top/https://api.github.com/repos/moesnow/March7thAssistant/releases?per_page=1",
+            "https://ghfast.top/https://github.com/moesnow/March7thAssistant/releases",
+            "https://ghfast.top/https://github.com/moesnow/March7thAssistant/releases/latest",
+        ]
+
+    def test_custom_mirror_prefix_rewrites_api_download_url(self, monkeypatch):
+        release = {
+            "tag_name": "v2026.12.2",
+            "body": "新特性",
+            "html_url": "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.2",
+            "assets": [{
+                "name": "March7thAssistant_full.7z",
+                "browser_download_url": "https://github.com/moesnow/March7thAssistant/releases/download/v2026.12.2/March7thAssistant_full.7z",
+                "digest": "sha256:" + "c" * 64,
+            }],
+        }
+        get = Mock(return_value=github_response(release))
+        monkeypatch.setattr(version_check.requests, "get", get)
+
+        result = version_check.check_for_update(
+            "Custom", custom_url="https://mirror.example.com", prerelease=False, full=True,
+        )
+
+        assert result.source == "Custom"
+        assert result.mirror_base == "https://mirror.example.com/"
+        assert result.api_base == "https://mirror.example.com/https://api.github.com/repos/moesnow/March7thAssistant"
+        assert result.url == "https://mirror.example.com/https://github.com/moesnow/March7thAssistant/releases/download/v2026.12.2/March7thAssistant_full.7z"
+        assert result.sha256 == "c" * 64
+        get.assert_called_once_with(
+            "https://mirror.example.com/https://api.github.com/repos/moesnow/March7thAssistant/releases/latest",
+            timeout=10,
+            proxies=None,
+        )
+
+    def test_custom_prefix_with_subpath_and_releases_page_fallback(self, monkeypatch):
+        tag = "v2026.12.2"
+        assets_html = f'''
+            <li><a href="/gh/moesnow/March7thAssistant/releases/download/{tag}/March7thAssistant_full.7z">完整包</a>
+                <clipboard-copy value="sha256:{'d' * 64}"></clipboard-copy></li>
+        '''
+        get = Mock(side_effect=[
+            Mock(status_code=403),
+            Mock(status_code=302, headers={"Location": f"/gh/https://github.com/moesnow/March7thAssistant/releases/tag/{tag}"}),
+            Mock(status_code=200, text=assets_html),
+        ])
+        monkeypatch.setattr(version_check.requests, "get", get)
+
+        result = version_check.check_for_update(
+            "Custom", custom_url="https://mirror.example.com/gh", prerelease=False, full=True,
+        )
+        assert result.source == "Custom"
+        assert result.mirror_base == "https://mirror.example.com/gh/"
+        assert result.url == (
+            "https://mirror.example.com/gh/https://github.com/moesnow/March7thAssistant/"
+            f"releases/download/{tag}/March7thAssistant_full.7z"
+        )
+
+    @pytest.mark.parametrize("bad_url, pattern", [
+        ("", "尚未配置自定义源地址"),
+        ("ghfast.top", "http:// 或 https://"),
+        ("ftp://ghfast.top", "http:// 或 https://"),
+        ("https://bad url.com", "空白字符"),
+        ("https://ghfast.top/?a=1", "查询参数"),
+        ("https://ghfast.top/#frag", "锚点"),
+        ("https://ghfast.top/?url={url}", "占位符"),
+        ("https://ghfast.top/https://github.com/moesnow/March7thAssistant", "镜像 URL 前缀"),
+        ("https://cdn.example.com/March7thAssistant_full.7z", "镜像 URL 前缀"),
+    ])
+    def test_custom_invalid_prefix_raises_without_github_fallback(self, monkeypatch, bad_url, pattern):
+        monkeypatch.setattr(version_check, "_check_github", Mock(side_effect=AssertionError("unexpected GitHub")))
+        with pytest.raises(version_check.VersionCheckError, match=pattern):
+            version_check.check_for_update("Custom", custom_url=bad_url)
+
+    def test_mirrorchyan_without_fallback_raises_on_missing_cdk_or_failure(self, monkeypatch):
+        monkeypatch.setattr(version_check, "_check_github", Mock(side_effect=AssertionError("unexpected GitHub")))
+        with pytest.raises(version_check.VersionCheckError, match="CDK"):
+            version_check.check_for_update("MirrorChyan", cdk="", mirrorchyan_fallback=False)
+
+        monkeypatch.setattr(version_check, "_check_mirrorchyan", Mock(side_effect=version_check.VersionCheckError("boom")))
+        with pytest.raises(version_check.VersionCheckError, match="boom"):
+            version_check.check_for_update("MirrorChyan", cdk="abc", mirrorchyan_fallback=False)
+
+
+class TestTestCustomUpdateSource:
+    @pytest.mark.parametrize("bad_url", ["", "ghfast.top", "https://ghfast.top/?a=1", "ftp://bad.example.com"])
+    def test_empty_and_invalid_urls(self, bad_url):
+        res = version_check.test_custom_update_source(bad_url)
+        assert res.ok is False
+
+    def test_success_with_head_and_range_fallback(self, monkeypatch):
+        monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
+        release = {
+            "tag_name": "v2026.12.2",
+            "assets": [{
+                "name": "March7thAssistant_full.7z",
+                "browser_download_url": "https://github.com/moesnow/March7thAssistant/releases/download/v2026.12.2/March7thAssistant_full.7z",
+            }],
+        }
+        stream_resp = Mock(status_code=206)
+        stream_resp.__enter__ = Mock(return_value=stream_resp)
+        stream_resp.__exit__ = Mock(return_value=False)
+
+        monkeypatch.setattr(version_check.requests, "get", Mock(side_effect=[
+            github_response(release),
+            github_response(release),
+            stream_resp,
+        ]))
+        monkeypatch.setattr(version_check.requests, "head", Mock(side_effect=[
+            Mock(status_code=200),
+            Mock(status_code=405),
+        ]))
+
+        res1 = version_check.test_custom_update_source("https://mirror.example.com/")
+        assert res1.ok is True
+        assert res1.version == "v2026.12.2"
+        assert "v2026.12.2" in res1.message
+
+        res2 = version_check.test_custom_update_source("https://mirror.example.com")
+        assert res2.ok is True
+        assert res2.version == "v2026.12.2"
+
+    def test_unreachable_download_url_reports_failure(self, monkeypatch):
+        monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
+        release = {
+            "tag_name": "v2026.12.2",
+            "assets": [{
+                "name": "March7thAssistant_full.7z",
+                "browser_download_url": "https://github.com/moesnow/March7thAssistant/releases/download/v2026.12.2/March7thAssistant_full.7z",
+            }],
+        }
+        monkeypatch.setattr(version_check.requests, "get", Mock(return_value=github_response(release)))
+        monkeypatch.setattr(version_check.requests, "head", Mock(return_value=Mock(status_code=404)))
+
+        res = version_check.test_custom_update_source("https://mirror.example.com/")
+        assert res.ok is False
+        assert "404" in res.message
+
+    def test_404_from_non_proxy_mirror_explains_reason(self, monkeypatch):
+        monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
+        monkeypatch.setattr(version_check.requests, "get", Mock(side_effect=[
+            Mock(status_code=404),
+            Mock(status_code=404),
+        ]))
+
+        res = version_check.test_custom_update_source("https://mirrors.tuna.tsinghua.edu.cn/")
+        assert res.ok is False
+        assert "HTTP 404" in res.message
+        assert "GitHub Releases" in res.message

@@ -203,3 +203,21 @@ def test_redirect_without_ref_and_wrong_tag_document_are_rejected(network):
     with pytest.raises(RuntimeError):
         changelog.fetch_changelog('v2026.10.16')
     assert not changelog._CACHE
+
+
+def test_mirror_base_uses_mirrored_raw_changelog(network):
+    raw = response()
+    raw.iter_content.return_value = [NETWORK_DOCUMENT.encode()]
+    network.return_value = raw
+
+    result = changelog.fetch_changelog(
+        'v2026.10.16',
+        preferred_base=None,
+        mirror_base='https://ghfast.top',
+    )
+    assert result == NETWORK_DOCUMENT
+    expected_url = (
+        'https://ghfast.top/https://raw.githubusercontent.com/'
+        'moesnow/March7thAssistant/v2026.10.16/assets/docs/Changelog.md'
+    )
+    assert network.call_args.args == (expected_url,)

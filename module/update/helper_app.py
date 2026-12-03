@@ -414,11 +414,19 @@ class NativeUpdaterWindow:
                         cdk = getattr(cfg, "mirrorchyan_cdk", "")
                         prerelease = bool(getattr(cfg, "update_prerelease_enable", False))
                         full = bool(getattr(cfg, "update_full_enable", True))
+                        custom_url = getattr(cfg, "custom_update_source", "")
                     except Exception:
-                        source, cdk, prerelease, full = "GitHub", "", False, True
+                        source, cdk, prerelease, full, custom_url = "GitHub", "", False, True, ""
 
                     try:
-                        info = check_for_update(source, cdk, prerelease, full)
+                        info = check_for_update(
+                            source,
+                            cdk,
+                            prerelease,
+                            full,
+                            False,
+                            custom_url,
+                        )
                     except Exception as e:
                         self._log("warning", f"版本检测失败: {e}")
                         # 检测中途无法中断，用户已请求取消时直接收尾，不再弹失败提示

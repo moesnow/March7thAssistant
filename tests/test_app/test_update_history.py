@@ -30,7 +30,7 @@ def pump_until(qapp, predicate):
 @pytest.fixture
 def update_env(qapp, monkeypatch):
     config = Mock(update_source='GitHub', mirrorchyan_cdk='', update_prerelease_enable=False,
-                  update_full_enable=False, version='v1.0', check_update=True)
+                  update_full_enable=False, custom_update_source='', version='v1.0', check_update=True)
     monkeypatch.setattr(check_update, 'cfg', config)
     info = UpdateInfo('GitHub', 'https://example.com/update.7z', 'update.7z', 'v3.0',
                       release_note='- 最新发布说明', html_url='https://example.com/release')
@@ -95,32 +95,30 @@ def test_silent_check_does_not_fetch_history(monkeypatch, update_env):
     assert not hasattr(parent, '_update_notes_threads')
 
 
-def test_mirror_version_mismatch_does_not_offer_wrong_package(monkeypatch, update_env):
-    parent, config, info = update_env
+def test_mirrorchyan_source_uses_mirror_card_and_disables_github_card(monkeypatch, update_env):
+    parent, config, _ = update_env
     config.update_source = 'MirrorChyan'
     config.mirrorchyan_cdk = 'test'
-    mirror = UpdateInfo('MirrorChyan', 'https://example.com/old.zip', 'old.zip', 'v2.0')
-    monkeypatch.setattr(check_update, 'check_for_update', Mock(side_effect=[info, mirror]))
+    mirror = UpdateInfo('MirrorChyan', 'https://example.com/mirror.zip', 'mirror.zip', 'v3.0',
+                        release_note='- Mirror 更新说明')
+    check_mock = Mock(return_value=mirror)
+    monkeypatch.setattr(check_update, 'check_for_update', check_mock)
     thread = check_update.UpdateThread(5, False)
     statuses = []
     thread.updateSignal.connect(statuses.append)
     thread.run()
     assert statuses == [check_update.UpdateStatus.UPDATE_AVAILABLE]
-    assert thread.mirror_version_mismatch
-    assert not thread.mirrorchyan_assert_url
-    assert thread.github_assert_url == info.url
+    assert check_mock.call_count == 1
+    assert thread.mirrorchyan_assert_url == mirror.url
+    assert not thread.github_assert_url
 
-
-    # 再走一次真实弹窗入口，检查不同版本的卡片和按钮都禁用。
-    monkeypatch.setattr(check_update, 'check_for_update', Mock(side_effect=[info, mirror]))
+    # 再走一次真实弹窗入口，检查仅开启 MirrorChyan 卡片、禁用 GitHub 卡片。
     monkeypatch.setattr(check_update, 'fetch_changelog', Mock(return_value=''))
     seen = []
     def inspect(dlg):
-        card = dlg.mirrorchyanUpdateCard
-        assert not card.isEnabled() and not card.button.isEnabled()
-        assert dlg.githubUpdateCard.isEnabled()
-        assert card.contentLabel.text() == check_update.tr("该渠道版本与目标版本不一致，请稍后重试")
-        assert "QPushButton:disabled" in card.button.styleSheet()
+        assert dlg.mirrorchyanUpdateCard.isEnabled()
+        assert not dlg.githubUpdateCard.isEnabled() and not dlg.githubUpdateCard.button.isEnabled()
+        assert dlg.githubUpdateCard.contentLabel.text() == check_update.tr("当前更新源为 Mirror 酱，如需使用其他更新源请在设置中切换")
         seen.append(True)
         dlg.done(0)
         return False

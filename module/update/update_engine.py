@@ -202,6 +202,8 @@ class UpdateEngine:
         cdk: str = "",
         prerelease: bool = False,
         full: bool = True,
+        mirrorchyan_fallback: bool = False,
+        custom_url: str = "",
     ) -> str | None:
         """检测更新并自动设置更新包信息。
 
@@ -209,7 +211,14 @@ class UpdateEngine:
         """
         self._log("info", "开始检测更新")
         try:
-            info = check_for_update(source, cdk, prerelease, full)
+            info = check_for_update(
+                source,
+                cdk,
+                prerelease,
+                full,
+                mirrorchyan_fallback=mirrorchyan_fallback,
+                custom_url=custom_url,
+            )
         except Exception as e:
             self._log("error", f"检测更新失败: {e}")
             raise UpdateError(tr("检测更新失败")) from e
@@ -476,7 +485,23 @@ class UpdateEngine:
         self._check_cancelled()
 
         if not self.download_url or not self.file_name:
-            if not self.check_and_set_update():
+            try:
+                from module.config import cfg
+                source = getattr(cfg, "update_source", "GitHub")
+                cdk = getattr(cfg, "mirrorchyan_cdk", "")
+                prerelease = bool(getattr(cfg, "update_prerelease_enable", False))
+                full = bool(getattr(cfg, "update_full_enable", True))
+                custom_url = getattr(cfg, "custom_update_source", "")
+            except Exception:
+                source, cdk, prerelease, full, custom_url = "GitHub", "", False, True, ""
+            if not self.check_and_set_update(
+                source=source,
+                cdk=cdk,
+                prerelease=prerelease,
+                full=full,
+                mirrorchyan_fallback=False,
+                custom_url=custom_url,
+            ):
                 return False
 
         self._require_package()

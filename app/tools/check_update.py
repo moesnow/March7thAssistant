@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from urllib.parse import quote
 
 import markdown
 from PySide6.QtCore import Qt, QCoreApplication, QThread, QUrl, Signal, Slot
@@ -9,7 +10,7 @@ from qfluentwidgets import InfoBar, InfoBarPosition
 
 from module.config import cfg
 from module.localization import tr
-from module.update.version_check import check_for_update
+from module.update.version_check import GITHUB_REPO, UPDATE_SOURCE_MIRRORCHYAN, check_for_update
 from module.update.changelog import (ChangelogCancelled, clean_release_body,
                                      collect_update_notes, fetch_changelog)
 from module.logger import log
@@ -33,12 +34,14 @@ class UpdateNotesThread(QThread):
     loaded = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, current, target, latest_note, api_base, prerelease, timeout, parent=None):
+    def __init__(self, current, target, latest_note, api_base, prerelease, timeout, parent=None,
+                 *, mirror_base: str = ""):
         super().__init__(parent)
         self.current = current
         self.target = target
         self.latest_note = latest_note
         self.api_base = api_base
+        self.mirror_base = mirror_base
         self.prerelease = prerelease
         self.timeout = timeout
 
@@ -47,8 +50,8 @@ class UpdateNotesThread(QThread):
             if Version(self.current, strict=True) >= Version(self.target, strict=True):
                 raise ValueError("更新记录区间无效")
             document = fetch_changelog(
-                self.target, preferred_base=self.api_base, timeout=self.timeout,
-                cancelled=self.isInterruptionRequested,
+                self.target, preferred_base=self.api_base, mirror_base=self.mirror_base,
+                timeout=self.timeout, cancelled=self.isInterruptionRequested,
             )
             result = collect_update_notes(document, self.current, self.target,
                                           self.latest_note, self.prerelease)
@@ -90,6 +93,8 @@ class UpdateThread(QThread):
         self.current_version = ""
         self.latest_note = ""
         self.api_base = ""
+        self.mirror_base = ""
+        self.source = ""
         self.prerelease = False
         self.mirror_version_mismatch = False
 
@@ -98,52 +103,47 @@ class UpdateThread(QThread):
             source = cfg.update_source
             cdk = cfg.mirrorchyan_cdk
             prerelease = cfg.update_prerelease_enable
+            custom_url = getattr(cfg, "custom_update_source", "")
             self.current_version = cfg.version
             self.prerelease = prerelease
-            full = cfg.update_full_enable or source == "MirrorChyan"
+            full = cfg.update_full_enable or source == UPDATE_SOURCE_MIRRORCHYAN
 
-            # 始终先请求 GitHub，获取 html_url、更新日志等信息
-            github_info = check_for_update("GitHub", prerelease=prerelease, full=full)
+            info = check_for_update(
+                source=source,
+                cdk=cdk,
+                prerelease=prerelease,
+                full=full,
+                mirrorchyan_fallback=False,
+                custom_url=custom_url,
+            )
 
-            # 如果用户配置了 Mirror酱，再请求 Mirror酱
-            if source == "MirrorChyan" and cdk:
-                try:
-                    mirror_info = check_for_update("MirrorChyan", cdk, prerelease, full=full, mirrorchyan_fallback=False)
-                except Exception as e:
-                    # Mirror酱 请求失败，直接报错，不回落到 GitHub
-                    self.error_msg = str(e)
-                    self.updateSignal.emit(UpdateStatus.FAILURE)
-                    return
-
-                if github_info is None:
-                    self.updateSignal.emit(UpdateStatus.SUCCESS)
-                    return
-
-                if mirror_info is None:
-                    # Mirror酱 认为已是最新版本，以 Mirror酱 为准
-                    self.updateSignal.emit(UpdateStatus.SUCCESS)
-                    return
-
-                if Version(mirror_info.version) == Version(github_info.version):
-                    self.mirrorchyan_assert_url = mirror_info.url
-                    self.mirrorchyan_assert_name = mirror_info.file_name
-                    self.mirrorchyan_assert_sha256 = mirror_info.sha256
-                else:
-                    self.mirror_version_mismatch = True
-
-            if github_info is None:
+            if info is None:
                 self.updateSignal.emit(UpdateStatus.SUCCESS)
                 return
 
-            self.github_assert_url = github_info.url
-            self.github_assert_name = github_info.file_name
-            self.github_assert_sha256 = github_info.sha256
-            self.html_url = github_info.html_url
-            self.version = github_info.version
-            self.latest_note = github_info.release_note or ""
-            self.api_base = github_info.api_base
+            self.source = info.source
+            self.version = info.version
+            self.latest_note = info.release_note or ""
+            self.api_base = info.api_base
+            self.mirror_base = getattr(info, "mirror_base", "") or ""
+            tag = quote(info.version, safe="")
+            self.html_url = info.html_url or f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}"
 
-            # 构建更新日志（始终使用 GitHub 的 release notes）
+            if info.source == UPDATE_SOURCE_MIRRORCHYAN:
+                self.mirrorchyan_assert_url = info.url
+                self.mirrorchyan_assert_name = info.file_name
+                self.mirrorchyan_assert_sha256 = info.sha256
+                self.github_assert_url = ""
+                self.github_assert_name = ""
+                self.github_assert_sha256 = ""
+            else:
+                self.github_assert_url = info.url
+                self.github_assert_name = info.file_name
+                self.github_assert_sha256 = info.sha256
+                self.mirrorchyan_assert_url = ""
+                self.mirrorchyan_assert_name = ""
+                self.mirrorchyan_assert_sha256 = ""
+
             raw_note = self.latest_note
             clean_note = _parse_release_body(raw_note)
             self.title = tr("发现新版本")
@@ -202,6 +202,15 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
             )
             message_box.prepareHistory(update_thread.current_version, update_thread.version,
                                        update_thread.latest_note)
+            if update_thread.source == "GhFast":
+                message_box.githubUpdateCard.setTitle(tr("ghfast.top源"))
+                message_box.githubUpdateCard.setContent(tr("通过 ghfast.top 镜像下载并更新"))
+            elif update_thread.source == "Custom":
+                message_box.githubUpdateCard.setTitle(tr("自定义源"))
+                message_box.githubUpdateCard.setContent(tr("通过自定义源下载并更新"))
+            elif update_thread.source == UPDATE_SOURCE_MIRRORCHYAN:
+                message_box.githubUpdateCard.setContent(tr("当前更新源为 Mirror 酱，如需使用其他更新源请在设置中切换"))
+                message_box.githubUpdateCard.setEnabled(False)
             if update_thread.mirror_version_mismatch:
                 message_box.mirrorchyanUpdateCard.setContent(tr("该渠道版本与目标版本不一致，请稍后重试"))
                 message_box.mirrorchyanUpdateCard.setEnabled(False)
@@ -209,6 +218,7 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
             notes_thread = UpdateNotesThread(
                 update_thread.current_version, update_thread.version, update_thread.latest_note,
                 update_thread.api_base, update_thread.prerelease, timeout, main_window,
+                mirror_base=update_thread.mirror_base,
             )
             # 强引用保留到线程结束，关闭弹窗只取消请求，不提前销毁运行中的 QThread。
             if not hasattr(main_window, "_update_notes_threads"):
@@ -285,7 +295,7 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
 
             InfoBar.warning(
                 title=tr("检测更新失败(╥╯﹏╰╥)"),
-                content=getattr(self, "update_thread", None) and self.update_thread.error_msg or "",
+                content=update_thread.error_msg or "",
                 orient=Qt.Orientation.Horizontal,
                 isClosable=True,
                 position=InfoBarPosition.TOP,

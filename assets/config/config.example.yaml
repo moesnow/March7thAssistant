@@ -550,7 +550,8 @@ update_prerelease_enable: false # 是否加入预览版更新渠道。true 加�
 update_full_enable: true # 更新时是否下载完整包。true 下载，false 不下载。
 auto_update: false
 
-update_source: GitHub # 更新源，可选值："GitHub"（海外源）, "MirrorChyan"（Mirror 酱）
+update_source: GitHub # 更新源，可选值："GitHub"（海外源）, "GhFast"（ghfast.top源）, "MirrorChyan"（Mirror 酱）, "Custom"（自定义源）
+custom_update_source: "" # 自定义源地址，只填写镜像 URL 前缀，例如 https://ghfast.top/。
 mirrorchyan_cdk: "" # MirrorChyan CDK
 update_download_proxy: "" # 更新下载代理，留空则使用系统代理。支持 http://127.0.0.1:7890 和 socks5://127.0.0.1:1080，仅在下载更新文件时生效，且优先于系统代理。
 github_token: "" # GitHub API 认证 Token，选填。留空时读取 GITHUB_TOKEN 环境变量。

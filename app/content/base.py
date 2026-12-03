@@ -84,7 +84,9 @@ class PageHost(QObject):
         for item in self._items:
             if keys.intersection(item.keys):
                 refresh_card(item, self)
-        if keys.intersection({"control_backend", "cloud_game_enable", "ui_profile", "adb_game_client", "currencywars_strategy", "unknowable_mode"}):
+        if keys.intersection({"control_backend", "cloud_game_enable", "ui_profile",
+                              "adb_game_client", "currencywars_strategy", "unknowable_mode",
+                              "update_source"}):
             self.refresh_visibility()
             if self.page_id == "run_mode":
                 self.adbStatusCard.refresh()
@@ -97,10 +99,20 @@ class PageHost(QObject):
         visibility = Visibility.read(cfg)
         visible = frozenset(item.id for item in self._items if visibility.setting(item))
         if self._visible != visible:
+            parents = set()
             for item in self._items:
                 card = card_for(item, self)
                 if card is not None:
                     card.setVisible(item.id in visible)
+                    parent = card.parentWidget()
+                    while parent is not None and parent is not self.card_parent:
+                        if isinstance(parent, ExpandSettingCard):
+                            parents.add(parent)
+                            break
+                        parent = parent.parentWidget()
+            for container in parents:
+                container.viewLayout.activate()
+                container._adjustViewSize()
             self._visible = visible
             self.visibilityChanged.emit()
 

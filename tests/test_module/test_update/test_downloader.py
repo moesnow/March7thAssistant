@@ -96,3 +96,36 @@ class TestBuildChecksumMismatchDetail:
         result = build_checksum_mismatch_detail("abc123", "def456")
         assert "abc123" in result
         assert "def456" in result
+
+
+class TestDownloadInfoLog:
+    def test_download_logs_actual_url_at_info_level(self, tmp_path, monkeypatch):
+        from module.update import downloader as dl_mod
+
+        monkeypatch.setattr(dl_mod, "get_update_download_requests_proxies", lambda: None)
+        monkeypatch.setattr(dl_mod, "get_update_requests_proxy_description", lambda: None)
+        monkeypatch.setattr(dl_mod, "get_update_download_aria2_args", lambda: [])
+        monkeypatch.setattr(dl_mod, "get_update_aria2_proxy_description", lambda: None)
+
+        url = "https://ghfast.top/https://github.com/moesnow/March7thAssistant/releases/download/v2026.12.2/update.7z"
+        logs = []
+        d = dl_mod.Downloader(
+            url=url,
+            dest_path=str(tmp_path / "update.7z"),
+            file_name="update.7z",
+            log_fn=lambda level, msg: logs.append((level, msg)),
+        )
+        monkeypatch.setattr(d, "_download_with_requests", lambda proxies: None)
+        d.download()
+
+        info_messages = [msg for level, msg in logs if level == "info"]
+        assert any(url in msg for msg in info_messages)
+
+    def test_redact_download_url_hides_sensitive_query_only(self):
+        from module.update.downloader import redact_download_url
+
+        ghfast_url = "https://ghfast.top/https://github.com/moesnow/March7thAssistant/releases/download/v2026.12.2/app.7z"
+        assert redact_download_url(ghfast_url) == ghfast_url
+        redacted = redact_download_url("https://mirrorchyan.com/dl?cdk=secret123&file=app.zip")
+        assert "secret123" not in redacted
+        assert "cdk=%2A%2A%2A" in redacted or "cdk=***" in redacted

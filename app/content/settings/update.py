@@ -2,7 +2,7 @@ from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import MessageBox
 from app.common.icon import UiIcon
 from app.card.switchsettingcard1 import SwitchSettingCard1
-from app.card.pushsettingcard1 import PushSettingCardMirrorchyan, PushSettingCardStr
+from app.card.pushsettingcard1 import PushSettingCardCustomUpdateSource, PushSettingCardMirrorchyan, PushSettingCardStr
 from app.card.expandable_switch_setting_card import ExpandableComboBoxSettingCardUpdateSource
 from app.common.mascot import Mascot
 from app.components.mascot_dialog import add_mascot
@@ -40,7 +40,12 @@ def build(host):
         tr('更新源'),
         host.window,
         "",
-        texts={tr('海外源'): 'GitHub', tr('Mirror 酱'): 'MirrorChyan'},
+        texts={
+            tr('海外源'): 'GitHub',
+            tr('ghfast.top源'): 'GhFast',
+            tr('Mirror 酱'): 'MirrorChyan',
+            tr('自定义源'): 'Custom',
+        },
         secondary_configname="update_prerelease_enable",
         secondary_texts={tr('正式版'): False, tr('公测版'): True},
         parent=host.card_parent,
@@ -83,7 +88,20 @@ def build(host):
         "mirrorchyan_cdk",
         parent=host.card_parent,
     )
+    host.customUpdateSourceCard = PushSettingCardCustomUpdateSource(
+        tr('修改'),
+        UiIcon.CLOUD_SYNC,
+        tr("自定义源地址"),
+        "custom_update_source",
+        parent=host.card_parent,
+    )
     host.checkUpdateCard.switchButton.checkedChanged.connect(confirm_updates)
     return host.finish("update", (
-        ("updateSourceCard", ('checkUpdateCard', 'updateFullEnableCard', 'updateDownloadProxyCard', 'githubTokenCard')),
+        ("updateSourceCard", (
+            'customUpdateSourceCard',
+            'checkUpdateCard',
+            'updateFullEnableCard',
+            'updateDownloadProxyCard',
+            'githubTokenCard',
+        )),
     ))

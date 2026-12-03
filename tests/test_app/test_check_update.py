@@ -112,8 +112,9 @@ class TestUpdateStatus:
 
 @pytest.mark.parametrize("recovered", [True, False])
 def test_public_beta_empty_response_reports_correct_gui_status(monkeypatch, recovered):
-    config = Mock(update_source="MirrorChyan", mirrorchyan_cdk="test",
-                  update_prerelease_enable=True, update_full_enable=True, version="v2026.10.16")
+    config = Mock(update_source="GitHub", mirrorchyan_cdk="test",
+                  update_prerelease_enable=True, update_full_enable=True,
+                  custom_update_source="", version="v2026.10.16")
     monkeypatch.setattr(check_update, "cfg", config)
     monkeypatch.setattr(version_check, "get_local_version", lambda: config.version)
     monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
@@ -125,9 +126,7 @@ def test_public_beta_empty_response_reports_correct_gui_status(monkeypatch, reco
     get = Mock(side_effect=[Mock(status_code=200, json=Mock(return_value=[])),
                             Mock(status_code=200, json=Mock(return_value=[release] if recovered else []))])
     monkeypatch.setattr(version_check.requests, "get", get)
-    mirror = Mock(return_value=version_check.UpdateInfo(
-        "MirrorChyan", "https://example.com/mirror.zip", "mirror.zip", release["tag_name"],
-    ))
+    mirror = Mock()
     monkeypatch.setattr(version_check, "_check_mirrorchyan", mirror)
     thread = check_update.UpdateThread(5, False)
     statuses = []
@@ -136,21 +135,20 @@ def test_public_beta_empty_response_reports_correct_gui_status(monkeypatch, reco
     thread.run()
 
     assert get.call_count == 2
+    mirror.assert_not_called()
     if recovered:
         assert statuses == [UpdateStatus.UPDATE_AVAILABLE]
         assert thread.version == release["tag_name"]
         assert thread.title == check_update.tr("发现新版本")
-        assert thread.mirrorchyan_assert_url == "https://example.com/mirror.zip"
-        mirror.assert_called_once()
+        assert thread.github_assert_url == "https://example.com/app_full.zip"
     else:
         assert statuses == [UpdateStatus.FAILURE]
         assert "更新接口未返回有效版本信息" in thread.error_msg
-        mirror.assert_not_called()
 
 
 def test_gui_reports_api_403_when_releases_page_is_unavailable(monkeypatch):
     config = Mock(update_source="GitHub", mirrorchyan_cdk="", update_prerelease_enable=False,
-                  update_full_enable=True, version="v2026.11.8")
+                  update_full_enable=True, custom_update_source="", version="v2026.11.8")
     monkeypatch.setattr(check_update, "cfg", config)
     monkeypatch.setattr(version_check, "get_local_version", lambda: config.version)
     monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
@@ -169,3 +167,74 @@ def test_gui_reports_api_403_when_releases_page_is_unavailable(monkeypatch):
     assert "HTTP 403" in thread.error_msg
     assert "HTTP 503" in thread.error_msg
     assert get.call_count == 2
+
+
+def test_gui_mirrorchyan_source_does_not_call_github(monkeypatch):
+    config = Mock(update_source="MirrorChyan", mirrorchyan_cdk="my-cdk",
+                  update_prerelease_enable=False, update_full_enable=False,
+                  custom_update_source="", version="v2026.10.16")
+    monkeypatch.setattr(check_update, "cfg", config)
+    monkeypatch.setattr(version_check, "get_local_version", lambda: config.version)
+    monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
+    monkeypatch.setattr(version_check, "get_update_requests_proxy_description", lambda: "")
+    github_mock = Mock(side_effect=AssertionError("unexpected GitHub check"))
+    monkeypatch.setattr(version_check, "_check_github", github_mock)
+    mirror_info = version_check.UpdateInfo(
+        "MirrorChyan", "https://mirrorchyan.com/dl/app.zip", "app.zip", "v2026.12.2",
+        release_note="Mirror 更新说明",
+    )
+    mirror_mock = Mock(return_value=mirror_info)
+    monkeypatch.setattr(version_check, "_check_mirrorchyan", mirror_mock)
+
+    thread = check_update.UpdateThread(5, False)
+    statuses = []
+    thread.updateSignal.connect(statuses.append)
+    thread.run()
+
+    assert statuses == [UpdateStatus.UPDATE_AVAILABLE]
+    assert thread.source == "MirrorChyan"
+    assert thread.mirrorchyan_assert_url == "https://mirrorchyan.com/dl/app.zip"
+    assert thread.github_assert_url == ""
+    assert thread.html_url == "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.2"
+    github_mock.assert_not_called()
+    mirror_mock.assert_called_once()
+
+
+@pytest.mark.parametrize("source, custom_url, expected_mirror", [
+    ("GhFast", "", "https://ghfast.top"),
+    ("Custom", "https://my-mirror.example.com", "https://my-mirror.example.com/"),
+])
+def test_gui_ghfast_and_custom_source_only_query_configured_source(monkeypatch, source, custom_url, expected_mirror):
+    config = Mock(update_source=source, mirrorchyan_cdk="", update_prerelease_enable=False,
+                  update_full_enable=True, custom_update_source=custom_url, version="v2026.10.16")
+    monkeypatch.setattr(check_update, "cfg", config)
+    monkeypatch.setattr(version_check, "get_local_version", lambda: config.version)
+    monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
+    monkeypatch.setattr(version_check, "get_update_requests_proxy_description", lambda: "")
+    monkeypatch.setattr(version_check, "_check_github", Mock(side_effect=AssertionError("unexpected GitHub check")))
+
+    seen_calls = []
+
+    def fake_mirror(mirror_base, prerelease, current_version, full, proxies, *, source_name):
+        seen_calls.append((mirror_base, source_name))
+        return version_check.UpdateInfo(
+            source_name,
+            f"{mirror_base}/https://github.com/moesnow/March7thAssistant/releases/download/v2026.12.2/March7thAssistant_full.7z",
+            "March7thAssistant_full.7z",
+            "v2026.12.2",
+            html_url="https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.2",
+            api_base=None,
+            mirror_base=mirror_base,
+        )
+
+    monkeypatch.setattr(version_check, "_check_github_mirror", fake_mirror)
+    thread = check_update.UpdateThread(5, False)
+    statuses = []
+    thread.updateSignal.connect(statuses.append)
+    thread.run()
+
+    assert statuses == [UpdateStatus.UPDATE_AVAILABLE]
+    assert seen_calls == [(expected_mirror, source)]
+    assert thread.source == source
+    assert thread.mirror_base == expected_mirror
+    assert thread.github_assert_url.startswith(expected_mirror + "/")

@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 from typing import Callable
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qsl, unquote, urlencode, urlparse, urlsplit, urlunsplit
 
 import requests
 
@@ -60,6 +60,23 @@ def normalize_sha256(value: str | None) -> str:
         normalized = digest.strip()
 
     return normalized if re.fullmatch(r"[0-9a-f]{64}", normalized) else ""
+
+
+_SENSITIVE_QUERY_KEYS = frozenset({"cdk", "token", "key", "secret", "signature", "sig"})
+
+
+def redact_download_url(url: str) -> str:
+    """脱敏下载链接中可能包含鉴权信息的 query 参数，其余原样展示。"""
+    if not url:
+        return ""
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    redacted_items = [
+        (k, "***" if k.lower() in _SENSITIVE_QUERY_KEYS else v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+    ]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(redacted_items), parts.fragment))
 
 
 def build_download_error_message(error: Exception) -> str:
@@ -197,7 +214,7 @@ class Downloader:
         aria2_args = get_update_download_aria2_args()
         aria2_proxy_desc = get_update_aria2_proxy_description()
 
-        self._log("info", "开始下载更新包")
+        self._log("info", f"开始下载更新包，下载地址: {redact_download_url(self.url)}")
         if request_proxy_desc:
             self._log("info", f"更新下载使用代理: {request_proxy_desc}")
         try:
@@ -555,7 +572,7 @@ class Downloader:
 
     def _download_with_aria2(self, proxy_args: list[str]) -> None:
         self._cancel_check()
-        self._log("info", "正在使用 aria2 下载更新包")
+        self._log("info", f"正在使用 aria2 下载更新包，下载地址: {redact_download_url(self.url)}")
 
         command = [
             self.aria2_path,

@@ -1,4 +1,4 @@
-from PySide6.QtCore import QEasingCurve, QEvent, Qt, QUrl, QSize, QVariantAnimation, Signal, Slot
+from PySide6.QtCore import QEasingCurve, QEvent, Qt, QThread, QUrl, QSize, QVariantAnimation, Signal, Slot
 from PySide6.QtWidgets import QLabel, QHBoxLayout, QVBoxLayout, QToolButton, QCompleter, QSizePolicy, QWidget
 from PySide6.QtGui import QPixmap, QDesktopServices, QFont
 from qfluentwidgets import (MessageBox, LineEdit, ComboBox, EditableComboBox, DateTimeEdit,
@@ -26,6 +26,7 @@ import base64
 import html
 import markdown
 from module.update.changelog import VersionNote, changelog_url, clean_release_body
+from module.update.version_check import VersionCheckError, normalize_custom_update_source, test_custom_update_source
 
 
 def _cleanup_infobars(widget):
@@ -692,6 +693,162 @@ class MessageBoxEdit(MessageBox):
 
     def getText(self):
         return self.lineEdit.text()
+
+
+class _CustomSourceTestThread(QThread):
+    testFinished = Signal(object)
+
+    def __init__(self, url: str, parent=None):
+        super().__init__(parent)
+        self.url = url
+
+    def run(self):
+        result = test_custom_update_source(
+            self.url,
+            prerelease=bool(cfg.get_value("update_prerelease_enable")),
+            full=bool(cfg.get_value("update_full_enable")),
+        )
+        self.testFinished.emit(result)
+
+
+class MessageBoxCustomUpdateSource(MessageBox):
+    def __init__(self, title: str, content: str, parent=None):
+        super().__init__(title, "", parent)
+
+        self.textLayout.removeWidget(self.contentLabel)
+        self.contentLabel.clear()
+        self.contentLabel.hide()
+
+        self.yesButton.setText(tr('确认'))
+        self.cancelButton.setText(tr('取消'))
+
+        # qfluentwidgets.MessageBox.__init__ 会按空 content 对 widget 调用 setFixedSize，
+        # 必须解除高度上限锁并设置合适的宽度范围，避免标题/提示/状态文本被纵向裁切。
+        self.widget.setMinimumSize(520, 0)
+        self.widget.setMaximumSize(560, 16777215)
+        self.buttonGroup.setMinimumWidth(520)
+
+        self.titleLabel.setMinimumHeight(max(30, self.titleLabel.fontMetrics().height() + 8))
+        self.titleLabel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.hintLabel = BodyLabel(
+            tr("请填写支持 GitHub 加速代理的 URL 前缀（必须以 http:// 或 https:// 开头，例如 https://ghfast.top/、https://gh-proxy.com/）"),
+            self,
+        )
+        self.hintLabel.setWordWrap(True)
+        self.hintLabel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.textLayout.addWidget(self.hintLabel)
+
+        input_row = QHBoxLayout()
+        self.lineEdit = LineEdit(self)
+        self.lineEdit.setPlaceholderText("https://ghfast.top/")
+        self.lineEdit.setText(content)
+        self.testButton = PushButton(tr("测试连接"), self)
+        self.testButton.clicked.connect(self._on_test_clicked)
+        input_row.addWidget(self.lineEdit, 1)
+        input_row.addWidget(self.testButton)
+        self.textLayout.addLayout(input_row)
+
+        self.statusLabel = BodyLabel("", self)
+        self.statusLabel.setWordWrap(True)
+        self.statusLabel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.statusLabel.hide()
+        self.textLayout.addWidget(self.statusLabel)
+
+        self._test_thread = None
+        self.destroyed.connect(self._cleanup_test_thread)
+        self._adjust_dialog_size()
+
+    def _adjust_dialog_size(self):
+        margins = self.textLayout.contentsMargins()
+        content_width = max(472, self.widget.minimumWidth() - margins.left() - margins.right())
+        self.titleLabel.setMinimumHeight(max(30, self.titleLabel.fontMetrics().height() + 8))
+        self.hintLabel.setMinimumHeight(
+            max(self.hintLabel.heightForWidth(content_width), self.hintLabel.fontMetrics().height() + 4) + 4
+        )
+        if self.statusLabel.isVisible() and self.statusLabel.text():
+            self.statusLabel.setMinimumHeight(
+                max(self.statusLabel.heightForWidth(content_width), self.statusLabel.fontMetrics().height() + 4) + 4
+            )
+        else:
+            self.statusLabel.setMinimumHeight(0)
+        self.textLayout.activate()
+        self.vBoxLayout.activate()
+        self.widget.adjustSize()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._adjust_dialog_size()
+
+    def _cleanup_test_thread(self):
+        thread = self._test_thread
+        if thread is not None:
+            if thread.isRunning():
+                thread.wait(11000)
+            thread.deleteLater()
+            self._test_thread = None
+
+    def _set_status(self, text: str, *, ok: bool | None = None):
+        if not text:
+            self.statusLabel.hide()
+            self.statusLabel.setText("")
+            self._adjust_dialog_size()
+            return
+        if ok is True:
+            self.statusLabel.setStyleSheet("color: #107c10;")
+        elif ok is False:
+            self.statusLabel.setStyleSheet("color: #c42b1c;")
+        else:
+            self.statusLabel.setStyleSheet("")
+        self.statusLabel.setText(text)
+        self.statusLabel.show()
+        self._adjust_dialog_size()
+
+    def _on_test_clicked(self):
+        raw = self.lineEdit.text().strip()
+        if not raw:
+            self._set_status(tr("请先输入自定义更新源地址"), ok=False)
+            return
+        try:
+            normalized = normalize_custom_update_source(raw)
+        except VersionCheckError as error:
+            self._set_status(str(error), ok=False)
+            return
+
+        existing = self._test_thread
+        if existing is not None:
+            if existing.isRunning():
+                return
+            existing.deleteLater()
+            self._test_thread = None
+
+        self.testButton.setEnabled(False)
+        self._set_status(tr("正在测试自定义更新源…"))
+        thread = _CustomSourceTestThread(normalized, self)
+        thread.testFinished.connect(self._on_test_finished)
+        self._test_thread = thread
+        thread.start()
+
+    def _on_test_finished(self, result):
+        self.testButton.setEnabled(True)
+        self._set_status(result.message, ok=result.ok)
+
+    def accept(self):
+        try:
+            normalized = normalize_custom_update_source(self.lineEdit.text())
+        except VersionCheckError as error:
+            self._set_status(str(error), ok=False)
+            return
+        self.lineEdit.setText(normalized)
+        self._cleanup_test_thread()
+        super().accept()
+
+    def reject(self):
+        self._cleanup_test_thread()
+        super().reject()
+
+    def getText(self):
+        return self.lineEdit.text().strip()
 
 
 class MessageBoxEditCode(MessageBox):

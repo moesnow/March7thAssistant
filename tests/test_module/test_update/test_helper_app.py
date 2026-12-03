@@ -129,3 +129,26 @@ class TestVersionCheckCancel:
         assert window._current_result.kind == "cancelled"
         helper_app.user32.MessageBoxW.assert_not_called()
         helper_app.user32.DestroyWindow.assert_called_once()
+
+
+def test_helper_app_passes_configured_source_and_disables_fallback(helper_app, make_window, monkeypatch):
+    from module.config import cfg
+
+    monkeypatch.setattr(cfg, "update_source", "Custom", raising=False)
+    monkeypatch.setattr(cfg, "mirrorchyan_cdk", "", raising=False)
+    monkeypatch.setattr(cfg, "update_prerelease_enable", True, raising=False)
+    monkeypatch.setattr(cfg, "update_full_enable", False, raising=False)
+    monkeypatch.setattr(cfg, "custom_update_source", "https://mirror.example.com", raising=False)
+
+    check = Mock(return_value=None)
+    window = make_window(check)
+    window._worker_main()
+
+    check.assert_called_once_with(
+        "Custom",
+        "",
+        True,
+        False,
+        False,
+        "https://mirror.example.com",
+    )

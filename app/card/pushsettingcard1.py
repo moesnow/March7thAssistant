@@ -3,7 +3,10 @@ from PySide6.QtGui import QIcon, QKeyEvent
 from PySide6.QtWidgets import QPushButton
 from PySide6.QtGui import QDesktopServices
 from qfluentwidgets import SettingCard, FluentIconBase, InfoBar, InfoBarPosition, SwitchButton, IndicatorPosition
-from .messagebox_custom import MessageBoxEdit, MessageBoxDate, MessageBoxInstance, MessageBoxInstanceChallengeCount, MessageBoxNotifyTemplate, MessageBoxTeam, MessageBoxFriends, MessageBoxPowerPlan, MessageBoxInstanceTeam
+from .messagebox_custom import (MessageBoxEdit, MessageBoxCustomUpdateSource, _CustomSourceTestThread,
+                                MessageBoxDate, MessageBoxInstance, MessageBoxInstanceChallengeCount,
+                                MessageBoxNotifyTemplate, MessageBoxTeam, MessageBoxFriends,
+                                MessageBoxPowerPlan, MessageBoxInstanceTeam)
 from module.config import cfg
 from module.config.game_hotkeys import manual_game_hotkey
 from typing import Union
@@ -226,6 +229,112 @@ class PushSettingCardMirrorchyan(SettingCard):
             )
             return
         self._start_cdk_validation(self.configvalue)
+
+
+class PushSettingCardCustomUpdateSource(SettingCard):
+    """自定义更新源设置卡片：支持编辑保存和连通性测试。"""
+
+    def __init__(self, text, icon: Union[str, QIcon, FluentIconBase], title, configname,
+                 parent=None, empty_content=None):
+        self.empty_content = empty_content or tr("未设置；填写镜像 URL 前缀，例如 https://ghfast.top/")
+        self.configvalue = str(cfg.get_value(configname) or "")
+        super().__init__(icon, title, self._display_value(self.configvalue), parent)
+
+        self.title = title
+        self.configname = configname
+        self._test_thread = None
+        self.destroyed.connect(self._cleanup_test_thread)
+
+        self.testButton = QPushButton(tr("测试"), self)
+        self.testButton.setObjectName('primaryButton')
+        self.hBoxLayout.addWidget(self.testButton, 0, Qt.AlignmentFlag.AlignRight)
+        self.hBoxLayout.addSpacing(10)
+        self.testButton.clicked.connect(self._on_test_clicked)
+
+        self.button = QPushButton(text, self)
+        self.hBoxLayout.addWidget(self.button, 0, Qt.AlignmentFlag.AlignRight)
+        self.hBoxLayout.addSpacing(16)
+        self.button.clicked.connect(self._on_edit_clicked)
+
+    def _display_value(self, value: str) -> str:
+        return value if value else self.empty_content
+
+    def setConfigValue(self, value):
+        self.configvalue = str(value or "")
+        self.contentLabel.setText(self._display_value(self.configvalue))
+
+    def _cleanup_test_thread(self):
+        thread = self._test_thread
+        if thread is not None:
+            if thread.isRunning():
+                thread.wait(11000)
+            thread.deleteLater()
+            self._test_thread = None
+
+    def _on_edit_clicked(self):
+        message_box = MessageBoxCustomUpdateSource(self.title, self.configvalue, self.window())
+        if message_box.exec():
+            value = message_box.getText()
+            cfg.set_value(self.configname, value)
+            self.setConfigValue(value)
+
+    def _on_test_clicked(self):
+        if not self.configvalue:
+            InfoBar.warning(
+                title=tr("尚未填写自定义更新源 (╥╯﹏╰╥)"),
+                content=tr('请先点击“修改”填写自定义更新源地址'),
+                orient=Qt.Orientation.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP,
+                duration=5000,
+                parent=self.window(),
+            )
+            return
+        self._start_source_test(self.configvalue)
+
+    def _start_source_test(self, url: str):
+        existing = self._test_thread
+        if existing is not None:
+            if existing.isRunning():
+                return
+            existing.deleteLater()
+            self._test_thread = None
+
+        thread = _CustomSourceTestThread(url, self)
+        thread.testFinished.connect(self._on_test_finished)
+        self._test_thread = thread
+        thread.start()
+        InfoBar.info(
+            title=tr("正在测试自定义更新源…"),
+            content="",
+            orient=Qt.Orientation.Horizontal,
+            isClosable=True,
+            position=InfoBarPosition.TOP,
+            duration=1500,
+            parent=self.window(),
+        )
+
+    def _on_test_finished(self, result):
+        if result.ok:
+            InfoBar.success(
+                title=tr("自定义更新源可用 (＾∀＾●)"),
+                content=result.message,
+                orient=Qt.Orientation.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP,
+                duration=3000,
+                parent=self.window(),
+            )
+        else:
+            InfoBar.warning(
+                title=tr("自定义更新源测试失败 (╥╯﹏╰╥)"),
+                content=result.message,
+                orient=Qt.Orientation.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP,
+                duration=5000,
+                parent=self.window(),
+            )
 
 
 class PushSettingCardEval(CustomPushSettingCard):
