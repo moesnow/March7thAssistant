@@ -696,6 +696,7 @@ def test_force_stop_restores_before_os_exit():
 def test_stop_releases_game_resources_before_success_pause(monkeypatch, backend):
     import tasks.game as game
     events = Mock()
+    events.controller.cloud_session_active.return_value = False
     monkeypatch.setattr(game, "cfg", SimpleNamespace(after_finish="None", play_audio=False, control_backend=backend))
     monkeypatch.setattr(game, "get_game_controller", Mock(return_value=events.controller))
     monkeypatch.setattr(game, "ocr", Mock())
@@ -704,7 +705,7 @@ def test_stop_releases_game_resources_before_success_pause(monkeypatch, backend)
     monkeypatch.setattr(game, "task_power_request", events.power)
     with pytest.raises(SystemExit):
         game.stop()
-    device_cleanup = ["controller.close"] if backend == "adb" else []
+    device_cleanup = ["controller.cloud_session_active", "controller.finish_run"] if backend == "adb" else []
     assert [call[0] for call in events.mock_calls] == [*device_cleanup, "restore", "power.release", "pause"]
     events.restore.assert_called_once_with(final=True)
 
