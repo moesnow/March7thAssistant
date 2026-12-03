@@ -4,6 +4,7 @@ from unittest.mock import Mock, call
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
 from qfluentwidgets import InfoBadge, Theme, qconfig, setTheme
 from shiboken6 import isValid
@@ -11,6 +12,7 @@ from shiboken6 import isValid
 from app import overview_interface as ui
 from app.common.design_tokens import DARK
 from app.overview import greeting
+from app.overview.style import PLAN_TONES, tone
 from module.localization import tr
 from module.overview.samples import sample_snapshot
 from module.overview.types import Button
@@ -60,10 +62,11 @@ def test_sample_renders(page, state, theme):
             assert "↻" in page.planCard.subtitleLabel.fullText()
             assert pill.grab().toImage() == daily.grab().toImage()
             repeat_badge = pill.parentWidget().findChild(InfoBadge)
-            badge_image = repeat_badge.grab().toImage()
-            background = badge_image.pixelColor(badge_image.width() // 2, round(2 * badge_image.devicePixelRatio()))
-            assert background.name() == (DARK.evernight_accent if theme == "evernight" else DARK.error)
-            assert repeat_badge.palette().color(repeat_badge.foregroundRole()).name() == "#000000"
+            pending_background, pending_foreground = tone(PLAN_TONES["pending"])
+            background = repeat_badge.lightBackgroundColor if theme == "light" else repeat_badge.darkBackgroundColor
+            assert background == (QColor(DARK.evernight_accent) if theme == "evernight" else pending_background)
+            foreground = repeat_badge.palette().color(repeat_badge.foregroundRole())
+            assert foreground == (pending_foreground if theme == "dark" else QColor("black"))
             for row in rows:
                 badge = row.findChild(InfoBadge)
                 if row.item.status == "done_repeat":

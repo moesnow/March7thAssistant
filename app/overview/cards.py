@@ -15,7 +15,7 @@ from module.overview.labels import result_label, trigger_label
 from module.overview.readings import POWER_CAP, SECONDS_PER_POWER, next_power_in, power_now
 
 from .style import CHECK_TONES, PLAN_TONES, RESULT_TONES, accent, brand, format_duration, format_when, resolve_icon, \
-    notice_colors, with_alpha
+    notice_colors, tone, with_alpha
 from .widgets import ElidedLabel, IconTile, LinkButton, MeterBar, Pill, RecoveryBadge
 
 SECONDARY = (QColor(96, 96, 96), QColor(206, 206, 206))
@@ -197,10 +197,12 @@ class PlanRow(QWidget):
         self.pill.setAccessibleName(description)
         if repeat:
             self.pill.setToolTip(description)
-            badge = InfoBadge.custom("↻", LIGHT.evernight_accent if evernight else DARK.error,
-                                     DARK.evernight_accent if evernight else DARK.error, parent=self, target=self.pill)
-            if not evernight:
-                setCustomStyleSheet(badge, "InfoBadge { color: black; }", "")
+            if evernight:
+                badge = InfoBadge.custom("↻", LIGHT.evernight_accent, DARK.evernight_accent, parent=self, target=self.pill)
+            else:
+                background, foreground = tone(PLAN_TONES["pending"])
+                badge = InfoBadge.custom("↻", background, background, parent=self, target=self.pill)
+                setCustomStyleSheet(badge, "InfoBadge { color: black; }", f"InfoBadge {{ color: {foreground.name()}; }}")
             badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
             badge.setFixedSize(16, 16)
         self.chevron = IconWidget(CHEVRON, self)
