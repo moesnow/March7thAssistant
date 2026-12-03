@@ -1456,3 +1456,27 @@ def test_run_without_a_frame_folder_saves_nothing(entry, device, monkeypatch, tm
 
     assert start(entry, "DAILY", bridge) == "runtime_error"
     assert not any("出错时的游戏画面" in str(call) for call in bridge.calls)
+
+
+def test_close_still_shuts_down_when_restoring_audio_fails(entry, monkeypatch):
+    bridge = Bridge()
+    client = Mock(closed=False)
+
+    def respond(command, **params):
+        if command == "mute":
+            raise module.game.adb_transport.AdbError("timeout", "设备端服务没有回应")
+        return {}, None
+
+    client.request.side_effect = respond
+    warning = Mock()
+    monkeypatch.setattr(log, "warning", warning)
+    session = entry._AppSession(client, bridge)
+    session._muted_package = "com.miHoYo.hkrpg"
+
+    session.close()
+
+    warning.assert_called_once_with("游戏音频恢复仍待确认：设备端服务没有回应")
+    assert [call.args[0] for call in client.request.call_args_list] == ["mute", "shutdown"]
+    client.close.assert_called_once_with()
+    # 恢复没有确认，下次打开 App 时还要再检查一遍音频。
+    assert ("audioRecoveryPending", False) not in bridge.calls

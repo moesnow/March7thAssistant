@@ -300,6 +300,7 @@ class _AppSession:
 
     def close(self):
         from module.game.adb_transport import AdbError
+        from module.logger import log
 
         try:
             if self._muted_package is not None and not self.client.closed:
