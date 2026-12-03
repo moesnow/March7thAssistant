@@ -6,7 +6,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.ByteArrayOutputStream
 
 class RunLogTest {
     @get:Rule
@@ -72,7 +71,7 @@ class RunLogTest {
     }
 
     @Test
-    fun exportsRecentDiagnosticsInOrderWithoutReplacingTheRunLog() {
+    fun keepsRecentDiagnosticsInOrderWithoutTouchingTheRunLog() {
         val log = folder.newFile()
         val error = logEntry(0, LogLevel.ERROR, LogCategory.TASK, "原始错误")
         log.writeText(error.toLogText())
@@ -80,18 +79,12 @@ class RunLogTest {
         for (text in listOf("old template", "template >= 0.9", "OCR result")) {
             diagnostics.append(logEntry(0, LogLevel.DEBUG, LogCategory.TASK, text))
         }
-        val export = ByteArrayOutputStream()
-        log.inputStream().use { it.copyTo(export) }
-        diagnostics.exportTo(export)
-        val full = export.toString(Charsets.UTF_8.name())
-        assertTrue(full.startsWith(error.toLogText()))
-        assertFalse(full.contains("old template"))
-        assertTrue(full.indexOf("template >= 0.9") in 0 until full.indexOf("OCR result"))
+        val kept = diagnostics.files().joinToString("") { it.readText() }
+        assertFalse(kept.contains("old template"))
+        assertTrue(kept.indexOf("template >= 0.9") in 0 until kept.indexOf("OCR result"))
         assertEquals(listOf(error), log.readRunLog(1))
 
         diagnostics.clear()
-        val empty = ByteArrayOutputStream()
-        diagnostics.exportTo(empty)
-        assertEquals(0, empty.size())
+        assertTrue(diagnostics.files().isEmpty())
     }
 }

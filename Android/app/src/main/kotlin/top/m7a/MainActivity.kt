@@ -3,6 +3,7 @@ package top.m7a
 import android.Manifest
 import android.app.ActivityManager
 import android.app.Application
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.core.content.FileProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import top.m7a.ui.App
 import top.m7a.ui.AndroidAppUpdater
 import top.m7a.ui.AppActions
@@ -64,13 +67,15 @@ class MainActivity : ComponentActivity() {
     private var notificationsAllowed by mutableStateOf(true)
     private var telemetryEnabled by mutableStateOf(true)
     private var preparingShizukuInstall = false
+    private var packingFeedback by mutableStateOf(false)
+    private var feedbackWithFrames = true
 
     private val notificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshNotifications()
         controller.start()
     }
-    private val exportRequest = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { target ->
-        if (target != null) export(target)
+    private val feedbackRequest = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { target ->
+        if (target != null) saveFeedback(target)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,6 +101,7 @@ class MainActivity : ComponentActivity() {
             }
             val state by controller.state.collectAsStateWithLifecycle()
             val logs by controller.logs.collectAsStateWithLifecycle()
+            val lastRun by controller.lastRun.collectAsStateWithLifecycle()
             val device = remember(notificationsAllowed) {
                 DeviceInfo(
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
@@ -120,12 +126,14 @@ class MainActivity : ComponentActivity() {
                         App(
                             demo.state, demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
                             initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
+                            lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                         )
                     } else {
                         val gamePreview by controller.preview.collectAsStateWithLifecycle()
                         App(
                             state, logs, controller::catalog, device, appearance, actions, updatePreferences,
                             updater = liveUpdater, gamePreview = gamePreview, telemetryEnabled = telemetryEnabled,
+                            lastRun = lastRun, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                         )
                     }
                     if (appearance.intro != null) EvernightIntro(appearance)
@@ -189,7 +197,12 @@ class MainActivity : ComponentActivity() {
         openNotificationSettings = {
             open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         },
-        exportLog = { runCatching { exportRequest.launch(LOG_NAME) }.onFailure { toast(R.string.no_app_to_open) } },
+        saveFeedback = { withFrames ->
+            feedbackWithFrames = withFrames
+            runCatching { feedbackRequest.launch(feedbackFileName(System.currentTimeMillis())) }
+                .onFailure { toast(R.string.no_app_to_open) }
+        },
+        shareFeedback = ::shareFeedback,
         setTelemetryEnabled = {
             usage.setEnabled(it)
             telemetryEnabled = usage.enabled
@@ -248,12 +261,53 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun export(target: Uri) {
+    private fun saveFeedback(target: Uri) {
+        if (packingFeedback) return
+        packingFeedback = true
         lifecycleScope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                runCatching { checkNotNull(contentResolver.openOutputStream(target)).use(controller::exportLog) }.isSuccess
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        checkNotNull(contentResolver.openOutputStream(target)).use { controller.writeFeedback(it, feedbackWithFrames) }
+                    }.isSuccess
+                }
+                toast(if (saved) R.string.feedback_saved else R.string.feedback_failed)
+            } finally {
+                packingFeedback = false
             }
-            toast(if (saved) R.string.log_saved else R.string.log_error)
+        }
+    }
+
+    /** 打包到缓存目录再交给系统分享面板，QQ、微信可以直接发到群里。 */
+    private fun shareFeedback(withFrames: Boolean) {
+        if (packingFeedback) return
+        packingFeedback = true
+        lifecycleScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    // 缓存里只留最新的一份。
+                    val folder = File(cacheDir, FEEDBACK_FOLDER).apply {
+                        deleteRecursively()
+                        mkdirs()
+                    }
+                    File(folder, feedbackFileName(System.currentTimeMillis())).also { zip ->
+                        zip.outputStream().use { controller.writeFeedback(it, withFrames) }
+                    }
+                }
+                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.feedback", file)
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("application/zip")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                send.clipData = ClipData.newRawUri(null, uri)
+                startActivity(Intent.createChooser(send, tr(R.string.feedback_share_title)))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                toast(R.string.feedback_failed)
+            } finally {
+                packingFeedback = false
+            }
         }
     }
 
@@ -266,8 +320,8 @@ class MainActivity : ComponentActivity() {
     private fun toast(message: Int) = Toast.makeText(this, tr(message), Toast.LENGTH_SHORT).show()
 
     companion object {
-        // 系统文件选择器会给 text/plain 补 .txt，直接用 .txt 结尾免得出现双扩展名。
-        private const val LOG_NAME = "march7th-android-log.txt"
+        // 与 res/xml/feedback_paths.xml 的 cache-path 一致。
+        private const val FEEDBACK_FOLDER = "feedback"
         private const val PROJECT_PAGE = "https://github.com/moesnow/March7thAssistant"
         private val XIAOMI_BRANDS = setOf("xiaomi", "redmi", "poco")
         private var askedForNotifications = false

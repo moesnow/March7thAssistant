@@ -62,22 +62,34 @@ import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.LogLevel
 import top.m7a.R
+import top.m7a.RunRecord
 import top.m7a.TaskState
 
 private enum class LogsSection { LOG, HELP }
 
 @Composable
-internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, actions: AppActions) {
+internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, lastRun: RunRecord?, navigator: Navigator) {
     var section by rememberSaveable { mutableStateOf(LogsSection.LOG) }
     var helpTarget by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
         Row(Modifier.evernightBackground(), verticalAlignment = Alignment.CenterVertically) {
             ScreenTitle(tr(R.string.logs_title), Modifier.weight(1f))
-            OutlinedButton(actions.exportLog, Modifier.heightIn(min = 44.dp), enabled = logs.isNotEmpty()) {
-                Icon(M7Icons.Download, null, Modifier.size(18.dp))
+            OutlinedButton(
+                { navigator.open(SubPage.FEEDBACK) }, Modifier.heightIn(min = 44.dp),
+                enabled = logs.isNotEmpty() || lastRun != null,
+            ) {
+                Icon(M7Icons.Feedback, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(tr(R.string.export_log))
+                Text(tr(R.string.feedback_open))
             }
+        }
+        // 只截日志页反馈的用户，截图里也带着机型和版本。
+        if (lastRun != null) {
+            Text(
+                lastRun.environment, Modifier.padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
         Spacer(Modifier.height(10.dp))
         Segmented(

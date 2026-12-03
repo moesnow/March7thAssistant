@@ -31,11 +31,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import top.m7a.Catalog
+import top.m7a.FeedbackFrame
 import top.m7a.GamePreviewSource
 import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.Privilege
 import top.m7a.R
+import top.m7a.RunRecord
 import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.TaskState
@@ -57,7 +59,9 @@ internal class AppActions(
     val openUpdateUrl: (String) -> Unit,
     val openAppSettings: () -> Unit,
     val openNotificationSettings: () -> Unit,
-    val exportLog: () -> Unit,
+    /** 打包反馈文件后交给系统分享或保存，参数表示是否附带出错画面。 */
+    val saveFeedback: (Boolean) -> Unit,
+    val shareFeedback: (Boolean) -> Unit,
     val setTelemetryEnabled: (Boolean) -> Unit,
     val openShizukuSettings: () -> Unit,
 )
@@ -78,7 +82,7 @@ internal enum class Tab(val label: Int, val icon: ImageVector) {
     SETTINGS(R.string.tab_settings, M7Icons.Settings),
 }
 
-internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE }
+internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK }
 
 /** 调试构建用模拟数据预览界面时的输入，见 debug 源集的 demoFrom。 */
 internal class Demo(
@@ -90,6 +94,7 @@ internal class Demo(
     val installedVersion: String?,
     val sdk: Int? = null,
     val release: String? = null,
+    val record: RunRecord? = null,
 )
 
 internal class Navigator(val openTab: (Tab) -> Unit, val open: (SubPage) -> Unit, val back: () -> Unit)
@@ -108,6 +113,9 @@ internal fun App(
     updater: AppUpdater,
     gamePreview: GamePreviewSource? = null,
     telemetryEnabled: Boolean,
+    lastRun: RunRecord? = null,
+    feedbackFrames: () -> List<FeedbackFrame> = { emptyList() },
+    packingFeedback: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var page by rememberSaveable { mutableStateOf(initialPage) }
@@ -176,6 +184,9 @@ internal fun App(
                             device.version, state.busy, update, updater, updatePreferences,
                             actions.openUpdateUrl, navigator.back,
                         )
+                        SubPage.FEEDBACK -> FeedbackScreen(
+                            state, lastRun, logs.isNotEmpty(), feedbackFrames, packingFeedback, actions, navigator,
+                        )
                         null -> when (currentTab) {
                             Tab.HOME -> HomeScreen(
                                 state, latestTaskLog, actions, navigator, appearance,
@@ -188,7 +199,7 @@ internal fun App(
                                 gamePreview = gamePreview.takeIf { page == null && tab == Tab.HOME },
                             )
                             Tab.TASKS -> TasksScreen(state, catalog, actions, navigator)
-                            Tab.LOGS -> LogsScreen(state, logs, actions)
+                            Tab.LOGS -> LogsScreen(state, logs, lastRun, navigator)
                             Tab.SETTINGS -> SettingsScreen(
                                 state, device, appearance, actions, navigator, telemetryEnabled, focusTheme,
                                 onThemeFocused = { focusTheme = false },

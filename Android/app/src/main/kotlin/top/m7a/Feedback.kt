@@ -1,0 +1,372 @@
+package top.m7a
+
+import android.app.ActivityManager
+import android.app.NotificationManager
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.PowerManager
+import android.os.StatFs
+import android.view.Display
+import androidx.core.content.FileProvider
+import rikka.shizuku.Shizuku
+import java.io.File
+import java.io.OutputStream
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/*
+ * 反馈文件：本轮日志、出错画面和手机信息打成一个 zip，由用户自己保存或分享出去。
+ * 出错画面在 Python 端遮过 UID 才落盘，日志在这里按 utils/privacy.py 的同一套规则再查一遍。
+ */
+
+private val labeledId = Regex("(?i)(?<![a-z_])(UID|AID|通行证\\s*ID)\\s*[:：]?\\s*[0-9]{5,}")
+private val phoneNumber = Regex("(?<![0-9])1[3-9][0-9]{9}(?![0-9])")
+private val bareUid = Regex("(?<![0-9.])[0-9]{9}(?![0-9.])")
+
+/** 分享反馈文件用的 FileProvider，只开放缓存里的 feedback 目录。 */
+class FeedbackFileProvider : FileProvider()
+
+/** 把 UID、通行证 ID 和手机号换成星号。 */
+internal fun scrubPrivateText(text: String): String = text
+    .replace(labeledId) { "${it.groupValues[1]}:***" }
+    .replace(phoneNumber, "*".repeat(11))
+    .replace(bareUid, "*".repeat(9))
+
+/** 一轮任务的概况：开始时写下，结束时补上结果。日志页顶部和反馈文件都读它。 */
+internal data class RunRecord(
+    val id: String,
+    val task: TaskId,
+    val privilege: Privilege,
+    val client: GameClient,
+    val startedAt: Long,
+    val version: String,
+    /** 一行手机和小助手信息，见 [environmentLine]。 */
+    val environment: String,
+    val finishedAt: Long? = null,
+    /** success、stopped 或错误码；为空表示这一轮没有正常结束。 */
+    val result: String? = null,
+    val summary: String? = null,
+    val steps: List<StepResult> = emptyList(),
+) {
+    fun encode(): String = Json.encode(
+        linkedMapOf(
+            "id" to id,
+            "task" to task.name,
+            "privilege" to privilege.name,
+            "client" to client.id,
+            "started_at" to startedAt,
+            "version" to version,
+            "environment" to environment,
+            "finished_at" to finishedAt,
+            "result" to result,
+            "summary" to summary,
+            "steps" to steps.map { linkedMapOf("name" to it.name, "status" to it.status.name, "detail" to it.detail) },
+        )
+    )
+
+    companion object {
+        fun decode(text: String): RunRecord? = runCatching {
+            val root = Json.decode(text) as Map<*, *>
+            RunRecord(
+                id = root["id"] as String,
+                task = TaskId.valueOf(root["task"] as String),
+                privilege = Privilege.valueOf(root["privilege"] as String),
+                client = GameClient.entries.first { it.id == root["client"] },
+                startedAt = root["started_at"] as Long,
+                version = root["version"] as String,
+                environment = root["environment"] as String,
+                finishedAt = root["finished_at"] as Long?,
+                result = root["result"] as String?,
+                summary = root["summary"] as String?,
+                steps = (root["steps"] as List<*>).map { item ->
+                    val step = item as Map<*, *>
+                    val name = step["name"] as String
+                    StepResult(StepId.of(name), name, StepStatus.valueOf(step["status"] as String), step["detail"] as String?)
+                },
+            )
+        }.getOrNull()
+    }
+}
+
+/** 一张出错画面。ocr 为 false 的只按固定位置遮挡过，没能用文字识别复查。 */
+internal class FeedbackFrame(
+    val file: File,
+    val errorTime: Long?,
+    val frameTime: Long?,
+    val message: String,
+    val ocr: Boolean,
+)
+
+private val frameName = Regex("error-[0-9]{1,2}\\.png")
+
+/** 读 Python 写下的 frames.json，只认同一目录里存在的 error-N.png。 */
+internal fun readFeedbackFrames(directory: File): List<FeedbackFrame> = runCatching {
+    val rows = Json.decode(File(directory, "frames.json").readText()) as List<*>
+    rows.mapNotNull { item ->
+        val row = item as? Map<*, *> ?: return@mapNotNull null
+        val name = row["file"] as? String
+        val file = name?.takeIf(frameName::matches)?.let { File(directory, it) }
+        if (file == null || !file.isFile) return@mapNotNull null
+        FeedbackFrame(file, row["error_time"] as? Long, row["frame_time"] as? Long, row["message"] as? String ?: "", row["ocr"] == true)
+    }
+}.getOrDefault(emptyList())
+
+/** 反馈文件的设置副本：支援角色只留角色，好友昵称换成星号。 */
+internal fun TaskConfig.feedbackSettings(): String =
+    copy(supports = supports.map { if (it.owner.isEmpty()) it else it.copy(owner = "***") }).encode()
+
+private const val MB = 1024L * 1024
+private val marketNameKeys = listOf(
+    "ro.product.marketname", "ro.product.vendor.marketname", "ro.vendor.oplus.market.name",
+    "ro.vivo.market.name", "ro.config.marketing_name",
+)
+// 各家系统的名称和版本，看出用户用的是 HyperOS、ColorOS 还是类原生。
+private val romKeys = setOf(
+    "ro.build.display.id", "ro.mi.os.version.name", "ro.mi.os.version.incremental", "ro.miui.ui.version.name",
+    "ro.build.version.oplusrom", "ro.build.version.opporom", "ro.vivo.os.version", "ro.vivo.os.build.display.id",
+    "ro.build.version.magic", "ro.build.version.emui", "hw_sc.build.platform.version", "ro.build.version.oneui",
+    "ro.lineage.build.version",
+)
+private val propertyLine = Regex("\\[([^\\]]+)]: \\[(.*)]")
+
+/** 只取上面两组白名单里的系统属性。getprop 卡住时三秒后放弃。 */
+private fun systemProperties(): Map<String, String> = runCatching {
+    val process = ProcessBuilder("getprop").redirectErrorStream(true).start()
+    val watchdog = Thread {
+        try {
+            if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroy()
+        } catch (_: InterruptedException) {
+            // 读完输出后由下面的 finally 结束等待。
+        }
+    }.apply {
+        isDaemon = true
+        start()
+    }
+    try {
+        process.inputStream.bufferedReader().useLines { lines ->
+            lines.mapNotNull { propertyLine.matchEntire(it)?.destructured }
+                .filter { (key, value) -> value.isNotBlank() && (key in romKeys || key in marketNameKeys) }
+                .associate { (key, value) -> key to value.take(120) }
+        }
+    } finally {
+        process.destroy()
+        watchdog.interrupt()
+    }
+}.getOrDefault(emptyMap())
+
+private fun deviceName(properties: Map<String, String>): String =
+    marketNameKeys.firstNotNullOfOrNull { properties[it] } ?: Build.MODEL
+
+/** 日志开头和日志页顶部的一行：小助手版本、机型、系统、权限方式和游戏客户端。 */
+internal fun environmentLine(version: String, device: String, release: String, sdk: Int, privilege: Privilege, client: String) =
+    "小助手 v$version · $device · Android $release（API $sdk）· ${if (privilege == Privilege.ROOT) "Root" else "Shizuku"} · $client"
+
+internal fun Context.environmentLine(privilege: Privilege, client: String): String = environmentLine(
+    BuildConfig.VERSION_NAME, deviceName(systemProperties()), Build.VERSION.RELEASE, Build.VERSION.SDK_INT, privilege, client,
+)
+
+private fun Context.packageVersion(name: String): String? = runCatching {
+    val info = packageManager.getPackageInfo(name, 0)
+    "${info.versionName} (${info.longVersionCode})"
+}.getOrNull()
+
+private fun Context.shizukuSnapshot(): Map<String, Any?> {
+    val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+    return linkedMapOf(
+        "managers" to DeviceAccess.SHIZUKU_MANAGER_PACKAGES.mapNotNull { readShizukuManager(it)?.logDescription() },
+        "running" to alive,
+        "api" to if (alive) runCatching { Shizuku.getVersion() }.getOrNull() else null,
+        "patch" to if (alive) runCatching { Shizuku.getServerPatchVersion() }.getOrNull() else null,
+    )
+}
+
+/** 反馈文件里的手机和小助手信息。只取排查要用的，不读序列号、IMEI、账号这类标识。 */
+internal fun Context.environmentSnapshot(privilege: Privilege, permission: PermissionState, client: GameClient): Map<String, Any?> {
+    val properties = systemProperties()
+    val activities = getSystemService(ActivityManager::class.java)
+    val memory = runCatching { ActivityManager.MemoryInfo().also(activities::getMemoryInfo) }.getOrNull()
+    val storage = runCatching { StatFs(filesDir.path) }.getOrNull()
+    val display = runCatching { getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY) }.getOrNull()
+    return linkedMapOf(
+        "app" to linkedMapOf(
+            "version" to BuildConfig.VERSION_NAME, "version_code" to BuildConfig.VERSION_CODE,
+            "build_type" to BuildConfig.BUILD_TYPE, "package" to packageName,
+        ),
+        "device" to linkedMapOf(
+            "manufacturer" to Build.MANUFACTURER, "brand" to Build.BRAND, "model" to Build.MODEL,
+            "market_name" to marketNameKeys.firstNotNullOfOrNull { properties[it] },
+            "device" to Build.DEVICE, "product" to Build.PRODUCT, "hardware" to Build.HARDWARE,
+            "soc" to if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else null,
+            "abis" to Build.SUPPORTED_ABIS.toList(),
+        ),
+        "system" to linkedMapOf(
+            "release" to Build.VERSION.RELEASE, "sdk" to Build.VERSION.SDK_INT,
+            "security_patch" to Build.VERSION.SECURITY_PATCH, "incremental" to Build.VERSION.INCREMENTAL,
+            "display" to Build.DISPLAY, "fingerprint" to Build.FINGERPRINT,
+            "rom" to properties.filterKeys { it in romKeys },
+        ),
+        "memory" to linkedMapOf(
+            "total_mb" to memory?.totalMem?.div(MB), "available_mb" to memory?.availMem?.div(MB),
+            "low_memory" to memory?.lowMemory, "low_ram_device" to runCatching { activities.isLowRamDevice }.getOrNull(),
+        ),
+        "storage" to linkedMapOf("free_mb" to storage?.availableBytes?.div(MB), "total_mb" to storage?.totalBytes?.div(MB)),
+        "screen" to linkedMapOf(
+            "width" to display?.mode?.physicalWidth, "height" to display?.mode?.physicalHeight,
+            "density_dpi" to resources.displayMetrics.densityDpi, "refresh_rate" to display?.refreshRate?.toDouble(),
+        ),
+        "locale" to resources.configuration.locales[0].toLanguageTag(),
+        "time_zone" to TimeZone.getDefault().id,
+        "permission" to linkedMapOf(
+            "privilege" to privilege.name.lowercase(), "state" to permission.name.lowercase(),
+            "notifications" to runCatching { getSystemService(NotificationManager::class.java).areNotificationsEnabled() }.getOrNull(),
+            "ignore_battery_optimizations" to runCatching {
+                getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+            }.getOrNull(),
+            "background_restricted" to runCatching { activities.isBackgroundRestricted }.getOrNull(),
+        ),
+        "shizuku" to shizukuSnapshot(),
+        "game" to linkedMapOf(
+            "client" to client.id,
+            "installed" to GameClient.entries.mapNotNull { it.packageName }.associateWith { packageVersion(it) },
+        ),
+        "last_exit" to lastProcessExitDescription(),
+    )
+}
+
+internal class FeedbackSources(
+    val record: RunRecord?,
+    val runLog: File,
+    val diagnostics: List<File>,
+    val frames: List<FeedbackFrame>,
+    val environment: Map<String, Any?>,
+    val settings: String,
+)
+
+private const val MAX_TEXT_BYTES = 8L * MB
+private val fileTime = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
+private val readableTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
+
+internal fun feedbackFileName(now: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    "march7th-android-feedback-${Instant.ofEpochMilli(now).atZone(zone).format(fileTime)}.zip"
+
+/** 写出反馈 zip。流由调用者关闭；includeFrames 为 false 时不放出错画面。 */
+internal fun writeFeedbackZip(
+    output: OutputStream,
+    sources: FeedbackSources,
+    includeFrames: Boolean,
+    now: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault(),
+    maxTextBytes: Long = MAX_TEXT_BYTES,
+) {
+    val frames = if (includeFrames) sources.frames else emptyList()
+    val zip = ZipOutputStream(output)
+    zip.putBytes("summary.txt", feedbackSummary(sources, frames, now, zone).toByteArray())
+    zip.putBytes("environment.json", Json.encode(sources.environment).toByteArray())
+    sources.record?.let { zip.putBytes("run.json", it.encode().toByteArray()) }
+    zip.putBytes("settings.json", sources.settings.toByteArray())
+    zip.putScrubbedText("run.log", listOf(sources.runLog), maxTextBytes)
+    zip.putScrubbedText("diagnostics.log", sources.diagnostics, maxTextBytes)
+    if (frames.isNotEmpty()) {
+        val index = frames.map {
+            linkedMapOf("file" to it.file.name, "error_time" to it.errorTime, "frame_time" to it.frameTime, "message" to it.message, "ocr" to it.ocr)
+        }
+        zip.putBytes("frames/frames.json", Json.encode(index).toByteArray())
+        for (frame in frames) {
+            zip.putNextEntry(ZipEntry("frames/${frame.file.name}"))
+            frame.file.inputStream().use { it.copyTo(zip) }
+            zip.closeEntry()
+        }
+    }
+    zip.finish()
+    zip.flush()
+}
+
+private fun ZipOutputStream.putBytes(name: String, bytes: ByteArray) {
+    putNextEntry(ZipEntry(name))
+    write(bytes)
+    closeEntry()
+}
+
+/** 逐行去标识后写入；单个文件太大时只留最后 maxBytes。 */
+private fun ZipOutputStream.putScrubbedText(name: String, files: List<File>, maxBytes: Long) {
+    val present = files.filter { it.isFile && it.length() > 0 }
+    if (present.isEmpty()) return
+    putNextEntry(ZipEntry(name))
+    for (file in present) {
+        file.inputStream().use { input ->
+            val skipped = (file.length() - maxBytes).coerceAtLeast(0)
+            input.skip(skipped)
+            val reader = input.bufferedReader()
+            if (skipped > 0) {
+                reader.readLine()
+                write("（前面 ${skipped / 1024} KB 省略）\n".toByteArray())
+            }
+            while (true) {
+                val line = reader.readLine() ?: break
+                write((scrubPrivateText(line) + "\n").toByteArray())
+            }
+        }
+    }
+    closeEntry()
+}
+
+private fun Map<*, *>.child(key: String): Map<*, *> = this[key] as? Map<*, *> ?: emptyMap<String, Any?>()
+
+/** summary.txt：开发者打开压缩包先看的一页。 */
+internal fun feedbackSummary(sources: FeedbackSources, frames: List<FeedbackFrame>, now: Long, zone: ZoneId): String {
+    fun time(ms: Long?) = ms?.let { Instant.ofEpochMilli(it).atZone(zone).format(readableTime) } ?: "未知"
+    val env = sources.environment
+    val device = env.child("device")
+    val system = env.child("system")
+    val memory = env.child("memory")
+    val permission = env.child("permission")
+    val game = env.child("game")
+    return buildString {
+        appendLine("三月七小助手安卓版 · 反馈文件")
+        appendLine("生成时间：${time(now)}（${zone.id}）")
+        appendLine()
+        val record = sources.record
+        if (record == null) {
+            appendLine("本轮：没有找到任务记录")
+        } else {
+            appendLine("本轮：${record.task.name} · 开始 ${time(record.startedAt)} · 结束 ${time(record.finishedAt)}")
+            appendLine("结果：${record.result ?: "没有正常结束（进程被关闭或系统回收）"}")
+            record.summary?.let { appendLine("摘要：$it") }
+            for (step in record.steps) {
+                appendLine("  [${step.status.name}] ${step.name}${step.detail?.let { "：$it" }.orEmpty()}")
+            }
+            appendLine("概况：${record.environment}")
+        }
+        appendLine()
+        appendLine("手机：${device["manufacturer"]} ${device["model"]}（${device["device"]}）${device["market_name"]?.let { " · $it" }.orEmpty()}")
+        appendLine("系统：Android ${system["release"]}（API ${system["sdk"]}），安全补丁 ${system["security_patch"]}")
+        (system["rom"] as? Map<*, *>)?.takeIf { it.isNotEmpty() }?.let { rom ->
+            appendLine("系统版本：" + rom.entries.joinToString("；") { "${it.key}=${it.value}" })
+        }
+        appendLine("内存：${memory["total_mb"]} MB，可用 ${memory["available_mb"]} MB；存储剩余 ${env.child("storage")["free_mb"]} MB")
+        appendLine("权限：${permission["privilege"]}（${permission["state"]}）；通知 ${permission["notifications"]}；" +
+            "忽略电池优化 ${permission["ignore_battery_optimizations"]}；后台受限 ${permission["background_restricted"]}")
+        appendLine("游戏：${game["client"]} · ${game["installed"]}")
+        appendLine("Shizuku：${env["shizuku"]}")
+        appendLine("${env["last_exit"]}")
+        appendLine()
+        if (frames.isEmpty()) {
+            appendLine("出错画面：没有附带")
+        } else {
+            appendLine("出错画面：${frames.size} 张，UID 已遮挡")
+            for (frame in frames) {
+                val check = if (frame.ocr) "" else "（只遮了固定位置）"
+                appendLine("  ${frame.file.name} · 画面 ${time(frame.frameTime)} · 出错 ${time(frame.errorTime)} · ${frame.message}$check")
+            }
+        }
+        appendLine()
+        appendLine("文件：run.log 本轮运行日志；diagnostics.log 诊断详情；environment.json、run.json、settings.json 结构化信息；frames 出错画面。")
+    }
+}

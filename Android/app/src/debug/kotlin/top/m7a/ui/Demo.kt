@@ -1,6 +1,7 @@
 package top.m7a.ui
 
 import android.content.Intent
+import top.m7a.BuildConfig
 import top.m7a.CloudStage
 import top.m7a.GameClient
 import top.m7a.GameState
@@ -9,6 +10,7 @@ import top.m7a.LogEntry
 import top.m7a.LogLevel
 import top.m7a.PermissionState
 import top.m7a.Privilege
+import top.m7a.RunRecord
 import top.m7a.ServiceState
 import top.m7a.StepResult
 import top.m7a.StepStatus
@@ -16,9 +18,12 @@ import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.TaskPhase
 import top.m7a.TaskState
+import top.m7a.environmentLine
 import top.m7a.finished
 import top.m7a.onStepEvent
 import top.m7a.plannedSteps
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 /**
  * 调试构建里用模拟数据看各个状态下的界面，不启动任务：
@@ -79,6 +84,20 @@ internal fun demoFrom(intent: Intent): Demo? {
             SAMPLE + sample("21:47:02", "本轮结束：success", category = LogCategory.APP)
         else -> SAMPLE + sample("21:47:02", "ADB 看门狗 frames_resumed", category = LogCategory.DEVICE)
     }
+    // 有日志的场景带一份本轮概况，日志页顶部和反馈页都读它。
+    val started = LocalDateTime.of(2026, 12, 4, 21, 44, 13).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val record = RunRecord(
+        "demo", task, state.privilege, state.config.gameClient, started, BuildConfig.VERSION_NAME,
+        environmentLine(BuildConfig.VERSION_NAME, "Redmi Note 7", "17", 37, state.privilege, "官服"),
+        finishedAt = started + 177_000,
+        result = when (state.phase) {
+            TaskPhase.SUCCEEDED -> "success"
+            TaskPhase.STOPPED -> "stopped"
+            TaskPhase.FAILED -> state.errorCode
+            else -> null
+        },
+        steps = state.steps,
+    ).takeIf { logs.isNotEmpty() }
     return Demo(
         state, logs,
         Tab.entries.firstOrNull { it.name == intent.getStringExtra("tab") } ?: Tab.HOME,
@@ -88,6 +107,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         demoInstalledVersion(intent.getStringExtra("update") ?: "idle"),
         sdk = 37.takeIf { name == "android17-shizuku" },
         release = "17".takeIf { name == "android17-shizuku" },
+        record = record,
     )
 }
 

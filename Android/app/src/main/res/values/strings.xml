@@ -26,9 +26,6 @@
     <string name="open_game_settings">去设置</string>
     <string name="switch_client_start">改用%1$s并开始</string>
     <string name="view_logs">查看日志</string>
-    <string name="export_log">导出</string>
-    <string name="log_saved">日志已导出</string>
-    <string name="log_error">导出日志失败</string>
     <string name="no_app_to_open">没有找到可以打开它的应用</string>
 
     <!-- 底部导航 -->
@@ -91,7 +88,7 @@
     <string name="step_waiting">等待执行</string>
     <string name="step_disabled">未启用</string>
     <string name="step_starts_on">%1$s开始</string>
-    <string name="result_retry">需要反馈时，请在重新开始前到「日志」页点「导出」，并附上本轮日志文件。</string>
+    <string name="result_retry">需要反馈时，请在重新开始前到「日志」页点「反馈」，把打包好的文件发给我们。</string>
 
     <!-- 首页 -->
     <string name="pill_ready">就绪</string>
@@ -150,7 +147,7 @@
     <string name="home_cloud_queue_limit">最多等 %1$d 分钟，超过就停止本轮，可以在设置里调整。</string>
     <string name="home_cloud_entering">排队结束，正在进入游戏。</string>
     <string name="home_cloud_launching_detail">正在打开云·星穹铁道。可能需要排队，最多等 %1$d 分钟。</string>
-    <string name="home_tip_mobile_stability">手机版还在完善，运行中可能遇到异常。我们会通过后续更新逐步改善稳定性。遇到问题，欢迎从「日志」页导出日志反馈。有截图的话，也可以一并附上。</string>
+    <string name="home_tip_mobile_stability">手机版还在完善，运行中可能遇到异常。我们会通过后续更新逐步改善稳定性。遇到问题，欢迎在「日志」页点「反馈」，把打包好的文件发给我们。</string>
 
     <!-- 任务页 -->
     <string name="tasks_title">任务</string>
@@ -487,11 +484,38 @@
     <string name="logs_empty_detail">开始一次任务后，这里会实时显示每一步。</string>
     <string name="logs_no_match">没有符合条件的日志</string>
     <string name="logs_no_match_detail">换一个级别，或清除搜索词。</string>
-    <string name="logs_footer">这里显示本轮最近 200 条运行日志，导出文件还包含诊断详情</string>
-    <string name="logs_traceback_summary">任务执行出错，可导出日志查看详情。</string>
+    <string name="logs_footer">这里显示本轮最近 200 条运行日志，点「反馈」打包的文件里还有诊断详情</string>
+    <string name="logs_traceback_summary">任务执行出错，详细原因在「反馈」打包的日志里。</string>
     <string name="logs_see_fix">处理办法</string>
     <string name="logs_to_bottom">回到最新</string>
-    <string name="help_intro">点开对应的问题，按步骤处理后重新开始。仍然不行的话，导出日志到项目主页反馈。</string>
+    <string name="feedback_open">反馈</string>
+    <string name="feedback_title">反馈问题</string>
+    <string name="feedback_intro">把这一轮的日志、手机信息和出错时的游戏画面打成一个文件。去群里或评论区反馈时，直接发这个文件，比截图日志页清楚得多。</string>
+    <string name="feedback_busy">任务还在进行，结束后再打包。</string>
+    <string name="feedback_empty">还没有可以打包的记录，开始一次任务后再来。</string>
+    <string name="feedback_run">这一轮</string>
+    <string name="feedback_run_started">%1$s 开始</string>
+    <string name="feedback_run_unfinished">没有正常结束</string>
+    <string name="feedback_contents">文件里有</string>
+    <string name="feedback_logs">运行日志</string>
+    <string name="feedback_logs_detail">这一轮的全部记录和诊断详情</string>
+    <string name="feedback_device">手机和小助手信息</string>
+    <string name="feedback_device_detail">机型、系统版本、权限方式和游戏版本</string>
+    <string name="feedback_frames">出错时的游戏画面（%1$d 张）</string>
+    <string name="feedback_frames_detail">UID 已遮挡，点图可以放大检查</string>
+    <string name="feedback_frames_none">出错时的游戏画面</string>
+    <string name="feedback_frames_none_detail">这一轮没有保存游戏画面</string>
+    <string name="feedback_frames_unchecked">有 %1$d 张没能用文字识别复查，只遮了固定位置。发出去之前请点开看一眼。</string>
+    <string name="feedback_frame_open">放大查看</string>
+    <string name="feedback_frame_partial">这张只遮了固定位置</string>
+    <string name="feedback_privacy">不包含账号密码、手机号和其他应用的信息，好友昵称会换成星号。游戏画面只遮了 UID，介意的话可以不附带。</string>
+    <string name="feedback_share">分享给…</string>
+    <string name="feedback_save">保存到手机</string>
+    <string name="feedback_where">可以直接分享到 QQ 或微信群；保存到手机的文件也可以上传到 GitHub Issues。</string>
+    <string name="feedback_share_title">发送反馈文件</string>
+    <string name="feedback_saved">反馈文件已保存</string>
+    <string name="feedback_failed">打包失败，请稍后再试</string>
+    <string name="help_intro">点开对应的问题，按步骤处理后重新开始。仍然不行的话，点右上角的「反馈」，把打包好的文件发给我们。</string>
     <string name="help_current">本次遇到的问题</string>
     <string name="error_code">错误码：%1$s</string>
     <string name="error_busy_title">上一轮还没有完全退出</string>
@@ -499,8 +523,8 @@
     <string name="error_cleanup_pending_title">本轮清理尚未确认</string>
     <string name="error_service_title">设备端服务没有启动成功</string>
     <string name="error_shizuku_api_title">当前授权服务不支持设备进程接口</string>
-    <string name="error_shizuku_api_advice">请到「日志」页点「导出」，反馈时附上本轮日志文件，里面有授权服务版本和 UID。\n请使用兼容 Shizuku 进程接口的服务，或在已 Root 的设备上选择 Root 授权。</string>
-    <string name="error_service_advice">重试前，请到「日志」页点「导出」，反馈时附上本轮日志文件。\n使用 Shizuku 时，确认它正在运行。手机重启后需要重新启动 Shizuku，再回到「权限引导」确认已就绪。</string>
+    <string name="error_shizuku_api_advice">请到「日志」页点「反馈」，把打包好的文件发给我们，里面记录了授权服务的版本和运行身份。\n请使用兼容 Shizuku 进程接口的服务，或在已 Root 的设备上选择 Root 授权。</string>
+    <string name="error_service_advice">重试前，请到「日志」页点「反馈」，把打包好的文件发给我们。\n使用 Shizuku 时，确认它正在运行。手机重启后需要重新启动 Shizuku，再回到「权限引导」确认已就绪。</string>
     <string name="error_root_title">没有拿到 Root 权限</string>
     <string name="error_root_advice">1. 在 Root 管理应用（如 Magisk）里允许三月七小助手使用超级用户权限。\n2. 到权限引导点「检查 Root」。\n3. 没有 Root 的设备请改用 Shizuku。</string>
     <string name="error_game_title">没有找到游戏</string>
@@ -517,17 +541,17 @@
     <string name="error_cloud_mobile_title">正在使用移动数据</string>
     <string name="error_cloud_mobile_advice">云·星穹铁道提示正在用流量，本轮已停止。连上 Wi-Fi 后再开始；确定要用流量的话，在设置里打开「允许使用移动数据」。</string>
     <string name="error_cloud_start_title">云·星穹铁道没能进入游戏</string>
-    <string name="error_cloud_start_advice">打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，处理好后再开始。需要反馈时，请先到「日志」页点「导出」，保存本轮日志。</string>
+    <string name="error_cloud_start_advice">打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，处理好后再开始。需要反馈时，请先到「日志」页点「反馈」，打包这一轮的记录。</string>
     <string name="error_game_exited_title">游戏已退出</string>
     <string name="error_display_failed_title">无法创建后台虚拟屏</string>
-    <string name="error_display_failed_advice">系统未能创建游戏使用的虚拟屏。请在「日志」页导出本轮日志反馈。</string>
+    <string name="error_display_failed_advice">系统未能创建游戏使用的虚拟屏。请在「日志」页点「反馈」，把打包好的文件发给我们。</string>
     <string name="error_frame_timeout_title">虚拟屏没有新画面</string>
-    <string name="error_frame_timeout_advice">后台虚拟屏长时间没有收到新帧。请在「日志」页导出本轮日志反馈。</string>
+    <string name="error_frame_timeout_advice">后台虚拟屏长时间没有收到新帧。请在「日志」页点「反馈」，把打包好的文件发给我们。</string>
     <string name="error_virtual_display_black_title">虚拟屏画面异常</string>
-    <string name="error_virtual_display_black_advice">游戏已经启动，但后台虚拟屏一直只有黑画面。当前系统可能不兼容后台虚拟屏，请在「日志」页导出本轮日志反馈，也可以先在手机上直接打开游戏。</string>
-    <string name="error_game_exited_advice">需要反馈时，请先到「日志」页点「导出」，保存本轮日志。然后可以从小助手重新启动游戏。</string>
+    <string name="error_virtual_display_black_advice">游戏已经启动，但后台虚拟屏一直只有黑画面。当前系统可能不兼容后台虚拟屏，请在「日志」页点「反馈」，把打包好的文件发给我们，也可以先在手机上直接打开游戏。</string>
+    <string name="error_game_exited_advice">需要反馈时，请先到「日志」页点「反馈」，打包这一轮的记录。然后可以从小助手重新启动游戏。</string>
     <string name="error_game_start_timeout_title">等待游戏就绪超时</string>
-    <string name="error_game_start_timeout_advice">打开游戏确认是否需要登录或更新。需要反馈时，请在重试前到「日志」页点「导出」，保存本轮日志。</string>
+    <string name="error_game_start_timeout_advice">打开游戏确认是否需要登录或更新。需要反馈时，请在重试前到「日志」页点「反馈」，打包这一轮的记录。</string>
     <string name="error_honor_smart_resolution_advice">如果后台游戏画面异常或一直卡在启动界面，可在手机系统设置中搜索并关闭「智能分辨率」，再试一次。</string>
     <string name="error_login_title">需要你先登录游戏</string>
     <string name="error_login_advice">1. 在手机上打开游戏，完成登录，进到能操作角色的界面。\n2. 回到小助手重新开始。</string>
@@ -542,11 +566,11 @@
     <string name="error_foreground_title">系统没有允许启动后台任务</string>
     <string name="error_foreground_advice">1. 让小助手停留在前台，再点一次开始。\n2. 仍然不行，在应用系统设置里允许通知，并把省电策略设为「无限制」。</string>
     <string name="error_task_title">任务没有做完</string>
-    <string name="error_task_advice">请在「日志」页查看最后几条红色记录，了解任务停在了哪一步。需要反馈时，请先点「导出」，保存本轮日志后再重试。</string>
+    <string name="error_task_advice">请在「日志」页查看最后几条红色记录，了解任务停在了哪一步。需要反馈时，请先点「反馈」打包这一轮的记录，再重试。</string>
     <string name="error_runtime_title">运行时出错</string>
-    <string name="error_runtime_advice">重试前，请到「日志」页点「导出」，保存本轮日志。到项目主页反馈时，请附上这个文件。</string>
+    <string name="error_runtime_advice">重试前，请到「日志」页点「反馈」，把打包好的文件发到群里或项目主页。</string>
     <string name="error_unknown_title">任务失败</string>
-    <string name="error_unknown_advice">请在「日志」页查看最后几条记录，点「导出」保存本轮日志后再重试。反馈时请附上日志文件和下面的错误码。</string>
+    <string name="error_unknown_advice">请在「日志」页查看最后几条记录，点「反馈」打包这一轮的记录后再重试。反馈时请发这个文件和下面的错误码。</string>
 
     <!-- 设置 -->
     <string name="settings_title">设置</string>

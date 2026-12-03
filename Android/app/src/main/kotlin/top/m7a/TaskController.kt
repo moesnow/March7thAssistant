@@ -23,9 +23,11 @@ import rikka.shizuku.Shizuku
 import java.io.File
 import java.io.OutputStream
 import java.time.LocalDate
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
+import top.m7a.ui.label
 
 enum class ServiceState { IDLE, RECOVERING, STARTING, CONNECTED, CLEANING }
 enum class GameState { OFF, STARTING, FLASHING, RETURNING, READY, MANUAL_LOGIN }
@@ -114,10 +116,18 @@ class TaskController private constructor(private val context: Context) {
         runCatching { logFile.readRunLog(LOG_LINES).map { it.forDisplay(tracebackFallback) } }.getOrDefault(emptyList())
     )
     private val previewData = MutableStateFlow<GamePreviewSource?>(null)
+    // Python 收尾时把遮挡过 UID 的出错画面写在这里，下一轮开始时和日志一起清空。
+    private val framesDir = File(context.filesDir, "run-frames")
+    private val recordFile = AtomicFile(File(context.filesDir, "last-run.json"))
+    private val recordData = MutableStateFlow(
+        runCatching { RunRecord.decode(recordFile.readFully().decodeToString()) }.getOrNull()
+    )
     private var active: TaskRun? = null
 
     val state: StateFlow<TaskState> = stateData.asStateFlow()
     val logs: StateFlow<List<LogEntry>> = logData.asStateFlow()
+    /** 最近一轮的概况，没有跑过任务时为空。 */
+    internal val lastRun: StateFlow<RunRecord?> = recordData.asStateFlow()
     internal val preview: StateFlow<GamePreviewSource?> = previewData.asStateFlow()
 
     /** 首次读取时从 project.zip 解析，和任务实际使用的数据是同一份。 */
@@ -269,12 +279,34 @@ class TaskController private constructor(private val context: Context) {
         main.postDelayed(run.stopTimeout, 60_000)
     }
 
-    /** 在 I/O 线程调用，复制当前一轮的 UTF-8 日志。流由调用者关闭。 */
-    fun exportLog(output: OutputStream) {
+    /** 在 I/O 线程调用，把最近一轮的日志、出错画面和手机信息打成反馈 zip。流由调用者关闭。 */
+    internal fun writeFeedback(output: OutputStream, includeFrames: Boolean) {
+        val snapshot = state.value
+        val environment = context.environmentSnapshot(snapshot.privilege, snapshot.permission, snapshot.config.gameClient)
         synchronized(logLock) {
-            logFile.inputStream().use { it.copyTo(output) }
-            diagnostics.exportTo(output)
+            val sources = FeedbackSources(
+                recordData.value, logFile, diagnostics.files(), readFeedbackFrames(framesDir),
+                environment, snapshot.config.feedbackSettings(),
+            )
+            writeFeedbackZip(output, sources, includeFrames)
         }
+    }
+
+    /** 在 I/O 线程调用，读最近一轮保存的出错画面。 */
+    internal fun feedbackFrames(): List<FeedbackFrame> = readFeedbackFrames(framesDir)
+
+    private fun saveRecord(record: RunRecord) {
+        runCatching {
+            val stream = recordFile.startWrite()
+            try {
+                stream.write(record.encode().encodeToByteArray())
+                recordFile.finishWrite(stream)
+            } catch (error: Exception) {
+                recordFile.failWrite(stream)
+                throw error
+            }
+        }.onFailure { Log.w("M7ATask", "Cannot save run record", it) }
+        recordData.value = record
     }
 
     internal fun begin(onFinished: () -> Unit): Boolean {
@@ -302,6 +334,13 @@ class TaskController private constructor(private val context: Context) {
                         summary = run.summary.takeIf { result == "success" },
                         steps = it.steps.finished(result),
                     )
+                }
+                run.record?.let { started ->
+                    val finished = started.copy(
+                        finishedAt = System.currentTimeMillis(), result = result,
+                        summary = run.summary, steps = state.value.steps,
+                    )
+                    worker.execute { saveRecord(finished) }
                 }
                 onFinished()
             }
@@ -369,6 +408,8 @@ class TaskController private constructor(private val context: Context) {
         private val timings = mutableMapOf<String, Long>()
         internal var summary: String? = null
             private set
+        internal var record: RunRecord? = null
+            private set
         private val token = newToken()
 
         internal fun execute(): String {
@@ -393,7 +434,17 @@ class TaskController private constructor(private val context: Context) {
                 synchronized(logLock) {
                     logFile.writeText("")
                     diagnostics.clear()
+                    framesDir.deleteRecursively()
                     logData.value = emptyList()
+                }
+                val client = snapshot.config.gameClient
+                record = RunRecord(
+                    UUID.randomUUID().toString(), snapshot.task, snapshot.privilege, client, System.currentTimeMillis(),
+                    BuildConfig.VERSION_NAME, context.environmentLine(snapshot.privilege, context.getString(client.label)),
+                ).also {
+                    saveRecord(it)
+                    // 日志开头写一行手机和版本，只截日志页的反馈也带着它。
+                    appLog(LogLevel.INFO, it.environment)
                 }
                 appLog(LogLevel.DEBUG, context.lastProcessExitDescription())
                 val markerStream = marker.startWrite()
@@ -455,7 +506,7 @@ class TaskController private constructor(private val context: Context) {
             val result = module.callAttr(
                 "run", workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
                 "x86_64" in Build.SUPPORTED_ABIS, snapshot.task.name, settings, config.panelOff, config.muteGame,
-                language, this
+                language, this, framesDir.path,
             ).toString()
             return if (result == "runtime_error") deviceError ?: result else result
         }

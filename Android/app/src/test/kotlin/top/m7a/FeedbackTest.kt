@@ -1,0 +1,160 @@
+package top.m7a
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.time.ZoneId
+import java.util.zip.ZipInputStream
+
+class FeedbackTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    @Test
+    fun scrubsTheSameCasesAsPython() {
+        // SCRUB_CASES 开始：与 tests/test_utils/test_privacy.py 相同，那边的用例会对照这一段。
+        val cases = listOf(
+            "当前账号 UID:100937547" to "当前账号 UID:***",
+            "uid：100937547 已登录" to "uid:*** 已登录",
+            "通行证ID 12345678" to "通行证ID:***",
+            "OCR识别结果: ['100937547', '开拓等级 70']" to "OCR识别结果: ['*********', '开拓等级 70']",
+            "绑定手机 13812345678" to "绑定手机 ***********",
+            "Shizuku API=13, patch=5, UID=2000" to "Shizuku API=13, patch=5, UID=2000",
+            "service_uid: 10234567" to "service_uid: 10234567",
+            "版本号 2026120200，时间戳 1764806400，毫秒 1764806400123" to "版本号 2026120200，时间戳 1764806400，毫秒 1764806400123",
+            "用时 1.234567890 秒，日期 20261204" to "用时 1.234567890 秒，日期 20261204",
+        )
+        // SCRUB_CASES 结束
+        for ((text, expected) in cases) assertEquals(text, expected, scrubPrivateText(text))
+    }
+
+    @Test
+    fun runRecordSurvivesARoundTrip() {
+        val record = RunRecord(
+            "id", TaskId.ROUTINE, Privilege.SHIZUKU, GameClient.CLOUD, 1_000, "2026.12.2", "小助手 v2026.12.2 · 测试机",
+            finishedAt = 2_000, result = "task_failed", summary = null,
+            steps = listOf(
+                StepResult(StepId.POWER, "清体力", StepStatus.DONE, "已完成 6 次挑战"),
+                StepResult(null, "其他步骤", StepStatus.FAILED, null),
+            ),
+        )
+        assertEquals(record, RunRecord.decode(record.encode()))
+        assertNull(RunRecord.decode("{}"))
+        assertNull(RunRecord.decode("不是 JSON"))
+    }
+
+    @Test
+    fun readsOnlyTheFramesThatPythonSaved() {
+        val directory = folder.newFolder("frames")
+        File(directory, "error-1.png").writeBytes(byteArrayOf(1))
+        File(folder.root, "outside.png").writeBytes(byteArrayOf(2))
+        File(directory, "frames.json").writeText(
+            """[{"file":"error-1.png","error_time":20,"frame_time":10,"message":"邮件失败","ocr":true},""" +
+                """{"file":"error-2.png","message":"文件不在"},{"file":"../outside.png"},{"file":"error-3.jpg"},42]"""
+        )
+
+        val frames = readFeedbackFrames(directory)
+
+        assertEquals(listOf("error-1.png"), frames.map { it.file.name })
+        assertEquals(20L, frames.single().errorTime)
+        assertEquals(10L, frames.single().frameTime)
+        assertEquals("邮件失败", frames.single().message)
+        assertTrue(frames.single().ocr)
+        assertEquals(emptyList<FeedbackFrame>(), readFeedbackFrames(folder.newFolder("empty")))
+    }
+
+    @Test
+    fun settingsHideFriendNamesButKeepTheCharacters() {
+        val config = TaskConfig(supports = listOf(Support("1001", "好友甲"), Support("1002")))
+        val settings = config.feedbackSettings()
+        assertTrue(settings.contains("1001") && settings.contains("1002"))
+        assertFalse(settings.contains("好友甲"))
+        assertEquals(listOf(Support("1001", "***"), Support("1002")), decodeTaskConfig(settings).supports)
+    }
+
+    @Test
+    fun environmentLineAndFileNameReadNaturally() {
+        assertEquals(
+            "小助手 v2026.12.2 · Redmi Note 7 · Android 17（API 37）· Shizuku · 官服",
+            environmentLine("2026.12.2", "Redmi Note 7", "17", 37, Privilege.SHIZUKU, "官服"),
+        )
+        assertEquals("march7th-android-feedback-19700101-080000.zip", feedbackFileName(0, ZoneId.of("Asia/Shanghai")))
+    }
+
+    private fun sources(includeRecord: Boolean = true): FeedbackSources {
+        val log = folder.newFile("last-run.log").apply { writeText("[12:00:00 INFO TASK -] 当前账号 UID:100937547\n") }
+        val diagnostics = listOf(
+            folder.newFile("old.log").apply { writeText("旧诊断 100937547\n") },
+            folder.newFile("new.log").apply { writeText("新诊断\n") },
+        )
+        val frames = folder.newFolder("run-frames")
+        File(frames, "error-1.png").writeBytes(byteArrayOf(9, 8, 7))
+        File(frames, "frames.json").writeText("""[{"file":"error-1.png","error_time":2000,"frame_time":1000,"message":"邮件失败","ocr":false}]""")
+        val record = RunRecord("id", TaskId.DAILY, Privilege.ROOT, GameClient.CN, 0, "2026.12.2", "小助手 v2026.12.2 · 测试机", result = "task_failed")
+        return FeedbackSources(
+            record.takeIf { includeRecord }, log, diagnostics, readFeedbackFrames(frames),
+            linkedMapOf("device" to linkedMapOf("model" to "测试机"), "last_exit" to "上次退出：暂无记录"), "{}",
+        )
+    }
+
+    private fun unzip(bytes: ByteArray): Map<String, ByteArray> {
+        val entries = linkedMapOf<String, ByteArray>()
+        ZipInputStream(bytes.inputStream()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes()
+            }
+        }
+        return entries
+    }
+
+    @Test
+    fun feedbackZipCarriesScrubbedLogsAndTheFramesWhenAsked() {
+        val output = ByteArrayOutputStream()
+        writeFeedbackZip(output, sources(), includeFrames = true, now = 0, zone = ZoneId.of("Asia/Shanghai"))
+        val entries = unzip(output.toByteArray())
+
+        assertEquals(
+            listOf("summary.txt", "environment.json", "run.json", "settings.json", "run.log", "diagnostics.log", "frames/frames.json", "frames/error-1.png"),
+            entries.keys.toList(),
+        )
+        assertEquals("[12:00:00 INFO TASK -] 当前账号 UID:***\n", entries.getValue("run.log").decodeToString())
+        assertEquals("旧诊断 *********\n新诊断\n", entries.getValue("diagnostics.log").decodeToString())
+        assertEquals(listOf<Byte>(9, 8, 7), entries.getValue("frames/error-1.png").toList())
+        val summary = entries.getValue("summary.txt").decodeToString()
+        assertTrue(summary.contains("结果：task_failed"))
+        assertTrue(summary.contains("出错画面：1 张，UID 已遮挡"))
+        assertTrue(summary.contains("（只遮了固定位置）"))
+        assertFalse(summary.contains("100937547"))
+    }
+
+    @Test
+    fun feedbackZipLeavesTheFramesOutWhenTheUserSaysSo() {
+        val output = ByteArrayOutputStream()
+        writeFeedbackZip(output, sources(includeRecord = false), includeFrames = false)
+        val entries = unzip(output.toByteArray())
+
+        assertFalse(entries.keys.any { it.startsWith("frames/") })
+        assertFalse(entries.containsKey("run.json"))
+        assertTrue(entries.getValue("summary.txt").decodeToString().contains("出错画面：没有附带"))
+    }
+
+    @Test
+    fun longLogsKeepTheTailFromAWholeLine() {
+        val log = folder.newFile("long.log").apply { writeText((1..50).joinToString("") { "第 $it 行\n" }) }
+        val output = ByteArrayOutputStream()
+        writeFeedbackZip(output, FeedbackSources(null, log, emptyList(), emptyList(), emptyMap(), "{}"), false, maxTextBytes = 40)
+        val text = unzip(output.toByteArray()).getValue("run.log").decodeToString()
+
+        assertTrue(text.startsWith("（前面 0 KB 省略）\n"))
+        assertTrue(text.endsWith("第 50 行\n"))
+        assertFalse(text.contains("第 1 行"))
+        assertTrue(text.lines().drop(1).filter { it.isNotEmpty() }.all { it.matches(Regex("第 [0-9]+ 行")) })
+    }
+}
