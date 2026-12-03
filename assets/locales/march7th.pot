@@ -12943,7 +12943,7 @@ msgid "还没领完"
 msgstr ""
 
 #: module/special_catalog.py:53
-msgid "1 号位放远程普攻角色"
+msgid "推荐1号位放少女体型远程普攻角色"
 msgstr ""
 
 #: app/content/special_model.py:17

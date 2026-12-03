@@ -13800,8 +13800,8 @@ msgid "还没领完"
 msgstr "Not claimed yet"
 
 #: module/special_catalog.py:53
-msgid "1 号位放远程普攻角色"
-msgstr "Put a character with a ranged basic attack in slot 1"
+msgid "推荐1号位放少女体型远程普攻角色"
+msgstr "We recommend placing a character with a young female body type and ranged basic attacks in slot 1"
 
 #: app/content/special_model.py:17
 msgid "上次完成"

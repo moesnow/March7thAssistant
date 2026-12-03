@@ -13288,8 +13288,8 @@ msgid "还没领完"
 msgstr "아직 수령 전"
 
 #: module/special_catalog.py:53
-msgid "1 号位放远程普攻角色"
-msgstr "1번 자리에 원거리 일반 공격 캐릭터 배치"
+msgid "推荐1号位放少女体型远程普攻角色"
+msgstr "소녀 체형의 원거리 일반 공격 캐릭터를 1번 자리에 배치하는 것을 권장"
 
 #: app/content/special_model.py:17
 msgid "上次完成"
