@@ -121,22 +121,47 @@ class IssueReportTest {
     }
 
     @Test
-    fun romLabelsNameTheVendorSystem() {
-        assertEquals(
-            "HyperOS OS2.0.12.0.VNACNXM",
-            romLabel(mapOf("ro.mi.os.version.incremental" to "OS2.0.12.0.VNACNXM", "ro.miui.ui.version.name" to "V816")),
+    fun romLabelsNameTheVendorSystems() {
+        // 取值来自各家固件导出的 build.prop。
+        val cases = listOf(
+            Triple(mapOf("ro.mi.os.version.name" to "OS2.0", "ro.mi.os.version.incremental" to "OS2.0.204.0.VGPMIXM",
+                "ro.miui.ui.version.name" to "V816"), "Redmi", "HyperOS 2.0.204.0.VGPMIXM"),
+            Triple(mapOf("ro.mi.os.version.name" to "OS1.0", "ro.mi.os.version.incremental" to "23.9.28"), "Xiaomi", "HyperOS 1.0"),
+            Triple(mapOf("ro.miui.ui.version.name" to "V140", "ro.build.version.incremental" to "V14.0.1.0.TJJCNXM"), "Xiaomi",
+                "MIUI 14.0.1.0.TJJCNXM"),
+            Triple(mapOf("ro.miui.ui.version.name" to "V125", "ro.build.version.incremental" to "V11.0.4.0.JOYUI"), "blackshark",
+                "JOYUI 11.0.4.0"),
+            Triple(mapOf("ro.build.ohos.devicetype" to "phone", "hw_sc.build.platform.version" to "4.2.0",
+                "ro.build.version.emui" to "EmotionUI_14.2.0"), "HUAWEI", "HarmonyOS 4.2.0"),
+            Triple(mapOf("ro.build.ohos.devicetype" to "phone", "ro.huawei.build.display.id" to "JKM-AL00 2.0.0.263(C00E260R4P3)"),
+                "HUAWEI", "HarmonyOS 2.0.0.263"),
+            Triple(mapOf("ro.build.version.emui" to "EmotionUI_11.0.1"), "HUAWEI", "EMUI 11.0.1"),
+            Triple(mapOf("ro.build.version.magic" to "MagicOS_9.0.0"), "HONOR", "MagicOS 9.0.0"),
+            Triple(mapOf("ro.build.version.magic" to "3.0.1"), "HONOR", "MagicUI 3.0.1"),
+            Triple(mapOf("ro.build.version.oplusrom" to "V15.0.0"), "OPPO", "ColorOS 15.0.0"),
+            Triple(mapOf("ro.build.version.oplusrom" to "V16.0.0"), "OnePlus", "ColorOS 16.0.0"),
+            Triple(mapOf("ro.build.version.realmeui" to "V2.0", "ro.build.version.oplusrom" to "V11.2"), "realme", "realme UI 2.0"),
+            Triple(mapOf("ro.vivo.os.build.display.id" to "OriginOS 5", "ro.vivo.os.name" to "Funtouch",
+                "ro.vivo.product.version" to "PD2453_A_15.0.12.0.W10"), "vivo", "OriginOS 5 PD2453_A_15.0.12.0.W10"),
+            Triple(mapOf("ro.vivo.os.build.display.id" to "Funtouch OS_10.5"), "vivo", "Funtouch OS 10.5"),
+            Triple(mapOf("ro.build.version.oneui" to "60100"), "samsung", "One UI 6.1"),
+            Triple(mapOf("ro.build.version.oneui" to "50101"), "samsung", "One UI 5.1.1"),
+            Triple(mapOf("ro.build.display.id" to "Flyme 10.0.2.0A"), "meizu", "Flyme 10.0.2.0A"),
+            Triple(mapOf("ro.com.zui.version" to "17.0",
+                "ro.build.display.id" to "TB321FU_CN_OPEN_USER_Q00011.0_V_ZUXOS_1.1.10.138_ST_250626"), "Lenovo", "ZUXOS 1.1.10.138"),
+            Triple(mapOf("ro.com.zui.version" to "15.0"), "motorola", "ZUI 15.0"),
+            Triple(mapOf("ro.build.display.id" to "REDMAGICOS10.0.4_GB"), "nubia", "RedMagicOS 10.0.4"),
+            Triple(mapOf("ro.build.display.id" to "RedMagicOS9.0.12_NX769J_V1A"), "nubia", "RedMagicOS 9.0.12"),
+            Triple(mapOf("ro.build.display.id" to "MyOS12.0.14_A2121", "ro.build.MiFavor_version" to "12.0"), "ZTE", "MyOS 12.0.14"),
+            // 验收用的 Redmi Note 7 刷的是 crDroid，build 号看不出是什么系统。
+            Triple(mapOf("ro.crdroid.display.version" to "v13.1-20261110",
+                "ro.build.display.id" to "CP2A.260605.016 release-keys"), "Xiaomi", "crDroid v13.1-20261110"),
+            Triple(mapOf("ro.lineage.build.version" to "23.0", "ro.build.version.oplusrom" to "V15.0.0"), "OnePlus", "LineageOS 23.0"),
+            Triple(mapOf("ro.lineage.display.version" to "23.0-20261120-NIGHTLY-lavender"), "Xiaomi",
+                "LineageOS 23.0-20261120-NIGHTLY-lavender"),
+            Triple(mapOf("ro.build.display.id" to "BP2A.250605.031"), "google", "BP2A.250605.031"),
         )
-        assertEquals("MIUI V140", romLabel(mapOf("ro.miui.ui.version.name" to "V140")))
-        assertEquals("ColorOS V15.0", romLabel(mapOf("ro.build.version.oplusrom" to "V15.0")))
-        assertEquals("One UI 6.1", romLabel(mapOf("ro.build.version.oneui" to "60100")))
-        assertEquals("LineageOS 23.0", romLabel(mapOf("ro.lineage.build.version" to "23.0", "ro.build.display.id" to "x")))
-        assertEquals("LineageOS 23.0-20261120-NIGHTLY-lavender", romLabel(mapOf("ro.lineage.display.version" to "23.0-20261120-NIGHTLY-lavender")))
-        // 验收用的 Redmi Note 7 刷的是 crDroid，build 号看不出是什么系统。
-        assertEquals(
-            "crDroid v13.1-20261110",
-            romLabel(mapOf("ro.crdroid.display.version" to "v13.1-20261110", "ro.build.display.id" to "CP2A.260605.016 release-keys")),
-        )
-        assertEquals("AP4A.261105.001", romLabel(mapOf("ro.build.display.id" to "AP4A.261105.001")))
+        for ((properties, brand, expected) in cases) assertEquals(properties.toString(), expected, romLabel(properties, brand))
         assertNull(romLabel(emptyMap<String, String>()))
     }
 

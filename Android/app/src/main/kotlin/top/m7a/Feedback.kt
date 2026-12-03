@@ -131,13 +131,28 @@ internal fun TaskConfig.feedbackSettings(): String =
 private const val MB = 1024L * 1024
 private val marketNameKeys = listOf(
     "ro.product.marketname", "ro.product.vendor.marketname", "ro.vendor.oplus.market.name",
-    "ro.vivo.market.name", "ro.config.marketing_name",
+    "ro.vivo.market.name", "ro.config.marketing_name", "ro.vendor.product.ztename",
 )
-// 各家系统的名称和版本，看出用户用的是 HyperOS、ColorOS 还是类原生。
+// 各家系统的名称和版本，看出用户用的是哪家的系统、哪个版本。怎么读成一个名字见 IssueReport.kt 的 romLabel。
 private val romKeys = setOf(
-    "ro.build.display.id", "ro.mi.os.version.name", "ro.mi.os.version.incremental", "ro.miui.ui.version.name",
-    "ro.build.version.oplusrom", "ro.build.version.opporom", "ro.vivo.os.version", "ro.vivo.os.build.display.id",
-    "ro.build.version.magic", "ro.build.version.emui", "hw_sc.build.platform.version", "ro.build.version.oneui",
+    "ro.build.display.id", "ro.build.version.incremental",
+    // 小米、Redmi、POCO：澎湃 OS 和 MIUI
+    "ro.mi.os.version.name", "ro.mi.os.version.incremental", "ro.miui.ui.version.name",
+    // 华为：鸿蒙 2～4 也报 EMUI 的版本
+    "ro.build.ohos.devicetype", "hw_sc.build.platform.version", "ro.huawei.build.display.id", "ro.build.version.emui",
+    // 荣耀
+    "ro.build.version.magic",
+    // OPPO、一加、真我
+    "ro.build.version.realmeui", "ro.build.version.oplusrom", "ro.build.version.opporom", "ro.oxygen.version",
+    // vivo、iQOO
+    "ro.vivo.os.build.display.id", "ro.vivo.product.version", "ro.vivo.os.version",
+    // 三星
+    "ro.build.version.oneui",
+    // 联想、摩托罗拉
+    "ro.com.zui.version",
+    // 努比亚、红魔、中兴
+    "ro.os.ota.version", "ro.build.nubia.rom.name", "ro.build.nubia.rom.code", "ro.build.MiFavor_version",
+    // 刷机 ROM
     "ro.lineage.build.version", "ro.lineage.display.version", "ro.crdroid.display.version",
 )
 private val propertyLine = Regex("\\[([^\\]]+)]: \\[(.*)]")

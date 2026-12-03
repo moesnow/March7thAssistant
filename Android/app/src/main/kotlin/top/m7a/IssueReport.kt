@@ -126,25 +126,97 @@ internal class ReportInput(
     val version: String,
 )
 
-/** 把各家系统的属性读成一个名字，比如 HyperOS OS2.0.12.0、ColorOS V15.0；认不出时用 ro.build.display.id。 */
-internal fun romLabel(rom: Map<*, *>): String? {
+/** 名字和版本连写在显示版本开头的系统，比如 RedMagicOS10.0.24_NX779J、MyOS12.0.14_A2121。 */
+private val displayIdSystems = listOf("RedMagicOS", "NebulaAIOS", "MyOS")
+
+/**
+ * 把各家系统的属性读成一个名字，比如 HyperOS 2.0.204.0.VGPMIXM、ColorOS 15.0.0、OriginOS 5、HarmonyOS 4.2.0。
+ * 顺序有讲究：澎湃 OS 还带着 MIUI 的属性，鸿蒙 2～4 还带着 EMUI 的属性，真我 UI 同时报 ColorOS 的版本，
+ * 黑鲨的 JOYUI 也带 MIUI 的属性；刷机 ROM 可能留着原厂 vendor 分区的属性，所以最先认。
+ * 认不出时用 ro.build.display.id（原生系统、Pixel）。各家属性的写法参考了 fastfetch 的 Android 系统识别。
+ */
+internal fun romLabel(rom: Map<*, *>, brand: String? = null): String? {
     fun property(key: String) = (rom[key] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-    val label = property("ro.mi.os.version.incremental")?.let { "HyperOS $it" }
-        ?: property("ro.mi.os.version.name")?.let { "HyperOS $it" }
-        ?: property("ro.miui.ui.version.name")?.let { "MIUI $it" }
-        ?: (property("ro.build.version.oplusrom") ?: property("ro.build.version.opporom"))?.let { "ColorOS $it" }
-        ?: property("ro.vivo.os.build.display.id")
-        ?: property("ro.vivo.os.version")?.let { "vivo OS $it" }
-        ?: property("ro.build.version.magic")?.let { "MagicOS $it" }
-        ?: property("hw_sc.build.platform.version")?.let { "HarmonyOS $it" }
-        ?: property("ro.build.version.emui")
-        ?: property("ro.build.version.oneui")?.let { value ->
-            // One UI 写成 60100 这样的数字，对应 6.1。
-            value.toIntOrNull()?.let { "One UI ${it / 10000}.${it / 100 % 100}" } ?: "One UI $value"
-        }
-        ?: property("ro.crdroid.display.version")?.let { "crDroid $it" }
+    fun String.withoutV() = removePrefix("V")
+    val maker = brand?.trim()?.lowercase().orEmpty()
+    val display = property("ro.build.display.id")
+    val incremental = property("ro.build.version.incremental")
+
+    fun customRom() = property("ro.crdroid.display.version")?.let { "crDroid $it" }
         ?: (property("ro.lineage.build.version") ?: property("ro.lineage.display.version"))?.let { "LineageOS $it" }
-        ?: property("ro.build.display.id")
+
+    // vivo 的 os.name 在 OriginOS 上仍报 Funtouch，以显示版本为准，后面接固件版本。
+    fun vivo() = property("ro.vivo.os.build.display.id")?.let { name ->
+        listOfNotNull(name.replace('_', ' '), property("ro.vivo.product.version")).joinToString(" ")
+    }
+
+    fun harmonyOs(): String? {
+        if (property("ro.build.ohos.devicetype") == null && property("hw_sc.build.platform.version") == null) return null
+        // 少数版本只在 ro.huawei.build.display.id 里写版本：JKM-AL00 2.0.0.263(C00E260R4P3)
+        val version = property("hw_sc.build.platform.version")
+            ?: property("ro.huawei.build.display.id")?.substringAfter(' ', "")?.substringBefore('(')?.trim()?.takeIf { it.isNotEmpty() }
+        return listOfNotNull("HarmonyOS", version).joinToString(" ")
+    }
+
+    // MagicUI 3.x 只写版本号，没有前缀。
+    fun magicOs() = property("ro.build.version.magic")?.replace('_', ' ')?.let { if (it.startsWith("Magic")) it else "MagicUI $it" }
+
+    fun emui() = property("ro.build.version.emui")?.let {
+        if (it.startsWith("EmotionUI_")) "EMUI " + it.removePrefix("EmotionUI_") else it.replace('_', ' ')
+    }
+
+    // ro.mi.os.version.incremental 是 OS2.0.204.0.VGPMIXM；早期测试版是日期，这时只写大版本。
+    fun hyperOs() = property("ro.mi.os.version.name")?.let { name ->
+        property("ro.mi.os.version.incremental")?.takeIf { it.startsWith("OS") }?.let { "HyperOS " + it.removePrefix("OS") }
+            ?: "HyperOS " + name.removePrefix("OS")
+    }
+
+    // 黑鲨的 incremental 是 V11.0.4.0.JOYUI。
+    fun joyUi() = if (maker == "blackshark") (incremental?.let { "JOYUI " + it.withoutV().removeSuffix(".JOYUI") } ?: "JOYUI") else null
+
+    // 稳定版的 incremental 是 V14.0.1.0.TJJCNXM，开发版是日期。
+    fun miui() = property("ro.miui.ui.version.name")?.let { name -> incremental?.let { "MIUI " + it.withoutV() } ?: "MIUI $name" }
+
+    fun realmeUi() = property("ro.build.version.realmeui")?.let { "realme UI " + it.withoutV() }
+
+    // ColorOS 12 起是 oplusrom，更早是 opporom；一加、真我国行也是 ColorOS。
+    fun colorOs() = (property("ro.build.version.oplusrom") ?: property("ro.build.version.opporom"))?.let { "ColorOS " + it.withoutV() }
+
+    fun oxygenOs() = property("ro.oxygen.version")?.let { "OxygenOS $it" }
+
+    // 三星把版本编成一个整数：60101 是 6.1.1。
+    fun oneUi() = property("ro.build.version.oneui")?.let { raw ->
+        val code = raw.toIntOrNull()?.takeIf { it >= 10000 } ?: return@let "One UI $raw"
+        val patch = code % 100
+        "One UI ${code / 10000}.${code / 100 % 100}" + if (patch > 0) ".$patch" else ""
+    }
+
+    fun flyme() = if (maker == "meizu") (display?.takeIf { it.startsWith("Flyme") } ?: "Flyme") else null
+
+    // 联想把对外的名字和版本写在显示版本里：TB321FU_CN_OPEN_USER_Q00011.0_V_ZUXOS_1.1.10.138_ST_250626。
+    fun zui() = property("ro.com.zui.version")?.let { version ->
+        listOf("ZUXOS", "ZUI").firstNotNullOfOrNull { name ->
+            display?.substringAfter("_${name}_", "")?.substringBefore('_')?.takeIf { it.isNotEmpty() }?.let { "$name $it" }
+        } ?: "ZUI $version"
+    }
+
+    fun nubia(): String? {
+        if (maker != "nubia" && maker != "zte") return null
+        property("ro.os.ota.version")?.let { return "ObricUI " + it.substringBefore('-') }
+        display?.let { id ->
+            displayIdSystems.firstOrNull { id.startsWith(it, ignoreCase = true) }?.let { name ->
+                val version = id.substring(name.length).substringBefore('_')
+                return if (version.isEmpty()) name else "$name $version"
+            }
+        }
+        property("ro.build.nubia.rom.name")?.let { name ->
+            return listOfNotNull(name, property("ro.build.nubia.rom.code")?.withoutV()).joinToString(" ")
+        }
+        return property("ro.build.MiFavor_version")?.let { "MiFavor $it" }
+    }
+
+    val label = customRom() ?: vivo() ?: harmonyOs() ?: magicOs() ?: emui() ?: hyperOs() ?: joyUi() ?: miui()
+        ?: realmeUi() ?: colorOs() ?: oxygenOs() ?: oneUi() ?: flyme() ?: zui() ?: nubia() ?: display
     return label?.take(80)
 }
 
@@ -162,7 +234,7 @@ internal fun reportDevice(environment: Map<String, Any?>): Map<String, Any?> {
     text("market_name", device["market_name"])
     text("android_release", system["release"])
     (system["sdk"] as? Number)?.toInt()?.takeIf { it in 0..1000 }?.let { fields["sdk"] = it }
-    text("rom", romLabel(system["rom"] as? Map<*, *> ?: emptyMap<String, Any?>()))
+    text("rom", romLabel(system["rom"] as? Map<*, *> ?: emptyMap<String, Any?>(), device["brand"] as? String))
     return fields
 }
 
