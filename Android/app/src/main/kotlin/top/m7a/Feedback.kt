@@ -164,9 +164,9 @@ private fun systemProperties(): Map<String, String> = runCatching {
 private fun deviceName(properties: Map<String, String>): String =
     marketNameKeys.firstNotNullOfOrNull { properties[it] } ?: Build.MODEL
 
-/** 日志开头和日志页顶部的一行：小助手版本、机型、系统、权限方式和游戏客户端。 */
+/** 日志开头和日志页顶部的一行：小助手版本、机型、系统、权限方式和游戏客户端。version.txt 本身带 v，这里先去掉再拼。 */
 internal fun environmentLine(version: String, device: String, release: String, sdk: Int, privilege: Privilege, client: String) =
-    "小助手 v$version · $device · Android $release（API $sdk）· ${if (privilege == Privilege.ROOT) "Root" else "Shizuku"} · $client"
+    "小助手 v${version.removePrefix("v")} · $device · Android $release（API $sdk）· ${if (privilege == Privilege.ROOT) "Root" else "Shizuku"} · $client"
 
 internal fun Context.environmentLine(privilege: Privilege, client: String): String = environmentLine(
     BuildConfig.VERSION_NAME, deviceName(systemProperties()), Build.VERSION.RELEASE, Build.VERSION.SDK_INT, privilege, client,

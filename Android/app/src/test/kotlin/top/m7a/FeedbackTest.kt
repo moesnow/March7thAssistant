@@ -84,6 +84,11 @@ class FeedbackTest {
             "小助手 v2026.12.2 · Redmi Note 7 · Android 17（API 37）· Shizuku · 官服",
             environmentLine("2026.12.2", "Redmi Note 7", "17", 37, Privilege.SHIZUKU, "官服"),
         )
+        // BuildConfig.VERSION_NAME 来自 version.txt，本身就带 v。
+        assertEquals(
+            "小助手 v2026.12.2 · Redmi Note 7 · Android 17（API 37）· Root · 官服",
+            environmentLine("v2026.12.2", "Redmi Note 7", "17", 37, Privilege.ROOT, "官服"),
+        )
         assertEquals("march7th-android-feedback-19700101-080000.zip", feedbackFileName(0, ZoneId.of("Asia/Shanghai")))
     }
 
