@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -47,10 +48,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,6 +67,7 @@ import java.time.LocalDate
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import top.m7a.GamePreviewSource
@@ -327,11 +333,14 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
         if (active && revealing) fade.animateTo(1f, tween(600, easing = { ((1 - cos(PI * it)) / 2).toFloat() }))
         else fade.snapTo(if (active) 1f else 0f)
     }
-    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)) {
-        Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd))))
-        if (appearance.intro != null) EvernightSky(night = false, modifier = Modifier.matchParentSize())
-        if (active) {
-            EvernightSky(night = true, modifier = Modifier.matchParentSize().graphicsLayer { alpha = if (revealing) fade.value else 1f })
+    val shape = MaterialTheme.shapes.extraLarge
+    Box(Modifier.fillMaxWidth()) {
+        // 背景和星轨保留圆角，前景人偶可以弹到横幅上方。
+        Box(Modifier.matchParentSize().clip(shape).background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd)))) {
+            if (appearance.intro != null) EvernightSky(night = false, modifier = Modifier.matchParentSize())
+            if (active) {
+                EvernightSky(night = true, modifier = Modifier.matchParentSize().graphicsLayer { alpha = if (revealing) fade.value else 1f })
+            }
         }
         Column {
             Row(Modifier.height(IntrinsicSize.Min)) {
@@ -352,7 +361,7 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
                 PhaseBar(state.phase, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp))
             }
         }
-        appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize()) }
+        appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize().clip(shape)) }
     }
 }
 
@@ -409,6 +418,21 @@ private fun ThemeShortcut(onClick: () -> Unit) {
 
 @Composable
 private fun HeroArt(reference: Int, art: Int, revealing: Boolean, onClick: () -> Unit) {
+    val painter = painterResource(art)
+    val seated = art == R.drawable.chibi_typing || art == R.drawable.evernight_typing
+    // 发顶在原图中的纵向比例。伞尖、发饰和眩晕星星均在发顶上方。
+    val crown = when (art) {
+        R.drawable.evernight_wave -> 0.178f
+        R.drawable.chibi_dizzy -> 0.092f
+        R.drawable.evernight_lost, R.drawable.evernight_overview_ok -> 0.042f
+        R.drawable.evernight_full -> 0.02f
+        else -> 0.01f
+    }
+    val originalWidth = 104.dp
+    val aspect = painter.intrinsicSize.width / painter.intrinsicSize.height
+    // 站姿以原版就绪时的身高为基准。
+    val targetHeight = 144.dp / (1f - crown)
+    val artWidth = maxOf(originalWidth, targetHeight * aspect)
     val squashValue = remember { mutableFloatStateOf(0f) }
     var clicks by remember { mutableIntStateOf(0) }
     val alreadyRevealed = remember { revealing }
@@ -429,20 +453,53 @@ private fun HeroArt(reference: Int, art: Int, revealing: Boolean, onClick: () ->
             squashValue.floatValue = amount
         }
     }
-    MascotImage(
-        reference, art, tr(if (LocalEvernight.current) R.string.evernight_mascot else R.string.home_march7th),
-        Modifier.padding(start = 4.dp, end = 12.dp, top = 16.dp).width(104.dp).fillMaxHeight()
-            .clickable(interactionSource = null, indication = null, role = Role.Button) {
-                onClick()
-                clicks++
-            }.graphicsLayer {
-                val amount = squashValue.floatValue
-                transformOrigin = TransformOrigin(0.5f, 1f)
-                scaleX = 1f + 0.14f * amount
-                scaleY = 1f - 0.22f * amount
+    fun GraphicsLayerScope.squash() {
+        val amount = squashValue.floatValue
+        transformOrigin = TransformOrigin(0.5f, 1f)
+        scaleX = 1f + 0.14f * amount
+        scaleY = 1f - 0.22f * amount
+    }
+    val description = tr(if (LocalEvernight.current) R.string.evernight_mascot else R.string.home_march7th)
+    val interaction = Modifier.clickable(interactionSource = null, indication = null, role = Role.Button) {
+        onClick()
+        clicks++
+    }
+    if (seated) {
+        // 保留上游以原画固有尺寸测量的坐姿画框，电脑桌随文字行高一起贴底。
+        MascotImage(
+            reference, art, description,
+            Modifier.padding(start = 4.dp, end = 12.dp, top = 16.dp).width(originalWidth).fillMaxHeight()
+                .then(interaction).graphicsLayer { squash() },
+            alignment = Alignment.BottomCenter,
+        )
+        return
+    }
+    Box(
+        Modifier.padding(start = 4.dp, end = 12.dp).width(artWidth).heightIn(min = 160.dp).fillMaxHeight()
+            .then(interaction),
+    ) {
+        Image(
+            painter, description,
+            Modifier.matchParentSize().layout { measurable, bounds ->
+                // matchParentSize 在实际摆放时给出精确尺寸；固有高度测量时上限可以是无限大。
+                val slotWidth = bounds.minWidth
+                val slotHeight = bounds.minHeight
+                val inset = 1.dp.roundToPx()
+                val headY = 16.dp.toPx()
+                val originalHeight = minOf(originalWidth.toPx() / aspect, slotHeight - headY)
+                val height = minOf(maxOf(originalHeight, targetHeight.toPx()), slotWidth / aspect,
+                    (slotHeight - 2 * inset).toFloat()).roundToInt().coerceAtLeast(1)
+                val width = (height * aspect).roundToInt().coerceIn(0, slotWidth)
+                val image = measurable.measure(Constraints.fixed(width, height))
+                // 从上沿定位发顶。黑伞放大后，伞尖最多到上边缘内侧。
+                val top = maxOf(inset, (headY - height * crown).roundToInt())
+                layout(slotWidth, slotHeight) {
+                    image.placeWithLayer((slotWidth - width) / 2, top) { squash() }
+                }
             },
-        alignment = Alignment.BottomCenter,
-    )
+            alignment = Alignment.BottomCenter, contentScale = ContentScale.Fit,
+        )
+    }
 }
 
 /** 一轮任务的四个阶段。停止请求可能发生在任何阶段，统一算作收尾。 */

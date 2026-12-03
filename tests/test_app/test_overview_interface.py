@@ -3,7 +3,7 @@ from dataclasses import replace
 from unittest.mock import Mock, call
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
 from qfluentwidgets import Theme, qconfig, setTheme
 from shiboken6 import isValid
@@ -83,7 +83,11 @@ def test_sample_renders(page, state, theme):
         assert page.greeting.mascot.pose().value == snapshot.greeting.mascot
         art = page.greeting.mascot.imageRect()  # 压到底和弹起时都不会被裁掉
         assert art.width() * (1 + greeting.SQUASH_WIDTH) <= page.greeting.mascot.width()
-        assert art.height() * (1 + greeting.SQUASH_HEIGHT * greeting.STRETCH) < page.greeting.height() - 1
+        mascot = page.greeting.mascot
+        mascot._squash = -greeting.STRETCH
+        floor = mascot.mapTo(page.view, art.bottomLeft()).y() + 1
+        assert round(art.height() * mascot._scale()[1]) <= floor
+        mascot._squash = 0
         button = page.greeting.themeButton  # 只在长夜主题下出现，放在状态胶囊那一行、小人左边
         assert button.isVisible() == (theme == "evernight")
         if button.isVisible():
@@ -95,6 +99,43 @@ def test_sample_renders(page, state, theme):
         assert image.width() >= 900 and image.height() >= page.greeting.height() and not image.isNull()
     finally:
         setTheme(previous, save=False)
+
+
+@pytest.mark.parametrize("width", [760, 1060])
+def test_overview_head_position_survives_pose_theme_and_card_height_changes(page, width):
+    page.resize(width, 740)
+    # 在 512 像素高的原画上量发顶（普通打字图高 498），不计黑伞、星星和发饰。
+    landmarks = {
+        "ready": (4 / 512, 9 / 512),
+        "setup": (6 / 512, 21 / 512),
+        "running": (13 / 498, 22 / 512),
+        "failed": (4 / 512, 21 / 512),
+        "completed": (6 / 512, 91 / 512),
+    }
+    card = page.greeting
+    heights = []
+    for night in (False, True):
+        page.setEvernightMode(night)
+        for state, crowns in landmarks.items():
+            page.render(sample_snapshot(state))
+            QApplication.processEvents()
+            rect = card.mascot.imageRect().translated(card.mascot.pos())
+            assert card.rect().contains(rect)
+            assert rect.height() >= 172  # 原版站姿的插画高度
+            if state == "running":
+                assert rect.height() == 172 and rect.bottom() == card.height() - 3
+            elif night and state == "completed":
+                # 撑伞图用满标准横幅中的可用高度；文字换行时插画仍停在原位。
+                assert rect.top() == 1 and rect.bottom() == greeting.GREETING_MIN_HEIGHT - 3
+            else:
+                heights.append(rect.y() + rect.height() * crowns[int(night)])
+            if not night and state == "ready":
+                assert rect.height() == 172
+    page.setEvernightMode(False)
+    page.playLogoHint("logo")
+    rect = card.mascot.imageRect().translated(card.mascot.pos())
+    heights.append(rect.y() + rect.height() * 47 / 512)
+    assert all(14 <= y <= 19 for y in heights)
 
 
 @pytest.mark.parametrize("width", [760, 1060])
@@ -351,6 +392,30 @@ def test_mascot_squash_follows_android(page, monkeypatch, qtbot):
     assert mascot._scale() == pytest.approx((1.14, 0.78))
     animation.setCurrentTime(greeting.BOUNCE_MS)
     assert mascot._scale() == (1, 1)
+
+
+def test_umbrella_bounces_into_page_margin_and_returns(page, monkeypatch, qtbot):
+    monkeypatch.setattr(greeting, "animations_enabled", lambda: True)
+    page.setEvernightMode(True)
+    page.render(sample_snapshot("completed"))
+    QApplication.processEvents()
+    card = page.greeting
+    mascot = card.mascot
+    margin = QRect(mascot.mapTo(page.view, QPoint()).x(), 0, mascot.width(), card.y())
+
+    def margin_image():
+        return page.view.grab(margin).toImage()
+
+    original = margin_image()
+    qtbot.mouseClick(mascot, Qt.MouseButton.LeftButton)
+    mascot.animation.pause()
+    mascot.animation.setCurrentTime(70)
+    assert margin_image() == original
+    mascot.animation.setCurrentTime(194)
+    assert mascot._scale()[1] == pytest.approx(1.082, abs=0.001)
+    assert margin_image() != original
+    mascot.animation.setCurrentTime(greeting.BOUNCE_MS)
+    assert margin_image() == original
 
 
 @pytest.mark.parametrize("accepted", [True, False])

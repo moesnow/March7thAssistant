@@ -33,6 +33,8 @@ internal fun demoFrom(intent: Intent): Demo? {
     val live = ready.copy(service = ServiceState.CONNECTED, displayId = 65, gameDisplayId = 65, game = GameState.STARTING)
     val state = when (name) {
         "ready" -> ready
+        "checking" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.CHECKING)
+        "recovering" -> ready.copy(service = ServiceState.RECOVERING)
         "install" -> ready.copy(permission = PermissionState.NOT_INSTALLED)
         "start" -> ready.copy(permission = PermissionState.NOT_RUNNING)
         "grant" -> ready.copy(permission = PermissionState.NOT_AUTHORIZED)

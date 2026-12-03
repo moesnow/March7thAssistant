@@ -20,6 +20,10 @@ from .widgets import PHASES, ChipButton, ElidedTitleLabel, LinkButton, PhaseProg
 
 MASCOT_HEIGHT = 172
 MASCOT_MAX_WIDTH = 236
+GREETING_MIN_HEIGHT = 188
+# 原版 172 px 站姿中，发顶到脚底约 170 px。给横幅上下边缘留 1、2 px。
+OVERVIEW_FIGURE_HEIGHT = 170
+OVERVIEW_MAX_ART_HEIGHT = GREETING_MIN_HEIGHT - 3
 # 点小人的形变和安卓端首页一致：70 毫秒压到底，再由弹簧弹回。
 SQUASH_WIDTH, SQUASH_HEIGHT = 0.14, 0.22
 PRESS_MS, BOUNCE_MS = 70, 660
@@ -49,6 +53,7 @@ def squash_amount(elapsed, start=0.0):
 class MascotWidget(QWidget):
     """Q 版小人。点一下会压扁再弹回，连点时从当前的形变继续。"""
     clicked = Signal()  # 左键完整地点了一下；总览用它数长夜彩蛋的连点
+    imageChanged = Signal()
 
     def __init__(self, parent=None, *, max_width=MASCOT_MAX_WIDTH, overview=False):
         super().__init__(parent)
@@ -80,19 +85,36 @@ class MascotWidget(QWidget):
     def pose(self):
         return self._override or self._pose
 
+    def alignsHead(self):
+        # 电脑和座椅以横幅底边为地面，只有站姿和眩晕提示按发顶对齐。
+        return self._overview and self.pose() != Mascot.TYPING
+
     def _reload(self):
         pose = self.pose()
         ratio = self.devicePixelRatioF() or 1.0
         self._ratio = ratio
-        pixmap = load_mascot(pose, MASCOT_HEIGHT, ratio, evernight=self._evernight, overview=self._overview)
+        height = MASCOT_HEIGHT
+        if self.alignsHead():
+            # 发顶在原图中的纵向比例；普通站姿的发顶贴近画布上沿。
+            if pose == Mascot.DIZZY:
+                crown = 0.092
+            elif self._evernight:
+                crown = {Mascot.WAVE: 0.178, Mascot.FULL: 0.018}.get(pose, 0.042)
+            else:
+                crown = 0.01
+            target_height = round(OVERVIEW_FIGURE_HEIGHT / (1 - crown))
+            height = min(OVERVIEW_MAX_ART_HEIGHT, max(MASCOT_HEIGHT, target_height))
+        pixmap = load_mascot(pose, height, ratio, evernight=self._evernight, overview=self._overview)
         if not pixmap.isNull() and pixmap.width() / ratio > self._max_width:
-            height = int(MASCOT_HEIGHT * self._max_width / (pixmap.width() / ratio))
+            height = int(height * self._max_width / (pixmap.width() / ratio))
             pixmap = load_mascot(pose, height, ratio, evernight=self._evernight, overview=self._overview)
         self._pixmap = pixmap
         # 压扁时变宽，弹起时变高，两侧和上方留出余量。
-        self.setFixedSize(self.imageSize().width() + 2 * self._sideRoom(),
-                          math.ceil(MASCOT_HEIGHT * (1 + SQUASH_HEIGHT * STRETCH)) + 2)
+        canvas_height = (GREETING_MIN_HEIGHT if self.alignsHead()
+                         else math.ceil(MASCOT_HEIGHT * (1 + SQUASH_HEIGHT * STRETCH)) + 2)
+        self.setFixedSize(self.imageSize().width() + 2 * self._sideRoom(), canvas_height)
         self.update()
+        self.imageChanged.emit()
 
     def _sideRoom(self):
         return math.ceil(self.imageSize().width() * SQUASH_WIDTH / 2) + 2
@@ -134,9 +156,11 @@ class MascotWidget(QWidget):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
+        self.paintArtwork(QPainter(self))
+
+    def paintArtwork(self, painter):
         if self._pixmap.isNull():
             return
-        painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
         size = self.imageSize()
         sx, sy = self._scale()
@@ -303,7 +327,8 @@ class GreetingCard(QWidget):
         self.vBox.addSpacing(16)
         self.vBox.addWidget(self.buttonBox, 0, Qt.AlignmentFlag.AlignLeft)
         self.vBox.addStretch(1)
-        self.setMinimumHeight(188)
+        self.setMinimumHeight(GREETING_MIN_HEIGHT)
+        self.mascot.imageChanged.connect(self._relayout)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.menuRequested.emit(self.mapToGlobal(pos)))
 
@@ -456,7 +481,8 @@ class GreetingCard(QWidget):
     def _relayout(self):
         if not self.mascot.isHidden():
             image = self.mascot.imageRect()
-            self.mascot.move(self.width() - 32 - image.width() - image.x(), self.height() - self.mascot.height())
+            floor = GREETING_MIN_HEIGHT if self.mascot.alignsHead() else self.height()
+            self.mascot.move(self.width() - 32 - image.width() - image.x(), floor - self.mascot.height())
             right = image.width() + 56
         else:
             right = 28
