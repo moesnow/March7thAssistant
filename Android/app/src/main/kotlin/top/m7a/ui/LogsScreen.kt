@@ -72,7 +72,7 @@ internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, actions: AppActi
     var section by rememberSaveable { mutableStateOf(LogsSection.LOG) }
     var helpTarget by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
-        Row(Modifier.fillMaxWidth().then(LocalTitleArtworkSpace.current), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.evernightBackground(), verticalAlignment = Alignment.CenterVertically) {
             ScreenTitle(tr(R.string.logs_title), Modifier.weight(1f))
             OutlinedButton(actions.exportLog, Modifier.heightIn(min = 44.dp), enabled = logs.isNotEmpty()) {
                 Icon(M7Icons.Download, null, Modifier.size(18.dp))

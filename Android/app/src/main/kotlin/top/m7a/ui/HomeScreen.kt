@@ -176,13 +176,16 @@ internal fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FlowRow(
-                Modifier.fillMaxWidth().then(LocalTitleArtworkSpace.current).padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().evernightBackground(alpha = 0.82f).padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     BrandLogo()
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(assistantName(), style = MaterialTheme.typography.titleLarge)
                 }
                 if (updateVersion != null) {

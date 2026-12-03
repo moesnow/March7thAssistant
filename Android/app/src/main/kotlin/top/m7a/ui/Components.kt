@@ -528,28 +528,27 @@ internal fun BigActionButton(
 /** 二级页顶部：返回和标题。 */
 @Composable
 internal fun SubPageBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().then(LocalTitleArtworkSpace.current).height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.fillMaxWidth().height(56.dp).evernightBackground().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box(
             Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = tr(R.string.back), onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
             Icon(M7Icons.ArrowBack, tr(R.string.back))
         }
-        Text(title, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleLarge)
-        BrandLogo()
+        Text(title, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.titleLarge)
     }
 }
 
 /** 一级页的大标题。 */
 @Composable
 internal fun ScreenTitle(title: String, modifier: Modifier = Modifier, subtitle: String? = null) {
-    Row(modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        BrandLogo()
-        Column(Modifier.padding(start = 4.dp)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+    Column(modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall)
+        if (subtitle != null) {
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

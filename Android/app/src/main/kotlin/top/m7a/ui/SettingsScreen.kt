@@ -63,7 +63,7 @@ internal fun SettingsScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ScreenTitle(tr(R.string.settings_title), Modifier.fillMaxWidth().then(LocalTitleArtworkSpace.current))
+        ScreenTitle(tr(R.string.settings_title), Modifier.fillMaxWidth().evernightBackground())
 
         SectionLabel(tr(R.string.settings_run))
         PanelCard(padding = PaddingValues(0.dp)) {
@@ -153,7 +153,7 @@ internal fun SettingsScreen(
         SectionLabel(tr(R.string.settings_about))
         PanelCard(padding = PaddingValues(0.dp)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                BrandLogo(52.dp)
+                BrandLogo(52.dp, cornerRadius = 14.dp)
                 Spacer(Modifier.width(14.dp))
                 Column {
                     Text(assistantName(), style = MaterialTheme.typography.titleMedium)
