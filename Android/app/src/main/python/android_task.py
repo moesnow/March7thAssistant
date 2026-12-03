@@ -35,6 +35,9 @@ FIXED_SETTINGS = {
     "notification_enable": False,
     "game_optimization_enable": True,
 }
+# 虚拟屏的画面尺寸。出错时只保存整屏画面，局部截图不留。
+FRAME_SIZE = (1280, 720)
+_MISSING = object()
 # Kotlin 的 TaskConfig.toSettings() 每轮都写全这些键，界面契约里有对照表。
 SETTING_KEYS = frozenset({
     "power_enable", "power_plan", "power_plan_keep", "power_plan_continue",
@@ -84,19 +87,33 @@ def _ocr_parameters():
 
 
 class _TaskLog(logging.Handler):
-    """把任务日志转给 Kotlin，并记下当前步骤里最后一条错误，作为这一步失败的原因。"""
+    """把任务日志转给 Kotlin，并记下当前步骤里最后一条错误，作为这一步失败的原因。
+
+    日志先去掉 UID 再交给 Kotlin。出错时记下最近一张整屏画面，只留在内存里，
+    收尾时遮挡 UID 后才写入文件，给日志页的「反馈」打包。
+    """
+
+    # 第一次出错时的画面和最近两次的。
+    MAX_FRAMES = 3
+    # 收尾时用 OCR 找画面里其他位置的账号标识，超时后剩下的画面只遮固定位置。
+    MASK_SECONDS = 10
 
     def __init__(self, bridge, visible_level=logging.INFO):
         from utils.logger.colorcodefilter import ColorCodeFilter
+        from utils.privacy import scrub_text
 
         super().__init__(logging.DEBUG)
         self.setFormatter(ColorCodeFilter())
+        self.scrub = scrub_text
         self.bridge = bridge
         self.visible_level = visible_level
         self.step = None
         self.last_error = None
         self.diagnostics = []
         self.last_flush = time.monotonic()
+        self.screen = None
+        self.screen_time = 0
+        self.frames = []
 
     def begin_step(self, name):
         self.step = name
@@ -105,6 +122,7 @@ class _TaskLog(logging.Handler):
     def emit(self, record):
         title = getattr(record, "section_title", None)
         message = self.formatter.color_pattern.sub("", title) if title is not None else self.format(record)
+        message = self.scrub(message)
         time_ms = int(record.created * 1000)
         if record.levelno < logging.INFO:
             stamp = self.formatter.formatTime(record, "%H:%M:%S")
@@ -120,6 +138,8 @@ class _TaskLog(logging.Handler):
             # run_steps 补的「<步骤名>未完成」不含原因，保留它之前的那条。
             if title is None and message != f"{self.step}未完成":
                 self.last_error = message
+            if title is None:
+                self.keep_frame(time_ms, message)
         elif record.levelno >= logging.WARNING:
             level = "WARNING"
         else:
@@ -132,6 +152,98 @@ class _TaskLog(logging.Handler):
             self.bridge.log(start_ms, "DEBUG", "TASK", "\n".join(text for _, text in self.diagnostics), False)
             self.diagnostics.clear()
             self.last_flush = time.monotonic()
+
+    def remember_screen(self, image):
+        """自动化每取到一张整屏画面就记下来，出错时保存的是它。"""
+        self.screen = image
+        self.screen_time = int(time.time() * 1000)
+
+    def keep_frame(self, time_ms, message):
+        screen = self.screen
+        if screen is None or any(frame[2] is screen for frame in self.frames):
+            return
+        frame = (time_ms, self.screen_time, screen, _error_caption(message))
+        if len(self.frames) < self.MAX_FRAMES:
+            self.frames.append(frame)
+        else:
+            self.frames[1:] = [self.frames[2], frame]
+
+    def save_frames(self, directory, ocr=None, cloud=False):
+        """遮挡 UID 后把出错画面写进 directory，frames.json 记下每张的时间和对应的错误。"""
+        from utils.privacy import mask_touch_frame
+
+        frames, self.frames = self.frames, []
+        if not frames:
+            return []
+        folder = Path(directory)
+        folder.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + self.MASK_SECONDS
+        index = []
+        for number, (error_time, screen_time, screen, caption) in enumerate(frames, 1):
+            image = screen.convert("RGB")
+            lines = None
+            if ocr is not None and time.monotonic() < deadline:
+                try:
+                    lines = ocr.recognize_multi_lines(image) or []
+                except Exception:
+                    # OCR 自己会记下原因；这张只遮固定位置，App 里会提示用户点开检查。
+                    lines = None
+            mask_touch_frame(image, lines, cloud)
+            name = f"error-{number}.png"
+            partial = folder / f"{name}.part"
+            image.save(partial, "PNG")
+            os.replace(partial, folder / name)
+            index.append({"file": name, "error_time": error_time, "frame_time": screen_time,
+                          "message": caption, "ocr": lines is not None})
+        (folder / "frames.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+        return index
+
+
+def _error_caption(message):
+    """一条错误日志的简短说明：异常栈取最后一行，其余取第一行。"""
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    return (lines[-1] if lines[0].startswith("Traceback") else lines[0])[:160]
+
+
+def _remember_screens(handler):
+    """自动化每次取到整屏画面时交给 handler，返回撤掉这层包装的函数。"""
+    from module.automation import auto
+
+    previous = vars(auto).get("take_screenshot", _MISSING)
+    take_screenshot = auto.take_screenshot
+
+    def take_and_remember(*args, **kwargs):
+        result = take_screenshot(*args, **kwargs)
+        screen = getattr(auto, "screenshot", None)
+        if result and getattr(screen, "size", None) == FRAME_SIZE:
+            handler.remember_screen(screen)
+        return result
+
+    auto.take_screenshot = take_and_remember
+
+    def restore():
+        if previous is _MISSING:
+            vars(auto).pop("take_screenshot", None)
+        else:
+            auto.take_screenshot = previous
+
+    return restore
+
+
+def _save_error_frames(handler, directory, ocr, cloud, log):
+    """收尾时把出错画面遮挡后存下。这一步失败不影响任务结果，只记一条警告。"""
+    try:
+        saved = handler.save_frames(directory, ocr, cloud)
+    except Exception as error:
+        log.warning(f"出错时的游戏画面未能保存：{error}")
+        return
+    if saved:
+        log.info(f"已保存出错时的游戏画面 {len(saved)} 张，UID 已遮挡。需要反馈时，在「日志」页点「反馈」打包")
+        unchecked = sum(not item["ocr"] for item in saved)
+        if unchecked:
+            log.info(f"其中 {unchecked} 张没能用文字识别复查，只遮了固定位置，发出去之前请点开看一眼")
 
 
 class _AppSession:
@@ -203,7 +315,9 @@ class _AppSession:
             self.client.close()
 
 
-def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_off, mute_game, language, bridge):
+def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_off, mute_game, language, bridge,
+        frames_dir=None):
+    """frames_dir 不为空时，收尾时把遮挡过 UID 的出错画面存到这里。"""
     os.chdir(workdir)
     if workdir not in sys.path:
         sys.path.insert(0, workdir)
@@ -224,8 +338,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
     log.logger.setLevel(min(effective_level, logging.DEBUG))
     for logger in loggers:
         logger.addHandler(handler)
-    controller = session = ocr = None
-    configured = False
+    controller = session = ocr = restore_screenshot = None
+    configured = ocr_ready = False
+    # 认不出客户端时按云·星穹铁道多遮一块。
+    cloud = True
 
     def report_progress():
         try:
@@ -237,7 +353,9 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         if bridge.isCancelled():
             raise RunStopRequested()
         module_name, entry = TASK_TARGETS[task]
-        cfg.set_values(build_settings(settings))
+        values = build_settings(settings)
+        cfg.set_values(values)
+        cloud = values.get("adb_game_client") == "cloud"
 
         # 每批结算先写入配置，再交回 App，缩短任务进程被杀时的进度丢失窗口。
         set_value = cfg.set_value
@@ -263,11 +381,13 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         build_target = sys.modules.get("tasks.daily.buildtarget")
         if build_target is not None:
             build_target.BuildTarget.reset()
+        restore_screenshot = _remember_screens(handler)
 
         # 等 Python 模块可用再请 Kotlin 启动设备端服务，避免冷导入耗尽握手期限。
         bridge.ocrStarting()
         started = time.monotonic()
         ocr.instance_ocr(force_onnx=True, runtime_params=_ocr_parameters())
+        ocr_ready = True
         elapsed = time.monotonic() - started
         bridge.ocrReady(round(elapsed * 1000))
         log.info(f"OCR 运行时就绪，用时 {elapsed:.2f} 秒")
@@ -380,6 +500,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             log.warning(f"设备端连接结束：{error}")
         finally:
             try:
+                if restore_screenshot is not None:
+                    restore_screenshot()
+                if frames_dir:
+                    _save_error_frames(handler, frames_dir, ocr if ocr_ready else None, cloud, log)
                 if ocr is not None:
                     ocr.exit_ocr()
             finally:

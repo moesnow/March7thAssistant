@@ -1327,3 +1327,132 @@ def test_cleanup_closes_the_cloud_app_even_after_stop(entry, device, monkeypatch
     mutes = [call.kwargs["package"] for call in client.request.call_args_list if call.args[0] == "mute"]
     assert mutes and set(mutes) == {"com.miHoYo.cloudgames.hkrpg"}
     controller.close.assert_not_called()
+
+
+
+def test_task_log_hides_uid_before_it_reaches_the_app(entry):
+    bridge = Bridge()
+    handler = entry._TaskLog(bridge)
+
+    handler.emit(record(logging.INFO, "当前账号 UID:100937547"))
+    handler.emit(record(logging.DEBUG, "OCR识别结果: ['100937547', '开拓等级 70']"))
+    handler.flush_diagnostics()
+
+    assert bridge.calls[0] == ("log", "INFO", "当前账号 UID:***")
+    assert bridge.calls[1][:2] == ("log", "DEBUG")
+    assert bridge.calls[1][2].endswith("OCR识别结果: ['*********', '开拓等级 70']")
+
+
+def full_screen(color="white"):
+    return Image.new("RGB", (1280, 720), color)
+
+
+def test_error_frames_keep_the_first_and_the_latest_two(entry, tmp_path):
+    handler = entry._TaskLog(Bridge())
+    for number in range(1, 6):
+        handler.remember_screen(full_screen((number * 40, 255, 255)))
+        handler.emit(record(logging.ERROR, f"第 {number} 次出错"))
+        # 同一张画面上的后续错误不再多存一张。
+        handler.emit(record(logging.ERROR, f"第 {number} 次出错的补充"))
+
+    saved = handler.save_frames(tmp_path)
+
+    assert [item["message"] for item in saved] == ["第 1 次出错", "第 4 次出错", "第 5 次出错"]
+    assert [item["file"] for item in saved] == ["error-1.png", "error-2.png", "error-3.png"]
+    assert json.loads((tmp_path / "frames.json").read_text(encoding="utf-8")) == saved
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["error-1.png", "error-2.png", "error-3.png", "frames.json"]
+    assert handler.frames == []
+    assert handler.save_frames(tmp_path / "again") == []
+    assert not (tmp_path / "again").exists()
+
+
+def test_errors_before_the_first_full_screen_keep_no_frame(entry, tmp_path):
+    handler = entry._TaskLog(Bridge())
+    handler.emit(record(logging.ERROR, "OCR 模型校验失败"))
+    assert handler.save_frames(tmp_path) == []
+
+
+def test_saved_frames_hide_uid_and_keep_the_screen_in_memory_unchanged(entry, tmp_path):
+    handler = entry._TaskLog(Bridge())
+    screen = full_screen()
+    handler.remember_screen(screen)
+    handler.emit(record(logging.ERROR, "Traceback (most recent call last):\n  File \"adb_ready.py\", line 61\n"
+                                       "module.game.adb_transport.AdbError: 等待游戏就绪超时"))
+    ocr = Mock()
+    ocr.recognize_multi_lines.return_value = [
+        [[[600, 300], [760, 300], [760, 330], [600, 330]], ("UID:100937547", 0.99)],
+        [[[100, 300], [300, 300], [300, 330], [100, 330]], ("开拓等级 70", 0.99)],
+    ]
+
+    saved = handler.save_frames(tmp_path, ocr)
+
+    assert saved[0]["message"] == "module.game.adb_transport.AdbError: 等待游戏就绪超时"
+    assert saved[0]["ocr"] is True and saved[0]["frame_time"] > 0
+    with Image.open(tmp_path / "error-1.png") as image:
+        assert image.getpixel((40, 700)) == (0, 0, 0)
+        assert image.getpixel((800, 30)) == (0, 0, 0)
+        assert image.getpixel((680, 315)) == (0, 0, 0)
+        assert image.getpixel((200, 315)) == (255, 255, 255)
+        assert image.getpixel((10, 10)) == (255, 255, 255)
+    assert screen.getpixel((40, 700)) == (255, 255, 255)
+
+
+def test_cloud_frames_cover_the_passport_corner_when_ocr_fails(entry, tmp_path):
+    handler = entry._TaskLog(Bridge())
+    handler.remember_screen(full_screen())
+    handler.emit(record(logging.ERROR, "云·星穹铁道启动超时"))
+    ocr = Mock()
+    ocr.recognize_multi_lines.side_effect = TypeError("string indices must be integers")
+
+    saved = handler.save_frames(tmp_path, ocr, cloud=True)
+
+    assert saved[0]["ocr"] is False
+    with Image.open(tmp_path / "error-1.png") as image:
+        assert image.getpixel((10, 10)) == (0, 0, 0)
+
+
+def test_run_saves_masked_error_frames_before_ocr_exits(entry, device, monkeypatch, tmp_path):
+    import module.automation
+
+    automation = module.automation.auto
+    screen = full_screen()
+
+    def capture(*args, **kwargs):
+        automation.screenshot = screen
+        return screen, (0, 0, 1280, 720), 1
+
+    monkeypatch.setattr(automation, "take_screenshot", capture)
+    module.ocr.ocr.recognize_multi_lines.return_value = []
+    exits = []
+    module.ocr.ocr.exit_ocr.side_effect = lambda: exits.append((tmp_path / "frames" / "frames.json").exists())
+
+    def daily(on_summary):
+        automation.take_screenshot()
+        log.error("每日实训页：400 档礼盒点击后仍显示可领取")
+        return False
+
+    monkeypatch.setattr(rewards, "run_daily_training", daily)
+    bridge = Bridge()
+
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "frames"))
+
+    assert result == "task_failed"
+    assert exits == [True]
+    saved = json.loads((tmp_path / "frames" / "frames.json").read_text(encoding="utf-8"))
+    assert [item["message"] for item in saved] == ["每日实训页：400 档礼盒点击后仍显示可领取"]
+    assert any(call[:2] == ("log", "INFO") and "已保存出错时的游戏画面 1 张" in call[2] for call in bridge.calls)
+    # 收尾后撤掉截图包装，App 进程里的下一轮重新装。
+    assert vars(automation)["take_screenshot"] is capture
+
+
+def test_run_without_a_frame_folder_saves_nothing(entry, device, monkeypatch, tmp_path):
+    import module.automation
+
+    automation = module.automation.auto
+    monkeypatch.setattr(automation, "take_screenshot", Mock(return_value=None))
+    monkeypatch.setattr(rewards, "run_daily_training", Mock(side_effect=RuntimeError("意外错误")))
+    bridge = Bridge()
+
+    assert start(entry, "DAILY", bridge) == "runtime_error"
+    assert not any("出错时的游戏画面" in str(call) for call in bridge.calls)
