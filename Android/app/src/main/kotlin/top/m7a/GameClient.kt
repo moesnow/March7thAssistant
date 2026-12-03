@@ -8,7 +8,7 @@ package top.m7a
 enum class GameClient(val id: String, val packageName: String?, val cloud: Boolean = false) {
     CN("cn", "com.miHoYo.hkrpg"),
     CLOUD("cloud", "com.miHoYo.cloudgames.hkrpg", cloud = true),
-    BILIBILI("bilibili", null),
+    BILIBILI("bilibili", "com.miHoYo.hkrpg.bilibili"),
     GLOBAL("global", null);
 
     val available: Boolean

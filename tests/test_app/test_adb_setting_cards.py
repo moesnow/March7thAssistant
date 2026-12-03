@@ -414,9 +414,11 @@ def test_game_client_card_greys_out_unsupported_clients(qtbot, config):
     combo = card.comboBox
 
     assert [combo.itemData(index) for index in range(combo.count())] == ["cn", "cloud", "bilibili", "global"]
-    assert [item.isEnabled for item in combo.items] == [True, True, False, False]
-    assert combo.itemText(2).endswith("（暂不支持）")
+    assert [item.isEnabled for item in combo.items] == [True, True, True, False]
+    assert combo.itemText(3).endswith("（暂不支持）")
     assert combo.currentData() == "cloud"
+    combo.setCurrentIndex(2)
+    assert combo.currentData() == "bilibili" and config.values["adb_game_client"] == "bilibili"
     combo.setCurrentIndex(0)
     assert config.values["adb_game_client"] == "cn"
     # 暂不支持的选项即使被选中也不写入，回到配置里的值。

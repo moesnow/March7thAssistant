@@ -16,6 +16,7 @@
         <package android:name="eu.darken.porter" />
         <package android:name="com.miHoYo.hkrpg" />
         <package android:name="com.miHoYo.cloudgames.hkrpg" />
+        <package android:name="com.miHoYo.hkrpg.bilibili" />
     </queries>
 
     <application

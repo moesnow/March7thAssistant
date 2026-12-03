@@ -13515,9 +13515,12 @@ msgid "云 App 启动超时，本次任务已中断，请在设备上检查登�
 msgstr ""
 "クラウドアプリの起動がタイムアウトしたため、今回のタスクを中断しました。デバイス上のログイン、ネットワーク、クラウドゲームのメッセージを確認してください"
 
-#: module/game/adb_transport.py:86
-msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
-msgstr "adb_game_client は cn（中国版ネイティブアプリ）または cloud（中国版クラウドスターレイル）を指定してください"
+#: module/game/adb_transport.py:56
+msgid ""
+"adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）或 cloud（国服云·星穹铁道 App）"
+msgstr ""
+"adb_game_client には cn（中国本土版ネイティブアプリ）、bilibili（Bilibili 版ネイティブアプリ）、または "
+"cloud（中国本土版クラウドスターレイル）を指定してください"
 
 #: app/card/adb_setting_cards.py:461
 msgid "选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长"

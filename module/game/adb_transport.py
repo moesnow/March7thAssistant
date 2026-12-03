@@ -53,7 +53,7 @@ class AdbError(RuntimeError):
 def get_adb_game_client(config) -> AdbGameClient:
     client = find_game_client(getattr(config, "adb_game_client", None) or DEFAULT_GAME_CLIENT)
     if client is None or not client.available:
-        raise AdbError("game_client", tr("adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"))
+        raise AdbError("game_client", tr("adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）或 cloud（国服云·星穹铁道 App）"))
     return client
 
 

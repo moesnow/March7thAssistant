@@ -13539,9 +13539,12 @@ msgid "云 App 启动超时，本次任务已中断，请在设备上检查登�
 msgstr ""
 "클라우드 앱의 실행 시간이 초과되어 이번 작업을 중단했습니다. 기기의 로그인, 네트워크 또는 클라우드 게임 안내를 확인해 주세요"
 
-#: module/game/adb_transport.py:86
-msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
-msgstr "adb_game_client는 cn(중국 서버 기본 앱) 또는 cloud(중국 서버 클라우드 스타레일 앱)여야 합니다"
+#: module/game/adb_transport.py:56
+msgid ""
+"adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）或 cloud（国服云·星穹铁道 App）"
+msgstr ""
+"adb_game_client는 cn(중국 본토 기본 앱), bilibili(Bilibili 기본 앱), cloud(중국 본토 클라우드 "
+"스타레일 앱) 중 하나여야 합니다"
 
 #: app/card/adb_setting_cards.py:461
 msgid "选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长"

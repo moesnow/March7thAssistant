@@ -13187,8 +13187,9 @@ msgstr ""
 msgid "云 App 启动超时，本次任务已中断，请在设备上检查登录、网络或云游戏提示"
 msgstr ""
 
-#: module/game/adb_transport.py:86
-msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
+#: module/game/adb_transport.py:56
+msgid ""
+"adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）或 cloud（国服云·星穹铁道 App）"
 msgstr ""
 
 #: app/card/adb_setting_cards.py:461

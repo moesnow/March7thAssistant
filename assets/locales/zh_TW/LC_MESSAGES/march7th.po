@@ -13404,9 +13404,11 @@ msgstr "雲 App 排隊超時，本次任務已中斷，已保留當前排隊現�
 msgid "云 App 启动超时，本次任务已中断，请在设备上检查登录、网络或云游戏提示"
 msgstr "雲 App 啟動超時，本次任務已中斷，請在裝置上檢查登入、網路或雲遊戲提示"
 
-#: module/game/adb_transport.py:86
-msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
-msgstr "adb_game_client 必須為 cn（國服原生 App）或 cloud（國服雲·星穹鐵道 App）"
+#: module/game/adb_transport.py:56
+msgid ""
+"adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）或 cloud（国服云·星穹铁道 App）"
+msgstr ""
+"adb_game_client 必須為 cn（國服原生 App）、bilibili（B 服原生 App）或 cloud（國服雲·星穹鐵道 App）"
 
 #: app/card/adb_setting_cards.py:461
 msgid "选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长"

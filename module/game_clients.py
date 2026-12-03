@@ -1,6 +1,6 @@
 """安卓设备上能运行的游戏客户端。界面选项、环境检查和启动参数都从这份清单读取。
 
-以后支持 B 服、国际服时，在这里补全包名和 Activity、把 available 改成 True，
+以后支持其他客户端时，在这里补全包名和 Activity、把 available 改成 True，
 并同步 Android App 的 GameClient.kt（tests/test_tasks/test_android_entry.py 会对照）。
 放在 module/game 包外，界面可见性和搜索索引导入它时不会加载配置和控制器。
 """
@@ -43,7 +43,8 @@ GAME_CLIENTS = (
                   "com.mihoyo.cloudgame.ui.SplashActivity",
                   ("com.mihoyo.cloudgame.main.MiHoYoCloudMainActivity",
                    "com.mihoyo.gamecloud.playcenter.main.MainActivity"), cloud=True),
-    AdbGameClient("bilibili", "B 服", "《崩坏：星穹铁道》B 服", None, None, (), available=False),
+    AdbGameClient("bilibili", "B 服", "《崩坏：星穹铁道》B 服", "com.miHoYo.hkrpg.bilibili",
+                  "com.mihoyo.combosdk.ComboSDKActivity", ("com.mihoyo.combosdk.ComboSDKActivity",)),
     AdbGameClient("global", "国际服", "《崩坏：星穹铁道》国际服", None, None, (), server="global", available=False),
 )
 DEFAULT_GAME_CLIENT = "cn"

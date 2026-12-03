@@ -14090,11 +14090,12 @@ msgstr ""
 "The Cloud app startup timed out. This task has stopped. Please check login, "
 "network, or cloud gaming messages on the device"
 
-#: module/game/adb_transport.py:86
-msgid "adb_game_client 必须为 cn（国服原生 App）或 cloud（国服云·星穹铁道 App）"
+#: module/game/adb_transport.py:56
+msgid ""
+"adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）或 cloud（国服云·星穹铁道 App）"
 msgstr ""
-"adb_game_client must be cn (Chinese native app) or cloud (Chinese Cloud Star"
-" Rail app)"
+"adb_game_client must be cn (Chinese native app), bilibili (Bilibili native "
+"app), or cloud (Chinese Cloud Star Rail app)"
 
 #: app/card/adb_setting_cards.py:461
 msgid "选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长"
