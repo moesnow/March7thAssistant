@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
@@ -82,7 +83,7 @@ import top.m7a.idle
 import top.m7a.plannedSteps
 import top.m7a.progress
 
-private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int)
+private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int, val referenceArt: Int = art)
 
 /** 「有步骤失败」只在至少一步完成时算部分完成，全部失败沿用通用的失败标题。 */
 private fun partial(state: TaskState) =
@@ -132,6 +133,7 @@ private fun headline(state: TaskState): Headline {
             R.string.pill_partial, Tone.ERROR,
             tr(R.string.home_partial, state.steps.count { it.status == StepStatus.FAILED }),
             tr(R.string.home_partial_detail), R.drawable.chibi_lost,
+            referenceArt = R.drawable.chibi_full,
         )
         error != null -> Headline(
             R.string.pill_failed, Tone.ERROR, tr(R.string.home_failed), tr(R.string.home_failed_detail), R.drawable.chibi_lost
@@ -142,6 +144,7 @@ private fun headline(state: TaskState): Headline {
         state.permission != PermissionState.READY -> Headline(
             R.string.pill_setup, Tone.WARNING, tr(R.string.home_setup),
             tr(rootPermissionHint(state.privilege, state.permission) ?: R.string.home_setup_detail), R.drawable.overview_ok,
+            referenceArt = R.drawable.chibi_full,
         )
         state.phase == TaskPhase.SUCCEEDED -> Headline(
             R.string.pill_done, Tone.SUCCESS, tr(R.string.home_done, task),
@@ -180,13 +183,16 @@ internal fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FlowRow(
-                Modifier.fillMaxWidth().then(LocalTitleArtworkSpace.current).padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().evernightBackground(alpha = 0.82f).padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     BrandLogo()
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(assistantName(), style = MaterialTheme.typography.titleLarge)
                 }
                 if (updateVersion != null) {
@@ -339,16 +345,7 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
         Column {
             Row(Modifier.height(IntrinsicSize.Min)) {
                 Column(Modifier.weight(1f).padding(start = 20.dp, top = 20.dp, bottom = 20.dp)) {
-                    FlowRow(
-                        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Box(Modifier.align(Alignment.CenterVertically)) {
-                            StatusPill(tr(head.pill), head.tone, container = if (active) Color.Black.copy(alpha = 72 / 255f) else brand.card.copy(alpha = 0.72f))
-                        }
-                        if (active && !appearance.shortcutUsed) {
-                            ThemeShortcut(openTheme)
-                        }
-                    }
+                    HeroStatus(head, active && !appearance.shortcutUsed, openTheme)
                     Spacer(Modifier.height(12.dp))
                     Text(head.title, style = MaterialTheme.typography.headlineSmall)
                     if (head.detail.isNotEmpty()) {
@@ -356,7 +353,7 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
                         Text(head.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                HeroArt(if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art), revealing) {
+                HeroArt(head.referenceArt, if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art), revealing) {
                     appearance.tap(TapSource.MASCOT)
                 }
             }
@@ -365,6 +362,36 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
             }
         }
         appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize().clip(shape)) }
+    }
+}
+
+@Composable
+private fun HeroStatus(head: Headline, showShortcut: Boolean, openTheme: () -> Unit) {
+    val container = if (LocalEvernight.current) Color.Black.copy(alpha = 72 / 255f) else LocalBrand.current.card.copy(alpha = 0.72f)
+    val status = tr(head.pill)
+    Layout(modifier = Modifier.fillMaxWidth(), content = {
+        StatusPill(status, head.tone, container = container)
+        if (showShortcut) {
+            ThemeShortcut(openTheme)
+            val label = tr(R.string.evernight_theme_shortcut)
+            StatusPill(status, head.tone,
+                Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = openTheme)
+                    .semantics { contentDescription = label },
+                container = container, indicator = M7Icons.Palette)
+        }
+    }) { children, constraints ->
+        val loose = constraints.copy(minWidth = 0)
+        val pill = children.first().measure(loose)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else pill.width
+        val available = width - pill.width - 8.dp.roundToPx()
+        // 状态胶囊决定这一行的高度。捷径在剩余宽度内择一显示，不占下一行。
+        val shortcut = children.getOrNull(1)?.measure(Constraints(maxHeight = pill.height))
+        val usePill = shortcut != null && shortcut.width > available
+        val visiblePill = if (usePill) children[2].measure(loose) else pill
+        layout(width, pill.height) {
+            visiblePill.placeRelative(0, 0)
+            if (!usePill) shortcut?.placeRelative(width - shortcut.width, (pill.height - shortcut.height) / 2)
+        }
     }
 }
 
@@ -383,13 +410,14 @@ private fun ThemeShortcut(onClick: () -> Unit) {
             .heightIn(min = 24.dp).padding(start = 10.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val label = tr(R.string.evernight_theme_shortcut)
         Icon(M7Icons.Palette, null, Modifier.size(14.dp), tint = accent)
-        Text(tr(R.string.evernight_theme_shortcut), style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp), color = accent)
+        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp), color = accent)
     }
 }
 
 @Composable
-private fun HeroArt(art: Int, revealing: Boolean, onClick: () -> Unit) {
+private fun HeroArt(reference: Int, art: Int, revealing: Boolean, onClick: () -> Unit) {
     val painter = painterResource(art)
     val seated = art == R.drawable.chibi_typing || art == R.drawable.evernight_typing
     // 发顶在原图中的纵向比例。伞尖、发饰和眩晕星星均在发顶上方。
@@ -431,24 +459,28 @@ private fun HeroArt(art: Int, revealing: Boolean, onClick: () -> Unit) {
         scaleX = 1f + 0.14f * amount
         scaleY = 1f - 0.22f * amount
     }
-    // 坐姿沿用原版的画框，电脑桌随文字行高一起贴住内容区底边。
-    val frame = if (seated) {
-        Modifier.padding(top = 16.dp).width(originalWidth).heightIn(min = 136.dp)
-    } else {
-        Modifier.width(artWidth).heightIn(min = 160.dp)
+    val description = tr(if (LocalEvernight.current) R.string.evernight_mascot else R.string.home_march7th)
+    val interaction = Modifier.clickable(interactionSource = null, indication = null, role = Role.Button) {
+        onClick()
+        clicks++
+    }
+    if (seated) {
+        // 保留上游以原画固有尺寸测量的坐姿画框，电脑桌随文字行高一起贴底。
+        MascotImage(
+            reference, art, description,
+            Modifier.padding(start = 4.dp, end = 12.dp, top = 16.dp).width(originalWidth).fillMaxHeight()
+                .then(interaction).graphicsLayer { squash() },
+            alignment = Alignment.BottomCenter,
+        )
+        return
     }
     Box(
-        Modifier.padding(start = 4.dp, end = 12.dp).then(frame).fillMaxHeight()
-            .clickable(interactionSource = null, indication = null, role = Role.Button) {
-                onClick()
-                clicks++
-            },
+        Modifier.padding(start = 4.dp, end = 12.dp).width(artWidth).heightIn(min = 160.dp).fillMaxHeight()
+            .then(interaction),
     ) {
         Image(
-            painter,
-            tr(if (LocalEvernight.current) R.string.evernight_mascot else R.string.home_march7th),
-            if (seated) Modifier.matchParentSize().graphicsLayer { squash() }
-            else Modifier.matchParentSize().layout { measurable, bounds ->
+            painter, description,
+            Modifier.matchParentSize().layout { measurable, bounds ->
                 // matchParentSize 在实际摆放时给出精确尺寸；固有高度测量时上限可以是无限大。
                 val slotWidth = bounds.minWidth
                 val slotHeight = bounds.minHeight

@@ -8,29 +8,26 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.paint
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -56,12 +53,24 @@ internal fun themeArt(ordinary: Int): Int = if (!LocalEvernight.current) ordinar
 }
 
 @Composable
-internal fun BrandLogo(artSize: Dp = 36.dp) {
+internal fun MascotImage(
+    reference: Int, artwork: Int, description: String?, modifier: Modifier,
+    alignment: Alignment = Alignment.Center,
+) {
+    // 原图的固有尺寸决定布局；换姿势、换装都只在这块区域内绘制。
+    Box(modifier.paint(painterResource(reference), contentScale = ContentScale.Fit, alpha = 0f)) {
+        Image(painterResource(artwork), description, Modifier.matchParentSize(), alignment = alignment)
+    }
+}
+
+@Composable
+internal fun BrandLogo(artSize: Dp = 36.dp, cornerRadius: Dp = 10.dp) {
     val appearance = LocalAppearance.current
     val tilt = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    Box(
-        Modifier.size(maxOf(48.dp, artSize)).clickable(interactionSource = null, indication = null, role = Role.Button) {
+    Image(
+        painterResource(themeArt(R.drawable.brand_logo)), assistantName(),
+        Modifier.size(artSize).clickable(interactionSource = null, indication = null, role = Role.Button) {
             appearance.tap(TapSource.LOGO)
             scope.launch {
                 tilt.snapTo(0f)
@@ -73,44 +82,23 @@ internal fun BrandLogo(artSize: Dp = 36.dp) {
                     5f at 326
                 })
             }
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(
-            painterResource(themeArt(R.drawable.brand_logo)), assistantName(),
-            Modifier.size(artSize).graphicsLayer { rotationZ = tilt.value }.clip(RoundedCornerShape(10.dp)),
-        )
-    }
+        }.graphicsLayer { rotationZ = tilt.value }.clip(RoundedCornerShape(cornerRadius)),
+    )
 }
 
-internal val LocalTitleArtworkSpace = staticCompositionLocalOf<Modifier> { Modifier }
-
-/** 正文居中限宽，标题装饰对齐状态栏右边。标题滚动时装饰跟随离开视口。 */
+/** 忆灵绘在容器的背景上，尺寸和点击范围由原有内容决定。 */
 @Composable
-internal fun PageFrame(content: @Composable () -> Unit) {
-    var frameTop by remember { mutableFloatStateOf(0f) }
-    var titleTop by remember { mutableFloatStateOf(Float.NaN) }
-    val active = LocalEvernight.current
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned { frameTop = it.positionInRoot().y }) {
-        val pageWidth = 640.dp
-        val artWidth = 84.dp
-        val endMargin = 12.dp
-        val gutter = ((maxWidth - pageWidth) / 2).coerceAtLeast(0.dp)
-        val headerSpace = remember(active, gutter) {
-            if (active) Modifier.onGloballyPositioned { titleTop = it.positionInRoot().y }
-                .absolutePadding(right = (artWidth + endMargin - gutter).coerceAtLeast(0.dp))
-            else Modifier
-        }
-        CompositionLocalProvider(LocalTitleArtworkSpace provides headerSpace) {
-            Box(Modifier.align(Alignment.TopCenter).widthIn(max = pageWidth).fillMaxSize()) { content() }
-        }
-        if (active) {
-            Image(painterResource(R.drawable.evey_folded), null,
-                Modifier.align(AbsoluteAlignment.TopRight).absolutePadding(right = endMargin)
-                    .size(artWidth, 42.dp).graphicsLayer {
-                        alpha = if (titleTop.isFinite()) 0.82f else 0f
-                        translationY = if (titleTop.isFinite()) titleTop - frameTop + 3.dp.toPx() else 0f
-                    })
+internal fun Modifier.evernightBackground(alpha: Float = 0.38f): Modifier {
+    if (!LocalEvernight.current) return this
+    val artwork = painterResource(R.drawable.evey_folded)
+    return drawWithCache {
+        val ratio = artwork.intrinsicSize.width / artwork.intrinsicSize.height
+        val width = minOf(84.dp.toPx(), size.width, size.height * ratio)
+        val height = width / ratio
+        val left = (size.width - 4.dp.toPx() - width).coerceAtLeast(0f)
+        val top = (size.height - height) / 2
+        onDrawBehind {
+            translate(left, top) { with(artwork) { draw(Size(width, height), alpha = alpha) } }
         }
     }
 }

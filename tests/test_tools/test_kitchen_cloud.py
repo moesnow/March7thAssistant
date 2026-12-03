@@ -13,7 +13,7 @@ from selenium.common.exceptions import WebDriverException
 from module import config, game
 from module.automation import automation, screenshot
 from module.automation.cdp_input import CdpInput
-from module.content_visibility import Visibility
+from module.search import SearchIndex
 from tools import kitchen, kitchen_entry, kitchen_flow, kitchen_intro
 from utils.pause import RunStopRequested
 from utils.tasks import task_is_supported
@@ -44,11 +44,14 @@ def cloud_control(monkeypatch):
     ("local", "pc_1080", True), ("cloud", "pc_1080", True),
     ("local", "touch_720", False), ("cloud", "touch_720", False), ("adb", "touch_720", False),
 ])
-def test_task_and_search_visibility_agree(backend, profile, supported):
+def test_task_support_and_special_page_search(backend, profile, supported):
     settings = SimpleNamespace(control_backend=backend, ui_profile=profile)
-    visibility = Visibility(backend, profile == "touch_720", True, False, True, False)
+    settings.get_value = lambda key, default=None: getattr(settings, key, default)
     assert task_is_supported("kitchen", settings) is supported
-    assert visibility.tool("kitchen") is supported
+    # 厨房已迁到专项任务页；不支持运行时仍可搜索到页面，查看运行要求。
+    results = {result.link: result for result in SearchIndex(settings).query("欢闹厨房")}
+    assert results["special:kitchen"].kind == "special"
+    assert "tool:kitchen" not in results
 
 
 @pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])

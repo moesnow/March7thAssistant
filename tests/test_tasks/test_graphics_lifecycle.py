@@ -28,7 +28,8 @@ def startup(monkeypatch):
     monkeypatch.setattr(game, "WindowsInputApi", windows)
     monkeypatch.setattr(game, "process_session_id", lambda: 1)
     monkeypatch.setattr(game, "auto", SimpleNamespace(input_handler=SimpleNamespace(is_background=False),
-                                                      press_mouse=Mock(), find_element=Mock(return_value=None)))
+                                                      press_mouse=Mock(), take_screenshot=Mock(),
+                                                      find_element=Mock(return_value=None)))
     monkeypatch.setattr(game, "wait_until", Mock(return_value=True))
     monkeypatch.setattr(game.time, "sleep", Mock())
     monkeypatch.setattr(game, "begin_temporary_graphics", Mock())

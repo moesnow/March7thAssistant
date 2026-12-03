@@ -1,6 +1,7 @@
 package top.m7a.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,13 +31,43 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.TaskState
+
+@Composable
+private fun ThemePicker(appearance: Appearance) {
+    val options = buildList {
+        add(ThemeMode.SYSTEM to tr(R.string.theme_system))
+        add(ThemeMode.LIGHT to tr(R.string.theme_light))
+        add(ThemeMode.DARK to tr(R.string.theme_dark))
+        if (appearance.unlocked) add(ThemeMode.EVERNIGHT to tr(R.string.theme_evernight))
+    }
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    BoxWithConstraints {
+        val widths = options.map { (_, label) -> measurer.measure(label, style, softWrap = false).size.width }
+        val density = LocalDensity.current
+        val available = constraints.maxWidth - with(density) { 8.dp.roundToPx() }
+        val equalFits = widths.max() + with(density) { 16.dp.roundToPx() } <= available / options.size
+        val compact = widths.map { with(density) { maxOf(40.dp.toPx(), it + 4.dp.toPx()) } }
+        val columns = if (equalFits || compact.sum() <= available) options.size else 2
+        val artwork = if (LocalEvernight.current) painterResource(R.drawable.evey_wide) else null
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            options.chunked(columns).forEachIndexed { row, choices ->
+                val start = row * columns
+                Segmented(choices, appearance.mode, appearance::select, selectedArtwork = artwork,
+                    labelWeights = if (equalFits) null else compact.subList(start, start + choices.size))
+            }
+        }
+    }
+}
 
 @Composable
 internal fun SettingsScreen(
@@ -63,7 +94,7 @@ internal fun SettingsScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ScreenTitle(tr(R.string.settings_title), Modifier.fillMaxWidth().then(LocalTitleArtworkSpace.current))
+        ScreenTitle(tr(R.string.settings_title), Modifier.fillMaxWidth().evernightBackground())
 
         SectionLabel(tr(R.string.settings_run))
         PanelCard(padding = PaddingValues(0.dp)) {
@@ -116,16 +147,7 @@ internal fun SettingsScreen(
                 Text(tr(R.string.settings_theme), style = MaterialTheme.typography.titleMedium)
             }
             Spacer(Modifier.height(12.dp))
-            Segmented(
-                buildList {
-                    add(ThemeMode.SYSTEM to tr(R.string.theme_system))
-                    add(ThemeMode.LIGHT to tr(R.string.theme_light))
-                    add(ThemeMode.DARK to tr(R.string.theme_dark))
-                    if (appearance.unlocked) add(ThemeMode.EVERNIGHT to tr(R.string.theme_evernight))
-                },
-                appearance.mode, appearance::select,
-                selectedArtwork = if (LocalEvernight.current) painterResource(R.drawable.evey_wide) else null,
-            )
+            ThemePicker(appearance)
         }
 
         SectionLabel(tr(R.string.settings_system))
@@ -153,7 +175,7 @@ internal fun SettingsScreen(
         SectionLabel(tr(R.string.settings_about))
         PanelCard(padding = PaddingValues(0.dp)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                BrandLogo(52.dp)
+                BrandLogo(52.dp, cornerRadius = 14.dp)
                 Spacer(Modifier.width(14.dp))
                 Column {
                     Text(assistantName(), style = MaterialTheme.typography.titleMedium)
