@@ -205,8 +205,18 @@ class TaskModelTest {
     }
 
     @Test
+    fun bilibiliSettingsSurviveAPreferenceRoundTrip() {
+        val settings = custom.copy(gameClient = GameClient.BILIBILI)
+        val decoded = decodeTaskConfig(settings.encode())
+
+        assertEquals(settings, decoded)
+        assertTrue(decoded.isValid)
+        assertEquals("bilibili", decoded.toSettings(catalog)["adb_game_client"])
+    }
+
+    @Test
     fun unsupportedClientsAndQueueLimitsFallBackToDefaults() {
-        // B 服、国际服还不能选：存了也按官服读，界面校验也不放行。
+        // 国际服暂不支持：存了也按官服读，界面校验也不放行。
         val stored = custom.encode().replace("\"CLOUD\"", "\"GLOBAL\"").replace("\"cloudQueueMinutes\":90", "\"cloudQueueMinutes\":600")
         val decoded = decodeTaskConfig(stored)
 
@@ -214,7 +224,7 @@ class TaskModelTest {
         assertEquals(TaskConfig.DEFAULT_QUEUE_MINUTES, decoded.cloudQueueMinutes)
         assertTrue(decoded.cloudPaidTime)
         assertTrue(decoded.cloudMobileData)
-        assertFalse(custom.copy(gameClient = GameClient.BILIBILI).isValid)
+        assertFalse(custom.copy(gameClient = GameClient.GLOBAL).isValid)
         assertFalse(custom.copy(cloudQueueMinutes = 0).isValid)
         assertTrue(custom.isValid)
     }
