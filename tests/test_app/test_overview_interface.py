@@ -4,12 +4,14 @@ from unittest.mock import Mock, call
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
-from qfluentwidgets import Theme, qconfig, setTheme
+from qfluentwidgets import InfoBadge, Theme, qconfig, setTheme
 from shiboken6 import isValid
 
 from app import overview_interface as ui
 from app.overview import greeting
+from app.overview.style import PLAN_TONES, tone
 from module.localization import tr
 from module.overview.samples import sample_snapshot
 from module.overview.types import Button
@@ -43,8 +45,12 @@ def test_sample_renders(page, state, theme):
         QApplication.processEvents()
         assert page.greeting._mode() == theme and page.greeting.pill.text() == snapshot.greeting.badge
         assert page.greeting.titleLabel.fullText() == snapshot.greeting.title
+        rows = page.planCard.rows
+        assert len({row.pill.geometry().left() for row in rows}) == 1
+        widest = max(row.pill.sizeHint().width() for row in rows)
+        assert all(row.pill.width() == widest for row in rows)
         if state == "completed":
-            pill = next(row.pill for row in page.planCard.rows if row.item.id == "power")
+            pill = next(row.pill for row in rows if row.item.id == "power")
             assert page.greeting.pill.text() == pill.text() == "今日已完成"
             assert pill.toolTip() == pill.accessibleName() == "今日已完成，将再次执行"
             weekly = next(row.pill for row in page.planCard.rows if row.item.id == "echo")
@@ -52,33 +58,24 @@ def test_sample_renders(page, state, theme):
             daily = next(row.pill for row in page.planCard.rows if row.item.id == "support")
             assert daily.text() == "今日已完成" and not daily.toolTip()
             assert daily.geometry() == weekly.geometry() == pill.geometry()
-            assert daily.width() > daily.sizeHint().width()
             assert "↻" in page.planCard.subtitleLabel.fullText()
-            image = pill.grab().toImage()
-            # 「完成」仍在绿色区域，主题强调色从文字与 ↻ 的间隙才开始。
-            pending = next(row.pill for row in page.planCard.rows if row.item.status == "claim_only")
-            completed_image = weekly.grab().toImage()
-            pending_image = pending.grab().toImage()
-            scale = image.devicePixelRatio()
-            y = round(3 * scale)
-            completed_color = completed_image.pixelColor(completed_image.width() // 2, y)
-            accent_color = pending_image.pixelColor(pending_image.width() // 2, y)
-            assert completed_color != accent_color
-            padding = pill.widthForText("") / 2
-            text_end = round((pill.widthForText(pill.text()) - padding) * scale)
-            assert all(image.pixelColor(x, y) == completed_color for x in range(image.width() // 2, text_end))
-            icon_center = (text_end + image.width() - round(padding * scale)) // 2
-            assert image.pixelColor(icon_center, y) == accent_color
-            # 将普通标签的文字起点与带图标的标签对齐，直接比较字形，兼容 Windows 次像素抗锯齿。
-            daily.setFixedWidth(daily.sizeHint().width())
-            reference = daily.grab().toImage()
-            daily.setFixedWidth(pill.width())
-            text_x = round(padding * scale)
-            text_area = (text_x, y, text_end - text_x, image.height() - 2 * y)
-            assert image.copy(*text_area) == reference.copy(*text_area)
-            assert any(image.pixelColor(x, row_y).red() > image.pixelColor(x, row_y).green() + 30
-                       for x in range(text_end, image.width())
-                       for row_y in range(image.height() // 4, image.height() * 3 // 4))
+            assert pill.grab().toImage() == daily.grab().toImage()
+            repeat_badge = pill.parentWidget().findChild(InfoBadge)
+            pending_background, pending_foreground = tone(PLAN_TONES["pending"], theme == "evernight")
+            background = repeat_badge.lightBackgroundColor if theme == "light" else repeat_badge.darkBackgroundColor
+            assert background == pending_background
+            foreground = repeat_badge.palette().color(repeat_badge.foregroundRole())
+            assert foreground == (QColor("black") if theme == "light" else pending_foreground)
+            for row in rows:
+                badge = row.findChild(InfoBadge)
+                if row.item.status == "done_repeat":
+                    assert badge.isVisible() and badge.text() == "↻"
+                    assert badge.geometry().contains(row.pill.geometry().topRight())
+                    assert badge.y() < row.pill.y() and badge.geometry().right() > row.pill.geometry().right()
+                    assert row.rect().contains(badge.geometry())
+                    assert not badge.geometry().intersects(row.chevron.geometry())
+                else:
+                    assert badge is None
         assert page.greeting.phaseBox.isVisible() == (state == "running")
         assert page.greeting.mascot.pose().value == snapshot.greeting.mascot
         art = page.greeting.mascot.imageRect()  # 压到底和弹起时都不会被裁掉

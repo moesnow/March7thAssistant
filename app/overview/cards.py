@@ -6,15 +6,16 @@ import sys
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import Action, CaptionLabel, DropDownPushButton, FluentIcon as FIF, IconWidget, InfoBarIcon, \
-    PushButton, RoundMenu, SimpleCardWidget, StrongBodyLabel, BodyLabel, getFont, isDarkTheme, setFont
+from qfluentwidgets import Action, CaptionLabel, DropDownPushButton, FluentIcon as FIF, IconWidget, InfoBadge, InfoBarIcon, \
+    PushButton, RoundMenu, SimpleCardWidget, StrongBodyLabel, BodyLabel, getFont, isDarkTheme, setCustomStyleSheet, setFont
 
+from app.common.design_tokens import DARK, LIGHT
 from module.localization import tr
 from module.overview.labels import result_label, trigger_label
 from module.overview.readings import POWER_CAP, SECONDS_PER_POWER, next_power_in, power_now
 
 from .style import CHECK_TONES, PLAN_TONES, RESULT_TONES, accent, brand, format_duration, format_when, resolve_icon, \
-    notice_colors, with_alpha
+    notice_colors, tone, with_alpha
 from .widgets import ElidedLabel, IconTile, LinkButton, MeterBar, Pill, RecoveryBadge
 
 SECONDARY = (QColor(96, 96, 96), QColor(206, 206, 206))
@@ -191,14 +192,16 @@ class PlanRow(QWidget):
         self.summaryLabel.setFullText(item.summary)
         self.pill = Pill(self, height=22)
         repeat = item.status == "done_repeat"
-        self.pill.setPill(item.status_text, kind, evernight=evernight, repeat=repeat)
-        if item.status in ("done_day", "done_week", "done_repeat"):
-            self.pill.setFixedWidth(max(self.pill.widthForText(tr("今日已完成"), repeat=True),
-                                        self.pill.widthForText(tr("本周已完成"))))
+        self.pill.setPill(item.status_text, kind, evernight=evernight)
         description = tr("今日已完成，将再次执行") if repeat else item.status_text
         self.pill.setAccessibleName(description)
         if repeat:
             self.pill.setToolTip(description)
+            background, foreground = tone(PLAN_TONES["pending"], evernight)
+            badge = InfoBadge.custom("↻", background, background, parent=self, target=self.pill)
+            setCustomStyleSheet(badge, "InfoBadge { color: black; }", f"InfoBadge {{ color: {foreground.name()}; }}")
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            badge.setFixedSize(16, 16)
         self.chevron = IconWidget(CHEVRON, self)
         self.chevron.setFixedSize(10, 10)
         self.chevron.setVisible(bool(item.link))
@@ -320,6 +323,9 @@ class PlanCard(OverviewCard):
             row.clicked.connect(self._emitLink)
             self.rowsLayout.addWidget(row)
             self.rows.append(row)
+        pill_width = max((row.pill.sizeHint().width() for row in self.rows), default=0)
+        for row in self.rows:
+            row.pill.setFixedWidth(pill_width)
         self.emptyLabel.setText(tr("暂时读不到完整运行清单") if self._unavailable else tr("完整运行没有要执行的项目"))
         self.emptyLabel.setVisible(not shown)
         self.foldLink.setEvernight(self._evernight)
@@ -355,7 +361,6 @@ class StepRow(QWidget):
 
     @staticmethod
     def _colors(kind, evernight):
-        from .style import LIGHT, DARK
         if kind == "accent":
             return QColor(LIGHT.evernight_accent if evernight else LIGHT.deep_pink), \
                 QColor(DARK.evernight_accent if evernight else DARK.deep_pink)
