@@ -1,18 +1,23 @@
 package top.m7a.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,24 +36,36 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import top.m7a.GameState
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.math.sqrt
 import top.m7a.GamePreviewSource
+import top.m7a.GameState
 import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.ServiceState
@@ -60,10 +76,8 @@ import top.m7a.TaskState
 import top.m7a.idle
 import top.m7a.plannedSteps
 import top.m7a.progress
-import java.time.LocalDate
-import kotlinx.coroutines.launch
 
-private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int)
+private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int, val referenceArt: Int = art)
 
 /** 「有步骤失败」只在至少一步完成时算部分完成，全部失败沿用通用的失败标题。 */
 private fun partial(state: TaskState) =
@@ -110,9 +124,10 @@ private fun headline(state: TaskState): Headline {
             R.string.pill_working, Tone.ACTIVE, tr(R.string.phase_cleaning), tr(R.string.home_cleaning_detail), R.drawable.chibi_typing
         )
         partial(state) -> Headline(
-            R.string.pill_partial, Tone.WARNING,
+            R.string.pill_partial, Tone.ERROR,
             tr(R.string.home_partial, state.steps.count { it.status == StepStatus.FAILED }),
-            tr(R.string.home_partial_detail), R.drawable.chibi_full,
+            tr(R.string.home_partial_detail), R.drawable.chibi_lost,
+            referenceArt = R.drawable.chibi_full,
         )
         error != null -> Headline(
             R.string.pill_failed, Tone.ERROR, tr(R.string.home_failed), tr(R.string.home_failed_detail), R.drawable.chibi_lost
@@ -122,7 +137,8 @@ private fun headline(state: TaskState): Headline {
         )
         state.permission != PermissionState.READY -> Headline(
             R.string.pill_setup, Tone.WARNING, tr(R.string.home_setup),
-            tr(rootPermissionHint(state.privilege, state.permission) ?: R.string.home_setup_detail), R.drawable.chibi_full,
+            tr(rootPermissionHint(state.privilege, state.permission) ?: R.string.home_setup_detail), R.drawable.overview_ok,
+            referenceArt = R.drawable.chibi_full,
         )
         state.phase == TaskPhase.SUCCEEDED -> Headline(
             R.string.pill_done, Tone.SUCCESS, tr(R.string.home_done, task),
@@ -143,6 +159,8 @@ internal fun HomeScreen(
     lastLog: String?,
     actions: AppActions,
     navigator: Navigator,
+    appearance: Appearance,
+    openTheme: () -> Unit,
     updateVersion: String?,
     gamePreview: GamePreviewSource?,
 ) {
@@ -159,17 +177,17 @@ internal fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().evernightBackground(alpha = 0.82f).padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painterResource(R.drawable.brand_logo), null,
-                        Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)),
-                    )
+                Row(
+                    Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BrandLogo()
                     Spacer(Modifier.width(10.dp))
-                    Text(tr(R.string.app_name), style = MaterialTheme.typography.titleLarge)
+                    Text(assistantName(), style = MaterialTheme.typography.titleLarge)
                 }
                 if (updateVersion != null) {
                     val description = tr(R.string.update_home_description, updateVersion)
@@ -191,7 +209,7 @@ internal fun HomeScreen(
                     }
                 }
             }
-            Hero(state)
+            Hero(state, appearance, openTheme)
             if (state.busy && state.game == GameState.MANUAL_LOGIN) {
                 Notice(tr(R.string.home_manual_login_notice), tone = Tone.WARNING, icon = M7Icons.Warning)
             }
@@ -298,56 +316,132 @@ internal fun runSummary(state: TaskState): String {
 }
 
 @Composable
-private fun Hero(state: TaskState) {
+private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit) {
     val brand = LocalBrand.current
     val head = headline(state)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.extraLarge)
-            .background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd))),
-    ) {
-        Row(Modifier.height(IntrinsicSize.Min)) {
-            Column(Modifier.weight(1f).padding(start = 20.dp, top = 20.dp, bottom = 20.dp)) {
-                StatusPill(tr(head.pill), head.tone, container = brand.card.copy(alpha = 0.72f))
-                Spacer(Modifier.height(12.dp))
-                Text(head.title, style = MaterialTheme.typography.headlineSmall)
-                if (head.detail.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(head.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val active = LocalEvernight.current
+    val revealing = appearance.intro == IntroPhase.AFTER_SWITCH
+    // 只有中点时已经可见的卡片才渐变，稍后切回首页直接显示当前主题。
+    val fade = remember { Animatable(if (active) 1f else 0f) }
+    LaunchedEffect(active, revealing) {
+        if (active && revealing) fade.animateTo(1f, tween(600, easing = { ((1 - cos(PI * it)) / 2).toFloat() }))
+        else fade.snapTo(if (active) 1f else 0f)
+    }
+    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)) {
+        Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd))))
+        if (appearance.intro != null) EvernightSky(night = false, modifier = Modifier.matchParentSize())
+        if (active) {
+            EvernightSky(night = true, modifier = Modifier.matchParentSize().graphicsLayer { alpha = if (revealing) fade.value else 1f })
+        }
+        Column {
+            Row(Modifier.height(IntrinsicSize.Min)) {
+                Column(Modifier.weight(1f).padding(start = 20.dp, top = 20.dp, bottom = 20.dp)) {
+                    HeroStatus(head, active && !appearance.shortcutUsed, openTheme)
+                    Spacer(Modifier.height(12.dp))
+                    Text(head.title, style = MaterialTheme.typography.headlineSmall)
+                    if (head.detail.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(head.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                HeroArt(head.referenceArt, if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art), revealing) {
+                    appearance.tap(TapSource.MASCOT)
                 }
             }
-            HeroArt(head.art)
+            if (state.busy && state.service != ServiceState.RECOVERING) {
+                PhaseBar(state.phase, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp))
+            }
         }
-        if (state.busy && state.service != ServiceState.RECOVERING) {
-            PhaseBar(state.phase, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp))
+        appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize()) }
+    }
+}
+
+@Composable
+private fun HeroStatus(head: Headline, showShortcut: Boolean, openTheme: () -> Unit) {
+    val container = if (LocalEvernight.current) Color.Black.copy(alpha = 72 / 255f) else LocalBrand.current.card.copy(alpha = 0.72f)
+    val status = tr(head.pill)
+    Layout(modifier = Modifier.fillMaxWidth(), content = {
+        StatusPill(status, head.tone, container = container)
+        if (showShortcut) {
+            ThemeShortcut(openTheme)
+            val label = tr(R.string.evernight_theme_shortcut)
+            StatusPill(status, head.tone,
+                Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = openTheme)
+                    .semantics { contentDescription = label },
+                container = container, indicator = M7Icons.Palette)
+        }
+    }) { children, constraints ->
+        val loose = constraints.copy(minWidth = 0)
+        val pill = children.first().measure(loose)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else pill.width
+        val available = width - pill.width - 8.dp.roundToPx()
+        // 状态胶囊决定这一行的高度。捷径在剩余宽度内择一显示，不占下一行。
+        val shortcut = children.getOrNull(1)?.measure(Constraints(maxHeight = pill.height))
+        val usePill = shortcut != null && shortcut.width > available
+        val visiblePill = if (usePill) children[2].measure(loose) else pill
+        layout(width, pill.height) {
+            visiblePill.placeRelative(0, 0)
+            if (!usePill) shortcut?.placeRelative(width - shortcut.width, (pill.height - shortcut.height) / 2)
         }
     }
 }
 
 @Composable
-private fun HeroArt(art: Int) {
-    val squash = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    Image(
-        painterResource(art),
-        tr(R.string.home_march7th),
+private fun ThemeShortcut(onClick: () -> Unit) {
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val hovered by interactions.collectIsHoveredAsState()
+    val opacity = if (pressed) 0.94f else if (hovered) 0.86f else 0.74f
+    val accent = MaterialTheme.colorScheme.primary
+    // 外观与状态胶囊等高。clickable 的最小触摸范围独立于布局高度。
+    Row(
+        Modifier.clip(CircleShape).background(Color(0xFF18161E).copy(alpha = opacity))
+            .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
+            .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = onClick)
+            .heightIn(min = 24.dp).padding(start = 10.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val label = tr(R.string.evernight_theme_shortcut)
+        Icon(M7Icons.Palette, null, Modifier.size(14.dp), tint = accent)
+        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp), color = accent)
+    }
+}
+
+@Composable
+private fun HeroArt(reference: Int, art: Int, revealing: Boolean, onClick: () -> Unit) {
+    val squashValue = remember { mutableFloatStateOf(0f) }
+    var clicks by remember { mutableIntStateOf(0) }
+    val alreadyRevealed = remember { revealing }
+    LaunchedEffect(revealing) { if (revealing && !alreadyRevealed) clicks++ }
+    LaunchedEffect(clicks) {
+        if (clicks == 0) return@LaunchedEffect
+        val start = squashValue.floatValue
+        // 桌面弹簧在 70 ms 时压到底，660 ms 时回到原位。
+        val decay = 0.30 * sqrt(700.0)
+        val speed = sqrt(700.0 * (1.0 - 0.30 * 0.30))
+        animate(0f, 660f, animationSpec = tween(660, easing = LinearEasing)) { ms, _ ->
+            val seconds = (ms - 70) / 1000.0
+            val amount = when {
+                ms < 70 -> start + (1 - start) * FastOutSlowInEasing.transform(ms / 70f)
+                ms >= 660 -> 0f
+                else -> (exp(-decay * seconds) * (cos(speed * seconds) + decay / speed * sin(speed * seconds))).toFloat()
+            }
+            squashValue.floatValue = amount
+        }
+    }
+    MascotImage(
+        reference, art, tr(if (LocalEvernight.current) R.string.evernight_mascot else R.string.home_march7th),
         Modifier.padding(start = 4.dp, end = 12.dp, top = 16.dp).width(104.dp).fillMaxHeight()
             .clickable(interactionSource = null, indication = null, role = Role.Button) {
-                scope.launch {
-                    // 连点时 animateTo 会打断上一轮，并从当前形变继续。
-                    squash.animateTo(1f, tween(durationMillis = 70))
-                    squash.animateTo(0f, spring(dampingRatio = 0.30f, stiffness = 700f))
-                }
-            }
-            .graphicsLayer {
-                val amount = squash.value
+                onClick()
+                clicks++
+            }.graphicsLayer {
+                val amount = squashValue.floatValue
                 transformOrigin = TransformOrigin(0.5f, 1f)
                 scaleX = 1f + 0.14f * amount
                 scaleY = 1f - 0.22f * amount
             },
         alignment = Alignment.BottomCenter,
-        contentScale = ContentScale.Fit,
     )
 }
 

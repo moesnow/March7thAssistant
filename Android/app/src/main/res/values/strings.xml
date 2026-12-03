@@ -100,6 +100,14 @@
     <string name="pill_stopped">已停止</string>
     <string name="pill_failed">未完成</string>
     <string name="home_march7th">三月七</string>
+    <string name="theme_save_failed">主题保存失败，请重试。</string>
+    <string name="evernight_app_name">长夜月小助手</string>
+    <string name="evernight_intro">忆灵「长夜」</string>
+    <string name="evernight_mascot">长夜月</string>
+    <string name="evernight_logo_hint">"别晃啦！本姑娘头好晕( ꩜ ᯅ ꩜;)"</string>
+    <string name="evernight_mascot_hint">"别戳啦！本姑娘头好晕( ꩜ ᯅ ꩜;)"</string>
+    <string name="evernight_theme_shortcut">界面主题</string>
+    <string name="theme_evernight">长夜</string>
     <string name="home_ready">准备就绪</string>
     <string name="home_ready_detail">游戏会在后台虚拟屏里运行，手机可以照常使用。</string>
     <string name="home_setup">先完成授权</string>
