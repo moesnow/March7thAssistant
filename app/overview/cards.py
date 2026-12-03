@@ -197,12 +197,9 @@ class PlanRow(QWidget):
         self.pill.setAccessibleName(description)
         if repeat:
             self.pill.setToolTip(description)
-            if evernight:
-                badge = InfoBadge.custom("↻", LIGHT.evernight_accent, DARK.evernight_accent, parent=self, target=self.pill)
-            else:
-                background, foreground = tone(PLAN_TONES["pending"])
-                badge = InfoBadge.custom("↻", background, background, parent=self, target=self.pill)
-                setCustomStyleSheet(badge, "InfoBadge { color: black; }", f"InfoBadge {{ color: {foreground.name()}; }}")
+            background, foreground = tone(PLAN_TONES["pending"], evernight)
+            badge = InfoBadge.custom("↻", background, background, parent=self, target=self.pill)
+            setCustomStyleSheet(badge, "InfoBadge { color: black; }", f"InfoBadge {{ color: {foreground.name()}; }}")
             badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
             badge.setFixedSize(16, 16)
         self.chevron = IconWidget(CHEVRON, self)
