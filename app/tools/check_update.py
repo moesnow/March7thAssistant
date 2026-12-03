@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import CancelledError
 from enum import Enum
 
 import markdown
@@ -16,6 +17,7 @@ from module.logger import log
 from utils.version import Version
 
 from ..card.messagebox_custom import MessageBoxUpdate
+from .network_check import NetworkCheckThread
 
 
 class UpdateStatus(Enum):
@@ -67,13 +69,13 @@ class UpdateNotesThread(QThread):
         self.wait()
 
 
-class UpdateThread(QThread):
+class UpdateThread(NetworkCheckThread):
     """后台检查更新线程。"""
 
     updateSignal = Signal(UpdateStatus)
 
-    def __init__(self, timeout: int, flag: bool):
-        super().__init__()
+    def __init__(self, timeout: int, flag: bool, parent=None):
+        super().__init__(parent)
         self.timeout = timeout
         self.flag = flag
         self.error_msg = ""
@@ -93,7 +95,7 @@ class UpdateThread(QThread):
         self.prerelease = False
         self.mirror_version_mismatch = False
 
-    def run(self):
+    def check(self):
         try:
             source = cfg.update_source
             cdk = cfg.mirrorchyan_cdk
@@ -103,17 +105,12 @@ class UpdateThread(QThread):
             full = cfg.update_full_enable or source == "MirrorChyan"
 
             # 始终先请求 GitHub，获取 html_url、更新日志等信息
-            github_info = check_for_update("GitHub", prerelease=prerelease, full=full)
+            github_info = check_for_update("GitHub", prerelease=prerelease, full=full, http=self.http)
 
             # 如果用户配置了 Mirror酱，再请求 Mirror酱
             if source == "MirrorChyan" and cdk:
-                try:
-                    mirror_info = check_for_update("MirrorChyan", cdk, prerelease, full=full, mirrorchyan_fallback=False)
-                except Exception as e:
-                    # Mirror酱 请求失败，直接报错，不回落到 GitHub
-                    self.error_msg = str(e)
-                    self.updateSignal.emit(UpdateStatus.FAILURE)
-                    return
+                mirror_info = check_for_update("MirrorChyan", cdk, prerelease, full=full,
+                                               mirrorchyan_fallback=False, http=self.http)
 
                 if github_info is None:
                     self.updateSignal.emit(UpdateStatus.SUCCESS)
@@ -153,6 +150,8 @@ class UpdateThread(QThread):
             )
             self.updateSignal.emit(UpdateStatus.UPDATE_AVAILABLE)
 
+        except CancelledError:
+            raise
         except Exception as e:
             self.error_msg = str(e)
             self.updateSignal.emit(UpdateStatus.FAILURE)
@@ -162,7 +161,7 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
     """检查更新，并根据更新状态显示不同的信息或执行更新操作。"""
     from utils.desktop_twin import in_desktop_twin
 
-    if in_desktop_twin() and (flag or silent):
+    if getattr(self, "_quitting", False) or (in_desktop_twin() and (flag or silent)):
         return
 
     suppress_feedback = silent or (flag and not cfg.check_update)
@@ -180,6 +179,8 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
         show_update_window(main_window, assert_url, assert_name, assert_sha256)
 
     def handle_update(status: UpdateStatus):
+        if thread.cancelled or self.update_thread is not thread:
+            return
         update_thread = thread
         main_window = self.window() if hasattr(self, "window") else self
         if main_window is None:
@@ -285,7 +286,7 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
 
             InfoBar.warning(
                 title=tr("检测更新失败(╥╯﹏╰╥)"),
-                content=getattr(self, "update_thread", None) and self.update_thread.error_msg or "",
+                content=update_thread.error_msg,
                 orient=Qt.Orientation.Horizontal,
                 isClosable=True,
                 position=InfoBarPosition.TOP,
@@ -315,11 +316,7 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
             pass
         self.update_thread = None
 
-    thread = UpdateThread(timeout, flag)
-    try:
-        thread.setParent(self)
-    except Exception:
-        pass
+    thread = UpdateThread(timeout, flag, self)
     thread.updateSignal.connect(handle_update)
     self.update_thread = thread
     thread.start()

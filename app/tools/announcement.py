@@ -1,6 +1,7 @@
 from PySide6.QtGui import QPixmap, QImage
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Signal
 from ..card.messagebox_custom import MessageBoxAnnouncement
+from .network_check import NetworkCheckThread
 from module.config import cfg
 from io import BytesIO
 from enum import Enum
@@ -8,8 +9,8 @@ import requests
 import qrcode
 
 
-def download_image(image_url):
-    response = requests.get(image_url)
+def download_image(image_url, http=requests):
+    response = http.get(image_url, timeout=10)
     if response.status_code == 200:
         return QImage.fromData(response.content)
     else:
@@ -39,19 +40,19 @@ class AnnouncementStatus(Enum):
     FAILURE = 0
 
 
-class AnnouncementThread(QThread):
+class AnnouncementThread(NetworkCheckThread):
     announcementSignal = Signal(AnnouncementStatus)
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent=None):
+        super().__init__(parent)
         self.title = ""
         self.content = ""
         self.image = None
 
-    def run(self):
+    def check(self):
         try:
             url = "https://api.kotori.top/moesnow/March7thAssistant/announcement.json"
-            response = requests.get(url, headers=cfg.useragent)
+            response = self.http.get(url, headers=cfg.useragent, timeout=10)
             response.raise_for_status()
 
             data = response.json()
@@ -70,27 +71,36 @@ class AnnouncementThread(QThread):
                 if image_type == "qrCode":
                     qimage = generate_qr_code(image_url)
                 elif image_type == "normal":
-                    qimage = download_image(image_url)
+                    qimage = download_image(image_url, self.http)
                 else:
                     raise ValueError("Invalid image type.")
-                self.image = QPixmap.fromImage(qimage)
+                self.image = qimage
 
             self.announcementSignal.emit(AnnouncementStatus.SUCCESS)
-        except:
+        except Exception:
             return
 
 
 def checkAnnouncement(self):
+    if getattr(self, "_quitting", False):
+        return
+    previous = getattr(self, "announcement_thread", None)
+    if previous is not None:
+        if previous.isRunning():
+            return
+        previous.deleteLater()
+
     def handle_announcement(status):
-        if status == AnnouncementStatus.SUCCESS:
+        if status == AnnouncementStatus.SUCCESS and not thread.cancelled and self.announcement_thread is thread:
             message_box = MessageBoxAnnouncement(
-                self.announcement_thread.title,
-                self.announcement_thread.content,
-                self.announcement_thread.image,
+                thread.title,
+                thread.content,
+                QPixmap.fromImage(thread.image) if thread.image is not None else None,
                 self.window()
             )
             message_box.exec()
 
-    self.announcement_thread = AnnouncementThread()
-    self.announcement_thread.announcementSignal.connect(handle_announcement)
-    self.announcement_thread.start()
+    thread = AnnouncementThread(self)
+    thread.announcementSignal.connect(handle_announcement)
+    self.announcement_thread = thread
+    thread.start()

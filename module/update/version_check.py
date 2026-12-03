@@ -99,6 +99,7 @@ def _find_fastest_api(
     urls: list[str],
     proxies: dict[str, str] | None = None,
     timeout: int = 5,
+    *, http=requests,
 ) -> str:
     """并发测速，返回最快的镜像 URL；全部失败时回退到第一个。"""
 
@@ -109,7 +110,7 @@ def _find_fastest_api(
             return url, None
         try:
             start = time.monotonic()
-            resp = requests.head(
+            resp = http.head(
                 url,
                 timeout=timeout,
                 allow_redirects=True,
@@ -209,6 +210,7 @@ def _check_mirrorchyan(
     prerelease: bool,
     current_version: str,
     proxies: dict[str, str] | None = None,
+    *, http=requests,
 ) -> UpdateInfo | None:
     """通过 Mirror酱 API 检测更新。
 
@@ -225,8 +227,10 @@ def _check_mirrorchyan(
     log.debug(f"Mirror酱 API: {masked_url}")
 
     try:
-        resp = requests.get(api_url, timeout=10, proxies=proxies)
+        resp = http.get(api_url, timeout=10, proxies=proxies)
         data = resp.json()
+    except concurrent.futures.CancelledError:
+        raise
     except Exception as e:
         raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: {e}") from e
 
@@ -311,6 +315,7 @@ def _check_github(
     current_version: str,
     full: bool = True,
     proxies: dict[str, str] | None = None,
+    *, http=requests,
 ) -> UpdateInfo | None:
     """通过 GitHub API 检测更新。
 
@@ -318,7 +323,7 @@ def _check_github(
     """
     urls = _GITHUB_API_PRERELEASE_URLS if prerelease else _GITHUB_API_URLS
     auth_headers = get_github_api_auth_headers()
-    first_api = urls[0] if auth_headers else _find_fastest_api(urls, proxies=proxies)
+    first_api = urls[0] if auth_headers else _find_fastest_api(urls, proxies=proxies, http=http)
     last_error = None
     http_error = ""
     # 测速成功只代表 HTTP 可达；响应内容异常时依次尝试其他接口，每个地址只请求一次。
@@ -328,7 +333,7 @@ def _check_github(
             auth = {}
             if auth_headers and api_url == urls[0]:
                 auth = {"headers": auth_headers, "allow_redirects": False}
-            resp = requests.get(api_url, timeout=10, proxies=proxies, **auth)
+            resp = http.get(api_url, timeout=10, proxies=proxies, **auth)
             if resp.status_code == 403:
                 break
             if resp.status_code != 200:
@@ -348,6 +353,8 @@ def _check_github(
                 raise ValueError("发布信息缺少有效版本号")
             # 保持历史版本号的宽松解析规则，但拒绝完全无法识别的版本号。
             Version(version.lstrip("v"))
+        except concurrent.futures.CancelledError:
+            raise
         except Exception as error:
             last_error = error
             log.warning(f"GitHub 更新接口失败: {api_url}: {type(error).__name__}: {error}")
@@ -369,7 +376,9 @@ def _check_github(
 
     log.warning(f"GitHub 更新接口返回 HTTP 403，改用 GitHub Releases 页面: {api_url}")
     try:
-        return _check_github_releases_page(prerelease, current_version, full, proxies)
+        return _check_github_releases_page(prerelease, current_version, full, proxies, http=http)
+    except concurrent.futures.CancelledError:
+        raise
     except Exception as error:
         message = tr("读取 GitHub Releases 页面失败（GitHub API 返回 HTTP 403）")
         raise VersionCheckError(f"{message} · {error}") from error
@@ -453,10 +462,10 @@ class _GitHubReleasesParser(HTMLParser):
 
 
 def _check_github_releases_page(prerelease: bool, current_version: str, full: bool,
-                                proxies: dict[str, str] | None) -> UpdateInfo | None:
+                                proxies: dict[str, str] | None, *, http=requests) -> UpdateInfo | None:
     # 正式版由 /latest 重定向指定，公测频道取发布列表的第一项（可能是正式版）。
     url = _GITHUB_RELEASES_URL if prerelease else _GITHUB_RELEASES_URL + "/latest"
-    page = requests.get(url, timeout=10, proxies=proxies, allow_redirects=False)
+    page = http.get(url, timeout=10, proxies=proxies, allow_redirects=False)
     if not prerelease and page.status_code in (301, 302, 303, 307, 308):
         version = _release_tag(page.headers.get("Location", ""), "tag")
     elif page.status_code == 200:
@@ -473,8 +482,8 @@ def _check_github_releases_page(prerelease: bool, current_version: str, full: bo
         return None
 
     tag = quote(version, safe="")
-    assets = requests.get(f"{_GITHUB_RELEASES_URL}/expanded_assets/{tag}", timeout=10,
-                          proxies=proxies, allow_redirects=False)
+    assets = http.get(f"{_GITHUB_RELEASES_URL}/expanded_assets/{tag}", timeout=10,
+                      proxies=proxies, allow_redirects=False)
     if assets.status_code != 200:
         raise VersionCheckError(f"HTTP {assets.status_code}")
     parser = _GitHubReleasesParser(version)
@@ -490,6 +499,7 @@ def check_for_update(
     prerelease: bool = False,
     full: bool = True,
     mirrorchyan_fallback: bool = True,
+    *, http=requests,
 ) -> UpdateInfo | None:
     """检测更新的统一入口。
 
@@ -501,6 +511,7 @@ def check_for_update(
         prerelease: 是否检测公测版
         full: 是否优先下载完整包
         mirrorchyan_fallback: Mirror酱 失败时是否回退到 GitHub（默认 True）
+        http: 提供 get/head 的 HTTP 客户端，图形界面用它取消退出时的网络等待
 
     Returns:
         UpdateInfo 如果有新版本；None 如果已是最新。
@@ -519,11 +530,13 @@ def check_for_update(
     # 优先尝试 Mirror酱
     if source == "MirrorChyan" and cdk:
         try:
-            result = _check_mirrorchyan(cdk, prerelease, current_version, request_proxies)
+            result = _check_mirrorchyan(cdk, prerelease, current_version, request_proxies, http=http)
             if result is not None:
                 log.debug(f"Mirror酱 检测结果: {result}")
                 return result
             return None  # Mirror酱 确认已是最新
+        except concurrent.futures.CancelledError:
+            raise
         except Exception as e:
             if not mirrorchyan_fallback:
                 log.warning(f"Mirror酱 检测失败: {e}")
@@ -531,6 +544,6 @@ def check_for_update(
             log.warning(f"Mirror酱 检测失败，回退到 GitHub: {e}")
 
     # GitHub（含 source == "GitHub" 或 Mirror酱 失败的回退）
-    result = _check_github(prerelease, current_version, full, request_proxies)
+    result = _check_github(prerelease, current_version, full, request_proxies, http=http)
     log.debug(f"GitHub 检测结果: {result}")
     return result

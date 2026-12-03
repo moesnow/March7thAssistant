@@ -151,7 +151,7 @@ class TestCheckGithub:
 
         urls = version_check._GITHUB_API_PRERELEASE_URLS
         assert all(url.endswith("/releases?per_page=1") for url in urls)
-        fastest.assert_called_once_with(urls, proxies=proxies)
+        fastest.assert_called_once_with(urls, proxies=proxies, http=version_check.requests)
         assert get.call_args_list == [call(urls[1], timeout=10, proxies=proxies),
                                       call(urls[0], timeout=10, proxies=proxies)]
         assert result.version == github_release["tag_name"]

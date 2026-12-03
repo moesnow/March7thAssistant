@@ -129,6 +129,34 @@ def test_setting_switch_does_not_replace_exit_game(exit_window):
     assert "启用按时任务" in card.contentLabel.text()
 
 
+def test_confirmed_quit_stops_pending_startup_checks(exit_window, monkeypatch, qapp):
+    from app import main_window as module
+
+    update, announcement = Mock(), Mock()
+    monkeypatch.setattr(module, "checkUpdate", update)
+    monkeypatch.setattr(module, "checkAnnouncement", announcement)
+    monkeypatch.setattr(module.QApplication, "quit", Mock())
+    # 退出被分身窗口否决时，已有启动检查仍可正常运行。
+    twin = Mock()
+    twin.closeDesktopTwin.side_effect = [False, True]
+    built_page = exit_window.builtPage
+    monkeypatch.setattr(exit_window, "builtPage", lambda name: twin if name == "toolsInterface" else built_page(name))
+    exit_window._scheduleStartupChecks(0)
+    exit_window._do_quit()
+    assert exit_window._startup_checks_timer.isActive()
+    assert not exit_window._quitting
+
+    exit_window._do_quit()
+    qapp.processEvents()
+    assert exit_window._quitting
+    assert not exit_window._startup_checks_timer.isActive()
+    exit_window._scheduleStartupChecks(0)
+    exit_window._runStartupChecks()
+    assert not exit_window._startup_checks_timer.isActive()
+    update.assert_not_called()
+    announcement.assert_not_called()
+
+
 @pytest.mark.parametrize("exit_window", ["focused", "full"], indirect=True)
 def test_single_success_uses_real_timer_and_existing_quit_path(exit_window, harmless_task, qtbot):
     from module.config import cfg
