@@ -5,7 +5,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -51,12 +50,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -78,7 +77,7 @@ import top.m7a.idle
 import top.m7a.plannedSteps
 import top.m7a.progress
 
-private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int)
+private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int, val referenceArt: Int = art)
 
 /** 「有步骤失败」只在至少一步完成时算部分完成，全部失败沿用通用的失败标题。 */
 private fun partial(state: TaskState) =
@@ -128,6 +127,7 @@ private fun headline(state: TaskState): Headline {
             R.string.pill_partial, Tone.ERROR,
             tr(R.string.home_partial, state.steps.count { it.status == StepStatus.FAILED }),
             tr(R.string.home_partial_detail), R.drawable.chibi_lost,
+            referenceArt = R.drawable.chibi_full,
         )
         error != null -> Headline(
             R.string.pill_failed, Tone.ERROR, tr(R.string.home_failed), tr(R.string.home_failed_detail), R.drawable.chibi_lost
@@ -138,6 +138,7 @@ private fun headline(state: TaskState): Headline {
         state.permission != PermissionState.READY -> Headline(
             R.string.pill_setup, Tone.WARNING, tr(R.string.home_setup),
             tr(rootPermissionHint(state.privilege, state.permission) ?: R.string.home_setup_detail), R.drawable.overview_ok,
+            referenceArt = R.drawable.chibi_full,
         )
         state.phase == TaskPhase.SUCCEEDED -> Headline(
             R.string.pill_done, Tone.SUCCESS, tr(R.string.home_done, task),
@@ -335,16 +336,7 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
         Column {
             Row(Modifier.height(IntrinsicSize.Min)) {
                 Column(Modifier.weight(1f).padding(start = 20.dp, top = 20.dp, bottom = 20.dp)) {
-                    FlowRow(
-                        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Box(Modifier.align(Alignment.CenterVertically)) {
-                            StatusPill(tr(head.pill), head.tone, container = if (active) Color.Black.copy(alpha = 72 / 255f) else brand.card.copy(alpha = 0.72f))
-                        }
-                        if (active && !appearance.shortcutUsed) {
-                            ThemeShortcut(openTheme)
-                        }
-                    }
+                    HeroStatus(head, active && !appearance.shortcutUsed, openTheme)
                     Spacer(Modifier.height(12.dp))
                     Text(head.title, style = MaterialTheme.typography.headlineSmall)
                     if (head.detail.isNotEmpty()) {
@@ -352,7 +344,7 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
                         Text(head.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                HeroArt(if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art), revealing) {
+                HeroArt(head.referenceArt, if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art), revealing) {
                     appearance.tap(TapSource.MASCOT)
                 }
             }
@@ -361,6 +353,36 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
             }
         }
         appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize()) }
+    }
+}
+
+@Composable
+private fun HeroStatus(head: Headline, showShortcut: Boolean, openTheme: () -> Unit) {
+    val container = if (LocalEvernight.current) Color.Black.copy(alpha = 72 / 255f) else LocalBrand.current.card.copy(alpha = 0.72f)
+    val status = tr(head.pill)
+    Layout(modifier = Modifier.fillMaxWidth(), content = {
+        StatusPill(status, head.tone, container = container)
+        if (showShortcut) {
+            ThemeShortcut(openTheme)
+            val label = tr(R.string.evernight_theme_shortcut)
+            StatusPill(status, head.tone,
+                Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = openTheme)
+                    .semantics { contentDescription = label },
+                container = container, indicator = M7Icons.Palette)
+        }
+    }) { children, constraints ->
+        val loose = constraints.copy(minWidth = 0)
+        val pill = children.first().measure(loose)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else pill.width
+        val available = width - pill.width - 8.dp.roundToPx()
+        // 状态胶囊决定这一行的高度。捷径在剩余宽度内择一显示，不占下一行。
+        val shortcut = children.getOrNull(1)?.measure(Constraints(maxHeight = pill.height))
+        val usePill = shortcut != null && shortcut.width > available
+        val visiblePill = if (usePill) children[2].measure(loose) else pill
+        layout(width, pill.height) {
+            visiblePill.placeRelative(0, 0)
+            if (!usePill) shortcut?.placeRelative(width - shortcut.width, (pill.height - shortcut.height) / 2)
+        }
     }
 }
 
@@ -379,13 +401,14 @@ private fun ThemeShortcut(onClick: () -> Unit) {
             .heightIn(min = 24.dp).padding(start = 10.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val label = tr(R.string.evernight_theme_shortcut)
         Icon(M7Icons.Palette, null, Modifier.size(14.dp), tint = accent)
-        Text(tr(R.string.evernight_theme_shortcut), style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp), color = accent)
+        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp), color = accent)
     }
 }
 
 @Composable
-private fun HeroArt(art: Int, revealing: Boolean, onClick: () -> Unit) {
+private fun HeroArt(reference: Int, art: Int, revealing: Boolean, onClick: () -> Unit) {
     val squashValue = remember { mutableFloatStateOf(0f) }
     var clicks by remember { mutableIntStateOf(0) }
     val alreadyRevealed = remember { revealing }
@@ -406,25 +429,20 @@ private fun HeroArt(art: Int, revealing: Boolean, onClick: () -> Unit) {
             squashValue.floatValue = amount
         }
     }
-    Box(
-        Modifier.padding(start = 4.dp, end = 12.dp, top = 16.dp).width(104.dp).heightIn(min = 136.dp).fillMaxHeight()
+    MascotImage(
+        reference, art, tr(if (LocalEvernight.current) R.string.evernight_mascot else R.string.home_march7th),
+        Modifier.padding(start = 4.dp, end = 12.dp, top = 16.dp).width(104.dp).fillMaxHeight()
             .clickable(interactionSource = null, indication = null, role = Role.Button) {
                 onClick()
                 clicks++
-            },
-    ) {
-        Image(
-            painterResource(art),
-            tr(if (LocalEvernight.current) R.string.evernight_mascot else R.string.home_march7th),
-            Modifier.matchParentSize().graphicsLayer {
+            }.graphicsLayer {
                 val amount = squashValue.floatValue
                 transformOrigin = TransformOrigin(0.5f, 1f)
                 scaleX = 1f + 0.14f * amount
                 scaleY = 1f - 0.22f * amount
             },
-            alignment = Alignment.BottomCenter, contentScale = ContentScale.Fit,
-        )
-    }
+        alignment = Alignment.BottomCenter,
+    )
 }
 
 /** 一轮任务的四个阶段。停止请求可能发生在任何阶段，统一算作收尾。 */

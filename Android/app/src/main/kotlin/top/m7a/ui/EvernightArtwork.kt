@@ -23,9 +23,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.paint
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -48,6 +50,17 @@ internal fun themeArt(ordinary: Int): Int = if (!LocalEvernight.current) ordinar
     R.drawable.overview_ok -> R.drawable.evernight_overview_ok
     R.drawable.chibi_ok -> R.drawable.evernight_ok
     else -> ordinary
+}
+
+@Composable
+internal fun MascotImage(
+    reference: Int, artwork: Int, description: String?, modifier: Modifier,
+    alignment: Alignment = Alignment.Center,
+) {
+    // 原图的固有尺寸决定布局；换姿势、换装都只在这块区域内绘制。
+    Box(modifier.paint(painterResource(reference), contentScale = ContentScale.Fit, alpha = 0f)) {
+        Image(painterResource(artwork), description, Modifier.matchParentSize(), alignment = alignment)
+    }
 }
 
 @Composable

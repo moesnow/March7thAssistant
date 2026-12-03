@@ -30,6 +30,8 @@
 
 安卓角色与忆灵取自桌面素材，随 APK 分发的 WebP 位于 `Android/app/src/main/res/drawable-nodpi/`。问候卡按 `app/overview/star_track.py` 的长夜配色和几何比例绘制，星轨随卡片尺寸和小人位置调整。首页的忆灵绘在人物卡片上方、应用标题栏的右侧背景，更新按钮可以覆盖它。其他页面把忆灵绘在页头背景，标题和按钮仍按原布局显示。主题选择器让忆灵衬在「长夜」文字后面，并显示上下溢出的部分；底部设置入口只显示齿轮。
 
+在长夜首页，宽屏显示「界面主题」按钮。空间不足时，点带调色盘图标的状态标签也可以打开主题设置。
+
 安卓长夜主题竖屏实拍
 
 - 主页面：[首页](../../../../docs/images/android-evernight/home.webp) · [任务](../../../../docs/images/android-evernight/tasks.webp) · [运行日志](../../../../docs/images/android-evernight/logs.webp) · [日志中的常见问题](../../../../docs/images/android-evernight/faq.webp) · [设置](../../../../docs/images/android-evernight/settings.webp)

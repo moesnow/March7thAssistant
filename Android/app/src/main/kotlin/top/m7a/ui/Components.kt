@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -111,13 +112,19 @@ internal fun PanelCard(
 }
 
 @Composable
-internal fun StatusPill(text: String, tone: Tone, modifier: Modifier = Modifier, container: Color? = null) {
+internal fun StatusPill(
+    text: String, tone: Tone, modifier: Modifier = Modifier, container: Color? = null,
+    indicator: ImageVector? = null,
+) {
     val colors = tone.colors()
     Row(
         modifier.clip(CircleShape).background(container ?: colors.container).padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(colors.accent))
+        Box(Modifier.size(8.dp), contentAlignment = Alignment.Center) {
+            if (indicator == null) Spacer(Modifier.size(8.dp).clip(CircleShape).background(colors.accent))
+            else Icon(indicator, null, Modifier.requiredSize(14.dp), tint = colors.accent)
+        }
         Spacer(Modifier.width(6.dp))
         Text(text, style = MaterialTheme.typography.labelMedium, color = when {
             container == null -> colors.content
@@ -417,7 +424,7 @@ internal fun Notice(text: String, modifier: Modifier = Modifier, tone: Tone = To
     }
 }
 
-/** 等宽分段选择，单手点按时每段都足够大。 */
+/** 分段选择默认等宽，较长的标签可以按内容分配空间。 */
 @Composable
 internal fun <T> Segmented(
     options: List<Pair<T, String>>,
@@ -426,14 +433,16 @@ internal fun <T> Segmented(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     selectedArtwork: Painter? = null,
+    labelWeights: List<Float>? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val track = if (selectedArtwork == null) Modifier.clip(CircleShape) else Modifier
     Row(
         modifier.fillMaxWidth().then(track).background(scheme.surfaceContainerHigh, CircleShape).padding(4.dp)
             .alpha(if (enabled) 1f else 0.5f),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        for ((value, label) in options) {
+        options.forEachIndexed { index, (value, label) ->
             val active = value == selected
             val artwork = if (active && selectedArtwork != null) Modifier.drawBehind {
                 val ratio = selectedArtwork.intrinsicSize.width / selectedArtwork.intrinsicSize.height
@@ -447,14 +456,14 @@ internal fun <T> Segmented(
             } else Modifier
             Box(
                 Modifier
-                    .weight(1f)
+                    .weight(labelWeights?.get(index) ?: 1f)
                     .zIndex(if (active && selectedArtwork != null) -1f else 0f)
                     .background(if (active) scheme.primary else Color.Transparent, CircleShape)
                     .then(artwork)
                     .clip(CircleShape)
                     .selectable(selected = active, enabled = enabled, role = Role.RadioButton) { onSelect(value) }
                     .heightIn(min = 40.dp)
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = if (labelWeights == null) 8.dp else 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -462,7 +471,7 @@ internal fun <T> Segmented(
                     style = MaterialTheme.typography.labelLarge,
                     color = if (active) scheme.onPrimary else if (selectedArtwork != null) scheme.onSurface else scheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
+                    maxLines = if (labelWeights == null) 1 else Int.MAX_VALUE,
                 )
             }
         }

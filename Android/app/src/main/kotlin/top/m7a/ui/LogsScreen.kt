@@ -2,7 +2,6 @@ package top.m7a.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -50,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -165,7 +163,7 @@ private fun LogList(state: TaskState, logs: List<LogEntry>, onHelp: () -> Unit) 
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Image(painterResource(themeArt(R.drawable.chibi_ok)), null, Modifier.width(150.dp))
+                    MascotImage(R.drawable.chibi_ok, themeArt(R.drawable.chibi_ok), null, Modifier.width(150.dp))
                     Spacer(Modifier.height(12.dp))
                     Text(
                         tr(if (logs.isEmpty()) R.string.logs_empty else R.string.logs_no_match),
