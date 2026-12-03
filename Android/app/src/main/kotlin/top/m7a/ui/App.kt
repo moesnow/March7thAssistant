@@ -37,6 +37,8 @@ import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.Privilege
 import top.m7a.R
+import top.m7a.ReportEntry
+import top.m7a.ReportState
 import top.m7a.RunRecord
 import top.m7a.TaskConfig
 import top.m7a.TaskId
@@ -62,6 +64,10 @@ internal class AppActions(
     /** 打包反馈文件后交给系统分享或保存，参数表示是否附带出错画面。 */
     val saveFeedback: (Boolean) -> Unit,
     val shareFeedback: (Boolean) -> Unit,
+    /** 一键上报最近一轮：是否附带出错画面和补充说明。 */
+    val uploadReport: (Boolean, String) -> Unit,
+    val copyReportCode: (String) -> Unit,
+    val dismissReport: () -> Unit,
     val setTelemetryEnabled: (Boolean) -> Unit,
     val openShizukuSettings: () -> Unit,
 )
@@ -95,6 +101,8 @@ internal class Demo(
     val sdk: Int? = null,
     val release: String? = null,
     val record: RunRecord? = null,
+    val report: ReportState? = null,
+    val reportHistory: List<ReportEntry> = emptyList(),
 )
 
 internal class Navigator(val openTab: (Tab) -> Unit, val open: (SubPage) -> Unit, val back: () -> Unit)
@@ -116,6 +124,8 @@ internal fun App(
     lastRun: RunRecord? = null,
     feedbackFrames: () -> List<FeedbackFrame> = { emptyList() },
     packingFeedback: Boolean = false,
+    report: ReportState = ReportState.Idle,
+    reportHistory: List<ReportEntry> = emptyList(),
 ) {
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var page by rememberSaveable { mutableStateOf(initialPage) }
@@ -185,7 +195,8 @@ internal fun App(
                             actions.openUpdateUrl, navigator.back,
                         )
                         SubPage.FEEDBACK -> FeedbackScreen(
-                            state, lastRun, logs.isNotEmpty(), feedbackFrames, packingFeedback, actions, navigator,
+                            state, lastRun, logs.isNotEmpty(), feedbackFrames, packingFeedback, report, reportHistory,
+                            actions, navigator,
                         )
                         null -> when (currentTab) {
                             Tab.HOME -> HomeScreen(

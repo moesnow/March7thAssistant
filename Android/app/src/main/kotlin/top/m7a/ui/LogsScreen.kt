@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,7 +106,9 @@ internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, lastRun: RunReco
                 helpTarget = state.errorCode
                 section = LogsSection.HELP
             }
-            LogsSection.HELP -> HelpList(state.errorCode, helpTarget, state.shizukuAndroid17Warning, state.config.gameClient)
+            LogsSection.HELP -> HelpList(state.errorCode, helpTarget, state.shizukuAndroid17Warning, state.config.gameClient) {
+                navigator.open(SubPage.FEEDBACK)
+            }
         }
     }
 }
@@ -325,7 +328,13 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
 }
 
 @Composable
-private fun HelpList(current: String?, target: String?, shizukuAndroid17Warning: Boolean, client: GameClient) {
+private fun HelpList(
+    current: String?,
+    target: String?,
+    shizukuAndroid17Warning: Boolean,
+    client: GameClient,
+    onReport: () -> Unit,
+) {
     val currentTitle = errorInfo(current)?.title
     val targetTitle = errorInfo(target)?.title
     // 共用同一条说明的错误码只列一次，也按说明匹配跳转目标。
@@ -372,6 +381,19 @@ private fun HelpList(current: String?, target: String?, shizukuAndroid17Warning:
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
+        }
+        // 照着做了还不行的，在列表最后一步进反馈页上报。
+        item {
+            PanelCard(padding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)) {
+                Text(tr(R.string.help_more_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    tr(R.string.help_more_detail), Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onReport) { Text(tr(R.string.report_problem)) }
                 }
             }
         }

@@ -237,7 +237,7 @@ internal fun HomeScreen(
                 ErrorCard(error, state, actions, navigator)
             }
             if (showResult) {
-                ResultCard(state.steps, navigator)
+                ResultCard(state.steps, navigator, reportable = stepFailure)
                 if (stepFailure) {
                     Notice(tr(R.string.result_retry))
                 }
@@ -572,9 +572,9 @@ private fun Tile(
     }
 }
 
-/** 一轮结束后各步骤的结果，未启用的步骤排在最后。 */
+/** 一轮结束后各步骤的结果，未启用的步骤排在最后。有步骤失败时这里代替错误卡，也给「上报问题」。 */
 @Composable
-private fun ResultCard(steps: List<StepResult>, navigator: Navigator) {
+private fun ResultCard(steps: List<StepResult>, navigator: Navigator, reportable: Boolean) {
     PanelCard(padding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)) {
         Text(tr(R.string.result_title), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
@@ -582,6 +582,7 @@ private fun ResultCard(steps: List<StepResult>, navigator: Navigator) {
             StepResultRow(step)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            if (reportable) TextButton({ navigator.open(SubPage.FEEDBACK) }) { Text(tr(R.string.report_problem)) }
             TextButton({ navigator.openTab(Tab.LOGS) }) { Text(tr(R.string.view_logs)) }
         }
     }
@@ -610,7 +611,8 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
         Text(error.adviceText(), style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(6.dp))
         Text(tr(R.string.error_code, code), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        // 处理按钮长短不一，三个放不下时换行。出错后一步就能进反馈页上报。
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             when (error.fix) {
                 ErrorFix.GUIDE -> TextButton({ navigator.open(SubPage.GUIDE) }) { Text(tr(R.string.open_guide)) }
                 ErrorFix.APP_SETTINGS -> TextButton(actions.openAppSettings) { Text(tr(R.string.open_app_settings)) }
@@ -623,6 +625,7 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                 }
                 else -> Unit
             }
+            TextButton({ navigator.open(SubPage.FEEDBACK) }) { Text(tr(R.string.report_problem)) }
             TextButton({ navigator.openTab(Tab.LOGS) }) { Text(tr(R.string.view_logs)) }
         }
     }

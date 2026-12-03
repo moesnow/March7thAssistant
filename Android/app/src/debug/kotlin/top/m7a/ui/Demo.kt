@@ -10,6 +10,9 @@ import top.m7a.LogEntry
 import top.m7a.LogLevel
 import top.m7a.PermissionState
 import top.m7a.Privilege
+import top.m7a.ReportEntry
+import top.m7a.ReportProblem
+import top.m7a.ReportState
 import top.m7a.RunRecord
 import top.m7a.ServiceState
 import top.m7a.StepResult
@@ -29,6 +32,7 @@ import java.time.ZoneId
  * 调试构建里用模拟数据看各个状态下的界面，不启动任务：
  * adb shell am start -n top.m7a/.MainActivity --es demo running --es tab LOGS --es page STATUS
  * demo 取下面的场景名，其余值当作错误码；task 取一个 TaskId，默认 ROUTINE；tab 取 Tab，page 取 SubPage，theme 取 ThemeMode。
+ * report 取反馈页的上报状态：sending、sent、sent-skipped、done、history，或 failed-network、failed-limit 这样的失败原因。
  */
 internal fun demoFrom(intent: Intent): Demo? {
     val name = intent.getStringExtra("demo") ?: return null
@@ -98,6 +102,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         },
         steps = state.steps,
     ).takeIf { logs.isNotEmpty() }
+    val (report, reportHistory) = demoReport(intent.getStringExtra("report"), task)
     return Demo(
         state, logs,
         Tab.entries.firstOrNull { it.name == intent.getStringExtra("tab") } ?: Tab.HOME,
@@ -108,7 +113,36 @@ internal fun demoFrom(intent: Intent): Demo? {
         sdk = 37.takeIf { name == "android17-shizuku" },
         release = "17".takeIf { name == "android17-shizuku" },
         record = record,
+        report = report,
+        reportHistory = reportHistory,
     )
+}
+
+/** 调试构建联调本机服务端：--es report_server http://127.0.0.1:8765/telemetry，配合 adb reverse。 */
+internal fun reportServerFrom(intent: Intent): String? = intent.getStringExtra("report_server")
+
+private fun LocalDateTime.toMillis() = atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+/** 反馈页的上报状态和上报记录。演示的这一轮 id 是 demo。 */
+private fun demoReport(name: String?, task: TaskId): Pair<ReportState?, List<ReportEntry>> {
+    val older = listOf(
+        ReportEntry("Q2M8-7HZR", "old-1", TaskId.POWER, LocalDateTime.of(2026, 12, 2, 20, 31).toMillis()),
+        ReportEntry("D4KP-1XWN", "old-2", TaskId.ROUTINE, LocalDateTime.of(2026, 11, 30, 9, 5).toMillis()),
+    )
+    val sent = ReportEntry("A7K3-F9QX", "demo", task, LocalDateTime.of(2026, 12, 4, 21, 48).toMillis())
+    return when (name) {
+        null -> null to emptyList()
+        "sending" -> ReportState.Sending("demo", 1, 3) to older
+        "sent" -> ReportState.Sent("demo", sent.code, framesSkipped = false) to listOf(sent) + older
+        "sent-skipped" -> ReportState.Sent("demo", sent.code, framesSkipped = true) to listOf(sent) + older
+        "done" -> null to listOf(sent) + older
+        "history" -> null to older
+        else -> {
+            val problem = ReportProblem.entries.firstOrNull { "failed-${it.name.lowercase()}" == name } ?: ReportProblem.OTHER
+            val wait = (3 * 3600L).takeIf { problem == ReportProblem.LIMIT }
+            ReportState.Failed("demo", problem, wait, "HTTP 502".takeIf { problem == ReportProblem.OTHER }) to older
+        }
+    }
 }
 
 private val MID_RUN_ERRORS = setOf("device_asleep", "runtime_error")

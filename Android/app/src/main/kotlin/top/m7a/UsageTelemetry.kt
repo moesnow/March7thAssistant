@@ -73,6 +73,18 @@ internal class UsageTelemetry private constructor(context: Context) {
         "cpu_arch" to Build.SUPPORTED_ABIS.firstOrNull().orEmpty().take(16),
     ).filterValues { it != "" }
 
+    /** 安装标识和签名密钥。一键上报也用它签名，所以关了使用统计也照样生成。 */
+    fun identity(): Pair<String, String> {
+        synchronized(lock) {
+            val id = prefs.getString("install-id", null)
+            val secret = prefs.getString("secret", null)
+            if (id != null && secret != null) return id to secret
+            val created = randomId() to randomId() + randomId()
+            check(prefs.edit().putString("install-id", created.first).putString("secret", created.second).commit())
+            return created
+        }
+    }
+
     fun setEnabled(value: Boolean) {
         synchronized(lock) {
             if (enabled == value) return
@@ -226,11 +238,8 @@ internal class UsageTelemetry private constructor(context: Context) {
     private fun event(
         name: String, properties: Map<String, Any?> = emptyMap(), version: String = BuildConfig.VERSION_NAME,
     ): Map<String, Any?> {
-        val id = prefs.getString("install-id", null) ?: randomId().also {
-            check(prefs.edit().putString("install-id", it).putString("secret", randomId() + randomId()).commit())
-        }
         return mapOf(
-            "event" to name, "uuid" to id, "event_id" to randomId(),
+            "event" to name, "uuid" to identity().first, "event_id" to randomId(),
             "timestamp" to Instant.now().toString(), "version" to version,
             "properties" to environment + properties,
         )

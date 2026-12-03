@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 调试构建联调本机服务端（adb reverse 到 127.0.0.1）时允许明文 HTTP，正式版不受影响。 -->
+    <application android:networkSecurityConfig="@xml/debug_network_security" />
+</manifest>

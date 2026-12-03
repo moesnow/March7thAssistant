@@ -55,21 +55,22 @@ internal data class RunRecord(
     val summary: String? = null,
     val steps: List<StepResult> = emptyList(),
 ) {
-    fun encode(): String = Json.encode(
-        linkedMapOf(
-            "id" to id,
-            "task" to task.name,
-            "privilege" to privilege.name,
-            "client" to client.id,
-            "started_at" to startedAt,
-            "version" to version,
-            "environment" to environment,
-            "finished_at" to finishedAt,
-            "result" to result,
-            "summary" to summary,
-            "steps" to steps.map { linkedMapOf("name" to it.name, "status" to it.status.name, "detail" to it.detail) },
-        )
+    /** 反馈文件的 run.json 和上报的 meta.run 都是这份。 */
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "id" to id,
+        "task" to task.name,
+        "privilege" to privilege.name,
+        "client" to client.id,
+        "started_at" to startedAt,
+        "version" to version,
+        "environment" to environment,
+        "finished_at" to finishedAt,
+        "result" to result,
+        "summary" to summary,
+        "steps" to steps.map { linkedMapOf("name" to it.name, "status" to it.status.name, "detail" to it.detail) },
     )
+
+    fun encode(): String = Json.encode(toMap())
 
     companion object {
         fun decode(text: String): RunRecord? = runCatching {
@@ -102,6 +103,11 @@ internal class FeedbackFrame(
     val frameTime: Long?,
     val message: String,
     val ocr: Boolean,
+)
+
+/** frames.json 里的一条，反馈文件和上报的 meta 都用它。 */
+internal fun FeedbackFrame.indexEntry(): Map<String, Any?> = linkedMapOf(
+    "file" to file.name, "error_time" to errorTime, "frame_time" to frameTime, "message" to message, "ocr" to ocr,
 )
 
 private val frameName = Regex("error-[0-9]{1,2}\\.png")
@@ -274,10 +280,7 @@ internal fun writeFeedbackZip(
     zip.putScrubbedText("run.log", listOf(sources.runLog), maxTextBytes)
     zip.putScrubbedText("diagnostics.log", sources.diagnostics, maxTextBytes)
     if (frames.isNotEmpty()) {
-        val index = frames.map {
-            linkedMapOf("file" to it.file.name, "error_time" to it.errorTime, "frame_time" to it.frameTime, "message" to it.message, "ocr" to it.ocr)
-        }
-        zip.putBytes("frames/frames.json", Json.encode(index).toByteArray())
+        zip.putBytes("frames/frames.json", Json.encode(frames.map { it.indexEntry() }).toByteArray())
         for (frame in frames) {
             zip.putNextEntry(ZipEntry("frames/${frame.file.name}"))
             frame.file.inputStream().use { it.copyTo(zip) }
@@ -294,26 +297,29 @@ private fun ZipOutputStream.putBytes(name: String, bytes: ByteArray) {
     closeEntry()
 }
 
-/** 逐行去标识后写入；单个文件太大时只留最后 maxBytes。 */
-private fun ZipOutputStream.putScrubbedText(name: String, files: List<File>, maxBytes: Long) {
-    val present = files.filter { it.isFile && it.length() > 0 }
-    if (present.isEmpty()) return
-    putNextEntry(ZipEntry(name))
-    for (file in present) {
+/** 逐行去标识后写入；单个文件太大时只留最后 maxBytes。反馈文件和上报的日志都走这里。 */
+internal fun writeScrubbedText(output: OutputStream, files: List<File>, maxBytes: Long) {
+    for (file in files.filter { it.isFile && it.length() > 0 }) {
         file.inputStream().use { input ->
             val skipped = (file.length() - maxBytes).coerceAtLeast(0)
             input.skip(skipped)
             val reader = input.bufferedReader()
             if (skipped > 0) {
                 reader.readLine()
-                write("（前面 ${skipped / 1024} KB 省略）\n".toByteArray())
+                output.write("（前面 ${skipped / 1024} KB 省略）\n".toByteArray())
             }
             while (true) {
                 val line = reader.readLine() ?: break
-                write((scrubPrivateText(line) + "\n").toByteArray())
+                output.write((scrubPrivateText(line) + "\n").toByteArray())
             }
         }
     }
+}
+
+private fun ZipOutputStream.putScrubbedText(name: String, files: List<File>, maxBytes: Long) {
+    if (files.none { it.isFile && it.length() > 0 }) return
+    putNextEntry(ZipEntry(name))
+    writeScrubbedText(this, files, maxBytes)
     closeEntry()
 }
 

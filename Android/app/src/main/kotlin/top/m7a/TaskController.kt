@@ -27,6 +27,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
+import top.m7a.ui.errorInfo
 import top.m7a.ui.label
 
 enum class ServiceState { IDLE, RECOVERING, STARTING, CONNECTED, CLEANING }
@@ -295,6 +296,27 @@ class TaskController private constructor(private val context: Context) {
     /** 在 I/O 线程调用，读最近一轮保存的出错画面。 */
     internal fun feedbackFrames(): List<FeedbackFrame> = readFeedbackFrames(framesDir)
 
+    /** 在后台线程调用，把最近一轮打成待上传的报告写进 directory。内容和反馈文件是同一份。 */
+    internal fun prepareReport(directory: File, runId: String, includeFrames: Boolean, note: String): ReportPackage {
+        val snapshot = state.value
+        val environment = context.environmentSnapshot(snapshot.privilege, snapshot.permission, snapshot.config.gameClient)
+        synchronized(logLock) {
+            val record = recordData.value
+            val sources = FeedbackSources(
+                record, logFile, diagnostics.files(), readFeedbackFrames(framesDir),
+                environment, snapshot.config.feedbackSettings(),
+            )
+            // 没有正常结束的一轮记录里没有结果，错误码看界面上的（比如 interrupted）。
+            val code = record?.result?.takeUnless { it == "success" || it == "stopped" }
+                ?: snapshot.errorCode.takeIf { record?.result == null }
+            val input = ReportInput(
+                sources, includeFrames, note, code, record?.privilege ?: snapshot.privilege,
+                record?.client ?: snapshot.config.gameClient, BuildConfig.VERSION_NAME,
+            )
+            return writeReportPackage(directory, runId, input)
+        }
+    }
+
     private fun saveRecord(record: RunRecord) {
         runCatching {
             val stream = recordFile.startWrite()
@@ -353,7 +375,28 @@ class TaskController private constructor(private val context: Context) {
         usage.preflightError(current.task, current.privilege, code)
         // 没开始的一轮不显示上一轮的步骤结果。
         stateData.update { it.copy(phase = TaskPhase.FAILED, errorCode = code, summary = null, steps = emptyList()) }
+        worker.execute { recordFailedStart(current, code) }
         return false
+    }
+
+    /** 开始前就出错也记成一轮，首页点「上报问题」报的是这次出错，而不是上一轮。 */
+    private fun recordFailedStart(snapshot: TaskState, code: String) {
+        val client = snapshot.config.gameClient
+        val now = System.currentTimeMillis()
+        val record = RunRecord(
+            UUID.randomUUID().toString(), snapshot.task, snapshot.privilege, client, now, BuildConfig.VERSION_NAME,
+            context.environmentLine(snapshot.privilege, context.getString(client.label)), finishedAt = now, result = code,
+        )
+        synchronized(logLock) {
+            logFile.writeText("")
+            diagnostics.clear()
+            framesDir.deleteRecursively()
+            logData.value = emptyList()
+        }
+        saveRecord(record)
+        appLog(LogLevel.INFO, record.environment)
+        val title = errorInfo(code, client = client)?.let { context.getString(it.title) } ?: code
+        appLog(LogLevel.ERROR, context.getString(R.string.log_task_not_started, title, code))
     }
 
     internal fun recover() {
@@ -484,7 +527,7 @@ class TaskController private constructor(private val context: Context) {
                     if (cleanup.confirmed && !audioPending) marker.delete()
                 }
                 val level = if (result == "success" || result == "stopped") LogLevel.INFO else LogLevel.ERROR
-                appLog(level, "本轮结束：$result")
+                appLog(level, "$RUN_END_LOG$result")
             }
             return result
         }

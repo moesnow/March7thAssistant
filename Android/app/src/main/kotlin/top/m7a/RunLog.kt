@@ -19,6 +19,9 @@ data class LogEntry(
     val heading: Boolean = false,
 )
 
+/** 每轮最后一行日志的开头，后面接结果。上报取出错原因时跳过这一行。 */
+internal const val RUN_END_LOG = "本轮结束："
+
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
 private const val tracebackHeader = "Traceback (most recent call last):"
 private val readableErrors = setOf("AdbError", "GameRecoveryError", "PowerError", "TouchProfileInputError")

@@ -90,7 +90,7 @@ class _TaskLog(logging.Handler):
     """把任务日志转给 Kotlin，并记下当前步骤里最后一条错误，作为这一步失败的原因。
 
     日志先去掉 UID 再交给 Kotlin。出错时记下最近一张整屏画面，只留在内存里，
-    收尾时遮挡 UID 后才写入文件，给日志页的「反馈」打包。
+    收尾时遮挡 UID 后才写入文件，给「反馈」里的一键上报和打包用。
     """
 
     # 第一次出错时的画面和最近两次的。
@@ -240,7 +240,7 @@ def _save_error_frames(handler, directory, ocr, cloud, log):
         log.warning(f"出错时的游戏画面未能保存：{error}")
         return
     if saved:
-        log.info(f"已保存出错时的游戏画面 {len(saved)} 张，UID 已遮挡。需要反馈时，在「日志」页点「反馈」打包")
+        log.info(f"已保存出错时的游戏画面 {len(saved)} 张，UID 已遮挡。需要反馈时，点「反馈」一键上报")
         unchecked = sum(not item["ocr"] for item in saved)
         if unchecked:
             log.info(f"其中 {unchecked} 张没能用文字识别复查，只遮了固定位置，发出去之前请点开看一眼")

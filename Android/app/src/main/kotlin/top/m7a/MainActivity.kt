@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.ActivityManager
 import android.app.Application
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -56,6 +57,7 @@ import top.m7a.ui.UpdateApkStore
 import top.m7a.ui.apkInstallIntent
 import top.m7a.ui.demoFrom
 import top.m7a.ui.rememberDemoUpdater
+import top.m7a.ui.reportServerFrom
 import top.m7a.ui.unknownApkSourcesIntent
 
 /** 正式界面的宿主。任务状态和操作都走 TaskController，这里只处理系统权限、文件选择和外部跳转。 */
@@ -64,6 +66,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var appearance: Appearance
     private val updatePreferences by lazy { UpdatePreferences(applicationContext) }
     private val usage by lazy { UsageTelemetry.get(this) }
+    private val reporter by lazy { IssueReporter.get(this) }
+    private var demoMode = false
     private var notificationsAllowed by mutableStateOf(true)
     private var telemetryEnabled by mutableStateOf(true)
     private var preparingShizukuInstall = false
@@ -82,6 +86,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         telemetryEnabled = usage.enabled
         val demo = demoFrom(intent)
+        demoMode = demo != null
+        reportServerFrom(intent)?.let { reporter.server = it }
         appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
         val liveUpdater by lazy {
             val updates = ViewModelProvider(this)[AndroidUpdateViewModel::class.java]
@@ -102,6 +108,8 @@ class MainActivity : ComponentActivity() {
             val state by controller.state.collectAsStateWithLifecycle()
             val logs by controller.logs.collectAsStateWithLifecycle()
             val lastRun by controller.lastRun.collectAsStateWithLifecycle()
+            val report by reporter.state.collectAsStateWithLifecycle()
+            val reportHistory by reporter.history.collectAsStateWithLifecycle()
             val device = remember(notificationsAllowed) {
                 DeviceInfo(
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
@@ -127,6 +135,7 @@ class MainActivity : ComponentActivity() {
                             demo.state, demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
                             initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
                             lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
+                            report = demo.report ?: ReportState.Idle, reportHistory = demo.reportHistory,
                         )
                     } else {
                         val gamePreview by controller.preview.collectAsStateWithLifecycle()
@@ -134,6 +143,7 @@ class MainActivity : ComponentActivity() {
                             state, logs, controller::catalog, device, appearance, actions, updatePreferences,
                             updater = liveUpdater, gamePreview = gamePreview, telemetryEnabled = telemetryEnabled,
                             lastRun = lastRun, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
+                            report = report, reportHistory = reportHistory,
                         )
                     }
                     if (appearance.intro != null) EvernightIntro(appearance)
@@ -203,6 +213,9 @@ class MainActivity : ComponentActivity() {
                 .onFailure { toast(R.string.no_app_to_open) }
         },
         shareFeedback = ::shareFeedback,
+        uploadReport = ::uploadReport,
+        copyReportCode = ::copyReportCode,
+        dismissReport = { reporter.dismiss() },
         setTelemetryEnabled = {
             usage.setEnabled(it)
             telemetryEnabled = usage.enabled
@@ -278,7 +291,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 打包到缓存目录再交给系统分享面板，QQ、微信可以直接发到群里。 */
+    /** 打包到缓存目录再交给系统分享面板，可以直接发到 QQ 群。 */
     private fun shareFeedback(withFrames: Boolean) {
         if (packingFeedback) return
         packingFeedback = true
@@ -309,6 +322,23 @@ class MainActivity : ComponentActivity() {
                 packingFeedback = false
             }
         }
+    }
+
+    /** 一键上报最近一轮。任务进行中和演示模式下不上报。 */
+    private fun uploadReport(withFrames: Boolean, note: String) {
+        val record = controller.lastRun.value ?: return
+        if (demoMode || controller.state.value.busy) return
+        reporter.send(record.id, record.task, withFrames, note, usage::identity) { directory, runId ->
+            controller.prepareReport(directory, runId, withFrames, note)
+        }
+    }
+
+    private fun copyReportCode(code: String) {
+        val copied = runCatching {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr(R.string.feedback_code_label), code))
+        }.isSuccess
+        // Android 13 起系统自己会提示已复制。
+        if (copied && Build.VERSION.SDK_INT < 33) toast(R.string.feedback_code_copied)
     }
 
     private fun view(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
