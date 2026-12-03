@@ -1337,7 +1337,7 @@ class UnknowableDomain:
 
     def _wait_after_leave(self):
         """暂离可能触发剧情，复用自动对话后再继续原对局。"""
-        from tasks.tool.autoplot._detector import SceneDetector
+        from utils.autoplot_detector import SceneDetector
 
         def detect(function, *args, **kwargs):
             self._check()
@@ -1845,7 +1845,9 @@ class UnknowableDomain:
                 elif frame.page in ("close", "unlock"):
                     label = frame.find("点击空白处关闭", "点击领取今日补给", "确认")
                 elif frame.page in ("exit", "defeat") or frame.has("是否结束", "是否退出", "是否撤退", "确认撤退", "撤退后", contains=True):
-                    label = frame.find("结束并结算", "结束探索", "确认结算", "确认", "确定", contains=True)
+                    # 弹窗正文也有“您确认结束进程吗”，只在按钮区域精确匹配。
+                    label = (frame.find("确认", "确定", area=(600, 600, 1600, 1050))
+                             or frame.find("结束并结算", "结束探索", "确认结算", area=(100, 600, 1840, 1050)))
                 else:
                     label = None
                 if label:

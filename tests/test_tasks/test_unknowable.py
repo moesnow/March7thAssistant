@@ -1575,7 +1575,7 @@ def test_reenter_uses_leave_and_continue_preserving_match_and_difficulty(runtime
 
 @pytest.mark.parametrize("scenario", ["skip", "dialogue", "transition", "unavailable", "deadline", "stop"])
 def test_leave_recovers_story_with_autoplot_and_shared_limits(runtime, monkeypatch, scenario):
-    from tasks.tool.autoplot._detector import SceneDetector
+    from utils.autoplot_detector import SceneDetector
     from utils.pause import RunStopRequested
 
     module, clock, _, control, auto = runtime
