@@ -14232,3 +14232,43 @@ msgstr "Honkai: Star Rail (mainland China, official)"
 #: module/search/setting_text.py:195
 msgid "官服"
 msgstr "Mainland China (official)"
+
+#: module/notification/results.py:12
+msgid "Windows 通知身份注册失败，请检查安装文件及开始菜单的访问权限"
+msgstr ""
+"Failed to register the Windows notification identity. Check the installation"
+" files and access to the Start menu."
+#: module/notification/results.py:12
+msgid "此应用的 Windows 通知已关闭，请在系统通知设置中打开「三月七小助手」"
+msgstr ""
+"Windows notifications for this app are turned off. Enable “三月七小助手” in "
+"Windows notification settings."
+#: module/notification/results.py:12
+msgid "Windows 通知已关闭，请在系统通知设置中打开通知"
+msgstr ""
+"Windows notifications are turned off. Enable notifications in Windows "
+"settings."
+#: module/notification/results.py:12
+msgid "Windows 通知被系统策略禁用，请联系系统管理员"
+msgstr ""
+"Windows notifications are disabled by system policy. Contact your system "
+"administrator."
+#: module/notification/results.py:12
+msgid "Windows 未识别小助手的通知身份，请重新启动小助手后重试"
+msgstr ""
+"Windows did not recognize the app's notification identity. Restart "
+"March7thAssistant and try again."
+#: module/notification/results.py:12
+msgid "当前系统不支持 Windows 原生通知"
+msgstr "Windows native notifications are not supported on this system."
+#: module/notification/results.py:12
+msgid "Windows 未能发送通知，请重启小助手后重试"
+msgstr ""
+"Windows could not send the notification. Restart March7thAssistant and try "
+"again."
+
+#: module/notification/results.py:25
+msgid "Windows 阻止了此通知，请检查系统通知设置中的通知开关"
+msgstr ""
+"Windows blocked this notification. Check the notification switches in "
+"Windows notification settings."

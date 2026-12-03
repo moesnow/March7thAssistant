@@ -13637,3 +13637,29 @@ msgstr "『崩壊：スターレイル』中国本土版（公式）"
 #: module/search/setting_text.py:195
 msgid "官服"
 msgstr "中国本土版（公式）"
+
+#: module/notification/results.py:12
+msgid "Windows 通知身份注册失败，请检查安装文件及开始菜单的访问权限"
+msgstr "Windows の通知IDを登録できませんでした。インストールファイルとスタートメニューへのアクセス権を確認してください。"
+#: module/notification/results.py:12
+msgid "此应用的 Windows 通知已关闭，请在系统通知设置中打开「三月七小助手」"
+msgstr "このアプリの Windows 通知が無効です。Windows の通知設定で「三月七小助手」を有効にしてください。"
+#: module/notification/results.py:12
+msgid "Windows 通知已关闭，请在系统通知设置中打开通知"
+msgstr "Windows 通知が無効です。Windows の通知設定で通知を有効にしてください。"
+#: module/notification/results.py:12
+msgid "Windows 通知被系统策略禁用，请联系系统管理员"
+msgstr "システムポリシーにより Windows 通知が無効になっています。システム管理者にお問い合わせください。"
+#: module/notification/results.py:12
+msgid "Windows 未识别小助手的通知身份，请重新启动小助手后重试"
+msgstr "Windows がアプリの通知IDを認識できませんでした。三月七アシスタントを再起動してから再試行してください。"
+#: module/notification/results.py:12
+msgid "当前系统不支持 Windows 原生通知"
+msgstr "このシステムでは Windows ネイティブ通知を利用できません。"
+#: module/notification/results.py:12
+msgid "Windows 未能发送通知，请重启小助手后重试"
+msgstr "Windows が通知を送信できませんでした。三月七アシスタントを再起動してから再試行してください。"
+
+#: module/notification/results.py:25
+msgid "Windows 阻止了此通知，请检查系统通知设置中的通知开关"
+msgstr "Windows がこの通知をブロックしました。Windows の通知設定で通知のスイッチを確認してください。"

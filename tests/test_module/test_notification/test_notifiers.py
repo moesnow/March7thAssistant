@@ -983,11 +983,11 @@ class TestCustomNotifier:
         assert mock_request.call_args.kwargs["data"] == {"text": "标题\n内容"}
 
 
-class TestWinotifyNotifier:
+class TestWindowsNotifier:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only")
     def test_class_exists(self):
-        from module.notification.winotify import WinotifyNotifier
-        assert WinotifyNotifier is not None
+        from module.notification.windows import WindowsNotifier
+        assert WindowsNotifier is not None
 
 
 class TestNotifierFactory:

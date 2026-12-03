@@ -6,7 +6,7 @@ from module.notification.notification import Notification, NotificationLevel
 from module.notification.serverchan3 import ServerChanNotifier
 from module.notification.serverchanturbo import ServerChanTurboNotifier
 if sys.platform == 'win32':
-    from module.notification.winotify import WinotifyNotifier
+    from module.notification.windows import WindowsNotifier
 from module.notification.telegram import TelegramNotifier
 from module.notification.matrix import MatrixNotifier
 from module.notification.onebot import OnebotNotifier
@@ -64,7 +64,8 @@ class NotifierFactory:
         "qqbot": QqBotNotifier,
     }
     if sys.platform == 'win32':
-        notifier_classes["winotify"] = WinotifyNotifier
+        # 保留渠道 ID，已有 notify_winotify_enable 配置及投递记录继续生效。
+        notifier_classes["winotify"] = WindowsNotifier
 
     @staticmethod
     def create_notifier(notifier_name, params, logger):

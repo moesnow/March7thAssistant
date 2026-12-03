@@ -16,6 +16,14 @@ REASONS = {
     "config": "推送参数无效，请检查渠道配置",
     "auth": "推送服务拒绝了身份验证。请打开此渠道的编辑窗口，核对机器人密钥和收件人，再发送一条测试消息。",
     "failed": "发送失败，请检查渠道配置",
+    "windows_registration": "Windows 通知身份注册失败，请检查安装文件及开始菜单的访问权限",
+    "windows_disabled_app": "此应用的 Windows 通知已关闭，请在系统通知设置中打开「三月七小助手」",
+    "windows_disabled_user": "Windows 通知已关闭，请在系统通知设置中打开通知",
+    "windows_disabled_policy": "Windows 通知被系统策略禁用，请联系系统管理员",
+    "windows_identity": "Windows 未识别小助手的通知身份，请重新启动小助手后重试",
+    "windows_unavailable": "当前系统不支持 Windows 原生通知",
+    "windows_failed": "Windows 未能发送通知，请重启小助手后重试",
+    "windows_disabled": "Windows 阻止了此通知，请检查系统通知设置中的通知开关",
 }
 
 
