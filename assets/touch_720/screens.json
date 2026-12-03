@@ -3,11 +3,13 @@
         "name": "主界面",
         "id": "main",
         "image_path": "./assets/touch_720/images/screen/main.png",
+        "image_crop": [10, 40, 65, 95],
+        "image_mask": {"margin": 3, "threshold": 0.85},
         "actions": [
             {
                 "target_screen": "menu",
                 "actions_list": [
-                    "auto.click_element('./assets/touch_720/images/screen/main.png', 'image', 0.9, crop=(18 / 1920, 60 / 1080, 72 / 1920, 78 / 1080))"
+                    "screen.click_screen('main')"
                 ]
             },
             {

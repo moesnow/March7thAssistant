@@ -24,6 +24,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from module.automation import input_base
+
 ROOT = Path(__file__).resolve().parents[2]
 SCREENS_CONFIG = ROOT / "assets" / "config" / "screens.json"
 
@@ -125,6 +127,7 @@ def _load_screen_module(auto):
     """加载真实的 Screen 类，只替换掉依赖游戏环境的 module.automation。"""
     stubs = {
         "module.automation": _stub("module.automation", auto=auto),
+        "module.automation.input_base": input_base,
         "module.automation.background_input": _stub(
             "module.automation.background_input",
             InputInterrupted=_InputInterrupted, GameWindowLost=_GameWindowLost),
@@ -311,7 +314,15 @@ def test_touch_instance_recovers_from_missing_icon_after_failed_task(monkeypatch
         state = {page: "guide3", "guide3": "main"}[state]
         return True
 
+    def capture():
+        auto.screenshot = frame.copy()
+        if state == "main":
+            with Image.open(ROOT / "assets/touch_720/images/screen/main.png") as icon:
+                auto.screenshot.paste(icon, (20, 48))
+        return auto.screenshot, (0, 0, 1280, 720), 1
+
     auto.screenshot = frame
+    auto.take_screenshot.side_effect = capture
     auto.find_element.side_effect = find_element
     auto.click_element.side_effect = click_close
     monkeypatch.setattr(ocr, "recognize_multi_lines", read_text)

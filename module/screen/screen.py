@@ -6,6 +6,7 @@ import threading
 from collections import deque
 from functools import cached_property
 
+import cv2
 import numpy as np
 
 from utils.color import green
@@ -14,6 +15,7 @@ from utils.image_utils import ImageUtils
 from utils.logger.logger import Logger
 from typing import Optional
 from module.automation import auto
+from module.automation.input_base import input_deadline
 from module.game.adb_transport import AdbError
 from module.automation.background_input import GameWindowLost, InputInterrupted
 from module.config import cfg
@@ -62,6 +64,7 @@ class Screen(metaclass=SingletonMeta):
                     "name": config["name"],
                     "image_path": config["image_path"],
                     "image_crop": config.get("image_crop"),
+                    "image_mask": config.get("image_mask"),
                     "actions": config["actions"],
                     "text_fallback": config.get("text_fallback"),
                 }
@@ -159,18 +162,32 @@ class Screen(metaclass=SingletonMeta):
             auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9, take_screenshot=False)
             time.sleep(20)
 
-    def get_current_screen(self, autotry=True, max_retries=10):
+    def get_current_screen(self, autotry=True, max_retries=10, *, take_screenshot=True):
         """
         通过多次尝试来识别并获取当前界面。
-        :param autotry: 如果自动重试启用，则在未识别到界面时尝试按ESC键。
-        :param max_retries: 最大重试次数。
+        :param autotry: 未识别时是否重试；桌面模式同时尝试按ESC键恢复。
+        :param max_retries: 最多识别次数，触屏模式每次重新截图。
+        :param take_screenshot: False 时只识别调用方提供的完整帧，不额外截图或恢复。
         :return: 如果成功识别到界面则返回True，否则返回False。
         """
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        autotry = autotry and get_ui_profile(cfg).name != "touch_720"
+        touch = get_ui_profile(cfg).name == "touch_720"
+        if not take_screenshot:
+            pause_ctl.checkpoint()
+            autotry, max_retries = False, 1
+            frame = getattr(auto, "screenshot", None)
+            if frame is None or frame.size != get_ui_profile(cfg).resolution:
+                self._reset_screen_state()
+                return False
+        auto_recover = autotry and not touch
         screen_map = self.screen_map
         found_event = threading.Event()
+
+        def recognition_allowed():
+            pause_ctl.checkpoint()
+            deadline = input_deadline.get() if touch else None
+            return deadline is None or time.monotonic() < deadline
 
         # 定义内部函数用于在线程中识别界面
         def find_screen(screen_name, screen):
@@ -196,15 +213,34 @@ class Screen(metaclass=SingletonMeta):
                 self.logger.debug(f"识别界面出错：{e}")
             return None
 
-        if self.current_screen is not None and self._find_screen_image(
+        if not touch and self.current_screen is not None and self._find_screen_image(
             screen_map[self.current_screen],
             "image_threshold",
             self.SCREEN_MATCH_THRESHOLD,
+            take_screenshot=take_screenshot,
         ):
             return True
 
         for i in range(max_retries):
-            auto.take_screenshot()
+            if not recognition_allowed():
+                self._reset_screen_state()
+                break
+            if take_screenshot:
+                auto.take_screenshot()
+            if not recognition_allowed():
+                self._reset_screen_state()
+                break
+            # 缓存页面也使用本轮截图，避免额外消耗一次触屏识别预算。
+            if touch and self.current_screen is not None and self._find_screen_image(
+                screen_map[self.current_screen],
+                "image_threshold",
+                self.SCREEN_MATCH_THRESHOLD,
+                take_screenshot=False,
+            ):
+                if recognition_allowed():
+                    return True
+                self._reset_screen_state()
+                break
             self._reset_screen_state()
             found_event.clear()
 
@@ -226,20 +262,38 @@ class Screen(metaclass=SingletonMeta):
                     if self.current_screen:
                         break
 
+            if not recognition_allowed():
+                self._reset_screen_state()
+                break
             if self.current_screen:
                 return True
 
             # 图像匹配可能并发执行，OCR 回退统一在当前线程读取这一帧。
             for screen_name, definition in screen_map.items():
+                if not recognition_allowed():
+                    self._reset_screen_state()
+                    return False
                 if self._matches_text_fallback(definition):
+                    if not recognition_allowed():
+                        self._reset_screen_state()
+                        return False
                     self.current_screen = screen_name
                     return True
 
-            if autotry:
+            if not recognition_allowed():
+                self._reset_screen_state()
+                break
+            if auto_recover:
                 self.recover_current_screen()
             else:
                 self.logger.debug("未识别出任何界面，请确保游戏画面干净")
-                break
+                if not autotry:
+                    break
+                if i + 1 < max_retries:
+                    delay = 0.5
+                    if (deadline := input_deadline.get()) is not None:
+                        delay = min(delay, max(0, deadline - time.monotonic()))
+                    time.sleep(delay)
 
         if get_control_backend(cfg) == "adb":
             self.logger.debug("当前界面：未知")
@@ -328,13 +382,21 @@ class Screen(metaclass=SingletonMeta):
         :param take_screenshot: 是否重新截图。
         :return: 如果当前界面是目标界面，则返回True；否则返回False。
         """
+        pause_ctl.checkpoint()
+        deadline = input_deadline.get() if get_ui_profile(cfg).name == "touch_720" else None
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
         definition = self.screen_map[target_screen]
         if take_screenshot and definition.get("text_fallback"):
             auto.take_screenshot()
             take_screenshot = False
-        if (self._find_screen_image(definition, "image", self.SCREEN_MATCH_THRESHOLD,
-                             take_screenshot=take_screenshot)
-                or self._matches_text_fallback(definition)):
+        matched = (self._find_screen_image(definition, "image", self.SCREEN_MATCH_THRESHOLD,
+                                          take_screenshot=take_screenshot)
+                   or self._matches_text_fallback(definition))
+        pause_ctl.checkpoint()
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        if matched:
             self.current_screen = target_screen
             return True
         return False
@@ -357,11 +419,42 @@ class Screen(metaclass=SingletonMeta):
         if template is None:
             raise ProfileAssetNotFoundError(tr("触屏素材文件不存在：{path}").format(path=path))
         pixels = np.asarray(frame.crop(tuple(region)).convert("RGB"))[:, :, ::-1].copy()
-        score, _ = ImageUtils.scale_and_match_template(pixels, template)
+        score, location = ImageUtils.scale_and_match_template(pixels, template)
         self.logger.debug(f"目标图片：{path} 导航栏相似度：{score:.2f} 匹配阈值：{threshold}")
-        if threshold is None or score >= threshold:
-            return score if find_type == "image_threshold" else True
-        return None
+        if not np.isfinite(score) or (threshold is not None and score < threshold):
+            mask_config = definition.get("image_mask")
+            if not mask_config:
+                return None
+            # 手机图标的外圈会透出场景；云游戏画面偏糊或背景变亮时只比较图标内部。
+            height, width = template.shape[:2]
+            margin = mask_config["margin"]
+            mask = np.zeros((height, width), np.uint8)
+            mask[margin:height - margin, margin:width - margin] = 255
+            result = cv2.matchTemplate(pixels, template, cv2.TM_CCOEFF_NORMED, mask=mask)
+            result[~np.isfinite(result)] = -1
+            _, score, _, location = cv2.minMaxLoc(result)
+            self.logger.debug(f"目标图片：{path} 图标相似度：{score:.3f} 匹配阈值：{mask_config['threshold']}")
+            if score < mask_config["threshold"]:
+                return None
+        if find_type == "image_position":
+            height, width = template.shape[:2]
+            return region[0] + location[0] + width // 2, region[1] + location[1] + height // 2
+        return score if find_type == "image_threshold" else True
+
+    def click_screen(self, target_screen):
+        """用新画面核对界面图标，沿用同一匹配规则点按一次。"""
+        pause_ctl.checkpoint()
+        deadline = input_deadline.get()
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        definition = self.screen_map[target_screen]
+        if definition.get("image_crop") is None:
+            raise ValueError(f"界面图标缺少识别区域：{target_screen}")
+        point = self._find_screen_image(definition, "image_position", self.SCREEN_MATCH_THRESHOLD)
+        pause_ctl.checkpoint()
+        if not point or (deadline is not None and time.monotonic() >= deadline):
+            return False
+        return auto.mouse_click(*point)
 
     def _matches_text_fallback(self, definition):
         regions = definition.get("text_fallback")
@@ -481,6 +574,7 @@ class Screen(metaclass=SingletonMeta):
                     {
                         "__builtins__": __builtins__,
                         "auto": auto,
+                        "screen": self,
                         "time": time,
                         "cfg": cfg,
                     },

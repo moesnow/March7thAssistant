@@ -580,10 +580,16 @@ def test_adb_start_keeps_waiting_after_a_transient_recovery_probe(startup, monke
 
     game, _, cfg = startup
     cfg.control_backend = "adb"
-    adb = Mock(capture_frame=Mock(side_effect=[("loading",), ("main",)]))
+    adb = Mock(capture_frame=Mock(side_effect=[("loading", (0, 0, 1280, 720), 1),
+                                              ("main", (0, 0, 1280, 720), 1)]))
     monkeypatch.setattr(game, "get_game_controller", Mock(return_value=adb))
     monkeypatch.setattr(adb_ready, "_load_template", lambda name: None)
-    monkeypatch.setattr(adb_ready, "_match", lambda frame, name, template: (1, 1) if frame == name else None)
+    monkeypatch.setattr(adb_ready, "_match", lambda *args: None)
+    startup_auto = SimpleNamespace()
+    startup_screen = SimpleNamespace(check_screen=lambda *args, **kwargs: False, current_screen="main",
+                                     get_current_screen=lambda **kwargs: startup_auto.screenshot == "main")
+    monkeypatch.setattr(adb_ready, "auto", startup_auto)
+    monkeypatch.setattr(adb_ready, "screen", startup_screen)
     game.auto.find_element.side_effect = game.AdbError(code, "测试截图失败")
 
     if code == "disconnected":

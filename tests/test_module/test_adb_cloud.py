@@ -12,6 +12,7 @@ from module.game import adb as adb_module, adb_cloud, adb_cloud_progress, adb_re
 from module.game.adb import AdbGameController
 from module.game.adb_transport import AdbDevice, AdbEnvironment, AdbError
 from utils.pause import RunStopRequested, pause_ctl
+from tests.touch_screen import install_touch_screen
 
 
 def row(text, x=400, y=300, width=200, height=25):
@@ -144,6 +145,10 @@ def cloud_run(monkeypatch):
                              adb_game_client="cloud", start_game_timeout=20 / 60,
                              cloud_game_use_paid_time=False, cloud_game_max_queue_time=0.5)
     session = CloudSession(clock)
+    # 这组故障只注入云 App 大厅/排队状态；真实 Screen 图像判定另有集成用例覆盖。
+    startup_screen = SimpleNamespace(current_screen="main", check_screen=lambda *args, **kwargs: False,
+                                     get_current_screen=lambda **kwargs: session.scene == "main")
+    monkeypatch.setattr(adb_ready, "screen", startup_screen)
     controller = AdbGameController(config)
     controller.attach_virtual_session(AdbEnvironment(None, AdbDevice("test", "device", "test"), 35, "15",
                                                     "physical", (1080, 2340), True), session)
@@ -487,7 +492,8 @@ def test_finish_run_keeps_the_official_client_running():
     session.close.assert_called_once_with()
 
 
-def test_main_icon_matches_when_a_bright_scene_replaces_the_template_background():
+def test_main_icon_matches_when_a_bright_scene_replaces_the_template_background(monkeypatch):
+    screen, auto = install_touch_screen(monkeypatch)
     template = adb_ready._load_template("main")
     image = Image.new("RGB", (1280, 720), (250, 250, 250))
     # 图标本身不变，四周的暗色背景换成亮色，并按串流画面略微模糊。
@@ -496,9 +502,11 @@ def test_main_icon_matches_when_a_bright_scene_replaces_the_template_background(
     icon[:, :3] = icon[:, -3:] = 250
     icon = cv2.GaussianBlur(icon, (3, 3), 0)
     image.paste(Image.fromarray(icon[:, :, ::-1]), (15, 50))
-    crop = cv2.cvtColor(np.asarray(image.crop(adb_ready._TEMPLATES["main"])), cv2.COLOR_RGB2BGR)
+    crop = cv2.cvtColor(np.asarray(image.crop(screen.screen_map["main"]["image_crop"])), cv2.COLOR_RGB2BGR)
     plain = cv2.matchTemplate(crop, template, cv2.TM_CCOEFF_NORMED).max()
 
     assert plain < 0.90
-    assert adb_ready._match(image, "main", template) is not None
-    assert adb_ready._match(Image.new("RGB", (1280, 720), (250, 250, 250)), "main", template) is None
+    auto.screenshot = image
+    assert screen.check_screen("main", take_screenshot=False)
+    auto.screenshot = Image.new("RGB", (1280, 720), (250, 250, 250))
+    assert not screen.check_screen("main", take_screenshot=False)

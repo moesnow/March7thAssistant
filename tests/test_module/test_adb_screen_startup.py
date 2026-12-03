@@ -1,0 +1,229 @@
+"""启动和后续导航共用真实 Screen，不因云画面的背景与压缩差异分叉。"""
+import importlib
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import cv2
+from PIL import Image
+import psutil
+import pytest
+
+from module.automation.automation import Automation
+from module.automation.input_base import begin_input_dispatch
+from module.game.adb_transport import AdbError
+from module.screen.screen import Screen
+from utils.pause import RunStopRequested
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def startup_game(monkeypatch):
+    startup = importlib.import_module("module.game.adb_ready")
+    cloud = importlib.import_module("module.game.adb_cloud")
+    screen_module = importlib.import_module("module.screen.screen")
+    automation_module = importlib.import_module("module.automation.automation")
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=0))
+    monkeypatch.setattr(startup, "log", Mock())
+    monkeypatch.setattr(cloud, "log", Mock())
+
+    def build(*, state="title", cloud_client=True):
+        config = SimpleNamespace(control_backend="adb", ui_profile="touch_720")
+        monkeypatch.setattr(screen_module, "cfg", config)
+        monkeypatch.setattr(automation_module, "cfg", config)
+        nav = object.__new__(Screen)
+        nav.__init__(ROOT / "assets/touch_720/screens.json", Mock())
+        nav.screen_map = {
+            key: value for key, value in nav.screen_map.items()
+            if key in ("main", "menu", "redemption", "monthly_card")
+        }
+        auto = object.__new__(Automation)
+        auto.logger, auto.img_cache = Mock(), {}
+        auto._is_debug_enabled = lambda: False
+        game = SimpleNamespace(
+            now=100.0, state=state, samples=0, auto_samples=0, inputs=[], messages=[],
+            blank_frames=0, menu_delay=0.0, lost_menu_ack=False, stopped=False,
+            on_capture=None, on_wait=None, stop_on_auto_sample=None,
+        )
+        clock = SimpleNamespace(monotonic=lambda: game.now)
+
+        def checkpoint():
+            if game.stopped:
+                raise RunStopRequested()
+
+        def sleep(seconds):
+            game.now += seconds
+            if game.on_wait:
+                game.on_wait()
+
+        clock.sleep = sleep
+        for module in (startup, cloud, screen_module, automation_module):
+            monkeypatch.setattr(module, "time", clock)
+        monkeypatch.setattr(screen_module.pause_ctl, "checkpoint", checkpoint)
+        monkeypatch.setattr(screen_module.pause_ctl, "check_stop", checkpoint)
+
+        main = cv2.imread(str(ROOT / "assets/touch_720/images/screen/main.png"))
+        # 复现：背景变亮且串流偏糊，普通匹配低于 0.88，图标内部仍约 0.876。
+        blurred_main = main.copy()
+        blurred_main[:3, :] = blurred_main[-3:, :] = 250
+        blurred_main[:, :3] = blurred_main[:, -3:] = 250
+        blurred_main = cv2.GaussianBlur(blurred_main, (5, 5), 1.07)
+
+        def frame():
+            checkpoint()
+            game.samples += 1
+            assert game.samples <= 100, "离线启动或导航没有按预算结束"
+            game.now += 0.05
+            if game.on_capture:
+                game.on_capture()
+            if game.state in ("loading", "opening_menu") and game.now >= game.ready_at:
+                game.state = "main" if game.state == "loading" else "menu"
+            image = Image.new("RGB", (1280, 720), (250, 250, 250))
+            if game.blank_frames:
+                game.blank_frames -= 1
+                return image
+            if game.state == "main":
+                image.paste(Image.fromarray(blurred_main[:, :, ::-1]), (15, 50))
+            elif game.state in ("title", "menu", "dropdown", "redemption"):
+                asset, point = {
+                    "title": ("click_enter", (590, 650)), "menu": ("menu", (1120, 70)),
+                    "dropdown": ("menu", (1120, 70)), "redemption": ("redemption", (600, 210)),
+                }[game.state]
+                with Image.open(ROOT / f"assets/touch_720/images/screen/{asset}.png") as icon:
+                    image.paste(icon, point)
+            return image
+
+        def capture_frame(**_kwargs):
+            image = frame()
+            return image, (0, 0, 1280, 720), 1
+
+        def capture(crop=(0, 0, 1, 1), *_args, **_kwargs):
+            game.auto_samples += 1
+            image = frame()
+            if game.stop_on_auto_sample == game.auto_samples:
+                game.stopped = True
+            x, y, width, height = [round(v * size) for v, size in zip(crop, (1280, 720, 1280, 720))]
+            auto.screenshot = image.crop((x, y, x + width, y + height))
+            auto.screenshot_pos, auto.screenshot_scale_factor = (x, y, width, height), 1
+            return auto.screenshot, auto.screenshot_pos, 1
+
+        def tap(x, y):
+            checkpoint()
+            if not begin_input_dispatch(game.now):
+                return False
+            game.inputs.append((game.state, (x, y)))
+            if game.state == "title":
+                assert 590 <= x <= 690 and 650 <= y <= 680
+                game.state, game.ready_at = "loading", game.now + 0.7
+            elif game.state == "main":
+                assert 15 <= x <= 48 and 50 <= y <= 82
+                game.state, game.ready_at = "opening_menu", game.now + game.menu_delay
+                return not game.lost_menu_ack
+            elif game.state == "menu":
+                assert abs(x - 1140) < 2 and abs(y - 86) < 2
+                game.state = "dropdown"
+            elif game.state == "dropdown":
+                game.state = "redemption"
+            else:
+                raise AssertionError(f"不应对 {game.state} 下发点击")
+            return True
+
+        def recognize(_pixels):
+            if game.state == "dropdown":
+                return [([(20, 35), (90, 35), (90, 55), (20, 55)], ("兑换码", 0.99))]
+            return []
+
+        monkeypatch.setattr(automation_module.ocr, "recognize_multi_lines", recognize)
+        auto.take_screenshot, auto.mouse_click = capture, tap
+        auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = None, None, 1
+        auto.ocr_result = []
+        for module in (startup, screen_module):
+            monkeypatch.setattr(module, "auto", auto)
+        monkeypatch.setattr(startup, "screen", nav)
+        controller = SimpleNamespace(
+            cfg=config, game_client=SimpleNamespace(cloud=cloud_client), capture_frame=capture_frame,
+            get_input_handler=lambda: SimpleNamespace(mouse_click=tap), log_info=game.messages.append,
+        )
+        game.startup, game.nav, game.auto, game.controller = startup, nav, auto, controller
+        game.plain_main_score = cv2.minMaxLoc(cv2.matchTemplate(
+            blurred_main, main, cv2.TM_CCOEFF_NORMED,
+        ))[1]
+        return game
+
+    return build
+
+
+@pytest.mark.parametrize("fault", [None, "first_blank", "navigation_blank", "delayed_menu", "lost_menu_ack"])
+def test_cloud_startup_and_redemption_navigation_share_main_detection(startup_game, fault):
+    game = startup_game()
+    if fault == "first_blank":
+        game.blank_frames = 1
+    elif fault == "delayed_menu":
+        game.menu_delay = 1.5
+    elif fault == "lost_menu_ack":
+        game.lost_menu_ack = True
+
+    ready = game.startup.wait_for_game(game.controller, 8)
+    assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
+    # 启动时直接复用设备帧，未额外截另一张可能处于不同转场阶段的画面。
+    assert game.auto_samples == 0
+    assert [page for page, _ in game.inputs] == ["title"]
+    if fault == "navigation_blank":
+        game.blank_frames = 1
+
+    game.nav.change_to("redemption", max_recursion=0)
+
+    assert game.state == game.nav.current_screen == "redemption"
+    assert [page for page, _ in game.inputs] == ["title", "main", "menu", "dropdown"]
+
+
+@pytest.mark.parametrize("cloud_client", [False, True])
+def test_stream_or_loading_frames_cannot_announce_game_ready(startup_game, cloud_client):
+    game = startup_game(state="stream", cloud_client=cloud_client)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 1)
+
+    assert failed.value.code in ("game_start_timeout", "cloud_app_start_timeout")
+    assert game.nav.current_screen is None
+    assert game.inputs == []
+    assert game.auto_samples == 0
+
+
+def test_frame_returned_after_startup_deadline_cannot_announce_ready(startup_game):
+    game = startup_game(state="main")
+    assert game.plain_main_score < 0.88
+    game.on_capture = lambda: setattr(game, "now", game.now + 2)
+
+    with pytest.raises(AdbError):
+        game.startup.wait_for_game(game.controller, 1)
+
+    assert game.samples == 1
+    assert game.inputs == []
+
+
+def test_stop_during_startup_wait_has_no_further_capture_or_input(startup_game):
+    game = startup_game(state="stream")
+    game.on_wait = lambda: setattr(game, "stopped", True)
+
+    with pytest.raises(RunStopRequested):
+        game.startup.wait_for_game(game.controller, 2)
+
+    assert game.samples == 1
+    assert game.inputs == []
+
+
+def test_stop_while_rechecking_main_for_menu_prevents_click(startup_game):
+    game = startup_game(state="main")
+    ready = game.startup.wait_for_game(game.controller, 2)
+    assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
+    # 第一次是导航入口核对当前页，第二次是点开菜单前取得的新画面。
+    game.stop_on_auto_sample = 2
+
+    with pytest.raises(RunStopRequested):
+        game.nav.change_to("menu")
+
+    assert game.auto_samples == 2
+    assert game.inputs == []
