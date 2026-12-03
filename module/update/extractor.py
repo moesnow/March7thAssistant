@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import locale
 import os
 import shutil
 import subprocess
@@ -27,6 +28,59 @@ class ExtractionError(RuntimeError):
 
 def _creationflags() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _to_windows_long_path(path: str) -> str:
+    """在 Windows 上为路径添加 ``\\\\?\\`` 前缀，绕过 260 字符路径长度限制。"""
+    if os.name != "nt" or not path:
+        return path
+    normalized = os.path.normpath(os.path.abspath(path))
+    if normalized.startswith("\\\\?\\"):
+        return normalized
+    if normalized.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + normalized[2:]
+    return "\\\\?\\" + normalized
+
+
+def _decode_process_output(data: bytes | str | None) -> str:
+    """安全解码子进程输出，兼容 UTF-8 与本地代码页（避免 EncodingWarning）。"""
+    if data is None:
+        return ""
+    if isinstance(data, str):
+        return data.strip()
+    if not data:
+        return ""
+    candidates: list[str] = ["utf-8"]
+    get_encoding = getattr(locale, "getencoding", None)
+    if callable(get_encoding):
+        candidates.append(get_encoding())
+    if os.name == "nt":
+        candidates.append("mbcs")
+    for encoding in dict.fromkeys(c for c in candidates if c):
+        try:
+            return data.decode(encoding).strip()
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("utf-8", errors="replace").strip()
+
+
+def _summarize_process_error(stdout: bytes | str | None, stderr: bytes | str | None) -> str:
+    """从 7za 的 stderr/stdout 提取简洁的错误摘要，用于日志与异常消息。"""
+    combined_lines: list[str] = []
+    for raw in (stderr, stdout):
+        text = _decode_process_output(raw)
+        if text:
+            combined_lines.extend(line.strip() for line in text.splitlines() if line.strip())
+    if not combined_lines:
+        return ""
+
+    error_keywords = ("ERROR", "Cannot", "Can not", "Sub items Errors")
+    matched = [line for line in combined_lines if any(k in line for k in error_keywords)]
+    selected = matched[:5] if matched else combined_lines[-5:]
+    summary = " | ".join(selected)
+    if len(summary) > 400:
+        summary = summary[:397] + "..."
+    return summary
 
 
 def _find_root_dirs(names: list[str]) -> set[str]:
@@ -141,18 +195,34 @@ def extract(
         if cancel_check:
             cancel_check()
         _log("debug", f"清理已存在的解压目录: {extract_to}")
-        shutil.rmtree(extract_to, ignore_errors=True)
+        shutil.rmtree(_to_windows_long_path(extract_to), ignore_errors=True)
 
     # 执行解压
     if exe_path and os.path.exists(exe_path):
         _log("debug", f"使用 7za 解压: {exe_path}")
         try:
             _run_subprocess_with_cancel(
-                [exe_path, "x", archive_path, f"-o{unpack_dir}", "-aoa"],
+                [
+                    exe_path,
+                    "x",
+                    _to_windows_long_path(archive_path),
+                    f"-o{_to_windows_long_path(unpack_dir)}",
+                    "-aoa",
+                ],
                 cancel_check=cancel_check,
+                capture_output=True,
             )
         except subprocess.CalledProcessError as e:
-            raise ExtractionError(f"7za 解压失败 (exit={e.returncode})") from e
+            stdout_text = _decode_process_output(e.stdout)
+            stderr_text = _decode_process_output(e.stderr)
+            _log(
+                "error",
+                f"7za 解压失败: exit={e.returncode}, archive={archive_path}, target={unpack_dir}, "
+                f"stderr={stderr_text or '<empty>'}, stdout={stdout_text[-500:] if stdout_text else '<empty>'}",
+            )
+            detail = _summarize_process_error(e.stdout, e.stderr)
+            message = f"7za 解压失败 (exit={e.returncode}): {detail}" if detail else f"7za 解压失败 (exit={e.returncode})"
+            raise ExtractionError(message) from e
     else:
         if cancel_check:
             cancel_check()
@@ -176,7 +246,7 @@ def _run_subprocess_with_cancel(
         command,
         stdout=subprocess.PIPE if capture_output else None,
         stderr=subprocess.PIPE if capture_output else None,
-        text=capture_output,
+        text=False,
         creationflags=_creationflags(),
     )
     try:
