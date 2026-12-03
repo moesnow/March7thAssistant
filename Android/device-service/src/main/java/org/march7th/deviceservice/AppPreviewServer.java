@@ -20,7 +20,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 
-/** 预览独立于任务命令串行连接，只允许经本轮令牌鉴权后读取虚拟屏缩略图。 */
+/** 预览独立于任务命令串行连接，只允许经本轮令牌鉴权后读取虚拟屏原尺寸画面。 */
 final class AppPreviewServer implements Closeable {
     private final DeviceService service;
     private final Handshake handshake;
@@ -76,7 +76,7 @@ final class AppPreviewServer implements Closeable {
         socket.setTcpNoDelay(true);
         InputStream in = socket.getInputStream();
         OutputStream out = socket.getOutputStream();
-        // 对端如果停止读取，内核只需缓冲一张缩略图；关停任务时关闭 socket 会解除写等待。
+        // 对端如果停止读取，发送缓冲保持有界；关停任务时关闭 socket 会解除写等待。
         socket.setSendBufferSize(Protocol.PREVIEW_MAX_BYTES);
         Message hello = MessageCodec.read(in, Protocol.MAX_HANDSHAKE_HEADER_BYTES, 0);
         if (hello == null || handshake.check(hello.header) != Handshake.Result.OK) {

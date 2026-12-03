@@ -495,17 +495,18 @@ public final class DeviceService implements Watchdog.Host {
         if (current == null || current.displayId != displayId) {
             return new Message(header);
         }
-        double scale = Math.min(1, Math.min((double) Protocol.PREVIEW_WIDTH / current.width,
-                (double) Protocol.PREVIEW_HEIGHT / current.height));
-        int width = Math.max(1, (int) Math.round(current.width * scale));
-        int height = Math.max(1, (int) Math.round(current.height * scale));
+        int width = current.width;
+        int height = current.height;
+        if (width > Protocol.PREVIEW_WIDTH || height > Protocol.PREVIEW_HEIGHT) {
+            return new Message(Message.error(request, Protocol.E_BAD_REQUEST, "display exceeds game preview dimensions"));
+        }
         FrameSequencer.Frame frame;
         synchronized (sequencer) {
             frame = current.latestFrame();
             if (frame == null || frame.seq <= afterSeq) {
                 return new Message(header);
             }
-            current.copyThumbnail(width, height, pixels);
+            current.copyLatest(0, 0, width, height, 4, pixels);
         }
         header.put("seq", frame.seq);
         header.put("width", width);

@@ -238,12 +238,6 @@ final class VirtualScreen {
         FrameEncoder.copyRegion(plane.getBuffer(), plane.getRowStride(), x, y, w, h, channels, out);
     }
 
-    /** 与任务截图共用已采集的 Image，调用方持有 sequencer 锁。 */
-    void copyThumbnail(int w, int h, byte[] out) {
-        Image.Plane plane = rgbaPlane();
-        FrameEncoder.copyThumbnail(plane.getBuffer(), plane.getRowStride(), width, height, w, h, out);
-    }
-
     /** 调用方持有 sequencer 锁；最新帧不可用时不能当作黑帧。 */
     boolean latestIsBlack() {
         if (released || latest == null) return false;
