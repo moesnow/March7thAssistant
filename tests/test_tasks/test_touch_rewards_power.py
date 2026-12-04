@@ -688,7 +688,7 @@ def test_repeat_stops_at_plan_count_or_calculated_budget(monkeypatch, planned, a
     ]
     click.assert_called_once_with("再来一次", power.REPEAT)
     exit_result.assert_called_once_with("calyx")
-    navigate.change_to.assert_called_once_with("main", max_recursion=1)
+    navigate.change_to.assert_called_once_with("main", max_recursion=3)
 
 
 @pytest.mark.parametrize("planned", [None, 1])

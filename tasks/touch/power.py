@@ -876,7 +876,7 @@ def _run_batches(instance_type, name, planned, balance, *, borrow_for_daily=Fals
 
     exit_screen = _exit_result(instance_screen) if previous else None
     if exit_screen != "main":
-        screen.change_to("main", max_recursion=1)
+        screen.change_to("main", max_recursion=3)
 
 
 def run_weekly_echo(*, borrow_for_daily=False):
