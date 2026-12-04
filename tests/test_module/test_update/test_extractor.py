@@ -216,3 +216,48 @@ class TestExtractWith7za:
         assert elapsed < 10.0
         assert "7za 解压失败" in str(exc_info.value)
         assert any(level == "error" and "7za 解压失败" in text for level, text in logs)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 长路径前缀仅在 Windows 测试")
+    def test_7za_executable_uses_windows_long_path(self, tmp_path, monkeypatch):
+        fake_7za = tmp_path / "7za.exe"
+        fake_7za.write_bytes(b"")
+        archive_path = tmp_path / "pkg.zip"
+        archive_path.write_bytes(b"zip")
+
+        monkeypatch.setattr(extractor, "detect_root_folder", lambda *args, **kwargs: "pkg")
+        captured = []
+
+        def fake_run(command, **kwargs):
+            captured.append(command)
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        monkeypatch.setattr(extractor, "_run_subprocess_with_cancel", fake_run)
+        result = extractor.extract(str(archive_path), str(tmp_path), exe_path=str(fake_7za))
+        assert result == str(tmp_path / "pkg")
+        assert len(captured) == 1
+        assert captured[0][0] == to_windows_long_path(str(fake_7za))
+        assert captured[0][0].startswith("\\\\?\\")
+
+    def test_7za_launch_oserror_falls_back_to_shutil(self, tmp_path, monkeypatch):
+        import zipfile
+
+        fake_7za = tmp_path / "7za.exe"
+        fake_7za.write_bytes(b"not-a-valid-pe")
+        archive_path = tmp_path / "pkg.zip"
+        with zipfile.ZipFile(archive_path, "w") as zf:
+            zf.writestr("pkg/hello.txt", b"fallback-ok")
+
+        def fake_run(command, **kwargs):
+            raise FileNotFoundError("path too long or cannot spawn")
+
+        monkeypatch.setattr(extractor, "_run_subprocess_with_cancel", fake_run)
+        logs = []
+        result = extractor.extract(
+            str(archive_path),
+            str(tmp_path),
+            exe_path=str(fake_7za),
+            log_fn=lambda level, msg: logs.append((level, msg)),
+        )
+        assert result == str(tmp_path / "pkg")
+        assert (tmp_path / "pkg" / "hello.txt").read_bytes() == b"fallback-ok"
+        assert any(level == "warning" and "shutil" in text for level, text in logs)

@@ -223,12 +223,14 @@ def extract(
         shutil.rmtree(extract_to_fs, ignore_errors=True)
 
     # 执行解压
-    if exe_path and os.path.exists(to_windows_long_path(exe_path)):
+    exe_fs = to_windows_long_path(exe_path) if exe_path else ""
+    used_7za = False
+    if exe_fs and os.path.exists(exe_fs):
         _log("debug", f"使用 7za 解压: {exe_path}")
         try:
             _run_subprocess_with_cancel(
                 [
-                    exe_path,
+                    exe_fs,
                     "x",
                     archive_fs,
                     f"-o{unpack_dir_fs}",
@@ -237,6 +239,7 @@ def extract(
                 cancel_check=cancel_check,
                 capture_output=True,
             )
+            used_7za = True
         except subprocess.CalledProcessError as e:
             stdout_text = _decode_process_output(e.stdout)
             stderr_text = _decode_process_output(e.stderr)
@@ -248,7 +251,10 @@ def extract(
             detail = _summarize_process_error(e.stdout, e.stderr)
             message = f"7za 解压失败 (exit={e.returncode}): {detail}" if detail else f"7za 解压失败 (exit={e.returncode})"
             raise ExtractionError(message) from e
-    else:
+        except OSError as e:
+            _log("warning", f"启动 7za 失败，回退到 shutil 解压: {e}")
+
+    if not used_7za:
         if cancel_check:
             cancel_check()
         _log("debug", "使用 shutil.unpack_archive 解压")
