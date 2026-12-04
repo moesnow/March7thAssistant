@@ -9,7 +9,7 @@ from module.logger import log
 from module.instance_limits import CAVERN, CRIMSON_CALYX, ECHO, GOLDEN_CALYX, INSTANCE_LIMITS, ORNAMENT, STAGNANT_SHADOW
 
 ENTRY_TIMEOUT = 90
-BATTLE_TIMEOUT = 30 * 60
+BATTLE_TIMEOUT = 60 * 60
 DEFEAT_RETRIES = 2
 _POWER_METER = re.compile(r"\+*\s*(?:满\s*)?(\d{1,4})\s*/\s*300\s*[+十]*")
 _PC_POWER_METER = re.compile(r"\+*\s*(?:满\s*)?(\d{1,4})\s*(?:/|1)\s*300\s*[+十]*")
