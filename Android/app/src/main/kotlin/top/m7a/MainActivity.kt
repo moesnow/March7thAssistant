@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
     private val usage by lazy { UsageTelemetry.get(this) }
     private val reporter by lazy { IssueReporter.get(this) }
     private var demoMode = false
+    private var demoHonorPrompt by mutableStateOf(false)
     private var notificationsAllowed by mutableStateOf(true)
     private var telemetryEnabled by mutableStateOf(true)
     private var preparingShizukuInstall = false
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
         telemetryEnabled = usage.enabled
         val demo = demoFrom(intent)
         demoMode = demo != null
+        demoHonorPrompt = demo?.state?.honorSmartResolutionPrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
         appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
         val liveUpdater by lazy {
@@ -115,6 +117,7 @@ class MainActivity : ComponentActivity() {
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
                     release = demo?.release ?: Build.VERSION.RELEASE,
                     miui = listOf(Build.MANUFACTURER, Build.BRAND).any { it.lowercase() in XIAOMI_BRANDS },
+                    honor = demo?.honor ?: isHonorDevice(),
                     notificationsAllowed = notificationsAllowed,
                     version = demo?.installedVersion ?: BuildConfig.VERSION_NAME,
                 )
@@ -132,7 +135,7 @@ class MainActivity : ComponentActivity() {
                     if (demo != null) {
                         val preview = rememberDemoUpdater(intent, updatePreferences)
                         App(
-                            demo.state, demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
+                            demo.state.copy(honorSmartResolutionPrompt = demoHonorPrompt), demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
                             initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
                             lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = demo.report ?: ReportState.Idle, reportHistory = demo.reportHistory,
@@ -206,6 +209,11 @@ class MainActivity : ComponentActivity() {
         },
         openNotificationSettings = {
             open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        },
+        openDisplaySettings = ::openDisplaySettings,
+        dismissHonorSmartResolutionPrompt = { confirmedClosed ->
+            if (demoMode) demoHonorPrompt = false
+            else controller.dismissHonorSmartResolutionPrompt(confirmedClosed)
         },
         saveFeedback = { withFrames ->
             feedbackWithFrames = withFrames
@@ -339,6 +347,11 @@ class MainActivity : ComponentActivity() {
         }.isSuccess
         // Android 13 起系统自己会提示已复制。
         if (copied && Build.VERSION.SDK_INT < 33) toast(R.string.feedback_code_copied)
+    }
+
+    private fun openDisplaySettings() {
+        if (runCatching { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }.isSuccess) return
+        open(Intent(Settings.ACTION_SETTINGS))
     }
 
     private fun view(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))

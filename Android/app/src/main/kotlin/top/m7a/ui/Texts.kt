@@ -21,6 +21,7 @@ import top.m7a.StepId
 import top.m7a.StepResult
 import top.m7a.StepStatus
 import top.m7a.TaskId
+import top.m7a.isHonorDevice
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -253,9 +254,7 @@ internal fun errorInfo(
     "virtual_display_black" -> ErrorInfo(R.string.error_virtual_display_black_title, R.string.error_virtual_display_black_advice, ErrorFix.LOGS)
     "game_start_timeout" -> ErrorInfo(
         R.string.error_game_start_timeout_title, R.string.error_game_start_timeout_advice, ErrorFix.LOGS,
-        additionalAdvice = R.string.error_honor_smart_resolution_advice.takeIf {
-            brand?.trim().equals("HONOR", ignoreCase = true) || manufacturer?.trim().equals("HONOR", ignoreCase = true)
-        },
+        additionalAdvice = R.string.error_honor_smart_resolution_advice.takeIf { isHonorDevice(brand, manufacturer) },
     )
     "manual_action_required" -> ErrorInfo(R.string.error_login_title, R.string.error_login_advice, ErrorFix.NONE)
     "keyguard_locked" -> ErrorInfo(R.string.error_locked_title, R.string.error_locked_advice, ErrorFix.NONE)

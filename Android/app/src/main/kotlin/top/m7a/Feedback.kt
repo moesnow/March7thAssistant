@@ -231,7 +231,12 @@ private fun Context.shizukuSnapshot(): Map<String, Any?> {
 }
 
 /** 反馈文件里的手机和小助手信息。只取排查要用的，不读序列号、IMEI、账号这类标识。 */
-internal fun Context.environmentSnapshot(privilege: Privilege, permission: PermissionState, client: GameClient): Map<String, Any?> {
+internal fun Context.environmentSnapshot(
+    privilege: Privilege,
+    permission: PermissionState,
+    client: GameClient,
+    honorSmartResolutionConfirmed: Boolean? = null,
+): Map<String, Any?> {
     val properties = systemProperties() + privilegedSystemProperties(privilege, permission)
     val activities = getSystemService(ActivityManager::class.java)
     val memory = runCatching { ActivityManager.MemoryInfo().also(activities::getMemoryInfo) }.getOrNull()
@@ -280,7 +285,11 @@ internal fun Context.environmentSnapshot(privilege: Privilege, permission: Permi
             "installed" to GameClient.entries.mapNotNull { it.packageName }.associateWith { packageVersion(it) },
         ),
         "last_exit" to lastProcessExitDescription(),
-    )
+    ).apply {
+        if (honorSmartResolutionConfirmed != null) {
+            put("honor_smart_resolution_confirmed", honorSmartResolutionConfirmed)
+        }
+    }
 }
 
 internal class FeedbackSources(
@@ -397,6 +406,9 @@ internal fun feedbackSummary(sources: FeedbackSources, frames: List<FeedbackFram
         appendLine("权限：${permission["privilege"]}（${permission["state"]}）；通知 ${permission["notifications"]}；" +
             "忽略电池优化 ${permission["ignore_battery_optimizations"]}；后台受限 ${permission["background_restricted"]}")
         appendLine("游戏：${game["client"]} · ${game["installed"]}")
+        (env["honor_smart_resolution_confirmed"] as? Boolean)?.let { confirmed ->
+            appendLine("荣耀智能分辨率：${if (confirmed) "已确认关闭" else "尚未确认关闭"}")
+        }
         appendLine("Shizuku：${env["shizuku"]}")
         appendLine("${env["last_exit"]}")
         appendLine()

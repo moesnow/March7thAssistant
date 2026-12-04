@@ -119,6 +119,9 @@
     <string name="home_returning_detail">正在等待游戏回到虚拟屏并恢复画面。</string>
     <string name="home_manual_login_detail">游戏停在了登录界面，需要你在屏幕上完成登录。</string>
     <string name="home_manual_login_notice">游戏正在等待登录。请在手机屏幕上完成登录；登录不了就先点「停止」，手动打开游戏登录好再重新开始。</string>
+    <string name="home_slow_start_notice">等待游戏就绪已超过 3 分钟。如果游戏正在下载更新或校验资源，可继续等待；如果画面一直停在启动界面或出现弹窗，可先点「停止」，手动打开游戏检查。</string>
+    <string name="home_slow_start_cloud_notice">等待云·星穹铁道进入游戏已超过 3 分钟。如果画面一直停在启动界面或出现弹窗，可先点「停止」，手动打开云·星穹铁道检查。</string>
+    <string name="home_slow_start_honor_notice">荣耀设备如果画面缩放异常或一直卡在进入游戏界面，请在手机系统设置中搜索并关闭「智能分辨率」后再试。</string>
     <string name="home_running">正在执行%1$s</string>
     <string name="home_running_step">正在%1$s（第 %2$d 步，共 %3$d 步）</string>
     <string name="home_running_detail">手机可以照常使用。请保持解锁，不要按电源键。</string>
@@ -586,6 +589,12 @@
     <string name="error_game_start_timeout_title">等待游戏就绪超时</string>
     <string name="error_game_start_timeout_advice">打开游戏确认是否需要登录或更新。需要反馈时，请在重试前点「上报问题」，把这一轮的记录发给我们。</string>
     <string name="error_honor_smart_resolution_advice">如果后台游戏画面异常或一直卡在启动界面，可在手机系统设置中搜索并关闭「智能分辨率」，再试一次。</string>
+    <string name="honor_smart_resolution_dialog_title">请关闭荣耀「智能分辨率」</string>
+    <string name="honor_smart_resolution_dialog_body">检测到你的设备为荣耀手机。开启系统「智能分辨率」会导致后台虚拟屏画面缩放异常，引起识别失败或一直卡在进入游戏界面。\n\n请按以下步骤处理：\n1. 先彻底退出游戏后台。\n2. 在手机系统设置中搜索并关闭「智能分辨率」（通常位于「显示和亮度 → 屏幕分辨率」）。\n3. 返回小助手重新开始任务。</string>
+    <string name="honor_smart_resolution_open_settings">打开系统显示设置</string>
+    <string name="honor_smart_resolution_confirm_checkbox">我已在手机系统设置中关闭「智能分辨率」</string>
+    <string name="honor_smart_resolution_later_button">暂未关闭</string>
+    <string name="honor_smart_resolution_confirm_button">已关闭，不再提示</string>
     <string name="error_login_title">需要你先登录游戏</string>
     <string name="error_login_advice">1. 在手机上打开游戏，完成登录，进到能操作角色的界面。\n2. 回到小助手重新开始。</string>
     <string name="error_locked_title">手机处于锁屏状态</string>

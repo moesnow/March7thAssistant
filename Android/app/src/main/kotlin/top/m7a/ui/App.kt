@@ -6,18 +6,33 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,9 +40,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import top.m7a.Catalog
@@ -61,6 +80,9 @@ internal class AppActions(
     val openUpdateUrl: (String) -> Unit,
     val openAppSettings: () -> Unit,
     val openNotificationSettings: () -> Unit,
+    val openDisplaySettings: () -> Unit,
+    /** 关闭荣耀「智能分辨率」提示弹窗；参数为 true 表示用户明确确认已关闭，以后不再弹出。 */
+    val dismissHonorSmartResolutionPrompt: (Boolean) -> Unit,
     /** 打包反馈文件后交给系统分享或保存，参数表示是否附带出错画面。 */
     val saveFeedback: (Boolean) -> Unit,
     val shareFeedback: (Boolean) -> Unit,
@@ -77,6 +99,7 @@ internal class DeviceInfo(
     val sdk: Int,
     val release: String,
     val miui: Boolean,
+    val honor: Boolean = false,
     val notificationsAllowed: Boolean,
     val version: String,
 )
@@ -100,6 +123,7 @@ internal class Demo(
     val installedVersion: String?,
     val sdk: Int? = null,
     val release: String? = null,
+    val honor: Boolean? = null,
     val record: RunRecord? = null,
     val report: ReportState? = null,
     val reportHistory: List<ReportEntry> = emptyList(),
@@ -208,6 +232,7 @@ internal fun App(
                                 },
                                 updateVersion = update.detectedVersion,
                                 gamePreview = gamePreview.takeIf { page == null && tab == Tab.HOME },
+                                honorDevice = device.honor,
                             )
                             Tab.TASKS -> TasksScreen(state, catalog, actions, navigator)
                             Tab.LOGS -> LogsScreen(state, logs, lastRun, navigator)
@@ -221,4 +246,72 @@ internal fun App(
             }
         }
     }
+    if (device.honor && state.honorSmartResolutionPrompt) {
+        HonorSmartResolutionDialog(
+            onOpenDisplaySettings = actions.openDisplaySettings,
+            onDismissTemporarily = { actions.dismissHonorSmartResolutionPrompt(false) },
+            onConfirmClosed = { actions.dismissHonorSmartResolutionPrompt(true) },
+        )
+    }
+}
+
+/**
+ * 荣耀设备出错时的「智能分辨率」强确认弹窗。
+ * 禁止误点外部或返回键跳过；只有勾选确认已关闭后才允许点「已关闭，不再提示」写入持久状态。
+ */
+@Composable
+private fun HonorSmartResolutionDialog(
+    onOpenDisplaySettings: () -> Unit,
+    onDismissTemporarily: () -> Unit,
+    onConfirmClosed: () -> Unit,
+) {
+    var confirmed by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        icon = { Icon(M7Icons.Warning, null, tint = LocalBrand.current.warning) },
+        title = { Text(tr(R.string.honor_smart_resolution_dialog_title)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(tr(R.string.honor_smart_resolution_dialog_body), style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(
+                    onOpenDisplaySettings,
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                ) {
+                    Text(tr(R.string.honor_smart_resolution_open_settings))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(M7Icons.OpenInNew, null, Modifier.size(16.dp))
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .toggleable(value = confirmed, role = Role.Checkbox) { confirmed = it }
+                        .heightIn(min = 48.dp)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = confirmed, onCheckedChange = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        tr(R.string.honor_smart_resolution_confirm_checkbox),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirmClosed, enabled = confirmed) {
+                Text(tr(R.string.honor_smart_resolution_confirm_button))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissTemporarily) {
+                Text(tr(R.string.honor_smart_resolution_later_button))
+            }
+        },
+    )
 }

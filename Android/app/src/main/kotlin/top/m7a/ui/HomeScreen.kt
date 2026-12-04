@@ -1,5 +1,6 @@
 package top.m7a.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -41,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -91,6 +94,25 @@ private fun partial(state: TaskState) =
     state.errorCode == TASK_FAILED && state.steps.any { it.status == StepStatus.DONE }
 
 private const val TASK_FAILED = "task_failed"
+internal const val SLOW_GAME_START_NOTICE_MS = 180_000L
+
+/**
+ * 等待游戏就绪超过 3 分钟前返回剩余毫秒数，已超过返回 0；
+ * 不在等待游戏阶段、提示手动登录或正在云游戏排队时返回 null。
+ */
+internal fun slowGameStartRemainingMs(state: TaskState, nowElapsedMs: Long): Long? {
+    if (state.phase != TaskPhase.WAITING_FOR_GAME) return null
+    if (state.game == GameState.MANUAL_LOGIN || state.cloudStage == CloudStage.QUEUE) return null
+    val since = state.waitingForGameSince ?: return null
+    val elapsed = (nowElapsedMs - since).coerceAtLeast(0L)
+    return (SLOW_GAME_START_NOTICE_MS - elapsed).coerceAtLeast(0L)
+}
+
+/** 慢启动轻提示文案片段；荣耀智能分辨率那一条只在确认是荣耀设备时追加。 */
+internal fun slowGameStartNoticeParts(cloud: Boolean, honor: Boolean): List<Int> = buildList {
+    add(if (cloud) R.string.home_slow_start_cloud_notice else R.string.home_slow_start_notice)
+    if (honor) add(R.string.home_slow_start_honor_notice)
+}
 
 @Composable
 private fun headline(state: TaskState): Headline {
@@ -175,6 +197,7 @@ internal fun HomeScreen(
     openTheme: () -> Unit,
     updateVersion: String?,
     gamePreview: GamePreviewSource?,
+    honorDevice: Boolean = false,
 ) {
     val finished = !state.busy && state.phase in setOf(TaskPhase.SUCCEEDED, TaskPhase.FAILED, TaskPhase.STOPPED)
     val started = state.steps.any { it.status in setOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.STOPPED) }
@@ -185,6 +208,21 @@ internal fun HomeScreen(
     ).takeUnless { state.busy || stepFailure }
     val showResult = finished && state.steps.isNotEmpty() && (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
     val idle = plannedSteps(state.task, state.config, LocalDate.now().dayOfWeek.value).idle
+    var slowStartup by remember(state.waitingForGameSince, state.phase, state.game, state.cloudStage) {
+        mutableStateOf(slowGameStartRemainingMs(state, SystemClock.elapsedRealtime()) == 0L)
+    }
+    LaunchedEffect(state.waitingForGameSince, state.phase, state.game, state.cloudStage) {
+        val remaining = slowGameStartRemainingMs(state, SystemClock.elapsedRealtime())
+        when {
+            remaining == null -> slowStartup = false
+            remaining == 0L -> slowStartup = true
+            else -> {
+                slowStartup = false
+                delay(remaining)
+                slowStartup = true
+            }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -232,6 +270,12 @@ internal fun HomeScreen(
                 (state.phase == TaskPhase.WAITING_FOR_GAME || state.phase == TaskPhase.RUNNING)
             ) {
                 GamePreviewCard(gamePreview, previewDisplay, gameOnVirtualScreen = state.gameDisplayId == previewDisplay)
+            }
+            if (slowStartup) {
+                val slowNotice = slowGameStartNoticeParts(state.config.gameClient.cloud, honorDevice)
+                    .map { tr(it) }
+                    .joinToString("\n")
+                Notice(slowNotice, tone = Tone.WARNING, icon = M7Icons.Hourglass)
             }
             if (error != null) {
                 ErrorCard(error, state, actions, navigator)

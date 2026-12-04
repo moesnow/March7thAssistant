@@ -1,6 +1,7 @@
 package top.m7a.ui
 
 import android.content.Intent
+import android.os.SystemClock
 import top.m7a.BuildConfig
 import top.m7a.CloudStage
 import top.m7a.GameClient
@@ -66,6 +67,10 @@ internal fun demoFrom(intent: Intent): Demo? {
         )
         "preparing" -> ready.copy(phase = TaskPhase.PREPARING, service = ServiceState.STARTING, steps = planned)
         "launching" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, steps = planned)
+        "slow-launching" -> live.copy(
+            phase = TaskPhase.WAITING_FOR_GAME, steps = planned,
+            waitingForGameSince = (SystemClock.elapsedRealtime() - SLOW_GAME_START_NOTICE_MS).coerceAtLeast(0L),
+        )
         "flashing" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.FLASHING, gameDisplayId = 0, steps = planned)
         "returning" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.RETURNING, steps = planned)
         "login" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.MANUAL_LOGIN, gameDisplayId = 0, steps = planned)
@@ -76,6 +81,9 @@ internal fun demoFrom(intent: Intent): Demo? {
         "done" -> ready.copy(phase = TaskPhase.SUCCEEDED, steps = done(task, planned), summary = summary(task))
         "partial" -> ready.copy(phase = TaskPhase.FAILED, errorCode = "task_failed", steps = partial(task, planned))
         "stopped" -> ready.copy(phase = TaskPhase.STOPPED, steps = running(task, planned).finished("stopped"))
+        "honor-smart-resolution" -> ready.copy(
+            phase = TaskPhase.FAILED, errorCode = "game_start_timeout", steps = planned, honorSmartResolutionPrompt = true,
+        )
         // 息屏和运行时错误发生在执行途中，其余错误发生在步骤开始之前。
         in MID_RUN_ERRORS -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = running(task, planned).finished(name))
         else -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = planned)
@@ -112,6 +120,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         demoInstalledVersion(intent.getStringExtra("update") ?: "idle"),
         sdk = 37.takeIf { name == "android17-shizuku" },
         release = "17".takeIf { name == "android17-shizuku" },
+        honor = true.takeIf { name == "honor-smart-resolution" || intent.getBooleanExtra("honor", false) },
         record = record,
         report = report,
         reportHistory = reportHistory,

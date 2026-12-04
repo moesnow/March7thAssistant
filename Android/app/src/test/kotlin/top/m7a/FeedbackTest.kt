@@ -191,4 +191,18 @@ class FeedbackTest {
         assertFalse(text.contains("第 1 行"))
         assertTrue(text.lines().drop(1).filter { it.isNotEmpty() }.all { it.matches(Regex("第 [0-9]+ 行")) })
     }
+
+    @Test
+    fun feedbackSummaryIncludesHonorSmartResolutionOnlyWhenPresent() {
+        val log = folder.newFile("honor.log").apply { writeText("[12:00:00 INFO APP -] test\n") }
+        fun summaryFor(env: Map<String, Any?>): String {
+            val out = ByteArrayOutputStream()
+            writeFeedbackZip(out, FeedbackSources(null, log, emptyList(), emptyList(), env, "{}"), false, now = 0)
+            return unzip(out.toByteArray()).getValue("summary.txt").decodeToString()
+        }
+
+        assertFalse(summaryFor(emptyMap()).contains("荣耀智能分辨率"))
+        assertTrue(summaryFor(mapOf("honor_smart_resolution_confirmed" to false)).contains("荣耀智能分辨率：尚未确认关闭"))
+        assertTrue(summaryFor(mapOf("honor_smart_resolution_confirmed" to true)).contains("荣耀智能分辨率：已确认关闭"))
+    }
 }
