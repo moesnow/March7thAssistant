@@ -390,6 +390,10 @@ class GreetingCard(QWidget):
                     widget.refreshStyle()
             return
         self._buttons_key = key
+        focus_index = next((index for index, widget in enumerate(self._buttons) if widget.hasFocus()), None)
+        if focus_index is not None:
+            # 隐藏焦点按钮会让 Qt 逐个聚焦后面的卡片，滚动区域也会跟着向下跳。
+            self._buttons[focus_index].clearFocus()
         for widget in self._buttons:
             self.buttonLayout.removeWidget(widget)
             widget.hide()
@@ -403,6 +407,8 @@ class GreetingCard(QWidget):
             self.buttonLayout.addWidget(widget)
             self._buttons.append(widget)
         self.buttonBox.setVisible(bool(self._buttons))
+        if focus_index is not None and self._buttons:
+            self._buttons[min(focus_index, len(self._buttons) - 1)].setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _makeButton(self, button, category):
         parent = self.buttonBox
