@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from PIL import Image
+from PIL import Image, ImageDraw
 import psutil
 import pytest
 
@@ -17,14 +17,23 @@ TABS = ("guide2", "guide3", "guide5", "guide4", "guide6")
 
 
 class GuideGame:
-    def __init__(self, extra_tab, initial="guide2"):
+    def __init__(self, extra_tab, initial="guide2", alerts=False):
         self.extra_tab = extra_tab
         self.state = initial
+        self.alerts = alerts
         self.clicks = []
 
     def frame(self):
         frame = Image.new("RGB", (1280, 720), (35, 35, 35))
         with Image.open(ROOT / f"tests/fixtures/touch_guide_tabs/{self.state}.png") as header:
+            header = header.convert("RGB")
+            if self.alerts:
+                draw = ImageDraw.Draw(header)
+                for index in range(len(TABS)):
+                    x = 123 + 90 * index
+                    draw.ellipse((x - 10, 1, x + 10, 23), fill=(190, 25, 25))
+                    draw.line((x, 5, x, 14), fill="white", width=2)
+                    draw.ellipse((x - 1, 18, x + 1, 20), fill="white")
             frame.paste(header, (90 + 90 * self.extra_tab, 84))
         return frame
 
@@ -48,8 +57,8 @@ def guide(monkeypatch):
     # 导航用例走确定的串行分支，避免后台识别线程越过 fixture 的隔离边界。
     monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=0))
 
-    def build(extra_tab, initial="guide2"):
-        game = GuideGame(extra_tab, initial)
+    def build(extra_tab, initial="guide2", alerts=False):
+        game = GuideGame(extra_tab, initial, alerts)
         auto = object.__new__(Automation)
         auto.logger = Mock()
         auto.img_cache = {}
@@ -75,18 +84,34 @@ def guide(monkeypatch):
 
 
 @pytest.mark.parametrize("extra_tab", [False, True], ids=["five-tabs", "six-tabs"])
+@pytest.mark.parametrize("alerts", [False, True], ids=["no-alerts", "alerts"])
 @pytest.mark.parametrize(("initial", "target"), [
     ("guide2", "guide3"), ("guide3", "guide2"),
     ("guide2", "guide5"), ("guide2", "guide4"), ("guide2", "guide6"),
     ("guide6", "guide3"),
 ])
-def test_navigates_by_tab_icon_in_both_layouts(guide, extra_tab, initial, target):
-    screen, game, auto = guide(extra_tab, initial)
+def test_navigates_by_tab_icon_in_both_layouts(guide, extra_tab, alerts, initial, target):
+    screen, game, auto = guide(extra_tab, initial, alerts)
 
     screen.change_to(target, max_recursion=1)
 
     assert game.state == screen.current_screen == target
     assert len(game.clicks) == (2 if initial == "guide6" else 1)
+
+
+@pytest.mark.parametrize("extra_tab", [False, True], ids=["five-tabs", "six-tabs"])
+def test_recognizes_daily_tab_with_alert_in_cloud_report(guide, extra_tab):
+    screen, game, auto = guide(extra_tab)
+    image = game.frame()
+    with Image.open(ROOT / "tests/fixtures/touch_guide_tabs/guide2-alert.png") as header:
+        image.paste(header, (90 + 90 * extra_tab, 84))
+    auto.screenshot = image
+    auto.take_screenshot = Mock(side_effect=AssertionError("应复用报告画面"))
+
+    assert screen.get_current_screen(take_screenshot=False)
+    assert screen.current_screen == "guide2"
+    assert screen.check_screen("guide2", take_screenshot=False)
+    assert auto.screenshot is image
 
 
 @pytest.mark.parametrize("extra_tab", [False, True], ids=["five-tabs", "six-tabs"])
