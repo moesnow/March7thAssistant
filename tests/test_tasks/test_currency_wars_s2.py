@@ -5966,29 +5966,41 @@ def test_partner_reveal_recognizes_the_continue_prompt_with_its_first_glyph_occl
     assert Frame(CANVAS, labels(prompt)).reveal_kind is None
 
 
-@pytest.mark.parametrize(("title", "narrow", "wide", "expected"), (
-    ("本局奇遇", "点击空白处继续", None, Page.REVEAL),
-    ("本局奇遇", "点击空白处继续头", "点击空白处继续", Page.REVEAL),
-    ("本局奇遇", "白处继续", "空白处继续", Page.UNKNOWN),
-    ("其它提示", None, "点击空白处继续", Page.UNKNOWN),
+@pytest.mark.parametrize(("stage", "title", "narrow", "wide", "expected", "calls"), (
+    ("3-1", "本局奇遇", "少点击空白处继续", None, True, 1),
+    ("3-1", "本局奇遇", "白", None, True, 1),
+    ("3-1", "本局奇遇", "点击空", "点击空白处继续", True, 2),
+    ("3-1", "本局奇遇", "点击空", "继续", False, 2),
+    ("3-1", "其它提示", "白", None, False, 0),
+    ("其它", "本局奇遇", "白", None, False, 0),
 ))
-def test_partner_reveal_uses_a_local_full_prompt_when_the_global_text_is_clipped(
-        monkeypatch, title, narrow, wide, expected):
-    frame = Frame(CANVAS, labels(("备战阶段", 469, 70), ("3-1", 465, 110),
+def test_partner_reveal_uses_local_white_character_with_stage_and_title(
+        monkeypatch, stage, title, narrow, wide, expected, calls):
+    frame = Frame(CANVAS, labels(("备战阶段", 469, 70), (stage, 465, 110),
                                  (title, 794, 484), ("周天鸽", 620, 608), ("白处继续", 997, 736)))
     monkeypatch.setattr(frame, "capacity", (7, 7))
     read = Mock(side_effect=(narrow, wide))
     monkeypatch.setattr(frame, "read_local", read)
-    assert frame.page == expected
-    if expected == Page.REVEAL:
+    assert bool(frame.reveal_button()) is expected
+    if expected:
+        assert frame.page == Page.REVEAL
         assert frame.reveal_kind == "奇遇说明" and frame.reveal_button().text == "点击空白处继续"
-    if title != "本局奇遇":
-        read.assert_not_called()
-    elif narrow == "点击空白处继续":
+    assert read.call_count == calls
+    if calls == 1:
         read.assert_called_once_with(ui.PARTNER_REVEAL_CONTINUE, recognition_only=True)
-    else:
-        assert read.call_count == 2
-        read.assert_called_with(ui.PARTNER_REVEAL_CONTINUE_WIDE, recognition_only=False)
+    elif calls == 2:
+        read.assert_called_with(ui.PARTNER_REVEAL_CONTINUE_WIDE, all_lines=True)
+
+
+def test_partner_reveal_with_partial_prompt_clicks_and_confirms_transition(monkeypatch, world):
+    frame = Frame(CANVAS, labels(("备战阶段", 469, 70), ("3-1", 465, 110),
+                                 ("本局奇遇", 794, 484), ("白处继续", 997, 705)))
+    monkeypatch.setattr(frame, "read_local", lambda *args, **kwargs: "白")
+    after = page(Page.BOARD, stage="3-1")
+    state = drive(monkeypatch, world, frame, lambda s, _: setattr(s, "frame", after))
+
+    assert world.war._play_step(frame) is after
+    assert state.clicks == [(Page.REVEAL, (962, 704))]
 
 
 def test_priced_recruitment_requires_a_named_card_and_confirms_bench_change(monkeypatch, world):
