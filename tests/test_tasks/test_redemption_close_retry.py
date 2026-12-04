@@ -105,6 +105,7 @@ def closing(monkeypatch):
         controller._lock = RLock()
         controller._pointer_down = False
         controller._failure = None
+        controller._interactive = True
         controller._display_id = 87
         controller._tap_ms = 50
         controller._frame_seq = controller._min_seq = 0
@@ -152,9 +153,11 @@ def closing(monkeypatch):
                               if name in ("menu", "redemption")}
         monkeypatch.setattr(screen_module, "auto", engine)
         original_find, original_click = ui.find_element, ui.click_element
+        original_check, original_click_pos = ui.check_screen, ui.click_element_with_pos
 
         def find(target, kind, *args, **kwargs):
-            if kwargs.get("crop") == PANEL or (isinstance(target, str) and target.endswith("confirm.png")):
+            if kwargs.get("crop") == PANEL or (ui.page == "result" and isinstance(target, str)
+                                               and target.endswith("confirm.png")):
                 return engine.find_element(target, kind, *args, **kwargs)
             return original_find(target, kind, *args, **kwargs)
 
@@ -164,8 +167,10 @@ def closing(monkeypatch):
             return original_click(target, kind, *args, **kwargs)
 
         ui.find_element, ui.click_element = find, click
-        ui.click_element_with_pos = engine.click_element_with_pos
-        ui.check_screen = manager.check_screen
+        ui.click_element_with_pos = lambda box: (original_click_pos(box) if ui.page == "input"
+                                                 else engine.click_element_with_pos(box))
+        ui.check_screen = lambda target: (original_check(target) if target == "redemption"
+                                          else manager.check_screen(target))
         ui.wait_for_screen_change = manager.wait_for_screen_change
         return config, ui, state, game, mail, logger
 
@@ -217,7 +222,8 @@ def test_success_close_uses_the_enclosing_operation_deadline(closing):
     with limit_input_deadline(4.0):
         assert redemption.Redemption.start() is False
     assert config.already_used_codes == ["CODE1"] and ui.submits == [0]
-    assert len(state.taps) == 1 and state.now == pytest.approx(4.0)
+    assert len(state.taps) == 2 and state.now == pytest.approx(4.0)
+    assert all(at < 4.0 for _, at in state.taps)
 
 
 def test_automatic_redemption_reports_last_dialog_failure(closing, monkeypatch):

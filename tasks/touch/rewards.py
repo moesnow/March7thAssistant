@@ -59,7 +59,7 @@ def _close_item_reward(*, notify=None):
     if notify:
         notify_reward(auto, notify, crop=daily.REWARD_REPORT_CROP)
     with optional_reward("获得物品弹窗收尾"):
-        if auto.click_element(daily.REWARD_CLOSE_CROP, "crop"):
+        if screen.close_item_reward():
             return True
         log.warning("已确认到账，获得物品弹窗仍未关闭")
     return False

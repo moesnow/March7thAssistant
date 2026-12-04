@@ -15,7 +15,8 @@ from utils.image_utils import ImageUtils
 from utils.logger.logger import Logger
 from typing import Optional
 from module.automation import auto
-from module.automation.input_base import input_deadline
+from module.automation.automation import screenshot_retry_timeout
+from module.automation.input_base import input_deadline, limit_input_deadline
 from module.game.adb_cloud import raise_if_cloud_floating_ball
 from module.game.adb_transport import AdbError
 from module.automation.background_input import GameWindowLost, InputInterrupted
@@ -340,6 +341,9 @@ class Screen(metaclass=SingletonMeta):
         """
         if start_screen not in self.screen_map or target_screen not in self.screen_map:
             return False
+        if start_screen == "item_reward" and get_ui_profile(cfg).name == "touch_720":
+            # 启动恢复也会查询可达性；弹窗由 change_to 关闭后按实际落点重新规划。
+            return target_screen == start_screen or self.find_shortest_path("main", target_screen) is not None
         return self.find_shortest_path(start_screen, target_screen) is not None
 
     def get_switchable_screens(self, start_screen="main", include_start=True):
@@ -543,6 +547,45 @@ class Screen(metaclass=SingletonMeta):
             self.logger.error("使用云·星穹铁道请确保网络正常，浏览器能正常加载游戏画面")
         raise RuntimeError(error_message)
 
+    def close_item_reward(self):
+        """有界关闭触屏奖励弹窗，识别实际返回的页面后再交还导航。"""
+        attempts, retry_after = 0, 0.0
+        with limit_input_deadline(time.monotonic() + 12), screenshot_retry_timeout(2):
+            deadline = input_deadline.get()
+            while True:
+                pause_ctl.checkpoint()
+                if time.monotonic() >= deadline:
+                    break
+                try:
+                    if self.check_screen("item_reward"):
+                        if attempts < 3 and time.monotonic() >= retry_after:
+                            pause_ctl.checkpoint()
+                            if time.monotonic() >= deadline:
+                                break
+                            attempts += 1
+                            try:
+                                delivered = auto.click_element((960 / 1920, 854 / 1080, 0, 0), "crop",
+                                                               take_screenshot=False)
+                                self.logger.debug(f"关闭获得物品弹窗 {attempts}/3：点按回执={delivered}")
+                            finally:
+                                retry_after = time.monotonic() + 2
+                    elif self.get_current_screen(autotry=False, max_retries=1, take_screenshot=False):
+                        pause_ctl.checkpoint()
+                        if self.current_screen != "item_reward" and time.monotonic() < deadline:
+                            self.logger.info(f"当前界面：{green(self.get_name(self.current_screen))}")
+                            return True
+                except Exception as error:
+                    if isinstance(error, (AdbError, GameWindowLost, InputInterrupted,
+                                          ProfileAssetNotFoundError, TouchProfileInputError)) and not (
+                        getattr(error, "frame_only", False)
+                        or getattr(error, "code", None) in ("frame_timeout", "frame_clock_unavailable")
+                    ):
+                        raise
+                    self.logger.debug(f"获得物品弹窗关闭暂未确认：{error}")
+                time.sleep(min(0.3, max(0, deadline - time.monotonic())))
+        self.logger.warning("获得物品弹窗未能确认关闭，已停止本次收尾")
+        return False
+
     def ensure_current_screen_is_clean(self, *, autotry=True):
         """
         确保当前游戏界面可以被正确识别
@@ -659,6 +702,11 @@ class Screen(metaclass=SingletonMeta):
         """
 
         self.ensure_current_screen_is_clean(autotry=autotry)
+
+        if (get_ui_profile(cfg).name == "touch_720" and self.current_screen == "item_reward"
+                and target_screen != "item_reward"):
+            if not self.close_item_reward():
+                self.log_and_raise("获得物品弹窗未能关闭，无法继续导航", "无法关闭获得物品弹窗")
 
         path = self.find_shortest_path(self.current_screen, target_screen)
         if not path:

@@ -382,14 +382,7 @@
         "name": "获得物品",
         "id": "item_reward",
         "image_path": "./assets/touch_720/images/screen/item_reward.png",
-        "actions": [
-            {
-                "target_screen": "guide2",
-                "actions_list": [
-                    "auto.click_element((960 / 1920, 854 / 1080, 0, 0), 'crop')"
-                ]
-            }
-        ]
+        "actions": []
     },
     {
         "name": "短信",

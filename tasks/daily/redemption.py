@@ -1,7 +1,7 @@
 from module.screen import screen
 from module.automation import auto
 from module.automation.automation import screenshot_retry_timeout
-from module.automation.input_base import input_deadline, limit_input_deadline
+from module.automation.input_base import input_deadline, input_deadline_reached, limit_input_deadline
 from module.config import cfg
 from module.config.platform import get_control_backend
 from module.logger import log
@@ -61,6 +61,51 @@ def _dismiss(touch):
     if auto.find_element(CLIPBOARD_PROMPT, "text", include=True, crop=TOUCH_RESULT):
         auto.click_element("不粘贴", "text", crop=TOUCH_BUTTONS)
     return auto.click_element("取消", "text", crop=TOUCH_BUTTONS)
+
+
+def _submit_touch_code():
+    """只在新画面仍为已填入的兑换框时重试提交，不重贴兑换码。"""
+    attempts, retry_after = 0, 0.0
+    with limit_input_deadline(time.monotonic() + 45), screenshot_retry_timeout(2):
+        deadline = input_deadline.get()
+        while True:
+            pause_ctl.checkpoint()
+            if time.monotonic() >= deadline:
+                return None
+            try:
+                if _find_result(True):
+                    result = auto.matched_text
+                    pause_ctl.checkpoint()
+                    if time.monotonic() < deadline:
+                        return result
+                    return None
+                if attempts < 3 and time.monotonic() >= retry_after and screen.check_screen("redemption"):
+                    # 页面、非空输入框和按钮取自同一张完整帧，避免点到结果弹窗的“确认”。
+                    populated = auto.find_element("./assets/images/share/redemption/clear.png", "image", 0.9,
+                                                  take_screenshot=False)
+                    button = auto.find_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9,
+                                               take_screenshot=False)
+                    pause_ctl.checkpoint()
+                    if (populated and 245 <= populated[0][0] < populated[1][0] <= 1035
+                            and 325 <= populated[0][1] < populated[1][1] <= 377
+                            and button and 300 <= button[0][0] < button[1][0] <= 980
+                            and 440 <= button[0][1] < button[1][1] <= 530
+                            and time.monotonic() < deadline):
+                        attempts += 1
+                        try:
+                            delivered = auto.click_element_with_pos(button)
+                            log.debug(f"提交兑换码 {attempts}/3：按钮={button}，点按回执={delivered}")
+                        finally:
+                            # 回执缺失也先留出响应时间；只有新画面仍为输入页才允许再次提交。
+                            retry_after = time.monotonic() + 15
+            except Exception as error:
+                if isinstance(error, FATAL_GAME_ERRORS) and not (
+                    getattr(error, "frame_only", False)
+                    or getattr(error, "code", None) in ("frame_timeout", "frame_clock_unavailable")
+                ):
+                    raise
+                log.debug(f"兑换提交结果暂未确认：{error}")
+            time.sleep(min(0.3, max(0, deadline - time.monotonic())))
 
 
 def _close_success_dialog():
@@ -293,6 +338,10 @@ class Redemption:
         paste_options = {"crop": TOUCH_INPUT, "max_retries": 3, "retry_delay": 0.5} if touch else {}
 
         for idx, code in enumerate(codes_to_use, start=1):
+            pause_ctl.checkpoint()
+            if touch and input_deadline_reached(time.monotonic()):
+                log.error("兑换操作已超时，未确认的兑换码留待下次重试")
+                return False
             log.info(f"开始使用兑换码: {green(code)} ({idx}/{len(codes_to_use)})")
             screen.change_to('redemption')
             game = get_game_controller()
@@ -311,16 +360,21 @@ class Redemption:
                 # 兑换窗口刚打开时画面可能尚未更新，单次检测会漏判；不重复粘贴，以免输入框内容叠加
                 if _wait_for_paste(touch):
                     time.sleep(0.5)
-                    auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9, **confirm_options)
-                    time.sleep(1)
-                    # 结果弹窗可能晚于 1 秒出现（实测约 2 秒），只看一次会把已兑换的码记成失败并按 esc；
-                    # 每秒重新截图检测，最多约 10 秒
-                    result = None
-                    for _ in range(10):
-                        if _find_result(touch):
-                            result = auto.matched_text
-                            break
+                    if touch:
+                        result = _submit_touch_code()
+                        if input_deadline_reached(time.monotonic()):
+                            log.error("兑换操作已超时，未确认的兑换码留待下次重试")
+                            return False
+                    else:
+                        auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9, **confirm_options)
                         time.sleep(1)
+                        # 桌面端保留原有的结果等待；触屏端在上方统一管理提交、回执和重试。
+                        result = None
+                        for _ in range(10):
+                            if _find_result(touch):
+                                result = auto.matched_text
+                                break
+                            time.sleep(1)
                     if result:
                         confirmed_count += 1
                         outcomes[result] = outcomes.get(result, 0) + 1

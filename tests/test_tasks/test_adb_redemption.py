@@ -1,5 +1,4 @@
 from types import SimpleNamespace
-from time import monotonic
 from unittest.mock import Mock
 
 import pytest
@@ -38,18 +37,22 @@ class ExchangeUI:
 
     def find_element(self, target, kind, *args, **kwargs):
         if isinstance(target, str) and target.endswith("confirm.png"):
-            return ((490, 447), (790, 493)) if self.page == "result" else None
+            return ((490, 447), (790, 493)) if self.page in ("input", "result") else None
         if isinstance(target, str) and target.endswith("clear.png"):
             # PC 内部 find_element 的多次截图在这里一并模拟。
             self.input_polls += kwargs.get("max_retries", 1)
-            return self.page == "input" and not self.permission and self.input_polls >= self.input_delay
+            if self.page == "input" and not self.permission and self.input_polls >= self.input_delay:
+                return ((1000, 330), (1020, 350))
+            return None
         if target == redemption.CLIPBOARD_PROMPT:
             return self.permission and self.index in self.pastes
         if target == "兑换提示":
             return self.page == "result" and self.outcomes[self.index] == "兑换成功"
         assert target[0] in ("兑换成功", "兑换码已过期")
-        if self.stop:
+        if self.stop and self.page == "result":
             raise RunStopRequested()
+        if self.page != "result":
+            return False
         self.polls += 1
         if self.polls >= self.result_delay and self.outcomes[self.index]:
             # 1280×720 实机：成功文字在弹窗正文，已使用等错误在输入框下方的提示条。
@@ -86,11 +89,12 @@ class ExchangeUI:
 
     def click_element_with_pos(self, coordinates):
         assert coordinates == ((490, 447), (790, 493))
-        return self.click_element("确认", "text")
+        target = "./assets/images/zh_CN/base/confirm.png" if self.page == "input" else "确认"
+        return self.click_element(target, "text")
 
     def check_screen(self, target):
-        assert target == "menu"
-        return self.page == target
+        assert target in ("menu", "redemption")
+        return self.page == ("input" if target == "redemption" else target)
 
     def wait_for_screen_change(self, target):
         assert target == self.page == "menu"
@@ -106,7 +110,10 @@ def install(monkeypatch, backend, outcomes, **options):
     monkeypatch.setattr(redemption, "auto", ui)
     monkeypatch.setattr(redemption, "screen", ui)
     monkeypatch.setattr(redemption, "get_game_controller", lambda: game)
-    monkeypatch.setattr(redemption, "time", SimpleNamespace(sleep=lambda _: None, monotonic=monotonic))
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(redemption, "time", SimpleNamespace(
+        sleep=lambda seconds: setattr(clock, "now", clock.now + seconds), monotonic=lambda: clock.now,
+    ))
     monkeypatch.setattr("tasks.reward.start_specific", mail)
     monkeypatch.setattr("tasks.touch.rewards.claim_mail", mail)
     return config, ui, game, mail
