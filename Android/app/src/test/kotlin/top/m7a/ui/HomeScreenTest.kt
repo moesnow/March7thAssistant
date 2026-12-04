@@ -44,21 +44,21 @@ class HomeScreenTest {
     }
 
     @Test
-    fun slowStartNoticeAppendsHonorLineOnlyOnHonorDevices() {
+    fun slowStartNoticeIncludesDisplayAdviceForAllDevicesAndHonorLineOnlyOnHonor() {
         assertEquals(
-            listOf(R.string.home_slow_start_notice),
+            listOf(R.string.home_slow_start_notice, R.string.home_slow_start_display_notice),
             slowGameStartNoticeParts(cloud = false, honor = false),
         )
         assertEquals(
-            listOf(R.string.home_slow_start_cloud_notice),
+            listOf(R.string.home_slow_start_cloud_notice, R.string.home_slow_start_display_notice),
             slowGameStartNoticeParts(cloud = true, honor = false),
         )
         assertEquals(
-            listOf(R.string.home_slow_start_notice, R.string.home_slow_start_honor_notice),
+            listOf(R.string.home_slow_start_notice, R.string.home_slow_start_display_notice, R.string.home_slow_start_honor_notice),
             slowGameStartNoticeParts(cloud = false, honor = true),
         )
         assertEquals(
-            listOf(R.string.home_slow_start_cloud_notice, R.string.home_slow_start_honor_notice),
+            listOf(R.string.home_slow_start_cloud_notice, R.string.home_slow_start_display_notice, R.string.home_slow_start_honor_notice),
             slowGameStartNoticeParts(cloud = true, honor = true),
         )
     }

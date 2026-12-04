@@ -108,9 +108,10 @@ internal fun slowGameStartRemainingMs(state: TaskState, nowElapsedMs: Long): Lon
     return (SLOW_GAME_START_NOTICE_MS - elapsed).coerceAtLeast(0L)
 }
 
-/** 慢启动轻提示文案片段；荣耀智能分辨率那一条只在确认是荣耀设备时追加。 */
+/** 慢启动轻提示文案片段；所有设备都会附带显示/省电排查行，荣耀设备再追加智能分辨率提示。 */
 internal fun slowGameStartNoticeParts(cloud: Boolean, honor: Boolean): List<Int> = buildList {
     add(if (cloud) R.string.home_slow_start_cloud_notice else R.string.home_slow_start_notice)
+    add(R.string.home_slow_start_display_notice)
     if (honor) add(R.string.home_slow_start_honor_notice)
 }
 

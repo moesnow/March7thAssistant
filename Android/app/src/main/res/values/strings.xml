@@ -121,7 +121,8 @@
     <string name="home_manual_login_notice">游戏正在等待登录。请在手机屏幕上完成登录；登录不了就先点「停止」，手动打开游戏登录好再重新开始。</string>
     <string name="home_slow_start_notice">等待游戏就绪已超过 3 分钟。如果游戏正在下载更新或校验资源，可继续等待；如果画面一直停在启动界面或出现弹窗，可先点「停止」，手动打开游戏检查。</string>
     <string name="home_slow_start_cloud_notice">等待云·星穹铁道进入游戏已超过 3 分钟。如果画面一直停在启动界面或出现弹窗，可先点「停止」，手动打开云·星穹铁道检查。</string>
-    <string name="home_slow_start_honor_notice">荣耀设备如果画面缩放异常或一直卡在进入游戏界面，请在手机系统设置中搜索并关闭「智能分辨率」后再试。</string>
+    <string name="home_slow_start_display_notice">另外，请确认已关闭省电模式、护眼模式等任何会改变系统分辨率或画面的设置，避免后台识别不到画面。</string>
+    <string name="home_slow_start_honor_notice">荣耀设备还请在手机系统设置中搜索并关闭「智能分辨率」。</string>
     <string name="home_running">正在执行%1$s</string>
     <string name="home_running_step">正在%1$s（第 %2$d 步，共 %3$d 步）</string>
     <string name="home_running_detail">手机可以照常使用。请保持解锁，不要按电源键。</string>
@@ -577,7 +578,7 @@
     <string name="error_cloud_floating_ball_title">云游戏悬浮球被误触</string>
     <string name="error_cloud_floating_ball_advice">运行过程中触发了云·星穹铁道的悬浮球，弹出的菜单遮挡了游戏界面。\n请先手动打开云·星穹铁道，将悬浮球移动到不遮挡任何按钮位置的区域，再回到小助手重新开始。</string>
     <string name="error_cloud_start_title">云·星穹铁道没能进入游戏</string>
-    <string name="error_cloud_start_advice">打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，处理好后再开始。需要反馈时，请先点「上报问题」，把这一轮的记录发给我们。</string>
+    <string name="error_cloud_start_advice">打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住；同时请确认已关闭省电模式、护眼模式等任何会改变系统分辨率或画面的设置，避免后台识别不到画面。需要反馈时，请先点「上报问题」，把这一轮的记录发给我们。</string>
     <string name="error_game_exited_title">游戏已退出</string>
     <string name="error_display_failed_title">无法创建后台虚拟屏</string>
     <string name="error_display_failed_advice">系统未能创建游戏使用的虚拟屏。请点「上报问题」，把这一轮的记录发给我们。</string>
@@ -587,8 +588,8 @@
     <string name="error_virtual_display_black_advice">游戏已经启动，但后台虚拟屏一直只有黑画面。当前系统可能不兼容后台虚拟屏，请点「上报问题」，把这一轮的记录发给我们，也可以先在手机上直接打开游戏。</string>
     <string name="error_game_exited_advice">游戏在运行中意外退出了，可能是被系统清理了后台，也可能是游戏自身闪退。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们，再从小助手重新开始。\n如果反复出现：\n1. 运行期间不要在最近任务里一键清理。\n2. 在手机系统设置里给游戏和小助手放开后台限制（如省电策略「无限制」、vivo「允许后台高耗电」、OPPO「允许后台活动」、荣耀「应用启动管理」关闭「自动管理」等），并允许自启动。</string>
     <string name="error_game_start_timeout_title">等待游戏就绪超时</string>
-    <string name="error_game_start_timeout_advice">打开游戏确认是否需要登录或更新。需要反馈时，请在重试前点「上报问题」，把这一轮的记录发给我们。</string>
-    <string name="error_honor_smart_resolution_advice">如果后台游戏画面异常或一直卡在启动界面，可在手机系统设置中搜索并关闭「智能分辨率」，再试一次。</string>
+    <string name="error_game_start_timeout_advice">打开游戏确认是否需要登录或更新；同时请确认已关闭省电模式、护眼模式等任何会改变系统分辨率或画面的设置，避免后台识别不到画面。需要反馈时，请在重试前点「上报问题」，把这一轮的记录发给我们。</string>
+    <string name="error_honor_smart_resolution_advice">荣耀设备还请在手机系统设置中搜索并关闭「智能分辨率」，再试一次。</string>
     <string name="honor_smart_resolution_dialog_title">请关闭荣耀「智能分辨率」</string>
     <string name="honor_smart_resolution_dialog_body">检测到你的设备为荣耀手机。开启系统「智能分辨率」会导致后台虚拟屏画面缩放异常，引起识别失败或一直卡在进入游戏界面。\n\n请按以下步骤处理：\n1. 先彻底退出游戏后台。\n2. 在手机系统设置中搜索并关闭「智能分辨率」（通常位于「显示和亮度 → 屏幕分辨率」）。\n3. 返回小助手重新开始任务。</string>
     <string name="honor_smart_resolution_open_settings">打开系统显示设置</string>
