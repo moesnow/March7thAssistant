@@ -43,6 +43,15 @@ public final class DeviceProcessFixture {
             case "no-port": break;
             default: System.out.println("M7A_APP_PORT 4321");
         }
-        if (in.readLine() != null) System.exit(8);
+        if (in.readLine() != null) {
+            if (mode.equals("runtime-crash")) {
+                System.err.println("Native registration unable to find class 'com/android/server/TrustedUIService'; aborting...");
+                for (int i = 0; i < 80; i++) System.err.println("diagnostic frame " + i);
+                System.err.println("session " + token);
+                System.err.println("M7A_SERVICE_EXIT pid=123 signal=6 (Aborted)");
+                System.exit(134);
+            }
+            System.exit(8);
+        }
     }
 }

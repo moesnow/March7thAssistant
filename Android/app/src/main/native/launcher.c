@@ -187,5 +187,11 @@ int main(int argc, char **argv) {
     }
     int status;
     if (TEMP_FAILURE_RETRY(waitpid(child, &status, 0)) == -1) fail("waitpid");
+    if (WIFSIGNALED(status)) {
+        fprintf(stderr, "M7A_SERVICE_EXIT pid=%d signal=%d (%s)\n", child, WTERMSIG(status), strsignal(WTERMSIG(status)));
+    } else if (WIFEXITED(status)) {
+        fprintf(stderr, "M7A_SERVICE_EXIT pid=%d code=%d\n", child, WEXITSTATUS(status));
+    }
+    fflush(stderr);
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }

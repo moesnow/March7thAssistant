@@ -488,6 +488,7 @@ class TaskController private constructor(private val context: Context) {
         internal val stopTimeout = Runnable { if (active === this) Process.killProcess(Process.myPid()) }
         private var device: DeviceLease? = null
         private var deviceError: String? = null
+        private var disconnectReported = false
         private val cleanup = TaskCleanup { error ->
             appLog(LogLevel.ERROR, context.getString(R.string.log_task_cleanup_unconfirmed, error))
         }
@@ -556,7 +557,15 @@ class TaskController private constructor(private val context: Context) {
                     result = cleanup.finish(taskResult) {
                         renewal.use {
                             cleaning()
-                            device?.close()
+                            var closeFailed = false
+                            try {
+                                device?.close()
+                            } catch (error: Exception) {
+                                closeFailed = true
+                                throw error
+                            } finally {
+                                if (disconnectReported || closeFailed) reportDeviceDiagnostic("收尾后的状态", LogLevel.DEBUG)
+                            }
                         }
                     }
                 } finally {
@@ -671,6 +680,28 @@ class TaskController private constructor(private val context: Context) {
                 appLog(LogLevel.ERROR, "启动设备端服务：${error.message}")
                 error.suppressed.forEach(cleanup::unconfirmed)
                 throw error
+            }
+        }
+
+        fun deviceDisconnected(detail: String) {
+            if (disconnectReported) return
+            disconnectReported = true
+            appLog(LogLevel.DEBUG, "首次断连请求：$detail")
+            reportDeviceDiagnostic("首次断连", LogLevel.WARNING)
+        }
+
+        private fun reportDeviceDiagnostic(reason: String, level: LogLevel) {
+            // 诊断失败不能覆盖原始断连或清理结果，尤其是 Shizuku Binder 已死亡时。
+            runCatching {
+                val diagnostic = device?.diagnostic(reason) ?: "设备服务 $reason，未取得进程租约"
+                val permission = runCatching { access.state(snapshot.privilege).name }
+                    .getOrElse { "未知（${it.javaClass.simpleName}）" }
+                appLog(level, "${diagnostic.substringBefore('\n')}，授权状态=$permission")
+                diagnostic.substringAfter('\n', "").takeIf { it.isNotEmpty() }?.let {
+                    appLog(LogLevel.DEBUG, it)
+                }
+            }.onFailure {
+                appLog(LogLevel.DEBUG, "设备服务 $reason 诊断未完成：${it.javaClass.simpleName}: ${it.message}")
             }
         }
 

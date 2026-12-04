@@ -34,6 +34,7 @@ final class SideEffects {
     private final String cleanupJarPath;
     private boolean panelOff;
     private boolean panelRestorePending;
+    private PanelPower panelPower;
     private boolean keepAwakeRequested;
     private Thread keepAwake;
     private final Set<String> muted = new LinkedHashSet<>();
@@ -62,14 +63,22 @@ final class SideEffects {
         if (on ? !panelRestorePending : panelOff) {
             return;
         }
+        if (panelPower == null) {
+            try {
+                // 探测不支持时还没动过任何面板，可以直接保持亮屏继续。
+                panelPower = SystemApis.panelPower();
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                throw new CommandException(Protocol.E_UNSUPPORTED, "cannot prepare panel power: " + Logger.describe(e));
+            }
+        }
         if (!on) {
             // 先让子进程记下来，再动面板，这样任何时候被杀都能恢复
             registerCleanup("panel 1");
             panelRestorePending = true;
         }
         try {
-            SystemApis.setPanelPower(on);
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            panelPower.set(on);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             if (!on) {
                 // 有多个物理面板时，系统调用可能在部分面板已经关掉之后失败。
                 try {
@@ -78,7 +87,9 @@ final class SideEffects {
                     Logger.w("cannot roll back panel power: " + restoreError.getMessage());
                 }
             }
-            throw new CommandException(Protocol.E_UNSUPPORTED, "cannot switch the panel: " + Logger.describe(e));
+            // 不能把恢复未确认伪装成“不支持并保持亮屏”。
+            String code = panelRestorePending ? Protocol.E_INTERNAL : Protocol.E_UNSUPPORTED;
+            throw new CommandException(code, "cannot switch the panel: " + Logger.describe(e));
         }
         panelOff = !on;
         if (on) {

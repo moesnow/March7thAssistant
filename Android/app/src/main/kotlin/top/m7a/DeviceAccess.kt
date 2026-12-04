@@ -49,6 +49,7 @@ internal fun Context.shizukuPermission(): PermissionState = shizukuPermissionSta
 
 internal interface DeviceLease : Closeable {
     val port: Int
+    fun diagnostic(reason: String): String = reason
 }
 
 internal val Context.deviceServiceLauncher: File

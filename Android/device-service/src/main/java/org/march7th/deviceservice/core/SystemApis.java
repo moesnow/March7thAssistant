@@ -276,29 +276,17 @@ final class SystemApis {
      * 只开关实体面板，不改变系统的唤醒状态。
      *
      * Android 10 到 13：SurfaceControl.getInternalDisplayToken() 加 setDisplayPowerMode()。
-     * Android 14 起取显示令牌的接口挪到了 services.jar 里的 DisplayControl（未在实机验证）。
+     * Android 14 起优先探测 SurfaceControl，再使用 DisplayControl。
+     * 荣耀固件加载 android_servers 可能直接 abort，只用其保留的 SurfaceControl 接口。
      */
     static void setPanelPower(boolean on) throws ReflectiveOperationException {
-        int mode = on ? 2 : 0; // POWER_MODE_NORMAL : POWER_MODE_OFF
+        panelPower().set(on);
+    }
+
+    static PanelPower panelPower() throws ReflectiveOperationException {
         Class<?> surfaceControl = Class.forName("android.view.SurfaceControl");
-        Method setMode = surfaceControl.getMethod("setDisplayPowerMode", IBinder.class, int.class);
-        if (Build.VERSION.SDK_INT < 34) {
-            IBinder token = (IBinder) surfaceControl.getMethod("getInternalDisplayToken").invoke(null);
-            if (token == null) {
-                throw new IllegalStateException("no internal display token");
-            }
-            setMode.invoke(null, token, mode);
-            return;
-        }
-        Class<?> displayControl = loadDisplayControl();
-        long[] ids = (long[]) displayControl.getMethod("getPhysicalDisplayIds").invoke(null);
-        if (ids == null || ids.length == 0) {
-            throw new IllegalStateException("no physical display");
-        }
-        Method getToken = displayControl.getMethod("getPhysicalDisplayToken", long.class);
-        for (long id : ids) {
-            setMode.invoke(null, (IBinder) getToken.invoke(null, id), mode);
-        }
+        boolean honor = "HONOR".equalsIgnoreCase(Build.BRAND) || "HONOR".equalsIgnoreCase(Build.MANUFACTURER);
+        return PanelPower.resolve(Build.VERSION.SDK_INT, honor, surfaceControl, IBinder.class, SystemApis::loadDisplayControl);
     }
 
     private static Class<?> loadDisplayControl() throws ReflectiveOperationException {
@@ -335,6 +323,7 @@ final class SystemApis {
         Class<?> displayControl = loader.loadClass("com.android.server.display.DisplayControl");
         Method loadLibrary = Runtime.class.getDeclaredMethod("loadLibrary0", Class.class, String.class);
         loadLibrary.setAccessible(true);
+        Logger.i("initializing DisplayControl with android_servers");
         loadLibrary.invoke(Runtime.getRuntime(), displayControl, "android_servers");
         return displayControl;
     }

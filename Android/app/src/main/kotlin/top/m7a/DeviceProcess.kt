@@ -37,8 +37,11 @@ internal class DeviceProcess(
     private val onClosed: (exited: Boolean) -> Unit = {},
 ) : Closeable {
     private val output = ArrayDeque<String>()
+    private var fatalOutput: String? = null
     private var stdoutReader: Thread? = null
     private var stderrReader: Thread? = null
+    @Volatile private var stdoutState = "未读取"
+    @Volatile private var stderrState = if (separateStderr) "未读取" else "合并至 stdout"
 
     fun writeLine(line: String) {
         process.outputStream.write((line + "\n").toByteArray(Charsets.UTF_8))
@@ -48,15 +51,20 @@ internal class DeviceProcess(
     private fun remember(line: String) {
         if (line.isBlank()) return
         synchronized(output) {
-            if (output.size == 4) output.removeFirst()
-            output.addLast(redact(line).take(240))
+            val safe = redact(line).take(512)
+            // ART 可能在首个致命错误后输出很长的堆栈，不能让尾部缓存挤掉真正的原因。
+            if (fatalOutput == null && fatalOutputPattern.containsMatchIn(safe)) fatalOutput = safe
+            if (output.size == 32) output.removeFirst()
+            output.addLast(safe)
         }
     }
 
-    private fun drain(stream: InputStream, onClosed: () -> Unit = {}, onLine: (String) -> Unit) =
+    private fun drain(stream: InputStream, source: String, onClosed: () -> Unit = {}, onLine: (String) -> Unit) =
         thread(name = "m7a-$method-output", isDaemon = true) {
+            var state = "EOF"
+            if (source == "stdout") stdoutState = "读取中" else stderrState = "读取中"
             try {
-                stream.bufferedReader().use { reader ->
+                stream.bufferedReader(Charsets.UTF_8).use { reader ->
                     val line = StringBuilder()
                     while (true) {
                         val ch = reader.read()
@@ -68,16 +76,20 @@ internal class DeviceProcess(
                         } else if (line.length <= 512) line.append(ch.toChar())
                     }
                 }
-            } catch (_: IOException) {
+            } catch (error: IOException) {
                 // 进程退出或 Binder 断开也会关闭输出。
+                state = redact("${error.javaClass.simpleName}: ${error.message}").take(240)
             } finally {
+                if (source == "stdout") stdoutState = state else stderrState = state
                 onClosed()
             }
         }
 
     fun readOutput(onClosed: () -> Unit = {}, onLine: (String) -> Boolean): Thread {
-        if (separateStderr) stderrReader = drain(process.errorStream, onLine = ::remember)
-        return drain(process.inputStream, onClosed) { if (!onLine(it)) remember(it) }.also { stdoutReader = it }
+        if (separateStderr) stderrReader = drain(process.errorStream, "stderr") { remember("stderr: $it") }
+        return drain(process.inputStream, "stdout", onClosed) {
+            if (!onLine(it)) remember("stdout: $it")
+        }.also { stdoutReader = it }
     }
 
     fun open(
@@ -121,6 +133,7 @@ internal class DeviceProcess(
             return object : DeviceLease {
                 override val port = announced
                 override fun close() = this@DeviceProcess.close()
+                override fun diagnostic(reason: String) = this@DeviceProcess.diagnostic(reason)
             }
         } catch (error: Exception) {
             val cleanup = runCatching { close() }.exceptionOrNull()
@@ -143,9 +156,26 @@ internal class DeviceProcess(
     }
 
     fun diagnostic(reason: String): String {
-        val exit = runCatching { if (process.isAlive) "未退出" else process.exitValue().toString() }.getOrDefault("未知")
-        val recent = synchronized(output) { output.joinToString(" | ") }
-        return redact("$method $reason，exit=$exit" + if (recent.isEmpty()) "" else "，输出：$recent")
+        // 原生崩溃的 stderr 和 launcher 的 waitpid 结果可能比 socket EOF 稍晚到达。
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(250)
+        for (reader in listOfNotNull(stdoutReader, stderrReader)) {
+            val remaining = deadline - System.nanoTime()
+            if (reader !== Thread.currentThread() && remaining > 0) {
+                reader.join(maxOf(1, TimeUnit.NANOSECONDS.toMillis(remaining)))
+            }
+        }
+        val exit = try {
+            process.exitValue().toString()
+        } catch (_: IllegalThreadStateException) {
+            "未退出"
+        } catch (error: Exception) {
+            "未知（${error.javaClass.simpleName}: ${error.message}）"
+        }
+        val recent = synchronized(output) {
+            (listOfNotNull(fatalOutput?.takeUnless { it in output }) + output).joinToString("\n")
+        }
+        return redact("$method $reason，exit=$exit，stdout=$stdoutState，stderr=$stderrState" +
+            if (recent.isEmpty()) "" else "\n设备端输出：\n$recent")
     }
 
     private fun redact(text: String) = if (token.isNullOrEmpty()) text else text.replace(token, "[已脱敏]")
@@ -171,5 +201,12 @@ internal class DeviceProcess(
             }
             onClosed(exited)
         }
+    }
+
+    private companion object {
+        val fatalOutputPattern = Regex(
+            "aborting|fatal signal|abort message|JNI DETECTED ERROR|uncaught exception|APK service loop failed",
+            RegexOption.IGNORE_CASE,
+        )
     }
 }

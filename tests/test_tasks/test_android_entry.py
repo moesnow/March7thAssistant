@@ -24,6 +24,7 @@ import module.ocr
 from module.config import cfg
 from module.game.adb import AdbGameController
 from module.game.adb_ready import wait_for_game as wait_for_game_frames
+from module.game.adb_transport import ServiceClient as DeviceServiceClient
 from module.logger import log
 from tasks.daily.redemption import Redemption
 from tasks.touch import power, rewards
@@ -256,6 +257,122 @@ def device(monkeypatch, entry):
 def start(entry, task, bridge, **settings):
     return entry.run(str(ROOT), "token", 29, "10", "Redmi", False, task, payload(**settings),
                      False, True, "zh_CN", bridge)
+
+
+@pytest.mark.parametrize("scenario", ["supported", "unsupported", "cleanup_unavailable", "disconnected", "restore_failed", "stopped"])
+def test_optional_panel_off_continues_only_with_a_working_service(entry, device, monkeypatch, scenario):
+    client = module.game.adb_transport.ServiceClient.return_value
+    bridge = Bridge()
+    task = Mock(return_value=True)
+    monkeypatch.setattr(rewards, "run_daily_training", task)
+
+    def respond(command, **params):
+        if command == "screen_power":
+            assert params == {"on": False}
+            if scenario in {"unsupported", "cleanup_unavailable"}:
+                raise module.game.adb_transport.AdbError(scenario, "no safe panel API")
+            if scenario == "disconnected":
+                client.closed = True
+                raise module.game.adb_transport.disconnected("screen_power/receive, EOFError")
+            if scenario == "restore_failed":
+                raise module.game.adb_transport.AdbError("internal", "panel restoration unconfirmed")
+            return {"panel_off": True}, None
+        return {"original_mode": "allowed"}, None
+
+    client.request.side_effect = respond
+    if scenario == "stopped":
+        def stop_at_ready(elapsed):
+            bridge.cancelled = True
+        bridge.gameReady = stop_at_ready
+
+    result = entry.run(str(ROOT), "token", 35, "15", "HONOR", False, "DAILY", payload(),
+                       True, True, "zh_CN", bridge)
+
+    assert result == {"supported": "success", "unsupported": "success", "cleanup_unavailable": "success", "disconnected": "disconnected",
+                      "restore_failed": "internal", "stopped": "stopped"}[scenario]
+    assert task.call_count == (scenario in {"supported", "unsupported", "cleanup_unavailable"})
+    assert sum(call.args[0] == "screen_power" for call in client.request.call_args_list) == (scenario != "stopped")
+    panel_states = [call[1] for call in bridge.calls if call[0] == "panelChanged"]
+    assert panel_states == {"supported": [True], "unsupported": [False], "cleanup_unavailable": [False]}.get(scenario, [])
+    if scenario in {"unsupported", "cleanup_unavailable"}:
+        assert any(call[:2] == ("log", "WARNING") and "保持亮屏继续任务" in call[2] for call in bridge.calls)
+    if scenario == "disconnected":
+        reports = [call for call in bridge.calls if call[0] == "deviceDisconnected"]
+        assert len(reports) == 1 and "screen_power/receive, EOFError" in reports[0][1]
+
+
+@pytest.mark.parametrize("diagnostics_fail", [False, True])
+def test_app_session_reports_the_first_disconnect_without_hiding_it(entry, diagnostics_fail):
+    error = module.game.adb_transport.disconnected("events/receive, EOFError")
+    bridge = Bridge()
+    report = Mock(side_effect=RuntimeError("diagnostics unavailable") if diagnostics_fail else None)
+    bridge.deviceDisconnected = report
+    client = Mock()
+    client.request.side_effect = error
+    session = entry._AppSession(client, bridge)
+
+    for command in ("events", "mute"):
+        with pytest.raises(module.game.adb_transport.AdbError) as caught:
+            session.request(command)
+        assert caught.value is error
+    report.assert_called_once_with(str(error))
+
+
+@pytest.mark.parametrize("disconnect", [False, True])
+def test_panel_fallback_and_disconnect_through_the_real_socket(entry, device, monkeypatch, disconnect):
+    from threading import Thread
+    from tests.test_module.test_adb_backend import FakeS1
+
+    class PanelService(FakeS1):
+        def reply(self, header):
+            if header["cmd"] == "screen_power":
+                return {"error": {"code": "unsupported", "message": "no safe panel API"}}, b""
+            if header["cmd"] == "mute":
+                return {"original_mode": "allowed"}, b""
+            return super().reply(header)
+
+    with PanelService() as server:
+        server.token = "token"
+        if disconnect:
+            server.drop_command = "screen_power"
+        thread = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        bridge = Bridge()
+        bridge.openDevice = lambda: server.server_address[1]
+        clients = []
+
+        def connect(*args, **kwargs):
+            client = DeviceServiceClient(*args, **kwargs)
+            clients.append(client)
+            return client
+
+        monkeypatch.setattr(module.game.adb_transport, "ServiceClient", connect)
+
+        def task(**kwargs):
+            # 不支持熄屏的应答之后，原连接仍能完成后续请求。
+            status, _ = clients[0].request("status")
+            assert status["watchdog"]["pid"] > 0
+            return True
+
+        run_task = Mock(side_effect=task)
+        monkeypatch.setattr(rewards, "run_daily_training", run_task)
+        try:
+            result = entry.run(str(ROOT), "token", 35, "15", "HONOR", False, "DAILY", payload(),
+                               True, True, "zh_CN", bridge)
+            assert result == ("disconnected" if disconnect else "success")
+            assert run_task.call_count == (not disconnect)
+            commands = [request["cmd"] for request in server.requests]
+            assert commands.count("screen_power") == 1
+            reports = [call for call in bridge.calls if call[0] == "deviceDisconnected"]
+            assert len(reports) == int(disconnect)
+            if disconnect:
+                assert "screen_power/receive, EOFError" in reports[0][1]
+        finally:
+            for client in clients:
+                client.close()
+            server.shutdown()
+            thread.join(timeout=2)
+            assert not thread.is_alive()
 
 
 @pytest.mark.parametrize("support", ["supported", "missing", "failed"])

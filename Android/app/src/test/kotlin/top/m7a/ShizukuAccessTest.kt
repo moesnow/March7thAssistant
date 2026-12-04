@@ -4,6 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.io.FilterOutputStream
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -68,6 +69,49 @@ class ShizukuAccessTest {
             if (mode == "invalid-port") assertTrue(failure.message.orEmpty().contains("[已脱敏]"))
             assertFalse(proc.isAlive)
         }
+    }
+
+    @Test
+    fun runtimeCrashRetainsExitReasonStderrAndRedactsTheToken() {
+        val proc = child("runtime-crash")
+        val lease = ShizukuAccess({ proc }, {}).open(token)
+        proc.outputStream.write("crash\n".toByteArray(Charsets.UTF_8))
+        proc.outputStream.flush()
+        assertTrue(proc.waitFor(3, TimeUnit.SECONDS))
+        try {
+            val diagnostic = lease.diagnostic("首次断连")
+            assertTrue(diagnostic, diagnostic.contains("exit=134"))
+            assertTrue(diagnostic, diagnostic.contains("TrustedUIService"))
+            assertTrue(diagnostic, diagnostic.contains("signal=6 (Aborted)"))
+            assertTrue(diagnostic, diagnostic.contains("stdout=EOF") && diagnostic.contains("stderr=EOF"))
+            assertTrue(diagnostic, diagnostic.contains("[已脱敏]"))
+            assertFalse(diagnostic.contains(token))
+            assertTrue(diagnostic.lines().size <= 35)
+        } finally {
+            lease.close()
+        }
+    }
+
+    @Test
+    fun binderFailureStillAllowsReadingTheAlreadyCapturedProcessOutput() {
+        val proc = child("runtime-crash")
+        val remote = object : Process() {
+            override fun getOutputStream() = proc.outputStream
+            override fun getInputStream() = proc.inputStream
+            override fun getErrorStream() = proc.errorStream
+            override fun waitFor(): Int = throw IOException("Binder disconnected")
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = throw IOException("Binder disconnected")
+            override fun exitValue(): Int = throw IOException("Binder disconnected")
+            override fun destroy() = proc.destroy()
+        }
+        val lease = ShizukuAccess({ remote }, {}).open(token)
+        proc.outputStream.write("crash\n".toByteArray(Charsets.UTF_8))
+        proc.outputStream.flush()
+        assertTrue(proc.waitFor(3, TimeUnit.SECONDS))
+        val diagnostic = lease.diagnostic("首次断连")
+        assertTrue(diagnostic, diagnostic.contains("exit=未知（IOException: Binder disconnected）"))
+        assertTrue(diagnostic, diagnostic.contains("TrustedUIService"))
+        assertThrows(IOException::class.java) { lease.close() }
     }
 
     @Test

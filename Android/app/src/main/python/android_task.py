@@ -246,6 +246,15 @@ def _save_error_frames(handler, directory, ocr, cloud, log):
             log.info(f"其中 {unchecked} 张没能用文字识别复查，只遮了固定位置，发出去之前请点开看一眼")
 
 
+def _report_device_disconnect(bridge, error):
+    from module.logger import log
+
+    try:
+        bridge.deviceDisconnected(str(error))
+    except Exception as diagnostic_error:
+        log.warning(f"设备服务断连诊断未能取得：{diagnostic_error}")
+
+
 class _AppSession:
     _AUDIO_TIMEOUT = 7
 
@@ -253,15 +262,27 @@ class _AppSession:
         self.client = client
         self.bridge = bridge
         self._muted_package = None
+        self._disconnect_reported = False
         # 收尾时即使已经按了停止，也要能关闭云·星穹铁道。
         self.cleaning = False
 
     def request(self, command, **params):
+        from module.game.adb_transport import AdbError
         from utils.pause import RunStopRequested
 
         if self.bridge.isCancelled() and not self.cleaning and params.get("action") != "up":
             raise RunStopRequested()
-        return self.client.request(command, **params)
+        try:
+            return self.client.request(command, **params)
+        except AdbError as error:
+            if error.code == "disconnected":
+                self.report_disconnection(error)
+            raise
+
+    def report_disconnection(self, error):
+        if not self._disconnect_reported:
+            self._disconnect_reported = True
+            _report_device_disconnect(self.bridge, error)
 
     def set_game_mute(self, package, on):
         if on:
@@ -436,9 +457,19 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         bridge.gameReady(round(elapsed * 1000))
         game_ready = True
         if panel_off:
-            result, _ = session.request("screen_power", on=False)
-            bridge.panelChanged(result["panel_off"])
-            log.info("已关闭实体面板，保持系统唤醒")
+            try:
+                result, _ = session.request("screen_power", on=False)
+            except AdbError as error:
+                if error.code not in {"unsupported", "cleanup_unavailable"}:
+                    raise
+                bridge.panelChanged(False)
+                log.warning(f"这台设备暂不支持关闭屏幕，将保持亮屏继续任务：{error}")
+            else:
+                bridge.panelChanged(result["panel_off"])
+                if result["panel_off"]:
+                    log.info("已关闭实体面板，保持系统唤醒")
+                else:
+                    log.warning("设备未关闭屏幕，将保持亮屏继续任务")
 
         summary = None
 
@@ -494,6 +525,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 if getattr(floating_error, "code", None) == CLOUD_FLOATING_BALL_ERROR_CODE:
                     error = floating_error
         if getattr(error, "code", None) == "disconnected":
+            if session is not None:
+                session.report_disconnection(error)
+            else:
+                _report_device_disconnect(bridge, error)
             log.error(str(error))
         log.error(traceback.format_exc())
         return getattr(error, "code", "runtime_error")
