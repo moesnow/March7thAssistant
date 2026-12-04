@@ -207,27 +207,24 @@ def _error_caption(message):
     return (lines[-1] if lines[0].startswith("Traceback") else lines[0])[:160]
 
 
-def _remember_screens(handler):
-    """自动化每次取到整屏画面时交给 handler，返回撤掉这层包装的函数。"""
-    from module.automation import auto
-
-    previous = vars(auto).get("take_screenshot", _MISSING)
-    take_screenshot = auto.take_screenshot
+def _remember_screens(handler, controller):
+    """启动和任务每次取到整屏画面时交给 handler，返回撤掉这层包装的函数。"""
+    previous = vars(controller).get("capture_frame", _MISSING)
+    capture_frame = controller.capture_frame
 
     def take_and_remember(*args, **kwargs):
-        result = take_screenshot(*args, **kwargs)
-        screen = getattr(auto, "screenshot", None)
-        if result and getattr(screen, "size", None) == FRAME_SIZE:
-            handler.remember_screen(screen)
+        result = capture_frame(*args, **kwargs)
+        if result and getattr(result[0], "size", None) == FRAME_SIZE:
+            handler.remember_screen(result[0])
         return result
 
-    auto.take_screenshot = take_and_remember
+    controller.capture_frame = take_and_remember
 
     def restore():
         if previous is _MISSING:
-            vars(auto).pop("take_screenshot", None)
+            vars(controller).pop("capture_frame", None)
         else:
-            auto.take_screenshot = previous
+            controller.capture_frame = previous
 
     return restore
 
@@ -244,6 +241,8 @@ def _save_error_frames(handler, directory, ocr, cloud, log):
         unchecked = sum(not item["ocr"] for item in saved)
         if unchecked:
             log.info(f"其中 {unchecked} 张没能用文字识别复查，只遮了固定位置，发出去之前请点开看一眼")
+    elif handler.last_error and handler.screen is None:
+        log.warning("本轮未取得可用的整屏游戏画面，无法保存出错截图")
 
 
 def _report_device_disconnect(bridge, error):
@@ -373,7 +372,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
     log.logger.setLevel(min(effective_level, logging.DEBUG))
     for logger in loggers:
         logger.addHandler(handler)
-    controller = session = ocr = restore_screenshot = None
+    controller = session = ocr = restore_capture = None
     configured = ocr_ready = game_ready = keep_awake_enabled = False
     # 认不出客户端时按云·星穹铁道多遮一块。
     cloud = True
@@ -416,8 +415,6 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         build_target = sys.modules.get("tasks.daily.buildtarget")
         if build_target is not None:
             build_target.BuildTarget.reset()
-        restore_screenshot = _remember_screens(handler)
-
         # 等 Python 模块可用再请 Kotlin 启动设备端服务，避免冷导入耗尽握手期限。
         bridge.ocrStarting()
         started = time.monotonic()
@@ -438,6 +435,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         environment = AdbEnvironment(None, AdbDevice("android", "device", model), sdk, version,
                                      "physical", (0, 0), True, is_emulator)
         controller = get_game_controller("adb")
+        restore_capture = _remember_screens(handler, controller)
         controller.attach_virtual_session(environment, session, on_event=session.record_event)
         display_id = controller.prepare_display()
         bridge.displayReady(display_id)
@@ -579,8 +577,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             log.warning(f"设备端连接结束：{error}")
         finally:
             try:
-                if restore_screenshot is not None:
-                    restore_screenshot()
+                if restore_capture is not None:
+                    restore_capture()
                 if frames_dir:
                     _save_error_frames(handler, frames_dir, ocr if ocr_ready else None, cloud, log)
                 if ocr is not None:

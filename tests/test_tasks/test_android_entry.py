@@ -612,7 +612,9 @@ def main_only_startup(monkeypatch):
     ("old_service", "game_start_timeout"), ("old_service_ready", "success"),
     ("game_exited", "game_exited"), ("stop", "stopped"),
 ])
-def test_virtual_display_startup_health(entry, device, monkeypatch, monthly_startup_frames, scenario, expected):
+def test_virtual_display_startup_health(
+    entry, device, monkeypatch, monthly_startup_frames, tmp_path, record_property, scenario, expected,
+):
     from module.game import adb, adb_ready
     main_only_startup(monkeypatch)
 
@@ -622,6 +624,7 @@ def test_virtual_display_startup_health(entry, device, monkeypatch, monthly_star
     def sleep(seconds):
         nonlocal now
         now += seconds
+        assert now - started < 185, "模拟启动必须在本轮时限内结束"
 
     clock = SimpleNamespace(monotonic=lambda: now, sleep=sleep, time=lambda: now)
     for owner in (adb, adb_ready, module.game.adb_frame_health, entry):
@@ -629,6 +632,7 @@ def test_virtual_display_startup_health(entry, device, monkeypatch, monthly_star
     monkeypatch.setattr(adb_ready, "wait_for_game", wait_for_game_frames)
     controller = AdbGameController(SimpleNamespace(ui_profile="touch_720", adb_tap_ms=None), logger=log)
     monkeypatch.setattr(module.game, "get_game_controller", lambda backend: controller)
+    module.ocr.ocr.recognize_multi_lines.return_value = []
     bridge = Bridge()
     task = Mock(return_value=True)
     monkeypatch.setattr(rewards, "run_daily_training", task)
@@ -722,7 +726,16 @@ def test_virtual_display_startup_health(entry, device, monkeypatch, monthly_star
     if scenario == "sample_error":
         monkeypatch.setattr(Image.Image, "getextrema", Mock(side_effect=ValueError("像素统计不可用")))
     client.request.side_effect = respond
-    assert start(entry, "DAILY", bridge) == expected
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "frames"))
+    index = tmp_path / "frames" / "frames.json"
+    saved = json.loads(index.read_text(encoding="utf-8")) if index.exists() else []
+    record_property("observation", json.dumps({
+        "result": result, "elapsed": round(now - started, 6),
+        "commands": {command: commands.count(command) for command in sorted(set(commands))},
+        "frames": len(saved),
+    }))
+    assert result == expected
     assert task.call_count == int(expected == "success")
     assert not {"tap", "focus", "touch", "swipe"}.intersection(commands)
     assert commands.count("launch") == 1 and commands.count("shutdown") == 1
@@ -733,6 +746,19 @@ def test_virtual_display_startup_health(entry, device, monkeypatch, monthly_star
         assert 180 <= now - started < 182
     if legacy:
         assert all(not call.kwargs.get("startup") for call in client.request.call_args_list)
+    assert "capture_frame" not in vars(controller)
+    if expected in {"success", "stopped"}:
+        assert not saved
+    elif scenario in {"no_first_frame", "unavailable_capture"}:
+        assert not saved
+        assert any(call[:2] == ("log", "WARNING") and "未取得可用的整屏游戏画面" in call[2]
+                   for call in bridge.calls)
+    else:
+        assert len(saved) == 1
+        assert 0 < saved[0]["frame_time"] <= saved[0]["error_time"]
+        with Image.open(tmp_path / "frames" / saved[0]["file"]) as image:
+            assert image.size == (1280, 720)
+            assert image.getpixel((40, 700)) == (0, 0, 0)
 
 
 @pytest.mark.parametrize(("scenario", "outcome", "requests", "gestures"), [
@@ -1546,17 +1572,21 @@ def test_cloud_frames_cover_the_passport_corner_when_ocr_fails(entry, tmp_path):
         assert image.getpixel((10, 10)) == (0, 0, 0)
 
 
-def test_run_saves_masked_error_frames_before_ocr_exits(entry, device, monkeypatch, tmp_path):
+@pytest.mark.parametrize("save_fails", [False, True])
+def test_run_saves_masked_error_frames_before_ocr_exits(entry, device, monkeypatch, tmp_path, save_fails):
     import module.automation
 
     automation = module.automation.auto
     screen = full_screen()
-
-    def capture(*args, **kwargs):
-        automation.screenshot = screen
-        return screen, (0, 0, 1280, 720), 1
-
-    monkeypatch.setattr(automation, "take_screenshot", capture)
+    controller = module.game.get_game_controller.return_value
+    capture = Mock(side_effect=[(full_screen("red"), (0, 0, 1280, 720), 1),
+                                (screen, (0, 0, 1280, 720), 1)])
+    monkeypatch.setattr(controller, "capture_frame", capture)
+    monkeypatch.setattr(module.game.adb_ready, "wait_for_game", lambda *args, **kwargs: controller.capture_frame())
+    monkeypatch.setattr(automation, "_is_debug_enabled", lambda: False)
+    original_screenshot = automation.take_screenshot
+    if save_fails:
+        monkeypatch.setattr(Image.Image, "save", Mock(side_effect=OSError("写入截图失败")))
     module.ocr.ocr.recognize_multi_lines.return_value = []
     exits = []
     module.ocr.ocr.exit_ocr.side_effect = lambda: exits.append((tmp_path / "frames" / "frames.json").exists())
@@ -1573,12 +1603,67 @@ def test_run_saves_masked_error_frames_before_ocr_exits(entry, device, monkeypat
                        bridge, str(tmp_path / "frames"))
 
     assert result == "task_failed"
-    assert exits == [True]
-    saved = json.loads((tmp_path / "frames" / "frames.json").read_text(encoding="utf-8"))
-    assert [item["message"] for item in saved] == ["每日实训页：400 档礼盒点击后仍显示可领取"]
-    assert any(call[:2] == ("log", "INFO") and "已保存出错时的游戏画面 1 张" in call[2] for call in bridge.calls)
+    assert exits == [not save_fails]
+    if save_fails:
+        assert any(call[:2] == ("log", "WARNING") and "出错时的游戏画面未能保存：写入截图失败" in call[2]
+                   for call in bridge.calls)
+    else:
+        saved = json.loads((tmp_path / "frames" / "frames.json").read_text(encoding="utf-8"))
+        assert [item["message"] for item in saved] == ["每日实训页：400 档礼盒点击后仍显示可领取"]
+        with Image.open(tmp_path / "frames" / saved[0]["file"]) as image:
+            assert image.getpixel((10, 10)) == (255, 255, 255)
+        assert any(call[:2] == ("log", "INFO") and "已保存出错时的游戏画面 1 张" in call[2] for call in bridge.calls)
+    assert capture.call_count == 2
     # 收尾后撤掉截图包装，App 进程里的下一轮重新装。
-    assert vars(automation)["take_screenshot"] is capture
+    assert vars(controller)["capture_frame"] is capture
+    assert automation.take_screenshot == original_screenshot
+
+
+def test_error_frames_keep_last_full_screen_and_do_not_leak_into_the_next_run(entry, device, monkeypatch, tmp_path):
+    controller = module.game.get_game_controller.return_value
+    image = full_screen("white")
+    capture = Mock(side_effect=[
+        (image, (0, 0, 1280, 720), 1),
+        (image.crop((0, 0, 80, 80)), (0, 0, 80, 80), 1), False,
+        module.game.adb_transport.AdbError("frame_timeout", "暂时无新帧"), False,
+    ])
+    monkeypatch.setattr(controller, "capture_frame", capture)
+    module.ocr.ocr.recognize_multi_lines.return_value = []
+
+    def daily(on_summary):
+        controller.capture_frame()
+        controller.capture_frame(crop=(0, 0, .0625, 1 / 9))
+        controller.capture_frame()
+        controller.capture_frame()
+
+    monkeypatch.setattr(rewards, "run_daily_training", daily)
+    bridge = Bridge()
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "first"))
+    assert result == "frame_timeout"
+    saved = json.loads((tmp_path / "first" / "frames.json").read_text(encoding="utf-8"))
+    assert len(saved) == 1 and "暂时无新帧" in saved[0]["message"]
+    with Image.open(tmp_path / "first" / saved[0]["file"]) as frame:
+        assert frame.size == (1280, 720)
+        assert frame.getpixel((10, 10)) == (255, 255, 255)
+        assert frame.getpixel((40, 700)) == (0, 0, 0)
+    assert image.getpixel((40, 700)) == (255, 255, 255)
+    assert vars(controller)["capture_frame"] is capture
+
+    def no_frame(on_summary):
+        assert not controller.capture_frame()
+        log.error("本轮任务未完成")
+        return False
+
+    monkeypatch.setattr(rewards, "run_daily_training", no_frame)
+    bridge = Bridge()
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "second"))
+    assert result == "task_failed"
+    assert not (tmp_path / "second").exists()
+    assert any(call[:2] == ("log", "WARNING") and "未取得可用的整屏游戏画面" in call[2] for call in bridge.calls)
+    assert capture.call_count == 5
+    assert vars(controller)["capture_frame"] is capture
 
 
 def test_run_without_a_frame_folder_saves_nothing(entry, device, monkeypatch, tmp_path):
