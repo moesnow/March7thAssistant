@@ -14273,3 +14273,249 @@ msgid "Windows 阻止了此通知，请检查系统通知设置中的通知开�
 msgstr ""
 "Windows blocked this notification. Check the notification switches in "
 "Windows notification settings."
+
+#: app/challenge_config_dialog.py:77
+msgid "配队方式"
+msgstr "Team setup mode"
+
+#: app/challenge_config_dialog.py:81
+msgid "按角色选择（默认）"
+msgstr "Select by character (Default)"
+
+#: app/challenge_config_dialog.py:82
+msgid "使用游戏内预设编队"
+msgstr "Use in-game preset teams"
+
+#: app/challenge_config_dialog.py:87
+msgid "管理预设编队"
+msgstr "Manage preset teams"
+
+#: app/challenge_config_dialog.py:111
+msgid "预设编队"
+msgstr "Preset teams"
+
+#: app/challenge_config_dialog.py:212
+msgid "请选择预设编队"
+msgstr "Select a preset team"
+
+#: app/challenge_config_dialog.py:220
+msgid "{count} 槽位（仅按站位放秘技）"
+msgstr "{count} slots (techniques by position only)"
+
+#: app/challenge_config_dialog.py:224
+msgid "未在预设库中"
+msgstr "Not in preset library"
+
+#: app/challenge_config_dialog.py:267
+msgid "尚未同步预设编队；请先在逐光捡金页点击「立即同步」或开启自动同步，也可点击上方「管理预设编队」手动录入。"
+msgstr ""
+"No preset teams synced yet. Click 'Sync Now' or enable auto-sync on the "
+"Treasures Lightward page, or click 'Manage preset teams' above to add them "
+"manually."
+
+#: app/challenge_config_dialog.py:270
+msgid "请从下拉列表中选择一个游戏内预设编队。"
+msgstr "Please select an in-game preset team from the dropdown list."
+
+#: app/challenge_config_dialog.py:273
+msgid "预设编队「{name}」已不在预设库中，请重新选择或同步游戏内编队。"
+msgstr ""
+"Preset team '{name}' is no longer in the preset library. Please re-select or"
+" sync in-game teams."
+
+#: app/challenge_config_dialog.py:279
+msgid "未指定角色"
+msgstr "Unspecified character"
+
+#: app/challenge_config_dialog.py:281
+msgid "{slot}号位：{character}（{technique}）"
+msgstr "Slot {slot}: {character} ({technique})"
+
+#: app/challenge_config_dialog.py:315
+msgid "选择游戏内预设编队后可直接调整各号位秘技顺序；每个队伍只允许一名角色配置为“秘技 / 开怪”"
+msgstr ""
+"After choosing an in-game preset team, adjust each slot's technique order "
+"directly. Only one character per team can be 'Technique / Start'."
+
+#: app/challenge_preset_dialog.py:42
+msgid "预设编队格式无效。"
+msgstr "Invalid preset team format."
+
+#: app/challenge_preset_dialog.py:43
+msgid "预设编队名称不能为空。"
+msgstr "Preset team name cannot be empty."
+
+#: app/challenge_preset_dialog.py:44
+msgid "预设编队「{name}」需要包含 1 至 4 个槽位。"
+msgstr "Preset team '{name}' must contain 1 to 4 slots."
+
+#: app/challenge_preset_dialog.py:45
+msgid "预设编队「{name}」的槽位格式无效。"
+msgstr "Preset team '{name}' has an invalid slot format."
+
+#: app/challenge_preset_dialog.py:46
+msgid "预设编队「{name}」的成员或秘技配置无效。"
+msgstr ""
+"Preset team '{name}' has an invalid member or technique configuration."
+
+#: app/challenge_preset_dialog.py:47
+msgid "预设编队「{name}」内不能重复配置同一角色。"
+msgstr "Preset team '{name}' cannot contain duplicate characters."
+
+#: app/challenge_preset_dialog.py:48
+msgid "预设编队「{name}」只允许一名角色配置为“秘技 / 开怪”。"
+msgstr ""
+"Preset team '{name}' can only have one character set to 'Technique / Start'."
+
+#: app/challenge_preset_dialog.py:49
+msgid "预设编队名称「{name}」重复，请保持与游戏内唯一的名称。"
+msgstr ""
+"Duplicate preset team name '{name}'. Keep names unique as in the game."
+
+#: app/challenge_preset_dialog.py:50
+msgid "队伍{index}未选择预设编队。"
+msgstr "No preset team selected for Team {index}."
+
+#: app/challenge_preset_dialog.py:51
+msgid "队伍{index}指定的预设编队「{name}」不存在，请先在预设编队库中添加。"
+msgstr ""
+"Preset team '{name}' assigned to Team {index} does not exist. Please add or "
+"sync it first."
+
+#: app/challenge_preset_dialog.py:52
+msgid "出战队伍不能重复选择同一预设编队「{name}」。"
+msgstr "Active teams cannot select the same preset team '{name}' twice."
+
+#: app/challenge_preset_dialog.py:53
+msgid "出战预设编队之间存在重复角色：{character}。"
+msgstr "Duplicate character across active preset teams: {character}."
+
+#: app/challenge_preset_dialog.py:62
+msgid "管理游戏内预设编队"
+msgstr "Manage in-game preset teams"
+
+#: app/challenge_preset_dialog.py:82
+msgid "当前编队"
+msgstr "Current team"
+
+#: app/challenge_preset_dialog.py:90
+msgid "新增编队"
+msgstr "Add team"
+
+#: app/challenge_preset_dialog.py:91
+msgid "导入现有配队"
+msgstr "Import existing teams"
+
+#: app/challenge_preset_dialog.py:92
+msgid "删除当前"
+msgstr "Delete current"
+
+#: app/challenge_preset_dialog.py:103
+msgid "暂无预设编队。点击「新增编队」手动录入，或点击「导入现有配队」从当前混沌回忆 / 虚构叙事 / 末日幻影配队一键导入。"
+msgstr ""
+"No preset teams yet. Click 'Add team' to enter one manually, or click "
+"'Import existing teams' to import from Memory of Chaos / Pure Fiction / "
+"Apocalyptic Shadow."
+
+#: app/challenge_preset_dialog.py:110
+msgid "编队名称"
+msgstr "Team name"
+
+#: app/challenge_preset_dialog.py:112
+msgid "与游戏内“预设编队”名称一致，例如：队伍1"
+msgstr "Must match the in-game preset team name, e.g. Party 1"
+
+#: app/challenge_preset_dialog.py:127
+msgid "选填角色（可留空或输入新角色名）"
+msgstr "Optional character (leave blank or type a new name)"
+
+#: app/challenge_preset_dialog.py:141
+msgid "编队名称需与游戏内「预设编队」列表完全一致；角色留空时仍按 1~4 号位顺序释放秘技，填写角色可自动检查跨队重复。"
+msgstr ""
+"Team names must exactly match the in-game preset list. Techniques still "
+"follow slots 1-4 when characters are blank; filling characters enables "
+"cross-team duplicate checks."
+
+#: app/challenge_preset_dialog.py:155
+msgid "未命名编队"
+msgstr "Untitled team"
+
+#: app/challenge_preset_dialog.py:276
+msgid "已导入现有配队"
+msgstr "Imported existing teams"
+
+#: app/challenge_preset_dialog.py:277
+msgid "共导入 {count} 个编队，请核对编队名称是否与游戏内一致。"
+msgstr ""
+"Imported {count} team(s). Please verify that team names match the in-game "
+"preset list."
+
+#: app/challenge_preset_dialog.py:286
+msgid "没有新的配队可导入"
+msgstr "No new teams to import"
+
+#: app/challenge_preset_dialog.py:287
+msgid "现有配队均已在预设编队库中，或尚未配置有效队伍。"
+msgstr ""
+"All existing teams are already in the preset library, or no valid teams are "
+"configured."
+
+#: app/challenge_preset_dialog.py:342
+msgid "立即同步"
+msgstr "Sync now"
+
+#: app/challenge_preset_dialog.py:356
+msgid "尚未同步预设编队；可点击「立即同步」读取游戏内编队、点击「管理」手动录入，或开启自动同步"
+msgstr ""
+"No preset teams synced yet. Click 'Sync Now' to read in-game teams, 'Manage'"
+" to add them manually, or enable auto-sync."
+
+#: app/challenge_preset_dialog.py:366
+msgid "已录入 {count} 个编队{sync_time}：{names}"
+msgstr "{count} preset team(s){sync_time}: {names}"
+
+#: app/content/tasks/challenge.py:14
+msgid "进入游戏时自动同步预设编队"
+msgstr "Auto-sync preset teams on game entry"
+
+#: app/content/tasks/challenge.py:15
+msgid "开启后，每次启动并进入游戏时自动识别「编队」页中的编队名称与 1~4 号位成员，并保留已设置的秘技顺序"
+msgstr ""
+"When enabled, automatically detects team names and slot 1-4 members from the"
+" in-game Team Setup screen upon entering the game while keeping configured "
+"Technique order"
+
+#: app/content/tasks/challenge.py:21
+msgid "游戏内预设编队库"
+msgstr "In-game preset team library"
+
+#: app/pages/tasks.py:392
+msgid "请至少启用一个模式"
+msgstr "Please enable at least one mode"
+
+#: app/pages/tasks.py:393
+msgid "请先在下方启用混沌回忆、虚构叙事或末日幻影中的至少一个模式"
+msgstr ""
+"Please enable at least one of Memory of Chaos, Pure Fiction, or Apocalyptic "
+"Shadow below first"
+
+#: utils/tasks.py:15
+msgid "同步预设编队"
+msgstr "Sync preset teams"
+
+#: module/search/setting_text.py:3
+msgid "开启后，每次进入游戏时自动识别「编队」页中的所有预设编队名称和 1~4 号位人员，并保留已设置的秘技顺序"
+msgstr ""
+"When enabled, automatically detects all preset team names and slot 1-4 "
+"members on the in-game Team Setup screen on game entry while preserving "
+"configured Technique order"
+
+#: module/search/setting_text.py:3
+msgid "自动同步或手动管理游戏内预设编队名称、人员组成与秘技顺序，供混沌回忆、虚构叙事、末日幻影下拉选择"
+msgstr ""
+"Auto-sync or manage in-game preset team names, rosters, and technique order "
+"for Memory of Chaos, Pure Fiction, and Apocalyptic Shadow"
+
+#: module/task_catalog.py:40
+msgid "运行已启用的模式 ⭐"
+msgstr "Run enabled modes ⭐"

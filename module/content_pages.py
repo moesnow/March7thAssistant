@@ -103,6 +103,7 @@ PAGES = (
         Group("external", "模拟宇宙（外部工具，停止维护）", True),
     )),
     Page("challenge", "逐光捡金", "task", "UiIcon.TROPHY", "每周", (
+        Group("presets", "预设编队"),
         Group("forgottenhall", "混沌回忆"),
         Group("purefiction", "虚构叙事"),
         Group("apocalyptic", "末日幻影"),

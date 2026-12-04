@@ -330,9 +330,19 @@ fight_map_version: 不配置 # 地图版本，可选值：不配置、default（
 genshin_starRail_fps_unlocker_allow: false
 genshin_starRail_fps_unlocker_path: .\3rdparty\Genshin_StarRail_fps_unlocker
 
+# 逐光捡金预设编队库（游戏内“预设编队”名称与 1~4 号位角色及秘技配置）
+# 每项格式: {name: "队伍1", members: [["Asta", -1], ["JingYuan", 1], ["Tingyun", 2], ["Huohuo", 1]]}
+challenge_preset_auto_sync_enable: false # 默认关闭；开启后每次进入游戏时自动扫描「编队」页中的预设编队名称与 1~4 号位成员并更新预设编队库。
+challenge_preset_teams: []
+challenge_preset_sync_timestamp: 0 # 上次同步游戏内预设编队的时间戳。
+
 # 忘却之庭配置
 forgottenhall_enable: false # 是否启用混沌回忆功能。true 开启，false 关闭。
 forgottenhall_stellar_enable: false # 是否启用混沌回忆星启模式；默认使用常规模式。
+forgottenhall_preset_enable: false # 是否改用游戏内预设编队配队；默认关闭以兼容按角色选人。
+forgottenhall_preset_team1: "" # 混沌回忆队伍1使用的预设编队名称（来自 challenge_preset_teams）。
+forgottenhall_preset_team2: "" # 混沌回忆队伍2使用的预设编队名称。
+forgottenhall_preset_team3: "" # 混沌回忆星启模式队伍3使用的预设编队名称。
 forgottenhall_level: # 混沌回忆关卡范围，设置允许尝试的关卡等级范围。
   - 10
   - 12
@@ -365,6 +375,10 @@ forgottenhall_timestamp: 0 # 上次运行混沌回忆的时间戳，用于记录
 # 虚构叙事配置
 purefiction_enable: false # 是否启用虚构叙事功能。true 开启，false 关闭。
 purefiction_stellar_enable: false # 是否启用虚构叙事星启模式；默认使用常规模式。
+purefiction_preset_enable: false # 是否改用游戏内预设编队配队；默认关闭以兼容按角色选人。
+purefiction_preset_team1: "" # 虚构叙事队伍1使用的预设编队名称（来自 challenge_preset_teams）。
+purefiction_preset_team2: "" # 虚构叙事队伍2使用的预设编队名称。
+purefiction_preset_team3: "" # 虚构叙事星启模式队伍3使用的预设编队名称。
 purefiction_level: # 虚构叙事关卡范围，设置允许尝试的关卡等级范围。
   - 3
   - 4
@@ -397,6 +411,10 @@ purefiction_timestamp: 0 # 上次运行虚构叙事的时间戳，用于记录�
 # 末日幻影配置
 apocalyptic_enable: false # 是否启用末日幻影功能。true 开启，false 关闭。
 apocalyptic_stellar_enable: false # 是否启用末日幻影星启模式；默认使用常规模式。
+apocalyptic_preset_enable: false # 是否改用游戏内预设编队配队；默认关闭以兼容按角色选人。
+apocalyptic_preset_team1: "" # 末日幻影队伍1使用的预设编队名称（来自 challenge_preset_teams）。
+apocalyptic_preset_team2: "" # 末日幻影队伍2使用的预设编队名称。
+apocalyptic_preset_team3: "" # 末日幻影星启模式队伍3使用的预设编队名称。
 apocalyptic_level: # 末日幻影关卡范围，设置允许尝试的关卡等级范围。
   - 3
   - 4

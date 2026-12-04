@@ -138,7 +138,7 @@ def parse_args():
     optional.add_argument("--data-session", help=argparse.SUPPRESS)
     from module.overview.plan import STEPS
     optional.add_argument('--retry-step', choices=sorted(STEPS.keys() - {'prepare'}), help=argparse.SUPPRESS)
-    optional.add_argument('--page-task', choices=('activity', 'reward', 'echo', 'assets', 'daily'), help=argparse.SUPPRESS)
+    optional.add_argument('--page-task', choices=('activity', 'reward', 'echo', 'assets', 'daily', 'challenge'), help=argparse.SUPPRESS)
     optional.add_argument('--startup-task', action='store_true', help=argparse.SUPPRESS)
     optional.add_argument('--scheduled', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -562,6 +562,7 @@ def run_main_actions(no_run_immediately=False):
                 version.start()
                 publish_progress(phase="launch")
                 game.start()
+                challenge.auto_sync_presets()
                 from utils.runs import publish_full_plan
                 publish_full_plan(cfg, touch=get_ui_profile(cfg).name == "touch_720", backend=get_control_backend(cfg))
                 publish_progress(phase="execute")
@@ -621,6 +622,8 @@ def run_sub_task(action, task_override=None):
         game.start(screen_ready=UnknowableDomain.game_screen_ready)
     elif action not in ("currencywarstemp", "divergenttemp", "unknowabletemp"):
         game.start(headless=False if action in visible_cloud_tasks else None)
+        if action not in ("screen_test", "character_export", "preset_sync"):
+            challenge.auto_sync_presets()
     else:
         task_power_request.acquire(log)
         backend = get_control_backend(cfg)
@@ -677,6 +680,7 @@ def run_sub_task(action, task_override=None):
         "fight": Fight.start,
         "screen_test": screen_test.run,
         "character_export": character_export.run,
+        "preset_sync": challenge.sync_presets,
         "universe": lambda: Universe.start(category="universe"),
         "forgottenhall": lambda: challenge.start("memoryofchaos"),
         "purefiction": lambda: challenge.start("purefiction"),
@@ -701,7 +705,7 @@ def run_sub_task(action, task_override=None):
                 telemetry.track_task_complete(action, False, time.time() - task_start_time)
                 raise
     publish_progress(phase="finish")
-    if action not in ("screen_test", "character_export"):
+    if action not in ("screen_test", "character_export", "preset_sync"):
         if success:
             game.stop(False)
         elif effective_after_finish(cfg.after_finish) == "Exit":
@@ -840,13 +844,16 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         return run_main_actions(no_run_immediately)
 
     # 子任务
-    elif action in ["routine", "daily", "power", "currencywars", "currencywarsloop", "currencywarstemp", "divergent", "divergentloop", "divergenttemp", "unknowable", "unknowabletemp", "fight", "universe", "forgottenhall", "purefiction", "apocalyptic", "redemption", "screen_test", "character_export"]:
+    elif action in ["routine", "daily", "power", "currencywars", "currencywarsloop", "currencywarstemp", "divergent", "divergentloop", "divergenttemp", "unknowable", "unknowabletemp", "fight", "universe", "forgottenhall", "purefiction", "apocalyptic", "redemption", "screen_test", "character_export", "preset_sync"]:
         page_task = run_session.record.get("page_task")
         if action == "routine" and isinstance(page_task, str):
             from tasks.page_actions import run_page
             from module.task_catalog import BY_ID
             if touch and not BY_ID[page_task].touch:
                 log.warning("触屏模式不支持此项任务")
+                return False
+            if page_task == "challenge" and not any(cfg.get_value(switch, False) for switch in BY_ID["challenge"].switches):
+                log.warning("逐光捡金未启用任何模式，请至少启用混沌回忆、虚构叙事或末日幻影中的一个模式")
                 return False
             return run_sub_task(action, task_override=lambda: run_page(page_task, cfg, touch=touch))
         retry_step = run_session.record.get("retry_step")
@@ -878,6 +885,7 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
 
     elif action == "game":
         game.start(optimize_graphics=False)
+        challenge.auto_sync_presets()
 
     elif action == "app_update":
         app_update_task.start()
