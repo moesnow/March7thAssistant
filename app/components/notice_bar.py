@@ -2,12 +2,12 @@
 """嵌在布局里的提示条，配色与 Fluent InfoBar 一致并随主题切换。"""
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
-from qfluentwidgets import (BodyLabel, FluentIcon, InfoBarIcon, StrongBodyLabel, TransparentToolButton,
-                            isDarkTheme, qconfig, themeColor)
-from qfluentwidgets.common.icon import drawIcon
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout
+from qfluentwidgets import (BodyLabel, FluentIcon, InfoBar as FluentInfoBar, InfoBarIcon, InfoBarPosition,
+                            StrongBodyLabel, TransparentToolButton, isDarkTheme, qconfig)
+from app.common.accent import is_evernight
+from app.common.icon import NoticeIcon
 from app.overview.style import hint_gradient
-from app.pages.common import is_evernight
 
 # (浅色, 深色)，取自 qfluentwidgets InfoBar 的配色
 _BACKGROUND = {
@@ -19,28 +19,39 @@ _BACKGROUND = {
 _BORDER = ((229, 229, 229), (29, 29, 29))
 
 
-class _NoticeIcon(QWidget):
-    """InfoBar 图标；accent 时把底圆换成主题色，中间的符号仍按主题取黑白。"""
+class InfoBar(FluentInfoBar):
+    """浮动信息提示沿用 Fluent 的弹出、关闭和计时行为。"""
 
-    def __init__(self, icon, parent=None, accent=False):
-        super().__init__(parent)
-        self._icon = icon
-        self.accent = accent
-        self.setFixedSize(16, 16)
+    @classmethod
+    def info(cls, title, content, orient=Qt.Horizontal, isClosable=True, duration=1000,
+             position=InfoBarPosition.TOP_RIGHT, parent=None):
+        bar = cls(InfoBarIcon.INFORMATION, title, content, orient, isClosable, duration, position, parent)
+        # 保留 Fluent 的 36 × 36 图标位，中间的 15 × 15 图标与常驻提示共用配色。
+        icon = NoticeIcon(InfoBarIcon.INFORMATION, bar, accent=True)
+        icon.setFixedSize(bar.iconWidget.size())
+        icon.setContentsMargins(10, 10, 11, 11)
+        bar.hBoxLayout.replaceWidget(bar.iconWidget, icon)
+        bar.iconWidget.hide()
+        bar.iconWidget.deleteLater()
+        bar.iconWidget = icon
+        qconfig.themeColorChanged.connect(bar._onThemeChanged)
+        bar.show()
+        return bar
 
-    def setIcon(self, icon):
-        self._icon = icon
+    def _onThemeChanged(self):
         self.update()
+        self.iconWidget.update()
 
-    def paintEvent(self, e):
-        painter = QPainter(self)
-        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        rect = QRectF(self.rect())
-        if self.accent and isinstance(self._icon, InfoBarIcon):
-            # InfoBar 的 SVG 第一段路径是底圆，第二段是符号
-            self._icon.render(painter, rect, indexes=[0], fill=themeColor().name())
-        else:
-            drawIcon(self._icon, painter, rect)
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.icon == InfoBarIcon.INFORMATION and is_evernight():
+            # 浮层先由 Fluent 绘制不透明底板，渐变叠在其上，避免下方页面的文字透出。
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            painter.setBrush(hint_gradient(rect, True))
+            painter.drawRoundedRect(rect, 6, 6)
 
 
 class NoticeBar(QFrame):
@@ -51,7 +62,7 @@ class NoticeBar(QFrame):
     def __init__(self, icon=InfoBarIcon.INFORMATION, parent=None, *, closable=False, accent=False):
         super().__init__(parent)
         self._icon = icon
-        self.iconWidget = _NoticeIcon(icon, self, accent)
+        self.iconWidget = NoticeIcon(icon, self, accent=accent)
         self.titleLabel = StrongBodyLabel(self)
         self.titleLabel.hide()
         self.contentLabel = BodyLabel(self)

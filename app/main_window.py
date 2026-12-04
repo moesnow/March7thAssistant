@@ -12,7 +12,8 @@ from .common.accent import MARCH7TH_PINK, EVERNIGHT_RED, set_accent_color
 
 from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
-from qfluentwidgets import InfoBar, InfoBarIcon, InfoBarPosition, PrimaryPushButton, SystemTrayMenu, ToolTipFilter, ToolTipPosition
+from qfluentwidgets import InfoBarIcon, InfoBarPosition, PrimaryPushButton, SystemTrayMenu, ToolTipFilter, ToolTipPosition
+from app.components.notice_bar import InfoBar
 from app.tools.game_starter import GameStartStatus, GameLaunchThread
 
 from .overview_interface import OverviewInterface

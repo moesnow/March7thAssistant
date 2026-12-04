@@ -2,7 +2,8 @@ from PySide6.QtCore import Qt, Signal, QUrl, QThread
 from PySide6.QtGui import QIcon, QKeyEvent
 from PySide6.QtWidgets import QPushButton
 from PySide6.QtGui import QDesktopServices
-from qfluentwidgets import SettingCard, FluentIconBase, InfoBar, InfoBarPosition, SwitchButton, IndicatorPosition
+from qfluentwidgets import SettingCard, FluentIconBase, InfoBarPosition, SwitchButton, IndicatorPosition
+from app.components.notice_bar import InfoBar
 from .messagebox_custom import MessageBoxEdit, MessageBoxDate, MessageBoxInstance, MessageBoxInstanceChallengeCount, MessageBoxNotifyTemplate, MessageBoxTeam, MessageBoxFriends, MessageBoxPowerPlan, MessageBoxInstanceTeam
 from module.config import cfg
 from module.config.game_hotkeys import manual_game_hotkey
