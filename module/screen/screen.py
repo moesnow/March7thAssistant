@@ -16,6 +16,7 @@ from utils.logger.logger import Logger
 from typing import Optional
 from module.automation import auto
 from module.automation.input_base import input_deadline
+from module.game.adb_cloud import raise_if_cloud_floating_ball
 from module.game.adb_transport import AdbError
 from module.automation.background_input import GameWindowLost, InputInterrupted
 from module.config import cfg
@@ -289,6 +290,8 @@ class Screen(metaclass=SingletonMeta):
                 self.logger.debug("未识别出任何界面，请确保游戏画面干净")
                 if not autotry:
                     break
+                if touch and i == 1:
+                    raise_if_cloud_floating_ball(cfg, auto, logger=self.logger)
                 if i + 1 < max_retries:
                     delay = 0.5
                     if (deadline := input_deadline.get()) is not None:
@@ -530,6 +533,7 @@ class Screen(metaclass=SingletonMeta):
         """
         记录错误日志并抛出异常
         """
+        raise_if_cloud_floating_ball(cfg, auto, logger=self.logger, take_screenshot=True)
         self.logger.error(log_message)
         backend = get_control_backend(cfg)
         if backend == "local":

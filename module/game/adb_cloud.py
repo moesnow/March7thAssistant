@@ -5,13 +5,102 @@ import math
 import re
 import time
 
-from module.automation.input_base import observe_input_dispatch
+from module.automation.input_base import input_deadline, observe_input_dispatch
+from module.config.platform import get_control_backend, get_ui_profile
 from module.game.adb_cloud_progress import CloudQueueProgress
 from module.game.adb_transport import AdbError
 from module.localization import tr
 from module.logger import log
 from module.ocr import ocr
 from utils.pause import RunStopRequested, pause_ctl
+
+
+CLOUD_FLOATING_BALL_ERROR_CODE = "cloud_floating_ball"
+_CLOUD_FLOATING_BALL_EXCLUSIONS = (
+    "开始游戏", "云星穹铁道", "云·星穹铁道", "计费提示", "是否使用星云币时长",
+    "正在排队", "排队中", "退出排队", "请选择排队队列", "确认退出游戏",
+)
+_CLOUD_FLOATING_BALL_STRONG_WORDS = ("返回登录页面", "时长消耗中", "畅玩卡生效中", "畅玩卡无限畅玩中")
+_CLOUD_FLOATING_BALL_BILLING_WORDS = ("畅玩卡", "星云币时长", "免费时长")
+_CLOUD_SESSION_DURATION = re.compile(r"本次游戏[:：]?\d+(?:小时|分钟)")
+_CLOUD_NODE_LABEL = re.compile(r"节点\d+")
+_TRANSIENT_FRAME_ERRORS = frozenset({"frame_timeout", "frame_clock_unavailable"})
+
+
+def is_adb_cloud_mode(config):
+    """仅在 ADB / 安卓云·星穹铁道模式下返回 True。"""
+    try:
+        return get_control_backend(config) == "adb" and getattr(config, "adb_game_client", None) == "cloud"
+    except ValueError:
+        return False
+
+
+def cloud_floating_ball_error():
+    return AdbError(
+        CLOUD_FLOATING_BALL_ERROR_CODE,
+        tr("检测到云·星穹铁道悬浮球被触发并遮挡游戏界面，本次任务已中断。"
+           "请先在云·星穹铁道中手动将悬浮球移动到不遮挡任何按钮的位置后再重试"),
+    )
+
+
+def has_cloud_floating_ball_panel(rows):
+    """根据整屏 OCR 文本判断是否展开了云·星穹铁道悬浮球侧边栏。"""
+    if not rows:
+        return False
+    text = "\n".join(row.text if hasattr(row, "text") else re.sub(r"\s+", "", str(row)) for row in rows)
+    if not text or any(word in text for word in _CLOUD_FLOATING_BALL_EXCLUSIONS):
+        return False
+    if _CLOUD_SESSION_DURATION.search(text) or any(word in text for word in _CLOUD_FLOATING_BALL_STRONG_WORDS):
+        return True
+    billing_hits = sum(word in text for word in _CLOUD_FLOATING_BALL_BILLING_WORDS)
+    if billing_hits >= 2:
+        return True
+    return bool(_CLOUD_NODE_LABEL.search(text) and (billing_hits >= 1 or "通行证ID" in text))
+
+
+def is_cloud_floating_ball_open(image):
+    return has_cloud_floating_ball_panel(_read_text(image))
+
+
+def raise_if_cloud_floating_ball(config, auto_instance, *, logger=None, take_screenshot=False):
+    """在 ADB / 安卓云·星穹铁道模式下，若检测到悬浮球面板展开则记日志并立即中断。"""
+    if not is_adb_cloud_mode(config) or auto_instance is None:
+        return
+    pause_ctl.check_stop()
+    resolution = get_ui_profile(config).resolution
+    frame = getattr(auto_instance, "screenshot", None)
+    need_capture = take_screenshot or frame is None or getattr(frame, "size", None) != resolution
+    if need_capture:
+        deadline = input_deadline.get()
+        if deadline is None or time.monotonic() < deadline:
+            try:
+                captured = auto_instance.take_screenshot()
+            except RunStopRequested:
+                raise
+            except AdbError as error:
+                if not error.frame_only and error.code not in _TRANSIENT_FRAME_ERRORS:
+                    raise
+                log.debug(f"ADB 云悬浮球检测取帧失败：{error}")
+                captured = False
+            except Exception as error:
+                log.debug(f"ADB 云悬浮球检测取帧失败：{error}")
+                captured = False
+            if captured:
+                frame = getattr(auto_instance, "screenshot", None)
+    if frame is None or getattr(frame, "size", None) != resolution:
+        return
+    try:
+        detected = is_cloud_floating_ball_open(frame)
+    except RunStopRequested:
+        raise
+    except Exception as error:
+        log.debug(f"ADB 云悬浮球检测识别失败：{error}")
+        return
+    if not detected:
+        return
+    error = cloud_floating_ball_error()
+    (logger or log).error(str(error))
+    raise error
 
 
 @dataclass(frozen=True)

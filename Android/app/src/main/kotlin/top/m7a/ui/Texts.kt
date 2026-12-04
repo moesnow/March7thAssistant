@@ -244,6 +244,7 @@ internal fun errorInfo(
     "cloud_paid_time_disabled" -> ErrorInfo(R.string.error_cloud_paid_title, R.string.error_cloud_paid_advice, ErrorFix.SETTINGS)
     "cloud_queue_timeout" -> ErrorInfo(R.string.error_cloud_queue_title, R.string.error_cloud_queue_advice, ErrorFix.SETTINGS)
     "cloud_mobile_data_disabled" -> ErrorInfo(R.string.error_cloud_mobile_title, R.string.error_cloud_mobile_advice, ErrorFix.SETTINGS)
+    "cloud_floating_ball" -> ErrorInfo(R.string.error_cloud_floating_ball_title, R.string.error_cloud_floating_ball_advice, ErrorFix.NONE)
     "cloud_app_start_timeout", "cloud_time_unreadable", "cloud_app_input_unconfirmed" ->
         ErrorInfo(R.string.error_cloud_start_title, R.string.error_cloud_start_advice, ErrorFix.LOGS)
     "game_exited" -> ErrorInfo(R.string.error_game_exited_title, R.string.error_game_exited_advice, ErrorFix.LOGS)

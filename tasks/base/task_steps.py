@@ -2,8 +2,11 @@ from contextlib import contextmanager
 
 from module.accounts.errors import AccountError
 
+from module.automation import auto
 from module.automation.background_input import GameWindowLost, InputInterrupted
+from module.config import cfg
 from module.config.platform import ProfileAssetNotFoundError, TouchProfileInputError
+from module.game.adb_cloud import raise_if_cloud_floating_ball
 from module.game.adb_transport import AdbError
 from module.logger import log
 from module.screen import screen
@@ -32,6 +35,7 @@ def optional_reward(name):
             or (isinstance(error, AdbError) and error.code in ("frame_timeout", "frame_clock_unavailable"))
         ):
             raise
+        raise_if_cloud_floating_ball(cfg, auto, logger=log, take_screenshot=True)
         try:
             log.warning(f"{name}待核对：{error}")
         except Exception:
@@ -64,10 +68,12 @@ def run_steps(steps, on_step=None):
         try:
             done = action() is not False
             if not done:
+                raise_if_cloud_floating_ball(cfg, auto, logger=log, take_screenshot=True)
                 log.error(f"{name}未完成")
         except FATAL_GAME_ERRORS:
             raise
         except Exception as error:
+            raise_if_cloud_floating_ball(cfg, auto, logger=log, take_screenshot=True)
             done = False
             log.error(f"{name}失败：{error}")
         if done:

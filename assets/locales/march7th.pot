@@ -13325,3 +13325,11 @@ msgstr ""
 #: module/notification/results.py:25
 msgid "Windows 阻止了此通知，请检查系统通知设置中的通知开关"
 msgstr ""
+
+#: app/tools/adb_service.py:296
+msgid "运行过程中触发了云·星穹铁道的悬浮球，弹出的菜单遮挡了游戏界面。请先在设备上手动打开云·星穹铁道，将悬浮球移动到不遮挡任何按钮位置的区域后再重新运行。"
+msgstr ""
+
+#: module/game/adb_cloud.py:41
+msgid "检测到云·星穹铁道悬浮球被触发并遮挡游戏界面，本次任务已中断。请先在云·星穹铁道中手动将悬浮球移动到不遮挡任何按钮的位置后再重试"
+msgstr ""

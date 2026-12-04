@@ -21,6 +21,10 @@ class ErrorInfoTest {
         for (code in listOf("cloud_time_exhausted", "cloud_paid_time_disabled", "cloud_queue_timeout", "cloud_mobile_data_disabled")) {
             assertEquals(code, ErrorFix.SETTINGS, errorInfo(code)!!.fix)
         }
+        val floatingBall = checkNotNull(errorInfo("cloud_floating_ball"))
+        assertEquals(R.string.error_cloud_floating_ball_title, floatingBall.title)
+        assertEquals(R.string.error_cloud_floating_ball_advice, floatingBall.advice)
+        assertEquals(ErrorFix.NONE, floatingBall.fix)
         for (code in listOf("cloud_app_start_timeout", "cloud_time_unreadable", "cloud_app_input_unconfirmed")) {
             val info = errorInfo(code)!!
             assertEquals(code, R.string.error_cloud_start_title, info.title)

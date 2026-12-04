@@ -293,6 +293,8 @@ def error_guide(code, state=None):
         "cloud_app_start_timeout": tr("在设备上打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，然后重新运行。"),
         "cloud_app_input_unconfirmed": tr("云·星穹铁道的页面一直没有响应点按。在设备上打开它，关掉弹窗后重新运行。"),
         "cloud_mobile_data_disabled": tr("让设备连上 Wi-Fi 后重新运行。确定要用流量的话，在本页“云·星穹铁道”里打开“允许使用移动数据”。"),
+        "cloud_floating_ball": tr("运行过程中触发了云·星穹铁道的悬浮球，弹出的菜单遮挡了游戏界面。"
+                                  "请先在设备上手动打开云·星穹铁道，将悬浮球移动到不遮挡任何按钮位置的区域后再重新运行。"),
         "jar_not_found": tr("缺少设备端服务文件。请重新解压完整的程序包；"
                             "从源码运行时先在 Android 目录执行 gradlew :device-service:assemble。"),
         "service_busy": tr("设备正被另一个任务占用，或上一次运行还在收尾。"

@@ -34,7 +34,7 @@ private val reportedErrors = setOf(
     "disconnected", "timeout", "invalid_response", "frame_clock_unavailable", "frame_timeout", "virtual_display_black", "game_not_on_display",
     "template_missing", "task_failed", "runtime_error", "cleanup_pending", "interrupted",
     "game_client_other", "cloud_time_exhausted", "cloud_paid_time_disabled", "cloud_time_unreadable", "cloud_queue_timeout",
-    "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled",
+    "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled", "cloud_floating_ball",
 )
 private val reportedTimings = setOf("ocr_init_seconds", "device_service_seconds", "game_ready_seconds")
 

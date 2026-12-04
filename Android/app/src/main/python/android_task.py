@@ -340,7 +340,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
     for logger in loggers:
         logger.addHandler(handler)
     controller = session = ocr = restore_screenshot = None
-    configured = ocr_ready = False
+    configured = ocr_ready = game_ready = False
     # 认不出客户端时按云·星穹铁道多遮一块。
     cloud = True
 
@@ -434,6 +434,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         elapsed = time.monotonic() - started
         log.info(f"游戏画面就绪，用时 {elapsed:.1f} 秒")
         bridge.gameReady(round(elapsed * 1000))
+        game_ready = True
         if panel_off:
             result, _ = session.request("screen_power", on=False)
             bridge.panelChanged(result["panel_off"])
@@ -463,6 +464,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             step = SINGLE_STEPS[task]
             report_step(step, "started")
             succeeded = target(on_summary=keep_summary)
+            if succeeded is False and not bridge.isCancelled():
+                from module.automation import auto
+                from module.game.adb_cloud import raise_if_cloud_floating_ball
+                raise_if_cloud_floating_ball(cfg, auto, logger=log, take_screenshot=True)
             report_step(step, "failed" if succeeded is False else "succeeded", summary)
         if bridge.isCancelled():
             return "stopped"
@@ -477,6 +482,17 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
     except Exception as error:
         if bridge.isCancelled():
             return "stopped"
+        if game_ready and ocr_ready and cloud and not getattr(error, "code", None):
+            try:
+                from module.automation import auto
+                from module.game.adb_cloud import CLOUD_FLOATING_BALL_ERROR_CODE, raise_if_cloud_floating_ball
+                raise_if_cloud_floating_ball(cfg, auto, logger=log, take_screenshot=True)
+            except RunStopRequested:
+                log.info("任务已停止")
+                return "stopped"
+            except Exception as floating_error:
+                if getattr(floating_error, "code", None) == CLOUD_FLOATING_BALL_ERROR_CODE:
+                    error = floating_error
         if getattr(error, "code", None) == "disconnected":
             log.error(str(error))
         log.error(traceback.format_exc())

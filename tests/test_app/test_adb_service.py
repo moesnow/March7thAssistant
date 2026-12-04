@@ -272,7 +272,7 @@ def test_emulator_resolution_mismatch_depends_on_display_path(adb):
     "service_version", "protocol_mismatch", "emulator_input_unsupported", "desktop_task_unsupported",
     "inject_denied", "manual_action_required", "disconnected", "game_client", "cloud_time_exhausted",
     "cloud_paid_time_disabled", "cloud_time_unreadable", "cloud_queue_timeout", "cloud_queue_time_config",
-    "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled",
+    "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled", "cloud_floating_ball",
 ])
 def test_every_documented_error_code_has_its_own_guide(code):
     assert service.error_guide(code) != service.error_guide("not-a-known-code")

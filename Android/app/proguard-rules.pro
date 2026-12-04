@@ -21,6 +21,7 @@
     public void previewReady(int);
     public void displayReady(int);
     public void gameEvent(java.lang.String, int);
+    public void cloudState(java.lang.String, java.lang.String);
     public void gameReady(long);
     public void panelChanged(boolean);
     public void cleaning();

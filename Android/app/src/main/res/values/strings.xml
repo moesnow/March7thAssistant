@@ -571,6 +571,8 @@
     <string name="error_cloud_queue_advice">排队超过了设置里的最长排队时间，本轮已停止。可以错开高峰再开始，或在设置里调大「最长排队时间」。</string>
     <string name="error_cloud_mobile_title">正在使用移动数据</string>
     <string name="error_cloud_mobile_advice">云·星穹铁道提示正在用流量，本轮已停止。连上 Wi-Fi 后再开始；确定要用流量的话，在设置里打开「允许使用移动数据」。</string>
+    <string name="error_cloud_floating_ball_title">云游戏悬浮球被误触</string>
+    <string name="error_cloud_floating_ball_advice">运行过程中触发了云·星穹铁道的悬浮球，弹出的菜单遮挡了游戏界面。\n请先手动打开云·星穹铁道，将悬浮球移动到不遮挡任何按钮位置的区域，再回到小助手重新开始。</string>
     <string name="error_cloud_start_title">云·星穹铁道没能进入游戏</string>
     <string name="error_cloud_start_advice">打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，处理好后再开始。需要反馈时，请先点「上报问题」，把这一轮的记录发给我们。</string>
     <string name="error_game_exited_title">游戏已退出</string>

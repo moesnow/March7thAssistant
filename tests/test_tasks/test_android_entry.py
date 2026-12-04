@@ -1480,3 +1480,45 @@ def test_close_still_shuts_down_when_restoring_audio_fails(entry, monkeypatch):
     client.close.assert_called_once_with()
     # 恢复没有确认，下次打开 App 时还要再检查一遍音频。
     assert ("audioRecoveryPending", False) not in bridge.calls
+
+
+def test_proguard_keeps_every_bridge_method_called_from_python():
+    source = (ROOT / "Android/app/src/main/python/android_task.py").read_text(encoding="utf-8")
+    proguard = (ROOT / "Android/app/proguard-rules.pro").read_text(encoding="utf-8")
+    called = set(re.findall(r"\bbridge\.([A-Za-z_][A-Za-z0-9_]*)\s*\(", source))
+    assert "cloudState" in called
+    kept = set(re.findall(r"\bpublic\s+\S+\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", proguard))
+    missing = sorted(called - kept)
+    assert not missing, f"proguard-rules.pro 缺少 TaskRun 成员保留规则：{missing}"
+
+
+@pytest.mark.parametrize("outcome", ["false", "raise"])
+def test_single_cloud_task_failure_reports_cloud_floating_ball(entry, device, monkeypatch, outcome):
+    import module.automation
+    from module.game import adb_cloud
+
+    automation = module.automation.auto
+    frame = full_screen()
+
+    def capture(*args, **kwargs):
+        automation.screenshot = frame
+        return frame, (0, 0, 1280, 720), 1
+
+    monkeypatch.setattr(automation, "take_screenshot", capture)
+    monkeypatch.setattr(
+        adb_cloud.ocr,
+        "recognize_multi_lines",
+        Mock(return_value=[[[[20, 20], [200, 20], [200, 50], [20, 50]], ("本次游戏：0小时7分钟", 0.99)]]),
+    )
+
+    def daily(on_summary):
+        if outcome == "raise":
+            raise RuntimeError("未识别到左上角徽标中的当前活跃度")
+        return False
+
+    monkeypatch.setattr(rewards, "run_daily_training", daily)
+    bridge = Bridge()
+
+    assert start(entry, "DAILY", bridge, adb_game_client="cloud") == "cloud_floating_ball"
+    assert any(call[:2] == ("log", "ERROR") and "悬浮球" in call[2] for call in bridge.calls)
+
