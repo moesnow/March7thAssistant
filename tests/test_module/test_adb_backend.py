@@ -73,6 +73,9 @@ class FakeS1(socketserver.ThreadingTCPServer):
         self.hello_versions = []
         self.interactive = True
         self.launch_interactive = []
+        self.exit_diagnostics = {"status": "ok", "assessment": {"category": "unknown"}}
+        self.exit_diagnostics_error = None
+        self.exit_diagnostics_hook = None
 
     def event(self, name, **details):
         self.events.append(dict(event=name, event_seq=len(self.events) + 1, **details))
@@ -100,6 +103,11 @@ class FakeS1(socketserver.ThreadingTCPServer):
             return {}, b""
         if cmd == "events":
             return dict(events=self.events[header["after"]:], event_seq=len(self.events)), b""
+        if cmd == "game_exit_diagnostics":
+            if self.exit_diagnostics_hook is not None:
+                self.exit_diagnostics_hook()
+            return ({"error": self.exit_diagnostics_error} if self.exit_diagnostics_error
+                    else {"diagnostics": self.exit_diagnostics}), b""
         if cmd == "status":
             return dict(power=dict(interactive=self.interactive, keyguard_locked=False), watchdog=dict(pid=12, task={
                 "display_id": self.display_id, "visible": self.task_visible, "top_activity": self.top_activity,
@@ -255,6 +263,75 @@ def adb(s1, monkeypatch, tmp_path):
         yield controller, fake_adb
     finally:
         controller.close()
+
+
+@pytest.mark.parametrize("diagnostic_failure", [None, "denied", "disconnected", "invalid_response", "timeout"])
+def test_game_exit_collects_evidence_before_raising_without_replacing_the_original_failure(adb, s1, diagnostic_failure):
+    controller, _ = adb
+    s1.features.append("game_exit_diagnostics")
+    if diagnostic_failure in {"denied", "invalid_response", "timeout"}:
+        s1.exit_diagnostics_error = {"code": diagnostic_failure, "message": "diagnostic unavailable"}
+    elif diagnostic_failure == "disconnected":
+        s1.drop_command = "game_exit_diagnostics"
+    else:
+        # 本次只补诊断；即使复核表明误报，也保留现有停止行为，不再向游戏发送点击。
+        s1.exit_diagnostics = {"status": "ok", "assessment": {"category": "detection_false_positive"}}
+    controller.start_game_process()
+    observed = []
+    controller._on_event = observed.append
+    s1.event("game_exited", pid=12, observation={"pid": 12})
+    controller._last_event_poll = 0
+
+    with pytest.raises(transport.AdbError) as failure:
+        controller.send_input("tap", x=100, y=100)
+
+    assert failure.value.code == "game_exited"
+    event = next(event for event in observed if event["event"] == "game_exited")
+    if diagnostic_failure:
+        assert event["diagnostics"]["status"] == "unavailable"
+    else:
+        assert event["diagnostics"] == s1.exit_diagnostics
+    requests = [request for request in s1.requests if request["cmd"] == "game_exit_diagnostics"]
+    assert len(requests) == 1 and requests[0]["event_seq"] == 2 and requests[0]["timeout_ms"] == 1500
+    assert not any(request["cmd"] == "tap" for request in s1.requests)
+
+
+def test_old_services_keep_the_original_game_exit_behavior(adb, s1):
+    controller, _ = adb
+    controller.start_game_process()
+    s1.event("game_exited", pid=12)
+    controller._last_event_poll = 0
+    with pytest.raises(transport.AdbError) as failure:
+        controller.send_input("tap", x=100, y=100)
+    assert failure.value.code == "game_exited"
+    assert not any(request["cmd"] == "game_exit_diagnostics" for request in s1.requests)
+
+
+def test_game_exit_diagnostics_honor_user_stop_before_request(adb, s1, monkeypatch):
+    controller, _ = adb
+    s1.features.append("game_exit_diagnostics")
+    controller.start_game_process()
+    s1.event("game_exited", pid=12)
+    controller._last_event_poll = 0
+    monkeypatch.setattr(pause_ctl, "_enabled", True)
+    monkeypatch.setattr(pause_ctl, "_stop_requested", True)
+    with pytest.raises(RunStopRequested):
+        controller.send_input("tap", x=100, y=100)
+    assert not any(request["cmd"] in {"game_exit_diagnostics", "tap"} for request in s1.requests)
+
+
+def test_stop_arriving_during_game_exit_diagnostics_remains_a_user_stop(adb, s1, monkeypatch):
+    controller, _ = adb
+    s1.features.append("game_exit_diagnostics")
+    controller.start_game_process()
+    s1.event("game_exited", pid=12)
+    controller._last_event_poll = 0
+    monkeypatch.setattr(pause_ctl, "_enabled", True)
+    s1.exit_diagnostics_hook = lambda: monkeypatch.setattr(pause_ctl, "_stop_requested", True)
+    with pytest.raises(RunStopRequested):
+        controller.send_input("tap", x=100, y=100)
+    assert sum(request["cmd"] == "game_exit_diagnostics" for request in s1.requests) == 1
+    assert not any(request["cmd"] == "tap" for request in s1.requests)
 
 
 @pytest.mark.parametrize("client_name", ["cn", "cloud", "bilibili"])

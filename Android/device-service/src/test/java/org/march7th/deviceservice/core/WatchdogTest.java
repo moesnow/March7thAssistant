@@ -21,6 +21,47 @@ public class WatchdogTest {
     private static final int TARGET = 42;
 
     @Test
+    public void gameExitKeepsTheProcessIdentityAndTasksFromBeforeAndAtDetection() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(TARGET, PACKAGE + "/.Main");
+        platform.publishFrame();
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+        long lastSeen = platform.wallTimeMs();
+        platform.now += 500;
+        platform.runningPid = -1;
+        platform.task = null;
+        dog.poll();
+
+        JSONObject observation = platform.details("game_exited").getJSONObject("observation");
+        assertEquals(123, observation.getInt("pid"));
+        assertEquals(PACKAGE, observation.getString("package"));
+        assertEquals(lastSeen, observation.getLong("last_seen_time_ms"));
+        assertEquals("99", observation.getJSONObject("process_before").getString("start_ticks"));
+        assertEquals(TARGET, observation.getJSONObject("task_before").getInt("display_id"));
+        assertTrue(observation.isNull("task_at_detection"));
+        assertEquals(500, observation.getJSONObject("frame").getInt("age_ms"));
+        assertEquals(-1, dog.describe().getInt("pid"));
+        assertTrue(platform.events.contains("task_display_changed"));
+    }
+
+    @Test
+    public void failedFrameDiagnosticsCannotHideTheOriginalGameExit() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(TARGET, PACKAGE + "/.Main");
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+        platform.runningPid = -1;
+        platform.task = null;
+        platform.frameUnavailable = true;
+        dog.poll();
+        JSONObject observation = platform.details("game_exited").getJSONObject("observation");
+        assertEquals(123, observation.getInt("pid"));
+        assertTrue(observation.has("observation_error"));
+        assertEquals(-1, dog.describe().getInt("pid"));
+    }
+
+    @Test
     public void sdkExitCancelRequiresTheSameLiveSdkTaskAndKeepsOrdinaryInputBlocked() throws Exception {
         Fixture platform = new Fixture();
         platform.setTask(TARGET, SDK);
@@ -347,6 +388,8 @@ public class WatchdogTest {
         boolean sleepOnMove;
         boolean locked;
         boolean awake = true;
+        int runningPid = 123;
+        boolean frameUnavailable;
 
         Fixture() {
             frames.setActive(true);
@@ -390,12 +433,20 @@ public class WatchdogTest {
 
         @Override
         public String processName(int pid) {
-            return PACKAGE;
+            return pid == runningPid ? PACKAGE : null;
         }
 
         @Override
         public int findProcess(String packageName) {
-            return 123;
+            return runningPid;
+        }
+
+        @Override
+        public long wallTimeMs() { return now + 100_000; }
+
+        @Override
+        public JSONObject processIdentity(int pid) throws Exception {
+            return new JSONObject().put("pid", pid).put("name", PACKAGE).put("start_ticks", "99");
         }
 
         @Override
@@ -441,6 +492,7 @@ public class WatchdogTest {
 
         @Override
         public FrameSequencer.Frame latestFrame(int displayId) {
+            if (frameUnavailable) throw new IllegalStateException("frame reader released");
             return displayId == TARGET ? frames.current() : null;
         }
 

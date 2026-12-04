@@ -306,7 +306,14 @@ class _AppSession:
             level = "WARNING"
         else:
             level = "INFO"
-        self.bridge.log(int(time.time() * 1000), level, "DEVICE", f"ADB 看门狗 {name}：{event}", False)
+        diagnostics = event.get("diagnostics")
+        visible_event = {key: value for key, value in event.items() if key != "diagnostics"}
+        self.bridge.log(int(time.time() * 1000), level, "DEVICE", f"ADB 看门狗 {name}：{visible_event}", False)
+        if isinstance(diagnostics, dict):
+            # 独立写入诊断日志，原始系统记录及两次复核都随「上报问题」上传，不挤占可见日志。
+            for section, evidence in diagnostics.items():
+                self.bridge.log(int(time.time() * 1000), "DEBUG", "DEVICE",
+                                f"游戏退出诊断 {section}：{evidence}", False)
         if name == "watchdog_started":
             display = (event.get("task") or {}).get("display_id")
         elif name == "task_display_changed":

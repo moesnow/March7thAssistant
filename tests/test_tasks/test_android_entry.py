@@ -207,6 +207,24 @@ def test_cloud_progress_goes_to_the_app_without_a_watchdog_log(entry):
     assert bridge.calls == [("cloudState", "queue", "预计等待时间，10～20分钟")]
 
 
+def test_game_exit_evidence_is_written_to_report_diagnostics_and_keeps_the_error_event(entry):
+    bridge = Bridge()
+    session = entry._AppSession(Mock(closed=False), bridge)
+    evidence = {
+        "status": "ok", "assessment": {"category": "crash"},
+        "exit_history_checks": [{"records": [{"pid": 123, "reason": 5, "description": "native crash detail"}]}],
+        "process_checks": [{"proc": {"status": "unavailable", "error": "not found"}}],
+    }
+    session.record_event({"event": "game_exited", "pid": 123, "diagnostics": evidence})
+
+    visible = [call[2] for call in bridge.calls if call[:2] == ("log", "ERROR")]
+    diagnostics = [call[2] for call in bridge.calls if call[:2] == ("log", "DEBUG")]
+    assert len(visible) == 1 and "game_exited" in visible[0] and "native crash detail" not in visible[0]
+    assert any("native crash detail" in line for line in diagnostics)
+    assert any("process_checks" in line and "not found" in line for line in diagnostics)
+    assert ("gameEvent", "game_exited", -1) in bridge.calls
+
+
 def record(level, message, **extra):
     item = logging.LogRecord("test", level, __file__, 0, message, None, None)
     item.__dict__.update(extra)

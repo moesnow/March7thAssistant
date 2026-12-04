@@ -162,6 +162,8 @@ class AdbGameController(GameControllerBase):
 
     def _record_event(self, event):
         name = event["event"]
+        if name == "game_exited" and "game_exit_diagnostics" in self.service_features():
+            event = dict(event, diagnostics=self._game_exit_diagnostics(event))
         self._events.append(event)
         if name == "focus_recovery_needed":
             if event.get("reason") == "move_back":
@@ -206,6 +208,23 @@ class AdbGameController(GameControllerBase):
                 and self._game_display_id is not None):
             self._startup.saw_task = True
             self._startup.missing_since_ms = None
+
+    def _game_exit_diagnostics(self, event):
+        """只补充证据，不把诊断失败变成新的任务失败，也不根据推断继续发送输入。"""
+        pause_ctl.check_stop()
+        try:
+            response, _ = self._service.request("game_exit_diagnostics", event_seq=event["event_seq"],
+                                                timeout_ms=1500, timeout=2)
+            pause_ctl.check_stop()
+            diagnostics = response.get("diagnostics")
+            if not isinstance(diagnostics, dict):
+                raise ValueError("设备端没有返回游戏退出诊断")
+            return diagnostics
+        except RunStopRequested:
+            raise
+        except Exception as error:
+            pause_ctl.check_stop()
+            return {"status": "unavailable", "error": str(error)[:500]}
 
     def _poll_events(self, *, force=False, startup=False, frame_health=False, timeout=None):
         if not self._watching or (not force and time.monotonic() - self._last_event_poll < 0.35):

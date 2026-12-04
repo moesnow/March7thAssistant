@@ -84,6 +84,7 @@ public final class DeviceService implements Watchdog.Host {
     private volatile Watchdog watchdog;
     private final DisplayFocusRecovery focusRecovery = new DisplayFocusRecovery();
     private final SdkExitRecovery sdkExitRecovery = new SdkExitRecovery();
+    private final GameExitDiagnostics exitDiagnostics = new GameExitDiagnostics();
     private String lastLaunched; // displayLock
     private volatile boolean shutdownRequested;
     private volatile boolean closed;
@@ -138,6 +139,7 @@ public final class DeviceService implements Watchdog.Host {
         if (dog != null) {
             dog.stop();
         }
+        exitDiagnostics.close();
         injector.close();
         releaseDisplay();
         sideEffects.restoreAll();
@@ -191,6 +193,8 @@ public final class DeviceService implements Watchdog.Host {
                     return new Message(configureWatchdog(session, header));
                 case "events":
                     return new Message(events(session, header));
+                case "game_exit_diagnostics":
+                    return new Message(gameExitDiagnostics(header));
                 case "startup_evidence":
                     return new Message(startupEvidence(Message.ok(header)));
                 case "recover_display_focus":
@@ -259,7 +263,7 @@ public final class DeviceService implements Watchdog.Host {
                 FrameEncoder.RGBA, FrameEncoder.RGB, FrameEncoder.RGB_ZLIB, FrameEncoder.RGBA_ZLIB)));
         out.put("features", new JSONArray(java.util.Arrays.asList(
                 "screen_power", "mute", "stop_app", "events", "focus", "frame_after_ns", "keep_awake", "startup_snapshot",
-                "display_focus_recovery", "clipboard", "multiple_main_activities", "sdk_exit_recovery")));
+                "display_focus_recovery", "clipboard", "multiple_main_activities", "sdk_exit_recovery", "game_exit_diagnostics")));
         out.put("default_tap_ms", DEFAULT_TAP_MS);
         return out;
     }
@@ -959,6 +963,24 @@ public final class DeviceService implements Watchdog.Host {
             out.put("watchdog", new JSONObject().put("enabled", false));
         }
         return out;
+    }
+
+    private JSONObject gameExitDiagnostics(JSONObject request) throws Exception {
+        long sequence = request.getLong("event_seq");
+        JSONObject observation = null;
+        synchronized (eventLog) {
+            for (JSONObject event : eventLog) {
+                if (event.optLong("event_seq") == sequence && "game_exited".equals(event.optString("event"))) {
+                    observation = event.optJSONObject("observation");
+                    break;
+                }
+            }
+        }
+        if (observation == null) {
+            throw new CommandException(Protocol.E_BAD_REQUEST, "game exit event is no longer available");
+        }
+        int timeout = clamp(request.optInt("timeout_ms", 1500), 100, 1500);
+        return Message.ok(request).put("diagnostics", exitDiagnostics.collect(observation, timeout));
     }
 
     private JSONObject events(Session session, JSONObject request) throws JSONException {

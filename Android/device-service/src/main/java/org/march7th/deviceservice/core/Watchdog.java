@@ -127,6 +127,8 @@ final class Watchdog {
         boolean keyguardLocked() throws Exception;
         String processName(int pid);
         int findProcess(String packageName);
+        default long wallTimeMs() { return System.currentTimeMillis(); }
+        default JSONObject processIdentity(int pid) throws Exception { return new JSONObject(); }
         String inspectorMode();
         List<StackEntry> stacks() throws Exception;
         void move(int stackId, int displayId) throws Exception;
@@ -167,6 +169,11 @@ final class Watchdog {
         @Override
         public int findProcess(String packageName) {
             return SystemApis.findProcess(packageName);
+        }
+
+        @Override
+        public JSONObject processIdentity(int pid) throws JSONException {
+            return GameExitDiagnostics.readProcess(pid);
         }
 
         @Override
@@ -216,6 +223,8 @@ final class Watchdog {
     private boolean primed;
     private int pid = -1;
     private long lastProcessScan;
+    private long lastProcessSeenAt;
+    private JSONObject processIdentity;
     private StackEntry game;
     private long taskCheckedMs;
     private boolean interactive = true;
@@ -429,7 +438,10 @@ final class Watchdog {
     }
 
     private int trackProcess(boolean hasTask) {
+        // 用读取开始的时间；进程可能在读到名字后立即退出，不能把确认时间记到死亡之后。
+        long checkedAt = platform.wallTimeMs();
         if (pid > 0 && config.packageName.equals(platform.processName(pid))) {
+            lastProcessSeenAt = checkedAt;
             return pid;
         }
         // 全量扫描 /proc 比较贵：有任务或者刚丢失进程时每次都扫，否则两秒扫一次
@@ -438,7 +450,47 @@ final class Watchdog {
             return -1;
         }
         lastProcessScan = now;
-        return platform.findProcess(config.packageName);
+        int found = platform.findProcess(config.packageName);
+        if (found > 0) lastProcessSeenAt = checkedAt;
+        return found;
+    }
+
+    private JSONObject readProcessIdentity(int processPid) {
+        if (processPid <= 0) return null;
+        try {
+            return platform.processIdentity(processPid);
+        } catch (Exception e) {
+            return fields("pid", processPid, "status", "unavailable", "error", Logger.describe(e));
+        }
+    }
+
+    private JSONObject taskSnapshot(StackEntry entry) {
+        if (entry == null) return null;
+        return fields("stack_id", entry.stackId, "task_id", entry.taskIdOf(config.packageName),
+                "display_id", entry.displayId, "visible", entry.visible, "top_activity", entry.topActivity);
+    }
+
+    private JSONObject exitObservation(int previousPid, long lastSeen, StackEntry previous, StackEntry current, int found) {
+        JSONObject observation = fields("package", config.packageName, "pid", previousPid, "observed_pid", found,
+                "detected_time_ms", platform.wallTimeMs(), "last_seen_time_ms", lastSeen,
+                "process_before", processIdentity == null ? JSONObject.NULL : processIdentity);
+        try {
+            observation.put("task_before", previous == null ? JSONObject.NULL : taskSnapshot(previous));
+            observation.put("task_at_detection", current == null ? JSONObject.NULL : taskSnapshot(current));
+            observation.put("interactive", interactive).put("keyguard_locked", keyguardLocked);
+            observation.put("target_display_id", targetDisplay());
+            FrameSequencer.Frame frame = host.latestFrame(targetDisplay());
+            observation.put("frame", frame == null ? JSONObject.NULL
+                    : fields("seq", frame.seq, "age_ms", Math.max(0, platform.elapsedMs() - frame.acquiredMs)));
+        } catch (Exception e) {
+            // 现场采集失败也必须发出原来的 game_exited，不能在改了 pid 后只剩 watchdog_error。
+            try {
+                observation.put("observation_error", Logger.describe(e));
+            } catch (JSONException ignored) {
+                // 最小的 PID 和时间证据已经保存。
+            }
+        }
+        return observation;
     }
 
     private boolean isMain(StackEntry entry) {
@@ -454,6 +506,7 @@ final class Watchdog {
 
     void poll() throws Exception {
         StackEntry current = findGame(platform.stacks());
+        long previousSeenAt = lastProcessSeenAt;
         int currentPid = trackProcess(current != null);
         boolean nowInteractive = platform.interactive();
         boolean nowKeyguard = platform.keyguardLocked();
@@ -466,6 +519,7 @@ final class Watchdog {
                 game = current;
                 taskCheckedMs = now;
                 pid = currentPid;
+                processIdentity = readProcessIdentity(currentPid);
                 interactive = nowInteractive;
                 keyguardLocked = nowKeyguard;
                 everRunning = currentPid > 0;
@@ -499,8 +553,10 @@ final class Watchdog {
                 pid = currentPid;
             }
             if (previous > 0) {
-                emit("game_exited", fields("pid", previous));
+                emit("game_exited", fields("pid", previous,
+                        "observation", exitObservation(previous, previousSeenAt, previousGame, current, currentPid)));
             }
+            processIdentity = readProcessIdentity(currentPid);
             if (currentPid > 0) {
                 everRunning = true;
                 recoveryFailed = false;
