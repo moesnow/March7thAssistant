@@ -95,6 +95,8 @@ class PageHost(QObject):
 
     def refresh_visibility(self):
         visibility = Visibility.read(cfg)
+        if self.page_id == "power":
+            self.tpBeforeInstanceEnableCard.setEnabled(not visibility.touch)
         visible = frozenset(item.id for item in self._items if visibility.setting(item))
         if self._visible != visible:
             for item in self._items:

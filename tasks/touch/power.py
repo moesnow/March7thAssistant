@@ -359,6 +359,9 @@ def _check_popup(*, fatal_disconnect=False):
 
 
 def _heal_teams():
+    log.info("锚点恢复功能暂时禁用")
+    return
+
     screen.change_to("main", max_recursion=1)
     _tap(170, 173)
     time.sleep(0.8)

@@ -623,7 +623,7 @@ private fun PowerOptions(state: TaskState, catalog: Catalog, enabled: Boolean, a
             )
             SwitchRow(
                 tr(R.string.option_teleport), config.teleportFirst, { update(config.copy(teleportFirst = it)) },
-                summary = tr(R.string.option_teleport_summary), enabled = enabled,
+                summary = tr(R.string.option_teleport_summary), enabled = false,
             )
             SwitchRow(
                 tr(R.string.option_relic_cleanup), config.relicCleanup,
