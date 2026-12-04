@@ -400,7 +400,7 @@ class Frame:
         matches = {label.text for label in self.texts(area) if re.fullmatch(pattern, label.text, re.IGNORECASE)}
         return next(iter(matches)) if len(matches) == 1 else None
 
-    def read_local(self, area: Area, *, recognition_only=False) -> str | None:
+    def read_local(self, area: Area, *, recognition_only=False, all_lines=False) -> str | None:
         from module.ocr import ocr
 
         try:
@@ -411,6 +411,9 @@ class Frame:
                     return None
                 value, confidence = rows[0][1]
                 return normalized(value) if confidence >= 0.72 else None
+            if all_lines:
+                rows = ocr.recognize_multi_lines(crop) or ()
+                return "".join(normalized(value) for _, (value, confidence) in rows if confidence >= 0.55) or None
             result = ocr.recognize_single_line(crop)
             return normalized(result[0]) if result and result[1] >= 0.55 else None
         except Exception as error:
@@ -2040,9 +2043,10 @@ class Frame:
             return None
         # 提示的位置会随奇遇而变，且会与后台角色卡重叠。
         prompt = "点击空白处继续"
-        for area, recognition_only in ((PARTNER_REVEAL_CONTINUE, True),
-                                       (PARTNER_REVEAL_CONTINUE_WIDE, False)):
-            if self.read_local(area, recognition_only=recognition_only) == prompt:
+        for area, options in ((PARTNER_REVEAL_CONTINUE, {"recognition_only": True}),
+                              (PARTNER_REVEAL_CONTINUE_WIDE, {"all_lines": True})):
+            # 卡片可能遮住其余文字，保留关卡和奇遇标题的前置检查后只要求读到“白”。
+            if "白" in (self.read_local(area, **options) or ""):
                 left, top, right, bottom = area
                 return Label(prompt, ((left + right) // 2, (top + bottom) // 2))
         return None
