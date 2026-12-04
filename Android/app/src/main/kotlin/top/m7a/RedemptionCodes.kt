@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -12,9 +13,15 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 import javax.net.ssl.HttpsURLConnection
-import kotlin.coroutines.CoroutineContext
 
 /** 官网维护的兑换码列表，与电脑版 tasks.daily.redemption 读同一份、用同样的地址。 */
 internal object RedemptionCodeList {
@@ -30,21 +37,63 @@ internal object RedemptionCodeList {
     /** bundled 为 true 表示联网都没成功，用的是安装包自带的列表。 */
     class Latest(val codes: List<String>, val bundled: Boolean)
 
-    /** 依次尝试三个地址，用第一份能读出的列表；都失败时和电脑版一样改用安装包自带的列表。 */
-    suspend fun latest(context: Context): Latest = withContext(Dispatchers.IO) {
-        val deadline = now() + BUDGET_MS
-        for (url in URLS) {
-            ensureActive()
-            if (now() >= deadline) break
-            try {
-                return@withContext Latest(validCodes(download(url, deadline, coroutineContext), Instant.now()), bundled = false)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                // 换下一个地址，三个都失败时用安装包里的列表。
-            }
+    /** 和电脑版一样并发请求三个地址，采用第一份有效列表；都失败时读取安装包里的列表。 */
+    suspend fun latest(context: Context): Latest = latest(bundled = { bundled(context) })
+
+    internal suspend fun latest(
+        bundled: () -> String,
+        openConnection: (String) -> HttpsURLConnection = { URI(it).toURL().openConnection() as HttpsURLConnection },
+        budgetMs: Long = BUDGET_MS,
+    ): Latest = withContext(Dispatchers.IO) {
+        val context = coroutineContext
+        val deadline = now() + budgetMs
+        val stopped = AtomicBoolean()
+        val connections = ConcurrentHashMap.newKeySet<HttpsURLConnection>()
+        val executor = Executors.newFixedThreadPool(URLS.size)
+        val responses = ExecutorCompletionService<List<String>?>(executor)
+        val futures = mutableListOf<Future<List<String>?>>()
+
+        fun checkActive() {
+            context.ensureActive()
+            if (stopped.get()) throw CancellationException()
+            if (now() >= deadline) throw IOException("获取兑换码列表超时")
         }
-        Latest(validCodes(bundled(context), Instant.now()), bundled = true)
+
+        try {
+            for (url in URLS) {
+                futures += responses.submit(Callable {
+                    try {
+                        checkActive()
+                        val connection = openConnection(url)
+                        connections.add(connection)
+                        try {
+                            checkActive()
+                            validCodes(download(connection, deadline, ::checkActive), Instant.now()).also { checkActive() }
+                        } finally {
+                            runCatching { connection.disconnect() }
+                            connections.remove(connection)
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                })
+            }
+            for (attempt in URLS.indices) {
+                context.ensureActive()
+                val remaining = deadline - now()
+                if (remaining <= 0) break
+                val response = runInterruptible { responses.poll(remaining, TimeUnit.MILLISECONDS) } ?: break
+                val codes = response.get()
+                if (codes != null) return@withContext Latest(codes, bundled = false)
+            }
+        } finally {
+            stopped.set(true)
+            futures.forEach { it.cancel(true) }
+            executor.shutdownNow()
+            connections.forEach { runCatching { it.disconnect() } }
+        }
+        context.ensureActive()
+        Latest(validCodes(bundled(), Instant.now()), bundled = true)
     }
 
     /**
@@ -69,36 +118,30 @@ internal object RedemptionCodeList {
         .recoverCatching { LocalDateTime.parse(text).toInstant(ZoneOffset.UTC) }
         .getOrNull()
 
-    private fun download(url: String, deadline: Long, context: CoroutineContext): String {
+    private fun download(connection: HttpsURLConnection, deadline: Long, checkActive: () -> Unit): String {
         val remaining = deadline - now()
         if (remaining <= 0) throw IOException("获取兑换码列表超时")
-        val connection = URI(url).toURL().openConnection() as HttpsURLConnection
-        try {
-            connection.connectTimeout = minOf(5_000L, remaining).toInt()
-            connection.readTimeout = minOf(8_000L, remaining).toInt()
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "March7thAssistant-Android")
-            val status = connection.responseCode
-            if (status != 200) throw IOException("兑换码列表 HTTP $status")
-            // 和电脑版一样只收 JSON 和纯文本，代理出错时常返回网页。
-            val type = connection.contentType?.substringBefore(';')?.trim()?.lowercase()
-            if (type != null && type !in setOf("application/json", "text/plain")) throw IOException("兑换码列表类型 $type")
-            val body = ByteArrayOutputStream()
-            connection.inputStream.use { input ->
-                val buffer = ByteArray(16 * 1024)
-                while (true) {
-                    context.ensureActive()
-                    if (now() >= deadline) throw IOException("获取兑换码列表超时")
-                    val size = input.read(buffer)
-                    if (size < 0) break
-                    if (body.size() + size > MAX_BYTES) throw IOException("兑换码列表过大")
-                    body.write(buffer, 0, size)
-                }
+        connection.connectTimeout = minOf(5_000L, remaining).toInt()
+        connection.readTimeout = minOf(8_000L, remaining).toInt()
+        connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("User-Agent", "March7thAssistant-Android")
+        val status = connection.responseCode
+        if (status != 200) throw IOException("兑换码列表 HTTP $status")
+        // 和电脑版一样只收 JSON 和纯文本，代理出错时常返回网页。
+        val type = connection.contentType?.substringBefore(';')?.trim()?.lowercase()
+        if (type != null && type !in setOf("application/json", "text/plain")) throw IOException("兑换码列表类型 $type")
+        val body = ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                checkActive()
+                val size = input.read(buffer)
+                if (size < 0) break
+                if (body.size() + size > MAX_BYTES) throw IOException("兑换码列表过大")
+                body.write(buffer, 0, size)
             }
-            return body.toByteArray().decodeToString(throwOnInvalidSequence = true)
-        } finally {
-            connection.disconnect()
         }
+        return body.toByteArray().decodeToString(throwOnInvalidSequence = true)
     }
 
     private fun bundled(context: Context): String = ZipInputStream(context.assets.open("project.zip").buffered()).use { zip ->

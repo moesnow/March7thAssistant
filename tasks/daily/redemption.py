@@ -154,10 +154,10 @@ def load_codes_from_url(urls: list[str]) -> list[dict]:
 
         except (Timeout, ConnectionError, SSLError, TooManyRedirects) as e:
             if not stop_event.is_set():
-                log.warning(f"[{url}] 网络错误: {e}")
+                log.debug(f"[{url}] 网络错误: {e}")
         except Exception as e:
             if not stop_event.is_set():
-                log.warning(f"[{url}] 数据异常: {e}")
+                log.debug(f"[{url}] 数据异常: {e}")
 
         return None
 
