@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from time import monotonic
 from unittest.mock import Mock
 
 import pytest
@@ -36,6 +37,8 @@ class ExchangeUI:
         self.polls = self.input_polls = 0
 
     def find_element(self, target, kind, *args, **kwargs):
+        if isinstance(target, str) and target.endswith("confirm.png"):
+            return ((490, 447), (790, 493)) if self.page == "result" else None
         if isinstance(target, str) and target.endswith("clear.png"):
             # PC 内部 find_element 的多次截图在这里一并模拟。
             self.input_polls += kwargs.get("max_retries", 1)
@@ -81,6 +84,14 @@ class ExchangeUI:
         self.keys.append(key)
         self.page = "menu"
 
+    def click_element_with_pos(self, coordinates):
+        assert coordinates == ((490, 447), (790, 493))
+        return self.click_element("确认", "text")
+
+    def check_screen(self, target):
+        assert target == "menu"
+        return self.page == target
+
     def wait_for_screen_change(self, target):
         assert target == self.page == "menu"
 
@@ -95,7 +106,7 @@ def install(monkeypatch, backend, outcomes, **options):
     monkeypatch.setattr(redemption, "auto", ui)
     monkeypatch.setattr(redemption, "screen", ui)
     monkeypatch.setattr(redemption, "get_game_controller", lambda: game)
-    monkeypatch.setattr(redemption, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(redemption, "time", SimpleNamespace(sleep=lambda _: None, monotonic=monotonic))
     monkeypatch.setattr("tasks.reward.start_specific", mail)
     monkeypatch.setattr("tasks.touch.rewards.claim_mail", mail)
     return config, ui, game, mail
