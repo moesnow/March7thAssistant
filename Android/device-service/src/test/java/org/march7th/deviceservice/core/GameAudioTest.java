@@ -89,6 +89,20 @@ public class GameAudioTest {
         assertFalse(Files.exists(record()));
     }
 
+    @Test
+    public void skipsMuteSafelyWhenParentDirectoryIsMissing() throws Exception {
+        Path missingRoot = folder.getRoot().toPath().resolve("missing-tmp");
+        FakeAudio audio = new FakeAudio();
+        GameAudio service = new GameAudio(missingRoot.resolve("m7a-game-audio"), audio, audio);
+
+        IOException failure = assertThrows(IOException.class, () -> service.setMuted(PACKAGE, true));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("audio recovery directory unavailable"));
+        assertTrue(audio.appOpsWrites.isEmpty());
+        assertTrue(audio.playerWrites.isEmpty());
+        assertEquals("allow", service.setMuted(PACKAGE, false));
+        service.restorePending();
+    }
+
     private Path record() {
         return folder.getRoot().toPath().resolve(PACKAGE + ".state");
     }

@@ -89,7 +89,15 @@ static bool audio_record(const char *name) {
 
 static void prepare_service_files(const char *directory) {
     int parent = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (parent == -1) file_error(directory, ".", "open", errno);
+    if (parent == -1) {
+        if (errno == ENOENT) {
+            // 目录不存在时没有旧 Root 文件需要迁移，也不盲目以 Root 创建以免 SELinux 标签错配；
+            // 后续由降权后的 AppServer 走抽象套接字锁回退。
+            fprintf(stderr, "prepare service files: %s missing (ENOENT); skipping migration\n", directory);
+            return;
+        }
+        file_error(directory, ".", "open", errno);
+    }
     const char *locks[] = { "m7a-device-service.lock", "m7a-device-service.cleanup.lock" };
     for (size_t i = 0; i < sizeof(locks) / sizeof(locks[0]); i++) {
         int fd = open_for_shell(parent, directory, locks[i], false);

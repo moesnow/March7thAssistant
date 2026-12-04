@@ -146,7 +146,13 @@ public final class GameAudio {
     }
 
     private static void register(Path record, int uid, String original) throws IOException {
-        Files.createDirectories(record.getParent());
+        Path parent = record.getParent();
+        Path root = parent == null ? null : parent.getParent();
+        // shell 无权在 /data/local 下自建 /data/local/tmp；目录不可用时明确跳过静音，避免无恢复记录导致永久静音。
+        if (root != null && !Files.isDirectory(root)) {
+            throw new IOException("audio recovery directory unavailable: " + root + " does not exist");
+        }
+        Files.createDirectories(parent);
         Path staging = record.resolveSibling(record.getFileName() + ".new");
         ByteBuffer data = StandardCharsets.UTF_8.encode(uid + " " + original);
         try (FileChannel output = FileChannel.open(staging, StandardOpenOption.CREATE,

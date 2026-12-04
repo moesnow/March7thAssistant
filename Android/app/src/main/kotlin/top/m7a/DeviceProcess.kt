@@ -114,6 +114,11 @@ internal class DeviceProcess(
                         DeviceFailure("service_start", "设备服务文件权限处理失败")
                     )
                     !sending.get() -> false
+                    line.startsWith(AppServer.TRACE_PREFIX) -> {
+                        val detail = redact(line.removePrefix(AppServer.TRACE_PREFIX)).trim()
+                        if (detail.isNotEmpty()) trace("$method 设备端：$detail")
+                        false
+                    }
                     line == "M7A_APP_BUSY" -> port.complete(-1)
                     line.startsWith("M7A_APP_PORT ") -> port.complete(line.substringAfter(' ').toIntOrNull()?.takeIf { it in 1..65535 } ?: 0)
                     else -> false

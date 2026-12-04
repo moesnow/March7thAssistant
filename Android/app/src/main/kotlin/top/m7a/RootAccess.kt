@@ -26,6 +26,7 @@ internal class RootAccess(
         ProcessBuilder(it).redirectErrorStream(true).start()
     },
     private val warn: (String) -> Unit = { Log.w("M7ARoot", it) },
+    private val trace: (String) -> Unit = {},
 ) {
     @Volatile
     var permission = PermissionState.NOT_CHECKED
@@ -64,7 +65,11 @@ internal class RootAccess(
 
     fun open(apkPath: String, token: String, cancelled: () -> Boolean = { false }): DeviceLease {
         val shell = startShell(token)
-        return shell.open(token, startDeadline(), cancelled, start = { shell.writeLine(appServerCommand(apkPath)) }) {
+        return shell.open(
+            token, startDeadline(), cancelled,
+            start = { shell.writeLine(appServerCommand(apkPath)) },
+            trace = trace,
+        ) {
             permission = PermissionState.NOT_AUTHORIZED
             DeviceFailure("root_unavailable", "设备端未请求令牌")
         }

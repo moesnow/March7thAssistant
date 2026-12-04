@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class AppServer {
     public static final String BUSY = "service_busy";
     public static final String ROOT_STDIN_READY = "M7A_APP_STDIN_READY";
+    public static final String TRACE_PREFIX = "M7A_APP_TRACE ";
     private static final long START_TIMEOUT_NS = TimeUnit.SECONDS.toNanos(12);
 
     private final ServerSocket listener;
@@ -236,6 +237,12 @@ public final class AppServer {
             System.out.println(ROOT_STDIN_READY);
             System.out.flush();
             AppServer server = start(args[0], owner.readLine());
+            String lockFallback = Main.lockFallbackDiagnostic();
+            if (lockFallback != null && !lockFallback.isEmpty()) {
+                // DeviceProcess 会丢弃超过 512 字符的单行输出，这里预先收敛长度。
+                String line = lockFallback.length() <= 420 ? lockFallback : lockFallback.substring(0, 417) + "...";
+                System.out.println(TRACE_PREFIX + line);
+            }
             System.out.println("M7A_APP_PORT " + server.port());
             System.out.flush();
             new Thread(() -> {

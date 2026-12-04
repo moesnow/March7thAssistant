@@ -186,6 +186,26 @@ class RootAccessTest {
         assertTrue(failure.message.orEmpty().contains("audio restore failed"))
     }
 
+    @Test
+    fun forwardsDeviceTraceAfterTokenAndRedactsToken() {
+        val traces = mutableListOf<String>()
+        val process = FakeSu { line ->
+            if (lines.size == 1) {
+                emit("${AppServer.TRACE_PREFIX}ignored before ready", AppServer.ROOT_STDIN_READY)
+            } else {
+                emit("${AppServer.TRACE_PREFIX}instance lock fell back ($TOKEN)", "M7A_APP_PORT 4321")
+            }
+        }
+        val access = RootAccess(LAUNCHER, startProcess = { process }, warn = {}, trace = { synchronized(traces) { traces.add(it) } })
+        access.open(APK, TOKEN).use { lease ->
+            assertEquals(4321, lease.port)
+        }
+        assertFalse(traces.any { it.contains("ignored before ready") })
+        val fallback = traces.firstOrNull { it.contains("instance lock fell back") }
+        assertTrue(traces.toString(), fallback != null && fallback.contains("[已脱敏]"))
+        assertFalse(fallback.orEmpty().contains(TOKEN))
+    }
+
     private fun rootAccess(process: FakeSu) = RootAccess(LAUNCHER, startProcess = { argv ->
         assertEquals(listOf("su", "0"), argv)
         process

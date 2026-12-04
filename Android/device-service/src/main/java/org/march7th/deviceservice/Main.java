@@ -9,15 +9,22 @@ import org.march7th.deviceservice.protocol.Handshake;
 import org.march7th.deviceservice.protocol.Protocol;
 import org.march7th.deviceservice.transport.LocalSocketServer;
 
+import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 /**
  * 桌面 ADB 模式的入口：
@@ -31,7 +38,6 @@ import java.util.Set;
  */
 public final class Main {
     static final String PROCESS_NAME = "m7a-device-service";
-    private static final String LOCK_FILE = "/data/local/tmp/m7a-device-service.lock";
     private static final long HANDOFF_TIMEOUT_NS = 5_000_000_000L;
 
     private static final int EXIT_USAGE = 2;
@@ -39,9 +45,10 @@ public final class Main {
     private static final int EXIT_BIND_FAILED = 4;
     private static final int EXIT_INIT_FAILED = 5;
 
-    // 进程存活期间一直持有，退出时由系统释放
+    // 进程存活期间一直持有，退出时由系统释放（文件锁或抽象套接字锁）
     @SuppressWarnings("unused")
-    private static FileLock instanceLock;
+    private static Closeable instanceLock;
+    private static volatile String lockFallbackDiagnostic;
 
     private Main() {
     }
@@ -207,33 +214,88 @@ public final class Main {
         }
     }
 
+    static final class LockAcquisition {
+        final Closeable lock;
+        final String fallbackDiagnostic;
+
+        private LockAcquisition(Closeable lock, String fallbackDiagnostic) {
+            this.lock = lock;
+            this.fallbackDiagnostic = fallbackDiagnostic;
+        }
+
+        static LockAcquisition busy() {
+            return new LockAcquisition(null, null);
+        }
+
+        static LockAcquisition acquired(Closeable lock, String fallbackDiagnostic) {
+            return new LockAcquisition(lock, fallbackDiagnostic);
+        }
+    }
+
+    static String lockFallbackDiagnostic() {
+        return lockFallbackDiagnostic;
+    }
+
     /**
      * 实例锁阻止多个主进程并发工作。主进程退出后，还要等持有善后锁的子进程完成在途写入和恢复。
      */
     static boolean acquireInstanceLock(boolean replace) throws IOException, InterruptedException {
-        RandomAccessFile handle = new RandomAccessFile(LOCK_FILE, "rw");
+        LockAcquisition result = acquireInstanceLockHandle(
+                ServiceLocks.INSTANCE_LOCK_PATH, CleanupHandoff.LOCK_PATH, replace,
+                Process.myPid(), Process::killProcess, null, Logger::w);
+        if (result.lock == null) {
+            lockFallbackDiagnostic = null;
+            return false;
+        }
+        instanceLock = result.lock;
+        lockFallbackDiagnostic = result.fallbackDiagnostic;
+        return true;
+    }
+
+    static LockAcquisition acquireInstanceLockHandle(Path lockPath, Path cleanupLockPath, boolean replace,
+                                                     int myPid, IntConsumer killProcess,
+                                                     ServiceLocks.Platform platform, Consumer<String> warn)
+            throws IOException, InterruptedException {
+        FileChannel handle;
+        try {
+            handle = FileChannel.open(lockPath,
+                    StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        } catch (IOException openError) {
+            ServiceLocks.Platform active = platform != null ? platform : ServiceLocks.androidPlatform();
+            String paths = ServiceLocks.describePaths(lockPath, openError, active);
+            if (!ServiceLocks.canFallbackToAbstractSocket(lockPath, openError, active)) {
+                warn.accept("cannot open instance lock (" + paths + ")");
+                throw openError;
+            }
+            String diagnostic = "instance lock fell back to abstract socket (" + paths + ")";
+            warn.accept(diagnostic);
+            return acquireAbstractInstanceLock(replace, active, openError, diagnostic, warn);
+        }
         boolean retained = false;
         try {
-            FileLock lock = handle.getChannel().tryLock();
+            FileLock lock = tryLockChannel(handle);
+            if (lock == null && !replace) {
+                return LockAcquisition.busy();
+            }
             String[] owner = readOwner(handle);
             boolean guarded = owner.length == 2 && Cleanup.HANDOFF_VERSION.equals(owner[1]);
             if (lock == null) {
                 int pid = readPid(owner[0]);
-                if (!replace || pid <= 0 || !PROCESS_NAME.equals(processName(pid))) {
-                    return false;
+                if (pid <= 0 || !PROCESS_NAME.equals(processName(pid))) {
+                    return LockAcquisition.busy();
                 }
                 if (!guarded) {
-                    Logger.w("previous instance does not support safe replacement; shut it down first");
-                    return false;
+                    warn.accept("previous instance does not support safe replacement; shut it down first");
+                    return LockAcquisition.busy();
                 }
                 Logger.i("replacing running instance pid " + pid);
-                Process.killProcess(pid);
+                killProcess.accept(pid);
                 long deadline = System.nanoTime() + HANDOFF_TIMEOUT_NS;
                 while (lock == null && CleanupHandoff.pauseUntil(deadline)) {
-                    lock = handle.getChannel().tryLock();
+                    lock = tryLockChannel(handle);
                 }
                 if (lock == null) {
-                    return false;
+                    return LockAcquisition.busy();
                 }
             }
             long deadline = System.nanoTime() + (replace ? HANDOFF_TIMEOUT_NS : 0);
@@ -241,21 +303,28 @@ public final class Main {
             if (!guarded && readPid(owner[0]) > 0) {
                 while (legacyCleanupRunning()) {
                     if (!CleanupHandoff.pauseUntil(deadline)) {
-                        Logger.w("previous legacy cleanup is still running");
-                        return false;
+                        warn.accept("previous legacy cleanup is still running");
+                        return LockAcquisition.busy();
                     }
                 }
             }
-            if (!CleanupHandoff.awaitIdle(CleanupHandoff.LOCK_PATH, deadline)) {
-                Logger.w("previous cleanup is still running");
-                return false;
+            if (!CleanupHandoff.awaitIdle(cleanupLockPath, deadline, platform, warn)) {
+                warn.accept("previous cleanup is still running");
+                return LockAcquisition.busy();
             }
-            handle.setLength(0);
-            handle.seek(0);
-            handle.write((Process.myPid() + "\n" + Cleanup.HANDOFF_VERSION + "\n").getBytes(StandardCharsets.UTF_8));
-            instanceLock = lock;
+            writeOwner(handle, myPid);
+            final FileLock heldLock = lock;
+            Closeable leased = () -> {
+                try {
+                    if (heldLock.isValid()) {
+                        heldLock.release();
+                    }
+                } finally {
+                    handle.close();
+                }
+            };
             retained = true;
-            return true;
+            return LockAcquisition.acquired(leased, null);
         } finally {
             if (!retained) {
                 handle.close();
@@ -263,11 +332,59 @@ public final class Main {
         }
     }
 
-    private static String[] readOwner(RandomAccessFile handle) throws IOException {
-        byte[] buffer = new byte[64];
-        handle.seek(0);
+    private static LockAcquisition acquireAbstractInstanceLock(boolean replace, ServiceLocks.Platform platform,
+                                                               IOException openError, String diagnostic,
+                                                               Consumer<String> warn)
+            throws IOException, InterruptedException {
+        Closeable socketLock;
+        try {
+            socketLock = platform.bindAbstractSocket(ServiceLocks.INSTANCE_SOCKET_NAME);
+        } catch (IOException bindError) {
+            if (ServiceLocks.isAddressInUse(bindError, platform)) {
+                return LockAcquisition.busy();
+            }
+            bindError.addSuppressed(openError);
+            throw bindError;
+        }
+        boolean retained = false;
+        try {
+            long deadline = System.nanoTime() + (replace ? HANDOFF_TIMEOUT_NS : 0);
+            if (!CleanupHandoff.awaitIdleAbstract(ServiceLocks.CLEANUP_SOCKET_NAME, deadline, platform, openError)) {
+                warn.accept("previous cleanup is still running");
+                return LockAcquisition.busy();
+            }
+            retained = true;
+            return LockAcquisition.acquired(socketLock, diagnostic);
+        } finally {
+            if (!retained) {
+                socketLock.close();
+            }
+        }
+    }
+
+    private static FileLock tryLockChannel(FileChannel channel) throws IOException {
+        try {
+            return channel.tryLock();
+        } catch (OverlappingFileLockException e) {
+            return null;
+        }
+    }
+
+    private static void writeOwner(FileChannel channel, int pid) throws IOException {
+        byte[] data = (pid + "\n" + Cleanup.HANDOFF_VERSION + "\n").getBytes(StandardCharsets.UTF_8);
+        channel.truncate(0);
+        channel.position(0);
+        ByteBuffer buffer = ByteBuffer.wrap(data);
+        while (buffer.hasRemaining()) {
+            channel.write(buffer);
+        }
+    }
+
+    private static String[] readOwner(FileChannel handle) throws IOException {
+        ByteBuffer buffer = ByteBuffer.allocate(64);
+        handle.position(0);
         int n = handle.read(buffer);
-        return n <= 0 ? new String[] {""} : new String(buffer, 0, n, StandardCharsets.UTF_8).trim().split("\n");
+        return n <= 0 ? new String[] {""} : new String(buffer.array(), 0, n, StandardCharsets.UTF_8).trim().split("\n");
     }
 
     private static int readPid(String value) {

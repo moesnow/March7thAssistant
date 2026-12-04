@@ -56,7 +56,7 @@ internal val Context.deviceServiceLauncher: File
     get() = File(applicationInfo.nativeLibraryDir, "libm7a_launcher.so")
 
 internal class DeviceAccess(private val context: Context, trace: (String) -> Unit) {
-    private val root = RootAccess(context.deviceServiceLauncher)
+    private val root = RootAccess(context.deviceServiceLauncher, trace = trace)
     private val shizuku = ShizukuAccess({ audio -> startShizukuProcess(context, audio, trace) }, trace)
 
     fun state(privilege: Privilege): PermissionState {

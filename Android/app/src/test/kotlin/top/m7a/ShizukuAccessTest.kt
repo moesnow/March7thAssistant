@@ -202,4 +202,18 @@ class ShizukuAccessTest {
             access.open("next").close()
         }
     }
+
+    @Test
+    fun forwardsDeviceTraceAfterTokenWithRedaction() {
+        val traces = mutableListOf<String>()
+        val access = ShizukuAccess({ child("trace") }, { synchronized(traces) { traces.add(it) } })
+        access.open(token).use { lease ->
+            assertEquals(4321, lease.port)
+        }
+        assertFalse(traces.any { it.contains("premature before ready") })
+        val fallback = traces.firstOrNull { it.contains("instance lock fell back") }
+        assertNotNull(traces.toString(), fallback)
+        assertTrue(fallback.orEmpty(), fallback.orEmpty().contains("[已脱敏]"))
+        assertFalse(fallback.orEmpty().contains(token))
+    }
 }

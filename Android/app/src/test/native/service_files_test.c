@@ -16,14 +16,18 @@ static void wait_exit(pid_t child, int expected) {
     assert(WIFEXITED(status) && WEXITSTATUS(status) == expected);
 }
 
-static pid_t prepare(void) {
+static pid_t prepare_dir(const char *dir) {
     pid_t child = fork();
     assert(child >= 0);
     if (!child) {
-        prepare_service_files(".");
+        prepare_service_files(dir);
         _exit(0);
     }
     return child;
+}
+
+static pid_t prepare(void) {
+    return prepare_dir(".");
 }
 
 static struct stat metadata(const char *name) {
@@ -80,6 +84,14 @@ int main(void) {
     umask(0);
     wait_exit(prepare(), 0);
     assert(access(primary, F_OK) == -1 && errno == ENOENT);
+    // 锁目录不存在时应跳过迁移，不能拦截后续抽象套接字回退；但符号链接或非目录仍必须拒绝。
+    wait_exit(prepare_dir("missing-tmp"), 0);
+    assert(symlink("missing-target", "dangling-tmp") == 0);
+    wait_exit(prepare_dir("dangling-tmp"), 1);
+    assert(unlink("dangling-tmp") == 0);
+    write_legacy("file-as-tmp", 0600);
+    wait_exit(prepare_dir("file-as-tmp"), 1);
+    assert(unlink("file-as-tmp") == 0);
 
     assert(mkdir(audio, 0700) == 0);
     const char *paths[] = {primary, cleanup, audio, state, staging};
