@@ -44,3 +44,33 @@ def test_detection_failure_returns_nonzero_exit_code(monkeypatch):
 
     assert error.value.code == 1
     start_updater.assert_not_called()
+
+
+def test_cli_update_launches_updater_with_long_path(tmp_path, monkeypatch):
+    import sys
+    from module.update.extractor import to_windows_long_path
+    from module.update.version_check import UpdateInfo
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "March7th Updater.exe").write_bytes(b"")
+    info = UpdateInfo(
+        source="GitHub",
+        url="https://example.com/pkg.7z",
+        file_name="pkg.7z",
+        version="v9.9.9",
+        sha256="a" * 64,
+    )
+    monkeypatch.setattr(app_update, "check_for_update", Mock(return_value=info))
+    popen = Mock()
+    monkeypatch.setattr(app_update.subprocess, "Popen", popen)
+
+    with pytest.raises(SystemExit) as error:
+        app_update.start()
+
+    assert error.value.code == 0
+    popen.assert_called_once()
+    launched = popen.call_args.args[0]
+    expected = to_windows_long_path(str(tmp_path / "March7th Updater.exe"))
+    assert launched[0] == expected
+    if sys.platform == "win32":
+        assert launched[0].startswith("\\\\?\\")

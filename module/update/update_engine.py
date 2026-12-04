@@ -23,8 +23,17 @@ from utils import paths
 from module.localization import tr
 from module.logger import log
 from module.update.downloader import Downloader, DownloadError, format_size
-from module.update.extractor import extract as extract_archive
+from module.update.extractor import (
+    extract as extract_archive,
+    strip_windows_long_path,
+    to_windows_long_path,
+)
 from module.update.version_check import UpdateInfo, check_for_update
+
+
+def _resolve_clean_path(path: str | Path) -> Path:
+    """在支持 Windows 长路径的前提下规范化并解析符号链接，返回不带 ``\\\\?\\`` 前缀的 Path。"""
+    return Path(strip_windows_long_path(os.path.realpath(to_windows_long_path(str(path)))))
 
 
 FILE_COMPARE_CHUNK_SIZE = 64 * 1024
@@ -138,7 +147,7 @@ class UpdateEngine:
 
         # 路径
         self.temp_path = os.path.abspath(paths.cache_dir())
-        os.makedirs(self.temp_path, exist_ok=True)
+        os.makedirs(to_windows_long_path(self.temp_path), exist_ok=True)
         self.cover_folder_path = os.path.abspath("./")
         self.exe_path = os.path.abspath("./assets/binary/7za.exe")
         self.aria2_path = os.path.abspath("./assets/binary/aria2c.exe")
@@ -425,11 +434,11 @@ class UpdateEngine:
         self._check_cancelled()
         self._emit_progress(UpdateStage.CLEANUP, tr("正在清理临时文件..."), indeterminate=True)
 
-        if self.download_file_path and os.path.exists(self.download_file_path):
+        if self.download_file_path and os.path.exists(to_windows_long_path(self.download_file_path)):
             self._check_cancelled()
             self._check_staging_path(self.download_file_path)
             self._remove_cleanup_file(self.download_file_path)
-        if self.extract_folder_path and os.path.exists(self.extract_folder_path):
+        if self.extract_folder_path and os.path.exists(to_windows_long_path(self.extract_folder_path)):
             self._check_cancelled()
             self._check_staging_path(self.extract_folder_path)
             self._remove_cleanup_tree(self.extract_folder_path)
@@ -443,7 +452,7 @@ class UpdateEngine:
         self._check_cancelled()
         self._emit_progress(UpdateStage.LAUNCH, tr("正在启动新版本..."), indeterminate=True)
 
-        launcher = os.path.abspath("./March7th Launcher.exe")
+        launcher = to_windows_long_path(os.path.abspath("./March7th Launcher.exe"))
         env = build_independent_process_env()
         # 主程序需要写配置，不能继承更新器的只读角色；仅修改子进程环境。
         env.pop("MARCH7TH_CONFIG_READONLY", None)
@@ -515,15 +524,16 @@ class UpdateEngine:
 
     def _get_self_path(self) -> str | None:
         try:
-            return os.path.normcase(os.path.normpath(os.path.abspath(sys.argv[0])))
+            clean_self = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
+            return os.path.normcase(os.path.normpath(clean_self))
         except Exception:
             return None
 
     def _protected_data(self):
-        install = Path(self.cover_folder_path).resolve()
-        storage = paths.layout().storage.resolve()
-        roots = {(install / paths.USERDATA).resolve(), (install / paths.LEGACY_GACHA).resolve(),
-                 (install / paths.legacy_name(paths.OLD_GACHA)).resolve()}
+        install = _resolve_clean_path(self.cover_folder_path)
+        storage = _resolve_clean_path(paths.layout().storage)
+        roots = {_resolve_clean_path(install / paths.USERDATA), _resolve_clean_path(install / paths.LEGACY_GACHA),
+                 _resolve_clean_path(install / paths.legacy_name(paths.OLD_GACHA))}
         if storage != install:
             roots.add(storage)
         else:
@@ -532,36 +542,40 @@ class UpdateEngine:
         return roots
 
     def _check_staging_path(self, path):
-        candidate = Path(path).resolve()
-        cache = Path(self.temp_path).resolve()
+        candidate = _resolve_clean_path(path)
+        cache = _resolve_clean_path(self.temp_path)
         if candidate != cache and candidate.is_relative_to(cache):
             return
-        install = Path(self.cover_folder_path).resolve()
+        install = _resolve_clean_path(self.cover_folder_path)
         protected = self._protected_data() | {cache}
         if candidate == install or any(p.is_relative_to(candidate) or candidate.is_relative_to(p) for p in protected):
             raise UpdateError(tr("更新临时路径与用户数据目录重叠：{path}").format(path=path))
 
     def _get_files_to_overwrite(self) -> list[tuple[str, str]]:
         items = []
-        if not self.extract_folder_path or not os.path.isdir(self.extract_folder_path):
+        if not self.extract_folder_path:
+            return items
+        walk_root = to_windows_long_path(self.extract_folder_path)
+        if not os.path.isdir(walk_root):
             return items
         self._check_staging_path(self.extract_folder_path)
         protected = self._protected_data()
-        staging = Path(self.extract_folder_path).resolve()
-        for root, directories, files in os.walk(self.extract_folder_path):
-            if root == self.extract_folder_path:
+        staging = _resolve_clean_path(self.extract_folder_path)
+        for root, directories, files in os.walk(walk_root):
+            if root == walk_root:
                 directories[:] = [d for d in directories if d.casefold() != paths.USERDATA]
             for fname in files:
-                src = os.path.join(root, fname)
-                if not Path(src).resolve().is_relative_to(staging):
+                src_fs = os.path.join(root, fname)
+                if not _resolve_clean_path(src_fs).is_relative_to(staging):
                     continue
-                rel = os.path.relpath(src, self.extract_folder_path)
+                rel = os.path.relpath(src_fs, walk_root)
+                src = os.path.join(self.extract_folder_path, rel)
                 dest = os.path.join(self.cover_folder_path, rel)
                 relative = Path(rel).as_posix().casefold()
                 if (any(relative == key or relative.startswith(key + "/") for key in USER_DATA_MARKERS)
                         or paths.is_extra_backup(f"{paths.GACHA}/{relative}")):
                     continue
-                resolved = Path(dest).resolve()
+                resolved = _resolve_clean_path(dest)
                 if any(resolved.is_relative_to(directory) for directory in protected):
                     continue
                 items.append((src, dest))
@@ -594,7 +608,7 @@ class UpdateEngine:
             norm_dest = os.path.normcase(os.path.normpath(os.path.abspath(dest)))
             if self_path and norm_dest == self_path:
                 continue
-            if os.path.exists(dest) and self._is_file_locked(dest):
+            if os.path.exists(to_windows_long_path(dest)) and self._is_file_locked(dest):
                 locked.append(str(dest))
         return locked
 
@@ -607,12 +621,14 @@ class UpdateEngine:
         return changed
 
     def _needs_overwrite(self, src: str, dest: str) -> bool:
-        if not os.path.exists(dest):
+        src_fs = to_windows_long_path(src)
+        dest_fs = to_windows_long_path(dest)
+        if not os.path.exists(dest_fs):
             return True
 
         try:
-            src_stat = os.stat(src)
-            dest_stat = os.stat(dest)
+            src_stat = os.stat(src_fs)
+            dest_stat = os.stat(dest_fs)
         except OSError:
             return True
 
@@ -630,8 +646,8 @@ class UpdateEngine:
         chunk_size: int = FILE_COMPARE_CHUNK_SIZE,
     ) -> bool:
         try:
-            with open(src, "rb", buffering=chunk_size) as src_file, open(
-                dest, "rb", buffering=chunk_size
+            with open(to_windows_long_path(src), "rb", buffering=chunk_size) as src_file, open(
+                to_windows_long_path(dest), "rb", buffering=chunk_size
             ) as dest_file:
                 while True:
                     src_chunk = src_file.read(chunk_size)
@@ -665,24 +681,28 @@ class UpdateEngine:
         parent = os.path.dirname(path)
         if not parent or parent in created_dirs:
             return
-        os.makedirs(parent, exist_ok=True)
+        os.makedirs(to_windows_long_path(parent), exist_ok=True)
         created_dirs.add(parent)
 
     def _replace_or_copy(self, src: str, dest: str):
+        src_fs = to_windows_long_path(src)
+        dest_fs = to_windows_long_path(dest)
         if self._is_same_drive(src, dest):
             try:
-                os.replace(src, dest)
+                os.replace(src_fs, dest_fs)
                 return
             except OSError as e:
                 # 目标被其他进程占用时 os.replace 会失败，退化为 copy2（非原子）。
                 # config.yaml 等用户文件若走到这里，写入中途被中断就会截断。
                 self._log("warning", f"覆盖文件 os.replace 失败（errno={getattr(e, 'winerror', None) or e.errno}），"
                                      f"退化为复制（非原子）: {os.path.abspath(dest)}\n{traceback.format_exc()}")
-        shutil.copy2(src, dest)
+        shutil.copy2(src_fs, dest_fs)
 
     def _is_same_drive(self, src: str, dest: str) -> bool:
-        src_drive = os.path.normcase(os.path.splitdrive(os.path.abspath(src))[0])
-        dest_drive = os.path.normcase(os.path.splitdrive(os.path.abspath(dest))[0])
+        src_clean = strip_windows_long_path(os.path.abspath(strip_windows_long_path(src)))
+        dest_clean = strip_windows_long_path(os.path.abspath(strip_windows_long_path(dest)))
+        src_drive = os.path.normcase(os.path.splitdrive(src_clean)[0])
+        dest_drive = os.path.normcase(os.path.splitdrive(dest_clean)[0])
         return src_drive == dest_drive
 
     def _should_emit_cover_progress(self, completed: int, last_emitted: int, total: int) -> bool:
@@ -693,12 +713,12 @@ class UpdateEngine:
 
     def _remove_cleanup_file(self, path: str):
         try:
-            os.remove(path)
+            os.remove(to_windows_long_path(path))
         except FileNotFoundError:
             return
         except OSError as e:
             if self._is_file_locked(path):
-                raise UpdateBlockedError(tr("临时文件被占用，无法清理"), [path]) from e
+                raise UpdateBlockedError(tr("临时文件被占用，无法清理"), [strip_windows_long_path(path)]) from e
             raise
 
     def _remove_cleanup_tree(self, folder: str):
@@ -706,37 +726,39 @@ class UpdateEngine:
 
         def _onexc(func, path, exc):
             del func, exc
-            failed_paths.append(path)
+            failed_paths.append(strip_windows_long_path(path))
 
-        shutil.rmtree(folder, onexc=_onexc)
+        shutil.rmtree(to_windows_long_path(folder), onexc=_onexc)
 
         if failed_paths:
             unique_paths = list(dict.fromkeys(failed_paths))
             raise UpdateBlockedError(tr("临时文件被占用，无法清理"), unique_paths)
 
     def _is_file_locked(self, path: str) -> bool:
-        if not os.path.exists(path):
+        fs_path = to_windows_long_path(path)
+        if not os.path.exists(fs_path):
             return False
         try:
-            fd = os.open(path, os.O_RDWR | os.O_EXCL)
+            fd = os.open(fs_path, os.O_RDWR | os.O_EXCL)
             os.close(fd)
             return False
         except OSError:
             return True
 
     def _is_folder_locked(self, folder: str) -> tuple[bool, list[str]]:
-        if not os.path.isdir(folder):
+        walk_root = to_windows_long_path(folder)
+        if not os.path.isdir(walk_root):
             return False, []
         locked = []
-        for root, _, files in os.walk(folder):
+        for root, _, files in os.walk(walk_root):
             for f in files:
                 full = os.path.join(root, f)
                 if self._is_file_locked(full):
-                    locked.append(full)
+                    locked.append(strip_windows_long_path(full))
         return bool(locked), locked
 
     def _ensure_self_renamed(self, files: list[tuple[str, str]]) -> bool:
-        self_path = os.path.abspath(sys.argv[0])
+        self_path = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
         norm_self = os.path.normcase(os.path.normpath(self_path))
         targets = {os.path.normcase(os.path.normpath(d)) for _, d in files}
         if norm_self not in targets:
@@ -744,14 +766,16 @@ class UpdateEngine:
 
         root, ext = os.path.splitext(self_path)
         backup = f"{root}.old{ext}"
-        if os.path.exists(backup):
+        self_fs = to_windows_long_path(self_path)
+        backup_fs = to_windows_long_path(backup)
+        if os.path.exists(backup_fs):
             try:
-                os.remove(backup)
+                os.remove(backup_fs)
             except Exception:
                 self._log("error", f"无法删除旧的备份文件: {backup}")
                 return False
         try:
-            os.replace(self_path, backup)
+            os.replace(self_fs, backup_fs)
             self.self_backup_path = backup
             return True
         except Exception as e:
@@ -760,7 +784,7 @@ class UpdateEngine:
 
     def _cleanup_self_backup(self):
         backup = self.self_backup_path
-        if not backup or not os.path.exists(backup):
+        if not backup or not os.path.exists(to_windows_long_path(backup)):
             return
 
         command = self._build_self_cleanup_command(backup)
@@ -796,7 +820,7 @@ class UpdateEngine:
 
         project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
         helper_script = os.path.join(project_root, "updater.py")
-        if os.path.exists(helper_script):
+        if os.path.exists(to_windows_long_path(helper_script)):
             return [sys.executable, helper_script, *args]
 
         helper = self._get_cleanup_helper_path(backup)
@@ -805,18 +829,21 @@ class UpdateEngine:
         return None
 
     def _get_cleanup_helper_path(self, backup: str) -> str | None:
-        backup_root, backup_ext = os.path.splitext(os.path.abspath(backup))
+        clean_backup = strip_windows_long_path(os.path.abspath(strip_windows_long_path(backup)))
+        backup_root, backup_ext = os.path.splitext(clean_backup)
         if backup_root.endswith(".old"):
             candidate = f"{backup_root[:-4]}{backup_ext}"
-            if os.path.exists(candidate):
-                return candidate
+            candidate_fs = to_windows_long_path(candidate)
+            if os.path.exists(candidate_fs):
+                return candidate_fs
 
         try:
-            candidate = os.path.abspath(sys.argv[0])
+            candidate = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
         except Exception:
             return None
-        if os.path.exists(candidate):
-            return candidate
+        candidate_fs = to_windows_long_path(candidate)
+        if os.path.exists(candidate_fs):
+            return candidate_fs
         return None
 
     def _creationflags(self) -> int:
