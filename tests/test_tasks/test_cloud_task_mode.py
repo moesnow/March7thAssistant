@@ -166,6 +166,7 @@ def test_kitchen_uses_shared_local_startup_and_resolution_checks(runner, monkeyp
     controller.switch_to_game.return_value = scenario != "cold"
     controller.is_game_running.return_value = scenario != "cold"
     controller.start_game_process.side_effect = lambda: setattr(controller.switch_to_game, "return_value", True) or True
+    monkeypatch.setattr(game, "_local_game_process_running", lambda _: controller.is_game_running())
     controller.get_resolution.side_effect = [(2560, 1440), (1920, 1080)] if scenario == "resize" else None
     controller.get_resolution.return_value = (1920, 1080)
     controller.check_resolution.side_effect = lambda *args, **kwargs: local.StarRailController.check_resolution(

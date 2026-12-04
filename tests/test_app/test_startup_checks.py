@@ -24,6 +24,9 @@ def test_quit_during_network_check(qtbot, monkeypatch, pending):
         update_full_enable=False, version="v1.0", check_update=False,
     ))
     monkeypatch.setattr("module.update.version_check.get_github_api_auth_headers", lambda: {})
+    if pending == "version":
+        # 只测速一个地址，让测试在版本请求处取消，避免其他测速线程尚未发出请求。
+        monkeypatch.setattr("module.update.version_check._GITHUB_API_URLS", ["https://example.com/releases/latest"])
 
     def request(session, method, url, **kwargs):
         if method.upper() == "HEAD":
