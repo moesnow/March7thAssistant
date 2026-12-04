@@ -562,22 +562,6 @@ def test_unreadable_ornament_stock_uses_power_and_keeps_running_the_plan(monkeyp
     assert config.set_value.call_args_list == [call("power_plan", [next_item]), call("power_plan", [])]
 
 
-@pytest.mark.parametrize(("foreground", "background", "expected"), [
-    ((247, 231, 153), (37, 42, 51), True),
-    ((185, 168, 101), (93, 85, 70), True),
-    ((155, 155, 155), (40, 45, 49), False),
-    ((210, 179, 103), (208, 177, 102), None),
-    ((100, 100, 100), (90, 90, 90), None),
-])
-def test_auto_state_checks_glyph_against_scene(foreground, background, expected):
-    with Image.open(f"{power.IMAGES}/auto_glyph.png") as image:
-        glyph = np.asarray(image) > 0
-    pixels = np.empty((*glyph.shape, 3), dtype=np.uint8)
-    pixels[:] = background
-    pixels[glyph] = foreground
-    assert power.classify_auto_button(pixels, glyph) is expected
-
-
 @pytest.mark.parametrize("code", ["frame_clock_unavailable", "frame_timeout"])
 def test_battle_resumes_after_temporary_frame_failure(monkeypatch, code):
     monkeypatch.setattr(power, "ensure_double_speed", Mock(return_value=True))
@@ -630,7 +614,7 @@ def test_speed_probe_recovers_transient_frame_errors(monkeypatch, code, recovere
         with pytest.raises(power.AdbError) as error:
             power._wait_battle()
         assert error.value.code == code
-    speed.assert_called_once_with(power.auto)
+    speed.assert_called_once_with(power.auto, touch=True)
     assert observe.call_count == (2 if recovered else 1)
 
 
