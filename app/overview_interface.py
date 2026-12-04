@@ -37,7 +37,7 @@ class OverviewContent(QWidget):
     def paintEvent(self, event):
         super().paintEvent(event)
         mascot = self.greeting.mascot
-        if mascot.isHidden() or not mascot.alignsHead() or event.rect().top() >= self.greeting.y():
+        if mascot.isHidden() or event.rect().top() >= self.greeting.y() or not mascot.drawsAboveCard():
             return
         # Qt 将子控件裁在横幅内。在页面的上边距接着画同一帧，点击区域仍属于横幅。
         painter = QPainter(self)
