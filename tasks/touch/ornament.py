@@ -17,6 +17,7 @@ INDEX_POWER = (1320 / 1920, 26 / 1080, 215 / 1920, 60 / 1080)
 INDEX_IMMERSIFIERS = (1605 / 1920, 26 / 1080, 144 / 1920, 60 / 1080)
 PRESETS = (448 / 1920, 61 / 1080, 166 / 1920, 49 / 1080)
 TEAM_NAMES = (47 / 1920, 140 / 1080, 169 / 1920, 862 / 1080)
+TEAM_SLOTS = (510 / 1280, 488 / 720, 302 / 1280, 65 / 720)
 ARENA_TITLE = (60 / 1920, 7 / 1080, 131 / 1920, 51 / 1080)
 BOSS_NAME = (756 / 1920, 45 / 1080, 462 / 1920, 61 / 1080)
 
@@ -130,6 +131,10 @@ def run_instance(name, planned, batch_limit, borrow_for_daily, on_settlement, ba
                 power._set_challenge_waves(waves, y=875)
                 if cfg.instance_team_enable:
                     _select_team(name)
+                if auto.find_element("./assets/images/share/universe/empty_character_slot.png", "image_count", 0.8,
+                                     crop=TEAM_SLOTS, pixel_bgr=[233, 233, 233]) == 4:
+                    log.info("饰品提取角色槽全空，尝试队伍 1")
+                    _select_team(name, 1)
                 borrowed = demand.should_borrow(cfg) and support.borrow(ornament=True)
                 if _start_challenge() is False:
                     log.info("饰品提取未配置出战队伍，尝试队伍 1")

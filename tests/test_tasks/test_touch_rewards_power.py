@@ -264,6 +264,72 @@ def test_ornament_confirms_known_no_save_prompt(monkeypatch):
     engage.assert_called_once_with()
 
 
+@pytest.mark.parametrize("empty_slots", [None, 0, 1, 2, 3, 4])
+@pytest.mark.parametrize("team_enabled", [False, True])
+@pytest.mark.parametrize("borrow_for_daily", [False, True])
+def test_touch_ornament_downloads_team_one_only_when_all_slots_are_empty(
+        monkeypatch, empty_slots, team_enabled, borrow_for_daily):
+    events = []
+    slots = empty_slots
+    name = "浴火钢心"
+    config = SimpleNamespace(
+        borrow_enable=True, borrow_character_enable=False, instance_team_enable=team_enabled,
+        use_reserved_trailblaze_power=False, use_fuel=False,
+    )
+    auto = Mock()
+    nav = Mock()
+
+    def find(target, kind, *_args, **_kwargs):
+        return slots if kind == "image_count" else None
+
+    def click(text, *_args, **_kwargs):
+        nonlocal slots
+        events.append(text)
+        if text == "队伍1":
+            slots = 0
+        return True
+
+    def borrow(**_kwargs):
+        nonlocal slots
+        events.append("借用支援")
+        if slots == 4:
+            slots = 3
+        return True
+
+    def engage():
+        if slots == 4:
+            raise power.PowerError("未进入饰品提取首领场地")
+        events.append("进入场地")
+
+    auto.find_element.side_effect = find
+    monkeypatch.setattr(ornament, "auto", auto)
+    monkeypatch.setattr(ornament, "cfg", config)
+    monkeypatch.setattr(ornament, "screen", nav)
+    monkeypatch.setattr(ornament.time, "sleep", Mock())
+    monkeypatch.setattr(ornament.Instance, "get_target_team", Mock(return_value=8))
+    monkeypatch.setattr(ornament, "read_immersifier_stock", Mock(return_value=1))
+    monkeypatch.setattr(ornament, "_engage_boss", engage)
+    monkeypatch.setattr(power, "_select_category", Mock())
+    monkeypatch.setattr(power, "_enter_instance", Mock())
+    monkeypatch.setattr(power, "_set_challenge_waves", Mock())
+    monkeypatch.setattr(power, "read_power", Mock(return_value=0))
+    tap = Mock()
+    monkeypatch.setattr(power, "_tap", tap)
+    monkeypatch.setattr(power, "_click_text", click)
+    monkeypatch.setattr(power, "_wait_battle", lambda **_: events.append("战斗结算"))
+    monkeypatch.setattr(power, "_exit_result", Mock(return_value="main"))
+    monkeypatch.setattr(ornament.support, "borrow", borrow)
+
+    assert list(ornament.run_instance(name, 1, 1, borrow_for_daily, None)) == [1]
+    selections = ([8] if team_enabled else []) + ([1] if empty_slots == 4 else [])
+    expected = [action for number in selections for action in ("预设编队", f"队伍{number}")]
+    if borrow_for_daily:
+        expected.append("借用支援")
+    assert events == expected + ["开始挑战", "进入场地", "战斗结算"]
+    assert tap.call_args_list == [call(822, 775), call(1848, 55)] * len(selections)
+    assert nav.wait_for_screen_change.call_args_list == [call("ornament", max_recursion=0)] * len(selections)
+
+
 @pytest.mark.parametrize("waves", [1, 3])
 def test_ornament_final_batch_skips_result_balance_and_exits(monkeypatch, waves):
     config = SimpleNamespace(
@@ -274,6 +340,7 @@ def test_ornament_final_batch_skips_result_balance_and_exits(monkeypatch, waves)
     monkeypatch.setattr(power, "cfg", config)
     monkeypatch.setattr(ornament, "cfg", config)
     monkeypatch.setattr(ornament, "screen", Mock())
+    monkeypatch.setattr(ornament, "auto", Mock(find_element=Mock(return_value=0)))
     monkeypatch.setattr(power, "_select_category", Mock())
     monkeypatch.setattr(power, "_supplement", Mock())
     monkeypatch.setattr(power, "_enter_instance", Mock())
@@ -410,6 +477,7 @@ def test_touch_ornament_repeats_mixed_payment_and_keeps_unfunded_plan(monkeypatc
     for module in (power, ornament):
         monkeypatch.setattr(module, "cfg", config)
         monkeypatch.setattr(module, "screen", Mock(current_screen=power.INSTANCES[instance_type][0]))
+    monkeypatch.setattr(ornament, "auto", Mock(find_element=Mock(return_value=0)))
     monkeypatch.setattr(power, "_select_category", Mock())
     monkeypatch.setattr(power, "_enter_instance", Mock())
     monkeypatch.setattr(power, "_wait_battle", Mock())
@@ -465,6 +533,7 @@ def test_unreadable_ornament_stock_uses_power_and_keeps_running_the_plan(monkeyp
     )
     for module in (power, ornament):
         monkeypatch.setattr(module, "cfg", config)
+    monkeypatch.setattr(ornament.auto, "find_element", Mock(return_value=0))
     monkeypatch.setattr(ornament.auto, "take_screenshot", Mock(return_value=(Image.new("RGB", (70, 35)), None, 1)))
     recognition = Mock(return_value=[_line("174/300", 0, 0)],
                        side_effect=RuntimeError("OCR 执行失败") if ocr_error else None)
