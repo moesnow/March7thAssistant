@@ -72,6 +72,10 @@ class FakeS1(socketserver.ThreadingTCPServer):
         self.ignore_boundary = False
         self.hello_versions = []
         self.interactive = True
+        self.keyguard_locked = False
+        self.wake_succeeds = True
+        self.wake_tripped = False
+        self.tap_asleep_once = False
         self.launch_interactive = []
         self.exit_diagnostics = {"status": "ok", "assessment": {"category": "unknown"}}
         self.exit_diagnostics_error = None
@@ -113,9 +117,23 @@ class FakeS1(socketserver.ThreadingTCPServer):
                 "display_id": self.display_id, "visible": self.task_visible, "top_activity": self.top_activity,
             })), b""
         if cmd in ("tap", "swipe", "touch", "clipboard"):
+            if self.tap_asleep_once:
+                self.tap_asleep_once = False
+                self.interactive = False
+                return {"error": {"code": "device_asleep", "message": "the device is asleep"}}, b""
             if self.target_mismatch:
                 return {"error": {"code": "inject_failed", "message": "target UID mismatch"}}, b""
             return dict(delivered=True, seq=self.sequence + 1, input_ns=500), b""
+        if cmd == "wake":
+            if self.wake_tripped:
+                return dict(interactive=False, keyguard_locked=self.keyguard_locked, woke=False,
+                            method="none", panel_off=False, tripped=True, frame_seq=self.sequence), b""
+            if self.wake_succeeds:
+                self.interactive = True
+                return dict(interactive=True, keyguard_locked=self.keyguard_locked, woke=True,
+                            method="power_manager", panel_off=False, tripped=False, frame_seq=self.sequence), b""
+            return dict(interactive=False, keyguard_locked=self.keyguard_locked, woke=False,
+                        method="power_manager", panel_off=False, tripped=False, frame_seq=self.sequence), b""
         if cmd == "frame":
             x, y, width, height = header["crop"]
             if not self.ignore_boundary and (
@@ -1334,3 +1352,118 @@ def test_virtual_display_focus_distinguishes_mumu_from_forwarded_phone(adb, s1, 
     watchdog = next(r for r in s1.requests if r["cmd"] == "watchdog")
     assert watchdog["display_id"] == 42
     assert watchdog["auto_focus"] is auto_focus
+
+
+def test_send_input_wakes_asleep_device_and_discards_stale_coordinates(adb, s1):
+    controller, fake = adb
+    fake.sdk = 34
+    s1.features = ["frame_after_ns", "auto_wake"]
+    controller.start_game_process()
+    assert controller.capture_frame()
+    old_seq = controller.frame_sequence
+
+    # 息屏事件到达后调用 send_input：应先唤醒，且不把旧坐标发给游戏，并推进 _min_seq
+    s1.interactive = False
+    s1.event("device_state", interactive=False, keyguard_locked=True)
+    controller._last_event_poll = 0.0
+    assert controller.send_input("tap", x=100, y=200) is False
+    assert [r["cmd"] for r in s1.requests if r["cmd"] in ("wake", "tap")] == ["wake"]
+    assert controller._min_seq >= old_seq + 1
+    assert controller._interactive is True
+
+    # 竞态场景：send_input 期间刚熄屏返回 device_asleep，应唤醒并同样返回 False 不复用旧坐标
+    s1.tap_asleep_once = True
+    assert controller.send_input("tap", x=100, y=200) is False
+    assert [r["cmd"] for r in s1.requests if r["cmd"] == "wake"].__len__() == 2
+    assert sum(r["cmd"] == "tap" for r in s1.requests) == 1
+
+
+def test_capture_frame_wakes_asleep_device_before_capturing_fresh_frame(adb, s1):
+    controller, fake = adb
+    fake.sdk = 34
+    s1.features = ["frame_after_ns", "auto_wake"]
+    controller.start_game_process()
+    assert controller.capture_frame()
+    old_seq = controller.frame_sequence
+
+    s1.interactive = False
+    s1.event("device_state", interactive=False, keyguard_locked=True)
+    controller._last_event_poll = 0.0
+
+    # 唤醒后未产出新帧时不复用旧黑帧
+    assert controller.capture_frame() is False
+    assert any(r["cmd"] == "wake" for r in s1.requests)
+    assert controller._min_seq >= old_seq + 1
+
+    # 唤醒后产出新帧，取到新帧
+    s1.sequence = old_seq + 1
+    s1.image_ns += 100
+    assert controller.capture_frame()
+    assert controller.frame_sequence == old_seq + 1
+
+
+def test_auto_wake_failure_tripped_and_stop_exit_immediately(adb, s1, monkeypatch):
+    controller, fake = adb
+    fake.sdk = 34
+    s1.features = ["frame_after_ns", "auto_wake"]
+    controller.start_game_process()
+
+    # 唤醒失败立即抛 device_asleep
+    s1.interactive = False
+    s1.wake_succeeds = False
+    s1.event("device_state", interactive=False, keyguard_locked=False)
+    controller._last_event_poll = 0.0
+    with pytest.raises(transport.AdbError) as raised:
+        controller.capture_frame()
+    assert raised.value.code == "device_asleep"
+
+    # 收到 device_wake(tripped=True) 后直接熔断不再发 wake 命令
+    s1.wake_succeeds = True
+    s1.event("device_wake", tripped=True, interactive_after=False)
+    controller._last_event_poll = 0.0
+    wake_count = sum(r["cmd"] == "wake" for r in s1.requests)
+    with pytest.raises(transport.AdbError) as raised2:
+        controller.send_input("tap", x=10, y=20)
+    assert raised2.value.code == "device_asleep"
+    assert sum(r["cmd"] == "wake" for r in s1.requests) == wake_count
+
+    # 用户停止（RunStopRequested）在唤醒前立即中断
+    controller._wake_tripped = False
+    controller._interactive = False
+    monkeypatch.setattr(backend.pause_ctl, "check_stop", Mock(side_effect=RunStopRequested("stop")))
+    with pytest.raises(RunStopRequested):
+        controller.capture_frame()
+
+
+def test_auto_wake_reports_keyguard_locked_on_older_android(adb, s1):
+    controller, fake = adb
+    fake.sdk = 31  # Android 12 虚拟屏无法绕过锁屏
+    s1.features = ["frame_after_ns", "auto_wake"]
+    s1.keyguard_locked = True
+    controller.start_game_process()
+
+    s1.interactive = False
+    s1.event("device_state", interactive=False, keyguard_locked=True)
+    controller._last_event_poll = 0.0
+    with pytest.raises(transport.AdbError) as raised:
+        controller.capture_frame()
+    assert raised.value.code == "keyguard_locked"
+
+
+def test_legacy_service_without_auto_wake_feature_never_sends_wake(adb, s1):
+    controller, fake = adb
+    fake.sdk = 34
+    s1.features = ["frame_after_ns"]  # 不含 auto_wake
+    controller.start_game_process()
+
+    s1.interactive = False
+    s1.event("device_state", interactive=False, keyguard_locked=False)
+    controller._last_event_poll = 0.0
+    assert controller.capture_frame()
+    assert not any(r["cmd"] == "wake" for r in s1.requests)
+
+    s1.tap_asleep_once = True
+    with pytest.raises(transport.AdbError) as raised:
+        controller.send_input("tap", x=10, y=20)
+    assert raised.value.code == "device_asleep"
+    assert not any(r["cmd"] == "wake" for r in s1.requests)

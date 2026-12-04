@@ -364,6 +364,29 @@ public class WatchdogTest {
         assertEquals(0, platform.focusCalls);
     }
 
+    @Test
+    public void notifiesHostWithoutBlockingWheneverDeviceIsAsleep() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(TARGET, PACKAGE + "/.Main");
+        platform.awake = false;
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        // 首次 primed 时已处于息屏状态也会通知
+        dog.poll();
+        assertEquals(1, platform.asleepNotifications);
+        // 持续息屏时再次通知，由 SideEffects 异步处理并受冷却约束
+        dog.poll();
+        assertEquals(2, platform.asleepNotifications);
+        // 亮屏后不再触发
+        platform.awake = true;
+        dog.poll();
+        assertEquals(2, platform.asleepNotifications);
+        // 再次息屏时立刻通知并上报 device_state
+        platform.awake = false;
+        dog.poll();
+        assertEquals(3, platform.asleepNotifications);
+        assertTrue(platform.events.contains("device_state"));
+    }
+
     private static Watchdog.Config config() {
         Watchdog.Config config = new Watchdog.Config();
         config.packageName = PACKAGE;
@@ -381,6 +404,7 @@ public class WatchdogTest {
         long now = 2000;
         int focusCalls;
         int moveCalls;
+        int asleepNotifications;
         boolean produceOnFocus;
         boolean rejectMove;
         boolean publishWhileReadingSequence;
@@ -510,6 +534,11 @@ public class WatchdogTest {
                 publishFrame();
             }
             return true;
+        }
+
+        @Override
+        public void onDeviceAsleep() {
+            asleepNotifications++;
         }
     }
 }

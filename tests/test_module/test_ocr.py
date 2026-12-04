@@ -465,6 +465,31 @@ class TestRunSlowDegradeStateMachine:
         ocr.run(ocr.img)
         assert ocr._slow_count == 0
 
+    def test_non_dml_slow_call_logs_warning_without_dml_degrade(self, monkeypatch):
+        import sys
+        from unittest.mock import MagicMock
+
+        ocr_mod = sys.modules["module.ocr.ocr"]
+        ocr = self._create_running_ocr({"ocr_gpu_acceleration": "cpu"})
+        ocr._use_dml = False
+        ocr._resolved_mode = OCR_MODE_ONNX_CPU
+        ocr._slow_threshold = 5.0
+        ocr._disable_gpu_acceleration = MagicMock()
+
+        ticks = iter([100.0, 108.5])
+        monkeypatch.setattr(ocr_mod.time, "monotonic", lambda: next(ticks))
+
+        ocr.run(ocr.img)
+
+        ocr._disable_gpu_acceleration.assert_not_called()
+        assert ocr._slow_count == 0
+        assert ocr._dml_fallback is False
+        ocr.logger.warning.assert_called_once()
+        message = ocr.logger.warning.call_args.args[0]
+        assert "8.50s" in message
+        assert OCR_MODE_ONNX_CPU in message
+        assert "32x32" in message
+
 
 class TestWarmupDmlFallback:
     def _create_ocr_for_instance(self, config_values=None):

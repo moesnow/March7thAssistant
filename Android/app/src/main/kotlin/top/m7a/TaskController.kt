@@ -72,6 +72,9 @@ data class TaskState(
         )
 }
 
+internal fun shouldReportDeviceDiagnostic(disconnectReported: Boolean, closeFailed: Boolean, taskResult: String): Boolean =
+    disconnectReported || closeFailed || taskResult == "device_asleep"
+
 internal class TaskCleanup(private val onUnconfirmed: (Throwable) -> Unit) {
     var confirmed = true
         private set
@@ -592,7 +595,9 @@ class TaskController private constructor(private val context: Context) {
                                 closeFailed = true
                                 throw error
                             } finally {
-                                if (disconnectReported || closeFailed) reportDeviceDiagnostic("收尾后的状态", LogLevel.DEBUG)
+                                if (shouldReportDeviceDiagnostic(disconnectReported, closeFailed, taskResult)) {
+                                    reportDeviceDiagnostic("收尾后的状态", LogLevel.DEBUG)
+                                }
                             }
                         }
                     }

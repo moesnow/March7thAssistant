@@ -101,7 +101,7 @@ public final class DeviceService implements Watchdog.Host {
         injector = new InputInjector();
         captureThread.start();
         captureHandler = new Handler(captureThread.getLooper());
-        sideEffects = new SideEffects(cleanupJarPath);
+        sideEffects = new SideEffects(cleanupJarPath, injector, this::emit);
     }
 
     public Session openSession(EventSink sink, boolean subscribe) {
@@ -134,6 +134,7 @@ public final class DeviceService implements Watchdog.Host {
             }
             closed = true;
         }
+        sideEffects.stopAutoWake();
         Watchdog dog = watchdog;
         watchdog = null;
         if (dog != null) {
@@ -205,12 +206,15 @@ public final class DeviceService implements Watchdog.Host {
                     return new Message(screenPower(header));
                 case "keep_awake":
                     sideEffects.setKeepAwake(header.getBoolean("on"));
-                    return new Message(Message.ok(header));
+                    return new Message(Message.ok(header).put("keep_awake", sideEffects.keepAwakeStatus()));
+                case "wake":
+                    return new Message(wake(header));
                 case "mute":
                     return new Message(mute(header));
                 case "shutdown":
                     Logger.i("shutdown requested by session " + session.id);
                     shutdownRequested = true;
+                    sideEffects.stopAutoWake();
                     return new Message(Message.ok(header));
                 default:
                     return new Message(Message.error(header, Protocol.E_UNKNOWN_COMMAND, "unknown command: " + command));
@@ -262,8 +266,9 @@ public final class DeviceService implements Watchdog.Host {
         out.put("encodings", new JSONArray(java.util.Arrays.asList(
                 FrameEncoder.RGBA, FrameEncoder.RGB, FrameEncoder.RGB_ZLIB, FrameEncoder.RGBA_ZLIB)));
         out.put("features", new JSONArray(java.util.Arrays.asList(
-                "screen_power", "mute", "stop_app", "events", "focus", "frame_after_ns", "keep_awake", "startup_snapshot",
-                "display_focus_recovery", "clipboard", "multiple_main_activities", "sdk_exit_recovery", "game_exit_diagnostics")));
+                "screen_power", "mute", "stop_app", "events", "focus", "frame_after_ns", "keep_awake", "auto_wake",
+                "startup_snapshot", "display_focus_recovery", "clipboard", "multiple_main_activities",
+                "sdk_exit_recovery", "game_exit_diagnostics")));
         out.put("default_tap_ms", DEFAULT_TAP_MS);
         return out;
     }
@@ -322,6 +327,7 @@ public final class DeviceService implements Watchdog.Host {
             power.put("error", Logger.describe(e));
         }
         power.put("panel_off", sideEffects.panelOff());
+        power.put("keep_awake", sideEffects.keepAwakeStatus());
         out.put("power", power);
         Watchdog dog = watchdog;
         out.put("watchdog", dog == null ? new JSONObject().put("enabled", false) : dog.describe());
@@ -1180,6 +1186,13 @@ public final class DeviceService implements Watchdog.Host {
     }
 
     @Override
+    public void onDeviceAsleep() {
+        if (!closed && !shutdownRequested) {
+            sideEffects.requestAutoWake("watchdog");
+        }
+    }
+
+    @Override
     public int currentDisplayId() {
         VirtualScreen current = screen;
         return current == null ? -1 : current.displayId;
@@ -1197,6 +1210,21 @@ public final class DeviceService implements Watchdog.Host {
     }
 
     // ---- 面板与静音 ----
+
+    private JSONObject wake(JSONObject request) throws CommandException, JSONException {
+        int timeoutMs = clamp(request.optInt("timeout_ms", 3000), 500, 10000);
+        String reason = request.optString("reason", "client");
+        JSONObject result = sideEffects.wake(reason, timeoutMs);
+        JSONObject out = Message.ok(request);
+        Iterator<String> keys = result.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            out.put(key, result.get(key));
+        }
+        out.put("frame_seq", sequencer.latest());
+        out.put("device_ms", SystemClock.elapsedRealtime());
+        return out;
+    }
 
     private JSONObject screenPower(JSONObject request) throws CommandException, JSONException {
         if (!request.has("on")) {

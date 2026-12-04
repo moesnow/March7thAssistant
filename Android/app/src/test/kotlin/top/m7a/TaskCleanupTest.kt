@@ -36,4 +36,24 @@ class TaskCleanupTest {
         assertFalse(cleanup.confirmed)
         assertEquals(listOf(failure), errors)
     }
+
+    @Test
+    fun keepScreenOnOnlyWhenBusyPanelOnAndNotDemo() {
+        val running = TaskState(phase = TaskPhase.RUNNING, panelOff = false)
+        assertTrue(shouldKeepScreenOn(running, demoMode = false))
+        assertFalse(shouldKeepScreenOn(running, demoMode = true))
+        assertFalse(shouldKeepScreenOn(running.copy(panelOff = true), demoMode = false))
+        assertFalse(shouldKeepScreenOn(TaskState(phase = TaskPhase.IDLE, panelOff = false), demoMode = false))
+        assertFalse(shouldKeepScreenOn(TaskState(phase = TaskPhase.SUCCEEDED, panelOff = false), demoMode = false))
+        assertTrue(shouldKeepScreenOn(TaskState(service = ServiceState.RECOVERING, panelOff = false), demoMode = false))
+    }
+
+    @Test
+    fun deviceDiagnosticTriggersOnDisconnectCloseFailureOrDeviceAsleep() {
+        assertFalse(shouldReportDeviceDiagnostic(disconnectReported = false, closeFailed = false, taskResult = "success"))
+        assertFalse(shouldReportDeviceDiagnostic(disconnectReported = false, closeFailed = false, taskResult = "task_failed"))
+        assertTrue(shouldReportDeviceDiagnostic(disconnectReported = true, closeFailed = false, taskResult = "disconnected"))
+        assertTrue(shouldReportDeviceDiagnostic(disconnectReported = false, closeFailed = true, taskResult = "success"))
+        assertTrue(shouldReportDeviceDiagnostic(disconnectReported = false, closeFailed = false, taskResult = "device_asleep"))
+    }
 }

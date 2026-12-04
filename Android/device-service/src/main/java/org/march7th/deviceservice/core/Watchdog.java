@@ -118,6 +118,10 @@ final class Watchdog {
 
         /** 让一块屏成为焦点屏，返回触摸是否送达。 */
         boolean focusDisplay(int displayId) throws Exception;
+
+        /** 检测到设备休眠（不可交互）时触发异步唤醒；实现不得阻塞看门狗线程。 */
+        default void onDeviceAsleep() {
+        }
     }
 
     interface Platform {
@@ -530,6 +534,9 @@ final class Watchdog {
                 primed = true;
             }
             emit("watchdog_started", describe());
+            if (!nowInteractive) {
+                host.onDeviceAsleep();
+            }
             return;
         }
 
@@ -545,6 +552,9 @@ final class Watchdog {
                 keyguardLocked = nowKeyguard;
             }
             emit("device_state", fields("interactive", nowInteractive, "keyguard_locked", nowKeyguard));
+        }
+        if (!nowInteractive) {
+            host.onDeviceAsleep();
         }
 
         if (currentPid != pid) {

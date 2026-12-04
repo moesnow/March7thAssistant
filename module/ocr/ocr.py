@@ -798,6 +798,15 @@ class OCR:
                 for text, score in zip(result.txts or (), result.scores or ())
                 if text.strip() and score >= self.ocr.text_score]
 
+    @staticmethod
+    def _describe_image_shape(img):
+        if isinstance(img, Image.Image):
+            return f"{img.size[0]}x{img.size[1]}"
+        shape = getattr(img, "shape", None)
+        if shape is not None:
+            return "x".join(str(dim) for dim in shape)
+        return type(img).__name__
+
     def run(self, img, max_retries=3, *, recognition_only=False):
         """执行OCR识别，支持Image对象、文件路径和np.ndarray对象"""
         self.instance_ocr()
@@ -833,6 +842,13 @@ class OCR:
                     # self.logger.debug(f"OCR执行耗时: {elapsed_time:.2f} 秒")
                     self.ocr_time += elapsed_time
                     self.ocr_count += 1
+
+                    # 非 DML 引擎（如 Android/CPU 的 onnx_cpu、openvino_cpu）出现单次长卡顿时输出诊断日志
+                    if not self._use_dml and elapsed_time >= self._slow_threshold:
+                        self.logger.warning(
+                            f"OCR 推理耗时较长：{elapsed_time:.2f}s（引擎={getattr(self, '_resolved_mode', 'unknown')}，"
+                            f"尺寸={self._describe_image_shape(img)}）"
+                        )
 
                     # 检测 DML 是否过慢：第 1 次容忍预热残余的冷启动，第 2 次确认
                     # 真慢后即降级，避免在弱 GPU 上让用户长时间空等。

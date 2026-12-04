@@ -386,3 +386,50 @@ def test_pure_calculation_methods_are_not_guarded(monkeypatch):
     auto = object.__new__(Automation)
     # 纯计算：((left, top), (right, bottom)) -> 中心点
     assert auto.calculate_click_position(((10, 20), (30, 40))) == (20, 30)
+
+
+def test_click_element_drops_stale_coordinates_after_long_single_ocr(monkeypatch):
+    """单次 OCR 卡顿超过阈值时，放弃使用陈旧截图的坐标盲点。"""
+    from module.automation import automation as auto_mod
+
+    now = [100.0]
+    monkeypatch.setattr(auto_mod.time, "monotonic", lambda: now[0])
+    auto = object.__new__(Automation)
+    auto.logger = Mock()
+    auto._last_screenshot_at = None
+    auto.click_element_with_pos = Mock(return_value=True)
+
+    def slow_find(*args, **kwargs):
+        auto._last_screenshot_at = now[0]
+        now[0] += auto_mod._STALE_CLICK_SCREENSHOT_AGE + 5.0  # 模拟单次 OCR 卡顿 20s
+        return ((10, 20), (30, 40))
+
+    auto.find_element = slow_find
+    assert auto.click_element("拟造花萼（金）", "text", take_screenshot=True) is False
+    auto.click_element_with_pos.assert_not_called()
+    auto.logger.warning.assert_called_once()
+
+
+def test_click_element_allows_multi_retry_when_final_screenshot_is_fresh(monkeypatch):
+    """多次重试总耗时虽超阈值，但最终命中的那次截图是新鲜的，不能误判为过期。"""
+    from module.automation import automation as auto_mod
+
+    now = [100.0]
+    monkeypatch.setattr(auto_mod.time, "monotonic", lambda: now[0])
+    auto = object.__new__(Automation)
+    auto.logger = Mock()
+    auto._last_screenshot_at = None
+    auto.click_element_with_pos = Mock(return_value=True)
+
+    def multi_retry_find(*args, **kwargs):
+        for _ in range(8):
+            auto._last_screenshot_at = now[0]
+            now[0] += 2.5  # 模拟 8 次重试共 20s，最后一次截图后只花 0.3s 识别
+        auto._last_screenshot_at = now[0]
+        now[0] += 0.3
+        return ((10, 20), (30, 40))
+
+    auto.find_element = multi_retry_find
+    assert auto.click_element("确认", "text", max_retries=9, take_screenshot=True) is True
+    auto.click_element_with_pos.assert_called_once()
+    auto.logger.warning.assert_not_called()

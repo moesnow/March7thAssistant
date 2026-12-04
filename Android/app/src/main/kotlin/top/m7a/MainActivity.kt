@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -61,6 +62,9 @@ import top.m7a.ui.reportServerFrom
 import top.m7a.ui.unknownApkSourcesIntent
 
 /** 正式界面的宿主。任务状态和操作都走 TaskController，这里只处理系统权限、文件选择和外部跳转。 */
+internal fun shouldKeepScreenOn(state: TaskState, demoMode: Boolean): Boolean =
+    !demoMode && state.busy && !state.panelOff
+
 class MainActivity : ComponentActivity() {
     private val controller by lazy { TaskController.get(this) }
     private lateinit var appearance: Appearance
@@ -108,6 +112,17 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
             val state by controller.state.collectAsStateWithLifecycle()
+            val keepScreenOn = shouldKeepScreenOn(state, demo != null)
+            DisposableEffect(keepScreenOn) {
+                if (keepScreenOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                onDispose {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
             val logs by controller.logs.collectAsStateWithLifecycle()
             val lastRun by controller.lastRun.collectAsStateWithLifecycle()
             val report by reporter.state.collectAsStateWithLifecycle()

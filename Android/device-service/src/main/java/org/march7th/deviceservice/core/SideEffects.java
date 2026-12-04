@@ -1,5 +1,10 @@
 package org.march7th.deviceservice.core;
 
+import android.os.SystemClock;
+import android.view.KeyEvent;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.march7th.deviceservice.Cleanup;
 import org.march7th.deviceservice.protocol.Protocol;
 
@@ -19,31 +24,129 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * 管理实体面板的电源状态和游戏静音。
+ * 管理实体面板的电源状态、系统保活/自动唤醒和游戏静音。
  *
  * 服务正常退出时在这里恢复。进程被强杀时没有机会执行任何代码，所以第一次产生改动时会另起一个
  * {@link Cleanup} 子进程，父进程一消失它就把记下来的改动恢复掉。
  */
 final class SideEffects {
-    private static final long KEEP_AWAKE_INTERVAL_MS = 5000;
+    private static final long KEEP_AWAKE_INTERVAL_MS = 2500;
+    private static final int DEFAULT_WAKE_TIMEOUT_MS = 3000;
+    private static final long WAKE_POLL_INTERVAL_MS = 100;
     // PowerManager.USER_ACTIVITY_FLAG_NO_CHANGE_LIGHTS 是隐藏常量。
     private static final int USER_ACTIVITY_FLAG_NO_CHANGE_LIGHTS = 1;
     private static final long CLEANUP_ACK_TIMEOUT_MS = 2000;
     private static final long CLEANUP_MUTE_TIMEOUT_MS = 5000;
 
+    interface EventListener {
+        void emit(String type, JSONObject fields);
+    }
+
+    interface Platform {
+        long elapsedMs();
+        boolean interactive() throws ReflectiveOperationException;
+        boolean keyguardLocked() throws ReflectiveOperationException;
+        void prepareUserActivity() throws ReflectiveOperationException;
+        void userActivity(int flags) throws ReflectiveOperationException;
+        void wakeUp() throws ReflectiveOperationException;
+        boolean injectWakeupKey() throws CommandException;
+        PanelPower panelPower() throws ReflectiveOperationException;
+        void sleepMs(long ms) throws InterruptedException;
+    }
+
+    private static final class AndroidPlatform implements Platform {
+        private final InputInjector injector;
+
+        AndroidPlatform(InputInjector injector) {
+            this.injector = injector;
+        }
+
+        @Override
+        public long elapsedMs() {
+            return SystemClock.elapsedRealtime();
+        }
+
+        @Override
+        public boolean interactive() throws ReflectiveOperationException {
+            return SystemApis.interactive();
+        }
+
+        @Override
+        public boolean keyguardLocked() throws ReflectiveOperationException {
+            return SystemApis.keyguardLocked();
+        }
+
+        @Override
+        public void prepareUserActivity() throws ReflectiveOperationException {
+            SystemApis.prepareUserActivity();
+        }
+
+        @Override
+        public void userActivity(int flags) throws ReflectiveOperationException {
+            SystemApis.userActivity(flags);
+        }
+
+        @Override
+        public void wakeUp() throws ReflectiveOperationException {
+            SystemApis.wakeUp();
+        }
+
+        @Override
+        public boolean injectWakeupKey() throws CommandException {
+            return injector.key(PowerControl.DEFAULT_DISPLAY, KeyEvent.KEYCODE_WAKEUP, null);
+        }
+
+        @Override
+        public PanelPower panelPower() throws ReflectiveOperationException {
+            return SystemApis.panelPower();
+        }
+
+        @Override
+        public void sleepMs(long ms) throws InterruptedException {
+            Thread.sleep(ms);
+        }
+    }
+
     private final String cleanupJarPath;
+    private final Platform platform;
+    private final EventListener eventListener;
+    private final long keepAwakeIntervalMs;
+    private final long wakePollIntervalMs;
+    private final AutoWakePolicy wakePolicy;
+    // 锁顺序：wakeLock -> this -> wakeSignal；不得在持有 this 时调用 wakeLock、InputInjector 或阻塞 I/O。
+    private final Object wakeLock = new Object();
+    private final Object wakeSignal = new Object();
+
     private boolean panelOff;
     private boolean panelRestorePending;
     private PanelPower panelPower;
     private boolean keepAwakeRequested;
     private Thread keepAwake;
+    private boolean keepAwakeOk;
+    private long keepAwakeLastOkMs = -1L;
+    private String keepAwakeError;
+    private int lastUserActivityFlags = USER_ACTIVITY_FLAG_NO_CHANGE_LIGHTS;
+    private String pendingWakeTrigger;
+    private boolean wakeInProgress;
     private final Set<String> muted = new LinkedHashSet<>();
     private CleanupChannel cleanup;
     private boolean cleanupUnavailable;
-    private boolean closed;
+    private volatile boolean shuttingDown;
+    private volatile boolean closed;
 
-    SideEffects(String cleanupJarPath) {
+    SideEffects(String cleanupJarPath, InputInjector injector, EventListener eventListener) {
+        this(cleanupJarPath, new AndroidPlatform(injector), eventListener,
+                KEEP_AWAKE_INTERVAL_MS, WAKE_POLL_INTERVAL_MS, new AutoWakePolicy());
+    }
+
+    SideEffects(String cleanupJarPath, Platform platform, EventListener eventListener,
+                long keepAwakeIntervalMs, long wakePollIntervalMs, AutoWakePolicy wakePolicy) {
         this.cleanupJarPath = cleanupJarPath;
+        this.platform = platform;
+        this.eventListener = eventListener;
+        this.keepAwakeIntervalMs = keepAwakeIntervalMs;
+        this.wakePollIntervalMs = wakePollIntervalMs;
+        this.wakePolicy = wakePolicy;
     }
 
     synchronized boolean panelOff() {
@@ -52,6 +155,27 @@ final class SideEffects {
 
     synchronized List<String> mutedPackages() {
         return new ArrayList<>(muted);
+    }
+
+    synchronized JSONObject keepAwakeStatus() throws JSONException {
+        JSONObject status = new JSONObject();
+        status.put("enabled", panelOff || keepAwakeRequested);
+        status.put("ok", keepAwakeOk);
+        status.put("last_ok_ms", keepAwakeLastOkMs);
+        status.put("error", keepAwakeError == null ? JSONObject.NULL : keepAwakeError);
+        status.put("flags", lastUserActivityFlags);
+        status.put("wake_attempts", wakePolicy.totalAttempts());
+        status.put("wake_tripped", wakePolicy.isTripped());
+        status.put("wake_trip_reason", wakePolicy.tripReason() == null ? JSONObject.NULL : wakePolicy.tripReason());
+        return status;
+    }
+
+    /** 仅用于单元测试设置模拟面板状态。 */
+    synchronized void setPanelStateForTest(PanelPower power, boolean off) {
+        this.panelPower = power;
+        this.panelOff = off;
+        this.panelRestorePending = off;
+        updateKeepAwake();
     }
 
     /**
@@ -66,7 +190,7 @@ final class SideEffects {
         if (panelPower == null) {
             try {
                 // 探测不支持时还没动过任何面板，可以直接保持亮屏继续。
-                panelPower = SystemApis.panelPower();
+                panelPower = platform.panelPower();
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 throw new CommandException(Protocol.E_UNSUPPORTED, "cannot prepare panel power: " + Logger.describe(e));
             }
@@ -100,14 +224,367 @@ final class SideEffects {
         Logger.i("panel power " + (on ? "restored" : "off, keeping the system awake"));
     }
 
-    synchronized void setKeepAwake(boolean on) throws CommandException {
-        requireOpen();
-        keepAwakeRequested = on;
-        updateKeepAwake();
+    void setKeepAwake(boolean on) throws CommandException {
+        if (!on) {
+            synchronized (this) {
+                requireOpen();
+                keepAwakeRequested = false;
+                updateKeepAwake();
+                if (!panelOff) {
+                    pendingWakeTrigger = null;
+                    wakePolicy.reset();
+                    keepAwakeOk = false;
+                    keepAwakeError = null;
+                }
+            }
+            return;
+        }
+
+        boolean currentPanelOff;
+        boolean hadPassiveWake;
+        synchronized (this) {
+            requireOpen();
+            if (shuttingDown) {
+                throw new CommandException(Protocol.E_INTERNAL, "service is closing");
+            }
+            currentPanelOff = panelOff;
+            hadPassiveWake = wakePolicy.passiveWakeOccurred();
+        }
+
+        try {
+            platform.prepareUserActivity();
+            if (platform.interactive()) {
+                boolean locked = safeKeyguardLocked();
+                int flags = userActivityFlags(currentPanelOff, locked, hadPassiveWake);
+                platform.userActivity(flags);
+                long now = platform.elapsedMs();
+                synchronized (this) {
+                    requireOpen();
+                    if (shuttingDown) {
+                        throw new CommandException(Protocol.E_INTERNAL, "service is closing");
+                    }
+                    keepAwakeOk = true;
+                    keepAwakeLastOkMs = now;
+                    keepAwakeError = null;
+                    lastUserActivityFlags = flags;
+                    keepAwakeRequested = true;
+                    updateKeepAwake();
+                }
+            } else {
+                synchronized (this) {
+                    requireOpen();
+                    if (shuttingDown) {
+                        throw new CommandException(Protocol.E_INTERNAL, "service is closing");
+                    }
+                    keepAwakeError = null;
+                    keepAwakeRequested = true;
+                    updateKeepAwake();
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            String message = Logger.describe(e);
+            synchronized (this) {
+                keepAwakeOk = false;
+                keepAwakeError = message;
+            }
+            throw new CommandException(Protocol.E_UNSUPPORTED, "cannot reset the screen-off timer: " + message);
+        }
+    }
+
+    /** 收到 shutdown 或进入 close 时立即停用保活和自动唤醒，防止收尾期间再点亮屏幕。 */
+    void stopAutoWake() {
+        synchronized (this) {
+            shuttingDown = true;
+            keepAwakeRequested = false;
+            pendingWakeTrigger = null;
+            stopKeepAwake();
+        }
+    }
+
+    /**
+     * 看门狗检测到设备休眠时触发非阻塞异步唤醒。
+     * 绝不在此方法内执行唤醒 I/O 或等待，避免阻塞看门狗线程。
+     */
+    void requestAutoWake(String trigger) {
+        long now = platform.elapsedMs();
+        boolean notify = false;
+        synchronized (this) {
+            if (closed || shuttingDown || !(keepAwakeRequested || panelOff)
+                    || wakePolicy.isTripped() || wakeInProgress || wakePolicy.isInCooldown(now)) {
+                return;
+            }
+            pendingWakeTrigger = trigger;
+            notify = true;
+        }
+        if (notify) {
+            synchronized (wakeSignal) {
+                wakeSignal.notifyAll();
+            }
+        }
+    }
+
+    /** 客户端显式调用 wake 命令的入口：复用同一套冷却、锁、面板重关和熔断状态。 */
+    JSONObject wake(String reason, int timeoutMs) throws CommandException, JSONException {
+        String trigger = (reason == null || reason.isEmpty()) ? "client" : "client:" + reason;
+        return wakeInternal(trigger, timeoutMs, false);
+    }
+
+    private JSONObject wakeInternal(String trigger, int timeoutMs, boolean requireAutoWakeActive)
+            throws CommandException, JSONException {
+        synchronized (wakeLock) {
+            synchronized (this) {
+                if (closed || shuttingDown) {
+                    if (!requireAutoWakeActive) {
+                        throw new CommandException(Protocol.E_INTERNAL, "service is closing");
+                    }
+                    return wakeResult(false, false, false, "none", panelOff, null,
+                            wakePolicy.isTripped(), wakePolicy.tripReason(), false, "service is closing");
+                }
+                if (requireAutoWakeActive && !(keepAwakeRequested || panelOff)) {
+                    return wakeResult(false, false, false, "none", panelOff, null,
+                            wakePolicy.isTripped(), wakePolicy.tripReason(), false, null);
+                }
+            }
+
+            boolean currentlyInteractive;
+            try {
+                currentlyInteractive = platform.interactive();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                String error = Logger.describe(e);
+                boolean locked = safeKeyguardLocked();
+                synchronized (this) {
+                    return wakeResult(false, locked, false, "none", panelOff, null,
+                            wakePolicy.isTripped(), wakePolicy.tripReason(), false, error);
+                }
+            }
+            if (currentlyInteractive) {
+                boolean locked = safeKeyguardLocked();
+                synchronized (this) {
+                    return wakeResult(true, locked, false, "already_awake", panelOff, null,
+                            wakePolicy.isTripped(), wakePolicy.tripReason(), false, null);
+                }
+            }
+
+            AutoWakePolicy.Decision decision;
+            int attempt;
+            String tripReason;
+            boolean currentPanelOff;
+            synchronized (this) {
+                if (closed || shuttingDown || (requireAutoWakeActive && !(keepAwakeRequested || panelOff))) {
+                    if (!requireAutoWakeActive && (closed || shuttingDown)) {
+                        throw new CommandException(Protocol.E_INTERNAL, "service is closing");
+                    }
+                    return wakeResult(false, false, false, "none", panelOff, null,
+                            wakePolicy.isTripped(), wakePolicy.tripReason(), false, "service is closing");
+                }
+                decision = wakePolicy.tryAcquire(platform.elapsedMs());
+                attempt = wakePolicy.totalAttempts();
+                tripReason = wakePolicy.tripReason();
+                currentPanelOff = panelOff;
+                if (decision == AutoWakePolicy.Decision.ALLOW) {
+                    wakeInProgress = true;
+                }
+            }
+
+            if (decision == AutoWakePolicy.Decision.COOLDOWN) {
+                return wakeResult(false, safeKeyguardLocked(), false, "none", currentPanelOff, null,
+                        false, null, true, null);
+            }
+            if (decision == AutoWakePolicy.Decision.TRIPPED) {
+                return wakeResult(false, safeKeyguardLocked(), false, "none", currentPanelOff, null,
+                        true, tripReason, false, "auto_wake tripped: " + tripReason);
+            }
+            if (decision == AutoWakePolicy.Decision.JUST_TRIPPED) {
+                boolean locked = safeKeyguardLocked();
+                String err = "auto_wake tripped: " + tripReason;
+                emitWakeEvent(trigger, "none", attempt, false, locked, null, currentPanelOff, true, tripReason, err);
+                return wakeResult(false, locked, false, "none", currentPanelOff, null,
+                        true, tripReason, false, err);
+            }
+
+            String method = "power_manager";
+            String error = null;
+            boolean interactiveAfter = false;
+            boolean keyguardAfter = false;
+            Boolean panelReapplied = null;
+            boolean panelOffAfter;
+            boolean trippedAfter;
+            String tripReasonAfter;
+            try {
+                boolean dispatched = false;
+                try {
+                    platform.wakeUp();
+                    dispatched = true;
+                } catch (ReflectiveOperationException | RuntimeException wakeErr) {
+                    Logger.w("IPowerManager.wakeUp failed, falling back to KEYCODE_WAKEUP", wakeErr);
+                    method = "keycode_wakeup";
+                    try {
+                        platform.injectWakeupKey();
+                        dispatched = true;
+                    } catch (CommandException | RuntimeException keyErr) {
+                        error = "wakeUp failed (" + Logger.describe(wakeErr)
+                                + "); KEYCODE_WAKEUP failed (" + Logger.describe(keyErr) + ")";
+                        Logger.w(error);
+                    }
+                }
+
+                if (dispatched) {
+                    long deadline = platform.elapsedMs() + Math.max(100, timeoutMs);
+                    while (true) {
+                        if (closed || shuttingDown) {
+                            break;
+                        }
+                        try {
+                            if (platform.interactive()) {
+                                interactiveAfter = true;
+                                break;
+                            }
+                        } catch (ReflectiveOperationException | RuntimeException pollErr) {
+                            error = Logger.describe(pollErr);
+                            break;
+                        }
+                        long remaining = deadline - platform.elapsedMs();
+                        if (remaining <= 0) {
+                            break;
+                        }
+                        try {
+                            platform.sleepMs(Math.min(wakePollIntervalMs, remaining));
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            error = "interrupted";
+                            break;
+                        }
+                    }
+                    if (!interactiveAfter && error == null) {
+                        error = "device remained asleep after " + timeoutMs + "ms";
+                    }
+                }
+
+                keyguardAfter = safeKeyguardLocked();
+
+                if (interactiveAfter) {
+                    // 唤醒后立刻以普通活跃标记刷新息屏计时，避免锁屏页几秒后复灭。
+                    try {
+                        platform.userActivity(0);
+                        long now = platform.elapsedMs();
+                        synchronized (this) {
+                            keepAwakeOk = true;
+                            keepAwakeLastOkMs = now;
+                            keepAwakeError = null;
+                            lastUserActivityFlags = 0;
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException pokeErr) {
+                        Logger.w("post-wake userActivity failed", pokeErr);
+                    }
+
+                    // 在同步锁内协调实体面板重关，防止与 restoreAll / setPanel(true) 竞态。
+                    synchronized (this) {
+                        if (!closed && !shuttingDown && panelOff && panelPower != null) {
+                            try {
+                                panelPower.set(false);
+                                panelReapplied = Boolean.TRUE;
+                            } catch (ReflectiveOperationException | RuntimeException | LinkageError panelErr) {
+                                Logger.w("cannot reapply panel power off after wake", panelErr);
+                                panelReapplied = Boolean.FALSE;
+                                panelOff = false;
+                                try {
+                                    panelPower.set(true);
+                                    panelRestorePending = false;
+                                    forgetCleanup("panel 0");
+                                } catch (ReflectiveOperationException | RuntimeException | LinkageError rollbackErr) {
+                                    Logger.w("cannot confirm panel rollback after wake", rollbackErr);
+                                }
+                                updateKeepAwake();
+                            }
+                        }
+                    }
+                }
+
+                synchronized (this) {
+                    wakePolicy.recordOutcome(interactiveAfter);
+                    trippedAfter = wakePolicy.isTripped();
+                    tripReasonAfter = wakePolicy.tripReason();
+                    panelOffAfter = panelOff;
+                }
+            } finally {
+                synchronized (this) {
+                    wakeInProgress = false;
+                }
+            }
+
+            emitWakeEvent(trigger, method, attempt, interactiveAfter, keyguardAfter,
+                    panelReapplied, panelOffAfter, trippedAfter, tripReasonAfter, error);
+            return wakeResult(interactiveAfter, keyguardAfter, interactiveAfter, method,
+                    panelOffAfter, panelReapplied, trippedAfter, tripReasonAfter, false, error);
+        }
+    }
+
+    private void emitWakeEvent(String trigger, String method, int attempt, boolean interactiveAfter,
+                               boolean keyguardLocked, Boolean panelReapplied, boolean panelOffAfter,
+                               boolean tripped, String tripReason, String error) {
+        if (eventListener == null) {
+            return;
+        }
+        try {
+            JSONObject fields = new JSONObject();
+            fields.put("trigger", trigger);
+            fields.put("method", method);
+            fields.put("attempt", attempt);
+            fields.put("interactive_after", interactiveAfter);
+            fields.put("keyguard_locked", keyguardLocked);
+            fields.put("panel_off", panelOffAfter);
+            if (panelReapplied != null) {
+                fields.put("panel_reapplied", panelReapplied);
+            }
+            fields.put("tripped", tripped);
+            if (tripReason != null) {
+                fields.put("trip_reason", tripReason);
+            }
+            if (error != null) {
+                fields.put("error", error);
+            }
+            eventListener.emit("device_wake", fields);
+        } catch (JSONException e) {
+            Logger.w("cannot build device_wake event", e);
+        }
+    }
+
+    private static JSONObject wakeResult(boolean interactive, boolean keyguardLocked, boolean woke,
+                                         String method, boolean panelOff, Boolean panelReapplied,
+                                         boolean tripped, String tripReason, boolean throttled,
+                                         String error) throws JSONException {
+        JSONObject out = new JSONObject();
+        out.put("interactive", interactive);
+        out.put("keyguard_locked", keyguardLocked);
+        out.put("woke", woke);
+        out.put("method", method);
+        out.put("panel_off", panelOff);
+        if (panelReapplied != null) {
+            out.put("panel_reapplied", panelReapplied);
+        }
+        out.put("tripped", tripped);
+        if (tripReason != null) {
+            out.put("trip_reason", tripReason);
+        }
+        if (throttled) {
+            out.put("throttled", true);
+        }
+        if (error != null) {
+            out.put("error", error);
+        }
+        return out;
+    }
+
+    private boolean safeKeyguardLocked() {
+        try {
+            return platform.keyguardLocked();
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
     }
 
     private void updateKeepAwake() {
-        if (panelOff || keepAwakeRequested) {
+        if (!closed && !shuttingDown && (panelOff || keepAwakeRequested)) {
             if (keepAwake == null) {
                 keepAwake = new Thread(this::keepAwakeLoop, "m7a-keep-awake");
                 keepAwake.setDaemon(true);
@@ -123,33 +600,87 @@ final class SideEffects {
             keepAwake.interrupt();
             keepAwake = null;
         }
+        synchronized (wakeSignal) {
+            wakeSignal.notifyAll();
+        }
     }
 
     static int userActivityFlags(boolean panelOff) {
-        return panelOff ? 0 : USER_ACTIVITY_FLAG_NO_CHANGE_LIGHTS;
+        return userActivityFlags(panelOff, false, false);
+    }
+
+    static int userActivityFlags(boolean panelOff, boolean keyguardLocked, boolean passiveWakeOccurred) {
+        return (panelOff || keyguardLocked || passiveWakeOccurred) ? 0 : USER_ACTIVITY_FLAG_NO_CHANGE_LIGHTS;
     }
 
     private void keepAwakeLoop() {
         Thread worker = Thread.currentThread();
         boolean warned = false;
         while (true) {
+            boolean currentPanelOff;
+            boolean hadPassiveWake;
+            String trigger;
             synchronized (this) {
-                if (worker != keepAwake) {
+                if (worker != keepAwake || closed || shuttingDown) {
                     return;
                 }
+                currentPanelOff = panelOff;
+                hadPassiveWake = wakePolicy.passiveWakeOccurred();
+                trigger = pendingWakeTrigger;
+                pendingWakeTrigger = null;
+            }
+
+            if (trigger != null) {
                 try {
-                    SystemApis.userActivity(userActivityFlags(panelOff));
-                } catch (ReflectiveOperationException | RuntimeException e) {
+                    wakeInternal(trigger, DEFAULT_WAKE_TIMEOUT_MS, true);
+                } catch (CommandException | JSONException | RuntimeException e) {
+                    Logger.w("auto wake failed", e);
+                }
+            } else {
+                try {
+                    boolean awake = platform.interactive();
+                    if (!awake) {
+                        wakeInternal("keep_awake_loop", DEFAULT_WAKE_TIMEOUT_MS, true);
+                    } else {
+                        boolean locked = safeKeyguardLocked();
+                        int flags = userActivityFlags(currentPanelOff, locked, hadPassiveWake);
+                        platform.userActivity(flags);
+                        long now = platform.elapsedMs();
+                        synchronized (this) {
+                            keepAwakeOk = true;
+                            keepAwakeLastOkMs = now;
+                            keepAwakeError = null;
+                            lastUserActivityFlags = flags;
+                        }
+                        warned = false;
+                    }
+                } catch (ReflectiveOperationException | CommandException | JSONException | RuntimeException e) {
+                    String message = Logger.describe(e);
+                    synchronized (this) {
+                        keepAwakeOk = false;
+                        keepAwakeError = message;
+                    }
                     if (!warned) {
                         warned = true;
                         Logger.w("cannot reset the screen-off timer", e);
                     }
                 }
             }
-            try {
-                Thread.sleep(KEEP_AWAKE_INTERVAL_MS);
-            } catch (InterruptedException e) {
-                return;
+
+            synchronized (this) {
+                if (worker != keepAwake || closed || shuttingDown) {
+                    return;
+                }
+                if (pendingWakeTrigger != null) {
+                    continue;
+                }
+            }
+            synchronized (wakeSignal) {
+                try {
+                    wakeSignal.wait(keepAwakeIntervalMs);
+                } catch (InterruptedException e) {
+                    return;
+                }
             }
         }
     }
@@ -177,6 +708,10 @@ final class SideEffects {
         if (closed) {
             return;
         }
+        shuttingDown = true;
+        keepAwakeRequested = false;
+        pendingWakeTrigger = null;
+        stopKeepAwake();
         try {
             setPanel(true);
         } catch (CommandException error) {
@@ -184,6 +719,7 @@ final class SideEffects {
         } finally {
             closed = true;
             stopKeepAwake();
+            wakePolicy.reset();
             closeCleanupInput();
             if (cleanup != null) {
                 try {

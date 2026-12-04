@@ -92,6 +92,9 @@ class AdbGameController(GameControllerBase):
         self._min_seq = 0
         self._input_ns = None
         self._frame_times = deque(maxlen=20)
+        self._interactive = True
+        self._keyguard_locked = False
+        self._wake_tripped = False
 
     @property
     def game_client(self):
@@ -178,6 +181,23 @@ class AdbGameController(GameControllerBase):
             self._game_display_id = (event.get("task") or {}).get("display_id")
             self._sdk_window = bool(event.get("sdk_window"))
             self._sdk_window_event = event if self._sdk_window else None
+            if "interactive" in event:
+                self._interactive = bool(event["interactive"])
+            if "keyguard_locked" in event:
+                self._keyguard_locked = bool(event["keyguard_locked"])
+        elif name == "device_state":
+            if "interactive" in event:
+                self._interactive = bool(event["interactive"])
+            if "keyguard_locked" in event:
+                self._keyguard_locked = bool(event["keyguard_locked"])
+        elif name == "device_wake":
+            if event.get("tripped"):
+                self._wake_tripped = True
+            if "keyguard_locked" in event:
+                self._keyguard_locked = bool(event["keyguard_locked"])
+            if event.get("interactive_after"):
+                self._interactive = True
+                self._min_seq = max(self._min_seq, event.get("frame_seq", 0) + 1, self._frame_seq + 1)
         elif name == "task_display_changed":
             self._game_display_id = event.get("to")
             if self._game_display_id != self._display_id:
@@ -591,6 +611,41 @@ class AdbGameController(GameControllerBase):
             self._watching and self._game_display_id != self._display_id
         ))
 
+    def _ensure_awake(self, deadline, reason):
+        """任务进行中检测到息屏时请求设备端唤醒，仅在服务端声明 auto_wake 时启用。"""
+        if self._display_id is None or "auto_wake" not in self.service_features():
+            return False
+        if self._wake_tripped:
+            raise AdbError("device_asleep", tr("设备反复熄屏，自动唤醒已熔断，请点亮屏幕并检查息屏设置后重试"))
+        now = time.monotonic()
+        budget = 4.5 if deadline is None else min(4.5, deadline - now)
+        if budget <= 0:
+            raise AdbError("device_asleep", tr("设备已息屏，自动唤醒超出操作时限"))
+        pause_ctl.check_stop()
+        timeout_ms = max(500, min(4000, int(budget * 1000)))
+        rpc_timeout = max(1.0, timeout_ms / 1000 + 0.5)
+        try:
+            response, _ = self._call("wake", timeout=rpc_timeout, timeout_ms=timeout_ms, reason=reason)
+        except AdbError as error:
+            if error.code in {"device_asleep", "timeout"}:
+                raise AdbError("device_asleep", tr("设备已息屏且自动唤醒失败，请点亮屏幕后重试")) from error
+            raise
+        pause_ctl.check_stop()
+        self._poll_events(force=True)
+        if response.get("tripped"):
+            self._wake_tripped = True
+        interactive = bool(response.get("interactive"))
+        keyguard_locked = bool(response.get("keyguard_locked"))
+        self._interactive = interactive
+        self._keyguard_locked = keyguard_locked
+        if not interactive:
+            raise AdbError("device_asleep", tr("设备已息屏且自动唤醒失败，请点亮屏幕后重试"))
+        self._min_seq = max(self._min_seq, response.get("frame_seq", 0) + 1, self._frame_seq + 1)
+        sdk = getattr(self._environment, "sdk", 33) if self._environment is not None else 33
+        if keyguard_locked and (self._display_id == 0 or sdk < 33):
+            raise AdbError("keyguard_locked", tr("设备已点亮但仍处于锁屏界面，请解锁后重试"))
+        return True
+
     def _emulator_game_has_focus(self) -> bool:
         status, _ = self._call("status")
         task = status["watchdog"].get("task") or {}
@@ -605,7 +660,7 @@ class AdbGameController(GameControllerBase):
             raise
 
     def send_input(self, command, *, timeout=4, **params):
-        from module.automation.input_base import begin_input_dispatch
+        from module.automation.input_base import begin_input_dispatch, input_deadline
 
         with self._lock:
             action = params.get("action")
@@ -617,6 +672,12 @@ class AdbGameController(GameControllerBase):
                 if self._display_id is None:
                     raise AdbError("no_display", tr("ADB 尚未准备游戏画面，请先启动游戏"))
                 self._poll_events()
+                if self._interactive is False and "auto_wake" in self.service_features():
+                    now = time.monotonic()
+                    deadline = min(v for v in (input_deadline.get(), now + 4.5) if v is not None)
+                    self._ensure_awake(deadline, reason=f"send_input:{command}")
+                    # 经历过息屏唤醒，绝不复用息屏前的旧坐标继续点击。
+                    return False
                 if not self._display_available():
                     return False
                 if self._display_id == 0 and not (self._landscape and self._emulator_game_has_focus()):
@@ -635,6 +696,13 @@ class AdbGameController(GameControllerBase):
                     response, _ = self._call(command, timeout=timeout, display_id=self._display_id, **params)
             except AdbError as error:
                 if error.code in _TEMPORARY_INPUT_ERRORS:
+                    return False
+                if error.code == "device_asleep" and action != "up" and "auto_wake" in self.service_features():
+                    self._interactive = False
+                    now = time.monotonic()
+                    deadline = min(v for v in (input_deadline.get(), now + 4.5) if v is not None)
+                    self._ensure_awake(deadline, reason=f"send_input_race:{command}")
+                    # 唤醒成功也返回 False，强制上层重新截屏再定位点击。
                     return False
                 if error.code == "inject_denied":
                     raise AdbError(error.code, tr("Android 拒绝触摸注入，请检查 USB 调试（安全设置）是否开启")) from error
@@ -660,6 +728,12 @@ class AdbGameController(GameControllerBase):
             if self._display_id is None:
                 raise AdbError("no_display", tr("ADB 尚未准备游戏画面，请先启动游戏"))
             self._poll_events()
+            if self._interactive is False and "auto_wake" in self.service_features():
+                from module.automation.input_base import input_deadline
+                now = time.monotonic()
+                deadline = min(v for v in (capture_deadline, health_deadline, input_deadline.get(), now + 4.5)
+                               if v is not None)
+                self._ensure_awake(deadline, reason="capture_frame")
             if (self._sdk_window and self._display_id and self._game_display_id == self._display_id
                     and "sdk_exit_recovery" in self.service_features()):
                 from module.automation.input_base import input_deadline
@@ -678,7 +752,7 @@ class AdbGameController(GameControllerBase):
                 result = self._capture_virtual(pixels, fresh)
             self._poll_events()
             frame = False
-            if result and self._display_available():
+            if result and self._display_available() and (self._interactive or "auto_wake" not in self.service_features()):
                 seq, image = result
                 if seq >= self._min_seq:
                     if seq > self._frame_seq:

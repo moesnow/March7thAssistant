@@ -18,22 +18,38 @@ public final class Logger {
     }
 
     public static void i(String message) {
-        Log.i(Protocol.LOG_TAG, message);
+        try {
+            Log.i(Protocol.LOG_TAG, message);
+        } catch (LinkageError ignored) {
+            // JVM 单元测试环境无 android.util.Log
+        }
         print('I', message, null);
     }
 
     public static void w(String message) {
-        Log.w(Protocol.LOG_TAG, message);
+        try {
+            Log.w(Protocol.LOG_TAG, message);
+        } catch (LinkageError ignored) {
+            // JVM 单元测试环境无 android.util.Log
+        }
         print('W', message, null);
     }
 
     public static void w(String message, Throwable error) {
-        Log.w(Protocol.LOG_TAG, message, error);
+        try {
+            Log.w(Protocol.LOG_TAG, message, error);
+        } catch (LinkageError ignored) {
+            // JVM 单元测试环境无 android.util.Log
+        }
         print('W', message, error);
     }
 
     public static void e(String message, Throwable error) {
-        Log.e(Protocol.LOG_TAG, message, error);
+        try {
+            Log.e(Protocol.LOG_TAG, message, error);
+        } catch (LinkageError ignored) {
+            // JVM 单元测试环境无 android.util.Log
+        }
         print('E', message, error);
     }
 

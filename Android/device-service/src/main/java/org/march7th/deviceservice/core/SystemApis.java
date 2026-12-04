@@ -3,6 +3,7 @@ package org.march7th.deviceservice.core;
 import android.content.ComponentName;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.Process;
 import android.os.SystemClock;
 
 import org.json.JSONException;
@@ -29,6 +30,8 @@ final class SystemApis {
     private static Object windowManager;
     private static Object powerManager;
     private static Object displayManagerGlobal;
+    private static Method userActivityMethod;
+    private static Method wakeUpMethod;
 
     private SystemApis() {
     }
@@ -47,15 +50,6 @@ final class SystemApis {
 
     private static Method method(String className, String name, Class<?>... types) throws ReflectiveOperationException {
         return Class.forName(className).getMethod(name, types);
-    }
-
-    private static Method methodByName(String className, String name) throws ReflectiveOperationException {
-        for (Method method : Class.forName(className).getMethods()) {
-            if (method.getName().equals(name)) {
-                return method;
-            }
-        }
-        throw new NoSuchMethodException(className + "." + name);
     }
 
     // ---- 进程 ----
@@ -257,19 +251,43 @@ final class SystemApis {
         return (Boolean) method("android.os.IPowerManager", "isInteractive").invoke(powerManager());
     }
 
+    private static synchronized Method userActivityMethod() throws ReflectiveOperationException {
+        if (userActivityMethod == null) {
+            userActivityMethod = PowerControl.resolveUserActivity(Class.forName("android.os.IPowerManager"));
+        }
+        return userActivityMethod;
+    }
+
+    private static synchronized Method wakeUpMethod() throws ReflectiveOperationException {
+        if (wakeUpMethod == null) {
+            wakeUpMethod = PowerControl.resolveWakeUp(Class.forName("android.os.IPowerManager"));
+        }
+        return wakeUpMethod;
+    }
+
+    /** 预先解析 IPowerManager 实例与 userActivity 方法，供 keep_awake 同步探测。 */
+    static void prepareUserActivity() throws ReflectiveOperationException {
+        powerManager();
+        userActivityMethod();
+    }
+
     /**
      * 重置系统的息屏计时，是否影响亮度由 flags 决定。需要 DEVICE_POWER，shell 有。
      *
-     * Android 10、11 的签名是 userActivity(time, event, flags)；Android 12 起多了第一个参数 displayId（未在实机验证）。
+     * Android 12 起按精确 4 参签名 userActivity(displayId, time, event, flags) 解析，
+     * Android 10、11 回退 3 参签名 userActivity(time, event, flags)。
      */
     static void userActivity(int flags) throws ReflectiveOperationException {
-        Method poke = methodByName("android.os.IPowerManager", "userActivity");
-        long now = SystemClock.uptimeMillis();
-        if (poke.getParameterTypes().length == 3) {
-            poke.invoke(powerManager(), now, 0, flags);
-        } else {
-            poke.invoke(powerManager(), 0, now, 0, flags);
-        }
+        PowerControl.invokeUserActivity(powerManager(), userActivityMethod(), SystemClock.uptimeMillis(), flags);
+    }
+
+    /**
+     * 唤醒处于休眠状态的系统。调用失败时交由上层回退到 KEYCODE_WAKEUP。
+     */
+    static void wakeUp() throws ReflectiveOperationException {
+        String opPackage = Process.myUid() == 0 ? "android" : ShellContext.PACKAGE;
+        PowerControl.invokeWakeUp(powerManager(), wakeUpMethod(), SystemClock.uptimeMillis(),
+                PowerControl.WAKE_REASON_APPLICATION, "m7a:keep_awake", opPackage);
     }
 
     /**

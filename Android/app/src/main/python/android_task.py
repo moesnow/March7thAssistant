@@ -302,13 +302,19 @@ class _AppSession:
         if name in {"game_exited", "recovery_failed"} or (name == "move_back_failed" and event.get("final")):
             level = "ERROR"
         elif name in {"watchdog_error", "manual_action_required", "move_back_failed",
-                      "move_back_frame_timeout", "frames_stalled", "relaunch_failed"}:
+                      "move_back_frame_timeout", "frames_stalled", "relaunch_failed"} or (
+            name == "device_wake" and (event.get("tripped") or event.get("error") or event.get("panel_reapplied") is False)
+        ):
             level = "WARNING"
         else:
             level = "INFO"
         diagnostics = event.get("diagnostics")
         visible_event = {key: value for key, value in event.items() if key != "diagnostics"}
         self.bridge.log(int(time.time() * 1000), level, "DEVICE", f"ADB 看门狗 {name}：{visible_event}", False)
+        if name == "device_wake" and event.get("panel_reapplied") is False and event.get("panel_off", False) is False:
+            self.bridge.panelChanged(False)
+            self.bridge.log(int(time.time() * 1000), "WARNING", "DEVICE",
+                            "唤醒后未能重新关闭实体面板，已切换为保持亮屏状态", False)
         if isinstance(diagnostics, dict):
             # 独立写入诊断日志，原始系统记录及两次复核都随「上报问题」上传，不挤占可见日志。
             for section, evidence in diagnostics.items():
@@ -368,7 +374,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
     for logger in loggers:
         logger.addHandler(handler)
     controller = session = ocr = restore_screenshot = None
-    configured = ocr_ready = game_ready = False
+    configured = ocr_ready = game_ready = keep_awake_enabled = False
     # 认不出客户端时按云·星穹铁道多遮一块。
     cloud = True
 
@@ -438,7 +444,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         log.info(f"已创建 1280×720 虚拟屏，display {display_id}")
         if "keep_awake" in session.client.hello.get("features", ()):
             try:
-                session.request("keep_awake", on=True)
+                keep_awake_result, _ = session.request("keep_awake", on=True)
+                keep_awake_enabled = True
+                if isinstance(keep_awake_result, dict) and keep_awake_result.get("keep_awake"):
+                    log.debug(f"已开启设备端防息屏保活：{keep_awake_result['keep_awake']}")
             except AdbError as error:
                 log.warning(f"未能保持系统唤醒：{error}")
         else:
@@ -531,6 +540,12 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             except Exception as floating_error:
                 if getattr(floating_error, "code", None) == CLOUD_FLOATING_BALL_ERROR_CODE:
                     error = floating_error
+        if getattr(error, "code", None) == "device_asleep" and session is not None and not session.client.closed:
+            try:
+                power_status, _ = session.client.request("status", timeout=2)
+                log.debug(f"息屏中止时设备电源快照：{power_status.get('power')}")
+            except Exception as status_error:
+                log.debug(f"息屏中止时读取设备电源快照失败：{status_error}")
         if getattr(error, "code", None) == "disconnected":
             if session is not None:
                 session.report_disconnection(error)
@@ -550,6 +565,11 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         try:
             if session is not None:
                 session.cleaning = True
+                if keep_awake_enabled and not session.client.closed:
+                    try:
+                        session.client.request("keep_awake", on=False, timeout=2)
+                    except Exception:
+                        pass
             if controller is not None:
                 # 云·星穹铁道每轮结束都关闭 App；按了停止时不再走正常退出，直接强行停止。
                 controller.finish_run(graceful=not bridge.isCancelled())

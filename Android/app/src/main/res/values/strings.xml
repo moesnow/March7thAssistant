@@ -601,7 +601,7 @@
     <string name="error_locked_title">手机处于锁屏状态</string>
     <string name="error_locked_advice">解锁手机后再开始。运行期间不要锁屏，锁屏后点按到不了游戏。</string>
     <string name="error_asleep_title">手机已经息屏</string>
-    <string name="error_asleep_advice">1. 点亮并解锁屏幕后再开始。\n2. 运行期间不要按电源键。\n3. 想关屏省电，在设置里打开「游戏就绪后关闭屏幕」。</string>
+    <string name="error_asleep_advice">小助手已尝试自动点亮屏幕，但系统仍将其关闭。\n1. 点亮并解锁屏幕后再开始，避免合盖、放入口袋或开启强制息屏策略。\n2. 运行期间不要按电源键。\n3. 想关屏省电，在设置里打开「游戏就绪后关闭屏幕」。</string>
     <string name="error_inject_title">系统拦截了模拟点按</string>
     <string name="error_inject_advice">小米、Redmi 手机（MIUI / HyperOS）：\n1. 打开「设置 → 更多设置 → 开发者选项」。\n2. 打开「USB 调试（安全设置）」，按提示确认。\n3. 重新启动 Shizuku 服务，再点开始。</string>
     <string name="error_interrupted_title">上次运行意外中止</string>

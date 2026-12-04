@@ -1657,3 +1657,70 @@ def test_single_cloud_task_failure_reports_cloud_floating_ball(entry, device, mo
     assert start(entry, "DAILY", bridge, adb_game_client="cloud") == "cloud_floating_ball"
     assert any(call[:2] == ("log", "ERROR") and "悬浮球" in call[2] for call in bridge.calls)
 
+
+def test_device_wake_event_logs_level_and_syncs_panel_degradation(entry):
+    bridge = Bridge()
+    session = entry._AppSession(Mock(closed=False), bridge)
+
+    # 正常自动唤醒走 INFO，不改 panelOff
+    session.record_event({
+        "event": "device_wake", "trigger": "watchdog", "method": "power_manager",
+        "attempt": 1, "interactive_after": True, "panel_off": False, "tripped": False,
+    })
+    assert any(call[:2] == ("log", "INFO") and "device_wake" in call[2] for call in bridge.calls)
+    assert ("panelChanged", False) not in bridge.calls
+
+    # 唤醒后重关面板失败走 WARNING 并同步 bridge.panelChanged(False)
+    bridge.calls.clear()
+    session.record_event({
+        "event": "device_wake", "trigger": "watchdog", "method": "power_manager",
+        "attempt": 2, "interactive_after": True, "panel_reapplied": False, "panel_off": False, "tripped": False,
+    })
+    warnings = [call[2] for call in bridge.calls if call[:2] == ("log", "WARNING")]
+    assert any("device_wake" in line for line in warnings)
+    assert any("保持亮屏" in line for line in warnings)
+    assert ("panelChanged", False) in bridge.calls
+
+    # 触发熔断走 WARNING
+    bridge.calls.clear()
+    session.record_event({
+        "event": "device_wake", "trigger": "watchdog", "method": "none",
+        "attempt": 5, "interactive_after": False, "panel_off": False, "tripped": True,
+        "trip_reason": "too_many_wakes_in_window",
+    })
+    assert any(call[:2] == ("log", "WARNING") and "too_many_wakes_in_window" in call[2] for call in bridge.calls)
+
+
+@pytest.mark.parametrize("status_fails", [False, True])
+def test_device_asleep_records_power_status_snapshot_without_masking_error(entry, device, monkeypatch, status_fails):
+    client = module.game.adb_transport.ServiceClient.return_value
+    client.closed = False
+    power_snapshot = {
+        "interactive": False, "keyguard_locked": True, "panel_off": False,
+        "keep_awake": {"enabled": True, "ok": False, "wake_tripped": True},
+    }
+
+    def respond(command, **params):
+        if command == "status":
+            if status_fails:
+                raise module.game.adb_transport.AdbError("timeout", "status timed out")
+            return {"power": power_snapshot}, None
+        return {"original_mode": "allowed"}, None
+
+    client.request.side_effect = respond
+    monkeypatch.setattr(
+        rewards, "run_daily_training",
+        Mock(side_effect=module.game.adb_transport.AdbError("device_asleep", "the device is asleep")),
+    )
+    bridge = Bridge()
+
+    assert start(entry, "DAILY", bridge) == "device_asleep"
+    debug_lines = [call[2] for call in bridge.calls if call[:2] == ("log", "DEBUG")]
+    if status_fails:
+        assert any("息屏中止时读取设备电源快照失败" in line for line in debug_lines)
+    else:
+        assert any("息屏中止时设备电源快照" in line and "wake_tripped" in line for line in debug_lines)
+    commands = [call.args[0] for call in client.request.call_args_list]
+    assert "status" in commands
+    assert any(call.args == ("keep_awake",) and call.kwargs.get("on") is False for call in client.request.call_args_list)
+

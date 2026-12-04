@@ -24,6 +24,7 @@ from module.config.platform import InvalidGameConnection, TouchProfileInputError
 
 
 _screenshot_retry_timeout = ContextVar("screenshot_retry_timeout", default=60.0)
+_STALE_CLICK_SCREENSHOT_AGE = 15.0
 _TOUCH_UNSUPPORTED_INPUTS = (
     "press_key", "press_key_down", "press_key_up", "secretly_press_key", "press_mouse", "mouse_scroll",
 )
@@ -61,6 +62,7 @@ class Automation(metaclass=SingletonMeta):
         self.window_title = window_title
         self.logger = logger
         self.screenshot = None
+        self._last_screenshot_at = None
         self.input_handler = None
         self.connection = None
         try:
@@ -241,6 +243,7 @@ class Automation(metaclass=SingletonMeta):
                 )
                 if result:
                     self.screenshot, self.screenshot_pos, self.screenshot_scale_factor = result
+                    self._last_screenshot_at = time.monotonic()
                     # 调试模式：清除上一帧的矩形框，并显示裁剪区域
                     if self._is_debug_enabled():
                         self._ensure_debug_overlay()
@@ -1036,9 +1039,21 @@ class Automation(metaclass=SingletonMeta):
         返回:
         如果找到元素并点击成功，则返回True；否则返回False。
         """
+        prev_screenshot_at = getattr(self, "_last_screenshot_at", None)
         coordinates = self.find_element(target, find_type, threshold, max_retries, crop, take_screenshot, relative, scale_range, include,
                                         need_ocr, source, source_type, pixel_bgr, position, retry_delay, use_background_screenshot, prefer_frame_screenshot)
         if coordinates:
+            last_screenshot_at = getattr(self, "_last_screenshot_at", None)
+            if (take_screenshot and need_ocr and last_screenshot_at is not None
+                    and last_screenshot_at != prev_screenshot_at):
+                screenshot_age = time.monotonic() - last_screenshot_at
+                if screenshot_age >= _STALE_CLICK_SCREENSHOT_AGE:
+                    if getattr(self, "logger", None) is not None:
+                        self.logger.warning(
+                            f"点击目标 {target} 时截图已过期（{screenshot_age:.2f}s >= "
+                            f"{_STALE_CLICK_SCREENSHOT_AGE:.0f}s），放弃本次点击等待重新识别"
+                        )
+                    return False
             return self.click_element_with_pos(coordinates, offset, action, press_duration=press_duration)
         return False
 
