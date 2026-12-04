@@ -158,10 +158,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         appearance.visible = true
+        if (!demoMode) controller.appVisibilityChanged(true)
     }
 
     override fun onStop() {
         if (!isChangingConfigurations) {
+            if (!demoMode) controller.appVisibilityChanged(false)
             appearance.visible = false
             appearance.finishIntro()
         }

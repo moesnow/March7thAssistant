@@ -107,6 +107,9 @@ class TaskController private constructor(private val context: Context) {
     private val diagnostics = RunDiagnostics(context.filesDir)
     private val tracebackFallback = context.getString(R.string.logs_traceback_summary)
     private val logLock = Any()
+    // 可见状态与日志共用锁，任务开始时也读取同一份状态。
+    private var appVisible = false
+    private var backgroundSince: Long? = null
     // 偏好键与早期版本不同名，旧键留在文件里也不会被读到。
     private val stateData = MutableStateFlow(
         TaskState(
@@ -169,6 +172,28 @@ class TaskController private constructor(private val context: Context) {
 
     fun refreshPermission() {
         stateData.update { checkedPermission(it) }
+    }
+
+    internal fun appVisibilityChanged(visible: Boolean) {
+        val timeMs = System.currentTimeMillis()
+        val elapsed = SystemClock.elapsedRealtime()
+        synchronized(logLock) {
+            if (appVisible == visible) return
+            val backgroundMs = if (visible) backgroundSince?.let { (elapsed - it).coerceAtLeast(0) } else null
+            appVisible = visible
+            backgroundSince = if (visible) null else elapsed
+            // 空闲时只更新可见状态，避免把打开历史日志的动作写进上一轮报告。
+            if (active?.record == null || !state.value.busy) return
+            val event = if (visible) {
+                "应用返回前台" + (backgroundMs?.let { "，后台停留 ${it / 1000} 秒" } ?: "")
+            } else "应用进入后台"
+            val snapshot = state.value
+            val step = snapshot.steps.firstOrNull { it.status == StepStatus.RUNNING }?.let { "，当前步骤：${it.name}" } ?: ""
+            appendLog(logEntry(
+                timeMs, LogLevel.INFO, LogCategory.APP,
+                "$event，任务状态：${context.getString(snapshot.phase.label)}$step",
+            ))
+        }
     }
 
     private fun checkedPermission(state: TaskState, privilege: Privilege = state.privilege): TaskState {
@@ -536,6 +561,9 @@ class TaskController private constructor(private val context: Context) {
                     saveRecord(it)
                     // 日志开头写一行手机和版本，只截日志页的反馈也带着它。
                     appLog(LogLevel.INFO, it.environment)
+                }
+                synchronized(logLock) {
+                    appLog(LogLevel.INFO, "任务开始时应用在${if (appVisible) "前台" else "后台"}")
                 }
                 appLog(LogLevel.DEBUG, context.lastProcessExitDescription())
                 val markerStream = marker.startWrite()
