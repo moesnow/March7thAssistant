@@ -242,3 +242,25 @@ class TestUpdateDialogHistory:
         _pump(qapp, 0.2)
         dlg.deleteLater()
         parent.deleteLater()
+
+    def test_launch_helper_uses_windows_long_path(self, qapp, tmp_path, monkeypatch):
+        import sys
+        from unittest.mock import Mock
+        from module.update import update_window
+        from module.update.extractor import to_windows_long_path
+
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "March7th Updater.exe").write_bytes(b"")
+        popen = Mock()
+        monkeypatch.setattr(update_window.subprocess, "Popen", popen)
+
+        window = update_window.UpdaterWindow.__new__(update_window.UpdaterWindow)
+        window.main_window = None
+        window._append_log = Mock()
+        window._launch_helper("pkg.7z", str(tmp_path / "extract"))
+
+        popen.assert_called_once()
+        cmd = popen.call_args.args[0]
+        assert cmd[0] == to_windows_long_path(str(tmp_path / "March7th Updater.exe"))
+        if sys.platform == "win32":
+            assert cmd[0].startswith("\\\\?\\")

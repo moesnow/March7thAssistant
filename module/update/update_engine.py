@@ -452,7 +452,7 @@ class UpdateEngine:
         self._check_cancelled()
         self._emit_progress(UpdateStage.LAUNCH, tr("正在启动新版本..."), indeterminate=True)
 
-        launcher = os.path.abspath("./March7th Launcher.exe")
+        launcher = to_windows_long_path(os.path.abspath("./March7th Launcher.exe"))
         env = build_independent_process_env()
         # 主程序需要写配置，不能继承更新器的只读角色；仅修改子进程环境。
         env.pop("MARCH7TH_CONFIG_READONLY", None)
@@ -524,7 +524,8 @@ class UpdateEngine:
 
     def _get_self_path(self) -> str | None:
         try:
-            return os.path.normcase(os.path.normpath(os.path.abspath(sys.argv[0])))
+            clean_self = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
+            return os.path.normcase(os.path.normpath(clean_self))
         except Exception:
             return None
 
@@ -757,7 +758,7 @@ class UpdateEngine:
         return bool(locked), locked
 
     def _ensure_self_renamed(self, files: list[tuple[str, str]]) -> bool:
-        self_path = os.path.abspath(sys.argv[0])
+        self_path = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
         norm_self = os.path.normcase(os.path.normpath(self_path))
         targets = {os.path.normcase(os.path.normpath(d)) for _, d in files}
         if norm_self not in targets:
@@ -765,14 +766,16 @@ class UpdateEngine:
 
         root, ext = os.path.splitext(self_path)
         backup = f"{root}.old{ext}"
-        if os.path.exists(backup):
+        self_fs = to_windows_long_path(self_path)
+        backup_fs = to_windows_long_path(backup)
+        if os.path.exists(backup_fs):
             try:
-                os.remove(backup)
+                os.remove(backup_fs)
             except Exception:
                 self._log("error", f"无法删除旧的备份文件: {backup}")
                 return False
         try:
-            os.replace(self_path, backup)
+            os.replace(self_fs, backup_fs)
             self.self_backup_path = backup
             return True
         except Exception as e:
@@ -781,7 +784,7 @@ class UpdateEngine:
 
     def _cleanup_self_backup(self):
         backup = self.self_backup_path
-        if not backup or not os.path.exists(backup):
+        if not backup or not os.path.exists(to_windows_long_path(backup)):
             return
 
         command = self._build_self_cleanup_command(backup)
@@ -817,7 +820,7 @@ class UpdateEngine:
 
         project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
         helper_script = os.path.join(project_root, "updater.py")
-        if os.path.exists(helper_script):
+        if os.path.exists(to_windows_long_path(helper_script)):
             return [sys.executable, helper_script, *args]
 
         helper = self._get_cleanup_helper_path(backup)
@@ -826,18 +829,21 @@ class UpdateEngine:
         return None
 
     def _get_cleanup_helper_path(self, backup: str) -> str | None:
-        backup_root, backup_ext = os.path.splitext(os.path.abspath(backup))
+        clean_backup = strip_windows_long_path(os.path.abspath(strip_windows_long_path(backup)))
+        backup_root, backup_ext = os.path.splitext(clean_backup)
         if backup_root.endswith(".old"):
             candidate = f"{backup_root[:-4]}{backup_ext}"
-            if os.path.exists(candidate):
-                return candidate
+            candidate_fs = to_windows_long_path(candidate)
+            if os.path.exists(candidate_fs):
+                return candidate_fs
 
         try:
-            candidate = os.path.abspath(sys.argv[0])
+            candidate = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
         except Exception:
             return None
-        if os.path.exists(candidate):
-            return candidate
+        candidate_fs = to_windows_long_path(candidate)
+        if os.path.exists(candidate_fs):
+            return candidate_fs
         return None
 
     def _creationflags(self) -> int:

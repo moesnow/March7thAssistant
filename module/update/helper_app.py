@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from module.logger import log
 from module.localization import load_language, tr, tn
 from module.update.downloader import format_size
+from module.update.extractor import to_windows_long_path
 from module.update.update_engine import UpdateBlockedError, UpdateCancelledError, UpdateEngine, UpdateProgress, UpdateStage
 from module.update.version_check import check_for_update
 
@@ -738,16 +739,17 @@ def run_cleanup_backup(options: HelperOptions) -> int:
             log.warning(f"等待旧版更新器退出超时，跳过旧版更新器备份清理: PID={options.wait_pid}")
             return 1
 
+    backup_fs = to_windows_long_path(backup)
     deadline = time.monotonic() + CLEANUP_BACKUP_DELETE_TIMEOUT
     while True:
         try:
-            os.remove(backup)
+            os.remove(backup_fs)
             log.info(f"已清理旧版更新器备份: {backup}")
             return 0
         except FileNotFoundError:
             return 0
         except OSError as e:
-            if not os.path.exists(backup):
+            if not os.path.exists(backup_fs):
                 return 0
             if time.monotonic() >= deadline:
                 log.warning(f"无法删除旧版更新器备份: {e}")

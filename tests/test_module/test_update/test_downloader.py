@@ -96,3 +96,33 @@ class TestBuildChecksumMismatchDetail:
         result = build_checksum_mismatch_detail("abc123", "def456")
         assert "abc123" in result
         assert "def456" in result
+
+
+class TestAria2LongPath:
+    def test_download_with_aria2_uses_long_path_for_executable(self, tmp_path, monkeypatch):
+        import sys
+        from unittest.mock import Mock
+        from module.update import downloader as dl_mod
+        from module.update.extractor import to_windows_long_path
+
+        aria2 = tmp_path / "aria2c.exe"
+        aria2.write_bytes(b"")
+        dest = tmp_path / "pkg.7z"
+        dl = dl_mod.Downloader(
+            url="https://example.com/pkg.7z",
+            dest_path=str(dest),
+            file_name="pkg.7z",
+            aria2_path=str(aria2),
+            log_fn=Mock(),
+        )
+        proc = Mock()
+        proc.poll.return_value = 0
+        popen = Mock(return_value=proc)
+        monkeypatch.setattr(dl_mod.subprocess, "Popen", popen)
+
+        dl._download_with_aria2([])
+        popen.assert_called_once()
+        cmd = popen.call_args.args[0]
+        assert cmd[0] == to_windows_long_path(str(aria2))
+        if sys.platform == "win32":
+            assert cmd[0].startswith("\\\\?\\")

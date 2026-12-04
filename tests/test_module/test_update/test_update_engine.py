@@ -103,7 +103,7 @@ class TestLaunchApplicationEnvironment:
             assert env.get("MARCH7TH_CONFIG_READONLY") is None
             assert env == expected_env
             assert call.kwargs["close_fds"] is True
-            expected_command = [os.path.abspath("./March7th Launcher.exe")]
+            expected_command = [to_windows_long_path(os.path.abspath("./March7th Launcher.exe"))]
             if minimized:
                 expected_command.append("--start-minimized-to-tray")
             assert call.args[0] == expected_command
@@ -285,3 +285,38 @@ class TestFullUpdateDeepPaths:
         assert seen_replace and all(s.startswith("\\\\?\\") and d.startswith("\\\\?\\") for s, d in seen_replace)
         assert seen_rmtree and all(p.startswith("\\\\?\\") for p in seen_rmtree)
         assert (tmp_path / "sub/hello.txt").read_bytes() == b"hello"
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 长路径前缀仅在 Windows 生效")
+    def test_self_rename_and_cleanup_helper_use_long_paths(self, tmp_path, monkeypatch):
+        updater = tmp_path / "March7th Updater.exe"
+        updater.write_bytes(b"old")
+        new_updater = tmp_path / "staged" / "March7th Updater.exe"
+        new_updater.parent.mkdir(parents=True, exist_ok=True)
+        new_updater.write_bytes(b"new")
+
+        monkeypatch.setattr(sys, "argv", [to_windows_long_path(str(updater))])
+        engine = UpdateEngine.__new__(UpdateEngine)
+        engine._log = Mock()
+        engine.self_backup_path = None
+
+        assert engine._get_self_path() == os.path.normcase(os.path.normpath(str(updater)))
+        seen_replace = []
+        orig_replace = os.replace
+
+        def spy_replace(src, dst):
+            seen_replace.append((src, dst))
+            return orig_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", spy_replace)
+        assert engine._ensure_self_renamed([(str(new_updater), str(updater))]) is True
+
+        expected_backup = str(tmp_path / "March7th Updater.old.exe")
+        assert engine.self_backup_path == expected_backup
+        assert not expected_backup.startswith("\\\\?\\")
+        assert seen_replace == [(to_windows_long_path(str(updater)), to_windows_long_path(expected_backup))]
+
+        # 覆盖新文件后再验证 _get_cleanup_helper_path 返回长路径
+        updater.write_bytes(b"new")
+        helper = engine._get_cleanup_helper_path(expected_backup)
+        assert helper == to_windows_long_path(str(updater))
+        assert helper.startswith("\\\\?\\")
