@@ -1242,3 +1242,46 @@ def test_touch_support_logs_read_names_before_finishing_the_search(monkeypatch, 
     else:
         tap.assert_called_once_with(1848, 55)
         confirm.assert_not_called()
+
+
+@pytest.mark.parametrize("error", [
+    power.AdbError("frame_timeout", "ADB 截图超时，未取得可用的游戏画面"),
+    power.AdbError("disconnected", "ADB 设备端连接已断开"),
+])
+def test_read_immersifier_stock_propagates_fatal_game_errors(monkeypatch, error):
+    auto = Mock()
+    auto.take_screenshot.side_effect = error
+    with pytest.raises(power.AdbError) as exc_info:
+        readout.read_immersifier_stock(auto, ornament.INDEX_IMMERSIFIERS)
+    assert exc_info.value is error
+
+
+def test_read_immersifier_stock_falls_back_to_zero_on_parse_failure(monkeypatch):
+    auto = Mock()
+    auto.take_screenshot.return_value = (Image.new("RGB", (40, 20)), None, 1)
+    monkeypatch.setattr(readout.ocr, "recognize_multi_lines", Mock(return_value=[]))
+    monkeypatch.setattr(readout.time, "sleep", Mock())
+    assert readout.read_immersifier_stock(auto, ornament.INDEX_IMMERSIFIERS) == 0
+
+
+def test_touch_power_uses_extended_screenshot_timeout(monkeypatch):
+    seen = []
+    monkeypatch.setattr(power, "_run", lambda *_args, **_kwargs: seen.append(automation._screenshot_retry_timeout.get()) or True)
+    assert power.SCREENSHOT_TIMEOUT >= 15
+    assert power.run() is True
+    assert seen == [power.SCREENSHOT_TIMEOUT]
+
+    seen.clear()
+    monkeypatch.setattr(power, "echo_day_due", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(power, "build_target_supported", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(power, "get_raw_instance_names", lambda: {power.ECHO: {"贪欢的月亮": "贪欢的月亮"}})
+    monkeypatch.setattr(power, "cfg", SimpleNamespace(echo_of_war_start_day_of_week=1, instance_names={power.ECHO: "贪欢的月亮"}))
+
+    def fake_run_instance(*_args, **_kwargs):
+        seen.append(automation._screenshot_retry_timeout.get())
+        if False:
+            yield
+
+    monkeypatch.setattr(power, "_run_instance", fake_run_instance)
+    assert power.run_weekly_echo() is True
+    assert seen == [power.SCREENSHOT_TIMEOUT]

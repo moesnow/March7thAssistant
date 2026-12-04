@@ -25,6 +25,7 @@ from module.config.platform import InvalidGameConnection, TouchProfileInputError
 
 _screenshot_retry_timeout = ContextVar("screenshot_retry_timeout", default=60.0)
 _STALE_CLICK_SCREENSHOT_AGE = 15.0
+_FOCUS_RECOVERY_GRACE_SECONDS = 6.0
 _TOUCH_UNSUPPORTED_INPUTS = (
     "press_key", "press_key_down", "press_key_up", "secretly_press_key", "press_mouse", "mouse_scroll",
 )
@@ -221,7 +222,19 @@ class Automation(metaclass=SingletonMeta):
         """
         start_time = time.monotonic()
         timeout = _screenshot_retry_timeout.get()
+        deadline = start_time + timeout
         adb = get_control_backend(cfg) == "adb"
+        controller = None
+        recovery_epoch = None
+        if adb and timeout > 0:
+            try:
+                controller = get_game_controller("adb")
+            except Exception:
+                controller = None
+            epoch = getattr(controller, "focus_recovery_epoch", None)
+            if type(epoch) is int:
+                recovery_epoch = epoch
+        recovery_grace_applied = False
         while True:
             if adb:
                 pause_ctl.checkpoint()
@@ -230,9 +243,9 @@ class Automation(metaclass=SingletonMeta):
             if background:
                 # 窗口暂时不可用（最小化、重建等）时等待恢复，与前台截图找不到窗口时的重试时限一致；
                 # 游戏进程已退出或超时则抛出写明原因的异常。
-                handler.wait_for_window(max(0.0, timeout - (time.monotonic() - start_time)))
+                handler.wait_for_window(max(0.0, deadline - time.monotonic()))
             try:
-                options = {"capture_deadline": start_time + timeout} if adb else {}
+                options = {"capture_deadline": deadline} if adb else {}
                 result = Screenshot.take_screenshot(
                     self.window_title,
                     crop=crop,
@@ -259,7 +272,19 @@ class Automation(metaclass=SingletonMeta):
                 if timeout <= 0:
                     raise RuntimeError(f"截图失败：{e}") from e
                 self.logger.error(f"截图失败：{e}")
-            remaining = timeout - (time.monotonic() - start_time)
+            now = time.monotonic()
+            if (not recovery_grace_applied and recovery_epoch is not None
+                    and getattr(controller, "focus_recovery_epoch", None) != recovery_epoch):
+                recovery_grace_applied = True
+                grace_deadline = now + _FOCUS_RECOVERY_GRACE_SECONDS
+                from .input_base import input_deadline
+                op_deadline = input_deadline.get()
+                if op_deadline is not None:
+                    grace_deadline = min(grace_deadline, op_deadline)
+                if grace_deadline > deadline:
+                    deadline = grace_deadline
+                    continue
+            remaining = deadline - now
             if remaining <= 0:
                 if adb:
                     raise AdbError("frame_timeout", tr("ADB 截图超时，未取得可用的游戏画面"))

@@ -90,4 +90,27 @@ public class StartupDiagnosticsTest {
         assertEquals("[\"buffer=487\",\"frame=12\"]", layers.getJSONArray(blast).toString());
         assertEquals(0, StartupDiagnostics.gameLayers("Permission Denial", "game.pkg").length());
     }
+
+    @Test
+    public void parsesProcessStateAndCgroupFreezerFieldsSafely() throws Exception {
+        assertEquals("D", StartupDiagnostics.parseProcStatState("21696 (com.miHoYo.hkrpg) D 1 2 3"));
+        assertEquals("S", StartupDiagnostics.parseProcStatState("21696 (name (with) parens) S 1 2"));
+        assertNull(StartupDiagnostics.parseProcStatState("malformed"));
+
+        String cgroups = "2:cpu:/background\n1:freezer:/frozen\n0::/uid_10312/pid_21696\n";
+        JSONArray parsed = StartupDiagnostics.parseCgroups(cgroups);
+        assertEquals(3, parsed.length());
+        assertEquals("0::/uid_10312/pid_21696", parsed.getString(2));
+        assertEquals("/uid_10312/pid_21696", StartupDiagnostics.cgroupV2Path(cgroups));
+        assertEquals("", StartupDiagnostics.cgroupV2Path("0::/\n"));
+        assertNull(StartupDiagnostics.cgroupV2Path("0::/../etc/passwd\n"));
+        assertNull(StartupDiagnostics.cgroupV2Path("0::/uid_10312/with space\n"));
+
+        assertEquals(Integer.valueOf(1), StartupDiagnostics.parseCgroupFrozen("populated 1\nfrozen 1\n"));
+        assertEquals(Integer.valueOf(0), StartupDiagnostics.parseCgroupFrozen("frozen 0\n"));
+        assertNull(StartupDiagnostics.parseCgroupFrozen("populated 1\n"));
+        assertEquals(Integer.valueOf(1), StartupDiagnostics.parseBinaryFlag("1\n"));
+        assertEquals(Integer.valueOf(0), StartupDiagnostics.parseBinaryFlag("0"));
+        assertNull(StartupDiagnostics.parseBinaryFlag("2"));
+    }
 }

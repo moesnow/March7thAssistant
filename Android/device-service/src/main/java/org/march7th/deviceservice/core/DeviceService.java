@@ -197,7 +197,7 @@ public final class DeviceService implements Watchdog.Host {
                 case "game_exit_diagnostics":
                     return new Message(gameExitDiagnostics(header));
                 case "startup_evidence":
-                    return new Message(startupEvidence(Message.ok(header)));
+                    return new Message(startupEvidence(Message.ok(header), header));
                 case "recover_display_focus":
                     return new Message(recoverDisplayFocus(session, header));
                 case "cancel_sdk_exit":
@@ -1041,13 +1041,16 @@ public final class DeviceService implements Watchdog.Host {
         return out;
     }
 
-    private JSONObject startupEvidence(JSONObject out) throws JSONException {
+    private JSONObject startupEvidence(JSONObject out, JSONObject request) throws JSONException {
         Watchdog dog = watchdog;
         VirtualScreen current = screen;
         if (dog == null || current == null) return out;
-        out.put("device_ms", SystemClock.elapsedRealtime());
+        int timeout = clamp(request.optInt("timeout_ms", 8000), 500, 15000);
+        long now = SystemClock.elapsedRealtime();
+        out.put("device_ms", now);
         out.put("display_now", current.diagnostics());
-        return StartupDiagnostics.collect(out, dog.describe(), current.displayId);
+        out.put("frame", describeFrame(current));
+        return StartupDiagnostics.collect(out, dog.describe(), current.displayId, now + timeout);
     }
 
     private JSONObject recoverDisplayFocus(Session session, JSONObject request) throws CommandException, JSONException {
@@ -1068,7 +1071,6 @@ public final class DeviceService implements Watchdog.Host {
         Watchdog dog = watchdog;
         VirtualScreen current = screen;
         if (displayId <= 0 || dog == null || current == null || current.displayId != displayId
-                || (!dog.emulatorAutoFocus() && Build.VERSION.SDK_INT != 31 && Build.VERSION.SDK_INT != 32)
                 || ("move_back".equals(reason) && !dog.emulatorAutoFocus())) {
             return out.put("recovery", new JSONObject().put("status", "unsupported").put("attempted", false));
         }

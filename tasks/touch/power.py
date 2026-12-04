@@ -51,6 +51,8 @@ INDEX_ROWS = (658 / 1920, 256 / 1080, 1095 / 1920, 679 / 1080)
 INSTANCE_ENTRY_LABELS = frozenset(("进入", "追踪", "传送"))
 INSTANCE_LIST_READY_TIMEOUT = 15
 INSTANCE_SEARCH_TIMEOUT = 180
+# 超过看门狗 10 秒停帧阈值，允许短暂卡顿恢复并触发一次虚拟屏焦点恢复与诊断取证。
+SCREENSHOT_TIMEOUT = 15
 ECHO_REWARDS = (884 / 1920, 327 / 1080, 101 / 1920, 60 / 1080)
 ECHO_PRACTICE_NOTICE = (410 / 1920, 493 / 1080, 1100 / 1920, 69 / 1080)
 DIALOG_CONFIRM = (990 / 1920, 665 / 1080, 460 / 1920, 80 / 1080)
@@ -896,7 +898,7 @@ def run_weekly_echo(*, borrow_for_daily=False):
             log.warning(f"获取培养目标副本失败，使用配置的副本：{error}")
     if name == "无":
         return True
-    with screenshot_retry_timeout(5):
+    with screenshot_retry_timeout(SCREENSHOT_TIMEOUT):
         try:
             if name not in get_raw_instance_names()[ECHO]:
                 raise PowerError("未配置有效的历战余响副本名称")
@@ -955,7 +957,7 @@ def run(*, borrow_for_daily=False, on_summary=None):
         remaining = power
 
     log.hr("开始触屏清体力", 0)
-    with screenshot_retry_timeout(5):
+    with screenshot_retry_timeout(SCREENSHOT_TIMEOUT):
         try:
             succeeded = _run(borrow_for_daily, record_settlement if on_summary is not None else None)
         except PowerError as error:

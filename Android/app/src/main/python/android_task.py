@@ -582,6 +582,18 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 log.debug(f"息屏中止时设备电源快照：{power_status.get('power')}")
             except Exception as status_error:
                 log.debug(f"息屏中止时读取设备电源快照失败：{status_error}")
+        if (getattr(error, "code", None) in {"frame_timeout", "virtual_display_black"}
+                and controller is not None and session is not None and not session.client.closed
+                and not bridge.isCancelled()):
+            collector = getattr(controller, "log_frame_timeout_evidence", None)
+            if callable(collector):
+                try:
+                    collector(timeout=5.0)
+                except RunStopRequested:
+                    log.info("任务已停止")
+                    return "stopped"
+                except Exception as evidence_error:
+                    log.debug(f"停帧中止时补采系统诊断失败：{evidence_error}")
         try:
             if getattr(error, "code", None) == "disconnected":
                 if session is not None:

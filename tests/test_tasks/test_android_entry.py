@@ -782,8 +782,9 @@ def test_virtual_display_startup_health(
     ("deadline_before_recovery", "game_start_timeout", 0, 0),
     ("deadline_during_recovery", "game_start_timeout", 1, 0),
     ("old_service", "virtual_display_black", 0, 0),
-    ("api30", "virtual_display_black", 0, 0), ("api33", "virtual_display_black", 0, 0),
-    ("api34", "virtual_display_black", 0, 0),
+    ("service_unsupported", "virtual_display_black", 1, 0),
+    ("api30", "success", 1, 1), ("api33", "success", 1, 1),
+    ("api34", "success", 1, 1), ("api36", "success", 1, 1),
     ("emulator31", "success", 1, 1),
     ("emulator32", "success", 1, 1),
     ("emulator_cached_loading", "success", 1, 1),
@@ -882,6 +883,8 @@ def test_app_automatically_recovers_startup_frames_once(
             assert params["deadline_ms"] <= round(now * 1000) + params["timeout_ms"]
             if scenario == "recovery_unavailable":
                 raise module.game.adb_transport.AdbError("unsupported", "恢复接口不可用")
+            if scenario == "service_unsupported":
+                return {"recovery": {"status": "unsupported", "attempted": False}}, None
             if scenario.startswith("focus_"):
                 return {"recovery": {"status": scenario, "attempted": False}}, None
             if scenario == "stop_during_recovery":
@@ -922,8 +925,8 @@ def test_app_automatically_recovers_startup_frames_once(
         return {"original_mode": "allowed"}, None
 
     client.request.side_effect = respond
-    sdk = {"api30": 30, "api33": 33, "api34": 34, "api32_black_recovers": 32,
-           "api32_stalled_recovers": 32, "emulator32": 32}.get(scenario, 31)
+    sdk = {"api30": 30, "api33": 33, "api34": 34, "api36": 36, "service_unsupported": 36,
+           "api32_black_recovers": 32, "api32_stalled_recovers": 32, "emulator32": 32}.get(scenario, 31)
     result = entry.run(str(ROOT), "token", sdk, str(sdk), "startup-test", scenario in {"emulator31", "emulator32", "emulator_cached_loading"}, "DAILY",
                        payload(), False, False, "zh_CN", bridge)
     record_property("scenario_result", json.dumps(dict(scenario=scenario, outcome=result, actions=actions,
@@ -957,7 +960,7 @@ def test_app_automatically_recovers_startup_frames_once(
     ("deadline_before", "operation_timeout", 0), ("deadline_during", "operation_timeout", 0),
     ("emulator_move_back", "success", 1), ("emulator_runtime_black", "success", 1),
     ("emulator34_runtime_black", "success", 1),
-    ("api34_physical", "virtual_display_black", 0),
+    ("api34_physical", "success", 1), ("api36_physical_stall", "success", 1),
 ])
 def test_shared_focus_recovery_through_startup_and_runtime_capture(
     entry, device, monkeypatch, monthly_startup_frames, record_property, scenario, outcome, gestures,
@@ -1074,7 +1077,7 @@ def test_shared_focus_recovery_through_startup_and_runtime_capture(
                                  "injection": {"down_accepted": True, "cancel_accepted": True}}}, None
         if command == "frame":
             sleep(.5)
-            frozen = bad and scenario in {"runtime_stall", "runtime_cached_game", "two_stall_episodes", "permanent_stall", "startup_and_runtime", "idle_then_stall", "isolated_black_buffers"}
+            frozen = bad and scenario in {"runtime_stall", "runtime_cached_game", "two_stall_episodes", "permanent_stall", "startup_and_runtime", "idle_then_stall", "isolated_black_buffers", "api36_physical_stall"}
             if scenario == "isolated_black_buffers" and applied and image_at < applied[-1][1] <= now - 1:
                 frozen = False
             if not frozen or image_at is None:
@@ -1124,7 +1127,7 @@ def test_shared_focus_recovery_through_startup_and_runtime_capture(
     monkeypatch.setattr(rewards, "run_daily_training", task)
     client.request.side_effect = respond
     emulator = scenario in {"emulator_move_back", "emulator_runtime_black", "emulator34_runtime_black"}
-    sdk = 34 if scenario in {"api34_physical", "emulator34_runtime_black"} else 32 if emulator else 31
+    sdk = 36 if scenario == "api36_physical_stall" else 34 if scenario in {"api34_physical", "emulator34_runtime_black"} else 32 if emulator else 31
     result = entry.run(str(ROOT), "token", sdk, str(sdk), "runtime-test", emulator, "DAILY",
                        payload(), False, False, "zh_CN", bridge)
     record_property("scenario_result", json.dumps(dict(scenario="unified_" + scenario, outcome=result,
@@ -2074,6 +2077,60 @@ def test_touch_unresponsive_returns_code_and_saves_error_frame(entry, device, mo
     assert (frames_dir / "error-1.png").is_file()
     index = json.loads((frames_dir / "frames.json").read_text(encoding="utf-8"))
     assert len(index) == 1 and "标题界面连续点按无响应" in index[0]["message"]
+
+
+@pytest.mark.parametrize("already_collected", [False, True])
+def test_runtime_frame_timeout_collects_evidence_once_on_exit(entry, device, monkeypatch, already_collected):
+    from module.game import adb, adb_ready
+
+    now = 300.0
+    clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda s: None, time=lambda: now)
+    monkeypatch.setattr(adb, "time", clock)
+    monkeypatch.setattr(adb_ready, "wait_for_game", lambda *args, **kwargs: None)
+
+    controller = AdbGameController(SimpleNamespace(ui_profile="touch_720", adb_tap_ms=None), logger=log)
+    monkeypatch.setattr(module.game, "get_game_controller", lambda backend: controller)
+
+    bridge = Bridge()
+    client = module.game.adb_transport.ServiceClient.return_value
+    client.hello = {"features": ["keep_awake", "startup_snapshot", "display_focus_recovery"]}
+    client.closed = False
+    client.close.side_effect = lambda: setattr(client, "closed", True)
+    evidence_calls = []
+
+    def respond(command, **params):
+        if command == "create_display":
+            return {"display_id": 32}, None
+        if command == "events":
+            return {"events": [], "event_seq": 0}, None
+        if command == "startup_evidence":
+            evidence_calls.append(params)
+            return {
+                "game_layers": {"Layer(com.miHoYo.hkrpg)": ["frame=2585"]},
+                "target_window_focus": "game",
+                "process_state": {"pid": 21696, "status": "ok", "state": "D", "wchan": "do_freezer_trap", "cgroup_frozen": 1},
+            }, None
+        return {"original_mode": "allowed"}, None
+
+    client.request.side_effect = respond
+
+    def failing_task(**kwargs):
+        if already_collected:
+            controller.log_startup_evidence(now + 10)
+        raise module.game.adb_transport.AdbError("frame_timeout", "ADB 截图超时，未取得可用的游戏画面")
+
+    monkeypatch.setattr(rewards, "run_daily_training", failing_task)
+    result = entry.run(str(ROOT), "token", 36, "16", "TB323FU", False, "DAILY", payload(), False, True, "zh_CN", bridge)
+
+    assert result == "frame_timeout"
+    assert len(evidence_calls) == 1
+    if not already_collected:
+        assert evidence_calls[0].get("timeout_ms") == 5000
+    assert any(
+        call[:2] == ("log", "DEBUG") and "process_state" in call[2] and "do_freezer_trap" in call[2]
+        for call in bridge.calls
+    )
+
 
 
 

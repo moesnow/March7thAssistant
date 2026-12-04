@@ -95,6 +95,9 @@ class AdbGameController(GameControllerBase):
         self._interactive = True
         self._keyguard_locked = False
         self._wake_tripped = False
+        self._focus_recovery_epoch = 0
+        self._last_evidence_at = None
+        self._last_evidence_seq = None
 
     @property
     def game_client(self):
@@ -107,6 +110,10 @@ class AdbGameController(GameControllerBase):
     @property
     def frame_sequence(self):
         return self._frame_seq
+
+    @property
+    def focus_recovery_epoch(self):
+        return self._focus_recovery_epoch
 
     @property
     def events(self):
@@ -301,11 +308,10 @@ class AdbGameController(GameControllerBase):
         return event.get("display_id") == self._display_id and event.get("task_id") == task.get("task_id")
 
     def recover_display_focus(self, snapshot, reason, deadline):
-        """模拟器和 Android 12 真机共用一次恢复操作；每次故障的次数由健康监测管理。"""
+        """模拟器和各版本 Android 真机虚拟屏共用一次恢复操作；每次故障的次数由健康监测管理。"""
         with self._lock:
             environment = self._environment
-            if (environment is None or (environment.sdk not in (31, 32) and not environment.virtual_auto_focus)
-                    or not self._display_id
+            if (environment is None or not self._display_id
                     or "display_focus_recovery" not in self._service.client.hello.get("features", ())):
                 return False
             remaining = deadline - time.monotonic()
@@ -348,6 +354,7 @@ class AdbGameController(GameControllerBase):
                 if report.get("attempted"):
                     # 本次截图在恢复输入之前取得，交回任务前必须跨过新的帧边界。
                     self._min_seq = max(self._min_seq, snapshot["frame"]["seq"] + 1, self._frame_seq + 1)
+                    self._focus_recovery_epoch += 1
                     self.log_warning("后台虚拟屏画面持续异常，已尝试一次焦点恢复，继续等待游戏画面")
                     return "requested"
                 # 取证或等待输入锁期间恢复出帧、切换页面或锁屏，不能用过期的黑帧立即判失败。
@@ -364,16 +371,23 @@ class AdbGameController(GameControllerBase):
             except Exception as error:
                 self.log_debug(f"ADB 虚拟屏焦点恢复不可用：{error}")
             # apply 可能已经执行，只是回执迟到。保持新帧边界并观察，不重发输入。
-            return "uncertain" if apply_sent else None
+            if apply_sent:
+                self._focus_recovery_epoch += 1
+                return "uncertain"
+            return None
 
-    def log_startup_evidence(self, deadline):
+    def log_startup_evidence(self, deadline, *, min_remaining=8):
         """已判定故障后再读系统窗口和 SurfaceFlinger；取证失败仍返回原故障。"""
         remaining = deadline - time.monotonic()
-        if remaining < 8:
+        if remaining < min_remaining:
             return
+        timeout = min(8.0, remaining)
         try:
             with self._lock:
-                result, _ = self._call("startup_evidence", timeout=8)
+                self._last_evidence_at = time.monotonic()
+                self._last_evidence_seq = self._frame_seq
+                params = {"timeout_ms": max(500, int(timeout * 1000))} if timeout < 8.0 else {}
+                result, _ = self._call("startup_evidence", timeout=timeout, **params)
             for layer, fields in result.get("game_layers", {}).items():
                 self.log_debug(f"ADB SurfaceFlinger {layer} {fields}")
             for key, value in result.items():
@@ -383,6 +397,19 @@ class AdbGameController(GameControllerBase):
                 self.log_debug("ADB SurfaceFlinger 未取得游戏图层的 buffer 信息")
         except Exception as error:
             self.log_debug(f"ADB 虚拟屏系统诊断不可用：{error}")
+
+    def log_frame_timeout_evidence(self, timeout=5.0):
+        """运行期因停帧或黑帧中止前补采一次系统证据；短时间内对同一帧已采过则跳过。"""
+        with self._lock:
+            if self._service is None or self._failure is not None or not self._display_id:
+                return
+            features = self._service.client.hello.get("features", ())
+            if "startup_snapshot" not in features and "display_focus_recovery" not in features:
+                return
+            if (self._last_evidence_at is not None and self._last_evidence_seq == self._frame_seq
+                    and time.monotonic() - self._last_evidence_at < 8):
+                return
+        self.log_startup_evidence(time.monotonic() + timeout, min_remaining=1.0)
 
     def get_runtime_status(self) -> AdbRuntimeStatus:
         """查询本进程的会话。未连接时不启动服务，连接故障通过 error_code 返回。"""
