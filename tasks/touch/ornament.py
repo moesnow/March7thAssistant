@@ -2,14 +2,17 @@
 import time
 
 from module.automation import auto
+from module.automation.input_base import input_deadline_reached, limit_input_deadline
 from module.config import cfg
 from module.logger import log
 from module.screen import screen
-from tasks.base.list_drag import drag_list
+from tasks.base.list_drag import drag_list, drag_to_edge
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from tasks.power.instance import Instance
 from tasks.power.policy import plan_paid_batch
 from tasks.power.readout import read_immersifier_stock
 from tasks.touch import power, support
+from utils.pause import pause_ctl
 from utils.wait import wait_until
 
 
@@ -17,6 +20,7 @@ INDEX_POWER = (1320 / 1920, 26 / 1080, 215 / 1920, 60 / 1080)
 INDEX_IMMERSIFIERS = (1605 / 1920, 26 / 1080, 144 / 1920, 60 / 1080)
 PRESETS = (448 / 1920, 61 / 1080, 166 / 1920, 49 / 1080)
 TEAM_NAMES = (47 / 1920, 140 / 1080, 169 / 1920, 862 / 1080)
+FIRST_TEAM = (60 / 1920, 147 / 1080, 624 / 1920, 36 / 1080)
 TEAM_SLOTS = (510 / 1280, 488 / 720, 302 / 1280, 65 / 720)
 ARENA_TITLE = (60 / 1920, 7 / 1080, 131 / 1920, 51 / 1080)
 BOSS_NAME = (756 / 1920, 45 / 1080, 462 / 1920, 61 / 1080)
@@ -62,28 +66,63 @@ def _engage_boss():
     raise power.PowerError("接近并攻击首领后仍未进入战斗")
 
 
-def _select_team(name, team=None):
-    if team is None:
-        team = Instance.get_target_team(power.ORNAMENT, name)
+def _check_team_input():
+    pause_ctl.check_stop()
+    if input_deadline_reached(time.monotonic()):
+        raise power.PowerError("饰品提取选队超时")
+
+
+def _select_team(name, *, first=False):
+    team = 1 if first else Instance.get_target_team(power.ORNAMENT, name)
     team = str(team)
     if not team.isascii() or not team.isdecimal() or not 1 <= int(team) <= 19:
         raise power.PowerError(f"队伍编号 {team} 格式错误")
     label = f"队伍{int(team)}"
-    power._tap(822, 775)
-    if not power._click_text("预设编队", PRESETS):
-        raise power.PowerError("未找到饰品提取的预设编队")
-    time.sleep(0.5)
-    for _ in range(9):
-        if power._click_text(label, TEAM_NAMES, retries=2):
+    selected = False
+    with limit_input_deadline(time.monotonic() + 90):
+        _check_team_input()
+        power._tap(822, 775)
+        if not power._click_text("预设编队", PRESETS):
+            raise power.PowerError("未找到饰品提取的预设编队")
+        time.sleep(0.5)
+        try:
+            if first:
+                _check_team_input()
+                at_top = drag_to_edge(auto, (544 / 1920, 366 / 1080), (544 / 1920, 815 / 1080),
+                                      crop=TEAM_NAMES, max_drags=12, end_pause=0.2, settle=0.4)
+                _check_team_input()
+                if not at_top:
+                    raise power.PowerError("未能返回饰品提取预设编队列表顶部")
+                selected = auto.click_element(FIRST_TEAM, "crop")
+            else:
+                for _ in range(9):
+                    _check_team_input()
+                    if power._click_text(label, TEAM_NAMES, retries=2):
+                        selected = True
+                        break
+                    _check_team_input()
+                    if not drag_list(auto, (544 / 1920, 815 / 1080), (544 / 1920, 366 / 1080),
+                                     crop=TEAM_NAMES, end_pause=0.2, settle=0.4):
+                        break
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as error:
+            if first:
+                raise
+            _check_team_input()
+            log.warning(f"饰品提取查找{label}失败：{error}，检查当前编队")
+        if selected or first:
             time.sleep(0.45)
-            power._tap(1848, 55)
-            screen.wait_for_screen_change("ornament", max_recursion=0)
-            log.info(f"已点选饰品提取的{label}")
-            return
-        if not drag_list(auto, (544 / 1920, 815 / 1080), (544 / 1920, 366 / 1080),
-                         crop=TEAM_NAMES, end_pause=0.2, settle=0.4):
-            break
-    raise power.PowerError(f"饰品提取未找到{label}")
+        _check_team_input()
+        power._tap(1848, 55)
+        screen.wait_for_screen_change("ornament", max_recursion=0)
+        _check_team_input()
+    if selected:
+        log.info("已按固定位置点选饰品提取第一队" if first else f"已点选饰品提取的{label}")
+    else:
+        log.warning("饰品提取第一队点选回执缺失，继续核对当前编队" if first
+                    else f"饰品提取未找到{label}，检查当前编队")
+    return selected
 
 
 def run_instance(name, planned, batch_limit, borrow_for_daily, on_settlement, balance=None):
@@ -134,11 +173,11 @@ def run_instance(name, planned, batch_limit, borrow_for_daily, on_settlement, ba
                 if auto.find_element("./assets/images/share/universe/empty_character_slot.png", "image_count", 0.8,
                                      crop=TEAM_SLOTS, pixel_bgr=[233, 233, 233]) == 4:
                     log.info("饰品提取角色槽全空，尝试队伍 1")
-                    _select_team(name, 1)
+                    _select_team(name, first=True)
                 borrowed = demand.should_borrow(cfg) and support.borrow(ornament=True)
                 if _start_challenge() is False:
                     log.info("饰品提取未配置出战队伍，尝试队伍 1")
-                    _select_team(name, 1)
+                    _select_team(name, first=True)
                     borrowed = demand.should_borrow(cfg) and support.borrow(ornament=True)
                     if _start_challenge() is False:
                         raise power.PowerError("无法为饰品提取配置队伍 1")

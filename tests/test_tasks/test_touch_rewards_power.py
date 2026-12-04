@@ -283,10 +283,14 @@ def test_touch_ornament_downloads_team_one_only_when_all_slots_are_empty(
         return slots if kind == "image_count" else None
 
     def click(text, *_args, **_kwargs):
-        nonlocal slots
         events.append(text)
-        if text == "队伍1":
-            slots = 0
+        return True
+
+    def click_first(target, kind):
+        nonlocal slots
+        assert (target, kind) == (ornament.FIRST_TEAM, "crop")
+        events.append("固定第一队")
+        slots = 0
         return True
 
     def borrow(**_kwargs):
@@ -302,6 +306,7 @@ def test_touch_ornament_downloads_team_one_only_when_all_slots_are_empty(
         events.append("进入场地")
 
     auto.find_element.side_effect = find
+    auto.click_element.side_effect = click_first
     monkeypatch.setattr(ornament, "auto", auto)
     monkeypatch.setattr(ornament, "cfg", config)
     monkeypatch.setattr(ornament, "screen", nav)
@@ -309,6 +314,8 @@ def test_touch_ornament_downloads_team_one_only_when_all_slots_are_empty(
     monkeypatch.setattr(ornament.Instance, "get_target_team", Mock(return_value=8))
     monkeypatch.setattr(ornament, "read_immersifier_stock", Mock(return_value=1))
     monkeypatch.setattr(ornament, "_engage_boss", engage)
+    top = Mock(return_value=True)
+    monkeypatch.setattr(ornament, "drag_to_edge", top)
     monkeypatch.setattr(power, "_select_category", Mock())
     monkeypatch.setattr(power, "_enter_instance", Mock())
     monkeypatch.setattr(power, "_set_challenge_waves", Mock())
@@ -322,12 +329,14 @@ def test_touch_ornament_downloads_team_one_only_when_all_slots_are_empty(
 
     assert list(ornament.run_instance(name, 1, 1, borrow_for_daily, None)) == [1]
     selections = ([8] if team_enabled else []) + ([1] if empty_slots == 4 else [])
-    expected = [action for number in selections for action in ("预设编队", f"队伍{number}")]
+    expected = [action for number in selections for action in ("预设编队", "固定第一队" if number == 1 else f"队伍{number}")]
     if borrow_for_daily:
         expected.append("借用支援")
     assert events == expected + ["开始挑战", "进入场地", "战斗结算"]
     assert tap.call_args_list == [call(822, 775), call(1848, 55)] * len(selections)
     assert nav.wait_for_screen_change.call_args_list == [call("ornament", max_recursion=0)] * len(selections)
+    assert top.call_count == int(empty_slots == 4)
+    assert auto.click_element.call_count == int(empty_slots == 4)
 
 
 @pytest.mark.parametrize("waves", [1, 3])
