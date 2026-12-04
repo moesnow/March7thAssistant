@@ -133,6 +133,7 @@ def sms_page(monkeypatch):
         auto = MessageList(clock, **kwargs)
         monkeypatch.setattr(rewards, "auto", auto)
         monkeypatch.setattr(rewards, "_finish_message", auto.finish)
+        rewards.screen.close_item_reward.side_effect = lambda: auto.click_element(daily.REWARD_CLOSE_CROP, "crop")
         return auto, notify, clock
 
     return create
