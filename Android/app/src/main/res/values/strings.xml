@@ -123,6 +123,9 @@
     <string name="home_slow_start_cloud_notice">等待云·星穹铁道进入游戏已超过 3 分钟。如果画面一直停在启动界面或出现弹窗，可先点「停止」，手动打开云·星穹铁道检查。</string>
     <string name="home_slow_start_display_notice">另外，请确认已关闭省电模式、护眼模式等任何会改变系统分辨率或画面的设置，避免后台识别不到画面。</string>
     <string name="home_slow_start_honor_notice">荣耀设备还请在手机系统设置中搜索并关闭「智能分辨率」。</string>
+    <string name="home_slow_start_oplus_notice">OPPO / 一加 / 真我设备若一直停在进入界面点不动，请在开发者选项开启「禁止权限监控」（ColorOS 16.0.7 及以上改名为「禁用系统优化」，找不到时可临时切英文开启）并重启 Shizuku。</string>
+    <string name="home_startup_unresponsive_notice">已多次点按游戏进入界面但仍无响应。可展开上方「游戏画面」确认是否有弹窗或停在标题页；如确认点不动，可先点「停止」按提示排查。</string>
+    <string name="home_startup_unresponsive_miui_notice">小米 / Redmi 设备请确认已在开发者选项中开启「USB 调试（安全设置）」，开启后重启 Shizuku 再试。</string>
     <string name="home_running">正在执行%1$s</string>
     <string name="home_running_step">正在%1$s（第 %2$d 步，共 %3$d 步）</string>
     <string name="home_running_detail">手机可以照常使用。请保持解锁，不要按电源键。</string>
@@ -408,6 +411,7 @@
     <string name="guide_happens_account">运行期间不要在别的设备登录同一个账号，否则会被挤下线。</string>
     <string name="guide_stability">让任务跑得稳</string>
     <string name="guide_tip_miui">小米、Redmi 手机（MIUI / HyperOS）：在「开发者选项」里打开「USB 调试（安全设置）」，否则系统会拦截小助手的模拟点击。</string>
+    <string name="guide_tip_oplus">OPPO、一加、真我手机（ColorOS / realme UI）：如果运行时点击无效，请在「开发者选项」底部开启「禁止权限监控」并重启 Shizuku。ColorOS 16.0.7 及以上该项改名为「禁用系统优化」且中文界面下可能隐藏，需临时切换系统语言为英文，在 Developer options 最底部（Autofill 上方）开启 Disable system optimization（弹窗点最下面的 Turn on anyway），开启后再切回中文并重启 Shizuku。</string>
     <string name="guide_tip_lock">运行期间保持解锁，不要按电源键。锁屏或息屏后点按到不了游戏，任务会卡住。想关屏省电，请用设置里的「游戏就绪后关闭屏幕」。</string>
     <string name="guide_tip_clean">不要在最近任务里「一键清理」，它会把后台的游戏一起结束。</string>
     <string name="guide_tip_battery">把小助手和游戏的省电策略设为「无限制」并允许自启动，避免被系统中途结束。</string>
@@ -596,6 +600,20 @@
     <string name="honor_smart_resolution_confirm_checkbox">我已在手机系统设置中关闭「智能分辨率」</string>
     <string name="honor_smart_resolution_later_button">暂未关闭</string>
     <string name="honor_smart_resolution_confirm_button">已关闭，不再提示</string>
+    <string name="error_touch_unresponsive_title">点按游戏画面没有响应</string>
+    <string name="error_touch_unresponsive_advice">已连续多次点按标题界面但游戏没有进入。请先手动打开游戏，确认是否有弹窗挡住了标题画面；如果画面正常却点不动，通常是系统拦截了后台模拟点按。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们。</string>
+    <string name="error_touch_unresponsive_brands_advice">按手机品牌检查开发者选项中的模拟点击开关，改完后重新启动 Shizuku 服务：\n• OPPO / 一加 / 真我：开启「禁止权限监控」（ColorOS 16.0.7 及以上改名为「禁用系统优化」，找不到时临时切换英文开启 Disable system optimization，弹窗点最下面的 Turn on anyway 后切回中文）。\n• 小米 / Redmi：开启「USB 调试（安全设置）」。\n• vivo / iQOO：如本机提供「USB 模拟点击」，将其开启。</string>
+    <string name="error_miui_security_settings_advice">小米 / Redmi 手机（MIUI / HyperOS）：\n1. 打开「设置 → 更多设置 → 开发者选项」。\n2. 开启「USB 调试（安全设置）」，按系统提示完成确认。\n3. 重新启动 Shizuku 服务，再回来点开始。</string>
+    <string name="error_oplus_permission_monitoring_advice">OPPO / 一加 / 真我手机（ColorOS / realme UI）：\n1. 打开「设置 → 系统与更新 → 开发者选项」（旧版在「其他设置」里），拉到接近最底部开启「禁止权限监控」（若显示「权限监控」则关闭）。\n2. ColorOS 16.0.7 及以上找不到该项时：先找「禁用系统优化」；仍找不到就把系统语言临时切换为 English，在 Developer options 最底部（Autofill 上方）开启 Disable system optimization，弹窗点最下面的 Turn on anyway，再切回中文。\n3. 改完后到 Shizuku 停止并重新启动服务，再回来重试。</string>
+    <string name="oplus_permission_monitoring_dialog_title">请开启「禁止权限监控」</string>
+    <string name="oplus_permission_monitoring_dialog_body">检测到你的设备为 OPPO / 一加 / 真我手机。系统未开启「禁止权限监控」时，通过 Shizuku 发送的模拟点击可能被拦截，导致一直卡在「点击进入」界面或点按无反应。\n\n请按以下步骤处理：\n1. 打开「开发者选项」（设置 → 系统与更新 / 其他设置 → 开发者选项），拉到接近最底部。\n2. 开启「禁止权限监控」（若系统显示为不带“禁止”二字的「权限监控」，则将其关闭）。\n3. 回到 Shizuku，点击右上角菜单「停止 Shizuku」后重新启动，再返回小助手重试。</string>
+    <string name="oplus_permission_monitoring_open_dev_settings">打开开发者选项</string>
+    <string name="oplus_permission_monitoring_coloros16_toggle">ColorOS 16.0.7 及以上找不到「禁止权限监控」？</string>
+    <string name="oplus_permission_monitoring_coloros16_body">新版系统将该项改名为「禁用系统优化」，且中文界面下可能隐藏了开关：\n1. 先在开发者选项底部找「禁用系统优化」，有则直接开启。\n2. 找不到时，把系统语言临时切换为 English（英文）。\n3. 进入 Developer options，拉到最底部（Autofill 上方），开启 Disable system optimization。\n4. 弹窗里点最下面的 Turn on anyway（不要点上面的 Not now）。\n5. 之后把系统语言切回简体中文，再到 Shizuku 停止并重新启动服务。</string>
+    <string name="oplus_permission_monitoring_open_locale_settings">打开系统语言设置</string>
+    <string name="oplus_permission_monitoring_confirm_checkbox">我已开启「禁止权限监控」（或「禁用系统优化」）并重启了 Shizuku</string>
+    <string name="oplus_permission_monitoring_later_button">暂未开启</string>
+    <string name="oplus_permission_monitoring_confirm_button">已开启，不再提示</string>
     <string name="error_login_title">需要你先登录游戏</string>
     <string name="error_login_advice">1. 在手机上打开游戏，完成登录，进到能操作角色的界面。\n2. 回到小助手重新开始。</string>
     <string name="error_locked_title">手机处于锁屏状态</string>
@@ -603,7 +621,7 @@
     <string name="error_asleep_title">手机已经息屏</string>
     <string name="error_asleep_advice">小助手已尝试自动点亮屏幕，但系统仍将其关闭。\n1. 点亮并解锁屏幕后再开始，避免合盖、放入口袋或开启强制息屏策略。\n2. 运行期间不要按电源键。\n3. 想关屏省电，在设置里打开「游戏就绪后关闭屏幕」。</string>
     <string name="error_inject_title">系统拦截了模拟点按</string>
-    <string name="error_inject_advice">小米、Redmi 手机（MIUI / HyperOS）：\n1. 打开「设置 → 更多设置 → 开发者选项」。\n2. 打开「USB 调试（安全设置）」，按提示确认。\n3. 重新启动 Shizuku 服务，再点开始。</string>
+    <string name="error_inject_advice">请按手机品牌在「开发者选项」中开启对应开关，改完后重新启动 Shizuku 服务再重试：\n• 小米 / Redmi（MIUI / HyperOS）：开启「USB 调试（安全设置）」。\n• OPPO / 一加 / 真我（ColorOS / realme UI）：开启「禁止权限监控」；ColorOS 16.0.7 及以上改名为「禁用系统优化」，中文界面找不到时可临时切换英文，在 Developer options 最底部（Autofill 上方）开启 Disable system optimization（弹窗点最下面的 Turn on anyway），开启后再切回中文。\n• vivo / iQOO：如本机提供「USB 模拟点击」，将其开启。</string>
     <string name="error_interrupted_title">上次运行意外中止</string>
     <string name="error_interrupted_advice">小助手上次被系统结束了，留下的虚拟屏已经检查并回收，可以直接重新开始。\n经常出现的话：\n1. 把小助手和游戏的省电策略设为「无限制」，并允许自启动。\n2. 不要在最近任务里一键清理。</string>
     <string name="error_disconnected_title">设备端服务连接已断开</string>

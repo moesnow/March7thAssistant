@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.m7a.GameClient
+import top.m7a.Privilege
 import top.m7a.R
 
 class ErrorInfoTest {
@@ -109,5 +110,56 @@ class ErrorInfoTest {
             val info = checkNotNull(errorInfo(code, "HONOR", "HONOR"))
             assertNull(code, info.additionalAdvice)
         }
+    }
+
+    @Test
+    fun oplusShizukuStartupAndTouchFailuresIncludePermissionMonitoringAdvice() {
+        for ((brand, manufacturer) in listOf("OnePlus" to "OnePlus", "OPPO" to "OPPO", "realme" to "OPPO")) {
+            val touch = checkNotNull(errorInfo("touch_unresponsive", brand, manufacturer, privilege = Privilege.SHIZUKU))
+            assertEquals(R.string.error_touch_unresponsive_title, touch.title)
+            assertEquals(R.string.error_touch_unresponsive_advice, touch.advice)
+            assertEquals(ErrorFix.DEVELOPER_SETTINGS, touch.fix)
+            assertEquals(R.string.error_oplus_permission_monitoring_advice, touch.additionalAdvice)
+
+            val timeout = checkNotNull(errorInfo("game_start_timeout", brand, manufacturer, privilege = Privilege.SHIZUKU))
+            assertEquals(R.string.error_oplus_permission_monitoring_advice, timeout.additionalAdvice)
+
+            val cloudInput = checkNotNull(errorInfo("cloud_app_input_unconfirmed", brand, manufacturer, privilege = Privilege.SHIZUKU))
+            assertEquals(R.string.error_oplus_permission_monitoring_advice, cloudInput.additionalAdvice)
+
+            val cloudStart = checkNotNull(errorInfo("cloud_app_start_timeout", brand, manufacturer, privilege = Privilege.SHIZUKU))
+            assertEquals(R.string.error_oplus_permission_monitoring_advice, cloudStart.additionalAdvice)
+
+            val cloudTime = checkNotNull(errorInfo("cloud_time_unreadable", brand, manufacturer, privilege = Privilege.SHIZUKU))
+            assertNull(cloudTime.additionalAdvice)
+
+            val inject = checkNotNull(errorInfo("inject_denied", brand, manufacturer, privilege = Privilege.SHIZUKU))
+            assertEquals(ErrorFix.DEVELOPER_SETTINGS, inject.fix)
+        }
+
+        // Root 模式不给 Oplus 权限监控附加建议。
+        val rootTimeout = checkNotNull(errorInfo("game_start_timeout", "OnePlus", "OnePlus", privilege = Privilege.ROOT))
+        assertNull(rootTimeout.additionalAdvice)
+        val rootTouch = checkNotNull(errorInfo("touch_unresponsive", "OnePlus", "OnePlus", privilege = Privilege.ROOT))
+        assertEquals(ErrorFix.GUIDE, rootTouch.fix)
+        assertEquals(R.string.error_touch_unresponsive_brands_advice, rootTouch.additionalAdvice)
+    }
+
+    @Test
+    fun touchUnresponsiveAdaptsByBrandAndAppearsInCommonErrors() {
+        assertTrue("touch_unresponsive" in commonErrors)
+        assertEquals(commonErrors.size, commonErrors.map { checkNotNull(errorInfo(it)).title }.distinct().size)
+
+        val xiaomi = checkNotNull(errorInfo("touch_unresponsive", "Redmi", "Xiaomi", privilege = Privilege.SHIZUKU))
+        assertEquals(ErrorFix.DEVELOPER_SETTINGS, xiaomi.fix)
+        assertEquals(R.string.error_miui_security_settings_advice, xiaomi.additionalAdvice)
+
+        val honor = checkNotNull(errorInfo("touch_unresponsive", "HONOR", "HONOR", privilege = Privilege.SHIZUKU))
+        assertEquals(ErrorFix.GUIDE, honor.fix)
+        assertEquals(R.string.error_honor_smart_resolution_advice, honor.additionalAdvice)
+
+        val other = checkNotNull(errorInfo("touch_unresponsive", "vivo", "vivo", privilege = Privilege.SHIZUKU))
+        assertEquals(ErrorFix.GUIDE, other.fix)
+        assertEquals(R.string.error_touch_unresponsive_brands_advice, other.additionalAdvice)
     }
 }

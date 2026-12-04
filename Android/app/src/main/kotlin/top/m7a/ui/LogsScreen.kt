@@ -62,6 +62,7 @@ import top.m7a.GameClient
 import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.LogLevel
+import top.m7a.Privilege
 import top.m7a.R
 import top.m7a.RunRecord
 import top.m7a.TaskPhase
@@ -81,7 +82,13 @@ internal fun shouldShowRunEnvironment(state: TaskState, lastRun: RunRecord?): Bo
 }
 
 @Composable
-internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, lastRun: RunRecord?, navigator: Navigator) {
+internal fun LogsScreen(
+    state: TaskState,
+    logs: List<LogEntry>,
+    lastRun: RunRecord?,
+    device: DeviceInfo,
+    navigator: Navigator,
+) {
     var section by rememberSaveable { mutableStateOf(LogsSection.LOG) }
     var helpTarget by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
@@ -118,7 +125,10 @@ internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, lastRun: RunReco
                 helpTarget = state.errorCode
                 section = LogsSection.HELP
             }
-            LogsSection.HELP -> HelpList(state.errorCode, helpTarget, state.shizukuAndroid17Warning, state.config.gameClient) {
+            LogsSection.HELP -> HelpList(
+                state.errorCode, helpTarget, state.shizukuAndroid17Warning, state.config.gameClient,
+                state.privilege, device,
+            ) {
                 navigator.open(SubPage.FEEDBACK)
             }
         }
@@ -345,6 +355,8 @@ private fun HelpList(
     target: String?,
     shizukuAndroid17Warning: Boolean,
     client: GameClient,
+    privilege: Privilege,
+    device: DeviceInfo,
     onReport: () -> Unit,
 ) {
     val currentTitle = errorInfo(current)?.title
@@ -369,7 +381,15 @@ private fun HelpList(
             BodyText(tr(R.string.help_intro), Modifier.padding(horizontal = 4.dp))
         }
         items(codes, key = { it }) { code ->
-            val info = errorInfo(code, shizukuAndroid17Warning = shizukuAndroid17Warning, client = client) ?: return@items
+            val info = errorInfo(
+                code,
+                shizukuAndroid17Warning = shizukuAndroid17Warning,
+                client = client,
+                privilege = privilege,
+                honor = device.honor,
+                oplus = device.oplus,
+                miui = device.miui,
+            ) ?: return@items
             val active = currentTitle == info.title
             var open by rememberSaveable { mutableStateOf(active || targetTitle == info.title) }
             PanelCard(onClick = { open = !open }, padding = PaddingValues(16.dp)) {

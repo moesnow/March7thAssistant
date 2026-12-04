@@ -1942,3 +1942,38 @@ def test_mute_disconnect_through_real_socket_preserves_first_failure_without_bad
             assert not thread.is_alive()
 
 
+def test_startup_input_unresponsive_event_forwards_to_bridge_without_watchdog_log(entry):
+    bridge = Bridge()
+    session = entry._AppSession(Mock(closed=False), bridge)
+
+    session.record_event({"event": "startup_input_unresponsive", "taps": 6, "elapsed_seconds": 30.2})
+
+    assert bridge.calls == [("startupInputUnresponsive",)]
+
+
+def test_touch_unresponsive_returns_code_and_saves_error_frame(entry, device, monkeypatch, tmp_path):
+    controller = module.game.get_game_controller.return_value
+    frame = Image.new("RGB", (1280, 720), (30, 40, 50))
+    controller.capture_frame.return_value = (frame, (0, 0, 1280, 720), 1)
+    module.ocr.ocr.recognize_multi_lines.return_value = []
+
+    def unresponsive_wait(ctrl, *_args, **_kwargs):
+        ctrl.capture_frame()
+        raise module.game.adb_transport.AdbError("touch_unresponsive", "标题界面连续点按无响应")
+
+    monkeypatch.setattr(module.game.adb_ready, "wait_for_game", unresponsive_wait)
+    bridge = Bridge()
+    frames_dir = tmp_path / "run-frames"
+
+    result = entry.run(
+        str(ROOT), "token", 36, "16", "PJX110", False, "DAILY", payload(),
+        False, True, "zh_CN", bridge, str(frames_dir),
+    )
+
+    assert result == "touch_unresponsive"
+    assert (frames_dir / "error-1.png").is_file()
+    index = json.loads((frames_dir / "frames.json").read_text(encoding="utf-8"))
+    assert len(index) == 1 and "标题界面连续点按无响应" in index[0]["message"]
+
+
+

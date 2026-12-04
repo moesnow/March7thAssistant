@@ -77,6 +77,7 @@ import top.m7a.CloudStage
 import top.m7a.GamePreviewSource
 import top.m7a.GameState
 import top.m7a.PermissionState
+import top.m7a.Privilege
 import top.m7a.R
 import top.m7a.ServiceState
 import top.m7a.StepResult
@@ -108,11 +109,30 @@ internal fun slowGameStartRemainingMs(state: TaskState, nowElapsedMs: Long): Lon
     return (SLOW_GAME_START_NOTICE_MS - elapsed).coerceAtLeast(0L)
 }
 
-/** 慢启动轻提示文案片段；所有设备都会附带显示/省电排查行，荣耀设备再追加智能分辨率提示。 */
-internal fun slowGameStartNoticeParts(cloud: Boolean, honor: Boolean): List<Int> = buildList {
+/** 慢启动轻提示文案片段；所有设备都会附带显示/省电排查行，荣耀与 OPPO 系 Shizuku 设备再追加各自专属提示。 */
+internal fun slowGameStartNoticeParts(
+    cloud: Boolean,
+    honor: Boolean,
+    oplusShizuku: Boolean = false,
+): List<Int> = buildList {
     add(if (cloud) R.string.home_slow_start_cloud_notice else R.string.home_slow_start_notice)
     add(R.string.home_slow_start_display_notice)
     if (honor) add(R.string.home_slow_start_honor_notice)
+    if (oplusShizuku) add(R.string.home_slow_start_oplus_notice)
+}
+
+/** 启动期连续点按标题界面仍无响应时的即时轻提示文案片段。 */
+internal fun startupInputUnresponsiveNoticeParts(
+    honor: Boolean,
+    oplusShizuku: Boolean,
+    miuiShizuku: Boolean,
+): List<Int> = buildList {
+    add(R.string.home_startup_unresponsive_notice)
+    when {
+        oplusShizuku -> add(R.string.home_slow_start_oplus_notice)
+        miuiShizuku -> add(R.string.home_startup_unresponsive_miui_notice)
+        honor -> add(R.string.home_slow_start_honor_notice)
+    }
 }
 
 @Composable
@@ -198,14 +218,20 @@ internal fun HomeScreen(
     openTheme: () -> Unit,
     updateVersion: String?,
     gamePreview: GamePreviewSource?,
-    honorDevice: Boolean = false,
+    device: DeviceInfo,
 ) {
     val finished = !state.busy && state.phase in setOf(TaskPhase.SUCCEEDED, TaskPhase.FAILED, TaskPhase.STOPPED)
     val started = state.steps.any { it.status in setOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.STOPPED) }
     // 有步骤失败时结果卡已经说清了情况，不再显示通用的错误卡。
     val stepFailure = state.errorCode == TASK_FAILED && state.steps.isNotEmpty()
     val error = errorInfo(
-        state.errorCode, shizukuAndroid17Warning = state.shizukuAndroid17Warning, client = state.config.gameClient,
+        state.errorCode,
+        shizukuAndroid17Warning = state.shizukuAndroid17Warning,
+        client = state.config.gameClient,
+        privilege = state.privilege,
+        honor = device.honor,
+        oplus = device.oplus,
+        miui = device.miui,
     ).takeUnless { state.busy || stepFailure }
     val showResult = finished && state.steps.isNotEmpty() && (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
     val idle = plannedSteps(state.task, state.config, LocalDate.now().dayOfWeek.value).idle
@@ -272,8 +298,17 @@ internal fun HomeScreen(
             ) {
                 GamePreviewCard(gamePreview, previewDisplay, gameOnVirtualScreen = state.gameDisplayId == previewDisplay)
             }
-            if (slowStartup) {
-                val slowNotice = slowGameStartNoticeParts(state.config.gameClient.cloud, honorDevice)
+            val oplusShizuku = device.oplus && state.privilege == Privilege.SHIZUKU
+            val miuiShizuku = device.miui && state.privilege == Privilege.SHIZUKU
+            val showInputUnresponsive = state.phase == TaskPhase.WAITING_FOR_GAME &&
+                state.startupInputUnresponsive && state.game != GameState.MANUAL_LOGIN
+            if (showInputUnresponsive) {
+                val unresponsiveNotice = startupInputUnresponsiveNoticeParts(device.honor, oplusShizuku, miuiShizuku)
+                    .map { tr(it) }
+                    .joinToString("\n")
+                Notice(unresponsiveNotice, tone = Tone.WARNING, icon = M7Icons.Warning)
+            } else if (slowStartup) {
+                val slowNotice = slowGameStartNoticeParts(state.config.gameClient.cloud, device.honor, oplusShizuku)
                     .map { tr(it) }
                     .joinToString("\n")
                 Notice(slowNotice, tone = Tone.WARNING, icon = M7Icons.Hourglass)
@@ -660,6 +695,9 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             when (error.fix) {
                 ErrorFix.GUIDE -> TextButton({ navigator.open(SubPage.GUIDE) }) { Text(tr(R.string.open_guide)) }
+                ErrorFix.DEVELOPER_SETTINGS -> TextButton(actions.openDeveloperSettings) {
+                    Text(tr(R.string.oplus_permission_monitoring_open_dev_settings))
+                }
                 ErrorFix.APP_SETTINGS -> TextButton(actions.openAppSettings) { Text(tr(R.string.open_app_settings)) }
                 ErrorFix.SETTINGS -> TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
                 ErrorFix.SWITCH_CLIENT -> state.installedClients.firstOrNull { it != state.config.gameClient && it.available }?.let { other ->

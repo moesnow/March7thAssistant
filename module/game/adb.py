@@ -344,7 +344,7 @@ class AdbGameController(GameControllerBase):
                 self.log_debug(f"ADB 虚拟屏焦点恢复结果：{report}")
                 injection = report.get("injection") or {}
                 if any((injection.get(key) or "").startswith("inject_denied:") for key in ("down_error", "cancel_error")):
-                    raise AdbError("inject_denied", tr("Android 拒绝触摸注入，请检查 USB 调试（安全设置）是否开启"))
+                    raise AdbError("inject_denied", tr("Android 拒绝触摸注入，请检查开发者选项中的「USB 调试（安全设置）」「禁止权限监控」等模拟点击相关开关是否开启"))
                 if report.get("attempted"):
                     # 本次截图在恢复输入之前取得，交回任务前必须跨过新的帧边界。
                     self._min_seq = max(self._min_seq, snapshot["frame"]["seq"] + 1, self._frame_seq + 1)
@@ -576,6 +576,15 @@ class AdbGameController(GameControllerBase):
         if self._on_event is not None:
             self._on_event({"event": "cloud_state", "state": state, "progress": progress})
 
+    def report_startup_input_unresponsive(self, taps, elapsed_seconds):
+        """启动阶段连续点按标题仍无响应时通知安卓 App 提前提示用户排查。"""
+        if self._on_event is not None:
+            self._on_event({
+                "event": "startup_input_unresponsive",
+                "taps": int(taps),
+                "elapsed_seconds": round(float(elapsed_seconds), 1),
+            })
+
     def run_script(self) -> bool:
         self.script_path = self.cfg.script_path
         return super().run_script()
@@ -705,7 +714,7 @@ class AdbGameController(GameControllerBase):
                     # 唤醒成功也返回 False，强制上层重新截屏再定位点击。
                     return False
                 if error.code == "inject_denied":
-                    raise AdbError(error.code, tr("Android 拒绝触摸注入，请检查 USB 调试（安全设置）是否开启")) from error
+                    raise AdbError(error.code, tr("Android 拒绝触摸注入，请检查开发者选项中的「USB 调试（安全设置）」「禁止权限监控」等模拟点击相关开关是否开启")) from error
                 raise
             finally:
                 if action == "up":

@@ -61,5 +61,29 @@ class HomeScreenTest {
             listOf(R.string.home_slow_start_cloud_notice, R.string.home_slow_start_display_notice, R.string.home_slow_start_honor_notice),
             slowGameStartNoticeParts(cloud = true, honor = true),
         )
+        assertEquals(
+            listOf(R.string.home_slow_start_notice, R.string.home_slow_start_display_notice, R.string.home_slow_start_oplus_notice),
+            slowGameStartNoticeParts(cloud = false, honor = false, oplusShizuku = true),
+        )
+    }
+
+    @Test
+    fun unresponsiveNoticeAddsBrandSpecificHintWhenApplicable() {
+        assertEquals(
+            listOf(R.string.home_startup_unresponsive_notice, R.string.home_slow_start_oplus_notice),
+            startupInputUnresponsiveNoticeParts(honor = false, oplusShizuku = true, miuiShizuku = false),
+        )
+        assertEquals(
+            listOf(R.string.home_startup_unresponsive_notice, R.string.home_startup_unresponsive_miui_notice),
+            startupInputUnresponsiveNoticeParts(honor = false, oplusShizuku = false, miuiShizuku = true),
+        )
+        assertEquals(
+            listOf(R.string.home_startup_unresponsive_notice, R.string.home_slow_start_honor_notice),
+            startupInputUnresponsiveNoticeParts(honor = true, oplusShizuku = false, miuiShizuku = false),
+        )
+        assertEquals(
+            listOf(R.string.home_startup_unresponsive_notice),
+            startupInputUnresponsiveNoticeParts(honor = false, oplusShizuku = false, miuiShizuku = false),
+        )
     }
 }

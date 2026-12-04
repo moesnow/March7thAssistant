@@ -299,6 +299,10 @@ class _AppSession:
             # 云·星穹铁道的大厅、排队和进入游戏，进度原文 Python 日志里已经记过。
             self.bridge.cloudState(str(event.get("state") or ""), event.get("progress"))
             return
+        if name == "startup_input_unresponsive":
+            # 启动期连续点按标题无响应，提示文字已由任务日志记录，这里只通知 App 提前展示排查提示。
+            self.bridge.startupInputUnresponsive()
+            return
         if name in {"game_exited", "recovery_failed"} or (name == "move_back_failed" and event.get("final")):
             level = "ERROR"
         elif name in {"watchdog_error", "manual_action_required", "move_back_failed",

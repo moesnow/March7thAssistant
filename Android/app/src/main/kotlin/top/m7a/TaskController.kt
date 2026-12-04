@@ -63,8 +63,12 @@ data class TaskState(
     val cloudProgress: String? = null,
     /** 进入「等待游戏就绪」阶段的 elapsedRealtime 毫秒时间戳，供首页 3 分钟慢启动轻提示计时。 */
     val waitingForGameSince: Long? = null,
+    /** 启动阶段连续多次点按标题界面仍无响应，供首页提前显示排查提示。 */
+    val startupInputUnresponsive: Boolean = false,
     /** 仅荣耀设备未确认关闭「智能分辨率」且本轮触发异常时为真，界面据此弹出强确认提示。 */
     val honorSmartResolutionPrompt: Boolean = false,
+    /** 仅 OPPO / 一加 / 真我设备 Shizuku 模式未确认开启「禁止权限监控」且本轮触发异常时为真。 */
+    val oplusPermissionMonitoringPrompt: Boolean = false,
 ) {
     val busy: Boolean
         get() = service == ServiceState.RECOVERING || phase in setOf(
@@ -292,7 +296,8 @@ class TaskController private constructor(private val context: Context) {
         stateData.update {
             it.copy(
                 phase = TaskPhase.PREPARING, game = GameState.OFF, errorCode = null, summary = null, steps = steps,
-                cloudStage = null, cloudProgress = null, waitingForGameSince = null, honorSmartResolutionPrompt = false,
+                cloudStage = null, cloudProgress = null, waitingForGameSince = null,
+                startupInputUnresponsive = false, honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
             )
         }
         return try {
@@ -324,12 +329,24 @@ class TaskController private constructor(private val context: Context) {
     private fun honorSmartResolutionConfirmedOrNull(): Boolean? =
         if (isHonorDevice()) prefs.getBoolean(KEY_HONOR_SMART_RESOLUTION_CONFIRMED, false) else null
 
+    /** 关闭本次 OPPO / 一加 / 真我「禁止权限监控」提示弹窗；仅用户明确确认已开启时持久化，以后不再弹出。 */
+    fun dismissOplusPermissionMonitoringPrompt(confirmedEnabled: Boolean) {
+        if (confirmedEnabled && isOplusDevice()) {
+            prefs.edit().putBoolean(KEY_OPLUS_PERMISSION_MONITORING_CONFIRMED, true).apply()
+        }
+        stateData.update { it.copy(oplusPermissionMonitoringPrompt = false) }
+    }
+
+    private fun oplusPermissionMonitoringConfirmedOrNull(): Boolean? =
+        if (isOplusDevice()) prefs.getBoolean(KEY_OPLUS_PERMISSION_MONITORING_CONFIRMED, false) else null
+
     /** 在 I/O 线程调用，把最近一轮的日志、出错画面和手机信息打成反馈 zip。流由调用者关闭。 */
     internal fun writeFeedback(output: OutputStream, includeFrames: Boolean) {
         val snapshot = state.value
         val environment = context.environmentSnapshot(
             snapshot.privilege, snapshot.permission, snapshot.config.gameClient,
             honorSmartResolutionConfirmed = honorSmartResolutionConfirmedOrNull(),
+            oplusPermissionMonitoringConfirmed = oplusPermissionMonitoringConfirmedOrNull(),
         )
         synchronized(logLock) {
             val sources = FeedbackSources(
@@ -349,6 +366,7 @@ class TaskController private constructor(private val context: Context) {
         val environment = context.environmentSnapshot(
             snapshot.privilege, snapshot.permission, snapshot.config.gameClient,
             honorSmartResolutionConfirmed = honorSmartResolutionConfirmedOrNull(),
+            oplusPermissionMonitoringConfirmed = oplusPermissionMonitoringConfirmedOrNull(),
         )
         synchronized(logLock) {
             val record = recordData.value
@@ -391,6 +409,7 @@ class TaskController private constructor(private val context: Context) {
                 main.removeCallbacks(run.stopTimeout)
                 active = null
                 val honorConfirmed = honorSmartResolutionConfirmedOrNull()
+                val oplusConfirmed = oplusPermissionMonitoringConfirmedOrNull()
                 val waitingDurationMs = run.waitingForGameStartedAt?.let { start ->
                     ((run.stoppedAt ?: SystemClock.elapsedRealtime()) - start).coerceAtLeast(0L)
                 }
@@ -398,6 +417,17 @@ class TaskController private constructor(private val context: Context) {
                     honorDevice = true,
                     alreadyConfirmed = honorConfirmed,
                     result = result,
+                    waitingForGameDurationMs = waitingDurationMs,
+                    gameReadyReached = run.gameReadyReached,
+                    manualLoginSeen = run.manualLoginSeen,
+                    inCloudQueue = run.inCloudQueue,
+                )
+                val promptOplus = oplusConfirmed != null && shouldPromptOplusPermissionMonitoring(
+                    oplusDevice = true,
+                    privilege = run.privilege,
+                    alreadyConfirmed = oplusConfirmed,
+                    result = result,
+                    startupInputUnresponsive = run.startupInputUnresponsive,
                     waitingForGameDurationMs = waitingDurationMs,
                     gameReadyReached = run.gameReadyReached,
                     manualLoginSeen = run.manualLoginSeen,
@@ -419,7 +449,9 @@ class TaskController private constructor(private val context: Context) {
                         summary = run.summary.takeIf { result == "success" },
                         steps = it.steps.finished(result),
                         waitingForGameSince = null,
+                        startupInputUnresponsive = false,
                         honorSmartResolutionPrompt = promptHonor,
+                        oplusPermissionMonitoringPrompt = promptOplus,
                     )
                 }
                 run.record?.let { started ->
@@ -442,7 +474,8 @@ class TaskController private constructor(private val context: Context) {
         stateData.update {
             it.copy(
                 phase = TaskPhase.FAILED, errorCode = code, summary = null, steps = emptyList(),
-                waitingForGameSince = null, honorSmartResolutionPrompt = false,
+                waitingForGameSince = null, startupInputUnresponsive = false,
+                honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
             )
         }
         worker.execute { recordFailedStart(current, code) }
@@ -506,10 +539,12 @@ class TaskController private constructor(private val context: Context) {
     }
 
     inner class TaskRun internal constructor(private val snapshot: TaskState) {
+        internal val privilege: Privilege get() = snapshot.privilege
         internal var started = false
         internal val cancelled = AtomicBoolean()
         @Volatile internal var stoppedAt: Long? = null
         @Volatile internal var waitingForGameStartedAt: Long? = null
+        @Volatile internal var startupInputUnresponsive = false
         @Volatile internal var manualLoginSeen = false
         @Volatile internal var gameReadyReached = false
         @Volatile internal var inCloudQueue = false
@@ -813,6 +848,14 @@ class TaskController private constructor(private val context: Context) {
             }
         }
 
+        /** 启动期连续点按标题界面仍无响应时由 Python 通知，供首页提前显示排查提示。 */
+        fun startupInputUnresponsive() {
+            startupInputUnresponsive = true
+            stateData.update {
+                if (it.phase == TaskPhase.WAITING_FOR_GAME) it.copy(startupInputUnresponsive = true) else it
+            }
+        }
+
         fun gameReady(elapsedMs: Long) {
             gameReadyReached = true
             inCloudQueue = false
@@ -823,6 +866,7 @@ class TaskController private constructor(private val context: Context) {
                     game = GameState.READY, gameDisplayId = it.displayId,
                     phase = if (isCancelled()) it.phase else TaskPhase.RUNNING,
                     waitingForGameSince = null,
+                    startupInputUnresponsive = false,
                 )
             }
         }
@@ -835,7 +879,12 @@ class TaskController private constructor(private val context: Context) {
             // 保留任务产生错误时的阶段，并为清理期间的进程中断记录实际阶段。
             if (state.value.service != ServiceState.CLEANING) usage.taskStage(usageRun, UsageStage.CLEANUP, timings)
             previewData.value = null
-            stateData.update { it.copy(service = ServiceState.CLEANING, phase = TaskPhase.CLEANING, waitingForGameSince = null) }
+            stateData.update {
+                it.copy(
+                    service = ServiceState.CLEANING, phase = TaskPhase.CLEANING,
+                    waitingForGameSince = null, startupInputUnresponsive = false,
+                )
+            }
         }
     }
 
@@ -893,6 +942,7 @@ class TaskController private constructor(private val context: Context) {
         private const val KEY_DAILY_DONE = "last-daily-done"
         private const val KEY_ECHO_DONE = "last-echo-done"
         private const val KEY_HONOR_SMART_RESOLUTION_CONFIRMED = "honor-smart-resolution-confirmed"
+        private const val KEY_OPLUS_PERMISSION_MONITORING_CONFIRMED = "oplus-permission-monitoring-confirmed"
         private const val LOG_LINES = 200
         private const val INSTANCE_NAMES = "assets/config/instance_names.json"
         private const val CHARACTER_NAMES = "assets/config/character_names.json"

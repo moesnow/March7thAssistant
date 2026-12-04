@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
     private val reporter by lazy { IssueReporter.get(this) }
     private var demoMode = false
     private var demoHonorPrompt by mutableStateOf(false)
+    private var demoOplusPrompt by mutableStateOf(false)
     private var notificationsAllowed by mutableStateOf(true)
     private var ignoringBatteryOptimizations by mutableStateOf<Boolean?>(null)
     private var telemetryEnabled by mutableStateOf(true)
@@ -95,6 +96,7 @@ class MainActivity : ComponentActivity() {
         val demo = demoFrom(intent)
         demoMode = demo != null
         demoHonorPrompt = demo?.state?.honorSmartResolutionPrompt == true
+        demoOplusPrompt = demo?.state?.oplusPermissionMonitoringPrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
         appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
         val liveUpdater by lazy {
@@ -133,8 +135,9 @@ class MainActivity : ComponentActivity() {
                 DeviceInfo(
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
                     release = demo?.release ?: Build.VERSION.RELEASE,
-                    miui = listOf(Build.MANUFACTURER, Build.BRAND).any { it.lowercase() in XIAOMI_BRANDS },
+                    miui = demo?.miui ?: isXiaomiDevice(),
                     honor = demo?.honor ?: isHonorDevice(),
+                    oplus = demo?.oplus ?: isOplusDevice(),
                     notificationsAllowed = notificationsAllowed,
                     version = demo?.installedVersion ?: BuildConfig.VERSION_NAME,
                     ignoringBatteryOptimizations = if (demo != null) null else ignoringBatteryOptimizations,
@@ -153,7 +156,11 @@ class MainActivity : ComponentActivity() {
                     if (demo != null) {
                         val preview = rememberDemoUpdater(intent, updatePreferences)
                         App(
-                            demo.state.copy(honorSmartResolutionPrompt = demoHonorPrompt), demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
+                            demo.state.copy(
+                                honorSmartResolutionPrompt = demoHonorPrompt,
+                                oplusPermissionMonitoringPrompt = demoOplusPrompt,
+                            ),
+                            demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
                             initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
                             lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = demo.report ?: ReportState.Idle, reportHistory = demo.reportHistory,
@@ -232,9 +239,15 @@ class MainActivity : ComponentActivity() {
             open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         },
         openDisplaySettings = ::openDisplaySettings,
+        openDeveloperSettings = ::openDeveloperSettings,
+        openLocaleSettings = ::openLocaleSettings,
         dismissHonorSmartResolutionPrompt = { confirmedClosed ->
             if (demoMode) demoHonorPrompt = false
             else controller.dismissHonorSmartResolutionPrompt(confirmedClosed)
+        },
+        dismissOplusPermissionMonitoringPrompt = { confirmedEnabled ->
+            if (demoMode) demoOplusPrompt = false
+            else controller.dismissOplusPermissionMonitoringPrompt(confirmedEnabled)
         },
         saveFeedback = { withFrames ->
             feedbackWithFrames = withFrames
@@ -381,6 +394,16 @@ class MainActivity : ComponentActivity() {
         open(Intent(Settings.ACTION_SETTINGS))
     }
 
+    private fun openDeveloperSettings() {
+        if (runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }.isSuccess) return
+        open(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    private fun openLocaleSettings() {
+        if (runCatching { startActivity(Intent(Settings.ACTION_LOCALE_SETTINGS)) }.isSuccess) return
+        open(Intent(Settings.ACTION_SETTINGS))
+    }
+
     private fun view(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 
     private fun open(intent: Intent) {
@@ -393,7 +416,6 @@ class MainActivity : ComponentActivity() {
         // 与 res/xml/feedback_paths.xml 的 cache-path 一致。
         private const val FEEDBACK_FOLDER = "feedback"
         private const val PROJECT_PAGE = "https://github.com/moesnow/March7thAssistant"
-        private val XIAOMI_BRANDS = setOf("xiaomi", "redmi", "poco")
         private var askedForNotifications = false
     }
 }

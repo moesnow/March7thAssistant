@@ -22,6 +22,8 @@ import top.m7a.StepResult
 import top.m7a.StepStatus
 import top.m7a.TaskId
 import top.m7a.isHonorDevice
+import top.m7a.isOplusDevice
+import top.m7a.isXiaomiDevice
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -200,7 +202,7 @@ internal val GameClient.detail: Int
     }
 
 /** 出错后界面能直接带用户去的地方。SWITCH_CLIENT 改用手机上装着的另一个客户端并重新开始。 */
-internal enum class ErrorFix { NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT }
+internal enum class ErrorFix { NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT, DEVELOPER_SETTINGS }
 
 internal class ErrorInfo(
     @param:StringRes val title: Int,
@@ -224,6 +226,10 @@ internal fun errorInfo(
     manufacturer: String? = Build.MANUFACTURER,
     shizukuAndroid17Warning: Boolean = false,
     client: GameClient = GameClient.CN,
+    privilege: Privilege = Privilege.SHIZUKU,
+    honor: Boolean = isHonorDevice(brand, manufacturer),
+    oplus: Boolean = isOplusDevice(brand, manufacturer),
+    miui: Boolean = isXiaomiDevice(brand, manufacturer),
 ): ErrorInfo? = when (code) {
     null -> null
     "service_busy" -> ErrorInfo(R.string.error_busy_title, R.string.error_busy_advice, ErrorFix.NONE)
@@ -246,20 +252,43 @@ internal fun errorInfo(
     "cloud_queue_timeout" -> ErrorInfo(R.string.error_cloud_queue_title, R.string.error_cloud_queue_advice, ErrorFix.SETTINGS)
     "cloud_mobile_data_disabled" -> ErrorInfo(R.string.error_cloud_mobile_title, R.string.error_cloud_mobile_advice, ErrorFix.SETTINGS)
     "cloud_floating_ball" -> ErrorInfo(R.string.error_cloud_floating_ball_title, R.string.error_cloud_floating_ball_advice, ErrorFix.NONE)
-    "cloud_app_start_timeout", "cloud_time_unreadable", "cloud_app_input_unconfirmed" ->
-        ErrorInfo(R.string.error_cloud_start_title, R.string.error_cloud_start_advice, ErrorFix.LOGS)
+    "cloud_app_start_timeout", "cloud_time_unreadable", "cloud_app_input_unconfirmed" -> ErrorInfo(
+        R.string.error_cloud_start_title, R.string.error_cloud_start_advice, ErrorFix.LOGS,
+        additionalAdvice = R.string.error_oplus_permission_monitoring_advice.takeIf {
+            oplus && privilege == Privilege.SHIZUKU && code != "cloud_time_unreadable"
+        },
+    )
     "game_exited" -> ErrorInfo(R.string.error_game_exited_title, R.string.error_game_exited_advice, ErrorFix.LOGS)
     "display_failed" -> ErrorInfo(R.string.error_display_failed_title, R.string.error_display_failed_advice, ErrorFix.LOGS)
     "frame_timeout" -> ErrorInfo(R.string.error_frame_timeout_title, R.string.error_frame_timeout_advice, ErrorFix.LOGS)
     "virtual_display_black" -> ErrorInfo(R.string.error_virtual_display_black_title, R.string.error_virtual_display_black_advice, ErrorFix.LOGS)
     "game_start_timeout" -> ErrorInfo(
         R.string.error_game_start_timeout_title, R.string.error_game_start_timeout_advice, ErrorFix.LOGS,
-        additionalAdvice = R.string.error_honor_smart_resolution_advice.takeIf { isHonorDevice(brand, manufacturer) },
+        additionalAdvice = when {
+            honor -> R.string.error_honor_smart_resolution_advice
+            oplus && privilege == Privilege.SHIZUKU -> R.string.error_oplus_permission_monitoring_advice
+            else -> null
+        },
+    )
+    "touch_unresponsive" -> ErrorInfo(
+        R.string.error_touch_unresponsive_title,
+        R.string.error_touch_unresponsive_advice,
+        if (privilege == Privilege.SHIZUKU && (oplus || miui)) ErrorFix.DEVELOPER_SETTINGS else ErrorFix.GUIDE,
+        additionalAdvice = when {
+            oplus && privilege == Privilege.SHIZUKU -> R.string.error_oplus_permission_monitoring_advice
+            miui && privilege == Privilege.SHIZUKU -> R.string.error_miui_security_settings_advice
+            honor -> R.string.error_honor_smart_resolution_advice
+            else -> R.string.error_touch_unresponsive_brands_advice
+        },
     )
     "manual_action_required" -> ErrorInfo(R.string.error_login_title, R.string.error_login_advice, ErrorFix.NONE)
     "keyguard_locked" -> ErrorInfo(R.string.error_locked_title, R.string.error_locked_advice, ErrorFix.NONE)
     "device_asleep" -> ErrorInfo(R.string.error_asleep_title, R.string.error_asleep_advice, ErrorFix.NONE)
-    "inject_denied" -> ErrorInfo(R.string.error_inject_title, R.string.error_inject_advice, ErrorFix.GUIDE)
+    "inject_denied" -> ErrorInfo(
+        R.string.error_inject_title,
+        R.string.error_inject_advice,
+        if (privilege == Privilege.SHIZUKU && (oplus || miui)) ErrorFix.DEVELOPER_SETTINGS else ErrorFix.GUIDE,
+    )
     "interrupted" -> ErrorInfo(R.string.error_interrupted_title, R.string.error_interrupted_advice, ErrorFix.APP_SETTINGS)
     "disconnected" -> ErrorInfo(R.string.error_disconnected_title, R.string.error_disconnected_advice, ErrorFix.APP_SETTINGS)
     "foreground_start" -> ErrorInfo(R.string.error_foreground_title, R.string.error_foreground_advice, ErrorFix.APP_SETTINGS)
@@ -270,6 +299,7 @@ internal fun errorInfo(
 
 /** 「常见问题」里按这个顺序列出。 */
 internal val commonErrors = listOf(
-    "service_start", "disconnected", "inject_denied", "keyguard_locked", "device_asleep", "manual_action_required",
-    "service_busy", "interrupted", "game_exited", "game_not_installed", "root_unavailable", "task_failed", "runtime_error",
+    "service_start", "disconnected", "inject_denied", "touch_unresponsive", "keyguard_locked", "device_asleep",
+    "manual_action_required", "service_busy", "interrupted", "game_exited", "game_not_installed", "root_unavailable",
+    "task_failed", "runtime_error",
 )

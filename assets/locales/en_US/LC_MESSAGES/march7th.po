@@ -14287,3 +14287,55 @@ msgstr ""
 "The Cloud StarRail floating button was triggered and blocked the game screen, "
 "so this run was stopped. Open Cloud StarRail and manually move the floating "
 "button to an area that does not cover any buttons, then try again."
+
+#: app/tools/adb_service.py:305
+msgid "系统拒绝了触摸注入。小米、红米手机请在开发者选项里打开“USB 调试（安全设置）”，OPPO、一加、真我手机请打开“禁止权限监控”（新版 ColorOS 可能叫“禁用系统优化”），其他品牌请打开名称相近的开关，然后重新插拔数据线。"
+msgstr ""
+"The system rejected touch injection. On Xiaomi / Redmi devices, enable "
+"\"USB debugging (Security settings)\" in Developer options; on OPPO / OnePlus / "
+"realme devices, enable \"Disable permission monitoring\" (may be named "
+"\"Disable system optimization\" on newer ColorOS); on other brands, enable "
+"the equivalent toggle, then reconnect the USB cable."
+
+#: app/tools/adb_service.py:308
+msgid "多次点按标题界面仍无响应。请先确认游戏里没有弹窗挡住画面；若画面正常却点不动，请在开发者选项里打开对应品牌的模拟点击/权限开关（如 OPPO、一加、真我的“禁止权限监控”或“禁用系统优化”，小米、红米的“USB 调试（安全设置）”），再重新连接重试。"
+msgstr ""
+"Repeated taps on the title screen had no effect. First check whether a dialog "
+"is blocking the game screen; if the screen looks normal, enable your brand's "
+"simulated touch / permission toggle in Developer options (such as \"Disable "
+"permission monitoring\" or \"Disable system optimization\" on OPPO / OnePlus / "
+"realme, or \"USB debugging (Security settings)\" on Xiaomi / Redmi), then "
+"reconnect and retry."
+
+#: module/game/adb.py:347
+msgid "Android 拒绝触摸注入，请检查开发者选项中的「USB 调试（安全设置）」「禁止权限监控」等模拟点击相关开关是否开启"
+msgstr ""
+"Android rejected touch injection. Check that simulated touch toggles in "
+"Developer options (such as \"USB debugging (Security settings)\" or \"Disable "
+"permission monitoring\") are enabled."
+
+#: module/game/adb.py:628
+msgid "设备反复熄屏，自动唤醒已熔断，请点亮屏幕并检查息屏设置后重试"
+msgstr ""
+"The device turned off its screen repeatedly and automatic wake was halted. "
+"Wake the screen and check sleep settings before retrying."
+
+#: module/game/adb.py:632
+msgid "设备已息屏，自动唤醒超出操作时限"
+msgstr "The device screen is off and automatic wake exceeded the operation time limit."
+
+#: module/game/adb.py:640
+msgid "设备已息屏且自动唤醒失败，请点亮屏幕后重试"
+msgstr "The device screen is off and automatic wake failed. Wake the screen and retry."
+
+#: module/game/adb.py:655
+msgid "设备已点亮但仍处于锁屏界面，请解锁后重试"
+msgstr "The device screen is awake but still on the lock screen. Unlock it and retry."
+
+#: module/game/adb_ready.py:161
+msgid "已连续多次点按标题界面仍无响应，请检查游戏是否有弹窗挡住画面，或检查设备是否拦截了模拟点按（如 OPPO / 一加 / 真我「禁止权限监控」、小米「USB 调试（安全设置）」）"
+msgstr ""
+"Repeated taps on the title screen produced no response. Check whether a popup "
+"is blocking the game, or whether the device is blocking simulated touches "
+"(such as \"Disable permission monitoring\" on OPPO / OnePlus / realme or "
+"\"USB debugging (Security settings)\" on Xiaomi)."

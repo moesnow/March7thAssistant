@@ -205,4 +205,38 @@ class FeedbackTest {
         assertTrue(summaryFor(mapOf("honor_smart_resolution_confirmed" to false)).contains("荣耀智能分辨率：尚未确认关闭"))
         assertTrue(summaryFor(mapOf("honor_smart_resolution_confirmed" to true)).contains("荣耀智能分辨率：已确认关闭"))
     }
+
+    @Test
+    fun parsesOplusPermissionPropertyAndIncludesItInFeedbackSummaryWithoutPollutingRomLabel() {
+        val parsed = parseSystemProperties(
+            sequenceOf(
+                "[ro.build.version.oplusrom]: [V16.0.0]",
+                "[persist.sys.permission.enable]: [true]",
+                "[persist.sys.other]: [ignored]",
+            )
+        )
+        assertEquals(
+            mapOf("ro.build.version.oplusrom" to "V16.0.0", "persist.sys.permission.enable" to "true"),
+            parsed,
+        )
+        assertEquals("ColorOS 16.0.0", romLabel(parsed, "OnePlus"))
+
+        val log = folder.newFile("oplus.log").apply { writeText("[12:00:00 INFO APP -] test\n") }
+        fun summaryFor(env: Map<String, Any?>): String {
+            val out = ByteArrayOutputStream()
+            writeFeedbackZip(out, FeedbackSources(null, log, emptyList(), emptyList(), env, "{}"), false, now = 0)
+            return unzip(out.toByteArray()).getValue("summary.txt").decodeToString()
+        }
+
+        assertFalse(summaryFor(emptyMap()).contains("OPPO/一加/真我禁止权限监控"))
+        val text = summaryFor(
+            mapOf(
+                "oplus_permission_monitoring_confirmed" to false,
+                "permission" to mapOf("oplus_permission_monitoring_prop" to "true"),
+            )
+        )
+        assertTrue(text.contains("OPPO/一加/真我禁止权限监控：尚未确认开启"))
+        assertTrue(text.contains("persist.sys.permission.enable：true"))
+        assertTrue(summaryFor(mapOf("oplus_permission_monitoring_confirmed" to true)).contains("OPPO/一加/真我禁止权限监控：已确认开启"))
+    }
 }

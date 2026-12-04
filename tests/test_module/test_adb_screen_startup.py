@@ -227,3 +227,70 @@ def test_stop_while_rechecking_main_for_menu_prevents_click(startup_game):
 
     assert game.auto_samples == 2
     assert game.inputs == []
+
+
+def test_repeated_unresponsive_title_taps_warn_and_fail_fast_with_evidence(startup_game):
+    game = startup_game(state="title", cloud_client=False)
+    warnings = []
+    evidences = []
+
+    def unresponsive_tap(x, y):
+        game.inputs.append((game.state, (x, y)))
+        return True
+
+    game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=unresponsive_tap)
+    game.controller.report_startup_input_unresponsive = lambda taps, elapsed: warnings.append((taps, elapsed))
+    game.controller.log_startup_evidence = lambda deadline: evidences.append(deadline)
+    game.on_wait = lambda: setattr(game, "now", game.now + 6.0)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 600)
+
+    assert failed.value.code == "touch_unresponsive"
+    assert len(warnings) == 1
+    assert warnings[0][0] >= 6 and warnings[0][1] >= 25.0
+    assert len(evidences) == 1
+    # 提前在约 90～100 秒失败，而非干等满 600 秒。
+    assert game.now - 100.0 < 150.0
+
+
+def test_short_timeout_on_unresponsive_title_taps_reports_touch_unresponsive(startup_game):
+    game = startup_game(state="title", cloud_client=False)
+
+    def unresponsive_tap(x, y):
+        game.inputs.append((game.state, (x, y)))
+        return True
+
+    game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=unresponsive_tap)
+    game.on_wait = lambda: setattr(game, "now", game.now + 5.0)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 45)
+
+    assert failed.value.code == "touch_unresponsive"
+    assert len(game.inputs) >= 6
+
+
+def test_title_disappearing_during_loading_resets_unresponsive_tap_counter(startup_game):
+    game = startup_game(state="title", cloud_client=False)
+    warnings = []
+    taps = 0
+
+    def flaky_tap(x, y):
+        nonlocal taps
+        taps += 1
+        game.inputs.append((game.state, (x, y)))
+        if taps == 4:
+            # 第 4 次点击切走标题进入加载，稍后进入主界面，不应误报无响应。
+            game.state, game.ready_at = "loading", game.now + 18.0
+        return True
+
+    game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=flaky_tap)
+    game.controller.report_startup_input_unresponsive = lambda count, elapsed: warnings.append((count, elapsed))
+    game.on_wait = lambda: setattr(game, "now", game.now + 5.0)
+
+    ready = game.startup.wait_for_game(game.controller, 120)
+
+    assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
+    assert warnings == []
+    assert taps == 4
