@@ -585,7 +585,7 @@
     <string name="error_frame_timeout_advice">后台虚拟屏长时间没有收到新帧。请点「上报问题」，把这一轮的记录发给我们。</string>
     <string name="error_virtual_display_black_title">虚拟屏画面异常</string>
     <string name="error_virtual_display_black_advice">游戏已经启动，但后台虚拟屏一直只有黑画面。当前系统可能不兼容后台虚拟屏，请点「上报问题」，把这一轮的记录发给我们，也可以先在手机上直接打开游戏。</string>
-    <string name="error_game_exited_advice">需要反馈时，请先点「上报问题」，把这一轮的记录发给我们。然后可以从小助手重新启动游戏。</string>
+    <string name="error_game_exited_advice">游戏在运行中意外退出了，可能是被系统清理了后台，也可能是游戏自身闪退。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们，再从小助手重新开始。\n如果反复出现：\n1. 运行期间不要在最近任务里一键清理。\n2. 在手机系统设置里给游戏和小助手放开后台限制（如省电策略「无限制」、vivo「允许后台高耗电」、OPPO「允许后台活动」、荣耀「应用启动管理」关闭「自动管理」等），并允许自启动。</string>
     <string name="error_game_start_timeout_title">等待游戏就绪超时</string>
     <string name="error_game_start_timeout_advice">打开游戏确认是否需要登录或更新。需要反馈时，请在重试前点「上报问题」，把这一轮的记录发给我们。</string>
     <string name="error_honor_smart_resolution_advice">如果后台游戏画面异常或一直卡在启动界面，可在手机系统设置中搜索并关闭「智能分辨率」，再试一次。</string>

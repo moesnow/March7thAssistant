@@ -2,6 +2,7 @@ package top.m7a.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.m7a.GameClient
 import top.m7a.R
@@ -75,6 +76,17 @@ class ErrorInfoTest {
             assertEquals(R.string.error_game_start_timeout_advice, info.advice)
             assertNull(info.additionalAdvice)
         }
+    }
+
+    @Test
+    fun gameExitedShowsGuidanceAndAppearsInCommonErrors() {
+        val info = checkNotNull(errorInfo("game_exited"))
+        assertEquals(R.string.error_game_exited_title, info.title)
+        assertEquals(R.string.error_game_exited_advice, info.advice)
+        assertEquals(ErrorFix.LOGS, info.fix)
+        assertNull(info.additionalAdvice)
+        assertTrue("game_exited" in commonErrors)
+        assertEquals(commonErrors.size, commonErrors.map { checkNotNull(errorInfo(it)).title }.distinct().size)
     }
 
     @Test

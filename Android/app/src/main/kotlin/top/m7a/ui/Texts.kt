@@ -270,5 +270,5 @@ internal fun errorInfo(
 /** 「常见问题」里按这个顺序列出。 */
 internal val commonErrors = listOf(
     "service_start", "inject_denied", "keyguard_locked", "device_asleep", "manual_action_required",
-    "service_busy", "interrupted", "game_not_installed", "root_unavailable", "task_failed", "runtime_error",
+    "service_busy", "interrupted", "game_exited", "game_not_installed", "root_unavailable", "task_failed", "runtime_error",
 )
