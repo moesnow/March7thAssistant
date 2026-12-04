@@ -256,11 +256,14 @@ def test_sponsor_code_follows_theme(window, monkeypatch, theme, image):
 def test_evernight_information_notices_match_help_card(window):
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QWidget
+    from app.common.design_tokens import EVERNIGHT_LAVENDER
+    from app.card.adb_setting_cards import _StatusRow
     from app.components.notice_bar import NoticeBar
     from app.help.blocks import CalloutView
     from app.help.side import SupportCard
     from app.overview.cards import CheckItem
     from app.pages.common import NoticeStrip
+    from app.tools import adb_service
     from module.docs.model import Callout
     from module.overview.types import Check
 
@@ -276,12 +279,44 @@ def test_evernight_information_notices_match_help_card(window):
     strip = NoticeStrip(window)
     check = CheckItem(Check('push', 'info', '', '', ''), evernight=True, parent=window)
     callout = CalloutView(Callout('info', (), ()), None, window)
-    for widget in (strip, check, callout, NoticeBar(parent=window)):
+    status = _StatusRow(window)
+    bars = [NoticeBar(parent=window, accent=accent) for accent in (False, True)]
+    for widget in (strip, check, callout, status, *bars):
         for actual, expected in zip(background_samples(widget), reference):
             assert max(abs(a - b) for a, b in zip(actual.getRgb(), expected.getRgb())) <= 1
+        icon = widget.icon if widget in (callout, status) else widget.iconWidget
+        image = icon.grab().toImage()
+        scale = image.devicePixelRatio()
+        assert image.pixelColor(round(3 * scale), round(8 * scale)).name() == EVERNIGHT_LAVENDER
 
     strip.setKind('warning', True)
     assert len({color.name() for color in background_samples(strip)}) == 1
+    status.setStatus(adb_service.WARN)
+    assert len({color.name() for color in background_samples(status)}) == 1
+
+
+@pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'evernight'}], indirect=True)
+def test_floating_info_bar_follows_open_window_theme(window):
+    from qfluentwidgets import InfoBarPosition, setThemeColor, themeColor
+    from app.common.design_tokens import EVERNIGHT_LAVENDER, MARCH7TH_PINK
+    from app.components.notice_bar import InfoBar
+
+    bar = InfoBar.info('提示', '可以在设置中重新打开向导', duration=-1, position=InfoBarPosition.NONE, parent=window)
+
+    def samples():
+        image = bar.grab().toImage()
+        dpr = image.devicePixelRatio()
+        left, right = (image.pixelColor(round(x * dpr), round(4 * dpr)) for x in (10, bar.width() - 10))
+        icon = bar.iconWidget.grab().toImage()
+        return left, right, icon.pixelColor(round(13 * dpr), round(17 * dpr)).name()
+
+    left, right, icon = samples()
+    assert left.red() > right.red() and right.blue() > left.blue()
+    assert icon == EVERNIGHT_LAVENDER
+    setThemeColor(MARCH7TH_PINK, save=False)
+    left, right, icon = samples()
+    assert left == right and icon == themeColor().name()
+    bar.close()
 
 
 def test_unrelated_config_reload_in_tray_does_not_reapply_theme(window, monkeypatch):

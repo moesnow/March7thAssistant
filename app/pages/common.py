@@ -5,20 +5,16 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, CardWidget, ExpandSettingCard, FluentIcon, IconWidget,
-                            InfoBarIcon, SettingCard, StrongBodyLabel, SwitchButton, isDarkTheme, qconfig)
+                            InfoBarIcon, SettingCard, StrongBodyLabel, SwitchButton, isDarkTheme)
 
-from app.common import design_tokens as tokens
-from app.common.icon import BrandIcon, UiIcon
+from app.common.accent import is_evernight
+from app.common.icon import BrandIcon, NoticeIcon, UiIcon
 from app.overview.style import PLAN_TONES, accent, notice_colors, text_color, with_alpha
 from app.overview.widgets import ElidedLabel, LinkButton, MeterBar
 from module.localization import tr
 
 STATUS_TONES = {**PLAN_TONES, "unknown": "warning"}
 SECONDARY = (QColor(96, 96, 96), QColor(206, 206, 206))
-
-
-def is_evernight():
-    return qconfig.get(qconfig.themeColor).name() == tokens.EVERNIGHT_RED
 
 
 class LazyPageMap(Mapping):
@@ -210,8 +206,7 @@ class NoticeStrip(QWidget):
         super().__init__(parent)
         self._kind = kind
         self._evernight = is_evernight()
-        self.iconWidget = IconWidget(self)
-        self.iconWidget.setFixedSize(16, 16)
+        self.iconWidget = NoticeIcon(InfoBarIcon.INFORMATION, self)
         self.textLabel = BodyLabel(self)
         self.textLabel.setWordWrap(True)
         self.meter = MeterBar(self, height=4)
@@ -238,6 +233,7 @@ class NoticeStrip(QWidget):
         self._kind = kind
         if evernight is not None:
             self._evernight = evernight
+        self.iconWidget.evernight = self._evernight
         self.iconWidget.setIcon(self.ICONS.get(kind, InfoBarIcon.INFORMATION))
         self.actionButton.setEvernight(self._evernight)
         self.update()

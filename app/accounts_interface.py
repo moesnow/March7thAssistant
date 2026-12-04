@@ -1,8 +1,9 @@
 """账号：登录快照、多账号轮流、每个账号的任务方案。数据和操作来自 app.content.account_model.AccountModel。"""
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
-from qfluentwidgets import (Action, BodyLabel, DropDownPushButton, FluentIcon, InfoBar, PrimaryPushButton, RoundMenu,
+from qfluentwidgets import (Action, BodyLabel, DropDownPushButton, FluentIcon, PrimaryPushButton, RoundMenu,
                             TitleLabel, qconfig)
+from app.components.notice_bar import InfoBar
 
 from app.content.account_model import AccountModel
 from module.localization import tr

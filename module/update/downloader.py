@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlparse
 import requests
 
 from module.localization import tr
+from module.update.extractor import to_windows_long_path
 from module.update.download_proxy import (
     get_update_aria2_proxy_description,
     get_update_download_aria2_args,
@@ -212,7 +213,7 @@ class Downloader:
             raise DownloadError(build_download_error_message(error)) from error
         except Exception as e:
             self._cancel_check()
-            if self.aria2_path and os.path.exists(self.aria2_path):
+            if self.aria2_path and os.path.exists(to_windows_long_path(self.aria2_path)):
                 self._log("warning", f"内置下载失败，尝试使用 aria2: {e}")
                 if aria2_proxy_desc:
                     self._log("info", f"aria2 下载使用代理: {aria2_proxy_desc}")
@@ -558,7 +559,7 @@ class Downloader:
         self._log("info", "正在使用 aria2 下载更新包")
 
         command = [
-            self.aria2_path,
+            to_windows_long_path(self.aria2_path),
             "--disable-ipv6=true",
             f"--dir={os.path.dirname(self.dest_path)}",
             f"--out={os.path.basename(self.dest_path)}",
@@ -566,7 +567,7 @@ class Downloader:
 
         if "github.com" in self.url:
             command.insert(2, "--max-connection-per-server=16")
-            if os.path.exists(self.dest_path):
+            if os.path.exists(to_windows_long_path(self.dest_path)):
                 command.insert(2, "--continue=true")
 
         command.extend(proxy_args)

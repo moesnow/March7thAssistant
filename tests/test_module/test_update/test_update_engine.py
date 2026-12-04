@@ -1,16 +1,19 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from unittest.mock import Mock, patch
 
 import pytest
 
+from module.update.extractor import to_windows_long_path
 from module.update.update_engine import (
     build_independent_process_env,
     UpdateEngine,
 )
+from utils import paths
 
 
 class TestBuildIndependentProcessEnv:
@@ -100,7 +103,7 @@ class TestLaunchApplicationEnvironment:
             assert env.get("MARCH7TH_CONFIG_READONLY") is None
             assert env == expected_env
             assert call.kwargs["close_fds"] is True
-            expected_command = [os.path.abspath("./March7th Launcher.exe")]
+            expected_command = [to_windows_long_path(os.path.abspath("./March7th Launcher.exe"))]
             if minimized:
                 expected_command.append("--start-minimized-to-tray")
             assert call.args[0] == expected_command
@@ -158,3 +161,162 @@ print(json.dumps({"readonly": module.Config._readonly,
         assert json.loads(result.stdout) == {
             "readonly": not application, "memory": False, "disk": not application,
         }
+
+
+class TestFullUpdateDeepPaths:
+    def test_full_update_deep_path_extract_cover_and_cleanup(self, tmp_path, monkeypatch):
+        repo_root = Path(__file__).resolve().parents[3]
+        exe_7za = repo_root / "assets/binary/7za.exe"
+        # 构造足够深的安装根目录：
+        # 1) 让缓存解压目录中的文件全路径 >= 290 字符、安装目标路径约 245~255 字符（复现深目录覆盖漏文件场景）；
+        # 2) 再附带一条安装目标本身也 > 265 字符的超深路径，确保两条边界都被覆盖。
+        install_root = tmp_path / ("inst_" + "a" * 55) / ("sub_" + "b" * 55)
+        install_root.mkdir(parents=True, exist_ok=True)
+        monkeypatch.chdir(install_root)
+        monkeypatch.setattr(paths, "_layout", paths.select(install_root))
+
+        try:
+            data_dir = install_root / paths.USERDATA
+            data_dir.mkdir(parents=True, exist_ok=True)
+            (data_dir / paths.CONFIG).write_text("keep_me: true\n", encoding="utf-8")
+
+            engine = UpdateEngine(logger=Mock())
+            engine.exe_path = str(exe_7za)
+
+            mid_rel = ("dir_" + "c" * 35) + "/" + ("file_" + "d" * 35) + ".txt"
+            deep_rel = ("deep_" + "e" * 35) + "/" + ("nested_" + "f" * 40) + ".txt"
+
+            cached_mid = Path(engine.temp_path) / "March7thAssistant_full" / Path(mid_rel)
+            dest_mid = install_root / Path(mid_rel)
+            cached_deep = Path(engine.temp_path) / "March7thAssistant_full" / Path(deep_rel)
+            dest_deep = install_root / Path(deep_rel)
+            if sys.platform == "win32":
+                assert len(str(cached_mid)) > 260
+                assert len(str(dest_deep)) > 260
+
+            # 预先在缓存目录放一份超长路径的旧残余文件，验证提取阶段清理 & 覆盖阶段不混淆
+            stale_dir = cached_mid.parent
+            os.makedirs(to_windows_long_path(str(stale_dir)), exist_ok=True)
+            with open(to_windows_long_path(str(stale_dir / "stale_old.txt")), "w", encoding="utf-8") as f:
+                f.write("stale")
+
+            use_7z = False
+            if sys.platform == "win32" and exe_7za.is_file():
+                try:
+                    import py7zr
+                    use_7z = True
+                except ImportError:
+                    py7zr = None
+
+            if use_7z:
+                pkg_name = "March7thAssistant_full.7z"
+                engine.set_package("unused-local-fixture", pkg_name)
+                src_dir = tmp_path / "src_stage"
+                src_dir.mkdir()
+                mid_src = src_dir / "mid.txt"
+                deep_src = src_dir / "deep.txt"
+                mid_src.write_text("mid-v2", encoding="utf-8")
+                deep_src.write_text("deep-v2", encoding="utf-8")
+                with py7zr.SevenZipFile(engine.download_file_path, mode="w") as archive:
+                    archive.write(mid_src, arcname=f"March7thAssistant_full/{mid_rel}")
+                    archive.write(deep_src, arcname=f"March7thAssistant_full/{deep_rel}")
+            else:
+                import zipfile
+                pkg_name = "March7thAssistant_full.zip"
+                engine.set_package("unused-local-fixture", pkg_name)
+                with zipfile.ZipFile(engine.download_file_path, "w") as archive:
+                    archive.writestr(f"March7thAssistant_full/{mid_rel}", b"mid-v2")
+                    archive.writestr(f"March7thAssistant_full/{deep_rel}", b"deep-v2")
+
+            engine.extract_file()
+            engine.cover_folder()
+            engine.cleanup()
+
+            assert not os.path.exists(to_windows_long_path(str(dest_mid.parent / "stale_old.txt")))
+            with open(to_windows_long_path(str(dest_mid)), "r", encoding="utf-8") as f:
+                assert f.read() == "mid-v2"
+            with open(to_windows_long_path(str(dest_deep)), "r", encoding="utf-8") as f:
+                assert f.read() == "deep-v2"
+            assert (data_dir / paths.CONFIG).read_text(encoding="utf-8") == "keep_me: true\n"
+            assert not os.path.exists(to_windows_long_path(engine.download_file_path))
+            assert not os.path.exists(to_windows_long_path(engine.extract_folder_path))
+        finally:
+            shutil.rmtree(to_windows_long_path(str(install_root)), ignore_errors=True)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 长路径前缀仅在 Windows 生效")
+    def test_cover_and_cleanup_use_windows_long_path_prefix(self, tmp_path, monkeypatch):
+        import zipfile
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(paths, "_layout", paths.select(tmp_path))
+
+        engine = UpdateEngine(logger=Mock())
+        engine.set_package("unused-local-fixture", "update.zip")
+        with zipfile.ZipFile(engine.download_file_path, "w") as archive:
+            archive.writestr("update/sub/hello.txt", b"hello")
+        engine.extract_file()
+
+        seen_walk = []
+        seen_replace = []
+        seen_rmtree = []
+        orig_walk = os.walk
+        orig_replace = os.replace
+        orig_rmtree = shutil.rmtree
+
+        def spy_walk(top, *args, **kwargs):
+            seen_walk.append(top)
+            return orig_walk(top, *args, **kwargs)
+
+        def spy_replace(src, dst):
+            seen_replace.append((src, dst))
+            return orig_replace(src, dst)
+
+        def spy_rmtree(path, *args, **kwargs):
+            seen_rmtree.append(path)
+            return orig_rmtree(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "walk", spy_walk)
+        monkeypatch.setattr(os, "replace", spy_replace)
+        monkeypatch.setattr(shutil, "rmtree", spy_rmtree)
+
+        engine.cover_folder()
+        engine.cleanup()
+
+        assert seen_walk and all(p.startswith("\\\\?\\") for p in seen_walk)
+        assert seen_replace and all(s.startswith("\\\\?\\") and d.startswith("\\\\?\\") for s, d in seen_replace)
+        assert seen_rmtree and all(p.startswith("\\\\?\\") for p in seen_rmtree)
+        assert (tmp_path / "sub/hello.txt").read_bytes() == b"hello"
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 长路径前缀仅在 Windows 生效")
+    def test_self_rename_and_cleanup_helper_use_long_paths(self, tmp_path, monkeypatch):
+        updater = tmp_path / "March7th Updater.exe"
+        updater.write_bytes(b"old")
+        new_updater = tmp_path / "staged" / "March7th Updater.exe"
+        new_updater.parent.mkdir(parents=True, exist_ok=True)
+        new_updater.write_bytes(b"new")
+
+        monkeypatch.setattr(sys, "argv", [to_windows_long_path(str(updater))])
+        engine = UpdateEngine.__new__(UpdateEngine)
+        engine._log = Mock()
+        engine.self_backup_path = None
+
+        assert engine._get_self_path() == os.path.normcase(os.path.normpath(str(updater)))
+        seen_replace = []
+        orig_replace = os.replace
+
+        def spy_replace(src, dst):
+            seen_replace.append((src, dst))
+            return orig_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", spy_replace)
+        assert engine._ensure_self_renamed([(str(new_updater), str(updater))]) is True
+
+        expected_backup = str(tmp_path / "March7th Updater.old.exe")
+        assert engine.self_backup_path == expected_backup
+        assert not expected_backup.startswith("\\\\?\\")
+        assert seen_replace == [(to_windows_long_path(str(updater)), to_windows_long_path(expected_backup))]
+
+        # 覆盖新文件后再验证 _get_cleanup_helper_path 返回长路径
+        updater.write_bytes(b"new")
+        helper = engine._get_cleanup_helper_path(expected_backup)
+        assert helper == to_windows_long_path(str(updater))
+        assert helper.startswith("\\\\?\\")

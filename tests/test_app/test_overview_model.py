@@ -102,9 +102,17 @@ def test_run_navigation(monkeypatch, tmp_path):
 @pytest.mark.parametrize("activation", ["mouse", "keyboard"])
 @pytest.mark.parametrize("scroll_position", [0, 48])
 @pytest.mark.parametrize("width", [760, 1060])
-@pytest.mark.parametrize("status,banner", [("success", "completed"), ("failed", "failed"), ("stopped", "stopped")])
+@pytest.mark.parametrize("status,banner,steps", [
+    ("success", "completed", [("power", "success")]),
+    ("failed", "failed", [("power", "failed")]),
+    ("partial", "failed", [("activity", "success"), ("power", "failed")]),
+    ("blocked", "failed", []),
+    ("aborted", "failed", [("power", "running")]),
+    ("stopped", "stopped", [("power", "interrupted")]),
+    ("interrupted", "stopped", [("power", "interrupted")]),
+], ids=["success", "failed", "partial", "blocked", "aborted", "stopped", "interrupted"])
 def test_round_trip_between_result_and_home_until_a_new_result(
-        qtbot, monkeypatch, tmp_path, status, banner, width, scroll_position, activation):
+        qtbot, monkeypatch, tmp_path, status, banner, steps, width, scroll_position, activation):
     import json
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
@@ -119,8 +127,10 @@ def test_round_trip_between_result_and_home_until_a_new_result(
     Path(cfg.config_path).touch()
     monkeypatch.setattr(runs, "runs_dir", lambda: str(tmp_path))
     now = datetime(2026, 11, 23, 13)
-    record = dict(task="main", started_at=now.isoformat(), ended_at=now.isoformat(), status=status,
-                  steps=[{"id": "power", "status": "success" if status == "success" else "failed"}])
+    # 运行记录将部分失败保存为 failed，由成功与失败的步骤共同决定界面上的结果。
+    record = dict(task="main", started_at=now.isoformat(), ended_at=now.isoformat(),
+                  status="failed" if status == "partial" else status,
+                  steps=[{"id": step, "status": outcome} for step, outcome in steps])
     (tmp_path / "20261123-130000-aaaa.json").write_text(json.dumps(record), encoding="utf-8")
     window = QWidget()
     qtbot.addWidget(window)
@@ -134,7 +144,8 @@ def test_round_trip_between_result_and_home_until_a_new_result(
     layout.addWidget(page)
     window.resize(width, 600)
     window.show()
-    window.activateWindow()
+    # 测试窗口默认不上屏，显式设为 Qt 的活动窗口，才能验证按钮间的焦点交接。
+    QApplication.setActiveWindow(window)
     QApplication.processEvents()
     bar = page.verticalScrollBar()
     assert bar.maximum() > scroll_position
@@ -147,6 +158,7 @@ def test_round_trip_between_result_and_home_until_a_new_result(
         index = page.greeting._buttons.index(button)
         button.setFocus(Qt.FocusReason.TabFocusReason if activation == "keyboard" else Qt.FocusReason.MouseFocusReason)
         QApplication.processEvents()
+        assert button.hasFocus()
         assert bar.value() == scroll_position
         scroll_changes.clear()
         if activation == "keyboard":
