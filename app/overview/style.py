@@ -4,7 +4,7 @@ import sys
 from PySide6.QtGui import QColor, QLinearGradient
 from qfluentwidgets import FluentIcon, isDarkTheme
 
-from app.common.design_tokens import DARK, LIGHT
+from app.common.design_tokens import DARK, EVERNIGHT_LAVENDER, LIGHT
 from app.common.icon import UiIcon
 from module.localization import tr
 from module.overview.labels import format_duration
@@ -77,16 +77,16 @@ def tone(kind, evernight=False):
 def hint_gradient(rect, evernight):
     gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
     gradient.setColorAt(0, with_alpha(brand(evernight), 0.16))
-    sky = QColor(palette().sky_blue)
-    sky.setAlpha(34 if isDarkTheme() else 40)
-    gradient.setColorAt(1, sky)
+    end = QColor(EVERNIGHT_LAVENDER if evernight else palette().sky_blue)
+    end.setAlpha(34 if isDarkTheme() else 40)
+    gradient.setColorAt(1, end)
     return gradient
 
 
 def notice_colors(kind, evernight, rect):
     background, foreground = tone(kind, evernight)
     if evernight and kind == "info":
-        background = hint_gradient(rect, evernight)
+        return hint_gradient(rect, evernight), QColor(EVERNIGHT_LAVENDER)
     return background, foreground
 
 

@@ -103,7 +103,8 @@ jobs:
           gradle_log="$RUNNER_TEMP/android-gradle.log"
           refresh=()
           for attempt in 1 2 3; do
-            if ./gradlew --no-daemon "${refresh[@]}" "${tasks[@]}" "-Pm7a.hostPython=$python" "-Pm7a.versionCode=$APK_VERSION_CODE" 2>&1 | tee "$gradle_log"; then
+            # CI 同时处理通用 Debug 和 Release 包，D8 合并依赖时需要更大的堆。
+            if ./gradlew --no-daemon '-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' "${refresh[@]}" "${tasks[@]}" "-Pm7a.hostPython=$python" "-Pm7a.versionCode=$APK_VERSION_CODE" 2>&1 | tee "$gradle_log"; then
               break
             else
               status=$?

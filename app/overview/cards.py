@@ -10,6 +10,7 @@ from qfluentwidgets import Action, CaptionLabel, DropDownPushButton, FluentIcon 
     PushButton, RoundMenu, SimpleCardWidget, StrongBodyLabel, BodyLabel, getFont, isDarkTheme, setCustomStyleSheet, setFont
 
 from app.common.design_tokens import DARK, LIGHT
+from app.common.icon import NoticeIcon
 from module.localization import tr
 from module.overview.labels import result_label, trigger_label
 from module.overview.readings import POWER_CAP, SECONDS_PER_POWER, next_power_in, power_now
@@ -541,8 +542,7 @@ class CheckItem(QWidget):
         self._kind = CHECK_TONES.get(check.level, "info")
         self._evernight = evernight
         icon = {"error": InfoBarIcon.ERROR, "warning": InfoBarIcon.WARNING}.get(self._kind, InfoBarIcon.INFORMATION)
-        self.iconWidget = IconWidget(icon, self)
-        self.iconWidget.setFixedSize(16, 16)
+        self.iconWidget = NoticeIcon(icon, self, evernight=evernight)
         self.titleLabel = BodyLabel(check.title, self)
         setFont(self.titleLabel, 13, QFont.Weight.DemiBold)
         self.titleLabel.setWordWrap(True)

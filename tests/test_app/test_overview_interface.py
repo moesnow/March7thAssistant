@@ -2,9 +2,10 @@
 from dataclasses import replace
 from unittest.mock import Mock, call
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
 from qfluentwidgets import InfoBadge, Theme, qconfig, setTheme
 from shiboken6 import isValid
@@ -99,40 +100,66 @@ def test_sample_renders(page, state, theme):
 
 
 @pytest.mark.parametrize("width", [760, 1060])
-def test_overview_head_position_survives_pose_theme_and_card_height_changes(page, width):
+@pytest.mark.parametrize("night", [False, True])
+def test_overview_figures_share_pose_height_and_touch_card_bottom(page, width, night):
     page.resize(width, 740)
-    # 在 512 像素高的原画上量发顶（普通打字图高 498），不计黑伞、星星和发饰。
-    landmarks = {
-        "ready": (4 / 512, 9 / 512),
-        "setup": (6 / 512, 21 / 512),
-        "running": (13 / 498, 22 / 512),
-        "failed": (4 / 512, 21 / 512),
-        "completed": (6 / 512, 91 / 512),
-    }
+    page.setEvernightMode(night)
     card = page.greeting
-    heights = []
-    for night in (False, True):
-        page.setEvernightMode(night)
-        for state, crowns in landmarks.items():
-            page.render(sample_snapshot(state))
-            QApplication.processEvents()
-            rect = card.mascot.imageRect().translated(card.mascot.pos())
-            assert card.rect().contains(rect)
-            assert rect.height() >= 172  # 原版站姿的插画高度
-            if state == "running":
-                assert rect.height() == 172 and rect.bottom() == card.height() - 3
-            elif night and state == "completed":
-                # 撑伞图用满标准横幅中的可用高度；文字换行时插画仍停在原位。
-                assert rect.top() == 1 and rect.bottom() == greeting.GREETING_MIN_HEIGHT - 3
+    mascot = card.mascot
+
+    def assert_shoes_touch_floor():
+        QApplication.processEvents()
+        art = mascot.imageRect().translated(mascot.pos())
+        assert art.bottom() == card.rect().bottom()
+        # 直接验绘制出来的鞋底；坐姿只看两只鞋，避开桌脚和椅轮。
+        dpr = mascot.devicePixelRatioF()
+        image = QImage((card.size().toSizeF() * dpr).toSize(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(dpr)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.translate(mascot.pos())
+        mascot.paintArtwork(painter)
+        painter.end()
+        left, right = 0, 1
+        if mascot.pose() == greeting.Mascot.TYPING:
+            left, right = (0.51, 0.68) if night else (0.37, 0.63)
+        xs = range(round((art.left() + left * art.width()) * dpr),
+                   round((art.left() + right * art.width()) * dpr))
+        assert sum(image.pixelColor(x, image.height() - 1).alpha() >= 128 for x in xs) >= 3, mascot.pose()
+
+        if mascot._squash == 0:
+            # 从静止画面的发色轮廓取发顶，撑伞和眩晕时避开伞面和星星。
+            rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+            pixels = np.frombuffer(rgba.bits(), dtype=np.uint8).reshape(rgba.height(), rgba.width(), 4)
+            region = pixels[round(art.top() * dpr):, round(art.left() * dpr):round((art.right() + 1) * dpr)]
+            h, w = region.shape[:2]
+            if night and mascot.pose() == greeting.Mascot.WAVE:
+                x1, x2, y1, y2 = 0.37, 0.49, 0.15, 0.23
+            elif mascot.pose() == greeting.Mascot.DIZZY:
+                x1, x2, y1, y2 = 0.43, 0.55, 0.07, 0.14
             else:
-                heights.append(rect.y() + rect.height() * crowns[int(night)])
-            if not night and state == "ready":
-                assert rect.height() == 172
-    page.setEvernightMode(False)
-    page.playLogoHint("logo")
-    rect = card.mascot.imageRect().translated(card.mascot.pos())
-    heights.append(rect.y() + rect.height() * 47 / 512)
-    assert all(14 <= y <= 19 for y in heights)
+                x1, x2, y1, y2 = 0.30, 0.65, 0, 0.15
+            sample = region[round(h * y1):round(h * y2), round(w * x1):round(w * x2)]
+            r, g, b, alpha = sample.astype(int).transpose(2, 0, 1)
+            hair = (alpha >= 128) & (r >= 148) & (g >= 75) & (b >= 95) & (r > g + 9) & (b > g + 3) & (r > b + 5)
+            crown = np.flatnonzero(hair.sum(axis=1) >= 3)[0] + round(h * y1)
+            reference = 243 if mascot.pose() == greeting.Mascot.TYPING else 232
+            assert h - 1 - crown == pytest.approx(reference * dpr / 1.5, abs=2)
+
+    for state in ("ready", "setup", "completed", "failed", "stopped", "running"):
+        page.render(sample_snapshot(state))
+        for squash in (1, -greeting.STRETCH, 0):
+            mascot._squash = squash
+            assert_shoes_touch_floor()
+    if not night:
+        page.playLogoHint("mascot")
+        assert_shoes_touch_floor()
+        page.dismissLogoHint()
+        assert_shoes_touch_floor()
+
+    failed = sample_snapshot("failed")
+    page.render(replace(failed, greeting=replace(failed.greeting, description="第一行\n第二行\n第三行")))
+    assert_shoes_touch_floor()
 
 
 @pytest.mark.parametrize("width", [760, 1060])
@@ -391,28 +418,41 @@ def test_mascot_squash_follows_android(page, monkeypatch, qtbot):
     assert mascot._scale() == (1, 1)
 
 
-def test_umbrella_bounces_into_page_margin_and_returns(page, monkeypatch, qtbot):
+@pytest.mark.parametrize("lines", [1, 4, 11])
+def test_umbrella_keeps_standing_height_and_bounces_from_its_shoes(page, monkeypatch, qtbot, lines):
     monkeypatch.setattr(greeting, "animations_enabled", lambda: True)
     page.setEvernightMode(True)
-    page.render(sample_snapshot("completed"))
+    snapshot = sample_snapshot("completed")
+    description = "\n".join([snapshot.greeting.description] * lines)
+    page.render(replace(snapshot, greeting=replace(snapshot.greeting, description=description)))
     QApplication.processEvents()
     card = page.greeting
     mascot = card.mascot
+    art = mascot.imageRect()
+    assert art.bottom() == mascot.rect().bottom()
+    assert art.height() <= card.height()
+    # 原图发顶到鞋底跨 417 行；说明换行后仍使用相同身高。
+    assert art.height() * 417 / 507 == pytest.approx(232 / 1.5, abs=1)
+    source = QImage(greeting.mascot_path(greeting.Mascot.WAVE, evernight=True, overview=True))
+    assert art.width() / art.height() == pytest.approx(source.width() / source.height(), abs=0.015)
+    assert card.themeButton.geometry().right() < mascot.geometry().left()
+
     margin = QRect(mascot.mapTo(page.view, QPoint()).x(), 0, mascot.width(), card.y())
+    original = page.view.grab(margin).toImage()
 
-    def margin_image():
-        return page.view.grab(margin).toImage()
-
-    original = margin_image()
     qtbot.mouseClick(mascot, Qt.MouseButton.LeftButton)
     mascot.animation.pause()
-    mascot.animation.setCurrentTime(70)
-    assert margin_image() == original
-    mascot.animation.setCurrentTime(194)
-    assert mascot._scale()[1] == pytest.approx(1.082, abs=0.001)
-    assert margin_image() != original
-    mascot.animation.setCurrentTime(greeting.BOUNCE_MS)
-    assert margin_image() == original
+    for elapsed in (70, 194, 319, greeting.BOUNCE_MS):
+        mascot.animation.setCurrentTime(elapsed)
+        sx, sy = mascot._scale()
+        assert round(art.width() * sx) <= mascot.width()
+        overflow = (mascot._drawSize().height() * sy - card.height()) * mascot.devicePixelRatioF()
+        # 伞尖在半透明边缘只越过不足一个物理像素时，取样取决于平台光栅化。
+        if abs(overflow) >= 1 or elapsed == greeting.BOUNCE_MS:
+            assert (page.view.grab(margin).toImage() != original) == (overflow >= 1)
+        if elapsed == 194:
+            assert sy == pytest.approx(1.082, abs=0.001)
+    assert mascot._scale() == (1, 1)
 
 
 @pytest.mark.parametrize("accepted", [True, False])

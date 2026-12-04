@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 MARCH7TH_PINK = '#f18cb9'
 EVERNIGHT_RED = '#ba3032'
+EVERNIGHT_LAVENDER = '#c8b8f2'
 
 
 @dataclass(frozen=True)

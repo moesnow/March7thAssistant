@@ -18,7 +18,6 @@ from qfluentwidgets import (
     ComboBox,
     FluentIconBase,
     IndicatorPosition,
-    InfoBar,
     InfoBarPosition,
     MessageBoxBase,
     PrimaryPushButton,
@@ -27,6 +26,7 @@ from qfluentwidgets import (
     SubtitleLabel,
     SwitchButton,
 )
+from app.components.notice_bar import InfoBar
 
 from module.config import cfg
 from module.localization import tr

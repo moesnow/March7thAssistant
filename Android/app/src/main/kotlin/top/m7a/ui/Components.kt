@@ -409,17 +409,21 @@ internal fun RowDivider() {
 }
 
 @Composable
+private fun Modifier.evernightInfoBackground(): Modifier {
+    val scheme = MaterialTheme.colorScheme
+    return background(Brush.linearGradient(listOf(scheme.primary.copy(alpha = 0.16f), scheme.secondary.copy(alpha = 0.13f))))
+}
+
+@Composable
 internal fun Notice(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.NEUTRAL, icon: ImageVector = M7Icons.Info) {
     val colors = tone.colors()
-    val info = LocalEvernight.current && tone == Tone.NEUTRAL && icon == M7Icons.Info
-    val background = if (info) Modifier.background(Brush.linearGradient(listOf(
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), Color(0x227CC3F2),
-    ))) else Modifier.background(colors.container)
+    val info = LocalEvernight.current && tone == Tone.NEUTRAL
+    val background = if (info) Modifier.evernightInfoBackground() else Modifier.background(colors.container)
     Row(
         modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(background).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = if (info) Color(0xFF99C9FF) else colors.accent)
+        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = if (info) MaterialTheme.colorScheme.secondary else colors.accent)
         Text(text, style = MaterialTheme.typography.bodySmall, color = colors.content)
     }
 }
@@ -618,8 +622,17 @@ internal fun BodyText(text: String, modifier: Modifier = Modifier) {
 /** 图标加一段说明，用在提示清单里。 */
 @Composable
 internal fun TipRow(icon: ImageVector, text: String, modifier: Modifier = Modifier, tone: Tone = Tone.NEUTRAL) {
-    Row(modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, Modifier.padding(top = 2.dp).size(20.dp), tint = if (tone == Tone.NEUTRAL) MaterialTheme.colorScheme.primary else tone.colors().accent)
+    val scheme = MaterialTheme.colorScheme
+    val info = LocalEvernight.current && tone == Tone.NEUTRAL
+    val row = if (info) Modifier.padding(vertical = 2.dp).clip(MaterialTheme.shapes.medium)
+        .evernightInfoBackground().padding(horizontal = 8.dp, vertical = 6.dp) else Modifier.padding(vertical = 8.dp)
+    Row(modifier.fillMaxWidth().then(row), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val tint = when {
+            info -> scheme.secondary
+            tone == Tone.NEUTRAL -> scheme.primary
+            else -> tone.colors().accent
+        }
+        Icon(icon, null, Modifier.padding(top = 2.dp).size(20.dp), tint = tint)
         Text(text, style = MaterialTheme.typography.bodyMedium)
     }
 }

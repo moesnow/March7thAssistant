@@ -12,12 +12,12 @@ from PySide6.QtGui import QIcon
 from qfluentwidgets import (
     FluentIconBase,
     IndicatorPosition,
-    InfoBar,
     InfoBarPosition,
     MessageBox,
     SettingCard,
     SwitchButton,
 )
+from app.components.notice_bar import InfoBar
 
 from app.common.mascot import Mascot
 from app.components.mascot_dialog import add_mascot

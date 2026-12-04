@@ -2,10 +2,11 @@
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import FluentIcon, IconWidget, InfoBarIcon, isDarkTheme, setFont
+from qfluentwidgets import FluentIcon, InfoBarIcon, isDarkTheme, setFont
 
 from app.overview.style import text_color, with_alpha
 from app.pages.common import Chevron, Divider, border_color, surface_color
+from app.common.icon import NoticeIcon
 from module.docs.model import (Callout, CodeBlock, CodeToken, Details, Divider as DividerBlock, Heading, Image,
                                Link, ListBlock, Paragraph, Table, Text, block_text)
 from module.localization import tr
@@ -379,7 +380,7 @@ class CalloutView(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(*((12, 8, 14, 8) if notice else (14, 11, 16, 12)))
         layout.setSpacing(10 if notice else 12)
-        self.icon = IconWidget(CALLOUT_ICONS.get(block.kind, InfoBarIcon.INFORMATION), self)
+        self.icon = NoticeIcon(CALLOUT_ICONS.get(block.kind, InfoBarIcon.INFORMATION), self)
         self.icon.setFixedSize(icon_size, icon_size)
         holder = QVBoxLayout()
         first_line = style.line_height(13, 1.6) if block.title else style.line_height(size)
