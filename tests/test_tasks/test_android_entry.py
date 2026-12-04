@@ -1666,6 +1666,59 @@ def test_error_frames_keep_last_full_screen_and_do_not_leak_into_the_next_run(en
     assert vars(controller)["capture_frame"] is capture
 
 
+def test_cloud_queue_failure_saves_the_selection_screen(entry, device, monkeypatch, tmp_path):
+    from module.game import adb, adb_cloud, adb_cloud_progress, adb_ready
+    from tests.test_module.test_adb_cloud import Clock, CloudSession, row
+
+    device["adb_tap_ms"] = 50
+    clock = Clock()
+    clock.time = lambda: clock.now
+    for owner in (adb, adb_cloud, adb_cloud_progress, adb_ready, entry):
+        monkeypatch.setattr(owner, "time", clock)
+    main_only_startup(monkeypatch)
+    monkeypatch.setattr(adb_ready, "wait_for_game", wait_for_game_frames)
+    monkeypatch.setattr(adb_ready.screen, "get_current_screen", lambda **kwargs: False)
+    monkeypatch.setattr(adb_cloud, "ocr", module.ocr.ocr)
+    controller = AdbGameController(cfg, logger=log)
+    monkeypatch.setattr(module.game, "get_game_controller", lambda backend: controller)
+    session = CloudSession(clock)
+    session.add_scene("select", [row("请选择排队队列"), row("普通队列", 750, 400),
+                                 row("预计等待>30分钟", 750, 450)])
+    session.scene = "select"
+    client = module.game.adb_transport.ServiceClient.return_value
+    client.hello = session.client.hello
+    client.closed = False
+    client.close.side_effect = lambda: setattr(client, "closed", True)
+
+    def respond(command, **params):
+        if command in {"mute", "shutdown"}:
+            return {"original_mode": "allowed"}, None
+        return session.request(command, **params)
+
+    client.request.side_effect = respond
+    module.ocr.ocr.recognize_multi_lines.side_effect = session.recognize
+    task = Mock(return_value=True)
+    monkeypatch.setattr(rewards, "run_daily_training", task)
+    bridge = Bridge()
+    result = entry.run(str(ROOT), "token", 34, "14", "iQOO", False, "DAILY",
+                       payload(adb_game_client="cloud"), False, True, "zh_CN", bridge, str(tmp_path / "frames"))
+
+    assert result == "cloud_app_input_unconfirmed"
+    assert task.call_count == 0
+    assert len(session.taps) == 3
+    assert all(b[1] - a[1] >= 5 for a, b in zip(session.taps, session.taps[1:]))
+    saved = json.loads((tmp_path / "frames" / "frames.json").read_text(encoding="utf-8"))
+    assert len(saved) == 1 and "云 App 页面持续未响应" in saved[0]["message"]
+    assert 0 < saved[0]["frame_time"] <= saved[0]["error_time"]
+    with Image.open(tmp_path / "frames" / saved[0]["file"]) as frame:
+        assert frame.size == (1280, 720)
+        assert frame.getpixel((400, 500)) == session.images["select"].getpixel((400, 500))
+        assert frame.getpixel((10, 10)) == (0, 0, 0)
+        assert frame.getpixel((40, 700)) == (0, 0, 0)
+    assert any(call[:2] == ("log", "INFO") and "已保存出错时的游戏画面 1 张" in call[2] for call in bridge.calls)
+    assert "capture_frame" not in vars(controller)
+
+
 def test_run_without_a_frame_folder_saves_nothing(entry, device, monkeypatch, tmp_path):
     import module.automation
 

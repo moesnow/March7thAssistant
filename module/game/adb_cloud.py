@@ -308,6 +308,9 @@ class CloudAppStartup:
                 self.queue_deadline = time.monotonic() + seconds
                 self.deadline = self.queue_deadline
             if not self.queue_finished:
+                # 已进入排队，之前的点击已生效；重回大厅后使用新的重试额度，排队总时限沿用。
+                self.attempts.clear()
+                self.retry_at.clear()
                 self._state("queue", "ADB 云 App 正在排队，等待进入游戏")
                 self.progress.observe(rows)
             return True

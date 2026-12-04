@@ -1,5 +1,6 @@
 """从 ADB 任务入口注入云 App 画面、识别和回执故障，不连接真实设备。"""
 from collections import deque
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -210,6 +211,110 @@ def test_queue_selection_and_wait_share_a_fixed_deadline(cloud_run, paid, expect
     assert [tap[0] for tap in run.session.taps] == ["lobby", "queue_select"]
     assert run.session.taps[1][2] == (350 if paid else 850)
     assert 30 <= run.clock.now - run.session.taps[-1][1] < 34
+
+
+@pytest.mark.parametrize(("fault", "expected", "retry_taps"), [
+    ("none", "success", 3), ("ocr", "success", 3), ("frame", "success", 3),
+    ("late_ack", "success", 1), ("blocked", "cloud_app_input_unconfirmed", 3),
+    ("deadline", "cloud_queue_timeout", 1), ("stop", "stopped", 1),
+])
+def test_queue_progress_restores_retry_budget_after_returning_to_lobby(
+    cloud_run, monkeypatch, record_property, fault, expected, retry_taps,
+):
+    run = cloud_run
+    run.config.start_game_timeout = 45 / 60
+    selection = [row("请选择排队队列"), row("星云币时长快速通道队列", 250, 400),
+                 row("普通队列", 750, 400), row("预计等待13分钟", 750, 450)]
+    for name in ("select", "select_again"):
+        run.session.add_scene(name, selection)
+    for name in ("queue", "queue_again"):
+        run.session.add_scene(name, [row("排队中"), row("预计等待时间"), row("退出排队", 550, 550)])
+    run.session.next_scene = {"lobby": "select", "click_enter": "main"}
+    queued_at = returned_at = None
+    interrupted = False
+
+    def observe():
+        nonlocal queued_at, returned_at, interrupted
+        if run.session.scene == "queue":
+            if queued_at is None:
+                queued_at = run.clock.now
+            elif run.clock.now >= queued_at + 7:
+                run.session.scene = "lobby"
+                run.session.next_scene["lobby"] = "select_again"
+                if fault == "ocr":
+                    run.session.ocr_errors.extend(RuntimeError("短暂 OCR 漏读") for _ in range(2))
+                elif fault == "frame":
+                    run.session.frame_errors.append(AdbError("invalid_response", "短暂坏帧", frame_only=True))
+        elif run.session.scene == "queue_again":
+            run.session.delivered = True
+            if returned_at is None:
+                returned_at = run.clock.now
+            elif run.clock.now >= returned_at + 2:
+                run.session.scene = "click_enter"
+        if not interrupted and any(tap[0] == "select_again" for tap in run.session.taps):
+            if fault == "deadline":
+                run.clock.now += 40
+            elif fault == "stop":
+                monkeypatch.setattr(pause_ctl, "_stop_requested", True)
+            interrupted = True
+
+    def before_tap():
+        name = run.session.scene
+        attempt = sum(tap[0] == name for tap in run.session.taps) + 1
+        if name == "select" and attempt == 2:
+            run.session.next_scene[name] = "queue"
+        elif name == "select_again":
+            if fault == "late_ack":
+                run.session.delivered = False
+                run.session.delayed_scene = "queue_again"
+                run.session.delayed_until = run.clock.now + 3
+            elif attempt == 3 and fault != "blocked":
+                run.session.next_scene[name] = "queue_again"
+
+    run.session.on_events = observe
+    run.session.before_tap = before_tap
+    try:
+        run.run()
+        result = "success"
+    except RunStopRequested:
+        result = "stopped"
+    except AdbError as error:
+        result = error.code
+    record_property("observation", json.dumps({
+        "result": result, "taps": run.session.taps, "elapsed": run.clock.now - 100,
+    }))
+    assert result == expected
+    first = [tap for tap in run.session.taps if tap[0] == "select"]
+    second = [tap for tap in run.session.taps if tap[0] == "select_again"]
+    assert len(first) == 2 and len(second) == retry_taps
+    assert all(tap[2:] == (850, 412.5) for tap in first + second)
+    assert all(b[1] - a[1] >= 5 for taps in (first, second) for a, b in zip(taps, taps[1:]))
+
+
+def test_repeated_queue_reentry_keeps_the_original_deadline(cloud_run, record_property):
+    run = cloud_run
+    run.session.add_scene("select", [row("请选择排队队列"), row("普通队列", 750, 400)])
+    run.session.add_scene("queue", [row("排队中"), row("预计等待时间")])
+    run.session.next_scene = {"lobby": "select", "select": "queue"}
+    queue_entries = []
+
+    def return_to_lobby():
+        if run.session.scene == "queue":
+            if not queue_entries or queue_entries[-1][1]:
+                queue_entries.append([run.clock.now, False])
+            elif run.clock.now >= queue_entries[-1][0] + 3:
+                queue_entries[-1][1] = True
+                run.session.scene = "lobby"
+
+    run.session.on_events = return_to_lobby
+    with pytest.raises(AdbError) as error:
+        run.run()
+    record_property("observation", json.dumps({
+        "result": error.value.code, "taps": run.session.taps, "elapsed": run.clock.now - 100,
+    }))
+    assert error.value.code == "cloud_queue_timeout"
+    assert len(queue_entries) >= 4
+    assert 30 <= run.clock.now - queue_entries[0][0] < 34
 
 
 def test_queue_exit_keeps_time_for_game_loading(cloud_run):
