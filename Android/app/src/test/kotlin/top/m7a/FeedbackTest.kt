@@ -37,7 +37,7 @@ class FeedbackTest {
     @Test
     fun runRecordSurvivesARoundTrip() {
         val record = RunRecord(
-            "id", TaskId.ROUTINE, Privilege.SHIZUKU, GameClient.CLOUD, 1_000, "2026.12.2", "小助手 v2026.12.2 · 测试机",
+            "id", TaskId.ROUTINE, Privilege.SHIZUKU, GameClient.CLOUD, 1_000, "2026.12.2", "v2026.12.2 · 测试机",
             finishedAt = 2_000, result = "task_failed", summary = null,
             steps = listOf(
                 StepResult(StepId.POWER, "清体力", StepStatus.DONE, "已完成 6 次挑战"),
@@ -81,12 +81,12 @@ class FeedbackTest {
     @Test
     fun environmentLineAndFileNameReadNaturally() {
         assertEquals(
-            "小助手 v2026.12.2 · Redmi Note 7 · Android 17（API 37）· Shizuku · 官服",
+            "v2026.12.2 · Redmi Note 7 · Android 17（API 37）· Shizuku · 官服",
             environmentLine("2026.12.2", "Redmi Note 7", "17", 37, Privilege.SHIZUKU, "官服"),
         )
         // BuildConfig.VERSION_NAME 来自 version.txt，本身就带 v。
         assertEquals(
-            "小助手 v2026.12.2 · Redmi Note 7 · Android 17（API 37）· Root · 官服",
+            "v2026.12.2 · Redmi Note 7 · Android 17（API 37）· Root · 官服",
             environmentLine("v2026.12.2", "Redmi Note 7", "17", 37, Privilege.ROOT, "官服"),
         )
         assertEquals("march7th-android-feedback-19700101-080000.zip", feedbackFileName(0, ZoneId.of("Asia/Shanghai")))
@@ -130,7 +130,7 @@ class FeedbackTest {
         val frames = folder.newFolder("run-frames")
         File(frames, "error-1.png").writeBytes(byteArrayOf(9, 8, 7))
         File(frames, "frames.json").writeText("""[{"file":"error-1.png","error_time":2000,"frame_time":1000,"message":"邮件失败","ocr":false}]""")
-        val record = RunRecord("id", TaskId.DAILY, Privilege.ROOT, GameClient.CN, 0, "2026.12.2", "小助手 v2026.12.2 · 测试机", result = "task_failed")
+        val record = RunRecord("id", TaskId.DAILY, Privilege.ROOT, GameClient.CN, 0, "2026.12.2", "v2026.12.2 · 测试机", result = "task_failed")
         return FeedbackSources(
             record.takeIf { includeRecord }, log, diagnostics, readFeedbackFrames(frames),
             linkedMapOf("device" to linkedMapOf("model" to "测试机"), "last_exit" to "上次退出：暂无记录"), "{}",

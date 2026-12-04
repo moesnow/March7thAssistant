@@ -43,7 +43,7 @@ class ReportServerTest {
         File(frames, "frames.json").writeText("""[{"file":"error-1.png","message":"邮件失败","ocr":true}]""")
         val record = RunRecord(
             UUID.randomUUID().toString(), TaskId.ROUTINE, Privilege.SHIZUKU, GameClient.CN, 1_000, "v2026.12.2",
-            "小助手 v2026.12.2 · Redmi Note 7", finishedAt = 2_000, result = "task_failed",
+            "v2026.12.2 · Redmi Note 7", finishedAt = 2_000, result = "task_failed",
             steps = listOf(StepResult(StepId.REWARDS, "日常领奖", StepStatus.FAILED, "邮件失败：当前账号 UID:100937547")),
         )
         val sources = FeedbackSources(

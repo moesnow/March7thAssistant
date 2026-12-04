@@ -77,7 +77,7 @@ class IssueReportTest {
     @Test
     fun fieldsDescribeTheRunWithoutPrivateData() {
         val record = RunRecord(
-            "run-1", TaskId.ROUTINE, Privilege.SHIZUKU, GameClient.CLOUD, 1_000, "v2026.12.2", "小助手 v2026.12.2 · 测试机",
+            "run-1", TaskId.ROUTINE, Privilege.SHIZUKU, GameClient.CLOUD, 1_000, "v2026.12.2", "v2026.12.2 · 测试机",
             finishedAt = 2_000, result = "task_failed",
             steps = listOf(
                 StepResult(StepId.POWER, "清体力", StepStatus.DONE, "已完成 6 次挑战"),

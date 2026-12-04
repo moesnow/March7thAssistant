@@ -64,9 +64,21 @@ import top.m7a.LogEntry
 import top.m7a.LogLevel
 import top.m7a.R
 import top.m7a.RunRecord
+import top.m7a.TaskPhase
 import top.m7a.TaskState
 
 private enum class LogsSection { LOG, HELP }
+
+/** 只有出错时才在日志页顶部显示版本和机型，方便截图反馈；重新开始任务、成功或主动停止后隐藏。 */
+internal fun shouldShowRunEnvironment(state: TaskState, lastRun: RunRecord?): Boolean {
+    if (lastRun == null || state.busy) return false
+    return when (state.phase) {
+        TaskPhase.FAILED -> true
+        TaskPhase.SUCCEEDED, TaskPhase.STOPPED -> false
+        TaskPhase.IDLE -> lastRun.result != "success" && lastRun.result != "stopped"
+        else -> false
+    }
+}
 
 @Composable
 internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, lastRun: RunRecord?, navigator: Navigator) {
@@ -84,8 +96,8 @@ internal fun LogsScreen(state: TaskState, logs: List<LogEntry>, lastRun: RunReco
                 Text(tr(R.string.feedback_open))
             }
         }
-        // 只截日志页反馈的用户，截图里也带着机型和版本。
-        if (lastRun != null) {
+        // 出错时在日志页顶部显示版本和机型，方便截图反馈；重新开始新任务后隐藏。
+        if (lastRun != null && shouldShowRunEnvironment(state, lastRun)) {
             Text(
                 lastRun.environment, Modifier.padding(horizontal = 4.dp),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
