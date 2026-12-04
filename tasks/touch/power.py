@@ -431,7 +431,7 @@ def _clean_full_bag():
 def _exit_result(instance_screen):
     if not _click_text("退出关卡", EXIT):
         raise PowerError("未找到退出关卡按钮")
-    if not wait_until(lambda: any(screen.check_screen(target) for target in (instance_screen, "guide3", "main")), 25, 0.5):
+    if not wait_until(lambda: any(screen.check_screen(target) for target in (instance_screen, "guide3", "main")), 60, 0.5):
         raise PowerError("退出关卡后未回到副本、生存索引或主界面")
     time.sleep(0.5)
     return screen.current_screen
