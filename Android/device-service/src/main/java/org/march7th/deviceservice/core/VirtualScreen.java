@@ -40,6 +40,7 @@ final class VirtualScreen {
     private static final int FLAG_TOUCH_FEEDBACK_DISABLED = 1 << 13;
     private static final int FLAG_OWN_FOCUS = 1 << 14;
     private static final int FLAG_DEVICE_DISPLAY_GROUP = 1 << 15;
+    private static final int FLAG_STEAL_TOP_FOCUS_DISABLED = 1 << 16;
 
     /** 手里始终留着最新的一帧，新帧到来时会短暂同时持有两帧，再留两个空位给合成方周转。 */
     private static final int MAX_IMAGES = 4;
@@ -127,7 +128,7 @@ final class VirtualScreen {
 
     /**
      * 标志位沿用原型：公开、独立内容、支持触摸、移除时销毁内容。
-     * Android 13、14 追加的几项照 scrcpy 的新建虚拟屏写法补上（未在实机验证）。
+     * Android 14 起独立保留输入焦点，但不抢占实体屏的顶层焦点；自动化输入始终指定 displayId。
      */
     static int flagsFor(boolean destroyContent, int sdk) {
         int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
@@ -142,7 +143,7 @@ final class VirtualScreen {
             flags |= FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP | FLAG_ALWAYS_UNLOCKED | FLAG_TOUCH_FEEDBACK_DISABLED;
         }
         if (sdk >= 34) {
-            flags |= FLAG_OWN_FOCUS | FLAG_DEVICE_DISPLAY_GROUP;
+            flags |= FLAG_OWN_FOCUS | FLAG_DEVICE_DISPLAY_GROUP | FLAG_STEAL_TOP_FOCUS_DISABLED;
         }
         return flags;
     }
@@ -151,7 +152,8 @@ final class VirtualScreen {
         String[] names = {"PUBLIC", "PRESENTATION", "SECURE", "OWN_CONTENT_ONLY", "AUTO_MIRROR",
                 "CAN_SHOW_WITH_INSECURE_KEYGUARD", "SUPPORTS_TOUCH", "ROTATES_WITH_CONTENT",
                 "DESTROY_CONTENT_ON_REMOVAL", "SHOULD_SHOW_SYSTEM_DECORATIONS", "TRUSTED", "OWN_DISPLAY_GROUP",
-                "ALWAYS_UNLOCKED", "TOUCH_FEEDBACK_DISABLED", "OWN_FOCUS", "DEVICE_DISPLAY_GROUP"};
+                "ALWAYS_UNLOCKED", "TOUCH_FEEDBACK_DISABLED", "OWN_FOCUS", "DEVICE_DISPLAY_GROUP",
+                "STEAL_TOP_FOCUS_DISABLED"};
         StringJoiner enabled = new StringJoiner("|");
         for (int i = 0; i < names.length; i++) {
             if ((flags & (1 << i)) != 0) enabled.add(names[i]);

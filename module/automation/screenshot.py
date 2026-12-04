@@ -128,11 +128,13 @@ class Screenshot:
         return img.crop((crop_left, crop_top, crop_left + crop_width, crop_top + crop_height))
 
     @staticmethod
-    def take_screenshot(title, crop=(0, 0, 1, 1), use_background_screenshot=None, prefer_frame_screenshot=True, require_background=None):
+    def take_screenshot(title, crop=(0, 0, 1, 1), use_background_screenshot=None, prefer_frame_screenshot=True,
+                        require_background=None, capture_deadline=None):
         backend = get_control_backend(cfg)
         if backend != "local":
             from module.game import get_game_controller
-            return get_game_controller(backend).capture_frame(crop=crop, prefer_frame=prefer_frame_screenshot)
+            options = {"capture_deadline": capture_deadline} if backend == "adb" else {}
+            return get_game_controller(backend).capture_frame(crop=crop, prefer_frame=prefer_frame_screenshot, **options)
 
         window = Screenshot.get_window(title)
         if window:

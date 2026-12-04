@@ -232,6 +232,12 @@ final class InputInjector {
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
     }
 
+    /** SDK 恢复不能插入尚未结束的自动化手势。 */
+    synchronized boolean hasActiveGesture(int displayId) {
+        Touches touches = displays.get(displayId);
+        return touches != null && !touches.pointers.isEmpty();
+    }
+
     /** 点按：按下，保持 durationMs，抬起。 */
     boolean tap(int displayId, int pointerId, float x, float y, long durationMs, int owner, Integer targetUid)
             throws CommandException, InterruptedException {

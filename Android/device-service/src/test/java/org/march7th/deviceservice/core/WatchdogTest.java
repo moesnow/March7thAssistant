@@ -21,6 +21,28 @@ public class WatchdogTest {
     private static final int TARGET = 42;
 
     @Test
+    public void sdkExitCancelRequiresTheSameLiveSdkTaskAndKeepsOrdinaryInputBlocked() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(TARGET, SDK);
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+        long since = dog.describe().getLong("sdk_window_since_ms");
+        assertEquals(null, dog.sdkExitRecoveryProblem(TARGET, 17, SDK, since));
+        assertEquals(Protocol.E_SDK_WINDOW_ACTIVE,
+                assertThrows(CommandException.class, () -> dog.checkInput(TARGET, true)).code);
+        assertEquals("sdk_changed", dog.sdkExitRecoveryProblem(TARGET, 17, SDK, since + 1));
+        platform.setTask(0, SDK);
+        assertEquals("task_changed", dog.sdkExitRecoveryProblem(TARGET, 17, SDK, since));
+        platform.setTask(TARGET, PACKAGE + "/" + MAIN);
+        assertEquals("task_changed", dog.sdkExitRecoveryProblem(TARGET, 17, SDK, since));
+        platform.setTask(TARGET, SDK);
+        platform.awake = false;
+        assertEquals("device_unavailable", dog.sdkExitRecoveryProblem(TARGET, 17, SDK, since));
+        dog.stop();
+        assertEquals("stopped", dog.sdkExitRecoveryProblem(TARGET, 17, SDK, since));
+    }
+
+    @Test
     public void multipleMainActivitiesAllowCloudLobbyAndStreamButKeepLoginBlocked() throws Exception {
         Watchdog.Config config = Watchdog.Config.fromJson(new JSONObject()
                 .put("package", PACKAGE).put("main_activity", ".Main").put("display_id", TARGET)

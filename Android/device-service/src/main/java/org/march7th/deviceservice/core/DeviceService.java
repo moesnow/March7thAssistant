@@ -83,6 +83,7 @@ public final class DeviceService implements Watchdog.Host {
     private volatile VirtualScreen screen;
     private volatile Watchdog watchdog;
     private final DisplayFocusRecovery focusRecovery = new DisplayFocusRecovery();
+    private final SdkExitRecovery sdkExitRecovery = new SdkExitRecovery();
     private String lastLaunched; // displayLock
     private volatile boolean shutdownRequested;
     private volatile boolean closed;
@@ -194,6 +195,8 @@ public final class DeviceService implements Watchdog.Host {
                     return new Message(startupEvidence(Message.ok(header)));
                 case "recover_display_focus":
                     return new Message(recoverDisplayFocus(session, header));
+                case "cancel_sdk_exit":
+                    return new Message(cancelSdkExit(session, header));
                 case "screen_power":
                     return new Message(screenPower(header));
                 case "keep_awake":
@@ -256,7 +259,7 @@ public final class DeviceService implements Watchdog.Host {
                 FrameEncoder.RGBA, FrameEncoder.RGB, FrameEncoder.RGB_ZLIB, FrameEncoder.RGBA_ZLIB)));
         out.put("features", new JSONArray(java.util.Arrays.asList(
                 "screen_power", "mute", "stop_app", "events", "focus", "frame_after_ns", "keep_awake", "startup_snapshot",
-                "display_focus_recovery", "clipboard", "multiple_main_activities")));
+                "display_focus_recovery", "clipboard", "multiple_main_activities", "sdk_exit_recovery")));
         out.put("default_tap_ms", DEFAULT_TAP_MS);
         return out;
     }
@@ -303,6 +306,7 @@ public final class DeviceService implements Watchdog.Host {
     }
 
     private JSONObject status(JSONObject out) throws JSONException {
+        out.put("device_ms", SystemClock.elapsedRealtime());
         VirtualScreen current = screen;
         out.put("display", describeScreen(current));
         out.put("frame", describeFrame(current));
@@ -736,6 +740,49 @@ public final class DeviceService implements Watchdog.Host {
         JSONObject out = inputResult(request, displayId, delivered);
         out.put("down_seq", downSeq);
         return out;
+    }
+
+    private JSONObject cancelSdkExit(Session session, JSONObject request) throws CommandException, JSONException {
+        int displayId = targetDisplay(request);
+        VirtualScreen current = requireScreen();
+        Watchdog dog = watchdog;
+        int taskId = JsonIntegers.id(request.opt("task_id"), "task_id", Integer.MAX_VALUE);
+        String activity = request.getString("activity");
+        long since = request.getLong("sdk_window_since_ms");
+        long frameSeq = request.getLong("frame_seq");
+        int attempt = JsonIntegers.id(request.opt("attempt_id"), "attempt_id", 3);
+        float x = (float) request.getDouble("x"), y = (float) request.getDouble("y");
+        if (attempt < 1 || !Float.isFinite(x) || !Float.isFinite(y) || x < 0 || y < 0 || x >= current.width || y >= current.height) {
+            throw new CommandException(Protocol.E_BAD_REQUEST, "cancel point is outside the virtual display");
+        }
+        if (dog == null || current.displayId != displayId || displayId <= 0) {
+            return Message.ok(request).put("recovery", new JSONObject().put("attempted", false).put("status", "display_changed"));
+        }
+        String key = displayId + "/" + taskId + "/" + activity + "/" + since;
+        JSONObject report = sdkExitRecovery.cancel(key, attempt, request.getLong("deadline_ms"), new SdkExitRecovery.Host() {
+            public long now() { return SystemClock.elapsedRealtime(); }
+
+            public String problem() throws Exception {
+                if (closed || shutdownRequested) return "stopped";
+                if (screen != current || watchdog != dog) return "context_changed";
+                String problem = dog.sdkExitRecoveryProblem(displayId, taskId, activity, since);
+                if (problem != null) return problem;
+                synchronized (sequencer) {
+                    FrameSequencer.Frame latest = current.latestFrame();
+                    if (latest == null || latest.seq < frameSeq || now() - latest.acquiredMs > 15000) return "frame_unavailable";
+                }
+                return null;
+            }
+
+            public boolean tap(BooleanSupplier allowed) throws Exception {
+                synchronized (injector) {
+                    if (injector.hasActiveGesture(displayId) || !allowed.getAsBoolean()) return false;
+                    return injector.tap(displayId, 0, x, y, DEFAULT_TAP_MS, session.id, null);
+                }
+            }
+        });
+        emit("sdk_exit_cancel", report);
+        return inputResult(request, displayId, report.optBoolean("delivered")).put("recovery", report);
     }
 
     private JSONObject swipe(Session session, JSONObject request) throws CommandException, JSONException, InterruptedException {

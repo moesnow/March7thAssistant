@@ -78,6 +78,8 @@ class AdbGameController(GameControllerBase):
         self._game_display_id = None
         self._watching = False
         self._sdk_window = False
+        self._sdk_window_event = None
+        self._sdk_recovery = None
         self._moving = False
         self._landscape = False
         self._failure = None
@@ -173,12 +175,14 @@ class AdbGameController(GameControllerBase):
         if name == "watchdog_started":
             self._game_display_id = (event.get("task") or {}).get("display_id")
             self._sdk_window = bool(event.get("sdk_window"))
+            self._sdk_window_event = event if self._sdk_window else None
         elif name == "task_display_changed":
             self._game_display_id = event.get("to")
             if self._game_display_id != self._display_id:
                 self._moving = False
         elif name in ("sdk_window_shown", "sdk_window_gone"):
             self._sdk_window = name == "sdk_window_shown"
+            self._sdk_window_event = event if self._sdk_window else None
         elif name == "move_back_started":
             self._moving = True
         elif name in ("move_back_succeeded", "move_back_frame_timeout", "move_back_failed"):
@@ -190,7 +194,12 @@ class AdbGameController(GameControllerBase):
             elif event.get("final"):
                 self._failure = AdbError("move_back_failed", tr("游戏未能回到目标 Android 屏幕，请结束游戏后重试"))
         elif name == "manual_action_required":
-            self._failure = AdbError(name, tr("游戏需要手动登录，请在 Android 实体屏或模拟器中完成登录后重试"))
+            message = ("游戏退出确认未能自动取消，任务已中断，请取消退出后重新运行"
+                       if (self._sdk_recovery is not None and self._sdk_recovery.recognized
+                           and self._sdk_window_event is not None
+                           and self._sdk_recovery.window == self._sdk_window_event.get("event_seq"))
+                       else "游戏需要手动登录，请在 Android 实体屏或模拟器中完成登录后重试")
+            self._failure = AdbError(name, tr(message))
         elif name == "game_exited" and (self._startup is None or not self._startup.saw_task):
             self._failure = AdbError(name, tr("Android 游戏进程已退出，请检查游戏与设备的后台设置后重试"))
         if (self._startup is not None and name in {"watchdog_started", "task_display_changed"}
@@ -623,7 +632,8 @@ class AdbGameController(GameControllerBase):
                 self._min_seq = max(self._min_seq, self._frame_seq + 1)
             return True
 
-    def capture_frame(self, crop=(0, 0, 1, 1), *, prefer_frame=True, fresh=False, health_deadline=None) -> FrameCapture:
+    def capture_frame(self, crop=(0, 0, 1, 1), *, prefer_frame=True, fresh=False, health_deadline=None,
+                      capture_deadline=None) -> FrameCapture:
         """截图等待暂时无帧时返回 False，断线和登录中断立即抛出 AdbError。"""
         with self._lock:
             if self._failure:
@@ -631,6 +641,15 @@ class AdbGameController(GameControllerBase):
             if self._display_id is None:
                 raise AdbError("no_display", tr("ADB 尚未准备游戏画面，请先启动游戏"))
             self._poll_events()
+            if (self._sdk_window and self._display_id and self._game_display_id == self._display_id
+                    and "sdk_exit_recovery" in self.service_features()):
+                from module.automation.input_base import input_deadline
+                from module.game.adb_sdk import SdkExitRecovery
+                if self._sdk_recovery is None:
+                    self._sdk_recovery = SdkExitRecovery()
+                deadline = min(value for value in (capture_deadline, health_deadline, input_deadline.get(),
+                                                   time.monotonic() + 15) if value is not None)
+                self._sdk_recovery.recover(self, deadline)
             pixels = _pixel_crop(crop)
             if not self._display_available():
                 result = False
@@ -647,6 +666,8 @@ class AdbGameController(GameControllerBase):
                         self._frame_seq = seq
                         self._frame_times.append(time.monotonic())
                     frame = image, pixels, 1
+                    if self._sdk_recovery is not None:
+                        self._sdk_recovery.confirm_frame(self)
             features = self._service.client.hello.get("features", ())
             if self._display_id and self._watching and (health_deadline is not None or "display_focus_recovery" in features):
                 from module.automation.input_base import input_deadline
@@ -661,11 +682,19 @@ class AdbGameController(GameControllerBase):
                     return False
             return frame
 
-    def _capture_virtual(self, pixels, fresh):
-        min_seq = max(self._min_seq, self._frame_seq + 1 if fresh else self._frame_seq)
-        params = {} if self._input_ns is None else {"after_ns": self._input_ns}
+    def _capture_virtual(self, pixels, fresh, *, deadline=None, min_seq=0, after_input=True):
+        min_seq = max(min_seq, self._min_seq if after_input else 0,
+                      self._frame_seq + 1 if fresh else self._frame_seq)
+        params = {} if self._input_ns is None or not after_input else {"after_ns": self._input_ns}
+        timeout_ms = 1000
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            params["timeout"] = min(4, remaining)
+            timeout_ms = min(1000, max(1, int(remaining * 1000)))
         try:
-            header, payload = self._call("frame", min_seq=min_seq, timeout_ms=1000,
+            header, payload = self._call("frame", min_seq=min_seq, timeout_ms=timeout_ms,
                                          crop=list(pixels), encoding="rgb", **params)
         except AdbError as error:
             if error.code == "timeout":
@@ -679,7 +708,7 @@ class AdbGameController(GameControllerBase):
             raise AdbError("invalid_response", tr("ADB 设备端服务返回了无效的帧"))
         if seq < min_seq or stale:
             raise AdbError("invalid_response", tr("ADB 设备端服务返回了无效的帧"), frame_only=True)
-        if self._input_ns is not None:
+        if after_input and self._input_ns is not None:
             comparable = header.get("timestamp_comparable")
             image_ns = header.get("image_ns")
             if type(comparable) is not bool or type(image_ns) is not int:

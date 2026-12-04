@@ -318,6 +318,23 @@ final class Watchdog {
 
     boolean emulatorAutoFocus() { return config.autoFocus; }
 
+    /** 仅允许取消仍在原虚拟屏、原任务里的同一轮 SDK 弹窗。 */
+    String sdkExitRecoveryProblem(int displayId, int taskId, String activity, long since) throws Exception {
+        if (!running) return "stopped";
+        if (displayId <= 0 || displayId != targetDisplay() || displayId != host.currentDisplayId()) return "display_changed";
+        StackEntry current = findGame(platform.stacks());
+        if (current == null || current.displayId != displayId || current.taskIdOf(config.packageName) != taskId
+                || !current.visible || !isSdkWindow(current) || !activity.equals(current.topActivity)) return "task_changed";
+        int currentPid;
+        synchronized (stateLock) {
+            if (foreignSince != since || !activity.equals(foreignActivity)) return "sdk_changed";
+            currentPid = pid;
+        }
+        if (currentPid <= 0 || !config.packageName.equals(platform.processName(currentPid))) return "game_exited";
+        if (!platform.interactive()) return "device_unavailable";
+        return running ? null : "stopped";
+    }
+
     long focusMoveGeneration() { return focusMoveGeneration; }
 
     boolean needsMoveFocus(int displayId, int taskId) {
@@ -354,6 +371,7 @@ final class Watchdog {
                 json.put("task", task);
             }
             json.put("sdk_window", foreignActivity == null ? JSONObject.NULL : foreignActivity);
+            json.put("sdk_window_since_ms", foreignActivity == null ? JSONObject.NULL : foreignSince);
             json.put("move_attempts", moveAttempts);
             json.put("move_gave_up", moveGaveUp);
             json.put("frames_stalled", stalled);

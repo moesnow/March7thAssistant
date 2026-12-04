@@ -230,12 +230,14 @@ class Automation(metaclass=SingletonMeta):
                 # 游戏进程已退出或超时则抛出写明原因的异常。
                 handler.wait_for_window(max(0.0, timeout - (time.monotonic() - start_time)))
             try:
+                options = {"capture_deadline": start_time + timeout} if adb else {}
                 result = Screenshot.take_screenshot(
                     self.window_title,
                     crop=crop,
                     use_background_screenshot=use_background_screenshot,
                     prefer_frame_screenshot=prefer_frame_screenshot,
                     require_background=background,
+                    **options,
                 )
                 if result:
                     self.screenshot, self.screenshot_pos, self.screenshot_scale_factor = result
