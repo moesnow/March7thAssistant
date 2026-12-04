@@ -516,6 +516,7 @@
     <string name="feedback_frames_unchecked">有 %1$d 张没能用文字识别复查，只遮了固定位置。发出去之前请点开看一眼。</string>
     <string name="feedback_frame_open">放大查看</string>
     <string name="feedback_frame_partial">这张只遮了固定位置</string>
+    <string name="feedback_frame_cached">缓存画面 %1$s（出错 %2$s）</string>
     <string name="feedback_privacy">不包含账号密码、手机号和其他应用的信息，好友昵称会换成星号；游戏画面只遮了 UID，介意的话可以不附带。上报的内容只有开发者能看到，日志和截图一般保存 30 天。</string>
     <string name="feedback_share">分享给…</string>
     <string name="feedback_save">保存到手机</string>

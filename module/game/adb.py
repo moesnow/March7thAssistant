@@ -784,6 +784,22 @@ class AdbGameController(GameControllerBase):
                     return False
             return frame
 
+    def capture_error_frame(self, timeout=2.0) -> FrameCapture:
+        """限时读取报错现场的虚拟屏整帧，不唤醒设备、不恢复界面，也不发送输入。"""
+        deadline = time.monotonic() + max(0.0, timeout)
+        if not self._lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            return False
+        try:
+            if not self._display_id or time.monotonic() >= deadline:
+                return False
+            pixels = (0, 0, *RESOLUTION)
+            result = self._capture_virtual(pixels, fresh=True, deadline=deadline)
+            if not result or time.monotonic() >= deadline:
+                return False
+            return result[1], pixels, 1
+        finally:
+            self._lock.release()
+
     def _capture_virtual(self, pixels, fresh, *, deadline=None, min_seq=0, after_input=True):
         min_seq = max(min_seq, self._min_seq if after_input else 0,
                       self._frame_seq + 1 if fresh else self._frame_seq)

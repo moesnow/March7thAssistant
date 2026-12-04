@@ -103,11 +103,13 @@ internal class FeedbackFrame(
     val frameTime: Long?,
     val message: String,
     val ocr: Boolean,
+    val cached: Boolean = false,
 )
 
 /** frames.json 里的一条，反馈文件和上报的 meta 都用它。 */
 internal fun FeedbackFrame.indexEntry(): Map<String, Any?> = linkedMapOf(
     "file" to file.name, "error_time" to errorTime, "frame_time" to frameTime, "message" to message, "ocr" to ocr,
+    "cached" to cached,
 )
 
 private val frameName = Regex("error-[0-9]{1,2}\\.png")
@@ -120,7 +122,8 @@ internal fun readFeedbackFrames(directory: File): List<FeedbackFrame> = runCatch
         val name = row["file"] as? String
         val file = name?.takeIf(frameName::matches)?.let { File(directory, it) }
         if (file == null || !file.isFile) return@mapNotNull null
-        FeedbackFrame(file, row["error_time"] as? Long, row["frame_time"] as? Long, row["message"] as? String ?: "", row["ocr"] == true)
+        FeedbackFrame(file, row["error_time"] as? Long, row["frame_time"] as? Long, row["message"] as? String ?: "",
+            row["ocr"] == true, row["cached"] == true)
     }
 }.getOrDefault(emptyList())
 
@@ -431,7 +434,8 @@ internal fun feedbackSummary(sources: FeedbackSources, frames: List<FeedbackFram
             appendLine("出错画面：${frames.size} 张，UID 已遮挡")
             for (frame in frames) {
                 val check = if (frame.ocr) "" else "（只遮了固定位置）"
-                appendLine("  ${frame.file.name} · 画面 ${time(frame.frameTime)} · 出错 ${time(frame.errorTime)} · ${frame.message}$check")
+                val source = if (frame.cached) "缓存画面" else "画面"
+                appendLine("  ${frame.file.name} · $source ${time(frame.frameTime)} · 出错 ${time(frame.errorTime)} · ${frame.message}$check")
             }
         }
         appendLine()

@@ -367,8 +367,13 @@ private fun FrameThumbnail(frame: FeedbackFrame, dimmed: Boolean, onOpen: () -> 
     }
 }
 
+@Composable
 private fun frameCaption(frame: FeedbackFrame): String {
-    val time = (frame.frameTime ?: frame.errorTime)?.format(frameFormat)
+    val time = if (frame.cached) {
+        tr(R.string.feedback_frame_cached, frame.frameTime?.format(frameFormat) ?: "—", frame.errorTime?.format(frameFormat) ?: "—")
+    } else {
+        (frame.frameTime ?: frame.errorTime)?.format(frameFormat)
+    }
     return listOfNotNull(time, frame.message.takeIf { it.isNotBlank() }).joinToString(" · ")
 }
 

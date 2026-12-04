@@ -8,6 +8,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -1506,6 +1507,105 @@ def test_task_log_hides_uid_before_it_reaches_the_app(entry):
 
 def full_screen(color="white"):
     return Image.new("RGB", (1280, 720), color)
+
+
+@pytest.mark.parametrize("scenario", ["fresh", "timeout", "exception", "bad_frame", "late", "stopped",
+                                     "stop_during_capture", "outer_error_stop", "nested_error"])
+def test_error_frame_refreshes_after_only_cropped_screens(entry, device, monkeypatch, tmp_path, scenario):
+    """局部识别继续推进后，错误附件应是现场的新整屏，而非之前的导航页。"""
+    device["adb_tap_ms"] = 50
+    controller = AdbGameController(cfg, logger=log)
+    monkeypatch.setattr(module.game, "get_game_controller", lambda backend: controller)
+    client = module.game.adb_transport.ServiceClient.return_value
+    client.hello = {"features": []}
+    current = full_screen("red")
+    requests = []
+    bridge = Bridge()
+    clock = SimpleNamespace(now=time.time() - 100, elapsed=0.0)
+    test_time = SimpleNamespace(
+        time=lambda: clock.now, monotonic=lambda: clock.elapsed,
+        strftime=time.strftime, localtime=time.localtime,
+    )
+    monkeypatch.setattr(entry, "time", test_time)
+    monkeypatch.setattr(importlib.import_module("module.game.adb"), "time", test_time)
+    original_error = "触屏清体力：编队页开始挑战按钮无法点击"
+
+    def respond(command, **params):
+        if command == "create_display":
+            return {"display_id": 65}, None
+        if command == "events":
+            events = [{"event": "task_display_changed", "event_seq": 1, "to": 65}]
+            return {"events": events if params["after"] == 0 else [], "event_seq": 1}, None
+        if command == "frame":
+            requests.append(params)
+            if len(requests) == 3:
+                assert params["crop"] == [0, 0, 1280, 720]
+                assert params["min_seq"] == 3
+                assert 0 < params["timeout"] <= 2 and params["timeout_ms"] <= 1000
+                if scenario == "timeout":
+                    raise module.game.adb_transport.AdbError("timeout", "暂时无新帧")
+                if scenario == "exception":
+                    raise OSError("截图读取失败 UID:100937547")
+                if scenario == "bad_frame":
+                    return {"seq": 1, "display_id": 65, "crop": params["crop"], "encoding": "rgb"}, current.tobytes()
+                if scenario == "late":
+                    clock.elapsed += 3
+                if scenario in {"stop_during_capture", "outer_error_stop"}:
+                    from utils.pause import RunStopRequested
+                    bridge.cancelled = True
+                    raise RunStopRequested()
+                if scenario == "nested_error":
+                    log.error("诊断取帧期间的附加错误")
+            x, y, width, height = params["crop"]
+            image = current.crop((x, y, x + width, y + height))
+            return {"seq": len(requests), "display_id": 65, "crop": params["crop"], "encoding": "rgb"}, image.tobytes()
+        return {"original_mode": "allowed"}, None
+
+    client.request.side_effect = respond
+    module.ocr.ocr.recognize_multi_lines.return_value = []
+
+    def daily(on_summary):
+        nonlocal current
+        controller.capture_frame()
+        current = full_screen("blue")
+        controller.capture_frame(crop=(0, 0, .1, .1))
+        clock.now += 100
+        if scenario == "stopped":
+            bridge.cancelled = True
+        if scenario == "outer_error_stop":
+            raise RuntimeError(original_error)
+        log.error(original_error)
+        # 步骤收尾的概括错误不应再次取帧，也不能挤掉现场。
+        log.error("每日实训未完成")
+        return False
+
+    monkeypatch.setattr(rewards, "run_daily_training", daily)
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, False, "zh_CN",
+                       bridge, str(tmp_path / "frames"))
+
+    assert result == ("stopped" if scenario in {"stopped", "stop_during_capture", "outer_error_stop"} else "task_failed")
+    if scenario in {"stop_during_capture", "outer_error_stop"}:
+        assert not (tmp_path / "frames").exists()
+        assert len(requests) == 3
+        return
+    fresh = scenario in {"fresh", "nested_error"}
+    with Image.open(tmp_path / "frames" / "error-1.png") as image:
+        assert image.getpixel((10, 10)) == ((0, 0, 255) if fresh else (255, 0, 0))
+        assert image.getpixel((40, 700)) == (0, 0, 0)
+    saved = json.loads((tmp_path / "frames" / "frames.json").read_text(encoding="utf-8"))
+    assert len(saved) == 1 and saved[0]["message"] == original_error
+    assert saved[0]["cached"] is not fresh
+    assert saved[0]["frame_time"] == int((clock.now if fresh else clock.now - 100) * 1000)
+    if scenario != "stopped":
+        assert bridge.steps[-1] == ("每日实训", "failed", original_error)
+    if not fresh and scenario != "stopped":
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime((clock.now - 100)))
+        assert any(call[:2] == ("log", "WARNING") and f"使用 {stamp} 的缓存画面（距报错 " in call[2]
+                   for call in bridge.calls)
+    assert "100937547" not in str(bridge.calls)
+    assert len(requests) == (2 if scenario == "stopped" else 3)
+    assert not any(call.args[0] in {"tap", "swipe", "touch", "wake", "recover_display_focus"}
+                   for call in client.request.call_args_list)
 
 
 def test_error_frames_keep_the_first_and_the_latest_two(entry, tmp_path):

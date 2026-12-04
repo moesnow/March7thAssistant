@@ -66,7 +66,30 @@ class FeedbackTest {
         assertEquals(10L, frames.single().frameTime)
         assertEquals("邮件失败", frames.single().message)
         assertTrue(frames.single().ocr)
+        assertFalse(frames.single().cached)
         assertEquals(emptyList<FeedbackFrame>(), readFeedbackFrames(folder.newFolder("empty")))
+    }
+
+    @Test
+    fun cachedFrameKeepsItsTimeAndSourceInTheReportAndFeedbackZip() {
+        val sources = sources()
+        val frame = sources.frames.single()
+        File(frame.file.parentFile, "frames.json").writeText(
+            """[{"file":"error-1.png","error_time":101000,"frame_time":1000,"message":"邮件失败","ocr":false,"cached":true}]"""
+        )
+        val cached = readFeedbackFrames(frame.file.parentFile!!).single()
+        assertTrue(cached.cached)
+        assertEquals(true, cached.indexEntry()["cached"])
+        assertEquals(1000L, cached.indexEntry()["frame_time"])
+        assertEquals(101000L, cached.indexEntry()["error_time"])
+
+        val output = ByteArrayOutputStream()
+        val withCache = FeedbackSources(sources.record, sources.runLog, sources.diagnostics, listOf(cached), sources.environment, sources.settings)
+        writeFeedbackZip(output, withCache, true, now = 0, zone = ZoneId.of("Asia/Shanghai"))
+        val entries = unzip(output.toByteArray())
+        assertTrue(entries.getValue("summary.txt").decodeToString().contains("缓存画面 1970-01-01 08:00:01"))
+        val index = Json.decode(entries.getValue("frames/frames.json").decodeToString()) as List<*>
+        assertEquals(true, (index.single() as Map<*, *>)["cached"])
     }
 
     @Test

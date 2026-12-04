@@ -1,4 +1,5 @@
 """Chaquopy 入口。游戏任务、界面图、OCR 和 Android 控制器都来自仓库。"""
+from datetime import datetime
 from functools import lru_cache, reduce
 from hashlib import file_digest
 import importlib
@@ -89,7 +90,7 @@ def _ocr_parameters():
 class _TaskLog(logging.Handler):
     """把任务日志转给 Kotlin，并记下当前步骤里最后一条错误，作为这一步失败的原因。
 
-    日志先去掉 UID 再交给 Kotlin。出错时记下最近一张整屏画面，只留在内存里，
+    日志先去掉 UID 再交给 Kotlin。出错时优先获取新整屏，失败才用缓存，只留在内存里，
     收尾时遮挡 UID 后才写入文件，给「反馈」里的一键上报和打包用。
     """
 
@@ -114,6 +115,8 @@ class _TaskLog(logging.Handler):
         self.screen = None
         self.screen_time = 0
         self.frames = []
+        self.capture_error_screen = None
+        self._capturing_error = False
 
     def begin_step(self, name):
         self.step = name
@@ -137,8 +140,9 @@ class _TaskLog(logging.Handler):
             level = "ERROR"
             # run_steps 补的「<步骤名>未完成」不含原因，保留它之前的那条。
             if title is None and message != f"{self.step}未完成":
+                self.keep_frame(time_ms, message)
                 self.last_error = message
-            if title is None:
+            elif title is None and self.last_error is None:
                 self.keep_frame(time_ms, message)
         elif record.levelno >= logging.WARNING:
             level = "WARNING"
@@ -154,19 +158,42 @@ class _TaskLog(logging.Handler):
             self.last_flush = time.monotonic()
 
     def remember_screen(self, image):
-        """自动化每取到一张整屏画面就记下来，出错时保存的是它。"""
+        """记下最近的整屏，报错时无法取得新画面便回退到它。"""
         self.screen = image
         self.screen_time = int(time.time() * 1000)
 
     def keep_frame(self, time_ms, message):
-        screen = self.screen
-        if screen is None or any(frame[2] is screen for frame in self.frames):
+        if self._capturing_error:
             return
-        frame = (time_ms, self.screen_time, screen, _error_caption(message))
-        if len(self.frames) < self.MAX_FRAMES:
-            self.frames.append(frame)
-        else:
-            self.frames[1:] = [self.frames[2], frame]
+        self._capturing_error = True
+        try:
+            cached = True
+            reason = None
+            if self.capture_error_screen is not None and not self.bridge.isCancelled():
+                try:
+                    result = self.capture_error_screen()
+                    if result and getattr(result[0], "size", None) == FRAME_SIZE:
+                        self.remember_screen(result[0])
+                        cached = False
+                    else:
+                        reason = "未取得可用的整屏画面"
+                except Exception as error:
+                    reason = self.scrub(_error_caption(str(error)))
+            screen = self.screen
+            if screen is None or any(frame[2] is screen for frame in self.frames):
+                return
+            frame = (time_ms, self.screen_time, screen, _error_caption(message), cached)
+            if len(self.frames) < self.MAX_FRAMES:
+                self.frames.append(frame)
+            else:
+                self.frames[1:] = [self.frames[2], frame]
+            if cached and reason is not None:
+                stamp = datetime.fromtimestamp(self.screen_time / 1000).strftime("%Y-%m-%d %H:%M:%S")
+                age = max(0, time_ms - self.screen_time) / 1000
+                self.bridge.log(time_ms, "WARNING", "TASK",
+                                f"报错时获取新整屏截图失败，使用 {stamp} 的缓存画面（距报错 {age:.1f} 秒）：{reason}", False)
+        finally:
+            self._capturing_error = False
 
     def save_frames(self, directory, ocr=None, cloud=False):
         """遮挡 UID 后把出错画面写进 directory，frames.json 记下每张的时间和对应的错误。"""
@@ -179,7 +206,7 @@ class _TaskLog(logging.Handler):
         folder.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self.MASK_SECONDS
         index = []
-        for number, (error_time, screen_time, screen, caption) in enumerate(frames, 1):
+        for number, (error_time, screen_time, screen, caption, cached) in enumerate(frames, 1):
             image = screen.convert("RGB")
             lines = None
             if ocr is not None and time.monotonic() < deadline:
@@ -194,7 +221,7 @@ class _TaskLog(logging.Handler):
             image.save(partial, "PNG")
             os.replace(partial, folder / name)
             index.append({"file": name, "error_time": error_time, "frame_time": screen_time,
-                          "message": caption, "ocr": lines is not None})
+                          "message": caption, "ocr": lines is not None, "cached": cached})
         (folder / "frames.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
         return index
 
@@ -441,6 +468,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                                      "physical", (0, 0), True, is_emulator)
         controller = get_game_controller("adb")
         restore_capture = _remember_screens(handler, controller)
+        if frames_dir:
+            handler.capture_error_screen = controller.capture_error_frame
         controller.attach_virtual_session(environment, session, on_event=session.record_event)
         display_id = controller.prepare_display()
         bridge.displayReady(display_id)
@@ -553,15 +582,22 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 log.debug(f"息屏中止时设备电源快照：{power_status.get('power')}")
             except Exception as status_error:
                 log.debug(f"息屏中止时读取设备电源快照失败：{status_error}")
-        if getattr(error, "code", None) == "disconnected":
-            if session is not None:
-                session.report_disconnection(error)
-            else:
-                _report_device_disconnect(bridge, error)
-            log.error(str(error))
-        log.error(traceback.format_exc())
+        try:
+            if getattr(error, "code", None) == "disconnected":
+                if session is not None:
+                    session.report_disconnection(error)
+                else:
+                    _report_device_disconnect(bridge, error)
+                log.error(str(error))
+            log.error(traceback.format_exc())
+        except RunStopRequested:
+            log.info("任务已停止")
+            return "stopped"
+        if bridge.isCancelled():
+            return "stopped"
         return getattr(error, "code", "runtime_error")
     finally:
+        handler.capture_error_screen = None
         if configured:
             if had_set_value_override:
                 cfg.set_value = set_value
