@@ -322,6 +322,7 @@ class ServiceClient:
 
     def __init__(self, port: int, token: str):
         self._id = 0
+        self._disconnect_reason: str | None = None
         try:
             self._socket = socket.create_connection(("127.0.0.1", port), timeout=2)
         except OSError as error:
@@ -340,46 +341,84 @@ class ServiceClient:
     def close(self):
         self._socket.close()
 
-    def _read(self, size: int, deadline: float) -> bytearray:
+    def _read(self, size: int, deadline: float) -> tuple[bytearray, bool]:
         data = bytearray(size)
         view = memoryview(data)
+        drained_after_deadline = False
         while view:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError
-            self._socket.settimeout(remaining)
-            received = self._socket.recv_into(view)
+                # 进程被系统冻结或调度停顿后恢复时，完整回包可能已在内核缓冲区中。
+                # 先非阻塞读完已就绪字节，避免误拆健康连接；无数据时立即超时不等待。
+                self._socket.settimeout(0)
+                try:
+                    received = self._socket.recv_into(view)
+                except BlockingIOError as error:
+                    raise TimeoutError("deadline exceeded") from error
+                drained_after_deadline = True
+            else:
+                self._socket.settimeout(remaining)
+                received = self._socket.recv_into(view)
             if not received:
                 raise EOFError
             view = view[received:]
-        return data
+        return data, drained_after_deadline
 
     def request(self, cmd: str, *, timeout: float = 4, **params) -> tuple[dict, bytearray]:
+        if self.closed:
+            detail = f"{cmd}/closed ({self._disconnect_reason})" if self._disconnect_reason else f"{cmd}/closed"
+            raise disconnected(detail)
         self._id += 1
         message = json.dumps({"id": self._id, "cmd": cmd, **params}, allow_nan=False).encode("utf-8")
-        deadline = time.monotonic() + timeout
+        mono_start = time.monotonic()
+        wall_start = time.time()
+        deadline = mono_start + timeout
         phase = "send"
+        drained_after_deadline = False
         try:
             self._socket.settimeout(timeout)
             self._socket.sendall(struct.pack(">II", len(message), 0) + message)
             phase = "receive"
-            header_size, payload_size = struct.unpack(">II", self._read(8, deadline))
+            prefix, drained = self._read(8, deadline)
+            drained_after_deadline |= drained
+            header_size, payload_size = struct.unpack(">II", prefix)
             if not 0 < header_size <= 1 << 20 or payload_size > 64 << 20:
                 raise ValueError("invalid message size")
-            header = json.loads(self._read(header_size, deadline))
+            header_bytes, drained = self._read(header_size, deadline)
+            drained_after_deadline |= drained
+            header = json.loads(header_bytes)
             if not isinstance(header, dict) or header.get("id") != self._id or type(header.get("ok")) is not bool:
                 raise ValueError("invalid response")
             if not header["ok"] and not isinstance(header.get("error"), dict):
                 raise ValueError("invalid error response")
-            payload = self._read(payload_size, deadline)
+            payload, drained = self._read(payload_size, deadline)
+            drained_after_deadline |= drained
         except (OSError, EOFError) as error:
             self.close()
             detail = str(error)
+            if isinstance(error, TimeoutError):
+                mono_elapsed = max(0.0, time.monotonic() - mono_start)
+                wall_elapsed = max(0.0, time.time() - wall_start)
+                timing = f"timeout={timeout:.1f}s, mono={mono_elapsed:.1f}s, wall={wall_elapsed:.1f}s"
+                detail = f"{detail} ({timing})" if detail else timing
             reason = f"{type(error).__name__}: {detail}" if detail else type(error).__name__
-            raise disconnected(f"{cmd}/{phase}, {reason}") from error
+            summary = f"{cmd}/{phase}, {reason}"
+            if self._disconnect_reason is None:
+                self._disconnect_reason = summary
+            raise disconnected(summary) from error
         except ValueError as error:
             self.close()
+            if self._disconnect_reason is None:
+                self._disconnect_reason = f"{cmd}/{phase}, {error}"
             raise AdbError("invalid_response", tr("ADB 设备端服务返回了无效的响应")) from error
+
+        if drained_after_deadline:
+            mono_elapsed = max(0.0, time.monotonic() - mono_start)
+            wall_elapsed = max(0.0, time.time() - wall_start)
+            log.warning(
+                f"ADB 设备端请求 {cmd} 在超期停顿后读回已到达的响应 "
+                f"(timeout={timeout:.1f}s, mono={mono_elapsed:.1f}s, wall={wall_elapsed:.1f}s)"
+            )
 
         if not header["ok"]:
             error = header.get("error") or {}

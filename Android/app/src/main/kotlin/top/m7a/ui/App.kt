@@ -102,6 +102,7 @@ internal class DeviceInfo(
     val honor: Boolean = false,
     val notificationsAllowed: Boolean,
     val version: String,
+    val ignoringBatteryOptimizations: Boolean? = null,
 )
 
 internal enum class Tab(val label: Int, val icon: ImageVector) {

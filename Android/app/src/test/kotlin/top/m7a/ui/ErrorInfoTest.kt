@@ -90,6 +90,16 @@ class ErrorInfoTest {
     }
 
     @Test
+    fun disconnectedErrorPointsToAppSettingsAndAppearsInCommonErrors() {
+        val info = checkNotNull(errorInfo("disconnected"))
+        assertEquals(R.string.error_disconnected_title, info.title)
+        assertEquals(R.string.error_disconnected_advice, info.advice)
+        assertEquals(ErrorFix.APP_SETTINGS, info.fix)
+        assertNull(info.additionalAdvice)
+        assertTrue("disconnected" in commonErrors)
+    }
+
+    @Test
     fun knownDifferentErrorsDoNotShowSmartResolutionAdviceOnHonor() {
         val codes = listOf(
             "manual_action_required", "game_exited", "disconnected", "timeout",

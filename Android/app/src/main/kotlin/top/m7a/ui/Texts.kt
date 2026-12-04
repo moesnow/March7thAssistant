@@ -261,6 +261,7 @@ internal fun errorInfo(
     "device_asleep" -> ErrorInfo(R.string.error_asleep_title, R.string.error_asleep_advice, ErrorFix.NONE)
     "inject_denied" -> ErrorInfo(R.string.error_inject_title, R.string.error_inject_advice, ErrorFix.GUIDE)
     "interrupted" -> ErrorInfo(R.string.error_interrupted_title, R.string.error_interrupted_advice, ErrorFix.APP_SETTINGS)
+    "disconnected" -> ErrorInfo(R.string.error_disconnected_title, R.string.error_disconnected_advice, ErrorFix.APP_SETTINGS)
     "foreground_start" -> ErrorInfo(R.string.error_foreground_title, R.string.error_foreground_advice, ErrorFix.APP_SETTINGS)
     "task_failed" -> ErrorInfo(R.string.error_task_title, R.string.error_task_advice, ErrorFix.LOGS)
     "runtime_error" -> ErrorInfo(R.string.error_runtime_title, R.string.error_runtime_advice, ErrorFix.LOGS)
@@ -269,6 +270,6 @@ internal fun errorInfo(
 
 /** 「常见问题」里按这个顺序列出。 */
 internal val commonErrors = listOf(
-    "service_start", "inject_denied", "keyguard_locked", "device_asleep", "manual_action_required",
+    "service_start", "disconnected", "inject_denied", "keyguard_locked", "device_asleep", "manual_action_required",
     "service_busy", "interrupted", "game_exited", "game_not_installed", "root_unavailable", "task_failed", "runtime_error",
 )

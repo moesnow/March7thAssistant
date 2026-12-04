@@ -1809,3 +1809,83 @@ def test_device_asleep_records_power_status_snapshot_without_masking_error(entry
     assert "status" in commands
     assert any(call.args == ("keep_awake",) and call.kwargs.get("on") is False for call in client.request.call_args_list)
 
+
+@pytest.mark.parametrize("failing_command", ["keep_awake", "mute"])
+@pytest.mark.parametrize("error_code", ["disconnected", "invalid_response"])
+def test_keep_awake_and_mute_transport_failure_aborts_before_launch(
+    entry, device, monkeypatch, failing_command, error_code,
+):
+    client = module.game.adb_transport.ServiceClient.return_value
+    controller = module.game.get_game_controller.return_value
+    bridge = Bridge()
+    client.closed = False
+    client.hello = {"features": ["keep_awake"]}
+
+    def respond(command, **params):
+        if command == failing_command:
+            client.closed = True
+            if error_code == "disconnected":
+                raise module.game.adb_transport.disconnected(f"{command}/receive, TimeoutError")
+            raise module.game.adb_transport.AdbError("invalid_response", "ADB 设备端服务返回了无效的响应")
+        return {"original_mode": "allow"}, None
+
+    client.request.side_effect = respond
+    run_task = Mock(return_value=True)
+    monkeypatch.setattr(rewards, "run_daily_training", run_task)
+
+    result = start(entry, "DAILY", bridge)
+
+    assert result == error_code
+    controller.start_game_process.assert_not_called()
+    run_task.assert_not_called()
+    if error_code == "disconnected":
+        reports = [call for call in bridge.calls if call[0] == "deviceDisconnected"]
+        assert len(reports) == 1 and f"{failing_command}/receive, TimeoutError" in reports[0][1]
+    if failing_command == "mute":
+        recovery_states = [args[1] for args in bridge.calls if args[0] == "audioRecoveryPending"]
+        assert recovery_states == [True]
+
+
+def test_mute_disconnect_through_real_socket_preserves_first_failure_without_bad_fd(entry, device, monkeypatch):
+    from threading import Thread
+    from tests.test_module.test_adb_backend import FakeS1
+
+    with FakeS1() as server:
+        server.token = "token"
+        server.features = ["frame_after_ns", "keep_awake"]
+        server.drop_command = "mute"
+        thread = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        bridge = Bridge()
+        bridge.openDevice = lambda: server.server_address[1]
+        clients = []
+
+        def connect(*args, **kwargs):
+            client = DeviceServiceClient(*args, **kwargs)
+            clients.append(client)
+            return client
+
+        monkeypatch.setattr(module.game.adb_transport, "ServiceClient", connect)
+        controller = module.game.get_game_controller.return_value
+        run_task = Mock(return_value=True)
+        monkeypatch.setattr(rewards, "run_daily_training", run_task)
+        try:
+            result = start(entry, "DAILY", bridge)
+            assert result == "disconnected"
+            controller.start_game_process.assert_not_called()
+            run_task.assert_not_called()
+            commands = [request["cmd"] for request in server.requests]
+            assert "mute" in commands and "watchdog" not in commands
+            reports = [call for call in bridge.calls if call[0] == "deviceDisconnected"]
+            assert len(reports) == 1 and "mute/receive, EOFError" in reports[0][1]
+            error_logs = [call[2] for call in bridge.calls if call[:2] == ("log", "ERROR")]
+            assert any("mute/receive, EOFError" in line for line in error_logs)
+            assert all("Bad file descriptor" not in line for line in error_logs)
+        finally:
+            for client in clients:
+                client.close()
+            server.shutdown()
+            thread.join(timeout=2)
+            assert not thread.is_alive()
+
+

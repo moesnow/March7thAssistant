@@ -606,6 +606,8 @@
     <string name="error_inject_advice">小米、Redmi 手机（MIUI / HyperOS）：\n1. 打开「设置 → 更多设置 → 开发者选项」。\n2. 打开「USB 调试（安全设置）」，按提示确认。\n3. 重新启动 Shizuku 服务，再点开始。</string>
     <string name="error_interrupted_title">上次运行意外中止</string>
     <string name="error_interrupted_advice">小助手上次被系统结束了，留下的虚拟屏已经检查并回收，可以直接重新开始。\n经常出现的话：\n1. 把小助手和游戏的省电策略设为「无限制」，并允许自启动。\n2. 不要在最近任务里一键清理。</string>
+    <string name="error_disconnected_title">设备端服务连接已断开</string>
+    <string name="error_disconnected_advice">任务运行期间小助手与设备端服务断开了连接，常见原因是小助手退到后台被系统冻结或清理，或授权服务中途退出。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们。\n如果反复出现：\n1. 在应用系统设置里将小助手（和游戏）的省电策略设为「无限制」或「允许后台活动」，并允许自启动。\n2. 使用 Shizuku 时，确认它仍在运行且未被系统清理。</string>
     <string name="error_foreground_title">系统没有允许启动后台任务</string>
     <string name="error_foreground_advice">1. 让小助手停留在前台，再点一次开始。\n2. 仍然不行，在应用系统设置里允许通知，并把省电策略设为「无限制」。</string>
     <string name="error_task_title">任务没有做完</string>
@@ -657,6 +659,8 @@
     <string name="settings_notification_off">未允许，通知栏不会显示进度和停止按钮</string>
     <string name="settings_battery">后台运行与省电</string>
     <string name="settings_battery_summary">把省电策略设为「无限制」并允许自启动，避免任务被系统中途结束</string>
+    <string name="settings_battery_on">已忽略系统电池优化。OPPO、vivo、荣耀等机型仍建议同时开启「允许后台活动」与自启动</string>
+    <string name="settings_battery_off">当前受系统省电限制，退到后台可能被冻结或结束。请设为「无限制」或「允许后台活动」并允许自启动</string>
     <string name="settings_about">关于</string>
     <string name="settings_version">版本 %1$s</string>
     <string name="settings_project">项目主页</string>

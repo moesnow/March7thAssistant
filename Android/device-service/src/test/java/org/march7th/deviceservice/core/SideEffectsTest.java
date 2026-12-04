@@ -2,8 +2,17 @@ package org.march7th.deviceservice.core;
 
 import org.json.JSONObject;
 import org.junit.Test;
+import org.march7th.deviceservice.Cleanup;
 import org.march7th.deviceservice.protocol.Protocol;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -297,5 +306,80 @@ public class SideEffectsTest {
         assertEquals(Protocol.E_INTERNAL, assertThrows(CommandException.class, () -> effects.wake("late", 500)).code);
         assertEquals(0, platform.wakeUpCalls);
         effects.restoreAll();
+    }
+
+    @Test
+    public void cleanupChannelDistinguishesReadyTimeoutReplyTimeoutAndEof() throws Exception {
+        InetAddress loopback = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
+
+        // 1. 首次 READY 后正常完成两次交换（第二次不再等待 READY）
+        try (ServerSocket listener = new ServerSocket(0, 1, loopback);
+             Socket parent = new Socket(loopback, listener.getLocalPort());
+             Socket child = listener.accept();
+             SideEffects.CleanupChannel channel = new SideEffects.CleanupChannel(
+                     parent.getOutputStream(), parent.getInputStream(), 500)) {
+            Thread responder = new Thread(() -> {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(child.getInputStream(), StandardCharsets.UTF_8));
+                     PrintWriter writer = new PrintWriter(child.getOutputStream(), true)) {
+                    writer.println(Cleanup.READY);
+                    String first = reader.readLine();
+                    writer.println(Cleanup.OK + first + " allow");
+                    String second = reader.readLine();
+                    writer.println(Cleanup.FAILED + second + " op denied");
+                } catch (IOException ignored) {
+                    // 套接字关闭
+                }
+            });
+            responder.setDaemon(true);
+            responder.start();
+            assertEquals("allow", channel.exchange("mute com.miHoYo.hkrpg", 500));
+            CommandException rejected = assertThrows(CommandException.class,
+                    () -> channel.exchange("restore_audio com.miHoYo.hkrpg", 500));
+            assertEquals(Protocol.E_UNSUPPORTED, rejected.code);
+            assertEquals("op denied", rejected.getMessage());
+            responder.join(500);
+        }
+
+        // 2. 等待子进程 READY 超时不发送命令并明确指出 ready 阶段
+        try (ServerSocket listener = new ServerSocket(0, 1, loopback);
+             Socket parent = new Socket(loopback, listener.getLocalPort());
+             Socket child = listener.accept();
+             SideEffects.CleanupChannel channel = new SideEffects.CleanupChannel(
+                     parent.getOutputStream(), parent.getInputStream(), 60)) {
+            IOException error = assertThrows(IOException.class,
+                    () -> channel.exchange("mute com.miHoYo.hkrpg", 500));
+            assertTrue(error.getMessage(), error.getMessage().contains("ready timed out after 60 ms"));
+            assertEquals(0, child.getInputStream().available());
+        }
+
+        // 3. 子进程就绪后命令应答超时，明确指出 reply(mute) 阶段
+        try (ServerSocket listener = new ServerSocket(0, 1, loopback);
+             Socket parent = new Socket(loopback, listener.getLocalPort());
+             Socket child = listener.accept();
+             SideEffects.CleanupChannel channel = new SideEffects.CleanupChannel(
+                     parent.getOutputStream(), parent.getInputStream(), 500)) {
+            PrintWriter writer = new PrintWriter(child.getOutputStream(), true);
+            writer.println(Cleanup.READY);
+            IOException error = assertThrows(IOException.class,
+                    () -> channel.exchange("mute com.miHoYo.hkrpg", 60));
+            assertTrue(error.getMessage(), error.getMessage().contains("reply(mute) timed out after 60 ms"));
+            BufferedReader childReader = new BufferedReader(
+                    new InputStreamReader(child.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("mute com.miHoYo.hkrpg", childReader.readLine());
+        }
+
+        // 4. 子进程提前 EOF，错误保留 EOF 诊断
+        try (ServerSocket listener = new ServerSocket(0, 1, loopback);
+             Socket parent = new Socket(loopback, listener.getLocalPort());
+             Socket child = listener.accept();
+             SideEffects.CleanupChannel channel = new SideEffects.CleanupChannel(
+                     parent.getOutputStream(), parent.getInputStream(), 500)) {
+            child.shutdownOutput();
+            IOException error = assertThrows(IOException.class,
+                    () -> channel.exchange("mute com.miHoYo.hkrpg", 500));
+            assertTrue(error.getMessage(), error.getMessage().contains("EOF"));
+            assertEquals(0, child.getInputStream().available());
+        }
     }
 }

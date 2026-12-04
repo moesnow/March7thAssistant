@@ -255,7 +255,8 @@ def _report_device_disconnect(bridge, error):
 
 
 class _AppSession:
-    _AUDIO_TIMEOUT = 7
+    # 覆盖设备端善后进程首次冷启动就绪（3s）+ 静音执行（5s）与余量，避免服务端未返回前客户端先拆连接。
+    _AUDIO_TIMEOUT = 10
 
     def __init__(self, client, bridge):
         self.client = client
@@ -447,10 +448,12 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 if isinstance(keep_awake_result, dict) and keep_awake_result.get("keep_awake"):
                     log.debug(f"已开启设备端防息屏保活：{keep_awake_result['keep_awake']}")
             except AdbError as error:
+                if error.code in {"disconnected", "invalid_response"}:
+                    raise
                 log.warning(f"未能保持系统唤醒：{error}")
         else:
             log.warning("设备端服务不支持保持系统唤醒")
-        # 关闭时也发一次，让设备端修复旧版本留下的静音记录。静音失败不影响任务。
+        # 关闭时也发一次，让设备端修复旧版本留下的静音记录。静音失败不影响任务，但传输已断连时立即中止。
         try:
             result = session.set_game_mute(get_adb_game_client(cfg).package, mute_game)
             if mute_game:
@@ -458,6 +461,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             elif result["original_mode"] == "ignore":
                 log.warning("系统设置里游戏的声音已被关闭，小助手不会改动它")
         except AdbError as error:
+            if error.code in {"disconnected", "invalid_response"}:
+                raise
             log.warning(f"未能设置游戏静音：{error}")
         started = time.monotonic()
         startup_deadline = started + min(cfg.start_game_timeout * 60, 600)

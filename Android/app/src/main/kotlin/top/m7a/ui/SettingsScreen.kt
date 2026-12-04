@@ -218,7 +218,18 @@ internal fun SettingsScreen(
             SettingRow(
                 tr(R.string.settings_battery),
                 icon = M7Icons.Battery,
-                summary = tr(R.string.settings_battery_summary),
+                iconTone = when (device.ignoringBatteryOptimizations) {
+                    true -> Tone.SUCCESS
+                    false -> Tone.WARNING
+                    null -> Tone.ACTIVE
+                },
+                summary = tr(
+                    when (device.ignoringBatteryOptimizations) {
+                        true -> R.string.settings_battery_on
+                        false -> R.string.settings_battery_off
+                        null -> R.string.settings_battery_summary
+                    }
+                ),
                 onClick = actions.openAppSettings,
             )
         }

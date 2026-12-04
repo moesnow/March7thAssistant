@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import android.view.KeyEvent
@@ -74,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private var demoMode = false
     private var demoHonorPrompt by mutableStateOf(false)
     private var notificationsAllowed by mutableStateOf(true)
+    private var ignoringBatteryOptimizations by mutableStateOf<Boolean?>(null)
     private var telemetryEnabled by mutableStateOf(true)
     private var preparingShizukuInstall = false
     private var packingFeedback by mutableStateOf(false)
@@ -127,7 +129,7 @@ class MainActivity : ComponentActivity() {
             val lastRun by controller.lastRun.collectAsStateWithLifecycle()
             val report by reporter.state.collectAsStateWithLifecycle()
             val reportHistory by reporter.history.collectAsStateWithLifecycle()
-            val device = remember(notificationsAllowed) {
+            val device = remember(notificationsAllowed, ignoringBatteryOptimizations) {
                 DeviceInfo(
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
                     release = demo?.release ?: Build.VERSION.RELEASE,
@@ -135,6 +137,7 @@ class MainActivity : ComponentActivity() {
                     honor = demo?.honor ?: isHonorDevice(),
                     notificationsAllowed = notificationsAllowed,
                     version = demo?.installedVersion ?: BuildConfig.VERSION_NAME,
+                    ignoringBatteryOptimizations = if (demo != null) null else ignoringBatteryOptimizations,
                 )
             }
             val evernight = appearance.evernightActive
@@ -199,6 +202,7 @@ class MainActivity : ComponentActivity() {
         controller.refreshPermission()
         controller.recover()
         refreshNotifications()
+        refreshBatteryOptimization()
     }
 
     private fun actions() = AppActions(
@@ -262,6 +266,12 @@ class MainActivity : ComponentActivity() {
     private fun refreshNotifications() {
         notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun refreshBatteryOptimization() {
+        ignoringBatteryOptimizations = runCatching {
+            getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        }.getOrNull()
     }
 
     private fun installShizuku() {

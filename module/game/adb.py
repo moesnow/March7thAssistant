@@ -780,12 +780,15 @@ class AdbGameController(GameControllerBase):
                       self._frame_seq + 1 if fresh else self._frame_seq)
         params = {} if self._input_ns is None or not after_input else {"after_ns": self._input_ns}
         timeout_ms = 1000
+        rpc_timeout = 4.0
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False
-            params["timeout"] = min(4, remaining)
+            rpc_timeout = min(4.0, remaining)
+            params["timeout"] = rpc_timeout
             timeout_ms = min(1000, max(1, int(remaining * 1000)))
+        started = time.monotonic()
         try:
             header, payload = self._call("frame", min_seq=min_seq, timeout_ms=timeout_ms,
                                          crop=list(pixels), encoding="rgb", **params)
@@ -808,6 +811,14 @@ class AdbGameController(GameControllerBase):
                 raise AdbError("invalid_response", tr("ADB 设备端服务返回了无效的帧"))
             if not comparable or image_ns <= self._input_ns:
                 raise AdbError("invalid_response", tr("ADB 设备端服务返回了输入前的帧"), frame_only=True)
+        now = time.monotonic()
+        elapsed = now - started
+        if elapsed > rpc_timeout:
+            # 进程经历过冻结或长时停顿才读回已缓冲的旧帧，放弃本帧由下次循环重新核对状态并取新图。
+            self.log_warning(f"ADB 虚拟屏取帧耗时异常（{elapsed:.1f}s > {rpc_timeout:.1f}s），已丢弃可能过期的画面")
+            return False
+        if deadline is not None and now >= deadline:
+            return False
         return seq, Image.frombytes("RGB", pixels[2:], bytes(payload))
 
     def _capture_emulator(self, pixels):

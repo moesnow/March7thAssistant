@@ -1467,3 +1467,164 @@ def test_legacy_service_without_auto_wake_feature_never_sends_wake(adb, s1):
         controller.send_input("tap", x=10, y=20)
     assert raised.value.code == "device_asleep"
     assert not any(r["cmd"] == "wake" for r in s1.requests)
+
+
+def test_service_client_drains_buffered_reply_after_freeze_without_closing(monkeypatch):
+    from threading import Event
+
+    replied = Event()
+
+    class SignalingHandler(Handler):
+        def handle(self):
+            with self.request.makefile("rb") as reader:
+                while prefix := reader.read(8):
+                    header_len, payload_len = struct.unpack(">II", prefix)
+                    request = json.loads(reader.read(header_len))
+                    self.server.requests.append(request)
+                    fields, payload = self.server.reply(request)
+                    header = json.dumps(dict(id=request["id"], ok="error" not in fields, **fields)).encode()
+                    self.request.sendall(struct.pack(">II", len(header), len(payload)) + header + payload)
+                    if request["cmd"] == "status":
+                        replied.set()
+
+    with FakeS1() as server:
+        server.RequestHandlerClass = SignalingHandler
+        thread = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        client = None
+        try:
+            client = transport.ServiceClient(server.server_address[1], server.token)
+            # 模拟客户端在等待 status 回包时被系统冻结 288 秒，期间服务端已把完整响应写入回环缓冲。
+            mono = 100.0
+            wall = 1000.0
+            real_recv_into = client._socket.recv_into
+            jumped = False
+
+            class JumpingSocket:
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+                def recv_into(self, buffer, *args, **kwargs):
+                    nonlocal mono, wall, jumped
+                    if not jumped:
+                        assert replied.wait(timeout=2)
+                        count = real_recv_into(buffer, *args, **kwargs)
+                        jumped = True
+                        mono += 288.0
+                        wall += 288.0
+                        return count
+                    return real_recv_into(buffer, *args, **kwargs)
+
+            client._socket = JumpingSocket(client._socket)
+            monkeypatch.setattr(transport.time, "monotonic", lambda: mono)
+            monkeypatch.setattr(transport.time, "time", lambda: wall)
+
+            response, payload = client.request("status", timeout=7)
+            assert response["ok"] is True
+            assert payload == b""
+            assert not client.closed
+
+            # 连接仍保持健康，可继续完成后续请求。
+            replied.clear()
+            again, _ = client.request("status", timeout=7)
+            assert again["ok"] is True
+        finally:
+            if client is not None:
+                client.close()
+            server.shutdown()
+            thread.join(timeout=2)
+
+
+def test_service_client_timeout_includes_dual_clock_timing_and_closed_reason(s1, monkeypatch):
+    import socket
+
+    s1_sock, peer_sock = socket.socketpair()
+    try:
+        client = object.__new__(transport.ServiceClient)
+        client._id = 0
+        client._disconnect_reason = None
+        client._socket = s1_sock
+
+        # 场景 1：超过 deadline 且内核缓冲区无数据 -> 立即非阻塞超时，并附带双时钟耗时。
+        mono_values = iter([10.0, 298.0, 298.0])
+        wall_values = iter([1000.0, 1288.0])
+        monkeypatch.setattr(transport.time, "monotonic", lambda: next(mono_values))
+        monkeypatch.setattr(transport.time, "time", lambda: next(wall_values))
+
+        with pytest.raises(transport.AdbError) as first_error:
+            client.request("mute", timeout=7, package="com.miHoYo.hkrpg", on=True)
+        assert first_error.value.code == "disconnected"
+        message = str(first_error.value)
+        assert "mute/receive" in message
+        assert "deadline exceeded" in message
+        assert "timeout=7.0s, mono=288.0s, wall=288.0s" in message
+        assert client.closed
+
+        # 场景 2：连接已关闭后再次请求不再报 Bad file descriptor，而是保留原始断连原因。
+        with pytest.raises(transport.AdbError) as second_error:
+            client.request("watchdog", package="com.miHoYo.hkrpg")
+        assert second_error.value.code == "disconnected"
+        second_message = str(second_error.value)
+        assert "watchdog/closed" in second_message
+        assert "mute/receive" in second_message
+        assert "Bad file descriptor" not in second_message
+    finally:
+        s1_sock.close()
+        peer_sock.close()
+
+
+def test_service_client_recv_timeout_reports_dual_clock_timing(monkeypatch):
+    import socket
+
+    s1_sock, peer_sock = socket.socketpair()
+    try:
+        client = object.__new__(transport.ServiceClient)
+        client._id = 0
+        client._disconnect_reason = None
+        client._socket = s1_sock
+
+        mono_values = iter([10.0, 10.0, 10.1])
+        wall_values = iter([1000.0, 1288.0])
+        monkeypatch.setattr(transport.time, "monotonic", lambda: next(mono_values))
+        monkeypatch.setattr(transport.time, "time", lambda: next(wall_values))
+
+        with pytest.raises(transport.AdbError) as raised:
+            client.request("mute", timeout=0.05)
+        assert raised.value.code == "disconnected"
+        message = str(raised.value)
+        assert "mute/receive" in message
+        assert "timed out" in message
+        assert "timeout=0.1s, mono=0.1s, wall=288.0s" in message
+    finally:
+        s1_sock.close()
+        peer_sock.close()
+
+
+def test_capture_virtual_discards_stale_frame_after_overdue_freeze(adb, s1, monkeypatch):
+    controller, _ = adb
+    controller.start_game_process()
+    now = 50.0
+    monkeypatch.setattr(backend.time, "monotonic", lambda: now)
+    original_call = controller._call
+    stalled_once = True
+
+    def call_with_freeze(cmd, **params):
+        nonlocal now, stalled_once
+        result = original_call(cmd, **params)
+        if cmd == "frame" and stalled_once:
+            stalled_once = False
+            now += 12.0
+        return result
+
+    monkeypatch.setattr(controller, "_call", call_with_freeze)
+    # 首次取帧跨越 rpc_timeout（冻结后排空读回旧帧）：丢弃旧帧，连接保持可用。
+    assert controller.capture_frame() is False
+    assert controller.frame_sequence == 0
+
+    # 下一轮恢复正常时取到最新帧。
+    captured = controller.capture_frame()
+    assert captured
+    assert controller.frame_sequence == s1.sequence

@@ -11,6 +11,7 @@ import org.march7th.deviceservice.protocol.Protocol;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -35,6 +36,7 @@ final class SideEffects {
     private static final long WAKE_POLL_INTERVAL_MS = 100;
     // PowerManager.USER_ACTIVITY_FLAG_NO_CHANGE_LIGHTS 是隐藏常量。
     private static final int USER_ACTIVITY_FLAG_NO_CHANGE_LIGHTS = 1;
+    private static final long CLEANUP_READY_TIMEOUT_MS = 3000;
     private static final long CLEANUP_ACK_TIMEOUT_MS = 2000;
     private static final long CLEANUP_MUTE_TIMEOUT_MS = 5000;
 
@@ -722,11 +724,7 @@ final class SideEffects {
             wakePolicy.reset();
             closeCleanupInput();
             if (cleanup != null) {
-                try {
-                    cleanup.process.waitFor(CLEANUP_MUTE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-                } catch (InterruptedException error) {
-                    Thread.currentThread().interrupt();
-                }
+                cleanup.waitForExit(CLEANUP_MUTE_TIMEOUT_MS);
             }
             cleanup = null;
         }
@@ -802,57 +800,94 @@ final class SideEffects {
         return new CleanupChannel(builder.start());
     }
 
-    private static final class CleanupChannel implements AutoCloseable {
+    static final class CleanupChannel implements AutoCloseable {
         private final Process process;
         private final OutputStream input;
         private final BufferedReader output;
+        private final long readyTimeoutMs;
         private boolean ready;
 
         CleanupChannel(Process process) {
+            this(process, process.getOutputStream(), process.getInputStream(), CLEANUP_READY_TIMEOUT_MS);
+        }
+
+        CleanupChannel(OutputStream input, InputStream output, long readyTimeoutMs) {
+            this(null, input, output, readyTimeoutMs);
+        }
+
+        private CleanupChannel(Process process, OutputStream input, InputStream output, long readyTimeoutMs) {
             this.process = process;
-            input = process.getOutputStream();
-            output = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+            this.input = input;
+            this.output = new BufferedReader(new InputStreamReader(output, StandardCharsets.UTF_8));
+            this.readyTimeoutMs = readyTimeoutMs;
         }
 
         String exchange(String line, long timeoutMs) throws IOException, CommandException {
             if (line.length() > 1024) {
                 throw new IOException("cleanup record is too long");
             }
-            boolean waitForReady = !ready;
-            FutureTask<String> exchange = new FutureTask<>(() -> {
+            String action = line.split(" ", 2)[0];
+            if (!ready) {
                 // 持锁前不发送任何恢复记录。迟启动的孤儿子进程只会读到 EOF。
-                if (waitForReady && !Cleanup.READY.equals(output.readLine())) {
-                    throw new IOException("cleanup did not acquire the handoff lock");
+                String banner = awaitStep("ready", readyTimeoutMs, output::readLine);
+                if (!Cleanup.READY.equals(banner)) {
+                    throw new IOException("cleanup did not acquire the handoff lock ("
+                            + (banner == null ? "EOF" : banner) + ")");
                 }
+                ready = true;
+            }
+            String reply = awaitStep("reply(" + action + ")", timeoutMs, () -> {
                 input.write((line + "\n").getBytes(StandardCharsets.UTF_8));
                 input.flush();
                 return output.readLine();
             });
-            Thread worker = new Thread(exchange, "m7a-cleanup-ack");
+            String success = Cleanup.OK + line;
+            String failure = Cleanup.FAILED + line + " ";
+            if (success.equals(reply)) {
+                return "";
+            }
+            if (reply != null && reply.startsWith(success + " ")) {
+                return reply.substring(success.length() + 1);
+            }
+            if (reply != null && reply.startsWith(failure)) {
+                throw new CommandException(Protocol.E_UNSUPPORTED, reply.substring(failure.length()));
+            }
+            throw new IOException("cleanup did not acknowledge " + action + " ("
+                    + (reply == null ? "EOF" : reply) + ")");
+        }
+
+        private interface Step {
+            String run() throws IOException;
+        }
+
+        private String awaitStep(String stage, long timeoutMs, Step step) throws IOException {
+            FutureTask<String> task = new FutureTask<>(step::run);
+            Thread worker = new Thread(task, "m7a-cleanup-ack");
             worker.setDaemon(true);
             worker.start();
             try {
-                String reply = exchange.get(timeoutMs, TimeUnit.MILLISECONDS);
-                String success = Cleanup.OK + line;
-                String failure = Cleanup.FAILED + line + " ";
-                if (success.equals(reply)) {
-                    ready = true;
-                    return "";
-                }
-                if (reply != null && reply.startsWith(success + " ")) {
-                    ready = true;
-                    return reply.substring(success.length() + 1);
-                }
-                if (reply != null && reply.startsWith(failure)) {
-                    ready = true;
-                    throw new CommandException(Protocol.E_UNSUPPORTED, reply.substring(failure.length()));
-                }
-                throw new IOException("cleanup did not acknowledge the record");
+                return task.get(timeoutMs, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
+                task.cancel(true);
                 Thread.currentThread().interrupt();
-                throw new IOException("cleanup acknowledgement interrupted", e);
-            } catch (ExecutionException | TimeoutException e) {
-                throw new IOException("cleanup acknowledgement failed", e);
+                throw new IOException("cleanup " + stage + " interrupted", e);
+            } catch (TimeoutException e) {
+                task.cancel(true);
+                throw new IOException("cleanup " + stage + " timed out after " + timeoutMs + " ms", e);
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                throw new IOException("cleanup " + stage + " failed: " + Logger.describe(cause), cause);
+            }
+        }
+
+        void waitForExit(long timeoutMs) {
+            if (process == null) {
+                return;
+            }
+            try {
+                process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
             }
         }
 
