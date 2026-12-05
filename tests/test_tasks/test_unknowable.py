@@ -2854,6 +2854,102 @@ def test_scepter_replacement_chooses_worst_owned_tags_and_confirms_once(runtime,
     assert state['confirmed']
 
 
+def test_replacement_selected_and_focused_distinguish_mint_and_gold_borders():
+    import numpy as np
+
+    image = Image.new("RGB", (1920, 1080), (20, 20, 20))
+    pixels = np.asarray(image).copy()
+    # 0 号槽位绿色替换边框，1 号槽位金色详情括号，2 号槽位无高亮。
+    pixels[532-40:532+40, 80:95] = (90, 235, 200)
+    pixels[669-40:669+40, 80:95] = (235, 175, 45)
+    frame = ui.Frame(Image.fromarray(pixels))
+    assert [ui.replacement_selected(frame, i) for i in range(3)] == [True, False, False]
+    assert [ui.replacement_focused(frame, i) for i in range(3)] == [False, True, False]
+
+
+@pytest.mark.parametrize("locked_index", [0, 1])
+def test_scepter_replacement_confirms_locked_target_when_other_rows_only_focus(runtime, monkeypatch, locked_index):
+    module, _, _, _, _ = runtime
+    task = module.UnknowableDomain()
+    state = dict(focused=None, selected=locked_index, confirmed=False)
+
+    def observe():
+        if state['confirmed']:
+            return SimpleNamespace(page='field')
+        shown = locked_index if state['focused'] is None else state['focused']
+        return SimpleNamespace(
+            page='scepter_replace', focused=state['focused'], selected=state['selected'],
+            texts=lambda area: (ui.Label(f'旧权杖{shown}', (1450, 490)),),
+            light_button=lambda area: True,
+            find=lambda *args, **kwargs: ui.Label('确认', (1184, 979)) if '确认' in args else ui.Label('放弃', (794, 980)),
+        )
+
+    def click(frame, point):
+        if point[0] == 230:
+            state['focused'] = (532, 669, 807).index(point[1])
+        else:
+            assert point == (1184, 979)
+            assert state['selected'] == locked_index
+            state['confirmed'] = True
+
+    task._click = Mock(side_effect=click)
+    task._observe = observe
+    monkeypatch.setattr(ui, 'replacement_selected', lambda frame, index: frame.selected == index)
+    monkeypatch.setattr(ui, 'replacement_focused', lambda frame, index: frame.focused == index)
+    monkeypatch.setattr(ui, 'green_tag_rank', lambda frame, area, tendency: (0, 0))
+    assert task._replace_scepter(observe()).page == 'field'
+    assert state['confirmed']
+
+
+def test_scepter_replacement_abandons_when_no_slot_can_be_selected(runtime, monkeypatch):
+    module, _, _, _, _ = runtime
+    task = module.UnknowableDomain()
+    state = dict(focused=None, abandoned=False)
+
+    def observe():
+        if state['abandoned']:
+            return SimpleNamespace(page='field')
+        return SimpleNamespace(
+            page='scepter_replace', focused=state['focused'],
+            texts=lambda area: (ui.Label('旧权杖', (1450, 490)),),
+            light_button=lambda area: False,
+            find=lambda *args, **kwargs: ui.Label('放弃', (794, 980)) if '放弃' in args else None,
+        )
+
+    def click(frame, point):
+        if point[0] == 230:
+            state['focused'] = (532, 669, 807).index(point[1])
+        else:
+            assert point == (794, 980)
+            state['abandoned'] = True
+
+    task._click = Mock(side_effect=click)
+    task._observe = observe
+    monkeypatch.setattr(ui, 'replacement_selected', lambda frame, index: False)
+    monkeypatch.setattr(ui, 'replacement_focused', lambda frame, index: frame.focused == index)
+    assert task._replace_scepter(observe()).page == 'field'
+    assert state['abandoned']
+
+
+def test_restart_abandons_scepter_replace_instead_of_looping_esc(runtime):
+    module, _, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    scepter_replace = ui.Frame(auto.screenshot, [
+        ui.Label("替换权杖", (961, 82)),
+        ui.Label("放弃", (794, 980)),
+        ui.Label("确认", (1184, 979)),
+    ])
+    field = ui.Frame(auto.screenshot, [ui.Label("(5/8)第二位面-区域-战斗", (170, 28))])
+    exit_menu = ui.Frame(auto.screenshot, [ui.Label("结束并结算", (1200, 900))])
+    home = ui.Frame(auto.screenshot, [ui.Label("不可知域", (153, 80)), ui.Label("谁人的陵寝", (1180, 518))])
+    observed = iter([scepter_replace, field, exit_menu, home])
+    task._observe = Mock(side_effect=lambda: next(observed))
+    task._enter = Mock()
+    task._restart()
+    assert [call.args[0][0] for call in auto.click_element_with_pos.call_args_list] == [(794, 980), (1200, 900)]
+    auto.press_key.assert_called_once_with("esc", wait_time=.12)
+
+
 def test_rest_workbench_approaches_before_searching_for_nearby_text(runtime):
     module, _, _, _, auto = runtime
     task = module.UnknowableDomain()
