@@ -356,21 +356,76 @@ class TestServerChanNotifier:
         logger = MagicMock()
         with pytest.raises(ValueError, match="Sendkey"):
             ServerChanNotifier({}, logger)
+        with pytest.raises(ValueError, match="Sendkey"):
+            ServerChanNotifier({"sendkey": "   "}, logger)
 
     def test_turbo_url(self):
         from module.notification.serverchan3 import ServerChanNotifier
         logger = MagicMock()
-        n = ServerChanNotifier({"sendkey": "SCT12345"}, logger)
-        # sctp format
-        n2 = ServerChanNotifier({"sendkey": "sctp12345t"}, logger)
-        assert "12345.push.ft07.com" in n2.sendkey or True  # URL构建在send中
+        n = ServerChanNotifier({"sendkey": "  SCT12345TAbCdEf  "}, logger)
+        with patch("module.notification.serverchan3.requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"code": 0}
+            n.send("标题", "内容")
+        assert mock_post.call_args.args[0] == "https://sctapi.ftqq.com/SCT12345TAbCdEf.send"
+        assert mock_post.call_args.kwargs["json"] == {"title": "标题", "desp": "内容"}
+        assert mock_post.call_args.kwargs["headers"] == {"Content-Type": "application/json;charset=utf-8"}
+
+    def test_sc3_url(self):
+        from module.notification.serverchan3 import ServerChanNotifier
+        logger = MagicMock()
+        n = ServerChanNotifier({"sendkey": "  sctp12345tAbCdEf  "}, logger)
+        with patch("module.notification.serverchan3.requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"code": 0}
+            n.send("标题", "内容")
+        assert mock_post.call_args.args[0] == "https://12345.push.ft07.com/send/sctp12345tAbCdEf.send"
+        assert mock_post.call_args.kwargs["json"] == {"title": "标题", "desp": "内容"}
+
+    def test_max_url_preserves_case(self):
+        from module.notification.serverchan3 import ServerChanNotifier
+        logger = MagicMock()
+        key = "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx"
+        n = ServerChanNotifier({"sendkey": f"  {key}  "}, logger)
+        with patch("module.notification.serverchan3.requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"code": 0}
+            n.send("标题", "内容")
+        assert mock_post.call_args.args[0] == f"https://12345.max.ft07.com/{key}.send"
+        assert mock_post.call_args.kwargs["json"] == {"title": "标题", "desp": "内容"}
+        assert mock_post.call_args.kwargs["headers"] == {"Content-Type": "application/json;charset=utf-8"}
+
+    def test_max_prefix_is_case_sensitive_and_supports_20_digit_uid(self):
+        from module.notification.serverchan3 import build_serverchan_url
+        key_20 = "scx-12345678901234567890-AbCdEf"
+        assert build_serverchan_url(key_20) == f"https://12345678901234567890.max.ft07.com/{key_20}.send"
+        assert build_serverchan_url("SCX-12345-AbCdEf") == "https://sctapi.ftqq.com/SCX-12345-AbCdEf.send"
+
+    @pytest.mark.parametrize("bad_key", [
+        "scx-0-abc",
+        "scx-01-abc",
+        "scx-abc-def",
+        "scx-1-",
+        "scx-1",
+        "scx-123456789012345678901-abc",
+    ])
+    def test_invalid_max_format_raises_without_fallback_or_leak(self, bad_key):
+        from module.notification.serverchan3 import ServerChanNotifier
+        logger = MagicMock()
+        n = ServerChanNotifier({"sendkey": bad_key}, logger)
+        with patch("module.notification.serverchan3.requests.post") as mock_post:
+            with pytest.raises(ValueError, match="Invalid sendkey") as exc_info:
+                n.send("title", "content")
+        mock_post.assert_not_called()
+        assert bad_key not in str(exc_info.value)
 
     def test_invalid_sctp_format_raises(self):
         from module.notification.serverchan3 import ServerChanNotifier
         logger = MagicMock()
-        n = ServerChanNotifier({"sendkey": "sctp_no_t"}, logger)
-        with pytest.raises(ValueError, match="Invalid sendkey"):
-            n.send("title", "content")
+        bad_key = "sctp_no_t"
+        n = ServerChanNotifier({"sendkey": bad_key}, logger)
+        with patch("module.notification.serverchan3.requests.post") as mock_post:
+            with pytest.raises(ValueError, match="Invalid sendkey") as exc_info:
+                n.send("title", "content")
+        mock_post.assert_not_called()
+        assert bad_key not in str(exc_info.value)
 
 
 class TestMeoWNotifier:
@@ -873,19 +928,64 @@ class TestServerChanTurboNotifier:
         logger = MagicMock()
         with pytest.raises(ValueError, match="Sctkey"):
             ServerChanTurboNotifier({}, logger)
+        with pytest.raises(ValueError, match="Sctkey"):
+            ServerChanTurboNotifier({"sctkey": "   "}, logger)
 
     def test_send_posts_form(self):
         from module.notification.serverchanturbo import ServerChanTurboNotifier
         logger = MagicMock()
-        n = ServerChanTurboNotifier({"sctkey": "SCT1", "openid": "openid1"}, logger)
+        n = ServerChanTurboNotifier({"sctkey": "  SCT12345TAbCdEf  ", "openid": "openid1"}, logger)
         with patch("module.notification.serverchanturbo.requests.post") as mock_post:
             mock_post.return_value.json.return_value = {"code": 0}
             n.send("标题", "内容")
-        assert mock_post.call_args.args[0] == "https://sctapi.ftqq.com/SCT1.send"
+        assert mock_post.call_args.args[0] == "https://sctapi.ftqq.com/SCT12345TAbCdEf.send"
         data = mock_post.call_args.kwargs["data"]
         assert data["text"] == "标题"
         assert data["desp"] == "内容"
         assert data["openid"] == "openid1"
+
+    def test_send_routes_max_key(self):
+        from module.notification.serverchanturbo import ServerChanTurboNotifier
+        logger = MagicMock()
+        key = "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx"
+        n = ServerChanTurboNotifier({"sctkey": f" {key} "}, logger)
+        with patch("module.notification.serverchanturbo.requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"code": 0}
+            n.send("标题", "内容")
+        assert mock_post.call_args.args[0] == f"https://12345.max.ft07.com/{key}.send"
+        data = mock_post.call_args.kwargs["data"]
+        assert data["text"] == "标题"
+        assert data["desp"] == "内容"
+
+    def test_send_routes_sc3_key(self):
+        from module.notification.serverchanturbo import ServerChanTurboNotifier
+        logger = MagicMock()
+        key = "sctp12345tAbCdEf"
+        n = ServerChanTurboNotifier({"sctkey": f" {key} "}, logger)
+        with patch("module.notification.serverchanturbo.requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"code": 0}
+            n.send("标题", "内容")
+        assert mock_post.call_args.args[0] == f"https://12345.push.ft07.com/send/{key}.send"
+        data = mock_post.call_args.kwargs["data"]
+        assert data["title"] == "标题"
+        assert data["desp"] == "内容"
+
+    @pytest.mark.parametrize("bad_key", [
+        "scx-0-abc",
+        "scx-abc-def",
+        "scx-1-",
+        "scx-1",
+        "sctp_no_t",
+    ])
+    def test_invalid_prefixed_key_raises_without_fallback_or_leak(self, bad_key):
+        from module.notification.serverchanturbo import ServerChanTurboNotifier
+        logger = MagicMock()
+        n = ServerChanTurboNotifier({"sctkey": bad_key}, logger)
+        with patch("module.notification.serverchanturbo.requests.post") as mock_post:
+            with pytest.raises(ValueError, match="Invalid sendkey") as exc_info:
+                n.send("标题", "内容")
+        mock_post.assert_not_called()
+        assert bad_key not in str(exc_info.value)
 
 
 class TestCustomNotifier:
