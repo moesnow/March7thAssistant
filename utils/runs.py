@@ -45,6 +45,9 @@ STATUS_STOPPED = "stopped"          # 收到停止指令后结束
 STATUS_INTERRUPTED = "interrupted"  # Ctrl+C
 STATUS_ABORTED = "aborted"          # 仅在读取时推断：记录仍为运行中，但进程已不在（窗口被关闭或进程被结束）
 
+# 未显式登记失败原因时，只采用临近收尾的错误日志，避免回填早已恢复的开局错误。
+LAST_ERROR_MAX_AGE_SECONDS = 5 * 60
+
 REASON_FIRST_RUN_REQUIRED = "first_run_required"
 REASON_BUSY = "busy"
 
@@ -509,8 +512,9 @@ class RunSession:
         self.lock_held = False
         self.account_prepared = False
         self.print_json = False
-        # 最后一条错误日志：任务失败但调用方没有显式登记错误时，写入运行记录的 error
+        # 最后一条错误日志及其记录时间：任务失败但调用方没有显式登记错误时，仅采用近期错误
         self.last_error = None
+        self.last_error_at = None
 
     @classmethod
     def begin(cls, *, run_id=None, task=None, workflow=None, workflow_step_path=None,
@@ -617,6 +621,7 @@ class RunSession:
             def emit(self, record):
                 try:
                     session.last_error = _ANSI_RE.sub("", record.getMessage())
+                    session.last_error_at = time.monotonic()
                 except Exception:
                     pass
 
@@ -670,8 +675,10 @@ class RunSession:
         status, reason = _status_for_exit_code(exit_code)
         status = self._pending.get("status", status)
         error = self._pending.get("error")
-        if error is None and status != STATUS_SUCCESS:
-            error = self.last_error
+        if error is None and status != STATUS_SUCCESS and self.last_error is not None:
+            if (self.last_error_at is None or
+                    time.monotonic() - self.last_error_at <= LAST_ERROR_MAX_AGE_SECONDS):
+                error = self.last_error
         self.record.update({
             "phase": "finish",
             "detail": None,
