@@ -65,6 +65,8 @@ class CollectionRun:
             owner._key('esc')
             frame = owner._wait(lambda f: f.page == 'home', 15)
         frame = owner._open_home(frame)
+        if frame.page == 'home' and frame.home_mode != '庸众集':
+            frame = owner._ensure_tomb_unlocked(frame, resume_only=resume_only, wait_for_tomb=True)
         if frame.page == 'home' and frame.home_mode == '分形档案':
             frame = owner._text_action(frame, '庸众集', lambda f: f.page == 'home' and f.home_mode == '庸众集',
                                        '未能切换到庸众集', area=(1550, 860, 1910, 1040), contains=True, seconds=20)
@@ -174,7 +176,8 @@ class CollectionRun:
                         break
                     owner._reset_match()
                     needs_entry = True
-                except (domain.UnknowableStoryRequired, domain.UnknowableReviewRequired, domain.UnknowableTimeout,
+                except (domain.UnknowableStoryRequired, domain.UnknowableTombLocked,
+                        domain.UnknowableReviewRequired, domain.UnknowableTimeout,
                         domain.GameWindowLost, domain.InputInterrupted):
                     raise
                 except Exception as exc:
@@ -204,6 +207,10 @@ class CollectionRun:
                                     unknowable_collection_done=list(ui.COLLECTION_LEVELS))
             domain.log.info('庸众集六个关卡均已确认打勾，任务完成')
             return True
+        except domain.UnknowableStoryRequired as exc:
+            raise owner._terminal(exc, domain.UnknowableStoryRequired) from exc
+        except domain.UnknowableTombLocked as exc:
+            raise owner._terminal(exc, domain.UnknowableTombLocked) from exc
         except domain.UnknowableTimeout as exc:
             raise owner._terminal(exc, domain.UnknowableTimeout) from exc
         finally:

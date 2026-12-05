@@ -44,6 +44,11 @@ class UnknowableStoryRequired(UnknowableUnavailable):
     notification_message = "不可知域已停止：请手动完成「混沌涟漪」后再运行。"
 
 
+class UnknowableTombLocked(UnknowableUnavailable):
+    reason = "unknowable_tomb_locked"
+    notification_message = "不可知域已停止：主界面尚未解锁「谁人的陵寝」，请先手动通关前置剧情关卡后再运行。"
+
+
 class UnknowableDomain:
     @staticmethod
     def game_screen_ready():
@@ -349,7 +354,7 @@ class UnknowableDomain:
                     if self.completed < count:
                         self._reset_match()
                         needs_entry = True
-                except (UnknowableStoryRequired, UnknowableReviewRequired, UnknowableTimeout,
+                except (UnknowableStoryRequired, UnknowableTombLocked, UnknowableReviewRequired, UnknowableTimeout,
                         GameWindowLost, InputInterrupted):
                     raise
                 except Exception as exc:
@@ -380,6 +385,8 @@ class UnknowableDomain:
             return True
         except UnknowableStoryRequired as exc:
             raise self._terminal(exc, UnknowableStoryRequired) from exc
+        except UnknowableTombLocked as exc:
+            raise self._terminal(exc, UnknowableTombLocked) from exc
         except UnknowableTimeout as exc:
             raise self._terminal(exc, UnknowableTimeout) from exc
         finally:
@@ -552,6 +559,64 @@ class UnknowableDomain:
                                      lambda f: f.page == "home", "进入不可知域失败", seconds=20)
         return frame
 
+    def _tomb_locked_error(self, frame, *, resume_only=False):
+        chapters = "、".join(ui.FRACTAL_STORY_LEVELS)
+        in_progress = frame.has("进行中", area=(300, 150, 1700, 950))
+        if resume_only:
+            reason = f"「{ui.TOMB_LEVEL}」与「庸众集」均尚未解锁" if self.mode == "庸众集" else f"暂离重进仅支持「{ui.TOMB_LEVEL}」"
+            return UnknowableTombLocked(
+                f"暂离后回到不可知域主界面，未检测到「{ui.TOMB_LEVEL}」（该关卡尚未解锁），"
+                f"{reason}，无法自动继续前置剧情关卡（{chapters}）的进度。"
+                f"请先在游戏内手动点击主界面「进行中」关卡的「继续进度」完成当前对局，"
+                f"并手动通关前置剧情关卡解锁「{ui.TOMB_LEVEL}」后再运行；"
+                f"若希望继续辅助当前剧情关卡，请手动继续进度进入区域后再使用「中途接管」（unknowabletemp），"
+                f"遇到剧情或暂离回主界面时需人工处理")
+        if self.mode == "庸众集":
+            return UnknowableTombLocked(
+                f"在不可知域主界面未检测到「{ui.TOMB_LEVEL}」（该关卡尚未解锁），「庸众集」也尚未解锁。"
+                f"请先在游戏内手动通关前置剧情关卡（{chapters}），解锁并完成「{ui.TOMB_LEVEL}」及后续「混沌涟漪」剧情，"
+                f"开启「庸众集」后再运行不可知域任务")
+        if in_progress:
+            return UnknowableTombLocked(
+                f"在不可知域主界面未检测到「{ui.TOMB_LEVEL}」（该关卡尚未解锁），前置剧情关卡（{chapters}）尚未适配，无法自动进入或继续。"
+                f"主界面存在「进行中」的剧情关卡进度，请先在游戏内手动点击该关卡继续并通关前置剧情关卡，"
+                f"解锁「{ui.TOMB_LEVEL}」后再运行；"
+                f"若希望辅助当前剧情关卡，请先手动进入关卡区域后再使用「中途接管」（unknowabletemp），"
+                f"遇到剧情或暂离回主界面时需人工处理")
+        return UnknowableTombLocked(
+            f"在不可知域主界面未检测到「{ui.TOMB_LEVEL}」（该关卡尚未解锁），前置剧情关卡（{chapters}）尚未适配，无法自动进入。"
+            f"请先在游戏内手动通关前置剧情关卡解锁「{ui.TOMB_LEVEL}」后再运行不可知域任务；"
+            f"若希望辅助剧情关卡，请先手动进入关卡区域后再使用「中途接管」（unknowabletemp），"
+            f"但遇到剧情或暂离回主界面时需人工处理")
+
+    def _ensure_tomb_unlocked(self, frame, *, resume_only=False, wait_for_tomb=True):
+        """确认主界面已出现「谁人的陵寝」；仅见前置剧情关卡时连续多帧复核后停止。"""
+        def unlocked(current):
+            if current.page != "home" or getattr(current, "home_mode", None) == "庸众集":
+                return True
+            if not hasattr(current, "has"):
+                return True
+            return (current.has(ui.TOMB_LEVEL, area=(300, 150, 1700, 950))
+                    or self.mode == "庸众集" and current.has("庸众集", area=(1550, 860, 1910, 1040), contains=True))
+
+        if unlocked(frame) or not wait_for_tomb and not getattr(frame, "tomb_missing_on_home", False):
+            return frame
+        with self._operation(15):
+            missing_streak = 0
+            while True:
+                if unlocked(frame):
+                    return frame
+                if getattr(frame, "tomb_missing_on_home", False):
+                    missing_streak += 1
+                    if missing_streak >= 3:
+                        raise self._tomb_locked_error(frame, resume_only=resume_only)
+                else:
+                    if not wait_for_tomb:
+                        return frame
+                    missing_streak = 0
+                self._sleep(.4)
+                frame = self._observe()
+
     def _enter(self, *, resume_only=False):
         if self.mode == "庸众集":
             from tasks.weekly.unknowable_collection import CollectionRun
@@ -559,12 +624,17 @@ class UnknowableDomain:
         frame = self._observe()
         if resume_only and frame.page in ("field", "battle", "scepter", "component", "curio", "event", "close", "domain_tutorial"):
             return frame
+        if frame.page in ("setup", "resume") and (getattr(frame, "story_chapter", None) or getattr(frame, "collection_level", None)):
+            self._key("esc")
+            frame = self._wait(lambda f: f.page == "home", 15)
         frame = self._open_home(frame)
         if frame.page == "home" and frame.home_mode == "庸众集":
             frame = self._text_action(frame, "分形档案", lambda f: f.page == "home" and f.home_mode == "分形档案",
                                       "未能切换到分形档案", area=(1550, 860, 1910, 1040), contains=True, seconds=20)
         if frame.page == "home":
-            frame = self._text_action(frame, "谁人的陵寝", lambda f: f.page in ("setup", "resume"),
+            frame = self._ensure_tomb_unlocked(frame, resume_only=resume_only, wait_for_tomb=True)
+        if frame.page == "home":
+            frame = self._text_action(frame, ui.TOMB_LEVEL, lambda f: f.page in ("setup", "resume"),
                                       "无法进入谁人的陵寝", area=(300, 150, 1700, 950))
         if frame.page == "resume":
             self.actual_difficulty = frame.difficulty
@@ -800,6 +870,7 @@ class UnknowableDomain:
                     if self.stage is not None:
                         frame = self._enter(resume_only=True)
                         continue
+                    self._ensure_tomb_unlocked(frame, resume_only=False, wait_for_tomb=False)
                     raise UnknowableError("当前对局已结束，未确认通关")
                 else:
                     if time.monotonic() - unknown_since > 35:
@@ -809,7 +880,7 @@ class UnknowableDomain:
                     continue
                 failures = 0
                 unknown_since = time.monotonic()
-            except (UnknowableStoryRequired, UnknowableReviewRequired, UnknowableTimeout,
+            except (UnknowableStoryRequired, UnknowableTombLocked, UnknowableReviewRequired, UnknowableTimeout,
                     GameWindowLost, InputInterrupted):
                 raise
             except Exception as exc:

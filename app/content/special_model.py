@@ -27,6 +27,7 @@ ROW_TEXT = {"running": "正在运行", "ended": "已结束", "new": "还没运�
 # 运行记录里的停止原因，换成说给用户听的话。
 REASONS = {
     "unknowable_story_required": "要先在游戏里完成「混沌涟漪」",
+    "unknowable_tomb_locked": "要先在游戏里解锁「谁人的陵寝」",
     "unknowable_timeout": "到了单局时限，对局已保留",
     "unknowable_review_required": "开发模式下已停住，对局已保留",
     "unknowable_unavailable": "没能继续，对局已保留",
@@ -34,7 +35,7 @@ REASONS = {
 }
 OUTCOMES = {"success": "已完成", "running": "正在运行", "stopped": "已停止", "interrupted": "已停止", "failed": "没有完成"}
 # 这些原因停下时对局还保留着，下次能接着打，算「已停止」而不是「没完成」。
-PAUSED = {"unknowable_story_required", "unknowable_timeout", "unknowable_review_required"}
+PAUSED = {"unknowable_story_required", "unknowable_tomb_locked", "unknowable_timeout", "unknowable_review_required"}
 
 
 @dataclass(frozen=True)

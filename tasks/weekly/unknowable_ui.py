@@ -16,6 +16,8 @@ FIRST_TEAM = (372, 165)  # PC 预设列表首行标题栏；与队伍名称无�
 TENDENCIES = ("终结技", "持续伤害", "追加攻击", "击破")
 MODES = ("分形档案", "庸众集")
 COLLECTION_LEVELS = ("伟大谎言", "记住他们", "发条世界", "打印真实", "熄灭火焰", "躯壳迁移")
+TOMB_LEVEL = "谁人的陵寝"
+FRACTAL_STORY_LEVELS = ("消逝的帝国", "未来的预演", "冰冷的技术", "知识的中心")
 PLANE_LENGTHS = (4, 8, 6)
 PORTAL_LABELS = ("区域-战斗", "区域-首领", "区域-精英", "区域-遭遇", "区域-事件", "区域-奖励", "区域-休整", "区域-谬误")
 
@@ -274,6 +276,15 @@ class Frame:
             for _, (text, confidence) in result or []:
                 if confidence >= .8 and re.fullmatch(r"难题等级[0-6]", re.sub(r"\s", "", text)):
                     frame.labels += (Label(re.sub(r"\s", "", text), (710, 153)),)
+        if frame.tomb_missing_on_home:
+            # 复杂背景或暗化状态下全图 OCR 可能漏掉「谁人的陵寝」，对同一帧局部复核。
+            area = (1040, 460, 1360, 580)
+            result = ocr.recognize_multi_lines(frame.crop(area))
+            frame.labels += tuple(Label(re.sub(r"\s", "", text), (
+                area[0]+round(sum(p[0] for p in box)/len(box)),
+                area[1]+round(sum(p[1] for p in box)/len(box)),
+            )) for box, (text, confidence) in result or [] if confidence >= .5)
+            frame.__dict__.pop("page", None)
         return frame
 
     @cached_property
@@ -324,9 +335,25 @@ class Frame:
     def home_mode(self):
         if self.has("分形档案", area=(1550, 860, 1910, 1040), contains=True):
             return "庸众集"
-        if self.has("庸众集", area=(1550, 860, 1910, 1040), contains=True) or self.has("谁人的陵寝", area=(300, 150, 1700, 950)):
+        if (self.has("庸众集", area=(1550, 860, 1910, 1040), contains=True)
+                or self.has(TOMB_LEVEL, *FRACTAL_STORY_LEVELS, area=(300, 150, 1700, 950))):
             return "分形档案"
         return None
+
+    @property
+    def story_chapter(self):
+        return next((name for name in FRACTAL_STORY_LEVELS
+                     if self.has(name, area=(50, 30, 550, 170))
+                     or self.has(name, area=(1050, 90, 1500, 170))), None)
+
+    @property
+    def tomb_missing_on_home(self):
+        """主界面已呈现分形档案前置剧情关卡，但未出现「谁人的陵寝」与「庸众集」入口。"""
+        return (self.page == "home"
+                and self.home_mode == "分形档案"
+                and not self.has(TOMB_LEVEL, area=(300, 150, 1700, 950))
+                and not self.has("庸众集", area=(1550, 860, 1910, 1040), contains=True)
+                and self.has(*FRACTAL_STORY_LEVELS, area=(300, 150, 1700, 950)))
 
     @property
     def collection_level(self):
@@ -520,8 +547,9 @@ class Frame:
         if self.has("启动「模拟宇宙」", area=(1400, 900, 1910, 1040)):
             return "setup"
         if (self.home_mode == "庸众集" and self.has("不可知域", area=(50, 20, 350, 150))
-                or self.has("谁人的陵寝", area=(300, 150, 1700, 950))
-                or self.has("不可知域", area=(50, 20, 350, 150)) and self.has("重整模型")):
+                or self.has(TOMB_LEVEL, area=(300, 150, 1700, 950))
+                or self.has("不可知域", area=(50, 20, 350, 150))
+                and (self.has("重整模型") or self.has(*FRACTAL_STORY_LEVELS, area=(300, 150, 1700, 950)))):
             return "home"
         if (self.has("结束并结算", "结束探索", "确认结算", "暂离", "继续挑战", "继续探索", area=(100, 600, 1840, 1050))
                 or self.has("结束并结算", "结束探索", "确认结束进程", "结算并重置进度", contains=True)

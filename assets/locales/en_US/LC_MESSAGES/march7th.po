@@ -14339,3 +14339,7 @@ msgstr ""
 "is blocking the game, or whether the device is blocking simulated touches "
 "(such as \"Disable permission monitoring\" on OPPO / OnePlus / realme or "
 "\"USB debugging (Security settings)\" on Xiaomi)."
+
+#: app/content/special_model.py:30
+msgid "要先在游戏里解锁「谁人的陵寝」"
+msgstr "Unlock Someone's Mausoleum in the game first"

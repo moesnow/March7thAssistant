@@ -221,6 +221,13 @@ def test_last_run_reads_the_latest_record_of_its_actions(window, monkeypatch):
     del records["20261201-213000-abcd"]
     last = model.last_run("unknowable")
     assert last.text.endswith("通关 2 次 · 难题 4") and model.state("unknowable").kind == "success"
+    records["20261203-090000-tomb"] = {
+        "task": "unknowable", "status": "failed", "reason": "unknowable_tomb_locked",
+        "started_at": "2026-12-03T09:00:00+08:00",
+    }
+    last = model.last_run("unknowable")
+    assert last.text.endswith("要先在游戏里解锁「谁人的陵寝」")
+    assert (model.state("unknowable").kind, model.state("unknowable").tone) == ("stopped", "warning")
 
 
 def test_language_switch_rebuilds_the_page_in_place(window, clock, qtbot):
