@@ -412,11 +412,13 @@ def test_evernight_information_notices_match_help_card(window):
     from PySide6.QtWidgets import QWidget
     from app.common.design_tokens import EVERNIGHT_LAVENDER
     from app.card.adb_setting_cards import _StatusRow
+    from app.content.special_model import Check as Requirement
     from app.components.notice_bar import NoticeBar
     from app.help.blocks import CalloutView
     from app.help.side import SupportCard
     from app.overview.cards import CheckItem
     from app.pages.common import NoticeStrip
+    from app.pages.special import RequirementStrip
     from app.tools import adb_service
     from module.docs.model import Callout
     from module.overview.types import Check
@@ -431,11 +433,13 @@ def test_evernight_information_notices_match_help_card(window):
     reference = background_samples(SupportCard(window))
     assert reference[0].red() > reference[0].blue() and reference[-1].blue() > reference[-1].red()
     strip = NoticeStrip(window)
+    requirements = RequirementStrip(window)
+    requirements.setChecks([Requirement('note', '游戏语言用简体中文')])
     check = CheckItem(Check('push', 'info', '', '', ''), evernight=True, parent=window)
     callout = CalloutView(Callout('info', (), ()), None, window)
     status = _StatusRow(window)
     bars = [NoticeBar(parent=window, accent=accent) for accent in (False, True)]
-    for widget in (strip, check, callout, status, *bars):
+    for widget in (strip, requirements, check, callout, status, *bars):
         for actual, expected in zip(background_samples(widget), reference):
             assert max(abs(a - b) for a, b in zip(actual.getRgb(), expected.getRgb())) <= 1
         icon = widget.icon if widget in (callout, status) else widget.iconWidget
@@ -445,6 +449,9 @@ def test_evernight_information_notices_match_help_card(window):
 
     strip.setKind('warning', True)
     assert len({color.name() for color in background_samples(strip)}) == 1
+    requirements.setChecks([Requirement('fail', '运行方式不满足')])
+    assert background_samples(requirements) == background_samples(strip)
+    assert requirements.iconWidget.grab().toImage() == strip.iconWidget.grab().toImage()
     status.setStatus(adb_service.WARN)
     assert len({color.name() for color in background_samples(status)}) == 1
 

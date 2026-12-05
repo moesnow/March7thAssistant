@@ -2,18 +2,17 @@
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QLabel, QPushButton, QSizePolicy, QWidget
-from qfluentwidgets import BodyLabel, TitleLabel, getFont, isDarkTheme, setFont
+from qfluentwidgets import BodyLabel, InfoBadge, TitleLabel, getFont, isDarkTheme, setCustomStyleSheet, setFont
 
 from app.common.icon import paint_tinted_icon
-from .style import accent, bar_success, css, text_color, tone, track_color, with_alpha
+from module.localization import tr
+from .style import PLAN_TONES, accent, bar_success, css, text_color, tone, track_color, with_alpha
 
 PHASES = ("prepare", "launch", "execute", "finish")
 
 
 class Pill(QWidget):
     """圆角胶囊标签，可带一个状态圆点。"""
-
-    _REPEAT_GAP = 4
 
     def __init__(self, parent=None, *, dot=False, strong=False, height=22):
         super().__init__(parent)
@@ -22,14 +21,12 @@ class Pill(QWidget):
         self._dot = dot
         self._evernight = False
         self._surface = None
-        self._repeat = False
         self._font = getFont(12, QFont.Weight.DemiBold if strong else QFont.Weight.Normal)
         self.setFixedHeight(height)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
-    def setPill(self, text, kind="neutral", *, evernight=False, surface=None, repeat=False):
+    def setPill(self, text, kind="neutral", *, evernight=False, surface=None):
         self._text, self._kind, self._evernight, self._surface = text or "", kind, evernight, surface
-        self._repeat = repeat
         self.setFixedWidth(self.sizeHint().width())
         self.update()
 
@@ -39,14 +36,11 @@ class Pill(QWidget):
     def _padding(self):
         return 10 if self.height() <= 22 else 12
 
-    def widthForText(self, text, *, repeat=False):
-        width = QFontMetrics(self._font).horizontalAdvance(text) + self._padding() * 2 + (12 if self._dot else 0)
-        if repeat:
-            width += self._REPEAT_GAP + QFontMetrics(getFont(14)).horizontalAdvance("↻")
-        return width
+    def widthForText(self, text):
+        return QFontMetrics(self._font).horizontalAdvance(text) + self._padding() * 2 + (12 if self._dot else 0)
 
     def sizeHint(self):
-        return QSize(self.widthForText(self._text, repeat=self._repeat), self.height())
+        return QSize(self.widthForText(self._text), self.height())
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -58,21 +52,6 @@ class Pill(QWidget):
         inset = self._padding() + (rect.width() - self.sizeHint().width()) / 2
         painter.setPen(Qt.PenStyle.NoPen)
         radius = rect.height() / 2
-        if self._repeat:
-            icon_font = getFont(14)
-            icon_width = QFontMetrics(icon_font).horizontalAdvance("↻")
-            split = round(rect.width() - inset - icon_width - self._REPEAT_GAP / 2)
-            icon_background, icon_color = tone("accent", self._evernight)
-            painter.save()
-            painter.setClipRect(split, 0, self.width() - split, self.height())
-            painter.setBrush(icon_background)
-            painter.drawRoundedRect(rect, radius, radius)
-            painter.setPen(icon_color)
-            painter.setFont(icon_font)
-            painter.drawText(rect.adjusted(0, 0, -inset, 0),
-                             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "↻")
-            painter.restore()
-            painter.setClipRect(0, 0, split, self.height())
         painter.setBrush(background)
         painter.drawRoundedRect(rect, radius, radius)
         x = inset
@@ -84,6 +63,33 @@ class Pill(QWidget):
         painter.setFont(self._font)
         painter.drawText(QRectF(x, 0, rect.width() - x, rect.height()),
                          Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
+
+
+class TaskStatusPill(Pill):
+    """总览清单和任务页共用的状态标签，重复执行角标位于标签右上角。"""
+
+    def __init__(self, parent, *, dot=False):
+        super().__init__(parent, dot=dot)
+        self.repeatBadge = None
+
+    def setStatus(self, text, kind, *, repeat, evernight):
+        self.setPill(text, kind, evernight=evernight)
+        hint = tr("今日已完成，将再次执行") if repeat else ""
+        self.setAccessibleName(hint or text)
+        self.setToolTip(hint)
+        if repeat:
+            background, foreground = tone(PLAN_TONES["pending"], evernight)
+            if self.repeatBadge is None:
+                badge = self.repeatBadge = InfoBadge.make("↻", parent=self.parentWidget(), target=self)
+                badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                badge.setFixedSize(16, 16)
+                badge.move(badge.manager.position())
+            if self.repeatBadge.darkBackgroundColor != background:
+                self.repeatBadge.setCustomBackgroundColor(background, background)
+                setCustomStyleSheet(self.repeatBadge, "InfoBadge { color: black; }",
+                                    f"InfoBadge {{ color: {foreground.name()}; }}")
+        if self.repeatBadge is not None:
+            self.repeatBadge.setVisible(repeat)
 
 
 class RecoveryBadge(QWidget):

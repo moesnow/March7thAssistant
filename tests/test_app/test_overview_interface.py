@@ -48,8 +48,8 @@ def test_sample_renders(page, state, theme):
         assert page.greeting.titleLabel.fullText() == snapshot.greeting.title
         rows = page.planCard.rows
         assert len({row.pill.geometry().left() for row in rows}) == 1
-        widest = max(row.pill.sizeHint().width() for row in rows)
-        assert all(row.pill.width() == widest for row in rows)
+        assert len({row.pill.width() for row in rows}) == 1
+        assert all(row.pill.width() >= row.pill.sizeHint().width() for row in rows)
         if state == "completed":
             pill = next(row.pill for row in rows if row.item.id == "power")
             assert page.greeting.pill.text() == pill.text() == "今日已完成"
@@ -298,6 +298,22 @@ def test_retry_without_step_starts_original_task(page):
     page.render(replace(snapshot, greeting=replace(snapshot.greeting, buttons=(retry,))))
     page.greeting._buttons[0].click()
     page.model.start_task.assert_called_once_with("power")
+
+
+def test_plan_status_width_is_reserved_before_any_task_is_completed(page):
+    first, second = sample_snapshot("ready").plan[:2]
+    pending = replace(first, status="pending", status_text=tr("将执行"))
+    disabled = replace(second, status="disabled", status_text=tr("未开启"))
+    card = page.planCard
+    card.setItems([pending, disabled])
+    pill = card.rows[0].pill
+    completed_width = max(pill.widthForText(tr(label)) for label in ("今日已完成", "本周已完成", "本月已完成"))
+    assert pill.width() == completed_width > pill.sizeHint().width()
+    card.foldLink.click()
+    assert [row.pill.width() for row in card.rows] == [completed_width, completed_width]
+    for status, label in (("done_day", "今日已完成"), ("done_month", "本月已完成")):
+        card.setItems([pending, replace(second, status=status, status_text=tr(label))])
+        assert [row.pill.width() for row in card.rows] == [completed_width, completed_width]
 
 
 def test_fold_and_breakpoint(page, qtbot):
