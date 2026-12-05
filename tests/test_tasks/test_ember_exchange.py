@@ -145,3 +145,248 @@ def test_ember_exchange_shop_navigation(monkeypatch, entry_pages, animation_exit
         next_step.assert_called_once_with()
         purchase_item.assert_called_once_with(item)
         cfg.save_timestamp.assert_called_once_with(item.timestamp_key)
+
+
+def _ocr_box(text):
+    return ([(1072, 598), (1195, 598), (1195, 619), (1072, 619)], (text, 0.999))
+
+
+@pytest.mark.parametrize(
+    ("texts", "max_quantity", "expected"),
+    [
+        (["兑换数量：1"], 5, 1),
+        (["兑换数量: 5"], 5, 5),
+        (["兑换数量：", "3"], 5, 3),
+        (["数量：2"], 2, 2),
+        (["兑換数里：4"], 5, 4),
+        (["3"], 5, 3),
+        (["兑换数量：11"], 5, None),
+        (["兑换数量：0"], 5, None),
+        (["兑换数量："], 5, None),
+        ([], 5, None),
+    ],
+)
+def test_ember_exchange_extract_purchase_quantity(texts, max_quantity, expected):
+    assert EmberExchange._extract_purchase_quantity(texts, max_quantity=max_quantity) == expected
+
+
+def test_ember_exchange_plus_click_retries_and_recovers(monkeypatch):
+    # 初始为 1；第 1 次点击成功到 2；第 2 次点击漏点停留在 2；第 3 次（重试 1）延迟到第二次核对才显示 3；
+    # 第 4 次点击返回 False 但画面涨到 4；第 5 次点击到 5。
+    quantity = 1
+    clicks = 0
+    pending_delayed_quantity = None
+    ocr_reads_after_click = 0
+
+    fake_auto = SimpleNamespace(ocr_result=[])
+
+    def find_element(target, kind, *args, **kwargs):
+        assert target == EmberExchange.PLUS_BUTTON_IMAGE
+        assert kind == "image"
+        return ((1357, 620), (1392, 644))
+
+    def click_with_pos(pos):
+        nonlocal quantity, clicks, pending_delayed_quantity, ocr_reads_after_click
+        clicks += 1
+        ocr_reads_after_click = 0
+        if clicks == 1:
+            quantity = 2
+            return True
+        if clicks == 2:
+            # 模拟点击发出但游戏未响应
+            return True
+        if clicks == 3:
+            # 模拟画面稍慢，第二次读取时才更新到 3
+            pending_delayed_quantity = 3
+            return True
+        if clicks == 4:
+            # 模拟输入返回 False，但画面实际已涨到 4
+            quantity = 4
+            return False
+        quantity = 5
+        return True
+
+    def take_screenshot(crop):
+        assert crop == EmberExchange.PURCHASE_QUANTITY_CROP
+
+    def perform_ocr():
+        nonlocal quantity, pending_delayed_quantity, ocr_reads_after_click
+        ocr_reads_after_click += 1
+        if pending_delayed_quantity is not None and ocr_reads_after_click >= 2:
+            quantity = pending_delayed_quantity
+            pending_delayed_quantity = None
+        fake_auto.ocr_result = [_ocr_box(f"兑换数量：{quantity}")]
+
+    fake_auto.find_element = find_element
+    fake_auto.click_element_with_pos = click_with_pos
+    fake_auto.take_screenshot = take_screenshot
+    fake_auto.perform_ocr = perform_ocr
+
+    warnings = []
+    infos = []
+    monkeypatch.setattr(ember_exchange, "auto", fake_auto)
+    monkeypatch.setattr(ember_exchange, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(ember_exchange, "log", SimpleNamespace(
+        info=infos.append, warning=warnings.append, debug=lambda _: None,
+    ))
+
+    assert EmberExchange._increase_purchase_quantity("星轨专票", 5) is True
+    assert quantity == 5
+    assert clicks == 5
+    assert any("准备重试（1/3）" in message for message in warnings)
+    assert any("重试点击加号成功" in message for message in infos)
+
+
+def test_ember_exchange_plus_click_retry_exhausted_continues_purchase(monkeypatch):
+    # 模拟余烬不足或界面卡住：数量最高只能到 2（目标 5），超过 3 次重试后记录日志并继续点击确认完成原流程。
+    quantity = 1
+    plus_clicks = 0
+    confirm_clicked = False
+
+    fake_auto = SimpleNamespace(ocr_result=[])
+
+    def find_element(target, kind, *args, **kwargs):
+        if target == EmberExchange.PLUS_BUTTON_IMAGE:
+            return ((1357, 620), (1392, 644))
+        if target == "./assets/images/zh_CN/base/confirm.png":
+            return ((1100, 720), (1220, 760))
+        return None
+
+    def click_with_pos(pos):
+        nonlocal quantity, plus_clicks
+        if pos == ((1357, 620), (1392, 644)):
+            plus_clicks += 1
+            quantity = min(quantity + 1, 2)
+        return True
+
+    def click_element(target, kind, *args, **kwargs):
+        nonlocal confirm_clicked
+        if target == "./assets/images/zh_CN/base/confirm.png":
+            confirm_clicked = True
+            return True
+        return False
+
+    def perform_ocr():
+        fake_auto.ocr_result = [_ocr_box(f"兑换数量：{quantity}")]
+
+    fake_auto.find_element = find_element
+    fake_auto.click_element_with_pos = click_with_pos
+    fake_auto.click_element = click_element
+    fake_auto.take_screenshot = Mock()
+    fake_auto.perform_ocr = perform_ocr
+
+    warnings = []
+    monkeypatch.setattr(ember_exchange, "auto", fake_auto)
+    monkeypatch.setattr(ember_exchange, "time", SimpleNamespace(sleep=lambda _: None, time=lambda: 0.0))
+    monkeypatch.setattr(ember_exchange, "log", SimpleNamespace(
+        info=lambda _: None, warning=warnings.append, debug=lambda _: None,
+    ))
+    monkeypatch.setattr(EmberExchange, "_find_purchasable_item", Mock(return_value={
+        "status": EmberExchange.RESULT_SUCCESS,
+        "remaining_count": 5,
+        "total_count": 5,
+        "absolute_box": ((384, 394), (484, 428)),
+    }))
+    monkeypatch.setattr(EmberExchange, "_wait_for_purchase_dialog", Mock(return_value=True))
+    close_popup = Mock(return_value=True)
+    monkeypatch.setattr(EmberExchange, "_close_success_popup", close_popup)
+    close_dialog = Mock()
+    monkeypatch.setattr(EmberExchange, "_close_current_dialog", close_dialog)
+
+    result = EmberExchange._purchase_item(EmberExchange.ITEMS[0])
+
+    assert result == EmberExchange.RESULT_SUCCESS
+    # 1->2 用 1 次，2->3 尝试 1 次 + 3 次重试 = 共 5 次点击
+    assert plus_clicks == 5
+    assert confirm_clicked is True
+    close_popup.assert_called_once_with("星轨专票")
+    close_dialog.assert_not_called()
+    assert any("重试已超过上限（3 次）" in message and "当前识别兑换数量：2" in message and "目标数量：5" in message
+               for message in warnings)
+
+
+def test_ember_exchange_plus_click_unreadable_ocr_finishes_with_finite_retries(monkeypatch):
+    # 始终无法识别兑换数量时，完成基础次数后重试有限次，记录日志并按原流程继续。
+    clicks = 0
+    fake_auto = SimpleNamespace(ocr_result=[])
+
+    def click_with_pos(pos):
+        nonlocal clicks
+        clicks += 1
+        return True
+
+    fake_auto.find_element = Mock(return_value=((1357, 620), (1392, 644)))
+    fake_auto.click_element_with_pos = click_with_pos
+    fake_auto.take_screenshot = Mock()
+    fake_auto.perform_ocr = Mock()
+
+    warnings = []
+    monkeypatch.setattr(ember_exchange, "auto", fake_auto)
+    monkeypatch.setattr(ember_exchange, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(ember_exchange, "log", SimpleNamespace(
+        info=lambda _: None, warning=warnings.append, debug=lambda _: None,
+    ))
+
+    assert EmberExchange._increase_purchase_quantity("星轨通票", 5) is True
+    # 基础 4 次 + 3 次重试 = 7 次
+    assert clicks == 7
+    assert any("重试已超过上限（3 次）" in message and "未识别" in message and "目标数量：5" in message
+               for message in warnings)
+
+
+def test_ember_exchange_plus_click_recovers_after_initial_ocr_miss(monkeypatch):
+    # 初始 OCR 未识别，第 1 次点击后识别出数量仍为 1（说明第 1 次漏点），随后正常补点至目标。
+    clicks = 0
+    quantity = 1
+    ocr_outputs = [
+        [], [],  # 初始读取 2 次均未识别
+        [_ocr_box("兑换数量：1")], [_ocr_box("兑换数量：1")],  # 第 1 次点击后仍为 1
+        [_ocr_box("兑换数量：2")],  # 重试 1 成功到 2
+    ]
+    fake_auto = SimpleNamespace(ocr_result=[])
+
+    def click_with_pos(pos):
+        nonlocal clicks, quantity
+        clicks += 1
+        if clicks == 2:
+            quantity = 2
+        return True
+
+    def perform_ocr():
+        fake_auto.ocr_result = ocr_outputs.pop(0) if ocr_outputs else [_ocr_box(f"兑换数量：{quantity}")]
+
+    fake_auto.find_element = Mock(return_value=((1357, 620), (1392, 644)))
+    fake_auto.click_element_with_pos = click_with_pos
+    fake_auto.take_screenshot = Mock()
+    fake_auto.perform_ocr = perform_ocr
+
+    warnings = []
+    monkeypatch.setattr(ember_exchange, "auto", fake_auto)
+    monkeypatch.setattr(ember_exchange, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(ember_exchange, "log", SimpleNamespace(
+        info=lambda _: None, warning=warnings.append, debug=lambda _: None,
+    ))
+
+    assert EmberExchange._increase_purchase_quantity("命运的足迹", 2) is True
+    assert clicks == 2
+    assert any("准备重试（1/3）" in message for message in warnings)
+
+
+def test_ember_exchange_plus_button_missing_fails_safely(monkeypatch):
+    fake_auto = SimpleNamespace(
+        ocr_result=[_ocr_box("兑换数量：1")],
+        find_element=Mock(return_value=None),
+        click_element_with_pos=Mock(),
+        take_screenshot=Mock(),
+        perform_ocr=Mock(),
+    )
+    warnings = []
+    monkeypatch.setattr(ember_exchange, "auto", fake_auto)
+    monkeypatch.setattr(ember_exchange, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(ember_exchange, "log", SimpleNamespace(
+        info=lambda _: None, warning=warnings.append, debug=lambda _: None,
+    ))
+
+    assert EmberExchange._increase_purchase_quantity("星轨专票", 5) is False
+    fake_auto.click_element_with_pos.assert_not_called()
+    assert any("未找到加号按钮" in message for message in warnings)

@@ -40,6 +40,10 @@ class EmberExchange:
     ITEM_INFO_HEIGHT = 204 / 1080
     PLUS_BUTTON_IMAGE = "./assets/images/share/ember_exchange/plus.png"
     PLUS_BUTTON_CROP = (860 / 1920, 500 / 1080, 560 / 1920, 240 / 1080)
+    PURCHASE_QUANTITY_CROP = (1020 / 1920, 584 / 1080, 240 / 1920, 40 / 1080)
+    PURCHASE_QUANTITY_PATTERN = re.compile(r"(?:兑换)?数量[:：]?\s*(\d+)")
+    PURCHASE_QUANTITY_COLON_PATTERN = re.compile(r"[:：]\s*(\d+)$")
+    PLUS_CLICK_MAX_RETRIES = 3
     CONFIRM_BUTTON_CROP = (987 / 1920, 710 / 1080, 362 / 1920, 61 / 1080)
     SUCCESS_POPUP_CROP = (700 / 1920, 730 / 1080, 540 / 1920, 240 / 1080)
     SUCCESS_TEXTS = ("点击空白处关闭", "点击空白处")
@@ -52,6 +56,7 @@ class EmberExchange:
     ACTION_PAUSE = 1.0
     ITEM_CLICK_PAUSE = 1.8
     QUANTITY_CLICK_PAUSE = 0.45
+    QUANTITY_CHECK_PAUSE = 0.25
     BEFORE_CONFIRM_PAUSE = 0.9
     AFTER_CONFIRM_PAUSE = 1.5
     AFTER_CLOSE_PAUSE = 1.2
@@ -359,15 +364,175 @@ class EmberExchange:
         if remaining_count <= 1:
             return True
 
-        plus_clicks = remaining_count - 1
-        log.info(f"「{item_name}」需要点击加号 {plus_clicks} 次")
+        target_quantity = remaining_count
+        current_quantity = cls._read_purchase_quantity(max_quantity=target_quantity, retries=2)
+        if current_quantity is not None and current_quantity >= target_quantity:
+            log.info(f"「{item_name}」当前兑换数量已为 {current_quantity}（目标 {target_quantity}），无需点击加号")
+            return True
 
-        for index in range(plus_clicks):
-            if not auto.click_element(cls.PLUS_BUTTON_IMAGE, "image", 0.85, max_retries=6, crop=cls.PLUS_BUTTON_CROP, retry_delay=0.3):
-                log.warning(f"「{item_name}」第 {index + 1} 次点击加号失败")
+        expected_clicks = target_quantity - (current_quantity if current_quantity is not None else 1)
+        log.info(
+            f"「{item_name}」需要点击加号 {expected_clicks} 次"
+            f"（当前：{current_quantity if current_quantity is not None else '未识别'}，目标：{target_quantity}）"
+        )
+
+        total_clicks = 0
+        consecutive_retries = 0
+        max_total_clicks = expected_clicks * (cls.PLUS_CLICK_MAX_RETRIES + 1) + cls.PLUS_CLICK_MAX_RETRIES
+
+        while total_clicks < max_total_clicks:
+            if current_quantity is not None and current_quantity >= target_quantity:
+                return True
+
+            plus_pos = cls._find_plus_button()
+            if not plus_pos:
+                log.warning(
+                    f"「{item_name}」第 {total_clicks + 1} 次点击加号时未找到加号按钮"
+                    f"（当前：{current_quantity if current_quantity is not None else '未识别'}，目标：{target_quantity}）"
+                )
                 return False
-            time.sleep(cls.QUANTITY_CLICK_PAUSE)
 
+            previous_quantity = current_quantity
+            click_sent = auto.click_element_with_pos(plus_pos)
+            total_clicks += 1
+
+            observed_quantity = cls._wait_for_quantity_change(previous_quantity, target_quantity)
+            if not click_sent:
+                log.debug(
+                    f"「{item_name}」第 {total_clicks} 次点击加号返回失败，"
+                    f"按画面识别结果核对（识别：{observed_quantity if observed_quantity is not None else '未识别'}）"
+                )
+
+            if observed_quantity is not None:
+                if observed_quantity >= target_quantity:
+                    if consecutive_retries > 0:
+                        log.info(f"「{item_name}」重试点击加号成功，当前兑换数量已达到 {observed_quantity}/{target_quantity}")
+                    return True
+
+                if cls._quantity_increased(previous_quantity, observed_quantity):
+                    if consecutive_retries > 0:
+                        log.info(f"「{item_name}」重试点击加号成功，当前兑换数量：{observed_quantity}/{target_quantity}")
+                    current_quantity = observed_quantity
+                    consecutive_retries = 0
+                    continue
+
+                if current_quantity is None:
+                    current_quantity = observed_quantity
+
+            if current_quantity is None and total_clicks < expected_clicks:
+                continue
+
+            consecutive_retries += 1
+            if consecutive_retries > cls.PLUS_CLICK_MAX_RETRIES:
+                if observed_quantity is not None:
+                    quantity_desc = str(observed_quantity)
+                elif current_quantity is not None:
+                    quantity_desc = f"未识别（上次：{current_quantity}）"
+                else:
+                    quantity_desc = "未识别"
+                log.warning(
+                    f"「{item_name}」点击加号重试已超过上限（{cls.PLUS_CLICK_MAX_RETRIES} 次），"
+                    f"共点击 {total_clicks} 次，当前识别兑换数量：{quantity_desc}，"
+                    f"目标数量：{target_quantity}，按原流程继续"
+                )
+                return True
+
+            log.warning(
+                f"「{item_name}」点击加号未检测到数量增加"
+                f"（上次：{previous_quantity if previous_quantity is not None else '未识别'}，"
+                f"当前：{observed_quantity if observed_quantity is not None else '未识别'}，"
+                f"目标：{target_quantity}），准备重试（{consecutive_retries}/{cls.PLUS_CLICK_MAX_RETRIES}）"
+            )
+
+        log.warning(
+            f"「{item_name}」点击加号次数已达上限（{total_clicks} 次），"
+            f"当前识别兑换数量：{current_quantity if current_quantity is not None else '未识别'}，"
+            f"目标数量：{target_quantity}，按原流程继续"
+        )
+        return True
+
+    @classmethod
+    def _find_plus_button(cls):
+        for attempt in range(6):
+            try:
+                if pos := auto.find_element(
+                    cls.PLUS_BUTTON_IMAGE, "image", 0.85,
+                    max_retries=1, crop=cls.PLUS_BUTTON_CROP,
+                ):
+                    return pos
+            except FATAL_GAME_ERRORS:
+                raise
+            except RuntimeError as error:
+                log.debug(f"查找加号按钮时画面暂时不可用：{error}")
+            if attempt < 5:
+                time.sleep(0.3)
+        return None
+
+    @classmethod
+    def _wait_for_quantity_change(cls, previous_quantity, target_quantity):
+        time.sleep(cls.QUANTITY_CLICK_PAUSE)
+        observed = cls._read_purchase_quantity(max_quantity=target_quantity)
+        if cls._quantity_increased(previous_quantity, observed):
+            return observed
+
+        time.sleep(cls.QUANTITY_CHECK_PAUSE)
+        return cls._read_purchase_quantity(max_quantity=target_quantity)
+
+    @staticmethod
+    def _quantity_increased(previous_quantity, observed_quantity):
+        if observed_quantity is None:
+            return False
+        if previous_quantity is None:
+            return observed_quantity > 1
+        return observed_quantity > previous_quantity
+
+    @classmethod
+    def _read_purchase_quantity(cls, *, max_quantity=None, retries=1):
+        for attempt in range(retries):
+            try:
+                auto.take_screenshot(cls.PURCHASE_QUANTITY_CROP)
+                auto.perform_ocr()
+            except FATAL_GAME_ERRORS:
+                raise
+            except RuntimeError as error:
+                log.debug(f"读取兑换数量时画面暂时不可用：{error}")
+                quantity = None
+            else:
+                texts = cls._collect_ordered_texts(auto.ocr_result or ())
+                quantity = cls._extract_purchase_quantity(texts, max_quantity=max_quantity)
+            if quantity is not None:
+                return quantity
+            if attempt < retries - 1:
+                time.sleep(cls.QUANTITY_CHECK_PAUSE)
+        return None
+
+    @classmethod
+    def _extract_purchase_quantity(cls, texts, max_quantity=None):
+        normalized_texts = [text.replace(" ", "") for text in texts if text and text.strip()]
+        if not normalized_texts:
+            return None
+
+        candidates = [*normalized_texts, "".join(normalized_texts)]
+        for pattern in (cls.PURCHASE_QUANTITY_PATTERN, cls.PURCHASE_QUANTITY_COLON_PATTERN):
+            for text in candidates:
+                if matched := pattern.search(text):
+                    quantity = int(matched.group(1))
+                    if cls._is_valid_purchase_quantity(quantity, max_quantity):
+                        return quantity
+
+        merged = "".join(normalized_texts)
+        if merged.isdecimal():
+            quantity = int(merged)
+            if cls._is_valid_purchase_quantity(quantity, max_quantity):
+                return quantity
+        return None
+
+    @staticmethod
+    def _is_valid_purchase_quantity(quantity, max_quantity=None):
+        if quantity < 1:
+            return False
+        if max_quantity is not None and quantity > max_quantity:
+            return False
         return True
 
     @classmethod
