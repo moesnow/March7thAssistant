@@ -12,9 +12,9 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -30,9 +30,10 @@ final class GameExitDiagnostics implements AutoCloseable {
     }
 
     private final Source source;
-    // Binder 调用未必响应中断；最多保留一个诊断线程，不为后续请求无限创建线程或排队。
+    // 留一个等待位接住上一轮结果返回、工作线程尚未取下一项的间隙。
+    // Binder 调用未必响应中断；线程和等待位各限一个，等待也计入本次超时。
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
-            new SynchronousQueue<>(), task -> {
+            new ArrayBlockingQueue<>(1), task -> {
                 Thread thread = new Thread(task, "m7a-game-exit-diagnostics");
                 thread.setDaemon(true);
                 return thread;
@@ -77,7 +78,7 @@ final class GameExitDiagnostics implements AutoCloseable {
             status = "error";
             failure = error(e);
         } finally {
-            if (pending != null) pending.cancel(true);
+            if (pending != null && pending.cancel(true)) worker.purge();
         }
         synchronized (progress) {
             JSONObject result = new JSONObject(progress.toString());

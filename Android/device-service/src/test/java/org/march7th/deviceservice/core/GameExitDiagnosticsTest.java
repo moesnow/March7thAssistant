@@ -2,6 +2,7 @@ package org.march7th.deviceservice.core;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import org.json.JSONArray;
@@ -136,6 +137,41 @@ public class GameExitDiagnosticsTest {
         }
     }
 
+    @Test(timeout = 10000)
+    public void consecutiveCollectionsKeepTheirEvidenceWhenThePreviousCallHasReturned() throws Exception {
+        Fixture source = new Fixture();
+        try (GameExitDiagnostics diagnostics = new GameExitDiagnostics(source)) {
+            for (int i = 0; i < 1000; i++) {
+                JSONObject result = diagnostics.collect(observation(), 1000);
+                assertEquals("collection " + i, "ok", result.getString("status"));
+                assertEquals(2, result.getJSONArray("exit_history_checks").length());
+            }
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void uninterruptibleQueryBoundsLaterWaitsAndRecoversWithoutRunningExpiredRequests() throws Exception {
+        BlockingFixture source = new BlockingFixture();
+        try (GameExitDiagnostics diagnostics = new GameExitDiagnostics(source)) {
+            assertEquals("timeout", diagnostics.collect(observation(), 300).getString("status"));
+            assertTrue(source.entered.await(1, TimeUnit.SECONDS));
+            for (int i = 0; i < 3; i++) {
+                long started = System.nanoTime();
+                JSONObject result = diagnostics.collect(observation(), 100);
+                assertEquals("timeout", result.getString("status"));
+                assertEquals(0, result.getJSONArray("process_checks").length());
+                assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 1000);
+            }
+            source.release.countDown();
+            JSONObject result = diagnostics.collect(observation(), 1000);
+            assertEquals("ok", result.getString("status"));
+            assertEquals(2, result.getJSONArray("exit_history_checks").length());
+            assertEquals(3, source.queries); // 卡住的一次和恢复后的两次，过期的等待请求不再执行。
+        } finally {
+            source.release.countDown();
+        }
+    }
+
     @Test
     public void hangingSystemQueryHasABudgetAndPreservesEarlierProcessEvidence() throws Exception {
         Fixture source = new Fixture();
@@ -150,7 +186,7 @@ public class GameExitDiagnosticsTest {
         }
     }
 
-    private static final class Fixture implements GameExitDiagnostics.Source {
+    private static class Fixture implements GameExitDiagnostics.Source {
         JSONObject process = new JSONObject();
         JSONArray records = new JSONArray();
         JSONArray running = new JSONArray();
@@ -177,6 +213,33 @@ public class GameExitDiagnosticsTest {
             JSONArray values = new JSONArray(records.toString());
             if (lateRecord != null && queries == 2) values.put(lateRecord);
             return new JSONObject().put("status", "ok").put("records", values);
+        }
+    }
+
+    private static final class BlockingFixture extends Fixture {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        private Thread queryThread;
+
+        @Override
+        public JSONObject exitHistory(String packageName, int pid) throws Exception {
+            if (queryThread == null) queryThread = Thread.currentThread();
+            assertSame(queryThread, Thread.currentThread());
+            entered.countDown();
+            boolean interrupted = false;
+            try {
+                while (true) {
+                    try {
+                        release.await();
+                        break;
+                    } catch (InterruptedException e) {
+                        interrupted = true; // 模拟不响应中断的系统查询。
+                    }
+                }
+                return super.exitHistory(packageName, pid);
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
         }
     }
 }
