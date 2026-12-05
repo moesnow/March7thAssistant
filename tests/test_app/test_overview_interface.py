@@ -111,6 +111,8 @@ def test_overview_figures_share_pose_height_and_touch_card_bottom(page, width, n
         QApplication.processEvents()
         art = mascot.imageRect().translated(mascot.pos())
         assert art.bottom() == card.rect().bottom()
+        assert mascot.geometry().right() == card.rect().right()
+        assert card.rect().contains(art)
         # 直接验绘制出来的鞋底；坐姿只看两只鞋，避开桌脚和椅轮。
         dpr = mascot.devicePixelRatioF()
         image = QImage((card.size().toSizeF() * dpr).toSize(), QImage.Format.Format_ARGB32_Premultiplied)
@@ -125,7 +127,13 @@ def test_overview_figures_share_pose_height_and_touch_card_bottom(page, width, n
             left, right = (0.51, 0.68) if night else (0.37, 0.63)
         xs = range(round((art.left() + left * art.width()) * dpr),
                    round((art.left() + right * art.width()) * dpr))
-        assert sum(image.pixelColor(x, image.height() - 1).alpha() >= 128 for x in xs) >= 3, mascot.pose()
+        shoes = [x for x in xs if image.pixelColor(x, image.height() - 1).alpha() >= 128]
+        assert len(shoes) >= 3, mascot.pose()
+        # 两只鞋可能一高一低，从鞋底附近的一小段轮廓量中心。
+        near_floor = [x for x in xs if any(image.pixelColor(x, y).alpha() >= 128
+                                           for y in range(image.height() - round(4 * dpr), image.height()))]
+        foot_x = (near_floor[0] + near_floor[-1]) / (2 * dpr)
+        assert card.width() - foot_x == pytest.approx(greeting.OVERVIEW_ANCHOR_RIGHT, abs=8), mascot.pose()
 
         if mascot._squash == 0:
             # 从静止画面的发色轮廓取发顶，撑伞和眩晕时避开伞面和星星。
@@ -146,8 +154,15 @@ def test_overview_figures_share_pose_height_and_touch_card_bottom(page, width, n
             reference = 243 if mascot.pose() == greeting.Mascot.TYPING else 232
             assert h - 1 - crown == pytest.approx(reference * dpr / 1.5, abs=2)
 
+    surfaces = {}
     for state in ("ready", "setup", "completed", "failed", "stopped", "running"):
         page.render(sample_snapshot(state))
+        QApplication.processEvents()
+        # 同尺寸下，换姿势不会移动左侧内容，也不会重新生成星轨背景。
+        key = (card.width(), card.height())
+        surface = card._surfaceImage(), card.titleLabel.geometry().right()
+        assert surfaces.setdefault(key, surface) == surface
+        assert not card.buttonBox.geometry().intersects(mascot.geometry())
         for squash in (1, -greeting.STRETCH, 0):
             mascot._squash = squash
             assert_shoes_touch_floor()
@@ -361,6 +376,31 @@ def test_power_card_counts_up_between_readings(page):
     assert card.valueLabel.text() == "—" and card.badge.isHidden() and not card._timer.isActive()
     page.render(replace(snapshot, power=None, unavailable=("power",)))
     assert card.valueLabel.text() == "—" and card.noteLabel.fullText() == tr("暂时读不到开拓力")
+
+
+def test_greeting_layers_keep_their_positions_when_mascot_is_hidden(page, tmp_path):
+    snapshot = sample_snapshot("ready")
+    card = page.greeting
+    # 超宽自定义图片只有最右边的一条红色。同一条边在裁剪后仍应可见。
+    image = QImage(2400, 200, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.blue)
+    with QPainter(image) as painter:
+        painter.fillRect(2380, 0, 20, 200, Qt.GlobalColor.red)
+    path = str(tmp_path / "wide.png")
+    assert image.save(path)
+    for background in ("", path):
+        page.render(replace(snapshot, background=background))
+        QApplication.processEvents()
+        if background:
+            cover = card._coverImage()
+            assert cover.pixelColor(cover.width() - 1, 0) == QColor(Qt.GlobalColor.red)
+        surface = card._surfaceImage()
+        title, buttons = card.titleLabel.geometry(), card.buttonBox.geometry()
+        page.render(replace(snapshot, background=background, show_mascot=False))
+        QApplication.processEvents()
+        assert card.mascot.isHidden()
+        assert card._surfaceImage() == surface
+        assert card.titleLabel.geometry() == title and card.buttonBox.geometry() == buttons
 
 
 def test_context_menu_changes_background_and_mascot(page, monkeypatch, tmp_path):
