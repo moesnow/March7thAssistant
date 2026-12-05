@@ -99,13 +99,16 @@ class KOOKNotifier(Notifier):
             "Content-Type": "application/json"
         }
 
-        # API端点
-        api_url = "https://www.kookapp.cn/api/v3/message/create"
+        # API端点：私聊与频道使用不同接口
+        if chat_type == "1":
+            api_url = "https://www.kookapp.cn/api/v3/direct-message/create"
+        else:
+            api_url = "https://www.kookapp.cn/api/v3/message/create"
 
         try:
-            # 先发送文本消息
+            # 先发送文本消息（type=9 为 KMarkdown）
             payload = {
-                "type": chat_type,
+                "type": 9,
                 "target_id": target_id,
                 "content": message
             }
@@ -118,7 +121,7 @@ class KOOKNotifier(Notifier):
             if response_data.get("code") != 0:
                 raise RuntimeError(f"KOOK消息发送失败: {response_data.get('message', '未知错误')}")
 
-            # 如果有图片，上传并发送图片消息
+            # 如果有图片，上传并发送图片消息（type=2 为图片消息）
             if image_io:
                 try:
                     # 上传图片获取URL
@@ -126,7 +129,7 @@ class KOOKNotifier(Notifier):
 
                     # 发送图片消息
                     image_payload = {
-                        "type": chat_type,
+                        "type": 2,
                         "target_id": target_id,
                         "content": image_url
                     }
