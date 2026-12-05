@@ -8,7 +8,7 @@ from PySide6.QtGui import QCursor, QIcon, QMouseEvent
 from PySide6.QtWidgets import QGraphicsOpacityEffect
 from qfluentwidgets import NavigationTreeWidget, ToolButton, ToolTipFilter, setCustomStyleSheet
 
-from app.components.sidebar_frame import hold_sidebar_frame
+from app.components.window_frame import hold_sidebar_frame
 from app.overview import style
 from module.localization import tr
 

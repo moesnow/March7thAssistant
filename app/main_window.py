@@ -2,11 +2,12 @@ from utils.game_options import game_option_enabled
 from utils.desktop_twin import in_desktop_twin
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPoint, QSignalBlocker,
                             QSize, QThread, QTimer, Qt, Signal, QVariantAnimation)
-from PySide6.QtGui import QAction, QKeySequence, QPainter, QShortcut
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QGraphicsEffect, QHBoxLayout, QLabel, QStackedWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .components.evey_decoration import EveyControlDecoration, EveyTitleDecoration
+from .components.window_frame import publish_brand_with_theme
 from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
 from .common.accent import MARCH7TH_PINK, EVERNIGHT_RED, set_accent_color
 
@@ -484,6 +485,16 @@ class MainWindow(FluentWindow):
     def _assistant_name(self):
         return application_name(self._evernight_active)
 
+    def _publish_window_brand(self):
+        name = self._assistant_name()
+        if self.windowTitle() == name:
+            return
+        self.setWindowTitle(name)
+        # Fluent 同时响应 windowTitleChanged，恢复窗口内带版本号的标题。
+        self.titleBar.setTitle(self._baseTitleBarText())
+        set_application_icon(self, application_icon_path(self._evernight_active), name)
+        self._refreshDesktopTwinIndicators()
+
     def _refreshDesktopTwinBadge(self):
         """分身内的小助手在标题栏标出身份，透过分身画面也能和主桌面的小助手区分开。"""
         if not in_desktop_twin() or not hasattr(getattr(self, 'titleBar', None), 'hBoxLayout'):
@@ -568,12 +579,8 @@ class MainWindow(FluentWindow):
 
     def _apply_ui_theme(self, evernight_selected):
         selection_changed = evernight_selected != self._evernight.selected
-        previous_palette = qconfig.theme
         self._evernight.selected = evernight_selected
-        applyTheme(self)
-        # 深色和长夜共用调色板，切换时 Qt 可能不发出 themeChanged。
-        if selection_changed and qconfig.theme == previous_palette:
-            self._on_theme_changed()
+        applyTheme(self, on_palette_unchanged=self._on_theme_changed if selection_changed else None)
 
     def set_ui_theme(self, preference, *, unlock_evernight=False):
         if cfg.writes_suspended:
@@ -614,9 +621,8 @@ class MainWindow(FluentWindow):
             self._evernight_active = active
             # Fluent 的 setTheme 在发出 themeChanged 后会统一刷新样式；只换强调色时才需自行刷新。
             set_accent_color(EVERNIGHT_RED if active else MARCH7TH_PINK, refresh_styles=palette_theme is None)
-            self.setWindowTitle(self._assistant_name())
-            self._refreshDesktopTwinIndicators()
-            set_application_icon(self, application_icon_path(active), self._assistant_name())
+            self.titleBar.setIcon(QIcon(application_icon_path(active)))
+            publish_brand_with_theme(self, self._publish_window_brand)
         self._evey_title_decoration.setActive(active)
         self.settingInterface.themeCard.setEvernightMode(active)
         self._evey_settings_decoration.setActive(active)

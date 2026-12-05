@@ -130,7 +130,7 @@ def test_fixed_themes_stop_qt_following_the_system_color_scheme(window, monkeypa
 
 @pytest.mark.parametrize('window', [{'ui_theme': 'dark'}, {'ui_theme': 'evernight', 'evernight_unlocked': True}],
                          indirect=True)
-def test_visible_window_keeps_readable_frame_when_switching_to_light(window, qtbot, monkeypatch):
+def test_visible_window_switches_directly_between_theme_palettes(window, qtbot, monkeypatch):
     from app.common import accent
     from app.tools import check_theme_change
 
@@ -143,18 +143,8 @@ def test_visible_window_keeps_readable_frame_when_switching_to_light(window, qtb
     # Also exercise the Windows backdrop path on Qt platforms without a native Mica surface.
     monkeypatch.setattr(window, 'isMicaEffectEnabled', lambda: True)
     label = settings.titleLabel
-    previous_background = window.backgroundColor
-    frames = []
-    repaint = window.repaint
-
-    def record_repaint():
-        repaint()
-        image = window.grab(QRect(label.mapTo(window, QPoint()), label.size())).toImage()
-        pixels = [image.pixelColor(x, y) for y in range(image.height()) for x in range(image.width())]
-        frames.append((min(c.alpha() for c in pixels), min(c.lightness() for c in pixels),
-                       max(c.lightness() for c in pixels)))
-
-    monkeypatch.setattr(window, 'repaint', record_repaint)
+    backgrounds = Mock(wraps=window.setBackgroundColor)
+    monkeypatch.setattr(window, 'setBackgroundColor', backgrounds)
 
     at_mica = []
     monkeypatch.setattr(window.windowEffect, 'setMicaEffect',
@@ -164,7 +154,7 @@ def test_visible_window_keeps_readable_frame_when_switching_to_light(window, qtb
 
     def pin_scheme(scheme):
         foreground = label.palette().color(QPalette.ColorRole.WindowText)
-        at_scheme.append((scheme, foreground.lightness(), window.windowTitle()))
+        at_scheme.append((scheme, foreground.lightness(), window.titleBar.titleLabel.text()))
         hints.setColorScheme(scheme)
 
     monkeypatch.setattr(check_theme_change, 'QApplication',
@@ -173,14 +163,178 @@ def test_visible_window_keeps_readable_frame_when_switching_to_light(window, qtb
     extra_style_pass = Mock(wraps=accent.getStyleSheet)
     monkeypatch.setattr(accent, 'getStyleSheet', extra_style_pass)
     combo = settings.themeCard.comboBox
+    initial = combo.currentData()
     combo.setCurrentIndex(combo.findData('light'))
-    assert len(at_scheme) == 1
-    scheme, foreground, title = at_scheme[0]
-    assert scheme == Qt.ColorScheme.Light and foreground < 128 and title == 'March7th Assistant'
-    assert any(alpha == 255 and background < 128 < text for alpha, background, text in frames)
+    assert at_scheme[-1][0] == Qt.ColorScheme.Light and at_scheme[-1][1] < 128
+    assert at_scheme[-1][2] == f'March7th Assistant {cfg.version}'
+    combo.setCurrentIndex(combo.findData(initial))
+    assert at_scheme[-1][0] == Qt.ColorScheme.Dark and at_scheme[-1][1] > 128
+    name = 'Evernight Assistant' if initial == 'evernight' else 'March7th Assistant'
+    assert at_scheme[-1][2] == f'{name} {cfg.version}'
     assert at_mica and not any(at_mica)
-    assert window.updatesEnabled() and window.backgroundColor == previous_background and not isDarkTheme()
+    assert backgrounds.call_args_list and all(c.args[0].alpha() == 0 for c in backgrounds.call_args_list)
+    assert window.updatesEnabled() and isDarkTheme()
     extra_style_pass.assert_not_called()
+
+
+def test_taskbar_update_follows_the_visible_frame_when_retargeted_or_interrupted(qtbot):
+    from contextlib import ExitStack
+    from PySide6.QtWidgets import QWidget
+    from app.components.window_frame import _FrameTransition, publish_brand_with_theme
+
+    window = QWidget()
+    qtbot.addWidget(window)
+    window.show()
+    update = Mock()
+    first = _FrameTransition(window, ExitStack(), lambda _: None, 250, 180, palette_changed=True)
+    publish_brand_with_theme(window, lambda: update('first'))
+    first.present()
+    first.setCurrentTime(300)
+    update.assert_not_called()
+
+    second = _FrameTransition(window, ExitStack(), lambda _: None, 0, 180, palette_changed=True)
+    publish_brand_with_theme(window, lambda: update('second'))
+    second.present()
+    second.setCurrentTime(89)
+    update.assert_not_called()
+    second.setCurrentTime(91)
+    update.assert_called_once_with('second')
+    second.close()
+    update.assert_called_once()
+
+    last = _FrameTransition(window, ExitStack(), lambda _: None, 250, 0, palette_changed=True)
+    publish_brand_with_theme(window, lambda: update('last'))
+    last.present()
+    window.hide()
+    update.assert_called_with('last')
+    assert window._theme_transition is None
+
+
+@pytest.mark.parametrize('window', [{'ui_theme': 'evernight', 'evernight_unlocked': True}], indirect=True)
+def test_windows_theme_menu_fades_content_and_native_shadow_together(window, qtbot, monkeypatch, request):
+    if sys.platform != 'win32' or not request.config.getoption('--show-ui') or not window.isMicaEffectEnabled():
+        pytest.skip('需要可见的 Windows Mica 窗口')
+    from ctypes import windll
+    from time import monotonic
+    import win32gui
+    from win32com.propsys import propsys, pscon
+    from PySide6.QtWidgets import QWidget
+    from app.common.theme_assets import application_icon_path, application_name
+    from app.tools import check_theme_change
+
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
+    monkeypatch.setattr(check_theme_change, 'animations_enabled', lambda: True)
+    backdrop = QWidget(None, Qt.WindowType.FramelessWindowHint)
+    qtbot.addWidget(backdrop)
+    backdrop.setStyleSheet('background-color: #e0e0e0')
+    backdrop.setGeometry(window.screen().availableGeometry())
+    backdrop.show()
+    window.stackedWidget.setAnimationEnabled(False)
+    settings = window.settingInterface
+    window.switchTo(settings)
+    settings.showCategory('appearance')
+    window.raise_()
+    window.activateWindow()
+    qtbot.wait(1200)
+    if win32gui.GetForegroundWindow() != int(window.winId()):
+        pytest.skip('测试窗口需要在前台')
+
+    def pixels():
+        screen = window.screen()
+        # 这两块区域分别包含原生 Mica 底色和带文字的页面，不与下拉菜单相交。
+        title = settings.titleLabel.mapTo(window, QPoint())
+        areas = (QRect(40, 4, 40, 8), QRect(title, settings.titleLabel.size()))
+        origin = window.mapToGlobal(QPoint()) - screen.geometry().topLeft()
+        return [screen.grabWindow(0, *area.translated(origin).getRect()).toImage() for area in areas]
+
+    def frame_colors():
+        # 一次截取一条竖线，从同一帧读取标题栏 Mica 和底边外的原生阴影。
+        screen = window.screen()
+        start = window.mapToGlobal(QPoint(42, 6)) - screen.geometry().topLeft()
+        image = screen.grabWindow(0, start.x(), start.y(), 1, window.height()).toImage()
+        return [image.pixelColor(0, y).getRgb()[:3] for y in (0, image.height() - 1)]
+
+    hwnd = int(window.winId())
+    store = propsys.SHGetPropertyStoreForWindow(hwnd)
+
+    def shell_brand():
+        return (win32gui.GetWindowText(hwnd),
+                store.GetValue(pscon.PKEY_AppUserModel_RelaunchIconResource).GetValue(),
+                store.GetValue(pscon.PKEY_AppUserModel_RelaunchDisplayNameResource).GetValue())
+
+    def expected_brand(theme):
+        night = theme == 'evernight'
+        name = application_name(night)
+        return name, str(Path(application_icon_path(night)).resolve()) + ',0', name
+
+    set_theme = check_theme_change.setTheme
+    during = []
+
+    def switch(*args, **kwargs):
+        set_theme(*args, **kwargs)
+        windll.dwmapi.DwmFlush()
+        during.append((pixels(), frame_colors(), shell_brand()))
+
+    monkeypatch.setattr(check_theme_change, 'setTheme', switch)
+    combo = settings.themeCard.comboBox
+    for target in ('light', 'dark', 'light', 'evernight'):
+        previous = expected_brand(combo.currentData())
+        qtbot.mouseClick(combo, Qt.MouseButton.LeftButton)
+        view = combo.dropMenu.view
+        item = view.item(combo.findData(target))
+        qtbot.wait(250)
+        before, initial = pixels(), frame_colors()
+        qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualItemRect(item).center())
+        assert combo.currentData() == target
+        assert during.pop() == (before, initial, previous)
+        samples = []
+        brands = []
+        end = monotonic() + 0.8
+        while monotonic() < end:
+            samples.append(frame_colors())
+            brands.append(shell_brand())
+            qtbot.wait(8)
+        final = samples[-1]
+        assert abs(final[0][0] - initial[0][0]) > 80, (target, initial, final, shell_brand(),
+                                                        win32gui.GetForegroundWindow() == hwnd)
+        assert abs(final[1][0] - initial[1][0]) > 15
+        progress = []
+        for surface, shadow in samples:
+            amount = (shadow[0] - initial[1][0]) / (final[1][0] - initial[1][0])
+            progress.append(amount)
+            # 阴影和内容使用同一个混合比例；检查三个通道，防止过渡时闪出第三种底色。
+            for old, new, actual in zip(initial[0], final[0], surface):
+                assert abs(actual - (old + amount * (new - old))) <= 8, (target, surface, shadow, amount)
+        assert any(0.1 < value < 0.9 for value in progress), (target, progress)
+        assert all(left <= right + 0.04 for left, right in zip(progress, progress[1:])), (target, progress)
+        target_brand = expected_brand(target)
+        assert brands[0] == previous and brands[-1] == target_brand
+        for amount, brand in zip(progress, brands):
+            if amount < 0.2:
+                assert brand == previous, (target, amount)
+            elif amount > 0.8:
+                assert brand == target_brand, (target, amount)
+        assert window.titleBar.titleLabel.text() == f'{target_brand[0]} {cfg.version}'
+
+    # 共用深色调色板的两个主题仍在选择时立即更换图标。
+    for target in ('dark', 'evernight'):
+        combo.setCurrentIndex(combo.findData(target))
+        assert shell_brand() == expected_brand(target)
+
+    # 快速切回时，不应向任务栏短暂发布已撤回的浅色图标。
+    titles = []
+    window.windowTitleChanged.connect(titles.append)
+    for target in ('light', 'evernight'):
+        combo.setCurrentIndex(combo.findData(target))
+    qtbot.waitUntil(lambda: window._theme_transition is None)
+    assert titles == [] and shell_brand() == expected_brand('evernight')
+
+    # 关闭动画时，在旧画面撤下的瞬间更新任务栏。
+    monkeypatch.setattr(check_theme_change, 'animations_enabled', lambda: False)
+    combo.setCurrentIndex(combo.findData('light'))
+    assert shell_brand() == expected_brand('evernight')
+    qtbot.waitUntil(lambda: window._theme_transition is None)
+    assert shell_brand() == expected_brand('light')
 
 
 def test_external_config_reload_applies_theme_and_updates_setting(window, monkeypatch):

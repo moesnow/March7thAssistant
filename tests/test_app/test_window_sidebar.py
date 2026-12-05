@@ -439,7 +439,7 @@ def test_windows_keeps_the_presented_page_until_the_new_frame_is_ready(window, q
         pytest.skip('需要可见的 Windows 桌面')
     import win32gui
     from ctypes import windll
-    from app.components.sidebar_frame import hold_sidebar_frame
+    from app.components.window_frame import hold_sidebar_frame
 
     window.raise_()
     window.activateWindow()
