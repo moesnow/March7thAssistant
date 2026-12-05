@@ -362,7 +362,7 @@ def test_ornament_missing_optional_preset_resumes_only_on_challenge_screen(monke
     auto.find_element.side_effect = find
     monkeypatch.setattr(instance, "auto", auto)
     monkeypatch.setattr(instance, "cfg", SimpleNamespace(instance_team_enable=True, borrow_enable=False))
-    monkeypatch.setattr(instance, "time", SimpleNamespace(sleep=Mock()))
+    monkeypatch.setattr(instance, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0))
     monkeypatch.setattr(instance.Instance, "get_target_team", Mock(return_value=6))
     monkeypatch.setattr(instance, "drag_list", Mock(return_value=False))
     engage = Mock()

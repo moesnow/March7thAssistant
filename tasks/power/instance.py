@@ -2,11 +2,12 @@ import re
 import time
 
 from module.automation import auto
+from module.automation.input_base import input_deadline_reached, limit_input_deadline
 from module.config import cfg
 from module.localization import get_raw_instance_names
 from module.logger import log
 from module.screen import screen
-from tasks.base.list_drag import changed_ratio, drag_list
+from tasks.base.list_drag import changed_ratio, drag_list, drag_to_edge
 from tasks.base.task_steps import FATAL_GAME_ERRORS, GameRecoveryError
 from tasks.power.battle import battle_speed_visible, ensure_double_speed
 from tasks.power.policy import (
@@ -18,6 +19,7 @@ from tasks.power.character import CHALLENGE, Character
 from tasks.power.relicset import Relicset
 from tasks.power.team import TEAM_ACTIONS, find_current_team_start, select_preset, warn_team_switch
 from utils.game_options import game_option_enabled
+from utils.pause import pause_ctl
 from utils.wait import wait_until
 
 
@@ -27,6 +29,8 @@ WAVE_SELECTOR = (1160 / 1920, 828 / 1080, 755 / 1920, 104 / 1080)
 DIALOG = (245 / 1920, 200 / 1080, 1430 / 1920, 645 / 1080)
 INSTANCE_POPUPS = ("开拓力补充", "背包内遗器持有数量已达上限", "长时间未操作", "已处于无法战斗状态")
 ORNAMENT_START_POPUPS = ("仍有角色位空缺", "当前不存在任何存档，是否直接开始战斗")
+ORNAMENT_FIRST_TEAM = (372 / 1920, 165 / 1080, 0, 0)
+ORNAMENT_TEAM_SLOTS = (624 / 1920, 772 / 1080, 360 / 1920, 91 / 1080)
 CONFIRM = "./assets/images/zh_CN/base/confirm.png"
 FIGHT_AGAIN = "./assets/images/zh_CN/fight/fight_again.png"
 FIGHT_FAIL = "./assets/images/zh_CN/fight/fight_fail.png"
@@ -182,29 +186,105 @@ class Instance:
             raise GameRecoveryError("副本准备期间检测到游戏连接中断")
 
     @staticmethod
-    def _select_ornament_team(team):
+    def _check_ornament_team_input():
+        pause_ctl.check_stop()
+        if input_deadline_reached(time.monotonic()):
+            raise PowerError("饰品提取选队超时")
+
+    @staticmethod
+    def _select_ornament_team(team, *, first=False):
         if not re.fullmatch(r"0?[1-9]|1[0-9]", str(team)):
             return False
         presets = (6 / 1920, 8 / 1080, 578 / 1920, 168 / 1080)
         team_names = (6 / 1920, 116 / 1080, 300 / 1920, 900 / 1080)
-        if not auto.click_element((619 / 1920, 780 / 1080, 77 / 1920, 75 / 1080), "crop"):
-            return False
-
         selected = False
-        if auto.click_element("预设编队", "text", crop=presets, max_retries=4, retry_delay=0.3):
-            for _ in range(8):
-                if auto.click_element(f"队伍{int(team)}", "text", crop=team_names, max_retries=3, retry_delay=0.3):
-                    selected = True
-                    break
-                if not drag_list(auto, (430 / 1920, 850 / 1080), (430 / 1920, 350 / 1080), crop=team_names):
-                    break
-            auto.press_key("esc")
-        elif not auto.find_element("开始挑战", "text", crop=CHALLENGE):
-            auto.press_key("esc")
+        with limit_input_deadline(time.monotonic() + 90):
+            Instance._check_ornament_team_input()
+            auto.click_element((619 / 1920, 780 / 1080, 77 / 1920, 75 / 1080), "crop")
+            try:
+                if auto.click_element("预设编队", "text", crop=presets, max_retries=4, retry_delay=0.3):
+                    if first:
+                        Instance._check_ornament_team_input()
+                        at_top = drag_to_edge(auto, (430 / 1920, 350 / 1080), (430 / 1920, 850 / 1080),
+                                              crop=team_names, max_drags=12, duration=0.6, end_pause=0.2, settle=0.4)
+                        Instance._check_ornament_team_input()
+                        if not at_top:
+                            raise PowerError("未能返回饰品提取预设编队列表顶部")
+                        log.info("饰品提取预设编队列表已回到顶部，按固定位置选择第一队")
+                        selected = auto.click_element(ORNAMENT_FIRST_TEAM, "crop")
+                        time.sleep(0.45)
+                    else:
+                        for _ in range(8):
+                            Instance._check_ornament_team_input()
+                            if auto.click_element(f"队伍{int(team)}", "text", crop=team_names,
+                                                  max_retries=3, retry_delay=0.3):
+                                selected = True
+                                break
+                            Instance._check_ornament_team_input()
+                            if not drag_list(auto, (430 / 1920, 850 / 1080), (430 / 1920, 350 / 1080), crop=team_names):
+                                break
+                    Instance._check_ornament_team_input()
+                    auto.press_key("esc")
+                elif not auto.find_element("开始挑战", "text", crop=CHALLENGE):
+                    Instance._check_ornament_team_input()
+                    auto.press_key("esc")
+            except FATAL_GAME_ERRORS:
+                raise
+            except Exception as error:
+                if first:
+                    raise
+                Instance._check_ornament_team_input()
+                log.warning(f"饰品提取查找队伍 {team} 失败：{error}，返回挑战页检查当前编队")
+                auto.press_key("esc")
 
-        if not auto.find_element("开始挑战", "text", crop=CHALLENGE, max_retries=8, retry_delay=0.3):
-            raise PowerError("退出编队后未能返回饰品提取挑战页")
+            Instance._check_ornament_team_input()
+            ready = auto.find_element("开始挑战", "text", crop=CHALLENGE, max_retries=8, retry_delay=0.3)
+            panel_visible = lambda: auto.find_element(("角色列表", "预设编队"), "text", crop=presets)
+            if panel_visible():
+                if not wait_until(lambda: not panel_visible(), 3, 0.35):
+                    Instance._check_ornament_team_input()
+                    auto.press_key("esc")
+                    if not wait_until(lambda: not panel_visible(), 3, 0.35):
+                        raise PowerError("退出编队后未能返回饰品提取挑战页")
+                ready = auto.find_element("开始挑战", "text", crop=CHALLENGE, max_retries=8, retry_delay=0.3)
+            Instance._check_ornament_team_input()
+            if not ready:
+                raise PowerError("退出编队后未能返回饰品提取挑战页")
         return selected
+
+    @staticmethod
+    def _prepare_ornament_team(name):
+        def empty_slots():
+            Instance._check_ornament_team_input()
+            count = auto.find_element("./assets/images/share/universe/empty_character_slot.png", "image_count", 0.8,
+                                      crop=ORNAMENT_TEAM_SLOTS, pixel_bgr=[233, 233, 233])
+            Instance._check_ornament_team_input()
+            return count
+
+        with limit_input_deadline(time.monotonic() + 120):
+            if cfg.instance_team_enable:
+                team = Instance.get_target_team(ORNAMENT, name)
+                if not Instance._select_ornament_team(team):
+                    log.warning(f"未选中饰品提取预设队伍 {team}，检查当前编队")
+            empty = empty_slots()
+            for _ in range(2):
+                if empty is not None:
+                    break
+                time.sleep(0.35)
+                empty = empty_slots()
+            if empty != 4:
+                if empty is not None:
+                    log.info("饰品提取当前编队已有角色，继续挑战")
+                return
+            log.info("饰品提取角色槽全空，尝试固定位置选择第一队")
+            for attempt in range(2):
+                Instance._select_ornament_team(1, first=True)
+                if wait_until(lambda: empty_slots() in (0, 1, 2, 3), 5, 0.35):
+                    log.info("已确认饰品提取第一队下载角色，继续挑战")
+                    return
+                if attempt == 0:
+                    log.warning("饰品提取第一队尚未确认下载角色，重新核对并尝试一次")
+            raise PowerError("饰品提取没有可用编队，未能按固定位置配置第一队")
 
     @staticmethod
     def _confirm_practice():
@@ -218,14 +298,7 @@ class Instance:
         ornament = instance_type == ORNAMENT
         start_button = None
         if ornament:
-            if cfg.instance_team_enable:
-                team = Instance.get_target_team(instance_type, name)
-                if not Instance._select_ornament_team(team):
-                    log.warning(f"未选中饰品提取预设队伍 {team}，保留当前编队")
-            empty = auto.find_element("./assets/images/share/universe/empty_character_slot.png", "image_count", 0.8,
-                                      crop=(624 / 1920, 772 / 1080, 267 / 1920, 91 / 1080), pixel_bgr=[233, 233, 233])
-            if empty and empty >= 3 and not Instance._select_ornament_team(1):
-                raise PowerError("饰品提取没有可用编队，未能选中队伍 1")
+            Instance._prepare_ornament_team(name)
         else:
             if not auto.click_element("挑战", "text", crop=CHALLENGE, max_retries=5, retry_delay=0.35):
                 if team_failure:
