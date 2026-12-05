@@ -50,11 +50,6 @@ class UnknowableTombLocked(UnknowableUnavailable):
 
 
 class UnknowableDomain:
-    @staticmethod
-    def game_screen_ready():
-        auto.take_screenshot()
-        return ui.Frame.read(auto.screenshot).page != "unknown"
-
     def __init__(self, *, preserve_run=None):
         self.preserve_run = cfg.get_value("unknowable_debug", False) if preserve_run is None else preserve_run
         self.mode = cfg.get_value("unknowable_mode", "分形档案")
@@ -331,10 +326,7 @@ class UnknowableDomain:
                 self._check()
                 try:
                     if needs_entry:
-                        frame = self._observe()
-                        if frame.page not in ("field", "battle", "scepter", "component", "curio", "event", "close", "exit",
-                                             "fourth_entry", "domain_tutorial", "scepter_replace", "defeat"):
-                            self._enter()
+                        self._enter()
                         needs_entry = False
                     self._run_one()
                     if self.battle_lost:

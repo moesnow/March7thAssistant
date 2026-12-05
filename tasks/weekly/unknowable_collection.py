@@ -148,14 +148,9 @@ class CollectionRun:
                 owner._check()
                 try:
                     if needs_entry:
-                        frame = owner._observe()
-                        if frame.page not in ('field', 'battle', 'scepter', 'component', 'curio', 'event', 'close', 'exit', 'defeat'):
-                            frame = self.enter()
-                            if frame.page == 'home' and len(owner.collection_done) == len(ui.COLLECTION_LEVELS):
-                                break
-                        elif frame.page == 'field' and owner.collection_current is None:
-                            owner.stage = frame.stage
-                            owner._reenter_area(frame, reason='暂离并继续原进度，以确认当前庸众集关卡及本局倾向')
+                        frame = self.enter()
+                        if frame.page == 'home' and len(owner.collection_done) == len(ui.COLLECTION_LEVELS):
+                            break
                         needs_entry = False
                     elif owner.collection_current is None:
                         frame = owner._observe()

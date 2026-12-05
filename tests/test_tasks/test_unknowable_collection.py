@@ -418,3 +418,37 @@ def test_explicit_zero_limit_allows_unlimited_match_in_both_modes(runtime, mode)
     task._run_one = Mock()
     assert task.start(resume=True)
     assert task.deadline is None
+
+
+@pytest.mark.parametrize('initial_labels', [
+    pytest.param([ui.Label('点击领取今日补给', (960, 880))], id='monthly_card'),
+    pytest.param([ui.Label('(1/4)第一位面-区域-战斗', (168, 28))], id='field'),
+    pytest.param([ui.Label('战斗失败', (960, 260))], id='defeat'),
+])
+def test_collection_non_takeover_start_always_enters_via_navigation(runtime, monkeypatch, initial_labels):
+    """庸众集按设置运行时不检测对局内画面，始终先经常规导航进入。"""
+    module, _, config, _, auto = runtime
+    config['unknowable_mode'] = '庸众集'
+    task = module.UnknowableDomain(preserve_run=True)
+    initial = ui.Frame(auto.screenshot, initial_labels)
+    initial.match = lambda *args, **kwargs: None
+    done_home = collection_home(ui.COLLECTION_LEVELS)
+    state = dict(page='initial')
+    frames = {
+        'initial': initial,
+        'expansion': ui.Frame(auto.screenshot, [ui.Label('扩展装置', (126, 65)), ui.Label('不可知域', (920, 560))]),
+        'home': done_home,
+    }
+    frames['expansion'].match = lambda *args, **kwargs: None
+    task._observe = Mock(side_effect=lambda: frames[state['page']])
+    task._run_one = Mock()
+    task._reenter_area = Mock()
+    auto.click_element_with_pos.side_effect = lambda box, **_: state.update(page='home') or True
+    navigate = Mock(side_effect=lambda target: state.update(page='expansion'))
+    monkeypatch.setattr(module, 'screen', SimpleNamespace(change_to=navigate))
+
+    assert task.start(resume=False) is True
+    navigate.assert_called_once_with('universe_expansion')
+    task._run_one.assert_not_called()
+    task._reenter_area.assert_not_called()
+

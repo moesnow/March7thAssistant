@@ -144,17 +144,20 @@ def test_task_recognition_error_allows_a_confirmed_generic_page(startup, monkeyp
 
 
 @pytest.mark.parametrize("outcome", ("recovers", "repeated_exit", "window_missing"))
-def test_currency_wars_startup_checks_the_process_after_its_first_frame_fails(startup, monkeypatch, outcome):
+def test_task_screen_ready_startup_checks_the_process_after_its_first_frame_fails(startup, monkeypatch, outcome):
     from module.automation import automation, screenshot as screenshot_module
     from module.automation.screenshot import Screenshot
-    from tasks.weekly import currency_wars
+    from tasks.base.task_steps import GameRecoveryError
     from utils import wait
+
+    class ProbeUnavailable(GameRecoveryError):
+        reason = "probe_unavailable"
 
     game, controller, cfg = startup
     state = SimpleNamespace(running=True, window=True, now=0)
     clock = SimpleNamespace(monotonic=lambda: state.now,
                             sleep=lambda seconds: setattr(state, "now", state.now + seconds))
-    for module in (game, wait, automation, currency_wars):
+    for module in (game, wait, automation):
         monkeypatch.setattr(module, "time", clock)
     monkeypatch.setattr(game, "wait_until", wait.wait_until)
     monkeypatch.setattr(game, "WindowsInputApi", Mock())
@@ -188,28 +191,36 @@ def test_currency_wars_startup_checks_the_process_after_its_first_frame_fails(st
 
     monkeypatch.setattr(Screenshot, "get_window", window_disappears)
     monkeypatch.setattr(Screenshot, "take_screenshot", Mock(side_effect=screenshot))
-    board = (("备战阶段", 472, 46), ("1-1", 472, 78), ("1/1", 960, 259), ("商店", 1624, 982),
-             ("出战", 1818, 750), ("前台区域", 975, 315), ("后台区域", 963, 577))
-    auto = Mock(input_handler=game.auto.input_handler, window_title="星穹铁道",
-                ocr_result=[([(x, y)], (text, 1)) for text, x, y in board])
+    auto = Mock(input_handler=game.auto.input_handler, window_title="星穹铁道")
     auto.take_screenshot = MethodType(automation.Automation.take_screenshot, auto)
     auto._is_debug_enabled.return_value = False
     monkeypatch.setattr(game, "auto", auto)
-    monkeypatch.setattr(currency_wars, "auto", auto)
+
+    def probe_ready():
+        try:
+            with automation.screenshot_retry_timeout(3):
+                if not auto.take_screenshot():
+                    raise ProbeUnavailable("无法获取画面")
+            auto.perform_ocr(raise_on_error=True)
+            return True
+        except game.GameWindowLost:
+            raise
+        except Exception as error:
+            raise ProbeUnavailable(f"连续无法获取或识别游戏画面：{error}") from error
 
     if outcome == "recovers":
-        game.start_game(screen_ready=currency_wars.CurrencyWars.game_screen_ready)
+        game.start_game(screen_ready=probe_ready)
         controller.start_game_process.assert_called_once_with()
         auto.perform_ocr.assert_called_once_with(raise_on_error=True)
     elif outcome == "repeated_exit":
         with pytest.raises(game.GameStartupUnavailable, match="游戏进程多次退出") as error:
-            game.start_game(screen_ready=currency_wars.CurrencyWars.game_screen_ready)
+            game.start_game(screen_ready=probe_ready)
         assert error.value.reason == "game_startup_unavailable"
         assert controller.start_game_process.call_count == 2
         auto.perform_ocr.assert_not_called()
     else:
-        with pytest.raises(currency_wars.CurrencyWarsUnavailable, match="截图超时"):
-            game.start_game(screen_ready=currency_wars.CurrencyWars.game_screen_ready)
+        with pytest.raises(ProbeUnavailable, match="截图超时"):
+            game.start_game(screen_ready=probe_ready)
         controller.start_game_process.assert_not_called()
         auto.perform_ocr.assert_not_called()
         game.screen.get_current_screen.assert_called_once_with(autotry=False, max_retries=1)

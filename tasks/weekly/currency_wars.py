@@ -380,12 +380,7 @@ class CurrencyWars:
             log.debug(f"梦境交织共舞{frame.dance_observation}")
         return frame
 
-    @classmethod
-    def game_screen_ready(cls):
-        # 云游戏中断由任务复核并记录结束原因。
-        return cls()._observe(startup=True).page not in (Page.UNKNOWN, Page.CONFLICT)
-
-    def _observe(self, *, startup=False, until=None):
+    def _observe(self, *, until=None):
         def check_time():
             self._check_budget()
             now = time.monotonic()
@@ -410,19 +405,17 @@ class CurrencyWars:
                 raise
             except Exception as error:
                 check_time()
-                if startup and isinstance(error, GameWindowLost):
-                    raise
                 if attempts == MAX_CAPTURE_ATTEMPTS:
                     raise CurrencyWarsUnavailable(f"连续无法获取或识别游戏画面：{error}") from error
                 log.warning(f"货币战争截图或识别暂时失败，重新获取：{error}")
             else:
                 check_time()
-                if (self.lineup and self.lineup.a820 and page == Page.UNKNOWN and not startup
+                if (self.lineup and self.lineup.a820 and page == Page.UNKNOWN
                         and frame.has("设备账号被强制下线", "账号已经在其它设备登录",
                                       area=(620, 480, 1300, 580), contains=True)):
                     self.frame = frame
                     raise CurrencyWarsUnavailable("星穹铁道提示账号已在其他设备登录，当前对局已保留")
-                if page == Page.DISCONNECTED and not startup:
+                if page == Page.DISCONNECTED:
                     if not confirming_disconnect:
                         confirming_disconnect = True
                         # 即使断开提示出现在首帧重试的最后一次，也留出复核时间。
@@ -776,7 +769,7 @@ class CurrencyWars:
             return frame.page == Page.HOME
         return False
 
-    def _homepage(self, frame, *, keep_weekly=False):
+    def _homepage(self, frame, *, keep_weekly=False, autotry=False):
         for _ in range(3):
             page = frame.page
             if page == Page.REWARD_LIMIT:
@@ -793,6 +786,8 @@ class CurrencyWars:
         if frame.page in (Page.REWARD_RECEIPT, Page.REWARD_LIMIT):
             raise CurrencyWarsReadTimeout("多次关闭后仍显示货币战争领奖提示")
         if frame.page == Page.END_MATCH_CONFIRM:
+            if self._native_exit_prompt(frame):
+                raise CurrencyWarsError("当前存在进行中的货币战争对局，请使用「货币战争中途接管」继续")
             frame = self._cancel_end_match(frame)
         elif frame.page == Page.RANK:
             frame = self._go_back(frame, Page.MODES)
@@ -813,7 +808,7 @@ class CurrencyWars:
             return self._action(frame, lambda f: () if self._at_world_entry(f) else None, interact,
                                 lambda f: f.page == Page.HOME, "未确认从朝露公馆进入货币战争",
                                 seconds=8, attempts=2)
-        screen.change_to("currency_wars_homepage", max_recursion=0, autotry=False,
+        screen.change_to("currency_wars_homepage", max_recursion=0, autotry=autotry,
                          on_timeout=self._recover_homepage_entry)
         return self._expect(lambda f: f.page == Page.HOME, 10, "未识别到「货币战争·入画奇航」首页")
 
@@ -1264,6 +1259,8 @@ class CurrencyWars:
 
     def _launch(self, frame, resume):
         if frame.page == Page.END_MATCH_CONFIRM:
+            if self._native_exit_prompt(frame) and not resume:
+                raise CurrencyWarsError("当前存在进行中的货币战争对局，请使用「货币战争中途接管」继续")
             frame = self._cancel_end_match(frame)
             if frame.page in ACTIVE_PAGES:
                 return frame
@@ -1319,12 +1316,7 @@ class CurrencyWars:
 
     @staticmethod
     def _can_take_over(frame, *, resume):
-        if frame.page not in ACTIVE_PAGES:
-            return False
-        if not resume and frame.page in (Page.BATTLE, Page.NODE_RESULT):
-            # 通用战斗和结算画面也可能显示自动战斗或继续挑战。
-            return frame.combat_progress
-        return True
+        return resume and frame.page in ACTIVE_PAGES
 
     def _enter_with_recovery(self, frame, *, resume, weekly_entry=False):
         self._start_match_sent = False
@@ -1343,9 +1335,10 @@ class CurrencyWars:
                         return frame
                     return self._resume_saved_match(frame, expected_mode=self.mode)
                 if weekly_entry:
-                    return self._homepage(frame, keep_weekly=True)
-                if frame.page not in (Page.MODES, Page.RANK, Page.END_MATCH_CONFIRM):
-                    frame = self._homepage(frame)
+                    return self._homepage(frame, keep_weekly=True, autotry=not resume)
+                if (frame.page not in (Page.MODES, Page.RANK, Page.END_MATCH_CONFIRM)
+                        or self._native_exit_prompt(frame) and not resume):
+                    frame = self._homepage(frame, autotry=not resume)
                 if frame.page == Page.RANK and (resume or frame.rank_mode not in (None, self.mode)):
                     frame = self._go_back(frame, Page.MODES)
                 return self._launch(frame, resume)
@@ -7238,7 +7231,7 @@ class CurrencyWars:
         try:
             with screenshot_retry_timeout(CAPTURE_SECONDS):
                 frame = self._observe()
-                if (self.lineup and self.lineup.a820 and (resume or cfg.get_value("currencywars_unfinished_match") == "resume")
+                if (resume and self.lineup and self.lineup.a820
                         and (frame.page in (Page.BOARD, Page.INVENTORY_CRAFT, Page.HALO, Page.SHOP, Page.PREP_COLLAPSED)
                              or mode == "normal" and self._a820_final_fortune_reward(frame)
                              or self._a820_saved_reveal_ready(frame)

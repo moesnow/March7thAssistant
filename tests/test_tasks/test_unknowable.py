@@ -88,11 +88,11 @@ def expansion_entry_world(runtime, monkeypatch, *, initial=0, fault="normal", ta
     def capture():
         state['captures'] += 1
         clock.sleep(.05)
-        if fault == "stop_before_send" and state['captures'] == 2:
+        if fault == "stop_before_send" and state['captures'] == 1:
             control.checkpoint.side_effect = RunStopRequested()
-        if fault == "lookup_deadline" and state['captures'] == 2:
+        if fault == "lookup_deadline" and state['captures'] == 1:
             clock.sleep(1)
-        if fault == "step_deadline" and state['captures'] == 3:
+        if fault == "step_deadline" and state['captures'] == 2:
             clock.sleep(34.4)
         if fault == "persistent_capture" or fault == "capture" and state['captures'] == 2:
             raise RuntimeError("截图暂不可用")
@@ -1268,12 +1268,11 @@ def normal_defeat_world(runtime, monkeypatch, *, preserve=True, fault="normal", 
 
 
 @pytest.mark.parametrize("preserve", [False, True])
-@pytest.mark.parametrize("resume", [False, True])
 @pytest.mark.parametrize("plane", [3, 4])
-def test_defeat_settles_and_returns_home_normally_without_counting_a_win(runtime, monkeypatch, preserve, resume, plane):
+def test_defeat_settles_and_returns_home_normally_without_counting_a_win(runtime, monkeypatch, preserve, plane):
     module, _, _, _, _ = runtime
     task, state = normal_defeat_world(runtime, monkeypatch, preserve=preserve, plane=plane)
-    assert task.start(resume=resume)
+    assert task.start(resume=True)
     assert state['page'] == "home" and task.battle_lost
     assert task.completed == task.restarts == 0 and not task.goal_won and not task.fourth_won
     assert task.final_won == (plane == 4)
@@ -3545,3 +3544,44 @@ def test_collapse_hud_releases_alt_on_fault_and_avoids_infinite_retry(runtime, f
         assert task._fight.call_args_list[0].args == (expanded,)
         assert task._fight.call_args_list[1].args == (expanded,)
         assert task._fight.call_args_list[2].args == (next_collapsed,)
+
+
+@pytest.mark.parametrize("initial_labels", [
+    pytest.param([ui.Label("点击领取今日补给", (960, 880))], id="monthly_card"),
+    pytest.param([ui.Label("点击空白处关闭", (960, 880))], id="close_popup"),
+    pytest.param([ui.Label("(1/4)第一位面-区域-战斗", (168, 28))], id="field"),
+    pytest.param([ui.Label("战斗失败", (960, 260))], id="defeat"),
+    pytest.param([ui.Label("暂离", (1350, 897))], id="exit"),
+])
+def test_non_takeover_start_always_enters_via_navigation_instead_of_in_match_loop(runtime, monkeypatch, initial_labels):
+    """按设置运行不检测游戏内对局，遇到月卡弹窗或局内画面也必须先走常规入口导航。"""
+    module, _, _, _, auto = runtime
+    task = module.UnknowableDomain(preserve_run=True)
+    initial = ui.Frame(auto.screenshot, initial_labels)
+    initial.match = lambda *args, **kwargs: None
+    state = dict(page="initial")
+    frames = {
+        "initial": initial,
+        "expansion": ui.Frame(auto.screenshot, [ui.Label("扩展装置", (126, 65)), ui.Label("不可知域", (920, 560))]),
+        "home": ui.Frame(auto.screenshot, [ui.Label("不可知域", (153, 80)), ui.Label("重整模型", (120, 1001)),
+                                           ui.Label("谁人的陵寝", (1180, 518))]),
+        "setup": ui.Frame(auto.screenshot, [ui.Label("启动「模拟宇宙」", (1676, 969))]),
+        "field": ui.Frame(auto.screenshot, [ui.Label("(1/4)第一位面-区域-战斗", (168, 28))]),
+    }
+    for current in frames.values():
+        current.match = lambda *args, **kwargs: None
+
+    task._observe = Mock(side_effect=lambda: frames[state["page"]])
+    task._configure_difficulty = task._configure_tendency = task._choose_team = lambda frame: frame
+    task._run_one = Mock()
+    auto.click_element_with_pos.side_effect = lambda box, **_: state.update(
+        page={"expansion": "home", "home": "setup", "setup": "field"}[state["page"]]
+    ) or True
+    navigate = Mock(side_effect=lambda target: state.update(page="expansion"))
+    monkeypatch.setattr(module, "screen", SimpleNamespace(change_to=navigate))
+
+    assert task.start(resume=False) is True
+    navigate.assert_called_once_with("universe_expansion")
+    task._run_one.assert_called_once_with()
+    assert state["page"] == "field"
+

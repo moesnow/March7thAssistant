@@ -616,9 +616,7 @@ def run_sub_task(action, task_override=None):
     visible_cloud_tasks = {"fight", "universe"}
     success = True
     if action in ("currencywars", "currencywarsloop"):
-        game.start(headless=None, screen_ready=CurrencyWars.game_screen_ready, preserve_cloud_session=True)
-    elif action == "unknowable":
-        game.start(screen_ready=UnknowableDomain.game_screen_ready)
+        game.start(headless=None, preserve_cloud_session=True)
     elif action not in ("currencywarstemp", "divergenttemp", "unknowabletemp"):
         game.start(headless=False if action in visible_cloud_tasks else None)
     else:
