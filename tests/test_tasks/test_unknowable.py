@@ -3340,3 +3340,112 @@ def test_same_run_workbench_rechecks_missing_stage_before_further_input(runtime,
     else:
         assert not task.workbench_done
         task._next_region.assert_not_called()
+
+
+def _render_hud_chevron(*, expanded):
+    import cv2
+    import numpy as np
+
+    image = Image.new("RGB", (1920, 1080), (20, 20, 20))
+    pixels = np.asarray(image).copy()
+    sample = cv2.cvtColor(ui.template("./assets/images/screen/divergent_universe/show.png"), cv2.COLOR_BGR2RGB)
+    if not expanded:
+        sample = sample[::-1]
+    height, width = sample.shape[:2]
+    pixels[57:105, 383:454] = (212, 193, 148)
+    pixels[72:72+height, 407:407+width] = sample
+    return Image.fromarray(pixels)
+
+
+def test_hud_collapse_button_matches_only_expanded_chevron():
+    expanded = ui.Frame(_render_hud_chevron(expanded=True))
+    collapsed = ui.Frame(_render_hud_chevron(expanded=False))
+    blank = ui.Frame(Image.new("RGB", (1920, 1080)))
+    assert expanded.hud_collapse_button == (416, 82)
+    assert collapsed.hud_collapse_button is None
+    assert blank.hud_collapse_button is None
+
+
+def test_run_one_collapses_expanded_hud_with_alt_click_before_field_action(runtime):
+    module, _, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    header = [ui.Label("(5/8)第二位面-区域-战斗", (170, 28))]
+    expanded = ui.Frame(_render_hud_chevron(expanded=True), header)
+    collapsed = ui.Frame(_render_hud_chevron(expanded=False), header)
+    events = []
+    auto.press_key_down.side_effect = lambda key: events.append(("down", key))
+    auto.input_handler.press_key_up.side_effect = lambda key: events.append(("up", key))
+    auto.click_element_with_pos.side_effect = lambda box: events.append(("click", box[0])) or True
+    observed = iter([expanded, collapsed])
+    task._observe = Mock(side_effect=lambda: next(observed))
+    task._fight = Mock(side_effect=EventHandoffStop("fight_started"))
+
+    with pytest.raises(EventHandoffStop, match="fight_started"):
+        task._run_one()
+
+    assert events == [("down", "alt"), ("click", (416, 82)), ("up", "alt")]
+    assert not task.held
+    task._fight.assert_called_once_with(collapsed)
+
+
+@pytest.mark.parametrize("fault", ["missed_once", "persistent_failure", "window_lost"])
+def test_collapse_hud_releases_alt_on_fault_and_avoids_infinite_retry(runtime, fault):
+    module, _, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    header = [ui.Label("(5/8)第二位面-区域-战斗", (170, 28))]
+    next_header = [ui.Label("(6/8)第二位面-区域-战斗", (170, 28))]
+    expanded = ui.Frame(_render_hud_chevron(expanded=True), header)
+    collapsed = ui.Frame(_render_hud_chevron(expanded=False), header)
+    next_expanded = ui.Frame(_render_hud_chevron(expanded=True), next_header)
+    next_collapsed = ui.Frame(_render_hud_chevron(expanded=False), next_header)
+    clicks = []
+
+    def click(box):
+        clicks.append(box[0])
+        if fault == "window_lost":
+            raise module.GameWindowLost("窗口已关闭")
+        if fault == "missed_once" and len(clicks) == 1:
+            return False
+        return True
+
+    auto.click_element_with_pos.side_effect = click
+    if fault == "missed_once":
+        frames = [expanded] + [expanded] * 8 + [collapsed]
+        task._observe = Mock(side_effect=lambda: frames.pop(0) if frames else collapsed)
+        task._fight = Mock(side_effect=EventHandoffStop("fight_started"))
+        with pytest.raises(EventHandoffStop):
+            task._run_one()
+        assert len(clicks) == 2
+        assert auto.input_handler.press_key_up.call_count == 2
+        assert not task.held
+        task._fight.assert_called_once_with(collapsed)
+    elif fault == "window_lost":
+        task._observe = Mock(return_value=expanded)
+        with pytest.raises(module.GameWindowLost):
+            task._run_one()
+        auto.input_handler.press_key_up.assert_called_once_with("alt")
+        assert not task.held
+    else:
+        stage_state = dict(stage=0)
+        def observe():
+            if stage_state['stage'] == 0:
+                return expanded
+            return next_collapsed if len(clicks) >= 3 else next_expanded
+        def fight(frame):
+            if stage_state['stage'] == 0:
+                stage_state['stage'] = 1
+                return expanded  # 同区域再次回到 field 不应反复尝试收起
+            if stage_state['stage'] == 1:
+                stage_state['stage'] = 2
+                return next_expanded  # 进入新区域后应恢复尝试收起
+            raise EventHandoffStop("done")
+        task._observe = Mock(side_effect=observe)
+        task._fight = Mock(side_effect=fight)
+        with pytest.raises(EventHandoffStop, match="done"):
+            task._run_one()
+        assert len(clicks) == 3  # 原区域失败 2 次后跳过；换到新区域再尝试 1 次并成功
+        assert auto.input_handler.press_key_up.call_count == 3
+        assert not task.held
+        assert task._fight.call_args_list[0].args == (expanded,)
+        assert task._fight.call_args_list[1].args == (expanded,)
+        assert task._fight.call_args_list[2].args == (next_collapsed,)

@@ -497,6 +497,10 @@ class Frame:
         return self.round_key((1050, 560, 1135, 665))
 
     @cached_property
+    def hud_collapse_button(self):
+        return self.match("./assets/images/screen/divergent_universe/show.png", (383, 57, 454, 105), .9)
+
+    @cached_property
     def page(self):
         from tasks.weekly.weekly_reward import WEEKLY_TITLE
 

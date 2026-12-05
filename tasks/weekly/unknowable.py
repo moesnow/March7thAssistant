@@ -97,6 +97,7 @@ class UnknowableDomain:
         self.event_battle_finished = None
         self._fourth_entry_sent = False
         self.fourth_skipped = False
+        self._hud_collapse_failed_stage = None
         self.session = SessionContext.from_environment()
         pause_ctl.register_input(self)
 
@@ -402,6 +403,7 @@ class UnknowableDomain:
         self.event_battle_finished = None
         self._fourth_entry_sent = False
         self.fourth_skipped = False
+        self._hud_collapse_failed_stage = None
         if self.match_minutes is not None:
             self._start_match_timer()
 
@@ -789,6 +791,33 @@ class UnknowableDomain:
             log.info(f"已替换权杖：{choice.name}，原组件由游戏继承")
             return frame
 
+    def _collapse_hud(self, frame):
+        """左上角信息栏展开时按 Alt 点击收起，避免遮挡场景识别。"""
+        with self._operation(15):
+            for _ in range(2):
+                point = getattr(frame, "hud_collapse_button", None)
+                if frame.page != "field" or not point:
+                    return frame
+                try:
+                    self._hold("alt")
+                    self._sleep(.4)
+                    self._click(frame, point)
+                    self._sleep(.2)
+                except UnknowableError as exc:
+                    log.warning(f"收起不可知域左上角信息栏输入未确认：{exc}")
+                finally:
+                    self._release("alt")
+                until = min(time.monotonic() + 2, self.operation_deadline)
+                while time.monotonic() < until:
+                    self._sleep(.25)
+                    frame = self._observe()
+                    if frame.page != "field" or not getattr(frame, "hud_collapse_button", None):
+                        log.info("已收起不可知域左上角信息栏")
+                        return frame
+            self._hud_collapse_failed_stage = self.stage.key if self.stage else None
+            log.warning("未能确认收起不可知域左上角信息栏，继续当前区域流程")
+            return frame
+
     def _run_one(self):
         frame = self._observe()
         if self.battle_lost:
@@ -826,6 +855,7 @@ class UnknowableDomain:
                 elif page == "field":
                     if self.stage is None or self.stage.key != frame.stage.key:
                         self.stage = frame.stage
+                        self._hud_collapse_failed_stage = None
                         if self.event_battle_finished != self.stage.key:
                             self.event_battle_finished = None
                         if self.stage.plane == 4:
@@ -835,6 +865,13 @@ class UnknowableDomain:
                         if self.reward_finished:
                             self._record_victory()
                             self.reward_finished = False
+                    if (getattr(frame, "hud_collapse_button", None)
+                            and self._hud_collapse_failed_stage != self.stage.key):
+                        frame = self._collapse_hud(frame)
+                        if frame.page != "field":
+                            failures = 0
+                            unknown_since = time.monotonic()
+                            continue
                     if self.finished_stage == self.stage.key and (not self.stage.final or self.final_won):
                         if self.workbench_enabled and self.stage.key in ((1, 4), (2, 8)) and self.stage.key not in self.workbench_done:
                             frame = self._use_workbench(frame)
