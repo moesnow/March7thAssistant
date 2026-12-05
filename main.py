@@ -615,9 +615,7 @@ def run_sub_task(action, task_override=None):
     # 不兼容无窗口模式的任务仅覆盖本次启动方式，不修改用户配置。
     visible_cloud_tasks = {"fight", "universe"}
     success = True
-    if action in ("currencywars", "currencywarsloop"):
-        game.start(headless=None, preserve_cloud_session=True)
-    elif action not in ("currencywarstemp", "divergenttemp", "unknowabletemp"):
+    if action not in ("currencywarstemp", "divergenttemp", "unknowabletemp"):
         game.start(headless=False if action in visible_cloud_tasks else None)
     else:
         task_power_request.acquire(log)

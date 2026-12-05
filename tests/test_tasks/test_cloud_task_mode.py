@@ -335,10 +335,7 @@ def test_direct_task_selects_browser_mode(runner, action, headless, configured_h
 
     runner.run_sub_task(action)
 
-    if action == "currencywars":
-        runner.game.start.assert_called_once_with(headless=headless, preserve_cloud_session=True)
-    else:
-        runner.game.start.assert_called_once_with(headless=headless)
+    runner.game.start.assert_called_once_with(headless=headless)
     assert runner.cfg.browser_headless_enable is configured_headless
     runner.cfg.set_value.assert_not_called()
 
@@ -376,6 +373,7 @@ def test_currency_wars_loop_continues_after_settled_matches_until_stopped(runner
     with pytest.raises(stop_error):
         runner.run_sub_task("currencywarsloop")
 
+    runner.game.start.assert_called_once_with(headless=None)
     assert war.start.call_count == 5
     assert [call.args for call in runner.telemetry.track_task_complete.call_args_list[:4]] == [
         ("currencywarsloop", won, 0) for won in (True, False, True, True)
@@ -1642,8 +1640,9 @@ def test_full_run_keeps_default_browser_mode(runner, action):
     runner.cfg.set_value.assert_not_called()
 
 
+@pytest.mark.parametrize("action", ("main", "currencywars"))
 @pytest.mark.parametrize("fault", ("stale_debugger", "headless_mode_mismatch"))
-def test_ordinary_cloud_full_run_starts_a_browser_in_the_configured_mode(runner, monkeypatch, fault):
+def test_ordinary_cloud_full_run_starts_a_browser_in_the_configured_mode(runner, monkeypatch, action, fault):
     from tasks import game
 
     stale_debugger = fault == "stale_debugger"
@@ -1688,11 +1687,15 @@ def test_ordinary_cloud_full_run_starts_a_browser_in_the_configured_mode(runner,
     runner.game.stop.side_effect = SystemExit(EXIT_OK)
     runner.Daily.start.return_value = True
     runner.Daily.currency_wars_due.return_value = False
+    runner.CurrencyWars.return_value.start.return_value = True
 
-    record = run_currency_wars_cli(runner, "main")
+    record = run_currency_wars_cli(runner, action)
 
     assert record["status"] == "success"
-    runner.Daily.start.assert_called_once_with()
+    if action == "main":
+        runner.Daily.start.assert_called_once_with()
+    else:
+        runner.CurrencyWars.return_value.start.assert_called_once_with(resume=False)
     assert not hasattr(currency_wars.CurrencyWars, "game_screen_ready")
     expected_closes = [{"headless": not stale_debugger}] + ([{}] if stale_debugger else [])
     assert [call.kwargs for call in controller.close_all_m7a_browser.call_args_list] == expected_closes
@@ -1878,32 +1881,43 @@ def test_currency_wars_takeover_retries_cloud_attach_without_restarting_browser(
             assert record["status"] == STATUS_STOPPED
 
 
-@pytest.mark.parametrize("action", ("currencywars", "currencywarsloop"))
 @pytest.mark.parametrize("fault", (
     "transient_disconnect", "stale_dom", "probe_timeout", "probe_timeout_no_player", "persistent_disconnect", "unavailable_frames",
     "existing_session", "different_window_mode", "transient_attach", "persistent_attach", "attach_stopped", "cold_start",
-    "runtime_unavailable", "runtime_timeout", "runtime_stopped",
 ))
-def test_currency_wars_startup_keeps_the_cloud_session(runner, currency_wars_game, monkeypatch, action, fault):
+def test_preserved_cloud_startup_keeps_the_cloud_session(runner, monkeypatch, fault):
     from module import screen as screen_module
     from tasks import game
+    from tools import kitchen_entry, kitchen_flow
     from utils import wait
 
-    state = currency_wars_game
+    state = SimpleNamespace(now=0.0, stop=False)
     clock = SimpleNamespace(monotonic=lambda: state.now, sleep=lambda seconds: setattr(state, "now", state.now + seconds))
     monkeypatch.setattr(game, "time", clock)
     monkeypatch.setattr(wait, "time", clock)
     monkeypatch.setattr(game, "cfg", SimpleNamespace(control_backend="cloud", start_game_timeout=0.05))
     monkeypatch.setattr(game, "task_power_request", MagicMock())
-    stop_control = SimpleNamespace(checkpoint=currency_wars.pause_ctl.checkpoint, check_stop=currency_wars.pause_ctl.checkpoint)
+
+    def checkpoint():
+        if state.stop:
+            raise RunStopRequested()
+
+    stop_control = SimpleNamespace(checkpoint=checkpoint, check_stop=checkpoint)
     monkeypatch.setattr(game, "pause_ctl", stop_control)
     monkeypatch.setattr(cloud, "pause_ctl", stop_control)
     screen = MagicMock()
     screen.get_current_screen.return_value = True
     monkeypatch.setattr(game, "screen", screen)
     monkeypatch.setattr(screen_module, "screen", screen)
+    entry = MagicMock()
+    flow = MagicMock(return_value=True)
+    monkeypatch.setattr(kitchen_flow, "game_screen_ready", lambda: False)
+    monkeypatch.setattr(kitchen_flow, "fast_input", nullcontext)
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", entry)
+    monkeypatch.setattr(kitchen_flow, "run_flow", flow)
     runner.game.start.side_effect = game.start
     runner.cfg.control_backend = "cloud"
+    runner.cfg.ui_profile = "pc_1080"
 
     controller = object.__new__(CloudGameController)
     controller.driver = None
@@ -1972,17 +1986,11 @@ def test_currency_wars_startup_keeps_the_cloud_session(runner, currency_wars_gam
     runner.main.__globals__["cloud_game"] = controller
     existing_session_faults = ("existing_session", "different_window_mode", "transient_attach")
 
-    if fault.startswith("runtime_"):
-        state.fault = fault.removeprefix("runtime_")
-        if state.fault == "timeout":
-            monkeypatch.setattr(currency_wars, "TASK_SECONDS", 34)
     if fault == "unavailable_frames":
         screen.get_current_screen.side_effect = OSError("截图持续不可用")
     recovered = (*existing_session_faults, "transient_disconnect", "stale_dom", "probe_timeout", "cold_start")
-    if action == "currencywarsloop" and fault in recovered:
-        runner.telemetry.track_task_complete.side_effect = lambda *_: setattr(state, "stop", True)
 
-    record = run_currency_wars_cli(runner, action)
+    record = run_currency_wars_cli(runner, "kitchen")
 
     assert attach.call_count == {"transient_attach": 2, "persistent_attach": 3}.get(fault, 1)
     if fault == "cold_start":
@@ -1999,8 +2007,9 @@ def test_currency_wars_startup_keeps_the_cloud_session(runner, currency_wars_gam
     assert controller.driver is (None if fault == "persistent_attach" else driver)
     if fault in recovered:
         assert probes == (["player"] if fault in (*existing_session_faults, "cold_start") else ["disconnected", "loading", "player"])
-        assert state.completed == 1
-        assert record["status"] == (STATUS_STOPPED if action == "currencywarsloop" else "success")
+        assert record["status"] == "success"
+        entry.assert_called_once()
+        flow.assert_called_once()
     else:
         expected = {
             "persistent_disconnect": ("failed", "game_startup_unavailable", EXIT_FAILED),
@@ -2008,16 +2017,10 @@ def test_currency_wars_startup_keeps_the_cloud_session(runner, currency_wars_gam
             "persistent_attach": ("failed", "game_startup_unavailable", EXIT_FAILED),
             "attach_stopped": (STATUS_STOPPED, None, EXIT_STOPPED),
             "unavailable_frames": ("failed", "game_startup_unavailable", EXIT_FAILED),
-            "runtime_unavailable": ("failed", "currencywars_unavailable", EXIT_FAILED),
-            "runtime_timeout": ("failed", "currencywars_timeout", EXIT_FAILED),
-            "runtime_stopped": (STATUS_STOPPED, None, EXIT_STOPPED),
         }
         assert (record["status"], record["reason"], record["exit_code"]) == expected[fault]
-        if fault in ("persistent_disconnect", "probe_timeout_no_player", "unavailable_frames", "persistent_attach", "attach_stopped"):
-            assert state.clicks == []
-            state.factory.assert_not_called()
-        else:
-            assert state.clicks.count(("board", (1818, 750))) == 1
+        entry.assert_not_called()
+        flow.assert_not_called()
         if fault == "persistent_disconnect":
             assert probes == ["disconnected"] * 3
         elif fault == "probe_timeout_no_player":
@@ -2033,6 +2036,78 @@ def test_currency_wars_startup_keeps_the_cloud_session(runner, currency_wars_gam
         screen.get_current_screen.assert_not_called()
     else:
         screen.get_current_screen.assert_any_call(autotry=False, max_retries=1)
+
+
+@pytest.mark.parametrize("action", ("currencywars", "currencywarsloop"))
+@pytest.mark.parametrize("fault", ("unavailable", "timeout", "stopped"))
+def test_currency_wars_runtime_fault_preserves_the_cloud_session(runner, currency_wars_game, monkeypatch, action, fault):
+    from module import screen as screen_module
+    from tasks import game
+    from utils import wait
+
+    state = currency_wars_game
+    state.fault = fault
+    if fault == "timeout":
+        monkeypatch.setattr(currency_wars, "TASK_SECONDS", 34)
+    clock = SimpleNamespace(monotonic=lambda: state.now, sleep=lambda seconds: setattr(state, "now", state.now + seconds))
+    monkeypatch.setattr(game, "time", clock)
+    monkeypatch.setattr(wait, "time", clock)
+    monkeypatch.setattr(game, "cfg", SimpleNamespace(control_backend="cloud", start_game_timeout=0.05))
+    monkeypatch.setattr(game, "task_power_request", MagicMock())
+    stop_control = SimpleNamespace(checkpoint=currency_wars.pause_ctl.checkpoint, check_stop=currency_wars.pause_ctl.checkpoint)
+    monkeypatch.setattr(game, "pause_ctl", stop_control)
+    monkeypatch.setattr(cloud, "pause_ctl", stop_control)
+    screen = MagicMock()
+    screen.get_current_screen.return_value = True
+    monkeypatch.setattr(game, "screen", screen)
+    monkeypatch.setattr(screen_module, "screen", screen)
+    runner.game.start.side_effect = game.start
+    runner.cfg.control_backend = "cloud"
+
+    controller = object.__new__(CloudGameController)
+    controller.driver = None
+    controller.logger = MagicMock()
+    controller.cfg = SimpleNamespace(
+        browser_headless_enable=True, browser_type="chrome", browser_debug_port=9222,
+        cloud_game_fullscreen_enable=False, browser_persistent_enable=True, browser_dump_cookies_enable=False,
+        game_optimization_enable=False,
+    )
+    controller.user_profile_path = str(Path.cwd())
+    controller._prepare_browser_and_driver = MagicMock(return_value=("chrome.exe", "chromedriver.exe"))
+    controller._configure_pointer_lock = MagicMock()
+    controller._confirm_viewport_resolution = MagicMock()
+    controller._get_port_bind_error = MagicMock(return_value=None)
+    controller._get_browser_arguments = MagicMock(return_value=[])
+    controller._refresh_page = MagicMock()
+    controller.enter_cloud_game = MagicMock()
+    controller.stop_game = MagicMock()
+    controller.close_all_m7a_browser = MagicMock(return_value=False)
+    browser = MagicMock()
+    browser.cmdline.return_value = ["chrome.exe", "--remote-debugging-port=9225", "--headless=new"]
+    controller.get_m7a_browsers = MagicMock(side_effect=lambda headless=None: [browser] if headless is not False else [])
+    driver = MagicMock()
+    driver.command_executor._client_config.timeout = 120
+    driver.service.process.poll.return_value = 0
+    visible = SimpleNamespace(is_displayed=lambda: True)
+    driver.find_elements.side_effect = lambda _by, selector: [visible] if selector == ".game-player" else []
+    monkeypatch.setattr(cloud.webdriver, "Chrome", MagicMock(return_value=driver))
+    monkeypatch.setattr(game, "cloud_game", controller)
+    runner.main.__globals__["cloud_game"] = controller
+
+    record = run_currency_wars_cli(runner, action)
+
+    expected = {
+        "unavailable": ("failed", "currencywars_unavailable", EXIT_FAILED),
+        "timeout": ("failed", "currencywars_timeout", EXIT_FAILED),
+        "stopped": (STATUS_STOPPED, None, EXIT_STOPPED),
+    }
+    assert (record["status"], record["reason"], record["exit_code"]) == expected[fault]
+    assert state.clicks.count(("board", (1818, 750))) == 1
+    controller.stop_game.assert_not_called()
+    controller.close_all_m7a_browser.reset_mock()
+    controller._clean_at_exit()
+    controller.close_all_m7a_browser.assert_not_called()
+    assert controller.driver is None
 
 
 @pytest.mark.parametrize("scenario, started, entries, attachments, queue_choice", (
@@ -2075,9 +2150,10 @@ def test_currency_wars_startup_keeps_the_cloud_session(runner, currency_wars_gam
     ("already_loading_after_probe_failure_paid", True, 0, 2, None),
 ))
 def test_cloud_startup_keeps_existing_queue_and_checks_page_before_input(
-        runner, currency_wars_game, monkeypatch, scenario, started, entries, attachments, queue_choice):
+        runner, monkeypatch, scenario, started, entries, attachments, queue_choice):
     from selenium.webdriver.support import wait as selenium_wait
     from tasks import game
+    from tools import kitchen_entry, kitchen_flow
     from utils import wait
 
     initial = {
@@ -2273,17 +2349,22 @@ def test_cloud_startup_keeps_existing_queue_and_checks_page_before_input(
     monkeypatch.setattr(game, "cloud_game", controller)
     monkeypatch.setattr(game, "cfg", SimpleNamespace(control_backend="cloud", start_game_timeout=1))
     monkeypatch.setattr(game, "log", MagicMock())
-    monkeypatch.setattr(currency_wars, "log", MagicMock())
     monkeypatch.setattr(game, "task_power_request", MagicMock())
     monkeypatch.setattr(game, "screen", MagicMock(**{"get_current_screen.return_value": True}))
     click = MagicMock(return_value=True)
     monkeypatch.setattr(game, "auto", SimpleNamespace(click_element=click))
+    entry = MagicMock()
+    flow = MagicMock(return_value=True)
+    monkeypatch.setattr(kitchen_flow, "game_screen_ready", lambda: False)
+    monkeypatch.setattr(kitchen_flow, "fast_input", nullcontext)
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", entry)
+    monkeypatch.setattr(kitchen_flow, "run_flow", flow)
     runner.main.__globals__["cloud_game"] = controller
     runner.cfg.control_backend = "cloud"
+    runner.cfg.ui_profile = "pc_1080"
     runner.game.start.side_effect = game.start
-    runner.telemetry.track_task_complete.side_effect = lambda *_: setattr(currency_wars_game, "stop", True)
 
-    record = run_currency_wars_cli(runner, "currencywarsloop")
+    record = run_currency_wars_cli(runner, "kitchen")
     assert state.entries == entries
     assert state.choice == queue_choice
     if scenario == "queue_loading":
@@ -2307,13 +2388,15 @@ def test_cloud_startup_keeps_existing_queue_and_checks_page_before_input(
         "queue_loading_timeout", "queue_loading_late_player",
     )
     if started:
-        assert record["status"] == STATUS_STOPPED
-        assert currency_wars_game.completed == 1
+        assert record["status"] == "success"
+        entry.assert_called_once()
+        flow.assert_called_once()
     elif scenario == "queue_loading_stopped":
         assert record["status"] == STATUS_STOPPED
         assert record["exit_code"] == EXIT_STOPPED
         assert state.time == 15
-        currency_wars_game.factory.assert_not_called()
+        entry.assert_not_called()
+        flow.assert_not_called()
     else:
         if queue_timed_out:
             message = "排队已达到等待时限"
@@ -2323,7 +2406,8 @@ def test_cloud_startup_keeps_existing_queue_and_checks_page_before_input(
             message = "暂未确认云游戏播放器"
         assert record["reason"] == "game_startup_unavailable"
         assert message in record["error"]
-        currency_wars_game.factory.assert_not_called()
+        entry.assert_not_called()
+        flow.assert_not_called()
         if queue_timed_out:
             assert state.time == (60.5 if scenario == "queue_loading_late_player" else 60)
 
