@@ -12,6 +12,7 @@ from utils.image_utils import ImageUtils
 
 
 WHOLE = (0, 0, 1920, 1080)
+FIRST_TEAM = (372, 165)  # PC 预设列表首行标题栏；与队伍名称无关。
 TENDENCIES = ("终结技", "持续伤害", "追加攻击", "击破")
 MODES = ("分形档案", "庸众集")
 COLLECTION_LEVELS = ("伟大谎言", "记住他们", "发条世界", "打印真实", "熄灭火焰", "躯壳迁移")
@@ -316,6 +317,10 @@ class Frame:
         return self.has("角色列表", "预设编队", area=(0, 0, 580, 170))
 
     @property
+    def preset_panel(self):
+        return self.team_panel and self.light_button((305, 76, 550, 103))
+
+    @property
     def home_mode(self):
         if self.has("分形档案", area=(1550, 860, 1910, 1040), contains=True):
             return "庸众集"
@@ -348,11 +353,6 @@ class Frame:
             opened = bool(self.match("./assets/images/share/unknowable/collection_open.png", area, .85, (.9, 1.1)))
             cards.append(CollectionCard(name, label.point, complete if complete != opened else None))
         return tuple(cards)
-
-    def preset_enabled(self, number):
-        label = self.find(f"队伍{number}", area=(0, 115, 350, 1015))
-        return bool(label and self.team_size and self.has(
-            "已启用", area=(420, label.point[1]-32, 570, label.point[1]+32)))
 
     @property
     def difficulty(self):

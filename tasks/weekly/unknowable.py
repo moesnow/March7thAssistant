@@ -14,6 +14,7 @@ from module.config.platform import get_control_backend, get_ui_profile
 from module.game import get_game_controller
 from module.logger import log
 from module.screen import screen
+from tasks.base.list_drag import drag_to_edge
 from tasks.base.task_steps import GameRecoveryError
 from tasks.base.universe_expansion import ExpansionSelectionError, select_expansion, selected_expansion
 from tasks.weekly import unknowable_ui as ui
@@ -221,7 +222,8 @@ class UnknowableDomain:
                 self._sleep(.25)
                 frame = None
 
-    def _action(self, frame, locate, done, message, *, seconds=15, attempts=3, receipt_seconds=3):
+    def _action(self, frame, locate, done, message, *, seconds=15, attempts=3, receipt_seconds=3,
+                wait_on_input_error=False):
         """一个操作共用发送、等待和重试预算，先等迟到回执再考虑重发。"""
         with self._operation(seconds):
             sent_count = 0
@@ -234,7 +236,13 @@ class UnknowableDomain:
                     self._sleep(.4)
                     frame = self._observe()
                     continue
-                self._click(frame, point)
+                try:
+                    self._click(frame, point)
+                except UnknowableError:
+                    if not wait_on_input_error:
+                        raise
+                    self._check()
+                    log.warning("选队输入回执缺失，等待实际画面确认")
                 sent_count += 1
                 until = min(time.monotonic()+receipt_seconds, self.operation_deadline)
                 while time.monotonic() < until:
@@ -451,6 +459,7 @@ class UnknowableDomain:
     def _choose_team(self, frame):
         """与差分宇宙、饰品提取一样，空队伍时从预设编队下载角色。"""
         if frame.team_size:
+            log.info(f"不可知域已有 {frame.team_size} 名角色，沿用当前编队")
             if frame.team_panel:
                 self._key("esc")
                 return self._wait(lambda f: f.page == "setup" and not f.team_panel and f.team_size > 0, 10)
@@ -460,27 +469,44 @@ class UnknowableDomain:
         return self._download_team(frame)
 
     def _download_team(self, frame):
-        with self._operation(65):
+        with self._operation(90):
+            log.info(f"不可知域当前编队为空，尝试预设队伍 {self.team_number}")
             if not frame.team_panel:
                 frame = self._action(frame, lambda f: (1150, 969) if f.page == "setup" and f.empty_team else None,
                                      lambda f: f.team_panel, "未能打开下载角色列表", attempts=2)
-            frame = self._text_action(frame, "预设编队", lambda f: any(
-                f.has(f"队伍{number}", area=(0, 115, 350, 1015)) for number in range(1, 20)),
+            frame = self._text_action(frame, "预设编队", lambda f: f.preset_panel,
                 "未能打开预设编队", area=(0, 0, 580, 170), attempts=2)
-            for _ in range(8):
-                if frame.has(f"队伍{self.team_number}", area=(0, 115, 350, 1015)):
-                    break
-                self._send(auto.drag_mouse, (430/1920, 850/1080), (430/1920, 350/1080), duration=.6)
-                self._sleep(.6)
+            team = self.team_number
+            if team != 1:
+                for _ in range(8):
+                    if frame.has(f"队伍{team}", area=(0, 115, 350, 1015)):
+                        break
+                    self._send(auto.drag_mouse, (430/1920, 850/1080), (430/1920, 350/1080), duration=.6)
+                    self._sleep(.6)
+                    frame = self._observe()
+                else:
+                    log.warning(f"未找到不可知域预设队伍 {team}，尝试固定位置选择第一队")
+                    team = 1
+            if team == 1:
+                self._check()
+                at_top = drag_to_edge(auto, (430/1920, 350/1080), (430/1920, 850/1080),
+                                      crop=(20/1920, 130/1080, 540/1920, 870/1080),
+                                      max_drags=12, duration=.6, end_pause=.2, settle=.4)
+                self._check()
+                if not at_top:
+                    raise UnknowableError("未能返回不可知域预设编队列表顶部")
                 frame = self._observe()
+                log.info("不可知域预设编队列表已回到顶部，按固定位置选择第一队")
+                locate = lambda f: ui.FIRST_TEAM if f.preset_panel else None
             else:
-                raise UnknowableError(f"未找到预设队伍 {self.team_number}，请检查该队伍是否已配置")
-            frame = self._text_action(frame, f"队伍{self.team_number}", lambda f: f.preset_enabled(self.team_number),
-                                      f"预设队伍 {self.team_number} 未确认启用或下载角色",
-                                      area=(0, 115, 350, 1015), seconds=15, attempts=2)
+                locate = lambda f: label.point if f.preset_panel and (
+                    label := f.find(f"队伍{team}", area=(0, 115, 350, 1015))) else None
+            frame = self._action(frame, locate, lambda f: f.page == "setup" and f.team_size > 0,
+                                 f"预设队伍 {team} 未确认下载角色", seconds=15, attempts=2,
+                                 wait_on_input_error=True)
             self._key("esc")
             frame = self._wait(lambda f: f.page == "setup" and not f.team_panel and f.team_size > 0, 10)
-            log.info(f"已下载预设队伍 {self.team_number}，确认 {frame.team_size} 名角色可用")
+            log.info(f"已下载预设队伍 {team}，确认 {frame.team_size} 名角色可用")
             return frame
 
     def _quick_office_entry(self, frame):
