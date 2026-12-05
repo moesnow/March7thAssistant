@@ -149,7 +149,7 @@ class Threshold:
     PHONE_RGB: tuple[int, int, int] = (233, 233, 233)
     PHONE_RGB_RATIO: float = 0.6      # 手机消息区域颜色占比阈值
     PHONE2_RGB_RATIO: float = 0.65
-    RGB_TOLERANCE: float = 0.01
+    RGB_TOLERANCE: float = 0.02
 
     # 计时相关（毫秒）
     MONITOR_INTERVAL: int = 500       # 监控循环间隔（游戏窗口/对话场景检测）
