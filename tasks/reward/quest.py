@@ -50,7 +50,12 @@ class Quest(RewardTemplate):
         claimed = 0
         card_interrupted = False
         options = {"crop": CARDS, "duration": 0.6, "end_pause": 0.2, "settle": 0.45}
-        if not drag_to_edge(auto, LEFT, RIGHT, max_drags=6, **options):
+        for attempt in range(4):
+            if drag_to_edge(auto, LEFT, RIGHT, max_drags=6, **options):
+                break
+            if attempt < 3:
+                log.warning(f"未能确认实训任务卡片列表左端，准备重试（{attempt + 1}/3）")
+        else:
             raise DailyTrainingError("未能确认实训任务卡片列表左端")
         for _ in range(7):
             while collect and activity < TARGET_ACTIVITY:
