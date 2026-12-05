@@ -6,6 +6,7 @@ from qfluentwidgets import (Action, BodyLabel, CaptionLabel, FluentIcon, IconWid
                             PrimarySplitPushButton, PushButton, RoundMenu, SearchLineEdit, SimpleCardWidget,
                             StrongBodyLabel, SubtitleLabel, isDarkTheme, setFont)
 
+from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot, load_mascot
 from app.common.scroll_area import PageScrollArea
 from app.overview.style import accent, notice_colors, palette, text_color, with_alpha
@@ -54,8 +55,7 @@ class RequirementStrip(QWidget):
         self._kind = "info"
         self._checks = None
         self._cells = []
-        self.iconWidget = IconWidget(NoticeStrip.ICONS["info"], self)
-        self.iconWidget.setFixedSize(16, 16)
+        self.iconWidget = NoticeIcon(NoticeStrip.ICONS["info"], self)
         self.titleLabel = StrongBodyLabel(tr("运行前须知"), self)
         self.actionButton = LinkButton("", self, size=13)
         self.actionButton.hide()

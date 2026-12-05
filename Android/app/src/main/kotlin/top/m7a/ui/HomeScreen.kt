@@ -15,12 +15,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,10 +47,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.paint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -58,9 +60,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.imageResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +93,7 @@ import top.m7a.idle
 import top.m7a.plannedSteps
 import top.m7a.progress
 
-private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int, val referenceArt: Int = art)
+private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int)
 
 /** 「有步骤失败」只在至少一步完成时算部分完成，全部失败沿用通用的失败标题。 */
 private fun partial(state: TaskState) =
@@ -187,7 +187,6 @@ private fun headline(state: TaskState): Headline {
             R.string.pill_partial, Tone.ERROR,
             tr(R.string.home_partial, state.steps.count { it.status == StepStatus.FAILED }),
             tr(R.string.home_partial_detail), R.drawable.chibi_lost,
-            referenceArt = R.drawable.chibi_full,
         )
         error != null -> Headline(
             R.string.pill_failed, Tone.ERROR, tr(R.string.home_failed), tr(R.string.home_failed_detail), R.drawable.chibi_lost
@@ -198,7 +197,6 @@ private fun headline(state: TaskState): Headline {
         state.permission != PermissionState.READY -> Headline(
             R.string.pill_setup, Tone.WARNING, tr(R.string.home_setup),
             tr(rootPermissionHint(state.privilege, state.permission) ?: R.string.home_setup_detail), R.drawable.overview_ok,
-            referenceArt = R.drawable.chibi_full,
         )
         state.phase == TaskPhase.SUCCEEDED -> Headline(
             R.string.pill_done, Tone.SUCCESS, tr(R.string.home_done, task),
@@ -294,6 +292,9 @@ internal fun HomeScreen(
                 }
             }
             Hero(state, appearance, openTheme)
+            if (state.busy && state.service != ServiceState.RECOVERING) {
+                PhaseBar(state.phase, Modifier.padding(horizontal = 20.dp))
+            }
             if (state.busy && state.game == GameState.MANUAL_LOGIN) {
                 Notice(tr(R.string.home_manual_login_notice), tone = Tone.WARNING, icon = M7Icons.Warning)
             }
@@ -427,35 +428,28 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
         else fade.snapTo(if (active) 1f else 0f)
     }
     val shape = MaterialTheme.shapes.extraLarge
-    Box(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = HeroArtHeight)) {
+        // 各姿势共享画幅，窄屏上给文字保留空间。
+        val artWidth = minOf(148.dp, maxWidth * 0.42f)
         // 背景和星轨保留圆角，前景人偶可以弹到横幅上方。
         Box(Modifier.matchParentSize().clip(shape).background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd)))) {
-            if (appearance.intro != null) EvernightSky(night = false, modifier = Modifier.matchParentSize())
+            if (appearance.intro != null) EvernightSky(false, artWidth / 2, Modifier.matchParentSize())
             if (active) {
-                EvernightSky(night = true, modifier = Modifier.matchParentSize().graphicsLayer { alpha = if (revealing) fade.value else 1f })
+                EvernightSky(true, artWidth / 2, Modifier.matchParentSize().graphicsLayer { alpha = if (revealing) fade.value else 1f })
             }
         }
-        Column {
-            Row(Modifier.height(IntrinsicSize.Min)) {
-                Column(Modifier.weight(1f).padding(start = 20.dp, top = 20.dp, bottom = 20.dp)) {
-                    HeroStatus(head, active && !appearance.shortcutUsed, openTheme)
-                    Spacer(Modifier.height(12.dp))
-                    Text(head.title, style = MaterialTheme.typography.headlineSmall)
-                    if (head.detail.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(head.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                val art = if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art)
-                val alignSetupArtToEnd = art == R.drawable.evernight_overview_ok &&
-                    state.privilege == Privilege.ROOT && state.permission == PermissionState.NOT_AUTHORIZED
-                HeroArt(head.referenceArt, art, revealing, alignSetupArtToEnd) {
-                    appearance.tap(TapSource.MASCOT)
-                }
+        Column(Modifier.fillMaxWidth().absolutePadding(left = 20.dp, right = artWidth, top = 12.dp, bottom = 12.dp)) {
+            HeroStatus(head, active && !appearance.shortcutUsed, openTheme)
+            Spacer(Modifier.height(8.dp))
+            Text(head.title, style = MaterialTheme.typography.headlineSmall)
+            if (head.detail.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(head.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (state.busy && state.service != ServiceState.RECOVERING) {
-                PhaseBar(state.phase, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp))
-            }
+        }
+        val art = if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art)
+        HeroArt(art, revealing, Modifier.align(AbsoluteAlignment.BottomRight).size(artWidth, HeroArtHeight)) {
+            appearance.tap(TapSource.MASCOT)
         }
         appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize().clip(shape)) }
     }
@@ -512,51 +506,46 @@ private fun ThemeShortcut(onClick: () -> Unit) {
     }
 }
 
-/** 原始 WebP 中发顶和鞋底的像素行。撑伞和眩晕时，发顶低于伞尖和星星。 */
-private data class FigureBounds(val crown: Int, val sole: Int)
+internal val HeroArtHeight = 160.dp
+
+/** 原图的发顶行、鞋底行和双脚中心占图宽的比例。 */
+private data class FigureBounds(val crown: Int, val sole: Int, val footX: Float)
 
 private fun figureBounds(art: Int, bitmap: ImageBitmap) = when (art) {
-    R.drawable.chibi_full -> FigureBounds(0, 478)
-    R.drawable.overview_ok -> FigureBounds(3, 508)
-    R.drawable.chibi_lost, R.drawable.chibi_wave -> FigureBounds(0, 479)
-    R.drawable.chibi_dizzy -> FigureBounds(47, 509)
-    R.drawable.chibi_typing -> FigureBounds(0, 466)
-    R.drawable.evernight_full -> FigureBounds(9, 509)
-    R.drawable.evernight_overview_ok, R.drawable.evernight_lost -> FigureBounds(19, 506)
-    R.drawable.evernight_wave -> FigureBounds(91, 508)
-    R.drawable.evernight_typing -> FigureBounds(20, 503)
-    else -> FigureBounds(0, bitmap.height - 1)
+    R.drawable.chibi_full -> FigureBounds(0, 478, .55f)
+    R.drawable.overview_ok -> FigureBounds(3, 508, .49f)
+    R.drawable.chibi_lost -> FigureBounds(0, 479, .47f)
+    R.drawable.chibi_wave -> FigureBounds(0, 479, .56f)
+    R.drawable.chibi_dizzy -> FigureBounds(47, 509, .48f)
+    R.drawable.chibi_typing -> FigureBounds(0, 466, .52f)
+    R.drawable.evernight_full -> FigureBounds(9, 509, .54f)
+    R.drawable.evernight_overview_ok -> FigureBounds(19, 506, .45f)
+    R.drawable.evernight_lost -> FigureBounds(19, 506, .48f)
+    R.drawable.evernight_wave -> FigureBounds(91, 508, .41f)
+    R.drawable.evernight_typing -> FigureBounds(20, 503, .59f)
+    else -> FigureBounds(0, bitmap.height - 1, .5f)
 }
 
 private fun DrawScope.drawGroundedMascot(bitmap: ImageBitmap, bounds: FigureBounds, seated: Boolean, squash: Float) {
     // 在 420 dpi 的参考设备上，站姿高 342 px，打字坐姿高 254 px。
     val figureHeight = (if (seated) 254.dp else 342.dp) / 2.625f
     val source = IntSize(bitmap.width, bounds.sole + 1)
+    val anchor = Offset(size.width / 2, size.height)
+    val widerSide = source.width * maxOf(bounds.footX, 1f - bounds.footX)
     val fit = minOf(figureHeight.toPx() / (bounds.sole - bounds.crown),
-        size.width / source.width, size.height / source.height)
+        anchor.x / widerSide, size.height / source.height)
     val drawn = IntSize((source.width * fit).roundToInt(), (source.height * fit).roundToInt())
-    val topLeft = IntOffset((size.width.roundToInt() - drawn.width) / 2, size.height.roundToInt() - drawn.height)
-    scale(1f + 0.14f * squash, 1f - 0.22f * squash, pivot = Offset(size.width / 2, size.height)) {
+    val topLeft = IntOffset((anchor.x - drawn.width * bounds.footX).roundToInt(), size.height.roundToInt() - drawn.height)
+    scale(1f + 0.14f * squash, 1f - 0.22f * squash, pivot = anchor) {
         drawImage(bitmap, srcSize = source, dstOffset = topLeft, dstSize = drawn)
     }
 }
 
 @Composable
-private fun HeroArt(reference: Int, art: Int, revealing: Boolean, alignSetupArtToEnd: Boolean, onClick: () -> Unit) {
+private fun HeroArt(art: Int, revealing: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val bitmap = ImageBitmap.imageResource(art)
     val seated = art == R.drawable.chibi_typing || art == R.drawable.evernight_typing
     val bounds = remember(art, bitmap) { figureBounds(art, bitmap) }
-    // 原有文字栏按这些比例留宽，实际绘制尺寸单独按身高计算。
-    val crown = when (art) {
-        R.drawable.evernight_wave -> 0.178f
-        R.drawable.chibi_dizzy -> 0.092f
-        R.drawable.evernight_lost, R.drawable.evernight_overview_ok -> 0.042f
-        R.drawable.evernight_full -> 0.02f
-        else -> 0.01f
-    }
-    val originalWidth = 104.dp
-    val aspect = bitmap.width.toFloat() / bitmap.height
-    val slotHeight = 144.dp / (1f - crown)
     val squashValue = remember { mutableFloatStateOf(0f) }
     var clicks by remember { mutableIntStateOf(0) }
     val alreadyRevealed = remember { revealing }
@@ -582,28 +571,8 @@ private fun HeroArt(reference: Int, art: Int, revealing: Boolean, alignSetupArtT
         onClick()
         clicks++
     }
-    if (seated) {
-        // 原版坐姿参考图决定行高，绘制时才调整鞋底。
-        Box(Modifier.padding(start = 4.dp, end = 12.dp, top = 16.dp).width(originalWidth).fillMaxHeight()
-            .paint(painterResource(reference), contentScale = ContentScale.Fit, alpha = 0f)) {
-            Canvas(Modifier.matchParentSize().then(interaction), contentDescription = description) {
-                drawGroundedMascot(bitmap, bounds, seated, squashValue.floatValue)
-            }
-        }
-        return
-    }
-    // Root 未批准时用普通待授权立绘占位，让两种装扮的说明始终按相同宽度换行。
-    val slotWidth = if (alignSetupArtToEnd) {
-        val regular = painterResource(R.drawable.overview_ok).intrinsicSize
-        maxOf(originalWidth, (144.dp / (1f - 0.01f)) * (regular.width / regular.height))
-    } else maxOf(originalWidth, slotHeight * aspect)
-    val normalInsets = Modifier.padding(start = 4.dp, end = 12.dp)
-    val artInsets = if (alignSetupArtToEnd) Modifier.padding(end = 2.dp) else normalInsets
-    Box(Modifier.heightIn(min = 160.dp).fillMaxHeight()) {
-        Spacer(normalInsets.width(slotWidth))
-        Canvas(Modifier.matchParentSize().then(artInsets).then(interaction), contentDescription = description) {
-            drawGroundedMascot(bitmap, bounds, seated, squashValue.floatValue)
-        }
+    Canvas(modifier.then(interaction), contentDescription = description) {
+        drawGroundedMascot(bitmap, bounds, seated, squashValue.floatValue)
     }
 }
 

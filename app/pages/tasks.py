@@ -10,7 +10,7 @@ from qfluentwidgets import (Action, BodyLabel, CaptionLabel, CheckBox, DropDownP
 
 from app.common.scroll_area import PageScrollArea
 from app.overview.style import accent, brand, primary_button_qss, text_color, tone
-from app.overview.widgets import ElidedLabel, IconTile, LinkButton, Pill
+from app.overview.widgets import ElidedLabel, IconTile, LinkButton, TaskStatusPill
 from module.localization import tr
 from module.search import normalize
 from .common import STATUS_TONES, SideActions, bare_switch, column_width, icon_of, is_evernight, secondary, style_primary
@@ -264,7 +264,7 @@ class TaskHeader(SideActions, SimpleCardWidget):
         self.setBorderRadius(8)
         self.tile = IconTile(self, size=52, icon_size=26)
         self.titleLabel = SubtitleLabel(tr(task.name), self)
-        self.statusPill = Pill(self, dot=True, height=22)
+        self.statusPill = TaskStatusPill(self, dot=True)
         self.descriptionLabel = secondary(BodyLabel(tr(task.description), self))
         self.descriptionLabel.setWordWrap(True)
         self.joinLabel = BodyLabel(tr("加入完整运行"), self)
@@ -330,7 +330,7 @@ class TaskHeader(SideActions, SimpleCardWidget):
 
     def _wideWidth(self):
         # 左边一栏取标题行、说明和进度行里最宽的那一项（进度行的文字可能比标题长），至少留 220 给说明。
-        title = self.titleLabel.sizeHint().width() + 10 + self.statusPill.sizeHint().width()
+        title = self.titleLabel.sizeHint().width() + 10 + self.statusPill.width()
         column = max(title, column_width(self.textColumn, skip=self.actions), 220)
         return 40 + 52 + 16 + column + 16 + self.actions.sizeHint().width()
 
@@ -355,12 +355,8 @@ class TaskHeader(SideActions, SimpleCardWidget):
     def refresh(self):
         status = self.model.status(self.task.id)
         available = self.model.available(self.task.id)
-        repeat = status.kind == "done_repeat"
-        self.statusPill.setPill(status.text, STATUS_TONES.get(status.kind, "neutral"), evernight=is_evernight(),
-                                repeat=repeat)
-        hint = tr("今日已完成，将再次执行") if repeat else ""
-        self.statusPill.setToolTip(hint)
-        self.statusPill.setAccessibleName(hint or status.text)
+        self.statusPill.setStatus(status.text, STATUS_TONES.get(status.kind, "neutral"),
+                                  repeat=status.kind == "done_repeat", evernight=is_evernight())
         self.joinSwitch.blockSignals(True)
         self.joinSwitch.setChecked(self.model.enabled(self.task.id))
         self.joinSwitch.blockSignals(False)

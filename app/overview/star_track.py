@@ -41,8 +41,8 @@ def paint_background(painter, rect, mode):
     painter.fillRect(rect, gradient)
 
 
-def paint_star_track(painter, rect, mode, anchor_x, fade_from=None):
-    """以小人中心 anchor_x 为基准画星轨；fade_from 左侧淡出，避免压住文字。"""
+def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_height=None):
+    """以 anchor_x 为中心、矩形底边为基线画星轨；fade_from 左侧淡出。"""
     ratio = painter.device().devicePixelRatioF() if painter.device() else 1.0
     layer = QImage(max(1, round(rect.width() * ratio)), max(1, round(rect.height() * ratio)),
                    QImage.Format.Format_ARGB32_Premultiplied)
@@ -51,7 +51,9 @@ def paint_star_track(painter, rect, mode, anchor_x, fade_from=None):
     local = QRectF(0, 0, rect.width(), rect.height())
     sub = QPainter(layer)
     sub.setRenderHint(QPainter.RenderHint.Antialiasing)
-    sub.drawPicture(QPointF(anchor_x - rect.left(), 0), _track_picture(mode, rect.height(), rect.right() - anchor_x))
+    height = rect.height() if track_height is None else track_height
+    sub.drawPicture(QPointF(anchor_x - rect.left(), rect.height() - height),
+                    _track_picture(mode, height, rect.right() - anchor_x))
     if fade_from is not None:
         start = fade_from - rect.left()
         mask = QLinearGradient(QPointF(start - 40, 0), QPointF(start + 140, 0))

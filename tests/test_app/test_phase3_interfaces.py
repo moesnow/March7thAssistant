@@ -1,4 +1,5 @@
 """Integration through the desktop pages, with external operations replaced at their boundaries."""
+from dataclasses import replace
 from math import ceil
 from pathlib import Path
 import sys
@@ -186,20 +187,47 @@ def test_pages_keep_theme_language_and_task_state(window, editable, qtbot):
         assert window._search_popup.pills[group]._text.startswith(label)
 
 
-def test_task_list_and_header_refresh_repeat_status(window, monkeypatch):
+@pytest.mark.parametrize("window", [{"evernight_unlocked": True}], indirect=True)
+def test_task_list_and_header_refresh_repeat_status(window, monkeypatch, qtbot):
+    from PySide6.QtGui import QColor
+    from app.overview.style import PLAN_TONES, tone
     from module.overview.samples import sample_snapshot
 
+    monkeypatch.setattr(cfg, "set_value", cfg.config.__setitem__)
+    window._evernight.animation_played = True
+    window.stackedWidget.setAnimationEnabled(False)
     tasks = window.taskInterface
     assert window.navigate("task:power")
     row = tasks.listPanel.rows["power"]
     pill = tasks.pages["power"].header.statusPill
-    for scenario, label, repeat in (("completed", "今日已完成", True), ("running", "进行中", False)):
-        monkeypatch.setattr(window.homeInterface.model, "snapshot", sample_snapshot(scenario))
+    for theme in ("light", "dark", "evernight", "light"):
+        window.set_ui_theme(theme)
+        monkeypatch.setattr(window.homeInterface.model, "snapshot", sample_snapshot("completed"))
         tasks.refresh()
-        assert row.statusLabel.fullText().startswith((label + " ↻" if repeat else label) + " · ")
+        qtbot.waitUntil(pill.isVisible)
+        QApplication.processEvents()
+        badge = pill.repeatBadge
+        assert badge.isVisible() and badge.text() == "↻"
+        assert badge.geometry().contains(pill.geometry().topRight())
+        assert badge.y() < pill.y() and badge.geometry().right() > pill.geometry().right()
+        assert pill.parentWidget().rect().contains(badge.geometry())
+        background, foreground = tone(PLAN_TONES["pending"], theme == "evernight")
+        assert badge._backgroundColor() == background
+        assert badge.palette().color(badge.foregroundRole()) == (QColor("black") if theme == "light" else foreground)
+    ready = sample_snapshot("ready")
+    power = next(item for item in ready.plan if item.id == "power")
+    for status, label, kind in (("pending", "将执行", "accent"), ("disabled", "未开启", "neutral"),
+                                ("running", "进行中", "accent"), ("done_repeat", "今日已完成", "success")):
+        repeat = status == "done_repeat"
+        snapshot = replace(ready, plan=(replace(power, status=status, status_text=label),))
+        monkeypatch.setattr(window.homeInterface.model, "snapshot", snapshot)
+        tasks.refresh()
+        detail = "" if status == "disabled" else " · " + power.summary
+        assert row.statusLabel.fullText() == label + (" ↻" if repeat else "") + detail
         assert pill.text() == label
-        assert pill.width() == pill.widthForText(label, repeat=repeat)
-        assert pill._kind == ("success" if repeat else "accent")
+        assert pill.width() == pill.widthForText(label)
+        assert pill.repeatBadge is badge and badge.isVisible() == repeat
+        assert pill._kind == kind
         assert pill.toolTip() == ("今日已完成，将再次执行" if repeat else "")
         assert pill.accessibleName() == (pill.toolTip() or label)
 

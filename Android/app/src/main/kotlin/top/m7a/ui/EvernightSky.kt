@@ -3,7 +3,10 @@ package top.m7a.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -19,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -26,17 +30,18 @@ import kotlin.math.sin
 
 // 与 app/overview/star_track.py 共用几何比例。轨道以小人中心为原点，星星和星座避开卡片右边界。
 @Composable
-internal fun EvernightSky(night: Boolean, modifier: Modifier = Modifier) {
+internal fun EvernightSky(night: Boolean, anchorRight: Dp, modifier: Modifier = Modifier) {
     val stops = if (night) {
         Brush.horizontalGradient(0f to Color(0xFF1C1A2C), 0.55f to Color(0xFF251A2F), 1f to Color(0xFF321A2B))
     } else {
         Brush.horizontalGradient(0f to Color(0xFF2D2232), 0.55f to Color(0xFF282339), 1f to Color(0xFF202636))
     }
     Box(modifier.background(stops)) {
-        Canvas(Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+        Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(HeroArtHeight)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
             val w = size.width / density
             val h = size.height / density
-            val cx = w - 12f - 104f / 2 // HeroArt 的右边距和画幅宽度（dp）
+            val cx = w - anchorRight.value
             val center = Offset(cx, h * 0.56f)
             scale(density, pivot = Offset.Zero) {
                 val glow = Offset(cx, h * 0.5f)

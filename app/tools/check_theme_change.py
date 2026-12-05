@@ -5,6 +5,8 @@ from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 import darkdetect
+from app.components.window_frame import hold_window_frame
+from app.overview.style import animations_enabled
 from module.config import cfg
 
 # 自动模式交还给系统（Unknown），其余偏好固定 Qt 配色。
@@ -20,28 +22,26 @@ def current_theme_preference(window):
 
 
 @contextmanager
-def _hold_mica_frame(window):
+def _hold_theme_frame(window, palette_changed):
     if (window is None or not window.isVisible() or window.isMinimized()
-            or not window.isMicaEffectEnabled() or not window.updatesEnabled()):
+            or not window.updatesEnabled()):
         yield
         return
 
-    # Mica 由 Windows 单独合成。仅暂停 Qt 重绘时，旧文字下面的透明区域仍会立刻透出新底色。
-    previous_background = window.backgroundColor
-    backdrop = window._darkBackgroundColor if qconfig.theme == Theme.DARK else window._lightBackgroundColor
-    try:
-        window.setBackgroundColor(backdrop)
-        window.repaint()
+    # 切换明暗时 Mica 会继续渐变约 200 毫秒；只换长夜装扮时可以立即开始淡出。
+    settle_ms = 250 if palette_changed and window.isMicaEffectEnabled() else 0
+    fade_ms = 180 if animations_enabled() else 0
+    with hold_window_frame(window, settle_ms=settle_ms, fade_ms=fade_ms, palette_changed=palette_changed):
         window.setUpdatesEnabled(False)
-        yield
-    finally:
-        # Fluent 在主题切换时会启动背景动画，避免它把临时的不透明底色带到下一帧。
-        window.backgroundColorAni.stop()
-        window.setBackgroundColor(previous_background)
-        window.setUpdatesEnabled(True)
+        try:
+            yield
+        finally:
+            window.backgroundColorAni.stop()
+            window.setBackgroundColor(window._normalBackgroundColor())
+            window.setUpdatesEnabled(True)
 
 
-def applyTheme(window, theme=None):
+def applyTheme(window, theme=None, *, on_palette_unchanged=None):
     """Apply the current theme preference, following the system in auto mode."""
     preference = current_theme_preference(window)
     scheme = None
@@ -57,15 +57,18 @@ def applyTheme(window, theme=None):
             theme = Theme.DARK if darkdetect.isDark() else Theme.LIGHT
     # setTheme() 会刷新全部控件的样式，即使传入的主题没有变化。
     changed = theme != qconfig.theme
-    with _hold_mica_frame(window if changed else None):
+    with _hold_theme_frame(window if changed or on_palette_unchanged else None, changed):
         if changed:
             is_minimized_to_tray = hasattr(window, 'tray_icon') and not window.isVisible() and window.tray_icon.isVisible()
             setTheme(theme, lazy=not is_minimized_to_tray)
+        elif on_palette_unchanged:
+            # 深色与长夜共用 Fluent 调色板，装扮也要在同一次过渡内更新。
+            on_palette_unchanged()
         # Qt 可立即改变原生背景，等 Fluent 的文字和装饰都切换完再应用。
         if scheme is not None and (app := QApplication.instance()) is not None:
             app.styleHints().setColorScheme(scheme)
     # Refresh Mica after the light-to-dark transition (PyQt-Frameless-Window #158).
-    if changed and window is not None:
+    if changed and window is not None and window.isMicaEffectEnabled():
         QTimer.singleShot(500, window, lambda: window.setMicaEffectEnabled(True))
 
 
