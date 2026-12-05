@@ -59,7 +59,7 @@ class AccountNavCard(NavigationWidget):
         center = rect.center().y()
         if self.isSelected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(style.link())
+            painter.setBrush(style.indicator())
             painter.drawRoundedRect(QRectF(rect.left(), center - 9, 3, 18), 1.5, 1.5)
         paint_avatar(painter, QRectF(rect.left() + 9, center - 16, 32, 32), self._color, self._name)
         left = rect.left() + 51

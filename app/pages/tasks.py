@@ -9,7 +9,7 @@ from qfluentwidgets import (Action, BodyLabel, CaptionLabel, CheckBox, DropDownP
                             SearchLineEdit, SimpleCardWidget, StrongBodyLabel, SubtitleLabel, isDarkTheme)
 
 from app.common.scroll_area import PageScrollArea
-from app.overview.style import accent, primary_button_qss, text_color, tone
+from app.overview.style import accent, brand, primary_button_qss, text_color, tone
 from app.overview.widgets import ElidedLabel, IconTile, LinkButton, TaskStatusPill
 from module.localization import tr
 from module.search import normalize
@@ -119,7 +119,7 @@ class TaskRow(QWidget):
             painter.setBrush(QColor(c, c, c, 15 if self._selected else 8))
             painter.drawRoundedRect(QRectF(self.rect()), 6, 6)
         if self._selected:
-            painter.setBrush(accent(is_evernight()))
+            painter.setBrush(brand(is_evernight()))
             painter.drawRoundedRect(QRectF(0, self.height() / 2 - 9, 3, 18), 1.5, 1.5)
         if self._overridden:
             # 名称后的小圆点；名称标签占满一列，圆点跟在文字后面。

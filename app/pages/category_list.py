@@ -4,7 +4,7 @@ from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from qfluentwidgets import getFont, isDarkTheme
 
-from app.overview.style import accent, text_color
+from app.overview.style import brand, text_color
 from .common import icon_of, is_evernight
 
 
@@ -58,7 +58,7 @@ class CategoryItem(QWidget):
             painter.setBrush(QColor(c, c, c, 16 if self._selected else 9))
             painter.drawRoundedRect(QRectF(self.rect()), 5, 5)
         if self._selected:
-            painter.setBrush(accent(is_evernight()))
+            painter.setBrush(brand(is_evernight()))
             painter.drawRoundedRect(QRectF(0, self.height() / 2 - 8, 3, 16), 1.5, 1.5)
         self._icon.icon(color=text_color()).paint(painter, QRect(14, (self.height() - 16) // 2, 16, 16))
         painter.setPen(text_color())

@@ -55,7 +55,7 @@ class HistoryDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(rect.adjusted(6, 1, -6, -1), 6, 6)
         if selected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(style.link())
+            painter.setBrush(style.indicator())
             painter.drawRoundedRect(QRectF(rect.left() + 6, rect.center().y() - 10, 3, 20), 1.5, 1.5)
         center = rect.center().y()
         circle = QRectF(rect.left() + 18, center - 11, 22, 22)

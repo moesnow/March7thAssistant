@@ -9,7 +9,7 @@ from qfluentwidgets import (Action, BodyLabel, CaptionLabel, FluentIcon, IconWid
 from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot, load_mascot
 from app.common.scroll_area import PageScrollArea
-from app.overview.style import accent, notice_colors, palette, text_color, with_alpha
+from app.overview.style import brand, notice_colors, palette, text_color, with_alpha
 from app.overview.widgets import ElidedLabel, IconTile, LinkButton, Pill
 from module.localization import tr
 from module.search import normalize
@@ -184,7 +184,7 @@ class SpecialRow(QWidget):
             painter.setBrush(QColor(c, c, c, 15 if self._selected else 8))
             painter.drawRoundedRect(QRectF(self.rect()), 6, 6)
         if self._selected:
-            painter.setBrush(accent(is_evernight()))
+            painter.setBrush(brand(is_evernight()))
             painter.drawRoundedRect(QRectF(0, self.height() / 2 - 9, 3, 18), 1.5, 1.5)
 
 

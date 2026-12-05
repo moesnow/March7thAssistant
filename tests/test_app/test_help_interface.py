@@ -215,8 +215,8 @@ def test_theme_and_accent_rebuild_links_and_inline_settings(reader, monkeypatch)
         setTheme(Theme.LIGHT, save=False)
         assert reader.showDocument("Background")
         page = reader.currentPage()
-        assert link_colors(page) == {LIGHT.deep_pink}
-        for change, expected in ((lambda: setTheme(Theme.DARK, save=False), DARK.deep_pink),
+        assert link_colors(page) == {LIGHT.accent_ink}
+        for change, expected in ((lambda: setTheme(Theme.DARK, save=False), DARK.accent_ink),
                                  (lambda: setThemeColor(EVERNIGHT_RED, save=False), DARK.evernight_accent)):
             icon.reset_mock()
             change()

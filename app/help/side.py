@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import isDarkTheme, setFont
 
 from app.common.mascot import Mascot, load_mascot
-from app.overview.style import accent, css, hint_gradient, text_color, tone
+from app.overview.style import accent, brand, css, hint_gradient, text_color, tone
 from app.overview.widgets import LinkButton
 from app.pages.common import border_color, icon_of, is_evernight
 from module.localization import tr
@@ -69,7 +69,7 @@ class DocItem(QWidget):
             painter.setBrush(QColor(c, c, c, 16 if self._selected else 9))
             painter.drawRoundedRect(QRectF(self.rect()), 5, 5)
         if self._selected:
-            painter.setBrush(accent(evernight))
+            painter.setBrush(brand(evernight))
             painter.drawRoundedRect(QRectF(0, self.height() / 2 - 8, 3, 16), 1.5, 1.5)
         self._icon.icon(color=text_color()).paint(painter, QRect(12, (self.height() - 16) // 2, 16, 16))
         badge_width = 0
@@ -202,7 +202,7 @@ class TocView(QWidget):
             current = anchor == self._current
             if current:
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(accent(evernight))
+                painter.setBrush(brand(evernight))
                 painter.drawRoundedRect(QRectF(line_x - 1, top + 5, 2.5, self.ROW - 10), 1.2, 1.2)
             size = 13 if depth == 0 else 12
             weight = QFont.Weight.DemiBold if current else QFont.Weight.Normal

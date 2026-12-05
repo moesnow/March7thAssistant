@@ -6,7 +6,7 @@ from qfluentwidgets import CaptionLabel, IconWidget, StrongBodyLabel, isDarkThem
 
 from app.content import backend
 from app.content.settings_state import config_events
-from app.overview.style import accent, text_color, tone, with_alpha
+from app.overview.style import brand, text_color, tone, with_alpha
 from app.overview.widgets import Pill
 from module.localization import tr
 from utils.desktop_twin import in_desktop_twin
@@ -93,7 +93,7 @@ class ChoiceCard(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        color = accent(is_evernight())
+        color = brand(is_evernight())
         if self._selected:
             gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
             gradient.setColorAt(0, with_alpha(color, 0.16 if isDarkTheme() else 0.09))

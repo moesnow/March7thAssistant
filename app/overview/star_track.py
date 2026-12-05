@@ -8,9 +8,9 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QPain
 
 COLORS = {
     "light": {
-        "stops": ("#fdeef5", "#f7eefa", "#eef4fd"), "glow": (241, 140, 185, 64), "orbit": (233, 126, 175, 120),
+        "stops": ("#fdeef5", "#f7eefa", "#eef4fd"), "glow": (201, 58, 118, 42), "orbit": (201, 58, 118, 105),
         "dashed": (100, 181, 236, 150), "rail": (126, 116, 160, 95), "planet": ("#cbe9fb", "#5daee8"),
-        "stars": ("#f18cb9", "#b49ae0"), "crystal": "#64b5ec", "constellation": (96, 96, 130, 120),
+        "stars": ("#c93a76", "#b49ae0"), "crystal": "#64b5ec", "constellation": (96, 96, 130, 120),
         "border": (0, 0, 0, 16),
     },
     "dark": {

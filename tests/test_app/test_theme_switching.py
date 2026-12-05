@@ -101,7 +101,7 @@ def test_settings_task_link_color_is_independent_of_theme_switch_order(window, q
     for theme in ('evernight', 'dark', 'light', 'evernight', 'light', 'dark'):
         combo.setCurrentIndex(combo.findData(theme))
         link.ensurePolished()
-        expected = DARK.evernight_accent if theme == 'evernight' else (DARK.deep_pink if theme == 'dark' else LIGHT.deep_pink)
+        expected = DARK.evernight_accent if theme == 'evernight' else (DARK.accent_ink if theme == 'dark' else LIGHT.accent_ink)
         assert link.palette().color(QPalette.ColorRole.ButtonText).name() == expected, theme
 
 
@@ -608,13 +608,13 @@ def test_light_and_dark_themes_unify_fluent_accent_and_html(window, monkeypatch)
     run = window.workflowInterface.runButton
     run.setEnabled(True)
 
-    # 浅色下原生主按钮和富文本链接统一使用深粉 #c93a76，深色底浮窗继续保留柔和亮粉。
+    # 浅色下原生主按钮统一使用深粉 #c93a76，富文本链接使用光学加深的 #9e2459，深色底浮窗继续保留柔和亮粉。
     assert not isDarkTheme()
     assert qconfig.get(qconfig.themeColor).name() == LIGHT.deep_pink
     assert themeColor().name() == LIGHT.deep_pink
     assert run.grab().toImage().pixelColor(9, 7).name() == LIGHT.deep_pink
-    assert LIGHT.deep_pink in accent_html(f'<style>a {{ color: {MARCH7TH_PINK}; }}</style>')
-    assert DARK.deep_pink in accent_html(f'rgba(241, 140, 185, 220); color: {MARCH7TH_PINK};', dark=True)
+    assert LIGHT.accent_ink in accent_html(f'<style>a {{ color: {MARCH7TH_PINK}; }}</style>')
+    assert DARK.accent_ink in accent_html(f'rgba(241, 140, 185, 220); color: {MARCH7TH_PINK};', dark=True)
 
     # 切回深色时主题色种子恢复为 MARCH7TH_PINK，避免 Fluent 推算出过饱和荧光粉。
     combo.setCurrentIndex(combo.findData('dark'))

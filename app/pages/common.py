@@ -9,7 +9,7 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, CardWidget, ExpandSettingCa
 
 from app.common.accent import is_evernight
 from app.common.icon import BrandIcon, NoticeIcon, UiIcon
-from app.overview.style import PLAN_TONES, accent, notice_colors, text_color, with_alpha
+from app.overview.style import PLAN_TONES, accent, brand, notice_colors, text_color, with_alpha
 from app.overview.widgets import ElidedLabel, LinkButton, MeterBar
 from module.localization import tr
 
@@ -244,7 +244,7 @@ class NoticeStrip(QWidget):
     def setRatio(self, ratio):
         self.meter.setVisible(ratio is not None)
         if ratio is not None:
-            self.meter.setFraction(ratio, accent(self._evernight))
+            self.meter.setFraction(ratio, brand(self._evernight))
 
     def setAction(self, text):
         self.actionButton.setText(text)

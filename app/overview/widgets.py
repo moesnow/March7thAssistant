@@ -6,7 +6,7 @@ from qfluentwidgets import BodyLabel, InfoBadge, TitleLabel, getFont, isDarkThem
 
 from app.common.icon import paint_tinted_icon
 from module.localization import tr
-from .style import PLAN_TONES, accent, bar_success, css, text_color, tone, track_color, with_alpha
+from .style import PLAN_TONES, accent, bar_success, brand, css, text_color, tone, track_color, with_alpha
 
 PHASES = ("prepare", "launch", "execute", "finish")
 
@@ -280,13 +280,18 @@ class IconTile(QWidget):
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         painter.setPen(Qt.PenStyle.NoPen)
+        radius = 8 if self.width() >= 40 else 6
         if self._kind == "accent":
-            color = accent(self._evernight)
-            painter.setBrush(with_alpha(color, 0.18 if isDarkTheme() else 0.10))
+            if not isDarkTheme() and not self._evernight:
+                painter.setBrush(brand(False))
+                color = QColor(255, 255, 255)
+            else:
+                color = accent(self._evernight)
+                painter.setBrush(with_alpha(color, 0.18 if isDarkTheme() else 0.14))
         else:
             color = text_color(secondary=True)
             painter.setBrush(QColor(255, 255, 255, 16) if isDarkTheme() else QColor(0, 0, 0, 10))
-        painter.drawRoundedRect(QRectF(self.rect()), 6, 6)
+        painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
         if self._icon is not None:
             offset = (self.width() - self._icon_size) // 2
             paint_tinted_icon(self._icon, painter, QRect(offset, offset, self._icon_size, self._icon_size), color)

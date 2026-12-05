@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, StrongBodyLabel, getFont, isDarkTheme
 
 from app.content.base import setting_for
-from app.overview.style import accent, text_color, tone, track_color
+from app.overview.style import brand, text_color, tone, track_color
 from app.overview.widgets import ElidedLabel, Pill
 from module.localization import tr
 from module.task_catalog import power_order
@@ -67,7 +67,7 @@ class OrderStep(QWidget):
             painter.setPen(QPen(track_color(), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             painter.drawLine(QPointF(center.x(), badge.bottom() + 6), QPointF(center.x(), self.height() - 3))
         if self._kind == "first":
-            background, foreground = accent(self._evernight), QColor("#1b1b1b" if isDarkTheme() else "#ffffff")
+            background, foreground = brand(self._evernight), QColor("#1b1b1b" if isDarkTheme() else "#ffffff")
         elif self._kind in ("then", "warning"):
             background, foreground = tone("accent", self._evernight)
         else:

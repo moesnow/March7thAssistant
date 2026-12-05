@@ -480,7 +480,7 @@ class GreetingCard(QWidget):
             return PushButton(button.text, parent)
         if category == "danger":
             light, dark = tinted_button_qss(self._evernight)
-            color = QColor("#ba3032" if self._evernight else "#c93a76")
+            color = QColor("#ba3032" if self._evernight else "#9e2459")
             dark_color = QColor("#e0656d" if self._evernight else "#f5a3c7")
             widget = PushButton(FIF.CLOSE.colored(color, dark_color), button.text, parent)
             setCustomStyleSheet(widget, light, dark)

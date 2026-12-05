@@ -34,13 +34,13 @@ def css(color):
 
 
 def accent(evernight=False):
-    """链接和强调文字的颜色。浅色下用深粉，白底上的对比度才够。"""
+    """链接、胶囊文字和细线条强调色。浅色下比实心按钮再压深一档，避免细笔画抗锯齿发浅。"""
     colors = palette()
-    return QColor(colors.evernight_accent if evernight else colors.deep_pink)
+    return QColor(colors.evernight_accent if evernight else colors.accent_ink)
 
 
 def brand(evernight=False):
-    """进度条、插画等非文字元素用的品牌色。"""
+    """实心进度条、选中条、图标底块等图形元素用的品牌主色。"""
     colors = palette()
     return QColor(colors.evernight_accent if evernight else colors.brand_pink)
 
@@ -64,8 +64,9 @@ def tone(kind, evernight=False):
     dark = isDarkTheme()
     colors = palette()
     if kind == "accent":
-        color = accent(evernight)
-        return with_alpha(color, 0.18 if dark else 0.10), color
+        foreground = accent(evernight)
+        background = brand(evernight) if (not dark and not evernight) else foreground
+        return with_alpha(background, 0.18 if dark else 0.14), foreground
     named = {"success": (colors.success, "#dff6dd"), "warning": (colors.warning, "#fff4ce"),
              "error": (colors.error, "#fde7e9"), "info": (colors.info, "#e5f1fb")}
     if kind in named:
@@ -76,7 +77,8 @@ def tone(kind, evernight=False):
 
 def hint_gradient(rect, evernight):
     gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    gradient.setColorAt(0, with_alpha(brand(evernight), 0.16))
+    alpha = 0.16 if (evernight or isDarkTheme()) else 0.11
+    gradient.setColorAt(0, with_alpha(brand(evernight), alpha))
     end = QColor(EVERNIGHT_LAVENDER if evernight else palette().sky_blue)
     end.setAlpha(34 if isDarkTheme() else 40)
     gradient.setColorAt(1, end)
@@ -155,4 +157,4 @@ def tinted_button_qss(evernight=False):
                 f"PushButton:pressed {{ background-color: rgba({r}, {g}, {b}, 0.24); }}")
     if evernight:
         return build((186, 48, 50), "#ba3032"), build((224, 101, 109), "#e0656d")
-    return build((201, 58, 118), "#c93a76"), build((245, 163, 199), "#f5a3c7")
+    return build((201, 58, 118), "#9e2459"), build((245, 163, 199), "#f5a3c7")

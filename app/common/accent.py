@@ -52,7 +52,7 @@ def accent_color(default=None, *, dark=None):
     if default is not None:
         return default
     palette = DARK if (isDarkTheme() if dark is None else dark) else LIGHT
-    return palette.deep_pink
+    return palette.accent_ink
 
 
 def accent_html(content, *, dark=None):

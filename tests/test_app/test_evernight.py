@@ -243,7 +243,7 @@ def test_real_button_changes_all_branding_and_restores_without_starting_tasks(wi
     assert qconfig.get(qconfig.themeColor).name() == LIGHT.deep_pink
     window.switchTo(window.helpInterface)
     qtbot.wait(20)
-    assert link_colors(window.helpInterface.currentPage()) == {LIGHT.deep_pink}
+    assert link_colors(window.helpInterface.currentPage()) == {LIGHT.accent_ink}
     window.switchTo(current_page)
     assert accounts.runAllButton.property("lightCustomQss") == normal_style
     assert overlay.panel.styleSheet() == original_overlay_style

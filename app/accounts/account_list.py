@@ -70,7 +70,7 @@ class AccountDelegate(QStyledItemDelegate):
             painter.fillRect(rect, style.selected_fill() if selected else style.hover_fill())
         if selected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(style.link())
+            painter.setBrush(style.indicator())
             painter.drawRoundedRect(QRectF(rect.left(), rect.center().y() - 11, 3, 22), 1.5, 1.5)
         center = rect.center().y()
         x = rect.left() + 14
