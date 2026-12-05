@@ -13,6 +13,7 @@ from utils.image_utils import ImageUtils
 
 WHOLE = (0, 0, 1920, 1080)
 FIRST_TEAM = (372, 165)  # PC 预设列表首行标题栏；与队伍名称无关。
+TEAM_SLOTS = (1150, 1240, 1330, 1425)
 TENDENCIES = ("终结技", "持续伤害", "追加攻击", "击破")
 MODES = ("分形档案", "庸众集")
 COLLECTION_LEVELS = ("伟大谎言", "记住他们", "发条世界", "打印真实", "熄灭火焰", "躯壳迁移")
@@ -312,16 +313,23 @@ class Frame:
         return self.find(*targets, **kwargs) is not None
 
     @cached_property
+    def _empty_slots(self):
+        return tuple(bool(self.match("./assets/images/share/universe/empty_character_slot.png",
+                                     (x-28, 940, x+28, 995), .8)) for x in TEAM_SLOTS)
+
+    @cached_property
     def empty_team(self):
-        return all(self.match("./assets/images/share/universe/empty_character_slot.png",
-                              (x-28, 940, x+28, 995), .8) for x in (1150, 1240, 1330, 1425))
+        return all(self._empty_slots)
 
     @cached_property
     def team_size(self):
-        # 空槽只有灰白人形；角色头像的中央具有肤色、头发或服装颜色。
-        return sum(np.count_nonzero(cv2.inRange(
-            cv2.cvtColor(self.crop((x-20, 949, x+20, 989)), cv2.COLOR_RGB2HSV),
-            (0, 35, 55), (179, 255, 255))) >= 120 for x in (1150, 1240, 1330, 1425))
+        # 先排除匹配空槽人形模板的位置，避免半透明红底等背景透色被误判为角色头像。
+        return sum(
+            not empty and np.count_nonzero(cv2.inRange(
+                cv2.cvtColor(self.crop((x-20, 949, x+20, 989)), cv2.COLOR_RGB2HSV),
+                (0, 35, 55), (179, 255, 255))) >= 120
+            for x, empty in zip(TEAM_SLOTS, self._empty_slots)
+        )
 
     @property
     def team_panel(self):

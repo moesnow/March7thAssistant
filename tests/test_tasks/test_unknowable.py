@@ -1710,6 +1710,68 @@ def test_team_selection_preserves_existing_characters(runtime, partial):
     auto.press_key.assert_not_called()
 
 
+def _render_team_slots(filled_indices, *, bg_rgb=(70, 28, 28)):
+    import cv2
+    import numpy as np
+
+    image = Image.new("RGB", (1920, 1080), (20, 15, 18))
+    pixels = np.asarray(image).copy()
+    sample = cv2.cvtColor(ui.template("./assets/images/share/universe/empty_character_slot.png"), cv2.COLOR_BGR2RGB)
+    height, width = sample.shape[:2]
+    for index, x in enumerate(ui.TEAM_SLOTS):
+        pixels[940:995, x-28:x+28] = bg_rgb
+        if index in filled_indices:
+            pixels[949:989, x-20:x+20] = (230, 195, 165)
+        else:
+            top = 967 - height // 2
+            left = x - width // 2
+            patch = np.maximum(np.asarray(bg_rgb, dtype=np.uint8), sample)
+            pixels[top:top+height, left:left+width] = patch
+    return Image.fromarray(pixels)
+
+
+@pytest.mark.parametrize("filled", [(), (0,), (0, 2), (0, 1, 2, 3)])
+def test_team_size_excludes_empty_slots_on_tinted_background(filled):
+    frame = ui.Frame(_render_team_slots(filled, bg_rgb=(70, 28, 28)))
+    assert frame.empty_team is (len(filled) == 0)
+    assert frame.team_size == len(filled)
+
+
+def test_choose_team_downloads_when_empty_slots_sit_on_red_setup_background(runtime):
+    module, _, _, _, _ = runtime
+    task = module.UnknowableDomain()
+    frame = ui.Frame(_render_team_slots((), bg_rgb=(70, 28, 28)), [ui.Label("启动「模拟宇宙」", (1676, 969))])
+    downloaded = SimpleNamespace(page="setup", team_size=4)
+    task._download_team = Mock(return_value=downloaded)
+    assert frame.empty_team is True
+    assert frame.team_size == 0
+    assert task._choose_team(frame) is downloaded
+    task._download_team.assert_called_once_with(frame)
+
+
+def test_configure_tendency_waits_for_close_animation_before_team_check(runtime):
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    tendency_frame = ui.Frame(auto.screenshot, [
+        ui.Label("请选择倾向", (960, 200)),
+        ui.Label("终结技", (720, 705)),
+        ui.Label("适合以终结技为主的队伍", (960, 885)),
+        ui.Label("确认", (960, 980)),
+    ])
+    setup_labels = [ui.Label("启动「模拟宇宙」", (1676, 969)), ui.Label("终结技", (1300, 845))]
+    fading_setup = ui.Frame(_render_team_slots((0,), bg_rgb=(70, 28, 28)), setup_labels)
+    settled_setup = ui.Frame(_render_team_slots((), bg_rgb=(70, 28, 28)), setup_labels)
+    observed = iter([fading_setup, settled_setup])
+    task._observe = Mock(side_effect=lambda: next(observed))
+    auto.click_element_with_pos.return_value = True
+
+    start = clock.now
+    result = task._configure_tendency(tendency_frame)
+    assert result is settled_setup
+    assert result.empty_team is True and result.team_size == 0
+    assert clock.now - start == pytest.approx(.65)
+
+
 @pytest.mark.parametrize("number", [0, 20])
 def test_invalid_empty_team_preset_is_reported_before_input(runtime, number):
     module, _, config, _, auto = runtime

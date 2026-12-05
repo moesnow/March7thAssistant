@@ -672,7 +672,11 @@ class UnknowableDomain:
                 lambda f: f.page == "setup" and f.collection_level == level and f.selected_tendency == desired,
                 "演算倾向未确认，已保留当前页面，未启动对局", seconds=15, attempts=2, receipt_seconds=6)
             self.tendency = desired
-            return frame
+            # 等演算倾向弹窗关闭动画散去后再读后续画面，避免残影影响角色槽识别。
+            self._sleep(.35)
+            return self._wait(
+                lambda f: f.page == "setup" and f.collection_level == level and f.selected_tendency == desired,
+                5)
 
     def _select(self, frame):
         with self._operation(35):
