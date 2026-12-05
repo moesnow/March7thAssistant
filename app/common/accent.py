@@ -1,13 +1,27 @@
 """Session accents shared by Fluent controls and embedded HTML."""
 from PySide6.QtGui import QColor
-from qfluentwidgets import qconfig, themeColor
+from qfluentwidgets import isDarkTheme, qconfig, themeColor
 from qfluentwidgets.common.style_sheet import getStyleSheet, styleSheetManager
 
-from .design_tokens import EVERNIGHT_RED, MARCH7TH_PINK
+from .design_tokens import DARK, EVERNIGHT_RED, LIGHT, MARCH7TH_PINK
 
 
 def is_evernight():
     return qconfig.get(qconfig.themeColor).name() == EVERNIGHT_RED
+
+
+def default_accent_color(dark=None, *, evernight=False):
+    """Fluent themeColor seed for each palette.
+
+    Light mode uses deep pink so native Fluent controls match redesigned buttons
+    and meet contrast on white; dark mode keeps MARCH7TH_PINK so Fluent derives
+    a soft pastel pink (#ffa5cd) instead of an oversaturated neon pink.
+    """
+    if evernight:
+        return EVERNIGHT_RED
+    if dark is None:
+        dark = isDarkTheme()
+    return MARCH7TH_PINK if dark else LIGHT.deep_pink
 
 
 def set_accent_color(color, *, refresh_styles=True):
@@ -31,13 +45,17 @@ def set_accent_color(color, *, refresh_styles=True):
             styleSheetManager.deregister(widget)
 
 
-def accent_color(default=MARCH7TH_PINK):
-    # Keep ordinary rich text unchanged; use Fluent's readable red in Long Night.
-    return (themeColor().name() if qconfig.get(qconfig.themeColor).name() == EVERNIGHT_RED
-            else default)
+def accent_color(default=None, *, dark=None):
+    # Use Fluent's readable red in Long Night, otherwise follow the active palette.
+    if is_evernight():
+        return themeColor().name()
+    if default is not None:
+        return default
+    palette = DARK if (isDarkTheme() if dark is None else dark) else LIGHT
+    return palette.deep_pink
 
 
-def accent_html(content):
-    color = QColor(accent_color())
+def accent_html(content, *, dark=None):
+    color = QColor(accent_color(dark=dark))
     return content.replace(MARCH7TH_PINK, color.name()).replace(
         'rgba(241, 140, 185,', f'rgba({color.red()}, {color.green()}, {color.blue()},')

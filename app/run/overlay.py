@@ -167,7 +167,8 @@ class GameLogOverlay(QWidget):
         self.hide()
 
     def _updateAccent(self):
-        self.panel.setStyleSheet(accent_html(self._panel_style))
+        # 浮窗底板恒为深色，普通模式下固定用深色柔和粉，长夜模式切换长夜红。
+        self.panel.setStyleSheet(accent_html(self._panel_style, dark=True))
 
     def retranslateUi(self):
         """刷新现有浮窗的文案，不重建窗口或清空任务日志。"""

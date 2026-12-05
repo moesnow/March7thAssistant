@@ -36,7 +36,7 @@ class _CardHighlight(QWidget):
     def paintEvent(self, event):
         palette = tokens.DARK if isDarkTheme() else tokens.LIGHT
         evernight = qconfig.get(qconfig.themeColor).name() == tokens.EVERNIGHT_RED
-        color = QColor(palette.evernight_accent if evernight else palette.brand_pink)
+        color = QColor(palette.evernight_accent if evernight else palette.deep_pink)
         color.setAlphaF(self.animation.currentValue())
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

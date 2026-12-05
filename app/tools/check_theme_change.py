@@ -5,6 +5,7 @@ from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 import darkdetect
+from app.common.accent import default_accent_color, is_evernight, set_accent_color
 from app.components.window_frame import hold_window_frame
 from app.overview.style import animations_enabled
 from module.config import cfg
@@ -19,6 +20,14 @@ def current_theme_preference(window):
         return 'evernight'
     preference = cfg.get_value('ui_theme', 'auto')
     return 'auto' if preference == 'evernight' else preference
+
+
+def resolve_theme(window):
+    preference = current_theme_preference(window)
+    theme = {'light': Theme.LIGHT, 'dark': Theme.DARK, 'evernight': Theme.DARK}.get(preference)
+    if theme is None:
+        return Theme.DARK if darkdetect.isDark() else Theme.LIGHT
+    return theme
 
 
 @contextmanager
@@ -59,6 +68,8 @@ def applyTheme(window, theme=None, *, on_palette_unchanged=None):
     changed = theme != qconfig.theme
     with _hold_theme_frame(window if changed or on_palette_unchanged else None, changed):
         if changed:
+            if window is None and not is_evernight():
+                set_accent_color(default_accent_color(dark=theme == Theme.DARK), refresh_styles=False)
             is_minimized_to_tray = hasattr(window, 'tray_icon') and not window.isVisible() and window.tray_icon.isVisible()
             setTheme(theme, lazy=not is_minimized_to_tray)
         elif on_palette_unchanged:

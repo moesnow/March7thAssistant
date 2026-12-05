@@ -13,6 +13,7 @@ from app.common.evernight import EVEY_ANIMATION, EvernightEasterEgg
 from app.common.mascot import Mascot, load_mascot
 from app.common.theme_assets import application_icon_path
 from app.common.accent import EVERNIGHT_RED, MARCH7TH_PINK
+from app.common.design_tokens import LIGHT
 from app.common.window_icon import set_application_icon
 from app.components.evey_animation import EveyAnimation
 from module.config import cfg
@@ -239,7 +240,7 @@ def test_real_button_changes_all_branding_and_restores_without_starting_tasks(wi
     combo = window.settingInterface.themeCard.comboBox
     combo.setCurrentIndex(combo.findData('light'))
     assert not isDarkTheme()
-    assert qconfig.get(qconfig.themeColor).name() == MARCH7TH_PINK
+    assert qconfig.get(qconfig.themeColor).name() == LIGHT.deep_pink
     window.switchTo(window.helpInterface)
     qtbot.wait(20)
     assert link_colors(window.helpInterface.currentPage()) == {LIGHT.deep_pink}
@@ -398,7 +399,7 @@ def test_unlocked_theme_survives_settings_reload_and_restart(window, qtbot, monk
     assert restarted._evernight.unlocked
     if last_theme != 'evernight':
         assert restarted.windowTitle() == 'March7th Assistant'
-        assert qconfig.get(qconfig.themeColor).name() == MARCH7TH_PINK
+        assert qconfig.get(qconfig.themeColor).name() == (MARCH7TH_PINK if isDarkTheme() else LIGHT.deep_pink)
         assert evernight_artwork.cache_info().currsize == 0
         combo.setCurrentIndex(combo.findData('evernight'))
         assert cfg._read_file_config()['ui_theme'] == 'evernight'

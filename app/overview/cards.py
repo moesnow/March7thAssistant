@@ -16,7 +16,7 @@ from module.overview.cards import STATUS_TEXT
 from module.overview.labels import result_label, trigger_label
 from module.overview.readings import POWER_CAP, SECONDS_PER_POWER, next_power_in, power_now
 
-from .style import CHECK_TONES, PLAN_TONES, RESULT_TONES, accent, brand, format_duration, format_when, resolve_icon, \
+from .style import CHECK_TONES, PLAN_TONES, RESULT_TONES, accent, format_duration, format_when, resolve_icon, \
     notice_colors, with_alpha
 from .widgets import ElidedLabel, IconTile, LinkButton, MeterBar, Pill, RecoveryBadge, TaskStatusPill
 
@@ -135,7 +135,7 @@ class PowerCard(StatCard):
         self._refresh()
         if not known:
             self.setValue("—", f"/ {getattr(reading, 'maximum', POWER_CAP)}")
-            self.meter.setFraction(0, brand(evernight))
+            self.meter.setFraction(0, accent(evernight))
             self.setNote(tr("暂时读不到开拓力") if unavailable else tr("运行一次清体力后显示"))
 
     def _refresh(self):
@@ -148,7 +148,7 @@ class PowerCard(StatCard):
         value = power_now(reading, now)
         left = next_power_in(reading, now)
         self.setValue(str(value), f"/ {reading.maximum}")
-        self.meter.setFraction(value / max(1, reading.maximum), brand(self._evernight))
+        self.meter.setFraction(value / max(1, reading.maximum), accent(self._evernight))
         note = tr("{time} 时为 {value}").format(time=format_when(reading.read_at, now), value=reading.value)
         if reading.value < reading.maximum:
             note = tr("约{time} 回满").format(time=format_when(reading.full_at, now)) + " · " + note

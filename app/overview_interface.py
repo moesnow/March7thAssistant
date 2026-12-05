@@ -18,7 +18,7 @@ from .common.icon import UiIcon
 from .common.scroll_area import PageScrollArea
 from .overview.cards import ChecksCard, LastRunCard, PlanCard, PowerCard, ShortcutsCard, StatCard
 from .overview.greeting import GreetingCard
-from .overview.style import bar_success, brand, format_when, palette
+from .overview.style import accent, bar_success, format_when, palette
 
 WIDE_LAYOUT = 860
 NAVIGATION_ACTIONS = {"configure", "view_reason", "view_result", "view_run"}
@@ -187,7 +187,7 @@ class OverviewInterface(PageScrollArea):
         target = daily.target or 500
         activity = daily.activity
         card.setValue("—" if activity is None else str(activity), f"/ {target}")
-        color = bar_success() if daily.completed else brand(self._evernight)
+        color = bar_success() if daily.completed else accent(self._evernight)
         card.meter.setFraction((activity or 0) / target, color)
         if daily.completed:
             card.setNote(tr("{time} 完成").format(time=format_when(daily.completed_at, now)))

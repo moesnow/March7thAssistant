@@ -88,7 +88,7 @@ def test_theme_preferences_follow_system_only_in_auto_without_icon_refresh(windo
 
 @pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'evernight'}], indirect=True)
 def test_settings_task_link_color_is_independent_of_theme_switch_order(window, qtbot, monkeypatch):
-    from app.common.design_tokens import DARK
+    from app.common.design_tokens import DARK, LIGHT
 
     monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
     settings = window.settingInterface
@@ -101,7 +101,7 @@ def test_settings_task_link_color_is_independent_of_theme_switch_order(window, q
     for theme in ('evernight', 'dark', 'light', 'evernight', 'light', 'dark'):
         combo.setCurrentIndex(combo.findData(theme))
         link.ensurePolished()
-        expected = DARK.evernight_accent if theme == 'evernight' else DARK.deep_pink
+        expected = DARK.evernight_accent if theme == 'evernight' else (DARK.deep_pink if theme == 'dark' else LIGHT.deep_pink)
         assert link.palette().color(QPalette.ColorRole.ButtonText).name() == expected, theme
 
 
@@ -595,3 +595,40 @@ def test_overview_mascot_and_window_icon_follow_regular_themes(window):
         icon = QIcon('./assets/logo/March7th.ico')
         assert window.windowIcon().pixmap(32, 32).toImage() == icon.pixmap(32, 32).toImage()
         assert window.titleBar.iconLabel.pixmap().toImage() == icon.pixmap(window.titleBar.iconLabel.size()).toImage()
+
+
+@pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'light'}], indirect=True)
+def test_light_and_dark_themes_unify_fluent_accent_and_html(window, monkeypatch):
+    from qfluentwidgets import qconfig
+    from app.common.accent import accent_html
+    from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT, MARCH7TH_PINK
+
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
+    combo = window.settingInterface.themeCard.comboBox
+    run = window.workflowInterface.runButton
+    run.setEnabled(True)
+
+    # 浅色下原生主按钮和富文本链接统一使用深粉 #c93a76，深色底浮窗继续保留柔和亮粉。
+    assert not isDarkTheme()
+    assert qconfig.get(qconfig.themeColor).name() == LIGHT.deep_pink
+    assert themeColor().name() == LIGHT.deep_pink
+    assert run.grab().toImage().pixelColor(9, 7).name() == LIGHT.deep_pink
+    assert LIGHT.deep_pink in accent_html(f'<style>a {{ color: {MARCH7TH_PINK}; }}</style>')
+    assert DARK.deep_pink in accent_html(f'rgba(241, 140, 185, 220); color: {MARCH7TH_PINK};', dark=True)
+
+    # 切回深色时主题色种子恢复为 MARCH7TH_PINK，避免 Fluent 推算出过饱和荧光粉。
+    combo.setCurrentIndex(combo.findData('dark'))
+    assert isDarkTheme()
+    assert qconfig.get(qconfig.themeColor).name() == MARCH7TH_PINK
+    assert themeColor().name() == '#ffa5cd'
+    assert DARK.deep_pink in accent_html(f'<style>a {{ color: {MARCH7TH_PINK}; }}</style>')
+
+    # 长夜模式切长夜红，再切回浅色时仍恢复深粉。
+    combo.setCurrentIndex(combo.findData('evernight'))
+    assert qconfig.get(qconfig.themeColor).name() == EVERNIGHT_RED
+    assert themeColor().name() in accent_html(f'<style>a {{ color: {MARCH7TH_PINK}; }}</style>')
+
+    combo.setCurrentIndex(combo.findData('light'))
+    assert not isDarkTheme()
+    assert qconfig.get(qconfig.themeColor).name() == LIGHT.deep_pink
+    assert run.grab().toImage().pixelColor(9, 7).name() == LIGHT.deep_pink

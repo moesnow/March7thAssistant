@@ -6,7 +6,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import Theme, qconfig, setTheme, setThemeColor
 
-from app.common.design_tokens import DARK, LIGHT, MARCH7TH_PINK
+from app.common.design_tokens import DARK, LIGHT
 
 from app.navigation import _CardHighlight, navigate
 
@@ -21,7 +21,7 @@ def host(window, qtbot):
     window.switchTo(window.helpInterface)
     old = qconfig.theme
     accent = qconfig.get(qconfig.themeColor)
-    setThemeColor(MARCH7TH_PINK, save=False)
+    setThemeColor(LIGHT.deep_pink, save=False)
     setTheme(Theme.LIGHT, save=False)
     yield window
     setThemeColor(accent, save=False)
@@ -51,10 +51,10 @@ def test_plain_card_and_expiring_outline(host, qtbot, tmp_path):
     highlight.animation.pause()
     highlight.animation.setCurrentTime(780)
     sample = QPoint(card.card.width() // 2, 1)
-    assert card.card.grab().toImage().pixelColor(sample).name() == LIGHT.brand_pink
+    assert card.card.grab().toImage().pixelColor(sample).name() == LIGHT.deep_pink
     assert host.stackedWidget.grab().save(str(tmp_path / '高亮截图.png'))
     setTheme(Theme.DARK, save=False)
-    assert card.card.grab().toImage().pixelColor(sample).name() == DARK.brand_pink
+    assert card.card.grab().toImage().pixelColor(sample).name() == DARK.deep_pink
     highlight.hide()
     plain = card.card.grab().toImage()
     highlight.show()

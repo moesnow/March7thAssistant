@@ -36,9 +36,9 @@ internal data class BrandColors(
     val onWarningContainer: Color,
 )
 
-// 主色取桌面端的主题色 #F18CB9，按钮和文字用加深的同色相保证对比度；蓝色取自 Logo 里的相机和裙摆。
+// 主色取桌面端的主题色 #F18CB9，按钮和文字用加深的同色相 #C93A76 保证对比度并与桌面端统一；蓝色取自 Logo 里的相机和裙摆。
 private val LightScheme = lightColorScheme(
-    primary = Color(0xFFC2397B),
+    primary = Color(0xFFC93A76),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFD9E7),
     onPrimaryContainer = Color(0xFF3E0424),
@@ -61,7 +61,7 @@ private val LightScheme = lightColorScheme(
     onSurface = Color(0xFF221A1E),
     surfaceVariant = Color(0xFFF6E1E8),
     onSurfaceVariant = Color(0xFF5A474F),
-    surfaceTint = Color(0xFFC2397B),
+    surfaceTint = Color(0xFFC93A76),
     inverseSurface = Color(0xFF382E32),
     inverseOnSurface = Color(0xFFFFECF1),
     outline = Color(0xFF8A747D),
@@ -78,7 +78,7 @@ private val DarkScheme = darkColorScheme(
     onPrimary = Color(0xFF5C1138),
     primaryContainer = Color(0xFF7B2850),
     onPrimaryContainer = Color(0xFFFFD9E7),
-    inversePrimary = Color(0xFFC2397B),
+    inversePrimary = Color(0xFFC93A76),
     secondary = Color(0xFFAAC7FF),
     onSecondary = Color(0xFF0A305F),
     secondaryContainer = Color(0xFF244777),
@@ -113,8 +113,8 @@ private val LightBrand = BrandColors(
     card = Color.White,
     heroStart = Color(0xFFFFE0EB),
     heroEnd = Color(0xFFE2EDFF),
-    actionStart = Color(0xFFEC5F99),
-    actionEnd = Color(0xFFD64688),
+    actionStart = Color(0xFFC93A76),
+    actionEnd = Color(0xFFB8336B),
     onAction = Color.White,
     success = Color(0xFF1E7B4B),
     successContainer = Color(0xFFD5F3E0),

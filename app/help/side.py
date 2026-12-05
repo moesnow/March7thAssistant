@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import isDarkTheme, setFont
 
 from app.common.mascot import Mascot, load_mascot
-from app.overview.style import accent, brand, css, hint_gradient, text_color, tone
+from app.overview.style import accent, css, hint_gradient, text_color, tone
 from app.overview.widgets import LinkButton
 from app.pages.common import border_color, icon_of, is_evernight
 from module.localization import tr
@@ -202,7 +202,7 @@ class TocView(QWidget):
             current = anchor == self._current
             if current:
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(brand(evernight))
+                painter.setBrush(accent(evernight))
                 painter.drawRoundedRect(QRectF(line_x - 1, top + 5, 2.5, self.ROW - 10), 1.2, 1.2)
             size = 13 if depth == 0 else 12
             weight = QFont.Weight.DemiBold if current else QFont.Weight.Normal

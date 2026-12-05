@@ -9,9 +9,9 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QGraphicsEffec
 from .components.evey_decoration import EveyControlDecoration, EveyTitleDecoration
 from .components.window_frame import publish_brand_with_theme
 from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
-from .common.accent import MARCH7TH_PINK, EVERNIGHT_RED, set_accent_color
+from .common.accent import default_accent_color, set_accent_color
 
-from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, isDarkTheme, setThemeColor, themeColor, qconfig
+from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import InfoBarIcon, InfoBarPosition, PrimaryPushButton, SystemTrayMenu, ToolTipFilter, ToolTipPosition
 from app.components.notice_bar import InfoBar
@@ -41,7 +41,7 @@ from .components.evey_animation import EveyAnimation
 from .card.messagebox_custom import MessageBoxSupport
 from .tools.check_update import checkUpdate
 from .tools.network_check import NetworkCheckThread
-from .tools.check_theme_change import checkThemeChange, applyTheme
+from .tools.check_theme_change import checkThemeChange, applyTheme, resolve_theme
 from .tools.announcement import checkAnnouncement
 from .tools.disclaimer import disclaimer
 
@@ -393,7 +393,8 @@ class MainWindow(FluentWindow):
         # 要求 PySideSix-Frameless-Window>=0.7.0
         # self.setMicaEffectEnabled(False)
 
-        setThemeColor(EVERNIGHT_RED if self._evernight_active else MARCH7TH_PINK, lazy=True)
+        setThemeColor(default_accent_color(dark=resolve_theme(self) == Theme.DARK,
+                                           evernight=self._evernight_active), lazy=True)
         applyTheme(self)
 
         # 禁用最大化
@@ -617,10 +618,12 @@ class MainWindow(FluentWindow):
         active = (selected and self._evernight.animation_played
                   and (self._evey_animation is None
                        or self._evey_animation.timeline.currentValue() >= 0.5))
+        target_accent = default_accent_color(dark=isDarkTheme(), evernight=active)
+        if qconfig.get(qconfig.themeColor).name() != target_accent:
+            # Fluent 的 setTheme 在发出 themeChanged 后会统一刷新样式；只换强调色时才需自行刷新。
+            set_accent_color(target_accent, refresh_styles=palette_theme is None)
         if active != self._evernight_active:
             self._evernight_active = active
-            # Fluent 的 setTheme 在发出 themeChanged 后会统一刷新样式；只换强调色时才需自行刷新。
-            set_accent_color(EVERNIGHT_RED if active else MARCH7TH_PINK, refresh_styles=palette_theme is None)
             self.titleBar.setIcon(QIcon(application_icon_path(active)))
             publish_brand_with_theme(self, self._publish_window_brand)
         self._evey_title_decoration.setActive(active)
