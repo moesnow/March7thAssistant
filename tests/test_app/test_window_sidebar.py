@@ -46,6 +46,36 @@ def test_icons_keep_their_vertical_alignment_when_toggled(window, qtbot):
     assert not panel.findChildren(NavigationSeparator)
 
 
+@pytest.mark.parametrize('height', [656, 516])
+def test_short_settings_window_keeps_its_height_when_toggling_sidebar(window, qtbot, qtlog, height):
+    # 小屏启动时 initWindow 会把最小高度限制到屏幕的可用高度。
+    window.setMinimumHeight(min(window.minimumHeight(), height))
+    window.resize(window.width(), height)
+    original = window.geometry()
+    settings = window.settingInterface
+    window.switchTo(settings)
+    assert settings.showCategory('appearance')
+    qtbot.waitUntil(lambda: not window._navigation_animation_running)
+    assert not window.hasHeightForWidth()
+
+    for rail in (COMPACT_WIDTH, EXPANDED_WIDTH):
+        with qtbot.waitSignal(window.sidebar.settled):
+            window.sidebar.button.click()
+        expected = original.adjusted(EXPANDED_WIDTH - rail, 0, 0, 0)
+        assert window.geometry() == expected
+        if not window.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen):
+            assert window.windowHandle().size() == expected.size()
+    assert not [
+        record.message for record in qtlog.records
+        if 'MainWindowClassWindow' in record.message and 'Unable to set geometry' in record.message
+    ]
+
+    assert settings.showCategory('about')
+    categories = settings.categoryList
+    last = categories.items['about']
+    assert categories.viewport().rect().contains(QRect(last.mapTo(categories.viewport(), QPoint()), last.size()))
+
+
 def test_right_edge_and_programmatic_resizes_only_change_page_width(window, qtbot):
     nav = window.navigationInterface
     page = window.stackedWidget

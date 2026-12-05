@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from qfluentwidgets import getFont, isDarkTheme
 
+from app.common.scroll_area import PageScrollArea
 from app.overview.style import brand, text_color
 from .common import icon_of, is_evernight
 
@@ -77,19 +78,25 @@ class CategoryItem(QWidget):
                          Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
 
 
-class CategoryList(QWidget):
+class CategoryList(PageScrollArea):
     currentChanged = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.items = {}
         self._current = None
-        self.vBoxLayout = QVBoxLayout(self)
+        content = QWidget()
+        self.vBoxLayout = QVBoxLayout(content)
         self.vBoxLayout.setContentsMargins(0, 0, 0, 0)
         self.vBoxLayout.setSpacing(2)
+        self.vBoxLayout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.setWidget(content)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.enableTransparentBackground()
 
     def addCategory(self, key, icon, text):
-        item = CategoryItem(key, icon, text, self)
+        item = CategoryItem(key, icon, text, self.widget())
         item.clicked.connect(self._clicked)
         self.items[key] = item
         self.vBoxLayout.addWidget(item)
@@ -107,6 +114,8 @@ class CategoryList(QWidget):
         self._current = key
         for name, item in self.items.items():
             item.setSelected(name == key)
+        if key in self.items:
+            self.ensureWidgetVisible(self.items[key], 0, 0)
 
     def setHint(self, key, hint):
         if key in self.items:

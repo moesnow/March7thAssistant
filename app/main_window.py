@@ -947,6 +947,11 @@ class MainWindow(FluentWindow):
         from app.navigation import navigate
         return navigate(self, link)
 
+    def hasHeightForWidth(self):
+        # 主窗口的宽高独立调整，页面内的文字换行只参与内容布局。
+        # 若把当前页的高度约束传给 Windows，横向收放侧栏也会撑高窗口。
+        return False
+
     def resizeEvent(self, e):
         if hasattr(self, 'sidebar'):
             self.sidebar.resizeFromLeft(e.size().width())

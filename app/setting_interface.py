@@ -198,8 +198,7 @@ class SettingInterface(QWidget):
         side.addWidget(self.titleLabel)
         side.addWidget(self.searchBox)
         side.addSpacing(4)
-        side.addWidget(self.categoryList)
-        side.addStretch(1)
+        side.addWidget(self.categoryList, 1)
         side.addWidget(self.hint)
         self.stack = QStackedWidget(self)
         # 只建当前分类和「外观」（主题、语言卡片在启动阶段就要用），其余分类等到
