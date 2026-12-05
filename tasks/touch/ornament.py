@@ -92,7 +92,7 @@ def _select_team(name, *, first=False):
                                       crop=TEAM_NAMES, max_drags=12, end_pause=0.2, settle=0.4)
                 _check_team_input()
                 if not at_top:
-                    raise power.PowerError("未能返回饰品提取预设编队列表顶部")
+                    log.warning("未能确认饰品提取预设编队列表已到顶部，按已到顶继续选择第一队")
                 selected = auto.click_element(FIRST_TEAM, "crop")
             else:
                 for _ in range(9):

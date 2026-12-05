@@ -210,7 +210,6 @@ def test_empty_ornament_team_recovers_local_input_failures(monkeypatch, fault):
 
 
 @pytest.mark.parametrize("fault,message", [
-    ("unstable-top", "列表顶部"),
     ("unavailable-team", "无法为饰品提取配置队伍 1"),
     ("timeout-during-reset", "选队超时"),
 ])
@@ -223,6 +222,15 @@ def test_unavailable_ornament_fallback_ends_without_recording_a_victory(monkeypa
     if fault != "unavailable-team":
         assert not scene.fixed_clicks
         assert "start" not in scene.events
+
+
+def test_touch_ornament_unconfirmed_top_warns_and_continues(monkeypatch):
+    scene = prepare_scene(monkeypatch, 4, "unstable-top")
+    logger = Mock()
+    monkeypatch.setattr(ornament, "log", logger)
+    assert list(ornament.run_instance("浴火钢心", 1, 1, False, None)) == [1]
+    assert len(scene.fixed_clicks) == 1 and scene.events.count("settled") == 1
+    assert any("按已到顶继续" in item.args[0] for item in logger.warning.call_args_list)
 
 
 def test_ornament_stop_during_list_reset_sends_no_more_input(monkeypatch):

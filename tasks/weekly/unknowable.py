@@ -494,9 +494,10 @@ class UnknowableDomain:
                                       max_drags=12, duration=.6, end_pause=.2, settle=.4)
                 self._check()
                 if not at_top:
-                    raise UnknowableError("未能返回不可知域预设编队列表顶部")
+                    log.warning("未能确认不可知域预设编队列表已到顶部，按已到顶继续选择第一队")
+                else:
+                    log.info("不可知域预设编队列表已回到顶部，按固定位置选择第一队")
                 frame = self._observe()
-                log.info("不可知域预设编队列表已回到顶部，按固定位置选择第一队")
                 locate = lambda f: ui.FIRST_TEAM if f.preset_panel else None
             else:
                 locate = lambda f: label.point if f.preset_panel and (

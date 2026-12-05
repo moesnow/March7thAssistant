@@ -209,8 +209,9 @@ class Instance:
                                               crop=team_names, max_drags=12, duration=0.6, end_pause=0.2, settle=0.4)
                         Instance._check_ornament_team_input()
                         if not at_top:
-                            raise PowerError("未能返回饰品提取预设编队列表顶部")
-                        log.info("饰品提取预设编队列表已回到顶部，按固定位置选择第一队")
+                            log.warning("未能确认饰品提取预设编队列表已到顶部，按已到顶继续选择第一队")
+                        else:
+                            log.info("饰品提取预设编队列表已回到顶部，按固定位置选择第一队")
                         selected = auto.click_element(ORNAMENT_FIRST_TEAM, "crop")
                         time.sleep(0.45)
                     else:

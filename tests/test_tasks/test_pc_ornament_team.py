@@ -113,7 +113,7 @@ class OrnamentScene:
             self.page = "presets"
         elif self.page == "presets" and abs(x-372) <= 1 and abs(y-165) <= 1:
             self.fixed_clicks.append((x, y, self.offset))
-            assert self.offset == 0, "固定选择第一队前须先回到列表顶部"
+            assert self.offset == 0 or self.fault == "unstable-top", "固定选择第一队前须先尝试回到列表顶部"
             if self.fault == "missing-receipt":
                 self.download_at = self.now + 0.9
                 return False
@@ -208,8 +208,17 @@ def test_pc_ornament_recovers_local_recognition_and_input_failures(monkeypatch, 
         assert scene.events.count("esc") == 2  # 配置队伍查找及第一队回退各退出一次。
 
 
-@pytest.mark.parametrize("fault,message", [("unstable-top", "列表顶部"),
-                                          ("unavailable-team", "未能按固定位置配置第一队"),
+def test_pc_ornament_unconfirmed_top_warns_and_continues(monkeypatch):
+    scene = prepare_scene(monkeypatch, 4, "unstable-top")
+    logger = Mock()
+    monkeypatch.setattr(instance, "log", logger)
+    assert start() is False
+    assert len(scene.fixed_clicks) == 1 and scene.events.count("start") == 1
+    assert any("按已到顶继续" in item.args[0] for item in logger.warning.call_args_list)
+    assert not any("列表已回到顶部" in item.args[0] for item in logger.info.call_args_list)
+
+
+@pytest.mark.parametrize("fault,message", [("unavailable-team", "未能按固定位置配置第一队"),
                                           ("timeout-during-reset", "选队超时")])
 def test_pc_ornament_unavailable_fallback_does_not_start(monkeypatch, fault, message):
     scene = prepare_scene(monkeypatch, 4, fault)

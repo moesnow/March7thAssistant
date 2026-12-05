@@ -1925,7 +1925,16 @@ def test_first_preset_recovers_list_position_and_missing_input_receipts(runtime,
     assert state['actions'].count("start") == 1
 
 
-@pytest.mark.parametrize("fault", ["top_stop", "top_deadline", "top_unavailable"])
+def test_first_preset_unconfirmed_top_warns_and_continues(runtime, monkeypatch):
+    module, _, _, _, _ = runtime
+    task, state = team_download_world(runtime, monkeypatch, fault="top_unavailable")
+    assert task._enter().page == "scepter"
+    assert state['actions'].count("choose_team_1") == state['actions'].count("start") == 1
+    assert any("按已到顶继续" in item.args[0] for item in module.log.warning.call_args_list)
+    assert not any("列表已回到顶部" in item.args[0] for item in module.log.info.call_args_list)
+
+
+@pytest.mark.parametrize("fault", ["top_stop", "top_deadline"])
 def test_first_preset_does_not_click_or_start_after_reset_stops(runtime, monkeypatch, fault):
     from utils.pause import RunStopRequested
     module, _, _, _, _ = runtime
