@@ -116,6 +116,30 @@ def _ocr_line(text):
     return [([(0, 0), (10, 0), (10, 10), (0, 10)], (text, 0.99))]
 
 
+@pytest.mark.parametrize("failures", [0, 1, 3, 4])
+def test_training_retries_interrupted_card_navigation(monkeypatch, failures):
+    edge = Mock(side_effect=[False] * failures + [True])
+    frame = Image.new("RGB", (20, 20))
+    auto = Mock(screenshot=frame, take_screenshot=Mock(return_value=(frame, None, 1)))
+    monkeypatch.setattr(quest, "auto", auto)
+    monkeypatch.setattr(quest, "screen", Mock())
+    monkeypatch.setattr(quest.Quest, "activity", Mock(return_value=100))
+    monkeypatch.setattr(quest, "drag_to_edge", edge)
+    monkeypatch.setattr(quest, "drag_list", Mock(return_value=True))
+    monkeypatch.setattr(quest, "log", Mock())
+
+    if failures == 4:
+        with pytest.raises(quest.DailyTrainingError, match="未能确认实训任务卡片列表左端"):
+            quest.Quest.scan(False, read_tasks=False)
+        quest.drag_list.assert_not_called()
+    else:
+        activity, _, claimed = quest.Quest.scan(False, read_tasks=False)
+        assert (activity, claimed) == (100, 0)
+        quest.drag_list.assert_called_once()
+    assert edge.call_count == min(failures + 1, 4)
+    assert quest.log.warning.call_count == min(failures, 3)
+
+
 @pytest.mark.parametrize("touch", [False, True])
 @pytest.mark.parametrize("full_notice, previous_page", [(True, False), (False, False), (False, True)])
 def test_delayed_training_badge_checks_the_card_once_and_keeps_confirmed_progress(
