@@ -514,6 +514,10 @@ class Frame:
                 and self.has("取消", area=(550, 610, 900, 750))
                 and self.has("确认", area=(1000, 610, 1450, 750))):
             return "exit"
+        if (self.has("切换为队伍中预设的命途", area=(450, 420, 1470, 720), contains=True)
+                and self.has("取消", "取消启用", area=(500, 660, 960, 880))
+                and self.has("确认", "确认启用", area=(960, 660, 1450, 880))):
+            return "path_switch"
         if (self.has("替换权杖", area=(50, 30, 350, 170))
                 or self.has("替换权杖", area=(700, 40, 1250, 135))):
             return "scepter_replace"

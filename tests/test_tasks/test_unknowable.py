@@ -1809,6 +1809,11 @@ def team_download_world(runtime, monkeypatch, *, fault="normal", number=1, task_
                       ui.Label('适合以终结技为主的队伍', (960, 885)), ui.Label("确认", (960, 980))]
         elif page == "scepter":
             labels = [ui.Label("选择权杖", (960, 145))]
+        elif page == "path_switch":
+            labels = [ui.Label("提示", (960, 342)),
+                      ui.Label("是否切换为队伍中预设的命途？", (956, 610)),
+                      ui.Label("请注意不同命途下，角色装备的光锥和遗器各自独立", (960, 642)),
+                      ui.Label("取消", (770, 744)), ui.Label("确认", (1188, 743))]
         elif page in ("characters", "presets"):
             labels += [ui.Label("角色列表", (170, 88)), ui.Label("预设编队", (427, 88))]
             if page == "presets":
@@ -1874,13 +1879,28 @@ def team_download_world(runtime, monkeypatch, *, fault="normal", number=1, task_
             state['actions'].append(f"choose_team_{chosen}")
             if fault == "missed_click" and state['actions'].count(f"choose_team_{chosen}") == 1:
                 return False
-            state['selected'] = True
             state['chosen_team'] = chosen
+            if fault.startswith("path_switch"):
+                state['page'] = "path_switch"
+                return True
+            state['selected'] = True
             state['ready_at'] = clock.now+(2.2 if fault in ("late", "missing_receipt") else 0)
             if fault == "stop":
                 control.checkpoint.side_effect = RunStopRequested()
             if fault == "missing_receipt":
                 return False
+        elif page == "path_switch":
+            assert point == (1188, 743), "命途切换提示必须点击右侧确认按钮"
+            state['actions'].append("confirm_path_switch")
+            if fault == "path_switch_missed" and state['actions'].count("confirm_path_switch") == 1:
+                return True
+            if fault == "path_switch_stop":
+                control.checkpoint.side_effect = RunStopRequested()
+            if fault == "path_switch_failed":
+                return True
+            state['page'] = "presets"
+            state['selected'] = True
+            state['ready_at'] = clock.now+(2.2 if fault == "path_switch_late" else 0)
         return True
 
     def key(key, **kwargs):
@@ -1940,6 +1960,49 @@ def test_empty_team_selection_scrolls_to_configured_preset(runtime, monkeypatch)
     task, state = team_download_world(runtime, monkeypatch, number=7)
     assert task._enter().page == "scepter"
     assert state['actions'][-5:] == ["open_presets", "scroll_presets", "choose_team_7", "close_presets", "start"]
+
+
+@pytest.mark.parametrize("number", [1, 2])
+@pytest.mark.parametrize("fault", ["path_switch", "path_switch_late", "path_switch_missed",
+                                   "path_switch_failed", "path_switch_stop"])
+def test_empty_team_selection_confirms_path_switch_prompt(runtime, monkeypatch, number, fault):
+    from utils.pause import RunStopRequested
+
+    module, _, _, _, _ = runtime
+    task, state = team_download_world(runtime, monkeypatch, number=number, fault=fault)
+    if fault in ("path_switch_failed", "path_switch_stop"):
+        expected = RunStopRequested if fault == "path_switch_stop" else module.UnknowableError
+        with pytest.raises(expected):
+            task._enter()
+        assert "close_presets" not in state['actions'] and "start" not in state['actions']
+    else:
+        assert task._enter().page == "scepter"
+        assert state['chosen_team'] == number
+        assert [action for action in state['actions'] if action != "scroll_presets"][-6:] == [
+            "open_characters", "open_presets", f"choose_team_{number}",
+            *(["confirm_path_switch"] * (2 if fault == "path_switch_missed" else 1)),
+            "close_presets", "start"][-6:]
+        assert state['actions'].count("confirm_path_switch") == (2 if fault == "path_switch_missed" else 1)
+        assert state['actions'].count("start") == 1
+
+
+def test_restart_cancels_stray_path_switch_prompt(runtime):
+    module, _, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    path_switch = ui.Frame(auto.screenshot, [
+        ui.Label("提示", (960, 342)),
+        ui.Label("是否切换为队伍中预设的命途？", (956, 610)),
+        ui.Label("取消", (770, 744)),
+        ui.Label("确认", (1188, 743)),
+    ])
+    home = ui.Frame(auto.screenshot, [ui.Label("不可知域", (153, 80)), ui.Label("谁人的陵寝", (1180, 518))])
+    assert path_switch.page == "path_switch"
+    observed = iter([path_switch, home])
+    task._observe = Mock(side_effect=lambda: next(observed))
+    task._enter = Mock()
+    task._restart()
+    auto.click_element_with_pos.assert_called_once_with(((770, 744), (770, 744)))
+    auto.press_key.assert_not_called()
 
 
 def test_missing_preset_falls_back_to_first_without_changing_configured_number(runtime, monkeypatch):

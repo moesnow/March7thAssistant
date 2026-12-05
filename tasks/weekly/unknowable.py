@@ -509,11 +509,23 @@ class UnknowableDomain:
             else:
                 locate = lambda f: label.point if f.preset_panel and (
                     label := f.find(f"队伍{team}", area=(0, 115, 350, 1015))) else None
-            frame = self._action(frame, locate, lambda f: f.page == "setup" and f.team_size > 0,
-                                 f"预设队伍 {team} 未确认下载角色", seconds=15, attempts=2,
-                                 wait_on_input_error=True)
-            self._key("esc")
-            frame = self._wait(lambda f: f.page == "setup" and not f.team_panel and f.team_size > 0, 10)
+            frame = self._action(
+                frame, locate,
+                lambda f: f.page == "path_switch" or f.page == "setup" and f.team_size > 0,
+                f"预设队伍 {team} 未确认下载角色", seconds=15, attempts=2,
+                wait_on_input_error=True)
+            if frame.page == "path_switch":
+                log.info("检测到预设编队命途切换提示，确认切换命途")
+                frame = self._action(
+                    frame,
+                    lambda f: label.point if f.page == "path_switch" and (
+                        label := f.find("确认", "确认启用", area=(960, 660, 1450, 880))) else None,
+                    lambda f: f.page == "setup" and f.team_size > 0,
+                    f"预设队伍 {team} 确认切换命途后未确认下载角色", seconds=15, attempts=3,
+                    wait_on_input_error=True)
+            if frame.team_panel:
+                self._key("esc")
+                frame = self._wait(lambda f: f.page == "setup" and not f.team_panel and f.team_size > 0, 10)
             log.info(f"已下载预设队伍 {team}，确认 {frame.team_size} 名角色可用")
             return frame
 
@@ -1946,6 +1958,8 @@ class UnknowableDomain:
                     label = frame.find("返回主界面", area=(450, 880, 1500, 1050))
                 elif frame.page in ("close", "unlock"):
                     label = frame.find("点击空白处关闭", "点击领取今日补给", "确认")
+                elif frame.page == "path_switch":
+                    label = frame.find("取消", "取消启用", area=(500, 660, 960, 880))
                 elif frame.page in ("exit", "defeat") or frame.has("是否结束", "是否退出", "是否撤退", "确认撤退", "撤退后", contains=True):
                     # 弹窗正文也有“您确认结束进程吗”，只在按钮区域精确匹配。
                     label = (frame.find("确认", "确定", area=(600, 600, 1600, 1050))
