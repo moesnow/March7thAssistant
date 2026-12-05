@@ -1,5 +1,6 @@
 """Windows 通知与旧配置、界面测试、投递记录及其他渠道的集成。"""
 from unittest.mock import Mock
+import logging
 import sys
 
 import pytest
@@ -30,8 +31,9 @@ def test_native_errors_reach_the_channel_result(monkeypatch, code):
     delivery = results.send_one(windows.WindowsNotifier({}, logger), "SENTINEL", "SENTINEL")
     assert not delivery.success and delivery.code == code
     assert delivery.reason == results.REASONS[code]
-    assert "0x80070005" in logger.error.call_args.args[0]
-    assert "SENTINEL" not in logger.error.call_args.args[0]
+    assert "0x80070005" in logger.warning.call_args.args[0]
+    assert "SENTINEL" not in logger.warning.call_args.args[0]
+    logger.error.assert_not_called()
 
 
 def test_unexpected_native_errors_are_not_success(monkeypatch):
@@ -39,8 +41,9 @@ def test_unexpected_native_errors_are_not_success(monkeypatch):
     logger = Mock()
     delivery = results.send_one(windows.WindowsNotifier({}, logger), "title", "body")
     assert not delivery.success and delivery.code == "windows_failed"
-    assert "RuntimeError" in logger.error.call_args.args[0]
-    assert "SENTINEL" not in logger.error.call_args.args[0]
+    assert "RuntimeError" in logger.warning.call_args.args[0]
+    assert "SENTINEL" not in logger.warning.call_args.args[0]
+    logger.error.assert_not_called()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only channel factory")
@@ -83,7 +86,31 @@ def test_windows_failure_does_not_block_other_channels_and_is_recorded(tmp_path,
     history = results.read_results()
     assert not history["winotify"].success and history["winotify"].code == "windows_disabled_user"
     assert history["smtp"].success and other.send.call_count == 1
+    logger.error.assert_not_called()
+    assert any("winotify 通知发送失败" in str(call) for call in logger.warning.call_args_list)
     assert "通知发送完成" not in str([call for call in logger.info.call_args_list if "winotify" in str(call)])
     assert b"SENTINEL" not in path.read_bytes()
     notification.notify("SENTINEL")
     assert other.send.call_count == 2
+
+
+def test_windows_warning_does_not_replace_the_game_error_in_run_history(monkeypatch):
+    from utils.runs import RunSession
+
+    session = RunSession({"run_id": "20261205-000000-abcd"})
+    logger = logging.Logger("windows-notification-warning")
+    logger.addHandler(session.error_log_handler())
+    original_error = "不可知域任务已中断：未能打开预设编队"
+    logger.error(original_error)
+    monkeypatch.setattr(windows, "send_toast", Mock(side_effect=ToastError("状态 3", code="windows_disabled_policy")))
+    record = Mock()
+    monkeypatch.setattr(results, "record", record)
+    notification = Notification.__new__(Notification)
+    Notification.__init__(notification, "三月七小助手", logger)
+    notification.set_notifier("winotify", windows.WindowsNotifier({}, logger))
+
+    notification.notify(original_error)
+
+    assert session.last_error == original_error
+    delivery = record.call_args.args[1]
+    assert not delivery.success and delivery.code == "windows_disabled_policy"

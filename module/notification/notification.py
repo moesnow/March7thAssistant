@@ -322,7 +322,9 @@ class Notification(metaclass=SingletonMeta):
                     if result.success:
                         self.logger.info(f"{notifier_name} 通知发送完成")
                     else:
-                        self.logger.error(f"{notifier_name} 通知发送失败：{result.reason}")
+                        log_failure = self.logger.warning if notifier_name == "winotify" else self.logger.error
+                        log_failure(f"{notifier_name} 通知发送失败：{result.reason}")
             except Exception as exc:
                 if self.logger:
-                    self.logger.error(f"{notifier_name} 通知处理失败：{type(exc).__name__}")
+                    log_failure = self.logger.warning if notifier_name == "winotify" else self.logger.error
+                    log_failure(f"{notifier_name} 通知处理失败：{type(exc).__name__}")
