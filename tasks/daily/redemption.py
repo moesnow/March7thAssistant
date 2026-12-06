@@ -266,23 +266,33 @@ def valid_codes_for_server(server: str, now: Optional[datetime.datetime] = None)
     return res
 
 
+def _used_code_key(code: str, server: str) -> str:
+    return f"global:{code}" if server == "global" else code
+
+
+def _resolve_redemption_server() -> str | None:
+    backend = get_control_backend(cfg)
+    if backend == "adb":
+        from module.game_clients import get_game_client_server
+        return get_game_client_server(cfg)
+    if backend == "cloud":
+        return "cn"
+    if sys.platform == "win32":
+        from utils.registry.star_rail_setting import get_server_by_registry
+        return get_server_by_registry()
+    return "cn"
+
+
 class Redemption:
     @staticmethod
     def get():
         """尝试从本地或远程加载有效的兑换码，并兑换它们。"""
         log.hr("获取最新兑换码", 0)
 
-        # 如果云游戏启用，默认使用国服
-        if get_control_backend(cfg) in ("cloud", "adb"):
-            server = 'cn'
-        elif sys.platform == 'win32':
-            from utils.registry.star_rail_setting import get_server_by_registry
-            server = get_server_by_registry()
-            if server is None:
-                log.error("无法判断游戏服务器类型，跳过兑换码任务")
-                return False
-        else:
-            server = 'cn'  # 云游戏默认国服
+        server = _resolve_redemption_server()
+        if server is None:
+            log.error("无法判断游戏服务器类型，跳过兑换码任务")
+            return False
 
         try:
             codes = valid_codes_for_server(server)
@@ -297,7 +307,8 @@ class Redemption:
             used = []
         if used is None:
             used = []
-        codes = [code for code in codes if code not in used]
+        used_set = set(used)
+        codes = [code for code in codes if _used_code_key(code, server) not in used_set]
 
         if not codes:
             log.info("没有找到有效的兑换码")
@@ -309,7 +320,7 @@ class Redemption:
         completed = Redemption.start(codes=codes, send_notification=True)
         # 已使用、已过期等明确结果也会记录在已处理列表。超时或无法操作的兑换码留待下次。
         handled = set(getattr(cfg, "already_used_codes", None) or ())
-        return completed and handled.issuperset(codes)
+        return completed and handled.issuperset(_used_code_key(code, server) for code in codes)
 
     @staticmethod
     def start(codes: Optional[List[str]] = None, send_notification: bool = False, on_summary=None) -> bool:
@@ -321,6 +332,8 @@ class Redemption:
         if not codes_to_use:
             log.error("兑换码列表为空, 跳过任务")
             return False
+
+        server = _resolve_redemption_server() or "cn"
 
         # 将成功使用的兑换码加入已使用列表并保存配置
         try:
@@ -380,16 +393,18 @@ class Redemption:
                         outcomes[result] = outcomes.get(result, 0) + 1
                     if result == "兑换成功":
                         log.info(f"兑换码使用成功: {green(code)} ({idx}/{len(codes_to_use)})")
-                        if code not in used:
-                            used.append(code)
+                        used_key = _used_code_key(code, server)
+                        if used_key not in used:
+                            used.append(used_key)
                             successful_codes.append(code)
                             cfg.set_value("already_used_codes", used)
                         if not touch:
                             auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9, **confirm_options)
                     elif result:
                         log.info(f"{result}: {yellow(code)} ({idx}/{len(codes_to_use)})")
-                        if code not in used:
-                            used.append(code)
+                        used_key = _used_code_key(code, server)
+                        if used_key not in used:
+                            used.append(used_key)
                             cfg.set_value("already_used_codes", used)
                         _dismiss(touch)
                     else:

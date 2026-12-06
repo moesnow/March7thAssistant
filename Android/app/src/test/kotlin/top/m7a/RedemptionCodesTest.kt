@@ -42,6 +42,7 @@ class RedemptionCodesTest {
 
         // 与电脑版 valid_codes_for_server 相同：没有时区按 UTC，读不出过期时间的跳过。
         assertEquals(listOf("FOREVER", "TONIGHT", "UTC", "NAIVE"), RedemptionCodeList.validCodes(json, now))
+        assertEquals(listOf("GLOBAL"), RedemptionCodeList.validCodes(json, now, server = "global"))
     }
 
     @Test

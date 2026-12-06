@@ -117,7 +117,12 @@ fun parseProgress(json: String): TaskProgress? {
 fun TaskConfig.withProgress(progress: TaskProgress): TaskConfig {
     val planned = progress.plan?.let { copy(powerPlan = it) } ?: this
     val used = progress.usedCodes ?: return planned
-    return planned.copy(usedCodes = used, redemptionCodes = planned.redemptionCodes - used.toSet())
+    val usedSet = used.toSet()
+    val server = planned.gameClient.server
+    return planned.copy(
+        usedCodes = used,
+        redemptionCodes = planned.redemptionCodes.filterNot { usedCodeKey(it, server) in usedSet },
+    )
 }
 
 /** Python 用秒记时间戳，0 表示没有记录。 */

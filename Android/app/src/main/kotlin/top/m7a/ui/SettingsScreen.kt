@@ -42,6 +42,7 @@ import top.m7a.GameClient
 import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.TaskState
+import top.m7a.withGameClient
 
 @Composable
 private fun ThemePicker(appearance: Appearance) {
@@ -297,7 +298,7 @@ internal fun SettingsScreen(
             },
             config.gameClient.name,
             onSelect = { name ->
-                GameClient.entries.firstOrNull { it.name == name && it.available }?.let { actions.updateConfig(config.copy(gameClient = it)) }
+                GameClient.entries.firstOrNull { it.name == name && it.available }?.let { actions.updateConfig(config.withGameClient(it)) }
                 clientPicker = false
             },
             onDismiss = { clientPicker = false },
