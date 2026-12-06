@@ -25,7 +25,7 @@ DESCRIPTIONS = {
     'DataGroup.backupCard': '把设置、账号、流程编排和各种记录打包成一个 zip 文件，不含日志和云游戏浏览器数据',
     'DataGroup.restoreCard': '恢复前会自动备份当前数据，恢复后需要重启小助手',
     'DataGroup.importCard': '选择以前的小助手文件夹，把其中的设置、账号、流程编排和记录复制过来，导入前会自动备份当前数据',
-    'DataGroup.diagnosticCard': '隐藏 Token、密码、Cookie 和推送密钥后，导出设置和最近一次运行的日志，可以直接发到群里或 Issue',
+    'DataGroup.diagnosticCard': '导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。',
     'githubCard': '打开项目主页',
     'qqGroupCard': '加入用户交流群',
     'aboutCard': '检查更新',

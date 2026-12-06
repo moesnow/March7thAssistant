@@ -418,7 +418,7 @@ def test_diagnostics_and_backup_exclude_old_password(setup, tmp_path):
     secret = store.root / (A + ".acc")
     secret.write_text("fictional-old-password", encoding="utf-8")
     store.path(A, "state.yaml").parent.mkdir(exist_ok=True)
-    write_yaml(store.path(A, "state.yaml"), {"login_status": "expired"})
+    write_yaml(store.path(A, "state.yaml"), {"login_status": "expired", "already_used_codes": ["global:fictionalGift123"]})
     store.path(A, "secret.bin").write_bytes(b"fictional-encrypted")
     store.path(A, "login.reg").write_bytes(b"fictional-session-placeholder")
     backup = tmp_path / "backup.zip"
@@ -427,7 +427,7 @@ def test_diagnostics_and_backup_exclude_old_password(setup, tmp_path):
         assert not any(p.endswith(".acc") for p in z.namelist())
         assert f"accounts/{A}/secret.bin" in z.namelist()
     report = tmp_path / "diagnostics.zip"
-    Path(session.record["log_file"]).write_text("虚构甲 " + A + "\n", encoding="utf-8")
+    Path(session.record["log_file"]).write_text("虚构甲 " + A + "\nfictionalGift123\n", encoding="utf-8")
     data_backup.diagnostics(report)
     with zipfile.ZipFile(report) as z:
         assert not any(p.startswith("accounts/") for p in z.namelist())

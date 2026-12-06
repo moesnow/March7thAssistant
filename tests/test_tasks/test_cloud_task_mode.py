@@ -1503,6 +1503,30 @@ def test_failed_full_run_dispatches_shutdown_with_system_command_mocked(runner, 
     system.assert_called_once_with("shutdown /s /t 0")
 
 
+def test_loop_keeps_nonterminal_failure_separate_from_next_round(runner, monkeypatch):
+    from utils import runs
+
+    runner.cfg.after_finish = "Loop"
+    runner.run_main_actions.__globals__["is_gui_started"] = lambda: False
+    monkeypatch.setattr(runs, "_current_session", None)
+
+    def failed_step():
+        session = runner.main.__globals__["run_session"]
+        monkeypatch.setattr(runs, "_current_session", session)
+        session.last_error = "step timeout"
+        session.update_record(current_step="weekly_currencywars")
+        runs.register_failure_screenshot("step.png")
+        return False
+
+    runner.Daily.start.side_effect = failed_step
+    runner.game.start.side_effect = [None, RunStopRequested]
+    record = run_currency_wars_cli(runner, "main")
+    assert record["status"] == STATUS_STOPPED and record["screenshot"] is None
+    assert record["last_failed_round"] == {
+        "error": "step timeout", "screenshot": "step.png", "screenshot_step": "weekly_currencywars",
+    }
+
+
 def test_failed_gui_full_run_does_not_enter_cli_loop(runner, full_run_cleanup):
     runner.cfg.after_finish = "Loop"
     runner.run_main_actions.__globals__["is_gui_started"] = lambda: True

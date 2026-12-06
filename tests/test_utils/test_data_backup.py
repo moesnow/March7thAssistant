@@ -211,6 +211,197 @@ def test_diagnostics_redacts_registered_and_nested_secrets(current, tmp_path):
         assert all(value not in output for value in [*secrets, "hidden", "do not send", "old log", "private-address"])
 
 
+def test_twin_diagnostics_scrubs_secrets_and_preserves_last_task(current, tmp_path):
+    write(current.root, paths.CONFIG, b"token: private-value\n")
+    task = "20261001-020203-bbbb.log"
+    write(current.root, "logs/runs/" + task, b"last task")
+    write(current.root, "logs/desktop-twin.log",
+          b"RDP 4871\nprivate-value\nhttps://example.invalid/private-link\npassword=private-text\n")
+    write(current.root, "logs/desktop-twin.1.log", b"previous rotation")
+    write(current.root, "logs/other.log", b"unrelated")
+    report = tmp_path / "support.zip"
+    data.diagnostics(report)
+    with zipfile.ZipFile(report) as archive:
+        assert set(archive.namelist()) == {paths.CONFIG, task, "desktop-twin.log", "desktop-twin.1.log"}
+        assert archive.read("desktop-twin.1.log") == b"previous rotation"
+        assert archive.read(task) == b"last task"
+        twin = archive.read("desktop-twin.log")
+        assert b"RDP 4871" in twin and b"private" not in twin
+
+
+def test_twin_log_link_is_not_exported(current, tmp_path, monkeypatch):
+    twin = write(current.root, "logs/desktop-twin.log", b"unrelated")
+    monkeypatch.setattr(data, "linked", lambda path: path == twin)
+    with pytest.raises(ValueError, match="运行日志路径是链接"):
+        data.diagnostics(tmp_path / "support.zip")
+
+
+def test_diagnostics_matches_latest_failure_and_redacts_every_artifact(current, tmp_path, monkeypatch):
+    from PIL import Image, PngImagePlugin
+    from utils import diagnostic_screenshot
+
+    last = "20261206-150000-0001"
+    failed = "20261206-140000-0002"
+    old = "20261205-120000-0003"
+    root = current.root
+    write(root, paths.CONFIG, b"github_token: secret-from-config\nadb_serial: private-device\n"
+                              b"hotkey_interact: f\nnotify_qmsg_qq: '1234567'\n"
+                              b"scheduled_tasks: [{name: private-job, program: self, args: daily}]\n")
+    private = ("UID 100937547 13812345678 private@example.com former-player private-device "
+               "secret-from-config 192.168.1.2:5555 https://host.invalid/private-url "
+               "C:\\Users\\private-user\\M7A\\app.py")
+    for rid, status in ((old, "failed"), (last, "success"), ("20261206-143000-0004", "stopped")):
+        write(root, f"logs/runs/{rid}.json", json.dumps({"run_id": rid, "status": status}).encode())
+        write(root, f"logs/runs/{rid}.log", f"{status} {private}\n".encode())
+    write(root, "logs/runs/20261206-145000-0005.json", b"broken json")
+    write(root, "logs/runs/20261206-145500-0006.json", b'{"status":"failed","run_id":"mismatch"}')
+    write(root, "logs/config_diag.log", f"config loaded {private}\n    private-continuation\n".encode())
+    write(root, "logs/crash.log", (f"Traceback {private}\nAuthorization: Bearer private-auth\n"
+                                   '  File "D:\\private-folder\\app.py", line 31\n'
+                                   '{"username": "private-name"}\n').encode())
+    write(root, "logs/desktop-twin.log", b"RDP 4871\n")
+    write(root, f"logs/runs/{failed}.log", f"failed task {private}\n".encode())
+    shot = root / "logs/screenshots/private-filename.png"
+    shot.parent.mkdir()
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_text("Comment", "private-comment")
+    Image.new("RGB", (1280, 720), "white").save(shot, pnginfo=metadata)
+    original = shot.read_bytes()
+    monkeypatch.setattr(diagnostic_screenshot, "_local_ocr", lambda _image: [
+        ([[300, 300], [470, 300], [470, 330], [300, 330]], ("former-player", 0.95)),
+        ([[500, 400], [655, 400], [655, 430], [500, 430]], ("private@example.com", 0.99)),
+    ])
+    record = {"run_id": failed, "status": "failed", "task": "daily", "error": f"timeout {private}",
+              "args": ["--another-flag", "private-argument"], "account": {"name": "former-player", "uid": "100937547"},
+              "plan": ["daily", {"extra": "private-data"}],
+              "steps": [{"id": "daily", "status": "failed", "seconds": 12, "unknown": "private-extra"}],
+              "rotation": {"accounts": [{"uid": "100937547", "name": "former-player", "status": "failed"}]},
+              "screenshot": str(shot), "log_file": str(tmp_path / "private.log"), "control_file": "private-file"}
+    record_path = write(root, f"logs/runs/{failed}.json", json.dumps(record).encode())
+    report = tmp_path / "support.zip"
+    data.diagnostics(report)
+    with zipfile.ZipFile(report) as archive:
+        assert set(archive.namelist()) == {paths.CONFIG, "desktop-twin.log", "config_diag.log", "crash.log",
+                                         f"{last}.log", f"{failed}.log", f"{failed}.json", f"{failed}.png"}
+        text = "\n".join(archive.read(name).decode() for name in archive.namelist() if not name.endswith(".png"))
+        for value in ("private", "secret-from-config", "100937547", "13812345678", "192.168.1.2", "former-player", "1234567"):
+            assert value not in text
+        assert "config loaded" in text and "Traceback" in text and "failed task" in text
+        assert 'app.py", line 31' in text and "hotkey_interact: f" in text
+        clean = json.loads(archive.read(f"{failed}.json"))
+        assert clean["status"] == "failed" and clean["task"] == "daily" and "timeout" in clean["error"]
+        assert clean["plan"] == ["daily"]
+        assert clean["steps"] == [{"id": "daily", "status": "failed", "seconds": 12}]
+        assert clean["rotation"]["accounts"] == [{"status": "failed"}]
+        assert clean["log_file"] == f"{failed}.log" and clean["screenshot"] == f"{failed}.png"
+        with archive.open(clean["screenshot"]) as stream, Image.open(stream) as image:
+            assert "Comment" not in image.info and image.getpixel((640, 360)) == (255, 255, 255)
+            for position in ((20, 700), (1200, 700), (800, 35), (380, 310), (525, 411)):
+                assert image.getpixel(position) == (0, 0, 0)
+    assert shot.read_bytes() == original and json.loads(record_path.read_bytes()) == record
+
+
+@pytest.mark.parametrize("mode", ["no_models", "ocr_error", "login"])
+def test_screenshot_fallback_pixelates_and_covers_qr(tmp_path, monkeypatch, mode):
+    import cv2
+    from PIL import Image
+    from utils import diagnostic_screenshot as shots
+
+    def ocr(image):
+        if mode == "ocr_error":
+            raise RuntimeError("OCR unavailable")
+        if mode == "login":
+            return [([[10, 20], [50, 20], [50, 35], [10, 35]], ("验证码", 0.98))]
+        return None
+
+    monkeypatch.setattr(shots, "_local_ocr", ocr)
+    class Detector:
+        def detectMulti(self, image):
+            return True, [[[100, 60], [130, 60], [130, 90], [100, 90]]]
+
+    monkeypatch.setattr(cv2, "QRCodeDetector", Detector)
+    image = Image.new("RGB", (320, 180), "white")
+    image.putpixel((190, 85), (0, 0, 0))
+    image.save(tmp_path / "error.png")
+    output = tmp_path / "safe.png"
+    assert shots.export_screenshot(tmp_path, "logs/screenshots/error.png", output, str) == "pixelated"
+    with Image.open(output) as clean:
+        assert clean.getpixel((190, 85)) == clean.getpixel((191, 85)) != (0, 0, 0)
+        assert clean.getpixel((115, 75)) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("kind", ["missing", "damaged", "outside", "traversal", "linked", "mask_error"])
+def test_latest_failed_run_only_once_and_never_copy_unsafe_screenshot(current, tmp_path, monkeypatch, kind):
+    from PIL import Image
+    from utils import diagnostic_screenshot as shots
+
+    rid = "20261206-144444-abcd"
+    source = current.root / "logs/screenshots/error.png"
+    source.parent.mkdir(parents=True)
+    Image.new("RGB", (120, 80), "red").save(source)
+    if kind == "missing":
+        source = source.with_name("does-not-exist.png")
+    elif kind == "damaged":
+        source.write_bytes(b"not an image")
+    elif kind == "outside":
+        source = tmp_path / "error.png"
+        Image.new("RGB", (120, 80), "blue").save(source)
+    elif kind == "traversal":
+        source = source.parent / ".." / "screenshots" / source.name
+    elif kind == "linked":
+        monkeypatch.setattr(shots, "linked", lambda path: path == source)
+    elif kind == "mask_error":
+        monkeypatch.setattr(shots, "_mask", lambda *_: 1 / 0)
+    write(current.root, f"logs/runs/{rid}.log", b"failed")
+    write(current.root, f"logs/runs/{rid}.json", json.dumps({"status": "failed", "screenshot": str(source)}).encode())
+    output = tmp_path / "report.zip"
+    data.diagnostics(output)
+    with zipfile.ZipFile(output) as archive:
+        assert sorted(archive.namelist()) == sorted([paths.CONFIG, f"{rid}.log", f"{rid}.json"])
+        record = json.loads(archive.read(f"{rid}.json"))
+        assert record["screenshot"] is None and record["screenshot_status"] == "unavailable"
+
+
+def test_failed_record_without_log_and_damaged_config_still_export(current, tmp_path):
+    rid = "20261206-155555-abcd"
+    write(current.root, paths.CONFIG, b"token: [secret-unfinished\n")
+    write(current.root, "logs/config_diag.log", b"parser error\n    secret-unfinished\n")
+    write(current.root, "logs/runs/20261206-150000-aaaa.log", b"earlier")
+    write(current.root, f"logs/runs/{rid}.json", b'{"status":"failed","reason":"child_crashed"}')
+    report = tmp_path / "support.zip"
+    data.diagnostics(report)
+    with zipfile.ZipFile(report) as archive:
+        assert b"secret-unfinished" not in b"".join(archive.read(name) for name in archive.namelist())
+        assert b"parser error" in archive.read("config_diag.log")
+        record = json.loads(archive.read(f"{rid}.json"))
+        assert record["log_file"] is None and record["reason"] == "child_crashed"
+        assert record["screenshot"] is None and archive.read("20261206-150000-aaaa.log") == b"earlier"
+
+
+def test_diagnostics_scrubs_custom_text_and_tolerates_log_rotation(current, tmp_path, monkeypatch):
+    rid = "20261206-161616-abcd"
+    write(current.root, paths.CONFIG, b"notes: 'Authorization: Bearer private-auth'\n"
+                                      b"contact: 13812345678\nmapping: {private@example.com: true}\n")
+    write(current.root, f"logs/runs/{rid}.json", b'{"status":"failed"}')
+    log = write(current.root, f"logs/runs/{rid}.log", b"error")
+    write(current.root, "logs/config_diag.log", b"configuration error")
+    original_open = Path.open
+
+    def open_during_rotation(path, *args, **kwargs):
+        if path == log:
+            raise FileNotFoundError
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_during_rotation)
+    report = tmp_path / "support.zip"
+    data.diagnostics(report)
+    with zipfile.ZipFile(report) as archive:
+        assert set(archive.namelist()) == {paths.CONFIG, f"{rid}.json", "config_diag.log"}
+        assert json.loads(archive.read(f"{rid}.json"))["log_file"] is None
+        config = archive.read(paths.CONFIG)
+        assert b"private" not in config and b"13812345678" not in config and b"***" in config
+
+
 def test_invalid_restore_keeps_original(current, tmp_path):
     write(current.root, paths.CONFIG, OLD[paths.CONFIG])
     with pytest.raises(ValueError):

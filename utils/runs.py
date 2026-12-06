@@ -415,6 +415,12 @@ def publish_progress(**fields):
             logging.getLogger("March7thAssistant").warning("本次运行进度未能保存", exc_info=True)
 
 
+def register_failure_screenshot(path):
+    """截图保存成功后立即绑定所在运行和步骤，兼顾返回 False 而不抛异常的任务。"""
+    if _current_session:
+        publish_progress(screenshot=path, screenshot_step=_current_session.record.get("current_step"))
+
+
 DETAIL_TEXT = {"instance": "{name} 第 {index} / {total} 次", "challenge": "第 {level} 层"}
 
 
@@ -465,6 +471,7 @@ def observe_step(key, action, skipped=None):
 
     def observed():
         started = time.monotonic()
+        previous_image = session.record.get("screenshot"), session.record.get("screenshot_step")
         item = {"id": key, "status": "running"}
         items = list(session.record.get("steps", ()))
         items.append(item)
@@ -485,6 +492,9 @@ def observe_step(key, action, skipped=None):
             raise
         finally:
             item.update(status=state, seconds=round(time.monotonic() - started, 2), ended_at=_now_iso())
+            if state in ("success", "skipped") and session.record.get("screenshot_step") == key:
+                # 步骤内部重试成功后，不要把已恢复的画面归给后续失败。
+                session.record["screenshot"], session.record["screenshot_step"] = previous_image
             publish_progress(current_step=None, steps=items)
 
     return observed
@@ -672,6 +682,11 @@ class RunSession:
         error = self._pending.get("error")
         if error is None and status != STATUS_SUCCESS:
             error = self.last_error
+        screenshot = self._pending.get("screenshot")
+        if status == STATUS_FAILED and not screenshot:
+            screenshot = self.record.get("screenshot")
+        if not screenshot or screenshot != self.record.get("screenshot"):
+            self.record.pop("screenshot_step", None)
         self.record.update({
             "phase": "finish",
             "detail": None,
@@ -679,7 +694,7 @@ class RunSession:
             "status": status,
             "reason": self._pending.get("reason", reason),
             "error": error,
-            "screenshot": self._pending.get("screenshot"),
+            "screenshot": screenshot,
             "exit_code": exit_code,
             "ended_at": _now_iso(),
         })

@@ -9,6 +9,7 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, InfoBarIcon, LineEdit, Mess
 from app.components.notice_bar import NoticeBar
 from app.tools import desktop_twin_credentials as credentials
 from module.localization import tr
+from utils.desktop_twin_diagnostics import record_error
 
 
 class TwinPasswordDialog(MessageBoxBase):
@@ -107,6 +108,7 @@ class TwinPasswordDialog(MessageBoxBase):
         try:
             saved_account, applied = credentials.change_credential(self._saved_account, name, self.password.text())
         except (ValueError, RuntimeError) as exc:
+            record_error("更改分身凭据", exc)
             self._show_feedback(InfoBarIcon.ERROR, str(exc))
             return
         self._set_mode(saved_account, name)

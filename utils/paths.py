@@ -33,6 +33,8 @@ CRITICAL = {
 }
 LOGS = "logs"
 SCREENSHOTS = "screenshots"
+CRASH_LOG = "crash.log"
+CONFIG_DIAG_LOG = "config_diag.log"
 # 实机验证工具按源码目录保存断点，独立于它为任务创建的临时用户配置。
 ADB_BUILDTARGET_DROPS = "temp/adb-buildtarget/all-drops"
 OPTIONAL = {LOGS: LOGS, SCREENSHOTS: SCREENSHOTS, "browser": PROFILE}
@@ -235,7 +237,7 @@ def runs_dir():
 
 
 def error_screenshots_dir():
-    return os.path.join(logs_dir(), "screenshots")
+    return os.path.join(logs_dir(), SCREENSHOTS)
 
 
 def webdump_dir():
@@ -247,11 +249,11 @@ def qr_login_path():
 
 
 def crash_log_path():
-    return os.path.join(logs_dir(), "crash.log")
+    return os.path.join(logs_dir(), CRASH_LOG)
 
 
 def config_diag_path():
-    return os.path.join(logs_dir(), "config_diag.log")
+    return os.path.join(logs_dir(), CONFIG_DIAG_LOG)
 
 
 def screenshots_dir():

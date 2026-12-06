@@ -7942,8 +7942,11 @@ msgid "导出排查包"
 msgstr "匯出排查包"
 
 #: app/data_settings.py:70
-msgid "隐藏 Token、密码、Cookie 和推送密钥后，导出设置和最近一次运行的日志，可以直接发到群里或 Issue"
-msgstr "隱藏 Token、密碼、Cookie 和推送金鑰後，匯出設定和最近一次執行的日誌，可以直接發到群裡或 Issue"
+msgid "导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"
+msgstr "匯出去識別化的設定、最近執行和最近失敗的日誌、失敗記錄與截圖，以及當機、設定和桌面分身日誌。分享前請檢查截圖。"
+
+msgid "正在导出…"
+msgstr "正在匯出…"
 
 #: app/data_settings.py:37
 msgid "截图"

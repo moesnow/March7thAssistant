@@ -24,6 +24,9 @@ def guidance_dialog(qtbot, monkeypatch):
         def connect_child(self):
             pass
 
+        def error_details(self):
+            return f"RDP {self.error}"
+
         def dispose(self):
             self.error = None
 
@@ -180,6 +183,55 @@ def test_policy_read_failure_preserves_rdp_error(guidance_dialog):
     assert not dialog._fix_auth_button.isVisible()
     assert dialog._error_docs_button.isVisible()
     dialog._auth_policy.use_classic.assert_not_called()
+
+
+def test_twin_log_failure_cannot_block_connection_cleanup(guidance_dialog, isolated_layout):
+    from utils import paths
+
+    dialog, _ = guidance_dialog
+    isolated_layout.root.mkdir(exist_ok=True)
+    isolated_layout.path(paths.LOGS).write_bytes(b"unwritable")
+    dialog._connect_until = 1
+    dialog._rdp.error = 4871
+    dialog._auth_policy.guest_only.side_effect = PermissionError()
+    lease = dialog._lease = Mock()
+    dialog._poll_connection(0)
+    assert "RDP 4871" in dialog._error and dialog._connect_until is None
+    assert dialog._rdp.error is None and not dialog._connected
+    lease.Close.assert_called_once()
+
+
+def test_cancel_does_not_record_a_failure_but_login_timeout_does(guidance_dialog, isolated_layout):
+    from utils import paths
+
+    dialog, _ = guidance_dialog
+    path = isolated_layout.path(paths.LOGS) / "desktop-twin.log"
+    dialog._connect_until = 1
+    dialog._toggle_connection()
+    assert not path.exists()
+    dialog._connect_until = 1
+    dialog._poll_connection(2)
+    assert "等待分身登录超时" in path.read_text(encoding="utf-8")
+
+
+def test_launch_error_includes_code_and_location_without_arguments(guidance_dialog, isolated_layout, monkeypatch):
+    from utils import paths
+
+    dialog, ui = guidance_dialog
+    dialog._connected = True
+    dialog._child_lease = Mock()
+    dialog._contact_assistant = Mock(return_value=False)
+    launcher = Mock()
+    error = OSError(13, "private-value", r"C:\Users\private-user\file")
+    error.hresult = -2147024891
+    launcher.start.side_effect = error
+    monkeypatch.setattr(ui, "ScheduledLauncher", lambda: launcher)
+    dialog._open_assistant()
+    output = (isolated_layout.path(paths.LOGS) / "desktop-twin.log").read_text(encoding="utf-8")
+    assert "启动分身中的小助手" in output and "0x80070005" in output
+    assert "desktop_twin.py:" in output and "_open_assistant" in output
+    assert "errno=13" in output and "private" not in output
+    launcher.remove_registration.assert_called_once()
 
 
 @pytest.fixture

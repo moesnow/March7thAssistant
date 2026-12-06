@@ -1952,6 +1952,8 @@ class RunController(QObject):
             server.received.connect(self._receiveTwinLog)
             server.snapshotLost.connect(self._resumeTwinFileLog)
         else:
+            from utils.desktop_twin_diagnostics import record_error
+            record_error("启动分身日志同步", details=f"socket_error={server.serverError().name}")
             self.appendLog(f"桌面分身：日志同步启动失败（{server.errorString()}）\n")
             server.deleteLater()
 

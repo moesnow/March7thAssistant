@@ -1,4 +1,7 @@
+import ctypes
 import os
+from pathlib import Path
+import runpy
 import sys
 from subprocess import list2cmdline
 from types import SimpleNamespace
@@ -8,6 +11,49 @@ import pytest
 
 from utils import desktop_twin, runs, uac_free
 from utils.windows_session import SessionIdentity
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 分身入口")
+@pytest.mark.parametrize("stage", ["校验分身启动会话", "分身启动缺少管理员权限"])
+def test_startup_failure_uses_host_logs_before_data_initialization(tmp_path, monkeypatch, stage):
+    from utils import admin, console, data_migration, dpi, paths
+
+    entry = Path(__file__).resolve().parents[2] / "app.py"
+    layout = paths.select(tmp_path, tmp_path / "custom")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(paths, "init_process_paths", lambda *_: str(tmp_path))
+    monkeypatch.setattr(console, "ensure_utf8_output", lambda: None)
+    monkeypatch.setattr(dpi, "configure_dpi_awareness", lambda: None)
+    monkeypatch.setattr(admin, "is_user_admin", lambda: False)
+    monkeypatch.setattr(data_migration, "initialize", Mock(side_effect=AssertionError("不应提前迁移")))
+    monkeypatch.setattr(sys, "argv", [str(entry), "--desktop-twin-session", "1", "2", "3", "4",
+                                     "--data-session", layout.serialize()])
+    # 入口会写入分身标记，测试退出后必须恢复未启动分身的进程环境。
+    monkeypatch.setenv(desktop_twin.SESSION_ENV, "")
+    monkeypatch.setattr(desktop_twin.SessionContext, "check",
+                        Mock(side_effect=ValueError("private-account") if stage.startswith("校验") else None))
+    monkeypatch.setattr(ctypes.windll.kernel32, "GetConsoleWindow", lambda: 0)
+    with pytest.raises(SystemExit) as exited:
+        runpy.run_path(str(entry))
+    assert exited.value.code == 1
+    text = (layout.root / "logs/desktop-twin.log").read_text(encoding="utf-8")
+    assert stage in text and "private-account" not in text and str(tmp_path) not in text
+
+
+def test_twin_diagnostics_rotates_and_respects_readonly_role(isolated_layout, monkeypatch):
+    from utils import desktop_twin_diagnostics as diagnostics, paths
+
+    path = isolated_layout.path(paths.LOGS) / diagnostics.LOG_NAME
+    monkeypatch.setenv("MARCH7TH_CONFIG_READONLY", "1")
+    diagnostics.record_error("只读")
+    assert not path.exists()
+    monkeypatch.delenv("MARCH7TH_CONFIG_READONLY")
+    monkeypatch.setattr(diagnostics, "MAX_BYTES", 1)
+    for stage in ("最早一次", "上一次", "最新一次"):
+        diagnostics.record_error(stage)
+    assert "最新一次" in path.read_text(encoding="utf-8")
+    assert "上一次" in path.with_suffix(".1.log").read_text(encoding="utf-8")
+    assert len(list(path.parent.glob("desktop-twin*.log"))) == 2
 
 
 def test_only_new_child_session_can_be_claimed(monkeypatch):

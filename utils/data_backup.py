@@ -1,6 +1,7 @@
 """Portable configuration backups, transactional restore/import and sanitized support bundles."""
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -12,8 +13,13 @@ import zipfile
 from ruamel.yaml import YAML, YAMLError
 
 from module.localization import tr
+from module.accounts.reasons import REASONS as ACCOUNT_REASONS
+from module.overview.plan import STEP_NAMES
 from module.settings_registry import SETTINGS, Scope
 from utils import paths, runs
+from utils.desktop_twin_diagnostics import LOG_NAME as TWIN_LOG_NAME
+from utils.privacy import scrub_text
+from utils.tasks import AVAILABLE_TASKS, CLI_ONLY_TASKS
 from utils.gacha_transaction import PENDING, recover_import
 from utils.data_files import (BACKUP_FORMAT, DIAGNOSTIC_FORMAT, atomic_json, critical_items, data_lock, file_hash, linked, members_of,
                               digest, install_stream as _install_file, stamp, walk_files, write_zip)
@@ -283,14 +289,78 @@ def import_folder(folder):
 
 
 _SECRET = {key.casefold() for setting in SETTINGS for key in setting.keys if setting.key_scope(key) == Scope.SECRET}
-_KEY = re.compile("token|password|secret|cookie|key|webhook", re.I)
+_KEY = re.compile(r"token|password|passwd|secret|cookie|(?<!hot)key|webhook|authorization|login_hint|"
+                  r"(^|_)(uid|aid|account|user|username|email|phone|serial|telemetry_id|proxy|proxies|"
+                  r"nickname|trailblazer_name|user_id|userid|group_id|openid|device_id|target_id|path|"
+                  r"session_id|account_name|adb_service_jar|pwd)$|^name$|"
+                  r"^notify_.*(id|qq|user|host|server|endpoint|url|to|from|sign|content|data|copy|headers)$", re.I)
 _MASK = "***"
+_CODE_FIELDS = {"redemption_code", "already_used_codes"}
+_CODE_SUMMARY = re.compile(r"成功使用了(\d{1,6})个兑换码[:：]\s*$")
+_CONFIG_KEYS = {key for setting in SETTINGS for key in setting.keys} | _CODE_FIELDS
+_DIAGNOSTIC_LOGS = (TWIN_LOG_NAME, paths.CRASH_LOG, paths.CONFIG_DIAG_LOG)
+# 旧版部分任务只在本次日志中登记截图。只接受保存函数产生的文件名和明确的成功消息。
+_SAVED_SCREENSHOT = re.compile(
+    r"^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[,.]\d+\s*\|\s*INFO\s*\|\s*)?"
+    r"错误截图已保存[:：]\s*((?:.+[\\/])?error_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.png)\s*$")
+_TASK_IDS = set(AVAILABLE_TASKS) | set(CLI_ONLY_TASKS) | set(STEP_NAMES) | {"workflow"}
+_ENUMS = {
+    **dict.fromkeys(("id", "task", "current_step", "retry_step", "screenshot_step"), _TASK_IDS),
+    "status": {"running", "waiting", "success", "failed", "partial", "skipped", "stopped", "interrupted",
+               "timeout", "blocked", "aborted"},
+    "reason": set(ACCOUNT_REASONS) | {"invalid_game_connection", "unsupported_backend", "data_busy",
+                                    "cloud_game_paid_time_exhausted"},
+    "invoker": {"cli", "gui", "entry", "docker", "non_interactive", runs.INVOKER_DESKTOP_TWIN},
+    "trigger": {"manual", "startup", "scheduled", "ai"},
+    "phase": {"prepare", "launch", "execute", "finish"},
+    "lock": {"acquired", "forced", "parent", "busy", "unavailable"},
+    "login_required": {"local", "cloud"},
+}
+# 自检设备的型号缺失时旧版会再输出一次序列号。保留正常的型号和 Android 版本。
+_ADB_SERIAL = re.compile(
+    r"(ADB\s*(?:设备|裝置|device|デバイス|기기)(?:\s*[:：]\s*|\s+))"
+    r"([^\s·]+?)(?=\s*·|\s+的状态|\s+的狀態|\s+の状態|\s*의 상태|\s+(?:is|state)\b)"
+    r"(?:\s*·\s*\2(?=\s*·))?", re.I)
+# 先识别原文中的凭据赋值。任务名恰好叫 password 时，不能让名称替换抹掉字段标记。
+_IDENTITY_FIELD = (r"(?:account|账号|用户名|user(?:name)?|serial|session_id|auth|access_code|credential|"
+                   r"passwd|pwd|login|device_id|user_id|account_name|邮箱|手机号)")
+_SECRET_FIELD = "|".join(map(re.escape, _SECRET))
+_RAW_TEXT = re.compile(
+    r"OCR识别结果\s*[:：]|OCR文本已替换|替换细节\s*[:：]|兑换码|兑换结果检测超时|兌換碼|rede(?:em|mption) code|"
+    r"\bbearer\s+|--account\b|(?:token|password|secret|cookie|key|webhook|authorization|login_hint|"
+    rf"密钥|密码|令牌|验证码|{_SECRET_FIELD}|{_IDENTITY_FIELD})['\"]?\s*[:=：]", re.I)
+_RDP_CODE = re.compile(r"\b((?:RDP |OnDisconnected=|OnFatalError=|ExtendedDisconnectReason=|hresult=|winerror=|errno=)-?\d+)\b")
+_SENSITIVE_LINE = re.compile(_SECRET_FIELD +
+                             r"|token|password|passwd|secret|cookie|key\b|webhook|authorization|bearer|"
+                             rf"密钥|密码|令牌|验证码|login_hint|--account\b|{_IDENTITY_FIELD}['\"]?\s*[:=：]", re.I)
+_PRIVATE = re.compile(r"""(?ix)
+    (?:https?|socks[45]h?|ftp|wss?)://[^\s<>"']+ |
+    (?<![\w.+*-])[\w.+*-]+@[\w.-]+\.[a-z]{2,} |
+    (?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?![\d.]) |
+    (?:[a-z]:[\\/]+(?:users|documents\ and\ settings)[\\/]+|/(?:users|home)/)[^\\/\r\n"']+(?:[\\/][^"'<>\r\n|]*[\\/])? |
+    (?:[a-z]:[\\/]+|\\\\)[^"'<>\r\n|]*[\\/] |
+    \b(?:uid|aid)['"]?\s*[:=：]\s*['"]?\d+ |
+    (?<!\d)\d{1,4}[*•]{3,}\d{2,4}(?!\d) |
+    (?<!\w)(?:gh[pousr]_\w{12,}|github_pat_\w{12,}|sk-[\w-]{12,})
+""")
 
 
 def _scrub_config(item, values, secret=False):
     if isinstance(item, dict):
-        result = {k: _scrub_config(v, values, secret or str(k).casefold() in _SECRET or bool(_KEY.search(str(k))))
-                  for k, v in item.items()}
+        result = {}
+        for key, value in item.items():
+            label = str(key).casefold()
+            if label in _CODE_FIELDS:
+                _scrub_config(value, values, True)
+                if isinstance(value, list):
+                    values.update(code.removeprefix("global:") for code in value if isinstance(code, str))
+                result[key] = [_MASK] * len(value) if isinstance(value, list) else _MASK
+            elif label in ("args", "program") and isinstance(value, str) and re.fullmatch(r"[a-z_]+", value):
+                # 内置任务名如 daily 不应被当成密钥，在所有日志和记录中一起抹掉。
+                result[key] = _MASK
+            else:
+                private = label in _SECRET or label in ("args", "program") or _KEY.search(label)
+                result[key] = _scrub_config(value, values, secret or private)
     elif isinstance(item, list):
         result = [_scrub_config(v, values, secret) for v in item]
     else:
@@ -300,26 +370,258 @@ def _scrub_config(item, values, secret=False):
     return _MASK if secret else result
 
 
-def _scrub_values(value, known):
+def _scrub_values(value, scrub):
     if isinstance(value, dict):
-        return {k: _scrub_values(v, known) for k, v in value.items()}
+        return {k if k in _CONFIG_KEYS else scrub(str(k)): _scrub_values(v, scrub) for k, v in value.items()}
     if isinstance(value, list):
-        return [_scrub_values(v, known) for v in value]
-    return known.sub(_MASK, value) if isinstance(value, str) else value
+        return [_scrub_values(v, scrub) for v in value]
+    if isinstance(value, str):
+        # 备注、自定义通知等普通文本也可能含有未在配置中单独登记的凭据。
+        text = scrub(value)
+        return _MASK if _SENSITIVE_LINE.search(text) or _RAW_TEXT.search(value) else text
+    if isinstance(value, bytes) or (isinstance(value, int) and scrub_text(str(value)) != str(value)):
+        return _MASK
+    return value
+
+
+def _run_sources(directory, values):
+    """按任务编号选取日志，绝不跟随记录里的 log_file 或 control_file。"""
+    if linked(directory.parent) or linked(directory):
+        raise ValueError(tr("运行日志路径是链接"))
+
+    records = {}
+
+    def read_record(rid):
+        if not runs.is_valid_run_id(rid) or linked(directory / f"{rid}.json"):
+            return None
+        if rid not in records:
+            record = runs.load_run(rid)
+            records[rid] = record if record and record.get("run_id", rid) == rid else None
+        return records[rid]
+
+    def rotation_rows(record):
+        rotation = record.get("rotation") if record else None
+        rows = rotation.get("accounts") if isinstance(rotation, dict) else None
+        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+    logs = {p.stem: p for p in directory.glob("*.log") if runs.is_valid_run_id(p.stem) and p.is_file()}
+    sources, reports = {}, {}
+    if logs:
+        latest = max(logs)
+        sources[latest] = logs[latest]
+        record = read_record(latest)
+        if record:
+            _collect_identities(record, values)
+
+    # 循环等待时会让出运行锁。后续任务可能已生成更新的日志，甚至先于循环结束而失败。
+    # 分别选取最近有失败轮次的循环和最近整次失败的任务，按运行编号去重。
+    run_ids = runs.list_run_ids()
+    for rid in reversed(run_ids):
+        record = read_record(rid)
+        last_round = record.get("last_failed_round") if record else None
+        if isinstance(last_round, dict) and last_round:
+            reports[rid] = record
+            if rid in logs:
+                sources[rid] = logs[rid]
+            break
+
+    for rid in reversed(run_ids):
+        record = read_record(rid)
+        if not record or record.get("status") != runs.STATUS_FAILED:
+            continue
+        # 同一秒内的编号后缀是随机数。按父记录中的实际执行顺序选取失败子任务，
+        # 双向校验后才允许关联，避免损坏的记录指向无关任务。
+        parent_id = record.get("parent_run_id")
+        parent = read_record(parent_id)
+        parent_row = next((row for row in rotation_rows(parent) if row.get("run_id") == rid), None)
+        if parent_row is None:
+            parent_id, parent = rid, record
+        elif parent_row.get("status") in ("stopped", "skipped", "success"):
+            # 用户在结束前手动跳过或停止时，子进程可能已经写下了失败状态。
+            continue
+        reports[parent_id] = parent
+        for row in reversed(rotation_rows(parent)):
+            outcome = row.get("status")
+            if outcome not in ("failed", "partial", "timeout", "running"):
+                continue
+            child_id = row.get("run_id")
+            child = read_record(child_id)
+            if not child or child.get("parent_run_id") != parent_id:
+                continue
+            # 父进程负责判定超时或崩溃。收到超时停止指令的子任务可能已是 stopped，
+            # 崩溃时也可能停留在 running。保留原始状态，以便和父摘要对照。
+            if outcome == "running" and child.get("status") != runs.STATUS_FAILED:
+                continue
+            rid, record = child_id, child
+            break
+        reports[rid] = record
+        if rid in logs:
+            sources[rid] = logs[rid]
+        break
+    for record in reports.values():
+        _collect_identities(record, values)
+    return list(sources.values()), reports
+
+
+def _collect_identities(record, values):
+    # 账号可能已从账号页删除，仍需清理旧记录中的身份和自定义名称。
+    rotation = record.get("rotation")
+    rows = rotation.get("accounts") if isinstance(rotation, dict) else None
+    for item in [record, record.get("account"), *(rows if isinstance(rows, list) else [])]:
+        if isinstance(item, dict):
+            for key in ("uid", "name", "login_hint", "workflow", "display_name"):
+                if isinstance(item.get(key), (str, int)) and item[key]:
+                    values.add(str(item[key]))
+
+
+def _safe_line(line, scrub, *, twin=False):
+    if _RAW_TEXT.search(line):
+        return _MASK
+    if twin and not line.startswith((" ", "\t")):
+        # 仅允许日志器定义的数字错误码跳过同名账号/任务名称替换，说明文字照常脱敏。
+        clean = "".join(part if i % 2 else scrub(part) for i, part in enumerate(_RDP_CODE.split(line)))
+    else:
+        clean = scrub(line)
+    return _MASK if _SENSITIVE_LINE.search(clean) else clean
+
+
+def _safe_lines(lines, scrub, *, base=None):
+    # 旧版兑换成功汇总会按行打印每个码，过滤通知时也会回显整段内容。
+    codes_left = 0
+    for line in lines:
+        if match := _CODE_SUMMARY.search(line):
+            codes_left = int(match[1])
+            clean = f"成功使用了{codes_left}个兑换码"
+        elif codes_left and line.strip():
+            codes_left -= 1
+            clean = _MASK
+        elif base in (paths.CRASH_LOG, paths.CONFIG_DIAG_LOG) and line.startswith(("    ", "\t")):
+            # YAML 解析器和 Python 回溯可能在下一行回显配置原文或源代码。
+            clean = _MASK
+        else:
+            clean = _safe_line(line.rstrip("\n"), scrub, twin=base == TWIN_LOG_NAME)
+        yield clean + ("\n" if line.endswith("\n") else "")
+
+
+def _failure_report(record, scrub):
+    # 只保留排障所需的字段。启动参数、完整路径、账号信息和任意插件数据不进包。
+    def select(row, keys):
+        result = {}
+        for key in keys:
+            if key not in row:
+                continue
+            value = row[key]
+            if isinstance(value, str):
+                if value in _ENUMS.get(key, ()) or (key in ("run_id", "parent_run_id") and runs.is_valid_run_id(value)):
+                    result[key] = value
+                else:
+                    result[key] = "".join(_safe_lines(value.splitlines(keepends=True), scrub))
+            elif value is None or isinstance(value, (bool, int, float)):
+                result[key] = value
+        return result
+
+    report = select(record, ("schema", "status", "task", "invoker", "trigger", "version", "phase",
+                             "started_at", "ended_at", "exit_code", "reason", "error", "current_step",
+                             "retry_step", "parent_run_id", "lock", "login_required", "screenshot_step"))
+    if isinstance(record.get("plan"), list):
+        report["plan"] = [key for key in record["plan"] if isinstance(key, str) and key in _TASK_IDS]
+    if isinstance(record.get("last_failed_round"), dict):
+        report["last_failed_round"] = select(record["last_failed_round"], ("reason", "error", "screenshot_step"))
+    if isinstance(record.get("steps"), list):
+        report["steps"] = [select(step, ("id", "status", "seconds", "ended_at", "reason", "error"))
+                           for step in record["steps"] if isinstance(step, dict)]
+    rotation = record.get("rotation")
+    if isinstance(rotation, dict) and isinstance(rotation.get("accounts"), list):
+        report["rotation"] = {"accounts": [
+            select(row, ("run_id", "status", "reason", "started_at", "ended_at"))
+            for row in rotation["accounts"] if isinstance(row, dict)
+        ]}
+    return report
+
+
+def _stage_log(source, stage, scrub, reports):
+    if linked(source) or linked(source.parent):
+        raise ValueError(tr("运行日志路径是链接"))
+    try:
+        src = source.open(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        # 清理和轮转可能恰好移走日志。其他文件仍可用于排查。
+        logging.getLogger(__name__).warning("排查包跳过无法读取的 %s（%s）", source.name, type(exc).__name__)
+        return None
+    safe_log = stage / source.name
+    base = source.name.replace(".1.log", ".log")
+    record = reports.get(source.stem)
+    legacy = (record and record.get("status") == runs.STATUS_FAILED and not record.get("screenshot")
+              and not record.get("rotation") and not record.get("last_failed_round"))
+    saved = set()
+
+    def raw_lines():
+        for line in src:
+            if legacy and (match := _SAVED_SCREENSHOT.match(line)):
+                saved.add(match[1])
+            yield line
+
+    with src, safe_log.open("w", encoding="utf-8") as dst:
+        dst.writelines(_safe_lines(raw_lines(), scrub, base=base))
+    if len(saved) == 1:
+        # 不猜测多个候选的归属，也不扫描整个截图目录。路径仍须通过导出时的安全检查。
+        reports[source.stem] = dict(record, screenshot=saved.pop())
+    return safe_log
+
+
+def _stage_failure(rid, record, current, stage, items, scrub):
+    failure = _failure_report(record, scrub)
+    failure["run_id"] = rid
+    failure["log_file"] = f"{rid}.log" if f"{rid}.log" in items else None
+
+    def attach(row, report, filename):
+        report["screenshot"] = None
+        if not row.get("screenshot"):
+            return
+        from utils.diagnostic_screenshot import export_screenshot
+
+        image = stage / filename
+        directory = current.path(paths.LOGS) / paths.SCREENSHOTS
+        legacy = current.install / paths.LOGS / paths.SCREENSHOTS
+        report["screenshot_status"] = export_screenshot(
+            directory, row["screenshot"], image, scrub, record=row, legacy_directory=legacy)
+        if report["screenshot_status"] in ("masked", "pixelated"):
+            items[image.name] = image
+            report["screenshot"] = image.name
+
+    failure["screenshot"] = None
+    if record.get("status") == runs.STATUS_FAILED:
+        attach(record, failure, f"{rid}.png")
+    if "last_failed_round" in failure:
+        attach(record["last_failed_round"], failure["last_failed_round"], f"{rid}.last-failed-round.png")
+    report = stage / f"{rid}.json"
+    report.write_text(json.dumps(failure, ensure_ascii=False, indent=2), encoding="utf-8")
+    items[report.name] = report
 
 
 def diagnostics(destination):
     current = paths.layout()
     destination = _safe_output(current, destination)
-    config = YAML(typ="safe").load(current.path(paths.CONFIG)) if current.path(paths.CONFIG).exists() else {}
+    config_file = current.path(paths.CONFIG)
+    try:
+        config = YAML(typ="safe").load(config_file) if config_file.is_file() and not linked(config_file) else {}
+    except (OSError, YAMLError, UnicodeError):
+        # 损坏的配置本身也可能是排查原因，不能导出原文或阻止收集诊断日志。
+        config = {"config_unreadable": True}
+    if not isinstance(config, dict):
+        config = {"config_unreadable": True}
     values = set()
+    logs_dir = current.path(paths.LOGS)
+    sources, reports = _run_sources(logs_dir / "runs", values)
     from module.accounts.store import AccountStore
     store = AccountStore(current.path("accounts"), storage=current.storage)
     summary = []
     try:
         for row in store.index()["accounts"]:
-            values.update((row["uid"], row["name"]))
-            login = store.read(row["uid"], "state.yaml").get("login_status")
+            values.update((row["uid"], row["name"], row.get("login_hint") or ""))
+            state = store.read(row["uid"], "state.yaml")
+            _scrub_config({"already_used_codes": state.get("already_used_codes")}, values)
+            login = state.get("login_status")
             summary.append({"server": row["server"], "login": login if login in ("ready", "expired") else "unknown"})
     except (OSError, ValueError):
         summary = []
@@ -329,11 +631,13 @@ def diagnostics(destination):
     literals = [re.escape(v) if len(v) > 2 else r"(?<!\w)" + re.escape(v) + r"(?!\w)"
                 for v in sorted(patterns, key=len, reverse=True)]
     known = re.compile("|".join(literals)) if literals else None
-    # A copied secret can also appear in an ordinary setting or a log message without its key.
-    if known:
-        clean = _scrub_values(clean, known)
-    labels = "|".join(map(re.escape, sorted(_SECRET)))
-    sensitive_line = re.compile(rf"(?i)(?:{labels}|token|password|passwd|secret|cookie|key|webhook|authorization|bearer|密钥|密码|令牌)")
+
+    def scrub(text):
+        text = _ADB_SERIAL.sub(r"\1***", text)
+        text = known.sub(_MASK, text) if known else text
+        return scrub_text(_PRIVATE.sub(_MASK, text))
+
+    clean = _scrub_values(clean, scrub)
     with tempfile.TemporaryDirectory(dir=current.storage if current.storage.is_dir() else None) as temp:
         stage = Path(temp)
         output = io.StringIO()
@@ -345,20 +649,13 @@ def diagnostics(destination):
             report = stage / "accounts-summary.json"
             report.write_text(json.dumps({"count": len(summary), "accounts": summary}, ensure_ascii=True), encoding="utf-8")
             items[report.name] = report
-        directory = current.path(paths.LOGS) / "runs"
-        logs = sorted((p for p in directory.glob("*.log") if runs.is_valid_run_id(p.stem)), reverse=True)
-        if logs:
-            last = logs[0]
-            if linked(last) or linked(directory) or linked(directory.parent):
-                raise ValueError(tr("运行日志路径是链接"))
-            safe_log = stage / last.name
-            with last.open(encoding="utf-8", errors="replace") as src, safe_log.open("w", encoding="utf-8") as dst:
-                for line in src:
-                    if sensitive_line.search(line):
-                        dst.write(_MASK + "\n")
-                    else:
-                        # Third-party services can put a secret in a URL path without naming the key.
-                        line = re.sub(r"https?://[^\s<>\"']+", _MASK, line, flags=re.I)
-                        dst.write(known.sub(_MASK, line) if known else line)
-            items[last.name] = safe_log
+        for name in _DIAGNOSTIC_LOGS:
+            log = logs_dir / name
+            sources.extend(file for file in (log, log.with_suffix(".1.log")) if file.is_file())
+        for source in sources:
+            safe_log = _stage_log(source, stage, scrub, reports)
+            if safe_log:
+                items[source.name] = safe_log
+        for rid, record in reports.items():
+            _stage_failure(rid, record, current, stage, items, scrub)
         write_zip(destination, items, kind=DIAGNOSTIC_FORMAT)
