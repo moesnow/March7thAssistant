@@ -400,7 +400,7 @@ def _run_sources(directory, values):
         return records[rid]
 
     def rotation_rows(record):
-        rotation = record.get("rotation")
+        rotation = record.get("rotation") if record else None
         rows = rotation.get("accounts") if isinstance(rotation, dict) else None
         return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
@@ -424,16 +424,27 @@ def _run_sources(directory, values):
         # 双向校验后才允许关联，避免损坏的记录指向无关任务。
         parent_id = record.get("parent_run_id")
         parent = read_record(parent_id)
-        if not parent or not any(row.get("run_id") == rid for row in rotation_rows(parent)):
+        parent_row = next((row for row in rotation_rows(parent) if row.get("run_id") == rid), None)
+        if parent_row is None:
             parent_id, parent = rid, record
+        elif parent_row.get("status") in ("stopped", "skipped", "success"):
+            # 用户在结束前手动跳过或停止时，子进程可能已经写下了失败状态。
+            continue
         reports[parent_id] = parent
         for row in reversed(rotation_rows(parent)):
+            outcome = row.get("status")
+            if outcome not in ("failed", "partial", "timeout", "running"):
+                continue
             child_id = row.get("run_id")
             child = read_record(child_id)
-            if (child and child.get("parent_run_id") == parent_id and child.get("status") == runs.STATUS_FAILED
-                    and row.get("status") in ("failed", "partial", "running")):
-                rid, record = child_id, child
-                break
+            if not child or child.get("parent_run_id") != parent_id:
+                continue
+            # 父进程负责判定超时或崩溃。收到超时停止指令的子任务可能已是 stopped，
+            # 崩溃时也可能停留在 running。保留原始状态，以便和父摘要对照。
+            if outcome == "running" and child.get("status") != runs.STATUS_FAILED:
+                continue
+            rid, record = child_id, child
+            break
         reports[rid] = record
         if rid in logs:
             sources[rid] = logs[rid]

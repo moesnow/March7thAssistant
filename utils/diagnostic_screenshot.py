@@ -28,9 +28,13 @@ def _local_ocr(image):
     import rapidocr
 
     root = Path(rapidocr.__file__).parent / "models"
-    models = {"Det": root / "ch_PP-OCRv4_det_infer.onnx", "Rec": root / "ch_PP-OCRv4_rec_infer.onnx",
-              "Cls": root / "ch_ppocr_mobile_v2.0_cls_infer.onnx"}
-    if not all(model.is_file() for model in models.values()):
+    # Windows 打包时只保留预加载的 MOBILE 模型，源码安装则可能只有随包提供的 infer 模型。
+    stems = {"Det": "ch_PP-OCRv4_det", "Rec": "ch_PP-OCRv4_rec", "Cls": "ch_ppocr_mobile_v2.0_cls"}
+    for variant in ("mobile", "infer"):
+        models = {key: root / f"{stem}_{variant}.onnx" for key, stem in stems.items()}
+        if all(model.is_file() for model in models.values()):
+            break
+    else:
         return None
     params = {f"{key}.model_path": str(model) for key, model in models.items()}
     params.update({"Global.use_cls": False, "Global.log_level": "error",

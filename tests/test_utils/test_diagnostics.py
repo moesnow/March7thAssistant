@@ -2,7 +2,9 @@
 from io import BytesIO
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 import zipfile
 
 import pytest
@@ -50,6 +52,31 @@ def export(root):
     with zipfile.ZipFile(target) as archive:
         assert archive.testzip() is None
         return {name: archive.read(name) for name in archive.namelist()}
+
+
+@pytest.mark.parametrize("variants", [("mobile",), ("infer",), ("mobile", "infer"), ()])
+def test_offline_ocr_uses_packaged_or_source_models(tmp_path, monkeypatch, variants):
+    models = tmp_path / "models"
+    models.mkdir()
+    stems = {"Det": "ch_PP-OCRv4_det", "Rec": "ch_PP-OCRv4_rec", "Cls": "ch_ppocr_mobile_v2.0_cls"}
+    for variant in variants:
+        for stem in stems.values():
+            (models / f"{stem}_{variant}.onnx").touch()
+    # 模型不完整时不能让 RapidOCR 自行联网补齐。
+    if not variants:
+        (models / "ch_PP-OCRv4_det_mobile.onnx").touch()
+    engine = Mock()
+    engine.return_value.return_value.to_json.return_value = [{"box": [], "txt": "Retry", "score": .99}]
+    monkeypatch.setitem(sys.modules, "rapidocr", SimpleNamespace(__file__=str(tmp_path / "__init__.py"), RapidOCR=engine))
+    lines = diagnostic_screenshot._local_ocr(Image.new("RGB", (640, 360)))
+    if not variants:
+        assert lines is None
+        engine.assert_not_called()
+        return
+    assert lines == [([], ("Retry", .99))]
+    params = engine.call_args.kwargs["params"]
+    for key, stem in stems.items():
+        assert Path(params[f"{key}.model_path"]) == models / f"{stem}_{variants[0]}.onnx"
 
 
 @pytest.mark.parametrize("label,fields", [
@@ -130,7 +157,6 @@ def test_historical_redemption_summary_hides_codes_even_if_configuration_changed
 
 
 def test_saved_nonterminal_error_is_registered_to_its_run_and_step(root, monkeypatch):
-    from unittest.mock import Mock
     from module import automation
     from module.config import platform
     from utils.screenshot_util import save_error_screenshot
@@ -176,6 +202,42 @@ def test_parent_order_cannot_hide_failed_child(root, suffix):
     assert report["parent_run_id"] == RID and report["screenshot"] in items
     assert json.loads(items[RID + ".json"])["rotation"]["accounts"] == [{"run_id": child, "status": "failed"}]
     assert b"private-user" not in items[child + ".log"]
+
+
+@pytest.mark.parametrize(("outcome", "reason", "status"), [
+    ("timeout", "account_timeout", "stopped"),
+    ("timeout", "account_timeout", "running"),
+    ("failed", "child_crashed", "running"),
+])
+def test_rotation_failure_preserves_child_log_after_later_success(root, outcome, reason, status):
+    first, child, later = ("20261206-120001-1111", "20261206-120002-2222", "20261206-120003-3333")
+    run(root, rotation={"accounts": [
+        {"run_id": first, "status": "failed"},
+        {"run_id": child, "status": outcome, "reason": reason, "name": "former-user"},
+        {"run_id": later, "status": "success"},
+    ]})
+    run(root, first, parent_run_id=RID)
+    run(root, child, parent_run_id=RID, status=status, log="child diagnostic former-user")
+    run(root, later, parent_run_id=RID, status="success")
+    items = export(root)
+    assert first + ".log" not in items and later + ".log" in items
+    assert items[child + ".log"] == b"child diagnostic ***"
+    assert json.loads(items[child + ".json"])["status"] == status
+    row = json.loads(items[RID + ".json"])["rotation"]["accounts"][1]
+    assert row == {"run_id": child, "status": outcome, "reason": reason}
+
+
+@pytest.mark.parametrize(("outcome", "status", "parent"), [
+    ("stopped", "stopped", RID), ("skipped", "failed", RID), ("timeout", "running", "20261201-000001-aaaa"),
+])
+def test_rotation_does_not_collect_cancelled_or_unrelated_child(root, outcome, status, parent):
+    child = "20261206-120001-1111"
+    run(root, status="stopped" if outcome == "stopped" else "failed",
+        rotation={"accounts": [{"run_id": child, "status": outcome}]})
+    run(root, child, status=status, parent_run_id=parent)
+    run(root, "20261206-120010-2222", status="success")
+    items = export(root)
+    assert child + ".log" not in items and child + ".json" not in items
 
 
 def test_migrated_screenshot_is_read_only_from_current_logs(root):
