@@ -1,12 +1,16 @@
 """Fetch into a private snapshot and publish only after every pool succeeded."""
 from dataclasses import dataclass, field
 import json
+import logging
 import sys
 
 from module.gacha.fetch import WarpClient
 from module.gacha.pools import POOLS
 from module.gacha.records import WarpImportError, normalize, plan_account, publish, read_bytes
 from module.localization import tr
+
+_log = logging.getLogger("March7thAssistant")
+_AUTH_RETRY_RETCODES = (-101, -100)
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,8 +56,26 @@ def update_records(store, mode="normal", progress=None):
         url = client.get_url()
         if not url:
             return UpdateResult(False, None, {}, tr("未找到URL") + " · " + tr("请确认是否已打开游戏抽卡记录"))
-        if not client.fetch_data(*client.remove_query_params(url), type=mode):
-            return UpdateResult(False, uid, {}, client.error or tr("请求出错"))
+        candidates = client.candidate_urls_for(url)
+        auth_error = None
+        fetched = False
+        for index, candidate_url in enumerate(candidates):
+            if index > 0:
+                _log.info(
+                    "[gacha] 首选缓存鉴权失效(retcode=%s)，尝试回退候选 %d/%d (%s)",
+                    client.last_retcode, index + 1, len(candidates), client.candidate_summary(index),
+                )
+                client.reset_for_retry()
+            if client.fetch_data(*client.remove_query_params(candidate_url), type=mode):
+                fetched = True
+                break
+            if client.has_succeeded_request or client.last_retcode not in _AUTH_RETRY_RETCODES:
+                auth_error = None
+                break
+            if auth_error is None:
+                auth_error = client.error
+        if not fetched:
+            return UpdateResult(False, uid, {}, auth_error or client.error or tr("请求出错"))
         if uid is None:
             return UpdateResult(False, None, {}, tr("游戏未返回含 UID 的抽卡记录。"))
         # Saved rows may lack optional fields or use unknown pools; every row fetched from
