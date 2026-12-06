@@ -189,7 +189,6 @@ def test_pages_keep_theme_language_and_task_state(window, editable, qtbot):
 
 @pytest.mark.parametrize("window", [{"evernight_unlocked": True}], indirect=True)
 def test_task_list_and_header_refresh_repeat_status(window, monkeypatch, qtbot):
-    from PySide6.QtGui import QColor
     from app.overview.style import PLAN_TONES, tone
     from module.overview.samples import sample_snapshot
 
@@ -213,7 +212,7 @@ def test_task_list_and_header_refresh_repeat_status(window, monkeypatch, qtbot):
         assert pill.parentWidget().rect().contains(badge.geometry())
         background, foreground = tone(PLAN_TONES["pending"], theme == "evernight")
         assert badge._backgroundColor() == background
-        assert badge.palette().color(badge.foregroundRole()) == (QColor("black") if theme == "light" else foreground)
+        assert badge.palette().color(badge.foregroundRole()) == foreground
     ready = sample_snapshot("ready")
     power = next(item for item in ready.plan if item.id == "power")
     for status, label, kind in (("pending", "将执行", "accent"), ("disabled", "未开启", "neutral"),

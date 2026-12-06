@@ -11,9 +11,9 @@ from qfluentwidgets import InfoBadge, Theme, qconfig, setTheme
 from shiboken6 import isValid
 
 from app import overview_interface as ui
-from app.common.design_tokens import DARK, EVERNIGHT_LAVENDER, EVERNIGHT_RED
+from app.common.design_tokens import DARK, EVERNIGHT_LAVENDER, EVERNIGHT_RED, LIGHT
 from app.overview import greeting
-from app.overview.style import PLAN_TONES, tone
+from app.overview.style import PLAN_TONES, tone, with_alpha
 from module.localization import tr
 from module.overview.samples import sample_snapshot
 from module.overview.types import Button, DailyTraining, WeeklyItem
@@ -91,10 +91,9 @@ def test_sample_renders(page, state, theme):
             assert pill.grab().toImage() == daily.grab().toImage()
             repeat_badge = pill.parentWidget().findChild(InfoBadge)
             pending_background, pending_foreground = tone(PLAN_TONES["pending"], theme == "evernight")
-            background = repeat_badge.lightBackgroundColor if theme == "light" else repeat_badge.darkBackgroundColor
-            assert background == pending_background
-            foreground = repeat_badge.palette().color(repeat_badge.foregroundRole())
-            assert foreground == (QColor("black") if theme == "light" else pending_foreground)
+            assert repeat_badge.lightBackgroundColor == with_alpha(LIGHT.brand_pink, 0.14)
+            assert repeat_badge._backgroundColor() == pending_background
+            assert repeat_badge.palette().color(repeat_badge.foregroundRole()) == pending_foreground
             for row in rows:
                 badge = row.findChild(InfoBadge)
                 if row.item.status == "done_repeat":

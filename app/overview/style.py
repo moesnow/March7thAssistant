@@ -33,10 +33,17 @@ def css(color):
     return f"rgba({color.red()}, {color.green()}, {color.blue()}, {color.alphaF():.3f})"
 
 
-def accent(evernight=False):
+def accent(evernight=False, *, colors=None):
     """链接、胶囊文字和细线条强调色。浅色下比实心按钮再压深一档，避免细笔画抗锯齿发浅。"""
-    colors = palette()
+    colors = colors or palette()
     return QColor(colors.evernight_accent if evernight else colors.accent_ink)
+
+
+def accent_tone(*, dark, evernight=False):
+    """强调色胶囊和角标共用的 (底色, 前景色)。"""
+    foreground = accent(evernight, colors=DARK if dark else LIGHT)
+    background = LIGHT.brand_pink if not dark and not evernight else foreground
+    return with_alpha(background, 0.18 if dark else 0.14), foreground
 
 
 def brand(evernight=False):
@@ -62,11 +69,9 @@ def track_color():
 def tone(kind, evernight=False):
     """胶囊和提示块的 (底色, 前景色)。kind 取 success、accent、warning、error、info、neutral。"""
     dark = isDarkTheme()
-    colors = palette()
     if kind == "accent":
-        foreground = accent(evernight)
-        background = brand(evernight) if (not dark and not evernight) else foreground
-        return with_alpha(background, 0.18 if dark else 0.14), foreground
+        return accent_tone(dark=dark, evernight=evernight)
+    colors = palette()
     named = {"success": (colors.success, "#dff6dd"), "warning": (colors.warning, "#fff4ce"),
              "error": (colors.error, "#fde7e9"), "info": (colors.info, "#e5f1fb")}
     if kind in named:
