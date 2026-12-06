@@ -5,6 +5,7 @@ import re
 
 from PIL import Image, ImageDraw
 
+from utils import paths
 from utils.data_files import linked
 from utils.privacy import mask_touch_frame
 
@@ -82,7 +83,8 @@ def export_screenshot(directory, raw_path, destination, scrub, *, record=None, l
     if ".." in path.parts or ":" in path.name or path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
         return "unavailable"
     # 迁移整体移动 logs，不会重写旧记录中的绝对路径。旧路径只用于比对目录，从不打开。
-    if path.parent not in (directory, legacy_directory, Path("."), Path("logs/screenshots"), Path("userdata/logs/screenshots")):
+    relative = Path(paths.LOGS) / paths.SCREENSHOTS
+    if path.parent not in (directory, legacy_directory, Path("."), relative, Path(paths.USERDATA) / relative):
         return "unavailable"
     source = directory / path.name
     try:

@@ -298,7 +298,7 @@ _MASK = "***"
 _CODE_FIELDS = {"redemption_code", "already_used_codes"}
 _CODE_SUMMARY = re.compile(r"成功使用了(\d{1,6})个兑换码[:：]\s*$")
 _CONFIG_KEYS = {key for setting in SETTINGS for key in setting.keys} | _CODE_FIELDS
-_DIAGNOSTIC_LOGS = (TWIN_LOG_NAME, "crash.log", "config_diag.log")
+_DIAGNOSTIC_LOGS = (TWIN_LOG_NAME, paths.CRASH_LOG, paths.CONFIG_DIAG_LOG)
 # 旧版部分任务只在本次日志中登记截图。只接受保存函数产生的文件名和明确的成功消息。
 _SAVED_SCREENSHOT = re.compile(
     r"^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[,.]\d+\s*\|\s*INFO\s*\|\s*)?"
@@ -475,7 +475,7 @@ def _safe_lines(lines, scrub, *, base=None):
         elif codes_left and line.strip():
             codes_left -= 1
             clean = _MASK
-        elif base in ("crash.log", "config_diag.log") and line.startswith(("    ", "\t")):
+        elif base in (paths.CRASH_LOG, paths.CONFIG_DIAG_LOG) and line.startswith(("    ", "\t")):
             # YAML 解析器和 Python 回溯可能在下一行回显配置原文或源代码。
             clean = _MASK
         else:
@@ -561,8 +561,8 @@ def _stage_failure(rid, record, current, stage, items, scrub):
         from utils.diagnostic_screenshot import export_screenshot
 
         image = stage / filename
-        directory = current.path(paths.LOGS) / "screenshots"
-        legacy = current.install / paths.LOGS / "screenshots"
+        directory = current.path(paths.LOGS) / paths.SCREENSHOTS
+        legacy = current.install / paths.LOGS / paths.SCREENSHOTS
         report["screenshot_status"] = export_screenshot(
             directory, row["screenshot"], image, scrub, record=row, legacy_directory=legacy)
         if report["screenshot_status"] in ("masked", "pixelated"):
