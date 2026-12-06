@@ -28,7 +28,7 @@ from tests.test_app.test_language_switch import window
 def send(window, message, key=0, *, x=0, y=0):
     msg = MSG(hWnd=42, message=message, wParam=key)
     msg.pt.x, msg.pt.y = x, y
-    return resize.handle_resize_message(window, ctypes.addressof(msg))
+    return resize.handle_resize_message(window, msg)
 
 
 @pytest.fixture

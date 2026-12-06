@@ -58,6 +58,9 @@ import os
 import sys
 
 if sys.platform == 'win32':
+    from ctypes.wintypes import MSG
+    import win32con
+
     from .components.windows_resize import handle_resize_message
 
 
@@ -964,8 +967,13 @@ class MainWindow(FluentWindow):
 
     if sys.platform == 'win32':
         def nativeEvent(self, eventType, message):
-            if eventType == b'windows_generic_MSG' and handle_resize_message(self, message):
-                return True, 0
+            if eventType == b'windows_generic_MSG':
+                msg = MSG.from_address(int(message))
+                if msg.message == win32con.WM_NCACTIVATE and not msg.wParam and not self.isMinimized():
+                    # 保留 DWM 的活动窗口 Mica 和阴影。返回 TRUE 让焦点正常转移。
+                    return True, 1
+                if handle_resize_message(self, msg):
+                    return True, 0
             return super().nativeEvent(eventType, message)
 
     def openSetup(self, *, automatic=False):
