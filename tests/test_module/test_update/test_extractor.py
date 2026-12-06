@@ -60,6 +60,7 @@ class TestWindowsLongPath:
         assert _to_windows_long_path("") == ""
         assert _to_windows_long_path(r"\\?\C:\foo\bar") == r"\\?\C:\foo\bar"
         assert _to_windows_long_path(r"\\server\share\dir") == r"\\?\UNC\server\share\dir"
+        assert _to_windows_long_path(r"\\?\unc\server\share\dir") == r"\\?\UNC\server\share\dir"
         drive = _to_windows_long_path(r"C:\foo\bar\..")
         assert drive == r"\\?\C:\foo"
         assert to_windows_long_path is _to_windows_long_path
@@ -219,25 +220,40 @@ class TestExtractWith7za:
         assert any(level == "error" and "7za 解压失败" in text for level, text in logs)
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows 长路径前缀仅在 Windows 测试")
-    def test_7za_executable_uses_windows_long_path(self, tmp_path, monkeypatch):
-        fake_7za = tmp_path / "7za.exe"
-        fake_7za.write_bytes(b"")
+    @pytest.mark.parametrize("deep", [False, True])
+    def test_7za_executable_uses_runtime_path(self, tmp_path, monkeypatch, deep):
+        install = tmp_path / "星铁 安装"
+        if deep:
+            install = install.joinpath(*["a" * 50 for _ in range(5)])
+        fake_7za = str(install / "7za.exe")
         archive_path = tmp_path / "pkg.zip"
         archive_path.write_bytes(b"zip")
+        os.makedirs(to_windows_long_path(str(install)), exist_ok=True)
+        try:
+            with open(to_windows_long_path(fake_7za), "wb") as stream:
+                stream.write(b"")
 
-        monkeypatch.setattr(extractor, "detect_root_folder", lambda *args, **kwargs: "pkg")
-        captured = []
+            monkeypatch.setattr(extractor, "detect_root_folder", lambda *args, **kwargs: "pkg")
+            captured = []
 
-        def fake_run(command, **kwargs):
-            captured.append(command)
-            return subprocess.CompletedProcess(command, 0, b"", b"")
+            def fake_run(command, **kwargs):
+                captured.append(command)
+                return subprocess.CompletedProcess(command, 0, b"", b"")
 
-        monkeypatch.setattr(extractor, "_run_subprocess_with_cancel", fake_run)
-        result = extractor.extract(str(archive_path), str(tmp_path), exe_path=str(fake_7za))
-        assert result == str(tmp_path / "pkg")
-        assert len(captured) == 1
-        assert captured[0][0] == to_windows_long_path(str(fake_7za))
-        assert captured[0][0].startswith("\\\\?\\")
+            monkeypatch.setattr(extractor, "_run_subprocess_with_cancel", fake_run)
+            result = extractor.extract(
+                str(archive_path),
+                to_windows_long_path(str(tmp_path)),
+                exe_path=to_windows_long_path(fake_7za),
+            )
+            assert result == str(tmp_path / "pkg")
+            assert not result.startswith("\\\\?\\")
+            assert len(captured) == 1
+            assert (len(fake_7za) >= 260) is deep
+            expected = to_windows_long_path(fake_7za) if deep else fake_7za
+            assert captured[0][0] == expected
+        finally:
+            shutil.rmtree(to_windows_long_path(str(tmp_path / "星铁 安装")), ignore_errors=True)
 
     def test_7za_launch_oserror_falls_back_to_shutil(self, tmp_path, monkeypatch):
         import zipfile

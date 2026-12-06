@@ -151,3 +151,19 @@ class TestCleanupBackupLongPath:
         assert removed == [to_windows_long_path(str(backup))]
         assert removed[0].startswith("\\\\?\\")
         assert not backup.exists()
+
+
+class TestBlockedErrorLogging:
+    def test_blocked_error_logs_locked_file_paths(self, helper_app, make_window, engine, monkeypatch):
+        info = UpdateInfo(source="GitHub", url="https://example.com/a.7z", file_name="a.7z", version="v9.9.9")
+        engine.run_full_update.side_effect = helper_app.UpdateBlockedError(
+            "目标文件被占用", [r"C:\Games\March7th Updater.exe"]
+        )
+        logged = []
+        monkeypatch.setattr(helper_app.log, "error", lambda msg: logged.append(msg))
+        window = make_window(Mock(return_value=info))
+
+        window._worker_main()
+
+        assert window._current_result.kind == "blocked"
+        assert any("March7th Updater.exe" in msg for msg in logged)

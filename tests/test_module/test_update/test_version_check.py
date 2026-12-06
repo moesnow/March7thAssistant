@@ -336,3 +336,29 @@ def test_403_rejects_unofficial_latest_redirect(github_api):
     with pytest.raises(version_check.VersionCheckError, match="GitHub API 返回 HTTP 403"):
         version_check._check_github(False, "v2026.11.8")
     assert get.call_count == 2
+
+
+def test_get_local_version_uses_windows_long_path(tmp_path, monkeypatch):
+    import os
+    import shutil
+    import sys
+    from module.update.extractor import to_windows_long_path
+
+    if sys.platform != "win32":
+        pytest.skip("Windows 扩展路径")
+    deep_install = tmp_path.joinpath(*["v" + "b" * 50 for _ in range(5)])
+    version_file = deep_install / "assets" / "config" / "version.txt"
+    os.makedirs(to_windows_long_path(str(version_file.parent)), exist_ok=True)
+    try:
+        assert len(str(version_file)) >= 260
+        with open(to_windows_long_path(str(version_file)), "w", encoding="utf-8") as stream:
+            stream.write("v2026.12.8\n")
+        orig_to_long = version_check.to_windows_long_path
+        monkeypatch.setattr(
+            version_check,
+            "to_windows_long_path",
+            lambda p: to_windows_long_path(str(version_file)) if p == "./assets/config/version.txt" else orig_to_long(p),
+        )
+        assert version_check.get_local_version() == "v2026.12.8"
+    finally:
+        shutil.rmtree(to_windows_long_path(str(tmp_path / ("v" + "b" * 50))), ignore_errors=True)

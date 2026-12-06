@@ -462,7 +462,8 @@ class NativeUpdaterWindow:
             retry_context = self._build_retry_context(engine, self._current_stage)
             with self._lock:
                 self._retry_context = retry_context
-            self._log("error", f"更新被文件占用阻止：{str(e)}")
+            detail_text = f" | 文件={e.locked_files}" if e.locked_files else ""
+            self._log("error", f"更新被文件占用阻止：{str(e)}{detail_text}")
             self._set_result("blocked", str(e), e.locked_files)
         except Exception as e:
             self._log("error", f"更新过程出错：{str(e) or '更新失败'}")
