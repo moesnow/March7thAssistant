@@ -221,7 +221,7 @@ def test_detect_game_locale_parses_player_logs_and_configured_game_path(tmp_path
     monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) if p == "~" else p)
     locales = fetch.WarpClient(game_path=str(cfg_root / "StarRail.exe")).detect_game_locale()
     assert locales is not None and len(locales) == 3
-    normalized = [loc.replace("\\", "/") for loc in locales]
+    normalized = [Path(loc.replace("\\", "/")).as_posix() for loc in locales]
     assert "C:/Games [CN]/StarRail_Data" in normalized
     assert "D:/Games [Global]/StarRail_Data" in normalized
     assert str(cfg_root / "StarRail_Data").replace("\\", "/") in normalized
