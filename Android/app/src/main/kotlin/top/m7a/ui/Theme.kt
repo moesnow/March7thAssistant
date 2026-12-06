@@ -140,24 +140,25 @@ private val DarkBrand = BrandColors(
 )
 
 // 与桌面长夜共用绯红强调色和问候区的紫红渐变。
+private val EvernightRed = Color(0xFFE0656D)
 private val EvernightScheme = DarkScheme.copy(
-    primary = Color(0xFFE0656D),
+    primary = EvernightRed,
     onPrimary = Color(0xFF390E18),
     primaryContainer = Color(0xFF622830),
     onPrimaryContainer = Color(0xFFFFDADD),
-    inversePrimary = Color(0xFFBA3032),
+    inversePrimary = EvernightRed,
     secondary = Color(0xFFC8B8F2),
     onSecondary = Color(0xFF302641),
     secondaryContainer = Color(0xFF473852),
     onSecondaryContainer = Color(0xFFEEDFFF),
-    surfaceTint = Color(0xFFE0656D),
+    surfaceTint = EvernightRed,
     error = Color(0xFFFF99A4),
 )
 private val EvernightBrand = DarkBrand.copy(
     heroStart = Color(0xFF1C1A2C),
     heroEnd = Color(0xFF321A2B),
-    actionStart = Color(0xFFEC8087),
-    actionEnd = Color(0xFFEC8087),
+    actionStart = EvernightRed,
+    actionEnd = EvernightRed,
     onAction = Color(0xFF1B1B1B),
     success = Color(0xFF6CCB5F),
     warning = Color(0xFFFCE100),
