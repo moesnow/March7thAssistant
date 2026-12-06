@@ -31,6 +31,7 @@ INSTANCE_POPUPS = ("开拓力补充", "背包内遗器持有数量已达上限",
 ORNAMENT_START_POPUPS = ("仍有角色位空缺", "当前不存在任何存档，是否直接开始战斗")
 ORNAMENT_FIRST_TEAM = (372 / 1920, 165 / 1080, 0, 0)
 ORNAMENT_TEAM_SLOTS = (624 / 1920, 772 / 1080, 360 / 1920, 91 / 1080)
+ORNAMENT_ARENA_TITLE = (40 / 1920, 8 / 1080, 115 / 1920, 45 / 1080)
 CONFIRM = "./assets/images/zh_CN/base/confirm.png"
 FIGHT_AGAIN = "./assets/images/zh_CN/fight/fight_again.png"
 FIGHT_FAIL = "./assets/images/zh_CN/fight/fight_fail.png"
@@ -373,8 +374,11 @@ class Instance:
             Instance.check_popup()
             if auto.find_element(ORNAMENT_START_POPUPS, "text", crop=DIALOG, include=True):
                 auto.click_element(CONFIRM, "image", 0.9)
-            return auto.find_element("./assets/images/purefiction/prepare_fight.png", "image", 200000,
-                                     crop=(0, 0, 300 / 1920, 300 / 1080))
+            if auto.find_element("./assets/images/purefiction/prepare_fight.png", "image", 200000,
+                                 crop=(0, 0, 300 / 1920, 300 / 1080)):
+                return True
+            # 挑战页的同名标题更靠右，窄区域只容纳入场后的完整四字，避免提前开怪。
+            return auto.find_element("差分宇宙", "text", crop=ORNAMENT_ARENA_TITLE, include=False)
 
         if not wait_until(ready, 120, 0.5):
             raise PowerError("未进入饰品提取首领场地")
