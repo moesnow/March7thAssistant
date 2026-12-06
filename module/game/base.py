@@ -71,15 +71,32 @@ class GameControllerBase:
         """复制文本到剪贴板"""
         ...
 
+    @staticmethod
+    def is_foreground_window(hwnd) -> bool:
+        """判断目标窗口是否已经在前台且未被最小化。"""
+        if not hwnd:
+            return False
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return False
+        user32 = windll.user32
+        return bool(
+            user32.IsWindow(hwnd)
+            and not user32.IsIconic(hwnd)
+            and user32.GetForegroundWindow() == hwnd
+        )
+
     def switch_to_game(self) -> bool:
         """将游戏窗口切换到前台"""
         try:
             hwnd = self.get_window_handle()
-            if hwnd == 0:
+            if not hwnd:
                 self.log_debug("窗口未找到")
                 return False
+            if GameControllerBase.is_foreground_window(hwnd):
+                return True
             self.set_foreground_window_with_retry(hwnd)
-            self.log_info("窗口已切换到前台")
+            self.log_debug("窗口已切换到前台")
             return True
         except Exception as e:
             self.log_error(f"激活窗口时发生错误：{e}")
