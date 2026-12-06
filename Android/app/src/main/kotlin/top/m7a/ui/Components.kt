@@ -597,14 +597,9 @@ internal fun StepItem(
                 }
             }
             if (!last) {
-                val connector = when {
-                    state != StepState.DONE -> scheme.outlineVariant
-                    LocalEvernight.current -> scheme.primary
-                    else -> brand.success.copy(alpha = 0.5f)
-                }
                 Box(
                     Modifier.padding(vertical = 4.dp).width(2.dp).weight(1f)
-                        .background(connector)
+                        .background(if (state == StepState.DONE) brand.success.copy(alpha = 0.5f) else scheme.outlineVariant)
                 )
             }
         }

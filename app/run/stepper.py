@@ -141,14 +141,13 @@ class Stepper(QWidget):
     def _paint(self, painter):
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         width = self._width()
-        completed = style.indicator() if style.evernight() else style.status_line("success")
         for index, step in enumerate(self._steps):
             center = self._center(index)
             if center.x() < -width or center.x() > self.width() + width:
                 continue
             if index + 1 < len(self._steps):
                 done = step.status in ("success", "skipped", "failed", "interrupted")
-                color = completed if done else style.rule()
+                color = style.status_line("success") if done else style.rule()
                 painter.setPen(style.stroke(color, 2))
                 painter.drawLine(QPointF(center.x() + CIRCLE / 2 + 6, center.y()),
                                  QPointF(center.x() + width - CIRCLE / 2 - 6, center.y()))

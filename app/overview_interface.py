@@ -13,7 +13,7 @@ from module.logger import log
 from module.overview.labels import post_action_label
 from module.overview.snapshot import THEME_BUTTON_USED
 
-from .common.design_tokens import CARD_SPACING, PAGE_MARGIN
+from .common.design_tokens import CARD_SPACING, EVERNIGHT_LAVENDER, PAGE_MARGIN
 from .common.icon import UiIcon
 from .common.scroll_area import PageScrollArea
 from .overview.cards import ChecksCard, LastRunCard, PlanCard, PowerCard, ShortcutsCard, StatCard
@@ -181,13 +181,13 @@ class OverviewInterface(PageScrollArea):
         card = self.dailyCard
         if unavailable or daily is None:
             card.setValue("—", "/ 500")
-            card.meter.setFraction(0, bar_success(self._evernight))
+            card.meter.setFraction(0, bar_success())
             card.setNote(tr("暂时读不到每日实训"))
             return
         target = daily.target or 500
         activity = daily.activity
         card.setValue("—" if activity is None else str(activity), f"/ {target}")
-        color = bar_success(self._evernight) if daily.completed else brand(self._evernight)
+        color = bar_success() if daily.completed else brand(self._evernight)
         card.meter.setFraction((activity or 0) / target, color)
         if daily.completed:
             card.setNote(tr("{time} 完成").format(time=format_when(daily.completed_at, now)))
@@ -198,8 +198,7 @@ class OverviewInterface(PageScrollArea):
 
     def _renderWeekly(self, weekly, unavailable):
         card = self.weeklyCard
-        colors = palette()
-        fill = colors.evernight_accent if self._evernight else colors.sky_blue
+        fill = EVERNIGHT_LAVENDER if self._evernight else palette().sky_blue
         if unavailable or weekly is None:
             card.setValue("—")
             card.meter.setSegments((), fill)

@@ -45,9 +45,7 @@ def brand(evernight=False):
     return QColor(colors.evernight_accent if evernight else colors.brand_pink)
 
 
-def bar_success(evernight=False):
-    if evernight:
-        return brand(True)
+def bar_success():
     return QColor("#6ccb5f") if isDarkTheme() else QColor("#3f9f3b")
 
 
