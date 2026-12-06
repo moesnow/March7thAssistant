@@ -1,7 +1,7 @@
 """Data and backup controls for the existing desktop settings page."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QObject, QThreadPool, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog
 from qfluentwidgets import (FluentIcon as FIF, InfoBar, InfoBarPosition, MessageBox, PushButton,
@@ -67,7 +67,7 @@ def build_data_cards(owner, parent):
     owner.importCard = PushSettingCard(tr("选择文件夹"), FIF.FOLDER_ADD, tr("从旧版文件夹导入"),
         tr("选择以前的小助手文件夹，把其中的设置、账号、流程编排和记录复制过来，导入前会自动备份当前数据"))
     owner.diagnosticCard = PushSettingCard(tr("导出"), FIF.DOCUMENT, tr("导出排查包"),
-        tr("隐藏 Token、密码、Cookie 和推送密钥后，导出设置和最近一次运行的日志，可以直接发到群里或 Issue"))
+        tr("导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"))
     for card in (owner.folderCard, owner.backupCard, owner.restoreCard, owner.importCard, owner.diagnosticCard):
         card.hBoxLayout.setStretch(2, 1)
         card.hBoxLayout.setStretch(4, 0)
@@ -76,23 +76,63 @@ def build_data_cards(owner, parent):
         card.setParent(parent)
     owner.folderCard.contentLabel.setToolTip(paths.data_dir())
     owner.folderCard.clicked.connect(lambda: open_data(parent.window()))
-    owner.backupCard.clicked.connect(lambda: save_data(parent, False))
-    owner.diagnosticCard.clicked.connect(lambda: save_data(parent, True))
+    owner.backupCard.clicked.connect(lambda: save_data(parent))
+    export = _DiagnosticExport(owner.diagnosticCard)
+    owner.diagnosticCard.clicked.connect(export.start)
     owner.restoreCard.clicked.connect(lambda: restore_data(parent, False))
     owner.importCard.clicked.connect(lambda: restore_data(parent, True))
 
 
-def save_data(parent, diagnostics):
-    title = tr("导出排查包") if diagnostics else tr("备份数据")
-    filename = "March7th-diagnostics.zip" if diagnostics else "March7th-backup.zip"
-    path, _ = QFileDialog.getSaveFileName(parent, title, filename, "ZIP (*.zip)")
+class _DiagnosticExport(QObject):
+    """截图识别和日志脱敏放到工作线程，页面销毁时自动断开结果通知。"""
+
+    class Signals(QObject):
+        done = Signal(str, str)
+
+    @Slot()
+    def start(self):
+        card = self.parent()
+        if not card.isEnabled():
+            return
+        path, _ = QFileDialog.getSaveFileName(card, tr("导出排查包"), "March7th-diagnostics.zip", "ZIP (*.zip)")
+        if not path:
+            return
+        card.setEnabled(False)
+        card.button.setText(tr("正在导出…"))
+        signals = self.Signals()
+        signals.done.connect(self._finished)
+
+        def work():
+            try:
+                data_backup.diagnostics(path)
+            except Exception as exc:
+                signals.done.emit(path, str(exc) or type(exc).__name__)
+            else:
+                signals.done.emit(path, "")
+
+        QThreadPool.globalInstance().start(work)
+
+    @Slot(str, str)
+    def _finished(self, path, error):
+        card = self.parent()
+        card.setEnabled(True)
+        card.button.setText(tr("导出"))
+        if error:
+            InfoBar.error(tr("文件保存失败"), error, parent=card.window())
+        else:
+            InfoBar.success(tr("文件已保存"), path, parent=card.window())
+
+
+def save_data(parent):
+    path, _ = QFileDialog.getSaveFileName(parent, tr("备份数据"), "March7th-backup.zip", "ZIP (*.zip)")
     if path:
         try:
-            (data_backup.diagnostics if diagnostics else data_backup.backup)(path)
+            data_backup.backup(path)
         except Exception as exc:
             InfoBar.error(tr("文件保存失败"), str(exc), parent=parent.window())
         else:
             InfoBar.success(tr("文件已保存"), path, parent=parent.window())
+
 
 def restore_data(parent, importing):
     window = parent.window()

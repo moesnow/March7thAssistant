@@ -42,7 +42,8 @@ def run(controller):
         environment = controller.connect(adb_path=adb_path)
         device = environment.device
         print(tr("ADB 设备：{serial} · {model} · Android {version}（API {sdk}）").format(
-            serial=device.serial, model=device.model or device.serial, version=environment.android_version,
+            serial="***", model=device.model if device.model and device.model != device.serial else "***",
+            version=environment.android_version,
             sdk=environment.sdk,
         ), flush=True)
         status = controller.get_runtime_status()

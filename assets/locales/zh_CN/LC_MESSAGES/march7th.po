@@ -5296,8 +5296,8 @@ msgid "请在“设置”→“程序”中配置"
 msgstr "请在“设置”→“程序”中配置"
 
 #: app/tools/check_update.py:238
-msgid "请在“设置 → 关于 → 更新源”中选择 Mirror酱 并填写有效 CDK"
-msgstr "请在“设置 → 关于 → 更新源”中选择 Mirror酱 并填写有效 CDK"
+msgid "请在“设置 → 更新 → 更新源”中选择 Mirror酱 并填写有效 CDK"
+msgstr "请在“设置 → 更新 → 更新源”中选择 Mirror酱 并填写有效 CDK"
 
 #: app/tools_interface.py:208
 msgid "请在“设置”→“程序”中配置正确的游戏路径"
@@ -7941,8 +7941,11 @@ msgid "导出排查包"
 msgstr "导出排查包"
 
 #: app/data_settings.py:70
-msgid "隐藏 Token、密码、Cookie 和推送密钥后，导出设置和最近一次运行的日志，可以直接发到群里或 Issue"
-msgstr "隐藏 Token、密码、Cookie 和推送密钥后，导出设置和最近一次运行的日志，可以直接发到群里或 Issue"
+msgid "导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"
+msgstr "导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"
+
+msgid "正在导出…"
+msgstr "正在导出…"
 
 #: app/data_settings.py:37
 msgid "截图"

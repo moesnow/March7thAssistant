@@ -94,6 +94,43 @@ def test_settings_and_migration_notices(qtbot, tmp_path, monkeypatch):
         localization.load_language(previous_language)
 
 
+def test_diagnostics_runs_in_background_and_can_retry(qtbot, tmp_path, monkeypatch):
+    from threading import get_ident
+    from PySide6.QtWidgets import QWidget
+    from app import data_settings
+
+    window = QWidget()
+    qtbot.addWidget(window)
+    page = SimpleNamespace()
+    data_settings.build_data_cards(page, window)
+    card = page.diagnosticCard
+    original = card.button.text()
+    out = str(tmp_path / "support.zip")
+    choose = Mock(side_effect=[("", ""), (out, ""), (out, "")])
+    monkeypatch.setattr(data_settings.QFileDialog, "getSaveFileName", choose)
+    threads = []
+
+    def export(path):
+        threads.append((path, get_ident()))
+        if len(threads) == 1:
+            raise OSError("disk full")
+
+    monkeypatch.setattr(data_settings.data_backup, "diagnostics", export)
+    notices = Mock()
+    monkeypatch.setattr(data_settings, "InfoBar", notices)
+    card.button.click()  # 取消保存不会启动导出
+    assert card.isEnabled() and not threads
+    for notice, detail in ((notices.error, "disk full"), (notices.success, out)):
+        card.button.click()
+        assert not card.isEnabled() and card.button.text() != original
+        card.button.click()
+        qtbot.waitUntil(card.isEnabled, timeout=5000)
+        assert card.button.text() == original
+        assert notice.call_args.args[1] == detail
+    assert choose.call_count == 3
+    assert len(threads) == 2 and all(path == out and tid != get_ident() for path, tid in threads)
+
+
 def test_data_card_buttons_use_selected_files(qtbot, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QWidget
     from app import data_settings

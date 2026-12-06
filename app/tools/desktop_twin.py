@@ -36,6 +36,7 @@ from utils.desktop_twin import (
     disconnected_child_session, launcher_server_key, logoff_owned_session, owned_session_info,
     reserve_connection, reserve_disconnected_child, session_exists,
 )
+from utils.desktop_twin_diagnostics import record_error
 from utils.windows_session import child_sessions_enabled, enable_child_sessions, process_session_id, session_info
 
 
@@ -459,6 +460,7 @@ class DesktopTwinDialog(QDialog):
         try:
             account = saved_account()
         except RuntimeError as exc:
+            record_error("读取分身凭据", exc)
             self._log.appendLog(f"桌面分身：{exc}\n")
             InfoBar.error(tr("自动登录"), str(exc), orient=Qt.Vertical, duration=5000, parent=self)
             return
@@ -742,6 +744,7 @@ class DesktopTwinDialog(QDialog):
     def _audio_failed(self, error):
         if str(error) != self._audio_error:
             self._audio_error = str(error)
+            record_error("切换分身声音", error)
             self._log.appendLog(f"桌面分身：无法切换分身声音（{error}）\n")
 
     def _updateBrandIcon(self):
@@ -866,16 +869,22 @@ class DesktopTwinDialog(QDialog):
         self._force_guest_available = False
         self.retranslateUi()
 
-    def _report(self, error, *, rdp_code=None, authentication_cancelled=False):
+    def _report(self, error, *, stage="分身操作", rdp_code=None, authentication_cancelled=False, details="",
+                cause=None):
         self._error = str(error)
         self._error_doc_section = "rdp-516" if rdp_code == 516 else "常见问题"
         self._force_guest_available = False
-        if rdp_code in _AUTHENTICATION_ERRORS or authentication_cancelled:
+        offer_fix = rdp_code in _AUTHENTICATION_ERRORS or authentication_cancelled
+        if offer_fix or rdp_code == 4871:
             try:
-                self._force_guest_available = self._auth_policy.guest_only()
+                guest_only = self._auth_policy.guest_only()
+                self._force_guest_available = offer_fix and guest_only
+                details = f"ForceGuest={int(guest_only)} | {details}"
             except Exception as exc:
                 # 策略读取失败只影响辅助修复，保留原来的连接错误和手动重试入口。
+                details = f"ForceGuest=未知 | {details}"
                 log.warning(f"桌面分身：无法检查 ForceGuest 策略：{exc}")
+        record_error(stage, cause if cause is not None else error, details=details)
         self._log.appendLog(f"桌面分身：{error}\n")
         self.retranslateUi()
 
@@ -888,11 +897,12 @@ class DesktopTwinDialog(QDialog):
         self.retranslateUi()
         try:
             changed = self._auth_policy.use_classic()
-        except PermissionError:
-            self._report(tr("无法调整账户验证设置，请以管理员身份运行小助手；若电脑受组织管理，请联系管理员。"))
+        except PermissionError as exc:
+            self._report(tr("无法调整账户验证设置，请以管理员身份运行小助手；若电脑受组织管理，请联系管理员。"),
+                         stage="调整账户验证设置被拒绝", cause=exc)
             return
         except Exception as exc:
-            self._report(tr("无法调整账户验证设置：{error}").format(error=exc))
+            self._report(tr("无法调整账户验证设置：{error}").format(error=exc), stage="调整账户验证设置", cause=exc)
             return
         if changed:
             log.info("桌面分身：经用户确认，将 ForceGuest 从 1 调整为 0，已保存恢复记录")
@@ -909,11 +919,11 @@ class DesktopTwinDialog(QDialog):
             return
         try:
             self._auth_policy.restore()
-        except PermissionError:
-            self._report(tr("请以管理员身份运行小助手"))
+        except PermissionError as exc:
+            self._report(tr("请以管理员身份运行小助手"), stage="恢复账户验证设置被拒绝", cause=exc)
             return
         except Exception as exc:
-            self._report(tr("无法恢复账户验证设置：{error}").format(error=exc))
+            self._report(tr("无法恢复账户验证设置：{error}").format(error=exc), stage="恢复账户验证设置", cause=exc)
             return
         log.info("桌面分身：经用户确认，恢复 ForceGuest 原设置")
         self._dismiss_error()
@@ -979,6 +989,7 @@ class DesktopTwinDialog(QDialog):
             if self._recovery_session is not None:
                 # 窗口打开后才断开的分身，先把可用操作显示出来。
                 return
+        stage = "检查分身启动条件"
         try:
             if self._session is None:
                 if self._check_ready:
@@ -992,7 +1003,9 @@ class DesktopTwinDialog(QDialog):
                 self.hostingChanged.emit(True)
             elif owned_session_info(self._session) is None:
                 raise RuntimeError(tr("会话身份已变化，请在 Windows 中检查分身"))
+            stage = "初始化 RDP 控件"
             self._rdp.prepare()
+            stage = "检查或开启本地子会话"
             if not child_sessions_enabled():
                 if not is_user_admin():
                     raise RuntimeError(tr("请以管理员身份运行小助手"))
@@ -1004,6 +1017,7 @@ class DesktopTwinDialog(QDialog):
                     self._cancel_connection()
                     return
                 enable_child_sessions()
+            stage = "连接本地子会话"
             if self._session is None and self._recovery_session is None:
                 check_child_available()
                 self._login_started_at = session_info(process_session_id()).current_time
@@ -1012,7 +1026,7 @@ class DesktopTwinDialog(QDialog):
             self._rdp.connect_child()
         except Exception as error:
             self._cancel_connection()
-            self._report(error)
+            self._report(error, stage=stage)
         self.retranslateUi()
 
     def _cancel_connection(self):
@@ -1022,7 +1036,7 @@ class DesktopTwinDialog(QDialog):
         try:
             self._rdp.dispose()
         except Exception as error:
-            self._report(error)
+            self._report(error, stage="释放 RDP 控件")
         if self._session is None:
             if self._child_lease is not None:
                 self._child_lease.Close()
@@ -1040,9 +1054,13 @@ class DesktopTwinDialog(QDialog):
 
     def _poll_connection(self, now, *, auto_launch=True):
         rdp_code = self._rdp.error
+        details = ""
         if rdp_code is not None:
+            stage = "重新连接分身" if self._session or self._recovery_session else "首次连接分身"
+            details = self._rdp.error_details()
             error = tr("分身连接失败（RDP {code}）").format(code=rdp_code)
         elif self._rdp.logged_on:
+            stage = "登录后核对分身会话"
             first_connection = self._session is None
             try:
                 identity = self._session or self._recovery_session
@@ -1055,6 +1073,7 @@ class DesktopTwinDialog(QDialog):
                     if not info.active:
                         if now < self._connect_until:
                             return
+                        stage = "等待分身会话激活超时"
                         raise RuntimeError(tr("连接分身超时"))
                 if first_connection:
                     self._child_lease = reserve_connection(identity.session_id)
@@ -1073,6 +1092,7 @@ class DesktopTwinDialog(QDialog):
                 self.retranslateUi()
                 return
         elif now >= self._connect_until:
+            stage = "等待分身登录超时"
             error = tr("连接分身超时")
         else:
             return
@@ -1080,7 +1100,8 @@ class DesktopTwinDialog(QDialog):
         # 只在尚未完成登录时检查此分支；工具栏取消连接仍走原来的取消路径。
         authentication_cancelled = rdp_code == 1 and not self._rdp.logged_on
         self._cancel_connection()
-        self._report(error, rdp_code=rdp_code, authentication_cancelled=authentication_cancelled)
+        self._report(error, stage=stage, rdp_code=rdp_code, authentication_cancelled=authentication_cancelled,
+                     details=details)
 
     def _contact_assistant(self, payload=None):
         if owned_session_info(self._session) is None:
@@ -1104,7 +1125,7 @@ class DesktopTwinDialog(QDialog):
                 self._launch_until = time.monotonic() + 45
         except Exception as error:
             self._finish_launch()
-            self._report(error)
+            self._report(error, stage="启动分身中的小助手")
         self.retranslateUi()
 
     def _poll_assistant_launch(self, now):
@@ -1117,7 +1138,7 @@ class DesktopTwinDialog(QDialog):
             self._open_assistant()
         elif now >= self._launch_until:
             self._finish_launch(cancel=True)
-            self._report(tr("等待分身中的小助手启动超时"))
+            self._report(tr("等待分身中的小助手启动超时"), stage="等待分身中的小助手启动超时")
 
     def _finish_launch(self, *, cancel=False):
         launcher = self._launcher
@@ -1129,12 +1150,12 @@ class DesktopTwinDialog(QDialog):
             if cancel:
                 launcher.cancel_launch()
         except Exception as error:
-            self._report(error)
+            self._report(error, stage="取消分身启动任务")
         finally:
             try:
                 launcher.remove_registration()
             except Exception as error:
-                self._report(error)
+                self._report(error, stage="清理分身启动任务")
 
     def _poll(self):
         now = time.monotonic()
@@ -1146,6 +1167,8 @@ class DesktopTwinDialog(QDialog):
             if self._connect_until:
                 self._poll_connection(now)
             elif self._connected and self._rdp.error is not None:
+                if not self._quit_until:
+                    record_error("运行中分身连接断开", details=self._rdp.error_details())
                 self._cancel_connection()
             if self._launch_until and not self._quit_until:
                 self._poll_assistant_launch(now)
@@ -1162,7 +1185,7 @@ class DesktopTwinDialog(QDialog):
                 self._refresh_recovery_session()
         except Exception as error:
             if str(error) != self._error:
-                self._report(error)
+                self._report(error, stage="检查分身运行状态")
 
     def _request_logoff(self):
         if self._session is not None:
@@ -1172,7 +1195,7 @@ class DesktopTwinDialog(QDialog):
                 self._logoff_lease = reserve_disconnected_child(self._recovery_session)
             except Exception as error:
                 self._refresh_recovery_session()
-                self._report(error)
+                self._report(error, stage="接管待注销的分身")
                 return
             self._start_logoff()
 
@@ -1193,7 +1216,7 @@ class DesktopTwinDialog(QDialog):
             self._logoff_until = time.monotonic() + 20
         except Exception as error:
             self._release_logoff_lease()
-            self._report(error)
+            self._report(error, stage="注销分身")
         self.retranslateUi()
 
     def _poll_logoff(self, now):
@@ -1208,7 +1231,7 @@ class DesktopTwinDialog(QDialog):
         self._logoff_until = None
         self._release_logoff_lease()
         if not gone:
-            self._report(tr("等待分身注销超时"))
+            self._report(tr("等待分身注销超时"), stage="等待分身注销超时")
             return
         self._error = ""
         if self._session is not None:
@@ -1249,7 +1272,7 @@ class DesktopTwinDialog(QDialog):
         try:
             notified = self._contact_assistant(b'{"action":"quit-desktop-twin"}')
         except Exception as error:
-            self._report(error)
+            self._report(error, stage="通知分身中的小助手退出")
             return
         if notified:
             self._quit_until = time.monotonic() + 12

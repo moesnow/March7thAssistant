@@ -127,6 +127,7 @@ def test_main_loop_waits_then_starts_next_run(loop, trigger):
                                      after_finish_is_loop=game.after_finish_is_loop,
                                      wait_after_cloud_zero_duration=game.wait_after_cloud_zero_duration),
                  cfg=loop.cfg, version=MagicMock(), Daily=MagicMock(), reward=MagicMock(),
+                 run_session=MagicMock(record={}, last_error="step timeout"),
                  notif=game.notif, telemetry=MagicMock(), time=game.time,
                  CloudGameZeroDurationError=game.CloudGameZeroDurationError,
                  GameRecoveryError=GameRecoveryError,
@@ -143,6 +144,9 @@ def test_main_loop_waits_then_starts_next_run(loop, trigger):
         scope["Daily"].start.assert_called_once_with()
         scope["reward"].start.assert_not_called()
     if trigger == "failed":
+        scope["run_session"].update_record.assert_called_once_with(last_failed_round={
+            "error": "step timeout", "screenshot": None, "screenshot_step": None,
+        })
         scope["telemetry"].track_task_complete.assert_called_once_with("main", False, 0)
         game.get_game_controller.return_value.stop_game.assert_called_once_with()
 

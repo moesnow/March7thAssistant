@@ -275,6 +275,77 @@ def test_connection_error_opens_matching_docs(qtbot, monkeypatch, rdp_code, sect
     dialog.close()
 
 
+def test_failed_login_exports_windows_reason_before_dispose(qtbot, isolated_layout, tmp_path):
+    """复现 #1539 的导出顺序。只创建真实控件读取系统错误文字，不建立连接。"""
+    import zipfile
+    from app.tools import desktop_twin as ui
+    from utils import data_backup
+
+    dialog = ui.DesktopTwinDialog(None, Mock())
+    qtbot.addWidget(dialog)
+    dialog._timer.stop()
+    dialog._auth_policy = Mock(restore_available=False)
+    dialog._auth_policy.guest_only.return_value = True
+    dialog._rdp.prepare()
+    try:
+        expected = dialog._rdp._client.GetErrorDescription(4871, 0)
+        assert expected
+        dialog._connect_until = float("inf")
+        dialog._rdp._events.OnDisconnected(4871)
+        dialog._poll()
+        assert dialog._rdp._client is None and dialog._connect_until is None
+        assert "RDP 4871" in dialog._error
+        assert not dialog._force_guest_available
+        dialog._auth_policy.use_classic.assert_not_called()
+        output = tmp_path / "report.zip"
+        data_backup.diagnostics(output)
+        with zipfile.ZipFile(output) as archive:
+            report = archive.read("desktop-twin.log").decode()
+        assert "首次连接分身" in report and "RDP 4871" in report
+        assert "ExtendedDisconnectReason=0" in report and "logged_on=False" in report
+        assert "ForceGuest=1" in report and " ".join(expected.split()) in report
+    finally:
+        dialog._rdp.dispose()
+
+
+def test_live_disconnect_keeps_code_if_description_unavailable(qtbot, isolated_layout):
+    from app.tools import desktop_twin as ui
+    from utils import paths
+
+    dialog = ui.DesktopTwinDialog(None, Mock())
+    qtbot.addWidget(dialog)
+    dialog._timer.stop()
+    dialog._connected = True
+    client = Mock(Connected=0, ExtendedDisconnectReason=7)
+    client.GetErrorDescription.side_effect = RuntimeError("private argument")
+    dialog._rdp._client = client
+    dialog._rdp._events.OnLoginComplete()
+    dialog._rdp._events.OnDisconnected(2308)
+    dialog._poll()
+    dialog._poll()
+    assert not dialog._connected and dialog._rdp._client is None
+    client.GetErrorDescription.assert_called_once_with(2308, 7)
+    report = (isolated_layout.path(paths.LOGS) / "desktop-twin.log").read_text(encoding="utf-8")
+    assert report.count("运行中分身连接断开") == 1
+    assert "RDP 2308" in report and "logged_on=True" in report and "ExtendedDisconnectReason=7" in report
+    assert "private argument" not in report
+
+
+def test_rdp_fatal_error_does_not_use_disconnect_descriptions(qtbot):
+    from app.tools.rdp_control import RdpControl
+
+    control = RdpControl()
+    qtbot.addWidget(control)
+    control._client = Mock(Connected=0)
+    control._events.OnFatalError(5)
+    assert "OnFatalError=5" in control.error_details()
+    control._client.GetErrorDescription.assert_not_called()
+    control._events.OnDisconnected(1)
+    details = control.error_details()
+    assert "OnFatalError=5" in details and "OnDisconnected=1" in details
+    control._client.GetErrorDescription.assert_called_once_with(1, 0)
+
+
 def test_busy_states_explain_disabled_buttons(qtbot):
     from PySide6.QtWidgets import QWidget
     from app.tools import desktop_twin as ui

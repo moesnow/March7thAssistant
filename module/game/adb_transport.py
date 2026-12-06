@@ -279,7 +279,7 @@ def _probe_environment(adb: Adb, config) -> AdbEnvironment:
     if device.state != "device":
         raise AdbError("device_not_ready", tr(
             "ADB 设备 {serial} 的状态为 {state}，请检查连接并在设备上授权 USB 调试"
-        ).format(serial=device.serial, state=device.state))
+        ).format(serial="***", state=device.state))
 
     adb.serial = device.serial
     props = ("ro.build.version.sdk", "ro.build.version.release", "ro.product.cpu.abilist",
