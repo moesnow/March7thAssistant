@@ -247,7 +247,7 @@ def test_cloud_client_needs_the_newer_device_service(adb):
     assert results["display"].status == service.SKIP
 
 
-@pytest.mark.parametrize("client", ["global", "not-a-client"])
+@pytest.mark.parametrize("client", ["bili", "not-a-client"])
 def test_unusable_client_only_fails_the_game_check(adb, client):
     results = run_checks(FakeConfig(adb_game_client=client))
     assert results["game"].status == service.FAIL
