@@ -13714,3 +13714,23 @@ msgstr "タイトル画面を連続で何度もタップしても反応があり
 #: app/content/special_model.py:30
 msgid "要先在游戏里解锁「谁人的陵寝」"
 msgstr "先にゲーム内で「ある人の墓」を解放してください"
+
+#: app/tools/desktop_twin.py:855
+msgid "切换分身窗口（Alt+Tab）或显示桌面（Win+D）"
+msgstr "分身内でウィンドウを切り替え（Alt+Tab）またはデスクトップを表示（Win+D）"
+
+#: app/tools/desktop_twin.py:856
+msgid "切换窗口"
+msgstr "ウィンドウ切替"
+
+#: app/tools/desktop_twin.py:857
+msgid "显示桌面"
+msgstr "デスクトップを表示"
+
+#: app/tools/desktop_twin.py:1199
+msgid "无法向分身发送窗口切换快捷键"
+msgstr "分身へウィンドウ切替ショートカットを送信できませんでした"
+
+#: app/tools/desktop_twin.py:1206
+msgid "无法向分身发送显示桌面快捷键"
+msgstr "分身へデスクトップ表示ショートカットを送信できませんでした"

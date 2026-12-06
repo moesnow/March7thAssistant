@@ -7,13 +7,13 @@ from ctypes import wintypes
 
 import win32con
 import win32gui
-from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QTextLayout
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QDialog, QFrame, QHBoxLayout, QLayout, QPushButton,
                                QSizePolicy, QVBoxLayout, QWidget)
-from qfluentwidgets import (BodyLabel, Dialog, HyperlinkButton, IconWidget, IndeterminateProgressRing, InfoBar, InfoBarIcon,
-                            PrimaryPushButton, PushButton, SubtitleLabel, TextWrap, ToolTipFilter, ToolTipPosition,
-                            isDarkTheme, qconfig)
+from qfluentwidgets import (Action, BodyLabel, Dialog, HyperlinkButton, IconWidget, IndeterminateProgressRing, InfoBar,
+                            InfoBarIcon, MenuAnimationType, PrimaryPushButton, PushButton, RoundMenu, SplitPushButton,
+                            SubtitleLabel, TextWrap, ToolTipFilter, ToolTipPosition, isDarkTheme, qconfig)
 from qfluentwidgets import FluentIcon as FIF
 
 from utils import paths
@@ -265,6 +265,44 @@ class _StatusLabel(BodyLabel):
         return lines
 
 
+class _AssistantSplitButton(SplitPushButton):
+    """打开小助手拆分按钮：在侧栏里与普通按钮同宽，靠近屏幕底边时向上展开菜单。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.hBoxLayout.setAlignment(self.button, Qt.AlignmentFlag(0))
+        self.button.setAutoDefault(False)
+        self.button.installEventFilter(ToolTipFilter(self.button, 300, ToolTipPosition.TOP))
+        self.dropButton.installEventFilter(ToolTipFilter(self.dropButton, 300, ToolTipPosition.TOP))
+
+    def setToolTip(self, text):
+        super().setToolTip(text)
+        self.button.setToolTip(text)
+
+    def showFlyout(self):
+        if not self.flyout:
+            return
+        menu = self.flyout
+        if isinstance(menu, RoundMenu):
+            menu.view.setMinimumWidth(self.width())
+            menu.view.adjustSize()
+            menu.adjustSize()
+            dx = menu.layout().contentsMargins().left()
+            x = -menu.width() // 2 + dx + self.width() // 2
+            below = self.mapToGlobal(QPoint(x, self.height()))
+            above = self.mapToGlobal(QPoint(x, 0))
+            area = self.screen().availableGeometry() if self.screen() else None
+            if (area is not None and below.y() + menu.height() > area.bottom()
+                    and above.y() - menu.height() >= area.top()):
+                menu.exec(above, aniType=MenuAnimationType.PULL_UP)
+            else:
+                menu.exec(below, aniType=MenuAnimationType.DROP_DOWN)
+            return
+        super().showFlyout()
+
+
 class DesktopTwinDialog(QDialog):
     hostingChanged = Signal(bool)
 
@@ -324,7 +362,14 @@ class DesktopTwinDialog(QDialog):
         self._docs_button.setIcon(FIF.HELP)
         self._credentials_button = PushButton(FIF.FINGERPRINT, "", self._footerBar)
         self._connect_button = PrimaryPushButton(self._footerBar)
-        self._assistant_button = PushButton(self._footerBar)
+        self._assistant_button = _AssistantSplitButton(self._footerBar)
+        self._assistant_menu = RoundMenu(parent=self)
+        self._switch_window_action = Action(UiIcon.WINDOW_MULTIPLE, "", self._assistant_menu,
+                                            triggered=self._switch_window)
+        self._show_desktop_action = Action(UiIcon.DESKTOP, "", self._assistant_menu,
+                                           triggered=self._show_desktop)
+        self._assistant_menu.addActions([self._switch_window_action, self._show_desktop_action])
+        self._assistant_button.setFlyout(self._assistant_menu)
         self._mute_button = PushButton(self._footerBar)
         self._mute_button.setCheckable(True)
         self._hide_button = PushButton(FIF.HIDE, "", self._footerBar)
@@ -333,7 +378,8 @@ class DesktopTwinDialog(QDialog):
         self._bar_buttons = (self._docs_button, self._credentials_button, self._connect_button,
                              self._assistant_button, self._mute_button, self._hide_button, self._logoff_button)
         for button in self._bar_buttons:
-            button.installEventFilter(ToolTipFilter(button, 300, ToolTipPosition.TOP))
+            if button is not self._assistant_button:
+                button.installEventFilter(ToolTipFilter(button, 300, ToolTipPosition.TOP))
 
         # 底栏和侧栏共用这一套控件，切换时只改排列方向、拉伸和留白，见 _apply_bar_layout
         self._statusRow = QHBoxLayout()
@@ -806,6 +852,9 @@ class DesktopTwinDialog(QDialog):
         self._connect_button.setToolTip(tr("创建或连接本机的分身桌面") if not self._connect_until else "")
         self._assistant_button.setText(tr("打开小助手"))
         self._assistant_button.setToolTip(tr("在分身中打开小助手，已打开时切换到它"))
+        self._assistant_button.dropButton.setToolTip(tr("切换分身窗口（Alt+Tab）或显示桌面（Win+D）"))
+        self._switch_window_action.setText(tr("切换窗口"))
+        self._show_desktop_action.setText(tr("显示桌面"))
         self._assistant_button.setVisible(self._connected)
         self._assistant_button.setEnabled(not closing and not opening)
         muted = self._mute_button.isChecked()
@@ -1127,6 +1176,35 @@ class DesktopTwinDialog(QDialog):
             self._finish_launch()
             self._report(error, stage="启动分身中的小助手")
         self.retranslateUi()
+
+    def _send_shortcut(self, action, *, stage, failure_message):
+        if not self._connected or self._quit_until or self._logoff_until:
+            return
+        had_error = bool(self._error)
+        self._error = ""
+        try:
+            self.raise_()
+            self.activateWindow()
+            action()
+        except Exception as error:
+            self._report(failure_message, stage=stage, cause=error)
+            return
+        if had_error:
+            self.retranslateUi()
+
+    def _switch_window(self):
+        self._send_shortcut(
+            self._rdp.send_window_switch,
+            stage="切换分身窗口",
+            failure_message=tr("无法向分身发送窗口切换快捷键"),
+        )
+
+    def _show_desktop(self):
+        self._send_shortcut(
+            self._rdp.send_show_desktop,
+            stage="显示分身桌面",
+            failure_message=tr("无法向分身发送显示桌面快捷键"),
+        )
 
     def _poll_assistant_launch(self, now):
         ready = self._contact_assistant()

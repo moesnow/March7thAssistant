@@ -13592,3 +13592,23 @@ msgstr "已连续多次点按标题界面仍无响应，请检查游戏是否有
 #: app/content/special_model.py:30
 msgid "要先在游戏里解锁「谁人的陵寝」"
 msgstr "要先在游戏里解锁「谁人的陵寝」"
+
+#: app/tools/desktop_twin.py:855
+msgid "切换分身窗口（Alt+Tab）或显示桌面（Win+D）"
+msgstr "切换分身窗口（Alt+Tab）或显示桌面（Win+D）"
+
+#: app/tools/desktop_twin.py:856
+msgid "切换窗口"
+msgstr "切换窗口"
+
+#: app/tools/desktop_twin.py:857
+msgid "显示桌面"
+msgstr "显示桌面"
+
+#: app/tools/desktop_twin.py:1199
+msgid "无法向分身发送窗口切换快捷键"
+msgstr "无法向分身发送窗口切换快捷键"
+
+#: app/tools/desktop_twin.py:1206
+msgid "无法向分身发送显示桌面快捷键"
+msgstr "无法向分身发送显示桌面快捷键"

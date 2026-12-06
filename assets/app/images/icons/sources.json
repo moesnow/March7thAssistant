@@ -195,6 +195,13 @@
     ],
     "source": "fluent/cube-24-regular"
   },
+  "ui/desktop": {
+    "grid": [
+      24,
+      24
+    ],
+    "source": "fluent/desktop-24-regular"
+  },
   "ui/diamond": {
     "grid": [
       24,
@@ -572,5 +579,12 @@
       24
     ],
     "source": "fluent/wand-24-regular"
+  },
+  "ui/window-multiple": {
+    "grid": [
+      24,
+      24
+    ],
+    "source": "fluent/window-multiple-24-regular"
   }
 }

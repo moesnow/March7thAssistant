@@ -13743,3 +13743,23 @@ msgstr "타이틀 화면을 연속으로 여러 번 탭해도 반응이 없었�
 #: app/content/special_model.py:30
 msgid "要先在游戏里解锁「谁人的陵寝」"
 msgstr "먼저 게임에서 「누군가의 능침」을 개방하세요"
+
+#: app/tools/desktop_twin.py:855
+msgid "切换分身窗口（Alt+Tab）或显示桌面（Win+D）"
+msgstr "분신에서 창 전환(Alt+Tab) 또는 바탕 화면 보기(Win+D)"
+
+#: app/tools/desktop_twin.py:856
+msgid "切换窗口"
+msgstr "창 전환"
+
+#: app/tools/desktop_twin.py:857
+msgid "显示桌面"
+msgstr "바탕 화면 보기"
+
+#: app/tools/desktop_twin.py:1199
+msgid "无法向分身发送窗口切换快捷键"
+msgstr "분신으로 창 전환 단축키를 보낼 수 없습니다"
+
+#: app/tools/desktop_twin.py:1206
+msgid "无法向分身发送显示桌面快捷键"
+msgstr "분신으로 바탕 화면 보기 단축키를 보낼 수 없습니다"

@@ -13373,3 +13373,23 @@ msgstr ""
 #: app/content/special_model.py:30
 msgid "要先在游戏里解锁「谁人的陵寝」"
 msgstr ""
+
+#: app/tools/desktop_twin.py:855
+msgid "切换分身窗口（Alt+Tab）或显示桌面（Win+D）"
+msgstr ""
+
+#: app/tools/desktop_twin.py:856
+msgid "切换窗口"
+msgstr ""
+
+#: app/tools/desktop_twin.py:857
+msgid "显示桌面"
+msgstr ""
+
+#: app/tools/desktop_twin.py:1199
+msgid "无法向分身发送窗口切换快捷键"
+msgstr ""
+
+#: app/tools/desktop_twin.py:1206
+msgid "无法向分身发送显示桌面快捷键"
+msgstr ""

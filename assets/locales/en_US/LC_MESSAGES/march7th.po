@@ -14347,3 +14347,23 @@ msgstr ""
 #: app/content/special_model.py:30
 msgid "要先在游戏里解锁「谁人的陵寝」"
 msgstr "Unlock Someone's Mausoleum in the game first"
+
+#: app/tools/desktop_twin.py:855
+msgid "切换分身窗口（Alt+Tab）或显示桌面（Win+D）"
+msgstr "Switch windows (Alt+Tab) or show desktop (Win+D) in Desktop Twin"
+
+#: app/tools/desktop_twin.py:856
+msgid "切换窗口"
+msgstr "Switch windows"
+
+#: app/tools/desktop_twin.py:857
+msgid "显示桌面"
+msgstr "Show desktop"
+
+#: app/tools/desktop_twin.py:1199
+msgid "无法向分身发送窗口切换快捷键"
+msgstr "Failed to send window-switching shortcut to Desktop Twin"
+
+#: app/tools/desktop_twin.py:1206
+msgid "无法向分身发送显示桌面快捷键"
+msgstr "Failed to send show-desktop shortcut to Desktop Twin"

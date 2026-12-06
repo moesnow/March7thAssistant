@@ -21,7 +21,17 @@ from app.tools.desktop_twin_credentials import apply_saved_credential
 
 _RDP_CLSID = "{A0C63C30-F08D-4AB4-907C-34905D770C7D}"  # MsRdpClient10NotSafeForScripting
 _EXTENDED_SETTINGS = UUID("302d8188-0052-4807-806a-362b628f9ac5").bytes_le
+_NON_SCRIPTABLE = UUID("2f079c4c-87b2-4afd-97ab-20cdb43038ae").bytes_le  # IMsRdpClientNonScriptable
 DESKTOP_SIZE = (1920, 1080)
+_EXTENDED_SCAN_CODE = 0x0100
+_MAX_SEND_KEYS = 20
+_SCAN_LEFT_CTRL = 0x1D
+_SCAN_LEFT_ALT = 0x38
+_SCAN_TAB = 0x0F
+_SCAN_LEFT_WIN = 0x5B
+_SCAN_D = 0x20
+_VK_D = 0x44
+_MAPVK_VK_TO_VSC = 0
 
 
 class _VariantValue(ctypes.Union):
@@ -65,6 +75,63 @@ def _set_child_session_property(control):
             ole.SysFreeString(name)
     finally:
         _com_method(extended, 2, ctypes.c_ulong)(extended)  # IUnknown::Release
+
+
+def _vk_to_scan_code(vk, fallback):
+    code = ctypes.windll.user32.MapVirtualKeyW(vk, _MAPVK_VK_TO_VSC)
+    return int(code) if code else fallback
+
+
+def _chord(*keys):
+    """按顺序按下所有键，再逆序松开，避免修饰键粘滞。"""
+    return [(code, extended, False) for code, extended in keys] + [
+        (code, extended, True) for code, extended in reversed(keys)
+    ]
+
+
+def _find_input_hwnd(host_hwnd):
+    """查找 RDP ActiveX 内部的输入捕获窗口（IHWindowClass）。"""
+    if not host_hwnd or not win32gui.IsWindow(host_hwnd):
+        return None
+    by_class = None
+    by_title = None
+
+    def visit(hwnd, _):
+        nonlocal by_class, by_title
+        if by_class is None and win32gui.GetClassName(hwnd) == "IHWindowClass":
+            by_class = hwnd
+        elif by_title is None and win32gui.GetWindowText(hwnd) == "Input Capture Window":
+            by_title = hwnd
+        return True
+
+    try:
+        win32gui.EnumChildWindows(host_hwnd, visit, None)
+    except pywintypes.error:
+        pass
+    return by_class or by_title or host_hwnd
+
+
+def _send_keys_to_control(control, strokes):
+    """通过 IMsRdpClientNonScriptable::SendKeys 向远端会话发送扫描码序列。"""
+    if not 1 <= len(strokes) <= _MAX_SEND_KEYS:
+        raise ValueError(f"单次最多发送 {_MAX_SEND_KEYS} 个按键事件")
+    non_scriptable = ctypes.c_void_p()
+    query_interface = _com_method(control, 0, ctypes.c_long, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p))
+    _check_hresult(query_interface(control, _NON_SCRIPTABLE, ctypes.byref(non_scriptable)))
+    try:
+        count = len(strokes)
+        key_up = (ctypes.c_short * count)(*((-1 if up else 0) for _, _, up in strokes))
+        key_data = (ctypes.c_long * count)(*(
+            (scan_code | (_EXTENDED_SCAN_CODE if extended else 0))
+            for scan_code, extended, _ in strokes
+        ))
+        send_keys = _com_method(
+            non_scriptable, 14, ctypes.c_long,
+            ctypes.c_long, ctypes.POINTER(ctypes.c_short), ctypes.POINTER(ctypes.c_long),
+        )
+        _check_hresult(send_keys(non_scriptable, count, key_up, key_data))
+    finally:
+        _com_method(non_scriptable, 2, ctypes.c_ulong)(non_scriptable)  # IUnknown::Release
 
 
 @cache
@@ -169,6 +236,7 @@ class RdpControl(QWidget):
             settings = self._client.AdvancedSettings8
             settings.SmartSizing = True
             settings.EnableCredSspSupport = True
+            settings.EnableWindowsKey = 1
             settings.EnableAutoReconnect = False
             settings.RedirectClipboard = False
             settings.RedirectDrives = False
@@ -183,6 +251,45 @@ class RdpControl(QWidget):
     def connect_child(self):
         apply_saved_credential(self._client)
         self._client.Connect()
+
+    def focus_input(self):
+        target = _find_input_hwnd(self._hwnd)
+        if not target:
+            return False
+        try:
+            win32gui.SetFocus(target)
+        except pywintypes.error:
+            return False
+        return win32gui.GetFocus() == target
+
+    def send_keys(self, strokes):
+        """将焦点切到分身画面并向远端会话发送按键序列。"""
+        if not self._hwnd or self._client is None or int(self._client.Connected) != 1:
+            raise RuntimeError("桌面分身尚未连接")
+        if not self.focus_input():
+            raise RuntimeError("无法将键盘焦点切换到桌面分身")
+        atl = _atl()
+        control = ctypes.c_void_p()
+        _check_hresult(atl.AtlAxGetControl(self._hwnd, ctypes.byref(control)))
+        try:
+            _send_keys_to_control(control, strokes)
+        finally:
+            _com_method(control, 2, ctypes.c_ulong)(control)
+
+    def send_window_switch(self):
+        """发送 Ctrl+Alt+Tab，在分身中打开并保持 Alt+Tab 窗口切换浮层。"""
+        self.send_keys(_chord(
+            (_SCAN_LEFT_CTRL, False),
+            (_SCAN_LEFT_ALT, False),
+            (_SCAN_TAB, False),
+        ))
+
+    def send_show_desktop(self):
+        """发送 Win+D，在分身中显示或恢复桌面。"""
+        self.send_keys(_chord(
+            (_SCAN_LEFT_WIN, True),
+            (_vk_to_scan_code(_VK_D, _SCAN_D), False),
+        ))
 
     def dispose(self):
         try:
@@ -209,4 +316,9 @@ class RdpControl(QWidget):
     def focusInEvent(self, event):
         super().focusInEvent(event)
         if self._hwnd:
-            win32gui.SetFocus(self._hwnd)
+            target = _find_input_hwnd(self._hwnd)
+            if target:
+                try:
+                    win32gui.SetFocus(target)
+                except pywintypes.error:
+                    pass
