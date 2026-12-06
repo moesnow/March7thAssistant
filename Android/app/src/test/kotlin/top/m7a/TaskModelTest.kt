@@ -316,6 +316,15 @@ class TaskModelTest {
         )
         assertEquals(TaskConfig.MAX_CODES, TaskConfig().withFetchedCodes(List(30) { "NEW$it" }).redemptionCodes.size)
         assertTrue(config.withFetchedCodes(listOf("NEW1")).isValid)
+
+        val globalConfig = TaskConfig(
+            gameClient = GameClient.GLOBAL,
+            usedCodes = listOf("SHARED", "global:GLOBALUSED"),
+        )
+        assertEquals(
+            listOf("SHARED", "GLOBALNEW"),
+            globalConfig.withFetchedCodes(listOf("SHARED", "GLOBALUSED", "GLOBALNEW")).redemptionCodes,
+        )
     }
 
     @Test

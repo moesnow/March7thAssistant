@@ -231,8 +231,8 @@ private fun RedeemCodes(state: TaskState, enabled: Boolean, actions: AppActions,
         result = null
         scope.launch {
             result = try {
-                val latest = RedemptionCodeList.latest(context)
                 val before = current
+                val latest = RedemptionCodeList.latest(context, before.gameClient.server)
                 val merged = before.withFetchedCodes(latest.codes)
                 val added = merged.redemptionCodes.count { it !in before.redemptionCodes }
                 if (merged != before) actions.updateConfig(merged)

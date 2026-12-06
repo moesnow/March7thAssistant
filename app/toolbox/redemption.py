@@ -87,8 +87,9 @@ class RedemptionCodeCard(ToolCard):
         self._fetch_job = None
         mb = self.message_box
         mb.fetchButton.setEnabled(True)
-        used = cfg.get_value("already_used_codes") or []
-        codes = [code for code in codes if code not in used]
+        used = set(cfg.get_value("already_used_codes") or [])
+        server = self._get_server()
+        codes = [code for code in codes if (f"global:{code}" if server == "global" else code) not in used]
         if err:
             self._info_warning(tr('获取最新兑换码失败'), err, mb)
         elif not codes:
@@ -162,8 +163,11 @@ class RedemptionCodeCard(ToolCard):
 
     def _get_server(self):
         try:
-            # 如果云游戏启用，默认使用国服
-            if get_control_backend(cfg) in ("cloud", "adb"):
+            backend = get_control_backend(cfg)
+            if backend == "adb":
+                from module.game_clients import get_game_client_server
+                return get_game_client_server(cfg)
+            if backend == "cloud":
                 return 'cn'
             if sys.platform == 'win32':
                 from utils.registry.star_rail_setting import get_server_by_registry

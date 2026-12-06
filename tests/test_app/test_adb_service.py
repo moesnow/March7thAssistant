@@ -254,6 +254,12 @@ def test_unusable_client_only_fails_the_game_check(adb, client):
     assert results["device"].status == results["service"].status == service.PASS
 
 
+def test_global_client_passes_game_check_when_installed(adb):
+    results = run_checks(FakeConfig(adb_game_client="global"))
+    assert results["game"].status == service.PASS
+    assert "国际服" in results["game"].detail
+
+
 def test_emulator_resolution_mismatch_depends_on_display_path(adb):
     adb.devices = [EMULATOR]
     adb.environments[EMULATOR.serial] = environment(EMULATOR, sdk=32, version="12", device_type="emulator",

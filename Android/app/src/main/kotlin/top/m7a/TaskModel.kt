@@ -206,7 +206,11 @@ fun parseUsedCodes(value: Any?): List<String>? = (value as? List<*>)
 /** 获取到的兑换码并入待兑换列表：原有的排在前面，已使用的都去掉。 */
 fun TaskConfig.withFetchedCodes(fetched: List<String>): TaskConfig {
     val used = usedCodes.toSet()
-    val codes = (redemptionCodes + fetched).filterNot { it in used }
+    val server = gameClient.server
+    val codes = (redemptionCodes + fetched).filterNot {
+        val key = if (server == "global") "global:$it" else it
+        key in used
+    }
     return copy(redemptionCodes = parseRedemptionCodes(codes.joinToString("\n")))
 }
 

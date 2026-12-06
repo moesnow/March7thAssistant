@@ -13,4 +13,7 @@ enum class GameClient(val id: String, val packageName: String?, val cloud: Boole
 
     val available: Boolean
         get() = packageName != null
+
+    val server: String
+        get() = if (this == GLOBAL) "global" else "cn"
 }
