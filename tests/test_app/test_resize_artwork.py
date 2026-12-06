@@ -5,6 +5,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from qfluentwidgets import FluentIcon
 
+from app.common.design_tokens import EVERNIGHT_RED
 from app.common.icon import UiIcon, paint_tinted_icon
 from app.overview import star_track
 
@@ -19,7 +20,7 @@ def render(width, height, ratio, draw):
     return image
 
 
-@pytest.mark.parametrize('symbol,color', [(FluentIcon.SEARCH, '#333333'), (UiIcon.GIFT, '#ff6062')])
+@pytest.mark.parametrize('symbol,color', [(FluentIcon.SEARCH, '#333333'), (UiIcon.GIFT, EVERNIGHT_RED)])
 def test_tinted_icon_matches_fluent_at_multiple_scales(qapp, symbol, color):
     rect, tint = QRect(3, 2, 16, 16), QColor(color)
     for ratio in (1, 1.5, 2):

@@ -3,7 +3,9 @@ from dataclasses import dataclass
 
 
 MARCH7TH_PINK = '#f18cb9'
-EVERNIGHT_RED = '#ba3032'
+EVERNIGHT_RED = '#e0656d'
+EVERNIGHT_HOVER = '#d56068'
+EVERNIGHT_PRESSED = '#c55960'
 EVERNIGHT_LAVENDER = '#c8b8f2'
 
 
@@ -19,18 +21,17 @@ class Palette:
     info: str
     chart_series: str
     evernight_accent: str
-    evernight_button: str
 
 
 LIGHT = Palette(
     brand_pink='#c93a76', deep_pink='#c93a76', accent_ink='#9e2459', sky_blue='#64b5ec',
     success='#0f7b0f', warning='#9d5d00', error='#c42b1c', info='#005fb8',
-    chart_series='#c93a76', evernight_accent=EVERNIGHT_RED, evernight_button=EVERNIGHT_RED,
+    chart_series='#c93a76', evernight_accent=EVERNIGHT_RED,
 )
 DARK = Palette(
     brand_pink='#f5a3c7', deep_pink='#f5a3c7', accent_ink='#f5a3c7', sky_blue='#7cc3f2',
     success='#6ccb5f', warning='#fce100', error='#ff99a4', info='#99c9ff',
-    chart_series='#dc6299', evernight_accent='#e0656d', evernight_button='#ec8087',
+    chart_series='#dc6299', evernight_accent=EVERNIGHT_RED,
 )
 
 GRID = 4

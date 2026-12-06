@@ -369,7 +369,7 @@ class PhaseProgress(QWidget):
             x = index * (width + gap)
             current = index == self._current
             if index < self._current:
-                color = bar_success()
+                color = bar_success(self._evernight)
             elif current:
                 color = accent(self._evernight)
             else:

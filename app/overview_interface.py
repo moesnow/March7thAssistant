@@ -181,13 +181,13 @@ class OverviewInterface(PageScrollArea):
         card = self.dailyCard
         if unavailable or daily is None:
             card.setValue("—", "/ 500")
-            card.meter.setFraction(0, bar_success())
+            card.meter.setFraction(0, bar_success(self._evernight))
             card.setNote(tr("暂时读不到每日实训"))
             return
         target = daily.target or 500
         activity = daily.activity
         card.setValue("—" if activity is None else str(activity), f"/ {target}")
-        color = bar_success() if daily.completed else brand(self._evernight)
+        color = bar_success(self._evernight) if daily.completed else brand(self._evernight)
         card.meter.setFraction((activity or 0) / target, color)
         if daily.completed:
             card.setNote(tr("{time} 完成").format(time=format_when(daily.completed_at, now)))
@@ -198,15 +198,17 @@ class OverviewInterface(PageScrollArea):
 
     def _renderWeekly(self, weekly, unavailable):
         card = self.weeklyCard
+        colors = palette()
+        fill = colors.evernight_accent if self._evernight else colors.sky_blue
         if unavailable or weekly is None:
             card.setValue("—")
-            card.meter.setSegments((), palette().sky_blue)
+            card.meter.setSegments((), fill)
             card.setNote(tr("暂时读不到周常进度"))
             return
         enabled = [item for item in weekly if item.enabled]
         done = [item for item in enabled if item.completed]
         card.setValue(str(len(done)), tr("/ {count} 项").format(count=len(enabled)))
-        card.meter.setSegments([item.completed for item in enabled], palette().sky_blue)
+        card.meter.setSegments([item.completed for item in enabled], fill)
         remaining = [item.name for item in enabled if not item.completed]
         if remaining:
             card.setNote(tr("剩余：{names}").format(names=" · ".join(remaining)))
