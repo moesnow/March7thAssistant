@@ -6,7 +6,7 @@ from qfluentwidgets import BodyLabel, InfoBadge, TitleLabel, getFont, isDarkThem
 
 from app.common.icon import paint_tinted_icon
 from module.localization import tr
-from .style import PLAN_TONES, accent, bar_success, brand, css, text_color, tone, track_color, with_alpha
+from .style import accent, accent_tone, bar_success, brand, css, text_color, tone, track_color, with_alpha
 
 PHASES = ("prepare", "launch", "execute", "finish")
 
@@ -78,16 +78,17 @@ class TaskStatusPill(Pill):
         self.setAccessibleName(hint or text)
         self.setToolTip(hint)
         if repeat:
-            background, foreground = tone(PLAN_TONES["pending"], evernight)
             if self.repeatBadge is None:
                 badge = self.repeatBadge = InfoBadge.make("↻", parent=self.parentWidget(), target=self)
                 badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 badge.setFixedSize(16, 16)
                 badge.move(badge.manager.position())
-            if self.repeatBadge.darkBackgroundColor != background:
-                self.repeatBadge.setCustomBackgroundColor(background, background)
-                setCustomStyleSheet(self.repeatBadge, "InfoBadge { color: black; }",
-                                    f"InfoBadge {{ color: {foreground.name()}; }}")
+            dark_bg, dark_fg = accent_tone(dark=True, evernight=evernight)
+            if self.repeatBadge.darkBackgroundColor != dark_bg:
+                light_bg, light_fg = accent_tone(dark=False)
+                self.repeatBadge.setCustomBackgroundColor(light_bg, dark_bg)
+                setCustomStyleSheet(self.repeatBadge, f"InfoBadge {{ color: {light_fg.name()}; }}",
+                                    f"InfoBadge {{ color: {dark_fg.name()}; }}")
         if self.repeatBadge is not None:
             self.repeatBadge.setVisible(repeat)
 
