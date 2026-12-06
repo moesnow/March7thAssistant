@@ -36,6 +36,13 @@ def _resolve_clean_path(path: str | Path) -> Path:
     return Path(strip_windows_long_path(os.path.realpath(to_windows_long_path(str(path)))))
 
 
+def _path_key(path: str) -> str:
+    """仅用于比较路径，保留原路径供文件操作使用。"""
+    # 工作目录本身也可能带扩展前缀，转为绝对路径后仍需去掉它。
+    absolute = os.path.abspath(strip_windows_long_path(path))
+    return os.path.normcase(os.path.normpath(strip_windows_long_path(absolute)))
+
+
 FILE_COMPARE_CHUNK_SIZE = 64 * 1024
 
 # 更新流程中需要重点盯防的用户数据文件（损坏/丢失即用户可感知的故障）
@@ -404,7 +411,7 @@ class UpdateEngine:
         others = []
         self_items = []
         for src, dest in files:
-            if self_path and os.path.normcase(os.path.normpath(os.path.abspath(dest))) == self_path:
+            if self_path and _path_key(dest) == self_path:
                 self_items.append((src, dest))
             else:
                 others.append((src, dest))
@@ -524,8 +531,7 @@ class UpdateEngine:
 
     def _get_self_path(self) -> str | None:
         try:
-            clean_self = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
-            return os.path.normcase(os.path.normpath(clean_self))
+            return _path_key(sys.argv[0])
         except Exception:
             return None
 
@@ -605,8 +611,7 @@ class UpdateEngine:
         locked = []
         self_path = self._get_self_path()
         for _, dest in files:
-            norm_dest = os.path.normcase(os.path.normpath(os.path.abspath(dest)))
-            if self_path and norm_dest == self_path:
+            if self_path and _path_key(dest) == self_path:
                 continue
             if os.path.exists(to_windows_long_path(dest)) and self._is_file_locked(dest):
                 locked.append(str(dest))
@@ -759,9 +764,8 @@ class UpdateEngine:
 
     def _ensure_self_renamed(self, files: list[tuple[str, str]]) -> bool:
         self_path = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
-        norm_self = os.path.normcase(os.path.normpath(self_path))
-        targets = {os.path.normcase(os.path.normpath(d)) for _, d in files}
-        if norm_self not in targets:
+        norm_self = _path_key(self_path)
+        if not any(_path_key(dest) == norm_self for _, dest in files):
             return True
 
         root, ext = os.path.splitext(self_path)

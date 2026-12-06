@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 from module.update.extractor import to_windows_long_path
 from module.update.update_engine import (
     build_independent_process_env,
+    UpdateBlockedError,
     UpdateEngine,
 )
 from utils import paths
@@ -304,6 +306,44 @@ class TestFullUpdateDeepPaths:
         assert seen_replace and all(s.startswith("\\\\?\\") and d.startswith("\\\\?\\") for s, d in seen_replace)
         assert seen_rmtree and all(p.startswith("\\\\?\\") for p in seen_rmtree)
         assert (tmp_path / "sub/hello.txt").read_bytes() == b"hello"
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 扩展路径和文件共享模式")
+    @pytest.mark.parametrize("deep", [False, True])
+    def test_cover_prefixed_path_skips_only_running_updater(self, tmp_path, monkeypatch, deep):
+        import win32file
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(paths, "_layout", paths.select(tmp_path))
+        engine = UpdateEngine(logger=Mock())
+        engine.set_local_package("update.zip")
+        install = tmp_path.joinpath(*["a" * 50 for _ in range(5)]) if deep else tmp_path
+        engine.cover_folder_path = to_windows_long_path(str(install))
+        name = "March7th Updater.exe"
+        monkeypatch.setattr(sys, "argv", [paths.runtime_path(str(install / name))])
+        target = Path(engine.cover_folder_path)
+        staging = Path(engine.extract_folder_path)
+        for directory, content in ((target, b"old"), (staging, b"new")):
+            (directory / "sub").mkdir(parents=True)
+            (directory / name).write_bytes(content)
+            (directory / "sub" / name).write_bytes(content)
+
+        def lock(path):
+            # 模拟运行中的程序：允许读取和重命名，不允许写入。
+            return closing(win32file.CreateFile(
+                str(path), win32file.GENERIC_READ, win32file.FILE_SHARE_READ | win32file.FILE_SHARE_DELETE,
+                None, win32file.OPEN_EXISTING, 0, None,
+            ))
+
+        other = target / "sub" / name
+        with lock(target / name):
+            with lock(other), pytest.raises(UpdateBlockedError) as error:
+                engine.cover_folder()
+            assert error.value.locked_files == [str(other)]
+            assert (target / name).read_bytes() == b"old"
+            engine.cover_folder()
+
+        assert (target / "March7th Updater.old.exe").read_bytes() == b"old"
+        assert (target / name).read_bytes() == other.read_bytes() == b"new"
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows 长路径前缀仅在 Windows 生效")
     def test_self_rename_and_cleanup_helper_use_long_paths(self, tmp_path, monkeypatch):
