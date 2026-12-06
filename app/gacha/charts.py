@@ -293,7 +293,7 @@ class FiveList(QWidget):
         name_width = max([name.horizontalAdvance(style.shown(row.name)) for row in rows]
                          + [head.horizontalAdvance(tr("名称"))])
         name_width = min(160.0, max(72.0, name_width + 18))
-        date_width = max([date.horizontalAdvance(style.short_date(row.time, self._now)) for row in rows]
+        date_width = max([date.horizontalAdvance(style.shown(style.short_date(row.time, self._now))) for row in rows]
                          + [head.horizontalAdvance(tr("日期"))])
         number_width = max(QFontMetricsF(self._number).horizontalAdvance("000"), head.horizontalAdvance(tr("抽数")))
         right = self.width()
@@ -352,7 +352,7 @@ class FiveList(QWidget):
                                      middle + (number.ascent() - number.descent()) / 2), text)
             painter.setFont(self._date)
             painter.setPen(style.muted())
-            text = style.short_date(row.time, self._now)
+            text = style.shown(style.short_date(row.time, self._now))
             painter.drawText(QPointF(right - date.horizontalAdvance(text), middle + (date.ascent() - date.descent()) / 2), text)
             if index < shown - 1:
                 painter.setPen(QPen(style.rule(), 1))
@@ -378,7 +378,7 @@ class FiveList(QWidget):
             return
         row = self._rows[index]
         QToolTip.showText(event.globalPosition().toPoint(), tr("{name}：用了 {pulls} 抽，{time}").format(
-            name=style.shown(row.name), pulls=row.pity, time=row.time), self)
+            name=style.shown(row.name), pulls=row.pity, time=style.shown(row.time)), self)
 
     def leaveEvent(self, event):
         self._hover = -1

@@ -26,8 +26,8 @@ class DetailFilter:
     def accepts(self, row):
         return ((self.stars is None or row.stars in self.stars)
                 and (not self.keyword or self.keyword in row.name.casefold())
-                and (not self.start or row.time[:10] >= self.start)
-                and (not self.end or row.time[:10] <= self.end))
+                and (not self.start or (bool(row.time) and row.time[:10] >= self.start))
+                and (not self.end or (bool(row.time) and row.time[:10] <= self.end)))
 
 
 def newest_first(rows):

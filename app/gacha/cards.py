@@ -289,10 +289,10 @@ class Dashboard(ScrollArea):
         total = stats.total
         none = tr("还没有记录")
         span = (tr("{start} 至 {end}").format(start=style.date_text(stats.first_time), end=style.date_text(stats.last_time))
-                if total else none)
+                if stats.first_time and stats.last_time else ("—" if total else none))
         self.totalCard.setFigure(tr("总抽数"), style.number(total), "", span)
         if stats.five_count:
-            note = tr("最近一次：{date}").format(date=style.short_date(stats.last_five_time, now))
+            note = tr("最近一次：{date}").format(date=style.shown(style.short_date(stats.last_five_time, now)))
         else:
             note = tr("还没有五星") if total else none
         self.fiveCountCard.setFigure(tr("五星"), style.number(stats.five_count),

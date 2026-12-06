@@ -92,11 +92,12 @@ def pool_stats(pool_id, records):
         remaining = None  # The one guaranteed five-star has already appeared.
     distribution = tuple(Bucket(i * 10 + 1, min(i * 10 + 10, pool.five_limit), count)
                          for i, count in enumerate(bins))
+    times = [r.time for r in details if r.time]
     return Stats(
-        pool=pool, total=total, first_time=min((r.time for r in details), default=None),
-        last_time=max((r.time for r in details), default=None), ended=ended,
+        pool=pool, total=total, first_time=min(times, default=None),
+        last_time=max(times, default=None), ended=ended,
         five_count=len(fives), five_rate=len(fives) / total if total else 0.0,
-        last_five_time=fives[-1].time if fives else None,
+        last_five_time=(fives[-1].time or None) if fives else None,
         five_average=sum(costs) / len(costs) if costs else None,
         five_min=min(costs, default=None), five_max=max(costs, default=None),
         four_count=fours, four_rate=fours / total if total else 0.0,

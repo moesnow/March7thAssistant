@@ -56,12 +56,25 @@ def test_mismatch_preserves(files):
 
 
 @pytest.mark.parametrize('field,value', [('lang', 'en-us'), ('region_time_zone', -5)])
-def test_locale_mismatch(files, field, value):
+def test_locale_difference_merges_and_keeps_existing_metadata(files, field, value):
     source, target = files
-    other = data(); other['info'][field] = value
+    other = data((2, 3)); other['info'][field] = value
     put(source, other)
-    with pytest.raises(WarpImportError, match='语言或时区'):
-        prepare_import(source, target)
+    plan = prepare_import(source, target)
+    assert plan.data['info'][field] == data()['info'][field]
+    assert [r['id'] for r in plan.data['list']] == ['1', '2', '3']
+
+
+def test_merge_fills_missing_locale_metadata(tmp_path):
+    base = data((1,))
+    base['info'].pop('lang')
+    base['info'].pop('region_time_zone')
+    target = put(tmp_path / 'warp.json', base)
+    source = put(tmp_path / 'import.json', data((1, 2)))
+    plan = prepare_import(source, target)
+    assert plan.data['info']['lang'] == 'zh-cn'
+    assert plan.data['info']['region_time_zone'] == 8
+    assert [r['id'] for r in plan.data['list']] == ['1', '2']
 
 
 def test_single_uigf(tmp_path):
@@ -81,10 +94,8 @@ def test_multiple_or_empty_accounts(accounts):
     lambda d: d['info'].pop('uid'),
     lambda d: d['list'][0].pop('id'),
     lambda d: d['list'][0].update(id=True),
+    lambda d: d['list'][0].pop('gacha_type'),
     lambda d: d['list'][0].update(uid='200000002'),
-    lambda d: d['list'][0].update(gacha_type='999'),
-    lambda d: d['list'][0].update(time='invalid'),
-    lambda d: d['list'][0].pop('time'),
 ])
 def test_invalid_records(mutation):
     sample = data(); mutation(sample)
@@ -92,40 +103,78 @@ def test_invalid_records(mutation):
         normalize(sample)
 
 
+@pytest.mark.parametrize('mutation', [
+    lambda d: d['info'].pop('lang'),
+    lambda d: d['info'].update(region_time_zone=99),
+    lambda d: d['list'][0].update(gacha_type='999'),
+    lambda d: d['list'][0].update(rank_type='0'),
+    lambda d: d['list'][0].update(rank_type=''),
+    lambda d: d['list'][0].update(name=''),
+    lambda d: d['list'][0].update(item_type=''),
+    lambda d: d['list'][0].update(time='invalid'),
+    lambda d: d['list'][0].pop('time'),
+    lambda d: d['list'][0].update(uid=''),
+])
+def test_complete_mode_strictly_validates_game_records(mutation):
+    sample = data(); mutation(sample)
+    with pytest.raises(WarpImportError):
+        normalize(sample, complete=True)
+
+
 def test_records_may_lack_optional_fields(tmp_path):
-    # SRGF and UIGF make these optional; before v2026.11.15 such imports were saved as null.
+    # Imported and saved files may omit optional fields, locale/timezone, or use non-standard values.
     old = data((1, 2, 3))
-    old['list'][0].update(name=None, item_type=None, rank_type=None)
-    for key in ('name', 'item_type', 'rank_type'):
+    old['info'].update(lang=None, region_time_zone=None)
+    old['list'][0].update(name=None, item_type=None, rank_type=None, time=None, uid='')
+    for key in ('name', 'item_type', 'rank_type', 'time'):
         old['list'][1].pop(key)
-    with pytest.raises(WarpImportError, match=r'\(rank_type, id=1\)'):
+    old['list'][1]['uid'] = '0'
+    old['list'][2].update(rank_type='0', gacha_type='999', time='2026/11/13 9:5:0')
+    with pytest.raises(WarpImportError):
         normalize(old, complete=True)
-    rows = normalize(old)['list']
-    assert [(r['name'], r['item_type'], r['rank_type']) for r in rows[:2]] == [('', '', '')] * 2
-    assert rows[2] == data((3,))['list'][0]
+    normalized = normalize(old)
+    assert normalized['info']['lang'] == '' and normalized['info']['region_time_zone'] is None
+    rows = normalized['list']
+    assert [(r['name'], r['item_type'], r['rank_type'], r['time']) for r in rows[:2]] == [('', '', '', '')] * 2
+    assert (rows[2]['rank_type'], rows[2]['gacha_type'], rows[2]['time']) == ('', '999', '2026-11-13 09:05:00')
     target = put(tmp_path / 'warp.json', old)
     publish(prepare_import(put(tmp_path / 'import.json', data((1, 4))), target))
     merged = {r['id']: r for r in json.loads(target.read_bytes())['list']}
-    assert merged['1'] == data((1,))['list'][0] and merged['2']['rank_type'] == '' and '4' in merged
+    assert merged['1']['name'] == '三月七' and merged['1']['rank_type'] == '4' and merged['1']['time'] == '2026-11-13 12:00:00'
+    assert merged['2']['rank_type'] == '' and '4' in merged
     # Importing the incomplete file again keeps the values already filled in.
     publish(prepare_import(put(tmp_path / 'import.json', old), target))
-    assert json.loads(target.read_bytes())['list'][0] == data((1,))['list'][0]
+    assert json.loads(target.read_bytes())['list'][0]['name'] == '三月七'
 
 
-@pytest.mark.parametrize('key', ['id', 'gacha_type', 'time'])
-def test_records_still_need_id_pool_and_time(key):
+def test_import_accepts_flexible_time_formats_and_invalid_time():
+    sample = data((1, 2, 3, 4))
+    sample['list'][0]['time'] = '2026-11-13T12:34:56Z'
+    sample['list'][1]['time'] = '2026/1/3 8:9'
+    sample['list'][2]['time'] = '2026-11-13'
+    sample['list'][3]['time'] = 'not-a-time'
+    assert [r['time'] for r in normalize(sample)['list']] == [
+        '2026-11-13 12:34:56', '2026-01-03 08:09:00', '2026-11-13 00:00:00', '']
+
+
+@pytest.mark.parametrize('key', ['id', 'gacha_type'])
+def test_records_still_need_id_and_pool(key):
     old = data()
     old['list'][0][key] = None
     with pytest.raises(WarpImportError, match=rf'\({key}, '):
         normalize(old)
 
 
-def test_conflicting_id(files):
+def test_conflicting_id_keeps_existing_and_enriches_missing_fields(files):
     source, target = files
-    incoming = data(); incoming['list'][0]['name'] = '其他角色'
+    incoming = data((1, 2, 3))
+    incoming['list'][0].update(name='其他角色', item_type='光锥', gacha_id='2001')
     put(source, incoming)
-    with pytest.raises(WarpImportError, match='内容不一致'):
-        prepare_import(source, target)
+    plan = prepare_import(source, target)
+    assert (plan.added_count, plan.duplicate_count) == (1, 2)
+    rows = {r['id']: r for r in plan.data['list']}
+    assert rows['1']['name'] == '三月七' and rows['1']['item_type'] == '角色' and rows['1']['gacha_id'] == '2001'
+    assert '3' in rows
 
 
 def test_changed_after_preview(files):

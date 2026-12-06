@@ -278,7 +278,7 @@ def test_records_without_rank_explain_stats_and_offer_full_update(make_page, mon
     account = samples.sample_account(samples.UID_A)
     gaps = [r for r in account["list"] if r["gacha_type"] == "11"][:3]
     for record in gaps:
-        record.update(rank_type="", name="")
+        record.update(rank_type="", name="", time="")
     page.store.write(samples.UID_A, account)
     page.reload()
     assert page.currentPool() == "11" and notice.isVisible()
@@ -295,6 +295,8 @@ def test_records_without_rank_explain_stats_and_offer_full_update(make_page, mon
     page.setMode("details")
     model = page.detail.model
     row = next(i for i, r in enumerate(model.rows) if r.id == gaps[0]["id"])
+    assert model.data(model.index(row, Column.TIME)) == "—"
+    assert model.data(model.index(row, Column.TIME), Role.SORT) == ""
     assert model.data(model.index(row, Column.NAME)) == "—"
     assert model.data(model.index(row, Column.STARS), Role.STARS) == 0
     page.selectPool("12")

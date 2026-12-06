@@ -15,10 +15,19 @@ class WarpImportError(ValueError):
     pass
 
 
-# SRGF and UIGF both make these optional, and versions before v2026.11.15 saved imported files
-# without checking them. A missing one becomes an empty string: the record stays usable, and a
-# later merge or full update can fill it in. Only rows fresh from the game must have them all.
-OPTIONAL_FIELDS = ('name', 'item_type', 'rank_type')
+# Imported and saved files may omit these fields (or store null/empty/non-standard values).
+# Missing values normalize to empty strings so imports stay usable and later merges or game
+# updates can fill them in. Only rows freshly fetched from the game (complete=True) stay strict.
+OPTIONAL_FIELDS = ('name', 'item_type', 'rank_type', 'time')
+_GAME_TIMEZONES = ('-5', '0', '1', '8', '9')
+_TIME_FORMATS = (
+    '%Y-%m-%d %H:%M:%S',
+    '%Y/%m/%d %H:%M:%S',
+    '%Y-%m-%d %H:%M',
+    '%Y/%m/%d %H:%M',
+    '%Y-%m-%d',
+    '%Y/%m/%d',
+)
 
 
 def _missing(record, key):
@@ -26,65 +35,173 @@ def _missing(record, key):
     return WarpImportError(tr('抽卡记录缺少有效 ID 或必要字段。') + f" ({key}, id={record.get('id')})")
 
 
-def normalize(data, *, allow_unknown_pools=False, complete=False):
+def _normalize_digits(value, *, complete):
+    if isinstance(value, bool) or value is None:
+        return ''
+    text = str(value) if complete else str(value).strip()
+    return text if text.isascii() and text.isdigit() else ''
+
+
+def _normalize_timezone(zone, *, complete):
+    if complete:
+        if isinstance(zone, bool) or str(zone) not in _GAME_TIMEZONES:
+            raise WarpImportError(tr('抽卡记录时区无效，无法安全合并。'))
+        return int(zone)
+    if zone is None or isinstance(zone, bool):
+        return None
+    if isinstance(zone, int):
+        return zone if -12 <= zone <= 14 else None
+    if isinstance(zone, str):
+        text = zone.strip()
+        if not text:
+            return None
+        try:
+            parsed = int(text)
+        except ValueError:
+            return None
+        return parsed if -12 <= parsed <= 14 else None
+    return None
+
+
+def _normalize_time(value, record, *, complete):
+    if complete:
+        if not isinstance(value, str) or not value:
+            raise _missing(record, 'time')
+        try:
+            timestamp = datetime.strptime(value, '%Y-%m-%d %H:%M:%S')
+        except ValueError as exc:
+            raise WarpImportError(tr('抽卡记录时间无效。')) from exc
+        return value if len(value) == 19 else timestamp.isoformat(sep=' ')
+    if not isinstance(value, str):
+        return ''
+    text = value.strip()
+    if not text:
+        return ''
+    for fmt in _TIME_FORMATS:
+        try:
+            timestamp = datetime.strptime(text, fmt)
+            return text if fmt == '%Y-%m-%d %H:%M:%S' and len(text) == 19 else timestamp.strftime('%Y-%m-%d %H:%M:%S')
+        except ValueError:
+            continue
+    try:
+        timestamp = datetime.fromisoformat(text.replace('Z', '+00:00').replace('z', '+00:00'))
+    except ValueError:
+        return ''
+    return timestamp.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def normalize(data, *, allow_unknown_pools=None, complete=False):
     """Validate before touching disk; never silently select the first UIGF account.
 
-    complete=True also requires every optional field, for rows just fetched from the game.
+    Imported and saved files (complete=False) stay lenient: optional fields, unknown pools,
+    and missing locale/timezone metadata are accepted so user imports are not blocked.
+    complete=True requires every field strictly, for rows freshly fetched from the game.
     """
-    if not isinstance(data, dict) or not isinstance(data.get('info'), dict):
+    if allow_unknown_pools is None:
+        allow_unknown_pools = not complete
+    if not isinstance(data, dict):
         raise WarpImportError(tr('抽卡记录格式无效。'))
     data = deepcopy(data)
     if 'hkrpg' in data:
+        raw_info = data.get('info')
+        if raw_info is None and not complete:
+            raw_info = {}
+        if not isinstance(raw_info, dict):
+            raise WarpImportError(tr('抽卡记录格式无效。'))
         accounts = data['hkrpg']
         if not isinstance(accounts, list) or len(accounts) != 1:
             raise WarpImportError(tr('仅支持单账号导入，请导出只包含一个星铁账号的文件。'))
         account = accounts[0]
         if not isinstance(account, dict):
             raise WarpImportError(tr('抽卡记录格式无效。'))
-        data = {'info': dict(data['info'], uid=account.get('uid'),
-                            lang=account.get('lang', 'zh-cn'),
-                            region_time_zone=account.get('timezone', 0),
-                            srgf_version='v1.0'), 'list': account.get('list')}
-    info, records = data['info'], data.get('list')
-    uid = info.get('uid')
-    if isinstance(uid, bool) or not str(uid or '').isascii() or not str(uid or '').isdigit():
-        raise WarpImportError(tr('文件缺少有效的账号 UID，无法安全导入。'))
-    info['uid'] = str(uid)
-    if not isinstance(records, list) or not isinstance(info.get('lang'), str) or not info['lang']:
+        data = {
+            'info': dict(
+                raw_info,
+                uid=account.get('uid'),
+                lang=account.get('lang'),
+                region_time_zone=account.get('timezone'),
+                srgf_version='v1.0',
+            ),
+            'list': account.get('list'),
+        }
+    elif not isinstance(data.get('info'), dict):
         raise WarpImportError(tr('抽卡记录格式无效。'))
-    zone = info.get('region_time_zone')
-    if isinstance(zone, bool) or str(zone) not in ('-5', '0', '1', '8', '9'):
-        raise WarpImportError(tr('抽卡记录时区无效，无法安全合并。'))
-    info['region_time_zone'] = int(zone)
+    info, records = data['info'], data.get('list')
+    uid = _normalize_digits(info.get('uid'), complete=complete)
+    if not uid:
+        raise WarpImportError(tr('文件缺少有效的账号 UID，无法安全导入。'))
+    info['uid'] = uid
+    if not isinstance(records, list):
+        raise WarpImportError(tr('抽卡记录格式无效。'))
+    lang = info.get('lang')
+    if complete:
+        if not isinstance(lang, str) or not lang:
+            raise WarpImportError(tr('抽卡记录格式无效。'))
+    else:
+        info['lang'] = lang.strip() if isinstance(lang, str) else ''
+    info['region_time_zone'] = _normalize_timezone(info.get('region_time_zone'), complete=complete)
     for record in records:
         if not isinstance(record, dict):
             raise WarpImportError(tr('抽卡记录格式无效。'))
-        if not complete:
-            record.update({key: '' for key in OPTIONAL_FIELDS if record.get(key) is None})
-        for key in ('id', 'gacha_type', 'rank_type'):
+        row_id = _normalize_digits(record.get('id'), complete=complete)
+        if not row_id:
+            raise _missing(record, 'id')
+        record['id'] = row_id
+        gacha_type = record.get('gacha_type')
+        if allow_unknown_pools:
+            if isinstance(gacha_type, bool) or gacha_type is None:
+                raise _missing(record, 'gacha_type')
+            if isinstance(gacha_type, int):
+                pool_text = str(gacha_type)
+            elif isinstance(gacha_type, str):
+                pool_text = gacha_type.strip()
+            else:
+                raise _missing(record, 'gacha_type')
+            if not pool_text:
+                raise _missing(record, 'gacha_type')
+            record['gacha_type'] = pool_text
+        else:
+            pool_text = _normalize_digits(gacha_type, complete=complete)
+            if not pool_text:
+                raise _missing(record, 'gacha_type')
+            if pool_text not in POOLS:
+                raise WarpImportError(tr('抽卡记录包含不支持的卡池或星级。'))
+            record['gacha_type'] = pool_text
+        rank = record.get('rank_type')
+        if complete:
+            rank_text = _normalize_digits(rank, complete=True)
+            if not rank_text:
+                raise _missing(record, 'rank_type')
+            if rank_text not in ('3', '4', '5'):
+                raise WarpImportError(tr('抽卡记录包含不支持的卡池或星级。'))
+            record['rank_type'] = rank_text
+        else:
+            if isinstance(rank, bool) or rank is None:
+                record['rank_type'] = ''
+            else:
+                rank_text = str(rank).strip()
+                record['rank_type'] = rank_text if rank_text in ('3', '4', '5') else ''
+        row_uid = record.get('uid')
+        if row_uid is not None:
+            if complete:
+                if str(row_uid) != info['uid']:
+                    raise WarpImportError(tr('记录中的账号与文件账号不一致，已停止导入。'))
+            elif not isinstance(row_uid, bool):
+                row_uid_text = str(row_uid).strip()
+                if row_uid_text and row_uid_text != '0' and row_uid_text != info['uid']:
+                    raise WarpImportError(tr('记录中的账号与文件账号不一致，已停止导入。'))
+        for key in ('name', 'item_type'):
             value = record.get(key)
-            if key == "gacha_type" and allow_unknown_pools and isinstance(value, str) and value:
-                continue
-            if not complete and key in OPTIONAL_FIELDS and value == '':
-                continue
-            if isinstance(value, bool) or not str(value or '').isascii() or not str(value or '').isdigit():
-                raise _missing(record, key)
-            record[key] = str(value)
-        ranks = ('3', '4', '5') if complete else ('', '3', '4', '5')
-        if (record['gacha_type'] not in POOLS and not allow_unknown_pools) or record['rank_type'] not in ranks:
-            raise WarpImportError(tr('抽卡记录包含不支持的卡池或星级。'))
-        if record.get('uid') is not None and str(record['uid']) != info['uid']:
-            raise WarpImportError(tr('记录中的账号与文件账号不一致，已停止导入。'))
-        for key in ('name', 'item_type', 'time'):
-            value = record.get(key)
-            if not isinstance(value, str) or (not value and (complete or key not in OPTIONAL_FIELDS)):
-                raise _missing(record, key)
-        try:
-            timestamp = datetime.strptime(record['time'], '%Y-%m-%d %H:%M:%S')
-            if len(record['time']) != 19:
-                record['time'] = timestamp.isoformat(sep=' ')
-        except ValueError as exc:
-            raise WarpImportError(tr('抽卡记录时间无效。')) from exc
+            if complete:
+                if not isinstance(value, str) or not value:
+                    raise _missing(record, key)
+            elif isinstance(value, str):
+                record[key] = value
+            elif value is None or isinstance(value, (bool, dict, list)):
+                record[key] = ''
+            else:
+                record[key] = str(value)
+        record['time'] = _normalize_time(record.get('time'), record, complete=complete)
     return data
 
 
@@ -93,11 +210,12 @@ def _index(records):
     for record in records:
         old = result.get(record['id'])
         if old is not None:
-            # Missing optional fields may be enriched; conflicting supplied values are unsafe.
-            for key in old.keys() & record.keys():
-                if old[key] not in (None, '') and record[key] not in (None, '') and str(old[key]) != str(record[key]):
-                    raise WarpImportError(tr('相同记录 ID 的内容不一致，已停止导入。'))
-            record = dict(record, **{k: v for k, v in old.items() if v not in (None, '')})
+            # Keep existing non-empty values; fill missing or empty fields from later rows.
+            merged = dict(old)
+            for key, value in record.items():
+                if key not in merged or (merged[key] in (None, '') and value not in (None, '')):
+                    merged[key] = value
+            record = merged
         result[record['id']] = record
     return result
 
@@ -133,12 +251,15 @@ def plan_account(incoming, target, original, mode="merge"):
         if mode == 'merge' and existing['info']['uid'] != incoming['info']['uid']:
             raise WarpImportError(tr('账号不一致：现有 UID {existing}，导入 UID {incoming}。已停止导入，原记录未修改。').format(
                 existing=existing['info']['uid'], incoming=incoming['info']['uid']))
-        if mode == 'merge' and any(existing['info'][key] != incoming['info'][key] for key in ('lang', 'region_time_zone')):
-            raise WarpImportError(tr('文件的语言或时区与现有记录不同，请统一后再导入。原记录未修改。'))
     old = ({r['id']: r for r in existing['list']} if mode == 'replace' else _index(existing['list'])) if existing else {}
     new = _index(incoming['list'])
     merged = _index(list(old.values()) + list(new.values())) if mode == 'merge' else new
     data = deepcopy(existing if existing is not None and mode == 'merge' else incoming)
+    if existing is not None and mode == 'merge':
+        if not data['info'].get('lang') and incoming['info'].get('lang'):
+            data['info']['lang'] = incoming['info']['lang']
+        if data['info'].get('region_time_zone') is None and incoming['info'].get('region_time_zone') is not None:
+            data['info']['region_time_zone'] = incoming['info']['region_time_zone']
     data['list'] = sorted(merged.values(), key=lambda r: int(r['id']))
     added = len(new.keys() - old.keys())
     return ImportPlan(target, original, data, len(incoming['list']), len(old), added,

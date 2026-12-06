@@ -56,13 +56,14 @@ def update_records(store, mode="normal", progress=None):
             return UpdateResult(False, uid, {}, client.error or tr("请求出错"))
         if uid is None:
             return UpdateResult(False, None, {}, tr("游戏未返回含 UID 的抽卡记录。"))
+        # Saved rows may lack optional fields or use unknown pools; every row fetched from
+        # the game just now (incremental or full refresh) must pass strict validation.
+        normalize({"info": client.info, "list": client.fetched}, complete=True)
         data = normalize(client.export_data())
-        # Saved rows may lack optional fields; every row fetched just now must be complete.
-        normalize(dict(data, list=[row for row in data["list"] if row["id"] not in old_ids]), complete=True)
         plan = plan_account(data, store.path(uid), original, "replace")
         added = dict.fromkeys(POOLS, 0)
         for row in plan.data["list"]:
-            if row["id"] not in old_ids:
+            if row["id"] not in old_ids and row["gacha_type"] in added:
                 added[row["gacha_type"]] += 1
         with store.locked():
             store.check_legacy((uid,))

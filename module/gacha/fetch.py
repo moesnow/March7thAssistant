@@ -32,6 +32,7 @@ class WarpClient:
             "srgf_version": ""
         }
         self.gacha_data = {}
+        self.fetched = []
         for type in self.gacha_type:
             self.gacha_data[type] = []
         self._load_config(config)
@@ -41,7 +42,7 @@ class WarpClient:
             self.info = config.get("info")
             for item in config.get("list"):
                 type = item["gacha_type"]
-                self.gacha_data[type].append(item)
+                self.gacha_data.setdefault(type, []).append(item)
 
     def detect_game_locale(self):
         list = []
@@ -227,6 +228,7 @@ class WarpClient:
             end_id = list[-1]['id']
 
     def fetch_data(self, api_domain, updated_query, type="normal"):
+        self.fetched = []
         for gtype in self.gacha_type:
             gacha_list = self.get_gacha_logs(api_domain, gtype, updated_query, type)
             if gacha_list is None:
@@ -234,7 +236,8 @@ class WarpClient:
             else:
                 if gacha_list == []:
                     continue
-                elif type == "normal":
+                self.fetched.extend(gacha_list)
+                if type == "normal":
                     self.gacha_data[gtype] += gacha_list
                 else:
                     last_id = gacha_list[0]['id']

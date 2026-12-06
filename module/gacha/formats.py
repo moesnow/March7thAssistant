@@ -7,6 +7,7 @@ def srgf_to_uigf_hkrpg(srgf: dict) -> dict:
 
     info = srgf["info"]
     raw_list = srgf["list"]
+    zone = info.get("region_time_zone")
 
     uigf = {
         "info": {
@@ -18,7 +19,7 @@ def srgf_to_uigf_hkrpg(srgf: dict) -> dict:
         "hkrpg": [
             {
                 "uid": info.get("uid"),
-                "timezone": int(info.get("region_time_zone", 0)),
+                "timezone": 0 if zone is None else int(zone),
                 "lang": info.get("lang", "zh-cn"),
                 "list": []
             }

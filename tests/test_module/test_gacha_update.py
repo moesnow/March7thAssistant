@@ -93,14 +93,19 @@ def test_updates_select_server_uid_incremental_full_and_switch(game):
 
 def test_update_keeps_saved_gaps_but_rejects_incomplete_game_rows(game, tmp_path):
     store, server = game
-    old = data((1, 2), "111")
-    old["list"][0].update(name=None, item_type=None, rank_type=None)
+    old = data((1, 2, 5), "111")
+    old["info"].update(lang="", region_time_zone=None)
+    old["list"][0].update(name=None, item_type=None, rank_type=None, time=None)
+    old["list"][2].update(gacha_type="future")
     store.directory.mkdir(parents=True, exist_ok=True)
     put(store.path("111"), old)
     server.fill([3, 2])
     result = update.update_records(store)
     assert result.success and result.added["11"] == 1
-    assert [(r["id"], r["rank_type"]) for r in store.read("111")["list"]] == [("1", ""), ("2", "4"), ("3", "4")]
+    saved = store.read("111")
+    assert saved["info"]["lang"] == "zh-cn" and saved["info"]["region_time_zone"] == 8
+    assert [(r["id"], r["gacha_type"], r["rank_type"]) for r in saved["list"]] == [
+        ("1", "11", ""), ("2", "11", "4"), ("3", "11", "4"), ("5", "future", "4")]
     excel = transfer.export_records(tmp_path / "gaps.xlsx", "excel", "111", store=store)
     book = load_workbook(excel, read_only=True)
     try:
@@ -112,6 +117,12 @@ def test_update_keeps_saved_gaps_but_rejects_incomplete_game_rows(game, tmp_path
     server.rows["11"][0]["name"] = ""
     failed = update.update_records(store)
     assert not failed.success and "(name, id=4)" in failed.reason
+    assert store.path("111").read_bytes() == before
+    # Full refresh also strictly validates game rows that overwrite existing IDs.
+    server.fill([3, 2])
+    server.rows["11"][1]["rank_type"] = "0"
+    failed_full = update.update_records(store, mode="full")
+    assert not failed_full.success
     assert store.path("111").read_bytes() == before
 
 

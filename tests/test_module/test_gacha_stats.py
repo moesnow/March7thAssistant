@@ -79,6 +79,10 @@ def test_filter_stars_names_days_and_order():
     assert [r.id for r in hits] == ["2", "1"]
     assert filter_details(rows, stars=[]) == []
     assert filter_details(rows, start="2026-11-04", end="2026-11-02") == []
+    timeless = pool_stats("11", [{"id": "1", "time": "", "name": "", "item_type": "", "rank_type": "5", "gacha_type": "11"}])
+    assert timeless.first_time is timeless.last_time is timeless.last_five_time is None
+    assert [r.id for r in filter_details(timeless.details)] == ["1"]
+    assert filter_details(timeless.details, end="2026-11-02") == []
 
 
 def test_ten_thousand_draws(capsys):

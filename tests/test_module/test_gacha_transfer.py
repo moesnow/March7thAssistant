@@ -52,36 +52,49 @@ def test_import_and_json_roundtrip(store, tmp_path, format):
 
 
 def test_import_file_without_optional_fields(store, tmp_path):
-    # UIGF v4 and SRGF only require the IDs, the pool and the time of each record.
-    account = data((1, 2), "111")
-    for record in account["list"]:
-        for key in ("name", "item_type", "rank_type"):
+    # Minimal UIGF v4 / SRGF files without optional record or metadata fields must import and export cleanly.
+    account = data((1, 2, 3), "111")
+    for record in account["list"][:2]:
+        for key in ("name", "item_type", "rank_type", "time"):
             del record[key]
-    source = put(tmp_path / "bare.json", {"info": {"version": "v4.1"}, "hkrpg": [
-        {"uid": "111", "timezone": 8, "lang": "zh-cn", "list": account["list"]}]})
+    account["list"][2].update(gacha_type="99", rank_type="0", time="invalid")
+    source = put(tmp_path / "bare.json", {"hkrpg": [
+        {"uid": "111", "timezone": None, "lang": None, "list": account["list"]}]})
     assert transfer.save_import(transfer.prepare_import(source, store=store), store=store) == ("111",)
+    saved = store.read("111")
+    assert saved["info"]["lang"] == "" and saved["info"]["region_time_zone"] is None
+    assert [r["gacha_type"] for r in saved["list"]] == ["11", "11", "99"]
     stats = load_summary("111", store=store).pools["11"]
     assert (stats.total, stats.unknown_count, stats.three_count, stats.five_pity) == (2, 2, 0, 2)
-    assert [(r.name, r.stars) for r in stats.details] == [("", 0), ("", 0)]
+    assert [(r.name, r.stars, r.time) for r in stats.details] == [("", 0, ""), ("", 0, "")]
+    exported_uigf = transfer.export_records(tmp_path / "out.json", "uigf", "111", store=store)
+    assert json.loads(exported_uigf.read_bytes())["hkrpg"][0]["timezone"] == 0
+    exported_excel = transfer.export_records(tmp_path / "out.xlsx", "excel", "111", store=store)
+    book = load_workbook(exported_excel, read_only=True)
+    try:
+        assert len(list(book.active.values)) == 3
+    finally:
+        book.close()
 
 
 @pytest.mark.parametrize("mode", ["merge", "replace"])
-@pytest.mark.parametrize("problem", ["input_conflict", "invalid_zone", "missing_field", "invalid_pool", "duplicate_uid", "file_changed"])
+@pytest.mark.parametrize("problem", ["missing_uid", "missing_id", "missing_pool", "uid_mismatch", "duplicate_uid", "file_changed"])
 def test_second_account_failure_writes_nothing(store, tmp_path, mode, problem):
     for uid in ("111", "222"):
         store.write(uid, data((1,), uid))
     first, second = data((2,), "111"), data((1, 2), "222")
-    if problem == "input_conflict":
-        second["list"].append(dict(second["list"][0], name="changed"))
-    elif problem == "invalid_zone":
-        second["info"]["region_time_zone"] = 99
-    elif problem == "missing_field":
-        del second["list"][0]["time"]
-    elif problem == "invalid_pool":
-        second["list"][0]["gacha_type"] = "15"
+    if problem == "missing_uid":
+        second["info"]["uid"] = ""
+    elif problem == "missing_id":
+        del second["list"][0]["id"]
+    elif problem == "missing_pool":
+        del second["list"][0]["gacha_type"]
     elif problem == "duplicate_uid":
         second["info"]["uid"] = "111"
-    source = put(tmp_path / "source.json", uigf(first, second))
+    payload = uigf(first, second)
+    if problem == "uid_mismatch":
+        payload["hkrpg"][1]["list"][0]["uid"] = "333"
+    source = put(tmp_path / "source.json", payload)
     if problem == "file_changed":
         plans = transfer.prepare_import(source, mode, store=store)
         put(store.path("222"), data((9,), "222"))
@@ -93,10 +106,8 @@ def test_second_account_failure_writes_nothing(store, tmp_path, mode, problem):
     assert {p: p.read_bytes() for p in store.directory.iterdir()} == before
 
 
-@pytest.mark.parametrize("difference,reason", [
-    ("record", "相同记录 ID"), ("lang", "语言或时区"), ("timezone", "语言或时区"),
-])
-def test_merge_rejects_but_replacement_backs_up_local_differences(store, tmp_path, difference, reason):
+@pytest.mark.parametrize("difference", ["record", "lang", "timezone"])
+def test_merge_keeps_local_values_and_replacement_backs_up_local_differences(store, tmp_path, difference):
     store.directory.mkdir(parents=True)
     target = store.path("222")
     # Formatting and BOM make a re-serialized copy distinguishable from the original.
@@ -105,6 +116,7 @@ def test_merge_rejects_but_replacement_backs_up_local_differences(store, tmp_pat
     incoming = data((1, 2), "222")
     if difference == "record":
         incoming["list"][0]["name"] = "新记录名称"
+        incoming["list"].append(dict(incoming["list"][1], name="文件内同ID不同名"))
     elif difference == "lang":
         incoming["info"]["lang"] = "en-us"
     else:
@@ -112,15 +124,23 @@ def test_merge_rejects_but_replacement_backs_up_local_differences(store, tmp_pat
     payload = uigf(data((3,), "111"), incoming)
     source = put(tmp_path / "two.json", payload)
 
-    with pytest.raises(transfer.WarpImportError, match=reason):
-        transfer.prepare_import(source, "merge", store=store)
-    assert list(store.directory.iterdir()) == [target] and target.read_bytes() == original
+    merge_plans = transfer.prepare_import(source, "merge", store=store)
+    assert transfer.save_import(merge_plans, store=store) == ("111", "222")
+    merged = store.read("222")
+    assert [r["id"] for r in merged["list"]] == ["1", "2", "9"]
+    assert merged["list"][0]["name"] == "三月七"
+    assert merged["info"]["lang"] == "zh-cn" and merged["info"]["region_time_zone"] == 8
+    merge_backup, = store.directory.glob("222.json.*.bak")
+    assert merge_backup.read_bytes() == original
+    merge_backup.unlink()
 
+    target.write_bytes(original)
     plans = transfer.prepare_import(source, "replace", store=store)
     assert target.read_bytes() == original
     assert transfer.save_import(plans, store=store) == ("111", "222")
     saved = store.read("222")
-    assert saved["list"] == payload["hkrpg"][1]["list"]
+    assert [r["id"] for r in saved["list"]] == ["1", "2"]
+    assert saved["list"][0]["name"] == ("新记录名称" if difference == "record" else "三月七")
     assert saved["info"]["lang"] == incoming["info"]["lang"]
     assert saved["info"]["region_time_zone"] == incoming["info"]["region_time_zone"]
     backup, = store.directory.glob("222.json.*.bak")
@@ -193,7 +213,7 @@ def test_excel_columns_counters_and_text(store, tmp_path):
 def test_old_split_conflict_cannot_resurrect_a_cleared_account(store):
     store.write("111", data(uid="111"))
     source = data(uid="111")
-    source["list"][0]["name"] = "conflict"
+    source["list"][0].pop("id")
     put(store.legacy_file, source)
     assert store.split_legacy()
     with pytest.raises(ValueError, match="尚未合并"):

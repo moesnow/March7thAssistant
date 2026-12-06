@@ -31,7 +31,7 @@ class Account:
     first_time: str | None
     last_time: str | None
     lang: str
-    timezone: int
+    timezone: int | None
 
 
 def updated_text(timestamp, now=None):
@@ -68,7 +68,7 @@ def _load(path, stamp):
     records = sorted(_index(data["list"]).values(), key=lambda r: int(r["id"]))
     data["list"] = records
     updated = _timestamp(info, stamp[0] / 1_000_000_000)
-    times = [r["time"] for r in records]
+    times = [r["time"] for r in records if r["time"]]
     account = Account(info["uid"], len(records), updated, min(times, default=None), max(times, default=None),
                       info["lang"], info["region_time_zone"])
     return account, data

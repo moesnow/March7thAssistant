@@ -22,12 +22,15 @@ def _accounts(raw):
     if not isinstance(raw, dict) or "hkrpg" not in raw:
         return [normalize(raw)]
     entries = raw["hkrpg"]
-    if not isinstance(raw.get("info"), dict) or not isinstance(entries, list) or not entries:
+    info = raw.get("info")
+    if info is None:
+        info = {}
+    if not isinstance(info, dict) or not isinstance(entries, list) or not entries:
         raise WarpImportError(tr("文件中没有可导入的星铁账号。"))
-    version = raw["info"].get("version")
-    if version is not None and str(version).lower().lstrip("v").split(".")[0] != "4":
+    version = info.get("version")
+    if version is not None and str(version).strip() and str(version).strip().lower().lstrip("v").split(".")[0] != "4":
         raise WarpImportError(tr("请选择 UIGF v4 格式的文件。"))
-    accounts = [normalize({"info": raw["info"], "hkrpg": [entry]}) for entry in entries]
+    accounts = [normalize({"info": info, "hkrpg": [entry]}) for entry in entries]
     if len({a["info"]["uid"] for a in accounts}) != len(accounts):
         raise WarpImportError(tr("导入文件中有重复的星铁 UID，请核对文件。"))
     return accounts

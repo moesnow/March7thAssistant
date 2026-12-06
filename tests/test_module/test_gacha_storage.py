@@ -62,9 +62,12 @@ def test_split_with_existing(tmp_path, conflict):
     target = store.path("111")
     original, raw = target.read_bytes(), old.read_bytes()
     page = load_summary(store=store)
-    if conflict == "none":
+    if conflict != "broken":
         assert not page.issues and not old.exists()
-        assert [r["id"] for r in store.read("111")["list"]] == ["1", "2", "3"]
+        saved = store.read("111")
+        assert [r["id"] for r in saved["list"]] == ["1", "2", "3"]
+        assert saved["list"][1]["name"] == "三月七"
+        assert saved["info"]["lang"] == "zh-cn" and saved["info"]["region_time_zone"] == 8
         assert {p.read_bytes() for p in store.directory.glob("*.bak")} == {original, raw}
     else:
         assert page.issues[0].path == old and page.issues[0].reason
