@@ -4896,7 +4896,7 @@ class CurrencyWars:
             if previous_titles is not None:
                 return None
             candidate = self._choice_option(f)
-            if candidate is not None or a820:
+            if candidate is not None:
                 return candidate
             blocked = self._blacklisted_investment_columns(f)
             for column in (1, 0, 2):
