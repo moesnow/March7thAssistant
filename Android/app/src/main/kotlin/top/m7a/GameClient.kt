@@ -9,7 +9,7 @@ enum class GameClient(val id: String, val packageName: String?, val cloud: Boole
     CN("cn", "com.miHoYo.hkrpg"),
     CLOUD("cloud", "com.miHoYo.cloudgames.hkrpg", cloud = true),
     BILIBILI("bilibili", "com.miHoYo.hkrpg.bilibili"),
-    GLOBAL("global", null);
+    GLOBAL("global", "com.HoYoverse.hkrpgoversea");
 
     val available: Boolean
         get() = packageName != null

@@ -352,7 +352,7 @@ def test_stop_arriving_during_game_exit_diagnostics_remains_a_user_stop(adb, s1,
     assert not any(request["cmd"] == "tap" for request in s1.requests)
 
 
-@pytest.mark.parametrize("client_name", ["cn", "cloud", "bilibili"])
+@pytest.mark.parametrize("client_name", ["cn", "cloud", "bilibili", "global"])
 def test_selected_android_app_owns_probe_launch_status_and_stop(adb, s1, monkeypatch, client_name):
     controller, fake = adb
     controller.cfg.adb_game_client = client_name
@@ -385,6 +385,8 @@ def test_selected_android_app_owns_probe_launch_status_and_stop(adb, s1, monkeyp
     ("cn", {"com.miHoYo.hkrpg.bilibili"}, False, ("bilibili",)),
     ("bilibili", {"com.miHoYo.hkrpg"}, False, ("cn",)),
     ("bilibili", {"com.miHoYo.hkrpg.bilibili"}, True, ()),
+    ("global", {"com.miHoYo.hkrpg"}, False, ("cn",)),
+    ("global", {"com.HoYoverse.hkrpgoversea"}, True, ()),
 ])
 def test_official_and_bilibili_installations_are_distinct(adb, client_name, installed, expected, others):
     controller, fake = adb
@@ -402,7 +404,7 @@ def test_official_and_bilibili_installations_are_distinct(adb, client_name, inst
         assert all(request["cmd"] != "launch" for request in fake.service.requests)
 
 
-@pytest.mark.parametrize("name", ["bili", "global", "unknown", 7, ["cn"]])
+@pytest.mark.parametrize("name", ["bili", "unknown", 7, ["cn"]])
 def test_unsupported_android_clients_are_rejected_before_service_launch(adb, s1, name):
     controller, _ = adb
     controller.cfg.adb_game_client = name
@@ -431,6 +433,7 @@ def test_cloud_app_checks_the_selected_package_and_service_capability(adb, s1):
     ("cloud", "com.mihoyo.cloudgame.main.MiHoYoCloudMainActivity"),
     ("cloud", "com.mihoyo.gamecloud.playcenter.main.MainActivity"),
     ("bilibili", "com.mihoyo.combosdk.ComboSDKActivity"),
+    ("global", "com.mihoyo.combosdk.ComboSDKActivity"),
 ])
 def test_android_emulator_focus_accepts_selected_app_and_rejects_other_windows(adb, s1, client_name, activity):
     controller, fake = adb

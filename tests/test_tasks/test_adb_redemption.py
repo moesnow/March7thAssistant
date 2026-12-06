@@ -214,6 +214,16 @@ def test_adb_automatic_fetch_uses_cn_server_and_leaves_unknown_codes_for_next_ti
     assert cfg.already_used_codes == ["CODE1"]
 
 
+def test_adb_global_client_fetches_global_server_codes(monkeypatch):
+    cfg, _, _, _ = install(monkeypatch, "adb", ["兑换成功"])
+    cfg.adb_game_client = "global"
+    fetch = Mock(return_value=["GLOBAL1"])
+    monkeypatch.setattr(redemption, "valid_codes_for_server", fetch)
+    assert redemption.Redemption.get() is True
+    fetch.assert_called_once_with("global")
+    assert cfg.already_used_codes == ["GLOBAL1"]
+
+
 def test_adb_catalog_opens_manual_and_automatic_redemption():
     from module.content_samples import SampleConfig
     cfg = SampleConfig()

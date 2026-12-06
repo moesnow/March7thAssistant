@@ -272,8 +272,12 @@ class Redemption:
         """尝试从本地或远程加载有效的兑换码，并兑换它们。"""
         log.hr("获取最新兑换码", 0)
 
-        # 如果云游戏启用，默认使用国服
-        if get_control_backend(cfg) in ("cloud", "adb"):
+        backend = get_control_backend(cfg)
+        if backend == "adb":
+            from module.game_clients import DEFAULT_GAME_CLIENT, find_game_client
+            client = find_game_client(getattr(cfg, "adb_game_client", None) or DEFAULT_GAME_CLIENT)
+            server = client.server if client is not None else "cn"
+        elif backend == "cloud":
             server = 'cn'
         elif sys.platform == 'win32':
             from utils.registry.star_rail_setting import get_server_by_registry

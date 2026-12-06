@@ -650,6 +650,7 @@
     <string name="client_bilibili">B 服</string>
     <string name="client_bilibili_detail">《崩坏：星穹铁道》B 服客户端</string>
     <string name="client_global">国际服</string>
+    <string name="client_global_detail">《崩坏：星穹铁道》国际服客户端</string>
     <string name="client_unsupported">暂不支持</string>
     <string name="client_installed">已安装</string>
     <string name="client_not_installed">手机上没有找到</string>
