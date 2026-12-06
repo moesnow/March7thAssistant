@@ -299,7 +299,8 @@ class Screen(metaclass=SingletonMeta):
                         delay = min(delay, max(0, deadline - time.monotonic()))
                     time.sleep(delay)
 
-        if get_control_backend(cfg) == "adb":
+        # autotry=False 仅作只读探测（例如启动等待或恢复前检查），不应提前输出错误日志。
+        if not autotry or get_control_backend(cfg) == "adb":
             self.logger.debug("当前界面：未知")
         else:
             self.logger.error("当前界面：未知")

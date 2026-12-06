@@ -97,21 +97,47 @@ def test_main_to_menu_does_not_replace_the_frame_while_detection_workers_are_mat
     assert frames_during_matching == [False, False]
 
 
-@pytest.mark.parametrize("backend, profile, level", [
-    ("adb", "touch_720", "debug"),
-    ("local", "pc_1080", "error"),
-    ("cloud", "pc_1080", "error"),
+@pytest.mark.parametrize("backend, profile", [
+    ("adb", "touch_720"),
+    ("local", "pc_1080"),
+    ("cloud", "pc_1080"),
 ])
-def test_unknown_screen_uses_debug_only_for_adb(detection, backend, profile, level):
+def test_read_only_unknown_screen_uses_debug_for_all_backends(detection, backend, profile):
     screen, auto, config = detection
     config.control_backend, config.ui_profile = backend, profile
     screen._find_screen_image = Mock(return_value=False)
     screen._matches_text_fallback = Mock(return_value=False)
     auto.take_screenshot = Mock()
     assert screen.get_current_screen(autotry=False) is False
+    screen.logger.debug.assert_any_call("当前界面：未知")
+    screen.logger.error.assert_not_called()
+    with pytest.raises(RuntimeError, match="无法识别当前游戏界面"):
+        screen.ensure_current_screen_is_clean(autotry=False)
+    screen.logger.error.assert_any_call("无法识别当前游戏界面")
+
+
+@pytest.mark.parametrize("backend, profile, level", [
+    ("adb", "touch_720", "debug"),
+    ("local", "pc_1080", "error"),
+    ("cloud", "pc_1080", "error"),
+])
+def test_autotry_unknown_screen_logs_error_only_after_recovery_for_desktop(detection, backend, profile, level):
+    screen, auto, config = detection
+    config.control_backend, config.ui_profile = backend, profile
+    screen._find_screen_image = Mock(return_value=False)
+    screen._matches_text_fallback = Mock(return_value=False)
+    auto.take_screenshot = Mock()
+    auto.perform_ocr = Mock()
+    auto.ocr_result = []
+    auto.find_element = Mock(return_value=None)
+    auto.press_key = Mock()
+    assert screen.get_current_screen(autotry=True, max_retries=1) is False
     getattr(screen.logger, level).assert_any_call("当前界面：未知")
     if backend == "adb":
         screen.logger.error.assert_not_called()
-        with pytest.raises(RuntimeError, match="无法识别当前游戏界面"):
-            screen.ensure_current_screen_is_clean(autotry=False)
-        screen.logger.error.assert_called_with("无法识别当前游戏界面")
+        screen.logger.warning.assert_not_called()
+    else:
+        events = [(call.args[0], call[0]) for call in screen.logger.mock_calls if call[0] in ("warning", "error")]
+        warning_idx = events.index(("未识别出任何界面，请确保游戏画面干净，按ESC后重试", "warning"))
+        error_idx = events.index(("当前界面：未知", "error"))
+        assert warning_idx < error_idx

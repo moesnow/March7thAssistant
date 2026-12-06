@@ -798,3 +798,79 @@ def test_epic_failure_restores_graphics_without_replaying(startup):
     game.restore_temporary_graphics.assert_called_once()
     controller.start_game_process.assert_called_once()
     controller.stop_game.assert_not_called()
+
+
+@pytest.mark.parametrize("has_probe", [False, True])
+def test_startup_unknown_screen_recovery_does_not_emit_error_or_pollute_run_session(startup, monkeypatch, has_probe):
+    import importlib
+    import logging
+    import psutil
+    from module.screen.screen import Screen
+    from utils.runs import RunSession
+
+    game, controller, cfg = startup
+    controller.switch_to_game.return_value = True
+    controller.is_game_running.return_value = True
+    screen_module = importlib.import_module("module.screen.screen")
+    monkeypatch.setattr(screen_module, "cfg", cfg)
+    monkeypatch.setattr(screen_module, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=4 * 1024**3))
+
+    session = RunSession({"run_id": "20261206-074309-abcd"})
+    records = []
+
+    class _RecordHandler(logging.Handler):
+        def emit(self, record):
+            records.append((record.levelno, record.getMessage()))
+
+    logger = logging.Logger(f"startup-unknown-screen-{has_probe}")
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(session.error_log_handler())
+    logger.addHandler(_RecordHandler())
+
+    recovered = False
+
+    def press_key(key):
+        nonlocal recovered
+        if key == "esc":
+            recovered = True
+
+    startup_auto = SimpleNamespace(
+        input_handler=SimpleNamespace(is_background=False),
+        take_screenshot=Mock(),
+        find_element=Mock(return_value=None),
+        perform_ocr=Mock(),
+        ocr_result=[],
+        press_key=Mock(side_effect=press_key),
+        press_mouse=Mock(),
+    )
+    monkeypatch.setattr(game, "auto", startup_auto)
+    monkeypatch.setattr(screen_module, "auto", startup_auto)
+    monkeypatch.setattr(game, "log", logger)
+
+    real_screen = object.__new__(Screen)
+    real_screen.__init__("assets/config/screens.json", logger)
+    real_screen.screen_map = {"main": real_screen.screen_map["main"]}
+    probes = 0
+
+    def match_screen(*_args, **_kwargs):
+        nonlocal probes
+        probes += 1
+        return 0.99 if (recovered or (has_probe and probes >= 2)) else None
+
+    real_screen._find_screen_image = Mock(side_effect=match_screen)
+    real_screen._matches_text_fallback = Mock(return_value=False)
+    monkeypatch.setattr(game, "screen", real_screen)
+    game.wait_until.side_effect = lambda condition, timeout: condition() or condition()
+
+    game.start_game(screen_ready=(lambda: False) if has_probe else None)
+
+    assert session.last_error is None
+    assert not [msg for level, msg in records if level >= logging.ERROR]
+    assert (logging.DEBUG, "当前界面：未知") in records
+    if has_probe:
+        assert not [msg for level, msg in records if level >= logging.WARNING]
+        startup_auto.press_key.assert_not_called()
+    else:
+        assert (logging.WARNING, "未识别出任何界面，请确保游戏画面干净，按ESC后重试") in records
+        startup_auto.press_key.assert_called_once_with("esc")
