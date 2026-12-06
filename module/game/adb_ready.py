@@ -17,6 +17,7 @@ from utils.pause import RunStopRequested, pause_ctl
 
 _TEMPLATES = {
     "click_enter": (540, 620, 740, 705),
+    "start_game": (540, 480, 740, 550),
     "monthly_card_claim": (671, 307, 794, 508),
     "monthly_card_reward": (587, 298, 693, 417),
     "monthly_card_prompt": (548, 663, 733, 710),
@@ -206,6 +207,8 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
             point = None
             if time.monotonic() >= next_enter:
                 point = _match(image, "click_enter", templates["click_enter"])
+                if point is None:
+                    point = _match(image, "start_game", templates["start_game"])
                 enter_watch.observe_frame(point is not None)
             if point is not None:
                 if cloud:

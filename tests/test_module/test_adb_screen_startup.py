@@ -86,8 +86,9 @@ def startup_game(monkeypatch):
                 return image
             if game.state == "main":
                 image.paste(Image.fromarray(blurred_main[:, :, ::-1]), (15, 50))
-            elif game.state in ("title", "menu", "dropdown", "redemption"):
+            elif game.state in ("start_game", "title", "menu", "dropdown", "redemption"):
                 asset, point = {
+                    "start_game": ("start_game", (570, 505)),
                     "title": ("click_enter", (590, 650)), "menu": ("menu", (1120, 70)),
                     "dropdown": ("menu", (1120, 70)), "redemption": ("redemption", (600, 210)),
                 }[game.state]
@@ -114,7 +115,10 @@ def startup_game(monkeypatch):
             if not begin_input_dispatch(game.now):
                 return False
             game.inputs.append((game.state, (x, y)))
-            if game.state == "title":
+            if game.state == "start_game":
+                assert 570 <= x <= 730 and 505 <= y <= 545
+                game.state = "title"
+            elif game.state == "title":
                 assert 590 <= x <= 690 and 650 <= y <= 680
                 game.state, game.ready_at = "loading", game.now + 0.7
             elif game.state == "main":
@@ -153,6 +157,35 @@ def startup_game(monkeypatch):
         return game
 
     return build
+
+
+@pytest.mark.parametrize("fault", [None, "first_blank", "lost_ack", "stop", "deadline"])
+def test_native_start_game_page_continues_through_title_to_main(startup_game, fault):
+    game = startup_game(state="start_game", cloud_client=False)
+    if fault == "first_blank":
+        game.blank_frames = 1
+    elif fault == "lost_ack":
+        tap = game.controller.get_input_handler().mouse_click
+
+        def lost_ack(x, y):
+            page = game.state
+            return tap(x, y) and page != "start_game"
+
+        game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=lost_ack)
+    elif fault == "stop":
+        game.on_capture = lambda: setattr(game, "stopped", True)
+    elif fault == "deadline":
+        game.on_capture = lambda: setattr(game, "now", game.now + 10)
+
+    if fault in ("stop", "deadline"):
+        with pytest.raises(RunStopRequested if fault == "stop" else AdbError):
+            game.startup.wait_for_game(game.controller, 8)
+        assert game.inputs == []
+        return
+
+    ready = game.startup.wait_for_game(game.controller, 8)
+    assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
+    assert [page for page, _ in game.inputs] == ["start_game", "title"]
 
 
 @pytest.mark.parametrize("fault", [None, "first_blank", "navigation_blank", "delayed_menu", "lost_menu_ack"])
