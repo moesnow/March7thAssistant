@@ -5436,9 +5436,9 @@ msgid "请在“设置”→“程序”中配置"
 msgstr "Please configure in 'Settings' → 'Program'"
 
 #: app/tools/check_update.py:238
-msgid "请在“设置 → 关于 → 更新源”中选择 Mirror酱 并填写有效 CDK"
+msgid "请在“设置 → 更新 → 更新源”中选择 Mirror酱 并填写有效 CDK"
 msgstr ""
-"Please go to Settings → About → Update Source, select Mirror and enter a "
+"Please go to Settings → Updates → Update Source, select Mirror and enter a "
 "valid CDK"
 
 #: app/tools_interface.py:208

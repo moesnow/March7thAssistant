@@ -5296,8 +5296,8 @@ msgid "请在“设置”→“程序”中配置"
 msgstr "請在「設定」→「程式」中設定"
 
 #: app/tools/check_update.py:238
-msgid "请在“设置 → 关于 → 更新源”中选择 Mirror酱 并填写有效 CDK"
-msgstr "請在「設置 → 關於 → 更新源」中選擇 Mirror醬 並填寫有效 CDK"
+msgid "请在“设置 → 更新 → 更新源”中选择 Mirror酱 并填写有效 CDK"
+msgstr "請在「設定 → 更新 → 更新來源」中選擇 Mirror醬 並填寫有效 CDK"
 
 #: app/tools_interface.py:208
 msgid "请在“设置”→“程序”中配置正确的游戏路径"
