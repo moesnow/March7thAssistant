@@ -3577,7 +3577,7 @@ msgid "尚未配置 Mirror酱 更新源 (╥╯﹏╰╥)"
 msgstr ""
 
 #: app/tools/check_update.py:238
-msgid "请在“设置 → 关于 → 更新源”中选择 Mirror酱 并填写有效 CDK"
+msgid "请在“设置 → 更新 → 更新源”中选择 Mirror酱 并填写有效 CDK"
 msgstr ""
 
 #: app/tools/check_update.py:272
