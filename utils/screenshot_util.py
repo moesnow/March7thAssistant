@@ -32,7 +32,7 @@ def save_error_screenshot(logger, *, propagate_errors=()):
             os.makedirs(screenshot_dir)
 
         # 生成带时间戳的文件名
-        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")
         filename = f"error_{timestamp}.png"
         filepath = os.path.join(screenshot_dir, filename)
 
@@ -46,6 +46,8 @@ def save_error_screenshot(logger, *, propagate_errors=()):
             auto.take_screenshot()
         if auto.screenshot is not None:
             auto.screenshot.save(filepath)
+            from utils.runs import register_failure_screenshot
+            register_failure_screenshot(filepath)
             logger.info(f"错误截图已保存: {filepath}")
             logger.info(f"当前软件版本: {cfg.version}")
             logger.info("反馈问题时请附上此截图以协助诊断")

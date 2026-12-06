@@ -559,7 +559,8 @@ def run_main_actions(no_run_immediately=False):
         main_start_time = time.time()
         with _game_connection("main"):
             try:
-                publish_progress(phase="prepare", current_step=None, steps=[], login_required=None)
+                publish_progress(phase="prepare", current_step=None, steps=[], login_required=None,
+                                 screenshot=None, screenshot_step=None)
                 version.start()
                 publish_progress(phase="launch")
                 game.start()
@@ -576,6 +577,10 @@ def run_main_actions(no_run_immediately=False):
                 telemetry.track_task_complete("main", success is not False, time.time() - main_start_time)
                 if success is False:
                     if effective_after_finish(cfg.after_finish) == "Loop" and not is_gui_started():
+                        run_session.update_record(last_failed_round={
+                            "error": run_session.last_error, "screenshot": run_session.record.get("screenshot"),
+                            "screenshot_step": run_session.record.get("screenshot_step"),
+                        })
                         game.after_finish_is_loop()
                         continue
                     notif.flush_batch()
