@@ -932,7 +932,17 @@ def emulator_screencap(adb, monkeypatch):
     return controller, adb_output
 
 
-def test_adb_check_uses_display_zero_physical_id_after_move_back(emulator_screencap, s1, monkeypatch, isolated_layout):
+def test_auto_selected_device_serial_is_not_printed_in_error(adb):
+    controller, fake = adb
+    controller.cfg.adb_serial = None
+    fake.devices_found = [transport.AdbDevice("PrivateUsb123", "unauthorized", "Test")]
+    with pytest.raises(transport.AdbError) as error:
+        transport._probe_environment(fake, controller.cfg)
+    assert error.value.code == "device_not_ready"
+    assert "PrivateUsb123" not in str(error.value) and "unauthorized" in str(error.value)
+
+
+def test_adb_check_uses_display_zero_physical_id_after_move_back(emulator_screencap, s1, monkeypatch, isolated_layout, capsys):
     controller, adb_output = emulator_screencap
     primary_id = "4619827259835644673"
     explicit_capture = (*_SCREEN_CAP, "-d", primary_id)
@@ -987,6 +997,7 @@ def test_adb_check_uses_display_zero_physical_id_after_move_back(emulator_screen
         monkeypatch.setattr(module, "auto", auto)
         monkeypatch.setattr(module, "screen", screen)
     assert adb_check.run(controller) is True
+    assert controller.cfg.adb_serial not in capsys.readouterr().out
     assert [call.args[0] for call in adb_output.call_args_list] == [_SCREEN_CAP, _DISPLAY_LIST] + [explicit_capture] * 3
     touch_targets = [request["display_id"] for request in s1.requests if request["cmd"] == "tap"]
     assert touch_targets == [0]

@@ -8366,8 +8366,11 @@ msgid "导出排查包"
 msgstr "Export diagnostic bundle"
 
 #: app/data_settings.py:70
-msgid "隐藏 Token、密码、Cookie 和推送密钥后，导出设置和最近一次运行的日志，可以直接发到群里或 Issue"
-msgstr "Export settings and the latest run log with tokens, passwords, cookies and notification keys masked for sharing in a group or issue."
+msgid "导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"
+msgstr "Export redacted settings, logs for the latest run and last failure, the failure record and screenshot, and crash, configuration and Desktop Twin logs. Check the screenshot before sharing."
+
+msgid "正在导出…"
+msgstr "Exporting…"
 
 #: app/data_settings.py:37
 msgid "截图"
