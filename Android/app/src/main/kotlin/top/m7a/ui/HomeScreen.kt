@@ -88,6 +88,7 @@ import top.m7a.ServiceState
 import top.m7a.StepResult
 import top.m7a.StepStatus
 import top.m7a.TaskPhase
+import top.m7a.withGameClient
 import top.m7a.TaskState
 import top.m7a.idle
 import top.m7a.plannedSteps
@@ -688,7 +689,7 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                 ErrorFix.SETTINGS -> TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
                 ErrorFix.SWITCH_CLIENT -> state.installedClients.firstOrNull { it != state.config.gameClient && it.available }?.let { other ->
                     TextButton({
-                        actions.updateConfig(state.config.copy(gameClient = other))
+                        actions.updateConfig(state.config.withGameClient(other))
                         actions.start()
                     }) { Text(tr(R.string.switch_client_start, tr(other.label))) }
                 }

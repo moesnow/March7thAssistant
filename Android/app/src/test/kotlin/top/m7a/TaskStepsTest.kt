@@ -219,6 +219,16 @@ class TaskStepsTest {
         assertEquals(config.powerPlan, updated.powerPlan)
         // 没交回兑换码时只换体力计划。
         assertEquals(config.copy(powerPlan = emptyList()), config.withProgress(TaskProgress(emptyList(), null, null)))
+
+        // 国际服进度里的 global:<code > 同样会移出待兑换列表。
+        val globalConfig = TaskConfig(
+            gameClient = GameClient.GLOBAL,
+            redemptionCodes = listOf("STARRAILGIFT", "KEEPME"),
+        )
+        val globalUpdated = globalConfig.withProgress(
+            TaskProgress(null, null, null, listOf("global:STARRAILGIFT")),
+        )
+        assertEquals(listOf("KEEPME"), globalUpdated.redemptionCodes)
     }
 
     @Test

@@ -325,6 +325,10 @@ class TaskModelTest {
             listOf("SHARED", "GLOBALNEW"),
             globalConfig.withFetchedCodes(listOf("SHARED", "GLOBALUSED", "GLOBALNEW")).redemptionCodes,
         )
+
+        val cnWithCodes = TaskConfig(gameClient = GameClient.CN, redemptionCodes = listOf("SR8888"))
+        assertEquals(listOf("SR8888"), cnWithCodes.withGameClient(GameClient.BILIBILI).redemptionCodes)
+        assertEquals(emptyList<String>(), cnWithCodes.withGameClient(GameClient.GLOBAL).redemptionCodes)
     }
 
     @Test
