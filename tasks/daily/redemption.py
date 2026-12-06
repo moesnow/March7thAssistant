@@ -266,8 +266,44 @@ def valid_codes_for_server(server: str, now: Optional[datetime.datetime] = None)
     return res
 
 
-def _used_code_key(code: str, server: str) -> str:
-    return f"global:{code}" if server == "global" else code
+GLOBAL_USED_CODE_PREFIX = "global:"
+
+
+def used_code_key(code: str, server: str) -> str:
+    return f"{GLOBAL_USED_CODE_PREFIX}{code}" if server == "global" else code
+
+
+_used_code_key = used_code_key
+
+
+def used_codes_for_server(used: List[str], server: Optional[str]) -> List[str]:
+    """提取指定服务器对应的已使用兑换码，展示时隐藏内部 global: 前缀。"""
+    if server == "global":
+        return [
+            entry[len(GLOBAL_USED_CODE_PREFIX):]
+            for entry in used
+            if isinstance(entry, str) and entry.startswith(GLOBAL_USED_CODE_PREFIX)
+            and entry[len(GLOBAL_USED_CODE_PREFIX):]
+        ]
+    if server == "cn":
+        return [
+            entry for entry in used
+            if isinstance(entry, str) and not entry.startswith(GLOBAL_USED_CODE_PREFIX)
+        ]
+    return [
+        entry[len(GLOBAL_USED_CODE_PREFIX):] if entry.startswith(GLOBAL_USED_CODE_PREFIX) else entry
+        for entry in used
+        if isinstance(entry, str)
+    ]
+
+
+def clear_used_codes_for_server(used: List[str], server: Optional[str]) -> List[str]:
+    """仅清空指定服务器的已使用兑换码，保留另一服务器的记录。"""
+    if server == "global":
+        return [entry for entry in used if isinstance(entry, str) and not entry.startswith(GLOBAL_USED_CODE_PREFIX)]
+    if server == "cn":
+        return [entry for entry in used if isinstance(entry, str) and entry.startswith(GLOBAL_USED_CODE_PREFIX)]
+    return []
 
 
 def _resolve_redemption_server() -> str | None:
@@ -320,7 +356,7 @@ class Redemption:
         completed = Redemption.start(codes=codes, send_notification=True)
         # 已使用、已过期等明确结果也会记录在已处理列表。超时或无法操作的兑换码留待下次。
         handled = set(getattr(cfg, "already_used_codes", None) or ())
-        return completed and handled.issuperset(_used_code_key(code, server) for code in codes)
+        return completed and handled.issuperset(used_code_key(code, server) for code in codes)
 
     @staticmethod
     def start(codes: Optional[List[str]] = None, send_notification: bool = False, on_summary=None) -> bool:

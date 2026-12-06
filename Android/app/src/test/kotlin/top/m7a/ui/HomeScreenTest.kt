@@ -1,13 +1,19 @@
 package top.m7a.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.m7a.CloudStage
+import top.m7a.GameClient
 import top.m7a.GameState
 import top.m7a.R
+import top.m7a.TaskConfig
+import top.m7a.TaskId
 import top.m7a.TaskPhase
 import top.m7a.TaskState
+import top.m7a.withUpdatedConfig
 
 class HomeScreenTest {
     @Test
@@ -85,5 +91,57 @@ class HomeScreenTest {
             listOf(R.string.home_startup_unresponsive_notice),
             startupInputUnresponsiveNoticeParts(honor = false, oplusShizuku = false, miuiShizuku = false),
         )
+    }
+
+    @Test
+    fun clientSwitchAvoidsEmptyStartWhenCrossServerRedeemClearsCodes() {
+        val crossRedeem = TaskState(
+            task = TaskId.REDEEM,
+            config = TaskConfig(gameClient = GameClient.CN, redemptionCodes = listOf("SR8888")),
+            installedClients = setOf(GameClient.GLOBAL),
+        )
+        val crossPlan = checkNotNull(clientSwitchPlan(crossRedeem, today = 1))
+        assertEquals(GameClient.GLOBAL, crossPlan.target)
+        assertEquals(emptyList<String>(), crossPlan.config.redemptionCodes)
+        assertFalse(crossPlan.startImmediately)
+
+        // 同服切换（官服 -> B 服）保留兑换码，可以直接开始。
+        val sameServerRedeem = crossRedeem.copy(installedClients = setOf(GameClient.BILIBILI))
+        val sameServerPlan = checkNotNull(clientSwitchPlan(sameServerRedeem, today = 1))
+        assertEquals(GameClient.BILIBILI, sameServerPlan.target)
+        assertEquals(listOf("SR8888"), sameServerPlan.config.redemptionCodes)
+        assertTrue(sameServerPlan.startImmediately)
+
+        // 非兑换码任务跨服切换仍可直接开始。
+        val routineCross = crossRedeem.copy(task = TaskId.ROUTINE)
+        val routinePlan = checkNotNull(clientSwitchPlan(routineCross, today = 1))
+        assertEquals(GameClient.GLOBAL, routinePlan.target)
+        assertEquals(emptyList<String>(), routinePlan.config.redemptionCodes)
+        assertTrue(routinePlan.startImmediately)
+
+        assertNull(clientSwitchPlan(crossRedeem.copy(installedClients = setOf(GameClient.CN)), today = 1))
+    }
+
+    @Test
+    fun updatingToAnInstalledClientClearsStaleMissingClientError() {
+        val otherError = TaskState(
+            phase = TaskPhase.FAILED,
+            errorCode = "game_client_other",
+            config = TaskConfig(gameClient = GameClient.CN),
+            installedClients = setOf(GameClient.GLOBAL),
+        )
+        val switched = otherError.withUpdatedConfig(otherError.config.copy(gameClient = GameClient.GLOBAL))
+        assertEquals(TaskPhase.IDLE, switched.phase)
+        assertNull(switched.errorCode)
+
+        // 切到仍未安装的客户端，或其他类型错误，不误清错误状态。
+        val stillMissing = otherError.withUpdatedConfig(otherError.config.copy(gameClient = GameClient.BILIBILI))
+        assertEquals(TaskPhase.FAILED, stillMissing.phase)
+        assertEquals("game_client_other", stillMissing.errorCode)
+
+        val unrelated = otherError.copy(errorCode = "task_failed")
+        val afterUnrelated = unrelated.withUpdatedConfig(unrelated.config.copy(gameClient = GameClient.GLOBAL))
+        assertEquals(TaskPhase.FAILED, afterUnrelated.phase)
+        assertEquals("task_failed", afterUnrelated.errorCode)
     }
 }

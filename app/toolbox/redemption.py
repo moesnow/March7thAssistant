@@ -84,12 +84,16 @@ class RedemptionCodeCard(ToolCard):
         # 旧弹窗关闭后，迟到的结果不能覆盖新弹窗中正在编辑的内容。
         if self._fetch_job is None or self.sender() is not self._fetch_job.signals:
             return
+        job = self._fetch_job
         self._fetch_job = None
         mb = self.message_box
         mb.fetchButton.setEnabled(True)
+        current_server = self._server_silently()
+        if current_server is not None and current_server != job.server:
+            return
+        from tasks.daily.redemption import used_code_key
         used = set(cfg.get_value("already_used_codes") or [])
-        server = self._get_server()
-        codes = [code for code in codes if (f"global:{code}" if server == "global" else code) not in used]
+        codes = [code for code in codes if used_code_key(code, job.server) not in used]
         if err:
             self._info_warning(tr('获取最新兑换码失败'), err, mb)
         elif not codes:
@@ -105,7 +109,8 @@ class RedemptionCodeCard(ToolCard):
     # ===================== 已使用兑换码 =====================
 
     def _show_used(self):
-        used = cfg.get_value('already_used_codes') or []
+        from tasks.daily.redemption import used_codes_for_server
+        used = used_codes_for_server(cfg.get_value('already_used_codes') or [], self._server_silently())
         if not used:
             self._info_warning(tr('暂无已使用兑换码'), '', self.message_box)
             return
@@ -135,7 +140,9 @@ class RedemptionCodeCard(ToolCard):
         add_mascot(confirm, Mascot.BOX)
 
         if confirm.exec():
-            cfg.set_value('already_used_codes', [])
+            from tasks.daily.redemption import clear_used_codes_for_server
+            remaining = clear_used_codes_for_server(cfg.get_value('already_used_codes') or [], self._server_silently())
+            cfg.set_value('already_used_codes', remaining)
             self._info_success('', tr('已清空已使用兑换码'), self.message_box)
         confirm.deleteLater()
 
@@ -161,7 +168,16 @@ class RedemptionCodeCard(ToolCard):
 
     # ===================== 工具方法 =====================
 
+    def _server_silently(self):
+        previous = getattr(self, "_warn_server_error", True)
+        self._warn_server_error = False
+        try:
+            return self._get_server()
+        finally:
+            self._warn_server_error = previous
+
     def _get_server(self):
+        warn = getattr(self, "_warn_server_error", True)
         try:
             backend = get_control_backend(cfg)
             if backend == "adb":
@@ -172,7 +188,7 @@ class RedemptionCodeCard(ToolCard):
             if sys.platform == 'win32':
                 from utils.registry.star_rail_setting import get_server_by_registry
                 server = get_server_by_registry()
-                if not server:
+                if not server and warn:
                     self._info_warning(
                         tr('无法判断服务器类型'),
                         tr('无法获取最新兑换码'),
@@ -182,7 +198,8 @@ class RedemptionCodeCard(ToolCard):
                 server = 'cn'  # 云游戏默认国服
             return server
         except Exception as e:
-            self._info_warning(tr('获取服务器信息失败'), str(e), self.message_box)
+            if warn:
+                self._info_warning(tr('获取服务器信息失败'), str(e), self.message_box)
             return None
 
     def _info_warning(self, title, content, parent):

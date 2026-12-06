@@ -567,6 +567,7 @@ def test_redemption_keeps_confirmed_success_when_mail_fails(monkeypatch):
     monkeypatch.setattr(redemption, "get_game_controller", Mock())
     monkeypatch.setattr(redemption, "screen", Mock())
     monkeypatch.setattr(redemption, "time", SimpleNamespace(sleep=Mock()))
+    monkeypatch.setattr(redemption, "_resolve_redemption_server", lambda: "cn")
     monkeypatch.setattr("tasks.reward.start_specific", Mock(side_effect=receipt.RewardError("邮件待领取")))
 
     assert redemption.Redemption.start(codes=["TEST_REDEMPTION"])

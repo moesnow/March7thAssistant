@@ -79,6 +79,19 @@ data class TaskState(
 internal fun shouldReportDeviceDiagnostic(disconnectReported: Boolean, closeFailed: Boolean, taskResult: String): Boolean =
     disconnectReported || closeFailed || taskResult == "device_asleep"
 
+/** 更新配置时，若原先因客户端未安装失败且新选客户端已安装，清除过时的客户端错误状态。 */
+internal fun TaskState.withUpdatedConfig(config: TaskConfig): TaskState {
+    val resolvedMissingClient = phase == TaskPhase.FAILED &&
+        errorCode in setOf("game_not_installed", "game_client_other") &&
+        config.gameClient != this.config.gameClient &&
+        config.gameClient in installedClients
+    return if (resolvedMissingClient) {
+        copy(config = config, phase = TaskPhase.IDLE, errorCode = null)
+    } else {
+        copy(config = config)
+    }
+}
+
 internal class TaskCleanup(private val onUnconfirmed: (Throwable) -> Unit) {
     var confirmed = true
         private set
@@ -268,7 +281,7 @@ class TaskController private constructor(private val context: Context) {
     fun updateConfig(config: TaskConfig): Boolean {
         if (state.value.busy || !config.isValid) return false
         prefs.edit().putString(KEY_CONFIG, config.encode()).apply()
-        stateData.update { it.copy(config = config) }
+        stateData.update { it.withUpdatedConfig(config) }
         return true
     }
 

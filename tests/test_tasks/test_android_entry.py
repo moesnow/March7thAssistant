@@ -189,10 +189,12 @@ def test_game_clients_match_the_app_and_its_manifest():
     from module.game_clients import GAME_CLIENTS
 
     source = (ROOT / "Android" / "app" / "src" / "main" / "kotlin" / "top" / "m7a" / "GameClient.kt").read_text(encoding="utf-8")
-    entries = re.findall(r'^\s+[A-Z]+\("(\w+)", (null|"[^"]*")(, cloud = true)?\)', source, re.M)
-    app = {name: (None if package == "null" else package.strip('"'), bool(cloud)) for name, package, cloud in entries}
+    entries = re.findall(r'^\s+([A-Z]+)\("(\w+)", (null|"[^"]*")(, cloud = true)?\)', source, re.M)
+    app = {name: (None if package == "null" else package.strip('"'), bool(cloud)) for _, name, package, cloud in entries}
     assert app == {client.id: (client.package, client.cloud) for client in GAME_CLIENTS}
     assert all(client.available == (client.package is not None) for client in GAME_CLIENTS)
+    global_enums = {enum_name for enum_name, name, _, _ in entries if name in {c.id for c in GAME_CLIENTS if c.server == "global"}}
+    assert global_enums == {"GLOBAL"} and "if (this == GLOBAL) \"global\" else \"cn\"" in source
     manifest = (ROOT / "Android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
     for client in GAME_CLIENTS:
         if client.package:

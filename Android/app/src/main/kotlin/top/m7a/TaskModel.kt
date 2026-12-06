@@ -203,8 +203,28 @@ fun parseRedemptionCodes(text: String): List<String> = text.split(CODE_SEPARATOR
 fun parseUsedCodes(value: Any?): List<String>? = (value as? List<*>)
     ?.filterIsInstance<String>()?.filter { it.isNotBlank() }?.distinct()?.takeLast(TaskConfig.MAX_USED_CODES)
 
+internal const val GLOBAL_USED_CODE_PREFIX = "global:"
+
 internal fun usedCodeKey(code: String, server: String): String =
-    if (server == "global") "global:$code" else code
+    if (server == "global") "$GLOBAL_USED_CODE_PREFIX$code" else code
+
+/** 当前客户端服务器对应的已使用兑换码，展示和复制时隐藏内部 global: 前缀。 */
+fun TaskConfig.usedCodesForCurrentServer(): List<String> =
+    if (gameClient.server == "global") {
+        usedCodes.mapNotNull { entry ->
+            entry.takeIf { it.startsWith(GLOBAL_USED_CODE_PREFIX) }
+                ?.removePrefix(GLOBAL_USED_CODE_PREFIX)
+                ?.takeIf { it.isNotBlank() }
+        }
+    } else {
+        usedCodes.filterNot { it.startsWith(GLOBAL_USED_CODE_PREFIX) }
+    }
+
+/** 只清空当前客户端服务器的已使用兑换码，保留另一服务器的记录。 */
+fun TaskConfig.withoutCurrentServerUsedCodes(): TaskConfig {
+    val isGlobal = gameClient.server == "global"
+    return copy(usedCodes = usedCodes.filter { it.startsWith(GLOBAL_USED_CODE_PREFIX) != isGlobal })
+}
 
 /** 切换游戏客户端；跨服务器切换时清空待兑换列表，避免将旧服务器专属兑换码提交到新服务器。 */
 fun TaskConfig.withGameClient(client: GameClient): TaskConfig =

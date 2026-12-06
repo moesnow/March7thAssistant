@@ -13541,10 +13541,11 @@ msgstr ""
 
 #: module/game/adb_transport.py:56
 msgid ""
-"adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）或 cloud（国服云·星穹铁道 App）"
+"adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）、global（国际服原生 App）或 "
+"cloud（国服云·星穹铁道 App）"
 msgstr ""
-"adb_game_client는 cn(중국 본토 기본 앱), bilibili(Bilibili 기본 앱), cloud(중국 본토 클라우드 "
-"스타레일 앱) 중 하나여야 합니다"
+"adb_game_client는 cn(중국 본토 기본 앱), bilibili(Bilibili 기본 앱), global(글로벌 기본 앱), "
+"cloud(중국 본토 클라우드 스타레일 앱) 중 하나여야 합니다"
 
 #: app/card/adb_setting_cards.py:461
 msgid "选设备上安装的那一个。云·星穹铁道不用下载游戏，但可能要排队，会用掉云游戏时长"

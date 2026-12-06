@@ -41,6 +41,7 @@ REPORT_XJ0R_OCR = [
     (SimpleNamespace(control_backend="adb", adb_game_client="cloud"), True),
     (SimpleNamespace(control_backend="adb", adb_game_client="cn"), False),
     (SimpleNamespace(control_backend="adb", adb_game_client="bilibili"), False),
+    (SimpleNamespace(control_backend="adb", adb_game_client="global"), False),
     (SimpleNamespace(control_backend="adb"), False),
     (SimpleNamespace(control_backend="cloud", adb_game_client="cloud"), False),
     (SimpleNamespace(control_backend="local", adb_game_client="cloud"), False),

@@ -99,3 +99,71 @@ def test_reopened_editor_ignores_previous_fetch(qtbot, monkeypatch, page_config)
         assert config.redemption_code == ["original"]
     finally:
         release.set()
+
+
+def test_global_toolbox_scopes_fetch_view_and_clear_to_global_server(qtbot, monkeypatch, page_config):
+    config = page_config(
+        "control_backend: adb\n"
+        "adb_game_client: global\n"
+        "already_used_codes:\n"
+        "  - SHARED\n"
+        "  - CNONLY\n"
+        "  - global:STARRAILGIFT\n"
+    )
+    card = redemption.RedemptionCodeCard(UiIcon.TICKET)
+    qtbot.addWidget(card)
+    monkeypatch.setattr(card, "_info_success", Mock())
+    monkeypatch.setattr(card, "_info_warning", Mock())
+    fetch = Mock(return_value=["SHARED", "STARRAILGIFT", "GLOBALNEW"])
+    monkeypatch.setattr("tasks.daily.redemption.valid_codes_for_server", fetch)
+    monkeypatch.setattr(MessageBox, "exec", lambda self: True)
+
+    seen_used = []
+
+    def edit(box):
+        if box.textEdit.isReadOnly():
+            seen_used.append(box.getText())
+            return False
+        box.fetchButton.click()
+        qtbot.waitUntil(box.fetchButton.isEnabled)
+        assert box.getText() == "SHARED\nGLOBALNEW"
+        box.viewUsedButton.click()
+        box.clearUsedButton.click()
+        return False
+
+    monkeypatch.setattr(redemption.MessageBoxEditCode, "exec", edit)
+    card.button.click()
+    fetch.assert_called_once_with("global")
+    assert seen_used == ["STARRAILGIFT"]
+    assert config.already_used_codes == ["SHARED", "CNONLY"]
+
+
+def test_fetch_discards_result_when_server_changes_in_flight(qtbot, monkeypatch, page_config):
+    config = page_config("control_backend: adb\nadb_game_client: global\nredemption_code: [KEEP]\n")
+    card = redemption.RedemptionCodeCard(UiIcon.TICKET)
+    qtbot.addWidget(card)
+    monkeypatch.setattr(card, "_info_success", Mock())
+    monkeypatch.setattr(card, "_info_warning", Mock())
+    release = Event()
+
+    def fetch(server):
+        assert server == "global"
+        assert release.wait(4)
+        return ["STARRAILGIFT"]
+
+    monkeypatch.setattr("tasks.daily.redemption.valid_codes_for_server", fetch)
+
+    def edit(box):
+        box.fetchButton.click()
+        job = card._fetch_job
+        config.set_value("adb_game_client", "cn")
+        with qtbot.waitSignal(job.signals.finished):
+            release.set()
+        assert box.getText() == "KEEP" and box.fetchButton.isEnabled()
+        return False
+
+    monkeypatch.setattr(redemption.MessageBoxEditCode, "exec", edit)
+    try:
+        card.button.click()
+    finally:
+        release.set()

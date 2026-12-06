@@ -79,6 +79,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import top.m7a.CloudStage
+import top.m7a.GameClient
 import top.m7a.GamePreviewSource
 import top.m7a.GameState
 import top.m7a.PermissionState
@@ -87,12 +88,14 @@ import top.m7a.R
 import top.m7a.ServiceState
 import top.m7a.StepResult
 import top.m7a.StepStatus
+import top.m7a.TaskConfig
+import top.m7a.TaskId
 import top.m7a.TaskPhase
-import top.m7a.withGameClient
 import top.m7a.TaskState
 import top.m7a.idle
 import top.m7a.plannedSteps
 import top.m7a.progress
+import top.m7a.withGameClient
 
 private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int)
 
@@ -664,10 +667,28 @@ private fun cloudDetail(state: TaskState): String = when (state.cloudStage) {
     else -> tr(R.string.home_cloud_launching_detail, state.config.cloudQueueMinutes)
 }
 
+/** 手机装了另一个客户端时的快捷切换方案。跨服切换兑换码任务会清空旧列表，改去任务页填码而非空启动。 */
+internal data class ClientSwitchPlan(val target: GameClient, val config: TaskConfig, val startImmediately: Boolean)
+
+internal fun clientSwitchPlan(state: TaskState, today: Int): ClientSwitchPlan? {
+    val other = state.installedClients.firstOrNull { it != state.config.gameClient && it.available } ?: return null
+    val nextConfig = state.config.withGameClient(other)
+    val canStart = !plannedSteps(state.task, nextConfig, today).idle
+    return ClientSwitchPlan(other, nextConfig, startImmediately = canStart)
+}
+
 @Composable
 private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, navigator: Navigator) {
     val scheme = MaterialTheme.colorScheme
     val code = state.errorCode.orEmpty()
+    val switchPlan = if (error.fix == ErrorFix.SWITCH_CLIENT) {
+        clientSwitchPlan(state, LocalDate.now().dayOfWeek.value)
+    } else null
+    val advice = if (switchPlan != null && !switchPlan.startImmediately && state.task == TaskId.REDEEM) {
+        tr(R.string.error_game_client_redeem_advice)
+    } else {
+        error.adviceText()
+    }
     PanelCard(padding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(M7Icons.Error, null, Modifier.size(22.dp), tint = scheme.error)
@@ -675,7 +696,7 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
             Text(tr(error.title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         }
         Spacer(Modifier.height(8.dp))
-        Text(error.adviceText(), style = MaterialTheme.typography.bodyMedium)
+        Text(advice, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(6.dp))
         Text(tr(R.string.error_code, code), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         // 处理按钮长短不一，三个放不下时换行。出错后一步就能进反馈页上报。
@@ -687,11 +708,18 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                 }
                 ErrorFix.APP_SETTINGS -> TextButton(actions.openAppSettings) { Text(tr(R.string.open_app_settings)) }
                 ErrorFix.SETTINGS -> TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
-                ErrorFix.SWITCH_CLIENT -> state.installedClients.firstOrNull { it != state.config.gameClient && it.available }?.let { other ->
-                    TextButton({
-                        actions.updateConfig(state.config.withGameClient(other))
-                        actions.start()
-                    }) { Text(tr(R.string.switch_client_start, tr(other.label))) }
+                ErrorFix.SWITCH_CLIENT -> switchPlan?.let { plan ->
+                    if (plan.startImmediately) {
+                        TextButton({
+                            actions.updateConfig(plan.config)
+                            actions.start()
+                        }) { Text(tr(R.string.switch_client_start, tr(plan.target.label))) }
+                    } else {
+                        TextButton({
+                            actions.updateConfig(plan.config)
+                            navigator.openTab(Tab.TASKS)
+                        }) { Text(tr(R.string.switch_client_tasks, tr(plan.target.label))) }
+                    }
                 }
                 else -> Unit
             }

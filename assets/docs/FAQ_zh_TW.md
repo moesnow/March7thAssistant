@@ -22,7 +22,7 @@ A：March7thAssistant 接入了第三方服務 [Mirror醬](https://mirrorchyan.c
 
 A：安卓手機可以直接安裝安卓版（需要 Android 10 及以上的 64 位手機），遊戲在後臺虛擬屏裡執行，執行期間手機可以照常使用。
 
-安卓版需要藉助 Shizuku（不需要 Root）或 Root 授權，Android 11 及以上全程只用手機就能完成；目前支援日常、每日實訓和清體力，遊戲需要是國服官服。
+安卓版需要藉助 Shizuku（不需要 Root）或 Root 授權，Android 11 及以上全程只用手機就能完成；目前支援日常、每日實訓和清體力，支援官服、B 服、國際服和雲·星穹鐵道（遊戲內語言需為簡體中文）。
 
 下載和授權步驟見 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android)。iPhone 暫不支援。
 

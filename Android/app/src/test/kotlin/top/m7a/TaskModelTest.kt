@@ -332,6 +332,22 @@ class TaskModelTest {
     }
 
     @Test
+    fun usedCodesDisplayAndClearStayScopedToCurrentServer() {
+        val mixed = listOf("CN1", "global:STARRAILGIFT", "CN2", "global:GLOBAL2")
+        val cnConfig = TaskConfig(gameClient = GameClient.CN, usedCodes = mixed)
+        val globalConfig = TaskConfig(gameClient = GameClient.GLOBAL, usedCodes = mixed)
+
+        assertTrue(cnConfig.isValid)
+        assertTrue(globalConfig.isValid)
+        assertEquals(listOf("CN1", "CN2"), cnConfig.usedCodesForCurrentServer())
+        assertEquals(listOf("STARRAILGIFT", "GLOBAL2"), globalConfig.usedCodesForCurrentServer())
+        assertEquals(listOf("global:STARRAILGIFT", "global:GLOBAL2"), cnConfig.withoutCurrentServerUsedCodes().usedCodes)
+        assertEquals(listOf("CN1", "CN2"), globalConfig.withoutCurrentServerUsedCodes().usedCodes)
+        assertTrue(cnConfig.withoutCurrentServerUsedCodes().isValid)
+        assertTrue(globalConfig.withoutCurrentServerUsedCodes().isValid)
+    }
+
+    @Test
     fun jsonKeepsTextAndNumbersIntact() {
         val value = mapOf(
             "text" to "引号\"、反斜杠\\、换行\n、制表\t、控制\u0001",

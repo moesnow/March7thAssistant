@@ -25,6 +25,7 @@
     <string name="open_app_settings">打开应用系统设置</string>
     <string name="open_game_settings">去设置</string>
     <string name="switch_client_start">改用%1$s并开始</string>
+    <string name="switch_client_tasks">改用%1$s并前往任务页</string>
     <string name="view_logs">查看日志</string>
     <string name="no_app_to_open">没有找到可以打开它的应用</string>
 
@@ -568,10 +569,11 @@
     <string name="error_root_title">没有拿到 Root 权限</string>
     <string name="error_root_advice">1. 在 Root 管理应用（如 Magisk）里允许三月七小助手使用超级用户权限。\n2. 到权限引导点「检查 Root」。\n3. 没有 Root 的设备请改用 Shizuku。</string>
     <string name="error_game_title">没有找到游戏</string>
-    <string name="error_game_advice">请先安装官服《崩坏：星穹铁道》，手动打开一次，完成登录和资源下载后再开始。玩云·星穹铁道的话，到设置里改选游戏客户端。</string>
-    <string name="error_game_cloud_advice">请先安装云·星穹铁道，手动打开一次并登录后再开始。玩官服的话，到设置里改选游戏客户端。</string>
+    <string name="error_game_advice">请先安装对应的《崩坏：星穹铁道》客户端，手动打开一次，完成登录和资源下载后再开始。装的是其他版本的话，到设置里改选游戏客户端。</string>
+    <string name="error_game_cloud_advice">请先安装云·星穹铁道，手动打开一次并登录后再开始。装的是其他版本的话，到设置里改选游戏客户端。</string>
     <string name="error_game_client_title">手机上装的是另一个游戏</string>
     <string name="error_game_client_advice">设置里选的游戏客户端在手机上没有找到，但装了另一个。点下面的按钮改用它，会直接开始；以后也可以在设置里换回来。</string>
+    <string name="error_game_client_redeem_advice">设置里选的游戏客户端在手机上没有找到，但装了另一个。国服与国际服的兑换码不通用，改用后会清空当前列表，请前往任务页重新获取或填写。</string>
     <string name="error_cloud_time_title">云游戏时长不够了</string>
     <string name="error_cloud_time_advice">云·星穹铁道的可用时长用完了。等有新的免费时长后再开始；有星云币时长又想用的话，在设置里打开「使用付费时长」。</string>
     <string name="error_cloud_paid_title">需要使用星云币时长</string>
@@ -650,7 +652,7 @@
     <string name="client_bilibili">B 服</string>
     <string name="client_bilibili_detail">《崩坏：星穹铁道》B 服客户端</string>
     <string name="client_global">国际服</string>
-    <string name="client_global_detail">《崩坏：星穹铁道》国际服客户端</string>
+    <string name="client_global_detail">《崩坏：星穹铁道》国际服，游戏语言需为简体中文</string>
     <string name="client_unsupported">暂不支持</string>
     <string name="client_installed">已安装</string>
     <string name="client_not_installed">手机上没有找到</string>

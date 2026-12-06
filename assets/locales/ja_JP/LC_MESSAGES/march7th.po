@@ -13517,9 +13517,10 @@ msgstr ""
 
 #: module/game/adb_transport.py:56
 msgid ""
-"adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）或 cloud（国服云·星穹铁道 App）"
+"adb_game_client 必须为 cn（国服原生 App）、bilibili（B 服原生 App）、global（国际服原生 App）或 "
+"cloud（国服云·星穹铁道 App）"
 msgstr ""
-"adb_game_client には cn（中国本土版ネイティブアプリ）、bilibili（Bilibili 版ネイティブアプリ）、または "
+"adb_game_client には cn（中国本土版ネイティブアプリ）、bilibili（Bilibili 版ネイティブアプリ）、global（グローバル版ネイティブアプリ）、または "
 "cloud（中国本土版クラウドスターレイル）を指定してください"
 
 #: app/card/adb_setting_cards.py:461
