@@ -22,6 +22,7 @@ import psutil
 from utils import paths
 from module.localization import tr
 from module.logger import log
+from module.update.download_proxy import apply_github_mirror, redact_proxy_url
 from module.update.downloader import Downloader, DownloadError, format_size
 from module.update.extractor import (
     extract as extract_archive,
@@ -284,34 +285,65 @@ class UpdateEngine:
 
     # ── 下载 ─────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _cleanup_partial_download(path: str | None) -> None:
+        """清理失败尝试遗留的临时下载文件，避免回退直连时续传坏文件。"""
+        if not path:
+            return
+        for candidate in (path, f"{path}.aria2"):
+            try:
+                if os.path.exists(candidate):
+                    os.remove(candidate)
+            except OSError:
+                pass
+
     def download_with_progress(self):
-        """下载更新包（支持断点续传，失败后自动切换 aria2）。"""
+        """下载更新包（支持自定义 GitHub 镜像及失败自动回退直连，支持断点续传，失败后自动切换 aria2）。"""
         self._require_package()
         self._check_cancelled()
         self._emit_progress(UpdateStage.DOWNLOAD, tr("正在下载更新包..."), indeterminate=True)
 
-        downloader = Downloader(
-            url=self.download_url,
-            dest_path=self.download_file_path,
-            file_name=self.file_name,
-            sha256=self.sha256,
-            checksum_in_subprocess=self.checksum_in_subprocess,
-            aria2_path=self.aria2_path,
-            log_fn=self._log,
-            progress_fn=lambda cur, tot: self._emit_progress(
-                UpdateStage.DOWNLOAD, tr("正在下载更新包..."), cur, tot, tot is None
-            ),
-            cancel_check=self._check_cancelled,
+        mirrored_url = apply_github_mirror(self.download_url)
+        candidate_urls = (
+            [mirrored_url, self.download_url]
+            if mirrored_url != self.download_url
+            else [self.download_url]
         )
-        self._active_downloader = downloader
-        try:
-            downloader.download()
-        except UpdateCancelledError:
-            raise
-        except DownloadError as e:
-            raise UpdateError(str(e) or tr("更新失败")) from e
-        finally:
-            self._active_downloader = None
+
+        downloader = None
+        for index, target_url in enumerate(candidate_urls):
+            is_mirror_attempt = index == 0 and len(candidate_urls) > 1
+            if is_mirror_attempt:
+                self._log("info", f"使用自定义 GitHub 下载镜像: {redact_proxy_url(target_url)}")
+
+            downloader = Downloader(
+                url=target_url,
+                dest_path=self.download_file_path,
+                file_name=self.file_name,
+                sha256=self.sha256,
+                checksum_in_subprocess=self.checksum_in_subprocess,
+                aria2_path=self.aria2_path,
+                log_fn=self._log,
+                progress_fn=lambda cur, tot: self._emit_progress(
+                    UpdateStage.DOWNLOAD, tr("正在下载更新包..."), cur, tot, tot is None
+                ),
+                cancel_check=self._check_cancelled,
+            )
+            self._active_downloader = downloader
+            try:
+                downloader.download()
+                break
+            except UpdateCancelledError:
+                raise
+            except DownloadError as e:
+                if is_mirror_attempt:
+                    self._log("warning", f"自定义 GitHub 镜像下载失败，回退到原始链接重试: {e}")
+                    self._cleanup_partial_download(downloader.dest_path)
+                    self._emit_progress(UpdateStage.DOWNLOAD, tr("正在下载更新包..."), indeterminate=True)
+                    continue
+                raise UpdateError(str(e) or tr("更新失败")) from e
+            finally:
+                self._active_downloader = None
 
         # 下载完成后同步可能被更新的文件名
         self.file_name = downloader.file_name

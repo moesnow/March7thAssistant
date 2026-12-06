@@ -2,6 +2,8 @@ from module.update.download_proxy import (
     normalize_proxy_url,
     redact_proxy_url,
     format_proxy_mapping,
+    normalize_github_mirror,
+    apply_github_mirror,
 )
 
 
@@ -71,3 +73,49 @@ class TestFormatProxyMapping:
 
     def test_empty(self):
         assert format_proxy_mapping({}) is None
+
+
+class TestNormalizeGithubMirror:
+    def test_adds_trailing_slash(self):
+        assert normalize_github_mirror("https://www.gh-proxy.cn") == "https://www.gh-proxy.cn/"
+
+    def test_keeps_trailing_slash(self):
+        assert normalize_github_mirror("https://www.gh-proxy.cn/") == "https://www.gh-proxy.cn/"
+
+    def test_without_scheme_defaults_to_https(self):
+        assert normalize_github_mirror("gh-proxy.cn") == "https://gh-proxy.cn/"
+
+    def test_template_placeholder(self):
+        assert normalize_github_mirror("https://mirror.example.com/dl?url={url}") == (
+            "https://mirror.example.com/dl?url={url}"
+        )
+
+    def test_rejects_non_http_scheme(self):
+        assert normalize_github_mirror("javascript:alert(1)") is None
+        assert normalize_github_mirror("ftp://mirror.example.com") is None
+
+    def test_none_and_empty(self):
+        assert normalize_github_mirror(None) is None
+        assert normalize_github_mirror("   ") is None
+
+
+class TestApplyGithubMirror:
+    def test_applies_prefix_to_github_release_url(self):
+        url = "https://github.com/moesnow/March7thAssistant/releases/download/v1.0/app.7z"
+        assert apply_github_mirror(url, "https://www.gh-proxy.cn") == (
+            f"https://www.gh-proxy.cn/{url}"
+        )
+
+    def test_applies_template_placeholder(self):
+        url = "https://github.com/moesnow/March7thAssistant/releases/download/v1.0/app.7z"
+        assert apply_github_mirror(url, "https://mirror.example.com/dl?url={url}") == (
+            f"https://mirror.example.com/dl?url={url}"
+        )
+
+    def test_ignores_non_github_url(self):
+        url = "https://mirrorchyan.com/download/March7thAssistant.zip"
+        assert apply_github_mirror(url, "https://www.gh-proxy.cn/") == url
+
+    def test_empty_mirror_returns_original(self):
+        url = "https://github.com/moesnow/March7thAssistant/releases/download/v1.0/app.7z"
+        assert apply_github_mirror(url, "") == url

@@ -354,6 +354,7 @@ SETTINGS = (
     _global('checkUpdateCard', '启动时检测更新', 'update', 'source', ('check_update',)),
     _global('updateFullEnableCard', '更新时下载完整包', 'update', 'source', ('update_full_enable',)),
     _global('updateDownloadProxyCard', '下载代理', 'update', 'source', ('update_download_proxy',)),
+    _global('updateGithubMirrorCard', 'GitHub 下载镜像', 'update', 'source', ('update_github_mirror',)),
     _global('githubTokenCard', 'GitHub Token', 'update', 'source', ('github_token',),
         secret_keys=('github_token',)),
     _global('mirrorchyanCdkCard', 'Mirror 酱 CDK', 'update', 'source', ('mirrorchyan_cdk',),

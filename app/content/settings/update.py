@@ -67,6 +67,14 @@ def build(host):
         empty_content=tr("留空则使用系统代理；支持 http:// 和 socks5://"),
         parent=host.card_parent,
     )
+    host.updateGithubMirrorCard = PushSettingCardStr(
+        tr('修改'),
+        FIF.LINK,
+        tr("GitHub 下载镜像"),
+        "update_github_mirror",
+        empty_content=tr("留空则直连 GitHub；如 https://gh-proxy.com/，失败自动回退直连"),
+        parent=host.card_parent,
+    )
     host.githubTokenCard = PushSettingCardStr(
         tr('修改'),
         UiIcon.KEY,
@@ -85,5 +93,5 @@ def build(host):
     )
     host.checkUpdateCard.switchButton.checkedChanged.connect(confirm_updates)
     return host.finish("update", (
-        ("updateSourceCard", ('checkUpdateCard', 'updateFullEnableCard', 'updateDownloadProxyCard', 'githubTokenCard')),
+        ("updateSourceCard", ('checkUpdateCard', 'updateFullEnableCard', 'updateDownloadProxyCard', 'updateGithubMirrorCard', 'githubTokenCard')),
     ))

@@ -553,6 +553,7 @@ auto_update: false
 update_source: GitHub # 更新源，可选值："GitHub"（海外源）, "MirrorChyan"（Mirror 酱）
 mirrorchyan_cdk: "" # MirrorChyan CDK
 update_download_proxy: "" # 更新下载代理，留空则使用系统代理。支持 http://127.0.0.1:7890 和 socks5://127.0.0.1:1080，仅在下载更新文件时生效，且优先于系统代理。
+update_github_mirror: "" # 自定义 GitHub 下载镜像前缀，留空则直连 GitHub。例如 https://gh-proxy.com/ 或 https://example.com/proxy?url={url}，仅对 GitHub 下载链接生效，失败时自动回退直连。
 github_token: "" # GitHub API 认证 Token，选填。留空时读取 GITHUB_TOKEN 环境变量。
 
 # 消息推送配置

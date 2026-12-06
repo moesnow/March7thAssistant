@@ -442,3 +442,78 @@ class TestFullUpdateDeepPaths:
             assert "读取失败" not in snapshot
         finally:
             shutil.rmtree(to_windows_long_path(str(tmp_path / ("v" + "a" * 50))), ignore_errors=True)
+
+
+class TestGithubMirrorFallback:
+    @staticmethod
+    def _make_engine(tmp_path, url):
+        engine = UpdateEngine.__new__(UpdateEngine)
+        engine.temp_path = str(tmp_path)
+        engine.download_url = url
+        engine.file_name = "app.7z"
+        engine.download_file_path = str(tmp_path / "app.7z")
+        engine.extract_folder_path = str(tmp_path / "app")
+        engine.sha256 = "a" * 64
+        engine.checksum_in_subprocess = False
+        engine.aria2_path = ""
+        engine._active_downloader = None
+        engine._require_package = Mock()
+        engine._check_cancelled = Mock()
+        engine._emit_progress = Mock()
+        engine._log = Mock()
+        return engine
+
+    def test_mirror_failure_cleans_partial_and_falls_back_to_direct(self, tmp_path):
+        from module.update.downloader import DownloadError
+
+        orig_url = "https://github.com/moesnow/March7thAssistant/releases/download/v1/app.7z"
+        mirrored_url = f"https://www.gh-proxy.cn/{orig_url}"
+        engine = self._make_engine(tmp_path, orig_url)
+        seen_urls = []
+
+        def make_downloader(**kwargs):
+            seen_urls.append(kwargs["url"])
+            d = Mock()
+            d.file_name = kwargs["file_name"]
+            d.dest_path = kwargs["dest_path"]
+            if kwargs["url"] == mirrored_url:
+                def fail_download():
+                    Path(d.dest_path).write_bytes(b"corrupt")
+                    Path(f"{d.dest_path}.aria2").write_bytes(b"meta")
+                    raise DownloadError("mirror failed")
+                d.download.side_effect = fail_download
+            else:
+                def ok_download():
+                    assert not Path(d.dest_path).exists()
+                    assert not Path(f"{d.dest_path}.aria2").exists()
+                d.download.side_effect = ok_download
+            return d
+
+        with patch("module.update.update_engine.apply_github_mirror", return_value=mirrored_url), \
+             patch("module.update.update_engine.Downloader", side_effect=make_downloader):
+            engine.download_with_progress()
+
+        assert seen_urls == [mirrored_url, orig_url]
+
+    def test_cancel_does_not_fall_back(self, tmp_path):
+        from module.update.update_engine import UpdateCancelledError
+
+        orig_url = "https://github.com/moesnow/March7thAssistant/releases/download/v1/app.7z"
+        mirrored_url = f"https://www.gh-proxy.cn/{orig_url}"
+        engine = self._make_engine(tmp_path, orig_url)
+        seen_urls = []
+
+        def make_downloader(**kwargs):
+            seen_urls.append(kwargs["url"])
+            d = Mock()
+            d.file_name = kwargs["file_name"]
+            d.dest_path = kwargs["dest_path"]
+            d.download.side_effect = UpdateCancelledError("cancelled")
+            return d
+
+        with patch("module.update.update_engine.apply_github_mirror", return_value=mirrored_url), \
+             patch("module.update.update_engine.Downloader", side_effect=make_downloader):
+            with pytest.raises(UpdateCancelledError):
+                engine.download_with_progress()
+
+        assert seen_urls == [mirrored_url]

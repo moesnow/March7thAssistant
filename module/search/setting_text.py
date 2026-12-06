@@ -178,6 +178,7 @@ DESCRIPTIONS = {
     'unknowable_time_limit': '每局挑战的分钟数，0 表示不限时',
     'unknowable_workbench': '改装权杖、合成和覆写组件，顺路推进「重整模型」累计目标',
     'update_download_proxy': '更新下载代理，留空则使用系统代理',
+    'update_github_mirror': '自定义 GitHub 下载镜像前缀，留空则直连 GitHub，失败自动回退直连',
     'update_full_enable': '更新将包含依赖组件，建议保持开启。若关闭此选项，需自行手动更新依赖组件，可能会导致出现不可预期的错误。',
     'update_game_timeout': '更新游戏超时时间（时）',
     'update_via_launcher': '是否通过启动器更新游戏',

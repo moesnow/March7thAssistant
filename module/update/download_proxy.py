@@ -149,3 +149,71 @@ def get_update_aria2_proxy_description() -> str | None:
 
     mapping = format_proxy_mapping(proxies)
     return f"系统代理: {mapping}" if mapping else None
+
+
+_GITHUB_DOWNLOAD_HOSTS = frozenset({
+    "github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+})
+
+
+def normalize_github_mirror(mirror: str | None) -> str | None:
+    """规范化自定义 GitHub 下载镜像前缀，仅允许 http/https。"""
+    if mirror is None:
+        return None
+
+    mirror = str(mirror).strip()
+    if not mirror:
+        return None
+
+    if not _PROXY_SCHEME_RE.match(mirror):
+        first_segment = mirror.split("/", 1)[0]
+        if ":" in first_segment and not re.fullmatch(r"[^:]+:\d+", first_segment):
+            return None
+        mirror = f"https://{mirror}"
+
+    parts = urlsplit(mirror)
+    try:
+        _ = parts.port
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return None
+
+    if "{url}" in mirror:
+        return mirror
+
+    return mirror if mirror.endswith("/") else f"{mirror}/"
+
+
+def get_update_github_mirror() -> str | None:
+    """获取用户配置的自定义 GitHub 下载镜像前缀。"""
+    try:
+        from module.config import cfg
+        return normalize_github_mirror(getattr(cfg, "update_github_mirror", None))
+    except FileNotFoundError:
+        return None
+
+
+def apply_github_mirror(url: str, mirror: str | None = None) -> str:
+    """为 GitHub 下载链接应用自定义镜像前缀；非 GitHub 链接原样返回。"""
+    if not url:
+        return url
+
+    prefix = normalize_github_mirror(mirror) if mirror is not None else get_update_github_mirror()
+    if not prefix:
+        return url
+
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme.lower() not in ("http", "https") or host not in _GITHUB_DOWNLOAD_HOSTS:
+        return url
+
+    if "{url}" in prefix:
+        return prefix.replace("{url}", url)
+
+    if url.startswith(prefix):
+        return url
+
+    return f"{prefix}{url}"
