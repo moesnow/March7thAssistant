@@ -29,6 +29,7 @@ class Visibility:
     twin: bool
     collection: bool = False  # 不可知域选了庸众集：分形档案的设置不生效
     adb_cloud: bool = False  # 安卓设备选了云·星穹铁道 App
+    mirrorchyan: bool = False  # 更新源选了 Mirror 酱：GitHub 下载镜像不生效
 
     @classmethod
     def read(cls, config, platform=None):
@@ -43,7 +44,8 @@ class Visibility:
         return cls(backend, touch, windows, invalid_backend or invalid_profile,
                    config.get_value("currencywars_strategy") in tuple(STRATEGY_NAMES), in_desktop_twin(),
                    config.get_value("unknowable_mode") == "庸众集",
-                   backend == "adb" and client is not None and client.available and client.cloud)
+                   backend == "adb" and client is not None and client.available and client.cloud,
+                   config.get_value("update_source") == "MirrorChyan")
 
     def page(self, page):
         if page == "accounts":
@@ -77,6 +79,8 @@ class Visibility:
             return not self.known_strategy if item.role == "header" else self.known_strategy
         if item.page == "unknowable" and item.section == "fractal":
             return not self.collection
+        if item.id == "update_github_mirror":
+            return not self.mirrorchyan
         return True
 
     def tool(self, key):
