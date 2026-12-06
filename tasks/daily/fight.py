@@ -14,6 +14,7 @@ import subprocess
 import sys
 import os
 from module.config import fhoe_config
+from module.update.extractor import strip_windows_long_path
 from utils.console import pause_on_error, pause_and_retry
 
 
@@ -107,8 +108,9 @@ class Fight:
                 log.info("开始锄大地")
                 screen.change_to('main')
 
-                command = [os.path.join(cfg.fight_path, "Fhoe-Rail.exe")] if cfg.fight_operation_mode == "exe" else [cfg.python_exe_path, "fhoe.py"]
-                if subprocess_with_timeout(command, cfg.fight_timeout * 3600, cfg.fight_path, None if cfg.fight_operation_mode == "exe" else cfg.env):
+                fight_dir = strip_windows_long_path(os.path.abspath(cfg.fight_path))
+                command = [os.path.join(fight_dir, "Fhoe-Rail.exe")] if cfg.fight_operation_mode == "exe" else [cfg.python_exe_path, "fhoe.py"]
+                if subprocess_with_timeout(command, cfg.fight_timeout * 3600, fight_dir, None if cfg.fight_operation_mode == "exe" else cfg.env):
                     cfg.save_timestamp("fight_timestamp")
                     Base.send_notification_with_screenshot(cfg.notify_template['FightCompleted'], NotificationLevel.ALL)
                     return True
@@ -124,8 +126,9 @@ class Fight:
         if not Fight.before_start() or cfg.fight_operation_mode not in ("exe", "source"):
             return False
         with tool_settings("fight", cfg.fight_path, log, collect_on_exit=False):
+            fight_dir = strip_windows_long_path(os.path.abspath(cfg.fight_path))
             if cfg.fight_operation_mode == "exe":
-                subprocess.run(["start", "Fhoe-Rail.exe", "--debug"], shell=True, check=True, cwd=cfg.fight_path)
+                subprocess.run(["start", "Fhoe-Rail.exe", "--debug"], shell=True, check=True, cwd=fight_dir)
             else:
-                subprocess.run(["start", "点这里啦.exe"], shell=True, check=True, cwd=cfg.fight_path, env=cfg.env)
+                subprocess.run(["start", "点这里啦.exe"], shell=True, check=True, cwd=fight_dir, env=cfg.env)
         return True
