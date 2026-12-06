@@ -5,7 +5,7 @@ from module.config import cfg
 from module.logger import log
 from module.ocr import ocr
 from module.screen import screen
-from tasks.base.list_drag import changed_ratio, drag_list, drag_to_edge
+from tasks.base.list_drag import changed_ratio, drag_list
 from tasks.base.task_steps import FATAL_GAME_ERRORS, optional_reward
 from tasks.daily.tasks import Tasks
 from tasks.daily.training import (
@@ -25,6 +25,8 @@ RECEIVE_CARD = "./assets/images/zh_CN/reward/quest/receive.png"
 RECEIVE_MILESTONE = "./assets/images/share/reward/quest/gift.png"
 LEFT = (455 / 1920, 628 / 1080)
 RIGHT = (1460 / 1920, 628 / 1080)
+MAX_CARD_CLAIMS = 12
+MAX_TASK_SWIPES = 5
 
 
 class Quest(RewardTemplate):
@@ -40,61 +42,72 @@ class Quest(RewardTemplate):
             raise DailyTrainingError(str(error)) from error
 
     @staticmethod
+    def _collect_cards():
+        """刚打开实训页时可领取卡片都在最左侧，持续点击领取按钮直到没有可领取卡片。"""
+        claimed = 0
+        failed_clicks = 0
+        for _ in range(MAX_CARD_CLAIMS):
+            button = auto.find_element(RECEIVE_CARD, "image", 0.8, max_retries=2, crop=BUTTONS, retry_delay=0.3)
+            if not button:
+                break
+            if auto.click_element_with_pos(button):
+                claimed += 1
+                failed_clicks = 0
+                time.sleep(0.5)
+            else:
+                failed_clicks += 1
+                if failed_clicks >= 3:
+                    log.warning("任务卡片领取按钮连续点击失败，跳过剩余卡片领取")
+                    break
+                time.sleep(0.3)
+        if claimed:
+            log.info(f"已点击领取 {claimed} 次实训任务卡片")
+        return claimed
+
+    @staticmethod
+    def _parse_cards(tasks, frame):
+        lines = ocr.recognize_multi_lines(frame) or []
+        gap = round(100 * frame.width / (CARDS[2] * 1920))
+        return tasks.parse_ocr(lines, x_gap=gap, require_status=True)
+
+    @staticmethod
     def scan(collect, *, read_tasks=True):
         screen.change_to("guide2")
-        activity = Quest.activity()
+        claimed = Quest._collect_cards() if collect else 0
+
+        try:
+            activity = Quest.activity()
+        except DailyTrainingError:
+            if claimed and confirm_full_activity(auto, ocr.recognize_multi_lines, CARDS):
+                return TARGET_ACTIVITY, TrainingCards({}), claimed
+            raise
+
         if activity == TARGET_ACTIVITY:
-            return activity, TrainingCards({}), 0
-
-        tasks = Tasks("./assets/config/task_mappings.json") if read_tasks else None
-        claimed = 0
-        card_interrupted = False
-        options = {"crop": CARDS, "duration": 0.6, "end_pause": 0.2, "settle": 0.45}
-        for attempt in range(4):
-            if drag_to_edge(auto, LEFT, RIGHT, max_drags=6, **options):
-                break
-            if attempt < 3:
-                log.warning(f"未能确认实训任务卡片列表左端，准备重试（{attempt + 1}/3）")
-        else:
-            raise DailyTrainingError("未能确认实训任务卡片列表左端")
-        for _ in range(7):
-            while collect and activity < TARGET_ACTIVITY:
-                awaiting_receipt = False
-                with optional_reward("实训任务卡片奖励"):
-                    button = auto.find_element(RECEIVE_CARD, "image", 0.82, crop=BUTTONS)
-                    if not button:
-                        break
-                    awaiting_receipt = True
-                    if not auto.click_element_with_pos(button):
-                        raise RewardError("任务卡片领取按钮无法点击")
-                    activity = Quest.activity(minimum=activity + 100)
-                    claimed += 1
-                    continue
-                if awaiting_receipt:
-                    if confirm_full_activity(auto, ocr.recognize_multi_lines, CARDS):
-                        return TARGET_ACTIVITY, TrainingCards({}), claimed + 1
-                    # 领取可能已使实训满分，本轮补做不能沿用此前的卡片状态。
-                    return activity, TrainingCards({}), claimed
-                card_interrupted = True
-                break
-            if activity == TARGET_ACTIVITY or card_interrupted:
-                break
-
-            frame, _, _ = auto.take_screenshot(crop=CARDS)
-            if tasks is not None:
-                lines = ocr.recognize_multi_lines(frame) or []
-                gap = round(100 * frame.width / (CARDS[2] * 1920))
-                tasks.parse_ocr(lines, x_gap=gap, require_status=True)
-            if not drag_list(auto, RIGHT, LEFT, **options):
-                raise DailyTrainingError("实训任务卡片列表未稳定")
-            if changed_ratio(frame, auto.screenshot) <= 0.01:
-                break
-        else:
-            raise DailyTrainingError("未能确认实训任务卡片列表右端")
-
-        if tasks is None:
             return activity, TrainingCards({}), claimed
-        if not card_interrupted and activity < TARGET_ACTIVITY and not tasks.daily_tasks:
+        if not read_tasks:
+            if claimed and confirm_full_activity(auto, ocr.recognize_multi_lines, CARDS):
+                return TARGET_ACTIVITY, TrainingCards({}), claimed
+            return activity, TrainingCards({}), claimed
+
+        tasks = Tasks("./assets/config/task_mappings.json")
+        frame, _, _ = auto.take_screenshot(crop=CARDS)
+        if not Quest._parse_cards(tasks, frame):
+            return TARGET_ACTIVITY, TrainingCards({}), claimed
+
+        # 刚打开实训页时卡片已在最左侧，只需向左滑动查看右侧卡片。
+        options = {"crop": CARDS, "duration": 0.6, "end_pause": 0.2, "settle": 0.45}
+        for _ in range(MAX_TASK_SWIPES):
+            before = frame.copy()
+            dragged = drag_list(auto, RIGHT, LEFT, **options)
+            frame = auto.screenshot
+            if changed_ratio(before, frame) <= 0.01:
+                if dragged:
+                    break
+                continue
+            if not Quest._parse_cards(tasks, frame):
+                return TARGET_ACTIVITY, TrainingCards({}), claimed
+
+        if not tasks.daily_tasks:
             raise DailyTrainingError("未识别到实训任务卡片的进度")
         return activity, TrainingCards(tasks.daily_tasks, sum(tasks.claimable.values())), claimed
 

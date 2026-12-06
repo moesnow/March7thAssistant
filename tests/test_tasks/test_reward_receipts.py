@@ -621,7 +621,6 @@ def test_training_collects_visible_milestones_without_card_name_ocr(monkeypatch,
     monkeypatch.setattr(module, "auto", auto)
     monkeypatch.setattr(module, "cfg", SimpleNamespace(reward_enable=True, reward_quest_enable=True))
     monkeypatch.setattr(module, "screen", Mock())
-    monkeypatch.setattr(module, "drag_to_edge", Mock(return_value=True))
     monkeypatch.setattr(module, "drag_list", Mock(return_value=True))
     monkeypatch.setattr(module, "time", SimpleNamespace(sleep=Mock()))
     ocr = Mock()
@@ -650,6 +649,7 @@ def test_training_collects_visible_milestones_without_card_name_ocr(monkeypatch,
         claim.assert_called_once_with("实训档位奖励")
 
     auto.click_element_with_pos.assert_called_once_with(BUTTON)
+    module.drag_list.assert_not_called()
     if badge_error is not None:
         module.screen.change_to.assert_called_with("guide2", max_recursion=1)
     ocr.recognize_multi_lines.assert_not_called()
@@ -666,6 +666,8 @@ def test_training_waits_for_initial_milestone_after_activity_is_full(monkeypatch
     budgets = []
 
     def find(target, kind, threshold, *, max_retries, crop, **_kwargs):
+        if target == module.RECEIVE_CARD:
+            return None
         if touch and target == daily.REWARD_POPUP:
             return BUTTON
         assert (target, kind, threshold) == (module.RECEIVE_MILESTONE, "image", 0.9)
@@ -702,11 +704,17 @@ def test_training_waits_for_initial_milestone_after_activity_is_full(monkeypatch
 def test_training_retains_completed_activity_after_missing_reward_receipt(monkeypatch, touch):
     module = daily if touch else quest
     config = SimpleNamespace(reward_enable=True, reward_quest_enable=True, save_timestamp=Mock())
-    auto = Mock(find_element=Mock(side_effect=[BUTTON, None]), click_element_with_pos=Mock(return_value=True))
+    milestones = iter([BUTTON, None])
+    auto = Mock(
+        find_element=Mock(side_effect=lambda target, *_args, **_kwargs: next(milestones, None)
+                          if target == module.RECEIVE_MILESTONE else None),
+        click_element_with_pos=Mock(return_value=True),
+    )
     warning = Mock()
     monkeypatch.setattr(module, "cfg", config)
     monkeypatch.setattr(module, "auto", auto)
     monkeypatch.setattr(module, "screen", Mock())
+    monkeypatch.setattr(module, "time", SimpleNamespace(sleep=Mock()))
     monkeypatch.setattr(task_steps.log, "warning", warning)
 
     if touch:

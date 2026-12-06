@@ -6,13 +6,14 @@ from PIL import Image
 from module.automation import auto
 from module.automation.automation import screenshot_retry_timeout
 from module.config import cfg
+from module.game.adb_transport import AdbError
 from module.overview.plan import support_query_enabled
 from module.localization import tr
 from module.logger import log
 from module.ocr import ocr
 from module.screen import screen
-from tasks.base.list_drag import changed_ratio, drag_list, drag_to_edge
-from tasks.base.task_steps import optional_reward
+from tasks.base.list_drag import changed_ratio, drag_list
+from tasks.base.task_steps import FATAL_GAME_ERRORS, optional_reward
 from tasks.daily.tasks import Tasks
 from tasks.daily.training import (
     TARGET_ACTIVITY, MATERIAL_TASK, SUPPORT_TASK, DailyTrainingError, TrainingCards,
@@ -30,6 +31,7 @@ CARDS_CROP = (179 / 1920, 386 / 1080, 1573 / 1920, 549 / 1080)
 CARD_BUTTONS_CROP = (179 / 1920, 822 / 1080, 1573 / 1920, 89 / 1080)
 MILESTONE_POINTS = range(ACTIVITY_STEP, MAX_ACTIVITY + 1, ACTIVITY_STEP)
 MILESTONES = (551 / 1920, 237 / 1080, 1193 / 1920, 84 / 1080)
+RECEIVE_CARD = f"{IMAGE_ROOT}/receive_activity.png"
 RECEIVE_MILESTONE = f"{IMAGE_ROOT}/milestone_ready.png"
 REWARD_POPUP = "./assets/touch_720/images/screen/item_reward.png"
 REWARD_POPUP_CROP = (895 / 1920, 75 / 1080, 130 / 1920, 132 / 1080)
@@ -37,7 +39,8 @@ REWARD_CLOSE_CROP = (960 / 1920, 854 / 1080, 0, 0)
 REWARD_REPORT_CROP = (173 / 1920, 220 / 1080, 1580 / 1920, 717 / 1080)
 DRAG_LEFT = (405 / 1920, 590 / 1080)
 DRAG_RIGHT = (1410 / 1920, 590 / 1080)
-MAX_DRAGS = 6
+MAX_CARD_CLAIMS = 12
+MAX_TASK_SWIPES = 5
 
 
 def parse_activity(lines):
@@ -64,73 +67,88 @@ def read_activity(*, minimum=0):
     raise DailyTrainingError("未识别到左上角徽标中的当前活跃度")
 
 
-def scan_cards(activity, collect, *, read_tasks=True):
-    """从左端逐页查询，领取后用积分增长确认游戏已响应。"""
-    if activity == MAX_ACTIVITY:
-        return activity, False, 0, {}
-
-    tasks = Tasks("./assets/config/task_mappings.json") if read_tasks else None
-    if tasks is not None:
-        tasks.task_mappings["助燃券"] = "使用1次「助燃券」或「深度沉浸器」"
-    available = False
+def _collect_cards():
+    """刚打开实训页时可领取卡片都在最左侧，持续点击领取按钮直到没有可领取卡片。"""
     claimed = 0
-    card_interrupted = False
-    drag_options = {"crop": CARDS_CROP, "duration": 0.5, "end_pause": 0.2, "settle": 0.5}
-    if not drag_to_edge(auto, DRAG_LEFT, DRAG_RIGHT, max_drags=MAX_DRAGS, **drag_options):
-        raise DailyTrainingError("拖动任务卡片列表后未能确认左端")
-
-    unchanged = 0
-    for _ in range(MAX_DRAGS):
-        while activity < MAX_ACTIVITY:  # 每次领取至少增加一档，且以 500 为上限。
-            awaiting_receipt = False
-            with optional_reward("实训任务卡片奖励"):
-                button = auto.find_element(f"{IMAGE_ROOT}/receive_activity.png", "image", 0.9, crop=CARD_BUTTONS_CROP)
-                available = available or bool(button)
-                if not collect or not button:
-                    break
-                awaiting_receipt = True
-                if not auto.click_element_with_pos(button):
-                    raise DailyTrainingError("任务卡片的领取按钮无法点击")
-                time.sleep(0.5)
-                activity = read_activity(minimum=activity + ACTIVITY_STEP)
-                awaiting_receipt = False
-                claimed += 1
-                log.info(f"已领取任务卡片活跃度，当前活跃度 {activity}/{MAX_ACTIVITY}")
-                continue
-            if awaiting_receipt:
-                if confirm_full_activity(auto, ocr.recognize_multi_lines, CARDS_CROP):
-                    return MAX_ACTIVITY, available, claimed + 1, TrainingCards({})
-                # 领取可能已使实训满分，本轮补做不能沿用此前的卡片状态。
-                return activity, available, claimed, TrainingCards({})
-            card_interrupted = True
+    failed_clicks = 0
+    for _ in range(MAX_CARD_CLAIMS):
+        button = auto.find_element(RECEIVE_CARD, "image", 0.9, max_retries=2, crop=CARD_BUTTONS_CROP, retry_delay=0.3)
+        if not button:
             break
-        if activity == MAX_ACTIVITY or card_interrupted:
-            break
+        if auto.click_element_with_pos(button):
+            claimed += 1
+            failed_clicks = 0
+            time.sleep(0.5)
+        else:
+            failed_clicks += 1
+            if failed_clicks >= 3:
+                log.warning("任务卡片的领取按钮连续点击失败，跳过剩余卡片领取")
+                break
+            time.sleep(0.3)
+    if claimed:
+        log.info(f"已点击领取 {claimed} 次实训任务卡片")
+    return claimed
 
+
+def _parse_cards(tasks, frame):
+    lines = ocr.recognize_multi_lines(frame) or []
+    for _ in range(2):
+        if lines:
+            break
+        time.sleep(0.25)
         frame, _, _ = auto.take_screenshot(crop=CARDS_CROP)
-        if tasks is not None:
-            lines = ocr.recognize_multi_lines(frame) or []
-            for _ in range(2):
-                if lines:
-                    break
-                time.sleep(0.25)
-                frame, _, _ = auto.take_screenshot(crop=CARDS_CROP)
-                lines = ocr.recognize_multi_lines(frame) or []
-            # 视口边缘的半张卡片可能只有名称，保留前一页已读到的任务状态。
-            x_gap = round(100 * frame.width / (CARDS_CROP[2] * 1920))
-            if not tasks.parse_ocr(lines, x_gap=x_gap, require_status=True):
-                raise DailyTrainingError("任务区显示本日活跃度已满，但徽标积分未达到 500")
-        if not drag_list(auto, DRAG_RIGHT, DRAG_LEFT, **drag_options):
-            raise DailyTrainingError("拖动任务卡片列表后，列表未稳定")
-        unchanged = unchanged + 1 if changed_ratio(frame, auto.screenshot) <= 0.01 else 0
-        if unchanged >= 2:
-            break
-    else:
-        raise DailyTrainingError("多次拖动后未能确认任务卡片列表右端")
+        lines = ocr.recognize_multi_lines(frame) or []
+    # 视口边缘的半张卡片可能只有名称，保留前一页已读到的任务状态。
+    x_gap = round(100 * frame.width / (CARDS_CROP[2] * 1920))
+    return frame, tasks.parse_ocr(lines, x_gap=x_gap, require_status=True)
 
-    if tasks is None:
+
+def scan_cards(activity, collect, *, read_tasks=True):
+    """先在最左侧持续领取卡片，仅在需要补做或查询任务时向左滑动查看右侧卡片。"""
+    if activity == MAX_ACTIVITY:
+        return activity, False, 0, TrainingCards({})
+
+    claimed = _collect_cards() if collect else 0
+    available = bool(claimed)
+    if claimed:
+        try:
+            activity = read_activity()
+        except DailyTrainingError:
+            if confirm_full_activity(auto, ocr.recognize_multi_lines, CARDS_CROP):
+                return MAX_ACTIVITY, available, claimed, TrainingCards({})
+            return activity, available, claimed, TrainingCards({})
+    elif not collect:
+        available = bool(auto.find_element(RECEIVE_CARD, "image", 0.9, crop=CARD_BUTTONS_CROP))
+
+    if activity == MAX_ACTIVITY:
         return activity, available, claimed, TrainingCards({})
-    if not card_interrupted and activity < MAX_ACTIVITY and not tasks.daily_tasks:
+    if not read_tasks:
+        if claimed and confirm_full_activity(auto, ocr.recognize_multi_lines, CARDS_CROP):
+            return MAX_ACTIVITY, available, claimed, TrainingCards({})
+        return activity, available, claimed, TrainingCards({})
+
+    tasks = Tasks("./assets/config/task_mappings.json")
+    tasks.task_mappings["助燃券"] = "使用1次「助燃券」或「深度沉浸器」"
+    frame, _, _ = auto.take_screenshot(crop=CARDS_CROP)
+    frame, has_pending_room = _parse_cards(tasks, frame)
+    if not has_pending_room:
+        return MAX_ACTIVITY, available, claimed, TrainingCards({})
+
+    # 刚打开实训页时卡片已在最左侧，只需向左滑动查看右侧卡片。
+    drag_options = {"crop": CARDS_CROP, "duration": 0.5, "end_pause": 0.2, "settle": 0.5}
+    for _ in range(MAX_TASK_SWIPES):
+        before = frame.copy()
+        dragged = drag_list(auto, DRAG_RIGHT, DRAG_LEFT, **drag_options)
+        frame = auto.screenshot
+        if changed_ratio(before, frame) <= 0.01:
+            if dragged:
+                break
+            continue
+        frame, has_pending_room = _parse_cards(tasks, frame)
+        if not has_pending_room:
+            return MAX_ACTIVITY, available, claimed, TrainingCards({})
+
+    if not tasks.daily_tasks:
         raise DailyTrainingError("未识别到每日实训任务卡片的名称和进度")
     for name, pending in tasks.daily_tasks.items():
         log.info(f"{name}：{'待完成' if pending else '已完成'}")
@@ -182,7 +200,17 @@ def run(*, complete_training=False, on_summary=None, full_run=False):
     with screenshot_retry_timeout(5):
         with optional_reward("实训任务卡片检查"):
             screen.change_to("guide2", max_recursion=1)
-            activity = read_activity()
+            try:
+                activity = read_activity()
+            except Exception as error:
+                if isinstance(error, FATAL_GAME_ERRORS) and not (
+                    getattr(error, "frame_only", False)
+                    or (isinstance(error, AdbError) and error.code in ("frame_timeout", "frame_clock_unavailable"))
+                ):
+                    raise
+                if collect:
+                    received += _collect_cards()
+                raise
             log.info(f"当前活跃度 {activity}/{MAX_ACTIVITY}")
             activity, card_available, received, tasks = scan_cards(activity, collect, read_tasks=read_tasks)
             if read_tasks and needs_action(activity, tasks) and tasks.get(MATERIAL_TASK):
