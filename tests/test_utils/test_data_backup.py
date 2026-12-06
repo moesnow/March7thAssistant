@@ -211,6 +211,30 @@ def test_diagnostics_redacts_registered_and_nested_secrets(current, tmp_path):
         assert all(value not in output for value in [*secrets, "hidden", "do not send", "old log", "private-address"])
 
 
+def test_twin_diagnostics_scrubs_secrets_and_preserves_last_task(current, tmp_path):
+    write(current.root, paths.CONFIG, b"token: private-value\n")
+    task = "20261001-020203-bbbb.log"
+    write(current.root, "logs/runs/" + task, b"last task")
+    write(current.root, "logs/desktop-twin.log",
+          b"RDP 4871\nprivate-value\nhttps://example.invalid/private-link\npassword=private-text\n")
+    write(current.root, "logs/desktop-twin.1.log", b"previous rotation")
+    write(current.root, "logs/other.log", b"unrelated")
+    report = tmp_path / "support.zip"
+    data.diagnostics(report)
+    with zipfile.ZipFile(report) as archive:
+        assert set(archive.namelist()) == {paths.CONFIG, task, "desktop-twin.log"}
+        assert archive.read(task) == b"last task"
+        twin = archive.read("desktop-twin.log")
+        assert b"RDP 4871" in twin and b"private" not in twin
+
+
+def test_twin_log_link_is_not_exported(current, tmp_path, monkeypatch):
+    twin = write(current.root, "logs/desktop-twin.log", b"unrelated")
+    monkeypatch.setattr(data, "linked", lambda path: path == twin)
+    with pytest.raises(ValueError, match="运行日志路径是链接"):
+        data.diagnostics(tmp_path / "support.zip")
+
+
 def test_invalid_restore_keeps_original(current, tmp_path):
     write(current.root, paths.CONFIG, OLD[paths.CONFIG])
     with pytest.raises(ValueError):

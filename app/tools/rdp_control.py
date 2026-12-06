@@ -85,6 +85,8 @@ class _RdpEvents:
     def __init__(self):
         self.logged_on = False
         self.error = None
+        self.disconnect_reason = None
+        self.fatal_error = None
 
     def _query_interface_(self, iid):
         if iid == self.CLSID:
@@ -94,9 +96,11 @@ class _RdpEvents:
         self.logged_on = True
 
     def OnDisconnected(self, reason):
+        self.disconnect_reason = reason
         self.error = reason
 
     def OnFatalError(self, error):
+        self.fatal_error = error
         self.error = error
 
 
@@ -116,6 +120,30 @@ class RdpControl(QWidget):
     @property
     def error(self):
         return self._events.error
+
+    def error_details(self):
+        """在释放控件前取断开说明。致命错误和断开原因使用不同的编号。"""
+        fields = [f"RDP {self.error}", f"logged_on={self.logged_on}"]
+        if self._events.fatal_error is not None:
+            fields.append(f"OnFatalError={self._events.fatal_error}")
+        reason = self._events.disconnect_reason
+        if reason is None:
+            return " | ".join(fields)
+        fields.append(f"OnDisconnected={reason}")
+        try:
+            extended = int(self._client.ExtendedDisconnectReason)
+            fields.append(f"ExtendedDisconnectReason={extended}")
+        except Exception:
+            extended = 0
+            fields.append("ExtendedDisconnectReason=未知")
+        try:
+            description = self._client.GetErrorDescription(reason, extended)
+            if description:
+                # 系统说明可能包含“密码”等词，单独一行脱敏，不影响主错误码。
+                return " | ".join(fields) + "\n    Windows: " + " ".join(description.split())[:1024]
+        except Exception:
+            fields.append("无法读取 Windows 断开说明")
+        return " | ".join(fields)
 
     def prepare(self):
         atl = _atl()

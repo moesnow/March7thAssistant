@@ -122,11 +122,13 @@ _desktop_twin_context = None
 os.environ.pop("MARCH7TH_DESKTOP_TWIN", None)
 if args.desktop_twin_session:
     from utils.desktop_twin import SESSION_ENV, SessionContext
+    from utils.desktop_twin_diagnostics import record_startup_error
 
     try:
         _desktop_twin_context = SessionContext.from_args(args.desktop_twin_session)
         _desktop_twin_context.check()
     except Exception as error:
+        record_startup_error(args, "校验分身启动会话", error)
         print(f"桌面分身校验失败：{error}", flush=True)
         sys.exit(1)
     os.environ[SESSION_ENV] = " ".join(_desktop_twin_context.as_args())
@@ -148,6 +150,7 @@ if sys.platform == 'win32':
     from utils.admin import is_user_admin, run_as_admin
     if not is_user_admin():
         if _desktop_twin_context:
+            record_startup_error(args, "分身启动缺少管理员权限")
             print("桌面分身中的小助手需要管理员权限", flush=True)
             sys.exit(1)
         try:
@@ -397,9 +400,12 @@ if __name__ == "__main__":
         _pending_messages.clear()
 
     if _desktop_twin_context:
+        from utils.desktop_twin_diagnostics import record_error
+
         # 宿主通过此端点判断分身界面已经初始化完成。
         _server = start_local_server(_key)
         if _server is None:
+            record_error("分身中的小助手无法启动本地通信服务")
             w.quitApp()
             sys.exit(1)
         from app.common.desktop_twin_log import TwinLogPublisher, log_server_key
@@ -410,7 +416,8 @@ if __name__ == "__main__":
         def check_desktop_twin_host():
             try:
                 info = _desktop_twin_context.check(require_active=False)
-            except Exception:
+            except Exception as error:
+                record_error("分身中的小助手校验宿主和会话", error)
                 _session_timer.stop()
                 w.quitApp()
             else:

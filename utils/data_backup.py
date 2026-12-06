@@ -14,6 +14,7 @@ from ruamel.yaml import YAML, YAMLError
 from module.localization import tr
 from module.settings_registry import SETTINGS, Scope
 from utils import paths, runs
+from utils.desktop_twin_diagnostics import LOG_NAME as TWIN_LOG_NAME
 from utils.gacha_transaction import PENDING, recover_import
 from utils.data_files import (BACKUP_FORMAT, DIAGNOSTIC_FORMAT, atomic_json, critical_items, data_lock, file_hash, linked, members_of,
                               digest, install_stream as _install_file, stamp, walk_files, write_zip)
@@ -347,9 +348,13 @@ def diagnostics(destination):
             items[report.name] = report
         directory = current.path(paths.LOGS) / "runs"
         logs = sorted((p for p in directory.glob("*.log") if runs.is_valid_run_id(p.stem)), reverse=True)
-        if logs:
-            last = logs[0]
-            if linked(last) or linked(directory) or linked(directory.parent):
+        # 分身连接失败时通常还没有任务编号，不能只取 runs 中最新的一份日志。
+        sources = logs[:1]
+        twin_log = directory.parent / TWIN_LOG_NAME
+        if twin_log.is_file():
+            sources.append(twin_log)
+        for last in sources:
+            if linked(last) or linked(last.parent) or linked(directory.parent):
                 raise ValueError(tr("运行日志路径是链接"))
             safe_log = stage / last.name
             with last.open(encoding="utf-8", errors="replace") as src, safe_log.open("w", encoding="utf-8") as dst:
