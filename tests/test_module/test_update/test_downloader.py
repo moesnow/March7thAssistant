@@ -1,3 +1,7 @@
+import sys
+
+import pytest
+
 from module.update.downloader import (
     format_size,
     resolve_filename_from_content_disposition,
@@ -99,30 +103,112 @@ class TestBuildChecksumMismatchDetail:
 
 
 class TestAria2LongPath:
-    def test_download_with_aria2_uses_long_path_for_executable(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("deep", [False, True])
+    def test_download_with_aria2_uses_runtime_path_for_executable(self, tmp_path, monkeypatch, deep):
+        import os
+        import shutil
         import sys
         from unittest.mock import Mock
         from module.update import downloader as dl_mod
         from module.update.extractor import to_windows_long_path
 
-        aria2 = tmp_path / "aria2c.exe"
-        aria2.write_bytes(b"")
-        dest = tmp_path / "pkg.7z"
-        dl = dl_mod.Downloader(
-            url="https://example.com/pkg.7z",
-            dest_path=str(dest),
-            file_name="pkg.7z",
-            aria2_path=str(aria2),
-            log_fn=Mock(),
-        )
-        proc = Mock()
-        proc.poll.return_value = 0
-        popen = Mock(return_value=proc)
-        monkeypatch.setattr(dl_mod.subprocess, "Popen", popen)
+        if deep and sys.platform != "win32":
+            pytest.skip("Windows 扩展路径")
+        install = tmp_path / "星铁 安装"
+        if deep:
+            install = install.joinpath(*["a" * 50 for _ in range(5)])
+        aria2 = str(install / "aria2c.exe")
+        dest = str(tmp_path / "pkg.7z")
+        os.makedirs(to_windows_long_path(str(install)), exist_ok=True)
+        try:
+            with open(to_windows_long_path(aria2), "wb") as stream:
+                stream.write(b"")
+            dl = dl_mod.Downloader(
+                url="https://example.com/pkg.7z",
+                dest_path=to_windows_long_path(dest) if sys.platform == "win32" else dest,
+                file_name="pkg.7z",
+                aria2_path=to_windows_long_path(aria2) if sys.platform == "win32" else aria2,
+                log_fn=Mock(),
+            )
+            proc = Mock()
+            proc.poll.return_value = 0
+            popen = Mock(return_value=proc)
+            monkeypatch.setattr(dl_mod.subprocess, "Popen", popen)
 
-        dl._download_with_aria2([])
-        popen.assert_called_once()
-        cmd = popen.call_args.args[0]
-        assert cmd[0] == to_windows_long_path(str(aria2))
-        if sys.platform == "win32":
-            assert cmd[0].startswith("\\\\?\\")
+            dl._download_with_aria2([])
+            popen.assert_called_once()
+            cmd = popen.call_args.args[0]
+            if sys.platform == "win32":
+                assert (len(aria2) >= 260) is deep
+                expected = to_windows_long_path(aria2) if deep else aria2
+            else:
+                expected = aria2
+            assert cmd[0] == expected
+            assert f"--dir={tmp_path}" in cmd
+        finally:
+            shutil.rmtree(to_windows_long_path(str(tmp_path / "星铁 安装")), ignore_errors=True)
+
+
+class TestDownloaderDeepPath:
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 扩展路径仅在 Windows 测试")
+    def test_requests_download_and_sha256_verify_on_deep_dest_path(self, tmp_path, monkeypatch):
+        import hashlib
+        import os
+        import shutil
+        from unittest.mock import Mock
+        from module.update import downloader as dl_mod
+        from module.update.extractor import to_windows_long_path
+
+        payload = b"march7th-deep-download-payload"
+        expected_sha = hashlib.sha256(payload).hexdigest()
+        deep_dir = tmp_path.joinpath(*["d" + "x" * 50 for _ in range(5)])
+        dest = deep_dir / "March7thAssistant_full.7z"
+        assert len(str(dest)) >= 260
+        os.makedirs(to_windows_long_path(str(deep_dir)), exist_ok=True)
+        try:
+            class _FakeResponse:
+                status_code = 200
+                url = "https://example.com/March7thAssistant_full.7z"
+                headers = {"content-length": str(len(payload))}
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def raise_for_status(self):
+                    return None
+
+                def iter_content(self, chunk_size=8192):
+                    yield payload
+
+            class _FakeSession:
+                def get(self, *args, **kwargs):
+                    return _FakeResponse()
+
+                def close(self):
+                    return None
+
+            monkeypatch.setattr(dl_mod.requests, "Session", _FakeSession)
+
+            dl = dl_mod.Downloader(
+                url="https://example.com/March7thAssistant_full.7z",
+                dest_path=str(dest),
+                file_name="March7thAssistant_full.7z",
+                sha256=expected_sha,
+                checksum_in_subprocess=True,
+                log_fn=Mock(),
+            )
+            dl._download_with_requests(None)
+            dl._verify_sha256()
+            assert dl._calculate_sha256_in_process(str(dest)) == expected_sha
+            assert dl._calculate_sha256_in_subprocess(str(dest)) == expected_sha
+
+            # 校验不匹配时也能删除超长路径文件
+            dl.sha256 = "0" * 64
+            with pytest.raises(dl_mod.ChecksumMismatchError):
+                dl._verify_sha256()
+            assert not os.path.exists(to_windows_long_path(str(dest)))
+        finally:
+            shutil.rmtree(to_windows_long_path(str(tmp_path / ("d" + "x" * 50))), ignore_errors=True)

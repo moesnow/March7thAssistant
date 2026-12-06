@@ -20,7 +20,7 @@ except Exception:
     py7zr = None
 
 from module.localization import tr
-from utils.paths import strip_windows_long_path
+from utils.paths import runtime_path, strip_windows_long_path
 
 
 class ExtractionError(RuntimeError):
@@ -42,12 +42,10 @@ def to_windows_long_path(path: str) -> str:
     """在 Windows 上为路径添加 ``\\\\?\\`` 前缀，绕过 260 字符路径长度限制。"""
     if os.name != "nt" or not path:
         return path
-    normalized = os.path.normpath(os.path.abspath(path))
-    if normalized.startswith("\\\\?\\"):
-        return normalized
-    if normalized.startswith("\\\\"):
-        return "\\\\?\\UNC\\" + normalized[2:]
-    return "\\\\?\\" + normalized
+    plain = strip_windows_long_path(os.path.normpath(os.path.abspath(strip_windows_long_path(path))))
+    if plain.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + plain[2:]
+    return "\\\\?\\" + plain
 
 
 _to_windows_long_path = to_windows_long_path
@@ -189,19 +187,20 @@ def extract(
     if cancel_check:
         cancel_check()
 
+    clean_output_dir = strip_windows_long_path(output_dir)
     detected = detect_root_folder(archive_path, exe_path, cancel_check=cancel_check)
     if detected:
         _log("debug", f"检测到根目录文件夹: {detected}")
-        extract_to = os.path.join(output_dir, detected)
+        extract_to = os.path.join(clean_output_dir, detected)
     else:
         _log("debug", "未检测到唯一根目录，使用默认路径")
-        extract_to = os.path.join(output_dir, os.path.splitext(os.path.basename(archive_path))[0])
+        extract_to = os.path.join(clean_output_dir, os.path.splitext(os.path.basename(archive_path))[0])
 
-    base = strip_windows_long_path(os.path.realpath(to_windows_long_path(output_dir)))
+    base = strip_windows_long_path(os.path.realpath(to_windows_long_path(clean_output_dir)))
     target = strip_windows_long_path(os.path.realpath(to_windows_long_path(extract_to)))
     if target == base or os.path.commonpath((base, target)) != base:
         raise ExtractionError(tr("更新临时路径与用户数据目录重叠：{path}").format(path=extract_to))
-    unpack_dir = output_dir if detected else extract_to
+    unpack_dir = clean_output_dir if detected else extract_to
     extract_to_fs = to_windows_long_path(extract_to)
     unpack_dir_fs = to_windows_long_path(unpack_dir)
 
@@ -216,11 +215,12 @@ def extract(
     exe_fs = to_windows_long_path(exe_path) if exe_path else ""
     used_7za = False
     if exe_fs and os.path.exists(exe_fs):
-        _log("debug", f"使用 7za 解压: {exe_path}")
+        exe_cmd = runtime_path(exe_path)
+        _log("debug", f"使用 7za 解压: {strip_windows_long_path(exe_path)}")
         try:
             _run_subprocess_with_cancel(
                 [
-                    exe_fs,
+                    exe_cmd,
                     "x",
                     archive_fs,
                     f"-o{unpack_dir_fs}",

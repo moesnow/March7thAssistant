@@ -338,7 +338,8 @@ class TestFullUpdateDeepPaths:
         with lock(target / name):
             with lock(other), pytest.raises(UpdateBlockedError) as error:
                 engine.cover_folder()
-            assert error.value.locked_files == [str(other)]
+            # 弹窗只应列出被占用的同名文件，显示路径不带扩展前缀。
+            assert error.value.locked_files == [str(install / "sub" / name)]
             assert (target / name).read_bytes() == b"old"
             engine.cover_folder()
 
@@ -393,3 +394,92 @@ class TestFullUpdateDeepPaths:
             assert deep_helper.startswith("\\\\?\\")
         finally:
             shutil.rmtree(to_windows_long_path(str(tmp_path / ("a" * 50))), ignore_errors=True)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 长路径前缀仅在 Windows 生效")
+    def test_self_matching_and_cover_with_prefixed_cwd_and_dest(self, tmp_path, monkeypatch):
+        """回归测试：cwd 与 dest 带 \\\\?\\\\ 前缀时，自身文件仍必须被正确识别、跳过占用检测并自重命名。"""
+        install_dir = tmp_path / "install"
+        install_dir.mkdir()
+        updater = install_dir / "March7th Updater.exe"
+        updater.write_bytes(b"old-updater")
+        other = install_dir / "app.txt"
+        other.write_bytes(b"old-app")
+
+        staged = install_dir / "userdata" / "cache" / "pkg"
+        staged.mkdir(parents=True)
+        (staged / "March7th Updater.exe").write_bytes(b"new-updater")
+        (staged / "app.txt").write_bytes(b"new-app")
+
+        monkeypatch.chdir(to_windows_long_path(str(install_dir)))
+        monkeypatch.setattr(paths, "_layout", paths.select(Path.cwd()))
+        monkeypatch.setattr(sys, "argv", [to_windows_long_path(str(updater))])
+
+        engine = UpdateEngine(logger=Mock())
+        # 初始化后的逻辑路径不得携带 \\?\ 前缀
+        assert not engine.cover_folder_path.startswith("\\\\?\\")
+        assert not engine.temp_path.startswith("\\\\?\\")
+        assert not engine.exe_path.startswith("\\\\?\\")
+        assert not engine.aria2_path.startswith("\\\\?\\")
+
+        # set_local_package 收到带 \\?\ 的目录时也应剥离前缀
+        engine.set_local_package("pkg.7z", to_windows_long_path(str(staged)))
+        assert not engine.extract_folder_path.startswith("\\\\?\\")
+
+        # 模拟运行中的 March7th Updater.exe 被系统锁定，且目标列表里的 dest 带 \\?\ 前缀
+        engine._is_file_locked = lambda p: os.path.basename(p).lower() == "march7th updater.exe"
+        prefixed_files = [
+            (str(staged / "March7th Updater.exe"), to_windows_long_path(str(updater))),
+            (str(staged / "app.txt"), to_windows_long_path(str(other))),
+        ]
+        assert engine._check_target_files_locked(prefixed_files) == []
+
+        # 其他非自身文件被锁定时，返回给弹窗的路径也不得暴露 \\?\ 前缀
+        engine._is_file_locked = lambda p: os.path.basename(p).lower() == "app.txt"
+        assert engine._check_target_files_locked(prefixed_files) == [str(other)]
+
+        # 完整执行 cover_folder：先覆盖其他文件、再重命名自身并替换为新版本
+        engine._is_file_locked = lambda p: os.path.basename(p).lower() == "march7th updater.exe"
+        engine.cover_folder()
+
+        assert other.read_bytes() == b"new-app"
+        assert updater.read_bytes() == b"new-updater"
+        backup = install_dir / "March7th Updater.old.exe"
+        assert backup.read_bytes() == b"old-updater"
+        assert engine.self_backup_path == str(backup)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 长路径前缀仅在 Windows 生效")
+    def test_frozen_self_path_prefers_sys_executable(self, tmp_path, monkeypatch):
+        updater = tmp_path / "March7th Updater.exe"
+        updater.write_bytes(b"old")
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.setattr(sys, "executable", to_windows_long_path(str(updater)))
+        # 模拟命令行省略 .exe 扩展名启动
+        monkeypatch.setattr(sys, "argv", ["March7th Updater"])
+
+        engine = UpdateEngine.__new__(UpdateEngine)
+        assert engine._get_self_path() == os.path.normcase(os.path.normpath(str(updater)))
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 长路径前缀仅在 Windows 生效")
+    def test_get_local_version_and_user_data_snapshot_handle_deep_paths(self, tmp_path, monkeypatch):
+        deep_install = tmp_path.joinpath(*["v" + "a" * 50 for _ in range(5)])
+        version_file = deep_install / "assets" / "config" / "version.txt"
+        config_file = deep_install / "userdata" / "config.yaml"
+        os.makedirs(to_windows_long_path(str(version_file.parent)), exist_ok=True)
+        os.makedirs(to_windows_long_path(str(config_file.parent)), exist_ok=True)
+        try:
+            assert len(str(version_file)) >= 260
+            with open(to_windows_long_path(str(version_file)), "w", encoding="utf-8") as stream:
+                stream.write("v2026.12.8\n")
+            with open(to_windows_long_path(str(config_file)), "w", encoding="utf-8") as stream:
+                stream.write("theme: dark\n")
+
+            engine = UpdateEngine.__new__(UpdateEngine)
+            engine.cover_folder_path = str(deep_install)
+            assert engine.get_local_version() == "v2026.12.8"
+
+            monkeypatch.setattr(paths, "config_path", lambda: str(config_file))
+            snapshot = engine._describe_user_data()
+            assert "config.yaml[size=" in snapshot
+            assert "读取失败" not in snapshot
+        finally:
+            shutil.rmtree(to_windows_long_path(str(tmp_path / ("v" + "a" * 50))), ignore_errors=True)

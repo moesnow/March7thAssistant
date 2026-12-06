@@ -36,11 +36,17 @@ def _resolve_clean_path(path: str | Path) -> Path:
     return Path(strip_windows_long_path(os.path.realpath(to_windows_long_path(str(path)))))
 
 
-def _path_key(path: str) -> str:
-    """仅用于比较路径，保留原路径供文件操作使用。"""
-    # 工作目录本身也可能带扩展前缀，转为绝对路径后仍需去掉它。
-    absolute = os.path.abspath(strip_windows_long_path(path))
-    return os.path.normcase(os.path.normpath(strip_windows_long_path(absolute)))
+def _clean_abs_path(path: str | Path) -> str:
+    """返回规范化且不带 Windows ``\\\\?\\`` 前缀的绝对路径字符串。"""
+    raw = strip_windows_long_path(str(path))
+    if not raw:
+        return ""
+    return strip_windows_long_path(os.path.normpath(os.path.abspath(raw)))
+
+
+def _normalize_compare_path(path: str | Path) -> str:
+    """返回可用于跨长路径前缀、大小写不敏感比较的规范路径。"""
+    return os.path.normcase(_clean_abs_path(path))
 
 
 FILE_COMPARE_CHUNK_SIZE = 64 * 1024
@@ -52,7 +58,7 @@ USER_DATA_MARKERS = (*paths.LEGACY_MARKERS, paths.USERDATA)
 def describe_path(path: str) -> str:
     """返回文件的简要指纹（大小/sha256 前 12 位），用于更新前后对比用户数据文件"""
     try:
-        with open(path, "rb") as f:
+        with open(to_windows_long_path(path), "rb") as f:
             data = f.read()
     except OSError as e:
         return f"<读取失败: {e}>"
@@ -153,11 +159,11 @@ class UpdateEngine:
         ]
 
         # 路径
-        self.temp_path = os.path.abspath(paths.cache_dir())
+        self.temp_path = _clean_abs_path(paths.cache_dir())
         os.makedirs(to_windows_long_path(self.temp_path), exist_ok=True)
-        self.cover_folder_path = os.path.abspath("./")
-        self.exe_path = os.path.abspath("./assets/binary/7za.exe")
-        self.aria2_path = os.path.abspath("./assets/binary/aria2c.exe")
+        self.cover_folder_path = _clean_abs_path("./")
+        self.exe_path = _clean_abs_path("./assets/binary/7za.exe")
+        self.aria2_path = _clean_abs_path("./assets/binary/aria2c.exe")
 
         # 更新包信息
         self.download_url: str | None = None
@@ -193,8 +199,10 @@ class UpdateEngine:
         self.file_name = file_name
         self.sha256 = ""
         self.download_file_path = os.path.join(self.temp_path, file_name)
-        self.extract_folder_path = extract_folder_path or os.path.join(
-            self.temp_path, file_name.rsplit(".", 1)[0]
+        self.extract_folder_path = (
+            strip_windows_long_path(extract_folder_path)
+            if extract_folder_path
+            else os.path.join(self.temp_path, file_name.rsplit(".", 1)[0])
         )
         self._log("debug", f"设置本地更新包: {file_name}")
 
@@ -207,7 +215,9 @@ class UpdateEngine:
     def get_local_version(self) -> str:
         """获取本地版本号。"""
         try:
-            with open("./assets/config/version.txt", "r", encoding="utf-8") as f:
+            base_dir = getattr(self, "cover_folder_path", "./")
+            version_file = os.path.join(base_dir, "assets", "config", "version.txt")
+            with open(to_windows_long_path(version_file), "r", encoding="utf-8") as f:
                 return f.read().strip()
         except Exception:
             return ""
@@ -411,7 +421,7 @@ class UpdateEngine:
         others = []
         self_items = []
         for src, dest in files:
-            if self_path and _path_key(dest) == self_path:
+            if self_path and _normalize_compare_path(dest) == self_path:
                 self_items.append((src, dest))
             else:
                 others.append((src, dest))
@@ -424,8 +434,9 @@ class UpdateEngine:
 
         # 重命名自身
         if not self._ensure_self_renamed(files):
+            self_display = self._get_self_raw_path() or strip_windows_long_path(sys.argv[0])
             raise UpdateBlockedError(
-                tr("无法为当前更新程序创建备份，请关闭占用后重试"), [sys.argv[0]]
+                tr("无法为当前更新程序创建备份，请关闭占用后重试"), [self_display]
             )
 
         # 再覆盖自身文件
@@ -529,11 +540,18 @@ class UpdateEngine:
         if (require_download_url and not self.download_url) or not self.file_name:
             raise UpdateError(tr("更新包信息不完整"))
 
-    def _get_self_path(self) -> str | None:
+    def _get_self_raw_path(self) -> str | None:
         try:
-            return _path_key(sys.argv[0])
+            raw = sys.executable if getattr(sys, "frozen", False) and sys.executable else sys.argv[0]
+            if not raw:
+                return None
+            return _clean_abs_path(raw)
         except Exception:
             return None
+
+    def _get_self_path(self) -> str | None:
+        clean_self = self._get_self_raw_path()
+        return os.path.normcase(clean_self) if clean_self else None
 
     def _protected_data(self):
         install = _resolve_clean_path(self.cover_folder_path)
@@ -592,13 +610,13 @@ class UpdateEngine:
         parts = []
         config_name = paths.CONFIG
         config_path = paths.config_path()
-        if os.path.exists(config_path):
+        if os.path.exists(to_windows_long_path(config_path)):
             parts.append(f"{config_name}[{describe_path(config_path)}]")
         else:
             parts.append(f"{config_name}[不存在]")
         try:
             leftovers = [
-                name for name in os.listdir(os.path.dirname(config_path))
+                name for name in os.listdir(to_windows_long_path(os.path.dirname(config_path)))
                 if name.startswith(f"{config_name}.")
             ]
             if leftovers:
@@ -611,10 +629,10 @@ class UpdateEngine:
         locked = []
         self_path = self._get_self_path()
         for _, dest in files:
-            if self_path and _path_key(dest) == self_path:
+            if self_path and _normalize_compare_path(dest) == self_path:
                 continue
             if os.path.exists(to_windows_long_path(dest)) and self._is_file_locked(dest):
-                locked.append(str(dest))
+                locked.append(strip_windows_long_path(str(dest)))
         return locked
 
     def _filter_changed_files(self, files: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -704,8 +722,8 @@ class UpdateEngine:
         shutil.copy2(src_fs, dest_fs)
 
     def _is_same_drive(self, src: str, dest: str) -> bool:
-        src_clean = strip_windows_long_path(os.path.abspath(strip_windows_long_path(src)))
-        dest_clean = strip_windows_long_path(os.path.abspath(strip_windows_long_path(dest)))
+        src_clean = _clean_abs_path(src)
+        dest_clean = _clean_abs_path(dest)
         src_drive = os.path.normcase(os.path.splitdrive(src_clean)[0])
         dest_drive = os.path.normcase(os.path.splitdrive(dest_clean)[0])
         return src_drive == dest_drive
@@ -763,9 +781,12 @@ class UpdateEngine:
         return bool(locked), locked
 
     def _ensure_self_renamed(self, files: list[tuple[str, str]]) -> bool:
-        self_path = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
-        norm_self = _path_key(self_path)
-        if not any(_path_key(dest) == norm_self for _, dest in files):
+        self_path = self._get_self_raw_path()
+        if not self_path:
+            return True
+        norm_self = os.path.normcase(self_path)
+        targets = {_normalize_compare_path(d) for _, d in files}
+        if norm_self not in targets:
             return True
 
         root, ext = os.path.splitext(self_path)
@@ -833,18 +854,15 @@ class UpdateEngine:
         return None
 
     def _get_cleanup_helper_path(self, backup: str) -> str | None:
-        clean_backup = strip_windows_long_path(os.path.abspath(strip_windows_long_path(backup)))
+        clean_backup = _clean_abs_path(backup)
         backup_root, backup_ext = os.path.splitext(clean_backup)
         if backup_root.endswith(".old"):
             candidate = f"{backup_root[:-4]}{backup_ext}"
             if os.path.exists(to_windows_long_path(candidate)):
                 return paths.runtime_path(candidate)
 
-        try:
-            candidate = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
-        except Exception:
-            return None
-        if os.path.exists(to_windows_long_path(candidate)):
+        candidate = self._get_self_raw_path()
+        if candidate and os.path.exists(to_windows_long_path(candidate)):
             return paths.runtime_path(candidate)
         return None
 

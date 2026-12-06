@@ -23,6 +23,7 @@ from module.update.download_proxy import (
     get_update_download_requests_proxies,
     get_update_requests_proxy_description,
 )
+from module.update.extractor import to_windows_long_path
 from utils.version import Version
 
 
@@ -61,7 +62,7 @@ _GITHUB_RELEASES_URL = f"https://github.com{_GITHUB_RELEASES_PATH}"
 def get_local_version() -> str:
     """读取本地版本号。"""
     try:
-        with open("./assets/config/version.txt", "r", encoding="utf-8") as f:
+        with open(to_windows_long_path("./assets/config/version.txt"), "r", encoding="utf-8") as f:
             return f.read().strip()
     except Exception:
         return ""

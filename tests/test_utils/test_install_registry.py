@@ -71,3 +71,33 @@ def test_corrupt_registry_is_ignored(registry_home):
     assert reg.load_installs() == []
     reg.register_install("v1", install_dir=str(registry_home / "M7A"))
     assert len(reg.load_installs()) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 扩展路径")
+def test_deduplicates_legacy_windows_long_path_entry(registry_home):
+    install = os.path.abspath(str(registry_home / "M7A"))
+    os.makedirs(os.path.dirname(reg.registry_path()), exist_ok=True)
+    with open(reg.registry_path(), "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "schema": reg.REGISTRY_SCHEMA,
+                "installs": [
+                    {
+                        "path": "\\\\?\\" + install,
+                        "data_dir": "\\\\?\\" + os.path.join(install, "userdata"),
+                        "version": "v2026.12.7",
+                        "frozen": True,
+                    }
+                ],
+            },
+            f,
+        )
+
+    assert reg.find_install(install)["version"] == "v2026.12.7"
+    reg.register_install("v2026.12.8", install_dir="\\\\?\\" + install)
+    installs = reg.load_installs()
+    assert len(installs) == 1
+    assert installs[0]["path"] == install
+    assert not installs[0]["path"].startswith("\\\\?\\")
+    assert not installs[0]["data_dir"].startswith("\\\\?\\")
+    assert installs[0]["version"] == "v2026.12.8"

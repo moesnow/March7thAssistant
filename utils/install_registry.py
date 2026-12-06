@@ -28,6 +28,8 @@ def registry_path() -> str:
 def _same_path(a, b) -> bool:
     if not a or not b:
         return False
+    a = paths.strip_windows_long_path(a)
+    b = paths.strip_windows_long_path(b)
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
 
@@ -46,12 +48,13 @@ def find_install(install_dir: str):
 
 def register_install(version: str, gui_pid: int = None, install_dir: str = None):
     """登记（或刷新）当前安装。gui_pid 由图形界面传入；命令行登记时保留已有的图形界面信息。"""
-    install_dir = os.path.abspath(install_dir or os.getcwd())
+    install_dir = paths.strip_windows_long_path(os.path.abspath(paths.strip_windows_long_path(install_dir or os.getcwd())))
     previous = find_install(install_dir) or {}
+    raw_data_dir = paths.data_dir() if _same_path(str(paths.layout().install), install_dir) else str(
+        paths.select(install_dir, os.getenv("M7A_DATA_DIR")).root)
     entry = {
         "path": install_dir,
-        "data_dir": paths.data_dir() if _same_path(str(paths.layout().install), install_dir) else str(
-            paths.select(install_dir, os.getenv("M7A_DATA_DIR")).root),
+        "data_dir": paths.strip_windows_long_path(raw_data_dir),
         "version": version,
         "frozen": bool(getattr(sys, "frozen", False)),
         "last_seen": datetime.now().astimezone().isoformat(timespec="seconds"),
