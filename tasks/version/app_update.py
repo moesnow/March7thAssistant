@@ -11,9 +11,9 @@ import sys
 from module.config import cfg
 from module.logger import log
 from module.localization import tr
-from module.update.extractor import to_windows_long_path
 from module.update.update_engine import build_independent_process_env
 from module.update.version_check import check_for_update
+from utils import paths
 from utils.runs import EXIT_FAILED
 
 
@@ -44,7 +44,7 @@ def start():
         log.debug(f"下载URL: {info.url[:80]}..., 文件名: {info.file_name}")
 
         # 启动更新程序
-        updater = to_windows_long_path(os.path.abspath("./March7th Updater.exe"))
+        updater = paths.runtime_path(os.path.abspath("./March7th Updater.exe"))
         if not os.path.exists(updater):
             raise FileNotFoundError("未找到更新程序 March7th Updater.exe")
 

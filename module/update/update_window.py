@@ -11,9 +11,9 @@ from PySide6.QtWidgets import QHBoxLayout
 from qfluentwidgets import BodyLabel, IndeterminateProgressBar, MessageBoxBase, PlainTextEdit, PrimaryPushButton, ProgressBar, PushButton, StateToolTip, SubtitleLabel
 
 from module.localization import tr
+from utils import paths
 from utils.desktop_twin import in_desktop_twin
 from module.update.downloader import format_size as _format_size
-from module.update.extractor import to_windows_long_path
 from module.update.update_engine import (
     UpdateCancelledError,
     UpdateEngine,
@@ -368,7 +368,7 @@ class UpdaterWindow(MessageBoxBase):
             self.detail_label.setText(f"{_format_size(current)} / {_format_size(total)}")
 
     def _launch_helper(self, file_name: str, extract_folder_path: str):
-        source_file = to_windows_long_path(os.path.abspath("./March7th Updater.exe"))
+        source_file = paths.runtime_path(os.path.abspath("./March7th Updater.exe"))
         if not os.path.exists(source_file):
             raise FileNotFoundError(tr("未找到更新程序"))
 

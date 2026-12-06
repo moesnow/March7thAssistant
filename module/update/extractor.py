@@ -20,6 +20,7 @@ except Exception:
     py7zr = None
 
 from module.localization import tr
+from utils.paths import strip_windows_long_path
 
 
 class ExtractionError(RuntimeError):
@@ -47,17 +48,6 @@ def to_windows_long_path(path: str) -> str:
     if normalized.startswith("\\\\"):
         return "\\\\?\\UNC\\" + normalized[2:]
     return "\\\\?\\" + normalized
-
-
-def strip_windows_long_path(path: str) -> str:
-    """剥离 Windows ``\\\\?\\`` 或 ``\\\\?\\UNC\\`` 前缀，便于日志展示与路径比较。"""
-    if not path:
-        return path
-    if path.startswith("\\\\?\\UNC\\"):
-        return "\\\\" + path[8:]
-    if path.startswith("\\\\?\\"):
-        return path[4:]
-    return path
 
 
 _to_windows_long_path = to_windows_long_path

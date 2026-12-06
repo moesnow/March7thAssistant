@@ -452,7 +452,7 @@ class UpdateEngine:
         self._check_cancelled()
         self._emit_progress(UpdateStage.LAUNCH, tr("正在启动新版本..."), indeterminate=True)
 
-        launcher = to_windows_long_path(os.path.abspath("./March7th Launcher.exe"))
+        launcher = paths.runtime_path(os.path.abspath("./March7th Launcher.exe"))
         env = build_independent_process_env()
         # 主程序需要写配置，不能继承更新器的只读角色；仅修改子进程环境。
         env.pop("MARCH7TH_CONFIG_READONLY", None)
@@ -833,17 +833,15 @@ class UpdateEngine:
         backup_root, backup_ext = os.path.splitext(clean_backup)
         if backup_root.endswith(".old"):
             candidate = f"{backup_root[:-4]}{backup_ext}"
-            candidate_fs = to_windows_long_path(candidate)
-            if os.path.exists(candidate_fs):
-                return candidate_fs
+            if os.path.exists(to_windows_long_path(candidate)):
+                return paths.runtime_path(candidate)
 
         try:
             candidate = strip_windows_long_path(os.path.abspath(strip_windows_long_path(sys.argv[0])))
         except Exception:
             return None
-        candidate_fs = to_windows_long_path(candidate)
-        if os.path.exists(candidate_fs):
-            return candidate_fs
+        if os.path.exists(to_windows_long_path(candidate)):
+            return paths.runtime_path(candidate)
         return None
 
     def _creationflags(self) -> int:

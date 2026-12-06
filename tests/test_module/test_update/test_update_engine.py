@@ -103,11 +103,30 @@ class TestLaunchApplicationEnvironment:
             assert env.get("MARCH7TH_CONFIG_READONLY") is None
             assert env == expected_env
             assert call.kwargs["close_fds"] is True
-            expected_command = [to_windows_long_path(os.path.abspath("./March7th Launcher.exe"))]
+            expected_command = [os.path.abspath("./March7th Launcher.exe")]
             if minimized:
                 expected_command.append("--start-minimized-to-tray")
             assert call.args[0] == expected_command
         assert dict(os.environ) == original_env
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 扩展路径")
+    @pytest.mark.parametrize("deep", [False, True])
+    def test_launch_prefix_only_for_long_paths(self, tmp_path, monkeypatch, deep):
+        install = tmp_path / "星铁 安装"
+        if deep:
+            install = install.joinpath(*["a" * 50 for _ in range(4)])
+        launcher = str(install / "March7th Launcher.exe")
+        prefixed = to_windows_long_path(launcher)
+        original_abspath = os.path.abspath
+        # 模拟旧更新器从当前目录得到的带前缀绝对路径，不要求系统允许超长工作目录。
+        monkeypatch.setattr(os.path, "abspath", lambda path: prefixed if path == "./March7th Launcher.exe"
+                            else original_abspath(path))
+        with patch("module.update.update_engine.subprocess.Popen") as popen:
+            self._engine().launch_application()
+
+        assert (len(launcher) >= 260) is deep
+        expected = to_windows_long_path(launcher) if deep else launcher
+        assert popen.call_args.args[0] == [expected]
 
     def test_cleanup_keeps_readonly_after_launch(self, tmp_path, monkeypatch):
         monkeypatch.setenv("MARCH7TH_CONFIG_READONLY", "1")
@@ -315,8 +334,22 @@ class TestFullUpdateDeepPaths:
         assert not expected_backup.startswith("\\\\?\\")
         assert seen_replace == [(to_windows_long_path(str(updater)), to_windows_long_path(expected_backup))]
 
-        # 覆盖新文件后再验证 _get_cleanup_helper_path 返回长路径
+        # 覆盖新文件后再验证 _get_cleanup_helper_path：普通路径不加前缀，超长路径保留前缀
         updater.write_bytes(b"new")
         helper = engine._get_cleanup_helper_path(expected_backup)
-        assert helper == to_windows_long_path(str(updater))
-        assert helper.startswith("\\\\?\\")
+        assert helper == str(updater)
+        assert not helper.startswith("\\\\?\\")
+
+        deep_dir = tmp_path.joinpath(*["a" * 50 for _ in range(5)])
+        deep_updater = deep_dir / "March7th Updater.exe"
+        deep_backup = deep_dir / "March7th Updater.old.exe"
+        os.makedirs(to_windows_long_path(str(deep_dir)), exist_ok=True)
+        try:
+            with open(to_windows_long_path(str(deep_updater)), "wb") as stream:
+                stream.write(b"new")
+            deep_helper = engine._get_cleanup_helper_path(str(deep_backup))
+            assert len(str(deep_updater)) >= 260
+            assert deep_helper == to_windows_long_path(str(deep_updater))
+            assert deep_helper.startswith("\\\\?\\")
+        finally:
+            shutil.rmtree(to_windows_long_path(str(tmp_path / ("a" * 50))), ignore_errors=True)

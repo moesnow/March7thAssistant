@@ -69,6 +69,7 @@ class TestWindowsLongPath:
         assert strip_windows_long_path(r"C:\foo\bar") == r"C:\foo\bar"
         assert strip_windows_long_path(r"\\?\C:\foo\bar") == r"C:\foo\bar"
         assert strip_windows_long_path(r"\\?\UNC\server\share\dir") == r"\\server\share\dir"
+        assert strip_windows_long_path(r"\\?\unc\server\share\dir") == r"\\server\share\dir"
 
 
 class TestExtractWith7za:

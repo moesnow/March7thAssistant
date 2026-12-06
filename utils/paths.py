@@ -41,6 +41,45 @@ EXTERNAL = {"universe": ("info.yml", "info_old.yml"), "fight": ("config.json",)}
 SESSION_ENV = "M7A_SESSION_LAYOUT"
 
 
+def strip_windows_long_path(path: str) -> str:
+    """移除 Windows 扩展路径前缀，供启动目录和普通路径比较使用。"""
+    if not path:
+        return path
+    if path[:8].upper() == "\\\\?\\UNC\\":
+        return "\\\\" + path[8:]
+    if path.startswith("\\\\?\\"):
+        return path[4:]
+    return path
+
+
+def runtime_path(path: str) -> str:
+    """启动时使用普通绝对路径，仅在实际超长时保留 Windows 扩展前缀。"""
+    if os.name != "nt" or not path:
+        return path
+    plain = strip_windows_long_path(os.path.normpath(os.path.abspath(path)))
+    if len(plain) < 260:
+        return plain
+    if plain.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + plain[2:]
+    return "\\\\?\\" + plain
+
+
+def init_process_paths(entry_file: str) -> str:
+    """规范化进程自身路径并切换工作目录到程序所在目录，避免短路径下残留 ``\\\\?\\`` 前缀。"""
+    if os.name == "nt":
+        if sys.executable:
+            sys.executable = runtime_path(sys.executable)
+        if sys.argv and sys.argv[0] and (getattr(sys, "frozen", False) or sys.argv[0].startswith("\\\\?\\")):
+            sys.argv[0] = runtime_path(sys.argv[0])
+    app_dir = runtime_path(
+        os.path.dirname(sys.executable)
+        if getattr(sys, "frozen", False)
+        else os.path.dirname(os.path.abspath(entry_file))
+    )
+    os.chdir(app_dir)
+    return app_dir
+
+
 @dataclass(frozen=True)
 class Layout:
     install: Path
