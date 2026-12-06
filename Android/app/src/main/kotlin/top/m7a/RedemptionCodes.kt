@@ -38,12 +38,14 @@ internal object RedemptionCodeList {
     class Latest(val codes: List<String>, val bundled: Boolean)
 
     /** 和电脑版一样并发请求三个地址，采用第一份有效列表；都失败时读取安装包里的列表。 */
-    suspend fun latest(context: Context): Latest = latest(bundled = { bundled(context) })
+    suspend fun latest(context: Context, server: String = "cn"): Latest =
+        latest(bundled = { bundled(context) }, server = server)
 
     internal suspend fun latest(
         bundled: () -> String,
         openConnection: (String) -> HttpsURLConnection = { URI(it).toURL().openConnection() as HttpsURLConnection },
         budgetMs: Long = BUDGET_MS,
+        server: String = "cn",
     ): Latest = withContext(Dispatchers.IO) {
         val context = coroutineContext
         val deadline = now() + budgetMs
@@ -68,7 +70,7 @@ internal object RedemptionCodeList {
                         connections.add(connection)
                         try {
                             checkActive()
-                            validCodes(download(connection, deadline, ::checkActive), Instant.now()).also { checkActive() }
+                            validCodes(download(connection, deadline, ::checkActive), Instant.now(), server).also { checkActive() }
                         } finally {
                             runCatching { connection.disconnect() }
                             connections.remove(connection)
@@ -93,18 +95,18 @@ internal object RedemptionCodeList {
             connections.forEach { runCatching { it.disconnect() } }
         }
         context.ensureActive()
-        Latest(validCodes(bundled(), Instant.now()), bundled = true)
+        Latest(validCodes(bundled(), Instant.now(), server), bundled = true)
     }
 
     /**
-     * 国服还没过期的兑换码，顺序与列表相同。expires_at 为 null 表示不过期，不带时区的按 UTC，读不出的跳过。
+     * 指定服务器还没过期的兑换码，顺序与列表相同。expires_at 为 null 表示不过期，不带时区的按 UTC，读不出的跳过。
      * 整份不是 JSON 数组时抛出异常。
      */
-    fun validCodes(json: String, now: Instant): List<String> {
+    fun validCodes(json: String, now: Instant, server: String = "cn"): List<String> {
         val items = requireNotNull(Json.decode(json) as? List<*>) { "兑换码列表不是数组" }
         return items.mapNotNull { item ->
             val entry = item as? Map<*, *> ?: return@mapNotNull null
-            val code = (entry["code"] as? String)?.takeIf { entry["server"] == "cn" && it.isNotBlank() }
+            val code = (entry["code"] as? String)?.takeIf { entry["server"] == server && it.isNotBlank() }
                 ?: return@mapNotNull null
             when (val expires = entry["expires_at"]) {
                 null -> code

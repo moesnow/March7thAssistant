@@ -248,6 +248,64 @@ class TestKOOKNotifier:
         with pytest.raises(ValueError, match="target_id"):
             n.send("t", "c")
 
+    @patch("module.notification.kook.requests.post")
+    def test_send_direct_message_uses_direct_message_api(self, mock_post):
+        from module.notification.kook import KOOKNotifier
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"code": 0}
+        mock_post.return_value = mock_resp
+
+        logger = MagicMock()
+        n = KOOKNotifier({"token": "tok", "target_id": "uid123", "chat_type": "1"}, logger)
+        n.send("标题", "内容")
+
+        mock_post.assert_called_once()
+        url = mock_post.call_args[0][0]
+        payload = mock_post.call_args[1]["json"]
+        assert url == "https://www.kookapp.cn/api/v3/direct-message/create"
+        assert payload == {"type": 9, "target_id": "uid123", "content": "**标题**\n内容"}
+
+    @patch("module.notification.kook.requests.post")
+    def test_send_channel_message_uses_message_api(self, mock_post):
+        from module.notification.kook import KOOKNotifier
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"code": 0}
+        mock_post.return_value = mock_resp
+
+        logger = MagicMock()
+        n = KOOKNotifier({"token": "tok", "target_id": "cid456", "chat_type": "9"}, logger)
+        n.send("标题", "内容")
+
+        mock_post.assert_called_once()
+        url = mock_post.call_args[0][0]
+        payload = mock_post.call_args[1]["json"]
+        assert url == "https://www.kookapp.cn/api/v3/message/create"
+        assert payload == {"type": 9, "target_id": "cid456", "content": "**标题**\n内容"}
+
+    @patch("module.notification.kook.requests.post")
+    def test_send_with_image_uses_image_type(self, mock_post):
+        from module.notification.kook import KOOKNotifier
+        text_resp = MagicMock()
+        text_resp.json.return_value = {"code": 0}
+        upload_resp = MagicMock()
+        upload_resp.json.return_value = {"code": 0, "data": {"url": "https://img.kookapp.cn/test.png"}}
+        img_resp = MagicMock()
+        img_resp.json.return_value = {"code": 0}
+        mock_post.side_effect = [text_resp, upload_resp, img_resp]
+
+        logger = MagicMock()
+        n = KOOKNotifier({"token": "tok", "target_id": "uid123", "chat_type": "1"}, logger)
+        n.send("标题", "内容", io.BytesIO(b"pngbytes"))
+
+        assert mock_post.call_count == 3
+        img_call = mock_post.call_args_list[2]
+        assert img_call[0][0] == "https://www.kookapp.cn/api/v3/direct-message/create"
+        assert img_call[1]["json"] == {
+            "type": 2,
+            "target_id": "uid123",
+            "content": "https://img.kookapp.cn/test.png",
+        }
+
 
 class TestLarkNotifier:
     def test_supports_image(self):

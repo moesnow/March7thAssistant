@@ -231,12 +231,17 @@ private fun RedeemCodes(state: TaskState, enabled: Boolean, actions: AppActions,
         result = null
         scope.launch {
             result = try {
-                val latest = RedemptionCodeList.latest(context)
+                val server = current.gameClient.server
+                val latest = RedemptionCodeList.latest(context, server)
                 val before = current
-                val merged = before.withFetchedCodes(latest.codes)
-                val added = merged.redemptionCodes.count { it !in before.redemptionCodes }
-                if (merged != before) actions.updateConfig(merged)
-                FetchResult(added, bundled = latest.bundled)
+                if (before.gameClient.server != server) {
+                    null
+                } else {
+                    val merged = before.withFetchedCodes(latest.codes)
+                    val added = merged.redemptionCodes.count { it !in before.redemptionCodes }
+                    if (merged != before) actions.updateConfig(merged)
+                    FetchResult(added, bundled = latest.bundled)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

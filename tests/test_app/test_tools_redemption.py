@@ -21,6 +21,16 @@ def test_remote_backend_fetches_cn_codes_without_desktop_registry(qtbot, monkeyp
     assert card._get_server() == "cn"
 
 
+def test_adb_global_client_fetches_global_codes_in_toolbox(qtbot, monkeypatch, page_config):
+    page_config("control_backend: adb\nadb_game_client: global\n")
+    card = redemption.RedemptionCodeCard(UiIcon.TICKET)
+    qtbot.addWidget(card)
+    if redemption.sys.platform == "win32":
+        monkeypatch.setattr("utils.registry.star_rail_setting.get_server_by_registry",
+                            lambda: pytest.fail("读取了无关的桌面服务器配置"))
+    assert card._get_server() == "global"
+
+
 def test_fetch_edit_used_codes_and_execute(qtbot, monkeypatch, page_config):
     config = page_config("redemption_code: [OLD]\nalready_used_codes: [USED]\n")
     card = redemption.RedemptionCodeCard(UiIcon.TICKET)

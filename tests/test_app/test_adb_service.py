@@ -247,11 +247,17 @@ def test_cloud_client_needs_the_newer_device_service(adb):
     assert results["display"].status == service.SKIP
 
 
-@pytest.mark.parametrize("client", ["global", "not-a-client"])
+@pytest.mark.parametrize("client", ["bili", "not-a-client"])
 def test_unusable_client_only_fails_the_game_check(adb, client):
     results = run_checks(FakeConfig(adb_game_client=client))
     assert results["game"].status == service.FAIL
     assert results["device"].status == results["service"].status == service.PASS
+
+
+def test_global_client_passes_game_check_when_installed(adb):
+    results = run_checks(FakeConfig(adb_game_client="global"))
+    assert results["game"].status == service.PASS
+    assert "国际服" in results["game"].detail
 
 
 def test_emulator_resolution_mismatch_depends_on_display_path(adb):

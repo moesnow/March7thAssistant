@@ -45,7 +45,9 @@ GAME_CLIENTS = (
                    "com.mihoyo.gamecloud.playcenter.main.MainActivity"), cloud=True),
     AdbGameClient("bilibili", "B 服", "《崩坏：星穹铁道》B 服", "com.miHoYo.hkrpg.bilibili",
                   "com.mihoyo.combosdk.ComboSDKActivity", ("com.mihoyo.combosdk.ComboSDKActivity",)),
-    AdbGameClient("global", "国际服", "《崩坏：星穹铁道》国际服", None, None, (), server="global", available=False),
+    AdbGameClient("global", "国际服", "《崩坏：星穹铁道》国际服", "com.HoYoverse.hkrpgoversea",
+                  "com.mihoyo.combosdk.ComboSDKActivity", ("com.mihoyo.combosdk.ComboSDKActivity",),
+                  server="global"),
 )
 DEFAULT_GAME_CLIENT = "cn"
 _BY_ID = {client.id: client for client in GAME_CLIENTS}
@@ -53,3 +55,8 @@ _BY_ID = {client.id: client for client in GAME_CLIENTS}
 
 def find_game_client(name) -> AdbGameClient | None:
     return _BY_ID.get(name) if isinstance(name, str) else None
+
+
+def get_game_client_server(config) -> str:
+    client = find_game_client(getattr(config, "adb_game_client", None) or DEFAULT_GAME_CLIENT)
+    return client.server if client is not None else "cn"
