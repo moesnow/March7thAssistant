@@ -127,6 +127,20 @@ class TestRunSession:
         ok.finish(0)
         assert runs.load_run(ok.run_id)["error"] is None
 
+    def test_stale_last_error_log_does_not_fill_failure_error(self, workdir):
+        session = _begin()
+        session.last_error = "开局界面识别失败，随后已恢复"
+        session.last_error_at = time.monotonic() - runs.LAST_ERROR_MAX_AGE_SECONDS - 1
+        session.finish(1)
+        assert runs.load_run(session.run_id)["error"] is None
+
+        explicit = _begin()
+        explicit.last_error = "过期日志"
+        explicit.last_error_at = time.monotonic() - runs.LAST_ERROR_MAX_AGE_SECONDS - 1
+        explicit.note(error="货币战争未完成")
+        explicit.finish(1)
+        assert runs.load_run(explicit.run_id)["error"] == "货币战争未完成"
+
     def test_print_json_on_finish(self, workdir, capsys):
         session = _begin()
         session.print_json = True
