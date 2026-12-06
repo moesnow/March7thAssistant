@@ -72,7 +72,7 @@ def hover_fill():
 def selected_colors():
     """选中的卡池胶囊：和主按钮同色。返回 (底色, 文字)。"""
     if is_evernight():
-        return (QColor("#ec8087"), QColor("#1b1b1b")) if isDarkTheme() else (QColor("#ba3032"), QColor("#ffffff"))
+        return accent(True), QColor("#1b1b1b")
     return (QColor("#f5a3c7"), QColor("#1b1b1b")) if isDarkTheme() else (QColor("#c93a76"), QColor("#ffffff"))
 
 

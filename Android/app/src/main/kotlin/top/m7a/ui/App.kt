@@ -202,7 +202,8 @@ internal fun App(
                             icon = { Icon(item.icon, null) },
                             label = { Text(tr(item.label)) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedIconColor = if (LocalEvernight.current) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onPrimaryContainer,
                                 selectedTextColor = MaterialTheme.colorScheme.primary,
                                 indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                             ),

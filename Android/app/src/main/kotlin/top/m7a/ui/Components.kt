@@ -423,7 +423,7 @@ internal fun Notice(text: String, modifier: Modifier = Modifier, tone: Tone = To
         modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(background).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = if (info) MaterialTheme.colorScheme.secondary else colors.accent)
+        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = if (info) MaterialTheme.colorScheme.primary else colors.accent)
         Text(text, style = MaterialTheme.typography.bodySmall, color = colors.content)
     }
 }
@@ -503,8 +503,9 @@ internal fun BigActionButton(
     val nightButton = LocalEvernight.current && style != ActionStyle.PLAIN
     val (brush, content) = when (style) {
         ActionStyle.START -> when {
-            nightButton && pressed -> SolidColor(Color(0xFFDF7078)) to Color(0xFF3A2224)
-            nightButton && hovered -> SolidColor(Color(0xFFF0959B)) to brand.onAction
+            nightButton && pressed -> SolidColor(Color(0xFFC55960)) to Color(0xFF3A2224)
+            nightButton && hovered -> SolidColor(Color(0xFFD56068)) to brand.onAction
+            nightButton -> SolidColor(scheme.primary) to brand.onAction
             else -> Brush.horizontalGradient(listOf(brand.actionStart, brand.actionEnd)) to brand.onAction
         }
         ActionStyle.STOP -> if (nightButton) {
@@ -628,7 +629,6 @@ internal fun TipRow(icon: ImageVector, text: String, modifier: Modifier = Modifi
         .evernightInfoBackground().padding(horizontal = 8.dp, vertical = 6.dp) else Modifier.padding(vertical = 8.dp)
     Row(modifier.fillMaxWidth().then(row), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val tint = when {
-            info -> scheme.secondary
             tone == Tone.NEUTRAL -> scheme.primary
             else -> tone.colors().accent
         }

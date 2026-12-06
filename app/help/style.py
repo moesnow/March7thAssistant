@@ -65,7 +65,7 @@ def blend(base, top, amount):
 
 def code_color(kind):
     if kind == "keyword" and is_evernight():
-        return QColor("#ec8087")
+        return link_color()
     return QColor(CODE_COLORS.get(kind, CODE_COLORS["plain"]))
 
 

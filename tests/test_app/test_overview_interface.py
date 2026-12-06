@@ -11,11 +11,12 @@ from qfluentwidgets import InfoBadge, Theme, qconfig, setTheme
 from shiboken6 import isValid
 
 from app import overview_interface as ui
+from app.common.design_tokens import DARK, EVERNIGHT_LAVENDER, EVERNIGHT_RED
 from app.overview import greeting
 from app.overview.style import PLAN_TONES, tone
 from module.localization import tr
 from module.overview.samples import sample_snapshot
-from module.overview.types import Button
+from module.overview.types import Button, DailyTraining, WeeklyItem
 from module.config import cfg
 from utils.tasks import supported_tasks
 
@@ -32,6 +33,33 @@ def page(qtbot):
     host.show()
     yield widget
     host.hide()
+
+
+def test_evernight_progress_distinguishes_completed_weekly_and_current(page):
+    def fill(meter):
+        image = meter.grab().toImage()
+        return image.pixelColor(image.width() // 2, image.height() // 2).name()
+
+    previous = qconfig.get(qconfig.themeMode)
+    try:
+        setTheme(Theme.DARK, save=False)
+        page.setEvernightMode(True)
+        snapshot = sample_snapshot("running")
+        page.render(replace(snapshot, daily=DailyTraining(True, snapshot.now, 500),
+                            weekly=(WeeklyItem("echo", "历战余响", True, True),)))
+        QApplication.processEvents()
+        assert fill(page.dailyCard.meter) == DARK.success
+        assert fill(page.weeklyCard.meter) == EVERNIGHT_LAVENDER
+
+        phases = page.greeting.phaseProgress.grab().toImage()
+        y = round(2 * phases.devicePixelRatio())
+        for segment, expected in enumerate((DARK.success, DARK.success, EVERNIGHT_RED)):
+            assert phases.pixelColor(round((segment + 0.5) * phases.width() / 4), y).name() == expected
+
+        page.setEvernightMode(False)
+        assert fill(page.weeklyCard.meter) == DARK.sky_blue
+    finally:
+        setTheme(previous, save=False)
 
 
 @pytest.mark.parametrize("theme", ["light", "dark", "evernight"])

@@ -13,7 +13,7 @@ from module.logger import log
 from module.overview.labels import post_action_label
 from module.overview.snapshot import THEME_BUTTON_USED
 
-from .common.design_tokens import CARD_SPACING, PAGE_MARGIN
+from .common.design_tokens import CARD_SPACING, EVERNIGHT_LAVENDER, PAGE_MARGIN
 from .common.icon import UiIcon
 from .common.scroll_area import PageScrollArea
 from .overview.cards import ChecksCard, LastRunCard, PlanCard, PowerCard, ShortcutsCard, StatCard
@@ -198,15 +198,16 @@ class OverviewInterface(PageScrollArea):
 
     def _renderWeekly(self, weekly, unavailable):
         card = self.weeklyCard
+        fill = EVERNIGHT_LAVENDER if self._evernight else palette().sky_blue
         if unavailable or weekly is None:
             card.setValue("—")
-            card.meter.setSegments((), palette().sky_blue)
+            card.meter.setSegments((), fill)
             card.setNote(tr("暂时读不到周常进度"))
             return
         enabled = [item for item in weekly if item.enabled]
         done = [item for item in enabled if item.completed]
         card.setValue(str(len(done)), tr("/ {count} 项").format(count=len(enabled)))
-        card.meter.setSegments([item.completed for item in enabled], palette().sky_blue)
+        card.meter.setSegments([item.completed for item in enabled], fill)
         remaining = [item.name for item in enabled if not item.completed]
         if remaining:
             card.setNote(tr("剩余：{names}").format(names=" · ".join(remaining)))

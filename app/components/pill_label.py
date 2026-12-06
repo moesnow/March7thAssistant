@@ -5,6 +5,8 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLabel
 from qfluentwidgets import isDarkTheme, qconfig, setFont, themeColor
 
+from app.common.accent import is_evernight
+
 
 def pill_colors(dark: bool):
     """返回 (文字, 背景, 描边)。文字取主题色的深/浅色调，小字号下也保证对比度。"""
@@ -12,7 +14,7 @@ def pill_colors(dark: bool):
     hue, saturation, value, _ = base.getHsvF()
     hue = max(hue, 0.0)
     if dark:
-        text = QColor.fromHsvF(hue, saturation * 0.55, 1.0)
+        text = base if is_evernight() else QColor.fromHsvF(hue, saturation * 0.55, 1.0)
         background = QColor(base.red(), base.green(), base.blue(), 46)
         border = QColor(base.red(), base.green(), base.blue(), 92)
     else:

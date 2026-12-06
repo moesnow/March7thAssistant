@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -285,12 +286,18 @@ internal fun HomeScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         val colors = Tone.ACTIVE.colors()
+                        val night = LocalEvernight.current
+                        val foreground = if (night) colors.accent else colors.content
+                        val background = if (night) {
+                            // 遮住标题栏的忆灵装饰，避免图案透过更新入口的文字。
+                            colors.accent.copy(alpha = 0.10f).compositeOver(MaterialTheme.colorScheme.background)
+                        } else colors.container
                         Row(
-                            Modifier.clip(CircleShape).background(colors.container).padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            Modifier.clip(CircleShape).background(background).padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(tr(R.string.update_home_indicator), style = MaterialTheme.typography.labelLarge, color = colors.content)
-                            Icon(M7Icons.ChevronRight, null, Modifier.size(18.dp), tint = colors.content)
+                            Text(tr(R.string.update_home_indicator), style = MaterialTheme.typography.labelLarge, color = foreground)
+                            Icon(M7Icons.ChevronRight, null, Modifier.size(18.dp), tint = foreground)
                         }
                     }
                 }

@@ -71,7 +71,7 @@ def inset_fill():
 def solid():
     """实心强调色和它上面的文字颜色，和主按钮一致。"""
     if is_evernight():
-        return (QColor("#ec8087"), QColor("#1b1b1b")) if isDarkTheme() else (QColor("#ba3032"), QColor("#ffffff"))
+        return accent(True), QColor("#1b1b1b")
     return (QColor("#f5a3c7"), QColor("#1b1b1b")) if isDarkTheme() else (QColor("#c93a76"), QColor("#ffffff"))
 
 

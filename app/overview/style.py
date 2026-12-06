@@ -4,7 +4,7 @@ import sys
 from PySide6.QtGui import QColor, QLinearGradient
 from qfluentwidgets import FluentIcon, isDarkTheme
 
-from app.common.design_tokens import DARK, EVERNIGHT_LAVENDER, LIGHT
+from app.common.design_tokens import DARK, EVERNIGHT_HOVER, EVERNIGHT_LAVENDER, EVERNIGHT_PRESSED, EVERNIGHT_RED, LIGHT
 from app.common.icon import UiIcon
 from module.localization import tr
 from module.overview.labels import format_duration
@@ -88,7 +88,7 @@ def hint_gradient(rect, evernight):
 def notice_colors(kind, evernight, rect):
     background, foreground = tone(kind, evernight)
     if evernight and kind == "info":
-        return hint_gradient(rect, evernight), QColor(EVERNIGHT_LAVENDER)
+        return hint_gradient(rect, evernight), accent(evernight)
     return background, foreground
 
 
@@ -141,8 +141,8 @@ def _button_qss(selector, background, hover, pressed, foreground, pressed_foregr
 def primary_button_qss(evernight=False):
     """实心主按钮：浅色深粉配白字，深色亮粉配深色字。返回 (浅色, 深色) 两份 QSS。"""
     if evernight:
-        return (_button_qss("PrimaryPushButton", "#ba3032", "#a92b2d", "#962628", "#ffffff", "#f3d6d6"),
-                _button_qss("PrimaryPushButton", "#ec8087", "#f0959b", "#df7078", "#1b1b1b", "#3a2224"))
+        style = _button_qss("PrimaryPushButton", EVERNIGHT_RED, EVERNIGHT_HOVER, EVERNIGHT_PRESSED, "#1b1b1b", "#3a2224")
+        return style, style
     return (_button_qss("PrimaryPushButton", "#c93a76", "#b8336b", "#a42d5f", "#ffffff", "#f6d9e6"),
             _button_qss("PrimaryPushButton", "#f5a3c7", "#f7b4d2", "#e894b9", "#1b1b1b", "#3a2430"))
 
@@ -156,5 +156,6 @@ def tinted_button_qss(evernight=False):
                 f"PushButton:hover {{ background-color: rgba({r}, {g}, {b}, 0.18); }}"
                 f"PushButton:pressed {{ background-color: rgba({r}, {g}, {b}, 0.24); }}")
     if evernight:
-        return build((186, 48, 50), "#ba3032"), build((224, 101, 109), "#e0656d")
+        style = build(QColor(EVERNIGHT_RED).getRgb()[:3], EVERNIGHT_RED)
+        return style, style
     return build((201, 58, 118), "#9e2459"), build((245, 163, 199), "#f5a3c7")

@@ -1,13 +1,39 @@
 """Session accents shared by Fluent controls and embedded HTML."""
 from PySide6.QtGui import QColor
 from qfluentwidgets import isDarkTheme, qconfig, themeColor
-from qfluentwidgets.common.style_sheet import getStyleSheet, styleSheetManager
+from qfluentwidgets.common.style_sheet import getStyleSheet, styleSheetManager, ThemeColor
 
-from .design_tokens import DARK, EVERNIGHT_RED, LIGHT, MARCH7TH_PINK
+from .design_tokens import DARK, EVERNIGHT_HOVER, EVERNIGHT_PRESSED, EVERNIGHT_RED, LIGHT, MARCH7TH_PINK
 
 
 def is_evernight():
     return qconfig.get(qconfig.themeColor).name() == EVERNIGHT_RED
+
+
+# Fluent forces HSV brightness to 100% in dark mode, including in hand-painted
+# switches and progress bars. Supply the Long Night tones at their common lookup.
+_fluent_color = ThemeColor.color
+_evernight_colors = {
+    ThemeColor.PRIMARY: EVERNIGHT_RED,
+    ThemeColor.DARK_1: EVERNIGHT_HOVER,
+    ThemeColor.DARK_2: EVERNIGHT_PRESSED,
+    ThemeColor.DARK_3: QColor(EVERNIGHT_RED).darker(140).name(),
+    ThemeColor.LIGHT_1: QColor(EVERNIGHT_RED).lighter(108).name(),
+    ThemeColor.LIGHT_2: QColor(EVERNIGHT_RED).lighter(116).name(),
+    ThemeColor.LIGHT_3: QColor(EVERNIGHT_RED).lighter(125).name(),
+}
+
+
+def _evernight_color(role):
+    return QColor(_evernight_colors[role])
+
+
+def _select_fluent_palette(color):
+    ThemeColor.color = _evernight_color if QColor(color).name() == EVERNIGHT_RED else _fluent_color
+
+
+qconfig.themeColor.valueChanged.connect(_select_fluent_palette)
+_select_fluent_palette(qconfig.get(qconfig.themeColor))
 
 
 def default_accent_color(dark=None, *, evernight=False):
@@ -46,7 +72,7 @@ def set_accent_color(color, *, refresh_styles=True):
 
 
 def accent_color(default=None, *, dark=None):
-    # Use Fluent's readable red in Long Night, otherwise follow the active palette.
+    # Embedded HTML follows the same accent as native Long Night controls.
     if is_evernight():
         return themeColor().name()
     if default is not None:
