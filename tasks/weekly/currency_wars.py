@@ -117,8 +117,27 @@ SAFE_BENEFITS = ("免费刷新", "额外金币", "获得金币", "简易装备",
                  "伤害提高", "伤害增幅", "额外造成", "回复生命值", "经验", "治疗",
                  "前台强度", "后台强度", "速度增幅提高", "战利品晶矿")
 EVENT_RISKS = ("失去", "消耗", "出售", "替换", "变为", "无法上场", "随机移除", "敌人难度", "扣除", "损失")
-INVESTMENT_BLACKLIST = ("全员晋升",)
+# 已核对的正常强化和被动收益，说明中的风险词不代表选择时会扣除资源或替换阵容。
+INVESTMENT_WHITELIST = frozenset((
+    "星变", "胜利，还是胜利", "超光速提拔", "读博深造", "完美进化", "脱颖而出",
+    "武装突入", "幸运闪避EX", "离火燎原", "藏一手", "保险", "星际和平保险",
+    "淘金客", "按劳分配", "超充站", "回收计划", "回收计划+", "升级锅炉", "晋升名额",
+    "简单模式", "难度修改器", "退化", "远见", "锻冶专家：刃",
+))
+INVESTMENT_BLACKLIST = (
+    # 强制出售或重新随机已有角色，破坏正在使用的阵容。
+    "全员晋升", "人力重组", "大裁员", "降本增效", "现金为王", "都是这家伙的错！",
+    "公司人才流动", "乱成一锅粥", "乱成一锅粥+",
+    # 禁用或自动操作商店、改变等级上限及购买经验的支付方式。
+    "躺平", "市场混乱", "双手狸开键盘！", "控制规模", "奋斗协议",
+    # 强制扣除、交换已有资源，或使积累的免费刷新到期消失。
+    "超发货币", "先亏后盈", "大扩招", "不等价交换", "高效决策",
+)
 INVESTMENT_RESTRICTIONS = ("节省工位", "只有3个备战", "奋斗协议", "钻石商人", "长线空头", "无法合成")
+
+
+def investment_text(text):
+    return ui.normalized(text).replace(",", "，").replace(":", "：").replace("!", "！")
 
 
 def task_limit_seconds(minutes) -> int | None:
@@ -4501,7 +4520,7 @@ class CurrencyWars:
         blocked = set()
         for group in frame.investment_groups:
             for index in group:
-                text = "".join(label.text for label in frame.investment_card_texts(index))
+                text = investment_text("".join(label.text for label in frame.investment_card_texts(index)))
                 if any(name in text for name in excluded):
                     # 泡泡狼右侧卡片会成组领取，同组另一张也不能代选。
                     blocked.update(group)
@@ -4645,23 +4664,34 @@ class CurrencyWars:
             if group[0] in blocked_columns:
                 continue
             known_score = 0
+            whitelisted = False
             if investment:
                 effects = []
+                cost_effects = []
+                whitelisted = True
                 for index in group:
-                    card = frame.investment_card_title(index) if a820 else None
+                    card = frame.investment_card_title(index)
+                    safe = (title in ui.INVESTMENT_CHOICES and card is not None
+                            and investment_text(card.text) in INVESTMENT_WHITELIST)
+                    whitelisted &= safe
                     value = (strategy.a820_investment_score(card.text, investment_board, investment_stage,
                                                            self.a820_inventory, self.a820_investments)
-                             if card else None)
+                             if a820 and card else None)
                     if value is None:
-                        effects.append("".join(label.text for label in frame.investment_card_texts(index)))
+                        text = "".join(label.text for label in frame.investment_card_texts(index))
+                        effects.append(text)
+                        if not safe:
+                            cost_effects.append(text)
                     else:
                         known_score += value
                 effect = "。".join(effects)
+                cost_text = "。".join(cost_effects)
             else:
                 left, right = columns[group[0]]
                 column = [label for label in labels if left <= label.point[0] < right]
                 effect = "".join(label.text for label in column)
-            cost_text = effect.replace("消耗品", "").replace("未损失小队生命值", "")
+                cost_text = effect
+            cost_text = cost_text.replace("消耗品", "").replace("未损失小队生命值", "")
             if a820:
                 cost_text = re.sub(r"敌人难度(?:降低|[-－−])[1-9]\d*", "", cost_text.replace("已损失小队生命值", ""))
             elif self.lineup is not None and re.search(r"敌人难度降低[1-9]", effect):
@@ -4685,7 +4715,7 @@ class CurrencyWars:
             score += 3 * any(name in effect for name in priorities)
             if investment_scores is not None:
                 investment_scores[group[0]] = score
-            if score > 0 or not a820 and score < 0:
+            if score > 0 or not a820 and score < 0 or whitelisted:
                 if investment:
                     index = group[0]
                     card = frame.investment_card_title(index) or ui.Label("投资卡牌", frame.investment_card_point(index))
