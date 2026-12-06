@@ -406,7 +406,7 @@ def test_status_card_ignores_reader_errors(qtbot, config):
 
 # ---------- 高级设置 ----------
 
-def test_game_client_card_greys_out_unsupported_clients(qtbot, config):
+def test_game_client_card_supports_all_clients_and_falls_back_on_invalid(qtbot, config):
     from app.card import adb_setting_cards as cards
     config.values["adb_game_client"] = "cloud"
     card = cards.AdbGameClientCard()
@@ -414,17 +414,15 @@ def test_game_client_card_greys_out_unsupported_clients(qtbot, config):
     combo = card.comboBox
 
     assert [combo.itemData(index) for index in range(combo.count())] == ["cn", "cloud", "bilibili", "global"]
-    assert [item.isEnabled for item in combo.items] == [True, True, True, False]
-    assert combo.itemText(3).endswith("（暂不支持）")
+    assert [item.isEnabled for item in combo.items] == [True, True, True, True]
     assert combo.currentData() == "cloud"
     combo.setCurrentIndex(2)
     assert combo.currentData() == "bilibili" and config.values["adb_game_client"] == "bilibili"
+    combo.setCurrentIndex(3)
+    assert combo.currentData() == "global" and config.values["adb_game_client"] == "global"
     combo.setCurrentIndex(0)
     assert config.values["adb_game_client"] == "cn"
-    # 暂不支持的选项即使被选中也不写入，回到配置里的值。
-    combo.setCurrentIndex(3)
-    assert combo.currentData() == "cn" and config.values["adb_game_client"] == "cn"
-    card.setConfigValue("global")
+    card.setConfigValue("unknown")
     assert combo.currentData() == "cn"
 
 

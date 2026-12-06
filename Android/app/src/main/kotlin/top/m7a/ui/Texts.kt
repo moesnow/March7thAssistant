@@ -198,7 +198,7 @@ internal val GameClient.detail: Int
         GameClient.CN -> R.string.client_cn_detail
         GameClient.CLOUD -> R.string.client_cloud_detail
         GameClient.BILIBILI -> R.string.client_bilibili_detail
-        GameClient.GLOBAL -> R.string.client_unsupported
+        GameClient.GLOBAL -> R.string.client_global_detail
     }
 
 /** 出错后界面能直接带用户去的地方。SWITCH_CLIENT 改用手机上装着的另一个客户端并重新开始。 */

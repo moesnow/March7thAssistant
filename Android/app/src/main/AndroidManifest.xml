@@ -17,6 +17,7 @@
         <package android:name="com.miHoYo.hkrpg" />
         <package android:name="com.miHoYo.cloudgames.hkrpg" />
         <package android:name="com.miHoYo.hkrpg.bilibili" />
+        <package android:name="com.HoYoverse.hkrpgoversea" />
     </queries>
 
     <application
