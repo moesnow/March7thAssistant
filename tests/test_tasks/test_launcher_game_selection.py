@@ -38,3 +38,21 @@ def test_launcher_game_selection(monkeypatch, operation, title, game_id):
     launcher.start_game_process.assert_called_once_with(f"--game={expected}")
     assert controller.call_args.kwargs["window_name"] == title
     assert automation.call_args.args[0] == title
+
+
+@pytest.mark.parametrize("operation,step", [
+    ("update_via_launcher", "_click_update_game_and_wait"),
+    ("pre_download_via_launcher", "_click_pre_download"),
+])
+def test_launcher_step_error_does_not_abort_task(monkeypatch, operation, step):
+    """启动器操作抛出异常时记录错误并关闭启动器，不向上抛出而中断后续任务。"""
+    import tasks.game as game
+
+    launcher = Mock()
+    monkeypatch.setattr(game, "_start_launcher_and_get_automation", Mock(return_value=(launcher, Mock())))
+    monkeypatch.setattr(game, "_handle_launcher_self_update", Mock(return_value=True))
+    monkeypatch.setattr(game, step, Mock(side_effect=RuntimeError("截图超时")))
+
+    getattr(game, operation)()
+
+    launcher.stop_game.assert_called_once()

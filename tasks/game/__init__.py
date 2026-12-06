@@ -975,12 +975,16 @@ def update_via_launcher(game=None):
         launcher.stop_game()
         return
 
-    # 处理启动器自身更新（点击稍后或立即更新并等待）
-    if not _handle_launcher_self_update(launcher, launcher_auto):
-        return
+    try:
+        # 处理启动器自身更新（点击稍后或立即更新并等待）
+        if not _handle_launcher_self_update(launcher, launcher_auto):
+            return
 
-    # 查找更新按钮并点击，等待完成
-    _click_update_game_and_wait(launcher, launcher_auto)
+        # 查找更新按钮并点击，等待完成
+        _click_update_game_and_wait(launcher, launcher_auto)
+    except Exception as error:
+        # 启动器操作出错不应让整个任务链失败，记录后关闭启动器，继续后续任务
+        log.error(f"通过启动器更新游戏失败：{error}")
 
     # 关闭启动器
     launcher.stop_game()
@@ -1000,13 +1004,17 @@ def pre_download_via_launcher(game=None):
         launcher.stop_game()
         return
 
-    # 先处理启动器自身更新（若有）
-    if not _handle_launcher_self_update(launcher, launcher_auto):
-        return
+    try:
+        # 先处理启动器自身更新（若有）
+        if not _handle_launcher_self_update(launcher, launcher_auto):
+            return
 
-    # 触发预下载（暂不处理等待下载过程，直接返回不关闭启动器）
-    if _click_pre_download(launcher, launcher_auto):
-        return
+        # 触发预下载（暂不处理等待下载过程，直接返回不关闭启动器）
+        if _click_pre_download(launcher, launcher_auto):
+            return
+    except Exception as error:
+        # 启动器操作出错不应让整个任务链失败，记录后关闭启动器，继续后续任务
+        log.error(f"通过启动器预下载游戏失败：{error}")
 
     # 关闭启动器
     launcher.stop_game()
