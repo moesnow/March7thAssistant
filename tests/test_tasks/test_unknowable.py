@@ -3585,3 +3585,138 @@ def test_non_takeover_start_always_enters_via_navigation_instead_of_in_match_loo
     task._run_one.assert_called_once_with()
     assert state["page"] == "field"
 
+
+@pytest.mark.parametrize("stage_text,stage,fourth", [
+    pytest.param("(6/6)第三位面-区域-首领", ui.Stage(3, 6, "首领"), False, id="plane3_boss"),
+    pytest.param("(1/1)第四位面-区域-谬误", ui.Stage(4, 1, "谬误"), True, id="plane4_boss"),
+])
+def test_final_victory_esc_waits_for_exit_menu_instead_of_repressing_on_stale_field(runtime, stage_text, stage, fourth):
+    """最终首领胜利后按 Esc，若首帧仍截到旧的大世界画面或过渡黑屏，只继续等待而不重复按 Esc 关掉菜单。"""
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain(preserve_run=True)
+    task.fourth_plane = fourth
+    task.stage = stage
+    task.finished_stage = stage.key
+    task.final_won = True
+    task.fourth_won = fourth
+
+    frames = {
+        "field": ui.Frame(auto.screenshot, [ui.Label(stage_text, (170, 28))]),
+        "unknown": ui.Frame(auto.screenshot, []),
+        "exit": ui.Frame(auto.screenshot, [ui.Label("暂离", (1440, 865)), ui.Label("结束并结算", (1480, 960))]),
+        "confirm": ui.Frame(auto.screenshot, [ui.Label("进行结算并重置进度，您确认结束进程吗？", (960, 420)),
+                                              ui.Label("取消", (755, 780)), ui.Label("确认", (1180, 780))]),
+        "result": ui.Frame(auto.screenshot, [ui.Label("返回主界面", (960, 970))]),
+        "home": ui.Frame(auto.screenshot, [ui.Label("不可知域", (153, 80)), ui.Label("重整模型", (120, 1001)),
+                                           ui.Label("谁人的陵寝", (1180, 518))]),
+    }
+    for current in frames.values():
+        current.match = lambda *args, **kwargs: None
+
+    state = dict(page="field", after_esc=[], clicks=[])
+
+    def press_key(key, wait_time=.12):
+        clock.sleep(wait_time)
+        assert key == "esc"
+        # 模拟按 Esc 后菜单尚未展开完，前两帧仍读到旧 field、随后一帧过渡态 unknown，最后才出现 exit 菜单。
+        state["after_esc"] = ["field", "field", "unknown", "exit"]
+        return True
+
+    def observe():
+        clock.sleep(1.8)
+        if state["after_esc"]:
+            state["page"] = state["after_esc"].pop(0)
+        return frames[state["page"]]
+
+    def click(box, **kwargs):
+        state["clicks"].append((state["page"], box[0]))
+        if state["page"] == "exit":
+            state["page"] = "confirm"
+        elif state["page"] == "confirm":
+            state["page"] = "result"
+        elif state["page"] == "result":
+            state["page"] = "home"
+        return True
+
+    auto.press_key.side_effect = press_key
+    auto.click_element_with_pos.side_effect = click
+    task._observe = Mock(side_effect=observe)
+
+    assert task._run_one() is True
+    auto.press_key.assert_called_once_with("esc", wait_time=.12)
+    assert [page for page, _ in state["clicks"]] == ["exit", "confirm", "result"]
+
+
+def test_final_victory_esc_timeout_retries_when_keypress_is_dropped(runtime):
+    """按 Esc 后超过等待时限仍停留在 field 时，应走复核重试而非静默死循环。"""
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain(preserve_run=False)
+    task.stage = ui.Stage(3, 6, "首领")
+    task.finished_stage = task.stage.key
+    task.final_won = True
+
+    frames = {
+        "field": ui.Frame(auto.screenshot, [ui.Label("(6/6)第三位面-区域-首领", (170, 28))]),
+        "exit": ui.Frame(auto.screenshot, [ui.Label("暂离", (1440, 865)), ui.Label("结束并结算", (1480, 960))]),
+        "result": ui.Frame(auto.screenshot, [ui.Label("返回主界面", (960, 970))]),
+        "home": ui.Frame(auto.screenshot, [ui.Label("不可知域", (153, 80)), ui.Label("重整模型", (120, 1001)),
+                                           ui.Label("谁人的陵寝", (1180, 518))]),
+    }
+    for current in frames.values():
+        current.match = lambda *args, **kwargs: None
+
+    state = dict(page="field", esc_count=0)
+
+    def press_key(key, wait_time=.12):
+        clock.sleep(wait_time)
+        assert key == "esc"
+        state["esc_count"] += 1
+        if state["esc_count"] >= 2:
+            state["page"] = "exit"
+        return True
+
+    def click(box, **kwargs):
+        state["page"] = "result" if state["page"] == "exit" else "home"
+        return True
+
+    auto.press_key.side_effect = press_key
+    auto.click_element_with_pos.side_effect = click
+    task._observe = Mock(side_effect=lambda: frames[state["page"]])
+
+    assert task._run_one() is True
+    assert state["esc_count"] == 2
+    assert any("当前步骤超时" in str(call.args[0]) for call in module.log.warning.call_args_list)
+
+
+@pytest.mark.parametrize("start_page,labels", [
+    pytest.param("bench_menu", [ui.Label("造物调试台", (165, 79)), ui.Label("权杖改装", (1260, 712))], id="disabled_workbench"),
+    pytest.param("weekly_reward", [ui.Label("积分奖励", (155, 339)), ui.Label("一键领取", (1640, 728))], id="weekly_reward"),
+    pytest.param("score_update", [ui.Label("积分线已更新", (960, 539))], id="score_update"),
+])
+def test_run_one_esc_on_disabled_workbench_and_popups_waits_for_page_leave(runtime, start_page, labels):
+    """主循环按 Esc 关闭禁用调试台或积分弹窗时，首帧仍见原页或过渡帧不应重复按 Esc。"""
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain(preserve_run=True)
+    task.workbench_enabled = False
+
+    start_frame = ui.Frame(auto.screenshot, labels)
+    unknown_frame = ui.Frame(auto.screenshot, [])
+    field_frame = ui.Frame(auto.screenshot, [ui.Label("(1/4)第一位面-区域-战斗", (168, 28))])
+    for current in (start_frame, unknown_frame, field_frame):
+        current.match = lambda *args, **kwargs: None
+    assert start_frame.page == start_page
+
+    class StopAfterField(BaseException):
+        pass
+
+    sequence = iter([start_frame, start_frame, unknown_frame, field_frame])
+    task._observe = Mock(side_effect=lambda: next(sequence, field_frame))
+    task._fight = Mock(side_effect=StopAfterField())
+
+    with pytest.raises(StopAfterField):
+        task._run_one()
+
+    auto.press_key.assert_called_once_with("esc", wait_time=.12)
+    task._fight.assert_called_once_with(field_frame)
+
+

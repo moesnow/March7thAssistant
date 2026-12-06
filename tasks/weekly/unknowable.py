@@ -223,6 +223,13 @@ class UnknowableDomain:
                 self._sleep(.25)
                 frame = None
 
+    def _escape_page(self, page, seconds=10, *, settle=.4):
+        """按 Esc 切换页面后等待离开原页且跨过过渡帧，避免动画或慢 OCR 期间重复按 Esc。"""
+        with self._operation(seconds):
+            self._key("esc")
+            self._sleep(settle)
+            return self._wait(lambda f: f.page not in (page, "unknown"), seconds)
+
     def _action(self, frame, locate, done, message, *, seconds=15, attempts=3, receipt_seconds=3,
                 wait_on_input_error=False):
         """一个操作共用发送、等待和重试预算，先等迟到回执再考虑重发。"""
@@ -866,8 +873,7 @@ class UnknowableDomain:
                     if self.workbench_enabled:
                         frame = self._use_workbench(frame)
                     else:
-                        self._key("esc")
-                        frame = self._observe()
+                        frame = self._escape_page(page, 8)
                 elif page == "close":
                     label = frame.find("点击空白处关闭", "点击领取今日补给", area=(700, 740, 1220, 1080))
                     frame = self._text_action(frame, label.text, lambda f: f.page != "close", "奖励弹窗未关闭")
@@ -876,8 +882,7 @@ class UnknowableDomain:
                 elif page in ("weekly_reward", "score_update"):
                     if self.settlement_ready:
                         return self._finish_home(frame)
-                    self._key("esc")
-                    frame = self._observe()
+                    frame = self._escape_page(page, 8)
                 elif page == "field":
                     if self.stage is None or self.stage.key != frame.stage.key:
                         self.stage = frame.stage
@@ -907,8 +912,7 @@ class UnknowableDomain:
                         if self.stage.final and self.fourth_plane and not self.fourth_won and not self.fourth_skipped:
                             frame = self._next_region(frame, preferred="purple")
                         elif self.stage.final or self.stage.plane == 4 and self.fourth_won:
-                            self._key("esc")
-                            frame = self._observe()
+                            frame = self._escape_page("field", 10, settle=.5)
                         else:
                             frame = self._next_region(frame)
                     elif self.stage.kind in ("遭遇", "事件", "奖励"):
