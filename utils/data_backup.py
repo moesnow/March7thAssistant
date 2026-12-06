@@ -412,11 +412,20 @@ def _run_sources(directory, values):
         record = read_record(latest)
         if record:
             _collect_identities(record, values)
-            if isinstance(record.get("last_failed_round"), dict):
-                # 保留循环中的失败轮次，不将整个运行误判为失败，也不挤掉上次失败任务。
-                reports[latest] = record
 
-    for rid in reversed(runs.list_run_ids()):
+    # 循环等待时会让出运行锁。后续任务可能已生成更新的日志，甚至先于循环结束而失败。
+    # 分别选取最近有失败轮次的循环和最近整次失败的任务，按运行编号去重。
+    run_ids = runs.list_run_ids()
+    for rid in reversed(run_ids):
+        record = read_record(rid)
+        last_round = record.get("last_failed_round") if record else None
+        if isinstance(last_round, dict) and last_round:
+            reports[rid] = record
+            if rid in logs:
+                sources[rid] = logs[rid]
+            break
+
+    for rid in reversed(run_ids):
         record = read_record(rid)
         if not record or record.get("status") != runs.STATUS_FAILED:
             continue

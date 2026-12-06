@@ -191,6 +191,40 @@ def test_failed_loop_round_has_its_own_evidence(root, status):
         assert old + ".json" in items
 
 
+@pytest.mark.parametrize("status", ["running", "stopped"])
+@pytest.mark.parametrize("failure_after_loop", [False, True])
+def test_loop_evidence_survives_later_tasks(root, status, failure_after_loop):
+    previous = "20261204-120000-1111"
+    failed = "20261207-120000-2222" if failure_after_loop else "20261205-120000-2222"
+    latest = "20261208-120000-3333"
+    run(root, previous, status="stopped", last_failed_round={"error": "older round"})
+    run(root, RID, status=status, log="loop timeout former-user", account={"name": "former-user"},
+        last_failed_round={"error": "timeout former-user", "screenshot": shot(root)})
+    run(root, failed, log="independent failure")
+    run(root, latest, status="success", log="latest success")
+
+    items = export(root)
+    assert items[latest + ".log"] == b"latest success"
+    assert items[failed + ".log"] == b"independent failure" and failed + ".json" in items
+    assert items[RID + ".log"] == b"loop timeout ***"
+    report = json.loads(items[RID + ".json"])
+    assert report["status"] == status and report["log_file"] == RID + ".log"
+    assert report["screenshot"] is None
+    last = report["last_failed_round"]
+    assert last["error"] == "timeout ***" and last["screenshot"] in items
+    assert not any(name.startswith(previous) for name in items)
+
+
+def test_loop_report_survives_missing_log_and_invalid_newer_round(root):
+    run(root, status="stopped", last_failed_round={"error": "game unavailable", "screenshot": shot(root)})
+    (root / "logs/runs" / (RID + ".log")).unlink()
+    run(root, "20261206-120001-1111", status="success", last_failed_round={})
+    items = export(root)
+    report = json.loads(items[RID + ".json"])
+    assert report["log_file"] is None and report["last_failed_round"]["screenshot"] in items
+    assert "20261206-120001-1111.json" not in items
+
+
 @pytest.mark.parametrize("suffix", ["0001", "ffff"])
 def test_parent_order_cannot_hide_failed_child(root, suffix):
     child = RID[:-4] + suffix
