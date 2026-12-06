@@ -210,6 +210,25 @@ def test_taskbar_update_follows_the_visible_frame_when_retargeted_or_interrupted
     assert window._theme_transition is None
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows 主窗口消息')
+def test_window_keeps_active_frame_without_blocking_focus_change(window, monkeypatch):
+    from ctypes import addressof
+    from ctypes.wintypes import MSG
+    import win32con
+
+    def send(message, state):
+        msg = MSG(hWnd=int(window.winId()), message=message, wParam=state)
+        return window.nativeEvent(b'windows_generic_MSG', addressof(msg))
+
+    # 仅跳过失焦外观的重绘，返回 TRUE 允许 Windows 把焦点交给别的窗口。
+    assert send(win32con.WM_NCACTIVATE, 0) == (True, 1)
+    assert send(win32con.WM_NCACTIVATE, 1) == (False, 0)
+    assert send(win32con.WM_ACTIVATE, win32con.WA_INACTIVE) == (False, 0)
+    assert send(win32con.WM_KILLFOCUS, 0) == (False, 0)
+    monkeypatch.setattr(window, 'isMinimized', lambda: True)
+    assert send(win32con.WM_NCACTIVATE, 0) == (False, 0)
+
+
 @pytest.mark.parametrize('window', [{'ui_theme': 'evernight', 'evernight_unlocked': True}], indirect=True)
 def test_windows_theme_menu_fades_content_and_native_shadow_together(window, qtbot, monkeypatch, request):
     if sys.platform != 'win32' or not request.config.getoption('--show-ui') or not window.isMicaEffectEnabled():

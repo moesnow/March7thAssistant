@@ -100,8 +100,7 @@ class EdgeDrag:
                 self.window.sidebar.endLeftResize(cancelled=cancelled)
 
 
-def handle_resize_message(window, message):
-    msg = MSG.from_address(int(message))
+def handle_resize_message(window, msg: MSG):
     drag = getattr(window, '_edge_drag', None)
     if drag is None:
         if msg.message == wc.WM_EXITSIZEMOVE and hasattr(window, 'sidebar'):
