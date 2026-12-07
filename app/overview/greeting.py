@@ -41,7 +41,7 @@ SPRING_DAMPING, SPRING_STIFFNESS = 0.30, 700.0
 SPRING_DECAY = SPRING_DAMPING * math.sqrt(SPRING_STIFFNESS)
 SPRING_SPEED = math.sqrt(SPRING_STIFFNESS) * math.sqrt(1 - SPRING_DAMPING ** 2)
 STRETCH = math.exp(-math.pi * SPRING_DECAY / SPRING_SPEED)  # 第一次弹起的幅度，相对压到底
-LINK_ACTIONS = {"view_run", "view_reason"}
+LINK_ACTIONS = {"view_run", "view_reason", "report_issue"}
 SECONDARY_ACTIONS = {"choose_task", "toggle_pause", "restore_result"}
 ICONS = {"start_full": FIF.PLAY, "continue": FIF.PLAY, "retry_step": FIF.SYNC, "start_task": FIF.SYNC,
          "configure": FIF.SETTING, "view_result": FIF.DOCUMENT}

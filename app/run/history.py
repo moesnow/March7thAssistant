@@ -183,9 +183,12 @@ class HistoryPage(QWidget):
         self.screenshotButton.clicked.connect(lambda: self.model.open_screenshot(self._shown))
         self.retryButton = PushButton(FluentIcon.SYNC, "", self)
         self.retryButton.clicked.connect(lambda: self.model.retry(self._shown))
+        self.reportButton = PushButton(FluentIcon.FEEDBACK, "", self)
+        self.reportButton.clicked.connect(self._report)
+        self._reportWatched = False
         self.parentButton = TransparentPushButton(FluentIcon.PEOPLE, "", self)
         self.parentButton.clicked.connect(self._showParent)
-        for widget in (self.parentButton, self.screenshotButton, self.retryButton):
+        for widget in (self.parentButton, self.screenshotButton, self.reportButton, self.retryButton):
             self.card.actions.addWidget(widget)
         self.log = LogPanel(self, live=False)
         self.log.setFilter("important")
@@ -309,6 +312,30 @@ class HistoryPage(QWidget):
         if self._shown is not None and self._shown.parent_id:
             self.show_(self._shown.parent_id)
 
+    def _reports(self):
+        from .report import report_controller
+        controller = report_controller(self.window())
+        if not self._reportWatched:
+            controller.historyChanged.connect(self._reportsChanged)
+            self._reportWatched = True
+        return controller
+
+    def _reportsChanged(self):
+        if self.isVisible() and self._shown is not None:
+            self._render(self._shown)
+
+    def _report(self):
+        """报过的这次直接复制编号，没报过的打开「上报问题」。"""
+        entry = self._shown
+        if entry is None:
+            return
+        from .report import copy_code, open_report
+        code = self._reports().sent_code(entry.id)
+        if code:
+            copy_code(self, code)
+        else:
+            open_report(self.window(), entry.id)
+
     def _render(self, entry):
         self.card.show()
         self.card.setTitle(entry.title, entry.status)
@@ -329,3 +356,9 @@ class HistoryPage(QWidget):
         retry = self.model.retry_text(entry)
         self.retryButton.setVisible(bool(retry))
         self.retryButton.setText(retry)
+        finished = entry.status != "running"
+        code = self._reports().sent_code(entry.id) if finished else None
+        self.reportButton.setVisible(finished)
+        self.reportButton.setIcon(FluentIcon.COPY if code else FluentIcon.FEEDBACK)
+        self.reportButton.setText(tr("已上报 · {code}").format(code=code) if code else tr("上报问题"))
+        self.reportButton.setToolTip(tr("复制诊断编号") if code else tr("把这次运行的日志和出错画面发给开发者"))

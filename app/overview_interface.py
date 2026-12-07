@@ -279,6 +279,10 @@ class OverviewInterface(PageScrollArea):
         if button.id in NAVIGATION_ACTIONS:
             self._navigate(button.link)
             return
+        if button.id == "report_issue":
+            from .run.report import open_report
+            open_report(self.window(), button.target)
+            return
         model = self.model
         if model is None:
             return

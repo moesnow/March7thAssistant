@@ -13469,3 +13469,229 @@ msgstr ""
 #: module/game/adb_sdk.py:215
 msgid "游戏弹出未自动关闭的登录或系统窗口，请在设备屏幕上处理后重试"
 msgstr ""
+
+#: app/run/report.py:46
+msgid "约 {count} 分钟"
+msgstr ""
+
+#: app/run/report.py:46
+msgid "约 {count} 小时"
+msgstr ""
+
+#: app/run/report.py:54
+msgid "这次运行还没结束，结束后再上报。"
+msgstr ""
+
+#: app/run/report.py:56
+msgid "找不到这次运行的记录，可能已经被清理了。"
+msgstr ""
+
+#: app/run/report.py:58
+msgid "整理日志和截图时出错（{reason}），可以先导出排查包发到群里。"
+msgstr ""
+
+#: app/run/report.py:60
+msgid "没连上服务器，检查网络后再试。也可以先导出排查包发到群里。"
+msgstr ""
+
+#: app/run/report.py:63
+msgid "上报次数到上限了，{wait}后再试。也可以先导出排查包发到群里。"
+msgstr ""
+
+#: app/run/report.py:64
+msgid "上报次数到上限了，晚点再试。也可以先导出排查包发到群里。"
+msgstr ""
+
+#: app/run/report.py:66
+msgid "点得太快了，过一分钟再试。"
+msgstr ""
+
+#: app/run/report.py:68
+msgid "电脑时间不准，打开系统设置里的「自动设置时间」后再试。"
+msgstr ""
+
+#: app/run/report.py:70
+msgid "上报通道暂时关闭了，请先导出排查包发到群里。"
+msgstr ""
+
+#: app/run/report.py:72
+msgid "上报身份校验没通过，请先导出排查包发到群里。"
+msgstr ""
+
+#: app/run/report.py:73
+msgid "上报失败（{reason}），稍后再试。也可以先导出排查包发到群里。"
+msgstr ""
+
+#: app/run/report.py:93
+msgid "小助手 {version}"
+msgstr ""
+
+#: app/run/report.py:94
+msgid "读不到电脑信息"
+msgstr ""
+
+#: app/run/report.py:99
+msgid "编号已复制"
+msgstr ""
+
+#: app/run/report.py:189
+msgid "已上报"
+msgstr ""
+
+#: app/run/report.py:189
+msgid "诊断编号 {code}"
+msgstr ""
+
+#: app/run/report.py:191
+msgid "复制编号"
+msgstr ""
+
+#: app/run/report.py:198
+msgid "上报没有完成"
+msgstr ""
+
+#: app/run/report.py:209
+msgid "运行过一次任务后，就能把出错的那次发给开发者。"
+msgstr ""
+
+#: app/run/report.py:261
+msgid "点开放大查看"
+msgstr ""
+
+#: app/run/report.py:262
+msgid "出错时的游戏画面"
+msgstr ""
+
+#: app/run/report.py:376
+msgid "整张打码"
+msgstr ""
+
+#: app/run/report.py:387
+msgid "正在遮挡截图里的 UID…"
+msgstr ""
+
+#: app/run/report.py:400
+msgid "这次运行没有保存游戏画面"
+msgstr ""
+
+#: app/run/report.py:404
+msgid "出错时的游戏画面（{count} 张）"
+msgstr ""
+
+#: app/run/report.py:410
+msgid "附带出错时的游戏画面"
+msgstr ""
+
+#: app/run/report.py:414
+msgid "UID 和个人资料已遮挡，点图可以放大检查。"
+msgstr ""
+
+#: app/run/report.py:414
+msgid "UID 和个人资料已遮挡，点图可以放大检查。有 {count} 张和登录有关或没能识别文字，整张打了码。"
+msgstr ""
+
+#: app/run/report.py:54
+msgid "这次运行"
+msgstr ""
+
+#: app/run/report.py:189
+msgid "诊断编号"
+msgstr ""
+
+#: app/run/report.py:489
+msgid "把编号发到 QQ 群或 GitHub Issues，再说一句遇到了什么，我们就能找到这次的记录。"
+msgstr ""
+
+#: app/run/report.py:491
+msgid "这次只需要日志和电脑信息，截图没有上传。"
+msgstr ""
+
+#: app/run/report.py:521
+msgid "这次运行已经上报过"
+msgstr ""
+
+#: app/run/report.py:1
+msgid "上报问题"
+msgstr ""
+
+#: app/run/report.py:539
+msgid "把这次运行的日志、电脑信息和出错时的游戏画面发给开发者，换一个诊断编号发到群里。"
+msgstr ""
+
+#: app/run/report.py:544
+msgid "会发送这些内容"
+msgstr ""
+
+#: app/run/report.py:545
+msgid "运行日志"
+msgstr ""
+
+#: app/run/report.py:545
+msgid "这次运行的全部记录和诊断详情"
+msgstr ""
+
+#: app/run/report.py:546
+msgid "电脑和小助手信息"
+msgstr ""
+
+#: app/run/report.py:546
+msgid "正在读取…"
+msgstr ""
+
+#: app/run/report.py:547
+msgid "补充说明（选填）"
+msgstr ""
+
+#: app/run/report.py:550
+msgid "比如卡在了哪个界面、以前能不能正常用。不要填 QQ 号或手机号。"
+msgstr ""
+
+#: app/run/report.py:559
+msgid ""
+"不包含账号密码和手机号，账号名、文件路径会换成星号；游戏画面遮了 UID 和个人资料，介意的话可以不附带。上报的内容只有开发者能看到，日志和截图一般保存"
+" 30 天。"
+msgstr ""
+
+#: app/run/report.py:594
+msgid "打开 QQ 群"
+msgstr ""
+
+#: app/run/report.py:644
+msgid "正在上报…"
+msgstr ""
+
+#: app/run/report.py:644
+msgid "一键上报"
+msgstr ""
+
+#: app/run/report.py:646
+msgid "关掉窗口也会接着上报，传完会提示编号。"
+msgstr ""
+
+#: app/run/report.py:648
+msgid "上次没发完，这次会接着发同样的内容。"
+msgstr ""
+
+#: app/run/report.py:691
+msgid "正在上报（{done}/{total}）"
+msgstr ""
+
+#: app/run/history.py:363
+msgid "已上报 · {code}"
+msgstr ""
+
+#: app/run/history.py:364
+msgid "复制诊断编号"
+msgstr ""
+
+#: app/run/history.py:364
+msgid "把这次运行的日志和出错画面发给开发者"
+msgstr ""
+
+#: app/help/side.py:263
+msgid "换个说法搜索，或上报问题后带着编号去 QQ 群提问"
+msgstr ""
+
+#: app/run/report.py:58
+msgid "正在整理或上传另一份报告，等它完成后再试。"
+msgstr ""

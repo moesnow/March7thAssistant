@@ -87,7 +87,7 @@ class HelpInterface(QWidget):
         self.toc.currentMoved.connect(self._ensureTocVisible)
         self.supportCard.faqClicked.connect(lambda: self.showDocument("FAQ", remember=True))
         self.supportCard.qqClicked.connect(self._openQQ)
-        self.supportCard.logsClicked.connect(self._openLogs)
+        self.supportCard.reportClicked.connect(self._report)
         self.searchPage.hitClicked.connect(self.openHit)
         self.searchPage.suggestionClicked.connect(self.searchBox.setText)
         self.badge.changed.connect(self._refreshBadge)
@@ -208,14 +208,9 @@ class HelpInterface(QWidget):
         from module.docs.support import QQ_GROUP_URL
         QDesktopServices.openUrl(QUrl(QQ_GROUP_URL))
 
-    def _openLogs(self):
-        try:
-            from module.docs.support import support_actions
-            folder = support_actions().log_folder
-        except Exception as exc:
-            log.warning(f"找不到日志文件夹：{exc}")
-            return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+    def _report(self):
+        from app.run.report import open_report
+        open_report(self._window())
 
     # 搜索 ---------------------------------------------------------------
 

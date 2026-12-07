@@ -13840,3 +13840,233 @@ msgstr "게임의 자동 로그인 화면이 오랜 시간 완료되지 않았�
 #: module/game/adb_sdk.py:215
 msgid "游戏弹出未自动关闭的登录或系统窗口，请在设备屏幕上处理后重试"
 msgstr "자동으로 닫히지 않는 로그인 또는 시스템 창이 표시되었습니다. 기기 화면에서 처리한 뒤 다시 시도해 주세요"
+
+#: app/run/report.py:46
+msgid "约 {count} 分钟"
+msgstr "약 {count}분"
+
+#: app/run/report.py:46
+msgid "约 {count} 小时"
+msgstr "약 {count}시간"
+
+#: app/run/report.py:54
+msgid "这次运行还没结束，结束后再上报。"
+msgstr "이 실행은 아직 끝나지 않았습니다. 끝난 뒤에 신고하세요."
+
+#: app/run/report.py:56
+msgid "找不到这次运行的记录，可能已经被清理了。"
+msgstr "이 실행의 기록을 찾을 수 없습니다. 정리되었을 수 있습니다."
+
+#: app/run/report.py:58
+msgid "整理日志和截图时出错（{reason}），可以先导出排查包发到群里。"
+msgstr "로그와 스크린샷을 준비하는 중 오류가 발생했습니다({reason}). 대신 진단 파일을 내보내 그룹에 공유할 수 있습니다."
+
+#: app/run/report.py:60
+msgid "没连上服务器，检查网络后再试。也可以先导出排查包发到群里。"
+msgstr "서버에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 시도하거나, 진단 파일을 내보내 그룹에 공유하세요."
+
+#: app/run/report.py:63
+msgid "上报次数到上限了，{wait}后再试。也可以先导出排查包发到群里。"
+msgstr "신고 횟수 한도에 도달했습니다. {wait} 후에 다시 시도하거나, 진단 파일을 내보내 그룹에 공유하세요."
+
+#: app/run/report.py:64
+msgid "上报次数到上限了，晚点再试。也可以先导出排查包发到群里。"
+msgstr "신고 횟수 한도에 도달했습니다. 나중에 다시 시도하거나, 진단 파일을 내보내 그룹에 공유하세요."
+
+#: app/run/report.py:66
+msgid "点得太快了，过一分钟再试。"
+msgstr "너무 자주 시도했습니다. 1분 뒤에 다시 시도하세요."
+
+#: app/run/report.py:68
+msgid "电脑时间不准，打开系统设置里的「自动设置时间」后再试。"
+msgstr "PC 시간이 맞지 않습니다. Windows 설정에서 '자동으로 시간 설정'을 켠 뒤 다시 시도하세요."
+
+#: app/run/report.py:70
+msgid "上报通道暂时关闭了，请先导出排查包发到群里。"
+msgstr "신고 기능이 일시적으로 중단되었습니다. 진단 파일을 내보내 그룹에 공유하세요."
+
+#: app/run/report.py:72
+msgid "上报身份校验没通过，请先导出排查包发到群里。"
+msgstr "신고용 인증에 실패했습니다. 진단 파일을 내보내 그룹에 공유하세요."
+
+#: app/run/report.py:73
+msgid "上报失败（{reason}），稍后再试。也可以先导出排查包发到群里。"
+msgstr "신고에 실패했습니다({reason}). 나중에 다시 시도하거나, 진단 파일을 내보내 그룹에 공유하세요."
+
+#: app/run/report.py:93
+msgid "小助手 {version}"
+msgstr "도우미 {version}"
+
+#: app/run/report.py:94
+msgid "读不到电脑信息"
+msgstr "PC 정보를 읽을 수 없습니다"
+
+#: app/run/report.py:99
+msgid "编号已复制"
+msgstr "번호를 복사했습니다"
+
+#: app/run/report.py:189
+msgid "已上报"
+msgstr "신고했습니다"
+
+#: app/run/report.py:189
+msgid "诊断编号 {code}"
+msgstr "진단 번호 {code}"
+
+#: app/run/report.py:191
+msgid "复制编号"
+msgstr "번호 복사"
+
+#: app/run/report.py:198
+msgid "上报没有完成"
+msgstr "신고하지 못했습니다"
+
+#: app/run/report.py:209
+msgid "运行过一次任务后，就能把出错的那次发给开发者。"
+msgstr "작업을 한 번 실행하면 오류가 난 실행을 개발자에게 보낼 수 있습니다."
+
+#: app/run/report.py:261
+msgid "点开放大查看"
+msgstr "클릭해 크게 보기"
+
+#: app/run/report.py:262
+msgid "出错时的游戏画面"
+msgstr "오류 당시 게임 화면"
+
+#: app/run/report.py:376
+msgid "整张打码"
+msgstr "전체 모자이크"
+
+#: app/run/report.py:387
+msgid "正在遮挡截图里的 UID…"
+msgstr "스크린샷의 UID를 가리는 중…"
+
+#: app/run/report.py:400
+msgid "这次运行没有保存游戏画面"
+msgstr "이 실행에서는 게임 화면이 저장되지 않았습니다"
+
+#: app/run/report.py:404
+msgid "出错时的游戏画面（{count} 张）"
+msgstr "오류 당시 게임 화면({count}장)"
+
+#: app/run/report.py:410
+msgid "附带出错时的游戏画面"
+msgstr "오류 당시 게임 화면 첨부"
+
+#: app/run/report.py:414
+msgid "UID 和个人资料已遮挡，点图可以放大检查。"
+msgstr "UID와 프로필 정보는 가려져 있습니다. 이미지를 클릭하면 크게 확인할 수 있습니다."
+
+#: app/run/report.py:414
+msgid "UID 和个人资料已遮挡，点图可以放大检查。有 {count} 张和登录有关或没能识别文字，整张打了码。"
+msgstr ""
+"UID와 프로필 정보는 가려져 있습니다. 이미지를 클릭하면 크게 확인할 수 있습니다. {count}장은 로그인과 관련되었거나 글자를 "
+"인식하지 못해 전체를 모자이크했습니다."
+
+#: app/run/report.py:54
+msgid "这次运行"
+msgstr "이 실행"
+
+#: app/run/report.py:189
+msgid "诊断编号"
+msgstr "진단 번호"
+
+#: app/run/report.py:489
+msgid "把编号发到 QQ 群或 GitHub Issues，再说一句遇到了什么，我们就能找到这次的记录。"
+msgstr "번호를 QQ 그룹이나 GitHub Issues에 올리고 무슨 일이 있었는지 한마디 적어 주시면 이 기록을 찾을 수 있습니다."
+
+#: app/run/report.py:491
+msgid "这次只需要日志和电脑信息，截图没有上传。"
+msgstr "이번에는 로그와 PC 정보만 필요해 스크린샷은 올리지 않았습니다."
+
+#: app/run/report.py:521
+msgid "这次运行已经上报过"
+msgstr "이 실행은 이미 신고했습니다"
+
+#: app/run/report.py:1
+msgid "上报问题"
+msgstr "문제 신고"
+
+#: app/run/report.py:539
+msgid "把这次运行的日志、电脑信息和出错时的游戏画面发给开发者，换一个诊断编号发到群里。"
+msgstr "이 실행의 로그, PC 정보, 오류 당시 게임 화면을 개발자에게 보내고 그룹에 알릴 진단 번호를 받습니다."
+
+#: app/run/report.py:544
+msgid "会发送这些内容"
+msgstr "보낼 내용"
+
+#: app/run/report.py:545
+msgid "运行日志"
+msgstr "실행 로그"
+
+#: app/run/report.py:545
+msgid "这次运行的全部记录和诊断详情"
+msgstr "이 실행의 전체 기록과 진단 세부 정보"
+
+#: app/run/report.py:546
+msgid "电脑和小助手信息"
+msgstr "PC 및 도우미 정보"
+
+#: app/run/report.py:546
+msgid "正在读取…"
+msgstr "읽는 중…"
+
+#: app/run/report.py:547
+msgid "补充说明（选填）"
+msgstr "추가 설명(선택)"
+
+#: app/run/report.py:550
+msgid "比如卡在了哪个界面、以前能不能正常用。不要填 QQ 号或手机号。"
+msgstr "예: 어느 화면에서 멈췄는지, 예전에는 정상이었는지. QQ 번호나 전화번호는 적지 마세요."
+
+#: app/run/report.py:559
+msgid ""
+"不包含账号密码和手机号，账号名、文件路径会换成星号；游戏画面遮了 UID 和个人资料，介意的话可以不附带。上报的内容只有开发者能看到，日志和截图一般保存"
+" 30 天。"
+msgstr ""
+"비밀번호와 전화번호는 포함되지 않으며, 계정 이름과 파일 경로는 별표로 바뀝니다. 게임 화면의 UID와 프로필 정보는 가려져 있으며, "
+"원하지 않으면 첨부하지 않아도 됩니다. 신고 내용은 개발자만 볼 수 있고, 로그와 스크린샷은 보통 30일간 보관됩니다."
+
+#: app/run/report.py:594
+msgid "打开 QQ 群"
+msgstr "QQ 그룹 열기"
+
+#: app/run/report.py:644
+msgid "正在上报…"
+msgstr "보내는 중…"
+
+#: app/run/report.py:644
+msgid "一键上报"
+msgstr "신고 보내기"
+
+#: app/run/report.py:646
+msgid "关掉窗口也会接着上报，传完会提示编号。"
+msgstr "창을 닫아도 계속 보내며, 끝나면 번호를 알려 드립니다."
+
+#: app/run/report.py:648
+msgid "上次没发完，这次会接着发同样的内容。"
+msgstr "지난번에 다 보내지 못해 같은 내용으로 이어서 보냅니다."
+
+#: app/run/report.py:691
+msgid "正在上报（{done}/{total}）"
+msgstr "보내는 중({done}/{total})"
+
+#: app/run/history.py:363
+msgid "已上报 · {code}"
+msgstr "신고함 · {code}"
+
+#: app/run/history.py:364
+msgid "复制诊断编号"
+msgstr "진단 번호 복사"
+
+#: app/run/history.py:364
+msgid "把这次运行的日志和出错画面发给开发者"
+msgstr "이 실행의 로그와 오류 화면을 개발자에게 보내기"
+
+#: app/help/side.py:263
+msgid "换个说法搜索，或上报问题后带着编号去 QQ 群提问"
+msgstr "검색어를 바꾸거나 문제 신고 후 번호를 가지고 QQ 그룹에 질문하세요."
+
+#: app/run/report.py:58
+msgid "正在整理或上传另一份报告，等它完成后再试。"
+msgstr "다른 신고를 준비하거나 보내는 중입니다. 끝난 뒤에 다시 시도하세요."

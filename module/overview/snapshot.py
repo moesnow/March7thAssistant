@@ -53,7 +53,8 @@ def make_greeting(now, live, setup, history, rows, daily, refresh_hour=4):
             failed = next((s for s in last.steps if s.status in ("failed", "interrupted")), None)
             key = failed.id if failed else last.retry_step
             name = tr(plan.STEP_NAMES[key]) if key in plan.STEP_NAMES else last.name
-            buttons = [Button("view_reason", tr("查看原因"), last.link)]
+            buttons = [Button("view_reason", tr("查看原因"), last.link),
+                       Button("report_issue", tr("上报问题"), target=last.id)]
             if key in plan.STEPS and (last.task == "main" or last.task == "routine"):
                 buttons.append(Button("retry_step", tr("重试这一项"), target=key))
             else:

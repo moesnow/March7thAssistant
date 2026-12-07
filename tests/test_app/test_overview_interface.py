@@ -250,9 +250,11 @@ def test_used_theme_button_stays_hidden_after_restart(page):
 
 
 @pytest.mark.parametrize("state", ["ready", "running", "completed", "failed", "setup", "stopped"])
-def test_greeting_buttons_dispatch(page, state):
+def test_greeting_buttons_dispatch(page, state, monkeypatch):
     snapshot = sample_snapshot(state)
     page.render(snapshot)
+    opened = Mock()
+    monkeypatch.setattr("app.run.report.open_report", opened)
     methods = {"start_full": "start_full", "continue": "start_full", "stop": "stop",
                "toggle_pause": "toggle_pause", "retry_step": "retry_step", "start_task": "start_task"}
     for action in snapshot.greeting.buttons:
@@ -264,6 +266,9 @@ def test_greeting_buttons_dispatch(page, state):
         widget.click()
         if action.id == "return_home":
             assert page.model.method_calls == [call.return_home(action.target)]
+        elif action.id == "report_issue":
+            opened.assert_called_once_with(page.window(), action.target)
+            assert not page.model.method_calls
         elif action.id in methods:
             args = (action.target,) if action.id in ("start_task", "retry_step") else ()
             assert page.model.method_calls == [getattr(call, methods[action.id])(*args), call.request_refresh()]

@@ -14447,3 +14447,264 @@ msgstr "The game auto-login screen stayed unfinished for too long. Please check 
 #: module/game/adb_sdk.py:215
 msgid "游戏弹出未自动关闭的登录或系统窗口，请在设备屏幕上处理后重试"
 msgstr "The game showed a login or system window that did not close automatically. Please handle it on the device screen and retry."
+
+#: app/run/report.py:46
+msgid "约 {count} 分钟"
+msgstr "about {count} min"
+
+#: app/run/report.py:46
+msgid "约 {count} 小时"
+msgstr "about {count} hr"
+
+#: app/run/report.py:54
+msgid "这次运行还没结束，结束后再上报。"
+msgstr "This run hasn't finished yet. Report it after it ends."
+
+#: app/run/report.py:56
+msgid "找不到这次运行的记录，可能已经被清理了。"
+msgstr "Can't find the record of this run. It may have been cleaned up."
+
+#: app/run/report.py:58
+msgid "整理日志和截图时出错（{reason}），可以先导出排查包发到群里。"
+msgstr ""
+"Couldn't prepare the log and screenshots ({reason}). You can export a "
+"diagnostic bundle and share it in the group instead."
+
+#: app/run/report.py:60
+msgid "没连上服务器，检查网络后再试。也可以先导出排查包发到群里。"
+msgstr ""
+"Couldn't reach the server. Check your network and try again, or export a "
+"diagnostic bundle and share it in the group."
+
+#: app/run/report.py:63
+msgid "上报次数到上限了，{wait}后再试。也可以先导出排查包发到群里。"
+msgstr ""
+"You've hit the report limit. Try again in {wait}, or export a diagnostic "
+"bundle and share it in the group."
+
+#: app/run/report.py:64
+msgid "上报次数到上限了，晚点再试。也可以先导出排查包发到群里。"
+msgstr ""
+"You've hit the report limit. Try again later, or export a diagnostic bundle "
+"and share it in the group."
+
+#: app/run/report.py:66
+msgid "点得太快了，过一分钟再试。"
+msgstr "Too many attempts. Wait a minute and try again."
+
+#: app/run/report.py:68
+msgid "电脑时间不准，打开系统设置里的「自动设置时间」后再试。"
+msgstr ""
+"Your PC clock is off. Turn on \"Set time automatically\" in Windows Settings"
+" and try again."
+
+#: app/run/report.py:70
+msgid "上报通道暂时关闭了，请先导出排查包发到群里。"
+msgstr ""
+"Reporting is temporarily unavailable. Please export a diagnostic bundle and "
+"share it in the group."
+
+#: app/run/report.py:72
+msgid "上报身份校验没通过，请先导出排查包发到群里。"
+msgstr ""
+"This installation couldn't be verified for reporting. Please export a "
+"diagnostic bundle and share it in the group."
+
+#: app/run/report.py:73
+msgid "上报失败（{reason}），稍后再试。也可以先导出排查包发到群里。"
+msgstr ""
+"Report failed ({reason}). Try again later, or export a diagnostic bundle and"
+" share it in the group."
+
+#: app/run/report.py:93
+msgid "小助手 {version}"
+msgstr "March7th Assistant {version}"
+
+#: app/run/report.py:94
+msgid "读不到电脑信息"
+msgstr "Couldn't read PC info"
+
+#: app/run/report.py:99
+msgid "编号已复制"
+msgstr "Code copied"
+
+#: app/run/report.py:189
+msgid "已上报"
+msgstr "Report sent"
+
+#: app/run/report.py:189
+msgid "诊断编号 {code}"
+msgstr "Diagnostic code {code}"
+
+#: app/run/report.py:191
+msgid "复制编号"
+msgstr "Copy code"
+
+#: app/run/report.py:198
+msgid "上报没有完成"
+msgstr "Report not sent"
+
+#: app/run/report.py:209
+msgid "运行过一次任务后，就能把出错的那次发给开发者。"
+msgstr ""
+"After you run a task, you can send a failed run to the developers here."
+
+#: app/run/report.py:261
+msgid "点开放大查看"
+msgstr "Click to enlarge"
+
+#: app/run/report.py:262
+msgid "出错时的游戏画面"
+msgstr "Game screen at the error"
+
+#: app/run/report.py:376
+msgid "整张打码"
+msgstr "Fully blurred"
+
+#: app/run/report.py:387
+msgid "正在遮挡截图里的 UID…"
+msgstr "Hiding UIDs in the screenshots…"
+
+#: app/run/report.py:400
+msgid "这次运行没有保存游戏画面"
+msgstr "No game screens were saved for this run"
+
+#: app/run/report.py:404
+msgid "出错时的游戏画面（{count} 张）"
+msgstr "Game screens at the error ({count})"
+
+#: app/run/report.py:410
+msgid "附带出错时的游戏画面"
+msgstr "Include game screens at the error"
+
+#: app/run/report.py:414
+msgid "UID 和个人资料已遮挡，点图可以放大检查。"
+msgstr "UIDs and profile info are hidden; click an image to check."
+
+#: app/run/report.py:414
+msgid "UID 和个人资料已遮挡，点图可以放大检查。有 {count} 张和登录有关或没能识别文字，整张打了码。"
+msgstr ""
+"UIDs and profile info are hidden; click an image to check. {count} related "
+"to login or couldn't be read, so they're fully blurred."
+
+#: app/run/report.py:54
+msgid "这次运行"
+msgstr "This run"
+
+#: app/run/report.py:189
+msgid "诊断编号"
+msgstr "Diagnostic code"
+
+#: app/run/report.py:489
+msgid "把编号发到 QQ 群或 GitHub Issues，再说一句遇到了什么，我们就能找到这次的记录。"
+msgstr ""
+"Post the code in the QQ group or GitHub Issues with a short note on what "
+"happened, and we can find this report."
+
+#: app/run/report.py:491
+msgid "这次只需要日志和电脑信息，截图没有上传。"
+msgstr ""
+"Only the log and PC info were needed this time; screenshots weren't "
+"uploaded."
+
+#: app/run/report.py:521
+msgid "这次运行已经上报过"
+msgstr "This run was already reported"
+
+#: app/run/report.py:1
+msgid "上报问题"
+msgstr "Report a problem"
+
+#: app/run/report.py:539
+msgid "把这次运行的日志、电脑信息和出错时的游戏画面发给开发者，换一个诊断编号发到群里。"
+msgstr ""
+"Send this run's log, PC info and error screens to the developers, and get a "
+"code to post in the group."
+
+#: app/run/report.py:544
+msgid "会发送这些内容"
+msgstr "What will be sent"
+
+#: app/run/report.py:545
+msgid "运行日志"
+msgstr "Run log"
+
+#: app/run/report.py:545
+msgid "这次运行的全部记录和诊断详情"
+msgstr "Everything from this run, plus diagnostic details"
+
+#: app/run/report.py:546
+msgid "电脑和小助手信息"
+msgstr "PC and assistant info"
+
+#: app/run/report.py:546
+msgid "正在读取…"
+msgstr "Reading…"
+
+#: app/run/report.py:547
+msgid "补充说明（选填）"
+msgstr "Notes (optional)"
+
+#: app/run/report.py:550
+msgid "比如卡在了哪个界面、以前能不能正常用。不要填 QQ 号或手机号。"
+msgstr ""
+"E.g. which screen it got stuck on, or whether it used to work. Don't include"
+" your QQ or phone number."
+
+#: app/run/report.py:559
+msgid ""
+"不包含账号密码和手机号，账号名、文件路径会换成星号；游戏画面遮了 UID 和个人资料，介意的话可以不附带。上报的内容只有开发者能看到，日志和截图一般保存"
+" 30 天。"
+msgstr ""
+"No passwords or phone numbers; account names and file paths become "
+"asterisks. Game screens have UIDs and profile info hidden, and you can leave"
+" them out. Only the developers can see reports; logs and screenshots are "
+"usually kept for 30 days."
+
+#: app/run/report.py:594
+msgid "打开 QQ 群"
+msgstr "Open QQ group"
+
+#: app/run/report.py:644
+msgid "正在上报…"
+msgstr "Sending…"
+
+#: app/run/report.py:644
+msgid "一键上报"
+msgstr "Send report"
+
+#: app/run/report.py:646
+msgid "关掉窗口也会接着上报，传完会提示编号。"
+msgstr ""
+"You can close this window. The report keeps sending and the code will pop up"
+" when it's done."
+
+#: app/run/report.py:648
+msgid "上次没发完，这次会接着发同样的内容。"
+msgstr ""
+"The last attempt didn't finish; this will resume with the same content."
+
+#: app/run/report.py:691
+msgid "正在上报（{done}/{total}）"
+msgstr "Sending ({done}/{total})"
+
+#: app/run/history.py:363
+msgid "已上报 · {code}"
+msgstr "Reported · {code}"
+
+#: app/run/history.py:364
+msgid "复制诊断编号"
+msgstr "Copy diagnostic code"
+
+#: app/run/history.py:364
+msgid "把这次运行的日志和出错画面发给开发者"
+msgstr "Send this run's log and error screens to the developers"
+
+#: app/help/side.py:263
+msgid "换个说法搜索，或上报问题后带着编号去 QQ 群提问"
+msgstr ""
+"Try other keywords, or Report a problem and bring the code to the QQ group."
+
+#: app/run/report.py:58
+msgid "正在整理或上传另一份报告，等它完成后再试。"
+msgstr "Another report is being prepared or sent. Try again when it finishes."
