@@ -85,7 +85,10 @@ AI 助手使用的是安装目录里的 `m7a.exe`。它和 `March7th Assistant.e
 .\m7a.exe main --after-finish None --detach  # 启动完整运行后立即返回运行编号
 .\m7a.exe --follow latest                    # 跟随最近一次运行的输出直到结束
 .\m7a.exe --control current stop             # 暂停 / 继续 / 停止正在运行的任务（pause / resume / stop）
+.\m7a.exe --report                           # 把最近一次运行上报给开发者，返回诊断编号
 ```
+
+`--report` 后面可以写运行编号来指定上报哪一次，`--report-note "说明"` 附上补充说明，`--report-no-frames` 不附带截图。上报的内容和图形界面的「上报问题」相同，见 [功能与设置详解](/assets/docs/Reference.md#上报问题) 的「上报问题」。
 
 | 退出码 | 含义 |
 | --- | --- |

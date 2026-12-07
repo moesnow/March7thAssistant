@@ -42,10 +42,10 @@ body:
       required: true
 
   - type: input
-    id: android-report-code
+    id: report-code
     attributes:
-      label: 诊断编号（安卓版，选填）
-      description: 安卓版出错后点「上报问题」，或在「日志 → 反馈」里点「一键上报」，会得到一个编号，填在这里。
+      label: 诊断编号（选填）
+      description: 电脑版在「运行 → 运行记录」里点出错的那次，再点「上报问题」；安卓版点出错提示里的「上报问题」，或在「日志 → 反馈」里点「一键上报」。上报后会得到一个编号，填在这里。
       placeholder: 例如 A7K3-F9QX
 
   - type: textarea
