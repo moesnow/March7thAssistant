@@ -207,6 +207,34 @@ def test_inner_gates_and_exact_retry(monkeypatch):
     assert rewards.routine(full_run=True, only="power") is False
 
 
+def test_retry_completed_weekly_currency_wars_records_error(monkeypatch, tmp_path):
+    from module.logger import log
+    from tasks.daily import daily
+    from utils import runs
+
+    cfg = Config(**DEFAULT)
+    cfg.currencywars_enable = True
+    cfg.currencywars_timestamp = datetime.now().timestamp()
+    monkeypatch.setattr(daily, "cfg", cfg)
+    run_currency_wars = Mock()
+    monkeypatch.setattr(daily.Daily, "_run_currency_wars", run_currency_wars)
+    monkeypatch.setattr(runs, "_current_session", None)
+    monkeypatch.setenv(runs.CONTROL_FILE_ENV, str(tmp_path / "retry.control"))
+    session = runs.RunSession.begin(task="routine", retry_step="weekly_currencywars", capture=False)
+    handler = session.error_log_handler()
+    log.logger.addHandler(handler)
+    try:
+        assert daily.Daily.start(only="weekly_currencywars") is False
+        session.finish(1)
+    finally:
+        log.logger.removeHandler(handler)
+
+    run_currency_wars.assert_not_called()
+    record = runs.load_run(session.run_id)
+    assert record["status"] == runs.STATUS_FAILED
+    assert record["error"] == "未执行「货币战争积分奖励」：本周已完成"
+
+
 def test_fixed_count_refresh_and_zero_do_not_run_extra_games():
     cfg = Config(**DEFAULT)
     cfg.universe_enable, cfg.universe_frequency, cfg.universe_count = True, "weekly", 2
