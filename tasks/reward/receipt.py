@@ -15,9 +15,10 @@ class RewardError(RuntimeError):
 ITEM_POPUP = (0.38, 0.055, 0.24, 0.205)
 
 
-def confirm_item_reward(message, *, notify=False):
-    if not auto.find_element("获得物品", "text", crop=ITEM_POPUP, max_retries=10, retry_delay=0.3):
-        raise RewardError(f"{message}领取结果未确认（未出现获得物品）")
+def confirm_item_reward(message, *, notify=False, titles=("获得物品",)):
+    """等待到账弹窗；不同奖励的弹窗标题不同，用 titles 指定可接受的标题。"""
+    if not auto.find_element(titles, "text", crop=ITEM_POPUP, max_retries=10, retry_delay=0.3):
+        raise RewardError(f"{message}领取结果未确认（未出现{'/'.join(titles)}）")
     log.info(f"已领取{message}")
     if notify:
         notify_reward(auto, f"{message}已领取")
@@ -37,9 +38,11 @@ def notify_reward(automation, message, *, crop=(0, 0, 1, 1)):
             notif.notify(content=message, level=NotificationLevel.ALL)
 
 
-def close_item_reward():
+def close_item_reward(*, warn=True):
+    """点掉带 ✕ 的到账弹窗；没有 ✕ 的面板由调用方自行收起。"""
     with optional_reward("奖励到账后的弹窗收尾"):
         if auto.click_element("./assets/images/zh_CN/base/click_close.png", "image", 0.8, max_retries=4, retry_delay=0.3):
             return True
-        log.warning("已确认到账，获得物品弹窗仍未关闭")
+        if warn:
+            log.warning("已确认到账，获得物品弹窗仍未关闭")
     return False
