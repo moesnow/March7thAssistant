@@ -50,6 +50,27 @@ class FeedbackTest {
     }
 
     @Test
+    fun runRecordKeepsWhyTheRunFailedAndStillReadsOldRecords() {
+        val record = RunRecord(
+            "id", TaskId.ROUTINE, Privilege.SHIZUKU, GameClient.CN, 1_000, "2026.12.9", "v2026.12.9 · 测试机",
+            finishedAt = 2_000, result = "disconnected",
+            failure = "ADB 设备或设备端服务已断开，请重新连接后再运行 (launch/receive, EOFError)",
+            disconnect = "Shizuku 首次断连，exit=未知（DeadObjectException: null），stdout=EOF，stderr=EOF，授权状态=NOT_RUNNING",
+            cleanup = "android.os.DeadObjectException", shizukuStopped = true,
+        )
+        assertEquals(record, RunRecord.decode(record.encode()))
+        assertEquals(true, record.toMap()["shizuku_stopped"])
+        // 旧版本写的记录没有这几项，照样读得出来。
+        val old = """{"id":"id","task":"ROUTINE","privilege":"SHIZUKU","client":"cn","started_at":1000,"version":"2026.12.9",""" +
+            """"environment":"env","finished_at":2000,"result":"disconnected","summary":null,"steps":[]}"""
+        val decoded = checkNotNull(RunRecord.decode(old))
+        assertEquals("disconnected", decoded.result)
+        assertNull(decoded.failure)
+        assertNull(decoded.disconnect)
+        assertFalse(decoded.shizukuStopped)
+    }
+
+    @Test
     fun readsOnlyTheFramesThatPythonSaved() {
         val directory = folder.newFolder("frames")
         File(directory, "error-1.png").writeBytes(byteArrayOf(1))

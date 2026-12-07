@@ -41,6 +41,10 @@ data class TaskState(
     val privilege: Privilege = Privilege.SHIZUKU,
     val permission: PermissionState = PermissionState.NOT_RUNNING,
     val shizukuAndroid17Warning: Boolean = false,
+    /** Android 17 上装的是任务开始后会停止服务的旧版 Shizuku，见 [shizukuStopsOnAndroid17]。与此刻是否已就绪无关。 */
+    val shizukuStopRisk: Boolean = false,
+    /** 上一轮是 Shizuku 服务中途停止导致的断开，错误卡据此说明怎么重新启动或换装。 */
+    val shizukuStopped: Boolean = false,
     val service: ServiceState = ServiceState.IDLE,
     val displayId: Int? = null,
     val gameDisplayId: Int? = null,
@@ -87,6 +91,13 @@ data class TaskState(
 
 internal fun shouldReportDeviceDiagnostic(disconnectReported: Boolean, closeFailed: Boolean, taskResult: String): Boolean =
     disconnectReported || closeFailed || taskResult == "device_asleep"
+
+/** 授权服务已经不在了：Binder 断开，不论管理器是否还装着。 */
+internal fun shizukuGone(permission: PermissionState?): Boolean =
+    permission == PermissionState.NOT_RUNNING || permission == PermissionState.NOT_INSTALLED
+
+/** 一次设备端诊断：写进日志的那一行，以及当时的授权状态，读不到时为空。 */
+private class DeviceDiagnosis(val line: String, val permission: PermissionState?)
 
 /** 更新配置时，若原先因客户端未安装失败且新选客户端已安装，清除过时的客户端错误状态。 */
 internal fun TaskState.withUpdatedConfig(config: TaskConfig): TaskState {
@@ -191,7 +202,10 @@ class TaskController private constructor(private val context: Context) {
             refreshPermission()
             recover()
         }
-        Shizuku.addBinderDeadListener { refreshPermission() }
+        Shizuku.addBinderDeadListener {
+            active?.shizukuBinderDead()
+            refreshPermission()
+        }
         Shizuku.addRequestPermissionResultListener { code, _ ->
             if (code == DeviceAccess.PERMISSION_REQUEST) {
                 refreshPermission()
@@ -231,12 +245,14 @@ class TaskController private constructor(private val context: Context) {
 
     private fun checkedPermission(state: TaskState, privilege: Privilege = state.privilege): TaskState {
         val permission = permissionFor(privilege)
-        val manager = if (privilege == Privilege.SHIZUKU && Build.VERSION.SDK_INT >= 37 && permission != PermissionState.READY) {
+        // 已就绪时也要读：旧版 Shizuku 在 Android 17 上是任务开始以后才停止的。
+        val manager = if (privilege == Privilege.SHIZUKU && Build.VERSION.SDK_INT >= 37) {
             context.readShizukuManager(SHIZUKU_MANAGER_PACKAGE)
         } else null
         return state.copy(
             privilege = privilege, permission = permission,
             shizukuAndroid17Warning = needsAndroid17ShizukuWarning(Build.VERSION.SDK_INT, manager, permission),
+            shizukuStopRisk = shizukuStopsOnAndroid17(Build.VERSION.SDK_INT, manager),
             installedClients = installedClients(),
         )
     }
@@ -326,6 +342,7 @@ class TaskController private constructor(private val context: Context) {
                 startupInputUnresponsive = false, startupDisplayDegraded = false,
                 honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
                 displayScalePrompt = false, displayScaleDetails = null, gameExitDetails = null,
+                shizukuStopped = false,
             )
         }
         return try {
@@ -479,6 +496,8 @@ class TaskController private constructor(private val context: Context) {
                     manualLoginSeen = run.manualLoginSeen,
                     inCloudQueue = run.inCloudQueue,
                 )
+                // 首次断连时授权服务已经不在，才算 Shizuku 中途停止；连接超时而 Shizuku 还在的不算。
+                val shizukuStopped = run.shizukuLost && result == "disconnected"
                 stateData.update {
                     checkedPermission(it).copy(
                         service = ServiceState.IDLE,
@@ -502,12 +521,18 @@ class TaskController private constructor(private val context: Context) {
                         displayScalePrompt = promptDisplayScale,
                         displayScaleDetails = run.displayScaleDetails,
                         gameExitDetails = run.gameExitDetails.takeIf { result == "game_exited" },
+                        shizukuStopped = shizukuStopped,
                     )
                 }
                 run.record?.let { started ->
                     val finished = started.copy(
                         finishedAt = System.currentTimeMillis(), result = result,
                         summary = run.summary, steps = state.value.steps,
+                        // 记录会原样进反馈文件和上报的 meta，只留去标识后的一行。
+                        failure = run.failure?.let { scrubPrivateText(errorLine(it)).take(FAILURE_LIMIT) },
+                        disconnect = run.firstDisconnect?.let(::scrubPrivateText),
+                        cleanup = run.cleanupError,
+                        shizukuStopped = shizukuStopped,
                     )
                     worker.execute { saveRecord(finished) }
                 }
@@ -527,6 +552,7 @@ class TaskController private constructor(private val context: Context) {
                 waitingForGameSince = null, startupInputUnresponsive = false, startupDisplayDegraded = false,
                 honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
                 displayScalePrompt = false, displayScaleDetails = null, gameExitDetails = null,
+                shizukuStopped = false,
             )
         }
         worker.execute { recordFailedStart(current, code) }
@@ -537,9 +563,12 @@ class TaskController private constructor(private val context: Context) {
     private fun recordFailedStart(snapshot: TaskState, code: String) {
         val client = snapshot.config.gameClient
         val now = System.currentTimeMillis()
+        val title = errorInfo(code, client = client)?.let { context.getString(it.title) } ?: code
+        val message = context.getString(R.string.log_task_not_started, title, code)
         val record = RunRecord(
             UUID.randomUUID().toString(), snapshot.task, snapshot.privilege, client, now, BuildConfig.VERSION_NAME,
             context.environmentLine(snapshot.privilege, context.getString(client.label)), finishedAt = now, result = code,
+            failure = message,
         )
         synchronized(logLock) {
             logFile.writeText("")
@@ -549,8 +578,7 @@ class TaskController private constructor(private val context: Context) {
         }
         saveRecord(record)
         appLog(LogLevel.INFO, record.environment)
-        val title = errorInfo(code, client = client)?.let { context.getString(it.title) } ?: code
-        appLog(LogLevel.ERROR, context.getString(R.string.log_task_not_started, title, code))
+        appLog(LogLevel.ERROR, message)
     }
 
     internal fun recover() {
@@ -602,12 +630,26 @@ class TaskController private constructor(private val context: Context) {
         @Volatile internal var manualLoginSeen = false
         @Volatile internal var gameReadyReached = false
         @Volatile internal var inCloudQueue = false
+        /** 运行中 Shizuku 服务停止了：首次断连时授权服务已不在，或收尾开始前收到了 Binder 断开。 */
+        @Volatile internal var shizukuLost = false
+        /** 收尾开始前最后一条错误。上报摘要用它，收尾时的清理异常不会把它顶掉。 */
+        @Volatile internal var failure: String? = null
+            private set
+        /** 首次断连时的诊断：设备端进程状态和授权状态。 */
+        @Volatile internal var firstDisconnect: String? = null
+            private set
+        /** 收尾没能确认的原因，比如 Shizuku 已断开时的 DeadObjectException。 */
+        @Volatile internal var cleanupError: String? = null
+            private set
+        @Volatile private var cleaningStarted = false
+        @Volatile private var binderDeathLogged = false
         internal val stopTimeout = Runnable { if (active === this) Process.killProcess(Process.myPid()) }
         private var device: DeviceLease? = null
         private var deviceError: String? = null
         private var disconnectReported = false
         private val cleanup = TaskCleanup { error ->
-            appLog(LogLevel.ERROR, context.getString(R.string.log_task_cleanup_unconfirmed, error))
+            cleanupError = error.toString()
+            appLog(LogLevel.ERROR, "$CLEANUP_UNCONFIRMED_LOG$error")
         }
         private var audioPending = marker.baseFile.exists()
         private var movingBack = false
@@ -678,7 +720,9 @@ class TaskController private constructor(private val context: Context) {
                 renewal.start()
                 result = if (isCancelled()) "stopped" else runPython()
             } catch (error: Exception) {
-                appLog(LogLevel.ERROR, "任务执行失败：${error.message}")
+                val message = "任务执行失败：${error.message}"
+                noteFailure(message)
+                appLog(LogLevel.ERROR, message)
                 result = if (isCancelled()) "stopped" else "runtime_error"
             } finally {
                 val taskResult = result
@@ -764,7 +808,14 @@ class TaskController private constructor(private val context: Context) {
         }
 
         fun log(timeMs: Long, level: String, category: String, message: String, heading: Boolean) {
-            appendLog(logEntry(timeMs, LogLevel.valueOf(level), LogCategory.valueOf(category), message, heading))
+            val entry = logEntry(timeMs, LogLevel.valueOf(level), LogCategory.valueOf(category), message, heading)
+            if (entry.level == LogLevel.ERROR) noteFailure(message)
+            appendLog(entry)
+        }
+
+        /** 收尾开始前的错误才是这一轮出错的原因，之后的清理异常不算。 */
+        private fun noteFailure(message: String) {
+            if (!cleaningStarted) failure = message
         }
 
         fun reportSummary(text: String) {
@@ -815,7 +866,9 @@ class TaskController private constructor(private val context: Context) {
                 return opened.port
             } catch (error: DeviceFailure) {
                 deviceError = error.code
-                appLog(LogLevel.ERROR, "启动设备端服务：${error.message}")
+                val message = "启动设备端服务：${error.message}"
+                noteFailure(message)
+                appLog(LogLevel.ERROR, message)
                 error.suppressed.forEach(cleanup::unconfirmed)
                 throw error
             }
@@ -825,23 +878,35 @@ class TaskController private constructor(private val context: Context) {
             if (disconnectReported) return
             disconnectReported = true
             appLog(LogLevel.DEBUG, "首次断连请求：$detail")
-            reportDeviceDiagnostic("首次断连", LogLevel.WARNING)
+            val diagnosis = reportDeviceDiagnostic("首次断连", LogLevel.WARNING)
+            firstDisconnect = diagnosis?.line
+            // 断开时授权服务已经不在，是 Shizuku 自己停了，不是小助手和设备端之间的连接超时。
+            if (snapshot.privilege == Privilege.SHIZUKU && shizukuGone(diagnosis?.permission)) shizukuLost = true
         }
 
-        private fun reportDeviceDiagnostic(reason: String, level: LogLevel) {
+        /** 主线程调用：Shizuku 的 Binder 断开了。收尾开始前收到才算任务中途停止，日志里记下这一刻。 */
+        internal fun shizukuBinderDead() {
+            if (snapshot.privilege != Privilege.SHIZUKU || cleaningStarted || binderDeathLogged) return
+            binderDeathLogged = true
+            shizukuLost = true
+            appLog(LogLevel.WARNING, "Shizuku 服务停止了（Binder 已断开）")
+        }
+
+        private fun reportDeviceDiagnostic(reason: String, level: LogLevel): DeviceDiagnosis? =
             // 诊断失败不能覆盖原始断连或清理结果，尤其是 Shizuku Binder 已死亡时。
             runCatching {
                 val diagnostic = device?.diagnostic(reason) ?: "设备服务 $reason，未取得进程租约"
-                val permission = runCatching { access.state(snapshot.privilege).name }
-                    .getOrElse { "未知（${it.javaClass.simpleName}）" }
-                appLog(level, "${diagnostic.substringBefore('\n')}，授权状态=$permission")
+                val state = runCatching { access.state(snapshot.privilege) }
+                val permission = state.map { it.name }.getOrElse { "未知（${it.javaClass.simpleName}）" }
+                val line = "${diagnostic.substringBefore('\n')}，授权状态=$permission"
+                appLog(level, line)
                 diagnostic.substringAfter('\n', "").takeIf { it.isNotEmpty() }?.let {
                     appLog(LogLevel.DEBUG, it)
                 }
+                DeviceDiagnosis(line, state.getOrNull())
             }.onFailure {
                 appLog(LogLevel.DEBUG, "设备服务 $reason 诊断未完成：${it.javaClass.simpleName}: ${it.message}")
-            }
-        }
+            }.getOrNull()
 
         fun audioRecoveryPending(pending: Boolean) {
             audioPending = pending
@@ -968,6 +1033,7 @@ class TaskController private constructor(private val context: Context) {
         }
 
         fun cleaning() {
+            cleaningStarted = true
             // 保留任务产生错误时的阶段，并为清理期间的进程中断记录实际阶段。
             if (state.value.service != ServiceState.CLEANING) usage.taskStage(usageRun, UsageStage.CLEANUP, timings)
             previewData.value = null
@@ -1036,6 +1102,7 @@ class TaskController private constructor(private val context: Context) {
         private const val KEY_HONOR_SMART_RESOLUTION_CONFIRMED = "honor-smart-resolution-confirmed"
         private const val KEY_OPLUS_PERMISSION_MONITORING_CONFIRMED = "oplus-permission-monitoring-confirmed"
         private const val LOG_LINES = 200
+        private const val FAILURE_LIMIT = 1000
         private const val INSTANCE_NAMES = "assets/config/instance_names.json"
         private const val CHARACTER_NAMES = "assets/config/character_names.json"
         @Volatile private var instance: TaskController? = null

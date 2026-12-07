@@ -121,6 +121,28 @@ class IssueReportTest {
     }
 
     @Test
+    fun lastErrorIsTheFailureBeforeCleanupNotTheCleanupException() {
+        val disconnected = "ADB 设备或设备端服务已断开，请重新连接后再运行 (launch/receive, EOFError)"
+        val log = "[20:51:52 ERROR TASK -] $disconnected\n" +
+            "[20:51:53 ERROR APP -] ${CLEANUP_UNCONFIRMED_LOG}android.os.DeadObjectException\n" +
+            "[20:51:53 ERROR APP -] ${RUN_END_LOG}disconnected\n"
+        // 旧版本的记录没有 failure，翻日志时跳过收尾没能确认的那行。
+        val old = RunRecord("run-3", TaskId.ROUTINE, Privilege.SHIZUKU, GameClient.CN, 0, "v2026.12.9", "env", result = "disconnected")
+        assertEquals(disconnected, reportLastError(sources(old, log)))
+        // 新记录直接用收尾开始前记下的错误，Traceback 只留最后一行；Shizuku 中途停止的在前面注明。
+        val traceback = "Traceback (most recent call last):\n  File \"a.py\", line 1, in run\n" +
+            "module.game.adb_transport.AdbError: $disconnected"
+        val stopped = old.copy(failure = traceback, cleanup = "android.os.DeadObjectException", shizukuStopped = true)
+        assertEquals(
+            "${SHIZUKU_STOPPED_CAUSE}module.game.adb_transport.AdbError: $disconnected",
+            reportLastError(sources(stopped, log)),
+        )
+        // 失败步骤的说明仍然最优先。
+        val step = stopped.copy(steps = listOf(StepResult(StepId.REWARDS, "日常领奖", StepStatus.FAILED, "邮件失败")))
+        assertEquals("${SHIZUKU_STOPPED_CAUSE}邮件失败", reportLastError(sources(step, log)))
+    }
+
+    @Test
     fun romLabelsNameTheVendorSystems() {
         // 取值来自各家固件导出的 build.prop。
         val cases = listOf(
