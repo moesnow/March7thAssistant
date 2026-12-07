@@ -17,11 +17,13 @@ class EvernightTest {
     private var appearance = restore()
     private fun taps(source: TapSource, count: Int) = repeat(count) { appearance.tap(source) }
 
-    @Test fun neutralNoticesUseLavenderForBothInformationAndExclamationIcons() {
+    @Test fun onlyNeutralEvernightNoticesOverrideTheIconTint() {
         val scheme = darkColorScheme()
-        assertEquals(scheme.secondary, scheme.evernightNoticeIconColor(M7Icons.Info))
-        assertEquals(scheme.secondary, scheme.evernightNoticeIconColor(M7Icons.Warning))
-        assertEquals(scheme.primary, scheme.evernightNoticeIconColor(M7Icons.Shield))
+        assertEquals(scheme.secondary, scheme.evernightNoticeTint(true, Tone.NEUTRAL))
+        for (tone in Tone.entries) {
+            if (tone != Tone.NEUTRAL) assertNull(scheme.evernightNoticeTint(true, tone))
+            assertNull(scheme.evernightNoticeTint(false, tone))
+        }
     }
 
     @Test fun logoAcceptsBothFiveSecondBoundaries() {
