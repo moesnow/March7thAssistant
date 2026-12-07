@@ -74,7 +74,10 @@ def test_pc_assist_closes_the_support_panel_with_esc_when_there_is_no_close_butt
     assert assist.Assist("支援礼盒", True, "visa").run()
 
     auto.press_key.assert_called_once_with("esc")
-    auto.find_element.assert_any_call(assist.REWARD_TITLES, "text", crop=receipt.ITEM_POPUP)
+    # 标题与页面都基于同一张完整截图判断，不能拿 find_element 产生的 crop 局部帧去核对 visa。
+    auto.take_screenshot.assert_called_once()
+    auto.find_element.assert_any_call(assist.REWARD_TITLES, "text", crop=receipt.ITEM_POPUP,
+                                      take_screenshot=False)
     check.assert_called_once_with("visa", take_screenshot=False)
 
 
@@ -95,7 +98,9 @@ def test_pc_assist_raises_when_the_support_panel_stays_open(monkeypatch):
         assist.Assist("支援礼盒", True, "visa").run()
 
     assert auto.press_key.call_count == 2
-    auto.find_element.assert_any_call(assist.REWARD_TITLES, "text", crop=receipt.ITEM_POPUP)
+    assert auto.take_screenshot.call_count >= 1
+    auto.find_element.assert_any_call(assist.REWARD_TITLES, "text", crop=receipt.ITEM_POPUP,
+                                      take_screenshot=False)
 
 
 def test_receipt_confirmation_accepts_the_support_reward_title(monkeypatch):

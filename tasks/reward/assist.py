@@ -44,8 +44,11 @@ class Assist(RewardTemplate):
                 log.warning(f"收起支援奖励面板的 ESC 未派发（{attempt + 1}/2）")
             deadline = time.monotonic() + 4
             while time.monotonic() < deadline:
-                # 覆盖层下面的漫游签证页仍然可识别，只看到背景页不能算面板已收起。
-                title_gone = not auto.find_element(REWARD_TITLES, "text", crop=ITEM_POPUP)
+                # 覆盖层下面的漫游签证页仍然可识别，只看到背景页不能算面板已收起；
+                # 两个判断都基于同一张完整截图，避免拿到被 crop 过的局部帧。
+                auto.take_screenshot()
+                title_gone = not auto.find_element(REWARD_TITLES, "text", crop=ITEM_POPUP,
+                                                  take_screenshot=False)
                 if title_gone and screen.check_screen("visa", take_screenshot=False):
                     return
                 time.sleep(0.5)
