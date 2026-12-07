@@ -36,27 +36,42 @@ class Assist(RewardTemplate):
             self.close_support_panel()
         return True
 
-    @staticmethod
-    def close_support_panel():
+    @classmethod
+    def support_panel_closed(cls):
+        """完整帧上判断面板是否已收起：标题消失且回到漫游签证页。"""
+        # 覆盖层下面的漫游签证页仍然可识别，只看到背景页不能算面板已收起；
+        # 标题判定和页面判定都基于同一张完整截图，避免拿到被 crop 过的局部帧。
+        auto.take_screenshot()
+        if Assist.panel_title_visible():
+            return False
+        return screen.check_screen("visa", take_screenshot=False)
+
+    @classmethod
+    def close_support_panel(cls):
         """「支援奖励」面板没有关闭按钮：ESC 收起后要确认标题消失且已回到漫游签证页。"""
         for attempt in range(2):
+            # 先复核再按键：慢速 OCR 上一轮可能已把面板收好，再按一次 ESC 会把签证页退回菜单。
+            if attempt:
+                try:
+                    if cls.support_panel_closed():
+                        return
+                except Exception as error:
+                    log.warning(f"复核支援奖励面板状态失败，准备重试：{error}")
             if not auto.press_key("esc"):
                 log.warning(f"收起支援奖励面板的 ESC 未派发（{attempt + 1}/2）")
-            deadline = time.monotonic() + 4
+            # 单次完整帧 OCR 在弱机或回退引擎上可能接近 4 秒，限期要能容纳一次。
+            deadline = time.monotonic() + 6
             clean_frames = 0
             while time.monotonic() < deadline:
-                # 覆盖层下面的漫游签证页仍然可识别，只看到背景页不能算面板已收起；
-                # 标题判定和页面判定都基于同一张完整截图，避免拿到被 crop 过的局部帧。
-                auto.take_screenshot()
                 try:
-                    visible = Assist.panel_title_visible()
+                    closed = cls.support_panel_closed()
                 except Exception as error:
-                    # OCR 失败不等于标题消失，本轮作废、下一轮重试。
+                    # OCR 失败不等于标题消失，本轮作废、继续重试。
                     clean_frames = 0
                     log.warning(f"支援奖励面板标题识别失败，准备重试：{error}")
                     time.sleep(0.5)
                     continue
-                if not visible and screen.check_screen("visa", take_screenshot=False):
+                if closed:
                     clean_frames += 1
                     # 单帧漏识别也可能是假阴性，连续两帧干净才认。
                     if clean_frames >= 2:

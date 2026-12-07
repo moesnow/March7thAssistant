@@ -97,6 +97,21 @@ def test_pc_assist_raises_when_the_support_panel_stays_open(monkeypatch):
     assert auto.take_screenshot.call_count >= 1
 
 
+def test_pc_assist_rechecks_before_pressing_esc_again(monkeypatch):
+    """慢速 OCR 让第一轮只攒到一帧干净时，第二轮要先复核，不能再按一次 ESC（会把签证页退回菜单）。"""
+    auto = Mock(find_element=Mock(return_value=BUTTON), ocr_result=[])
+    monkeypatch.setattr(assist, "auto", auto)
+    monkeypatch.setattr(assist, "confirm_item_reward", Mock())
+    monkeypatch.setattr(assist, "close_item_reward", Mock(return_value=False))
+    monkeypatch.setattr(assist.screen, "check_screen", Mock(return_value=True))
+    ticks = itertools.chain([0, 0, 10], itertools.repeat(10))
+    monkeypatch.setattr(assist.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(assist.time, "sleep", Mock())
+
+    assert assist.Assist("支援礼盒", True, "visa").run()
+
+    assert auto.press_key.call_count == 1
+
 def test_pc_assist_treats_ocr_failure_as_panel_still_visible(monkeypatch):
     """OCR 抛异常时不能把「没识别到」当成标题消失。"""
     auto = Mock(find_element=Mock(return_value=BUTTON), ocr_result=[])
