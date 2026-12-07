@@ -410,6 +410,60 @@ def test_click_element_drops_stale_coordinates_after_long_single_ocr(monkeypatch
     auto.logger.warning.assert_called_once()
 
 
+@pytest.mark.parametrize("ocr_elapsed", [15.0, 20.0])
+def test_click_element_rejects_stale_ocr_when_capture_timestamps_share_a_tick(monkeypatch, ocr_elapsed):
+    from module.automation import automation as auto_mod
+
+    now = [100.0]
+    monkeypatch.setattr(auto_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(auto_mod, "get_control_backend", lambda _: "local")
+    monkeypatch.setattr(auto_mod.Screenshot, "take_screenshot", Mock(return_value=(object(), (0, 0), 1)))
+    auto = object.__new__(Automation)
+    auto.window_title = "game"
+    auto.logger = Mock()
+    auto._is_debug_enabled = lambda: False
+    auto._last_screenshot_at = now[0]
+    auto._screenshot_seq = 1
+    auto.click_element_with_pos = Mock(return_value=True)
+
+    def find(*_args, **_kwargs):
+        auto.take_screenshot()
+        now[0] += ocr_elapsed
+        return ((10, 20), (30, 40))
+
+    auto.find_element = Mock(side_effect=find)
+    assert auto.click_element("确认", "text") is False
+    assert auto._last_screenshot_at == 100.0
+    assert auto._screenshot_seq == 2
+    assert auto.last_click_status == "stale_screenshot"
+    auto.find_element.assert_called_once()
+    auto.click_element_with_pos.assert_not_called()
+
+
+def test_click_element_stops_when_stale_refresh_no_longer_finds_the_target(monkeypatch):
+    from module.automation import automation as auto_mod
+
+    now = [100.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr(auto_mod, "time", clock)
+    auto = object.__new__(Automation)
+    auto.logger = Mock()
+    auto._last_screenshot_at = None
+    auto.click_element_with_pos = Mock(return_value=True)
+
+    def find(*_args, **_kwargs):
+        auto._last_screenshot_at = now[0]
+        first = auto.find_element.call_count == 1
+        now[0] += 16 if first else 0.1
+        return ((10, 20), (30, 40)) if first else None
+
+    auto.find_element = Mock(side_effect=find)
+    assert auto.click_element("确认", "text", max_retries=9) is False
+    assert auto.last_click_status == "not_found"
+    assert auto.find_element.call_count == 2
+    auto.click_element_with_pos.assert_not_called()
+
+
 def test_click_element_allows_multi_retry_when_final_screenshot_is_fresh(monkeypatch):
     """多次重试总耗时虽超阈值，但最终命中的那次截图是新鲜的，不能误判为过期。"""
     from module.automation import automation as auto_mod
@@ -433,3 +487,86 @@ def test_click_element_allows_multi_retry_when_final_screenshot_is_fresh(monkeyp
     assert auto.click_element("确认", "text", max_retries=9, take_screenshot=True) is True
     auto.click_element_with_pos.assert_called_once()
     auto.logger.warning.assert_not_called()
+
+
+@pytest.mark.parametrize("max_retries, stale, found, expected_calls, status", [
+    (1, 1, True, 1, "stale_screenshot"),
+    (2, 1, True, 2, "clicked"),
+    (9, 2, True, 3, "clicked"),
+    (9, 3, True, 3, "stale_screenshot"),
+    (9, 0, True, 1, "clicked"),
+    (9, 0, False, 1, "not_found"),
+])
+def test_click_element_refreshes_only_stale_hits_with_a_bounded_budget(
+        monkeypatch, max_retries, stale, found, expected_calls, status):
+    from module.automation import automation as auto_mod
+
+    now = [100.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr(auto_mod, "time", clock)
+    auto = object.__new__(Automation)
+    auto.logger = Mock()
+    auto._last_screenshot_at = None
+    calls = []
+
+    def find(*args, **kwargs):
+        calls.append((args, kwargs))
+        auto._last_screenshot_at = now[0]
+        now[0] += 16 if len(calls) <= stale else 0.1
+        return ((10, 20), (30, 40)) if found else None
+
+    auto.find_element = find
+    auto.click_element_with_pos = Mock(return_value=True)
+    assert auto.click_element("确认", "text", max_retries=max_retries, retry_delay=0.2) is (status == "clicked")
+    assert auto.last_click_status == status
+    assert len(calls) == expected_calls
+    assert calls[0][0][3] == max_retries
+    assert all(args[3] == 1 for args, _ in calls[1:])
+    assert auto.click_element_with_pos.call_count == int(status == "clicked")
+
+
+@pytest.mark.parametrize("fault", ["deadline-first", "deadline-refresh", "stop-first", "stop-refresh", "dispatch-failed"])
+def test_click_element_checks_stop_and_deadline_after_each_identification(monkeypatch, fault):
+    from module.automation import automation as auto_mod
+    from module.automation.input_base import limit_input_deadline
+
+    now = [100.0]
+    stopped = [False]
+    calls = []
+
+    def checkpoint():
+        if stopped[0]:
+            raise RunStopRequested()
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(auto_mod, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+    monkeypatch.setattr(auto_mod.pause_ctl, "checkpoint", checkpoint)
+    auto = object.__new__(Automation)
+    auto.logger = Mock()
+    auto._last_screenshot_at = None
+
+    def find(*args, **_kwargs):
+        calls.append(args)
+        auto._last_screenshot_at = now[0]
+        refresh = len(calls) > 1
+        if fault != "dispatch-failed":
+            now[0] += 16
+        if fault == ("stop-refresh" if refresh else "stop-first"):
+            stopped[0] = True
+        if fault == "deadline-refresh" and refresh:
+            now[0] += 50
+        return ((10, 20), (30, 40))
+
+    auto.find_element = find
+    auto.click_element_with_pos = Mock(return_value=False)
+    with limit_input_deadline(110 if fault == "deadline-first" else 150):
+        if fault.startswith("stop"):
+            with pytest.raises(RunStopRequested):
+                auto.click_element("确认", "text", max_retries=8)
+        else:
+            assert auto.click_element("确认", "text", max_retries=8) is False
+            assert auto.last_click_status == ("dispatch_failed" if fault == "dispatch-failed" else "deadline_reached")
+    assert auto.click_element_with_pos.call_count == int(fault == "dispatch-failed")
+    assert len(calls) == (2 if fault.endswith("refresh") else 1)

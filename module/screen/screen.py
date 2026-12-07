@@ -16,8 +16,8 @@ from utils.image_utils import ImageUtils
 from utils.logger.logger import Logger
 from typing import Optional
 from module.automation import auto
-from module.automation.automation import screenshot_retry_timeout
-from module.automation.input_base import input_deadline, limit_input_deadline
+from module.automation.automation import _STALE_CLICK_SCREENSHOT_AGE, screenshot_retry_timeout
+from module.automation.input_base import input_deadline, limit_input_deadline, observe_input_dispatch
 from module.game.adb_cloud import raise_if_cloud_floating_ball
 from module.game.adb_transport import AdbError
 from module.automation.background_input import GameWindowLost, InputInterrupted
@@ -26,6 +26,18 @@ from module.config.platform import ProfileAssetNotFoundError, TouchProfileInputE
 from module.localization import get_raw_instance_names, tr
 from module.ocr import ocr
 from utils.pause import pause_ctl
+
+
+TOUCH_POPUPS = {
+    "item_reward": {
+        "point": (960 / 1920, 854 / 1080, 0, 0), "timeout": 12,
+        "max_attempts": 3, "cooldown": 2, "label": "获得物品弹窗",
+    },
+    "lightcone_reward": {
+        "point": (1080 / 1280, 360 / 720, 0, 0), "timeout": 15,
+        "max_attempts": 4, "cooldown": 2, "label": "光锥展示",
+    },
+}
 
 
 class Screen(metaclass=SingletonMeta):
@@ -360,7 +372,7 @@ class Screen(metaclass=SingletonMeta):
         """
         if start_screen not in self.screen_map or target_screen not in self.screen_map:
             return False
-        if start_screen == "item_reward" and get_ui_profile(cfg).name == "touch_720":
+        if start_screen in TOUCH_POPUPS and get_ui_profile(cfg).name == "touch_720":
             # 启动恢复也会查询可达性；弹窗由 change_to 关闭后按实际落点重新规划。
             return target_screen == start_screen or self.find_shortest_path("main", target_screen) is not None
         return self.find_shortest_path(start_screen, target_screen) is not None
@@ -577,29 +589,51 @@ class Screen(metaclass=SingletonMeta):
 
     def close_item_reward(self):
         """有界关闭触屏奖励弹窗，识别实际返回的页面后再交还导航。"""
+        return self._close_touch_popup("item_reward")
+
+    def close_lightcone_reward(self):
+        """关闭光锥展示；多张光锥沿用同一时限与点按预算。"""
+        return self._close_touch_popup("lightcone_reward")
+
+    def _close_touch_popup(self, popup):
+        config = TOUCH_POPUPS[popup]
+        label, max_attempts = config["label"], config["max_attempts"]
         attempts, retry_after = 0, 0.0
-        with limit_input_deadline(time.monotonic() + 12), screenshot_retry_timeout(2):
+        sent = False
+
+        def dispatched(sent_at):
+            nonlocal attempts, retry_after, sent
+            if sent:
+                return
+            sent = True
+            attempts += 1
+            retry_after = sent_at + config["cooldown"]
+
+        with limit_input_deadline(time.monotonic() + config["timeout"]), screenshot_retry_timeout(2):
             deadline = input_deadline.get()
             while True:
                 pause_ctl.checkpoint()
                 if time.monotonic() >= deadline:
                     break
                 try:
-                    if self.check_screen("item_reward"):
-                        if attempts < 3 and time.monotonic() >= retry_after:
+                    if self.check_screen(popup):
+                        if attempts < max_attempts and time.monotonic() >= retry_after:
                             pause_ctl.checkpoint()
                             if time.monotonic() >= deadline:
                                 break
-                            attempts += 1
-                            try:
-                                delivered = auto.click_element((960 / 1920, 854 / 1080, 0, 0), "crop",
-                                                               take_screenshot=False)
-                                self.logger.debug(f"关闭获得物品弹窗 {attempts}/3：点按回执={delivered}")
-                            finally:
-                                retry_after = time.monotonic() + 2
+                            age = getattr(auto, "screenshot_age", None)
+                            if isinstance(age, (int, float)) and age >= _STALE_CLICK_SCREENSHOT_AGE:
+                                self.logger.debug(f"{label}画面已过期，等待新画面确认后关闭")
+                            else:
+                                sent = False
+                                with observe_input_dispatch(dispatched):
+                                    if getattr(getattr(auto, "input_handler", None), "reports_dispatch", False) is not True:
+                                        dispatched(time.monotonic())
+                                    delivered = auto.click_element(config["point"], "crop", take_screenshot=False)
+                                self.logger.debug(f"关闭{label} {attempts}/{max_attempts}：点按回执={delivered}")
                     elif self.get_current_screen(autotry=False, max_retries=1, take_screenshot=False):
                         pause_ctl.checkpoint()
-                        if self.current_screen != "item_reward" and time.monotonic() < deadline:
+                        if self.current_screen != popup and time.monotonic() < deadline:
                             self.logger.info(f"当前界面：{green(self.get_name(self.current_screen))}")
                             return True
                 except Exception as error:
@@ -609,9 +643,9 @@ class Screen(metaclass=SingletonMeta):
                         or getattr(error, "code", None) in ("frame_timeout", "frame_clock_unavailable")
                     ):
                         raise
-                    self.logger.debug(f"获得物品弹窗关闭暂未确认：{error}")
+                    self.logger.debug(f"{label}关闭暂未确认：{error}")
                 time.sleep(min(0.3, max(0, deadline - time.monotonic())))
-        self.logger.warning("获得物品弹窗未能确认关闭，已停止本次收尾")
+        self.logger.warning(f"{label}未能确认关闭，已停止本次收尾")
         return False
 
     def ensure_current_screen_is_clean(self, *, autotry=True):
@@ -740,10 +774,22 @@ class Screen(metaclass=SingletonMeta):
 
         self.ensure_current_screen_is_clean(autotry=autotry)
 
-        if (get_ui_profile(cfg).name == "touch_720" and self.current_screen == "item_reward"
-                and target_screen != "item_reward"):
-            if not self.close_item_reward():
-                self.log_and_raise("获得物品弹窗未能关闭，无法继续导航", "无法关闭获得物品弹窗")
+        if get_ui_profile(cfg).name == "touch_720":
+            for _ in range(4):
+                popup = self.current_screen
+                if popup == target_screen:
+                    return
+                if popup not in TOUCH_POPUPS:
+                    break
+                close = self.close_item_reward if popup == "item_reward" else self.close_lightcone_reward
+                if not close():
+                    label = TOUCH_POPUPS[popup]["label"]
+                    self.log_and_raise(f"{label}未能关闭，无法继续导航", f"无法关闭{label}")
+            if self.current_screen == target_screen:
+                return
+            if self.current_screen in TOUCH_POPUPS:
+                label = TOUCH_POPUPS[self.current_screen]["label"]
+                self.log_and_raise(f"{label}未能关闭，无法继续导航", f"无法关闭{label}")
 
         path = self.find_shortest_path(self.current_screen, target_screen)
         if not path:

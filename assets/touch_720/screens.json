@@ -385,6 +385,16 @@
         "actions": []
     },
     {
+        "name": "光锥展示",
+        "id": "lightcone_reward",
+        "image_path": "./assets/touch_720/images/screen/lightcone_reward.png",
+        "image_crop": [180, 300, 320, 360],
+        "text_fallback": [
+            {"text": "光锥", "crop": [185, 305, 265, 355]}
+        ],
+        "actions": []
+    },
+    {
         "name": "短信",
         "id": "incoming_message",
         "image_path": "./assets/touch_720/images/screen/incoming_message.png",

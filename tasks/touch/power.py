@@ -6,7 +6,7 @@ import numpy as np
 import cv2
 
 from module.automation import auto
-from module.automation.automation import screenshot_retry_timeout
+from module.automation.automation import _STALE_CLICK_SCREENSHOT_AGE, screenshot_retry_timeout
 from module.automation.input_base import (
     input_deadline, input_deadline_reached, limit_input_deadline, observe_input_dispatch,
 )
@@ -19,6 +19,7 @@ from module.localization import get_raw_instance_names, tr
 from module.logger import log
 from module.ocr import ocr
 from module.screen import screen
+from module.screen.screen import TOUCH_POPUPS
 from tasks.base.list_drag import changed_ratio, drag_list
 from tasks.base.task_steps import FATAL_GAME_ERRORS, GameRecoveryError
 from tasks.power.instance import Instance, TeamPresetUnavailable
@@ -54,6 +55,7 @@ INSTANCE_LIST_READY_TIMEOUT = 15
 INSTANCE_SEARCH_TIMEOUT = 180
 # 超过看门狗 10 秒停帧阈值，允许短暂卡顿恢复并触发一次虚拟屏焦点恢复与诊断取证。
 SCREENSHOT_TIMEOUT = 15
+EXIT_RESULT_TIMEOUT = 60
 ECHO_REWARDS = (884 / 1920, 327 / 1080, 101 / 1920, 60 / 1080)
 ECHO_PRACTICE_NOTICE = (410 / 1920, 493 / 1080, 1100 / 1920, 69 / 1080)
 DIALOG_CONFIRM = (990 / 1920, 665 / 1080, 460 / 1920, 80 / 1080)
@@ -73,6 +75,9 @@ DIALOG = (259 / 1920, 226 / 1080, 1399 / 1920, 505 / 1080)
 SUPPLEMENT_CANCEL = (474 / 1920, 740 / 1080, 450 / 1920, 79 / 1080)
 TRANSIENT_FRAME_ERRORS = ("frame_clock_unavailable", "frame_timeout")
 DEFEAT_TITLES = ("挑战失败", "战斗失败")
+DEFEAT_CONTINUE = (480 / 1280, 635 / 720, 320 / 1280, 65 / 720)
+IRON_TOMB_TUTORIAL_1 = (600 / 1280, 15 / 720, 450 / 1280, 210 / 720)
+IRON_TOMB_TUTORIAL_2 = (640 / 1280, 300 / 720, 490 / 1280, 260 / 720)
 
 
 def _read_number(crop, parse, error):
@@ -431,49 +436,185 @@ def _clean_full_bag():
     return True
 
 
+def _check_screen_on_frame(target):
+    try:
+        return screen.check_screen(target, take_screenshot=False)
+    except TypeError:
+        # 兼容只接受界面名的旧调用方替身。
+        return screen.check_screen(target)
+
+
+def _fresh_result_frame(label):
+    age = getattr(auto, "screenshot_age", None)
+    if isinstance(age, (int, float)) and age >= _STALE_CLICK_SCREENSHOT_AGE:
+        log.warning(f"{label}画面已过期（{age:.2f}s >= {_STALE_CLICK_SCREENSHOT_AGE:.0f}s），等待新画面重新识别")
+        return False
+    return True
+
+
 def _exit_result(instance_screen):
-    if not _click_text("退出关卡", EXIT):
-        raise PowerError("未找到退出关卡按钮")
-    if not wait_until(lambda: any(screen.check_screen(target) for target in (instance_screen, "guide3", "main")), 60, 0.5):
-        raise PowerError("退出关卡后未回到副本、生存索引或主界面")
-    time.sleep(0.5)
-    return screen.current_screen
+    """胜利进度已入账；退出、迟到的奖励展示和回执共用一个总预算。"""
+    attempts = {name: 0 for name in ("result", *TOUCH_POPUPS)}
+    retry_after = dict.fromkeys(attempts, 0.0)
+    last_state = None
+    saw_stale_exit = False
+    frame_error_since = None
+    with limit_input_deadline(time.monotonic() + EXIT_RESULT_TIMEOUT):
+        deadline = input_deadline.get()
+        while True:
+            pause_ctl.check_stop()
+            if input_deadline_reached(time.monotonic()):
+                break
+            frame_started = time.monotonic()
+            try:
+                with screenshot_retry_timeout(min(5.0, max(0.0, deadline - time.monotonic()))):
+                    auto.take_screenshot()
+                    frame_error_since = None
+                    target = next((target for target in (instance_screen, "guide3", "main")
+                                   if _check_screen_on_frame(target)), None)
+                    popup = None
+                    if target:
+                        frame_error_since = None
+                        time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+                        pause_ctl.check_stop()
+                        # 历战余响会先闪回副本页，再延迟弹出掉落的光锥。
+                        if instance_screen != "echo" or input_deadline_reached(time.monotonic()):
+                            screen.current_screen = target
+                            return target
+                        auto.take_screenshot()
+                        if not _check_screen_on_frame("lightcone_reward"):
+                            screen.current_screen = target
+                            return target
+                        popup = "lightcone_reward"
+
+                    if popup is None:
+                        popup = next((name for name in ("lightcone_reward", "item_reward")
+                                      if _check_screen_on_frame(name)), None)
+                    if popup:
+                        last_state = popup
+                        config = TOUCH_POPUPS[popup]
+                        state, point = popup, config["point"]
+                        max_attempts, cooldown = config["max_attempts"], config["cooldown"]
+                        if attempts[state] >= max_attempts or time.monotonic() < retry_after[state]:
+                            point = None
+                    else:
+                        state, max_attempts, cooldown = "result", 3, 5
+                        point = None
+                        if attempts[state] < max_attempts and time.monotonic() >= retry_after[state]:
+                            point = auto.find_element("退出关卡", "text", crop=EXIT, max_retries=1)
+
+                    pause_ctl.checkpoint()
+                    if input_deadline_reached(time.monotonic()):
+                        break
+                    if point:
+                        label = "退出关卡" if state == "result" else f"关闭{TOUCH_POPUPS[state]['label']}"
+                        if not _fresh_result_frame(label):
+                            saw_stale_exit |= state == "result"
+                        else:
+                            last_state = state
+                            sent = False
+
+                            def dispatched(sent_at):
+                                nonlocal sent
+                                if not sent:
+                                    sent = True
+                                    attempts[state] += 1
+                                    retry_after[state] = sent_at + cooldown
+
+                            delivered = None
+                            try:
+                                with observe_input_dispatch(dispatched):
+                                    if getattr(getattr(auto, "input_handler", None), "reports_dispatch", False) is not True:
+                                        dispatched(time.monotonic())
+                                    delivered = (auto.click_element_with_pos(point) if state == "result"
+                                                 else auto.click_element(point, "crop", take_screenshot=False))
+                            finally:
+                                log.info(f"{label} {attempts[state]}/{max_attempts}：坐标={point}，点按回执={delivered}")
+            except AdbError as error:
+                if error.code not in TRANSIENT_FRAME_ERRORS:
+                    raise
+                if frame_error_since is None:
+                    frame_error_since = frame_started
+                log.warning(f"暂时无法取得战后退出画面，等待恢复：{error}")
+                if time.monotonic() - frame_error_since >= 15:
+                    raise
+            except FATAL_GAME_ERRORS:
+                raise
+            except Exception as error:
+                log.warning(f"战后退出暂未确认，等待新画面：{error}")
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+    if last_state == "lightcone_reward":
+        raise PowerError("胜利已结算，光锥展示页未能关闭，退出待核对")
+    if saw_stale_exit and not attempts["result"]:
+        raise PowerError("胜利已结算，退出画面持续过期未能点击，退出待核对")
+    raise PowerError("胜利已结算，退出关卡后未回到副本、生存索引或主界面，退出待核对")
 
 
-def _exit_defeat(instance_screen):
+def _defeat_title():
+    point = auto.find_element(DEFEAT_TITLES, "text", crop=RESULT_TITLE)
+    if point:
+        # 教学正文也可能被裁成独立的“战斗失败”；英文装饰字不影响真实标题。
+        lines = getattr(auto, "ocr_result", []) or []
+        if any(text not in DEFEAT_TITLES and sum("\u4e00" <= char <= "\u9fff" for char in text) >= 2
+               for _, (text, _) in lines):
+            return None
+    return point
+
+
+def _exit_defeat(instance_screen, *, iron_tomb_tutorial=False):
     """战败页可能先显示点击继续，退出后保留战败结果交给上层处理。"""
     deadline = time.monotonic() + 30
     attempts = 0
     next_attempt = 0.0
     with limit_input_deadline(deadline):
+        deadline = input_deadline.get()
         while not input_deadline_reached(time.monotonic()):
             pause_ctl.check_stop()
             try:
-                for target in ("main", instance_screen, "guide3"):
-                    if screen.check_screen(target):
-                        if target != "main":
-                            screen.change_to("main", max_recursion=0)
-                        return
-                if attempts < 3 and time.monotonic() >= next_attempt:
-                    point = auto.find_element("退出关卡", "text", crop=EXIT)
-                    if not point:
-                        # 桌面版同样兼容点击战败标题关闭结果页。只对新画面确认的战败页操作。
-                        point = auto.find_element(DEFEAT_TITLES, "text", crop=RESULT_TITLE)
-                    pause_ctl.check_stop()
-                    if input_deadline_reached(time.monotonic()):
-                        break
-                    if point:
-                        attempts += 1
-                        # 输入回执缺失也先等转场，不立即改点或重发。
-                        auto.click_element_with_pos(point)
-                        next_attempt = time.monotonic() + 5
+                with screenshot_retry_timeout(min(5.0, max(0.0, deadline - time.monotonic()))):
+                    auto.take_screenshot()
+                    for target in ("main", instance_screen, "guide3"):
+                        if _check_screen_on_frame(target):
+                            if target != "main":
+                                screen.change_to("main", max_recursion=0)
+                            return True
+                    if _battle_active(iron_tomb_tutorial=iron_tomb_tutorial):
+                        log.info("新画面仍在战斗或教学中，取消战败退出并继续观察")
+                        return False
+                    if attempts < 3 and time.monotonic() >= next_attempt:
+                        point = auto.find_element("退出关卡", "text", crop=EXIT)
+                        if not point:
+                            point = auto.find_element("点击空白区域继续", "text", crop=DEFEAT_CONTINUE)
+                        if not point:
+                            point = _defeat_title()
+                        pause_ctl.checkpoint()
+                        if input_deadline_reached(time.monotonic()):
+                            break
+                        if point and _fresh_result_frame("战败退出"):
+                            sent = False
+
+                            def dispatched(sent_at):
+                                nonlocal attempts, next_attempt, sent
+                                if not sent:
+                                    sent = True
+                                    attempts += 1
+                                    next_attempt = sent_at + 5
+
+                            delivered = None
+                            try:
+                                with observe_input_dispatch(dispatched):
+                                    if getattr(getattr(auto, "input_handler", None), "reports_dispatch", False) is not True:
+                                        dispatched(time.monotonic())
+                                    delivered = auto.click_element_with_pos(point)
+                            finally:
+                                log.info(f"战败退出 {attempts}/3：坐标={point}，点按回执={delivered}")
             except FATAL_GAME_ERRORS as error:
                 if not isinstance(error, AdbError) or error.code not in TRANSIENT_FRAME_ERRORS:
                     raise
                 log.warning(f"暂时无法确认战败退出画面，等待恢复：{error}")
             except Exception as error:
                 log.warning(f"暂时无法确认战败退出画面，等待恢复：{error}")
-            time.sleep(0.5)
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
     raise PowerError("已确认战败，未能返回可操作界面")
 
 
@@ -517,19 +658,33 @@ def _turn_progress_snapshot():
     return _battle_progress(frame)
 
 
-def _observe_battle(*, allow_team, check_popups):
-    if auto.find_element(f"{IMAGES}/victory.png", "image", 0.88, crop=RESULT_TITLE):
-        return "victory", None
-    if check_popups:
-        if auto.find_element(DEFEAT_TITLES, "text", crop=RESULT_TITLE):
-            return "defeat", None
-        _check_popup()
+def _iron_tomb_tutorial_step():
+    frame, _, _ = auto.take_screenshot()
+    for step, crop in ((1, IRON_TOMB_TUTORIAL_1), (2, IRON_TOMB_TUTORIAL_2)):
+        x, y, width, height = (round(value * size) for value, size in zip(crop, frame.size * 2))
+        lines = ocr.recognize_multi_lines(np.asarray(frame.crop((x, y, x + width, y + height)))) or []
+        pause_ctl.checkpoint()
+        if input_deadline_reached(time.monotonic()):
+            return None
+        text = "".join("".join(text.split()) for _, (text, _) in lines)
+        if step == 1:
+            matched = (("生命上限" in text and any(word in text for word in
+                        ("战技点", "达到上限", "降低我方", "可回复", "战斗失败")))
+                       or ("达到上限时" in text and "战斗失败" in text))
+        else:
+            matched = ("群星永燃" in text
+                       or ("施放终结技" in text and any(word in text for word in ("充能", "大量伤害", "大幅降低")))
+                       or ("敌方单体" in text and "大幅降低" in text))
+        if matched:
+            return step
+    return None
+
+
+def _battle_hud():
     if auto.find_element(f"{IMAGES}/pause.png", "image", 0.86, crop=BATTLE_CONTROLS):
         # 裁剪范围内原生 720p 图标的相对位置。
         pixels = np.asarray(auto.screenshot.convert("RGB"))[2:38, 3:73]
-        return "battle", classify_auto_button(pixels)
-    if allow_team and auto.find_element("开始挑战", "text", crop=START_CHALLENGE):
-        return "team", None
+        return True, classify_auto_button(pixels)
     try:
         speed_visible = battle_speed_visible(auto)
     except FATAL_GAME_ERRORS:
@@ -541,11 +696,95 @@ def _observe_battle(*, allow_team, check_popups):
         # 暂停图标也会被背景影响；倍速控件可以独立确认战斗 HUD。
         auto.take_screenshot(crop=BATTLE_CONTROLS)
         pixels = np.asarray(auto.screenshot.convert("RGB"))[2:38, 3:73]
-        return "battle", classify_auto_button(pixels)
+        return True, classify_auto_button(pixels)
+    return False, None
+
+
+def _battle_active(*, iron_tomb_tutorial=False):
+    if auto.find_element(f"{IMAGES}/victory.png", "image", 0.88, crop=RESULT_TITLE):
+        return True
+    if iron_tomb_tutorial and _iron_tomb_tutorial_step():
+        return True
+    return _battle_hud()[0]
+
+
+def _observe_battle(*, allow_team, check_popups, iron_tomb_tutorial=False):
+    if auto.find_element(f"{IMAGES}/victory.png", "image", 0.88, crop=RESULT_TITLE):
+        return "victory", None
+    if iron_tomb_tutorial and check_popups:
+        if step := _iron_tomb_tutorial_step():
+            return "tutorial", step
+    visible, status = _battle_hud()
+    if visible:
+        return "battle", status
+    if allow_team and auto.find_element("开始挑战", "text", crop=START_CHALLENGE):
+        return "team", None
+    if check_popups:
+        if _defeat_title():
+            return "defeat", None
+        _check_popup()
     return None, None
 
 
-def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
+def _handle_iron_tomb_tutorial(step, battle_deadline, budget):
+    """分别确认两条教学的出现和消失，间隔期间只观察，不点击。"""
+    phase, second_until = step, None
+    with limit_input_deadline(min(battle_deadline, time.monotonic() + 25.0)):
+        deadline = input_deadline.get()
+        while True:
+            pause_ctl.checkpoint()
+            if input_deadline_reached(time.monotonic()):
+                break
+            try:
+                with screenshot_retry_timeout(min(3.0, max(0.0, deadline - time.monotonic()))):
+                    state, current = _observe_battle(allow_team=False, check_popups=True, iron_tomb_tutorial=True)
+                    pause_ctl.checkpoint()
+                    if input_deadline_reached(time.monotonic()):
+                        break
+                    if state in ("victory", "defeat"):
+                        return state, current
+                    if state == "tutorial":
+                        phase = max(phase, current)
+                        if current == 2:
+                            second_until = None
+                        if current in (1, 2) and time.monotonic() >= budget["retry_after"]:
+                            if budget["attempts"] >= 6:
+                                raise PowerError("反造物主战斗教学多次点按后仍未关闭，已停止本场挑战")
+                            if _fresh_result_frame("反造物主战斗教学"):
+                                sent = False
+
+                                def dispatched(sent_at):
+                                    nonlocal sent
+                                    if not sent:
+                                        sent = True
+                                        budget["attempts"] += 1
+                                        budget["retry_after"] = sent_at + 1.5
+
+                                with observe_input_dispatch(dispatched):
+                                    if getattr(getattr(auto, "input_handler", None), "reports_dispatch", False) is not True:
+                                        dispatched(time.monotonic())
+                                    delivered = auto.click_element((0.5, 0.5, 0, 0), "crop", take_screenshot=False)
+                                log.info(f"关闭反造物主第 {current} 条教学 {budget['attempts']}/6：点按回执={delivered}")
+                    elif phase == 2:
+                        return state, current
+                    else:
+                        if second_until is None:
+                            second_until = min(deadline, time.monotonic() + 3.5)
+                        if time.monotonic() >= second_until:
+                            return state, current
+            except AdbError as error:
+                if error.code not in TRANSIENT_FRAME_ERRORS:
+                    raise
+                log.warning(f"暂时无法确认反造物主战斗教学，等待新画面：{error}")
+            except (PowerError, *FATAL_GAME_ERRORS):
+                raise
+            except Exception as error:
+                log.warning(f"反造物主战斗教学暂未确认，等待恢复：{error}")
+            time.sleep(min(0.3, max(0.0, deadline - time.monotonic())))
+    raise PowerError("反造物主战斗教学处理超时，已停止本场挑战")
+
+
+def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False, iron_tomb_tutorial=False):
     deadline = time.monotonic() + ENTRY_TIMEOUT
     detect_auto = game_option_enabled(cfg, "auto_battle_detect_enable")
     speed_confirmed = False
@@ -565,6 +804,7 @@ def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
     next_manual_check = time.monotonic() + 3
     next_popup_check = 0.0
     frame_error_since = None
+    tutorial_budget = {"attempts": 0, "retry_after": 0.0}
 
     def auto_sent(sent_at):
         nonlocal auto_clicks, next_auto_click, next_manual_check
@@ -585,8 +825,9 @@ def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
         manual_off = False
         try:
             with limit_input_deadline(deadline), screenshot_retry_timeout(min(3, max(0, deadline - time.monotonic()))):
+                options = {"iron_tomb_tutorial": True} if iron_tomb_tutorial and tutorial_budget["attempts"] < 6 else {}
                 state, status = _observe_battle(allow_team=not saw_battle and instance_screen != "ornament",
-                                                check_popups=check_popups)
+                                                check_popups=check_popups, **options)
                 if manual_reference is not None and state in (None, "battle") and status is not True:
                     # 两次 OCR 之间也核对进度，避免连续行动恰好在采样时回到相似画面。
                     if not _same_turn(manual_reference, _turn_progress_snapshot()):
@@ -638,6 +879,14 @@ def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
         if check_popups:
             next_popup_check = time.monotonic() + 3
 
+        if state == "tutorial":
+            if not saw_battle:
+                deadline = time.monotonic() + BATTLE_TIMEOUT
+            saw_battle, left_result = True, True
+            off_frames = manual_frames = 0
+            manual_reference = None
+            state, status = _handle_iron_tomb_tutorial(status, deadline, tutorial_budget)
+            next_popup_check = 0.0
         if state == "victory" and left_result:
             if detect_auto and not confirmed_auto:
                 log.warning("战斗已结算，未截到确认自动战斗开启的画面")
@@ -645,8 +894,11 @@ def _wait_battle(*, repeated=False, instance_screen="calyx", verify_team=False):
         if state in ("battle", "team"):
             left_result = True
         if state == "defeat":
-            _exit_defeat(instance_screen)
-            raise BattleDefeat("副本挑战失败，已退出关卡")
+            options = {"iron_tomb_tutorial": True} if iron_tomb_tutorial else {}
+            if _exit_defeat(instance_screen, **options) is not False:
+                raise BattleDefeat("副本挑战失败，已退出关卡")
+            next_popup_check = 0.0
+            continue
         if state == "battle":
             if not saw_battle:
                 saw_battle = True
@@ -822,7 +1074,9 @@ def _run_batches(instance_type, name, planned, balance, *, borrow_for_daily=Fals
                     instance_type, name, waves, borrow_for_daily=demand.pending, practice=practice,
                     world_team=world_team, team_failure=team_failure,
                 )
-            _wait_battle(repeated=repeated, instance_screen=instance_screen, verify_team=bool(team_failure))
+            options = ({"iron_tomb_tutorial": True}
+                       if instance_type == ECHO and _normalize(name) == _normalize("铁骸的锈冢") else {})
+            _wait_battle(repeated=repeated, instance_screen=instance_screen, verify_team=bool(team_failure), **options)
         except TeamPresetUnavailable as error:
             log.info(f"{name}：{error}，改用主世界切队")
             restore_main(screen, name, leave_team=lambda: _leave_challenge_team(instance_screen))

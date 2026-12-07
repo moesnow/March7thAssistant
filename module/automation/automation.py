@@ -10,6 +10,7 @@ from PIL import Image
 from .background_input import GameWindowLost
 from .screenshot import Screenshot
 from .debug_overlay import get_debug_overlay, DebugOverlay
+from .input_base import input_deadline, input_deadline_reached
 from utils.logger.logger import Logger
 from typing import Optional
 from utils.singleton import SingletonMeta
@@ -64,6 +65,8 @@ class Automation(metaclass=SingletonMeta):
         self.logger = logger
         self.screenshot = None
         self._last_screenshot_at = None
+        self._screenshot_seq = 0
+        self.last_click_status = None
         self.input_handler = None
         self.connection = None
         try:
@@ -261,6 +264,7 @@ class Automation(metaclass=SingletonMeta):
                 if result:
                     self.screenshot, self.screenshot_pos, self.screenshot_scale_factor = result
                     self._last_screenshot_at = time.monotonic()
+                    self._screenshot_seq = getattr(self, "_screenshot_seq", 0) + 1
                     # 调试模式：清除上一帧的矩形框，并显示裁剪区域
                     if self._is_debug_enabled():
                         self._ensure_debug_overlay()
@@ -1063,6 +1067,12 @@ class Automation(metaclass=SingletonMeta):
         return tuple((offset_x + min(int(x * width), width - 1), offset_y + min(int(y * height), height - 1))
                      for x, y in points)
 
+    @property
+    def screenshot_age(self):
+        """当前识别帧的年龄；没有采图时间的调用方沿用原有行为。"""
+        captured_at = getattr(self, "_last_screenshot_at", None)
+        return None if captured_at is None else max(0.0, time.monotonic() - captured_at)
+
     def click_element(self, target, find_type, threshold=None, max_retries=1, crop=(0, 0, 1, 1), take_screenshot=True, relative=False, scale_range=None, include=None, need_ocr=True, source=None, source_type=None, pixel_bgr=None, position="bottom_right", offset=(0, 0), action="click", retry_delay: float = 1.0, use_background_screenshot=None, press_duration: float = 0.0, prefer_frame_screenshot=True):
         """
         查找并点击屏幕上的元素。
@@ -1077,23 +1087,61 @@ class Automation(metaclass=SingletonMeta):
         返回:
         如果找到元素并点击成功，则返回True；否则返回False。
         """
+        self.last_click_status = "not_found"
+        prev_seq = getattr(self, "_screenshot_seq", 0)
         prev_screenshot_at = getattr(self, "_last_screenshot_at", None)
         coordinates = self.find_element(target, find_type, threshold, max_retries, crop, take_screenshot, relative, scale_range, include,
                                         need_ocr, source, source_type, pixel_bgr, position, retry_delay, use_background_screenshot, prefer_frame_screenshot)
-        if coordinates:
-            last_screenshot_at = getattr(self, "_last_screenshot_at", None)
-            if (take_screenshot and need_ocr and last_screenshot_at is not None
-                    and last_screenshot_at != prev_screenshot_at):
-                screenshot_age = time.monotonic() - last_screenshot_at
-                if screenshot_age >= _STALE_CLICK_SCREENSHOT_AGE:
+        last_screenshot_at = getattr(self, "_last_screenshot_at", None)
+        last_seq = getattr(self, "_screenshot_seq", 0)
+        check_age = (take_screenshot and need_ocr and last_screenshot_at is not None
+                     and (last_seq != prev_seq or last_screenshot_at != prev_screenshot_at))
+        refreshes = min(max(max_retries - 1, 0), 2)
+        recovering = False
+        while True:
+            pause_ctl.checkpoint()
+            if input_deadline_reached(time.monotonic()):
+                self.last_click_status = "deadline_reached"
+                return False
+            if coordinates:
+                age = self.screenshot_age
+                if check_age and age is not None and age >= _STALE_CLICK_SCREENSHOT_AGE:
+                    self.last_click_status = "stale_screenshot"
                     if getattr(self, "logger", None) is not None:
                         self.logger.warning(
-                            f"点击目标 {target} 时截图已过期（{screenshot_age:.2f}s >= "
+                            f"点击目标 {target} 时截图已过期（{age:.2f}s >= "
                             f"{_STALE_CLICK_SCREENSHOT_AGE:.0f}s），放弃本次点击等待重新识别"
                         )
-                    return False
-            return self.click_element_with_pos(coordinates, offset, action, press_duration=press_duration)
-        return False
+                    recovering = True
+                else:
+                    self.last_click_status = "dispatch_failed"
+                    delivered = self.click_element_with_pos(coordinates, offset, action, press_duration=press_duration)
+                    self.last_click_status = ("clicked" if delivered else "deadline_reached"
+                                              if input_deadline_reached(time.monotonic()) else "dispatch_failed")
+                    return delivered
+            else:
+                self.last_click_status = "not_found"
+                return False
+            if not recovering or refreshes <= 0:
+                return False
+            delay = min(0.3, max(0.0, retry_delay))
+            if (deadline := input_deadline.get()) is not None:
+                delay = min(delay, max(0.0, deadline - time.monotonic()))
+            time.sleep(delay)
+            pause_ctl.checkpoint()
+            if input_deadline_reached(time.monotonic()):
+                self.last_click_status = "deadline_reached"
+                return False
+            prev_seq = getattr(self, "_screenshot_seq", 0)
+            prev_screenshot_at = getattr(self, "_last_screenshot_at", None)
+            coordinates = self.find_element(target, find_type, threshold, 1, crop, True, relative, scale_range, include,
+                                            need_ocr, source, source_type, pixel_bgr, position, retry_delay,
+                                            use_background_screenshot, prefer_frame_screenshot)
+            refreshes -= 1
+            last_screenshot_at = getattr(self, "_last_screenshot_at", None)
+            last_seq = getattr(self, "_screenshot_seq", 0)
+            check_age = (take_screenshot and need_ocr and last_screenshot_at is not None
+                         and (last_seq != prev_seq or last_screenshot_at != prev_screenshot_at))
 
     @pause_guard
     def get_single_line_text(self, crop=(0, 0, 1, 1), blacklist=None, max_retries=3, retry_delay=0.0):
