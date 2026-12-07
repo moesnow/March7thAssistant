@@ -1,0 +1,80 @@
+name: Deploy GitHub Pages
+
+# 仅在官网、文档、兑换码、AI 助手提示词或对外直连配置变化时触发 GitHub Pages 部署。
+# 注意：workflow 名称不要包含 "Build"，避免被发版监控脚本归为关键发版流水线。
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      # 官网根文件、图标与 SEO
+      - "index.html"
+      - "404.html"
+      - "favicon.ico"
+      - "apple-touch-icon.png"
+      - "robots.txt"
+      - "sitemap.xml"
+      # 官网图片与赞赏码
+      - "website/img/**"
+      - "assets/app/images/sponsor.jpg"
+      # 文档站与多语言文档（排除 docs/ 下内部开发文档与 PR 截图）
+      - "docs/index.html"
+      - "docs/_404.md"
+      - "assets/docsify/**"
+      - "assets/docs/**"
+      - "README.md"
+      - "README_TW.md"
+      - "README_EN.md"
+      - "README_JA.md"
+      - "README_KR.md"
+      - "CONTRIBUTING.md"
+      - "I18N.md"
+      - "assets/screenshot/**"
+      # 兑换码、官网版本号与教程直连配置/脚本
+      - "assets/config/redemption_codes.json"
+      - "assets/config/version.txt"
+      - "assets/config/config.example.yaml"
+      - "docker-compose.yml"
+      - "assets/scripts/start-m7a.sh"
+      # AI 助手提示词 / Skill
+      - "assets/agent/**"
+      # 工作流自身
+      - ".github/workflows/14.deploy_pages.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时间只执行一次部署，不取消进行中的生产部署，仅保留最新排队的运行。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          submodules: "false"
+          persist-credentials: false
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: "."
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
