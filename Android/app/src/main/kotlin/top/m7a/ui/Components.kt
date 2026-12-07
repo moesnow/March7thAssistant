@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -415,6 +416,10 @@ private fun Modifier.evernightInfoBackground(): Modifier {
     return background(Brush.linearGradient(listOf(scheme.primary.copy(alpha = 0.16f), scheme.secondary.copy(alpha = 0.13f))))
 }
 
+// 长夜普通提示的图标统一使用淡紫色，警告等状态保留各自的颜色。
+internal fun ColorScheme.evernightNoticeTint(evernight: Boolean, tone: Tone): Color? =
+    if (evernight && tone == Tone.NEUTRAL) secondary else null
+
 @Composable
 internal fun Notice(
     text: String,
@@ -425,8 +430,8 @@ internal fun Notice(
     onAction: (() -> Unit)? = null,
 ) {
     val colors = tone.colors()
-    val info = LocalEvernight.current && tone == Tone.NEUTRAL
-    val background = if (info) Modifier.evernightInfoBackground() else Modifier.background(colors.container)
+    val infoTint = MaterialTheme.colorScheme.evernightNoticeTint(LocalEvernight.current, tone)
+    val background = if (infoTint != null) Modifier.evernightInfoBackground() else Modifier.background(colors.container)
     Row(
         modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(background)
             .padding(
@@ -437,7 +442,7 @@ internal fun Notice(
             ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = if (info) MaterialTheme.colorScheme.primary else colors.accent)
+        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = infoTint ?: colors.accent)
         if (actionLabel != null && onAction != null) {
             Column(Modifier.weight(1f)) {
                 Text(text, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.content)
@@ -649,14 +654,11 @@ internal fun BodyText(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun TipRow(icon: ImageVector, text: String, modifier: Modifier = Modifier, tone: Tone = Tone.NEUTRAL) {
     val scheme = MaterialTheme.colorScheme
-    val info = LocalEvernight.current && tone == Tone.NEUTRAL
-    val row = if (info) Modifier.padding(vertical = 2.dp).clip(MaterialTheme.shapes.medium)
+    val infoTint = scheme.evernightNoticeTint(LocalEvernight.current, tone)
+    val row = if (infoTint != null) Modifier.padding(vertical = 2.dp).clip(MaterialTheme.shapes.medium)
         .evernightInfoBackground().padding(horizontal = 8.dp, vertical = 6.dp) else Modifier.padding(vertical = 8.dp)
     Row(modifier.fillMaxWidth().then(row), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val tint = when {
-            tone == Tone.NEUTRAL -> scheme.primary
-            else -> tone.colors().accent
-        }
+        val tint = infoTint ?: if (tone == Tone.NEUTRAL) scheme.primary else tone.colors().accent
         Icon(icon, null, Modifier.padding(top = 2.dp).size(20.dp), tint = tint)
         Text(text, style = MaterialTheme.typography.bodyMedium)
     }

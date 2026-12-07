@@ -371,7 +371,7 @@ class AdbDeviceCard(_PanelCard):
         self._onDevicesListed(devices)
 
     def _onDeviceError(self, code, message):
-        self._showDownload = sys.platform == "win32" and code in {
+        self._showDownload = adb_service.supports_adb_download() and code in {
             "adb_not_found", "adb_download_failed", "adb_install_failed",
         }
         self._message = (message, adb_service.error_guide(code))
