@@ -3,7 +3,7 @@ import time
 from module.automation import auto
 from module.logger import log
 from module.screen import screen
-from .receipt import ITEM_POPUP, RewardError, close_item_reward, confirm_item_reward
+from .receipt import RewardError, close_item_reward, confirm_item_reward
 from .rewardtemplate import RewardTemplate
 
 
@@ -43,16 +43,34 @@ class Assist(RewardTemplate):
             if not auto.press_key("esc"):
                 log.warning(f"收起支援奖励面板的 ESC 未派发（{attempt + 1}/2）")
             deadline = time.monotonic() + 4
+            clean_frames = 0
             while time.monotonic() < deadline:
                 # 覆盖层下面的漫游签证页仍然可识别，只看到背景页不能算面板已收起；
-                # 两个判断都基于同一张完整截图，避免拿到被 crop 过的局部帧。
+                # 标题判定和页面判定都基于同一张完整截图，避免拿到被 crop 过的局部帧。
                 auto.take_screenshot()
-                title_gone = not auto.find_element(REWARD_TITLES, "text", crop=ITEM_POPUP,
-                                                  take_screenshot=False)
-                if title_gone and screen.check_screen("visa", take_screenshot=False):
-                    return
+                try:
+                    visible = Assist.panel_title_visible()
+                except Exception as error:
+                    # OCR 失败不等于标题消失，本轮作废、下一轮重试。
+                    clean_frames = 0
+                    log.warning(f"支援奖励面板标题识别失败，准备重试：{error}")
+                    time.sleep(0.5)
+                    continue
+                if not visible and screen.check_screen("visa", take_screenshot=False):
+                    clean_frames += 1
+                    # 单帧漏识别也可能是假阴性，连续两帧干净才认。
+                    if clean_frames >= 2:
+                        return
+                else:
+                    clean_frames = 0
                 time.sleep(0.5)
         raise RewardError("支援奖励面板未能关闭")
+
+    @staticmethod
+    def panel_title_visible():
+        """在完整帧上检查到账面板标题；OCR 异常直接上抛，由调用方重试。"""
+        auto.perform_ocr(raise_on_error=True)
+        return any(text in REWARD_TITLES for _, (text, _) in auto.ocr_result)
 
     @staticmethod
     def find_gift():

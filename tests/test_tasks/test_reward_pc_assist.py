@@ -58,32 +58,28 @@ def test_pc_assist_reports_no_gift_without_claiming(monkeypatch):
 
 def test_pc_assist_closes_the_support_panel_with_esc_when_there_is_no_close_button(monkeypatch):
     """「支援奖励」面板没有 ✕，关闭失败时要按 ESC 收起并确认回到漫游签证页。"""
-    def find(target, *_args, **_kwargs):
-        if target == assist.GIFT:
-            return BUTTON
-        return None  # 面板标题已消失
-
-    auto = Mock(find_element=Mock(side_effect=find))
+    auto = Mock(find_element=Mock(return_value=BUTTON), ocr_result=[])
     confirm, close = Mock(), Mock(return_value=False)
     check = Mock(return_value=True)
     monkeypatch.setattr(assist, "auto", auto)
     monkeypatch.setattr(assist, "confirm_item_reward", confirm)
     monkeypatch.setattr(assist, "close_item_reward", close)
     monkeypatch.setattr(assist.screen, "check_screen", check)
+    monkeypatch.setattr(assist.time, "sleep", Mock())
 
     assert assist.Assist("支援礼盒", True, "visa").run()
 
     auto.press_key.assert_called_once_with("esc")
-    # 标题与页面都基于同一张完整截图判断，不能拿 find_element 产生的 crop 局部帧去核对 visa。
-    auto.take_screenshot.assert_called_once()
-    auto.find_element.assert_any_call(assist.REWARD_TITLES, "text", crop=receipt.ITEM_POPUP,
-                                      take_screenshot=False)
-    check.assert_called_once_with("visa", take_screenshot=False)
+    # 标题与页面都基于同一张完整截图判断，且要求连续两帧干净。
+    assert auto.take_screenshot.call_count == 2
+    assert auto.perform_ocr.call_count == 2
+    assert check.call_count == 2
+    check.assert_called_with("visa", take_screenshot=False)
 
 
 def test_pc_assist_raises_when_the_support_panel_stays_open(monkeypatch):
     """面板标题还在时，即使背景页可识别也不能算关闭成功。"""
-    auto = Mock(find_element=Mock(return_value=BUTTON))
+    auto = Mock(find_element=Mock(return_value=BUTTON), ocr_result=[(None, ("支援奖励", 0.99))])
     auto.press_key.return_value = False
     check = Mock(return_value=True)
     monkeypatch.setattr(assist, "auto", auto)
@@ -99,8 +95,27 @@ def test_pc_assist_raises_when_the_support_panel_stays_open(monkeypatch):
 
     assert auto.press_key.call_count == 2
     assert auto.take_screenshot.call_count >= 1
-    auto.find_element.assert_any_call(assist.REWARD_TITLES, "text", crop=receipt.ITEM_POPUP,
-                                      take_screenshot=False)
+
+
+def test_pc_assist_treats_ocr_failure_as_panel_still_visible(monkeypatch):
+    """OCR 抛异常时不能把「没识别到」当成标题消失。"""
+    auto = Mock(find_element=Mock(return_value=BUTTON), ocr_result=[])
+    auto.perform_ocr.side_effect = RuntimeError("ocr boom")
+    warn = Mock()
+    monkeypatch.setattr(assist, "auto", auto)
+    monkeypatch.setattr(assist, "confirm_item_reward", Mock())
+    monkeypatch.setattr(assist, "close_item_reward", Mock(return_value=False))
+    monkeypatch.setattr(assist.screen, "check_screen", Mock(return_value=True))
+    monkeypatch.setattr(assist.log, "warning", warn)
+    ticks = itertools.count(step=1)
+    monkeypatch.setattr(assist.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(assist.time, "sleep", Mock())
+
+    with pytest.raises(assist.RewardError, match="支援奖励面板未能关闭"):
+        assist.Assist("支援礼盒", True, "visa").run()
+
+    assert auto.press_key.call_count == 2
+    assert any("标题识别失败" in str(call.args[0]) for call in warn.call_args_list)
 
 
 def test_receipt_confirmation_accepts_the_support_reward_title(monkeypatch):
