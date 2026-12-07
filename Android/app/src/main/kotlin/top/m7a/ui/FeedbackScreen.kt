@@ -307,7 +307,7 @@ private fun HistoryRow(entry: ReportEntry, onCopy: () -> Unit) {
     }
 }
 
-/** 上报成功后的弹窗：大字编号，复制后去群里发。 */
+/** 上报成功后的弹窗：大字编号，用户反馈时带上它。 */
 @Composable
 private fun SentDialog(sent: ReportState.Sent, onCopy: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(

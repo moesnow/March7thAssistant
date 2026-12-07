@@ -371,7 +371,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 打包到缓存目录再交给系统分享面板，可以直接发到 QQ 群。 */
+    /** 打包到缓存目录再交给系统分享面板。 */
     private fun shareFeedback(withFrames: Boolean) {
         if (packingFeedback) return
         packingFeedback = true

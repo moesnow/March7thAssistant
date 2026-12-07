@@ -25,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 
 /*
- * 一键上报：把最近一轮的日志、手机信息和出错画面发给开发者，换回一个编号让用户发到群里。
+ * 一键上报：把最近一轮的日志、手机信息和出错画面发给开发者，换回一个编号，用户反馈时带上它。
  * 协议见 telemetry_server 的 reports.py：先签名申请编号，再按服务端要的文件逐个上传。
  * 服务端按 run_id 认同一份报告，所以一轮的文件打好后原样留着，重试时不重新生成。
  */
