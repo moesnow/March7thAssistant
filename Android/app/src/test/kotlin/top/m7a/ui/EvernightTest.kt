@@ -1,5 +1,6 @@
 package top.m7a.ui
 
+import androidx.compose.material3.darkColorScheme
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -15,6 +16,15 @@ class EvernightTest {
     }, { used = true }, { now })
     private var appearance = restore()
     private fun taps(source: TapSource, count: Int) = repeat(count) { appearance.tap(source) }
+
+    @Test fun onlyNeutralEvernightNoticesOverrideTheIconTint() {
+        val scheme = darkColorScheme()
+        assertEquals(scheme.secondary, scheme.evernightNoticeTint(true, Tone.NEUTRAL))
+        for (tone in Tone.entries) {
+            if (tone != Tone.NEUTRAL) assertNull(scheme.evernightNoticeTint(true, tone))
+            assertNull(scheme.evernightNoticeTint(false, tone))
+        }
+    }
 
     @Test fun logoAcceptsBothFiveSecondBoundaries() {
         taps(TapSource.LOGO, 4)

@@ -430,7 +430,7 @@ def test_sponsor_code_follows_theme(window, monkeypatch, theme, image):
 def test_evernight_information_notices_match_help_card(window):
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QWidget
-    from app.common.design_tokens import EVERNIGHT_RED
+    from app.common.design_tokens import EVERNIGHT_LAVENDER, EVERNIGHT_RED
     from app.card.adb_setting_cards import _StatusRow
     from app.content.special_model import Check as Requirement
     from app.components.notice_bar import NoticeBar
@@ -455,7 +455,7 @@ def test_evernight_information_notices_match_help_card(window):
     strip = NoticeStrip(window)
     requirements = RequirementStrip(window)
     requirements.setChecks([Requirement('note', '游戏语言用简体中文')])
-    check = CheckItem(Check('push', 'info', '', '', ''), evernight=True, parent=window)
+    check = CheckItem(Check('push', 'info', '', '', 'setting:notification_enable'), evernight=True, parent=window)
     callout = CalloutView(Callout('info', (), ()), None, window)
     status = _StatusRow(window)
     bars = [NoticeBar(parent=window, accent=accent) for accent in (False, True)]
@@ -465,7 +465,8 @@ def test_evernight_information_notices_match_help_card(window):
         icon = widget.icon if widget in (callout, status) else widget.iconWidget
         image = icon.grab().toImage()
         scale = image.devicePixelRatio()
-        assert image.pixelColor(round(3 * scale), round(8 * scale)).name() == EVERNIGHT_RED
+        assert image.pixelColor(round(3 * scale), round(8 * scale)).name() == EVERNIGHT_LAVENDER
+    assert check.link.palette().color(QPalette.ColorRole.ButtonText).name() == EVERNIGHT_RED
 
     strip.setKind('warning', True)
     assert len({color.name() for color in background_samples(strip)}) == 1
@@ -479,7 +480,7 @@ def test_evernight_information_notices_match_help_card(window):
 @pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'evernight'}], indirect=True)
 def test_floating_info_bar_follows_open_window_theme(window):
     from qfluentwidgets import InfoBarPosition, setThemeColor, themeColor
-    from app.common.design_tokens import EVERNIGHT_RED, MARCH7TH_PINK
+    from app.common.design_tokens import EVERNIGHT_LAVENDER, MARCH7TH_PINK
     from app.components.notice_bar import InfoBar
 
     bar = InfoBar.info('提示', '可以在设置中重新打开向导', duration=-1, position=InfoBarPosition.NONE, parent=window)
@@ -493,7 +494,7 @@ def test_floating_info_bar_follows_open_window_theme(window):
 
     left, right, icon = samples()
     assert left.red() > right.red() and right.blue() > left.blue()
-    assert icon == EVERNIGHT_RED
+    assert icon == EVERNIGHT_LAVENDER
     setThemeColor(MARCH7TH_PINK, save=False)
     left, right, icon = samples()
     assert left == right and icon == themeColor().name()
