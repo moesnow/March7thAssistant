@@ -130,6 +130,80 @@ def test_old_enabled_label_and_cancelled_inputs_cannot_confirm_target(monkeypatc
     assert ui.active == "05"
 
 
+def test_first_slow_tab_read_does_not_retry_after_deadline(monkeypatch):
+    ui = TeamPage()
+    monkeypatch.setattr(team, "time", SimpleNamespace(monotonic=lambda: ui.now, sleep=Mock()))
+
+    def read(*_args):
+        ui.now = 27
+        return {"01": (0, 0)}, "01"
+
+    read_tabs = Mock(side_effect=read)
+    monkeypatch.setattr(team, "_read_tabs", read_tabs)
+    assert team.select_preset(ui, 10) == "切队等待超时"
+    read_tabs.assert_called_once()
+    team.time.sleep.assert_not_called()
+    assert ui.inputs == []
+
+
+def test_tab_poll_sleep_does_not_read_again_after_deadline(monkeypatch):
+    ui = TeamPage(ignored="03")
+    sleep = Mock(side_effect=ui.sleep)
+    monkeypatch.setattr(team, "time", SimpleNamespace(monotonic=lambda: ui.now, sleep=sleep))
+    read_tabs = Mock(wraps=team._read_tabs)
+    monkeypatch.setattr(team, "_read_tabs", read_tabs)
+    with limit_input_deadline(.2):
+        assert team.select_preset(ui, 3) == "未确认选中目标队伍"
+    sleep.assert_called_once_with(.2)
+    read_tabs.assert_called_once()
+    assert ui.inputs == [("select", "03")]
+
+
+def test_preview_poll_sleep_does_not_read_again_after_deadline(monkeypatch):
+    ui = TeamPage(hidden="03")
+    sleep = Mock(side_effect=ui.sleep)
+    monkeypatch.setattr(team, "time", SimpleNamespace(monotonic=lambda: ui.now, sleep=sleep))
+    read_tabs = Mock(wraps=team._read_tabs)
+    monkeypatch.setattr(team, "_read_tabs", read_tabs)
+    with limit_input_deadline(1.2):
+        assert team.select_preset(ui, 3, activate=True) == "切队等待超时"
+    assert ui.now == pytest.approx(1.2)
+    assert sleep.call_args.args[0] == pytest.approx(.15)
+    assert read_tabs.call_count == 4
+    assert ui.inputs == [("select", "02")]
+    assert ui.active == "05"
+
+
+def test_preview_poll_checks_stop_before_waiting(monkeypatch):
+    ui = TeamPage(hidden="03")
+    sleep = Mock(side_effect=ui.sleep)
+    monkeypatch.setattr(team, "time", SimpleNamespace(monotonic=lambda: ui.now, sleep=sleep))
+    read_tabs = Mock(wraps=team._read_tabs)
+    monkeypatch.setattr(team, "_read_tabs", read_tabs)
+    choose_tab = team._choose_tab
+    preview_ready = False
+
+    def choose(*args):
+        nonlocal preview_ready
+        result = choose_tab(*args)
+        preview_ready = True
+        return result
+
+    def checkpoint():
+        if preview_ready:
+            raise RunStopRequested()
+
+    monkeypatch.setattr(team, "_choose_tab", choose)
+    monkeypatch.setattr(team.pause_ctl, "checkpoint", checkpoint)
+    with pytest.raises(RunStopRequested):
+        team.select_preset(ui, 3, activate=True)
+    assert ui.now == pytest.approx(1.05)
+    assert sleep.call_count == 3
+    assert read_tabs.call_count == 4
+    assert ui.inputs == [("select", "02")]
+    assert ui.active == "05"
+
+
 @pytest.mark.parametrize("platform", ["pc", "touch"])
 @pytest.mark.parametrize("heal_first", [False, True])
 @pytest.mark.parametrize("roster", ["ready", "empty", "blocked"])

@@ -1,6 +1,7 @@
 import os
 import sys
 import time
+from time import monotonic as _real_monotonic
 import json
 import threading
 from collections import deque
@@ -667,14 +668,21 @@ class Screen(metaclass=SingletonMeta):
         :param timeout_operations: 超时后执行的可选操作列表，执行后会再次检测界面
         :param on_timeout: 超时操作和重试均未到达目标时调用，恢复到目标后返回 True
         """
+        def check_deadline():
+            deadline = input_deadline.get()
+            if deadline is not None and getattr(time, "monotonic", _real_monotonic)() >= deadline:
+                self.log_and_raise(f"切换到 {self.get_name(next_screen)} 等待超时", "无法切换到指定游戏界面")
+
         for _ in range(20):
             self.logger.debug(f"等待：{self.get_name(next_screen)}")
             if self.check_screen(next_screen):
                 self.logger.info(f"切换到：{green(self.get_name(next_screen))}")
                 time.sleep(self.wait_screen_change_time)
                 break
+            check_deadline()
             time.sleep(0.5)
         else:
+            check_deadline()
             if timeout_operations:
                 self.logger.warning(f"切换到 {self.get_name(next_screen)} 超时，执行超时操作后重新检测")
                 self.perform_operations(timeout_operations)
@@ -684,7 +692,9 @@ class Screen(metaclass=SingletonMeta):
                         self.logger.info(f"切换到：{green(self.get_name(next_screen))}")
                         time.sleep(self.wait_screen_change_time)
                         return
+                    check_deadline()
                     time.sleep(0.5)
+            check_deadline()
             self.wait_screen_change_time = 1
             if max_recursion > 0:
                 self.logger.warning(f"切换到 {self.get_name(next_screen)} 超时，准备重试")

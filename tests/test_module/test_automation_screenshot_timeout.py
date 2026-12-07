@@ -137,3 +137,108 @@ def test_adb_focus_recovery_grants_single_post_recovery_grace_window(capture, mo
             capture.automation.take_screenshot()
     assert error.value.code == "frame_timeout"
     assert zero_calls == 1
+
+
+@pytest.mark.parametrize("focus_attempt", [1, 2])
+@pytest.mark.parametrize("op_deadline", [None, 353.5])
+def test_focus_recovery_keeps_grace_after_stale_discard(capture, monkeypatch, focus_attempt, op_deadline):
+    from module.automation.input_base import limit_input_deadline
+    from module.game.adb_transport import AdbError
+
+    controller = SimpleNamespace(focus_recovery_epoch=0, stale_frame_discard_epoch=0)
+    monkeypatch.setattr(capture.module, "get_control_backend", lambda _cfg: "adb")
+    monkeypatch.setattr(capture.module, "get_game_controller", lambda _backend: controller)
+    calls = []
+
+    def take(*_args, **kwargs):
+        calls.append(kwargs["capture_deadline"])
+        if len(calls) == 1:
+            capture.clock.now += 350
+            controller.stale_frame_discard_epoch += 1
+        if len(calls) == focus_attempt:
+            controller.focus_recovery_epoch += 1
+        return capture.result if capture.clock.now >= 355 else False
+
+    capture.screenshot.side_effect = take
+    with limit_input_deadline(op_deadline), capture.module.screenshot_retry_timeout(5):
+        if op_deadline is None:
+            assert capture.automation.take_screenshot() == capture.result
+            assert capture.clock.now == 355
+        else:
+            with pytest.raises(AdbError) as error:
+                capture.automation.take_screenshot()
+            assert error.value.code == "frame_timeout"
+            assert capture.clock.now == pytest.approx(op_deadline)
+    grace_deadline = 350 + capture.module._FOCUS_RECOVERY_GRACE_SECONDS if op_deadline is None else op_deadline
+    assert calls[:focus_attempt] == ([5] if focus_attempt == 1 else [5, 352])
+    assert calls[focus_attempt:] and set(calls[focus_attempt:]) == {grace_deadline}
+
+
+@pytest.mark.parametrize("timeout", [0, .5, 5])
+def test_stale_frame_retry_is_a_single_short_attempt(capture, monkeypatch, timeout):
+    from module.game.adb_transport import AdbError
+
+    controller = SimpleNamespace(focus_recovery_epoch=0, stale_frame_discard_epoch=0)
+    monkeypatch.setattr(capture.module, "get_control_backend", lambda _cfg: "adb")
+    monkeypatch.setattr(capture.module, "get_game_controller", lambda _backend: controller)
+    calls = []
+
+    def take(*_args, **kwargs):
+        calls.append(kwargs["capture_deadline"])
+        if len(calls) == 1:
+            capture.clock.now += 350
+            controller.stale_frame_discard_epoch += 1
+        return False
+
+    capture.screenshot.side_effect = take
+    with capture.module.screenshot_retry_timeout(timeout), pytest.raises(AdbError) as error:
+        capture.automation.take_screenshot()
+    assert error.value.code == "frame_timeout"
+    assert calls == ([timeout] if timeout == 0 else [timeout, 350 + min(timeout, 2)])
+    capture.sleep.assert_not_called()
+
+
+def test_early_stale_discard_does_not_retry_at_later_timeout(capture, monkeypatch):
+    from module.game.adb_transport import AdbError
+
+    controller = SimpleNamespace(stale_frame_discard_epoch=0)
+    monkeypatch.setattr(capture.module, "get_control_backend", lambda _cfg: "adb")
+    monkeypatch.setattr(capture.module, "get_game_controller", lambda _backend: controller)
+    calls = []
+
+    def take(*_args, **kwargs):
+        deadline = kwargs["capture_deadline"]
+        calls.append(deadline)
+        if len(calls) == 1:
+            capture.clock.now += 5
+            controller.stale_frame_discard_epoch += 1
+        else:
+            capture.clock.now += min(4, max(0, deadline - capture.clock.now))
+        return False
+
+    capture.screenshot.side_effect = take
+    with pytest.raises(AdbError) as error:
+        capture.automation.take_screenshot()
+    assert error.value.code == "frame_timeout"
+    assert capture.clock.now == 60
+    assert calls == [60] * 12
+
+
+@pytest.mark.parametrize("epoch", [None, False, "0", Mock()])
+def test_stale_retry_requires_an_integer_epoch(capture, monkeypatch, epoch):
+    from module.game.adb_transport import AdbError
+
+    controller = SimpleNamespace(stale_frame_discard_epoch=epoch)
+    monkeypatch.setattr(capture.module, "get_control_backend", lambda _cfg: "adb")
+    monkeypatch.setattr(capture.module, "get_game_controller", lambda _backend: controller)
+
+    def take(*_args, **_kwargs):
+        capture.clock.now += 350
+        controller.stale_frame_discard_epoch = 1
+        return False
+
+    capture.screenshot.side_effect = take
+    with capture.module.screenshot_retry_timeout(5), pytest.raises(AdbError):
+        capture.automation.take_screenshot()
+    capture.screenshot.assert_called_once()
+    capture.sleep.assert_not_called()

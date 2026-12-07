@@ -88,6 +88,7 @@ def capture_target_page():
 def enter_build_target():
     with limit_input_deadline(time.monotonic() + 40), screenshot_retry_timeout(5):
         screen.change_to("guide3", max_recursion=1)
+        _check()
         coords = _wait(lambda: auto.find_element("培养目标", "text", crop=TARGET_ENTRY), "未能识别培养目标入口")
         _check()
         auto.click_element_with_pos(coords)
@@ -101,6 +102,7 @@ def enter_build_target():
         _check()
         if not drag_to_edge(auto, (750 / 1280, 350 / 720), (750 / 1280, 555 / 720),
                             crop=PAGE_CROP, max_drags=8, duration=0.6, settle=0.4, end_pause=0.2):
+            _check()
             raise RuntimeError("未能返回培养目标列表顶部")
         name = auto.get_single_line_text(crop=TARGET_NAME, max_retries=2, retry_delay=0.3)
         _check()
@@ -144,9 +146,10 @@ class _TouchPages:
         """与 PC 一样用最后一行作翻页锚点，保留重叠，已读副本不重复加入。"""
         seen = set()
         anchor = None
-        with screenshot_retry_timeout(5):
-            try:
-                for _ in range(8):
+        incomplete = False
+        try:
+            for _ in range(8):
+                with screenshot_retry_timeout(5):
                     _check()
                     frame, _, _ = _capture_list()
                     boundary = 0
@@ -168,16 +171,31 @@ class _TouchPages:
                     _check()
                     screenshot_pos = auto.screenshot_pos
                     last_pos = None
-                    for pos, instance in capture_items(boundary, screenshot_pos):
-                        _check()
+                    items = iter(capture_items(boundary, screenshot_pos))
+                try:
+                    while True:
+                        with screenshot_retry_timeout(5):
+                            _check()
+                            try:
+                                pos, instance = next(items)
+                            except StopIteration:
+                                break
+                            _check()
                         if instance is None:
-                            yield None
-                            return
+                            incomplete = True
+                            break
                         last_pos = pos
                         if instance not in seen:
                             seen.add(instance)
                             log.info(f"识别到副本: {instance}")
                             yield instance
+                finally:
+                    if hasattr(items, "close"):
+                        with screenshot_retry_timeout(5):
+                            items.close()
+                if incomplete:
+                    break
+                with screenshot_retry_timeout(5):
                     if last_pos is None:
                         if not boundary and _list_ready():
                             raise RuntimeError("未能识别培养目标列表中的副本按钮")
@@ -190,12 +208,13 @@ class _TouchPages:
                     if not drag_list(auto, (750 / 1280, 555 / 720), (750 / 1280, 365 / 720),
                                      crop=crop, duration=0.6, settle=0.4, end_pause=0.2):
                         raise RuntimeError("培养目标列表拖动后未稳定")
+            else:
                 raise RuntimeError("培养目标列表超过读取页数上限")
-            except Exception as error:
-                if isinstance(error, FATAL_GAME_ERRORS) and getattr(error, "code", None) not in TRANSIENT_FRAME_ERRORS:
-                    raise
-                log.warning(f"培养目标读取未完成：{error}")
-                yield None
+        except Exception as error:
+            if isinstance(error, FATAL_GAME_ERRORS) and getattr(error, "code", None) not in TRANSIENT_FRAME_ERRORS:
+                raise
+            log.warning(f"培养目标读取未完成：{error}")
+        yield None
 
 
 class TouchDefaultHandler(_TouchPages, DefaultHandler):

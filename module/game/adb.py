@@ -101,6 +101,7 @@ class AdbGameController(GameControllerBase):
         self._keyguard_locked = False
         self._wake_tripped = False
         self._focus_recovery_epoch = 0
+        self._stale_frame_discard_epoch = 0
         self._last_evidence_at = None
         self._last_evidence_seq = None
         self._cloud_rebuilding = False
@@ -121,6 +122,10 @@ class AdbGameController(GameControllerBase):
     @property
     def focus_recovery_epoch(self):
         return self._focus_recovery_epoch
+
+    @property
+    def stale_frame_discard_epoch(self):
+        return self._stale_frame_discard_epoch
 
     @property
     def events(self):
@@ -414,7 +419,7 @@ class AdbGameController(GameControllerBase):
                     report = result["recovery"]
                     if not report.get("attempted"):
                         self._min_seq = previous_min
-                self.log_debug(f"ADB 虚拟屏焦点恢复结果：{report}")
+                self._log_focus_recovery_report(report)
                 injection = report.get("injection") or {}
                 if any((injection.get(key) or "").startswith("inject_denied:") for key in ("down_error", "cancel_error")):
                     raise AdbError("inject_denied", tr("Android 拒绝触摸注入，请检查开发者选项中的「USB 调试（安全设置）」「禁止权限监控」等模拟点击相关开关是否开启"))
@@ -442,6 +447,22 @@ class AdbGameController(GameControllerBase):
                 self._focus_recovery_epoch += 1
                 return "uncertain"
             return None
+
+    def _log_focus_recovery_report(self, report):
+        summary = {key: value for key, value in report.items() if key not in {"before", "after"}}
+        self.log_debug(f"ADB 虚拟屏焦点恢复结果：{summary}")
+        for stage in ("before", "after"):
+            evidence = report.get(stage)
+            if not isinstance(evidence, dict):
+                if evidence is not None:
+                    self.log_debug(f"ADB 虚拟屏焦点恢复 {stage}={evidence}")
+                continue
+            for key, value in evidence.items():
+                if key == "game_layers" and isinstance(value, dict):
+                    for layer, fields in value.items():
+                        self.log_debug(f"ADB 虚拟屏焦点恢复 {stage} SurfaceFlinger {layer} {fields}")
+                else:
+                    self.log_debug(f"ADB 虚拟屏焦点恢复 {stage} {key}={value}")
 
     def log_startup_evidence(self, deadline, *, min_remaining=8):
         """已判定故障后再读系统窗口和 SurfaceFlinger；取证失败仍返回原故障。"""
@@ -1017,8 +1038,15 @@ class AdbGameController(GameControllerBase):
                 now = time.monotonic()
                 deadline = min(value for value in (health_deadline, input_deadline.get(), now + 15) if value is not None)
                 full_frame = frame if pixels == (0, 0, *RESOLUTION) else False
+                focus_epoch = self._focus_recovery_epoch
                 self._frame_health.check(self, full_frame, now, deadline, startup=health_deadline is not None)
-                if self._frame_seq < self._min_seq or time.monotonic() >= deadline:
+                after_health = time.monotonic()
+                if (not frame or self._frame_seq < self._min_seq or not self._display_available()
+                        or (not self._interactive and "auto_wake" in self.service_features())
+                        or (health_deadline is not None and after_health >= health_deadline)):
+                    return False
+                if self._focus_recovery_epoch == focus_epoch and after_health - now >= 15:
+                    self._stale_frame_discard_epoch += 1
                     return False
             return frame
 
@@ -1123,6 +1151,7 @@ class AdbGameController(GameControllerBase):
         elapsed = now - started
         if elapsed > rpc_timeout:
             # 进程经历过冻结或长时停顿才读回已缓冲的旧帧，放弃本帧由下次循环重新核对状态并取新图。
+            self._stale_frame_discard_epoch += 1
             self.log_warning(f"ADB 虚拟屏取帧耗时异常（{elapsed:.1f}s > {rpc_timeout:.1f}s），已丢弃可能过期的画面")
             return False
         if deadline is not None and now >= deadline:

@@ -9,7 +9,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from module.automation.input_base import input_deadline_reached
+from module.automation.automation import _screenshot_retry_timeout, screenshot_retry_timeout
+from module.automation.input_base import input_deadline, input_deadline_reached, limit_input_deadline
 from module.connection_values import build_target_supported
 from module.content_samples import SampleConfig
 from module.content_visibility import Visibility
@@ -270,6 +271,148 @@ def test_device_disconnect_is_not_reported_as_an_empty_target(mobile):
         shared.BuildTarget.init_build_targets()
     assert failure.value.code == "disconnected"
     assert ui.inputs == [(205, 196)]
+
+
+@pytest.mark.parametrize("step", ["navigation", "drag_to_edge"])
+def test_enter_target_reports_budget_timeout_after_slow_step(mobile, monkeypatch, step):
+    ui, _ = mobile()
+    if step == "navigation":
+        change = ui.change_to
+
+        def navigate(*args, **kwargs):
+            change(*args, **kwargs)
+            ui.now += 41
+
+        monkeypatch.setattr(ui, "change_to", navigate)
+    else:
+        def drag(*_args, **_kwargs):
+            ui.now += 41
+            return False
+
+        monkeypatch.setattr(touch, "drag_to_edge", drag)
+    with pytest.raises(RuntimeError, match="读取培养目标超时"):
+        touch.enter_build_target()
+    assert ui.inputs == ([] if step == "navigation" else [(205, 196)])
+
+
+@pytest.mark.parametrize("handler_class", [touch.TouchDefaultHandler, touch.TouchDropHandler])
+@pytest.mark.parametrize("items_as_list", [False, True])
+def test_touch_pages_never_keep_retry_context_across_yield(monkeypatch, handler_class, items_as_list):
+    handler = handler_class()
+    image = Image.new("RGB", (20, 20), "white")
+    monkeypatch.setattr(touch, "_capture_list", lambda: (image, (0, 0, 20, 20), 1))
+    monkeypatch.setattr(touch, "auto", SimpleNamespace(screenshot_pos=(0, 0, 20, 20)))
+    contexts, closed = [], []
+    values = [(((1, 1), (3, 3)), TARGETS[0]), (((1, 5), (3, 8)), None)]
+
+    def generate():
+        try:
+            for value in values:
+                contexts.append(_screenshot_retry_timeout.get())
+                yield value
+        finally:
+            closed.append(True)
+
+    def capture(*_args):
+        contexts.append(_screenshot_retry_timeout.get())
+        return values if items_as_list else generate()
+
+    with screenshot_retry_timeout(2):
+        windows = handler._iter_scroll_windows(handler.PAGE_CROP, capture)
+        try:
+            assert next(windows) == TARGETS[0]
+            assert _screenshot_retry_timeout.get() == 2
+            assert next(windows) is None
+            assert closed == ([] if items_as_list else [True])
+            assert _screenshot_retry_timeout.get() == 2
+        finally:
+            windows.close()
+        assert _screenshot_retry_timeout.get() == 2
+    assert contexts and set(contexts) == {5}
+    assert closed == ([] if items_as_list else [True])
+
+
+@pytest.mark.parametrize("handler_class", [shared.DefaultHandler, shared.DropHandler])
+@pytest.mark.parametrize("failure", [AdbError("frame_timeout", "通知无帧"), RuntimeError("通知截图失败")])
+def test_collect_closes_generator_before_notification_and_keeps_partial_targets(monkeypatch, handler_class, failure):
+    from tasks.base import base
+
+    handler = handler_class()
+    if isinstance(handler, shared.DefaultHandler):
+        monkeypatch.setattr(handler, "_is_valid_instance", lambda instance: instance)
+    closed, contexts = [], []
+
+    def windows(*_args):
+        try:
+            with limit_input_deadline(0), screenshot_retry_timeout(5):
+                yield TARGETS[0]
+                yield None
+        finally:
+            closed.append(True)
+
+    def capture():
+        assert closed == [True]
+        contexts.append((input_deadline.get(), _screenshot_retry_timeout.get()))
+        raise failure
+
+    monkeypatch.setattr(handler, "_iter_scroll_windows", windows)
+    monkeypatch.setattr(base, "auto", SimpleNamespace(take_screenshot=capture))
+    notify = Mock()
+    monkeypatch.setattr(base.notif, "notify", notify)
+    with limit_input_deadline(100), screenshot_retry_timeout(2):
+        assert handler.collect() == TARGETS[:1]
+        assert input_deadline.get() == 100
+        assert _screenshot_retry_timeout.get() == 2
+    assert contexts == [(100, 2)]
+    notify.assert_called_once()
+    assert notify.call_args.kwargs["image"] is None
+
+
+@pytest.mark.parametrize("handler_class", [touch.TouchDefaultHandler, touch.TouchDropHandler])
+def test_touch_collect_closes_items_and_keeps_partial_results_after_outer_timeout(monkeypatch, handler_class):
+    from tasks.base import base
+
+    handler = handler_class()
+    if isinstance(handler, shared.DefaultHandler):
+        monkeypatch.setattr(handler, "_is_valid_instance", lambda instance: instance)
+    now = 0
+    closed = []
+    image = Image.new("RGB", (20, 20), "white")
+    monkeypatch.setattr(touch, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(touch, "auto", SimpleNamespace(screenshot_pos=(0, 0, 20, 20)))
+    monkeypatch.setattr(touch, "_capture_list", lambda: (image, (0, 0, 20, 20), 1))
+
+    def items(*_args):
+        nonlocal now
+        try:
+            yield ((1, 1), (3, 3)), TARGETS[0]
+            now = 11
+            yield ((1, 5), (3, 8)), TARGETS[1]
+        finally:
+            closed.append(True)
+
+    def capture():
+        assert closed == [True]
+        assert _screenshot_retry_timeout.get() == 2
+        raise AdbError("frame_timeout", "通知无帧")
+
+    monkeypatch.setattr(handler, "_capture_items_in_window", items)
+    monkeypatch.setattr(base, "auto", SimpleNamespace(take_screenshot=capture))
+    notify = Mock()
+    monkeypatch.setattr(base.notif, "notify", notify)
+    with limit_input_deadline(10), screenshot_retry_timeout(2):
+        assert handler.collect() == TARGETS[:1]
+        assert _screenshot_retry_timeout.get() == 2
+    notify.assert_called_once()
+
+
+@pytest.mark.parametrize("handler_class", [shared.DefaultHandler, shared.DropHandler])
+def test_collect_accepts_plain_list_iterator_substitute(monkeypatch, handler_class):
+    handler = handler_class()
+    if isinstance(handler, shared.DefaultHandler):
+        monkeypatch.setattr(handler, "_is_valid_instance", lambda instance: instance)
+    monkeypatch.setattr(handler, "_iter_scroll_windows", lambda *_args: TARGETS[:1])
+    assert handler.collect() == TARGETS[:1]
 
 
 @pytest.mark.parametrize("fault,stopped", [("deadline-in-detail-lookup", False), ("stop-in-detail-lookup", True)])

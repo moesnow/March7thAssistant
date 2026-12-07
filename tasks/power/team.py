@@ -62,8 +62,11 @@ def _choose_tab(auto, label, tabs, selected, deadline, crop):
         auto.click_element_with_pos(tabs[label])
         until = min(deadline, time.monotonic() + 3.5)
         while time.monotonic() < until:
+            pause_ctl.checkpoint()
             before = selected
-            time.sleep(0.35)
+            time.sleep(min(0.35, max(0.0, until - time.monotonic())))
+            if time.monotonic() >= until:
+                break
             tabs, selected = _read_tabs(auto, crop)
             if selected == label == before:
                 return True
@@ -108,7 +111,13 @@ def select_preset(auto, team, *, activate=False, crop=TEAM_TABS):
     with limit_input_deadline(deadline):
         tabs, selected = _read_tabs(auto, crop)
         if label not in tabs:
+            pause_ctl.checkpoint()
+            if input_deadline_reached(time.monotonic()):
+                return "切队等待超时"
             time.sleep(0.35)
+            pause_ctl.checkpoint()
+            if input_deadline_reached(time.monotonic()):
+                return "切队等待超时"
             tabs, selected = _read_tabs(auto, crop)
 
         left, right = (675 / 1920, 66 / 1080), (1270 / 1920, 66 / 1080)
@@ -118,15 +127,20 @@ def select_preset(auto, team, *, activate=False, crop=TEAM_TABS):
                 break
             pause_ctl.checkpoint()
             if input_deadline_reached(time.monotonic()):
-                break
+                return "切队等待超时"
             start, end = (left, right) if label < min(tabs) else (right, left)
             drag_list(auto, start, end, crop=crop, settle=0.4, text_pattern=TEAM_NUMBER)
+            pause_ctl.checkpoint()
+            if input_deadline_reached(time.monotonic()):
+                return "切队等待超时"
             before = tabs
             tabs, selected = _read_tabs(auto, crop)
             unchanged = unchanged + 1 if tabs.keys() == before.keys() else 0
             if unchanged >= 2:
                 break
 
+        if label not in tabs and input_deadline_reached(time.monotonic()):
+            return "切队等待超时"
         if activate and label not in tabs and tabs and min(tabs) <= label <= max(tabs):
             alternatives = [number for number in tabs if number != selected]
             if alternatives:
@@ -135,12 +149,17 @@ def select_preset(auto, team, *, activate=False, crop=TEAM_TABS):
                 _choose_tab(auto, preview, tabs, selected, deadline, crop)
                 until = min(deadline, time.monotonic() + 3)
                 while time.monotonic() < until:
-                    time.sleep(0.35)
+                    pause_ctl.checkpoint()
+                    time.sleep(min(0.35, max(0.0, until - time.monotonic())))
+                    if time.monotonic() >= until:
+                        break
                     tabs, selected = _read_tabs(auto, crop)
                     if label in tabs:
                         break
 
         if label not in tabs:
+            if input_deadline_reached(time.monotonic()):
+                return "切队等待超时"
             return "未识别到队伍编号"
         if not _choose_tab(auto, label, tabs, selected, deadline, crop):
             return "未确认选中目标队伍"

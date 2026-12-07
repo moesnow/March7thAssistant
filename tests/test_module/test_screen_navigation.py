@@ -212,6 +212,69 @@ def test_background_window_errors_are_not_swallowed_as_unmatched(monkeypatch):
         screen.perform_operations(["auto.find_element('x', 'image')"])
 
 
+@pytest.mark.parametrize("expires_at", ["first_read", "last_sleep", "recovery_read"])
+def test_screen_wait_does_not_recover_or_recurse_after_outer_deadline(monkeypatch, expires_at):
+    module = _load_screen_module(MagicMock())
+    screen = module.Screen.__new__(module.Screen)
+    screen.__init__(SCREENS_CONFIG, MagicMock())
+    now = 0.0
+    reads = 0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def check(_target):
+        nonlocal now, reads
+        reads += 1
+        if expires_at == "first_read" or (expires_at == "recovery_read" and reads == 21):
+            now += 11
+        return False
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    monkeypatch.setattr(module, "raise_if_cloud_floating_ball", MagicMock())
+    screen.check_screen = MagicMock(side_effect=check)
+    screen.perform_operations = MagicMock()
+    screen.change_to = MagicMock()
+    on_timeout = MagicMock()
+    with input_base.limit_input_deadline(10.25 if expires_at == "recovery_read" else 10):
+        with pytest.raises(RuntimeError, match="无法切换到指定游戏界面"):
+            screen.wait_for_screen_change("guide3", timeout_operations=["补救输入"], on_timeout=on_timeout)
+    assert screen.perform_operations.call_count == int(expires_at == "recovery_read")
+    screen.change_to.assert_not_called()
+    on_timeout.assert_not_called()
+    assert reads == {"first_read": 1, "last_sleep": 20, "recovery_read": 21}[expires_at]
+
+
+@pytest.mark.parametrize("matched", [False, True])
+@pytest.mark.parametrize("deadline", [None, 0])
+def test_screen_wait_supports_clock_without_monotonic_and_accepts_matched_screen(monkeypatch, matched, deadline):
+    module = _load_screen_module(MagicMock())
+    screen = module.Screen.__new__(module.Screen)
+    screen.__init__(SCREENS_CONFIG, MagicMock())
+    monotonic = MagicMock(return_value=1)
+    sleep = MagicMock()
+    monkeypatch.setattr(module, "time", SimpleNamespace(sleep=sleep))
+    monkeypatch.setattr(module, "_real_monotonic", monotonic)
+    monkeypatch.setattr(module, "raise_if_cloud_floating_ball", MagicMock())
+    screen.check_screen = MagicMock(return_value=matched)
+    screen.perform_operations = MagicMock()
+    screen.change_to = MagicMock()
+    with input_base.limit_input_deadline(deadline):
+        if matched:
+            screen.wait_for_screen_change("guide3", max_recursion=0)
+        else:
+            with pytest.raises(RuntimeError):
+                screen.wait_for_screen_change("guide3", max_recursion=0)
+    if matched or deadline is None:
+        monotonic.assert_not_called()
+    else:
+        screen.check_screen.assert_called_once()
+        sleep.assert_not_called()
+    screen.perform_operations.assert_not_called()
+    screen.change_to.assert_not_called()
+
+
 INSTANCE_PAGES = [
     ("calyx", "回忆之蕾·拟造花萼（金）", "挑战"),
     ("calyx", "存护之蕾·拟造花萼（赤）", "挑战"),

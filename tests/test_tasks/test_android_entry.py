@@ -1574,6 +1574,65 @@ def full_screen(color="white"):
     return Image.new("RGB", (1280, 720), color)
 
 
+def test_repeated_production_sequence_keeps_first_arrival_time_and_is_saved(entry, monkeypatch, tmp_path):
+    now = 100.0
+    monkeypatch.setattr(entry, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now))
+    bridge = Bridge()
+    handler = entry._TaskLog(bridge)
+    controller = SimpleNamespace(frame_sequence=1, capture_frame=Mock(side_effect=lambda: (full_screen(), (), 1)))
+    original = controller.capture_frame
+    restore = entry._remember_screens(handler, controller)
+    try:
+        controller.capture_frame()
+        assert handler.screen_time == 100000
+        now += 76.2
+        controller.capture_frame()
+        assert handler.screen_time == 100000
+        assert handler.screen_seq == 1
+        handler.capture_error_screen = Mock(return_value=False)
+        handler.keep_frame(int(now * 1000), "生产端停帧")
+    finally:
+        restore()
+    assert controller.capture_frame is original
+    assert any(call[:2] == ("log", "WARNING") and "76.2 秒" in call[2] and "seq=1" in call[2]
+               for call in bridge.calls)
+    saved = handler.save_frames(tmp_path)
+    assert saved[0]["frame_time"] == 100000
+    assert saved[0]["frame_seq"] == 1
+    assert json.loads((tmp_path / "frames.json").read_text(encoding="utf-8")) == saved
+
+
+def test_new_sequence_and_legacy_calls_refresh_cached_time(entry, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(entry, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now))
+    handler = entry._TaskLog(Bridge())
+    image = full_screen()
+    handler.remember_screen(image, seq=1)
+    now += 10
+    handler.remember_screen(image, seq=2)
+    assert handler.screen_time == 110000 and handler.screen_seq == 2
+    now += 10
+    handler.remember_screen(image)
+    assert handler.screen_time == 120000 and handler.screen_seq is None
+    now += 10
+    handler.remember_screen(image)
+    assert handler.screen_time == 130000
+
+
+@pytest.mark.parametrize("seq", [None, 0, -1, True, "1"])
+def test_invalid_sequence_preserves_legacy_cache_timestamp_behavior(entry, monkeypatch, tmp_path, seq):
+    now = 100.0
+    monkeypatch.setattr(entry, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now))
+    handler = entry._TaskLog(Bridge())
+    image = full_screen()
+    handler.remember_screen(image, seq=seq)
+    now += 10
+    handler.remember_screen(image, seq=seq)
+    assert handler.screen_time == 110000 and handler.screen_seq is None
+    handler.keep_frame(111000, "缓存截图")
+    assert "frame_seq" not in handler.save_frames(tmp_path)[0]
+
+
 @pytest.mark.parametrize("scenario", ["fresh", "timeout", "exception", "bad_frame", "late", "stopped",
                                      "stop_during_capture", "outer_error_stop", "nested_error"])
 def test_error_frame_refreshes_after_only_cropped_screens(entry, device, monkeypatch, tmp_path, scenario):

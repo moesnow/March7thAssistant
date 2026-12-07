@@ -235,9 +235,13 @@ class Automation(metaclass=SingletonMeta):
             if type(epoch) is int:
                 recovery_epoch = epoch
         recovery_grace_applied = False
+        stale_retry_applied = False
+        stale_retry_pending = False
         while True:
             if adb:
                 pause_ctl.checkpoint()
+            epoch = getattr(controller, "stale_frame_discard_epoch", None)
+            attempt_stale_epoch = epoch if type(epoch) is int else None
             handler = getattr(self, 'input_handler', None)
             background = getattr(handler, 'is_background', False) is True
             if background:
@@ -273,6 +277,7 @@ class Automation(metaclass=SingletonMeta):
                     raise RuntimeError(f"截图失败：{e}") from e
                 self.logger.error(f"截图失败：{e}")
             now = time.monotonic()
+            remaining = deadline - now
             if (not recovery_grace_applied and recovery_epoch is not None
                     and getattr(controller, "focus_recovery_epoch", None) != recovery_epoch):
                 recovery_grace_applied = True
@@ -283,9 +288,17 @@ class Automation(metaclass=SingletonMeta):
                     grace_deadline = min(grace_deadline, op_deadline)
                 if grace_deadline > deadline:
                     deadline = grace_deadline
+                    # 补采期间发生焦点恢复时，也保留完整的接帧窗口。
+                    stale_retry_pending = False
                     continue
-            remaining = deadline - now
-            if remaining <= 0:
+            if (remaining <= 0 and not stale_retry_applied and attempt_stale_epoch is not None
+                    and getattr(controller, "stale_frame_discard_epoch", None) != attempt_stale_epoch):
+                # 本轮冻结前的缓冲帧已被丢弃，只即时补采一次，再次失败便结束本次截图。
+                stale_retry_applied = True
+                stale_retry_pending = True
+                deadline = now + min(timeout, 2.0)
+                continue
+            if stale_retry_pending or remaining <= 0:
                 if adb:
                     raise AdbError("frame_timeout", tr("ADB 截图超时，未取得可用的游戏画面"))
                 raise RuntimeError("截图超时")

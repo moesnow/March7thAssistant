@@ -114,6 +114,7 @@ class _TaskLog(logging.Handler):
         self.last_flush = time.monotonic()
         self.screen = None
         self.screen_time = 0
+        self.screen_seq = None
         self.frames = []
         self.skipped_sensitive_frames = 0
         self.capture_error_screen = None
@@ -158,10 +159,14 @@ class _TaskLog(logging.Handler):
             self.diagnostics.clear()
             self.last_flush = time.monotonic()
 
-    def remember_screen(self, image):
+    def remember_screen(self, image, *, seq=None):
         """记下最近的整屏，报错时无法取得新画面便回退到它。"""
+        valid_seq = type(seq) is int and seq > 0
+        repeated = valid_seq and self.screen is not None and seq == self.screen_seq
         self.screen = image
-        self.screen_time = int(time.time() * 1000)
+        self.screen_seq = seq if valid_seq else None
+        if not repeated:
+            self.screen_time = int(time.time() * 1000)
 
     def keep_frame(self, time_ms, message):
         if self._capturing_error:
@@ -183,7 +188,8 @@ class _TaskLog(logging.Handler):
             screen = self.screen
             if screen is None or any(frame[2] is screen for frame in self.frames):
                 return
-            frame = (time_ms, self.screen_time, screen, _error_caption(message), cached)
+            frame_seq = self.screen_seq
+            frame = (time_ms, self.screen_time, screen, _error_caption(message), cached, frame_seq)
             if len(self.frames) < self.MAX_FRAMES:
                 self.frames.append(frame)
             else:
@@ -191,8 +197,9 @@ class _TaskLog(logging.Handler):
             if cached and reason is not None:
                 stamp = datetime.fromtimestamp(self.screen_time / 1000).strftime("%Y-%m-%d %H:%M:%S")
                 age = max(0, time_ms - self.screen_time) / 1000
+                sequence = f"，seq={frame_seq}" if frame_seq is not None else ""
                 self.bridge.log(time_ms, "WARNING", "TASK",
-                                f"报错时获取新整屏截图失败，使用 {stamp} 的缓存画面（距报错 {age:.1f} 秒）：{reason}", False)
+                                f"报错时获取新整屏截图失败，使用 {stamp} 的缓存画面（距报错 {age:.1f} 秒{sequence}）：{reason}", False)
         finally:
             self._capturing_error = False
 
@@ -207,7 +214,7 @@ class _TaskLog(logging.Handler):
         folder = Path(directory)
         deadline = time.monotonic() + self.MASK_SECONDS
         index = []
-        for error_time, screen_time, screen, caption, cached in frames:
+        for error_time, screen_time, screen, caption, cached, frame_seq in frames:
             image = screen.convert("RGB")
             lines = None
             if ocr is not None and time.monotonic() < deadline:
@@ -229,6 +236,8 @@ class _TaskLog(logging.Handler):
             os.replace(partial, folder / name)
             index.append({"file": name, "error_time": error_time, "frame_time": screen_time,
                           "message": caption, "ocr": lines is not None, "cached": cached})
+            if frame_seq is not None:
+                index[-1]["frame_seq"] = frame_seq
         if index:
             (folder / "frames.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
         return index
@@ -288,7 +297,7 @@ def _remember_screens(handler, controller):
     def take_and_remember(*args, **kwargs):
         result = capture_frame(*args, **kwargs)
         if result and getattr(result[0], "size", None) == FRAME_SIZE:
-            handler.remember_screen(result[0])
+            handler.remember_screen(result[0], seq=getattr(controller, "frame_sequence", None))
         return result
 
     controller.capture_frame = take_and_remember
