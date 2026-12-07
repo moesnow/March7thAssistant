@@ -20,15 +20,45 @@ _CLOUD_LOBBY_WORDS = ("通行证", "免费时长", "开始游戏", "继续游戏
 _LABELED_ID = re.compile(r"(?i)(?<![a-z_])(UID|AID|通行证\s*ID)\s*[:：]?\s*[0-9]{5,}")
 _PHONE = re.compile(r"(?<![0-9])1[3-9][0-9]{9}(?![0-9])")
 _BARE_UID = re.compile(r"(?<![0-9.])[0-9]{9}(?![0-9.])")
-# 画面：多遮一块数字的代价很小，带标识词的文字、8～12 位数字和打了星号的号码都遮。
-_PRIVATE_TEXT = re.compile(r"(?i)UID|AID|通行证|(?<![0-9])[0-9]{8,12}(?![0-9])|[0-9]+\*{3,}[0-9]+")
+_EMAIL = re.compile(r"(?i)(?<![a-z0-9._%+-])[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9._%+-])")
+# 画面：多遮一块数字的代价很小，带标识词的文字、8～12 位数字、邮箱和打了星号的号码都遮。
+_PRIVATE_TEXT = re.compile(
+    r"(?i)UID|AID|通行证|(?<![0-9])[0-9]{8,12}(?![0-9])|[0-9]+\*{3,}[0-9]+|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}"
+)
+# 登录/验证表单关键词：命中时禁止将含敏感凭证或验证码的原始截图落盘。
+_SENSITIVE_LOGIN_STRONG = (
+    "账号密码", "帳號密碼", "手机号登录", "手機號登入", "手机登录", "短信验证码", "簡訊驗證碼",
+    "获取验证码", "獲取驗證碼", "输入密码", "輸入密碼", "输入手机号", "輸入手機號",
+    "忘记密码", "忘記密碼", "实名认证", "實名認證", "身份证", "身分證",
+    "扫码登录", "掃碼登入", "二维码登录", "二維碼登入", "密码登录", "密碼登入",
+    "验证码登录", "驗證碼登入", "安全验证", "安全驗證", "米哈游通行证", "米哈遊通行證",
+    "verificationcode", "enterpassword", "phonenumber", "forgotpassword", "hoyoverse",
+)
+_SENSITIVE_LOGIN_CONTEXT = ("登录", "登入", "login", "signin", "密码", "密碼", "password", "验证码", "驗證碼")
 
 
 def scrub_text(text):
-    """把日志里的 UID、通行证 ID 和手机号换成星号。"""
+    """把日志里的 UID、通行证 ID、手机号和邮箱换成星号。"""
     text = _LABELED_ID.sub(lambda match: f"{match[1]}:***", text)
+    text = _EMAIL.sub("***@***", text)
     text = _PHONE.sub("*" * 11, text)
     return _BARE_UID.sub("*" * 9, text)
+
+
+def is_sensitive_login_screen(lines):
+    """判断 OCR 结果是否属于包含账号密码/手机/邮箱/验证码/实名认证的敏感登录表单页。"""
+    if not lines:
+        return False
+    texts = [text for text in map(_line_text, lines) if text]
+    if not texts:
+        return False
+    joined_norm = "".join("".join(text.split()).lower() for text in texts)
+    if any(word in joined_norm for word in _SENSITIVE_LOGIN_STRONG):
+        return True
+    has_credential = any(_EMAIL.search(text) or _PHONE.search(text) for text in texts)
+    if has_credential and any(word in joined_norm for word in _SENSITIVE_LOGIN_CONTEXT):
+        return True
+    return False
 
 
 def _line_text(line):

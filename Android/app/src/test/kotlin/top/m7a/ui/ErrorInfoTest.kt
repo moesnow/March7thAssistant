@@ -235,5 +235,13 @@ class ErrorInfoTest {
         assertEquals(R.string.error_app_background_frozen_title, frozen.title)
         assertEquals(R.string.error_app_background_frozen_advice, frozen.advice)
         assertEquals(ErrorFix.APP_SETTINGS, frozen.fix)
+
+        val updating = checkNotNull(errorInfo("game_updating"))
+        assertEquals(R.string.error_game_updating_title, updating.title)
+        assertEquals(R.string.error_game_updating_advice, updating.advice)
+        assertEquals(ErrorFix.NONE, updating.fix)
+
+        val vivoScale = checkNotNull(errorInfo("display_scale_abnormal", "iQOO", "vivo"))
+        assertEquals(R.string.error_vivo_display_scale_advice, vivoScale.additionalAdvice)
     }
 }

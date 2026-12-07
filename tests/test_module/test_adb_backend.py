@@ -1818,3 +1818,76 @@ def test_stale_hidden_off_display_task_relaunches_once_then_fails_clearly(monkey
         assert raised.value.code == "game_stuck_off_display"
         assert len(relaunch_calls) == 1
         assert len(evidence_calls) == 1
+
+
+def test_capture_error_frame_bypasses_business_failure_with_allow_stale():
+    from module.game import adb as backend, adb_transport as transport
+
+    frame_requests = []
+    live_pixels = Image.new("RGB", (1280, 720), (12, 34, 56)).tobytes()
+
+    class LiveSession:
+        client = SimpleNamespace(hello={"version": "0.1.1", "features": ["sdk_virtual_manual_timeout"]})
+
+        def request(self, cmd, **params):
+            frame_requests.append((cmd, params))
+            assert cmd == "frame"
+            assert params.get("allow_stale") is True
+            assert params.get("min_seq") == 0
+            assert "after_ns" not in params
+            return {
+                "seq": 5, "display_id": 6, "crop": params["crop"],
+                "encoding": "rgb", "stale": True,
+            }, live_pixels
+
+    cfg = SimpleNamespace(control_backend="adb", ui_profile="touch_720", adb_tap_ms=50, adb_game_client="cn")
+    controller = backend.AdbGameController(cfg)
+    controller.attach_virtual_session(
+        transport.AdbEnvironment(None, transport.AdbDevice("test", "device", "Redmi"), 35, "15", "physical", (1080, 2400), True),
+        LiveSession(),
+    )
+    controller._display_id = 6
+    controller._frame_seq = 5
+    controller._input_ns = 999999
+    controller._failure = transport.AdbError("manual_action_required", "游戏需要手动登录")
+
+    captured = controller.capture_error_frame(timeout=2.0)
+    assert captured and captured[0].size == (1280, 720)
+    assert captured[0].getpixel((10, 10)) == (12, 34, 56)
+    assert len(frame_requests) == 1
+
+    # 传输已断连时仍直接返回 False，不强行发包。
+    controller._failure = transport.AdbError("disconnected", "连接已断开")
+    assert controller.capture_error_frame(timeout=2.0) is False
+    assert len(frame_requests) == 1
+
+
+def test_start_game_process_passes_virtual_manual_timeout_when_supported():
+    from module.game import adb as backend, adb_transport as transport
+
+    sent = []
+
+    class FakeSession:
+        client = SimpleNamespace(hello={
+            "version": "0.1.1",
+            "features": ["display_focus_recovery", "sdk_virtual_manual_timeout"],
+        })
+
+        def request(self, cmd, **params):
+            sent.append((cmd, params))
+            if cmd == "create_display":
+                return {"display_id": 7}, b""
+            if cmd == "events":
+                return {"events": [], "event_seq": 1}, b""
+            return {"seq": 1, "launched": True}, b""
+
+    cfg = SimpleNamespace(control_backend="adb", ui_profile="touch_720", adb_tap_ms=50, adb_game_client="cn")
+    controller = backend.AdbGameController(cfg)
+    controller.attach_virtual_session(
+        transport.AdbEnvironment(None, transport.AdbDevice("test", "device", "OnePlus"), 35, "15", "physical", (1080, 2400), True),
+        FakeSession(),
+    )
+    assert controller.start_game_process(recover_startup=True) is True
+    watchdog_calls = [p for c, p in sent if c == "watchdog"]
+    assert len(watchdog_calls) == 1
+    assert watchdog_calls[0]["virtual_manual_timeout_ms"] == 60000

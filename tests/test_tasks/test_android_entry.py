@@ -2194,5 +2194,39 @@ def test_runtime_frame_timeout_collects_evidence_once_on_exit(entry, device, mon
     )
 
 
+def test_privacy_scrubs_email_and_skips_saving_sensitive_login_frames(entry, tmp_path):
+    from utils.privacy import is_sensitive_login_screen, scrub_text
+
+    assert scrub_text("account user.name@example.com phone 13800138000 UID:100937547") == (
+        "account ***@*** phone *********** UID:***"
+    )
+    login_lines = [
+        [[[300, 200], [600, 200], [600, 240], [300, 240]], ("账号密码登录", 0.99)],
+        [[[300, 260], [600, 260], [600, 290], [300, 290]], ("请输入短信验证码", 0.98)],
+    ]
+    assert is_sensitive_login_screen(login_lines) is True
+    assert is_sensitive_login_screen([[[[10, 10], [80, 10], [80, 30], [10, 30]], ("自动登录中", 0.99)]]) is False
+
+    handler = entry._TaskLog(Bridge())
+    handler.remember_screen(full_screen("white"))
+    handler.emit(record(logging.ERROR, "检测到游戏弹出登录或安全验证页面，需要手动处理"))
+    ocr = Mock()
+    ocr.recognize_multi_lines.return_value = login_lines
+
+    saved = handler.save_frames(tmp_path / "sensitive", ocr)
+    assert saved == []
+    assert handler.skipped_sensitive_frames == 1
+    assert not (tmp_path / "sensitive").exists()
+
+    # OCR 不可用但错误信息明确指向手动登录时同样 fail-closed 跳过落盘。
+    handler2 = entry._TaskLog(Bridge())
+    handler2.remember_screen(full_screen("white"))
+    handler2.emit(record(logging.ERROR, "游戏需要手动登录，请在设备上完成后重试"))
+    saved2 = handler2.save_frames(tmp_path / "fail_closed", ocr=None)
+    assert saved2 == []
+    assert handler2.skipped_sensitive_frames == 1
+    assert not (tmp_path / "fail_closed").exists()
+
+
 
 

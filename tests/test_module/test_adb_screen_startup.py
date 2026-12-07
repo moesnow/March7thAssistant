@@ -731,3 +731,48 @@ def test_freeze_tracker_poll_now_detects_wall_and_mono_jump_without_double_count
     # 紧接着再次 poll_now 不会重复计数。
     assert tracker.poll_now() is False
     assert tracker.freeze_count == 1
+
+
+def test_resource_download_prevents_false_display_scale_and_reports_game_updating(startup_game, monkeypatch):
+    import module.ocr
+
+    game = startup_game(state="stream", cloud_client=False)
+    textured = _textured_frame()
+
+    def capture_updating(**_kwargs):
+        game.samples += 1
+        game.now += 0.05
+        return textured, (0, 0, 1280, 720), 1
+
+    game.controller.capture_frame = capture_updating
+    dl_lines = [
+        ([(30, 20), (800, 20), (800, 50), (30, 50)], ("Downloading resources. Background downloading is supported.", 0.98)),
+        ([(880, 30), (960, 30), (960, 55), (880, 55)], ("79.9%", 0.99)),
+    ]
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda _img: dl_lines)
+    game.on_wait = lambda: setattr(game, "now", game.now + 6.0)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 60)
+
+    assert failed.value.code == "game_updating"
+    assert game.inputs == []
+
+
+def test_extract_display_clues_reads_vendor_keys_and_small_window_bounds():
+    from module.game.adb_ready import _extract_display_clues
+
+    clues = _extract_display_clues({
+        "small_window_bounds": "800x450",
+        "display_settings": {
+            "vivo_eyeprotect": "1",
+            "vivo_power_save": "2",
+            "honor_rog_feature": "1",
+        },
+    })
+    assert clues == {
+        "power_save_mode": True,
+        "eye_protect": True,
+        "low_resolution_switch": True,
+        "small_window_bounds": "800x450",
+    }

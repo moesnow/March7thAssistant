@@ -862,4 +862,34 @@ public class WatchdogTest {
         assertEquals(java.util.Arrays.asList("cmd", "activity", "force-stop", "pkg"),
                 java.util.Arrays.asList(DeviceService.buildStopAppCommand("pkg", -1)));
     }
+
+    @Test
+    public void virtualManualTimeoutAppliesOnlyToTargetVirtualDisplay() throws Exception {
+        Fixture platform = new Fixture();
+        Watchdog.Config config = config();
+        config.displayId = TARGET;
+        config.manualTimeoutMs = 15000;
+        config.virtualManualTimeoutMs = 60000;
+        Watchdog dog = new Watchdog(config, platform, platform);
+
+        // 虚拟屏上的 SDK 窗口受 virtualManualTimeoutMs=60s 兜底，16s 不误报。
+        platform.setTask(TARGET, SDK);
+        dog.poll();
+        platform.now += 16000;
+        dog.poll();
+        assertFalse(platform.events.contains("manual_action_required"));
+
+        // 达到 60s 硬上限后兜底上报。
+        platform.now += 45000;
+        dog.poll();
+        assertTrue(platform.events.contains("manual_action_required"));
+
+        // 实体屏 display 0 上的 SDK 窗口仍保持 15s 快速上报。
+        platform.events.clear();
+        platform.setTask(0, PACKAGE + "/.OtherSdk");
+        dog.poll();
+        platform.now += 16000;
+        dog.poll();
+        assertTrue(platform.events.contains("manual_action_required"));
+    }
 }

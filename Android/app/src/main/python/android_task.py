@@ -115,6 +115,7 @@ class _TaskLog(logging.Handler):
         self.screen = None
         self.screen_time = 0
         self.frames = []
+        self.skipped_sensitive_frames = 0
         self.capture_error_screen = None
         self._capturing_error = False
 
@@ -197,16 +198,16 @@ class _TaskLog(logging.Handler):
 
     def save_frames(self, directory, ocr=None, cloud=False):
         """遮挡 UID 后把出错画面写进 directory，frames.json 记下每张的时间和对应的错误。"""
-        from utils.privacy import mask_touch_frame
+        from utils.privacy import is_sensitive_login_screen, mask_touch_frame
 
         frames, self.frames = self.frames, []
+        self.skipped_sensitive_frames = 0
         if not frames:
             return []
         folder = Path(directory)
-        folder.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self.MASK_SECONDS
         index = []
-        for number, (error_time, screen_time, screen, caption, cached) in enumerate(frames, 1):
+        for error_time, screen_time, screen, caption, cached in frames:
             image = screen.convert("RGB")
             lines = None
             if ocr is not None and time.monotonic() < deadline:
@@ -215,14 +216,21 @@ class _TaskLog(logging.Handler):
                 except Exception:
                     # OCR 自己会记下原因；这张只遮固定位置，App 里会提示用户点开检查。
                     lines = None
+            login_caption = any(token in caption for token in ("手动登录", "manual_action_required", "登录或安全验证"))
+            if (lines is not None and is_sensitive_login_screen(lines)) or (lines is None and login_caption):
+                self.skipped_sensitive_frames += 1
+                continue
+            if not index:
+                folder.mkdir(parents=True, exist_ok=True)
             mask_touch_frame(image, lines, cloud)
-            name = f"error-{number}.png"
+            name = f"error-{len(index) + 1}.png"
             partial = folder / f"{name}.part"
             image.save(partial, "PNG")
             os.replace(partial, folder / name)
             index.append({"file": name, "error_time": error_time, "frame_time": screen_time,
                           "message": caption, "ocr": lines is not None, "cached": cached})
-        (folder / "frames.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+        if index:
+            (folder / "frames.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
         return index
 
 
@@ -308,6 +316,8 @@ def _save_error_frames(handler, directory, ocr, cloud, log):
             log.info(f"其中 {unchecked} 张没能用文字识别复查，只遮了固定位置，发出去之前请点开看一眼")
     elif handler.last_error and handler.screen is None:
         log.warning("本轮未取得可用的整屏游戏画面，无法保存出错截图")
+    if getattr(handler, "skipped_sensitive_frames", 0):
+        log.info(f"为保护账号隐私，已跳过保存 {handler.skipped_sensitive_frames} 张登录或验证页面截图")
 
 
 def _report_device_disconnect(bridge, error):

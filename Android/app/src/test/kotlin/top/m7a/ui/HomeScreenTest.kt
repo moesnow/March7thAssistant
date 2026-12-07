@@ -100,6 +100,10 @@ class HomeScreenTest {
             listOf(R.string.home_startup_display_degraded_notice),
             startupDisplayDegradedNoticeParts(honor = false, oplus = false),
         )
+        assertEquals(
+            listOf(R.string.home_startup_display_degraded_notice, R.string.home_slow_start_vivo_display_notice),
+            startupDisplayDegradedNoticeParts(honor = false, oplus = false, vivo = true),
+        )
         assertEquals(emptyList<Int>(), preflightDisplayNoticeParts(powerSaveMode = false, colorCorrectionActive = false))
         assertEquals(
             listOf(R.string.home_preflight_power_save_notice),

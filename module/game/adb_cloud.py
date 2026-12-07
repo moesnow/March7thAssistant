@@ -156,6 +156,17 @@ _CLOUD_START_NORMAL_ROI = (900, 590, 1250, 705)
 _CLOUD_START_WIDE_ROI = (420, 320, 1270, 715)
 
 
+def _ocr_summary(rows, limit=120):
+    """生成脱敏后的精简 OCR 文本摘要，供云队列选择与异常回退排查记录。"""
+    from utils.privacy import scrub_text
+
+    if not rows:
+        return ""
+    joined = " | ".join(row.text for row in rows if getattr(row, "text", None))
+    cleaned = scrub_text(joined)
+    return cleaned[:limit]
+
+
 def _is_abnormal_lobby_layout(rows, text):
     """识别跨密度迁屏导致控件放大/遮挡「免费时长」的异常云游戏大厅布局。"""
     wide_start = _find(rows, ("开始游戏",), _CLOUD_START_WIDE_ROI)
@@ -315,6 +326,10 @@ class CloudAppStartup:
             prior = self.pass_active or (self.use_paid and (self.paid_time or 0) > 0)
             queue = priority if prior else normal
             if queue:
+                log.debug(
+                    f"ADB 云 App 队列选择：target={queue.text} pass={self.pass_active} "
+                    f"use_paid={self.use_paid} paid_time={self.paid_time} summary={_ocr_summary(rows)}"
+                )
                 self._click("select_queue", queue, inputs)
             return True
         if any(word in text for word in ("正在排队", "排队中", "前方还有", "预计等待", "退出排队")):
@@ -361,6 +376,10 @@ class CloudAppStartup:
         start = _find(rows, ("开始游戏",), _CLOUD_START_NORMAL_ROI)
         if start and "免费时长" in text:
             self.layout_anomalies = 0
+            if self.state == "queue":
+                log.warning(
+                    f"ADB 云 App 从排队界面回退到大厅（attempts={dict(self.attempts)}，summary={_ocr_summary(rows)}）"
+                )
             self._state("lobby", "ADB 云 App 已登录，准备进入游戏")
             free, paid = _minutes(rows, "免费时长"), _minutes(rows, "星云币时长")
             self.paid_time = paid

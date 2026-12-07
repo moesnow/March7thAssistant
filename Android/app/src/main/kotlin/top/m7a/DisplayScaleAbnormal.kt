@@ -20,6 +20,7 @@ internal data class DisplayScaleDetails(
     val powerSaveMode: Boolean? = null,
     val eyeProtect: Boolean? = null,
     val lowResolutionSwitch: Boolean? = null,
+    val smallWindowBounds: String? = null,
 )
 
 /** 本机只读检测到的明确画面/省电诱因线索；未读到时绝不臆测。 */
@@ -61,6 +62,7 @@ internal fun parseDisplayScaleDetails(raw: String?): DisplayScaleDetails? {
         powerSaveMode = bool("power_save_mode"),
         eyeProtect = bool("eye_protect"),
         lowResolutionSwitch = bool("low_resolution_switch"),
+        smallWindowBounds = str("small_window_bounds"),
     )
 }
 

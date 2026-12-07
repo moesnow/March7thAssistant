@@ -550,10 +550,14 @@ class AdbGameController(GameControllerBase):
             # MuMu 的独立应用窗口可能把显式指定到 display 0 的启动重定向到外接屏。
             features = self._service.client.hello.get("features", ())
             activities = {"main_activities": list(client.main_activities)} if client.cloud else {}
+            watchdog_extra = {}
+            if display_id != 0 and "sdk_virtual_manual_timeout" in features:
+                # 虚拟屏支持客户端对 SDK 窗口做内容分级判定，设备端保留 60s 硬上限兜底，实体屏仍维持 15s。
+                watchdog_extra["virtual_manual_timeout_ms"] = 60000
             self._call("watchdog", package=client.package, main_activity=client.main_activities[0], display_id=display_id,
                        auto_focus=display_id != 0 and self._environment.virtual_auto_focus,
                        focus_recovery="display_focus_recovery" in features,
-                       subscribe=False, **activities)
+                       subscribe=False, **activities, **watchdog_extra)
             launch_params = {}
             if client.cloud and display_id != 0 and "cloud_cold_start" in features:
                 # 仅在云 App 处于非串流旧进程（如实体屏大厅）时受控冷启动，避免跨密度迁屏导致控件缩放遮挡免费时长。
@@ -1024,20 +1028,42 @@ class AdbGameController(GameControllerBase):
         if not self._lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
             return False
         try:
-            if not self._display_id or time.monotonic() >= deadline:
+            if (self._service is None or not self._display_id or time.monotonic() >= deadline
+                    or (self._failure is not None
+                        and self._failure.code in {"disconnected", "invalid_response", "adb_server_restarted"})):
                 return False
             pixels = (0, 0, *RESOLUTION)
-            result = self._capture_virtual(pixels, fresh=True, deadline=deadline)
+            if self._failure is not None:
+                # 业务错误（如 manual_action_required / game_exited）发生时传输连接仍健康，
+                # 绕过业务门禁并允许读取当前静止帧，避免永远回退到十几秒前的旧缓存帧。
+                result = self._capture_virtual(
+                    pixels, fresh=False, deadline=deadline, min_seq=0,
+                    after_input=False, bypass_failure=True, allow_stale=True,
+                )
+            else:
+                result = self._capture_virtual(pixels, fresh=True, deadline=deadline)
             if not result or time.monotonic() >= deadline:
                 return False
             return result[1], pixels, 1
         finally:
             self._lock.release()
 
-    def _capture_virtual(self, pixels, fresh, *, deadline=None, min_seq=0, after_input=True):
+    def _capture_virtual(
+        self,
+        pixels,
+        fresh,
+        *,
+        deadline=None,
+        min_seq=0,
+        after_input=True,
+        bypass_failure=False,
+        allow_stale=False,
+    ):
         min_seq = max(min_seq, self._min_seq if after_input else 0,
-                      self._frame_seq + 1 if fresh else self._frame_seq)
+                      self._frame_seq + 1 if fresh else (0 if allow_stale else self._frame_seq))
         params = {} if self._input_ns is None or not after_input else {"after_ns": self._input_ns}
+        if allow_stale:
+            params["allow_stale"] = True
         timeout_ms = 1000
         rpc_timeout = 4.0
         if deadline is not None:
@@ -1049,10 +1075,22 @@ class AdbGameController(GameControllerBase):
             timeout_ms = min(1000, max(1, int(remaining * 1000)))
         started = time.monotonic()
         try:
-            header, payload = self._call("frame", min_seq=min_seq, timeout_ms=timeout_ms,
-                                         crop=list(pixels), encoding="rgb", **params)
+            if bypass_failure:
+                if self._service is None:
+                    return False
+                header, payload = self._service.request(
+                    "frame", min_seq=min_seq, timeout_ms=timeout_ms,
+                    crop=list(pixels), encoding="rgb", **params,
+                )
+            else:
+                header, payload = self._call(
+                    "frame", min_seq=min_seq, timeout_ms=timeout_ms,
+                    crop=list(pixels), encoding="rgb", **params,
+                )
         except AdbError as error:
             if error.code == "timeout":
+                return False
+            if bypass_failure:
                 return False
             raise
         seq = header.get("seq")
@@ -1060,8 +1098,12 @@ class AdbGameController(GameControllerBase):
         if (type(seq) is not int or type(stale) is not bool or header.get("display_id") != self._display_id
                 or header.get("crop") != list(pixels) or header.get("encoding") != "rgb"
                 or len(payload) != pixels[2] * pixels[3] * 3):
+            if bypass_failure:
+                return False
             raise AdbError("invalid_response", tr("ADB 设备端服务返回了无效的帧"))
-        if seq < min_seq or stale:
+        if seq < min_seq or (stale and not allow_stale):
+            if bypass_failure:
+                return False
             raise AdbError("invalid_response", tr("ADB 设备端服务返回了无效的帧"), frame_only=True)
         if after_input and self._input_ns is not None:
             comparable = header.get("timestamp_comparable")

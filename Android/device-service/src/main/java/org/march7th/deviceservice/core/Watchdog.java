@@ -33,6 +33,8 @@ final class Watchdog {
         /** 连续多少次检查都满足条件才回迁。 */
         int settlePolls = 2;
         int manualTimeoutMs = 15000;
+        /** 虚拟屏上支持客户端分级探测 SDK 窗口时的设备端兜底上限；<=0 表示沿用 manualTimeoutMs。 */
+        int virtualManualTimeoutMs = -1;
         int moveTimeoutMs = 5000;
         int maxMoveAttempts = 3;
         /** 目标屏多久没有新帧算停止出帧；0 表示不检查。 */
@@ -80,6 +82,9 @@ final class Watchdog {
             config.autoMoveBack = request.optBoolean("auto_move_back", true);
             config.settlePolls = clamp(request.optInt("settle_polls", 2), 1, 20);
             config.manualTimeoutMs = clamp(request.optInt("manual_timeout_ms", 15000), 1000, 600000);
+            config.virtualManualTimeoutMs = request.has("virtual_manual_timeout_ms")
+                    ? clamp(request.optInt("virtual_manual_timeout_ms", config.manualTimeoutMs), 1000, 600000)
+                    : -1;
             config.moveTimeoutMs = clamp(request.optInt("move_timeout_ms", 5000), 500, 60000);
             config.maxMoveAttempts = clamp(request.optInt("max_move_attempts", 3), 1, 20);
             config.stallMs = clamp(request.optInt("stall_ms", 10000), 0, 600000);
@@ -994,7 +999,11 @@ final class Watchdog {
                 emit("sdk_window_shown", fields("activity", foreign, "display_id", current.displayId));
             }
         }
-        if (foreign != null && !manualNotified && now - foreignSince >= config.manualTimeoutMs) {
+        int effectiveManualTimeoutMs = (target > 0 && current != null && current.displayId == target
+                && config.virtualManualTimeoutMs > 0)
+                ? config.virtualManualTimeoutMs
+                : config.manualTimeoutMs;
+        if (foreign != null && !manualNotified && now - foreignSince >= effectiveManualTimeoutMs) {
             manualNotified = true;
             emit("manual_action_required", fields("activity", foreign, "display_id", current.displayId,
                     "waited_ms", now - foreignSince));

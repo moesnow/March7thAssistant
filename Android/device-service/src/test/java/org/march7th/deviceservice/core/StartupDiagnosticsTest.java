@@ -169,4 +169,21 @@ public class StartupDiagnosticsTest {
         assertFalse(settings.has("coloros_eyeprotect"));
         assertFalse(settings.has("broken"));
     }
+
+    @Test
+    public void detectsSmallFreeformWindowBoundsOnTargetVirtualDisplay() throws Exception {
+        String dump = ""
+                + "  Window #0 Window{aaa u0 com.miHoYo.hkrpg/com.miHoYo.hkrpg.Main}:\n"
+                + "    mDisplayId=0 mBounds=[0,0][400,300]\n"
+                + "  Window #1 Window{bbb u0 com.miHoYo.hkrpg/com.miHoYo.hkrpg.Main}:\n"
+                + "    mDisplayId=6 mBounds=[100,80][900,530]\n";
+        org.json.JSONArray windows = StartupDiagnostics.gameWindows(dump, "com.miHoYo.hkrpg");
+        assertEquals("800x450", StartupDiagnostics.detectSmallWindowBounds(windows, 6));
+
+        String normalDump = ""
+                + "  Window #0 Window{ccc u0 com.miHoYo.hkrpg/com.miHoYo.hkrpg.Main}:\n"
+                + "    mDisplayId=6 mBounds=[0,0][1280,720]\n";
+        assertEquals(null, StartupDiagnostics.detectSmallWindowBounds(
+                StartupDiagnostics.gameWindows(normalDump, "com.miHoYo.hkrpg"), 6));
+    }
 }

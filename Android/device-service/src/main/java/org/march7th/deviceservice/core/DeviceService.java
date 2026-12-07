@@ -269,7 +269,7 @@ public final class DeviceService implements Watchdog.Host {
                 "screen_power", "mute", "stop_app", "events", "focus", "frame_after_ns", "keep_awake", "auto_wake",
                 "startup_snapshot", "display_focus_recovery", "clipboard", "multiple_main_activities",
                 "sdk_exit_recovery", "game_exit_diagnostics", "launch_user", "stale_hidden_task_recovery",
-                "cloud_cold_start")));
+                "cloud_cold_start", "sdk_virtual_manual_timeout")));
         out.put("default_tap_ms", DEFAULT_TAP_MS);
         return out;
     }

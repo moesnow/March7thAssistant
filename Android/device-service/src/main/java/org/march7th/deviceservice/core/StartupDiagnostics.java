@@ -28,6 +28,7 @@ final class StartupDiagnostics {
     private static final Pattern BUFFER_SIZE_HINT = Pattern.compile(
             "\\b(?:activeBuffer|bufferSize|buffer)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern BUFFER_DIMS = Pattern.compile("(?<!\\w)(\\d{3,4})\\s*[xX]\\s*(\\d{3,4})(?!\\w)");
+    private static final Pattern RECT_BOUNDS = Pattern.compile("\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]");
     private static final Pattern DOWNSCALE_FACTOR = Pattern.compile(
             "(?i)\\b(?:downscaleFactor|downscale)\\s*=\\s*(\\d+(?:\\.\\d+)?)");
     private static final Pattern GAME_MODE_VALUE = Pattern.compile(
@@ -41,6 +42,13 @@ final class StartupDiagnostics {
                     + "printf 'oplus_eyeprotect=%s\\n' \"$(settings get system oplus_customize_eye_protect_enable 2>/dev/null)\"; "
                     + "printf 'oplus_res_adjust=%s\\n' \"$(settings get system oplus_customize_screen_resolution_adjust 2>/dev/null)\"; "
                     + "printf 'oplus_power_save=%s\\n' \"$(settings get global oplus_customize_power_save_mode 2>/dev/null)\"; "
+                    + "printf 'honor_eyeprotect=%s\\n' \"$(settings get system eyes_protection_mode 2>/dev/null)\"; "
+                    + "printf 'honor_rog_feature=%s\\n' \"$(settings get global rog_feature 2>/dev/null)\"; "
+                    + "printf 'vivo_eyeprotect=%s\\n' \"$(settings get system night_pearl_reading_mode 2>/dev/null)\"; "
+                    + "printf 'vivo_power_save=%s\\n' \"$(settings get system power_save_type 2>/dev/null)\"; "
+                    + "printf 'vivo_res_switch=%s\\n' \"$(settings get global vivo_screen_resolution 2>/dev/null)\"; "
+                    + "printf 'samsung_eyeprotect=%s\\n' \"$(settings get system blue_light_filter 2>/dev/null)\"; "
+                    + "printf 'display_size_forced=%s\\n' \"$(settings get global display_size_forced 2>/dev/null)\"; "
                     + "printf 'font_scale=%s\\n' \"$(settings get system font_scale 2>/dev/null)\"";
 
     private StartupDiagnostics() {}
@@ -53,7 +61,12 @@ final class StartupDiagnostics {
         if (watchdog == null || displayId < 0 || watchdog.optInt("target_display_id", -1) != displayId) return out;
         String pkg = watchdog.getString("package");
         String windows = dump(out, "window", deadline, "dumpsys", "-t", "1", "window", pkg);
-        out.put("windows", gameWindows(windows, pkg));
+        JSONArray parsedWindows = gameWindows(windows, pkg);
+        out.put("windows", parsedWindows);
+        String smallBounds = detectSmallWindowBounds(parsedWindows, displayId);
+        if (smallBounds != null) {
+            out.put("small_window_bounds", smallBounds);
+        }
 
         // 服务端只保留目标游戏层的渲染字段，限制系统 dump 占用的内存。
         String layers = dump(out, "layers", deadline, "sh", "-c", "dumpsys -t 1 SurfaceFlinger | head -c 1048576");
@@ -151,6 +164,33 @@ final class StartupDiagnostics {
             }
         }
         return windows;
+    }
+
+    /** 检查目标虚拟屏上的游戏窗口是否被压缩为明显小于 1280x720 的自由小窗/缩框。 */
+    static String detectSmallWindowBounds(JSONArray windows, int targetDisplayId) {
+        if (windows == null) return null;
+        String target = Integer.toString(targetDisplayId);
+        for (int i = 0; i < windows.length(); i++) {
+            JSONObject win = windows.optJSONObject(i);
+            if (win == null) continue;
+            if (targetDisplayId >= 0 && win.has("mDisplayId") && !target.equals(win.optString("mDisplayId", ""))) {
+                continue;
+            }
+            for (String key : new String[]{"mBounds", "mFrame", "mAppBounds"}) {
+                String raw = win.optString(key, "");
+                Matcher m = RECT_BOUNDS.matcher(raw);
+                if (!m.find()) continue;
+                try {
+                    int w = Integer.parseInt(m.group(3)) - Integer.parseInt(m.group(1));
+                    int h = Integer.parseInt(m.group(4)) - Integer.parseInt(m.group(2));
+                    if (w >= 100 && h >= 100 && (w < 1100 || h < 620)) {
+                        return w + "x" + h;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return null;
     }
 
     static JSONObject gameLayers(String dump, String pkg) throws JSONException {

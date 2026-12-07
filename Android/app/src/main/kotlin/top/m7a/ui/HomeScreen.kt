@@ -152,11 +152,13 @@ internal fun startupInputUnresponsiveNoticeParts(
 internal fun startupDisplayDegradedNoticeParts(
     honor: Boolean,
     oplus: Boolean,
+    vivo: Boolean = false,
 ): List<Int> = buildList {
     add(R.string.home_startup_display_degraded_notice)
     when {
         oplus -> add(R.string.home_slow_start_oplus_display_notice)
         honor -> add(R.string.home_slow_start_honor_notice)
+        vivo -> add(R.string.home_slow_start_vivo_display_notice)
     }
 }
 
@@ -352,7 +354,7 @@ internal fun HomeScreen(
             val showInputUnresponsive = state.phase == TaskPhase.WAITING_FOR_GAME &&
                 state.startupInputUnresponsive && state.game != GameState.MANUAL_LOGIN
             if (showDisplayDegraded) {
-                val degradedNotice = startupDisplayDegradedNoticeParts(device.honor, device.oplus)
+                val degradedNotice = startupDisplayDegradedNoticeParts(device.honor, device.oplus, vivo = device.vivo)
                     .map { tr(it) }
                     .joinToString("\n")
                 Notice(degradedNotice, tone = Tone.WARNING, icon = M7Icons.Warning)

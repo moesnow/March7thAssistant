@@ -258,3 +258,65 @@ def test_power_challenge_entry_continues_after_canceling_exit(sdk, monkeypatch, 
         assert power._start_challenge("拟造花萼（金）", "以太之蕾", 1) == (1, False)
     assert [command for command, _ in service.inputs].count("tap") == 2
     assert not service.sdk
+
+
+def test_virtual_sdk_login_form_fails_fast_without_input(sdk, monkeypatch):
+    controller, _, service = sdk
+    service.fault = "login"
+
+    def login_lines(_image):
+        service.now += 0.2
+        return [([[100, 80], [320, 80], [320, 110], [100, 110]], ("账号密码登录", 0.98))]
+
+    monkeypatch.setattr(ocr, "recognize_multi_lines", login_lines)
+
+    with pytest.raises(AdbError) as failed:
+        for _ in range(10):
+            controller.capture_frame(capture_deadline=service.now + 10)
+            service.now += 2.0
+
+    assert failed.value.code == "manual_action_required"
+    assert service.inputs == []
+    assert service.now < 12.0
+
+
+def test_virtual_sdk_auto_loading_survives_past_15s_and_resumes_game(sdk, monkeypatch):
+    controller, _, service = sdk
+    service.fault = "auto_loading"
+
+    def loading_lines(_image):
+        service.now += 0.2
+        if service.now >= 22.0 and service.sdk:
+            service.sdk = False
+            service.event("sdk_window_gone", activity=service.activity)
+            return []
+        return [([[150, 180], [350, 180], [350, 210], [150, 210]], ("自动登录中...", 0.99))]
+
+    monkeypatch.setattr(ocr, "recognize_multi_lines", loading_lines)
+
+    frame = False
+    for _ in range(20):
+        frame = controller.capture_frame(capture_deadline=service.now + 30)
+        if frame:
+            break
+        service.now += 2.0
+
+    assert frame and frame[0].size == (1280, 720)
+    assert not controller._sdk_window
+    assert service.inputs == []
+
+
+def test_virtual_sdk_unknown_static_fails_bounded_at_30s(sdk, monkeypatch):
+    controller, _, service = sdk
+    service.fault = "unknown"
+
+    monkeypatch.setattr(ocr, "recognize_multi_lines", lambda _img: [])
+
+    with pytest.raises(AdbError) as failed:
+        for _ in range(25):
+            controller.capture_frame(capture_deadline=service.now + 45)
+            service.now += 2.0
+
+    assert failed.value.code == "manual_action_required"
+    assert service.inputs == []
+    assert 29.0 <= service.now <= 36.0

@@ -125,6 +125,7 @@
     <string name="home_slow_start_display_notice">另外，请确认已关闭省电模式、护眼模式等任何会改变系统分辨率或画面的设置，避免后台识别不到画面。</string>
     <string name="home_slow_start_honor_notice">荣耀设备还请在手机系统设置中搜索并关闭「智能分辨率」。</string>
     <string name="home_slow_start_oplus_display_notice">OPPO / 一加 / 真我设备还请检查系统「游戏助手 / 游戏空间」对星铁的分辨率、超分、低功耗调节（或将游戏移出游戏空间），以及「显示与亮度 → 屏幕分辨率」是否开启了智能切换。</string>
+    <string name="home_slow_start_vivo_display_notice">vivo / iQOO 设备还请检查系统「游戏魔盒」中星铁的超分、游戏画质增强、低功耗/均衡帧率调节，以及系统护眼模式与省电模式。</string>
     <string name="home_slow_start_oplus_notice">OPPO / 一加 / 真我设备若一直停在进入界面点不动，请在开发者选项开启「禁止权限监控」（ColorOS 16.0.7 及以上改名为「禁用系统优化」，找不到时可临时切英文开启）并重启 Shizuku。</string>
     <string name="home_startup_unresponsive_notice">已多次点按游戏进入界面但仍无响应。可展开上方「游戏画面」确认是否有弹窗或停在标题页；如确认点不动，可先点「停止」按提示排查。</string>
     <string name="home_startup_unresponsive_miui_notice">小米 / Redmi 设备请确认已在开发者选项中开启「USB 调试（安全设置）」，开启后重启 Shizuku 再试。</string>
@@ -608,6 +609,8 @@
     <string name="error_app_clone_picker_advice">后台启动游戏时被系统的「选择要使用的应用」（应用分身）弹窗挡住。\n请先关闭《崩坏：星穹铁道》的应用分身，或在系统设置中确认默认打开方式后再重试。</string>
     <string name="error_app_background_frozen_title">小助手在后台被系统暂停</string>
     <string name="error_app_background_frozen_advice">启动游戏期间检测到小助手在后台被系统省电策略长时间冻结，未能在时限内继续识别画面。\n建议：\n1. 点下方按钮打开应用信息，把小助手电池策略设为「无限制」并允许后台高耗电。\n2. 启动游戏进入主界面前尽量保持小助手在前台。</string>
+    <string name="error_game_updating_title">游戏正在下载更新资源</string>
+    <string name="error_game_updating_advice">检测到《崩坏：星穹铁道》正在下载或校验更新资源，未能在启动时限内进入主界面。\n请先直接打开游戏等待资源更新完成，再回到小助手重新开始任务。</string>
     <string name="error_game_exited_advice">游戏在运行中意外退出了，可能是被系统清理了后台，也可能是游戏自身闪退。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们，再从小助手重新开始。\n如果反复出现：\n1. 运行期间不要从桌面直接点击游戏图标（可在小助手首页查看画面），也不要在最近任务里一键清理。\n2. 在手机系统设置里给游戏和小助手同时放开后台限制（如省电策略「无限制」、vivo「允许后台高耗电」、OPPO「允许后台活动」、荣耀「应用启动管理」关闭「自动管理」等），并允许自启动。</string>
     <string name="error_game_exited_primary_pull_advice">检测到游戏从后台虚拟屏切回手机主屏后跨屏重启，任务已停止。\n运行期间请不要从桌面或最近任务直接点击打开游戏，需要查看进度时可直接留在小助手首页看实时预览。需要反馈时，请先点「上报问题」再重试。</string>
     <string name="error_game_exited_low_memory_advice">系统因可用内存不足回收了游戏进程（低内存终止）。\n这通常不是后台权限未开启导致，建议先清理其他占内存较多的后台应用，或适当调低游戏内画质与渲染精度后再试。需要反馈时，请先点「上报问题」。</string>
@@ -628,6 +631,7 @@
     <string name="error_miui_security_settings_advice">小米 / Redmi 手机（MIUI / HyperOS）：\n1. 打开「设置 → 更多设置 → 开发者选项」。\n2. 开启「USB 调试（安全设置）」，按系统提示完成确认。\n3. 重新启动 Shizuku 服务，再回来点开始。</string>
     <string name="error_oplus_permission_monitoring_advice">OPPO / 一加 / 真我手机（ColorOS / realme UI）：\n1. 打开「设置 → 系统与更新 → 开发者选项」（旧版在「其他设置」里），拉到接近最底部开启「禁止权限监控」（若显示「权限监控」则关闭）。\n2. ColorOS 16.0.7 及以上找不到该项时：先找「禁用系统优化」；仍找不到就把系统语言临时切换为 English，在 Developer options 最底部（Autofill 上方）开启 Disable system optimization，弹窗点最下面的 Turn on anyway，再切回中文。\n3. 改完后到 Shizuku 停止并重新启动服务，再回来重试。</string>
     <string name="error_oplus_display_scale_advice">OPPO / 一加 / 真我手机（ColorOS / realme UI）排查建议：\n1. 先彻底退出《崩坏：星穹铁道》后台。\n2. 打开系统「游戏助手 / 游戏空间」，关闭《崩坏：星穹铁道》的低功耗降画质、超级分辨率（超分）、超级 HDR、游戏滤镜或自适应分辨率调节，或直接将游戏移出游戏空间（取消接管不会删除游戏数据）。\n3. 在「设置 → 显示与亮度 → 屏幕分辨率」关闭「智能切换」改为固定分辨率，同时关闭系统省电模式、护眼模式及环境色自适应。\n4. 返回小助手重新开始任务。</string>
+    <string name="error_vivo_display_scale_advice">vivo / iQOO 手机（OriginOS）排查建议：\n1. 先彻底退出《崩坏：星穹铁道》后台。\n2. 打开「游戏魔盒」，关闭星铁的超分、画质增强、低功耗/均衡模式或自定义渲染分辨率（或暂时将星铁移出游戏魔盒）。\n3. 关闭系统省电模式与护眼模式后，返回小助手重新开始任务。</string>
     <string name="error_oplus_game_start_timeout_advice">OPPO / 一加 / 真我手机（ColorOS / realme UI）常见原因有两类：\n• 画面缩放或模糊（从未自动点击）：先彻底退出游戏后台，在系统「游戏助手 / 游戏空间」关闭星铁的低功耗、超分、HDR、自适应分辨率等画面干预（或将游戏移出游戏空间），并关闭智能分辨率、省电与护眼模式。\n• 点击被拦截（多次点按仍停在进入界面）：打开开发者选项底部开启「禁止权限监控」（ColorOS 16.0.7+ 改名为「禁用系统优化」，找不到时可临时切英文开启 Disable system optimization 后切回中文），改完后重启 Shizuku。</string>
     <string name="error_display_scale_abnormal_title">游戏画面缩放或清晰度异常</string>
     <string name="error_display_scale_abnormal_advice">小助手已经看到「点击进入」界面，但后台画面存在模糊或缩放，导致按钮无法正常识别（即使强行进入，后续步骤也容易识别失败）。请先彻底退出游戏后台，关闭省电模式、护眼模式、智能分辨率以及游戏助手 / 游戏空间的降画质、超分或分辨率调节后再试。需要反馈时，请在重试前点「上报问题」。</string>

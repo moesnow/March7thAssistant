@@ -97,6 +97,7 @@ class HonorSmartResolutionTest {
             "login_network_error",
             "app_clone_picker",
             "app_background_frozen",
+            "game_updating",
         )
         for (code in skipCodes) {
             assertFalse(

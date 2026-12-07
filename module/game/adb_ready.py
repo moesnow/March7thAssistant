@@ -48,7 +48,7 @@ _TITLE_DEGRADED_FAIL_SECONDS = 45.0
 _TITLE_DEGRADED_ABSENCE_RESET_PROBES = 2
 _TITLE_DEGRADED_MIN_STD = 8.0
 _TITLE_DEGRADED_OCR_CONFIDENCE = 0.65
-_TITLE_DEGRADED_SCALES = (0.90, 0.925, 0.95, 0.975)
+_TITLE_DEGRADED_SCALES = (0.75, 0.80, 0.85, 0.90, 0.925, 0.95, 0.975, 1.05)
 # 登录网络异常/代理提示单按钮确认弹窗（如 1001_3）的有界恢复参数。
 _LOGIN_PROMPT_CROP = (200, 180, 1080, 560)
 _LOGIN_PROMPT_PROBE_INTERVAL = 3.5
@@ -67,6 +67,22 @@ _CLONE_PICKER_CROP = (240, 380, 1040, 700)
 _CLONE_PICKER_PROBE_INTERVAL = 8.0
 _CLONE_PICKER_FAIL_HITS = 2
 _CLONE_PICKER_HEADERS = ("选择要使用的应用", "選擇要使用的應用程式", "选择应用", "選擇應用程式")
+# 游戏资源下载/校验/解压进度条低频检测参数（避免误判画面缩放，并在超时时明确归因 game_updating）。
+_RESOURCE_UPDATE_CROP = (120, 540, 1160, 718)
+_RESOURCE_UPDATE_PROBE_INTERVAL = 5.0
+_RESOURCE_UPDATE_MIN_STD = 8.0
+_RESOURCE_UPDATE_STRONG_WORDS = (
+    "下载资源", "下載資源", "校验资源", "校驗資源", "解压资源", "解壓資源",
+    "更新资源", "更新資源", "downloadingresources", "verifyingresources",
+    "verifyingfiles", "extractingresources", "unpackingresources", "updatingresources",
+    "リソースをダウンロード", "リソースを確認", "리소스다운로드", "리소스확인",
+)
+_RESOURCE_UPDATE_WEAK_WORDS = (
+    "正在下载", "正在下載", "下载更新", "下載更新", "校验文件", "校驗檔案",
+    "checkingforupdates", "downloadingupdate", "backgrounddownloading",
+)
+_RESOURCE_PERCENT_RE = re.compile(r"\d{1,3}(?:\.\d+)?%")
+_RESOURCE_SPEED_RE = re.compile(r"(?i)\d+(?:\.\d+)?(?:kb|mb|gb)(?:/s)?")
 # 启动等待全量界面扫描节流间隔（每帧仍先做极轻量 main / 标题检测）。
 _FULL_SCREEN_SCAN_INTERVAL = 4.0
 # 进程后台冻结监测与解冻有界抢救参数。
@@ -318,14 +334,20 @@ def _extract_display_clues(evidence):
             pass
     settings = evidence.get("display_settings")
     if isinstance(settings, dict):
-        if settings.get("low_power") == "1" or settings.get("oplus_power_save") == "1":
+        if (settings.get("low_power") == "1"
+                or settings.get("oplus_power_save") == "1"
+                or settings.get("vivo_power_save") in ("2", "3", "1")):
             clues["power_save_mode"] = True
         if any(settings.get(key) == "1" for key in (
             "night_display", "coloros_eyeprotect", "eyeprotect", "oplus_eyeprotect",
+            "honor_eyeprotect", "vivo_eyeprotect", "samsung_eyeprotect",
         )):
             clues["eye_protect"] = True
-        if settings.get("low_resolution_switch") == "1":
+        if settings.get("low_resolution_switch") == "1" or settings.get("honor_rog_feature") == "1":
             clues["low_resolution_switch"] = True
+    small_bounds = evidence.get("small_window_bounds")
+    if isinstance(small_bounds, str) and small_bounds:
+        clues["small_window_bounds"] = small_bounds
     return clues
 
 
@@ -627,6 +649,94 @@ class _AppClonePickerWatch:
         return True
 
 
+def _detect_resource_updating(image):
+    """低频识别底部资源下载/校验/解压进度条，避免误触发画面缩放异常并在超时时明确归因。"""
+    from module.ocr import ocr
+
+    crop_pil = image.crop(_RESOURCE_UPDATE_CROP)
+    gray = cv2.cvtColor(np.asarray(crop_pil), cv2.COLOR_RGB2GRAY)
+    if float(gray.std()) < _RESOURCE_UPDATE_MIN_STD:
+        return None
+    try:
+        lines = ocr.recognize_multi_lines(crop_pil) or ()
+    except RunStopRequested:
+        raise
+    except Exception as error:
+        log.debug(f"ADB 资源更新检测 OCR 不可用：{error}")
+        return None
+    if not isinstance(lines, (list, tuple)):
+        return None
+    parts = []
+    for item in lines:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        rec = item[1]
+        if not isinstance(rec, (list, tuple)) or len(rec) < 2:
+            continue
+        text, confidence = rec[0], rec[1]
+        try:
+            if float(confidence) < 0.60:
+                continue
+        except (TypeError, ValueError):
+            continue
+        token = "".join(str(text).split()).lower()
+        if token:
+            parts.append(token)
+    if not parts:
+        return None
+    joined = "".join(parts)
+    percent_match = _RESOURCE_PERCENT_RE.search(joined)
+    speed_match = _RESOURCE_SPEED_RE.search(joined)
+    strong = next((word for word in _RESOURCE_UPDATE_STRONG_WORDS if word in joined), None)
+    if strong is None:
+        weak = next((word for word in _RESOURCE_UPDATE_WEAK_WORDS if word in joined), None)
+        if weak is None or (percent_match is None and speed_match is None):
+            return None
+        keyword = weak
+    else:
+        keyword = strong
+    return {
+        "keyword": keyword,
+        "progress": percent_match.group(0) if percent_match else None,
+    }
+
+
+class _ResourceUpdateWatch:
+    """跟踪启动阶段资源下载/校验状态，屏蔽画面缩放误报并在超时时返回 game_updating。"""
+
+    def __init__(self):
+        self.hits = 0
+        self.last_detected = False
+        self.last_progress = None
+        self.next_probe = 0.0
+        self.next_log_at = 0.0
+
+    def reset(self):
+        self.hits = 0
+        self.last_detected = False
+        self.last_progress = None
+
+    def observe(self, image, now):
+        if now < self.next_probe:
+            return self.last_detected
+        self.next_probe = now + _RESOURCE_UPDATE_PROBE_INTERVAL
+        info = _detect_resource_updating(image)
+        if info is None:
+            self.last_detected = False
+            return False
+        self.hits += 1
+        self.last_detected = True
+        self.last_progress = info.get("progress")
+        if self.hits == 1 or now >= self.next_log_at:
+            self.next_log_at = now + 30.0
+            progress_text = f"（进度 {self.last_progress}）" if self.last_progress else ""
+            log.info(f"检测到游戏正在下载或校验更新资源{progress_text}，继续等待更新完成")
+        return True
+
+    def timed_out_updating(self):
+        return self.last_detected or self.hits >= 2
+
+
 def _is_black_frame(image):
     """快速判断整帧是否纯黑/近黑，避免在黑屏过渡帧上空跑模板匹配和 OCR。"""
     getextrema = getattr(image, "getextrema", None)
@@ -846,6 +956,7 @@ def wait_for_game(
     render_watch = _TitleRenderWatch()
     login_prompt_watch = _LoginErrorPromptWatch()
     clone_picker_watch = _AppClonePickerWatch()
+    resource_watch = _ResourceUpdateWatch()
     next_enter = 0.0
     next_recovery = 0.0
     next_full_screen_scan = 0.0
@@ -899,6 +1010,7 @@ def wait_for_game(
                     if point is not None:
                         render_watch.reset()
                         clone_picker_watch.reset()
+                        resource_watch.reset()
                         if cloud:
                             cloud.game_frame_seen()
                             deadline = cloud.deadline
@@ -929,13 +1041,18 @@ def wait_for_game(
                             enter_watch.reset()
                             render_watch.reset()
                             clone_picker_watch.reset()
+                            resource_watch.reset()
                         else:
                             if enter_watch.taps == 0 and now >= next_enter:
-                                if not render_watch.observe(image, templates, now, controller, deadline):
+                                if resource_watch.observe(image, now):
+                                    render_watch.reset()
+                                    clone_picker_watch.reset()
+                                elif not render_watch.observe(image, templates, now, controller, deadline):
                                     clone_picker_watch.observe(image, now)
                             elif enter_watch.taps > 0:
                                 render_watch.reset()
                                 clone_picker_watch.reset()
+                                resource_watch.reset()
                             if recover is not None and max(next_enter, next_recovery) <= time.monotonic() < deadline:
                                 with limit_input_deadline(deadline):
                                     recover()
@@ -984,6 +1101,8 @@ def wait_for_game(
         raise enter_watch.error()
     if render_watch.timed_out_degraded():
         raise render_watch.error()
+    if resource_watch.timed_out_updating():
+        raise AdbError("game_updating", tr("游戏正在下载或校验更新资源，未能在时限内进入主界面，请待游戏更新完成后重试"))
     if freeze_tracker is not None and freeze_tracker.is_severe_background_freeze(effective_budget):
         log.warning(f"ADB 启动超时归因为后台进程冻结：{freeze_tracker.summary()}")
         raise AdbError(
