@@ -94,8 +94,12 @@ def parse_args():
     agent.add_argument(
         '--json',
         action='store_true',
-        help='以 JSON 输出结果（用于 --list、--list-workflows、--follow、--control 与任务运行）'
+        help='以 JSON 输出结果（用于 --list、--list-workflows、--follow、--control、--report 与任务运行）'
     )
+    agent.add_argument('--report', nargs='?', const='latest', metavar='RUN_ID',
+                       help='上报一次已结束的运行（省略 RUN_ID 或用 latest 选择最近一次，无需管理员权限）')
+    agent.add_argument('--report-note', default='', metavar='TEXT', help='上报问题时的补充说明')
+    agent.add_argument('--report-no-frames', action='store_true', help='上报问题时不附截图')
     agent.add_argument(
         '--non-interactive',
         action='store_true',
@@ -220,6 +224,11 @@ def parse_args():
         sys.exit(0)
 
     # 查询类命令：无需管理员权限，不运行任务
+    if args.report is not None:
+        from utils.cli_entry import report_command
+        sys.exit(report_command(args.report, note=args.report_note,
+                                include_frames=not args.report_no_frames, json_output=args.json))
+
     if args.status:
         from utils.cli_entry import print_status
         sys.exit(print_status())

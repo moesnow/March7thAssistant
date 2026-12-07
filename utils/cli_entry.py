@@ -83,6 +83,56 @@ def read_version() -> str:
         return "unknown"
 
 
+def report_command(run_id="latest", *, note="", include_frames=True, json_output=False, out=None):
+    """上报已有运行，不提权、不占用任务锁、不生成新的运行记录。"""
+    from contextlib import redirect_stdout
+    from math import ceil
+    from utils import issue_report
+
+    out = out or sys.stdout
+    try:
+        # 配置、OCR 等组件的输出不能混进唯一一行 JSON 结果。
+        with redirect_stdout(sys.stderr):
+            draft = issue_report.prepare(run_id)
+            result = issue_report.submit(draft, include_frames=include_frames, note=note)
+    except issue_report.ReportProblem as exc:
+        if json_output:
+            _print_json(out, {"ok": False, "error": exc.kind, "retry_after": exc.retry_after, "detail": exc.detail})
+        else:
+            messages = {
+                "network": "没连上服务器，检查网络后再试。也可以在「设置 → 数据与备份」导出排查包发到群里。",
+                "busy": "请求太频繁了，过一分钟再试。",
+                "clock": "电脑时间不准，打开系统设置里的「自动设置时间」后再试。",
+                "closed": "上报通道暂时关闭了，请先导出排查包发到群里。",
+                "identity": "上报身份校验没通过，请先导出排查包发到群里。",
+                "running": "这次运行还没结束，结束后再上报。",
+                "missing": "找不到这次运行的记录。",
+                "other": f"上报失败（{exc.detail}），稍后再试。也可以先导出排查包发到群里。",
+            }
+            if exc.kind == "limit":
+                if exc.retry_after is None:
+                    message = "上报次数到上限了，晚点再试。"
+                else:
+                    wait = (f"约 {max(1, ceil(exc.retry_after / 60))} 分钟" if exc.retry_after < 3600 else
+                            f"约 {ceil(exc.retry_after / 3600)} 小时")
+                    message = f"上报次数到上限了，{wait}后再试。"
+            else:
+                message = messages[exc.kind]
+            out.write(message + "\n")
+        return EXIT_FAILED
+    if json_output:
+        _print_json(out, {"ok": True, "code": result.code, "report_id": result.report_id,
+                          "run_id": draft.run_id, "frames_skipped": result.frames_skipped, "already": result.already})
+    else:
+        if result.already:
+            out.write(f"这次运行之前已经上报过，诊断编号 {result.code}。\n")
+        else:
+            out.write(f"已上报，诊断编号 {result.code}。把编号发到 QQ 群或 GitHub Issues，再说一句遇到了什么。\n")
+        if result.frames_skipped:
+            out.write("这次只需要日志和电脑信息，截图没有上传。\n")
+    return EXIT_OK
+
+
 # ---------- 状态 ----------
 
 def _brief(record) -> dict:
