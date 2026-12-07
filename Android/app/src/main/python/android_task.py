@@ -341,9 +341,13 @@ def _report_device_disconnect(bridge, error):
 class _AppSession:
     # 覆盖设备端善后进程首次冷启动就绪（3s）+ 静音执行（5s）与余量，避免服务端未返回前客户端先拆连接。
     _AUDIO_TIMEOUT = 10
+    # 设备端偶尔卡顿几秒才回包（实测有约 8.5 秒才写回取帧响应的），过了请求时限再多等这么久，
+    # 不要 4 秒一到就拆连接、中断整轮任务。收尾时不再多等。
+    _LATE_REPLY_GRACE = 8.0
 
     def __init__(self, client, bridge):
         self.client = client
+        client.late_reply_grace = self._LATE_REPLY_GRACE
         self.bridge = bridge
         self._muted_package = None
         self._disconnect_reported = False
@@ -706,6 +710,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         try:
             if session is not None:
                 session.cleaning = True
+                # 收尾只尽力而为，设备端没回应就按原时限放弃。
+                session.client.late_reply_grace = 0.0
                 if keep_awake_enabled and not session.client.closed:
                     try:
                         session.client.request("keep_awake", on=False, timeout=2)

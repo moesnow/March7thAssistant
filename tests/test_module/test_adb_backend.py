@@ -1617,6 +1617,97 @@ def test_service_client_recv_timeout_reports_dual_clock_timing(monkeypatch):
         peer_sock.close()
 
 
+def _reply_late(sock, *, prefix_delay, rest_delay):
+    """读一个请求，按给定的延迟分两段写回：先 8 字节长度前缀，再头和负载。"""
+    import time
+
+    with sock.makefile("rb") as reader:
+        header_len, _ = struct.unpack(">II", reader.read(8))
+        request = json.loads(reader.read(header_len))
+    header = json.dumps({"id": request["id"], "ok": True}).encode()
+    payload = b"frame"
+    time.sleep(prefix_delay)
+    sock.sendall(struct.pack(">II", len(header), len(payload)))
+    time.sleep(rest_delay)
+    sock.sendall(header + payload)
+
+
+def _bare_service_client(sock, grace):
+    client = object.__new__(transport.ServiceClient)
+    client._id = 0
+    client._disconnect_reason = None
+    client._socket = sock
+    client.late_reply_grace = grace
+    return client
+
+
+@pytest.mark.parametrize("prefix_delay, rest_delay", [(0.5, 0.0), (0.0, 0.5)])
+def test_service_client_reads_a_late_reply_within_the_grace(monkeypatch, prefix_delay, rest_delay):
+    import socket
+
+    client_sock, service_sock = socket.socketpair()
+    warnings = []
+    monkeypatch.setattr(transport.log, "warning", warnings.append)
+    responder = Thread(target=_reply_late, args=(service_sock,),
+                       kwargs={"prefix_delay": prefix_delay, "rest_delay": rest_delay}, daemon=True)
+    try:
+        responder.start()
+        # 整个回包或回了一半之后，过了 0.2 秒的时限才到：同一个请求接着读完，不拆连接、不重发。
+        client = _bare_service_client(client_sock, grace=3.0)
+        header, payload = client.request("frame", timeout=0.2)
+        assert header["ok"] is True
+        assert payload == b"frame"
+        assert not client.closed
+        assert len(warnings) == 1
+        assert "frame 超过时限才回包" in warnings[0]
+        assert "timeout=0.2s+3.0s" in warnings[0]
+    finally:
+        responder.join(timeout=3)
+        client_sock.close()
+        service_sock.close()
+
+
+def test_service_client_gives_up_when_the_grace_runs_out():
+    import socket
+    import time
+
+    client_sock, service_sock = socket.socketpair()
+    try:
+        client = _bare_service_client(client_sock, grace=0.3)
+        started = time.monotonic()
+        with pytest.raises(transport.AdbError) as raised:
+            client.request("events", timeout=0.1)
+        elapsed = time.monotonic() - started
+        assert raised.value.code == "disconnected"
+        message = str(raised.value)
+        assert "events/receive" in message
+        assert "timeout=0.1s+0.3s" in message
+        assert client.closed
+        # 多等的时间有上限。
+        assert 0.3 <= elapsed < 2.5
+    finally:
+        client_sock.close()
+        service_sock.close()
+
+
+def test_service_client_does_not_wait_past_the_deadline_by_default(monkeypatch):
+    import socket
+
+    client_sock, service_sock = socket.socketpair()
+    try:
+        client = object.__new__(transport.ServiceClient)
+        client._id = 0
+        client._disconnect_reason = None
+        client._socket = client_sock
+        assert client.late_reply_grace == 0
+        with pytest.raises(transport.AdbError) as raised:
+            client.request("events", timeout=0.1)
+        assert "timeout=0.1s," in str(raised.value)
+    finally:
+        client_sock.close()
+        service_sock.close()
+
+
 def test_capture_virtual_discards_stale_frame_after_overdue_freeze(adb, s1, monkeypatch):
     controller, _ = adb
     controller.start_game_process()

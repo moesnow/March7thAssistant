@@ -320,6 +320,10 @@ def _probe_environment(adb: Adb, config) -> AdbEnvironment:
 class ServiceClient:
     """一条串行的 S1 连接。事件走 events 命令，避免服务端推送堵塞。"""
 
+    # 回包过了请求时限后还肯多等的秒数，默认不等。设备端偶尔卡顿几秒才回，多等一会儿比拆掉整条连接划算。
+    # 只接着读同一个请求的回包、不重发，点按这类可能已经生效的操作不会做两次；已收到的半截回包也接着读完。
+    late_reply_grace = 0.0
+
     def __init__(self, port: int, token: str):
         self._id = 0
         self._disconnect_reason: str | None = None
@@ -373,25 +377,27 @@ class ServiceClient:
         mono_start = time.monotonic()
         wall_start = time.time()
         deadline = mono_start + timeout
+        grace = max(0.0, self.late_reply_grace)
+        read_deadline = deadline + grace
         phase = "send"
         drained_after_deadline = False
         try:
             self._socket.settimeout(timeout)
             self._socket.sendall(struct.pack(">II", len(message), 0) + message)
             phase = "receive"
-            prefix, drained = self._read(8, deadline)
+            prefix, drained = self._read(8, read_deadline)
             drained_after_deadline |= drained
             header_size, payload_size = struct.unpack(">II", prefix)
             if not 0 < header_size <= 1 << 20 or payload_size > 64 << 20:
                 raise ValueError("invalid message size")
-            header_bytes, drained = self._read(header_size, deadline)
+            header_bytes, drained = self._read(header_size, read_deadline)
             drained_after_deadline |= drained
             header = json.loads(header_bytes)
             if not isinstance(header, dict) or header.get("id") != self._id or type(header.get("ok")) is not bool:
                 raise ValueError("invalid response")
             if not header["ok"] and not isinstance(header.get("error"), dict):
                 raise ValueError("invalid error response")
-            payload, drained = self._read(payload_size, deadline)
+            payload, drained = self._read(payload_size, read_deadline)
             drained_after_deadline |= drained
         except (OSError, EOFError) as error:
             self.close()
@@ -399,7 +405,8 @@ class ServiceClient:
             if isinstance(error, TimeoutError):
                 mono_elapsed = max(0.0, time.monotonic() - mono_start)
                 wall_elapsed = max(0.0, time.time() - wall_start)
-                timing = f"timeout={timeout:.1f}s, mono={mono_elapsed:.1f}s, wall={wall_elapsed:.1f}s"
+                budget = f"timeout={timeout:.1f}s+{grace:.1f}s" if grace else f"timeout={timeout:.1f}s"
+                timing = f"{budget}, mono={mono_elapsed:.1f}s, wall={wall_elapsed:.1f}s"
                 detail = f"{detail} ({timing})" if detail else timing
             reason = f"{type(error).__name__}: {detail}" if detail else type(error).__name__
             summary = f"{cmd}/{phase}, {reason}"
@@ -419,6 +426,14 @@ class ServiceClient:
                 f"ADB 设备端请求 {cmd} 在超期停顿后读回已到达的响应 "
                 f"(timeout={timeout:.1f}s, mono={mono_elapsed:.1f}s, wall={wall_elapsed:.1f}s)"
             )
+        elif grace:
+            mono_elapsed = max(0.0, time.monotonic() - mono_start)
+            if mono_elapsed > timeout:
+                wall_elapsed = max(0.0, time.time() - wall_start)
+                log.warning(
+                    f"ADB 设备端请求 {cmd} 超过时限才回包，已多等读完 "
+                    f"(timeout={timeout:.1f}s+{grace:.1f}s, mono={mono_elapsed:.1f}s, wall={wall_elapsed:.1f}s)"
+                )
 
         if not header["ok"]:
             error = header.get("error") or {}

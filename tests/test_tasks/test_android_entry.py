@@ -1556,6 +1556,24 @@ def test_cleanup_closes_the_cloud_app_even_after_stop(entry, device, monkeypatch
     controller.close.assert_not_called()
 
 
+def test_session_waits_for_late_replies_during_the_task_but_not_in_cleanup(entry, device, monkeypatch):
+    client = module.game.adb_transport.ServiceClient.return_value
+    controller = module.game.get_game_controller.return_value
+    graces = []
+
+    def run_task(**_):
+        graces.append(("task", client.late_reply_grace))
+        return True
+
+    controller.finish_run.side_effect = lambda *, graceful: graces.append(("cleanup", client.late_reply_grace))
+    monkeypatch.setattr(rewards, "run_daily_training", run_task)
+
+    assert start(entry, "DAILY", Bridge()) == "success"
+    # 运行中设备端晚几秒回包也接着等，收尾只按原时限尽力而为。
+    assert graces == [("task", entry._AppSession._LATE_REPLY_GRACE), ("cleanup", 0.0)]
+    assert entry._AppSession._LATE_REPLY_GRACE >= 8
+
+
 
 def test_task_log_hides_uid_before_it_reaches_the_app(entry):
     bridge = Bridge()
