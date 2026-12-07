@@ -1,3 +1,5 @@
+import time
+
 from module.automation import auto
 from module.logger import log
 from .receipt import RewardError, close_item_reward, confirm_item_reward
@@ -10,6 +12,8 @@ SUPPORT = (0.50, 0.05, 0.50, 0.72)
 TAB = (0.38, 0.03, 0.25, 0.10)
 # 素材尺寸与游戏内实际渲染尺寸会因窗口分辨率、UI 缩放而不一致，单尺度匹配会直接漏掉礼盒。
 GIFT_SCALES = (0.7, 1.5)
+# 支援礼盒到账是「支援奖励」面板，普通奖励是「获得物品」弹窗。
+REWARD_TITLES = ("支援奖励", "获得物品")
 
 
 class Assist(RewardTemplate):
@@ -26,9 +30,11 @@ class Assist(RewardTemplate):
             return False
         if not auto.click_element_with_pos(gift):
             raise RewardError("支援礼盒无法点击")
-        confirm_item_reward("支援礼盒")
-        close_item_reward()
-        log.info("已领取支援礼盒")
+        confirm_item_reward("支援礼盒", titles=REWARD_TITLES)
+        if not close_item_reward(warn=False):
+            # 「支援奖励」面板没有关闭按钮，按 ESC 收起后回到漫游签证页。
+            auto.press_key("esc")
+            time.sleep(0.6)
         return True
 
     @staticmethod

@@ -1,6 +1,8 @@
 from unittest.mock import Mock
 
-from tasks.reward import assist, srpass
+import pytest
+
+from tasks.reward import assist, receipt, srpass
 
 
 BUTTON = ((10, 20), (30, 40))
@@ -60,11 +62,10 @@ def test_pc_assist_finds_the_gift_after_switching_to_the_character_tab(monkeypat
         return True
 
     auto = Mock(find_element=Mock(side_effect=find), click_element=Mock(side_effect=click))
-    confirm, close, info = Mock(), Mock(), Mock()
+    confirm, close = Mock(), Mock(return_value=True)
     monkeypatch.setattr(assist, "auto", auto)
     monkeypatch.setattr(assist, "confirm_item_reward", confirm)
     monkeypatch.setattr(assist, "close_item_reward", close)
-    monkeypatch.setattr(assist.log, "info", info)
 
     assert assist.Assist("支援礼盒", True, "visa").run()
 
@@ -72,9 +73,9 @@ def test_pc_assist_finds_the_gift_after_switching_to_the_character_tab(monkeypat
     auto.find_element.assert_any_call(assist.GIFT, "image", 0.9, crop=assist.SUPPORT,
                                       scale_range=assist.GIFT_SCALES, max_retries=3, retry_delay=0.3)
     auto.click_element_with_pos.assert_called_once_with(BUTTON)
-    confirm.assert_called_once_with("支援礼盒")
-    close.assert_called_once_with()
-    info.assert_called_once_with("已领取支援礼盒")
+    confirm.assert_called_once_with("支援礼盒", titles=assist.REWARD_TITLES)
+    close.assert_called_once_with(warn=False)
+    auto.press_key.assert_not_called()
 
 
 def test_pc_assist_reports_no_gift_without_claiming(monkeypatch):
@@ -91,3 +92,33 @@ def test_pc_assist_reports_no_gift_without_claiming(monkeypatch):
     auto.click_element_with_pos.assert_not_called()
     confirm.assert_not_called()
     info.assert_called_once_with("暂无支援礼盒")
+
+
+
+def test_pc_assist_closes_the_support_panel_with_esc_when_there_is_no_close_button(monkeypatch):
+    """「支援奖励」面板没有 ✕，关闭失败时要按 ESC 收起。"""
+    auto = Mock(find_element=Mock(return_value=BUTTON))
+    confirm, close = Mock(), Mock(return_value=False)
+    sleep = Mock()
+    monkeypatch.setattr(assist, "auto", auto)
+    monkeypatch.setattr(assist, "confirm_item_reward", confirm)
+    monkeypatch.setattr(assist, "close_item_reward", close)
+    monkeypatch.setattr(assist.time, "sleep", sleep)
+
+    assert assist.Assist("支援礼盒", True, "visa").run()
+
+    auto.press_key.assert_called_once_with("esc")
+    sleep.assert_called_once()
+
+
+def test_receipt_confirmation_accepts_the_support_reward_title(monkeypatch):
+    """支援礼盒的到账面板标题是「支援奖励」，不是「获得物品」。"""
+    auto = Mock()
+    auto.find_element.return_value = None
+    monkeypatch.setattr(receipt, "auto", auto)
+
+    with pytest.raises(receipt.RewardError, match="支援奖励/获得物品"):
+        receipt.confirm_item_reward("支援礼盒", titles=("支援奖励", "获得物品"))
+
+    auto.find_element.assert_called_once_with(("支援奖励", "获得物品"), "text",
+                                              crop=receipt.ITEM_POPUP, max_retries=10, retry_delay=0.3)
