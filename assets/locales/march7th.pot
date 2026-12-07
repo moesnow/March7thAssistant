@@ -9905,10 +9905,6 @@ msgstr ""
 msgid "打开常见问题"
 msgstr ""
 
-#: app/help/side.py:265
-msgid "QQ 群"
-msgstr ""
-
 #: module/channel_catalog.py:37
 msgid "启用 Windows 通知"
 msgstr ""
@@ -13486,20 +13482,20 @@ msgstr ""
 msgid "找不到这次运行的记录，可能已经被清理了。"
 msgstr ""
 
-#: app/run/report.py:58
-msgid "整理日志和截图时出错（{reason}），可以先导出排查包发到群里。"
-msgstr ""
-
 #: app/run/report.py:60
-msgid "没连上服务器，检查网络后再试。也可以先导出排查包发到群里。"
+msgid "整理日志和截图时出错（{reason}），可以先导出排查包，上传到 GitHub Issues。"
 msgstr ""
 
-#: app/run/report.py:63
-msgid "上报次数到上限了，{wait}后再试。也可以先导出排查包发到群里。"
+#: app/run/report.py:62
+msgid "没连上服务器，检查网络后再试。也可以先导出排查包，上传到 GitHub Issues。"
 msgstr ""
 
-#: app/run/report.py:64
-msgid "上报次数到上限了，晚点再试。也可以先导出排查包发到群里。"
+#: app/run/report.py:65
+msgid "上报次数到上限了，{wait}后再试。也可以先导出排查包，上传到 GitHub Issues。"
+msgstr ""
+
+#: app/run/report.py:66
+msgid "上报次数到上限了，晚点再试。也可以先导出排查包，上传到 GitHub Issues。"
 msgstr ""
 
 #: app/run/report.py:66
@@ -13510,16 +13506,16 @@ msgstr ""
 msgid "电脑时间不准，打开系统设置里的「自动设置时间」后再试。"
 msgstr ""
 
-#: app/run/report.py:70
-msgid "上报通道暂时关闭了，请先导出排查包发到群里。"
-msgstr ""
-
 #: app/run/report.py:72
-msgid "上报身份校验没通过，请先导出排查包发到群里。"
+msgid "上报通道暂时关闭了，请先导出排查包，上传到 GitHub Issues。"
 msgstr ""
 
-#: app/run/report.py:73
-msgid "上报失败（{reason}），稍后再试。也可以先导出排查包发到群里。"
+#: app/run/report.py:74
+msgid "上报身份校验没通过，请先导出排查包，上传到 GitHub Issues。"
+msgstr ""
+
+#: app/run/report.py:75
+msgid "上报失败（{reason}），稍后再试。也可以先导出排查包，上传到 GitHub Issues。"
 msgstr ""
 
 #: app/run/report.py:93
@@ -13598,8 +13594,8 @@ msgstr ""
 msgid "诊断编号"
 msgstr ""
 
-#: app/run/report.py:489
-msgid "把编号发到 QQ 群或 GitHub Issues，再说一句遇到了什么，我们就能找到这次的记录。"
+#: app/run/report.py:491
+msgid "如需反馈，带上这个编号，我们就能找到这次的记录。"
 msgstr ""
 
 #: app/run/report.py:491
@@ -13614,8 +13610,8 @@ msgstr ""
 msgid "上报问题"
 msgstr ""
 
-#: app/run/report.py:539
-msgid "把这次运行的日志、电脑信息和出错时的游戏画面发给开发者，换一个诊断编号发到群里。"
+#: app/run/report.py:541
+msgid "把这次运行的日志、电脑信息和出错时的游戏画面发给开发者，不用再截图日志。"
 msgstr ""
 
 #: app/run/report.py:544
@@ -13652,10 +13648,6 @@ msgid ""
 " 30 天。"
 msgstr ""
 
-#: app/run/report.py:594
-msgid "打开 QQ 群"
-msgstr ""
-
 #: app/run/report.py:644
 msgid "正在上报…"
 msgstr ""
@@ -13688,8 +13680,8 @@ msgstr ""
 msgid "把这次运行的日志和出错画面发给开发者"
 msgstr ""
 
-#: app/help/side.py:263
-msgid "换个说法搜索，或上报问题后带着编号去 QQ 群提问"
+#: app/help/side.py:262
+msgid "换个说法搜索，或者直接上报问题"
 msgstr ""
 
 #: app/run/report.py:58

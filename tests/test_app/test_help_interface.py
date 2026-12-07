@@ -179,7 +179,7 @@ def test_search_hit_and_clickable_empty_suggestions(reader, qtbot):
     qtbot.waitUntil(lambda: bool(results.rows) and not results.empty.isVisible())
 
 
-def test_support_card_links_remain_clickable_in_each_language(reader):
+def test_support_card_report_link_remains_clickable_in_each_language(reader):
     from module.localization.languages import LANGS
 
     card = reader.supportCard
@@ -188,9 +188,8 @@ def test_support_card_links_remain_clickable_in_each_language(reader):
         card.retranslate()
         document = QTextDocument()
         document.setHtml(card.bodyLabel.text())
-        for label, destination in (("上报问题", "report"), ("QQ 群", "qq")):
-            cursor = document.find(localization.tr(label))
-            assert not cursor.isNull() and cursor.charFormat().anchorHref() == destination, (language, label)
+        cursor = document.find(localization.tr("上报问题"))
+        assert not cursor.isNull() and cursor.charFormat().anchorHref() == "report", language
 
 
 def test_changelog_badge_clears_when_opened(reader, qtbot, monkeypatch):

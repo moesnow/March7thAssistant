@@ -100,14 +100,14 @@ def report_command(run_id="latest", *, note="", include_frames=True, json_output
             _print_json(out, {"ok": False, "error": exc.kind, "retry_after": exc.retry_after, "detail": exc.detail})
         else:
             messages = {
-                "network": "没连上服务器，检查网络后再试。也可以在「设置 → 数据与备份」导出排查包发到群里。",
+                "network": "没连上服务器，检查网络后再试。也可以在「设置 → 数据与备份」导出排查包，上传到 GitHub Issues。",
                 "busy": "请求太频繁了，过一分钟再试。",
                 "clock": "电脑时间不准，打开系统设置里的「自动设置时间」后再试。",
-                "closed": "上报通道暂时关闭了，请先导出排查包发到群里。",
-                "identity": "上报身份校验没通过，请先导出排查包发到群里。",
+                "closed": "上报通道暂时关闭了，请先导出排查包，上传到 GitHub Issues。",
+                "identity": "上报身份校验没通过，请先导出排查包，上传到 GitHub Issues。",
                 "running": "这次运行还没结束，结束后再上报。",
                 "missing": "找不到这次运行的记录。",
-                "other": f"上报失败（{exc.detail}），稍后再试。也可以先导出排查包发到群里。",
+                "other": f"上报失败（{exc.detail}），稍后再试。也可以先导出排查包，上传到 GitHub Issues。",
             }
             if exc.kind == "limit":
                 if exc.retry_after is None:
@@ -127,7 +127,7 @@ def report_command(run_id="latest", *, note="", include_frames=True, json_output
         if result.already:
             out.write(f"这次运行之前已经上报过，诊断编号 {result.code}。\n")
         else:
-            out.write(f"已上报，诊断编号 {result.code}。把编号发到 QQ 群或 GitHub Issues，再说一句遇到了什么。\n")
+            out.write(f"已上报，诊断编号 {result.code}。如需反馈，带上这个编号。\n")
         if result.frames_skipped:
             out.write("这次只需要日志和电脑信息，截图没有上传。\n")
     return EXIT_OK

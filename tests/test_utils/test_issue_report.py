@@ -563,7 +563,7 @@ def test_cli_success(monkeypatch, already, skipped, json_output):
         assert json.loads(out.getvalue()) == {"ok": True, "code": "A7K3-F9QX", "report_id": "A7K3F9QX", "run_id": RID,
                                              "frames_skipped": skipped, "already": already}
     else:
-        assert ("之前已经上报过" if already else "把编号发到 QQ 群或 GitHub Issues") in out.getvalue()
+        assert ("之前已经上报过" if already else "如需反馈，带上这个编号") in out.getvalue()
         if skipped:
             assert "截图没有上传" in out.getvalue()
 

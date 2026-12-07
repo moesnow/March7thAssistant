@@ -57,22 +57,22 @@ def problem_text(problem, *, preparing=False):
     if kind == "busy" and detail == "local":
         return tr("正在整理或上传另一份报告，等它完成后再试。")
     if preparing:
-        return tr("整理日志和截图时出错（{reason}），可以先导出排查包发到群里。").format(reason=detail or kind)
+        return tr("整理日志和截图时出错（{reason}），可以先导出排查包，上传到 GitHub Issues。").format(reason=detail or kind)
     if kind == "network":
-        return tr("没连上服务器，检查网络后再试。也可以先导出排查包发到群里。")
+        return tr("没连上服务器，检查网络后再试。也可以先导出排查包，上传到 GitHub Issues。")
     if kind == "limit":
         wait = wait_text(getattr(problem, "retry_after", None))
-        return (tr("上报次数到上限了，{wait}后再试。也可以先导出排查包发到群里。").format(wait=wait) if wait else
-                tr("上报次数到上限了，晚点再试。也可以先导出排查包发到群里。"))
+        return (tr("上报次数到上限了，{wait}后再试。也可以先导出排查包，上传到 GitHub Issues。").format(wait=wait) if wait else
+                tr("上报次数到上限了，晚点再试。也可以先导出排查包，上传到 GitHub Issues。"))
     if kind == "busy":
         return tr("点得太快了，过一分钟再试。")
     if kind == "clock":
         return tr("电脑时间不准，打开系统设置里的「自动设置时间」后再试。")
     if kind == "closed":
-        return tr("上报通道暂时关闭了，请先导出排查包发到群里。")
+        return tr("上报通道暂时关闭了，请先导出排查包，上传到 GitHub Issues。")
     if kind == "identity":
-        return tr("上报身份校验没通过，请先导出排查包发到群里。")
-    return tr("上报失败（{reason}），稍后再试。也可以先导出排查包发到群里。").format(reason=detail or kind)
+        return tr("上报身份校验没通过，请先导出排查包，上传到 GitHub Issues。")
+    return tr("上报失败（{reason}），稍后再试。也可以先导出排查包，上传到 GitHub Issues。").format(reason=detail or kind)
 
 
 def environment_text(environment):
@@ -488,7 +488,7 @@ class _SuccessPanel(QWidget):
         self.codeLabel.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.copyButton = PushButton(FIF.COPY, tr("复制编号"), self)
         self.copyButton.clicked.connect(self.copyClicked)
-        self.hintLabel = BodyLabel(tr("把编号发到 QQ 群或 GitHub Issues，再说一句遇到了什么，我们就能找到这次的记录。"), self)
+        self.hintLabel = BodyLabel(tr("如需反馈，带上这个编号，我们就能找到这次的记录。"), self)
         self.hintLabel.setWordWrap(True)
         self.skippedLabel = secondary(CaptionLabel(tr("这次只需要日志和电脑信息，截图没有上传。"), self))
         self.skippedLabel.setWordWrap(True)
@@ -538,7 +538,7 @@ class ReportDialog(MessageBoxBase):
         self.widget.setFixedWidth(min(DIALOG_WIDTH, max(560, window.width() - 48)))
         self.titleLabel = SubtitleLabel(tr("上报问题"), self.widget)
         self.introLabel = secondary(BodyLabel(
-            tr("把这次运行的日志、电脑信息和出错时的游戏画面发给开发者，换一个诊断编号发到群里。"), self.widget))
+            tr("把这次运行的日志、电脑信息和出错时的游戏画面发给开发者，不用再截图日志。"), self.widget))
         self.introLabel.setWordWrap(True)
 
         self.runSummary = _RunSummary(self.widget)
@@ -593,11 +593,7 @@ class ReportDialog(MessageBoxBase):
 
         self.exportButton = PushButton(tr("导出排查包"), self.buttonGroup)
         self.exportButton.clicked.connect(self._export)
-        self.qqButton = PushButton(tr("打开 QQ 群"), self.buttonGroup)
-        self.qqButton.clicked.connect(self._openQQ)
-        self.qqButton.hide()
         self.buttonLayout.insertWidget(0, self.exportButton, 1, Qt.AlignmentFlag.AlignVCenter)
-        self.buttonLayout.insertWidget(1, self.qqButton, 1, Qt.AlignmentFlag.AlignVCenter)
         style_primary(self.yesButton, is_evernight())
         self.cancelButton.setText(tr("取消"))
 
@@ -635,7 +631,6 @@ class ReportDialog(MessageBoxBase):
         self.success.setVisible(finished)
         self.viewLayout.setContentsMargins(24, 24, 24, 0 if finished else 24)
         self.exportButton.setVisible(not finished)
-        self.qqButton.setVisible(finished)
         self.cancelButton.setVisible(not finished)
         self.cancelButton.setText(tr("关闭") if state == "sending" else tr("取消"))
         locked = state == "sending" or self._attempted or (self.draft is not None and self.draft.pending is not None)
@@ -725,10 +720,6 @@ class ReportDialog(MessageBoxBase):
             self.noteEdit.setTextCursor(cursor)
             return
         self.countLabel.setText(f"{len(text)}/{NOTE_LIMIT}")
-
-    def _openQQ(self):
-        from module.docs.support import QQ_GROUP_URL
-        QDesktopServices.openUrl(QUrl(QQ_GROUP_URL))
 
     def _export(self):
         if self._exporting:

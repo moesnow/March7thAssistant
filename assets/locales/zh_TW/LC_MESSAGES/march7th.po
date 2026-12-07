@@ -10121,10 +10121,6 @@ msgstr "換個關鍵字搜尋，或帶著日誌到 QQ 群組提問"
 msgid "打开常见问题"
 msgstr "開啟常見問題"
 
-#: app/help/side.py:265
-msgid "QQ 群"
-msgstr "QQ 群組"
-
 #: module/channel_catalog.py:37
 msgid "启用 Windows 通知"
 msgstr "啟用 Windows 通知"
@@ -13706,21 +13702,21 @@ msgstr "這次執行還沒結束，結束後再回報。"
 msgid "找不到这次运行的记录，可能已经被清理了。"
 msgstr "找不到這次執行的紀錄，可能已經被清理了。"
 
-#: app/run/report.py:58
-msgid "整理日志和截图时出错（{reason}），可以先导出排查包发到群里。"
-msgstr "整理日誌和截圖時出錯（{reason}），可以先匯出排查包傳到群組裡。"
-
 #: app/run/report.py:60
-msgid "没连上服务器，检查网络后再试。也可以先导出排查包发到群里。"
-msgstr "沒連上伺服器，檢查網路後再試。也可以先匯出排查包傳到群組裡。"
+msgid "整理日志和截图时出错（{reason}），可以先导出排查包，上传到 GitHub Issues。"
+msgstr "整理日誌和截圖時出錯（{reason}），可以先匯出排查包，上傳到 GitHub Issues。"
 
-#: app/run/report.py:63
-msgid "上报次数到上限了，{wait}后再试。也可以先导出排查包发到群里。"
-msgstr "回報次數到上限了，{wait}後再試。也可以先匯出排查包傳到群組裡。"
+#: app/run/report.py:62
+msgid "没连上服务器，检查网络后再试。也可以先导出排查包，上传到 GitHub Issues。"
+msgstr "沒連上伺服器，檢查網路後再試。也可以先匯出排查包，上傳到 GitHub Issues。"
 
-#: app/run/report.py:64
-msgid "上报次数到上限了，晚点再试。也可以先导出排查包发到群里。"
-msgstr "回報次數到上限了，晚點再試。也可以先匯出排查包傳到群組裡。"
+#: app/run/report.py:65
+msgid "上报次数到上限了，{wait}后再试。也可以先导出排查包，上传到 GitHub Issues。"
+msgstr "回報次數到上限了，{wait}後再試。也可以先匯出排查包，上傳到 GitHub Issues。"
+
+#: app/run/report.py:66
+msgid "上报次数到上限了，晚点再试。也可以先导出排查包，上传到 GitHub Issues。"
+msgstr "回報次數到上限了，晚點再試。也可以先匯出排查包，上傳到 GitHub Issues。"
 
 #: app/run/report.py:66
 msgid "点得太快了，过一分钟再试。"
@@ -13730,17 +13726,17 @@ msgstr "點得太快了，過一分鐘再試。"
 msgid "电脑时间不准，打开系统设置里的「自动设置时间」后再试。"
 msgstr "電腦時間不準，打開系統設定裡的「自動設定時間」後再試。"
 
-#: app/run/report.py:70
-msgid "上报通道暂时关闭了，请先导出排查包发到群里。"
-msgstr "回報通道暫時關閉了，請先匯出排查包傳到群組裡。"
-
 #: app/run/report.py:72
-msgid "上报身份校验没通过，请先导出排查包发到群里。"
-msgstr "回報身分驗證沒通過，請先匯出排查包傳到群組裡。"
+msgid "上报通道暂时关闭了，请先导出排查包，上传到 GitHub Issues。"
+msgstr "回報通道暫時關閉了，請先匯出排查包，上傳到 GitHub Issues。"
 
-#: app/run/report.py:73
-msgid "上报失败（{reason}），稍后再试。也可以先导出排查包发到群里。"
-msgstr "回報失敗（{reason}），稍後再試。也可以先匯出排查包傳到群組裡。"
+#: app/run/report.py:74
+msgid "上报身份校验没通过，请先导出排查包，上传到 GitHub Issues。"
+msgstr "回報身分驗證沒通過，請先匯出排查包，上傳到 GitHub Issues。"
+
+#: app/run/report.py:75
+msgid "上报失败（{reason}），稍后再试。也可以先导出排查包，上传到 GitHub Issues。"
+msgstr "回報失敗（{reason}），稍後再試。也可以先匯出排查包，上傳到 GitHub Issues。"
 
 #: app/run/report.py:93
 msgid "小助手 {version}"
@@ -13818,9 +13814,9 @@ msgstr "這次執行"
 msgid "诊断编号"
 msgstr "診斷編號"
 
-#: app/run/report.py:489
-msgid "把编号发到 QQ 群或 GitHub Issues，再说一句遇到了什么，我们就能找到这次的记录。"
-msgstr "把編號傳到 QQ 群組或 GitHub Issues，再說一句遇到了什麼，我們就能找到這次的紀錄。"
+#: app/run/report.py:491
+msgid "如需反馈，带上这个编号，我们就能找到这次的记录。"
+msgstr "如需回饋，帶上這個編號，我們就能找到這次的紀錄。"
 
 #: app/run/report.py:491
 msgid "这次只需要日志和电脑信息，截图没有上传。"
@@ -13834,9 +13830,9 @@ msgstr "這次執行已經回報過"
 msgid "上报问题"
 msgstr "回報問題"
 
-#: app/run/report.py:539
-msgid "把这次运行的日志、电脑信息和出错时的游戏画面发给开发者，换一个诊断编号发到群里。"
-msgstr "把這次執行的日誌、電腦資訊和出錯時的遊戲畫面傳給開發者，換一個診斷編號傳到群組裡。"
+#: app/run/report.py:541
+msgid "把这次运行的日志、电脑信息和出错时的游戏画面发给开发者，不用再截图日志。"
+msgstr "把這次執行的日誌、電腦資訊和出錯時的遊戲畫面傳給開發者，不用再截圖日誌。"
 
 #: app/run/report.py:544
 msgid "会发送这些内容"
@@ -13874,10 +13870,6 @@ msgstr ""
 "不包含帳號密碼和手機號碼，帳號名稱、檔案路徑會換成星號；遊戲畫面遮了 UID "
 "和個人資料，介意的話可以不附帶。回報的內容只有開發者能看到，日誌和截圖一般保存 30 天。"
 
-#: app/run/report.py:594
-msgid "打开 QQ 群"
-msgstr "開啟 QQ 群組"
-
 #: app/run/report.py:644
 msgid "正在上报…"
 msgstr "正在回報…"
@@ -13910,9 +13902,9 @@ msgstr "複製診斷編號"
 msgid "把这次运行的日志和出错画面发给开发者"
 msgstr "把這次執行的日誌和出錯畫面傳給開發者"
 
-#: app/help/side.py:263
-msgid "换个说法搜索，或上报问题后带着编号去 QQ 群提问"
-msgstr "換個關鍵字搜尋，或回報問題後帶著編號到 QQ 群組提問"
+#: app/help/side.py:262
+msgid "换个说法搜索，或者直接上报问题"
+msgstr "換個關鍵字搜尋，或者直接回報問題"
 
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"

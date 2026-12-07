@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QPushButton, QWidget
 from qfluentwidgets import InfoBar
 
 import utils
@@ -102,7 +102,8 @@ def test_dialog_shows_what_will_be_sent_and_reports(window, qtbot, backend):
     qtbot.waitUntil(lambda: dialog.state == "done")
     assert backend.calls == [("run-1", True, "昨天还正常")]
     assert dialog.success.codeLabel.text() == "A7K3-F9QX" and dialog.success.titleLabel.text() == "已上报"
-    assert not dialog.titleLabel.isVisible() and dialog.yesButton.text() == "完成" and dialog.qqButton.isVisible()
+    assert not dialog.titleLabel.isVisible() and dialog.yesButton.text() == "完成"
+    assert [button for button in dialog.buttonGroup.findChildren(QPushButton) if button.isVisible()] == [dialog.yesButton]
     assert report.report_controller(window).sent_code("run-1") == "A7K3-F9QX"
     qtbot.mouseClick(dialog.success.copyButton, Qt.MouseButton.LeftButton)
     assert QGuiApplication.clipboard().text() == "A7K3-F9QX"
