@@ -71,7 +71,7 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                     Modifier.padding(top = 4.dp, bottom = 16.dp),
                 )
                 if (state.privilege == Privilege.SHIZUKU) {
-                    ShizukuSteps(state.permission, device, !state.busy, actions, state.shizukuAndroid17Warning)
+                    ShizukuSteps(state.permission, device, !state.busy, actions, state.shizukuAndroid17Warning, state.shizukuStopRisk)
                 } else {
                     RootSteps(state.permission, !state.busy, actions)
                 }
@@ -128,7 +128,14 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
 }
 
 @Composable
-private fun ShizukuSteps(permission: PermissionState, device: DeviceInfo, enabled: Boolean, actions: AppActions, android17Warning: Boolean) {
+private fun ShizukuSteps(
+    permission: PermissionState,
+    device: DeviceInfo,
+    enabled: Boolean,
+    actions: AppActions,
+    android17Warning: Boolean,
+    stopRisk: Boolean,
+) {
     val compat = bundledShizukuForSdk(device.sdk) == BundledShizuku.ANDROID17
     val position = when (permission) {
         PermissionState.NOT_INSTALLED -> 0
@@ -142,9 +149,14 @@ private fun ShizukuSteps(permission: PermissionState, device: DeviceInfo, enable
         else -> StepState.PENDING
     }
 
-    if (android17Warning) {
+    // 旧版在 Android 17 上已就绪也会中途停止，直接说要换装；其余官方旧版只是可能不兼容，连不上时再换。
+    if (stopRisk) {
+        Notice(tr(R.string.shizuku_android17_stop_warning), tone = Tone.WARNING)
+    } else if (android17Warning) {
         Notice(tr(R.string.shizuku_android17_warning), tone = Tone.WARNING)
         BodyText(tr(R.string.shizuku_android17_migration), Modifier.padding(top = 8.dp))
+    }
+    if (stopRisk || android17Warning) {
         TextButton(actions.openShizukuSettings, enabled = enabled) {
             Text(tr(R.string.shizuku_uninstall_original))
         }

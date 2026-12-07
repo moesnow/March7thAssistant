@@ -53,6 +53,16 @@ internal fun demoFrom(intent: Intent): Demo? {
         "start" -> ready.copy(permission = PermissionState.NOT_RUNNING)
         "grant" -> ready.copy(permission = PermissionState.NOT_AUTHORIZED)
         "android17-shizuku" -> ready.copy(permission = PermissionState.NOT_RUNNING, shizukuAndroid17Warning = true)
+        // Android 17 上装着旧版 Shizuku：已就绪时首页提醒换装；跑起来以后 Shizuku 停了的错误卡。
+        "android17-old-shizuku" -> ready.copy(shizukuStopRisk = true)
+        "android17-shizuku-stopped" -> ready.copy(
+            permission = PermissionState.NOT_RUNNING, shizukuAndroid17Warning = true, shizukuStopRisk = true,
+            phase = TaskPhase.FAILED, errorCode = "disconnected", steps = planned, shizukuStopped = true,
+        )
+        "shizuku-stopped" -> ready.copy(
+            permission = PermissionState.NOT_RUNNING, phase = TaskPhase.FAILED, errorCode = "disconnected",
+            steps = running(task, planned).finished("disconnected"), shizukuStopped = true,
+        )
         "root" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.NOT_AUTHORIZED)
         "root-unchecked" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.NOT_CHECKED)
         "idle" -> ready.copy(config = TaskConfig(powerEnable = false, rewardEnable = false, dailyEnable = false))
@@ -105,7 +115,9 @@ internal fun demoFrom(intent: Intent): Demo? {
         else -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = planned)
     }
     val logs = when {
-        name in setOf("ready", "install", "start", "grant", "android17-shizuku", "root", "root-unchecked", "idle", "cloud") -> emptyList()
+        name in setOf(
+            "ready", "install", "start", "grant", "android17-shizuku", "android17-old-shizuku", "root", "root-unchecked", "idle", "cloud",
+        ) -> emptyList()
         state.phase == TaskPhase.FAILED ->
             SAMPLE + FAILURE + sample("21:47:10", "本轮结束：${state.errorCode}", LogLevel.ERROR, LogCategory.APP)
         state.phase == TaskPhase.SUCCEEDED ->
@@ -134,8 +146,8 @@ internal fun demoFrom(intent: Intent): Demo? {
             ?: SubPage.GUIDE.takeIf { name == "android17-shizuku" },
         ThemeMode.entries.firstOrNull { it.name == intent.getStringExtra("theme") },
         demoInstalledVersion(intent.getStringExtra("update") ?: "idle"),
-        sdk = 37.takeIf { name == "android17-shizuku" },
-        release = "17".takeIf { name == "android17-shizuku" },
+        sdk = 37.takeIf { name in ANDROID17_DEMOS },
+        release = "17".takeIf { name in ANDROID17_DEMOS },
         honor = true.takeIf { name == "honor-smart-resolution" || intent.getBooleanExtra("honor", false) },
         oplus = true.takeIf {
             name == "oplus-permission-monitoring" || name == "display-scale-abnormal" || intent.getBooleanExtra("oplus", false)
@@ -176,6 +188,7 @@ private fun demoReport(name: String?, task: TaskId): Pair<ReportState?, List<Rep
 }
 
 private val MID_RUN_ERRORS = setOf("device_asleep", "runtime_error")
+private val ANDROID17_DEMOS = setOf("android17-shizuku", "android17-old-shizuku", "android17-shizuku-stopped")
 private const val POWER_SUMMARY = "已完成 6 次挑战，剩余开拓力 3/300"
 private const val DAILY_SUMMARY = "每日实训活跃度 500/500"
 private const val REDEEM_SUMMARY = "兑换成功 2 个，兑换码已被使用 1 个"

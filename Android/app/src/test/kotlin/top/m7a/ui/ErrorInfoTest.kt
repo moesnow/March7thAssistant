@@ -102,6 +102,33 @@ class ErrorInfoTest {
     }
 
     @Test
+    fun disconnectAfterShizukuStoppedPointsToTheGuide() {
+        val stopped = checkNotNull(errorInfo("disconnected", shizukuStopped = true))
+        assertEquals(R.string.error_shizuku_stopped_title, stopped.title)
+        assertEquals(R.string.error_shizuku_stopped_advice, stopped.advice)
+        assertEquals(ErrorFix.GUIDE, stopped.fix)
+        assertNull(stopped.additionalAdvice)
+        assertEquals(
+            R.string.shizuku_android17_advice,
+            errorInfo("disconnected", shizukuStopped = true, shizukuAndroid17Warning = true)!!.additionalAdvice,
+        )
+
+        // Android 17 上的旧版 Shizuku 停了：重试也一样，直接说换装。
+        val android17 = checkNotNull(errorInfo("disconnected", shizukuStopped = true, shizukuStopRisk = true))
+        assertEquals(R.string.error_shizuku_android17_stopped_title, android17.title)
+        assertEquals(R.string.error_shizuku_android17_stopped_advice, android17.advice)
+        assertEquals(ErrorFix.GUIDE, android17.fix)
+
+        // Shizuku 还在、只是连接断了的，仍按原来的断开说明。
+        for (info in listOf(errorInfo("disconnected", shizukuStopRisk = true), errorInfo("disconnected"))) {
+            assertEquals(R.string.error_disconnected_title, info!!.title)
+            assertEquals(ErrorFix.APP_SETTINGS, info.fix)
+        }
+        // 只细分断开这一种错误。
+        assertEquals(R.string.error_game_exited_title, errorInfo("game_exited", shizukuStopped = true)!!.title)
+    }
+
+    @Test
     fun knownDifferentErrorsDoNotShowSmartResolutionAdviceOnHonor() {
         val codes = listOf(
             "manual_action_required", "game_exited", "disconnected", "timeout",

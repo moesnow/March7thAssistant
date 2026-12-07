@@ -272,6 +272,8 @@ internal fun HomeScreen(
         miui = device.miui,
         vivo = device.vivo,
         gameExitDetails = parseGameExitDetails(state.gameExitDetails),
+        shizukuStopped = state.shizukuStopped,
+        shizukuStopRisk = state.shizukuStopRisk,
     ).takeUnless { state.busy || stepFailure }
     val showResult = finished && state.steps.isNotEmpty() && (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
     val idle = plannedSteps(state.task, state.config, LocalDate.now().dayOfWeek.value).idle
@@ -372,6 +374,17 @@ internal fun HomeScreen(
                 Notice(slowNotice, tone = Tone.WARNING, icon = M7Icons.Hourglass)
             }
             if (!state.busy) {
+                // Android 17 上的旧版 Shizuku 打开游戏后不久就会停止，开始前先提醒换装；错误卡已经在说这件事时不重复。
+                val android17StopCard = error != null && state.errorCode == "disconnected" && state.shizukuStopped
+                if (state.shizukuStopRisk && !android17StopCard) {
+                    Notice(
+                        tr(R.string.home_shizuku_android17_notice),
+                        tone = Tone.WARNING,
+                        icon = M7Icons.Warning,
+                        actionLabel = tr(R.string.home_shizuku_android17_action),
+                        onAction = { navigator.open(SubPage.GUIDE) },
+                    )
+                }
                 val preflightNotices = preflightDisplayNoticeParts(device.powerSaveMode, device.colorCorrectionActive)
                 if (preflightNotices.isNotEmpty()) {
                     Notice(

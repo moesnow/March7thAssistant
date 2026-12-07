@@ -236,6 +236,8 @@ internal fun errorInfo(
     miui: Boolean = isXiaomiDevice(brand, manufacturer),
     vivo: Boolean = isVivoDevice(brand, manufacturer),
     gameExitDetails: GameExitDetails? = null,
+    shizukuStopped: Boolean = false,
+    shizukuStopRisk: Boolean = false,
 ): ErrorInfo? = when (code) {
     null -> null
     "service_busy" -> ErrorInfo(R.string.error_busy_title, R.string.error_busy_advice, ErrorFix.NONE)
@@ -340,7 +342,18 @@ internal fun errorInfo(
         if (privilege == Privilege.SHIZUKU && (oplus || miui)) ErrorFix.DEVELOPER_SETTINGS else ErrorFix.GUIDE,
     )
     "interrupted" -> ErrorInfo(R.string.error_interrupted_title, R.string.error_interrupted_advice, ErrorFix.APP_SETTINGS)
-    "disconnected" -> ErrorInfo(R.string.error_disconnected_title, R.string.error_disconnected_advice, ErrorFix.APP_SETTINGS)
+    "disconnected" -> when {
+        // Android 17 上的旧版 Shizuku 打开游戏后不久就会停止，重试也一样，要换装兼容版。
+        shizukuStopped && shizukuStopRisk -> ErrorInfo(
+            R.string.error_shizuku_android17_stopped_title, R.string.error_shizuku_android17_stopped_advice, ErrorFix.GUIDE,
+        )
+        // Shizuku 自己停了，要重新启动它，省电设置帮不上。
+        shizukuStopped -> ErrorInfo(
+            R.string.error_shizuku_stopped_title, R.string.error_shizuku_stopped_advice, ErrorFix.GUIDE,
+            additionalAdvice = R.string.shizuku_android17_advice.takeIf { shizukuAndroid17Warning },
+        )
+        else -> ErrorInfo(R.string.error_disconnected_title, R.string.error_disconnected_advice, ErrorFix.APP_SETTINGS)
+    }
     "foreground_start" -> ErrorInfo(R.string.error_foreground_title, R.string.error_foreground_advice, ErrorFix.APP_SETTINGS)
     "task_failed" -> ErrorInfo(R.string.error_task_title, R.string.error_task_advice, ErrorFix.LOGS)
     "runtime_error" -> ErrorInfo(R.string.error_runtime_title, R.string.error_runtime_advice, ErrorFix.LOGS)
