@@ -251,7 +251,7 @@ private fun RunCard(record: RunRecord, busy: Boolean, sentCode: String?, onCopy:
             }
             StatusPill(tr(label), tone)
         }
-        val error = errorInfo(record.result.takeIf { failed }, client = record.client)
+        val error = errorInfo(record.result.takeIf { failed }, client = record.client, shizukuStopped = record.shizukuStopped)
         if (error != null) {
             Text(
                 tr(error.title), Modifier.padding(top = 10.dp),

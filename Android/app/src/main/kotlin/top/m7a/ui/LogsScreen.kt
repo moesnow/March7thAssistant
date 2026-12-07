@@ -148,7 +148,8 @@ private fun LogList(state: TaskState, logs: List<LogEntry>, onHelp: () -> Unit) 
         val term = query.trim()
         entries.filter { (level == null || it.level == level) && it.message.contains(term, ignoreCase = true) }
     }
-    val error = errorInfo(state.errorCode).takeUnless { state.busy }
+    val error = errorInfo(state.errorCode, shizukuStopped = state.shizukuStopped, shizukuStopRisk = state.shizukuStopRisk)
+        .takeUnless { state.busy }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (error != null) {

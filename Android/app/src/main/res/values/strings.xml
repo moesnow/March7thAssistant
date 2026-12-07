@@ -52,7 +52,7 @@
     <string name="shizuku_android17_migration">仍然连不上时，可换装内置兼容版：先卸载原版 Shizuku，再回来点「离线安装」。两者签名不同，不卸载会提示安装冲突；换装后需重新配对、启动和授权。</string>
     <string name="shizuku_android17_advice">Android 17 上的官方旧版 Shizuku 可能不兼容；授权列表为空不代表没有授权，以小助手「权限引导」显示的状态为准。仍连不上时，先卸载原版，再回到「权限引导」离线安装兼容版，并重新配对、启动和授权。</string>
     <string name="shizuku_uninstall_original">卸载原版</string>
-    <string name="shizuku_android17_stop_warning">这台手机是 Android 17，装的 Shizuku 版本太旧，在 Android 17 上打开游戏后不久就会停止服务，现在显示已就绪也一样。请换成内置的兼容版：先点「卸载原版」，卸载后回到这里点「离线安装」，再重新配对、启动和授权。两者签名不同，不卸载会提示安装冲突。</string>
+    <string name="shizuku_android17_stop_warning">这台手机是 Android 17，装的 Shizuku 版本太旧，在 Android 17 上打开游戏后不久就会停止服务，就算显示已就绪也一样。请换成内置的兼容版：先点「卸载原版」，卸载后回到这里点「离线安装」，再重新配对、启动和授权。两者签名不同，不卸载会提示安装冲突。</string>
     <string name="shizuku_install_failed">无法准备 Shizuku 安装包，请重试。</string>
     <string name="open_shizuku">打开授权管理</string>
     <string name="authorize">授权</string>
@@ -673,7 +673,7 @@
     <string name="error_disconnected_title">设备端服务连接已断开</string>
     <string name="error_disconnected_advice">任务运行期间小助手与设备端服务断开了连接，常见原因是小助手退到后台被系统冻结或清理，或授权服务中途退出。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们。\n如果反复出现：\n1. 在应用系统设置里将小助手（和游戏）的省电策略设为「无限制」或「允许后台活动」，并允许自启动。\n2. 使用 Shizuku 时，确认它仍在运行且未被系统清理。</string>
     <string name="error_shizuku_stopped_title">Shizuku 服务中途停止了</string>
-    <string name="error_shizuku_stopped_advice">任务运行中 Shizuku 服务停止了，小助手跟着断开。打开 Shizuku 重新启动服务，回到小助手看到「已就绪」后再开始。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们。\n如果反复出现：\n1. 运行期间不要关闭开发者选项和 USB 调试，有些系统关掉它们会让 Shizuku 停止。\n2. 在系统设置里给 Shizuku 放开后台限制（省电策略设为「无限制」、允许自启动），不要在最近任务里一键清理它。</string>
+    <string name="error_shizuku_stopped_advice">任务运行中 Shizuku 服务停止了，小助手跟着断开。打开 Shizuku 重新启动服务，回到小助手看到「已就绪」后再开始。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们。\n如果反复出现：\n1. 运行期间不要关闭开发者选项和 USB 调试，有些系统关掉它们会让 Shizuku 停止。\n2. 在系统设置里给 Shizuku 放开后台限制：省电策略设为「无限制」，允许自启动。\n3. 不要在最近任务里一键清理 Shizuku。</string>
     <string name="error_shizuku_android17_stopped_title">这个版本的 Shizuku 不兼容 Android 17</string>
     <string name="error_shizuku_android17_stopped_advice">任务运行中 Shizuku 服务停止了，小助手跟着断开。这台手机是 Android 17，装的 Shizuku 版本太旧，打开游戏后不久就会这样停止，重试也一样。\n请换成小助手内置的兼容版：\n1. 点「查看权限引导」，按提示先卸载原版 Shizuku。\n2. 回到「权限引导」点「离线安装」，装好后重新配对、启动并授权。</string>
     <string name="error_foreground_title">系统没有允许启动后台任务</string>

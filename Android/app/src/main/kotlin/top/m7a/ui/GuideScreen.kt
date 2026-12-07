@@ -76,7 +76,8 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                     RootSteps(state.permission, !state.busy, actions)
                 }
             }
-            if (ready) {
+            // 旧版 Shizuku 在 Android 17 上已就绪也会中途停止，这时不再招呼回首页开始，先换装。
+            if (ready && !state.shizukuStopRisk) {
                 PanelCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {

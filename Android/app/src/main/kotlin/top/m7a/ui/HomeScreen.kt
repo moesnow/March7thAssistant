@@ -178,7 +178,7 @@ internal fun shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations
 @Composable
 private fun headline(state: TaskState): Headline {
     val task = tr(state.task.title)
-    val error = errorInfo(state.errorCode)
+    val error = errorInfo(state.errorCode, shizukuStopped = state.shizukuStopped, shizukuStopRisk = state.shizukuStopRisk)
     return when {
         state.service == ServiceState.RECOVERING -> Headline(
             R.string.pill_working, Tone.ACTIVE, tr(R.string.home_recovering), tr(R.string.home_recovering_detail), R.drawable.chibi_typing
