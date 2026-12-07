@@ -41,6 +41,8 @@ data class TaskState(
     val privilege: Privilege = Privilege.SHIZUKU,
     val permission: PermissionState = PermissionState.NOT_RUNNING,
     val shizukuAndroid17Warning: Boolean = false,
+    /** Android 17 上装的是官方 13.6.0 及更早的 Shizuku，授权列表会显示为空，见 [officialShizukuOnAndroid17]。 */
+    val officialShizukuOnAndroid17: Boolean = false,
     /** Android 17 上装的是任务开始后会停止服务的旧版 Shizuku，见 [shizukuStopsOnAndroid17]。与此刻是否已就绪无关。 */
     val shizukuStopRisk: Boolean = false,
     /** 上一轮是 Shizuku 服务中途停止导致的断开，错误卡据此说明怎么重新启动或换装。 */
@@ -256,6 +258,7 @@ class TaskController private constructor(private val context: Context) {
         return state.copy(
             privilege = privilege, permission = permission,
             shizukuAndroid17Warning = needsAndroid17ShizukuWarning(Build.VERSION.SDK_INT, manager, permission),
+            officialShizukuOnAndroid17 = officialShizukuOnAndroid17(Build.VERSION.SDK_INT, manager),
             shizukuStopRisk = shizukuStopsOnAndroid17(Build.VERSION.SDK_INT, manager),
             installedClients = installedClients(),
         )

@@ -71,7 +71,10 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                     Modifier.padding(top = 4.dp, bottom = 16.dp),
                 )
                 if (state.privilege == Privilege.SHIZUKU) {
-                    ShizukuSteps(state.permission, device, !state.busy, actions, state.shizukuAndroid17Warning, state.shizukuStopRisk)
+                    ShizukuSteps(
+                        state.permission, device, !state.busy, actions,
+                        state.shizukuAndroid17Warning, state.shizukuStopRisk, state.officialShizukuOnAndroid17,
+                    )
                 } else {
                     RootSteps(state.permission, !state.busy, actions)
                 }
@@ -136,6 +139,7 @@ private fun ShizukuSteps(
     actions: AppActions,
     android17Warning: Boolean,
     stopRisk: Boolean,
+    officialOnAndroid17: Boolean,
 ) {
     val compat = bundledShizukuForSdk(device.sdk) == BundledShizuku.ANDROID17
     val position = when (permission) {
@@ -156,6 +160,9 @@ private fun ShizukuSteps(
     } else if (android17Warning) {
         Notice(tr(R.string.shizuku_android17_warning), tone = Tone.WARNING)
         BodyText(tr(R.string.shizuku_android17_migration), Modifier.padding(top = 8.dp))
+    } else if (officialOnAndroid17) {
+        // 官方版已就绪时能正常用，只是 Shizuku 里的授权列表显示为空，解释一句，不劝换装。
+        Notice(tr(R.string.shizuku_android17_empty_list), Modifier.padding(bottom = 12.dp))
     }
     if (stopRisk || android17Warning) {
         TextButton(actions.openShizukuSettings, enabled = enabled) {

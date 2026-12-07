@@ -52,6 +52,7 @@
     <string name="shizuku_android17_migration">仍然连不上时，可换装内置兼容版：先卸载原版 Shizuku，再回来点「离线安装」。两者签名不同，不卸载会提示安装冲突；换装后需重新配对、启动和授权。</string>
     <string name="shizuku_android17_advice">Android 17 上的官方旧版 Shizuku 可能不兼容；授权列表为空不代表没有授权，以小助手「权限引导」显示的状态为准。仍连不上时，先卸载原版，再回到「权限引导」离线安装兼容版，并重新配对、启动和授权。</string>
     <string name="shizuku_uninstall_original">卸载原版</string>
+    <string name="shizuku_android17_empty_list">官方 Shizuku 在 Android 17 上，首页会显示「已授权 0 个应用」，点进去列表也是空的。这是显示问题，不代表没有授权，以这里显示的「已就绪」为准。</string>
     <string name="shizuku_android17_stop_warning">这台手机是 Android 17，装的 Shizuku 版本太旧，在 Android 17 上打开游戏后不久就会停止服务，就算显示已就绪也一样。请换成内置的兼容版：先点「卸载原版」，卸载后回到这里点「离线安装」，再重新配对、启动和授权。两者签名不同，不卸载会提示安装冲突。</string>
     <string name="shizuku_install_failed">无法准备 Shizuku 安装包，请重试。</string>
     <string name="open_shizuku">打开授权管理</string>

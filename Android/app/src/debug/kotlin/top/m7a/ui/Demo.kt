@@ -55,6 +55,8 @@ internal fun demoFrom(intent: Intent): Demo? {
         "android17-shizuku" -> ready.copy(permission = PermissionState.NOT_RUNNING, shizukuAndroid17Warning = true)
         // Android 17 上装着旧版 Shizuku：已就绪时首页提醒换装；跑起来以后 Shizuku 停了的错误卡。
         "android17-old-shizuku" -> ready.copy(shizukuStopRisk = true)
+        // Android 17 上的官方 13.6.0 已就绪：权限引导只解释授权列表为空。
+        "android17-official-shizuku" -> ready.copy(officialShizukuOnAndroid17 = true)
         "android17-shizuku-stopped" -> ready.copy(
             permission = PermissionState.NOT_RUNNING, shizukuAndroid17Warning = true, shizukuStopRisk = true,
             phase = TaskPhase.FAILED, errorCode = "disconnected", steps = planned, shizukuStopped = true,
@@ -116,7 +118,8 @@ internal fun demoFrom(intent: Intent): Demo? {
     }
     val logs = when {
         name in setOf(
-            "ready", "install", "start", "grant", "android17-shizuku", "android17-old-shizuku", "root", "root-unchecked", "idle", "cloud",
+            "ready", "install", "start", "grant", "android17-shizuku", "android17-old-shizuku", "android17-official-shizuku", "root",
+            "root-unchecked", "idle", "cloud",
         ) -> emptyList()
         state.phase == TaskPhase.FAILED ->
             SAMPLE + FAILURE + sample("21:47:10", "本轮结束：${state.errorCode}", LogLevel.ERROR, LogCategory.APP)
@@ -143,7 +146,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         state, logs,
         Tab.entries.firstOrNull { it.name == intent.getStringExtra("tab") } ?: Tab.HOME,
         SubPage.entries.firstOrNull { it.name == intent.getStringExtra("page") }
-            ?: SubPage.GUIDE.takeIf { name == "android17-shizuku" },
+            ?: SubPage.GUIDE.takeIf { name == "android17-shizuku" || name == "android17-official-shizuku" },
         ThemeMode.entries.firstOrNull { it.name == intent.getStringExtra("theme") },
         demoInstalledVersion(intent.getStringExtra("update") ?: "idle"),
         sdk = 37.takeIf { name in ANDROID17_DEMOS },
@@ -188,7 +191,9 @@ private fun demoReport(name: String?, task: TaskId): Pair<ReportState?, List<Rep
 }
 
 private val MID_RUN_ERRORS = setOf("device_asleep", "runtime_error")
-private val ANDROID17_DEMOS = setOf("android17-shizuku", "android17-old-shizuku", "android17-shizuku-stopped")
+private val ANDROID17_DEMOS = setOf(
+    "android17-shizuku", "android17-old-shizuku", "android17-official-shizuku", "android17-shizuku-stopped",
+)
 private const val POWER_SUMMARY = "已完成 6 次挑战，剩余开拓力 3/300"
 private const val DAILY_SUMMARY = "每日实训活跃度 500/500"
 private const val REDEEM_SUMMARY = "兑换成功 2 个，兑换码已被使用 1 个"
