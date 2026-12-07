@@ -130,7 +130,8 @@ def test_pc_sms_opens_only_with_a_menu_red_dot(monkeypatch, has_red_dot):
 
 def test_touch_srpass_keeps_the_claim_when_the_popup_is_only_read_once(monkeypatch):
     popup = iter((BUTTON, None))
-    claim_button = Mock(return_value=BUTTON)
+    # 任务页有可领奖励，等级奖励页没有「一键领取」按钮。
+    claim_button = Mock(side_effect=[BUTTON, None])
 
     def find_element(target, *_args, **_kwargs):
         if target == "一键领取":
@@ -147,7 +148,7 @@ def test_touch_srpass_keeps_the_claim_when_the_popup_is_only_read_once(monkeypat
 
     rewards.claim_srpass()
 
-    claim_button.assert_called_once()
+    assert claim_button.call_count == 2
     auto.click_element_with_pos.assert_called_once_with(BUTTON)
     rewards.screen.close_item_reward.assert_called_once_with()
     rewards.screen.change_to.assert_any_call("pass1", max_recursion=1)

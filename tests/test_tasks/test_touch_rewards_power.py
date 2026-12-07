@@ -1036,17 +1036,17 @@ def test_srpass_opens_a_new_season_before_collecting(monkeypatch):
     auto.click_element.assert_called_once_with("开启无名勋礼", "text", crop=rewards.SRPASS_OPEN)
 
 
-@pytest.mark.parametrize("locked", [True, False])
-def test_srpass_collects_both_task_groups_with_one_click(monkeypatch, locked):
+def test_srpass_collects_both_task_groups_with_one_click(monkeypatch):
+    """付费档是否解锁都不影响等级奖励：未解锁时页面带挂锁，解锁后挂锁消失。"""
     auto = Mock()
-    auto.find_element.return_value = locked
     monkeypatch.setattr(rewards, "auto", auto)
     monkeypatch.setattr(rewards, "screen", Mock())
     monkeypatch.setattr(rewards, "_open_srpass", Mock())
-    collect = Mock()
+    collect = Mock(return_value=True)
     monkeypatch.setattr(rewards, "_claim_srpass_tab", collect)
     rewards.claim_srpass()
-    assert collect.call_args_list == [call("pass2", "本周及本期任务经验")] + ([call("pass1", "等级奖励")] if locked else [])
+    assert collect.call_args_list == [call("pass2", "本周及本期任务经验"), call("pass1", "等级奖励")]
+    auto.find_element.assert_not_called()
 
 
 def test_message_timeout_recovers_then_collects_next_reward(monkeypatch):

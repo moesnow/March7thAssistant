@@ -28,7 +28,6 @@ SRPASS_MENU = (1117 / 1920, 385 / 1080, 650 / 1920, 645 / 1080)
 SRPASS_OPEN = (1357 / 1920, 793 / 1080, 321 / 1920, 99 / 1080)
 SRPASS_RECEIVE = (866 / 1920, 957 / 1080, 947 / 1920, 113 / 1080)
 SRPASS_CLOSE = (510 / 1920, 818 / 1080, 900 / 1920, 244 / 1080)
-SRPASS_PAID_UNLOCK = (0.74, 0.88, 0.25, 0.10)
 DISPATCH_RECEIVE_CROP = (1270 / 1920, 905 / 1080, 493 / 1920, 90 / 1080)
 DISPATCH_STATUS_CROP = (1228 / 1920, 482 / 1080, 571 / 1920, 132 / 1080)
 DISPATCH_RUNNING = ("委托正在进行中", "委托派遣中", "每小时可持续获得奖励")
@@ -119,9 +118,10 @@ def _open_srpass():
 
 
 def _claim_srpass_tab(tab, label):
+    """领取当前标签页的可领奖励；没有「一键领取」按钮时返回 False。"""
     button = auto.find_element("一键领取", "text", crop=SRPASS_RECEIVE, max_retries=3, retry_delay=0.3)
     if not button:
-        return
+        return False
     if not auto.click_element_with_pos(button):
         raise RewardError("无法点击无名勋礼的一键领取")
     time.sleep(3)
@@ -138,11 +138,11 @@ def _claim_srpass_tab(tab, label):
         elif screen.check_screen(tab) and (confirmed or not auto.find_element("一键领取", "text", crop=SRPASS_RECEIVE)):
             if not confirmed:
                 log.info(f"已领取无名勋礼{label}")
-            return
+            return True
         time.sleep(0.4)
     if confirmed:
         log.warning("已确认无名勋礼到账，领取后未确认返回")
-        return
+        return True
     raise RewardError("无名勋礼领取后未确认返回")
 
 
@@ -158,11 +158,10 @@ def claim_srpass():
     with optional_reward("无名勋礼任务经验"):
         screen.change_to("pass2", max_recursion=1)
         _claim_srpass_tab("pass2", "本周及本期任务经验")
+    # 等级奖励与「无名客的荣勋」是否解锁无关：未解锁时奖励位带挂锁，购买后挂锁消失但同样能一键领取。
     screen.change_to("pass1", max_recursion=1)
-    if auto.find_element("解锁无名客的荣勋", "text", crop=SRPASS_PAID_UNLOCK, max_retries=4, retry_delay=0.3):
-        _claim_srpass_tab("pass1", "等级奖励")
-    else:
-        log.info("未确认无名勋礼付费档仍锁定，跳过等级奖励")
+    if not _claim_srpass_tab("pass1", "等级奖励"):
+        log.info("无名勋礼暂无可领取的等级奖励")
 
 
 def _find_support_gift():
