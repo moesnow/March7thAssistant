@@ -1642,3 +1642,90 @@ def test_capture_virtual_discards_stale_frame_after_overdue_freeze(adb, s1, monk
     captured = controller.capture_frame()
     assert captured
     assert controller.frame_sequence == s1.sequence
+
+
+@pytest.mark.parametrize("with_new_pid", [True, False])
+def test_startup_old_pid_exit_does_not_fail_when_same_batch_reaches_target_display(adb, s1, with_new_pid):
+    """还原 Y2PM-BKRF（含新 PID）与 73DY-SHEB（无新 PID 但目标虚拟屏已有任务）。"""
+    controller, _ = adb
+    controller.prepare_display()
+    s1.events.clear()
+    s1.event("watchdog_started", pid=11389, task=None, interactive=True, keyguard_locked=False)
+    s1.event("game_exited", pid=11389)
+    if with_new_pid:
+        s1.event("game_started", pid=20028)
+    s1.event("task_display_changed", **{"from": None, "to": s1.display_id, "task_id": 687})
+
+    controller._startup = backend._GameStartup()
+    controller._watching = True
+    controller._poll_events(force=True)
+
+    assert controller._failure is None
+    assert controller._game_display_id == s1.display_id
+    assert controller._startup.saw_task is True
+    assert controller._startup.saw_target_task is True
+    if with_new_pid:
+        assert controller._game_pid == 20028
+
+
+def test_startup_initial_pid_exit_split_across_batches_recovers_on_next_poll_or_relaunches(adb, s1):
+    """初始预存旧进程退后与新进程/任务分属相邻两批事件时，不立即误杀，继续或按有界补启处理。"""
+    controller, _ = adb
+    controller.prepare_display()
+    s1.events.clear()
+    s1.event("watchdog_started", pid=5655, task=None, interactive=True, keyguard_locked=False)
+    s1.event("game_exited", pid=5655)
+
+    controller._startup = backend._GameStartup()
+    controller._watching = True
+    controller._poll_events(force=True)
+    assert controller._failure is None
+    assert controller._startup.pending_initial_exit is True
+
+    # 下一批事件到达新 PID 与目标屏任务：恢复继续。
+    s1.event("game_started", pid=9001)
+    s1.event("task_display_changed", **{"from": None, "to": s1.display_id, "task_id": 700})
+    controller._poll_events(force=True)
+    assert controller._failure is None
+    assert controller._startup.pending_initial_exit is False
+    assert controller._startup.saw_target_task is True
+    assert controller._game_pid == 9001
+
+
+def test_startup_fresh_pid_exit_without_task_or_replacement_fails_fast(adb, s1):
+    """冷启动新进程在建出任何任务前就真实退出且无替代进程时，必须立即失败。"""
+    controller, _ = adb
+    controller.prepare_display()
+    s1.events.clear()
+    s1.event("watchdog_started", pid=-1, task=None, interactive=True, keyguard_locked=False)
+    s1.event("game_started", pid=30001)
+    s1.event("game_exited", pid=30001)
+
+    controller._startup = backend._GameStartup()
+    controller._watching = True
+    with pytest.raises(transport.AdbError) as raised:
+        controller._poll_events(force=True)
+    assert raised.value.code == "game_exited"
+
+
+def test_runtime_game_pid_rebound_updates_pid_without_failing(adb, s1):
+    """看门狗确认跟错后台同名进程并平滑重绑时，运行期不中断任务。"""
+    controller, _ = adb
+    controller.start_game_process()
+    s1.event("game_pid_rebound", from_pid=21553, to_pid=25178, reason="window_session_active")
+    controller._last_event_poll = 0
+    controller._poll_events(force=True)
+    assert controller._failure is None
+    assert controller._game_pid == 25178
+
+
+def test_move_back_crash_breaker_reports_game_exited_with_primary_pull_message(adb, s1):
+    """回迁触发游戏跨屏重启后，熔断事件以 game_exited 与明确文案中止，不继续死循环。"""
+    controller, _ = adb
+    controller.start_game_process()
+    s1.event("move_back_failed", reason="game_exited_after_move_back", final=True, pulled_to_primary=True)
+    controller._last_event_poll = 0
+    with pytest.raises(transport.AdbError) as raised:
+        controller._poll_events(force=True)
+    assert raised.value.code == "game_exited"
+    assert "主屏" in str(raised.value)

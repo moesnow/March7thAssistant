@@ -75,6 +75,8 @@ data class TaskState(
     val displayScalePrompt: Boolean = false,
     /** 本轮或最近一轮启动画面退化诊断 JSON，用于展示已检出的只读诱因线索与随报告附带。 */
     val displayScaleDetails: String? = null,
+    /** 本轮或最近一轮游戏退出归因摘要 JSON，用于按真实原因展示分级提示与随报告附带。 */
+    val gameExitDetails: String? = null,
 ) {
     val busy: Boolean
         get() = service == ServiceState.RECOVERING || phase in setOf(
@@ -318,7 +320,7 @@ class TaskController private constructor(private val context: Context) {
                 cloudStage = null, cloudProgress = null, waitingForGameSince = null,
                 startupInputUnresponsive = false, startupDisplayDegraded = false,
                 honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
-                displayScalePrompt = false, displayScaleDetails = null,
+                displayScalePrompt = false, displayScaleDetails = null, gameExitDetails = null,
             )
         }
         return try {
@@ -374,6 +376,7 @@ class TaskController private constructor(private val context: Context) {
             honorSmartResolutionConfirmed = honorSmartResolutionConfirmedOrNull(),
             oplusPermissionMonitoringConfirmed = oplusPermissionMonitoringConfirmedOrNull(),
             displayScaleDiagnosis = parseDisplayScaleMap(snapshot.displayScaleDetails),
+            gameExitDiagnosis = parseGameExitMap(snapshot.gameExitDetails),
         )
         synchronized(logLock) {
             val sources = FeedbackSources(
@@ -395,6 +398,7 @@ class TaskController private constructor(private val context: Context) {
             honorSmartResolutionConfirmed = honorSmartResolutionConfirmedOrNull(),
             oplusPermissionMonitoringConfirmed = oplusPermissionMonitoringConfirmedOrNull(),
             displayScaleDiagnosis = parseDisplayScaleMap(snapshot.displayScaleDetails),
+            gameExitDiagnosis = parseGameExitMap(snapshot.gameExitDetails),
         )
         synchronized(logLock) {
             val record = recordData.value
@@ -492,6 +496,7 @@ class TaskController private constructor(private val context: Context) {
                         oplusPermissionMonitoringPrompt = promptOplus,
                         displayScalePrompt = promptDisplayScale,
                         displayScaleDetails = run.displayScaleDetails,
+                        gameExitDetails = run.gameExitDetails.takeIf { result == "game_exited" },
                     )
                 }
                 run.record?.let { started ->
@@ -516,7 +521,7 @@ class TaskController private constructor(private val context: Context) {
                 phase = TaskPhase.FAILED, errorCode = code, summary = null, steps = emptyList(),
                 waitingForGameSince = null, startupInputUnresponsive = false, startupDisplayDegraded = false,
                 honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
-                displayScalePrompt = false, displayScaleDetails = null,
+                displayScalePrompt = false, displayScaleDetails = null, gameExitDetails = null,
             )
         }
         worker.execute { recordFailedStart(current, code) }
@@ -588,6 +593,7 @@ class TaskController private constructor(private val context: Context) {
         @Volatile internal var startupInputUnresponsive = false
         @Volatile internal var startupDisplayDegraded = false
         @Volatile internal var displayScaleDetails: String? = null
+        @Volatile internal var gameExitDetails: String? = null
         @Volatile internal var manualLoginSeen = false
         @Volatile internal var gameReadyReached = false
         @Volatile internal var inCloudQueue = false
@@ -912,6 +918,12 @@ class TaskController private constructor(private val context: Context) {
                     )
                 } else it
             }
+        }
+
+        /** 游戏退出或回迁熔断时由 Python 传入只读归因摘要，供首页展示针对性排查建议。 */
+        fun gameExitDetails(detailsJson: String?) {
+            val details = detailsJson?.takeIf { it.isNotBlank() } ?: return
+            gameExitDetails = details
         }
 
         fun gameReady(elapsedMs: Long) {

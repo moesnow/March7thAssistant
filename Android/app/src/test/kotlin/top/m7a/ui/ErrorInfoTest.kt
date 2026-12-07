@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.m7a.GameClient
+import top.m7a.GameExitDetails
 import top.m7a.Privilege
 import top.m7a.R
 
@@ -181,5 +182,35 @@ class ErrorInfoTest {
         val other = checkNotNull(errorInfo("touch_unresponsive", "vivo", "vivo", privilege = Privilege.SHIZUKU))
         assertEquals(ErrorFix.GUIDE, other.fix)
         assertEquals(R.string.error_touch_unresponsive_brands_advice, other.additionalAdvice)
+    }
+
+    @Test
+    fun gameExitedAdaptsGuidanceByDiagnosisAndVivoDevice() {
+        val vivoDefault = checkNotNull(errorInfo("game_exited", "iQOO", "vivo"))
+        assertEquals(R.string.error_game_exited_advice, vivoDefault.advice)
+        assertEquals(R.string.error_vivo_background_power_advice, vivoDefault.additionalAdvice)
+
+        val oomOnVivo = checkNotNull(
+            errorInfo("game_exited", "iQOO", "vivo", gameExitDetails = GameExitDetails(category = "system_kill", reason = 3)),
+        )
+        assertEquals(R.string.error_game_exited_low_memory_advice, oomOnVivo.advice)
+        assertNull(oomOnVivo.additionalAdvice)
+
+        val primaryPull = checkNotNull(
+            errorInfo("game_exited", "vivo", "vivo", gameExitDetails = GameExitDetails(exitContext = "after_move_back", pulledToPrimary = true)),
+        )
+        assertEquals(R.string.error_game_exited_primary_pull_advice, primaryPull.advice)
+        assertNull(primaryPull.additionalAdvice)
+
+        val miuiKill = checkNotNull(
+            errorInfo(
+                "game_exited",
+                "Redmi",
+                "Xiaomi",
+                gameExitDetails = GameExitDetails(category = "system_force_stop", callerHint = "miui_memory_service"),
+            ),
+        )
+        assertEquals(R.string.error_game_exited_system_force_stop_advice, miuiKill.advice)
+        assertNull(miuiKill.additionalAdvice)
     }
 }

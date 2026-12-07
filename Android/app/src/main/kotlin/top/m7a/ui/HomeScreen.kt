@@ -94,6 +94,7 @@ import top.m7a.TaskId
 import top.m7a.TaskPhase
 import top.m7a.TaskState
 import top.m7a.idle
+import top.m7a.parseGameExitDetails
 import top.m7a.plannedSteps
 import top.m7a.progress
 import top.m7a.withGameClient
@@ -263,6 +264,8 @@ internal fun HomeScreen(
         honor = device.honor,
         oplus = device.oplus,
         miui = device.miui,
+        vivo = device.vivo,
+        gameExitDetails = parseGameExitDetails(state.gameExitDetails),
     ).takeUnless { state.busy || stepFailure }
     val showResult = finished && state.steps.isNotEmpty() && (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
     val idle = plannedSteps(state.task, state.config, LocalDate.now().dayOfWeek.value).idle

@@ -234,6 +234,44 @@ def _error_caption(message):
     return (lines[-1] if lines[0].startswith("Traceback") else lines[0])[:160]
 
 
+def _extract_game_exit_summary(event):
+    """从看门狗退出或回迁熔断事件提取精简、脱敏的归因摘要，供 App 展示分级排查建议。"""
+    name = event.get("event")
+    summary = {}
+    if name == "move_back_failed" and event.get("final") and event.get("reason") == "game_exited_after_move_back":
+        summary["exit_context"] = "after_move_back"
+        if event.get("pulled_to_primary") is True:
+            summary["pulled_to_primary"] = True
+        return summary
+    if name != "game_exited":
+        return None
+    diagnostics = event.get("diagnostics")
+    assessment = diagnostics.get("assessment") if isinstance(diagnostics, dict) else None
+    if isinstance(assessment, dict):
+        for key in ("category", "basis", "caller_hint"):
+            value = assessment.get(key)
+            if isinstance(value, str) and value:
+                summary[key] = value
+        for key in ("reason", "status"):
+            value = assessment.get(key)
+            if type(value) is int:
+                summary[key] = value
+        exit_info = assessment.get("exit_info")
+        if isinstance(exit_info, dict):
+            if "reason" not in summary and type(exit_info.get("reason")) is int:
+                summary["reason"] = exit_info["reason"]
+            if "status" not in summary and type(exit_info.get("status")) is int:
+                summary["status"] = exit_info["status"]
+    observation = event.get("observation")
+    if isinstance(observation, dict):
+        context = observation.get("exit_context")
+        if isinstance(context, str) and context:
+            summary["exit_context"] = context
+        if observation.get("pulled_to_primary_without_sdk") is True:
+            summary["pulled_to_primary"] = True
+    return summary or None
+
+
 def _remember_screens(handler, controller):
     """启动和任务每次取到整屏画面时交给 handler，返回撤掉这层包装的函数。"""
     previous = vars(controller).get("capture_frame", _MISSING)
@@ -357,6 +395,11 @@ class _AppSession:
             for section, evidence in diagnostics.items():
                 self.bridge.log(int(time.time() * 1000), "DEBUG", "DEVICE",
                                 f"游戏退出诊断 {section}：{evidence}", False)
+        exit_summary = _extract_game_exit_summary(event)
+        if exit_summary:
+            notify_exit = getattr(self.bridge, "gameExitDetails", None)
+            if callable(notify_exit):
+                notify_exit(json.dumps(exit_summary, ensure_ascii=False))
         if name == "watchdog_started":
             display = (event.get("task") or {}).get("display_id")
         elif name == "task_display_changed":

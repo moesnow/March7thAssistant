@@ -10,6 +10,8 @@ import androidx.compose.ui.res.stringResource
 import top.m7a.BuildTargetScheme
 import top.m7a.Catalog
 import top.m7a.GameClient
+import top.m7a.GameExitDetails
+import top.m7a.GameExitGuidance
 import top.m7a.GameState
 import top.m7a.InstanceType
 import top.m7a.PermissionState
@@ -21,8 +23,10 @@ import top.m7a.StepId
 import top.m7a.StepResult
 import top.m7a.StepStatus
 import top.m7a.TaskId
+import top.m7a.classifyGameExitGuidance
 import top.m7a.isHonorDevice
 import top.m7a.isOplusDevice
+import top.m7a.isVivoDevice
 import top.m7a.isXiaomiDevice
 import java.time.Instant
 import java.time.LocalDate
@@ -230,6 +234,8 @@ internal fun errorInfo(
     honor: Boolean = isHonorDevice(brand, manufacturer),
     oplus: Boolean = isOplusDevice(brand, manufacturer),
     miui: Boolean = isXiaomiDevice(brand, manufacturer),
+    vivo: Boolean = isVivoDevice(brand, manufacturer),
+    gameExitDetails: GameExitDetails? = null,
 ): ErrorInfo? = when (code) {
     null -> null
     "service_busy" -> ErrorInfo(R.string.error_busy_title, R.string.error_busy_advice, ErrorFix.NONE)
@@ -258,7 +264,34 @@ internal fun errorInfo(
             oplus && privilege == Privilege.SHIZUKU && code != "cloud_time_unreadable"
         },
     )
-    "game_exited" -> ErrorInfo(R.string.error_game_exited_title, R.string.error_game_exited_advice, ErrorFix.LOGS)
+    "game_exited" -> when (classifyGameExitGuidance(gameExitDetails, vivo)) {
+        GameExitGuidance.PRIMARY_DISPLAY_PULL -> ErrorInfo(
+            R.string.error_game_exited_title,
+            R.string.error_game_exited_primary_pull_advice,
+            ErrorFix.LOGS,
+        )
+        GameExitGuidance.LOW_MEMORY -> ErrorInfo(
+            R.string.error_game_exited_title,
+            R.string.error_game_exited_low_memory_advice,
+            ErrorFix.LOGS,
+        )
+        GameExitGuidance.VIVO_FORCE_STOP -> ErrorInfo(
+            R.string.error_game_exited_title,
+            R.string.error_game_exited_advice,
+            ErrorFix.LOGS,
+            additionalAdvice = R.string.error_vivo_background_power_advice,
+        )
+        GameExitGuidance.SYSTEM_FORCE_STOP -> ErrorInfo(
+            R.string.error_game_exited_title,
+            R.string.error_game_exited_system_force_stop_advice,
+            ErrorFix.LOGS,
+        )
+        GameExitGuidance.NONE -> ErrorInfo(
+            R.string.error_game_exited_title,
+            R.string.error_game_exited_advice,
+            ErrorFix.LOGS,
+        )
+    }
     "display_failed" -> ErrorInfo(R.string.error_display_failed_title, R.string.error_display_failed_advice, ErrorFix.LOGS)
     "frame_timeout" -> ErrorInfo(R.string.error_frame_timeout_title, R.string.error_frame_timeout_advice, ErrorFix.LOGS)
     "virtual_display_black" -> ErrorInfo(R.string.error_virtual_display_black_title, R.string.error_virtual_display_black_advice, ErrorFix.LOGS)

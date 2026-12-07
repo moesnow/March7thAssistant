@@ -240,6 +240,52 @@ def test_game_exit_evidence_is_written_to_report_diagnostics_and_keeps_the_error
     assert any("native crash detail" in line for line in diagnostics)
     assert any("process_checks" in line and "not found" in line for line in diagnostics)
     assert ("gameEvent", "game_exited", -1) in bridge.calls
+    exit_details = [json.loads(call[1]) for call in bridge.calls if call[0] == "gameExitDetails"]
+    assert exit_details == [{"category": "crash"}]
+
+
+def test_game_exit_and_move_back_breaker_forward_structured_summary_to_app(entry):
+    bridge = Bridge()
+    session = entry._AppSession(Mock(closed=False), bridge)
+
+    session.record_event({
+        "event": "game_exited",
+        "pid": 14131,
+        "observation": {"exit_context": "pulled_to_primary_display", "pulled_to_primary_without_sdk": True},
+        "diagnostics": {
+            "status": "ok",
+            "assessment": {
+                "category": "system_force_stop",
+                "basis": "near_last_seen_exit_record",
+                "reason": 10,
+                "status": 0,
+                "caller_hint": "vivo_abe",
+            },
+        },
+    })
+    session.record_event({
+        "event": "move_back_failed",
+        "reason": "game_exited_after_move_back",
+        "final": True,
+        "pulled_to_primary": True,
+    })
+
+    summaries = [json.loads(call[1]) for call in bridge.calls if call[0] == "gameExitDetails"]
+    assert summaries == [
+        {
+            "category": "system_force_stop",
+            "basis": "near_last_seen_exit_record",
+            "caller_hint": "vivo_abe",
+            "reason": 10,
+            "status": 0,
+            "exit_context": "pulled_to_primary_display",
+            "pulled_to_primary": True,
+        },
+        {
+            "exit_context": "after_move_back",
+            "pulled_to_primary": True,
+        },
+    ]
 
 
 def record(level, message, **extra):

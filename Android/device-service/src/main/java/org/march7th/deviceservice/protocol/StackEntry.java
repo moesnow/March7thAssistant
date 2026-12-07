@@ -13,15 +13,22 @@ public final class StackEntry {
     public final boolean visible;
     /** 栈顶 Activity，形如 包名/类名；没有时为 null。 */
     public final String topActivity;
+    /** 任务所属 Android 用户 ID；不可用时为 -1。 */
+    public final int userId;
     public final List<Integer> taskIds = new ArrayList<>();
     /** 各任务的根 Activity，形如 包名/类名，与 taskIds 一一对应。 */
     public final List<String> taskNames = new ArrayList<>();
 
     public StackEntry(int stackId, int displayId, boolean visible, String topActivity) {
+        this(stackId, displayId, visible, topActivity, -1);
+    }
+
+    public StackEntry(int stackId, int displayId, boolean visible, String topActivity, int userId) {
         this.stackId = stackId;
         this.displayId = displayId;
         this.visible = visible;
         this.topActivity = topActivity;
+        this.userId = userId;
     }
 
     /** 这个栈里是否有属于指定包的任务。 */

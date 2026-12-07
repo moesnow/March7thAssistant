@@ -243,6 +243,7 @@ internal fun Context.environmentSnapshot(
     honorSmartResolutionConfirmed: Boolean? = null,
     oplusPermissionMonitoringConfirmed: Boolean? = null,
     displayScaleDiagnosis: Map<String, Any?>? = null,
+    gameExitDiagnosis: Map<String, Any?>? = null,
 ): Map<String, Any?> {
     val properties = systemProperties() + privilegedSystemProperties(privilege, permission)
     val activities = getSystemService(ActivityManager::class.java)
@@ -313,6 +314,9 @@ internal fun Context.environmentSnapshot(
         }
         if (!displayScaleDiagnosis.isNullOrEmpty()) {
             put("display_scale_diagnosis", displayScaleDiagnosis)
+        }
+        if (!gameExitDiagnosis.isNullOrEmpty()) {
+            put("game_exit_diagnosis", gameExitDiagnosis)
         }
     }
 }

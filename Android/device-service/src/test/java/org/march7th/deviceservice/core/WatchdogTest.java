@@ -387,6 +387,209 @@ public class WatchdogTest {
         assertTrue(platform.events.contains("device_state"));
     }
 
+    @Test
+    public void selectsTargetUidAndForegroundOrWindowOwnerAmongDuplicateProcessNames() throws Exception {
+        Fixture platform = new Fixture();
+        platform.targetUid = 10321;
+        platform.setTask(TARGET, PACKAGE + "/.Main", 0);
+        // 还原 NQRV-50HP：同时存在同包后台进程 21553(400)、前台进程 25178(100) 与另一用户分身 30001(100)。
+        platform.candidates = List.of(
+                new SystemApis.ProcessCandidate(30001, 99910321, PACKAGE, 100, "activity_manager"),
+                new SystemApis.ProcessCandidate(21553, 10321, PACKAGE, 400, "activity_manager"),
+                new SystemApis.ProcessCandidate(25178, 10321, PACKAGE, 100, "activity_manager"));
+        platform.windowOwner = new SystemApis.ProcessCandidate(25178, 10321, PACKAGE, 100, "window_session");
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+        assertEquals(25178, dog.describe().getInt("pid"));
+    }
+
+    @Test
+    public void rebindsWithoutFatalExitWhenTrackedBackgroundSiblingExitsWhilePreexistingForegroundOwnsWindow() throws Exception {
+        Fixture platform = new Fixture();
+        platform.targetUid = 10321;
+        // 模拟启动初期先只看到后台缓存 PID 21553（无目标屏任务），之后前台 25178 已在目标屏运行很久，21553 被 OOM 回收。
+        platform.candidates = List.of(new SystemApis.ProcessCandidate(21553, 10321, PACKAGE, 400, "activity_manager"));
+        platform.alivePids.add(21553);
+        platform.startTimeByPid.put(21553, 100_000L);
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+        assertEquals(21553, dog.describe().getInt("pid"));
+
+        // 21553 消失的同时，早已存活的 25178 持有目标虚拟屏上的可见任务。
+        platform.now += 60_000;
+        platform.setTask(TARGET, PACKAGE + "/.Main", 0);
+        platform.alivePids.clear();
+        platform.alivePids.add(25178);
+        platform.startTimeByPid.put(25178, 105_000L); // 远早于 previousSeenAt (102_000 vs 162_000 -> 提前存活)
+        platform.candidates = List.of(
+                new SystemApis.ProcessCandidate(25178, 10321, PACKAGE, 100, "activity_manager"),
+                new SystemApis.ProcessCandidate(28538, 10321, PACKAGE, 400, "activity_manager"));
+        platform.windowOwner = new SystemApis.ProcessCandidate(25178, 10321, PACKAGE, 100, "window_session");
+
+        // 再过一个轮询让 21553 的 lastSeen 晚于 25178 启动时间（还原运行 3 分钟后后台 PID 死亡）。
+        platform.alivePids.add(21553);
+        platform.task = null;
+        dog.poll();
+        platform.now += 10_000;
+        platform.setTask(TARGET, PACKAGE + "/.Main", 0);
+        platform.alivePids.remove(Integer.valueOf(21553));
+        dog.poll();
+
+        assertFalse("不应将后台同名进程死亡误判为 game_exited", platform.events.contains("game_exited"));
+        assertTrue(platform.events.contains("game_pid_rebound"));
+        JSONObject rebound = platform.details("game_pid_rebound");
+        assertEquals(21553, rebound.getInt("from_pid"));
+        assertEquals(25178, rebound.getInt("to_pid"));
+        assertEquals(25178, dog.describe().getInt("pid"));
+    }
+
+    @Test
+    public void rebindsLiveBackgroundPidWhenTaskArrivesOnTargetDisplay() throws Exception {
+        Fixture platform = new Fixture();
+        platform.targetUid = 10321;
+        platform.alivePids.add(21553);
+        platform.candidates = List.of(new SystemApis.ProcessCandidate(21553, 10321, PACKAGE, 400, "activity_manager"));
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+        assertEquals(21553, dog.describe().getInt("pid"));
+
+        // 21553 仍然存活，但目标虚拟屏上可见窗口由同包前台 25178 持有：自动平滑重绑，不发 game_exited。
+        platform.now += 500;
+        platform.setTask(TARGET, PACKAGE + "/.Main", 0);
+        platform.alivePids.add(25178);
+        platform.candidates = List.of(
+                new SystemApis.ProcessCandidate(21553, 10321, PACKAGE, 400, "activity_manager"),
+                new SystemApis.ProcessCandidate(25178, 10321, PACKAGE, 100, "activity_manager"));
+        platform.windowOwner = new SystemApis.ProcessCandidate(25178, 10321, PACKAGE, 100, "window_session");
+        dog.poll();
+
+        assertFalse(platform.events.contains("game_exited"));
+        assertTrue(platform.events.contains("game_pid_rebound"));
+        JSONObject rebound = platform.details("game_pid_rebound");
+        assertEquals(21553, rebound.getInt("from_pid"));
+        assertEquals(25178, rebound.getInt("to_pid"));
+        assertEquals("verified_target_window_owner", rebound.getString("reason"));
+        assertEquals(25178, dog.describe().getInt("pid"));
+    }
+
+    @Test
+    public void realForegroundCrashAndFreshRestartStillEmitsGameExited() throws Exception {
+        Fixture platform = new Fixture();
+        platform.targetUid = 10321;
+        platform.setTask(TARGET, PACKAGE + "/.Main", 0);
+        platform.alivePids.add(25178);
+        platform.startTimeByPid.put(25178, 90_000L);
+        platform.candidates = List.of(new SystemApis.ProcessCandidate(25178, 10321, PACKAGE, 100, "activity_manager"));
+        platform.windowOwner = new SystemApis.ProcessCandidate(25178, 10321, PACKAGE, 100, "window_session");
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+        long previousSeen = platform.wallTimeMs();
+
+        // 25178 真实崩溃后新起 29000（启动时间晚于 previousSeen）。
+        platform.now += 500;
+        platform.alivePids.clear();
+        platform.alivePids.add(29000);
+        platform.startTimeByPid.put(29000, previousSeen + 200);
+        platform.candidates = List.of(new SystemApis.ProcessCandidate(29000, 10321, PACKAGE, 100, "activity_manager"));
+        platform.windowOwner = new SystemApis.ProcessCandidate(29000, 10321, PACKAGE, 100, "window_session");
+        dog.poll();
+
+        assertTrue(platform.events.contains("game_exited"));
+        assertTrue(platform.events.contains("game_started"));
+        assertEquals(29000, dog.describe().getInt("pid"));
+    }
+
+    @Test
+    public void transientEmptyCmdlineWithLiveStatAndActivityRecordDoesNotTriggerFalseExit() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(TARGET, PACKAGE + "/.Main");
+        platform.alivePids.add(123);
+        platform.candidates = List.of(new SystemApis.ProcessCandidate(123, 10321, PACKAGE, 100, "activity_manager"));
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+
+        // cmdline 暂时读空，但 /proc/stat 仍为 S 且 ActivityManager 仍报告该 PID。
+        platform.alivePids.clear();
+        platform.statStateByPid.put(123, "S");
+        dog.poll();
+        assertFalse(platform.events.contains("game_exited"));
+
+        // 真正进入僵死态 Z 后正常上报退出。
+        platform.statStateByPid.put(123, "Z");
+        platform.candidates = List.of();
+        platform.runningPid = -1;
+        dog.poll();
+        assertTrue(platform.events.contains("game_exited"));
+    }
+
+    @Test
+    public void moveBackCircuitBreakerStopsSigkillPingPongLoopAfterPrimaryPullCrash() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(TARGET, PACKAGE + "/.Main");
+        platform.alivePids.add(1001);
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll(); // 已在目标屏正常运行主界面
+
+        // 用户无 SDK 弹窗直接把游戏拉到主屏 display 0。
+        platform.now += 2000;
+        platform.setTask(0, PACKAGE + "/.Main");
+        dog.poll();
+        assertEquals(1, platform.moveCalls);
+        assertEquals(false, platform.details("task_display_changed").getBoolean("after_sdk"));
+
+        // 回迁后 800ms 星铁跨屏自杀重启，新任务落回 display 0（还原 KFAV-406J / GPVM-3JXY / Z8MF-T61Z）。
+        platform.now += 800;
+        platform.alivePids.clear();
+        platform.alivePids.add(1002);
+        platform.runningPid = 1002;
+        platform.setTask(0, PACKAGE + "/.Main");
+        dog.poll();
+
+        assertEquals(1, platform.moveCalls); // 熔断后不再重复回迁
+        assertTrue(platform.events.contains("game_exited"));
+        assertEquals("after_move_back", platform.details("game_exited").getJSONObject("observation").getString("exit_context"));
+        assertTrue(platform.events.contains("move_back_failed"));
+        JSONObject failed = platform.details("move_back_failed");
+        assertTrue(failed.getBoolean("final"));
+        assertEquals("game_exited_after_move_back", failed.getString("reason"));
+        assertTrue(failed.getBoolean("pulled_to_primary"));
+    }
+
+    @Test
+    public void directPrimaryPullExitRecordsPulledToPrimaryContext() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(TARGET, PACKAGE + "/.Main");
+        platform.alivePids.add(1001);
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+
+        platform.now += 2000;
+        platform.setTask(0, PACKAGE + "/.Main");
+        platform.alivePids.clear();
+        platform.runningPid = -1;
+        dog.poll();
+
+        assertTrue(platform.events.contains("game_exited"));
+        assertEquals("pulled_to_primary_display",
+                platform.details("game_exited").getJSONObject("observation").getString("exit_context"));
+    }
+
+    @Test
+    public void parsesWindowOwnerPidAndUidForTargetDisplay() {
+        String dump = ""
+                + "  Window #0 Window{aaa u0 example.game/example.game.Main}:\n"
+                + "    mDisplayId=0 rootTaskId=10 mSession=Session{111 21553:10321}\n"
+                + "    mOwnerUid=10321 taskId=10 isVisible=false mHasSurface=false\n"
+                + "  Window #1 Window{bbb u0 example.game/example.game.Main}:\n"
+                + "    mDisplayId=31 rootTaskId=209 mSession=Session{222 25178:10321}\n"
+                + "    mOwnerUid=10321 taskId=209 isVisible=true mHasSurface=true\n";
+        SystemApis.ProcessCandidate owner = SystemApis.parseWindowOwner(dump, PACKAGE, 31, 209);
+        assertEquals(25178, owner.pid);
+        assertEquals(10321, owner.uid);
+        assertEquals(0, owner.userId);
+        assertEquals("window_session", owner.source);
+    }
+
     private static Watchdog.Config config() {
         Watchdog.Config config = new Watchdog.Config();
         config.packageName = PACKAGE;
@@ -413,6 +616,12 @@ public class WatchdogTest {
         boolean locked;
         boolean awake = true;
         int runningPid = 123;
+        int targetUid = -1;
+        final java.util.Set<Integer> alivePids = new java.util.HashSet<>();
+        final java.util.Map<Integer, Long> startTimeByPid = new java.util.HashMap<>();
+        final java.util.Map<Integer, String> statStateByPid = new java.util.HashMap<>();
+        List<SystemApis.ProcessCandidate> candidates = List.of();
+        SystemApis.ProcessCandidate windowOwner;
         boolean frameUnavailable;
 
         Fixture() {
@@ -420,7 +629,11 @@ public class WatchdogTest {
         }
 
         void setTask(int display, String top) {
-            task = new StackEntry(display == TARGET ? 9 : 8, display, true, top);
+            setTask(display, top, -1);
+        }
+
+        void setTask(int display, String top, int userId) {
+            task = new StackEntry(display == TARGET ? 9 : 8, display, true, top, userId);
             task.taskIds.add(17);
             task.taskNames.add(PACKAGE + "/.Main");
         }
@@ -457,6 +670,9 @@ public class WatchdogTest {
 
         @Override
         public String processName(int pid) {
+            if (!alivePids.isEmpty() || !candidates.isEmpty() || !statStateByPid.isEmpty()) {
+                return alivePids.contains(pid) ? PACKAGE : null;
+            }
             return pid == runningPid ? PACKAGE : null;
         }
 
@@ -466,11 +682,36 @@ public class WatchdogTest {
         }
 
         @Override
+        public int packageUid(String packageName, int userId) {
+            return targetUid;
+        }
+
+        @Override
+        public List<SystemApis.ProcessCandidate> runningProcesses(String packageName) {
+            return candidates;
+        }
+
+        @Override
+        public SystemApis.ProcessCandidate windowOwner(String packageName, int displayId, int taskId) {
+            return windowOwner;
+        }
+
+        @Override
+        public String processStatState(int pid) {
+            return statStateByPid.get(pid);
+        }
+
+        @Override
         public long wallTimeMs() { return now + 100_000; }
 
         @Override
         public JSONObject processIdentity(int pid) throws Exception {
-            return new JSONObject().put("pid", pid).put("name", PACKAGE).put("start_ticks", "99");
+            JSONObject obj = new JSONObject().put("pid", pid).put("name", PACKAGE).put("start_ticks", "99");
+            Long startMs = startTimeByPid.get(pid);
+            if (startMs != null) {
+                obj.put("start_time_ms", startMs.longValue());
+            }
+            return obj;
         }
 
         @Override

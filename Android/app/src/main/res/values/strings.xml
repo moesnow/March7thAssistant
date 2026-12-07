@@ -116,7 +116,7 @@
     <string name="home_recovering_detail">上次没有正常结束，正在回收留下的虚拟屏，马上就好。</string>
     <string name="home_preparing_detail">正在加载文字识别模型并启动设备端服务，通常只要几秒。</string>
     <string name="home_launching">正在启动游戏</string>
-    <string name="home_launching_detail">大约需要一到两分钟。期间游戏画面会在屏幕上闪现几秒，这时先别碰屏幕，它会自动回到后台。</string>
+    <string name="home_launching_detail">大约需要一到两分钟。期间游戏画面会在屏幕上闪现几秒，这时先别碰屏幕，也不要从桌面直接点开游戏，它会自动在后台虚拟屏运行。</string>
     <string name="home_returning_detail">正在等待游戏回到虚拟屏并恢复画面。</string>
     <string name="home_manual_login_detail">游戏停在了登录界面，需要你在屏幕上完成登录。</string>
     <string name="home_manual_login_notice">游戏正在等待登录。请在手机屏幕上完成登录；登录不了就先点「停止」，手动打开游戏登录好再重新开始。</string>
@@ -133,7 +133,7 @@
     <string name="home_preflight_color_correction_notice">当前手机已开启无障碍色彩反转或色彩校正，可能影响游戏画面识别，建议先关闭后再运行。</string>
     <string name="home_running">正在执行%1$s</string>
     <string name="home_running_step">正在%1$s（第 %2$d 步，共 %3$d 步）</string>
-    <string name="home_running_detail">手机可以照常使用。请保持解锁，不要按电源键。</string>
+    <string name="home_running_detail">手机可以照常使用。请保持解锁、不要按电源键，也不要从桌面直接点开游戏（可在本页查看实时画面）。</string>
     <string name="home_stopping_detail">手头这一步做完就会停下，然后释放虚拟屏。</string>
     <string name="home_cleaning_detail">正在关闭设备端会话，马上就好。</string>
     <string name="home_done">%1$s已完成</string>
@@ -598,7 +598,11 @@
     <string name="error_frame_timeout_advice">后台虚拟屏长时间没有收到新帧。请点「上报问题」，把这一轮的记录发给我们。</string>
     <string name="error_virtual_display_black_title">虚拟屏画面异常</string>
     <string name="error_virtual_display_black_advice">游戏已经启动，但后台虚拟屏一直只有黑画面。当前系统可能不兼容后台虚拟屏，请点「上报问题」，把这一轮的记录发给我们，也可以先在手机上直接打开游戏。</string>
-    <string name="error_game_exited_advice">游戏在运行中意外退出了，可能是被系统清理了后台，也可能是游戏自身闪退。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们，再从小助手重新开始。\n如果反复出现：\n1. 运行期间不要在最近任务里一键清理。\n2. 在手机系统设置里给游戏和小助手放开后台限制（如省电策略「无限制」、vivo「允许后台高耗电」、OPPO「允许后台活动」、荣耀「应用启动管理」关闭「自动管理」等），并允许自启动。</string>
+    <string name="error_game_exited_advice">游戏在运行中意外退出了，可能是被系统清理了后台，也可能是游戏自身闪退。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们，再从小助手重新开始。\n如果反复出现：\n1. 运行期间不要从桌面直接点击游戏图标（可在小助手首页查看画面），也不要在最近任务里一键清理。\n2. 在手机系统设置里给游戏和小助手同时放开后台限制（如省电策略「无限制」、vivo「允许后台高耗电」、OPPO「允许后台活动」、荣耀「应用启动管理」关闭「自动管理」等），并允许自启动。</string>
+    <string name="error_game_exited_primary_pull_advice">检测到游戏从后台虚拟屏切回手机主屏后跨屏重启，任务已停止。\n运行期间请不要从桌面或最近任务直接点击打开游戏，需要查看进度时可直接留在小助手首页看实时预览。需要反馈时，请先点「上报问题」再重试。</string>
+    <string name="error_game_exited_low_memory_advice">系统因可用内存不足回收了游戏进程（低内存终止）。\n这通常不是后台权限未开启导致，建议先清理其他占内存较多的后台应用，或适当调低游戏内画质与渲染精度后再试。需要反馈时，请先点「上报问题」。</string>
+    <string name="error_game_exited_system_force_stop_advice">系统后台管理服务在运行中强制结束了游戏进程。\n请检查系统省电与内存清理策略，给游戏和小助手两个应用同时设为「无限制」/「允许后台活动」、开启自启动并在最近任务中上锁，避免系统把后台虚拟屏中的游戏当作高耗电后台清理。需要反馈时，请先点「上报问题」。</string>
+    <string name="error_vivo_background_power_advice">vivo / iQOO（OriginOS）设备注意：系统会把后台虚拟屏里持续运行的游戏判定为后台高耗电而强行停止，即使小助手保持在前台也会触发。\n请确认已给「崩坏：星穹铁道」与「三月七小助手」两个应用同时设置：\n1. 「设置 → 电池 → 后台耗电管理」中均设为「允许后台高耗电」。\n2. 在「应用管理 / i管家」中均允许自启动，并在最近任务界面将两者上锁。</string>
     <string name="error_game_start_timeout_title">等待游戏就绪超时</string>
     <string name="error_game_start_timeout_advice">打开游戏确认是否需要登录或更新；同时请确认已关闭省电模式、护眼模式等任何会改变系统分辨率或画面的设置，避免后台识别不到画面。需要反馈时，请在重试前点「上报问题」，把这一轮的记录发给我们。</string>
     <string name="error_honor_smart_resolution_advice">荣耀设备还请在手机系统设置中搜索并关闭「智能分辨率」，再试一次。</string>

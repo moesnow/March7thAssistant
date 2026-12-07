@@ -145,6 +145,7 @@ class MainActivity : ComponentActivity() {
                     miui = demo?.miui ?: isXiaomiDevice(),
                     honor = demo?.honor ?: isHonorDevice(),
                     oplus = demo?.oplus ?: isOplusDevice(),
+                    vivo = demo?.vivo ?: isVivoDevice(),
                     notificationsAllowed = notificationsAllowed,
                     version = demo?.installedVersion ?: BuildConfig.VERSION_NAME,
                     ignoringBatteryOptimizations = if (demo != null) null else ignoringBatteryOptimizations,

@@ -27,8 +27,11 @@ _MULTI_DISPLAY_WARNING = b"[Warning] Multiple displays were found"
 @dataclass
 class _GameStartup:
     saw_task: bool = False
+    saw_target_task: bool = False
     missing_since_ms: int | None = None
     relaunched: bool = False
+    initial_pid: int | None = None
+    pending_initial_exit: bool = False
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,8 @@ class AdbGameController(GameControllerBase):
         self._display_id = None
         self._emulator_physical_display_id = None
         self._game_display_id = None
+        self._game_pid = -1
+        self._last_game_exit_event = None
         self._watching = False
         self._sdk_window = False
         self._sdk_window_event = None
@@ -170,7 +175,7 @@ class AdbGameController(GameControllerBase):
                 self._failure = error
             raise
 
-    def _record_event(self, event):
+    def _record_event(self, event, *, startup_exits=None):
         name = event["event"]
         if name == "game_exited" and "game_exit_diagnostics" in self.service_features():
             event = dict(event, diagnostics=self._game_exit_diagnostics(event))
@@ -186,12 +191,28 @@ class AdbGameController(GameControllerBase):
             self._on_event(event)
         if name == "watchdog_started":
             self._game_display_id = (event.get("task") or {}).get("display_id")
+            pid = event.get("pid")
+            if isinstance(pid, int):
+                self._game_pid = pid
+                if (self._startup is not None and hasattr(self._startup, "initial_pid")
+                        and self._startup.initial_pid is None and pid > 0):
+                    self._startup.initial_pid = pid
             self._sdk_window = bool(event.get("sdk_window"))
             self._sdk_window_event = event if self._sdk_window else None
             if "interactive" in event:
                 self._interactive = bool(event["interactive"])
             if "keyguard_locked" in event:
                 self._keyguard_locked = bool(event["keyguard_locked"])
+        elif name == "game_started":
+            pid = event.get("pid")
+            if isinstance(pid, int) and pid > 0:
+                self._game_pid = pid
+                if self._startup is not None and hasattr(self._startup, "pending_initial_exit"):
+                    self._startup.pending_initial_exit = False
+        elif name == "game_pid_rebound":
+            to_pid = event.get("to_pid")
+            if isinstance(to_pid, int) and to_pid > 0:
+                self._game_pid = to_pid
         elif name == "device_state":
             if "interactive" in event:
                 self._interactive = bool(event["interactive"])
@@ -221,7 +242,12 @@ class AdbGameController(GameControllerBase):
             elif name == "move_back_frame_timeout":
                 self._min_seq = max(self._min_seq, event.get("frame_seq", 0) + 1)
             elif event.get("final"):
-                self._failure = AdbError("move_back_failed", tr("游戏未能回到目标 Android 屏幕，请结束游戏后重试"))
+                if event.get("reason") == "game_exited_after_move_back":
+                    self._failure = AdbError("game_exited", tr(
+                        "检测到游戏切回手机主屏后跨屏重启，运行期间请不要直接从桌面打开游戏，可在小助手内查看画面"
+                    ))
+                else:
+                    self._failure = AdbError("move_back_failed", tr("游戏未能回到目标 Android 屏幕，请结束游戏后重试"))
         elif name == "manual_action_required":
             message = ("游戏退出确认未能自动取消，任务已中断，请取消退出后重新运行"
                        if (self._sdk_recovery is not None and self._sdk_recovery.recognized
@@ -229,12 +255,26 @@ class AdbGameController(GameControllerBase):
                            and self._sdk_recovery.window == self._sdk_window_event.get("event_seq"))
                        else "游戏需要手动登录，请在 Android 实体屏或模拟器中完成登录后重试")
             self._failure = AdbError(name, tr(message))
-        elif name == "game_exited" and (self._startup is None or not self._startup.saw_task):
-            self._failure = AdbError(name, tr("Android 游戏进程已退出，请检查游戏与设备的后台设置后重试"))
+        elif name == "game_exited":
+            exited_pid = event.get("pid")
+            if exited_pid is None or getattr(self, "_game_pid", -1) == exited_pid:
+                self._game_pid = -1
+            self._last_game_exit_event = event
+            if self._startup is None:
+                self._failure = AdbError(name, tr("Android 游戏进程已退出，请检查游戏与设备的后台设置后重试"))
+            elif startup_exits is not None:
+                startup_exits.append(event)
+            elif not self._startup.saw_task:
+                self._failure = AdbError(name, tr("Android 游戏进程已退出，请检查游戏与设备的后台设置后重试"))
         if (self._startup is not None and name in {"watchdog_started", "task_display_changed"}
                 and self._game_display_id is not None):
             self._startup.saw_task = True
             self._startup.missing_since_ms = None
+            if self._display_id is not None and self._game_display_id == self._display_id:
+                if hasattr(self._startup, "saw_target_task"):
+                    self._startup.saw_target_task = True
+                if hasattr(self._startup, "pending_initial_exit"):
+                    self._startup.pending_initial_exit = False
 
     def _game_exit_diagnostics(self, event):
         """只补充证据，不把诊断失败变成新的任务失败，也不根据推断继续发送输入。"""
@@ -263,9 +303,30 @@ class AdbGameController(GameControllerBase):
             params["timeout"] = timeout
         response, _ = self._call("events", after=self._event_seq, **params)
         self._last_event_poll = time.monotonic()
+        startup_exits = []
         for event in response["events"]:
-            self._record_event(event)
+            self._record_event(event, startup_exits=startup_exits)
         self._event_seq = response["event_seq"]
+        # 启动期消费完整批事件后再复核旧进程退出，避免本批已出现的新进程或目标屏任务被过早锁存的失败覆盖。
+        if self._failure is None and self._startup is not None and startup_exits:
+            state = self._startup
+            last_exited_pid = startup_exits[-1].get("pid")
+            game_pid = getattr(self, "_game_pid", -1)
+            recovered_in_batch = (
+                (self._display_id is not None and self._game_display_id == self._display_id)
+                or (game_pid > 0 and game_pid != last_exited_pid and not getattr(state, "relaunched", False))
+            )
+            if recovered_in_batch:
+                if hasattr(state, "pending_initial_exit"):
+                    state.pending_initial_exit = False
+            elif not state.saw_task:
+                initial_pid = getattr(state, "initial_pid", None)
+                if (not getattr(state, "relaunched", False)
+                        and initial_pid is not None and last_exited_pid == initial_pid
+                        and hasattr(state, "pending_initial_exit")):
+                    state.pending_initial_exit = True
+                else:
+                    self._failure = AdbError("game_exited", tr("Android 游戏进程已退出，请检查游戏与设备的后台设置后重试"))
         if self._failure:
             raise self._failure
         return response
@@ -496,7 +557,9 @@ class AdbGameController(GameControllerBase):
         """启动期确认窗口持续消失后，在原虚拟屏补一次启动。"""
         with self._lock:
             startup = self._startup
-            if startup is None or not startup.saw_task or self._game_display_id is not None:
+            if (startup is None
+                    or (not startup.saw_task and not getattr(startup, "pending_initial_exit", False))
+                    or self._game_display_id is not None):
                 return
             remaining = deadline - time.monotonic()
             if remaining < 1:
@@ -505,7 +568,15 @@ class AdbGameController(GameControllerBase):
             watchdog = response["watchdog"]
             if watchdog.get("task") is not None or not watchdog.get("interactive") or watchdog.get("keyguard_locked"):
                 startup.missing_since_ms = None
+                if watchdog.get("task") is not None and hasattr(startup, "pending_initial_exit"):
+                    startup.pending_initial_exit = False
                 return
+            if getattr(startup, "pending_initial_exit", False):
+                current_pid = watchdog.get("pid")
+                if isinstance(current_pid, int) and current_pid > 0 and current_pid != startup.initial_pid:
+                    startup.missing_since_ms = None
+                    startup.pending_initial_exit = False
+                    return
             checked = watchdog.get("task_checked_ms")
             if type(checked) is not int or checked <= 0:
                 return
@@ -526,6 +597,10 @@ class AdbGameController(GameControllerBase):
             if result["launched"]:
                 startup.relaunched = True
                 startup.saw_task = False
+                if hasattr(startup, "saw_target_task"):
+                    startup.saw_target_task = False
+                if hasattr(startup, "pending_initial_exit"):
+                    startup.pending_initial_exit = False
                 self._min_seq = max(self._min_seq, result["seq"] + 1)
                 self.log_warning("Android 游戏窗口已消失，已在原虚拟屏重新启动星铁")
 

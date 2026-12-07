@@ -124,6 +124,9 @@ final class Watchdog {
         }
     }
 
+    private static final long MOVE_BACK_CRASH_WINDOW_MS = 10_000L;
+    private static final long MOVE_BACK_HEALTHY_RESET_MS = 30_000L;
+
     interface Platform {
         long elapsedMs();
         long nanoTime();
@@ -133,6 +136,12 @@ final class Watchdog {
         int findProcess(String packageName);
         default long wallTimeMs() { return System.currentTimeMillis(); }
         default JSONObject processIdentity(int pid) throws Exception { return new JSONObject(); }
+        default int currentUserId() { return 0; }
+        default int packageUid(String packageName, int userId) { return -1; }
+        default List<SystemApis.ProcessCandidate> runningProcesses(String packageName) { return List.of(); }
+        default SystemApis.ProcessCandidate windowOwner(String packageName, int displayId, int taskId) { return null; }
+        default String processStatState(int pid) { return null; }
+        default long clockTicksPerSecond() { return 100L; }
         String inspectorMode();
         List<StackEntry> stacks() throws Exception;
         void move(int stackId, int displayId) throws Exception;
@@ -181,6 +190,44 @@ final class Watchdog {
         }
 
         @Override
+        public int currentUserId() {
+            try {
+                return SystemApis.currentUserId();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return 0;
+            }
+        }
+
+        @Override
+        public int packageUid(String packageName, int userId) {
+            try {
+                return SystemApis.packageUid(packageName, Math.max(0, userId));
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return -1;
+            }
+        }
+
+        @Override
+        public List<SystemApis.ProcessCandidate> runningProcesses(String packageName) {
+            return SystemApis.runningProcesses(packageName);
+        }
+
+        @Override
+        public SystemApis.ProcessCandidate windowOwner(String packageName, int displayId, int taskId) {
+            return SystemApis.findWindowOwner(packageName, displayId, taskId);
+        }
+
+        @Override
+        public String processStatState(int pid) {
+            return SystemApis.processStatState(pid);
+        }
+
+        @Override
+        public long clockTicksPerSecond() {
+            return GameExitDiagnostics.clockTicksPerSecond();
+        }
+
+        @Override
         public String inspectorMode() {
             return inspector.activeMode();
         }
@@ -226,7 +273,15 @@ final class Watchdog {
     private final Object stateLock = new Object();
     private boolean primed;
     private int pid = -1;
+    private int targetUserId = -1;
+    private int targetUid = -1;
+    private String bindingSource = "unknown";
+    private int lastWindowPid = -1;
+    private List<SystemApis.ProcessCandidate> lastCandidates = List.of();
+    private boolean windowBindingVerified;
+    private String pendingRebindReason;
     private long lastProcessScan;
+    private long firstProcessSeenAt;
     private long lastProcessSeenAt;
     private JSONObject processIdentity;
     private StackEntry game;
@@ -239,6 +294,13 @@ final class Watchdog {
     private int settled;
     private int moveAttempts;
     private boolean moveGaveUp;
+    private boolean sawMainOnTarget;
+    private long stableOnTargetSince = -1;
+    private boolean leftTargetWithSdk;
+    private boolean pulledToPrimaryWithoutSdk;
+    private long lastMoveBackAtMs = -1;
+    private int moveBackCrashCount;
+    private boolean moveBackTripped;
     private volatile PendingFrame pendingFrame;
     private volatile long focusMoveGeneration;
     private long mainOnTargetSince = -1;
@@ -441,44 +503,242 @@ final class Watchdog {
         return fallback;
     }
 
-    private int trackProcess(boolean hasTask) {
+    private void resolveTargetIdentity(StackEntry current) {
+        int desiredUser = (current != null && current.userId >= 0)
+                ? current.userId
+                : (targetUserId >= 0 ? targetUserId : platform.currentUserId());
+        if (desiredUser < 0) desiredUser = 0;
+        if (desiredUser != targetUserId || targetUid < 0) {
+            targetUserId = desiredUser;
+            int resolved = platform.packageUid(config.packageName, desiredUser);
+            if (resolved >= 0) {
+                targetUid = resolved;
+            }
+        }
+    }
+
+    private boolean isProcessAlive(int candidatePid) {
+        if (candidatePid <= 0) return false;
+        if (config.packageName.equals(platform.processName(candidatePid))) {
+            return true;
+        }
+        // /proc/<pid>/cmdline 偶发为空时复核 /proc/<pid>/stat 与 ActivityManager，降低误判退出。
+        String statState = platform.processStatState(candidatePid);
+        if (statState == null || "Z".equals(statState) || "X".equals(statState)) {
+            return false;
+        }
+        for (SystemApis.ProcessCandidate candidate : platform.runningProcesses(config.packageName)) {
+            if (candidate.pid == candidatePid) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int pickCandidate(List<SystemApis.ProcessCandidate> all, StackEntry current, int target, boolean allowWindowProbe) {
+        if (all.isEmpty()) {
+            bindingSource = "none";
+            lastWindowPid = -1;
+            return -1;
+        }
+        List<SystemApis.ProcessCandidate> narrowed = new java.util.ArrayList<>();
+        if (targetUid >= 0) {
+            for (SystemApis.ProcessCandidate c : all) {
+                if (c.uid == targetUid || c.uid < 0) {
+                    narrowed.add(c);
+                }
+            }
+        }
+        if (narrowed.isEmpty()) {
+            narrowed = all;
+        }
+        if (narrowed.size() == 1) {
+            SystemApis.ProcessCandidate only = narrowed.get(0);
+            bindingSource = (targetUid >= 0 && only.uid == targetUid) ? "am_unique_uid" : "am_unique";
+            lastWindowPid = -1;
+            return only.pid;
+        }
+        if (allowWindowProbe && current != null && target >= 0 && current.displayId == target) {
+            SystemApis.ProcessCandidate owner = platform.windowOwner(config.packageName, target, current.taskIdOf(config.packageName));
+            lastWindowPid = owner == null ? -1 : owner.pid;
+            if (owner != null && owner.pid > 0 && (targetUid < 0 || owner.uid < 0 || owner.uid == targetUid)) {
+                for (SystemApis.ProcessCandidate c : narrowed) {
+                    if (c.pid == owner.pid) {
+                        bindingSource = "window_session";
+                        return owner.pid;
+                    }
+                }
+            }
+        }
+        // 无窗口绑定时，优先选择同 UID 中重要性最高（数值最小，如 100 前台优于 400 缓存）的进程。
+        SystemApis.ProcessCandidate best = narrowed.get(0);
+        for (int i = 1; i < narrowed.size(); i++) {
+            SystemApis.ProcessCandidate c = narrowed.get(i);
+            int bestRank = best.importance > 0 ? best.importance : Integer.MAX_VALUE;
+            int rank = c.importance > 0 ? c.importance : Integer.MAX_VALUE;
+            if (rank < bestRank || (rank == bestRank && c.pid > best.pid)) {
+                best = c;
+            }
+        }
+        bindingSource = targetUid >= 0 ? "am_importance_uid" : "am_importance";
+        return best.pid;
+    }
+
+    private int candidateImportance(int candidatePid) {
+        for (SystemApis.ProcessCandidate c : lastCandidates) {
+            if (c.pid == candidatePid) {
+                return c.importance;
+            }
+        }
+        return -1;
+    }
+
+    private int trackProcess(StackEntry current, int target) {
+        resolveTargetIdentity(current);
+        pendingRebindReason = null;
         // 用读取开始的时间；进程可能在读到名字后立即退出，不能把确认时间记到死亡之后。
         long checkedAt = platform.wallTimeMs();
-        if (pid > 0 && config.packageName.equals(platform.processName(pid))) {
+        if (pid > 0 && isProcessAlive(pid)) {
             lastProcessSeenAt = checkedAt;
+            // 任务到达目标屏并可见后，若尚未做过窗口归属复核，检查是否存在多同名进程跟错后台 PID 的漂移。
+            if (current != null && target >= 0 && current.displayId == target && current.visible && !windowBindingVerified) {
+                List<SystemApis.ProcessCandidate> candidates = platform.runningProcesses(config.packageName);
+                lastCandidates = candidates;
+                if (candidates.size() > 1) {
+                    int preferred = pickCandidate(candidates, current, target, true);
+                    if (preferred > 0 && preferred != pid) {
+                        pendingRebindReason = "verified_target_window_owner";
+                        windowBindingVerified = "window_session".equals(bindingSource);
+                        return preferred;
+                    }
+                }
+                windowBindingVerified = true;
+            }
             return pid;
         }
-        // 全量扫描 /proc 比较贵：有任务或者刚丢失进程时每次都扫，否则两秒扫一次
+        // 全量扫描比较贵：有任务或者刚丢失进程时每次都扫，否则两秒扫一次
         long now = platform.elapsedMs();
-        if (pid <= 0 && !hasTask && now - lastProcessScan < 2000) {
+        if (pid <= 0 && current == null && now - lastProcessScan < 2000) {
             return -1;
         }
         lastProcessScan = now;
+        List<SystemApis.ProcessCandidate> candidates = platform.runningProcesses(config.packageName);
+        lastCandidates = candidates;
+        if (!candidates.isEmpty()) {
+            boolean onTarget = current != null && target >= 0 && current.displayId == target;
+            int found = pickCandidate(candidates, current, target, onTarget);
+            if (found > 0) {
+                lastProcessSeenAt = checkedAt;
+                windowBindingVerified = onTarget && "window_session".equals(bindingSource);
+            }
+            return found;
+        }
         int found = platform.findProcess(config.packageName);
-        if (found > 0) lastProcessSeenAt = checkedAt;
+        bindingSource = found > 0 ? "proc_fallback" : "none";
+        lastWindowPid = -1;
+        if (found > 0) {
+            lastProcessSeenAt = checkedAt;
+            windowBindingVerified = false;
+        }
         return found;
     }
 
     private JSONObject readProcessIdentity(int processPid) {
         if (processPid <= 0) return null;
         try {
-            return platform.processIdentity(processPid);
+            JSONObject identity = platform.processIdentity(processPid);
+            if (identity == null) {
+                identity = new JSONObject();
+            } else {
+                identity = new JSONObject(identity.toString());
+            }
+            if (!identity.has("pid")) {
+                identity.put("pid", processPid);
+            }
+            if (!identity.has("start_time_ms") && identity.has("start_ticks")) {
+                long startWallMs = GameExitDiagnostics.estimateProcessStartWallMs(
+                        identity.optString("start_ticks", ""), platform.clockTicksPerSecond(),
+                        platform.wallTimeMs(), platform.elapsedMs());
+                if (startWallMs > 0) {
+                    identity.put("start_time_ms", startWallMs);
+                }
+            }
+            for (SystemApis.ProcessCandidate c : lastCandidates) {
+                if (c.pid == processPid) {
+                    if (!identity.has("importance") && c.importance > 0) identity.put("importance", c.importance);
+                    if (!identity.has("uid") && c.uid >= 0) {
+                        identity.put("uid", c.uid);
+                        identity.put("user_id", c.userId);
+                    }
+                    break;
+                }
+            }
+            return identity;
         } catch (Exception e) {
             return fields("pid", processPid, "status", "unavailable", "error", Logger.describe(e));
         }
     }
 
-    private JSONObject taskSnapshot(StackEntry entry) {
-        if (entry == null) return null;
-        return fields("stack_id", entry.stackId, "task_id", entry.taskIdOf(config.packageName),
-                "display_id", entry.displayId, "visible", entry.visible, "top_activity", entry.topActivity);
+    private JSONArray candidateSnapshots() throws JSONException {
+        JSONArray array = new JSONArray();
+        for (SystemApis.ProcessCandidate c : lastCandidates) {
+            array.put(c.toJson());
+        }
+        return array;
     }
 
-    private JSONObject exitObservation(int previousPid, long lastSeen, StackEntry previous, StackEntry current, int found) {
+    private boolean isPreexistingTargetOwner(int previousPid, long previousSeenAt, int nextPid,
+                                             StackEntry current, int target, JSONObject nextIdentity) {
+        if (nextPid <= 0 || current == null || target < 0 || current.displayId != target || !current.visible) {
+            return false;
+        }
+        int prevImportance = processIdentity == null ? -1 : processIdentity.optInt("importance", -1);
+        int nextImportance = candidateImportance(nextPid);
+        if (nextImportance <= 0 && nextIdentity != null) {
+            nextImportance = nextIdentity.optInt("importance", -1);
+        }
+        boolean strongOwner = "window_session".equals(bindingSource) && lastWindowPid == nextPid;
+        boolean backgroundReplacedByForeground = prevImportance >= 300 && nextImportance > 0 && nextImportance <= 200;
+        if (!strongOwner && !backgroundReplacedByForeground) {
+            return false;
+        }
+        // 必须证明替代 PID 在原 PID 消失前早已存活，绝不把真实崩溃后的重启进程误当作原前台实例。
+        if (nextIdentity != null && previousSeenAt > 0) {
+            long nextStartMs = nextIdentity.optLong("start_time_ms", -1L);
+            if (nextStartMs > 0 && nextStartMs < previousSeenAt) {
+                return true;
+            }
+        }
+        return strongOwner && prevImportance >= 300;
+    }
+
+    private JSONObject taskSnapshot(StackEntry entry) {
+        if (entry == null) return null;
+        JSONObject snapshot = fields("stack_id", entry.stackId, "task_id", entry.taskIdOf(config.packageName),
+                "display_id", entry.displayId, "visible", entry.visible, "top_activity", entry.topActivity);
+        if (entry.userId >= 0) {
+            try {
+                snapshot.put("user_id", entry.userId);
+            } catch (JSONException ignored) {
+            }
+        }
+        return snapshot;
+    }
+
+    private JSONObject exitObservation(int previousPid, long lastSeen, long firstSeen, StackEntry previous,
+                                       StackEntry current, int found, String exitContext) {
         JSONObject observation = fields("package", config.packageName, "pid", previousPid, "observed_pid", found,
                 "detected_time_ms", platform.wallTimeMs(), "last_seen_time_ms", lastSeen,
                 "process_before", processIdentity == null ? JSONObject.NULL : processIdentity);
         try {
+            if (firstSeen > 0) observation.put("first_seen_time_ms", firstSeen);
+            if (targetUserId >= 0) observation.put("target_user_id", targetUserId);
+            if (targetUid >= 0) observation.put("target_uid", targetUid);
+            observation.put("binding_source", bindingSource);
+            if (lastWindowPid > 0) observation.put("window_pid", lastWindowPid);
+            if (!lastCandidates.isEmpty()) observation.put("candidates", candidateSnapshots());
+            if (exitContext != null) observation.put("exit_context", exitContext);
+            if (pulledToPrimaryWithoutSdk) observation.put("pulled_to_primary_without_sdk", true);
             observation.put("task_before", previous == null ? JSONObject.NULL : taskSnapshot(previous));
             observation.put("task_at_detection", current == null ? JSONObject.NULL : taskSnapshot(current));
             observation.put("interactive", interactive).put("keyguard_locked", keyguardLocked);
@@ -510,23 +770,29 @@ final class Watchdog {
 
     void poll() throws Exception {
         StackEntry current = findGame(platform.stacks());
+        int target = targetDisplay();
         long previousSeenAt = lastProcessSeenAt;
-        int currentPid = trackProcess(current != null);
+        long previousFirstSeenAt = firstProcessSeenAt;
+        int currentPid = trackProcess(current, target);
         boolean nowInteractive = platform.interactive();
         boolean nowKeyguard = platform.keyguardLocked();
         boolean usable = nowInteractive && !nowKeyguard;
         long now = platform.elapsedMs();
-        int target = targetDisplay();
 
         if (!primed) {
             synchronized (stateLock) {
                 game = current;
                 taskCheckedMs = now;
                 pid = currentPid;
+                firstProcessSeenAt = currentPid > 0 ? lastProcessSeenAt : 0L;
                 processIdentity = readProcessIdentity(currentPid);
                 interactive = nowInteractive;
                 keyguardLocked = nowKeyguard;
                 everRunning = currentPid > 0;
+                if (current != null && target >= 0 && current.displayId == target && isMain(current)) {
+                    sawMainOnTarget = true;
+                    if (currentPid > 0) stableOnTargetSince = now;
+                }
                 if (isSdkWindow(current)) {
                     foreignActivity = current.topActivity;
                     foreignSince = now;
@@ -559,18 +825,57 @@ final class Watchdog {
 
         if (currentPid != pid) {
             int previous = pid;
+            JSONObject nextIdentity = readProcessIdentity(currentPid);
+            boolean rebindWithoutExit = previous > 0 && currentPid > 0 && (
+                    pendingRebindReason != null
+                            || isPreexistingTargetOwner(previous, previousSeenAt, currentPid, current, target, nextIdentity)
+            );
             synchronized (stateLock) {
                 pid = currentPid;
             }
-            if (previous > 0) {
-                emit("game_exited", fields("pid", previous,
-                        "observation", exitObservation(previous, previousSeenAt, previousGame, current, currentPid)));
-            }
-            processIdentity = readProcessIdentity(currentPid);
-            if (currentPid > 0) {
+            if (rebindWithoutExit) {
+                String reason = pendingRebindReason != null ? pendingRebindReason : "tracked_background_pid_exited";
+                boolean oldExited = pendingRebindReason == null;
+                JSONObject rebind = fields("from_pid", previous, "to_pid", currentPid,
+                        "reason", reason, "old_pid_exited", oldExited,
+                        "binding_source", bindingSource);
+                if (lastWindowPid > 0) rebind.put("window_pid", lastWindowPid);
+                if (!lastCandidates.isEmpty()) rebind.put("candidates", candidateSnapshots());
+                if (oldExited) {
+                    rebind.put("observation", exitObservation(
+                            previous, previousSeenAt, previousFirstSeenAt, previousGame, current, currentPid, null));
+                }
+                processIdentity = nextIdentity;
+                firstProcessSeenAt = lastProcessSeenAt;
                 everRunning = true;
-                recoveryFailed = false;
-                emit("game_started", fields("pid", currentPid));
+                emit("game_pid_rebound", rebind);
+            } else {
+                if (previous > 0) {
+                    boolean afterMoveBack = lastMoveBackAtMs > 0 && now - lastMoveBackAtMs <= MOVE_BACK_CRASH_WINDOW_MS;
+                    if (afterMoveBack && sawMainOnTarget) {
+                        moveBackCrashCount++;
+                        moveBackTripped = true;
+                    }
+                    String exitContext = null;
+                    if (afterMoveBack) {
+                        exitContext = "after_move_back";
+                    } else if (sawMainOnTarget && !leftTargetWithSdk
+                            && ((current != null && current.displayId == 0 && target > 0) || pulledToPrimaryWithoutSdk)) {
+                        exitContext = "pulled_to_primary_display";
+                    } else if (!sawMainOnTarget && previousGame != null && previousGame.displayId == 0 && target > 0) {
+                        exitContext = "initial_cross_display_transition";
+                    }
+                    emit("game_exited", fields("pid", previous,
+                            "observation", exitObservation(previous, previousSeenAt, previousFirstSeenAt,
+                                    previousGame, current, currentPid, exitContext)));
+                }
+                processIdentity = nextIdentity;
+                firstProcessSeenAt = currentPid > 0 ? lastProcessSeenAt : 0L;
+                if (currentPid > 0) {
+                    everRunning = true;
+                    recoveryFailed = false;
+                    emit("game_started", fields("pid", currentPid));
+                }
             }
         }
 
@@ -578,15 +883,49 @@ final class Watchdog {
         Integer currentDisplay = current == null ? null : current.displayId;
         if (previousDisplay == null ? currentDisplay != null : !previousDisplay.equals(currentDisplay)) {
             StackEntry reference = current != null ? current : previousGame;
-            emit("task_display_changed", fields(
+            boolean pulledToPrimary = target > 0 && previousDisplay != null && previousDisplay == target
+                    && currentDisplay != null && currentDisplay == 0;
+            if (pulledToPrimary) {
+                boolean hadSdk = foreignActivity != null || isSdkWindow(previousGame) || isSdkWindow(current);
+                leftTargetWithSdk = hadSdk;
+                if (!hadSdk && sawMainOnTarget) {
+                    pulledToPrimaryWithoutSdk = true;
+                }
+            }
+            if (currentDisplay != null && target >= 0 && currentDisplay == target) {
+                windowBindingVerified = "window_session".equals(bindingSource);
+            }
+            JSONObject change = fields(
                     "from", previousDisplay == null ? JSONObject.NULL : previousDisplay,
                     "to", currentDisplay == null ? JSONObject.NULL : currentDisplay,
                     "stack_id", reference.stackId,
                     "task_id", reference.taskIdOf(config.packageName),
-                    "target_display_id", target));
+                    "target_display_id", target);
+            if (pulledToPrimary) {
+                change.put("after_sdk", leftTargetWithSdk);
+            }
+            emit("task_display_changed", change);
             moveAttempts = 0;
             moveGaveUp = false;
             settled = 0;
+        }
+
+        if (current != null && target >= 0 && current.displayId == target && isMain(current)) {
+            sawMainOnTarget = true;
+            if (currentPid > 0) {
+                if (stableOnTargetSince < 0) {
+                    stableOnTargetSince = now;
+                } else if (now - stableOnTargetSince >= MOVE_BACK_HEALTHY_RESET_MS) {
+                    moveBackCrashCount = 0;
+                    moveBackTripped = false;
+                    pulledToPrimaryWithoutSdk = false;
+                    leftTargetWithSdk = false;
+                }
+            } else {
+                stableOnTargetSince = -1;
+            }
+        } else {
+            stableOnTargetSince = -1;
         }
 
         String foreign = isSdkWindow(current) ? current.topActivity : null;
@@ -613,11 +952,20 @@ final class Watchdog {
         boolean misplaced = current != null && target >= 0 && current.displayId != target;
         if (misplaced && config.autoMoveBack && !moveGaveUp) {
             if (foreign == null && isMain(current)) {
-                settled++;
-                if (settled >= config.settlePolls) {
+                if (moveBackTripped && current.displayId == 0) {
+                    // 回迁虚拟屏刚引发过游戏跨屏自杀重启，熔断回迁争抢，避免反复 SIGKILL 死循环。
+                    moveGaveUp = true;
                     settled = 0;
-                    moveBack(current, target);
-                    current = game;
+                    emit("move_back_failed", fields("reason", "game_exited_after_move_back",
+                            "attempt", Math.max(1, moveBackCrashCount), "final", true,
+                            "pulled_to_primary", pulledToPrimaryWithoutSdk, "elapsed_ms", 0));
+                } else {
+                    settled++;
+                    if (settled >= config.settlePolls) {
+                        settled = 0;
+                        moveBack(current, target);
+                        current = game;
+                    }
                 }
             } else {
                 settled = 0;
@@ -666,6 +1014,8 @@ final class Watchdog {
         synchronized (stateLock) {
             game = moved;
         }
+        lastMoveBackAtMs = platform.elapsedMs();
+        windowBindingVerified = false;
         long arrivalNs = platform.nanoTime();
         long arrivalSeq = host.latestSeq();
         long deadline = platform.elapsedMs() + config.moveTimeoutMs;
