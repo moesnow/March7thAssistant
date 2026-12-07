@@ -103,6 +103,8 @@ class AdbGameController(GameControllerBase):
         self._focus_recovery_epoch = 0
         self._last_evidence_at = None
         self._last_evidence_seq = None
+        self._cloud_rebuilding = False
+        self._cloud_rebuild_grace_until = 0.0
 
     @property
     def game_client(self):
@@ -209,6 +211,8 @@ class AdbGameController(GameControllerBase):
                 self._game_pid = pid
                 if self._startup is not None and hasattr(self._startup, "pending_initial_exit"):
                     self._startup.pending_initial_exit = False
+                if getattr(self, "_cloud_rebuild_grace_until", 0.0) > 0:
+                    self._cloud_rebuild_grace_until = 0.0
         elif name == "game_pid_rebound":
             to_pid = event.get("to_pid")
             if isinstance(to_pid, int) and to_pid > 0:
@@ -260,7 +264,9 @@ class AdbGameController(GameControllerBase):
             if exited_pid is None or getattr(self, "_game_pid", -1) == exited_pid:
                 self._game_pid = -1
             self._last_game_exit_event = event
-            if self._startup is None:
+            if getattr(self, "_cloud_rebuilding", False) or time.monotonic() < getattr(self, "_cloud_rebuild_grace_until", 0.0):
+                pass
+            elif self._startup is None:
                 self._failure = AdbError(name, tr("Android 游戏进程已退出，请检查游戏与设备的后台设置后重试"))
             elif startup_exits is not None:
                 startup_exits.append(event)
@@ -542,16 +548,132 @@ class AdbGameController(GameControllerBase):
                 self._startup = _GameStartup()
 
             # MuMu 的独立应用窗口可能把显式指定到 display 0 的启动重定向到外接屏。
+            features = self._service.client.hello.get("features", ())
             activities = {"main_activities": list(client.main_activities)} if client.cloud else {}
             self._call("watchdog", package=client.package, main_activity=client.main_activities[0], display_id=display_id,
                        auto_focus=display_id != 0 and self._environment.virtual_auto_focus,
-                       focus_recovery="display_focus_recovery" in self._service.client.hello.get("features", ()),
+                       focus_recovery="display_focus_recovery" in features,
                        subscribe=False, **activities)
-            self._call("launch", timeout=17, timeout_ms=15000, display_id=display_id,
-                       component=client.component)
+            launch_params = {}
+            if client.cloud and display_id != 0 and "cloud_cold_start" in features:
+                # 仅在云 App 处于非串流旧进程（如实体屏大厅）时受控冷启动，避免跨密度迁屏导致控件缩放遮挡免费时长。
+                launch_params["cold_start_unless_activity"] = f"{client.package}/{client.main_activities[-1]}"
+            launch_result, _ = self._call("launch", timeout=17, timeout_ms=15000, display_id=display_id,
+                                          component=client.component, **launch_params)
+            if isinstance(launch_result, dict) and launch_result.get("cold_restarted"):
+                self.log_info("云 App 此前已在其他屏幕运行（非串流），已自动冷启动到后台虚拟屏")
             self._watching = True
             self._poll_events(force=True)
             return True
+
+    def recover_stale_hidden_task(self, snapshot, deadline):
+        """启动期确认隐藏空壳任务长期滞留在错误屏幕后，在原虚拟屏有界补启一次。"""
+        with self._lock:
+            startup = self._startup
+            if startup is None or self._display_id is None:
+                return None
+            if startup.relaunched:
+                return "already_relaunched"
+            remaining = deadline - time.monotonic()
+            if remaining < 1:
+                return False
+            pause_ctl.check_stop()
+            features = self.service_features()
+            if "stale_hidden_task_recovery" in features:
+                result, _ = self._call(
+                    "launch_if_missing",
+                    timeout=min(4, remaining),
+                    timeout_ms=min(3000, int(remaining * 1000)),
+                    display_id=self._display_id,
+                    component=self.game_client.component,
+                    wait=False,
+                    allow_stale_hidden_task=True,
+                )
+                launched = bool(result.get("launched"))
+                seq = result.get("seq", 0)
+            else:
+                status, _ = self._call("status", timeout=min(4, remaining))
+                dog = status.get("watchdog") or {}
+                task = dog.get("task") or {}
+                if (not dog.get("interactive") or dog.get("keyguard_locked") or dog.get("sdk_window")
+                        or task.get("display_id") == self._display_id
+                        or task.get("visible") is not False or task.get("top_activity")):
+                    return False
+                remaining = deadline - time.monotonic()
+                if remaining < 1:
+                    return False
+                result, _ = self._call(
+                    "launch",
+                    timeout=min(4, remaining),
+                    timeout_ms=min(3000, int(remaining * 1000)),
+                    display_id=self._display_id,
+                    component=self.game_client.component,
+                    wait=False,
+                )
+                launched = True
+                seq = result.get("seq", 0)
+            if not launched:
+                return False
+            startup.relaunched = True
+            startup.saw_task = False
+            startup.missing_since_ms = None
+            if hasattr(startup, "saw_target_task"):
+                startup.saw_target_task = False
+            if hasattr(startup, "pending_initial_exit"):
+                startup.pending_initial_exit = False
+            self._min_seq = max(self._min_seq, seq + 1, self._frame_seq + 1)
+            self.log_warning("检测到游戏隐藏任务滞留在其他屏幕，已在原虚拟屏重新启动游戏")
+            return "relaunched"
+
+    def cold_restart_cloud_lobby(self, deadline) -> bool:
+        """云游戏大厅出现跨密度排版异常（非串流）时，在原虚拟屏受控冷重建一次。"""
+        with self._lock:
+            if (not self.game_client.cloud or self._service is None
+                    or not self._display_id or "stop_app" not in self.service_features()):
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining < 6:
+                return False
+            pause_ctl.check_stop()
+            if self.is_cloud_streaming(min(deadline, time.monotonic() + 3)):
+                return False
+            self._cloud_rebuilding = True
+            self._cloud_rebuild_grace_until = time.monotonic() + 8.0
+            try:
+                self._call("stop_app", package=self.game_client.package, timeout=min(3, remaining))
+                wait_until = min(deadline, time.monotonic() + 2.0)
+                while time.monotonic() < wait_until:
+                    pause_ctl.check_stop()
+                    try:
+                        status, _ = self._call("status", timeout=min(1.5, max(0.2, wait_until - time.monotonic())))
+                        if (status.get("watchdog") or {}).get("pid", -1) <= 0:
+                            break
+                    except AdbError as error:
+                        if self._failure is not None:
+                            raise
+                        self.log_debug(f"云 App 冷重建等待退出查询失败：{error}")
+                        break
+                    time.sleep(min(0.2, max(0.0, wait_until - time.monotonic())))
+                remaining = deadline - time.monotonic()
+                if remaining < 2:
+                    return False
+                result, _ = self._call(
+                    "launch",
+                    timeout=min(10, remaining),
+                    timeout_ms=min(8000, int(remaining * 1000)),
+                    display_id=self._display_id,
+                    component=self.game_client.component,
+                    wait=False,
+                )
+                self._min_seq = max(self._min_seq, result.get("seq", 0) + 1, self._frame_seq + 1)
+                if self._startup is not None:
+                    self._startup.saw_task = False
+                    self._startup.saw_target_task = False
+                    self._startup.missing_since_ms = None
+                self.log_warning("检测到云游戏大厅排版异常且缺少免费时长信息，已在后台虚拟屏重新冷启动云 App")
+                return True
+            finally:
+                self._cloud_rebuilding = False
 
     def recover_game_start(self, deadline):
         """启动期确认窗口持续消失后，在原虚拟屏补一次启动。"""

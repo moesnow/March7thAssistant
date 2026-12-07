@@ -213,4 +213,22 @@ class ErrorInfoTest {
         assertEquals(R.string.error_game_exited_system_force_stop_advice, miuiKill.advice)
         assertNull(miuiKill.additionalAdvice)
     }
+
+    @Test
+    fun startupRecoveryErrorsExposeClearTitlesAndActions() {
+        val stuck = checkNotNull(errorInfo("game_stuck_off_display"))
+        assertEquals(R.string.error_game_stuck_off_display_title, stuck.title)
+        assertEquals(R.string.error_game_stuck_off_display_advice, stuck.advice)
+        assertEquals(ErrorFix.LOGS, stuck.fix)
+
+        val net = checkNotNull(errorInfo("login_network_error"))
+        assertEquals(R.string.error_login_network_title, net.title)
+        assertEquals(R.string.error_login_network_advice, net.advice)
+        assertEquals(ErrorFix.LOGS, net.fix)
+
+        val clone = checkNotNull(errorInfo("app_clone_picker"))
+        assertEquals(R.string.error_app_clone_picker_title, clone.title)
+        assertEquals(R.string.error_app_clone_picker_advice, clone.advice)
+        assertEquals(ErrorFix.NONE, clone.fix)
+    }
 }

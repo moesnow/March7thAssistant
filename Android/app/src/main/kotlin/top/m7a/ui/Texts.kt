@@ -295,6 +295,9 @@ internal fun errorInfo(
     "display_failed" -> ErrorInfo(R.string.error_display_failed_title, R.string.error_display_failed_advice, ErrorFix.LOGS)
     "frame_timeout" -> ErrorInfo(R.string.error_frame_timeout_title, R.string.error_frame_timeout_advice, ErrorFix.LOGS)
     "virtual_display_black" -> ErrorInfo(R.string.error_virtual_display_black_title, R.string.error_virtual_display_black_advice, ErrorFix.LOGS)
+    "game_stuck_off_display" -> ErrorInfo(R.string.error_game_stuck_off_display_title, R.string.error_game_stuck_off_display_advice, ErrorFix.LOGS)
+    "login_network_error" -> ErrorInfo(R.string.error_login_network_title, R.string.error_login_network_advice, ErrorFix.LOGS)
+    "app_clone_picker" -> ErrorInfo(R.string.error_app_clone_picker_title, R.string.error_app_clone_picker_advice, ErrorFix.NONE)
     "game_start_timeout" -> ErrorInfo(
         R.string.error_game_start_timeout_title, R.string.error_game_start_timeout_advice, ErrorFix.LOGS,
         additionalAdvice = when {

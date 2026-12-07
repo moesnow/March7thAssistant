@@ -481,10 +481,62 @@ final class Watchdog {
     }
 
     boolean hasGameTask(String component, int displayId) throws Exception {
+        return hasGameTask(component, displayId, false);
+    }
+
+    boolean hasGameTask(String component, int displayId, boolean allowStaleHiddenTask) throws Exception {
         if (!component.startsWith(config.packageName + "/") || displayId != targetDisplay()) {
             throw new CommandException(Protocol.E_BAD_REQUEST, "launch_if_missing needs a matching watchdog");
         }
-        return findGame(platform.stacks()) != null;
+        StackEntry found = findGame(platform.stacks());
+        if (found == null) {
+            return false;
+        }
+        if (allowStaleHiddenTask && isStaleHiddenTask(found, displayId)) {
+            return false;
+        }
+        return true;
+    }
+
+    /** 历史 Recents 空壳任务：滞留在非目标屏、不可见且无顶层 Activity。 */
+    static boolean isStaleHiddenTask(StackEntry entry, int target) {
+        return entry != null && target >= 0 && entry.displayId != target
+                && !entry.visible && entry.topActivity == null;
+    }
+
+    /**
+     * 云游戏启动前检查：若同包旧进程已存在，且既不在指定保留页面（如串流页）也不在目标虚拟屏上正常可见，
+     * 说明可能是从不同密度实体屏遗留的旧进程，应先受控冷停再在虚拟屏冷启动，避免跨密度排版缩放错乱。
+     */
+    boolean shouldColdRestartBeforeLaunch(String packageName, int targetDisplayId, String keepActivity) throws Exception {
+        if (!config.packageName.equals(packageName) || targetDisplayId <= 0) {
+            return false;
+        }
+        List<StackEntry> allStacks = platform.stacks();
+        boolean hasTaskOnTarget = false;
+        for (StackEntry entry : allStacks) {
+            if (!entry.belongsTo(packageName)) {
+                continue;
+            }
+            if (keepActivity != null && keepActivity.equals(entry.topActivity)) {
+                // 已处于受保护页面（如云串流中），绝不强停打断。
+                return false;
+            }
+            if (entry.displayId == targetDisplayId && entry.visible && entry.topActivity != null) {
+                hasTaskOnTarget = true;
+            }
+        }
+        if (hasTaskOnTarget) {
+            return false;
+        }
+        return !platform.runningProcesses(packageName).isEmpty() || platform.findProcess(packageName) > 0;
+    }
+
+    boolean hasRunningProcess(String packageName) {
+        if (!config.packageName.equals(packageName)) {
+            return false;
+        }
+        return !platform.runningProcesses(packageName).isEmpty() || platform.findProcess(packageName) > 0;
     }
 
     private StackEntry findGame(List<StackEntry> stacks) {

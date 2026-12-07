@@ -149,11 +149,30 @@ def _has_active_pass(rows):
                and int(match[1]) > 0 for row in rows)
 
 
+_CLOUD_LOBBY_ANCHOR_WORDS = (
+    "开通畅玩卡", "星云币时长", "购买即赠畅玩卡", "畅玩卡", "通行证ID", "行证ID", "立享快速进入游戏",
+)
+_CLOUD_START_NORMAL_ROI = (900, 590, 1250, 705)
+_CLOUD_START_WIDE_ROI = (420, 320, 1270, 715)
+
+
+def _is_abnormal_lobby_layout(rows, text):
+    """识别跨密度迁屏导致控件放大/遮挡「免费时长」的异常云游戏大厅布局。"""
+    wide_start = _find(rows, ("开始游戏",), _CLOUD_START_WIDE_ROI)
+    if wide_start is None:
+        return False
+    if not any(word in text for word in _CLOUD_LOBBY_ANCHOR_WORDS):
+        return False
+    normal_start = _find(rows, ("开始游戏",), _CLOUD_START_NORMAL_ROI)
+    return normal_start is None or "免费时长" not in text
+
+
 class CloudAppStartup:
-    def __init__(self, config, timeout, deadline, notify=None):
+    def __init__(self, config, timeout, deadline, notify=None, rebuild_lobby=None):
         self.config = config
         # notify(state, progress)：大厅、排队、进入游戏时通知控制器，安卓 App 首页据此显示进度。
         self.notify = notify
+        self.rebuild_lobby = rebuild_lobby
         self.timeout = timeout
         self.deadline = deadline
         self.queue_deadline = None
@@ -163,6 +182,8 @@ class CloudAppStartup:
         self.attempts = defaultdict(int)
         self.retry_at = defaultdict(float)
         self.wallet_misses = 0
+        self.layout_anomalies = 0
+        self.layout_rebuilt = False
         self.paid_time = None
         self.pass_active = False
         self.state = None
@@ -337,8 +358,9 @@ class CloudAppStartup:
         if entry:
             self._click("login_entry", entry, inputs)
             return True
-        start = _find(rows, ("开始游戏",), (900, 590, 1250, 705))
+        start = _find(rows, ("开始游戏",), _CLOUD_START_NORMAL_ROI)
         if start and "免费时长" in text:
+            self.layout_anomalies = 0
             self._state("lobby", "ADB 云 App 已登录，准备进入游戏")
             free, paid = _minutes(rows, "免费时长"), _minutes(rows, "星云币时长")
             self.paid_time = paid
@@ -355,6 +377,27 @@ class CloudAppStartup:
                     raise AdbError("cloud_time_exhausted", tr("云 App 的免费时长和星云币时长均已用完，本次任务已中断"))
             self._click("start", start, inputs)
             return True
+        if _is_abnormal_lobby_layout(rows, text):
+            # 严禁在缺少免费时长信息或控件错位时盲点开始游戏，优先尝试一次受控冷重建。
+            self.layout_anomalies += 1
+            if self.layout_anomalies >= 2:
+                if not self.layout_rebuilt and callable(self.rebuild_lobby):
+                    self.layout_rebuilt = True
+                    self.layout_anomalies = 0
+                    self.attempts.clear()
+                    self.retry_at.clear()
+                    self.wallet_misses = 0
+                    rebuilt = self.rebuild_lobby(self.deadline)
+                    if rebuilt:
+                        self.next_read = time.monotonic() + 4
+                        return True
+                if self.layout_rebuilt or self.layout_anomalies >= 3:
+                    raise AdbError(
+                        "cloud_time_unreadable",
+                        tr("检测到云游戏大厅排版异常，无法确认免费时长，本次启动已中断，请彻底关闭云·星穹铁道后重试"),
+                    )
+            return True
+        self.layout_anomalies = 0
         return False
 
     def timeout_error(self):

@@ -598,6 +598,12 @@
     <string name="error_frame_timeout_advice">后台虚拟屏长时间没有收到新帧。请点「上报问题」，把这一轮的记录发给我们。</string>
     <string name="error_virtual_display_black_title">虚拟屏画面异常</string>
     <string name="error_virtual_display_black_advice">游戏已经启动，但后台虚拟屏一直只有黑画面。当前系统可能不兼容后台虚拟屏，请点「上报问题」，把这一轮的记录发给我们，也可以先在手机上直接打开游戏。</string>
+    <string name="error_game_stuck_off_display_title">游戏未能进入后台虚拟屏</string>
+    <string name="error_game_stuck_off_display_advice">检测到游戏残留任务长期停留在其他屏幕，尝试在虚拟屏补启后仍未恢复。\n请先在手机最近任务中彻底关闭《崩坏：星穹铁道》后台，再回到小助手重新开始。需要反馈时，请先点「上报问题」。</string>
+    <string name="error_login_network_title">游戏登录网络异常</string>
+    <string name="error_login_network_advice">游戏反复提示登录网络异常（如错误代码 1001_3），小助手已自动点按确认多次仍未恢复。\n请检查手机网络连接、关闭代理或切换网络后重试。需要反馈时，请先点「上报问题」。</string>
+    <string name="error_app_clone_picker_title">系统弹出应用分身选择</string>
+    <string name="error_app_clone_picker_advice">后台启动游戏时被系统的「选择要使用的应用」（应用分身）弹窗挡住。\n请先关闭《崩坏：星穹铁道》的应用分身，或在系统设置中确认默认打开方式后再重试。</string>
     <string name="error_game_exited_advice">游戏在运行中意外退出了，可能是被系统清理了后台，也可能是游戏自身闪退。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们，再从小助手重新开始。\n如果反复出现：\n1. 运行期间不要从桌面直接点击游戏图标（可在小助手首页查看画面），也不要在最近任务里一键清理。\n2. 在手机系统设置里给游戏和小助手同时放开后台限制（如省电策略「无限制」、vivo「允许后台高耗电」、OPPO「允许后台活动」、荣耀「应用启动管理」关闭「自动管理」等），并允许自启动。</string>
     <string name="error_game_exited_primary_pull_advice">检测到游戏从后台虚拟屏切回手机主屏后跨屏重启，任务已停止。\n运行期间请不要从桌面或最近任务直接点击打开游戏，需要查看进度时可直接留在小助手首页看实时预览。需要反馈时，请先点「上报问题」再重试。</string>
     <string name="error_game_exited_low_memory_advice">系统因可用内存不足回收了游戏进程（低内存终止）。\n这通常不是后台权限未开启导致，建议先清理其他占内存较多的后台应用，或适当调低游戏内画质与渲染精度后再试。需要反馈时，请先点「上报问题」。</string>

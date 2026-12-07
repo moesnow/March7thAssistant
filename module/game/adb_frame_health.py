@@ -16,6 +16,10 @@ _MAX_FRAME_GAP_MS = 15000
 _CONFIRM_MS = 45000
 _FOCUS_STALL_MS = 10000
 _RECOVERY_COOLDOWN_MS = 10000
+_STALE_HIDDEN_RELAUNCH_MS = 12000
+_STALE_HIDDEN_DEAD_RELAUNCH_MS = 3000
+_STALE_HIDDEN_POST_RELAUNCH_FAIL_MS = 30000
+_STALE_HIDDEN_FAIL_MS = 45000
 
 
 class VirtualFrameHealth:
@@ -32,6 +36,10 @@ class VirtualFrameHealth:
         self.healthy_samples = 0
         self.healthy_seq = -1
         self.unrecovered_since = None
+        self.stale_hidden_since = None
+        self.stale_hidden_poll_ms = 0
+        self.stale_hidden_relaunch_at = None
+        self.stale_hidden_relaunched = False
         self._reset_frames()
 
     def _reset_frames(self):
@@ -71,6 +79,27 @@ class VirtualFrameHealth:
             self.black_samples += 1
         self.image_seq, self.last_black, self.last_image_ms = seq, black, now
 
+    def _reset_stale_hidden(self):
+        self.stale_hidden_since = None
+        self.stale_hidden_poll_ms = 0
+        self.stale_hidden_relaunch_at = None
+
+    @staticmethod
+    def _is_stale_hidden_off_display(snapshot, now):
+        dog, source = snapshot["watchdog"], snapshot["frame"]
+        task = dog.get("task") or {}
+        if (dog["target_display_id"] != snapshot["display_id"]
+                or dog["interactive"] is not True or dog["keyguard_locked"] is not False
+                or dog["sdk_window"] or not 0 <= now - dog["task_checked_ms"] <= 3000
+                or source["capturing"] is not True):
+            return False
+        if (task.get("task_id", -1) < 0 or task.get("display_id") == snapshot["display_id"]
+                or task.get("visible") is not False or task.get("top_activity")):
+            return False
+        # 目标虚拟屏如果仍在正常输出非黑新帧，说明游戏画面实际正常，不按滞留误判。
+        return (source.get("black") is True or source["seq"] == 0
+                or source["age_ms"] == -1 or source["age_ms"] >= _FOCUS_STALL_MS)
+
     def _observe(self, snapshot, image, seq):
         now = snapshot["device_ms"]
         dog, source = snapshot["watchdog"], snapshot["frame"]
@@ -86,7 +115,16 @@ class VirtualFrameHealth:
             self.healthy_since = None
             self.healthy_samples = 0
             self.unrecovered_since = None
+            if self._is_stale_hidden_off_display(snapshot, now):
+                if self.stale_hidden_since is None or not 0 <= now - self.stale_hidden_poll_ms <= _MAX_GAP_MS:
+                    self.stale_hidden_since = now
+                    if self.stale_hidden_relaunch_at is not None and now - self.stale_hidden_poll_ms > _MAX_GAP_MS:
+                        self.stale_hidden_relaunch_at = now
+                self.stale_hidden_poll_ms = now
+            else:
+                self._reset_stale_hidden()
             return None
+        self._reset_stale_hidden()
         context = (snapshot["display_id"], dog["pid"], task["task_id"], task["top_activity"], snapshot["last_transition"])
         if context != self.context or not 0 < now - self.last_poll_ms <= _MAX_GAP_MS:
             self._reset_frames()
@@ -144,6 +182,7 @@ class VirtualFrameHealth:
             snapshot = controller.frame_health_snapshot(deadline)
             if not isinstance(snapshot, dict):
                 self.context = None
+                self._reset_stale_hidden()
                 return
             reason = self._observe(snapshot, frame[0] if frame else None, controller.frame_sequence)
         except AdbError:
@@ -151,7 +190,40 @@ class VirtualFrameHealth:
             raise
         except Exception as error:
             self.context = None
+            self._reset_stale_hidden()
             log.debug(f"ADB 虚拟屏画面取样不可用：{error}")
+            return
+        if self.stale_hidden_since is not None:
+            device_ms = snapshot["device_ms"]
+            stale_elapsed = device_ms - self.stale_hidden_since
+            pid = snapshot["watchdog"].get("pid", -1)
+            relaunch_wait = _STALE_HIDDEN_DEAD_RELAUNCH_MS if pid <= 0 else _STALE_HIDDEN_RELAUNCH_MS
+            if startup and not self.stale_hidden_relaunched and stale_elapsed >= relaunch_wait:
+                recover_hidden = getattr(controller, "recover_stale_hidden_task", None)
+                if callable(recover_hidden):
+                    pause_ctl.check_stop()
+                    outcome = recover_hidden(snapshot, deadline)
+                    pause_ctl.check_stop()
+                    if time.monotonic() >= deadline:
+                        return
+                    if outcome in {"relaunched", "already_relaunched", "unsupported"}:
+                        self.stale_hidden_relaunched = True
+                        self.stale_hidden_relaunch_at = device_ms
+                        if outcome == "relaunched":
+                            self.stale_hidden_since = device_ms
+                            return
+            post_relaunch_expired = (
+                self.stale_hidden_relaunch_at is not None
+                and device_ms - self.stale_hidden_relaunch_at >= _STALE_HIDDEN_POST_RELAUNCH_FAIL_MS
+            )
+            if post_relaunch_expired or stale_elapsed >= _STALE_HIDDEN_FAIL_MS:
+                pause_ctl.check_stop()
+                controller.log_startup_evidence(deadline)
+                pause_ctl.check_stop()
+                raise AdbError(
+                    "game_stuck_off_display",
+                    tr("游戏隐藏任务长期停留在其他屏幕，未能进入后台虚拟屏，请彻底关闭游戏后台后重试"),
+                )
             return
         stalled = (self.context is not None
                    and (not startup or self.last_black is not False or frame is None

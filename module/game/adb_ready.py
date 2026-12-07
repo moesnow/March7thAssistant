@@ -1,5 +1,6 @@
 """共用的 Android 冷启动检查，复用触屏 720p 素材。"""
 from pathlib import Path
+import re
 import time
 
 import cv2
@@ -44,6 +45,24 @@ _TITLE_DEGRADED_ABSENCE_RESET_PROBES = 2
 _TITLE_DEGRADED_MIN_STD = 8.0
 _TITLE_DEGRADED_OCR_CONFIDENCE = 0.65
 _TITLE_DEGRADED_SCALES = (0.90, 0.925, 0.95, 0.975)
+# 登录网络异常/代理提示单按钮确认弹窗（如 1001_3）的有界恢复参数。
+_LOGIN_PROMPT_CROP = (200, 180, 1080, 560)
+_LOGIN_PROMPT_PROBE_INTERVAL = 3.5
+_LOGIN_PROMPT_COOLDOWN = 5.0
+_LOGIN_PROMPT_MAX_TAPS = 3
+_LOGIN_PROMPT_MIN_STD = 8.0
+_LOGIN_PROMPT_OCR_CONFIDENCE = 0.65
+_LOGIN_ERROR_CODE_RE = re.compile(r"1001_\d+")
+_LOGIN_PROMPT_EXCLUSIONS = (
+    "取消", "退出", "注销", "註銷", "切换账号", "切換帳號", "验证码", "驗證碼",
+    "密码", "密碼", "下载", "下載", "更新", "cancel", "exit", "logout", "password", "download", "update",
+)
+_LOGIN_PROMPT_CONFIRM_LABELS = frozenset({"确认", "确定", "確認", "確定", "confirm", "ok"})
+# 系统应用分身选择页低频兜底检测参数。
+_CLONE_PICKER_CROP = (240, 380, 1040, 700)
+_CLONE_PICKER_PROBE_INTERVAL = 8.0
+_CLONE_PICKER_FAIL_HITS = 2
+_CLONE_PICKER_HEADERS = ("选择要使用的应用", "選擇要使用的應用程式", "选择应用", "選擇應用程式")
 
 
 def _load_template(name):
@@ -389,18 +408,231 @@ class _TitleRenderWatch:
         )
 
 
+def _detect_login_network_prompt(image):
+    """识别星铁登录网络异常/代理提示的单按钮确认弹窗（如 1001_3），严禁泛化匹配所有「确认」。"""
+    from module.ocr import ocr
+
+    left, top, right, bottom = _LOGIN_PROMPT_CROP
+    crop_pil = image.crop(_LOGIN_PROMPT_CROP)
+    gray = cv2.cvtColor(np.asarray(crop_pil), cv2.COLOR_RGB2GRAY)
+    if float(gray.std()) < _LOGIN_PROMPT_MIN_STD:
+        return None
+    try:
+        lines = ocr.recognize_multi_lines(crop_pil) or ()
+    except RunStopRequested:
+        raise
+    except Exception as error:
+        log.debug(f"ADB 登录异常弹窗探测 OCR 不可用：{error}")
+        return None
+
+    if not isinstance(lines, (list, tuple)):
+        return None
+    parsed = []
+    for item in lines:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        box, rec = item[0], item[1]
+        if not isinstance(rec, (list, tuple)) or len(rec) < 2:
+            continue
+        text, confidence = rec[0], rec[1]
+        try:
+            if float(confidence) < _LOGIN_PROMPT_OCR_CONFIDENCE:
+                continue
+        except (TypeError, ValueError):
+            continue
+        normalized = "".join(str(text).split())
+        if not normalized:
+            continue
+        xs = [pt[0] for pt in box]
+        ys = [pt[1] for pt in box]
+        cx = left + (min(xs) + max(xs)) / 2
+        cy = top + (min(ys) + max(ys)) / 2
+        parsed.append((normalized, cx, cy, top + min(ys), top + max(ys)))
+
+    if not parsed:
+        return None
+    joined = "\n".join(row[0] for row in parsed)
+    joined_lower = joined.lower()
+    if any(word in joined_lower for word in _LOGIN_PROMPT_EXCLUSIONS):
+        return None
+
+    code_match = _LOGIN_ERROR_CODE_RE.search(joined)
+    has_cn_network_error = (
+        ("登录异常" in joined or "登入異常" in joined)
+        and any(word in joined for word in ("网络", "網路", "代理", "重新连接", "重新連線"))
+    )
+    has_en_network_error = (
+        ("loginerror" in joined_lower or "networkerror" in joined_lower)
+        and any(word in joined_lower for word in ("network", "proxy", "reconnect"))
+    )
+    if not (code_match or has_cn_network_error or has_en_network_error):
+        return None
+
+    body_bottoms = [
+        row[4] for row in parsed
+        if _LOGIN_ERROR_CODE_RE.search(row[0])
+        or any(word in row[0] for word in ("登录异常", "登入異常", "网络", "網路", "代理", "错误代码", "錯誤代碼"))
+        or any(word in row[0].lower() for word in ("loginerror", "network", "proxy"))
+    ]
+    if not body_bottoms:
+        return None
+    body_bottom = max(body_bottoms)
+
+    confirms = [
+        row for row in parsed
+        if row[0].lower() in _LOGIN_PROMPT_CONFIRM_LABELS
+        and 420 <= row[1] <= 860
+        and 360 <= row[2] <= 540
+        and 15 <= row[2] - body_bottom <= 220
+    ]
+    if len(confirms) != 1:
+        return None
+    _, cx, cy, _, _ = confirms[0]
+    detail = code_match.group(0) if code_match else "登录网络异常"
+    return {"point": (round(cx), round(cy)), "detail": detail}
+
+
+class _LoginErrorPromptWatch:
+    """对已确认的登录网络异常单按钮弹窗做有界点确认恢复，共用原启动预算。"""
+
+    def __init__(self):
+        self.taps = 0
+        self.next_probe = 0.0
+        self.retry_at = 0.0
+        self.last_detail = None
+
+    def _sent(self, sent_at):
+        self.taps += 1
+        self.retry_at = sent_at + _LOGIN_PROMPT_COOLDOWN
+
+    def handle(self, image, now, controller, inputs, deadline):
+        if now < self.next_probe:
+            return False
+        self.next_probe = now + _LOGIN_PROMPT_PROBE_INTERVAL
+        detected = _detect_login_network_prompt(image)
+        if detected is None:
+            return False
+        self.last_detail = detected["detail"]
+        if self.taps >= _LOGIN_PROMPT_MAX_TAPS and now >= self.retry_at:
+            raise AdbError(
+                "login_network_error",
+                tr("游戏持续提示登录网络异常（{detail}），已自动确认 {count} 次仍未恢复，请检查网络或代理设置后重试").format(
+                    detail=self.last_detail,
+                    count=self.taps,
+                ),
+            )
+        if now < self.retry_at:
+            return True
+        pause_ctl.check_stop()
+        if time.monotonic() < deadline:
+            dispatched = False
+
+            def sent(sent_at):
+                nonlocal dispatched
+                dispatched = True
+                self._sent(sent_at)
+
+            with observe_input_dispatch(sent, deadline=deadline):
+                clicked = inputs.mouse_click(*detected["point"])
+            if clicked:
+                if not dispatched:
+                    self._sent(time.monotonic())
+                controller.log_info(
+                    f"检测到游戏登录网络异常提示（{self.last_detail}），已点按确认尝试恢复"
+                    f"（{self.taps}/{_LOGIN_PROMPT_MAX_TAPS}）"
+                )
+        return True
+
+
+def _detect_app_clone_picker(image):
+    """兜底识别系统「选择要使用的应用」本体/分身选择弹窗。"""
+    from module.ocr import ocr
+
+    crop_pil = image.crop(_CLONE_PICKER_CROP)
+    gray = cv2.cvtColor(np.asarray(crop_pil), cv2.COLOR_RGB2GRAY)
+    if float(gray.std()) < _LOGIN_PROMPT_MIN_STD:
+        return False
+    try:
+        lines = ocr.recognize_multi_lines(crop_pil) or ()
+    except RunStopRequested:
+        raise
+    except Exception as error:
+        log.debug(f"ADB 应用分身选择页探测 OCR 不可用：{error}")
+        return False
+
+    if not isinstance(lines, (list, tuple)):
+        return False
+    texts = []
+    for item in lines:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        rec = item[1]
+        if not isinstance(rec, (list, tuple)) or len(rec) < 2:
+            continue
+        text, confidence = rec[0], rec[1]
+        try:
+            if float(confidence) < _LOGIN_PROMPT_OCR_CONFIDENCE:
+                continue
+        except (TypeError, ValueError):
+            continue
+        normalized = "".join(str(text).split())
+        if normalized:
+            texts.append(normalized)
+    if not texts:
+        return False
+    joined = "\n".join(texts)
+    if not any(header in joined for header in _CLONE_PICKER_HEADERS):
+        return False
+    app_hits = sum(1 for t in texts if "星穹铁道" in t or "星穹鐵道" in t)
+    return app_hits >= 2
+
+
+class _AppClonePickerWatch:
+    """若极少数 ROM 仍弹出系统应用分身选择页，连续确认后提前明确报错，避免干等 600 秒。"""
+
+    def __init__(self):
+        self.hits = 0
+        self.next_probe = 0.0
+
+    def reset(self):
+        self.hits = 0
+
+    def observe(self, image, now):
+        if now < self.next_probe:
+            return False
+        self.next_probe = now + _CLONE_PICKER_PROBE_INTERVAL
+        if not _detect_app_clone_picker(image):
+            self.hits = 0
+            return False
+        self.hits += 1
+        if self.hits >= _CLONE_PICKER_FAIL_HITS:
+            raise AdbError(
+                "app_clone_picker",
+                tr("系统弹出了应用分身选择页，导致无法自动进入游戏，请关闭星铁应用分身或确认默认打开方式后重试"),
+            )
+        return True
+
+
 def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=None):
     """点按标题进入，处理列车补给弹窗，等待游戏可操作。"""
     deadline = time.monotonic() + timeout
     cloud = None
     if getattr(getattr(controller, "game_client", None), "cloud", False) is True:
         from module.game.adb_cloud import CloudAppStartup
-        cloud = CloudAppStartup(controller.cfg, timeout, deadline, notify=getattr(controller, "report_cloud_state", None))
+        cloud = CloudAppStartup(
+            controller.cfg,
+            timeout,
+            deadline,
+            notify=getattr(controller, "report_cloud_state", None),
+            rebuild_lobby=getattr(controller, "cold_restart_cloud_lobby", None),
+        )
     templates = {name: _load_template(name) for name in _TEMPLATES}
     inputs = controller.get_input_handler()
     monthly_card = _MonthlyCard()
     enter_watch = _EnterTapWatch()
     render_watch = _TitleRenderWatch()
+    login_prompt_watch = _LoginErrorPromptWatch()
+    clone_picker_watch = _AppClonePickerWatch()
     next_enter = 0.0
     next_recovery = 0.0
     while time.monotonic() < (cloud.deadline if cloud else deadline):
@@ -440,6 +672,7 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
                 enter_watch.observe_frame(point is not None)
             if point is not None:
                 render_watch.reset()
+                clone_picker_watch.reset()
                 if cloud:
                     cloud.game_frame_seen()
                     deadline = cloud.deadline
@@ -454,13 +687,22 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
                             raise enter_watch.error()
             elif cloud and cloud.handle(image, inputs):
                 render_watch.reset()
+                clone_picker_watch.reset()
+                time.sleep(0.35)
+                continue
+            elif login_prompt_watch.handle(image, now, controller, inputs, deadline):
+                enter_watch.reset()
+                render_watch.reset()
+                clone_picker_watch.reset()
                 time.sleep(0.35)
                 continue
             else:
                 if enter_watch.taps == 0 and now >= next_enter:
-                    render_watch.observe(image, templates, now, controller, deadline)
+                    if not render_watch.observe(image, templates, now, controller, deadline):
+                        clone_picker_watch.observe(image, now)
                 elif enter_watch.taps > 0:
                     render_watch.reset()
+                    clone_picker_watch.reset()
                 if recover is not None and max(next_enter, next_recovery) <= time.monotonic() < deadline:
                     with limit_input_deadline(deadline):
                         recover()

@@ -631,7 +631,9 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 log.debug(f"息屏中止时设备电源快照：{power_status.get('power')}")
             except Exception as status_error:
                 log.debug(f"息屏中止时读取设备电源快照失败：{status_error}")
-        if (getattr(error, "code", None) in {"frame_timeout", "virtual_display_black", "game_start_timeout", "display_scale_abnormal"}
+        if (getattr(error, "code", None) in {
+                "frame_timeout", "virtual_display_black", "game_start_timeout",
+                "display_scale_abnormal", "game_stuck_off_display"}
                 and controller is not None and session is not None and not session.client.closed
                 and not bridge.isCancelled()):
             collector = getattr(controller, "log_frame_timeout_evidence", None)

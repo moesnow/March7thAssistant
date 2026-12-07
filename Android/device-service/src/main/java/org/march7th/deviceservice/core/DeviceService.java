@@ -268,7 +268,8 @@ public final class DeviceService implements Watchdog.Host {
         out.put("features", new JSONArray(java.util.Arrays.asList(
                 "screen_power", "mute", "stop_app", "events", "focus", "frame_after_ns", "keep_awake", "auto_wake",
                 "startup_snapshot", "display_focus_recovery", "clipboard", "multiple_main_activities",
-                "sdk_exit_recovery", "game_exit_diagnostics")));
+                "sdk_exit_recovery", "game_exit_diagnostics", "launch_user", "stale_hidden_task_recovery",
+                "cloud_cold_start")));
         out.put("default_tap_ms", DEFAULT_TAP_MS);
         return out;
     }
@@ -436,8 +437,27 @@ public final class DeviceService implements Watchdog.Host {
             if (current == null) {
                 throw new CommandException(Protocol.E_BAD_REQUEST, "launch_if_missing needs a watchdog");
             }
-            if (current.hasGameTask(component, displayId) || !SystemApis.interactive() || SystemApis.keyguardLocked()) {
+            boolean allowStaleHidden = request.optBoolean("allow_stale_hidden_task", false);
+            if (current.hasGameTask(component, displayId, allowStaleHidden) || !SystemApis.interactive() || SystemApis.keyguardLocked()) {
                 return out.put("launched", false);
+            }
+        }
+        boolean coldRestarted = false;
+        if (!onlyIfMissing && request.has("cold_start_unless_activity")) {
+            String keepActivity = request.optString("cold_start_unless_activity", "").trim();
+            if (!keepActivity.isEmpty() && !COMPONENT.matcher(keepActivity).matches()) {
+                throw new CommandException(Protocol.E_BAD_REQUEST, "cold_start_unless_activity must look like package/class");
+            }
+            String pkg = component.substring(0, component.indexOf('/'));
+            Watchdog current = watchdog;
+            if (current != null && current.shouldColdRestartBeforeLaunch(pkg, displayId, keepActivity.isEmpty() ? null : keepActivity)) {
+                forceStopPackage(pkg);
+                long stopDeadline = SystemClock.elapsedRealtime() + 2000L;
+                while (SystemClock.elapsedRealtime() < stopDeadline && current.hasRunningProcess(pkg)) {
+                    Thread.sleep(100);
+                }
+                coldRestarted = true;
+                Logger.i("cold-restarted off-display non-streaming process before launch: " + pkg);
             }
         }
         String output = startActivity(component, displayId, wait, timeout);
@@ -451,20 +471,62 @@ public final class DeviceService implements Watchdog.Host {
         out.put("output", output);
         out.put("seq", sequencer.latest());
         out.put("launched", true);
+        if (coldRestarted) {
+            out.put("cold_restarted", true);
+        }
         return out;
+    }
+
+    private static int resolveLaunchUserId(String packageName) {
+        try {
+            int userId = SystemApis.currentUserId();
+            if (userId >= 0 && SystemApis.packageUid(packageName, userId) >= 0) {
+                return userId;
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Logger.w("cannot resolve current user for " + packageName + ", falling back to default user", e);
+        }
+        return -1;
+    }
+
+    static String[] buildStartActivityCommand(String component, int displayId, boolean wait, int userId) {
+        java.util.List<String> args = new java.util.ArrayList<>(12);
+        args.add("cmd");
+        args.add("activity");
+        args.add("start-activity");
+        if (userId >= 0) {
+            args.add("--user");
+            args.add(Integer.toString(userId));
+        }
+        if (wait) {
+            args.add("-W");
+        }
+        args.add("--display");
+        args.add(Integer.toString(displayId));
+        args.add("-a");
+        args.add("android.intent.action.MAIN");
+        args.add("-c");
+        args.add("android.intent.category.LAUNCHER");
+        args.add("-n");
+        args.add(component);
+        return args.toArray(new String[0]);
+    }
+
+    static String[] buildStopAppCommand(String packageName, int userId) {
+        if (userId >= 0) {
+            return new String[]{"cmd", "activity", "force-stop", "--user", Integer.toString(userId), packageName};
+        }
+        return new String[]{"cmd", "activity", "force-stop", packageName};
     }
 
     private String startActivity(String component, int displayId, boolean wait, int timeoutMs)
             throws CommandException, InterruptedException {
+        String packageName = component.substring(0, component.indexOf('/'));
+        int userId = resolveLaunchUserId(packageName);
+        String[] command = buildStartActivityCommand(component, displayId, wait, userId);
         Shell.Result result;
         try {
-            if (wait) {
-                result = Shell.run(timeoutMs, "cmd", "activity", "start-activity", "-W", "--display", Integer.toString(displayId),
-                        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", component);
-            } else {
-                result = Shell.run(timeoutMs, "cmd", "activity", "start-activity", "--display", Integer.toString(displayId),
-                        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", component);
-            }
+            result = Shell.run(timeoutMs, command);
         } catch (java.io.IOException e) {
             throw new CommandException(Protocol.E_LAUNCH_FAILED, e.getMessage());
         }
@@ -472,7 +534,7 @@ public final class DeviceService implements Watchdog.Host {
         if (!result.ok() || text.contains("Error:") || text.contains("Exception")) {
             throw new CommandException(Protocol.E_LAUNCH_FAILED, text);
         }
-        Logger.i("launched " + component + " on display " + displayId);
+        Logger.i("launched " + component + " on display " + displayId + (userId >= 0 ? " user " + userId : ""));
         return text;
     }
 
@@ -481,20 +543,26 @@ public final class DeviceService implements Watchdog.Host {
         startActivity(component, displayId, false, 15000);
     }
 
-    private JSONObject stopApp(JSONObject request) throws CommandException, InterruptedException {
-        String packageName = request.optString("package", "");
-        if (!PACKAGE.matcher(packageName).matches()) {
-            throw new CommandException(Protocol.E_BAD_REQUEST, "package is required");
-        }
+    private void forceStopPackage(String packageName) throws CommandException, InterruptedException {
+        int userId = resolveLaunchUserId(packageName);
+        String[] command = buildStopAppCommand(packageName, userId);
         try {
-            Shell.Result result = Shell.run(10000, "cmd", "activity", "force-stop", packageName);
+            Shell.Result result = Shell.run(10000, command);
             if (!result.ok()) {
                 throw new CommandException(Protocol.E_INTERNAL, result.toString());
             }
         } catch (java.io.IOException e) {
             throw new CommandException(Protocol.E_INTERNAL, e.getMessage());
         }
-        Logger.i("force-stopped " + packageName);
+        Logger.i("force-stopped " + packageName + (userId >= 0 ? " user " + userId : ""));
+    }
+
+    private JSONObject stopApp(JSONObject request) throws CommandException, InterruptedException {
+        String packageName = request.optString("package", "");
+        if (!PACKAGE.matcher(packageName).matches()) {
+            throw new CommandException(Protocol.E_BAD_REQUEST, "package is required");
+        }
+        forceStopPackage(packageName);
         return Message.ok(request);
     }
 

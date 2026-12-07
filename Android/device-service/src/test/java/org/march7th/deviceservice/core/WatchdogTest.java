@@ -782,4 +782,84 @@ public class WatchdogTest {
             asleepNotifications++;
         }
     }
+
+    @Test
+    public void staleHiddenTaskAllowedOnlyForInvisibleOffDisplayEmptyTask() throws Exception {
+        Fixture platform = new Fixture();
+        Watchdog.Config config = config();
+        config.displayId = TARGET;
+        Watchdog dog = new Watchdog(config, platform, platform);
+        dog.poll();
+
+        // 历史 Recents 空壳任务：在 display 0、不可见、无 topActivity。
+        StackEntry stale = new StackEntry(39, 0, false, null);
+        stale.taskIds.add(39);
+        stale.taskNames.add(PACKAGE + "/.Main");
+        platform.task = stale;
+        assertTrue(Watchdog.isStaleHiddenTask(stale, TARGET));
+        assertTrue(dog.hasGameTask(PACKAGE + "/.Main", TARGET, false));
+        assertFalse(dog.hasGameTask(PACKAGE + "/.Main", TARGET, true));
+
+        // 保护：只要有 topActivity（主界面或 SDK）或可见或在目标屏，都不视为可跳过空壳。
+        platform.setTask(0, PACKAGE + "/.Main");
+        assertFalse(Watchdog.isStaleHiddenTask(platform.task, TARGET));
+        assertTrue(dog.hasGameTask(PACKAGE + "/.Main", TARGET, true));
+
+        platform.setTask(0, SDK);
+        assertFalse(Watchdog.isStaleHiddenTask(platform.task, TARGET));
+        assertTrue(dog.hasGameTask(PACKAGE + "/.Main", TARGET, true));
+
+        StackEntry hiddenOnTarget = new StackEntry(40, TARGET, false, null);
+        hiddenOnTarget.taskIds.add(40);
+        hiddenOnTarget.taskNames.add(PACKAGE + "/.Main");
+        platform.task = hiddenOnTarget;
+        assertFalse(Watchdog.isStaleHiddenTask(hiddenOnTarget, TARGET));
+        assertTrue(dog.hasGameTask(PACKAGE + "/.Main", TARGET, true));
+    }
+
+    @Test
+    public void coldRestartBeforeLaunchProtectsStreamingAndTargetVisibleTasks() throws Exception {
+        Fixture platform = new Fixture();
+        Watchdog.Config config = config();
+        config.displayId = TARGET;
+        Watchdog dog = new Watchdog(config, platform, platform);
+        String stream = PACKAGE + "/.Stream";
+
+        // 实体屏大厅旧进程 -> 应该先冷停再冷启动到虚拟屏。
+        platform.setTask(0, PACKAGE + "/.Main");
+        assertTrue(dog.shouldColdRestartBeforeLaunch(PACKAGE, TARGET, stream));
+
+        // 已经在串流页 -> 绝不能打断。
+        platform.setTask(0, stream);
+        assertFalse(dog.shouldColdRestartBeforeLaunch(PACKAGE, TARGET, stream));
+
+        // 已经在目标虚拟屏正常可见 -> 无需冷停。
+        platform.setTask(TARGET, PACKAGE + "/.Main");
+        assertFalse(dog.shouldColdRestartBeforeLaunch(PACKAGE, TARGET, stream));
+
+        // 无运行进程 -> 无需冷停。
+        platform.task = null;
+        platform.runningPid = -1;
+        assertFalse(dog.shouldColdRestartBeforeLaunch(PACKAGE, TARGET, stream));
+    }
+
+    @Test
+    public void launchAndStopCommandsIncludeExplicitUserWhenResolved() {
+        String[] withUser = DeviceService.buildStartActivityCommand("pkg/.Main", 6, true, 0);
+        assertEquals(java.util.Arrays.asList(
+                "cmd", "activity", "start-activity", "--user", "0", "-W", "--display", "6",
+                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", "pkg/.Main"),
+                java.util.Arrays.asList(withUser));
+
+        String[] fallback = DeviceService.buildStartActivityCommand("pkg/.Main", 6, false, -1);
+        assertEquals(java.util.Arrays.asList(
+                "cmd", "activity", "start-activity", "--display", "6",
+                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", "pkg/.Main"),
+                java.util.Arrays.asList(fallback));
+
+        assertEquals(java.util.Arrays.asList("cmd", "activity", "force-stop", "--user", "0", "pkg"),
+                java.util.Arrays.asList(DeviceService.buildStopAppCommand("pkg", 0)));
+        assertEquals(java.util.Arrays.asList("cmd", "activity", "force-stop", "pkg"),
+                java.util.Arrays.asList(DeviceService.buildStopAppCommand("pkg", -1)));
+    }
 }

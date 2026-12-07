@@ -468,3 +468,139 @@ def test_extract_display_clues_ignores_normal_or_missing_values():
         "eye_protect": True,
         "low_resolution_switch": True,
     }
+
+
+def _textured_frame():
+    """生成带低对比纹理的 1280x720 画面，使局部方差通过门禁但不命中任何游戏模板。"""
+    import numpy as np
+
+    arr = np.zeros((720, 1280, 3), dtype=np.uint8)
+    arr[::2, :, :] = 70
+    arr[1::2, :, :] = 140
+    return Image.fromarray(arr)
+
+
+def test_login_network_prompt_confirms_and_continues_to_main(startup_game, monkeypatch):
+    import module.ocr
+
+    game = startup_game(state="network_error", cloud_client=False)
+    textured = _textured_frame()
+    original_capture = game.controller.capture_frame
+    original_tap = game.controller.get_input_handler().mouse_click
+
+    def capture_prompt(**kwargs):
+        if game.state == "network_error":
+            game.samples += 1
+            game.now += 0.05
+            return textured, (0, 0, 1280, 720), 1
+        return original_capture(**kwargs)
+
+    def tap_prompt(x, y):
+        if game.state == "network_error":
+            assert 600 <= x <= 680 and 450 <= y <= 500
+            game.inputs.append(("network_error", (x, y)))
+            game.state = "title"
+            return True
+        return original_tap(x, y)
+
+    game.controller.capture_frame = capture_prompt
+    game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=tap_prompt)
+    # 相对 _LOGIN_PROMPT_CROP=(200, 180, 1080, 560) 的 OCR 框，映射到全图约 (640, 470)。
+    prompt_lines = [
+        ([(400, 60), (480, 60), (480, 95), (400, 95)], ("提示", 0.99)),
+        ([(120, 140), (760, 140), (760, 175), (120, 175)], ("登录异常：请检查网络状态，关闭网络代理，在良好网络下重新连接。", 0.98)),
+        ([(340, 185), (540, 185), (540, 215), (340, 215)], ("错误代码：1001_3", 0.99)),
+        ([(410, 275), (470, 275), (470, 305), (410, 305)], ("确认", 0.99)),
+    ]
+    monkeypatch.setattr(
+        module.ocr.ocr,
+        "recognize_multi_lines",
+        lambda _img: prompt_lines if game.state == "network_error" else [],
+    )
+    game.on_wait = lambda: setattr(game, "now", game.now + 2.0)
+
+    ready = game.startup.wait_for_game(game.controller, 60)
+
+    assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
+    assert [page for page, _ in game.inputs] == ["network_error", "title"]
+
+
+def test_persistent_login_network_prompt_fails_bounded_with_code(startup_game, monkeypatch):
+    import module.ocr
+
+    game = startup_game(state="network_error", cloud_client=False)
+    textured = _textured_frame()
+
+    def capture_prompt(**_kwargs):
+        game.samples += 1
+        game.now += 0.05
+        return textured, (0, 0, 1280, 720), 1
+
+    def tap_noop(x, y):
+        game.inputs.append(("network_error", (x, y)))
+        return True
+
+    game.controller.capture_frame = capture_prompt
+    game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=tap_noop)
+    prompt_lines = [
+        ([(120, 140), (760, 140), (760, 175), (120, 175)], ("登录异常：请检查网络状态，关闭网络代理，在良好网络下重新连接。", 0.98)),
+        ([(340, 185), (540, 185), (540, 215), (340, 215)], ("错误代码：1001_3", 0.99)),
+        ([(410, 275), (470, 275), (470, 305), (410, 305)], ("确认", 0.99)),
+    ]
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda _img: prompt_lines)
+    game.on_wait = lambda: setattr(game, "now", game.now + 4.0)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 120)
+
+    assert failed.value.code == "login_network_error"
+    assert "1001_3" in str(failed.value)
+    assert len(game.inputs) == 3
+
+
+@pytest.mark.parametrize("bad_lines", [
+    # 双按钮弹窗（含取消）不得误点
+    [
+        ([(120, 140), (760, 140), (760, 175), (120, 175)], ("登录异常：请检查网络状态", 0.98)),
+        ([(260, 275), (320, 275), (320, 305), (260, 305)], ("取消", 0.99)),
+        ([(410, 275), (470, 275), (470, 305), (410, 305)], ("确认", 0.99)),
+    ],
+    # 通用确认弹窗无登录网络异常上下文，不得误点
+    [
+        ([(200, 140), (680, 140), (680, 175), (200, 175)], ("提示：是否开始更新资源包", 0.98)),
+        ([(410, 275), (470, 275), (470, 305), (410, 305)], ("确认", 0.99)),
+    ],
+])
+def test_login_network_prompt_rejects_unrelated_or_two_button_dialogs(monkeypatch, bad_lines):
+    import module.ocr
+    from module.game.adb_ready import _detect_login_network_prompt
+
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda _img: bad_lines)
+    assert _detect_login_network_prompt(_textured_frame()) is None
+
+
+def test_app_clone_picker_fails_fast_with_clear_error(startup_game, monkeypatch):
+    import module.ocr
+
+    game = startup_game(state="stream", cloud_client=False)
+    textured = _textured_frame()
+
+    def capture_picker(**_kwargs):
+        game.samples += 1
+        game.now += 0.05
+        return textured, (0, 0, 1280, 720), 1
+
+    game.controller.capture_frame = capture_picker
+    picker_lines = [
+        ([(280, 50), (520, 50), (520, 90), (280, 90)], ("选择要使用的应用", 0.99)),
+        ([(140, 230), (340, 230), (340, 260), (140, 260)], ("崩坏：星穹铁道", 0.99)),
+        ([(460, 230), (680, 230), (680, 260), (460, 260)], ("II·崩坏：星穹铁道", 0.98)),
+    ]
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda _img: picker_lines)
+    game.on_wait = lambda: setattr(game, "now", game.now + 9.0)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 120)
+
+    assert failed.value.code == "app_clone_picker"
+    assert game.inputs == []

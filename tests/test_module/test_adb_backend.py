@@ -1729,3 +1729,92 @@ def test_move_back_crash_breaker_reports_game_exited_with_primary_pull_message(a
         controller._poll_events(force=True)
     assert raised.value.code == "game_exited"
     assert "主屏" in str(raised.value)
+
+
+@pytest.mark.parametrize("relaunch_recovers", [True, False])
+def test_stale_hidden_off_display_task_relaunches_once_then_fails_clearly(monkeypatch, relaunch_recovers):
+    """复现 MWH0-Z1G9：错误屏幕不可见且无 top_activity 的空壳任务，补启一次；仍异常则明确报 game_stuck_off_display。"""
+    from module.game import adb_frame_health
+
+    now = [100.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+    monkeypatch.setattr(backend, "time", clock)
+    monkeypatch.setattr(adb_frame_health, "time", clock)
+
+    relaunch_calls = []
+    evidence_calls = []
+    state = {"display_id": 0, "visible": False, "top_activity": None, "black": True, "seq": 6}
+
+    class FakeHiddenSession:
+        def __init__(self):
+            self.client = SimpleNamespace(hello={
+                "version": "0.1.1",
+                "features": ["frame_after_ns", "startup_snapshot", "display_focus_recovery", "stale_hidden_task_recovery"],
+            })
+
+        def request(self, cmd, **params):
+            if cmd == "events":
+                device_ms = int(now[0] * 1000)
+                return {
+                    "events": [],
+                    "event_seq": 1,
+                    "startup": {
+                        "device_ms": device_ms,
+                        "display_id": 6,
+                        "frame": {"seq": state["seq"], "age_ms": 2000, "capturing": True, "black": state["black"]},
+                        "watchdog": {
+                            "target_display_id": 6,
+                            "pid": 11586,
+                            "interactive": True,
+                            "keyguard_locked": False,
+                            "sdk_window": None,
+                            "task_checked_ms": device_ms - 100,
+                            "task": {
+                                "stack_id": 39,
+                                "task_id": 39,
+                                "display_id": state["display_id"],
+                                "visible": state["visible"],
+                                "top_activity": state["top_activity"],
+                            },
+                        },
+                    },
+                }, b""
+            if cmd == "launch_if_missing":
+                relaunch_calls.append(params)
+                assert params.get("allow_stale_hidden_task") is True
+                if relaunch_recovers:
+                    state.update(display_id=6, visible=True, top_activity=f"{transport.GAME_PACKAGE}/.Main", black=False, seq=20)
+                return {"launched": True, "seq": 10}, b""
+            if cmd == "startup_evidence":
+                evidence_calls.append(params)
+                return {"game_layers": {}}, b""
+            raise AssertionError((cmd, params))
+
+    cfg = SimpleNamespace(control_backend="adb", ui_profile="touch_720", adb_tap_ms=50, adb_game_client="cn")
+    controller = backend.AdbGameController(cfg)
+    controller.attach_virtual_session(
+        transport.AdbEnvironment(None, transport.AdbDevice("test", "device", "MatePad"), 31, "12", "physical", (1600, 2560), True),
+        FakeHiddenSession(),
+    )
+    controller._display_id = 6
+    controller._game_display_id = 0
+    controller._watching = True
+    controller._startup = backend._GameStartup(saw_task=True)
+    health = adb_frame_health.VirtualFrameHealth()
+
+    deadline = now[0] + 120.0
+    if relaunch_recovers:
+        for _ in range(10):
+            health.check(controller, False, now[0], deadline, startup=True)
+            now[0] += 3.5
+        assert len(relaunch_calls) == 1
+        assert evidence_calls == []
+        assert health.stale_hidden_since is None
+    else:
+        with pytest.raises(transport.AdbError) as raised:
+            for _ in range(30):
+                health.check(controller, False, now[0], deadline, startup=True)
+                now[0] += 3.5
+        assert raised.value.code == "game_stuck_off_display"
+        assert len(relaunch_calls) == 1
+        assert len(evidence_calls) == 1

@@ -615,3 +615,54 @@ def test_main_icon_matches_when_a_bright_scene_replaces_the_template_background(
     assert screen.check_screen("main", take_screenshot=False)
     auto.screenshot = Image.new("RGB", (1280, 720), (250, 250, 250))
     assert not screen.check_screen("main", take_screenshot=False)
+
+
+def abnormal_520dpi_lobby():
+    """复现 0EHJ-B8NA / 520 DPI 跨密度迁屏后的异常云大厅：按钮偏左上且遮挡免费时长。"""
+    return [
+        row("购买即赠畅玩卡", 200, 60),
+        row("开通畅玩卡", 160, 260),
+        row("星云币时长", 520, 260),
+        row("0分钟", 520, 300),
+        row("开始游戏", 775, 545, 100, 32),
+    ]
+
+
+def test_abnormal_cloud_lobby_rebuilds_once_without_blind_start_click(cloud_run):
+    run = cloud_run
+    run.session.client.hello["features"].extend(["stop_app", "cloud_cold_start"])
+    run.session.add_scene("abnormal_lobby", abnormal_520dpi_lobby())
+    run.session.scene = "abnormal_lobby"
+    original_request = run.session.request
+
+    def intercept_request(cmd, **params):
+        result = original_request(cmd, **params)
+        if cmd == "stop_app":
+            run.session.scene = "lobby"
+        return result
+
+    run.session.request = intercept_request
+    run.run()
+
+    launch_calls = [params for cmd, params in run.session.requests if cmd == "launch"]
+    assert launch_calls[0]["cold_start_unless_activity"] == (
+        "com.miHoYo.cloudgames.hkrpg/com.mihoyo.gamecloud.playcenter.main.MainActivity"
+    )
+    assert any(cmd == "stop_app" for cmd, _ in run.session.requests)
+    # 异常大厅未产生盲点，冷重建回到正常大厅后才点开始游戏。
+    assert [tap[0] for tap in run.session.taps] == ["lobby", "click_enter"]
+    assert run.session.scene == "main"
+
+
+def test_persistent_abnormal_cloud_lobby_fails_with_cloud_time_unreadable(cloud_run):
+    run = cloud_run
+    run.session.client.hello["features"].append("stop_app")
+    run.session.add_scene("abnormal_lobby", abnormal_520dpi_lobby())
+    run.session.scene = "abnormal_lobby"
+
+    with pytest.raises(AdbError) as error:
+        run.run()
+
+    assert error.value.code == "cloud_time_unreadable"
+    assert run.session.taps == []
+    assert [cmd for cmd, _ in run.session.requests].count("stop_app") == 1
