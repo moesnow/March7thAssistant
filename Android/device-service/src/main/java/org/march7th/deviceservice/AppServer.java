@@ -36,6 +36,8 @@ public final class AppServer {
     public static final String ROOT_STDIN_READY = "M7A_APP_STDIN_READY";
     public static final String TRACE_PREFIX = "M7A_APP_TRACE ";
     private static final long START_TIMEOUT_NS = TimeUnit.SECONDS.toNanos(12);
+    /** 慢请求最多记这么多条，设备持续卡顿时不刷屏。 */
+    private static final int MAX_SLOW_TRACES = 30;
 
     private final ServerSocket listener;
     private final DeviceService service;
@@ -43,6 +45,9 @@ public final class AppServer {
     private final AtomicBoolean stopping = new AtomicBoolean();
     private volatile Socket peer;
     private volatile boolean authenticated;
+    private volatile RequestTrace inFlight;
+    private volatile RequestTrace lastRequest;
+    private int slowTraces;
 
     private AppServer(ServerSocket listener, DeviceService service, Handshake handshake) {
         this.listener = listener;
@@ -138,7 +143,7 @@ public final class AppServer {
                     // 没连上或未完成握手，仍受启动期限限制。
                 } catch (IOException error) {
                     if (!stopping.get() && listener.isClosed()) {
-                        Logger.i("APK session disconnected: " + Logger.describe(error));
+                        Logger.i("APK session disconnected: " + Logger.describe(error) + requestSuffix());
                         break;
                     }
                 } finally {
@@ -147,7 +152,7 @@ public final class AppServer {
             }
         } catch (Throwable error) {
             exitCode = 1;
-            Logger.e("APK service loop failed", error);
+            Logger.e("APK service loop failed" + requestSuffix(), error);
             error.printStackTrace(System.err);
         } finally {
             stop(service.shutdownRequested() ? "shutdown requested" : "control connection ended");
@@ -196,15 +201,39 @@ public final class AppServer {
             while (!stopping.get() && !service.shutdownRequested()) {
                 Message request = MessageCodec.read(in, Protocol.MAX_HEADER_BYTES, Protocol.MAX_REQUEST_PAYLOAD_BYTES);
                 if (request == null) {
-                    Logger.i("APK control connection EOF");
+                    Logger.i("APK control connection EOF" + requestSuffix());
                     break;
                 }
-                MessageCodec.write(out, service.handle(session, request));
+                RequestTrace trace = new RequestTrace(request.header, System.nanoTime());
+                inFlight = trace;
+                Message reply = service.handle(session, request);
+                trace.handled(System.nanoTime(), reply.payloadLength);
+                MessageCodec.write(out, reply);
+                trace.written(System.nanoTime());
+                inFlight = null;
+                lastRequest = trace;
+                if (trace.slow() && slowTraces < MAX_SLOW_TRACES) {
+                    // 走 TRACE 行，App 运行中就记进诊断日志，没断开的慢请求也留得下。
+                    slowTraces++;
+                    System.out.println(TRACE_PREFIX + "slow request " + trace.describe(System.nanoTime()));
+                    System.out.flush();
+                }
             }
             return true;
         } finally {
             service.closeSession(session);
         }
+    }
+
+    /** 断开时正在处理或最近处理完的请求：卡在处理、卡在写回，还是一直没收到新请求。 */
+    private String requestSuffix() {
+        long now = System.nanoTime();
+        RequestTrace current = inFlight;
+        if (current != null) {
+            return "; in flight " + current.describe(now);
+        }
+        RequestTrace last = lastRequest;
+        return last == null ? "" : "; last " + last.describe(now);
     }
 
     /** Root 和 Shizuku 共用的 shell UID 入口。令牌走 stdin，关闭管道时结束租约。 */
