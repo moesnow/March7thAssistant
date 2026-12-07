@@ -202,7 +202,7 @@ internal val GameClient.detail: Int
     }
 
 /** 出错后界面能直接带用户去的地方。SWITCH_CLIENT 改用手机上装着的另一个客户端；能直接开始时立即开始，否则前往任务页。 */
-internal enum class ErrorFix { NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT, DEVELOPER_SETTINGS }
+internal enum class ErrorFix { NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT, DEVELOPER_SETTINGS, DISPLAY_SETTINGS }
 
 internal class ErrorInfo(
     @param:StringRes val title: Int,
@@ -266,7 +266,18 @@ internal fun errorInfo(
         R.string.error_game_start_timeout_title, R.string.error_game_start_timeout_advice, ErrorFix.LOGS,
         additionalAdvice = when {
             honor -> R.string.error_honor_smart_resolution_advice
-            oplus && privilege == Privilege.SHIZUKU -> R.string.error_oplus_permission_monitoring_advice
+            oplus && privilege == Privilege.SHIZUKU -> R.string.error_oplus_game_start_timeout_advice
+            oplus -> R.string.error_oplus_display_scale_advice
+            else -> null
+        },
+    )
+    "display_scale_abnormal" -> ErrorInfo(
+        R.string.error_display_scale_abnormal_title,
+        R.string.error_display_scale_abnormal_advice,
+        ErrorFix.DISPLAY_SETTINGS,
+        additionalAdvice = when {
+            honor -> R.string.error_honor_smart_resolution_advice
+            oplus -> R.string.error_oplus_display_scale_advice
             else -> null
         },
     )
@@ -299,7 +310,7 @@ internal fun errorInfo(
 
 /** 「常见问题」里按这个顺序列出。 */
 internal val commonErrors = listOf(
-    "service_start", "disconnected", "inject_denied", "touch_unresponsive", "keyguard_locked", "device_asleep",
+    "service_start", "disconnected", "inject_denied", "touch_unresponsive", "display_scale_abnormal", "keyguard_locked", "device_asleep",
     "manual_action_required", "service_busy", "interrupted", "game_exited", "game_not_installed", "root_unavailable",
     "task_failed", "runtime_error",
 )

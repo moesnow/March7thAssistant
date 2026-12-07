@@ -196,4 +196,46 @@ class OplusPermissionMonitoringTest {
             ),
         )
     }
+
+    @Test
+    fun doesNotMisdirectDegradedDisplayFailuresToPermissionMonitoring() {
+        assertFalse(
+            shouldPromptOplusPermissionMonitoring(
+                oplusDevice = true,
+                privilege = Privilege.SHIZUKU,
+                alreadyConfirmed = false,
+                result = "display_scale_abnormal",
+            ),
+        )
+        assertFalse(
+            shouldPromptOplusPermissionMonitoring(
+                oplusDevice = true,
+                privilege = Privilege.SHIZUKU,
+                alreadyConfirmed = false,
+                result = "game_start_timeout",
+                startupDisplayDegraded = true,
+            ),
+        )
+        assertFalse(
+            shouldPromptOplusPermissionMonitoring(
+                oplusDevice = true,
+                privilege = Privilege.SHIZUKU,
+                alreadyConfirmed = false,
+                result = "stopped",
+                startupDisplayDegraded = true,
+                waitingForGameDurationMs = OPLUS_PERMISSION_MONITORING_STOP_WAIT_MS * 2,
+            ),
+        )
+        // 如果同时确实发过点击且连续无响应，仍保留权限监控提醒。
+        assertTrue(
+            shouldPromptOplusPermissionMonitoring(
+                oplusDevice = true,
+                privilege = Privilege.SHIZUKU,
+                alreadyConfirmed = false,
+                result = "touch_unresponsive",
+                startupInputUnresponsive = true,
+                startupDisplayDegraded = true,
+            ),
+        )
+    }
 }

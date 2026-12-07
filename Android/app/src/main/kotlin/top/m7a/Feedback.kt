@@ -7,6 +7,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.StatFs
+import android.provider.Settings
 import android.view.Display
 import androidx.core.content.FileProvider
 import rikka.shizuku.Shizuku
@@ -241,12 +242,20 @@ internal fun Context.environmentSnapshot(
     client: GameClient,
     honorSmartResolutionConfirmed: Boolean? = null,
     oplusPermissionMonitoringConfirmed: Boolean? = null,
+    displayScaleDiagnosis: Map<String, Any?>? = null,
 ): Map<String, Any?> {
     val properties = systemProperties() + privilegedSystemProperties(privilege, permission)
     val activities = getSystemService(ActivityManager::class.java)
+    val power = runCatching { getSystemService(PowerManager::class.java) }.getOrNull()
     val memory = runCatching { ActivityManager.MemoryInfo().also(activities::getMemoryInfo) }.getOrNull()
     val storage = runCatching { StatFs(filesDir.path) }.getOrNull()
     val display = runCatching { getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY) }.getOrNull()
+    val colorInversion = runCatching {
+        Settings.Secure.getInt(contentResolver, "accessibility_display_inversion_enabled", 0) == 1
+    }.getOrNull()
+    val colorCorrection = runCatching {
+        Settings.Secure.getInt(contentResolver, "accessibility_display_daltonizer_enabled", 0) == 1
+    }.getOrNull()
     return linkedMapOf(
         "app" to linkedMapOf(
             "version" to BuildConfig.VERSION_NAME, "version_code" to BuildConfig.VERSION_CODE,
@@ -270,9 +279,12 @@ internal fun Context.environmentSnapshot(
             "low_memory" to memory?.lowMemory, "low_ram_device" to runCatching { activities.isLowRamDevice }.getOrNull(),
         ),
         "storage" to linkedMapOf("free_mb" to storage?.availableBytes?.div(MB), "total_mb" to storage?.totalBytes?.div(MB)),
-        "screen" to linkedMapOf(
+        "screen" to linkedMapOf<String, Any?>(
             "width" to display?.mode?.physicalWidth, "height" to display?.mode?.physicalHeight,
             "density_dpi" to resources.displayMetrics.densityDpi, "refresh_rate" to display?.refreshRate?.toDouble(),
+            "power_save_mode" to runCatching { power?.isPowerSaveMode }.getOrNull(),
+            "color_inversion" to colorInversion,
+            "color_correction" to colorCorrection,
         ),
         "locale" to resources.configuration.locales[0].toLanguageTag(),
         "time_zone" to TimeZone.getDefault().id,
@@ -280,7 +292,7 @@ internal fun Context.environmentSnapshot(
             "privilege" to privilege.name.lowercase(), "state" to permission.name.lowercase(),
             "notifications" to runCatching { getSystemService(NotificationManager::class.java).areNotificationsEnabled() }.getOrNull(),
             "ignore_battery_optimizations" to runCatching {
-                getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+                power?.isIgnoringBatteryOptimizations(packageName)
             }.getOrNull(),
             "background_restricted" to runCatching { activities.isBackgroundRestricted }.getOrNull(),
         ).apply {
@@ -298,6 +310,9 @@ internal fun Context.environmentSnapshot(
         }
         if (oplusPermissionMonitoringConfirmed != null) {
             put("oplus_permission_monitoring_confirmed", oplusPermissionMonitoringConfirmed)
+        }
+        if (!displayScaleDiagnosis.isNullOrEmpty()) {
+            put("display_scale_diagnosis", displayScaleDiagnosis)
         }
     }
 }
@@ -424,6 +439,16 @@ internal fun feedbackSummary(sources: FeedbackSources, frames: List<FeedbackFram
         }
         (permission["oplus_permission_monitoring_prop"] as? String)?.let { value ->
             appendLine("persist.sys.permission.enable：$value")
+        }
+        val screen = env.child("screen")
+        if (screen["power_save_mode"] == true) {
+            appendLine("系统省电模式：已开启")
+        }
+        if (screen["color_inversion"] == true || screen["color_correction"] == true) {
+            appendLine("无障碍色彩调整：色彩反转=${screen["color_inversion"]}，色彩校正=${screen["color_correction"]}")
+        }
+        (env["display_scale_diagnosis"] as? Map<*, *>)?.takeIf { it.isNotEmpty() }?.let { diag ->
+            appendLine("启动画面缩放/清晰度诊断：$diag")
         }
         appendLine("Shizuku：${env["shizuku"]}")
         appendLine("${env["last_exit"]}")

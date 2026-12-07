@@ -22,6 +22,10 @@ _TEMPLATES = {
     "monthly_card_reward": (587, 298, 693, 417),
     "monthly_card_prompt": (548, 663, 733, 710),
 }
+_TITLE_PROBES = (
+    ("click_enter", ("点击进入", "點擊進入")),
+    ("start_game", ("开始游戏", "開始遊戲")),
+)
 _MONTHLY_CARD_RETRY_DELAY = 4.0
 _MONTHLY_CARD_MAX_TAPS = 2
 # 标题页「点击进入」连续多次点按后仍未离开画面时的预警与提前中止阈值。
@@ -30,6 +34,16 @@ _ENTER_UNRESPONSIVE_WARN_SECONDS = 25.0
 _ENTER_UNRESPONSIVE_FAIL_TAPS = 15
 _ENTER_UNRESPONSIVE_FAIL_SECONDS = 90.0
 _ENTER_ABSENCE_RESET_FRAMES = 3
+# 标题文字可见但 1:1 模板持续失配（画面被系统/游戏助手缩放或拉糊）时的探测、预警与提前中止阈值。
+_TITLE_DEGRADED_PROBE_INTERVAL = 4.0
+_TITLE_DEGRADED_WARN_HITS = 3
+_TITLE_DEGRADED_WARN_SECONDS = 12.0
+_TITLE_DEGRADED_FAIL_HITS = 10
+_TITLE_DEGRADED_FAIL_SECONDS = 45.0
+_TITLE_DEGRADED_ABSENCE_RESET_PROBES = 2
+_TITLE_DEGRADED_MIN_STD = 8.0
+_TITLE_DEGRADED_OCR_CONFIDENCE = 0.65
+_TITLE_DEGRADED_SCALES = (0.90, 0.925, 0.95, 0.975)
 
 
 def _load_template(name):
@@ -164,6 +178,217 @@ class _EnterTapWatch:
         )
 
 
+def _probe_degraded_title(image, templates):
+    """在 1:1 标题模板未命中时，对极小的标题区域做一次局部 OCR，判断标题文字是否已出现但画面退化。"""
+    from module.ocr import ocr
+
+    for name, targets in _TITLE_PROBES:
+        crop_pil = image.crop(_TEMPLATES[name])
+        crop_bgr = cv2.cvtColor(np.asarray(crop_pil), cv2.COLOR_RGB2BGR)
+        gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
+        if float(gray.std()) < _TITLE_DEGRADED_MIN_STD:
+            continue
+        template = templates.get(name)
+        score = 0.0
+        if isinstance(template, np.ndarray):
+            score, _ = ImageUtils.scale_and_match_template(crop_bgr, template)
+            if score >= 0.90:
+                continue
+        try:
+            lines = ocr.recognize_multi_lines(crop_pil) or ()
+        except RunStopRequested:
+            raise
+        except Exception as error:
+            log.debug(f"ADB 标题画面清晰度探测 OCR 不可用：{error}")
+            return None
+        for item in lines:
+            if not isinstance(item, (list, tuple)) or len(item) < 2:
+                continue
+            rec = item[1]
+            if not isinstance(rec, (list, tuple)) or len(rec) < 2:
+                continue
+            text, confidence = rec[0], rec[1]
+            try:
+                if float(confidence) < _TITLE_DEGRADED_OCR_CONFIDENCE:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            normalized = "".join(str(text).split())
+            if len(normalized) <= 8 and any(target in normalized for target in targets):
+                crop_sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+                return {
+                    "template": name,
+                    "text": normalized,
+                    "score": round(float(score), 4),
+                    "crop_sharpness": round(crop_sharpness, 1),
+                    "crop_bgr": crop_bgr,
+                }
+    return None
+
+
+def _measure_scale_and_sharpness(image, observation, template):
+    """在首次预警时补充有限多尺度得分与全图清晰度，仅返回可序列化的精简字段。"""
+    details = {
+        "template": observation["template"],
+        "score": observation["score"],
+        "crop_sharpness": observation["crop_sharpness"],
+    }
+    try:
+        full_gray = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2GRAY)
+        details["full_sharpness"] = round(float(cv2.Laplacian(full_gray, cv2.CV_64F).var()), 1)
+    except Exception:
+        pass
+    crop_bgr = observation.get("crop_bgr")
+    if isinstance(crop_bgr, np.ndarray) and isinstance(template, np.ndarray):
+        best_score = float(observation["score"])
+        best_scale = 1.0
+        h, w = template.shape[:2]
+        for scale in _TITLE_DEGRADED_SCALES:
+            sw, sh = max(1, round(w * scale)), max(1, round(h * scale))
+            if sw > crop_bgr.shape[1] or sh > crop_bgr.shape[0]:
+                continue
+            resized = cv2.resize(template, (sw, sh), interpolation=cv2.INTER_AREA)
+            _, val, _, _ = cv2.minMaxLoc(cv2.matchTemplate(crop_bgr, resized, cv2.TM_CCOEFF_NORMED))
+            if val > best_score:
+                best_score = float(val)
+                best_scale = scale
+        details["best_scale"] = best_scale
+        details["best_score"] = round(best_score, 4)
+    return details
+
+
+def _extract_display_clues(evidence):
+    """从设备端只读诊断结果中提取明确的画面缩放/省电/护眼线索；缺项一律不猜测。"""
+    clues = {}
+    if not isinstance(evidence, dict):
+        return clues
+    buffers = evidence.get("game_buffers")
+    if isinstance(buffers, list):
+        for entry in buffers:
+            if not isinstance(entry, str) or "x" not in entry.lower():
+                continue
+            parts = entry.lower().split("x", 1)
+            try:
+                w, h = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            if w > 0 and h > 0 and (max(w, h) < 1280 or min(w, h) < 720):
+                clues["buffer_size"] = f"{w}x{h}"
+                break
+    game_mode = evidence.get("game_mode")
+    if isinstance(game_mode, dict):
+        factor = game_mode.get("downscale_factor")
+        try:
+            if factor is not None and 0.1 <= float(factor) < 0.99:
+                clues["downscale_factor"] = round(float(factor), 3)
+        except (TypeError, ValueError):
+            pass
+    settings = evidence.get("display_settings")
+    if isinstance(settings, dict):
+        if settings.get("low_power") == "1" or settings.get("oplus_power_save") == "1":
+            clues["power_save_mode"] = True
+        if any(settings.get(key) == "1" for key in (
+            "night_display", "coloros_eyeprotect", "eyeprotect", "oplus_eyeprotect",
+        )):
+            clues["eye_protect"] = True
+        if settings.get("low_resolution_switch") == "1":
+            clues["low_resolution_switch"] = True
+    return clues
+
+
+class _TitleRenderWatch:
+    """监测标题文字已出现但 1:1 模板持续失配的画面缩放/模糊异常，避免误导或干等超时。"""
+
+    def __init__(self):
+        self.hits = 0
+        self.first_hit_at = None
+        self.absent_probes = 0
+        self.next_probe = 0.0
+        self.warned = False
+        self.last_detected = False
+        self._evidence_collected = False
+
+    def reset(self):
+        self.hits = 0
+        self.first_hit_at = None
+        self.absent_probes = 0
+        self.last_detected = False
+
+    def observe(self, image, templates, now, controller, deadline):
+        if now < self.next_probe:
+            return False
+        self.next_probe = now + _TITLE_DEGRADED_PROBE_INTERVAL
+        observation = _probe_degraded_title(image, templates)
+        if observation is None:
+            self.last_detected = False
+            self.absent_probes += 1
+            if self.absent_probes >= _TITLE_DEGRADED_ABSENCE_RESET_PROBES:
+                self.reset()
+            return False
+        if self.hits == 0:
+            self.first_hit_at = now
+        self.hits += 1
+        self.absent_probes = 0
+        self.last_detected = True
+        elapsed = now - self.first_hit_at
+        if not self.warned and self.hits >= _TITLE_DEGRADED_WARN_HITS and elapsed >= _TITLE_DEGRADED_WARN_SECONDS:
+            self.warned = True
+            details = _measure_scale_and_sharpness(image, observation, templates.get(observation["template"]))
+            evidence = self.log_evidence(controller, deadline)
+            details.update(_extract_display_clues(evidence))
+            log.warning(
+                f"已识别到标题文字「{observation['text']}」，但 1:1 模板持续失配"
+                f"（得分={details['score']:.3f}，缩放后最佳={details.get('best_score', details['score']):.3f}"
+                f"@{details.get('best_scale', 1.0):.3f}，清晰度={details['crop_sharpness']:.1f}/"
+                f"{details.get('full_sharpness', 0.0):.1f}），画面可能被系统或游戏助手缩放/降分辨率"
+            )
+            notify = getattr(controller, "report_startup_display_degraded", None)
+            if notify is not None:
+                try:
+                    notify(details)
+                except RunStopRequested:
+                    raise
+                except Exception as error:
+                    log.debug(f"ADB 画面缩放异常提示未能交给界面：{error}")
+        if self.should_fail(now):
+            if not self._evidence_collected:
+                self.log_evidence(controller, deadline)
+            raise self.error()
+        return True
+
+    def should_fail(self, now):
+        return (
+            self.first_hit_at is not None
+            and self.hits >= _TITLE_DEGRADED_FAIL_HITS
+            and (now - self.first_hit_at) >= _TITLE_DEGRADED_FAIL_SECONDS
+        )
+
+    def timed_out_degraded(self):
+        return self.hits >= _TITLE_DEGRADED_WARN_HITS and self.last_detected
+
+    def log_evidence(self, controller, deadline):
+        collector = getattr(controller, "log_startup_evidence", None)
+        if collector is None:
+            return None
+        try:
+            self._evidence_collected = True
+            return collector(deadline)
+        except RunStopRequested:
+            raise
+        except Exception as error:
+            log.debug(f"ADB 画面缩放异常系统诊断不可用：{error}")
+            return None
+
+    @staticmethod
+    def error():
+        return AdbError(
+            "display_scale_abnormal",
+            tr("检测到游戏已进入标题画面，但后台画面存在缩放或模糊，导致无法识别「点击进入」。"
+               "请彻底退出游戏后台后，关闭系统游戏助手/游戏空间的分辨率、超分、低功耗调节，"
+               "以及省电模式、护眼模式或智能分辨率后再试"),
+        )
+
+
 def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=None):
     """点按标题进入，处理列车补给弹窗，等待游戏可操作。"""
     deadline = time.monotonic() + timeout
@@ -175,6 +400,7 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
     inputs = controller.get_input_handler()
     monthly_card = _MonthlyCard()
     enter_watch = _EnterTapWatch()
+    render_watch = _TitleRenderWatch()
     next_enter = 0.0
     next_recovery = 0.0
     while time.monotonic() < (cloud.deadline if cloud else deadline):
@@ -199,18 +425,21 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
             auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = frame
             if monthly_card.handle(image, templates, controller, inputs, deadline):
                 enter_watch.reset()
+                render_watch.reset()
                 time.sleep(0.35)
                 continue
             with limit_input_deadline(deadline):
                 if screen.get_current_screen(autotry=False, max_retries=1, take_screenshot=False):
                     return screen.current_screen
             point = None
-            if time.monotonic() >= next_enter:
+            now = time.monotonic()
+            if now >= next_enter:
                 point = _match(image, "click_enter", templates["click_enter"])
                 if point is None:
                     point = _match(image, "start_game", templates["start_game"])
                 enter_watch.observe_frame(point is not None)
             if point is not None:
+                render_watch.reset()
                 if cloud:
                     cloud.game_frame_seen()
                     deadline = cloud.deadline
@@ -224,15 +453,22 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
                             enter_watch.log_evidence(controller, deadline)
                             raise enter_watch.error()
             elif cloud and cloud.handle(image, inputs):
+                render_watch.reset()
                 time.sleep(0.35)
                 continue
-            elif recover is not None and max(next_enter, next_recovery) <= time.monotonic() < deadline:
-                with limit_input_deadline(deadline):
-                    recover()
-                next_recovery = time.monotonic() + 4
+            else:
+                if enter_watch.taps == 0 and now >= next_enter:
+                    render_watch.observe(image, templates, now, controller, deadline)
+                elif enter_watch.taps > 0:
+                    render_watch.reset()
+                if recover is not None and max(next_enter, next_recovery) <= time.monotonic() < deadline:
+                    with limit_input_deadline(deadline):
+                        recover()
+                    next_recovery = time.monotonic() + 4
         else:
             if getattr(controller, "_sdk_window", False):
                 enter_watch.reset()
+                render_watch.reset()
             else:
                 enter_watch.observe_frame(False)
             if recover_without_frame is not None:
@@ -242,6 +478,8 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
         raise AdbError("game_start_timeout", tr("等待列车补给弹窗关闭并返回主界面超时，请在游戏中检查领取状态"))
     if enter_watch.timed_out_unresponsive():
         raise enter_watch.error()
+    if render_watch.timed_out_degraded():
+        raise render_watch.error()
     if cloud:
         raise cloud.timeout_error()
     raise AdbError("game_start_timeout", tr("ADB 启动超时，请在安卓设备上检查是否需要登录或更新游戏"))

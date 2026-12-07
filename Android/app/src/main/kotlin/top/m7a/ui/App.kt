@@ -53,6 +53,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import top.m7a.Catalog
+import top.m7a.DisplayClue
 import top.m7a.FeedbackFrame
 import top.m7a.GamePreviewSource
 import top.m7a.LogCategory
@@ -66,6 +67,9 @@ import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.TaskState
 import top.m7a.UpdatePreferences
+import top.m7a.detectedDisplayClues
+import top.m7a.parseDisplayScaleDetails
+import java.util.Locale
 
 /** 界面发出的操作。任务相关的都转给契约里的 TaskController，其余是系统跳转和界面偏好。 */
 internal class AppActions(
@@ -84,12 +88,16 @@ internal class AppActions(
     val openAppSettings: () -> Unit,
     val openNotificationSettings: () -> Unit,
     val openDisplaySettings: () -> Unit,
+    val openBatterySaverSettings: () -> Unit,
+    val openOplusGameAssistant: () -> Unit,
     val openDeveloperSettings: () -> Unit,
     val openLocaleSettings: () -> Unit,
     /** 关闭荣耀「智能分辨率」提示弹窗；参数为 true 表示用户明确确认已关闭，以后不再弹出。 */
     val dismissHonorSmartResolutionPrompt: (Boolean) -> Unit,
     /** 关闭 OPPO / 一加 / 真我「禁止权限监控」提示弹窗；参数为 true 表示用户明确确认已开启，以后不再弹出。 */
     val dismissOplusPermissionMonitoringPrompt: (Boolean) -> Unit,
+    /** 关闭本次「画面缩放或模糊」排查指引弹窗。 */
+    val dismissDisplayScalePrompt: () -> Unit,
     /** 打包反馈文件后交给系统分享或保存，参数表示是否附带出错画面。 */
     val saveFeedback: (Boolean) -> Unit,
     val shareFeedback: (Boolean) -> Unit,
@@ -111,6 +119,9 @@ internal class DeviceInfo(
     val notificationsAllowed: Boolean,
     val version: String,
     val ignoringBatteryOptimizations: Boolean? = null,
+    val powerSaveMode: Boolean? = null,
+    val colorCorrectionActive: Boolean? = null,
+    val hasOplusGameAssistant: Boolean = false,
 )
 
 internal enum class Tab(val label: Int, val icon: ImageVector) {
@@ -135,6 +146,7 @@ internal class Demo(
     val honor: Boolean? = null,
     val oplus: Boolean? = null,
     val miui: Boolean? = null,
+    val powerSaveMode: Boolean? = null,
     val record: RunRecord? = null,
     val report: ReportState? = null,
     val reportHistory: List<ReportEntry> = emptyList(),
@@ -264,6 +276,21 @@ internal fun App(
             onDismissTemporarily = { actions.dismissHonorSmartResolutionPrompt(false) },
             onConfirmClosed = { actions.dismissHonorSmartResolutionPrompt(true) },
         )
+    } else if (state.displayScalePrompt) {
+        val clues = detectedDisplayClues(
+            parseDisplayScaleDetails(state.displayScaleDetails),
+            powerSaveMode = device.powerSaveMode,
+            colorCorrectionActive = device.colorCorrectionActive,
+        )
+        DisplayScaleAbnormalDialog(
+            oplus = device.oplus,
+            hasOplusGameAssistant = device.hasOplusGameAssistant,
+            clues = clues,
+            onOpenOplusGameAssistant = actions.openOplusGameAssistant,
+            onOpenDisplaySettings = actions.openDisplaySettings,
+            onOpenBatterySaverSettings = actions.openBatterySaverSettings,
+            onDismiss = actions.dismissDisplayScalePrompt,
+        )
     } else if (device.oplus && state.oplusPermissionMonitoringPrompt) {
         OplusPermissionMonitoringDialog(
             onOpenDeveloperSettings = actions.openDeveloperSettings,
@@ -273,6 +300,97 @@ internal fun App(
             onConfirmEnabled = { actions.dismissOplusPermissionMonitoringPrompt(true) },
         )
     }
+}
+
+/**
+ * 检测到游戏已到达标题界面但画面存在缩放或模糊时的排查指引弹窗。
+ * 仅作只读检测与手动设置指引，不代替用户修改任何系统或游戏助手开关。
+ */
+@Composable
+private fun DisplayScaleAbnormalDialog(
+    oplus: Boolean,
+    hasOplusGameAssistant: Boolean,
+    clues: List<DisplayClue>,
+    onOpenOplusGameAssistant: () -> Unit,
+    onOpenDisplaySettings: () -> Unit,
+    onOpenBatterySaverSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val showBatterySaver = clues.any { it is DisplayClue.PowerSaveMode }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(M7Icons.Warning, null, tint = LocalBrand.current.warning) },
+        title = { Text(tr(R.string.display_scale_dialog_title)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(tr(R.string.display_scale_dialog_intro), style = MaterialTheme.typography.bodyMedium)
+                if (clues.isNotEmpty()) {
+                    val clueLines = buildList {
+                        for (clue in clues) {
+                            add(
+                                when (clue) {
+                                    DisplayClue.PowerSaveMode -> tr(R.string.display_clue_power_save)
+                                    is DisplayClue.DownscaleFactor -> tr(
+                                        R.string.display_clue_downscale,
+                                        String.format(Locale.ROOT, "%.2f", clue.factor),
+                                    )
+                                    is DisplayClue.BufferSize -> tr(R.string.display_clue_buffer_size, clue.size)
+                                    DisplayClue.EyeProtect -> tr(R.string.display_clue_eye_protect)
+                                    DisplayClue.LowResolutionSwitch -> tr(R.string.display_clue_low_resolution)
+                                    DisplayClue.ColorCorrection -> tr(R.string.display_clue_color_correction)
+                                }
+                            )
+                        }
+                    }.joinToString("\n")
+                    Notice(
+                        "${tr(R.string.display_scale_dialog_clues_heading)}\n$clueLines",
+                        tone = Tone.WARNING,
+                        icon = M7Icons.Warning,
+                    )
+                }
+                Text(
+                    tr(if (oplus) R.string.display_scale_dialog_body_oplus else R.string.display_scale_dialog_body_generic),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (oplus && hasOplusGameAssistant) {
+                    OutlinedButton(
+                        onOpenOplusGameAssistant,
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    ) {
+                        Text(tr(R.string.display_scale_open_game_assistant))
+                        Spacer(Modifier.width(6.dp))
+                        Icon(M7Icons.OpenInNew, null, Modifier.size(16.dp))
+                    }
+                }
+                OutlinedButton(
+                    onOpenDisplaySettings,
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                ) {
+                    Text(tr(R.string.honor_smart_resolution_open_settings))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(M7Icons.OpenInNew, null, Modifier.size(16.dp))
+                }
+                if (showBatterySaver) {
+                    OutlinedButton(
+                        onOpenBatterySaverSettings,
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    ) {
+                        Text(tr(R.string.display_scale_open_battery_saver))
+                        Spacer(Modifier.width(6.dp))
+                        Icon(M7Icons.OpenInNew, null, Modifier.size(16.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr(R.string.display_scale_dialog_ok))
+            }
+        },
+    )
 }
 
 /**

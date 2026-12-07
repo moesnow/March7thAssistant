@@ -122,7 +122,7 @@ class ErrorInfoTest {
             assertEquals(R.string.error_oplus_permission_monitoring_advice, touch.additionalAdvice)
 
             val timeout = checkNotNull(errorInfo("game_start_timeout", brand, manufacturer, privilege = Privilege.SHIZUKU))
-            assertEquals(R.string.error_oplus_permission_monitoring_advice, timeout.additionalAdvice)
+            assertEquals(R.string.error_oplus_game_start_timeout_advice, timeout.additionalAdvice)
 
             val cloudInput = checkNotNull(errorInfo("cloud_app_input_unconfirmed", brand, manufacturer, privilege = Privilege.SHIZUKU))
             assertEquals(R.string.error_oplus_permission_monitoring_advice, cloudInput.additionalAdvice)
@@ -137,12 +137,32 @@ class ErrorInfoTest {
             assertEquals(ErrorFix.DEVELOPER_SETTINGS, inject.fix)
         }
 
-        // Root 模式不给 Oplus 权限监控附加建议。
+        // Root 模式不给 Oplus 权限监控附加建议，但保留画面缩放/游戏助手排查建议。
         val rootTimeout = checkNotNull(errorInfo("game_start_timeout", "OnePlus", "OnePlus", privilege = Privilege.ROOT))
-        assertNull(rootTimeout.additionalAdvice)
+        assertEquals(R.string.error_oplus_display_scale_advice, rootTimeout.additionalAdvice)
         val rootTouch = checkNotNull(errorInfo("touch_unresponsive", "OnePlus", "OnePlus", privilege = Privilege.ROOT))
         assertEquals(ErrorFix.GUIDE, rootTouch.fix)
         assertEquals(R.string.error_touch_unresponsive_brands_advice, rootTouch.additionalAdvice)
+    }
+
+    @Test
+    fun displayScaleAbnormalPointsToDisplaySettingsAndAdaptsByBrand() {
+        assertTrue("display_scale_abnormal" in commonErrors)
+        assertEquals(commonErrors.size, commonErrors.map { checkNotNull(errorInfo(it)).title }.distinct().size)
+
+        val oplus = checkNotNull(errorInfo("display_scale_abnormal", "realme", "realme", privilege = Privilege.SHIZUKU))
+        assertEquals(R.string.error_display_scale_abnormal_title, oplus.title)
+        assertEquals(R.string.error_display_scale_abnormal_advice, oplus.advice)
+        assertEquals(ErrorFix.DISPLAY_SETTINGS, oplus.fix)
+        assertEquals(R.string.error_oplus_display_scale_advice, oplus.additionalAdvice)
+
+        val honor = checkNotNull(errorInfo("display_scale_abnormal", "HONOR", "HONOR"))
+        assertEquals(ErrorFix.DISPLAY_SETTINGS, honor.fix)
+        assertEquals(R.string.error_honor_smart_resolution_advice, honor.additionalAdvice)
+
+        val other = checkNotNull(errorInfo("display_scale_abnormal", "Redmi", "Xiaomi"))
+        assertEquals(ErrorFix.DISPLAY_SETTINGS, other.fix)
+        assertNull(other.additionalAdvice)
     }
 
     @Test

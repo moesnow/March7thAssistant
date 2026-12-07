@@ -210,6 +210,20 @@ def test_cloud_progress_goes_to_the_app_without_a_watchdog_log(entry):
     assert bridge.calls == [("cloudState", "queue", "预计等待时间，10～20分钟")]
 
 
+def test_startup_display_degraded_event_forwards_compact_json_to_app(entry):
+    bridge = Bridge()
+    session = entry._AppSession(Mock(closed=False), bridge)
+
+    session.record_event({
+        "event": "startup_display_degraded",
+        "details": {"template": "click_enter", "score": 0.676, "buffer_size": "960x540"},
+    })
+
+    assert len(bridge.calls) == 1
+    assert bridge.calls[0][0] == "startupDisplayDegraded"
+    assert json.loads(bridge.calls[0][1]) == {"template": "click_enter", "score": 0.676, "buffer_size": "960x540"}
+
+
 def test_game_exit_evidence_is_written_to_report_diagnostics_and_keeps_the_error_event(entry):
     bridge = Bridge()
     session = entry._AppSession(Mock(closed=False), bridge)

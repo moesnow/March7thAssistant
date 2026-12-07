@@ -113,4 +113,60 @@ public class StartupDiagnosticsTest {
         assertEquals(Integer.valueOf(0), StartupDiagnostics.parseBinaryFlag("0"));
         assertNull(StartupDiagnostics.parseBinaryFlag("2"));
     }
+
+    @Test
+    public void capturesWindowScalingAndSurfaceBufferDimensionsWithoutPollutingOtherLayers() throws Exception {
+        JSONArray windows = StartupDiagnostics.gameWindows(
+                "  Window #0 Window{abc u0 game.pkg/.Main}:\n"
+                        + "    mDisplayId=3 taskId=32 mRequestedWidth=960 mRequestedHeight=540\n"
+                        + "    mGlobalScale=0.75 mInvGlobalScale=1.333 mSizeCompatScale=1.0\n"
+                        + "    mFrame=[0,0][1280,720] mHasSurface=true\n",
+                "game.pkg");
+        assertEquals(1, windows.length());
+        JSONObject window = windows.getJSONObject(0);
+        assertEquals("960", window.getString("mRequestedWidth"));
+        assertEquals("540", window.getString("mRequestedHeight"));
+        assertEquals("0.75", window.getString("mGlobalScale"));
+        assertEquals("[0,0][1280,720]", window.getString("mFrame"));
+
+        String sf = "  SurfaceView[game.pkg/.Main](BLAST)#345\n"
+                + "      activeBuffer=[960x540:960,RGBA_8888]\n"
+                + "      sourceCrop=[0, 0, 960, 540] displayFrame=[0, 0, 1280, 720]\n"
+                + "  SurfaceView[other.pkg/.Main](BLAST)#999\n"
+                + "      activeBuffer=[640x360:640,RGBA_8888]\n";
+        JSONObject layers = StartupDiagnostics.gameLayers(sf, "game.pkg");
+        assertEquals(1, layers.length());
+        assertEquals("[\"960x540\"]", StartupDiagnostics.gameBufferSizes(sf, "game.pkg").toString());
+    }
+
+    @Test
+    public void parsesReadOnlyGameOverlayGameDumpAndDisplaySettingsConservatively() throws Exception {
+        JSONObject gameMode = new JSONObject();
+        StartupDiagnostics.parseGameOverlay(gameMode, "mode=2,downscaleFactor=0.75,fps=60");
+        assertEquals(0.75, gameMode.getDouble("downscale_factor"), 0.001);
+        assertTrue(gameMode.getString("game_overlay").contains("downscaleFactor=0.75"));
+
+        JSONObject fromDump = new JSONObject();
+        StartupDiagnostics.parseGameDump(fromDump,
+                "Package: other.pkg\n  gameMode=STANDARD\n"
+                        + "Package: com.miHoYo.hkrpg\n  gameMode=BATTERY\n  downscaleFactor=0.7\n",
+                "com.miHoYo.hkrpg");
+        assertEquals("BATTERY", fromDump.getString("mode"));
+        assertEquals(0.7, fromDump.getDouble("downscale_factor"), 0.001);
+
+        JSONObject denied = new JSONObject();
+        StartupDiagnostics.parseGameOverlay(denied, "null\n");
+        StartupDiagnostics.parseGameOverlay(denied, "Permission Denial: reading device_config");
+        assertEquals(0, denied.length());
+
+        JSONObject settings = StartupDiagnostics.parseDisplaySettings(
+                "low_power=1\nlow_resolution_switch=null\ncoloros_eyeprotect=\noplus_eyeprotect=1\n"
+                        + "broken=SecurityException: denied\nfont_scale=1.0\n");
+        assertEquals("1", settings.getString("low_power"));
+        assertEquals("1", settings.getString("oplus_eyeprotect"));
+        assertEquals("1.0", settings.getString("font_scale"));
+        assertFalse(settings.has("low_resolution_switch"));
+        assertFalse(settings.has("coloros_eyeprotect"));
+        assertFalse(settings.has("broken"));
+    }
 }

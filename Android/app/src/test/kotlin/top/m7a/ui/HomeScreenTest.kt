@@ -68,8 +68,46 @@ class HomeScreenTest {
             slowGameStartNoticeParts(cloud = true, honor = true),
         )
         assertEquals(
-            listOf(R.string.home_slow_start_notice, R.string.home_slow_start_display_notice, R.string.home_slow_start_oplus_notice),
+            listOf(
+                R.string.home_slow_start_notice,
+                R.string.home_slow_start_display_notice,
+                R.string.home_slow_start_oplus_display_notice,
+                R.string.home_slow_start_oplus_notice,
+            ),
             slowGameStartNoticeParts(cloud = false, honor = false, oplusShizuku = true),
+        )
+        assertEquals(
+            listOf(
+                R.string.home_slow_start_notice,
+                R.string.home_slow_start_display_notice,
+                R.string.home_slow_start_oplus_display_notice,
+            ),
+            slowGameStartNoticeParts(cloud = false, honor = false, oplusShizuku = false, oplus = true),
+        )
+    }
+
+    @Test
+    fun degradedDisplayAndPreflightNoticesAdaptByBrandAndSystemState() {
+        assertEquals(
+            listOf(R.string.home_startup_display_degraded_notice, R.string.home_slow_start_oplus_display_notice),
+            startupDisplayDegradedNoticeParts(honor = false, oplus = true),
+        )
+        assertEquals(
+            listOf(R.string.home_startup_display_degraded_notice, R.string.home_slow_start_honor_notice),
+            startupDisplayDegradedNoticeParts(honor = true, oplus = false),
+        )
+        assertEquals(
+            listOf(R.string.home_startup_display_degraded_notice),
+            startupDisplayDegradedNoticeParts(honor = false, oplus = false),
+        )
+        assertEquals(emptyList<Int>(), preflightDisplayNoticeParts(powerSaveMode = false, colorCorrectionActive = false))
+        assertEquals(
+            listOf(R.string.home_preflight_power_save_notice),
+            preflightDisplayNoticeParts(powerSaveMode = true, colorCorrectionActive = null),
+        )
+        assertEquals(
+            listOf(R.string.home_preflight_power_save_notice, R.string.home_preflight_color_correction_notice),
+            preflightDisplayNoticeParts(powerSaveMode = true, colorCorrectionActive = true),
         )
     }
 

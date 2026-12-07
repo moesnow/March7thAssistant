@@ -1047,10 +1047,13 @@ public final class DeviceService implements Watchdog.Host {
         if (dog == null || current == null) return out;
         int timeout = clamp(request.optInt("timeout_ms", 8000), 500, 15000);
         long now = SystemClock.elapsedRealtime();
+        long deadline = now + timeout;
         out.put("device_ms", now);
         out.put("display_now", current.diagnostics());
         out.put("frame", describeFrame(current));
-        return StartupDiagnostics.collect(out, dog.describe(), current.displayId, now + timeout);
+        JSONObject dogState = dog.describe();
+        StartupDiagnostics.collect(out, dogState, current.displayId, deadline);
+        return StartupDiagnostics.collectDisplayEvidence(out, dogState, deadline);
     }
 
     private JSONObject recoverDisplayFocus(Session session, JSONObject request) throws CommandException, JSONException {

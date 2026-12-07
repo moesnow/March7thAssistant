@@ -75,6 +75,10 @@ internal fun demoFrom(intent: Intent): Demo? {
             phase = TaskPhase.WAITING_FOR_GAME, steps = planned,
             startupInputUnresponsive = true,
         )
+        "degraded-launching" -> live.copy(
+            phase = TaskPhase.WAITING_FOR_GAME, steps = planned,
+            startupDisplayDegraded = true,
+        )
         "flashing" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.FLASHING, gameDisplayId = 0, steps = planned)
         "returning" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.RETURNING, steps = planned)
         "login" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.MANUAL_LOGIN, gameDisplayId = 0, steps = planned)
@@ -90,6 +94,11 @@ internal fun demoFrom(intent: Intent): Demo? {
         )
         "oplus-permission-monitoring" -> ready.copy(
             phase = TaskPhase.FAILED, errorCode = "touch_unresponsive", steps = planned, oplusPermissionMonitoringPrompt = true,
+        )
+        "display-scale-abnormal" -> ready.copy(
+            phase = TaskPhase.FAILED, errorCode = "display_scale_abnormal", steps = planned,
+            displayScalePrompt = true,
+            displayScaleDetails = """{"template":"click_enter","score":0.676,"best_scale":0.95,"best_score":0.901,"buffer_size":"960x540","downscale_factor":0.75,"power_save_mode":true}""",
         )
         // 息屏和运行时错误发生在执行途中，其余错误发生在步骤开始之前。
         in MID_RUN_ERRORS -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = running(task, planned).finished(name))
@@ -128,8 +137,11 @@ internal fun demoFrom(intent: Intent): Demo? {
         sdk = 37.takeIf { name == "android17-shizuku" },
         release = "17".takeIf { name == "android17-shizuku" },
         honor = true.takeIf { name == "honor-smart-resolution" || intent.getBooleanExtra("honor", false) },
-        oplus = true.takeIf { name == "oplus-permission-monitoring" || intent.getBooleanExtra("oplus", false) },
+        oplus = true.takeIf {
+            name == "oplus-permission-monitoring" || name == "display-scale-abnormal" || intent.getBooleanExtra("oplus", false)
+        },
         miui = true.takeIf { intent.getBooleanExtra("miui", false) },
+        powerSaveMode = true.takeIf { name == "display-scale-abnormal" || intent.getBooleanExtra("power_save", false) },
         record = record,
         report = report,
         reportHistory = reportHistory,

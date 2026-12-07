@@ -327,3 +327,144 @@ def test_title_disappearing_during_loading_resets_unresponsive_tap_counter(start
     assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
     assert warnings == []
     assert taps == 4
+
+
+def test_degraded_title_rendering_warns_with_clues_and_fails_fast(startup_game, monkeypatch):
+    import module.ocr
+    game = startup_game(state="stream", cloud_client=False)
+    warnings = []
+    evidences = []
+
+    # 模拟系统降分辨率并拉糊后的标题画面（1:1 模板得分低于 0.90，但局部 OCR 仍可读出「点击进入」）。
+    raw_tpl = cv2.imread(str(ROOT / "assets/touch_720/images/screen/click_enter.png"))
+    scaled = cv2.resize(raw_tpl, (94, 28), interpolation=cv2.INTER_AREA)
+    degraded = cv2.GaussianBlur(scaled, (5, 5), 1.4)
+    degraded_pil = Image.fromarray(degraded[:, :, ::-1])
+
+    def capture_degraded(**_kwargs):
+        game.samples += 1
+        game.now += 0.05
+        image = Image.new("RGB", (1280, 720), (40, 48, 64))
+        image.paste(degraded_pil, (593, 651))
+        return image, (0, 0, 1280, 720), 1
+
+    game.controller.capture_frame = capture_degraded
+    game.controller.report_startup_display_degraded = lambda details: warnings.append(details)
+
+    def collect_evidence(deadline):
+        evidences.append(deadline)
+        return {
+            "game_buffers": ["960x540"],
+            "game_mode": {"downscale_factor": 0.75},
+            "display_settings": {"low_power": "1", "coloros_eyeprotect": "1"},
+        }
+
+    game.controller.log_startup_evidence = collect_evidence
+    monkeypatch.setattr(
+        module.ocr.ocr,
+        "recognize_multi_lines",
+        lambda _img: [([(8, 6), (88, 6), (88, 24), (8, 24)], ("点击进入", 0.95))],
+    )
+    game.on_wait = lambda: setattr(game, "now", game.now + 5.0)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 600)
+
+    assert failed.value.code == "display_scale_abnormal"
+    assert game.inputs == []
+    assert len(warnings) == 1
+    assert len(evidences) == 1
+    details = warnings[0]
+    assert details["template"] == "click_enter"
+    assert details["score"] < 0.90
+    assert details["buffer_size"] == "960x540"
+    assert details["downscale_factor"] == 0.75
+    assert details["power_save_mode"] is True
+    assert details["eye_protect"] is True
+    # 提前在约 45～60 秒失败，而非干等 600 秒。
+    assert game.now - 100.0 < 90.0
+
+
+def test_short_timeout_on_degraded_title_reports_display_scale_abnormal(startup_game, monkeypatch):
+    import module.ocr
+    game = startup_game(state="stream", cloud_client=False)
+    raw_tpl = cv2.imread(str(ROOT / "assets/touch_720/images/screen/click_enter.png"))
+    degraded_pil = Image.fromarray(cv2.GaussianBlur(cv2.resize(raw_tpl, (94, 28)), (5, 5), 1.4)[:, :, ::-1])
+
+    def capture_degraded(**_kwargs):
+        game.samples += 1
+        game.now += 0.05
+        image = Image.new("RGB", (1280, 720), (40, 48, 64))
+        image.paste(degraded_pil, (593, 651))
+        return image, (0, 0, 1280, 720), 1
+
+    game.controller.capture_frame = capture_degraded
+    monkeypatch.setattr(
+        module.ocr.ocr,
+        "recognize_multi_lines",
+        lambda _img: [([(8, 6), (88, 6), (88, 24), (8, 24)], ("点击进入", 0.92))],
+    )
+    game.on_wait = lambda: setattr(game, "now", game.now + 5.0)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 25)
+
+    assert failed.value.code == "display_scale_abnormal"
+    assert game.inputs == []
+
+
+def test_transient_degraded_title_resets_when_main_arrives(startup_game, monkeypatch):
+    import module.ocr
+    game = startup_game(state="stream", cloud_client=False)
+    warnings = []
+    raw_tpl = cv2.imread(str(ROOT / "assets/touch_720/images/screen/click_enter.png"))
+    degraded_pil = Image.fromarray(cv2.GaussianBlur(cv2.resize(raw_tpl, (94, 28)), (5, 5), 1.4)[:, :, ::-1])
+    original_capture = game.controller.capture_frame
+    probes = 0
+
+    def capture_flaky(**kwargs):
+        nonlocal probes
+        probes += 1
+        if probes <= 2:
+            game.samples += 1
+            game.now += 0.05
+            image = Image.new("RGB", (1280, 720), (40, 48, 64))
+            image.paste(degraded_pil, (593, 651))
+            return image, (0, 0, 1280, 720), 1
+        game.state = "main"
+        return original_capture(**kwargs)
+
+    game.controller.capture_frame = capture_flaky
+    game.controller.report_startup_display_degraded = lambda details: warnings.append(details)
+    monkeypatch.setattr(
+        module.ocr.ocr,
+        "recognize_multi_lines",
+        lambda _img: [([(8, 6), (88, 6), (88, 24), (8, 24)], ("点击进入", 0.90))],
+    )
+    game.on_wait = lambda: setattr(game, "now", game.now + 5.0)
+
+    ready = game.startup.wait_for_game(game.controller, 60)
+    assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
+    assert warnings == []
+
+
+def test_extract_display_clues_ignores_normal_or_missing_values():
+    from module.game.adb_ready import _extract_display_clues
+
+    assert _extract_display_clues(None) == {}
+    assert _extract_display_clues({
+        "game_buffers": ["1280x720"],
+        "game_mode": {"downscale_factor": 1.0},
+        "display_settings": {"low_power": "0", "coloros_eyeprotect": "0"},
+    }) == {}
+    assert _extract_display_clues({
+        "game_buffers": ["896x504", "1280x720"],
+        "game_mode": {"downscale_factor": 0.7},
+        "display_settings": {"oplus_power_save": "1", "low_resolution_switch": "1", "oplus_eyeprotect": "1"},
+    }) == {
+        "buffer_size": "896x504",
+        "downscale_factor": 0.7,
+        "power_save_mode": True,
+        "eye_protect": True,
+        "low_resolution_switch": True,
+    }

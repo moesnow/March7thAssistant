@@ -75,8 +75,12 @@ class MainActivity : ComponentActivity() {
     private var demoMode = false
     private var demoHonorPrompt by mutableStateOf(false)
     private var demoOplusPrompt by mutableStateOf(false)
+    private var demoDisplayScalePrompt by mutableStateOf(false)
     private var notificationsAllowed by mutableStateOf(true)
     private var ignoringBatteryOptimizations by mutableStateOf<Boolean?>(null)
+    private var powerSaveMode by mutableStateOf<Boolean?>(null)
+    private var colorCorrectionActive by mutableStateOf<Boolean?>(null)
+    private var hasOplusGameAssistant by mutableStateOf(false)
     private var telemetryEnabled by mutableStateOf(true)
     private var preparingShizukuInstall = false
     private var packingFeedback by mutableStateOf(false)
@@ -97,6 +101,7 @@ class MainActivity : ComponentActivity() {
         demoMode = demo != null
         demoHonorPrompt = demo?.state?.honorSmartResolutionPrompt == true
         demoOplusPrompt = demo?.state?.oplusPermissionMonitoringPrompt == true
+        demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
         appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
         val liveUpdater by lazy {
@@ -131,7 +136,9 @@ class MainActivity : ComponentActivity() {
             val lastRun by controller.lastRun.collectAsStateWithLifecycle()
             val report by reporter.state.collectAsStateWithLifecycle()
             val reportHistory by reporter.history.collectAsStateWithLifecycle()
-            val device = remember(notificationsAllowed, ignoringBatteryOptimizations) {
+            val device = remember(
+                notificationsAllowed, ignoringBatteryOptimizations, powerSaveMode, colorCorrectionActive, hasOplusGameAssistant,
+            ) {
                 DeviceInfo(
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
                     release = demo?.release ?: Build.VERSION.RELEASE,
@@ -141,6 +148,9 @@ class MainActivity : ComponentActivity() {
                     notificationsAllowed = notificationsAllowed,
                     version = demo?.installedVersion ?: BuildConfig.VERSION_NAME,
                     ignoringBatteryOptimizations = if (demo != null) null else ignoringBatteryOptimizations,
+                    powerSaveMode = if (demo != null) demo.powerSaveMode else powerSaveMode,
+                    colorCorrectionActive = if (demo != null) null else colorCorrectionActive,
+                    hasOplusGameAssistant = if (demo != null) demo.oplus == true else hasOplusGameAssistant,
                 )
             }
             val evernight = appearance.evernightActive
@@ -159,6 +169,7 @@ class MainActivity : ComponentActivity() {
                             demo.state.copy(
                                 honorSmartResolutionPrompt = demoHonorPrompt,
                                 oplusPermissionMonitoringPrompt = demoOplusPrompt,
+                                displayScalePrompt = demoDisplayScalePrompt,
                             ),
                             demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
                             initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
@@ -210,6 +221,7 @@ class MainActivity : ComponentActivity() {
         controller.recover()
         refreshNotifications()
         refreshBatteryOptimization()
+        refreshDisplayEnvironment()
     }
 
     private fun actions() = AppActions(
@@ -239,6 +251,8 @@ class MainActivity : ComponentActivity() {
             open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         },
         openDisplaySettings = ::openDisplaySettings,
+        openBatterySaverSettings = ::openBatterySaverSettings,
+        openOplusGameAssistant = ::openOplusGameAssistant,
         openDeveloperSettings = ::openDeveloperSettings,
         openLocaleSettings = ::openLocaleSettings,
         dismissHonorSmartResolutionPrompt = { confirmedClosed ->
@@ -248,6 +262,10 @@ class MainActivity : ComponentActivity() {
         dismissOplusPermissionMonitoringPrompt = { confirmedEnabled ->
             if (demoMode) demoOplusPrompt = false
             else controller.dismissOplusPermissionMonitoringPrompt(confirmedEnabled)
+        },
+        dismissDisplayScalePrompt = {
+            if (demoMode) demoDisplayScalePrompt = false
+            else controller.dismissDisplayScalePrompt()
         },
         saveFeedback = { withFrames ->
             feedbackWithFrames = withFrames
@@ -285,6 +303,19 @@ class MainActivity : ComponentActivity() {
         ignoringBatteryOptimizations = runCatching {
             getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         }.getOrNull()
+    }
+
+    private fun refreshDisplayEnvironment() {
+        powerSaveMode = runCatching {
+            getSystemService(PowerManager::class.java).isPowerSaveMode
+        }.getOrNull()
+        colorCorrectionActive = runCatching {
+            Settings.Secure.getInt(contentResolver, "accessibility_display_inversion_enabled", 0) == 1 ||
+                Settings.Secure.getInt(contentResolver, "accessibility_display_daltonizer_enabled", 0) == 1
+        }.getOrNull()
+        hasOplusGameAssistant = OPLUS_GAME_ASSISTANT_PACKAGES.any {
+            runCatching { packageManager.getLaunchIntentForPackage(it) != null }.getOrDefault(false)
+        }
     }
 
     private fun installShizuku() {
@@ -392,6 +423,19 @@ class MainActivity : ComponentActivity() {
     private fun openDisplaySettings() {
         if (runCatching { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }.isSuccess) return
         open(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    private fun openBatterySaverSettings() {
+        if (runCatching { startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)) }.isSuccess) return
+        open(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    private fun openOplusGameAssistant() {
+        val launch = OPLUS_GAME_ASSISTANT_PACKAGES.firstNotNullOfOrNull {
+            runCatching { packageManager.getLaunchIntentForPackage(it) }.getOrNull()
+        }
+        if (launch != null && runCatching { startActivity(launch) }.isSuccess) return
+        openDisplaySettings()
     }
 
     private fun openDeveloperSettings() {

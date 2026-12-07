@@ -119,15 +119,17 @@ internal fun slowGameStartRemainingMs(state: TaskState, nowElapsedMs: Long): Lon
     return (SLOW_GAME_START_NOTICE_MS - elapsed).coerceAtLeast(0L)
 }
 
-/** 慢启动轻提示文案片段；所有设备都会附带显示/省电排查行，荣耀与 OPPO 系 Shizuku 设备再追加各自专属提示。 */
+/** 慢启动轻提示文案片段；所有设备都会附带显示/省电排查行，荣耀与 OPPO 系设备再追加各自专属提示。 */
 internal fun slowGameStartNoticeParts(
     cloud: Boolean,
     honor: Boolean,
     oplusShizuku: Boolean = false,
+    oplus: Boolean = oplusShizuku,
 ): List<Int> = buildList {
     add(if (cloud) R.string.home_slow_start_cloud_notice else R.string.home_slow_start_notice)
     add(R.string.home_slow_start_display_notice)
     if (honor) add(R.string.home_slow_start_honor_notice)
+    if (oplus) add(R.string.home_slow_start_oplus_display_notice)
     if (oplusShizuku) add(R.string.home_slow_start_oplus_notice)
 }
 
@@ -143,6 +145,27 @@ internal fun startupInputUnresponsiveNoticeParts(
         miuiShizuku -> add(R.string.home_startup_unresponsive_miui_notice)
         honor -> add(R.string.home_slow_start_honor_notice)
     }
+}
+
+/** 启动期检测到标题文字已出现但 1:1 模板持续失配（画面缩放或模糊）时的即时轻提示文案片段。 */
+internal fun startupDisplayDegradedNoticeParts(
+    honor: Boolean,
+    oplus: Boolean,
+): List<Int> = buildList {
+    add(R.string.home_startup_display_degraded_notice)
+    when {
+        oplus -> add(R.string.home_slow_start_oplus_display_notice)
+        honor -> add(R.string.home_slow_start_honor_notice)
+    }
+}
+
+/** 空闲时通过公开只读接口检测到的省电/无障碍色彩前置提醒，仅提示不阻止开始。 */
+internal fun preflightDisplayNoticeParts(
+    powerSaveMode: Boolean?,
+    colorCorrectionActive: Boolean?,
+): List<Int> = buildList {
+    if (powerSaveMode == true) add(R.string.home_preflight_power_save_notice)
+    if (colorCorrectionActive == true) add(R.string.home_preflight_color_correction_notice)
 }
 
 @Composable
@@ -317,18 +340,37 @@ internal fun HomeScreen(
             }
             val oplusShizuku = device.oplus && state.privilege == Privilege.SHIZUKU
             val miuiShizuku = device.miui && state.privilege == Privilege.SHIZUKU
+            val showDisplayDegraded = state.phase == TaskPhase.WAITING_FOR_GAME &&
+                state.startupDisplayDegraded && state.game != GameState.MANUAL_LOGIN
             val showInputUnresponsive = state.phase == TaskPhase.WAITING_FOR_GAME &&
                 state.startupInputUnresponsive && state.game != GameState.MANUAL_LOGIN
-            if (showInputUnresponsive) {
+            if (showDisplayDegraded) {
+                val degradedNotice = startupDisplayDegradedNoticeParts(device.honor, device.oplus)
+                    .map { tr(it) }
+                    .joinToString("\n")
+                Notice(degradedNotice, tone = Tone.WARNING, icon = M7Icons.Warning)
+            } else if (showInputUnresponsive) {
                 val unresponsiveNotice = startupInputUnresponsiveNoticeParts(device.honor, oplusShizuku, miuiShizuku)
                     .map { tr(it) }
                     .joinToString("\n")
                 Notice(unresponsiveNotice, tone = Tone.WARNING, icon = M7Icons.Warning)
             } else if (slowStartup) {
-                val slowNotice = slowGameStartNoticeParts(state.config.gameClient.cloud, device.honor, oplusShizuku)
+                val slowNotice = slowGameStartNoticeParts(
+                    state.config.gameClient.cloud, device.honor, oplusShizuku, oplus = device.oplus,
+                )
                     .map { tr(it) }
                     .joinToString("\n")
                 Notice(slowNotice, tone = Tone.WARNING, icon = M7Icons.Hourglass)
+            }
+            if (!state.busy) {
+                val preflightNotices = preflightDisplayNoticeParts(device.powerSaveMode, device.colorCorrectionActive)
+                if (preflightNotices.isNotEmpty()) {
+                    Notice(
+                        preflightNotices.map { tr(it) }.joinToString("\n"),
+                        tone = Tone.WARNING,
+                        icon = M7Icons.Warning,
+                    )
+                }
             }
             if (error != null) {
                 ErrorCard(error, state, actions, navigator)
@@ -712,6 +754,9 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                 ErrorFix.GUIDE -> TextButton({ navigator.open(SubPage.GUIDE) }) { Text(tr(R.string.open_guide)) }
                 ErrorFix.DEVELOPER_SETTINGS -> TextButton(actions.openDeveloperSettings) {
                     Text(tr(R.string.oplus_permission_monitoring_open_dev_settings))
+                }
+                ErrorFix.DISPLAY_SETTINGS -> TextButton(actions.openDisplaySettings) {
+                    Text(tr(R.string.honor_smart_resolution_open_settings))
                 }
                 ErrorFix.APP_SETTINGS -> TextButton(actions.openAppSettings) { Text(tr(R.string.open_app_settings)) }
                 ErrorFix.SETTINGS -> TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }

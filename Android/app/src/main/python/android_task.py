@@ -330,6 +330,12 @@ class _AppSession:
             # 启动期连续点按标题无响应，提示文字已由任务日志记录，这里只通知 App 提前展示排查提示。
             self.bridge.startupInputUnresponsive()
             return
+        if name == "startup_display_degraded":
+            # 启动期检测到标题文字可见但画面存在缩放或模糊，提示文字已由任务日志记录，这里通知 App 提前展示排查提示。
+            details = event.get("details")
+            payload = json.dumps(details, ensure_ascii=False) if isinstance(details, dict) and details else None
+            self.bridge.startupDisplayDegraded(payload)
+            return
         if name in {"game_exited", "recovery_failed"} or (name == "move_back_failed" and event.get("final")):
             level = "ERROR"
         elif name in {"watchdog_error", "manual_action_required", "move_back_failed",
@@ -582,7 +588,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 log.debug(f"息屏中止时设备电源快照：{power_status.get('power')}")
             except Exception as status_error:
                 log.debug(f"息屏中止时读取设备电源快照失败：{status_error}")
-        if (getattr(error, "code", None) in {"frame_timeout", "virtual_display_black"}
+        if (getattr(error, "code", None) in {"frame_timeout", "virtual_display_black", "game_start_timeout", "display_scale_abnormal"}
                 and controller is not None and session is not None and not session.client.closed
                 and not bridge.isCancelled()):
             collector = getattr(controller, "log_frame_timeout_evidence", None)
@@ -593,7 +599,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                     log.info("任务已停止")
                     return "stopped"
                 except Exception as evidence_error:
-                    log.debug(f"停帧中止时补采系统诊断失败：{evidence_error}")
+                    log.debug(f"启动或停帧中止时补采系统诊断失败：{evidence_error}")
         try:
             if getattr(error, "code", None) == "disconnected":
                 if session is not None:

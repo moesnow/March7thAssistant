@@ -380,7 +380,7 @@ class AdbGameController(GameControllerBase):
         """已判定故障后再读系统窗口和 SurfaceFlinger；取证失败仍返回原故障。"""
         remaining = deadline - time.monotonic()
         if remaining < min_remaining:
-            return
+            return None
         timeout = min(8.0, remaining)
         try:
             with self._lock:
@@ -395,8 +395,10 @@ class AdbGameController(GameControllerBase):
                     self.log_debug(f"ADB 虚拟屏系统诊断 {key}={value}")
             if not result.get("game_layers"):
                 self.log_debug("ADB SurfaceFlinger 未取得游戏图层的 buffer 信息")
+            return result
         except Exception as error:
             self.log_debug(f"ADB 虚拟屏系统诊断不可用：{error}")
+            return None
 
     def log_frame_timeout_evidence(self, timeout=5.0):
         """运行期因停帧或黑帧中止前补采一次系统证据；短时间内对同一帧已采过则跳过。"""
@@ -610,6 +612,14 @@ class AdbGameController(GameControllerBase):
                 "event": "startup_input_unresponsive",
                 "taps": int(taps),
                 "elapsed_seconds": round(float(elapsed_seconds), 1),
+            })
+
+    def report_startup_display_degraded(self, details=None):
+        """启动阶段检测到标题文字可见但画面缩放/模糊导致 1:1 模板失配时通知安卓 App 提前提醒。"""
+        if self._on_event is not None:
+            self._on_event({
+                "event": "startup_display_degraded",
+                "details": dict(details) if isinstance(details, dict) else {},
             })
 
     def run_script(self) -> bool:

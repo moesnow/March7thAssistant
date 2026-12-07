@@ -18,6 +18,9 @@
         <package android:name="com.miHoYo.cloudgames.hkrpg" />
         <package android:name="com.miHoYo.hkrpg.bilibili" />
         <package android:name="com.HoYoverse.hkrpgoversea" />
+        <package android:name="com.oplus.games" />
+        <package android:name="com.coloros.gamespace" />
+        <package android:name="com.heytap.gamespace" />
     </queries>
 
     <application

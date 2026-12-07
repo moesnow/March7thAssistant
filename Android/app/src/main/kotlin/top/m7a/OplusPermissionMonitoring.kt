@@ -33,7 +33,8 @@ internal fun isXiaomiDevice(
 
 /**
  * 决定本轮结束后是否弹出 OPPO / 一加 / 真我「禁止权限监控」强确认弹窗。
- * 仅在 Shizuku 模式、设备属于 Oplus 系、用户尚未明确确认开启且本轮出现点按/启动相关异常或卡住后手动停止时返回 true。
+ * 仅在 Shizuku 模式、设备属于 Oplus 系、用户尚未明确确认开启且本轮出现点按/启动相关异常或卡住后手动停止时返回 true；
+ * 若已明确检出是画面缩放/模糊导致未识别到标题按钮（非点击被拦截），则不误弹此窗。
  */
 internal fun shouldPromptOplusPermissionMonitoring(
     oplusDevice: Boolean,
@@ -41,13 +42,15 @@ internal fun shouldPromptOplusPermissionMonitoring(
     alreadyConfirmed: Boolean,
     result: String,
     startupInputUnresponsive: Boolean = false,
+    startupDisplayDegraded: Boolean = false,
     waitingForGameDurationMs: Long? = null,
     gameReadyReached: Boolean = false,
     manualLoginSeen: Boolean = false,
     inCloudQueue: Boolean = false,
 ): Boolean {
     if (!oplusDevice || privilege != Privilege.SHIZUKU || alreadyConfirmed) return false
-    if (result == "success") return false
+    if (result == "success" || result == "display_scale_abnormal") return false
+    if (startupDisplayDegraded && !startupInputUnresponsive) return false
     if (result == "stopped") {
         if (gameReadyReached || manualLoginSeen || inCloudQueue) return false
         return startupInputUnresponsive || (waitingForGameDurationMs ?: 0L) >= OPLUS_PERMISSION_MONITORING_STOP_WAIT_MS

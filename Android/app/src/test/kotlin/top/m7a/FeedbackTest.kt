@@ -262,4 +262,29 @@ class FeedbackTest {
         assertTrue(text.contains("persist.sys.permission.enable：true"))
         assertTrue(summaryFor(mapOf("oplus_permission_monitoring_confirmed" to true)).contains("OPPO/一加/真我禁止权限监控：已确认开启"))
     }
+
+    @Test
+    fun feedbackSummaryIncludesPowerSaveAndDisplayScaleDiagnosisWhenPresent() {
+        val log = folder.newFile("display.log").apply { writeText("[12:00:00 INFO APP -] test\n") }
+        fun summaryFor(env: Map<String, Any?>): String {
+            val out = ByteArrayOutputStream()
+            writeFeedbackZip(out, FeedbackSources(null, log, emptyList(), emptyList(), env, "{}"), false, now = 0)
+            return unzip(out.toByteArray()).getValue("summary.txt").decodeToString()
+        }
+
+        val plain = summaryFor(mapOf("screen" to mapOf("power_save_mode" to false)))
+        assertFalse(plain.contains("系统省电模式"))
+        assertFalse(plain.contains("启动画面缩放/清晰度诊断"))
+
+        val rich = summaryFor(
+            mapOf(
+                "screen" to mapOf("power_save_mode" to true, "color_inversion" to true, "color_correction" to false),
+                "display_scale_diagnosis" to mapOf("template" to "click_enter", "score" to 0.676, "buffer_size" to "960x540"),
+            )
+        )
+        assertTrue(rich.contains("系统省电模式：已开启"))
+        assertTrue(rich.contains("无障碍色彩调整：色彩反转=true，色彩校正=false"))
+        assertTrue(rich.contains("启动画面缩放/清晰度诊断："))
+        assertTrue(rich.contains("960x540"))
+    }
 }
