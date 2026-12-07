@@ -428,16 +428,9 @@ def currency_wars_game(runner, monkeypatch):
             state.battle_reads += 1
             if state.battle_reads == 3:
                 state.page = "result"
-        if state.page == "weekly":
+        if state.page == "home":
             score = 18000 if state.completed else 0
-
-            def claim_available():
-                if state.fault == "weekly_read" and state.completed and not state.reward_read_failures:
-                    state.reward_read_failures += 1
-                    raise OSError("暂时无法读取领奖区")
-                return False
-
-            return frame(Page.WEEKLY, (f"{score}/18000", (245, 748)), claim_available=claim_available)
+            return frame(Page.HOME, ("开始货币战争", (1600, 972)), ("积分", (381, 961)), (f"{score}/18000", (353, 1000)))
         return frames[state.page]
 
     def click(point, *, press_duration):
@@ -464,7 +457,18 @@ def currency_wars_game(runner, monkeypatch):
         if state.stop or (state.page == "delayed" and state.fault == "stopped"):
             raise RunStopRequested
 
-    auto.find_element.side_effect = lambda pos, *args, **kwargs: (round(pos[0] * 1920), round(pos[1] * 1080))
+    def find_element(pos, *args, **kwargs):
+        if pos == currency_wars.RED_EXCLAMATION_MARK:
+            if state.fault == "weekly_read" and state.completed and not state.reward_read_failures:
+                state.reward_read_failures += 1
+                raise OSError("暂时无法读取领奖区")
+            return None
+        if isinstance(pos, tuple):
+            return (round(pos[0] * 1920), round(pos[1] * 1080))
+        return None
+
+    auto.find_element.side_effect = find_element
+    auto.get_single_line_text.return_value = None
     auto.click_element_with_pos.side_effect = click
     auto.press_key.side_effect = press
     cfg = SimpleNamespace(
@@ -1225,7 +1229,6 @@ def test_currency_wars_entry_recovers_the_same_run(runner, currency_wars_game, m
     assert state.completed == expected
     assert state.clicks.count(("board", (1818, 750))) == expected
     assert state.clicks.count(("rank", (1680, 965))) == (0 if action == "currencywarstemp" else expected)
-    assert state.clicks.count(("home", (381, 961))) == expected + (action == "main")
     assert not any(point == (1640, 728) for _, point in state.clicks)
     assert record["status"] == ("stopped" if action == "currencywarsloop" else "success")
     assert record["error"] is None and record["reason"] is None
@@ -2698,7 +2701,7 @@ def test_currency_wars_startup_rechecks_resolution_without_closing_the_window(
     if outcome in ("missing_once", "read_error_once", "manual_adjustment"):
         assert record["status"] == (STATUS_STOPPED if action == "currencywarsloop" else "success"), record
         assert state.completed == 1
-        assert state.clicks[0] == ("home", (381, 961) if action == "main" else (1600, 972))
+        assert state.clicks[0] == ("home", (1600, 972))
     else:
         assert state.clicks == []
         state.factory.assert_not_called()

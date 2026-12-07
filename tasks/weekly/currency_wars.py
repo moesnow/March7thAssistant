@@ -21,7 +21,7 @@ from module.notification.notification import NotificationLevel
 from module.screen import screen
 from tasks.base.base import Base
 from tasks.base.list_drag import drag_list
-from tasks.base.task_steps import GameRecoveryError
+from tasks.base.task_steps import FATAL_GAME_ERRORS, GameRecoveryError
 from tasks.weekly import currency_wars_strategy as strategy
 from tasks.weekly.currency_wars_equipment import (
     A820_CORE_GEAR, A820_GUIDE_LOADOUT, BASIC, BLUE_DIAMOND, DREAM_EMBLEM, EquipmentOption, a820_inventory_options, a820_reforge_target,
@@ -29,13 +29,16 @@ from tasks.weekly.currency_wars_equipment import (
 )
 from tasks.weekly import currency_wars_ui as ui
 from tasks.weekly.currency_wars_ui import Page
-from tasks.weekly.weekly_reward import RewardPage, RewardState, WeeklyRewardError, collect_weekly_reward
+from tasks.weekly.weekly_reward import claim_weekly_reward
 from utils.date import Date
 from utils.game_options import game_option_enabled
 from utils.pause import pause_ctl
 from utils.screenshot_util import save_error_screenshot
 
 
+RED_EXCLAMATION_MARK = "./assets/images/share/base/RedExclamationMark.png"
+HOME_REWARD_CROP = (28.0 / 1920, 880.0 / 1080, 435.0 / 1920, 175.0 / 1080)
+HOME_SCORE_CROP = (180.0 / 1920, 975.0 / 1080, 250.0 / 1920, 46.0 / 1080)
 TASK_SECONDS = 4 * 60 * 60
 MAX_WEEKLY_MATCHES = 3
 MAX_ENTRY_ESCAPES = 3
@@ -364,9 +367,7 @@ class CurrencyWars:
         self.battle_auto_attempts = 0
         self.battle_auto_retry_at = None
         self.deferred_operations = set()
-        self.reward_state = RewardState()
         self.weekly_score = None
-        self.weekly_reward_pending = False
         self._start_match_sent = False
         self.supply_attempted: dict[int, tuple[int, int] | None] = {}
         self._reset_supply()
@@ -6525,8 +6526,7 @@ class CurrencyWars:
                 self._check_budget()
                 if page == Page.MATCH_RESULT and not ending_saved_match and self.result is not None:
                     outcome = "胜利" if self.result else "战败"
-                    self.weekly_reward_pending = True
-                    raise CurrencyWarsUnavailable(f"货币战争已确认整局{outcome}，未识别结算操作，周奖励待核对，保留当前现场")
+                    raise CurrencyWarsUnavailable(f"货币战争已确认整局{outcome}，未识别结算操作，保留当前现场")
                 raise CurrencyWarsReadTimeout("结算操作按钮未显示")
             if frame.page != page:
                 return frame
@@ -7083,129 +7083,82 @@ class CurrencyWars:
         return self._expect(lambda f: f.page in recoverable, 20, f"货币战争页面未确认（{page.value}）")
 
     def get_reward(self, frame):
-        """返回首页、奖励已处理时的积分与本次是否领取到奖励。"""
-        if frame.page == Page.HOME:
-            frame = self._click_to(
-                frame, lambda f: ui.point(f.find("积分", area=ui.HOME_POINTS)),
-                lambda f: f.page == Page.WEEKLY, "未打开货币战争积分奖励", seconds=7, attempts=2,
-            )
-        score = available = None
-
-        def read_status(f):
-            nonlocal score, available
-            if f.page != Page.WEEKLY:
-                return False
-            score = f.ratio(ui.WEEKLY_SCORE)
-            if score is not None:
-                self.weekly_score = score
-            available = f.claim_available() if score is not None else None
-            return score is not None and available is not None
-
-        frame = self._expect(read_status, 7, "积分或领奖状态未识别")
-        score_observed_at = datetime.now().timestamp()
-        def credited(f):
-            return f.page == Page.WEEKLY and f.claim_available() is False and f.ratio(ui.WEEKLY_SCORE) == score
-
-        def claim_button(f):
-            return (1640, 728) if f.claim_available() is True and f.ratio(ui.WEEKLY_SCORE) == score else None
-
-        pages = {Page.HOME: RewardPage.HOME, Page.WEEKLY: RewardPage.POINTS,
-                 Page.REWARD_RECEIPT: RewardPage.RECEIPT, Page.REWARD_LIMIT: RewardPage.LIMIT,
-                 Page.REWARD_CLEANUP_CONFIRM: RewardPage.CLEANUP_CONFIRM}
-
-        def button(f, action):
-            if action == "claim":
-                return claim_button(f)
-            return {"cleanup": f.reward_limit_cleanup, "confirm": f.reward_cleanup_confirm,
-                    "close": f.reward_close}[action]()
-
+        """按红点检测进入积分奖励页并通过游戏自带「一键领取」领奖，完成后返回首页并核对积分。"""
+        log.info("开始领取奖励")
+        claimed = False
+        opened_weekly = frame.page == Page.WEEKLY
         try:
-            frame, claimed, more_rewards_available = collect_weekly_reward(
-                frame, state=self.reward_state, available=available, claim_key=score,
-                kind=lambda f: pages.get(f.page, RewardPage.UNKNOWN), button=button,
-                credited=credited, remaining=lambda f: f.claim_button_visible(), click_to=self._click_to,
-                on_receipt=lambda image: self._notify("货币战争奖励已领取", NotificationLevel.ALL, image),
-            )
-        except WeeklyRewardError as error:
-            raise CurrencyWarsReceiptTimeout(str(error)) from error
-        if frame.page != Page.HOME:
-            frame = self._go_back(frame, Page.HOME)
-        self.reward_state = RewardState()
-        if Date.is_next_mon_x_am(score_observed_at, cfg.refresh_hour):
-            self.weekly_score = None
-            raise CurrencyWarsActionUnready("货币战争积分处理期间跨周重置，请重新核对本周积分")
-        if more_rewards_available:
-            log.warning("货币战争已领取本次奖励，仍有可领取档位")
-            return frame, None, claimed
+            if not opened_weekly:
+                if frame.page != Page.HOME:
+                    frame = self._homepage(frame)
+                if auto.find_element(
+                    RED_EXCLAMATION_MARK, "image", 0.9,
+                    crop=HOME_REWARD_CROP, max_retries=3, retry_delay=0.5,
+                ):
+                    if auto.click_element("积分", "text", crop=HOME_REWARD_CROP, include=True):
+                        time.sleep(0.5)
+                        opened_weekly = True
+                    else:
+                        log.warning("检测到积分红点，但未能点击进入积分奖励页")
+            if opened_weekly:
+                claimed = claim_weekly_reward(
+                    on_receipt=lambda image: self._notify("货币战争奖励已领取", NotificationLevel.ALL, image)
+                )
+        except (CurrencyWarsTerminalError, *FATAL_GAME_ERRORS):
+            raise
+        except Exception as error:
+            log.warning(f"货币战争周期奖励待核对：{error}")
+            frame = self.frame or frame
+        if opened_weekly or frame.page != Page.HOME:
+            try:
+                frame = self._homepage(self._observe())
+            except (CurrencyWarsTerminalError, *FATAL_GAME_ERRORS):
+                raise
+            except Exception as error:
+                log.warning(f"领奖后返回货币战争首页待核对：{error}")
+                frame = self.frame or frame
+        score = self._read_weekly_score(frame)
+        return frame, score, claimed
 
-        reward_status = "已领取本次奖励" if claimed else "当前无待领奖励"
-        log.info(f"货币战争积分 {score[0]}/{score[1]}，{reward_status}")
-        if score[0] == score[1]:
+    def _read_weekly_score(self, frame):
+        """在首页读取本周积分；达到上限且未跨周时记录完成时间。"""
+        observed_at = datetime.now().timestamp()
+        score = None
+        if frame.page == Page.HOME:
+            score = frame.ratio(ui.HOME_POINTS)
+            if score is None:
+                raw = auto.get_single_line_text(HOME_SCORE_CROP)
+                if isinstance(raw, str) and raw:
+                    parts = raw.replace("／", "/").replace(" ", "").split("/")
+                    if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                        left, right = int(parts[0]), int(parts[1])
+                        if 0 <= left <= right and right > 0:
+                            score = (left, right)
+        elif frame.page == Page.WEEKLY:
+            score = frame.ratio(ui.WEEKLY_SCORE)
+        self.weekly_score = score
+        if score is None:
+            log.warning("未识别到货币战争积分")
+            return None
+        log.info(f"货币战争积分：{score[0]}/{score[1]}")
+        if score[0] == score[1] and not Date.is_next_mon_x_am(observed_at, cfg.refresh_hour):
             try:
                 cfg.save_timestamp("currencywars_timestamp")
             except OSError as error:
-                log.warning(f"货币战争周积分与奖励已核对，写入完成时间失败：{error}")
-        return frame, score, claimed
+                log.warning(f"货币战争周积分已达标，写入完成时间失败：{error}")
+        return score
 
     def _check_weekly_reward(self, frame):
-        """领奖故障与整局胜败分开。核对真实到账前不写完成时间。"""
-        entry = frame
+        """领取可用周期奖励并检查本周积分；局部领奖异常不阻断积分记录与后续任务。"""
         self.weekly_score = None
-        self.weekly_reward_pending = True
+        self._check_budget()
         try:
-            self._check_budget()
-            try:
-                frame, score, claimed = self.get_reward(frame)
-            except CurrencyWarsTerminalError:
-                raise
-            except Exception as error:
-                frame, score, claimed = self._recover_weekly_reward(error)
-        except CurrencyWarsTerminalError as error:
-            self._log_pending_reward(error)
+            return self.get_reward(frame)
+        except (CurrencyWarsTerminalError, *FATAL_GAME_ERRORS):
             raise
         except Exception as error:
-            self._log_pending_reward(error)
-            frame, score, claimed = self.frame or frame, None, False
-        if score is not None:
-            self.weekly_reward_pending = False
-        else:
-            # 积分页暂不可用时，首页比分仍可用于决定是否需要开局。
-            score = self.weekly_score
-            source = frame if frame.page == Page.HOME or score is not None else entry
-            if not claimed and source.page == Page.HOME:
-                try:
-                    home_score = source.ratio(ui.HOME_POINTS)
-                except Exception as error:
-                    log.debug(f"货币战争暂未识别首页积分：{error}")
-                else:
-                    if home_score is not None:
-                        score = home_score
-            self.weekly_score = score
-        return frame, score, claimed
-
-    def _log_pending_reward(self, error):
-        result = {True: "胜利", False: "战败", None: None}[self.result]
-        prefix = f"货币战争已确认整局{result}，" if result else "货币战争"
-        log.warning(f"{prefix}本次领奖仍待核对：{error}")
-
-    def _recover_weekly_reward(self, error):
-        def read_reward_page():
-            return self._expect(lambda f: f.page in REWARD_PAGES, 10, "未确认领奖后仍在积分或赛季页面")
-
-        frame = read_reward_page()
-        if frame.page != Page.REWARD_LIMIT:
-            try:
-                if frame.page not in (Page.HOME, Page.WEEKLY):
-                    frame = self._homepage(frame)
-                return self.get_reward(frame)
-            except CurrencyWarsTerminalError:
-                raise
-            except Exception as retry_error:
-                error = retry_error
-            frame = read_reward_page()
-        frame = self._homepage(frame)
-        self._log_pending_reward(error)
-        return frame, None, False
+            log.warning(f"货币战争周期奖励待核对：{error}")
+            return self.frame or frame, self.weekly_score, False
 
     def _set_strategy_for_mode(self, mode):
         if self.configured_strategy is None:
@@ -7248,9 +7201,7 @@ class CurrencyWars:
         limit = task_limit_seconds(cfg.get_value("currencywars_time_limit"))
         self.deadline = None if limit is None else started + limit
         log.info("货币战争总时限：不限" if limit is None else f"货币战争总时限：{limit // 60} 分钟")
-        self.reward_state = RewardState()
         self.weekly_score = None
-        self.weekly_reward_pending = False
         self.result = None
         self.screenshot = None
         self.mode = mode
@@ -7328,7 +7279,7 @@ class CurrencyWars:
                     score = latest_score
                 success = self.result is True
                 if weekly:
-                    success = score is not None and score[0] == score[1] and not self.weekly_reward_pending
+                    success = score is not None and score[0] == score[1]
                 if claimed and cfg.currencywars_bonus_enable:
                     self._check_budget()
                     try:
@@ -7337,9 +7288,6 @@ class CurrencyWars:
                         log.warning(f"货币战争已结算，饰品快速提取未完成：{error}")
                 if matches:
                     message = "货币战争已完成" if success else "货币战争未完成"
-                    if score is None or self.weekly_reward_pending:
-                        result = {True: "胜利", False: "战败", None: "胜负待核对"}[self.result]
-                        message = f"货币战争已结算（{result}），周奖励待核对"
                     self._notify(
                         message, NotificationLevel.ALL if success or self.result is True else NotificationLevel.ERROR,
                         self.screenshot,
@@ -7348,6 +7296,8 @@ class CurrencyWars:
         except CurrencyWarsTerminalError as exc:
             log.warning(f"货币战争本次运行结束：{exc}")
             exc.screenshot = self._save_failure()
+            raise
+        except FATAL_GAME_ERRORS:
             raise
         except Exception as exc:
             log.warning(f"货币战争暂未完成：{exc}")

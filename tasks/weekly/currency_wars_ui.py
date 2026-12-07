@@ -42,7 +42,6 @@ RANK_STEP_DOWN = (960, 845)
 RANK_RETURN = (1250, 925, 1495, 998)
 WEEKLY_TITLE = reward_ui.WEEKLY_TITLE
 WEEKLY_SCORE = reward_ui.WEEKLY_SCORE
-WEEKLY_CLAIM = reward_ui.WEEKLY_CLAIM
 REWARD_DISMISS = reward_ui.REWARD_DISMISS
 BOARD_STAGE = (226, 25, 558, 122)
 BOARD_CAPACITY = (850, 215, 1050, 290)
@@ -239,7 +238,6 @@ class Page(Enum):
     WEEKLY = "积分奖励"
     REWARD_RECEIPT = "奖励展示"
     REWARD_LIMIT = "助燃券容量提示"
-    REWARD_CLEANUP_CONFIRM = "物品销毁确认"
     BOARD = "备战"
     EMPTY_FRONT = "前台未部署提示"
     BENCH_FULL = "备战席溢出"
@@ -720,8 +718,6 @@ class Frame:
             return Page.DISCONNECTED
         if reward_ui.fuel_ticket_limit(self):
             return Page.REWARD_LIMIT
-        if reward_ui.cleanup_confirmation(self):
-            return Page.REWARD_CLEANUP_CONFIRM
         cancel = self.find("取消", area=(552, 631, 930, 720))
         halo_replace = cancel and self.has("替换该角色原有光环", area=(713, 453, 1210, 565), contains=True)
         fight_prompt = self.find("本局不再提示", area=(730, 480, 1150, 730)) and self.find(
@@ -1378,16 +1374,6 @@ class Frame:
     def reward_close(self) -> Point | None:
         return reward_ui.reward_close(self)
 
-    def reward_limit_cleanup(self) -> Point | None:
-        if self.page == Page.REWARD_LIMIT:
-            return reward_ui.cleanup_button(self)
-        return None
-
-    def reward_cleanup_confirm(self) -> Point | None:
-        if self.page == Page.REWARD_CLEANUP_CONFIRM:
-            return reward_ui.confirmation_button(self)
-        return None
-
     def reward_limit_close(self) -> Point | None:
         if self.page != Page.REWARD_LIMIT:
             return None
@@ -1407,12 +1393,6 @@ class Frame:
 
     def duplicate_deployment(self) -> bool:
         return self.has("无法上阵同名角色", "同名角色无法上阵", area=(580, 215, 1345, 455), contains=True)
-
-    def claim_button_visible(self) -> bool:
-        return reward_ui.claim_button_visible(self)
-
-    def claim_available(self) -> bool | None:
-        return reward_ui.claim_available(self)
 
     def disassembly_tool(self) -> Point | None:
         area = (1540, 111, 1890, 206)

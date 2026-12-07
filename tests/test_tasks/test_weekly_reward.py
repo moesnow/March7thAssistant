@@ -1,137 +1,160 @@
-"""复现两个差分宇宙入口的积分面板、弹窗、导航与实际输入回执。"""
+"""验证周期奖励共享的「一键领取」与助燃券满额清理流程。"""
 
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from PIL import Image, ImageDraw
+from PIL import Image
 import pytest
 
+from module.automation.background_input import GameWindowLost
 from tasks.weekly import divergent_universe as divergent
 from tasks.weekly import universe
 from tasks.weekly import weekly_reward as reward
 from utils.pause import RunStopRequested
 
 
-def ocr_rows(*entries):
-    return [([(x - 20, y - 10), (x + 20, y - 10), (x + 20, y + 10), (x - 20, y + 10)],
-             (text, 0.99)) for text, x, y in entries]
+def _ocr_rows(*texts):
+    return [(None, (text, 0.99)) for text in texts]
 
 
 @pytest.fixture
 def scene(monkeypatch):
-    canvas = Image.new("RGB", (1920, 1080), (35, 30, 74))
-    pending = canvas.copy()
-    ImageDraw.Draw(pending).rectangle(reward.WEEKLY_CLAIM, fill=(244, 184, 65))
-    claimed = canvas.copy()
-    mark = Image.open("assets/images/screen/currency_wars/s2_points_claimed.png").convert("RGB")
-    tiers = tuple((str(index * 3000), 150 + (index - 1) * 300, 590) for index in range(1, 7))
-    for _, x, _ in tiers:
-        claimed.paste(mark, (x - mark.width // 2, 517 - mark.height // 2))
-    points = (("积分奖励", 145, 330), ("18000/18000", 273, 740))
-    frames = {
-        "pending": (pending, ocr_rows(*points, ("一键领取", 1640, 728))),
-        "claimed": (claimed, ocr_rows(*points, *tiers)),
-        "receipt": (canvas, ocr_rows(("点击空白处关闭", 960, 910))),
-        "partial": (canvas, ocr_rows(("点击空白处关闭", 960, 910))),
-        "limit": (canvas, ocr_rows(("背 包 内助燃券持有数量已达上限。", 956, 580),
-                                 ("清理", 774, 708), ("前往使用", 1188, 708))),
-        "destroy": (canvas, ocr_rows(("此次销毁将无物品返还，销毁物品如下：", 953, 418),
-                                   ("已销毁的物品无法复原", 960, 686), ("取消", 770, 754), ("确认", 1187, 754))),
-        "other": (canvas, ocr_rows(("背包内遗器持有数量已达上限。", 956, 580), ("清理", 774, 708))),
-        "unknown": (canvas, ocr_rows(("确认清理", 960, 708))),
-    }
-    state = SimpleNamespace(page="pending", flow="auto", fault=None, cleaned=False, confirmed=False,
-                            now=0.0, misses=0, release=None, clicks=[], keys=[], frames=frames)
+    canvas = Image.new("RGB", (64, 64), (35, 30, 74))
+    state = SimpleNamespace(
+        page="points",
+        flow="normal",
+        confirm=False,
+        fault=None,
+        cleaned=False,
+        confirmed=False,
+        retried=False,
+        ticks=0,
+        clicks=[],
+        keys=[],
+        release=None,
+    )
     auto = Mock()
-    auto.input_handler = SimpleNamespace(reports_dispatch=False)
+    auto.screenshot = canvas
     config = SimpleNamespace(
-        universe_bonus_enable=False, weekly_divergent_bonus_enable=False, weekly_divergent_timestamp=1,
-        refresh_hour=4, save_timestamp=Mock(), get_game_hotkey=lambda _, default: default,
-        notify_template={"SimulatedUniverseRewardClaimed": "模拟宇宙奖励已领取",
-                         "SimulatedUniverseCompleted": "模拟宇宙已完成"},
+        universe_bonus_enable=False,
+        weekly_divergent_bonus_enable=False,
+        weekly_divergent_timestamp=1,
+        refresh_hour=4,
+        save_timestamp=Mock(),
+        get_game_hotkey=lambda _, default: default,
+        notify_template={
+            "SimulatedUniverseRewardClaimed": "模拟宇宙奖励已领取",
+            "SimulatedUniverseCompleted": "模拟宇宙已完成",
+        },
     )
 
     def sleep(seconds):
-        state.now += seconds
-        if state.release and state.now >= state.release[0]:
+        state.ticks += seconds
+        if state.release and state.ticks >= state.release[0]:
             state.page = state.release[1]
             state.release = None
 
-    def screenshot(*args, **kwargs):
-        if state.fault == "persistent_capture" or state.fault == "capture_once" and not state.misses:
-            state.misses += 1
-            raise OSError("截图暂时不可用")
-        auto.screenshot = frames[state.page][0]
+    def take_screenshot(crop=None):
+        if state.fault == "window_lost":
+            raise GameWindowLost("游戏窗口已退出")
+        auto.screenshot = canvas
         return True
 
-    def ocr(**kwargs):
-        if state.fault == "ocr_once" and not state.misses:
-            state.misses += 1
-            raise OSError("OCR 暂时不可用")
-        auto.ocr_result = frames[state.page][1]
+    def perform_ocr(**kwargs):
+        texts = {
+            "limit": ("背 包 内", "助燃券", "持有数量\n已达上限。"),
+            "destroy": ("此次销毁将无物品返还，销毁物品如下：", "已销毁的物品无法复原", "取消", "确认"),
+            "other_limit": ("背包内遗器持有数量已达上限。", "清理"),
+            "unknown_confirm": ("确认清理", "确认", "取消"),
+        }.get(state.page, ())
+        auto.ocr_result = _ocr_rows(*texts)
 
-    def find(target, *args, **kwargs):
-        if not isinstance(target, tuple):
-            return None
-        x, y = round(target[0] * 1920), round(target[1] * 1080)
-        if (x, y) == (774, 708):
-            if state.fault == "mapping_once" and not state.misses:
-                state.misses += 1
-                return None
-            if state.fault == "deadline_map":
-                state.now = 75
-            if state.fault == "stop_map":
-                reward.pause_ctl.checkpoint.side_effect = RunStopRequested()
-        return ((x, y), (x, y))
+    def find_element(target, *args, **kwargs):
+        if target == reward.REWARD_CLOSE:
+            return ((960, 910), (960, 910)) if state.page in ("receipt", "partial") else None
+        return None
 
-    def click(pos, **kwargs):
-        point = pos[0]
-        state.clicks.append((state.page, point))
-        if state.page == "pending" and point == (1640, 728):
+    def click_element(target, *args, **kwargs):
+        if target == "./assets/images/share/base/RedExclamationMark.png":
+            state.clicks.append((state.page, target))
+            state.page = "points"
+            return True
+        if target == reward.ONE_KEY_RECEIVE:
+            if state.page != "points":
+                return False
+            if state.fault == "no_button":
+                return False
+            state.clicks.append((state.page, target))
             if state.cleaned:
+                state.retried = True
+                state.page = "points" if state.fault == "reclaim_stalls" else "receipt"
+                return True
+            if state.fault == "other_cap_toast":
+                # 如深度沉浸器/遗器已满：点击后仅弹提示条，不出现奖励展示或助燃券上限弹窗。
+                return True
+            if state.fault == "other_limit":
+                state.page = "other_limit"
+                return True
+            if state.flow == "normal":
                 state.page = "receipt"
-            elif state.flow == "normal":
-                state.page = "receipt"
+            elif state.flow == "after_receipt":
+                state.page = "partial"
             else:
-                state.page = "partial" if state.flow == "after_receipt" else "limit"
-        elif state.page == "limit" and point == (774, 708):
+                state.page = "limit"
+            return True
+        if target == reward.REWARD_CLOSE:
+            if state.page == "partial":
+                state.clicks.append((state.page, target))
+                state.page = "limit"
+                return True
+            if state.page == "receipt":
+                state.clicks.append((state.page, target))
+                state.page = "points_remaining" if state.fault == "remaining_button" else "done"
+                return True
+            return False
+        if target == "清理":
+            if state.page != "limit" or state.fault == "missing_cleanup":
+                return False
             assert not state.cleaned
+            state.clicks.append((state.page, target))
             state.cleaned = True
             if state.fault == "persistent_limit":
-                pass
+                return True
+            if state.fault == "unknown_confirm":
+                state.page = "unknown_confirm"
+                return True
+            if state.confirm:
+                state.page = "destroy"
+            elif state.flow == "reclaim":
+                state.page = "points"
+            elif state.flow == "after_receipt_quiet":
+                state.page = "done"
             else:
-                state.page = "unknown" if state.fault == "unknown_confirmation" else "destroy"
-        elif state.page == "destroy" and point == (1187, 754):
+                state.page = "receipt"
+            return True
+        if target == "确认":
+            if state.page != "destroy" or state.fault == "missing_confirm":
+                return False
             assert not state.confirmed
+            state.clicks.append((state.page, target))
             state.confirmed = True
-            target = {"auto": "claimed", "receipt": "receipt", "reclaim": "pending",
-                      "after_receipt": "receipt"}[state.flow]
-            if state.fault in ("late_receipt", "transition"):
-                state.release = (state.now + (11 if state.fault == "late_receipt" else 2), target)
-                state.page = "destroy" if state.fault == "late_receipt" else "unknown"
-            elif state.fault != "persistent_confirm":
-                state.page = target
-            if state.fault == "missing_ack":
-                raise OSError("输入已送达，回执丢失")
-        elif state.page == "partial" and point == (960, 910):
-            state.page = "limit"
-        elif state.page == "receipt" and point == (960, 910):
-            state.page = "claimed"
-        else:
-            pytest.fail(f"非预期输入：{state.page} {point}")
-        return True
+            if state.fault == "persistent_confirm":
+                return True
+            if state.flow == "reclaim":
+                state.page = "points"
+            elif state.flow == "after_receipt_quiet":
+                state.page = "done"
+            else:
+                state.page = "receipt"
+            return True
+        return False
 
-    def open_points(*args, **kwargs):
-        assert args[0] == "./assets/images/share/base/RedExclamationMark.png"
-        state.page = "pending"
-        return True
-
-    auto.take_screenshot.side_effect = screenshot
-    auto.perform_ocr.side_effect = ocr
-    auto.find_element.side_effect = find
-    auto.click_element.side_effect = open_points
-    auto.click_element_with_pos.side_effect = click
+    auto.take_screenshot.side_effect = take_screenshot
+    auto.perform_ocr.side_effect = perform_ocr
+    auto.find_element.side_effect = find_element
+    auto.click_element.side_effect = click_element
     auto.press_key.side_effect = state.keys.append
+
     notify = Mock()
     for module in (divergent, universe, reward):
         monkeypatch.setattr(module, "auto", auto)
@@ -140,7 +163,7 @@ def scene(monkeypatch):
         monkeypatch.setattr(module, "screen", Mock())
         monkeypatch.setattr(module.Base, "send_notification_with_screenshot", notify)
         monkeypatch.setattr(module, "time", SimpleNamespace(sleep=sleep))
-    monkeypatch.setattr(reward, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: state.now))
+    monkeypatch.setattr(reward, "time", SimpleNamespace(sleep=sleep))
     monkeypatch.setattr(reward, "pause_ctl", Mock())
     monkeypatch.setattr(reward, "log", Mock())
     monkeypatch.setattr(reward, "save_error_screenshot", Mock())
@@ -151,73 +174,96 @@ def scene(monkeypatch):
         if entry == "thirdparty":
             universe.Universe.get_reward("divergent")
             return "esc" in state.keys
-        return reward.claim_weekly_reward()
+        return reward.claim_weekly_reward(on_receipt=lambda image: notify("周期奖励已领取", image))
 
-    state.run, state.notify, state.auto, state.config, state.sleep = run, notify, auto, config, sleep
+    state.run, state.notify, state.auto, state.config = run, notify, auto, config
     return state
 
 
-@pytest.mark.parametrize("entry", ("builtin", "thirdparty"))
-@pytest.mark.parametrize("flow", ("normal", "auto", "receipt", "reclaim", "after_receipt"))
-def test_all_universe_entries_share_the_complete_reward_flow(scene, entry, flow):
+@pytest.mark.parametrize("entry", ("builtin", "thirdparty", "direct"))
+@pytest.mark.parametrize("flow,confirm", [
+    ("normal", False),
+    ("receipt", False),
+    ("receipt", True),
+    ("reclaim", False),
+    ("reclaim", True),
+    ("after_receipt", False),
+    ("after_receipt", True),
+    ("after_receipt_quiet", True),
+])
+def test_all_weekly_reward_flows_succeed_with_single_notification(scene, entry, flow, confirm):
     scene.flow = flow
-    assert scene.run(entry)
-    assert scene.page == "claimed"
-    assert sum(point == (1640, 728) for _, point in scene.clicks) == (2 if flow == "reclaim" else 1)
-    assert sum(point == (774, 708) for _, point in scene.clicks) == int(flow != "normal")
-    assert sum(point == (1187, 754) for _, point in scene.clicks) == int(flow != "normal")
-    assert scene.keys == ["esc"]
-    assert sum(call.args[0] == "模拟宇宙奖励已领取" for call in scene.notify.call_args_list) == 1
+    scene.confirm = confirm
+    if flow == "after_receipt_quiet":
+        # 先领普通奖励展示，关掉后弹助燃券上限，清理确认后不再弹第二份展示。
+        scene.page = "points"
 
+        orig_click = scene.auto.click_element.side_effect
 
-@pytest.mark.parametrize("entry", ("builtin", "thirdparty"))
-@pytest.mark.parametrize("fault", ("capture_once", "ocr_once", "mapping_once", "late_receipt", "transition", "missing_ack"))
-def test_universe_reward_local_faults_recover_in_the_same_call(scene, entry, fault):
-    scene.fault = fault
-    assert scene.run(entry)
-    assert scene.page == "claimed"
-    assert sum(point == (774, 708) for _, point in scene.clicks) == 1
-    assert sum(point == (1187, 754) for _, point in scene.clicks) == 1
+        def click_with_partial(target, *args, **kwargs):
+            if target == reward.ONE_KEY_RECEIVE and not scene.cleaned:
+                scene.clicks.append((scene.page, target))
+                scene.page = "partial"
+                return True
+            return orig_click(target, *args, **kwargs)
 
+        scene.auto.click_element.side_effect = click_with_partial
 
-@pytest.mark.parametrize("entry", ("builtin", "thirdparty"))
-@pytest.mark.parametrize("fault", ("persistent_limit", "persistent_confirm", "unknown_confirmation", "persistent_capture"))
-def test_universe_reward_failure_is_bounded_and_not_reported_as_claimed(scene, entry, fault):
-    scene.fault = fault
-    assert not scene.run(entry)
-    assert not scene.keys
-    assert sum(point == (774, 708) for _, point in scene.clicks) <= 1
-    assert sum(point == (1187, 754) for _, point in scene.clicks) <= 1
-    assert scene.now < 76
-    assert not any(call.args[0] == "模拟宇宙奖励已领取" for call in scene.notify.call_args_list)
-    scene.config.save_timestamp.assert_not_called()
-
-
-@pytest.mark.parametrize("entry", ("builtin", "thirdparty"))
-@pytest.mark.parametrize("fault", ("deadline_map", "stop_map"))
-def test_universe_reward_stops_before_dispatch_after_mapping(scene, entry, fault):
-    scene.fault = fault
-    if fault == "stop_map":
-        with pytest.raises(RunStopRequested):
-            scene.run(entry)
+    assert scene.run(entry) is True
+    assert scene.page == "done"
+    assert sum(target == "清理" for _, target in scene.clicks) == int(flow != "normal")
+    assert sum(target == "确认" for _, target in scene.clicks) == int(confirm)
+    assert sum(target == reward.ONE_KEY_RECEIVE for _, target in scene.clicks) == (2 if flow == "reclaim" else 1)
+    if entry in ("builtin", "thirdparty"):
+        assert scene.keys == ["esc"]
+        assert sum(call.args[0] == "模拟宇宙奖励已领取" for call in scene.notify.call_args_list) == 1
     else:
-        assert not scene.run(entry)
-    assert scene.clicks == [("pending", (1640, 728))]
-    assert not scene.keys
-    scene.config.save_timestamp.assert_not_called()
+        assert scene.notify.call_count == 1
+    reward.save_error_screenshot.assert_not_called()
 
 
-@pytest.mark.parametrize("page", ("destroy", "other", "unknown"))
-def test_unrelated_dialogs_do_not_start_cleanup(scene, page):
-    scene.page = page
-    assert not scene.run("direct")
-    assert not scene.clicks
+def test_normal_reward_remaining_button_still_succeeds(scene):
+    """Issue #1568：正常奖励已弹出并关闭后，不因其它满额档位保留按钮而判失败。"""
+    scene.flow = "normal"
+    scene.fault = "remaining_button"
+    assert scene.run("direct") is True
+    assert scene.notify.call_count == 1
+    reward.save_error_screenshot.assert_not_called()
 
 
-def test_empty_weekly_reward_page_is_not_reported_as_a_new_claim(scene):
-    scene.page = "claimed"
-    assert not scene.run("direct")
-    assert not scene.clicks
+@pytest.mark.parametrize("fault", ("other_cap_toast", "other_limit", "missing_cleanup", "persistent_limit", "unknown_confirm", "missing_confirm", "persistent_confirm", "reclaim_stalls"))
+def test_unhandled_reward_failure_is_bounded_and_never_loops(scene, fault):
+    scene.flow = "reclaim" if fault == "reclaim_stalls" else "receipt"
+    scene.confirm = fault in ("missing_confirm", "persistent_confirm")
+    scene.fault = fault
+    assert scene.run("direct") is False
+    assert sum(target == "清理" for _, target in scene.clicks) <= 1
+    assert sum(target == "确认" for _, target in scene.clicks) <= 1
+    if fault in ("other_cap_toast", "other_limit"):
+        assert not any(target == "清理" for _, target in scene.clicks)
+    if fault == "unknown_confirm":
+        assert not any(target == "确认" for _, target in scene.clicks)
+    assert scene.notify.call_count == 0
+    reward.save_error_screenshot.assert_called_once()
+
+
+def test_no_one_key_receive_button_returns_false_without_error(scene):
+    scene.fault = "no_button"
+    assert scene.run("direct") is False
+    assert scene.notify.call_count == 0
+    reward.save_error_screenshot.assert_not_called()
+
+
+def test_stop_and_fatal_errors_propagate(scene):
+    reward.pause_ctl.checkpoint.side_effect = RunStopRequested()
+    with pytest.raises(RunStopRequested):
+        scene.run("direct")
+
+    reward.pause_ctl.checkpoint.side_effect = None
+    scene.fault = "window_lost"
+    scene.flow = "limit"
+    with pytest.raises(GameWindowLost):
+        scene.run("direct")
 
 
 def test_divergent_keeps_match_result_and_checks_score_after_reward_failure(scene, monkeypatch):
@@ -233,7 +279,6 @@ def test_divergent_keeps_match_result_and_checks_score_after_reward_failure(scen
 
 
 def test_divergent_takeover_finishes_like_a_normal_run(scene, monkeypatch):
-    # 中途接管只是不重新开局：打完同样领奖，积分拿满时记下本周已完成。
     scene.flow = "normal"
     task = divergent.DivergentUniverse()
     task.run = Mock()
@@ -243,7 +288,7 @@ def test_divergent_takeover_finishes_like_a_normal_run(scene, monkeypatch):
     assert task.start(resume=True)
     task.run.assert_not_called()
     task.loop.assert_called_once_with()
-    assert scene.page == "claimed" and scene.keys == ["esc"]
+    assert scene.page == "done" and scene.keys == ["esc"]
     scene.config.save_timestamp.assert_called_once_with("weekly_divergent_timestamp")
 
 
