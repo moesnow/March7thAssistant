@@ -83,6 +83,12 @@ def normalize(text):
     return "".join(unicodedata.normalize("NFKC", text or "").split())
 
 
+def normalize_instance_name(text):
+    """副本名称只比较稳定主体；商标必须在 NFKC 展开成 TM 之前去掉。"""
+    value = normalize((text or "").replace("™", ""))
+    return "".join(char for char in value if char.isalnum())
+
+
 def _parse_meter(text, pattern):
     value = unicodedata.normalize("NFKC", text or "").strip()
     if match := pattern.fullmatch(value):

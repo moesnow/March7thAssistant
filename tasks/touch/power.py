@@ -30,11 +30,11 @@ from tasks.power.policy import (
     remaining_plan,
     BATTLE_TIMEOUT, ENTRY_TIMEOUT, DEFEAT_RETRIES, CAVERN, CRIMSON_CALYX, ECHO, GOLDEN_CALYX,
     INSTANCE_LIMITS, ORNAMENT, STAGNANT_SHADOW, BattleDefeat, InstanceTeamUnavailable, PowerError, RelicBagFull,
-    SupportDemand, batch_limit, normalize as _normalize,
+    SupportDemand, batch_limit, normalize as _normalize, normalize_instance_name,
     parse_echo_rewards, parse_power, run_plan,
 )
 from tasks.power.readout import read_number
-from tasks.power.supplement import supplement
+from tasks.power.supplement import SupplementedPower, supplement
 from tasks.power.team import TEAM_ACTIONS, find_current_team_start, restore_main, select_preset, warn_team_switch
 from utils.game_options import game_option_enabled
 from utils.image_utils import ImageUtils
@@ -104,26 +104,101 @@ def _click_text(text, crop, *, retries=8):
 
 
 def _select_category(instance_type):
-    screen.change_to("guide3", max_recursion=1)
-    if not _click_text(instance_type, INDEX_CATEGORY, retries=3):
-        top = (535 / 1920, 389 / 1080)
-        bottom = (535 / 1920, 834 / 1080)
-        start, end = (bottom, top) if instance_type in (STAGNANT_SHADOW, CAVERN, ECHO) else (top, bottom)
-        if not drag_list(auto, start, end, crop=INDEX_CATEGORY):
-            raise PowerError("无法拖动生存索引分类")
-        if not _click_text(instance_type, INDEX_CATEGORY):
-            raise PowerError(f"未找到生存索引里的{instance_type}")
-    time.sleep(0.5)
+    order = ("培养目标", ORNAMENT, GOLDEN_CALYX, CRIMSON_CALYX, STAGNANT_SHADOW, CAVERN, ECHO)
+    target = order.index(instance_type)
+    visible = ()
+    drags = unchanged = dispatch_failures = 0
+    recovered = adjusted = False
+
+    def check_budget():
+        pause_ctl.checkpoint()
+        if input_deadline_reached(time.monotonic()):
+            raise PowerError(f"生存索引选择{instance_type}超时")
+
+    def unavailable(reason):
+        labels = "、".join(visible) or "未识别到已知分类"
+        return PowerError(f"{reason}，未能选择{instance_type}；最后可见分类：{labels}")
+
+    with limit_input_deadline(time.monotonic() + 60):
+        check_budget()
+        screen.change_to("guide3", max_recursion=1)
+        while True:
+            check_budget()
+            clicked = auto.click_element(instance_type, "text", crop=INDEX_CATEGORY,
+                                         max_retries=2, retry_delay=0.3)
+            if clicked:
+                pause_ctl.checkpoint()
+                time.sleep(min(0.5, max(0, input_deadline.get() - time.monotonic())))
+                pause_ctl.checkpoint()
+                return
+            check_budget()
+            status = getattr(auto, "last_click_status", None)
+            if status == "deadline_reached":
+                raise PowerError(f"生存索引选择{instance_type}超时")
+            if status == "stale_screenshot":
+                raise PowerError("生存索引分类识别画面持续过期，无法安全点击")
+            if status == "dispatch_failed":
+                dispatch_failures += 1
+                log.warning(f"生存索引分类点按未送达，重试 {dispatch_failures}/3")
+                if dispatch_failures >= 3:
+                    raise PowerError("生存索引分类多次点按失败")
+                time.sleep(min(0.3, max(0, input_deadline.get() - time.monotonic())))
+                continue
+            if status not in (None, "not_found"):
+                raise PowerError("无法确认生存索引分类点按结果")
+
+            readings = {_normalize(text) for _, (text, _) in (getattr(auto, "ocr_result", None) or ())}
+            visible = tuple(label for label in order if _normalize(label) in readings)
+            # 页面自检可能更新为整屏截图，保留点击识别时的左栏截图供位移比较。
+            if auto.screenshot is None:
+                raise unavailable("未取得生存索引分类画面")
+            before = auto.screenshot.copy()
+            if not screen.check_screen("guide3"):
+                check_budget()
+                if recovered:
+                    raise unavailable("生存索引页面再次离开")
+                screen.change_to("guide3", max_recursion=1)
+                recovered = True
+                unchanged = 0
+                continue
+            check_budget()
+            if drags >= 5:
+                raise unavailable("分类拖动已达 5 次上限")
+
+            indexes = [order.index(label) for label in visible]
+            if indexes:
+                down = target > max(indexes) or (target >= min(indexes) and target >= sum(indexes) / len(indexes))
+            else:
+                down = instance_type in (STAGNANT_SHADOW, CAVERN, ECHO)
+            top = (535 / 1920, 389 / 1080)
+            bottom = (535 / 1920, 834 / 1080)
+            if unchanged and not adjusted:
+                # 漏收手势时只调整一次起点和行程，避免在相同位置反复空拖。
+                top = (460 / 1920, 340 / 1080)
+                bottom = (460 / 1920, 890 / 1080)
+                adjusted = True
+            start, end = (bottom, top) if down else (top, bottom)
+            moved = drag_list(auto, start, end, crop=INDEX_CATEGORY, end_pause=0.2, settle=0.4)
+            check_budget()
+            if not moved:
+                raise unavailable("生存索引分类拖动未完成或画面未稳定")
+            drags += 1
+            ratio = changed_ratio(before, auto.screenshot)
+            log.debug(f"生存索引分类拖动 {drags}/5，changed_ratio={ratio:.4f}")
+            unchanged = unchanged + 1 if ratio <= 0.01 else 0
+            at_boundary = (ECHO in visible) if down else (order[0] in visible)
+            if unchanged >= 2 and at_boundary:
+                raise unavailable("分类列表已到边界且连续拖动无位移")
 
 
 def find_instance_entry(lines, name, instance_type=None):
     """只选与副本名称（赤萼为地区）属于同一行的按钮。"""
-    name = _normalize(name)
+    name = normalize_instance_name(name)
     names = []
     buttons = []
     for box, (text, _) in lines:
         x, y = np.mean(box, axis=0)
-        if x < 330 and _normalize(text) == name:
+        if x < 330 and normalize_instance_name(text) == name:
             names.append(y)
         elif text in INSTANCE_ENTRY_LABELS and x > 560:
             buttons.append((y, box, text))
@@ -235,8 +310,16 @@ def _supplement(power, *, plus=(1720, 55), power_crop=POWER_VALUE):
         x, y = plus
         return auto.find_element((x / 1920, y / 1080, 0, 0), "crop")
 
-    return supplement(auto, screen, cfg, power, locate_entry, lambda: read_power(power_crop),
-                      return_screen="guide3")
+    status = {"recovered": False, "failure": None}
+    try:
+        power = supplement(auto, screen, cfg, power, locate_entry, lambda: read_power(power_crop),
+                           return_screen="guide3", status=status)
+    except FATAL_GAME_ERRORS:
+        raise
+    except Exception as error:
+        status["failure"] = error
+        log.warning(f"补充开拓力出现异常，将重新进入生存索引：{error}")
+    return SupplementedPower(power, status)
 
 
 def _select_team(instance_type, name):
@@ -1004,9 +1087,14 @@ def _run_batches(instance_type, name, planned, balance, *, borrow_for_daily=Fals
             screen.change_to("main", max_recursion=1)
             return
     power = 0
+    reselect_after_supplement = False
     if quota != 0:
         power = read_power()
         power = _supplement(power)
+        reselect_after_supplement = (
+            not getattr(power, "recovered", True) or getattr(power, "failure", None) is not None
+        )
+        power = int(power)
         if power < cost:
             log.info("开拓力不足，结束本副本项")
             screen.change_to("main", max_recursion=1)
@@ -1021,6 +1109,7 @@ def _run_batches(instance_type, name, planned, balance, *, borrow_for_daily=Fals
             world_team = team_failure is None
         _heal_teams()
         _select_category(instance_type)
+        reselect_after_supplement = False
 
     def enter(*, reselect=False):
         try:
@@ -1035,7 +1124,7 @@ def _run_batches(instance_type, name, planned, balance, *, borrow_for_daily=Fals
                 raise InstanceTeamUnavailable(f"{name}：未确认进入原定副本，已跳过本项（{error}）") from error
             raise
 
-    enter()
+    enter(reselect=reselect_after_supplement)
     remaining = planned
     previous = 0
     borrowed = False

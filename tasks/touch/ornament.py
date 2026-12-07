@@ -136,15 +136,23 @@ def run_instance(name, planned, batch_limit, borrow_for_daily, on_settlement, ba
     power._select_category(power.ORNAMENT)
     immersifiers = read_immersifier_stock(auto, INDEX_IMMERSIFIERS)
     available = power.read_power(INDEX_POWER)
+    reselect_after_supplement = False
     if cfg.use_reserved_trailblaze_power or cfg.use_fuel:
         available = power._supplement(available, plus=(1510, 55), power_crop=INDEX_POWER)
+        reselect_after_supplement = (
+            not getattr(available, "recovered", True) or getattr(available, "failure", None) is not None
+        )
+        available = int(available)
     if not immersifiers and available < cost_per_wave:
         log.info("饰品提取资源不足，结束本副本项")
         if on_settlement is not None:
             on_settlement(0, available)
         screen.change_to("main", max_recursion=1)
         return
-    power._enter_instance(power.ORNAMENT, name)
+    if reselect_after_supplement:
+        enter()
+    else:
+        power._enter_instance(power.ORNAMENT, name)
     remaining = planned
     previous = 0
     borrowed = False

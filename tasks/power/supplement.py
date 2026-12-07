@@ -1,8 +1,8 @@
 """补充开拓力，以及补充失败后的弹窗恢复。"""
 import time
 
-from module.automation.automation import screenshot_retry_timeout
-from module.automation.input_base import input_deadline_reached, limit_input_deadline, observe_input_dispatch
+from module.automation.automation import _STALE_CLICK_SCREENSHOT_AGE, screenshot_retry_timeout
+from module.automation.input_base import input_deadline, input_deadline_reached, limit_input_deadline, observe_input_dispatch
 from module.logger import log
 from tasks.power.policy import PowerError
 from tasks.power.readout import read_number
@@ -20,6 +20,20 @@ DESCRIPTION = (0.40, 0.55, 0.20, 0.054)
 CANCEL = _crop((335, 465, 269, 143))
 CONFIRM = _crop((675, 465, 266, 143))
 AMOUNT_TITLE = _crop((448, 123, 336, 132))
+DETAIL_POPUP = (0.15, 0.10, 0.80, 0.80)
+DETAIL_CLOSE = (1848 / 1920, 55 / 1080, 0, 0)
+DIALOG_CLICK_COOLDOWN = 1.5
+
+
+class SupplementedPower(int):
+    """触屏调用方沿用整数余额，同时取得本次补充的页面恢复结果。"""
+
+    def __new__(cls, balance, status):
+        result = super().__new__(cls, balance)
+        result.recovered = status["recovered"]
+        result.failure = status["failure"]
+        return result
+
 
 # 数量弹窗的最大值按钮。
 PC_MAX_BUTTONS = {
@@ -112,37 +126,73 @@ def _prepare_exchange(auto, screen, config, locate_entry, return_screen, desktop
     return None
 
 
-def _return_from_dialog(auto, screen, return_screen, *, exchange_sent):
+def _return_from_dialog(auto, screen, return_screen, *, exchange_sent, desktop=False):
     remaining_inputs = 4
+    detail_closes = 0
+    next_click = None
     waiting_for_return = exchange_sent
+
+    def fresh_frame():
+        age = getattr(auto, "screenshot_age", None)
+        if isinstance(age, (int, float)) and age >= _STALE_CLICK_SCREENSHOT_AGE:
+            log.warning("补充开拓力弹窗识别画面已过期，等待新画面后再关闭")
+            return False
+        return True
+
     # 转场只占用等待时间，关闭弹窗有独立的输入次数。
     for _ in range(20):
-        if input_deadline_reached(time.monotonic()):
-            break
+        _check_input()
         if screen.check_screen(return_screen):
             return
         if remaining_inputs:
+            # 先等冷却，再重新识别；不得拿冷却之前的按钮位置继续点按。
+            if next_click is not None and (delay := next_click - time.monotonic()) > 0:
+                deadline = input_deadline.get()
+                time.sleep(delay if deadline is None else min(delay, max(0, deadline - time.monotonic())))
+                _check_input()
+                if screen.check_screen(return_screen):
+                    return
+            crop_point = None
+            point = None
             if exchange_sent and _find_text(auto, "获得物品", ITEM_POPUP):
-                remaining_inputs -= 1
-                _tap(auto, 640, 569)
+                crop_point = _crop((640, 569, 0, 0))
             elif cancel := _find_text(auto, "取消", CANCEL):
                 waiting_for_return = True
-                remaining_inputs -= 1
-                _click(auto, cancel)
+                point = cancel
+            elif (not desktop and detail_closes < 2
+                  and _find_text(auto, ("获得途径", "当前持有"), DETAIL_POPUP, include=True)):
+                waiting_for_return = True
+                crop_point = DETAIL_CLOSE
             elif not waiting_for_return:
                 break
-        time.sleep(0.5)
+            if point or crop_point:
+                _check_input()
+                if fresh_frame():
+                    if crop_point:
+                        # 坐标比例针对整屏，不能按上一轮 OCR 的局部截图换算。
+                        point = auto.find_element(crop_point, "crop")
+                    _check_input()
+                    if point and fresh_frame():
+                        remaining_inputs -= 1
+                        detail_closes += crop_point == DETAIL_CLOSE
+                        _click(auto, point)
+                        next_click = time.monotonic() + DIALOG_CLICK_COOLDOWN
+        deadline = input_deadline.get()
+        time.sleep(0.5 if deadline is None else min(0.5, max(0, deadline - time.monotonic())))
+    _check_input()
     if not screen.check_screen(return_screen):
         raise PowerError(f"补充开拓力后未能恢复{screen.get_name(return_screen)}界面")
 
 
-def supplement(auto, screen, config, balance, locate_entry, read_balance, *, return_screen, desktop=False):
+def supplement(auto, screen, config, balance, locate_entry, read_balance, *, return_screen, desktop=False, status=None):
     exchange_sent = False
     after = balance
     failure = None
+    recovered = False
 
     try:
         if not (config.use_reserved_trailblaze_power or config.use_fuel):
+            recovered = True
             return balance
         with screenshot_retry_timeout(5):
             with limit_input_deadline(time.monotonic() + 18):
@@ -169,12 +219,16 @@ def supplement(auto, screen, config, balance, locate_entry, read_balance, *, ret
                     failure = error
 
             with limit_input_deadline(time.monotonic() + 10):
-                _return_from_dialog(auto, screen, return_screen, exchange_sent=exchange_sent)
+                _return_from_dialog(auto, screen, return_screen, exchange_sent=exchange_sent, desktop=desktop)
+                recovered = True
                 if exchange_sent:
                     after = read_balance()
     except Exception as error:
         # 后续副本照常导航，screen.change_to 会处理可退出的未知界面。
         failure = failure or error
+    finally:
+        if status is not None:
+            status.update(recovered=recovered, failure=failure)
 
     if after > balance:
         log.info(f"开拓力由 {balance} 补充至 {after}")

@@ -518,16 +518,19 @@ class Screen(metaclass=SingletonMeta):
                         ocr_cache[crop_key] = lines
                 if "instance_types" in region:
                     # 与副本入口使用同一份名称目录；赤萼页面显示花蕾名，其他类型显示副本名。
+                    from tasks.power.policy import normalize_instance_name
+
                     catalog = get_raw_instance_names()
                     targets = tuple(
-                        name.replace("2", "")
+                        normalize_instance_name(name.replace("2", ""))
                         for kind in region["instance_types"]
                         for name in (catalog[kind].values() if kind == "拟造花萼（赤）" else catalog[kind])
                         if name not in ("无", "跳过")
                     )
+                    texts = (normalize_instance_name(text) for _, (text, _) in lines)
                 else:
                     targets = (region["text"],)
-                texts = ("".join(text.split()) for _, (text, _) in lines)
+                    texts = ("".join(text.split()) for _, (text, _) in lines)
                 if not any(target in text if region.get("include") else text == target
                            for text in texts for target in targets):
                     return False

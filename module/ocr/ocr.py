@@ -968,14 +968,29 @@ class OCR:
                         new_text = new_text.replace(old_str, new_str)
                         details.append(f'direct: "{old_str}" -> "{new_str}" ({count}次)')
 
-                # 条件替换：仅在目标替换字符串不已存在时才执行
+                # 补全短词干时一并吸收已有的前后缀，避免缺引号时重复补上整段地名。
                 for old_str, new_str in conditional.items():
-                    if not old_str:
+                    if not old_str or old_str not in new_text:
                         continue
-                    # 只有在 new_str 不在文本中且 old_str 存在时才替换
-                    if new_str not in new_text and old_str in new_text:
-                        count = new_text.count(old_str)
-                        new_text = new_text.replace(old_str, new_str)
+                    pattern = re.escape(old_str)
+                    if old_str in new_str:
+                        prefix, _, suffix = new_str.partition(old_str)
+                        punctuation = "「」『』\"'“”‘’—-·:：，,。"
+                        decoration = f"[{re.escape(punctuation)}]*"
+
+                        def affix_pattern(parts):
+                            # 最长重叠优先；标点可以缺失或错读，主体只匹配规范名称已有的字。
+                            return "(?:" + "|".join(
+                                "".join(decoration if char in punctuation else re.escape(char) for char in part)
+                                for part in parts
+                            ) + ")"
+
+                        before = affix_pattern(prefix[index:] for index in range(len(prefix) + 1))
+                        after = affix_pattern(suffix[:length] for length in range(len(suffix), -1, -1))
+                        pattern = before + pattern + after
+                    corrected, count = re.subn(pattern, lambda _: new_str, new_text)
+                    if corrected != new_text:
+                        new_text = corrected
                         details.append(f'conditional: "{old_str}" -> "{new_str}" ({count}次)')
 
                 # 如果发生了替换，更新并记录详细信息
