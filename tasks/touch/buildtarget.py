@@ -144,7 +144,7 @@ class _TouchPages:
         """与 PC 一样用最后一行作翻页锚点，保留重叠，已读副本不重复加入。"""
         seen = set()
         anchor = None
-        with limit_input_deadline(time.monotonic() + 300), screenshot_retry_timeout(5):
+        with screenshot_retry_timeout(5):
             try:
                 for _ in range(8):
                     _check()
