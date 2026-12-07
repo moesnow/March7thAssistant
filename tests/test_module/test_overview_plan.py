@@ -207,6 +207,42 @@ def test_inner_gates_and_exact_retry(monkeypatch):
     assert rewards.routine(full_run=True, only="power") is False
 
 
+@pytest.mark.parametrize(("step", "expected_error"), [
+    ("weekly_currencywars", "未执行「货币战争积分奖励」：本周已完成"),
+    ("echo", "未执行「历战余响」：本周已完成"),
+    ("power", "未执行「清体力」：未开启"),
+])
+def test_unavailable_retry_records_specific_error(monkeypatch, tmp_path, step, expected_error):
+    from module.logger import log
+    from tasks.daily import daily
+    from utils import runs
+
+    cfg = Config(**DEFAULT)
+    cfg.currencywars_enable = cfg.echo_of_war_enable = True
+    cfg.power_enable = step != "power"
+    cfg.currencywars_timestamp = cfg.echo_of_war_timestamp = datetime.now().timestamp()
+    monkeypatch.setattr(daily, "cfg", cfg)
+    run_task = Mock()
+    monkeypatch.setattr(daily.Daily, "_run_currency_wars", run_task)
+    monkeypatch.setattr(daily.Echoofwar, "start", run_task)
+    monkeypatch.setattr(daily.Power, "run", run_task)
+    monkeypatch.setattr(runs, "_current_session", None)
+    monkeypatch.setenv(runs.CONTROL_FILE_ENV, str(tmp_path / "retry.control"))
+    session = runs.RunSession.begin(task="routine", retry_step=step, capture=False)
+    handler = session.error_log_handler()
+    log.logger.addHandler(handler)
+    try:
+        assert daily.Daily.start(only=step) is False
+        session.finish(1)
+    finally:
+        log.logger.removeHandler(handler)
+
+    run_task.assert_not_called()
+    record = runs.load_run(session.run_id)
+    assert record["status"] == runs.STATUS_FAILED
+    assert record["error"] == expected_error
+
+
 def test_fixed_count_refresh_and_zero_do_not_run_extra_games():
     cfg = Config(**DEFAULT)
     cfg.universe_enable, cfg.universe_frequency, cfg.universe_count = True, "weekly", 2
