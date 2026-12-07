@@ -1,3 +1,4 @@
+import sys
 from unittest.mock import Mock
 
 import pytest
@@ -14,6 +15,7 @@ def journal(monkeypatch):
     events = []
     monkeypatch.setattr(task_steps.log, "error", lambda message: events.append(("log", message)))
     monkeypatch.setattr(task_steps.screen, "change_to", lambda *args, **kwargs: events.append(("main",)))
+    monkeypatch.setattr(task_steps, "save_error_screenshot", Mock())
     return events
 
 
@@ -54,3 +56,20 @@ def test_fatal_errors_and_stop_requests_end_without_a_result(journal, error):
                              on_step=lambda name, state: journal.append((name, state)))
     assert journal == [("清体力", "started")]
     later.assert_not_called()
+
+
+def test_android_step_failures_do_not_import_desktop_screenshots(monkeypatch):
+    # 安卓安装包里没有 utils.screenshot_util：步骤失败时不能导入它，出错画面由 App 自己保存。
+    monkeypatch.setattr(task_steps.sys, "platform", "android")
+    monkeypatch.setitem(sys.modules, "utils.screenshot_util", None)
+    assert task_steps.save_error_screenshot(Mock(), error="邮件未完成", kind="step", since=None) is None
+
+
+def test_desktop_step_failures_save_screenshots(monkeypatch):
+    from utils import screenshot_util
+
+    saved = Mock(return_value="error.png")
+    monkeypatch.setattr(screenshot_util, "save_error_screenshot", saved)
+    logger = Mock()
+    assert task_steps.save_error_screenshot(logger, error="邮件未完成", kind="step", since="marker") == "error.png"
+    saved.assert_called_once_with(logger, error="邮件未完成", kind="step", since="marker")

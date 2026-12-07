@@ -157,5 +157,5 @@ def claim_weekly_reward(*, on_receipt=None):
         time.sleep(1)
 
     log.warning(reason)
-    save_error_screenshot(log, propagate_errors=FATAL_GAME_ERRORS)
+    save_error_screenshot(log, propagate_errors=FATAL_GAME_ERRORS, error=reason)
     return claimed

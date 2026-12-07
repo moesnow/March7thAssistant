@@ -1373,7 +1373,7 @@ class CurrencyWars:
         if frame.page in (Page.UNKNOWN, Page.CONFLICT):
             raise CurrencyWarsUnavailable("多次复核后仍无法确认货币战争入口，保留当前现场")
         log.warning("暂未确认可进入的货币战争对局，保留当前游戏画面")
-        self._save_failure()
+        self._save_failure("暂未确认可进入的货币战争对局，保留当前游戏画面")
         return None
 
     def _on_match_result(self, frame):
@@ -7295,13 +7295,13 @@ class CurrencyWars:
                 return success
         except CurrencyWarsTerminalError as exc:
             log.warning(f"货币战争本次运行结束：{exc}")
-            exc.screenshot = self._save_failure()
+            exc.screenshot = self._save_failure(str(exc))
             raise
         except FATAL_GAME_ERRORS:
             raise
         except Exception as exc:
             log.warning(f"货币战争暂未完成：{exc}")
-            self._save_failure()
+            self._save_failure(str(exc))
             return False
         finally:
             log.info(f"货币战争已尝试 {matches} 局，耗时 {time.monotonic() - started:.0f} 秒")
@@ -7309,10 +7309,10 @@ class CurrencyWars:
             self.frame = None
             self.screenshot = None
 
-    def _save_failure(self):
+    def _save_failure(self, error):
         try:
             with screenshot_retry_timeout(0):
-                return save_error_screenshot(log)
+                return save_error_screenshot(log, error=error)
         except Exception as error:
             log.warning(f"货币战争错误截图无法写入：{error}")
 

@@ -546,7 +546,7 @@ def _game_connection(task_id):
 
 
 def run_main_actions(no_run_immediately=False):
-    from utils.runs import effective_after_finish, publish_progress
+    from utils.runs import effective_after_finish, publish_progress, register_failure_screenshot
     is_first_run = no_run_immediately
     while True:
         if is_first_run:
@@ -560,7 +560,7 @@ def run_main_actions(no_run_immediately=False):
         with _game_connection("main"):
             try:
                 publish_progress(phase="prepare", current_step=None, steps=[], login_required=None,
-                                 screenshot=None, screenshot_step=None)
+                                 screenshot=None, screenshot_step=None, frames=[])
                 version.start()
                 publish_progress(phase="launch")
                 game.start()
@@ -580,6 +580,7 @@ def run_main_actions(no_run_immediately=False):
                         run_session.update_record(last_failed_round={
                             "error": run_session.last_error, "screenshot": run_session.record.get("screenshot"),
                             "screenshot_step": run_session.record.get("screenshot_step"),
+                            "frames": list(run_session.record.get("frames", ())),
                         })
                         game.after_finish_is_loop()
                         continue
@@ -596,6 +597,7 @@ def run_main_actions(no_run_immediately=False):
                     raise
             except GameRecoveryError as error:
                 telemetry.track_task_complete("main", False, time.time() - main_start_time)
+                register_failure_screenshot(error.screenshot, error=str(error), kind="recovery")
                 if effective_after_finish(cfg.after_finish) != "Loop" or is_gui_started():
                     notif.flush_batch()
                     raise
@@ -604,6 +606,7 @@ def run_main_actions(no_run_immediately=False):
                 log.error(message)
                 run_session.update_record(last_failed_round={
                     "reason": error.reason, "error": str(error), "screenshot": error.screenshot,
+                    "frames": list(run_session.record.get("frames", ())),
                 })
                 notif.notify(content=getattr(error, "notification_message", None) or message,
                              image=error.screenshot, level=NotificationLevel.ERROR)
@@ -994,7 +997,12 @@ if __name__ == "__main__":
             with pin_game_connection(cfg, connection=connection) if connection else nullcontext():
                 if terminal and get_control_backend(cfg) == "cloud":
                     cloud_game.preserve_running_browser()
-                screenshot_path = e.screenshot if terminal else save_error_screenshot(log)
+                if terminal:
+                    from utils.runs import register_failure_screenshot
+                    screenshot_path = e.screenshot
+                    register_failure_screenshot(screenshot_path, error=str(e), kind="recovery")
+                else:
+                    screenshot_path = save_error_screenshot(log, error=str(e), kind="exception")
             run_session.note(error=str(e), screenshot=screenshot_path, reason=e.reason if terminal else None)
             # 合并模式下先发送已收集的通知
             notif.flush_batch()

@@ -1023,17 +1023,24 @@ class AdbGameController(GameControllerBase):
             return frame
 
     def capture_error_frame(self, timeout=2.0) -> FrameCapture:
-        """限时读取报错现场的虚拟屏整帧，不唤醒设备、不恢复界面，也不发送输入。"""
+        """限时读取报错现场整帧，不唤醒设备、不恢复界面，也不发送输入。"""
         deadline = time.monotonic() + max(0.0, timeout)
         if not self._lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
             return False
         try:
-            if (self._service is None or not self._display_id or time.monotonic() >= deadline
+            if (self._service is None or self._display_id is None or time.monotonic() >= deadline
                     or (self._failure is not None
                         and self._failure.code in {"disconnected", "invalid_response", "adb_server_restarted"})):
                 return False
             pixels = (0, 0, *RESOLUTION)
-            if self._failure is not None:
+            if self._display_id == 0:
+                command = ("exec-out", "screencap", "-p")
+                if self._emulator_physical_display_id is not None:
+                    command += ("-d", self._emulator_physical_display_id)
+                data = self._service.adb.run(*command, binary=True, timeout=max(0.0, deadline - time.monotonic()))
+                image = self._decode_emulator_png(data, pixels)
+                result = (self._frame_seq, image) if image is not None else False
+            elif self._failure is not None:
                 # 业务错误（如 manual_action_required / game_exited）发生时传输连接仍健康，
                 # 绕过业务门禁并允许读取当前静止帧，避免永远回退到十几秒前的旧缓存帧。
                 result = self._capture_virtual(

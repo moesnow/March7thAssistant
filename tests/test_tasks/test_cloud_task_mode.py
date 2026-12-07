@@ -35,7 +35,13 @@ from utils.tasks import AVAILABLE_TASKS, CLI_ONLY_TASKS, HOST_TASKS, PAUSABLE_TA
 
 
 @pytest.fixture
-def runner():
+def runner(monkeypatch):
+    from utils import runs, screenshot_util
+
+    monkeypatch.setattr(runs, "_current_session", None)
+    monkeypatch.setattr(runs, "publish_full_plan", MagicMock())
+    monkeypatch.setattr(task_steps, "save_error_screenshot", MagicMock())
+    monkeypatch.setattr(screenshot_util, "save_error_screenshot", MagicMock())
     source = Path(__file__).resolve().parents[2] / "main.py"
     tree = ast.parse(source.read_text(encoding="utf-8-sig"))
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
@@ -513,7 +519,10 @@ def currency_wars_game(runner, monkeypatch):
 
 
 def run_currency_wars_cli(runner, action, *, screenshot=None):
+    from utils import runs
+
     session = RunSession({"run_id": "20261115-120000-abcd"})
+    runs._current_session = session
     session._save = MagicMock()
     session.release_lock = MagicMock()
     runner.cfg.get_value.return_value = False
@@ -603,9 +612,10 @@ def test_full_run_handles_exit_using_the_connection_it_actually_used(runner, err
         assert get_control_backend(runner.cfg) == "cloud"
         raise error_type("本轮结束")
 
-    def capture_error(_logger):
+    def capture_error(_logger, **kwargs):
         assert get_control_backend(runner.cfg) == "cloud"
         assert get_ui_profile(runner.cfg).name == "pc_1080"
+        assert kwargs == {"error": "本轮结束", "kind": "exception"}
         return "cloud-error.png"
 
     runner.Daily.start.side_effect = fail_after_config_save
@@ -618,6 +628,21 @@ def test_full_run_handles_exit_using_the_connection_it_actually_used(runner, err
     else:
         runner.cloud_game.preserve_running_browser.assert_called_once_with()
         assert record["exit_code"] == (EXIT_STOPPED if error_type is RunStopRequested else EXIT_FAILED)
+
+
+def test_main_exception_registers_an_exception_frame(runner):
+    from utils import runs
+
+    runner.Fight.start.side_effect = RuntimeError("锄大地入口失败")
+
+    def save(_logger, **kwargs):
+        runs.register_failure_screenshot("error.png", **kwargs)
+        return "error.png"
+
+    record = run_currency_wars_cli(runner, "fight", screenshot=save)
+    frame, = record["frames"]
+    assert frame["kind"] == "exception" and frame["error"] == "锄大地入口失败"
+    assert frame["file"] == record["screenshot"] == "error.png"
 
 
 @pytest.mark.parametrize("action", ("currencywars", "currencywarsloop", "currencywarstemp", "main"))
@@ -1525,9 +1550,13 @@ def test_loop_keeps_nonterminal_failure_separate_from_next_round(runner, monkeyp
     runner.game.start.side_effect = [None, RunStopRequested]
     record = run_currency_wars_cli(runner, "main")
     assert record["status"] == STATUS_STOPPED and record["screenshot"] is None
-    assert record["last_failed_round"] == {
+    assert record["frames"] == []
+    last = record["last_failed_round"]
+    assert {key: value for key, value in last.items() if key != "frames"} == {
         "error": "step timeout", "screenshot": "step.png", "screenshot_step": "weekly_currencywars",
     }
+    frame, = last["frames"]
+    assert frame["file"] == "step.png" and frame["step"] == "weekly_currencywars"
 
 
 def test_failed_gui_full_run_does_not_enter_cli_loop(runner, full_run_cleanup):
@@ -3197,9 +3226,16 @@ def test_scheduled_full_run_waits_after_a_game_recovery_error(runner, backend, f
     record = run_currency_wars_cli(runner, "main")
 
     assert (record["status"], record["reason"], record["exit_code"]) == (STATUS_STOPPED, None, EXIT_STOPPED)
-    assert record["last_failed_round"] == {
+    assert record["frames"] == []
+    last = record["last_failed_round"]
+    assert {key: value for key, value in last.items() if key != "frames"} == {
         "reason": error.reason, "error": str(error), "screenshot": error.screenshot,
     }
+    if error.screenshot:
+        frame, = last["frames"]
+        assert frame["file"] == error.screenshot and frame["kind"] == "recovery" and frame["error"] == str(error)
+    else:
+        assert last["frames"] == []
     runner.game.after_finish_is_loop.assert_called_once_with(
         preserve_game=backend == "local" and failure != "budget",
     )

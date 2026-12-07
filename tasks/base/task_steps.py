@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import sys
 
 from module.accounts.errors import AccountError
 
@@ -10,6 +11,7 @@ from module.game.adb_cloud import raise_if_cloud_floating_ball
 from module.game.adb_transport import AdbError
 from module.logger import log
 from module.screen import screen
+from utils.runs import failure_screenshot_marker
 
 
 class GameRecoveryError(RuntimeError):
@@ -22,6 +24,14 @@ class GameRecoveryError(RuntimeError):
 
 FATAL_GAME_ERRORS = (AccountError, AdbError, GameWindowLost, InputInterrupted, ProfileAssetNotFoundError,
                      TouchProfileInputError, GameRecoveryError)
+
+
+def save_error_screenshot(logger, **kwargs):
+    """步骤失败时当场保存出错画面。安卓 App 自己保存出错画面，安装包里也没有电脑版的截图工具。"""
+    if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+        return None
+    from utils.screenshot_util import save_error_screenshot as save
+    return save(logger, **kwargs)
 
 
 @contextmanager
@@ -65,17 +75,20 @@ def run_steps(steps, on_step=None):
                 raise GameRecoveryError(f"{failed_step}失败后无法回到可操作界面：{error}") from error
             failed_step = None
         report(name, "started")
+        screenshot_marker = failure_screenshot_marker()
         try:
             done = action() is not False
             if not done:
                 raise_if_cloud_floating_ball(cfg, auto, logger=log, take_screenshot=True)
                 log.error(f"{name}未完成")
+                save_error_screenshot(log, error=f"{name}未完成", kind="step", since=screenshot_marker)
         except FATAL_GAME_ERRORS:
             raise
         except Exception as error:
             raise_if_cloud_floating_ball(cfg, auto, logger=log, take_screenshot=True)
             done = False
             log.error(f"{name}失败：{error}")
+            save_error_screenshot(log, error=f"{name}失败：{error}", kind="step", since=screenshot_marker)
         if done:
             report(name, "succeeded")
             continue

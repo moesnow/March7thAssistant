@@ -268,6 +268,9 @@ def test_shortcuts_hidden_by_the_connection_are_not_reported_as_missing(backend,
 
 
 def test_recording_does_not_change_action_result(monkeypatch):
+    from utils import screenshot_util
+
+    monkeypatch.setattr(screenshot_util, "save_error_screenshot", Mock())
     session = runs.RunSession({"run_id": "20261123-100000-abcd"})
     monkeypatch.setattr(runs, "_current_session", session)
     monkeypatch.setattr(session, "_save", lambda: None)

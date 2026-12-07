@@ -145,7 +145,7 @@ def test_main_loop_waits_then_starts_next_run(loop, trigger):
         scope["reward"].start.assert_not_called()
     if trigger == "failed":
         scope["run_session"].update_record.assert_called_once_with(last_failed_round={
-            "error": "step timeout", "screenshot": None, "screenshot_step": None,
+            "error": "step timeout", "screenshot": None, "screenshot_step": None, "frames": [],
         })
         scope["telemetry"].track_task_complete.assert_called_once_with("main", False, 0)
         game.get_game_controller.return_value.stop_game.assert_called_once_with()
