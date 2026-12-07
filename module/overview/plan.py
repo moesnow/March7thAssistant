@@ -286,7 +286,7 @@ def detail_state(key, cfg, *, now=None, backend="local", headless=lambda: False)
 
 
 def select_steps(order, cfg, actions, *, full_run=True, touch=False, only=None):
-    from utils.runs import observe_step
+    from utils.runs import note_run_error, observe_step
 
     steps = []
     # 单项重试仅附带该项本来需要的准备工作，不启动同组的其他任务。
@@ -297,7 +297,9 @@ def select_steps(order, cfg, actions, *, full_run=True, touch=False, only=None):
             from module.logger import log
             from .cards import STATUS_TEXT
 
-            log.error(f"未执行「{STEP_NAMES[only]}」：{STATUS_TEXT[state]}")
+            message = f"未执行「{STEP_NAMES[only]}」：{STATUS_TEXT[state]}"
+            note_run_error(message)
+            log.error(message)
             return []
         if only in ("echo", "power", "activity"):
             prerequisites.add("support")

@@ -421,6 +421,12 @@ def register_failure_screenshot(path):
         publish_progress(screenshot=path, screenshot_step=_current_session.record.get("current_step"))
 
 
+def note_run_error(error):
+    """显式保存运行失败原因，优先于收尾时从日志提取的错误。"""
+    if _current_session is not None:
+        _current_session.note(error=error)
+
+
 DETAIL_TEXT = {"instance": "{name} 第 {index} / {total} 次", "challenge": "第 {level} 层"}
 
 
