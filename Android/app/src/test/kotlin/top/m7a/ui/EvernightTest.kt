@@ -1,5 +1,6 @@
 package top.m7a.ui
 
+import androidx.compose.material3.darkColorScheme
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -15,6 +16,13 @@ class EvernightTest {
     }, { used = true }, { now })
     private var appearance = restore()
     private fun taps(source: TapSource, count: Int) = repeat(count) { appearance.tap(source) }
+
+    @Test fun neutralNoticesUseLavenderForBothInformationAndExclamationIcons() {
+        val scheme = darkColorScheme()
+        assertEquals(scheme.secondary, scheme.evernightNoticeIconColor(M7Icons.Info))
+        assertEquals(scheme.secondary, scheme.evernightNoticeIconColor(M7Icons.Warning))
+        assertEquals(scheme.primary, scheme.evernightNoticeIconColor(M7Icons.Shield))
+    }
 
     @Test fun logoAcceptsBothFiveSecondBoundaries() {
         taps(TapSource.LOGO, 4)

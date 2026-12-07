@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -415,6 +416,12 @@ private fun Modifier.evernightInfoBackground(): Modifier {
     return background(Brush.linearGradient(listOf(scheme.primary.copy(alpha = 0.16f), scheme.secondary.copy(alpha = 0.13f))))
 }
 
+// 仅用于长夜的普通提示。引导页也会用三角感叹号展示其他机型的说明。
+internal fun ColorScheme.evernightNoticeIconColor(icon: ImageVector) = when (icon) {
+    M7Icons.Info, M7Icons.Warning -> secondary
+    else -> primary
+}
+
 @Composable
 internal fun Notice(
     text: String,
@@ -437,7 +444,8 @@ internal fun Notice(
             ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = if (info) MaterialTheme.colorScheme.primary else colors.accent)
+        val tint = if (info) MaterialTheme.colorScheme.evernightNoticeIconColor(icon) else colors.accent
+        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = tint)
         if (actionLabel != null && onAction != null) {
             Column(Modifier.weight(1f)) {
                 Text(text, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.content)
@@ -654,6 +662,7 @@ internal fun TipRow(icon: ImageVector, text: String, modifier: Modifier = Modifi
         .evernightInfoBackground().padding(horizontal = 8.dp, vertical = 6.dp) else Modifier.padding(vertical = 8.dp)
     Row(modifier.fillMaxWidth().then(row), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val tint = when {
+            info -> scheme.evernightNoticeIconColor(icon)
             tone == Tone.NEUTRAL -> scheme.primary
             else -> tone.colors().accent
         }
