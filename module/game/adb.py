@@ -930,10 +930,19 @@ class AdbGameController(GameControllerBase):
     def send_input(self, command, *, timeout=4, **params):
         from module.automation.input_base import begin_input_dispatch, input_deadline
 
+        def rejected(reason, *, delivered=None):
+            self.log_debug(
+                f"ADB 输入未发送或未送达：command={command} reason={reason} action={params.get('action')} "
+                f"display_id={self._display_id} game_display_id={self._game_display_id} "
+                f"sdk_window={self._sdk_window} moving={self._moving} interactive={self._interactive} "
+                f"delivered={delivered}"
+            )
+            return False
+
         with self._lock:
             action = params.get("action")
             if action in ("up", "move") and not self._pointer_down:
-                return False
+                return rejected("pointer_not_down")
             if action != "up":
                 if self._failure:
                     raise self._failure
@@ -945,11 +954,11 @@ class AdbGameController(GameControllerBase):
                     deadline = min(v for v in (input_deadline.get(), now + 4.5) if v is not None)
                     self._ensure_awake(deadline, reason=f"send_input:{command}")
                     # 经历过息屏唤醒，绝不复用息屏前的旧坐标继续点击。
-                    return False
+                    return rejected("woke_refresh_required")
                 if not self._display_available():
-                    return False
+                    return rejected("display_unavailable")
                 if self._display_id == 0 and not (self._landscape and self._emulator_game_has_focus()):
-                    return False
+                    return rejected("game_not_focused")
             if command == "tap":
                 params["duration_ms"] = self._tap_ms
                 timeout += self._tap_ms / 1000
@@ -960,18 +969,18 @@ class AdbGameController(GameControllerBase):
                 else:
                     pause_ctl.check_stop()
                     if not begin_input_dispatch(time.monotonic()):
-                        return False
+                        return rejected("budget_expired")
                     response, _ = self._call(command, timeout=timeout, display_id=self._display_id, **params)
             except AdbError as error:
                 if error.code in _TEMPORARY_INPUT_ERRORS:
-                    return False
+                    return rejected(error.code)
                 if error.code == "device_asleep" and action != "up" and "auto_wake" in self.service_features():
                     self._interactive = False
                     now = time.monotonic()
                     deadline = min(v for v in (input_deadline.get(), now + 4.5) if v is not None)
                     self._ensure_awake(deadline, reason=f"send_input_race:{command}")
                     # 唤醒成功也返回 False，强制上层重新截屏再定位点击。
-                    return False
+                    return rejected("device_asleep_refresh_required")
                 if error.code == "inject_denied":
                     raise AdbError(error.code, tr("Android 拒绝触摸注入，请检查开发者选项中的「USB 调试（安全设置）」「禁止权限监控」等模拟点击相关开关是否开启")) from error
                 raise
@@ -979,7 +988,7 @@ class AdbGameController(GameControllerBase):
                 if action == "up":
                     self._pointer_down = False
             if not response.get("delivered"):
-                return False
+                return rejected("not_delivered", delivered=response.get("delivered"))
             if action == "down":
                 self._pointer_down = True
             if self._display_id != 0:

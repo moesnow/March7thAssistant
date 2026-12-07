@@ -235,8 +235,24 @@ def _check_instance_search_deadline():
 
 def _find_instance_entry_in_list(instance_type, name):
     catalog = get_raw_instance_names()[instance_type]
-    titles = tuple({_normalize(title) for title in (catalog.values() if instance_type == CRIMSON_CALYX else catalog)}
-                   - {"无", "跳过"})
+    titles = tuple(title for title in dict.fromkeys(
+        _normalize(title) for title in (catalog.values() if instance_type == CRIMSON_CALYX else catalog)
+    ) if title not in ("无", "跳过"))
+    edge_titles = tuple(normalize_instance_name(entry) for entry in catalog if entry != "无")
+
+    def read_entry(*, refresh=False):
+        if refresh:
+            auto.take_screenshot(crop=INDEX_ROWS)
+            _check_instance_search_deadline()
+        auto.perform_ocr()
+        _check_instance_search_deadline()
+        return find_instance_entry(auto.ocr_result, name, instance_type)
+
+    def check_list_screen():
+        on_list = screen.check_screen("guide3")
+        _check_instance_search_deadline()
+        if on_list is False:
+            raise PowerError("已离开生存索引界面，停止查找副本")
 
     def list_ready():
         auto.take_screenshot(crop=INDEX_ROWS)
@@ -263,22 +279,48 @@ def _find_instance_entry_in_list(instance_type, name):
     upper_y = 490 if instance_type in (ECHO, ORNAMENT) else 405
     bottom = (1100 / 1920, 814 / 1080)
     top = (1100 / 1920, upper_y / 1080)
+    recoveries = 0
     for start, end in ((bottom, top), (top, bottom)):
         unchanged = 0
+        boundary_retried = False
         for _ in range(12):
             _check_instance_search_deadline()
-            before = auto.screenshot
-            stable = drag_list(auto, start, end, crop=INDEX_ROWS, end_pause=0.2, settle=0.4)
-            _check_instance_search_deadline()
-            if not stable:
-                raise PowerError("生存索引列表未稳定")
+            before = auto.screenshot.copy()
+            # 第一次无位移后错开右栏空白带，避免再次落入同一失效热区。
+            drag_start, drag_end = ((1030 / 1920, start[1]), (1030 / 1920, end[1])) if unchanged else (start, end)
+            while True:
+                stable = drag_list(auto, drag_start, drag_end, crop=INDEX_ROWS, end_pause=0.2, settle=0.4,
+                                   duration=1.0 if unchanged >= 2 else 0.8)
+                _check_instance_search_deadline()
+                if entry := read_entry():
+                    return entry
+                if stable:
+                    break
+                check_list_screen()
+                if recoveries >= 2:
+                    reason = "：拖动输入未完成" if getattr(auto, "last_drag_status", None) == "drag_incomplete" else ""
+                    raise PowerError(f"生存索引列表未稳定{reason}")
+                recoveries += 1
+                log.debug(f"生存索引拖动恢复 {recoveries}/2：status={getattr(auto, 'last_drag_status', None)}")
+                remaining = input_deadline.get() - time.monotonic()
+                time.sleep(min(0.3, max(0, remaining)))
+                _check_instance_search_deadline()
+                check_list_screen()
+                if entry := read_entry(refresh=True):
+                    return entry
+                before = auto.screenshot.copy()
 
-            auto.perform_ocr()
-            if entry := find_instance_entry(auto.ocr_result, name, instance_type):
-                return entry
             # 手势可能漏收，连续两次无位移才结束本方向查找。
             unchanged = unchanged + 1 if changed_ratio(before, auto.screenshot) <= 0.01 else 0
             if unchanged >= 2:
+                texts = {normalize_instance_name(text) for _, (text, _) in auto.ocr_result}
+                edge_visible = any(title in text for title in (edge_titles[0], edge_titles[-1]) for text in texts)
+                if len(edge_titles) > 4 and not edge_visible and not boundary_retried:
+                    check_list_screen()
+                    boundary_retried = True
+                    if entry := read_entry(refresh=True):
+                        return entry
+                    continue
                 break
     return None
 

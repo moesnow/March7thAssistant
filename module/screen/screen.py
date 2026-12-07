@@ -677,11 +677,13 @@ class Screen(metaclass=SingletonMeta):
         """
         执行一系列操作，每个操作是一个可执行的函数调用字符串
         :param operations: 包含可执行函数调用的字符串列表
+        :return: 有失败回执时为 False，无明确回执时为 None，否则为 True
         """
-        for operation_str in operations:
+        succeeded = True
+        for index, operation_str in enumerate(operations, 1):
             try:
                 # 使用eval执行字符串表示的函数调用，提供配置变量的访问
-                eval(
+                result = eval(
                     operation_str,
                     {
                         "__builtins__": __builtins__,
@@ -691,32 +693,57 @@ class Screen(metaclass=SingletonMeta):
                         "cfg": cfg,
                     },
                 )
-                self.logger.debug("执行了一个操作")
+                result = bool(result) if result is not None else None
+                self.logger.debug(
+                    f"导航操作 {index}：result={result} last_click_status={getattr(auto, 'last_click_status', None)}"
+                )
+                if result is False:
+                    succeeded = False
+                elif result is None and succeeded is True:
+                    succeeded = None
             except (AdbError, InputInterrupted, TouchProfileInputError, ProfileAssetNotFoundError):
                 # 用户需处理的输入中断、触屏不支持的操作和缺少素材都直接报告。
                 raise
             except Exception as e:
-                self.logger.debug(f"未知的操作: {e}")
+                succeeded = False
+                self.logger.debug(
+                    f"导航操作 {index}：result=False last_click_status={getattr(auto, 'last_click_status', None)} 未知的操作: {e}"
+                )
+        return succeeded
 
     def wait_for_screen_change(self, next_screen, max_recursion=2, timeout_operations=None, *,
-                               autotry=True, on_timeout=None):
+                               autotry=True, on_timeout=None, current_screen=None, operations=None,
+                               operations_succeeded=None):
         """
         等待界面切换，如果未成功则根据重试次数决定是否重试
         :param timeout_operations: 超时后执行的可选操作列表，执行后会再次检测界面
         :param on_timeout: 超时操作和重试均未到达目标时调用，恢复到目标后返回 True
+        :param current_screen: 本跳原界面；触屏新帧确认仍在原页时，允许补发一次 operations
         """
         def check_deadline():
             deadline = input_deadline.get()
             if deadline is not None and getattr(time, "monotonic", _real_monotonic)() >= deadline:
                 self.log_and_raise(f"切换到 {self.get_name(next_screen)} 等待超时", "无法切换到指定游戏界面")
 
-        for _ in range(20):
+        can_resend = (get_ui_profile(cfg).name == "touch_720" and current_screen is not None and bool(operations))
+        for attempt in range(20):
             self.logger.debug(f"等待：{self.get_name(next_screen)}")
             if self.check_screen(next_screen):
                 self.logger.info(f"切换到：{green(self.get_name(next_screen))}")
                 time.sleep(self.wait_screen_change_time)
                 break
             check_deadline()
+            if can_resend and attempt < 19 and (operations_succeeded is False or attempt >= 5):
+                # 复用刚检测目标时取得的新帧；未知界面或转场期间不能重发旧坐标。
+                on_origin = self.check_screen(current_screen, take_screenshot=False)
+                check_deadline()
+                if on_origin is True:
+                    pause_ctl.checkpoint()
+                    check_deadline()
+                    can_resend = False
+                    self.logger.debug(f"仍在 {self.get_name(current_screen)}，补发一次切换到 {self.get_name(next_screen)} 的操作")
+                    self.perform_operations(operations)
+                    check_deadline()
             time.sleep(0.5)
         else:
             check_deadline()
@@ -751,9 +778,10 @@ class Screen(metaclass=SingletonMeta):
         """
         operations = self.get_operations(current_screen, next_screen)
         timeout_operations = self.get_timeout_operations(current_screen, next_screen)
-        self.perform_operations(operations)
+        succeeded = self.perform_operations(operations)
         self.wait_for_screen_change(next_screen, max_recursion, timeout_operations or None,
-                                    autotry=autotry, on_timeout=on_timeout)
+                                    autotry=autotry, on_timeout=on_timeout, current_screen=current_screen,
+                                    operations=operations, operations_succeeded=succeeded)
 
     def _navigate_through_path(self, path, max_recursion, *, autotry, on_timeout):
         """

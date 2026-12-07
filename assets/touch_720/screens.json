@@ -15,8 +15,7 @@
             {
                 "target_screen": "guide2",
                 "actions_list": [
-                    "auto.click_element((1521 / 1920, 59 / 1080, 0, 0), 'crop')",
-                    "auto.find_element('星际和平指南', 'text', crop=(75 / 1920, 15 / 1080, 240 / 1920, 41 / 1080), max_retries=6, retry_delay=0.3) and auto.click_element('./assets/touch_720/images/guide/enter_guide2.png', 'image', 0.88, crop=(90 / 1280, 84 / 720, 1108 / 1280, 60 / 720), max_retries=3, retry_delay=0.3)"
+                    "bool(auto.click_element((1521 / 1920, 59 / 1080, 0, 0), 'crop') and auto.find_element('星际和平指南', 'text', crop=(75 / 1920, 15 / 1080, 240 / 1920, 41 / 1080), max_retries=6, retry_delay=0.3) and (time.sleep(0.3) or auto.click_element('./assets/touch_720/images/guide/enter_guide2.png', 'image', 0.88, crop=(90 / 1280, 84 / 720, 1108 / 1280, 60 / 720), max_retries=3, retry_delay=0.3)))"
                 ]
             }
         ]
