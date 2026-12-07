@@ -169,6 +169,10 @@ internal fun preflightDisplayNoticeParts(
     if (colorCorrectionActive == true) add(R.string.home_preflight_color_correction_notice)
 }
 
+/** 空闲时通过公开只读接口检测到未关闭电池优化的前置提醒，仅提示不阻止开始。 */
+internal fun shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations: Boolean?): Boolean =
+    ignoringBatteryOptimizations == false
+
 @Composable
 private fun headline(state: TaskState): Headline {
     val task = tr(state.task.title)
@@ -372,6 +376,15 @@ internal fun HomeScreen(
                         preflightNotices.map { tr(it) }.joinToString("\n"),
                         tone = Tone.WARNING,
                         icon = M7Icons.Warning,
+                    )
+                }
+                if (shouldShowBatteryOptimizationPreflight(device.ignoringBatteryOptimizations)) {
+                    Notice(
+                        tr(R.string.home_preflight_battery_optimization_notice),
+                        tone = Tone.WARNING,
+                        icon = M7Icons.Battery,
+                        actionLabel = tr(R.string.home_preflight_battery_optimization_action),
+                        onAction = actions.openAppSettings,
                     )
                 }
             }

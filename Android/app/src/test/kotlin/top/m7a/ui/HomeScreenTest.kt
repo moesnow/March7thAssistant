@@ -109,6 +109,9 @@ class HomeScreenTest {
             listOf(R.string.home_preflight_power_save_notice, R.string.home_preflight_color_correction_notice),
             preflightDisplayNoticeParts(powerSaveMode = true, colorCorrectionActive = true),
         )
+        assertTrue(shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations = false))
+        assertFalse(shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations = true))
+        assertFalse(shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations = null))
     }
 
     @Test

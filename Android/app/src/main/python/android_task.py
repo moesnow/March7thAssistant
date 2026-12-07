@@ -487,7 +487,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         load_language(language)
 
         from module.game import get_game_controller
-        from module.game.adb_ready import wait_for_game
+        from module.game.adb_ready import ProcessFreezeTracker, wait_for_game
         from module.game.adb_transport import (
             AdbDevice, AdbEnvironment, AdbError, ServiceClient, check_service_hello, get_adb_game_client)
         from module.ocr import ocr
@@ -547,10 +547,26 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 raise
             log.warning(f"未能设置游戏静音：{error}")
         started = time.monotonic()
-        startup_deadline = started + min(cfg.start_game_timeout * 60, 600)
-        controller.start_game_process(recover_startup=True)
-        wait_for_game(controller, startup_deadline - time.monotonic(), recover_without_frame=controller.recover_game_start)
-        controller.finish_game_startup()
+        startup_budget = min(cfg.start_game_timeout * 60, 600)
+        startup_deadline = started + startup_budget
+        freeze_tracker = ProcessFreezeTracker(
+            stage="launch",
+            was_in_background=lambda: bridge.wasInBackgroundRecently(),
+        )
+        freeze_tracker.start()
+        try:
+            controller.start_game_process(recover_startup=True)
+            freeze_tracker.set_stage("wait_for_game")
+            wait_for_game(
+                controller,
+                startup_deadline - time.monotonic(),
+                recover_without_frame=controller.recover_game_start,
+                freeze_tracker=freeze_tracker,
+                total_budget=startup_budget,
+            )
+            controller.finish_game_startup()
+        finally:
+            freeze_tracker.stop()
         if bridge.isCancelled():
             raise RunStopRequested()
         elapsed = time.monotonic() - started

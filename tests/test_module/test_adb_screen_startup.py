@@ -604,3 +604,130 @@ def test_app_clone_picker_fails_fast_with_clear_error(startup_game, monkeypatch)
 
     assert failed.value.code == "app_clone_picker"
     assert game.inputs == []
+
+
+def test_wait_for_game_skips_pure_black_frames_and_throttles_full_screen_scan(startup_game, monkeypatch):
+    game = startup_game(state="stream", cloud_client=False)
+    black = Image.new("RGB", (1280, 720), (0, 0, 0))
+    textured = _textured_frame()
+    calls = []
+    real_get = game.nav.get_current_screen
+
+    def traced_get(*args, **kwargs):
+        calls.append((kwargs.get("candidate_screens"), kwargs.get("allow_text_fallback")))
+        return real_get(*args, **kwargs)
+
+    monkeypatch.setattr(game.nav, "get_current_screen", traced_get)
+    frames_seen = 0
+
+    def capture_sequence(**_kwargs):
+        nonlocal frames_seen
+        frames_seen += 1
+        game.samples += 1
+        game.now += 0.05
+        # 前 3 帧纯黑（应完全跳过界面扫描），后续 5 帧非黑未知画面（每帧仅扫 main，4s 才全量扫 1 次）。
+        image = black if frames_seen <= 3 else textured
+        return image, (0, 0, 1280, 720), 1
+
+    game.controller.capture_frame = capture_sequence
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 3.0)
+
+    assert failed.value.code == "game_start_timeout"
+    full_scans = [c for c in calls if c[0] is None]
+    fast_scans = [c for c in calls if c[0] == ("main",)]
+    assert frames_seen > 5
+    # 3 帧黑屏不触发任何扫描；约 2 秒内只触发 1 次全量扫描，其余均为轻量 main 探测。
+    assert len(fast_scans) == frames_seen - 3
+    assert len(full_scans) == 1
+
+
+def test_post_freeze_rescue_succeeds_immediately_when_game_already_ready(startup_game):
+    from module.game.adb_ready import ProcessFreezeTracker
+
+    game = startup_game(state="main", cloud_client=False)
+    tracker = ProcessFreezeTracker(stage="launch")
+    # 复现 0J7R-V4M1 / 5BA1-KCK2：launch 期间应用在后台冻结 718 秒，进入 wait_for_game 时预算已为负。
+    tracker.record_gap(718.0, in_background=True)
+
+    ready = game.startup.wait_for_game(
+        game.controller,
+        -118.0,
+        freeze_tracker=tracker,
+        total_budget=600.0,
+    )
+
+    assert ready == "main"
+    assert game.samples == 1
+
+
+def test_post_freeze_grants_single_bounded_grace_window_and_enters_game(startup_game):
+    from module.game.adb_ready import ProcessFreezeTracker
+
+    game = startup_game(state="title", cloud_client=False)
+    tracker = ProcessFreezeTracker(stage="launch")
+    tracker.record_gap(650.0, in_background=True)
+
+    ready = game.startup.wait_for_game(
+        game.controller,
+        -50.0,
+        freeze_tracker=tracker,
+        total_budget=600.0,
+    )
+
+    assert ready == "main"
+    assert [page for page, _ in game.inputs] == ["title"]
+
+
+def test_persistent_background_freeze_fails_bounded_with_app_background_frozen(startup_game):
+    from module.game.adb_ready import ProcessFreezeTracker
+
+    game = startup_game(state="stream", cloud_client=False)
+    tracker = ProcessFreezeTracker(stage="launch")
+    tracker.record_gap(680.0, in_background=True)
+    game.on_wait = lambda: setattr(game, "now", game.now + 10.0)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(
+            game.controller,
+            -80.0,
+            freeze_tracker=tracker,
+            total_budget=600.0,
+        )
+
+    assert failed.value.code == "app_background_frozen"
+    # 仅给 1 次有界 90s 解冻恢复窗口，绝不循环续命。
+    assert 85.0 <= game.now - 100.0 <= 110.0
+
+
+def test_freeze_tracker_poll_now_detects_wall_and_mono_jump_without_double_count():
+    from module.game.adb_ready import ProcessFreezeTracker
+
+    clocks = {"mono": 100.0, "wall": 1000.0}
+    bg = {"value": True}
+    tracker = ProcessFreezeTracker(
+        stage="launch",
+        was_in_background=lambda: bg["value"],
+        mono_clock=lambda: clocks["mono"],
+        wall_clock=lambda: clocks["wall"],
+    )
+    tracker._last_mono = clocks["mono"]
+    tracker._last_wall = clocks["wall"]
+
+    # 正常 2 秒心跳不计冻结。
+    clocks["mono"] += 2.0
+    clocks["wall"] += 2.0
+    assert tracker.poll_now() is False
+    assert tracker.freeze_count == 0
+
+    # CPU 休眠导致 wall 时钟跳变 400 秒（即使 mono 未动）也会被识别。
+    clocks["wall"] += 400.0
+    assert tracker.poll_now() is True
+    assert tracker.freeze_count == 1
+    assert tracker.total_freeze_seconds == pytest.approx(400.0)
+    assert tracker.is_severe_background_freeze(600.0) is True
+
+    # 紧接着再次 poll_now 不会重复计数。
+    assert tracker.poll_now() is False
+    assert tracker.freeze_count == 1

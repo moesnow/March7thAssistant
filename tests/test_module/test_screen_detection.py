@@ -141,3 +141,75 @@ def test_autotry_unknown_screen_logs_error_only_after_recovery_for_desktop(detec
         warning_idx = events.index(("未识别出任何界面，请确保游戏画面干净，按ESC后重试", "warning"))
         error_idx = events.index(("当前界面：未知", "error"))
         assert warning_idx < error_idx
+
+
+def test_text_fallback_deduplicates_identical_crop_and_skips_black_regions(monkeypatch):
+    screen_module = importlib.import_module("module.screen.screen")
+    automation_module = importlib.import_module("module.automation.automation")
+    config = SimpleNamespace(control_backend="adb", ui_profile="touch_720")
+    monkeypatch.setattr(screen_module, "cfg", config)
+    monkeypatch.setattr(automation_module, "cfg", config)
+    monkeypatch.setattr(screen_module, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=0))
+
+    auto = object.__new__(Automation)
+    auto.logger = Mock()
+    auto.img_cache = {}
+    auto._is_debug_enabled = lambda: False
+    monkeypatch.setattr(screen_module, "auto", auto)
+
+    screen = object.__new__(Screen)
+    screen.__init__("assets/touch_720/screens.json", Mock())
+    # calyx / stagnant_shadow / cavern / echo 共用 [802, 70, 1233, 116]；ornament 用独立区域。
+    screen.screen_map = {
+        key: value for key, value in screen.screen_map.items()
+        if key in ("calyx", "stagnant_shadow", "cavern", "echo", "ornament")
+    }
+    screen._find_screen_image = Mock(return_value=None)
+
+    ocr_shapes = []
+
+    def fake_ocr(pixels):
+        ocr_shapes.append(pixels.shape)
+        return []
+
+    monkeypatch.setattr(screen_module.ocr, "recognize_multi_lines", fake_ocr)
+
+    # 非黑画面：4 个共用 [802, 70, 1233, 116] 的页面只调用 1 次 OCR，加上 ornament 共 2 次（而非 5 次）。
+    auto.screenshot = Image.new("RGB", (1280, 720), (80, 90, 100))
+    assert screen.get_current_screen(autotry=False, max_retries=1, take_screenshot=False) is False
+    assert len(ocr_shapes) == 2
+
+    # allow_text_fallback=False 时完全跳过文字回退 OCR。
+    ocr_shapes.clear()
+    assert screen.get_current_screen(
+        autotry=False, max_retries=1, take_screenshot=False, allow_text_fallback=False,
+    ) is False
+    assert ocr_shapes == []
+
+    # 纯黑画面：所有裁剪区 max <= 16，0 次 OCR。
+    auto.screenshot = Image.new("RGB", (1280, 720), (0, 0, 0))
+    assert screen.get_current_screen(autotry=False, max_retries=1, take_screenshot=False) is False
+    assert ocr_shapes == []
+
+
+def test_candidate_screens_limits_matching_to_requested_subset(detection):
+    screen, auto, _ = detection
+    auto.screenshot = Image.new("RGB", (1280, 720), (40, 40, 40))
+    auto.screenshot_pos = (0, 0, 1280, 720)
+    auto.screenshot_scale_factor = 1
+    with Image.open(screen.screen_map["menu"]["image_path"]) as icon:
+        auto.screenshot.paste(icon, (1120, 70))
+
+    # 仅扫描 main 时不匹配 menu，且不会把 menu 当成当前界面。
+    assert screen.get_current_screen(
+        autotry=False, max_retries=1, take_screenshot=False,
+        allow_text_fallback=False, candidate_screens=("main",),
+    ) is False
+    assert screen.current_screen is None
+
+    # 全量扫描能正常识别 menu。
+    assert screen.get_current_screen(
+        autotry=False, max_retries=1, take_screenshot=False,
+    ) is True
+    assert screen.current_screen == "menu"

@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
@@ -415,16 +416,40 @@ private fun Modifier.evernightInfoBackground(): Modifier {
 }
 
 @Composable
-internal fun Notice(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.NEUTRAL, icon: ImageVector = M7Icons.Info) {
+internal fun Notice(
+    text: String,
+    modifier: Modifier = Modifier,
+    tone: Tone = Tone.NEUTRAL,
+    icon: ImageVector = M7Icons.Info,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
     val colors = tone.colors()
     val info = LocalEvernight.current && tone == Tone.NEUTRAL
     val background = if (info) Modifier.evernightInfoBackground() else Modifier.background(colors.container)
     Row(
-        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(background).padding(12.dp),
+        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(background)
+            .padding(
+                start = 12.dp,
+                end = if (actionLabel != null && onAction != null) 4.dp else 12.dp,
+                top = 12.dp,
+                bottom = if (actionLabel != null && onAction != null) 6.dp else 12.dp,
+            ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = if (info) MaterialTheme.colorScheme.primary else colors.accent)
-        Text(text, style = MaterialTheme.typography.bodySmall, color = colors.content)
+        if (actionLabel != null && onAction != null) {
+            Column(Modifier.weight(1f)) {
+                Text(text, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.content)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                        Text(actionLabel, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        } else {
+            Text(text, style = MaterialTheme.typography.bodySmall, color = colors.content)
+        }
     }
 }
 

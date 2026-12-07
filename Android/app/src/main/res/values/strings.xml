@@ -131,6 +131,8 @@
     <string name="home_startup_display_degraded_notice">已看到游戏进入界面，但后台画面存在模糊或缩放，无法正常识别「点击进入」。可先点「停止」，彻底退出游戏后台并关闭省电、护眼或游戏助手画面调节后再试。</string>
     <string name="home_preflight_power_save_notice">当前手机已开启系统省电模式，可能导致游戏画面缩放或识别失败，建议先在系统设置中关闭省电模式后再运行。</string>
     <string name="home_preflight_color_correction_notice">当前手机已开启无障碍色彩反转或色彩校正，可能影响游戏画面识别，建议先关闭后再运行。</string>
+    <string name="home_preflight_battery_optimization_notice">当前小助手仍受系统电池优化限制，切到后台后可能被系统冻结导致启动超时。建议将小助手电池策略设为「无限制」。</string>
+    <string name="home_preflight_battery_optimization_action">去设置</string>
     <string name="home_running">正在执行%1$s</string>
     <string name="home_running_step">正在%1$s（第 %2$d 步，共 %3$d 步）</string>
     <string name="home_running_detail">手机可以照常使用。请保持解锁、不要按电源键，也不要从桌面直接点开游戏（可在本页查看实时画面）。</string>
@@ -604,6 +606,8 @@
     <string name="error_login_network_advice">游戏反复提示登录网络异常（如错误代码 1001_3），小助手已自动点按确认多次仍未恢复。\n请检查手机网络连接、关闭代理或切换网络后重试。需要反馈时，请先点「上报问题」。</string>
     <string name="error_app_clone_picker_title">系统弹出应用分身选择</string>
     <string name="error_app_clone_picker_advice">后台启动游戏时被系统的「选择要使用的应用」（应用分身）弹窗挡住。\n请先关闭《崩坏：星穹铁道》的应用分身，或在系统设置中确认默认打开方式后再重试。</string>
+    <string name="error_app_background_frozen_title">小助手在后台被系统暂停</string>
+    <string name="error_app_background_frozen_advice">启动游戏期间检测到小助手在后台被系统省电策略长时间冻结，未能在时限内继续识别画面。\n建议：\n1. 点下方按钮打开应用信息，把小助手电池策略设为「无限制」并允许后台高耗电。\n2. 启动游戏进入主界面前尽量保持小助手在前台。</string>
     <string name="error_game_exited_advice">游戏在运行中意外退出了，可能是被系统清理了后台，也可能是游戏自身闪退。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们，再从小助手重新开始。\n如果反复出现：\n1. 运行期间不要从桌面直接点击游戏图标（可在小助手首页查看画面），也不要在最近任务里一键清理。\n2. 在手机系统设置里给游戏和小助手同时放开后台限制（如省电策略「无限制」、vivo「允许后台高耗电」、OPPO「允许后台活动」、荣耀「应用启动管理」关闭「自动管理」等），并允许自启动。</string>
     <string name="error_game_exited_primary_pull_advice">检测到游戏从后台虚拟屏切回手机主屏后跨屏重启，任务已停止。\n运行期间请不要从桌面或最近任务直接点击打开游戏，需要查看进度时可直接留在小助手首页看实时预览。需要反馈时，请先点「上报问题」再重试。</string>
     <string name="error_game_exited_low_memory_advice">系统因可用内存不足回收了游戏进程（低内存终止）。\n这通常不是后台权限未开启导致，建议先清理其他占内存较多的后台应用，或适当调低游戏内画质与渲染精度后再试。需要反馈时，请先点「上报问题」。</string>

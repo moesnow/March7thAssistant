@@ -10,6 +10,7 @@
 # Python 通过 Chaquopy 按成员名调用。
 -keepclassmembers class top.m7a.TaskController$TaskRun {
     public boolean isCancelled();
+    public boolean wasInBackgroundRecently();
     public void ocrStarting();
     public void ocrReady(long);
     public void log(long, java.lang.String, java.lang.String, java.lang.String, boolean);

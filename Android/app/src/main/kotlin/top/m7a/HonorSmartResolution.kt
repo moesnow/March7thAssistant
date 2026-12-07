@@ -38,6 +38,10 @@ private val HONOR_SMART_RESOLUTION_UNRELATED_ERRORS = setOf(
     "launch_failed",
     "move_back_failed",
     "game_not_on_display",
+    "game_stuck_off_display",
+    "login_network_error",
+    "app_clone_picker",
+    "app_background_frozen",
     "display_exists",
     "no_display",
 )

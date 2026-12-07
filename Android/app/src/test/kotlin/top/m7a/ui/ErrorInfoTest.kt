@@ -230,5 +230,10 @@ class ErrorInfoTest {
         assertEquals(R.string.error_app_clone_picker_title, clone.title)
         assertEquals(R.string.error_app_clone_picker_advice, clone.advice)
         assertEquals(ErrorFix.NONE, clone.fix)
+
+        val frozen = checkNotNull(errorInfo("app_background_frozen"))
+        assertEquals(R.string.error_app_background_frozen_title, frozen.title)
+        assertEquals(R.string.error_app_background_frozen_advice, frozen.advice)
+        assertEquals(ErrorFix.APP_SETTINGS, frozen.fix)
     }
 }

@@ -1,6 +1,7 @@
 """共用的 Android 冷启动检查，复用触屏 720p 素材。"""
 from pathlib import Path
 import re
+import threading
 import time
 
 import cv2
@@ -14,6 +15,9 @@ from module.logger import log
 from module.screen import screen
 from utils.image_utils import ImageUtils
 from utils.pause import RunStopRequested, pause_ctl
+
+_REAL_MONOTONIC = time.monotonic
+_REAL_TIME = time.time
 
 
 _TEMPLATES = {
@@ -63,6 +67,16 @@ _CLONE_PICKER_CROP = (240, 380, 1040, 700)
 _CLONE_PICKER_PROBE_INTERVAL = 8.0
 _CLONE_PICKER_FAIL_HITS = 2
 _CLONE_PICKER_HEADERS = ("选择要使用的应用", "選擇要使用的應用程式", "选择应用", "選擇應用程式")
+# 启动等待全量界面扫描节流间隔（每帧仍先做极轻量 main / 标题检测）。
+_FULL_SCREEN_SCAN_INTERVAL = 4.0
+# 进程后台冻结监测与解冻有界抢救参数。
+_FREEZE_HEARTBEAT_INTERVAL = 2.0
+_FREEZE_GAP_THRESHOLD = 15.0
+_FREEZE_RESCUE_MIN_SECONDS = 15.0
+_FREEZE_GRACE_MIN_SECONDS = 60.0
+_FREEZE_ACTIVE_POLL_MAX = 90.0
+_FREEZE_GRACE_SECONDS = 90.0
+_FREEZE_RESCUE_CAPTURE_SECONDS = 5.0
 
 
 def _load_template(name):
@@ -613,15 +627,214 @@ class _AppClonePickerWatch:
         return True
 
 
-def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=None):
+def _is_black_frame(image):
+    """快速判断整帧是否纯黑/近黑，避免在黑屏过渡帧上空跑模板匹配和 OCR。"""
+    getextrema = getattr(image, "getextrema", None)
+    if getextrema is None:
+        return False
+    try:
+        extrema = getextrema()
+    except Exception:
+        return False
+    if not extrema:
+        return False
+    if isinstance(extrema[0], tuple):
+        return all(hi <= 16 for _, hi in extrema)
+    return extrema[1] <= 16
+
+
+class ProcessFreezeTracker:
+    """轻量双时钟守护心跳：区分「进程被系统后台冻结」与「正常慢请求」。"""
+
+    def __init__(
+        self,
+        *,
+        stage="startup",
+        was_in_background=None,
+        interval=_FREEZE_HEARTBEAT_INTERVAL,
+        gap_threshold=_FREEZE_GAP_THRESHOLD,
+        mono_clock=None,
+        wall_clock=None,
+    ):
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        self._stage = stage
+        self._was_in_background = was_in_background
+        self.interval = float(interval)
+        self.gap_threshold = float(gap_threshold)
+        self._mono_clock = mono_clock or _REAL_MONOTONIC
+        self._wall_clock = wall_clock or _REAL_TIME
+        self._last_mono = None
+        self._last_wall = None
+        self.freeze_count = 0
+        self.total_freeze_seconds = 0.0
+        self.max_freeze_seconds = 0.0
+        self.background_freeze_seconds = 0.0
+        self.foreground_freeze_seconds = 0.0
+        self.unknown_bg_freeze_seconds = 0.0
+        self.events = []
+
+    def start(self):
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self._last_mono = self._mono_clock()
+            self._last_wall = self._wall_clock()
+            self._thread = threading.Thread(target=self._run, name="m7a-freeze-watch", daemon=True)
+            self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1.0)
+        self._thread = None
+
+    def set_stage(self, stage):
+        with self._lock:
+            self._stage = stage
+
+    def _check_background(self):
+        probe = self._was_in_background
+        if not callable(probe):
+            return None
+        try:
+            value = probe()
+            return bool(value) if value is not None else None
+        except Exception:
+            return None
+
+    def poll_now(self):
+        """在主线程关键检查点同步补测一次心跳差值，避免解冻瞬间早于守护线程调度而漏记。"""
+        with self._lock:
+            if self._last_mono is None:
+                return False
+            cur_mono = self._mono_clock()
+            cur_wall = self._wall_clock()
+            mono_gap = max(0.0, cur_mono - self._last_mono)
+            wall_gap = max(0.0, cur_wall - self._last_wall)
+            gap = max(mono_gap, wall_gap)
+            self._last_mono = cur_mono
+            self._last_wall = cur_wall
+        if gap >= self.gap_threshold:
+            return self.record_gap(gap)
+        return False
+
+    def _run(self):
+        while not self._stop.wait(self.interval):
+            self.poll_now()
+
+    def record_gap(self, gap_seconds, *, in_background=None, stage=None):
+        gap = float(gap_seconds)
+        if gap < self.gap_threshold:
+            return False
+        if in_background is None:
+            in_background = self._check_background()
+        with self._lock:
+            self.freeze_count += 1
+            self.total_freeze_seconds += gap
+            if gap > self.max_freeze_seconds:
+                self.max_freeze_seconds = gap
+            if in_background is True:
+                self.background_freeze_seconds += gap
+            elif in_background is False:
+                self.foreground_freeze_seconds += gap
+            else:
+                self.unknown_bg_freeze_seconds += gap
+            current_stage = stage or self._stage
+            if len(self.events) < 20:
+                self.events.append({
+                    "stage": current_stage,
+                    "gap": round(gap, 1),
+                    "in_background": in_background,
+                })
+        bg_label = "后台" if in_background is True else ("前台" if in_background is False else "未知前后台")
+        log.warning(
+            f"检测到小助手进程停顿约 {gap:.1f} 秒（阶段={current_stage}，应用状态={bg_label}），"
+            "疑似在后台被系统省电策略冻结"
+        )
+        return True
+
+    def is_severe_background_freeze(self, total_budget):
+        with self._lock:
+            total = self.total_freeze_seconds
+            bg = self.background_freeze_seconds
+            unknown = self.unknown_bg_freeze_seconds
+        if total < _FREEZE_GRACE_MIN_SECONDS:
+            return False
+        budget = max(float(total_budget or 0.0), _FREEZE_GRACE_MIN_SECONDS)
+        if total < budget * 0.5:
+            return False
+        return bg > 0.0 or unknown >= _FREEZE_GRACE_MIN_SECONDS
+
+    def summary(self):
+        with self._lock:
+            return {
+                "freeze_count": self.freeze_count,
+                "total_freeze_seconds": round(self.total_freeze_seconds, 1),
+                "max_freeze_seconds": round(self.max_freeze_seconds, 1),
+                "background_freeze_seconds": round(self.background_freeze_seconds, 1),
+                "foreground_freeze_seconds": round(self.foreground_freeze_seconds, 1),
+                "events": list(self.events),
+            }
+
+
+def _rescue_ready_screen_after_freeze(controller, cloud):
+    """确认曾发生后台长停顿且超时前，补采 1 帧复核游戏是否已处于可操作界面。"""
+    rescue_deadline = time.monotonic() + _FREEZE_RESCUE_CAPTURE_SECONDS
+    try:
+        frame = controller.capture_frame(fresh=True, health_deadline=rescue_deadline)
+    except AdbError as error:
+        if not error.frame_only:
+            raise
+        log.debug(f"ADB 解冻就绪复核取帧暂时不可用：{error}")
+        return None
+    except RunStopRequested:
+        raise
+    except Exception as error:
+        log.debug(f"ADB 解冻就绪复核取帧失败：{error}")
+        return None
+    pause_ctl.check_stop()
+    if not frame:
+        return None
+    image = frame[0]
+    if _is_black_frame(image):
+        return None
+    auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = frame
+    with limit_input_deadline(rescue_deadline):
+        if screen.get_current_screen(
+            autotry=False,
+            max_retries=1,
+            take_screenshot=False,
+            allow_text_fallback=True,
+        ):
+            if screen.current_screen != "monthly_card":
+                if cloud:
+                    cloud.game_frame_seen()
+                return screen.current_screen
+    return None
+
+
+def wait_for_game(
+    controller,
+    timeout,
+    *,
+    recover=None,
+    recover_without_frame=None,
+    freeze_tracker=None,
+    total_budget=None,
+):
     """点按标题进入，处理列车补给弹窗，等待游戏可操作。"""
+    effective_budget = float(total_budget) if total_budget is not None else max(float(timeout), 0.0)
     deadline = time.monotonic() + timeout
     cloud = None
     if getattr(getattr(controller, "game_client", None), "cloud", False) is True:
         from module.game.adb_cloud import CloudAppStartup
         cloud = CloudAppStartup(
             controller.cfg,
-            timeout,
+            max(effective_budget, 0.0),
             deadline,
             notify=getattr(controller, "report_cloud_state", None),
             rebuild_lobby=getattr(controller, "cold_restart_cloud_lobby", None),
@@ -635,93 +848,151 @@ def wait_for_game(controller, timeout, *, recover=None, recover_without_frame=No
     clone_picker_watch = _AppClonePickerWatch()
     next_enter = 0.0
     next_recovery = 0.0
-    while time.monotonic() < (cloud.deadline if cloud else deadline):
-        if cloud:
-            deadline = cloud.deadline
-        pause_ctl.checkpoint()
-        try:
-            frame = controller.capture_frame(fresh=monthly_card.seen, health_deadline=deadline)
-        except AdbError as error:
-            if not cloud or not error.frame_only:
-                raise
-            log.debug(f"ADB 云 App 取帧暂时不可用，等待新画面：{error}")
-            frame = False
-        pause_ctl.check_stop()
-        if cloud:
-            cloud.check_queue_exit(controller)
-            deadline = cloud.deadline
-        if time.monotonic() >= deadline:
-            break
-        if frame:
-            image = frame[0]
-            auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = frame
-            if monthly_card.handle(image, templates, controller, inputs, deadline):
-                enter_watch.reset()
-                render_watch.reset()
-                time.sleep(0.35)
-                continue
-            with limit_input_deadline(deadline):
-                if screen.get_current_screen(autotry=False, max_retries=1, take_screenshot=False):
-                    return screen.current_screen
-            point = None
-            now = time.monotonic()
-            if now >= next_enter:
-                point = _match(image, "click_enter", templates["click_enter"])
-                if point is None:
-                    point = _match(image, "start_game", templates["start_game"])
-                enter_watch.observe_frame(point is not None)
-            if point is not None:
-                render_watch.reset()
-                clone_picker_watch.reset()
-                if cloud:
-                    cloud.game_frame_seen()
-                    deadline = cloud.deadline
-                with limit_input_deadline(deadline):
-                    if time.monotonic() < deadline and inputs.mouse_click(*point):
-                        controller.log_info("ADB 已点按标题进入")
-                        now = time.monotonic()
-                        next_enter = now + 4
-                        enter_watch.record_tap(now, controller)
-                        if enter_watch.should_fail(now):
-                            enter_watch.log_evidence(controller, deadline)
-                            raise enter_watch.error()
-            elif cloud and cloud.handle(image, inputs):
-                render_watch.reset()
-                clone_picker_watch.reset()
-                time.sleep(0.35)
-                continue
-            elif login_prompt_watch.handle(image, now, controller, inputs, deadline):
-                enter_watch.reset()
-                render_watch.reset()
-                clone_picker_watch.reset()
-                time.sleep(0.35)
-                continue
-            else:
-                if enter_watch.taps == 0 and now >= next_enter:
-                    if not render_watch.observe(image, templates, now, controller, deadline):
-                        clone_picker_watch.observe(image, now)
-                elif enter_watch.taps > 0:
+    next_full_screen_scan = 0.0
+    active_poll_seconds = 0.0
+    grace_granted = False
+
+    while True:
+        while time.monotonic() < (cloud.deadline if cloud else deadline):
+            iter_started = time.monotonic()
+            if cloud:
+                deadline = cloud.deadline
+            pause_ctl.checkpoint()
+            try:
+                frame = controller.capture_frame(fresh=monthly_card.seen, health_deadline=deadline)
+            except AdbError as error:
+                if not cloud or not error.frame_only:
+                    raise
+                log.debug(f"ADB 云 App 取帧暂时不可用，等待新画面：{error}")
+                frame = False
+            pause_ctl.check_stop()
+            if cloud:
+                cloud.check_queue_exit(controller)
+                deadline = cloud.deadline
+            if time.monotonic() >= deadline:
+                break
+            if frame:
+                image = frame[0]
+                auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = frame
+                now = time.monotonic()
+                if _is_black_frame(image):
+                    enter_watch.observe_frame(False)
+                elif monthly_card.handle(image, templates, controller, inputs, deadline):
+                    enter_watch.reset()
                     render_watch.reset()
-                    clone_picker_watch.reset()
-                if recover is not None and max(next_enter, next_recovery) <= time.monotonic() < deadline:
+                else:
                     with limit_input_deadline(deadline):
-                        recover()
-                    next_recovery = time.monotonic() + 4
-        else:
-            if getattr(controller, "_sdk_window", False):
-                enter_watch.reset()
-                render_watch.reset()
+                        if screen.get_current_screen(
+                            autotry=False,
+                            max_retries=1,
+                            take_screenshot=False,
+                            allow_text_fallback=False,
+                            candidate_screens=("main",),
+                        ):
+                            return screen.current_screen
+                    point = None
+                    if now >= next_enter:
+                        point = _match(image, "click_enter", templates["click_enter"])
+                        if point is None:
+                            point = _match(image, "start_game", templates["start_game"])
+                        enter_watch.observe_frame(point is not None)
+                    if point is not None:
+                        render_watch.reset()
+                        clone_picker_watch.reset()
+                        if cloud:
+                            cloud.game_frame_seen()
+                            deadline = cloud.deadline
+                        with limit_input_deadline(deadline):
+                            if time.monotonic() < deadline and inputs.mouse_click(*point):
+                                controller.log_info("ADB 已点按标题进入")
+                                now = time.monotonic()
+                                next_enter = now + 4
+                                enter_watch.record_tap(now, controller)
+                                if enter_watch.should_fail(now):
+                                    enter_watch.log_evidence(controller, deadline)
+                                    raise enter_watch.error()
+                    elif cloud and cloud.handle(image, inputs):
+                        render_watch.reset()
+                        clone_picker_watch.reset()
+                    else:
+                        if now >= next_full_screen_scan:
+                            next_full_screen_scan = now + _FULL_SCREEN_SCAN_INTERVAL
+                            with limit_input_deadline(deadline):
+                                if screen.get_current_screen(
+                                    autotry=False,
+                                    max_retries=1,
+                                    take_screenshot=False,
+                                    allow_text_fallback=True,
+                                ):
+                                    return screen.current_screen
+                        if login_prompt_watch.handle(image, now, controller, inputs, deadline):
+                            enter_watch.reset()
+                            render_watch.reset()
+                            clone_picker_watch.reset()
+                        else:
+                            if enter_watch.taps == 0 and now >= next_enter:
+                                if not render_watch.observe(image, templates, now, controller, deadline):
+                                    clone_picker_watch.observe(image, now)
+                            elif enter_watch.taps > 0:
+                                render_watch.reset()
+                                clone_picker_watch.reset()
+                            if recover is not None and max(next_enter, next_recovery) <= time.monotonic() < deadline:
+                                with limit_input_deadline(deadline):
+                                    recover()
+                                next_recovery = time.monotonic() + 4
             else:
-                enter_watch.observe_frame(False)
-            if recover_without_frame is not None:
-                recover_without_frame(deadline)
-        time.sleep(0.35)
+                if getattr(controller, "_sdk_window", False):
+                    enter_watch.reset()
+                    render_watch.reset()
+                else:
+                    enter_watch.observe_frame(False)
+                if recover_without_frame is not None:
+                    recover_without_frame(deadline)
+            time.sleep(0.35)
+            active_poll_seconds += min(max(0.0, time.monotonic() - iter_started), 5.0)
+
+        pause_ctl.check_stop()
+        if freeze_tracker is not None:
+            freeze_tracker.poll_now()
+            if freeze_tracker.total_freeze_seconds >= _FREEZE_RESCUE_MIN_SECONDS:
+                rescued = _rescue_ready_screen_after_freeze(controller, cloud)
+                if rescued:
+                    log.info(f"检测到应用从后台停顿恢复，当前游戏已就绪（{rescued}），继续执行任务")
+                    return rescued
+            if (
+                not grace_granted
+                and not enter_watch.timed_out_unresponsive()
+                and not render_watch.timed_out_degraded()
+                and freeze_tracker.total_freeze_seconds >= _FREEZE_GRACE_MIN_SECONDS
+                and active_poll_seconds < _FREEZE_ACTIVE_POLL_MAX
+            ):
+                grace_granted = True
+                grace_seconds = min(_FREEZE_GRACE_SECONDS, max(30.0, effective_budget))
+                deadline = time.monotonic() + grace_seconds
+                if cloud:
+                    cloud.deadline = max(cloud.deadline, deadline)
+                log.warning(
+                    f"检测到小助手在后台停顿累计约 {freeze_tracker.total_freeze_seconds:.0f} 秒，"
+                    f"实际有效等待仅 {active_poll_seconds:.0f} 秒，已追加一次 {grace_seconds:.0f} 秒解冻恢复窗口"
+                )
+                continue
+        break
+
     if monthly_card.seen:
         raise AdbError("game_start_timeout", tr("等待列车补给弹窗关闭并返回主界面超时，请在游戏中检查领取状态"))
     if enter_watch.timed_out_unresponsive():
         raise enter_watch.error()
     if render_watch.timed_out_degraded():
         raise render_watch.error()
+    if freeze_tracker is not None and freeze_tracker.is_severe_background_freeze(effective_budget):
+        log.warning(f"ADB 启动超时归因为后台进程冻结：{freeze_tracker.summary()}")
+        raise AdbError(
+            "app_background_frozen",
+            tr("小助手在后台运行时疑似被系统省电策略冻结（累计停顿约 {seconds} 秒），导致未能在时限内完成启动。"
+               "请将小助手电池策略设为「无限制」并允许后台高耗电，或在启动游戏期间保持小助手在前台").format(
+                seconds=int(round(freeze_tracker.total_freeze_seconds))
+            ),
+        )
     if cloud:
         raise cloud.timeout_error()
     raise AdbError("game_start_timeout", tr("ADB 启动超时，请在安卓设备上检查是否需要登录或更新游戏"))

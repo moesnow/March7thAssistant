@@ -164,12 +164,22 @@ class Screen(metaclass=SingletonMeta):
             auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9, take_screenshot=False)
             time.sleep(20)
 
-    def get_current_screen(self, autotry=True, max_retries=10, *, take_screenshot=True):
+    def get_current_screen(
+        self,
+        autotry=True,
+        max_retries=10,
+        *,
+        take_screenshot=True,
+        allow_text_fallback=True,
+        candidate_screens=None,
+    ):
         """
         通过多次尝试来识别并获取当前界面。
         :param autotry: 未识别时是否重试；桌面模式同时尝试按ESC键恢复。
         :param max_retries: 最多识别次数，触屏模式每次重新截图。
         :param take_screenshot: False 时只识别调用方提供的完整帧，不额外截图或恢复。
+        :param allow_text_fallback: False 时跳过本轮文字回退 OCR，仅做模板匹配。
+        :param candidate_screens: 可选的候选界面 ID 集合；提供时仅扫描这部分界面，用于启动期轻量热路径。
         :return: 如果成功识别到界面则返回True，否则返回False。
         """
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -184,6 +194,11 @@ class Screen(metaclass=SingletonMeta):
                 return False
         auto_recover = autotry and not touch
         screen_map = self.screen_map
+        if candidate_screens is not None:
+            candidate_set = set(candidate_screens)
+            target_map = {name: definition for name, definition in screen_map.items() if name in candidate_set}
+        else:
+            target_map = screen_map
         found_event = threading.Event()
 
         def recognition_allowed():
@@ -215,8 +230,8 @@ class Screen(metaclass=SingletonMeta):
                 self.logger.debug(f"识别界面出错：{e}")
             return None
 
-        if not touch and self.current_screen is not None and self._find_screen_image(
-            screen_map[self.current_screen],
+        if not touch and self.current_screen is not None and self.current_screen in target_map and self._find_screen_image(
+            target_map[self.current_screen],
             "image_threshold",
             self.SCREEN_MATCH_THRESHOLD,
             take_screenshot=take_screenshot,
@@ -233,8 +248,8 @@ class Screen(metaclass=SingletonMeta):
                 self._reset_screen_state()
                 break
             # 缓存页面也使用本轮截图，避免额外消耗一次触屏识别预算。
-            if touch and self.current_screen is not None and self._find_screen_image(
-                screen_map[self.current_screen],
+            if touch and self.current_screen is not None and self.current_screen in target_map and self._find_screen_image(
+                target_map[self.current_screen],
                 "image_threshold",
                 self.SCREEN_MATCH_THRESHOLD,
                 take_screenshot=False,
@@ -248,10 +263,10 @@ class Screen(metaclass=SingletonMeta):
 
             import psutil
             mem = psutil.virtual_memory()
-            if mem.available > 2 * 1024**3:
-                executor = ThreadPoolExecutor(max_workers=min(len(screen_map), os.cpu_count() or 4, 8))
+            if len(target_map) > 1 and mem.available > 2 * 1024**3:
+                executor = ThreadPoolExecutor(max_workers=min(len(target_map), os.cpu_count() or 4, 8))
                 try:
-                    futures = [executor.submit(find_screen, name, screen) for name, screen in screen_map.items()]
+                    futures = [executor.submit(find_screen, name, screen) for name, screen in target_map.items()]
                     for future in as_completed(futures):
                         if future.result() is not None:
                             break
@@ -259,7 +274,7 @@ class Screen(metaclass=SingletonMeta):
                     # 后续导航会替换 auto.screenshot；等待已开始的识别结束，避免它们读到下一步的局部截图。
                     executor.shutdown(wait=True, cancel_futures=True)
             else:
-                for name, screen in screen_map.items():
+                for name, screen in target_map.items():
                     find_screen(name, screen)
                     if self.current_screen:
                         break
@@ -270,17 +285,19 @@ class Screen(metaclass=SingletonMeta):
             if self.current_screen:
                 return True
 
-            # 图像匹配可能并发执行，OCR 回退统一在当前线程读取这一帧。
-            for screen_name, definition in screen_map.items():
-                if not recognition_allowed():
-                    self._reset_screen_state()
-                    return False
-                if self._matches_text_fallback(definition):
+            if allow_text_fallback:
+                # 图像匹配可能并发执行，OCR 回退统一在当前线程读取这一帧，并按区域复用同帧 OCR 结果。
+                ocr_cache = {}
+                for screen_name, definition in target_map.items():
                     if not recognition_allowed():
                         self._reset_screen_state()
                         return False
-                    self.current_screen = screen_name
-                    return True
+                    if self._matches_text_fallback(definition, ocr_cache=ocr_cache):
+                        if not recognition_allowed():
+                            self._reset_screen_state()
+                            return False
+                        self.current_screen = screen_name
+                        return True
 
             if not recognition_allowed():
                 self._reset_screen_state()
@@ -464,7 +481,7 @@ class Screen(metaclass=SingletonMeta):
             return False
         return auto.mouse_click(*point)
 
-    def _matches_text_fallback(self, definition):
+    def _matches_text_fallback(self, definition, *, ocr_cache=None):
         regions = definition.get("text_fallback")
         if not regions:
             return False
@@ -474,9 +491,18 @@ class Screen(metaclass=SingletonMeta):
 
         try:
             for region in regions:
-                pixels = np.asarray(frame.crop(tuple(region["crop"])))
-                lines = ocr.recognize_multi_lines(pixels) or ()
-                pause_ctl.check_stop()
+                crop_key = tuple(region["crop"])
+                if ocr_cache is not None and crop_key in ocr_cache:
+                    lines = ocr_cache[crop_key]
+                else:
+                    pixels = np.asarray(frame.crop(crop_key))
+                    if pixels.size == 0 or int(pixels.max()) <= 16:
+                        lines = ()
+                    else:
+                        lines = ocr.recognize_multi_lines(pixels) or ()
+                        pause_ctl.check_stop()
+                    if ocr_cache is not None:
+                        ocr_cache[crop_key] = lines
                 if "instance_types" in region:
                     # 与副本入口使用同一份名称目录；赤萼页面显示花蕾名，其他类型显示副本名。
                     catalog = get_raw_instance_names()

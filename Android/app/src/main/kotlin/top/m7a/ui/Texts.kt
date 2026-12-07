@@ -298,6 +298,7 @@ internal fun errorInfo(
     "game_stuck_off_display" -> ErrorInfo(R.string.error_game_stuck_off_display_title, R.string.error_game_stuck_off_display_advice, ErrorFix.LOGS)
     "login_network_error" -> ErrorInfo(R.string.error_login_network_title, R.string.error_login_network_advice, ErrorFix.LOGS)
     "app_clone_picker" -> ErrorInfo(R.string.error_app_clone_picker_title, R.string.error_app_clone_picker_advice, ErrorFix.NONE)
+    "app_background_frozen" -> ErrorInfo(R.string.error_app_background_frozen_title, R.string.error_app_background_frozen_advice, ErrorFix.APP_SETTINGS)
     "game_start_timeout" -> ErrorInfo(
         R.string.error_game_start_timeout_title, R.string.error_game_start_timeout_advice, ErrorFix.LOGS,
         additionalAdvice = when {

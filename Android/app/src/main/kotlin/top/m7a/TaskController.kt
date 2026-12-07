@@ -1,5 +1,6 @@
 package top.m7a
 
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
@@ -138,6 +139,7 @@ class TaskController private constructor(private val context: Context) {
     // 可见状态与日志共用锁，任务开始时也读取同一份状态。
     private var appVisible = false
     private var backgroundSince: Long? = null
+    private var lastReturnedForegroundAt: Long? = null
     // 偏好键与早期版本不同名，旧键留在文件里也不会被读到。
     private val stateData = MutableStateFlow(
         TaskState(
@@ -209,6 +211,9 @@ class TaskController private constructor(private val context: Context) {
             if (appVisible == visible) return
             val backgroundMs = if (visible) backgroundSince?.let { (elapsed - it).coerceAtLeast(0) } else null
             appVisible = visible
+            if (visible && backgroundSince != null) {
+                lastReturnedForegroundAt = elapsed
+            }
             backgroundSince = if (visible) null else elapsed
             // 空闲时只更新可见状态，避免把打开历史日志的动作写进上一轮报告。
             if (active?.record == null || !state.value.busy) return
@@ -652,6 +657,15 @@ class TaskController private constructor(private val context: Context) {
                 synchronized(logLock) {
                     appLog(LogLevel.INFO, "任务开始时应用在${if (appVisible) "前台" else "后台"}")
                 }
+                val power = runCatching { context.getSystemService(PowerManager::class.java) }.getOrNull()
+                val activities = runCatching { context.getSystemService(ActivityManager::class.java) }.getOrNull()
+                val ignoringBattery = runCatching { power?.isIgnoringBatteryOptimizations(context.packageName) }.getOrNull()
+                val backgroundRestricted = runCatching { activities?.isBackgroundRestricted }.getOrNull()
+                val powerSave = runCatching { power?.isPowerSaveMode }.getOrNull()
+                appLog(
+                    LogLevel.DEBUG,
+                    "启动电池与后台环境：ignore_battery_optimizations=$ignoringBattery, background_restricted=$backgroundRestricted, power_save_mode=$powerSave",
+                )
                 appLog(LogLevel.DEBUG, context.lastProcessExitDescription())
                 val markerStream = marker.startWrite()
                 try {
@@ -729,6 +743,13 @@ class TaskController private constructor(private val context: Context) {
 
         // 以下方法由同一工作线程上的 Python 调用。
         fun isCancelled(): Boolean = cancelled.get()
+
+        /** 当前在后台，或刚在 10 秒内从后台返回前台时返回 true，用于识别解冻瞬间的后台冻结事件。 */
+        fun wasInBackgroundRecently(): Boolean = synchronized(logLock) {
+            if (!appVisible) return@synchronized true
+            val returned = lastReturnedForegroundAt ?: return@synchronized false
+            (SystemClock.elapsedRealtime() - returned) in 0L..10_000L
+        }
 
         private fun observeStage(stage: UsageStage) {
             usageStage = stage
