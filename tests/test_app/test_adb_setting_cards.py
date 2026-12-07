@@ -139,10 +139,10 @@ def test_list_failure_shows_message_and_guide(qtbot, config, adb):
     wait_idle(qtbot, card)
     assert card.messageRow.message.text() == "未找到 adb"
     assert card.messageRow.guide.text() == service.error_guide("adb_not_found")
-    assert hasattr(card.messageRow, "downloadButton") == (sys.platform == "win32")
+    assert hasattr(card.messageRow, "downloadButton") == service.supports_adb_download()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows 提供下载 adb 的按钮")
+@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="Windows 和 macOS 提供下载 adb 的按钮")
 def test_device_card_downloads_off_thread_and_refreshes(qtbot, config, adb, monkeypatch):
     from app.card.adb_setting_cards import AdbDeviceCard
     from app.tools import adb_service as service
@@ -175,7 +175,7 @@ def test_device_card_downloads_off_thread_and_refreshes(qtbot, config, adb, monk
     assert config.writes == []
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows 提供下载 adb 的按钮")
+@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="Windows 和 macOS 提供下载 adb 的按钮")
 def test_download_failure_can_retry(qtbot, config, adb, monkeypatch):
     from app.card.adb_setting_cards import AdbDeviceCard
     from app.tools import adb_service as service

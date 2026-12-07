@@ -113,16 +113,35 @@ class AdbEnvironment:
         return AdbTouchInjectionStatus(allowed, security_enabled)
 
 
+_MACOS_HOMEBREW_CANDIDATES = (
+    Path("/opt/homebrew/bin/adb"),
+    Path("/usr/local/bin/adb"),
+)
+
+
+def _adb_executable_name() -> str:
+    return "adb.exe" if sys.platform == "win32" else "adb"
+
+
+def _is_adb_executable(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    return sys.platform == "win32" or os.access(path, os.X_OK)
+
+
 def managed_adb_directory() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "March7thAssistant" / "PlatformTools"
     base = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
     return Path(base) / "March7thAssistant" / "PlatformTools"
 
 
 def find_managed_adb() -> Path | None:
     """查找校验后安装的 adb。临时下载目录不会被选中。"""
+    executable = _adb_executable_name()
     for directory in sorted(managed_adb_directory().glob("platform-tools-*"), reverse=True):
-        path = directory / "adb.exe"
-        if path.is_file():
+        path = directory / executable
+        if _is_adb_executable(path):
             return path.resolve()
     return None
 
@@ -133,12 +152,12 @@ def resolve_adb_path(adb_path=None) -> Path:
         configured = Path(adb_path).expanduser().resolve()
         if configured.is_file():
             return configured
-    # Windows 上手动路径失效时，可以继续使用本机的其他 adb。
-    if configured is not None and os.name != "nt":
+    # Windows / macOS 上手动路径失效时，可以继续使用本机的其他 adb。
+    if configured is not None and sys.platform not in ("win32", "darwin"):
         raise AdbError("adb_not_found", tr("配置的 adb_path 不存在：{path}").format(path=configured))
     if executable := shutil.which("adb"):
         return Path(executable).resolve()
-    if os.name == "nt":
+    if sys.platform == "win32":
         candidates = (
             "Netease/MuMuPlayerGlobal-12.0/shell/adb.exe",
             "Netease/MuMuPlayer-12.0/shell/adb.exe",
@@ -161,6 +180,21 @@ def resolve_adb_path(adb_path=None) -> Path:
         for root in filter(None, sdk_roots):
             path = Path(root) / "platform-tools" / "adb.exe"
             if path.is_file():
+                return path.resolve()
+        if path := find_managed_adb():
+            return path
+    elif sys.platform == "darwin":
+        for path in _MACOS_HOMEBREW_CANDIDATES:
+            if _is_adb_executable(path):
+                return path.resolve()
+        sdk_roots = [
+            os.environ.get("ANDROID_HOME"),
+            os.environ.get("ANDROID_SDK_ROOT"),
+            Path.home() / "Library" / "Android" / "sdk",
+        ]
+        for root in filter(None, sdk_roots):
+            path = Path(root).expanduser() / "platform-tools" / "adb"
+            if _is_adb_executable(path):
                 return path.resolve()
         if path := find_managed_adb():
             return path
