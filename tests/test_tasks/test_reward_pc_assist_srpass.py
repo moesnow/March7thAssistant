@@ -1,3 +1,4 @@
+import itertools
 from unittest.mock import Mock
 
 import pytest
@@ -96,19 +97,37 @@ def test_pc_assist_reports_no_gift_without_claiming(monkeypatch):
 
 
 def test_pc_assist_closes_the_support_panel_with_esc_when_there_is_no_close_button(monkeypatch):
-    """「支援奖励」面板没有 ✕，关闭失败时要按 ESC 收起。"""
+    """「支援奖励」面板没有 ✕，关闭失败时要按 ESC 收起并确认回到漫游签证页。"""
     auto = Mock(find_element=Mock(return_value=BUTTON))
     confirm, close = Mock(), Mock(return_value=False)
-    sleep = Mock()
+    check = Mock(return_value=True)
     monkeypatch.setattr(assist, "auto", auto)
     monkeypatch.setattr(assist, "confirm_item_reward", confirm)
     monkeypatch.setattr(assist, "close_item_reward", close)
-    monkeypatch.setattr(assist.time, "sleep", sleep)
+    monkeypatch.setattr(assist.screen, "check_screen", check)
 
     assert assist.Assist("支援礼盒", True, "visa").run()
 
     auto.press_key.assert_called_once_with("esc")
-    sleep.assert_called_once()
+    check.assert_called_once_with("visa")
+
+
+def test_pc_assist_raises_when_the_support_panel_stays_open(monkeypatch):
+    """ESC 没把面板收起来时不能把任务记成完成。"""
+    auto = Mock(find_element=Mock(return_value=BUTTON))
+    auto.press_key.return_value = False
+    monkeypatch.setattr(assist, "auto", auto)
+    monkeypatch.setattr(assist, "confirm_item_reward", Mock())
+    monkeypatch.setattr(assist, "close_item_reward", Mock(return_value=False))
+    monkeypatch.setattr(assist.screen, "check_screen", Mock(return_value=False))
+    ticks = itertools.count(step=10)
+    monkeypatch.setattr(assist.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(assist.time, "sleep", Mock())
+
+    with pytest.raises(assist.RewardError, match="支援奖励面板未能关闭"):
+        assist.Assist("支援礼盒", True, "visa").run()
+
+    assert auto.press_key.call_count == 2
 
 
 def test_receipt_confirmation_accepts_the_support_reward_title(monkeypatch):

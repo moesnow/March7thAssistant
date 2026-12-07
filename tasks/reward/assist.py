@@ -2,6 +2,7 @@ import time
 
 from module.automation import auto
 from module.logger import log
+from module.screen import screen
 from .receipt import RewardError, close_item_reward, confirm_item_reward
 from .rewardtemplate import RewardTemplate
 
@@ -32,10 +33,21 @@ class Assist(RewardTemplate):
             raise RewardError("支援礼盒无法点击")
         confirm_item_reward("支援礼盒", titles=REWARD_TITLES)
         if not close_item_reward(warn=False):
-            # 「支援奖励」面板没有关闭按钮，按 ESC 收起后回到漫游签证页。
-            auto.press_key("esc")
-            time.sleep(0.6)
+            self.close_support_panel()
         return True
+
+    @staticmethod
+    def close_support_panel():
+        """「支援奖励」面板没有关闭按钮：按 ESC 收起，并确认已回到漫游签证页。"""
+        for attempt in range(2):
+            if not auto.press_key("esc"):
+                log.warning(f"收起支援奖励面板的 ESC 未派发（{attempt + 1}/2）")
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                if screen.check_screen("visa"):
+                    return
+                time.sleep(0.5)
+        raise RewardError("支援奖励面板未能关闭")
 
     @staticmethod
     def find_gift():
