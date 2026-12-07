@@ -589,7 +589,14 @@ def test_headless_desktop_extra_is_skipped_in_full_run(monkeypatch):
 def test_visible_support_gift_is_used_with_unreadable_title(monkeypatch, touch):
     popup = daily.REWARD_POPUP if touch else "获得物品"
     gift = "./assets/images/share/reward/assist/gift.png"
-    auto = Mock(find_element=Mock(side_effect=lambda target, *_args, **_kwargs: BUTTON if target in (gift, popup) else None))
+
+    def find(target, *_args, **_kwargs):
+        # 支援礼盒的到账标题按 tuple 传入（支援奖励/获得物品），接受其中任意一个。
+        if isinstance(target, tuple):
+            return BUTTON if popup in target else None
+        return BUTTON if target in (gift, popup) else None
+
+    auto = Mock(find_element=Mock(side_effect=find))
     if touch:
         monkeypatch.setattr(rewards, "auto", auto)
         monkeypatch.setattr(rewards, "screen", Mock())

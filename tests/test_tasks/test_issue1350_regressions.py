@@ -226,7 +226,7 @@ def test_reward_receipt_can_see_the_full_title(monkeypatch):
     find = Mock(side_effect=lambda target, kind, **kwargs: _receipt_title_fits(kwargs["crop"]))
     monkeypatch.setattr(receipt, "auto", SimpleNamespace(find_element=find))
     receipt.confirm_item_reward("委托奖励")
-    assert find.call_args.args == ("获得物品", "text")
+    assert find.call_args.args == (("获得物品",), "text")
 
 
 @pytest.mark.parametrize("dropped_dismissal,late_receipt,receipt_delay,return_delay,return_screen", [
