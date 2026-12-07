@@ -175,7 +175,7 @@ license: GPL-3.0
 3. 完整输出在 `runs_dir` 的 `<运行编号>.log`，当天全部日志在 `logs_dir` 的 `<日期>.log`（含图形界面启动的任务）。
 4. 对照 `assets/docs/FAQ.md` 与 [排查说明](references/troubleshooting.md)。确认原因、修正配置后再重跑；不确定时把证据和推测分开告诉用户。
 5. 用手机或模拟器（「设置 → 运行方式」选了「安卓设备」）时，先看排查说明的 [安卓设备（ADB）](references/troubleshooting.md#安卓设备adb) 一节，Windows 和 macOS 相同。
-6. 自己解决不了、需要开发者看时，**先征得用户同意**，再运行 `.\m7a.exe --report <运行编号> --json`：会上传这次运行的日志、电脑信息和出错截图（已在本机脱敏）。用户不想发截图就加 `--report-no-frames`，用户想补充的情况用 `--report-note "..."` 传。把返回的 `code`（诊断编号）告诉用户，请用户带着编号去 QQ 群或 GitHub Issues 提问。`already: true` 表示这次运行之前上报过，`code` 是当时的编号。`ok: false` 时看 `error`：`network` 检查网络，`limit` 等 `retry_after` 秒后再试，`running` 等运行结束，`missing` 核对运行编号，`clock` 请用户打开系统的自动设置时间；其他情况请用户在图形界面「设置 → 数据与备份」导出排查包发到群里。
+6. 自己解决不了、需要开发者看时，**先征得用户同意**，再运行 `.\m7a.exe --report <运行编号> --json`：会上传这次运行的日志、电脑信息和出错截图（已在本机脱敏）。用户不想发截图就加 `--report-no-frames`，用户想补充的情况用 `--report-note "..."` 传。把返回的 `code`（诊断编号）告诉用户，说明如需反馈带上这个编号即可，不要主动指定去哪里反馈。`already: true` 表示这次运行之前上报过，`code` 是当时的编号。`ok: false` 时看 `error`：`network` 检查网络，`limit` 等 `retry_after` 秒后再试，`running` 等运行结束，`missing` 核对运行编号，`clock` 请用户打开系统的自动设置时间；其他情况请用户在图形界面「设置 → 数据与备份」导出排查包，上传到 GitHub Issues。
 
 ## 8. 更新与其他
 
