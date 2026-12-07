@@ -9,6 +9,8 @@ import shutil
 import tempfile
 from urllib.parse import quote
 import zipfile
+from dataclasses import dataclass
+from typing import Callable
 
 from ruamel.yaml import YAML, YAMLError
 
@@ -385,7 +387,29 @@ def _scrub_values(value, scrub):
     return value
 
 
-def _run_sources(directory, values):
+def _rotation_rows(record):
+    rotation = record.get("rotation") if record else None
+    rows = rotation.get("accounts") if isinstance(rotation, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def _failed_rotation_child(parent_id, parent, read_record):
+    """按父记录的执行顺序选择失败子任务，并校验反向关联。"""
+    for row in reversed(_rotation_rows(parent)):
+        outcome = row.get("status")
+        if outcome not in ("failed", "partial", "timeout", "running"):
+            continue
+        child_id = row.get("run_id")
+        child = read_record(child_id)
+        if not child or child.get("parent_run_id") != parent_id:
+            continue
+        if outcome == "running" and child.get("status") != runs.STATUS_FAILED:
+            continue
+        return child_id, child
+    return None
+
+
+def _run_sources(directory, values, *, run_id=None):
     """按任务编号选取日志，绝不跟随记录里的 log_file 或 control_file。"""
     if linked(directory.parent) or linked(directory):
         raise ValueError(tr("运行日志路径是链接"))
@@ -400,10 +424,14 @@ def _run_sources(directory, values):
             records[rid] = record if record and record.get("run_id", rid) == rid else None
         return records[rid]
 
-    def rotation_rows(record):
-        rotation = record.get("rotation") if record else None
-        rows = rotation.get("accounts") if isinstance(rotation, dict) else None
-        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    if run_id is not None:
+        record = read_record(run_id)
+        reports = {run_id: record} if record else {}
+        if record and (child := _failed_rotation_child(run_id, record, read_record)):
+            reports[child[0]] = child[1]
+        for record in reports.values():
+            _collect_identities(record, values)
+        return [directory / f"{rid}.log" for rid in reports], reports
 
     logs = {p.stem: p for p in directory.glob("*.log") if runs.is_valid_run_id(p.stem) and p.is_file()}
     sources, reports = {}, {}
@@ -434,27 +462,16 @@ def _run_sources(directory, values):
         # 双向校验后才允许关联，避免损坏的记录指向无关任务。
         parent_id = record.get("parent_run_id")
         parent = read_record(parent_id)
-        parent_row = next((row for row in rotation_rows(parent) if row.get("run_id") == rid), None)
+        parent_row = next((row for row in _rotation_rows(parent) if row.get("run_id") == rid), None)
         if parent_row is None:
             parent_id, parent = rid, record
         elif parent_row.get("status") in ("stopped", "skipped", "success"):
             # 用户在结束前手动跳过或停止时，子进程可能已经写下了失败状态。
             continue
         reports[parent_id] = parent
-        for row in reversed(rotation_rows(parent)):
-            outcome = row.get("status")
-            if outcome not in ("failed", "partial", "timeout", "running"):
-                continue
-            child_id = row.get("run_id")
-            child = read_record(child_id)
-            if not child or child.get("parent_run_id") != parent_id:
-                continue
-            # 父进程负责判定超时或崩溃。收到超时停止指令的子任务可能已是 stopped，
-            # 崩溃时也可能停留在 running。保留原始状态，以便和父摘要对照。
-            if outcome == "running" and child.get("status") != runs.STATUS_FAILED:
-                continue
-            rid, record = child_id, child
-            break
+        # 父进程判定的超时、崩溃可能对应仍为 running 或已经 stopped 的子记录。
+        if child := _failed_rotation_child(parent_id, parent, read_record):
+            rid, record = child
         reports[rid] = record
         if rid in logs:
             sources[rid] = logs[rid]
@@ -632,9 +649,19 @@ def _stage_failure(rid, record, current, stage, items, scrub):
     items[report.name] = report
 
 
-def diagnostics(destination):
+@dataclass
+class DiagnosticContext:
+    current: paths.Layout
+    settings: dict
+    scrub: Callable[[str], str]
+    summary: list
+    sources: list
+    reports: dict
+
+
+def diagnostic_context(*, run_id=None):
+    """排查包与问题上报共用配置、历史身份及逐行脱敏规则。"""
     current = paths.layout()
-    destination = _safe_output(current, destination)
     config_file = current.path(paths.CONFIG)
     try:
         config = YAML(typ="safe").load(config_file) if config_file.is_file() and not linked(config_file) else {}
@@ -645,7 +672,7 @@ def diagnostics(destination):
         config = {"config_unreadable": True}
     values = set()
     logs_dir = current.path(paths.LOGS)
-    sources, reports = _run_sources(logs_dir / "runs", values)
+    sources, reports = _run_sources(logs_dir / "runs", values, run_id=run_id)
     from module.accounts.store import AccountStore
     store = AccountStore(current.path("accounts"), storage=current.storage)
     summary = []
@@ -671,6 +698,16 @@ def diagnostics(destination):
         return scrub_text(_PRIVATE.sub(_MASK, text))
 
     clean = _scrub_values(clean, scrub)
+    return DiagnosticContext(current, clean, scrub, summary, sources, reports)
+
+
+def diagnostics(destination):
+    current = paths.layout()
+    destination = _safe_output(current, destination)
+    context = diagnostic_context()
+    clean, scrub, summary = context.settings, context.scrub, context.summary
+    sources, reports = context.sources, context.reports
+    logs_dir = current.path(paths.LOGS)
     with tempfile.TemporaryDirectory(dir=current.storage if current.storage.is_dir() else None) as temp:
         stage = Path(temp)
         output = io.StringIO()
