@@ -227,7 +227,7 @@ def test_registry_doc_links_and_canonical_button_labels(lang):
     paths = [s for name in ("Tutorial", "Reference") for b in walk_blocks(load_document(name, lang).blocks)
              for s in block_spans(b) if isinstance(s, SettingPath)]
     if lang in ("zh_CN", "zh_TW"):
-        assert len(paths) == 29
+        assert len(paths) == 30
         assert {"category:run_mode", "setting:game_path", "setting:refresh_hour",
                 "run:schedule", "setting:setup_wizard"} <= {s.target for s in paths}
     for s in paths:

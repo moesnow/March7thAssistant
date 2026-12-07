@@ -57,6 +57,7 @@ scheduled_tasks:
 ## 日常、周常与外部工具
 
 - 在桌面端打开「任务 → 每日实训」「任务 → 领取奖励」或「任务 → 活动」调整开关。配置文件中对应「日常任务设置」「奖励领取设置」「活动设置」几段（`daily_*`、`reward_*`、`activity_*`）。
+- 历战余响：开关 `echo_of_war_enable`，从周几开始打 `echo_of_war_start_day_of_week`；打哪一个是 `instance_names` 里的 `历战余响`，桌面端在「任务 → 历战余响 → 打哪个」。
 - 差分宇宙 `weekly_divergent_*` / `divergent_*`，货币战争 `currencywars_*`，模拟宇宙 `universe_*`，锄大地 `fight_*`。
   模拟宇宙与锄大地调用外部开源工具，首次使用可能需要在图形界面中下载或更新。
 
