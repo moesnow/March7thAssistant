@@ -162,8 +162,13 @@ def test_saved_nonterminal_error_is_registered_to_its_run_and_step(root, monkeyp
     from utils.screenshot_util import save_error_screenshot
 
     monkeypatch.setattr(platform, "get_control_backend", lambda cfg: "local")
+    from module.automation.screenshot import Screenshot
+
+    monkeypatch.setattr(Screenshot, "get_window", lambda title: True)
+    image = Image.new("RGB", (640, 360), "white")
+    image.putpixel((320, 175), (20, 30, 40))
     monkeypatch.setattr(automation, "auto", SimpleNamespace(
-        input_handler=None, take_screenshot=lambda: None, screenshot=Image.new("RGB", (640, 360), "white")))
+        window_title="test", input_handler=None, take_screenshot=lambda: None, screenshot=image))
     session = runs.RunSession.begin(run_id=RID, task="main", capture=False)
     session.update_record(current_step="weekly_currencywars")
     path = save_error_screenshot(Mock())
@@ -296,10 +301,63 @@ def test_old_failure_uses_only_an_unambiguous_save_message_from_its_log(root):
         assert RID + ".png" not in export(root)
 
 
-def test_recovered_step_does_not_contribute_screenshot_to_later_failure(root):
+def test_recovered_step_does_not_contribute_screenshot_to_later_failure(root, monkeypatch):
+    from utils import screenshot_util
+
+    monkeypatch.setattr(screenshot_util, "save_error_screenshot", Mock(return_value=None))
     session = runs.RunSession.begin(run_id=RID, task="main", capture=False)
     runs.observe_step("daily", lambda: runs.register_failure_screenshot(shot(root)))()
     assert runs.observe_step("power", lambda: False)() is False
     session.finish(runs.EXIT_FAILED)
     assert not runs.load_run(RID)["screenshot"]
     assert RID + ".png" not in export(root)
+
+
+def test_frames_are_exported_redacted_and_share_the_latest_screenshot(root):
+    first, second, latest = (shot(root, f"error_frame-{i}.png") for i in range(3))
+    run(root, screenshot=latest, screenshot_step="power", account={"name": "former-user"}, frames=[
+        {"file": first, "step": "daily", "time": "2026-12-06T12:00:00+08:00", "kind": "step",
+         "error": "识别失败 former-user UID 123456789", "private": "private-field"},
+        {"file": second, "step": None, "time": "2026-12-06T12:01:00+08:00", "kind": "task", "error": "待核对"},
+        {"file": latest, "step": "power", "time": "2026-12-06T12:02:00+08:00", "kind": "exception", "error": "超时"},
+    ])
+    items = export(root)
+    frames = json.loads(items[RID + ".json"])["frames"]
+    assert [frame["screenshot"] for frame in frames] == [RID + ".frame-1.png", RID + ".frame-2.png", RID + ".png"]
+    assert RID + ".frame-3.png" not in items
+    assert all(frame["screenshot_status"] in ("masked", "pixelated") for frame in frames)
+    assert frames[0]["step"] == "daily" and frames[1]["step"] is None
+    assert "former-user" not in frames[0]["error"] and "123456789" not in frames[0]["error"]
+    assert all("file" not in frame and "private" not in frame for frame in frames)
+    assert first.encode() not in items[RID + ".json"]
+    assert len([name for name in items if name.endswith(".png")]) == 3
+
+
+def test_last_failed_round_frames_are_exported_and_missing_images_are_described(root):
+    first, latest = (shot(root, f"error_loop-{i}.png") for i in range(2))
+    run(root, status="running", frames=[], last_failed_round={"error": "识别失败", "screenshot": latest, "frames": [
+        {"file": first, "step": "daily", "time": "2026-12-06T12:00:00+08:00", "error": "账号登录失败", "kind": "step"},
+        {"file": latest, "step": "power", "time": "2026-12-06T12:01:00+08:00", "error": "超时", "kind": "recovery"},
+        {"file": "../outside.png", "step": None, "time": "2026-12-06T12:02:00+08:00", "error": "无图", "kind": "task"},
+    ]})
+    items = export(root)
+    last = json.loads(items[RID + ".json"])["last_failed_round"]
+    first_frame, latest_frame, missing = last["frames"]
+    assert first_frame["screenshot"] == RID + ".last-failed-round.frame-1.png"
+    assert first_frame["screenshot_status"] == "pixelated"
+    assert latest_frame["screenshot"] == last["screenshot"] == RID + ".last-failed-round.png"
+    assert missing["screenshot"] is None and missing["screenshot_status"] == "unavailable"
+    assert len([name for name in items if name.endswith(".png")]) == 2
+
+
+def test_latest_frames_login_error_controls_redaction_of_shared_image(root):
+    path = shot(root)
+    run(root, screenshot=path, error="本次运行失败", frames=[
+        {"file": path, "step": "daily", "time": "2026-12-06T12:00:00+08:00",
+         "kind": "step", "error": "账号登录失败"},
+    ])
+    items = export(root)
+    report = json.loads(items[RID + ".json"])
+    assert report["screenshot_status"] == "pixelated"
+    assert report["frames"][0]["screenshot"] == report["screenshot"]
+    assert report["frames"][0]["screenshot_status"] == "pixelated"

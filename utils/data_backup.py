@@ -305,7 +305,8 @@ _SAVED_SCREENSHOT = re.compile(
     r"错误截图已保存[:：]\s*((?:.+[\\/])?error_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.png)\s*$")
 _TASK_IDS = set(AVAILABLE_TASKS) | set(CLI_ONLY_TASKS) | set(STEP_NAMES) | {"workflow"}
 _ENUMS = {
-    **dict.fromkeys(("id", "task", "current_step", "retry_step", "screenshot_step"), _TASK_IDS),
+    **dict.fromkeys(("id", "task", "current_step", "retry_step", "screenshot_step", "step"), _TASK_IDS),
+    "kind": {"step", "exception", "recovery", "task"},
     "status": {"running", "waiting", "success", "failed", "partial", "skipped", "stopped", "interrupted",
                "timeout", "blocked", "aborted"},
     "reason": set(ACCOUNT_REASONS) | {"invalid_game_connection", "unsupported_backend", "data_busy",
@@ -520,6 +521,11 @@ def _failure_report(record, scrub):
                 result[key] = value
         return result
 
+    def frames(row, report):
+        if isinstance(row.get("frames"), list):
+            report["frames"] = [select(frame, ("step", "time", "error", "kind"))
+                                for frame in row["frames"] if isinstance(frame, dict)]
+
     report = select(record, ("schema", "status", "task", "invoker", "trigger", "version", "phase",
                              "started_at", "ended_at", "exit_code", "reason", "error", "current_step",
                              "retry_step", "parent_run_id", "lock", "login_required", "screenshot_step"))
@@ -527,6 +533,8 @@ def _failure_report(record, scrub):
         report["plan"] = [key for key in record["plan"] if isinstance(key, str) and key in _TASK_IDS]
     if isinstance(record.get("last_failed_round"), dict):
         report["last_failed_round"] = select(record["last_failed_round"], ("reason", "error", "screenshot_step"))
+        frames(record["last_failed_round"], report["last_failed_round"])
+    frames(record, report)
     if isinstance(record.get("steps"), list):
         report["steps"] = [select(step, ("id", "status", "seconds", "ended_at", "reason", "error"))
                            for step in record["steps"] if isinstance(step, dict)]
@@ -573,27 +581,52 @@ def _stage_failure(rid, record, current, stage, items, scrub):
     failure = _failure_report(record, scrub)
     failure["run_id"] = rid
     failure["log_file"] = f"{rid}.log" if f"{rid}.log" in items else None
+    exported = {}
 
     def attach(row, report, filename):
         report["screenshot"] = None
         if not row.get("screenshot"):
+            return
+        raw_path = row["screenshot"]
+        if isinstance(raw_path, str) and raw_path in exported:
+            report["screenshot"], report["screenshot_status"] = exported[raw_path]
             return
         from utils.diagnostic_screenshot import export_screenshot
 
         image = stage / filename
         directory = current.path(paths.LOGS) / paths.SCREENSHOTS
         legacy = current.install / paths.LOGS / paths.SCREENSHOTS
+        context = dict(row)
+        frames = row.get("frames")
+        for frame in frames if isinstance(frames, list) else ():
+            if isinstance(frame, dict) and frame.get("file") == raw_path:
+                context["error"] = f"{row.get('error') or ''}\n{frame.get('error') or ''}"
+                context["screenshot_step"] = frame.get("step") or row.get("screenshot_step")
         report["screenshot_status"] = export_screenshot(
-            directory, row["screenshot"], image, scrub, record=row, legacy_directory=legacy)
+            directory, row["screenshot"], image, scrub, record=context, legacy_directory=legacy)
         if report["screenshot_status"] in ("masked", "pixelated"):
             items[image.name] = image
             report["screenshot"] = image.name
+        if isinstance(raw_path, str):
+            exported[raw_path] = report["screenshot"], report["screenshot_status"]
+
+    def attach_frames(row, report, prefix):
+        frames = row.get("frames")
+        if not isinstance(frames, list):
+            return
+        for index, (frame, clean) in enumerate(zip((f for f in frames if isinstance(f, dict)), report["frames"]), 1):
+            clean["screenshot_status"] = "unavailable"
+            context = dict(row, screenshot=frame.get("file"), screenshot_step=frame.get("step"),
+                           error=frame.get("error") or row.get("error"))
+            attach(context, clean, f"{prefix}.frame-{index}.png")
 
     failure["screenshot"] = None
     if record.get("status") == runs.STATUS_FAILED:
         attach(record, failure, f"{rid}.png")
+    attach_frames(record, failure, rid)
     if "last_failed_round" in failure:
         attach(record["last_failed_round"], failure["last_failed_round"], f"{rid}.last-failed-round.png")
+        attach_frames(record["last_failed_round"], failure["last_failed_round"], f"{rid}.last-failed-round")
     report = stage / f"{rid}.json"
     report.write_text(json.dumps(failure, ensure_ascii=False, indent=2), encoding="utf-8")
     items[report.name] = report
