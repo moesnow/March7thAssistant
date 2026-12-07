@@ -3,7 +3,7 @@ import time
 from module.automation import auto
 from module.logger import log
 from module.screen import screen
-from .receipt import RewardError, close_item_reward, confirm_item_reward
+from .receipt import ITEM_POPUP, RewardError, close_item_reward, confirm_item_reward
 from .rewardtemplate import RewardTemplate
 
 
@@ -38,13 +38,15 @@ class Assist(RewardTemplate):
 
     @staticmethod
     def close_support_panel():
-        """「支援奖励」面板没有关闭按钮：按 ESC 收起，并确认已回到漫游签证页。"""
+        """「支援奖励」面板没有关闭按钮：ESC 收起后要确认标题消失且已回到漫游签证页。"""
         for attempt in range(2):
             if not auto.press_key("esc"):
                 log.warning(f"收起支援奖励面板的 ESC 未派发（{attempt + 1}/2）")
             deadline = time.monotonic() + 4
             while time.monotonic() < deadline:
-                if screen.check_screen("visa"):
+                # 覆盖层下面的漫游签证页仍然可识别，只看到背景页不能算面板已收起。
+                title_gone = not auto.find_element(REWARD_TITLES, "text", crop=ITEM_POPUP)
+                if title_gone and screen.check_screen("visa", take_screenshot=False):
                     return
                 time.sleep(0.5)
         raise RewardError("支援奖励面板未能关闭")

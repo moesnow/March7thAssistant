@@ -58,7 +58,12 @@ def test_pc_assist_reports_no_gift_without_claiming(monkeypatch):
 
 def test_pc_assist_closes_the_support_panel_with_esc_when_there_is_no_close_button(monkeypatch):
     """「支援奖励」面板没有 ✕，关闭失败时要按 ESC 收起并确认回到漫游签证页。"""
-    auto = Mock(find_element=Mock(return_value=BUTTON))
+    def find(target, *_args, **_kwargs):
+        if target == assist.GIFT:
+            return BUTTON
+        return None  # 面板标题已消失
+
+    auto = Mock(find_element=Mock(side_effect=find))
     confirm, close = Mock(), Mock(return_value=False)
     check = Mock(return_value=True)
     monkeypatch.setattr(assist, "auto", auto)
@@ -69,18 +74,20 @@ def test_pc_assist_closes_the_support_panel_with_esc_when_there_is_no_close_butt
     assert assist.Assist("支援礼盒", True, "visa").run()
 
     auto.press_key.assert_called_once_with("esc")
-    check.assert_called_once_with("visa")
+    auto.find_element.assert_any_call(assist.REWARD_TITLES, "text", crop=receipt.ITEM_POPUP)
+    check.assert_called_once_with("visa", take_screenshot=False)
 
 
 def test_pc_assist_raises_when_the_support_panel_stays_open(monkeypatch):
-    """ESC 没把面板收起来时不能把任务记成完成。"""
+    """面板标题还在时，即使背景页可识别也不能算关闭成功。"""
     auto = Mock(find_element=Mock(return_value=BUTTON))
     auto.press_key.return_value = False
+    check = Mock(return_value=True)
     monkeypatch.setattr(assist, "auto", auto)
     monkeypatch.setattr(assist, "confirm_item_reward", Mock())
     monkeypatch.setattr(assist, "close_item_reward", Mock(return_value=False))
-    monkeypatch.setattr(assist.screen, "check_screen", Mock(return_value=False))
-    ticks = itertools.count(step=10)
+    monkeypatch.setattr(assist.screen, "check_screen", check)
+    ticks = itertools.count(step=1)
     monkeypatch.setattr(assist.time, "monotonic", lambda: next(ticks))
     monkeypatch.setattr(assist.time, "sleep", Mock())
 
@@ -88,6 +95,7 @@ def test_pc_assist_raises_when_the_support_panel_stays_open(monkeypatch):
         assist.Assist("支援礼盒", True, "visa").run()
 
     assert auto.press_key.call_count == 2
+    auto.find_element.assert_any_call(assist.REWARD_TITLES, "text", crop=receipt.ITEM_POPUP)
 
 
 def test_receipt_confirmation_accepts_the_support_reward_title(monkeypatch):
