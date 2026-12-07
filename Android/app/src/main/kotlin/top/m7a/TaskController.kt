@@ -92,6 +92,10 @@ data class TaskState(
 internal fun shouldReportDeviceDiagnostic(disconnectReported: Boolean, closeFailed: Boolean, taskResult: String): Boolean =
     disconnectReported || closeFailed || taskResult == "device_asleep"
 
+/** 使用统计里的失败原因：Shizuku 中途停止导致的断开单独记成 shizuku_stopped，和连接超时分开统计。 */
+internal fun usageReason(result: String, shizukuLost: Boolean): String =
+    if (result == "disconnected" && shizukuLost) "shizuku_stopped" else result
+
 /** 授权服务已经不在了：Binder 断开，不论管理器是否还装着。 */
 internal fun shizukuGone(permission: PermissionState?): Boolean =
     permission == PermissionState.NOT_RUNNING || permission == PermissionState.NOT_INSTALLED
@@ -753,7 +757,7 @@ class TaskController private constructor(private val context: Context) {
                     }
                     usage.finishTask(
                         usageRun, outcome, if (result == taskResult) usageStage else UsageStage.CLEANUP,
-                        result, steps.firstOrNull { it.status == StepStatus.FAILED }?.step, timings,
+                        usageReason(result, shizukuLost), steps.firstOrNull { it.status == StepStatus.FAILED }?.step, timings,
                     )
                     if (cleanup.confirmed && !audioPending) marker.delete()
                 }

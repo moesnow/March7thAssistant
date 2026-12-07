@@ -26,7 +26,8 @@ private const val MAX_QUEUE = 200
 private const val BATCH_SIZE = 50
 private const val MAX_EVENT_AGE_SECONDS = 55 * 60L
 
-private val reportedErrors = setOf(
+/** 单独统计的错误码，其余记成 other。首页有专门错误卡的都要在这里，服务端 policy.py 的 ANDROID_ERROR_CODES 同步。 */
+internal val reportedErrors = setOf(
     "permission_unavailable", "game_not_installed", "keyguard_locked", "foreground_start",
     "service_busy", "service_start", "shizuku_unsupported", "root_unavailable", "protocol_mismatch", "service_version",
     "shell_context_init_failed", "display_failed", "display_exists", "no_display", "launch_failed", "game_start_timeout", "game_exited",
@@ -36,6 +37,8 @@ private val reportedErrors = setOf(
     "template_missing", "task_failed", "runtime_error", "cleanup_pending", "interrupted",
     "game_client_other", "cloud_time_exhausted", "cloud_paid_time_disabled", "cloud_time_unreadable", "cloud_queue_timeout",
     "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled", "cloud_floating_ball",
+    "game_stuck_off_display", "login_network_error", "app_clone_picker", "app_background_frozen", "game_updating",
+    "shizuku_stopped",
 )
 private val reportedTimings = setOf("ocr_init_seconds", "device_service_seconds", "game_ready_seconds")
 

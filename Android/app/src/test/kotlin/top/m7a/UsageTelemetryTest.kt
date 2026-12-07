@@ -1,9 +1,33 @@
 package top.m7a
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class UsageTelemetryTest {
+    @Test
+    fun everyErrorWithItsOwnCardIsCountedOnItsOwn() {
+        // 首页有专门错误卡的错误码都要单独统计，否则在看板上全混进 other。
+        val texts = File("src/main/kotlin/top/m7a/ui/Texts.kt").readText()
+        val body = texts.substringAfter("internal fun errorInfo(").substringBefore("internal val commonErrors")
+        val branch = Regex("""^\s+("[a-z0-9_]+"(?:,\s*"[a-z0-9_]+")*)\s*->""", RegexOption.MULTILINE)
+        val codes = branch.findAll(body)
+            .flatMap { match -> Regex("\"([a-z0-9_]+)\"").findAll(match.groupValues[1]).map { it.groupValues[1] } }
+            .toSet()
+        assertTrue("没认出错误卡：$codes", codes.size > 30 && "disconnected" in codes && "game_updating" in codes)
+        assertEquals(emptySet<String>(), codes - reportedErrors)
+    }
+
+    @Test
+    fun shizukuStoppingMidRunIsCountedApartFromOtherDisconnects() {
+        assertEquals("shizuku_stopped", usageReason("disconnected", shizukuLost = true))
+        assertEquals("disconnected", usageReason("disconnected", shizukuLost = false))
+        // 只有断开才改记，其他结果照原样统计。
+        assertEquals("game_start_timeout", usageReason("game_start_timeout", shizukuLost = true))
+        assertTrue("shizuku_stopped" in reportedErrors)
+    }
+
     @Test
     fun signatureMatchesServerCompactUtf8Payload() {
         val event = linkedMapOf(
