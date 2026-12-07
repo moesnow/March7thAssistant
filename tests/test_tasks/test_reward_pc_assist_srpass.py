@@ -1,6 +1,6 @@
 from unittest.mock import Mock
 
-from tasks.reward import srpass
+from tasks.reward import assist, srpass
 
 
 BUTTON = ((10, 20), (30, 40))
@@ -43,3 +43,51 @@ def test_pc_srpass_logs_instead_of_failing_when_there_is_nothing_to_claim(monkey
     confirm.assert_not_called()
     auto.click_element_with_pos.assert_not_called()
     info.assert_any_call("无名勋礼暂无可领取的等级奖励")
+
+
+def test_pc_assist_finds_the_gift_after_switching_to_the_character_tab(monkeypatch):
+    """礼盒搜索要带缩放范围，切到角色展示后能找到并领取。"""
+    state = {"switched": False}
+
+    def find(target, *_args, **_kwargs):
+        if target in (assist.GIFT, "支援角色"):
+            return BUTTON if state["switched"] else None
+        return None
+
+    def click(target, *_args, **_kwargs):
+        if target == "角色展示":
+            state["switched"] = True
+        return True
+
+    auto = Mock(find_element=Mock(side_effect=find), click_element=Mock(side_effect=click))
+    confirm, close, info = Mock(), Mock(), Mock()
+    monkeypatch.setattr(assist, "auto", auto)
+    monkeypatch.setattr(assist, "confirm_item_reward", confirm)
+    monkeypatch.setattr(assist, "close_item_reward", close)
+    monkeypatch.setattr(assist.log, "info", info)
+
+    assert assist.Assist("支援礼盒", True, "visa").run()
+
+    auto.click_element.assert_called_once_with("角色展示", "text", crop=assist.TAB, max_retries=3, retry_delay=0.3)
+    auto.find_element.assert_any_call(assist.GIFT, "image", 0.9, crop=assist.SUPPORT,
+                                      scale_range=assist.GIFT_SCALES, max_retries=3, retry_delay=0.3)
+    auto.click_element_with_pos.assert_called_once_with(BUTTON)
+    confirm.assert_called_once_with("支援礼盒")
+    close.assert_called_once_with()
+    info.assert_called_once_with("已领取支援礼盒")
+
+
+def test_pc_assist_reports_no_gift_without_claiming(monkeypatch):
+    """确认在支援角色栏且没有礼盒时，只记录暂无，不能点空。"""
+    auto = Mock(find_element=Mock(side_effect=lambda target, *_a, **_k: BUTTON if target == "支援角色" else None))
+    confirm, info = Mock(), Mock()
+    monkeypatch.setattr(assist, "auto", auto)
+    monkeypatch.setattr(assist, "confirm_item_reward", confirm)
+    monkeypatch.setattr(assist.log, "info", info)
+
+    assert assist.Assist("支援礼盒", True, "visa").run() is False
+
+    auto.click_element.assert_not_called()
+    auto.click_element_with_pos.assert_not_called()
+    confirm.assert_not_called()
+    info.assert_called_once_with("暂无支援礼盒")

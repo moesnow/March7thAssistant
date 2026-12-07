@@ -4,16 +4,22 @@ from .receipt import RewardError, close_item_reward, confirm_item_reward
 from .rewardtemplate import RewardTemplate
 
 
+GIFT = "./assets/images/share/reward/assist/gift.png"
+# 支援角色栏占据右侧半屏：礼盒按钮在栏内右侧，随窗口尺寸变化会上下浮动，不能只搜顶部标题带。
+SUPPORT = (0.50, 0.05, 0.50, 0.72)
+TAB = (0.38, 0.03, 0.25, 0.10)
+# 素材尺寸与游戏内实际渲染尺寸会因窗口分辨率、UI 缩放而不一致，单尺度匹配会直接漏掉礼盒。
+GIFT_SCALES = (0.7, 1.5)
+
+
 class Assist(RewardTemplate):
     def run(self):
-        header = (0.50, 0.13, 0.47, 0.12)
-        gift_image = "./assets/images/share/reward/assist/gift.png"
-        gift = auto.find_element(gift_image, "image", 0.9, crop=header)
-        if not gift and not auto.find_element("支援角色", "text", crop=header):
-            if not auto.click_element("角色展示", "text", crop=(0.38, 0.03, 0.25, 0.10), max_retries=3, retry_delay=0.3):
+        gift = self.find_gift()
+        if not gift and not auto.find_element("支援角色", "text", crop=SUPPORT):
+            if not auto.click_element("角色展示", "text", crop=TAB, max_retries=3, retry_delay=0.3):
                 raise RewardError("未找到支援角色展示页")
-            gift = auto.find_element(gift_image, "image", 0.9, crop=header, max_retries=4, retry_delay=0.3)
-            if not gift and not auto.find_element("支援角色", "text", crop=header):
+            gift = self.find_gift()
+            if not gift and not auto.find_element("支援角色", "text", crop=SUPPORT):
                 raise RewardError("未确认支援角色展示页")
         if not gift:
             log.info("暂无支援礼盒")
@@ -22,4 +28,10 @@ class Assist(RewardTemplate):
             raise RewardError("支援礼盒无法点击")
         confirm_item_reward("支援礼盒")
         close_item_reward()
+        log.info("已领取支援礼盒")
         return True
+
+    @staticmethod
+    def find_gift():
+        return auto.find_element(GIFT, "image", 0.9, crop=SUPPORT, scale_range=GIFT_SCALES,
+                                 max_retries=3, retry_delay=0.3)
