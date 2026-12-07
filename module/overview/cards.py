@@ -1,7 +1,8 @@
 from pathlib import Path
 
 from module.connection_values import build_target_supported
-from module.localization import get_current_language, tr
+from module.instance_limits import ECHO
+from module.localization import get_current_language, get_raw_instance_names, tr
 from module.settings_registry import SETTINGS
 from module.task_catalog import step_page
 from utils.tasks import TASK_NAMES
@@ -52,9 +53,16 @@ def summary(key, cfg, touch=False):
             return tr("培养目标")
         name = cfg.instance_names.get(cfg.instance_type, "")
         return tr(name) if name else tr(cfg.instance_type)
-    if key in ("echo", "relic_cleanup"):
-        day = cfg.echo_of_war_start_day_of_week if key == "echo" else cfg.weekly_relic_cleanup_day_of_week
-        return tr("周{day}起执行").format(day=day)
+    if key == "echo":
+        # 开了培养目标时按培养目标选，所选副本只是后备。
+        when = tr("周{day}起执行").format(day=cfg.echo_of_war_start_day_of_week)
+        if cfg.build_target_enable and build_target_supported(cfg, touch=touch):
+            return f"{tr('培养目标')} · {when}"
+        name = (cfg.instance_names or {}).get(ECHO)
+        chosen = name != "无" and name in get_raw_instance_names().get(ECHO, {})
+        return f"{tr(name) if chosen else tr('未选择')} · {when}"
+    if key == "relic_cleanup":
+        return tr("周{day}起执行").format(day=cfg.weekly_relic_cleanup_day_of_week)
     if key == "weekly_currencywars":
         # 显示模式和职级难度，三种快捷配置正好在这两项上各不相同。
         from module.search.setting_text import CHOICES

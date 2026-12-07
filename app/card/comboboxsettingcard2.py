@@ -5,7 +5,9 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QPushButton
 
 from module.config import cfg
-from module.localization import tr
+from module.connection_values import build_target_supported
+from module.instance_limits import ECHO
+from module.localization import get_instance_names, get_raw_instance_names, tr
 from utils.desktop import open_log_folder
 from ..tools.check_theme_change import applyTheme, current_theme_preference
 from ..components.evey_decoration import EveyControlDecoration
@@ -31,6 +33,51 @@ class ComboBoxSettingCard2(SettingCard):
 
     def _onCurrentIndexChanged(self, index: int):
         cfg.set_value(self.configname, self.comboBox.itemData(index))
+
+
+class ComboBoxSettingCardEchoInstance(SettingCard):
+    """历战余响打哪一个。只改 instance_names 里历战余响这一项，其余副本类型仍在清体力的「副本名称」里选。"""
+
+    def __init__(self, icon: Union[str, QIcon, FluentIconBase], title, parent=None):
+        super().__init__(icon, title, tr("每周 3 次奖励都打这个副本"), parent)
+        self.comboBox = ComboBox(self)
+        self.comboBox.setPlaceholderText(tr("未选择"))
+        self.hBoxLayout.addWidget(self.comboBox, 0, Qt.AlignmentFlag.AlignRight)
+        self.hBoxLayout.addSpacing(16)
+        bosses = get_instance_names().get(tr(ECHO), {})
+        # 不列「无」：不想打就关掉「加入完整运行」。
+        for name in get_raw_instance_names().get(ECHO, {}):
+            if name != "无":
+                boss = bosses.get(tr(name))
+                self.comboBox.addItem(f"{tr(name)} · {boss}" if boss else tr(name), userData=name)
+        self.setConfigValue(self._names().get(ECHO))
+        self.comboBox.currentIndexChanged.connect(self._onCurrentIndexChanged)
+
+    @staticmethod
+    def _names():
+        names = cfg.get_value("instance_names")
+        return names if isinstance(names, dict) else {}
+
+    def setConfigValue(self, name):
+        """配置里是「无」或列表里没有的副本时显示「未选择」，不替用户选第一项。"""
+        with QSignalBlocker(self.comboBox):
+            self.comboBox.setCurrentIndex(self.comboBox.findData(name))
+        self.refreshNote()
+
+    def refreshNote(self):
+        chosen = self.comboBox.currentIndex() >= 0
+        if cfg.get_value("build_target_enable") and build_target_supported(cfg):
+            text = (tr("已启用培养目标：培养目标里有历战余响时打它，没有时才打这个") if chosen
+                    else tr("已启用培养目标：培养目标里有历战余响时打它，没有时不打（这里还没选）"))
+        else:
+            text = tr("每周 3 次奖励都打这个副本") if chosen else tr("还没选副本，不会打历战余响")
+        self.setContent(text)
+
+    def _onCurrentIndexChanged(self, index: int):
+        name = self.comboBox.itemData(index)
+        if name is not None:
+            cfg.set_value("instance_names", {**self._names(), ECHO: name})
+        self.refreshNote()
 
 
 class ComboBoxSettingCardTheme(ComboBoxSettingCard2):

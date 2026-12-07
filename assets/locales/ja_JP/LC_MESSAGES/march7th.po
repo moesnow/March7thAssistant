@@ -13734,3 +13734,31 @@ msgstr "分身へウィンドウ切替ショートカットを送信できませ
 #: app/tools/desktop_twin.py:1206
 msgid "无法向分身发送显示桌面快捷键"
 msgstr "分身へデスクトップ表示ショートカットを送信できませんでした"
+
+#: module/content_pages.py:93
+msgid "打哪个"
+msgstr "挑戦先"
+
+#: module/settings_registry.py:112
+msgid "历战余响副本"
+msgstr "歴戦余韻のダンジョン"
+
+#: app/card/comboboxsettingcard2.py:42
+msgid "每周 3 次奖励都打这个副本"
+msgstr "週 3 回の報酬はすべてこのダンジョンで受け取ります"
+
+#: app/card/comboboxsettingcard2.py:70
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时才打这个"
+msgstr "育成目標が有効：育成目標に歴戦余韻があればそれに挑戦し、なければこれに挑戦します"
+
+#: app/card/comboboxsettingcard2.py:71
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时不打（这里还没选）"
+msgstr "育成目標が有効：育成目標に歴戦余韻があればそれに挑戦し、なければ挑戦しません（ここは未選択）"
+
+#: app/card/comboboxsettingcard2.py:73
+msgid "还没选副本，不会打历战余响"
+msgstr "ダンジョン未選択のため、歴戦余韻には挑戦しません"
+
+#: app/card/messagebox_custom.py:832
+msgid "历战余响在「任务 › 历战余响」里选"
+msgstr "歴戦余韻は「タスク › 歴戦余韻」で選びます"

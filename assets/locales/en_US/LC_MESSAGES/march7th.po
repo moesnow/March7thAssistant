@@ -14367,3 +14367,35 @@ msgstr "Failed to send window-switching shortcut to Desktop Twin"
 #: app/tools/desktop_twin.py:1206
 msgid "无法向分身发送显示桌面快捷键"
 msgstr "Failed to send show-desktop shortcut to Desktop Twin"
+
+#: module/content_pages.py:93
+msgid "打哪个"
+msgstr "Which boss"
+
+#: module/settings_registry.py:112
+msgid "历战余响副本"
+msgstr "Echo of War Dungeon"
+
+#: app/card/comboboxsettingcard2.py:42
+msgid "每周 3 次奖励都打这个副本"
+msgstr "All 3 weekly reward runs go to this one"
+
+#: app/card/comboboxsettingcard2.py:70
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时才打这个"
+msgstr ""
+"Cultivation Target is on: fights the Echo of War in your target if it has "
+"one, otherwise this one"
+
+#: app/card/comboboxsettingcard2.py:71
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时不打（这里还没选）"
+msgstr ""
+"Cultivation Target is on: fights the Echo of War in your target if it has "
+"one, otherwise none (nothing selected here)"
+
+#: app/card/comboboxsettingcard2.py:73
+msgid "还没选副本，不会打历战余响"
+msgstr "No dungeon selected, so Echo of War is skipped"
+
+#: app/card/messagebox_custom.py:832
+msgid "历战余响在「任务 › 历战余响」里选"
+msgstr "Choose the Echo of War dungeon under Task › Echo of War"

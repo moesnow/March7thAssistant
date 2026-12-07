@@ -390,7 +390,9 @@ class PushSettingCardInstance(CustomPushSettingCard):
     def __onclicked(self):
         message_box = MessageBoxInstance(self.title, self.configvalue, self.window())
         if message_box.exec():
-            new_config = {}
+            # 弹窗里不列历战余响，在当前配置上改，保留弹窗之外的项。
+            current = cfg.get_value(self.configname)
+            new_config = dict(current) if isinstance(current, dict) else {}
             for type, combobox in message_box.comboBox_dict.items():
                 raw_type, raw_name = instance_display_to_raw(type, combobox.text())
                 new_config[raw_type] = raw_name

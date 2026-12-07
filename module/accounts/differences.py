@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from module.content_pages import PAGE_BY_ID
 from module.localization import get_character_names, get_instance_names, tr
 from module.search.setting_text import CHOICES, technique_labels
-from module.settings_registry import find_setting, Scope
+from module.settings_registry import find_part, find_setting, Scope
 from .layers import SCOPES
 
 
@@ -123,15 +123,21 @@ def differences(config, uid=None, *, store=None):
         for subkey, value in parts:
             shared = base.get(subkey) if subkey is not None else base
             if shared != value:
-                label = tr(title) + (" · " + tr(str(subkey)) if subkey is not None else "")
+                # 字典里单独登记的项（如历战余响）指向它自己的卡片。
+                part = find_part(key, subkey) if subkey is not None else None
+                if part:
+                    row_page, row_link, label = part.page, part.link, tr(part.title)
+                else:
+                    row_page, row_link = page, link
+                    label = tr(title) + (" · " + tr(str(subkey)) if subkey is not None else "")
                 rows.append(
                     Difference(
                         key,
                         subkey,
                         label,
-                        page,
-                        tr(PAGE_BY_ID[page].name) if page in PAGE_BY_ID else tr("总览"),
-                        link,
+                        row_page,
+                        tr(PAGE_BY_ID[row_page].name) if row_page in PAGE_BY_ID else tr("总览"),
+                        row_link,
                         value_text(key, value, subkey),
                         value_text(key, shared, subkey),
                     )

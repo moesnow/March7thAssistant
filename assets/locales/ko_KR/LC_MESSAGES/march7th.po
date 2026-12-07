@@ -13763,3 +13763,32 @@ msgstr "분신으로 창 전환 단축키를 보낼 수 없습니다"
 #: app/tools/desktop_twin.py:1206
 msgid "无法向分身发送显示桌面快捷键"
 msgstr "분신으로 바탕 화면 보기 단축키를 보낼 수 없습니다"
+
+#: module/content_pages.py:93
+msgid "打哪个"
+msgstr "도전 대상"
+
+#: module/settings_registry.py:112
+msgid "历战余响副本"
+msgstr "전쟁의 여운 던전"
+
+#: app/card/comboboxsettingcard2.py:42
+msgid "每周 3 次奖励都打这个副本"
+msgstr "주 3회 보상을 모두 이 던전에서 받습니다"
+
+#: app/card/comboboxsettingcard2.py:70
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时才打这个"
+msgstr "육성 목표 활성화됨: 육성 목표에 전쟁의 여운이 있으면 그것을, 없으면 이 던전을 공략합니다"
+
+#: app/card/comboboxsettingcard2.py:71
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时不打（这里还没选）"
+msgstr ""
+"육성 목표 활성화됨: 육성 목표에 전쟁의 여운이 있으면 그것을 공략하고, 없으면 공략하지 않습니다(여기는 아직 선택하지 않음)"
+
+#: app/card/comboboxsettingcard2.py:73
+msgid "还没选副本，不会打历战余响"
+msgstr "던전을 선택하지 않아 전쟁의 여운을 공략하지 않습니다"
+
+#: app/card/messagebox_custom.py:832
+msgid "历战余响在「任务 › 历战余响」里选"
+msgstr "전쟁의 여운은 '작업 › 전쟁의 여운'에서 선택합니다"

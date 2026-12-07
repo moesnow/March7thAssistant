@@ -13612,3 +13612,31 @@ msgstr "无法向分身发送窗口切换快捷键"
 #: app/tools/desktop_twin.py:1206
 msgid "无法向分身发送显示桌面快捷键"
 msgstr "无法向分身发送显示桌面快捷键"
+
+#: module/content_pages.py:93
+msgid "打哪个"
+msgstr "打哪个"
+
+#: module/settings_registry.py:112
+msgid "历战余响副本"
+msgstr "历战余响副本"
+
+#: app/card/comboboxsettingcard2.py:42
+msgid "每周 3 次奖励都打这个副本"
+msgstr "每周 3 次奖励都打这个副本"
+
+#: app/card/comboboxsettingcard2.py:70
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时才打这个"
+msgstr "已启用培养目标：培养目标里有历战余响时打它，没有时才打这个"
+
+#: app/card/comboboxsettingcard2.py:71
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时不打（这里还没选）"
+msgstr "已启用培养目标：培养目标里有历战余响时打它，没有时不打（这里还没选）"
+
+#: app/card/comboboxsettingcard2.py:73
+msgid "还没选副本，不会打历战余响"
+msgstr "还没选副本，不会打历战余响"
+
+#: app/card/messagebox_custom.py:832
+msgid "历战余响在「任务 › 历战余响」里选"
+msgstr "历战余响在「任务 › 历战余响」里选"

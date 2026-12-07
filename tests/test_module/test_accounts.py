@@ -606,6 +606,20 @@ def test_full_run_order_difference_reads_as_an_order_and_links_to_the_overview()
     assert (row.account_text, row.shared_text) == (value_text("full_run_order", custom), "默认顺序")
 
 
+def test_echo_of_war_instance_difference_links_to_its_own_card():
+    from types import SimpleNamespace
+    from module.accounts.differences import differences
+
+    config = SimpleNamespace(
+        account_overrides=lambda uid=None, store=None: {"instance_names": {"历战余响": "寒潮的落幕", "侵蚀隧洞": "睿治之径"}},
+        shared_value=lambda key: {"历战余响": "毁灭的开端", "侵蚀隧洞": "勇骑之径"})
+    rows = {row.subkey: row for row in differences(config)}
+    echo, cavern = rows["历战余响"], rows["侵蚀隧洞"]
+    assert (echo.title, echo.page, echo.page_title, echo.link) == (
+        "历战余响副本", "echo", "历战余响", "task:echo#instance_names.历战余响")
+    assert (cavern.title, cavern.page, cavern.link) == ("副本名称 · 侵蚀隧洞", "power", "task:power#instance_names")
+
+
 def test_team_difference_identifies_character_and_technique():
     from module.accounts.differences import value_text
 

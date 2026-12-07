@@ -12,7 +12,7 @@ from module.docs.catalog import SEARCHABLE
 from module.localization import get_current_language, tr
 from module.localization.languages import available_languages
 from module.navigation import TOP_PAGES
-from module.settings_registry import SETTINGS, Scope
+from module.settings_registry import SETTINGS, Scope, part_value
 from module.special_catalog import SPECIAL_TASKS
 from module.task_catalog import TASKS
 from module.tool_catalog import TOOLS
@@ -136,7 +136,9 @@ def current_value(item, config):
     if not item.keys:
         return ""
     key = item.keys[0]
-    value = config.get_value(key)
+    value = part_value(item, key, config.get_value(key))
+    if item.subkey:
+        return tr(value) if isinstance(value, str) and value else tr("未设置")
     if any(item.key_scope(k) == Scope.SECRET for k in item.keys):
         return tr("已设置") if any(config.get_value(k) for k in item.keys if item.key_scope(k) == Scope.SECRET) else tr("未设置")
     if key == "control_backend":

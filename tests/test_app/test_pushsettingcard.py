@@ -32,6 +32,36 @@ def test_settings_dialog_follows_window_resize(qtbot, monkeypatch, page_config, 
     assert dialog.contentLabel.text() == ""
 
 
+def test_instance_dialog_leaves_echo_of_war_to_its_task_page(qtbot, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from PySide6.QtWidgets import QWidget
+    from qfluentwidgets import FluentIcon
+    from module.localization import tr
+
+    names = {"拟造花萼（金）": "回忆之蕾", "拟造花萼（赤）": "收容舱段", "凝滞虚影": "无",
+             "侵蚀隧洞": "睿治之径", "饰品提取": "永恒笑剧", "历战余响": "寒潮的落幕"}
+    save = Mock()
+    monkeypatch.setattr(cards, "cfg", SimpleNamespace(get_value=lambda key: dict(names), set_value=save))
+    shown = []
+
+    class Dialog(cards.MessageBoxInstance):
+        def exec(self):
+            shown.append((set(self.comboBox_dict), self.echoHintLabel.text()))
+            return True
+
+    monkeypatch.setattr(cards, "MessageBoxInstance", Dialog)
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    card = cards.PushSettingCardInstance("修改", FluentIcon.EDIT, "副本名称", "instance_names", parent)
+    card.button.click()
+    (types, hint), = shown
+    assert tr("历战余响") not in types and len(types) == 5
+    assert hint == "历战余响在「任务 › 历战余响」里选"
+    # 弹窗里没有历战余响这一行，保存时不能把它丢掉。
+    save.assert_called_once_with("instance_names", names)
+
+
 def test_power_plan_preserves_yaml_integer_counts_and_uneditable_rows(qtbot):
     from PySide6.QtWidgets import QWidget
     from ruamel.yaml import YAML

@@ -92,6 +92,8 @@ class PageHost(QObject):
             self.refresh_options()
         if self.page_id == "run_mode" and "local_control_mode" in keys:
             self.refresh_mouse_option()
+        if self.page_id == "echo" and keys.intersection({"build_target_enable", "control_backend", "ui_profile"}):
+            self.echoInstanceCard.refreshNote()
 
     def refresh_visibility(self):
         visibility = Visibility.read(cfg)

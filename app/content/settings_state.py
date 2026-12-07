@@ -9,7 +9,7 @@ from app.common.signal_bus import signalBus
 from module.config import cfg
 from module.config.config import _get_env_override
 from module.localization import tr
-from module.settings_registry import Scope, find_setting
+from module.settings_registry import Scope, find_part, find_setting, merge_part, part_value
 from .base import card_for
 
 
@@ -59,7 +59,7 @@ def doc_link(item):
 def is_modified(item, config=cfg):
     # Defaults apply to the plan currently visible in the page.
     value = config.get_value if hasattr(config, "get_value") else config.config.get
-    return any(value(k) != v for k, v in defaults_for(item, config).items())
+    return any(part_value(item, k, value(k)) != part_value(item, k, v) for k, v in defaults_for(item, config).items())
 
 
 MANUAL = {
@@ -104,7 +104,9 @@ def refresh_card(item, host):
     if card is None or not item.keys:
         return
     key = item.id
-    value = cfg.get_value(key)
+    value = cfg.get_value(item.keys[0])
+    if item.subkey:
+        value = part_value(item, item.keys[0], value)
     if key == "game_launch_method":
         _sync_combo(host.gamePathCard.comboBox, value)
         host.gamePathCard._updateDescription()
@@ -187,7 +189,7 @@ def restore_default(item, host):
     if card is not None and hasattr(card, "switchButton") and len(values) == 1:
         card.switchButton.setChecked(bool(values[item.id]))
     else:
-        cfg.set_values(values)
+        cfg.set_values({k: merge_part(item, k, cfg.get_value(k), v) for k, v in values.items()})
         if item.id.startswith("hotkey_"):
             signalBus.hotkeyChangedSignal.emit()
     refresh_card(item, host)
@@ -204,18 +206,36 @@ def account_override(item, config=cfg):
             shared = config.shared_value(key)
             parts = layer.plan[key]
             if isinstance(shared, dict) and isinstance(parts, dict):
-                text = "、".join(f"{tr(str(k))} · {value_text(key, shared.get(k), k)}" for k in parts)
+                # 字典里单独登记的项（如历战余响）只在它自己的卡片上提示。
+                if item.subkey:
+                    if item.subkey not in parts:
+                        continue
+                    text = value_text(key, shared.get(item.subkey), item.subkey)
+                else:
+                    names = [k for k in parts if find_part(key, k) is None]
+                    if not names:
+                        continue
+                    text = "、".join(f"{tr(str(k))} · {value_text(key, shared.get(k), k)}" for k in names)
             else:
                 text = value_text(key, shared)
-            return Difference(key, None, tr(item.title), item.page, "", item.link, "", text)
+            return Difference(key, item.subkey or None, tr(item.title), item.page, "", item.link, "", text)
     return None
 
 
 def restore_shared(item, host):
-    if item.page != host.page_id or not account_override(item):
+    if item.page != host.page_id or not account_override(item, cfg):
         return False
+    overrides = cfg.account_overrides()
     for key in item.keys:
-        if key in cfg.account_overrides():
+        if key not in overrides:
+            continue
+        own = overrides[key]
+        if isinstance(own, dict) and (item.subkey or any(find_part(key, k) for k in own)):
+            # 只还原这张卡管理的项，单独登记的项留给它们自己的卡片。
+            for subkey in own:
+                if (subkey == item.subkey) if item.subkey else (find_part(key, subkey) is None):
+                    cfg.restore_shared(key, subkey)
+        else:
             cfg.restore_shared(key)
     refresh_card(item, host)
-    return not account_override(item)
+    return not account_override(item, cfg)

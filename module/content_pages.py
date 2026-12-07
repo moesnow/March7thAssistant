@@ -90,6 +90,7 @@ PAGES = (
     )),
     Page("echo", "历战余响", "task", "UiIcon.CROWN", "每周", (
         Group("header", "加入完整运行"),
+        Group("instance", "打哪个"),
         Group("schedule", "执行时间"),
     )),
     Page("currencywars", "货币战争", "task", "UiIcon.COIN_STACK", "每周", (

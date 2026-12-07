@@ -30,9 +30,13 @@ class Setting:
 
     role: str = 'card'
     doc: str = ''
+    # 只管字典配置里的这一项（例如 instance_names 里的历战余响），这个键的其余部分仍归它的主设置。
+    subkey: str = ''
 
     @property
     def id(self):
+        if self.subkey:
+            return f'{self.keys[0]}.{self.subkey}'
         return self.keys[0] if self.keys else (self.link_id or self.widget)
 
     @property
@@ -105,6 +109,8 @@ SETTINGS = (
     _plan('buildTargetUseUserInstanceWhenOnlyErosionAndOrnamentCard', '仅识别到侵蚀隧洞/饰品提取时使用自定义副本', 'power', 'instances',
         ('build_target_use_user_instance_when_only_erosion_and_ornament',)),
     _plan('', '启用历战余响', 'echo', 'header', ('echo_of_war_enable',), role='header', doc='doc:Reference#历战余响'),
+    _plan('echoInstanceCard', '历战余响副本', 'echo', 'instance', ('instance_names',), subkey='历战余响',
+        keywords=('周本', '副本名称'), doc='doc:Reference#历战余响'),
     _plan('echoStartDayCard', '周几开始执行历战余响', 'echo', 'schedule', ('echo_of_war_start_day_of_week',)),
     _plan('', '上次完成历战余响的时间', 'echo', 'header', ('echo_of_war_timestamp',),
         scope=Scope.STATE, role='state'),
@@ -363,8 +369,40 @@ SETTINGS = (
 )
 
 _BY_ID = {setting.id: setting for setting in SETTINGS}
-_BY_KEY = {key: setting for setting in SETTINGS for key in setting.keys}
+_BY_KEY = {key: setting for setting in SETTINGS if not setting.subkey for key in setting.keys}
+_PARTS = {key: {s.subkey: s for s in SETTINGS if s.subkey and s.keys[0] == key}
+          for key in {s.keys[0] for s in SETTINGS if s.subkey}}
 
 
 def find_setting(key: str) -> Setting | None:
     return _BY_ID.get(key) or _BY_KEY.get(key)
+
+
+def find_part(key: str, subkey) -> Setting | None:
+    """字典配置里单独登记的一项；没有单独登记的项由这个键的主设置管理。"""
+    return _PARTS.get(key, {}).get(subkey)
+
+
+def part_value(item: Setting, key: str, value):
+    """设置卡管理的那部分值：单项设置只看自己那一项，主设置不含已单独登记的项。"""
+    if item.subkey:
+        return value.get(item.subkey) if isinstance(value, dict) else None
+    parts = _PARTS.get(key)
+    if parts and isinstance(value, dict):
+        return {k: v for k, v in value.items() if k not in parts}
+    return value
+
+
+def merge_part(item: Setting, key: str, current, value):
+    """把 value 里这个设置管理的部分写进 current，其余部分保持 current 原样。"""
+    if item.subkey:
+        merged = dict(current) if isinstance(current, dict) else {}
+        if isinstance(value, dict) and item.subkey in value:
+            merged[item.subkey] = value[item.subkey]
+        else:
+            merged.pop(item.subkey, None)
+        return merged
+    parts = _PARTS.get(key)
+    if parts and isinstance(value, dict) and isinstance(current, dict):
+        return {**value, **{k: v for k, v in current.items() if k in parts}}
+    return value

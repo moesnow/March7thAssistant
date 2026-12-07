@@ -13613,3 +13613,31 @@ msgstr "無法向分身傳送視窗切換快捷鍵"
 #: app/tools/desktop_twin.py:1206
 msgid "无法向分身发送显示桌面快捷键"
 msgstr "無法向分身傳送顯示桌面快捷鍵"
+
+#: module/content_pages.py:93
+msgid "打哪个"
+msgstr "打哪個"
+
+#: module/settings_registry.py:112
+msgid "历战余响副本"
+msgstr "歷戰餘響副本"
+
+#: app/card/comboboxsettingcard2.py:42
+msgid "每周 3 次奖励都打这个副本"
+msgstr "每週 3 次獎勵都打這個副本"
+
+#: app/card/comboboxsettingcard2.py:70
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时才打这个"
+msgstr "已啟用培養目標：培養目標裡有歷戰餘響時打它，沒有時才打這個"
+
+#: app/card/comboboxsettingcard2.py:71
+msgid "已启用培养目标：培养目标里有历战余响时打它，没有时不打（这里还没选）"
+msgstr "已啟用培養目標：培養目標裡有歷戰餘響時打它，沒有時不打（這裡還沒選）"
+
+#: app/card/comboboxsettingcard2.py:73
+msgid "还没选副本，不会打历战余响"
+msgstr "還沒選副本，不會打歷戰餘響"
+
+#: app/card/messagebox_custom.py:832
+msgid "历战余响在「任务 › 历战余响」里选"
+msgstr "歷戰餘響在「任務 › 歷戰餘響」裡選"
