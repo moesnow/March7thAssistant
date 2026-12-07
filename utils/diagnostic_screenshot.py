@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 
 from utils import paths
 from utils.data_files import linked
-from utils.privacy import mask_touch_frame
+from utils.privacy import mask_pc_frame, mask_touch_frame
 
 
 _LOGIN = re.compile(
@@ -43,7 +43,7 @@ def _local_ocr(image):
     return [(row["box"], (row["txt"], row["score"])) for row in rows or ()]
 
 
-def _mask(image, scrub, login=False):
+def _mask(image, scrub, login=False, layout=None):
     import cv2
     import numpy as np
 
@@ -61,10 +61,11 @@ def _mask(image, scrub, login=False):
         size = (max(1, min(64, w // 20)), max(1, min(36, h // 20)))
         image.paste(image.resize(size, Image.Resampling.BOX).resize(image.size, Image.Resampling.NEAREST))
     draw = ImageDraw.Draw(image)
-    # 电脑、触屏和云游戏的水印、个人资料及通行证位置不同，按实际大小等比换算。
-    mask_touch_frame(image, lines or None, cloud=True)
-    for x1, y1, x2, y2 in ((725, 0, 1280, 195), (0, 644, 560, 720), (980, 671, 1280, 720)):
-        draw.rectangle((x1 * w // 1280, y1 * h // 720, x2 * w // 1280, y2 * h // 720), fill="black")
+    # 电脑版和触屏版的 UID 位置不同，按配置里的界面版面遮；读不到配置时两套都遮。
+    if layout != "pc_1080":
+        mask_touch_frame(image, lines or None, cloud=True)
+    if layout != "touch_720":
+        mask_pc_frame(image, lines or None)
 
     def cover(points):
         xs, ys = zip(*points)
@@ -79,8 +80,11 @@ def _mask(image, scrub, login=False):
     return "masked" if lines and not login else "pixelated"
 
 
-def export_screenshot(directory, raw_path, destination, scrub, *, record=None, legacy_directory=None):
-    """只接受错误截图目录的直属图片；记录里的路径不能用来读取任意本机文件。"""
+def export_screenshot(directory, raw_path, destination, scrub, *, record=None, legacy_directory=None, layout=None):
+    """只接受错误截图目录的直属图片；记录里的路径不能用来读取任意本机文件。
+
+    layout 是配置里的界面版面（pc_1080 或 touch_720），决定遮哪些位置；None 表示读不到配置。
+    """
     if not isinstance(raw_path, str) or not raw_path or "\0" in raw_path:
         return "unavailable"
     path = Path(raw_path)
@@ -101,7 +105,7 @@ def export_screenshot(directory, raw_path, destination, scrub, *, record=None, l
             rgba = original.convert("RGBA")
             image.paste(rgba, mask=rgba.getchannel("A"))
         image.info.clear()  # 去掉 EXIF、PNG 文本、色彩配置等原图附带信息。
-        status = _mask(image, scrub, _login_failure(record or {}))
+        status = _mask(image, scrub, _login_failure(record or {}), layout)
         image.save(destination, format="PNG")
         return status
     except Exception as exc:

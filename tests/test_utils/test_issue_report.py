@@ -253,7 +253,7 @@ def test_pixelated_frame_state(root, monkeypatch, reason):
 
 def test_real_1080p_over_3mb_is_scaled(root, monkeypatch):
     # 保留真实高熵像素，只替代 OCR 遮挡，独立验证大小控制。
-    monkeypatch.setattr(diagnostic_screenshot, "_mask", lambda image, scrub, login: "masked")
+    monkeypatch.setattr(diagnostic_screenshot, "_mask", lambda image, scrub, login, layout: "masked")
     write_run(root, screenshot=screenshot(root, size=(1920, 1080), noise=True))
     frame = report.prepare().frames[0]
     assert frame.size == (1280, 720) and frame.scaled is True

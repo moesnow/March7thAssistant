@@ -332,7 +332,7 @@ def _prepare_frames(context, directory):
                 target = directory / f"candidate-{len(frames) + 1}.png"
                 status = export_screenshot(screenshots, frame["file"], target, context.scrub,
                                            record={**record, **row, "error": frame.get("error") or row.get("error")},
-                                           legacy_directory=legacy)
+                                           legacy_directory=legacy, layout=context.layout)
                 if status == "unavailable":
                     continue
                 fitted = _fit_frame(target)

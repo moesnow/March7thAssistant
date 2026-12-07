@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+from types import SimpleNamespace
 from urllib.parse import quote
 import zipfile
 from dataclasses import dataclass
@@ -594,7 +595,7 @@ def _stage_log(source, stage, scrub, reports):
     return safe_log
 
 
-def _stage_failure(rid, record, current, stage, items, scrub):
+def _stage_failure(rid, record, current, stage, items, scrub, layout=None):
     failure = _failure_report(record, scrub)
     failure["run_id"] = rid
     failure["log_file"] = f"{rid}.log" if f"{rid}.log" in items else None
@@ -620,7 +621,7 @@ def _stage_failure(rid, record, current, stage, items, scrub):
                 context["error"] = f"{row.get('error') or ''}\n{frame.get('error') or ''}"
                 context["screenshot_step"] = frame.get("step") or row.get("screenshot_step")
         report["screenshot_status"] = export_screenshot(
-            directory, row["screenshot"], image, scrub, record=context, legacy_directory=legacy)
+            directory, row["screenshot"], image, scrub, record=context, legacy_directory=legacy, layout=layout)
         if report["screenshot_status"] in ("masked", "pixelated"):
             items[image.name] = image
             report["screenshot"] = image.name
@@ -657,6 +658,8 @@ class DiagnosticContext:
     summary: list
     sources: list
     reports: dict
+    # 配置里的界面版面（pc_1080 / touch_720），截图按它遮；读不到配置时为 None。
+    layout: str | None = None
 
 
 def diagnostic_context(*, run_id=None):
@@ -698,7 +701,11 @@ def diagnostic_context(*, run_id=None):
         return scrub_text(_PRIVATE.sub(_MASK, text))
 
     clean = _scrub_values(clean, scrub)
-    return DiagnosticContext(current, clean, scrub, summary, sources, reports)
+    layout = None
+    if "config_unreadable" not in config:
+        from module.connection_values import configured_profile
+        layout = configured_profile(SimpleNamespace(**{k: v for k, v in config.items() if isinstance(k, str)}))
+    return DiagnosticContext(current, clean, scrub, summary, sources, reports, layout)
 
 
 def diagnostics(destination):
@@ -727,5 +734,5 @@ def diagnostics(destination):
             if safe_log:
                 items[source.name] = safe_log
         for rid, record in reports.items():
-            _stage_failure(rid, record, current, stage, items, scrub)
+            _stage_failure(rid, record, current, stage, items, scrub, context.layout)
         write_zip(destination, items, kind=DIAGNOSTIC_FORMAT)

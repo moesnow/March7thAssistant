@@ -296,9 +296,45 @@ def test_diagnostics_matches_latest_failure_and_redacts_every_artifact(current, 
         assert clean["log_file"] == f"{failed}.log" and clean["screenshot"] == f"{failed}.png"
         with archive.open(clean["screenshot"]) as stream, Image.open(stream) as image:
             assert "Comment" not in image.info and image.getpixel((640, 360)) == (255, 255, 255)
-            for position in ((20, 700), (1200, 700), (800, 35), (380, 310), (525, 411)):
+            # 电脑版只遮左下的 UID 水印和 OCR 认出的账号文字，其他位置原样保留。
+            for position in ((20, 700), (380, 310), (525, 411)):
                 assert image.getpixel(position) == (0, 0, 0)
+            for position in ((400, 700), (800, 35), (1200, 700)):
+                assert image.getpixel(position) == (255, 255, 255)
     assert shot.read_bytes() == original and json.loads(record_path.read_bytes()) == record
+
+
+@pytest.mark.parametrize(("layout", "black", "white"), [
+    ("pc_1080", [(20, 700)], [(400, 700), (800, 35), (1200, 700)]),
+    ("touch_720", [(20, 700), (400, 700), (800, 35)], [(1200, 700), (960, 360)]),
+    (None, [(20, 700), (400, 700), (800, 35)], [(1200, 700), (960, 360)]),
+])
+def test_screenshot_masks_follow_the_ui_layout(tmp_path, monkeypatch, layout, black, white):
+    from PIL import Image
+    from utils import diagnostic_screenshot as shots
+
+    monkeypatch.setattr(shots, "_local_ocr", lambda image: [
+        ([[600, 300], [700, 300], [700, 330], [600, 330]], ("货币战争", 0.99))])
+    Image.new("RGB", (1280, 720), "white").save(tmp_path / "error.png")
+    output = tmp_path / "safe.png"
+    assert shots.export_screenshot(tmp_path, "logs/screenshots/error.png", output, str, layout=layout) == "masked"
+    with Image.open(output) as clean:
+        assert [clean.getpixel(point) for point in black] == [(0, 0, 0)] * len(black)
+        assert [clean.getpixel(point) for point in white] == [(255, 255, 255)] * len(white)
+
+
+@pytest.mark.parametrize(("config", "layout"), [
+    (None, "pc_1080"),
+    (b"hotkey_interact: f\n", "pc_1080"),
+    (b"control_backend: adb\n", "touch_720"),
+    (b"control_backend: adb\nui_profile: pc_1080\n", "touch_720"),
+    (b"ui_profile: touch_720\n", "touch_720"),
+    (b"scheduled_tasks: [broken\n", None),
+])
+def test_diagnostic_context_reads_the_ui_layout(current, config, layout):
+    if config is not None:
+        write(current.root, paths.CONFIG, config)
+    assert data.diagnostic_context().layout == layout
 
 
 @pytest.mark.parametrize("mode", ["no_models", "ocr_error", "login"])

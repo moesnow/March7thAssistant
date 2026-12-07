@@ -5,7 +5,8 @@ import re
 from PIL import Image
 import pytest
 
-from utils.privacy import CLOUD_PASSPORT_REGION, TOUCH_UID_REGIONS, mask_touch_frame, private_boxes, scrub_text
+from utils.privacy import (CLOUD_PASSPORT_REGION, PC_UID_REGION, TOUCH_UID_REGIONS, is_pc_loading, is_pc_phone_menu,
+                           mask_pc_frame, mask_touch_frame, private_boxes, scrub_text)
 
 # App 打包时用同一组例子复查日志（Android/app/src/test/kotlin/top/m7a/FeedbackTest.kt）。
 SCRUB_CASES = [
@@ -100,3 +101,81 @@ def test_malformed_ocr_lines_are_skipped():
     assert private_boxes(lines) == []
     image = white()
     assert mask_touch_frame(image, lines) == [tuple(region) for region in TOUCH_UID_REGIONS]
+
+
+def pc_white():
+    return Image.new("RGB", (1920, 1080), "white")
+
+
+def test_pc_watermark_region_covers_the_uid_seen_in_game():
+    # 1920×1080 的手机菜单截图里，OCR 读到左下水印在 (37, 1043)–(160, 1063)，按 720p 换算约为 (25, 695)–(107, 709)。
+    left, top, right, bottom = PC_UID_REGION
+    assert left <= 25 and top <= 695 and right >= 107 and bottom >= 709
+
+
+def test_pc_frame_outside_the_phone_menu_only_masks_the_watermark():
+    image = pc_white()
+    lines = [line(1640, 50, 1780, 90, "更新内容"), line(1430, 270, 1650, 300, "晋升等级"),
+             line(1460, 940, 1720, 990, "开始「货币战争」")]
+    assert mask_pc_frame(image, lines) == [(0, 1029, 210, 1078)]
+    assert image.getpixel((60, 1055)) == (0, 0, 0)
+    for point in ((1300, 30), (1700, 70), (1800, 1060), (960, 540)):
+        assert image.getpixel(point) == (255, 255, 255)
+
+
+MENU_UID = line(1286, 22, 1462, 48, "UID100937547")
+MENU_WORDS = [line(1287, 251, 1411, 278, "开拓等级70"), line(1431, 654, 1513, 681, "无名勋礼")]
+
+
+@pytest.mark.parametrize("lines", [[MENU_UID], MENU_WORDS, None], ids=["uid", "menu-words", "unreadable"])
+def test_pc_phone_menu_masks_the_profile_header(lines):
+    image = pc_white()
+    mask_pc_frame(image, lines)
+    # 面板顶部的 UID、昵称和签名。
+    for point in ((1290, 30), (1400, 100), (1300, 190)):
+        assert image.getpixel(point) == (0, 0, 0)
+    # 开拓等级下面的菜单格子保留。
+    assert image.getpixel((1300, 300)) == (255, 255, 255)
+
+
+def test_phone_menu_needs_the_top_right_uid_or_two_menu_words():
+    size = (1920, 1080)
+    assert is_pc_phone_menu([MENU_UID], size)
+    assert is_pc_phone_menu(MENU_WORDS, size)
+    assert not is_pc_phone_menu(MENU_WORDS[:1], size)
+    # 左下水印里的 UID 不算手机菜单。
+    assert not is_pc_phone_menu([line(37, 1043, 160, 1063, "UID:100937547")], size)
+
+
+LOADING_LINE = "CNPR0DWin4.7.0_D17377843_A17211182_L17175930UID:100937547"
+
+
+@pytest.mark.parametrize("text", [LOADING_LINE, "CNPRODWin4.7.0_D17377843_A17211182_L17175930"],
+                         ids=["with-uid", "uid-missed"])
+def test_pc_loading_screen_masks_the_version_line(text):
+    # 点进游戏后的加载画面，实测 OCR 框在 (38, 1043)–(591, 1063)，UID 在这行的右端。
+    # 只读到版本号、漏了 UID 时，也要遮到 UID 的位置。
+    image = pc_white()
+    mask_pc_frame(image, [line(38, 1043, 591 if "UID" in text else 480, 1063, text)])
+    for point in ((560, 1053), (630, 1053)):
+        assert image.getpixel(point) == (0, 0, 0)
+    assert image.getpixel((700, 1053)) == (255, 255, 255)
+
+
+def test_watermark_uid_is_not_the_loading_screen():
+    size = (1920, 1080)
+    assert is_pc_loading([line(38, 1043, 591, 1063, LOADING_LINE)], size)
+    assert not is_pc_loading([line(37, 1043, 160, 1063, "UID:100937547")], size)
+    assert not is_pc_loading([line(320, 990, 420, 1020, "18000/18000")], size)
+
+
+@pytest.mark.parametrize("lines", [[line(1320, 669, 1469, 689, "免费时长：590分钟")],
+                                   [line(1672, 814, 1823, 834, "通行证ID：186244765")]],
+                         ids=["lobby-words", "passport"])
+def test_pc_cloud_lobby_masks_the_passport_below_the_panel(lines):
+    # 浏览器云游戏大厅实测：通行证 ID 的 OCR 框在 (1672, 814)–(1823, 834)。
+    image = pc_white()
+    mask_pc_frame(image, lines)
+    for point in ((1680, 824), (1815, 824)):
+        assert image.getpixel(point) == (0, 0, 0)
+    assert image.getpixel((1750, 900)) == (255, 255, 255)
