@@ -1128,6 +1128,56 @@ def test_windows_adb_resolution_prefers_existing_tools(monkeypatch, tmp_path):
     assert transport.resolve_adb_path(cached) == cached
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Platform-Tools 查找顺序与托管目录")
+def test_macos_adb_resolution_prefers_existing_tools(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    homebrew = tmp_path / "homebrew" / "bin" / "adb"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("ANDROID_HOME", raising=False)
+    monkeypatch.delenv("ANDROID_SDK_ROOT", raising=False)
+    monkeypatch.setattr(transport, "_MACOS_HOMEBREW_CANDIDATES", (homebrew,))
+    monkeypatch.setattr(transport.shutil, "which", lambda _name: None)
+
+    assert transport.managed_adb_directory() == home / "Library" / "Application Support" / "March7thAssistant" / "PlatformTools"
+
+    cached = transport.managed_adb_directory() / "platform-tools-37.0.1-test" / "adb"
+    pending = transport.managed_adb_directory() / ".download-test" / "platform-tools" / "adb"
+    pending.parent.mkdir(parents=True)
+    pending.touch()
+    pending.chmod(0o755)
+    with pytest.raises(transport.AdbError) as error:
+        transport.resolve_adb_path()
+    assert error.value.code == "adb_not_found"
+
+    cached.parent.mkdir()
+    cached.touch()
+    # 未赋予可执行权限的托管文件不应被选中。
+    with pytest.raises(transport.AdbError) as error:
+        transport.resolve_adb_path()
+    assert error.value.code == "adb_not_found"
+
+    cached.chmod(0o755)
+    assert transport.resolve_adb_path() == cached
+    assert transport.resolve_adb_path(tmp_path / "missing" / "adb") == cached
+
+    sdk = home / "Library" / "Android" / "sdk" / "platform-tools" / "adb"
+    sdk.parent.mkdir(parents=True)
+    sdk.touch()
+    sdk.chmod(0o755)
+    assert transport.resolve_adb_path() == sdk
+
+    homebrew.parent.mkdir(parents=True)
+    homebrew.touch()
+    homebrew.chmod(0o755)
+    assert transport.resolve_adb_path() == homebrew
+
+    system_adb = tmp_path / "system" / "adb"
+    monkeypatch.setattr(transport.shutil, "which", lambda _name: str(system_adb))
+    assert transport.resolve_adb_path() == system_adb
+    assert transport.resolve_adb_path(cached) == cached
+
+
 def test_adb_uses_selected_executable_and_reports_server_restart(monkeypatch, tmp_path):
     executable = tmp_path / "custom-adb"
     executable.touch()
