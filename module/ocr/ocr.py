@@ -833,20 +833,25 @@ class OCR:
                 try:
                     # 记录开始时间，用于检测 DML 是否过慢
                     start_time = time.monotonic()
+                    thread_time = getattr(time, "thread_time", None)
+                    cpu_start = thread_time() if callable(thread_time) else None
                     # 连续 OCR 压测表明，峰值内存主要就在这一条调用链里产生：
                     # RapidOCR 会先构造包含原图引用和中间结果的输出对象，再转换
                     # 为 JSON 风格的 Python 结构。后续 replace_strings/convert_format
                     # 只是在此基础上继续处理，并不是主要的内存来源。
                     original_dict = self._infer(img, recognition_only)
                     elapsed_time = time.monotonic() - start_time
+                    cpu_elapsed = max(0.0, thread_time() - cpu_start) if cpu_start is not None else None
                     # self.logger.debug(f"OCR执行耗时: {elapsed_time:.2f} 秒")
                     self.ocr_time += elapsed_time
                     self.ocr_count += 1
 
                     # 非 DML 引擎（如 Android/CPU 的 onnx_cpu、openvino_cpu）出现单次长卡顿时输出诊断日志
                     if not self._use_dml and elapsed_time >= self._slow_threshold:
+                        cpu_diagnostic = f"{cpu_elapsed:.2f}s" if cpu_elapsed is not None else "不可用"
                         self.logger.warning(
-                            f"OCR 推理耗时较长：{elapsed_time:.2f}s（引擎={getattr(self, '_resolved_mode', 'unknown')}，"
+                            f"OCR 推理耗时较长：{elapsed_time:.2f}s（线程CPU={cpu_diagnostic}，"
+                            f"引擎={getattr(self, '_resolved_mode', 'unknown')}，"
                             f"尺寸={self._describe_image_shape(img)}）"
                         )
 

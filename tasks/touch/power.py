@@ -1,5 +1,6 @@
 """触屏 720p 生存索引副本。"""
 from datetime import date
+from contextvars import ContextVar
 import time
 
 import numpy as np
@@ -211,9 +212,24 @@ def find_instance_entry(lines, name, instance_type=None):
     return None
 
 
+_instance_search_timing = ContextVar("instance_search_timing", default=None)
+
+
 def _check_instance_search_deadline():
     pause_ctl.check_stop()
-    if input_deadline_reached(time.monotonic()):
+    now = time.monotonic()
+    timing = _instance_search_timing.get()
+    if timing is not None:
+        timing["max_step_elapsed"] = max(timing["max_step_elapsed"], now - timing["last_check"])
+        timing["last_check"] = now
+    if input_deadline_reached(now):
+        if timing is not None:
+            log.warning(
+                f"生存索引查找副本超时：已耗时 {now - timing['started_at']:.1f}s，"
+                f"最长检查间隔 {timing['max_step_elapsed']:.1f}s"
+            )
+        else:
+            log.warning(f"生存索引查找副本超时：已超出等待预算 {now - input_deadline.get():.1f}s")
         raise PowerError("生存索引查找副本超时")
 
 
@@ -268,17 +284,29 @@ def _find_instance_entry_in_list(instance_type, name):
 
 
 def _click_instance_entry(instance_type, name):
-    with limit_input_deadline(time.monotonic() + INSTANCE_SEARCH_TIMEOUT):
-        entry = _find_instance_entry_in_list(instance_type, name)
-        _check_instance_search_deadline()
-        if not entry:
-            raise PowerError(f"生存索引未找到 {name} 的进入按钮")
-        box, label = entry
-        if label == "追踪":
-            raise PowerError(f"指定副本未解锁：{name}")
-        if not auto.click_element_with_pos(auto.calculate_text_position(box, False)):
+    started_at = time.monotonic()
+    token = _instance_search_timing.set({"started_at": started_at, "last_check": started_at, "max_step_elapsed": 0.0})
+    try:
+        with limit_input_deadline(started_at + INSTANCE_SEARCH_TIMEOUT):
+            entry = _find_instance_entry_in_list(instance_type, name)
             _check_instance_search_deadline()
-            raise PowerError(f"无法点击 {name} 的进入按钮")
+            if not entry:
+                raise PowerError(f"生存索引未找到 {name} 的进入按钮")
+            box, label = entry
+            if label == "追踪":
+                raise PowerError(f"指定副本未解锁：{name}")
+            if not auto.click_element_with_pos(auto.calculate_text_position(box, False)):
+                _check_instance_search_deadline()
+                raise PowerError(f"无法点击 {name} 的进入按钮")
+    finally:
+        _instance_search_timing.reset(token)
+
+
+def _instance_entry_clock():
+    # 等待循环与 wait_until 共用时钟，也允许调用方单独替换本模块的时钟。
+    import time as system_time
+    from utils.wait import time as wait_time
+    return wait_time if time is system_time else time
 
 
 def _enter_instance(instance_type, name):
@@ -287,17 +315,71 @@ def _enter_instance(instance_type, name):
     title = get_raw_instance_names()[instance_type][name] if instance_type == CRIMSON_CALYX else name
     crop = ORNAMENT_TITLE if instance_type == ORNAMENT else INSTANCE_TITLE
 
-    def ready():
-        # 与桌面版一致，直接用副本名称确认进入，避开左上标题的动态背景。
-        if auto.find_element(title, "text", include=True, crop=crop):
-            screen.current_screen = instance_screen
-            return True
-        if auto.find_element(("是否传送", "是否切换", "不再弹出"), "text", include=True, crop=DIALOG):
-            _click_text("确认", DIALOG_CONFIRM)
-        return False
+    clock = _instance_entry_clock()
+    deadline = clock.monotonic() + ENTRY_TIMEOUT
+    max_step_elapsed = 0.0
+    frame_error_since = None
+    confirms = 0
+    next_confirm_at = 0.0
+    with limit_input_deadline(deadline):
+        deadline = input_deadline.get()
+        while not input_deadline_reached(clock.monotonic()):
+            step_started = clock.monotonic()
+            try:
+                pause_ctl.checkpoint()
+                if input_deadline_reached(clock.monotonic()):
+                    break
+                with screenshot_retry_timeout(min(5.0, max(0.0, deadline - clock.monotonic()))):
+                    # 与桌面版一致，直接用副本名称确认进入，避开左上标题的动态背景。
+                    if auto.find_element(title, "text", include=True, crop=crop):
+                        screen.current_screen = instance_screen
+                        return
+                    if not input_deadline_reached(clock.monotonic()):
+                        dialog = auto.find_element(("是否传送", "是否切换", "不再弹出"), "text", include=True, crop=DIALOG)
+                        now = clock.monotonic()
+                        if (dialog and not input_deadline_reached(now) and confirms < 2
+                                and now >= next_confirm_at):
+                            pause_ctl.checkpoint()
+                            if (not input_deadline_reached(clock.monotonic())
+                                    and _fresh_result_frame("副本进入确认")):
+                                confirms += 1
+                                _click_text("确认", DIALOG_CONFIRM)
+                                next_confirm_at = clock.monotonic() + 2.0
+                frame_error_since = None
+            except AdbError as error:
+                if error.code not in TRANSIENT_FRAME_ERRORS:
+                    raise
+                if frame_error_since is None:
+                    frame_error_since = step_started
+                log.warning(f"暂时无法取得副本进入画面，等待恢复：{error}")
+                if clock.monotonic() - frame_error_since >= 15:
+                    raise
+            finally:
+                max_step_elapsed = max(max_step_elapsed, clock.monotonic() - step_started)
+            clock.sleep(min(0.6, max(0.0, deadline - clock.monotonic())))
 
-    if not wait_until(ready, ENTRY_TIMEOUT, 0.6):
-        raise PowerError(f"未能进入指定副本 {name}")
+        # 超预算后只读取一次新帧，接纳已完成的转场，绝不再发送确认点击。
+        pause_ctl.check_stop()
+        terminal_started = clock.monotonic()
+        try:
+            with screenshot_retry_timeout(3.0):
+                arrived = auto.find_element(title, "text", include=True, crop=crop)
+            pause_ctl.check_stop()
+            if arrived:
+                log.info(f"副本进入等待预算已到期，终态复核确认已到达目标副本 {name}")
+                screen.current_screen = instance_screen
+                return
+        except AdbError as error:
+            if error.code not in TRANSIENT_FRAME_ERRORS:
+                raise
+            log.warning(f"副本进入终态复核未能取得新画面：{error}")
+        finally:
+            max_step_elapsed = max(max_step_elapsed, clock.monotonic() - terminal_started)
+    message = f"未能进入指定副本 {name}"
+    if max_step_elapsed >= 15:
+        message += f"（等待期间曾停顿 {max_step_elapsed:.0f}s）"
+    log.warning(message)
+    raise PowerError(message)
 
 
 def _reenter_instance(instance_type, name):

@@ -1073,6 +1073,90 @@ class Automation(metaclass=SingletonMeta):
         captured_at = getattr(self, "_last_screenshot_at", None)
         return None if captured_at is None else max(0.0, time.monotonic() - captured_at)
 
+    def _recheck_stale_text_click(self, coordinates, crop, relative, use_background_screenshot, prefer_frame_screenshot):
+        """仅比较新旧帧的像素，确认慢 OCR 的坐标仍在原处，不再运行 OCR。"""
+        ocr_frame = getattr(self, "screenshot", None)
+        ocr_pos = getattr(self, "screenshot_pos", None)
+        ocr_scale = getattr(self, "screenshot_scale_factor", None)
+        capture = getattr(self, "take_screenshot", None)
+        if not isinstance(ocr_frame, Image.Image) or not callable(capture):
+            return None
+        try:
+            if (len(crop) != 4 or not all(math.isfinite(value) and 0 <= value <= 1 for value in crop)
+                    or crop[2] <= 0 or crop[3] <= 0 or crop[0] + crop[2] > 1 or crop[1] + crop[3] > 1
+                    or len(ocr_pos) != 4 or not all(math.isfinite(value) for value in ocr_pos)
+                    or not math.isfinite(ocr_scale) or ocr_scale <= 0):
+                return None
+            ocr_pos = tuple(ocr_pos)
+            offset_x, offset_y = (0, 0) if relative else ocr_pos[:2]
+            (left, top), (right, bottom) = coordinates
+            left, right = (left - offset_x) * ocr_scale, (right - offset_x) * ocr_scale
+            top, bottom = (top - offset_y) * ocr_scale, (bottom - offset_y) * ocr_scale
+            width, height = ocr_frame.size
+            if (not all(math.isfinite(value) for value in (left, top, right, bottom))
+                    or right <= left or bottom <= top or right <= 0 or bottom <= 0
+                    or left >= width or top >= height):
+                return None
+            region = (max(0, math.floor(left) - 3), max(0, math.floor(top) - 3),
+                      min(width, math.ceil(right) + 3), min(height, math.ceil(bottom) + 3))
+        except (TypeError, ValueError):
+            return None
+        if input_deadline_reached(time.monotonic()):
+            return None
+        ocr_frame = ocr_frame.copy()
+        controller = getattr(getattr(self, "input_handler", None), "_controller", None)
+        if controller is None and get_control_backend(cfg) == "adb":
+            controller = get_game_controller("adb")
+        state_fields = ("focus_recovery_epoch", "stale_frame_discard_epoch",
+                        "_focus_recovery_epoch", "_stale_frame_discard_epoch", "_interactive")
+        state = tuple(getattr(controller, field, None) for field in state_fields)
+        if getattr(controller, "_interactive", None) is False:
+            return None
+        pause_ctl.checkpoint()
+        if input_deadline_reached(time.monotonic()):
+            return None
+        remaining = 3.0
+        if (deadline := input_deadline.get()) is not None:
+            remaining = min(remaining, max(0.0, deadline - time.monotonic()))
+        try:
+            with screenshot_retry_timeout(remaining):
+                result = capture(crop, use_background_screenshot, prefer_frame_screenshot)
+        except AdbError as error:
+            if error.code not in ("frame_clock_unavailable", "frame_timeout"):
+                raise
+            return None
+        except GameWindowLost:
+            raise
+        except RuntimeError:
+            return None
+        pause_ctl.checkpoint()
+        if (input_deadline_reached(time.monotonic()) or not isinstance(result, (tuple, list))
+                or len(result) != 3):
+            return None
+        fresh_frame, fresh_pos, fresh_scale = result
+        fresh_age = self.screenshot_age
+        if (not isinstance(fresh_frame, Image.Image) or fresh_frame.size != ocr_frame.size
+                or fresh_pos is None or tuple(fresh_pos) != ocr_pos or fresh_scale != ocr_scale
+                or fresh_age is None or fresh_age >= _STALE_CLICK_SCREENSHOT_AGE
+                or tuple(getattr(controller, field, None) for field in state_fields) != state):
+            return None
+        before = np.asarray(ocr_frame.convert("L"), dtype=np.int16)
+        after = np.asarray(fresh_frame.convert("L"), dtype=np.int16)
+        if after.size == 0 or after.max() <= 16:
+            return None
+        changed = np.abs(after - before) > 24
+        changed_ratio = float(changed.mean())
+        left, top, right, bottom = region
+        local_ratio = float(changed[top:bottom, left:right].mean())
+        pause_ctl.checkpoint()
+        fresh_age = self.screenshot_age
+        if (input_deadline_reached(time.monotonic()) or fresh_age is None
+                or fresh_age >= _STALE_CLICK_SCREENSHOT_AGE
+                or tuple(getattr(controller, field, None) for field in state_fields) != state
+                or changed_ratio > 0.01 or local_ratio > 0.01):
+            return None
+        return changed_ratio, local_ratio
+
     def click_element(self, target, find_type, threshold=None, max_retries=1, crop=(0, 0, 1, 1), take_screenshot=True, relative=False, scale_range=None, include=None, need_ocr=True, source=None, source_type=None, pixel_bgr=None, position="bottom_right", offset=(0, 0), action="click", retry_delay: float = 1.0, use_background_screenshot=None, press_duration: float = 0.0, prefer_frame_screenshot=True):
         """
         查找并点击屏幕上的元素。
@@ -1105,7 +1189,23 @@ class Automation(metaclass=SingletonMeta):
                 return False
             if coordinates:
                 age = self.screenshot_age
-                if check_age and age is not None and age >= _STALE_CLICK_SCREENSHOT_AGE:
+                stale = check_age and age is not None and age >= _STALE_CLICK_SCREENSHOT_AGE
+                if stale and find_type in ("text", "min_distance_text"):
+                    ratios = self._recheck_stale_text_click(
+                        coordinates, crop, relative if find_type == "text" else False,
+                        use_background_screenshot, prefer_frame_screenshot,
+                    )
+                    if input_deadline_reached(time.monotonic()):
+                        self.last_click_status = "deadline_reached"
+                        return False
+                    if ratios is not None:
+                        stale = False
+                        if getattr(self, "logger", None) is not None:
+                            self.logger.info(
+                                f"点击目标 {target}：慢识别后已通过新帧一致性复核，放行点击"
+                                f"（旧帧年龄={age:.2f}s，整体变化率={ratios[0]:.4%}，局部变化率={ratios[1]:.4%}）"
+                            )
+                if stale:
                     self.last_click_status = "stale_screenshot"
                     if getattr(self, "logger", None) is not None:
                         self.logger.warning(
