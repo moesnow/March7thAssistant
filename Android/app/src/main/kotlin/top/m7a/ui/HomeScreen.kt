@@ -337,9 +337,6 @@ internal fun HomeScreen(
                 }
             }
             Hero(state, appearance, openTheme)
-            if (state.busy && state.service != ServiceState.RECOVERING) {
-                PhaseBar(state.phase, Modifier.padding(horizontal = 20.dp))
-            }
             if (state.busy && state.game == GameState.MANUAL_LOGIN) {
                 Notice(tr(R.string.home_manual_login_notice), tone = Tone.WARNING, icon = M7Icons.Warning)
             }
@@ -522,18 +519,25 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
                 EvernightSky(true, artWidth / 2, Modifier.matchParentSize().graphicsLayer { alpha = if (revealing) fade.value else 1f })
             }
         }
-        Column(Modifier.fillMaxWidth().absolutePadding(left = 20.dp, right = artWidth, top = 12.dp, bottom = 12.dp)) {
-            HeroStatus(head, active && !appearance.shortcutUsed, openTheme)
-            Spacer(Modifier.height(8.dp))
-            Text(head.title, style = MaterialTheme.typography.headlineSmall)
-            if (head.detail.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Text(head.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().heightIn(min = HeroArtHeight)) {
+                Column(Modifier.fillMaxWidth().absolutePadding(left = 20.dp, right = artWidth, top = 12.dp, bottom = 12.dp)) {
+                    HeroStatus(head, active && !appearance.shortcutUsed, openTheme)
+                    Spacer(Modifier.height(8.dp))
+                    Text(head.title, style = MaterialTheme.typography.headlineSmall)
+                    if (head.detail.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(head.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                val art = if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art)
+                HeroArt(art, revealing, Modifier.align(AbsoluteAlignment.BottomRight).size(artWidth, HeroArtHeight)) {
+                    appearance.tap(TapSource.MASCOT)
+                }
             }
-        }
-        val art = if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art)
-        HeroArt(art, revealing, Modifier.align(AbsoluteAlignment.BottomRight).size(artWidth, HeroArtHeight)) {
-            appearance.tap(TapSource.MASCOT)
+            if (state.busy && state.service != ServiceState.RECOVERING) {
+                PhaseBar(state.phase, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp))
+            }
         }
         appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize().clip(shape)) }
     }
