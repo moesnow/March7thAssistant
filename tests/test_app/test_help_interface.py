@@ -7,11 +7,13 @@ from PySide6.QtGui import QDesktopServices, QTextDocument
 from qfluentwidgets import FluentIcon, Theme, qconfig, setTheme, setThemeColor
 
 from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT, MARCH7TH_PINK
+from app.help import style
 from app.help.blocks import TableView
 from app.help.richtext import RichText
 from app.help_interface import HelpInterface
 from module import localization
 from module.docs.model import Link, SettingPath
+from module.docs.reader import load_file
 
 
 @pytest.fixture
@@ -132,6 +134,26 @@ def test_settings_and_external_links_use_their_destinations(reader, monkeypatch)
     text, link = inline_target(page, lambda target: isinstance(target, Link) and target.kind == "external")
     text.linkActivated.emit(link)
     browser.assert_called_once_with(QUrl(link.target))
+    assert reader.currentPage() is page
+
+
+def test_changelog_unlisted_website_link_is_clickable(reader, tmp_path, monkeypatch):
+    url = "https://m7a.top/docs/#/assets/docs/UpdateBlocked"
+    path = tmp_path / "Changelog.md"
+    path.write_text(f"# 更新日志\n\n## v1.0.0\n\n请参阅 [旧版本升级处理办法]({url})。\n", encoding="utf-8")
+    document = load_file(path, doc_id="Changelog")
+    monkeypatch.setattr("app.help_interface.load_document", lambda _: document)
+    browser = Mock()
+    monkeypatch.setattr(QDesktopServices, "openUrl", browser)
+
+    assert reader.showDocument("Changelog")
+    page = reader.currentPage()
+    text, link = inline_target(page, lambda target: isinstance(target, Link) and target.target == url)
+    cursor = text._doc.find("旧版本升级处理办法")
+    assert not cursor.isNull() and cursor.charFormat().isAnchor()
+    assert cursor.charFormat().foreground().color() == style.link_color()
+    text.linkActivated.emit(link)
+    browser.assert_called_once_with(QUrl(url))
     assert reader.currentPage() is page
 
 

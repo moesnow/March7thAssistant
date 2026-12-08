@@ -29,6 +29,7 @@ def classify_link(url, source):
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
         official = scheme in ("http", "https") and parts.netloc.lower() == "m7a.top"
+        external = Link("external", url) if official else None
         web = ((official and parts.path in ("", "/", "/docs", "/docs/")) or
                (not scheme and not parts.netloc and not parts.path)) and parts.fragment.startswith("/assets/docs/")
         if web:
@@ -52,10 +53,11 @@ def classify_link(url, source):
             path, anchor = parts.path, parts.fragment
         match = re.fullmatch(r"(?:/assets/docs/|\./)?([\w-]+?)(?:\.md)?", unquote(path), re.I)
         if not match:
-            return None
+            return external
         stem = match[1]
         lang = next((code for code in LANGS if stem.endswith("_" + code)), None)
         name = _IDS.get((stem.removesuffix("_" + lang) if lang else stem).casefold())
-        return document(name, anchor, web=web, written_language=lang)
+        # 内置阅读器不支持的官网文档仍可通过浏览器打开。
+        return document(name, anchor, web=web, written_language=lang) or external
     except (ValueError, UnicodeError):
         return None

@@ -209,9 +209,14 @@ def test_table_status_annotations_keep_text_styles_and_links(tmp_path):
     ("page:help", "app", "page:help"), ("tool:screenshot", "app", "tool:screenshot"),
     ("https://example.org/help", "external", "https://example.org/help"), ("http://example.org", "external", "http://example.org"),
     ("mailto:a@example.org", "external", "mailto:a@example.org"),
+    ("https://m7a.top/docs/#/assets/docs/UpdateBlocked", "external", "https://m7a.top/docs/#/assets/docs/UpdateBlocked"),
+    ("https://m7a.top/docs/#/assets/docs/UpdateBlocked?id=方法一", "external",
+     "https://m7a.top/docs/#/assets/docs/UpdateBlocked?id=方法一"),
+    ("https://m7a.top/docs/#/assets/docs/Unknown", "external", "https://m7a.top/docs/#/assets/docs/Unknown"),
+    ("https://m7a.top/docs/#/assets/docs/extra/page", "external", "https://m7a.top/docs/#/assets/docs/extra/page"),
     ("missing.md", "", ""), ("FAQ.md#absent", "", ""), ("#missing", "", ""), ("file:///tmp/test", "", ""),
     ("javascript:void(0)", "", ""), ("setting:unknown", "", ""), ("//example.org/x", "", ""),
-    ("https://m7a.top/docs/#/assets/docs/Unknown", "", ""),
+    ("/assets/docs/UpdateBlocked.md", "", ""), ("#/assets/docs/Unknown", "", ""),
 ])
 def test_classification(raw, kind, target):
     assert classify_link(raw, source_for("Tutorial", "zh_CN")) == (Link(kind, target) if kind else None)
