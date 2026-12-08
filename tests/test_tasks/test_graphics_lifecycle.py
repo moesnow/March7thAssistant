@@ -191,7 +191,7 @@ def test_task_screen_ready_startup_checks_the_process_after_its_first_frame_fail
 
     monkeypatch.setattr(Screenshot, "get_window", window_disappears)
     monkeypatch.setattr(Screenshot, "take_screenshot", Mock(side_effect=screenshot))
-    auto = Mock(input_handler=game.auto.input_handler, window_title="星穹铁道")
+    auto = Mock(input_handler=game.auto.input_handler, window_title="星穹铁道", _screenshot_seq=0)
     auto.take_screenshot = MethodType(automation.Automation.take_screenshot, auto)
     auto._is_debug_enabled.return_value = False
     monkeypatch.setattr(game, "auto", auto)
