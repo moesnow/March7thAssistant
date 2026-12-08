@@ -7,6 +7,7 @@ from qfluentwidgets import (BodyLabel, FluentIcon, InfoBar as FluentInfoBar, Inf
                             StrongBodyLabel, TransparentToolButton, isDarkTheme, qconfig)
 from app.common.accent import is_evernight
 from app.common.icon import NoticeIcon
+from app.common.notice import NoticeLevel
 from app.overview.style import hint_gradient
 
 # (浅色, 深色)，取自 qfluentwidgets InfoBar 的配色
@@ -52,6 +53,18 @@ class InfoBar(FluentInfoBar):
             rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
             painter.setBrush(hint_gradient(rect, True))
             painter.drawRoundedRect(rect, 6, 6)
+
+
+def show_notice(level: NoticeLevel, text: str, *, parent, title="", duration=1000,
+                position=InfoBarPosition.TOP_RIGHT):
+    """按级别显示浮动提示，返回提示条以便调用方添加按钮或关闭。"""
+    show = {
+        NoticeLevel.INFO: InfoBar.info,
+        NoticeLevel.SUCCESS: InfoBar.success,
+        NoticeLevel.WARNING: InfoBar.warning,
+        NoticeLevel.ERROR: InfoBar.error,
+    }[level]
+    return show(title, text, parent=parent, duration=duration, position=position)
 
 
 class NoticeBar(QFrame):
