@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -68,3 +71,100 @@ def test_non_windows_leaves_native_api_unused(power, monkeypatch):
     request.release(log)
 
     assert not api.mock_calls
+
+
+def test_macos_acquires_caffeinate_once_and_releases_once(monkeypatch):
+    proc = Mock()
+    proc.poll.return_value = None
+    popen = Mock(return_value=proc)
+    monkeypatch.setattr(windows_power.sys, "platform", "darwin")
+    monkeypatch.setattr(windows_power.subprocess, "Popen", popen)
+
+    request, log = windows_power.WindowsSystemPowerRequest(), Mock()
+    request.acquire(log)
+    request.acquire(log)
+
+    popen.assert_called_once_with(
+        ["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    request.release(log)
+    request.release(log)
+    proc.terminate.assert_called_once_with()
+    proc.wait.assert_called_once_with(timeout=windows_power._CAFFEINATE_WAIT_TIMEOUT)
+    proc.kill.assert_not_called()
+    log.warning.assert_not_called()
+
+
+def test_macos_reacquires_if_caffeinate_exited_early(monkeypatch):
+    first, second = Mock(), Mock()
+    first.poll.return_value = 1
+    second.poll.return_value = None
+    popen = Mock(side_effect=[first, second])
+    monkeypatch.setattr(windows_power.sys, "platform", "darwin")
+    monkeypatch.setattr(windows_power.subprocess, "Popen", popen)
+
+    request, log = windows_power.WindowsSystemPowerRequest(), Mock()
+    request.acquire(log)
+    request.acquire(log)
+
+    assert popen.call_count == 2
+    request.release(log)
+    first.terminate.assert_not_called()
+    second.terminate.assert_called_once_with()
+
+
+def test_macos_popen_failure_warns_and_can_retry(monkeypatch):
+    proc = Mock()
+    proc.poll.return_value = None
+    popen = Mock(side_effect=[OSError("missing caffeinate"), proc])
+    monkeypatch.setattr(windows_power.sys, "platform", "darwin")
+    monkeypatch.setattr(windows_power.subprocess, "Popen", popen)
+
+    request, log = windows_power.WindowsSystemPowerRequest(), Mock()
+    request.acquire(log)
+    request.release(log)
+
+    log.warning.assert_called_once()
+    proc.terminate.assert_not_called()
+
+    request.acquire(log)
+    request.release(log)
+    proc.terminate.assert_called_once_with()
+
+
+def test_macos_release_kills_on_terminate_timeout(monkeypatch):
+    proc = Mock()
+    proc.poll.return_value = None
+    proc.wait.side_effect = [subprocess.TimeoutExpired("/usr/bin/caffeinate", 2), 0]
+    monkeypatch.setattr(windows_power.sys, "platform", "darwin")
+    monkeypatch.setattr(windows_power.subprocess, "Popen", Mock(return_value=proc))
+
+    request, log = windows_power.WindowsSystemPowerRequest(), Mock()
+    request.acquire(log)
+    request.release(log)
+
+    proc.terminate.assert_called_once_with()
+    proc.kill.assert_called_once_with()
+    assert proc.wait.call_count == 2
+    log.warning.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="仅 macOS 有 /usr/bin/caffeinate")
+def test_macos_real_caffeinate_lifecycle():
+    request, log = windows_power.WindowsSystemPowerRequest(), Mock()
+    request.acquire(log)
+    try:
+        assert request._request is not None
+        kind, proc = request._request
+        assert kind == "darwin"
+        assert proc.poll() is None
+    finally:
+        request.release(log)
+
+    assert request._request is None
+    assert proc.poll() is not None
+    log.warning.assert_not_called()
