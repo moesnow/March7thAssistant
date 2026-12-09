@@ -188,6 +188,10 @@ class RdpControl(QWidget):
     def error(self):
         return self._events.error
 
+    @property
+    def disconnect_reason(self):
+        return self._events.disconnect_reason
+
     def error_details(self):
         """在释放控件前取断开说明。致命错误和断开原因使用不同的编号。"""
         fields = [f"RDP {self.error}", f"logged_on={self.logged_on}"]

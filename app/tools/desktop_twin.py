@@ -53,8 +53,22 @@ _STATUS_COLORS = {
     "error": ("#c42b1c", "#ff99a4"),
 }
 _ALTERNATIVE = 2  # 确认窗口第三个按钮的返回值
-# 常见的 NLA / 账户认证失败；网络不通、超时和其他错误不触发系统策略修复。
-_AUTHENTICATION_ERRORS = {519, 2055, 6151}
+# RDP OnDisconnected 低字节为 0x07（>= 256）属于安全 / 认证层断开。
+_RDP_SECURITY_DISCONNECT_CLASS = 0x07
+
+
+def _is_authentication_error(rdp_code):
+    """判断 RDP 断开码是否属于安全 / 认证层（0x**07，且 >= 256）。
+
+    覆盖 519 (0x0207)、2055 (0x0807)、2823 (0x0B07)、4871 (0x1307)、6151 (0x1807) 等；
+    排除网络层（如 516 / 0x0204）、超时或内部错误（如 7 / 0x0007、1032 / 0x0408）。
+    """
+    return (
+        isinstance(rdp_code, int)
+        and not isinstance(rdp_code, bool)
+        and rdp_code >= 256
+        and (rdp_code & 0xFF) == _RDP_SECURITY_DISCONNECT_CLASS
+    )
 # 处于这些状态时窗口尺寸由系统决定，换页后等还原再调整
 _STATE_KEEPS_SIZE = Qt.WindowState.WindowMinimized | Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen
 # 按钮栏的内边距 (左, 上, 右, 下)：False 为底栏，True 为右侧竖排的侧栏
@@ -918,20 +932,25 @@ class DesktopTwinDialog(QDialog):
         self._force_guest_available = False
         self.retranslateUi()
 
-    def _report(self, error, *, stage="分身操作", rdp_code=None, authentication_cancelled=False, details="",
-                cause=None):
+    def _report(self, error, *, stage="分身操作", rdp_code=None, logged_on=False, is_disconnect=True,
+                details="", cause=None):
         self._error = str(error)
         self._error_doc_section = "rdp-516" if rdp_code == 516 else "常见问题"
         self._force_guest_available = False
-        offer_fix = rdp_code in _AUTHENTICATION_ERRORS or authentication_cancelled
-        if offer_fix or rdp_code == 4871:
+        pre_login_rdp_failure = rdp_code is not None and not logged_on
+        # Windows 可能在控件内部反复提示凭据错误，直到用户取消才回报 RDP 1。
+        authentication_cancelled = pre_login_rdp_failure and is_disconnect and rdp_code == 1
+        offer_fix = (
+            pre_login_rdp_failure and is_disconnect and _is_authentication_error(rdp_code)
+        ) or authentication_cancelled
+        if pre_login_rdp_failure:
             try:
                 guest_only = self._auth_policy.guest_only()
                 self._force_guest_available = offer_fix and guest_only
-                details = f"ForceGuest={int(guest_only)} | {details}"
+                details = f"ForceGuest={int(guest_only)} | {details}" if details else f"ForceGuest={int(guest_only)}"
             except Exception as exc:
                 # 策略读取失败只影响辅助修复，保留原来的连接错误和手动重试入口。
-                details = f"ForceGuest=未知 | {details}"
+                details = f"ForceGuest=未知 | {details}" if details else "ForceGuest=未知"
                 log.warning(f"桌面分身：无法检查 ForceGuest 策略：{exc}")
         record_error(stage, cause if cause is not None else error, details=details)
         self._log.appendLog(f"桌面分身：{error}\n")
@@ -1146,10 +1165,11 @@ class DesktopTwinDialog(QDialog):
         else:
             return
         # Windows 可能在控件内部反复提示凭据错误，直到用户取消才回报 RDP 1。
-        # 只在尚未完成登录时检查此分支；工具栏取消连接仍走原来的取消路径。
-        authentication_cancelled = rdp_code == 1 and not self._rdp.logged_on
+        # 只在尚未完成登录时检查策略修复并记录 ForceGuest；工具栏取消连接仍走原来的取消路径。
+        logged_on = self._rdp.logged_on
+        is_disconnect = rdp_code is not None and getattr(self._rdp, "disconnect_reason", rdp_code) == rdp_code
         self._cancel_connection()
-        self._report(error, stage=stage, rdp_code=rdp_code, authentication_cancelled=authentication_cancelled,
+        self._report(error, stage=stage, rdp_code=rdp_code, logged_on=logged_on, is_disconnect=is_disconnect,
                      details=details)
 
     def _contact_assistant(self, payload=None):

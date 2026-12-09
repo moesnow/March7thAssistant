@@ -150,9 +150,10 @@ def test_guidance_fits_and_retranslates(guidance_dialog, qtbot, language, dark, 
 
 
 @pytest.mark.parametrize("rdp_code,guest_only,offered", [
-    (519, True, True), (2055, True, True), (6151, True, True),
+    (519, True, True), (2055, True, True), (2567, True, True), (2823, True, True), (6151, True, True),
+    (4871, True, True), (4871, False, False),
     (1, True, True), (1, False, False),
-    (519, False, False), (516, True, False), (1032, True, False), (None, True, False),
+    (519, False, False), (7, True, False), (516, True, False), (1032, True, False), (None, True, False),
 ])
 def test_force_guest_fix_is_offered_only_after_matching_failure(guidance_dialog, rdp_code, guest_only, offered):
     dialog, _ = guidance_dialog
@@ -166,20 +167,38 @@ def test_force_guest_fix_is_offered_only_after_matching_failure(guidance_dialog,
     assert dialog._fix_auth_button.isVisible() == offered
     assert dialog._error_docs_button.isVisible() != offered
     assert not dialog._connected and dialog._connect_until is None
-    assert policy.guest_only.call_count == int(rdp_code in (1, 519, 2055, 6151))
+    assert policy.guest_only.call_count == int(rdp_code is not None)
     policy.use_classic.assert_not_called()
     if offered:
         assert "共享资源" in dialog._errorBar.content()
         assert "RDP" in dialog._errorBar.content()
 
 
-def test_policy_read_failure_preserves_rdp_error(guidance_dialog):
+@pytest.mark.parametrize("rdp_code", [516, 1032, 7])
+def test_non_auth_pre_login_rdp_failure_records_force_guest_without_offering_fix(guidance_dialog, isolated_layout, rdp_code):
+    from utils import paths
+
+    dialog, _ = guidance_dialog
+    dialog._auth_policy.guest_only.return_value = True
+    dialog._connect_until = 1
+    dialog._rdp.error = rdp_code
+    dialog._poll_connection(2)
+
+    assert not dialog._fix_auth_button.isVisible()
+    assert dialog._error_docs_button.isVisible()
+    dialog._auth_policy.use_classic.assert_not_called()
+    report = (isolated_layout.path(paths.LOGS) / "desktop-twin.log").read_text(encoding="utf-8")
+    assert f"RDP {rdp_code}" in report and "ForceGuest=1" in report
+
+
+@pytest.mark.parametrize("rdp_code", [519, 4871])
+def test_policy_read_failure_preserves_rdp_error(guidance_dialog, rdp_code):
     dialog, _ = guidance_dialog
     dialog._auth_policy.guest_only.side_effect = OSError("read unavailable")
     dialog._connect_until = 1
-    dialog._rdp.error = 519
+    dialog._rdp.error = rdp_code
     dialog._poll_connection(2)
-    assert "RDP 519" in dialog._errorBar.content()
+    assert f"RDP {rdp_code}" in dialog._errorBar.content()
     assert not dialog._fix_auth_button.isVisible()
     assert dialog._error_docs_button.isVisible()
     dialog._auth_policy.use_classic.assert_not_called()
@@ -257,7 +276,7 @@ def force_guest_failure(guidance_dialog, monkeypatch, request):
 
 
 @pytest.mark.parametrize("already_changed", [False, True])
-@pytest.mark.parametrize("force_guest_failure", [519, 1], indirect=True)
+@pytest.mark.parametrize("force_guest_failure", [519, 1, 4871], indirect=True)
 def test_confirmed_fix_retries_through_normal_entry_and_can_log_on(force_guest_failure, monkeypatch, already_changed):
     from utils.windows_session import SessionIdentity
 
@@ -285,6 +304,7 @@ def test_confirmed_fix_retries_through_normal_entry_and_can_log_on(force_guest_f
 
 
 @pytest.mark.parametrize("failure", [PermissionError("denied"), OSError("write failed"), RuntimeError("组织策略未生效")])
+@pytest.mark.parametrize("force_guest_failure", [519, 4871], indirect=True)
 def test_failed_policy_change_does_not_retry_connection(force_guest_failure, failure):
     dialog, _, connect = force_guest_failure
     dialog._auth_policy.use_classic.side_effect = failure
@@ -294,15 +314,17 @@ def test_failed_policy_change_does_not_retry_connection(force_guest_failure, fai
     assert "管理员" in dialog._errorBar.content() if isinstance(failure, PermissionError) else str(failure) in dialog._errorBar.content()
 
 
+@pytest.mark.parametrize("force_guest_failure", [519, 4871], indirect=True)
 def test_fix_does_not_loop_when_retried_connection_fails(force_guest_failure):
     dialog, _, connect = force_guest_failure
+    original_error = dialog._error
     dialog._auth_policy.use_classic.return_value = True
     dialog._auth_policy.guest_only.return_value = False
     dialog._fix_auth_button.click()
     dialog._poll_connection(0)
     assert connect.call_count == 2
     assert dialog._auth_policy.use_classic.call_count == 1
-    assert "RDP 519" in dialog._errorBar.content()
+    assert dialog._errorBar.content() == original_error
     assert not dialog._fix_auth_button.isVisible()
 
 
@@ -333,12 +355,13 @@ def test_windows_credential_cancel_checks_policy_but_does_not_change_it(guidance
     policy.use_classic.assert_not_called()
 
 
-def test_local_disconnect_after_login_does_not_offer_policy_change(guidance_dialog):
+@pytest.mark.parametrize("rdp_code", [1, 519, 4871])
+def test_local_disconnect_after_login_does_not_offer_policy_change(guidance_dialog, rdp_code):
     dialog, _ = guidance_dialog
     dialog._auth_policy.guest_only.return_value = True
     dialog._connect_until = 1
     dialog._rdp.logged_on = True
-    dialog._rdp.error = 1
+    dialog._rdp.error = rdp_code
     dialog._poll_connection(2)
     assert not dialog._fix_auth_button.isVisible()
     dialog._auth_policy.guest_only.assert_not_called()

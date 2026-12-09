@@ -295,7 +295,7 @@ def test_failed_login_exports_windows_reason_before_dispose(qtbot, isolated_layo
         dialog._poll()
         assert dialog._rdp._client is None and dialog._connect_until is None
         assert "RDP 4871" in dialog._error
-        assert not dialog._force_guest_available
+        assert dialog._force_guest_available
         dialog._auth_policy.use_classic.assert_not_called()
         output = tmp_path / "report.zip"
         data_backup.diagnostics(output)
@@ -306,6 +306,29 @@ def test_failed_login_exports_windows_reason_before_dispose(qtbot, isolated_layo
         assert "ForceGuest=1" in report and " ".join(expected.split()) in report
     finally:
         dialog._rdp.dispose()
+
+
+@pytest.mark.parametrize("fatal_code", [1, 7])
+def test_rdp_fatal_error_records_force_guest_without_offering_fix(qtbot, isolated_layout, fatal_code):
+    from app.tools import desktop_twin as ui
+    from utils import paths
+
+    dialog = ui.DesktopTwinDialog(None, Mock())
+    qtbot.addWidget(dialog)
+    dialog._timer.stop()
+    dialog._auth_policy = Mock(restore_available=False)
+    dialog._auth_policy.guest_only.return_value = True
+    dialog._rdp._client = Mock(Connected=0)
+    dialog._connect_until = float("inf")
+    dialog._rdp._events.OnFatalError(fatal_code)
+    dialog._poll()
+
+    assert f"RDP {fatal_code}" in dialog._error
+    assert not dialog._force_guest_available
+    assert not dialog._fix_auth_button.isVisible()
+    dialog._auth_policy.use_classic.assert_not_called()
+    report = (isolated_layout.path(paths.LOGS) / "desktop-twin.log").read_text(encoding="utf-8")
+    assert f"OnFatalError={fatal_code}" in report and "ForceGuest=1" in report
 
 
 def test_live_disconnect_keeps_code_if_description_unavailable(qtbot, isolated_layout):
