@@ -1026,6 +1026,26 @@ def test_hidden_twin_is_muted_and_restored_when_shown(qtbot):
     dialog.close()
 
 
+def test_hiding_parks_rdp_control_and_showing_restores_it(qtbot):
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog.show()
+    dialog._rdp.park = Mock()
+    dialog._rdp.unpark = Mock()
+
+    # 隐藏只改变可见性时，控件窗口仍留在原矩形，客户端会继续把分身里的光标换算到主桌面
+    dialog.hide()
+    dialog._rdp.park.assert_called_once_with()
+
+    dialog.show()
+    dialog._rdp.unpark.assert_called_once_with()
+    dialog.close()
+
+
 def test_manual_mute_survives_hiding_until_unmuted_or_session_ends(qtbot):
     from PySide6.QtWidgets import QWidget
     from app.tools import desktop_twin as ui
@@ -1297,6 +1317,43 @@ def test_rdp_control_prepares_windows_key_and_finds_input_window(qtbot, monkeypa
     assert control.focus_input() is False
     monkeypatch.setattr(rdp_mod.win32gui, "SetFocus", Mock(side_effect=pywintypes.error(5, "SetFocus", "denied")))
     assert control.focus_input() is False
+
+
+def test_rdp_control_parks_offscreen_and_restores_geometry(qtbot):
+    import win32gui
+    from app.tools.rdp_control import _PARK_ORIGIN, RdpControl
+
+    control = RdpControl()
+    qtbot.addWidget(control)
+    control.resize(480, 270)
+    control.show()
+    qtbot.wait(100)
+    control.prepare()
+    try:
+        shown = win32gui.GetWindowRect(control._hwnd)
+        # 子窗口坐标是 16 位，停靠目标会被系统截到这个范围内
+        offset = max(-32768, _PARK_ORIGIN)
+        control.park()
+        parked = win32gui.GetWindowRect(control._hwnd)
+        # 停靠后控件窗口离开桌面，尺寸保持不变
+        assert parked[:2] == (shown[0] + offset, shown[1] + offset)
+        assert (parked[2] - parked[0], parked[3] - parked[1]) == (shown[2] - shown[0], shown[3] - shown[1])
+        assert control._parked is True
+
+        # 停靠期间收到 resizeEvent 也不能把控件搬回桌面
+        control.resize(520, 292)
+        qtbot.wait(100)
+        assert win32gui.GetWindowRect(control._hwnd)[:2] == (shown[0] + offset, shown[1] + offset)
+
+        # 恢复时按当前客户区尺寸搬回原位，不依赖停靠前的快照
+        expected = win32gui.GetClientRect(int(control.winId()))
+        control.unpark()
+        restored = win32gui.GetWindowRect(control._hwnd)
+        assert restored[:2] == shown[:2]
+        assert win32gui.GetClientRect(control._hwnd)[2:] == expected[2:]
+        assert control._parked is False
+    finally:
+        control.dispose()
 
 
 def test_rdp_control_send_keys_com_marshaling_and_chords(qtbot, monkeypatch):
