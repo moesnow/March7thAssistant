@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from contextlib import contextmanager
 import traceback
 from ruamel.yaml import YAML
+from module.instance_limits import normalize_renamed_instance_value
 from utils import paths
 from utils.runs import session_after_finish
 from utils.singleton import SingletonMeta
@@ -580,8 +581,8 @@ class Config(metaclass=SingletonMeta):
             value = session_after_finish(value)
         # 如果是可变对象（如列表、字典等），返回拷贝
         if isinstance(value, (list, dict, set)):
-            return copy.deepcopy(value)  # 使用深拷贝确保嵌套对象安全
-        return value
+            value = copy.deepcopy(value)
+        return normalize_renamed_instance_value(key, value)
 
     def get_game_hotkey(self, key, default=None):
         """获取游戏内有效键位，保留配置文件里的手动值供回退。"""
@@ -676,16 +677,18 @@ class Config(metaclass=SingletonMeta):
         self._notify_changes(before)
 
     def shared_value(self, key, default=None):
-        return copy.deepcopy(self.config.get(key, default))
+        return normalize_renamed_instance_value(key, copy.deepcopy(self.config.get(key, default)))
 
     def account_overrides(self, uid=None, *, store=None):
         from module.accounts.store import AccountStore
         layer = self._account_layer
         if layer and (uid is None or str(uid) == layer.uid):
-            return copy.deepcopy(layer.plan)
-        if uid is None:
+            plan = copy.deepcopy(layer.plan)
+        elif uid is None:
             return {}
-        return (store or (layer.store if layer else AccountStore())).read(uid, "plan.yaml")
+        else:
+            plan = (store or (layer.store if layer else AccountStore())).read(uid, "plan.yaml")
+        return {key: normalize_renamed_instance_value(key, value) for key, value in plan.items()}
 
     def account_value(self, uid, key, *, store=None):
         from module.accounts.layers import AccountLayer
@@ -698,7 +701,7 @@ class Config(metaclass=SingletonMeta):
             raise ValueError("找不到账号")
         layer = AccountLayer(store, row, False, self._account_defaults)
         layer.rebuild(self.config)
-        return copy.deepcopy(layer.values.get(key, self.config.get(key)))
+        return normalize_renamed_instance_value(key, copy.deepcopy(layer.values.get(key, self.config.get(key))))
 
     def restore_shared(self, key, subkey=None, *, uid=None, store=None):
         from module.accounts.store import AccountStore

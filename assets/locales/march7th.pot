@@ -5849,7 +5849,7 @@ msgid "虫虫来袭"
 msgstr ""
 
 #: assets/config/instance_names.json
-msgid "蛀星的旧靥"
+msgid "蛀星的旧魇"
 msgstr ""
 
 #: assets/config/instance_names.json

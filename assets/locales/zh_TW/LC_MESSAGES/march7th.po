@@ -2889,7 +2889,7 @@ msgid "碎星王虫"
 msgstr "碎星王蟲"
 
 #: assets/config/instance_names.json
-msgid "蛀星的旧靥"
+msgid "蛀星的旧魇"
 msgstr "蛀星的舊魘"
 
 #: assets/config/instance_names.json

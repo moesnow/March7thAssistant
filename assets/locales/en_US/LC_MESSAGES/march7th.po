@@ -2953,7 +2953,7 @@ msgid "碎星王虫"
 msgstr "Starcrusher Swarm King"
 
 #: assets/config/instance_names.json
-msgid "蛀星的旧靥"
+msgid "蛀星的旧魇"
 msgstr "Borehole Planet's Past Nightmares"
 
 #: assets/config/instance_names.json

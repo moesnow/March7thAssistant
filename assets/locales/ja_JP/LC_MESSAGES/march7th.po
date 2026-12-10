@@ -2909,7 +2909,7 @@ msgid "碎星王虫"
 msgstr "砕星王虫"
 
 #: assets/config/instance_names.json
-msgid "蛀星的旧靥"
+msgid "蛀星的旧魇"
 msgstr "星を蝕む往日の悪夢"
 
 #: assets/config/instance_names.json

@@ -6,6 +6,7 @@ import os
 import sys
 
 from module.connection_values import configured_backend
+from module.instance_limits import normalize_renamed_instance_value
 from module.settings_registry import SETTINGS, Scope
 from utils.registry.gameaccount import server_for_path
 from .files import read_yaml, write_yaml
@@ -150,9 +151,10 @@ class AccountLayer:
         if self.row["plan"] == "independent":
             for key, value in self.plan.items():
                 if SCOPES.get(key) == Scope.PLAN:
-                    base = shared.get(key)
+                    base = normalize_renamed_instance_value(key, shared.get(key))
+                    own = normalize_renamed_instance_value(key, value)
                     values[key] = (
-                        {**base, **value} if isinstance(base, dict) and isinstance(value, dict) else value
+                        {**base, **own} if isinstance(base, dict) and isinstance(own, dict) else own
                     )
         if self.row["refresh_hour"] is not None:
             values["refresh_hour"] = self.row["refresh_hour"]
@@ -194,9 +196,10 @@ class AccountLayer:
 
             def update(data):
                 for key, value in plan.items():
-                    base = shared.get(key)
+                    base = normalize_renamed_instance_value(key, shared.get(key))
+                    value = normalize_renamed_instance_value(key, value)
                     if isinstance(value, dict) and isinstance(base, dict):
-                        effective = self.values.get(key, base)
+                        effective = normalize_renamed_instance_value(key, self.values.get(key, base))
                         saved = dict(data[key]) if isinstance(data.get(key), dict) else {}
                         for name in set(effective) | set(value):
                             if name in value and name in effective and effective[name] == value[name]:
@@ -223,8 +226,8 @@ class AccountLayer:
         progress = self.state.get("power_progress")
         if (
             isinstance(progress, dict)
-            and progress.get("base") == base
+            and normalize_renamed_instance_value("power_plan", progress.get("base")) == base
             and isinstance(progress.get("remaining"), list)
         ):
-            return copy.deepcopy(progress["remaining"])
+            return normalize_renamed_instance_value("power_plan", copy.deepcopy(progress["remaining"]))
         return copy.deepcopy(base)

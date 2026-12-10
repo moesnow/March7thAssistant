@@ -1017,3 +1017,51 @@ def test_old_snapshots_need_resaving_after_switching_back(config, store, client)
     runtime.prepare(config, A, "main", Mock(), store=worker(store))
     runtime.prepare_launch(config)
     assert client["uid"] == A
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
+def test_renamed_echo_compatible_across_account_layers_and_differences(config, store):
+    old, new = "蛀星的旧靥", "蛀星的旧魇"
+    config.config["instance_names"]["历战余响"] = old
+    config.config["power_plan"] = [["历战余响", old, 2]]
+    config.config["instance_teams"] = [{"instance_name": old, "team_number": 3}]
+    config.save_config()
+
+    layers.set_enabled(store, config, True, logged_uid=A)
+    store.update(B, plan="independent")
+    store.modify(
+        B,
+        "state.yaml",
+        lambda s: s.update(power_progress={"base": [["历战余响", old, 2]], "remaining": [["历战余响", old, 1]]}),
+    )
+    config.bind_account(B, store=store)
+
+    assert config.shared_value("instance_names")["历战余响"] == new
+    assert config.instance_names["历战余响"] == new
+    assert config.power_plan == [["历战余响", new, 2]]
+    assert config.instance_teams == [{"instance_name": new, "team_number": 3}]
+    assert config.remaining_power_plan() == [["历战余响", new, 1]]
+
+    # 修改独立账号的其他副本不应把旧名历战余响误写成账号覆盖，也不会产生假差异。
+    updated = config.get_value("instance_names")
+    updated["侵蚀隧洞"] = "霜风之径"
+    config.set_value("instance_names", updated)
+    assert config.account_overrides(B, store=store)["instance_names"] == {"侵蚀隧洞": "霜风之径"}
+    diff_subkeys = {(d.key, d.subkey) for d in differences(config, B, store=store)}
+    assert diff_subkeys == {("instance_names", "侵蚀隧洞")}
+
+    # 保存与共享规范化后等价的 power_plan / instance_teams 不应写入账号覆盖。
+    config.set_values({"power_plan": [["历战余响", new, 2]], "instance_teams": [{"instance_name": new, "team_number": 3}]})
+    assert "power_plan" not in config.account_overrides(B, store=store)
+    assert "instance_teams" not in config.account_overrides(B, store=store)
+
+    # 账号计划中若存有旧名且与共享不同，未绑定读取和差异展示都应看到新名。
+    config.bind_account(None, store=store)
+    config.config["instance_names"]["历战余响"] = "毁灭的开端"
+    config.save_config()
+    store.modify(B, "plan.yaml", lambda p: p.update(instance_names={"历战余响": old}))
+    assert config.account_value(B, "instance_names", store=store)["历战余响"] == new
+    assert config.account_overrides(B, store=store)["instance_names"] == {"历战余响": new}
+    (echo_diff,) = differences(config, B, store=store)
+    assert echo_diff.subkey == "历战余响" and new in echo_diff.account_text and "碎星王虫" in echo_diff.account_text
+

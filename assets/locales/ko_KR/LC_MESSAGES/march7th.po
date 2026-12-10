@@ -2896,8 +2896,8 @@ msgid "碎星王虫"
 msgstr "별을 부수는 왕충"
 
 #: assets/config/instance_names.json
-msgid "蛀星的旧靥"
-msgstr "별을 파먹는 옛 보조개"
+msgid "蛀星的旧魇"
+msgstr "갉아먹힌 별의 옛 악몽"
 
 #: assets/config/instance_names.json
 msgid "幻胧"
