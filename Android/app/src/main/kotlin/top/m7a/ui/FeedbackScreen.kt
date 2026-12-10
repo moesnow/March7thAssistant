@@ -169,7 +169,7 @@ internal fun FeedbackScreen(
                 )
             }
             Notice(tr(R.string.feedback_privacy), icon = M7Icons.Shield)
-            if (failed != null) Notice(failureText(failed), tone = Tone.ERROR, icon = M7Icons.Warning)
+            if (failed != null) Notice(NoticeEvent.FAILED.level, failureText(failed))
 
             Spacer(Modifier.height(4.dp))
             BigActionButton(

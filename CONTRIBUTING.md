@@ -149,6 +149,8 @@
 
 会新建真实主窗口的测试带有 `full_window` 标记，单个就要几秒。改动不涉及主窗口时，可以先用 `uv run pytest -m "not full_window"` 跑其余部分。
 
+新增桌面端或 Android 端的界面提示时，按[界面提示分级](docs/ui-notice-levels.md)选择级别。两端的边界用例和测试入口也收在这份说明里。
+
 CI 会设置 `PYTHONWARNDEFAULTENCODING=1`，读写文本时漏写 `encoding` 会直接报错：中文 Windows 默认按 GBK 读写，CI 的英文 Windows 默认按 cp1252，同一段代码在两边结果不同。想在本机提前发现，在 PowerShell 里先执行 `$env:PYTHONWARNDEFAULTENCODING=1`，再运行测试。
 
 ---

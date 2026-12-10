@@ -1,0 +1,10 @@
+event	level	scenario
+IN_PROGRESS	INFO	正常等待游戏启动
+USER_STOPPED	INFO	用户主动停止且收尾成功
+COMPLETED	SUCCESS	整轮预定任务全部完成
+RETRYING	WARNING	连接失败，已经安排自动重试
+RETRIES_EXHAUSTED	ERROR	自动重试次数耗尽，用户仍可手动再试
+DEGRADED	WARNING	主方案不可用，已改用可继续执行的备用方案
+FAILED	ERROR	多步骤任务中有一个步骤最终失败，提示描述该步骤
+PARTIAL	WARNING	同一轮安全结束，其他步骤成功，提示描述整轮
+UNSAFE_TO_CONTINUE	ERROR	虽有步骤已完成，当前故障要求整轮安全中止
