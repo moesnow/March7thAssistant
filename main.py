@@ -372,7 +372,7 @@ if sys.platform == 'win32' and requires_admin and not is_user_admin():
 from module.config import cfg
 from module.config.platform import (
     InvalidGameConnection, ProfileAssetNotFoundError, TouchProfileInputError,
-    get_control_backend, get_ui_profile, pin_game_connection,
+    get_control_backend, get_ui_profile, is_touch_device, pin_game_connection,
 )
 
 
@@ -535,8 +535,8 @@ def _game_connection(task_id):
             raise GameStartupUnavailable(tr(UNSUPPORTED_TASK))
         if task_id not in HOST_TASKS:
             game.prepare_game_connection(backend, profile.name)
-        if backend == "adb" and task_id not in HOST_TASKS:
-            controller = game.get_game_controller("adb")
+        if is_touch_device(backend) and task_id not in HOST_TASKS:
+            controller = game.get_game_controller(backend)
             with publish_status(controller, run_session):
                 try:
                     yield

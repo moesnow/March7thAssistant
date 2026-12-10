@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
 
-from module.connection_values import configured_backend, configured_profile
+from module.connection_values import configured_backend, configured_profile, is_touch_device
 from module.config import cfg
 from module.config.config import _get_env_override
 from module.localization import tr
