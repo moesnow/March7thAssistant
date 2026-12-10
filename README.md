@@ -65,7 +65,7 @@
 
 ## 使用 AI 助手操作
 
-DeepSeek Harness、Codex、Claude Code 等能执行命令的 AI 助手都可以直接操作三月七小助手：安装、运行任务、修改设置、查看日志和排查问题。
+千问办公、WorkBuddy、豆包工作、DeepSeek Harness、Claude Code、Codex 等能在本地执行命令的 AI 助手都可以直接操作三月七小助手：安装、运行任务、修改设置、查看日志和排查问题。
 
 - 已经安装：在「设置 → 关于 → 社区与工具 → AI 助手」点击「复制提示词」，粘贴给你的 AI 助手即可
 - 还没安装：对 AI 助手说「帮我安装三月七小助手，说明见 https://m7a.top/assets/agent/skills/march7th-assistant/SKILL.md 」

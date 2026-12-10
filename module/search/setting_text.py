@@ -41,7 +41,7 @@ DESCRIPTIONS = {
     'adb_serial': '设备序列号或 IP:端口',
     'adb_tap_ms': '单次触摸点按的毫秒数',
     'after_finish': '“退出”会关闭游戏。需要定时运行时，请打开「运行」页的「定时计划」。',
-    'agentPromptCard': '复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作三月七小助手',
+    'agentPromptCard': '将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness 等本地 AI 助手，让它操作三月七小助手',
     'apocalyptic_enable': '上次运行末日幻影的时间',
     'apocalyptic_level': '末日幻影关卡范围，设置允许尝试的关卡等级范围',
     'asset_ember_regular_pass_enable': '是否启用每月自动购买余烬兑换中的「星轨通票」',
