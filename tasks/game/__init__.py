@@ -237,7 +237,9 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                 log.debug(f"ADB 启动恢复：{error}")
 
         controller.start_game_process()
-        wait_for_adb_game(controller, timeout, recover=recover)
+        # PlayCover 复用安卓的标题页、月卡和登录弹窗识别，只替换针对安卓设备的排查说明。
+        options = {"describe_error": controller.describe_startup_error} if backend == "playcover" else {}
+        wait_for_adb_game(controller, timeout, recover=recover, **options)
         return
     if backend == "local" and get_ui_profile(cfg).name == "touch_720":
         _start_local_touch_game()
@@ -810,7 +812,7 @@ def stop(detect_loop=False, *, success=True):
             if get_game_controller().shutdown(action, on_stopped=_finish_game_run) is False:
                 raise RuntimeError(f"任务完成后的操作失败：{action}")
         else:
-            # 无完成后操作时也要在 CLI 等待回车前结束 ADB 会话；云·星穹铁道同时关闭 App。
+            # 无完成后操作时也要在 CLI 等待回车前结束 ADB / PlayCover 会话；云·星穹铁道同时关闭 App。
             if is_touch_device(get_control_backend(cfg)):
                 get_game_controller().finish_run()
             _finish_game_run()

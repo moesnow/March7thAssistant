@@ -306,6 +306,9 @@ class Automation(metaclass=SingletonMeta):
                 deadline = now + min(timeout, 2.0)
                 continue
             if stale_retry_pending or remaining <= 0:
+                if backend == "playcover":
+                    from module.game.playcover_transport import PlayCoverError
+                    raise PlayCoverError("frame_timeout", tr("PlayCover 截图超时，未取得可用的游戏画面"))
                 if touch_device:
                     raise AdbError("frame_timeout", tr("ADB 截图超时，未取得可用的游戏画面"))
                 raise RuntimeError("截图超时")

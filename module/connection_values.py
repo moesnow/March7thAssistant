@@ -2,7 +2,7 @@
 
 # 由控制器直接取帧、发送触摸的设备后端，界面固定为 touch_720，共用触屏任务流。
 # 设备端服务、云 App、剪贴板等安卓专有逻辑仍判断 backend == "adb"。
-TOUCH_DEVICE_BACKENDS = frozenset({"adb"})
+TOUCH_DEVICE_BACKENDS = frozenset({"adb", "playcover"})
 
 
 def is_touch_device(backend):

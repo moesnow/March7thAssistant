@@ -11,17 +11,25 @@ from module.localization import tr
 if sys.platform != "android":
     from module.game.cloud import CloudGameController
     from module.game.local import LocalGameController
+    from module.game.playcover import PlayCoverGameController
 
     cloud_game = CloudGameController(cfg=cfg, logger=log)
     local_game = LocalGameController(cfg=cfg, logger=log)
+    playcover_game = PlayCoverGameController(cfg=cfg, logger=log)
 
 adb_game = AdbGameController(cfg=cfg, logger=log)
 
 
 def require_desktop_task(config, task: str) -> None:
-    if get_control_backend(config) == "adb":
+    backend = get_control_backend(config)
+    if backend == "adb":
         raise AdbError("desktop_task_unsupported", tr(
             "ADB 模式不支持「{task}」，请使用本地或云游戏后端"
+        ).format(task=task))
+    if backend == "playcover":
+        from module.game.playcover_transport import PlayCoverError
+        raise PlayCoverError("desktop_task_unsupported", tr(
+            "PlayCover 模式不支持「{task}」，请使用本地或云游戏后端"
         ).format(task=task))
 
 
@@ -34,6 +42,7 @@ _CONTROLLER_FACTORIES = {
     "local": _get_local_controller,
     "cloud": lambda: cloud_game,
     "adb": lambda: adb_game,
+    "playcover": lambda: playcover_game,
 }
 
 
