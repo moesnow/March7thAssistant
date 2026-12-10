@@ -78,7 +78,7 @@ def test_echo_entry_uses_button_below_title():
     "start_page, target_page, panel_delay, missed, deadline, stop, expected_drags, expected_error",
     [
         (0, 0, 1.2, (), None, False, [], None),
-        (1, 0, 0, (), None, False, [True, True, True, False, False], None),
+        (1, 0, 0, (), None, False, [True, True, True, True, False, False], None),
         (0, 1, 0, (1,), None, False, [True, True], None),
         (0, 0, 300, (), None, False, [], "未能确认侵蚀隧洞列表"),
         (0, 1, 0, (), 1, False, [True], "生存索引查找副本超时"),
@@ -87,8 +87,15 @@ def test_echo_entry_uses_button_below_title():
     ids=["late-panel", "target-above-viewport", "missed-drag", "panel-never-switched",
          "deadline-during-drag", "stop-during-drag"],
 )
+@pytest.mark.parametrize("catalog_order", ["original", "newest", "reversed"])
 def test_touch_power_reentry_search(monkeypatch, start_page, target_page, panel_delay, missed, deadline, stop,
-                                    expected_drags, expected_error):
+                                    expected_drags, expected_error, catalog_order):
+    # 独立的模拟目录：调换展示顺序不能改变游戏内翻页、漏手势恢复或最终点击。
+    original = ("霜风之径", "迅拳之径", "漂泊之径", "圣颂之径", "野焰之径", "密伶之径")
+    newest = (original[-1], *original[:-1])
+    order = {"original": original, "newest": newest, "reversed": tuple(reversed(original))}[catalog_order]
+    catalog = {"无": "跳过", **{title: "说明" for title in order}}
+    monkeypatch.setattr(power, "get_raw_instance_names", lambda: {power.CAVERN: catalog})
     name = "密伶之径"
     page = start_page
     now = 0.0

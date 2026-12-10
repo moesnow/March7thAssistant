@@ -238,7 +238,7 @@ def _find_instance_entry_in_list(instance_type, name):
     titles = tuple(title for title in dict.fromkeys(
         _normalize(title) for title in (catalog.values() if instance_type == CRIMSON_CALYX else catalog)
     ) if title not in ("无", "跳过"))
-    edge_titles = tuple(normalize_instance_name(entry) for entry in catalog if entry != "无")
+    confirm_boundary = sum(entry != "无" for entry in catalog) > 4
 
     def read_entry(*, refresh=False):
         if refresh:
@@ -313,9 +313,9 @@ def _find_instance_entry_in_list(instance_type, name):
             # 手势可能漏收，连续两次无位移才结束本方向查找。
             unchanged = unchanged + 1 if changed_ratio(before, auto.screenshot) <= 0.01 else 0
             if unchanged >= 2:
-                texts = {normalize_instance_name(text) for _, (text, _) in auto.ocr_result}
-                edge_visible = any(title in text for title in (edge_titles[0], edge_titles[-1]) for text in texts)
-                if len(edge_titles) > 4 and not edge_visible and not boundary_retried:
+                # 配置是界面展示顺序，不代表游戏列表的首尾；统一沿用一次边界复核，
+                # 防止手势漏收时仅凭某个副本名称就提前放弃当前方向。
+                if confirm_boundary and not boundary_retried:
                     check_list_screen()
                     boundary_retried = True
                     if entry := read_entry(refresh=True):
