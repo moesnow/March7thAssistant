@@ -14038,3 +14038,34 @@ msgstr "検索語を変えるか、そのまま問題を報告してください
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "別の報告を準備中または送信中です。終わってから再試行してください。"
+
+#: module/game/playcover_transport.py:119
+msgid "与 PlayCover 中游戏的连接已断开，游戏可能已退出或闪退"
+msgstr "PlayCover のゲームとの接続が切れました。ゲームが終了したかクラッシュした可能性があります。"
+
+#: module/game/playcover_transport.py:49
+msgid "PlayCover 运行方式仅支持 Apple Silicon 芯片的 Mac"
+msgstr "PlayCover での実行は Apple シリコン搭載の Mac でのみ利用できます。"
+
+#: module/game/playcover_transport.py:80
+msgid "启动 PlayCover 中的游戏失败：{error}"
+msgstr "PlayCover のゲームを起動できませんでした：{error}"
+
+#: module/game/playcover_transport.py:82
+msgid "未找到 PlayCover 中的星穹铁道（{bundle}），请先在 PlayCover 中安装并运行一次游戏"
+msgstr ""
+"PlayCover に崩壊：スターレイル（{bundle}）が見つかりません。先に PlayCover でインストールし、一度起動してください。"
+
+#: module/game/playcover_transport.py:148
+msgid "MaaTools 端口 {port} 未开启"
+msgstr "MaaTools のポート {port} が開いていません。"
+
+#: module/game/playcover_transport.py:161
+msgid "端口 {port} 上的服务不是 MaaTools，请确认 PlayCover 中设置的 MaaTools 端口没有被其他程序占用"
+msgstr ""
+"ポート {port} のサービスは MaaTools ではありません。PlayCover で設定した MaaTools "
+"のポートが他のプログラムに使われていないか確認してください。"
+
+#: module/game/playcover_transport.py:221
+msgid "MaaTools 返回了无效的数据，请确认使用的是带 MaaTools 的 PlayCover 版本"
+msgstr "MaaTools から無効なデータが返されました。MaaTools 付きの PlayCover を使用しているか確認してください。"

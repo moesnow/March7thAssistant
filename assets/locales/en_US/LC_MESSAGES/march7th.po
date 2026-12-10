@@ -14698,3 +14698,39 @@ msgstr "Try other keywords, or Report a problem directly."
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "Another report is being prepared or sent. Try again when it finishes."
+
+#: module/game/playcover_transport.py:119
+msgid "与 PlayCover 中游戏的连接已断开，游戏可能已退出或闪退"
+msgstr ""
+"Lost the connection to the game in PlayCover. The game may have quit or "
+"crashed."
+
+#: module/game/playcover_transport.py:49
+msgid "PlayCover 运行方式仅支持 Apple Silicon 芯片的 Mac"
+msgstr "The PlayCover run mode only works on Macs with Apple silicon."
+
+#: module/game/playcover_transport.py:80
+msgid "启动 PlayCover 中的游戏失败：{error}"
+msgstr "Couldn't launch the game in PlayCover: {error}"
+
+#: module/game/playcover_transport.py:82
+msgid "未找到 PlayCover 中的星穹铁道（{bundle}），请先在 PlayCover 中安装并运行一次游戏"
+msgstr ""
+"Couldn't find Honkai: Star Rail ({bundle}) in PlayCover. Install it in "
+"PlayCover and run it once first."
+
+#: module/game/playcover_transport.py:148
+msgid "MaaTools 端口 {port} 未开启"
+msgstr "MaaTools port {port} is not open."
+
+#: module/game/playcover_transport.py:161
+msgid "端口 {port} 上的服务不是 MaaTools，请确认 PlayCover 中设置的 MaaTools 端口没有被其他程序占用"
+msgstr ""
+"The service on port {port} isn't MaaTools. Make sure the MaaTools port set "
+"in PlayCover isn't used by another program."
+
+#: module/game/playcover_transport.py:221
+msgid "MaaTools 返回了无效的数据，请确认使用的是带 MaaTools 的 PlayCover 版本"
+msgstr ""
+"MaaTools returned invalid data. Make sure you're using a PlayCover build "
+"with MaaTools."
