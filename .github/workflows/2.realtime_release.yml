@@ -19,6 +19,11 @@ on:
       - "Android/settings.gradle"
       - ".github/scripts/stage-adb-service.ps1"
 
+# 同一 PR 或分支又有新提交时取消还没跑完的旧构建，只保留最新一次。
+concurrency:
+  group: realtime-release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build
