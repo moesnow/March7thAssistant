@@ -225,6 +225,22 @@ def test_stream_or_loading_frames_cannot_announce_game_ready(startup_game, cloud
     assert game.auto_samples == 0
 
 
+def test_startup_timeout_can_use_backend_guidance(startup_game):
+    """PlayCover 复用启动等待时，只替换针对安卓设备的说明，错误代码不变。"""
+    game = startup_game(state="stream", cloud_client=False)
+    seen = []
+
+    def describe(error):
+        seen.append(error.code)
+        return AdbError(error.code, "PlayCover")
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 1, describe_error=describe)
+
+    assert seen == ["game_start_timeout"]
+    assert (failed.value.code, str(failed.value)) == ("game_start_timeout", "PlayCover")
+
+
 def test_frame_returned_after_startup_deadline_cannot_announce_ready(startup_game):
     game = startup_game(state="main")
     assert game.plain_main_score < 0.88
