@@ -1017,3 +1017,19 @@ def test_old_snapshots_need_resaving_after_switching_back(config, store, client)
     runtime.prepare(config, A, "main", Mock(), store=worker(store))
     runtime.prepare_launch(config)
     assert client["uid"] == A
+
+
+def test_completed_retry_uses_bound_account_timestamp(config, store, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from module.overview.plan import completed_retry_state
+
+    monkeypatch.setattr(layers, "sys", SimpleNamespace(platform="win32"))
+    config.set_value("currencywars_enable", True)
+    layers.set_enabled(store, config, True, logged_uid=A)
+    now = datetime(2026, 12, 9, 12)
+    store.modify(A, "state.yaml", lambda data: data.update(
+        currencywars_timestamp=(now - timedelta(hours=1)).timestamp()))
+    for uid, expected in ((A, "done_week"), (B, None), (A, "done_week")):
+        config.bind_account(uid, runtime=True, store=store)
+        assert completed_retry_state("weekly_currencywars", config, now=now) == expected

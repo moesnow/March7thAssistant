@@ -789,6 +789,27 @@ def main(action=None, no_run_immediately=False, workflow_name=None, workflow_ste
         log.warning(message)
         return False
 
+    # A completed retry must not prepare a connection or trigger post-run actions.
+    retry_step = run_session.record.get("retry_step")
+    if task_id == "routine" and isinstance(retry_step, str) and not run_session.record.get("page_task"):
+        from module.overview import plan
+
+        try:
+            touch = get_ui_profile(cfg).name == "touch_720"
+        except InvalidGameConnection:
+            # Keep the existing error handling for an invalid connection.
+            pass
+        else:
+            state = plan.completed_retry_state(retry_step, cfg, touch=touch)
+            if state is not None:
+                from module.overview.cards import STATUS_TEXT
+
+                task, reason = plan.STEP_NAMES[retry_step], STATUS_TEXT[state]
+                message = f"{tr('未执行')}「{tr(task)}」：{tr(reason)}"
+                run_session.note(status="blocked", reason="retry_already_completed", error=message)
+                log.info(f"未执行「{task}」：{reason}")
+                return False
+
     try:
         if task_id == "main":
             return _run_action(action, no_run_immediately, workflow_name, workflow_step_path)
