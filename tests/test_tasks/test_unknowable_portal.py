@@ -581,3 +581,206 @@ def test_portal_text_targets_ignores_top_center_stage_entry_banner():
     assert ui.portal_text_targets(real_side) == (ui.Portal('red', (500, 222), 40),)
     real_no_banner = ui.Frame(image, [header, ui.Label('区域-战斗', (959, 172))])
     assert ui.portal_text_targets(real_no_banner) == (ui.Portal('red', (959, 222), 40),)
+
+
+def test_first_slot_is_aha_handles_name_variants_and_same_frame_crop_fallback(monkeypatch):
+    import importlib
+    import numpy as np
+    from PIL import Image
+
+    ocr_module = importlib.import_module('module.ocr')
+    recognize = Mock(return_value=[([[10, 10], [110, 10], [110, 32], [10, 32]], ('星神★阿哈', .97))])
+    monkeypatch.setattr(ocr_module, 'ocr', SimpleNamespace(recognize_multi_lines=recognize))
+
+    blank = Image.new('RGB', (1920, 1080))
+    for variant in ('星神★阿哈', '星神阿哈', '星神★阿哈·群星乐透'):
+        frame = ui.Frame(blank, [ui.Label(variant, (1724, 321))])
+        assert ui.first_slot_is_aha(frame) is True
+    # 2 号位出现阿哈或 1 号位为其他角色时均不触发，且不调用局部 OCR。
+    assert ui.first_slot_is_aha(ui.Frame(blank, [ui.Label('星神★阿哈', (1724, 415))])) is False
+    assert ui.first_slot_is_aha(ui.Frame(blank, [ui.Label('长夜月', (1743, 320))])) is False
+    assert ui.first_slot_is_aha(ui.Frame(blank, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28))])) is False
+    recognize.assert_not_called()
+
+    # 全图漏读 1 号位（即使右侧边缘恰好飘过入口文字）且局部有可读对比度时，仅补跑一次局部 OCR 并缓存结果。
+    textured = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    textured[310:332, 1670:1770] = 240
+    missed = ui.Frame(Image.fromarray(textured), [ui.Label('区域-战斗', (1640, 320))])
+    assert ui.first_slot_is_aha(missed) is True
+    assert ui.first_slot_is_aha(missed) is True
+    recognize.assert_called_once()
+    assert recognize.call_args.args[0].shape[:2] == (65, 270)
+
+
+@pytest.mark.parametrize('aha_name', ['星神★阿哈', '星神阿哈', '星神★阿哈·群星乐透'])
+def test_portal_scan_switches_to_slot2_before_rotating_when_slot1_is_aha_and_restores_slot1(
+    runtime, monkeypatch, aha_name
+):
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    task.stage = ui.Stage(1, 1, '战斗')
+    initial = ui.Frame(auto.screenshot, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28)),
+                                         ui.Label(aha_name, (1724, 321))])
+    next_stage = ui.Frame(auto.screenshot, [ui.Label('(2/4)第一位面-区域-战斗', (170, 28)),
+                                            ui.Label(aha_name, (1724, 321))])
+    started = clock.now
+    events = []
+    state = dict(turns=0, first_rotate_at=None)
+
+    def press_key(name, wait_time=.12):
+        events.append(('key', name, round(clock.now - started, 2)))
+        return True
+
+    def rotate(offset):
+        if state['first_rotate_at'] is None:
+            state['first_rotate_at'] = clock.now - started
+        state['turns'] += 1
+        events.append(('rotate', offset))
+        clock.sleep(.12)
+
+    def fake_find(image, *, colors=None, stop_on_match=False):
+        return (ui.Portal('red', (960, 350), 90),) if state['turns'] >= 1 else ()
+
+    def read(image):
+        frame = ui.Frame(image, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28)),
+                                 ui.Label(aha_name, (1724, 321))], ocr_read=True)
+        frame.match = lambda *args, **kwargs: None
+        return frame
+
+    def walk(frame, old, color, budget):
+        events.append(('walk', color))
+        return next_stage
+
+    auto.press_key.side_effect = press_key
+    monkeypatch.setattr(ui.Frame, 'read', read)
+    monkeypatch.setattr(ui, 'find_portals', fake_find)
+    monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', fake_find)
+    task._rotate = Mock(side_effect=rotate)
+    task._prompt = lambda frame: False
+    task._walk_portal = Mock(side_effect=walk)
+
+    result = task._next_region(initial)
+    assert result is next_stage
+    # 切 2 号位发生在 2 秒等待前（不额外增加等待耗时），旋转与靠近结束后切回 1 号位。
+    assert state['first_rotate_at'] == pytest.approx(2.0)
+    assert events == [
+        ('key', '2', 0.0),
+        ('rotate', -570),
+        ('walk', 'red'),
+        ('key', '1', 2.12),
+    ]
+
+
+def test_portal_scan_skips_slot_switch_when_portal_visible_or_slot1_not_aha(runtime, monkeypatch):
+    module, clock, _, _, auto = runtime
+    keys = []
+    auto.press_key.side_effect = lambda name, wait_time=.12: (keys.append(name), True)[1]
+
+    # 1 号位是星神★阿哈，但首帧已直接看到目标红门：不切 2 号位也不多余按 1。
+    task = module.UnknowableDomain()
+    task.stage = ui.Stage(1, 1, '战斗')
+    initial_aha = ui.Frame(auto.screenshot, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28)),
+                                             ui.Label('星神★阿哈', (1724, 321))])
+    next_stage = ui.Frame(auto.screenshot, [ui.Label('(2/4)第一位面-区域-战斗', (170, 28))])
+    monkeypatch.setattr(ui, 'find_portals', lambda image, **kwargs: (ui.Portal('red', (960, 350), 90),))
+    monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', ui.find_portals)
+    task._prompt = lambda frame: False
+    task._walk_portal = Mock(return_value=next_stage)
+    assert task._next_region(initial_aha) is next_stage
+    assert keys == []
+
+    # 1 号位为非阿哈角色且需要转圈：不切 2 号位也不按 1。
+    task2 = module.UnknowableDomain()
+    task2.stage = ui.Stage(1, 1, '战斗')
+    initial_other = ui.Frame(auto.screenshot, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28)),
+                                               ui.Label('长夜月', (1743, 320))])
+    turns = 0
+
+    def rotate(offset):
+        nonlocal turns
+        turns += 1
+        clock.sleep(.12)
+
+    monkeypatch.setattr(ui, 'find_portals', lambda image, **kwargs: (ui.Portal('red', (960, 350), 90),) if turns >= 1 else ())
+    monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', ui.find_portals)
+    monkeypatch.setattr(ui.Frame, 'read', lambda image: ui.Frame(image, initial_other.labels, ocr_read=True))
+    task2._rotate = Mock(side_effect=rotate)
+    task2._prompt = lambda frame: False
+    task2._walk_portal = Mock(return_value=next_stage)
+    assert task2._next_region(initial_other) is next_stage
+    assert keys == []
+
+
+@pytest.mark.parametrize('scenario', ['scan_fail', 'battle', 'window_lost', 'restore_fails'])
+def test_portal_slot1_restore_respects_page_and_error_isolation(runtime, monkeypatch, scenario):
+    from module.automation.background_input import GameWindowLost
+
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    task.stage = ui.Stage(1, 1, '战斗')
+    initial = ui.Frame(auto.screenshot, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28)),
+                                         ui.Label('星神★阿哈', (1724, 321))])
+    next_stage = ui.Frame(auto.screenshot, [ui.Label('(2/4)第一位面-区域-战斗', (170, 28)),
+                                            ui.Label('星神★阿哈', (1724, 321))])
+    keys = []
+
+    def press_key(name, wait_time=.12):
+        keys.append(name)
+        if scenario == 'restore_fails' and name == '1':
+            return False
+        return True
+
+    auto.press_key.side_effect = press_key
+    task._prompt = lambda frame: False
+
+    if scenario == 'scan_fail':
+        monkeypatch.setattr(ui.Frame, 'read', lambda image: ui.Frame(image, initial.labels, ocr_read=True))
+        monkeypatch.setattr(ui, 'find_portals', lambda image, **kwargs: ())
+        monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', ui.find_portals)
+        task._rotate = Mock(side_effect=lambda _: clock.sleep(.01))
+        with pytest.raises(module.UnknowableError, match='未找到下一区域交互点'):
+            task._navigate_portal(initial, preferred='red', budget={'left': 60, 'last_sent': 0})
+        assert keys == ['2', '1']
+    elif scenario == 'battle':
+        def read_battle(image):
+            frame = ui.Frame(image, [], ocr_read=True)
+            frame.match = lambda path, *args, **kwargs: (1600, 50) if 'battle_speed' in path else None
+            return frame
+
+        def capture_battle():
+            frame = ui.Frame(auto.screenshot, ocr_read=False)
+            frame.match = lambda path, *args, **kwargs: (1600, 50) if 'battle_speed' in path else None
+            task.frame = frame
+            return frame
+
+        monkeypatch.setattr(ui.Frame, 'read', read_battle)
+        monkeypatch.setattr(ui, 'find_portals', lambda image, **kwargs: ())
+        monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', ui.find_portals)
+        task._capture_portal_frame = capture_battle
+        task._rotate = Mock(side_effect=AssertionError('等待期间已进战，不应旋转'))
+        result = task._navigate_portal(initial, preferred='red', budget={'left': 60, 'last_sent': 0})
+        assert result.page == 'battle'
+        assert keys == ['2']
+    elif scenario == 'window_lost':
+        monkeypatch.setattr(ui, 'find_portals', lambda image, **kwargs: ())
+        monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', ui.find_portals)
+        task._rotate = Mock(side_effect=GameWindowLost('窗口已关闭'))
+        with pytest.raises(GameWindowLost):
+            task._navigate_portal(initial, preferred='red', budget={'left': 60, 'last_sent': 0})
+        assert keys == ['2']
+    else:
+        turns = 0
+
+        def rotate(offset):
+            nonlocal turns
+            turns += 1
+            clock.sleep(.05)
+
+        monkeypatch.setattr(ui.Frame, 'read', lambda image: ui.Frame(image, initial.labels, ocr_read=True))
+        monkeypatch.setattr(ui, 'find_portals', lambda image, **kwargs: (ui.Portal('red', (960, 350), 90),) if turns >= 1 else ())
+        monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', ui.find_portals)
+        task._rotate = Mock(side_effect=rotate)
+        task._walk_portal = Mock(return_value=next_stage)
+        # 切回 1 号位失败时不能把已经成功进入下一区域的结果误判为失败。
+        assert task._navigate_portal(initial, preferred='red', budget={'left': 60, 'last_sent': 0}) is next_stage
+        assert keys == ['2', '1']

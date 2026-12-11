@@ -12,6 +12,8 @@ from utils.image_utils import ImageUtils
 
 
 WHOLE = (0, 0, 1920, 1080)
+FIRST_TEAM_SLOT_NAME_AREA = (1540, 290, 1810, 355)
+FIRST_TEAM_SLOT_LABEL_AREA = (1600, 295, 1795, 345)
 FIRST_TEAM = (372, 165)  # PC 预设列表首行标题栏；与队伍名称无关。
 TEAM_SLOTS = (1150, 1240, 1330, 1425)
 TENDENCIES = ("终结技", "持续伤害", "追加攻击", "击破")
@@ -29,6 +31,45 @@ def portal_color(text):
         return None
     return ("red" if match[1] in ("战斗", "精英", "首领", "遭遇") else "green" if match[1] == "休整"
             else "purple" if match[1] == "谬误" else "blue")
+
+
+def _is_aha_name(text):
+    return "阿哈" in text
+
+
+def first_slot_is_aha(frame):
+    """判断右侧队伍栏 1 号位是否为星神★阿哈（含群星乐透及漏读星号变体）。"""
+    if frame is None or not hasattr(frame, "texts"):
+        return False
+    cached = getattr(frame, "_first_slot_is_aha_cache", None)
+    if cached is not None:
+        return cached
+    labels = frame.texts(FIRST_TEAM_SLOT_NAME_AREA)
+    if any(_is_aha_name(label.text) for label in labels):
+        result = True
+    elif any(portal_color(label.text) is None and "调试台" not in label.text
+             for label in frame.texts(FIRST_TEAM_SLOT_LABEL_AREA)):
+        # 全图 OCR 已在 1 号位名称区读出其他角色名，不再额外补跑局部 OCR。
+        result = False
+    elif not hasattr(frame, "crop"):
+        result = False
+    else:
+        patch = frame.crop(FIRST_TEAM_SLOT_NAME_AREA)
+        if not patch.size or int(patch.max()) - int(patch.min()) < 30:
+            result = False
+        else:
+            from module.ocr import ocr
+
+            raw = ocr.recognize_multi_lines(patch) or []
+            result = any(
+                confidence >= 0.50 and _is_aha_name(re.sub(r"\s", "", text))
+                for _, (text, confidence) in raw
+            )
+    try:
+        frame._first_slot_is_aha_cache = result
+    except Exception:
+        pass
+    return result
 
 
 @dataclass(frozen=True)
