@@ -2163,7 +2163,7 @@ class UnknowableDomain:
                     frame = observe()
                     continue
                 misses = 0
-                if forward_steps >= 8:
+                if forward_steps >= 20:
                     return abandon("短步前进后仍无法靠近调试台，可能被障碍物挡住")
                 offset = label.point[0]-960
                 if abs(offset) > 65:

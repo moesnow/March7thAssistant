@@ -70,7 +70,9 @@ def test_optional_table_never_blocks_a_confirmed_playable_area(runtime, monkeypa
     assert task.finished_stage == (1, 4) and task.completed == task.defeats == task.restarts == 0
     assert not task.held
     assert all(action == 'w' for action in state['actions'])
-    assert state['steps'] <= 8
+    assert state['steps'] <= 20
+    if fault is None:
+        assert state['steps'] == 20
     if advanced:
         task._next_region.assert_called_once()
     else:
