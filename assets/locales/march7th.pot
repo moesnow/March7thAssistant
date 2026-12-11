@@ -13692,6 +13692,10 @@ msgstr ""
 msgid "与 PlayCover 中游戏的连接已断开，游戏可能已退出或闪退"
 msgstr ""
 
+#: module/game/playcover_transport.py:125
+msgid "MaaTools 没有在时限内应答，游戏可能正在加载或卡顿"
+msgstr ""
+
 #: module/game/playcover_transport.py:49
 msgid "PlayCover 运行方式仅支持 Apple Silicon 芯片的 Mac"
 msgstr ""

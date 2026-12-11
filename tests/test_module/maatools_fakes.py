@@ -28,8 +28,10 @@ class FakeMaaTools:
     """只实现小助手用到的命令。frames 依次返回，最后一帧重复。"""
 
     def __init__(self, *, bundle=BUNDLE, size=(1280, 720), reply=b"OKAY", frames=None, hang_on=(), drop_on=(),
-                 scrn_delays=(0.0, 0.0)):
+                 scrn_delays=(0.0, 0.0), reply_delay=0.0):
         self.bundle, self.size, self.reply = bundle, size, reply
+        # 握手应答前等待这么久，模拟游戏加载或卡顿时端口已开但暂时不应答；测试中途可以修改。
+        self.reply_delay = reply_delay
         self.frames = list(frames or [rgbx((10, 20, 30), size)])
         self.hang_on = set(hang_on)
         # 读到这些命令后不应答，直接断开，模拟游戏在处理途中退出。
@@ -72,6 +74,7 @@ class FakeMaaTools:
         try:
             if _recv(conn, 4) != b"MAA\x00":
                 return
+            time.sleep(self.reply_delay)
             conn.sendall(self.reply)
             while True:
                 payload = _recv(conn, struct.unpack(">H", _recv(conn, 2))[0])

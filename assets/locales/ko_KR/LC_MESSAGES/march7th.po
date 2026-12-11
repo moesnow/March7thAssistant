@@ -14071,6 +14071,10 @@ msgstr "다른 신고를 준비하거나 보내는 중입니다. 끝난 뒤에 �
 msgid "与 PlayCover 中游戏的连接已断开，游戏可能已退出或闪退"
 msgstr "PlayCover의 게임과 연결이 끊겼습니다. 게임이 종료되었거나 비정상 종료되었을 수 있습니다."
 
+#: module/game/playcover_transport.py:125
+msgid "MaaTools 没有在时限内应答，游戏可能正在加载或卡顿"
+msgstr "MaaTools가 제한 시간 안에 응답하지 않았습니다. 게임이 로딩 중이거나 버벅이고 있을 수 있습니다."
+
 #: module/game/playcover_transport.py:49
 msgid "PlayCover 运行方式仅支持 Apple Silicon 芯片的 Mac"
 msgstr "PlayCover 실행 방식은 Apple 실리콘 칩이 탑재된 Mac에서만 사용할 수 있습니다."

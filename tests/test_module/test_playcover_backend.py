@@ -107,22 +107,28 @@ class _FakeClock:
 
 
 class _ScriptedClient:
-    """前 refusals 次连接时端口未开。"""
+    """前 refusals 次连接时端口未开，随后 timeouts 次在 stage（connect 握手或 bundle_id 查询）超时。"""
 
-    def __init__(self, refusals):
-        self.refusals = refusals
+    def __init__(self, refusals, timeouts=0, stage="connect"):
+        self.refusals, self.timeouts, self.stage = refusals, timeouts, stage
         self.attempts = 0
 
     def __call__(self, port, timeout):
         return self
 
+    def _maybe_time_out(self, stage):
+        if stage == self.stage and self.refusals < self.attempts <= self.refusals + self.timeouts:
+            raise PlayCoverError("timeout", "slow")
+
     def connect(self, *, deadline=None):
         self.attempts += 1
         if self.attempts <= self.refusals:
             raise PlayCoverError("not_listening", "closed")
+        self._maybe_time_out("connect")
         self.connected = True
 
     def bundle_id(self, *, deadline=None):
+        self._maybe_time_out("bundle_id")
         return BUNDLE
 
     def size(self, *, deadline=None):
@@ -158,9 +164,9 @@ def test_game_client_is_detected_without_configuration(controller_for, monkeypat
         assert controller._resolve_bundle() == expected
 
 
-def _scripted_startup(monkeypatch, controller_for, *, refusals, pids):
+def _scripted_startup(monkeypatch, controller_for, *, refusals, pids, **client_options):
     clock = _FakeClock()
-    client = _ScriptedClient(refusals)
+    client = _ScriptedClient(refusals, **client_options)
     launches = []
     pid_iter = iter(pids)
     monkeypatch.setattr(playcover, "time", clock)
@@ -195,6 +201,29 @@ def test_controller_reports_game_exit_during_startup(monkeypatch, controller_for
 
 def test_controller_reports_missing_maatools_when_game_runs(monkeypatch, controller_for):
     controller, _, launches, clock = _scripted_startup(monkeypatch, controller_for, refusals=10 ** 6, pids=[77])
+
+    with pytest.raises(PlayCoverError) as failed:
+        controller.start_game_process()
+
+    assert failed.value.code == "maatools_unavailable" and launches == []
+    assert clock.now == pytest.approx(playcover._PORT_AFTER_PROCESS_SECONDS)
+
+
+@pytest.mark.parametrize("stage", ["connect", "bundle_id"])
+def test_startup_keeps_waiting_while_maatools_is_slow_to_answer(monkeypatch, controller_for, stage):
+    # 游戏刚开端口、初始化较慢时握手或查询超时，不能误报端口被占用或连接断开，在启动时限内继续等待。
+    controller, client, launches, _ = _scripted_startup(
+        monkeypatch, controller_for, refusals=2, pids=[None, None, 99], timeouts=3, stage=stage)
+
+    assert controller.start_game_process()
+
+    assert launches == [BUNDLE] and client.attempts == 6 and controller._pid == 99
+    assert sum(level == "debug" and "等待 MaaTools 就绪" in message for level, message in controller.logs) == 3
+
+
+def test_startup_stops_waiting_when_running_game_never_answers(monkeypatch, controller_for):
+    controller, _, launches, clock = _scripted_startup(
+        monkeypatch, controller_for, refusals=0, pids=[77], timeouts=10 ** 6)
 
     with pytest.raises(PlayCoverError) as failed:
         controller.start_game_process()
@@ -327,6 +356,31 @@ def test_input_after_game_exit_is_never_reported_as_sent(maatools, controller_fo
     assert server.touches == []
 
 
+def test_slow_reconnect_before_input_reports_not_sent(maatools, controller_for):
+    server = maatools()
+    controller = controller_for(server)
+    controller.start_game_process()
+    server.reply_delay = 0.5
+    server.drop_clients()
+    time.sleep(0.05)
+    started = time.monotonic()
+
+    # 重连没在操作时限内完成：按未送达处理，交给上层重新截图确认，而不是报告游戏已退出。
+    assert controller.send_input("tap", x=10, y=10, timeout=0.2) is False
+    assert server.touches == [] and time.monotonic() - started < 0.4
+
+
+def test_touch_ack_timeout_is_reported_as_not_sent(maatools, controller_for, monkeypatch):
+    server = maatools()
+    controller = controller_for(server)
+    controller.start_game_process()
+    monkeypatch.setattr(playcover, "_RELEASE_TIMEOUT", 0.1)
+    server.hang_on = {b"SIZE"}
+
+    assert controller.send_input("tap", x=10, y=10, timeout=0.1) is False
+    assert not controller._pointer_down and [phase for phase, *_ in server.touches] == [0, 3]
+
+
 def test_swipe_stops_at_operation_deadline_and_lifts_touch(maatools, controller_for):
     server = maatools()
     controller = controller_for(server)
@@ -353,14 +407,34 @@ def test_controller_capture_does_not_stretch_past_its_deadline(maatools, control
     assert controller.capture_frame(health_deadline=time.monotonic() - 1) is False
 
 
-def test_one_shot_automation_screenshot_takes_a_frame(maatools, controller_for, monkeypatch):
+@pytest.mark.parametrize("drop", ["before_capture", "during_capture"])
+def test_slow_reconnect_during_capture_is_retried_not_reported_as_exit(maatools, controller_for, monkeypatch, drop):
+    server = maatools()
+    controller = controller_for(server)
+    controller.start_game_process()
+    monkeypatch.setattr(playcover, "_MIN_CAPTURE_SECONDS", 0.1)
+    # 游戏过图卡顿：端口仍开着，但握手暂时没有应答。
+    server.reply_delay = 0.5
+    if drop == "before_capture":
+        server.drop_clients()
+        time.sleep(0.05)
+    else:
+        server.drop_on = {b"SCRN"}
+    started = time.monotonic()
+
+    assert controller.capture_frame(capture_deadline=started + 0.2) is False
+    assert time.monotonic() - started < 0.4
+
+    server.reply_delay, server.drop_on = 0.0, set()
+    assert controller.capture_frame()
+
+
+def _one_shot_screenshot(controller, monkeypatch, crop=(0, 0, 1, 1)):
     import module.automation.automation as automation_module
     import module.game as game_module
     from module.config import cfg
     from module.config.platform import pin_game_connection
 
-    controller = controller_for(maatools(frames=[rgbx((40, 50, 60))]))
-    controller.start_game_process()
     monkeypatch.setitem(game_module._CONTROLLER_FACTORIES, "playcover", lambda: controller)
     automation = object.__new__(automation_module.Automation)
     automation.window_title, automation.logger = "test-game", SimpleNamespace(error=print, debug=print)
@@ -370,7 +444,29 @@ def test_one_shot_automation_screenshot_takes_a_frame(maatools, controller_for, 
     # screenshot_retry_timeout(0) 只表示不重试，仍要取一次画面。
     with pin_game_connection(cfg, connection=("playcover", profile)):
         with automation_module.screenshot_retry_timeout(0):
-            image, position, _ = automation.take_screenshot(crop=(0, 0, 0.5, 0.5))
+            return automation.take_screenshot(crop=crop)
+
+
+def test_one_shot_screenshot_during_slow_reconnect_reports_frame_timeout(maatools, controller_for, monkeypatch):
+    server = maatools()
+    controller = controller_for(server)
+    controller.start_game_process()
+    monkeypatch.setattr(playcover, "_MIN_CAPTURE_SECONDS", 0.1)
+    server.reply_delay = 0.5
+    server.drop_clients()
+    time.sleep(0.05)
+
+    # 例如启动流程的 recover() 只取一次画面：外层按可重试的截图超时处理，而不是「游戏已退出」。
+    with pytest.raises(PlayCoverError) as failed:
+        _one_shot_screenshot(controller, monkeypatch)
+    assert failed.value.code == "frame_timeout"
+
+
+def test_one_shot_automation_screenshot_takes_a_frame(maatools, controller_for, monkeypatch):
+    controller = controller_for(maatools(frames=[rgbx((40, 50, 60))]))
+    controller.start_game_process()
+
+    image, position, _ = _one_shot_screenshot(controller, monkeypatch, crop=(0, 0, 0.5, 0.5))
 
     assert image.size == (640, 360) and image.getpixel((1, 1)) == (40, 50, 60)
     assert position == (0, 0, 640, 360)

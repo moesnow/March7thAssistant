@@ -120,6 +120,11 @@ def _disconnected(detail=None):
     return PlayCoverError("disconnected", f"{message} ({detail})" if detail else message)
 
 
+def _timed_out():
+    # 游戏加载或卡顿时 MaaTools 可能暂时不应答，与端口关闭、对端断开分开报告，由调用方决定是否稍后重试。
+    return PlayCoverError("timeout", tr("MaaTools 没有在时限内应答，游戏可能正在加载或卡顿"))
+
+
 class MaaToolsClient:
     """一条 MaaTools 连接。读写失败或应答无效后连接作废，由控制器重新连接。
 
@@ -140,20 +145,26 @@ class MaaToolsClient:
         return time.monotonic() + self.timeout if deadline is None else deadline
 
     def connect(self, *, deadline=None):
-        """端口未监听时抛出 not_listening，可在启动等待中重试；握手失败抛出 handshake。"""
+        """端口未监听时抛出 not_listening，可在启动等待中重试；时限内没有完成连接或握手抛出 timeout；
+        对端的应答不是 MaaTools 握手时抛出 handshake。"""
         self.close()
         deadline = self._deadline(deadline)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise PlayCoverError("not_listening", tr("MaaTools 端口 {port} 未开启").format(port=self.port))
+            raise _timed_out()
         try:
             sock = socket.create_connection((_HOST, self.port), timeout=remaining)
+        except TimeoutError as error:
+            raise _timed_out() from error
         except OSError as error:
             raise PlayCoverError("not_listening", tr("MaaTools 端口 {port} 未开启").format(port=self.port)) from error
         try:
             reply = None
             sock.sendall(_HANDSHAKE)
             reply = _recv_exact(sock, len(_HANDSHAKE_REPLY), deadline)
+        except TimeoutError as error:
+            sock.close()
+            raise _timed_out() from error
         except OSError:
             pass
         if reply != _HANDSHAKE_REPLY:
@@ -203,6 +214,10 @@ class MaaToolsClient:
             self._sock.settimeout(remaining)
             self._sock.sendall(struct.pack(">H", len(payload)) + payload)
             return _recv_exact(self._sock, reply_size, deadline) if reply_size else None
+        except TimeoutError as error:
+            # 迟到的应答会让后续请求错位，超时后同样作废连接。
+            self.close()
+            raise _timed_out() from error
         except OSError as error:
             self.close()
             raise _disconnected(type(error).__name__) from error
@@ -212,6 +227,9 @@ class MaaToolsClient:
             raise _disconnected()
         try:
             return _recv_exact(self._sock, size, deadline)
+        except TimeoutError as error:
+            self.close()
+            raise _timed_out() from error
         except OSError as error:
             self.close()
             raise _disconnected(type(error).__name__) from error

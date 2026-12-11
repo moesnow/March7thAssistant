@@ -128,8 +128,11 @@ class PlayCoverGameController(GameControllerBase):
                     self._client, self._size = self._connect(port, bundle_id)
                     break
                 except PlayCoverError as error:
-                    if error.code != "not_listening":
+                    # 端口还没开，或游戏刚开端口、初始化较慢，没在单次时限内完成握手和查询：在启动时限内继续等待。
+                    if error.code not in {"not_listening", "timeout"}:
                         raise
+                    if error.code == "timeout":
+                        self.log_debug(f"等待 MaaTools 就绪：{error}")
                 now = time.monotonic()
                 pid = find_game_pid(bundle_id)
                 if pid is None:
@@ -166,7 +169,8 @@ class PlayCoverGameController(GameControllerBase):
             return self._client
         if not self._started:
             raise PlayCoverError("not_connected", tr("PlayCover 会话尚未启动，请先启动游戏"))
-        # 单次读写失败后连接作废。游戏仍在时重连一次，连不上就交给任务的错误处理。
+        # 单次读写失败后连接作废。游戏仍在时重连一次，端口关闭或握手不对就交给任务的错误处理；
+        # 时限内没有完成的重连抛出 timeout，由调用方决定稍后重试还是按未送达处理。
         bundle_id = self._bundle_id
         try:
             self._client, self._size = self._connect(self._settings(bundle_id), bundle_id, deadline=deadline)
@@ -209,8 +213,8 @@ class PlayCoverGameController(GameControllerBase):
         """取一帧游戏画面。
 
         本次取帧（含断线后的一次重连和重取）共用一个截止时间。capture_deadline 是外层重试的截止时间，
-        已到期时仍保留一次短时取帧，只是不再重试。暂时取不到画面或超时返回 False；
-        重连失败、窗口最小化等无法继续的情况抛出 PlayCoverError。
+        已到期时仍保留一次短时取帧，只是不再重试。暂时取不到画面，或连接、读取没在本次时限内完成时返回 False，
+        交给外层在截图时限内重试；端口关闭等重连失败、窗口最小化等无法继续的情况抛出 PlayCoverError。
         """
         with self._lock:
             pixels = _pixel_crop(crop)
@@ -222,25 +226,23 @@ class PlayCoverGameController(GameControllerBase):
                 _CAPTURE_TIMEOUT, max(_MIN_CAPTURE_SECONDS, min(limits) - now))
             deadline = now + attempt
             pause_ctl.check_stop()
-            client = self._ensure_client(deadline)
             try:
-                image, digest = self._read_frame(client, deadline)
-            except PlayCoverError as error:
-                if error.code != "disconnected":
-                    raise
-                if time.monotonic() >= deadline:
-                    # 本次时限内没有读完，连接已作废；下次取帧会重连，连不上再报告。
-                    self.log_debug(f"MaaTools 取帧超时：{error}")
-                    return False
-                self.log_debug(f"MaaTools 取帧失败，尝试重新连接：{error}")
                 client = self._ensure_client(deadline)
                 try:
                     image, digest = self._read_frame(client, deadline)
-                except PlayCoverError as retry_error:
-                    if retry_error.code != "disconnected" or time.monotonic() < deadline:
+                except PlayCoverError as error:
+                    if error.code != "disconnected":
                         raise
-                    self.log_debug(f"MaaTools 重连后取帧超时：{retry_error}")
-                    return False
+                    self.log_debug(f"MaaTools 取帧失败，尝试重新连接：{error}")
+                    client = self._ensure_client(deadline)
+                    image, digest = self._read_frame(client, deadline)
+            except PlayCoverError as error:
+                if error.code != "timeout":
+                    raise
+                # 游戏加载或卡顿时本次没能连上或读完，连接已作废；下次取帧会重新连接。
+                # 持续无响应时由外层报告截图超时，端口确实关闭时由重连报告连接断开。
+                self.log_debug(f"MaaTools 取帧超时：{error}")
+                return False
             if image is None:
                 return False
             self._check_window(digest, time.monotonic())
@@ -356,14 +358,20 @@ class PlayCoverGameController(GameControllerBase):
                     client.sync(deadline=time.monotonic() + _RELEASE_TIMEOUT)
                     return True
                 except PlayCoverError as error:
-                    if error.code != "disconnected":
+                    if error.code not in {"disconnected", "timeout"}:
                         raise
                     self.log_debug(f"PlayCover 抬起触点未确认送达：{error}")
                     return False
                 finally:
                     self._pointer_down = False
-            # 重连失败说明游戏已退出，直接报告；已有连接上的发送或确认失败才按未送达处理。
-            client = self._ensure_client(deadline)
+            # 端口关闭等重连失败说明游戏已退出，直接报告；重连超时，或已有连接上的发送、确认失败按未送达处理。
+            try:
+                client = self._ensure_client(deadline)
+            except PlayCoverError as error:
+                if error.code != "timeout":
+                    raise
+                self.log_debug(f"PlayCover 重新连接超时，本次输入未发送：command={command} action={action} error={error}")
+                return False
             pause_ctl.check_stop()
             if not begin_input_dispatch(time.monotonic()):
                 return False
@@ -392,7 +400,7 @@ class PlayCoverGameController(GameControllerBase):
                 client.sync(deadline=max(deadline, time.monotonic() + _RELEASE_TIMEOUT))
                 return True
             except PlayCoverError as error:
-                if error.code != "disconnected":
+                if error.code not in {"disconnected", "timeout"}:
                     raise
                 # 无法确认服务端收到。不重发，由上层重新截图后再决定；下次取帧会重连或报告游戏已退出。
                 self._pointer_down = False

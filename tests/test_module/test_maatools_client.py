@@ -51,8 +51,33 @@ def test_client_times_out_instead_of_waiting_forever(maatools):
     with pytest.raises(PlayCoverError) as failed:
         client.screencap(1280, 720)
 
-    assert failed.value.code == "disconnected" and not client.connected
+    assert failed.value.code == "timeout" and not client.connected
     assert time.monotonic() - started < 1.5
+
+
+def test_slow_handshake_is_a_timeout_not_another_service(maatools):
+    # 游戏加载或卡顿时端口已开但暂时不应答，不能误报成端口被其他程序占用。
+    server = maatools(reply_delay=0.5)
+    started = time.monotonic()
+
+    with pytest.raises(PlayCoverError) as failed:
+        MaaToolsClient(server.port, timeout=0.1).connect()
+
+    assert failed.value.code == "timeout"
+    assert time.monotonic() - started < 0.4
+    with pytest.raises(PlayCoverError) as expired:
+        MaaToolsClient(server.port).connect(deadline=time.monotonic() - 1)
+    assert expired.value.code == "timeout"
+
+
+def test_peer_closing_mid_request_is_a_disconnect_not_a_timeout(maatools):
+    client = MaaToolsClient(maatools(drop_on={b"SIZE"}).port, timeout=1)
+    client.connect()
+
+    with pytest.raises(PlayCoverError) as failed:
+        client.size()
+
+    assert failed.value.code == "disconnected" and not client.connected
 
 
 def test_closed_port_is_reported_as_not_listening():
@@ -84,7 +109,7 @@ def test_one_screenshot_request_shares_a_single_deadline(maatools):
     with pytest.raises(PlayCoverError) as failed:
         client.screencap(1280, 720, deadline=started + 0.1)
 
-    assert failed.value.code == "disconnected" and not client.connected
+    assert failed.value.code == "timeout" and not client.connected
     assert time.monotonic() - started < 0.14
 
 
