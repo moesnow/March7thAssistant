@@ -436,3 +436,17 @@ def test_touch_image_matching_uses_native_template_without_pc_fallback(monkeypat
     auto.find_image_element(str(legacy_path), 0.9, (0.5, 1.5))
     read_image.assert_called_once_with(str(touch_path))
     assert match.call_args.args[-1] is None
+
+
+def test_malformed_backend_value_keeps_invalid_config_fallback():
+    """后端误写成列表时，设置页仍按无效配置回退，而不是在判断触屏设备时抛出 TypeError。"""
+    from module.connection_values import configured_profile, is_touch_device
+    from module.content_visibility import Visibility
+
+    config = SimpleNamespace(control_backend=["adb"], ui_profile=None, cloud_game_enable=False,
+                             get_value=lambda key, default=None: None)
+
+    assert not is_touch_device(["adb"]) and configured_profile(config) == "pc_1080"
+    with pytest.raises(ValueError):
+        get_control_backend(config)
+    assert Visibility.read(config, platform="darwin").invalid

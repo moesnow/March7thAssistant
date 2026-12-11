@@ -658,7 +658,7 @@ def test_failed_launch_restores_each_attempt(startup):
 
 @pytest.mark.parametrize("failure", [RuntimeError("fail"), KeyboardInterrupt(), SystemExit(0)])
 def test_main_finally_restores_before_outer_error_handling(failure):
-    from module.config.platform import pin_game_connection
+    from module.config.platform import is_touch_device, pin_game_connection
 
     tree = ast.parse(Path("main.py").read_text(encoding="utf-8"))
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in {"main", "_game_connection"}]
@@ -670,7 +670,7 @@ def test_main_finally_restores_before_outer_error_handling(failure):
     namespace.update(cfg=SimpleNamespace(control_backend="local"), game=Mock(), HOST_TASKS=set(),
                      get_control_backend=lambda cfg: "local", task_is_supported=lambda action, cfg: True,
                      contextmanager=contextmanager, pin_game_connection=pin_game_connection,
-                     run_session=SimpleNamespace(record={}))
+                     is_touch_device=is_touch_device, run_session=SimpleNamespace(record={}))
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "main.py", "exec"), namespace)
     with pytest.raises(type(failure)):
         namespace["main"](action="daily")
@@ -680,7 +680,7 @@ def test_main_finally_restores_before_outer_error_handling(failure):
 
 
 def test_main_normal_return_restores():
-    from module.config.platform import pin_game_connection
+    from module.config.platform import is_touch_device, pin_game_connection
 
     tree = ast.parse(Path("main.py").read_text(encoding="utf-8"))
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in {"main", "_game_connection"}]
@@ -690,7 +690,7 @@ def test_main_normal_return_restores():
     namespace.update(cfg=SimpleNamespace(control_backend="local"), game=Mock(), HOST_TASKS=set(),
                      get_control_backend=lambda cfg: "local", task_is_supported=lambda action, cfg: True,
                      contextmanager=contextmanager, pin_game_connection=pin_game_connection,
-                     run_session=SimpleNamespace(record={}))
+                     is_touch_device=is_touch_device, run_session=SimpleNamespace(record={}))
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "main.py", "exec"), namespace)
     assert namespace["main"](action="daily") is True
     restore.assert_called_once_with(final=True)

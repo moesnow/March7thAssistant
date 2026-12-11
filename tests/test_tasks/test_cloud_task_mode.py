@@ -15,7 +15,7 @@ from selenium.common.exceptions import StaleElementReferenceException, TimeoutEx
 
 from module.config.platform import (
     InvalidGameConnection, ProfileAssetNotFoundError, TouchProfileInputError,
-    get_control_backend, get_ui_profile, pin_game_connection,
+    get_control_backend, get_ui_profile, is_touch_device, pin_game_connection,
 )
 from module.game import cloud
 from module.game.adb_transport import AdbError
@@ -66,7 +66,7 @@ def runner(monkeypatch):
     scope["cfg"].browser_headless_enable = True
     scope["cfg"].notify_merge = False
     scope["CloudGameZeroDurationError"] = type("CloudGameZeroDurationError", (Exception,), {})
-    scope.update(get_control_backend=get_control_backend, get_ui_profile=get_ui_profile,
+    scope.update(get_control_backend=get_control_backend, get_ui_profile=get_ui_profile, is_touch_device=is_touch_device,
                  AVAILABLE_TASKS=AVAILABLE_TASKS, CLI_ONLY_TASKS=CLI_ONLY_TASKS, HOST_TASKS=HOST_TASKS,
                  UNSUPPORTED_TASK=UNSUPPORTED_TASK, task_is_supported=task_is_supported, tr=tr, AdbError=AdbError,
                  InvalidGameConnection=InvalidGameConnection, STATUS_BLOCKED=STATUS_BLOCKED,

@@ -6739,9 +6739,11 @@ msgstr "Touch mode does not support {method}. Use a touch action instead."
 msgid "触屏素材文件不存在：{path}"
 msgstr "Touch template file is missing: {path}"
 
-#: module/config/platform.py:56
-msgid "无效的 control_backend：{value}，可选值为 local、cloud、adb"
-msgstr "Invalid control_backend value {value}. Choose local, cloud, or adb."
+#: module/config/platform.py:96
+msgid "无效的 control_backend：{value}，可选值为 local、cloud、adb、playcover"
+msgstr ""
+"Invalid control_backend value {value}. Choose local, cloud, adb, or "
+"playcover."
 
 #: module/config/platform.py:66
 msgid "无效的 ui_profile：{value}，可选值为 pc_1080、touch_720"
@@ -14698,3 +14700,161 @@ msgstr "Try other keywords, or Report a problem directly."
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "Another report is being prepared or sent. Try again when it finishes."
+
+#: module/game/playcover_transport.py:119 module/game/playcover.py:175
+msgid "与 PlayCover 中游戏的连接已断开，游戏可能已退出或闪退"
+msgstr ""
+"Lost the connection to the game in PlayCover. The game may have quit or "
+"crashed."
+
+#: module/game/playcover_transport.py:125
+msgid "MaaTools 没有在时限内应答，游戏可能正在加载或卡顿"
+msgstr ""
+"MaaTools did not respond in time. The game may be loading or lagging."
+
+#: module/game/playcover_transport.py:49
+msgid "PlayCover 运行方式仅支持 Apple Silicon 芯片的 Mac"
+msgstr "The PlayCover run mode only works on Macs with Apple silicon."
+
+#: module/game/playcover_transport.py:80
+msgid "启动 PlayCover 中的游戏失败：{error}"
+msgstr "Couldn't launch the game in PlayCover: {error}"
+
+#: module/game/playcover_transport.py:82
+msgid "未找到 PlayCover 中的星穹铁道（{bundle}），请先在 PlayCover 中安装并运行一次游戏"
+msgstr ""
+"Couldn't find Honkai: Star Rail ({bundle}) in PlayCover. Install it in "
+"PlayCover and run it once first."
+
+#: module/game/playcover_transport.py:148
+msgid "MaaTools 端口 {port} 未开启"
+msgstr "MaaTools port {port} is not open."
+
+#: module/game/playcover_transport.py:161
+msgid "端口 {port} 上的服务不是 MaaTools，请确认 PlayCover 中设置的 MaaTools 端口没有被其他程序占用"
+msgstr ""
+"The service on port {port} isn't MaaTools. Make sure the MaaTools port set "
+"in PlayCover isn't used by another program."
+
+#: module/game/playcover_transport.py:221
+msgid "MaaTools 返回了无效的数据，请确认使用的是带 MaaTools 的 PlayCover 版本"
+msgstr ""
+"MaaTools returned invalid data. Make sure you're using a PlayCover build "
+"with MaaTools."
+
+#: module/automation/automation.py:311
+msgid "PlayCover 截图超时，未取得可用的游戏画面"
+msgstr "PlayCover capture timed out while waiting for a usable game frame."
+
+#: module/automation/playcover_input.py:11
+msgid "PlayCover 后端不支持文本输入，请在游戏窗口中手动输入"
+msgstr ""
+"The PlayCover backend can't type text. Enter it manually in the game window."
+
+#: module/game/__init__.py:31
+msgid "PlayCover 模式不支持「{task}」，请使用本地或云游戏后端"
+msgstr ""
+"PlayCover mode does not support {task}. Switch to the local or cloud game "
+"backend."
+
+#: module/game/playcover.py:70
+msgid "PlayCover 中没有安装星穹铁道，请先在 PlayCover 中安装并运行一次游戏"
+msgstr ""
+"Honkai: Star Rail isn't installed in PlayCover. Install it in PlayCover and "
+"run it once first."
+
+#: module/game/playcover.py:71
+msgid "PlayCover 中同时安装了国服和国际服的星穹铁道，无法判断要运行哪一个。请先只打开要运行的那一个，再启动小助手"
+msgstr ""
+"Both the mainland China and Global versions of Honkai: Star Rail are "
+"installed in PlayCover, so the assistant can't tell which one to run. Open "
+"only the one you want first, then start the assistant."
+
+#: module/game/playcover.py:82
+msgid ""
+"MaaTools 端口 {port} 上运行的是 {running}，不是星穹铁道（{bundle}）。请先关闭该应用，或在 PlayCover "
+"中为它设置其他 MaaTools 端口"
+msgstr ""
+"MaaTools port {port} belongs to {running}, not Honkai: Star Rail ({bundle})."
+" Close that app, or give it a different MaaTools port in PlayCover."
+
+#: module/game/playcover.py:87
+msgid ""
+"PlayCover 中的游戏分辨率为 {width}×{height}，需要 16:9。请在 PlayCover 的游戏设置中选择 1280×720 "
+"后重启游戏"
+msgstr ""
+"The game resolution in PlayCover is {width}×{height}, but 16:9 is required. "
+"Choose 1280×720 in the game's PlayCover settings, then restart the game."
+
+#: module/game/playcover.py:102
+msgid "PlayCover 中没有为星穹铁道开启 MaaTools。请在 PlayCover 中打开游戏设置，开启 MaaTools 后重新启动游戏"
+msgstr ""
+"MaaTools is not enabled for Honkai: Star Rail in PlayCover. Open the game's "
+"settings in PlayCover, turn on MaaTools, and restart the game."
+
+#: module/game/playcover.py:109
+msgid "PlayCover 后端需要设置 ui_profile: touch_720"
+msgstr "The PlayCover backend requires ui_profile: touch_720."
+
+#: module/game/playcover.py:144
+msgid "星穹铁道启动后又退出了。请先在 PlayCover 中手动启动一次游戏，确认可以正常进入"
+msgstr ""
+"Honkai: Star Rail quit right after launching. Start the game once from "
+"PlayCover yourself and make sure it gets in normally."
+
+#: module/game/playcover.py:152
+msgid ""
+"游戏已经运行，但连不上 MaaTools 端口 {port}。请确认安装的是带 MaaTools 的 PlayCover 版本，并在游戏设置中开启了 "
+"MaaTools"
+msgstr ""
+"The game is running, but MaaTools port {port} can't be reached. Make sure "
+"you installed a PlayCover build with MaaTools and turned on MaaTools in the "
+"game's settings."
+
+#: module/game/playcover.py:156
+msgid "等待 PlayCover 中的星穹铁道启动超时"
+msgstr "Timed out waiting for Honkai: Star Rail to start in PlayCover."
+
+#: module/game/playcover.py:168
+msgid "PlayCover 会话尚未启动，请先启动游戏"
+msgstr "The PlayCover session hasn't started. Start the game first."
+
+#: module/game/playcover.py:192
+msgid ""
+"星穹铁道的窗口被最小化或隐藏了，PlayCover "
+"在这种状态下不会更新画面，也收不到点击。请还原游戏窗口后重试；运行时窗口可以被其他窗口挡住或放在其他屏幕上，但不要最小化"
+msgstr ""
+"The Honkai: Star Rail window is minimized or hidden. PlayCover stops "
+"updating the picture and ignores taps in this state. Restore the game window"
+" and try again. While running, the window can be covered by other windows or"
+" placed on another display, but don't minimize it."
+
+#: module/game/playcover.py:345
+msgid "PlayCover 后端不支持该操作：{command}"
+msgstr "The PlayCover backend doesn't support this operation: {command}"
+
+#: module/game/playcover.py:406
+msgid "已连续多次点按标题界面仍无响应，请检查游戏是否有弹窗挡住画面，并确认 PlayCover 中该游戏的键位映射已关闭"
+msgstr ""
+"The title screen didn't respond after several taps. Check whether a popup is"
+" covering the game, and make sure keymapping is turned off for this game in "
+"PlayCover."
+
+#: module/game/playcover.py:408
+msgid ""
+"检测到游戏已进入标题画面，但画面存在缩放或模糊，导致无法识别「点击进入」。请在 PlayCover 的游戏设置中把分辨率设为 1280×720 "
+"后重启游戏"
+msgstr ""
+"The game reached the title screen, but the picture is scaled or blurry, so "
+"\"Click to Enter\" can't be recognized. Set the resolution to 1280×720 in "
+"the game's PlayCover settings, then restart the game."
+
+#: module/game/playcover.py:411
+msgid "PlayCover 中的星穹铁道启动超时，请在游戏窗口中检查是否需要登录或更新游戏"
+msgstr ""
+"Honkai: Star Rail in PlayCover took too long to start. Check the game window"
+" to see whether you need to log in or update the game."
+
+#: module/game/playcover.py:499
+msgid "PlayCover 后端暂不支持复制文本"
+msgstr "The PlayCover backend can't copy text yet."

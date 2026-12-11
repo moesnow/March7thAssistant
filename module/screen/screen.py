@@ -22,7 +22,9 @@ from module.game.adb_cloud import raise_if_cloud_floating_ball
 from module.game.adb_transport import AdbError
 from module.automation.background_input import GameWindowLost, InputInterrupted
 from module.config import cfg
-from module.config.platform import ProfileAssetNotFoundError, TouchProfileInputError, get_control_backend, get_ui_profile
+from module.config.platform import (
+    ProfileAssetNotFoundError, TouchProfileInputError, get_control_backend, get_ui_profile, is_touch_device,
+)
 from module.localization import get_raw_instance_names, tr
 from module.ocr import ocr
 from utils.pause import pause_ctl
@@ -330,7 +332,7 @@ class Screen(metaclass=SingletonMeta):
                     time.sleep(delay)
 
         # autotry=False 仅作只读探测（例如启动等待或恢复前检查），不应提前输出错误日志。
-        if not autotry or get_control_backend(cfg) == "adb":
+        if not autotry or is_touch_device(get_control_backend(cfg)):
             self.logger.debug("当前界面：未知")
         else:
             self.logger.error("当前界面：未知")

@@ -6546,9 +6546,10 @@ msgstr "タッチモードでは {method} は使えません。タッチ操作�
 msgid "触屏素材文件不存在：{path}"
 msgstr "タッチ用テンプレートファイルが見つかりません：{path}"
 
-#: module/config/platform.py:56
-msgid "无效的 control_backend：{value}，可选值为 local、cloud、adb"
-msgstr "control_backend の値 {value} は無効です。local、cloud、adb のいずれかを指定してください。"
+#: module/config/platform.py:96
+msgid "无效的 control_backend：{value}，可选值为 local、cloud、adb、playcover"
+msgstr ""
+"control_backend の値 {value} は無効です。local、cloud、adb、playcover のいずれかを指定してください。"
 
 #: module/config/platform.py:66
 msgid "无效的 ui_profile：{value}，可选值为 pc_1080、touch_720"
@@ -14038,3 +14039,142 @@ msgstr "検索語を変えるか、そのまま問題を報告してください
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "別の報告を準備中または送信中です。終わってから再試行してください。"
+
+#: module/game/playcover_transport.py:119 module/game/playcover.py:175
+msgid "与 PlayCover 中游戏的连接已断开，游戏可能已退出或闪退"
+msgstr "PlayCover のゲームとの接続が切れました。ゲームが終了したかクラッシュした可能性があります。"
+
+#: module/game/playcover_transport.py:125
+msgid "MaaTools 没有在时限内应答，游戏可能正在加载或卡顿"
+msgstr "MaaTools が時間内に応答しませんでした。ゲームが読み込み中か、動作が重くなっている可能性があります。"
+
+#: module/game/playcover_transport.py:49
+msgid "PlayCover 运行方式仅支持 Apple Silicon 芯片的 Mac"
+msgstr "PlayCover での実行は Apple シリコン搭載の Mac でのみ利用できます。"
+
+#: module/game/playcover_transport.py:80
+msgid "启动 PlayCover 中的游戏失败：{error}"
+msgstr "PlayCover のゲームを起動できませんでした：{error}"
+
+#: module/game/playcover_transport.py:82
+msgid "未找到 PlayCover 中的星穹铁道（{bundle}），请先在 PlayCover 中安装并运行一次游戏"
+msgstr ""
+"PlayCover に崩壊：スターレイル（{bundle}）が見つかりません。先に PlayCover でインストールし、一度起動してください。"
+
+#: module/game/playcover_transport.py:148
+msgid "MaaTools 端口 {port} 未开启"
+msgstr "MaaTools のポート {port} が開いていません。"
+
+#: module/game/playcover_transport.py:161
+msgid "端口 {port} 上的服务不是 MaaTools，请确认 PlayCover 中设置的 MaaTools 端口没有被其他程序占用"
+msgstr ""
+"ポート {port} のサービスは MaaTools ではありません。PlayCover で設定した MaaTools "
+"のポートが他のプログラムに使われていないか確認してください。"
+
+#: module/game/playcover_transport.py:221
+msgid "MaaTools 返回了无效的数据，请确认使用的是带 MaaTools 的 PlayCover 版本"
+msgstr "MaaTools から無効なデータが返されました。MaaTools 付きの PlayCover を使用しているか確認してください。"
+
+#: module/automation/automation.py:311
+msgid "PlayCover 截图超时，未取得可用的游戏画面"
+msgstr "使用可能なゲーム画面を取得する前に PlayCover のスクリーンショットがタイムアウトしました。"
+
+#: module/automation/playcover_input.py:11
+msgid "PlayCover 后端不支持文本输入，请在游戏窗口中手动输入"
+msgstr "PlayCover バックエンドは文字入力に対応していません。ゲームウィンドウで手動で入力してください。"
+
+#: module/game/__init__.py:31
+msgid "PlayCover 模式不支持「{task}」，请使用本地或云游戏后端"
+msgstr "PlayCover モードでは「{task}」を実行できません。ローカルまたはクラウドゲームのバックエンドを使用してください。"
+
+#: module/game/playcover.py:70
+msgid "PlayCover 中没有安装星穹铁道，请先在 PlayCover 中安装并运行一次游戏"
+msgstr "PlayCover に崩壊：スターレイルがインストールされていません。先に PlayCover でインストールし、一度起動してください。"
+
+#: module/game/playcover.py:71
+msgid "PlayCover 中同时安装了国服和国际服的星穹铁道，无法判断要运行哪一个。请先只打开要运行的那一个，再启动小助手"
+msgstr ""
+"PlayCover "
+"に崩壊：スターレイルの中国本土版とグローバル版の両方がインストールされているため、どちらを実行するか判断できません。実行したい方だけを先に起動してから、アシスタントを開始してください。"
+
+#: module/game/playcover.py:82
+msgid ""
+"MaaTools 端口 {port} 上运行的是 {running}，不是星穹铁道（{bundle}）。请先关闭该应用，或在 PlayCover "
+"中为它设置其他 MaaTools 端口"
+msgstr ""
+"MaaTools のポート {port} で動作しているのは {running} "
+"で、崩壊：スターレイル（{bundle}）ではありません。そのアプリを終了するか、PlayCover で別の MaaTools "
+"ポートを設定してください。"
+
+#: module/game/playcover.py:87
+msgid ""
+"PlayCover 中的游戏分辨率为 {width}×{height}，需要 16:9。请在 PlayCover 的游戏设置中选择 1280×720 "
+"后重启游戏"
+msgstr ""
+"PlayCover のゲーム解像度が {width}×{height} です。16:9 が必要です。PlayCover のゲーム設定で 1280×720"
+" を選び、ゲームを再起動してください。"
+
+#: module/game/playcover.py:102
+msgid "PlayCover 中没有为星穹铁道开启 MaaTools。请在 PlayCover 中打开游戏设置，开启 MaaTools 后重新启动游戏"
+msgstr ""
+"PlayCover で崩壊：スターレイルの MaaTools が有効になっていません。PlayCover でゲーム設定を開き、MaaTools "
+"を有効にしてからゲームを再起動してください。"
+
+#: module/game/playcover.py:109
+msgid "PlayCover 后端需要设置 ui_profile: touch_720"
+msgstr "PlayCover バックエンドでは ui_profile: touch_720 を設定する必要があります。"
+
+#: module/game/playcover.py:144
+msgid "星穹铁道启动后又退出了。请先在 PlayCover 中手动启动一次游戏，确认可以正常进入"
+msgstr "崩壊：スターレイルが起動直後に終了しました。一度 PlayCover から手動でゲームを起動し、正常に入れることを確認してください。"
+
+#: module/game/playcover.py:152
+msgid ""
+"游戏已经运行，但连不上 MaaTools 端口 {port}。请确认安装的是带 MaaTools 的 PlayCover 版本，并在游戏设置中开启了 "
+"MaaTools"
+msgstr ""
+"ゲームは起動していますが、MaaTools のポート {port} に接続できません。MaaTools 付きの PlayCover "
+"をインストールし、ゲーム設定で MaaTools を有効にしているか確認してください。"
+
+#: module/game/playcover.py:156
+msgid "等待 PlayCover 中的星穹铁道启动超时"
+msgstr "PlayCover で崩壊：スターレイルの起動を待機中にタイムアウトしました。"
+
+#: module/game/playcover.py:168
+msgid "PlayCover 会话尚未启动，请先启动游戏"
+msgstr "PlayCover のセッションがまだ開始されていません。先にゲームを起動してください。"
+
+#: module/game/playcover.py:192
+msgid ""
+"星穹铁道的窗口被最小化或隐藏了，PlayCover "
+"在这种状态下不会更新画面，也收不到点击。请还原游戏窗口后重试；运行时窗口可以被其他窗口挡住或放在其他屏幕上，但不要最小化"
+msgstr ""
+"崩壊：スターレイルのウィンドウが最小化または非表示になっています。この状態では PlayCover "
+"は画面を更新せず、タップも受け付けません。ゲームウィンドウを元に戻してから再試行してください。実行中、ウィンドウは他のウィンドウに隠れていても別のディスプレイにあってもかまいませんが、最小化しないでください。"
+
+#: module/game/playcover.py:345
+msgid "PlayCover 后端不支持该操作：{command}"
+msgstr "PlayCover バックエンドはこの操作に対応していません：{command}"
+
+#: module/game/playcover.py:406
+msgid "已连续多次点按标题界面仍无响应，请检查游戏是否有弹窗挡住画面，并确认 PlayCover 中该游戏的键位映射已关闭"
+msgstr ""
+"タイトル画面を何度タップしても反応がありません。ポップアップが画面を覆っていないか確認し、PlayCover "
+"でこのゲームのキーマッピングがオフになっていることを確認してください。"
+
+#: module/game/playcover.py:408
+msgid ""
+"检测到游戏已进入标题画面，但画面存在缩放或模糊，导致无法识别「点击进入」。请在 PlayCover 的游戏设置中把分辨率设为 1280×720 "
+"后重启游戏"
+msgstr ""
+"ゲームはタイトル画面に入っていますが、画面が拡大縮小されているかぼやけているため「クリックして入る」を認識できません。PlayCover "
+"のゲーム設定で解像度を 1280×720 にしてからゲームを再起動してください。"
+
+#: module/game/playcover.py:411
+msgid "PlayCover 中的星穹铁道启动超时，请在游戏窗口中检查是否需要登录或更新游戏"
+msgstr ""
+"PlayCover の崩壊：スターレイルの起動がタイムアウトしました。ゲームウィンドウでログインやアップデートが必要になっていないか確認してください。"
+
+#: module/game/playcover.py:499
+msgid "PlayCover 后端暂不支持复制文本"
+msgstr "PlayCover バックエンドはまだテキストのコピーに対応していません。"

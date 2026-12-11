@@ -21,7 +21,9 @@ from module.game.adb_transport import AdbError
 from module.localization import tr
 from module.ocr import ocr
 from module.config import cfg
-from module.config.platform import InvalidGameConnection, TouchProfileInputError, get_control_backend, get_ui_profile
+from module.config.platform import (
+    InvalidGameConnection, TouchProfileInputError, get_control_backend, get_ui_profile, is_touch_device,
+)
 
 
 _screenshot_retry_timeout = ContextVar("screenshot_retry_timeout", default=60.0)
@@ -226,12 +228,13 @@ class Automation(metaclass=SingletonMeta):
         start_time = time.monotonic()
         timeout = _screenshot_retry_timeout.get()
         deadline = start_time + timeout
-        adb = get_control_backend(cfg) == "adb"
+        backend = get_control_backend(cfg)
+        touch_device = is_touch_device(backend)
         controller = None
         recovery_epoch = None
-        if adb and timeout > 0:
+        if touch_device and timeout > 0:
             try:
-                controller = get_game_controller("adb")
+                controller = get_game_controller(backend)
             except Exception:
                 controller = None
             epoch = getattr(controller, "focus_recovery_epoch", None)
@@ -241,7 +244,7 @@ class Automation(metaclass=SingletonMeta):
         stale_retry_applied = False
         stale_retry_pending = False
         while True:
-            if adb:
+            if touch_device:
                 pause_ctl.checkpoint()
             epoch = getattr(controller, "stale_frame_discard_epoch", None)
             attempt_stale_epoch = epoch if type(epoch) is int else None
@@ -252,7 +255,7 @@ class Automation(metaclass=SingletonMeta):
                 # 游戏进程已退出或超时则抛出写明原因的异常。
                 handler.wait_for_window(max(0.0, deadline - time.monotonic()))
             try:
-                options = {"capture_deadline": deadline} if adb else {}
+                options = {"capture_deadline": deadline} if touch_device else {}
                 result = Screenshot.take_screenshot(
                     self.window_title,
                     crop=crop,
@@ -272,7 +275,7 @@ class Automation(metaclass=SingletonMeta):
                         if crop != (0, 0, 1, 1):
                             self._debug_draw_crop_region(crop)
                     return result
-                elif timeout > 0 and not adb:
+                elif timeout > 0 and not touch_device:
                     self.logger.error("截图失败：未能获取游戏窗口画面" if background else "截图失败：没有找到游戏窗口")
             except (AdbError, GameWindowLost):
                 raise
@@ -303,7 +306,10 @@ class Automation(metaclass=SingletonMeta):
                 deadline = now + min(timeout, 2.0)
                 continue
             if stale_retry_pending or remaining <= 0:
-                if adb:
+                if backend == "playcover":
+                    from module.game.playcover_transport import PlayCoverError
+                    raise PlayCoverError("frame_timeout", tr("PlayCover 截图超时，未取得可用的游戏画面"))
+                if touch_device:
                     raise AdbError("frame_timeout", tr("ADB 截图超时，未取得可用的游戏画面"))
                 raise RuntimeError("截图超时")
             time.sleep(min(1, remaining))
@@ -1105,8 +1111,8 @@ class Automation(metaclass=SingletonMeta):
             return None
         ocr_frame = ocr_frame.copy()
         controller = getattr(getattr(self, "input_handler", None), "_controller", None)
-        if controller is None and get_control_backend(cfg) == "adb":
-            controller = get_game_controller("adb")
+        if controller is None and is_touch_device(backend := get_control_backend(cfg)):
+            controller = get_game_controller(backend)
         state_fields = ("focus_recovery_epoch", "stale_frame_discard_epoch",
                         "_focus_recovery_epoch", "_stale_frame_discard_epoch", "_interactive")
         state = tuple(getattr(controller, field, None) for field in state_fields)

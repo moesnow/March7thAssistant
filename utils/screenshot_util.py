@@ -29,7 +29,7 @@ def save_error_screenshot(logger, *, propagate_errors=(), error=None, kind="task
 
         # 云游戏模式下，若浏览器已关闭则跳过截图
         from module.config import cfg
-        from module.config.platform import get_control_backend
+        from module.config.platform import get_control_backend, is_touch_device
         backend = get_control_backend(cfg)
         if backend == 'cloud':
             from module.game import cloud_game
@@ -54,9 +54,9 @@ def save_error_screenshot(logger, *, propagate_errors=(), error=None, kind="task
         filepath = os.path.join(screenshot_dir, filename)
 
         # 尝试捕获截图
-        if backend == 'adb':
+        if is_touch_device(backend):
             from module.game import get_game_controller
-            result = get_game_controller('adb').capture_error_frame(timeout=2.0)
+            result = get_game_controller(backend).capture_error_frame(timeout=2.0)
             image = result[0] if result else None
         else:
             # 错误现场只试一次，不等待窗口恢复，也不沿用之前裁剪的画面。

@@ -6488,9 +6488,9 @@ msgstr "觸控模式不支援 {method}，請改用觸控操作。"
 msgid "触屏素材文件不存在：{path}"
 msgstr "觸控素材檔案不存在：{path}"
 
-#: module/config/platform.py:56
-msgid "无效的 control_backend：{value}，可选值为 local、cloud、adb"
-msgstr "無效的 control_backend：{value}，可選值為 local、cloud、adb。"
+#: module/config/platform.py:96
+msgid "无效的 control_backend：{value}，可选值为 local、cloud、adb、playcover"
+msgstr "無效的 control_backend：{value}，可選值為 local、cloud、adb、playcover。"
 
 #: module/config/platform.py:66
 msgid "无效的 ui_profile：{value}，可选值为 pc_1080、touch_720"
@@ -13909,3 +13909,132 @@ msgstr "換個關鍵字搜尋，或者直接回報問題"
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "正在整理或上傳另一份回報，等它完成後再試。"
+
+#: module/game/playcover_transport.py:119 module/game/playcover.py:175
+msgid "与 PlayCover 中游戏的连接已断开，游戏可能已退出或闪退"
+msgstr "與 PlayCover 中遊戲的連線已中斷，遊戲可能已退出或閃退"
+
+#: module/game/playcover_transport.py:125
+msgid "MaaTools 没有在时限内应答，游戏可能正在加载或卡顿"
+msgstr "MaaTools 沒有在時限內回應，遊戲可能正在載入或卡頓"
+
+#: module/game/playcover_transport.py:49
+msgid "PlayCover 运行方式仅支持 Apple Silicon 芯片的 Mac"
+msgstr "PlayCover 執行方式僅支援 Apple Silicon 晶片的 Mac"
+
+#: module/game/playcover_transport.py:80
+msgid "启动 PlayCover 中的游戏失败：{error}"
+msgstr "啟動 PlayCover 中的遊戲失敗：{error}"
+
+#: module/game/playcover_transport.py:82
+msgid "未找到 PlayCover 中的星穹铁道（{bundle}），请先在 PlayCover 中安装并运行一次游戏"
+msgstr "未找到 PlayCover 中的星穹鐵道（{bundle}），請先在 PlayCover 中安裝並執行一次遊戲"
+
+#: module/game/playcover_transport.py:148
+msgid "MaaTools 端口 {port} 未开启"
+msgstr "MaaTools 連接埠 {port} 未開啟"
+
+#: module/game/playcover_transport.py:161
+msgid "端口 {port} 上的服务不是 MaaTools，请确认 PlayCover 中设置的 MaaTools 端口没有被其他程序占用"
+msgstr "連接埠 {port} 上的服務不是 MaaTools，請確認 PlayCover 中設定的 MaaTools 連接埠沒有被其他程式佔用"
+
+#: module/game/playcover_transport.py:221
+msgid "MaaTools 返回了无效的数据，请确认使用的是带 MaaTools 的 PlayCover 版本"
+msgstr "MaaTools 傳回了無效的資料，請確認使用的是附帶 MaaTools 的 PlayCover 版本"
+
+#: module/automation/automation.py:311
+msgid "PlayCover 截图超时，未取得可用的游戏画面"
+msgstr "PlayCover 截圖超時，未取得可用的遊戲畫面"
+
+#: module/automation/playcover_input.py:11
+msgid "PlayCover 后端不支持文本输入，请在游戏窗口中手动输入"
+msgstr "PlayCover 後端不支援文字輸入，請在遊戲視窗中手動輸入"
+
+#: module/game/__init__.py:31
+msgid "PlayCover 模式不支持「{task}」，请使用本地或云游戏后端"
+msgstr "PlayCover 模式不支援「{task}」，請使用本機或雲遊戲後端"
+
+#: module/game/playcover.py:70
+msgid "PlayCover 中没有安装星穹铁道，请先在 PlayCover 中安装并运行一次游戏"
+msgstr "PlayCover 中沒有安裝星穹鐵道，請先在 PlayCover 中安裝並執行一次遊戲"
+
+#: module/game/playcover.py:71
+msgid "PlayCover 中同时安装了国服和国际服的星穹铁道，无法判断要运行哪一个。请先只打开要运行的那一个，再启动小助手"
+msgstr "PlayCover 中同時安裝了國服和國際服的星穹鐵道，無法判斷要執行哪一個。請先只開啟要執行的那一個，再啟動小助手"
+
+#: module/game/playcover.py:82
+msgid ""
+"MaaTools 端口 {port} 上运行的是 {running}，不是星穹铁道（{bundle}）。请先关闭该应用，或在 PlayCover "
+"中为它设置其他 MaaTools 端口"
+msgstr ""
+"MaaTools 連接埠 {port} 上執行的是 {running}，不是星穹鐵道（{bundle}）。請先關閉該應用程式，或在 PlayCover "
+"中為它設定其他 MaaTools 連接埠"
+
+#: module/game/playcover.py:87
+msgid ""
+"PlayCover 中的游戏分辨率为 {width}×{height}，需要 16:9。请在 PlayCover 的游戏设置中选择 1280×720 "
+"后重启游戏"
+msgstr ""
+"PlayCover 中的遊戲解析度為 {width}×{height}，需要 16:9。請在 PlayCover 的遊戲設定中選擇 1280×720 "
+"後重新啟動遊戲"
+
+#: module/game/playcover.py:102
+msgid "PlayCover 中没有为星穹铁道开启 MaaTools。请在 PlayCover 中打开游戏设置，开启 MaaTools 后重新启动游戏"
+msgstr ""
+"PlayCover 中沒有為星穹鐵道開啟 MaaTools。請在 PlayCover 中打開遊戲設定，開啟 MaaTools 後重新啟動遊戲"
+
+#: module/game/playcover.py:109
+msgid "PlayCover 后端需要设置 ui_profile: touch_720"
+msgstr "PlayCover 後端需要設定 ui_profile: touch_720"
+
+#: module/game/playcover.py:144
+msgid "星穹铁道启动后又退出了。请先在 PlayCover 中手动启动一次游戏，确认可以正常进入"
+msgstr "星穹鐵道啟動後又退出了。請先在 PlayCover 中手動啟動一次遊戲，確認可以正常進入"
+
+#: module/game/playcover.py:152
+msgid ""
+"游戏已经运行，但连不上 MaaTools 端口 {port}。请确认安装的是带 MaaTools 的 PlayCover 版本，并在游戏设置中开启了 "
+"MaaTools"
+msgstr ""
+"遊戲已經執行，但連不上 MaaTools 連接埠 {port}。請確認安裝的是附帶 MaaTools 的 PlayCover 版本，並在遊戲設定中開啟了"
+" MaaTools"
+
+#: module/game/playcover.py:156
+msgid "等待 PlayCover 中的星穹铁道启动超时"
+msgstr "等待 PlayCover 中的星穹鐵道啟動逾時"
+
+#: module/game/playcover.py:168
+msgid "PlayCover 会话尚未启动，请先启动游戏"
+msgstr "PlayCover 工作階段尚未啟動，請先啟動遊戲"
+
+#: module/game/playcover.py:192
+msgid ""
+"星穹铁道的窗口被最小化或隐藏了，PlayCover "
+"在这种状态下不会更新画面，也收不到点击。请还原游戏窗口后重试；运行时窗口可以被其他窗口挡住或放在其他屏幕上，但不要最小化"
+msgstr ""
+"星穹鐵道的視窗被最小化或隱藏了，PlayCover "
+"在這種狀態下不會更新畫面，也收不到點擊。請還原遊戲視窗後重試；執行時視窗可以被其他視窗擋住或放在其他螢幕上，但不要最小化"
+
+#: module/game/playcover.py:345
+msgid "PlayCover 后端不支持该操作：{command}"
+msgstr "PlayCover 後端不支援該操作：{command}"
+
+#: module/game/playcover.py:406
+msgid "已连续多次点按标题界面仍无响应，请检查游戏是否有弹窗挡住画面，并确认 PlayCover 中该游戏的键位映射已关闭"
+msgstr "已連續多次點按標題畫面仍無回應，請檢查遊戲是否有彈出視窗擋住畫面，並確認 PlayCover 中該遊戲的按鍵映射已關閉"
+
+#: module/game/playcover.py:408
+msgid ""
+"检测到游戏已进入标题画面，但画面存在缩放或模糊，导致无法识别「点击进入」。请在 PlayCover 的游戏设置中把分辨率设为 1280×720 "
+"后重启游戏"
+msgstr ""
+"偵測到遊戲已進入標題畫面，但畫面存在縮放或模糊，導致無法辨識「點擊進入」。請在 PlayCover 的遊戲設定中把解析度設為 1280×720 "
+"後重新啟動遊戲"
+
+#: module/game/playcover.py:411
+msgid "PlayCover 中的星穹铁道启动超时，请在游戏窗口中检查是否需要登录或更新游戏"
+msgstr "PlayCover 中的星穹鐵道啟動逾時，請在遊戲視窗中檢查是否需要登入或更新遊戲"
+
+#: module/game/playcover.py:499
+msgid "PlayCover 后端暂不支持复制文本"
+msgstr "PlayCover 後端暫不支援複製文字"
