@@ -126,7 +126,7 @@ def test_main_loop_waits_then_starts_next_run(loop, trigger):
     scope = dict(game=SimpleNamespace(start=start, stop=real_stop,
                                      after_finish_is_loop=game.after_finish_is_loop,
                                      wait_after_cloud_zero_duration=game.wait_after_cloud_zero_duration),
-                 cfg=loop.cfg, version=MagicMock(), Daily=MagicMock(), reward=MagicMock(),
+                 cfg=loop.cfg, version=MagicMock(), Daily=MagicMock(), reward=MagicMock(), challenge=MagicMock(),
                  run_session=MagicMock(record={}, last_error="step timeout"),
                  notif=game.notif, telemetry=MagicMock(), time=game.time,
                  CloudGameZeroDurationError=game.CloudGameZeroDurationError,
@@ -202,7 +202,7 @@ def test_loop_rebinds_game_connection_for_the_next_round(loop, monkeypatch, init
                  game=SimpleNamespace(start=start, stop=game.stop, get_game_controller=game.get_game_controller,
                                       wait_after_cloud_zero_duration=game.wait_after_cloud_zero_duration,
                                       prepare_game_connection=game.prepare_game_connection),
-                 version=MagicMock(), Daily=MagicMock(), notif=game.notif, telemetry=MagicMock(), time=game.time,
+                 version=MagicMock(), Daily=MagicMock(), challenge=MagicMock(), notif=game.notif, telemetry=MagicMock(), time=game.time,
                  CloudGameZeroDurationError=game.CloudGameZeroDurationError,
                  GameRecoveryError=GameRecoveryError)
     scope["Daily"].start.return_value = True

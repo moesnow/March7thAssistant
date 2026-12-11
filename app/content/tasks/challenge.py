@@ -1,10 +1,26 @@
+from qfluentwidgets import FluentIcon as FIF
+
 from app.common.icon import UiIcon
 from app.card.expandable_switch_setting_card import ExpandableTimestampSwitchSettingCard
+from app.card.switchsettingcard1 import SwitchSettingCard1
 from app.challenge_config_dialog import ChallengeConfigCard
+from app.challenge_preset_dialog import ChallengePresetTeamsCard
 from module.localization import tr
 
 
 def build(host):
+    host.challengePresetAutoSyncCard = SwitchSettingCard1(
+        FIF.SYNC,
+        tr("进入游戏时自动同步预设编队"),
+        tr("开启后，每次启动并进入游戏时自动识别「编队」页中的编队名称与 1~4 号位成员，并保留已设置的秘技顺序"),
+        "challenge_preset_auto_sync_enable",
+        parent=host.card_parent,
+    )
+    host.challengePresetTeamsCard = ChallengePresetTeamsCard(
+        UiIcon.PEOPLE_TEAM,
+        tr("游戏内预设编队库"),
+        parent=host.card_parent,
+    )
     host.forgottenhallEnableCard = ExpandableTimestampSwitchSettingCard(
         "forgottenhall_enable",
         "forgottenhall_timestamp",

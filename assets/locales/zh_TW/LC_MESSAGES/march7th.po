@@ -13909,3 +13909,215 @@ msgstr "換個關鍵字搜尋，或者直接回報問題"
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "正在整理或上傳另一份回報，等它完成後再試。"
+
+#: app/challenge_config_dialog.py:77
+msgid "配队方式"
+msgstr "配隊方式"
+
+#: app/challenge_config_dialog.py:81
+msgid "按角色选择（默认）"
+msgstr "按角色選擇（預設）"
+
+#: app/challenge_config_dialog.py:82
+msgid "使用游戏内预设编队"
+msgstr "使用遊戲內預設編隊"
+
+#: app/challenge_config_dialog.py:87
+msgid "管理预设编队"
+msgstr "管理預設編隊"
+
+#: app/challenge_config_dialog.py:111
+msgid "预设编队"
+msgstr "預設編隊"
+
+#: app/challenge_config_dialog.py:212
+msgid "请选择预设编队"
+msgstr "請選擇預設編隊"
+
+#: app/challenge_config_dialog.py:220
+msgid "{count} 槽位（仅按站位放秘技）"
+msgstr "{count} 槽位（僅按站位放秘技）"
+
+#: app/challenge_config_dialog.py:224
+msgid "未在预设库中"
+msgstr "未在預設庫中"
+
+#: app/challenge_config_dialog.py:267
+msgid "尚未同步预设编队；请先在逐光捡金页点击「立即同步」或开启自动同步，也可点击上方「管理预设编队」手动录入。"
+msgstr "尚未同步預設編隊；請先在逐光撿金頁點選「立即同步」或開啟自動同步，也可點選上方「管理預設編隊」手動錄入。"
+
+#: app/challenge_config_dialog.py:270
+msgid "请从下拉列表中选择一个游戏内预设编队。"
+msgstr "請從下拉式清單中選擇一個遊戲內預設編隊。"
+
+#: app/challenge_config_dialog.py:273
+msgid "预设编队「{name}」已不在预设库中，请重新选择或同步游戏内编队。"
+msgstr "預設編隊「{name}」已不在預設庫中，請重新選擇或同步遊戲內編隊。"
+
+#: app/challenge_config_dialog.py:279
+msgid "未指定角色"
+msgstr "未指定角色"
+
+#: app/challenge_config_dialog.py:281
+msgid "{slot}号位：{character}（{technique}）"
+msgstr "{slot}號位：{character}（{technique}）"
+
+#: app/challenge_config_dialog.py:315
+msgid "选择游戏内预设编队后可直接调整各号位秘技顺序；每个队伍只允许一名角色配置为“秘技 / 开怪”"
+msgstr "選擇遊戲內預設編隊後可直接調整各號位秘技順序；每個隊伍只允許一名角色配置為「秘技 / 開怪」"
+
+#: app/challenge_preset_dialog.py:42
+msgid "预设编队格式无效。"
+msgstr "預設編隊格式無效。"
+
+#: app/challenge_preset_dialog.py:43
+msgid "预设编队名称不能为空。"
+msgstr "預設編隊名稱不能為空。"
+
+#: app/challenge_preset_dialog.py:44
+msgid "预设编队「{name}」需要包含 1 至 4 个槽位。"
+msgstr "預設編隊「{name}」需要包含 1 至 4 個槽位。"
+
+#: app/challenge_preset_dialog.py:45
+msgid "预设编队「{name}」的槽位格式无效。"
+msgstr "預設編隊「{name}」的槽位格式無效。"
+
+#: app/challenge_preset_dialog.py:46
+msgid "预设编队「{name}」的成员或秘技配置无效。"
+msgstr "預設編隊「{name}」的成員或秘技配置無效。"
+
+#: app/challenge_preset_dialog.py:47
+msgid "预设编队「{name}」内不能重复配置同一角色。"
+msgstr "預設編隊「{name}」內不能重複配置同一角色。"
+
+#: app/challenge_preset_dialog.py:48
+msgid "预设编队「{name}」只允许一名角色配置为“秘技 / 开怪”。"
+msgstr "預設編隊「{name}」只允許一名角色配置為「秘技 / 開怪」。"
+
+#: app/challenge_preset_dialog.py:49
+msgid "预设编队名称「{name}」重复，请保持与游戏内唯一的名称。"
+msgstr "預設編隊名稱「{name}」重複，請保持與遊戲內唯一的名稱。"
+
+#: app/challenge_preset_dialog.py:50
+msgid "队伍{index}未选择预设编队。"
+msgstr "隊伍{index}未選擇預設編隊。"
+
+#: app/challenge_preset_dialog.py:51
+msgid "队伍{index}指定的预设编队「{name}」不存在，请先在预设编队库中添加。"
+msgstr "隊伍{index}指定的預設編隊「{name}」不存在，請先在預設編隊庫中新增。"
+
+#: app/challenge_preset_dialog.py:52
+msgid "出战队伍不能重复选择同一预设编队「{name}」。"
+msgstr "出戰隊伍不能重複選擇同一預設編隊「{name}」。"
+
+#: app/challenge_preset_dialog.py:53
+msgid "出战预设编队之间存在重复角色：{character}。"
+msgstr "出戰預設編隊之間存在重複角色：{character}。"
+
+#: app/challenge_preset_dialog.py:62
+msgid "管理游戏内预设编队"
+msgstr "管理遊戲內預設編隊"
+
+#: app/challenge_preset_dialog.py:82
+msgid "当前编队"
+msgstr "當前編隊"
+
+#: app/challenge_preset_dialog.py:90
+msgid "新增编队"
+msgstr "新增編隊"
+
+#: app/challenge_preset_dialog.py:91
+msgid "导入现有配队"
+msgstr "匯入現有配隊"
+
+#: app/challenge_preset_dialog.py:92
+msgid "删除当前"
+msgstr "刪除當前"
+
+#: app/challenge_preset_dialog.py:103
+msgid "暂无预设编队。点击「新增编队」手动录入，或点击「导入现有配队」从当前混沌回忆 / 虚构叙事 / 末日幻影配队一键导入。"
+msgstr "暫無預設編隊。點選「新增編隊」手動錄入，或點選「匯入現有配隊」從當前混沌回憶 / 虛構敘事 / 末日幻影配隊一鍵匯入。"
+
+#: app/challenge_preset_dialog.py:110
+msgid "编队名称"
+msgstr "編隊名稱"
+
+#: app/challenge_preset_dialog.py:112
+msgid "与游戏内“预设编队”名称一致，例如：队伍1"
+msgstr "與遊戲內「預設編隊」名稱一致，例如：隊伍1"
+
+#: app/challenge_preset_dialog.py:127
+msgid "选填角色（可留空或输入新角色名）"
+msgstr "選填角色（可留空或輸入新角色名）"
+
+#: app/challenge_preset_dialog.py:141
+msgid "编队名称需与游戏内「预设编队」列表完全一致；角色留空时仍按 1~4 号位顺序释放秘技，填写角色可自动检查跨队重复。"
+msgstr "編隊名稱需與遊戲內「預設編隊」列表完全一致；角色留空時仍按 1~4 號位順序釋放秘技，填寫角色可自動檢查跨隊重複。"
+
+#: app/challenge_preset_dialog.py:155
+msgid "未命名编队"
+msgstr "未命名編隊"
+
+#: app/challenge_preset_dialog.py:276
+msgid "已导入现有配队"
+msgstr "已匯入現有配隊"
+
+#: app/challenge_preset_dialog.py:277
+msgid "共导入 {count} 个编队，请核对编队名称是否与游戏内一致。"
+msgstr "共匯入 {count} 個編隊，請核對編隊名稱是否與遊戲內一致。"
+
+#: app/challenge_preset_dialog.py:286
+msgid "没有新的配队可导入"
+msgstr "沒有新的配隊可匯入"
+
+#: app/challenge_preset_dialog.py:287
+msgid "现有配队均已在预设编队库中，或尚未配置有效队伍。"
+msgstr "現有配隊均已在預設編隊庫中，或尚未配置有效隊伍。"
+
+#: app/challenge_preset_dialog.py:342
+msgid "立即同步"
+msgstr "立即同步"
+
+#: app/challenge_preset_dialog.py:356
+msgid "尚未同步预设编队；可点击「立即同步」读取游戏内编队、点击「管理」手动录入，或开启自动同步"
+msgstr "尚未同步預設編隊；可點選「立即同步」讀取遊戲內編隊、點選「管理」手動錄入，或開啟自動同步"
+
+#: app/challenge_preset_dialog.py:366
+msgid "已录入 {count} 个编队{sync_time}：{names}"
+msgstr "已錄入 {count} 個編隊{sync_time}：{names}"
+
+#: app/content/tasks/challenge.py:14
+msgid "进入游戏时自动同步预设编队"
+msgstr "進入遊戲時自動同步預設編隊"
+
+#: app/content/tasks/challenge.py:15
+msgid "开启后，每次启动并进入游戏时自动识别「编队」页中的编队名称与 1~4 号位成员，并保留已设置的秘技顺序"
+msgstr "開啟後，每次啟動並進入遊戲時自動識別「編隊」頁中的編隊名稱與 1~4 號位成員，並保留已設定的秘技順序"
+
+#: app/content/tasks/challenge.py:21
+msgid "游戏内预设编队库"
+msgstr "遊戲內預設編隊庫"
+
+#: app/pages/tasks.py:392
+msgid "请至少启用一个模式"
+msgstr "請至少啟用一個模式"
+
+#: app/pages/tasks.py:393
+msgid "请先在下方启用混沌回忆、虚构叙事或末日幻影中的至少一个模式"
+msgstr "請先在下方啟用混沌回憶、虛構敘事或末日幻影中的至少一個模式"
+
+#: utils/tasks.py:15
+msgid "同步预设编队"
+msgstr "同步預設編隊"
+
+#: module/search/setting_text.py:3
+msgid "开启后，每次进入游戏时自动识别「编队」页中的所有预设编队名称和 1~4 号位人员，并保留已设置的秘技顺序"
+msgstr "開啟後，每次進入遊戲時自動識別「編隊」頁中的所有預設編隊名稱和 1~4 號位人員，並保留已設定的秘技順序"
+
+#: module/search/setting_text.py:3
+msgid "自动同步或手动管理游戏内预设编队名称、人员组成与秘技顺序，供混沌回忆、虚构叙事、末日幻影下拉选择"
+msgstr "自動同步或手動管理遊戲內預設編隊名稱、人員組成與秘技順序，供混沌回憶、虛構敘事、末日幻影下拉選擇"
+
+#: module/task_catalog.py:40
+msgid "运行已启用的模式 ⭐"
+msgstr "執行已啟用的模式 ⭐"

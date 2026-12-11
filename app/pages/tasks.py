@@ -382,6 +382,15 @@ class TaskHeader(SideActions, SimpleCardWidget):
             self.refresh()
 
     def _run(self, action):
+        target = action or self.task.action
+        if target == "challenge" and self.model.can_run(self.task.id, action) and not self.model.enabled("challenge"):
+            InfoBar.warning(
+                tr("请至少启用一个模式"),
+                tr("请先在下方启用混沌回忆、虚构叙事或末日幻影中的至少一个模式"),
+                duration=3000,
+                parent=self.window_,
+            )
+            return
         if not self.model.run(self.task.id, action):
             InfoBar.warning(tr("现在无法运行"), tr("当前运行方式不支持这项任务，或者已有任务正在运行"),
                             duration=3000, parent=self.window_)
