@@ -673,6 +673,13 @@ class DesktopTwinDialog(QDialog):
             elif msg.message == win32con.WM_SIZING and not self._rdp.isHidden():
                 self._constrain_desktop_resize(msg)
                 return True, 1
+            elif msg.message == win32con.WM_SHOWWINDOW:
+                # 父窗口最小化时 Windows 通过 WM_SHOWWINDOW 隐藏被拥有窗口，Qt 不会派发 hideEvent/showEvent
+                if msg.lParam == win32con.SW_PARENTCLOSING and not msg.wParam:
+                    self._rdp.park()
+                elif (msg.lParam == win32con.SW_PARENTOPENING and msg.wParam
+                      and self.isVisible() and not self.isMinimized()):
+                    self._rdp.unpark()
         return super().nativeEvent(event_type, message)
 
     def _constrain_desktop_resize(self, msg):
@@ -741,6 +748,7 @@ class DesktopTwinDialog(QDialog):
             self._mute_button.setChecked(True)
             self.retranslateUi()
         self._refresh_recovery_session()
+        self._rdp.unpark()
 
     def _show_in_taskbar(self):
         """分身窗口归属于主窗口，默认没有任务栏按钮，最小化后只会缩成屏幕左下角的小标题栏。
@@ -760,6 +768,8 @@ class DesktopTwinDialog(QDialog):
         # 包括窗口最小化，以及主窗口最小化时随之隐藏；连接中隐藏也要静音，避免连上后直接出声
         if self._session is not None or self._connect_until:
             self._mute_audio()
+        # 只隐藏可见性时控件窗口仍留在原矩形，客户端会继续把分身里的光标换算到主桌面
+        self._rdp.park()
 
     def _toggle_mute(self, checked):
         if checked:
