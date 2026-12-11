@@ -30,6 +30,12 @@ def guidance_dialog(qtbot, monkeypatch):
         def dispose(self):
             self.error = None
 
+        def park(self):
+            pass
+
+        def unpark(self):
+            pass
+
     # 只隔离原生 RDP/音频依赖；布局、错误处理、翻译和超链接均使用生产实现。
     rdp = ModuleType("app.tools.rdp_control")
     rdp.RdpControl = RdpStub
