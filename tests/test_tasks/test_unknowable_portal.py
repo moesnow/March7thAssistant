@@ -303,9 +303,11 @@ def test_portal_scan_enables_full_ocr_fallback_after_reentry(runtime, monkeypatc
     result = task._next_region(initial)
     assert result.stage.key == (1, 2)
     task._reenter_area.assert_called_once()
-    # 首轮 36 步纯视觉扫描免 OCR（仅结束复核 1 次 + 暂离前复核 1 次）；重进后首次旋转前复查 1 次 + 第 1 步旋转后由 OCR 悬浮字补漏命中。
+    # 首轮 36 步纯视觉扫描免 OCR（仅结束复核 1 次 + 暂离前复核 1 次）；重进后先按 W 2 秒并复核 1 次 + 首次旋转前复查 1 次 + 第 1 步旋转后由 OCR 悬浮字补漏命中。
     assert state['turns'] == 37
-    assert state['ocr_calls'] == 4
+    assert state['ocr_calls'] == 5
+    auto.press_key_down.assert_called_once_with('w')
+    auto.input_handler.press_key_up.assert_called_once_with('w')
 
 
 def test_fast_scan_aborts_immediately_if_battle_appears(runtime, monkeypatch):
@@ -481,3 +483,43 @@ def test_portal_pre_rotate_wait_aborts_without_rotating_if_battle_appears(runtim
     result = task._next_region(initial)
     assert result.page == 'battle'
     assert clock.now - started == pytest.approx(2.0)
+
+
+def test_portal_reentry_holds_w_two_seconds_and_aborts_if_page_changes(runtime, monkeypatch):
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    task.stage = ui.Stage(1, 1, '战斗')
+    initial = ui.Frame(auto.screenshot, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28))])
+    initial.match = lambda *args, **kwargs: None
+    battle = ui.Frame(auto.screenshot, [], ocr_read=True)
+    battle.match = lambda path, *args, **kwargs: (1600, 50) if 'battle_speed' in path else None
+    state = dict(reentered=False, w_started=None, w_duration=None, navigate_calls=0)
+
+    def navigate(frame, *, preferred, budget):
+        state['navigate_calls'] += 1
+        assert state['navigate_calls'] == 1
+        raise module.UnknowableError('未找到下一区域交互点')
+
+    def reenter(frame, **kwargs):
+        state['reentered'] = True
+        return initial
+
+    def down(name):
+        assert name == 'w' and state['reentered']
+        state['w_started'] = clock.now
+
+    def up(name):
+        if name == 'w' and state['w_started'] is not None:
+            state['w_duration'] = clock.now - state['w_started']
+            state['w_started'] = None
+
+    task._navigate_portal = Mock(side_effect=navigate)
+    task._reenter_area = Mock(side_effect=reenter)
+    task._observe = Mock(side_effect=lambda: battle if state['reentered'] else initial)
+    auto.press_key_down.side_effect = down
+    auto.input_handler.press_key_up.side_effect = up
+    result = task._next_region(initial)
+    assert result.page == 'battle'
+    assert state['navigate_calls'] == 1
+    assert state['w_duration'] == pytest.approx(2.0)
+    assert not task.held

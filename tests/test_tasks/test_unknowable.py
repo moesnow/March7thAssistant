@@ -2314,7 +2314,8 @@ def test_portal_scan_reenters_once_without_extending_operation_budget(runtime, m
     def reset(*args, **kwargs):
         assert task.operation_deadline == 240
         clock.sleep(20)
-        return frame_after_reset
+        task._observe.return_value = frame_after_reset
+        return field
     task._reenter_area = Mock(side_effect=reset)
     def interact(frame, old, budget):
         assert task.operation_deadline == 240 and budget['left'] == 60
@@ -2323,6 +2324,8 @@ def test_portal_scan_reenters_once_without_extending_operation_budget(runtime, m
     monkeypatch.setattr(ui, "portal_targets", lambda frame: ())
     assert task._next_region(field) == "advanced"
     task._reenter_area.assert_called_once()
+    auto.press_key_down.assert_called_once_with("w")
+    auto.input_handler.press_key_up.assert_called_once_with("w")
     assert task._rotate.call_count == 36
 
 

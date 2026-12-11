@@ -1394,6 +1394,11 @@ class UnknowableDomain:
                     self._check()
                     if frame.page != "field" or frame.stage.key != old:
                         return frame
+                    # 暂离重进后回到出生点通常离出口较远，先沿初始朝向前进 2 秒再开始后续流程。
+                    self._key("w", 2)
+                    frame = self._wait(lambda f: f.page != "unknown", 6)
+                    if frame.page != "field" or frame.stage.key != old:
+                        return frame
 
     def _navigate_portal(self, frame, *, preferred, budget):
         old = self.stage.key

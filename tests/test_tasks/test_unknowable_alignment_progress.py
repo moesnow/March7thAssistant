@@ -16,7 +16,7 @@ def alignment_progress_world(runtime,monkeypatch,*,delay=2,pattern='progress',fa
     sequence=[-658,-431,-273,-177,-116,-76,-44]
     if pattern=='repeat':
         sequence=[-658,-431,-431,-273,-177,-116,-76,-44]
-    state=dict(index=0,turns=0,bypasses=0,after_a=False,ready=False,steps=0,f=0,
+    state=dict(index=0,turns=0,bypasses=0,after_a=False,reentry_w=0,ready=False,steps=0,f=0,
                advanced=False,capture_failed=False,actions=[])
 
     def offset():
@@ -62,10 +62,13 @@ def alignment_progress_world(runtime,monkeypatch,*,delay=2,pattern='progress',fa
             state['after_a']=True
             state['bypasses']+=1
         elif name=='w':
-            assert state['after_a']
-            state['after_a']=False
-            state['index']=0
-            state['ready']=pattern=='oscillate'
+            if state['after_a']:
+                state['after_a']=False
+                state['index']=0
+                state['ready']=pattern=='oscillate'
+            else:
+                assert not state['reentry_w'] and getattr(task._reenter_area,'called',False)
+                state['reentry_w']+=1
         else:
             assert name=='f' and (state['steps'] or state['ready'])
             state['f']+=1
