@@ -342,3 +342,42 @@ def test_find_portals_color_filter_and_text_supplement(monkeypatch):
     # 实拍图标存在时，同位置的悬浮文字不得覆盖图标颜色。
     existing = (ui.Portal('red', (1105, 340), 100),)
     assert ui.portal_text_targets(frame, existing, colors=('blue',)) == ()
+
+
+def test_find_portals_matches_sharp_dark_swirl_combat_and_blue_icons_via_whiteness():
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    # 构造接近低 Bloom 实机的暗红/暗蓝漩涡 + 锐利白色中央图标，验证白度前景匹配不受泛光背景明暗影响。
+    canvas = Image.new('RGB', (1920, 1080), (12, 18, 30))
+    draw = ImageDraw.Draw(canvas)
+    # 左侧红色战斗门菱形光圈（高饱和橙红边 + 暗红内芯）
+    draw.polygon([(1156, 270), (1212, 384), (1156, 498), (1100, 384)], fill=(255, 85, 0))
+    draw.polygon([(1156, 298), (1196, 384), (1156, 470), (1116, 384)], fill=(120, 35, 8))
+    # 右侧蓝色门菱形光圈（高饱和亮蓝边 + 深蓝内芯）
+    draw.polygon([(1480, 270), (1536, 384), (1480, 498), (1424, 384)], fill=(15, 130, 255))
+    draw.polygon([(1480, 298), (1520, 384), (1480, 470), (1440, 384)], fill=(10, 45, 130))
+    pixels = np.array(canvas)
+
+    # 贴入白度前景缩放后的战斗图标（tw=50）与蓝门图标（tw=51），叠加暗背景模拟低 Bloom 实机画面。
+    combat_w = cv2.resize(ui._portal_template_channel('portal_combat'), (50, 53), interpolation=cv2.INTER_AREA)
+    blue_w = cv2.resize(ui._portal_template_channel('portal_blue'), (51, 51), interpolation=cv2.INTER_AREA)
+    for cx, cy, glyph, bg in (
+        (1156, 384, combat_w, np.array([120, 35, 8], dtype=np.uint8)),
+        (1480, 384, blue_w, np.array([10, 45, 130], dtype=np.uint8)),
+    ):
+        gh, gw = glyph.shape
+        y0, x0 = cy - gh // 2, cx - gw // 2
+        alpha = (glyph.astype(np.float32) / 255.0)[:, :, None]
+        blended = np.clip(bg * (1.0 - alpha) + 245.0 * alpha, 0, 255).astype(np.uint8)
+        pixels[y0:y0 + gh, x0:x0 + gw] = blended
+
+    frame = ui.Frame(Image.fromarray(pixels), ocr_read=False)
+    found = ui.find_portals(frame)
+    assert len(found) == 2
+    assert found[0].color == 'red' and abs(found[0].point[0] - 1156) <= 4 and abs(found[0].point[1] - 384) <= 4
+    assert found[1].color == 'blue' and abs(found[1].point[0] - 1480) <= 4 and abs(found[1].point[1] - 384) <= 4
+    # stop_on_match=True 命中红门后应短路跳过蓝门。
+    short = ui.find_portals(frame, colors=('red', 'green', 'blue'), stop_on_match=True)
+    assert len(short) == 1 and short[0].color == 'red'

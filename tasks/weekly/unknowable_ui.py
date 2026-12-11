@@ -658,24 +658,44 @@ _PORTAL_SOURCES = {
     "red": (("portal_combat", 28, 300), ("portal_red_far", 20, 150), ("portal_boss", 20, 220),
             ("portal_boss_face", 18, 140), ("portal_elite", 20, 140), ("portal_encounter", 18, 140),
             ("portal_purple", 18, 140)),
-    "blue": (("portal_blue", 28, 300), ("portal_blue_far", 20, 150), ("portal_question", 18, 140),
+    "blue": (("portal_blue", 20, 300), ("portal_blue_far", 20, 150), ("portal_question", 18, 140),
              ("portal_reward", 18, 220)),
     "green": (("portal_rest", 20, 200),),
     "purple": (("portal_purple", 18, 240),),
 }
+# 远景菱形光晕与弱纹理远图缺少清晰白色前景，保留灰度匹配；其余中央白色几何图标改用最小通道白度匹配，
+# 剥离高饱和火焰/漩涡背景，兼容高/低 Bloom 泛光与不同明暗场景。
+_PORTAL_GRAY_TEMPLATES = frozenset({"portal_red_far", "portal_blue_far", "portal_boss_face"})
 _PORTAL_CLOSE_KERNEL = np.ones((3, 3), np.uint8)
 
 
+def _portal_whiteness(pixels):
+    c0, c1, c2 = cv2.split(pixels)
+    return cv2.min(cv2.min(c0, c1), c2)
+
+
 @lru_cache(maxsize=24)
-def _portal_gray_template(filename):
-    return cv2.cvtColor(template(f"./assets/images/share/unknowable/{filename}.png"), cv2.COLOR_BGR2GRAY)
+def _portal_template_channel(filename):
+    image = template(f"./assets/images/share/unknowable/{filename}.png")
+    if filename in _PORTAL_GRAY_TEMPLATES:
+        return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    # min(B, G, R) == min(R, G, B)，高饱和彩色漩涡落到接近 0，白色中央图标保持高亮。
+    return _portal_whiteness(image)
 
 
 @lru_cache(maxsize=2048)
 def _portal_scaled_template(filename, tw):
-    source = _portal_gray_template(filename)
+    source = _portal_template_channel(filename)
     th = round(tw * source.shape[0] / source.shape[1])
     return cv2.resize(source, (tw, th), interpolation=cv2.INTER_AREA)
+
+
+def _portal_scales(minimum, upper, ratio=1.085):
+    """按恒定比例生成候选尺度，避免锐利线条图标落入粗采样间隙。"""
+    if upper < minimum:
+        return ()
+    count = max(1, int(np.ceil(np.log(max(upper / minimum, 1.0)) / np.log(ratio))) + 1)
+    return tuple(dict.fromkeys(round(size) for size in np.geomspace(minimum, upper, count)))
 
 
 def _portal_pixels(image):
@@ -717,6 +737,7 @@ def find_portals(image, *, colors=None, stop_on_match=False):
     # 只转换掩码有效区 y=[150, 850), x=[30, 1900)，跳过顶部、底部与左右边缘。
     hsv = cv2.cvtColor(pixels[150:850, 30:1900], cv2.COLOR_RGB2HSV)
     gray_roi = None
+    white_roi = None
     result = []
     for color in selected_colors:
         ranges = _PORTAL_COLOR_RANGES[color]
@@ -738,60 +759,62 @@ def find_portals(image, *, colors=None, stop_on_match=False):
             boxes.append((int(x + 30), int(y + 150), int(width), int(height)))
         if not boxes:
             continue
-        if gray_roi is None:
-            gray_roi = cv2.cvtColor(pixels[80:850], cv2.COLOR_RGB2GRAY)
         for left, top, right, bottom, width, size_dim in _merge_portal_boxes(boxes):
-            patch = gray_roi[top - 80:bottom - 80, left:right]
-            patch_half = None
+            patch_gray = None
+            patch_white = None
+            patch_gray_half = None
+            patch_white_half = None
             best = (0.0, None, 0, None)
             for filename, minimum, maximum in _PORTAL_SOURCES[color]:
                 upper = min(width * 1.8, maximum)
                 if upper < minimum:
                     continue
-                tws = list(dict.fromkeys(round(size) for size in np.geomspace(minimum, upper, 12)))
-                promising = []
-                for tw in tws:
+                is_gray = filename in _PORTAL_GRAY_TEMPLATES
+                if is_gray:
+                    if gray_roi is None:
+                        gray_roi = cv2.cvtColor(pixels[80:850], cv2.COLOR_RGB2GRAY)
+                    if patch_gray is None:
+                        patch_gray = gray_roi[top - 80:bottom - 80, left:right]
+                    patch = patch_gray
+                else:
+                    if white_roi is None:
+                        white_roi = _portal_whiteness(pixels[80:850])
+                    if patch_white is None:
+                        patch_white = white_roi[top - 80:bottom - 80, left:right]
+                    patch = patch_white
+                for tw in _portal_scales(minimum, upper):
                     sample = _portal_scaled_template(filename, tw)
                     th = sample.shape[0]
                     if th > patch.shape[0] or tw > patch.shape[1]:
                         continue
                     if tw >= 36 and patch.shape[0] >= 72 and patch.shape[1] >= 72:
-                        if patch_half is None:
-                            patch_half = cv2.resize(patch, (patch.shape[1] // 2, patch.shape[0] // 2),
-                                                    interpolation=cv2.INTER_AREA)
+                        if is_gray:
+                            if patch_gray_half is None:
+                                patch_gray_half = cv2.resize(
+                                    patch_gray, (patch_gray.shape[1] // 2, patch_gray.shape[0] // 2),
+                                    interpolation=cv2.INTER_AREA)
+                            patch_half = patch_gray_half
+                        else:
+                            if patch_white_half is None:
+                                patch_white_half = cv2.resize(
+                                    patch_white, (patch_white.shape[1] // 2, patch_white.shape[0] // 2),
+                                    interpolation=cv2.INTER_AREA)
+                            patch_half = patch_white_half
                         half_sample = _portal_scaled_template(filename, max(8, tw // 2))
                         if half_sample.shape[0] <= patch_half.shape[0] and half_sample.shape[1] <= patch_half.shape[1]:
                             _, half_score, _, _ = cv2.minMaxLoc(
                                 cv2.matchTemplate(patch_half, half_sample, cv2.TM_CCOEFF_NORMED))
-                            if half_score < .65:
+                            if half_score < .62:
                                 continue
                     _, score, _, position = cv2.minMaxLoc(cv2.matchTemplate(patch, sample, cv2.TM_CCOEFF_NORMED))
                     if score > best[0]:
                         best = score, (int(left + position[0] + tw // 2), int(top + position[1] + th // 2)), tw, filename
-                    if score >= .73:
-                        promising.append(tw)
-                if promising and best[0] < .86:
-                    tested = set(tws)
-                    for center_tw in promising:
-                        lo = max(minimum, round(center_tw / 1.15))
-                        hi = min(int(upper), round(center_tw * 1.15))
-                        step = max(1, (hi - lo) // 4)
-                        for tw in range(lo, hi + 1, step):
-                            if tw in tested:
-                                continue
-                            tested.add(tw)
-                            sample = _portal_scaled_template(filename, tw)
-                            th = sample.shape[0]
-                            if th > patch.shape[0] or tw > patch.shape[1]:
-                                continue
-                            _, score, _, position = cv2.minMaxLoc(cv2.matchTemplate(patch, sample, cv2.TM_CCOEFF_NORMED))
-                            if score > best[0]:
-                                best = score, (int(left + position[0] + tw // 2), int(top + position[1] + th // 2)), tw, filename
                 if best[0] >= .88:
                     break
-            if .78 <= best[0] < .84 and best[3] is not None:
+            if .76 <= best[0] < .84 and best[3] is not None:
                 # 尖冠图案也用于红色首领入口。补查相邻整数尺寸，避免粗采样漏掉正面图案。
                 filename = best[3]
+                patch = patch_gray if filename in _PORTAL_GRAY_TEMPLATES else patch_white
                 for tw in range(max(18, best[2] - 3), best[2] + 4):
                     sample = _portal_scaled_template(filename, tw)
                     th = sample.shape[0]
