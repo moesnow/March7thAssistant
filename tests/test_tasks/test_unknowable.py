@@ -2820,7 +2820,7 @@ def test_return_to_blue_fallback_stops_as_soon_as_image_or_f_prompt_is_seen(runt
     ready = ui.Frame(auto.screenshot, [base, ui.Label('区域-事件', (1270, 613))])
     task._prompt = lambda frame: frame is ready
     task._rotate = Mock()
-    task._observe = Mock(side_effect=[empty]*36+[ready])
+    task._observe = Mock(side_effect=[empty]*37+[ready])
     task._capture_portal_frame = task._observe
     task._interact_portal = Mock(return_value='entered')
     monkeypatch.setattr(ui, 'portal_targets', lambda frame: (ui.Portal('blue', (700, 350), 60),)

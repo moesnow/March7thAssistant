@@ -1407,30 +1407,35 @@ class UnknowableDomain:
             fallback = None
             fallback_offset = 0
             cached_targets = None
-            for scan in range(36):
-                if scan > 0 and not getattr(frame, "ocr_read", True):
-                    if frame.battle:
-                        frame = self._read_portal_frame(frame)
+            waited_before_rotate = False
+            scan = 0
+            while scan < 36:
+                if scan > 0 or waited_before_rotate:
+                    if not getattr(frame, "ocr_read", True):
+                        if frame.battle:
+                            frame = self._read_portal_frame(frame)
+                            if frame.page != "field" or frame.stage.key != old:
+                                return frame
+                        elif self._prompt(frame):
+                            frame = self._read_portal_frame(frame)
+                    if getattr(frame, "ocr_read", True):
                         if frame.page != "field" or frame.stage.key != old:
                             return frame
-                    elif self._prompt(frame):
-                        frame = self._read_portal_frame(frame)
-                        if frame.page != "field" or frame.stage.key != old:
-                            return frame
-                        panel = frame.find(*ui.PORTAL_LABELS, area=(1130, 550, 1650, 720))
-                        if panel:
-                            panel_color = ui.portal_color(panel.text)
-                            if panel_color == preferred:
-                                return self._interact_portal(frame, old, budget)
-                            if panel_color == "green":
-                                fallback = scan, "green"
-                                fallback_offset = 0
-                                if old == (3, 4):
-                                    red = None
-                                    break
-                            elif panel_color == "blue" and (fallback is None or fallback[1] != "green"):
-                                fallback = scan, "blue"
-                                fallback_offset = 0
+                        if self._prompt(frame):
+                            panel = frame.find(*ui.PORTAL_LABELS, area=(1130, 550, 1650, 720))
+                            if panel:
+                                panel_color = ui.portal_color(panel.text)
+                                if panel_color == preferred:
+                                    return self._interact_portal(frame, old, budget)
+                                if panel_color == "green":
+                                    fallback = scan, "green"
+                                    fallback_offset = 0
+                                    if old == (3, 4):
+                                        red = None
+                                        break
+                                elif panel_color == "blue" and (fallback is None or fallback[1] != "green"):
+                                    fallback = scan, "blue"
+                                    fallback_offset = 0
                 if preferred == "purple":
                     scan_colors = ("purple",)
                 elif fallback is not None and fallback[1] == "green":
@@ -1453,9 +1458,18 @@ class UnknowableDomain:
                 elif blue and (fallback is None or fallback[1] != "green"):
                     fallback = scan, "blue"
                     fallback_offset = blue.point[0]-960
+                if not waited_before_rotate:
+                    # 战斗或事件刚结束时出口可能尚未加载完成，首次旋转前先等待 2 秒并复查当前视野。
+                    waited_before_rotate = True
+                    self._sleep(2)
+                    frame = self._capture_portal_frame() if fast_scan else self._observe()
+                    if getattr(frame, "ocr_read", True) and (frame.page != "field" or frame.stage.key != old):
+                        return frame
+                    continue
                 self._rotate(-570)
+                scan += 1
                 frame = self._capture_portal_frame() if fast_scan else self._observe()
-                if getattr(frame, "ocr_read", True) and frame.page != "field":
+                if getattr(frame, "ocr_read", True) and (frame.page != "field" or frame.stage.key != old):
                     return frame
             else:
                 red = None
