@@ -1033,6 +1033,7 @@ def test_hiding_parks_rdp_control_and_showing_restores_it(qtbot):
     parent = QWidget()
     qtbot.addWidget(parent)
     dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog._timer.stop()
     dialog.show()
     dialog._rdp.park = Mock()
     dialog._rdp.unpark = Mock()
@@ -1043,6 +1044,57 @@ def test_hiding_parks_rdp_control_and_showing_restores_it(qtbot):
 
     dialog.show()
     dialog._rdp.unpark.assert_called_once_with()
+    dialog.close()
+
+
+def test_minimizing_parent_parks_rdp_control_and_restoring_unparks_it(qtbot):
+    import ctypes
+    from ctypes import wintypes
+    import win32con
+    from PySide6.QtWidgets import QWidget
+    from shiboken6 import VoidPtr
+    from app.tools import desktop_twin as ui
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog._timer.stop()
+    dialog.show()
+    hwnd = int(dialog.winId())
+    dialog._rdp.park = Mock()
+    dialog._rdp.unpark = Mock()
+
+    def send_show_window(shown, status):
+        msg = wintypes.MSG(hwnd, win32con.WM_SHOWWINDOW, int(shown), status)
+        dialog.nativeEvent(b"windows_generic_MSG", VoidPtr(ctypes.addressof(msg)))
+
+    # 主窗口最小化时 Windows 仅发送 WM_SHOWWINDOW(SW_PARENTCLOSING)，Qt 不会触发 hideEvent
+    send_show_window(False, win32con.SW_PARENTCLOSING)
+    dialog._rdp.park.assert_called_once_with()
+    dialog._rdp.unpark.assert_not_called()
+
+    send_show_window(True, win32con.SW_PARENTOPENING)
+    dialog._rdp.unpark.assert_called_once_with()
+
+    # 普通 lParam=0 的 WM_SHOWWINDOW 不应重复触发停靠/恢复（由 hideEvent/showEvent 处理）
+    dialog._rdp.park.reset_mock()
+    dialog._rdp.unpark.reset_mock()
+    send_show_window(False, 0)
+    send_show_window(True, 0)
+    dialog._rdp.park.assert_not_called()
+    dialog._rdp.unpark.assert_not_called()
+
+    # 分身本身已手动隐藏或最小化时，收到 SW_PARENTOPENING 不应误把控件搬回桌面
+    dialog.hide()
+    dialog._rdp.unpark.reset_mock()
+    send_show_window(True, win32con.SW_PARENTOPENING)
+    dialog._rdp.unpark.assert_not_called()
+
+    dialog.show()
+    dialog.showMinimized()
+    dialog._rdp.unpark.reset_mock()
+    send_show_window(True, win32con.SW_PARENTOPENING)
+    dialog._rdp.unpark.assert_not_called()
     dialog.close()
 
 
@@ -1331,19 +1383,19 @@ def test_rdp_control_parks_offscreen_and_restores_geometry(qtbot):
     control.prepare()
     try:
         shown = win32gui.GetWindowRect(control._hwnd)
-        # 子窗口坐标是 16 位，停靠目标会被系统截到这个范围内
-        offset = max(-32768, _PARK_ORIGIN)
+        # 子窗口坐标是 16 位有符号整数，停靠目标应落在合法范围内而非依赖系统截断
+        assert -32768 <= _PARK_ORIGIN < 0
         control.park()
         parked = win32gui.GetWindowRect(control._hwnd)
         # 停靠后控件窗口离开桌面，尺寸保持不变
-        assert parked[:2] == (shown[0] + offset, shown[1] + offset)
+        assert parked[:2] == (shown[0] + _PARK_ORIGIN, shown[1] + _PARK_ORIGIN)
         assert (parked[2] - parked[0], parked[3] - parked[1]) == (shown[2] - shown[0], shown[3] - shown[1])
         assert control._parked is True
 
         # 停靠期间收到 resizeEvent 也不能把控件搬回桌面
         control.resize(520, 292)
         qtbot.wait(100)
-        assert win32gui.GetWindowRect(control._hwnd)[:2] == (shown[0] + offset, shown[1] + offset)
+        assert win32gui.GetWindowRect(control._hwnd)[:2] == (shown[0] + _PARK_ORIGIN, shown[1] + _PARK_ORIGIN)
 
         # 恢复时按当前客户区尺寸搬回原位，不依赖停靠前的快照
         expected = win32gui.GetClientRect(int(control.winId()))
@@ -1351,6 +1403,15 @@ def test_rdp_control_parks_offscreen_and_restores_geometry(qtbot):
         restored = win32gui.GetWindowRect(control._hwnd)
         assert restored[:2] == shown[:2]
         assert win32gui.GetClientRect(control._hwnd)[2:] == expected[2:]
+        assert control._parked is False
+
+        # 停靠状态下释放控件应重置停靠标记，后续调用 park/unpark 也应安全无副作用
+        control.park()
+        assert control._parked is True
+        control.dispose()
+        assert control._parked is False
+        control.park()
+        control.unpark()
         assert control._parked is False
     finally:
         control.dispose()

@@ -673,6 +673,13 @@ class DesktopTwinDialog(QDialog):
             elif msg.message == win32con.WM_SIZING and not self._rdp.isHidden():
                 self._constrain_desktop_resize(msg)
                 return True, 1
+            elif msg.message == win32con.WM_SHOWWINDOW:
+                # 父窗口最小化时 Windows 通过 WM_SHOWWINDOW 隐藏被拥有窗口，Qt 不会派发 hideEvent/showEvent
+                if msg.lParam == win32con.SW_PARENTCLOSING and not msg.wParam:
+                    self._rdp.park()
+                elif (msg.lParam == win32con.SW_PARENTOPENING and msg.wParam
+                      and self.isVisible() and not self.isMinimized()):
+                    self._rdp.unpark()
         return super().nativeEvent(event_type, message)
 
     def _constrain_desktop_resize(self, msg):
