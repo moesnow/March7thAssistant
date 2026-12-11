@@ -886,8 +886,9 @@ def test_actual_entry_runs_three_planes_with_optional_fourth_and_local_faults(ru
     auto.press_key_down.side_effect = hold
     auto.input_handler.press_key_up.side_effect = lambda key: held.discard(key)
     def attack(**kwargs):
-        battles.append(state['index'])
-        state.update(page="battle", battle_frames=0)
+        if state['page'] != "battle":
+            battles.append(state['index'])
+            state.update(page="battle", battle_frames=0)
     auto.press_mouse.side_effect = attack
     monkeypatch.setattr(ui.Frame, "read", lambda image, **kwargs: make_frame())
     monkeypatch.setattr(ui, "find_portals", lambda image: (ui.Portal("purple" if fourth and stages[state['index']].final else "red", (960, 350), 50),))

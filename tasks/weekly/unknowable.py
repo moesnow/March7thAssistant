@@ -1057,6 +1057,9 @@ class UnknowableDomain:
                 old_page = frame.page
                 frame = self._text_action(frame, text, lambda f: f.page != old_page, "结算弹窗未关闭")
 
+    def _blind_advance_stage(self):
+        return bool(self.stage and not self.stage.boss and self.stage.kind in ("战斗", "精英"))
+
     def _opening_attack(self):
         if self._opener_sent:
             return
@@ -1065,6 +1068,15 @@ class UnknowableDomain:
             self._send(auto.press_mouse, wait_time=.08)
         finally:
             self._release()
+        if self._blind_advance_stage():
+            for _ in range(4):
+                self._sleep(.25)
+                try:
+                    self._hold("w")
+                    self._sleep(.5)
+                    self._send(auto.press_mouse, wait_time=.08)
+                finally:
+                    self._release()
 
     def _fight(self, frame):
         old = self.stage.key
@@ -1119,11 +1131,22 @@ class UnknowableDomain:
                 self._approach_kind = None
                 self._release()
             if frame.page == "field":
-                for _ in range(15):
+                if self._opener_sent:
+                    self._sleep(.25)
+                blind_w = self._blind_advance_stage()
+                followups_left = 11 if (self._opener_sent and blind_w) else 15
+                while followups_left > 0:
                     frame = self._observe()
                     if frame.page != "field":
                         break
-                    self._send(auto.press_mouse, wait_time=.08)
+                    if frame.stage.key != self.stage.key:
+                        return frame, False
+                    if not self._opener_sent and frame.target_locked:
+                        self._opening_attack()
+                        followups_left = min(followups_left - 1, 11) if blind_w else followups_left - 1
+                    else:
+                        self._send(auto.press_mouse, wait_time=.08)
+                        followups_left -= 1
                     self._sleep(.25)
             try:
                 frame = self._wait(lambda f: f.page in ("battle", "component", "curio", "scepter", "close", "defeat"), 25)
