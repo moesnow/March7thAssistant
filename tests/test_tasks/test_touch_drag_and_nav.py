@@ -315,7 +315,7 @@ def test_crimson_middle_location_with_first_bud_still_checks_boundary(list_searc
     nav.check_screen.assert_called_once_with("guide3")
 
 
-@pytest.mark.parametrize("count,boundary,expected", [(3, False, 4), (6, False, 6), (6, True, 4)])
+@pytest.mark.parametrize("count,boundary,expected", [(3, False, 4), (6, False, 6), (6, True, 6)])
 def test_boundary_confirmation_and_small_catalogs_remain_bounded(list_search, count, boundary, expected):
     state, _, _, _, search = list_search(count=count)
     if boundary:
@@ -333,12 +333,13 @@ def test_extra_boundary_probe_requires_guide_and_never_drags_another_page(list_s
     assert len(state.drags) == 2
 
 
-def test_last_catalog_entry_also_confirms_a_known_boundary(list_search):
+def test_last_catalog_entry_still_checks_boundary(list_search):
     state, _, nav, _, search = list_search()
     state.visible = state.titles[-1]
     assert search(target=state.titles[2]) is None
-    assert len(state.drags) == 4
-    nav.check_screen.assert_not_called()
+    assert len(state.drags) == 6
+    assert nav.check_screen.call_count == 2
+    nav.check_screen.assert_called_with("guide3")
 
 
 def test_moving_list_search_keeps_the_per_direction_drag_limit(list_search):
