@@ -2823,7 +2823,7 @@ def test_return_to_blue_fallback_stops_as_soon_as_image_or_f_prompt_is_seen(runt
                         if frame is before or image_visible and frame is ready else ())
     assert task._next_region(before) == 'entered'
     turns = [call.args[0] for call in task._rotate.call_args_list]
-    assert turns == [570]*36+[-570]
+    assert turns == [-570]*36+[570]
 
 
 def test_scepter_replacement_chooses_worst_owned_tags_and_confirms_once(runtime, monkeypatch):

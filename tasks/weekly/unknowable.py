@@ -1357,7 +1357,7 @@ class UnknowableDomain:
                 elif blue and (fallback is None or fallback[1] != "green"):
                     fallback = scan, "blue"
                     fallback_offset = blue.point[0]-960
-                self._rotate(570)
+                self._rotate(-570)
                 frame = self._observe()
                 if frame.page != "field":
                     return frame
@@ -1367,7 +1367,7 @@ class UnknowableDomain:
                     raise UnknowableError("未找到下一区域交互点")
                 # 回看备用入口时逐步取新画面，见到目标即停，不能按次数连续转过头。
                 for _ in range(36-fallback[0]):
-                    self._rotate(-570)
+                    self._rotate(570)
                     frame = self._observe()
                     if frame.page != "field" or frame.stage.key != old:
                         return frame
