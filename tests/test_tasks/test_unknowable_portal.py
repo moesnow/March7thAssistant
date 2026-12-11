@@ -523,3 +523,61 @@ def test_portal_reentry_holds_w_two_seconds_and_aborts_if_page_changes(runtime, 
     assert state['navigate_calls'] == 1
     assert state['w_duration'] == pytest.approx(2.0)
     assert not task.held
+
+
+def test_find_portals_matches_sharp_dark_outlined_boss_portal_across_scales():
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    canvas = Image.new('RGB', (1920, 1080), (14, 20, 34))
+    draw = ImageDraw.Draw(canvas)
+    # 远景与中景两个低 Bloom 暗红首领门，外加紫色第四位面入口。
+    draw.polygon([(1108, 286), (1140, 355), (1108, 424), (1076, 355)], fill=(255, 95, 0))
+    draw.polygon([(1108, 308), (1130, 355), (1108, 402), (1086, 355)], fill=(100, 28, 6))
+    draw.polygon([(1480, 245), (1530, 348), (1480, 451), (1430, 348)], fill=(255, 95, 0))
+    draw.polygon([(1480, 278), (1516, 348), (1480, 418), (1444, 348)], fill=(100, 28, 6))
+    draw.polygon([(700, 245), (750, 348), (700, 451), (650, 348)], fill=(220, 30, 240))
+    draw.polygon([(700, 278), (736, 348), (700, 418), (664, 348)], fill=(115, 18, 125))
+    pixels = np.array(canvas)
+
+    boss_src = cv2.imread('./assets/images/share/unknowable/portal_boss_sharp.png')
+    boss_rgb = cv2.cvtColor(boss_src, cv2.COLOR_BGR2RGB)
+    raw_white = np.min(boss_rgb, axis=2)
+    for cx, cy, tw, bg in (
+        (1108, 355, 30, np.array([100, 28, 6], dtype=np.uint8)),
+        (1480, 348, 49, np.array([100, 28, 6], dtype=np.uint8)),
+        (700, 348, 46, np.array([115, 18, 125], dtype=np.uint8)),
+    ):
+        th = round(tw * raw_white.shape[0] / raw_white.shape[1])
+        glyph = cv2.resize(raw_white, (tw, th), interpolation=cv2.INTER_AREA)
+        y0, x0 = cy - th // 2, cx - tw // 2
+        alpha = (glyph.astype(np.float32) / 255.0)[:, :, None]
+        blended = np.clip(bg * (1.0 - alpha) + 245.0 * alpha, 0, 255).astype(np.uint8)
+        pixels[y0:y0 + th, x0:x0 + tw] = blended
+
+    frame = ui.Frame(Image.fromarray(pixels), ocr_read=False)
+    found = ui.find_portals(frame)
+    reds = [item for item in found if item.color == 'red']
+    purples = [item for item in found if item.color == 'purple']
+    assert len(reds) == 2
+    assert any(abs(item.point[0] - 1108) <= 4 and abs(item.point[1] - 355) <= 4 for item in reds)
+    assert any(abs(item.point[0] - 1480) <= 4 and abs(item.point[1] - 348) <= 4 for item in reds)
+    assert len(purples) == 1 and abs(purples[0].point[0] - 700) <= 4 and abs(purples[0].point[1] - 348) <= 4
+
+
+def test_portal_text_targets_ignores_top_center_stage_entry_banner():
+    from PIL import Image
+
+    image = Image.new('RGB', (1920, 1080))
+    header = ui.Label('(3/4)第一位面-区域-战斗', (168, 28))
+    banner_frame = ui.Frame(image, [header, ui.Label('3/4', (961, 122)), ui.Label('区域-战斗', (959, 172))])
+    assert ui.portal_text_targets(banner_frame) == ()
+
+    # 没有顶部进度横幅或位置不在顶部中央横幅带时，正常保留真实悬浮入口文字。
+    real_mid = ui.Frame(image, [header, ui.Label('3/4', (961, 122)), ui.Label('区域-战斗', (959, 260))])
+    assert ui.portal_text_targets(real_mid) == (ui.Portal('red', (959, 310), 40),)
+    real_side = ui.Frame(image, [header, ui.Label('3/4', (961, 122)), ui.Label('区域-战斗', (500, 172))])
+    assert ui.portal_text_targets(real_side) == (ui.Portal('red', (500, 222), 40),)
+    real_no_banner = ui.Frame(image, [header, ui.Label('区域-战斗', (959, 172))])
+    assert ui.portal_text_targets(real_no_banner) == (ui.Portal('red', (959, 222), 40),)

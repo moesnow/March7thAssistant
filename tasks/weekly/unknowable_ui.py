@@ -656,12 +656,12 @@ _PORTAL_COLOR_RANGES = {
 }
 _PORTAL_SOURCES = {
     "red": (("portal_combat", 28, 300), ("portal_red_far", 20, 150), ("portal_boss", 20, 220),
-            ("portal_boss_face", 18, 140), ("portal_elite", 20, 140), ("portal_encounter", 18, 140),
-            ("portal_purple", 18, 140)),
+            ("portal_boss_sharp", 20, 220), ("portal_boss_face", 18, 140), ("portal_elite", 20, 140),
+            ("portal_encounter", 18, 140), ("portal_purple", 18, 140)),
     "blue": (("portal_blue", 20, 300), ("portal_blue_far", 20, 150), ("portal_question", 18, 140),
              ("portal_reward", 18, 220)),
     "green": (("portal_rest", 20, 200),),
-    "purple": (("portal_purple", 18, 240),),
+    "purple": (("portal_purple", 18, 240), ("portal_boss_sharp", 20, 240)),
 }
 # 远景菱形光晕与弱纹理远图缺少清晰白色前景，保留灰度匹配；其余中央白色几何图标改用最小通道白度匹配，
 # 剥离高饱和火焰/漩涡背景，兼容高/低 Bloom 泛光与不同明暗场景。
@@ -671,7 +671,8 @@ _PORTAL_CLOSE_KERNEL = np.ones((3, 3), np.uint8)
 
 def _portal_whiteness(pixels):
     c0, c1, c2 = cv2.split(pixels)
-    return cv2.min(cv2.min(c0, c1), c2)
+    # 轻微高斯平滑（sigma=0.6）统一低泛光锐利描边与高泛光模板频段，抑制亚像素相位差且避免引入背景误检。
+    return cv2.GaussianBlur(cv2.min(cv2.min(c0, c1), c2), (0, 0), 0.6)
 
 
 @lru_cache(maxsize=24)
@@ -764,7 +765,7 @@ def find_portals(image, *, colors=None, stop_on_match=False):
             patch_white = None
             patch_gray_half = None
             patch_white_half = None
-            best = (0.0, None, 0, None)
+            best = (0.0, None, 0, None, 18, 0)
             for filename, minimum, maximum in _PORTAL_SOURCES[color]:
                 upper = min(width * 1.8, maximum)
                 if upper < minimum:
@@ -808,21 +809,24 @@ def find_portals(image, *, colors=None, stop_on_match=False):
                                 continue
                     _, score, _, position = cv2.minMaxLoc(cv2.matchTemplate(patch, sample, cv2.TM_CCOEFF_NORMED))
                     if score > best[0]:
-                        best = score, (int(left + position[0] + tw // 2), int(top + position[1] + th // 2)), tw, filename
+                        best = (score, (int(left + position[0] + tw // 2), int(top + position[1] + th // 2)),
+                                tw, filename, minimum, int(upper))
                 if best[0] >= .88:
                     break
             if .76 <= best[0] < .84 and best[3] is not None:
                 # 尖冠图案也用于红色首领入口。补查相邻整数尺寸，避免粗采样漏掉正面图案。
                 filename = best[3]
+                best_min, best_upper = best[4], best[5]
                 patch = patch_gray if filename in _PORTAL_GRAY_TEMPLATES else patch_white
-                for tw in range(max(18, best[2] - 3), best[2] + 4):
+                for tw in range(max(best_min, best[2] - 3), min(best_upper, best[2] + 3) + 1):
                     sample = _portal_scaled_template(filename, tw)
                     th = sample.shape[0]
                     if th > patch.shape[0] or tw > patch.shape[1]:
                         continue
                     _, score, _, position = cv2.minMaxLoc(cv2.matchTemplate(patch, sample, cv2.TM_CCOEFF_NORMED))
                     if score > best[0]:
-                        best = score, (int(left + position[0] + tw // 2), int(top + position[1] + th // 2)), tw, filename
+                        best = (score, (int(left + position[0] + tw // 2), int(top + position[1] + th // 2)),
+                                tw, filename, best_min, best_upper)
             # 靠近后的首领图案受火焰动画影响会轻微波动；只给足够大的红色图案留出余量。
             threshold = .82 if color == "red" and best[2] >= 32 else .84
             if best[0] >= threshold and not any(item.color == color and abs(item.point[0] - best[1][0]) < 20
@@ -844,6 +848,9 @@ def portal_text_targets(frame, existing=(), *, colors=None):
     for label in frame.texts((100, 90, 1620, 850)):
         if 1020 <= label.point[0] < 1620 and 550 <= label.point[1] < 720:
             continue  # 交互面板属于 HUD，不能用它的位置调整视角。
+        if (700 <= label.point[0] < 1220 and label.point[1] < 210 and frame.stage
+                and frame.has(f"{frame.stage.area}/{frame.stage.total}", area=(820, 90, 1100, 160), contains=True)):
+            continue  # 刚进入或重进区域时顶部中央的「N/M 区域-…」横幅属于当前区域标题，不是出口悬浮字。
         color = portal_color(label.text)
         if not color or allowed is not None and color not in allowed:
             continue
