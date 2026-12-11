@@ -14205,3 +14205,207 @@ msgstr "PlayCover의 붕괴: 스타레일 시작 시간이 초과되었습니다
 #: module/game/playcover.py:499
 msgid "PlayCover 后端暂不支持复制文本"
 msgstr "PlayCover 백엔드는 아직 텍스트 복사를 지원하지 않습니다."
+
+#: app/card/playcover_setting_cards.py:10
+msgid "逐项检查这台 Mac 能不能通过 PlayCover 运行，不会启动游戏"
+msgstr "이 Mac에서 PlayCover로 실행할 수 있는지 항목별로 점검합니다. 게임은 실행하지 않습니다"
+
+#: app/content/backend.py:27
+msgid "PlayCover"
+msgstr "PlayCover"
+
+#: app/content/backend.py:38
+msgid "在 Mac 上运行 iOS 版游戏。"
+msgstr "Mac에서 iOS 버전 게임을 실행합니다."
+
+#: app/content/settings/run_mode.py:175
+msgid "环境检查会连接游戏，请等任务结束后再检查"
+msgstr "환경 점검은 게임에 연결합니다. 임무이 끝난 후 다시 점검하세요"
+
+#: app/main_window.py:1721
+msgid "PlayCover 不需要单独启动游戏"
+msgstr "PlayCover는 게임을 따로 실행할 필요가 없습니다"
+
+#: app/main_window.py:1722
+msgid "运行任务时会自动在后台启动游戏，也可以直接在 PlayCover 中打开"
+msgstr "임무을 실행하면 게임이 백그라운드에서 자동으로 실행됩니다. PlayCover에서 직접 열 수도 있습니다"
+
+#: app/pages/run_mode.py:168
+msgid "这台电脑不能使用「{name}」运行方式，请重新选择。"
+msgstr "이 컴퓨터에서는 '{name}' 실행 방식을 사용할 수 없습니다. 다시 선택하세요."
+
+#: app/setup/dialog.py:237
+msgid "PlayCover、云游戏或安卓设备"
+msgstr "PlayCover, 클라우드 게임 또는 Android 기기"
+
+#: app/setup/steps.py:31
+msgid "在 Mac 上运行 iOS 版游戏，不占用鼠标，游戏窗口可以被遮挡"
+msgstr "Mac에서 iOS 버전을 실행합니다. 마우스를 사용하지 않으며 게임 창이 다른 창에 가려져도 됩니다"
+
+#: app/setup/steps.py:32
+msgid "实验性功能，只支持清体力、每日实训、领取奖励和历战余响"
+msgstr "실험적 기능입니다. 개척력 소모, 일일 훈련, 보상 수령, 전쟁의 여운만 지원합니다"
+
+#: app/setup/steps.py:33
+msgid "需要支持 MaaTools 的 PlayCover 版本，任务期间游戏窗口不能最小化"
+msgstr "MaaTools를 지원하는 PlayCover 버전이 필요합니다. 임무 중에는 게임 창을 최소화하지 마세요"
+
+#: app/setup/steps.py:441
+msgid "安装支持 MaaTools 的 PlayCover 版本（hguandl/PlayCover），在其中安装星穹铁道 iOS 版并手动登录一次"
+msgstr ""
+"MaaTools를 지원하는 PlayCover(hguandl/PlayCover)를 설치하고, 그 안에 붕괴: 스타레일 iOS 버전을 설치한"
+" 뒤 한 번 직접 로그인하세요"
+
+#: app/setup/steps.py:442
+msgid "在 PlayCover 中右键游戏 › 设置，开启 MaaTools，分辨率选 1280×720，关闭键位映射"
+msgstr "PlayCover에서 게임을 우클릭 › 설정에서 MaaTools를 켜고 해상도를 1280×720으로, 키 매핑은 끄세요"
+
+#: app/setup/steps.py:443
+msgid "运行任务时会自动在后台启动游戏；国服和国际服都装了时，请先打开要运行的那一个"
+msgstr ""
+"임무을 실행하면 게임이 백그라운드에서 자동 실행됩니다. 중국 서버와 글로벌 서버가 모두 설치되어 있으면 사용할 쪽을 먼저 여세요"
+
+#: app/setup/steps.py:472
+msgid "准备 PlayCover"
+msgstr "PlayCover 준비"
+
+#: app/setup/steps.py:482
+msgid "小助手通过 PlayCover 的 MaaTools 接口截图和点击，不需要选择游戏路径。"
+msgstr "도우미는 PlayCover의 MaaTools를 통해 스크린샷과 탭을 수행합니다. 게임 경로는 필요 없습니다."
+
+#: app/tools/playcover_service.py:22
+msgid "芯片"
+msgstr "칩"
+
+#: app/tools/playcover_service.py:25
+msgid "MaaTools"
+msgstr "MaaTools"
+
+#: app/tools/playcover_service.py:33
+msgid "仅支持 Apple Silicon"
+msgstr "Apple Silicon만 지원"
+
+#: app/tools/playcover_service.py:35
+msgid "没有找到 PlayCover"
+msgstr "PlayCover를 찾을 수 없습니다"
+
+#: app/tools/playcover_service.py:38
+msgid "PlayCover 中没有安装星穹铁道"
+msgstr "PlayCover에 붕괴: 스타레일이 설치되어 있지 않습니다"
+
+#: app/tools/playcover_service.py:45
+msgid "没有读到 PlayCover 中的游戏设置，将按默认端口 1717 连接"
+msgstr "PlayCover의 게임 설정을 읽지 못했습니다. 기본 포트 1717로 연결합니다"
+
+#: app/tools/playcover_service.py:45
+msgid "请在 PlayCover 中打开这个游戏的设置，确认已开启 MaaTools"
+msgstr "PlayCover에서 이 게임의 설정을 열고 MaaTools가 켜져 있는지 확인하세요"
+
+#: app/tools/playcover_service.py:48
+msgid "没有开启"
+msgstr "꺼져 있음"
+
+#: app/tools/playcover_service.py:48
+msgid ""
+"请在 PlayCover 中右键游戏 › 设置，开启 MaaTools 后完全退出并重新打开游戏。设置里没有 MaaTools 时，说明当前 "
+"PlayCover 不是支持 MaaTools 的版本"
+msgstr ""
+"PlayCover에서 게임을 우클릭 › 설정에서 MaaTools를 켠 뒤 게임을 완전히 종료하고 다시 여세요. 설정에 MaaTools가 "
+"없으면 현재 PlayCover는 MaaTools를 지원하지 않는 버전입니다"
+
+#: app/tools/playcover_service.py:51
+msgid "已开启，端口 {port}"
+msgstr "켜짐, 포트 {port}"
+
+#: app/tools/playcover_service.py:71
+msgid "这台电脑不是 Apple Silicon 芯片的 Mac"
+msgstr "이 컴퓨터는 Apple Silicon 칩을 탑재한 Mac이 아닙니다"
+
+#: app/tools/playcover_service.py:72
+msgid "PlayCover 运行方式仅支持 Apple Silicon 芯片的 Mac，请改用云·星穹铁道或安卓设备"
+msgstr ""
+"PlayCover 실행 방식은 Apple Silicon 칩을 탑재한 Mac에서만 지원됩니다. 클라우드·붕괴: 스타레일 또는 Android"
+" 기기를 사용하세요"
+
+#: app/tools/playcover_service.py:74
+msgid "Apple Silicon"
+msgstr "Apple Silicon"
+
+#: app/tools/playcover_service.py:78
+msgid "请安装支持 MaaTools 的 PlayCover 版本（hguandl/PlayCover），并在其中安装星穹铁道 iOS 版"
+msgstr ""
+"MaaTools를 지원하는 PlayCover(hguandl/PlayCover)를 설치하고 그 안에 붕괴: 스타레일 iOS 버전을 "
+"설치하세요"
+
+#: app/tools/playcover_service.py:80
+msgid "已安装"
+msgstr "설치됨"
+
+#: app/tools/playcover_service.py:89
+msgid "国服和国际服都已安装"
+msgstr "중국 서버와 글로벌 서버가 모두 설치되어 있습니다"
+
+#: app/tools/playcover_service.py:89
+msgid "运行任务前，请先打开要运行的那一个"
+msgstr "임무를 실행하기 전에 사용할 쪽을 먼저 여세요"
+
+#: app/tools/playcover_service.py:92
+msgid "{client}：{detail}"
+msgstr "{client}: {detail}"
+
+#: app/tools/playcover_service.py:95
+msgid "游戏没有运行，打开要运行的那一个游戏后可以检查连接"
+msgstr "게임이 실행 중이 아닙니다. 사용할 게임을 열면 연결을 점검할 수 있습니다"
+
+#: app/tools/playcover_service.py:98
+msgid "{client}（{bundle}），正在运行"
+msgstr "{client}({bundle}), 실행 중"
+
+#: app/tools/playcover_service.py:98
+msgid "{client}（{bundle}）"
+msgstr "{client}({bundle})"
+
+#: app/tools/playcover_service.py:106
+msgid "游戏没有运行。运行任务时会自动在后台启动游戏"
+msgstr "게임이 실행 중이 아닙니다. 임무을 실행하면 백그라운드에서 자동으로 실행됩니다"
+
+#: app/tools/playcover_service.py:107
+msgid "想现在检查连接，可以先在 PlayCover 中打开游戏，再重新检查"
+msgstr "지금 연결을 점검하려면 PlayCover에서 게임을 연 뒤 다시 점검하세요"
+
+#: app/tools/playcover_service.py:114
+msgid "开启 MaaTools 或修改端口后，需要完全退出游戏再重新打开"
+msgstr "MaaTools를 켜거나 포트를 바꾼 뒤에는 게임을 완전히 종료하고 다시 열어야 합니다"
+
+#: app/tools/playcover_service.py:117
+msgid "已连接，画面 {width}×{height}，MaaTools 协议 v{version}"
+msgstr "연결됨, 화면 {width}×{height}, MaaTools 프로토콜 v{version}"
+
+#: app/tools/playcover_service.py:120
+msgid "游戏窗口已最小化。运行任务前请还原窗口；窗口可以被遮挡或放在其他屏幕，但不能最小化"
+msgstr "게임 창이 최소화되어 있습니다. 임무 전에 창을 복원하세요. 창은 가려지거나 다른 화면에 있어도 되지만 최소화하면 안 됩니다"
+
+#: app/tools/playcover_service.py:122
+msgid "截图会缩放到 1280×720，建议在 PlayCover 的游戏设置中把分辨率设为 1280×720"
+msgstr ""
+"스크린샷은 1280×720으로 조정됩니다. PlayCover 게임 설정에서 해상도를 1280×720으로 설정하는 것을 권장합니다"
+
+#: app/pages/run_mode.py:16
+msgid "仅 Apple Silicon"
+msgstr "Apple Silicon 전용"
+
+#: app/pages/run_mode.py:18
+msgid "通过 PlayCover 在 Mac 上运行 iOS 版游戏，支持清体力、每日实训、领奖和历战余响。"
+msgstr "PlayCover로 Mac에서 iOS 버전을 실행합니다. 개척력 소모, 일일 훈련, 보상 수령, 전쟁의 여운을 실행합니다."
+
+#: app/tools/playcover_service.py:90
+msgid "国服和国际服正在同时运行"
+msgstr "중국 서버와 글로벌 서버가 동시에 실행 중입니다"
+
+#: app/tools/playcover_service.py:90
+msgid "请先关闭不需要的那一个，只保留要运行的游戏"
+msgstr "필요 없는 쪽을 닫고 실행할 게임만 남겨 주세요"
+
+#: app/tools/playcover_service.py:91
+msgid "两个游戏正在同时运行，只保留一个后可以检查连接"
+msgstr "두 게임이 동시에 실행 중입니다. 하나만 남겨 두면 연결을 점검할 수 있습니다"

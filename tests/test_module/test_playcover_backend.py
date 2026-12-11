@@ -151,17 +151,16 @@ GLOBAL = "com.HoYoverse.hkrpgoversea"
     ({BUNDLE, GLOBAL}, (BUNDLE, GLOBAL), "game_ambiguous"),
     (set(), (), "game_not_installed"),
 ])
-def test_game_client_is_detected_without_configuration(controller_for, monkeypatch, running, installed, expected):
-    controller = controller_for()
+def test_game_client_is_detected_without_configuration(monkeypatch, running, installed, expected):
     monkeypatch.setattr(playcover, "find_game_pid", lambda bundle: 100 if bundle in running else None)
     monkeypatch.setattr(playcover, "installed_game_bundles", lambda: installed)
 
     if expected.startswith("game_"):
         with pytest.raises(PlayCoverError) as failed:
-            controller._resolve_bundle()
+            playcover.resolve_game_bundle()
         assert failed.value.code == expected
     else:
-        assert controller._resolve_bundle() == expected
+        assert playcover.resolve_game_bundle() == expected
 
 
 def _scripted_startup(monkeypatch, controller_for, *, refusals, pids, **client_options):

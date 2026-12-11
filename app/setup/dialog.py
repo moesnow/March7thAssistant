@@ -2,6 +2,8 @@
 
 不用模态对话框：标题栏要能照常拖动、最小化和关闭，所以只盖住标题栏以下的部分。
 """
+import sys
+
 from PySide6.QtCore import QEasingCurve, QEvent, QRectF, QSize, QThread, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
@@ -232,7 +234,9 @@ class SetupDialog(QWidget):
             else:
                 state, note, kind = "todo", "", "neutral"
             if not note:
-                note = {"run_mode": tr("电脑、云游戏或安卓设备"), "game": tr("安装位置或连接方式"), "tasks": tr("选择要自动完成的内容"),
+                # macOS 的第一张运行方式卡片是 PlayCover。
+                modes = tr("PlayCover、云游戏或安卓设备") if sys.platform == "darwin" else tr("电脑、云游戏或安卓设备")
+                note = {"run_mode": modes, "game": tr("安装位置或连接方式"), "tasks": tr("选择要自动完成的内容"),
                         "schedule": tr("定时与完成后操作"), "notify": tr("可跳过")}[step]
             self.rail.rows[index].setStep(title, note, state, kind)
 

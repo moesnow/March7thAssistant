@@ -301,6 +301,7 @@ SETTINGS = (
     _global('cloudGameUseMobileDataCard', '允许使用移动数据', 'run_mode', 'cloud', ('cloud_game_use_mobile_data',),
         keywords=('流量', '移动网络', 'Wi-Fi')),
     _global('cloudGameLoginTimeoutCard', '登录超时时间（分钟）', 'run_mode', 'cloud', ('cloud_game_login_timeout',)),
+    _global('playCoverEnvironmentCard', '环境检查', 'run_mode', 'playcover', keywords=('PlayCover', 'MaaTools', 'Mac')),
     _global('adbDeviceCard', 'Android 设备', 'run_mode', 'adb'),
     _global('adbGameClientCard', '游戏客户端', 'run_mode', 'adb', ('adb_game_client',),
         keywords=('云·星穹铁道', '云游戏', '官服', 'B 服', '国际服')),

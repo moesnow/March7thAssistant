@@ -511,16 +511,16 @@ class AdbGameClientCard(SettingCard):
         cfg.set_value("adb_game_client", client.id)
 
 
-class AdbEnvironmentCard(_PanelCard):
-    """一键环境检查，逐项显示结果和下一步做法。"""
+class EnvironmentCheckCard(_PanelCard):
+    """一键环境检查，逐项显示结果和下一步做法。`optional` 中的项拿到结果后才显示。"""
 
     checkFinished = Signal(bool)
 
-    def __init__(self, parent=None, *, run_checks=None, blocker=None):
-        super().__init__(UiIcon.CLIPBOARD_TASK, tr("环境检查"),
-                         tr("逐项检查电脑和设备能不能运行，不会启动游戏"), parent)
-        self._run_checks = run_checks or adb_service.run_environment_checks
+    def __init__(self, content, titles, run_checks, parent=None, *, blocker=None, optional=()):
+        super().__init__(UiIcon.CLIPBOARD_TASK, tr("环境检查"), content, parent)
+        self._run_checks = run_checks
         self._blocker = blocker
+        self._optional = frozenset(optional)
         self._worker = None
         self.results = {}
         self.checkButton = QPushButton(tr("开始检查"), self)
@@ -529,7 +529,7 @@ class AdbEnvironmentCard(_PanelCard):
         self.checkButton.clicked.connect(self.start)
 
         self.rows = {}
-        for key, title in adb_service.check_titles().items():
+        for key, title in titles.items():
             row = _StatusRow(self.body)
             row.title = row.addText(BodyLabel(title, row))
             row.detail = row.addText(_caption(tr("还没有检查"), row))
@@ -537,9 +537,12 @@ class AdbEnvironmentCard(_PanelCard):
             row.guide.setWordWrap(True)
             row.guide.hide()
             self.rows[key] = self._addRow(row)
-        # 分辨率只对模拟器有意义，拿到结果后才显示。
-        self._setRowVisible(self.rows["resolution"], False)
+        self._hideOptional()
         self.syncHeight()
+
+    def _hideOptional(self):
+        for key in self._optional:
+            self._setRowVisible(self.rows[key], False)
 
     def isBusy(self):
         return self._worker is not None and self._worker.isRunning()
@@ -552,7 +555,7 @@ class AdbEnvironmentCard(_PanelCard):
             row.setStatus(None)
             row.detail.setText(tr("正在检查…"))
             row.guide.hide()
-        self._setRowVisible(self.rows["resolution"], False)
+        self._hideOptional()
         self.checkButton.setEnabled(False)
         self.checkButton.setText(tr("正在检查…"))
         self.setContent(tr("正在检查，通常几秒钟就能完成"))
@@ -576,7 +579,7 @@ class AdbEnvironmentCard(_PanelCard):
         row.detail.setText(result.detail)
         row.guide.setText(result.guide)
         row.guide.setVisible(bool(result.guide))
-        if result.key == "resolution":
+        if result.key in self._optional:
             self._setRowVisible(row, True)
         self.syncHeight()
 
@@ -585,7 +588,7 @@ class AdbEnvironmentCard(_PanelCard):
         self.checkButton.setEnabled(True)
         self.checkButton.setText(tr("重新检查"))
         for key, row in self.rows.items():
-            if key not in self.results and key != "resolution":
+            if key not in self.results and key not in self._optional:
                 row.detail.setText(error or tr("这一项没有检查"))
         failed = sum(result.status == adb_service.FAIL for result in self.results.values())
         skipped = sum(result.status == adb_service.SKIP for result in self.results.values())
@@ -600,6 +603,14 @@ class AdbEnvironmentCard(_PanelCard):
             self.setContent(tr("全部通过，可以运行任务"))
         self.syncHeight()
         self.checkFinished.emit(not error and not failed)
+
+
+class AdbEnvironmentCard(EnvironmentCheckCard):
+    def __init__(self, parent=None, *, run_checks=None, blocker=None):
+        # 分辨率只对模拟器有意义，拿到结果后才显示。
+        super().__init__(tr("逐项检查电脑和设备能不能运行，不会启动游戏"), adb_service.check_titles(),
+                         run_checks or adb_service.run_environment_checks, parent,
+                         blocker=blocker, optional=("resolution",))
 
 
 def describe_status(data: AdbRunStatus | None, backend):

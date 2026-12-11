@@ -28,6 +28,9 @@ def mode_notes(value):
         "adb": (("check", tr("用数据线或网络连接手机、模拟器，手机屏幕可以照常使用")),
                 ("alert", tr("只支持清体力、每日实训、领取奖励和历战余响")),
                 ("alert", tr("需要安卓 10 以上、国服客户端，并打开 USB 调试"))),
+        "playcover": (("check", tr("在 Mac 上运行 iOS 版游戏，不占用鼠标，游戏窗口可以被遮挡")),
+                      ("alert", tr("实验性功能，只支持清体力、每日实训、领取奖励和历战余响")),
+                      ("alert", tr("需要支持 MaaTools 的 PlayCover 版本，任务期间游戏窗口不能最小化"))),
     }.get(value, ())
 
 
@@ -159,7 +162,10 @@ class RunModeStep(Step):
             value = self.model.backend()
             card = self.cards.get(value)
             if card is None or not card.option.available:
-                value = next((v for v, c in self.cards.items() if c.option.available), value)
+                # 当前方式在这台电脑上不能用时，默认选第一个可用的正式方式，不替用户选实验性的 PlayCover。
+                available = [v for v, c in self.cards.items() if c.option.available]
+                stable = [v for v in available if not self.cards[v].option.experimental]
+                value = next(iter(stable or available), value)
             self._select(value)
 
     def value(self):
@@ -422,8 +428,40 @@ class AndroidGame(QWidget):
         return True, ""
 
 
+class PlayCoverGame(QWidget):
+    """PlayCover 不需要选择游戏路径，这一步说明准备工作并做一次环境检查。"""
+
+    def __init__(self, step):
+        super().__init__(step.view)
+        from app.card.playcover_setting_cards import PlayCoverEnvironmentCard
+        from app.content.backend import block_while_running
+        self.environmentCard = PlayCoverEnvironmentCard(
+            blocker=lambda: block_while_running(step.dialog, tr("环境检查会连接游戏，请等任务结束后再检查")), parent=self)
+        self.notes = Notes(self)
+        self.notes.setNotes((("dot", tr("安装支持 MaaTools 的 PlayCover 版本（hguandl/PlayCover），在其中安装星穹铁道 iOS 版并手动登录一次")),
+                             ("dot", tr("在 PlayCover 中右键游戏 › 设置，开启 MaaTools，分辨率选 1280×720，关闭键位映射")),
+                             ("dot", tr("运行任务时会自动在后台启动游戏；国服和国际服都装了时，请先打开要运行的那一个"))))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        layout.addWidget(self.environmentCard)
+        layout.addSpacing(6)
+        layout.addWidget(self.notes)
+        layout.addStretch(1)
+        self._checked = False
+
+    def enter(self):
+        # 检查只读文件、最多连一次本机端口，几秒内完成；第一次进入时自动检查一次。
+        if not self._checked and not self.environmentCard.isBusy():
+            self._checked = True
+            self.environmentCard.start()
+
+    def leave(self):
+        return True, ""
+
+
 class GameStep(Step):
-    PAGES = {"local": LocalGame, "cloud": CloudGame, "adb": AndroidGame}
+    PAGES = {"local": LocalGame, "cloud": CloudGame, "adb": AndroidGame, "playcover": PlayCoverGame}
 
     def __init__(self, dialog):
         super().__init__(dialog)
@@ -431,7 +469,8 @@ class GameStep(Step):
         self._backend = None
 
     def title(self):
-        return {"cloud": tr("准备云游戏"), "adb": tr("连接设备")}.get(self.model.backend(), tr("找到游戏"))
+        return {"cloud": tr("准备云游戏"), "adb": tr("连接设备"), "playcover": tr("准备 PlayCover")}.get(
+            self.model.backend(), tr("找到游戏"))
 
     def enter(self):
         self._backend = backend = self.model.backend()
@@ -439,6 +478,8 @@ class GameStep(Step):
             self.setHeading(tr("准备云游戏"), tr("云·星穹铁道在浏览器里运行，登录一次就能一直用。"))
         elif backend == "adb":
             self.setHeading(tr("连接设备"), tr("连接要运行游戏的手机或模拟器。"))
+        elif backend == "playcover":
+            self.setHeading(tr("准备 PlayCover"), tr("小助手通过 PlayCover 的 MaaTools 接口截图和点击，不需要选择游戏路径。"))
         else:
             self.setHeading(tr("游戏安装在哪里？"), tr("小助手需要知道 StarRail.exe 的位置，才能替你启动游戏。"))
         if backend not in self.pages:

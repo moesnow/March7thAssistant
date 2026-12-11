@@ -383,10 +383,14 @@ class SetupModel(QObject):
 
     def step_text(self, step):
         if step == "run_mode":
-            return {option.value: option.name for option in self.backends()}[self.backend()], "success"
+            value = self.backend()
+            return backend.names().get(value, value), "success"
         if step == "game":
             if self.backend() == "adb":
                 return self.device_text(), "neutral"
+            if self.backend() == "playcover":
+                from app.tools.playcover_service import client_text
+                return client_text(), "neutral"
             if self.backend() == "cloud":
                 cloud = self.cloud()
                 mode = tr("无窗口") if cloud.headless else tr("有窗口")

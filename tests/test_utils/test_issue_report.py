@@ -739,3 +739,17 @@ def test_proxy_mapping_is_reused(root, monkeypatch):
     session = use_session(monkeypatch, Session([Response(200, accepted(status="complete"))]))
     report.submit(report.prepare(), include_frames=False, note="")
     assert session.proxies == proxies
+
+
+@pytest.mark.parametrize("bundle,expected", [("com.miHoYo.hkrpg", "cn"), ("com.HoYoverse.hkrpgoversea", "global"),
+                                             (None, "unknown")])
+def test_playcover_game_client_follows_detected_bundle(root, monkeypatch, bundle, expected):
+    from module.game import playcover
+    from module.game.playcover_transport import PlayCoverError
+
+    def resolve():
+        if bundle is None:
+            raise PlayCoverError("game_ambiguous", "两个都装了")
+        return bundle
+    monkeypatch.setattr(playcover, "resolve_game_bundle", resolve)
+    assert report._game_client(Config(), "playcover") == expected

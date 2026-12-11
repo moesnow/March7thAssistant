@@ -55,3 +55,35 @@ def test_adb_cloud_app_shows_only_the_settings_it_uses():
 def test_local_backend_never_shows_adb_or_cloud_settings():
     shown = visible(control_backend="local", adb_game_client="cloud")
     assert not shown & (cloud_section() | {"adb_game_client"})
+
+
+def test_playcover_shows_only_its_environment_check():
+    shown = visible(control_backend="playcover", ui_profile="touch_720", adb_game_client="cloud")
+    run_mode = {item.id for item in SETTINGS if item.page == "run_mode" and item.section != "header"}
+    assert shown & run_mode == {"playCoverEnvironmentCard"}
+    assert "playCoverEnvironmentCard" not in visible(control_backend="adb", ui_profile="touch_720")
+
+
+def test_playcover_keeps_build_target_but_not_redemption():
+    from module.content_visibility import BUILD_TARGET_SETTINGS
+
+    visibility = Visibility.read(Config(control_backend="playcover", ui_profile="touch_720"), platform="darwin")
+    settings = {item.id: item for item in SETTINGS}
+    assert visibility.touch and not visibility.invalid
+    assert all(visibility.setting(settings[key]) for key in BUILD_TARGET_SETTINGS if key in settings)
+    redemption = next(item for item in SETTINGS if item.id == "reward_redemption_code_enable")
+    assert not visibility.setting(redemption)
+
+
+@pytest.mark.parametrize(("tool", "shown"), [
+    ("autoplot", False), ("unlock_fps", False), ("cloud_touch", False), ("character_export", False),
+    ("redemption", False), ("screen_test", True),
+])
+def test_playcover_tools(tool, shown):
+    visibility = Visibility.read(Config(control_backend="playcover", ui_profile="touch_720"), platform="darwin")
+    assert visibility.tool(tool) is shown
+
+
+def test_playcover_with_invalid_profile_stays_touch():
+    visibility = Visibility.read(Config(control_backend="playcover", ui_profile="bogus"), platform="darwin")
+    assert visibility.backend == "playcover" and visibility.touch and visibility.invalid
