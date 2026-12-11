@@ -2309,6 +2309,7 @@ def test_portal_scan_reenters_once_without_extending_operation_budget(runtime, m
     field.match = lambda *args, **kwargs: None
     frame_after_reset.match = lambda path, *args, **kwargs: (1095, 612) if path.endswith("interact.png") else None
     task._observe = Mock(return_value=field)
+    task._capture_portal_frame = task._observe
     task._rotate = Mock(side_effect=lambda offset: clock.sleep(1))
     def reset(*args, **kwargs):
         assert task.operation_deadline == 240
@@ -2333,6 +2334,7 @@ def test_portal_scan_stops_after_one_unsuccessful_reentry(runtime, monkeypatch):
     frame = ui.Frame(auto.screenshot, [ui.Label("(1/8)第二位面-区域-遭遇", (168, 28))])
     frame.match = lambda *args, **kwargs: None
     task._observe = Mock(return_value=frame)
+    task._capture_portal_frame = task._observe
     task._rotate = Mock()
     task._reenter_area = Mock(return_value=frame)
     monkeypatch.setattr(ui, "portal_targets", lambda frame: ())
@@ -2793,6 +2795,7 @@ def test_lost_portal_recovers_toward_last_target_or_taps_forward_when_aligned(ru
     task._rotate = Mock()
     task._walk_portal = Mock(return_value=missing[0])
     task._observe = Mock(side_effect=(missing[1:] if centered else missing)+[ready])
+    task._capture_portal_frame = task._observe
     task._interact_portal = Mock(return_value='entered')
     monkeypatch.setattr(ui, 'portal_targets', lambda frame: (ui.Portal('red', (960 if centered else 660, 350), 60),)
                         if frame is before else ())
@@ -2818,6 +2821,7 @@ def test_return_to_blue_fallback_stops_as_soon_as_image_or_f_prompt_is_seen(runt
     task._prompt = lambda frame: frame is ready
     task._rotate = Mock()
     task._observe = Mock(side_effect=[empty]*36+[ready])
+    task._capture_portal_frame = task._observe
     task._interact_portal = Mock(return_value='entered')
     monkeypatch.setattr(ui, 'portal_targets', lambda frame: (ui.Portal('blue', (700, 350), 60),)
                         if frame is before or image_visible and frame is ready else ())

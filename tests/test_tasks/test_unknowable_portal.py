@@ -173,3 +173,172 @@ def test_approach_never_walks_on_an_unconfirmed_initial_page(runtime, page):
     assert task._walk_portal(frame, (1, 1), 'red', dict(left=3, last_sent=0)) is frame
     auto.press_key.assert_not_called()
     auto.take_screenshot.assert_not_called()
+
+
+def test_portal_scan_and_alignment_skip_full_ocr_until_aligned(runtime, monkeypatch):
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    task.stage = ui.Stage(1, 1, '战斗')
+    initial = ui.Frame(auto.screenshot, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28))])
+    state = dict(turns=0, reads=0, target_calls=[], advanced=False)
+
+    def read(image):
+        state['reads'] += 1
+        labels = [ui.Label('(2/4)第一位面-区域-战斗' if state['advanced'] else '(1/4)第一位面-区域-战斗', (170, 28))]
+        if not state['advanced']:
+            labels.append(ui.Label('区域-战斗', (1270, 612)))
+        frame = ui.Frame(image, labels, ocr_read=True)
+        frame.match = lambda *args, **kwargs: None
+        return frame
+
+    def fake_find(image, *, colors=None, stop_on_match=False):
+        state['target_calls'].append((state['turns'], colors, stop_on_match))
+        if state['turns'] < 3:
+            return ()
+        if state['turns'] == 3:
+            return (ui.Portal('red', (660, 350), 90),)
+        if state['turns'] == 4:
+            return (ui.Portal('red', (840, 350), 90),)
+        return (ui.Portal('red', (950, 350), 90),)
+
+    def rotate(offset):
+        state['turns'] += 1
+        clock.sleep(.12)
+
+    def interact(frame, old, budget):
+        assert frame.ocr_read and frame.stage.key == (1, 1)
+        state['advanced'] = True
+        return read(auto.screenshot)
+
+    monkeypatch.setattr(ui.Frame, 'read', read)
+    monkeypatch.setattr(ui, 'find_portals', fake_find)
+    monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', fake_find)
+    task._rotate = Mock(side_effect=rotate)
+    task._prompt = lambda frame: state['turns'] >= 5
+    task._interact_portal = Mock(side_effect=interact)
+    started = clock.now
+    result = task._next_region(initial)
+    assert result.stage.key == (1, 2)
+    assert [call.args[0] for call in task._rotate.call_args_list] == [-570, -570, -570, -300, -120]
+    # 3 次扫描旋转 + 2 次对准旋转期间均未执行 OCR；对准到 F 提示后直接补跑一次 OCR 进交互（不再多跑一次图案匹配）。
+    assert state['reads'] == 2
+    # 对准阶段不再出现多余的 0.12s 重复 sleep（5 次旋转 × 0.12s = 0.60s）。
+    assert clock.now - started == pytest.approx(.60)
+    # 扫描阶段不查紫色且启用短路；命中后复用结果不重复扫同帧；对准阶段只查目标单色。
+    assert state['target_calls'] == [
+        (0, ('red', 'green', 'blue'), True),
+        (1, ('red', 'green', 'blue'), True),
+        (2, ('red', 'green', 'blue'), True),
+        (3, ('red', 'green', 'blue'), True),
+        (4, ('red',), False),
+    ]
+
+
+def test_portal_backtrack_skips_full_ocr_and_scans_only_fallback_color(runtime, monkeypatch):
+    module, _, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    task.stage = ui.Stage(1, 1, '战斗')
+    initial = ui.Frame(auto.screenshot, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28))])
+    state = dict(turns=0, reads=0, target_calls=[])
+
+    def read(image):
+        state['reads'] += 1
+        frame = ui.Frame(image, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28)),
+                                 ui.Label('区域-事件', (1270, 612))], ocr_read=True)
+        frame.match = lambda *args, **kwargs: None
+        return frame
+
+    def fake_find(image, *, colors=None, stop_on_match=False):
+        state['target_calls'].append((state['turns'], colors, stop_on_match))
+        if state['turns'] == 0:
+            return (ui.Portal('blue', (700, 350), 60),)
+        if state['turns'] == 37:
+            return (ui.Portal('blue', (960, 350), 60),)
+        return ()
+
+    monkeypatch.setattr(ui.Frame, 'read', read)
+    monkeypatch.setattr(ui, 'find_portals', fake_find)
+    monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', fake_find)
+    task._rotate = Mock(side_effect=lambda offset: state.__setitem__('turns', state['turns'] + 1))
+    task._prompt = lambda frame: state['turns'] >= 37
+    task._interact_portal = Mock(return_value='entered')
+    assert task._next_region(initial) == 'entered'
+    assert [call.args[0] for call in task._rotate.call_args_list] == [-570] * 36 + [570]
+    # 36 次左转 + 1 次右转回看全部免 OCR，仅在命中并出现 F 提示进入交互前做一次完整复核。
+    assert state['reads'] == 1
+    assert state['target_calls'][-1] == (37, ('blue',), False)
+
+
+def test_portal_scan_enables_full_ocr_fallback_after_reentry(runtime, monkeypatch):
+    module, _, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    task.stage = ui.Stage(1, 1, '战斗')
+    initial = ui.Frame(auto.screenshot, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28))])
+    state = dict(reentered=False, turns=0, ocr_calls=0)
+
+    def read(image):
+        state['ocr_calls'] += 1
+        labels = [ui.Label('(1/4)第一位面-区域-战斗', (170, 28))]
+        if state['reentered'] and state['turns'] == 37:
+            labels.append(ui.Label('区域-战斗', (960, 300)))
+        frame = ui.Frame(image, labels, ocr_read=True)
+        frame.match = lambda *args, **kwargs: None
+        return frame
+
+    def reenter(frame, **kwargs):
+        state['reentered'] = True
+        return initial
+
+    monkeypatch.setattr(ui.Frame, 'read', read)
+    monkeypatch.setattr(ui, 'find_portals', lambda image, **kwargs: ())
+    monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', ui.find_portals)
+    task._rotate = Mock(side_effect=lambda offset: state.__setitem__('turns', state['turns'] + 1))
+    task._reenter_area = Mock(side_effect=reenter)
+    task._prompt = lambda frame: False
+    task._walk_portal = Mock(return_value=ui.Frame(auto.screenshot, [ui.Label('(2/4)第一位面-区域-战斗', (170, 28))]))
+    result = task._next_region(initial)
+    assert result.stage.key == (1, 2)
+    task._reenter_area.assert_called_once()
+    # 首轮 36 步纯视觉扫描免 OCR（仅结束复核 1 次 + 暂离前复核 1 次）；重进后第 1 步即由 OCR 悬浮字补漏命中。
+    assert state['turns'] == 37
+    assert state['ocr_calls'] == 3
+
+
+def test_fast_scan_aborts_immediately_if_battle_appears(runtime, monkeypatch):
+    module, _, _, _, auto = runtime
+    task = module.UnknowableDomain()
+    task.stage = ui.Stage(1, 1, '战斗')
+    initial = ui.Frame(auto.screenshot, [ui.Label('(1/4)第一位面-区域-战斗', (170, 28))])
+    state = dict(turns=0, reads=0)
+
+    def read(image):
+        state['reads'] += 1
+        frame = ui.Frame(image, [], ocr_read=True)
+        frame.match = lambda path, *args, **kwargs: (1600, 50) if 'battle_speed' in path else None
+        return frame
+
+    def capture():
+        frame = ui.Frame(auto.screenshot, ocr_read=False)
+        frame.match = lambda path, *args, **kwargs: (1600, 50) if state['turns'] >= 2 and 'battle_speed' in path else None
+        return frame
+
+    monkeypatch.setattr(ui.Frame, 'read', read)
+    monkeypatch.setattr(ui, 'find_portals', lambda image, **kwargs: ())
+    monkeypatch.setattr(ui, '_BASE_FIND_PORTALS', ui.find_portals)
+    task._capture_portal_frame = capture
+    task._rotate = Mock(side_effect=lambda offset: state.__setitem__('turns', state['turns'] + 1))
+    task._prompt = lambda frame: False
+    result = task._next_region(initial)
+    assert result.page == 'battle'
+    assert state['turns'] == 2 and state['reads'] == 1
+
+
+def test_find_portals_color_filter_and_text_supplement(monkeypatch):
+    from PIL import Image
+    image = Image.new('RGB', (1920, 1080))
+    frame = ui.Frame(image, [ui.Label('区域-战斗', (500, 300)), ui.Label('区域-事件', (1100, 300))])
+    assert ui.find_portals(frame, colors=('purple',)) == ()
+    assert ui.portal_text_targets(frame, colors=('red',)) == (ui.Portal('red', (500, 350), 40),)
+    # 实拍图标存在时，同位置的悬浮文字不得覆盖图标颜色。
+    existing = (ui.Portal('red', (1105, 340), 100),)
+    assert ui.portal_text_targets(frame, existing, colors=('blue',)) == ()

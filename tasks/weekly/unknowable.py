@@ -1240,6 +1240,68 @@ class UnknowableDomain:
                 self._sleep(.1)
         raise UnknowableError(f"连续无法读取交互键提示，已停止前进：{error}")
 
+    def _capture_portal_frame(self):
+        """转向后只取新画面用于纯视觉入口与交互键检测，不调用全图 OCR。"""
+        error = None
+        for _ in range(3):
+            self._check()
+            remaining = min(value for value in (3, (self.deadline or float('inf'))-time.monotonic(),
+                                                (self.operation_deadline or float('inf'))-time.monotonic()))
+            try:
+                with screenshot_retry_timeout(max(0, remaining)):
+                    if auto.take_screenshot() is False:
+                        raise UnknowableError("转向后截图未返回新画面")
+                self._check()
+                frame = ui.Frame(auto.screenshot.copy(), ocr_read=False)
+                self._check()
+                self.frame = frame
+                return frame
+            except (GameWindowLost, InputInterrupted):
+                raise
+            except UnknowableUnavailable:
+                self._release()
+                raise
+            except Exception as exc:
+                self._release()
+                error = exc
+                self._sleep(.1)
+        raise UnknowableError(f"连续无法取得转向后画面：{error}")
+
+    def _read_portal_frame(self, frame):
+        """仅在需要核对页面、交互面板或悬浮文字时，对当前截图补跑一次完整 OCR。"""
+        if getattr(frame, "ocr_read", True):
+            return frame
+        self._check()
+        try:
+            full = ui.Frame.read(frame.image)
+            self._check()
+            self.frame = full
+            if full.page == "story_required":
+                raise UnknowableStoryRequired(
+                    "检测到「混沌涟漪」剧情关卡，该剧情尚未适配，任务已停止。"
+                    "请自行完成剧情关卡及后续对话，再重新运行不可知域任务。"
+                    "请勿在剧情关卡中强行使用「中途接管」（unknowabletemp），可能出现未预期的问题")
+            return full
+        except (GameWindowLost, InputInterrupted):
+            raise
+        except UnknowableUnavailable:
+            self._release()
+            raise
+        except Exception:
+            self._release()
+            self._sleep(.25)
+            return self._observe()
+
+    @staticmethod
+    def _portal_targets(frame, *, colors=None, stop_on_match=False):
+        if ui.portal_targets is ui._BASE_PORTAL_TARGETS:
+            return ui.portal_targets(frame, colors=colors, stop_on_match=stop_on_match)
+        result = ui.portal_targets(frame)
+        if colors is not None:
+            allowed = set(colors)
+            result = tuple(item for item in result if item.color in allowed)
+        return result
+
     def _walk_portal(self, frame, old, color, budget):
         """视角确定后每步只检测 F；满十步或出现 F 才结束靠近并完整复核。"""
         self._release()
@@ -1335,6 +1397,8 @@ class UnknowableDomain:
 
     def _navigate_portal(self, frame, *, preferred, budget):
         old = self.stage.key
+        # 首轮扫描跳过每步全图 OCR，仅靠纯视觉快速筛门；若触发暂离重进，二轮恢复全量 OCR 兜底悬浮文字。
+        fast_scan = not budget.get("reentered")
         with self._operation(140):
             panel = frame.find(*ui.PORTAL_LABELS, area=(1130, 550, 1650, 720))
             if panel and ui.portal_color(panel.text) == preferred and self._prompt(frame):
@@ -1342,10 +1406,41 @@ class UnknowableDomain:
             # 一圈扫描优先找红色；只有扫描完仍没有红色才使用蓝色。
             fallback = None
             fallback_offset = 0
+            cached_targets = None
             for scan in range(36):
-                targets = ui.portal_targets(frame)
+                if scan > 0 and not getattr(frame, "ocr_read", True):
+                    if frame.battle:
+                        frame = self._read_portal_frame(frame)
+                        if frame.page != "field" or frame.stage.key != old:
+                            return frame
+                    elif self._prompt(frame):
+                        frame = self._read_portal_frame(frame)
+                        if frame.page != "field" or frame.stage.key != old:
+                            return frame
+                        panel = frame.find(*ui.PORTAL_LABELS, area=(1130, 550, 1650, 720))
+                        if panel:
+                            panel_color = ui.portal_color(panel.text)
+                            if panel_color == preferred:
+                                return self._interact_portal(frame, old, budget)
+                            if panel_color == "green":
+                                fallback = scan, "green"
+                                fallback_offset = 0
+                                if old == (3, 4):
+                                    red = None
+                                    break
+                            elif panel_color == "blue" and (fallback is None or fallback[1] != "green"):
+                                fallback = scan, "blue"
+                                fallback_offset = 0
+                if preferred == "purple":
+                    scan_colors = ("purple",)
+                elif fallback is not None and fallback[1] == "green":
+                    scan_colors = (preferred, "green")
+                else:
+                    scan_colors = (preferred, "green", "blue")
+                targets = self._portal_targets(frame, colors=scan_colors, stop_on_match=True)
                 red = next((target for target in targets if target.color == preferred), None)
                 if red:
+                    cached_targets = [target for target in targets if target.color == preferred]
                     break
                 green = next((target for target in targets if target.color == "green"), None)
                 blue = next((target for target in targets if target.color == "blue"), None)
@@ -1353,28 +1448,47 @@ class UnknowableDomain:
                     fallback = scan, "green"
                     fallback_offset = green.point[0]-960
                     if old == (3, 4):
+                        cached_targets = [target for target in targets if target.color == "green"]
                         break
                 elif blue and (fallback is None or fallback[1] != "green"):
                     fallback = scan, "blue"
                     fallback_offset = blue.point[0]-960
                 self._rotate(-570)
-                frame = self._observe()
-                if frame.page != "field":
+                frame = self._capture_portal_frame() if fast_scan else self._observe()
+                if getattr(frame, "ocr_read", True) and frame.page != "field":
                     return frame
             else:
                 red = None
                 if fallback is None or preferred == "purple":
+                    if not getattr(frame, "ocr_read", True):
+                        frame = self._read_portal_frame(frame)
+                        if frame.page != "field" or frame.stage.key != old:
+                            return frame
                     raise UnknowableError("未找到下一区域交互点")
                 # 回看备用入口时逐步取新画面，见到目标即停，不能按次数连续转过头。
+                fb_color = fallback[1]
                 for _ in range(36-fallback[0]):
                     self._rotate(570)
-                    frame = self._observe()
-                    if frame.page != "field" or frame.stage.key != old:
-                        return frame
-                    panel = frame.find(*ui.PORTAL_LABELS, area=(1130, 550, 1650, 720))
-                    if (any(target.color == fallback[1] for target in ui.portal_targets(frame))
-                            or panel and ui.portal_color(panel.text) == fallback[1] and self._prompt(frame)):
+                    frame = self._capture_portal_frame() if fast_scan else self._observe()
+                    if getattr(frame, "ocr_read", True):
+                        if frame.page != "field" or frame.stage.key != old:
+                            return frame
+                    elif frame.battle:
+                        frame = self._read_portal_frame(frame)
+                        if frame.page != "field" or frame.stage.key != old:
+                            return frame
+                    fb_targets = [target for target in self._portal_targets(frame, colors=(fb_color,))
+                                  if target.color == fb_color]
+                    if fb_targets:
+                        cached_targets = fb_targets
                         break
+                    if self._prompt(frame):
+                        frame = self._read_portal_frame(frame)
+                        if frame.page != "field" or frame.stage.key != old:
+                            return frame
+                        panel = frame.find(*ui.PORTAL_LABELS, area=(1130, 550, 1650, 720))
+                        if panel and ui.portal_color(panel.text) == fb_color:
+                            break
             color = preferred if red else fallback[1]
             last_offset = red.point[0]-960 if red else fallback_offset
             lost = 0
@@ -1412,17 +1526,29 @@ class UnknowableDomain:
                 return self._wait(lambda f: f.page != "unknown", 6, frame=current)
 
             while True:
-                if frame.page != "field" or frame.stage.key != old:
-                    self.reward_finished = False
-                    return frame
+                if getattr(frame, "ocr_read", True):
+                    if frame.page != "field" or frame.stage.key != old:
+                        self.reward_finished = False
+                        return frame
+                elif frame.battle:
+                    frame = self._read_portal_frame(frame)
+                    if frame.page != "field" or frame.stage.key != old:
+                        self.reward_finished = False
+                        return frame
                 # 到达交互范围后图案可能超出画面。先核对交互面板，立即松开 W。
-                label = frame.find(*ui.PORTAL_LABELS,
-                                   area=(1130, 550, 1650, 720))
-                if self._prompt(frame) and label:
-                    selected_color = ui.portal_color(label.text)
-                    if selected_color == color:
+                if self._prompt(frame):
+                    frame = self._read_portal_frame(frame)
+                    if frame.page != "field" or frame.stage.key != old:
+                        self.reward_finished = False
+                        return frame
+                    label = frame.find(*ui.PORTAL_LABELS,
+                                       area=(1130, 550, 1650, 720))
+                    if label and ui.portal_color(label.text) == color:
                         return self._interact_portal(frame, old, budget)
-                targets = [target for target in ui.portal_targets(frame) if target.color == color]
+                if cached_targets is not None:
+                    targets, cached_targets = cached_targets, None
+                else:
+                    targets = [target for target in self._portal_targets(frame, colors=(color,)) if target.color == color]
                 if targets:
                     tracking_reads = 0
                 elif tracking_reads < 8 and (tracked := ui.track_portal(frame, last_target, expected_point)):
@@ -1430,21 +1556,48 @@ class UnknowableDomain:
                         log.info("出口图案暂被遮挡，沿已确认入口的位置继续对准")
                     tracking_reads += 1
                     targets = [tracked]
-                # 转向一次就可能从画面边缘来到中央，挡路判定使用当前名称位置，不沿用旧偏移。
-                world_table = next((item for item in frame.texts((100, 90, 1920, 850))
-                                    if "调试台" in item.text and not (
-                                        1020 <= item.point[0] < 1620 and 550 <= item.point[1] < 720)), None)
-                table_in_route = bool(world_table and 740 <= world_table.point[0] < 1180
-                                      and 160 <= world_table.point[1] < 650)
-                obscures_exit = bool(world_table and 860 <= world_table.point[0] < 1060
-                                     and 160 <= world_table.point[1] < 650)
-                aligned = not targets or any(abs(item.point[0]-960) <= 65 for item in targets)
-                blocked_prompt = (aligned and frame.has("调试台", contains=True, area=(1130, 550, 1650, 720))
-                                  and (world_table is None or table_in_route))
-                if (self.stage.key == (3, 5) or self.stage.key in self.workbench_done) and (
-                        blocked_prompt or not targets and obscures_exit):
-                    frame = bypass("出口路线被造物调试台挡住")
-                    continue
+                if not targets and not getattr(frame, "ocr_read", True):
+                    # 图案与红块跟踪均未命中时，对同一张截图补跑 OCR，核对悬浮文字、调试台遮挡与当前页面。
+                    frame = self._read_portal_frame(frame)
+                    if frame.page != "field" or frame.stage.key != old:
+                        self.reward_finished = False
+                        return frame
+                    if self._prompt(frame):
+                        label = frame.find(*ui.PORTAL_LABELS, area=(1130, 550, 1650, 720))
+                        if label and ui.portal_color(label.text) == color:
+                            return self._interact_portal(frame, old, budget)
+                    if ui.portal_targets is ui._BASE_PORTAL_TARGETS:
+                        targets = list(ui.portal_text_targets(frame, colors=(color,)))
+                    else:
+                        targets = [target for target in self._portal_targets(frame, colors=(color,)) if target.color == color]
+                    if targets:
+                        tracking_reads = 0
+                need_full_check = not targets or any(abs(item.point[0]-960) <= 65 for item in targets)
+                if need_full_check and not getattr(frame, "ocr_read", True):
+                    # 对准完毕、准备前进或检查挡路前，先用当前截图补跑完整 OCR 确认状态。
+                    frame = self._read_portal_frame(frame)
+                    if frame.page != "field" or frame.stage.key != old:
+                        self.reward_finished = False
+                        return frame
+                    if self._prompt(frame):
+                        label = frame.find(*ui.PORTAL_LABELS, area=(1130, 550, 1650, 720))
+                        if label and ui.portal_color(label.text) == color:
+                            return self._interact_portal(frame, old, budget)
+                if need_full_check:
+                    # 转向一次就可能从画面边缘来到中央，挡路判定使用当前名称位置，不沿用旧偏移。
+                    world_table = next((item for item in frame.texts((100, 90, 1920, 850))
+                                        if "调试台" in item.text and not (
+                                            1020 <= item.point[0] < 1620 and 550 <= item.point[1] < 720)), None)
+                    table_in_route = bool(world_table and 740 <= world_table.point[0] < 1180
+                                          and 160 <= world_table.point[1] < 650)
+                    obscures_exit = bool(world_table and 860 <= world_table.point[0] < 1060
+                                         and 160 <= world_table.point[1] < 650)
+                    blocked_prompt = (frame.has("调试台", contains=True, area=(1130, 550, 1650, 720))
+                                      and (world_table is None or table_in_route))
+                    if (self.stage.key == (3, 5) or self.stage.key in self.workbench_done) and (
+                            blocked_prompt or not targets and obscures_exit):
+                        frame = bypass("出口路线被造物调试台挡住")
+                        continue
                 if not targets:
                     self._release()
                     lost += 1
@@ -1467,7 +1620,7 @@ class UnknowableDomain:
                         turn(160 if last_offset > 0 else -160)
                     else:
                         self._sleep(.15)
-                    frame = self._observe()
+                    frame = self._capture_portal_frame() if last_offset is None or abs(last_offset) > 65 else self._observe()
                     continue
                 lost = 0
                 lost_probe_done = False
@@ -1486,6 +1639,7 @@ class UnknowableDomain:
                         frame = bypass("连续调整视角 10 秒仍无对准进展")
                         continue
                     turn(offset)
+                    frame = self._capture_portal_frame()
                 elif self._prompt(frame):
                     turning_since = None
                     best_offset = None
@@ -1495,14 +1649,10 @@ class UnknowableDomain:
                     if label and ui.portal_color(label.text) == color:
                         return self._interact_portal(frame, old, budget)
                     frame = self._walk_portal(frame, old, color, budget)
-                    continue
                 else:
                     turning_since = None
                     best_offset = None
                     frame = self._walk_portal(frame, old, color, budget)
-                    continue
-                self._sleep(.12)
-                frame = self._observe()
 
     def _detect_event(self, *, all_targets=False):
         self._check()
