@@ -66,6 +66,23 @@ def test_effective_game_hotkey_keeps_manual_config(
         reader.assert_not_called()
 
 
+def test_renamed_echo_preserves_existing_settings():
+    from module.config.config import Config
+
+    config = Config.__new__(Config)
+    old, new = "蛀星的旧靥", "蛀星的旧魇"
+    config.config = {
+        "instance_names": {"历战余响": old, "侵蚀隧洞": "密伶之径"},
+        "power_plan": [["历战余响", old, 2], ["侵蚀隧洞", "密伶之径", 1]],
+        "instance_teams": [{"instance_name": old, "team_number": 3}],
+    }
+    source = copy.deepcopy(config.config)
+    assert config.instance_names == {"历战余响": new, "侵蚀隧洞": "密伶之径"}
+    assert config.power_plan == [["历战余响", new, 2], ["侵蚀隧洞", "密伶之径", 1]]
+    assert config.instance_teams == [{"instance_name": new, "team_number": 3}]
+    assert config.config == source
+
+
 class TestGetEnvOverride:
     def test_no_mapping(self):
         has_override, value = _get_env_override("nonexistent_key")

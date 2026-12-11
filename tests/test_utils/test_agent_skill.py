@@ -90,8 +90,9 @@ class TestUpdate:
         # --status 的标准输出必须是纯 JSON
         assert capsys.readouterr().out == ""
 
-    @pytest.mark.parametrize("root", [".agents/skills", ".claude/skills", ".workbuddy/skills", ".dsh/skills",
-                                      ".config/opencode/skills", ".codeium/windsurf/skills", ".gemini/config/skills"])
+    @pytest.mark.parametrize("root", [".agents/skills", ".claude/skills", ".workbuddy/skills", ".qwenworkcn/skills",
+                                      ".dsh/skills", ".config/opencode/skills", ".codeium/windsurf/skills",
+                                      ".gemini/config/skills"])
     def test_finds_copy_in_agent_skill_dirs(self, env, root):
         copy = env.add_copy(root)
         assert states(sync_installed_skills()) == ["updated"]

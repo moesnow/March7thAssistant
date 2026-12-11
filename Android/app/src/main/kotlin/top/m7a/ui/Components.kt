@@ -422,6 +422,17 @@ internal fun ColorScheme.evernightNoticeTint(evernight: Boolean, tone: Tone): Co
 
 @Composable
 internal fun Notice(
+    level: NoticeLevel,
+    text: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Notice(text, modifier, level.tone, level.icon, actionLabel, onAction)
+}
+
+@Composable
+internal fun Notice(
     text: String,
     modifier: Modifier = Modifier,
     tone: Tone = Tone.NEUTRAL,

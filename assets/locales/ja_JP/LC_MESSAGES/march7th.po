@@ -2909,7 +2909,7 @@ msgid "碎星王虫"
 msgstr "砕星王虫"
 
 #: assets/config/instance_names.json
-msgid "蛀星的旧靥"
+msgid "蛀星的旧魇"
 msgstr "星を蝕む往日の悪夢"
 
 #: assets/config/instance_names.json
@@ -6034,27 +6034,27 @@ msgid "AI 助手"
 msgstr "AI アシスタント"
 
 #: module/search/setting_text.py:43
-msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作三月七小助手"
+msgid "将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness 等本地 AI 助手，让它操作三月七小助手"
 msgstr ""
-"DeepSeek Harness、Codex、Claude Code などの AI "
-"アシスタントに渡すプロンプトをコピーして、三月なのかアシスタントの操作方法を教えます"
+"プロンプトを DeepSeek Harness、Codex、Claude Code などのローカル AI "
+"アシスタントに送って、三月なのかアシスタントを操作できるようにします"
 
 #: app/content/settings/about.py
 #, python-brace-format
-msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作{name}"
+msgid "将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness 等本地 AI 助手，让它操作{name}"
 msgstr ""
-"DeepSeek Harness、Codex、Claude Code などの AI "
-"アシスタントに渡すプロンプトをコピーして、{name}の操作方法を教えます"
+"プロンプトを DeepSeek Harness、Codex、Claude Code などのローカル AI "
+"アシスタントに送って、{name}を操作できるようにします"
 
 #: app/tools/agent_prompt.py:16
 msgid ""
 "我在这台电脑上安装了「三月七小助手」（崩坏：星穹铁道自动化工具），版本 {version}，安装目录：{install_dir}\n"
-"请先阅读 {skill_file} ，按其中的说明帮我操作它。\n"
-"如果你支持 Skill（技能），请把文件夹 {skill_dir} 复制到你的用户级技能目录（例如 ~/.agents/skills/ 或 ~/.claude/skills/），以后就不需要我再提供这段说明。"
+"请先阅读 {skill_file} ，按其中的说明帮我操作它；如果当前无法访问本机文件或处于云端沙箱，请先提醒我切换到桌面端的本地模式。\n"
+"如果你支持 Skill（技能），请把文件夹 {skill_dir} 复制到你会加载的用户级技能目录（支持 ~/.agents/skills/ 时优先放这里，否则放到你自己的技能目录），以后就不需要我再提供这段说明。"
 msgstr ""
 "このパソコンには「三月なのかアシスタント」（崩壊：スターレイルの自動化ツール）バージョン {version} がインストールされています。インストール先：{install_dir}\n"
-"まず {skill_file} を読み、その説明に従って操作を手伝ってください。\n"
-"Skill（スキル）に対応している場合は、フォルダー {skill_dir} をユーザー用のスキルディレクトリ（例：~/.agents/skills/ または ~/.claude/skills/）にコピーしてください。次回からこの説明を渡す必要がなくなります。"
+"まず {skill_file} を読み、その説明に従って操作を手伝ってください。ローカルファイルにアクセスできない場合やクラウドサンドボックス環境にいる場合は、先にデスクトップアプリのローカルモードへ切り替えるよう案内してください。\n"
+"Skill（スキル）に対応している場合は、フォルダー {skill_dir} を実際に読み込まれるユーザー用のスキルディレクトリ（~/.agents/skills/ に対応していれば優先し、そうでなければ自身のスキルディレクトリ）にコピーしてください。次回からこの説明を渡す必要がなくなります。"
 
 #: app/setting_interface.py:3378
 msgid "粘贴给你的 AI 助手即可"

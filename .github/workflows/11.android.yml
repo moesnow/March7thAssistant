@@ -50,6 +50,10 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # 同一分支或 PR 又有新提交时取消还没跑完的旧 CI；发版调用（带 version-code）不取消。
+    concurrency:
+      group: android-${{ inputs.version-code && 'release' || 'ci' }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ !inputs.version-code }}
     steps:
       - uses: actions/checkout@v6
         with:

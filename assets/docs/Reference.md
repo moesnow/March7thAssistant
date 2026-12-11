@@ -504,7 +504,7 @@ Telegram、Matrix、SMTP、OneBot、企业微信、飞书、KOOK、Webhook 等�
 
 显示当前版本，可以检查更新、打开项目主页。「社区与工具」里有：
 
-- 「AI 助手」：复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作三月七小助手，详见 [AI 助手](/assets/docs/Agent.md)。
+- 「AI 助手」：将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness、Claude Code、Codex 等本地 AI 助手，让它操作三月七小助手，详见 [AI 助手](/assets/docs/Agent.md)。
 - 「哔哩哔哩」：关注 B 站账号，获取最新动态和教程。
 - 「QQ群」：加入用户交流群。
 

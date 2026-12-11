@@ -6,6 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TaskModelTest {
+    @Test
+    fun renamedEchoKeepsStoredSelectionPlanAndTeam() {
+        val config = decodeTaskConfig("""{
+            "instanceNames":{"ECHO":"蛀星的旧靥"},
+            "powerPlan":[["ECHO","蛀星的旧靥",2]],
+            "teamRules":[["蛀星的旧靥",3]]
+        }""")
+        val updated = "蛀星的旧魇"
+        val updatedCatalog = Catalog(mapOf(InstanceType.ECHO to items("毁灭的开端", updated)), emptyList())
+        assertEquals(updated, config.instanceName(InstanceType.ECHO, updatedCatalog))
+        assertEquals(listOf(PlanItem(InstanceType.ECHO, updated, 2)), config.powerPlan)
+        assertEquals(listOf(TeamRule(updated, 3)), config.teamRules)
+    }
+
     private val catalog = Catalog(
         mapOf(
             InstanceType.GOLDEN_CALYX to items("回忆之蕾", "以太之蕾", "藏珍之蕾"),

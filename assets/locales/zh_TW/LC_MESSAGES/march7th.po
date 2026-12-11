@@ -2889,7 +2889,7 @@ msgid "碎星王虫"
 msgstr "碎星王蟲"
 
 #: assets/config/instance_names.json
-msgid "蛀星的旧靥"
+msgid "蛀星的旧魇"
 msgstr "蛀星的舊魘"
 
 #: assets/config/instance_names.json
@@ -5990,23 +5990,23 @@ msgid "AI 助手"
 msgstr "AI 助手"
 
 #: module/search/setting_text.py:43
-msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作三月七小助手"
-msgstr "複製提示詞並傳給 DeepSeek Harness、Codex、Claude Code 等 AI 助手，讓它學會操作三月七小助手"
+msgid "将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness 等本地 AI 助手，让它操作三月七小助手"
+msgstr "將提示詞傳給 DeepSeek Harness、Codex、Claude Code 等本機 AI 助手，讓它操作三月七小助手"
 
 #: app/content/settings/about.py
 #, python-brace-format
-msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作{name}"
-msgstr "複製提示詞並傳給 DeepSeek Harness、Codex、Claude Code 等 AI 助手，讓它學會操作{name}"
+msgid "将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness 等本地 AI 助手，让它操作{name}"
+msgstr "將提示詞傳給 DeepSeek Harness、Codex、Claude Code 等本機 AI 助手，讓它操作{name}"
 
 #: app/tools/agent_prompt.py:16
 msgid ""
 "我在这台电脑上安装了「三月七小助手」（崩坏：星穹铁道自动化工具），版本 {version}，安装目录：{install_dir}\n"
-"请先阅读 {skill_file} ，按其中的说明帮我操作它。\n"
-"如果你支持 Skill（技能），请把文件夹 {skill_dir} 复制到你的用户级技能目录（例如 ~/.agents/skills/ 或 ~/.claude/skills/），以后就不需要我再提供这段说明。"
+"请先阅读 {skill_file} ，按其中的说明帮我操作它；如果当前无法访问本机文件或处于云端沙箱，请先提醒我切换到桌面端的本地模式。\n"
+"如果你支持 Skill（技能），请把文件夹 {skill_dir} 复制到你会加载的用户级技能目录（支持 ~/.agents/skills/ 时优先放这里，否则放到你自己的技能目录），以后就不需要我再提供这段说明。"
 msgstr ""
 "我在這台電腦上安裝了「三月七小助手」（《崩壞：星穹鐵道》自動化工具），版本為 {version}，安裝目錄：{install_dir}\n"
-"請先閱讀 {skill_file}，依照其中的說明幫我操作。\n"
-"如果你支援 Skill（技能），請將資料夾 {skill_dir} 複製到使用者層級的技能目錄（例如 ~/.agents/skills/ 或 ~/.claude/skills/），之後我就不需要再次提供這段說明。"
+"請先閱讀 {skill_file} ，依照其中的說明幫我操作；如果目前無法存取本機檔案或處於雲端沙盒，請先提醒我切換到桌面端的本機模式。\n"
+"如果你支援 Skill（技能），請將資料夾 {skill_dir} 複製到你會載入的使用者層級技能目錄（支援 ~/.agents/skills/ 時優先放這裡，否則放到你自己的技能目錄），之後我就不需要再次提供這段說明。"
 
 #: app/setting_interface.py:3378
 msgid "粘贴给你的 AI 助手即可"

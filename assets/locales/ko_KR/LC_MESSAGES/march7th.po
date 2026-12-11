@@ -2896,8 +2896,8 @@ msgid "碎星王虫"
 msgstr "별을 부수는 왕충"
 
 #: assets/config/instance_names.json
-msgid "蛀星的旧靥"
-msgstr "별을 파먹는 옛 보조개"
+msgid "蛀星的旧魇"
+msgstr "갉아먹힌 별의 옛 악몽"
 
 #: assets/config/instance_names.json
 msgid "幻胧"
@@ -6024,26 +6024,27 @@ msgid "AI 助手"
 msgstr "AI 도우미"
 
 #: module/search/setting_text.py:43
-msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作三月七小助手"
+msgid "将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness 等本地 AI 助手，让它操作三月七小助手"
 msgstr ""
-"DeepSeek Harness, Codex, Claude Code 등의 AI 도우미에 전달할 프롬프트를 복사하여 March 7th "
-"도우미를 조작할 수 있도록 합니다"
+"프롬프트를 DeepSeek Harness, Codex, Claude Code 등의 로컬 AI 도우미에 전달하여 "
+"March 7th 도우미를 조작할 수 있도록 합니다"
 
 #: app/content/settings/about.py
 #, python-brace-format
-msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作{name}"
+msgid "将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness 等本地 AI 助手，让它操作{name}"
 msgstr ""
-"DeepSeek Harness, Codex, Claude Code 등의 AI 도우미에 전달할 프롬프트를 복사하여 {name}를 조작할 수 있도록 합니다"
+"프롬프트를 DeepSeek Harness, Codex, Claude Code 등의 로컬 AI 도우미에 전달하여 "
+"{name}를 조작할 수 있도록 합니다"
 
 #: app/tools/agent_prompt.py:16
 msgid ""
 "我在这台电脑上安装了「三月七小助手」（崩坏：星穹铁道自动化工具），版本 {version}，安装目录：{install_dir}\n"
-"请先阅读 {skill_file} ，按其中的说明帮我操作它。\n"
-"如果你支持 Skill（技能），请把文件夹 {skill_dir} 复制到你的用户级技能目录（例如 ~/.agents/skills/ 或 ~/.claude/skills/），以后就不需要我再提供这段说明。"
+"请先阅读 {skill_file} ，按其中的说明帮我操作它；如果当前无法访问本机文件或处于云端沙箱，请先提醒我切换到桌面端的本地模式。\n"
+"如果你支持 Skill（技能），请把文件夹 {skill_dir} 复制到你会加载的用户级技能目录（支持 ~/.agents/skills/ 时优先放这里，否则放到你自己的技能目录），以后就不需要我再提供这段说明。"
 msgstr ""
 "이 컴퓨터에 「March 7th 도우미」(붕괴: 스타레일 자동화 도구) 버전 {version}을 설치했습니다. 설치 폴더: {install_dir}\n"
-"먼저 {skill_file}을 읽고 안내에 따라 조작해 주세요.\n"
-"Skill(스킬)을 지원한다면 {skill_dir} 폴더를 사용자 수준 스킬 폴더(예: ~/.agents/skills/ 또는 ~/.claude/skills/)에 복사해 주세요. 그러면 다음부터 이 설명을 다시 제공할 필요가 없습니다."
+"먼저 {skill_file}을 읽고 안내에 따라 조작해 주세요. 현재 로컬 파일에 접근할 수 없거나 클라우드 샌드박스 환경이라면 먼저 데스크톱 앱의 로컬 모드로 전환하라고 알려 주세요.\n"
+"Skill(스킬)을 지원한다면 {skill_dir} 폴더를 실제로 불러오는 사용자 수준 스킬 폴더(~/.agents/skills/를 지원하면 이곳을 우선 사용하고, 아니면 자체 스킬 폴더)에 복사해 주세요. 그러면 다음부터 이 설명을 다시 제공할 필요가 없습니다."
 
 #: app/setting_interface.py:3378
 msgid "粘贴给你的 AI 助手即可"

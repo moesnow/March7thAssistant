@@ -12,6 +12,8 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, FluentIcon as FIF, IconWidg
                             MessageBoxBase, PlainTextEdit, PushButton, SubtitleLabel)
 
 from app.common.mascot import Mascot, load_mascot
+from app.common.notice import NoticeEvent
+from app.components.notice_bar import show_notice
 from app.overview.style import format_duration
 from app.overview.widgets import ElidedLabel, Pill
 from app.pages import style
@@ -197,7 +199,8 @@ class ReportController(QObject):
     def _submitFailed(self, run_id, problem):
         self.sending = None
         if not self._shown(run_id):
-            InfoBar.error(tr("上报没有完成"), problem_text(problem), duration=-1, parent=self.window_)
+            show_notice(NoticeEvent.FAILED.level, problem_text(problem), title=tr("上报没有完成"),
+                        duration=-1, parent=self.window_)
 
 
 def open_report(window, run_id=None):

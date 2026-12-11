@@ -2953,7 +2953,7 @@ msgid "碎星王虫"
 msgstr "Starcrusher Swarm King"
 
 #: assets/config/instance_names.json
-msgid "蛀星的旧靥"
+msgid "蛀星的旧魇"
 msgstr "Borehole Planet's Past Nightmares"
 
 #: assets/config/instance_names.json
@@ -6189,27 +6189,27 @@ msgid "AI 助手"
 msgstr "AI Assistant"
 
 #: module/search/setting_text.py:43
-msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作三月七小助手"
+msgid "将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness 等本地 AI 助手，让它操作三月七小助手"
 msgstr ""
-"Copy a prompt for AI assistants such as DeepSeek Harness, Codex or Claude "
-"Code so they can operate March7th Assistant"
+"Send the prompt to local AI assistants such as DeepSeek Harness, Codex or "
+"Claude Code so they can operate March7th Assistant"
 
 #: app/content/settings/about.py
 #, python-brace-format
-msgid "复制一段提示词发给 DeepSeek Harness、Codex、Claude Code 等 AI 助手，让它学会操作{name}"
+msgid "将提示词发给千问办公、WorkBuddy、豆包工作、DeepSeek Harness 等本地 AI 助手，让它操作{name}"
 msgstr ""
-"Copy a prompt for AI assistants such as DeepSeek Harness, Codex or Claude "
-"Code so they can operate {name}"
+"Send the prompt to local AI assistants such as DeepSeek Harness, Codex or "
+"Claude Code so they can operate {name}"
 
 #: app/tools/agent_prompt.py:16
 msgid ""
 "我在这台电脑上安装了「三月七小助手」（崩坏：星穹铁道自动化工具），版本 {version}，安装目录：{install_dir}\n"
-"请先阅读 {skill_file} ，按其中的说明帮我操作它。\n"
-"如果你支持 Skill（技能），请把文件夹 {skill_dir} 复制到你的用户级技能目录（例如 ~/.agents/skills/ 或 ~/.claude/skills/），以后就不需要我再提供这段说明。"
+"请先阅读 {skill_file} ，按其中的说明帮我操作它；如果当前无法访问本机文件或处于云端沙箱，请先提醒我切换到桌面端的本地模式。\n"
+"如果你支持 Skill（技能），请把文件夹 {skill_dir} 复制到你会加载的用户级技能目录（支持 ~/.agents/skills/ 时优先放这里，否则放到你自己的技能目录），以后就不需要我再提供这段说明。"
 msgstr ""
 "I have installed March7th Assistant (an automation tool for Honkai: Star Rail), version {version}, at {install_dir}\n"
-"Please read {skill_file} first and follow its instructions to operate it for me.\n"
-"If you support Skills, copy the folder {skill_dir} to your user-level skills directory (for example ~/.agents/skills/ or ~/.claude/skills/) so I don't need to give you these instructions again."
+"Please read {skill_file} first and follow its instructions to operate it for me. If you cannot access local files or are running in a cloud sandbox, please remind me to switch to local mode in the desktop app first.\n"
+"If you support Skills, copy the folder {skill_dir} to a user-level skills directory that you actually load (prefer ~/.agents/skills/ if supported; otherwise use your own skills directory) so I don't need to give you these instructions again."
 
 #: app/setting_interface.py:3378
 msgid "粘贴给你的 AI 助手即可"
