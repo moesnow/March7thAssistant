@@ -886,8 +886,9 @@ def test_actual_entry_runs_three_planes_with_optional_fourth_and_local_faults(ru
     auto.press_key_down.side_effect = hold
     auto.input_handler.press_key_up.side_effect = lambda key: held.discard(key)
     def attack(**kwargs):
-        battles.append(state['index'])
-        state.update(page="battle", battle_frames=0)
+        if state['page'] != "battle":
+            battles.append(state['index'])
+            state.update(page="battle", battle_frames=0)
     auto.press_mouse.side_effect = attack
     monkeypatch.setattr(ui.Frame, "read", lambda image, **kwargs: make_frame())
     monkeypatch.setattr(ui, "find_portals", lambda image: (ui.Portal("purple" if fourth and stages[state['index']].final else "red", (960, 350), 50),))
@@ -2308,11 +2309,13 @@ def test_portal_scan_reenters_once_without_extending_operation_budget(runtime, m
     field.match = lambda *args, **kwargs: None
     frame_after_reset.match = lambda path, *args, **kwargs: (1095, 612) if path.endswith("interact.png") else None
     task._observe = Mock(return_value=field)
+    task._capture_portal_frame = task._observe
     task._rotate = Mock(side_effect=lambda offset: clock.sleep(1))
     def reset(*args, **kwargs):
         assert task.operation_deadline == 240
         clock.sleep(20)
-        return frame_after_reset
+        task._observe.return_value = frame_after_reset
+        return field
     task._reenter_area = Mock(side_effect=reset)
     def interact(frame, old, budget):
         assert task.operation_deadline == 240 and budget['left'] == 60
@@ -2321,6 +2324,8 @@ def test_portal_scan_reenters_once_without_extending_operation_budget(runtime, m
     monkeypatch.setattr(ui, "portal_targets", lambda frame: ())
     assert task._next_region(field) == "advanced"
     task._reenter_area.assert_called_once()
+    auto.press_key_down.assert_called_once_with("w")
+    auto.input_handler.press_key_up.assert_called_once_with("w")
     assert task._rotate.call_count == 36
 
 
@@ -2332,6 +2337,7 @@ def test_portal_scan_stops_after_one_unsuccessful_reentry(runtime, monkeypatch):
     frame = ui.Frame(auto.screenshot, [ui.Label("(1/8)第二位面-区域-遭遇", (168, 28))])
     frame.match = lambda *args, **kwargs: None
     task._observe = Mock(return_value=frame)
+    task._capture_portal_frame = task._observe
     task._rotate = Mock()
     task._reenter_area = Mock(return_value=frame)
     monkeypatch.setattr(ui, "portal_targets", lambda frame: ())
@@ -2792,6 +2798,7 @@ def test_lost_portal_recovers_toward_last_target_or_taps_forward_when_aligned(ru
     task._rotate = Mock()
     task._walk_portal = Mock(return_value=missing[0])
     task._observe = Mock(side_effect=(missing[1:] if centered else missing)+[ready])
+    task._capture_portal_frame = task._observe
     task._interact_portal = Mock(return_value='entered')
     monkeypatch.setattr(ui, 'portal_targets', lambda frame: (ui.Portal('red', (960 if centered else 660, 350), 60),)
                         if frame is before else ())
@@ -2816,13 +2823,14 @@ def test_return_to_blue_fallback_stops_as_soon_as_image_or_f_prompt_is_seen(runt
     ready = ui.Frame(auto.screenshot, [base, ui.Label('区域-事件', (1270, 613))])
     task._prompt = lambda frame: frame is ready
     task._rotate = Mock()
-    task._observe = Mock(side_effect=[empty]*36+[ready])
+    task._observe = Mock(side_effect=[empty]*37+[ready])
+    task._capture_portal_frame = task._observe
     task._interact_portal = Mock(return_value='entered')
     monkeypatch.setattr(ui, 'portal_targets', lambda frame: (ui.Portal('blue', (700, 350), 60),)
                         if frame is before or image_visible and frame is ready else ())
     assert task._next_region(before) == 'entered'
     turns = [call.args[0] for call in task._rotate.call_args_list]
-    assert turns == [570]*36+[-570]
+    assert turns == [-570]*36+[570]
 
 
 def test_scepter_replacement_chooses_worst_owned_tags_and_confirms_once(runtime, monkeypatch):

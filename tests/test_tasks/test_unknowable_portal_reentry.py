@@ -13,7 +13,8 @@ def portal_reentry_world(runtime, monkeypatch, *, kind='turning', fault=None, ta
     task.finished_stage = task.stage.key
     task.event_battle_finished = None
     navigation = (task_class or module.UnknowableDomain)._next_region.__get__(task)
-    state.update(turns=0, bypasses=0, after_a=False, steps=0, aligned=False, advanced=False,
+    state.update(turns=0, bypasses=0, after_a=False, reentry_w=0, reentry_w_started=None, reentry_w_duration=None,
+                 steps=0, aligned=False, advanced=False,
                  portal_keys=0, advance_at=None, deadlines=[], budget=dict(left=60, last_sent=0))
     read = ui.Frame.read
     capture = auto.take_screenshot.side_effect
@@ -71,8 +72,12 @@ def portal_reentry_world(runtime, monkeypatch, *, kind='turning', fault=None, ta
             state['after_a'] = True
             state['bypasses'] += 1
         elif name == 'w':
-            assert state['after_a']
-            state['after_a'] = False
+            if state['after_a']:
+                state['after_a'] = False
+            else:
+                assert state['continued'] and not state['reentry_w']
+                state['reentry_w'] += 1
+                state['reentry_w_started'] = clock.now
         else:
             assert name == 'f' and state['continued'] and state['aligned']
             state['portal_keys'] += 1
@@ -83,6 +88,11 @@ def portal_reentry_world(runtime, monkeypatch, *, kind='turning', fault=None, ta
                                                     task.operation_deadline or float('inf')))
         return navigation(frame, **dict(_budget=state['budget']) | kwargs)
 
+    def up(name):
+        if name == 'w' and state['reentry_w_started'] is not None:
+            state['reentry_w_duration'] = clock.now - state['reentry_w_started']
+            state['reentry_w_started'] = None
+
     task._next_region = next_region
     task._rotate = Mock(side_effect=rotate)
     task._prompt = lambda frame: (office_prompt(frame) or state['page'] == 'field'
@@ -92,6 +102,7 @@ def portal_reentry_world(runtime, monkeypatch, *, kind='turning', fault=None, ta
     auto.take_screenshot.side_effect = take_screenshot
     auto.press_key.side_effect = key
     auto.press_key_down.side_effect = down
+    auto.input_handler.press_key_up.side_effect = up
     monkeypatch.setattr(ui.Frame, 'read', read_frame)
     monkeypatch.setattr(ui, 'portal_targets', portals)
     monkeypatch.setattr(ui, 'track_portal', lambda *args: None)
@@ -121,6 +132,9 @@ def test_portal_failure_reenters_the_same_match_once_with_shared_limits(
     assert state['portal_keys'] == int(expected is EventHandoffStop)
     assert state['advanced'] is (expected is EventHandoffStop)
     assert state['continued'] is (fault not in ('stop', 'deadline', 'operation_deadline', 'unavailable'))
+    assert state['reentry_w'] == int(state['continued'])
+    if state['continued']:
+        assert state['reentry_w_duration'] == pytest.approx(2.0)
     assert state['deadlines'] and max(state['deadlines']) == state['navigation_deadline']
     assert task.actual_difficulty == 1 and task.defeats == task.completed == task.restarts == 0
     assert not task.held and not task.final_won

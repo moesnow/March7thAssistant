@@ -86,7 +86,7 @@ def occluded_tracking_world(runtime,monkeypatch,*,fault=None,gain=1.2,task_class
         state['sent_at']=clock.now
 
     def portals(frame):
-        if state['reads']==1 and fault!='no_seed':
+        if not state['turns'] and fault!='no_seed':
             return (ui.Portal('red',(390,324),183),)
         return ()
 

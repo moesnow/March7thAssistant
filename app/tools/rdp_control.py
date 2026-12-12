@@ -23,6 +23,8 @@ _RDP_CLSID = "{A0C63C30-F08D-4AB4-907C-34905D770C7D}"  # MsRdpClient10NotSafeFor
 _EXTENDED_SETTINGS = UUID("302d8188-0052-4807-806a-362b628f9ac5").bytes_le
 _NON_SCRIPTABLE = UUID("2f079c4c-87b2-4afd-97ab-20cdb43038ae").bytes_le  # IMsRdpClientNonScriptable
 DESKTOP_SIZE = (1920, 1080)
+# 隐藏时把控件窗口停到屏幕外（相对父控件客户区，保持在 Win32 16 位子窗口坐标范围内，与系统最小化一致）。
+_PARK_ORIGIN = -32000
 _EXTENDED_SCAN_CODE = 0x0100
 _MAX_SEND_KEYS = 20
 _SCAN_LEFT_CTRL = 0x1D
@@ -178,6 +180,7 @@ class RdpControl(QWidget):
         self._client = None
         self._connection = None
         self._events = _RdpEvents()
+        self._parked = False
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     @property
@@ -219,6 +222,7 @@ class RdpControl(QWidget):
     def prepare(self):
         atl = _atl()
         self._events = _RdpEvents()
+        self._parked = False
         style = win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_TABSTOP
         self._hwnd = win32gui.CreateWindowEx(
             0, "AtlAxWin", _RDP_CLSID, style, 0, 0, 1, 1,
@@ -307,11 +311,33 @@ class RdpControl(QWidget):
             if self._hwnd and win32gui.IsWindow(self._hwnd):
                 win32gui.DestroyWindow(self._hwnd)
             self._hwnd = None
+            self._parked = False
+
+    def park(self):
+        """隐藏期间把控件窗口停到屏幕外，保持客户区尺寸。
+
+        RDP 客户端收到子会话光标更新时会按控件窗口把主桌面当前光标换算为客户区坐标，
+        窗口留在原位时仅隐藏不会阻止该判定；移到屏幕外后客户端会跳过 SetCursorPos。
+        """
+        if not self._hwnd or not win32gui.IsWindow(self._hwnd):
+            return
+        self._parked = True
+        self._resize_control()
+
+    def unpark(self):
+        """显示时把控件窗口搬回客户区。
+
+        窗口隐藏期间 Qt 不会补发 resizeEvent，必须在这里显式恢复，
+        否则控件会留在屏幕外，画面错位。
+        """
+        self._parked = False
+        self._resize_control()
 
     def _resize_control(self):
-        if self._hwnd:
+        if self._hwnd and win32gui.IsWindow(self._hwnd):
             _, _, width, height = win32gui.GetClientRect(int(self.winId()))
-            win32gui.MoveWindow(self._hwnd, 0, 0, width, height, True)
+            x, y = (_PARK_ORIGIN, _PARK_ORIGIN) if self._parked else (0, 0)
+            win32gui.MoveWindow(self._hwnd, x, y, width, height, True)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

@@ -13,7 +13,7 @@ def obscured_portal_world(runtime, monkeypatch, *, fault=None, task_class=None, 
     task = (task_class or module.UnknowableDomain)(preserve_run=True)
     task.stage = ui.Stage(3, 5, '休整')
     task.finished_stage = (3, 5)
-    state = dict(reads=0, bypasses=0, a=False, ready=False, advanced=False, captures_failed=0,
+    state = dict(reads=0, turns=0, bypasses=0, a=False, ready=False, advanced=False, captures_failed=0,
                  missing_headers=0, sent_at=None, actions=[], reacquire_turns=0, budget=dict(left=60, last_sent=0,
                  bypasses=1 if fault == 'shared_last' else 0))
 
@@ -65,9 +65,11 @@ def obscured_portal_world(runtime, monkeypatch, *, fault=None, task_class=None, 
             state['sent_at'] = clock.now
 
     def targets(frame):
-        return (ui.Portal('red', (960+offset if state['reads'] <= 1 else 960, 300), 50),) if state['reads'] <= 1 or state['ready'] else ()
+        initial = not state['turns'] and not state['actions'] and not state['bypasses']
+        return (ui.Portal('red', (960+offset if initial else 960, 300), 50),) if initial or state['ready'] else ()
 
     def rotate(value):
+        state['turns'] += 1
         clock.sleep(.25)
         if state['bypasses'] and fault and fault.startswith('lost_'):
             assert value == 160
@@ -158,6 +160,7 @@ def test_nearby_table_prompt_does_not_bypass_when_world_table_is_beside_the_exit
         state['entered'] = True
 
     task._observe = frame
+    task._capture_portal_frame = frame
     task._rotate = Mock(side_effect=turn)
     task._prompt = lambda current: True
     task._portal_prompt_visible = Mock(return_value=True)

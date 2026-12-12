@@ -70,9 +70,114 @@ def test_optional_table_never_blocks_a_confirmed_playable_area(runtime, monkeypa
     assert task.finished_stage == (1, 4) and task.completed == task.defeats == task.restarts == 0
     assert not task.held
     assert all(action == 'w' for action in state['actions'])
-    assert state['steps'] <= 8
+    assert state['steps'] <= 20
+    if fault is None:
+        assert state['steps'] == 20
     if advanced:
         task._next_region.assert_called_once()
     else:
         task._next_region.assert_not_called()
     auto.press_mouse.assert_not_called()
+
+
+def test_workbench_rotation_switches_to_slot2_for_aha_and_restores_on_abandon(runtime, monkeypatch):
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain(preserve_run=True)
+    task.stage = ui.Stage(1, 4, '首领')
+    base = [ui.Label('(4/4)第一位面-区域-首领', (168, 28)), ui.Label('星神★阿哈', (1724, 321))]
+    events = []
+
+    def press_key(name, wait_time=.12):
+        events.append(('key', name))
+        return True
+
+    def rotate(offset):
+        events.append(('rotate', offset))
+        clock.sleep(.01)
+
+    auto.press_key.side_effect = press_key
+    task._rotate = Mock(side_effect=rotate)
+    monkeypatch.setattr(ui.Frame, 'read', lambda image: ui.Frame(image, base, ocr_read=True))
+
+    # 首帧可见调试台文字时不需要转圈，也不切 2 号位。
+    direct = ui.Frame(auto.screenshot, [*base, ui.Label('区域-调试台', (1270, 612))])
+    bench_menu = ui.Frame(auto.screenshot, [ui.Label('造物调试台', (165, 80)), ui.Label('权杖改装', (1260, 712))])
+    monkeypatch.setattr(ui.Frame, 'read', lambda image: bench_menu)
+    assert task._open_workbench(direct) is bench_menu
+    assert events == [('key', 'f')]
+    assert task._workbench_switched_slot is False
+
+    # 首帧看不到调试台时：首次旋转前先切 2 号位，放弃返回大世界后切回 1 号位。
+    events.clear()
+    monkeypatch.setattr(ui.Frame, 'read', lambda image: ui.Frame(image, base, ocr_read=True))
+    initial = ui.Frame(auto.screenshot, base)
+    result = task._open_workbench(initial)
+    assert result.page == 'field'
+    assert events[0] == ('key', '2')
+    assert events[1] == ('rotate', 570)
+    assert events[-1] == ('key', '1')
+    assert sum(1 for kind, key in events if kind == 'key' and key == '2') == 1
+    assert sum(1 for kind, key in events if kind == 'key' and key == '1') == 1
+    assert task._workbench_switched_slot is False
+
+
+@pytest.mark.parametrize('bench_fails', [False, True])
+def test_workbench_rotation_restores_slot1_only_after_returning_to_field(runtime, monkeypatch, bench_fails):
+    from tasks.weekly import unknowable_workbench
+
+    module, clock, _, _, auto = runtime
+    task = module.UnknowableDomain(preserve_run=True)
+    task.stage = ui.Stage(1, 4, '首领')
+    base = [ui.Label('(4/4)第一位面-区域-首领', (168, 28)), ui.Label('星神★阿哈', (1724, 321))]
+    initial = ui.Frame(auto.screenshot, base)
+    bench_menu = ui.Frame(auto.screenshot, [ui.Label('造物调试台', (165, 80)),
+                                            ui.Label('权杖改装', (1260, 712)),
+                                            ui.Label('500', (1740, 66))])
+    field_after = ui.Frame(auto.screenshot, base)
+    events = []
+    state = dict(turns=0, opened=False, escaped=False)
+
+    def press_key(name, wait_time=.12):
+        events.append(('key', name))
+        if name == 'f':
+            state['opened'] = True
+        elif name == 'esc':
+            state['escaped'] = True
+        return True
+
+    def rotate(offset):
+        state['turns'] += 1
+        events.append(('rotate', offset))
+        clock.sleep(.01)
+
+    def read(image):
+        if state['escaped']:
+            return field_after
+        if state['opened']:
+            return bench_menu
+        if state['turns'] >= 1:
+            return ui.Frame(image, [*base, ui.Label('区域-调试台', (1270, 612))], ocr_read=True)
+        return initial
+
+    def run_bench(self, frame, **kwargs):
+        events.append(('bench_run', frame.page))
+        # 打开调试台期间绝不能在菜单里提前按 1。
+        assert ('key', '1') not in events
+        if bench_fails:
+            raise module.UnknowableError('调试台模拟异常')
+        return field_after
+
+    auto.press_key.side_effect = press_key
+    task._rotate = Mock(side_effect=rotate)
+    monkeypatch.setattr(ui.Frame, 'read', read)
+    monkeypatch.setattr(unknowable_workbench.Workbench, 'run', run_bench)
+
+    result = task._use_workbench(initial)
+    assert result.page == 'field'
+    assert task._workbench_switched_slot is False
+    assert events[0] == ('key', '2')
+    assert events[1] == ('rotate', 570)
+    assert ('key', 'f') in events
+    assert ('bench_run', 'bench_menu') in events
+    assert events[-1] == ('key', '1')
+    assert events.index(('bench_run', 'bench_menu')) < events.index(('key', '1'))

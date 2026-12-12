@@ -31,7 +31,9 @@ from module.automation.background_input import WINDOW_WAIT_SECONDS, GameWindowLo
 from module.automation.input_base import observe_input_dispatch
 from module.automation.windows_input import WindowsInputApi
 from module.config import cfg
-from module.config.platform import ProfileAssetNotFoundError, TouchProfileInputError, get_control_backend, get_ui_profile
+from module.config.platform import (
+    ProfileAssetNotFoundError, TouchProfileInputError, get_control_backend, get_ui_profile, is_touch_device,
+)
 from module.notification import notif
 from module.notification.notification import NotificationLevel
 from tasks.base.base import Base
@@ -77,7 +79,7 @@ def start(headless=None, *, optimize_graphics=True, screen_ready=None, preserve_
 
 def switch_to_game():
     log.hr("切换到游戏窗口", 0)
-    if get_control_backend(cfg) == "adb":
+    if is_touch_device(get_control_backend(cfg)):
         get_game_controller().switch_to_game()
     else:
         starrail = StarRailController(cfg=cfg, logger=log)
@@ -162,7 +164,7 @@ def ensure_game_ready():
             log.error("云游戏会话未就绪，workflow 未执行")
             return False
         return True
-    if backend == "adb":
+    if is_touch_device(backend):
         start_game()
         return True
     if not controller.is_game_running():
@@ -213,7 +215,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
     """启动或接管游戏。可选的任务就绪回调补充只读画面识别。"""
     backend = get_control_backend(cfg)
     timeout = getattr(cfg, "start_game_timeout", 10) * 60
-    if backend == "adb":
+    if is_touch_device(backend):
         controller = get_game_controller(backend)
 
         def recover():
@@ -235,7 +237,9 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                 log.debug(f"ADB 启动恢复：{error}")
 
         controller.start_game_process()
-        wait_for_adb_game(controller, timeout, recover=recover)
+        # PlayCover 复用安卓的标题页、月卡和登录弹窗识别，只替换针对安卓设备的排查说明。
+        options = {"describe_error": controller.describe_startup_error} if backend == "playcover" else {}
+        wait_for_adb_game(controller, timeout, recover=recover, **options)
         return
     if backend == "local" and get_ui_profile(cfg).name == "touch_720":
         _start_local_touch_game()
@@ -808,9 +812,9 @@ def stop(detect_loop=False, *, success=True):
             if get_game_controller().shutdown(action, on_stopped=_finish_game_run) is False:
                 raise RuntimeError(f"任务完成后的操作失败：{action}")
         else:
-            # 无完成后操作时也要在 CLI 等待回车前结束 ADB 会话；云·星穹铁道同时关闭 App。
-            if get_control_backend(cfg) == "adb":
-                get_game_controller("adb").finish_run()
+            # 无完成后操作时也要在 CLI 等待回车前结束 ADB / PlayCover 会话；云·星穹铁道同时关闭 App。
+            if is_touch_device(get_control_backend(cfg)):
+                get_game_controller().finish_run()
             _finish_game_run()
         log.hr("完成", 2)
         if success and not child and action not in ["Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript"]:

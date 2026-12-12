@@ -4,13 +4,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
 
-from module.connection_values import configured_backend, configured_profile
+from module.connection_values import configured_backend, configured_profile, is_touch_device
 from module.config import cfg
 from module.config.config import _get_env_override
 from module.localization import tr
 
 
-ControlBackend = Literal["local", "cloud", "adb"]
+ControlBackend = Literal["local", "cloud", "adb", "playcover"]
+CONTROL_BACKENDS = ("local", "cloud", "adb", "playcover")
 
 
 class ProfileAssetNotFoundError(FileNotFoundError):
@@ -90,9 +91,9 @@ def get_control_backend(config=None) -> ControlBackend:
     if _pinned_connection is not None and _pinned_connection[0] is config:
         return _pinned_connection[1]
     backend = configured_backend(config)
-    if backend in ("local", "cloud", "adb"):
+    if backend in CONTROL_BACKENDS:
         return backend
-    raise InvalidGameConnection(tr("无效的 control_backend：{value}，可选值为 local、cloud、adb").format(value=backend))
+    raise InvalidGameConnection(tr("无效的 control_backend：{value}，可选值为 local、cloud、adb、playcover").format(value=backend))
 
 
 def get_ui_profile(config=None) -> UIProfile:

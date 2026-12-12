@@ -372,7 +372,7 @@ if sys.platform == 'win32' and requires_admin and not is_user_admin():
 from module.config import cfg
 from module.config.platform import (
     InvalidGameConnection, ProfileAssetNotFoundError, TouchProfileInputError,
-    get_control_backend, get_ui_profile, pin_game_connection,
+    get_control_backend, get_ui_profile, is_touch_device, pin_game_connection,
 )
 
 
@@ -535,13 +535,14 @@ def _game_connection(task_id):
             raise GameStartupUnavailable(tr(UNSUPPORTED_TASK))
         if task_id not in HOST_TASKS:
             game.prepare_game_connection(backend, profile.name)
-        if backend == "adb" and task_id not in HOST_TASKS:
-            controller = game.get_game_controller("adb")
-            with publish_status(controller, run_session):
+        if is_touch_device(backend) and task_id not in HOST_TASKS:
+            controller = game.get_game_controller(backend)
+            # 设备状态面板只读取 ADB 设备端服务。
+            with publish_status(controller, run_session) if backend == "adb" else nullcontext():
                 try:
                     yield
                 finally:
-                    # 出错或被停止时也要关闭云·星穹铁道；官服只结束设备端会话。
+                    # 出错或被停止时也要关闭云·星穹铁道；官服和 PlayCover 只结束连接，保留游戏。
                     controller.finish_run()
         else:
             if "adb_status_endpoint" in run_session.record:

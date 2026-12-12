@@ -155,7 +155,7 @@ def test_main_loop_waits_then_starts_next_run(loop, trigger):
     ("local", "adb", False), ("adb", "cloud", False), ("cloud", "local", True),
 ])
 def test_loop_rebinds_game_connection_for_the_next_round(loop, monkeypatch, initial, new, zero_duration):
-    from module.config.platform import pin_game_connection
+    from module.config.platform import is_touch_device, pin_game_connection
     from tasks.touch import rewards
     from utils.tasks import task_is_supported
 
@@ -195,6 +195,7 @@ def test_loop_rebinds_game_connection_for_the_next_round(loop, monkeypatch, init
     nodes = [n for n in ast.parse(source.read_text(encoding="utf-8-sig")).body
              if isinstance(n, ast.FunctionDef) and n.name in {"run_main_actions", "_game_connection"}]
     scope = dict(cfg=loop.cfg, contextmanager=contextmanager, pin_game_connection=pin_game_connection,
+                 is_touch_device=is_touch_device,
                  HOST_TASKS=set(), publish_status=publish,
                  task_is_supported=task_is_supported,
                  recover_temporary_graphics=MagicMock(), restore_temporary_graphics=MagicMock(), log=game.log,
