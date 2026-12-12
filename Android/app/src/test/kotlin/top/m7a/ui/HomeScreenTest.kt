@@ -62,6 +62,14 @@ class HomeScreenTest {
     }
 
     @Test
+    fun mascotStaysGroundedWhenTheBannerIsShorterThanTheArt() {
+        val layout = MascotLayout(IntSize(120, 160), artWidth = 148, footX = .41f)
+        val stage = IntSize(360, 159)
+        assertEquals(stage.height, layout.rect(stage, rise = 40f).bottom)
+        assertEquals(stage.height - 1, layout.rect(stage, rise = 40f, headroom = 2).bottom)
+    }
+
+    @Test
     fun mascotUsesOnlyTheVisibleSpaceAboveAScrolledBanner() {
         val layout = MascotLayout(IntSize(90, 130), artWidth = 146, footX = .55f)
         val stage = IntSize(360, 160)

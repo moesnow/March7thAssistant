@@ -99,7 +99,7 @@ internal class MascotLayout(private val rest: IntSize, private val artWidth: Int
 
     // 保持原尺寸，允许越过横幅上沿。至少四分之三的身体仍在框内，松手后可再次抓住。
     fun limitRise(height: Int, rise: Float, headroom: Int) =
-        rise.coerceIn(0f, height - rest.height + minOf(headroom.toFloat(), rest.height * .25f))
+        rise.coerceIn(0f, maxOf(0f, height - rest.height + minOf(headroom.toFloat(), rest.height * .25f)))
 
     fun rect(stage: IntSize, position: Float? = null, rise: Float = 0f, headroom: Int = 0): IntRect {
         val bottom = stage.height - limitRise(stage.height, rise, headroom).roundToInt()
