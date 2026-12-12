@@ -2,11 +2,7 @@ package top.m7a.ui
 
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -42,43 +38,29 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
 import top.m7a.CloudStage
 import top.m7a.GameClient
 import top.m7a.GamePreviewSource
@@ -520,7 +502,8 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
             }
         }
         Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().heightIn(min = HeroArtHeight)) {
+            val art = if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art)
+            HeroArt(art, revealing, artWidth, onClick = { appearance.tap(TapSource.MASCOT) }) {
                 Column(Modifier.fillMaxWidth().absolutePadding(left = 20.dp, right = artWidth, top = 12.dp, bottom = 12.dp)) {
                     HeroStatus(head, active && !appearance.shortcutUsed, openTheme)
                     Spacer(Modifier.height(8.dp))
@@ -529,10 +512,6 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
                         Spacer(Modifier.height(4.dp))
                         Text(head.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-                val art = if (appearance.mascotDizzy) R.drawable.chibi_dizzy else themeArt(head.art)
-                HeroArt(art, revealing, Modifier.align(AbsoluteAlignment.BottomRight).size(artWidth, HeroArtHeight)) {
-                    appearance.tap(TapSource.MASCOT)
                 }
             }
             if (state.busy && state.service != ServiceState.RECOVERING) {
@@ -591,76 +570,6 @@ private fun ThemeShortcut(onClick: () -> Unit) {
         val label = tr(R.string.evernight_theme_shortcut)
         Icon(M7Icons.Palette, null, Modifier.size(14.dp), tint = accent)
         Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp), color = accent)
-    }
-}
-
-internal val HeroArtHeight = 160.dp
-
-/** 原图的发顶行、鞋底行和双脚中心占图宽的比例。 */
-private data class FigureBounds(val crown: Int, val sole: Int, val footX: Float)
-
-private fun figureBounds(art: Int, bitmap: ImageBitmap) = when (art) {
-    R.drawable.chibi_full -> FigureBounds(0, 478, .55f)
-    R.drawable.overview_ok -> FigureBounds(3, 508, .49f)
-    R.drawable.chibi_lost -> FigureBounds(0, 479, .47f)
-    R.drawable.chibi_wave -> FigureBounds(0, 479, .56f)
-    R.drawable.chibi_dizzy -> FigureBounds(47, 509, .48f)
-    R.drawable.chibi_typing -> FigureBounds(0, 466, .52f)
-    R.drawable.evernight_full -> FigureBounds(9, 509, .54f)
-    R.drawable.evernight_overview_ok -> FigureBounds(19, 506, .45f)
-    R.drawable.evernight_lost -> FigureBounds(19, 506, .48f)
-    R.drawable.evernight_wave -> FigureBounds(91, 508, .41f)
-    R.drawable.evernight_typing -> FigureBounds(20, 503, .59f)
-    else -> FigureBounds(0, bitmap.height - 1, .5f)
-}
-
-private fun DrawScope.drawGroundedMascot(bitmap: ImageBitmap, bounds: FigureBounds, seated: Boolean, squash: Float) {
-    // 在 420 dpi 的参考设备上，站姿高 342 px，打字坐姿高 254 px。
-    val figureHeight = (if (seated) 254.dp else 342.dp) / 2.625f
-    val source = IntSize(bitmap.width, bounds.sole + 1)
-    val anchor = Offset(size.width / 2, size.height)
-    val widerSide = source.width * maxOf(bounds.footX, 1f - bounds.footX)
-    val fit = minOf(figureHeight.toPx() / (bounds.sole - bounds.crown),
-        anchor.x / widerSide, size.height / source.height)
-    val drawn = IntSize((source.width * fit).roundToInt(), (source.height * fit).roundToInt())
-    val topLeft = IntOffset((anchor.x - drawn.width * bounds.footX).roundToInt(), size.height.roundToInt() - drawn.height)
-    scale(1f + 0.14f * squash, 1f - 0.22f * squash, pivot = anchor) {
-        drawImage(bitmap, srcSize = source, dstOffset = topLeft, dstSize = drawn)
-    }
-}
-
-@Composable
-private fun HeroArt(art: Int, revealing: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val bitmap = ImageBitmap.imageResource(art)
-    val seated = art == R.drawable.chibi_typing || art == R.drawable.evernight_typing
-    val bounds = remember(art, bitmap) { figureBounds(art, bitmap) }
-    val squashValue = remember { mutableFloatStateOf(0f) }
-    var clicks by remember { mutableIntStateOf(0) }
-    val alreadyRevealed = remember { revealing }
-    LaunchedEffect(revealing) { if (revealing && !alreadyRevealed) clicks++ }
-    LaunchedEffect(clicks) {
-        if (clicks == 0) return@LaunchedEffect
-        val start = squashValue.floatValue
-        // 桌面弹簧在 70 ms 时压到底，660 ms 时回到原位。
-        val decay = 0.30 * sqrt(700.0)
-        val speed = sqrt(700.0 * (1.0 - 0.30 * 0.30))
-        animate(0f, 660f, animationSpec = tween(660, easing = LinearEasing)) { ms, _ ->
-            val seconds = (ms - 70) / 1000.0
-            val amount = when {
-                ms < 70 -> start + (1 - start) * FastOutSlowInEasing.transform(ms / 70f)
-                ms >= 660 -> 0f
-                else -> (exp(-decay * seconds) * (cos(speed * seconds) + decay / speed * sin(speed * seconds))).toFloat()
-            }
-            squashValue.floatValue = amount
-        }
-    }
-    val description = tr(if (LocalEvernight.current) R.string.evernight_mascot else R.string.home_march7th)
-    val interaction = Modifier.clickable(interactionSource = null, indication = null, role = Role.Button) {
-        onClick()
-        clicks++
-    }
-    Canvas(modifier.then(interaction), contentDescription = description) {
-        drawGroundedMascot(bitmap, bounds, seated, squashValue.floatValue)
     }
 }
 
