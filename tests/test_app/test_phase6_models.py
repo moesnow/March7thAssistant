@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 import errno
+import logging
 import os
 import sys
 
@@ -352,10 +353,14 @@ def test_late_stop_reason_does_not_change_an_independent_result(host, status):
 
 def test_cannot_save_stop_reason_does_not_interrupt_the_next_task(host, monkeypatch, caplog):
     rid = runs.new_run_id()
-    save(rid, status="stopped")
-    monkeypatch.setattr(runs, "_atomic_write_json", Mock(side_effect=OSError("read only")))
-    runs.record_stop_reason(rid, "timeout")
-    assert rid in caplog.text and runs.load_run(rid)["status"] == "stopped"
+    original = save(rid, status="stopped")
+    with monkeypatch.context() as patch:
+        patch.setattr(runs, "_atomic_write_json", Mock(side_effect=OSError("read only")))
+        # 应用日志不向根日志器传播，直接捕获，兼容只监听根日志器的 pytest 版本。
+        patch.setattr(logging.getLogger("March7thAssistant"), "handlers", [caplog.handler])
+        runs.record_stop_reason(rid, "timeout")
+    assert any(record.levelno == logging.WARNING and rid in record.getMessage() for record in caplog.records)
+    assert runs.load_run(rid) == original
 
 
 @pytest.mark.parametrize("timed_out,crash,expected", [
