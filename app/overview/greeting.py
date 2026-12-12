@@ -1,11 +1,11 @@
 """总览顶部的问候区：状态胶囊、标题、说明、运行阶段、操作按钮，右侧是 Q 版小人和星轨背景。"""
 import math
 
-from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, \
-    QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, \
-    QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QElapsedTimer, QEvent, QPoint, QPointF, QRect, QRectF, \
+    QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QBitmap, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, \
+    QPixmap, QRegion, QTransform
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, DropDownPushButton, FluentIcon as FIF, PrimaryPushButton, PushButton, \
     isDarkTheme, setCustomStyleSheet
 
@@ -25,6 +25,7 @@ GREETING_MIN_HEIGHT = 188
 # 给最宽的打字姿势及其回弹留出位置。左侧布局、星轨均不随姿势变动。
 OVERVIEW_ART_WIDTH = 216
 OVERVIEW_ANCHOR_RIGHT = 102
+SWING_ROOM = 24
 STANDING_HEIGHT = 232 / 1.5
 SEATED_HEIGHT = 243 / 1.5
 # （发顶所在行，鞋底中心占图宽的比例）。撑伞图的基准从可见伞尖算起。
@@ -129,7 +130,9 @@ class MascotWidget(QWidget):
                 pixmap = load_mascot(pose, height, ratio, evernight=self._evernight)
         self._pixmap = pixmap
         # 压扁时变宽，弹起时变高，所有姿势都保留完整的动画空间。
-        canvas_height = math.ceil(max(MASCOT_HEIGHT, self.imageSize().height()) * (1 + SQUASH_HEIGHT * STRETCH)) + 2
+        canvas_height = math.ceil(max(MASCOT_HEIGHT, self._drawSize().height()) * (1 + SQUASH_HEIGHT * STRETCH)) + 2
+        if self._overview:
+            canvas_height += SWING_ROOM
         width = OVERVIEW_ART_WIDTH if self._overview else self.imageSize().width() + 2 * self._sideRoom()
         self.setFixedSize(width, canvas_height)
         self.update()
@@ -169,7 +172,7 @@ class MascotWidget(QWidget):
         return QRect(QPoint(x, self.height() - self._bottom_margin - size.height()), size)
 
     def _anchorX(self):
-        return self.width() - OVERVIEW_ANCHOR_RIGHT if self._overview else self.width() / 2
+        return OVERVIEW_ART_WIDTH - OVERVIEW_ANCHOR_RIGHT if self._overview else self.width() / 2
 
     def bounce(self):
         if not animations_enabled():
@@ -184,10 +187,6 @@ class MascotWidget(QWidget):
 
     def _scale(self):
         return 1 + SQUASH_WIDTH * self._squash, 1 - SQUASH_HEIGHT * self._squash
-
-    def drawsAboveCard(self):
-        floor = self.y() + self.height() - self._bottom_margin
-        return self._drawSize().height() * self._scale()[1] > floor
 
     def event(self, event):
         if (event.type() in (QEvent.Type.Show, QEvent.Type.DevicePixelRatioChange)
@@ -204,21 +203,213 @@ class MascotWidget(QWidget):
     def paintEvent(self, event):
         self.paintArtwork(QPainter(self))
 
+    def _artTransform(self):
+        size = self._drawSize() if self._overview else self.imageSize()
+        # 立绘宽度和道具各异，所有姿势都从同一个落脚点起跳。
+        transform = QTransform.fromTranslate(self._anchorX(), self.height() - self._bottom_margin)
+        transform.scale(*self._scale())
+        return transform.translate(-size.width() * self._footX, -size.height())
+
     def paintArtwork(self, painter):
         if self._pixmap.isNull():
             return
         painter.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
-        size = self._drawSize() if self._overview else self.imageSize()
-        sx, sy = self._scale()
-        # 立绘宽度和道具各异，所有姿势都从同一个落脚点起跳。
-        painter.translate(self._anchorX(), self.height() - self._bottom_margin)
         if self._overview:
             # 在 125%、150% 等缩放下，横幅底边可能落在半个物理像素上。
             transform = painter.deviceTransform()
-            y = transform.dy()
+            y = transform.map(QPointF(0, self.height())).y()
             painter.translate(0, (math.floor(y + 0.5) - y) / transform.m22())
-        painter.scale(sx, sy)
-        painter.drawPixmap(QPointF(-size.width() * self._footX, -size.height()), self._pixmap)
+        painter.setTransform(self._artTransform(), True)
+        painter.drawPixmap(QPointF(), self._pixmap)
+
+
+class HomeMascot(MascotWidget):
+    """总览人偶。只记住横向落点，提起的高度在松手后归零。"""
+    frameChanged = Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent, overview=True)
+        self._horizontal = None
+        self._rise = 0
+        self._press = None
+        self._dragging = False
+        self._outline = QRegion()
+        # x 是绕肩部的摆角，y 是提起程度（1 为提起，0 为落地）。
+        self._motion = QPointF()
+        self._velocity = QPointF()
+        self._clock = QElapsedTimer()
+        self._timer = QTimer(self, interval=16)
+        self._timer.timeout.connect(self._step)
+        self._fall = QVariantAnimation(self)
+        self._fall.setEasingCurve(QEasingCurve.Type.InQuad)
+        self._fall.setEndValue(0.0)
+        self._fall.valueChanged.connect(self._setRise)
+        self._fall.finished.connect(self.bounce)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.imageChanged.connect(self._onImageChanged)
+        self.animation.valueChanged.connect(self._refresh)
+
+    def _onImageChanged(self):
+        # 只在换图时取一次轮廓。透明处仍可点击下方的按钮，轮廓略微外扩以保留抗锯齿。
+        size = self._drawSize().toSize()
+        alpha = self._pixmap.scaled(size).toImage().createAlphaMask(Qt.ImageConversionFlag.ThresholdAlphaDither)
+        region = QRegion(QBitmap.fromImage(alpha))
+        region |= region.translated(2, 0) | region.translated(-2, 0)
+        self._outline = region | region.translated(0, 2) | region.translated(0, -2)
+        self.place()
+
+    def _setRise(self, rise):
+        self._rise = round(rise)
+        self.place()
+
+    def place(self, foot=None):
+        card = self.parentWidget().size()
+        size = self.imageSize()
+        if (self._horizontal is None and foot is None) or size.isEmpty():
+            self.move(card.width() - self.width(), card.height() - self.height())
+        else:
+            # 横向按脚底定位，竖向允许越过横幅上沿，给提起和晃动留出空间。
+            # 贴左边落地时，打字姿势压扁后只能向右延展。加宽画布，不改变落脚点。
+            self.setFixedWidth(OVERVIEW_ART_WIDTH + SWING_ROOM)
+            anchor = round(size.width() * self._footX)
+            room = max(0, card.width() - size.width())
+            if foot is not None:
+                self._horizontal = max(0, min((foot.x() - anchor) / max(1, room), 1))
+                self._rise = max(0, round(card.height() - foot.y()))
+            headroom = self.parentWidget().mapTo(self.window(), QPoint()).y()
+            # 倾斜和拉伸时，打字姿势的头发和椅脚还需要约 28 像素的高度。
+            overhang = min(round(size.height() / 4), headroom - 28)
+            travel = max(0, card.height() - size.height() + overhang)
+            self._rise = min(self._rise, travel)
+            bottom = card.height() - self._rise
+            self.move(round(self._horizontal * room) + anchor - self._anchorX(), bottom - self.height())
+        self._refresh()
+
+    def _refresh(self):
+        self.setMask(self._artTransform().map(self._outline))
+        self.update()
+        self.frameChanged.emit()
+
+    def drawsAboveCard(self):
+        return self.y() + self.mask().boundingRect().top() < 0
+
+    def _artTransform(self):
+        height = self._drawSize().height()
+        angle, lift = self._motion.x(), self._motion.y()
+        transform = QTransform.fromTranslate(self._anchorX(), self.height() - 7 * lift)
+        transform.translate(0, -height * 0.65)
+        transform.rotate(angle)
+        transform.translate(0, height * 0.65)
+        sx, sy = self._scale()
+        transform.scale(sx * (1 - 0.04 * lift), sy * (1 + 0.04 * lift))
+        size = self._drawSize()
+        transform.translate(-size.width() * self._footX, -size.height())
+        return self._keepInFrame(transform)
+
+    def _keepInFrame(self, transform):
+        # 贴边时回弹也要留在可绘制区域内；顶边由总览页的上边距接着画。
+        card = self.parentWidget()
+        top = max(0, -self.mapTo(self.window(), QPoint()).y()) if self._rise or self._motion.y() > 0 else 0
+        left, right = max(0, -self.x()), min(self.width(), card.width() - self.x())
+        # 旋转后按真实轮廓限位，避免伞角的透明留白把鞋底挤出画布。
+        bounds = (QRectF(transform.map(self._outline).boundingRect()) if transform.isRotating()
+                  else transform.mapRect(QRectF(QPointF(), self._drawSize())))
+        dx = max(left - bounds.left(), min(0, right - bounds.right()))
+        dy = min(self.height() - bounds.bottom(), max(0, top - bounds.top()))
+        return transform * QTransform.fromTranslate(dx, dy)
+
+    def _spring(self, delta=QPointF()):
+        if not self._animate:
+            return
+        # 横向加速让脚落后于手，竖向抖动让身体伸缩。限制快速甩动的冲量。
+        self._velocity.setX(max(-400, min(400, self._velocity.x() + delta.x() * 4)))
+        self._velocity.setY(max(-26, min(26, self._velocity.y() - delta.y() * 0.26)))
+        if not self._timer.isActive():
+            self._clock.start()
+            self._timer.start()
+
+    def _step(self):
+        target = QPointF(0, float(self._press is not None))
+        # 分小步积分，低帧率或窗口从后台恢复时也不会越摆越大。
+        remaining = min(self._clock.restart(), 64) / 1000
+        while remaining > 0:
+            dt = min(remaining, 0.008)
+            self._velocity += ((target - self._motion) * 520 - self._velocity * 19) * dt
+            self._motion += self._velocity * dt
+            remaining -= dt
+        self._motion.setX(max(-13, min(13, self._motion.x())))
+        self._motion.setY(max(-0.3, min(1.35, self._motion.y())))
+        if (self._motion - target).manhattanLength() < 0.01 and self._velocity.manhattanLength() < 0.2:
+            self._motion, self._velocity = target, QPointF()
+            self._timer.stop()
+        self._refresh()
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mousePressEvent(event)
+        self._fall.stop()
+        # 不同缩放比例的屏幕交界处，全局逻辑坐标可能不连续。始终用横幅内的坐标。
+        self._press = self._last = self.mapToParent(event.position())
+        self._foot = QPointF(self.x() + self._anchorX(), self.y() + self.height())
+        self._animate = animations_enabled()
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        self._spring()
+        event.accept()
+
+    def _drag(self, point):
+        delta = point - self._press
+        if not self._dragging:
+            if delta.manhattanLength() < QApplication.startDragDistance():
+                return
+            # 确认拖动后再打断上一次回弹，避免空中压扁，同时保留普通连点的衔接。
+            self._dragging = True
+            self.animation.stop()
+            self._squash = 0.0
+        self.place(self._foot + delta)
+        self._spring(point - self._last)
+        self._last = point
+
+    def mouseMoveEvent(self, event):
+        if self._press is None:
+            return super().mouseMoveEvent(event)
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self._drag(self.mapToParent(event.position()))
+            event.accept()
+        else:
+            self._release()
+
+    def _release(self, *, bounce=False):
+        self._press, self._dragging = None, False
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._spring()
+        if self._rise and bounce and self._animate:
+            # 先加速落到横幅底边，再由 finished 触发压扁和回弹。
+            rise = self._rise
+            self._fall.setDuration(min(220, max(90, round(22 * math.sqrt(rise)))))
+            self._fall.setStartValue(float(rise))
+            self._fall.start()
+        else:
+            if self._rise:
+                self._setRise(0)
+            if bounce:
+                self.bounce()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton or self._press is None:
+            event.ignore()
+            return
+        self._drag(self.mapToParent(event.position()))
+        clicked = not self._dragging and self.rect().contains(event.position().toPoint())
+        self._release(bounce=True)
+        if clicked:
+            self.clicked.emit()
+        event.accept()
+
+    def event(self, event):
+        if (event.type() in (QEvent.Type.Hide, QEvent.Type.WindowDeactivate, QEvent.Type.UngrabMouse)
+                and self._press is not None):
+            self._release()
+        return super().event(event)
 
 
 class LogoHint(QLabel):
@@ -355,7 +546,7 @@ class GreetingCard(QWidget):
         self.buttonLayout = QHBoxLayout(self.buttonBox)
         self.buttonLayout.setContentsMargins(0, 0, 0, 0)
         self.buttonLayout.setSpacing(8)
-        self.mascot = MascotWidget(self, overview=True)
+        self.mascot = HomeMascot(self)
         self.mascot.clicked.connect(self.mascotClicked)
         self.crossfade = ImageCrossFade(self)
         self.logoHint = LogoHint(self, self._hintRight)
@@ -380,7 +571,6 @@ class GreetingCard(QWidget):
         self.vBox.addWidget(self.buttonBox, 0, Qt.AlignmentFlag.AlignLeft)
         self.vBox.addStretch(1)
         self.setMinimumHeight(GREETING_MIN_HEIGHT)
-        self.mascot.imageChanged.connect(self._placeMascot)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.menuRequested.emit(self.mapToGlobal(pos)))
 
@@ -530,12 +720,9 @@ class GreetingCard(QWidget):
             return self.mascot.x() + self.mascot.imageRect().x() - 4
         return None
 
-    def _placeMascot(self):
-        self.mascot.move(self.width() - self.mascot.width(), self.height() - self.mascot.height())
-
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._placeMascot()
+        self.mascot.place()
 
     def _mode(self):
         if self._evernight:
