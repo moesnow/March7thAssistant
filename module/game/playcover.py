@@ -65,8 +65,8 @@ def game_port(bundle_id):
 def open_game_client(port, bundle_id, *, deadline):
     """连接 MaaTools 并确认端口上是这个游戏、画面是 16:9。返回 (client, (width, height), version)。"""
     client = MaaToolsClient(port, timeout=_CONNECT_TIMEOUT)
-    client.connect(deadline=deadline)
     try:
+        client.connect(deadline=deadline)
         running = client.bundle_id(deadline=deadline)
         if running != bundle_id:
             raise PlayCoverError("bundle_mismatch", tr(

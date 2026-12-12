@@ -117,8 +117,9 @@ def run_environment_checks(report):
         port = game_port(bundle)
         client, (width, height), version = open_game_client(
             port, bundle, deadline=time.monotonic() + _CONNECT_SECONDS)
-    except PlayCoverError as error:
-        guide = (tr("开启 MaaTools 或修改端口后，需要完全退出游戏再重新打开") if error.code == "not_listening" else "")
+    except Exception as error:
+        code = getattr(error, "code", None)
+        guide = (tr("开启 MaaTools 或修改端口后，需要完全退出游戏再重新打开") if code == "not_listening" else "")
         return done("connection", FAIL, str(error), guide)
     client.close()
     detail = tr("已连接，画面 {width}×{height}，MaaTools 协议 v{version}").format(
