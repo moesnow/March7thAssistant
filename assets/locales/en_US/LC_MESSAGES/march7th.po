@@ -15101,3 +15101,7 @@ msgstr "Both games are running. Keep only one open to check the connection"
 #: module/accounts/reasons.py:5
 msgid "本周期已完成"
 msgstr "Already completed in this cycle"
+
+#: module/docs/catalog.py:31
+msgid "PlayCover（macOS）"
+msgstr "PlayCover (macOS)"
