@@ -4,8 +4,8 @@ from unittest.mock import Mock, call
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
 from qfluentwidgets import InfoBadge, Theme, qconfig, setTheme
 from shiboken6 import isValid
@@ -480,6 +480,242 @@ def test_reduced_motion_suppresses_mascot_bounce(page, monkeypatch, qtbot):
         monkeypatch.setattr(greeting, "animations_enabled", lambda: enabled)
         qtbot.mouseClick(mascot, Qt.MouseButton.LeftButton)
         assert (mascot.animation.state() == mascot.animation.State.Running) == enabled
+
+
+@pytest.mark.parametrize("theme", ["light", "dark", "evernight"])
+def test_mascot_can_cover_controls_and_be_dragged_back(page, qtbot, monkeypatch, theme):
+    monkeypatch.setattr(greeting, "animations_enabled", lambda: False)
+    previous = qconfig.get(qconfig.themeMode)
+    try:
+        setTheme(Theme.LIGHT if theme == "light" else Theme.DARK, save=False)
+        page.setEvernightMode(theme == "evernight")
+        page.render(sample_snapshot("completed"))
+        QApplication.processEvents()
+        card = page.greeting
+        mascot = card.mascot
+        button = card._buttons[0]
+        center = button.mapTo(card, button.rect().center())
+        clicks = Mock()
+        page.mascotClicked.connect(clicks)
+        card.actionTriggered.connect(clicks)
+
+        def drag_to(point):
+            start = mascot.imageRect().center()
+            assert card.childAt(mascot.pos() + start) is mascot
+            qtbot.mousePress(mascot, Qt.MouseButton.LeftButton, pos=start)
+            qtbot.mouseMove(mascot, pos=point - mascot.pos())
+            qtbot.mouseRelease(mascot, Qt.MouseButton.LeftButton, pos=point - mascot.pos())
+            assert not mascot._timer.isActive() and mascot.animation.state() == mascot.animation.State.Stopped
+            clicks.assert_not_called()
+            return mascot.imageRect().translated(mascot.pos())
+
+        art = drag_to(center)
+        assert art.contains(center) and card.childAt(center) is mascot
+        if theme == "evernight":
+            # 伞下空白处有极淡的 WebP 像素，按插画比例取样，避免受按钮字体影响。
+            gap = art.topLeft() + QPoint(round(art.width() * .86), round(art.height() * .68))
+            assert card.childAt(gap) is not mascot
+        # 再抓起人偶，把控件的空白边距移到同一点，按钮应能重新接收点击。
+        art = drag_to(center + QPoint(art.width() // 2 + 6, 0))
+        assert mascot.geometry().contains(center) and not art.contains(center)
+        assert card.childAt(center) is button
+        art = drag_to(QPoint(-100, -100))
+        assert art.bottomLeft() == card.rect().bottomLeft()
+        page.resize(780, 740)
+        page.render(sample_snapshot("running"))
+        QApplication.processEvents()
+        assert mascot.pos() + mascot.imageRect().bottomLeft() == card.rect().bottomLeft()
+        art = drag_to(card.rect().bottomRight() + QPoint(100, 100))
+        assert art.bottomRight() == card.rect().bottomRight()
+        assert card.childAt(art.center()) is mascot
+    finally:
+        setTheme(previous, save=False)
+
+
+def test_drag_across_mixed_dpi_screens_follows_the_pointer_inside_the_card(page, monkeypatch):
+    monkeypatch.setattr(greeting, "animations_enabled", lambda: False)
+    page.render(sample_snapshot("completed"))
+    QApplication.processEvents()
+    mascot = page.greeting.mascot
+    origin = mascot.pos()
+    press = origin + mascot.imageRect().center()
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+
+    def send(kind, point, screen_x, button, buttons):
+        local = QPointF(point - mascot.pos())
+        event = QMouseEvent(kind, local, QPointF(screen_x, 402), button, buttons, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(mascot, event)
+
+    # 窗口横跨不同缩放的显示器。鼠标在横幅内左移 80，全局坐标却跨过了 900 多个单位。
+    target = press - QPoint(80, 0)
+    send(QEvent.Type.MouseButtonPress, press, 19, left, left)
+    send(QEvent.Type.MouseMove, target, -914, none, left)
+    assert mascot.pos() == origin - QPoint(80, 0)
+    send(QEvent.Type.MouseButtonRelease, target, -914, left, none)
+    assert mascot.pos() == origin - QPoint(80, 0)
+
+
+def test_mascot_lifts_swings_and_lands_without_clicking(page, qtbot, monkeypatch):
+    monkeypatch.setattr(greeting, "animations_enabled", lambda: True)
+    page.render(sample_snapshot("ready"))
+    QApplication.processEvents()
+    card = page.greeting
+    mascot = card.mascot
+    clicks = Mock()
+    page.mascotClicked.connect(clicks)
+    start = mascot.imageRect().center()
+    target = card.rect().center()
+    qtbot.mousePress(mascot, Qt.MouseButton.LeftButton, pos=start)
+    assert mascot._timer.isActive()
+    # 用固定帧间隔检查反向摇摆，避免机器繁忙时错过回摆峰值。
+    monkeypatch.setattr(mascot._clock, "restart", lambda: 50)
+    mascot._step()
+    mascot._step()
+    assert mascot._motion.y() > 0.5
+    qtbot.mouseMove(mascot, pos=target - mascot.pos())
+    mascot._step()
+    assert mascot._motion.x() < -1
+    assert (mascot.pos() + start - target).manhattanLength() <= 1
+    target += QPoint(100, 0)
+    qtbot.mouseMove(mascot, pos=target - mascot.pos())
+    mascot._step()
+    mascot._step()
+    assert mascot._motion.x() > 1
+    qtbot.mouseRelease(mascot, Qt.MouseButton.LeftButton, pos=target - mascot.pos())
+    assert mascot._fall.state() == mascot._fall.State.Running
+    assert mascot.animation.state() == mascot.animation.State.Stopped
+    mascot._fall.setCurrentTime(mascot._fall.duration())
+    assert mascot.animation.state() == mascot.animation.State.Running
+    qtbot.waitUntil(lambda: not mascot._timer.isActive() and mascot.animation.state() == mascot.animation.State.Stopped)
+    assert mascot._motion.isNull() and mascot._scale() == (1, 1)
+    assert (mascot.pos() + start).x() == target.x()
+    assert mascot.geometry().bottom() == card.rect().bottom()
+    clicks.assert_not_called()
+
+    qtbot.mousePress(mascot, Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(mascot, pos=start - QPoint(0, 50))
+    assert mascot.geometry().bottom() < card.rect().bottom()
+    QApplication.sendEvent(mascot, QEvent(QEvent.Type.WindowDeactivate))
+    qtbot.mouseRelease(mascot, Qt.MouseButton.LeftButton, pos=start)
+    assert mascot.geometry().bottom() == card.rect().bottom()
+    clicks.assert_not_called()
+    qtbot.mouseClick(mascot, Qt.MouseButton.LeftButton, pos=start)
+    clicks.assert_called_once_with()
+
+
+def test_umbrella_falls_straight_to_the_floor_before_bouncing(page, qtbot):
+    page.move(0, 48)  # 模拟主窗口的标题栏
+    page.setEvernightMode(True)
+    page.render(sample_snapshot("completed"))
+    QApplication.processEvents()
+    card = page.greeting
+    mascot = card.mascot
+    size = mascot.imageSize()
+    floor = mascot.geometry().bottom()
+    header = QRect(0, 0, page.width(), page.y())
+    original = page.window().grab(header).toImage()
+    target = QPoint(card.width() // 3, 12)
+    qtbot.mousePress(mascot, Qt.MouseButton.LeftButton, pos=mascot.imageRect().center())
+    qtbot.mouseMove(mascot, pos=target - mascot.pos())
+    raised = mascot.geometry()
+    assert raised.bottom() < floor and mascot.imageSize() == size
+    assert mascot.mapTo(page.view, mascot.imageRect().topLeft()).y() < 0
+    assert page.window().grab(header).toImage() != original
+    qtbot.mouseRelease(mascot, Qt.MouseButton.LeftButton, pos=target - mascot.pos())
+    fall = mascot._fall
+    fall.pause()
+    fall.setCurrentTime(fall.duration() // 2)
+    assert raised.bottom() < mascot.geometry().bottom() < floor
+    assert mascot.x() == raised.x() and mascot._squash == 0
+    fall.resume()
+    qtbot.waitUntil(lambda: not mascot._timer.isActive() and mascot.animation.state() == mascot.animation.State.Stopped)
+    assert mascot.x() == raised.x() and mascot.imageSize() == size
+    assert mascot.geometry().bottom() == floor == card.rect().bottom()
+    assert page.window().grab(header).toImage() == original
+
+
+def test_scrolling_while_held_does_not_leave_artwork_on_the_title_bar(page, qtbot):
+    page.resize(960, 430)
+    page.move(0, 48)
+    page.setEvernightMode(True)
+    page.render(sample_snapshot("completed"))
+    QApplication.processEvents()
+    mascot = page.greeting.mascot
+    header = QRect(0, 0, page.width(), page.y())
+    original = page.window().grab(header).toImage()
+    qtbot.mousePress(mascot, Qt.MouseButton.LeftButton, pos=mascot.imageRect().center())
+    qtbot.mouseMove(mascot, pos=QPoint(300, 0) - mascot.pos())
+    assert page.window().grab(header).toImage() != original
+    page.verticalScrollBar().setValue(220)
+    assert page.window().grab(header).toImage() == original
+    qtbot.mouseRelease(mascot, Qt.MouseButton.LeftButton, pos=QPoint(300, 0) - mascot.pos())
+    page.verticalScrollBar().setValue(0)
+    assert mascot.geometry().bottom() == page.greeting.rect().bottom()
+
+
+def test_regrabbing_interrupts_the_previous_bounce_and_fall(page, qtbot):
+    page.move(0, 48)
+    page.setEvernightMode(True)
+    page.render(sample_snapshot("completed"))
+    QApplication.processEvents()
+    card = page.greeting
+    mascot = card.mascot
+    clicks = Mock()
+    page.mascotClicked.connect(clicks)
+    left = Qt.MouseButton.LeftButton
+    qtbot.mouseClick(mascot, left)
+    mascot.animation.pause()
+    mascot.animation.setCurrentTime(greeting.PRESS_MS)
+    assert mascot._squash == 1
+
+    for target in (QPoint(190, 30), QPoint(410, 40)):
+        qtbot.mousePress(mascot, left, pos=mascot.imageRect().center())
+        assert mascot._fall.state() == mascot._fall.State.Stopped
+        qtbot.mouseMove(mascot, pos=target - mascot.pos())
+        qtbot.mouseRelease(mascot, left, pos=target - mascot.pos())
+        assert mascot._fall.state() == mascot._fall.State.Running
+        mascot._fall.setCurrentTime(mascot._fall.duration() // 2)
+        assert mascot.geometry().bottom() < card.rect().bottom()
+        assert mascot.animation.state() == mascot.animation.State.Stopped and mascot._squash == 0
+
+    mascot._fall.setCurrentTime(mascot._fall.duration())
+    assert mascot.geometry().bottom() == card.rect().bottom()
+    assert mascot.animation.state() == mascot.animation.State.Running
+    clicks.assert_called_once_with()
+
+
+@pytest.mark.parametrize("night,scene", [(True, "completed"), (False, "running"), (True, "running")])
+def test_mascot_keeps_room_to_swing_after_drag_and_pose_change(page, night, scene):
+    page.move(0, 48)
+    page.setEvernightMode(night)
+    page.render(sample_snapshot(scene))
+    QApplication.processEvents()
+    card = page.greeting
+    mascot = card.mascot
+    size = mascot.imageSize()
+    mascot.place(QPoint(card.width() // 2, 0))
+    assert mascot.imageSize() == size
+    assert mascot.pos().y() + mascot.imageRect().top() < 0
+    mascot.setOverride(greeting.Mascot.DIZZY)
+    mascot.setOverride(None)
+    mascot.place(QPoint(0, card.height()))
+    assert mascot.imageSize() == size
+    for angle, lift, squash in ((0, 0, 1), (0, 0, -greeting.STRETCH), (-13, 1.35, 0), (13, 1.35, 0)):
+        if lift:
+            mascot.place(QPoint(0, 0))
+        mascot._motion.setX(angle)
+        mascot._motion.setY(lift)
+        mascot._squash = squash
+        # 在画布外多留一圈，直接检查伞尖、桌角和鞋底的实色像素有没有越界。
+        image = QImage(mascot.width() + 64, mascot.height() + 64, QImage.Format.Format_RGBA8888)
+        image.fill(Qt.GlobalColor.transparent)
+        with QPainter(image) as painter:
+            painter.translate(32, 32)
+            mascot.paintArtwork(painter)
+        alpha = np.frombuffer(image.bits(), np.uint8).reshape(image.height(), image.width(), 4)[:, :, 3]
+        ys, xs = np.nonzero(alpha >= 128)
+        assert 32 + max(0, -mascot.mapTo(page.window(), QPoint()).y()) <= ys.min() <= ys.max() < image.height() - 32
+        assert 32 + max(0, -mascot.x()) <= xs.min() <= xs.max() < image.width() - 32
 
 
 def test_mascot_squash_follows_android(page, monkeypatch, qtbot):

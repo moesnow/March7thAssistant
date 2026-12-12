@@ -4,8 +4,8 @@ import importlib.util
 import os
 
 from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QBoxLayout, QFileDialog, QGridLayout, QVBoxLayout, QWidget
+from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtWidgets import QBoxLayout, QFileDialog, QGridLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import Action, FluentIcon as FIF, MenuAnimationType, RoundMenu, qconfig
 
 from module.localization import tr
@@ -29,10 +29,47 @@ class OverviewContent(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.greeting = GreetingCard(self)
-        self.greeting.mascot.animation.valueChanged.connect(self._updateTopMargin)
+        self._overhang = None
+        self.greeting.mascot.frameChanged.connect(self._updateTopMargin)
 
     def _updateTopMargin(self):
         self.update(0, 0, self.width(), self.greeting.y())
+        # 页面上边距之外的部分画在主窗口上，覆盖标题栏时不接收鼠标事件。
+        mascot = self.greeting.mascot
+        window = self.window()
+        origin = mascot.mapTo(window, QPoint())
+        top = max(0, origin.y() + mascot.mask().boundingRect().top())
+        height = self.parentWidget().mapTo(window, QPoint()).y() - top
+        if height <= 0 or not mascot.isVisible() or (self.y() < 0 and not mascot._rise):
+            if self._overhang is not None:
+                self._overhang.hide()
+            return
+        if self._overhang is None:
+            self._overhang = QLabel(window)
+            self._overhang.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.destroyed.connect(self._overhang.deleteLater)
+        ratio = mascot.devicePixelRatioF()
+        image = QPixmap(round(mascot.width() * ratio), round(height * ratio))
+        image.setDevicePixelRatio(ratio)
+        image.fill(Qt.GlobalColor.transparent)
+        with QPainter(image) as painter:
+            painter.translate(0, origin.y() - top)
+            mascot.paintArtwork(painter)
+        self._overhang.setGeometry(origin.x(), top, mascot.width(), height)
+        self._overhang.setPixmap(image)
+        self._overhang.raise_()
+        self._overhang.show()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        # 按住不动时弹簧可能已停，滚动页面仍需同步标题栏上的伞尖。
+        if self.greeting.mascot._rise or (self._overhang is not None and self._overhang.isVisible()):
+            self.greeting.mascot.place()
+
+    def hideEvent(self, event):
+        if self._overhang is not None:
+            self._overhang.hide()
+        super().hideEvent(event)
 
     def paintEvent(self, event):
         super().paintEvent(event)
