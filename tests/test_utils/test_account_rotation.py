@@ -74,6 +74,8 @@ def test_rotation_outcomes_and_cleanup(setup, outcomes, code):
         result = outcomes[len(live) - 1]
         if result == "error":
             raise OSError()
+        if result in ("timeout", "skipped"):
+            runs.RunSession(dict(task="main", run_id=row["run_id"], started_at=runs._now_iso())).finish(runs.EXIT_STOPPED)
         return result, None
 
     assert rotation.rotate(session, config, args, store=store, run_child=child, finish=finish) == code
@@ -81,6 +83,12 @@ def test_rotation_outcomes_and_cleanup(setup, outcomes, code):
     assert finish.call_count == (0 if code == 6 else 1)
     rows = runs.load_run(session.run_id)["rotation"]["accounts"]
     assert rows[0]["status"] == ("failed" if outcomes[0] == "error" else outcomes[0])
+    if outcomes[0] in ("timeout", "skipped"):
+        from module.overview.history import read_record
+        rid = rows[0]["run_id"]
+        child_record = runs.load_run(rid)
+        assert child_record["exit_code"] == runs.EXIT_STOPPED
+        assert read_record(rid, child_record).status == outcomes[0]
     assert rows[-1]["status"] == ("stopped" if code == 6 else outcomes[-1])
     session.finish(code)
     assert not runs.read_active_run()
@@ -133,6 +141,9 @@ def test_lock_busy_and_task_restrictions(setup):
         ("pause_stop", "stopped"),
         ("long_pause", "success"),
         ("missing", "failed"),
+        ("aborted_after_success", "partial"),
+        ("missing_failed_step", "partial"),
+        ("mixed", "partial"),
     ],
 )
 def test_child_deadline_and_control(setup, outcome, expected):
@@ -149,8 +160,8 @@ def test_child_deadline_and_control(setup, outcome, expected):
     proc.pid = 0x7FFFFFFC  # 不存在的进程
 
     def poll():
-        if outcome in ("success", "crash", "missing") and tick[0]:
-            proc.returncode = 1 if outcome == "crash" else 0
+        if outcome in ("success", "crash", "missing", "aborted_after_success", "missing_failed_step", "mixed") and tick[0]:
+            proc.returncode = 0 if outcome in ("success", "missing") else 1
         if outcome == "long_pause" and tick[0] > 5:
             proc.returncode = 0
         return proc.returncode
@@ -171,9 +182,17 @@ def test_child_deadline_and_control(setup, outcome, expected):
         write_command(control, "pause")
     if outcome in ("success", "long_pause"):
         _atomic_write_json(runs.run_file(child, ".json"), {"exit_code": 0, "status": "success"})
+    if expected == "partial":
+        steps = [{"id": "activity", "status": "success"}]
+        if outcome != "missing_failed_step":
+            steps.append({"id": "power", "status": "failed"})
+        _atomic_write_json(runs.run_file(child, ".json"), {
+            "exit_code": 1, "status": "failed", "steps_finished": outcome != "aborted_after_success", "steps": steps,
+        })
+    row = {"uid": A, "run_id": child}
     result, reason = rotation._run_child(
         session,
-        {"uid": A, "run_id": child},
+        row,
         "daily",
         args,
         clock=lambda: tick[0],
@@ -182,6 +201,12 @@ def test_child_deadline_and_control(setup, outcome, expected):
         job_factory=lambda _: job,
     )
     assert result == expected
+    if expected == "partial":
+        from module.overview.run_data import account_progress
+
+        row.update(status=result, reason=reason)
+        shown = account_progress({"rotation": {"accounts": [row]}}, {})[0].status
+        assert shown == ("partial" if outcome == "mixed" else "failed")
     if outcome in ("timeout", "stop", "skip"):
         proc.kill.assert_called_once()
     if outcome == "pause_stop":
@@ -215,6 +240,30 @@ def test_notification_prefix_spool_and_failure_level(setup, monkeypatch):
     n.flush_batch()
     n.notify("原文")
     assert target.send.call_args.args[:2] == ("测试标题", "原文")
+
+
+@pytest.mark.parametrize("fields, expected, label", [
+    (dict(status="stopped"), "stopped", "已停止"),
+    (dict(status="interrupted"), "stopped", "已停止"),
+    (dict(status="blocked", reason="busy"), "blocked", "未执行"),
+    (dict(status="aborted"), "aborted", "异常结束"),
+    (dict(status="stopped", stop_reason="timeout", reason="stopped"), "timeout", "超时"),
+    (dict(status="aborted", stop_reason="timeout"), "timeout", "超时"),
+    (dict(status="stopped", stop_reason="skipped"), "skipped", "已跳过"),
+    (dict(status="aborted", stop_reason="skipped"), "aborted", "异常结束"),
+    (dict(status="failed", steps=[{"id": "activity", "status": "success"}, {"id": "power", "status": "failed"}]),
+     "partial", "今日部分完成"),
+])
+def test_account_today_and_week_share_result(setup, fields, expected, label):
+    store, config, _, _ = setup
+    now = datetime(2026, 11, 24, 12)
+    record = dict(task="main", started_at=now.isoformat(), account={"uid": A}, parent_run_id="parent", **fields)
+    rows = status.list_accounts(config, store, now=now, logged_uid=A, records=[("run", record)])
+    row = next(row for row in rows if row["uid"] == A)
+    assert row["status"] == row["week"][-1]["status"] == expected
+    assert row["status_text"] == label
+    if expected == "timeout":
+        assert "超时" in row["reason"]
 
 
 def test_history_isolation_game_days_and_retention(setup, monkeypatch):

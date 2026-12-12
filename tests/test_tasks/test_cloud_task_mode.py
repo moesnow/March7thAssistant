@@ -1,4 +1,5 @@
 """直接启动任务时的云游戏模式选择与失败状态回归。"""
+import argparse
 import ast
 import os
 import sys
@@ -30,7 +31,7 @@ from tasks.weekly import currency_wars
 from tasks.weekly.currency_wars_strategy import Slot
 from tasks.weekly.currency_wars_ui import BENCH_POINTS, FRONT_Y, Frame, Label, Page
 from utils.pause import RunStopRequested
-from utils.runs import EXIT_FAILED, EXIT_OK, EXIT_STOPPED, STATUS_BLOCKED, STATUS_STOPPED, RunSession, exit_code_of
+from utils.runs import AFTER_FINISH_CHOICES, EXIT_FAILED, EXIT_OK, EXIT_STOPPED, STATUS_BLOCKED, STATUS_STOPPED, RunSession, exit_code_of
 from utils.tasks import AVAILABLE_TASKS, CLI_ONLY_TASKS, HOST_TASKS, PAUSABLE_TASKS, UNSUPPORTED_TASK, task_is_supported
 
 
@@ -45,7 +46,7 @@ def runner(monkeypatch):
     source = Path(__file__).resolve().parents[2] / "main.py"
     tree = ast.parse(source.read_text(encoding="utf-8-sig"))
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                 and node.name in {"_game_connection", "run_main_actions", "run_sub_task", "run_sub_task_gui", "run_sub_task_update",
+                 and node.name in {"parse_args", "_game_connection", "run_main_actions", "run_sub_task", "run_sub_task_gui", "run_sub_task_update",
                                    "run_notify_action", "run_workflow_action", "main", "_run_action", "_report_invalid_connection"}]
     entrypoint = next(node for node in tree.body if isinstance(node, ast.If)
                       and isinstance(node.test, ast.Compare)
@@ -75,6 +76,7 @@ def runner(monkeypatch):
                  GameRecoveryError=task_steps.GameRecoveryError,
                  GameStartupUnavailable=GameStartupUnavailable,
                  CloudGamePaidTimeExhaustedError=CloudGamePaidTimeExhaustedError)
+    scope.update(argparse=argparse, AFTER_FINISH_CHOICES=AFTER_FINISH_CHOICES)
     scope.update(os=os, sys=sys, contextmanager=contextmanager, nullcontext=nullcontext,
                  pin_game_connection=pin_game_connection, time=SimpleNamespace(time=lambda: 0, sleep=MagicMock()))
     scope["EXCLUSIVE_ACTIONS"] = PAUSABLE_TASKS | {
@@ -86,6 +88,37 @@ def runner(monkeypatch):
         **scope,
         entrypoint=compile(ast.Module(body=[entrypoint], type_ignores=[]), str(source), "exec"),
     )
+
+
+@pytest.mark.parametrize("backend,step", [
+    ("adb", "resin"), ("playcover", "redemption"), ("local", "build_target"),
+    ("cloud", "fight"), ("cloud", "universe"),
+])
+def test_incompatible_step_retry_never_starts_game(runner, monkeypatch, backend, step):
+    from tasks.touch import rewards
+
+    runner.cfg.control_backend = backend
+    runner.cfg.ui_profile = "pc_1080" if backend == "cloud" else "touch_720"
+    runner.run_session.record = {"retry_step": step}
+    routine = MagicMock(return_value=True)
+    monkeypatch.setattr(rewards, "routine", routine)
+    assert runner.main(action="routine") is False
+    assert runner.run_session.note.call_args.kwargs["reason"] == "unsupported_backend"
+    runner.game.prepare_game_connection.assert_not_called()
+    runner.game.start.assert_not_called()
+    routine.assert_not_called()
+    runner.Daily.start.assert_not_called()
+
+
+@pytest.mark.parametrize("step", ["fight", "universe"])
+def test_visible_cloud_supports_desktop_step_retries_on_windows(runner, monkeypatch, step):
+    monkeypatch.setattr(sys, "platform", "win32")
+    runner.cfg.control_backend = "cloud"
+    runner.cfg.ui_profile = "pc_1080"
+    runner.cfg.browser_headless_enable = False
+    runner.run_session.record = {"retry_step": step}
+    assert runner.main(action="routine") is not False
+    runner.Daily.start.assert_called_once_with(only=step)
 
 
 @pytest.mark.parametrize("touch", [False, True])
@@ -258,10 +291,156 @@ def test_task_page_dispatch_keeps_routine_guard_and_scope(runner, monkeypatch, p
     monkeypatch.setattr(page_actions, "run_page", dispatch)
     assert (runner.main(action="routine") is not False) == allowed
     if allowed:
-        dispatch.assert_called_once_with(page, runner.cfg, touch=touch)
+        dispatch.assert_called_once_with(page, runner.cfg, touch=touch, retry_step=None)
     else:
         dispatch.assert_not_called()
     runner.Daily.routine.assert_not_called()
+
+
+@pytest.mark.parametrize("task,page,step", [
+    ("routine", "echo", "echo"), ("routine", "daily", "daily"), ("routine", "activity", "support"),
+    ("routine", "reward", "ember"), ("routine", "assets", "redemption"), ("main", "reward", "reward"),
+    ("routine", None, "reward_quest"), ("routine", "assets", "reward_quest"),
+])
+def test_page_retry_rejects_unrelated_steps_before_startup(runner, monkeypatch, task, page, step):
+    args = ["--page-task", page] if page else []
+    monkeypatch.setattr(sys, "argv", ["main.py", task, *args, "--retry-step", step])
+    with pytest.raises(SystemExit) as error:
+        runner.parse_args()
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize("page,step,backend,overrides,expected", [
+    ("reward", "redemption", "local", {}, "redemption"),
+    ("reward", "reward", "local", {"reward_mail_enable": True}, "reward"),
+    ("reward", "reward", "local", {"reward_mail_enable": False}, None),
+    ("reward", "reward_quest", "local", {}, "quest"),
+    ("reward", "reward_quest", "local", {"reward_quest_enable": False}, None),
+    ("reward", "reward_quest", "adb", {}, None),
+    ("reward", "reward", "adb", {}, "touch_reward"),
+    ("reward", "redemption", "adb", {}, "redemption"),
+    ("reward", "redemption", "playcover", {}, None),
+    ("reward", "reward", "playcover", {}, "touch_reward"),
+    ("reward", "redemption", "local", {"reward_redemption_code_enable": False}, None),
+    ("assets", "resin", "local", {}, "resin"),
+    ("assets", "ember", "local", {}, "ember"),
+    ("assets", "relic_cleanup", "local", {}, "relic_cleanup"),
+    ("assets", "lc3", "local", {}, None),
+    ("assets", "resin", "adb", {}, None),
+    ("assets", "resin", "local", {"asset_self_molding_resin_enable": False}, None),
+    ("assets", "relic_cleanup", "local", {"break_down_level_four_relicset": False}, None),
+])
+def test_page_retry_keeps_temporary_switch_and_only_runs_requested_step(
+        runner, monkeypatch, page, step, backend, overrides, expected):
+    from module.config.config import Config
+    from tasks import reward
+    from tasks.daily.ember_exchange import EmberExchange
+    from tasks.daily.redemption import Redemption
+    from tasks.daily.synthesis import Synthesis
+    from tasks.power.power import Power
+    from tasks.reward.quest import Quest
+    from tasks.touch import rewards
+    from utils import agent_skill, data_migration, runs
+
+    monkeypatch.setattr(data_migration, "initialize", MagicMock())
+    monkeypatch.setattr(agent_skill, "sync_installed_skills", MagicMock())
+    monkeypatch.setattr(sys, "argv", ["main.py", "routine", "--page-task", page, "--retry-step", step])
+    args = runner.parse_args()
+    record = {"run_id": runs.new_run_id(), "page_task": args.page_task, "retry_step": args.retry_step}
+    session = RunSession(record)
+    monkeypatch.setattr(session, "_save", MagicMock())
+    monkeypatch.setattr(runs, "_current_session", session)
+    cfg = Config.__new__(Config)
+    cfg.config = dict(control_backend=backend, after_finish="None", refresh_hour=4, reward_enable=False,
+                      reward_redemption_code_enable=True, reward_quest_enable=True, asset_manager_enable=False,
+                      asset_self_molding_resin_enable=True, asset_self_molding_resin_timestamp=0,
+                      asset_ember_special_pass_enable=True, asset_lc3_star_superimpose_enable=True,
+                      power_enable=True, break_down_level_four_relicset=True, weekly_relic_cleanup_timestamp=0)
+    cfg.config.update(overrides)
+    runner.main.__globals__.update(cfg=cfg, run_session=session)
+    calls = []
+    for key, owner, name in (
+        ("redemption", Redemption, "get"), ("reward", reward, "start"), ("touch_reward", rewards, "run"),
+        ("quest", Quest, "settle"), ("resin", Synthesis, "self_molding_resin"), ("ember", EmberExchange, "start"),
+        ("lc3", Synthesis, "lc3star_superimpose"), ("relic_cleanup", Power, "run_weekly_relic_cleanup"),
+    ):
+        monkeypatch.setattr(owner, name, lambda key=key: calls.append((key, cfg.reward_enable, cfg.asset_manager_enable)))
+
+    assert runner.main(action=args.task) is bool(expected)
+    assert calls == ([(expected, page == "reward", page == "assets")] if expected else [])
+    assert [(item["id"], item["status"]) for item in record.get("steps", [])] == ([(step, "success")] if expected else [])
+    assert not cfg.reward_enable and not cfg.asset_manager_enable
+    runner.Daily.start.assert_not_called()
+    runner.Daily.routine.assert_not_called()
+
+
+def test_reward_page_records_quest_failure_separately(runner, monkeypatch):
+    from module.config.config import Config
+    from tasks import reward
+    from tasks.page_actions import run_page
+    from tasks.reward.quest import Quest
+    from utils import runs
+
+    cfg = Config.__new__(Config)
+    cfg.config = dict(reward_enable=False, reward_redemption_code_enable=False, reward_quest_enable=True,
+                      reward_mail_enable=True)
+    session = RunSession({"run_id": runs.new_run_id()})
+    monkeypatch.setattr(session, "_save", MagicMock())
+    monkeypatch.setattr(runs, "_current_session", session)
+    monkeypatch.setattr(task_steps, "raise_if_cloud_floating_ball", MagicMock())
+    monkeypatch.setattr(reward, "start", MagicMock(return_value=True))
+    monkeypatch.setattr(Quest, "settle", MagicMock(return_value=False))
+
+    assert run_page("reward", cfg) is False
+    assert [(s["id"], s["status"]) for s in session.record["steps"]] == [
+        ("reward", "success"), ("reward_quest", "failed")]
+    assert run_page("reward", cfg, retry_step="reward_quest") is False
+    reward.start.assert_called_once_with()
+    assert Quest.settle.call_count == 2 and not cfg.reward_enable
+
+
+@pytest.mark.parametrize("dispatch,scan_failed,expected", [
+    (False, True, "failed"), (True, True, "partial"), (False, False, "success"),
+])
+def test_reward_page_counts_only_selected_regular_rewards(runner, monkeypatch, dispatch, scan_failed, expected):
+    from module.config.config import Config
+    from module.overview.run_data import history_entry
+    from tasks import reward
+    from tasks.page_actions import run_page
+    from tasks.reward import quest
+    from utils import runs
+
+    cfg = Config.__new__(Config)
+    cfg.config = dict(reward_enable=False, reward_redemption_code_enable=False, reward_quest_enable=True,
+                      reward_dispatch_enable=dispatch, reward_mail_enable=False, reward_assist_enable=False,
+                      reward_srpass_enable=False, reward_message_enable=False, reward_achievement_enable=False)
+    monkeypatch.setattr(reward, "cfg", cfg)
+    monkeypatch.setattr(quest, "cfg", cfg)
+    monkeypatch.setattr(reward.Dispatch, "start", MagicMock(return_value=True))
+    scan = MagicMock(return_value=(0, {}, 0))
+    if scan_failed:
+        scan.side_effect = RuntimeError("实训卡片识别失败")
+    monkeypatch.setattr(quest.Quest, "scan", scan)
+    monkeypatch.setattr(quest, "record_progress", MagicMock())
+    monkeypatch.setattr(quest, "claimable_milestones", MagicMock(return_value=[]))
+    monkeypatch.setattr(quest.screen, "change_to", MagicMock())
+    monkeypatch.setattr(task_steps, "raise_if_cloud_floating_ball", MagicMock())
+    session = RunSession(dict(run_id=runs.new_run_id(), task="routine", page_task="reward", started_at=runs._now_iso()))
+    monkeypatch.setattr(session, "_save", MagicMock())
+    monkeypatch.setattr(runs, "_current_session", session)
+
+    success = run_page("reward", cfg)
+    assert success is (not scan_failed)
+    scan.assert_called_once_with(True, read_tasks=False)
+    session.note(steps_finished=True)
+    session.finish(EXIT_OK if success else EXIT_FAILED)
+    entry = history_entry(session.run_id, session.record, {})
+    assert entry.status == expected
+    assert [(s.id, s.status) for s in entry.steps] == [
+        ("reward", "success" if dispatch else "skipped"), ("reward_quest", "failed" if scan_failed else "success"),
+    ]
+    assert reward.Dispatch.start.call_count == int(dispatch)
+    assert not cfg.reward_enable
 
 
 # PC 内置任务的入口及其处理函数。
@@ -504,7 +683,7 @@ def currency_wars_game(runner, monkeypatch):
     factory = MagicMock(side_effect=create_task)
     runner.main.__globals__["CurrencyWars"] = factory
     runner.game.stop.side_effect = lambda detect_loop, *, success=True: (
-        sys.exit(EXIT_OK if success else EXIT_FAILED) if detect_loop or not success else None
+        sys.exit(EXIT_OK) if detect_loop and success else None
     )
     monkeypatch.setattr(daily, "cfg", cfg)
     monkeypatch.setattr(daily, "CurrencyWars", factory)
@@ -1499,6 +1678,29 @@ def test_unfinished_full_run_never_applies_completion_action(runner, full_run_cl
     full_run_cleanup.controller.shutdown.assert_not_called()
 
 
+@pytest.mark.parametrize("fault", [None, "after_finish", "connection"])
+def test_mixed_full_run_requires_completed_cleanup_for_partial_result(runner, full_run_cleanup, fault):
+    from module.overview.history import read_record
+
+    runner.cfg.control_backend = "local"
+    runner.cfg.after_finish = "Exit"
+    full_run_cleanup.prepare.return_value = True
+    full_run_cleanup.training.return_value = False
+    if fault == "after_finish":
+        full_run_cleanup.controller.shutdown.side_effect = RuntimeError("退出游戏失败")
+    elif fault == "connection":
+        # 第一次在关游戏时恢复画质，第二次在退出 _game_connection 时清理。
+        runner.restore_temporary_graphics.side_effect = [None, RuntimeError("连接清理失败")]
+
+    record = run_currency_wars_cli(runner, "main")
+
+    assert (record["status"], record["exit_code"]) == ("failed", EXIT_FAILED)
+    assert record["steps_finished"] is (fault is None)
+    info = read_record(record["run_id"], dict(record, task="main", started_at="2026-11-15T12:00:00"))
+    assert {step.status for step in info.steps} >= {"success", "failed"}
+    assert info.status == ("partial" if fault is None else "failed")
+
+
 def test_completion_action_failure_is_not_reported_as_success(runner, full_run_cleanup):
     runner.cfg.after_finish = "Shutdown"
     full_run_cleanup.controller.shutdown.side_effect = None
@@ -1857,13 +2059,14 @@ def test_adb_full_run_uses_touch_routine(runner, monkeypatch, result):
     runner.cfg.control_backend = "adb"
     routine = MagicMock(return_value=result)
     monkeypatch.setattr(rewards, "routine", routine)
-    runner.game.stop.side_effect = SystemExit(EXIT_OK if result else EXIT_FAILED)
-    with pytest.raises(SystemExit) as raised:
-        runner.main(action="main")
-    assert raised.value.code == (EXIT_OK if result else EXIT_FAILED)
     if result:
+        runner.game.stop.side_effect = SystemExit(EXIT_OK)
+        with pytest.raises(SystemExit) as raised:
+            runner.main(action="main")
+        assert raised.value.code == EXIT_OK
         runner.game.stop.assert_called_once_with(True)
     else:
+        assert runner.main(action="main") is False
         runner.game.stop.assert_called_once_with(False, success=False)
     routine.assert_called_once_with(full_run=True)
     runner.Daily.start.assert_not_called()

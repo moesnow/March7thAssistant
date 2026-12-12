@@ -143,6 +143,18 @@ def effective_status(record) -> str:
     return status
 
 
+def record_stop_reason(run_id, cause):
+    """仅在子进程退出后补记停止来源。不能覆盖已完成、启动受阻或独立失败的结果。"""
+    record = load_run(run_id)
+    if not record or record.get("run_id") != run_id or effective_status(record) not in (STATUS_STOPPED, STATUS_ABORTED):
+        return
+    record["stop_reason"] = cause
+    try:
+        _atomic_write_json(run_file(run_id, ".json"), record)
+    except (OSError, ValueError) as exc:
+        logging.getLogger("March7thAssistant").warning("运行 %s 的停止原因未能写入：%s", run_id, exc)
+
+
 def list_run_ids() -> list:
     """全部运行编号，按时间升序。"""
     try:
@@ -691,7 +703,7 @@ class RunSession:
             self._save()
 
     def note(self, **fields):
-        """登记收尾时要写入的字段（status / error / reason / screenshot），以 finish 时为准。"""
+        """登记收尾时要写入的字段（status / error / reason / screenshot / steps_finished）。"""
         self._pending.update({key: value for key, value in fields.items() if value is not None})
 
     def error_log_handler(self) -> logging.Handler:
@@ -752,7 +764,11 @@ class RunSession:
         if self._finished:
             return
         self._finished = True
-        status, reason = _status_for_exit_code(exit_code)
+        if self.record.get("task") == "external":
+            # 外部程序的非零退出码没有助手的「未执行」「已停止」等特殊含义。
+            status, reason = (STATUS_SUCCESS if exit_code == EXIT_OK else STATUS_FAILED), None
+        else:
+            status, reason = _status_for_exit_code(exit_code)
         status = self._pending.get("status", status)
         error = self._pending.get("error")
         if error is None and status != STATUS_SUCCESS:
@@ -762,6 +778,8 @@ class RunSession:
             screenshot = self.record.get("screenshot")
         if not screenshot or screenshot != self.record.get("screenshot"):
             self.record.pop("screenshot_step", None)
+        if status == STATUS_FAILED and self.record.get("steps"):
+            self.record["steps_finished"] = self._pending.get("steps_finished", False)
         self.record.update({
             "phase": "finish",
             "detail": None,

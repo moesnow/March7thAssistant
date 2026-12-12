@@ -141,8 +141,8 @@ def parse_args():
 
     optional.add_argument("--data-dir", help="指定数据文件夹（直接使用，不迁移）")
     optional.add_argument("--data-session", help=argparse.SUPPRESS)
-    from module.overview.plan import STEPS
-    optional.add_argument('--retry-step', choices=sorted(STEPS.keys() - {'prepare'}), help=argparse.SUPPRESS)
+    from module.overview.plan import PAGE_RETRY_STEPS, STEPS, STEP_NAMES
+    optional.add_argument('--retry-step', choices=sorted(STEP_NAMES.keys() - {'prepare'}), help=argparse.SUPPRESS)
     optional.add_argument('--page-task', choices=('activity', 'reward', 'echo', 'assets', 'daily'), help=argparse.SUPPRESS)
     optional.add_argument('--startup-task', action='store_true', help=argparse.SUPPRESS)
     optional.add_argument('--scheduled', action='store_true', help=argparse.SUPPRESS)
@@ -151,8 +151,11 @@ def parse_args():
         parser.error("--account 需要有效的 UID 或名称")
     if args.account_timeout <= 0:
         parser.error("--account-timeout 必须大于零")
-    if args.page_task and (args.task != "routine" or args.workflow_name or args.retry_step):
-        parser.error("--page-task 只能单独与 routine 一起使用")
+    if args.page_task and (args.task != "routine" or args.workflow_name):
+        parser.error("--page-task 只能与 routine 一起使用")
+    allowed_steps = PAGE_RETRY_STEPS.get(args.page_task, ()) if args.page_task else STEPS
+    if args.retry_step and args.retry_step not in allowed_steps:
+        parser.error("--retry-step 必须是当前任务支持重试的步骤")
     if args.retry_step and (args.task != "routine" or args.workflow_name):
         parser.error("--retry-step 只能与 routine 一起使用")
     from utils import paths
@@ -493,7 +496,7 @@ EXCLUSIVE_ACTIONS = PAUSABLE_TASKS | {
 def _force_stop():
     """收到停止指令后任务迟迟走不到卡点（例如长时间等待）：写入结果后强制结束进程。"""
     log.error(f"任务未能在 {STOP_GRACE_SECONDS} 秒内停在安全位置，强制结束进程")
-    run_session.note(status=STATUS_STOPPED, error="已按停止指令强制结束")
+    run_session.note(status=STATUS_STOPPED, reason="forced_stop", error="已按停止指令强制结束")
     restore_temporary_graphics(final=True, blocking=False)
     run_session.finish(EXIT_STOPPED)
     os._exit(EXIT_STOPPED)
@@ -783,8 +786,16 @@ def run_workflow_action(workflow_name: str, workflow_step_path=None):
 
 def main(action=None, no_run_immediately=False, workflow_name=None, workflow_step_path=None):
     task_id = "workflow" if workflow_name else action or "main"
-    if not task_is_supported(task_id, cfg):
-        title = workflow_name or tr((AVAILABLE_TASKS | CLI_ONLY_TASKS).get(task_id, task_id))
+    supported = task_is_supported(task_id, cfg)
+    step = run_session.record.get("retry_step") if task_id == "routine" else None
+    step_name = None
+    if isinstance(step, str):
+        # 设备可能在用户发起重试后改变。连接游戏前再校验一次具体步骤。
+        from module.overview.plan import STEP_NAMES, retry_step_supported
+        supported = supported and retry_step_supported(step, cfg)
+        step_name = STEP_NAMES.get(step)
+    if not supported:
+        title = workflow_name or tr(step_name or (AVAILABLE_TASKS | CLI_ONLY_TASKS).get(task_id, task_id))
         message = f"{tr(UNSUPPORTED_TASK)}（{title}）"
         run_session.note(status="blocked", reason="unsupported_backend", error=message)
         log.warning(message)
@@ -857,14 +868,14 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
     # 子任务
     elif action in ["routine", "daily", "power", "currencywars", "currencywarsloop", "currencywarstemp", "divergent", "divergentloop", "divergenttemp", "unknowable", "unknowabletemp", "fight", "universe", "forgottenhall", "purefiction", "apocalyptic", "redemption", "screen_test", "character_export"]:
         page_task = run_session.record.get("page_task")
+        retry_step = run_session.record.get("retry_step")
         if action == "routine" and isinstance(page_task, str):
             from tasks.page_actions import run_page
             from module.task_catalog import BY_ID
             if touch and not BY_ID[page_task].touch:
                 log.warning("触屏模式不支持此项任务")
                 return False
-            return run_sub_task(action, task_override=lambda: run_page(page_task, cfg, touch=touch))
-        retry_step = run_session.record.get("retry_step")
+            return run_sub_task(action, task_override=lambda: run_page(page_task, cfg, touch=touch, retry_step=retry_step))
         if action == "routine" and isinstance(retry_step, str):
             if touch:
                 from tasks.touch import rewards
@@ -957,6 +968,8 @@ if __name__ == "__main__":
             else:
                 result = main(no_run_immediately=args.no_run_immediately)
             if result is False:
+                # 任务链正常返回失败。异常退出也会返回 1，不能只靠退出码判断是否部分完成。
+                run_session.note(steps_finished=True)
                 sys.exit(1)
         except KeyboardInterrupt:
             release_input(close=True)
