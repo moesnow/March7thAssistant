@@ -511,13 +511,14 @@ def test_mascot_can_cover_controls_and_be_dragged_back(page, qtbot, monkeypatch,
 
         art = drag_to(center)
         assert art.contains(center) and card.childAt(center) is mascot
-        # 控件的空白边距不拦截按钮，盖住的部分仍能重新抓起。
-        edge = button.mapTo(card, QPoint(button.width() - 6, button.height() // 2))
-        assert mascot.geometry().contains(edge) and card.childAt(edge) is button
         if theme == "evernight":
-            # WebP 中伞下的空白处含有极淡像素，不能把露出的按钮也挡住。
-            gap = button.mapTo(card, QPoint(button.width() - 14, 7))
-            assert art.contains(gap) and card.childAt(gap) is button
+            # 伞下空白处有极淡的 WebP 像素，按插画比例取样，避免受按钮字体影响。
+            gap = art.topLeft() + QPoint(round(art.width() * .86), round(art.height() * .68))
+            assert card.childAt(gap) is not mascot
+        # 再抓起人偶，把控件的空白边距移到同一点，按钮应能重新接收点击。
+        art = drag_to(center + QPoint(art.width() // 2 + 6, 0))
+        assert mascot.geometry().contains(center) and not art.contains(center)
+        assert card.childAt(center) is button
         art = drag_to(QPoint(-100, -100))
         assert art.bottomLeft() == card.rect().bottomLeft()
         page.resize(780, 740)
