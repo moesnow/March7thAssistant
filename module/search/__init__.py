@@ -143,7 +143,7 @@ def current_value(item, config):
         return tr("已设置") if any(config.get_value(k) for k in item.keys if item.key_scope(k) == Scope.SECRET) else tr("未设置")
     if key == "control_backend":
         value = configured_backend(config)
-        if value not in ("local", "cloud", "adb"):
+        if value not in ("local", "cloud", "adb", "playcover"):
             return tr("暂时无法读取")
     if item.role == "state" and key.endswith("_done_at"):
         try:

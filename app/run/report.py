@@ -87,7 +87,7 @@ def environment_text(environment):
         scale = display.get("scale_percent")
         parts.append(str(display["screen"]).replace("x", "×") + (f" {scale}%" if scale else ""))
     mode = game.get("run_mode")
-    modes = {"local": tr("本地客户端"), "cloud": tr("云·星穹铁道"), "adb": tr("安卓设备")}
+    modes = {"local": tr("本地客户端"), "cloud": tr("云·星穹铁道"), "adb": tr("安卓设备"), "playcover": tr("PlayCover")}
     clients = {"cn": tr("官服"), "global": tr("国际服"), "bilibili": tr("B 服"), "cloud": tr("云·星穹铁道")}
     if mode in modes:
         parts.append(modes[mode])

@@ -114,12 +114,13 @@ def _edit_lock(config):
 
 def available_actions(config):
     from module.config.platform import InvalidGameConnection, get_control_backend
+    from module.connection_values import is_touch_device
     from utils.tasks import supported_tasks
     try:
         tasks = supported_tasks(config)
         if "fight" in tasks:
             tasks.update(HOME_EXTRA_TASKS)
-        if get_control_backend(config) != "adb":
+        if not is_touch_device(get_control_backend(config)):
             tasks["autoplot"] = TOOLS["autoplot"]
     except InvalidGameConnection:
         tasks = {}

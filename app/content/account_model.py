@@ -291,7 +291,8 @@ class AccountModel(QObject):
             if a.status.kind in ("failed", "partial"):
                 return a.color, a.name, a.status.text, "error" if a.status.kind == "failed" else "warning"
         elif backend != "local":
-            return 0, tr("开拓者"), tr("云·星穹铁道") if backend == "cloud" else tr("安卓设备"), ""
+            from app.content.backend import names
+            return 0, tr("开拓者"), names().get(backend, backend), ""
         else:
             a = self._logged
         if not a:

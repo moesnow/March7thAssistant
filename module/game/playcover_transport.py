@@ -26,8 +26,9 @@ _HANDSHAKE = b"MAA\x00"
 _HANDSHAKE_REPLY = b"OKAY"
 _MAX_BUNDLE_BYTES = 1024
 _MAX_SIDE = 8192
-_SETTINGS_DIR = Path("~/Library/Containers/io.playcover.PlayCover/App Settings")
-_APPS_DIR = Path("~/Library/Containers/io.playcover.PlayCover/Applications")
+_CONTAINER_DIR = Path("~/Library/Containers/io.playcover.PlayCover")
+_SETTINGS_DIR = _CONTAINER_DIR / "App Settings"
+_APPS_DIR = _CONTAINER_DIR / "Applications"
 
 
 class PlayCoverError(AdbError):
@@ -44,9 +45,18 @@ def installed_game_bundles(apps_dir=_APPS_DIR):
     return tuple(bundle for bundle in GAME_BUNDLES if (root / f"{bundle}.app").is_dir())
 
 
+def supported_platform():
+    return sys.platform == "darwin" and platform.machine() == "arm64"
+
+
 def ensure_supported_platform():
-    if sys.platform != "darwin" or platform.machine() != "arm64":
+    if not supported_platform():
         raise PlayCoverError("platform_unsupported", tr("PlayCover 运行方式仅支持 Apple Silicon 芯片的 Mac"))
+
+
+def playcover_installed(container_dir=_CONTAINER_DIR):
+    """PlayCover 首次运行后会建立自己的沙盒目录，已安装的游戏和游戏设置都在里面。"""
+    return Path(container_dir).expanduser().is_dir()
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import sys
 
-from module.connection_values import configured_backend, configured_profile
+from module.connection_values import configured_backend, configured_profile, is_touch_device
 from module.content_pages import PAGE_BY_ID
 from module.game_clients import find_game_client
 from tasks.weekly.currency_wars_strategy import STRATEGY_NAMES
@@ -34,11 +34,11 @@ class Visibility:
     def read(cls, config, platform=None):
         windows = (platform or sys.platform) == "win32"
         backend, profile = configured_backend(config), configured_profile(config)
-        invalid_backend = backend not in ("cloud", "adb", "local")
+        invalid_backend = backend not in ("cloud", "adb", "local", "playcover")
         if invalid_backend:
             backend = "local" if windows else "cloud"
         invalid_profile = profile not in ("pc_1080", "touch_720")
-        touch = backend == "adb" if invalid_profile else profile == "touch_720"
+        touch = is_touch_device(backend) if invalid_profile else profile == "touch_720"
         client = find_game_client(config.get_value("adb_game_client"))
         return cls(backend, touch, windows, invalid_backend or invalid_profile,
                    config.get_value("currencywars_strategy") in tuple(STRATEGY_NAMES), in_desktop_twin(),
@@ -68,7 +68,7 @@ class Visibility:
             return self.windows
         if self.touch and item.id in TOUCH_HIDDEN:
             return False
-        if self.touch and item.id in BUILD_TARGET_SETTINGS and self.backend != "adb":
+        if self.touch and item.id in BUILD_TARGET_SETTINGS and not is_touch_device(self.backend):
             return False
         if self.touch and item.id == "reward_redemption_code_enable" and self.backend != "adb":
             return False
@@ -83,13 +83,13 @@ class Visibility:
         if key == "desktop_twin":
             return not self.twin
         if key == "autoplot":
-            return self.backend != "adb" and not self.invalid
+            return not is_touch_device(self.backend) and not self.invalid
         if key in ("unlock_fps", "cloud_touch"):
-            return self.backend != "adb"
+            return not is_touch_device(self.backend)
         if key == "redemption":
             return self.backend == "adb" or not self.touch
         if key == "character_export":
-            return not self.touch and self.backend != "adb"
+            return not self.touch and not is_touch_device(self.backend)
         if key == "screen_test":
             return not (self.touch and self.backend == "cloud")
         return True

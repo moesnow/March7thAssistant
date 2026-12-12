@@ -1715,6 +1715,18 @@ class MainWindow(FluentWindow):
                 parent=self
             )
             return
+        if connection.control_backend == "playcover":
+            # 任务进程会自己连接游戏，界面进程不占用 MaaTools 连接。
+            InfoBar.info(
+                title=tr('PlayCover 不需要单独启动游戏'),
+                content=tr('运行任务时会自动在后台启动游戏，也可以直接在 PlayCover 中打开'),
+                orient=Qt.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP,
+                duration=5000,
+                parent=self
+            )
+            return
         start_game_button = self.navigationInterface.widget('startGameButton')
         if start_game_button:
             start_game_button.setEnabled(False)

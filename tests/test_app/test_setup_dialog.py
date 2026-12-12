@@ -32,11 +32,11 @@ LEFT = Qt.MouseButton.LeftButton
 class FakeSetupModel(setup.SetupModel):
     """固定设备、游戏和定时数据，任务名及选项仍取当前语言的实际目录。"""
 
-    def __init__(self, window, mode="local", first=True, windows=True):
+    def __init__(self, window, mode="local", first=True, windows=True, platform="win32"):
         QObject.__init__(self, window)
         self.window = window
         self.config = cfg
-        self.mode, self._first, self.windows = mode, first, windows
+        self.mode, self._first, self.windows, self.platform = mode, first, windows, platform
         self.enabled = tasks.preset_tasks("recommended", self._available())
         self.selected = ("侵蚀隧洞", "睿治之径")
         self._game = self._cloud_before = None
@@ -47,7 +47,8 @@ class FakeSetupModel(setup.SetupModel):
         self.calls = []
 
     def backends(self):
-        return tuple(replace(o, available=self.windows) if o.value == "local" else o for o in options())
+        # 默认按 Windows 的三张卡片布局测试；windows=False 时本地客户端置灰，相当于 Linux。
+        return tuple(replace(o, available=self.windows) if o.value == "local" else o for o in options(self.platform))
 
     def backend(self):
         return self.mode
@@ -147,8 +148,8 @@ def panel(qtbot, isolated_layout, monkeypatch, tmp_path):
     monkeypatch.setattr(cfg, "config", deepcopy(cfg._account_defaults))
     monkeypatch.setattr(cfg, "config_path", str(tmp_path / "config.yaml"))
 
-    def make(mode="local", first=True, windows=True):
-        model = FakeSetupModel(window, mode, first, windows)
+    def make(mode="local", first=True, windows=True, platform="win32"):
+        model = FakeSetupModel(window, mode, first, windows, platform)
         dialog = SetupDialog(model, window)
         dialog.open()
         QApplication.processEvents()
@@ -538,3 +539,39 @@ def test_real_window_releases_overlay_only_after_device_query(window, qtbot, mon
     finally:
         release.set()
     qtbot.waitUntil(lambda: not shiboken6.isValid(dialog), timeout=3000)
+
+
+@pytest.mark.parametrize("apple", [True, False])
+def test_mac_wizard_offers_playcover_without_choosing_it(panel, qtbot, monkeypatch, apple):
+    from app.tools.adb_service import PASS, CheckResult
+    monkeypatch.setattr("app.content.backend.supported_platform", lambda: apple)
+    checks = []
+    monkeypatch.setattr("app.tools.playcover_service.run_environment_checks",
+                        lambda report: checks.append(report(CheckResult("chip", PASS, "Apple Silicon"))))
+    model, dialog = panel("local", windows=False, platform="darwin")
+    step = dialog.currentStep()
+    assert list(step.cards) == ["playcover", "cloud", "adb"]
+    # 配置里的本地客户端在 Mac 上不能用，默认选云游戏，不替用户选实验性的 PlayCover。
+    assert step.value() == "cloud" and step.cards["playcover"].option.available is apple
+    click(qtbot, step.cards["playcover"])
+    if not apple:
+        assert step.value() == "cloud" and "Apple Silicon" in step.cards["playcover"].toolTip()
+        return
+    assert step.value() == "playcover"
+    click(qtbot, dialog.nextButton)
+    assert model.calls[-1] == ("backend", "playcover")
+    game = dialog.currentStep()
+    assert game.titleLabel.text() == tr("准备 PlayCover")
+    card = game.page().environmentCard
+    # 第一次进入这一步时自动检查一次。
+    qtbot.waitUntil(lambda: card.checkButton.text() == tr("重新检查"), timeout=5000)
+    assert len(checks) == 1 and card.results["chip"].status == PASS
+    click(qtbot, dialog.nextButton)
+    assert dialog.currentStep() is not game and len(checks) == 1
+
+
+def test_run_mode_summary_names_backends_hidden_on_this_platform():
+    model = SimpleNamespace(backend=lambda: "local")
+    assert setup.SetupModel.step_text(model, "run_mode") == (tr("本地客户端"), "success")
+    model = SimpleNamespace(backend=lambda: "playcover")
+    assert setup.SetupModel.step_text(model, "run_mode") == ("PlayCover", "success")

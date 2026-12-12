@@ -13,6 +13,7 @@ from app.components.notice_bar import InfoBar
 import tasks.tool as tool
 from app.tools.adb_service import display_connection
 from module.config import cfg
+from module.connection_values import is_touch_device
 from module.localization import tr
 from module.logger import log
 from tasks.base.tasks import start_task
@@ -282,7 +283,7 @@ class ToolsInterface(ScrollArea):
     def __onGameScreenshotCardClicked(self):
         """从总览的快捷启动打开时，先选择来源：游戏窗口或本地图片。"""
         connection = display_connection(cfg)
-        if connection.error or connection.control_backend == "adb":
+        if connection.error or is_touch_device(connection.control_backend):
             self.__openScreenshotFile()
             return
 
@@ -379,13 +380,14 @@ class ToolsInterface(ScrollArea):
 
     def refreshBackendTasks(self, *, connection_changed=False):
         connection = display_connection(cfg)
-        adb = connection.control_backend == "adb"
+        # 触屏设备的画面在任务进程里取得，界面进程只能看本地图片；自动对话、解锁帧率等只适用于 PC 版。
+        touch_device = is_touch_device(connection.control_backend)
         was_hidden = self.automaticPlotCard.isHidden()
         for card in (self.unlockfpsCard, self.cloudTouchCard):
-            card.setVisible(not adb)
-        can_run_plot = not adb and connection.error is None
+            card.setVisible(not touch_device)
+        can_run_plot = not touch_device and connection.error is None
         self.automaticPlotCard.setVisible(can_run_plot)
-        self.gameScreenshotCard.setFileOnly(bool(connection.error or adb))
+        self.gameScreenshotCard.setFileOnly(bool(connection.error or touch_device))
         if not can_run_plot:
             tool.stop_plot()
         elif (sys.platform == "win32" and (was_hidden or connection_changed) and not self._desktop_twin_hosting

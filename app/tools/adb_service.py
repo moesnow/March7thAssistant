@@ -14,6 +14,7 @@ import requests
 
 from module.config import cfg
 from module.config.platform import get_control_backend, get_ui_profile
+from module.connection_values import is_touch_device
 from module.game.adb import AdbGameController
 from module.game.adb_transport import (
     RESOLUTION, Adb, AdbError, check_adb_environment, find_managed_adb, get_adb_game_client, list_adb_devices,
@@ -121,7 +122,7 @@ def display_connection(config=None):
     try:
         profile = get_ui_profile(config).name
     except ValueError as exc:
-        profile = "touch_720" if backend == "adb" else "pc_1080"
+        profile = "touch_720" if is_touch_device(backend) else "pc_1080"
         error = error or str(exc)
     return SimpleNamespace(control_backend=backend, ui_profile=profile, error=error)
 
@@ -134,11 +135,11 @@ def backend_changes(backend, config=None):
     """切换设备后端要写入的配置。
 
     本地和云游戏沿用旧开关 `cloud_game_enable`，`control_backend` 留空，
-    没用过 ADB 的配置文件因此保持原样。ADB 需要显式后端和触屏形态。
+    没用过触屏设备的配置文件因此保持原样。ADB 和 PlayCover 需要显式后端和触屏形态。
     """
     config = cfg if config is None else config
-    if backend == "adb":
-        return {"control_backend": "adb", "ui_profile": "touch_720"}
+    if is_touch_device(backend):
+        return {"control_backend": backend, "ui_profile": "touch_720"}
     changes = {}
     cloud = backend == "cloud"
     if config.get_value("control_backend") is not None:
@@ -148,7 +149,7 @@ def backend_changes(backend, config=None):
         changes["cloud_game_enable"] = cloud
     profile = config.get_value("ui_profile")
     if profile not in (None, "pc_1080", "touch_720") or (
-            current_backend(config) == "adb" and profile == "touch_720"):
+            is_touch_device(current_backend(config)) and profile == "touch_720"):
         changes["ui_profile"] = "pc_1080"
     return changes
 

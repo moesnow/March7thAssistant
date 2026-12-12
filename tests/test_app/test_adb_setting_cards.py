@@ -38,7 +38,8 @@ def test_chooser_updates_from_existing_cloud_config(settings_page):
     interface, config, path = settings_page
     config.set_values({"cloud_game_enable": True})
     chooser = interface.pages["run_mode"].chooser
-    assert list(chooser.cards) == ["local", "cloud", "adb"]
+    # macOS 上 PlayCover 占用本地客户端的位置，始终是三张卡片。
+    assert list(chooser.cards) == ["playcover" if sys.platform == "darwin" else "local", "cloud", "adb"]
     assert chooser.cards["cloud"].isSelected()
     before = path.read_bytes()
     chooser.refresh()
@@ -484,8 +485,15 @@ def test_settings_page_has_single_connection_tab(settings_page):
     interface, config, path = settings_page
     page = interface.pages["run_mode"]
     assert interface.categoryList.items["run_mode"].text() == "运行方式"
-    assert set(page.chooser.cards) == {"adb", "cloud", "local"}
-    assert page.chooser.cards["local"].isSelected()
+    if sys.platform == "darwin":
+        # 配置仍是本地客户端：macOS 不显示这张卡片，提示用户重新选择。
+        assert set(page.chooser.cards) == {"adb", "cloud", "playcover"}
+        assert not any(card.isSelected() for card in page.chooser.cards.values())
+        assert "本地客户端" in page.chooser.errorLabel.text() and not page.chooser.errorLabel.isHidden()
+    else:
+        assert set(page.chooser.cards) == {"adb", "cloud", "local"}
+        assert page.chooser.cards["local"].isSelected()
+        assert page.chooser.errorLabel.isHidden()
     assert page.views["adb"].isAncestorOf(page.host.adbDeviceCard)
     assert not page.host.adbAdvancedCard.isExpand
     # 打开页面不改动没用过 ADB 的配置。
@@ -594,7 +602,7 @@ def test_backend_change_is_blocked_while_task_runs(settings_page):
     interface.window_.runController.isTaskRunning = lambda: True
     page = interface.pages["run_mode"]
     page.chooser.cards["adb"].clicked.emit("adb")
-    assert page.chooser.cards["local"].isSelected()
+    assert not page.chooser.cards["adb"].isSelected()
     assert saved(path)["control_backend"] is None
     page.host.adbEnvironmentCard.checkButton.click()
     assert not page.host.adbEnvironmentCard.isBusy()

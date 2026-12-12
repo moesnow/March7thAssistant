@@ -14,10 +14,11 @@ from .style import solid
 from .common import border_color, icon_of, is_evernight, secondary, surface_color
 
 TAGS = {"local": ("仅 Windows", "可后台"), "cloud": ("Windows / macOS / Linux", "无窗口"),
-        "adb": ("ADB", "部分任务")}
+        "adb": ("ADB", "部分任务"), "playcover": ("实验性", "仅 Apple Silicon")}
 DETAILS = {"local": "在这台电脑上运行 PC 版游戏，支持全部任务。",
            "cloud": "在浏览器中运行云游戏，可以无窗口运行，也能用 Docker 部署。",
-           "adb": "通过 ADB 连接手机或模拟器，支持清体力、每日实训、领奖和历战余响。"}
+           "adb": "通过 ADB 连接手机或模拟器，支持清体力、每日实训、领奖和历战余响。",
+           "playcover": "通过 PlayCover 在 Mac 上运行 iOS 版游戏，支持清体力、每日实训、领奖和历战余响。"}
 CONNECTION_KEYS = {"control_backend", "cloud_game_enable", "ui_profile"}
 
 
@@ -64,7 +65,7 @@ class ChoiceCard(QWidget):
             effect.setOpacity(0.5)
             self.setGraphicsEffect(effect)
             self.setCursor(Qt.CursorShape.ArrowCursor)
-            self.setToolTip(tr("当前系统不支持这种运行方式"))
+            self.setToolTip(option.unavailable_reason or tr("当前系统不支持这种运行方式"))
 
     def setSelected(self, selected):
         self._selected = bool(selected)
@@ -155,10 +156,16 @@ class RunModeChooser(QWidget):
         connection = backend.current()
         for value, card in self.cards.items():
             card.setSelected(value == connection.control_backend and not connection.error)
-        self.errorLabel.setVisible(bool(connection.error))
+        # macOS 不显示「本地客户端」，沿用旧配置的用户要看到原因，而不是三张卡片都没选中。
+        hidden = not connection.error and connection.control_backend not in self.cards
+        self.errorLabel.setVisible(bool(connection.error) or hidden)
         if connection.error:
             self._themeChanged()
             self.errorLabel.setText(tr("当前配置无法识别：{error}。请重新选择运行方式。").format(error=connection.error))
+        elif hidden:
+            self._themeChanged()
+            name = backend.names().get(connection.control_backend, connection.control_backend)
+            self.errorLabel.setText(tr("这台电脑不能使用「{name}」运行方式，请重新选择。").format(name=name))
 
     def _choose(self, value):
         try:

@@ -225,6 +225,13 @@ def _game_client(config, backend):
         return client if client in ("cn", "global", "bilibili", "cloud") else "unknown"
     if backend == "cloud":
         return "cloud"
+    if backend == "playcover":
+        try:
+            from module.game.playcover import resolve_game_bundle
+            bundle = resolve_game_bundle()
+        except Exception:
+            return "unknown"
+        return {"com.miHoYo.hkrpg": "cn", "com.HoYoverse.hkrpgoversea": "global"}.get(bundle, "unknown")
     if backend != "local":
         return "unknown"
     game_path = getattr(config, "game_path", None)

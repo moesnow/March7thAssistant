@@ -116,7 +116,10 @@ def test_unsupported_entries_survive_filter_and_restore():
     menu, = sc.display_shortcuts(cfg)
     assert menu.id == "menu" and [child.id for child in menu.menu] == ["routine"]
     assert tuple(editor.items) == sc.load_shortcuts(cfg)
-    cfg.control_backend = "local"
+    cfg.control_backend, cfg.ui_profile = "playcover", "touch_720"
+    menu, = sc.display_shortcuts(cfg)  # 自动对话只适用于 PC 版，PlayCover 与 ADB 一样不显示
+    assert [child.id for child in menu.menu] == ["routine"]
+    cfg.control_backend, cfg.ui_profile = "local", "pc_1080"
     assert len(sc.display_shortcuts(cfg)) == len(editor.items)
 
 

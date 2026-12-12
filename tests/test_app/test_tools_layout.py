@@ -57,6 +57,7 @@ def test_grid_packs_all_visibility_combinations(toolbox):
     ("local", "pc_1080", None, "11111111"),
     ("cloud", "pc_1080", None, "11111111"),
     ("adb", "touch_720", None, "00011101"),
+    ("playcover", "touch_720", None, "00011001"),  # 与 ADB 相同，但没有兑换码
     ("cloud", "touch_720", None, "11110001"),
     ("local", "pc_1080", "invalid", "01111111"),
 ])
@@ -71,7 +72,7 @@ def test_backend_cards_and_groups(toolbox, backend, profile, error, visible):
     assert [not c.isHidden() for _, cards, _ in groups for c in cards] == [c == "1" for c in visible]
     assert [not label.isHidden() for label, cards, _ in groups] == [any(not c.isHidden() for c in cards)
                                                                     for _, cards, _ in groups]
-    assert page.gameScreenshotCard.button.isHidden() == (backend == "adb" or bool(error))
+    assert page.gameScreenshotCard.button.isHidden() == (backend in ("adb", "playcover") or bool(error))
     visibility = Visibility(backend=backend, touch=profile == "touch_720", windows=True,
                             invalid=bool(error), known_strategy=True, twin=False)
     for item in TOOLS:

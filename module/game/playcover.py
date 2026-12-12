@@ -37,6 +37,53 @@ _WINDOW_CHECK_INTERVAL = 2.0
 _STOP_WAIT_SECONDS = 10.0
 
 
+def resolve_game_bundle():
+    """自动判断要操作的星铁客户端：优先用正在运行的，否则用 PlayCover 中唯一安装的那个。"""
+    running = [bundle for bundle in GAME_BUNDLES if find_game_pid(bundle) is not None]
+    if len(running) == 1:
+        return running[0]
+    installed = installed_game_bundles()
+    if not running and len(installed) == 1:
+        return installed[0]
+    if not running and not installed:
+        raise PlayCoverError("game_not_installed", tr("PlayCover 中没有安装星穹铁道，请先在 PlayCover 中安装并运行一次游戏"))
+    raise PlayCoverError("game_ambiguous", tr(
+        "PlayCover 中同时安装了国服和国际服的星穹铁道，无法判断要运行哪一个。请先只打开要运行的那一个，再启动小助手"
+    ))
+
+
+def game_port(bundle_id):
+    """PlayCover 为该游戏保存的 MaaTools 端口。读不到设置时按默认端口连接。"""
+    settings = read_game_settings(bundle_id)
+    if settings is not None and not settings.maa_tools:
+        raise PlayCoverError("maatools_disabled", tr(
+            "PlayCover 中没有为星穹铁道开启 MaaTools。请在 PlayCover 中打开游戏设置，开启 MaaTools 后重新启动游戏"
+        ))
+    return settings.port if settings is not None else DEFAULT_PORT
+
+
+def open_game_client(port, bundle_id, *, deadline):
+    """连接 MaaTools 并确认端口上是这个游戏、画面是 16:9。返回 (client, (width, height), version)。"""
+    client = MaaToolsClient(port, timeout=_CONNECT_TIMEOUT)
+    try:
+        client.connect(deadline=deadline)
+        running = client.bundle_id(deadline=deadline)
+        if running != bundle_id:
+            raise PlayCoverError("bundle_mismatch", tr(
+                "MaaTools 端口 {port} 上运行的是 {running}，不是星穹铁道（{bundle}）。请先关闭该应用，或在 PlayCover 中为它设置其他 MaaTools 端口"
+            ).format(port=port, running=running or "?", bundle=bundle_id))
+        width, height = client.size(deadline=deadline)
+        if width * 9 != height * 16:
+            raise PlayCoverError("resolution", tr(
+                "PlayCover 中的游戏分辨率为 {width}×{height}，需要 16:9。请在 PlayCover 的游戏设置中选择 1280×720 后重启游戏"
+            ).format(width=width, height=height))
+        version = client.version(deadline=deadline)
+    except BaseException:
+        client.close()
+        raise
+    return client, (width, height), version
+
+
 class PlayCoverGameController(GameControllerBase):
     def __init__(self, cfg, logger=None):
         super().__init__(logger=logger)
@@ -57,52 +104,13 @@ class PlayCoverGameController(GameControllerBase):
         self._still_since = None
         self._next_window_check = 0.0
 
-    @staticmethod
-    def _resolve_bundle():
-        """自动判断要操作的星铁客户端：优先用正在运行的，否则用 PlayCover 中唯一安装的那个。"""
-        running = [bundle for bundle in GAME_BUNDLES if find_game_pid(bundle) is not None]
-        if len(running) == 1:
-            return running[0]
-        installed = installed_game_bundles()
-        if not running and len(installed) == 1:
-            return installed[0]
-        if not running and not installed:
-            raise PlayCoverError("game_not_installed", tr("PlayCover 中没有安装星穹铁道，请先在 PlayCover 中安装并运行一次游戏"))
-        raise PlayCoverError("game_ambiguous", tr(
-            "PlayCover 中同时安装了国服和国际服的星穹铁道，无法判断要运行哪一个。请先只打开要运行的那一个，再启动小助手"
-        ))
-
     def _connect(self, port, bundle_id, *, deadline=None):
-        client = MaaToolsClient(port, timeout=_CONNECT_TIMEOUT)
         deadline = time.monotonic() + _CONNECT_TIMEOUT if deadline is None else deadline
-        client.connect(deadline=deadline)
-        try:
-            running = client.bundle_id(deadline=deadline)
-            if running != bundle_id:
-                raise PlayCoverError("bundle_mismatch", tr(
-                    "MaaTools 端口 {port} 上运行的是 {running}，不是星穹铁道（{bundle}）。请先关闭该应用，或在 PlayCover 中为它设置其他 MaaTools 端口"
-                ).format(port=port, running=running or "?", bundle=bundle_id))
-            width, height = client.size(deadline=deadline)
-            if width * 9 != height * 16:
-                raise PlayCoverError("resolution", tr(
-                    "PlayCover 中的游戏分辨率为 {width}×{height}，需要 16:9。请在 PlayCover 的游戏设置中选择 1280×720 后重启游戏"
-                ).format(width=width, height=height))
-            version = client.version(deadline=deadline)
-        except BaseException:
-            client.close()
-            raise
+        client, (width, height), version = open_game_client(port, bundle_id, deadline=deadline)
         if (width, height) != RESOLUTION:
             self.log_warning(f"PlayCover 游戏分辨率为 {width}×{height}，截图会缩放到 1280×720，建议在 PlayCover 中设为 1280×720")
         self.log_debug(f"MaaTools 已连接：协议版本 {version}，端口 {port}，{bundle_id} {width}×{height}")
         return client, (width, height)
-
-    def _settings(self, bundle_id):
-        settings = read_game_settings(bundle_id)
-        if settings is not None and not settings.maa_tools:
-            raise PlayCoverError("maatools_disabled", tr(
-                "PlayCover 中没有为星穹铁道开启 MaaTools。请在 PlayCover 中打开游戏设置，开启 MaaTools 后重新启动游戏"
-            ))
-        return settings.port if settings is not None else DEFAULT_PORT
 
     def _validate_profile(self):
         if get_ui_profile(self.cfg).name != "touch_720":
@@ -115,8 +123,8 @@ class PlayCoverGameController(GameControllerBase):
             self._validate_profile()
             if self._client is not None and self._client.connected:
                 return True
-            bundle_id = self._resolve_bundle()
-            port = self._settings(bundle_id)
+            bundle_id = resolve_game_bundle()
+            port = game_port(bundle_id)
             if deadline is None:
                 deadline = time.monotonic() + max(60.0, float(getattr(self.cfg, "start_game_timeout", 10)) * 60)
             launched = False
@@ -173,7 +181,7 @@ class PlayCoverGameController(GameControllerBase):
         # 时限内没有完成的重连抛出 timeout，由调用方决定稍后重试还是按未送达处理。
         bundle_id = self._bundle_id
         try:
-            self._client, self._size = self._connect(self._settings(bundle_id), bundle_id, deadline=deadline)
+            self._client, self._size = self._connect(game_port(bundle_id), bundle_id, deadline=deadline)
         except PlayCoverError as error:
             if error.code in {"not_listening", "handshake"}:
                 raise PlayCoverError("disconnected", tr(
