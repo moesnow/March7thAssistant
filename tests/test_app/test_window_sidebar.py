@@ -2,7 +2,7 @@ import sys
 
 import pytest
 from PySide6.QtCore import QAbstractAnimation, QEvent, QPoint, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QImage, QMouseEvent, QPainter
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 from qfluentwidgets import NavigationSeparator
 
@@ -463,6 +463,62 @@ def test_hiding_mid_slide_restores_the_window_for_the_next_show(window, monkeypa
     assert window.childAt(sidebar.button.geometry().center()) is sidebar.button
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows 分层窗口')
+@pytest.mark.parametrize('failure_at', [None, 1, 2])
+def test_sidebar_layer_reversal_and_failure_restore_updates(window, monkeypatch, failure_at):
+    from contextlib import nullcontext
+    from app.components import window_frame
+
+    sidebar = window.sidebar
+    widgets = (window.titleBar, sidebar.navigation, window.stackedWidget, sidebar.button)
+    monkeypatch.setattr(window_frame, 'hold_window_frame', lambda *_: nullcontext(True))
+    monkeypatch.setattr(window_frame.win32gui, 'ShowWindow', lambda *_: None)
+    frames = []
+    logo = window.titleBar.iconLabel
+    scale = window.devicePixelRatioF()
+    logo_pixels = []
+
+    def publish(layer, _, position, size, dc, *args):
+        frames.append((layer, position))
+        # 直接从待提交的位图取样，检查标题移动后图标仍画在正确的位置。
+        left = round(EXPANDED_WIDTH * scale) - round(sidebar.navigation.width() * scale)
+        center = logo.geometry().center()
+        logo_pixels.append(window_frame.win32gui.GetPixel(dc, left + round(center.x() * scale),
+                                                         round(center.y() * scale)))
+        if len(frames) == failure_at:
+            raise OSError('desktop unavailable')
+
+    monkeypatch.setattr(window_frame.win32gui, 'UpdateLayeredWindow', publish)
+    sidebar.button.click()
+    sidebar.animation.setCurrentTime(sidebar.animation.duration() // 2)
+    if failure_at is None:
+        assert not any(widget.updatesEnabled() for widget in widgets)
+        assert COMPACT_WIDTH < sidebar.navigation.width() < EXPANDED_WIDTH
+        sidebar.button.click()
+    else:
+        assert all(widget.updatesEnabled() for widget in widgets)
+    sidebar.animation.setCurrentTime(sidebar.animation.duration())
+    assert all(widget.updatesEnabled() for widget in widgets)
+    assert sidebar.opacity.isEnabled()
+    assert logo.graphicsEffect().isEnabled()
+    assert logo_pixels[0] > 0 and len(set(logo_pixels)) == 1
+    assert sidebar.navigation.width() == (COMPACT_WIDTH if failure_at else EXPANDED_WIDTH)
+    # 换向也要复用同一块固定在原地的画布，否则桌面合成时花饰会随图层移动。
+    assert len(set(frames)) == 1
+    assert not window_frame.win32gui.IsWindow(frames[0][0])
+    if failure_at:
+        assert len(frames) == failure_at
+    else:
+        assert len(frames) >= 3
+        sidebar.button.click()
+        sidebar.animation.setCurrentTime(sidebar.animation.duration() // 2)
+        window.hide()
+        assert all(widget.updatesEnabled() for widget in widgets)
+        assert sidebar.opacity.isEnabled()
+        assert logo.graphicsEffect().isEnabled()
+        assert not window_frame.win32gui.IsWindow(frames[-1][0])
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='检查 Windows 桌面合成后的像素')
 def test_windows_keeps_the_presented_page_until_the_new_frame_is_ready(window, qtbot, request):
     if not request.config.getoption('--show-ui') or QApplication.platformName() != 'windows':
@@ -503,11 +559,15 @@ def test_windows_keeps_the_presented_page_until_the_new_frame_is_ready(window, q
         return screen.grabWindow(0, point.x(), point.y(), flower.width() // 2, flower.height()).toImage()
 
     initial_flower = flower_right_half()
-    with hold_sidebar_frame(window):
+    if win32gui.GetForegroundWindow() != int(window.winId()):
+        pytest.skip('等待花饰显示期间测试窗口失去前台焦点')
+    with hold_sidebar_frame(window) as present:
+        assert present is not None, '未能创建侧栏动画图层'
         # 制造一个可辨认的中间帧，即使机器足够快也能检验桌面合成时看到哪一帧。
         page.titleLabel.setText('■■■■■')
         page.host.overviewBackgroundCard.rightButton.setText('■■■■')
         flower.setSidebarWidth((EXPANDED_WIDTH + COMPACT_WIDTH) // 2)
+        present()
         window.repaint()
         windll.gdi32.GdiFlush()
         windll.dwmapi.DwmFlush()
@@ -516,7 +576,8 @@ def test_windows_keeps_the_presented_page_until_the_new_frame_is_ready(window, q
     qtbot.waitUntil(lambda: all(a != b for a, b in zip(desktop_pixels(), before)))
 
 
-@pytest.mark.parametrize('window', [{'ui_theme': 'light'}, {'ui_theme': 'evernight', 'evernight_unlocked': True}],
+@pytest.mark.parametrize('window', [{'ui_theme': 'light'}, {'ui_theme': 'dark'},
+                                    {'ui_theme': 'evernight', 'evernight_unlocked': True}],
                          indirect=True)
 def test_visible_sidebar_edge_uncovers_desktop_and_preserves_backdrop(window, qtbot, monkeypatch, request):
     if not request.config.getoption('--show-ui') or QApplication.platformName() != 'windows':
@@ -527,6 +588,23 @@ def test_visible_sidebar_edge_uncovers_desktop_and_preserves_backdrop(window, qt
 
     monkeypatch.setattr('app.overview.style.animations_enabled', lambda: True)
     sidebar = window.sidebar
+    # 标记标题和导航的前景，检查系统已移动窗口、Qt 尚未处理下一轮重绘时的桌面像素。
+    # 给图标本身上色，不能用额外的色块遮住它，否则测不到图标绘制效果导致的裁剪。
+    logo = window.titleBar.iconLabel
+    pixmap = QPixmap(logo.size())
+    pixmap.fill(QColor('#13db91'))
+    logo.setPixmap(pixmap)
+    marker = QWidget(sidebar.navigation)
+    marker.setStyleSheet('background: #13db91')
+    marker.setGeometry(15, 155, 18, 18)
+    marker.show()
+    markers = (logo, marker)
+    # 花瓣会旋转，在花心放一个小色块，检查整条水平带上是否有移位或第二份残影。
+    flower = sidebar.button
+    center = QWidget(flower)
+    center.setStyleSheet('background: #f30cb6')
+    center.setGeometry(12, 14, 8, 8)
+    center.show()
     # 放一块颜色已知的窗口在侧栏后面，检测真实桌面有没有被多余的 Mica 底板挡住。
     witness = window.mapToGlobal(QPoint(24, window.height() // 2))
     behind = QWidget(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowDoesNotAcceptFocus)
@@ -542,9 +620,26 @@ def test_visible_sidebar_edge_uncovers_desktop_and_preserves_backdrop(window, qt
     win32gui.SetWindowPos(int(window.winId()), win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
     win32gui.SetWindowPos(int(behind.winId()), int(window.winId()), 0, 0, 0, 0, flags)
     windll.dwmapi.DwmFlush()
+    if win32gui.GetForegroundWindow() != int(window.winId()):
+        pytest.skip('测试窗口需要在前台')
     screen = window.screen()
     title = window.mapToGlobal(QPoint(window.width() - 190, 19))
     body = window.homeInterface.greeting.mapToGlobal(QPoint(12, -10))
+    sidebar.fade.stop()
+    sidebar.opacity.setOpacity(1)
+    window.repaint()
+    windll.dwmapi.DwmFlush()
+    strip = flower.mapToGlobal(flower.rect().center()) - screen.geometry().topLeft() - QPoint(80, 10)
+
+    def flower_pixels():
+        import numpy as np
+        image = screen.grabWindow(0, strip.x(), strip.y(), 160, 20).toImage().convertToFormat(QImage.Format.Format_RGB32)
+        rgb = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), image.width(), 4)
+        mask = np.all(np.abs(rgb[..., :3].astype(np.int16) - [182, 12, 243]) <= 2, axis=2)
+        return np.flatnonzero(mask).tolist()
+
+    fixed_flower = flower_pixels()
+    assert fixed_flower
 
     def sample(point):
         offset = point - screen.geometry().topLeft()
@@ -561,10 +656,20 @@ def test_visible_sidebar_edge_uncovers_desktop_and_preserves_backdrop(window, qt
     for target in (COMPACT_WIDTH, EXPANDED_WIDTH):
         sidebar.button.click()
         sidebar.animation.pause()
-        for fraction in (0.125, 0.375, 0.5, 0.625, 0.875):
+        # 选取露出桌面色块或完全覆盖色块的帧，避开深色主题的窗口阴影。
+        for fraction in (0.125, 0.3, 0.5, 0.7, 0.875):
+            previous = [marker.mapToGlobal(QPoint(6, 6)) for marker in markers]
             sidebar.animation.setCurrentTime(round(sidebar.animation.duration() * fraction))
+            windll.dwmapi.DwmFlush()
+            assert flower_pixels() == fixed_flower
+            for marker, old in zip(markers, previous):
+                current = marker.mapToGlobal(QPoint(6, 6))
+                assert_color(current, (19, 219, 145))
+                if old.x() - current.x() > marker.width():
+                    assert sample(old) != pytest.approx((19, 219, 145), abs=2)
             QApplication.processEvents()
             windll.dwmapi.DwmFlush()
+            assert flower_pixels() == fixed_flower
             assert window.geometry().left() == page_left - sidebar.animation.currentValue()
             if window.geometry().left() > witness.x() + 28:  # 避开系统窗口阴影。
                 assert_color(witness, (50, 123, 170))

@@ -27,7 +27,7 @@ _create_dib.argtypes = [wintypes.HDC, ctypes.POINTER(_BitmapInfoHeader), wintype
 _create_dib.restype = wintypes.HBITMAP
 
 
-class _Surface:
+class LayerSurface:
     """Qt 直接画进 Windows 要显示的位图，连续拉宽或拉高时复用内存。"""
 
     def __init__(self, width, height):
@@ -104,7 +104,7 @@ class ResizeFrame:
             if self.backdrop is None:
                 self.backdrop = capture_backdrop(self.window, self.hwnd, image)
             if self.surface is None or width > self.surface.width or height > self.surface.height:
-                replacement = _Surface(width, height)
+                replacement = LayerSurface(width, height)
                 if self.surface:
                     self.surface.close()
                 self.surface = replacement
