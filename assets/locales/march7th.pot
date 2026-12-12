@@ -4362,7 +4362,15 @@ msgstr ""
 msgid "正在关闭相关进程..."
 msgstr ""
 
-#: module/update/update_engine.py:368
+#: module/update/update_engine.py:400
+msgid "正在扫描更新文件..."
+msgstr ""
+
+#: module/update/update_engine.py:658
+msgid "正在比对文件内容..."
+msgstr ""
+
+#: module/update/update_engine.py:641
 msgid "正在检测文件占用..."
 msgstr ""
 
