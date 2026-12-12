@@ -81,7 +81,7 @@
     <string name="notification_step">正在执行：%1$s（%2$d/%3$d）</string>
 
     <!-- 本轮各步骤的结果 -->
-    <string name="result_title">本轮结果</string>
+    <string name="result_title">本轮结果 · %1$s</string>
     <string name="step_running">进行中</string>
     <string name="step_done">已完成</string>
     <string name="step_failed">没有完成</string>
@@ -114,8 +114,8 @@
     <string name="home_ready_detail">游戏会在后台虚拟屏里运行，手机可以照常使用。</string>
     <string name="home_setup">先完成授权</string>
     <string name="home_setup_detail">小助手要借助 Shizuku 或 Root，才能在后台启动和操作游戏。</string>
-    <string name="home_recovering">正在检查上次运行的残留</string>
-    <string name="home_recovering_detail">上次没有正常结束，正在回收留下的虚拟屏，马上就好。</string>
+    <string name="home_recovering">正在检查游戏声音</string>
+    <string name="home_recovering_detail">正在检查上次运行后是否需要恢复游戏声音，请稍候。</string>
     <string name="home_preparing_detail">正在加载文字识别模型并启动设备端服务，通常只要几秒。</string>
     <string name="home_launching">正在启动游戏</string>
     <string name="home_launching_detail">大约需要一到两分钟。期间游戏画面会在屏幕上闪现几秒，这时先别碰屏幕，也不要从桌面直接点开游戏，它会自动在后台虚拟屏运行。</string>
@@ -141,16 +141,16 @@
     <string name="home_running">正在执行%1$s</string>
     <string name="home_running_step">正在%1$s（第 %2$d 步，共 %3$d 步）</string>
     <string name="home_running_detail">手机可以照常使用。请保持解锁、不要按电源键，也不要从桌面直接点开游戏（可在本页查看实时画面）。</string>
-    <string name="home_stopping_detail">手头这一步做完就会停下，然后释放虚拟屏。</string>
+    <string name="home_stopping_detail">正在停止本轮任务，请等待收尾完成。</string>
     <string name="home_cleaning_detail">正在关闭设备端会话，马上就好。</string>
     <string name="home_done">%1$s已完成</string>
-    <string name="home_done_detail">活跃度和奖励明细都记在日志里。</string>
-    <string name="home_stopped_detail">虚拟屏已释放，可以随时重新开始。</string>
+    <string name="home_done_detail">运行详情请查看日志。</string>
+    <string name="home_stopped_detail">本轮已停止，可以重新开始。</string>
     <string name="home_failed">这次没有完成</string>
-    <string name="home_failed_detail">原因和处理办法在下面，照着做完再重新开始。</string>
+    <string name="home_failed_detail">请查看下方详情，确认原因后再试。</string>
     <string name="pill_partial">部分完成</string>
-    <string name="home_partial">有 %1$d 步没有完成</string>
-    <string name="home_partial_detail">其余步骤已照常执行，明细在下面。</string>
+    <string name="home_partial">有 %1$d 步执行失败</string>
+    <string name="home_partial_detail">下方列出了每一步的结果。</string>
     <string name="home_permission">权限方式</string>
     <string name="home_task">当前任务</string>
     <string name="home_task_change">点按更换</string>
@@ -436,6 +436,7 @@
     <string name="status_summary_starting">正在启动，虚拟屏还没有创建</string>
     <string name="status_summary_running">虚拟屏 %1$d · 游戏%2$s</string>
     <string name="status_current_task">本轮任务</string>
+    <string name="status_unknown_task">无法确认任务名称</string>
     <string name="status_where">游戏在哪块屏幕上</string>
     <string name="status_screen_physical">手机屏幕</string>
     <string name="status_screen_virtual">后台虚拟屏</string>
@@ -448,12 +449,12 @@
     <string name="status_details">明细</string>
     <string name="status_service">设备端服务</string>
     <string name="service_idle">未启动</string>
-    <string name="service_recovering">正在清理残留</string>
+    <string name="service_recovering">正在检查游戏声音</string>
     <string name="service_starting">启动中</string>
     <string name="service_connected">已连接</string>
     <string name="service_cleaning">关闭中</string>
     <string name="service_idle_detail">任务开始时自动启动，结束后自动退出</string>
-    <string name="service_recovering_detail">正在回收上次异常结束留下的虚拟屏</string>
+    <string name="service_recovering_detail">正在检查上次运行后是否需要恢复游戏声音。</string>
     <string name="service_starting_detail">正在用所选的权限方式启动</string>
     <string name="service_connected_detail">负责取游戏画面和模拟点按</string>
     <string name="service_cleaning_detail">正在关闭会话并释放虚拟屏</string>
@@ -512,9 +513,12 @@
     <string name="feedback_title">反馈问题</string>
     <string name="feedback_intro">把这一轮的日志、手机信息和出错时的游戏画面发给开发者，不用再截图日志。</string>
     <string name="feedback_busy">任务还在进行，结束后再上报。</string>
+    <string name="feedback_preparing">正在准备本轮记录，完成后即可上报。</string>
+    <string name="feedback_unavailable">本轮记录准备失败，无法上报或导出。请在日志页查看错误详情。</string>
     <string name="feedback_empty">还没有可以上报的记录，开始一次任务后再来。</string>
     <string name="feedback_run">这一轮</string>
-    <string name="feedback_run_started">%1$s 开始</string>
+    <string name="feedback_unmatched_run">最近保存的记录（无法确认是否属于上次运行）</string>
+    <string name="feedback_run_started">记录于 %1$s</string>
     <string name="feedback_run_unfinished">没有正常结束</string>
     <string name="feedback_contents">会发送这些内容</string>
     <string name="feedback_logs">运行日志</string>
@@ -669,8 +673,8 @@
     <string name="error_asleep_advice">小助手已尝试自动点亮屏幕，但系统仍将其关闭。\n1. 点亮并解锁屏幕后再开始，避免合盖、放入口袋或开启强制息屏策略。\n2. 运行期间不要按电源键。\n3. 想关屏省电，在设置里打开「游戏就绪后关闭屏幕」。</string>
     <string name="error_inject_title">系统拦截了模拟点按</string>
     <string name="error_inject_advice">请按手机品牌在「开发者选项」中开启对应开关，改完后重新启动 Shizuku 服务再重试：\n• 小米 / Redmi（MIUI / HyperOS）：开启「USB 调试（安全设置）」。\n• OPPO / 一加 / 真我（ColorOS / realme UI）：开启「禁止权限监控」；ColorOS 16.0.7 及以上改名为「禁用系统优化」，中文界面找不到时可临时切换英文，在 Developer options 最底部（Autofill 上方）开启 Disable system optimization（弹窗点最下面的 Turn on anyway），开启后再切回中文。\n• vivo / iQOO：如本机提供「USB 模拟点击」，将其开启。</string>
-    <string name="error_interrupted_title">上次运行意外中止</string>
-    <string name="error_interrupted_advice">小助手上次被系统结束了，留下的虚拟屏已经检查并回收，可以直接重新开始。\n经常出现的话：\n1. 把小助手和游戏的省电策略设为「无限制」，并允许自启动。\n2. 不要在最近任务里一键清理。</string>
+    <string name="error_interrupted_title">无法确认上次运行是否正常结束</string>
+    <string name="error_interrupted_advice">请先查看上次运行的日志，确认游戏状态后再重新开始。\n经常出现的话：\n1. 把小助手和游戏的省电策略设为「无限制」，并允许自启动。\n2. 不要在最近任务里一键清理。</string>
     <string name="error_disconnected_title">设备端服务连接已断开</string>
     <string name="error_disconnected_advice">任务运行期间小助手与设备端服务断开了连接，常见原因是小助手退到后台被系统冻结或清理，或授权服务中途退出。需要反馈时，请在重试前先点「上报问题」，把这一轮的记录发给我们。\n如果反复出现：\n1. 在应用系统设置里将小助手（和游戏）的省电策略设为「无限制」或「允许后台活动」，并允许自启动。\n2. 使用 Shizuku 时，确认它仍在运行且未被系统清理。</string>
     <string name="error_shizuku_stopped_title">Shizuku 服务中途停止了</string>
@@ -680,7 +684,7 @@
     <string name="error_foreground_title">系统没有允许启动后台任务</string>
     <string name="error_foreground_advice">1. 让小助手停留在前台，再点一次开始。\n2. 仍然不行，在应用系统设置里允许通知，并把省电策略设为「无限制」。</string>
     <string name="error_task_title">任务没有做完</string>
-    <string name="error_task_advice">请在「日志」页查看最后几条红色记录，了解任务停在了哪一步。需要反馈时，请先点「上报问题」，把这一轮的记录发给我们，再重试。</string>
+    <string name="error_task_advice">请在「日志」页查看失败步骤的错误记录。需要反馈时，请先点「上报问题」，把这一轮的记录发给我们，再重试。</string>
     <string name="error_runtime_title">运行时出错</string>
     <string name="error_runtime_advice">重试前，请点「上报问题」，把这一轮的记录发给我们。</string>
     <string name="error_unknown_title">任务失败</string>

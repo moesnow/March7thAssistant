@@ -99,13 +99,13 @@ import top.m7a.plannedSteps
 import top.m7a.progress
 import top.m7a.withGameClient
 
-private class Headline(val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int)
+private class Headline(
+    val pill: Int, val tone: Tone, val title: String, val detail: String, val art: Int, val icon: ImageVector? = null,
+) {
+    constructor(result: RunNotice, title: String, detail: String, art: Int) :
+        this(result.pill, result.level.tone, title, detail, art, result.level.icon)
+}
 
-/** 「有步骤失败」只在至少一步完成时算部分完成，全部失败沿用通用的失败标题。 */
-private fun partial(state: TaskState) =
-    state.errorCode == TASK_FAILED && state.steps.any { it.status == StepStatus.DONE }
-
-private const val TASK_FAILED = "task_failed"
 internal const val SLOW_GAME_START_NOTICE_MS = 180_000L
 
 /**
@@ -177,8 +177,8 @@ internal fun shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations
 
 @Composable
 private fun headline(state: TaskState): Headline {
-    val task = tr(state.task.title)
-    val error = errorInfo(state.errorCode, shizukuStopped = state.shizukuStopped, shizukuStopRisk = state.shizukuStopRisk)
+    val task = tr(state.runTaskTitle)
+    val result = state.runNotice
     return when {
         state.service == ServiceState.RECOVERING -> Headline(
             R.string.pill_working, Tone.ACTIVE, tr(R.string.home_recovering), tr(R.string.home_recovering_detail), R.drawable.chibi_typing
@@ -218,13 +218,12 @@ private fun headline(state: TaskState): Headline {
         state.phase == TaskPhase.CLEANING -> Headline(
             R.string.pill_working, Tone.ACTIVE, tr(R.string.phase_cleaning), tr(R.string.home_cleaning_detail), R.drawable.chibi_typing
         )
-        partial(state) -> Headline(
-            R.string.pill_partial, Tone.ERROR,
-            tr(R.string.home_partial, state.steps.count { it.status == StepStatus.FAILED }),
+        result == RunNotice.PARTIAL -> Headline(
+            result, tr(R.string.home_partial, state.failedStepCount),
             tr(R.string.home_partial_detail), R.drawable.chibi_lost,
         )
-        error != null -> Headline(
-            R.string.pill_failed, Tone.ERROR, tr(R.string.home_failed), tr(R.string.home_failed_detail), R.drawable.chibi_lost
+        result == RunNotice.FAILED -> Headline(
+            result, tr(R.string.home_failed), tr(R.string.home_failed_detail), R.drawable.chibi_lost
         )
         state.permission == PermissionState.CHECKING -> Headline(
             R.string.pill_working, Tone.ACTIVE, tr(R.string.permission_checking_root), "", R.drawable.chibi_typing
@@ -233,12 +232,12 @@ private fun headline(state: TaskState): Headline {
             R.string.pill_setup, Tone.WARNING, tr(R.string.home_setup),
             tr(rootPermissionHint(state.privilege, state.permission) ?: R.string.home_setup_detail), R.drawable.overview_ok,
         )
-        state.phase == TaskPhase.SUCCEEDED -> Headline(
-            R.string.pill_done, Tone.SUCCESS, tr(R.string.home_done, task),
+        result == RunNotice.COMPLETED -> Headline(
+            result, tr(R.string.home_done, task),
             state.summary ?: tr(R.string.home_done_detail), R.drawable.chibi_wave,
         )
-        state.phase == TaskPhase.STOPPED -> Headline(
-            R.string.pill_stopped, Tone.NEUTRAL, tr(R.string.phase_stopped), tr(R.string.home_stopped_detail), R.drawable.chibi_full
+        result == RunNotice.STOPPED -> Headline(
+            result, tr(R.string.phase_stopped), tr(R.string.home_stopped_detail), R.drawable.chibi_full
         )
         else -> Headline(
             R.string.pill_ready, Tone.SUCCESS, tr(R.string.home_ready), tr(R.string.home_ready_detail), R.drawable.chibi_full
@@ -258,12 +257,12 @@ internal fun HomeScreen(
     gamePreview: GamePreviewSource?,
     device: DeviceInfo,
 ) {
-    val finished = !state.busy && state.phase in setOf(TaskPhase.SUCCEEDED, TaskPhase.FAILED, TaskPhase.STOPPED)
+    val finished = !state.busy && state.runNotice != null
     val started = state.steps.any { it.status in setOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.STOPPED) }
     // 有步骤失败时结果卡已经说清了情况，不再显示通用的错误卡。
-    val stepFailure = state.errorCode == TASK_FAILED && state.steps.isNotEmpty()
+    val stepFailure = state.failedStepCount > 0
     val error = errorInfo(
-        state.errorCode,
+        state.noticeCode,
         shizukuAndroid17Warning = state.shizukuAndroid17Warning,
         client = state.config.gameClient,
         privilege = state.privilege,
@@ -404,7 +403,7 @@ internal fun HomeScreen(
                 ErrorCard(error, state, actions, navigator)
             }
             if (showResult) {
-                ResultCard(state.steps, navigator, reportable = stepFailure)
+                ResultCard(tr(state.runTaskTitle), state.steps, navigator, reportable = stepFailure)
                 if (stepFailure) {
                     Notice(tr(R.string.result_retry))
                 }
@@ -490,6 +489,7 @@ private val TaskPhase.stopLabel: Int
 
 @Composable
 internal fun runSummary(state: TaskState): String {
+    if (state.service == ServiceState.RECOVERING) return tr(R.string.service_recovering)
     val display = state.displayId ?: return tr(
         if (state.busy) R.string.status_summary_starting else R.string.status_summary_idle
     )
@@ -543,19 +543,22 @@ private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit
     }
 }
 
+/** 窄屏下主题捷径合入状态胶囊时，优先保留本轮结果图标。 */
+internal fun collapsedHeroIcon(statusIcon: ImageVector?): ImageVector = statusIcon ?: M7Icons.Palette
+
 @Composable
 private fun HeroStatus(head: Headline, showShortcut: Boolean, openTheme: () -> Unit) {
     val container = if (LocalEvernight.current) Color.Black.copy(alpha = 72 / 255f) else LocalBrand.current.card.copy(alpha = 0.72f)
     val status = tr(head.pill)
     Layout(modifier = Modifier.fillMaxWidth(), content = {
-        StatusPill(status, head.tone, container = container)
+        StatusPill(status, head.tone, container = container, indicator = head.icon)
         if (showShortcut) {
             ThemeShortcut(openTheme)
             val label = tr(R.string.evernight_theme_shortcut)
             StatusPill(status, head.tone,
                 Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = openTheme)
                     .semantics { contentDescription = label },
-                container = container, indicator = M7Icons.Palette)
+                container = container, indicator = collapsedHeroIcon(head.icon))
         }
     }) { children, constraints ->
         val loose = constraints.copy(minWidth = 0)
@@ -728,9 +731,9 @@ private fun Tile(
 
 /** 一轮结束后各步骤的结果，未启用的步骤排在最后。有步骤失败时这里代替错误卡，也给「上报问题」。 */
 @Composable
-private fun ResultCard(steps: List<StepResult>, navigator: Navigator, reportable: Boolean) {
+private fun ResultCard(task: String, steps: List<StepResult>, navigator: Navigator, reportable: Boolean) {
     PanelCard(padding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)) {
-        Text(tr(R.string.result_title), style = MaterialTheme.typography.titleMedium)
+        Text(tr(R.string.result_title, task), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
         for (step in steps.sortedBy { it.status == StepStatus.DISABLED }) {
             StepResultRow(step)
@@ -764,7 +767,7 @@ internal fun clientSwitchPlan(state: TaskState, today: Int): ClientSwitchPlan? {
 @Composable
 private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, navigator: Navigator) {
     val scheme = MaterialTheme.colorScheme
-    val code = state.errorCode.orEmpty()
+    val code = state.noticeCode.orEmpty()
     val switchPlan = if (error.fix == ErrorFix.SWITCH_CLIENT) {
         clientSwitchPlan(state, LocalDate.now().dayOfWeek.value)
     } else null
