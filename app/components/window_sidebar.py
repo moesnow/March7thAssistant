@@ -52,6 +52,7 @@ class WindowSidebar(QObject):
         self._pageBounds = None
         self._pendingNormalGeometry = None
         self._frame = ExitStack()
+        self._present = None
         self._flowerPressed = False
         self._pointer = None
         self._keyboardFocus = False
@@ -79,7 +80,8 @@ class WindowSidebar(QObject):
         self.fade.setDuration(140)
         self.fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.animation = QVariantAnimation(self)
-        self.animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        # 降低中段的峰值速度，避免连续两帧横跨整段导航文字。
+        self.animation.setEasingCurve(QEasingCurve.Type.InOutSine)
         self.animation.valueChanged.connect(self._layoutAtWidth)
         self.animation.finished.connect(self._finishSlide)
         self.button.installEventFilter(self)
@@ -165,7 +167,8 @@ class WindowSidebar(QObject):
 
     def _layoutAtWidth(self, width):
         window = self.window
-        if self.navigation.width() != width:
+        changed = self.navigation.width() != width
+        if changed:
             self._setWidth(width)
         if self._pageBounds is None or not self._isNormalWindow():
             window.hBoxLayout.activate()
@@ -174,6 +177,9 @@ class WindowSidebar(QObject):
         minimum = self.minimumPageWidth + width
         if window.minimumWidth() > minimum:
             window.setMinimumWidth(minimum)
+        # 移动窗口前先准备好同一宽度的标题和导航，避免系统搬动旧文字。
+        if changed and self._present is not None:
+            self._present()
         # 让系统窗口的左边缘就是图标栏的左边缘，连同 Mica 背景一起收放。
         window.setGeometry(target)
         window.setMinimumWidth(minimum)
@@ -187,6 +193,7 @@ class WindowSidebar(QObject):
             self._layoutAtWidth(self.targetWidth)
         finally:
             self._pageBounds = None
+            self._present = None
             self._frame.close()
         self._updateVisibility()
         self.settled.emit()
@@ -199,14 +206,16 @@ class WindowSidebar(QObject):
         self.animation.stop()
         window = self.window
         self._updateVisibility(sliding=True)
+        distance = abs(target - self.navigation.width())
+        animate = distance > 0 and style.animations_enabled()
         if self._pageBounds is None and self._isNormalWindow():
             self._restoreNormalWindow()
             self._pageBounds = window.geometry().adjusted(self.navigation.width(), 0, 0, 0)
-            self._frame.enter_context(hold_sidebar_frame(window))
+            if animate:
+                self._present = self._frame.enter_context(hold_sidebar_frame(window))
         self.targetWidth = target
         self.retranslateUi()
-        distance = abs(self.targetWidth - self.navigation.width())
-        if not distance or not style.animations_enabled():
+        if not animate:
             self._finishSlide()
             return
         with QSignalBlocker(self.animation):

@@ -3,7 +3,7 @@ import sys
 from contextlib import ExitStack, contextmanager
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRect, QSequentialAnimationGroup, Qt, QVariantAnimation
-from PySide6.QtGui import QGuiApplication, QRegion, QTransform
+from PySide6.QtGui import QGuiApplication, QPainter, QPainterPath, QRegion, QTransform
 
 from module.logger import log
 
@@ -18,6 +18,14 @@ def _destroy_frame(frame):
     # 所属主窗口可能已先被 Windows 销毁。
     if win32gui.IsWindow(frame):
         win32gui.DestroyWindow(frame)
+
+
+def _create_layer(resources, owner):
+    flags = (win32con.WS_EX_LAYERED | win32con.WS_EX_TOOLWINDOW |
+             win32con.WS_EX_NOACTIVATE | win32con.WS_EX_TRANSPARENT)
+    frame = win32gui.CreateWindowEx(flags, 'STATIC', '', win32con.WS_POPUP, 0, 0, 0, 0, owner, 0, 0, None)
+    resources.callback(_destroy_frame, frame)
+    return frame
 
 
 def _show_frame(resources, window, shape):
@@ -41,10 +49,7 @@ def _show_frame(resources, window, shape):
         x, y = x + bounds.x(), y + bounds.y()
         width, height = bounds.width(), bounds.height()
         shape.translate(-bounds.topLeft())
-    flags = (win32con.WS_EX_LAYERED | win32con.WS_EX_TOOLWINDOW |
-             win32con.WS_EX_NOACTIVATE | win32con.WS_EX_TRANSPARENT)
-    frame = win32gui.CreateWindowEx(flags, 'STATIC', '', win32con.WS_POPUP, x, y, width, height, owner, 0, 0, None)
-    resources.callback(_destroy_frame, frame)
+    frame = _create_layer(resources, owner)
 
     if shape is not None:
         region = shape.toHRGN()
@@ -183,7 +188,7 @@ def hold_window_frame(window, shape=None, *, settle_ms=0, fade_ms=0, palette_cha
         if settle_ms or fade_ms or getattr(window, '_theme_transition', None) is not None:
             transition = _FrameTransition(window, resources.pop_all(), set_opacity, settle_ms, fade_ms, palette_changed)
         try:
-            yield
+            yield True
             window.repaint()
             windll.gdi32.GdiFlush()
             windll.dwmapi.DwmFlush()
@@ -195,11 +200,115 @@ def hold_window_frame(window, shape=None, *, settle_ms=0, fade_ms=0, palette_cha
             raise
 
 
+def _sidebar_layer(resources, window, caption):
+    """一起提交标题、导航和花饰。标题与导航随左边缘移动，花饰只在原地旋转。"""
+    from .windows_resize_frame import LayerSurface
+
+    nav, title, flower = window.navigationInterface, window.titleBar, window.sidebar.button
+    scale = window.devicePixelRatioF()
+    owner = int(window.winId())
+    x, y = win32gui.ClientToScreen(owner, (0, 0))
+    # 分层窗口本身保持静止。若同时更新窗口位置和位图，桌面合成器仍可能短暂
+    # 把新位图贴在旧位置，连已经补偿过坐标的花饰也会跟着跳一次。
+    expanded = nav.panel.expandWidth
+    page_left = round(expanded * scale)
+    origin = x + round(nav.width() * scale) - page_left, y
+    flower_x = x + round(flower.x() * scale) - origin[0]
+    flower_y = round(flower.y() * scale)
+    width = expanded + max(flower.width(), min(caption, title.sizeHint().width()))
+    size = round(width * scale), round(window.height() * scale)
+    surface = LayerSurface(*size)
+    resources.callback(surface.close)
+    layer = _create_layer(resources, owner)
+    surface.image.setDevicePixelRatio(scale)
+    top = title.height()
+
+    def draw():
+        # 原控件仍然接收点击，开合期间只在这一张位图里绘制它们。
+        nav.setUpdatesEnabled(True)
+        title.setUpdatesEnabled(True)
+        flower.setUpdatesEnabled(True)
+        try:
+            surface.image.fill(Qt.GlobalColor.transparent)
+            with QPainter(surface.image) as painter:
+                painter.translate((page_left - round(nav.width() * scale)) / scale, 0)
+                title.render(painter, QPoint(), QRegion(0, 0, title.minBtn.x(), top), title.RenderFlag.DrawChildren)
+                nav.render(painter, QPoint(0, top), QRegion(0, top, nav.width(), nav.height() - top),
+                           nav.RenderFlag.DrawChildren)
+                painter.resetTransform()
+                painter.translate(flower_x / scale, flower_y / scale)
+                flower.render(painter, QPoint(), QRegion(), flower.RenderFlag.DrawChildren)
+        finally:
+            flower.setUpdatesEnabled(False)
+            title.setUpdatesEnabled(False)
+            nav.setUpdatesEnabled(False)
+        win32gui.UpdateLayeredWindow(layer, 0, origin, size, surface.dc, (0, 0), 0,
+                                     (0, 0, 255, win32con.AC_SRC_ALPHA), win32con.ULW_ALPHA)
+
+    draw()
+    win32gui.ShowWindow(layer, win32con.SW_SHOWNOACTIVATE)
+    # 等首帧提交后再清掉原窗口的标题和导航，避免交接时短暂露出空白背景。
+    windll.dwmapi.DwmFlush()
+    return draw
+
+
+@contextmanager
 def hold_sidebar_frame(window):
-    # 仅覆盖固定的页面和右上角窗口按钮，侧栏花饰始终由真实窗口绘制。
-    page = window.stackedWidget
+    page, nav, title = window.stackedWidget, window.navigationInterface, window.titleBar
+    flower = window.sidebar.button
+    if not all(widget.updatesEnabled() for widget in (page, nav, title, flower)):
+        yield
+        return
+    # 主题过渡会在窗口移动时撤下；先完成它，避免连同本次固定页面的快照一起撤下。
+    transition = getattr(window, '_theme_transition', None)
+    if transition is not None:
+        transition.close()
+        windll.dwmapi.DwmFlush()
+
     shape = QRegion(QRect(page.mapTo(window, QPoint()), page.size()))
-    caption = window.titleBar.minBtn.mapTo(window, QPoint()).x()
-    shape |= QRegion(caption, 0, window.width() - caption, window.titleBar.height())
-    shape -= QRegion(window.sidebar.button.geometry())
-    return hold_window_frame(window, shape)
+    caption = title.minBtn.mapTo(window, QPoint()).x()
+    shape |= QRegion(caption, 0, window.width() - caption, title.height())
+    # 固定快照里排除旧花瓣，圆角外的页面底色仍保留。
+    button = QPainterPath()
+    button.addRoundedRect(flower.geometry(), 10, 10)
+    shape -= QRegion(button.toFillPolygon().toPolygon())
+
+    # 先恢复真实控件并等待最终画面上屏，再撤下移动图层。
+    with ExitStack() as layer, hold_window_frame(window, shape) as held, ExitStack() as updates:
+        if not held:
+            yield
+            return
+
+        from .windows_resize import WINDOW_ERRORS
+        for widget in (page, title, nav, flower):
+            updates.callback(widget.setUpdatesEnabled, True)
+        try:
+            # 平移绘制时，Qt 图形效果仍可能按原位置裁剪，导致标题图标消失或花饰移位。
+            # 开合期间直接绘制控件，退出图层时恢复图标晃动和花饰淡入淡出。
+            for effect in (title.iconLabel.graphicsEffect(), window.sidebar.opacity):
+                if effect is not None and effect.isEnabled():
+                    updates.callback(effect.setEnabled, True)
+                    effect.setEnabled(False)
+            draw = _sidebar_layer(layer, window, caption)
+            page.setUpdatesEnabled(False)
+            window.repaint()
+        except WINDOW_ERRORS as error:
+            updates.close()
+            layer.close()
+            log.debug(f'无法创建侧栏动画图层：{error}')
+            yield
+            return
+
+        def present():
+            nonlocal draw
+            if draw is None:
+                return
+            try:
+                draw()
+            except WINDOW_ERRORS as error:
+                draw = None
+                updates.close()
+                layer.close()
+                log.debug(f'侧栏动画图层已停用，继续绘制实际窗口：{error}')
+
+        yield present
