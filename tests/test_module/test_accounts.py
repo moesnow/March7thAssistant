@@ -1081,3 +1081,12 @@ def test_completed_retry_uses_bound_account_timestamp(config, store, monkeypatch
     for uid, expected in ((A, "done_week"), (B, None), (A, "done_week")):
         config.bind_account(uid, runtime=True, store=store)
         assert completed_retry_state("weekly_currencywars", config, now=now) == expected
+
+
+def test_completed_retry_reason_uses_shared_translation(monkeypatch):
+    from module.accounts import reasons
+
+    translate = Mock(return_value="Already completed in this cycle")
+    monkeypatch.setattr(reasons, "tr", translate)
+    assert reasons.reason_text("retry_already_completed") == "Already completed in this cycle"
+    translate.assert_called_once_with("本周期已完成")

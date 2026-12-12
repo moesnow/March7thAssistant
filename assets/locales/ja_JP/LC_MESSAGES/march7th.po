@@ -14038,3 +14038,7 @@ msgstr "検索語を変えるか、そのまま問題を報告してください
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "別の報告を準備中または送信中です。終わってから再試行してください。"
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "今周期はすでに完了しています"

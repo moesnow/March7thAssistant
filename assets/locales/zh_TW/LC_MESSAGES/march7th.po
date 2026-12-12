@@ -13909,3 +13909,7 @@ msgstr "換個關鍵字搜尋，或者直接回報問題"
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "正在整理或上傳另一份回報，等它完成後再試。"
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "本週期已完成"

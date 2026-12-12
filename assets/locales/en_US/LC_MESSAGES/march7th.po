@@ -14698,3 +14698,7 @@ msgstr "Try other keywords, or Report a problem directly."
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "Another report is being prepared or sent. Try again when it finishes."
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "Already completed in this cycle"

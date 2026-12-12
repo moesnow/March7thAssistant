@@ -13687,3 +13687,7 @@ msgstr ""
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr ""
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr ""

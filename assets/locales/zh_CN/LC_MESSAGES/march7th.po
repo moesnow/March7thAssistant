@@ -13908,3 +13908,7 @@ msgstr "换个说法搜索，或者直接上报问题"
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "正在整理或上传另一份报告，等它完成后再试。"
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "本周期已完成"

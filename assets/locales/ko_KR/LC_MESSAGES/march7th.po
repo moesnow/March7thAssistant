@@ -14065,3 +14065,7 @@ msgstr "검색어를 바꾸거나 바로 문제 신고를 해 주세요."
 #: app/run/report.py:58
 msgid "正在整理或上传另一份报告，等它完成后再试。"
 msgstr "다른 신고를 준비하거나 보내는 중입니다. 끝난 뒤에 다시 시도하세요."
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "이번 주기에 이미 완료됨"

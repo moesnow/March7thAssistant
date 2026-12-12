@@ -44,6 +44,7 @@ REASON_LABELS = {
     "first_run_required": "首次使用需要先打开图形界面 March7th Launcher，由用户本人阅读并确认免责声明",
     "busy": "已有任务正在运行",
     "unsupported_backend": UNSUPPORTED_TASK,
+    "retry_already_completed": "本周期已完成",
 }
 
 _SKILL_PATH = os.path.join("assets", "agent", "skills", "march7th-assistant", "SKILL.md")
