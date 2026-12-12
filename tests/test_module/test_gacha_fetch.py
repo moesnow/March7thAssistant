@@ -176,6 +176,47 @@ def test_clean_url_boundary_prevents_cross_block_authkey_pollution_and_truncatio
     assert params["game_biz"] == ["hkrpg_cn"]
 
 
+def test_scrolled_warp_history_cache_does_not_anchor_gacha_log_requests(monkeypatch):
+    """游戏内「跃迁记录」翻页后，缓存 URL 会带上 page/size/begin_id。
+
+    这些是浏览器的分页状态，不是接口参数：begin_id 会让服务端只返回锚点附近的记录，
+    下一页直接为空，于是更新永远只能拿到一页。请求侧必须把它们全部剔除。
+    """
+    client = fetch.WarpClient()
+    url = _gacha_url(
+        "SCROLLED_AUTHKEY",
+        extra="&page=134&size=5&gacha_type=11&end_id=1765937400015748572"
+              "&begin_id=1765937400015748572",
+    )
+    domain, query = client.remove_query_params(url)
+    params = parse_qs(query)
+    assert domain == "https://public-operation-hkrpg.mihoyo.com"
+    assert params["authkey"] == ["SCROLLED_AUTHKEY"]
+    for dropped in ("page", "size", "gacha_type", "end_id", "begin_id"):
+        assert dropped not in params
+
+    requested = []
+
+    class _Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"retcode": 0, "data": {"list": [], "region_time_zone": 8}}
+
+    def fake_get(request_url, timeout=None):
+        requested.append(request_url)
+        return _Response()
+
+    monkeypatch.setattr(fetch.requests, "get", fake_get)
+    client.get_gacha_log(domain, "11", query, 1, 20, 0)
+
+    assert len(requested) == 1
+    assert "begin_id" not in requested[0]
+    assert "&page=1&" in requested[0]
+    assert "&size=20&" in requested[0]
+
+
 def test_supports_data_3_chained_data_1_and_direct_cache_layout(tmp_path):
     cd = _cache_dir(tmp_path, version=None)  # webCaches/Cache/Cache_Data
     d1 = _make_block_file(256, 8, this_file=1, next_file=4)
