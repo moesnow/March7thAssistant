@@ -14205,3 +14205,7 @@ msgstr "PlayCover의 붕괴: 스타레일 시작 시간이 초과되었습니다
 #: module/game/playcover.py:499
 msgid "PlayCover 后端暂不支持复制文本"
 msgstr "PlayCover 백엔드는 아직 텍스트 복사를 지원하지 않습니다."
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "이번 주기에 이미 완료됨"

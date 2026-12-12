@@ -14858,3 +14858,7 @@ msgstr ""
 #: module/game/playcover.py:499
 msgid "PlayCover 后端暂不支持复制文本"
 msgstr "The PlayCover backend can't copy text yet."
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "Already completed in this cycle"

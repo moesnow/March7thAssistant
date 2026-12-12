@@ -14178,3 +14178,7 @@ msgstr ""
 #: module/game/playcover.py:499
 msgid "PlayCover 后端暂不支持复制文本"
 msgstr "PlayCover バックエンドはまだテキストのコピーに対応していません。"
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "今周期はすでに完了しています"

@@ -14038,3 +14038,7 @@ msgstr "PlayCover 中的星穹鐵道啟動逾時，請在遊戲視窗中檢查�
 #: module/game/playcover.py:499
 msgid "PlayCover 后端暂不支持复制文本"
 msgstr "PlayCover 後端暫不支援複製文字"
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "本週期已完成"

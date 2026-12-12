@@ -127,6 +127,7 @@ def test_lock_busy_and_task_restrictions(setup):
     [
         ("success", "success"),
         ("crash", "failed"),
+        ("completed", "failed"),
         ("timeout", "timeout"),
         ("skip", "skipped"),
         ("stop", "stopped"),
@@ -149,8 +150,8 @@ def test_child_deadline_and_control(setup, outcome, expected):
     proc.pid = 0x7FFFFFFC  # 不存在的进程
 
     def poll():
-        if outcome in ("success", "crash", "missing") and tick[0]:
-            proc.returncode = 1 if outcome == "crash" else 0
+        if outcome in ("success", "crash", "missing", "completed") and tick[0]:
+            proc.returncode = 1 if outcome in ("crash", "completed") else 0
         if outcome == "long_pause" and tick[0] > 5:
             proc.returncode = 0
         return proc.returncode
@@ -171,6 +172,10 @@ def test_child_deadline_and_control(setup, outcome, expected):
         write_command(control, "pause")
     if outcome in ("success", "long_pause"):
         _atomic_write_json(runs.run_file(child, ".json"), {"exit_code": 0, "status": "success"})
+    if outcome == "completed":
+        _atomic_write_json(runs.run_file(child, ".json"), {
+            "exit_code": 1, "status": runs.STATUS_BLOCKED, "reason": "retry_already_completed",
+        })
     result, reason = rotation._run_child(
         session,
         {"uid": A, "run_id": child},
@@ -182,6 +187,8 @@ def test_child_deadline_and_control(setup, outcome, expected):
         job_factory=lambda _: job,
     )
     assert result == expected
+    if outcome == "completed":
+        assert reason == "retry_already_completed"
     if outcome in ("timeout", "stop", "skip"):
         proc.kill.assert_called_once()
     if outcome == "pause_stop":
@@ -603,3 +610,50 @@ runpy.run_path("main.py", run_name="__main__")
                             timeout=30, cwd=Path(__file__).resolve().parents[2],
                             env={**os.environ, "M7A_DATA_DIR": str(root), "M7A_SESSION_LAYOUT": ""})
     assert result.returncode == 0 and "verified-rotation-timeout" in result.stdout
+
+
+@pytest.mark.parametrize(("outcomes", "retry_step", "blocked"), [
+    (("retry_already_completed", "retry_already_completed"), "weekly_currencywars", True),
+    (("retry_already_completed",), "weekly_currencywars", True),
+    (("retry_already_completed", "success"), "weekly_currencywars", False),
+    (("retry_already_completed", "child_crashed"), "weekly_currencywars", False),
+    (("retry_already_completed", "skipped"), "weekly_currencywars", False),
+    (("retry_already_completed", "timeout"), "weekly_currencywars", False),
+    (("retry_already_completed", "retry_already_completed"), None, False),
+])
+def test_rotation_only_suppresses_finish_when_every_retry_already_completed(
+        setup, monkeypatch, outcomes, retry_step, blocked):
+    _, config, args, session = setup
+    # Use the real rotation/record handling with fake workers and no Windows operations.
+    store = Mock()
+    store.index.return_value = {"accounts": [
+        {"uid": uid, "name": uid, "rotate": True} for uid in (A, B)[:len(outcomes)]
+    ]}
+    monkeypatch.setattr(rotation, "require_supported", Mock())
+    config.after_finish = "Exit"
+    args.task = "routine"
+    args.retry_step = retry_step
+    finish = Mock()
+    results = [
+        (outcome, None) if outcome in ("success", "skipped", "timeout")
+        else ("failed", outcome)
+        for outcome in outcomes
+    ]
+    child = Mock(side_effect=results)
+
+    code = rotation.rotate(session, config, args, store=store, run_child=child, finish=finish)
+    session.finish(code)
+    record = runs.load_run(session.run_id)
+
+    assert child.call_count == len(outcomes)
+    assert code == runs.EXIT_FAILED
+    if blocked:
+        finish.assert_not_called()
+        assert record["status"] == runs.STATUS_BLOCKED
+        assert record["reason"] == "retry_already_completed"
+        assert record["error"] == "未执行：所有参与轮流的账号本周期均已完成该项"
+        assert [row["status"] for row in record["rotation"]["accounts"]] == ["skipped"] * len(outcomes)
+    else:
+        finish.assert_called_once()
+        assert record["status"] == runs.STATUS_FAILED
+        assert [(row["status"], row["reason"]) for row in record["rotation"]["accounts"]] == results
