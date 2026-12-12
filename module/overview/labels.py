@@ -5,8 +5,9 @@ TRIGGERS = {
     "startup": "启动时自动运行", "ai": "AI 助手", "manual": "手动", "scheduled": "定时", "gui": "图形界面", "cli": "命令行", "entry": "命令行",
     "docker": "容器", "non_interactive": "非交互运行", "desktop_twin": "桌面分身",
 }
-RESULTS = {"success": "成功", "failed": "失败", "partial": "部分失败", "blocked": "未执行", "running": "运行中",
-           "aborted": "异常结束", "interrupted": "已中断", "stopped": "已停止", "skipped": "已跳过"}
+RESULTS = {"success": "成功", "failed": "失败", "partial": "部分完成", "blocked": "未执行", "running": "运行中",
+           "aborted": "异常结束", "interrupted": "已中断", "stopped": "已停止", "skipped": "已跳过",
+           "timeout": "超时", "not_run": "未执行"}
 POST_ACTIONS = {"None": "无操作", "Shutdown": "关机", "Sleep": "睡眠", "Hibernate": "休眠", "Restart": "重启",
                 "Logoff": "注销", "TurnOffDisplay": "关闭显示器", "Exit": "退出游戏", "RunScript": "运行脚本", "Loop": "循环运行"}
 

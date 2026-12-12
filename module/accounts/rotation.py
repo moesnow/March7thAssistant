@@ -5,6 +5,7 @@ import subprocess
 import threading
 import time
 
+from module.overview.history import result_status
 from utils import runs
 from utils.cli_entry import worker_command
 from utils.pause import (
@@ -225,6 +226,8 @@ def _run_child(
             return "failed", "child_crashed" if process.returncode else "child_record_missing"
         if process.returncode == 0 and result["exit_code"] == 0:
             return "success", None
+        # 汇总和推送保留原有判定，账号角标与子记录共用同一套运行结果。
+        row["child_status"] = result_status(result)
         partial = any(s.get("status") == "success" for s in (result.get("steps") or []))
         return "partial" if partial else "failed", result.get("reason") or "child_failed"
     finally:
@@ -310,6 +313,12 @@ def rotate(session, config, args, *, store=None, run_child=_run_child, finish=fi
                 status, reason = "failed", "child_error"
                 print(f"本账号运行失败（{type(error).__name__}），继续下一个账号", flush=True)
             stopped = status == "stopped"
+            if status in ("timeout", "skipped"):
+                runs.record_stop_reason(row["run_id"], status)
+            if status in ("skipped", "stopped"):
+                child = runs.load_run(row["run_id"])
+                if child and result_status(child) == "aborted":
+                    row["child_status"] = "aborted"
             row.update(status=status, reason=reason, ended_at=runs._now_iso())
         session.update_record(rotation=rotation)
     if stopped or _command(session.record["control_file"]) == COMMAND_STOP:

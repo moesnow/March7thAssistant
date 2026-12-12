@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 import errno
+import logging
 import os
 import sys
 
@@ -289,6 +290,370 @@ def test_desktop_twin_flushes_last_error_on_gui_exit(host, qtbot):
             child.terminate()
         child.join(3)
         controller.setDesktopTwinHosting(False)
+
+
+@pytest.mark.parametrize("timed_out,expected", [(True, "timeout"), (False, "stopped")])
+def test_cooperative_stop_preserves_why_it_stopped(host, monkeypatch, timed_out, expected):
+    from PySide6.QtCore import QProcess
+    from module.overview.history import read_record
+
+    controller = host.runController
+    proc = QProcess(controller)
+    controller.process = proc
+    controller._pause_supported = True
+    rid = proc._scheduled_run_id = runs.new_run_id()
+    monkeypatch.setattr(proc, "state", lambda: QProcess.Running)
+    monkeypatch.setattr(proc, "processId", lambda: 123)
+    monkeypatch.setattr(controller, "_killProcessTree", Mock())
+    record = save(rid, steps=[{"id": "power", "status": "interrupted"}])
+    if timed_out:
+        controller._onTimeout(proc)
+    else:
+        controller.stopTask()
+        controller._onTimeout(proc)  # 已排队的超时事件不能改写主动停止。
+    assert _read_json(controller._pauseControlPath())["command"] == "stop"
+    # 内置任务收到停止指令，按原协议以 6 退出。
+    runs.RunSession(record).finish(runs.EXIT_STOPPED)
+    controller._onProcessFinished(runs.EXIT_STOPPED, QProcess.NormalExit, proc)
+    host.runHistory.refresh()
+    saved = runs.load_run(rid)
+    assert saved["exit_code"] == runs.EXIT_STOPPED
+    assert read_record(rid, saved).status == host.runHistory.entry(rid).status == expected
+    assert bool(host.runHistory.days(problems=True)) == timed_out
+    assert host.runHistory.entry(rid).steps[0].status == ("timeout" if timed_out else "interrupted")
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_timeout_without_run_id_must_match_process_and_control_file(host, monkeypatch, matching):
+    from PySide6.QtCore import QProcess
+
+    controller = host.runController
+    proc = controller.process = QProcess(controller)
+    proc._awaiting_run_id = True
+    monkeypatch.setattr(proc, "state", lambda: QProcess.Running)
+    monkeypatch.setattr(proc, "processId", lambda: 321)
+    monkeypatch.setattr(controller, "_killProcessTree", Mock())
+    rid = runs.new_run_id()
+    controller._record = save(rid, pid=321 if matching else 123, control_file=controller._pauseControlPath())
+    controller._onTimeout(proc)
+    save(rid, pid=-1, steps=[{"id": "power", "status": "running"}])
+    controller._onProcessFinished(1, QProcess.CrashExit, proc)
+    host.runHistory.refresh()
+    expected = "timeout" if matching else "aborted"
+    assert host.runHistory.entry(rid).status == host.runHistory.entry(rid).steps[0].status == expected
+
+
+@pytest.mark.parametrize("status", ["running", "success", "failed", "blocked"])
+def test_late_stop_reason_does_not_change_an_independent_result(host, status):
+    rid = runs.new_run_id()
+    record = save(rid, status=status)
+    runs.record_stop_reason(rid, "timeout")
+    assert runs.load_run(rid) == record
+
+
+def test_cannot_save_stop_reason_does_not_interrupt_the_next_task(host, monkeypatch, caplog):
+    rid = runs.new_run_id()
+    original = save(rid, status="stopped")
+    with monkeypatch.context() as patch:
+        patch.setattr(runs, "_atomic_write_json", Mock(side_effect=OSError("read only")))
+        # 应用日志不向根日志器传播，直接捕获，兼容只监听根日志器的 pytest 版本。
+        patch.setattr(logging.getLogger("March7thAssistant"), "handlers", [caplog.handler])
+        runs.record_stop_reason(rid, "timeout")
+    assert any(record.levelno == logging.WARNING and rid in record.getMessage() for record in caplog.records)
+    assert runs.load_run(rid) == original
+
+
+@pytest.mark.parametrize("timed_out,crash,expected", [
+    (True, False, "timeout"), (False, True, "failed"), (False, False, "success"),
+])
+def test_external_program_ending_with_code_zero(host, monkeypatch, timed_out, crash, expected):
+    from PySide6.QtCore import QProcess
+
+    controller = host.runController
+    controller._begin_gui_record("模拟程序")
+    rid = controller._gui_record.run_id
+    proc = controller.process = QProcess(controller)
+    monkeypatch.setattr(proc, "state", lambda: QProcess.Running)
+    monkeypatch.setattr(proc, "processId", lambda: 123)
+    monkeypatch.setattr(controller, "_killProcessTree", Mock())
+    if timed_out:
+        controller._onTimeout(proc)
+    controller._onProcessFinished(0, QProcess.CrashExit if crash else QProcess.NormalExit, proc)
+    host.runHistory.refresh()
+    assert host.runHistory.entry(rid).status == expected
+    assert runs.load_run(rid)["exit_code"] == 0
+    assert (controller._task_status == "completed") == (expected == "success")
+
+
+@pytest.mark.parametrize("code", [3, 4, 6])
+def test_external_exit_code_does_not_use_assistant_control_codes(host, code):
+    from module.overview.history import read_record
+
+    controller = host.runController
+    controller.startExternalTask("模拟外部命令")
+    rid = controller._gui_record.run_id
+    controller.finishExternalTask(code)
+    saved = runs.load_run(rid)
+    assert (saved["status"], saved["exit_code"], saved["reason"]) == ("failed", code, None)
+    host.runHistory.refresh()
+    assert read_record(rid, saved).name == host.runHistory.entry(rid).title == "模拟外部命令"
+
+
+def test_history_problems_exclude_manual_stops(host):
+    for status in ("stopped", "interrupted", "aborted", "failed"):
+        save(runs.new_run_id(), status=status)
+    host.runHistory.refresh()
+    problems = {entry.status for _, rows in host.runHistory.days(problems=True) for entry in rows}
+    assert problems == {"aborted", "failed"}
+
+
+@pytest.mark.parametrize("row,fields", [
+    ({"status": "failed"}, {"status": "failed"}),
+    ({"status": "timeout"}, {"status": "stopped", "stop_reason": "timeout"}),
+    ({"status": "partial", "child_status": "partial"},
+     {"status": "failed", "steps_finished": True, "steps": [{"id": "power", "status": "success"},
+                                                           {"id": "daily", "status": "failed"}]}),
+    ({"status": "failed", "child_status": "blocked"}, {"status": "blocked"}),
+])
+def test_stopped_rotation_keeps_problem_accounts_in_history(host, row, fields):
+    history = host.runHistory
+    parent, first, second = (runs.new_run_id() for _ in range(3))
+    save(parent, status="stopped", rotation={"accounts": [
+        {"uid": A, "run_id": first, **row}, {"uid": B, "run_id": second, "status": "stopped"},
+    ]})
+    save(first, parent_run_id=parent, account={"uid": A}, **fields)
+    save(second, status="stopped", parent_run_id=parent, account={"uid": B})
+    history.refresh()
+    assert history.entry(parent).status == "stopped"
+    assert [r.id for _, group in history.days(problems=True) for r in group] == [parent]
+    assert [r.id for _, group in history.days(account=A, problems=True) for r in group] == [first]
+    assert not history.days(account=B, problems=True)
+
+
+@pytest.mark.parametrize("first_status", ["failed", "success", "skipped"])
+def test_stopped_rotation_keeps_failed_steps_of_stopped_account(host, first_status):
+    parent, child = runs.new_run_id(), runs.new_run_id()
+    save(parent, status="stopped", rotation={"accounts": [
+        {"uid": A, "run_id": child, "status": "stopped"}, {"uid": B, "status": "stopped"},
+    ]})
+    save(child, parent_run_id=parent, account={"uid": A}, status="stopped",
+         steps=[{"id": "power", "status": first_status}, {"id": "daily", "status": "interrupted"}])
+    history = host.runHistory
+    history.refresh()
+    for account, rid in [(A, child), (None, parent)]:
+        shown = [r.id for _, group in history.days(account=account, problems=True) for r in group]
+        assert shown == ([rid] if first_status == "failed" else [])
+
+
+@pytest.mark.parametrize("status", ["stopped", "interrupted", "skipped"])
+def test_manual_stop_keeps_failed_steps_but_not_normal_skips_in_problems(host, status):
+    def record(first):
+        rid = runs.new_run_id()
+        fields = dict(status="stopped", stop_reason="skipped") if status == "skipped" else dict(status=status)
+        save(rid, **fields, steps=[{"id": "reward", "status": first}, {"id": "daily", "status": "interrupted"}])
+        return rid
+
+    failed = record("failed")
+    record("success")
+    record("skipped")
+    host.runHistory.refresh()
+    assert host.runHistory.entry(failed).status == status
+    assert [r.id for _, group in host.runHistory.days(problems=True) for r in group] == [failed]
+
+
+def test_last_result_icon_is_hidden_during_countdown_and_running(host, monkeypatch):
+    from dataclasses import replace
+    from app.run_interface import CurrentPage
+
+    save(runs.new_run_id(), status="failed", steps=[{"id": "power", "status": "success"},
+                                                   {"id": "daily", "status": "failed"}])
+    host.runHistory.refresh()
+    page = CurrentPage(host.runController, host, host)
+    dot = page.card.lastResult
+    assert not dot.isHidden() and dot._status == "partial"
+    idle = host.runController.view()
+    for view in [replace(idle, countdown=10), replace(idle, state="running")]:
+        monkeypatch.setattr(host.runController, "view", lambda: view)
+        page.refresh()
+        assert dot.isHidden()
+
+
+@pytest.mark.parametrize("scope,fields,states,shown,retry", [
+    ({"page_task": "reward"}, {"status": "running", "pid": -1, "current_step": "redemption"},
+     [("redemption", "running")], [("redemption", "aborted")], {"page_task": "reward", "retry_step": "redemption"}),
+    ({"page_task": "reward"}, {"status": "failed", "steps_finished": True},
+     [("redemption", "failed"), ("reward", "success")], [("redemption", "failed"), ("reward", "success")],
+     {"page_task": "reward", "retry_step": "redemption"}),
+    ({"page_task": "reward"}, {"status": "failed", "steps_finished": True},
+     [("reward", "success"), ("reward_quest", "failed")], [("reward", "success"), ("reward_quest", "failed")],
+     {"page_task": "reward", "retry_step": "reward_quest"}),
+    ({"page_task": "reward", "retry_step": "reward_quest"}, {"status": "blocked", "reason": "busy"},
+     [], [], {"page_task": "reward", "retry_step": "reward_quest"}),
+    ({"page_task": "assets"}, {"status": "failed", "steps_finished": True},
+     [("resin", "success"), ("ember", "failed")], [("resin", "success"), ("ember", "failed")],
+     {"page_task": "assets", "retry_step": "ember"}),
+    ({"page_task": "echo"}, {"status": "running", "pid": -1}, [], [], {"page_task": "echo"}),
+    ({"page_task": "echo"}, {"status": "stopped", "stop_reason": "timeout"},
+     [("support", "interrupted")], [("support", "timeout")], {"page_task": "echo"}),
+    ({"args": ["routine", "--page-task", "reward"]}, {"status": "stopped"},
+     [("redemption", "interrupted")], [("redemption", "interrupted")], {"page_task": "reward"}),
+    ({"retry_step": "power"}, {"status": "stopped", "stop_reason": "timeout"},
+     [("support", "interrupted")], [("support", "timeout")], {"retry_step": "power"}),
+    ({"page_task": "reward", "retry_step": "redemption"}, {"status": "blocked", "reason": "busy"},
+     [], [], {"page_task": "reward", "retry_step": "redemption"}),
+])
+def test_scoped_retry_uses_observed_steps_and_preserves_the_launch_scope(host, scope, fields, states, shown, retry):
+    from app.overview_interface import OverviewInterface
+    from app.overview_model import OverviewModel
+    from module.overview.history import History, read_record
+    from module.overview.snapshot import make_greeting
+
+    rid = runs.new_run_id()
+    raw = save(rid, task="routine", account=None,
+               steps=[{"id": key, "status": state} for key, state in states], **scope, **fields)
+    host.runHistory.refresh()
+    entry = host.runHistory.entry(rid)
+    info = read_record(rid, raw)
+    assert [(s.id, s.status) for s in entry.steps] == shown
+    assert [(s.name, s.status) for s in entry.steps] == [(s.name, s.status) for s in info.steps]
+    assert info.name == entry.title
+    greeting = make_greeting(info.started_at, None, None, History(info), (), None)
+    button = greeting.buttons[-1]
+    assert button.text == host.runHistory.retry_text(entry)
+    expected = {"program": "self", "args": "routine", "account": None, **retry}
+    assert host.runHistory.retry(entry)
+    host._onStartTask.assert_called_once_with(expected)
+    host._onStartTask.reset_mock()
+    model = OverviewModel(host)
+    OverviewInterface._onAction(SimpleNamespace(model=model), button, None)
+    host._onStartTask.assert_called_once_with(expected)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="本地账号切换仅在 Windows 启用")
+@pytest.mark.parametrize("fields,expected", [({}, B), ({"account": None}, None), ({"account": {"uid": A}}, A)])
+def test_page_retry_uses_inherited_account_only_when_the_field_is_missing(host, monkeypatch, fields, expected):
+    from app.content.run_models import cfg
+
+    monkeypatch.setattr(type(cfg), "account_inherited", property(lambda self: B))
+    rid = runs.new_run_id()
+    save(rid, task="routine", args=["routine", "--page-task", "reward"], status="failed",
+         steps=[{"id": "reward", "status": "failed"}], **fields)
+    host.runHistory.refresh()
+    assert host.runHistory.retry(host.runHistory.entry(rid))
+    assert host._onStartTask.call_args.args[0]["account"] == expected
+
+
+@pytest.mark.parametrize("page,step,backend", [
+    ("assets", "ember", "adb"), ("reward", "reward_quest", "adb"), ("reward", "redemption", "playcover"),
+    (None, "resin", "adb"), (None, "redemption", "playcover"),
+    (None, "fight", "cloud"), (None, "universe", "cloud"),
+])
+def test_overview_and_history_hide_unavailable_retries(host, monkeypatch, page, step, backend):
+    from dataclasses import replace
+    from app.content.run_models import cfg
+    from app.overview_interface import OverviewInterface
+    from app.overview_model import OverviewModel
+    from module.overview.history import History, read_record
+    from module.overview.snapshot import make_greeting
+
+    rid = runs.new_run_id()
+    if page:
+        raw = save(rid, task="routine", page_task=page, status="failed", account=None,
+                   steps=[{"id": step, "status": "failed"}])
+    else:
+        raw = save(rid, task="main", status="stopped", stop_reason="timeout", account=None,
+                   steps=[{"id": step, "status": "interrupted"}])
+    host.runHistory.refresh()
+    info = read_record(rid, raw)
+    greeting = make_greeting(info.started_at, None, None, History(info), (), None)
+    retry = greeting.buttons[-1]
+    assert retry.text == "重试这一项"
+    model = OverviewModel(host, config=cfg)
+    snapshot = replace(model.snapshot, greeting=greeting)
+    monkeypatch.setattr("app.overview_model.build_snapshot", lambda *a, **kw: snapshot)
+    if sys.platform == "win32":
+        assert model.refresh().greeting.buttons == greeting.buttons
+    monkeypatch.setattr(cfg, "config", dict(cfg.config, control_backend=backend, browser_headless_enable=True))
+    assert model.refresh().greeting.buttons == greeting.buttons[:-1]
+    entry = host.runHistory.entry(rid)
+    assert not host.runHistory.retry_text(entry) and not host.runHistory.retry(entry)
+    # 渲染后才切换设备，旧按钮也不能绕过历史记录的限制。
+    OverviewInterface._onAction(SimpleNamespace(model=model), retry, None)
+    host._onStartTask.assert_not_called()
+
+
+def test_clicking_overview_retry_reaches_the_original_page_and_failed_action(host, qtbot, monkeypatch):
+    from PySide6.QtCore import Qt
+    from app.content.run_models import cfg
+    from app.overview_interface import OverviewInterface
+    from app.overview_model import OverviewModel
+    from module.overview.history import History, read_record
+    from module.overview.snapshot import make_greeting
+
+    rid = runs.new_run_id()
+    record = save(rid, task="routine", page_task="reward", account=None, status="failed", steps_finished=True,
+                  steps=[{"id": "reward", "status": "success"}, {"id": "reward_quest", "status": "failed"}])
+    host.runHistory.refresh()
+    info = read_record(rid, record)
+    model = OverviewModel(host, config=cfg)
+    page = OverviewInterface(host)
+    page.attachModel(model)
+    page.greeting.render(make_greeting(info.started_at, None, None, History(info), (), None))
+    page.resize(760, 600)
+    host.show()
+    start = Mock()
+    monkeypatch.setattr(host.runController, "_startTask", start)
+    monkeypatch.setattr(host, "_onStartTask", host.runController.startTask)
+    button = next(b for b in page.greeting._buttons if b.text() == "重试这一项")
+    assert button.isVisible() and button.isEnabled()
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    start.assert_called_once_with("routine", 0, page_task="reward", retry_step="reward_quest")
+
+
+def test_page_steps_keep_execution_order_and_never_include_the_full_plan():
+    from module.overview.run_data import run_steps
+
+    raw = dict(page_task="reward", plan=["daily", "power"], current_step="reward",
+               steps=[{"id": "redemption", "status": "failed"}, {"id": "reward", "status": "running"}])
+    steps = run_steps(raw, "routine", "running", preview=("reward",))
+    assert [(s.id, s.status) for s in steps] == [("redemption", "failed"), ("reward", "running")]
+    assert [s.name for s in steps] == ["兑换码", "日常领奖"]
+
+
+def test_scoped_retry_passes_both_page_and_step_to_worker(host, monkeypatch):
+    controller = host.runController
+    start = Mock()
+    monkeypatch.setattr(controller, "_startTask", start)
+    controller.startTask({"program": "self", "args": "routine", "page_task": "reward", "retry_step": "redemption"})
+    start.assert_called_once_with("routine", 0, page_task="reward", retry_step="redemption")
+
+
+def test_scoped_retry_rejects_steps_outside_the_page(host):
+    rid = runs.new_run_id()
+    save(rid, task="routine", page_task="reward", retry_step="power", status="failed")
+    host.runHistory.refresh()
+    assert not host.runHistory.retry(host.runHistory.entry(rid))
+    host._onStartTask.assert_not_called()
+
+
+def test_timeout_retries_the_same_interrupted_step_in_overview_and_history(host):
+    from app.overview_model import OverviewModel
+    from module.overview.history import History, read_record
+    from module.overview.snapshot import make_greeting
+
+    rid = runs.new_run_id()
+    raw = save(rid, status="stopped", stop_reason="timeout", steps=[
+        {"id": "power", "status": "failed"}, {"id": "daily", "status": "interrupted"},
+    ])
+    host.runHistory.refresh()
+    info = read_record(rid, raw)
+    greeting = make_greeting(info.started_at, None, None, History(info), (), None)
+    assert greeting.run_status == "timeout" and greeting.buttons[-1].target == rid
+    assert OverviewModel(host).retry_run(rid)
+    command = host._onStartTask.call_args.args[0]
+    assert command["retry_step"] == "daily"
+    assert host.runHistory.retry(host.runHistory.entry(rid))
+    assert host._onStartTask.call_args.args[0] == command
 
 
 def test_history_filters_retry_account_and_caches_unchanged_records(host, monkeypatch):

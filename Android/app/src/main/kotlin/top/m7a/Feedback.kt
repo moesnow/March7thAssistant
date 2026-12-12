@@ -40,6 +40,9 @@ internal fun scrubPrivateText(text: String): String = text
     .replace(phoneNumber, "*".repeat(11))
     .replace(bareUid, "*".repeat(9))
 
+/** 启动失败时的本地文件状态，不写入反馈文件或上报数据。 */
+internal enum class FeedbackFiles { PREPARING, READY, UNAVAILABLE }
+
 /** 一轮任务的概况：开始时写下，结束时补上结果。日志页顶部和反馈文件都读它。 */
 internal data class RunRecord(
     val id: String,
@@ -63,6 +66,7 @@ internal data class RunRecord(
     val cleanup: String? = null,
     /** 这一轮是 Shizuku 服务中途停止导致的断开。 */
     val shizukuStopped: Boolean = false,
+    val feedbackFiles: FeedbackFiles = FeedbackFiles.READY,
 ) {
     /** 反馈文件的 run.json 和上报的 meta.run 都是这份。 */
     fun toMap(): Map<String, Any?> = linkedMapOf(
@@ -84,6 +88,10 @@ internal data class RunRecord(
     )
 
     fun encode(): String = Json.encode(toMap())
+
+    /** 更新共享日志前先落下本轮编号。中途退出后不能把旧附件交给新记录。 */
+    fun encodeLocal(): String = if (feedbackFiles == FeedbackFiles.READY) encode()
+        else Json.encode(toMap() + ("feedback_incomplete" to true))
 
     companion object {
         fun decode(text: String): RunRecord? = runCatching {
@@ -109,6 +117,7 @@ internal data class RunRecord(
                 disconnect = root["disconnect"] as? String,
                 cleanup = root["cleanup"] as? String,
                 shizukuStopped = root["shizuku_stopped"] == true,
+                feedbackFiles = if (root["feedback_incomplete"] == true) FeedbackFiles.UNAVAILABLE else FeedbackFiles.READY,
             )
         }.getOrNull()
     }

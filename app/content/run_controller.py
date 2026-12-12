@@ -913,7 +913,7 @@ class RunController(QObject):
             timeout = int(task.get('timeout', 0) or 0)
             if program.lower() == 'self':
                 if task.get('page_task') and args == 'routine':
-                    self._startTask(args, timeout, page_task=task['page_task'])
+                    self._startTask(args, timeout, page_task=task['page_task'], retry_step=task.get('retry_step'))
                 elif task.get('retry_step') and args == 'routine':
                     self._startTask(args, timeout, retry_step=task['retry_step'])
                 else:
@@ -1011,9 +1011,16 @@ class RunController(QObject):
         self._gui_record = runs.RunSession(record)
         self._gui_record.update_record()
 
-    def _finish_gui_record(self, code, stopped):
+    def _finish_gui_record(self, code, stopped, *, timed_out=False, crashed=False):
         session = getattr(self, "_gui_record", None)
         if session:
+            if timed_out:
+                session.record["stop_reason"] = "timeout"
+                session.note(status=runs.STATUS_FAILED)
+            elif stopped:
+                session.note(status=runs.STATUS_STOPPED)
+            elif crashed:
+                session.note(status=runs.STATUS_FAILED)
             session.finish(runs.EXIT_STOPPED if stopped else code)
             self._gui_record = None
 
@@ -1375,20 +1382,18 @@ class RunController(QObject):
 
     def _onTimeout(self, proc):
         """处理任务超时：如果 proc 仍是当前进程则标记并停止任务"""
-        try:
-            if proc is not self.process:
-                return
-            # 标记为异常停止（超时）
-            try:
-                self._stopped_abnormally = True
-            except Exception:
-                pass
-            try:
-                self.appendLog("任务超时，正在停止...\n")
-            except Exception:
-                pass
-        except Exception:
-            pass
+        if (proc is not self.process or getattr(proc, "_task_finalized", False) is True
+                or self._user_initiated_stop or getattr(self, "_cooperative_stop_process", None) is proc
+                or proc.state() == QProcess.NotRunning):
+            return
+        proc._task_timed_out = True
+        self._stopped_abnormally = True
+        # Windows 未提权且无需转交时没有编号回显，只关联本次启动的控制文件和进程。
+        if getattr(proc, "_awaiting_run_id", False) and not getattr(proc, "_scheduled_run_id", None):
+            record = self._record
+            if record.get("pid") == proc.processId() and record.get("control_file") == self._pauseControlPath():
+                proc._scheduled_run_id = record.get("run_id")
+        self.appendLog("任务超时，正在停止...\n")
         # 使用 stopTask 统一停止（非用户触发，stopTask 会清理定时器）
         self.stopTask(user_initiated=False)
 
@@ -1659,6 +1664,9 @@ class RunController(QObject):
             user_stop = False
         run_block = None
         run_id = getattr(process, '_scheduled_run_id', None)
+        timed_out = getattr(process, "_task_timed_out", False) is True
+        if timed_out and runs.is_valid_run_id(run_id):
+            runs.record_stop_reason(run_id, "timeout")
         if run_id and exit_status == QProcess.NormalExit and exit_code != 0:
             record = load_run(run_id)
             if (record and record.get('status') == STATUS_BLOCKED and
@@ -1669,6 +1677,8 @@ class RunController(QObject):
             if run_block['reason'] == 'invalid_game_connection' or not message:
                 message = f"{tr('未执行')}：{message}" if message else tr('未执行')
             self._reportBlockedTaskLaunch(message)
+        elif timed_out:
+            self.appendLog(f"任务超时，退出码: {exit_code}\n")
         elif exit_status == QProcess.NormalExit and exit_code == 0:
             self.appendLog(f"任务完成，退出码: {exit_code}\n")
         else:
@@ -1687,7 +1697,7 @@ class RunController(QObject):
                     pass
                 self.appendLog(f"任务异常结束，退出码: {exit_code}\n")
 
-        self._finish_gui_record(exit_code, user_stop)
+        self._finish_gui_record(exit_code, user_stop, timed_out=timed_out, crashed=exit_status == QProcess.CrashExit)
         sequence = getattr(self, '_task_sequence', None)
         if sequence is None or sequence.finished:
             sequence = self._task_sequence = _TaskSequence()
@@ -1730,7 +1740,8 @@ class RunController(QObject):
             except Exception:
                 pass
 
-        self._updateFinishedStatus(exit_code, blocked=run_block is not None)
+        self._updateFinishedStatus(-1 if timed_out or exit_status == QProcess.CrashExit else exit_code,
+                                   blocked=run_block is not None)
         self._hideLogOverlay()
         self.taskFinished.emit(exit_code)
 

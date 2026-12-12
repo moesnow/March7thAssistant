@@ -99,6 +99,23 @@ class TestRunSession:
         assert (record["status"], record["reason"], record["exit_code"]) == (status, reason, exit_code)
         assert record["ended_at"]
 
+    @pytest.mark.parametrize("finished, expected", [(True, "partial"), (False, "failed")])
+    def test_failed_run_distinguishes_completed_chain_from_exception(self, workdir, finished, expected):
+        from module.overview.history import read_record
+        from module.overview.run_data import history_entry
+
+        session = _begin(task="main")
+        session.update_record(steps=[{"id": "activity", "status": "success"}, {"id": "power", "status": "failed"}])
+        if finished:
+            session.note(steps_finished=True)
+        session.finish(runs.EXIT_FAILED)
+        record = runs.load_run(session.run_id)
+        assert (record["status"], record["exit_code"], record["steps_finished"]) == ("failed", 1, finished)
+        assert read_record(session.run_id, record).status == expected
+        entry = history_entry(session.run_id, record, {})
+        assert entry.status == expected
+        assert [step.status for step in entry.steps] == ["success", "failed"]
+
     def test_finish_uses_noted_fields_and_runs_once(self, workdir):
         session = _begin()
         session.note(status=runs.STATUS_INTERRUPTED, error="手动强制停止", screenshot=None)

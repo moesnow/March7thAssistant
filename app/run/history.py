@@ -9,13 +9,14 @@ from qfluentwidgets import (BodyLabel, ComboBox, FluentIcon, PrimaryPushButton, 
                             SmoothScrollDelegate, TitleLabel, TransparentPushButton, qconfig)
 
 from app.common.mascot import Mascot, load_mascot
+from app.common.run_result import RUN_BADGES, RUN_TONES
 from app.common.schedule import schedule_weekday_labels
 from app.overview.style import format_duration
 from app.overview.widgets import LinkButton
 from app.pages import style
 from app.pages.common import Divider, is_evernight, secondary, style_primary
 from module.localization import tr
-from .cards import BADGES, RUN_TONES, RunCard, run_text
+from .cards import RunCard, run_text
 from .log_view import LogPanel
 
 ENTRY_ROLE = Qt.ItemDataRole.UserRole
@@ -59,15 +60,12 @@ class HistoryDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(QRectF(rect.left() + 6, rect.center().y() - 10, 3, 20), 1.5, 1.5)
         center = rect.center().y()
         circle = QRectF(rect.left() + 18, center - 11, 22, 22)
-        tone, mark = BADGES.get(entry.status, (RUN_TONES.get(entry.status, "neutral"), "dot"))
-        if entry.status in ("aborted", "interrupted", "blocked"):
-            mark = "alert"
+        tone, mark = RUN_BADGES.get(entry.status, (RUN_TONES.get(entry.status, "neutral"), "dot"))
         background, foreground = style.status_colors(tone)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(background)
         painter.drawEllipse(circle)
-        inner = circle.adjusted(4, 4, -4, -4) if mark == "alert" else circle.adjusted(5, 5, -5, -5)
-        style.glyph(painter, mark, inner, foreground, 1.5)
+        style.glyph(painter, mark, circle.adjusted(4, 4, -4, -4), foreground, 1.5)
         left, right = rect.left() + 52, rect.right() - 16
         duration = format_duration(entry.seconds)
         painter.setFont(style.font(12))

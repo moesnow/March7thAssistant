@@ -6,8 +6,11 @@ from datetime import datetime
 
 from PySide6.QtCore import QObject, Signal
 
+from app.common.notice import NoticeLevel
+from app.common.run_result import LEVEL_BADGES, RUN_BADGES
 from app.tools.adb_service import display_connection
 from module.localization import tr
+from module.overview.labels import RESULTS
 from module.search.setting_text import CHOICES
 from module.special_catalog import BY_ID, SPECIAL_TASKS
 from .settings_state import config_events
@@ -20,7 +23,6 @@ STATE_TEXT = {
 }
 STATE_TONES = {
     "running": "accent", "done": "success", "ended": "neutral", "unsupported": "neutral", "new": "neutral",
-    "success": "success", "stopped": "warning", "failed": "error",
 }
 # 没有上次运行可说时，列表第二行的文字。
 ROW_TEXT = {"running": "正在运行", "ended": "已结束", "new": "还没运行过", "unsupported": "当前运行方式不支持"}
@@ -60,6 +62,7 @@ class SpecialState:
     text: str
     tone: str
     row: str  # 左侧列表第二行
+    mark: str | None = None
 
 
 def _started(record):
@@ -167,7 +170,7 @@ class SpecialModel(QObject):
 
     def last_run(self, task_id):
         """本账号最近一次运行这个专项任务的记录；运行记录只保留最近几百条，更早的就不显示了。"""
-        from utils.runs import effective_status
+        from module.overview.history import result_status
         history = getattr(self.window, "runHistory", None)
         if history is None:
             return None
@@ -185,11 +188,11 @@ class SpecialModel(QObject):
         if latest is None:
             return None
         run_id, record = latest
-        status = effective_status(record)
+        status = result_status(record)
         started = _started(record)
         progress = _progress(task_id, record)
         reason = record.get("reason") or record.get("interruption_reason")
-        outcome = tr(REASONS[reason]) if reason in REASONS else tr(OUTCOMES.get(status) or OUTCOMES["failed"])
+        outcome = tr(REASONS[reason]) if reason in REASONS else tr(OUTCOMES.get(status) or RESULTS.get(status, OUTCOMES["failed"]))
         if status == "success" and progress:
             outcome = ""  # 进度已经说明了结果，右上角也会显示「上次完成」
         parts = [started.strftime("%m-%d %H:%M")] if started else []
@@ -200,6 +203,7 @@ class SpecialModel(QObject):
         task = BY_ID[task_id]
         done = self.done_at(task_id)
         last = self.last_run(task_id)
+        result = None
         if self.running(task_id):
             kind = "running"
         elif done is not None:
@@ -212,9 +216,14 @@ class SpecialModel(QObject):
             kind = "new"
         else:
             kind = {"success": "success", "stopped": "stopped", "interrupted": "stopped"}.get(last.status, "failed")
-            if kind == "failed" and last.reason in PAUSED:
+            result = RUN_BADGES.get(last.status, RUN_BADGES["failed"])
+            if last.status == "failed" and last.reason in PAUSED:
                 kind = "stopped"
-        text, tone = STATE_TEXT[kind], STATE_TONES[kind]
+                result = LEVEL_BADGES[NoticeLevel.WARNING]
+        text = STATE_TEXT[kind]
+        if kind == "failed" and last.status in ("timeout", "skipped", "blocked", "partial"):
+            text = RESULTS[last.status]
+        tone, mark = result or (STATE_TONES[kind], None)
         if kind == "done":
             row = tr("已领完 · {date}").format(date=done.strftime("%m-%d"))
         elif kind in ROW_TEXT:
@@ -225,7 +234,7 @@ class SpecialModel(QObject):
         if task.ends is not None and kind not in ("done", "ended"):
             days = task.days_left(at)
             row = tr("还剩 {days} 天").format(days=days) + " · " + row if days > 0 else tr("今天结束") + " · " + row
-        return SpecialState(kind, tr(text), tone, row)
+        return SpecialState(kind, tr(text), tone, row, mark)
 
     def finished(self, task_id):
         """收进「已领完 · 已结束」分组。"""

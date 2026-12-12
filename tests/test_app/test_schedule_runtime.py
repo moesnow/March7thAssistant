@@ -507,7 +507,8 @@ def test_poll_reads_task_list_once(schedule_runtime, schedule_clock, monkeypatch
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows 外部程序参数')
-def test_external_launch_preserves_windows_argument_paths(schedule_runtime, monkeypatch):
+def test_external_launch_preserves_windows_argument_paths(schedule_runtime, monkeypatch, isolated_layout):
+    # 替身只记录参数，不会发出 finished。隔离它留下的运行文件，避免后续窗口看到虚假的运行中任务。
     class RecordingProcess(QProcess):
         def start(self, program, arguments):
             self.arguments = arguments

@@ -33,7 +33,7 @@ def test_signals_actions_and_late_created_runs(qtbot, monkeypatch, tmp_path):
     page.isTaskRunning, page.stop, page.toggle_pause = Mock(return_value=False), Mock(), Mock()
     page._pause_supported, page._pause_state, page._task_name_is_msgid = True, "running", True
     page._task_display_name, page.current_task, page.process = "完整运行", "main", None
-    window._onStartTask, window.startFullTask = Mock(), Mock()
+    window.startFullTask = Mock()
     directory = tmp_path / "logs/runs"
     monkeypatch.setattr(runs, "runs_dir", lambda: str(directory))
     now = datetime(2026, 11, 23, 13)
@@ -73,8 +73,13 @@ def test_signals_actions_and_late_created_runs(qtbot, monkeypatch, tmp_path):
     window.toolsInterface.toggleAutoPlot.assert_called_once()
     window.toolsInterface.gameScreenshotCard.clicked.emit.assert_called_once()
     assert not model.launch_shortcut("unregistered")
-    assert model.retry_step("echo") and not model.retry_step("prepare")
-    assert window._onStartTask.call_args.args[0]["retry_step"] == "echo"
+    window.runHistory = Mock()
+    window.runHistory.entry.return_value = model.snapshot.last_run
+    assert model.retry_run(model.snapshot.last_run.id)
+    window.runHistory.retry.assert_called_once_with(model.snapshot.last_run)
+    window.runHistory.entry.return_value = None
+    assert not model.retry_run("deleted")
+    window.runHistory.retry.assert_called_once()
 
 
 def test_run_navigation(monkeypatch, tmp_path):
@@ -171,7 +176,17 @@ def test_round_trip_between_result_and_home_until_a_new_result(
 
     result = model.snapshot.greeting
     assert result.state == banner
+    expected = {"success": ("success", "check"), "partial": ("warning", "triangle"),
+                "blocked": ("warning", "triangle"), "failed": ("error", "alert"), "aborted": ("error", "alert"),
+                "stopped": ("neutral", "info"), "interrupted": ("neutral", "info")}[status]
+    for pill in (page.greeting.pill, page.lastRunCard.resultPill):
+        assert (pill._kind, pill._mark) == expected
+    if status == "partial":
+        assert page.greeting.pill.text() == page.lastRunCard.resultPill.text() == "部分完成"
+        icon = page.lastRunCard._steps[-1].glyph
+        assert (icon.tone, icon.mark) == ("error", "alert")
     click("返回首页")
+    assert page.greeting.pill._mark is None
     model._minute.timeout.emit()
     assert model.snapshot.greeting.state == "ready" and model.snapshot.last_run.status == status
     click("返回运行结果")

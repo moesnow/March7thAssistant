@@ -5,6 +5,7 @@ from pathlib import Path
 
 from module.localization import tr
 from module.overview.history import game_day, read_record, record_uid
+from module.overview.labels import result_label
 from utils import runs
 from utils.registry.gameaccount import server_for_path
 from .reasons import reason_text
@@ -125,8 +126,9 @@ def _history(index, hours, records=None):
                 end = info.ended_at or info.started_at
                 key = uid, game_day(end, hours[uid])
                 if key not in days or days[key][0] <= end:
-                    status = info.status if info.status in ("success", "partial") else "failed"
-                    days[key] = end, status, run_id, reason_text(record.get("reason"), info.error)
+                    status = "stopped" if info.status == "interrupted" else info.status
+                    reason = info.error if status == "timeout" else reason_text(record.get("reason"), info.error)
+                    days[key] = end, status, run_id, reason
         except (TypeError, ValueError, KeyError, OSError, OverflowError):
             continue
     return active, days
@@ -167,7 +169,7 @@ def list_accounts(config, store=None, *, now=None, logged_uid=None, records=None
             _, status, _, error = latest
         if not status:
             status = _account_issue(row, details, global_path) or ("excluded" if not row["rotate"] else "idle")
-        label = tr(LABELS[status])
+        label = tr(LABELS[status]) if status in LABELS else result_label(status)
         if status == "failed" and error:
             label = tr("今日失败（{reason}）").format(reason=error)
         rows.append(

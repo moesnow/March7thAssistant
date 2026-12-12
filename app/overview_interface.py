@@ -302,8 +302,8 @@ class OverviewInterface(PageScrollArea):
             model.toggle_pause()
         elif button.id == "start_task" and button.target:
             model.start_task(button.target)
-        elif button.id == "retry_step" and button.target:
-            model.retry_step(button.target)
+        elif button.id == "retry_run" and button.target:
+            model.retry_run(button.target)
         model.request_refresh()
 
     def _showTaskMenu(self, widget):

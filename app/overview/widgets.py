@@ -19,13 +19,15 @@ class Pill(QWidget):
         self._text = ""
         self._kind = "neutral"
         self._dot = dot
+        self._mark = None
         self._evernight = False
         self._surface = None
         self._font = getFont(12, QFont.Weight.DemiBold if strong else QFont.Weight.Normal)
         self.setFixedHeight(height)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
-    def setPill(self, text, kind="neutral", *, evernight=False, surface=None):
+    def setPill(self, text, kind="neutral", *, evernight=False, surface=None, mark=None):
+        self._mark = mark
         self._text, self._kind, self._evernight, self._surface = text or "", kind, evernight, surface
         self.setFixedWidth(self.sizeHint().width())
         self.update()
@@ -37,7 +39,8 @@ class Pill(QWidget):
         return 10 if self.height() <= 22 else 12
 
     def widthForText(self, text):
-        return QFontMetrics(self._font).horizontalAdvance(text) + self._padding() * 2 + (12 if self._dot else 0)
+        extra = 18 if self._mark else 12 if self._dot else 0
+        return QFontMetrics(self._font).horizontalAdvance(text) + self._padding() * 2 + extra
 
     def sizeHint(self):
         return QSize(self.widthForText(self._text), self.height())
@@ -55,7 +58,11 @@ class Pill(QWidget):
         painter.setBrush(background)
         painter.drawRoundedRect(rect, radius, radius)
         x = inset
-        if self._dot:
+        if self._mark:
+            from app.pages.style import glyph
+            glyph(painter, self._mark, QRectF(x, rect.center().y() - 7, 14, 14), foreground, 1.5)
+            x += 18
+        elif self._dot:
             painter.setBrush(foreground)
             painter.drawEllipse(QPointF(x + 3, rect.center().y()), 3.2, 3.2)
             x += 12

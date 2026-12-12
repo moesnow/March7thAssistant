@@ -8,6 +8,7 @@ import threading
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
+from app.common.run_result import RUN_TONES
 from module.accounts import layers, snapshots, status
 from module.accounts.differences import differences
 from module.accounts.reasons import reason_text
@@ -288,8 +289,9 @@ class AccountModel(QObject):
         if a:
             if a.login == "expired":
                 return a.color, a.name, tr("登录过期"), "error"
-            if a.status.kind in ("failed", "partial"):
-                return a.color, a.name, a.status.text, "error" if a.status.kind == "failed" else "warning"
+            tone = RUN_TONES.get(a.status.kind)
+            if tone in ("error", "warning"):
+                return a.color, a.name, a.status.text, tone
         elif backend != "local":
             return 0, tr("开拓者"), tr("云·星穹铁道") if backend == "cloud" else tr("安卓设备"), ""
         else:

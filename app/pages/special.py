@@ -460,7 +460,7 @@ class SpecialHeader(SideActions, SimpleCardWidget):
                                   evernight=evernight)
         else:
             self.typePill.setPill(tr("常驻"), "neutral", evernight=evernight)
-        self.statusPill.setPill(state.text, state.tone, evernight=evernight)
+        self.statusPill.setPill(state.text, state.tone, mark=state.mark, evernight=evernight)
         self._lastRun = self.model.last_run(self.task.id)
         self.lastLabel.setFullText(self._lastRun.text if self._lastRun else tr("还没运行过"))
         self.recordButton.setVisible(self._lastRun is not None)

@@ -112,7 +112,8 @@ class CurrentPage(QWidget):
             text = tr("上次：{detail}").format(detail=" · ".join(filter(None, parts)))
             link = tr("查看记录")
             self._idle_link = last.id
-        self.card.setIdle(text, link, can_start=view.can_start, can_start_all=view.can_start_all)
+        self.card.setIdle(text, link, can_start=view.can_start, can_start_all=view.can_start_all,
+                          last_status=last.status if self._idle_link else None)
 
     def _openLast(self):
         view = self.controller.view()

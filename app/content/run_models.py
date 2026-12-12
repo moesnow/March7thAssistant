@@ -19,6 +19,25 @@ from module.overview.run_data import Item, Outcome, Ref, Slot, history_entry
 from module.overview.run_log import read_log
 
 
+_PROBLEM_STATUSES = ("failed", "partial", "aborted", "timeout", "blocked")
+
+
+def _has_problems(entry, entries):
+    if entry.status not in ("stopped", "interrupted", "skipped"):
+        return entry.status in _PROBLEM_STATUSES
+    # 主动停止不改变已发生的失败。轮流运行的步骤只保存在对应账号的子记录里。
+    if any(step.status in _PROBLEM_STATUSES for step in entry.steps):
+        return True
+    for row in entry.accounts:
+        if row.status in _PROBLEM_STATUSES:
+            return True
+        child = entries.get(row.run_id) if isinstance(row.run_id, str) else None
+        if child and child.parent_id == entry.id and (
+                child.status in _PROBLEM_STATUSES or any(s.status in _PROBLEM_STATUSES for s in child.steps)):
+            return True
+    return False
+
+
 class RunHistory(QObject):
     changed = Signal()
 
@@ -124,7 +143,7 @@ class RunHistory(QObject):
                     continue
             elif entry.parent_id:
                 continue
-            if problems and entry.status in ("success", "running"):
+            if problems and not _has_problems(entry, self._entries):
                 continue
             groups[entry.started_at.date()].append(entry)
         return list(groups.items())
@@ -152,6 +171,9 @@ class RunHistory(QObject):
         if not record or controller.isTaskRunning() or getattr(controller, "_desktop_twin_hosting", False) or entry.status == "running":
             return None
         account = "all" if entry.accounts else entry.account.uid if entry.account else None
+        if (entry.page_task or entry.retry_step) and not entry.accounts and "account" not in record:
+            # 早期记录缺少账号字段，在历史筛选和重试时都归给继承原配置的账号。
+            account = getattr(cfg, "account_inherited", None)
         model = getattr(self.parent(), "accountModel", None)
         if account and (not model or not model.active() or
                         account != "all" and not any(a.uid == account for a in model.accounts())):
@@ -167,26 +189,20 @@ class RunHistory(QObject):
             if task_launch_block_reason(task, cfg):
                 return None
             from module.config.platform import get_ui_profile
-            from module.task_catalog import BY_ID
-            from module.overview.plan import STEPS, TOUCH
-            touch = get_ui_profile(cfg).name == "touch_720"
-            page = record.get("page_task")
-            if page and (page not in BY_ID or touch and not BY_ID[page].touch):
-                return None
-            step = next((s.id for s in entry.steps if s.status == "failed" and s.id in STEPS and s.id != "prepare"), None)
+            from module.task_catalog import BY_ID, PAGE_ACTIONS
+            from module.overview.plan import PAGE_RETRY_STEPS, STEPS, retry_step_supported
             command = {"program": "self", "args": task}
-            if step and (not touch or step in TOUCH):
-                command.update(args="routine", retry_step=step)
-            elif record.get("retry_step"):
-                if touch and record["retry_step"] not in TOUCH:
+            page, step = entry.page_task, entry.retry_step
+            if page:
+                touch = get_ui_profile(cfg).name == "touch_720"
+                if page not in (*PAGE_ACTIONS, "daily") or (touch and not BY_ID[page].touch):
                     return None
-                command.update(args="routine", retry_step=record["retry_step"])
-            elif page:
                 command["page_task"] = page
-            else:
-                args = record.get("args") or []
-                if "--page-task" in args and args.index("--page-task")+1 < len(args):
-                    command["page_task"] = args[args.index("--page-task")+1]
+            if step:
+                allowed = PAGE_RETRY_STEPS.get(page, ()) if page else STEPS
+                if step not in allowed or not retry_step_supported(step, cfg):
+                    return None
+                command.update(args="routine", retry_step=step)
         elif task == "external" and record.get("schedule_id"):
             schedule = next((t for t in ScheduleModel._tasks() if t.get("id") == record["schedule_id"]), None)
             if not schedule or schedule.get("program") in ("self", "workflow") or not Path(schedule["program"]).is_file():

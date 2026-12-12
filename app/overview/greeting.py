@@ -11,6 +11,7 @@ from qfluentwidgets import BodyLabel, DropDownPushButton, FluentIcon as FIF, Pri
 
 from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT
 from app.common.mascot import Mascot, load_mascot, mascot_path
+from app.common.run_result import RUN_BADGES
 from app.components.image_crossfade import ImageCrossFade
 from module.localization import tr
 from module.overview.snapshot import PHASE_NAMES
@@ -43,8 +44,8 @@ SPRING_SPEED = math.sqrt(SPRING_STIFFNESS) * math.sqrt(1 - SPRING_DAMPING ** 2)
 STRETCH = math.exp(-math.pi * SPRING_DECAY / SPRING_SPEED)  # 第一次弹起的幅度，相对压到底
 LINK_ACTIONS = {"view_run", "view_reason", "report_issue"}
 SECONDARY_ACTIONS = {"choose_task", "toggle_pause", "restore_result"}
-ICONS = {"start_full": FIF.PLAY, "continue": FIF.PLAY, "retry_step": FIF.SYNC, "start_task": FIF.SYNC,
-         "configure": FIF.SETTING, "view_result": FIF.DOCUMENT}
+ICONS = {"start_full": FIF.PLAY, "continue": FIF.PLAY, "start_task": FIF.SYNC,
+         "retry_run": FIF.SYNC, "configure": FIF.SETTING, "view_result": FIF.DOCUMENT}
 
 
 def squash_amount(elapsed, start=0.0):
@@ -396,7 +397,9 @@ class GreetingCard(QWidget):
             state, badge, title, description = greeting.state, greeting.badge, greeting.title, greeting.description
             pose, buttons, phase = greeting.mascot, greeting.buttons, greeting.phase
         surface = QColor(0, 0, 0, 72) if (isDarkTheme() or evernight) else QColor(255, 255, 255, 235)
-        self.pill.setPill(badge, GREETING_TONES.get(state, "neutral"), evernight=evernight, surface=surface)
+        status = greeting.run_status if greeting else None
+        tone, mark = RUN_BADGES.get(status, (GREETING_TONES.get(state, "neutral"), None))
+        self.pill.setPill(badge, tone, mark=mark, evernight=evernight, surface=surface)
         self.titleLabel.setFullText(title)
         self.descriptionLabel.setText(description)
         running = state == "running" and phase in PHASES

@@ -14037,3 +14037,20 @@ msgstr "PlayCover 中的星穹铁道启动超时，请在游戏窗口中检查�
 #: module/game/playcover.py:499
 msgid "PlayCover 后端暂不支持复制文本"
 msgstr "PlayCover 后端暂不支持复制文本"
+
+#: module/overview/history.py:147
+msgid "运行超时，请查看日志或调整超时时间。"
+msgstr "运行超时，请查看日志或调整超时时间。"
+
+#: module/overview/history.py:151
+#, python-brace-format
+msgid "已完成 {done} 项，{failed} 项失败。"
+msgstr "已完成 {done} 项，{failed} 项失败。"
+
+#: module/overview/snapshot.py:71
+msgid "本次任务已跳过"
+msgstr "本次任务已跳过"
+
+#: module/overview/plan.py:19
+msgid "每日实训奖励"
+msgstr "每日实训奖励"
