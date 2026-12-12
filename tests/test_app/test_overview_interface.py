@@ -256,7 +256,7 @@ def test_greeting_buttons_dispatch(page, state, monkeypatch):
     opened = Mock()
     monkeypatch.setattr("app.run.report.open_report", opened)
     methods = {"start_full": "start_full", "continue": "start_full", "stop": "stop",
-               "toggle_pause": "toggle_pause", "retry_step": "retry_step", "start_task": "start_task"}
+               "toggle_pause": "toggle_pause", "retry_run": "retry_run", "start_task": "start_task"}
     for action in snapshot.greeting.buttons:
         widget = next(b for b in page.greeting._buttons if b.text().removesuffix(" ›") == action.text)
         if action.id == "choose_task":
@@ -270,7 +270,7 @@ def test_greeting_buttons_dispatch(page, state, monkeypatch):
             opened.assert_called_once_with(page.window(), action.target)
             assert not page.model.method_calls
         elif action.id in methods:
-            args = (action.target,) if action.id in ("start_task", "retry_step") else ()
+            args = (action.target,) if action.id in ("start_task", "retry_run") else ()
             assert page.model.method_calls == [getattr(call, methods[action.id])(*args), call.request_refresh()]
         else:
             page.window().navigate.assert_called_once_with(action.link)

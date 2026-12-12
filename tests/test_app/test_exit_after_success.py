@@ -354,12 +354,32 @@ def test_starting_process_and_queued_work_block_exit(exit_window):
     page._pending_start_task_after_stop = None
 
 
+def test_real_timeout_records_an_error_and_does_not_close_assistant(exit_window, harmless_task, qtbot):
+    from module.overview.history import read_record
+    from utils import runs
+
+    page = exit_window.runController
+    page.startTask(harmless_task(delay=30, timeout=1))
+    rid = page._gui_record.run_id
+    wait_finished(exit_window, qtbot)
+    saved = runs.load_run(rid)
+    assert saved["status"] == "failed"
+    assert read_record(rid, saved).status == "timeout"
+    assert exit_window.completed_sequences == [1]
+    assert not exit_window._task_exit_pending
+    exit_window.quitApp.assert_not_called()
+
+
 def test_user_stop_of_real_process_does_not_close_assistant(exit_window, harmless_task, qtbot):
+    from utils import runs
+
     page = exit_window.runController
     page.startTask(harmless_task(delay=30))
+    rid = page._gui_record.run_id
     qtbot.waitUntil(lambda: page.process.state() == QProcess.Running, timeout=5000)
     page.stopTask(user_initiated=True)
     wait_finished(exit_window, qtbot)
+    assert runs.load_run(rid)["status"] == "stopped"
     assert exit_window.completed_sequences == [1]
     assert not exit_window._task_exit_pending
     exit_window.quitApp.assert_not_called()

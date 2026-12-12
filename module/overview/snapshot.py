@@ -5,7 +5,8 @@ from pathlib import Path
 
 from module.localization import tr
 from . import cards, plan
-from .history import game_day, read_history
+from .history import game_day, read_history, retry_step_for
+from .labels import result_label
 from .shortcuts import display_shortcuts, load_shortcuts
 from .readings import daily_training, power_reading
 from .types import Button, Greeting, OverviewSnapshot
@@ -49,23 +50,28 @@ def make_greeting(now, live, setup, history, rows, daily, refresh_hour=4):
                         (Button("configure", tr("继续设置"), setup.link),))
     last = history.last if history else None
     if last and game_day(last.ended_at or last.started_at, refresh_hour) == game_day(now, refresh_hour):
-        if last.status in ("failed", "partial", "aborted", "blocked"):
-            failed = next((s for s in last.steps if s.status in ("failed", "interrupted")), None)
-            key = failed.id if failed else last.retry_step
+        if last.status in ("failed", "partial", "aborted", "blocked", "timeout"):
+            key = retry_step_for(last)
             name = tr(plan.STEP_NAMES[key]) if key in plan.STEP_NAMES else last.name
             buttons = [Button("view_reason", tr("查看原因"), last.link),
                        Button("report_issue", tr("上报问题"), target=last.id)]
-            if key in plan.STEPS and (last.task == "main" or last.task == "routine"):
-                buttons.append(Button("retry_step", tr("重试这一项"), target=key))
+            if last.page_task or key:
+                buttons.append(Button("retry_run", tr("重试这一项") if key else tr("重新运行"), target=last.id))
             else:
                 from utils.tasks import AVAILABLE_TASKS
                 if last.task in AVAILABLE_TASKS:
                     buttons.append(Button("start_task", tr("重新运行"), target=last.task))
-            return Greeting("failed", tr("需要处理"), tr("{name}没有完成").format(name=name),
-                            last.error or tr("查看运行日志了解原因。"), "chibi_lost", tuple(buttons))
-        if last.status in ("stopped", "interrupted"):
-            return Greeting("stopped", tr("已停止"), tr("任务已停止"), tr("继续运行时会重新检查已完成的项目。"),
-                            "chibi_full", (Button("continue", tr("继续运行")),))
+            badge = result_label(last.status) if last.status in ("partial", "blocked", "timeout") else tr("需要处理")
+            title = last.name if last.status == "blocked" else tr("{name}没有完成").format(name=name)
+            return Greeting("failed", badge, title,
+                            last.error or tr("查看运行日志了解原因。"), "chibi_lost", tuple(buttons), run_status=last.status)
+        if last.status in ("stopped", "interrupted", "skipped"):
+            title = tr("本次任务已跳过") if last.status == "skipped" else tr("任务已停止")
+            action = Button("continue", tr("继续运行"))
+            if last.page_task or last.retry_step:
+                action = Button("retry_run", tr("重试这一项") if last.retry_step else tr("重新运行"), target=last.id)
+            return Greeting("stopped", result_label(last.status), title, tr("继续运行时会重新检查已完成的项目。"),
+                            "chibi_full", (action,), run_status=last.status)
     full = history.full if history else None
     if rows is not None and daily is not None and full and game_day(full.ended_at or full.started_at, refresh_hour) == game_day(now, refresh_hour):
         covered = {item.id for item in full.steps if item.status == "success"}
@@ -81,7 +87,7 @@ def make_greeting(now, live, setup, history, rows, daily, refresh_hour=4):
 
         if all(settled(row) for row in rows):
             return Greeting("completed", tr("今日已完成"), tr("今天的任务都做完了"), tr("本次完整运行的结果已保存。"),
-                            "chibi_wave", (Button("view_result", tr("查看本次结果"), full.link),))
+                            "chibi_wave", (Button("view_result", tr("查看本次结果"), full.link),), run_status=full.status)
     return ready_greeting(now, rows)
 
 

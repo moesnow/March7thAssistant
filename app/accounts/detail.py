@@ -7,16 +7,15 @@ from PySide6.QtWidgets import QHBoxLayout, QToolTip, QVBoxLayout, QWidget
 from qfluentwidgets import (Action, BodyLabel, CaptionLabel, ComboBox, FluentIcon, IconWidget, PushButton, RoundMenu,
                             ScrollArea, SegmentedWidget, SimpleCardWidget, StrongBodyLabel, TransparentToolButton)
 
+from app.common.run_result import RUN_BADGES, RUN_TONES
 from app.overview.style import format_when
 from app.overview.widgets import ElidedLabel, LinkButton, Pill
 from app.pages import style
 from app.pages.common import Divider, NoticeStrip, bare_switch, icon_of, is_evernight, popup_menu, secondary
 from module.localization import tr
+from module.overview.labels import result_label
 from .account_list import account_line, server_text
 from .avatar import Avatar
-
-DAY = {"success": ("success", "check"), "partial": ("warning", "alert"), "failed": ("error", "cross"),
-       "stopped": ("neutral", "dash"), "none": ("neutral", "dash")}
 
 
 class Row(QWidget):
@@ -445,9 +444,8 @@ class WeekStrip(QWidget):
         if event.type() == QEvent.Type.ToolTip:
             day = self._at(event.pos())
             if day is not None:
-                texts = {"success": tr("成功"), "partial": tr("部分完成"), "failed": tr("失败"),
-                         "stopped": tr("已停止"), "none": tr("没有完整运行")}
-                QToolTip.showText(event.globalPos(), f"{day.date:%m-%d} {texts.get(day.kind, '')}", self)
+                text = tr("没有完整运行") if day.kind == "none" else result_label(day.kind)
+                QToolTip.showText(event.globalPos(), f"{day.date:%m-%d} {text}", self)
             return True
         return super().event(event)
 
@@ -456,7 +454,7 @@ class WeekStrip(QWidget):
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         for index, day in enumerate(self._days):
             cell = self._cell(index)
-            tone, mark = DAY.get(day.kind, DAY["none"])
+            tone, mark = RUN_BADGES.get(day.kind, ("neutral", "dash"))
             background, foreground = style.status_colors(tone)
             circle = QRectF(cell.center().x() - 14, 4, 28, 28)
             painter.setPen(Qt.PenStyle.NoPen)
@@ -518,10 +516,12 @@ class AccountDetail(ScrollArea):
 
     def setAccount(self, info, *, active, current, busy, diffs, default_hour):
         self.header.setAccount(info, active=active, current=current, busy=busy)
-        failed = active and info.status.kind in ("failed", "partial") and bool(info.status.reason)
-        self.problem.setKind("error" if info.status.kind == "failed" else "warning", is_evernight())
-        self.problem.setText(info.status.reason if failed else "")
-        self.problem.setVisible(bool(failed))
+        tone = RUN_TONES.get(info.status.kind)
+        reason = info.status.reason if active and tone in ("error", "warning") else ""
+        if reason:
+            self.problem.setKind(tone, is_evernight())
+        self.problem.setText(reason)
+        self.problem.setVisible(bool(reason))
         self.login.setAccount(info, active=active, default_hour=default_hour)
         self.plan.setVisible(active)
         self.week.setVisible(active)

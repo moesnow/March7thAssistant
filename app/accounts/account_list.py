@@ -4,6 +4,7 @@ from PySide6.QtGui import QFontMetrics, QPainter
 from PySide6.QtWidgets import QAbstractItemView, QFrame, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate
 from qfluentwidgets import SmoothScrollDelegate
 
+from app.common.run_result import RUN_BADGES, RUN_TONES
 from app.pages import style
 from module.localization import tr
 from .avatar import paint_avatar
@@ -13,8 +14,8 @@ UID_ROLE = Qt.ItemDataRole.UserRole
 
 # 账号状态 -> (配色, 小记号)
 STATUS = {
-    "running": ("accent", "dot"), "waiting": ("neutral", None), "done": ("success", "check"),
-    "partial": ("warning", "alert"), "failed": ("error", "alert"), "expired": ("error", "alert"),
+    **RUN_BADGES, "running": ("accent", "dot"), "waiting": ("neutral", None), "done": RUN_BADGES["success"],
+    "expired": ("error", "alert"),
     "no_login": ("error", "alert"), "need_path": ("warning", "alert"), "off": ("neutral", None),
     "idle": ("neutral", None), "login": ("success", "check"),
 }
@@ -169,7 +170,8 @@ class AccountList(QListWidget):
             info = self._infos[self.item(index).data(UID_ROLE)]
             kind, text = self.statusOf(info)
             self.item(index).setData(Qt.ItemDataRole.AccessibleTextRole, f"{info.name} {account_line(info)} {text}")
-            self.item(index).setToolTip(text if kind in ("failed", "partial", "expired", "need_path") else "")
+            show_tip = RUN_TONES.get(kind) in ("error", "warning") or kind in ("expired", "need_path")
+            self.item(index).setToolTip(text if show_tip else "")
         if selected is not None:
             self.select(selected)
         self.viewport().update()

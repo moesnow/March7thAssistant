@@ -217,7 +217,10 @@ def test_last_run_reads_the_latest_record_of_its_actions(window, monkeypatch):
     assert last.text.endswith("庸众集 2/6 · 到了单局时限，对局已保留")
     monkeypatch.setattr(model, "supported", lambda _task_id: True)
     state = model.state("unknowable")
-    assert (state.kind, state.text, state.tone) == ("stopped", "上次已停止", "warning")
+    assert (state.kind, state.text, state.tone, state.mark) == ("stopped", "上次已停止", "warning", "triangle")
+    records["20261201-213000-abcd"].update(status="stopped", reason=None)
+    state = model.state("unknowable")
+    assert (state.tone, state.mark) == ("neutral", "info")
     del records["20261201-213000-abcd"]
     last = model.last_run("unknowable")
     assert last.text.endswith("通关 2 次 · 难题 4") and model.state("unknowable").kind == "success"

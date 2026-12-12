@@ -3,20 +3,19 @@ from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QVariantAn
 from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
+from app.common.run_result import RUN_BADGES
 from app.overview.style import animations_enabled, with_alpha
 from app.pages import style
 from module.localization import tr
+from module.overview.labels import result_label
 
 MIN_STEP, MAX_STEP = 96, 176
 CIRCLE = 24
 
-LOOK = {"success": ("success", "check"), "failed": ("error", "cross"), "skipped": ("neutral", "dash"),
-        "interrupted": ("warning", "dash")}
-
 
 def status_text(status):
     return {"pending": tr("待执行"), "running": tr("进行中"), "success": tr("已完成"), "failed": tr("失败"),
-            "skipped": tr("跳过"), "interrupted": tr("中断")}.get(status, "")
+            "skipped": tr("跳过"), "interrupted": tr("中断")}.get(status) or result_label(status)
 
 
 class Stepper(QWidget):
@@ -39,7 +38,7 @@ class Stepper(QWidget):
         self._steps = tuple(steps)
         running = next((i for i, step in enumerate(self._steps) if step.status == "running"), None)
         if running is None:
-            done = [i for i, step in enumerate(self._steps) if step.status != "pending"]
+            done = [i for i, step in enumerate(self._steps) if step.status not in ("pending", "not_run")]
             running = done[-1] if done else 0
         # 换到下一步时重新跟随；同一步里用户自己滚动过就不再拉回来。
         if running != self._current:
@@ -146,8 +145,7 @@ class Stepper(QWidget):
             if center.x() < -width or center.x() > self.width() + width:
                 continue
             if index + 1 < len(self._steps):
-                done = step.status in ("success", "skipped", "failed", "interrupted")
-                color = style.status_line("success") if done else style.rule()
+                color = style.status_line("success") if step.status == "success" else style.rule()
                 painter.setPen(style.stroke(color, 2))
                 painter.drawLine(QPointF(center.x() + CIRCLE / 2 + 6, center.y()),
                                  QPointF(center.x() + width - CIRCLE / 2 - 6, center.y()))
@@ -160,12 +158,12 @@ class Stepper(QWidget):
                 painter.setBrush(background)
                 painter.drawEllipse(circle.adjusted(1, 1, -1, -1))
                 style.glyph(painter, "dot", circle.adjusted(3, 3, -3, -3), foreground)
-            elif step.status in LOOK:
-                tone, mark = LOOK[step.status]
+            elif step.status in RUN_BADGES:
+                tone, mark = RUN_BADGES[step.status]
                 background, foreground = style.status_colors(tone)
                 painter.setBrush(background)
                 painter.drawEllipse(circle)
-                style.glyph(painter, mark, circle.adjusted(6, 6, -6, -6), foreground, 1.6)
+                style.glyph(painter, mark, circle.adjusted(4, 4, -4, -4), foreground, 1.6)
             else:
                 painter.setBrush(style.inset_fill())
                 painter.drawEllipse(circle)
@@ -176,10 +174,10 @@ class Stepper(QWidget):
             text = QRectF(center.x() - width / 2 + 2, CIRCLE + 9, width - 4, 17)
             font = style.strong(13) if running else style.font(13)
             painter.setFont(font)
-            painter.setPen(style.primary() if step.status != "pending" else style.muted())
+            painter.setPen(style.primary() if step.status not in ("pending", "not_run") else style.muted())
             painter.drawText(text, Qt.AlignmentFlag.AlignCenter,
                              QFontMetrics(font).elidedText(step.name, Qt.TextElideMode.ElideRight, int(text.width())))
-            note = step.note or (status_text(step.status) if step.status in ("failed", "interrupted", "skipped") else "")
+            note = step.note or (status_text(step.status) if step.status in RUN_BADGES and step.status != "success" else "")
             if note:
                 small = style.font(12)
                 painter.setFont(small)

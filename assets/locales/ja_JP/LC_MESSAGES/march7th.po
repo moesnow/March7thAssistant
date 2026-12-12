@@ -14178,3 +14178,20 @@ msgstr ""
 #: module/game/playcover.py:499
 msgid "PlayCover 后端暂不支持复制文本"
 msgstr "PlayCover バックエンドはまだテキストのコピーに対応していません。"
+
+#: module/overview/history.py:147
+msgid "运行超时，请查看日志或调整超时时间。"
+msgstr "実行がタイムアウトしました。ログを確認するか、制限時間を調整してください。"
+
+#: module/overview/history.py:151
+#, python-brace-format
+msgid "已完成 {done} 项，{failed} 项失败。"
+msgstr "{done} 件完了し、{failed} 件失敗しました。"
+
+#: module/overview/snapshot.py:71
+msgid "本次任务已跳过"
+msgstr "今回のタスクをスキップしました"
+
+#: module/overview/plan.py:19
+msgid "每日实训奖励"
+msgstr "デイリートレーニング報酬"

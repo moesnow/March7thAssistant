@@ -14205,3 +14205,20 @@ msgstr "PlayCover의 붕괴: 스타레일 시작 시간이 초과되었습니다
 #: module/game/playcover.py:499
 msgid "PlayCover 后端暂不支持复制文本"
 msgstr "PlayCover 백엔드는 아직 텍스트 복사를 지원하지 않습니다."
+
+#: module/overview/history.py:147
+msgid "运行超时，请查看日志或调整超时时间。"
+msgstr "실행 시간이 초과되었습니다. 로그를 확인하거나 제한 시간을 조정하세요."
+
+#: module/overview/history.py:151
+#, python-brace-format
+msgid "已完成 {done} 项，{failed} 项失败。"
+msgstr "{done}개 완료, {failed}개 실패."
+
+#: module/overview/snapshot.py:71
+msgid "本次任务已跳过"
+msgstr "이번 작업을 건너뛰었습니다"
+
+#: module/overview/plan.py:19
+msgid "每日实训奖励"
+msgstr "일일 훈련 보상"
