@@ -1,8 +1,8 @@
 """PlayCover 测试共用的假 MaaTools 服务端：只实现小助手用到的命令，在本机随机端口监听。"""
+import selectors
 import socket
 import struct
 import threading
-import time
 
 import pytest
 
@@ -41,46 +41,109 @@ class FakeMaaTools:
         self.touches = []
         self.terminated = False
         self.connections = []
-        self.server = socket.create_server(("127.0.0.1", 0))
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._handlers = []
+        self._wake_r, self._wake_w = socket.socketpair()
+        try:
+            self.server = socket.create_server(("127.0.0.1", 0))
+            self.server.setblocking(False)
+        except BaseException:
+            self._wake_r.close()
+            self._wake_w.close()
+            raise
         self.port = self.server.getsockname()[1]
-        threading.Thread(target=self._serve, daemon=True).start()
+        self._server_thread = threading.Thread(target=self._serve, daemon=True)
+        self._server_thread.start()
+
+    def _wait(self, seconds):
+        return self._stop.wait(seconds) if seconds > 0 else self._stop.is_set()
 
     def close(self):
-        self.server.close()
-        for conn in self.connections:
+        self._stop.set()
+        try:
+            self._wake_w.send(b"\x00")
+        except OSError:
+            pass
+        # 等 _serve 退出并关闭监听套接字；Linux 上另一线程阻塞在 accept() 时直接 close() 不会立刻停止监听。
+        self._server_thread.join(timeout=2)
+        for sock in (self._wake_w, self._wake_r, self.server):
+            try:
+                sock.close()
+            except OSError:
+                pass
+        with self._lock:
+            connections = list(self.connections)
+            handlers = list(self._handlers)
+        for conn in connections:
             try:
                 conn.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-            conn.close()
+            try:
+                conn.close()
+            except OSError:
+                pass
+        for thread in handlers:
+            thread.join(timeout=2)
 
     def drop_clients(self):
-        for conn in self.connections:
+        with self._lock:
+            connections = list(self.connections)
+        for conn in connections:
             try:
                 conn.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
 
     def _serve(self):
-        while True:
-            try:
-                conn, _ = self.server.accept()
-            except OSError:
-                return
-            self.connections.append(conn)
-            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(self.server, selectors.EVENT_READ)
+                selector.register(self._wake_r, selectors.EVENT_READ)
+                while not self._stop.is_set():
+                    try:
+                        events = selector.select()
+                    except (OSError, ValueError):
+                        return
+                    if self._stop.is_set():
+                        return
+                    if not any(key.fileobj is self.server for key, _ in events):
+                        continue
+                    try:
+                        conn, _ = self.server.accept()
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        return
+                    conn.setblocking(True)
+                    with self._lock:
+                        if self._stop.is_set():
+                            conn.close()
+                            return
+                        self.connections.append(conn)
+                        thread = threading.Thread(target=self._handle, args=(conn,), daemon=True)
+                        self._handlers.append(thread)
+                        thread.start()
+        finally:
+            for sock in (self.server, self._wake_r):
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
     def _handle(self, conn):
         try:
             if _recv(conn, 4) != b"MAA\x00":
                 return
-            time.sleep(self.reply_delay)
+            if self._wait(self.reply_delay):
+                return
             conn.sendall(self.reply)
-            while True:
+            while not self._stop.is_set():
                 payload = _recv(conn, struct.unpack(">H", _recv(conn, 2))[0])
                 command = payload[:4]
                 if command in self.hang_on:
-                    time.sleep(2)
+                    self._stop.wait(2)
                     return
                 if command == b"TUCH":
                     self.touches.append(struct.unpack(">BHHB", payload[4:10]))
@@ -95,9 +158,11 @@ class FakeMaaTools:
                     conn.sendall(struct.pack(">I", len(data)) + data)
                 elif command == b"SCRN":
                     frame = self.frames.pop(0) if len(self.frames) > 1 else self.frames[0]
-                    time.sleep(self.scrn_delays[0])
+                    if self._wait(self.scrn_delays[0]):
+                        return
                     conn.sendall(struct.pack(">I", len(frame)))
-                    time.sleep(self.scrn_delays[1])
+                    if self._wait(self.scrn_delays[1]):
+                        return
                     conn.sendall(frame)
                 elif command == b"TERM":
                     self.terminated = True

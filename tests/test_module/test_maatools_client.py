@@ -85,8 +85,9 @@ def test_closed_port_is_reported_as_not_listening():
     port = probe.getsockname()[1]
     probe.close()
 
+    # Windows 连接本机未监听端口时会重试 SYN 约 2 秒才返回 ConnectionRefusedError，超时需大于该时间。
     with pytest.raises(PlayCoverError) as failed:
-        MaaToolsClient(port, timeout=0.5).connect()
+        MaaToolsClient(port, timeout=5).connect()
     assert failed.value.code == "not_listening"
 
 
