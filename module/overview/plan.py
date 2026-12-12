@@ -290,6 +290,10 @@ def completed_retry_state(key, cfg, *, touch=False, now=None):
     if key not in plan_order(cfg, touch):
         return None
     state = entry_state(key, cfg, touch=touch, now=now)
+    if state == "pending" and key in ("ember", "relic_cleanup"):
+        # These two runtime checks use per-item or scheduled weekly timestamps
+        # that the general entry check does not inspect.
+        state = detail_state(key, cfg, now=now)
     return state if state in ("done_day", "done_week", "done_month") else None
 
 

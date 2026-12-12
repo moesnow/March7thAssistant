@@ -117,3 +117,68 @@ def test_completed_desktop_preparation_step_keeps_specific_record(entry, isolate
     assert saved["reason"] == "retry_already_completed"
     assert saved["error"] == "未执行「历战余响」：本周已完成"
     assert saved["exit_code"] == EXIT_FAILED
+
+
+def _configure_detail_retry(entry, key):
+    stamp = datetime.now().timestamp()
+    entry.run_session.record["retry_step"] = key
+    entry.cfg.asset_manager_enable = True
+    entry.cfg.asset_ember_special_pass_enable = True
+    entry.cfg.asset_ember_special_pass_timestamp = stamp
+    entry.cfg.break_down_level_four_relicset = True
+    entry.cfg.weekly_relic_cleanup_timestamp = stamp
+    entry.cfg.weekly_relic_cleanup_day_of_week = 1
+
+
+@pytest.mark.parametrize(("key", "label", "period"), [
+    ("ember", "余烬兑换", "本月已完成"),
+    ("relic_cleanup", "每周遗器清理", "本周已完成"),
+])
+def test_completed_detail_retry_does_not_connect(entry, key, label, period):
+    _configure_detail_retry(entry, key)
+    assert entry.main(action="routine") is False
+    entry.connection.assert_not_called()
+    entry._run_action.assert_not_called()
+    entry.run_session.note.assert_called_once_with(
+        status="blocked", reason="retry_already_completed", error=f"未执行「{label}」：{period}")
+
+
+@pytest.mark.parametrize("case", ["ember_one_pending", "ember_all_disabled", "relic_not_due",
+                                  "relic_due", "relic_disabled", "touch"])
+def test_detail_retry_keeps_dispatch_when_not_proven_complete(entry, case, monkeypatch):
+    key = "ember" if case.startswith("ember") else "relic_cleanup"
+    _configure_detail_retry(entry, key)
+    if case == "ember_one_pending":
+        entry.cfg.asset_ember_regular_pass_enable = True
+        entry.cfg.asset_ember_regular_pass_timestamp = 0
+    elif case == "ember_all_disabled":
+        entry.cfg.asset_ember_special_pass_enable = False
+    elif case in ("relic_not_due", "relic_due"):
+        now = datetime(2026, 12, 7, 5)
+        entry.cfg.weekly_relic_cleanup_timestamp = (now - timedelta(days=1)).timestamp()
+        entry.cfg.weekly_relic_cleanup_day_of_week = 3 if case == "relic_not_due" else 1
+        original = plan.completed_retry_state
+        monkeypatch.setattr(plan, "completed_retry_state",
+                            lambda *args, **kwargs: original(*args, **kwargs, now=now))
+        assert plan.detail_state(key, entry.cfg, now=now) == ("not_due" if case == "relic_not_due" else "pending")
+    elif case == "relic_disabled":
+        entry.cfg.break_down_level_four_relicset = False
+    elif case == "touch":
+        entry.get_ui_profile.return_value.name = "touch_720"
+    assert entry.main(action="routine") is False
+    entry.connection.assert_called_once_with("routine")
+    entry._run_action.assert_called_once()
+    entry.run_session.note.assert_not_called()
+
+
+@pytest.mark.parametrize(("key", "boundary", "expected"), [
+    ("ember", datetime(2027, 1, 1, 4), "done_month"),
+    ("relic_cleanup", datetime(2026, 12, 7, 4), "done_week"),
+])
+def test_detail_retry_respects_the_reset_hour(entry, key, boundary, expected):
+    _configure_detail_retry(entry, key)
+    stamp = (boundary - timedelta(days=1)).timestamp()
+    entry.cfg.asset_ember_special_pass_timestamp = stamp
+    entry.cfg.weekly_relic_cleanup_timestamp = stamp
+    assert plan.completed_retry_state(key, entry.cfg, now=boundary - timedelta(seconds=1)) == expected
+    assert plan.completed_retry_state(key, entry.cfg, now=boundary) is None
