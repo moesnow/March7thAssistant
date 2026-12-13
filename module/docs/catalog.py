@@ -28,6 +28,7 @@ RELATED = (
     Manual("Android", "安卓版教程", "FIF.PHONE"),
     Manual("Agent", "AI 助手", "FIF.ROBOT"),
     Manual("DesktopTwin", "桌面分身", "FIF.CONNECT"),
+    Manual("PlayCover", "PlayCover（macOS）", "FIF.GAME"),
     Manual("Docker", "Docker 部署", "FIF.COMMAND_PROMPT"),
     Manual("Termux", "Termux 安卓部署", "FIF.COMMAND_PROMPT"),
     Manual("Shizuku", "Shizuku 激活教程", "FIF.PHONE"),

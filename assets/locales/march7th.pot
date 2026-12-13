@@ -14027,3 +14027,7 @@ msgstr ""
 #: module/accounts/reasons.py:5
 msgid "本周期已完成"
 msgstr ""
+
+#: module/docs/catalog.py:31
+msgid "PlayCover（macOS）"
+msgstr ""

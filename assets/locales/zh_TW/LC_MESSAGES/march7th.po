@@ -14264,3 +14264,7 @@ msgstr "兩個遊戲正在同時執行，只保留一個後可以檢查連線"
 #: module/accounts/reasons.py:5
 msgid "本周期已完成"
 msgstr "本週期已完成"
+
+#: module/docs/catalog.py:31
+msgid "PlayCover（macOS）"
+msgstr "PlayCover（macOS）"
