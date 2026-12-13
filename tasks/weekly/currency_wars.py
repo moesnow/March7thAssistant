@@ -3468,8 +3468,9 @@ class CurrencyWars:
                 if (button is None or not same_employee(f)
                         or f.equipment_full() or f.equipment_refused()):
                     return None
-                # 已确认的同一格配方以成品和材料图像为准。图标名称有时会在两帧间漏识别。
-                if cv2.absdiff(f.crop(recipe_area), original_recipe).mean() > 17:
+                # 配方图像稳定性只对「合成」有意义。穿戴推荐图标常带高亮/呼吸动画，
+                # 用图像 diff 卡穿戴会让稳定帧永远凑不出来（日志刷“配方未稳定”）。
+                if craft and cv2.absdiff(f.crop(recipe_area), original_recipe).mean() > 17:
                     return None
                 return (button,)
 
