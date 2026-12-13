@@ -187,6 +187,49 @@ def test_matching_ignores_star_count_but_needs_both_ends():
     assert banner_account("欢迎进入游戏") == ""
 
 
+@pytest.mark.parametrize("mark", list(""".,':;"。，、；：‘’“”·"""))
+def test_phone_tail_with_one_extra_mark(mark):
+    assert same_account("192******47", f"192*****4{mark}7")
+
+
+@pytest.mark.parametrize(("hint", "shown"), [
+    ("abc******47", "abc******4.7"),
+    ("192***47", "192***4.7"),
+    ("p***@example47.com", "p***@example4.7.com"),
+    ("192******47", "192******4..7"),
+    ("192******47", "192******4a7"),
+    ("192******47", "192******4.8"),
+    ("192******47", "193******4.7"),
+    ("192******47", "192******4.723小时前"),
+])
+def test_phone_mark_fallback_rejects_other_accounts(hint, shown):
+    assert not same_account(hint, shown)
+
+
+def test_phone_mark_in_list_box_and_welcome():
+    game = FakeGame()
+    game.frame = clipped_ocr(game.frame, "155******0.8", zoom=False)
+    switch = game.switch()
+    assert run(switch)
+    assert switch.entered and game.current == TARGET
+
+
+def test_original_match_takes_priority_over_phone_mark():
+    game = FakeGame(screen="list", records=[("155******0.8", "刚刚"), (TARGET, "昨天")])
+    # 第二行记录只有放大后才读对，仍应优先于第一行的容错匹配。
+    game.frame = clipped_ocr(game.frame, "155******0:8")
+    assert run(game.switch())
+    assert game.current == TARGET
+
+
+def test_multiple_phone_mark_matches_stop_before_clicking():
+    game = FakeGame(screen="list", records=[("155******0.8", "刚刚"), ("155*****0:8", "昨天")])
+    with pytest.raises(AccountError) as error:
+        run(game.switch())
+    assert error.value.reason == "account_record_ambiguous"
+    assert not game.clicks
+
+
 def test_email_matching_tolerates_ocr_lookalikes():
     # 用户反馈：欢迎横幅里邮箱的 .com 被认成 .c0m，进的明明是目标账号却被判成别人。
     assert same_account("p***@example.com", "pl****e@example.c0m")
