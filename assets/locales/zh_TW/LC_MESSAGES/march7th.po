@@ -4852,7 +4852,15 @@ msgstr "預期 SHA-256"
 msgid "实际 SHA-256"
 msgstr "實際 SHA-256"
 
-#: module/update/update_engine.py:368
+#: module/update/update_engine.py:400
+msgid "正在扫描更新文件..."
+msgstr "正在掃描更新檔案..."
+
+#: module/update/update_engine.py:658
+msgid "正在比对文件内容..."
+msgstr "正在比對檔案內容..."
+
+#: module/update/update_engine.py:641
 msgid "正在检测文件占用..."
 msgstr "正在檢測文件佔用..."
 

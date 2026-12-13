@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 from unittest.mock import Mock, patch
 
 import pytest
@@ -11,6 +12,10 @@ import pytest
 from module.update.extractor import to_windows_long_path
 from module.update.update_engine import (
     build_independent_process_env,
+    FILE_COMPARE_BATCH_SIZE,
+    FILE_COMPARE_CHUNK_SIZE,
+    UpdateBlockedError,
+    UpdateCancelledError,
     UpdateEngine,
 )
 from utils import paths
@@ -60,6 +65,94 @@ class TestShouldEmitCoverProgress:
         # step = max(1, 10000 // 100) = 100
         assert engine._should_emit_cover_progress(150, 50, 10000) is True
         assert engine._should_emit_cover_progress(105, 50, 10000) is False
+
+
+class TestCoverPreflight:
+    @pytest.fixture
+    def engine(self, tmp_path, monkeypatch, isolated_layout):
+        monkeypatch.chdir(tmp_path)
+        engine = UpdateEngine(logger=Mock())
+        engine.set_local_package("update.zip")
+        Path(engine.extract_folder_path).mkdir()
+        return engine
+
+    def test_compare_preserves_order_and_reports_progress_on_caller(self, engine, tmp_path):
+        stage = Path(engine.extract_folder_path)
+        unchanged = stage / "same"
+        unchanged.write_bytes(b"same")
+        (tmp_path / "same").write_bytes(b"same")
+        same = (str(unchanged), str(tmp_path / "same"))
+        # 大小和时间戳相同，差异在第二个读取块。
+        prefix = b"a" * FILE_COMPARE_CHUNK_SIZE
+        src, dest = stage / "changed", tmp_path / "changed"
+        src.write_bytes(prefix + b"1")
+        dest.write_bytes(prefix + b"2")
+        os.utime(dest, ns=(src.stat().st_atime_ns, src.stat().st_mtime_ns))
+        changed = (str(src), str(dest))
+        (stage / "added").touch()
+        added = (str(stage / "added"), str(tmp_path / "added"))
+        files = [changed] + [same] * FILE_COMPARE_BATCH_SIZE + [added]
+        progress = []
+        caller = threading.get_ident()
+
+        def report(event):
+            assert threading.get_ident() == caller
+            assert event.total == len(files)
+            progress.append(event.current)
+
+        engine.progress_callback = report
+        assert engine._filter_changed_files(files) == [changed, added]
+        assert progress[0] == 0 and progress[-1] == len(files)
+        assert len(progress) > 2 and progress == sorted(progress)
+
+    def test_unchanged_files_skip_lock_check_and_overwrite(self, engine, tmp_path):
+        src = Path(engine.extract_folder_path) / "same"
+        dest = tmp_path / "same"
+        src.write_bytes(b"same")
+        dest.write_bytes(b"same")
+        engine._is_file_locked = Mock(return_value=True)
+        engine.cover_folder()
+        engine._is_file_locked.assert_not_called()
+        assert src.exists() and dest.read_bytes() == b"same"
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows 文件共享锁")
+    def test_locked_target_blocks_all_writes_until_retry(self, engine, tmp_path):
+        import win32con
+        import win32file
+
+        stage = Path(engine.extract_folder_path)
+        locked = tmp_path / "locked.txt"
+        locked.write_bytes(b"old")
+        (stage / locked.name).write_bytes(b"new")
+        (stage / "added.txt").write_bytes(b"added")
+        handle = win32file.CreateFile(str(locked), win32con.GENERIC_READ, win32con.FILE_SHARE_READ,
+                                      None, win32con.OPEN_EXISTING, 0, None)
+        try:
+            with pytest.raises(UpdateBlockedError) as exc:
+                engine.cover_folder()
+            assert exc.value.locked_files == [str(locked)]
+            assert locked.read_bytes() == b"old"
+            assert not (tmp_path / "added.txt").exists()
+        finally:
+            handle.Close()
+
+        engine.cover_folder()
+        assert locked.read_bytes() == b"new"
+        assert (tmp_path / "added.txt").read_bytes() == b"added"
+
+    def test_cancel_at_comparison_start_stops_before_writes(self, engine, tmp_path):
+        (Path(engine.extract_folder_path) / "app.txt").write_bytes(b"new")
+        dest = tmp_path / "app.txt"
+        dest.write_bytes(b"old")
+
+        def cancel_on_compare(event):
+            if event.total and event.current == 0:
+                engine.request_cancel()
+
+        engine.progress_callback = cancel_on_compare
+        with pytest.raises(UpdateCancelledError):
+            engine.cover_folder()
+        assert dest.read_bytes() == b"old"
 
 
 class TestLaunchApplicationEnvironment:

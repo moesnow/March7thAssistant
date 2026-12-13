@@ -13,7 +13,9 @@ import sys
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
+from itertools import batched
 from pathlib import Path
 from typing import Callable
 
@@ -50,6 +52,8 @@ def _normalize_compare_path(path: str | Path) -> str:
 
 
 FILE_COMPARE_CHUNK_SIZE = 64 * 1024
+FILE_COMPARE_WORKERS = 4
+FILE_COMPARE_BATCH_SIZE = 64
 
 # 更新流程中需要重点盯防的用户数据文件（损坏/丢失即用户可感知的故障）
 USER_DATA_MARKERS = (*paths.LEGACY_MARKERS, paths.USERDATA)
@@ -393,26 +397,30 @@ class UpdateEngine:
     def cover_folder(self):
         """将解压后的文件覆盖到应用目录。"""
         self._check_cancelled()
-        self._emit_progress(UpdateStage.COVER, tr("正在检测文件占用..."), indeterminate=True)
+        self._emit_progress(UpdateStage.COVER, tr("正在扫描更新文件..."), indeterminate=True)
         self._log("info", "开始覆盖安装")
         self._log("info", f"[config-snapshot] 覆盖前用户数据: {self._describe_user_data()}")
 
+        started = time.monotonic()
         files = self._get_files_to_overwrite()
-        self._log("debug", f"需要覆盖 {len(files)} 个文件")
-
+        scanned = time.monotonic()
+        self._log("debug", f"扫描到 {len(files)} 个更新文件，耗时 {scanned - started:.2f} 秒")
         files = self._filter_changed_files(files)
+        self._check_cancelled()
+        compared = time.monotonic()
+        self._log("debug", f"比对完成，需覆盖 {len(files)} 个文件，耗时 {compared - scanned:.2f} 秒")
 
-        # 检测文件占用
+        if not files:
+            self._log("info", f"覆盖完成: {self.cover_folder_path}")
+            return
+
         locked = self._check_target_files_locked(files)
+        self._log("debug", f"检测到 {len(locked)} 个占用文件，耗时 {time.monotonic() - compared:.2f} 秒")
         if locked:
             raise UpdateBlockedError(
                 tr("以下目标文件正在被占用，暂时无法覆盖。请打开任务管理器尝试关闭相关进程后重试，或直接重启电脑后再试。"),
                 locked,
             )
-
-        if not files:
-            self._log("info", f"覆盖完成: {self.cover_folder_path}")
-            return
 
         self._emit_progress(UpdateStage.COVER, tr("正在覆盖安装新版本..."), 0, len(files))
 
@@ -586,13 +594,15 @@ class UpdateEngine:
         protected = self._protected_data()
         staging = _resolve_clean_path(self.extract_folder_path)
         for root, directories, files in os.walk(walk_root):
+            self._check_cancelled()
             if root == walk_root:
                 directories[:] = [d for d in directories if d.casefold() != paths.USERDATA]
+            rel_dir = os.path.relpath(root, walk_root) if root != walk_root else ""
             for fname in files:
                 src_fs = os.path.join(root, fname)
                 if not _resolve_clean_path(src_fs).is_relative_to(staging):
                     continue
-                rel = os.path.relpath(src_fs, walk_root)
+                rel = os.path.join(rel_dir, fname)
                 src = os.path.join(self.extract_folder_path, rel)
                 dest = os.path.join(self.cover_folder_path, rel)
                 relative = Path(rel).as_posix().casefold()
@@ -628,30 +638,50 @@ class UpdateEngine:
     def _check_target_files_locked(self, files: list[tuple[str, str]]) -> list[str]:
         locked = []
         self_path = self._get_self_path()
-        for _, dest in files:
-            if self_path and _normalize_compare_path(dest) == self_path:
-                continue
-            if os.path.exists(to_windows_long_path(dest)) and self._is_file_locked(dest):
+        message = tr("正在检测文件占用...")
+        total = len(files)
+        last_emitted = 0
+        self._emit_progress(UpdateStage.COVER, message, 0, total)
+        for completed, (_, dest) in enumerate(files, 1):
+            self._check_cancelled()
+            if (not self_path or _normalize_compare_path(dest) != self_path) and self._is_file_locked(dest):
                 locked.append(strip_windows_long_path(str(dest)))
+            if self._should_emit_cover_progress(completed, last_emitted, total):
+                self._emit_progress(UpdateStage.COVER, message, completed, total)
+                last_emitted = completed
         return locked
 
     def _filter_changed_files(self, files: list[tuple[str, str]]) -> list[tuple[str, str]]:
-        changed = []
-        for src, dest in files:
+        if not files:
+            return []
+        total = len(files)
+        message = tr("正在比对文件内容...")
+        self._emit_progress(UpdateStage.COVER, message, 0, total)
+
+        def needs_overwrite(pair):
             self._check_cancelled()
-            if self._needs_overwrite(src, dest):
-                changed.append((src, dest))
+            return self._needs_overwrite(*pair)
+
+        # 只并发读取。分批限制排队任务数，按原顺序收集结果，进度回调仍在更新线程执行。
+        changed = []
+        completed = last_emitted = 0
+        with ThreadPoolExecutor(max_workers=FILE_COMPARE_WORKERS) as pool:
+            for batch in batched(files, FILE_COMPARE_BATCH_SIZE):
+                for pair, needed in zip(batch, pool.map(needs_overwrite, batch)):
+                    if needed:
+                        changed.append(pair)
+                    completed += 1
+                    if self._should_emit_cover_progress(completed, last_emitted, total):
+                        self._emit_progress(UpdateStage.COVER, message, completed, total)
+                        last_emitted = completed
         return changed
 
     def _needs_overwrite(self, src: str, dest: str) -> bool:
         src_fs = to_windows_long_path(src)
         dest_fs = to_windows_long_path(dest)
-        if not os.path.exists(dest_fs):
-            return True
-
         try:
-            src_stat = os.stat(src_fs)
             dest_stat = os.stat(dest_fs)
+            src_stat = os.stat(src_fs)
         except OSError:
             return True
 
@@ -660,17 +690,17 @@ class UpdateEngine:
         if src_stat.st_size == 0:
             return False
 
-        return not self._files_equal(src, dest)
+        return not self._files_equal(src_fs, dest_fs)
 
     def _files_equal(
         self,
-        src: str,
-        dest: str,
+        src_fs: str,
+        dest_fs: str,
         chunk_size: int = FILE_COMPARE_CHUNK_SIZE,
     ) -> bool:
         try:
-            with open(to_windows_long_path(src), "rb", buffering=chunk_size) as src_file, open(
-                to_windows_long_path(dest), "rb", buffering=chunk_size
+            with open(src_fs, "rb", buffering=chunk_size) as src_file, open(
+                dest_fs, "rb", buffering=chunk_size
             ) as dest_file:
                 while True:
                     src_chunk = src_file.read(chunk_size)
@@ -759,11 +789,11 @@ class UpdateEngine:
 
     def _is_file_locked(self, path: str) -> bool:
         fs_path = to_windows_long_path(path)
-        if not os.path.exists(fs_path):
-            return False
         try:
             fd = os.open(fs_path, os.O_RDWR | os.O_EXCL)
             os.close(fd)
+            return False
+        except FileNotFoundError:
             return False
         except OSError:
             return True
