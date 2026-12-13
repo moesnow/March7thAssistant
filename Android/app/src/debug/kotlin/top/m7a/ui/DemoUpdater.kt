@@ -25,17 +25,24 @@ internal fun rememberDemoUpdater(intent: Intent, preferences: UpdatePreferences)
     val scope = rememberCoroutineScope()
     val assets = LocalContext.current.assets
     return remember(scene, scope, assets, preferences) {
-        val changelog = assets.open("Changelog.md").bufferedReader(Charsets.UTF_8).useLines { lines ->
-            lines.dropWhile { it != "## $BETA_VERSION" }.joinToString("\n")
+        val fullChangelog = assets.open("Changelog.md").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val changelog = if (scene == "markdown") {
+            fullChangelog.lineSequence().dropWhile { it != "## $MARKDOWN_VERSION" }.joinToString("\n")
+        } else {
+            fullChangelog.lineSequence().dropWhile { it != "## $BETA_VERSION" }.joinToString("\n")
         }
-        fun release(version: String, day: Int) = UpdateRelease(
-            version, LocalDate.of(2026, 11, day),
+        fun release(version: String, date: LocalDate) = UpdateRelease(
+            version, date,
             changelog.lineSequence().dropWhile { it != "## $version" }.drop(1)
                 .takeWhile { !it.startsWith("## ") }.joinToString("\n").trim(),
             187_600_000,
         )
-        val stable = release(STABLE_VERSION, 8)
-        val beta = release(BETA_VERSION, 9)
+        val stable = if (scene == "markdown") {
+            release(MARKDOWN_VERSION, LocalDate.of(2026, 12, 11))
+        } else {
+            release(STABLE_VERSION, LocalDate.of(2026, 11, 8))
+        }
+        val beta = if (scene == "markdown") stable else release(BETA_VERSION, LocalDate.of(2026, 11, 9))
         val installedVersion = demoInstalledVersion(scene)
         val update = if (preferences.channel.includesPrerelease) beta else stable
         val checker = UpdateCheckController(
@@ -52,7 +59,7 @@ internal fun rememberDemoUpdater(intent: Intent, preferences: UpdatePreferences)
             },
             saveChannel = { preferences.channel = it },
             initialState = when (scene) {
-                "available", "history", "history-error", "history-partial", "history-many", "history-live" ->
+                "available", "history", "history-error", "history-partial", "history-many", "history-live", "markdown" ->
                     UpdateState.Available(update)
                 "failed" -> UpdateState.CheckFailed
                 "latest" -> UpdateState.Latest(null)
@@ -67,10 +74,12 @@ internal fun rememberDemoUpdater(intent: Intent, preferences: UpdatePreferences)
 
 private const val STABLE_VERSION = "v2026.11.8"
 private const val BETA_VERSION = "v2026.11.9-beta"
+private const val MARKDOWN_VERSION = "v2026.12.12"
 
 internal fun demoInstalledVersion(scene: String): String = when (scene) {
     "discovery", "history", "history-error", "history-partial", "history-live" -> "v2026.10.16"
     "history-many" -> "v2026.1.19"
+    "markdown" -> "v2026.12.8"
     else -> "v2026.11.7"
 }
 
