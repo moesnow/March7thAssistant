@@ -346,6 +346,12 @@ html:not(.js) .tablist{display:none}
 @media (min-width:1024px){.agent .wrap{grid-template-columns:1fr 1.05fr;gap:64px;align-items:start}}
 @media (min-width:1024px) and (min-height:720px){.demo{position:sticky;top:72px}}
 
+/* 对话框：下载提示、赞赏码共用 */
+.dlg{width:min(92vw,560px);padding:20px 20px 16px;border:1px solid var(--line);border-radius:24px;background:var(--card);color:var(--text);box-shadow:var(--shadow)}
+.dlg::backdrop{background:rgba(14,17,36,.55)}
+.dlg-close{position:absolute;top:10px;right:12px;width:36px;height:36px;border:0;border-radius:12px;background:transparent;color:var(--muted);font-size:24px;line-height:1;cursor:pointer}
+.dlg-close:hover{background:var(--pink-soft);color:var(--ink)}
+
 /* 下载 */
 /* 抱着礼物盒的三月七：宽屏放在标题左侧（她面朝右，正好"递"向下面的卡片），其余尺寸放在标题上方 */
 .dl-hd{position:relative}
@@ -392,10 +398,20 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 .start .n{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:var(--btn);color:#fff;font-weight:800}
 .start code{padding:1px 6px;border-radius:6px;background:var(--bg-soft);border:1px solid var(--line);color:var(--ink);font-size:.88em}
 .env{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px 24px;margin-top:20px;font-size:14.5px}
-.resale{display:flex;gap:12px;margin-top:20px;padding:16px 20px;border-radius:18px;background:#fff7e6;border:1px solid #f5d9a3;color:#6b4a12;font-size:14.5px}
-.resale .i{color:#c47f0a;margin-top:3px}
-.resale strong{color:#5a3d0a}
-@media (prefers-color-scheme:dark){.resale{background:rgba(255,196,90,.08);border-color:rgba(255,196,90,.28);color:#f2d9a8}.resale strong{color:#ffe2a8}}
+.resale,.apk-tip{display:flex;gap:12px;margin-top:20px;padding:16px 20px;border-radius:18px;background:#fff7e6;border:1px solid #f5d9a3;color:#6b4a12;font-size:14.5px}
+.resale .i,.apk-tip .i{color:#c47f0a;margin-top:3px}
+.resale strong,.apk-tip strong{color:#5a3d0a}
+@media (prefers-color-scheme:dark){.resale,.apk-tip{background:rgba(255,196,90,.08);border-color:rgba(255,196,90,.28);color:#f2d9a8}.resale strong,.apk-tip strong{color:#ffe2a8}}
+/* 点 GitHub 直链后的提示：安卓安装包多一段安装报错的说明 */
+.gh-dlg{padding:26px 26px 22px}
+.gh-dlg h3{margin:0 40px 12px 0;font-size:19px}
+.gh-dlg p{font-size:15px}
+.gh-dlg p+p{margin-top:8px}
+.gh-dlg .apk-tip{margin-top:16px;padding:14px 16px;border-radius:16px}
+.gh-dlg .apk-tip strong{display:block;margin-bottom:4px}
+.gh-dlg .apk-tip p{font-size:14.5px}
+.gh-dlg .acts{margin-top:22px}
+.gh-dlg [hidden]{display:none}
 @media (min-width:900px){.chans{grid-template-columns:1fr 1fr}.start{grid-template-columns:repeat(3,1fr)}}
 
 /* 常见问题 */
@@ -419,12 +435,9 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 .support h3{margin:0 0 4px;font-size:16.5px}
 .support p{font-size:14.5px}
 .support .qr-btn{display:inline-flex;margin-top:6px;color:var(--pink);font-weight:700;font-size:14.5px;cursor:pointer}
-.qr-dialog{width:min(92vw,560px);padding:20px 20px 16px;border:1px solid var(--line);border-radius:24px;background:var(--card);color:var(--text);box-shadow:var(--shadow);text-align:center}
-.qr-dialog::backdrop{background:rgba(14,17,36,.55)}
+.qr-dialog{text-align:center}
 .qr-dialog img{display:block;width:100%;height:auto;border-radius:12px}
 .qr-dialog p{margin-top:10px;font-size:14px;color:var(--muted)}
-.qr-close{position:absolute;top:10px;right:12px;width:36px;height:36px;border:0;border-radius:12px;background:transparent;color:var(--muted);font-size:24px;line-height:1;cursor:pointer}
-.qr-close:hover{background:var(--pink-soft);color:var(--ink)}
 .thanks{margin-top:40px;font-size:14px;color:var(--muted);text-align:center}
 .thanks a{color:var(--text);text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px}
 @media (min-width:900px){.comm{grid-template-columns:repeat(4,1fr)}.support{grid-template-columns:repeat(3,1fr)}}
@@ -850,8 +863,8 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
           <li class="n"><svg class="i"><use href="#i-info"/></svg>中国大陆访问 GitHub 可能很慢，甚至无法连接</li>
         </ul>
         <div class="acts">
-          <a class="btn btn-ghost" href="https://github.com/moesnow/March7thAssistant/releases/latest/download/March7thAssistant_full.7z"><svg class="i"><use href="#i-down"/></svg>下载完整包 .7z</a>
-          <a href="https://github.com/moesnow/March7thAssistant/releases/latest/download/March7thAssistant_full.zip">.zip 版本</a>
+          <a class="btn btn-ghost" href="https://github.com/moesnow/March7thAssistant/releases/latest/download/March7thAssistant_full.7z" data-gh-dl="win"><svg class="i"><use href="#i-down"/></svg>下载完整包 .7z</a>
+          <a href="https://github.com/moesnow/March7thAssistant/releases/latest/download/March7thAssistant_full.zip" data-gh-dl="win">.zip 版本</a>
           <a href="https://github.com/moesnow/March7thAssistant/releases/latest" target="_blank" rel="noopener">全部版本</a>
         </div>
       </article>
@@ -906,7 +919,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
           <li class="n"><svg class="i"><use href="#i-info"/></svg>中国大陆访问 GitHub 可能很慢，甚至无法连接</li>
         </ul>
         <div class="acts">
-          <a class="btn btn-ghost" href="https://github.com/moesnow/March7thAssistant/releases/latest/download/March7thAssistant_full_android.apk"><svg class="i"><use href="#i-down"/></svg>下载安装包 .apk</a>
+          <a class="btn btn-ghost" href="https://github.com/moesnow/March7thAssistant/releases/latest/download/March7thAssistant_full_android.apk" data-gh-dl="android"><svg class="i"><use href="#i-down"/></svg>下载安装包 .apk</a>
           <a href="https://github.com/moesnow/March7thAssistant/releases/latest" target="_blank" rel="noopener">全部版本</a>
         </div>
       </article>
@@ -928,6 +941,18 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
     </div>
     </div>
     <p class="resale"><svg class="i"><use href="#i-warn"/></svg><span><strong>三月七小助手从未授权任何人售卖。</strong>如果你在闲鱼等平台付费买到了它，请立即退款并举报商家。Mirror酱 是官方合作的下载加速服务，不属于售卖行为。</span></p>
+    <dialog id="gh-dl" class="dlg gh-dlg" aria-labelledby="gh-dl-t">
+      <form method="dialog"><button class="dlg-close" aria-label="关闭">×</button></form>
+      <h3 id="gh-dl-t">正在连接 GitHub…</h3>
+      <p>浏览器正在向 GitHub 请求文件。在中国大陆，有时要等几十秒甚至更久才开始下载，这段时间页面看起来没有反应，不用重复点击。</p>
+      <p>开始下载后，进度会显示在浏览器的下载列表里（手机上一般在通知栏）。如果一直没开始，或者下载很慢、经常中断，可以改用 Mirror酱 高速下载。</p>
+      <div class="apk-tip" data-for="android"><svg class="i"><use href="#i-warn"/></svg><div><strong>安装时提示“安装失败”“该安装包未包含任何证书”“安装包没有签名文件”？</strong><p>官方安装包都有签名，出现这类提示，说明安装包没下完整或下载时损坏了。删掉下载好的 APK 再下一次；反复出现就换个浏览器或网络，或者改用 Mirror酱。</p></div></div>
+      <form method="dialog" class="acts">
+        <button class="btn btn-primary" autofocus>知道了</button>
+        <a class="btn btn-ghost" data-for="win" href="https://mirrorchyan.com/zh/download?rid=March7thAssistant&amp;os=&amp;arch=&amp;channel=stable&amp;source=m7a-website" target="_blank" rel="noopener">改用 Mirror酱 下载<svg class="i"><use href="#i-out"/></svg></a>
+        <a class="btn btn-ghost" data-for="android" href="https://mirrorchyan.com/zh/download?rid=March7thAssistant&amp;os=android&amp;arch=&amp;channel=stable&amp;source=m7a-website" target="_blank" rel="noopener">改用 Mirror酱 下载<svg class="i"><use href="#i-out"/></svg></a>
+      </form>
+    </dialog>
   </div>
 </section>
 
@@ -993,8 +1018,8 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       <div class="card"><span class="ic"><svg class="i"><use href="#i-heart"/></svg></span><div><h3>赞助开发者</h3><p>请作者喝杯咖啡，或通过 Mirror酱 下载与更新，都是对持续维护的支持。</p><a class="qr-btn" href="/assets/app/images/sponsor.jpg" target="_blank" rel="noopener" data-dialog="sponsor-qr">显示微信赞赏码</a></div></div>
       <div class="card"><span class="ic b"><svg class="i"><use href="#i-flow"/></svg></span><div><h3>参与贡献</h3><p>修复问题、完善文档、适配新玩法，欢迎提交 Pull Request。</p><a class="more" href="/docs/#/CONTRIBUTING" style="margin-top:6px">阅读贡献指南<svg class="i"><use href="#i-arrow"/></svg></a></div></div>
     </div>
-    <dialog id="sponsor-qr" class="qr-dialog" aria-label="微信赞赏码">
-      <form method="dialog"><button class="qr-close" aria-label="关闭">×</button></form>
+    <dialog id="sponsor-qr" class="dlg qr-dialog" aria-label="微信赞赏码">
+      <form method="dialog"><button class="dlg-close" aria-label="关闭">×</button></form>
       <img src="/assets/app/images/sponsor.jpg" width="547" height="399" alt="微信赞赏码" loading="lazy">
       <p>打开微信「扫一扫」扫描上方赞赏码，感谢支持！</p>
     </dialog>
@@ -1096,6 +1121,18 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
     if (a) select(document.getElementById(a.getAttribute('data-tab')));
   });
 
+  // GitHub 直链：不拦截点击，浏览器照常下载，同时弹窗说明国内可能要等一会儿；安卓安装包另外提醒安装时的证书、签名报错
+  var ghDlg = document.getElementById('gh-dl');
+  if (ghDlg && ghDlg.showModal) {
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('[data-gh-dl]');
+      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // 带修饰键是在新标签页打开或另存，不弹窗
+      var kind = a.getAttribute('data-gh-dl');
+      [].forEach.call(ghDlg.querySelectorAll('[data-for]'), function (el) { el.hidden = el.getAttribute('data-for') !== kind; });
+      if (!ghDlg.open) ghDlg.showModal();
+    });
+  }
+
   // 对话示例进入视野后：三月七探出头，对话逐行出现
   var demo = document.querySelector('.demo');
   if (demo) {
@@ -1113,11 +1150,16 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
     document.querySelectorAll('[data-dialog="sponsor-qr"]').forEach(function (a) {
       a.addEventListener('click', function (e) { e.preventDefault(); qr.showModal(); });
     });
-    qr.addEventListener('click', function (e) {
-      var r = qr.getBoundingClientRect();
-      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) qr.close();
-    });
   }
+
+  // 点对话框外的遮罩关闭。只认直接落在对话框（含遮罩）上的点击：键盘触发的点击落在按钮、链接上，不会被误判成点了外面
+  [].forEach.call(document.querySelectorAll('dialog.dlg'), function (d) {
+    d.addEventListener('click', function (e) {
+      if (e.target !== d) return;
+      var r = d.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+    });
+  });
 
   // 页面加载完成后，空闲时预取文档页的脚本与样式：点「使用教程」时不用再等
   window.addEventListener('load', function () {
