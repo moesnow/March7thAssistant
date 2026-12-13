@@ -28,8 +28,9 @@ import json
 import time
 import base64
 import html
-import markdown
-from module.update.changelog import VersionNote, changelog_url, clean_release_body
+import re
+from module.update.changelog import (VersionNote, changelog_url, clean_release_body,
+                                     is_allowed_note_url, render_update_sections)
 
 
 def _cleanup_infobars(widget):
@@ -282,7 +283,8 @@ class MessageBoxHtml(MessageBox):
         self.textLayout.addWidget(self.contentLabel, 0, Qt.AlignmentFlag.AlignTop)
 
     def open_url(self, url):
-        QDesktopServices.openUrl(QUrl(url))
+        if is_allowed_note_url(url):
+            QDesktopServices.openUrl(QUrl(url))
 
 
 def style_card_button(card):
@@ -308,11 +310,89 @@ def style_plain(button):
         "PrimaryPushButton:pressed { background: rgba(255, 255, 255, 0.033); color: rgba(255, 255, 255, 0.786); }")
 
 
+_MD_PRE_CODE_RE = re.compile(r"<pre><code(?:\s+[^>]*)?>(.*?)</code></pre>", re.DOTALL | re.IGNORECASE)
+_MD_INNER_QUOTE_RE = re.compile(r"<blockquote>((?:(?!<blockquote\b).)*?)</blockquote>", re.DOTALL | re.IGNORECASE)
+_MD_HR_RE = re.compile(r"<hr\s*/?>", re.IGNORECASE)
+_MD_TABLE_RE = re.compile(r"<table(?:\s+[^>]*)?>", re.IGNORECASE)
+_MD_TH_RE = re.compile(r"<th(\s+[^>]*)?>", re.IGNORECASE)
+_MD_TD_RE = re.compile(r"<td(\s+[^>]*)?>", re.IGNORECASE)
+
+
+def style_update_notes_html(body_html: str, *, dark: bool | None = None) -> str:
+    """为更新弹窗的语义 HTML 注入适配 Qt 富文本与当前主题的样式。"""
+    dark_mode = isDarkTheme() if dark is None else dark
+    code_bg = "#36323a" if dark_mode else "#f3edf0"
+    code_fg = "#f2edf4" if dark_mode else "#221a1e"
+    pre_bg = "#2b2730" if dark_mode else "#f7f3f5"
+    border = "#423c47" if dark_mode else "#e4dce0"
+    muted = "#b8aeb4" if dark_mode else "#5a4d54"
+    table_head_bg = "#322d37" if dark_mode else "#f5eff2"
+
+    # 先给 Markdown 表格加独立类名，避免后续的排版用布局表格继承边框和表头底色。
+    styled = _MD_TABLE_RE.sub('<table class="md-table" cellspacing="0" cellpadding="0">', body_html)
+    styled = _MD_TH_RE.sub(lambda m: f'<th class="md-th"{m.group(1) or ""}>', styled)
+    styled = _MD_TD_RE.sub(lambda m: f'<td class="md-td"{m.group(1) or ""}>', styled)
+
+    def _wrap_pre(match):
+        code = match.group(1)
+        if code.endswith("\n"):
+            code = code[:-1]
+        return (
+            f'<table width="100%" cellspacing="0" cellpadding="0" '
+            f'style="margin: 6px 0; border: 1px solid {border}; background-color: {pre_bg};">'
+            f'<tr><td style="padding: 8px 10px;">'
+            f"<pre style=\"margin: 0; font-family: 'Cascadia Mono', 'Consolas', 'Courier New', monospace; "
+            f'font-size: 12px; color: {code_fg};">{code}</pre>'
+            f'</td></tr></table>'
+        )
+
+    styled = _MD_PRE_CODE_RE.sub(_wrap_pre, styled)
+
+    def _wrap_quote(match):
+        return (
+            f'<table width="100%" cellspacing="0" cellpadding="0" style="margin: 6px 0;">'
+            f'<tr>'
+            f'<td width="3" style="background-color: rgba(241, 140, 185, 0.65);"></td>'
+            f'<td style="padding: 2px 0 2px 10px; color: {muted};">{match.group(1)}</td>'
+            f'</tr></table>'
+        )
+
+    while _MD_INNER_QUOTE_RE.search(styled):
+        styled = _MD_INNER_QUOTE_RE.sub(_wrap_quote, styled)
+
+    # Qt 富文本里空 <td> 会按默认字高撑成色带，原生 <hr> 才是真正的 1px 分隔线。
+    styled = _MD_HR_RE.sub(
+        f'<hr style="border: 0; border-top: 1px solid {border}; background-color: {border}; margin: 10px 0;" />',
+        styled,
+    )
+
+    css = (
+        "<style>"
+        "a { color: #f18cb9; font-weight: bold; }"
+        "h2.version { color: #f18cb9; font-size: 16px; font-weight: bold; margin: 14px 0 6px 0; }"
+        "h2.version-first { color: #f18cb9; font-size: 16px; font-weight: bold; margin: 0 0 6px 0; }"
+        "h3 { font-size: 14px; font-weight: bold; margin: 10px 0 4px 0; }"
+        "h4, h5, h6 { font-size: 13px; font-weight: bold; margin: 8px 0 4px 0; }"
+        "p { margin: 4px 0 6px 0; }"
+        "ul, ol { margin: 4px 0 6px 0; }"
+        "li { margin: 2px 0; }"
+        f"code {{ font-family: 'Cascadia Mono', 'Consolas', 'Courier New', monospace; "
+        f"background-color: {code_bg}; color: {code_fg}; }}"
+        "del { text-decoration: line-through; }"
+        "table.md-table { border-collapse: collapse; margin: 6px 0; }"
+        f"th.md-th {{ border: 1px solid {border}; background-color: {table_head_bg}; "
+        "padding: 5px 8px; font-weight: bold; text-align: left; }"
+        f"td.md-td {{ border: 1px solid {border}; padding: 5px 8px; }}"
+        "</style>"
+    )
+    return accent_html(css + styled, dark=dark_mode)
+
+
 class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
     historyCancelled = Signal()
 
     def __init__(self, title: str, content: str, parent=None):
-        content = accent_html(content)
+        content = accent_html(content) if "<style>" in content else style_update_notes_html(content)
         super().__init__(title, content, parent)
 
         self.buttonLayout.removeWidget(self.yesButton)
@@ -472,12 +552,8 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
 
     def _renderHistory(self):
         scroll_position = self._scroll.verticalScrollBar().value()
-        body = "\n\n".join(
-            f"### {section.version}\n\n{section.markdown}"
-            for section in self._history_sections[:self._history_limit]
-        )
-        self.contentLabel.setText(accent_html(
-            '<style>a {color: #f18cb9; font-weight: bold;}</style>' + markdown.markdown(body)))
+        body_html = render_update_sections(self._history_sections[:self._history_limit])
+        self.contentLabel.setText(style_update_notes_html(body_html))
         remaining = len(self._history_sections) - self._history_limit
         if remaining > 0:
             self.moreHistoryButton.setText(tr("继续显示更早的更新记录（还有 {count} 份）").format(count=remaining))
@@ -519,7 +595,8 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         super().done(code)
 
     def open_url(self, url):
-        QDesktopServices.openUrl(QUrl(url))
+        if is_allowed_note_url(url):
+            QDesktopServices.openUrl(QUrl(url))
 
 
 class MessageBoxTutorial(MessageBox):

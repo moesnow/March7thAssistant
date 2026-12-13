@@ -203,3 +203,86 @@ def test_redirect_without_ref_and_wrong_tag_document_are_rejected(network):
     with pytest.raises(RuntimeError):
         changelog.fetch_changelog('v2026.10.16')
     assert not changelog._CACHE
+
+
+def test_render_update_markdown_supports_extended_gfm_and_bare_https_links():
+    source = (
+        "使用 **v2026.12.5 ～ v2026.12.7**，详见https://m7a.top/docs/。（参考 https://example.com/a_(b)）\n\n"
+        "***\n\n"
+        "- 无序项\n"
+        "  - 二空格子项\n"
+        "- 父项二\n"
+        "  1. 第一步\n\n"
+        "1. 有序一\n"
+        "2. 有序二\n\n"
+        "~~旧行为~~ 与 ~~[旧链接](https://m7a.top/old)~~ 及 `~~代码内原样~~ https://no.link`\n\n"
+        "> **提示：** 引用说明\n\n"
+        "```bash\n"
+        "m7a --report\n"
+        "```\n\n"
+        "| 端 | 状态 |\n"
+        "| --- | --- |\n"
+        "| 桌面端 | 支持 |\n"
+    )
+    rendered = changelog.render_update_markdown(source)
+
+    assert '<strong>v2026.12.5 ～ v2026.12.7</strong>' in rendered
+    assert '<a href="https://m7a.top/docs/">https://m7a.top/docs/</a>。' in rendered
+    assert '（参考 <a href="https://example.com/a_(b)">https://example.com/a_(b)</a>）' in rendered
+    assert '<hr />' in rendered
+    assert '<ul>\n<li>二空格子项</li>\n</ul>' in rendered
+    assert '<ol>\n<li>第一步</li>\n</ol>' in rendered
+    assert '</ul>\n<ol>\n<li>有序一</li>' in rendered
+    assert '<del>旧行为</del>' in rendered
+    assert '<del><a href="https://m7a.top/old">旧链接</a></del>' in rendered
+    assert '<code>~~代码内原样~~ https://no.link</code>' in rendered
+    assert '<blockquote>' in rendered
+    assert '<pre><code class="language-bash">m7a --report\n</code></pre>' in rendered
+    assert '<table>' in rendered and '<th>端</th>' in rendered and '<td>桌面端</td>' in rendered
+
+
+def test_render_update_markdown_sanitizes_unsafe_links_and_images():
+    source = (
+        "[安全](https://m7a.top) "
+        "[脚本](javascript:alert(1)) "
+        "[本地](file:///etc/passwd) "
+        "[明文](http://example.com) "
+        '<a href="javascript:void(0)">原始危险</a> '
+        '<img src="https://example.com/banner.png" alt="banner">'
+    )
+    rendered = changelog.render_update_markdown(source)
+    assert '<a href="https://m7a.top">安全</a>' in rendered
+    assert 'javascript:' not in rendered
+    assert 'file:///' not in rendered
+    assert 'http://example.com' not in rendered
+    assert '<img' not in rendered
+    assert '<span>脚本</span>' in rendered
+    assert '<span>原始危险</span>' in rendered
+
+
+def test_render_update_sections_isolates_sections_and_demotes_inner_headings():
+    sections = (
+        changelog.VersionNote('v2026.12.12', '```bash\n未闭合代码块'),
+        changelog.VersionNote('v2026.12.9', '# 一级标题\n\n## 二级标题\n\n### 三级标题'),
+    )
+    rendered = changelog.render_update_sections(sections)
+    assert '<h2 class="version-first">v2026.12.12</h2>' in rendered
+    assert '<h2 class="version">v2026.12.9</h2>' in rendered
+    assert '<h1>' not in rendered
+    assert '<h2>' not in rendered
+    assert '<h3>一级标题</h3>' in rendered
+    assert '<h3>二级标题</h3>' in rendered
+    assert '<h3>三级标题</h3>' in rendered
+
+
+def test_render_entire_repository_changelog_without_leaked_markers():
+    from pathlib import Path
+
+    doc = Path('assets/docs/Changelog.md').read_text(encoding='utf-8')
+    parsed = changelog.parse_changelog(doc)
+    assert parsed
+    for note in parsed.values():
+        rendered = changelog.render_update_markdown(note.markdown, demote_headings=True)
+        assert '**' not in rendered, f'{note.version} 残留加粗标记'
+        assert '### ' not in rendered, f'{note.version} 残留标题标记'
+        assert '<em>' not in rendered, f'{note.version} 误触发斜体: {rendered}'

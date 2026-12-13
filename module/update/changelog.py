@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass
+import html
 import json
 import re
 import threading
 import time
 from urllib.parse import quote, parse_qs, urljoin, urlsplit
+import xml.etree.ElementTree as ET
 
 import requests
 
@@ -24,6 +27,13 @@ _CACHE = OrderedDict()
 _CACHE_LOCK = threading.Lock()
 _CACHE_TTL = 600
 _MAX_BYTES = 2 * 1024 * 1024
+_MD_LOCAL = threading.local()
+_BARE_HTTPS_PATTERN = r"(?<![A-Za-z0-9/.\-_])(https://[^\s<>\"'\u0080-\uffff]+)"
+_RAW_IMG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_RAW_LINK_OPEN_RE = re.compile(
+    r"<a\b[^>]*\bhref\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))[^>]*>",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -200,3 +210,152 @@ def fetch_changelog(target_version: str, *, preferred_base: str | None = "", tim
         except Exception as error:
             last_error = error
     raise RuntimeError("无法获取历史更新记录") from last_error
+
+
+def is_allowed_note_url(url: str) -> bool:
+    """更新公告只允许打开 https 网页链接。"""
+    parts = urlsplit(url.strip())
+    return parts.scheme.lower() == "https" and bool(parts.netloc) and not any(ch.isspace() for ch in parts.netloc)
+
+
+def _trim_bare_url(url: str) -> str:
+    while url:
+        if url[-1] in ".,;:!?]":
+            url = url[:-1]
+        elif url[-1] == ")" and url.count(")") > url.count("("):
+            url = url[:-1]
+        else:
+            break
+    return url
+
+
+def _build_markdown_renderer(*, demote_headings: bool):
+    from markdown import Markdown
+    from markdown.extensions import Extension
+    from markdown.extensions.fenced_code import FencedCodeExtension
+    from markdown.extensions.sane_lists import SaneListExtension
+    from markdown.extensions.tables import TableExtension
+    from markdown.inlinepatterns import InlineProcessor
+    from markdown.treeprocessors import Treeprocessor
+
+    from module.docs.markup import _Strike
+
+    class _BareHttpsLink(InlineProcessor):
+        def handleMatch(self, match, data):
+            url = _trim_bare_url(match.group(1))
+            if not is_allowed_note_url(url):
+                return None, None, None
+            el = ET.Element("a", {"href": url})
+            el.text = url
+            return el, match.start(1), match.start(1) + len(url)
+
+    class _SanitizeUpdateTree(Treeprocessor):
+        def run(self, root):
+            self._walk(root)
+            return root
+
+        def _walk(self, parent):
+            children = list(parent)
+            prev = None
+            for child in children:
+                if child.tag == "img":
+                    tail = child.tail or ""
+                    if tail:
+                        if prev is not None:
+                            prev.tail = (prev.tail or "") + tail
+                        else:
+                            parent.text = (parent.text or "") + tail
+                    parent.remove(child)
+                    continue
+                if child.tag == "a":
+                    href = child.attrib.get("href", "")
+                    if not is_allowed_note_url(href):
+                        child.tag = "span"
+                        child.attrib.clear()
+                elif demote_headings and child.tag in ("h1", "h2"):
+                    child.tag = "h3"
+                self._walk(child)
+                prev = child
+
+    class _UpdateMarkup(Extension):
+        def extendMarkdown(self, md):
+            md.inlinePatterns.register(_BareHttpsLink(_BARE_HTTPS_PATTERN, md), "bare_https", 110)
+            md.inlinePatterns.register(_Strike(r"~~(?!\s)(.+?)(?<!\s)~~", md), "strike", 75)
+            md.treeprocessors.register(_SanitizeUpdateTree(md), "sanitize_update_html", 5)
+
+    return Markdown(extensions=[
+        FencedCodeExtension(),
+        SaneListExtension(),
+        TableExtension(),
+        _UpdateMarkup(),
+    ])
+
+
+def _get_markdown_renderer(*, demote_headings: bool):
+    attr = "md_demoted" if demote_headings else "md_plain"
+    renderer = getattr(_MD_LOCAL, attr, None)
+    if renderer is None:
+        renderer = _build_markdown_renderer(demote_headings=demote_headings)
+        setattr(_MD_LOCAL, attr, renderer)
+    return renderer
+
+
+def _sanitize_raw_html(rendered: str) -> str:
+    rendered = _RAW_IMG_RE.sub("", rendered)
+
+    def _check_link(match):
+        href = html.unescape(match.group(1) or match.group(2) or match.group(3) or "")
+        if is_allowed_note_url(href):
+            return match.group(0)
+        return "<span>"
+
+    # 若出现被降级为 <span> 的原始 <a>，同步配对收口标签以免破坏后续结构。
+    out = []
+    pos = 0
+    downgraded = 0
+    for match in re.finditer(r"<a\b[^>]*>|</a>", rendered, re.IGNORECASE):
+        token = match.group(0)
+        out.append(rendered[pos:match.start()])
+        if token.lower() == "</a>":
+            if downgraded > 0:
+                out.append("</span>")
+                downgraded -= 1
+            else:
+                out.append(token)
+        else:
+            open_match = _RAW_LINK_OPEN_RE.fullmatch(token)
+            if open_match is None:
+                out.append("<span>")
+                downgraded += 1
+            else:
+                replaced = _check_link(open_match)
+                if replaced == "<span>":
+                    downgraded += 1
+                out.append(replaced)
+        pos = match.end()
+    out.append(rendered[pos:])
+    return "".join(out)
+
+
+def render_update_markdown(text: str, *, demote_headings: bool = False) -> str:
+    """将更新公告 Markdown 转为语义 HTML，支持围栏代码块、删除线、表格、2 空格嵌套列表与裸 https 链接。"""
+    from module.docs.markup import list_indentation
+
+    normalized = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        return ""
+    renderer = _get_markdown_renderer(demote_headings=demote_headings)
+    rendered = renderer.reset().convert(list_indentation(normalized))
+    return _sanitize_raw_html(rendered)
+
+
+def render_update_sections(sections: Sequence[VersionNote]) -> str:
+    """逐版本渲染更新记录，隔离各版本的 Markdown 状态并区分版本号标题层级。"""
+    parts = []
+    for index, section in enumerate(sections):
+        cls = "version-first" if index == 0 else "version"
+        parts.append(f'<h2 class="{cls}">{html.escape(section.version)}</h2>')
+        body = render_update_markdown(section.markdown, demote_headings=True)
+        if body:
+            parts.append(body)
+    return "\n".join(parts)
