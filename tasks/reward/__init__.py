@@ -1,6 +1,6 @@
 from module.automation import auto
 from module.config import cfg
-from module.overview.plan import rewards_enabled
+from module.overview.plan import PC_REWARDS, rewards_enabled
 from module.logger import log
 from module.screen import screen
 from tasks.base.task_steps import optional_reward
@@ -28,7 +28,7 @@ class RewardManager:
 
     def check_and_collect_rewards(self):
         log.hr("开始领取奖励", 0)
-        for key in ("dispatch", "mail", "assist", "srpass", "message", "achievement"):
+        for key in PC_REWARDS:
             self.check_and_collect_specific_reward(key)
         return True
 

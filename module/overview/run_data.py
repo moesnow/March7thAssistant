@@ -5,7 +5,7 @@ from datetime import datetime
 
 from module.accounts.reasons import reason_text
 from module.localization import tr
-from module.overview.history import read_record
+from module.overview.history import page_task_for, read_record, retry_step_for, step_status
 from module.overview.labels import trigger_label
 from module.overview.plan import STEP_NAMES
 from utils.tasks import TASK_NAMES
@@ -51,6 +51,8 @@ class Run:
     reason: str = ""
     screenshot: str = ""
     parent_id: str = ""
+    page_task: str | None = None
+    retry_step: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,13 +111,27 @@ def account_ref(row, colors):
     return None
 
 
-def account_progress(record, colors):
+def account_progress(record, colors, run_status="running"):
     result = []
     for row in (record.get("rotation") or {}).get("accounts", ()):
         ref = account_ref(row, colors)
         if ref:
-            result.append(Progress(ref.uid, ref.name, ref.color, row.get("status", "waiting"),
-                                   reason_text(row.get("reason"), row.get("error")), row.get("run_id") or ""))
+            state = row.get("status", "waiting")
+            if run_status != "running" and (state == "waiting" or state == "stopped" and not row.get("run_id")):
+                state = "not_run"
+            elif state == "running" and run_status != "running":
+                state = step_status(state, run_status)
+            elif row.get("child_status") in ("aborted", "failed", "blocked", "partial"):
+                state = row["child_status"]
+            elif state == "partial" and (row.get("steps_finished") is False or row.get("reason") not in (None, "child_failed")):
+                state = "failed"
+            reason = reason_text(row.get("reason"), row.get("error"))
+            if state == "not_run":
+                reason = ""
+            elif state == "aborted":
+                reason = tr("运行进程已退出")
+            result.append(Progress(ref.uid, ref.name, ref.color, state,
+                                   reason, row.get("run_id") or ""))
     return tuple(result)
 
 
@@ -138,24 +154,25 @@ def run_steps(record, task, status, preview=()):
         return ()
     items = {s["id"]: s for s in record.get("steps") or () if isinstance(s, dict) and isinstance(s.get("id"), str)}
     current = record.get("current_step")
-    keys = list(dict.fromkeys([*(record.get("plan") or preview), *items]))
+    page = page_task_for(record)
+    scoped = page or record.get("retry_step")
+    # 页面名是启动范围，不是执行步骤。比如「领取奖励」会先执行「兑换码」。
+    keys = list(items) if scoped else list(dict.fromkeys([*(record.get("plan") or preview), *items]))
     if current and current not in keys:
         keys.append(current)
-    if not keys:
-        if task in ("main", "routine") and not (record.get("retry_step") or record.get("page_task")):
-            return ()
-        keys = [record.get("retry_step") or task]
-    single = record.get("page_task") or record.get("retry_step") or (task if task not in ("main", "routine") else None)
+    single = task not in ("main", "routine")
     if single:
-        keys = [single]
+        keys = [task]
+    if scoped and not keys and status == "running":
+        target = record.get("retry_step") or page
+        return (Step(target, tr(task_name(task, page=page, step=target)), "pending"),)
     result = []
     for key in keys:
         item = items.get(key, {})
         state = item.get("status", "running" if current == key else "pending")
-        if not item and (single or len(keys) == 1 and not current):
+        if not item and (single or not scoped and len(keys) == 1 and not current and status in ("success", "running")):
             state = status
-        if state == "running" and status != "running":
-            state = "interrupted"
+        state = step_status(state, status)
         seconds = item.get("seconds")
         if not isinstance(seconds, (float, int)) or seconds < 0:
             seconds = None
@@ -166,7 +183,7 @@ def run_steps(record, task, status, preview=()):
             note = format_duration(seconds)
         elif state in ("failed", "skipped", "interrupted"):
             note = reason_text(item.get("reason"), item.get("error"))
-        name = task_name(task, page=record.get("page_task"), step=key) if single else STEP_NAMES.get(key) or TASK_NAMES.get(key, key)
+        name = STEP_NAMES.get(key) or TASK_NAMES.get(key, key)
         result.append(Step(key, tr(name), state, note, seconds))
     return tuple(result)
 
@@ -180,23 +197,24 @@ def task_name(task, *, page=None, step=None):
 
 def history_entry(run_id, record, colors):
     info = read_record(run_id, record)
-    accounts = account_progress(record, colors)
+    accounts = account_progress(record, colors, info.status)
     status = info.status
-    if accounts and status == "failed" and any(row.status in ("success", "partial") for row in accounts):
+    if status == "stopped" and any(row.status == "aborted" for row in accounts):
+        status = "aborted"
+    if (accounts and status == "failed" and not record.get("reason")
+            and any(row.status in ("success", "partial") for row in accounts)
+            and any(row.status != "success" for row in accounts)
+            and all(row.status in ("success", "partial", "failed", "timeout", "skipped", "blocked") for row in accounts)):
         status = "partial"
     trigger = {"gui": "manual", "non_interactive": "cli", "ai_assistant": "ai", "agent": "ai"}.get(info.trigger, info.trigger)
     reason = info.error or reason_text(record.get("reason"))
     if accounts and not reason:
         reason = "、".join(tr("{name}（{reason}）").format(name=row.name, reason=row.reason or tr("未完成"))
-                          for row in accounts if row.status in ("failed", "partial", "timeout", "skipped"))
-    if status == "aborted" and not reason:
-        reason = tr("运行进程已退出")
-    name = (record.get("display_name") or record.get("workflow") or
-            tr(task_name(info.task, page=record.get("page_task"), step=record.get("retry_step"))))
-    return Run(run_id, name, status, info.started_at, info.seconds, trigger_label(trigger),
+                          for row in accounts if row.status in ("failed", "partial", "timeout", "skipped", "aborted", "blocked"))
+    return Run(run_id, info.name, status, info.started_at, info.seconds, trigger_label(trigger),
                account_ref(record.get("account"), colors), accounts,
                () if accounts else run_steps(record, info.task, status), reason,
-               record.get("screenshot") or "", record.get("parent_run_id") or "")
+               record.get("screenshot") or "", record.get("parent_run_id") or "", info.page_task, retry_step_for(info))
 
 
 def preview_steps(task, config):

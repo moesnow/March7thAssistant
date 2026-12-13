@@ -35,7 +35,6 @@ import top.m7a.GameState
 import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.ServiceState
-import top.m7a.StepStatus
 import top.m7a.TaskPhase
 import top.m7a.TaskState
 import top.m7a.label
@@ -49,27 +48,30 @@ internal fun StatusScreen(state: TaskState, lastLog: String?, navigator: Navigat
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PanelCard {
+                val result = state.runNotice
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconBadge(state.task.icon)
+                    IconBadge(state.runTask?.icon ?: M7Icons.Tasks)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             tr(R.string.status_current_task),
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(tr(state.task.title), style = MaterialTheme.typography.titleMedium)
+                        Text(tr(state.runTaskTitle), style = MaterialTheme.typography.titleMedium)
                     }
-                    // 有步骤失败但其余完成时，和首页一样标成部分完成。
-                    val partial = state.phase == TaskPhase.FAILED && state.errorCode == "task_failed" &&
-                        state.steps.any { it.status == StepStatus.DONE }
-                    if (partial) {
-                        StatusPill(tr(R.string.pill_partial), Tone.WARNING)
+                    if (result != null) {
+                        StatusPill(result)
                     } else {
-                        StatusPill(tr(state.phase.label), state.phase.tone)
+                        val tone = when (state.phase) {
+                            TaskPhase.IDLE -> Tone.NEUTRAL
+                            TaskPhase.STOPPING -> Tone.WARNING
+                            else -> Tone.ACTIVE
+                        }
+                        StatusPill(tr(state.phase.label), tone)
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Timeline(state)
+                Timeline(state, result)
             }
 
             SectionLabel(tr(R.string.status_where))
@@ -153,15 +155,6 @@ internal fun StatusScreen(state: TaskState, lastLog: String?, navigator: Navigat
         }
     }
 }
-
-private val TaskPhase.tone: Tone
-    get() = when (this) {
-        TaskPhase.IDLE, TaskPhase.STOPPED -> Tone.NEUTRAL
-        TaskPhase.SUCCEEDED -> Tone.SUCCESS
-        TaskPhase.FAILED -> Tone.ERROR
-        TaskPhase.STOPPING -> Tone.WARNING
-        else -> Tone.ACTIVE
-    }
 
 private val ServiceState.tone: Tone
     get() = if (this == ServiceState.IDLE) Tone.NEUTRAL else Tone.ACTIVE
@@ -274,7 +267,7 @@ private fun ScreenBox(width: Dp, height: Dp, corner: Dp, label: String, caption:
 }
 
 @Composable
-private fun Timeline(state: TaskState) {
+private fun Timeline(state: TaskState, result: RunNotice?) {
     val current = when (state.phase) {
         TaskPhase.PREPARING -> 0
         TaskPhase.WAITING_FOR_GAME -> 1
@@ -300,35 +293,32 @@ private fun Timeline(state: TaskState) {
             BodyText(
                 when {
                     index == 3 && state.phase == TaskPhase.STOPPING -> tr(R.string.home_stopping_detail)
-                    index == 2 -> tr(detail, tr(state.task.title))
+                    index == 2 -> state.runTask?.let { tr(detail, tr(it.title)) } ?: tr(R.string.status_unknown_task)
                     else -> tr(detail)
                 }
             )
             // 本轮各步骤及状态列在「执行任务」下面。
             if (index == 2 && state.steps.isNotEmpty()) {
                 Column(Modifier.padding(top = 6.dp)) {
-                    for (item in state.steps) StepResultRow(item, running = state.busy)
+                    for (item in state.steps) StepResultRow(item, running = state.runActive)
                 }
             }
         }
     }
-    val error = errorInfo(state.errorCode, shizukuStopped = state.shizukuStopped, shizukuStopRisk = state.shizukuStopRisk)
-    val failedSteps = state.steps.count { it.status == StepStatus.FAILED }
-    val stepFailure = state.errorCode == "task_failed" && failedSteps > 0
-    val (result, text) = when (state.phase) {
-        TaskPhase.SUCCEEDED -> StepState.DONE to tr(R.string.phase_succeeded)
-        TaskPhase.STOPPED -> StepState.DONE to tr(R.string.phase_stopped)
-        TaskPhase.FAILED -> StepState.FAILED to when {
-            stepFailure && state.steps.any { it.status == StepStatus.DONE } -> tr(R.string.pill_partial)
-            else -> error?.let { tr(it.title) } ?: tr(R.string.phase_failed)
-        }
-        else -> StepState.PENDING to tr(R.string.timeline_result)
+    val title = when (result) {
+        null -> R.string.timeline_result
+        RunNotice.PARTIAL -> result.pill
+        RunNotice.FAILED -> errorInfo(
+            state.noticeCode, shizukuStopped = state.shizukuStopped, shizukuStopRisk = state.shizukuStopRisk,
+        )?.title ?: R.string.phase_failed
+        else -> state.phase.label
     }
-    StepItem(5, text, result, last = true) {
+    val marker = if (result == null) StepState.PENDING else StepState.Result(result.level)
+    StepItem(5, tr(title), marker, last = true) {
         when (state.phase) {
             TaskPhase.SUCCEEDED -> state.summary?.let { BodyText(it) }
             TaskPhase.FAILED -> BodyText(
-                if (stepFailure) tr(R.string.home_partial, failedSteps) else tr(R.string.timeline_failed_detail)
+                if (state.failedStepCount > 0) tr(R.string.home_partial, state.failedStepCount) else tr(R.string.timeline_failed_detail)
             )
             TaskPhase.STOPPED -> BodyText(tr(R.string.home_stopped_detail))
             else -> Unit

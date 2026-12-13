@@ -94,7 +94,7 @@ def stroke(color, width=1.6):
 
 
 def glyph(painter, kind, rect, color, width=1.6):
-    """画在方框里的小记号：check、cross、dash、alert、dot、ring。"""
+    """画在方框里的小记号。运行结果用 triangle 表示警告，alert 表示错误。"""
     rect = QRectF(rect)
     c, s = rect.center(), min(rect.width(), rect.height())
     painter.setPen(stroke(color, width))
@@ -110,12 +110,21 @@ def glyph(painter, kind, rect, color, width=1.6):
         painter.drawLine(QPointF(c.x() - d, c.y() + d), QPointF(c.x() + d, c.y() - d))
     elif kind == "dash":
         painter.drawLine(QPointF(c.x() - s * 0.25, c.y()), QPointF(c.x() + s * 0.25, c.y()))
-    elif kind == "alert":
-        painter.drawEllipse(c, s * 0.44, s * 0.44)
-        painter.drawLine(QPointF(c.x(), c.y() - s * 0.2), QPointF(c.x(), c.y() + s * 0.06))
+    elif kind in ("alert", "info", "triangle"):
+        if kind == "triangle":
+            path = QPainterPath(QPointF(c.x(), c.y() - s * 0.44))
+            path.lineTo(c.x() + s * 0.45, c.y() + s * 0.37)
+            path.lineTo(c.x() - s * 0.45, c.y() + s * 0.37)
+            path.closeSubpath()
+            painter.drawPath(path)
+            top, bottom, dot = -0.10, 0.07, 0.23
+        else:
+            painter.drawEllipse(c, s * 0.44, s * 0.44)
+            top, bottom, dot = (0.2, -0.03, -0.21) if kind == "info" else (-0.2, 0.06, 0.22)
+        painter.drawLine(QPointF(c.x(), c.y() + s * top), QPointF(c.x(), c.y() + s * bottom))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
-        painter.drawEllipse(QPointF(c.x(), c.y() + s * 0.22), width * 0.55, width * 0.55)
+        painter.drawEllipse(QPointF(c.x(), c.y() + s * dot), width * 0.55, width * 0.55)
     elif kind == "dot":
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)

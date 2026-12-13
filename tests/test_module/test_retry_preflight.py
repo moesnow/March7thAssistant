@@ -143,6 +143,24 @@ def test_completed_detail_retry_does_not_connect(entry, key, label, period):
         status="blocked", reason="retry_already_completed", error=f"未执行「{label}」：{period}")
 
 
+@pytest.mark.parametrize("key", ["resin", "ember", "relic_cleanup"])
+def test_completed_asset_page_retry_skips_connection_with_full_run_disabled(entry, key):
+    from module.config.config import Config as RuntimeConfig
+
+    _configure_detail_retry(entry, key)
+    cfg = RuntimeConfig.__new__(RuntimeConfig)
+    cfg.config = dict(vars(entry.cfg), control_backend="local", after_finish="Exit", asset_manager_enable=False,
+                      asset_self_molding_resin_enable=True, asset_self_molding_resin_timestamp=datetime.now().timestamp())
+    entry.scope["cfg"] = cfg
+    entry.run_session.record["page_task"] = "assets"
+
+    assert entry.main(action="routine") is False
+    entry.connection.assert_not_called()
+    entry._run_action.assert_not_called()
+    assert entry.run_session.note.call_args.kwargs["reason"] == "retry_already_completed"
+    assert not cfg.asset_manager_enable
+
+
 @pytest.mark.parametrize("case", ["ember_one_pending", "ember_all_disabled", "relic_not_due",
                                   "relic_due", "relic_disabled", "touch"])
 def test_detail_retry_keeps_dispatch_when_not_proven_complete(entry, case, monkeypatch):

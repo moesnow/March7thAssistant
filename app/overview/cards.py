@@ -11,12 +11,14 @@ from qfluentwidgets import Action, CaptionLabel, DropDownPushButton, FluentIcon 
 
 from app.common.design_tokens import DARK, LIGHT
 from app.common.icon import NoticeIcon
+from app.common.run_result import RUN_BADGES, RUN_TONES
+from app.pages import style
 from module.localization import tr
 from module.overview.cards import STATUS_TEXT
 from module.overview.labels import result_label, trigger_label
 from module.overview.readings import POWER_CAP, SECONDS_PER_POWER, next_power_in, power_now
 
-from .style import CHECK_TONES, PLAN_TONES, RESULT_TONES, accent, brand, format_duration, format_when, resolve_icon, \
+from .style import CHECK_TONES, PLAN_TONES, accent, brand, format_duration, format_when, resolve_icon, \
     notice_colors, with_alpha
 from .widgets import ElidedLabel, IconTile, LinkButton, MeterBar, Pill, RecoveryBadge, TaskStatusPill
 
@@ -332,19 +334,28 @@ class PlanCard(OverviewCard):
         self.foldLink.setVisible(bool(folded))
 
 
-STEP_GLYPHS = {
-    "success": (FIF.ACCEPT, "success"), "failed": (FIF.CLOSE, "error"), "running": (FIF.SYNC, "accent"),
-    "skipped": (FIF.REMOVE, "neutral"), "interrupted": (FIF.PAUSE, "warning"),
-}
+class StepIcon(QWidget):
+    def __init__(self, status, parent=None):
+        super().__init__(parent)
+        self.tone, self.mark = RUN_BADGES.get(status, ("neutral", "dash"))
+        self.setFixedSize(14, 14)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        style.glyph(painter, self.mark, self.rect(), style.status_line(self.tone), 1.5)
 
 
 class StepRow(QWidget):
     def __init__(self, step, *, evernight=False, parent=None):
         super().__init__(parent)
-        icon, kind = STEP_GLYPHS.get(step.status, (FIF.REMOVE, "neutral"))
-        light, dark = self._colors(kind, evernight)
-        self.glyph = IconWidget(icon.colored(light, dark), self)
-        self.glyph.setFixedSize(12, 12)
+        if step.status == "running":
+            light = QColor(LIGHT.evernight_accent if evernight else LIGHT.accent_ink)
+            dark = QColor(DARK.evernight_accent if evernight else DARK.accent_ink)
+            self.glyph = IconWidget(FIF.SYNC.colored(light, dark), self)
+            self.glyph.setFixedSize(12, 12)
+        else:
+            self.glyph = StepIcon(step.status, self)
         self.nameLabel = ElidedLabel(self, size=13)
         self.nameLabel.setFullText(step.name)
         self.timeLabel = secondary(CaptionLabel(format_duration(step.seconds), self))
@@ -354,15 +365,6 @@ class StepRow(QWidget):
         layout.addWidget(self.glyph)
         layout.addWidget(self.nameLabel, 1)
         layout.addWidget(self.timeLabel)
-
-    @staticmethod
-    def _colors(kind, evernight):
-        if kind == "accent":
-            return QColor(LIGHT.evernight_accent if evernight else LIGHT.accent_ink), \
-                QColor(DARK.evernight_accent if evernight else DARK.accent_ink)
-        if kind in ("success", "error", "warning"):
-            return QColor(getattr(LIGHT, kind)), QColor(getattr(DARK, kind))
-        return QColor(138, 138, 138), QColor(160, 160, 160)
 
 
 class LastRunCard(OverviewCard):
@@ -417,7 +419,8 @@ class LastRunCard(OverviewCard):
             self.errorLabel.hide()
             return
         self._link = run.link
-        self.resultPill.setPill(result_label(run.status), RESULT_TONES.get(run.status, "neutral"), evernight=evernight)
+        tone, mark = RUN_BADGES.get(run.status, (RUN_TONES.get(run.status, "neutral"), None))
+        self.resultPill.setPill(result_label(run.status), tone, mark=mark, evernight=evernight)
         self.resultPill.show()
         self.logLink.setVisible(bool(run.link))
         parts = []
@@ -438,7 +441,8 @@ class LastRunCard(OverviewCard):
         self.moreLabel.setVisible(hidden > 0)
         failed = run.status not in ("success", "running") and run.error
         self.errorLabel.setFullText(run.error or "")
-        self.errorLabel.setTextColor(QColor("#c42b1c"), QColor("#ff99a4"))
+        colors = (QColor(getattr(LIGHT, tone)), QColor(getattr(DARK, tone))) if tone in ("warning", "error") else SECONDARY
+        self.errorLabel.setTextColor(*colors)
         self.errorLabel.setVisible(bool(failed))
 
 

@@ -786,7 +786,7 @@ def play_finish_audio():
 
 
 def stop(detect_loop=False, *, success=True):
-    """执行完成后操作；success 控制非循环运行的退出码和成功等待提示。"""
+    """执行完成后操作。普通步骤失败时交回主流程，等连接清理完成后再记录结果并退出。"""
     pause_ctl.check_stop()
     renew_login(cfg)
     log.hr("停止运行", 0)
@@ -819,7 +819,8 @@ def stop(detect_loop=False, *, success=True):
         log.hr("完成", 2)
         if success and not child and action not in ["Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript"]:
             pause_on_success()
-        sys.exit(0 if success else 1)
+        if success:
+            sys.exit(0)
 
 
 def after_finish_is_loop(*, preserve_game=False):

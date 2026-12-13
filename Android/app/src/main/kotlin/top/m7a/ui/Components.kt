@@ -114,6 +114,11 @@ internal fun PanelCard(
 }
 
 @Composable
+internal fun StatusPill(result: RunNotice) {
+    StatusPill(tr(result.pill), result.level.tone, indicator = result.level.icon)
+}
+
+@Composable
 internal fun StatusPill(
     text: String, tone: Tone, modifier: Modifier = Modifier, container: Color? = null,
     indicator: ImageVector? = null,
@@ -334,18 +339,16 @@ internal fun ExpandableGroup(
 @Composable
 internal fun StepResultRow(step: StepResult, modifier: Modifier = Modifier, running: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
-    val brand = LocalBrand.current
-    val (icon, tint) = when (step.status) {
-        StepStatus.DONE -> M7Icons.Check to brand.success
-        StepStatus.FAILED -> M7Icons.Close to scheme.error
-        StepStatus.STOPPED -> M7Icons.Stop to brand.warning
-        StepStatus.RUNNING -> M7Icons.Play to scheme.primary
-        StepStatus.PENDING, StepStatus.DISABLED -> M7Icons.Remove to scheme.outline
+    val level = step.status.resultLevel
+    val tint = when {
+        level != null -> level.tone.colors().accent
+        step.status == StepStatus.RUNNING -> scheme.primary
+        else -> scheme.outline
     }
     val muted = step.status == StepStatus.PENDING || step.status == StepStatus.DISABLED
     val status = if (running && step.status == StepStatus.PENDING) R.string.step_waiting else step.status.label
     Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 6.dp)) {
-        Icon(icon, tr(status), Modifier.padding(top = 1.dp).size(20.dp), tint = tint)
+        Icon(step.status.resultIcon, tr(status), Modifier.padding(top = 1.dp).size(20.dp), tint = tint)
         Spacer(Modifier.width(10.dp))
         Text(
             stepName(step), Modifier.widthIn(min = 72.dp),
@@ -356,7 +359,7 @@ internal fun StepResultRow(step: StepResult, modifier: Modifier = Modifier, runn
         Text(
             stepDetail(step, running), Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
-            color = if (step.status == StepStatus.FAILED) scheme.error else scheme.onSurfaceVariant,
+            color = if (level == NoticeLevel.ERROR) tint else scheme.onSurfaceVariant,
         )
     }
 }
@@ -608,7 +611,12 @@ internal fun ScreenTitle(title: String, modifier: Modifier = Modifier, subtitle:
     }
 }
 
-internal enum class StepState { DONE, CURRENT, PENDING, FAILED }
+internal sealed interface StepState {
+    object DONE : StepState
+    object CURRENT : StepState
+    object PENDING : StepState
+    class Result(val level: NoticeLevel) : StepState
+}
 
 /** 竖排步骤：左侧序号和连接线，右侧标题与内容。 */
 @Composable
@@ -626,14 +634,14 @@ internal fun StepItem(
         StepState.DONE -> brand.success to scheme.surface
         StepState.CURRENT -> scheme.primary to scheme.onPrimary
         StepState.PENDING -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
-        StepState.FAILED -> scheme.error to scheme.onError
+        is StepState.Result -> state.level.tone.colors().let { it.container to it.accent }
     }
     Row(modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(28.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
                 when (state) {
                     StepState.DONE -> Icon(M7Icons.Check, null, Modifier.size(18.dp), tint = onFill)
-                    StepState.FAILED -> Icon(M7Icons.Warning, null, Modifier.size(16.dp), tint = onFill)
+                    is StepState.Result -> Icon(state.level.icon, null, Modifier.size(20.dp), tint = onFill)
                     else -> Text(number.toString(), style = MaterialTheme.typography.labelLarge, color = onFill)
                 }
             }

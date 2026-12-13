@@ -1,10 +1,11 @@
 """完整运行的编排顺序与准入条件。每组仍在原先构造步骤列表的时刻求值。"""
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date
 import sys
 
 from utils.date import Date
-from module.connection_values import build_target_supported, configured_backend
+from module.connection_values import build_target_supported, configured_backend, is_touch_device
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ STEP_NAMES = {
     "apocalyptic": "末日幻影",
     "lc3": "三星光锥叠加",
     "reward": "日常领奖",
+    "reward_quest": "每日实训奖励",
     "daily": "每日实训",
     "wrap_up": "收尾领奖",
 }
@@ -65,6 +67,12 @@ STEPS = {
     "daily": Step("UiIcon.CLIPBOARD_TASK", "daily_enable"),
     "wrap_up": Step("UiIcon.GIFT", "reward_enable", ("reward_enable",)),
 }
+# 只有这两个页面支持在保留单独运行开关的同时，仅重试页面内的一项。
+PAGE_RETRY_STEPS = {
+    "reward": ("reward", "redemption", "reward_quest"),
+    "assets": ("resin", "ember", "lc3", "relic_cleanup"),
+}
+PC_REWARDS = ("dispatch", "mail", "assist", "srpass", "message", "achievement")
 PREPARATION = ("redemption", "relic_cleanup", "build_target", "support", "activity", "echo", "power")
 TOUCH = ("redemption", "build_target", "support", "echo", "power", "reward", "daily")
 # 完整运行里可以调整先后的单位，按账号保存在 full_run_order。日常准备整组移动：查询支援与活动、历战余响、清体力
@@ -160,8 +168,27 @@ def rechecks_each_run(key):
     return not STEPS[key].timestamp and key not in ("daily", "relic_cleanup", "ember")
 
 
+def retry_step_supported(key, cfg):
+    """单项重试走 routine，按本轮的设备与窗口模式判断能否执行。"""
+    from module.config.platform import get_control_backend, get_ui_profile
+
+    backend = get_control_backend(cfg)
+    if get_ui_profile(cfg).name == "touch_720":
+        if key == "build_target":
+            return is_touch_device(backend)
+        return key in TOUCH and (key != "redemption" or backend == "adb")
+    if key in ("fight", "universe"):
+        return desktop_extra_supported(lambda: backend, lambda: cfg.browser_headless_enable)
+    return True
+
+
 def entry_state(key, cfg, *, touch=False, full_run=True, now=None):
     """是否将该函数加入 run_steps。内层自行跳过的操作仍进入原有日志和恢复流程。"""
+    # 领取奖励页面独立记录实训领奖；完整运行仍由每日实训负责。
+    if key == "reward_quest":
+        if touch:
+            return "unsupported"
+        return "pending" if training_collect(cfg) else "disabled"
     step = STEPS[key]
     if key == "redemption" and touch and configured_backend(cfg) != "adb":
         return "unsupported"
@@ -285,33 +312,52 @@ def detail_state(key, cfg, *, now=None, backend="local", headless=lambda: False)
     return "pending"
 
 
-def completed_retry_state(key, cfg, *, touch=False, now=None):
+def report_unavailable_step(key, state):
+    from module.logger import log
+    from utils.runs import note_run_error
+    from .cards import STATUS_TEXT
+
+    message = f"未执行「{STEP_NAMES[key]}」：{STATUS_TEXT[state]}"
+    note_run_error(message)
+    log.error(message)
+
+
+def completed_retry_state(key, cfg, *, touch=False, now=None, page=None):
     """Only short-circuit steps the runtime would already omit from this retry."""
     if key not in plan_order(cfg, touch):
         return None
-    state = entry_state(key, cfg, touch=touch, now=now)
-    if state == "pending" and key in ("ember", "relic_cleanup"):
-        # These two runtime checks use per-item or scheduled weekly timestamps
-        # that the general entry check does not inspect.
-        state = detail_state(key, cfg, now=now)
+    switches = nullcontext()
+    if page:
+        # 资产页重试与 run_page 使用相同的临时开关，不受完整运行总开关影响。
+        if page != "assets" or key not in PAGE_RETRY_STEPS[page]:
+            return None
+        from module.task_catalog import BY_ID
+        switches = cfg.standalone_switches(BY_ID[page].switches)
+    with switches:
+        state = entry_state(key, cfg, touch=touch, now=now)
+        if state == "pending" and key in ("ember", "relic_cleanup"):
+            # These two runtime checks use per-item or scheduled weekly timestamps
+            # that the general entry check does not inspect.
+            state = detail_state(key, cfg, now=now)
     return state if state in ("done_day", "done_week", "done_month") else None
 
 
 def select_steps(order, cfg, actions, *, full_run=True, touch=False, only=None):
-    from utils.runs import note_run_error, observe_step
+    from utils.runs import observe_step
 
     steps = []
+    # PC 单独领奖时总开关被临时打开，常规项目全关仍算跳过。触屏领奖还包含实训。
+    skip_rewards = not full_run and not touch and "reward" in order and not any(
+        cfg.get_value(f"reward_{name}_enable", False) for name in PC_REWARDS
+    )
     # 单项重试仅附带该项本来需要的准备工作，不启动同组的其他任务。
     prerequisites = set()
     if only is not None and only in order:
         state = entry_state(only, cfg, full_run=full_run, touch=touch)
+        if only == "reward" and skip_rewards:
+            state = "disabled"
         if state != "pending":
-            from module.logger import log
-            from .cards import STATUS_TEXT
-
-            message = f"未执行「{STEP_NAMES[only]}」：{STATUS_TEXT[state]}"
-            note_run_error(message)
-            log.error(message)
+            report_unavailable_step(only, state)
             return []
         if only in ("echo", "power", "activity"):
             prerequisites.add("support")
@@ -325,7 +371,7 @@ def select_steps(order, cfg, actions, *, full_run=True, touch=False, only=None):
             if key != "prepare":
                 def skipped(key=key):
                     if not full_run:
-                        return False
+                        return key == "reward" and skip_rewards
                     from module.config.platform import get_control_backend
                     state = detail_state(key, cfg, backend=get_control_backend(cfg),
                                          headless=lambda: cfg.browser_headless_enable)

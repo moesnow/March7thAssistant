@@ -6,26 +6,19 @@ from qfluentwidgets import (Action, BodyLabel, FluentIcon, PrimaryPushButton, Pr
                             PushButton, RoundMenu, SimpleCardWidget, isDarkTheme)
 
 from app.accounts.avatar import paint_avatar
+from app.common.run_result import RUN_BADGES, RUN_TONES
 from app.overview.widgets import ElidedLabel, LinkButton, Pill
 from app.pages import style
 from app.pages.common import Divider, bare_switch, is_evernight, secondary, style_primary
 from module.localization import tr
 from .stepper import Stepper
 
-# 运行状态 -> 配色
-RUN_TONES = {"running": "accent", "pausing": "warning", "paused": "warning", "stopping": "warning",
-             "finishing": "accent", "success": "success", "partial": "warning", "failed": "error",
-             "aborted": "error", "interrupted": "warning", "blocked": "warning", "stopped": "neutral",
-             "timeout": "error", "skipped": "neutral", "waiting": "neutral"}
-BADGES = {"success": ("success", "check"), "partial": ("warning", "alert"), "failed": ("error", "cross"),
-          "timeout": ("error", "cross"), "stopped": ("neutral", "dash"), "skipped": ("neutral", "dash")}
-
 
 def run_text(status):
     return {"running": tr("运行中"), "pausing": tr("正在暂停"), "paused": tr("已暂停"), "stopping": tr("正在停止"),
             "finishing": tr("收尾中"), "success": tr("成功"), "partial": tr("部分完成"), "failed": tr("失败"),
             "aborted": tr("异常结束"), "interrupted": tr("中断"), "blocked": tr("未执行"), "stopped": tr("已停止"),
-            "timeout": tr("超时"), "skipped": tr("已跳过"), "waiting": tr("等待中")}.get(status, "")
+            "timeout": tr("超时"), "skipped": tr("已跳过"), "not_run": tr("未执行"), "waiting": tr("等待中")}.get(status, "")
 
 
 def elapsed_text(seconds):
@@ -53,13 +46,13 @@ class StatusDot(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect())
-        if self._status in BADGES and self._status != "skipped":
-            tone, mark = BADGES[self._status]
+        if self._status in RUN_BADGES:
+            tone, mark = RUN_BADGES[self._status]
             background, foreground = style.status_colors(tone)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(background)
             painter.drawEllipse(rect)
-            style.glyph(painter, mark, rect.adjusted(4, 4, -4, -4), foreground, 1.5)
+            style.glyph(painter, mark, rect.adjusted(2, 2, -2, -2), foreground, 1.5)
             return
         color = style.status_line(RUN_TONES.get(self._status, "neutral"))
         halo = style.status_colors(RUN_TONES.get(self._status, "neutral"))[0]
@@ -126,23 +119,20 @@ class AccountStrip(QWidget):
                 painter.setPen(style.stroke(style.rule(), 2))
                 y = rect.center().y()
                 painter.drawLine(QPointF(rect.left() - 9, y), QPointF(rect.left() - 4, y))
-            waiting = item.status in ("waiting", "skipped")
+            waiting = item.status in ("waiting", "skipped", "not_run")
             paint_avatar(painter, rect, item.color, item.name, faded=waiting)
             if item.uid == self._current:
                 painter.setPen(style.stroke(style.link(), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawEllipse(rect.adjusted(-2, -2, 2, 2))
-            if item.status in BADGES:
-                tone, mark = BADGES[item.status]
+            if item.status in RUN_BADGES:
+                tone, mark = RUN_BADGES[item.status]
                 color = style.status_line(tone)
-                badge = QRectF(rect.right() - 10, rect.bottom() - 10, 13, 13)
+                badge = QRectF(rect.right() - 12, rect.bottom() - 12, 15, 15)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(Qt.GlobalColor.black if isDarkTheme() else Qt.GlobalColor.white)
                 painter.drawEllipse(badge)
-                painter.setBrush(color)
-                painter.drawEllipse(badge.adjusted(1, 1, -1, -1))
-                foreground = Qt.GlobalColor.black if isDarkTheme() else Qt.GlobalColor.white
-                style.glyph(painter, "cross" if mark == "alert" else mark, badge.adjusted(3, 3, -3, -3), foreground, 1.3)
+                style.glyph(painter, mark, badge.adjusted(1, 1, -1, -1), color, 1.4)
 
 
 class AccountPill(QWidget):
@@ -256,7 +246,9 @@ class RunCard(SimpleCardWidget):
         self.strip.setAccounts(accounts, current)
 
     def setSteps(self, steps):
-        self.stepper.setVisible(len(steps) > 1)
+        # 单独运行的页面可能只有一个实际子步骤，例如「领取奖励」里的「兑换码」。
+        duplicate = len(steps) == 1 and steps[0].name == self.titleLabel.fullText()
+        self.stepper.setVisible(bool(steps) and not duplicate)
         self.stepper.setSteps(steps)
 
     def setFoot(self, text, link="", *, tone=None):
@@ -284,6 +276,9 @@ class CurrentRunCard(RunCard):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.overlaySwitch = bare_switch(self)
+        self.lastResult = StatusDot(self)
+        self.lastResult.hide()
+        self.foot.insertWidget(0, self.lastResult)
         self.overlaySwitch.checkedChanged.connect(self.overlayToggled)
         self.overlayLabel = secondary(BodyLabel(self))
         self.pauseButton = PushButton(FluentIcon.PAUSE, "", self)
@@ -331,7 +326,7 @@ class CurrentRunCard(RunCard):
     def _key(self, text, key):
         return f"{text} ({key})" if key else text
 
-    def setIdle(self, text, link, *, can_start, can_start_all):
+    def setIdle(self, text, link, *, can_start, can_start_all, last_status=None):
         """没有任务在运行：只显示上次结果和开始按钮。"""
         self._running = False
         self.setTitle(tr("没有任务在运行"), "waiting")
@@ -339,6 +334,8 @@ class CurrentRunCard(RunCard):
         self.setAccount()
         self.setAccounts(())
         self.setSteps(())
+        self.lastResult.setStatus(last_status)
+        self.lastResult.setVisible(last_status in RUN_BADGES)
         self.setFoot(text, link)
         for widget in (self.pauseButton, self.stopButton, self.stopSplit):
             widget.hide()
@@ -349,6 +346,7 @@ class CurrentRunCard(RunCard):
     def setRunning(self, view):
         """view：app.content.run_controller 给出的当前运行。"""
         self._running = True
+        self.lastResult.hide()
         self._finishSkipped = view.finish_skipped
         self.setTitle(view.title, view.state)
         special = view.state in ("pausing", "paused", "stopping", "finishing")

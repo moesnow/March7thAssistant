@@ -4,23 +4,29 @@ from module.task_catalog import BY_ID
 from utils.runs import observe_step
 
 
-def run_page(page_id, config, *, touch=False):
+def run_page(page_id, config, *, touch=False, retry_step=None):
     from tasks.base.task_steps import run_steps
 
+    if retry_step is not None and retry_step not in plan.PAGE_RETRY_STEPS.get(page_id, ()):
+        return False
     switches = BY_ID[page_id].switches
     if page_id == "echo":
         switches += ("power_enable",)
     with config.standalone_switches(switches):
+        if page_id == "reward":
+            from tasks.daily.redemption import Redemption
+            if touch:
+                from tasks.touch.rewards import run as collect
+            else:
+                from tasks.reward import start as collect
+            actions = {"redemption": Redemption.get, "reward": collect}
+            if not touch:
+                from tasks.reward.quest import Quest
+                actions["reward_quest"] = Quest.settle
+            steps = plan.select_steps(tuple(actions), config, actions, full_run=False, touch=touch, only=retry_step)
+            return bool(steps) and run_steps(steps)
         if touch:
             from tasks.touch import rewards
-            if page_id == "reward":
-                from module.config.platform import get_control_backend
-                from tasks.daily.redemption import Redemption
-                steps = []
-                if get_control_backend(config) == "adb" and config.reward_redemption_code_enable:
-                    steps.append(("兑换码", observe_step("redemption", Redemption.get)))
-                steps.append(("日常领奖", observe_step("reward", rewards.run)))
-                return run_steps(steps)
             if page_id == "daily":
                 return observe_step("daily", rewards.run_daily_training)()
             if page_id == "echo":
@@ -31,22 +37,20 @@ def run_page(page_id, config, *, touch=False):
             return Daily.prepare_daily(ignore_refresh=True, only=page_id)
         if page_id == "daily":
             return observe_step("daily", Daily.run_standalone)()
-        if page_id == "reward":
-            from tasks.daily.redemption import Redemption
-            from tasks.reward import start
-            from tasks.reward.quest import Quest
-            steps = []
-            if config.reward_redemption_code_enable:
-                steps.append(("兑换码", observe_step("redemption", Redemption.get)))
-            steps.append(("日常领奖", observe_step("reward", start)))
-            if config.reward_quest_enable:
-                steps.append(("每日实训奖励", Quest.settle))
-            return run_steps(steps)
         if page_id == "assets":
             from tasks.daily.synthesis import Synthesis
             from tasks.daily.ember_exchange import EmberExchange
             from tasks.power.power import Power
             actions = {"relic_cleanup": Power.run_weekly_relic_cleanup, "resin": Synthesis.self_molding_resin,
                        "ember": EmberExchange.start, "lc3": Synthesis.lc3star_superimpose}
-            return run_steps(plan.select_steps(tuple(actions), config, actions))
+            steps = plan.select_steps(tuple(actions), config, actions, only=retry_step)
+            if retry_step is not None:
+                if not steps:
+                    return False
+                # 已停用或还没刷新时，项目本身会直接返回，不能算作重试成功。
+                state = plan.detail_state(retry_step, config)
+                if state != "pending":
+                    plan.report_unavailable_step(retry_step, state)
+                    return False
+            return run_steps(steps)
     return False

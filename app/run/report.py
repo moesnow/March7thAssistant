@@ -13,6 +13,7 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, FluentIcon as FIF, IconWidg
 
 from app.common.mascot import Mascot, load_mascot
 from app.common.notice import NoticeEvent
+from app.common.run_result import RUN_TONES
 from app.components.notice_bar import show_notice
 from app.overview.style import format_duration
 from app.overview.widgets import ElidedLabel, Pill
@@ -20,7 +21,7 @@ from app.pages import style
 from app.pages.common import NoticeStrip, bare_switch, is_evernight, secondary, shared, style_primary
 from module.localization import tr
 from module.logger import log
-from .cards import RUN_TONES, StatusDot, run_text
+from .cards import StatusDot, run_text
 
 NOTE_LIMIT = 300
 DIALOG_WIDTH = 860

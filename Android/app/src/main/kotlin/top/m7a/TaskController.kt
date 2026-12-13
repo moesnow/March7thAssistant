@@ -84,6 +84,10 @@ data class TaskState(
     val displayScaleDetails: String? = null,
     /** 本轮或最近一轮游戏退出归因摘要 JSON，用于按真实原因展示分级提示与随报告附带。 */
     val gameExitDetails: String? = null,
+    /** 步骤失败时仍保留原始错误码上报，界面另行提示收尾未确认。 */
+    val cleanupUnconfirmed: Boolean = false,
+    /** 结果所属的任务。结束后可以改选下一轮任务，上一轮的名称要随结果保留。 */
+    val resultTask: TaskId? = null,
 ) {
     val busy: Boolean
         get() = service == ServiceState.RECOVERING || phase in setOf(
@@ -112,11 +116,25 @@ internal fun TaskState.withUpdatedConfig(config: TaskConfig): TaskState {
         config.gameClient != this.config.gameClient &&
         config.gameClient in installedClients
     return if (resolvedMissingClient) {
-        copy(config = config, phase = TaskPhase.IDLE, errorCode = null)
+        copy(config = config, phase = TaskPhase.IDLE, errorCode = null, cleanupUnconfirmed = false, resultTask = null)
     } else {
         copy(config = config)
     }
 }
+
+/** 由收尾后的最终结果一次确定本轮和正在执行的步骤。 */
+internal fun TaskState.withRunResult(result: String, cleanupUnconfirmed: Boolean, summary: String?) = copy(
+    phase = when (result) {
+        "success" -> TaskPhase.SUCCEEDED
+        "stopped" -> TaskPhase.STOPPED
+        else -> TaskPhase.FAILED
+    },
+    errorCode = result.takeUnless { it == "success" || it == "stopped" },
+    cleanupUnconfirmed = cleanupUnconfirmed,
+    resultTask = task,
+    summary = summary.takeIf { result == "success" },
+    steps = steps.finished(result),
+)
 
 internal class TaskCleanup(private val onUnconfirmed: (Throwable) -> Unit) {
     var confirmed = true
@@ -167,9 +185,6 @@ class TaskController private constructor(private val context: Context) {
             lastEchoDone = prefs.getLong(KEY_ECHO_DONE, 0).takeIf { it > 0 },
         )
     )
-    private val logData = MutableStateFlow(
-        runCatching { logFile.readRunLog(LOG_LINES).map { it.forDisplay(tracebackFallback) } }.getOrDefault(emptyList())
-    )
     private val previewData = MutableStateFlow<GamePreviewSource?>(null)
     // Python 收尾时把遮挡过 UID 的出错画面写在这里，下一轮开始时和日志一起清空。
     private val framesDir = File(context.filesDir, "run-frames")
@@ -177,6 +192,9 @@ class TaskController private constructor(private val context: Context) {
     private val recordData = MutableStateFlow(
         runCatching { RunRecord.decode(recordFile.readFully().decodeToString()) }.getOrNull()
     )
+    private val logData = MutableStateFlow(recordData.value.restoredLogs {
+        runCatching { logFile.readRunLog(LOG_LINES).map { it.forDisplay(tracebackFallback) } }.getOrDefault(emptyList())
+    })
     private var active: TaskRun? = null
 
     val state: StateFlow<TaskState> = stateData.asStateFlow()
@@ -196,10 +214,7 @@ class TaskController private constructor(private val context: Context) {
     init {
         worker.execute(usage::recoverInterrupted)
         refreshPermission()
-        if (marker.baseFile.exists()) {
-            stateData.update { it.copy(phase = TaskPhase.FAILED, errorCode = "interrupted") }
-            recover()
-        }
+        recover(onStartup = true)
         // 旧版只保存了所选模式，升级后对原先选用 Root 的用户补做一次检查。
         if (state.value.privilege == Privilege.ROOT && prefs.getBoolean(KEY_ROOT_VERIFIED, true)) {
             checkRootPermission()
@@ -342,9 +357,13 @@ class TaskController private constructor(private val context: Context) {
             return failToStart("keyguard_locked")
         }
         active = TaskRun(snapshot)
+        // 这一轮已接管日志目录，较早的启动失败回调不再更新界面。
+        recordData.value = null
+        logData.value = emptyList()
         stateData.update {
             it.copy(
                 phase = TaskPhase.PREPARING, game = GameState.OFF, errorCode = null, summary = null, steps = steps,
+                cleanupUnconfirmed = false, resultTask = null,
                 cloudStage = null, cloudProgress = null, waitingForGameSince = null,
                 startupInputUnresponsive = false, startupDisplayDegraded = false,
                 honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
@@ -399,6 +418,7 @@ class TaskController private constructor(private val context: Context) {
 
     /** 在 I/O 线程调用，把最近一轮的日志、出错画面和手机信息打成反馈 zip。流由调用者关闭。 */
     internal fun writeFeedback(output: OutputStream, includeFrames: Boolean) {
+        val expectedId = recordData.value?.id
         val snapshot = state.value
         val environment = context.environmentSnapshot(
             snapshot.privilege, snapshot.permission, snapshot.config.gameClient,
@@ -408,8 +428,9 @@ class TaskController private constructor(private val context: Context) {
             gameExitDiagnosis = parseGameExitMap(snapshot.gameExitDetails),
         )
         synchronized(logLock) {
+            check(!state.value.busy)
             val sources = FeedbackSources(
-                recordData.value, logFile, diagnostics.files(), readFeedbackFrames(framesDir),
+                recordData.value.forFeedback(expectedId), logFile, diagnostics.files(), readFeedbackFrames(framesDir),
                 environment, snapshot.config.feedbackSettings(),
             )
             writeFeedbackZip(output, sources, includeFrames)
@@ -417,10 +438,14 @@ class TaskController private constructor(private val context: Context) {
     }
 
     /** 在 I/O 线程调用，读最近一轮保存的出错画面。 */
-    internal fun feedbackFrames(): List<FeedbackFrame> = readFeedbackFrames(framesDir)
+    internal fun feedbackFrames(): List<FeedbackFrame> {
+        val record = recordData.value
+        if (state.value.busy || (record != null && record.feedbackFiles != FeedbackFiles.READY)) return emptyList()
+        return readFeedbackFrames(framesDir)
+    }
 
     /** 在后台线程调用，把最近一轮打成待上传的报告写进 directory。内容和反馈文件是同一份。 */
-    internal fun prepareReport(directory: File, runId: String, includeFrames: Boolean, note: String): ReportPackage {
+    internal fun prepareReport(directory: File, runId: String, expectedId: String, includeFrames: Boolean, note: String): ReportPackage {
         val snapshot = state.value
         val environment = context.environmentSnapshot(
             snapshot.privilege, snapshot.permission, snapshot.config.gameClient,
@@ -430,7 +455,8 @@ class TaskController private constructor(private val context: Context) {
             gameExitDiagnosis = parseGameExitMap(snapshot.gameExitDetails),
         )
         synchronized(logLock) {
-            val record = recordData.value
+            check(!state.value.busy)
+            val record = recordData.value.forFeedback(expectedId)
             val sources = FeedbackSources(
                 record, logFile, diagnostics.files(), readFeedbackFrames(framesDir),
                 environment, snapshot.config.feedbackSettings(),
@@ -446,18 +472,22 @@ class TaskController private constructor(private val context: Context) {
         }
     }
 
-    private fun saveRecord(record: RunRecord) {
-        runCatching {
-            val stream = recordFile.startWrite()
-            try {
-                stream.write(record.encode().encodeToByteArray())
-                recordFile.finishWrite(stream)
-            } catch (error: Exception) {
-                recordFile.failWrite(stream)
-                throw error
-            }
-        }.onFailure { Log.w("M7ATask", "Cannot save run record", it) }
-        recordData.value = record
+    private fun writeRecord(record: RunRecord) {
+        runCatching { saveRecord(record) }.onFailure { Log.w("M7ATask", "Cannot save run record", it) }
+    }
+
+    private fun saveRecord(record: RunRecord, verify: Boolean = false) {
+        val bytes = record.encodeLocal().encodeToByteArray()
+        val stream = recordFile.startWrite()
+        try {
+            stream.write(bytes)
+            recordFile.finishWrite(stream)
+        } catch (error: Exception) {
+            recordFile.failWrite(stream)
+            throw error
+        }
+        // AtomicFile 在部分系统上替换失败只写日志。换轮时核对实际可读的内容。
+        if (verify) check(recordFile.readFully().contentEquals(bytes))
     }
 
     internal fun begin(onFinished: () -> Unit): Boolean {
@@ -512,14 +542,6 @@ class TaskController private constructor(private val context: Context) {
                         gameDisplayId = null,
                         panelOff = false,
                         game = if (result == "manual_action_required") GameState.MANUAL_LOGIN else GameState.OFF,
-                        phase = when (result) {
-                            "success" -> TaskPhase.SUCCEEDED
-                            "stopped" -> TaskPhase.STOPPED
-                            else -> TaskPhase.FAILED
-                        },
-                        errorCode = result.takeUnless { it == "success" || it == "stopped" },
-                        summary = run.summary.takeIf { result == "success" },
-                        steps = it.steps.finished(result),
                         waitingForGameSince = null,
                         startupInputUnresponsive = false,
                         startupDisplayDegraded = false,
@@ -529,7 +551,7 @@ class TaskController private constructor(private val context: Context) {
                         displayScaleDetails = run.displayScaleDetails,
                         gameExitDetails = run.gameExitDetails.takeIf { result == "game_exited" },
                         shizukuStopped = shizukuStopped,
-                    )
+                    ).withRunResult(result, run.cleanupError != null, run.summary)
                 }
                 run.record?.let { started ->
                     val finished = started.copy(
@@ -541,7 +563,9 @@ class TaskController private constructor(private val context: Context) {
                         cleanup = run.cleanupError,
                         shizukuStopped = shizukuStopped,
                     )
-                    worker.execute { saveRecord(finished) }
+                    // 在本次主线程回调中同步反馈页，避免等待落盘时把刚结束的任务显示成「没有正常结束」。
+                    recordData.value = finished
+                    worker.execute { writeRecord(finished) }
                 }
                 onFinished()
             }
@@ -552,46 +576,28 @@ class TaskController private constructor(private val context: Context) {
     private fun failToStart(code: String): Boolean {
         val current = state.value
         usage.preflightError(current.task, current.privilege, code)
-        // 没开始的一轮不显示上一轮的步骤结果。
-        stateData.update {
-            it.copy(
-                phase = TaskPhase.FAILED, errorCode = code, summary = null, steps = emptyList(),
-                waitingForGameSince = null, startupInputUnresponsive = false, startupDisplayDegraded = false,
-                honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
-                displayScalePrompt = false, displayScaleDetails = null, gameExitDetails = null,
-                shizukuStopped = false,
-            )
+        val client = current.config.gameClient
+        val title = errorInfo(code, client = client)?.let { context.getString(it.title) } ?: code
+        val failed = FailedStart(current, code, context.getString(R.string.log_task_not_started, title, code), BuildConfig.VERSION_NAME)
+        failed.publish(stateData, recordData, logData)
+        worker.execute {
+            if (recordData.value?.id != failed.record.id) return@execute
+            val saved = runCatching {
+                val environment = context.environmentLine(current.privilege, context.getString(client.label))
+                synchronized(logLock) {
+                    failed.writeFiles(environment, logFile, diagnostics, framesDir) { saveRecord(it, verify = true) }
+                }
+            }.onFailure { Log.w("M7ATask", "Cannot prepare failed start feedback", it) }.getOrNull()
+            main.post { failed.finish(recordData, logData, saved) }
         }
-        worker.execute { recordFailedStart(current, code) }
         return false
     }
 
-    /** 开始前就出错也记成一轮，首页点「上报问题」报的是这次出错，而不是上一轮。 */
-    private fun recordFailedStart(snapshot: TaskState, code: String) {
-        val client = snapshot.config.gameClient
-        val now = System.currentTimeMillis()
-        val title = errorInfo(code, client = client)?.let { context.getString(it.title) } ?: code
-        val message = context.getString(R.string.log_task_not_started, title, code)
-        val record = RunRecord(
-            UUID.randomUUID().toString(), snapshot.task, snapshot.privilege, client, now, BuildConfig.VERSION_NAME,
-            context.environmentLine(snapshot.privilege, context.getString(client.label)), finishedAt = now, result = code,
-            failure = message,
-        )
-        synchronized(logLock) {
-            logFile.writeText("")
-            diagnostics.clear()
-            framesDir.deleteRecursively()
-            logData.value = emptyList()
-        }
-        saveRecord(record)
-        appLog(LogLevel.INFO, record.environment)
-        appLog(LogLevel.ERROR, message)
-    }
-
-    internal fun recover() {
+    internal fun recover(onStartup: Boolean = false) {
         if (!marker.baseFile.exists() || state.value.busy) return
-        val saved = runCatching { Privilege.valueOf(marker.readFully().decodeToString()) }.getOrNull()
-        val privilege = listOfNotNull(saved, state.value.privilege)
+        val saved = runCatching { ActiveTaskMarker.decode(marker.readFully().decodeToString()) }.getOrNull()
+        if (onStartup) stateData.update { it.withActiveMarker(saved, recordData.value) }
+        val privilege = listOfNotNull(saved?.privilege, state.value.privilege)
             .firstOrNull { access.state(it) == PermissionState.READY } ?: return
         stateData.update { it.copy(service = ServiceState.RECOVERING) }
         worker.execute {
@@ -695,11 +701,13 @@ class TaskController private constructor(private val context: Context) {
                     logData.value = emptyList()
                 }
                 val client = snapshot.config.gameClient
+                val runId = UUID.randomUUID().toString()
                 record = RunRecord(
-                    UUID.randomUUID().toString(), snapshot.task, snapshot.privilege, client, System.currentTimeMillis(),
+                    runId, snapshot.task, snapshot.privilege, client, System.currentTimeMillis(),
                     BuildConfig.VERSION_NAME, context.environmentLine(snapshot.privilege, context.getString(client.label)),
                 ).also {
-                    saveRecord(it)
+                    writeRecord(it)
+                    recordData.value = it
                     // 日志开头写一行手机和版本，只截日志页的反馈也带着它。
                     appLog(LogLevel.INFO, it.environment)
                 }
@@ -718,7 +726,7 @@ class TaskController private constructor(private val context: Context) {
                 appLog(LogLevel.DEBUG, context.lastProcessExitDescription())
                 val markerStream = marker.startWrite()
                 try {
-                    markerStream.write(snapshot.privilege.name.toByteArray())
+                    markerStream.write(ActiveTaskMarker(snapshot.privilege, runId).encode().encodeToByteArray())
                     marker.finishWrite(markerStream)
                 } catch (error: Exception) {
                     marker.failWrite(markerStream)

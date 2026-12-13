@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -53,6 +54,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import top.m7a.FeedbackFiles
 import top.m7a.FeedbackFrame
 import top.m7a.R
 import top.m7a.REPORT_NOTE_LIMIT
@@ -60,7 +62,6 @@ import top.m7a.ReportEntry
 import top.m7a.ReportProblem
 import top.m7a.ReportState
 import top.m7a.RunRecord
-import top.m7a.StepStatus
 import top.m7a.TaskState
 import java.io.File
 import java.time.Instant
@@ -87,13 +88,17 @@ internal fun FeedbackScreen(
     actions: AppActions,
     navigator: Navigator,
 ) {
-    val frames by produceState(emptyList<FeedbackFrame>(), record?.id, record?.finishedAt) {
-        value = withContext(Dispatchers.IO) { runCatching(loadFrames).getOrDefault(emptyList()) }
+    val files = record?.feedbackFiles ?: FeedbackFiles.READY
+    val ready = !state.busy && files == FeedbackFiles.READY && (record != null || hasLogs)
+    // 换轮时不能沿用 produceState 保存的上一轮缩略图。
+    val frames by key(record?.id, ready) {
+        produceState(emptyList<FeedbackFrame>(), record?.finishedAt) {
+            if (ready) value = withContext(Dispatchers.IO) { runCatching(loadFrames).getOrDefault(emptyList()) }
+        }
     }
     var includeFrames by rememberSaveable { mutableStateOf(true) }
-    var note by rememberSaveable { mutableStateOf("") }
-    var opened by remember { mutableStateOf<FeedbackFrame?>(null) }
-    val ready = !state.busy && (record != null || hasLogs)
+    var note by rememberSaveable(record?.id) { mutableStateOf("") }
+    var opened by remember(record?.id) { mutableStateOf<FeedbackFrame?>(null) }
     // 同一轮只报一次，报过的直接显示编号。
     val sentCode = record?.let { run -> history.firstOrNull { it.record == run.id }?.code }
     val sending = (report as? ReportState.Sending)?.takeIf { it.record == record?.id }
@@ -108,13 +113,16 @@ internal fun FeedbackScreen(
         ) {
             BodyText(tr(R.string.feedback_intro), Modifier.padding(horizontal = 4.dp))
             when {
-                state.busy -> Notice(tr(R.string.feedback_busy), tone = Tone.WARNING, icon = M7Icons.Hourglass)
+                state.runActive -> Notice(tr(R.string.feedback_busy), tone = Tone.WARNING, icon = M7Icons.Hourglass)
+                state.busy -> Notice(tr(R.string.service_recovering_detail))
+                files == FeedbackFiles.PREPARING -> Notice(tr(R.string.feedback_preparing))
+                files == FeedbackFiles.UNAVAILABLE -> Notice(NoticeEvent.FAILED.level, tr(R.string.feedback_unavailable))
                 !ready -> Notice(tr(R.string.feedback_empty))
                 record == null -> Notice(tr(R.string.feedback_old_logs))
             }
             if (record != null) {
-                SectionLabel(tr(R.string.feedback_run))
-                RunCard(record, state.busy, sentCode, actions.copyReportCode)
+                SectionLabel(tr(if (state.runTask == null) R.string.feedback_unmatched_run else R.string.feedback_run))
+                RunCard(record, state.runActive, sentCode, actions.copyReportCode)
             }
 
             SectionLabel(tr(R.string.feedback_contents))
@@ -123,7 +131,7 @@ internal fun FeedbackScreen(
                 RowDivider()
                 SettingRow(
                     tr(R.string.feedback_device), icon = M7Icons.Phone,
-                    summary = record?.environment ?: tr(R.string.feedback_device_detail),
+                    summary = record?.environment?.takeIf { it.isNotEmpty() } ?: tr(R.string.feedback_device_detail),
                 )
                 RowDivider()
                 if (frames.isEmpty()) {
@@ -215,7 +223,7 @@ internal fun FeedbackScreen(
         }
     }
     opened?.let { frame -> FrameDialog(frame) { opened = null } }
-    (report as? ReportState.Sent)?.let { sent ->
+    (report as? ReportState.Sent)?.takeIf { it.record == record?.id }?.let { sent ->
         SentDialog(
             sent,
             onCopy = {
@@ -229,15 +237,7 @@ internal fun FeedbackScreen(
 
 @Composable
 private fun RunCard(record: RunRecord, busy: Boolean, sentCode: String?, onCopy: (String) -> Unit) {
-    val failed = record.result != null && record.result != "success" && record.result != "stopped"
-    val (label, tone) = when {
-        record.result == null && busy -> R.string.pill_running to Tone.ACTIVE
-        record.result == null -> R.string.feedback_run_unfinished to Tone.WARNING
-        record.result == "success" -> R.string.pill_done to Tone.SUCCESS
-        record.result == "stopped" -> R.string.pill_stopped to Tone.NEUTRAL
-        record.result == "task_failed" && record.steps.any { it.status == StepStatus.DONE } -> R.string.pill_partial to Tone.WARNING
-        else -> R.string.pill_failed to Tone.ERROR
-    }
+    val result = record.runNotice(busy)
     PanelCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(record.task.icon)
@@ -249,13 +249,18 @@ private fun RunCard(record: RunRecord, busy: Boolean, sentCode: String?, onCopy:
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            StatusPill(tr(label), tone)
+            if (result == null) StatusPill(tr(R.string.pill_running), Tone.ACTIVE) else StatusPill(result)
         }
-        val error = errorInfo(record.result.takeIf { failed }, client = record.client, shizukuStopped = record.shizukuStopped)
-        if (error != null) {
+        if (result == RunNotice.PARTIAL || result == RunNotice.FAILED) {
+            val detail = if (result == RunNotice.PARTIAL) {
+                tr(R.string.home_partial, record.failedStepCount)
+            } else {
+                val error = errorInfo(record.noticeCode, client = record.client, shizukuStopped = record.shizukuStopped)
+                tr(error?.title ?: R.string.phase_failed)
+            }
             Text(
-                tr(error.title), Modifier.padding(top = 10.dp),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                detail, Modifier.padding(top = 10.dp),
+                style = MaterialTheme.typography.bodyMedium, color = result.level.tone.colors().accent,
             )
         }
         if (sentCode != null) {

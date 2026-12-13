@@ -20,6 +20,7 @@ class Greeting:
     buttons: tuple[Button, ...]
     task_name: str | None = None
     phase: str | None = None
+    run_status: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,7 @@ class RunInfo:
     link: str
     retry_step: str | None = None
     login_required: str | None = None
+    page_task: str | None = None
 
 
 @dataclass(frozen=True)

@@ -407,9 +407,9 @@ class MainActivity : ComponentActivity() {
     /** 一键上报最近一轮。任务进行中和演示模式下不上报。 */
     private fun uploadReport(withFrames: Boolean, note: String) {
         val record = controller.lastRun.value ?: return
-        if (demoMode || controller.state.value.busy) return
+        if (demoMode || controller.state.value.busy || record.feedbackFiles != FeedbackFiles.READY) return
         reporter.send(record.id, record.task, withFrames, note, usage::identity) { directory, runId ->
-            controller.prepareReport(directory, runId, withFrames, note)
+            controller.prepareReport(directory, runId, record.id, withFrames, note)
         }
     }
 
