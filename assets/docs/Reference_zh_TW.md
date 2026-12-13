@@ -11,8 +11,8 @@
 | 平臺 | 本地遊戲 | 雲遊戲 | 移動端 |
 |------|---------|--------|--------|
 | Windows | ✅ | ✅ | ✅（ADB） |
-| macOS | ❌ | ✅ | ⚠️（PlayCover，實驗性） |
-| Linux | ❌ | ✅ | ❌ |
+| macOS | ❌ | ✅ | ✅（ADB）、⚠️（PlayCover，實驗性） |
+| Linux | ❌ | ✅ | ✅（ADB） |
 | Docker | ❌ | ✅ | ❌ |
 | Android | ❌ | ✅（Termux） | ✅（安卓版） |
 
@@ -331,7 +331,7 @@ JSON 裡的百分數按遊戲顯示值儲存，例如 `81.1` 表示 `81.1%`。`c
 
 ### 執行方式
 
-最上面的「遊戲執行位置」在 Windows 和 Linux 上選擇本地客戶端、雲·星穹鐵道或安卓裝置；在 macOS 上由實驗性的「PlayCover」替代「本地客戶端」（暫不支援 Intel Mac）。下面只顯示所選方式的設定。
+最上面的「遊戲執行位置」在 Windows 和 Linux 上顯示「本地客戶端」「雲·星穹鐵道」「安卓裝置」（其中「本地客戶端」僅 Windows 可選，Linux 上置灰）；在 macOS 上由實驗性的「PlayCover」替代「本地客戶端」（僅 Apple Silicon 晶片的 Mac 可選，Intel Mac 上置灰）。「雲·星穹鐵道」和「安卓裝置」在 Windows、macOS（含 Intel Mac）和 Linux 上均可選。下面只顯示所選方式的設定。
 
 #### 本地客戶端
 
