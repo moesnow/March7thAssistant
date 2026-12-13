@@ -547,7 +547,9 @@ class WarpClient:
         return "custom"
 
     def remove_query_params(self, url):
-        params_to_remove = ['page', 'size', 'gacha_type', 'end_id']
+        # begin_id 是游戏内「跃迁记录」页面滚动后写入缓存的锚点，服务端会以它为起点返回记录；
+        # 不删除会导致每次都只拿到锚点附近的一页、下一页直接为空，历史页永远取不到。
+        params_to_remove = ['page', 'size', 'gacha_type', 'end_id', 'begin_id']
         # 解析URL
         parsed_url = urlparse(url)
 
