@@ -14235,3 +14235,7 @@ msgstr "請先關閉不需要的那一個，只保留要執行的遊戲"
 #: app/tools/playcover_service.py:91
 msgid "两个游戏正在同时运行，只保留一个后可以检查连接"
 msgstr "兩個遊戲正在同時執行，只保留一個後可以檢查連線"
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "本週期已完成"

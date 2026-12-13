@@ -31,6 +31,7 @@ REASONS = {
     "account_record_missing": "登录记录里找不到账号",
     "account_record_ambiguous": "登录记录无法区分",
     "account_verification": "需要安全验证",
+    "retry_already_completed": "本周期已完成",
 }
 
 

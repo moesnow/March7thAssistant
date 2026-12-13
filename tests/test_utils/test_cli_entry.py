@@ -256,6 +256,14 @@ class TestFollowAndResolve:
         assert "省略前 60 行" in text and "第99行" in text and "第10行\n" not in text
         assert "错误：找不到游戏" in text
 
+    def test_follow_already_completed_retry(self, workdir):
+        _write_record("20261030-000001-aaaa", status=runs.STATUS_BLOCKED, exit_code=1,
+                      reason="retry_already_completed")
+        out = io.StringIO()
+        assert cli_entry.follow_command("latest", out=out) == 1
+        assert "原因：本周期已完成" in out.getvalue()
+        assert "retry_already_completed" not in out.getvalue()
+
     def test_follow_running_until_done(self, workdir):
         run_id = "20261030-000001-aaaa"
         _write_record(run_id, status=runs.STATUS_RUNNING, exit_code=None)

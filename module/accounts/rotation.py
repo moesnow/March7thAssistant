@@ -315,6 +315,17 @@ def rotate(session, config, args, *, store=None, run_child=_run_child, finish=fi
     if stopped or _command(session.record["control_file"]) == COMMAND_STOP:
         _atomic_write_json(session.record["control_file"] + ".state", {"state": "stopping"})
         return runs.EXIT_STOPPED
+    # A rotation of completed single-step retries never did any game work.
+    # Do not apply the parent's after-finish action or report the whole run as a failure.
+    if task == "routine" and getattr(args, "retry_step", None) and all(
+            row["status"] == "failed" and row["reason"] == "retry_already_completed" for row in rows):
+        for row in rows:
+            row["status"] = "skipped"
+        session.update_record(rotation=rotation)
+        message = "未执行：所有参与轮流的账号本周期均已完成该项"
+        session.note(status=runs.STATUS_BLOCKED, reason="retry_already_completed", error=message)
+        print(message, flush=True)
+        return runs.EXIT_FAILED
     try:
         finish(session, config, rotation)
     except Exception as error:

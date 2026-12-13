@@ -15097,3 +15097,7 @@ msgstr "Close the one you don't need and keep only the game you want to run"
 #: app/tools/playcover_service.py:91
 msgid "两个游戏正在同时运行，只保留一个后可以检查连接"
 msgstr "Both games are running. Keep only one open to check the connection"
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "Already completed in this cycle"

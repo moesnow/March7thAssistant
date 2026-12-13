@@ -332,6 +332,7 @@ def test_delayed_replacement_rechecks_backend_before_dispatch(schedule_runtime, 
 @pytest.mark.parametrize('reason, status', [
     ('unsupported_backend', 'blocked'),
     ('invalid_game_connection', 'blocked'),
+    ('retry_already_completed', 'blocked'),
     ('task_failure', 'failed'),
 ])
 def test_scheduled_cli_completion_uses_run_record(schedule_runtime, qtbot, monkeypatch, tmp_path, program, reason, status):

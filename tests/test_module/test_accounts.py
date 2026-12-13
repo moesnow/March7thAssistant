@@ -1065,3 +1065,28 @@ def test_renamed_echo_compatible_across_account_layers_and_differences(config, s
     (echo_diff,) = differences(config, B, store=store)
     assert echo_diff.subkey == "历战余响" and new in echo_diff.account_text and "碎星王虫" in echo_diff.account_text
 
+
+
+def test_completed_retry_uses_bound_account_timestamp(config, store, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from module.overview.plan import completed_retry_state
+
+    monkeypatch.setattr(layers, "sys", SimpleNamespace(platform="win32"))
+    config.set_value("currencywars_enable", True)
+    layers.set_enabled(store, config, True, logged_uid=A)
+    now = datetime(2026, 12, 9, 12)
+    store.modify(A, "state.yaml", lambda data: data.update(
+        currencywars_timestamp=(now - timedelta(hours=1)).timestamp()))
+    for uid, expected in ((A, "done_week"), (B, None), (A, "done_week")):
+        config.bind_account(uid, runtime=True, store=store)
+        assert completed_retry_state("weekly_currencywars", config, now=now) == expected
+
+
+def test_completed_retry_reason_uses_shared_translation(monkeypatch):
+    from module.accounts import reasons
+
+    translate = Mock(return_value="Already completed in this cycle")
+    monkeypatch.setattr(reasons, "tr", translate)
+    assert reasons.reason_text("retry_already_completed") == "Already completed in this cycle"
+    translate.assert_called_once_with("本周期已完成")

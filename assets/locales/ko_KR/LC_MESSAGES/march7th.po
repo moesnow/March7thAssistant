@@ -14409,3 +14409,7 @@ msgstr "필요 없는 쪽을 닫고 실행할 게임만 남겨 주세요"
 #: app/tools/playcover_service.py:91
 msgid "两个游戏正在同时运行，只保留一个后可以检查连接"
 msgstr "두 게임이 동시에 실행 중입니다. 하나만 남겨 두면 연결을 점검할 수 있습니다"
+
+#: module/accounts/reasons.py:5
+msgid "本周期已完成"
+msgstr "이번 주기에 이미 완료됨"

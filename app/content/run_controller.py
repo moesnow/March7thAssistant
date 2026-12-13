@@ -1662,7 +1662,7 @@ class RunController(QObject):
         if run_id and exit_status == QProcess.NormalExit and exit_code != 0:
             record = load_run(run_id)
             if (record and record.get('status') == STATUS_BLOCKED and
-                    record.get('reason') in ('unsupported_backend', 'invalid_game_connection')):
+                    record.get('reason') in ('unsupported_backend', 'invalid_game_connection', 'retry_already_completed')):
                 run_block = record
         if run_block is not None:
             message = run_block.get('error')
