@@ -35,6 +35,7 @@ VERIFY_WORDS = ("安全验证", "滑块", "拼图", "图形验证", "人机验�
 CREDENTIAL_WORDS = ("手机号", "验证码", "密码", "扫码", "二维码", "注册")
 TIME_PATTERN = re.compile(r"刚刚|昨天|前天|\d+\s*(秒|分钟|小时|天|周|个月|月|年)前")
 PHONE = re.compile(r"(?:\+?86)?(1\d{10})")
+PHONE_WITH_EXTRA_MARK = re.compile(r"""(1[0-9]{2})\*+([0-9])[.,'":;。、“”‘’·]([0-9])""")
 EMAIL = re.compile(r"([^@\s]+)@([^@\s]+\.[^@\s]+)")
 EDGE = re.compile(r"^[^0-9a-z*]+|[^0-9a-z*]+$")
 SWITCH_TIMEOUT = 180
@@ -81,11 +82,21 @@ def _pattern(hint):
     return re.compile("^" + ".*".join(parts) + "$")
 
 
-def same_account(hint, shown):
-    """登录框里显示的账号是不是这条提示。只比星号两边露出来的部分，不比星号个数，OCR 认混的字当作相同。"""
+def _matches_account(hint, shown):
+    """比对星号两边露出的部分，忽略星号个数和 OCR 容易认混的字符。"""
     pattern = _pattern(hint)
     text = EDGE.sub("", _key(shown))
     return bool(pattern and text and pattern.fullmatch(text))
+
+
+def _matches_phone_with_mark(hint, shown):
+    """原图和放大图都可能把 47 读成 4.7。只允许标准脱敏手机号的两位尾号间多一个标点。"""
+    match = PHONE_WITH_EXTRA_MARK.fullmatch(clean(shown))
+    return bool(match and clean(hint) == f"{match[1]}******{match[2]}{match[3]}")
+
+
+def same_account(hint, shown):
+    return _matches_account(hint, shown) or _matches_phone_with_mark(hint, shown)
 
 
 def banner_account(text):
@@ -167,9 +178,9 @@ def with_zoomed(lines, area, zoomed):
     return merged
 
 
-def shows_account(hint, line):
+def shows_account(hint, line, match=same_account):
     """这一行是不是这个账号。原尺寸和放大重认的读法有一个对上就算。"""
-    return any(same_account(hint, text) for text in line.readings)
+    return any(match(hint, text) for text in line.readings)
 
 
 def classify(lines):
@@ -318,7 +329,10 @@ class LoginSwitch:
         if not shown:
             return "waiting"
         rows = [line for line in shown[1:] if line.cy > shown[0].cy + 30]
-        hits = [line for line in rows if shows_account(self.hint, line)]
+        # 先检查所有行的原图和放大结果，全部未命中时才尝试标点容错。
+        hits = [line for line in rows if shows_account(self.hint, line, _matches_account)]
+        if not hits:
+            hits = [line for line in rows if shows_account(self.hint, line, _matches_phone_with_mark)]
         if len(hits) > 1:
             raise AccountError(
                 "account_record_ambiguous",
