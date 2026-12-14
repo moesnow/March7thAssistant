@@ -82,9 +82,6 @@ class MemoryOfChaos(BaseChallenge):
             if not self.start_challenge(level):
                 log.error(f"第{level}层挑战失败")
                 return False
-
-            time.sleep(6)
-            screen.wait_for_screen_change('memory_of_chaos')
         return True
 
     def find_level(self, level, max_retries=4):
@@ -200,46 +197,35 @@ class MemoryOfChaos(BaseChallenge):
             log.info(f"进入第{i}间")
             self.use_technique_and_attack_monster(getattr(self, f"team{i if status else 3 - i}"))
 
-            if self.check_fight(30 * 60):
-                continue
-            else:
+            if not self.check_fight(30 * 60, first_room=(i == 1)):
                 return False
 
         return True
 
-    def check_fight(self, timeout, *, final=False):
-        '''检查战斗是否结束'''
+    def check_fight(self, timeout, *, final=False, first_room=False):
+        '''常规第一间等待下一间准备画面，常规第二间和星启最终节点等待结算。'''
         log.info("进入战斗")
         time.sleep(5)
 
         start_time = time.monotonic()
         while time.monotonic() - start_time < timeout:
-            # 星启最后一个节点等待结算返回入口，未打满也算完成。
-            if final and (auto.find_element("返回忘却之庭", "text", crop=(0.25, 0.75, 0.5, 0.25), include=True)
-                          or auto.find_element("./assets/images/forgottenhall/back.png", "image", 0.9)):
-                time.sleep(2)
-                # 与前两个节点相同，以结算标题中的“失败”判定挑战失败，失败不能记为通关。
-                return not auto.find_element("失败", "text", crop=(0.3, 0.15, 0.4, 0.3), include=True)
-            # 整间完成
-            elif not final and auto.find_element("./assets/images/purefiction/prepare_fight.png", "image", 200000, crop=(0 / 1920, 0 / 1080, 300.0 / 1920, 300.0 / 1080)):
+            if first_room and auto.find_element("./assets/images/purefiction/prepare_fight.png", "image", 200000,
+                                                crop=(0, 0, 300 / 1920, 300 / 1080)):
                 return True
-            elif not final and auto.find_element("./assets/images/forgottenhall/back.png", "image", 0.9):
+            # 常规战斗沿用图片轮询，进入结算后再用 OCR 和模板重试返回。
+            if ((final and auto.find_element("返回忘却之庭", "text", crop=(0.25, 0.75, 0.5, 0.25), include=True))
+                    or auto.find_element("./assets/images/forgottenhall/back.png", "image", 0.9)):
                 time.sleep(2)
-                # 挑战失败
-                if auto.find_element("./assets/images/forgottenhall/again.png", "image", 0.9):
-                    auto.click_element("./assets/images/forgottenhall/back.png", "image", 0.9)
-                    return False
-                # 角色无法战斗
-                elif auto.find_element("./assets/images/forgottenhall/pause.png", "image", 0.9):
-                    auto.click_element("./assets/images/forgottenhall/back.png", "image", 0.9)
-                    time.sleep(2)
-                    auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9, max_retries=10)
-                    return False
-                # 整层完成
-                else:
-                    auto.click_element("./assets/images/forgottenhall/back.png", "image", 0.9)
-                    return True
-            elif self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.9, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
+                if final:
+                    # 星启第三节点由 _finish_settlement 统一确认返回并记录结果。
+                    return not auto.find_element("失败", "text", crop=(0.3, 0.15, 0.4, 0.3), include=True)
+
+                failed = auto.find_element("./assets/images/forgottenhall/again.png", "image", 0.9)
+                paused = not failed and auto.find_element("./assets/images/forgottenhall/pause.png", "image", 0.9)
+                self.return_to_stage_list(confirm_exit=bool(paused))
+                # 第一间就退回列表时，不能在列表上执行第二队的开怪操作。
+                return not (first_room or failed or paused)
+            if self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.9, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
                 log.info("尝试开启自动战斗")
                 auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
 
@@ -250,18 +236,27 @@ class MemoryOfChaos(BaseChallenge):
             raise RuntimeError("等待混沌回忆星启最终结算超时")
         return False
 
-    def return_to_stage_list(self):
+    def return_to_stage_list(self, *, confirm_exit=False, allow_short_return=False):
         '''退出结算并确认已回到关卡列表'''
+        # 星启前两个节点失败时，按钮可能只识别到“返回”。
+        label = "返回" if allow_short_return else "返回忘却之庭"
+        crop = (0.2, 0.75, 0.6, 0.25) if allow_short_return else (0.25, 0.75, 0.5, 0.25)
+        return_sent = False
         for _ in range(5):
             if screen.check_screen('memory_of_chaos'):
                 return
-            # 点击可能只跳过结算动画，必须再次确认关卡列表。
-            if not auto.click_element("返回忘却之庭", "text", crop=(0.25, 0.75, 0.5, 0.25), include=True):
-                auto.click_element("./assets/images/forgottenhall/back.png", "image", 0.9)
+            # 角色无法战斗时，点击返回后还需要确认退出。
+            if confirm_exit and return_sent and auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9):
+                time.sleep(2)
+                continue
+            # 点击可能只跳过结算动画。每轮重新识别按钮，转场中找不到时只等待。
+            if (auto.click_element(label, "text", crop=crop, include=True)
+                    or auto.click_element("./assets/images/forgottenhall/back.png", "image", 0.9)):
+                return_sent = True
             time.sleep(2)
         if screen.check_screen('memory_of_chaos'):
             return
-        raise RuntimeError("结算后返回混沌回忆失败")
+        raise RuntimeError("结算后返回混沌回忆失败，未确认回到关卡列表，已停止本次挑战")
 
     @optional_reward("混沌回忆奖励")
     def collect_rewards(self):

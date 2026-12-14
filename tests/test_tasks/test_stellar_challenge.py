@@ -602,6 +602,55 @@ def test_unknown_intermediate_settlement_is_not_treated_as_completion(stellar):
     stellar.auto.click_element.assert_not_called()
 
 
+def test_chaos_node_result_stuck_after_click_does_not_advance(chaos):
+    # 节点一结算始终可见，点击已发出，但节点二的准备画面一直没出现。
+    visible = {'挑战结束', '退出', '重新挑战', '前往节点二'}
+
+    def find(target, kind, *args, **kwargs):
+        targets = [target] if isinstance(target, str) else target
+        return kind == 'text' and not visible.isdisjoint(targets)
+
+    chaos.auto.find_element.side_effect = find
+    chaos.auto.click_element.side_effect = find
+    with pytest.raises(RuntimeError, match='节点2准备画面超时'):
+        chaos.owner.stellar._wait_node_end(1)
+    assert [c.args[0] for c in chaos.auto.click_element.call_args_list] == ['前往节点二'] * 5
+    assert chaos.owner.stellar.result is None
+    assert chaos.owner.max_level == 0
+
+
+@pytest.mark.parametrize('number', [1, 2])
+@pytest.mark.parametrize('stuck', [False, True])
+def test_chaos_intermediate_failure_must_return_before_cleanup(chaos, number, stuck):
+    runner, auto = chaos.owner.stellar, chaos.auto
+    game = chaos.context.game
+    auto.find_element.side_effect = lambda target, *args, **kwargs: target == '失败'
+    game.return_after = 99 if stuck else 2
+
+    def click(target, kind, *args, **kwargs):
+        # 部分失败画面只能识别出较短的“返回”。
+        if target != '返回':
+            return False
+        game.clicks += 1
+        if game.clicks == game.return_after:
+            game.page = 'stages'
+        return True
+
+    auto.click_element.side_effect = click
+    if stuck:
+        with pytest.raises(RuntimeError, match='结算后返回混沌回忆失败'):
+            runner._wait_node_end(number)
+        assert runner.result is None
+        assert game.clicks == 5
+    else:
+        assert runner._wait_node_end(number) is False
+        assert runner.result is False
+        assert game.page == 'stages'
+        assert game.clicks == 2
+    assert chaos.owner.max_level == 0
+    chaos.module.cfg.save_timestamp.assert_not_called()
+
+
 @pytest.mark.parametrize('title,button', [
     ('战斗失败', '返回忘却之庭'),
     ('挑战失败', '返回虚构叙事'),
@@ -711,6 +760,119 @@ def test_chaos_regular_settlement_keeps_original_result(chaos, failure_image):
     chaos.auto.find_element.side_effect = lambda target, *args, **kwargs: (
         target.endswith('/back.png') or (failure_image and target.endswith('/' + failure_image)))
     assert chaos.owner.check_fight(3) is (failure_image is None)
+    assert chaos.context.game.page == 'stages'
+
+
+def test_chaos_first_room_return_does_not_start_second_team_on_stage_list(chaos):
+    owner = chaos.owner
+    owner.use_technique_and_attack_monster = Mock()
+    assert owner.start_battle() is False
+    assert chaos.context.game.page == 'stages'
+    owner.use_technique_and_attack_monster.assert_called_once_with(owner.team1)
+
+
+@pytest.fixture
+def regular_chaos(chaos):
+    owner, auto, game = chaos.owner, chaos.auto, chaos.context.game
+    owner.stellar.enabled = False
+    owner.level_range = (11, 12)
+    owner.prepare = Mock(return_value=True)
+    owner.stellar.ensure_mode = Mock()
+    owner.judge_stars = Mock(side_effect=[0, 3])
+    owner.prepare_level = Mock(return_value=True)
+    owner.start_level = Mock(return_value=True)
+    owner.use_technique_and_attack_monster = Mock()
+    owner.collect_rewards = Mock()
+    original_click = auto.click_element.side_effect
+
+    def find_level(level):
+        if level == 12:
+            assert game.page == 'stages'
+        return (100, 200)
+
+    def find(target, *args, **kwargs):
+        # 准备图标在第二间误命中时，仍须等到真正的结算返回入口。
+        if target.endswith('/prepare_fight.png'):
+            return True
+        return owner.use_technique_and_attack_monster.call_count == 2 and target.endswith('/back.png')
+
+    def click(target, *args, **kwargs):
+        assert owner.max_level == 0
+        return target == '11' or original_click(target, *args, **kwargs)
+
+    owner.find_level = Mock(side_effect=find_level)
+    auto.find_element.side_effect = find
+    auto.click_element.side_effect = click
+    return chaos
+
+
+@pytest.mark.parametrize('clickable', [True, False])
+def test_chaos_regular_stuck_settlement_stops_before_recording_or_retrying(regular_chaos, clickable):
+    owner, game = regular_chaos.owner, regular_chaos.context.game
+    game.clickable = clickable
+    game.return_after = 99
+    with pytest.raises(RuntimeError, match='结算后返回混沌回忆失败'):
+        owner.run()
+    assert owner.max_level == 0
+    owner.prepare_level.assert_called_once_with(True)
+    owner.find_level.assert_called_once_with(11)
+    owner.collect_rewards.assert_not_called()
+    regular_chaos.module.cfg.save_timestamp.assert_not_called()
+    regular_chaos.context.screen.wait_for_screen_change.assert_not_called()
+
+
+@pytest.mark.parametrize('return_after', [2, 5])
+def test_chaos_regular_returns_to_stage_list_before_next_level(regular_chaos, return_after):
+    owner, game = regular_chaos.owner, regular_chaos.context.game
+    game.return_after = return_after
+    owner.run()
+    assert game.clicks == return_after
+    assert owner.find_level.call_args_list == [call(11), call(12)]
+    assert owner.use_technique_and_attack_monster.call_args_list == [call(owner.team1), call(owner.team2)]
+    assert owner.max_level == 11
+    owner.collect_rewards.assert_called_once_with()
+
+
+def test_chaos_regular_retries_return_text_after_failed_click(chaos):
+    # 动画结束后模板不再匹配，只有按钮文字可见。
+    game, auto = chaos.context.game, chaos.auto
+    attempts = []
+
+    def click(target, *args, **kwargs):
+        if target != '返回忘却之庭':
+            return False
+        attempts.append(target)
+        if len(attempts) == 1:
+            return False
+        game.page = 'stages'
+        return True
+
+    auto.click_element.side_effect = click
+    assert chaos.owner.check_fight(3) is True
+    assert game.page == 'stages'
+    assert len(attempts) == 2
+
+
+def test_chaos_incapacitated_retries_exit_confirmation_before_team_swap(chaos):
+    game, auto = chaos.context.game, chaos.auto
+    auto.find_element.side_effect = lambda target, *a, **kw: target.endswith(('/back.png', '/pause.png'))
+    clicks = []
+
+    def click(target, *args, **kwargs):
+        if game.page == 'animation' and target == '返回忘却之庭':
+            game.page = 'confirm'
+        elif game.page == 'confirm' and target.endswith('/confirm.png'):
+            if 'confirm.png' in clicks:
+                game.page = 'stages'
+        else:
+            pytest.fail(f'不应在 {game.page} 点击 {target}')
+        clicks.append(Path(target).name)
+        return True
+
+    auto.click_element.side_effect = click
+    assert chaos.owner.check_fight(3) is False
+    assert clicks == ['返回忘却之庭', 'confirm.png', 'confirm.png']
+    assert game.page == 'stages'
 
 
 @pytest.mark.parametrize('succeeded', [True, False])
