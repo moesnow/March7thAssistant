@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -47,6 +48,33 @@ import kotlinx.coroutines.launch
 import top.m7a.R
 import top.m7a.UpdatePreferences
 import java.time.Instant
+
+internal val UpdateSnapshot.checkLevel: NoticeLevel
+    get() = when (state) {
+        UpdateState.CheckFailed -> if (detectedVersion == null) NoticeEvent.FAILED.level else NoticeEvent.DEGRADED.level
+        is UpdateState.Latest -> NoticeEvent.COMPLETED.level
+        UpdateState.Checking -> NoticeEvent.IN_PROGRESS.level
+        UpdateState.Idle, UpdateState.NoAndroidRelease, is UpdateState.Available -> NoticeLevel.INFO
+    }
+
+internal val UpdateProblem.downloadLevel: NoticeLevel
+    get() = when (this) {
+        UpdateProblem.MIRROR_UNAVAILABLE, UpdateProblem.MIRROR_VERSION -> NoticeEvent.DEGRADED.level
+        UpdateProblem.PACKAGE -> NoticeEvent.UNSAFE_TO_CONTINUE.level
+        else -> NoticeEvent.FAILED.level
+    }
+
+internal data class InstallNotice(val level: NoticeLevel, val text: Int)
+
+internal fun InstallStatus.notice(taskBusy: Boolean): InstallNotice {
+    if (taskBusy) return InstallNotice(NoticeEvent.IN_PROGRESS.level, R.string.update_install_wait)
+    return when (this) {
+        InstallStatus.READY -> InstallNotice(NoticeEvent.COMPLETED.level, R.string.update_ready)
+        InstallStatus.OPENED -> InstallNotice(NoticeEvent.IN_PROGRESS.level, R.string.update_install_confirm)
+        InstallStatus.PERMISSION_REQUIRED -> InstallNotice(NoticeEvent.DEGRADED.level, R.string.update_install_permission)
+        InstallStatus.FAILED -> InstallNotice(NoticeEvent.FAILED.level, R.string.update_install_failed)
+    }
+}
 
 @Composable
 internal fun UpdateScreen(
@@ -192,16 +220,17 @@ internal fun UpdateScreen(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            UpdateVersionCard(installedVersion, state)
+            UpdateVersionCard(installedVersion, update)
             when (state) {
                 UpdateState.CheckFailed -> {
                     val lastDetected = update.detectedVersion
                     val message = if (lastDetected == null) tr(R.string.update_check_failed)
                     else tr(R.string.update_check_failed_cached, lastDetected)
-                    Notice(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Tone.ERROR)
+                    Notice(update.checkLevel, message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 UpdateState.NoAndroidRelease -> Notice(
-                    tr(R.string.update_no_android_release), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    update.checkLevel, tr(R.string.update_no_android_release),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 else -> Unit
             }
@@ -297,11 +326,12 @@ internal fun UpdateScreen(
                 } else {
                     val error = cdkQueryError
                     val days = cdkDays ?: 0
-                    BodyText(when {
+                    val message = when {
                         error != null -> tr(error)
                         days == 0 -> tr(R.string.update_cdk_expires_today)
                         else -> pluralStringResource(R.plurals.update_cdk_remaining, days, days)
-                    })
+                    }
+                    Notice(if (error != null) NoticeEvent.FAILED.level else NoticeEvent.COMPLETED.level, message)
                 }
             },
             confirmButton = {
@@ -312,7 +342,8 @@ internal fun UpdateScreen(
 }
 
 @Composable
-private fun UpdateVersionCard(installedVersion: String, state: UpdateState) {
+private fun UpdateVersionCard(installedVersion: String, update: UpdateSnapshot) {
+    val state = update.state
     val available = state as? UpdateState.Available
     val scheme = MaterialTheme.colorScheme
     val brand = LocalBrand.current
@@ -327,7 +358,14 @@ private fun UpdateVersionCard(installedVersion: String, state: UpdateState) {
             .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(tr(label), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (state is UpdateState.Latest || available != null) {
+                val level = update.checkLevel
+                val tint = scheme.evernightNoticeTint(LocalEvernight.current, level.tone) ?: level.tone.colors().accent
+                Icon(level.icon, null, Modifier.size(16.dp), tint = tint)
+            }
+            Text(tr(label), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+        }
         Text(available?.release?.version ?: installedVersion, style = MaterialTheme.typography.headlineMedium)
         if (available != null) BodyText(tr(R.string.update_installed, installedVersion))
     }
@@ -421,21 +459,23 @@ private fun PackageAction(
         UpdatePackageState.Cancelling -> BigActionButton(tr(R.string.update_cancelling), {}, enabled = false, loading = true)
         UpdatePackageState.Verifying -> BigActionButton(tr(R.string.update_verifying), {}, enabled = false, loading = true)
         is UpdatePackageState.Ready -> {
-            val hint = when {
-                taskBusy -> R.string.update_install_wait
-                state.installStatus == InstallStatus.OPENED -> R.string.update_install_confirm
-                state.installStatus == InstallStatus.PERMISSION_REQUIRED -> R.string.update_install_permission
-                state.installStatus == InstallStatus.FAILED -> R.string.update_install_failed
-                else -> R.string.update_ready
-            }
-            BodyText(tr(hint), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    BigActionButton(tr(R.string.update_install), install, enabled = !taskBusy)
+            val hint = state.installStatus.notice(taskBusy)
+            Notice(hint.level, tr(hint.text), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            BigActionButton(tr(R.string.update_install), install, enabled = !taskBusy)
         }
         else -> {
             val size = available.release.sizeBytes?.let { fileSize(it) }
             val failed = (state as? UpdatePackageState.DownloadFailed)?.takeIf { it.source == null || it.source == source }
-            if (failed != null) {
-                BodyText(tr(failed.problem.text), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (available.downloadCancelled) {
+                Notice(
+                    NoticeEvent.USER_STOPPED.level, tr(R.string.update_download_cancelled),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            } else if (failed != null) {
+                Notice(
+                    failed.problem.downloadLevel, tr(failed.problem.text),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
             val label = when {
                 failed?.problem?.needsNewCdk == true -> tr(R.string.update_cdk_replace)
@@ -479,7 +519,7 @@ private fun CdkDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                 )
-                if (error != null) Notice(tr(error), tone = Tone.ERROR)
+                if (error != null) Notice(NoticeEvent.FAILED.level, tr(error))
                 if (hasCdk) {
                     TextButton(onClick = { save(null) }, enabled = !busy) {
                         Text(tr(R.string.update_cdk_remove), color = MaterialTheme.colorScheme.error)

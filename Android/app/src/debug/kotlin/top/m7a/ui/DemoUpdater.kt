@@ -134,6 +134,7 @@ private class DemoUpdater(
     }
 
     override fun cancelDownload() {
+        checker.updatePackageState(UpdatePackageState.Cancelling)
         transfer?.cancel()
         checker.updatePackageState(UpdatePackageState.Idle)
     }

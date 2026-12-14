@@ -82,9 +82,9 @@ internal fun UpdateNotes(
             }
         }
         val status = when {
-            loadFailed -> R.string.update_notes_failed
-            history?.partial == true -> R.string.update_notes_partial
-            loadHistory && history == null -> R.string.update_notes_loading
+            loadFailed -> NoticeEvent.DEGRADED to R.string.update_notes_failed
+            history?.partial == true -> NoticeEvent.PARTIAL to R.string.update_notes_partial
+            loadHistory && history == null -> NoticeEvent.IN_PROGRESS to R.string.update_notes_loading
             else -> null
         }
         if (status != null) {
@@ -92,8 +92,9 @@ internal fun UpdateNotes(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (status == R.string.update_notes_loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                BodyText(tr(status))
+                val (event, message) = status
+                if (event == NoticeEvent.IN_PROGRESS) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Notice(event.level, tr(message))
             }
         }
         for ((index, section) in sections.take(visibleCount).withIndex()) {

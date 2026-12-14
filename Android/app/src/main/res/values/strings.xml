@@ -793,6 +793,7 @@
     <string name="update_verifying">正在校验安装包</string>
     <string name="update_cancel_download">取消下载</string>
     <string name="update_cancelling">正在取消…</string>
+    <string name="update_download_cancelled">已取消下载。</string>
     <string name="update_install">安装更新</string>
     <string name="update_ready">安装包已就绪</string>
     <string name="update_install_wait">任务结束后可安装更新。</string>

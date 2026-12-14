@@ -45,6 +45,7 @@ internal sealed interface UpdateState {
     data class Available(
         val release: UpdateRelease,
         val packageState: UpdatePackageState = UpdatePackageState.Idle,
+        val downloadCancelled: Boolean = false,
     ) : UpdateState
 }
 
