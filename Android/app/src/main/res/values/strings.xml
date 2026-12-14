@@ -760,6 +760,10 @@
     <string name="minutes_value">%1$d 分钟</string>
     <string name="cloud_mobile_data">允许使用移动数据</string>
     <string name="cloud_mobile_data_summary">没连 Wi-Fi 时，云·星穹铁道会提示正在用流量。关闭时停止本轮，打开后继续用流量玩。</string>
+    <string name="cloud_server_mode">服务器选择</string>
+    <string name="cloud_server_mode_summary">排队最少会先量每个节点的普通队列时间，挑最短的那个进；默认按云·星穹铁道的原流程走。</string>
+    <string name="cloud_server_default">默认</string>
+    <string name="cloud_server_shortest">排队最少</string>
     <string name="settings_permission_summary">%1$s · %2$s</string>
     <string name="panel_off">游戏就绪后关闭屏幕</string>
     <string name="panel_off_summary">只关闭屏幕面板，系统保持唤醒，任务照常运行，结束后自动点亮。不要用电源键息屏。</string>

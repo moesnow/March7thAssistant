@@ -5,7 +5,7 @@ import math
 import re
 import time
 
-from module.automation.input_base import input_deadline, observe_input_dispatch
+from module.automation.input_base import input_deadline, limit_input_deadline, observe_input_dispatch
 from module.config.platform import get_control_backend, get_ui_profile
 from module.game.adb_cloud_progress import CloudQueueProgress
 from module.game.adb_transport import AdbError
@@ -238,6 +238,171 @@ def _read_text(image):
             for box, (text, score) in rows if score >= 0.65]
 
 
+# 队列框右上角的关闭按钮。返回键在这一页没用，只能点这个叉。
+# 1280×720、240dpi 下，弹窗约 290×258dp、居中，叉在右上角往里约 18dp。
+_CLOSE_BUTTON = _Text("关闭", 812, 175, 848, 211)
+
+
+@dataclass(frozen=True)
+class _Node:
+    """节点选择页的一行：节点名、延迟和占用状态。"""
+
+    name: str
+    latency: int
+    status: str
+    point: tuple[float, float]
+
+    @property
+    def text(self):
+        return self.name
+
+
+# 节点行的三块文字：节点名、延迟、占用状态。状态文案改过几次（空闲/少量/拥挤/爆满），
+# 这里不去认具体词，只分「空闲」和「非空闲」；点哪儿一律按节点名那一块的坐标算。
+_NODE_NAME = re.compile(r"节点\s*\d+")
+_NODE_LATENCY = re.compile(r"(\d+)\s*ms", re.IGNORECASE)
+# 节点行右边可能出现的非状态标签。
+_NODE_STATUS_SKIP = ("推荐", "上次", "当前", "新")
+# 节点选择页的标题，两种写法都见过。
+_NODE_PAGE_TITLES = ("节点选择", "选择节点")
+# 节点列表最多往下翻几页，翻到这个数还没到底就当到底了。
+_NODE_SCROLL_LIMIT = 6
+# 节点页底下「进入游戏(Ns)」会自己倒计时点掉，剩这么多秒就别再量了，直接选。
+_NODE_PICK_MIN_SECONDS = 4
+# 云 App 界面的普通识别间隔。
+_CLOUD_READ_INTERVAL = 1
+# 节点页只停几秒，选服期间不按普通节奏走，这一小段要连帧读。
+_NODE_PICK_INTERVAL = 0.2
+# 队列框里的预计等待，两种写法都见过：预计等待 5 分钟 / 预估排队时间 30~40 分钟。
+_QUEUE_WAIT = re.compile(r"(?:预计等待|预估排队时间)\s*([<>]?)\s*(\d+)\s*(?:[~～\-—–]\s*(\d+)\s*)?(秒|分钟)")
+# 节点页底部的倒计时按钮。
+_ENTRY_COUNTDOWN = re.compile(r"进入游戏\s*[（(]\s*(\d+)\s*[sS秒]")
+# 点完节点先停一下再点「进入游戏」，选中动画没走完就点容易被吞。
+_NODE_ENTER_DELAY = 0.1
+# 点了「进入游戏」之后等画面反应的时间，过了还没走就在原地再点一次。
+_NODE_ENTER_REACTION = 2.0
+
+
+def _entry_countdown(rows):
+    """节点页「进入游戏(Ns)」还剩几秒；读不到返回 None。"""
+    for row in rows:
+        match = _ENTRY_COUNTDOWN.search(row.text)
+        if match is not None:
+            return int(match[1])
+    return None
+
+
+def _enter_button(rows):
+    """节点页底部的「进入游戏」按钮。
+
+    只认纯四个字：带 (Ns) 的那种还在倒计时，点了不生效，等它自己走完就行。
+    """
+    return next((row for row in rows if row.text == "进入游戏"
+                 and 160 < row.point[0] < 1120 and 150 < row.point[1] < 720), None)
+
+
+def _node_status_level(status):
+    """只分两档：0 空闲、1 非空闲。
+
+    必须整词比较：OCR 漏字时补的缺省值是「非空闲」，里面也含「空闲」两个字，
+    用 in 判定会把缺状态的节点当成空闲，扫描提前收手，反手挑了个要排队的。
+    """
+    return 0 if status == "空闲" else 1
+
+
+def _status_in(text):
+    """延迟右边那一小段中文就是状态（空闲/少量/拥挤/爆满……），认不出返回空串。
+
+    不比对词表，云星铁以后换文案也不会瞎。
+    """
+    if 1 <= len(text) <= 4 and text not in _NODE_STATUS_SKIP \
+            and all("\u4e00" <= char <= "\u9fff" for char in text):
+        return text
+    return ""
+
+
+def _node_rows(rows):
+    """把同一横排的「节点N」「xxms」「状态」拼成一条记录。
+
+    节点名和延迟是硬条件，状态块可有可无（OCR 漏了也算非空闲），这样文案怎么改都能点。
+    """
+    found = []
+    for name in rows:
+        if not _NODE_NAME.fullmatch(name.text):
+            continue
+        latency, status = None, ""
+        for row in rows:
+            if row is name or abs(row.point[1] - name.point[1]) > 16 or row.point[0] < name.point[0]:
+                continue
+            value = _NODE_LATENCY.fullmatch(row.text)
+            if value is not None:
+                if latency is None:
+                    latency = int(value[1])
+            elif not status:
+                status = _status_in(row.text)
+        if latency is None:
+            continue
+        found.append(_Node(name.text, latency, status or "非空闲", name.point))
+    return found
+
+
+def _queue_wait(rows, label="普通队列"):
+    """队列框里「普通队列」那一项的预计等待，单位秒；读不到返回 None。
+
+    框里上面是星云币快速通道、下面是普通队列，两边都写「预计等待」，所以只认普通队列
+    同行右侧或紧贴它下面那几行，避免把快速通道的时间算进来。
+    """
+    def seconds(match):
+        # 写成区间时按上限算，避免把「30~40 分钟」当成 30 分钟而选错节点。
+        high = int(match[3]) if match[3] else int(match[2])
+        return high * (60 if match[4] == "分钟" else 1)
+
+    head = next((row for row in rows if row.text == label), None)
+    if head is None:
+        # OCR 有时把名称和时间读成一整块，直接在这块里取。
+        for row in rows:
+            if row.text.startswith(label):
+                match = _QUEUE_WAIT.search(row.text)
+                if match is not None:
+                    return seconds(match)
+        return None
+    best = None
+    for row in rows:
+        match = _QUEUE_WAIT.search(row.text)
+        if match is None:
+            continue
+        same_line = abs(row.point[1] - head.point[1]) <= 16 and row.point[0] > head.point[0]
+        below = head.top < row.top <= head.bottom + 160
+        if not (same_line or below):
+            continue
+        value = seconds(match)
+        best = value if best is None else min(best, value)
+    return best
+
+
+# 普通队列不到一分钟时，云 App 写成「预计等待<15秒」。
+_QUEUE_SHORT = re.compile(r"预计等待\s*[<＜]")
+
+
+def _queue_short(rows, label="普通队列"):
+    """普通队列那一块有没有小于号（不到一分钟）。
+
+    上面快速通道永远写「预计等待<15秒」，那个是付费队列，不能算；只认普通队列
+    那一行右侧或者紧贴它下面几行。读不到普通队列就当不短，宁可多量一轮也别走错。
+    """
+    head = next((row for row in rows if row.text == label), None)
+    if head is None:
+        return False
+    for row in rows:
+        if _QUEUE_SHORT.search(row.text) is None:
+            continue
+        same_line = abs(row.point[1] - head.point[1]) <= 16 and row.point[0] > head.point[0]
+        below = head.top < row.top <= head.bottom + 160
+        if same_line or below:
+            return True
+    return False
+
+
 def _find(rows, names, region=(0, 0, 1280, 720)):
     left, top, right, bottom = region
     return next((row for row in rows if row.text in names
@@ -306,6 +471,8 @@ class CloudAppStartup:
         self.next_read = 0.0
         self.next_queue_check = 0.0
         self.attempts = defaultdict(int)
+        # 「重新测速」「好的」这类会反复出现的按钮，每次换名字点，避开同一个按钮的点击冷却。
+        self.repeat_seq = 0
         self.retry_at = defaultdict(float)
         self.wallet_misses = 0
         self.layout_anomalies = 0
@@ -313,6 +480,10 @@ class CloudAppStartup:
         self.paid_time = None
         self.pass_active = False
         self.state = None
+        # 节点页连续几帧读不到节点延迟的计数；够多了就放弃优选，交回默认入口。
+        self.node_unread = 0
+        # 「排队最少」选服进行到哪一步，None 表示没在选。
+        self.node_plan = None
         self.progress = CloudQueueProgress(on_progress=lambda progress: self._notify("queue", progress))
 
     @property
@@ -322,6 +493,19 @@ class CloudAppStartup:
     @property
     def use_mobile_data(self):
         return getattr(self.config, "cloud_game_use_mobile_data", False) is True
+
+    @property
+    def server_mode(self):
+        """服务器选择方式：default 走原来的流程，shortest_queue 自动挑排队最少的节点。"""
+        return getattr(self.config, "cloud_game_server_mode", "default")
+
+    @property
+    def fast_queue(self):
+        """走快速通道：畅玩卡有效，或者开了付费时长且还有星云币时长。
+
+        快速通道本来就不用排队，量节点的排队时间毫无意义，这时候随便进一个节点就行。
+        """
+        return self.pass_active or (self.use_paid and (self.paid_time or 0) > 0)
 
     def _state(self, state, message):
         if self.state != state:
@@ -340,10 +524,11 @@ class CloudAppStartup:
             log.debug(f"ADB 云 App 状态未能交给界面：{error}")
 
     def _click(self, action, row, inputs):
+        """点一下；返回是否真的点出去了，没点出去时调用方不该推进状态机。"""
         pause_ctl.check_stop()
         now = time.monotonic()
         if now >= self.deadline or now < self.retry_at[action]:
-            return
+            return False
         if self.attempts[action] >= 3:
             raise AdbError("cloud_app_input_unconfirmed", tr("云 App 页面持续未响应，已停止本次启动，请检查设备上的云游戏提示"))
 
@@ -352,8 +537,10 @@ class CloudAppStartup:
             self.retry_at[action] = sent_at + 5
 
         with observe_input_dispatch(sent, deadline=self.deadline):
-            if inputs.mouse_click(*row.point):
-                log.info(f"ADB 云 App 已点按{row.text}")
+            delivered = inputs.mouse_click(*row.point)
+        if delivered:
+            log.info(f"ADB 云 App 已点按{row.text}")
+        return delivered
 
     def game_frame_seen(self):
         if self.queue_deadline is not None and not self.queue_finished:
@@ -375,10 +562,382 @@ class CloudAppStartup:
             if streaming:
                 self.game_frame_seen()
 
+    def _swipe(self, inputs, forward):
+        """翻节点列表。forward 为真时手指往上划，看下面的节点；否则往回划。"""
+        start, end = (600, 220) if forward else (220, 600)
+        try:
+            with limit_input_deadline(self.deadline):
+                if time.monotonic() >= self.deadline:
+                    return False
+                return inputs.mouse_drag(640, start, 640, end, duration=0.4)
+        except RunStopRequested:
+            raise
+        except AdbError as error:
+            if not error.frame_only and error.code not in _TRANSIENT_FRAME_ERRORS:
+                raise
+            log.debug(f"ADB 云 App 节点列表翻不动：{error}")
+            return False
+        except Exception as error:
+            log.debug(f"ADB 云 App 节点列表翻不动：{error}")
+            return False
+
+    def _decide_target(self, plan, rows=None, inputs=None):
+        """节点全看完：有空闲挑最上面的，排队最短的优先，都一样慢就挑延迟最低的。"""
+        idle = [node for node in plan["nodes"] if _node_status_level(node.status) == 0]
+        if idle:
+            # 列表顺序第一个空闲就是最上面那个，直接点它。
+            target = idle[0]
+            log.info(f"ADB 云 App 选最上面的空闲节点 {target.name}（{target.latency}ms）")
+        elif plan["waits"]:
+            shortest = min(plan["waits"].values())
+            tied = [name for name, wait in plan["waits"].items() if wait == shortest]
+            if len(tied) == 1:
+                name = tied[0]
+                target = next(node for node in plan["nodes"] if node.name == name)
+                log.info(f"ADB 云 App 排队最少的是 {name}，预计 {plan['waits'][name]} 秒")
+            else:
+                # 高峰期整个列表都是 >30 分钟，时间分不出高低，就按延迟挑。
+                candidates = [node for node in plan["nodes"] if node.name in tied]
+                target = min(candidates, key=lambda node: node.latency)
+                log.info(f"ADB 云 App {len(tied)} 个节点排队都是 {shortest} 秒以上，"
+                         f"挑延迟最低的 {target.name}（{target.latency}ms）")
+        elif plan["nodes"]:
+            # 倒计时不够，一个都没量到，就按状态轻重和延迟估一个。
+            target = min(plan["nodes"], key=lambda node: (_node_status_level(node.status), node.latency))
+            log.info(f"ADB 云 App 来不及量排队，按状态挑 {target.name}（{target.status} {target.latency}ms）")
+        else:
+            log.warning("ADB 云 App 一个节点都没量到，改回默认选服")
+            self.node_plan = None
+            return False
+        plan["target"] = target
+        # 目标就在这一屏的话直接点掉，不用等下一帧再滑回去找。
+        hit = next((node for node in _node_rows(rows) if node.name == target.name), None) if rows else None
+        if hit is not None and inputs is not None:
+            if self._click("node_select", hit, inputs):
+                plan["stage"] = "enter"
+                plan["clicked"] = True
+                plan["clicked_at"] = time.monotonic()
+                log.info(f"ADB 云 App 目标就在当前屏，直接点 {target.name}")
+            return True
+        plan["stage"] = "locate"
+        plan["up"] = 0
+        plan["finds"] = 0
+        return True
+
+    def _tap_repeat(self, action, row, inputs):
+        """反复出现的按钮：每次换一个 action 名，看到就点，不受冷却和次数限制。"""
+        self.repeat_seq += 1
+        self._click(f"{action}_{self.repeat_seq}", row, inputs)
+
+    def _tap_enter(self, plan, row, inputs):
+        """点「进入游戏」。每次换一个 action 名，否则同一个按钮 5 秒内只能点一次。"""
+        plan["enter_seq"] += 1
+        return self._click(f"node_enter_{plan['enter_seq']}", row, inputs)
+
+    def _close_dialog(self, plan, inputs):
+        """点队列框右上角的叉。同样每次换名字，量几个节点就要关几次框。"""
+        plan["close_seq"] += 1
+        self._click(f"close_queue_{plan['close_seq']}", _CLOSE_BUTTON, inputs)
+
+    def _enter_short_queue(self, rows, inputs):
+        """普通队列不到一分钟：别再挑节点了，直接点普通队列进游戏，选服到此为止。"""
+        normal = _find(rows, ("普通队列",), (160, 120, 1120, 690))
+        if normal is None:
+            return False
+        self._click("short_queue", normal, inputs)
+        self.node_plan = None
+        return True
+
+    def _close_queue_dialog(self, plan, rows, inputs):
+        """点右上角的叉关掉队列框；返回键这一页不管用，连点三次还在就作罢。"""
+        plan["back_tries"] += 1
+        if plan["back_tries"] < 3:
+            self._close_dialog(plan, inputs)
+            return True
+        log.info("ADB 云 App 的队列框一直关不掉，本次选服作罢")
+        self.node_plan = None
+        return False
+
+    def _scan_nodes(self, plan, rows, inputs):
+        """逐页扫节点：当前屏没处理的先量，量完再往下翻，翻到头就挑目标。"""
+        dialog = any(row.text == "请选择排队队列" for row in rows)
+
+        if plan["arming"]:
+            name = plan["arming"]
+            if dialog:
+                if _queue_short(rows):
+                    log.info(f"ADB 云 App {name} 的普通队列不到一分钟，直接进")
+                    return self._enter_short_queue(rows, inputs) or True
+                wait = _queue_wait(rows)
+                if wait is not None:
+                    plan["waits"][name] = wait
+                log.info(f"ADB 云 App 量 {name} 普通队列：" + ("读不到" if wait is None else f"{wait} 秒"))
+                plan["arming"] = None
+                plan["read"] = True
+                plan["back_tries"] = 0
+                self._close_dialog(plan, inputs)
+                return True
+            if not plan["entered"]:
+                # 点节点只是选中，队列框要点一次「进入游戏」才弹；中间停 0.1 秒别抢。
+                if time.monotonic() - plan["clicked_at"] < _NODE_ENTER_DELAY:
+                    return True
+                enter = _enter_button(rows)
+                if enter is not None:
+                    if self._tap_enter(plan, enter, inputs):
+                        log.info(f"ADB 云 App 点开 {name}，再点一次进入游戏")
+                        plan["entered"] = True
+                        plan["entered_at"] = time.monotonic()
+                    return True
+                if time.monotonic() - plan["clicked_at"] < 6:
+                    # 按钮还带着倒计时，等它变成纯文字再说。
+                    return True
+                log.info(f"ADB 云 App 点开 {name} 后找不到进入游戏按钮，跳过")
+                plan["arming"] = None
+                return True
+            if time.monotonic() - plan["entered_at"] < 8:
+                return True
+            if any(row.text in _NODE_PAGE_TITLES for row in rows):
+                log.info(f"ADB 云 App 点开 {name} 没等到队列框，跳过")
+                plan["arming"] = None
+                return True
+            # 秒进：没弹框直接进游戏了，这时候挑节点已经没意义。
+            log.info(f"ADB 云 App 点开 {name} 直接进游戏了，不用再挑节点")
+            self.node_plan = None
+            return False
+
+        if dialog:
+            return self._close_queue_dialog(plan, rows, inputs)
+
+        if plan["read"]:
+            # 队列框已经关掉，回来继续扫这一页。
+            plan["read"] = False
+            plan["back_tries"] = 0
+            return True
+
+        page = _node_rows(rows)
+        for node in page:
+            if node.name not in plan["names"]:
+                plan["names"].add(node.name)
+                plan["nodes"].append(node)
+
+        # 滑了一屏回来还是同一批节点，说明列表到底了，别再空翻六次。
+        if plan.get("page_sig"):
+            if tuple(sorted(node.name for node in page)) == plan["page_sig"]:
+                log.info("ADB 云 App 节点列表已经没有更多了")
+                plan["at_end"] = True
+            plan["page_sig"] = ()
+
+        # 看到空闲节点就收手：空闲本来就不用排队，延迟差几十毫秒不值得多等两帧。
+        if any(_node_status_level(node.status) == 0 for node in plan["nodes"]):
+            return self._decide_target(plan, rows, inputs)
+
+        # 底下的「进入游戏」快倒计时完了，没时间继续量，用手上这些先选。
+        left = _entry_countdown(rows)
+        if left is not None and left <= _NODE_PICK_MIN_SECONDS:
+            log.info(f"ADB 云 App 节点页还剩 {left} 秒，不再量排队，直接选")
+            return self._decide_target(plan, rows, inputs)
+
+        # 这一页还有没处理的节点就先处理；空闲的不用点开，直接留着当候选。
+        todo = [node for node in page if node.name not in plan["done"]]
+        if todo:
+            node = todo[0]
+            plan["done"].add(node.name)
+            if _node_status_level(node.status) == 0:
+                log.info(f"ADB 云 App {node.name} 空闲，不用排队")
+                return True
+            if not self._click(f"node_measure_{node.name}", node, inputs):
+                # 点按没送达（唤醒后要刷新画面、设备暂时失焦等），把这个节点放回去，下帧重试。
+                plan["done"].discard(node.name)
+                return True
+            plan["arming"] = node.name
+            plan["entered"] = False
+            plan["clicked_at"] = time.monotonic()
+            return True
+
+        if not plan.get("at_end") and plan["scrolls"] < _NODE_SCROLL_LIMIT:
+            log.debug(f"ADB 云 App 往下翻节点列表（{plan['scrolls'] + 1}/{_NODE_SCROLL_LIMIT}）")
+            if not self._swipe(inputs, forward=True):
+                return True
+            plan["scrolls"] += 1
+            plan["page_sig"] = tuple(sorted(node.name for node in page))
+            return True
+
+        return self._decide_target(plan, rows, inputs)
+
+    def _locate_target(self, plan, rows, inputs):
+        """先划回列表顶部，再一页页往下找目标节点。"""
+        target = plan["target"]
+        hit = next((node for node in _node_rows(rows) if node.name == target.name), None)
+        if hit is not None:
+            self._click("node_select", hit, inputs)
+            plan["stage"] = "enter"
+            plan["clicked"] = True
+            return True
+        if plan["up"] < _NODE_SCROLL_LIMIT:
+            if self._swipe(inputs, forward=False):
+                plan["up"] += 1
+            return True
+        if plan["finds"] < _NODE_SCROLL_LIMIT + 2:
+            if self._swipe(inputs, forward=True):
+                plan["finds"] += 1
+            return True
+        log.warning(f"ADB 云 App 翻遍列表也没看到 {target.name}，改回默认选服")
+        self.node_plan = None
+        return False
+
+    def _pick_server(self, rows, inputs):
+        """排队最少：翻完节点列表，挑空闲且延迟最低的，或者排队最短的。
+
+        看到节点页的那一帧就开始读，不额外空转一帧；目标就在当前屏时直接点掉。
+        """
+        plan = self.node_plan
+        if plan is None:
+            if not any(row.text in _NODE_PAGE_TITLES for row in rows):
+                self.node_unread = 0
+                return False
+            if not _node_rows(rows):
+                self.node_unread += 1
+                log.debug(f"ADB 云 App 没认出节点列表：{_ocr_summary(rows)}")
+                if self.node_unread >= 3:
+                    log.info("ADB 云 App 连续读不到节点延迟，放弃优选，按默认流程进")
+                    return False
+                return True
+            self.node_unread = 0
+            plan = {
+                "stage": "bootstrap", "nodes": [], "names": set(), "waits": {}, "done": set(),
+                "scrolls": 0, "target": None, "clicked": False, "clicked_at": 0.0, "default": None,
+                "arming": None, "read": False, "back_tries": 0, "up": 0, "finds": 0,
+                "entered_at": 0.0, "entry_retries": 0, "entered": False,
+                "enter_seq": 0, "close_seq": 0, "at_end": False, "page_sig": (),
+            }
+            self.node_plan = plan
+            log.info("ADB 云 App 开始挑排队最少的节点")
+
+        if plan["stage"] == "bootstrap":
+            page = _node_rows(rows)
+            for node in page:
+                if node.name not in plan["names"]:
+                    plan["names"].add(node.name)
+                    plan["nodes"].append(node)
+            if plan["default"] is None and page:
+                plan["default"] = min(page, key=lambda node: node.point[1]).name
+            if _entry_countdown(rows) is not None:
+                # 倒计时期间点按钮不生效，等它自己把默认节点送进队列，弹框了再量。
+                log.info(f"ADB 云 App 等倒计时把最上面的节点 {plan['default']} 送进队列")
+                plan["stage"] = "bootstrap_queue"
+                plan["clicked_at"] = time.monotonic()
+                return True
+            enter = _enter_button(rows)
+            if enter is not None and plan["default"]:
+                # 没有倒计时就自己点一次，把最上面那个节点的排队时间量下来。
+                log.info(f"ADB 云 App 先点进最上面的节点 {plan['default']} 看一眼排队")
+                self._tap_enter(plan, enter, inputs)
+                plan["stage"] = "bootstrap_queue"
+                plan["clicked_at"] = time.monotonic()
+                return True
+            plan["stage"] = "scan"
+
+        if plan["stage"] == "bootstrap_queue":
+            if any(row.text == "请选择排队队列" for row in rows):
+                if _queue_short(rows):
+                    log.info("ADB 云 App 普通队列不到一分钟，直接进，不再挑节点")
+                    return self._enter_short_queue(rows, inputs) or True
+                wait = _queue_wait(rows)
+                name = plan["default"]
+                if wait is not None and name:
+                    plan["waits"][name] = wait
+                    plan["done"].add(name)
+                    log.info(f"ADB 云 App 最上面的节点 {name} 排队 {wait} 秒，先记下，然后关掉队列框")
+                else:
+                    log.info("ADB 云 App 读不到最上面节点的排队时间，直接关掉队列框")
+                self._close_dialog(plan, inputs)
+                plan["stage"] = "scan"
+                plan["read"] = True
+                return True
+            if any(row.text in _NODE_PAGE_TITLES for row in rows):
+                # 倒计时还在走就继续等它自己进队列，别在半路开始选服。
+                if _entry_countdown(rows) is not None:
+                    plan["clicked_at"] = time.monotonic()
+                    return True
+                # 倒计时刚走完、画面还没切的时候也是节点页，给它三秒缓冲。
+                if time.monotonic() - plan["clicked_at"] < 3:
+                    return True
+                log.info("ADB 云 App 没等到队列框，直接开始扫节点")
+                plan["stage"] = "scan"
+                return True
+            if time.monotonic() - plan["clicked_at"] < 4:
+                return True
+            # 少量也可能秒进：繁忙度文本不实时，点进去刚好有空位，就不弹队列框了。
+            log.info("ADB 云 App 点进去没弹队列框，直接进游戏了，不用挑节点")
+            self.node_plan = None
+            return False
+
+        # 选服中途自己弹到队列框（比如倒计时走完自动进了队列）：把计划清掉，
+        # 让 handle 里的原队列处理接手，否则「进入游戏」找不到就一直卡在选服态。
+        if any(row.text == "请选择排队队列" for row in rows) and not plan.get("arming"):
+            log.info("ADB 云 App 选服途中出现排队框，交回原队列流程")
+            self.node_plan = None
+            return False
+
+        if plan["stage"] == "scan":
+            return self._scan_nodes(plan, rows, inputs)
+        if plan["stage"] == "locate":
+            return self._locate_target(plan, rows, inputs)
+
+        # enter：先点目标节点，停一下，再点底部那个「进入游戏」。按钮带倒计时时不能整串匹配。
+        if plan["stage"] == "enter":
+            target = plan["target"]
+            if not plan["clicked"]:
+                self._click("node_select", target, inputs)
+                plan["clicked"] = True
+                plan["clicked_at"] = time.monotonic()
+                log.info(f"ADB 云 App 已点选 {target.name}")
+                return True
+            # 选完节点要自己点「进入游戏」，中间停 0.1 秒，别让选中动画把点击吞掉。
+            if time.monotonic() - plan["clicked_at"] < _NODE_ENTER_DELAY:
+                return True
+            enter = _enter_button(rows)
+            if enter is None and time.monotonic() - plan["clicked_at"] > 8:
+                # 兜底：实在只有带秒数的那个，也认。
+                enter = next((row for row in rows if row.text.startswith("进入游戏")
+                              and 160 < row.point[0] < 1120 and 150 < row.point[1] < 720), None)
+            if enter is not None:
+                if self._tap_enter(plan, enter, inputs):
+                    plan["stage"] = "launch"
+                    plan["entered_at"] = time.monotonic()
+                    log.info("ADB 云 App 已点按进入游戏")
+                return True
+            if time.monotonic() - plan["clicked_at"] > 12:
+                log.warning("ADB 云 App 点完目标节点一直找不到进入游戏按钮，改回默认选服")
+                self.node_plan = None
+                return False
+            return True
+
+        # launch：等画面离开节点页；点了没反应就原地再点，最多三次。
+        if plan["stage"] == "launch":
+            if not any(row.text in _NODE_PAGE_TITLES for row in rows):
+                self.node_plan = None
+                return True
+            if time.monotonic() - plan["entered_at"] < _NODE_ENTER_REACTION:
+                return True
+            enter = _enter_button(rows)
+            if enter is not None and plan["entry_retries"] < 2:
+                plan["entry_retries"] += 1
+                if self._tap_enter(plan, enter, inputs):
+                    plan["entered_at"] = time.monotonic()
+                    log.info("ADB 云 App 进入游戏没反应，再点一次")
+                return True
+            log.warning("ADB 云 App 点了进入游戏还停在节点页，改回默认选服")
+            self.node_plan = None
+            return False
+
+        self.node_plan = None
+        return False
+
     def handle(self, image, inputs):
         if time.monotonic() < self.next_read:
             return True
-        self.next_read = time.monotonic() + 2
+        self.next_read = time.monotonic() + _CLOUD_READ_INTERVAL
         try:
             rows = _read_text(image)
         except RunStopRequested:
@@ -437,17 +996,38 @@ class CloudAppStartup:
                     "云 App 提示正在使用移动数据，当前设置不允许用流量玩云游戏，本次任务已中断。"
                     "连上 Wi-Fi 后重试，或在设置里打开「允许使用移动数据」"))
             return True
+        if "重新测速" in text:
+            retest = _find(rows, ("重新测速",), (160, 120, 1120, 690))
+            if retest:
+                self._tap_repeat("retest", retest, inputs)
+            return True
+        if "网络不给力" in text:
+            ok = _find(rows, ("好的", "确定"), (160, 120, 1120, 690))
+            if ok:
+                self._tap_repeat("net_error_ok", ok, inputs)
+            return True
         if "连接中断" in text:
             leave = _find(rows, ("退出游戏",), (160, 180, 1120, 680))
             if leave:
                 self._click("disconnect_exit", leave, inputs)
             return True
 
+        # 「排队最少」选服：节点页和量排队时弹出的队列框都在这里处理，抢在原来的队列选择前面。
+        # 走快速通道的时候不用挑节点：快速通道不排队，随便进一个节点就行。
+        if self.fast_queue and self.node_plan is not None:
+            log.info("ADB 云 App 这轮走快速通道，不挑节点了")
+            self.node_plan = None
+        if (self.server_mode == "shortest_queue" and not self.fast_queue
+                and self._pick_server(rows, inputs)):
+            # 节点页会自己倒计时进游戏，选服这段不按两秒一帧的节奏，读得越快越好。
+            self.next_read = time.monotonic() + _NODE_PICK_INTERVAL
+            return True
+
         normal = _find(rows, ("普通队列",), (160, 120, 1120, 690))
         priority = _find(rows, ("星云币时长快速通道队列", "畅玩卡快速通道队列"), (160, 120, 1120, 690))
         if "请选择排队队列" in text or (normal and priority):
             # 快速通道只消耗星云币，不能使用免费时长；余额不足时仍走普通队列。
-            prior = self.pass_active or (self.use_paid and (self.paid_time or 0) > 0)
+            prior = self.fast_queue
             queue = priority if prior else normal
             if queue:
                 log.debug(

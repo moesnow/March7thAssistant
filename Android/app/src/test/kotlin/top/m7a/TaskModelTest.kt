@@ -81,6 +81,7 @@ class TaskModelTest {
         "cloud_game_use_paid_time" to false,
         "cloud_game_max_queue_time" to 60,
         "cloud_game_use_mobile_data" to false,
+        "cloud_game_server_mode" to "default",
     )
 
     private val custom = TaskConfig(
@@ -90,6 +91,7 @@ class TaskModelTest {
         cloudPaidTime = true,
         cloudQueueMinutes = 90,
         cloudMobileData = true,
+        cloudServerMode = CLOUD_SERVER_MODE_SHORTEST,
         powerEnable = false,
         powerPlan = listOf(
             PlanItem(InstanceType.CRIMSON_CALYX, "支援舱段", 6),
@@ -193,6 +195,7 @@ class TaskModelTest {
             "cloud_game_use_paid_time" to true,
             "cloud_game_max_queue_time" to 90,
             "cloud_game_use_mobile_data" to true,
+            "cloud_game_server_mode" to "shortest_queue",
         )
 
         assertEquals(expected, custom.toSettings(catalog))

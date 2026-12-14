@@ -53,6 +53,7 @@ SETTING_KEYS = frozenset({
     "reward_quest_enable", "reward_srpass_enable", "reward_redemption_code_enable", "reward_message_enable",
     "redemption_code", "already_used_codes", "daily_enable", "daily_material_enable",
     "adb_game_client", "cloud_game_use_paid_time", "cloud_game_max_queue_time", "cloud_game_use_mobile_data",
+    "cloud_game_server_mode",
 })
 
 
