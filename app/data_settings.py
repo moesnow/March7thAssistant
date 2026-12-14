@@ -8,6 +8,7 @@ from qfluentwidgets import (FluentIcon as FIF, InfoBar, InfoBarPosition, Message
                             PushSettingCard)
 
 from app.common.mascot import Mascot
+from app.common.notice import NoticeEvent
 from app.components.mascot_dialog import add_mascot
 from module.localization import tr
 from utils import data_backup, data_migration, paths
@@ -83,11 +84,26 @@ def build_data_cards(owner, parent):
     owner.importCard.clicked.connect(lambda: restore_data(parent, True))
 
 
+def show_diagnostic_result(window, path, error="", skipped=0):
+    """反馈对话框和设置页共用同一份排查包结果提示。"""
+    from app.components.update_notice import show_update_notice as show_notice
+
+    if error:
+        show_notice(NoticeEvent.FAILED.level, error, title=tr("文件保存失败"), parent=window)
+    elif not path:
+        show_notice(NoticeEvent.USER_STOPPED.level, tr("已取消导出排查包"), parent=window)
+    elif skipped:
+        show_notice(NoticeEvent.PARTIAL.level, path, title=tr("排查包已保存，部分截图未能导出"),
+                    duration=-1, parent=window)
+    else:
+        show_notice(NoticeEvent.COMPLETED.level, path, title=tr("文件已保存"), parent=window)
+
+
 class _DiagnosticExport(QObject):
     """截图识别和日志脱敏放到工作线程，页面销毁时自动断开结果通知。"""
 
     class Signals(QObject):
-        done = Signal(str, str)
+        done = Signal(str, str, int)
 
     @Slot()
     def start(self):
@@ -96,6 +112,7 @@ class _DiagnosticExport(QObject):
             return
         path, _ = QFileDialog.getSaveFileName(card, tr("导出排查包"), "March7th-diagnostics.zip", "ZIP (*.zip)")
         if not path:
+            show_diagnostic_result(card.window(), path)
             return
         card.setEnabled(False)
         card.button.setText(tr("正在导出…"))
@@ -104,23 +121,20 @@ class _DiagnosticExport(QObject):
 
         def work():
             try:
-                data_backup.diagnostics(path)
+                skipped = data_backup.diagnostics(path)
             except Exception as exc:
-                signals.done.emit(path, str(exc) or type(exc).__name__)
+                signals.done.emit(path, str(exc) or type(exc).__name__, 0)
             else:
-                signals.done.emit(path, "")
+                signals.done.emit(path, "", skipped)
 
         QThreadPool.globalInstance().start(work)
 
-    @Slot(str, str)
-    def _finished(self, path, error):
+    @Slot(str, str, int)
+    def _finished(self, path, error, skipped):
         card = self.parent()
         card.setEnabled(True)
         card.button.setText(tr("导出"))
-        if error:
-            InfoBar.error(tr("文件保存失败"), error, parent=card.window())
-        else:
-            InfoBar.success(tr("文件已保存"), path, parent=card.window())
+        show_diagnostic_result(card.window(), path, error, skipped)
 
 
 def save_data(parent):

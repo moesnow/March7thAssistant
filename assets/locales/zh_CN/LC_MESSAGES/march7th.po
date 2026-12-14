@@ -8004,6 +8004,14 @@ msgstr "选择以前的小助手文件夹，把其中的设置、账号、流程
 msgid "导出排查包"
 msgstr "导出排查包"
 
+#: app/data_settings.py:93
+msgid "已取消导出排查包"
+msgstr "已取消导出排查包"
+
+#: app/data_settings.py:95
+msgid "排查包已保存，部分截图未能导出"
+msgstr "排查包已保存，部分截图未能导出"
+
 #: app/data_settings.py:70
 msgid "导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"
 msgstr "导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"
@@ -13853,6 +13861,18 @@ msgstr "正在遮挡截图里的 UID…"
 msgid "这次运行没有保存游戏画面"
 msgstr "这次运行没有保存游戏画面"
 
+#: app/run/report.py:449
+msgid "截图不可用"
+msgstr "截图不可用"
+
+#: app/run/report.py:453
+msgid "这份报告未附带截图。"
+msgstr "这份报告未附带截图。"
+
+#: app/run/report.py:465
+msgid "部分截图不可用，只能附带预览中的画面。"
+msgstr "部分截图不可用，只能附带预览中的画面。"
+
 #: app/run/report.py:404
 msgid "出错时的游戏画面（{count} 张）"
 msgstr "出错时的游戏画面（{count} 张）"
@@ -13945,9 +13965,9 @@ msgstr "一键上报"
 msgid "关掉窗口也会接着上报，传完会提示编号。"
 msgstr "关掉窗口也会接着上报，传完会提示编号。"
 
-#: app/run/report.py:648
-msgid "上次没发完，这次会接着发同样的内容。"
-msgstr "上次没发完，这次会接着发同样的内容。"
+#: app/run/report.py:706
+msgid "上次上报未完成。点击「{action}」继续发送同一份报告。"
+msgstr "上次上报未完成。点击「{action}」继续发送同一份报告。"
 
 #: app/run/report.py:691
 msgid "正在上报（{done}/{total}）"
