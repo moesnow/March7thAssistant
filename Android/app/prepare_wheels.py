@@ -2,9 +2,12 @@ import argparse
 import base64
 import csv
 import hashlib
+from http.client import HTTPException
 import io
 import shutil
+import time
 from pathlib import Path
+from urllib.error import URLError
 from urllib.parse import urldefrag
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -12,6 +15,17 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def download(url):
+    for attempt in range(1, 4):
+        try:
+            with urlopen(url, timeout=90) as response:
+                return response.read()
+        except (URLError, HTTPException, OSError):
+            if attempt == 3:
+                raise
+            time.sleep(2 * attempt)
 
 
 def prepare(source, target):
@@ -69,8 +83,7 @@ def main():
         expected = fragment.removeprefix("sha256=")
         source = cache / name
         if not source.exists():
-            with urlopen(url, timeout=90) as response:
-                data = response.read()
+            data = download(url)
             if digest(data) != expected:
                 raise ValueError(f"SHA-256: {name}")
             source.write_bytes(data)
