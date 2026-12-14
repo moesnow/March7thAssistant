@@ -10,7 +10,7 @@ from qfluentwidgets import InfoBarPosition, TextWrap
 
 from module.config import cfg
 from module.localization import tr
-from module.update.version_check import check_for_update
+from module.update.version_check import VersionCheckError, check_for_update
 from module.update.changelog import (ChangelogCancelled, clean_release_body,
                                      collect_update_notes, fetch_changelog)
 from module.logger import log
@@ -155,7 +155,7 @@ class UpdateThread(NetworkCheckThread):
         except CancelledError:
             raise
         except Exception as e:
-            self.error_msg = str(e)
+            self.error_msg = e.reason if isinstance(e, VersionCheckError) else str(e)
             self.updateSignal.emit(UpdateStatus.FAILURE)
 
 
@@ -282,12 +282,11 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
             if suppress_feedback:
                 return
 
-            cached = getattr(main_window, "detected_update_version", None)
-            # 上次发现的版本只补充说明，本次检查仍然失败。
-            title = (tr("检测更新失败，上次检测到新版本 {version}").format(version=cached)
-                     if cached else tr("检测更新失败(╥╯﹏╰╥)"))
+            message = tr("检查更新失败，请稍后重试。")
             # Fluent 横排标题和正文会把较长的译文挤出主窗口，诊断信息另起一行。
-            message, _ = TextWrap.wrap(f"{title}\n{update_thread.error_msg}", 56, False)
+            if reason := update_thread.error_msg.strip():
+                message += f"\n{reason}"
+            message, _ = TextWrap.wrap(message, 56, False)
             show_update_notice(
                 NoticeEvent.FAILED.level, message,
                 position=InfoBarPosition.TOP,

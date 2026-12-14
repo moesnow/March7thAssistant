@@ -72,25 +72,27 @@ def test_update_bar_paints_semantic_icon_without_changing_level(monkeypatch, upd
 
 
 @pytest.mark.parametrize("automatic", [False, True])
-@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("reason", [None, "offline", "  "])
 @pytest.mark.parametrize("cached", [None, "v2.0"])
-def test_check_level_depends_on_current_result(monkeypatch, update_env, automatic, failed, cached):
+def test_check_notice_depends_on_current_result(monkeypatch, update_env, automatic, reason, cached):
     parent, _, _ = update_env
     parent.detected_update_version = cached
     parent.setDetectedUpdateVersion = Mock()
     notice = Mock()
     monkeypatch.setattr(update_notice, 'show_notice', notice)
     monkeypatch.setattr(check_update, 'check_for_update', Mock(
-        return_value=None, side_effect=OSError("offline") if failed else None,
+        return_value=None, side_effect=OSError(reason) if reason is not None else None,
     ))
     check_update.checkUpdate(parent, flag=automatic)
-    assert notice.call_args.args[0] is (NoticeLevel.ERROR if failed else NoticeLevel.SUCCESS)
-    if failed:
+    if reason is not None:
         parent.setDetectedUpdateVersion.assert_not_called()
-        assert notice.call_args.args[1].endswith("offline")
-        if cached:
-            assert cached in notice.call_args.args[1]
+        assert parent.detected_update_version == cached
+        expected = check_update.tr("检查更新失败，请稍后重试。")
+        if reason.strip():
+            expected += "\n" + reason
+        assert notice.call_args.args == (NoticeLevel.ERROR, expected)
     else:
+        assert notice.call_args.args[0] is NoticeLevel.SUCCESS
         parent.setDetectedUpdateVersion.assert_called_once_with(None)
 
 

@@ -43,6 +43,11 @@ class UpdateInfo:
 class VersionCheckError(RuntimeError):
     """版本检测流程基础异常。"""
 
+    def __init__(self, message: str, *, reason: str | None = None):
+        super().__init__(message)
+        # 界面已有失败标题和重试提示，日志与独立更新器仍使用完整消息。
+        self.reason = reason or message
+
 
 # ── GitHub API 镜像列表 ──────────────────────────────────────────────
 
@@ -372,7 +377,8 @@ def _check_github(
     else:
         detail = f" ({http_error})" if http_error else ""
         raise VersionCheckError(
-            f"{tr('检测更新失败')}: {tr('更新接口未返回有效版本信息，请稍后重试')}{detail}"
+            f"{tr('检测更新失败')}: {tr('更新接口未返回有效版本信息，请稍后重试')}{detail}",
+            reason=tr("更新接口未返回有效版本信息") + detail,
         ) from last_error
 
     log.warning(f"GitHub 更新接口返回 HTTP 403，改用 GitHub Releases 页面: {api_url}")
@@ -382,7 +388,8 @@ def _check_github(
         raise
     except Exception as error:
         message = tr("读取 GitHub Releases 页面失败（GitHub API 返回 HTTP 403）")
-        raise VersionCheckError(f"{message} · {error}") from error
+        reason = error.reason if isinstance(error, VersionCheckError) else str(error)
+        raise VersionCheckError(f"{message} · {error}", reason=f"{message} · {reason}") from error
 
 
 def _github_update_info(version: str, assets: list[dict], full: bool, *,
@@ -476,7 +483,9 @@ def _check_github_releases_page(prerelease: bool, current_version: str, full: bo
     else:
         raise VersionCheckError(f"HTTP {page.status_code}")
     if not version:
-        raise VersionCheckError(tr("更新接口未返回有效版本信息，请稍后重试"))
+        raise VersionCheckError(
+            tr("更新接口未返回有效版本信息，请稍后重试"), reason=tr("更新接口未返回有效版本信息"),
+        )
 
     if not is_update_available(version, current_version):
         log.info(f"GitHub 确认已是最新版本: {current_version}")

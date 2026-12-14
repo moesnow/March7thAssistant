@@ -57,6 +57,13 @@ internal val UpdateState.checkLevel: NoticeLevel
         UpdateState.Idle, UpdateState.NoAndroidRelease, is UpdateState.Available -> NoticeLevel.INFO
     }
 
+internal val UpdateState.checkNoticeText: Int?
+    get() = when (this) {
+        UpdateState.CheckFailed -> R.string.update_check_failed
+        UpdateState.NoAndroidRelease -> R.string.update_no_android_release
+        else -> null
+    }
+
 internal val UpdatePackageState.DownloadFailed.level: NoticeLevel
     get() = when (problem) {
         UpdateProblem.PACKAGE -> NoticeEvent.UNSAFE_TO_CONTINUE.level
@@ -220,18 +227,8 @@ internal fun UpdateScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             UpdateVersionCard(installedVersion, state)
-            when (state) {
-                UpdateState.CheckFailed -> {
-                    val lastDetected = update.detectedVersion
-                    val message = if (lastDetected == null) tr(R.string.update_check_failed)
-                    else tr(R.string.update_check_failed_cached, lastDetected)
-                    Notice(state.checkLevel, message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                }
-                UpdateState.NoAndroidRelease -> Notice(
-                    state.checkLevel, tr(R.string.update_no_android_release),
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-                else -> Unit
+            state.checkNoticeText?.let { text ->
+                Notice(state.checkLevel, tr(text), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             PanelCard {
                 Text(tr(R.string.update_channel), style = MaterialTheme.typography.titleMedium)

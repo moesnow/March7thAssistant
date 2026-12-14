@@ -2008,13 +2008,9 @@ msgstr "MirrorChan source not configured (╥╯﹏╰╥)"
 msgid "当前是最新版本(＾∀＾●)"
 msgstr "Current version is latest(＾∀＾●)"
 
-#: app/tools/check_update.py:287
-msgid "检测更新失败，上次检测到新版本 {version}"
-msgstr "Update check failed. Last detected version: {version}"
-
 #: app/tools/check_update.py:285
-msgid "检测更新失败(╥╯﹏╰╥)"
-msgstr "Check update failed (╥╯﹏╰╥)"
+msgid "检查更新失败，请稍后重试。"
+msgstr "Update check failed. Please try again later."
 
 #: app/tools/check_update.py:301
 msgid "正在检测更新"
@@ -6198,7 +6194,11 @@ msgstr "In-Game Log"
 msgid "下次：{time}"
 msgstr "Next: {time}"
 
-#: module/update/version_check.py:331
+#: module/update/version_check.py:381 module/update/version_check.py:487
+msgid "更新接口未返回有效版本信息"
+msgstr "The update service did not return valid version information."
+
+#: module/update/version_check.py:380 module/update/version_check.py:487
 msgid "更新接口未返回有效版本信息，请稍后重试"
 msgstr ""
 "The update service did not return valid version information. Please try "

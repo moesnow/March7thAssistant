@@ -1953,13 +1953,9 @@ msgstr "Mirror짱 업데이트 소스가 설정되지 않았습니다 (╥╯﹏
 msgid "当前是最新版本(＾∀＾●)"
 msgstr "현재 최신 버전입니다(＾∀＾●)"
 
-#: app/tools/check_update.py:287
-msgid "检测更新失败，上次检测到新版本 {version}"
-msgstr "업데이트 확인 실패. 이전에 확인한 새 버전은 {version}입니다"
-
 #: app/tools/check_update.py:285
-msgid "检测更新失败(╥╯﹏╰╥)"
-msgstr "업데이트 확인 실패 (╥╯﹏╰╥)"
+msgid "检查更新失败，请稍后重试。"
+msgstr "업데이트 확인에 실패했습니다. 잠시 후 다시 시도하세요."
 
 #: app/tools/check_update.py:301
 msgid "正在检测更新"
@@ -6035,7 +6031,11 @@ msgstr "게임 내 로그"
 msgid "下次：{time}"
 msgstr "다음 실행: {time}"
 
-#: module/update/version_check.py:331
+#: module/update/version_check.py:381 module/update/version_check.py:487
+msgid "更新接口未返回有效版本信息"
+msgstr "업데이트 API에서 유효한 버전 정보를 반환하지 않았습니다."
+
+#: module/update/version_check.py:380 module/update/version_check.py:487
 msgid "更新接口未返回有效版本信息，请稍后重试"
 msgstr "업데이트 API에서 유효한 버전 정보를 반환하지 않았습니다. 잠시 후 다시 시도하세요"
 

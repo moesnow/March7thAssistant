@@ -82,6 +82,7 @@ class UpdateCheckTest {
         val result = checker.snapshot.first { it.state == UpdateState.CheckFailed }
         assertEquals("v2026.11.8", result.detectedVersion)
         assertEquals(NoticeLevel.ERROR, result.state.checkLevel)
+        assertEquals(R.string.update_check_failed, result.state.checkNoticeText)
     }
 
     @Test(timeout = 5000)
@@ -95,6 +96,7 @@ class UpdateCheckTest {
         val result = checker.snapshot.first { it.state == UpdateState.CheckFailed }
         assertEquals("v2026.11.8", result.detectedVersion)
         assertEquals(NoticeLevel.ERROR, result.state.checkLevel)
+        assertEquals(R.string.update_check_failed, result.state.checkNoticeText)
     }
 
     @Test
@@ -103,6 +105,10 @@ class UpdateCheckTest {
         assertEquals(NoticeLevel.INFO, UpdateState.NoAndroidRelease.checkLevel)
         assertEquals(NoticeLevel.SUCCESS, UpdateState.Latest(null).checkLevel)
         assertEquals(NoticeLevel.ERROR, UpdateState.CheckFailed.checkLevel)
+        assertEquals(R.string.update_check_failed, UpdateState.CheckFailed.checkNoticeText)
+        assertEquals(R.string.update_no_android_release, UpdateState.NoAndroidRelease.checkNoticeText)
+        assertNull(UpdateState.Latest(null).checkNoticeText)
+        assertNull(UpdateState.Checking.checkNoticeText)
     }
 
     @Test

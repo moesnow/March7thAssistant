@@ -1946,13 +1946,9 @@ msgstr "尚未配置 Mirror酱 更新源 (╥╯﹏╰╥)"
 msgid "当前是最新版本(＾∀＾●)"
 msgstr "当前是最新版本(＾∀＾●)"
 
-#: app/tools/check_update.py:287
-msgid "检测更新失败，上次检测到新版本 {version}"
-msgstr "检测更新失败，上次检测到新版本 {version}"
-
 #: app/tools/check_update.py:285
-msgid "检测更新失败(╥╯﹏╰╥)"
-msgstr "检测更新失败(╥╯﹏╰╥)"
+msgid "检查更新失败，请稍后重试。"
+msgstr "检查更新失败，请稍后重试。"
 
 #: app/tools/check_update.py:301
 msgid "正在检测更新"
@@ -6000,7 +5996,11 @@ msgstr "游戏内日志"
 msgid "下次：{time}"
 msgstr "下次：{time}"
 
-#: module/update/version_check.py:331
+#: module/update/version_check.py:381 module/update/version_check.py:487
+msgid "更新接口未返回有效版本信息"
+msgstr "更新接口未返回有效版本信息"
+
+#: module/update/version_check.py:380 module/update/version_check.py:487
 msgid "更新接口未返回有效版本信息，请稍后重试"
 msgstr "更新接口未返回有效版本信息，请稍后重试"
 

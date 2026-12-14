@@ -3584,12 +3584,8 @@ msgstr ""
 msgid "当前是最新版本(＾∀＾●)"
 msgstr ""
 
-#: app/tools/check_update.py:287
-msgid "检测更新失败，上次检测到新版本 {version}"
-msgstr ""
-
 #: app/tools/check_update.py:285
-msgid "检测更新失败(╥╯﹏╰╥)"
+msgid "检查更新失败，请稍后重试。"
 msgstr ""
 
 #: app/tools/check_update.py:301
@@ -4474,7 +4470,11 @@ msgstr ""
 msgid "Mirror酱 API 请求失败"
 msgstr ""
 
-#: module/update/version_check.py:331
+#: module/update/version_check.py:381 module/update/version_check.py:487
+msgid "更新接口未返回有效版本信息"
+msgstr ""
+
+#: module/update/version_check.py:380 module/update/version_check.py:487
 msgid "更新接口未返回有效版本信息，请稍后重试"
 msgstr ""
 

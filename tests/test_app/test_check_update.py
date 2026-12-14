@@ -144,7 +144,7 @@ def test_public_beta_empty_response_reports_correct_gui_status(monkeypatch, reco
         mirror.assert_called_once()
     else:
         assert statuses == [UpdateStatus.FAILURE]
-        assert "更新接口未返回有效版本信息" in thread.error_msg
+        assert thread.error_msg == check_update.tr("更新接口未返回有效版本信息")
         mirror.assert_not_called()
 
 
