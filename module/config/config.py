@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from contextlib import contextmanager
 import traceback
 from ruamel.yaml import YAML
+from module.connection_values import resolve_effective_backend
 from module.instance_limits import normalize_renamed_instance_value
 from utils import paths
 from utils.runs import session_after_finish
@@ -138,17 +139,12 @@ _ENV_OVERRIDE_MAP = {
 # 反向映射：配置键 -> 环境变量名
 _CONFIG_KEY_TO_ENV = {v[0]: k for k, v in _ENV_OVERRIDE_MAP.items()}
 
-# 分身使用本地前台输入，避免改动同一账户共享的画质和启动器状态。
-# 这里只覆盖会写入共用游戏设置或系统状态的开关；战斗中的自动战斗检测只按 V 和
-# 战斗界面按钮操作，不改动共用设置，因此保留用户自己的配置，见 tasks/game。
+# 分身固定使用本地客户端、PC 桌面界面与前台输入，不改动主桌面的运行方式配置。
 _DESKTOP_TWIN_OVERRIDES = {
     "control_backend": "local",
     "cloud_game_enable": False,
+    "ui_profile": "pc_1080",
     "local_control_mode": "foreground",
-    "update_via_launcher": False,
-    "auto_lower_graphics_enable": False,
-    "auto_set_resolution_enable": False,
-    "auto_set_game_path_enable": False,
 }
 
 
@@ -182,6 +178,7 @@ class Config(metaclass=SingletonMeta):
     _listeners = ()  # Lightweight instances without GUI listeners can skip change tracking.
     _readonly = False
     writes_suspended = False
+    _account_binding_blocked = False
     _account_layer = None
     _suspended_view = None
 
@@ -633,6 +630,18 @@ class Config(metaclass=SingletonMeta):
         layer.rebuild(self.config)
 
     def _write_values(self, values):
+        if self._account_binding_blocked:
+            from module.accounts.layers import SCOPES
+            from module.settings_registry import Scope
+
+            account_keys = [k for k in values if SCOPES.get(k) in (Scope.STATE, Scope.PLAN)]
+            global_values = {k: v for k, v in values.items() if SCOPES.get(k) not in (Scope.STATE, Scope.PLAN)}
+            if global_values:
+                self._write_shared_values(global_values)
+            if account_keys:
+                _diag("warning", f"_write_values 跳过受账号绑定保护的配置项: {account_keys}")
+                raise RuntimeError("账号配置尚未加载完成，本次没有写入")
+            return
         layer = self._account_layer
         if layer is None:
             return self._write_shared_values(values)
@@ -674,6 +683,7 @@ class Config(metaclass=SingletonMeta):
                 layer.rebuild(self.config)
                 self._inherited_uid = index["inherited"]
         self._account_layer, self._suspended_view = layer, None
+        self._account_binding_blocked = False
         self._notify_changes(before)
 
     def shared_value(self, key, default=None):
@@ -704,6 +714,8 @@ class Config(metaclass=SingletonMeta):
         return normalize_renamed_instance_value(key, copy.deepcopy(layer.values.get(key, self.config.get(key))))
 
     def restore_shared(self, key, subkey=None, *, uid=None, store=None):
+        if self._account_binding_blocked:
+            raise RuntimeError("账号配置尚未加载完成，本次没有写入")
         from module.accounts.store import AccountStore
         layer = self._account_layer
         store = store or (layer.store if layer else AccountStore(role="ui"))
@@ -747,7 +759,7 @@ class Config(metaclass=SingletonMeta):
         return self._account_layer.remaining(base) if self._account_layer else base
 
     def consume_power_plan(self, remaining, *, base):
-        if self._readonly or self.writes_suspended:
+        if self._readonly or self.writes_suspended or self._account_binding_blocked:
             return
         layer = self._account_layer
         if not layer:
@@ -756,9 +768,48 @@ class Config(metaclass=SingletonMeta):
         layer.state = layer.store.modify(layer.uid, "state.yaml",
             lambda data: data.update(power_progress={"base": base, "remaining": remaining}))
 
+    def _apply_shared_state_claim_guard(self, values):
+        """单账号存在待同步归属时，写共享进度或切后端/客户端须即时核验身份，不符则使归属失效。"""
+        if self._account_layer is not None or "shared_state_claim" in values:
+            return values
+        claim = self.config.get("shared_state_claim")
+        if not claim:
+            return values
+        stored_backend = values.get("control_backend", self.config.get("control_backend"))
+        stored_cloud = values.get("cloud_game_enable", self.config.get("cloud_game_enable", False))
+        runtime_backend = resolve_effective_backend(stored_backend, stored_cloud, include_desktop_twin=True)
+        host_backend = resolve_effective_backend(stored_backend, stored_cloud, include_desktop_twin=False)
+        pinned = getattr(sys.modules.get("module.config.platform"), "_pinned_connection", None)
+        pinned_backend = pinned[1] if pinned is not None and pinned[0] is self else None
+        if runtime_backend != "local" or host_backend != "local" or (pinned_backend is not None and pinned_backend != "local"):
+            return {**values, "shared_state_claim": None}
+        try:
+            from module.accounts.layers import (
+                STATE_KEYS,
+                parse_shared_state_claim,
+                verify_shared_state_claim,
+            )
+            from utils.registry.gameaccount import server_for_path
+        except ModuleNotFoundError:
+            return {**values, "shared_state_claim": None}
+        parsed = parse_shared_state_claim(claim)
+        if parsed is None:
+            return {**values, "shared_state_claim": None}
+        _, claim_server, _ = parsed
+        game_path = values.get("game_path", self.config.get("game_path", ""))
+        if "game_path" in values:
+            path_server = server_for_path(game_path) if game_path else None
+            if path_server is not None and path_server != claim_server:
+                return {**values, "shared_state_claim": None}
+        if STATE_KEYS.intersection(values):
+            if not verify_shared_state_claim(claim, game_path):
+                return {**values, "shared_state_claim": None}
+        return values
+
     def _write_shared_values(self, values, *, notify=True):
         _diag("debug", f"set_values: {list(values.keys())}")
         self._load_config(save=False)
+        values = self._apply_shared_state_claim_guard(values)
         missing = object()
         before = {key: self.config.get(key, missing) for key in values}
         effective_before = self._previous_values(values) if self._listeners and notify else {}
@@ -776,8 +827,46 @@ class Config(metaclass=SingletonMeta):
                 else:
                     self.config[key] = old
             raise
+        if (
+            values.keys() & {"control_backend", "cloud_game_enable"}
+            and not self._readonly
+            and not self.writes_suspended
+        ):
+            self._invalidate_shared_state_owner_if_non_local()
         self._rebuild_account()
         self._notify_changes(effective_before)
+
+    def _invalidate_shared_state_owner_if_non_local(self):
+        if sys.platform != "win32":
+            return
+        if (
+            resolve_effective_backend(
+                self.shared_value("control_backend"),
+                self.shared_value("cloud_game_enable", False),
+                include_desktop_twin=False,
+            )
+            == "local"
+        ):
+            return
+        from pathlib import Path
+
+        try:
+            from module.accounts.store import AccountStore
+        except ModuleNotFoundError:
+            return
+        store = getattr(self, "_account_store_ref", None)
+        if store is None:
+            try:
+                if Path(self.config_path).resolve() == Path(paths.config_path()).resolve():
+                    store = AccountStore(role="ui")
+            except OSError:
+                return
+        if store is None:
+            return
+        try:
+            store.clear_shared_state_owner()
+        except (OSError, ValueError, PermissionError) as exc:
+            _diag("warning", f"清理单账号共享状态归属失败: {exc}")
 
     def save_timestamp(self, key):
         """保存当前时间戳到指定的配置项"""

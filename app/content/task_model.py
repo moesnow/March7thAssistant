@@ -54,8 +54,11 @@ class TaskModel(QObject):
     def estimate(self, task_id):
         return estimate(task_id, self.config)
 
+    def _binding_blocked(self):
+        return bool(getattr(self.config, "_account_binding_blocked", False))
+
     def set_enabled(self, task_id, enabled):
-        if not self.available(task_id):
+        if self._binding_blocked() or not self.available(task_id):
             return False
         keys = BY_ID[task_id].switches
         self.config.set_values(dict.fromkeys(keys, bool(enabled)))
@@ -63,7 +66,7 @@ class TaskModel(QObject):
 
     def set_external_universe(self, enabled):
         from .tasks.universe import confirm_external_enable
-        if not self.available("universe"):
+        if self._binding_blocked() or not self.available("universe"):
             return False
         if enabled and not self.config.universe_enable and not confirm_external_enable(self.window):
             return False
@@ -74,7 +77,7 @@ class TaskModel(QObject):
         from datetime import datetime
         from app.card.pushsettingcard1 import choose_timestamp
         from module.settings_registry import find_setting
-        if key not in ("echo_of_war_timestamp", "universe_timestamp"):
+        if self._binding_blocked() or key not in ("echo_of_war_timestamp", "universe_timestamp"):
             return False
         try:
             current = datetime.fromtimestamp(self.config.get_value(key) or 0)
@@ -88,6 +91,8 @@ class TaskModel(QObject):
 
     def reset_progress(self, key):
         # The former progress controls allowed clearing these timestamps/counters.
+        if self._binding_blocked():
+            return False
         allowed = {"last_run_timestamp", "currencywars_timestamp", "weekly_divergent_timestamp",
                    "fight_timestamp", "echo_of_war_timestamp", "universe_timestamp"}
         if key == "divergent_universe_daily_completed_count":
@@ -104,7 +109,7 @@ class TaskModel(QObject):
                      if item.role == "check" and setting_visible(item, self.config))
 
     def set_reward(self, key, enabled):
-        if key not in {key for key, _, _ in self.reward_items()}:
+        if self._binding_blocked() or key not in {key for key, _, _ in self.reward_items()}:
             return False
         self.config.set_value(key, bool(enabled))
         return True
@@ -129,7 +134,7 @@ class TaskModel(QObject):
         return True
 
     def run(self, task_id, action=None):
-        if not self.can_run(task_id, action):
+        if self._binding_blocked() or not self.can_run(task_id, action):
             return False
         task = BY_ID[task_id]
         action = action or task.action
@@ -143,7 +148,7 @@ class TaskModel(QObject):
 
     def apply_preset(self, task_id, preset):
         label = dict(self.presets(task_id)).get(preset)
-        if not label or not self.available(task_id):
+        if self._binding_blocked() or not label or not self.available(task_id):
             return False
         if task_id == "currencywars":
             mode, difficulty, strategy, fast = {

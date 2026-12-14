@@ -1582,3 +1582,1183 @@ def test_assistant_split_button_runs_primary_and_dropdown_shortcuts(qtbot, monke
 
     dialog._session = None
     dialog.close()
+
+
+def test_desktop_twin_supports_independent_account_plan_and_state_edits(tmp_path, monkeypatch, qtbot):
+    from PySide6.QtWidgets import QWidget
+    from app.content.account_model import AccountModel
+    from module.accounts import layers
+    from module.accounts.store import AccountStore
+    from module.config.config import Config
+    from utils import paths
+    from utils.registry import gameaccount
+
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _=None: 100000001)
+    monkeypatch.setattr(gameaccount, "server_for_path", lambda _=None: "cn")
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("control_backend: local\nweekly_divergent_type: period\n", encoding="utf-8")
+    config = Config.__new__(Config)
+    Config.__init__(config, "assets/config/version.txt", "assets/config/config.example.yaml", str(cfg_path))
+    store = AccountStore(role="ui")
+    store.add("100000001", name="账号甲", server="cn")
+    store.add("100000002", name="账号乙", server="cn")
+    store.update("100000001", plan="independent")
+    layers.set_enabled(store, config, True, logged_uid="100000001")
+    config.bind_account(None)
+
+    layers.bind_desktop(config, store)
+    assert config.bound_account == "100000001"
+
+    # 不显式传入 store，验证分身内默认创建的 AccountStore 就是可写 ui 角色。
+    host = QWidget()
+    qtbot.addWidget(host)
+    model = AccountModel(host, config=config)
+    assert model.store.role == "ui"
+    assert model.active() and not model.readonly()
+    assert model.unsupported_reason() == ""
+    assert model.editing().uid == "100000001"
+
+    # 分身内修改独立方案配置和重置任务进度均应落盘生效，不抛 PermissionError。
+    config.set_value("weekly_divergent_type", "normal")
+    assert config.get_value("weekly_divergent_type") == "normal"
+    assert store.read("100000001", "plan.yaml")["weekly_divergent_type"] == "normal"
+    assert config.shared_value("weekly_divergent_type") == "period"
+
+    config.set_value("weekly_divergent_timestamp", 0)
+    assert store.read("100000001", "state.yaml")["weekly_divergent_timestamp"] == 0
+
+    config.restore_shared("weekly_divergent_type")
+    assert "weekly_divergent_type" not in store.read("100000001", "plan.yaml")
+    assert config.get_value("weekly_divergent_type") == "period"
+
+    # 分身内可直接切换编辑账号。
+    assert model.set_current("100000002").ok
+    assert config.bound_account == "100000002"
+    assert model.editing().uid == "100000002"
+
+
+def test_account_switch_bind_failure_blocks_stale_writes_and_recovers(tmp_path, monkeypatch, qtbot):
+    from PySide6.QtWidgets import QWidget
+    from app.content.account_model import AccountModel
+    from module.accounts import layers
+    from module.accounts.store import AccountStore
+    from module.config.config import Config
+    from utils import paths
+    from utils.registry import gameaccount
+
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _=None: 100000001)
+    monkeypatch.setattr(gameaccount, "server_for_path", lambda _=None: "cn")
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("control_backend: local\n", encoding="utf-8")
+    config = Config.__new__(Config)
+    Config.__init__(config, "assets/config/version.txt", "assets/config/config.example.yaml", str(cfg_path))
+    store = AccountStore(role="ui")
+    store.add("100000001", name="账号甲", server="cn")
+    store.add("100000002", name="账号乙", server="cn")
+    store.modify("100000001", "state.yaml", lambda s: s.update(weekly_divergent_timestamp=11111))
+    store.modify("100000002", "state.yaml", lambda s: s.update(weekly_divergent_timestamp=22222))
+    layers.set_enabled(store, config, True, logged_uid="100000001")
+
+    host = QWidget()
+    qtbot.addWidget(host)
+    model = AccountModel(host, config=config)
+    assert model.current() == "100000001" and config.bound_account == "100000001"
+
+    real_bind = config.bind_account
+    fail_once = {"armed": True}
+
+    def flaky_bind(uid, *, runtime=False, store=None):
+        if fail_once["armed"] and uid == "100000002":
+            fail_once["armed"] = False
+            raise OSError("模拟读取乙方案失败")
+        return real_bind(uid, runtime=runtime, store=store)
+
+    monkeypatch.setattr(config, "bind_account", flaky_bind)
+
+    outcome = model.set_current("100000002")
+    assert not outcome.ok
+    assert model.current() == "100000001"
+    assert config.bound_account == "100000001"
+    assert config._account_binding_blocked is True
+
+    # 绑定处于未完成状态时，不能把重置操作写进甲账号，但无关全局配置仍可正常写入。
+    with pytest.raises(RuntimeError, match="尚未加载完成"):
+        config.set_value("weekly_divergent_timestamp", 0)
+    assert store.read("100000001", "state.yaml")["weekly_divergent_timestamp"] == 11111
+    config.set_value("play_audio", True)
+    assert config.shared_value("play_audio") is True
+
+    # 故障解除后再次刷新应自动重绑到乙并恢复写入，重置落在乙账号上。
+    assert model.refresh() is True
+    assert model.current() == "100000002"
+    assert config.bound_account == "100000002"
+    assert config._account_binding_blocked is False
+    config.set_value("weekly_divergent_timestamp", 0)
+    assert store.read("100000001", "state.yaml")["weekly_divergent_timestamp"] == 11111
+    assert store.read("100000002", "state.yaml")["weekly_divergent_timestamp"] == 0
+
+
+def test_manual_start_game_respects_switch_method_account_path_and_uid(main_window, tmp_path, monkeypatch):
+    from app import main_window as mw
+    from module.accounts import layers, snapshots
+    from module.accounts.store import AccountStore
+    from utils import paths
+    from utils.registry import gameaccount
+    import tasks.game.starrailcontroller as src
+
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(mw.cfg, "_account_layer", None)
+    monkeypatch.setattr(mw.cfg, "_account_binding_blocked", False)
+    cn_exe = tmp_path / "cn" / "StarRail.exe"
+    global_exe = tmp_path / "global" / "StarRail.exe"
+    cn_exe.parent.mkdir()
+    global_exe.parent.mkdir()
+    cn_exe.write_bytes(b"")
+    global_exe.write_bytes(b"")
+
+    window = main_window()
+    window.accountModel.store = AccountStore(role="ui")
+    store = window.accountModel.store
+    store.set_switch_method("game")
+    store.add("100000001", name="国服甲", server="cn", game_path=str(cn_exe), login_hint="138******01")
+    store.add("100000002", name="国服乙", server="cn", game_path=str(global_exe), login_hint="138******02")
+    # 故意在磁盘保留旧快照，验证 game 模式绝不能回退导入旧快照。
+    store.path("100000002", "login.reg").parent.mkdir(parents=True, exist_ok=True)
+    store.path("100000002", "login.reg").write_bytes(b"legacy-snapshot")
+    monkeypatch.setattr(mw.cfg, "config", {**mw.cfg.config, "control_backend": "local",
+                                           "game_path": str(cn_exe), "auto_battle_detect_enable": True,
+                                           "game_optimization_enable": True})
+    monkeypatch.setattr(gameaccount, "server_for_path", lambda p=None: "cn")
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda p=None: 100000001)
+    layers.set_enabled(store, mw.cfg, True, logged_uid="100000001")
+    store.set_current("100000002")
+    assert window.accountModel.refresh() is True
+
+    # prepare_login 直接调用也必须拒绝 game 模式。
+    assert not window.accountModel.prepare_login("100000002").ok
+
+    import_spy = Mock(side_effect=AssertionError("game 模式不得导入快照"))
+    monkeypatch.setattr(snapshots, "switch_login", import_spy)
+    monkeypatch.setattr(mw, "show_notice", Mock())
+    monkeypatch.setattr("utils.desktop_twin.check_game_config", Mock())
+
+    fake_game = Mock(is_game_running=Mock(return_value=False), game_path=str(cn_exe))
+    monkeypatch.setattr(mw, "get_game_controller", lambda: fake_game)
+    launched = []
+
+    class DummyThread:
+        finished = Mock(connect=Mock())
+        finished_signal = Mock(connect=Mock())
+
+        def __init__(self, g, c):
+            launched.append(g.game_path)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(mw, "GameLaunchThread", DummyThread)
+    battle_calls = []
+
+    class FakeStarRail:
+        def __init__(self, cfg, logger):
+            self.game_path = cfg.game_path
+
+        def change_auto_battle(self, status, *, uid=None):
+            battle_calls.append((self.game_path, status, uid))
+
+    monkeypatch.setattr(src, "StarRailController", FakeStarRail)
+
+    window.startGame()
+
+    import_spy.assert_not_called()
+    assert launched == [str(global_exe)]
+    assert battle_calls == [(str(global_exe), True, "100000002")]
+    window.hide()
+
+
+@pytest.mark.parametrize("host_backend", ["cloud", "adb"])
+def test_desktop_twin_toggle_multi_account_isolates_cloud_adb_state_and_keeps_reset(tmp_path, monkeypatch, host_backend):
+    from module.accounts import layers, runtime
+    from module.accounts.files import read_yaml, write_yaml
+    from module.accounts.store import AccountStore, _valid_index
+    from module.config.config import Config
+    from utils.registry import gameaccount
+
+    logged = {"uid": 100000001}
+    monkeypatch.setattr(runtime, "running_clients", lambda: [])
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _=None: logged["uid"])
+
+    def open_cfg(path):
+        instance = Config.__new__(Config)
+        Config.__init__(instance, "assets/config/version.txt", "assets/config/config.example.yaml", str(path))
+        return instance
+
+    # 1. 主桌面底层是 cloud/adb 时，分身首次开启与关闭均不继承、不回写共享完成进度；
+    #    之后回到主桌面切回 local 并复用同一份配置和账号索引开启多账号，也不得把旧 cloud/adb 进度或历史归给本地甲。
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"control_backend: {host_backend}\nweekly_divergent_timestamp: 12345\nlast_run_timestamp: 0\n",
+        encoding="utf-8",
+    )
+    config = open_cfg(cfg_path)
+    store = AccountStore(tmp_path / "accounts", role="ui", storage=tmp_path)
+    store.add("100000001", name="本地甲", server="cn")
+    store.add("100000002", name="本地乙", server="cn")
+
+    layers.set_enabled(store, config, True, logged_uid="100000001")
+    assert "weekly_divergent_timestamp" not in store.read("100000001", "state.yaml")
+    assert store.index()["inherited"] is None
+    assert store.index()["initial_import_done"] is True
+    config.set_value("last_run_timestamp", 99999)
+    assert store.read("100000001", "state.yaml")["last_run_timestamp"] == 99999
+
+    layers.set_enabled(store, config, False, logged_uid="100000001")
+    assert config.shared_value("last_run_timestamp") == 0
+    assert config.shared_value("weekly_divergent_timestamp") == 12345
+
+    monkeypatch.delenv("MARCH7TH_DESKTOP_TWIN", raising=False)
+    host_after_disable = open_cfg(cfg_path)
+    host_after_disable.set_value("control_backend", "local")
+    layers.set_enabled(store, host_after_disable, True, logged_uid="100000001")
+    assert "weekly_divergent_timestamp" not in store.read("100000001", "state.yaml")
+    assert host_after_disable.get_value("last_run_timestamp") == 99999
+    assert store.index()["inherited"] is None
+
+    # 2. 复用同一份共享配置与账号索引：主端 cloud/adb -> 分身首次启用（inherited 为空）-> 回到主端切 local -> 甲关闭多账号。
+    #    场景 A：甲未完成每日实训，手动换乙由独立 Config 写入实训时间戳，再切回甲重开多账号，不得把乙的进度带给甲。
+    b_dir = tmp_path / "twin_to_local_b_write"
+    b_dir.mkdir()
+    b_cfg_path = b_dir / "config.yaml"
+    b_cfg_path.write_text(
+        f"control_backend: {host_backend}\nweekly_divergent_timestamp: 12345\nlast_run_timestamp: 0\n",
+        encoding="utf-8",
+    )
+    b_store = AccountStore(b_dir / "accounts", role="ui", storage=b_dir)
+    b_store.add("100000001", name="本地甲", server="cn")
+    b_store.add("100000002", name="本地乙", server="cn")
+
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+    b_twin_cfg = open_cfg(b_cfg_path)
+    layers.set_enabled(b_store, b_twin_cfg, True, logged_uid="100000001")
+    assert b_store.index()["inherited"] is None
+    assert b_store.index()["initial_import_done"] is True
+
+    monkeypatch.delenv("MARCH7TH_DESKTOP_TWIN", raising=False)
+    b_host_cfg = open_cfg(b_cfg_path)
+    b_host_cfg.set_value("control_backend", "local")
+    b_host_cfg.bind_account("100000001", store=b_store)
+    layers.set_enabled(b_store, b_host_cfg, False, logged_uid="100000001")
+    assert b_store.index()["inherited"] is None
+    assert b_host_cfg.shared_value("shared_state_claim") is not None
+
+    logged["uid"] = 100000002
+    b_task_cfg = open_cfg(b_cfg_path)
+    b_task_cfg.save_timestamp("last_run_timestamp")
+    assert b_task_cfg.shared_value("shared_state_claim") is None
+    assert b_task_cfg.shared_value("last_run_timestamp") > 0
+
+    logged["uid"] = 100000001
+    layers.set_enabled(b_store, b_host_cfg, True, logged_uid="100000001")
+    assert b_host_cfg.get_value("last_run_timestamp") == 0
+    assert b_store.read("100000001", "state.yaml").get("last_run_timestamp", 0) == 0
+    assert b_store.index()["inherited"] is None
+
+    # 3. 场景 B：同一转换路径下，甲原有 weekly_divergent_timestamp=55555，单账号期间主动清零后重开多账号，必须保留 0。
+    c_dir = tmp_path / "twin_to_local_a_reset"
+    c_dir.mkdir()
+    c_cfg_path = c_dir / "config.yaml"
+    c_cfg_path.write_text(
+        f"control_backend: {host_backend}\nweekly_divergent_timestamp: 12345\nlast_run_timestamp: 0\n",
+        encoding="utf-8",
+    )
+    c_store = AccountStore(c_dir / "accounts", role="ui", storage=c_dir)
+    c_store.add("100000001", name="本地甲", server="cn")
+    c_store.add("100000002", name="本地乙", server="cn")
+
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+    c_twin_cfg = open_cfg(c_cfg_path)
+    layers.set_enabled(c_store, c_twin_cfg, True, logged_uid="100000001")
+    c_twin_cfg.set_value("weekly_divergent_timestamp", 55555)
+
+    monkeypatch.delenv("MARCH7TH_DESKTOP_TWIN", raising=False)
+    c_host_cfg = open_cfg(c_cfg_path)
+    c_host_cfg.set_value("control_backend", "local")
+    c_host_cfg.bind_account("100000001", store=c_store)
+    layers.set_enabled(c_store, c_host_cfg, False, logged_uid="100000001")
+    assert c_host_cfg.shared_value("weekly_divergent_timestamp") == 55555
+    assert c_host_cfg.shared_value("shared_state_claim") is not None
+
+    c_host_cfg.set_value("weekly_divergent_timestamp", 0)
+    assert c_host_cfg.shared_value("shared_state_claim") is not None
+    layers.set_enabled(c_store, c_host_cfg, True, logged_uid="100000001")
+    assert c_host_cfg.get_value("weekly_divergent_timestamp") == 0
+    assert c_store.read("100000001", "state.yaml")["weekly_divergent_timestamp"] == 0
+    assert c_store.index()["inherited"] is None
+
+    # 4. 兼容升级中间态：旧版已分身启用（enabled=True, inherited=None 且无 initial_import_done）时，
+    #    主端切 local 关闭多账号后同样标记首次导入结束，且不强行归属旧历史。
+    d_dir = tmp_path / "upgrade_midstate"
+    d_dir.mkdir()
+    d_cfg_path = d_dir / "config.yaml"
+    d_cfg_path.write_text("control_backend: local\nweekly_divergent_timestamp: 12345\nlast_run_timestamp: 0\n", encoding="utf-8")
+    d_store = AccountStore(d_dir / "accounts", role="ui", storage=d_dir)
+    d_store.add("100000001", name="本地甲", server="cn")
+    d_store.add("100000002", name="本地乙", server="cn")
+    raw_index = read_yaml(d_store.index_path, issue=d_store.issue)
+    raw_index.update(enabled=True, current="100000001", inherited=None)
+    raw_index.pop("initial_import_done", None)
+    write_yaml(d_store.index_path, raw_index)
+
+    d_host_cfg = open_cfg(d_cfg_path)
+    d_host_cfg.bind_account("100000001", store=d_store)
+    d_host_cfg.set_value("weekly_divergent_timestamp", 55555)
+    layers.set_enabled(d_store, d_host_cfg, False, logged_uid="100000001")
+    assert d_store.index()["initial_import_done"] is True
+    assert d_store.index()["inherited"] is None
+    d_host_cfg.set_value("weekly_divergent_timestamp", 0)
+    layers.set_enabled(d_store, d_host_cfg, True, logged_uid="100000001")
+    assert d_host_cfg.get_value("weekly_divergent_timestamp") == 0
+    assert d_store.index()["inherited"] is None
+
+    # 非布尔 initial_import_done 会被索引校验拒绝。
+    assert _valid_index({"accounts": [], "enabled": False, "initial_import_done": True}) is True
+    assert _valid_index({"accounts": [], "enabled": False, "initial_import_done": "yes"}) is False
+    assert _valid_index({"accounts": [], "enabled": False, "initial_import_done": None}) is False
+
+    # 5. 主桌面底层本身是 local 时，真正首次本地启用仍继承旧进度与历史归属；
+    #    之后显式重置为 0、单账号期间新完成/清零和换号隔离均正常。
+    local_cfg_path = tmp_path / "local_config.yaml"
+    local_cfg_path.write_text("control_backend: local\nweekly_divergent_timestamp: 12345\n", encoding="utf-8")
+    local_cfg = open_cfg(local_cfg_path)
+    local_store = AccountStore(tmp_path / "local_accounts", role="ui", storage=tmp_path)
+    local_store.add("100000001", name="本地甲", server="cn")
+    local_store.add("100000002", name="本地乙", server="cn")
+    layers.set_enabled(local_store, local_cfg, True, logged_uid="100000001")
+    assert local_cfg.get_value("weekly_divergent_timestamp") == 12345
+    assert local_store.index()["inherited"] == "100000001"
+    assert local_store.index()["initial_import_done"] is True
+    local_cfg.set_value("weekly_divergent_timestamp", 0)
+    assert local_store.read("100000001", "state.yaml")["weekly_divergent_timestamp"] == 0
+    layers.set_enabled(local_store, local_cfg, False, logged_uid="100000001")
+    assert local_cfg.shared_value("weekly_divergent_timestamp") == 0
+    layers.set_enabled(local_store, local_cfg, True, logged_uid="100000001")
+    assert local_cfg.get_value("weekly_divergent_timestamp") == 0
+
+    # 关闭多账号后在单账号期间完成的新进度和主动清零，再次开启同一账号时必须同步回来。
+    local_cfg.set_value("currencywars_timestamp", 77777)
+    layers.set_enabled(local_store, local_cfg, False, logged_uid="100000001")
+    local_cfg.set_value("last_run_timestamp", 88888)
+    local_cfg.set_value("currencywars_timestamp", 0)
+    layers.set_enabled(local_store, local_cfg, True, logged_uid="100000001")
+    assert local_cfg.get_value("last_run_timestamp") == 88888
+    assert local_cfg.get_value("currencywars_timestamp") == 0
+
+    # 关闭多账号时状态归属甲，但重新开启时登录的是乙，不得把甲的进度同步给乙。
+    layers.set_enabled(local_store, local_cfg, False, logged_uid="100000001")
+    layers.set_enabled(local_store, local_cfg, True, logged_uid="100000002")
+    assert local_cfg.get_value("last_run_timestamp") == 0
+
+
+def test_host_exit_hosting_recovers_graphics_and_syncs_accounts(main_window, tmp_path, monkeypatch):
+    import utils.temporary_graphics as temp_graphics
+    from app import main_window as mw
+    from module.accounts import layers
+    from module.accounts.store import AccountStore
+    from utils import paths
+    from utils.registry import gameaccount
+
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(mw.cfg, "_account_layer", None)
+    monkeypatch.setattr(mw.cfg, "_account_binding_blocked", False)
+    cn_exe = tmp_path / "cn" / "StarRail.exe"
+    other_exe = tmp_path / "other" / "StarRail.exe"
+    cn_exe.parent.mkdir()
+    other_exe.parent.mkdir()
+    cn_exe.write_bytes(b"")
+    other_exe.write_bytes(b"")
+
+    window = main_window()
+    store = AccountStore(role="ui")
+    window.accountModel.store = store
+    store.add("100000001", name="账号甲", server="cn")
+    store.add("100000002", name="账号乙", server="cn")
+    store.update("100000001", plan="independent")
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda p=None: 100000002 if str(p) == str(other_exe) else 100000001)
+    monkeypatch.setattr(gameaccount, "server_for_path", lambda p=None: "cn")
+    layers.set_enabled(store, mw.cfg, True, logged_uid="100000001")
+    assert window.accountModel.refresh() is True
+
+    # 后台账号操作运行中时禁止进入托管。
+    window.accountModel._working = True
+    with pytest.raises(RuntimeError):
+        window.checkDesktopTwinReady()
+    window.accountModel._working = False
+
+    recover = Mock()
+    monkeypatch.setattr(temp_graphics, "recover_temporary_graphics", recover)
+
+    window.stackedWidget.setAnimationEnabled(False)
+    window.switchTo(window.accountsInterface)
+    window.setDesktopTwinHosting(True)
+    window.accountsInterface.refresh()
+    assert not window.accountsInterface.addButton.isEnabled()
+
+    # 托管期间主桌面刷新必须走只读 observer，不清理旧键、不迁移旧文件。
+    plan_file = store.path("100000001", "plan.yaml")
+    plan_file.write_text("daily_himeko_try_enable: true\nweekly_divergent_type: normal\n", encoding="utf-8")
+    before_plan = plan_file.read_bytes()
+    window.accountModel.refresh()
+    assert plan_file.read_bytes() == before_plan
+
+    # 模拟分身在磁盘把刷新时间改为 15 点。
+    twin_store = AccountStore(role="ui")
+    twin_store.update("100000001", refresh_hour=15)
+
+    recover.reset_mock()
+    window.setDesktopTwinHosting(False)
+    recover.assert_called_once()
+    assert window.accountsInterface.addButton.isEnabled()
+    assert mw.cfg.refresh_hour == 15
+    assert mw.cfg._account_layer.row["refresh_hour"] == 15
+    window.hide()
+
+
+def test_desktop_twin_overrides_adb_touch_profile_and_disables_local_mode_card(qtbot, page_config, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from app.content.base import PageHost
+    from app.content.settings.run_mode import build
+    from module.config.platform import get_ui_profile
+
+    config = page_config("control_backend: adb\nui_profile: touch_720\nlocal_control_mode: background\n")
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+    assert config.get_value("control_backend") == "local"
+    assert config.get_value("ui_profile") == "pc_1080"
+    assert get_ui_profile(config).name == "pc_1080"
+    assert config.shared_value("ui_profile") == "touch_720"
+
+    window = QWidget()
+    qtbot.addWidget(window)
+    host = PageHost(window, window)
+    build(host)
+    assert not host.localControlModeCard.isEnabled()
+    assert not host.backgroundMouseProtectionCard.isEnabled()
+
+
+def test_recovery_logoff_recovers_temporary_graphics_and_display(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+    import utils.temporary_graphics as temp_graphics
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog._timer.stop()
+    dialog._recovery_session = SessionIdentity(3, 300)
+    dialog._logoff_until = 10 ** 9
+    recover = Mock()
+    monkeypatch.setattr(temp_graphics, "recover_temporary_graphics", recover)
+    monkeypatch.setattr(ui, "session_exists", lambda _identity: False)
+    monkeypatch.setattr(dialog, "_refresh_recovery_session", Mock())
+
+    dialog._poll_logoff(1.0)
+    recover.assert_called_once()
+    dialog.close()
+
+
+def test_desktop_twin_launcher_rejects_other_session_process(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import pywintypes
+    import utils.desktop_twin as twin
+    from module.game.launcher import LauncherController
+    import module.game.local as local
+    import tasks.game as game
+
+    launcher_exe = tmp_path / "HoYoPlay" / "launcher.exe"
+    launcher_exe.parent.mkdir()
+    launcher_exe.write_bytes(b"")
+    unrelated_launcher = tmp_path / "OtherApp" / "launcher.exe"
+    other_hyp = SimpleNamespace(pid=4321, info={"name": "HYP.exe"}, is_running=lambda: True, exe=lambda: str(tmp_path / "HoYoPlay" / "HYP.exe"))
+    other_unrelated = SimpleNamespace(pid=4322, info={"name": "launcher.exe"}, is_running=lambda: True, exe=lambda: str(unrelated_launcher))
+    exited_proc = SimpleNamespace(pid=4323, info={"name": "HYP.exe"}, is_running=lambda: True, exe=lambda: str(tmp_path / "HoYoPlay" / "HYP.exe"))
+    denied_proc = SimpleNamespace(pid=4324, info={"name": "HYP.exe"}, is_running=lambda: True, exe=lambda: str(tmp_path / "HoYoPlay" / "HYP.exe"))
+    same_proc = SimpleNamespace(pid=1234, info={"name": "HYP.exe"}, is_running=lambda: True, exe=lambda: str(tmp_path / "HoYoPlay" / "HYP.exe"))
+
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+
+    def fake_session(pid=None):
+        if pid == 4323:
+            raise pywintypes.error(87, "ProcessIdToSessionId", "参数错误。")
+        if pid == 4324:
+            raise OSError("Access denied")
+        return 1 if pid in (4321, 4322) else 2
+
+    monkeypatch.setattr("utils.windows_session.process_session_id", fake_session)
+    monkeypatch.setattr(twin, "process_session_id", fake_session)
+
+    # 无关目录下的 launcher.exe 不误拦截；扫描中途退出的 pywintypes.error(87) 安全跳过。
+    monkeypatch.setattr(twin.psutil, "process_iter", lambda attrs: [other_unrelated, exited_proc, same_proc])
+    twin.check_launcher_not_running_elsewhere("HYP", 2, executable=str(launcher_exe))
+
+    # 权限异常导致无法确认会话时按保守失败处理，不静默放行。
+    monkeypatch.setattr(twin.psutil, "process_iter", lambda attrs: [denied_proc])
+    with pytest.raises(twin.DesktopTwinError, match="无法核对"):
+        twin.check_launcher_not_running_elsewhere("HYP", 2, executable=str(launcher_exe))
+
+    # 其他会话运行 HYP.exe 时，更新任务必须抛 DesktopTwinError 而不是静默返回成功。
+    monkeypatch.setattr(twin.psutil, "process_iter", lambda attrs: [other_hyp])
+    controller = LauncherController(str(launcher_exe), "HYP", "米哈游启动器", logger=Mock())
+    with pytest.raises(twin.DesktopTwinError, match="启动器"):
+        controller.start_game_process("--game=hkrpg_cn")
+
+    sleep = Mock()
+    monkeypatch.setattr(game, "cfg", SimpleNamespace(
+        launcher_path=str(launcher_exe), launcher_process_name="HYP", launcher_title_name="米哈游启动器"))
+    monkeypatch.setattr(game.time, "sleep", sleep)
+    with pytest.raises(twin.DesktopTwinError, match="启动器"):
+        game.update_via_launcher("hkrpg_cn")
+    with pytest.raises(twin.DesktopTwinError, match="启动器"):
+        game.pre_download_via_launcher("hkrpg_cn")
+    sleep.assert_not_called()
+
+    # 终止 HYP 时不得误杀名称仅包含子串 HYP 的 HyperExample.exe。
+    killed = []
+    unrelated_hyp = SimpleNamespace(
+        pid=6001,
+        info={"pid": 6001, "name": "HyperExample.exe", "username": local.getpass.getuser()},
+        terminate=lambda: killed.append("HyperExample.exe"),
+        wait=lambda timeout=None: 0,
+    )
+    monkeypatch.setattr(local.psutil, "process_iter", lambda attrs=None: [unrelated_hyp])
+    assert local.LocalGameController.terminate_named_process("HYP") is False
+    assert killed == []
+
+
+@pytest.mark.parametrize("scene", ["same_uid_observer_role", "switched_uid"])
+def test_host_exit_hosting_binding_failure_blocks_edits_preserves_global_and_retries(
+    main_window, qtbot, tmp_path, monkeypatch, scene
+):
+    from app import main_window as mw
+    from module.accounts import layers
+    from module.accounts.store import AccountStore
+    from utils import paths
+    from utils.registry import gameaccount
+
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(mw.cfg, "_account_layer", None)
+    monkeypatch.setattr(mw.cfg, "_account_binding_blocked", False)
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _=None: 100000001)
+    monkeypatch.setattr(gameaccount, "server_for_path", lambda _=None: "cn")
+
+    window = main_window()
+    window.ACCOUNT_BINDING_RETRY_INTERVAL_MS = 30
+    store = AccountStore(role="ui")
+    window.accountModel.store = store
+    store.add("100000001", name="账号甲", server="cn")
+    store.add("100000002", name="账号乙", server="cn")
+    store.update("100000001", plan="independent")
+    store.update("100000002", plan="independent")
+    store.modify("100000001", "state.yaml", lambda s: s.update(weekly_divergent_timestamp=11111))
+    store.modify("100000002", "state.yaml", lambda s: s.update(weekly_divergent_timestamp=22222))
+    layers.set_enabled(store, mw.cfg, True, logged_uid="100000001")
+    assert window.accountModel.refresh() is True
+    # 提前构建任务页以验证托管交回失败时页面禁用状态。
+    task_page = window.taskInterface
+    assert task_page.isEnabled()
+
+    window.setDesktopTwinHosting(True)
+    # 托管期间刷新使配置层切换为 observer。
+    assert window.accountModel.refresh() is True
+    assert mw.cfg._account_layer.store.role == "observer"
+
+    target_uid = "100000001"
+    if scene == "switched_uid":
+        AccountStore(role="ui").set_current("100000002")
+        target_uid = "100000002"
+
+    fail_plan = [True]
+    original_read = AccountStore.read
+
+    def flaky_read(self, uid, name):
+        if fail_plan[0] and uid == target_uid and name == "plan.yaml":
+            raise OSError("temporary plan read failure")
+        return original_read(self, uid, name)
+
+    monkeypatch.setattr(AccountStore, "read", flaky_read)
+
+    window.setDesktopTwinHosting(False)
+
+    # 绑定未确认前：阻止账号相关编辑和任务启动，但不得吞掉无关全局配置修改。
+    assert mw.cfg._account_binding_blocked is True
+    assert window.accountModel.readonly() is True
+    assert not task_page.isEnabled()
+    assert window._account_binding_notice is not None and not window._account_binding_notice.isHidden()
+    assert window.runController._account_for("main") is None
+    assert window.runController._launch_problem("main")
+    assert window.taskModel.reset_progress("weekly_divergent_timestamp") is False
+    assert store.read("100000001", "state.yaml")["weekly_divergent_timestamp"] == 11111
+    assert store.read("100000002", "state.yaml")["weekly_divergent_timestamp"] == 22222
+
+    # 直接写入受保护的账号键应显式报错，写入无关全局键（如声音提示）应正常落盘。
+    with pytest.raises(RuntimeError, match="尚未加载完成"):
+        mw.cfg.set_value("weekly_divergent_timestamp", 0)
+    before_audio = mw.cfg.shared_value("play_audio", False)
+    mw.cfg.set_value("play_audio", not before_audio)
+    assert mw.cfg.shared_value("play_audio") == (not before_audio)
+
+    # 故障解除后 Qt 重试定时器自动恢复绑定、角色与编辑能力。
+    fail_plan[0] = False
+    qtbot.waitUntil(lambda: not window.accountModel.binding_blocked(), timeout=2000)
+
+    assert mw.cfg.bound_account == target_uid
+    assert mw.cfg._account_layer.store.role == "ui"
+    assert window.accountModel.current() == target_uid
+    assert window.accountModel.readonly() is False
+    assert task_page.isEnabled()
+    assert window.runController._account_for("main") == target_uid
+    assert window.taskModel.reset_progress("weekly_divergent_timestamp") is True
+    assert store.read(target_uid, "state.yaml")["weekly_divergent_timestamp"] == 0
+    window.hide()
+
+
+def test_single_account_switch_clear_backend_and_fallback_invalidate_shared_owner(tmp_path, monkeypatch):
+    from pathlib import Path
+    from module.accounts import layers, runtime, snapshots
+    from module.accounts.store import AccountStore
+    from module.config.config import Config
+    from utils.registry import gameaccount
+
+    def make_reg(uid):
+        return (
+            "Windows Registry Editor Version 5.00\r\n\r\n"
+            f"[HKEY_CURRENT_USER\\{gameaccount.reg_path_cn}]\r\n"
+            f'"{gameaccount.uid_key}"=dword:{int(uid):08x}\r\n'
+        ).encode("utf-8")
+
+    state = {"uid": 100000001}
+
+    def fake_import(reg_file):
+        text = Path(reg_file).read_text(encoding="utf-8")
+        state["uid"] = 100000002 if "05f5e102" in text.lower() else 100000001
+
+    def fake_delete(_path=None):
+        state["uid"] = None
+
+    monkeypatch.setattr(snapshots, "_idle", lambda: None)
+    monkeypatch.setattr(snapshots.registry, "get_reg_path", lambda _=None: gameaccount.reg_path_cn)
+    monkeypatch.setattr(snapshots.registry, "gamereg_uid", lambda _=None: state["uid"])
+    monkeypatch.setattr(snapshots.registry, "local_settings", lambda _=None: {})
+    monkeypatch.setattr(snapshots.registry, "restore_settings", lambda *_a: None)
+    monkeypatch.setattr(snapshots.registry, "gamereg_import", fake_import)
+    monkeypatch.setattr(snapshots.registry, "gamereg_delete_all", fake_delete)
+    monkeypatch.setattr(runtime, "current_login", lambda _=None: state["uid"])
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("control_backend: local\nlast_run_timestamp: 0\nweekly_divergent_timestamp: 0\n", encoding="utf-8")
+    config = Config.__new__(Config)
+    Config.__init__(config, "assets/config/version.txt", "assets/config/config.example.yaml", str(cfg_path))
+    store = AccountStore(tmp_path / "accounts", role="ui", storage=tmp_path)
+    store.add("100000001", name="甲", server="cn")
+    store.add("100000002", name="乙", server="cn")
+    for uid in ("100000001", "100000002"):
+        snap = store.path(uid, "login.reg")
+        snap.parent.mkdir(parents=True, exist_ok=True)
+        snap.write_bytes(make_reg(uid))
+
+    # 1. 甲 -> 乙 -> 甲：乙完成每日实训，不得把完成时间写给甲。
+    layers.set_enabled(store, config, True, logged_uid="100000001")
+    layers.set_enabled(store, config, False, logged_uid="100000001")
+    assert store.index()["shared_state_owner"] == "100000001"
+    assert snapshots.switch_login(store, "100000002") is True
+    assert store.index()["shared_state_owner"] is None
+    config.set_value("last_run_timestamp", 88888)
+    assert snapshots.switch_login(store, "100000001") is True
+    assert store.index()["shared_state_owner"] is None
+    layers.set_enabled(store, config, True, logged_uid="100000001")
+    assert config.get_value("last_run_timestamp") == 0
+
+    # 2. 甲 -> 乙 -> 甲：乙主动清零周常，不得清掉甲原有完成记录。
+    config.set_value("weekly_divergent_timestamp", 55555)
+    layers.set_enabled(store, config, False, logged_uid="100000001")
+    assert snapshots.switch_login(store, "100000002") is True
+    config.set_value("weekly_divergent_timestamp", 0)
+    assert snapshots.switch_login(store, "100000001") is True
+    layers.set_enabled(store, config, True, logged_uid="100000001")
+    assert config.get_value("weekly_divergent_timestamp") == 55555
+
+    # 3. 单账号期间清除登录后，共享进度归属失效。
+    layers.set_enabled(store, config, False, logged_uid="100000001")
+    snapshots.clear_login(store)
+    assert store.index()["shared_state_owner"] is None
+    config.set_value("last_run_timestamp", 77777)
+    state["uid"] = 100000001
+    layers.set_enabled(store, config, True, logged_uid="100000001")
+    assert config.get_value("last_run_timestamp") == 0
+
+    # 4. 单账号期间切到云游戏后端再切回本地，共享进度归属失效。
+    layers.set_enabled(store, config, False, logged_uid="100000001")
+    assert store.index()["shared_state_owner"] == "100000001"
+    config.set_value("control_backend", "cloud")
+    assert store.index()["shared_state_owner"] is None
+    config.set_value("last_run_timestamp", 66666)
+    config.set_value("control_backend", "local")
+    layers.set_enabled(store, config, True, logged_uid="100000001")
+    assert config.get_value("last_run_timestamp") == 0
+
+    # 5. 重新启用时未确认到甲（无登录或第三方未保存账号回退到 ids[0]），不得回写共享进度。
+    layers.set_enabled(store, config, False, logged_uid="100000001")
+    assert store.index()["shared_state_owner"] == "100000001"
+    config.set_value("last_run_timestamp", 99999)
+    state["uid"] = None
+    layers.set_enabled(store, config, True, logged_uid="300000003")
+    assert config.bound_account == "100000001"
+    assert config.get_value("last_run_timestamp") == 0
+
+    # 6. 同一 UID 未切号时，正常完成与显式清零仍同步回甲。
+    state["uid"] = 100000001
+    config.set_value("currencywars_timestamp", 44444)
+    layers.set_enabled(store, config, False, logged_uid="100000001")
+    config.set_value("last_run_timestamp", 123456)
+    config.set_value("currencywars_timestamp", 0)
+    layers.set_enabled(store, config, True, logged_uid="100000001")
+    assert config.get_value("last_run_timestamp") == 123456
+    assert config.get_value("currencywars_timestamp") == 0
+
+
+def test_manual_switch_without_snapshot_or_gui_refresh_invalidates_shared_claim(tmp_path, monkeypatch):
+    from module.accounts import layers, runtime
+    from module.accounts.store import AccountStore
+    from module.config.config import Config
+    from utils.registry import gameaccount
+
+    logged = {"uid": 100000001, "clients_error": False}
+
+    def fake_running_clients():
+        if logged["clients_error"]:
+            raise runtime.AccountError("account_mismatch", "无法核对游戏客户端")
+        return []
+
+    monkeypatch.setattr(runtime, "running_clients", fake_running_clients)
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _=None: logged["uid"])
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("control_backend: local\nlast_run_timestamp: 0\nweekly_divergent_timestamp: 0\n", encoding="utf-8")
+
+    def open_cfg():
+        instance = Config.__new__(Config)
+        Config.__init__(instance, "assets/config/version.txt", "assets/config/config.example.yaml", str(cfg_path))
+        return instance
+
+    config1 = open_cfg()
+    store = AccountStore(tmp_path / "accounts", role="ui", storage=tmp_path)
+    store.add("100000001", name="甲", server="cn")
+    store.add("100000002", name="乙", server="cn")
+
+    # 1. 甲关闭多账号后，手动换到乙，由第二个独立 Config 实例完成每日实训，再手动切回甲并重开多账号。
+    layers.set_enabled(store, config1, True, logged_uid="100000001")
+    layers.set_enabled(store, config1, False, logged_uid="100000001")
+    assert config1.shared_value("shared_state_claim") is not None
+    # 共享配置中不写明文 UID。
+    assert "100000001" not in cfg_path.read_text(encoding="utf-8")
+    index_before = store.index_path.read_bytes()
+
+    logged["uid"] = 100000002
+    config2 = open_cfg()
+    assert config2.bound_account is None
+    config2.save_timestamp("last_run_timestamp")
+    assert config2.shared_value("shared_state_claim") is None
+    # 任务侧独立配置实例不得改写 accounts.yaml。
+    assert store.index_path.read_bytes() == index_before
+
+    logged["uid"] = 100000001
+    layers.set_enabled(store, config1, True, logged_uid="100000001")
+    assert config1.get_value("last_run_timestamp") == 0
+    assert config1.shared_value("shared_state_claim") is None
+
+    # 2. 甲已有周常完成记录，手动换到乙后由第二个 Config 实例主动清零，切回甲重开不得抹掉甲原记录。
+    config1.set_value("weekly_divergent_timestamp", 55555)
+    layers.set_enabled(store, config1, False, logged_uid="100000001")
+    logged["uid"] = 100000002
+    config2 = open_cfg()
+    config2.set_value("weekly_divergent_timestamp", 0)
+    assert config2.shared_value("shared_state_claim") is None
+
+    logged["uid"] = 100000001
+    layers.set_enabled(store, config1, True, logged_uid="100000001")
+    assert config1.get_value("weekly_divergent_timestamp") == 55555
+
+    # 3. 已打开的同进程 Config 未刷新账号模型，手动换到乙后点击重置，切回甲重开同样不得抹掉甲原记录。
+    layers.set_enabled(store, config1, False, logged_uid="100000001")
+    logged["uid"] = 100000002
+    config1.set_value("weekly_divergent_timestamp", 0)
+    assert config1.shared_value("shared_state_claim") is None
+    logged["uid"] = 100000001
+    layers.set_enabled(store, config1, True, logged_uid="100000001")
+    assert config1.get_value("weekly_divergent_timestamp") == 55555
+
+    # 4. 写入进度时无法确认身份（无登录或客户端核对失败），同样立即使归属失效。
+    for unreadable in ("no_uid", "client_error"):
+        layers.set_enabled(store, config1, False, logged_uid="100000001")
+        logged["uid"] = None if unreadable == "no_uid" else 100000001
+        logged["clients_error"] = unreadable == "client_error"
+        config2 = open_cfg()
+        config2.save_timestamp("last_run_timestamp")
+        assert config2.shared_value("shared_state_claim") is None
+        logged["uid"] = 100000001
+        logged["clients_error"] = False
+        layers.set_enabled(store, config1, True, logged_uid="100000001")
+        assert config1.get_value("last_run_timestamp") == 0
+
+    # 5. 第二个独立 Config 实例切换后端到 cloud 再切回 local，同样使共享归属失效。
+    layers.set_enabled(store, config1, False, logged_uid="100000001")
+    config2 = open_cfg()
+    config2.set_value("control_backend", "cloud")
+    assert config2.shared_value("shared_state_claim") is None
+    config2.save_timestamp("last_run_timestamp")
+    config2.set_value("control_backend", "local")
+    layers.set_enabled(store, config1, True, logged_uid="100000001")
+    assert config1.get_value("last_run_timestamp") == 0
+
+    # 6. 同一账号甲通过第二个 Config 实例完成新进度和主动清零，重开多账号时正常同步并清理令牌。
+    config1.set_value("currencywars_timestamp", 44444)
+    layers.set_enabled(store, config1, False, logged_uid="100000001")
+    config2 = open_cfg()
+    config2.save_timestamp("last_run_timestamp")
+    saved_ts = config2.shared_value("last_run_timestamp")
+    assert saved_ts > 0
+    config2.set_value("currencywars_timestamp", 0)
+    assert config2.shared_value("shared_state_claim") is not None
+    layers.set_enabled(store, config1, True, logged_uid="100000001")
+    assert config1.get_value("last_run_timestamp") == saved_ts
+    assert config1.get_value("currencywars_timestamp") == 0
+    assert config1.shared_value("shared_state_claim") is None
+
+
+def test_cloud_env_override_backend_priority_for_shared_state_migration_and_claim(tmp_path, monkeypatch):
+    from module.accounts import layers, runtime
+    from module.accounts.store import AccountStore
+    from module.config.config import Config
+    from module.config.platform import pin_game_connection
+    from utils.registry import gameaccount
+
+    monkeypatch.setattr(runtime, "running_clients", lambda: [])
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _=None: 100000001)
+    monkeypatch.delenv("MARCH7TH_DESKTOP_TWIN", raising=False)
+    monkeypatch.delenv("MARCH7TH_CLOUD_GAME_ENABLE", raising=False)
+
+    def open_cfg(path):
+        instance = Config.__new__(Config)
+        Config.__init__(instance, "assets/config/version.txt", "assets/config/config.example.yaml", str(path))
+        return instance
+
+    # 1. 本地 -> 云端环境变量写入 -> 本地重开：control_backend 留空且文件为 cloud_game_enable=false。
+    #    云端环境变量实例写入清零和实训时间后，本地归属凭据必须失效，重开不得覆盖甲原有的 55555 和 0。
+    d1 = tmp_path / "local_cloud_env_write_local"
+    d1.mkdir()
+    c1_path = d1 / "config.yaml"
+    c1_path.write_text(
+        "control_backend: null\ncloud_game_enable: false\nweekly_divergent_timestamp: 55555\nlast_run_timestamp: 0\n",
+        encoding="utf-8",
+    )
+    s1 = AccountStore(d1 / "accounts", role="ui", storage=d1)
+    s1.add("100000001", name="本地甲", server="cn")
+    cfg1 = open_cfg(c1_path)
+    layers.set_enabled(s1, cfg1, True, logged_uid="100000001")
+    assert cfg1.get_value("weekly_divergent_timestamp") == 55555
+    layers.set_enabled(s1, cfg1, False, logged_uid="100000001")
+    assert cfg1.shared_value("shared_state_claim") is not None
+
+    monkeypatch.setenv("MARCH7TH_CLOUD_GAME_ENABLE", "true")
+    cloud_writer = open_cfg(c1_path)
+    cloud_writer.set_value("weekly_divergent_timestamp", 0)
+    cloud_writer.save_timestamp("last_run_timestamp")
+    assert cloud_writer.shared_value("weekly_divergent_timestamp") == 0
+    assert cloud_writer.shared_value("last_run_timestamp") > 0
+    assert cloud_writer.shared_value("shared_state_claim") is None
+
+    monkeypatch.delenv("MARCH7TH_CLOUD_GAME_ENABLE", raising=False)
+    layers.set_enabled(s1, cfg1, True, logged_uid="100000001")
+    assert cfg1.get_value("weekly_divergent_timestamp") == 55555
+    assert cfg1.get_value("last_run_timestamp") == 0
+
+    # 2. 分身首次启用：control_backend 留空、文件 cloud_game_enable=false、环境变量为 true。
+    #    主端实际是 cloud，分身首次启用不得导入共享的 12345，且 inherited 保持为空。
+    d2 = tmp_path / "twin_first_enable_with_cloud_env"
+    d2.mkdir()
+    c2_path = d2 / "config.yaml"
+    c2_path.write_text(
+        "control_backend: null\ncloud_game_enable: false\nweekly_divergent_timestamp: 12345\n",
+        encoding="utf-8",
+    )
+    s2 = AccountStore(d2 / "accounts", role="ui", storage=d2)
+    s2.add("100000001", name="本地甲", server="cn")
+    monkeypatch.setenv("MARCH7TH_CLOUD_GAME_ENABLE", "true")
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+    cfg2 = open_cfg(c2_path)
+    layers.set_enabled(s2, cfg2, True, logged_uid="100000001")
+    assert "weekly_divergent_timestamp" not in s2.read("100000001", "state.yaml")
+    assert cfg2.get_value("weekly_divergent_timestamp") == 0
+    assert s2.index()["inherited"] is None
+    assert s2.index()["initial_import_done"] is True
+    monkeypatch.delenv("MARCH7TH_DESKTOP_TWIN", raising=False)
+    monkeypatch.delenv("MARCH7TH_CLOUD_GAME_ENABLE", raising=False)
+
+    # 3. 反向对照：无分身，control_backend 留空、文件 cloud_game_enable=true、环境变量为 false。
+    #    实际运行方式为 local，首次启用应继承 12345，关闭多账号应生成归属凭据并保留单账号主动清零。
+    d3 = tmp_path / "reverse_cloud_file_local_env"
+    d3.mkdir()
+    c3_path = d3 / "config.yaml"
+    c3_path.write_text(
+        "control_backend: null\ncloud_game_enable: true\nweekly_divergent_timestamp: 12345\n",
+        encoding="utf-8",
+    )
+    s3 = AccountStore(d3 / "accounts", role="ui", storage=d3)
+    s3.add("100000001", name="本地甲", server="cn")
+    monkeypatch.setenv("MARCH7TH_CLOUD_GAME_ENABLE", "false")
+    cfg3 = open_cfg(c3_path)
+    layers.set_enabled(s3, cfg3, True, logged_uid="100000001")
+    assert cfg3.get_value("weekly_divergent_timestamp") == 12345
+    assert s3.index()["inherited"] == "100000001"
+    layers.set_enabled(s3, cfg3, False, logged_uid="100000001")
+    assert cfg3.shared_value("shared_state_claim") is not None
+    assert s3.index()["shared_state_owner"] == "100000001"
+    cfg3.set_value("weekly_divergent_timestamp", 0)
+    assert cfg3.shared_value("shared_state_claim") is not None
+    layers.set_enabled(s3, cfg3, True, logged_uid="100000001")
+    assert cfg3.get_value("weekly_divergent_timestamp") == 0
+    monkeypatch.delenv("MARCH7TH_CLOUD_GAME_ENABLE", raising=False)
+
+    # 4. 显式后端对照：control_backend=local、环境变量为 true 时，显式后端仍优先按 local 处理。
+    d4 = tmp_path / "explicit_local_overrides_cloud_env"
+    d4.mkdir()
+    c4_path = d4 / "config.yaml"
+    c4_path.write_text(
+        "control_backend: local\ncloud_game_enable: false\nweekly_divergent_timestamp: 12345\n",
+        encoding="utf-8",
+    )
+    s4 = AccountStore(d4 / "accounts", role="ui", storage=d4)
+    s4.add("100000001", name="本地甲", server="cn")
+    monkeypatch.setenv("MARCH7TH_CLOUD_GAME_ENABLE", "true")
+    cfg4 = open_cfg(c4_path)
+    layers.set_enabled(s4, cfg4, True, logged_uid="100000001")
+    assert cfg4.get_value("weekly_divergent_timestamp") == 12345
+    assert s4.index()["inherited"] == "100000001"
+    layers.set_enabled(s4, cfg4, False, logged_uid="100000001")
+    assert cfg4.shared_value("shared_state_claim") is not None
+    assert s4.index()["shared_state_owner"] == "100000001"
+    cfg4.set_value("weekly_divergent_timestamp", 0)
+    assert cfg4.shared_value("shared_state_claim") is not None
+    layers.set_enabled(s4, cfg4, True, logged_uid="100000001")
+    assert cfg4.get_value("weekly_divergent_timestamp") == 0
+    monkeypatch.delenv("MARCH7TH_CLOUD_GAME_ENABLE", raising=False)
+
+    # 5. 运行期固定为 cloud 连接的实例写入共享进度时，同样使本地归属凭据失效。
+    layers.set_enabled(s4, cfg4, False, logged_uid="100000001")
+    assert cfg4.shared_value("shared_state_claim") is not None
+    pinned_writer = open_cfg(c4_path)
+    with pin_game_connection(pinned_writer, connection=("cloud", "pc_1080")):
+        pinned_writer.save_timestamp("last_run_timestamp")
+    assert pinned_writer.shared_value("shared_state_claim") is None
+    layers.set_enabled(s4, cfg4, True, logged_uid="100000001")
+    assert cfg4.get_value("last_run_timestamp") == 0
+
+
+def test_persistent_binding_failure_honors_retry_limit_and_recovers_on_manual_retry(
+    main_window, qtbot, tmp_path, monkeypatch
+):
+    from app import main_window as mw
+    from module.accounts import layers
+    from module.accounts.store import AccountStore
+    from utils import paths
+    from utils.registry import gameaccount
+
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(mw.cfg, "_account_layer", None)
+    monkeypatch.setattr(mw.cfg, "_account_binding_blocked", False)
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _=None: 100000001)
+    monkeypatch.setattr(gameaccount, "server_for_path", lambda _=None: "cn")
+
+    window = main_window()
+    window.ACCOUNT_BINDING_RETRY_INTERVAL_MS = 20
+    store = AccountStore(role="ui")
+    window.accountModel.store = store
+    store.add("100000001", name="账号甲", server="cn")
+    store.add("100000002", name="账号乙", server="cn")
+    store.update("100000001", plan="independent")
+    store.update("100000002", plan="independent")
+    layers.set_enabled(store, mw.cfg, True, logged_uid="100000001")
+    assert window.accountModel.refresh() is True
+    task_page = window.taskInterface
+
+    window.setDesktopTwinHosting(True)
+    AccountStore(role="ui").set_current("100000002")
+
+    state = {"fail": True, "attempts": 0}
+    original_read = AccountStore.read
+
+    def flaky_read(self, uid, name):
+        if state["fail"] and uid == "100000002" and name == "plan.yaml":
+            state["attempts"] += 1
+            raise OSError("persistent plan read failure")
+        return original_read(self, uid, name)
+
+    monkeypatch.setattr(AccountStore, "read", flaky_read)
+
+    window.setDesktopTwinHosting(False)
+    qtbot.waitUntil(lambda: window._account_binding_retry_exhausted, timeout=2000)
+    assert not window._account_binding_retry_timer.isActive()
+    # 首次尝试 1 次 + 5 次自动重试 = 6 次，之后停止。
+    assert state["attempts"] == 1 + window.ACCOUNT_BINDING_RETRY_LIMIT
+    qtbot.wait(120)
+    assert state["attempts"] == 1 + window.ACCOUNT_BINDING_RETRY_LIMIT
+    assert not task_page.isEnabled()
+
+    # 手动重试成功：恢复目标账号与 ui 写权限，且下一次独立故障重新获得完整预算。
+    state["fail"] = False
+    window._retryAccountBinding(manual=True)
+    assert not window.accountModel.binding_blocked()
+    assert mw.cfg.bound_account == "100000002"
+    assert mw.cfg._account_layer.store.role == "ui"
+    assert task_page.isEnabled()
+
+    window.setDesktopTwinHosting(True)
+    state["fail"] = True
+    state["attempts"] = 0
+    window.setDesktopTwinHosting(False)
+    qtbot.waitUntil(lambda: window._account_binding_retry_exhausted, timeout=2000)
+    assert state["attempts"] == 1 + window.ACCOUNT_BINDING_RETRY_LIMIT
+    window.hide()
+
+
+def test_startup_binding_failure_shows_notice_retries_and_recovers_task_page(
+    main_window, qtbot, tmp_path, monkeypatch
+):
+    from app import main_window as mw
+    from module.accounts import layers
+    from module.accounts.store import AccountStore
+    from utils import paths
+    from utils.registry import gameaccount
+
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(mw.cfg, "_account_layer", None)
+    monkeypatch.setattr(mw.cfg, "_account_binding_blocked", False)
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _=None: 100000001)
+    monkeypatch.setattr(gameaccount, "server_for_path", lambda _=None: "cn")
+    store = AccountStore(role="ui")
+    store.add("100000001", name="账号甲", server="cn")
+    store.update("100000001", plan="independent")
+    layers.set_enabled(store, mw.cfg, True, logged_uid="100000001")
+
+    fail_plan = [True]
+    original_read = AccountStore.read
+
+    def flaky_read(self, uid, name):
+        if fail_plan[0] and uid == "100000001" and name == "plan.yaml":
+            raise OSError("startup plan read failure")
+        return original_read(self, uid, name)
+
+    monkeypatch.setattr(AccountStore, "read", flaky_read)
+
+    window = main_window()
+    # 构造期间读取失败：不依赖后续用户操作，主窗口立即显示告警条、禁用任务页并启动自动重试。
+    assert window.accountModel.binding_blocked() is True
+    assert window._account_binding_notice is not None and not window._account_binding_notice.isHidden()
+    assert window._account_binding_retry_timer.isActive() is True
+    task_page = window.taskInterface
+    assert not task_page.isEnabled()
+
+    # 读取恢复后，仅靠已启动的自动重试定时器即自动解除阻塞并启用任务页。
+    fail_plan[0] = False
+    qtbot.waitUntil(lambda: not window.accountModel.binding_blocked(), timeout=3000)
+    assert window._account_binding_notice.isHidden()
+    assert task_page.isEnabled()
+    assert mw.cfg.bound_account == "100000001"
+    assert mw.cfg._account_layer.store.role == "ui"
+    window.hide()
+
+
+def test_start_game_button_stays_locked_across_refresh_duplicate_click_and_blocked_finish(
+    main_window, tmp_path, monkeypatch
+):
+    from PySide6.QtCore import QObject, Signal
+    from app import main_window as mw
+    from app.tools.game_starter import GameStartStatus
+    from utils import paths
+    import tasks.game.starrailcontroller as src
+
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(mw.cfg, "_account_layer", None)
+    monkeypatch.setattr(mw.cfg, "_account_binding_blocked", False)
+    monkeypatch.setattr(mw, "show_notice", Mock())
+    fake_game = Mock(is_game_running=Mock(return_value=False), game_path=str(tmp_path / "StarRail.exe"))
+    monkeypatch.setattr(mw, "get_game_controller", lambda: fake_game)
+
+    class FakeStarRail:
+        def __init__(self, cfg, logger):
+            self.game_path = cfg.game_path
+
+        def change_auto_battle(self, status, *, uid=None):
+            pass
+
+    monkeypatch.setattr(src, "StarRailController", FakeStarRail)
+
+    threads = []
+
+    class FakeLaunchThread(QObject):
+        finished = Signal()
+        finished_signal = Signal(object)
+
+        def __init__(self, game, config):
+            super().__init__()
+            self._running = False
+            self.error_msg = ""
+            self.local_path_missing = False
+            threads.append(self)
+
+        def isRunning(self):
+            return self._running
+
+        def start(self):
+            self._running = True
+
+        def complete(self, status=GameStartStatus.SUCCESS):
+            self.finished_signal.emit(status)
+
+        def finish_thread(self):
+            self._running = False
+            self.finished.emit()
+
+    monkeypatch.setattr(mw, "GameLaunchThread", FakeLaunchThread)
+
+    window = main_window()
+    start_btn = window.navigationInterface.widget("startGameButton")
+    assert start_btn.isEnabled()
+
+    # 1. 启动期间刷新账号模型不得提前解锁按钮，重复点击也不得创建第二个线程。
+    window.startGame()
+    assert len(threads) == 1
+    assert not start_btn.isEnabled()
+    window.accountModel.refresh()
+    assert not start_btn.isEnabled()
+    window.startGame()
+    assert len(threads) == 1
+
+    # 2. 结果回调到达但线程仍在运行时，按钮保持禁用。
+    threads[0].complete(GameStartStatus.SUCCESS)
+    assert not start_btn.isEnabled()
+
+    # 3. 线程结束时恰好账号绑定处于阻塞状态，按钮仍须保持禁用，解除阻塞后才恢复。
+    mw.cfg._account_binding_blocked = True
+    threads[0].finish_thread()
+    assert not start_btn.isEnabled()
+
+    mw.cfg._account_binding_blocked = False
+    window.accountModel.changed.emit()
+    assert start_btn.isEnabled()
+    window.hide()

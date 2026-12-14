@@ -1,11 +1,13 @@
 """设置作用域和单个账号的内存视图。配置读热路径只查合并好的字典。"""
 
 import copy
+import hashlib
+import hmac
 import math
-import os
+import secrets
 import sys
 
-from module.connection_values import configured_backend
+from module.connection_values import configured_backend, resolve_effective_backend
 from module.instance_limits import normalize_renamed_instance_value
 from module.settings_registry import SETTINGS, Scope
 from utils.registry.gameaccount import server_for_path
@@ -29,7 +31,7 @@ _EXTRA = {
         "scheduled_run_enable autoplot_phone_detect_enable window_x adb_service_jar autoplot_enable "
         "window_height auto_update browser_dump_cookies_enable log_retention_days autoplot_hero_chronicle_enable "
         "window_width window_sidebar_width evernight_unlocked evernight_theme_button_used scheduled_on_conflict game_title_name fight_path "
-        "game_process_name universe_path unknowable_debug"
+        "game_process_name universe_path unknowable_debug shared_state_claim"
     ),
 }
 for scope, names in _EXTRA.items():
@@ -43,7 +45,6 @@ def supported(config, index, *, switching=True):
         and configured_backend(config) == "local"
         and index["enabled"]
         and index["accounts"]
-        and (not switching or not os.getenv("MARCH7TH_DESKTOP_TWIN"))
     )
 
 
@@ -75,21 +76,105 @@ def bind_desktop(config, store):
     index = store.index()
     if not supported(config, index, switching=False):
         return
-    uid = index["current"]
-    if os.getenv("MARCH7TH_DESKTOP_TWIN"):
-        from .runtime import current_login
+    config.bind_account(index["current"], store=store)
 
-        logged = str(current_login(config.shared_value("game_path")))
-        uid = next((row["uid"] for row in index["accounts"] if row["uid"] == logged), None)
-    config.bind_account(uid, store=store)
+
+def _shared_backend(config):
+    """返回主端实际生效的运行方式：排除桌面分身临时覆盖，保留显式后端与旧开关环境变量优先级。"""
+    if hasattr(config, "shared_value"):
+        return resolve_effective_backend(
+            config.shared_value("control_backend"),
+            config.shared_value("cloud_game_enable", False),
+            include_desktop_twin=False,
+        )
+    return configured_backend(config)
+
+
+def _apply_account_state(destination, source, *, defaults=None):
+    """按最新所属状态同步，保留显式重置为 0 的结果。"""
+    keys = STATE_KEYS if defaults is not None else (STATE_KEYS & set(source))
+    for key in keys:
+        value = source[key] if key in source else defaults.get(key)
+        if key == "already_used_codes":
+            if defaults is not None:
+                destination[key] = copy.deepcopy(value or [])
+            else:
+                destination[key] = list(dict.fromkeys((destination.get(key) or []) + (value or [])))
+            continue
+        destination[key] = copy.deepcopy(value)
+        if key.endswith("_timestamp") and _timestamp(value) == 0:
+            count = key.removesuffix("_timestamp") + "_count"
+            if count in STATE_KEYS and count not in source:
+                destination[count] = 0
+
+
+def _claim_digest(nonce, uid):
+    return hashlib.sha256(f"{nonce}:{uid}".encode("utf-8")).hexdigest()[:32]
+
+
+def make_shared_state_claim(uid, server):
+    """生成不含明文 UID 的单账号共享进度归属令牌，写入共享配置与账号索引两端。"""
+    if not uid or server not in ("cn", "global"):
+        return None
+    nonce = secrets.token_hex(8)
+    return f"{nonce}:{server}:{_claim_digest(nonce, str(uid))}"
+
+
+def parse_shared_state_claim(claim):
+    if not isinstance(claim, str):
+        return None
+    parts = claim.split(":")
+    if len(parts) != 3:
+        return None
+    nonce, server, digest = parts
+    if not nonce or server not in ("cn", "global") or len(digest) != 32:
+        return None
+    return nonce, server, digest
+
+
+def claim_matches(claim, uid, *, game_path=""):
+    parsed = parse_shared_state_claim(claim)
+    if parsed is None or uid is None:
+        return False
+    nonce, server, digest = parsed
+    if not hmac.compare_digest(_claim_digest(nonce, str(uid)), digest):
+        return False
+    if game_path:
+        path_server = server_for_path(game_path)
+        if path_server is not None and path_server != server:
+            return False
+    return True
+
+
+def verify_shared_state_claim(claim, game_path=""):
+    """在单账号共享进度写入时核实当前登录身份，不符或无法确认时返回 False。"""
+    if sys.platform != "win32" or parse_shared_state_claim(claim) is None:
+        return False
+    from . import runtime
+
+    try:
+        if runtime.current_login is runtime._DEFAULT_CURRENT_LOGIN:
+            logged_uid = runtime.current_login(game_path, strict=True)
+        else:
+            try:
+                logged_uid = runtime.current_login(game_path, strict=True)
+            except TypeError:
+                logged_uid = runtime.current_login(game_path)
+    except Exception:
+        return False
+    if logged_uid is None:
+        return False
+    return claim_matches(claim, str(logged_uid), game_path=game_path)
 
 
 def set_enabled(store, config, enabled, *, logged_uid=None):
     from .runtime import current_login
 
+    config._load_config(save=False)
     if logged_uid is None and sys.platform == "win32" and configured_backend(config) == "local":
         logged_uid = current_login(config.shared_value("game_path"))
-    config._load_config(save=False)
+    config._account_store_ref = store
+    migrate_shared = _shared_backend(config) == "local"
 
     def change(index):
         ids = [a["uid"] for a in index["accounts"]]
@@ -99,22 +184,53 @@ def set_enabled(store, config, enabled, *, logged_uid=None):
             not ids
             or sys.platform != "win32"
             or configured_backend(config) != "local"
-            or os.getenv("MARCH7TH_DESKTOP_TWIN")
         ):
-            raise ValueError("多账号需要在 Windows 主桌面使用「本地客户端」运行方式，并至少添加一个账号")
-        uid = str(logged_uid) if str(logged_uid) in ids else (ids[0] if enabled else index["current"])
-        if uid:
+            raise ValueError("多账号需要在 Windows 上使用「本地客户端」运行方式，并至少添加一个账号")
+        confirmed_uid = str(logged_uid) if logged_uid is not None and str(logged_uid) in ids else None
+        uid = confirmed_uid or (ids[0] if enabled else index["current"])
+        initial_import_done = bool(
+            index.get("initial_import_done")
+            or index.get("inherited")
+            or index.get("shared_state_owner") is not None
+            or index.get("shared_state_claim") is not None
+        )
+        if uid and migrate_shared:
             path = store.path(uid, "state.yaml")
             state = read_yaml(path, repair=True, issue=store.issue, writing=True)
             if enabled:
-                merge_state(state, config.config)
-                write_yaml(path, state)
-                index["inherited"] = index.get("inherited") or uid
+                config_claim = config.shared_value("shared_state_claim")
+                index_claim = index.get("shared_state_claim")
+                if not initial_import_done:
+                    merge_state(state, config.config)
+                    write_yaml(path, state)
+                    index["inherited"] = uid
+                elif (
+                    confirmed_uid is not None
+                    and index.get("shared_state_owner") == confirmed_uid
+                    and isinstance(config_claim, str)
+                    and config_claim == index_claim
+                    and claim_matches(config_claim, confirmed_uid, game_path=config.shared_value("game_path", ""))
+                ):
+                    _apply_account_state(state, config.config)
+                    write_yaml(path, state)
+                if config_claim is not None:
+                    config._write_shared_values({"shared_state_claim": None})
+                index["shared_state_owner"] = None
+                index["shared_state_claim"] = None
             else:
+                row = next((a for a in index["accounts"] if a["uid"] == uid), None)
+                claim = make_shared_state_claim(confirmed_uid, row["server"]) if confirmed_uid and row else None
                 merged = {k: copy.deepcopy(v) for k, v in config.config.items() if k in STATE_KEYS}
-                merge_state(merged, state)
+                defaults = getattr(config, "_account_defaults", None)
+                _apply_account_state(merged, state, defaults=defaults)
+                merged["shared_state_claim"] = claim
                 config._write_shared_values(merged)
-        index.update(enabled=bool(enabled), current=uid)
+                index["shared_state_owner"] = confirmed_uid
+                index["shared_state_claim"] = claim
+        else:
+            index["shared_state_owner"] = None
+            index["shared_state_claim"] = None
+        index.update(enabled=bool(enabled), current=uid, initial_import_done=True)
 
     result = store.edit_index(change)
     config.bind_account(result["current"] if result["enabled"] else None, store=store)

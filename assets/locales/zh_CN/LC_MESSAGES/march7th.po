@@ -14323,3 +14323,19 @@ msgstr "本周期已完成"
 #: module/docs/catalog.py:31
 msgid "PlayCover（macOS）"
 msgstr "PlayCover（macOS）"
+
+#: app/main_window.py:518
+msgid "这是运行在桌面分身中的小助手。分身内固定使用本地客户端与前台模式，也不执行任务完成后的关机等操作"
+msgstr "这是运行在桌面分身中的小助手。分身内固定使用本地客户端与前台模式，也不执行任务完成后的关机等操作"
+
+#: app/content/account_model.py:355
+msgid "账号设置已保存，但读取最新账号配置失败，请稍后重试"
+msgstr "账号设置已保存，但读取最新账号配置失败，请稍后重试"
+
+#: app/main_window.py:1303
+msgid "账号配置同步失败"
+msgstr "账号配置同步失败"
+
+#: app/content/account_model.py:372
+msgid "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
+msgstr "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
