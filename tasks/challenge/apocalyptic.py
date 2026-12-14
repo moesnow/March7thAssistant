@@ -219,6 +219,7 @@ class Apocalyptic(BaseChallenge):
             if status:
                 auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8, max_retries=10, crop=(1280.0 / 1920, 115.0 / 1080, 215.0 / 1920, 59.0 / 1080))
                 time.sleep(0.5)
+                self.character_list.begin(self.team1, self.team2)
                 if not self.select_characters(self.team1, "team1"):
                     return False
                 if not self.select_characters(self.team2, "team2"):

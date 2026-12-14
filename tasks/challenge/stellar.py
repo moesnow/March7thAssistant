@@ -254,7 +254,9 @@ class StellarChallenge:
             if not self._click_ratio(1587 / 1920, 66 / 1080):
                 raise RuntimeError("清空星启编队失败")
         time.sleep(0.5)
-        for number, team in enumerate((self.challenge.team1, self.challenge.team2, self.team3), 1):
+        teams = (self.challenge.team1, self.challenge.team2, self.team3)
+        self.challenge.character_list.begin(*teams)
+        for number, team in enumerate(teams, 1):
             log.info(f"配置星启节点{number}队伍")
             self._click_node_control(number)
             if not auto.find_element("角色列表", "text", max_retries=5,

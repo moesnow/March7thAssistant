@@ -484,49 +484,24 @@ def test_regular_start_confirms_updated_team_before_go_to_challenge(apocalyptic,
 
 @pytest.mark.parametrize('team_name,node', [('team1', '节点一'), ('team2', '节点二')])
 def test_regular_character_search_scrolls_left_list_and_refreshes_after_scroll(apocalyptic, monkeypatch, team_name, node):
-    from PIL import Image
+    from tests.test_tasks.test_challenge_character_list import Roster
     from tasks.base import list_drag
 
     auto = apocalyptic.run.__func__.__globals__['auto']
     base_class = apocalyptic.__class__.__mro__[1]
-    monkeypatch.setitem(base_class.select_characters.__globals__, 'time', SimpleNamespace(sleep=Mock()))
+    clock = SimpleNamespace(sleep=Mock())
+    monkeypatch.setitem(base_class.select_characters.__globals__, 'time', clock)
+    monkeypatch.setitem(apocalyptic.character_list.select.__func__.__globals__, 'time', clock)
+    monkeypatch.setattr(list_drag, 'time', clock)
+    roster = Roster()
+    apocalyptic.character_list.auto = roster
     apocalyptic.find_node = Mock(return_value=(800, 200))
-    monkeypatch.setattr(list_drag, 'time', SimpleNamespace(sleep=Mock()))
-    state = {'scrolled': False, 'selected': False, 'fresh': False}
-    list_crop = (30 / 1920, 115 / 1080, 530 / 1920, 810 / 1080)
-
-    def click(target, *args, **kwargs):
-        if target.endswith('/CastoriceGossamerFlutter.png'):
-            assert kwargs.get('crop') == list_crop
-            assert kwargs.get('take_screenshot') is True
-            if state['scrolled']:
-                assert state['fresh']
-            state['selected'] = state['scrolled']
-            return state['selected']
-        return True
-
-    def capture(crop):
-        assert crop == list_crop
-        state['fresh'] = True
-        auto.screenshot = Image.new('RGB', (53, 81))
-        return auto.screenshot, crop, 1
-
-    def drag(start, end, duration):
-        assert start[0] == end[0] == 430 / 1920
-        assert all(list_crop[1] < point[1] < list_crop[1] + list_crop[3] for point in (start, end))
-        state.update(scrolled=end[1] < start[1], fresh=False)
-        return True
-
-    auto.click_element.side_effect = click
-    auto.take_screenshot.side_effect = capture
-    auto.drag_mouse.side_effect = drag
+    auto.click_element.side_effect = None
+    auto.click_element.return_value = True
     assert apocalyptic.select_characters([['CastoriceGossamerFlutter', 0]], team_name)
     apocalyptic.find_node.assert_called_once_with(node)
-    assert state['selected']
-    assert auto.drag_mouse.call_args_list == [
-        call((430 / 1920, 840 / 1080), (430 / 1920, 350 / 1080), 1.0),
-        call((430 / 1920, 350 / 1080), (430 / 1920, 840 / 1080), 1.0),
-    ]
+    assert roster.selected == ['CastoriceGossamerFlutter']
+    assert roster.drags[0] < 0 and roster.drags[-1] > 0
 
 
 def test_missing_regular_team_node_does_not_click_or_scroll(apocalyptic):
