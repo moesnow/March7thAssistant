@@ -135,7 +135,8 @@ def test_confirmed_quit_stops_pending_startup_checks(exit_window, monkeypatch, q
     update, announcement = Mock(), Mock()
     monkeypatch.setattr(module, "checkUpdate", update)
     monkeypatch.setattr(module, "checkAnnouncement", announcement)
-    monkeypatch.setattr(module.QApplication, "quit", Mock())
+    app_exit = Mock()
+    monkeypatch.setattr(module.QApplication, "exit", app_exit)
     # 退出被分身窗口否决时，已有启动检查仍可正常运行。
     twin = Mock()
     twin.closeDesktopTwin.side_effect = [False, True]
@@ -145,10 +146,12 @@ def test_confirmed_quit_stops_pending_startup_checks(exit_window, monkeypatch, q
     exit_window._do_quit()
     assert exit_window._startup_checks_timer.isActive()
     assert not exit_window._quitting
+    app_exit.assert_not_called()
 
     exit_window._do_quit()
     qapp.processEvents()
     assert exit_window._quitting
+    app_exit.assert_called_once_with(0)
     assert not exit_window._startup_checks_timer.isActive()
     exit_window._scheduleStartupChecks(0)
     exit_window._runStartupChecks()
