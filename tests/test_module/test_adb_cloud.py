@@ -675,3 +675,38 @@ def test_persistent_abnormal_cloud_lobby_fails_with_cloud_time_unreadable(cloud_
     assert error.value.code == "cloud_time_unreadable"
     assert run.session.taps == []
     assert [cmd for cmd, _ in run.session.requests].count("stop_app") == 1
+
+
+def test_exit_confirm_dialog_is_dismissed_by_continue_button():
+    rows = [adb_cloud._Text("是否确认退出游戏", 554, 334, 725, 359),
+            adb_cloud._Text("继续游戏", 453, 391, 542, 416),
+            adb_cloud._Text("退出游戏", 647, 391, 736, 416)]
+    stay = adb_cloud.exit_confirm_continue_point(rows)
+    assert stay is not None and stay.text == "继续游戏"
+    assert abs(stay.point[0] - 497.5) < 1 and abs(stay.point[1] - 403.5) < 1
+
+
+def test_exit_confirm_dialog_requires_the_leave_button_beside_it():
+    # 只有标题和「继续游戏」、没有右边的「退出游戏」，不当成退出确认弹窗。
+    rows = [adb_cloud._Text("确认退出游戏", 554, 334, 725, 359),
+            adb_cloud._Text("继续游戏", 453, 391, 542, 416)]
+    assert adb_cloud.exit_confirm_continue_point(rows) is None
+    # 「取消」和标题离得太远，也不算同一个面板。
+    rows = [adb_cloud._Text("确认退出游戏", 554, 100, 725, 125),
+            adb_cloud._Text("取消", 453, 600, 542, 625),
+            adb_cloud._Text("确定", 647, 600, 736, 625)]
+    assert adb_cloud.exit_confirm_continue_point(rows) is None
+
+
+def test_exit_confirm_dialog_is_dismissed_during_cloud_startup(cloud_run):
+    run = cloud_run
+    run.session.add_scene("exit_dialog", exit_dialog())
+    run.session.next_scene["exit_dialog"] = "lobby"
+    run.session.scene = "exit_dialog"
+
+    run.run()
+
+    # 点的是左边的「继续游戏」，然后照常从大厅走到游戏主界面，不会被弹窗卡住。
+    first = run.session.taps[0]
+    assert first[0] == "exit_dialog" and first[2] < 600
+    assert run.session.scene == "main"

@@ -103,6 +103,107 @@ def raise_if_cloud_floating_ball(config, auto_instance, *, logger=None, take_scr
     raise error
 
 
+# 云 App 的退出确认弹窗：标题几种写法都见过，按钮固定是「继续游戏」和「退出游戏」。
+_EXIT_CONFIRM_TITLES = ("确认退出游戏", "是否确认退出游戏", "是否退出游戏")
+_EXIT_CONFIRM_STAY = ("继续游戏", "取消")
+_EXIT_CONFIRM_LEAVE = ("退出游戏", "确定", "确认")
+
+
+def exit_confirm_continue_point(rows):
+    """整屏 OCR 里若出现退出确认弹窗，返回「继续游戏」这一行；没有则返回 None。
+
+    三块文字必须同属一个面板：标题在上、左边是留下的按钮、右边是退出的按钮。
+    留下的按钮认「继续游戏」和「取消」两种写法，但旁边必须同时有「退出游戏」，
+    免得把别的弹窗的左按钮当成继续游戏点掉。
+    """
+    for title in rows:
+        if title.text not in _EXIT_CONFIRM_TITLES:
+            continue
+        for stay in rows:
+            if stay.text not in _EXIT_CONFIRM_STAY:
+                continue
+            if not (0 <= stay.top - title.top <= 220 and abs(stay.point[0] - title.point[0]) <= 320):
+                continue
+            if not any(leave.text in _EXIT_CONFIRM_LEAVE
+                       and abs(leave.point[1] - stay.point[1]) <= 40
+                       and leave.point[0] - stay.point[0] > 0
+                       and abs(leave.point[0] - stay.point[0]) <= 500
+                       for leave in rows):
+                continue
+            return stay
+    return None
+
+
+def dismiss_exit_confirm(frame, inputs, *, logger=None):
+    """任何阶段兜底：画面里有退出确认弹窗就点「继续游戏」，避免任务卡在这个弹窗上。"""
+    if frame is None or inputs is None:
+        return False
+    try:
+        rows = _read_text(frame)
+    except RunStopRequested:
+        raise
+    except Exception as error:
+        log.debug(f"ADB 云 App 退出确认检测识别失败：{error}")
+        return False
+    point = exit_confirm_continue_point(rows)
+    if point is None:
+        return False
+    try:
+        delivered = inputs.mouse_click(*point.point)
+    except RunStopRequested:
+        raise
+    except Exception as error:
+        log.debug(f"ADB 云 App 退出确认弹窗点按失败：{error}")
+        return False
+    if not delivered:
+        log.debug("ADB 云 App 退出确认弹窗的点按没有送达")
+        return False
+    (logger or log).info("检测到云 App 的退出确认弹窗，已点「继续游戏」继续任务")
+    return True
+
+
+def dismiss_exit_confirm_on_screen(config, auto_instance, *, logger=None, take_screenshot=False):
+    """任务阶段兜底：拿当前整屏画面看一眼，有退出确认弹窗就点继续游戏。
+
+    画面不是整屏或还没有画面时可以补一次截图；取帧失败一律当没看到，不影响主流程。
+    """
+    if not is_adb_cloud_mode(config) or auto_instance is None:
+        return False
+    pause_ctl.check_stop()
+    resolution = get_ui_profile(config).resolution
+    frame = getattr(auto_instance, "screenshot", None)
+    need_capture = take_screenshot or frame is None or getattr(frame, "size", None) != resolution
+    if need_capture:
+        deadline = input_deadline.get()
+        if deadline is None or time.monotonic() < deadline:
+            try:
+                captured = auto_instance.take_screenshot()
+            except RunStopRequested:
+                raise
+            except AdbError as error:
+                if not error.frame_only and error.code not in _TRANSIENT_FRAME_ERRORS:
+                    raise
+                log.debug(f"ADB 云退出确认检测取帧失败：{error}")
+                captured = False
+            except Exception as error:
+                log.debug(f"ADB 云退出确认检测取帧失败：{error}")
+                captured = False
+            if captured:
+                frame = getattr(auto_instance, "screenshot", None)
+    if frame is None or getattr(frame, "size", None) != resolution:
+        return False
+    inputs = getattr(auto_instance, "input_handler", None)
+    if inputs is None or not callable(getattr(inputs, "mouse_click", None)):
+        return False
+    try:
+        return dismiss_exit_confirm(frame, inputs, logger=logger)
+    except RunStopRequested:
+        raise
+    except Exception as error:
+        log.debug(f"ADB 云退出确认检测失败：{error}")
+        return False
+
+
 @dataclass(frozen=True)
 class _Text:
     text: str
@@ -179,11 +280,13 @@ def _is_abnormal_lobby_layout(rows, text):
 
 
 class CloudAppStartup:
-    def __init__(self, config, timeout, deadline, notify=None, rebuild_lobby=None):
+    def __init__(self, config, timeout, deadline, notify=None, rebuild_lobby=None, controller=None):
         self.config = config
         # notify(state, progress)：大厅、排队、进入游戏时通知控制器，安卓 App 首页据此显示进度。
         self.notify = notify
         self.rebuild_lobby = rebuild_lobby
+        # controller：偶尔要按返回键或查串流状态，触摸输入层没有这些接口。
+        self.controller = controller
         self.timeout = timeout
         self.deadline = deadline
         self.queue_deadline = None
@@ -275,6 +378,18 @@ class CloudAppStartup:
         if time.monotonic() >= self.deadline:
             return True
         text = "\n".join(row.text for row in rows)
+
+        # 退出确认弹窗不属于启动流程的任何一页。万一它压在大厅或队列上，先点「继续游戏」再说，
+        # 否则后面的倒计时、排队判断全被挡住，最后只能超时。
+        stay = exit_confirm_continue_point(rows)
+        if stay is not None:
+            try:
+                inputs.mouse_click(*stay.point)
+            except RunStopRequested:
+                raise
+            except Exception as error:
+                log.debug(f"ADB 云 App 退出确认弹窗点按失败：{error}")
+            return True
 
         if any(word in text for word in ("账号密码", "短信验证码", "安全验证")):
             raise AdbError("manual_action_required", tr("云 App 需要登录或安全验证，本次任务已中断，请先在设备上完成登录"),
