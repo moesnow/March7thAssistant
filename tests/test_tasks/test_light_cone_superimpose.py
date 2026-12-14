@@ -20,12 +20,21 @@ def bag(monkeypatch):
     auto.find_element.side_effect = lambda _path, kind, *args, **kwargs: [] if kind == "image_with_multiple_targets" else None
     scroll = Mock(return_value=True)
     log = Mock()
+    screen = Mock()
+    save_error_screenshot = Mock()
     monkeypatch.setattr(synthesis, "auto", auto)
-    monkeypatch.setattr(synthesis, "screen", Mock())
+    monkeypatch.setattr(synthesis, "screen", screen)
     monkeypatch.setattr(synthesis, "time", SimpleNamespace(sleep=Mock()))
     monkeypatch.setattr(synthesis, "drag_list", scroll)
     monkeypatch.setattr(synthesis, "log", log)
-    return SimpleNamespace(auto=auto, scroll=scroll, log=log)
+    monkeypatch.setattr(synthesis, "save_error_screenshot", save_error_screenshot)
+    return SimpleNamespace(
+        auto=auto,
+        scroll=scroll,
+        log=log,
+        screen=screen,
+        save_error_screenshot=save_error_screenshot,
+    )
 
 
 def show_one_cone(bag, *, missing=None):
@@ -54,7 +63,7 @@ def test_scanning_the_bag_without_candidates_completes_successfully(bag):
     assert bag.scroll.call_count == 5
 
 
-@pytest.mark.parametrize("missing", [None, "auto_superimpose.png", "superimpose.png", "close.png"])
+@pytest.mark.parametrize("missing", [None, "auto_superimpose.png", "superimpose.png"])
 def test_finishing_the_scan_succeeds_with_or_without_a_superimpose_result(bag, missing):
     show_one_cone(bag, missing=missing)
 
@@ -64,6 +73,14 @@ def test_finishing_the_scan_succeeds_with_or_without_a_superimpose_result(bag, m
     assert ("3星光锥叠加完成，继续查找" in messages) is (missing is None)
     assert bag.scroll.call_count == (5 if missing is None else 6)
     bag.log.error.assert_not_called()
+
+
+def test_unconfirmed_superimpose_receipt_returns_failure(bag):
+    show_one_cone(bag, missing="close.png")
+
+    assert synthesis.Synthesis.lc3star_superimpose() is False
+    bag.auto.press_key.assert_called_once_with("esc", wait_time=3)
+    assert "叠影结果未确认" in bag.log.error.call_args.args[0]
 
 
 def test_a_failed_click_on_the_known_superimpose_button_returns_failure(bag):
@@ -119,3 +136,95 @@ def test_ocr_fallback_completes_superimpose_when_image_templates_miss(bag):
     assert synthesis.Synthesis.lc3star_superimpose() is True
     messages = [entry.args[0] for entry in bag.log.info.call_args_list]
     assert "3星光锥叠加完成，继续查找" in messages
+
+
+def test_right_panel_four_or_five_star_skips_candidate(bag):
+    candidates = iter([[CONE]])
+
+    def find(path, kind, *args, **kwargs):
+        name = path.rsplit("/", 1)[-1]
+        if kind == "image_with_multiple_targets":
+            return next(candidates, []) if name == "four.png" else []
+        if name == "three_rarity.png":
+            return CONE
+        if name == "four_rarity.png" and kwargs.get("crop") == synthesis.Synthesis.LC3_DETAIL_RARITY_CROP:
+            return ((1400, 340), (1440, 380))
+        return None
+
+    bag.auto.find_element.side_effect = find
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    clicked = [c.args[0] for c in bag.auto.click_element.call_args_list]
+    assert all("detail.png" not in str(target) for target in clicked)
+
+
+def test_same_screen_second_cone_is_superimposed_when_first_has_no_material(bag):
+    cone_a = ((200, 300), (240, 340))
+    cone_b = ((400, 300), (440, 340))
+    selected = {"cone": None}
+    done = {"b": False}
+
+    def click_pos(pos):
+        if pos in (cone_a, cone_b):
+            selected["cone"] = pos
+        return True
+
+    def find(path, kind, *args, **kwargs):
+        name = path.rsplit("/", 1)[-1]
+        if kind == "image_with_multiple_targets":
+            if name != "one.png":
+                return []
+            return [cone_a] if done["b"] else [cone_a, cone_b]
+        if name == "three_rarity.png":
+            return CONE
+        if selected["cone"] == cone_b:
+            if name == "auto_superimpose.png":
+                return AUTO_PLACE
+            if name == "superimpose.png":
+                return APPLY
+            if name == "close.png":
+                done["b"] = True
+                return RECEIPT
+        return None
+
+    bag.auto.click_element_with_pos.side_effect = click_pos
+    bag.auto.find_element.side_effect = find
+
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    assert done["b"] is True
+    messages = [entry.args[0] for entry in bag.log.info.call_args_list]
+    assert "3星光锥叠加完成，继续查找" in messages
+
+
+def test_fatal_game_error_propagates_without_returning_true_or_navigating_main(bag):
+    from tasks.base.task_steps import GameRecoveryError
+
+    bag.auto.click_element.side_effect = GameRecoveryError("window lost")
+
+    with pytest.raises(GameRecoveryError):
+        synthesis.Synthesis.lc3star_superimpose()
+
+    change_targets = [c.args[0] for c in bag.screen.change_to.call_args_list]
+    assert change_targets == ["bag_lc"]
+
+    bag.auto.click_element.side_effect = None
+    bag.auto.click_element.return_value = True
+    bag.screen.change_to.reset_mock()
+    bag.screen.change_to.side_effect = (
+        lambda target: (_ for _ in ()).throw(GameRecoveryError("lost on main"))
+        if target == "main"
+        else None
+    )
+
+    with pytest.raises(GameRecoveryError):
+        synthesis.Synthesis.lc3star_superimpose()
+
+
+def test_error_screenshot_saved_before_returning_to_main(bag):
+    events = []
+    bag.save_error_screenshot.side_effect = lambda _log: events.append("screenshot")
+    bag.screen.change_to.side_effect = lambda target: events.append(f"screen:{target}")
+    show_one_cone(bag)
+    bag.auto.click_element_with_pos.side_effect = lambda point: point != APPLY
+
+    assert synthesis.Synthesis.lc3star_superimpose() is False
+    assert events == ["screen:bag_lc", "screenshot", "screen:main"]

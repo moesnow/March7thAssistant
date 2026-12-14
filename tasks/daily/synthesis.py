@@ -5,7 +5,9 @@ from module.logger import log
 from module.notification.notification import NotificationLevel
 from tasks.base.base import Base
 from tasks.base.list_drag import drag_list
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from tasks.power.policy import normalize
+from utils.screenshot_util import save_error_screenshot
 import re
 import time
 
@@ -173,6 +175,8 @@ class Synthesis:
 
     LC3_MAX_SCAN_ROUNDS = 40
     LC3_MAX_NO_PROGRESS_ROUNDS = 5
+    LC3_GRID_CROP = (110 / 1920, 120 / 1080, 1160 / 1920, 800 / 1080)
+    LC3_DETAIL_RARITY_CROP = (1380 / 1920, 320 / 1080, 220 / 1920, 80 / 1080)
 
     @staticmethod
     def _click_lc3_control(image_path, text_fallback, threshold=0.9, crop=(0, 0, 1, 1)):
@@ -183,8 +187,68 @@ class Synthesis:
         return False
 
     @staticmethod
+    def _pos_already_tried(tgt, tried_positions, tolerance=25):
+        ((left, top), (right, bottom)) = tgt
+        cx, cy = (left + right) / 2, (top + bottom) / 2
+        return any(abs(cx - tx) <= tolerance and abs(cy - ty) <= tolerance for tx, ty in tried_positions)
+
+    @staticmethod
+    def _record_tried_pos(tgt, tried_positions):
+        ((left, top), (right, bottom)) = tgt
+        tried_positions.append(((left + right) / 2, (top + bottom) / 2))
+
+    @staticmethod
+    def _confirm_selected_is_three_star(tgt):
+        """在点击候选光锥后，于新一帧核对候选格与右侧详情区均非 4/5 星且确认为 3 星。"""
+        ((left, top), (right, bottom)) = tgt
+        crop_box = auto.calculate_crop_with_pos((left, bottom + 30), (80, 60))
+
+        image_detail_three = auto.find_element(
+            "./assets/images/share/lc/three_rarity.png",
+            "image",
+            threshold=0.85,
+            crop=crop_box,
+        )
+        image_detail_four = auto.find_element(
+            "./assets/images/share/lc/four_rarity.png",
+            "image",
+            threshold=0.85,
+            crop=crop_box,
+        )
+        image_detail_five = auto.find_element(
+            "./assets/images/share/lc/five_rarity.png",
+            "image",
+            threshold=0.86,
+            crop=crop_box,
+        )
+        log.info(
+            f"光锥详情检测结果: 3星:{image_detail_three}, 4星:{image_detail_four}, 5星:{image_detail_five}"
+        )
+        if image_detail_four or image_detail_five or not image_detail_three:
+            return False
+
+        # 二次核对右侧详情面板，避免云游戏点击未送达时误把上一件 4/5 星光锥当成当前选中项
+        panel_four = auto.find_element(
+            "./assets/images/share/lc/four_rarity.png",
+            "image",
+            threshold=0.85,
+            crop=Synthesis.LC3_DETAIL_RARITY_CROP,
+        )
+        panel_five = auto.find_element(
+            "./assets/images/share/lc/five_rarity.png",
+            "image",
+            threshold=0.86,
+            crop=Synthesis.LC3_DETAIL_RARITY_CROP,
+        )
+        if panel_four or panel_five:
+            log.warning("右侧详情区检测到 4星/5星光锥，可能点击未生效，跳过该候选")
+            return False
+        return True
+
+    @staticmethod
     def lc3star_superimpose():
         entered_bag = False
+        fatal = False
         try:
             log.hr("准备3星光锥自动叠加", 2)
             screen.change_to("bag_lc")
@@ -213,6 +277,7 @@ class Synthesis:
                     not_find_times = 0
                     no_progress_rounds = 0
                     scan_rounds = 0
+                    tried_on_screen = []
                     while not_find_times < 5 and scan_rounds < Synthesis.LC3_MAX_SCAN_ROUNDS:
                         scan_rounds += 1
                         target_id = ["four", "three", "two", "one"]
@@ -223,84 +288,72 @@ class Synthesis:
                                 f"./assets/images/share/lc/{tid}.png",
                                 "image_with_multiple_targets",
                                 0.82,
-                                crop=(110 / 1920, 120 / 1080, 1160 / 1920, 800 / 1080),
+                                crop=Synthesis.LC3_GRID_CROP,
                             )
-                            t = None
                             for tgt in targets:
+                                if Synthesis._pos_already_tried(tgt, tried_on_screen):
+                                    continue
                                 log.info(f"检测到光锥位置: {tgt}")
                                 if not auto.click_element_with_pos(tgt):
                                     raise RuntimeError("无法选中检测到的光锥")
-                                ((left, top), (right, bottom)) = tgt
-                                left_new = left
-                                top_new = bottom + 30
-                                size = (80, 60)
-                                crop_box = auto.calculate_crop_with_pos(
-                                    (left_new, top_new), size
-                                )
-
-                                image_detail_three = auto.find_element(
-                                    "./assets/images/share/lc/three_rarity.png",
-                                    "image",
-                                    threshold=0.85,
-                                    crop=crop_box,
-                                )
-                                image_detail_four = auto.find_element(
-                                    "./assets/images/share/lc/four_rarity.png",
-                                    "image",
-                                    threshold=0.85,
-                                    crop=crop_box,
-                                )
-
-                                image_detail_five = auto.find_element(
-                                    "./assets/images/share/lc/five_rarity.png",
-                                    "image",
-                                    threshold=0.86,
-                                    crop=crop_box,
-                                )
-                                log.info(
-                                    f"光锥详情检测结果: 3星:{image_detail_three}, 4星:{image_detail_four}, 5星:{image_detail_five}"
-                                )
-                                if image_detail_four or image_detail_five:
-                                    log.info("跳过4星、5星光锥")
+                                if not Synthesis._confirm_selected_is_three_star(tgt):
+                                    log.info("跳过非3星光锥")
+                                    Synthesis._record_tried_pos(tgt, tried_on_screen)
                                     continue
-                                if image_detail_three:
-                                    t = tgt
-                                    break
 
-                            if t is not None:
                                 find_target = True
-                                log.info(f"找到3星光锥位置: {t}")
-                                if Synthesis._superimpose_selected_light_cone():
+                                log.info(f"找到3星光锥位置: {tgt}")
+                                outcome = Synthesis._superimpose_selected_light_cone()
+                                if outcome == "superimposed":
                                     log.info("3星光锥叠加完成，继续查找")
                                     progressed = True
                                     no_progress_rounds = 0
+                                    tried_on_screen.clear()
                                     break
-                                log.info("本光锥未出现叠加结果，继续查找")
-                                no_progress_rounds += 1
-                                if not drag_list(auto, (1280 / 1920, 810 / 1080), (1280 / 1920, 650 / 1080),
-                                                 crop=(140 / 1920, 150 / 1080, 1110 / 1920, 760 / 1080), duration=1.0):
-                                    return False
-                                if no_progress_rounds >= Synthesis.LC3_MAX_NO_PROGRESS_ROUNDS:
-                                    log.info("连续多次未发现可叠加的3星光锥，结束扫描")
-                                    return True
+                                if outcome == "unknown":
+                                    raise RuntimeError("三星光锥叠影结果未确认，停止继续操作")
+                                log.info("本光锥未出现叠加结果，继续查找同屏其他光锥")
+                                Synthesis._record_tried_pos(tgt, tried_on_screen)
+                            if progressed:
+                                break
 
-                        if not find_target:
+                        if progressed:
+                            not_find_times = 0
+                            continue
+
+                        if find_target:
+                            no_progress_rounds += 1
+                            tried_on_screen.clear()
+                            if not drag_list(auto, (1280 / 1920, 810 / 1080), (1280 / 1920, 650 / 1080),
+                                             crop=(140 / 1920, 150 / 1080, 1110 / 1920, 760 / 1080), duration=1.0):
+                                return False
+                            if no_progress_rounds >= Synthesis.LC3_MAX_NO_PROGRESS_ROUNDS:
+                                log.info("连续多次未发现可叠加的3星光锥，结束扫描")
+                                return True
+                            not_find_times = 0
+                        else:
+                            tried_on_screen.clear()
                             if not drag_list(auto, (1280 / 1920, 810 / 1080), (1280 / 1920, 410 / 1080),
                                              crop=(140 / 1920, 150 / 1080, 1110 / 1920, 760 / 1080), duration=1.0):
                                 return False
                             not_find_times += 1
-                        elif progressed:
-                            not_find_times = 0
-                        else:
-                            not_find_times = 0
 
                     return True
+        except FATAL_GAME_ERRORS:
+            fatal = True
+            raise
         except Exception as e:
             log.error(f"3星光锥自动叠加失败: {e}")
+            try:
+                save_error_screenshot(log)
+            except Exception:
+                pass
         finally:
-            if entered_bag:
+            if entered_bag and not fatal:
                 try:
                     screen.change_to("main")
+                except FATAL_GAME_ERRORS:
+                    raise
                 except Exception as cleanup_error:
                     log.debug(f"3星光锥叠加后返回主界面失败: {cleanup_error}")
         return False
@@ -314,7 +367,7 @@ class Synthesis:
             raise RuntimeError("无法打开三星光锥叠影页")
         time.sleep(2)
 
-        result = False
+        outcome = "no_material"
         auto_place = auto.find_element("./assets/images/zh_CN/lc/auto_superimpose.png", "image", 0.9)
         if not auto_place:
             auto_place = auto.find_element("自动置入", "text", include=True)
@@ -329,18 +382,20 @@ class Synthesis:
                 if not auto.click_element_with_pos(apply):
                     raise RuntimeError("无法点击叠影")
                 time.sleep(2)
-                receipt = auto.find_element("./assets/images/zh_CN/lc/close.png", "image", 0.9)
+                receipt = auto.find_element("./assets/images/zh_CN/lc/close.png", "image", 0.9, max_retries=5)
                 if not receipt:
-                    receipt = auto.find_element("点击空白处关闭", "text", include=True)
+                    receipt = auto.find_element("点击空白处关闭", "text", max_retries=3, include=True)
                 if receipt:
                     if not auto.click_element_with_pos(receipt):
                         raise RuntimeError("三星光锥叠加完成后无法关闭结果")
-                    result = True
+                    outcome = "superimposed"
+                else:
+                    outcome = "unknown"
 
         time.sleep(2)
         if auto.press_key("esc", wait_time=3) is False:
             raise RuntimeError("无法返回光锥列表")
-        return result
+        return outcome
 
     # @staticmethod
     # def asset_special_pass_exchange():
