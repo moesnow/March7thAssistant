@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import top.m7a.GameState
 import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.LogLevel
@@ -130,6 +131,12 @@ internal fun LogsScreen(
     }
 }
 
+/** 本轮的手动操作有识别结果，其他帮助条目不能借用本轮的窗口状态。 */
+internal fun TaskState.logErrorInfo(code: String? = noticeCode) = errorInfo(
+    code, shizukuStopped = shizukuStopped && code == noticeCode, shizukuStopRisk = shizukuStopRisk,
+    game = if (code == noticeCode) game else GameState.OFF,
+)
+
 @Composable
 private fun LogList(state: TaskState, logs: List<LogEntry>, onHelp: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -143,8 +150,7 @@ private fun LogList(state: TaskState, logs: List<LogEntry>, onHelp: () -> Unit) 
         val term = query.trim()
         entries.filter { (level == null || it.level == level) && it.message.contains(term, ignoreCase = true) }
     }
-    val error = errorInfo(state.noticeCode, shizukuStopped = state.shizukuStopped, shizukuStopRisk = state.shizukuStopRisk)
-        .takeUnless { state.busy }
+    val error = state.logErrorInfo().takeUnless { state.busy }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (error != null) {
@@ -356,20 +362,20 @@ private fun HelpList(
     onReport: () -> Unit,
 ) {
     val current = state.noticeCode
-    val currentTitle = errorInfo(current, shizukuStopped = state.shizukuStopped, shizukuStopRisk = state.shizukuStopRisk)?.title
+    val currentTitle = state.logErrorInfo()?.title
     val result = state.runNotice
-    val targetTitle = errorInfo(target)?.title
+    val targetTitle = state.logErrorInfo(target)?.title
     // 共用同一条说明的错误码只列一次，也按说明匹配跳转目标。
-    val codes = remember(current, target) {
+    val codes = remember(current, target, currentTitle, targetTitle) {
         val known = commonErrors.toMutableList()
         for (code in listOfNotNull(target, current)) {
-            val title = errorInfo(code)?.title
-            if (known.none { errorInfo(it)?.title == title }) known.add(0, code)
+            val title = state.logErrorInfo(code)?.title
+            if (known.none { state.logErrorInfo(it)?.title == title }) known.add(0, code)
         }
         known
     }
     // 第 0 项是说明，直接浏览时从这里开始。
-    val first = codes.indexOfFirst { targetTitle != null && errorInfo(it)?.title == targetTitle } + 1
+    val first = codes.indexOfFirst { targetTitle != null && state.logErrorInfo(it)?.title == targetTitle } + 1
     val list = rememberLazyListState(initialFirstVisibleItemIndex = first)
     LazyColumn(
         Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 16.dp),
@@ -388,11 +394,12 @@ private fun HelpList(
                 oplus = device.oplus,
                 miui = device.miui,
                 // 只有本次遇到的这一条按这一轮的情况细分，其余条目是通用说明。
+                game = if (code == current) state.game else GameState.OFF,
                 shizukuStopped = state.shizukuStopped && code == current,
                 shizukuStopRisk = state.shizukuStopRisk,
             ) ?: return@items
             val active = currentTitle == info.title
-            var open by rememberSaveable { mutableStateOf(active || targetTitle == info.title) }
+            var open by rememberSaveable(active, info.title) { mutableStateOf(active || targetTitle == info.title) }
             PanelCard(onClick = { open = !open }, padding = PaddingValues(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

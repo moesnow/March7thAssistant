@@ -32,7 +32,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import top.m7a.GameState
-import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.ServiceState
 import top.m7a.TaskPhase
@@ -64,7 +63,7 @@ internal fun StatusScreen(state: TaskState, lastLog: String?, navigator: Navigat
                     } else {
                         val tone = when (state.phase) {
                             TaskPhase.IDLE -> Tone.NEUTRAL
-                            TaskPhase.STOPPING -> Tone.WARNING
+                            TaskPhase.STOPPING -> NoticeEvent.IN_PROGRESS.level.tone
                             else -> Tone.ACTIVE
                         }
                         StatusPill(tr(state.phase.label), tone)
@@ -82,60 +81,78 @@ internal fun StatusScreen(state: TaskState, lastLog: String?, navigator: Navigat
             }
 
             SectionLabel(tr(R.string.status_details))
+            // 关屏状态在下方有独立的一行。
+            val degraded = state.degradedNotices(includePanel = false)
+            if (degraded.isNotEmpty()) {
+                Notice(NoticeEvent.DEGRADED.level, degraded.map { tr(it) }.joinToString("\n"))
+            }
             PanelCard(padding = PaddingValues(0.dp)) {
-                val serviceUp = state.service == ServiceState.CONNECTED
+                val serviceLevel = state.service.noticeLevel
                 SettingRow(
                     tr(R.string.status_service),
                     icon = M7Icons.Service,
-                    iconTone = if (serviceUp) Tone.ACTIVE else Tone.NEUTRAL,
+                    iconTone = serviceLevel.tone,
                     summary = tr(state.service.detail),
-                    trailing = { StatusPill(tr(state.service.label), if (serviceUp) Tone.SUCCESS else state.service.tone) },
+                    trailing = { StatusPill(tr(state.service.label), serviceLevel.tone, indicator = serviceLevel.icon) },
                 )
                 RowDivider()
                 val display = state.displayId
+                val displayLevel = if (display != null) NoticeEvent.COMPLETED.level else NoticeLevel.INFO
                 SettingRow(
                     tr(R.string.status_display),
                     icon = M7Icons.Display,
-                    iconTone = if (display != null) Tone.ACTIVE else Tone.NEUTRAL,
+                    iconTone = displayLevel.tone,
                     summary = if (display != null) tr(R.string.status_display_detail, display) else tr(R.string.status_display_none),
                     trailing = {
                         StatusPill(
                             tr(if (display != null) R.string.status_display_on else R.string.status_display_off),
-                            if (display != null) Tone.SUCCESS else Tone.NEUTRAL,
+                            displayLevel.tone, indicator = displayLevel.icon,
                         )
                     },
                 )
                 RowDivider()
+                val gameLevel = state.gameNoticeLevel
                 SettingRow(
                     tr(R.string.status_game),
                     icon = M7Icons.Game,
-                    iconTone = if (state.game == GameState.OFF) Tone.NEUTRAL else Tone.ACTIVE,
+                    iconTone = gameLevel.tone,
                     summary = gameLocation(state),
-                    trailing = { StatusPill(tr(state.game.label), state.game.tone) },
+                    trailing = { StatusPill(tr(state.game.label), gameLevel.tone, indicator = gameLevel.icon) },
                 )
                 RowDivider()
+                val panelLevel = when {
+                    state.panelFallback -> NoticeEvent.DEGRADED.level
+                    state.panelOff -> NoticeEvent.COMPLETED.level
+                    else -> NoticeLevel.INFO
+                }
                 SettingRow(
                     tr(R.string.status_panel),
                     icon = if (state.panelOff) M7Icons.ScreenOff else M7Icons.Phone,
-                    iconTone = if (state.panelOff) Tone.ACTIVE else Tone.NEUTRAL,
-                    summary = tr(if (state.panelOff) R.string.status_panel_off_detail else R.string.status_panel_on_detail),
+                    iconTone = panelLevel.tone,
+                    summary = tr(
+                        when {
+                            state.panelFallback -> R.string.status_panel_fallback_detail
+                            state.panelOff -> R.string.status_panel_off_detail
+                            else -> R.string.status_panel_on_detail
+                        }
+                    ),
                     trailing = {
-                        StatusPill(
-                            tr(if (state.panelOff) R.string.status_panel_off else R.string.status_panel_on),
-                            if (state.panelOff) Tone.ACTIVE else Tone.NEUTRAL,
-                        )
+                        StatusPill(tr(panelLabel(state)), panelLevel.tone, indicator = panelLevel.icon)
                     },
                 )
                 RowDivider()
-                val ready = state.permission == PermissionState.READY
+                val permissionLevel = state.permissionLevel
                 SettingRow(
                     tr(R.string.home_permission),
                     icon = M7Icons.Shield,
-                    iconTone = if (ready) Tone.SUCCESS else Tone.WARNING,
+                    iconTone = permissionLevel.tone,
                     summary = tr(rootPermissionHint(state.privilege, state.permission) ?: state.privilege.title),
                     onClick = { navigator.open(SubPage.GUIDE) },
                     trailing = {
-                        StatusPill(tr(permissionLabel(state.privilege, state.permission)), if (ready) Tone.SUCCESS else Tone.WARNING)
+                        StatusPill(
+                            tr(permissionLabel(state.privilege, state.permission)),
+                            permissionLevel.tone, indicator = permissionLevel.icon,
+                        )
                     },
                 )
             }
@@ -156,9 +173,6 @@ internal fun StatusScreen(state: TaskState, lastLog: String?, navigator: Navigat
     }
 }
 
-private val ServiceState.tone: Tone
-    get() = if (this == ServiceState.IDLE) Tone.NEUTRAL else Tone.ACTIVE
-
 private val ServiceState.detail: Int
     get() = when (this) {
         ServiceState.IDLE -> R.string.service_idle_detail
@@ -168,13 +182,11 @@ private val ServiceState.detail: Int
         ServiceState.CLEANING -> R.string.service_cleaning_detail
     }
 
-private val GameState.tone: Tone
-    get() = when (this) {
-        GameState.OFF -> Tone.NEUTRAL
-        GameState.READY -> Tone.SUCCESS
-        GameState.FLASHING, GameState.MANUAL_LOGIN -> Tone.WARNING
-        else -> Tone.ACTIVE
-    }
+private fun panelLabel(state: TaskState): Int = when {
+    state.panelFallback -> R.string.status_panel_fallback
+    state.panelOff -> R.string.status_panel_off
+    else -> R.string.status_panel_on
+}
 
 private fun onVirtual(state: TaskState) = state.gameDisplayId != null && state.gameDisplayId == state.displayId
 private fun onPhysical(state: TaskState) = state.gameDisplayId == 0
@@ -190,8 +202,7 @@ private fun gameLocation(state: TaskState): String {
     }
 }
 
-private fun whereCaption(state: TaskState): Int = when {
-    state.game == GameState.MANUAL_LOGIN -> R.string.status_where_login
+private fun whereCaption(state: TaskState): Int = state.gameNoticeText ?: when {
     state.game == GameState.FLASHING -> R.string.game_flashing_detail
     state.game == GameState.RETURNING -> R.string.home_returning_detail
     onVirtual(state) && state.panelOff -> R.string.status_where_virtual_panel_off
@@ -214,7 +225,7 @@ private fun ScreensDiagram(state: TaskState) {
         ScreenBox(
             width = 62.dp, height = 110.dp, corner = 12.dp,
             label = tr(R.string.status_screen_physical),
-            caption = tr(if (state.panelOff) R.string.status_panel_off else R.string.status_panel_on),
+            caption = tr(panelLabel(state)),
             active = true, dimmed = state.panelOff, game = physical,
         )
         Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {

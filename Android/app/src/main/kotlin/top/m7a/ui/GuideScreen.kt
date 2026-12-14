@@ -53,7 +53,7 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                 state.privilege, actions.selectPrivilege, enabled = !state.busy,
             )
             if (state.busy) {
-                Notice(tr(R.string.guide_locked), tone = Tone.WARNING)
+                Notice(NoticeLevel.WARNING, tr(R.string.guide_locked))
             }
             PanelCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -63,7 +63,7 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                     )
                     StatusPill(
                         tr(permissionLabel(state.privilege, state.permission)),
-                        if (ready) Tone.SUCCESS else Tone.WARNING,
+                        state.permissionLevel.tone, indicator = state.permissionLevel.icon,
                     )
                 }
                 BodyText(
@@ -76,7 +76,7 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                         state.shizukuAndroid17Warning, state.shizukuStopRisk, state.officialShizukuOnAndroid17,
                     )
                 } else {
-                    RootSteps(state.permission, !state.busy, actions)
+                    RootSteps(state, actions)
                 }
             }
             // 旧版 Shizuku 在 Android 17 上已就绪也会中途停止，这时不再招呼回首页开始，先换装。
@@ -156,13 +156,13 @@ private fun ShizukuSteps(
 
     // 旧版在 Android 17 上已就绪也会中途停止，直接说要换装；其余官方旧版只是可能不兼容，连不上时再换。
     if (stopRisk) {
-        Notice(tr(R.string.shizuku_android17_stop_warning), tone = Tone.WARNING)
+        Notice(NoticeLevel.WARNING, tr(R.string.shizuku_android17_stop_warning))
     } else if (android17Warning) {
-        Notice(tr(R.string.shizuku_android17_warning), tone = Tone.WARNING)
+        Notice(NoticeLevel.WARNING, tr(R.string.shizuku_android17_warning))
         BodyText(tr(R.string.shizuku_android17_migration), Modifier.padding(top = 8.dp))
     } else if (officialOnAndroid17) {
         // 官方版已就绪时能正常用，只是 Shizuku 里的授权列表显示为空，解释一句，不劝换装。
-        Notice(tr(R.string.shizuku_android17_empty_list), Modifier.padding(bottom = 12.dp))
+        Notice(NoticeLevel.INFO, tr(R.string.shizuku_android17_empty_list), Modifier.padding(bottom = 12.dp))
     }
     if (stopRisk || android17Warning) {
         TextButton(actions.openShizukuSettings, enabled = enabled) {
@@ -193,8 +193,8 @@ private fun ShizukuSteps(
                 )
                 BodyText(tr(if (legacy) R.string.guide_start_usb else R.string.guide_start_wireless), Modifier.padding(top = 4.dp))
                 Notice(
-                    tr(if (legacy) R.string.guide_start_usb_reboot else R.string.guide_start_wireless_reboot),
-                    Modifier.padding(top = 10.dp), tone = Tone.WARNING,
+                    NoticeLevel.INFO, tr(if (legacy) R.string.guide_start_usb_reboot else R.string.guide_start_wireless_reboot),
+                    Modifier.padding(top = 10.dp),
                 )
                 StepButton(tr(R.string.open_shizuku), actions.openShizuku)
                 Expandable(tr(if (legacy) R.string.guide_other_wireless else R.string.guide_other_usb)) {
@@ -222,7 +222,8 @@ private fun ShizukuSteps(
 }
 
 @Composable
-private fun RootSteps(permission: PermissionState, enabled: Boolean, actions: AppActions) {
+private fun RootSteps(state: TaskState, actions: AppActions) {
+    val permission = state.permission
     val ready = permission == PermissionState.READY
     StepItem(1, tr(R.string.guide_root_check_title), if (ready) StepState.DONE else StepState.CURRENT, last = true) {
         if (ready) {
@@ -230,16 +231,13 @@ private fun RootSteps(permission: PermissionState, enabled: Boolean, actions: Ap
         } else if (permission == PermissionState.CHECKING) {
             BodyText(tr(R.string.permission_checking_root))
         } else {
-            val hint = rootPermissionHint(Privilege.ROOT, permission)
-            if (hint != null) {
-                BodyText(tr(hint), Modifier.padding(top = 4.dp))
-            } else if (permission == PermissionState.NOT_INSTALLED) {
-                Notice(tr(R.string.guide_root_missing), Modifier.padding(top = 10.dp), tone = Tone.ERROR, icon = M7Icons.Error)
+            rootPermissionHint(state.privilege, permission)?.let { hint ->
+                Notice(state.permissionLevel, tr(hint), Modifier.padding(top = 4.dp))
             }
-            StepButton(tr(R.string.check_root), actions.requestPermission, enabled = enabled)
+            StepButton(tr(R.string.check_root), actions.requestPermission, enabled = !state.busy)
         }
     }
-    Notice(tr(R.string.guide_root_fallback), Modifier.padding(top = 14.dp), tone = Tone.WARNING, icon = M7Icons.Warning)
+    Notice(NoticeLevel.INFO, tr(R.string.guide_root_fallback), Modifier.padding(top = 14.dp))
 }
 
 @Composable

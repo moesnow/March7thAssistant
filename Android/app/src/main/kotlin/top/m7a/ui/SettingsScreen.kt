@@ -39,7 +39,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import top.m7a.CatalogItem
 import top.m7a.GameClient
-import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.TaskState
 import top.m7a.withGameClient
@@ -109,7 +108,7 @@ internal fun SettingsScreen(
             SettingRow(
                 tr(R.string.game_client),
                 icon = M7Icons.Game,
-                iconTone = if (client in state.installedClients) Tone.ACTIVE else Tone.WARNING,
+                iconTone = if (client in state.installedClients) NoticeEvent.COMPLETED.level.tone else NoticeLevel.WARNING.tone,
                 summary = tr(
                     R.string.game_client_summary, tr(client.label),
                     tr(if (client in state.installedClients) R.string.client_installed else R.string.client_not_installed),
@@ -150,7 +149,6 @@ internal fun SettingsScreen(
 
         SectionLabel(tr(R.string.settings_run))
         PanelCard(padding = PaddingValues(0.dp)) {
-            val ready = state.permission == PermissionState.READY
             val permission = tr(
                 R.string.settings_permission_summary,
                 tr(state.privilege.title), tr(permissionLabel(state.privilege, state.permission)),
@@ -159,7 +157,7 @@ internal fun SettingsScreen(
             SettingRow(
                 tr(R.string.home_permission),
                 icon = M7Icons.Shield,
-                iconTone = if (ready) Tone.SUCCESS else Tone.WARNING,
+                iconTone = state.permissionLevel.tone,
                 summary = if (hint == null) permission else "$permission\n${tr(hint)}",
                 onClick = { navigator.open(SubPage.GUIDE) },
             )
