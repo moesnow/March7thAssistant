@@ -1048,6 +1048,22 @@ msgstr ""
 msgid "配置加载失败"
 msgstr ""
 
+#: app/main_window.py:603
+msgid "无法加载长夜主题，已保留当前主题。"
+msgstr ""
+
+#: app/main_window.py:1420 app/main_window.py:1422
+msgid "已切换界面语言"
+msgstr ""
+
+#: app/main_window.py:1570
+msgid "未能读取新配置，继续使用当前设置。请检查配置文件。"
+msgstr ""
+
+#: app/main_window.py:1573
+msgid "无法加载长夜主题，已改为跟随系统。"
+msgstr ""
+
 #: app/main_window.py:735
 msgid "配置已更新"
 msgstr ""

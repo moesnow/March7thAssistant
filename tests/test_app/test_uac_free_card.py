@@ -75,20 +75,22 @@ class TestUacFreeSettingCard:
         import app.card.uac_free_setting_card as card_module
 
         fake_uac_free["result"] = False
-        errors = []
-        monkeypatch.setattr(card_module.InfoBar, "error", lambda **kwargs: errors.append(kwargs["content"]))
+        from qfluentwidgets import InfoBar, InfoBarIcon
         card = _make_card(monkeypatch, confirm=True)
         card.switchButton.setChecked(True)
         assert fake_uac_free["calls"] == ["enable"]
         assert card.switchButton.isChecked() is False
-        assert errors == [card_module.tr("请检查日志后重试")]
+        bar = card.findChild(InfoBar)
+        assert bar.icon == InfoBarIcon.ERROR and bar.content == card_module.tr("请检查日志后重试")
 
     def test_turn_off_without_confirm(self, qapp, monkeypatch, fake_uac_free):
+        from qfluentwidgets import InfoBar, InfoBarIcon
         fake_uac_free["enabled"] = True
         card = _make_card(monkeypatch, confirm=False)
         card.switchButton.setChecked(False)
         assert fake_uac_free["calls"] == ["disable"]
         assert card.switchButton.isChecked() is False
+        assert card.findChild(InfoBar).icon == InfoBarIcon.SUCCESS
 
     def test_programmatic_set_value_does_not_toggle(self, qapp, monkeypatch, fake_uac_free):
         card = _make_card(monkeypatch)

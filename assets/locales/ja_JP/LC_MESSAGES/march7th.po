@@ -1073,6 +1073,22 @@ msgstr "設定ファイルの変更を検出し、自動で再読み込みしま
 msgid "配置加载失败"
 msgstr "設定の読み込みに失敗しました"
 
+#: app/main_window.py:603
+msgid "无法加载长夜主题，已保留当前主题。"
+msgstr "長夜テーマを読み込めなかったため、現在のテーマを維持しました。"
+
+#: app/main_window.py:1420 app/main_window.py:1422
+msgid "已切换界面语言"
+msgstr "表示言語を切り替えました"
+
+#: app/main_window.py:1570
+msgid "未能读取新配置，继续使用当前设置。请检查配置文件。"
+msgstr "新しい設定を読み込めなかったため、現在の設定を引き続き使用します。設定ファイルを確認してください。"
+
+#: app/main_window.py:1573
+msgid "无法加载长夜主题，已改为跟随系统。"
+msgstr "長夜テーマを読み込めなかったため、システムのテーマに切り替えました。"
+
 #: app/main_window.py:917
 msgid "启动成功(＾∀＾●)"
 msgstr "起動成功 (＾∀＾●)"

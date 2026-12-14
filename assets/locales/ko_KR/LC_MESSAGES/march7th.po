@@ -1070,6 +1070,22 @@ msgstr "설정 파일 변경 감지, 자동 재로드됨"
 msgid "配置加载失败"
 msgstr "설정 로드 실패"
 
+#: app/main_window.py:603
+msgid "无法加载长夜主题，已保留当前主题。"
+msgstr "긴 밤 테마를 불러올 수 없어 현재 테마를 유지했습니다."
+
+#: app/main_window.py:1420 app/main_window.py:1422
+msgid "已切换界面语言"
+msgstr "인터페이스 언어를 변경했습니다"
+
+#: app/main_window.py:1570
+msgid "未能读取新配置，继续使用当前设置。请检查配置文件。"
+msgstr "새 설정을 읽을 수 없어 현재 설정을 계속 사용합니다. 설정 파일을 확인해 주세요."
+
+#: app/main_window.py:1573
+msgid "无法加载长夜主题，已改为跟随系统。"
+msgstr "긴 밤 테마를 불러올 수 없어 시스템 테마로 전환했습니다."
+
 #: app/main_window.py:917
 msgid "启动成功(＾∀＾●)"
 msgstr "시작 성공 (＾∀＾●)"

@@ -176,15 +176,16 @@ def refresh_card(item, host):
         card.refresh()
 
 
-def restore_default(item, host):
+def restore_default(item, host) -> bool | None:
+    """卡片不支持直接恢复时返回 None，执行后返回是否已恢复默认值。"""
     if item.page != host.page_id or reset_reason(item):
-        return False
+        return None
     values = defaults_for(item)
     if not is_modified(item):
         return True
     card = card_for(item, host)
     if item.role == "card" and card is None:
-        return False
+        return None
     # Single-switch changes pass through the original confirmation and side effects.
     if card is not None and hasattr(card, "switchButton") and len(values) == 1:
         card.switchButton.setChecked(bool(values[item.id]))
@@ -222,9 +223,10 @@ def account_override(item, config=cfg):
     return None
 
 
-def restore_shared(item, host):
+def restore_shared(item, host) -> bool | None:
+    """卡片不支持直接恢复时返回 None，执行后返回是否已恢复共享。"""
     if item.page != host.page_id or not account_override(item, cfg):
-        return False
+        return None
     overrides = cfg.account_overrides()
     for key in item.keys:
         if key not in overrides:
