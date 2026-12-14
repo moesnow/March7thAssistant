@@ -14323,3 +14323,6 @@ msgstr "本周期已完成"
 #: module/docs/catalog.py:31
 msgid "PlayCover（macOS）"
 msgstr "PlayCover（macOS）"
+
+msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
+msgstr "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"

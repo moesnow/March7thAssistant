@@ -19,7 +19,7 @@ _EXTRA = {
         "divergent_team_type currencywars_remembrance_trailblazer_name full_run_order "
         "relic_bag_cleanup_smart_discard_enable weekly_relic_smart_discard_mode "
         "weekly_relic_smart_discard_match_rule weekly_relic_smart_discard_substat_rule "
-        "weekly_relic_smart_discard_protection relic_salvage_five_star_material"
+        "relic_salvage_five_star_material"
     ),
     Scope.SECRET: "telemetry_secret",
     Scope.GLOBAL: (

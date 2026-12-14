@@ -2,7 +2,14 @@ from qfluentwidgets import FluentIcon as FIF
 from app.common.icon import UiIcon
 from app.card.switchsettingcard1 import SwitchSettingCard1, TimestampSwitchSettingCard
 from app.card.expandable_switch_setting_card import ExpandableWeeklyRelicSettingCard
+from module.config import cfg
 from module.localization import tr
+
+
+def _relic_bag_cleanup_description():
+    if cfg.get_value("relic_bag_cleanup_smart_discard_enable", False) is True:
+        return tr("遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器")
+    return tr("遇到遗器满包时分解四星及以下遗器")
 
 
 def build(host):
@@ -21,7 +28,7 @@ def build(host):
         parent=host.card_parent,
     )
     host.relicBagCleanupCard = SwitchSettingCard1(
-        FIF.FILTER, tr("满包时自动分解遗器"), tr("遇到遗器满包时分解四星及以下遗器"),
+        FIF.FILTER, tr("满包时自动分解遗器"), _relic_bag_cleanup_description(),
         "relic_bag_cleanup_enable",
         parent=host.card_parent,
     )

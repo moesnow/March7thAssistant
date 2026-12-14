@@ -14087,3 +14087,7 @@ msgstr ""
 #: module/docs/catalog.py:31
 msgid "PlayCover（macOS）"
 msgstr ""
+
+#: app/content/tasks/assets.py:12
+msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
+msgstr ""

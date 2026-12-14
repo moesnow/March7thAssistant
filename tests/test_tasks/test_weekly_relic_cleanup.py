@@ -16,6 +16,10 @@ def _stub(name, **members):
     return module
 
 
+class _FatalTestError(RuntimeError):
+    pass
+
+
 def _load_cleanup():
     auto = MagicMock()
     cfg = MagicMock()
@@ -27,6 +31,7 @@ def _load_cleanup():
         "module.config": _stub("module.config", cfg=cfg),
         "module.logger": _stub("module.logger", log=MagicMock()),
         "module.screen": _stub("module.screen", screen=screen),
+        "tasks.base.task_steps": _stub("tasks.base.task_steps", FATAL_GAME_ERRORS=(_FatalTestError,)),
         "tasks.power.relicset": _stub("tasks.power.relicset", Relicset=relicset),
     }
     path = Path(__file__).parents[2] / "tasks" / "power" / "weekly_relic_cleanup.py"
@@ -286,7 +291,6 @@ def test_smart_discard_respects_official_rule_options_and_custom_plan():
         "weekly_relic_smart_discard_mode": "recommended",
         "weekly_relic_smart_discard_match_rule": "not_owned",
         "weekly_relic_smart_discard_substat_rule": "1",
-        "weekly_relic_smart_discard_protection": "off",
     }
     module.cfg.get_value.side_effect = lambda key, default=None: values.get(key, default)
     with patch.object(cleanup, "_click") as click, patch.object(
@@ -299,10 +303,9 @@ def test_smart_discard_respects_official_rule_options_and_custom_plan():
     assert [call.args[0] for call in click.call_args_list] == [
         "智能弃置", "全部清除", "不匹配已拥有角色", "1次", "确认", "确认弃置"
     ]
-    protect.assert_called_once_with(enabled=False)
+    protect.assert_called_once_with()
 
     values["weekly_relic_smart_discard_mode"] = "custom_plan"
-    values["weekly_relic_smart_discard_protection"] = "on"
     with patch.object(cleanup, "_click") as click, patch.object(
         cleanup, "_visible", return_value=True
     ), patch.object(cleanup, "_ensure_protection") as protect, patch.object(
@@ -330,3 +333,93 @@ def test_quick_select_switches_five_star_salvage_material_when_exp_selected():
     assert [call.args[0] for call in click.call_args_list] == [
         "快速选择", "全选已弃置", "4星及以下", "确认", "遗失晶块"
     ]
+
+
+def test_quick_select_zero_count_skips_five_star_material_selection():
+    module, _, _, _ = _load_cleanup()
+    cleanup = module.WeeklyRelicCleanup
+    module.cfg.get_value.side_effect = (
+        lambda key, default=None: "exp" if key == "relic_salvage_five_star_material" else default
+    )
+    with patch.object(cleanup, "_click") as click, patch.object(
+        cleanup, "_visible", return_value=True
+    ), patch.object(cleanup, "_count", return_value=0):
+        assert cleanup._select_for_salvage(True) == 0
+
+    assert [call.args[0] for call in click.call_args_list] == [
+        "快速选择", "全选已弃置", "4星及以下", "确认"
+    ]
+
+
+def test_require_salvage_returns_false_when_zero_items_salvaged():
+    module, _, _, relicset = _load_cleanup()
+    cleanup = module.WeeklyRelicCleanup
+    with patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", return_value=True
+    ), patch.object(cleanup, "_count", return_value=0), patch.object(
+        cleanup, "_mark_smart_discard", return_value=0
+    ), patch.object(cleanup, "_select_for_salvage", return_value=0):
+        assert cleanup.run(smart_discard=True, require_salvage=True) is False
+        assert cleanup.run(smart_discard=True, require_salvage=False) is True
+    relicset.start_break_down_relicset.assert_not_called()
+
+
+def test_clean_full_bag_handles_toast_strict_bool_and_fatal_errors():
+    from tasks.base.task_steps import GameRecoveryError
+    from tasks.power import instance as instance_mod
+
+    with patch.object(instance_mod, "cfg") as mock_cfg, patch.object(
+        instance_mod, "auto"
+    ) as mock_auto, patch.object(instance_mod, "screen") as mock_screen, patch.object(
+        instance_mod, "find_current_team_start"
+    ) as mock_team, patch.object(instance_mod, "Relicset") as mock_relicset:
+        mock_cfg.relic_bag_cleanup_enable = True
+        mock_relicset.run.return_value = True
+
+        # 1) No confirm dialog and unknown screen -> refuses cleanup
+        mock_auto.click_element.return_value = False
+        mock_team.return_value = None
+        mock_screen.check_screen.return_value = False
+        assert instance_mod.Instance.clean_full_bag() is False
+        mock_relicset.run.assert_not_called()
+
+        # 2) Short toast on known team screen + string "false" -> does NOT trigger 5-star smart discard
+        mock_team.return_value = ((100, 100), (200, 140))
+        mock_cfg.get_value.return_value = "false"
+        assert instance_mod.Instance.clean_full_bag() is True
+        mock_relicset.run.assert_called_once()
+
+        # 3) Smart discard enabled (bool True) + fatal error -> re-raises without fallback
+        mock_relicset.run.reset_mock()
+        mock_cfg.get_value.return_value = True
+        with patch("tasks.power.weekly_relic_cleanup.WeeklyRelicCleanup.run", side_effect=GameRecoveryError("lost")):
+            with pytest.raises(GameRecoveryError):
+                instance_mod.Instance.clean_full_bag()
+        mock_relicset.run.assert_not_called()
+
+        # 4) Recoverable error while not confirmed on main -> returns False without fallback
+        mock_screen.check_screen.return_value = False
+        with patch("tasks.power.weekly_relic_cleanup.WeeklyRelicCleanup.run", side_effect=RuntimeError("ocr")):
+            assert instance_mod.Instance.clean_full_bag() is False
+        mock_relicset.run.assert_not_called()
+
+        # 5) Recoverable error while confirmed on main -> degrades to low-star cleanup
+        mock_screen.check_screen.return_value = True
+        with patch("tasks.power.weekly_relic_cleanup.WeeklyRelicCleanup.run", side_effect=RuntimeError("ocr")):
+            assert instance_mod.Instance.clean_full_bag() is True
+        mock_relicset.run.assert_called_once()
+
+
+def test_assets_relic_bag_cleanup_description_reflects_smart_discard():
+    from app.content.tasks import assets as assets_mod
+
+    with patch.object(assets_mod, "cfg") as mock_cfg:
+        mock_cfg.get_value.return_value = False
+        assert "四星及以下" in assets_mod._relic_bag_cleanup_description()
+        assert "五星" not in assets_mod._relic_bag_cleanup_description()
+
+        mock_cfg.get_value.return_value = "false"
+        assert "五星" not in assets_mod._relic_bag_cleanup_description()
+
+        mock_cfg.get_value.return_value = True
+        assert "五星" in assets_mod._relic_bag_cleanup_description()

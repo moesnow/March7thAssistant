@@ -14498,3 +14498,6 @@ msgstr "이번 주기에 이미 완료됨"
 #: module/docs/catalog.py:31
 msgid "PlayCover（macOS）"
 msgstr "PlayCover (macOS)"
+
+msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
+msgstr "유물 가방이 가득 차면 스마트 버리기를 실행하고, 버림 처리된 5성 및 4성 이하 유물을 분해합니다"
