@@ -29,7 +29,7 @@ def qapp():
 
 
 class FakeInfoBar:
-    """记录 InfoBar.success/info/warning 调用参数。
+    """记录 InfoBar 的各级调用参数。
 
     方法签名与 qfluentwidgets.InfoBar 保持一致（title/content 必填），
     避免测试桩放过真实 InfoBar 会抛 TypeError 的调用。
@@ -51,6 +51,10 @@ class FakeInfoBar:
     @classmethod
     def warning(cls, title, content, **kwargs):
         cls._record("warning", title, content, kwargs)
+
+    @classmethod
+    def error(cls, title, content, **kwargs):
+        cls._record("error", title, content, kwargs)
 
 
 class FakeThread:
@@ -89,7 +93,7 @@ class FakeComboBox:
 @pytest.fixture
 def fake_infobar(monkeypatch):
     FakeInfoBar.calls = []
-    monkeypatch.setattr("app.card.pushsettingcard1.InfoBar", FakeInfoBar)
+    monkeypatch.setattr("app.components.notice_bar.InfoBar", FakeInfoBar)
     return FakeInfoBar
 
 
@@ -142,7 +146,7 @@ class TestStartValidation:
     def test_shows_info_toast_and_starts_thread(self, qapp, fake_infobar, monkeypatch):
         """真实执行 _start_cdk_validation：必须弹「正在查询」提示且启动验证线程。
 
-        该路径直接调用 InfoBar.info(...)，桩签名与真实一致可捕获缺参错误。
+        桩签名与真实 InfoBar 一致，可捕获缺参错误。
         """
         monkeypatch.setattr("app.card.pushsettingcard1._CdkValidationThread", FakeThread)
         card = make_card(qapp)
@@ -170,10 +174,10 @@ class TestValidationResult:
         assert "4" in kwargs["content"]
         assert combo.current == 1
 
-    def test_failure_shows_warning_and_keeps_source(self, qapp, fake_infobar):
+    def test_failure_shows_error_and_keeps_source(self, qapp, fake_infobar):
         card, combo = self._card_with_source_combo(qapp)
         card._on_cdk_validated(False, "bad cdk")
-        assert [kind for kind, _ in fake_infobar.calls] == ["warning"]
+        assert [kind for kind, _ in fake_infobar.calls] == ["error"]
         _, kwargs = fake_infobar.calls[0]
         assert kwargs["content"] == "bad cdk"
         assert combo.current == 0

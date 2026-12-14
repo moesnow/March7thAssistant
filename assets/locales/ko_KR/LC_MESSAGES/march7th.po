@@ -1953,6 +1953,10 @@ msgstr "Mirror짱 업데이트 소스가 설정되지 않았습니다 (╥╯﹏
 msgid "当前是最新版本(＾∀＾●)"
 msgstr "현재 최신 버전입니다(＾∀＾●)"
 
+#: app/tools/check_update.py:287
+msgid "检测更新失败，上次检测到新版本 {version}"
+msgstr "업데이트 확인 실패. 이전에 확인한 새 버전은 {version}입니다"
+
 #: app/tools/check_update.py:285
 msgid "检测更新失败(╥╯﹏╰╥)"
 msgstr "업데이트 확인 실패 (╥╯﹏╰╥)"
@@ -4824,6 +4828,18 @@ msgstr "업데이트 로그가 여기에 표시됩니다"
 #: module/update/update_window.py:319
 msgid "请勿关闭此窗口，更新完成后会自动启动新版本"
 msgstr "이 창을 닫지 마세요. 업데이트 완료 후 새 버전이 자동으로 시작됩니다"
+
+#: module/update/helper_app.py:557
+msgid "Mirror酱 暂不可用，已改用 GitHub 下载"
+msgstr "MirrorChyan을 사용할 수 없어 GitHub에서 다운로드합니다"
+
+#: module/update/downloader.py:50
+msgid "下载中断，正在自动重试…"
+msgstr "다운로드가 중단되어 자동으로 다시 시도하는 중…"
+
+#: module/update/downloader.py:51
+msgid "正在改用备用方式下载更新包…"
+msgstr "다른 방법으로 업데이트 패키지를 다운로드하는 중…"
 
 #: module/update/update_engine.py:263
 msgid "正在下载更新包..."

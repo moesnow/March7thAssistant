@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from module.logger import log
 from module.localization import load_language, tr, tn
-from module.update.downloader import format_size
+from module.update.downloader import DownloadRecovery, format_size
 from module.update.extractor import to_windows_long_path
 from module.update.update_engine import UpdateBlockedError, UpdateCancelledError, UpdateEngine, UpdateProgress, UpdateStage
 from module.update.version_check import check_for_update
@@ -52,13 +52,15 @@ WS_CAPTION = 0x00C00000
 WS_SYSMENU = 0x00080000
 WS_MINIMIZEBOX = 0x00020000
 WS_CLIPCHILDREN = 0x02000000
+SS_ICON = 0x00000003
+STM_SETICON = 0x0170
+IDI_WARNING = 32515
 
 PBS_SMOOTH = 0x01
 PBS_MARQUEE = 0x08
 
 MB_OK = 0x00000000
 MB_ICONINFORMATION = 0x00000040
-MB_ICONWARNING = 0x00000030
 MB_ICONERROR = 0x00000010
 MB_RETRYCANCEL = 0x00000005
 
@@ -237,6 +239,7 @@ class NativeUpdaterWindow:
         self.options = options
         self.hwnd = None
         self.title_hwnd = None
+        self.warning_hwnd = None
         self.status_hwnd = None
         self.detail_hwnd = None
         self.progress_hwnd = None
@@ -249,6 +252,8 @@ class NativeUpdaterWindow:
         self._detail_text = ""
         self._progress_value = 0
         self._indeterminate = True
+        self._download_warning = False
+        self._github_fallback = False
         self._current_result: ResultState | None = None
         self._success_deadline = None
         self._no_update_deadline = None
@@ -315,7 +320,11 @@ class NativeUpdaterWindow:
         child_style = WS_CHILD | WS_VISIBLE
         progress_style = child_style | PBS_SMOOTH | PBS_MARQUEE
 
-        self.title_hwnd = user32.CreateWindowExW(0, "STATIC", self._title_text, child_style, 20, 20, 500, 28, self.hwnd, None, h_instance, None)
+        self.title_hwnd = user32.CreateWindowExW(0, "STATIC", self._title_text, child_style, 20, 20, 456, 28, self.hwnd, None, h_instance, None)
+        self.warning_hwnd = user32.CreateWindowExW(0, "STATIC", "", WS_CHILD | SS_ICON, 488, 14, 32, 32, self.hwnd, None, h_instance, None)
+        warning = user32.LoadIconW(None, _make_int_resource(IDI_WARNING))
+        if warning:
+            user32.SendMessageW(self.warning_hwnd, STM_SETICON, warning, 0)
         self.status_hwnd = user32.CreateWindowExW(0, "STATIC", self._status_text, child_style, 20, 58, 500, 40, self.hwnd, None, h_instance, None)
         self.detail_hwnd = user32.CreateWindowExW(0, "STATIC", self._detail_text, child_style, 20, 104, 500, 18, self.hwnd, None, h_instance, None)
         self.progress_hwnd = user32.CreateWindowExW(0, "msctls_progress32", "", progress_style, 20, 132, 500, 24, self.hwnd, None, h_instance, None)
@@ -358,6 +367,8 @@ class NativeUpdaterWindow:
             if self._running:
                 return
             self._running = True
+            self._download_warning = False
+            self._github_fallback = False
             self._current_result = None
             self._success_deadline = None
 
@@ -368,7 +379,8 @@ class NativeUpdaterWindow:
         try:
             self._log("info", f"更新程序启动，模式={self.options.mode} PID={os.getpid()} "
                               f"cwd={os.getcwd()} argv={sys.argv if hasattr(sys, 'argv') else []}")
-            engine = UpdateEngine(progress_callback=self._on_progress, log_callback=self._on_engine_log)
+            engine = UpdateEngine(progress_callback=self._on_progress, log_callback=self._on_engine_log,
+                                  recovery_callback=self._on_download_recovery)
             self._engine = engine
             retry_context = self._retry_context
 
@@ -433,6 +445,7 @@ class NativeUpdaterWindow:
                         return
 
                     engine.set_update_info(info)
+                    self._github_fallback = source == "MirrorChyan" and bool(cdk) and info.source == "GitHub"
                     self._log("info", f"发现新版本: {info.version} ({info.source})")
 
                 if not engine.run_full_update(
@@ -513,6 +526,14 @@ class NativeUpdaterWindow:
             self_backup_path=engine.self_backup_path,
         )
 
+    def _on_download_recovery(self, recovery: DownloadRecovery):
+        with self._lock:
+            if not self._cancel_requested:
+                self._download_warning = True
+                self._status_text = recovery.message
+                self._detail_text = ""
+                self._indeterminate = True
+
     def _on_progress(self, progress: UpdateProgress):
         detail = ""
         progress_value = 0
@@ -530,11 +551,13 @@ class NativeUpdaterWindow:
 
         with self._lock:
             self._current_stage = progress.stage
-            self._title_text = tr("正在更新 March7th Assistant")
-            self._status_text = progress.message
-            self._detail_text = detail
-            self._progress_value = progress_value
-            self._indeterminate = indeterminate
+            if not self._cancel_requested:
+                self._title_text = tr("正在更新 March7th Assistant")
+                self._download_warning = self._github_fallback and progress.stage == UpdateStage.DOWNLOAD
+                self._status_text = tr("Mirror酱 暂不可用，已改用 GitHub 下载") if self._download_warning else progress.message
+                self._detail_text = detail
+                self._progress_value = progress_value
+                self._indeterminate = indeterminate
 
         # 调试日志：输出阶段变化
         if progress_value % 100 == 0 or indeterminate:  # 每10%进度或不确定时输出
@@ -545,6 +568,7 @@ class NativeUpdaterWindow:
             if self._cancel_requested:
                 return
             self._cancel_requested = True
+            self._download_warning = False
             self._title_text = tr("正在更新 March7th Assistant")
             self._status_text = tr("已请求取消更新，正在等待当前步骤结束")
             self._detail_text = ""
@@ -573,7 +597,8 @@ class NativeUpdaterWindow:
     def _update_log_detail(self, level: str, message: str):
         if level.lower() in {"warning", "error"}:
             with self._lock:
-                self._detail_text = message
+                if not self._cancel_requested:
+                    self._detail_text = message
 
     def _on_engine_log(self, level: str, message: str):
         self._update_log_detail(level, message)
@@ -608,8 +633,11 @@ class NativeUpdaterWindow:
             indeterminate = self._indeterminate
             running = self._running
             stage = self._current_stage
+            warning = running and self._download_warning and not self._cancel_requested
 
         user32.SetWindowTextW(self.title_hwnd, title_text)
+        if self.warning_hwnd:
+            user32.ShowWindow(self.warning_hwnd, SW_SHOW if warning else SW_HIDE)
         user32.SetWindowTextW(self.status_hwnd, status_text)
         user32.SetWindowTextW(self.detail_hwnd, detail_text)
 
@@ -655,20 +683,13 @@ class NativeUpdaterWindow:
         with self._lock:
             self._current_result = None
 
-        if result.kind == "blocked":
-            response = user32.MessageBoxW(
-                self.hwnd,
-                self._compose_result_message(result),
-                tr("更新被阻塞"),
-                MB_RETRYCANCEL | MB_ICONWARNING,
-            )
-        else:
-            response = user32.MessageBoxW(
-                self.hwnd,
-                self._compose_result_message(result),
-                tr("更新失败"),
-                MB_RETRYCANCEL | MB_ICONERROR,
-            )
+        # 文件占用和其他失败都已中止本次安装，只有用户选择重试后才会继续。
+        response = user32.MessageBoxW(
+            self.hwnd,
+            self._compose_result_message(result),
+            tr("更新被阻塞") if result.kind == "blocked" else tr("更新失败"),
+            MB_RETRYCANCEL | MB_ICONERROR,
+        )
 
         if response == IDRETRY:
             self._start_worker()

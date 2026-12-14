@@ -1956,6 +1956,10 @@ msgstr "Mirror酱 更新ソースが未設定です (╥╯﹏╰╥)"
 msgid "当前是最新版本(＾∀＾●)"
 msgstr "現在は最新バージョンです (＾∀＾●)"
 
+#: app/tools/check_update.py:287
+msgid "检测更新失败，上次检测到新版本 {version}"
+msgstr "更新の確認に失敗しました。前回検出した新バージョンは {version} です"
+
 #: app/tools/check_update.py:285
 msgid "检测更新失败(╥╯﹏╰╥)"
 msgstr "更新確認に失敗しました (╥╯﹏╰╥)"
@@ -4834,6 +4838,18 @@ msgstr "更新ログはここに表示されます"
 #: module/update/update_window.py:319
 msgid "请勿关闭此窗口，更新完成后会自动启动新版本"
 msgstr "このウィンドウを閉じないでください。更新完了後に新しいバージョンが自動起動します"
+
+#: module/update/helper_app.py:557
+msgid "Mirror酱 暂不可用，已改用 GitHub 下载"
+msgstr "MirrorChyan を利用できないため、GitHub からダウンロードしています"
+
+#: module/update/downloader.py:50
+msgid "下载中断，正在自动重试…"
+msgstr "ダウンロードが中断されました。自動で再試行しています…"
+
+#: module/update/downloader.py:51
+msgid "正在改用备用方式下载更新包…"
+msgstr "別の方法で更新パッケージをダウンロードしています…"
 
 #: module/update/update_engine.py:263
 msgid "正在下载更新包..."

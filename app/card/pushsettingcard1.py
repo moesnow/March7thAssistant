@@ -3,7 +3,9 @@ from PySide6.QtGui import QIcon, QKeyEvent
 from PySide6.QtWidgets import QPushButton
 from PySide6.QtGui import QDesktopServices
 from qfluentwidgets import SettingCard, FluentIconBase, InfoBarPosition, SwitchButton, IndicatorPosition
+from app.common.notice import NoticeEvent
 from app.components.notice_bar import InfoBar
+from app.components.update_notice import show_update_notice
 from .messagebox_custom import MessageBoxEdit, MessageBoxDate, MessageBoxInstance, MessageBoxInstanceChallengeCount, MessageBoxNotifyTemplate, MessageBoxTeam, MessageBoxFriends, MessageBoxPowerPlan, MessageBoxInstanceTeam
 from module.config import cfg
 from module.config.game_hotkeys import manual_game_hotkey
@@ -162,11 +164,9 @@ class PushSettingCardMirrorchyan(SettingCard):
         thread.validationFinished.connect(self._on_cdk_validated)
         self._validation_thread = thread
         thread.start()
-        InfoBar.info(
+        show_update_notice(
+            NoticeEvent.IN_PROGRESS.level, "",
             title=tr("正在查询 CDK 剩余天数…"),
-            content="",
-            orient=Qt.Orientation.Horizontal,
-            isClosable=True,
             position=InfoBarPosition.TOP,
             duration=1500,
             parent=self.window(),
@@ -183,11 +183,9 @@ class PushSettingCardMirrorchyan(SettingCard):
                 content = tn("剩余 {count} 天", days)
             else:
                 content = tr("今天到期")
-            InfoBar.success(
+            show_update_notice(
+                NoticeEvent.COMPLETED.level, content,
                 title=tr("CDK 有效 (＾∀＾●)"),
-                content=content,
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
                 position=InfoBarPosition.TOP,
                 duration=3000,
                 parent=self.window(),
@@ -198,11 +196,9 @@ class PushSettingCardMirrorchyan(SettingCard):
                     source_card.comboBox.setCurrentIndex(i)
                     break
         else:
-            InfoBar.warning(
+            show_update_notice(
+                NoticeEvent.FAILED.level, result,
                 title=tr("CDK 验证失败 (╥╯﹏╰╥)"),
-                content=result,
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
                 position=InfoBarPosition.TOP,
                 duration=5000,
                 parent=self.window(),
@@ -216,11 +212,9 @@ class PushSettingCardMirrorchyan(SettingCard):
 
     def __onclicked4(self):
         if not self.configvalue:
-            InfoBar.warning(
+            show_update_notice(
+                NoticeEvent.DEGRADED.level, tr('请先点击“修改”填写 Mirror 酱 CDK'),
                 title=tr("尚未填写 CDK (╥╯﹏╰╥)"),
-                content=tr('请先点击“修改”填写 Mirror 酱 CDK'),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
                 position=InfoBarPosition.TOP,
                 duration=5000,
                 parent=self.window(),

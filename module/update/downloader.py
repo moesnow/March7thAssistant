@@ -5,11 +5,13 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import subprocess
 import threading
 import time
+from enum import Enum, auto
 from typing import Callable
 from urllib.parse import unquote, urlparse
 
@@ -36,6 +38,17 @@ REQUESTS_PROGRESS_REPORT_MAX_INTERVAL = 0.5
 SHA256_READ_CHUNK_SIZE = 16 * 1024 * 1024
 SHA256_SUBPROCESS_POLL_INTERVAL = 0.05
 DOWNLOAD_CANCEL_POLL_INTERVAL = 0.1
+
+
+class DownloadRecovery(Enum):
+    RETRY = auto()
+    FALLBACK = auto()
+
+    @property
+    def message(self) -> str:
+        if self is DownloadRecovery.RETRY:
+            return tr("下载中断，正在自动重试…")
+        return tr("正在改用备用方式下载更新包…")
 
 
 class ChecksumMismatchError(RuntimeError):
@@ -175,6 +188,7 @@ class Downloader:
         log_fn: Callable[[str, str], None] | None = None,
         progress_fn: ProgressCallback | None = None,
         cancel_check: Callable[[], None] | None = None,
+        recovery_fn: Callable[[DownloadRecovery], None] | None = None,
     ):
         self.url = url
         self.dest_path = dest_path
@@ -184,6 +198,7 @@ class Downloader:
         self.aria2_path = aria2_path
         self._log = log_fn or (lambda level, msg: None)
         self._progress = progress_fn
+        self._recovery = recovery_fn
         self._cancel_check = cancel_check or (lambda: None)
         self._active_process: subprocess.Popen | None = None
         self._active_request_session: requests.Session | None = None
@@ -216,6 +231,7 @@ class Downloader:
             self._cancel_check()
             if self.aria2_path and os.path.exists(to_windows_long_path(self.aria2_path)):
                 self._log("warning", f"内置下载失败，尝试使用 aria2: {e}")
+                self._report_recovery(DownloadRecovery.FALLBACK)
                 if aria2_proxy_desc:
                     self._log("info", f"aria2 下载使用代理: {aria2_proxy_desc}")
                 try:
@@ -456,6 +472,7 @@ class Downloader:
             raise
         self._cancel_check()
         self._log("warning", f"下载中断，准备重试 ({attempt}/{max_retries}): {error}")
+        self._report_recovery(DownloadRecovery.RETRY)
         self._sleep_with_cancel(delay)
         return attempt
 
@@ -607,6 +624,15 @@ class Downloader:
             self._clear_active_process(process)
 
     # ── 进度上报 ─────────────────────────────────────────────────────
+
+    def _report_recovery(self, recovery: DownloadRecovery) -> None:
+        if self._recovery is None:
+            return
+        try:
+            self._recovery(recovery)
+        except Exception:
+            # 窗口可能已经关闭，提示失败不能中断重试或切换下载器。
+            logging.getLogger(__name__).debug("下载恢复提示回调失败", exc_info=True)
 
     def _report_progress(self, current: int | None, total: int | None) -> None:
         if self._progress:

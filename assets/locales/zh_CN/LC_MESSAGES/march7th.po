@@ -1946,6 +1946,10 @@ msgstr "尚未配置 Mirror酱 更新源 (╥╯﹏╰╥)"
 msgid "当前是最新版本(＾∀＾●)"
 msgstr "当前是最新版本(＾∀＾●)"
 
+#: app/tools/check_update.py:287
+msgid "检测更新失败，上次检测到新版本 {version}"
+msgstr "检测更新失败，上次检测到新版本 {version}"
+
 #: app/tools/check_update.py:285
 msgid "检测更新失败(╥╯﹏╰╥)"
 msgstr "检测更新失败(╥╯﹏╰╥)"
@@ -4807,6 +4811,18 @@ msgstr "更新日志会显示在这里"
 #: module/update/update_window.py:319
 msgid "请勿关闭此窗口，更新完成后会自动启动新版本"
 msgstr "请勿关闭此窗口，更新完成后会自动启动新版本"
+
+#: module/update/helper_app.py:557
+msgid "Mirror酱 暂不可用，已改用 GitHub 下载"
+msgstr "Mirror酱 暂不可用，已改用 GitHub 下载"
+
+#: module/update/downloader.py:50
+msgid "下载中断，正在自动重试…"
+msgstr "下载中断，正在自动重试…"
+
+#: module/update/downloader.py:51
+msgid "正在改用备用方式下载更新包…"
+msgstr "正在改用备用方式下载更新包…"
 
 #: module/update/update_engine.py:263
 msgid "正在下载更新包..."
