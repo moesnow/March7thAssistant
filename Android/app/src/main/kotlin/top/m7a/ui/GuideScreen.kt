@@ -35,6 +35,9 @@ import top.m7a.BundledShizuku
 import top.m7a.PermissionState
 import top.m7a.Privilege
 import top.m7a.R
+import top.m7a.SHIZUKU_MANAGER_PACKAGE
+import top.m7a.ShizukuApp
+import top.m7a.ShizukuPrompt
 import top.m7a.TaskState
 import top.m7a.bundledShizukuForSdk
 
@@ -62,7 +65,7 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                         Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                     )
                     StatusPill(
-                        tr(permissionLabel(state.privilege, state.permission)),
+                        tr(if (state.shizukuOutdated) R.string.permission_outdated else permissionLabel(state.privilege, state.permission)),
                         state.permissionLevel.tone, indicator = state.permissionLevel.icon,
                     )
                 }
@@ -74,6 +77,7 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                     ShizukuSteps(
                         state.permission, device, !state.busy, actions,
                         state.shizukuAndroid17Warning, state.shizukuStopRisk, state.officialShizukuOnAndroid17,
+                        state.shizukuPrompt, state.shizukuOutdated, state.shizukuApp,
                     )
                 } else {
                     RootSteps(state, actions)
@@ -140,8 +144,13 @@ private fun ShizukuSteps(
     android17Warning: Boolean,
     stopRisk: Boolean,
     officialOnAndroid17: Boolean,
+    prompt: ShizukuPrompt,
+    outdated: Boolean,
+    app: ShizukuApp?,
 ) {
     val compat = bundledShizukuForSdk(device.sdk) == BundledShizuku.ANDROID17
+    // 按手机上实际用的授权服务写名字：大多数是 Shizuku，也可能是 Stellar、Sui 等。
+    val serviceName = app?.label ?: tr(R.string.method_shizuku)
     val position = when (permission) {
         PermissionState.NOT_INSTALLED -> 0
         PermissionState.NOT_RUNNING -> 1
@@ -196,7 +205,7 @@ private fun ShizukuSteps(
                     NoticeLevel.INFO, tr(if (legacy) R.string.guide_start_usb_reboot else R.string.guide_start_wireless_reboot),
                     Modifier.padding(top = 10.dp),
                 )
-                StepButton(tr(R.string.open_shizuku), actions.openShizuku)
+                StepButton(tr(R.string.open_shizuku, serviceName), actions.openShizuku)
                 Expandable(tr(if (legacy) R.string.guide_other_wireless else R.string.guide_other_usb)) {
                     BodyText(tr(if (legacy) R.string.guide_start_wireless else R.string.guide_start_usb))
                 }
@@ -212,12 +221,55 @@ private fun ShizukuSteps(
         when {
             position < 2 -> BodyText(tr(R.string.guide_grant_pending))
             position > 2 -> BodyText(tr(R.string.guide_grant_done))
+            // 接口版本低于 13 时不会弹窗，小助手也用不了，先换新版。
+            outdated -> {
+                Notice(tr(R.string.guide_grant_outdated, serviceName), Modifier.padding(top = 4.dp), tone = Tone.WARNING, icon = M7Icons.Warning)
+                StepButton(tr(R.string.install_shizuku_offline), actions.installShizuku, enabled = enabled)
+                TextButton(actions.downloadShizuku, enabled = enabled) {
+                    Text(tr(if (compat) R.string.shizuku_compat_releases else R.string.shizuku_releases))
+                }
+            }
+            prompt == ShizukuPrompt.NOT_SHOWN -> ManualGrant(app, serviceName, officialOnAndroid17, enabled, actions)
             else -> {
-                BodyText(tr(R.string.guide_grant_detail), Modifier.padding(top = 4.dp))
+                if (prompt == ShizukuPrompt.DENIED) {
+                    Notice(tr(R.string.guide_grant_denied), Modifier.padding(top = 4.dp), tone = Tone.WARNING, icon = M7Icons.Warning)
+                } else {
+                    BodyText(tr(R.string.guide_grant_detail), Modifier.padding(top = 4.dp))
+                }
                 StepButton(tr(R.string.authorize), actions.requestPermission, enabled = enabled)
-                BodyText(tr(R.string.guide_grant_hint), Modifier.padding(top = 8.dp))
+                // 没弹窗时用户会去找小助手自己的权限；给一个能点的入口，点了直接换成手动授权的步骤。
+                TextButton(actions.showManualGrant, enabled = enabled) {
+                    Text(tr(R.string.guide_grant_manual_link, serviceName))
+                }
             }
         }
+    }
+}
+
+/** 授权窗口没弹出来：先说明不是小助手缺权限，再带用户到授权服务里手动打开开关。 */
+@Composable
+private fun ManualGrant(app: ShizukuApp?, serviceName: String, officialOnAndroid17: Boolean, enabled: Boolean, actions: AppActions) {
+    if (officialOnAndroid17) {
+        // 官方版在 Android 17 上授权列表是空的，手动开关走不通；换装提示和「卸载原版」在步骤上方。
+        Notice(tr(R.string.guide_grant_not_shown_android17), Modifier.padding(top = 4.dp), tone = Tone.WARNING, icon = M7Icons.Warning)
+    } else {
+        Notice(tr(R.string.guide_grant_not_shown, serviceName), Modifier.padding(top = 4.dp), tone = Tone.WARNING, icon = M7Icons.Warning)
+        val manager = app?.packageName
+        BodyText(
+            when {
+                manager == SHIZUKU_MANAGER_PACKAGE -> tr(R.string.guide_grant_manual_shizuku)
+                manager != null -> tr(R.string.guide_grant_manual_other, serviceName)
+                app != null -> tr(R.string.guide_grant_manual_sui)
+                else -> tr(R.string.guide_grant_manual_unknown)
+            },
+            Modifier.padding(top = 10.dp),
+        )
+        if (manager != null) {
+            StepButton(tr(R.string.guide_grant_open_manager, serviceName), actions.openShizuku)
+        }
+    }
+    TextButton(actions.requestPermission, enabled = enabled) {
+        Text(tr(R.string.guide_grant_retry))
     }
 }
 

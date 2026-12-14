@@ -79,6 +79,8 @@ internal class AppActions(
     val updateConfig: (TaskConfig) -> Unit,
     val selectPrivilege: (Privilege) -> Unit,
     val requestPermission: () -> Unit,
+    /** 点了「没有弹窗？」：直接显示到授权服务里手动授权的步骤。 */
+    val showManualGrant: () -> Unit,
     val openShizuku: () -> Unit,
     val installShizuku: () -> Unit,
     val downloadShizuku: () -> Unit,

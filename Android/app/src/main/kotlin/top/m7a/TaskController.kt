@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.view.Display
 import android.os.Handler
@@ -60,6 +61,12 @@ data class TaskState(
     val shizukuStopRisk: Boolean = false,
     /** 上一轮是 Shizuku 服务中途停止导致的断开，错误卡据此说明怎么重新启动或换装。 */
     val shizukuStopped: Boolean = false,
+    /** 点「授权」以后的结果：用户点了拒绝，或者授权窗口没弹出来，见 [ShizukuPromptWatch]。 */
+    val shizukuPrompt: ShizukuPrompt = ShizukuPrompt.NONE,
+    /** 授权服务连着，但版本低于 Shizuku API 13，小助手用不了。 */
+    val shizukuOutdated: Boolean = false,
+    /** 手机上用的授权服务（Shizuku、Stellar、Sui 等），权限引导按它写按钮和步骤；已就绪时不读。 */
+    val shizukuApp: ShizukuApp? = null,
     val service: ServiceState = ServiceState.IDLE,
     val displayId: Int? = null,
     val gameDisplayId: Int? = null,
@@ -214,6 +221,15 @@ class TaskController private constructor(private val context: Context) {
         runCatching { logFile.readRunLog(LOG_LINES).map { it.forDisplay(tracebackFallback) } }.getOrDefault(emptyList())
     })
     private var active: TaskRun? = null
+    private val promptWatch = ShizukuPromptWatch()
+    // 到点看授权窗口有没有弹出来，见 ShizukuPromptWatch。
+    private val promptCheck = Runnable {
+        val waiting = stateData.value.let { it.privilege == Privilege.SHIZUKU && it.permission == PermissionState.NOT_AUTHORIZED }
+        if (promptWatch.expired(SystemClock.elapsedRealtime()) && waiting) {
+            Log.i("M7AShizuku", "Shizuku permission window did not appear")
+            stateData.update { it.copy(shizukuPrompt = ShizukuPrompt.NOT_SHOWN) }
+        }
+    }
 
     val state: StateFlow<TaskState> = stateData.asStateFlow()
     val logs: StateFlow<List<LogEntry>> = logData.asStateFlow()
@@ -245,8 +261,11 @@ class TaskController private constructor(private val context: Context) {
             active?.shizukuBinderDead()
             refreshPermission()
         }
-        Shizuku.addRequestPermissionResultListener { code, _ ->
+        Shizuku.addRequestPermissionResultListener { code, result ->
             if (code == DeviceAccess.PERMISSION_REQUEST) {
+                main.removeCallbacks(promptCheck)
+                val prompt = promptWatch.result(result == PackageManager.PERMISSION_GRANTED)
+                stateData.update { it.copy(shizukuPrompt = prompt) }
                 refreshPermission()
                 recover()
             }
@@ -255,6 +274,16 @@ class TaskController private constructor(private val context: Context) {
 
     fun refreshPermission() {
         stateData.update { checkedPermission(it) }
+        stopPromptWatchIfSettled()
+    }
+
+    /** 已经授权、服务断了或改用 Root 时，不再等授权窗口。 */
+    private fun stopPromptWatchIfSettled() {
+        val snapshot = state.value
+        if (snapshot.privilege != Privilege.SHIZUKU || snapshot.permission != PermissionState.NOT_AUTHORIZED) {
+            promptWatch.clear()
+            main.removeCallbacks(promptCheck)
+        }
     }
 
     internal fun appVisibilityChanged(visible: Boolean) {
@@ -288,11 +317,17 @@ class TaskController private constructor(private val context: Context) {
         val manager = if (privilege == Privilege.SHIZUKU && Build.VERSION.SDK_INT >= 37) {
             context.readShizukuManager(SHIZUKU_MANAGER_PACKAGE)
         } else null
+        // 第 3 步「在 Shizuku 里允许小助手」才用得到点「授权」后的结果和版本检查；第 2、3 步的按钮按用的授权服务写名字。
+        val granting = privilege == Privilege.SHIZUKU && permission == PermissionState.NOT_AUTHORIZED
+        val app = if (privilege == Privilege.SHIZUKU && permission != PermissionState.READY) context.shizukuApp() else null
         return state.copy(
             privilege = privilege, permission = permission,
             shizukuAndroid17Warning = needsAndroid17ShizukuWarning(Build.VERSION.SDK_INT, manager, permission),
             officialShizukuOnAndroid17 = officialShizukuOnAndroid17(Build.VERSION.SDK_INT, manager),
             shizukuStopRisk = shizukuStopsOnAndroid17(Build.VERSION.SDK_INT, manager),
+            shizukuPrompt = if (granting) state.shizukuPrompt else ShizukuPrompt.NONE,
+            shizukuOutdated = granting && access.isShizukuOutdated(),
+            shizukuApp = app,
             installedClients = installedClients(),
         )
     }
@@ -309,6 +344,7 @@ class TaskController private constructor(private val context: Context) {
         if (privilege == Privilege.ROOT && !prefs.contains(KEY_ROOT_VERIFIED)) edit.putBoolean(KEY_ROOT_VERIFIED, false)
         edit.apply()
         stateData.update { checkedPermission(it, privilege) }
+        stopPromptWatchIfSettled()
         recover()
         return true
     }
@@ -317,10 +353,44 @@ class TaskController private constructor(private val context: Context) {
         if (state.value.busy) return
         if (state.value.privilege == Privilege.ROOT) {
             checkRootPermission()
-        } else {
-            runCatching { access.requestShizukuPermission() }
-            refreshPermission()
+            return
         }
+        // 先开始等再发请求：Shizuku 直接回绝时，结果紧接着就会送到主线程。
+        promptWatch.requested(SystemClock.elapsedRealtime())
+        main.removeCallbacks(promptCheck)
+        val requested = try {
+            access.requestShizukuPermission()
+        } catch (error: Exception) {
+            Log.w("M7AShizuku", "Shizuku permission request failed", error)
+            null
+        }
+        when (requested) {
+            true -> main.postDelayed(promptCheck, PROMPT_TIMEOUT_MS)
+            // 请求本身就失败了，授权窗口不会出来，直接换成手动授权的步骤。
+            null -> {
+                promptWatch.clear()
+                stateData.update { it.copy(shizukuPrompt = ShizukuPrompt.NOT_SHOWN) }
+            }
+            false -> promptWatch.clear()
+        }
+        refreshPermission()
+    }
+
+    /** 界面被别的窗口盖住（暂停或失去焦点）或回到前台，用来判断 Shizuku 的授权窗口有没有弹出来。 */
+    fun foregroundChanged(resumed: Boolean) {
+        if (!resumed) {
+            promptWatch.paused()
+        } else if (promptWatch.resumed(SystemClock.elapsedRealtime())) {
+            main.removeCallbacks(promptCheck)
+            main.postDelayed(promptCheck, PROMPT_RESUME_GRACE_MS)
+        }
+    }
+
+    /** 用户点了「没有弹窗？」：不再等授权窗口，直接显示手动授权的步骤。 */
+    fun showManualGrant() {
+        promptWatch.clear()
+        main.removeCallbacks(promptCheck)
+        stateData.update { it.copy(shizukuPrompt = ShizukuPrompt.NOT_SHOWN) }
     }
 
     private fun checkRootPermission() {
