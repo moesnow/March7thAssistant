@@ -9,6 +9,7 @@ from PySide6.QtCore import QDateTime, QPoint, QProcess, QTime, QTimer, Qt
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from qfluentwidgets import ScrollArea
 
+from app.common.notice import NoticeLevel
 from app.content import run_controller
 from app.content.run_controller import RunController
 
@@ -254,11 +255,70 @@ def test_run_now_keyboard_reports_unsupported_schedule(schedule_runtime, qtbot, 
     model = ScheduleModel(parent)
     page = SchedulePage(model, parent)
     outcomes = []
+    notice = Mock()
+    schedule_runtime.launchNotice.connect(notice)
     page.runClicked.connect(lambda rid: outcomes.append(model.run_now(rid)))
     qtbot.keyClick(page.rows[0][0].runButton, Qt.Key.Key_Space)
-    assert len(outcomes) == 1 and not outcomes[0].ok
+    assert len(outcomes) == 1 and not outcomes[0].ok and not outcomes[0].text
+    notice.assert_called_once()
+    assert notice.call_args.args[0] == NoticeLevel.WARNING
+    assert "当前后端不支持" in notice.call_args.args[1]
     assert any("当前后端不支持" in text for text in schedule_runtime.logs)
     assert model._tasks() == [blocked]
+    schedule_runtime.startTask.assert_not_called()
+
+
+def test_run_now_reports_each_launch_problem_once(schedule_runtime, qtbot, monkeypatch, tmp_path):
+    from app import run_interface
+    from module.overview.run_data import RunView
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    parent.runController = schedule_runtime
+    schedule_runtime._overlay_enabled = False
+    schedule_runtime.view = lambda: RunView()
+    schedule_runtime.log_entries = lambda: []
+    schedule_runtime.startTask.side_effect = lambda task: RunController.startTask(schedule_runtime, task)
+    blocked = scheduled_task("blocked", args="currencywars")
+    missing = scheduled_task("missing", program=str(tmp_path / "missing.exe"))
+    schedule_runtime.settings.update(control_backend="adb", scheduled_tasks=[blocked, missing])
+    show = Mock()
+    monkeypatch.setattr(run_interface, "show_notice", show)
+    page = run_interface.RunInterface(parent)
+    parent.show()
+    for item_id, expected in (("deleted", NoticeLevel.WARNING), ("blocked", NoticeLevel.WARNING),
+                              ("missing", NoticeLevel.ERROR)):
+        show.reset_mock()
+        page._runSchedule(item_id)
+        show.assert_called_once()
+        assert show.call_args.args[0] is expected
+        assert show.call_args.kwargs["parent"] is parent
+    parent.hide()
+    show.reset_mock()
+    schedule_runtime.launchNotice.emit(NoticeLevel.ERROR, "启动失败")
+    show.assert_not_called()
+
+
+def test_manual_chain_warns_once_when_it_skips_to_a_supported_task(schedule_runtime):
+    blocked = scheduled_task("blocked", args="currencywars")
+    child = scheduled_task("next", trigger_mode="chain")
+    tasks = [blocked, child]
+    schedule_runtime.settings.update(control_backend="adb", scheduled_tasks=tasks,
+                                     scheduled_chain_continue_on_failure=True)
+    notice = Mock()
+    schedule_runtime.launchNotice.connect(notice)
+    assert schedule_runtime.runScheduledTask(blocked, tasks, manual=True)
+    assert schedule_runtime.startTask.call_args.args[0]["id"] == "next"
+    notice.assert_called_once()
+    assert notice.call_args.args[0] == NoticeLevel.WARNING
+    assert "当前后端不支持" in notice.call_args.args[1]
+
+
+def test_quick_start_without_rotating_accounts_warns(schedule_runtime):
+    notice = Mock()
+    schedule_runtime.launchNotice.connect(notice)
+    assert schedule_runtime.start_all() is False
+    notice.assert_called_once_with(NoticeLevel.WARNING, "当前没有可轮流运行的账号")
     schedule_runtime.startTask.assert_not_called()
 
 
@@ -270,7 +330,12 @@ def test_direct_unsupported_task_cannot_replace_active_task(schedule_runtime):
     started = Mock()
     schedule_runtime.taskStarted.connect(started)
 
+    notice = Mock()
+    schedule_runtime.launchNotice.connect(notice)
     RunController.startTask(schedule_runtime, 'currencywars')
+
+    notice.assert_called_once()
+    assert notice.call_args.args[0] == NoticeLevel.WARNING
 
     schedule_runtime.stopTask.assert_not_called()
     started.assert_not_called()
@@ -460,7 +525,11 @@ def test_real_failed_process_start_continues_chain(schedule_runtime, tmp_path, q
 def test_starting_new_task_cancels_pending_system_action(schedule_runtime, tmp_path):
     schedule_runtime._schedulePostAction('Shutdown')
     timer = schedule_runtime._pending_post_action_timer
+    notice = Mock()
+    schedule_runtime.launchNotice.connect(notice)
     RunController.startTask(schedule_runtime, scheduled_task(program=str(tmp_path / 'missing.exe')))
+    notice.assert_called_once()
+    assert notice.call_args.args[0] == NoticeLevel.ERROR
     assert schedule_runtime._pending_post_action_timer is None
     assert not timer.isActive()
     schedule_runtime._perform_post_action.assert_not_called()
@@ -473,7 +542,10 @@ def test_failed_start_cleans_timeout_and_notifies_completion(schedule_runtime):
     schedule_runtime._pending_task_meta = scheduled_task()
     completed = Mock()
     schedule_runtime.taskFinished.connect(completed)
+    notice = Mock()
+    schedule_runtime.launchNotice.connect(notice)
     schedule_runtime._onProcessError(QProcess.FailedToStart)
+    notice.assert_called_once_with(NoticeLevel.ERROR, "计划未能启动，请查看运行日志")
     assert schedule_runtime._timeout_timer is None
     assert not timer.isActive()
     completed.assert_called_once_with(-1)
@@ -484,7 +556,10 @@ def test_old_process_events_do_not_change_new_task(schedule_runtime):
     schedule_runtime.process = QProcess(schedule_runtime)
     metadata = scheduled_task('new')
     schedule_runtime._pending_task_meta = metadata
+    notice = Mock()
+    schedule_runtime.launchNotice.connect(notice)
     schedule_runtime._onProcessError(QProcess.FailedToStart, old_process)
+    notice.assert_not_called()
     schedule_runtime._onProcessFinished(0, QProcess.NormalExit, old_process)
     assert schedule_runtime._pending_task_meta is metadata
     schedule_runtime.startTask.assert_not_called()

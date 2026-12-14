@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from app import workflow_interface as module
+from app.common.notice import NoticeLevel
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ def launcher(monkeypatch):
     )
     monkeypatch.setattr(module, 'get_game_controller', lambda: controller)
     monkeypatch.setattr(module, 'cfg', SimpleNamespace(cloud_game_enable=True))
-    monkeypatch.setattr(module.InfoBar, 'warning', Mock())
+    monkeypatch.setattr(module, 'show_notice', Mock())
     return interface, controller, run_controller, task
 
 
@@ -36,7 +37,7 @@ def test_cloud_launch_does_not_require_desktop_window(launcher, selected_path):
     controller.switch_to_game.assert_not_called()
     interface._build_workflow_task.assert_called_once_with(selected_path)
     run_controller.startTask.assert_called_once_with(task)
-    module.InfoBar.warning.assert_not_called()
+    module.show_notice.assert_not_called()
 
 
 def test_cloud_launch_respects_running_task(launcher):
@@ -47,7 +48,8 @@ def test_cloud_launch_respects_running_task(launcher):
 
     run_controller.startTask.assert_not_called()
     controller.is_game_running.assert_not_called()
-    module.InfoBar.warning.assert_called_once()
+    module.show_notice.assert_called_once()
+    assert module.show_notice.call_args.args[0] is NoticeLevel.WARNING
 
 
 @pytest.mark.parametrize('running, switch_ok', [(False, True), (True, False), (True, True)])
@@ -65,4 +67,5 @@ def test_local_launch_still_checks_window(launcher, running, switch_ok):
         run_controller.startTask.assert_called_once_with(task)
     else:
         run_controller.startTask.assert_not_called()
-        module.InfoBar.warning.assert_called_once()
+        module.show_notice.assert_called_once()
+        assert module.show_notice.call_args.args[0] is (NoticeLevel.ERROR if running else NoticeLevel.WARNING)

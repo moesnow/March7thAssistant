@@ -86,6 +86,23 @@ def save(rid, **fields):
     return record
 
 
+def test_login_network_warning_follows_only_the_active_account(host):
+    from app.run_interface import RunInterface
+    from qfluentwidgets import InfoBarIcon
+
+    page = RunInterface(host).currentPage
+    root, child = runs.new_run_id(), runs.new_run_id()
+    save(root, rotation={"index": 0, "accounts": [
+        {"uid": A, "name": "虚构甲", "status": "running", "run_id": child},
+    ]})
+    for status, retrying, visible in (("running", True, True), ("running", False, False), ("failed", True, False)):
+        save(child, parent_run_id=root, status=status, login_network_retrying=retrying)
+        host.runHistory.refresh()
+        page.refresh()
+        assert page.loginRetry.isHidden() != visible
+    assert page.loginRetry._icon == InfoBarIcon.WARNING and "自动重试" in page.loginRetry.content()
+
+
 def test_parent_child_history_control_tail_and_stale_pid(host, monkeypatch):
     c, h = host.runController, host.runHistory
     root, child = runs.new_run_id(), runs.new_run_id()
@@ -312,6 +329,14 @@ def test_cooperative_stop_preserves_why_it_stopped(host, monkeypatch, timed_out,
         controller.stopTask()
         controller._onTimeout(proc)  # 已排队的超时事件不能改写主动停止。
     assert _read_json(controller._pauseControlPath())["command"] == "stop"
+    from app.run.cards import CurrentRunCard
+
+    card = CurrentRunCard(host)
+    view = controller.view()
+    assert view.state == "stopping"
+    card.setRunning(view)
+    assert card.statusPill._kind == ("error" if timed_out else "neutral")
+    assert card.statusPill.text() == ("超时 · 正在停止" if timed_out else "正在停止")
     # 内置任务收到停止指令，按原协议以 6 退出。
     runs.RunSession(record).finish(runs.EXIT_STOPPED)
     controller._onProcessFinished(runs.EXIT_STOPPED, QProcess.NormalExit, proc)

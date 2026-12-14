@@ -348,9 +348,14 @@ class CurrentRunCard(RunCard):
         self._running = True
         self.lastResult.hide()
         self._finishSkipped = view.finish_skipped
-        self.setTitle(view.title, view.state)
+        # 超时和主动停止共用停止流程，界面保留已经确认的超时原因。
+        status = "timeout" if view.stopping_after_timeout else view.state
+        self.setTitle(view.title, status)
         special = view.state in ("pausing", "paused", "stopping", "finishing")
-        self.setPills(run_text(view.state) if special else "", RUN_TONES.get(view.state, "neutral"), self.timeText(view.seconds))
+        text = run_text(view.state) if special else ""
+        if view.stopping_after_timeout:
+            text = f"{run_text('timeout')} · {text}"
+        self.setPills(text, RUN_TONES.get(status, "neutral"), self.timeText(view.seconds))
         rotating = len(view.accounts) > 1
         extra = tr("（{index} / {total}）").format(index=view.account_index, total=len(view.accounts)) if rotating else ""
         self.setAccount(view.account, extra)

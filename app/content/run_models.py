@@ -429,5 +429,6 @@ class ScheduleModel(QObject):
         if self.controller.isTaskRunning():
             return Outcome(False, tr("任务正在运行"))
         if not self.controller.runScheduledTask(tasks[i], tasks, manual=True):
-            return Outcome(False, tr("计划未能启动，请查看运行日志"))
+            # 启动控制器已按拦截原因或进程启动失败发出提示，避免重复弹出。
+            return Outcome(False)
         return Outcome(True)

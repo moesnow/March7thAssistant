@@ -7063,6 +7063,10 @@ msgstr "1280×720 (display {display})"
 msgid "停在登录界面，等待手动登录"
 msgstr "로그인 화면에서 멈춤, 수동 로그인을 기다리는 중"
 
+#: app/run_interface.py:60
+msgid "游戏登录时网络异常，正在自动重试，请稍候。"
+msgstr "게임 로그인 중 네트워크 오류가 발생했습니다. 자동으로 다시 시도하고 있으니 잠시 기다려 주세요."
+
 #: app/card/adb_setting_cards.py:604
 msgid "在模拟器的其他窗口，正在移回"
 msgstr "에뮬레이터의 다른 창에 있어 되돌리는 중"

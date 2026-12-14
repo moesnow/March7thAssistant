@@ -1,5 +1,6 @@
 
 """ADB 冷启动与开菜单自检，复用 B0 的 720p 素材。"""
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 import time
@@ -8,7 +9,7 @@ from PIL import ImageDraw
 
 from utils import paths
 from module.automation import auto
-from module.game.adb_ready import wait_for_game
+from module.game.adb_ready import wait_for_game as wait_for_device_game
 from module.game.adb_transport import AdbError, resolve_adb_path
 from module.localization import tr
 from module.screen import screen
@@ -16,6 +17,31 @@ from utils.pause import pause_ctl
 
 
 _UID_REGIONS = ((725, 0, 1279, 195), (0, 644, 540, 719), (980, 671, 1279, 719))
+
+
+@contextmanager
+def login_network_notice():
+    """只在已发送恢复操作时提示，离开本次等待时撤下，包括异常和主动停止。"""
+    from utils.runs import publish_progress
+
+    active = False
+
+    def retrying():
+        nonlocal active
+        if not active:
+            active = True
+            publish_progress(login_network_retrying=True)
+
+    try:
+        yield retrying
+    finally:
+        if active:
+            publish_progress(login_network_retrying=False)
+
+
+def wait_for_game(controller, timeout, **options):
+    with login_network_notice() as retrying:
+        return wait_for_device_game(controller, timeout, on_login_retry=retrying, **options)
 
 
 def _measure_frames(controller, seconds=3):

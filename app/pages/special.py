@@ -8,7 +8,9 @@ from qfluentwidgets import (Action, BodyLabel, CaptionLabel, FluentIcon, IconWid
 
 from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot, load_mascot
+from app.common.notice import NoticeLevel
 from app.common.scroll_area import PageScrollArea
+from app.components.notice_bar import show_notice
 from app.overview.style import brand, notice_colors, palette, text_color, with_alpha
 from app.overview.widgets import ElidedLabel, IconTile, LinkButton, Pill
 from module.localization import tr
@@ -481,8 +483,8 @@ class SpecialHeader(SideActions, SimpleCardWidget):
 
     def _run(self, action):
         if not self.model.run(self.task.id, action):
-            InfoBar.warning(tr("现在无法运行"), tr("当前运行方式不支持这项任务，或者已有任务正在运行"),
-                            duration=3000, parent=self.window_)
+            show_notice(NoticeLevel.WARNING, tr("当前运行方式不支持这项任务，或者已有任务正在运行"),
+                        title=tr("现在无法运行"), duration=3000, parent=self.window_)
 
     def _openRecord(self):
         if self._lastRun is not None:

@@ -23,4 +23,4 @@ RUN_BADGES["skipped"] = ("neutral", "dash")
 RUN_BADGES["not_run"] = ("neutral", "dash")
 
 RUN_TONES = {status: tone for status, (tone, _) in RUN_BADGES.items()}
-RUN_TONES.update(running="accent", finishing="accent", pausing="warning", paused="warning", stopping="warning")
+RUN_TONES.update(running="accent", finishing="accent", pausing="neutral", paused="neutral", stopping="neutral")

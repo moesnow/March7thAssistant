@@ -3,8 +3,10 @@ import sys
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, InfoBar, SegmentedWidget, TitleLabel, qconfig
+from qfluentwidgets import BodyLabel, InfoBarIcon, SegmentedWidget, TitleLabel, qconfig
 
+from app.common.notice import NoticeLevel
+from app.components.notice_bar import NoticeBar, show_notice
 from app.overview.style import format_duration, format_when
 from module.localization import tr
 from utils.desktop import open_log_folder
@@ -22,11 +24,13 @@ class CurrentPage(QWidget):
         super().__init__(parent)
         self.controller, self.window_ = controller, window
         self.card = CurrentRunCard(self)
+        self.loginRetry = NoticeBar(InfoBarIcon.WARNING, self)
         self.log = LogPanel(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         layout.addWidget(self.card)
+        layout.addWidget(self.loginRetry)
         layout.addWidget(self.log, 1)
         self.card.startClicked.connect(controller.start_full)
         self.card.startAllClicked.connect(controller.start_all)
@@ -53,6 +57,7 @@ class CurrentPage(QWidget):
         windows = sys.platform == "win32"
         self.card.retranslateUi(pause_key=self.controller.pause_key() if windows else "",
                                 stop_key=self.controller.stop_key() if windows else "")
+        self.loginRetry.setContent(tr("游戏登录时网络异常，正在自动重试，请稍候。"))
         self.log.retranslateUi()
         self.log.setEmptyText(tr("任务运行时，日志会显示在这里"))
         self.refresh()
@@ -97,6 +102,7 @@ class CurrentPage(QWidget):
             else:
                 self._clock.stop()
             self._setIdle(view)
+        self.loginRetry.setVisible(view.login_network_retrying)
         self.log.setRunning(running)
 
     def _setIdle(self, view):
@@ -154,6 +160,7 @@ class RunInterface(QWidget):
         self.schedulePage.addClicked.connect(lambda: self._edit(None))
         self.schedulePage.editClicked.connect(self._edit)
         self.schedulePage.runClicked.connect(self._runSchedule)
+        self.controller.launchNotice.connect(self._showLaunchNotice)
         self.stack = QStackedWidget(self)
         for page in (self.currentPage, self.historyPage, self.schedulePage):
             self.stack.addWidget(page)
@@ -235,4 +242,9 @@ class RunInterface(QWidget):
         if outcome.ok:
             self.showPage("current")
         elif outcome.text:
-            InfoBar.warning(tr("现在无法运行"), outcome.text, duration=4000, parent=self.window_)
+            self._showLaunchNotice(NoticeLevel.WARNING, outcome.text)
+
+    def _showLaunchNotice(self, level, text):
+        if self.window_.isVisible():
+            title = tr("启动失败") if level == NoticeLevel.ERROR else tr("现在无法运行")
+            show_notice(level, text, title=title, duration=4000, parent=self.window_)

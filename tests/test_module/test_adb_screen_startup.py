@@ -496,7 +496,8 @@ def _textured_frame():
     return Image.fromarray(arr)
 
 
-def test_login_network_prompt_confirms_and_continues_to_main(startup_game, monkeypatch):
+@pytest.mark.parametrize("notice_failed", [False, True])
+def test_login_network_prompt_confirms_and_continues_to_main(startup_game, monkeypatch, notice_failed):
     import module.ocr
 
     game = startup_game(state="network_error", cloud_client=False)
@@ -535,8 +536,15 @@ def test_login_network_prompt_confirms_and_continues_to_main(startup_game, monke
     )
     game.on_wait = lambda: setattr(game, "now", game.now + 2.0)
 
-    ready = game.startup.wait_for_game(game.controller, 60)
+    retries = []
+    def notify():
+        retries.append(len(game.inputs))
+        if notice_failed:
+            raise RuntimeError("模拟界面不可用")
 
+    ready = game.startup.wait_for_game(game.controller, 60, on_login_retry=notify)
+
+    assert retries == [1]
     assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
     assert [page for page, _ in game.inputs] == ["network_error", "title"]
 
@@ -566,9 +574,11 @@ def test_persistent_login_network_prompt_fails_bounded_with_code(startup_game, m
     monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda _img: prompt_lines)
     game.on_wait = lambda: setattr(game, "now", game.now + 4.0)
 
+    retries = []
     with pytest.raises(AdbError) as failed:
-        game.startup.wait_for_game(game.controller, 120)
+        game.startup.wait_for_game(game.controller, 120, on_login_retry=lambda: retries.append(len(game.inputs)))
 
+    assert retries == [1]
     assert failed.value.code == "login_network_error"
     assert "1001_3" in str(failed.value)
     assert len(game.inputs) == 3

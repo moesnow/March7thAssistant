@@ -7006,6 +7006,10 @@ msgstr "1280×720，display {display}"
 msgid "停在登录界面，等待手动登录"
 msgstr "停在登入介面，等待手動登入"
 
+#: app/run_interface.py:60
+msgid "游戏登录时网络异常，正在自动重试，请稍候。"
+msgstr "遊戲登入時網路異常，正在自動重試，請稍候。"
+
 #: app/card/adb_setting_cards.py:604
 msgid "在模拟器的其他窗口，正在移回"
 msgstr "在模擬器的其他視窗，正在移回"

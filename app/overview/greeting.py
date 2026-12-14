@@ -11,7 +11,8 @@ from qfluentwidgets import BodyLabel, DropDownPushButton, FluentIcon as FIF, Pri
 
 from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT
 from app.common.mascot import Mascot, load_mascot, mascot_path
-from app.common.run_result import RUN_BADGES
+from app.common.notice import NoticeEvent
+from app.common.run_result import LEVEL_BADGES, RUN_BADGES
 from app.components.image_crossfade import ImageCrossFade
 from module.localization import tr
 from module.overview.snapshot import PHASE_NAMES
@@ -582,13 +583,13 @@ class GreetingCard(QWidget):
         self._syncThemeButton()
         if greeting is None:
             state, badge, title, description, pose, buttons, phase = (
-                "ready", tr("总览"), tr("暂时读不到运行状态"), tr("稍后会自动重试。"), "chibi_full", (), None)
+                None, tr("总览"), tr("暂时读不到运行状态"), tr("稍后会自动重试。"), "chibi_full", (), None)
+            tone, mark = LEVEL_BADGES[NoticeEvent.RETRYING.level]
         else:
             state, badge, title, description = greeting.state, greeting.badge, greeting.title, greeting.description
             pose, buttons, phase = greeting.mascot, greeting.buttons, greeting.phase
+            tone, mark = RUN_BADGES.get(greeting.run_status, (GREETING_TONES.get(state, "neutral"), None))
         surface = QColor(0, 0, 0, 72) if (isDarkTheme() or evernight) else QColor(255, 255, 255, 235)
-        status = greeting.run_status if greeting else None
-        tone, mark = RUN_BADGES.get(status, (GREETING_TONES.get(state, "neutral"), None))
         self.pill.setPill(badge, tone, mark=mark, evernight=evernight, surface=surface)
         self.titleLabel.setFullText(title)
         self.descriptionLabel.setText(description)

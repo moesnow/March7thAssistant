@@ -136,9 +136,9 @@ REMOTE_SWITCHES = tuple(k for card in SETTINGS for k in card.keys
 
 def setup_check(config, backend, connection_error, is_file):
     if connection_error:
-        return Check("connection", "error", tr("游戏连接设置需要调整"), str(connection_error), "setting:control_backend")
+        return Check("connection", "warning", tr("游戏连接设置需要调整"), str(connection_error), "setting:control_backend")
     if backend == "local" and not (config.game_path and is_file(config.game_path)):
-        return Check("game_path", "error", tr("找不到本地游戏"), tr("选择游戏的可执行文件后即可开始。"), "setting:game_path")
+        return Check("game_path", "warning", tr("找不到本地游戏"), tr("选择游戏的可执行文件后即可开始。"), "setting:game_path")
     return None
 
 

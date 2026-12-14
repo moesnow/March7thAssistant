@@ -7299,6 +7299,10 @@ msgstr "1280×720, display {display}"
 msgid "停在登录界面，等待手动登录"
 msgstr "Stuck at the sign-in screen, waiting for you to sign in"
 
+#: app/run_interface.py:60
+msgid "游戏登录时网络异常，正在自动重试，请稍候。"
+msgstr "Network error during game sign-in. Retrying automatically. Please wait."
+
 #: app/card/adb_setting_cards.py:604
 msgid "在模拟器的其他窗口，正在移回"
 msgstr "In another emulator window, moving it back"

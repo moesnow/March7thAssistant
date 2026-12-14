@@ -204,7 +204,9 @@ def test_each_check_and_isolated_failure():
         return build_snapshot(cfg, now=now, is_file=lambda _: False, connection=(backend, False, error),
                               history_reader=lambda _: history.History())
     assert {i.id for i in get().checks} == {"game_path", "schedule", "push"}
-    assert get(error="invalid").checks[0].id == "connection"
+    assert get().checks[0].level == "warning"
+    connection = get(error="invalid").checks[0]
+    assert (connection.id, connection.level) == ("connection", "warning")
     cfg.notify_telegram_enable = True
     cfg.scheduled_tasks = [{"time": "14:30", "name": "A"}, {"trigger_mode": "chain", "name": "B", "post_action": "Sleep"}]
     assert get("cloud").checks == ()
