@@ -24,12 +24,29 @@ from utils.runs import AFTER_FINISH_CHOICES
 
 def parse_args():
     """解析命令行参数"""
+    def _cli_example_command():
+        from utils import paths
+        if paths.is_macos_app_bundle():
+            return 'm7a'
+        if getattr(sys, 'frozen', False) and sys.platform != 'win32':
+            name = os.path.basename(sys.executable)
+            return f'"{name}"' if ' ' in name else name
+        if sys.platform != 'win32':
+            return 'python main.py'
+        return 'March7th Assistant.exe'
+
+    cli_cmd = _cli_example_command()
+    agent_hint = (
+        '脚本与 AI Agent 可直接调用 m7a，说明见 assets/agent/skills/march7th-assistant/SKILL.md\n'
+        if sys.platform != 'win32'
+        else '脚本与 AI Agent 请使用不需要管理员权限的 m7a.exe（参数相同），说明见 assets/agent/skills/march7th-assistant/SKILL.md\n'
+    )
     parser = argparse.ArgumentParser(
-        prog='March7th Assistant',
+        prog='m7a' if sys.platform == 'darwin' and getattr(sys, 'frozen', False) else 'March7th Assistant',
         description='三月七小助手 - 崩坏：星穹铁道自动化工具 (CLI)',
         epilog='更多信息请访问: https://m7a.top\n'
-               '运行自定义流程: March7th Assistant.exe --workflow-name "流程名称"\n'
-               '脚本与 AI Agent 请使用不需要管理员权限的 m7a.exe（参数相同），说明见 assets/agent/skills/march7th-assistant/SKILL.md\n'
+               f'运行自定义流程: {cli_cmd} --workflow-name "流程名称"\n'
+               + agent_hint +
                '退出码: 0 成功 / 1 失败 / 2 参数错误 / 3 需先在图形界面完成首次使用确认 / '
                '4 已有任务在运行 / 5 未获得管理员权限 / 6 任务被停止',
         add_help=False,
@@ -194,8 +211,8 @@ def parse_args():
             print(f"  {task_id:<20} {task_name}")
         print("-" * 40)
         print("\n使用示例:")
-        print("  启动并执行完整运行:     March7th Assistant.exe main")
-        print("  执行每日实训:           March7th Assistant.exe daily")
+        print(f"  启动并执行完整运行:     {cli_cmd} main")
+        print(f"  执行每日实训:           {cli_cmd} daily")
         sys.exit(0)
 
     # 处理 --list-workflows 参数
@@ -222,8 +239,8 @@ def parse_args():
             print("  （暂无流程，请先在图形界面的流程编排中创建）")
         print("-" * 40)
         print("\n使用示例:")
-        print('  运行流程:       March7th Assistant.exe --workflow-name "流程名称"')
-        print('  运行指定步骤:   March7th Assistant.exe --workflow-name "流程名称" --workflow-step-path 0/1')
+        print(f'  运行流程:       {cli_cmd} --workflow-name "流程名称"')
+        print(f'  运行指定步骤:   {cli_cmd} --workflow-name "流程名称" --workflow-step-path 0/1')
         sys.exit(0)
 
     # 查询类命令：无需管理员权限，不运行任务
@@ -526,7 +543,8 @@ def ensure_exclusive_run():
 
 def first_run():
     if not is_docker_started() and not cfg.get_value(base64.b64decode("YXV0b191cGRhdGU=").decode("utf-8")):
-        log.error("首次使用请先打开图形界面 March7th Launcher，阅读并确认免责声明")
+        gui_name = "March7th Assistant.app" if sys.platform == "darwin" else "March7th Launcher"
+        log.error(f"首次使用请先打开图形界面 {gui_name}，阅读并确认免责声明")
         pause_always()
         sys.exit(EXIT_FIRST_RUN_REQUIRED)
 

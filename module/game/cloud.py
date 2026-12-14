@@ -67,9 +67,19 @@ class CloudGamePaidTimeExhaustedError(SystemExit):
     """对局中的付费时长已耗尽，由 CLI 记录为明确的结束原因。"""
 
 
+class _DynamicPath:
+    """按当前路径布局动态解析类属性，同时兼容测试在实例或类上覆写。"""
+
+    def __init__(self, getter):
+        self._getter = getter
+
+    def __get__(self, instance, owner=None):
+        return self._getter()
+
+
 class CloudGameController(GameControllerBase):
     _exit_cleanup_registered = False
-    COOKIE_PATH = paths.cookies_path()          # Cookies 保存地址（仅用于调试）
+    COOKIE_PATH = _DynamicPath(paths.cookies_path)          # Cookies 保存地址（仅用于调试）
     GAME_URL = "https://sr.mihoyo.com/cloud"            # 游戏地址
     BROWSER_TAG = "--march-7th-assistant-sr-cloud-game"  # 自定义浏览器参数作为标识，用于识别哪些浏览器进程属于三月七小助手
     ENTRY_WAIT_STATES = frozenset(("in_queue", "game_loading"))
@@ -92,7 +102,7 @@ class CloudGameController(GameControllerBase):
             return null;
         };
     """
-    BROWSER_INSTALL_PATH = paths.browser_install_dir()  # 浏览器安装路径
+    BROWSER_INSTALL_PATH = _DynamicPath(paths.browser_install_dir)  # 浏览器安装路径
     INTEGRATED_BROWSER_VERSION = "140.0.7339.207"      # 浏览器版本
     DISABLE_POINTER_LOCK_SCRIPT = """
         (() => {
@@ -141,10 +151,10 @@ class CloudGameController(GameControllerBase):
             return "win64"
 
     @staticmethod
-    def _get_integrated_browser_path() -> str:
+    def _get_integrated_browser_path(browser_install_path: str | None = None) -> str:
         """获取内置浏览器路径"""
         platform_dir = CloudGameController._get_platform_dir()
-        browser_install_path = os.path.abspath(CloudGameController.BROWSER_INSTALL_PATH)
+        browser_install_path = os.path.abspath(browser_install_path or CloudGameController.BROWSER_INSTALL_PATH)
         browser_version = CloudGameController.INTEGRATED_BROWSER_VERSION
 
         if platform.system() == "Darwin":
@@ -155,10 +165,10 @@ class CloudGameController(GameControllerBase):
             return os.path.join(browser_install_path, "chrome", platform_dir, browser_version, "chrome")  # 未验证
 
     @staticmethod
-    def _get_integrated_driver_path() -> str:
+    def _get_integrated_driver_path(browser_install_path: str | None = None) -> str:
         """获取内置驱动路径"""
         platform_dir = CloudGameController._get_platform_dir()
-        browser_install_path = os.path.abspath(CloudGameController.BROWSER_INSTALL_PATH)
+        browser_install_path = os.path.abspath(browser_install_path or CloudGameController.BROWSER_INSTALL_PATH)
         browser_version = CloudGameController.INTEGRATED_BROWSER_VERSION
 
         if platform.system() == "Darwin":  # macOS
@@ -270,9 +280,10 @@ class CloudGameController(GameControllerBase):
         self.log_debug(f"检测到系统平台: {platform.system()} {platform.machine()}, 使用目录: {platform_dir}")
 
         if integrated:
-            browser_path = self._get_integrated_browser_path()
-            driver_path = self._get_integrated_driver_path()
+            browser_path = self._get_integrated_browser_path(browser_root)
+            driver_path = self._get_integrated_driver_path(browser_root)
             if not os.path.exists(browser_path) or not os.path.exists(driver_path):
+                os.makedirs(browser_root, exist_ok=True)
                 args = ["--browser", browser_type,
                         "--cache-path", browser_root,
                         "--browser-version", self.INTEGRATED_BROWSER_VERSION,
@@ -293,6 +304,7 @@ class CloudGameController(GameControllerBase):
                     raise RuntimeError(f"浏览器和驱动下载失败：{e}")
         else:
             # 尝试在本地查找浏览器
+            os.makedirs(browser_root, exist_ok=True)
             args = ["--browser", browser_type,
                     "--cache-path", browser_root,
                     "--avoid-browser-download",
@@ -570,7 +582,7 @@ class CloudGameController(GameControllerBase):
         """加载初始配置，去除初始引导，免责协议等弹窗"""
 
         try:
-            with open("assets/config/initial_local_storage.json", "r", encoding="utf-8") as f:
+            with open(paths.resource_dir() / "assets/config/initial_local_storage.json", "r", encoding="utf-8") as f:
                 data = json.load(f)
 
             # settings = json.loads(data["clgm_web_app_settings_hkrpg_cn"])
@@ -1002,7 +1014,11 @@ class CloudGameController(GameControllerBase):
 
     def is_integrated_browser_downloaded(self) -> bool:
         """当前是否已经下载内置浏览器"""
-        return os.path.exists(self._get_integrated_browser_path()) and os.path.exists(self._get_integrated_driver_path())
+        browser_root = os.path.abspath(self.BROWSER_INSTALL_PATH)
+        return (
+            os.path.exists(self._get_integrated_browser_path(browser_root))
+            and os.path.exists(self._get_integrated_driver_path(browser_root))
+        )
 
     def get_m7a_browsers(self, headless=None) -> list[psutil.Process]:
         """

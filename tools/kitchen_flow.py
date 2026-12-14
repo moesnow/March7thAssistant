@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from utils import paths
 from utils.autoplot_config import Crop, Img, Threshold
 from utils.image_utils import ImageUtils
 from tools.kitchen_home_guide import HOME_GUIDE_POINTS, identify_home_guide
@@ -566,11 +567,7 @@ def identify_page(image) -> KitchenPage:
 
 @cache
 def _dialog_template(path: str):
-    if getattr(sys, "frozen", False):
-        root = Path(sys.executable).resolve().parent
-    else:
-        root = Path(__file__).resolve().parents[1]
-    return ImageUtils.read_image(root / path)
+    return ImageUtils.read_image(paths.resource_dir() / path)
 
 
 def _has_dialog_controls(image: Image.Image) -> bool:

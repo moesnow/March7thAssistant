@@ -41,7 +41,7 @@ STATUS_LABELS = {
 }
 
 REASON_LABELS = {
-    "first_run_required": "首次使用需要先打开图形界面 March7th Launcher，由用户本人阅读并确认免责声明",
+    "first_run_required": "首次使用需要先打开小助手图形界面（Windows：March7th Launcher，macOS：March7th Assistant.app），由用户本人阅读并确认免责声明",
     "busy": "已有任务正在运行",
     "unsupported_backend": UNSUPPORTED_TASK,
     "retry_already_completed": "本周期已完成",
@@ -180,6 +180,13 @@ def _dir_writable(path: str, *, probe: bool = True) -> bool:
 
 def _entrypoints(install_dir: str) -> dict:
     if getattr(sys, "frozen", False):
+        if paths.is_macos_app_bundle():
+            candidates = {
+                "gui": paths.gui_executable_path(),
+                "cli": paths.cli_executable_path(),
+                "agent_cli": paths.cli_executable_path(),
+            }
+            return {key: path for key, path in candidates.items() if os.path.exists(path)}
         names = {"gui": "March7th Launcher.exe", "cli": "March7th Assistant.exe", "agent_cli": "m7a.exe"}
         return {key: os.path.join(install_dir, name) for key, name in names.items()
                 if os.path.exists(os.path.join(install_dir, name))}
@@ -358,7 +365,11 @@ def worker_command(argv, run_id: str) -> list:
     """管理员进程的完整命令行。"""
     args = worker_args(argv, run_id)
     if getattr(sys, "frozen", False):
-        worker = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "March7th Assistant.exe")
+        if paths.is_macos_app_bundle() or sys.platform == "win32":
+            worker = paths.cli_executable_path()
+        else:
+            candidate = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "March7th Assistant.exe")
+            worker = candidate if os.path.exists(candidate) else paths.cli_executable_path()
         if not os.path.exists(worker):
             worker = os.path.abspath(sys.executable)
         return [worker, *args]
