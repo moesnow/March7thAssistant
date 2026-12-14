@@ -16,9 +16,11 @@
 | Docker | ❌ | ✅ | ❌ |
 | Android | ❌ | ✅（Termux） | ✅（安卓版） |
 
+Windows 與 macOS（Apple Silicon，macOS 15 及以上）均提供開箱即用的安裝包，下載與首次開啟方式見 [使用教程](/assets/docs/Tutorial.md#下載和開啟)；Intel Mac 與 Linux 使用者可從原始碼執行或使用 [Docker 部署](/assets/docs/Docker.md)。
+
 **本地客戶端**只支援 Windows，必須使用電腦版客戶端，以 1920×1080 解析度的視窗運行遊戲，視窗模式不可用時再選全屏。遊戲內語言必須是簡體中文。請關閉幀率監控 HUD、微星小飛機、遊戲加加、HDR、N 卡遊戲濾鏡等可能遮擋或改變畫面的軟體。
 
-**雲·星穹鐵道**支援 Windows、macOS、Linux 和 Android。macOS、Linux 使用者可以從原始碼執行，也可以使用 [Docker 部署](/assets/docs/Docker.md)。安卓手機推薦直接用 [安卓版](/assets/docs/Android.md)，想在 Termux 裡運行雲遊戲可以參考 [Termux 安卓部署](/assets/docs/Termux.md)。開啟雲·星穹鐵道後，清體力、每日實訓、差分宇宙等任務不再要求固定視窗，可以後臺執行。鋤大地和模擬宇宙仍然需要保持前臺全屏。
+**雲·星穹鐵道**支援 Windows、macOS、Linux 和 Android。安卓手機推薦直接用 [安卓版](/assets/docs/Android.md)，想在 Termux 裡運行雲遊戲可以參考 [Termux 安卓部署](/assets/docs/Termux.md)。開啟雲·星穹鐵道後，清體力、每日實訓、差分宇宙等任務不再要求固定視窗，可以後臺執行。鋤大地和模擬宇宙仍然需要保持前臺全屏。
 
 **移動端**指遊戲執行在安卓手機、平板、模擬器或 macOS PlayCover 上，支援清體力、歷戰餘響、每日實訓和領取獎勵，貨幣戰爭、差分宇宙、鋤大地等其他任務暫不支援。目前有三種用法，共用同一套移動端流程，支援的任務基本相同：
 
@@ -454,23 +456,25 @@ Telegram、Matrix、SMTP、OneBot、企業微信、飛書、KOOK、Webhook 等�
 
 ### 更新
 
-出現新版本彈窗後，點選下載即可。也可以在「設定 → 關於」點「檢查更新」，或者手動雙擊 `March7th Updater.exe`。
-
-手動更新時，請下載名稱類似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包，解壓後把全部檔案覆蓋到舊版本目錄即可。
+- **Windows**：出現新版本彈窗後，點選下載即可。也可以在「設定 → 關於」點「檢查更新」，或者手動雙擊 `March7th Updater.exe`。手動更新時，請下載名稱類似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包，解壓後把全部檔案覆蓋到舊版本目錄即可。
+- **macOS**：支援新版本提醒與更新日誌檢視，但暫不提供應用內自動更新。收到更新提醒後，可在彈窗中前往官網或 GitHub Releases 手動下載新版 `March7thAssistant_full_macos_arm64.dmg`，關閉小助手後將新版 `March7th Assistant` 拖入「應用程式」選擇「替換」即可完成升級，不會丟失使用者資料。
 
 本分類的設定：
 
-- 「更新源」：海外源（GitHub）或 Mirror 醬。
+- 「更新源」：Windows 支援海外源（GitHub）或 Mirror 醬；macOS 僅通過 GitHub 檢查更新並引導手動下載。
 - 「啟動時檢測更新」。
-- 「更新時下載完整包」：更新會包含依賴元件，建議保持開啟。關閉後需要自己手動更新依賴元件，可能出現意外錯誤。
+- 「更新時下載完整包」（僅 Windows）：更新會包含依賴元件，建議保持開啟。關閉後需要自己手動更新依賴元件，可能出現意外錯誤。
 - 「下載代理」：留空時使用系統代理。
-- 「GitHub Token」「Mirror 醬 CDK」：選填。
+- 「GitHub Token」「Mirror 醬 CDK」（Mirror 醬 CDK 僅 Windows）：選填。
 
 ### 資料與備份
 
 #### 資料儲存在哪裡
 
-新安裝預設把設定、賬號、流程編排和記錄儲存在程式目錄的 `userdata` 資料夾。Windows 和 macOS 桌面版升級時會先備份再遷移。Linux 上已有的舊安裝繼續使用原位置。在「資料資料夾」可以找到它。
+- **Windows 與原始碼執行**：新安裝預設把設定、賬號、流程編排和記錄儲存在程式目錄（或倉庫目錄）的 `userdata` 資料夾。Windows 與 macOS 原始碼執行從舊佈局升級時會先備份再遷移；Linux 上已有的舊安裝繼續使用原位置。
+- **macOS 安裝版（`.app`）**：由於應用程式包（`/Applications/March7th Assistant.app`）為只讀目錄，使用者資料與程式本體徹底分離，預設儲存在 `~/Library/Application Support/March7thAssistant/userdata`；雲遊戲內建瀏覽器與 ADB 工具儲存在同級的 `WebBrowser` 和 `PlatformTools` 目錄。覆蓋更新 `.app` 不會丟失設定和記錄。
+
+在「資料資料夾」可以隨時開啟當前生效的資料目錄。
 
 要手動切換到新位置，先停止小助手，把舊安裝資料夾複製到另一處。用 `--data-dir ./userdata` 啟動，在「設定 → 資料與備份 → 從舊版資料夾匯入」選中剛才複製的舊安裝資料夾。日誌、截圖和雲遊戲瀏覽器資料需要在小助手關閉時另行復制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
 
@@ -533,7 +537,7 @@ March7th Launcher.exe main -e   # 任務正常完成後自動退出程式
 
 常見任務名稱包括：`main`（完整執行）、`routine`（日常）、`daily`（每日實訓）、`power`（清體力）、`currencywars`（貨幣戰爭）等。只記得要執行哪個任務、忘了引數名時，執行 `March7th Launcher.exe -l` 檢視最新列表。
 
-讓 AI 助手或指令碼執行任務、查詢狀態，請使用 `m7a.exe`，詳見 [AI 助手](/assets/docs/Agent.md)。
+讓 AI 助手或指令碼執行任務、查詢狀態，請使用 `m7a.exe`，詳見 [AI 助手](/assets/docs/Agent.md)。macOS 安裝版的命令列入口位於 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a"`，支援相同的任務引數和 `--status` 等命令。
 
 ## 程式資料夾裡的檔案
 
@@ -544,3 +548,5 @@ March7th Launcher.exe main -e   # 任務正常完成後自動退出程式
 - `March7th Updater.exe`：更新程式。
 - `assets`、`libraries`、`3rdparty`：程式執行需要的資源和元件，請不要刪除。
 - `userdata`：你的設定、賬號和記錄，第一次執行後出現。
+
+macOS 安裝版會將上述程式資源打包在 `March7th Assistant.app` 內部，平時在「應用程式」中開啟它即可；使用者資料統一儲存在 `~/Library/Application Support/March7thAssistant/userdata`。

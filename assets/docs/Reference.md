@@ -14,9 +14,11 @@
 | Docker | ❌ | ✅ | ❌ |
 | Android | ❌ | ✅（Termux） | ✅（安卓版） |
 
+Windows 与 macOS（Apple Silicon，macOS 15 及以上）均提供开箱即用的安装包，下载与首次打开方式见 [使用教程](/assets/docs/Tutorial.md#下载和打开)；Intel Mac 与 Linux 用户可从源码运行或使用 [Docker 部署](/assets/docs/Docker.md)。
+
 **本地客户端**只支持 Windows，必须使用电脑版客户端，以 1920×1080 分辨率的窗口运行游戏，窗口模式不可用时再选全屏。游戏内语言必须是简体中文。请关闭帧率监控 HUD、微星小飞机、游戏加加、HDR、N 卡游戏滤镜等可能遮挡或改变画面的软件。
 
-**云·星穹铁道**支持 Windows、macOS、Linux 和 Android。macOS、Linux 用户可以从源码运行，也可以使用 [Docker 部署](/assets/docs/Docker.md)。安卓手机推荐直接用 [安卓版](/assets/docs/Android.md)，想在 Termux 里运行云游戏可以参考 [Termux 安卓部署](/assets/docs/Termux.md)。开启云·星穹铁道后，清体力、每日实训、差分宇宙等任务不再要求固定窗口，可以后台运行。锄大地和模拟宇宙仍然需要保持前台全屏。
+**云·星穹铁道**支持 Windows、macOS、Linux 和 Android。安卓手机推荐直接用 [安卓版](/assets/docs/Android.md)，想在 Termux 里运行云游戏可以参考 [Termux 安卓部署](/assets/docs/Termux.md)。开启云·星穹铁道后，清体力、每日实训、差分宇宙等任务不再要求固定窗口，可以后台运行。锄大地和模拟宇宙仍然需要保持前台全屏。
 
 **移动端**指游戏运行在安卓手机、平板、模拟器或 macOS PlayCover 上，支持清体力、历战余响、每日实训和领取奖励，货币战争、差分宇宙、锄大地等其他任务暂不支持。目前有三种用法，共用同一套移动端流程，支持的任务基本相同：
 
@@ -452,23 +454,25 @@ Telegram、Matrix、SMTP、OneBot、企业微信、飞书、KOOK、Webhook 等�
 
 ### 更新
 
-出现新版本弹窗后，点击下载即可。也可以在「设置 → 关于」点「检查更新」，或者手动双击 `March7th Updater.exe`。
-
-手动更新时，请下载名称类似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包，解压后把全部文件覆盖到旧版本目录即可。
+- **Windows**：出现新版本弹窗后，点击下载即可。也可以在「设置 → 关于」点「检查更新」，或者手动双击 `March7th Updater.exe`。手动更新时，请下载名称类似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包，解压后把全部文件覆盖到旧版本目录即可。
+- **macOS**：支持新版本提醒与更新日志查看，但暂不提供应用内自动更新。收到更新提醒后，可在弹窗中前往官网或 GitHub Releases 手动下载新版 `March7thAssistant_full_macos_arm64.dmg`，关闭小助手后将新版 `March7th Assistant` 拖入「应用程序」选择「替换」即可完成升级，不会丢失用户数据。
 
 本分类的设置：
 
-- 「更新源」：海外源（GitHub）或 Mirror 酱。
+- 「更新源」：Windows 支持海外源（GitHub）或 Mirror 酱；macOS 仅通过 GitHub 检查更新并引导手动下载。
 - 「启动时检测更新」。
-- 「更新时下载完整包」：更新会包含依赖组件，建议保持开启。关闭后需要自己手动更新依赖组件，可能出现意外错误。
+- 「更新时下载完整包」（仅 Windows）：更新会包含依赖组件，建议保持开启。关闭后需要自己手动更新依赖组件，可能出现意外错误。
 - 「下载代理」：留空时使用系统代理。
-- 「GitHub Token」「Mirror 酱 CDK」：选填。
+- 「GitHub Token」「Mirror 酱 CDK」（Mirror 酱 CDK 仅 Windows）：选填。
 
 ### 数据与备份
 
 #### 数据保存在哪里
 
-新安装默认把设置、账号、流程编排和记录保存在程序目录的 `userdata` 文件夹。Windows 和 macOS 桌面版升级时会先备份再迁移。Linux 上已有的旧安装继续使用原位置。在「数据文件夹」可以找到它。
+- **Windows 与源码运行**：新安装默认把设置、账号、流程编排和记录保存在程序目录（或仓库目录）的 `userdata` 文件夹。Windows 与 macOS 源码运行从旧布局升级时会先备份再迁移；Linux 上已有的旧安装继续使用原位置。
+- **macOS 安装版（`.app`）**：由于应用程序包（`/Applications/March7th Assistant.app`）为只读目录，用户数据与程序本体彻底分离，默认保存在 `~/Library/Application Support/March7thAssistant/userdata`；云游戏内置浏览器与 ADB 工具保存在同级的 `WebBrowser` 和 `PlatformTools` 目录。覆盖更新 `.app` 不会丢失设置和记录。
+
+在「数据文件夹」可以随时打开当前生效的数据目录。
 
 要手动切换到新位置，先停止小助手，把旧安装文件夹复制到另一处。用 `--data-dir ./userdata` 启动，在「设置 → 数据与备份 → 从旧版文件夹导入」选中刚才复制的旧安装文件夹。日志、截图和云游戏浏览器数据需要在小助手关闭时另行复制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
 
@@ -531,7 +535,7 @@ March7th Launcher.exe main -e   # 任务正常完成后自动退出程序
 
 常见任务名称包括：`main`（完整运行）、`routine`（日常）、`daily`（每日实训）、`power`（清体力）、`currencywars`（货币战争）等。只记得要运行哪个任务、忘了参数名时，执行 `March7th Launcher.exe -l` 查看最新列表。
 
-让 AI 助手或脚本运行任务、查询状态，请使用 `m7a.exe`，详见 [AI 助手](/assets/docs/Agent.md)。
+让 AI 助手或脚本运行任务、查询状态，请使用 `m7a.exe`，详见 [AI 助手](/assets/docs/Agent.md)。macOS 安装版的命令行入口位于 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a"`，支持相同的任务参数和 `--status` 等命令。
 
 ## 程序文件夹里的文件
 
@@ -542,3 +546,5 @@ March7th Launcher.exe main -e   # 任务正常完成后自动退出程序
 - `March7th Updater.exe`：更新程序。
 - `assets`、`libraries`、`3rdparty`：程序运行需要的资源和组件，请不要删除。
 - `userdata`：你的设置、账号和记录，第一次运行后出现。
+
+macOS 安装版会将上述程序资源打包在 `March7th Assistant.app` 内部，平时在「应用程序」中打开它即可；用户数据统一保存在 `~/Library/Application Support/March7thAssistant/userdata`。

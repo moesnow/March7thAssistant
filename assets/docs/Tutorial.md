@@ -29,6 +29,10 @@
 
 ## 下载和打开
 
+> 本项目免费开源，如果你是花钱买来的，请立刻退款。本项目已经因为倒卖受到严重影响，看到倒卖请帮忙举报。
+
+### Windows
+
 1. 打开 [下载页面](https://github.com/moesnow/March7thAssistant/releases/latest)，滚动到页面最下面。
 2. 下载名字类似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包。
 3. 在下载的文件上点右键，选「全部解压缩」，也可以用 [压缩软件](https://yasuo.360.cn/) 解压。请解压到一个你找得到的文件夹，不要在压缩包里直接双击运行。
@@ -37,7 +41,26 @@
 
 > 小助手接入了第三方服务 [Mirror酱](https://mirrorchyan.com/?source=m7a-tutorial)。在中国大陆下载慢的话，可以试试 [Mirror酱 高速下载](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-tutorial)。
 
-> 本项目免费开源，如果你是花钱买来的，请立刻退款。本项目已经因为倒卖受到严重影响，看到倒卖请帮忙举报。
+### macOS
+
+安装包目前支持 **Apple Silicon（M 系列芯片）的 Mac**，系统要求 **macOS 15 及以上**（Intel 芯片的 Mac 请按项目首页说明从源码运行）。
+
+1. 打开 [下载页面](https://github.com/moesnow/March7thAssistant/releases/latest)，滚动到页面最下面，下载 `March7thAssistant_full_macos_arm64.dmg`。
+2. 双击打开下载好的 `.dmg` 文件，将 `March7th Assistant` 拖进右侧的「应用程序（Applications）」文件夹。
+3. 在「应用程序」里双击打开 `March7th Assistant`。第一次打开会显示《免责声明》，读完后点同意。
+
+**首次打开遇到安全提示怎么办？**
+
+因为本项目是免费开源软件，未购买 Apple 开发者会员，所以应用未经过苹果公证。首次打开下载的应用时，macOS 可能会拦截并提示「无法验证开发者」或「已损坏，无法打开」——这不是文件真的损坏，只是系统拦截了未公证的应用。下面两种方法都仅针对这一个应用放行，不需要关闭系统的安全保护：
+
+- **方法一（图形界面放行，适合提示「无法验证开发者」时）**：先点提示框上的「完成」关闭弹窗。打开 Mac 的「系统设置」，进入左侧的「隐私与安全性」，往下滑找到被拦截的 `March7th Assistant`，点「仍要打开」，按提示输入开机密码确认即可。
+- **方法二（终端单应用放行，适合提示「已损坏，无法打开」，或上面未出现「仍要打开」按钮时）**：打开 Mac 自带的「终端」（在「启动台」或 Spotlight 搜索里搜「终端」），粘贴执行下面这行命令清除该应用的下载隔离标记，再回到「应用程序」重新双击打开即可：
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"
+```
+
+> 只需放行小助手这一个应用即可，请不要关闭整个系统的 Gatekeeper（「任何来源」保护）或关闭系统完整性保护（SIP）。
 
 ## 首次配置向导
 
@@ -184,9 +207,8 @@
 
 ## 更新
 
-- 有新版本时会弹出提示，点下载就行。
-- 也可以在「设置 → 关于」点「检查更新」，或者双击文件夹里的 `March7th Updater.exe`。
-- 想手动更新，下载新的完整包，解压后把全部文件覆盖到原来的文件夹。你的设置保存在文件夹里的 `userdata` 中，覆盖更新不会丢。
+- **Windows**：有新版本时会弹出提示，点下载就行。也可以在「设置 → 关于」点「检查更新」，或者双击文件夹里的 `March7th Updater.exe`。想手动更新，下载新的完整包，解压后把全部文件覆盖到原来的文件夹；你的设置保存在文件夹里的 `userdata` 中，覆盖更新不会丢。
+- **macOS**：暂不支持应用内自动更新。收到更新提醒后，请前往官网或 [下载页面](https://github.com/moesnow/March7thAssistant/releases/latest) 下载新版 `March7thAssistant_full_macos_arm64.dmg`，先关闭小助手，打开 `.dmg` 后将新版 `March7th Assistant` 拖入「应用程序」并选择「替换」即可。用户数据存放在 `~/Library/Application Support/March7thAssistant/userdata`，覆盖安装不会丢失设置和记录。
 
 ## 更多文档
 
