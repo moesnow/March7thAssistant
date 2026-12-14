@@ -573,6 +573,14 @@ msgstr ""
 msgid "获取最新兑换码失败"
 msgstr ""
 
+#: app/toolbox/redemption.py:105
+msgid "内置列表中也没有可用的兑换码"
+msgstr ""
+
+#: app/toolbox/redemption.py:112
+msgid "在线获取失败，已使用内置兑换码列表"
+msgstr ""
+
 #: app/card/pushsettingcard1.py:379
 msgid "未获取到兑换码"
 msgstr ""
