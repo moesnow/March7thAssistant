@@ -1,12 +1,16 @@
 package top.m7a
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.view.Display
+import android.view.ViewGroup
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -14,6 +18,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.AtomicFile
 import android.util.Log
+import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +33,7 @@ import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 import top.m7a.ui.errorInfo
 import top.m7a.ui.label
@@ -47,7 +53,7 @@ enum class GameState {
     }
 }
 
-enum class TaskPhase { IDLE, PREPARING, WAITING_FOR_GAME, RUNNING, STOPPING, CLEANING, SUCCEEDED, STOPPED, FAILED }
+enum class TaskPhase { IDLE, PREPARING, WAITING_FOR_GAME, RUNNING, PAUSED, STOPPING, CLEANING, SUCCEEDED, STOPPED, FAILED }
 /** 云·星穹铁道启动时所在的页面，Python 的 CloudAppStartup 按大厅、排队、进入游戏报来。 */
 enum class CloudStage { LOBBY, QUEUE, GAME }
 
@@ -113,10 +119,27 @@ data class TaskState(
     val cleanupUnconfirmed: Boolean = false,
     /** 结果所属的任务。结束后可以改选下一轮任务，上一轮的名称要随结果保留。 */
     val resultTask: TaskId? = null,
+    /** 系统 WebView 兼容性预检结果。 */
+    val webViewCheck: WebViewCheckStatus = WebViewCheckStatus.UNCHECKED,
+    /** 当前系统 WebView 提供方包名（如 com.google.android.webview）。 */
+    val webViewProvider: String? = null,
+    /** 当前系统 WebView 版本号（如 156.0.8078.47）。 */
+    val webViewVersion: String? = null,
+    /** 要求的最低 Chromium 主版本号。 */
+    val webViewMinVersion: Int = WebCloudHost.DEFAULT_MIN_WEBVIEW_VERSION,
+    /** 官方云游戏网页登录态。 */
+    val webLogin: WebLoginState = WebLoginState.UNKNOWN,
+    /** WebView 渲染进程是否存活（onRenderProcessGone 时置 false）。 */
+    val webRenderAlive: Boolean = true,
+    /** 当前暂停原因；非 PAUSED 阶段为 NONE。 */
+    val pauseReason: PauseReason = PauseReason.NONE,
+    /** 运行页「一键调暗」状态，离开运行页或任务结束时复位。 */
+    val webStreamDimmed: Boolean = false,
 ) {
     val busy: Boolean
         get() = service == ServiceState.RECOVERING || phase in setOf(
-            TaskPhase.PREPARING, TaskPhase.WAITING_FOR_GAME, TaskPhase.RUNNING, TaskPhase.STOPPING, TaskPhase.CLEANING
+            TaskPhase.PREPARING, TaskPhase.WAITING_FOR_GAME, TaskPhase.RUNNING,
+            TaskPhase.PAUSED, TaskPhase.STOPPING, TaskPhase.CLEANING,
         )
 }
 
@@ -140,11 +163,40 @@ internal fun TaskState.withUpdatedConfig(config: TaskConfig): TaskState {
         errorCode in setOf("game_not_installed", "game_client_other") &&
         config.gameClient != this.config.gameClient &&
         config.gameClient in installedClients
-    return if (resolvedMissingClient) {
-        copy(config = config, phase = TaskPhase.IDLE, errorCode = null, cleanupUnconfirmed = false, resultTask = null)
+    val resolvedModeSwitch = config.runMode != this.config.runMode && phase == TaskPhase.FAILED && (
+        (config.runMode == RunMode.WEBVIEW_CLOUD && errorCode in setOf("game_not_installed", "game_client_other", "permission_unavailable", "shizuku_unsupported")) ||
+            (config.runMode == RunMode.ADB && errorCode?.startsWith("webview_") == true)
+        )
+    val nextTask = if (task.isSupportedIn(config.runMode)) task else TaskId.ROUTINE
+    return if (resolvedMissingClient || resolvedModeSwitch) {
+        copy(
+            task = nextTask, config = config, phase = TaskPhase.IDLE, errorCode = null,
+            cleanupUnconfirmed = false, resultTask = null,
+        )
     } else {
-        copy(config = config)
+        copy(task = nextTask, config = config)
     }
+}
+
+/** 决定网页云游戏最终结果码：若存在强制中止错误码（如暂停超时、渲染进程退出），优先保留该错误码而非笼统记成 stopped。 */
+internal fun resolveFinalWebCloudResult(taskResult: String, forcedErrorCode: String?, cancelled: Boolean): String =
+    when {
+        forcedErrorCode != null -> forcedErrorCode
+        cancelled && taskResult == "runtime_error" -> "stopped"
+        else -> taskResult
+    }
+
+/** 恢复检查完成时校验前台与锁屏态：任一条件不满足则返回应保持的暂停原因，否则返回 null 允许放行。 */
+internal fun pendingPauseReasonOnResume(
+    appVisible: Boolean,
+    keyguardLocked: Boolean,
+    interruptedDuringResume: Boolean,
+    currentReason: PauseReason,
+): PauseReason? = when {
+    keyguardLocked -> PauseReason.SCREEN_LOCKED
+    !appVisible -> if (currentReason == PauseReason.SCREEN_LOCKED) PauseReason.SCREEN_LOCKED else PauseReason.BACKGROUNDED
+    interruptedDuringResume -> if (currentReason != PauseReason.NONE) currentReason else PauseReason.BACKGROUNDED
+    else -> null
 }
 
 /** 由收尾后的最终结果一次确定本轮和正在执行的步骤。 */
@@ -159,6 +211,8 @@ internal fun TaskState.withRunResult(result: String, cleanupUnconfirmed: Boolean
     resultTask = task,
     summary = summary.takeIf { result == "success" },
     steps = steps.finished(result),
+    pauseReason = PauseReason.NONE,
+    webStreamDimmed = false,
 )
 
 internal class TaskCleanup(private val onUnconfirmed: (Throwable) -> Unit) {
@@ -184,6 +238,9 @@ internal class TaskCleanup(private val onUnconfirmed: (Throwable) -> Unit) {
 class TaskController private constructor(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    private val controlExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "m7a-webcloud-ctl").apply { isDaemon = true }
+    }
     private val prefs = context.getSharedPreferences("task-options", Context.MODE_PRIVATE)
     private val usage = UsageTelemetry.get(context)
     private val access = DeviceAccess(context) { detail ->
@@ -221,6 +278,40 @@ class TaskController private constructor(private val context: Context) {
         runCatching { logFile.readRunLog(LOG_LINES).map { it.forDisplay(tracebackFallback) } }.getOrDefault(emptyList())
     })
     private var active: TaskRun? = null
+    private val webHostLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        WebCloudHost(
+            applicationContext = context,
+            onRenderProcessGone = ::onWebRenderProcessGone,
+            isCancellationRequested = { active?.isCancelled() == true },
+        )
+    }
+    internal val webHost: WebCloudHost
+        get() = webHostLazy.value
+    private val loginProbeInFlight = AtomicBoolean(false)
+    private val loginPollRunnable = object : Runnable {
+        override fun run() {
+            if (state.value.webLogin != WebLoginState.LOGGING_IN) return
+            if (loginProbeInFlight.compareAndSet(false, true)) {
+                controlExecutor.execute {
+                    try {
+                        val probe = webHost.probePage(1_500)
+                        if (isProbeLoggedIn(probe) == true) {
+                            main.post {
+                                if (state.value.webLogin == WebLoginState.LOGGING_IN) {
+                                    confirmWebLogin()
+                                }
+                            }
+                        }
+                    } finally {
+                        loginProbeInFlight.set(false)
+                    }
+                }
+            }
+            if (state.value.webLogin == WebLoginState.LOGGING_IN) {
+                main.postDelayed(this, LOGIN_POLL_INTERVAL_MS)
+            }
+        }
+    }
     private val promptWatch = ShizukuPromptWatch()
     private val promptMissReported = AtomicBoolean()
     // 到点看授权窗口有没有弹出来，见 ShizukuPromptWatch。
@@ -249,9 +340,21 @@ class TaskController private constructor(private val context: Context) {
     }
 
     init {
+        // 若持久化配置已是网页版但上次选中了第一版不支持的任务（如兑换码），自动切回日常。
+        val initial = stateData.value
+        if (!initial.task.isSupportedIn(initial.config.runMode)) {
+            prefs.edit().putString(KEY_TASK, TaskId.ROUTINE.name).apply()
+            stateData.update { it.copy(task = TaskId.ROUTINE) }
+        }
         worker.execute(usage::recoverInterrupted)
         refreshPermission()
         recover(onStartup = true)
+        if (state.value.config.runMode == RunMode.WEBVIEW_CLOUD) {
+            recheckWebView()
+        }
+        if (BuildConfig.DEBUG) {
+            WebCloudDebugServerImpl.start(webHost, this)
+        }
         // 旧版只保存了所选模式，升级后对原先选用 Root 的用户补做一次检查。
         if (state.value.privilege == Privilege.ROOT && prefs.getBoolean(KEY_ROOT_VERIFIED, true)) {
             checkRootPermission()
@@ -427,6 +530,7 @@ class TaskController private constructor(private val context: Context) {
 
     fun selectTask(task: TaskId): Boolean {
         if (state.value.busy) return false
+        if (!task.isSupportedIn(state.value.config.runMode)) return false
         prefs.edit().putString(KEY_TASK, task.name).apply()
         stateData.update { it.copy(task = task) }
         return true
@@ -434,12 +538,335 @@ class TaskController private constructor(private val context: Context) {
 
     fun updateConfig(config: TaskConfig): Boolean {
         if (state.value.busy || !config.isValid) return false
-        prefs.edit().putString(KEY_CONFIG, config.encode()).apply()
+        val previousTask = state.value.task
+        val nextTask = if (previousTask.isSupportedIn(config.runMode)) previousTask else TaskId.ROUTINE
+        val edit = prefs.edit().putString(KEY_CONFIG, config.encode())
+        if (nextTask != previousTask) edit.putString(KEY_TASK, nextTask.name)
+        edit.apply()
         stateData.update { it.withUpdatedConfig(config) }
+        if (config.runMode == RunMode.WEBVIEW_CLOUD && state.value.webViewCheck == WebViewCheckStatus.UNCHECKED) {
+            recheckWebView()
+        }
         return true
     }
 
+    /** 切换运行方式（运行中禁用）；切到 WEBVIEW_CLOUD 时自动修正任务并触发 WebView 兼容性预检。 */
+    fun selectRunMode(mode: RunMode): Boolean {
+        if (state.value.busy) return false
+        val current = state.value
+        val nextConfig = current.config.copy(runMode = mode)
+        val nextTask = if (current.task.isSupportedIn(mode)) current.task else TaskId.ROUTINE
+        val edit = prefs.edit().putString(KEY_CONFIG, nextConfig.encode())
+        if (nextTask != current.task) edit.putString(KEY_TASK, nextTask.name)
+        edit.apply()
+        stateData.update { it.withUpdatedConfig(nextConfig) }
+        if (mode == RunMode.WEBVIEW_CLOUD) {
+            recheckWebView()
+        }
+        return true
+    }
+
+    /** 检查系统 WebView 版本与核心通信特性，供网页版入口和「重新检查」按钮使用。 */
+    fun recheckWebView() {
+        val minVersion = state.value.webViewMinVersion
+        stateData.update { it.copy(webViewCheck = WebViewCheckStatus.CHECKING) }
+        controlExecutor.execute {
+            val check = webHost.checkWebViewVersion(minVersion)
+            stateData.update {
+                it.copy(
+                    webViewCheck = check.status,
+                    webViewProvider = check.provider,
+                    webViewVersion = check.versionName,
+                )
+            }
+        }
+    }
+
+    /** 将 WebView 宿主容器挂载到前台页面（运行页或登录页）。 */
+    fun attachWebView(activity: Activity, container: ViewGroup) {
+        webHost.attachTo(activity, container)
+        stateData.update { it.copy(webRenderAlive = webHost.isRenderAlive) }
+    }
+
+    /** 从指定容器卸载 WebView，防止 Activity 泄漏。 */
+    fun detachWebView(container: ViewGroup?) {
+        if (webHostLazy.isInitialized()) {
+            webHost.detachFrom(container)
+        }
+    }
+
+    /** Activity 销毁时兜底解绑。 */
+    fun detachWebViewActivity(activity: Activity) {
+        if (webHostLazy.isInitialized()) {
+            webHost.detachActivity(activity)
+        }
+    }
+
+    /** 打开内置单手机登录页：切为 login_portrait（手机 UA + 竖屏），显式加载官方页并每秒轮询登录态。 */
+    fun openWebLogin() {
+        if (state.value.busy) return
+        main.removeCallbacks(loginPollRunnable)
+        stateData.update { it.copy(webLogin = WebLoginState.LOGGING_IN, webRenderAlive = true) }
+        controlExecutor.execute {
+            webHost.setViewportMode(WebCloudHost.MODE_LOGIN_PORTRAIT)
+        }
+        main.postDelayed(loginPollRunnable, LOGIN_POLL_INTERVAL_MS)
+    }
+
+    /** 用户未完成登录直接关闭登录页时停止轮询，恢复桌面模式以便后续使用。 */
+    fun closeWebLogin() {
+        main.removeCallbacks(loginPollRunnable)
+        stateData.update {
+            if (it.webLogin == WebLoginState.LOGGING_IN) it.copy(webLogin = WebLoginState.UNKNOWN) else it
+        }
+        if (webHostLazy.isInitialized()) {
+            controlExecutor.execute {
+                webHost.flushCookies()
+                webHost.setViewportMode(WebCloudHost.MODE_GAME_1080)
+            }
+        }
+    }
+
+    /** 登录完成或探测到已登录后：持久化 Cookie、切回 game_1080（显式加载 /cloud/）并刷新登录态。 */
+    fun confirmWebLogin() {
+        main.removeCallbacks(loginPollRunnable)
+        controlExecutor.execute {
+            webHost.flushCookies()
+            webHost.setViewportMode(WebCloudHost.MODE_GAME_1080)
+            stateData.update {
+                val clearedLoginError = it.phase == TaskPhase.FAILED && it.errorCode == "webview_not_logged_in"
+                it.copy(
+                    webLogin = WebLoginState.LOGGED_IN,
+                    webRenderAlive = webHost.isRenderAlive,
+                    phase = if (clearedLoginError) TaskPhase.IDLE else it.phase,
+                    errorCode = if (clearedLoginError) null else it.errorCode,
+                    resultTask = if (clearedLoginError) null else it.resultTask,
+                )
+            }
+        }
+    }
+
+    /** 更新运行页「一键调暗」状态。 */
+    fun setWebStreamDimmed(dimmed: Boolean) {
+        stateData.update { it.copy(webStreamDimmed = dimmed) }
+    }
+
+    /** 引导跳转系统 WebView 更新页（应用商店 → 应用详情 → Play 网页兜底）。 */
+    fun openWebViewUpdate(activity: Activity? = null): Boolean {
+        val pkg = state.value.webViewProvider?.takeIf { it.isNotBlank() } ?: "com.google.android.webview"
+        val candidates = listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.webview")),
+        )
+        for (intent in candidates) {
+            val launched = runCatching {
+                if (activity != null) {
+                    activity.startActivity(intent)
+                } else {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                }
+            }.isSuccess
+            if (launched) return true
+        }
+        return false
+    }
+
+    /** 运行页在 PAUSED 状态下点击「继续任务」：先查渲染进程/移动数据/串流重连，再放行 pause_ctl。 */
+    fun resumeTask() {
+        val run = active ?: return
+        if (run.runMode != RunMode.WEBVIEW_CLOUD || run.cancelled.get()) return
+        if (state.value.phase != TaskPhase.PAUSED) return
+        val initialBlockReason = pendingPauseReasonOnResume(
+            appVisible = synchronized(logLock) { appVisible },
+            keyguardLocked = isKeyguardLocked(),
+            interruptedDuringResume = false,
+            currentReason = run.pauseReason,
+        )
+        if (initialBlockReason != null) {
+            keepPausedAfterResumeCheck(run, initialBlockReason)
+            return
+        }
+        cancelPauseAutoStop(run)
+        if (!webHost.isRenderAlive || !state.value.webRenderAlive) {
+            abortWebRun(run, "webview_render_gone", "恢复任务时检测到 WebView 渲染进程已退出")
+            return
+        }
+        if (!run.config.cloudMobileData && webHost.getNetworkType() == "cellular") {
+            abortWebRun(run, "cloud_mobile_data_disabled", "恢复任务时检测到已切换至移动数据网络")
+            return
+        }
+        if (!run.resuming.compareAndSet(false, true)) return
+        val resumeAttempt = run.resumeEpoch.incrementAndGet()
+        controlExecutor.execute {
+            try {
+                webHost.setPaused(false)
+                val failureCode = run.verifyOrReconnectAfterResume()
+                main.post {
+                    run.resuming.set(false)
+                    if (active !== run || run.cancelled.get()) return@post
+                    val blockReason = pendingPauseReasonOnResume(
+                        appVisible = synchronized(logLock) { appVisible },
+                        keyguardLocked = isKeyguardLocked(),
+                        interruptedDuringResume = run.resumeEpoch.get() != resumeAttempt,
+                        currentReason = run.pauseReason,
+                    )
+                    if (blockReason != null) {
+                        keepPausedAfterResumeCheck(run, blockReason)
+                        return@post
+                    }
+                    if (failureCode != null) {
+                        abortWebRun(run, failureCode, "恢复任务前检查云游戏连接失败：$failureCode")
+                    } else {
+                        run.paused.set(false)
+                        run.pauseReason = PauseReason.NONE
+                        stateData.update {
+                            if (it.phase == TaskPhase.PAUSED) {
+                                it.copy(phase = run.phaseBeforePause, pauseReason = PauseReason.NONE)
+                            } else it
+                        }
+                        appLog(LogLevel.INFO, "网页云游戏任务已恢复继续执行")
+                        controlExecutor.execute { run.notifyPythonResume() }
+                    }
+                }
+            } catch (error: Throwable) {
+                main.post {
+                    run.resuming.set(false)
+                    if (active !== run || run.cancelled.get()) return@post
+                    val blockReason = pendingPauseReasonOnResume(
+                        appVisible = synchronized(logLock) { appVisible },
+                        keyguardLocked = isKeyguardLocked(),
+                        interruptedDuringResume = run.resumeEpoch.get() != resumeAttempt,
+                        currentReason = run.pauseReason,
+                    )
+                    if (blockReason != null) {
+                        keepPausedAfterResumeCheck(run, blockReason)
+                    } else {
+                        abortWebRun(run, "webview_disconnected", "恢复任务时发生异常：${error.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isKeyguardLocked(): Boolean = runCatching {
+        context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    }.getOrDefault(false)
+
+    private fun armPauseAutoStop(run: TaskRun) {
+        main.removeCallbacks(run.pauseAutoStop)
+        run.pauseTimerArmed = true
+        main.postDelayed(run.pauseAutoStop, PAUSE_AUTO_STOP_MS)
+    }
+
+    private fun cancelPauseAutoStop(run: TaskRun) {
+        run.pauseTimerArmed = false
+        main.removeCallbacks(run.pauseAutoStop)
+    }
+
+    private fun keepPausedAfterResumeCheck(run: TaskRun, reason: PauseReason) {
+        run.paused.set(true)
+        run.pauseReason = reason
+        webHost.setPaused(true)
+        stateData.update { it.copy(phase = TaskPhase.PAUSED, pauseReason = reason) }
+        appLog(LogLevel.WARNING, "恢复检查完成时应用已不在前台或已锁屏（${reason.name}），继续保持暂停")
+        armPauseAutoStop(run)
+    }
+
+    internal fun onScreenOff() {
+        pauseWebTask(PauseReason.SCREEN_LOCKED)
+    }
+
+    internal fun onActivityBackgrounded() {
+        pauseWebTask(if (isKeyguardLocked()) PauseReason.SCREEN_LOCKED else PauseReason.BACKGROUNDED)
+    }
+
+    internal fun onActivityForegroundResumed(keyguardLocked: Boolean) {
+        if (!keyguardLocked) {
+            active?.let(::cancelPauseAutoStop)
+        }
+    }
+
+    internal fun onActivityDestroyed(activity: Activity, isChangingConfigurations: Boolean, isFinishing: Boolean) {
+        detachWebViewActivity(activity)
+        if (!isChangingConfigurations) {
+            val run = active
+            if (run != null && run.runMode == RunMode.WEBVIEW_CLOUD && !run.cancelled.get()) {
+                if (isFinishing) {
+                    stop()
+                } else {
+                    pauseWebTask(PauseReason.BACKGROUNDED)
+                }
+            }
+        }
+    }
+
+    private fun pauseWebTask(reason: PauseReason) {
+        val run = active ?: return
+        if (run.runMode != RunMode.WEBVIEW_CLOUD || run.cancelled.get()) return
+        val phase = state.value.phase
+        if (phase == TaskPhase.PAUSED) {
+            val nextReason = if (reason == PauseReason.SCREEN_LOCKED || state.value.pauseReason == PauseReason.SCREEN_LOCKED) {
+                PauseReason.SCREEN_LOCKED
+            } else {
+                reason
+            }
+            if (run.pauseReason != nextReason || state.value.pauseReason != nextReason) {
+                run.pauseReason = nextReason
+                stateData.update { it.copy(pauseReason = nextReason) }
+            }
+            if (run.resuming.get()) {
+                // 正在恢复检查中途再次切后台/锁屏：递增恢复代际并立即重新暂停与重启自动收尾定时器。
+                run.resumeEpoch.incrementAndGet()
+                webHost.setPaused(true)
+                appLog(LogLevel.WARNING, "恢复检查中途再次离开前台或锁屏（${nextReason.name}），已重新暂停并释放输入")
+                armPauseAutoStop(run)
+            } else if (!run.pauseTimerArmed) {
+                armPauseAutoStop(run)
+            }
+            return
+        }
+        if (phase !in setOf(TaskPhase.WAITING_FOR_GAME, TaskPhase.RUNNING)) return
+        run.resumeEpoch.incrementAndGet()
+        run.phaseBeforePause = phase
+        run.paused.set(true)
+        run.pauseReason = reason
+        // 主线程立即释放所有原生/DOM 键鼠输入，递增代际号取消未派发输入。
+        webHost.setPaused(true)
+        stateData.update { it.copy(phase = TaskPhase.PAUSED, pauseReason = reason) }
+        appLog(LogLevel.WARNING, "网页云游戏任务已暂停（${reason.name}），所有键鼠输入已立即释放")
+        controlExecutor.execute { run.notifyPythonPause() }
+        armPauseAutoStop(run)
+    }
+
+    private fun onPauseAutoStopTimeout(run: TaskRun) {
+        run.pauseTimerArmed = false
+        if (active !== run || !run.paused.get() || run.cancelled.get()) return
+        abortWebRun(run, "webview_pause_timeout", "离开前台超过 3 分钟，已自动结束任务并退出云游戏")
+    }
+
+    private fun onWebRenderProcessGone(didCrash: Boolean) {
+        stateData.update { it.copy(webRenderAlive = false) }
+        appLog(LogLevel.ERROR, "WebView 渲染进程已退出（didCrash=$didCrash）")
+        val run = active
+        if (run != null && run.runMode == RunMode.WEBVIEW_CLOUD && !run.cancelled.get()) {
+            abortWebRun(run, "webview_render_gone", "WebView 渲染进程意外退出（didCrash=$didCrash）")
+        }
+    }
+
+    private fun abortWebRun(run: TaskRun, errorCode: String, logMessage: String) {
+        run.forcedErrorCode = errorCode
+        run.noteForcedFailure(logMessage)
+        appLog(LogLevel.ERROR, logMessage)
+        stop()
+    }
+
     fun start(): Boolean {
+        val current = state.value
+        if (current.config.runMode == RunMode.WEBVIEW_CLOUD) {
+            return startWebCloud()
+        }
         refreshPermission()
         val snapshot = state.value
         if (snapshot.busy || snapshot.permission == PermissionState.CHECKING) return false
@@ -474,7 +901,62 @@ class TaskController private constructor(private val context: Context) {
                 startupInputUnresponsive = false, startupDisplayDegraded = false, loginNetworkRetrying = false,
                 honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
                 displayScalePrompt = false, displayScaleDetails = null, gameExitDetails = null,
-                shizukuStopped = false,
+                shizukuStopped = false, pauseReason = PauseReason.NONE, webStreamDimmed = false,
+            )
+        }
+        return try {
+            context.startForegroundService(Intent(context, TaskRunnerService::class.java))
+            true
+        } catch (_: RuntimeException) {
+            active = null
+            failToStart("foreground_start")
+        }
+    }
+
+    /** 网页云游戏启动流：跳过 Shizuku/Root 与客户端安装检查，校验任务白名单、WebView 版本、锁屏与移动数据策略。 */
+    private fun startWebCloud(): Boolean {
+        val initial = state.value
+        if (initial.busy) return false
+        if (!initial.task.isSupportedIn(RunMode.WEBVIEW_CLOUD)) return false
+        val steps = plannedSteps(initial.task, initial.config, LocalDate.now().dayOfWeek.value)
+        if (steps.idle) return false
+        val check = webHost.checkWebViewVersion(initial.webViewMinVersion)
+        stateData.update {
+            it.copy(
+                webViewCheck = check.status,
+                webViewProvider = check.provider,
+                webViewVersion = check.versionName,
+            )
+        }
+        if (check.status == WebViewCheckStatus.VERSION_TOO_LOW) {
+            return failToStart("webview_version_low")
+        }
+        if (check.status == WebViewCheckStatus.UNSUPPORTED) {
+            return failToStart("webview_unsupported")
+        }
+        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            return failToStart("keyguard_locked")
+        }
+        if (!initial.config.cloudMobileData && webHost.getNetworkType() == "cellular") {
+            return failToStart("cloud_mobile_data_disabled")
+        }
+        main.removeCallbacks(loginPollRunnable)
+        webHost.setPaused(false)
+        val snapshot = state.value
+        active = TaskRun(snapshot)
+        recordData.value = null
+        logData.value = emptyList()
+        stateData.update {
+            it.copy(
+                phase = TaskPhase.PREPARING, game = GameState.OFF, errorCode = null, summary = null, steps = steps,
+                cleanupUnconfirmed = false, resultTask = null,
+                cloudStage = null, cloudProgress = null, waitingForGameSince = null,
+                panelStateReported = false, keepAwakeUnavailable = false, muteUnavailable = false,
+                startupInputUnresponsive = false, startupDisplayDegraded = false, loginNetworkRetrying = false,
+                honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
+                displayScalePrompt = false, displayScaleDetails = null, gameExitDetails = null,
+                shizukuStopped = false, pauseReason = PauseReason.NONE, webStreamDimmed = false,
+                webRenderAlive = true,
             )
         }
         return try {
@@ -490,7 +972,19 @@ class TaskController private constructor(private val context: Context) {
         val run = active ?: return
         if (!run.cancelled.compareAndSet(false, true)) return
         run.stoppedAt = SystemClock.elapsedRealtime()
-        if (state.value.phase != TaskPhase.CLEANING) stateData.update { it.copy(phase = TaskPhase.STOPPING) }
+        cancelPauseAutoStop(run)
+        if (run.runMode == RunMode.WEBVIEW_CLOUD) {
+            run.paused.set(false)
+            run.pauseReason = PauseReason.NONE
+            if (webHostLazy.isInitialized()) {
+                webHost.setPaused(false)
+                webHost.releaseAllInputs()
+            }
+            controlExecutor.execute { run.notifyPythonStop() }
+        }
+        if (state.value.phase != TaskPhase.CLEANING) {
+            stateData.update { it.copy(phase = TaskPhase.STOPPING, pauseReason = PauseReason.NONE) }
+        }
         // Python 和 native OCR 无法安全地从别的线程终止。超时结束整个宿主，租约随宿主一起关闭。
         main.postDelayed(run.stopTimeout, 60_000)
     }
@@ -604,9 +1098,11 @@ class TaskController private constructor(private val context: Context) {
             val result = run.execute()
             main.post {
                 main.removeCallbacks(run.stopTimeout)
+                cancelPauseAutoStop(run)
                 active = null
-                val honorConfirmed = honorSmartResolutionConfirmedOrNull()
-                val oplusConfirmed = oplusPermissionMonitoringConfirmedOrNull()
+                val isWebCloud = run.runMode == RunMode.WEBVIEW_CLOUD
+                val honorConfirmed = if (isWebCloud) null else honorSmartResolutionConfirmedOrNull()
+                val oplusConfirmed = if (isWebCloud) null else oplusPermissionMonitoringConfirmedOrNull()
                 val waitingDurationMs = run.waitingForGameStartedAt?.let { start ->
                     ((run.stoppedAt ?: SystemClock.elapsedRealtime()) - start).coerceAtLeast(0L)
                 }
@@ -619,7 +1115,7 @@ class TaskController private constructor(private val context: Context) {
                     manualLoginSeen = run.manualLoginSeen,
                     inCloudQueue = run.inCloudQueue,
                 )
-                val promptDisplayScale = shouldPromptDisplayScaleAbnormal(
+                val promptDisplayScale = !isWebCloud && shouldPromptDisplayScaleAbnormal(
                     result = result,
                     startupDisplayDegraded = run.startupDisplayDegraded,
                     honorPromptShown = promptHonor,
@@ -627,7 +1123,7 @@ class TaskController private constructor(private val context: Context) {
                     manualLoginSeen = run.manualLoginSeen,
                     inCloudQueue = run.inCloudQueue,
                 )
-                val promptOplus = !promptDisplayScale && oplusConfirmed != null && shouldPromptOplusPermissionMonitoring(
+                val promptOplus = !isWebCloud && !promptDisplayScale && oplusConfirmed != null && shouldPromptOplusPermissionMonitoring(
                     oplusDevice = true,
                     privilege = run.privilege,
                     alreadyConfirmed = oplusConfirmed,
@@ -640,7 +1136,7 @@ class TaskController private constructor(private val context: Context) {
                     inCloudQueue = run.inCloudQueue,
                 )
                 // 首次断连时授权服务已经不在，才算 Shizuku 中途停止；连接超时而 Shizuku 还在的不算。
-                val shizukuStopped = run.shizukuLost && result == "disconnected"
+                val shizukuStopped = !isWebCloud && run.shizukuLost && result == "disconnected"
                 stateData.update {
                     checkedPermission(it).copy(
                         service = ServiceState.IDLE,
@@ -657,6 +1153,7 @@ class TaskController private constructor(private val context: Context) {
                         displayScaleDetails = run.displayScaleDetails,
                         gameExitDetails = run.gameExitDetails.takeIf { result == "game_exited" },
                         shizukuStopped = shizukuStopped,
+                        webRenderAlive = if (webHostLazy.isInitialized()) webHost.isRenderAlive else it.webRenderAlive,
                     ).withRunResult(result, run.cleanupError != null, run.summary)
                 }
                 run.record?.let { started ->
@@ -738,8 +1235,20 @@ class TaskController private constructor(private val context: Context) {
 
     inner class TaskRun internal constructor(private val snapshot: TaskState) {
         internal val privilege: Privilege get() = snapshot.privilege
+        internal val runMode: RunMode get() = snapshot.config.runMode
+        internal val config: TaskConfig get() = snapshot.config
         internal var started = false
         internal val cancelled = AtomicBoolean()
+        internal val paused = AtomicBoolean()
+        internal val resuming = AtomicBoolean()
+        internal val resumeEpoch = AtomicInteger(0)
+        @Volatile internal var pauseTimerArmed = false
+        @Volatile internal var pauseReason: PauseReason = PauseReason.NONE
+        @Volatile internal var phaseBeforePause: TaskPhase = TaskPhase.RUNNING
+        @Volatile internal var forcedErrorCode: String? = null
+        @Volatile internal var webExitConfirmed = false
+        @Volatile private var pythonPauseController: PyObject? = null
+        @Volatile private var pythonResumeVerifier: PyObject? = null
         @Volatile internal var stoppedAt: Long? = null
         @Volatile internal var waitingForGameStartedAt: Long? = null
         @Volatile internal var startupInputUnresponsive = false
@@ -763,6 +1272,7 @@ class TaskController private constructor(private val context: Context) {
         @Volatile private var cleaningStarted = false
         @Volatile private var binderDeathLogged = false
         internal val stopTimeout = Runnable { if (active === this) Process.killProcess(Process.myPid()) }
+        internal val pauseAutoStop = Runnable { onPauseAutoStopTimeout(this) }
         private var device: DeviceLease? = null
         private var deviceError: String? = null
         private var disconnectReported = false
@@ -770,7 +1280,7 @@ class TaskController private constructor(private val context: Context) {
             cleanupError = error.toString()
             appLog(LogLevel.ERROR, "$CLEANUP_UNCONFIRMED_LOG$error")
         }
-        private var audioPending = marker.baseFile.exists()
+        private var audioPending = if (snapshot.config.runMode == RunMode.WEBVIEW_CLOUD) false else marker.baseFile.exists()
         private var movingBack = false
         private var usageRun: UsageTelemetry.Run? = null
         private var usageStage = UsageStage.PREPARING
@@ -846,25 +1356,47 @@ class TaskController private constructor(private val context: Context) {
                 appLog(LogLevel.ERROR, message)
                 result = if (isCancelled()) "stopped" else "runtime_error"
             } finally {
+                if (runMode == RunMode.WEBVIEW_CLOUD) {
+                    result = resolveFinalWebCloudResult(result, forcedErrorCode, isCancelled())
+                }
                 val taskResult = result
                 try {
                     result = cleanup.finish(taskResult) {
                         renewal.use {
                             cleaning()
-                            var closeFailed = false
-                            try {
-                                device?.close()
-                            } catch (error: Exception) {
-                                closeFailed = true
-                                throw error
-                            } finally {
-                                if (shouldReportDeviceDiagnostic(disconnectReported, closeFailed, taskResult)) {
-                                    reportDeviceDiagnostic("收尾后的状态", LogLevel.DEBUG)
+                            if (runMode == RunMode.WEBVIEW_CLOUD) {
+                                cancelPauseAutoStop(this@TaskRun)
+                                if (webHostLazy.isInitialized()) {
+                                    webHost.setPaused(false)
+                                    webHost.releaseAllInputs()
+                                    if (!webExitConfirmed) {
+                                        val exitResp = webHost.exitCloudGame(8_000)
+                                        val exitMap = runCatching { Json.decode(exitResp) as? Map<*, *> }.getOrNull()
+                                        if (exitMap?.get("ok") != true) {
+                                            val code = exitMap?.get("code") as? String ?: "cleanup_pending"
+                                            val msg = exitMap?.get("message") as? String ?: "WebView exit unconfirmed"
+                                            throw IllegalStateException("$code: $msg")
+                                        }
+                                    }
+                                }
+                            } else {
+                                var closeFailed = false
+                                try {
+                                    device?.close()
+                                } catch (error: Exception) {
+                                    closeFailed = true
+                                    throw error
+                                } finally {
+                                    if (shouldReportDeviceDiagnostic(disconnectReported, closeFailed, taskResult)) {
+                                        reportDeviceDiagnostic("收尾后的状态", LogLevel.DEBUG)
+                                    }
                                 }
                             }
                         }
                     }
                 } finally {
+                    pythonPauseController = null
+                    pythonResumeVerifier = null
                     val steps = state.value.steps
                     val outcome = when {
                         result == "success" -> UsageOutcome.SUCCESS
@@ -898,16 +1430,112 @@ class TaskController private constructor(private val context: Context) {
             }
             val config = snapshot.config
             val settings = Json.encode(config.toSettings(catalog))
-            val result = module.callAttr(
-                "run", workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
-                "x86_64" in Build.SUPPORTED_ABIS, snapshot.task.name, settings, config.panelOff, config.muteGame,
-                language, this, framesDir.path,
-            ).toString()
+            val result = if (config.runMode == RunMode.WEBVIEW_CLOUD) {
+                module.callAttr(
+                    "run", workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
+                    "x86_64" in Build.SUPPORTED_ABIS, snapshot.task.name, settings, config.panelOff, config.muteGame,
+                    language, this, framesDir.path, config.runMode.name, webHost,
+                ).toString()
+            } else {
+                module.callAttr(
+                    "run", workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
+                    "x86_64" in Build.SUPPORTED_ABIS, snapshot.task.name, settings, config.panelOff, config.muteGame,
+                    language, this, framesDir.path,
+                ).toString()
+            }
             return if (result == "runtime_error") deviceError ?: result else result
+        }
+
+        internal fun noteForcedFailure(message: String) = noteFailure(message)
+
+        internal fun notifyPythonPause() {
+            runCatching { pythonPauseController?.callAttr("request_pause") }
+                .onFailure { Log.w("M7ATask", "Failed to signal Python pause", it) }
+        }
+
+        internal fun notifyPythonResume() {
+            runCatching { pythonPauseController?.callAttr("request_resume") }
+                .onFailure { Log.w("M7ATask", "Failed to signal Python resume", it) }
+        }
+
+        internal fun notifyPythonStop() {
+            runCatching { pythonPauseController?.callAttr("request_stop") }
+                .onFailure { Log.w("M7ATask", "Failed to signal Python stop", it) }
+        }
+
+        internal fun verifyOrReconnectAfterResume(): String? {
+            val verifier = pythonResumeVerifier ?: return null
+            return try {
+                val res = verifier.call() ?: return null
+                val asBool = runCatching { res.toJava(Boolean::class.javaObjectType) }.getOrNull()
+                when {
+                    asBool == true -> null
+                    asBool == false -> "webview_disconnected"
+                    else -> {
+                        val text = runCatching { res.toString() }.getOrDefault("").trim()
+                        if (text.isEmpty() || text.equals("ok", ignoreCase = true) || text.equals("true", ignoreCase = true) || text == "None") {
+                            null
+                        } else {
+                            text
+                        }
+                    }
+                }
+            } catch (error: Throwable) {
+                Log.w("M7ATask", "Resume verification failed", error)
+                val msg = error.message.orEmpty()
+                when {
+                    "cloud_time_exhausted" in msg -> "cloud_time_exhausted"
+                    "webview_not_logged_in" in msg -> "webview_not_logged_in"
+                    "webview_render_gone" in msg -> "webview_render_gone"
+                    "cloud_mobile_data_disabled" in msg -> "cloud_mobile_data_disabled"
+                    else -> "webview_disconnected"
+                }
+            }
         }
 
         // 以下方法由同一工作线程上的 Python 调用。
         fun isCancelled(): Boolean = cancelled.get()
+
+        fun isPaused(): Boolean = paused.get()
+
+        /** Python 注册同进程内存版 pause_ctl 及可选的恢复前重连钩子。 */
+        @JvmOverloads
+        fun registerPauseController(controller: Any?, resumeVerifier: Any? = null) {
+            pythonPauseController = controller as? PyObject
+            pythonResumeVerifier = resumeVerifier as? PyObject
+        }
+
+        /** Python pause_ctl 状态回执（pausing / paused / running / stopping）。 */
+        fun onPauseStateChanged(stateName: String) {
+            appLog(LogLevel.DEBUG, "Python 暂停状态变更：$stateName")
+        }
+
+        /** 网页版页面加载完成准备进入游戏阶段（替代 ADB 的 displayReady）。 */
+        fun webPageReady() {
+            observeStage(UsageStage.GAME_START)
+            val cancelledNow = isCancelled()
+            val waitStart = if (!cancelledNow) {
+                waitingForGameStartedAt ?: SystemClock.elapsedRealtime().also { waitingForGameStartedAt = it }
+            } else waitingForGameStartedAt
+            stateData.update {
+                it.copy(
+                    game = GameState.STARTING,
+                    phase = if (cancelledNow || it.phase == TaskPhase.PAUSED) it.phase else TaskPhase.WAITING_FOR_GAME,
+                    waitingForGameSince = if (cancelledNow) it.waitingForGameSince else waitStart,
+                )
+            }
+        }
+
+        /** Python 探测到网页登录态变化时同步到界面状态。 */
+        fun webLoginChanged(stateName: String) {
+            val next = WebLoginState.entries.firstOrNull { it.name.equals(stateName, ignoreCase = true) } ?: return
+            stateData.update { it.copy(webLogin = next) }
+        }
+
+        /** Python 收尾已确认退出云游戏串流时标记，避免宿主重复轮询。 */
+        fun webExitConfirmed() {
+            webExitConfirmed = true
+        }
 
         /** 当前在后台，或刚在 10 秒内从后台返回前台时返回 true，用于识别解冻瞬间的后台冻结事件。 */
         fun wasInBackgroundRecently(): Boolean = synchronized(logLock) {
@@ -1145,10 +1773,11 @@ class TaskController private constructor(private val context: Context) {
             inCloudQueue = false
             timings["game_ready_seconds"] = elapsedMs
             observeStage(UsageStage.TASK)
+            phaseBeforePause = TaskPhase.RUNNING
             stateData.update {
                 it.copy(
                     game = GameState.READY, gameDisplayId = it.displayId,
-                    phase = if (isCancelled()) it.phase else TaskPhase.RUNNING,
+                    phase = if (isCancelled() || it.phase == TaskPhase.PAUSED) it.phase else TaskPhase.RUNNING,
                     waitingForGameSince = null,
                     startupInputUnresponsive = false, loginNetworkRetrying = false,
                     startupDisplayDegraded = false,
@@ -1167,7 +1796,7 @@ class TaskController private constructor(private val context: Context) {
             previewData.value = null
             stateData.update {
                 it.copy(
-                    service = ServiceState.CLEANING, phase = TaskPhase.CLEANING,
+                    service = ServiceState.CLEANING, phase = TaskPhase.CLEANING, pauseReason = PauseReason.NONE,
                     waitingForGameSince = null, startupInputUnresponsive = false, startupDisplayDegraded = false,
                     loginNetworkRetrying = false,
                 )
@@ -1234,6 +1863,8 @@ class TaskController private constructor(private val context: Context) {
         private const val FAILURE_LIMIT = 1000
         private const val INSTANCE_NAMES = "assets/config/instance_names.json"
         private const val CHARACTER_NAMES = "assets/config/character_names.json"
+        const val PAUSE_AUTO_STOP_MS = 180_000L
+        private const val LOGIN_POLL_INTERVAL_MS = 1_000L
         @Volatile private var instance: TaskController? = null
 
         fun get(context: Context): TaskController = instance ?: synchronized(this) {

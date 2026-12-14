@@ -1,0 +1,2270 @@
+package top.m7a
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.MutableContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.lang.ref.WeakReference
+import java.net.URI
+import java.nio.ByteBuffer
+import java.util.ArrayDeque
+import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/**
+ * 网页云游戏单帧抓取结果，供 Python 经 Chaquopy 直接读取二进制字节（零 Base64 往返）。
+ */
+data class WebFrameResult(
+    val ok: Boolean,
+    val bytes: ByteArray?,
+    val format: String,
+    val width: Int,
+    val height: Int,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val frameSeq: Long,
+    val elapsedMs: Long,
+    val errorCode: String?,
+    val errorMessage: String?,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is WebFrameResult) return false
+        return ok == other.ok &&
+            bytes.contentEquals(other.bytes) &&
+            format == other.format &&
+            width == other.width &&
+            height == other.height &&
+            sourceWidth == other.sourceWidth &&
+            sourceHeight == other.sourceHeight &&
+            frameSeq == other.frameSeq &&
+            elapsedMs == other.elapsedMs &&
+            errorCode == other.errorCode &&
+            errorMessage == other.errorMessage
+    }
+
+    override fun hashCode(): Int {
+        var result = ok.hashCode()
+        result = 31 * result + (bytes?.contentHashCode() ?: 0)
+        result = 31 * result + format.hashCode()
+        result = 31 * result + width
+        result = 31 * result + height
+        result = 31 * result + sourceWidth
+        result = 31 * result + sourceHeight
+        result = 31 * result + frameSeq.hashCode()
+        result = 31 * result + elapsedMs.hashCode()
+        result = 31 * result + (errorCode?.hashCode() ?: 0)
+        result = 31 * result + (errorMessage?.hashCode() ?: 0)
+        return result
+    }
+
+    companion object {
+        fun error(code: String, message: String, elapsedMs: Long = 0L): WebFrameResult = WebFrameResult(
+            ok = false,
+            bytes = null,
+            format = "",
+            width = 0,
+            height = 0,
+            sourceWidth = 0,
+            sourceHeight = 0,
+            frameSeq = 0L,
+            elapsedMs = elapsedMs,
+            errorCode = code,
+            errorMessage = message,
+        )
+    }
+}
+
+internal enum class NavigationPolicy { ALLOW_IN_WEBVIEW, OPEN_EXTERNAL_BROWSER, BLOCK }
+
+internal data class WebViewPackageInfo(
+    val provider: String?,
+    val versionName: String?,
+    val majorVersion: Int?,
+)
+
+internal data class WebViewVersionCheckResult(
+    val status: WebViewCheckStatus,
+    val provider: String?,
+    val versionName: String?,
+    val majorVersion: Int?,
+)
+
+private val ALLOWED_IN_APP_DOMAINS = setOf(
+    "mihoyo.com",
+    "miyoushe.com",
+    "geetest.com",
+    "gtimg.com",
+    "captcha.qq.com",
+    "captcha.qcloud.com",
+)
+
+internal fun classifyNavigationUrl(url: String?): NavigationPolicy {
+    val trimmed = url?.trim() ?: return NavigationPolicy.BLOCK
+    if (trimmed.isEmpty()) return NavigationPolicy.BLOCK
+    if (trimmed.equals("about:blank", ignoreCase = true)) return NavigationPolicy.ALLOW_IN_WEBVIEW
+    val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return NavigationPolicy.BLOCK
+    val scheme = parsed.scheme?.lowercase() ?: return NavigationPolicy.BLOCK
+    if (scheme != "http" && scheme != "https") return NavigationPolicy.BLOCK
+    val host = parsed.host?.lowercase()?.trimEnd('.') ?: return NavigationPolicy.BLOCK
+    if (host.isEmpty()) return NavigationPolicy.BLOCK
+    val allowed = ALLOWED_IN_APP_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }
+    return if (allowed) NavigationPolicy.ALLOW_IN_WEBVIEW else NavigationPolicy.OPEN_EXTERNAL_BROWSER
+}
+
+internal fun isOfficialCloudHost(url: String?): Boolean {
+    val trimmed = url?.trim() ?: return false
+    val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return false
+    val scheme = parsed.scheme?.lowercase() ?: return false
+    val host = parsed.host?.lowercase()?.trimEnd('.') ?: return false
+    return scheme == "https" && host == "sr.mihoyo.com"
+}
+
+internal fun parseWebViewMajorVersion(versionName: String?): Int? {
+    val head = versionName?.trim()?.substringBefore('.') ?: return null
+    return head.toIntOrNull()?.takeIf { it > 0 }
+}
+
+internal fun evaluateWebViewCompatibility(
+    versionName: String?,
+    minVersion: Int,
+    webMessageSupported: Boolean,
+): WebViewCheckStatus {
+    val major = parseWebViewMajorVersion(versionName) ?: return WebViewCheckStatus.INDETERMINATE
+    if (major < minVersion) return WebViewCheckStatus.VERSION_TOO_LOW
+    if (!webMessageSupported) return WebViewCheckStatus.UNSUPPORTED
+    return WebViewCheckStatus.READY
+}
+
+internal fun uaForViewportMode(mode: String, chromeMajor: Int?): String {
+    val major = (chromeMajor ?: 131).coerceAtLeast(WebCloudHost.DEFAULT_MIN_WEBVIEW_VERSION)
+    return if (mode == WebCloudHost.MODE_LOGIN_PORTRAIT) {
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Mobile Safari/537.36"
+    } else {
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+    }
+}
+
+internal fun normalizeCrop(left: Double, top: Double, width: Double, height: Double): DoubleArray? {
+    if (!left.isFinite() || !top.isFinite() || !width.isFinite() || !height.isFinite()) return null
+    val l = left.coerceIn(0.0, 1.0)
+    val t = top.coerceIn(0.0, 1.0)
+    val w = width.coerceIn(0.0, 1.0 - l)
+    val h = height.coerceIn(0.0, 1.0 - t)
+    if (w <= 0.0 || h <= 0.0) return null
+    return doubleArrayOf(l, t, w, h)
+}
+
+internal fun keyCodeForName(key: String): Int? {
+    val normalized = key.trim().lowercase()
+    if (normalized.isEmpty()) return null
+    return when (normalized) {
+        "esc", "escape" -> KeyEvent.KEYCODE_ESCAPE
+        "space", " " -> KeyEvent.KEYCODE_SPACE
+        "enter", "return" -> KeyEvent.KEYCODE_ENTER
+        "tab" -> KeyEvent.KEYCODE_TAB
+        "backspace" -> KeyEvent.KEYCODE_DEL
+        "shift", "lshift", "shiftleft" -> KeyEvent.KEYCODE_SHIFT_LEFT
+        "rshift", "shiftright" -> KeyEvent.KEYCODE_SHIFT_RIGHT
+        "ctrl", "control", "lctrl", "controlleft" -> KeyEvent.KEYCODE_CTRL_LEFT
+        "rctrl", "controlright" -> KeyEvent.KEYCODE_CTRL_RIGHT
+        "alt", "lalt", "altleft" -> KeyEvent.KEYCODE_ALT_LEFT
+        "ralt", "altright" -> KeyEvent.KEYCODE_ALT_RIGHT
+        "up", "arrowup" -> KeyEvent.KEYCODE_DPAD_UP
+        "down", "arrowdown" -> KeyEvent.KEYCODE_DPAD_DOWN
+        "left", "arrowleft" -> KeyEvent.KEYCODE_DPAD_LEFT
+        "right", "arrowright" -> KeyEvent.KEYCODE_DPAD_RIGHT
+        "`", "~", "grave" -> KeyEvent.KEYCODE_GRAVE
+        "-", "minus" -> KeyEvent.KEYCODE_MINUS
+        "=", "equals" -> KeyEvent.KEYCODE_EQUALS
+        "[", "bracketleft" -> KeyEvent.KEYCODE_LEFT_BRACKET
+        "]", "bracketright" -> KeyEvent.KEYCODE_RIGHT_BRACKET
+        ",", "comma" -> KeyEvent.KEYCODE_COMMA
+        ".", "period" -> KeyEvent.KEYCODE_PERIOD
+        "/", "slash" -> KeyEvent.KEYCODE_SLASH
+        else -> when {
+            normalized.length == 1 && normalized[0] in 'a'..'z' -> KeyEvent.KEYCODE_A + (normalized[0] - 'a')
+            normalized.length == 1 && normalized[0] in '0'..'9' -> KeyEvent.KEYCODE_0 + (normalized[0] - '0')
+            normalized.startsWith("f") && normalized.length in 2..3 -> {
+                val n = normalized.substring(1).toIntOrNull()
+                if (n != null && n in 1..12) KeyEvent.KEYCODE_F1 + (n - 1) else null
+            }
+            else -> null
+        }
+    }
+}
+
+internal fun decodeDataUrlBytes(dataUrl: String): Pair<String, ByteArray>? {
+    val comma = dataUrl.indexOf(',')
+    if (comma < 0) return null
+    val header = dataUrl.substring(0, comma).lowercase()
+    val format = when {
+        "image/jpeg" in header || "image/jpg" in header -> "jpeg"
+        "image/png" in header -> "png"
+        "image/webp" in header -> "webp"
+        else -> ""
+    }
+    val payload = dataUrl.substring(comma + 1).replace("\r", "").replace("\n", "").trim()
+    if (payload.isEmpty()) return null
+    val decoded = runCatching { Base64.getDecoder().decode(payload) }.getOrNull() ?: return null
+    if (decoded.isEmpty()) return null
+    return format to decoded
+}
+
+/** 兼容 API 29+ 的流全量读取，不使用 API 33 专属的 readAllBytes/readNBytes。 */
+internal fun readStreamBytesCompat(input: InputStream, maxBytes: Int = Int.MAX_VALUE): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        total += n
+        if (total > maxBytes) throw IOException("stream exceeded limit $maxBytes")
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
+internal fun sanitizeEvalExpression(expression: String): String =
+    expression.trim().trimEnd(';').trim()
+
+internal fun isProbeDisconnected(probeJson: String): Boolean {
+    val root = runCatching { Json.decode(probeJson) as? Map<*, *> }.getOrNull() ?: return false
+    if (root["ok"] != true) return false
+    val entryState = root["entryState"] as? String
+    if (entryState == "game_running" || entryState == "game_loading") return false
+    val player = root["player"] as? Map<*, *>
+    if (player != null) {
+        val connected = player["connected"] as? Boolean
+        val started = player["started"] as? Boolean
+        val eventLayer = player["pcEventLayer"] as? Boolean
+        return connected != true && started != true && eventLayer != true
+    }
+    val topConnected = root["connected"] as? Boolean
+    val topStarted = root["started"] as? Boolean
+    return topConnected != true && topStarted != true
+}
+
+internal fun isProbeLoggedIn(probeJson: String): Boolean? {
+    val root = runCatching { Json.decode(probeJson) as? Map<*, *> }.getOrNull() ?: return null
+    if (root["ok"] != true) return null
+    val loggedIn = root["loggedIn"] as? Boolean
+    if (loggedIn != null) return loggedIn
+    return when (root["entryState"] as? String) {
+        "signed_in_lobby", "select_queue", "in_queue", "game_loading", "game_running" -> true
+        "login", "lobby" -> false
+        else -> null
+    }
+}
+
+/**
+ * 协调 `m7frameChannel`（WebMessageListener）的字符串帧、错误回执与两段式 RGBA ArrayBuffer 帧匹配。
+ * 与 Android WebView API 解耦，便于纯 JVM 单元测试覆盖超时、代际清理与协议边界。
+ */
+internal class FrameChannelCoordinator {
+    internal data class FrameMeta(
+        val reqId: Long,
+        val format: String,
+        val width: Int,
+        val height: Int,
+        val sourceWidth: Int,
+        val sourceHeight: Int,
+        val frameSeq: Long,
+    )
+
+    internal class PendingFrame(
+        val reqId: Long,
+        val startedNs: Long,
+        val generation: Int,
+        val future: CompletableFuture<WebFrameResult>,
+        @Volatile var meta: FrameMeta? = null,
+    )
+
+    private val pending = ConcurrentHashMap<Long, PendingFrame>()
+    private val lock = Any()
+    private val binaryQueue = ArrayDeque<Long>()
+
+    val pendingCount: Int
+        get() = pending.size
+
+    fun register(reqId: Long, startedNs: Long, generation: Int, future: CompletableFuture<WebFrameResult>) {
+        pending[reqId] = PendingFrame(reqId, startedNs, generation, future)
+    }
+
+    fun unregister(reqId: Long) {
+        // 仅移出 pending；若该 reqId 已进入 binaryQueue，保留占位供迟到的 ArrayBuffer 出队丢弃，避免错配给下一帧。
+        pending.remove(reqId)
+    }
+
+    fun failAll(errorCode: String, errorMessage: String) {
+        synchronized(lock) { binaryQueue.clear() }
+        val entries = pending.entries.toList()
+        pending.clear()
+        for ((_, item) in entries) {
+            item.future.complete(WebFrameResult.error(errorCode, errorMessage))
+        }
+    }
+
+    fun completeWithSyncEval(reqId: Long, value: Map<*, *>, nowNs: Long) {
+        val ok = value["ok"] as? Boolean ?: false
+        if (!ok) {
+            val item = removePending(reqId) ?: return
+            val elapsedMs = ((nowNs - item.startedNs) / 1_000_000L).coerceAtLeast(0L)
+            val code = (value["errorCode"] as? String)?.takeIf { it.isNotBlank() }
+                ?: (value["code"] as? String)?.takeIf { it.isNotBlank() }
+                ?: "webview_frame_failed"
+            val msg = (value["error"] as? String) ?: (value["message"] as? String) ?: "captureFrame failed"
+            item.future.complete(WebFrameResult.error(code, msg, elapsedMs))
+            return
+        }
+        val dataUrl = value["dataUrl"] as? String
+        if (!dataUrl.isNullOrEmpty()) {
+            val item = removePending(reqId) ?: return
+            completeFromDataUrl(item, value, dataUrl, nowNs)
+        }
+    }
+
+    fun onStringMessage(raw: String, nowNs: Long) {
+        val map = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull() ?: return
+        val reqId = (map["reqId"] as? Number)?.toLong() ?: return
+        val ok = map["ok"] as? Boolean ?: (map["error"] == null && map["errorCode"] == null)
+        if (!ok) {
+            val item = removePending(reqId) ?: return
+            val elapsedMs = ((nowNs - item.startedNs) / 1_000_000L).coerceAtLeast(0L)
+            val code = (map["errorCode"] as? String)?.takeIf { it.isNotBlank() }
+                ?: (map["code"] as? String)?.takeIf { it.isNotBlank() }
+                ?: "webview_frame_failed"
+            val msg = (map["error"] as? String) ?: (map["message"] as? String) ?: "captureFrame failed"
+            item.future.complete(WebFrameResult.error(code, msg, elapsedMs))
+            return
+        }
+        val dataUrl = map["dataUrl"] as? String
+        if (!dataUrl.isNullOrEmpty()) {
+            val item = removePending(reqId) ?: return
+            completeFromDataUrl(item, map, dataUrl, nowNs)
+            return
+        }
+        val item = pending[reqId]
+        if (item != null) {
+            val format = (map["format"] as? String)?.lowercase().orEmpty().ifEmpty { "rgba" }
+            val width = (map["width"] as? Number)?.toInt() ?: 0
+            val height = (map["height"] as? Number)?.toInt() ?: 0
+            val sourceWidth = (map["sourceWidth"] as? Number)?.toInt() ?: width
+            val sourceHeight = (map["sourceHeight"] as? Number)?.toInt() ?: height
+            val frameSeq = (map["frameSeq"] as? Number)?.toLong() ?: (map["frameNumber"] as? Number)?.toLong() ?: 0L
+            item.meta = FrameMeta(reqId, format, width, height, sourceWidth, sourceHeight, frameSeq)
+        }
+        // 即使 reqId 已超时出表，页面端紧随其后的 ArrayBuffer 仍会按 FIFO 到达，入队占位确保陈旧帧被精准丢弃。
+        synchronized(lock) {
+            if (binaryQueue.size >= MAX_BINARY_QUEUE) binaryQueue.removeFirst()
+            binaryQueue.addLast(reqId)
+        }
+    }
+
+    fun onArrayBufferMessage(bytes: ByteArray, nowNs: Long) {
+        val reqId = synchronized(lock) {
+            if (binaryQueue.isEmpty()) null else binaryQueue.removeFirst()
+        } ?: return
+        val item = pending.remove(reqId) ?: return
+        val meta = item.meta
+        val elapsedMs = ((nowNs - item.startedNs) / 1_000_000L).coerceAtLeast(0L)
+        if (meta == null) {
+            item.future.complete(WebFrameResult.error("webview_frame_failed", "missing frame metadata", elapsedMs))
+            return
+        }
+        if (bytes.isEmpty()) {
+            item.future.complete(WebFrameResult.error("webview_frame_failed", "empty arrayBuffer frame", elapsedMs))
+            return
+        }
+        if (meta.format == "rgba" && meta.width > 0 && meta.height > 0) {
+            val expectedBytes = meta.width.toLong() * meta.height.toLong() * 4L
+            if (bytes.size.toLong() != expectedBytes) {
+                item.future.complete(
+                    WebFrameResult.error(
+                        "webview_frame_failed",
+                        "rgba byte length mismatch: got ${bytes.size}, expected $expectedBytes",
+                        elapsedMs,
+                    )
+                )
+                return
+            }
+        }
+        item.future.complete(
+            WebFrameResult(
+                ok = true,
+                bytes = bytes,
+                format = meta.format,
+                width = meta.width,
+                height = meta.height,
+                sourceWidth = meta.sourceWidth,
+                sourceHeight = meta.sourceHeight,
+                frameSeq = meta.frameSeq,
+                elapsedMs = elapsedMs,
+                errorCode = null,
+                errorMessage = null,
+            )
+        )
+    }
+
+    private fun removePending(reqId: Long): PendingFrame? = pending.remove(reqId)
+
+    companion object {
+        private const val MAX_BINARY_QUEUE = 64
+    }
+
+    private fun completeFromDataUrl(item: PendingFrame, meta: Map<*, *>, dataUrl: String, nowNs: Long) {
+        val elapsedMs = ((nowNs - item.startedNs) / 1_000_000L).coerceAtLeast(0L)
+        val decoded = decodeDataUrlBytes(dataUrl)
+        if (decoded == null) {
+            item.future.complete(WebFrameResult.error("webview_frame_failed", "invalid frame dataUrl", elapsedMs))
+            return
+        }
+        val (inferredFormat, bytes) = decoded
+        val format = (meta["format"] as? String)?.lowercase()?.takeIf { it.isNotBlank() } ?: inferredFormat
+        val width = (meta["width"] as? Number)?.toInt() ?: 0
+        val height = (meta["height"] as? Number)?.toInt() ?: 0
+        val sourceWidth = (meta["sourceWidth"] as? Number)?.toInt() ?: width
+        val sourceHeight = (meta["sourceHeight"] as? Number)?.toInt() ?: height
+        val frameSeq = (meta["frameSeq"] as? Number)?.toLong() ?: (meta["frameNumber"] as? Number)?.toLong() ?: 0L
+        item.future.complete(
+            WebFrameResult(
+                ok = true,
+                bytes = bytes,
+                format = format,
+                width = width,
+                height = height,
+                sourceWidth = sourceWidth,
+                sourceHeight = sourceHeight,
+                frameSeq = frameSeq,
+                elapsedMs = elapsedMs,
+                errorCode = null,
+                errorMessage = null,
+            )
+        )
+    }
+}
+
+/**
+ * 安卓系统 WebView 云游戏宿主：不绑定具体 Compose 界面，由 [TaskController] 单例持有并懒创建 WebView。
+ *
+ * 所有 WebView 操作严格投递至主线程执行；Python 侧可同步调用并受代际号与硬超时保护。
+ */
+class WebCloudHost(
+    applicationContext: Context,
+    private val onRenderProcessGone: ((didCrash: Boolean) -> Unit)? = null,
+    private val isCancellationRequested: (() -> Boolean)? = null,
+) {
+    internal val appContext: Context = applicationContext.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val encodeExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "m7a-webcloud-encode").apply { isDaemon = true }
+    }
+    private val generation = AtomicInteger(0)
+    private val frameReqSeq = AtomicLong(0L)
+    private val pixelCopySeq = AtomicLong(0L)
+    private val frameChannel = FrameChannelCoordinator()
+
+    private val eventLock = Any()
+    private val events = ArrayDeque<String>(MAX_EVENTS)
+
+    // 以下字段仅在主线程读写（或由 @Volatile 跨线程只读快照）。
+    private var contextWrapper: MutableContextWrapper? = null
+    private var hostWrapperLayout: AspectFrameLayout? = null
+    private var popupLayer: FrameLayout? = null
+    private var webView: WebView? = null
+    private var popupWebView: WebView? = null
+    private var attachedActivity: WeakReference<Activity>? = null
+    private var attachedContainer: WeakReference<ViewGroup>? = null
+
+    private val heldNativeKeys = HashSet<Int>()
+    private val nativeKeyTimers = HashMap<Int, Runnable>()
+    private val heldDomKeys = HashSet<String>()
+    private var touchHeld = false
+    private var touchDownTime = 0L
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+
+    private var bridgeScriptLoaded = false
+    private var bridgeScript: String? = null
+    @Volatile private var webMessageSupported = false
+    @Volatile private var arrayBufferSupported = false
+    @Volatile private var docStartScriptSupported = false
+    private var aspect16x9 = true
+    private var forceGameViewport = true
+    private var cachedChromeMajor: Int? = null
+
+    @Volatile private var attachedFlag = false
+    @Volatile private var visibleFlag = false
+    @Volatile private var currentUrl = ""
+    @Volatile private var renderAliveFlag = true
+    @Volatile private var bridgeReadyFlag = false
+    @Volatile private var bridgeVersionValue: String? = null
+    @Volatile private var viewportModeValue = MODE_GAME_1080
+    @Volatile private var pausedFlag = false
+
+    val isRenderAlive: Boolean
+        get() = renderAliveFlag
+
+    val viewportMode: String
+        get() = viewportModeValue
+
+    internal fun recordEvent(event: String, detail: String) {
+        val line = Json.encode(
+            linkedMapOf(
+                "time" to System.currentTimeMillis(),
+                "event" to event,
+                "detail" to detail.take(240),
+            )
+        )
+        synchronized(eventLock) {
+            if (events.size >= MAX_EVENTS) events.removeFirst()
+            events.addLast(line)
+        }
+    }
+
+    internal fun getEventsSnapshot(limit: Int = MAX_EVENTS): List<String> = synchronized(eventLock) {
+        val count = limit.coerceIn(1, MAX_EVENTS)
+        val all = events.toList()
+        if (all.size <= count) all else all.takeLast(count)
+    }
+
+    internal fun readWebViewPackageInfo(): WebViewPackageInfo {
+        val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull()
+        val version = pkg?.versionName
+        return WebViewPackageInfo(pkg?.packageName, version, parseWebViewMajorVersion(version))
+    }
+
+    internal fun checkWebViewVersion(minVersion: Int = DEFAULT_MIN_WEBVIEW_VERSION): WebViewVersionCheckResult {
+        val pkg = readWebViewPackageInfo()
+        val msgSupported = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        }.getOrDefault(false)
+        val status = evaluateWebViewCompatibility(pkg.versionName, minVersion, msgSupported)
+        return WebViewVersionCheckResult(status, pkg.provider, pkg.versionName, pkg.majorVersion)
+    }
+
+    fun getNetworkType(): String = runCatching {
+        val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return "other"
+        val network = cm.activeNetwork ?: return "none"
+        val caps = cm.getNetworkCapabilities(network) ?: return "none"
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return "none"
+        when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            else -> "other"
+        }
+    }.getOrDefault("other")
+
+    fun setPaused(paused: Boolean) {
+        pausedFlag = paused
+        if (paused) {
+            frameChannel.failAll("webview_call_cancelled", "Paused")
+            releaseAllInputs()
+        }
+    }
+
+    /** 将 WebView 容器挂载到前台 Activity 的承载布局，跨页面与配置变化复用同一实例。 */
+    fun attachTo(activity: Activity, container: ViewGroup) {
+        runOnMain {
+            val wrapper = ensureWebViewOnMain()
+            contextWrapper?.baseContext = activity
+            attachedActivity = WeakReference(activity)
+            attachedContainer = WeakReference(container)
+            val oldParent = wrapper.parent as? ViewGroup
+            if (oldParent != null && oldParent !== container) {
+                oldParent.removeView(wrapper)
+            }
+            if (wrapper.parent !== container) {
+                container.addView(
+                    wrapper,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+            attachedFlag = true
+            visibleFlag = wrapper.isShown
+            webView?.onResume()
+            wrapper.requestLayout()
+            recordEvent("attached", "mode=$viewportModeValue")
+        }
+    }
+
+    /** 从指定容器卸载 WebView 并还原为 applicationContext，避免泄漏 Activity。 */
+    fun detachFrom(container: ViewGroup?) {
+        runOnMain {
+            val currentContainer = attachedContainer?.get()
+            if (container != null && currentContainer != null && currentContainer !== container) {
+                return@runOnMain
+            }
+            detachInternalOnMain()
+        }
+    }
+
+    /** Activity 销毁时兜底解绑，防止内存泄漏。 */
+    fun detachActivity(activity: Activity) {
+        runOnMain {
+            if (attachedActivity?.get() === activity) {
+                detachInternalOnMain()
+            }
+        }
+    }
+
+    private fun detachInternalOnMain() {
+        val wrapper = hostWrapperLayout
+        val parent = wrapper?.parent as? ViewGroup
+        parent?.removeView(wrapper)
+        contextWrapper?.baseContext = appContext
+        attachedActivity = null
+        attachedContainer = null
+        attachedFlag = false
+        visibleFlag = false
+        recordEvent("detached", "ok")
+    }
+
+    /** 仅 Debug 通道 T8 使用：触发系统 WebView 渲染进程终止以验收崩溃恢复。 */
+    internal fun terminateRenderer(): Boolean {
+        val future = CompletableFuture<Boolean>()
+        runOnMain {
+            val view = webView
+            if (view == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                future.complete(false)
+                return@runOnMain
+            }
+            val terminated = runCatching { view.webViewRenderProcess?.terminate() == true }.getOrDefault(false)
+            recordEvent("terminate_renderer", "terminated=$terminated")
+            future.complete(terminated)
+        }
+        return runCatching { future.get(3, TimeUnit.SECONDS) }.getOrDefault(false)
+    }
+
+    internal fun writePrivateFile(filename: String, data: ByteArray): String {
+        val file = File(appContext.filesDir, filename)
+        file.outputStream().use { it.write(data) }
+        return "files/$filename"
+    }
+
+    // ==================== 方案 §2.1：供 Python 调用的 13 个宿主接口 ====================
+
+    /** 1. 读取宿主侧同步状态（不执行 JS）。 */
+    fun getHostState(): String {
+        val pkg = readWebViewPackageInfo()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            webView?.let { v ->
+                currentUrl = v.url.orEmpty()
+                visibleFlag = attachedFlag && v.isShown
+            }
+        }
+        return Json.encode(
+            linkedMapOf<String, Any?>(
+                "attached" to (attachedFlag && webView != null),
+                "visible" to (attachedFlag && visibleFlag && webView != null),
+                "url" to currentUrl,
+                "renderAlive" to renderAliveFlag,
+                "bridgeReady" to bridgeReadyFlag,
+                "bridgeVersion" to bridgeVersionValue,
+                "webviewProvider" to pkg.provider,
+                "webviewVersion" to pkg.versionName,
+                "networkType" to getNetworkType(),
+                "viewportMode" to viewportModeValue,
+                "paused" to pausedFlag,
+            )
+        )
+    }
+
+    /** 2. 确认 WebView 已按对应模式加载官方页并完成 bridge.js 注入。 */
+    @JvmOverloads
+    fun ensurePageReady(
+        url: String = OFFICIAL_URL,
+        viewportMode: String = MODE_GAME_1080,
+        timeoutMs: Int = 30_000,
+    ): String {
+        val targetUrl = url.trim().ifEmpty { OFFICIAL_URL }
+        val targetMode = viewportMode.trim().ifEmpty { MODE_GAME_1080 }
+        if (targetMode != MODE_GAME_1080 && targetMode != MODE_LOGIN_PORTRAIT) {
+            return errorJson("invalid_argument", "Unsupported viewportMode: $targetMode")
+        }
+        if (classifyNavigationUrl(targetUrl) != NavigationPolicy.ALLOW_IN_WEBVIEW) {
+            return errorJson("invalid_argument", "URL is outside official allowlist")
+        }
+        val effectiveTimeout = timeoutMs.coerceAtLeast(1_000)
+        val deadline = SystemClock.elapsedRealtime() + effectiveTimeout
+
+        val initError = executeOnMain(minOf(effectiveTimeout, 5_000), respectCancel = true) { out ->
+            ensureWebViewOnMain()
+            val view = webView
+            if (view == null || !renderAliveFlag) {
+                out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
+                return@executeOnMain
+            }
+            val modeChanged = viewportModeValue != targetMode
+            val current = view.url.orEmpty()
+            val needsLoad = modeChanged ||
+                current.isBlank() ||
+                current.equals("about:blank", ignoreCase = true) ||
+                !isOfficialCloudHost(current) ||
+                (targetMode == MODE_GAME_1080 && current.contains("/cloud/m/"))
+            if (modeChanged) {
+                applyViewportModeOnMain(targetMode, loadOfficial = true, targetUrl = targetUrl)
+            } else if (needsLoad) {
+                CookieManager.getInstance().flush()
+                view.loadUrl(targetUrl)
+                currentUrl = targetUrl
+            }
+            out.complete(null)
+        }
+        if (initError != null) return initError
+
+        var manualInjectAttempts = 0
+        while (true) {
+            if (isCancellationRequested?.invoke() == true) {
+                return errorJson("webview_call_cancelled", "ensurePageReady cancelled")
+            }
+            if (!renderAliveFlag) {
+                return errorJson("webview_render_gone", "WebView render process gone")
+            }
+            val remaining = (deadline - SystemClock.elapsedRealtime()).toInt()
+            if (remaining <= 0) {
+                return errorJson("webview_page_not_ready", "Timed out waiting for official page and bridge")
+            }
+            val probeRes = executeOnMain(minOf(remaining, 2_000), respectCancel = true) { out ->
+                val view = webView
+                if (view == null || !renderAliveFlag) {
+                    out.complete(errorJson("webview_render_gone", "WebView render process gone"))
+                    return@executeOnMain
+                }
+                val loadedUrl = view.url.orEmpty()
+                if (loadedUrl.isNotEmpty()) currentUrl = loadedUrl
+                if (!isOfficialCloudHost(loadedUrl)) {
+                    out.complete(null)
+                    return@executeOnMain
+                }
+                if (forceGameViewport) {
+                    injectGameViewportOnMain(view)
+                }
+                val script = loadBridgeScript()
+                view.evaluateJavascript(
+                    "(()=>{return {readyState:document.readyState,href:location.href," +
+                        "hasBridge:!!(window.m7cloud&&typeof window.m7cloud.probe==='function')," +
+                        "version:(window.m7cloud&&window.m7cloud.version)?String(window.m7cloud.version):null}})()"
+                ) { raw ->
+                    val parsed = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+                    if (parsed == null) {
+                        out.complete(null)
+                        return@evaluateJavascript
+                    }
+                    val readyState = parsed["readyState"] as? String
+                    val href = (parsed["href"] as? String).orEmpty().ifEmpty { loadedUrl }
+                    val hasBridge = parsed["hasBridge"] == true
+                    val version = parsed["version"] as? String
+                    if (hasBridge && (readyState == "interactive" || readyState == "complete")) {
+                        bridgeReadyFlag = true
+                        bridgeVersionValue = version
+                        currentUrl = href
+                        out.complete(
+                            Json.encode(
+                                linkedMapOf<String, Any?>(
+                                    "ok" to true,
+                                    "url" to href,
+                                    "bridgeVersion" to version,
+                                )
+                            )
+                        )
+                    } else if (!hasBridge && (readyState == "interactive" || readyState == "complete")) {
+                        if (script == null) {
+                            out.complete(errorJson("webview_bridge_mismatch", "assets/webcloud/bridge.js is missing"))
+                        } else if (manualInjectAttempts < 2) {
+                            manualInjectAttempts++
+                            view.evaluateJavascript(script, null)
+                            out.complete(null)
+                        } else {
+                            out.complete(null)
+                        }
+                    } else {
+                        out.complete(null)
+                    }
+                }
+            }
+            if (probeRes != null) return probeRes
+            try {
+                Thread.sleep(minOf(150L, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return errorJson("webview_call_cancelled", "ensurePageReady interrupted")
+            }
+        }
+    }
+
+    /** 3. 切换视口与 UA 模式；切模式前先 flushCookies() 再显式 loadUrl("https://sr.mihoyo.com/cloud/")。 */
+    fun setViewportMode(mode: String): String {
+        val targetMode = mode.trim()
+        if (targetMode != MODE_GAME_1080 && targetMode != MODE_LOGIN_PORTRAIT) {
+            return errorJson("invalid_argument", "Unsupported viewportMode: $targetMode")
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            ensureWebViewOnMain()
+            if (webView == null || !renderAliveFlag) {
+                return errorJson("webview_render_gone", "WebView render process unavailable")
+            }
+            applyViewportModeOnMain(targetMode, loadOfficial = true, targetUrl = OFFICIAL_URL)
+            return okJson()
+        }
+        return executeOnMain(5_000, respectCancel = false) { out ->
+            ensureWebViewOnMain()
+            if (webView == null || !renderAliveFlag) {
+                out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
+                return@executeOnMain
+            }
+            applyViewportModeOnMain(targetMode, loadOfficial = true, targetUrl = OFFICIAL_URL)
+            out.complete(okJson())
+        } ?: errorJson("webview_timeout", "setViewportMode timed out")
+    }
+
+    /** 4. 调用页面 window.m7cloud.probe() 获取完整结构化页面状态。 */
+    @JvmOverloads
+    fun probePage(timeoutMs: Int = 4_000): String {
+        val effectiveTimeout = timeoutMs.coerceAtLeast(500)
+        val callGen = generation.get()
+        return executeOnMain(effectiveTimeout, respectCancel = true) { out ->
+            val view = webView
+            if (view == null || !renderAliveFlag) {
+                out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
+                return@executeOnMain
+            }
+            if (generation.get() != callGen) {
+                out.complete(errorJson("webview_call_cancelled", "Generation changed before probe"))
+                return@executeOnMain
+            }
+            if (!isOfficialCloudHost(view.url)) {
+                out.complete(errorJson("webview_page_not_ready", "Current page is not official cloud host"))
+                return@executeOnMain
+            }
+            val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.probe!=='function'){" +
+                "return {ok:false,code:'webview_bridge_mismatch',message:'window.m7cloud.probe unavailable'};}" +
+                "try{return window.m7cloud.probe()}catch(e){return {ok:false,code:'webview_bridge_mismatch',message:String(e&&e.message?e.message:e)}}})()"
+            view.evaluateJavascript(js) { raw ->
+                val map = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+                if (map == null) {
+                    out.complete(errorJson("webview_bridge_mismatch", "probe() returned non-object"))
+                    return@evaluateJavascript
+                }
+                if (map["ok"] == true) {
+                    bridgeReadyFlag = true
+                    (map["bridgeVersion"] as? String)?.let { bridgeVersionValue = it }
+                }
+                out.complete(Json.encode(map))
+            }
+        } ?: errorJson("webview_timeout", "probePage timed out")
+    }
+
+    /** 5. 在官方页主文档执行同步 JS 表达式。 */
+    @JvmOverloads
+    fun evalScript(expression: String, timeoutMs: Int = 5_000): String {
+        val cleaned = sanitizeEvalExpression(expression)
+        if (cleaned.isEmpty()) {
+            return errorJson("invalid_argument", "evalScript expression is empty")
+        }
+        val effectiveTimeout = timeoutMs.coerceAtLeast(500)
+        val callGen = generation.get()
+        return executeOnMain(effectiveTimeout, respectCancel = true) { out ->
+            val view = webView
+            if (view == null || !renderAliveFlag) {
+                out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
+                return@executeOnMain
+            }
+            if (generation.get() != callGen) {
+                out.complete(errorJson("webview_call_cancelled", "Generation changed before evalScript"))
+                return@executeOnMain
+            }
+            if (!isOfficialCloudHost(view.url)) {
+                out.complete(errorJson("webview_page_not_ready", "evalScript is restricted to official cloud host"))
+                return@executeOnMain
+            }
+            val wrapped = "(()=>{try{var __r=($cleaned);return {ok:true,value:__r===undefined?null:__r}}" +
+                "catch(e){return {ok:false,code:'webview_eval_error',message:String(e&&e.message?e.message:e)}}})()"
+            view.evaluateJavascript(wrapped) { raw ->
+                val map = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+                if (map == null) {
+                    out.complete(errorJson("webview_eval_error", "Failed to parse evalScript response"))
+                } else {
+                    out.complete(Json.encode(map))
+                }
+            }
+        } ?: errorJson("webview_timeout", "evalScript timed out")
+    }
+
+    /** 6. 抓取一帧画面（默认源帧 Canvas RGBA ArrayBuffer 或 JPEG 降级；preferSource=false 时走窗口 PixelCopy）。 */
+    @JvmOverloads
+    fun captureFrame(
+        format: String = "auto",
+        quality: Int = 92,
+        cropLeft: Double = 0.0,
+        cropTop: Double = 0.0,
+        cropWidth: Double = 1.0,
+        cropHeight: Double = 1.0,
+        preferSource: Boolean = true,
+        timeoutMs: Int = 4_000,
+    ): WebFrameResult {
+        val startedNs = SystemClock.elapsedRealtimeNanos()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return WebFrameResult.error("invalid_thread", "captureFrame must not block main thread")
+        }
+        val crop = normalizeCrop(cropLeft, cropTop, cropWidth, cropHeight)
+            ?: return WebFrameResult.error("invalid_argument", "Invalid crop rectangle")
+        val reqFormat = format.trim().lowercase().ifEmpty { "auto" }
+        if (reqFormat !in setOf("auto", "rgba", "jpeg", "webp", "png")) {
+            return WebFrameResult.error("invalid_argument", "Unsupported frame format: $reqFormat")
+        }
+        val clampedQuality = quality.coerceIn(1, 100)
+        val effectiveTimeout = timeoutMs.coerceAtLeast(500)
+
+        if (!preferSource) {
+            return capturePixelCopyFrame(reqFormat, clampedQuality, crop, effectiveTimeout, startedNs)
+        }
+
+        val effectiveFormat: String
+        val useArrayBuffer: Boolean
+        when (reqFormat) {
+            "auto" -> {
+                if (webMessageSupported && arrayBufferSupported) {
+                    effectiveFormat = "rgba"
+                    useArrayBuffer = true
+                } else {
+                    effectiveFormat = "jpeg"
+                    useArrayBuffer = false
+                }
+            }
+            "rgba" -> {
+                if (!(webMessageSupported && arrayBufferSupported)) {
+                    return WebFrameResult.error(
+                        "webview_frame_failed",
+                        "RGBA ArrayBuffer frame transport is not supported by this WebView",
+                    )
+                }
+                effectiveFormat = "rgba"
+                useArrayBuffer = true
+            }
+            else -> {
+                effectiveFormat = reqFormat
+                useArrayBuffer = false
+            }
+        }
+
+        val first = captureSourceFrameOnce(
+            effectiveFormat, clampedQuality, crop, useArrayBuffer, effectiveTimeout, startedNs,
+        )
+        // 方案 §3.4：format=="auto" 且 RGBA ArrayBuffer 通道单次异常时，降级 JPEG q=92 重试一次。
+        if (!first.ok && reqFormat == "auto" && useArrayBuffer && first.errorCode == "webview_frame_failed") {
+            val elapsed = ((SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+            val remaining = effectiveTimeout - elapsed.toInt()
+            if (remaining >= 800 && isCancellationRequested?.invoke() != true && renderAliveFlag) {
+                recordEvent("frame_fallback", "rgba_ab -> jpeg_dataurl: ${first.errorMessage}")
+                return captureSourceFrameOnce(
+                    "jpeg", clampedQuality, crop, false, remaining, SystemClock.elapsedRealtimeNanos(),
+                )
+            }
+        }
+        return first
+    }
+
+    private fun captureSourceFrameOnce(
+        format: String,
+        quality: Int,
+        crop: DoubleArray,
+        useArrayBuffer: Boolean,
+        timeoutMs: Int,
+        startedNs: Long,
+    ): WebFrameResult {
+        val reqId = frameReqSeq.incrementAndGet()
+        val callGen = generation.get()
+        val future = CompletableFuture<WebFrameResult>()
+        frameChannel.register(reqId, startedNs, callGen, future)
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        main.post {
+            if (future.isDone) return@post
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                frameChannel.unregister(reqId)
+                future.complete(WebFrameResult.error("webview_timeout", "captureFrame expired in main queue"))
+                return@post
+            }
+            if (generation.get() != callGen) {
+                frameChannel.unregister(reqId)
+                future.complete(WebFrameResult.error("webview_call_cancelled", "captureFrame cancelled by generation change"))
+                return@post
+            }
+            val view = webView
+            if (view == null || !renderAliveFlag) {
+                frameChannel.unregister(reqId)
+                future.complete(WebFrameResult.error("webview_render_gone", "WebView render process unavailable"))
+                return@post
+            }
+            if (!isOfficialCloudHost(view.url)) {
+                frameChannel.unregister(reqId)
+                future.complete(WebFrameResult.error("webview_page_not_ready", "Current page is not official cloud host"))
+                return@post
+            }
+            val cropJs = "[${crop[0]},${crop[1]},${crop[2]},${crop[3]}]"
+            val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.captureFrame!=='function'){" +
+                "return {ok:false,errorCode:'webview_bridge_mismatch',error:'window.m7cloud.captureFrame unavailable'};}" +
+                "try{return window.m7cloud.captureFrame($reqId,${Json.encode(format)},$quality,$cropJs,$useArrayBuffer)}" +
+                "catch(e){return {ok:false,errorCode:'webview_frame_failed',error:String(e&&e.message?e.message:e)}}})()"
+            view.evaluateJavascript(js) { raw ->
+                if (future.isDone) return@evaluateJavascript
+                val parsed = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+                if (parsed != null) {
+                    frameChannel.completeWithSyncEval(reqId, parsed, SystemClock.elapsedRealtimeNanos())
+                }
+            }
+        }
+        return try {
+            awaitFuture(
+                future = future,
+                timeoutMs = timeoutMs,
+                respectCancel = true,
+                onTimeout = {
+                    val elapsed = ((SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                    WebFrameResult.error("webview_timeout", "captureFrame timed out", elapsed)
+                },
+                onCancelled = {
+                    val elapsed = ((SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                    WebFrameResult.error("webview_call_cancelled", "captureFrame cancelled", elapsed)
+                },
+            )
+        } finally {
+            frameChannel.unregister(reqId)
+        }
+    }
+
+    private fun capturePixelCopyFrame(
+        reqFormat: String,
+        quality: Int,
+        crop: DoubleArray,
+        timeoutMs: Int,
+        startedNs: Long,
+    ): WebFrameResult {
+        val outFormat = if (reqFormat == "auto" || reqFormat == "webp") "jpeg" else reqFormat
+        val future = CompletableFuture<WebFrameResult>()
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        main.post {
+            if (future.isDone || SystemClock.elapsedRealtime() >= deadline) {
+                future.complete(WebFrameResult.error("webview_timeout", "PixelCopy expired before dispatch"))
+                return@post
+            }
+            val view = webView
+            val window = attachedActivity?.get()?.window
+            if (view == null || !renderAliveFlag || window == null || view.width <= 0 || view.height <= 0) {
+                future.complete(WebFrameResult.error("webview_frame_failed", "No visible WebView window for PixelCopy"))
+                return@post
+            }
+            val loc = IntArray(2)
+            view.getLocationInWindow(loc)
+            val webW = view.width
+            val webH = view.height
+            val left = floor(webW * crop[0]).toInt().coerceIn(0, webW - 1)
+            val top = floor(webH * crop[1]).toInt().coerceIn(0, webH - 1)
+            val width = floor(webW * crop[2]).toInt().coerceIn(1, webW - left)
+            val height = floor(webH * crop[3]).toInt().coerceIn(1, webH - top)
+            val rect = Rect(loc[0] + left, loc[1] + top, loc[0] + left + width, loc[1] + top + height)
+            val bitmap = try {
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            } catch (error: Throwable) {
+                future.complete(WebFrameResult.error("webview_frame_failed", "Bitmap allocation failed: ${error.message}"))
+                return@post
+            }
+            try {
+                PixelCopy.request(window, rect, bitmap, { code ->
+                    if (code != PixelCopy.SUCCESS) {
+                        bitmap.recycle()
+                        val elapsed = ((SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                        future.complete(WebFrameResult.error("webview_frame_failed", "PixelCopy failed with code $code", elapsed))
+                        return@request
+                    }
+                    encodeExecutor.execute {
+                        try {
+                            val bytes = when (outFormat) {
+                                "rgba" -> {
+                                    val buffer = ByteBuffer.allocate(bitmap.byteCount)
+                                    bitmap.copyPixelsToBuffer(buffer)
+                                    buffer.array()
+                                }
+                                "png" -> {
+                                    val out = ByteArrayOutputStream()
+                                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) { "PNG encode failed" }
+                                    out.toByteArray()
+                                }
+                                else -> {
+                                    val out = ByteArrayOutputStream()
+                                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) { "JPEG encode failed" }
+                                    out.toByteArray()
+                                }
+                            }
+                            val elapsed = ((SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                            future.complete(
+                                WebFrameResult(
+                                    ok = true,
+                                    bytes = bytes,
+                                    format = outFormat,
+                                    width = width,
+                                    height = height,
+                                    sourceWidth = webW,
+                                    sourceHeight = webH,
+                                    frameSeq = pixelCopySeq.incrementAndGet(),
+                                    elapsedMs = elapsed,
+                                    errorCode = null,
+                                    errorMessage = null,
+                                )
+                            )
+                        } catch (error: Throwable) {
+                            val elapsed = ((SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                            future.complete(WebFrameResult.error("webview_frame_failed", "PixelCopy encode failed: ${error.message}", elapsed))
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                }, main)
+            } catch (error: Throwable) {
+                bitmap.recycle()
+                future.complete(WebFrameResult.error("webview_frame_failed", "PixelCopy request failed: ${error.message}"))
+            }
+        }
+        return awaitFuture(
+            future = future,
+            timeoutMs = timeoutMs,
+            respectCancel = true,
+            onTimeout = {
+                val elapsed = ((SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                WebFrameResult.error("webview_timeout", "PixelCopy timed out", elapsed)
+            },
+            onCancelled = {
+                val elapsed = ((SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                WebFrameResult.error("webview_call_cancelled", "PixelCopy cancelled", elapsed)
+            },
+        )
+    }
+
+    /** 7. 发送键盘输入（native 原生 KeyEvent 或 dom window.m7cloud.key）。 */
+    @JvmOverloads
+    fun sendKey(
+        key: String,
+        action: String = "tap",
+        holdMs: Int = 100,
+        mode: String = "native",
+        timeoutMs: Int = holdMs + 3_000,
+    ): String {
+        val act = action.trim().lowercase()
+        val inputMode = mode.trim().lowercase()
+        if (act !in setOf("tap", "down", "up")) {
+            return errorJson("invalid_argument", "Unsupported key action: $act")
+        }
+        if (inputMode !in setOf("native", "dom")) {
+            return errorJson("invalid_argument", "Unsupported key mode: $inputMode")
+        }
+        val clampedHold = holdMs.coerceIn(30, 2_000)
+        val effectiveTimeout = timeoutMs.coerceAtLeast(if (act == "tap") clampedHold + 1_000 else 1_000)
+        val callGen = generation.get()
+
+        if (inputMode == "native") {
+            val code = keyCodeForName(key)
+                ?: return errorJson("invalid_argument", "Unsupported native key: $key")
+            return executeOnMain(effectiveTimeout, respectCancel = true) { out ->
+                val view = webView
+                if (view == null || !renderAliveFlag) {
+                    out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
+                    return@executeOnMain
+                }
+                if (pausedFlag || generation.get() != callGen) {
+                    out.complete(errorJson("webview_call_cancelled", "Key input cancelled"))
+                    return@executeOnMain
+                }
+                when (act) {
+                    "down" -> {
+                        dispatchNativeKeyOnMain(view, code, down = true)
+                        armNativeKeySafetyReleaseOnMain(code, callGen)
+                        out.complete(keyOkJson("native"))
+                    }
+                    "up" -> {
+                        cancelNativeKeyTimerOnMain(code)
+                        heldNativeKeys.remove(code)
+                        dispatchNativeKeyOnMain(view, code, down = false)
+                        out.complete(keyOkJson("native"))
+                    }
+                    "tap" -> {
+                        dispatchNativeKeyOnMain(view, code, down = true)
+                        armNativeKeySafetyReleaseOnMain(code, callGen)
+                        main.postDelayed({
+                            if (generation.get() != callGen) {
+                                out.complete(errorJson("webview_call_cancelled", "Key tap cancelled during hold"))
+                                return@postDelayed
+                            }
+                            cancelNativeKeyTimerOnMain(code)
+                            if (heldNativeKeys.remove(code)) {
+                                webView?.takeIf { renderAliveFlag }?.let { dispatchNativeKeyOnMain(it, code, down = false) }
+                            }
+                            out.complete(keyOkJson("native"))
+                        }, clampedHold.toLong())
+                    }
+                }
+            } ?: errorJson("webview_timeout", "sendKey timed out")
+        }
+
+        // mode == "dom"
+        return executeOnMain(effectiveTimeout, respectCancel = true) { out ->
+            val view = webView
+            if (view == null || !renderAliveFlag) {
+                out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
+                return@executeOnMain
+            }
+            if (pausedFlag || generation.get() != callGen) {
+                out.complete(errorJson("webview_call_cancelled", "DOM key input cancelled"))
+                return@executeOnMain
+            }
+            if (!isOfficialCloudHost(view.url)) {
+                out.complete(errorJson("webview_page_not_ready", "Current page is not official cloud host"))
+                return@executeOnMain
+            }
+            val keyJson = Json.encode(key)
+            fun dispatchDomKey(down: Boolean, onDone: (Map<*, *>?) -> Unit) {
+                val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.key!=='function'){" +
+                    "return {ok:false,code:'webview_bridge_mismatch',message:'window.m7cloud.key unavailable'};}" +
+                    "try{return window.m7cloud.key($keyJson,$down)}catch(e){return {ok:false,code:'webview_input_unresponsive',message:String(e&&e.message?e.message:e)}}})()"
+                view.evaluateJavascript(js) { raw ->
+                    onDone(runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull())
+                }
+            }
+            when (act) {
+                "down" -> dispatchDomKey(true) { resp ->
+                    if (resp?.get("ok") == true) {
+                        heldDomKeys.add(key)
+                        out.complete(keyOkJson("dom"))
+                    } else {
+                        out.complete(bridgeErrorJson(resp, "webview_input_unresponsive", "DOM key down failed"))
+                    }
+                }
+                "up" -> dispatchDomKey(false) { resp ->
+                    heldDomKeys.remove(key)
+                    if (resp?.get("ok") == true) {
+                        out.complete(keyOkJson("dom"))
+                    } else {
+                        out.complete(bridgeErrorJson(resp, "webview_input_unresponsive", "DOM key up failed"))
+                    }
+                }
+                "tap" -> dispatchDomKey(true) { resp ->
+                    if (resp?.get("ok") != true) {
+                        out.complete(bridgeErrorJson(resp, "webview_input_unresponsive", "DOM key tap down failed"))
+                        return@dispatchDomKey
+                    }
+                    heldDomKeys.add(key)
+                    main.postDelayed({
+                        if (generation.get() != callGen) {
+                            out.complete(errorJson("webview_call_cancelled", "DOM key tap cancelled during hold"))
+                            return@postDelayed
+                        }
+                        heldDomKeys.remove(key)
+                        if (webView == null || !renderAliveFlag) {
+                            out.complete(errorJson("webview_render_gone", "WebView render process gone during key tap"))
+                            return@postDelayed
+                        }
+                        dispatchDomKey(false) { upResp ->
+                            if (upResp?.get("ok") == true) out.complete(keyOkJson("dom"))
+                            else out.complete(bridgeErrorJson(upResp, "webview_input_unresponsive", "DOM key tap up failed"))
+                        }
+                    }, clampedHold.toLong())
+                }
+            }
+        } ?: errorJson("webview_timeout", "sendKey timed out")
+    }
+
+    /** 8. 发送鼠标操作（逻辑坐标 1920×1080；dom 走 window.m7cloud.mouse，touch 走 dispatchTouchEvent）。 */
+    @JvmOverloads
+    fun sendMouse(
+        action: String,
+        x: Double,
+        y: Double,
+        endX: Double = x,
+        endY: Double = y,
+        durationMs: Int = 0,
+        wheelDeltaY: Double = 0.0,
+        mode: String = "dom",
+        timeoutMs: Int = durationMs + 3_000,
+    ): String {
+        val act = action.trim().lowercase()
+        val inputMode = mode.trim().lowercase()
+        if (act !in setOf("click", "down", "up", "move", "drag", "wheel")) {
+            return errorJson("invalid_argument", "Unsupported mouse action: $act")
+        }
+        if (inputMode !in setOf("dom", "touch")) {
+            return errorJson("invalid_argument", "Unsupported mouse mode: $inputMode")
+        }
+        if (act == "wheel") {
+            if (!wheelDeltaY.isFinite()) return errorJson("invalid_argument", "wheelDeltaY must be finite")
+            if (inputMode == "touch") return errorJson("invalid_argument", "touch mode does not support wheel")
+        } else {
+            if (!x.isFinite() || !y.isFinite() || x < 0.0 || x > LOGICAL_WIDTH || y < 0.0 || y > LOGICAL_HEIGHT) {
+                return errorJson("invalid_argument", "Coordinates ($x, $y) outside logical 1920x1080 frame")
+            }
+            if (act == "drag" && (!endX.isFinite() || !endY.isFinite() || endX < 0.0 || endX > LOGICAL_WIDTH || endY < 0.0 || endY > LOGICAL_HEIGHT)) {
+                return errorJson("invalid_argument", "End coordinates ($endX, $endY) outside logical 1920x1080 frame")
+            }
+        }
+
+        val dragDuration = durationMs.coerceIn(100, 2_000)
+        val effectiveTimeout = timeoutMs.coerceAtLeast(if (act == "drag") dragDuration + 1_500 else 1_500)
+        val callGen = generation.get()
+
+        if (inputMode == "touch") {
+            return executeOnMain(effectiveTimeout, respectCancel = true) { out ->
+                val view = webView
+                if (view == null || !renderAliveFlag || view.width <= 0 || view.height <= 0) {
+                    out.complete(errorJson("webview_input_unresponsive", "WebView surface unavailable for touch"))
+                    return@executeOnMain
+                }
+                if (pausedFlag || generation.get() != callGen) {
+                    out.complete(errorJson("webview_call_cancelled", "Touch input cancelled"))
+                    return@executeOnMain
+                }
+                val scaleX = view.width / LOGICAL_WIDTH.toFloat()
+                val scaleY = view.height / LOGICAL_HEIGHT.toFloat()
+                val px = (x * scaleX).toFloat()
+                val py = (y * scaleY).toFloat()
+                val endPx = (endX * scaleX).toFloat()
+                val endPy = (endY * scaleY).toFloat()
+                when (act) {
+                    "move" -> {
+                        dispatchTouchOnMain(view, if (touchHeld) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_HOVER_MOVE, px, py)
+                        out.complete(mouseOkJson("touch"))
+                    }
+                    "down" -> {
+                        dispatchTouchOnMain(view, MotionEvent.ACTION_DOWN, px, py)
+                        out.complete(mouseOkJson("touch"))
+                    }
+                    "up" -> {
+                        dispatchTouchOnMain(view, MotionEvent.ACTION_UP, px, py)
+                        out.complete(mouseOkJson("touch"))
+                    }
+                    "click" -> {
+                        dispatchTouchOnMain(view, MotionEvent.ACTION_DOWN, px, py)
+                        main.postDelayed({
+                            if (generation.get() != callGen) {
+                                out.complete(errorJson("webview_call_cancelled", "Touch click cancelled"))
+                                return@postDelayed
+                            }
+                            webView?.takeIf { renderAliveFlag }?.let { dispatchTouchOnMain(it, MotionEvent.ACTION_UP, px, py) }
+                            out.complete(mouseOkJson("touch"))
+                        }, 70L)
+                    }
+                    "drag" -> {
+                        dispatchTouchOnMain(view, MotionEvent.ACTION_DOWN, px, py)
+                        val steps = 10
+                        for (step in 1..steps) {
+                            val progress = step.toFloat() / steps
+                            val curX = px + (endPx - px) * progress
+                            val curY = py + (endPy - py) * progress
+                            main.postDelayed({
+                                if (generation.get() == callGen) {
+                                    webView?.takeIf { renderAliveFlag }?.let { dispatchTouchOnMain(it, MotionEvent.ACTION_MOVE, curX, curY) }
+                                }
+                            }, (dragDuration * step / steps).toLong())
+                        }
+                        main.postDelayed({
+                            if (generation.get() != callGen) {
+                                out.complete(errorJson("webview_call_cancelled", "Touch drag cancelled"))
+                                return@postDelayed
+                            }
+                            webView?.takeIf { renderAliveFlag }?.let { dispatchTouchOnMain(it, MotionEvent.ACTION_UP, endPx, endPy) }
+                            out.complete(mouseOkJson("touch"))
+                        }, dragDuration + 10L)
+                    }
+                }
+            } ?: errorJson("webview_timeout", "sendMouse(touch) timed out")
+        }
+
+        // mode == "dom"
+        return executeOnMain(effectiveTimeout, respectCancel = true) { out ->
+            val view = webView
+            if (view == null || !renderAliveFlag) {
+                out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
+                return@executeOnMain
+            }
+            if (pausedFlag || generation.get() != callGen) {
+                out.complete(errorJson("webview_call_cancelled", "DOM mouse input cancelled"))
+                return@executeOnMain
+            }
+            if (!isOfficialCloudHost(view.url)) {
+                out.complete(errorJson("webview_page_not_ready", "Current page is not official cloud host"))
+                return@executeOnMain
+            }
+
+            fun evalMouse(argsJs: String, onDone: (Map<*, *>?) -> Unit) {
+                val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.mouse!=='function'){" +
+                    "return {ok:false,code:'webview_bridge_mismatch',message:'window.m7cloud.mouse unavailable'};}" +
+                    "try{return window.m7cloud.mouse($argsJs)}catch(e){return {ok:false,code:'webview_input_unresponsive',message:String(e&&e.message?e.message:e)}}})()"
+                view.evaluateJavascript(js) { raw ->
+                    onDone(runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull())
+                }
+            }
+
+            when (act) {
+                "wheel" -> {
+                    val safeX = if (x.isFinite()) x else LOGICAL_WIDTH / 2.0
+                    val safeY = if (y.isFinite()) y else LOGICAL_HEIGHT / 2.0
+                    evalMouse("'wheel',$safeX,$wheelDeltaY,{x:$safeX,y:$safeY,deltaY:$wheelDeltaY}") { resp ->
+                        if (resp?.get("ok") == true) out.complete(mouseOkJson("dom"))
+                        else out.complete(bridgeErrorJson(resp, "webview_input_unresponsive", "DOM wheel failed"))
+                    }
+                }
+                "drag" -> {
+                    evalMouse("'down',$x,$y") { downResp ->
+                        if (downResp?.get("ok") != true) {
+                            out.complete(bridgeErrorJson(downResp, "webview_input_unresponsive", "DOM drag down failed"))
+                            return@evalMouse
+                        }
+                        val steps = 10
+                        for (step in 1..steps) {
+                            val progress = step.toDouble() / steps
+                            val curX = x + (endX - x) * progress
+                            val curY = y + (endY - y) * progress
+                            main.postDelayed({
+                                if (generation.get() == callGen && webView != null && renderAliveFlag) {
+                                    evalMouse("'move',$curX,$curY") {}
+                                }
+                            }, (dragDuration * step / steps).toLong())
+                        }
+                        main.postDelayed({
+                            if (generation.get() != callGen) {
+                                out.complete(errorJson("webview_call_cancelled", "DOM drag cancelled"))
+                                return@postDelayed
+                            }
+                            if (webView == null || !renderAliveFlag) {
+                                out.complete(errorJson("webview_render_gone", "WebView render process gone during drag"))
+                                return@postDelayed
+                            }
+                            evalMouse("'up',$endX,$endY") { upResp ->
+                                if (upResp?.get("ok") == true) out.complete(mouseOkJson("dom"))
+                                else out.complete(bridgeErrorJson(upResp, "webview_input_unresponsive", "DOM drag up failed"))
+                            }
+                        }, dragDuration + 10L)
+                    }
+                }
+                else -> {
+                    evalMouse("${Json.encode(act)},$x,$y") { resp ->
+                        if (resp?.get("ok") == true) out.complete(mouseOkJson("dom"))
+                        else out.complete(bridgeErrorJson(resp, "webview_input_unresponsive", "DOM mouse $act failed"))
+                    }
+                }
+            }
+        } ?: errorJson("webview_timeout", "sendMouse(dom) timed out")
+    }
+
+    /** 9. 发送视角相对位移（window.m7cloud.relative(dx, dy)）。 */
+    @JvmOverloads
+    fun sendRelativeMove(dx: Double, dy: Double, timeoutMs: Int = 3_000): String {
+        if (!dx.isFinite() || !dy.isFinite() || abs(dx) > 2000.0 || abs(dy) > 2000.0) {
+            return errorJson("invalid_argument", "Relative move ($dx, $dy) must be finite and within [-2000, 2000]")
+        }
+        val effectiveTimeout = timeoutMs.coerceAtLeast(500)
+        val callGen = generation.get()
+        return executeOnMain(effectiveTimeout, respectCancel = true) { out ->
+            val view = webView
+            if (view == null || !renderAliveFlag) {
+                out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
+                return@executeOnMain
+            }
+            if (pausedFlag || generation.get() != callGen) {
+                out.complete(errorJson("webview_call_cancelled", "Relative move cancelled"))
+                return@executeOnMain
+            }
+            if (!isOfficialCloudHost(view.url)) {
+                out.complete(errorJson("webview_page_not_ready", "Current page is not official cloud host"))
+                return@executeOnMain
+            }
+            val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.relative!=='function'){" +
+                "return {ok:false,code:'webview_bridge_mismatch',message:'window.m7cloud.relative unavailable'};}" +
+                "try{return window.m7cloud.relative($dx,$dy)}catch(e){return {ok:false,code:'webview_input_unresponsive',message:String(e&&e.message?e.message:e)}}})()"
+            view.evaluateJavascript(js) { raw ->
+                val resp = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+                if (resp?.get("ok") == true) {
+                    val path = (resp["path"] as? String) ?: (resp["source"] as? String) ?: "dom"
+                    out.complete(Json.encode(linkedMapOf<String, Any?>("ok" to true, "path" to path)))
+                } else {
+                    out.complete(bridgeErrorJson(resp, "webview_input_unresponsive", "Relative move failed"))
+                }
+            }
+        } ?: errorJson("webview_timeout", "sendRelativeMove timed out")
+    }
+
+    /** 10. 立即释放全部原生按键、触摸与 DOM 键鼠状态；永不阻塞在暂停卡点上。 */
+    fun releaseAllInputs(): String {
+        generation.incrementAndGet()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            releaseAllOnMain()
+            return okJson()
+        }
+        val future = CompletableFuture<String>()
+        main.post {
+            runCatching { releaseAllOnMain() }
+                .onSuccess { future.complete(okJson()) }
+                .onFailure { future.complete(errorJson("release_failed", it.message ?: it.javaClass.simpleName)) }
+        }
+        return runCatching { future.get(2_000, TimeUnit.MILLISECONDS) }
+            .getOrElse { errorJson("webview_timeout", "releaseAllInputs timed out") }
+    }
+
+    /** 11. 调用官方页面 stopGame() 并轮询确认串流断开；永不因任务取消而跳过。 */
+    @JvmOverloads
+    fun exitCloudGame(timeoutMs: Int = 8_000): String {
+        val effectiveTimeout = timeoutMs.coerceAtLeast(1_000)
+        val deadline = SystemClock.elapsedRealtime() + effectiveTimeout
+        releaseAllInputs()
+
+        // 未进入游戏（如未登录、大厅、排队前取消或页面尚未加载播放器）时直接确认已断开，避免误触 stopGame 报 cleanup_pending。
+        val preProbe = probePageNoCancel(minOf(effectiveTimeout, 1_500))
+        if (isProbeDisconnected(preProbe)) {
+            recordEvent("exit_already_disconnected", "pre_probe")
+            return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
+        }
+
+        val stopResp = executeOnMain(minOf(effectiveTimeout, 2_500), respectCancel = false) { out ->
+            val view = webView
+            if (view == null || !renderAliveFlag || !isOfficialCloudHost(view.url)) {
+                out.complete(Json.encode(linkedMapOf("ok" to true, "disconnected" to true)))
+                return@executeOnMain
+            }
+            val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.stopGame!=='function'){" +
+                "return {ok:false,code:'webview_bridge_mismatch',message:'window.m7cloud.stopGame unavailable'};}" +
+                "try{return window.m7cloud.stopGame()}catch(e){return {ok:false,code:'webview_bridge_mismatch',message:String(e&&e.message?e.message:e)}}})()"
+            view.evaluateJavascript(js) { raw ->
+                val map = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+                if (map == null) {
+                    out.complete(errorJson("webview_bridge_mismatch", "stopGame() returned non-object"))
+                } else {
+                    out.complete(Json.encode(map))
+                }
+            }
+        } ?: errorJson("webview_timeout", "stopGame call timed out")
+
+        val stopMap = runCatching { Json.decode(stopResp) as? Map<*, *> }.getOrNull()
+        if (stopMap?.get("disconnected") == true && stopMap["ok"] == true) {
+            return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
+        }
+        val stopOk = stopMap?.get("ok") == true
+        val stopCode = (stopMap?.get("code") as? String) ?: (stopMap?.get("errorCode") as? String)
+        if (!stopOk && stopCode == "webview_bridge_mismatch") {
+            forceNavigateBlankOnMain()
+            recordEvent("exit_fallback_blank", "bridge_mismatch")
+            return errorJson("webview_bridge_mismatch", (stopMap?.get("message") as? String) ?: "stopGame unavailable; navigated to about:blank")
+        }
+
+        // 轮询 probe() 至 !connected && !started 且播放器卸载。
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (!renderAliveFlag || webView == null) {
+                return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
+            }
+            val probe = probePageNoCancel(minOf(1_500, (deadline - SystemClock.elapsedRealtime()).toInt().coerceAtLeast(300)))
+            if (isProbeDisconnected(probe)) {
+                recordEvent("exit_confirmed", "disconnected=true")
+                return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
+            }
+            try {
+                Thread.sleep(minOf(250L, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+        }
+        // 超时兜底：强制导航 about:blank 断开 WebRTC 串流，避免白耗免费时长。
+        forceNavigateBlankOnMain()
+        recordEvent("exit_timeout_blank", "forced about:blank")
+        return errorJson("cleanup_pending", "Timed out confirming cloud game disconnect; navigated to about:blank")
+    }
+
+    /** 12. 写入 Android 系统剪贴板并同步尝试页面写入（供兑换码步骤使用）。 */
+    fun setClipboard(text: String): String {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return setClipboardOnMain(text)
+        }
+        return executeOnMain(2_000, respectCancel = false) { out ->
+            out.complete(setClipboardOnMain(text))
+        } ?: errorJson("webview_timeout", "setClipboard timed out")
+    }
+
+    private fun setClipboardOnMain(text: String): String {
+        val copied = runCatching {
+            val cm = appContext.getSystemService(ClipboardManager::class.java)
+            cm.setPrimaryClip(ClipData.newPlainText("m7a", text))
+        }
+        if (copied.isFailure) {
+            return errorJson("clipboard_failed", copied.exceptionOrNull()?.message ?: "Clipboard error")
+        }
+        val view = webView
+        if (view != null && renderAliveFlag && isOfficialCloudHost(view.url)) {
+            val quoted = Json.encode(text)
+            view.evaluateJavascript(
+                "(()=>{try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText($quoted).catch(()=>{})}}catch(_){}})()",
+                null,
+            )
+        }
+        return okJson()
+    }
+
+    /** 13. 强制持久化登录 Cookie。 */
+    fun flushCookies() {
+        runCatching { CookieManager.getInstance().flush() }
+    }
+
+    // ==================== 内部实现（主线程 WebView 管理） ====================
+
+    private fun probePageNoCancel(timeoutMs: Int): String = executeOnMain(timeoutMs, respectCancel = false) { out ->
+        val view = webView
+        if (view == null || !renderAliveFlag) {
+            out.complete(Json.encode(linkedMapOf("ok" to true, "connected" to false, "started" to false)))
+            return@executeOnMain
+        }
+        if (!isOfficialCloudHost(view.url)) {
+            out.complete(Json.encode(linkedMapOf("ok" to true, "connected" to false, "started" to false)))
+            return@executeOnMain
+        }
+        val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.probe!=='function'){" +
+            "if(!document.querySelector('.game-player')){return {ok:true,connected:false,started:false};}" +
+            "return {ok:false};}" +
+            "try{return window.m7cloud.probe()}catch(e){return {ok:false}}})()"
+        view.evaluateJavascript(js) { raw ->
+            val map = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+            out.complete(if (map != null) Json.encode(map) else errorJson("webview_bridge_mismatch", "probe failed"))
+        }
+    } ?: errorJson("webview_timeout", "probe timed out")
+
+    private fun forceNavigateBlankOnMain() {
+        runOnMain {
+            webView?.takeIf { renderAliveFlag }?.loadUrl("about:blank")
+            currentUrl = "about:blank"
+            bridgeReadyFlag = false
+        }
+    }
+
+    private fun ensureWebViewOnMain(): AspectFrameLayout {
+        val existingLayout = hostWrapperLayout
+        if (webView != null && existingLayout != null && renderAliveFlag) {
+            return existingLayout
+        }
+        val wrapperCtx = contextWrapper ?: MutableContextWrapper(appContext).also { contextWrapper = it }
+        val layout = existingLayout ?: AspectFrameLayout(wrapperCtx).apply {
+            setBackgroundColor(Color.BLACK)
+        }.also { hostWrapperLayout = it }
+
+        val overlay = popupLayer ?: FrameLayout(wrapperCtx).apply {
+            setBackgroundColor(0xE6000000.toInt())
+            visibility = View.GONE
+        }.also { popupLayer = it }
+
+        val pkgInfo = readWebViewPackageInfo()
+        cachedChromeMajor = pkgInfo.majorVersion
+        webMessageSupported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) }.getOrDefault(false)
+        arrayBufferSupported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER) }.getOrDefault(false)
+        docStartScriptSupported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)
+
+        val view = WebView(wrapperCtx)
+        WebView.setWebContentsDebuggingEnabled(false)
+        view.setBackgroundColor(Color.BLACK)
+
+        val cookies = CookieManager.getInstance()
+        cookies.setAcceptCookie(true)
+        cookies.setAcceptThirdPartyCookies(view, true)
+
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            userAgentString = uaForViewportMode(viewportModeValue, cachedChromeMajor)
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
+        }
+
+        if (webMessageSupported) {
+            WebViewCompat.addWebMessageListener(
+                view,
+                FRAME_CHANNEL_NAME,
+                setOf(OFFICIAL_ORIGIN),
+            ) { _, message, _, isMainFrame, _ ->
+                if (!isMainFrame) return@addWebMessageListener
+                handleFrameChannelMessage(message)
+            }
+        }
+
+        val script = loadBridgeScript()
+        if (docStartScriptSupported && script != null) {
+            WebViewCompat.addDocumentStartJavaScript(view, script, setOf(OFFICIAL_ORIGIN))
+        }
+
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                if (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    recordEvent("console_error", consoleMessage.message().take(180))
+                }
+                return false
+            }
+
+            override fun onCreateWindow(
+                view: WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                openPopupOnMain(transport, resultMsg)
+                return true
+            }
+        }
+
+        view.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                val nextUrl = url.orEmpty()
+                currentUrl = nextUrl
+                if (!isOfficialCloudHost(nextUrl)) {
+                    bridgeReadyFlag = false
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                if (!url.isNullOrEmpty()) currentUrl = url
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                CookieManager.getInstance().flush()
+                val loadedUrl = url.orEmpty()
+                currentUrl = loadedUrl
+                if (isOfficialCloudHost(loadedUrl)) {
+                    if (forceGameViewport) {
+                        injectGameViewportOnMain(view)
+                    }
+                    if (!docStartScriptSupported) {
+                        loadBridgeScript()?.let { view.evaluateJavascript(it, null) }
+                    }
+                    view.evaluateJavascript(
+                        "(()=>{return window.m7cloud?String(window.m7cloud.version||''):null})()"
+                    ) { raw ->
+                        val ver = runCatching { Json.decode(raw) as? String }.getOrNull()
+                        if (ver != null) {
+                            bridgeReadyFlag = true
+                            bridgeVersionValue = ver.ifEmpty { null }
+                        }
+                    }
+                }
+                recordEvent("page_finished", loadedUrl.substringBefore('?').take(120))
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val targetUrl = request.url?.toString()
+                return when (classifyNavigationUrl(targetUrl)) {
+                    NavigationPolicy.ALLOW_IN_WEBVIEW -> false
+                    NavigationPolicy.OPEN_EXTERNAL_BROWSER -> {
+                        if (request.isForMainFrame) {
+                            openExternalBrowser(request.url)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    NavigationPolicy.BLOCK -> true
+                }
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                handleRenderProcessGoneOnMain(view, detail.didCrash())
+                return true
+            }
+        }
+
+        layout.removeAllViews()
+        layout.addView(view)
+        layout.addView(
+            overlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        webView = view
+        renderAliveFlag = true
+        bridgeReadyFlag = false
+        recordEvent(
+            "webview_created",
+            "mode=$viewportModeValue,msg=$webMessageSupported,ab=$arrayBufferSupported,docStart=$docStartScriptSupported",
+        )
+        return layout
+    }
+
+    private fun handleFrameChannelMessage(message: WebMessageCompat) {
+        val nowNs = SystemClock.elapsedRealtimeNanos()
+        when (message.type) {
+            WebMessageCompat.TYPE_STRING -> {
+                val raw = message.data ?: return
+                frameChannel.onStringMessage(raw, nowNs)
+            }
+            WebMessageCompat.TYPE_ARRAY_BUFFER -> {
+                frameChannel.onArrayBufferMessage(message.arrayBuffer, nowNs)
+            }
+        }
+    }
+
+    private fun applyViewportModeOnMain(mode: String, loadOfficial: Boolean, targetUrl: String) {
+        generation.incrementAndGet()
+        releaseAllOnMain()
+        viewportModeValue = mode
+        forceGameViewport = (mode == MODE_GAME_1080)
+        aspect16x9 = (mode == MODE_GAME_1080)
+        bridgeReadyFlag = false
+        val view = webView ?: return
+        view.settings.userAgentString = uaForViewportMode(mode, cachedChromeMajor)
+        hostWrapperLayout?.requestLayout()
+        CookieManager.getInstance().flush()
+        if (loadOfficial) {
+            // 方案 §7.3 硬性要求：切模式时必须显式 loadUrl("https://sr.mihoyo.com/cloud/")，严禁对 /cloud/m/#/ 直接 reload()。
+            view.loadUrl(targetUrl)
+            currentUrl = targetUrl
+        }
+        recordEvent("viewport_mode", "mode=$mode,reloaded=$loadOfficial")
+    }
+
+    private fun injectGameViewportOnMain(view: WebView) {
+        view.evaluateJavascript(
+            "(()=>{var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');" +
+                "m.name='viewport';(document.head||document.documentElement).appendChild(m);}m.content='width=1920,height=1080';})()",
+            null,
+        )
+    }
+
+    private fun loadBridgeScript(): String? {
+        if (bridgeScriptLoaded) return bridgeScript
+        bridgeScriptLoaded = true
+        bridgeScript = runCatching {
+            appContext.assets.open(BRIDGE_ASSET_PATH).use { stream ->
+                String(readStreamBytesCompat(stream), Charsets.UTF_8)
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "Cannot load $BRIDGE_ASSET_PATH", error)
+            recordEvent("bridge_asset_missing", error.javaClass.simpleName)
+        }.getOrNull()
+        return bridgeScript
+    }
+
+    private fun dispatchNativeKeyOnMain(view: WebView, keyCode: Int, down: Boolean) {
+        if (down) heldNativeKeys.add(keyCode)
+        view.requestFocus()
+        val now = SystemClock.uptimeMillis()
+        view.dispatchKeyEvent(
+            KeyEvent(
+                now, now,
+                if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
+                keyCode, 0, 0, KeyEvent.KEYCODE_UNKNOWN, 0, 0,
+                InputDevice.SOURCE_KEYBOARD,
+            )
+        )
+    }
+
+    private fun armNativeKeySafetyReleaseOnMain(keyCode: Int, expectedGen: Int) {
+        cancelNativeKeyTimerOnMain(keyCode)
+        val timer = Runnable {
+            nativeKeyTimers.remove(keyCode)
+            if (generation.get() == expectedGen && heldNativeKeys.remove(keyCode)) {
+                webView?.takeIf { renderAliveFlag }?.let { dispatchNativeKeyOnMain(it, keyCode, down = false) }
+            }
+        }
+        nativeKeyTimers[keyCode] = timer
+        main.postDelayed(timer, SAFETY_KEY_HOLD_MS)
+    }
+
+    private fun cancelNativeKeyTimerOnMain(keyCode: Int) {
+        nativeKeyTimers.remove(keyCode)?.let(main::removeCallbacks)
+    }
+
+    private fun dispatchTouchOnMain(view: WebView, action: Int, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        if (action == MotionEvent.ACTION_DOWN) {
+            touchDownTime = now
+            touchHeld = true
+        }
+        lastTouchX = x
+        lastTouchY = y
+        val property = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val coords = MotionEvent.PointerCoords().apply {
+            this.x = x
+            this.y = y
+            pressure = if (action == MotionEvent.ACTION_UP) 0f else 1f
+        }
+        val event = MotionEvent.obtain(
+            if (touchDownTime > 0L) touchDownTime else now,
+            now, action, 1,
+            arrayOf(property), arrayOf(coords),
+            0, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
+        view.requestFocus()
+        if (action == MotionEvent.ACTION_HOVER_MOVE) {
+            view.dispatchGenericMotionEvent(event)
+        } else {
+            view.dispatchTouchEvent(event)
+        }
+        event.recycle()
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            touchHeld = false
+        }
+    }
+
+    private fun releaseAllOnMain() {
+        for (timer in nativeKeyTimers.values) main.removeCallbacks(timer)
+        nativeKeyTimers.clear()
+        val view = webView?.takeIf { renderAliveFlag }
+        if (view != null) {
+            for (code in heldNativeKeys.toList()) {
+                dispatchNativeKeyOnMain(view, code, down = false)
+            }
+            if (touchHeld) {
+                dispatchTouchOnMain(view, MotionEvent.ACTION_UP, lastTouchX, lastTouchY)
+            }
+            if (isOfficialCloudHost(view.url)) {
+                view.evaluateJavascript(
+                    "(()=>{try{if(window.m7cloud&&typeof window.m7cloud.releaseAll==='function'){return window.m7cloud.releaseAll()}}catch(_){}})()",
+                    null,
+                )
+            }
+        }
+        heldNativeKeys.clear()
+        heldDomKeys.clear()
+        touchHeld = false
+    }
+
+    private fun openPopupOnMain(transport: WebView.WebViewTransport, resultMsg: Message) {
+        closePopupOnMain()
+        val ctx = contextWrapper ?: MutableContextWrapper(appContext).also { contextWrapper = it }
+        val overlay = popupLayer ?: return
+
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+        }
+        val topBar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xFF222222.toInt())
+        }
+        val label = TextView(ctx).apply {
+            text = "账号安全验证窗口"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(24, 16, 16, 16)
+        }
+        val closeButton = Button(ctx).apply {
+            text = "关闭"
+            setOnClickListener { closePopupOnMain() }
+        }
+        topBar.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topBar.addView(closeButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        box.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val child = WebView(ctx)
+        val cookies = CookieManager.getInstance()
+        cookies.setAcceptCookie(true)
+        cookies.setAcceptThirdPartyCookies(child, true)
+        child.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            userAgentString = uaForViewportMode(viewportModeValue, cachedChromeMajor)
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        child.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val targetUrl = request.url?.toString()
+                return when (classifyNavigationUrl(targetUrl)) {
+                    NavigationPolicy.ALLOW_IN_WEBVIEW -> false
+                    NavigationPolicy.OPEN_EXTERNAL_BROWSER -> {
+                        if (request.isForMainFrame) {
+                            openExternalBrowser(request.url)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    NavigationPolicy.BLOCK -> true
+                }
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                CookieManager.getInstance().flush()
+            }
+        }
+        child.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView) {
+                recordEvent("popup_closed", "by_window_close")
+                closePopupOnMain()
+            }
+        }
+
+        box.addView(child, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        overlay.removeAllViews()
+        overlay.addView(
+            box,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        overlay.visibility = View.VISIBLE
+        popupWebView = child
+        recordEvent("popup_opened", "onCreateWindow")
+        transport.webView = child
+        resultMsg.sendToTarget()
+    }
+
+    private fun closePopupOnMain() {
+        popupWebView?.let { child ->
+            runCatching {
+                child.stopLoading()
+                child.destroy()
+            }
+        }
+        popupWebView = null
+        popupLayer?.let { overlay ->
+            overlay.removeAllViews()
+            overlay.visibility = View.GONE
+        }
+        CookieManager.getInstance().flush()
+    }
+
+    private fun handleRenderProcessGoneOnMain(goneView: WebView, didCrash: Boolean) {
+        renderAliveFlag = false
+        bridgeReadyFlag = false
+        generation.incrementAndGet()
+        frameChannel.failAll("webview_render_gone", "WebView render process exited (didCrash=$didCrash)")
+        for (timer in nativeKeyTimers.values) main.removeCallbacks(timer)
+        nativeKeyTimers.clear()
+        heldNativeKeys.clear()
+        heldDomKeys.clear()
+        touchHeld = false
+        closePopupOnMain()
+        hostWrapperLayout?.removeView(goneView)
+        runCatching { goneView.destroy() }
+        if (webView === goneView) {
+            webView = null
+        }
+        recordEvent("renderer_gone", "didCrash=$didCrash")
+        onRenderProcessGone?.invoke(didCrash)
+    }
+
+    private fun openExternalBrowser(uri: Uri?) {
+        if (uri == null) return
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        val activity = attachedActivity?.get()
+        if (activity != null) {
+            runCatching { activity.startActivity(intent) }
+        } else {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { appContext.startActivity(intent) }
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            main.post(block)
+        }
+    }
+
+    private fun executeOnMain(
+        timeoutMs: Int,
+        respectCancel: Boolean,
+        action: (CompletableFuture<String?>) -> Unit,
+    ): String? {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return errorJson("invalid_thread", "Blocking WebCloudHost call must not run on main thread")
+        }
+        val future = CompletableFuture<String?>()
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        main.post {
+            if (future.isDone) return@post
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                future.complete(errorJson("webview_timeout", "Main thread call expired"))
+                return@post
+            }
+            try {
+                action(future)
+            } catch (error: Throwable) {
+                future.complete(errorJson("webview_error", error.message ?: error.javaClass.simpleName))
+            }
+        }
+        return awaitFuture(
+            future = future,
+            timeoutMs = timeoutMs,
+            respectCancel = respectCancel,
+            onTimeout = { errorJson("webview_timeout", "Host call timed out after ${timeoutMs}ms") },
+            onCancelled = { errorJson("webview_call_cancelled", "Host call cancelled") },
+        )
+    }
+
+    private fun <T> awaitFuture(
+        future: CompletableFuture<T>,
+        timeoutMs: Int,
+        respectCancel: Boolean,
+        onTimeout: () -> T,
+        onCancelled: () -> T,
+    ): T {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (true) {
+            if (respectCancel && isCancellationRequested?.invoke() == true) {
+                future.cancel(false)
+                return onCancelled()
+            }
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0L) {
+                future.cancel(false)
+                return onTimeout()
+            }
+            try {
+                return future.get(minOf(POLL_SLICE_MS, remaining), TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                // 分段短轮询以便及时响应停止请求。
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                future.cancel(false)
+                return onCancelled()
+            } catch (_: Exception) {
+                return onTimeout()
+            }
+        }
+    }
+
+    private inner class AspectFrameLayout(context: Context) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val w = measuredWidth
+            val h = measuredHeight
+            val view = webView
+            if (view != null && view.parent === this && w > 0 && h > 0) {
+                val targetW = if (aspect16x9) minOf(w, (h * 16.0 / 9.0).roundToInt()) else w
+                val targetH = if (aspect16x9) (targetW * 9.0 / 16.0).roundToInt() else h
+                view.measure(
+                    MeasureSpec.makeMeasureSpec(targetW.coerceAtLeast(1), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(targetH.coerceAtLeast(1), MeasureSpec.EXACTLY),
+                )
+            }
+            val overlay = popupLayer
+            if (overlay != null && overlay.parent === this && w > 0 && h > 0) {
+                overlay.measure(
+                    MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+                )
+            }
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            val w = right - left
+            val h = bottom - top
+            val view = webView
+            if (view != null && view.parent === this) {
+                val x = (w - view.measuredWidth) / 2
+                val y = (h - view.measuredHeight) / 2
+                view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
+            }
+            val overlay = popupLayer
+            if (overlay != null && overlay.parent === this) {
+                overlay.layout(0, 0, w, h)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "M7AWebCloud"
+        const val OFFICIAL_URL = "https://sr.mihoyo.com/cloud/"
+        const val OFFICIAL_ORIGIN = "https://sr.mihoyo.com"
+        const val MODE_GAME_1080 = "game_1080"
+        const val MODE_LOGIN_PORTRAIT = "login_portrait"
+        const val DEFAULT_MIN_WEBVIEW_VERSION = 82
+        private const val FRAME_CHANNEL_NAME = "m7frameChannel"
+        private const val BRIDGE_ASSET_PATH = "webcloud/bridge.js"
+        private const val LOGICAL_WIDTH = 1920.0
+        private const val LOGICAL_HEIGHT = 1080.0
+        private const val POLL_SLICE_MS = 150L
+        private const val SAFETY_KEY_HOLD_MS = 5_000L
+        private const val MAX_EVENTS = 500
+
+        private fun okJson(): String = """{"ok":true}"""
+
+        private fun keyOkJson(mode: String): String =
+            Json.encode(linkedMapOf<String, Any?>("ok" to true, "dispatched" to true, "mode" to mode))
+
+        private fun mouseOkJson(mode: String): String =
+            Json.encode(linkedMapOf<String, Any?>("ok" to true, "dispatched" to true, "mode" to mode))
+
+        private fun errorJson(code: String, message: String): String =
+            Json.encode(linkedMapOf<String, Any?>("ok" to false, "code" to code, "message" to message))
+
+        private fun bridgeErrorJson(resp: Map<*, *>?, fallbackCode: String, fallbackMsg: String): String {
+            val code = (resp?.get("code") as? String)?.takeIf { it.isNotBlank() }
+                ?: (resp?.get("errorCode") as? String)?.takeIf { it.isNotBlank() }
+                ?: fallbackCode
+            val msg = (resp?.get("message") as? String)?.takeIf { it.isNotBlank() }
+                ?: (resp?.get("error") as? String)?.takeIf { it.isNotBlank() }
+                ?: fallbackMsg
+            return errorJson(code, msg)
+        }
+    }
+}

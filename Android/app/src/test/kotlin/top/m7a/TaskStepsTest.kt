@@ -92,6 +92,11 @@ class TaskStepsTest {
         assertEquals(listOf(disabled(StepId.REDEMPTION)), plannedSteps(TaskId.REDEEM, TaskConfig(), monday))
         val codes = TaskConfig(redemptionCodes = listOf("ABC123"), rewardEnable = false, redemption = false)
         assertEquals(listOf(pending(StepId.REDEMPTION)), plannedSteps(TaskId.REDEEM, codes, monday))
+        // 网页云游戏第一版不开放独立兑换码任务。
+        val webCloud = codes.copy(runMode = RunMode.WEBVIEW_CLOUD)
+        val webSteps = plannedSteps(TaskId.REDEEM, webCloud, monday)
+        assertEquals(listOf(disabled(StepId.REDEMPTION)), webSteps)
+        assertTrue(webSteps.idle)
     }
 
     @Test

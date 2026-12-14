@@ -68,6 +68,7 @@
     <string name="phase_preparing">正在准备运行环境</string>
     <string name="phase_waiting">等待游戏进入虚拟屏</string>
     <string name="phase_running">正在执行任务</string>
+    <string name="phase_paused">已暂停</string>
     <string name="phase_stopping">正在停止</string>
     <string name="phase_cleaning">正在释放虚拟屏</string>
     <string name="phase_succeeded">任务已完成</string>

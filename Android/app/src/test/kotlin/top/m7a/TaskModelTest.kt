@@ -362,6 +362,27 @@ class TaskModelTest {
     }
 
     @Test
+    fun runModePersistsAndDefaultsToAdbForUpgradeUsers() {
+        assertEquals(RunMode.ADB, TaskConfig().runMode)
+        assertEquals(RunMode.ADB, decodeTaskConfig("""{"fuel": true}""").runMode)
+        assertEquals(RunMode.ADB, decodeTaskConfig("""{"runMode": "UNKNOWN"}""").runMode)
+
+        val webConfig = custom.copy(runMode = RunMode.WEBVIEW_CLOUD)
+        val decoded = decodeTaskConfig(webConfig.encode())
+        assertEquals(webConfig, decoded)
+        assertEquals(RunMode.WEBVIEW_CLOUD, decoded.runMode)
+        assertTrue(decoded.isValid)
+        // toSettings 保持 41 项共享配置键不变。
+        assertEquals(41, decoded.toSettings(catalog).size)
+
+        assertTrue(TaskId.ROUTINE.isSupportedIn(RunMode.WEBVIEW_CLOUD))
+        assertTrue(TaskId.DAILY.isSupportedIn(RunMode.WEBVIEW_CLOUD))
+        assertTrue(TaskId.POWER.isSupportedIn(RunMode.WEBVIEW_CLOUD))
+        assertFalse(TaskId.REDEEM.isSupportedIn(RunMode.WEBVIEW_CLOUD))
+        for (id in TaskId.entries) assertTrue(id.isSupportedIn(RunMode.ADB))
+    }
+
+    @Test
     fun jsonKeepsTextAndNumbersIntact() {
         val value = mapOf(
             "text" to "引号\"、反斜杠\\、换行\n、制表\t、控制\u0001",

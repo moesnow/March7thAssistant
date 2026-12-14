@@ -3,9 +3,13 @@ package top.m7a
 import android.Manifest
 import android.app.ActivityManager
 import android.app.Application
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -28,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +90,14 @@ class MainActivity : ComponentActivity() {
     private var preparingShizukuInstall = false
     private var packingFeedback by mutableStateOf(false)
     private var feedbackWithFrames = true
+    private var screenOffRegistered = false
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && !demoMode) {
+                controller.onScreenOff()
+            }
+        }
+    }
 
     private val notificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshNotifications()
@@ -99,6 +112,15 @@ class MainActivity : ComponentActivity() {
         telemetryEnabled = usage.enabled
         val demo = demoFrom(intent)
         demoMode = demo != null
+        if (!demoMode) {
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenOffRegistered = true
+        }
         demoHonorPrompt = demo?.state?.honorSmartResolutionPrompt == true
         demoOplusPrompt = demo?.state?.oplusPermissionMonitoringPrompt == true
         demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
@@ -200,11 +222,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         if (!isChangingConfigurations) {
-            if (!demoMode) controller.appVisibilityChanged(false)
+            if (!demoMode) {
+                controller.appVisibilityChanged(false)
+                controller.onActivityBackgrounded()
+            }
             appearance.visible = false
             appearance.finishIntro()
         }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (screenOffRegistered) {
+            runCatching { unregisterReceiver(screenOffReceiver) }
+            screenOffRegistered = false
+        }
+        if (!demoMode) {
+            controller.onActivityDestroyed(this, isChangingConfigurations, isFinishing)
+        }
+        super.onDestroy()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -230,6 +266,10 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         usage.appOpened()
         controller.foregroundChanged(resumed = true)
+        if (!demoMode) {
+            val locked = runCatching { getSystemService(KeyguardManager::class.java).isKeyguardLocked }.getOrDefault(false)
+            controller.onActivityForegroundResumed(locked)
+        }
         controller.refreshPermission()
         controller.recover()
         refreshNotifications()

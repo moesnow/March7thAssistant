@@ -30,8 +30,10 @@ fun plannedSteps(task: TaskId, config: TaskConfig, today: Int): List<StepResult>
         TaskId.DAILY -> listOf(step(StepId.DAILY, daily))
         // 单独运行清体力不受「启用清体力」影响。
         TaskId.POWER -> listOf(step(StepId.POWER, true))
-        // 和电脑版工具箱一样只看填写的兑换码，不受领取奖励的开关影响。
-        TaskId.REDEEM -> listOf(step(StepId.REDEMPTION, config.redemptionCodes.isNotEmpty()))
+        // 和电脑版工具箱一样只看填写的兑换码，不受领取奖励的开关影响；网页云游戏第一版不开放此任务。
+        TaskId.REDEEM -> listOf(
+            step(StepId.REDEMPTION, config.runMode != RunMode.WEBVIEW_CLOUD && config.redemptionCodes.isNotEmpty()),
+        )
     }
 }
 

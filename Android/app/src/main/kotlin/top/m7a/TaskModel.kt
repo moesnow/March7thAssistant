@@ -3,6 +3,25 @@ package top.m7a
 /** 与 Windows 的入口一一对应：日常、每日实训、清体力和兑换码。 */
 enum class TaskId { ROUTINE, DAILY, POWER, REDEEM }
 
+/** 运行方式：ADB（现有 Shizuku/Root 虚拟屏触屏）或 WEBVIEW_CLOUD（内置系统 WebView 跑 PC 版云·星穹铁道）。 */
+enum class RunMode { ADB, WEBVIEW_CLOUD }
+
+/** 系统 WebView 兼容性预检状态。 */
+enum class WebViewCheckStatus { UNCHECKED, CHECKING, READY, VERSION_TOO_LOW, UNSUPPORTED, INDETERMINATE }
+
+/** 官方云游戏网页登录态。 */
+enum class WebLoginState { UNKNOWN, LOGGED_OUT, LOGGING_IN, LOGGED_IN }
+
+/** 网页云游戏任务暂停原因。 */
+enum class PauseReason { NONE, BACKGROUNDED, SCREEN_LOCKED, USER_REQUESTED }
+
+/** 网页云游戏第一版支持的任务集合。 */
+val WEBVIEW_CLOUD_TASKS: Set<TaskId> = setOf(TaskId.ROUTINE, TaskId.DAILY, TaskId.POWER)
+
+/** 指定运行方式下是否开放该任务。 */
+fun TaskId.isSupportedIn(runMode: RunMode): Boolean =
+    runMode != RunMode.WEBVIEW_CLOUD || this in WEBVIEW_CLOUD_TASKS
+
 /**
  * typeName 对应共享配置的副本类型，声明顺序与 Windows 的副本清单相同。
  * cost 是每次挑战的开拓力，maxBatch 是一次连续挑战的上限，都取自 tasks/power/policy.py。
@@ -126,10 +145,12 @@ data class TaskConfig(
     val message: Boolean = false,
     val dailyEnable: Boolean = true,
     val synthesis: Boolean = true,
+    /** 运行方式：升级老用户默认保留 ADB，网页版为 WEBVIEW_CLOUD。 */
+    val runMode: RunMode = RunMode.ADB,
 ) {
-    /** 是否都在 Windows 设置页允许的范围内。 */
+    /** 是否都在 Windows 设置页允许的范围内。网页版不依赖本地游戏客户端。 */
     val isValid: Boolean
-        get() = gameClient.available &&
+        get() = (runMode == RunMode.WEBVIEW_CLOUD || gameClient.available) &&
             cloudQueueMinutes in 1..MAX_QUEUE_MINUTES &&
             powerPlan.size <= MAX_PLAN_ITEMS &&
             powerPlan.all { it.count in 1..MAX_PLAN_COUNT && it.name.isNotBlank() } &&
@@ -331,6 +352,7 @@ fun TaskConfig.encode(): String = Json.encode(
         "message" to message,
         "dailyEnable" to dailyEnable,
         "synthesis" to synthesis,
+        "runMode" to runMode.name,
     )
 )
 
@@ -418,5 +440,6 @@ fun decodeTaskConfig(text: String?): TaskConfig {
         message = flag("message", default.message),
         dailyEnable = flag("dailyEnable", default.dailyEnable),
         synthesis = flag("synthesis", default.synthesis),
+        runMode = RunMode.entries.firstOrNull { it.name == root["runMode"] } ?: default.runMode,
     )
 }
