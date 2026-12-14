@@ -1343,6 +1343,10 @@ msgid "取消"
 msgstr "Cancel"
 
 #: app/tools_interface.py:248
+msgid "触屏工具已启动，但命令复制失败"
+msgstr "Touch tool started, but the command couldn’t be copied"
+
+#: app/tools_interface.py:251
 msgid "已将命令复制到剪贴板"
 msgstr "Command copied to clipboard"
 
@@ -3103,6 +3107,10 @@ msgstr ""
 msgid "脚本或可执行文件 (*.exe *.bat *.cmd *.ps1)"
 msgstr "Script or executable files (*.exe *.bat *.cmd *.ps1)"
 
+#: tasks/tool/__init__.py:124
+msgid "无法打开截图窗口，请重试"
+msgstr "Couldn’t open the capture window. Please try again."
+
 #: tasks/tool/__init__.py:132
 msgid "截图失败(╥╯﹏╰╥)"
 msgstr "Screenshot Failed (╥╯﹏╰╥)"
@@ -4762,9 +4770,9 @@ msgstr "The target screen cannot be navigated to"
 msgid "截图窗口已打开，请框选后保存为流程素材"
 msgstr "Capture window opened. Select an area and save it as a workflow asset"
 
-#: app/workflow_interface.py:1280
-msgid "已打开截图工具"
-msgstr "Capture tool opened"
+#: app/workflow_interface.py:1282
+msgid "截图窗口打开后，请框选并保存为流程素材"
+msgstr "When the capture window opens, select an area and save it as a workflow asset."
 
 #: tasks/tool/screenshot.py:238
 msgid "⭐保存为流程图像模板⭐"

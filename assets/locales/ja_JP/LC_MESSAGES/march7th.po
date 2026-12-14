@@ -1297,6 +1297,10 @@ msgid "取消"
 msgstr "キャンセル"
 
 #: app/tools_interface.py:248
+msgid "触屏工具已启动，但命令复制失败"
+msgstr "タッチ操作ツールは起動しましたが、コマンドのコピーに失敗しました"
+
+#: app/tools_interface.py:251
 msgid "已将命令复制到剪贴板"
 msgstr "コマンドをクリップボードにコピーしました"
 
@@ -3056,6 +3060,10 @@ msgstr "有効にすると動作が速くなる可能性があります。エラ
 msgid "脚本或可执行文件 (*.exe *.bat *.cmd *.ps1)"
 msgstr "スクリプトまたは実行ファイル (*.exe *.bat *.cmd *.ps1)"
 
+#: tasks/tool/__init__.py:124
+msgid "无法打开截图窗口，请重试"
+msgstr "キャプチャ画面を開けませんでした。もう一度お試しください。"
+
 #: tasks/tool/__init__.py:132
 msgid "截图失败(╥╯﹏╰╥)"
 msgstr "スクリーンショット失敗 (╥╯﹏╰╥)"
@@ -4675,9 +4683,9 @@ msgstr "対象画面へ切り替えできません"
 msgid "截图窗口已打开，请框选后保存为流程素材"
 msgstr "キャプチャ画面を開きました。範囲を選択してフロー素材として保存してください"
 
-#: app/workflow_interface.py:1280
-msgid "已打开截图工具"
-msgstr "キャプチャツールを開きました"
+#: app/workflow_interface.py:1282
+msgid "截图窗口打开后，请框选并保存为流程素材"
+msgstr "キャプチャ画面が開いたら、範囲を選択してフローの素材として保存してください"
 
 #: tasks/tool/screenshot.py:238
 msgid "⭐保存为流程图像模板⭐"

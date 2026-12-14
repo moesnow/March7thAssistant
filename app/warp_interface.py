@@ -10,8 +10,9 @@ from qfluentwidgets import (Action, DropDownPushButton, FluentIcon as FIF, Indet
 from app.common.design_tokens import PAGE_MARGIN
 from app.common.icon import UiIcon
 from app.common.mascot import Mascot
+from app.common.notice import NoticeEvent
 from app.components.mascot_dialog import add_mascot
-from app.components.notice_bar import InfoBar
+from app.components.notice_bar import InfoBar, show_notice
 from app.content.gacha_dialogs import clear_dialog, export_dialog, import_dialog
 from app.content.gacha_update import GachaUpdater
 from app.gacha import style
@@ -355,7 +356,8 @@ class WarpInterface(QWidget):
         try:
             self.updater.copy_link()
         except Exception as exc:
-            self._info("warning", tr("复制失败"), str(exc))
+            show_notice(NoticeEvent.FAILED.level, str(exc), title=tr("复制失败"),
+                        duration=4000, position=InfoBarPosition.TOP, parent=self)
             return
         self._info("success", tr("已复制抽卡链接"), tr("链接里有临时登录凭据，只发给你信任的工具"))
 
