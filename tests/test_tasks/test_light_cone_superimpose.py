@@ -6,9 +6,6 @@ import pytest
 from tasks.daily import synthesis
 
 
-pytestmark = pytest.mark.skip(reason="3星光锥自动叠加缺乏维护，已禁用")
-
-
 CONE = ((200, 300), (240, 340))
 AUTO_PLACE = ((1320, 930), (1420, 970))
 APPLY = ((1630, 930), (1730, 970))
@@ -86,3 +83,39 @@ def test_sorting_or_scrolling_failure_still_returns_failure(bag):
     bag.auto.click_element.return_value = False
     assert synthesis.Synthesis.lc3star_superimpose() is False
     bag.scroll.assert_not_called()
+
+
+def test_repeated_non_superimposable_cone_stops_after_no_progress_limit(bag):
+    def find(path, kind, *args, **kwargs):
+        name = path.rsplit("/", 1)[-1]
+        if kind == "image_with_multiple_targets":
+            return [CONE] if name == "one.png" else []
+        if name == "three_rarity.png":
+            return CONE
+        return None
+
+    bag.auto.find_element.side_effect = find
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    assert bag.scroll.call_count == synthesis.Synthesis.LC3_MAX_NO_PROGRESS_ROUNDS
+
+
+def test_ocr_fallback_completes_superimpose_when_image_templates_miss(bag):
+    candidates = iter([[CONE]])
+
+    def find(path, kind, *args, **kwargs):
+        if kind == "image_with_multiple_targets":
+            return next(candidates, []) if path.endswith("four.png") else []
+        if kind == "image" and path.endswith("three_rarity.png"):
+            return CONE
+        if kind == "text":
+            return {
+                "自动置入": AUTO_PLACE,
+                "叠影": APPLY,
+                "点击空白处关闭": RECEIPT,
+            }.get(path)
+        return None
+
+    bag.auto.find_element.side_effect = find
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    messages = [entry.args[0] for entry in bag.log.info.call_args_list]
+    assert "3星光锥叠加完成，继续查找" in messages

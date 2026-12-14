@@ -171,14 +171,24 @@ class Synthesis:
             log.error(f"使用消耗品失败: {e}")
         return False
 
+    LC3_MAX_SCAN_ROUNDS = 40
+    LC3_MAX_NO_PROGRESS_ROUNDS = 5
+
+    @staticmethod
+    def _click_lc3_control(image_path, text_fallback, threshold=0.9, crop=(0, 0, 1, 1)):
+        if auto.click_element(image_path, "image", threshold, crop=crop):
+            return True
+        if text_fallback:
+            return bool(auto.click_element(text_fallback, "text", crop=crop, include=True))
+        return False
+
     @staticmethod
     def lc3star_superimpose():
-        log.info("3星光锥自动叠加缺乏维护，已禁用，跳过执行")
-        return
-
+        entered_bag = False
         try:
             log.hr("准备3星光锥自动叠加", 2)
             screen.change_to("bag_lc")
+            entered_bag = True
             log.info("点击排序按钮")
             if auto.click_element(
                 "./assets/images/share/synthesis/filter.png",
@@ -188,8 +198,8 @@ class Synthesis:
             ):
                 time.sleep(1)
                 log.info("按稀有度排序")
-                if auto.click_element(
-                    "./assets/images/zh_CN/lc/rarity.png", "image", 0.9
+                if Synthesis._click_lc3_control(
+                    "./assets/images/zh_CN/lc/rarity.png", "稀有度", 0.9
                 ):
                     log.info("升序排序光锥")
                     descending = auto.find_element(
@@ -201,14 +211,19 @@ class Synthesis:
                         raise RuntimeError("无法切换光锥排序顺序")
                     log.hr("开始叠加3星光锥")
                     not_find_times = 0
-                    while not_find_times < 5:
+                    no_progress_rounds = 0
+                    scan_rounds = 0
+                    while not_find_times < 5 and scan_rounds < Synthesis.LC3_MAX_SCAN_ROUNDS:
+                        scan_rounds += 1
                         target_id = ["four", "three", "two", "one"]
                         find_target = False
+                        progressed = False
                         for tid in target_id:
                             targets = auto.find_element(
                                 f"./assets/images/share/lc/{tid}.png",
                                 "image_with_multiple_targets",
                                 0.82,
+                                crop=(110 / 1920, 120 / 1080, 1160 / 1920, 800 / 1080),
                             )
                             t = None
                             for tgt in targets:
@@ -224,20 +239,20 @@ class Synthesis:
                                 )
 
                                 image_detail_three = auto.find_element(
-                                    f"./assets/images/share/lc/three_rarity.png",
+                                    "./assets/images/share/lc/three_rarity.png",
                                     "image",
                                     threshold=0.85,
                                     crop=crop_box,
                                 )
                                 image_detail_four = auto.find_element(
-                                    f"./assets/images/share/lc/four_rarity.png",
+                                    "./assets/images/share/lc/four_rarity.png",
                                     "image",
                                     threshold=0.85,
                                     crop=crop_box,
                                 )
 
                                 image_detail_five = auto.find_element(
-                                    f"./assets/images/share/lc/five_rarity.png",
+                                    "./assets/images/share/lc/five_rarity.png",
                                     "image",
                                     threshold=0.86,
                                     crop=crop_box,
@@ -257,46 +272,66 @@ class Synthesis:
                                 log.info(f"找到3星光锥位置: {t}")
                                 if Synthesis._superimpose_selected_light_cone():
                                     log.info("3星光锥叠加完成，继续查找")
+                                    progressed = True
+                                    no_progress_rounds = 0
                                     break
                                 log.info("本光锥未出现叠加结果，继续查找")
+                                no_progress_rounds += 1
                                 if not drag_list(auto, (1280 / 1920, 810 / 1080), (1280 / 1920, 650 / 1080),
                                                  crop=(140 / 1920, 150 / 1080, 1110 / 1920, 760 / 1080), duration=1.0):
                                     return False
+                                if no_progress_rounds >= Synthesis.LC3_MAX_NO_PROGRESS_ROUNDS:
+                                    log.info("连续多次未发现可叠加的3星光锥，结束扫描")
+                                    return True
 
                         if not find_target:
                             if not drag_list(auto, (1280 / 1920, 810 / 1080), (1280 / 1920, 410 / 1080),
                                              crop=(140 / 1920, 150 / 1080, 1110 / 1920, 760 / 1080), duration=1.0):
                                 return False
                             not_find_times += 1
+                        elif progressed:
+                            not_find_times = 0
                         else:
                             not_find_times = 0
 
                     return True
         except Exception as e:
             log.error(f"3星光锥自动叠加失败: {e}")
+        finally:
+            if entered_bag:
+                try:
+                    screen.change_to("main")
+                except Exception as cleanup_error:
+                    log.debug(f"3星光锥叠加后返回主界面失败: {cleanup_error}")
         return False
 
     @staticmethod
     def _superimpose_selected_light_cone():
-        if not auto.click_element("./assets/images/zh_CN/lc/detail.png", "image", 0.9):
+        if not Synthesis._click_lc3_control("./assets/images/zh_CN/lc/detail.png", "详情", 0.9):
             raise RuntimeError("无法打开三星光锥详情")
         time.sleep(3)
-        if not auto.click_element("./assets/images/share/lc/superimpose.png", "image", 0.9):
+        if not Synthesis._click_lc3_control("./assets/images/share/lc/superimpose.png", "叠影", 0.9):
             raise RuntimeError("无法打开三星光锥叠影页")
         time.sleep(2)
 
         result = False
         auto_place = auto.find_element("./assets/images/zh_CN/lc/auto_superimpose.png", "image", 0.9)
+        if not auto_place:
+            auto_place = auto.find_element("自动置入", "text", include=True)
         if auto_place:
             if not auto.click_element_with_pos(auto_place):
                 raise RuntimeError("无法点击自动置入")
             time.sleep(2)
             apply = auto.find_element("./assets/images/zh_CN/lc/superimpose.png", "image", 0.9)
+            if not apply:
+                apply = auto.find_element("叠影", "text", crop=(1450 / 1920, 880 / 1080, 420 / 1920, 140 / 1080), include=True)
             if apply:
                 if not auto.click_element_with_pos(apply):
                     raise RuntimeError("无法点击叠影")
                 time.sleep(2)
                 receipt = auto.find_element("./assets/images/zh_CN/lc/close.png", "image", 0.9)
+                if not receipt:
+                    receipt = auto.find_element("点击空白处关闭", "text", include=True)
                 if receipt:
                     if not auto.click_element_with_pos(receipt):
                         raise RuntimeError("三星光锥叠加完成后无法关闭结果")

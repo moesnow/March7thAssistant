@@ -5,8 +5,7 @@ from pathlib import Path
 from module.localization import tr
 from . import plan
 
-# 已停用的三星光锥叠加不在列表里显示，保存时按默认位置排回末日幻影后面。
-HIDDEN = ("lc3",)
+HIDDEN = ()
 
 
 @contextmanager
