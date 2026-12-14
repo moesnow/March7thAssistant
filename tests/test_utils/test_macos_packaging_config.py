@@ -1,0 +1,672 @@
+# coding:utf-8
+"""macOS PyInstaller 打包配置、资源裁剪、Mach-O 校验与 CI/发版工作流测试。"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+from ruamel.yaml import YAML
+
+from tools.macos import build_macos, verify_macos_bundle
+
+REPO = Path(__file__).resolve().parents[2]
+MACOS_SPEC = REPO / "tools" / "macos" / "March7th Assistant.spec"
+STAGE_ADB_SH = REPO / ".github" / "scripts" / "stage-adb-service.sh"
+MACOS_WORKFLOW = REPO / ".github" / "workflows" / "15.macos.yml"
+RELEASE_WORKFLOW = REPO / ".github" / "workflows" / "1.build_release.yml"
+
+
+def _load_yaml(path: Path) -> dict:
+    yaml = YAML(typ="safe")
+    return yaml.load(path.read_text(encoding="utf-8"))
+
+
+def _normalize_needs(value) -> set[str]:
+    if value is None:
+        return set()
+    if isinstance(value, str):
+        return {value}
+    return set(value)
+
+
+def _legacy_pick(asset_names: list[str], full: bool) -> str | None:
+    """复现旧版桌面端按 browser_download_url 是否含 'full' 选取首个附件的行为。"""
+    for name in asset_names:
+        url = f"https://github.com/moesnow/March7thAssistant/releases/download/v2026.12.12/{name}"
+        if ("full" in url) == full:
+            return name
+    return None
+
+
+# ---------- 1. 版本解析与 Info.plist ----------
+
+@pytest.mark.parametrize(
+    "raw, expected_short, expected_bundle",
+    [
+        ("v2026.12.12", "2026.12.12", "2026.12.12"),
+        ("v2026.12.12-beta.1", "2026.12.12", "2026.12.12-beta.1"),
+        ("v2026.12.12-alpha.2", "2026.12.12", "2026.12.12-alpha.2"),
+        ("v2026.12.12-rc.3", "2026.12.12", "2026.12.12-rc.3"),
+        ("2026.12.12", "2026.12.12", "2026.12.12"),
+        ("  V2026.12.12-beta.4\n", "2026.12.12", "2026.12.12-beta.4"),
+        ("v2026.12.12+build.9", "2026.12.12", "2026.12.12+build.9"),
+    ],
+)
+def test_parse_bundle_versions_valid(raw: str, expected_short: str, expected_bundle: str):
+    assert build_macos.parse_bundle_versions(raw) == (expected_short, expected_bundle)
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "v", "beta.1", "vbeta", "dev-snapshot"])
+def test_parse_bundle_versions_invalid(raw: str):
+    with pytest.raises(ValueError):
+        build_macos.parse_bundle_versions(raw)
+
+
+def test_build_info_plist_contract():
+    plist = build_macos.build_info_plist("v2026.12.12-beta.1")
+    assert plist["CFBundleName"] == "March7th Assistant"
+    assert plist["CFBundleDisplayName"] == "March7th Assistant"
+    assert plist["CFBundleIdentifier"] == "top.m7a.March7thAssistant"
+    assert plist["CFBundleExecutable"] == "March7th Assistant"
+    assert plist["CFBundleIconFile"] == "March7th.icns"
+    assert plist["CFBundleShortVersionString"] == "2026.12.12"
+    assert plist["CFBundleVersion"] == "2026.12.12-beta.1"
+    assert plist["LSMinimumSystemVersion"] == "15.0"
+    assert plist["NSHighResolutionCapable"] is True
+    assert "LSBackgroundOnly" not in plist
+
+
+def test_repo_version_txt_parses_cleanly():
+    raw = build_macos.read_repo_version(REPO)
+    short, bundle = build_macos.parse_bundle_versions(raw)
+    assert re.fullmatch(r"\d+(?:\.\d+)+", short)
+    assert bundle.startswith(short)
+
+
+# ---------- 2. PyInstaller Spec 语法、裁剪规则与 TOC 断言 ----------
+
+@pytest.mark.parametrize(
+    "dest",
+    [
+        "rapidocr/models/ch_PP-OCRv4_det_infer.onnx",
+        "rapidocr/models/ch_PP-OCRv4_rec_infer.onnx",
+        "selenium/webdriver/common/windows/selenium-manager.exe",
+        "selenium/webdriver/common/linux/selenium-manager",
+        "opencc/clib/bin/opencc",
+        "opencc/clib/lib/libopencc.a",
+        "opencc/clib/include/opencc/opencc.h",
+        "openvino/libs/libopenvino_tensorflow_frontend.2620.dylib",
+        "openvino/libs/libopenvino_tensorflow_lite_frontend.2620.dylib",
+        "openvino/libs/libopenvino_pytorch_frontend.2620.dylib",
+        "openvino/libs/libopenvino_paddle_frontend.2620.dylib",
+        "openvino/libs/libopenvino_jax_frontend.2620.dylib",
+        "openvino/libs/libopenvino_ir_frontend.2620.dylib",
+        "openvino/libs/libopenvino_auto_plugin.so",
+        "openvino/libs/libopenvino_auto_batch_plugin.so",
+        "openvino/libs/libopenvino_hetero_plugin.so",
+        "openvino/libs/tbb.pc",
+        "openvino/cmake/OpenVINOConfig.cmake",
+        "openvino/include/openvino/core/core.hpp",
+        "PySide6/Qt/lib/QtWebEngineCore.framework/Versions/A/QtWebEngineCore",
+        "PySide6/Qt/lib/QtPdf.framework/Versions/A/QtPdf",
+        "PySide6/Qt/plugins/sqldrivers/libqsqlodbc.dylib",
+        "PySide6/Qt/plugins/imageformats/libqpdf.dylib",
+        "PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.dylib",
+        "QtQuick",
+        "QtQml",
+        "QtPdf",
+        "openvino/libs/libhwloc.dylib",
+        "openvino/libs/libtbbbind_2_5.3.dylib",
+        "some_pkg/foo.lib",
+        "some_pkg/bar.dll",
+        "assets/.DS_Store",
+    ],
+)
+def test_spec_entry_exclusions(dest: str):
+    assert build_macos.is_excluded_spec_entry(dest) is True
+
+
+@pytest.mark.parametrize(
+    "dest",
+    [
+        # OpenCV macOS cv2.abi3.so 硬链接 ffmpeg 与 libavif，严禁裁剪
+        "cv2/.dylibs/libavcodec.61.19.101.dylib",
+        "cv2/.dylibs/libavformat.61.7.100.dylib",
+        "cv2/.dylibs/libswscale.8.3.100.dylib",
+        "cv2/.dylibs/libavutil.59.39.100.dylib",
+        "cv2/.dylibs/libavif.16.3.0.dylib",
+        "PIL/.dylibs/libavif.16.4.2.dylib",
+        # OpenVINO arm64 核心插件与库
+        "openvino/libs/libopenvino_arm_cpu_plugin.so",
+        "openvino/libs/libopenvino_onnx_frontend.2620.dylib",
+        "openvino/libs/libopenvino.2620.dylib",
+        "openvino/libs/libtbb.12.dylib",
+        # RapidOCR MOBILE 模型与词典
+        "rapidocr/models/ch_PP-OCRv4_det_mobile.onnx",
+        "rapidocr/models/ch_PP-OCRv4_rec_mobile.onnx",
+        "rapidocr/models/ppocr_keys_v1.txt",
+        "rapidocr/config.yaml",
+        "rapidocr/default_models.yaml",
+        # OpenCC 运行时词库与扩展
+        "opencc/clib/share/opencc/t2s.json",
+        "opencc/clib/share/opencc/STPhrases.ocd2",
+        "opencc/clib/opencc_clib.cpython-314-darwin.so",
+        # Selenium macOS manager
+        "selenium/webdriver/common/macos/selenium-manager",
+        # 必需 Qt 框架
+        "PySide6/Qt/lib/QtCore.framework/Versions/A/QtCore",
+        "PySide6/Qt/lib/QtGui.framework/Versions/A/QtGui",
+        "PySide6/Qt/lib/QtWidgets.framework/Versions/A/QtWidgets",
+        "PySide6/Qt/lib/QtSvg.framework/Versions/A/QtSvg",
+        "PySide6/Qt/lib/QtDBus.framework/Versions/A/QtDBus",
+    ],
+)
+def test_spec_entry_retentions(dest: str):
+    assert build_macos.is_excluded_spec_entry(dest) is False
+
+
+def _minimal_valid_toc():
+    binaries = [
+        ("openvino/libs/libopenvino_arm_cpu_plugin.so", "/fake/libopenvino_arm_cpu_plugin.so", "BINARY"),
+        ("openvino/libs/libopenvino_onnx_frontend.2620.dylib", "/fake/libopenvino_onnx_frontend.2620.dylib", "BINARY"),
+        ("openvino/libs/libopenvino.2620.dylib", "/fake/libopenvino.2620.dylib", "BINARY"),
+        ("openvino/libs/libtbb.12.dylib", "/fake/libtbb.12.dylib", "BINARY"),
+        ("selenium/webdriver/common/macos/selenium-manager", "/fake/selenium-manager", "BINARY"),
+    ]
+    datas = [
+        ("rapidocr/models/ch_PP-OCRv4_det_mobile.onnx", "/fake/det.onnx", "DATA"),
+        ("rapidocr/models/ch_PP-OCRv4_rec_mobile.onnx", "/fake/rec.onnx", "DATA"),
+        ("rapidocr/models/ppocr_keys_v1.txt", "/fake/keys.txt", "DATA"),
+        ("opencc/clib/share/opencc/t2s.json", "/fake/t2s.json", "DATA"),
+        ("opencc/clib/share/opencc/TSCharacters.ocd2", "/fake/TSCharacters.ocd2", "DATA"),
+    ]
+    return binaries, datas
+
+
+def test_validate_spec_toc_accepts_valid_and_rejects_regressions():
+    binaries, datas = _minimal_valid_toc()
+    build_macos.validate_spec_toc(binaries, datas)
+
+    # 缺失 OpenVINO arm64 插件必须失败
+    without_plugin = [b for b in binaries if "arm_cpu_plugin" not in b[0]]
+    with pytest.raises(RuntimeError, match="libopenvino_arm_cpu_plugin.so"):
+        build_macos.validate_spec_toc(without_plugin, datas)
+
+    # 混入 QtWebEngineCore 必须失败
+    with_webengine = binaries + [("PySide6/Qt/lib/QtWebEngineCore.framework/Versions/A/QtWebEngineCore", "/fake/we", "BINARY")]
+    with pytest.raises(RuntimeError, match="QtWebEngineCore|重型 Qt"):
+        build_macos.validate_spec_toc(with_webengine, datas)
+
+    # 混入 _infer 模型必须失败
+    with_infer = datas + [("rapidocr/models/ch_PP-OCRv4_det_infer.onnx", "/fake/infer.onnx", "DATA")]
+    with pytest.raises(RuntimeError, match="_infer"):
+        build_macos.validate_spec_toc(binaries, with_infer)
+
+
+def test_reclassify_selenium_manager_and_deduplicate_toc():
+    binaries = [("foo.dylib", "/a/foo.dylib", "DATA")]
+    datas = [
+        ("selenium/webdriver/common/macos/selenium-manager", "/a/selenium-manager", "DATA"),
+        ("rapidocr/config.yaml", "/a/config.yaml", "DATA"),
+    ]
+    new_bins, new_datas = build_macos.reclassify_selenium_manager(binaries, datas)
+    assert ("selenium/webdriver/common/macos/selenium-manager", "/a/selenium-manager", "BINARY") in new_bins
+    assert all("selenium-manager" not in d[0] for d in new_datas)
+
+    deduped = build_macos.deduplicate_toc(
+        [
+            ("QtCore.framework/QtCore", "/a/file", "DATA"),
+            ("QtCore.framework/QtCore", "Versions/Current/QtCore", "SYMLINK"),
+        ]
+    )
+    assert deduped == [("QtCore.framework/QtCore", "Versions/Current/QtCore", "SYMLINK")]
+
+
+def test_macos_spec_syntax_and_design_invariants():
+    text = MACOS_SPEC.read_text(encoding="utf-8")
+    tree = ast.parse(text, str(MACOS_SPEC))
+
+    # 不使用 Windows OpenSSL DLL 逻辑，复用 runtime hook
+    assert "pyi_rth_openssl_env.py" in text
+    assert "python_openssl_binaries" not in text
+    assert "MERGE(" not in text
+    assert 'target_arch="arm64"' in text or "target_arch='arm64'" in text
+
+    # 验证 COLLECT 中 cli_exe 排在 gui_exe 之前（确保 BUNDLE 继承 console=False，不写入 LSBackgroundOnly）
+    collect_calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "COLLECT"
+    ]
+    assert len(collect_calls) == 1
+    arg_names = [a.id for a in collect_calls[0].args if isinstance(a, ast.Name)]
+    assert arg_names.index("cli_exe") < arg_names.index("gui_exe")
+
+
+# ---------- 3. 只读资源裁剪与打包落地 ----------
+
+@pytest.mark.parametrize(
+    "rel, expected",
+    [
+        ("binary/7za.exe", False),
+        ("binary/aria2c.exe", False),
+        ("binary/m7a-device-service.jar", True),
+        ("logo/March7th.ico", True),
+        ("logo/evernight/icon.ico", True),
+        ("logo/Terminal.ico", False),
+        ("logo/Updater.ico", False),
+        ("docsify/index.html", False),
+        ("docsify/css/theme.css", False),
+        ("screenshot/March7th.png", True),  # main.py 运行时测试通知图片引用
+        ("screenshot/README.png", False),
+        ("screenshot/README_Android.png", False),
+        ("screenshot/sponsor.jpg", False),
+        ("screenshot/star.gif", False),
+        ("locales/zh_CN/LC_MESSAGES/march7th.mo", True),
+        ("locales/zh_TW/LC_MESSAGES/march7th.mo", True),
+        ("locales/.DS_Store", False),
+        ("locales/zh-TW/.DS_Store", False),
+        ("config/version.txt", True),
+        ("agent/skills/march7th-assistant/SKILL.md", True),
+    ],
+)
+def test_should_include_asset(rel: str, expected: bool):
+    assert build_macos.should_include_asset(rel) is expected
+
+
+def test_stage_bundle_resources_prunes_and_links(tmp_path: Path):
+    fake_repo = tmp_path / "repo"
+    fake_repo.mkdir(parents=True)
+    (fake_repo / "README.md").write_text("# README\n", encoding="utf-8")
+    (fake_repo / "assets" / "agent").mkdir(parents=True)
+    (fake_repo / "assets" / "agent" / "AGENTS.md").write_text("# AGENTS\n", encoding="utf-8")
+    (fake_repo / "assets" / "binary").mkdir(parents=True)
+    (fake_repo / "assets" / "binary" / "7za.exe").write_bytes(b"MZ")
+    (fake_repo / "assets" / "binary" / "aria2c.exe").write_bytes(b"MZ")
+    (fake_repo / "assets" / "logo" / "evernight").mkdir(parents=True)
+    (fake_repo / "assets" / "logo" / "March7th.ico").write_bytes(b"ico")
+    (fake_repo / "assets" / "logo" / "evernight" / "icon.ico").write_bytes(b"ico")
+    (fake_repo / "assets" / "logo" / "Terminal.ico").write_bytes(b"ico")
+    (fake_repo / "assets" / "logo" / "Updater.ico").write_bytes(b"ico")
+    (fake_repo / "assets" / "docsify").mkdir(parents=True)
+    (fake_repo / "assets" / "docsify" / "index.html").write_text("<html/>", encoding="utf-8")
+    (fake_repo / "assets" / "screenshot").mkdir(parents=True)
+    (fake_repo / "assets" / "screenshot" / "March7th.png").write_bytes(b"png")
+    (fake_repo / "assets" / "screenshot" / "README.png").write_bytes(b"png")
+    (fake_repo / "assets" / "locales" / "zh_CN" / "LC_MESSAGES").mkdir(parents=True)
+    (fake_repo / "assets" / "locales" / "zh_CN" / "LC_MESSAGES" / "march7th.mo").write_bytes(b"mo")
+    (fake_repo / "assets" / ".DS_Store").write_bytes(b"ds")
+
+    fake_jar = tmp_path / "m7a-device-service.jar"
+    fake_jar.write_bytes(b"PK\x03\x04jar")
+
+    fake_app = tmp_path / "March7th Assistant.app"
+    (fake_app / "Contents" / "MacOS").mkdir(parents=True)
+    (fake_app / "Contents" / "Frameworks").mkdir(parents=True)
+    (fake_app / "Contents" / "Resources").mkdir(parents=True)
+
+    stats = build_macos.stage_bundle_resources(fake_app, fake_repo, adb_jar_path=fake_jar)
+    assert stats["copied"] >= 6
+    assert stats["skipped"] >= 7
+
+    res = fake_app / "Contents" / "Resources"
+    assert (res / "README.md").is_file()
+    assert (res / "AGENTS.md").is_file()
+    assert (res / "assets" / "binary" / "m7a-device-service.jar").is_file()
+    assert (res / "assets" / "logo" / "March7th.ico").is_file()
+    assert (res / "assets" / "logo" / "evernight" / "icon.ico").is_file()
+    assert (res / "assets" / "screenshot" / "March7th.png").is_file()
+    assert (res / "assets" / "locales" / "zh_CN" / "LC_MESSAGES" / "march7th.mo").is_file()
+
+    assert not (res / "assets" / "binary" / "7za.exe").exists()
+    assert not (res / "assets" / "binary" / "aria2c.exe").exists()
+    assert not (res / "assets" / "logo" / "Terminal.ico").exists()
+    assert not (res / "assets" / "logo" / "Updater.ico").exists()
+    assert not (res / "assets" / "docsify").exists()
+    assert not (res / "assets" / "screenshot" / "README.png").exists()
+    assert list(fake_app.rglob(".DS_Store")) == []
+
+    fw_assets = fake_app / "Contents" / "Frameworks" / "assets"
+    assert fw_assets.is_symlink()
+    assert os.readlink(fw_assets) == "../Resources/assets"
+
+
+# ---------- 4. Mach-O 检测、minos 与动态库依赖解析 ----------
+
+def test_parse_macho_minos_and_dylib_refs(tmp_path: Path):
+    otool_build = """
+Load command 9
+      cmd LC_BUILD_VERSION
+  cmdsize 32
+ platform 1
+    minos 27.0
+      sdk 27.0
+"""
+    assert build_macos.parse_macho_minos(otool_build) == (27, 0)
+    assert build_macos.compare_versions_le((15, 0), (15, 0)) is True
+    assert build_macos.compare_versions_le((14, 5), (15, 0)) is True
+    assert build_macos.compare_versions_le((27, 0), (15, 0)) is False
+
+    otool_legacy = """
+Load command 8
+      cmd LC_VERSION_MIN_MACOSX
+  cmdsize 16
+  version 10.15
+      sdk 11.0
+"""
+    assert build_macos.parse_macho_minos(otool_legacy) == (10, 15)
+
+    otool_l = """
+/tmp/app/libfoo.dylib:
+\t@rpath/libfoo.dylib (compatibility version 1.0.0, current version 1.0.0)
+\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1336.0.0)
+\t/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation (compatibility version 150.0.0)
+\t/opt/homebrew/opt/python@3.14/Frameworks/Python.framework/Versions/3.14/Python (compatibility version 3.14.0)
+\t/usr/local/lib/libhwloc.15.dylib (compatibility version 22.0.0)
+\t/Users/builder/libsecret.dylib (compatibility version 1.0.0)
+"""
+    bad = verify_macos_bundle.find_forbidden_dylib_refs(otool_l)
+    assert bad == [
+        "/opt/homebrew/opt/python@3.14/Frameworks/Python.framework/Versions/3.14/Python",
+        "/usr/local/lib/libhwloc.15.dylib",
+        "/Users/builder/libsecret.dylib",
+    ]
+
+    # Mach-O 64-bit vs Java .class (0xCAFEBABE + major version 65)
+    macho_bin = tmp_path / "dummy_bin"
+    macho_bin.write_bytes(b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01")
+    assert build_macos.is_macho_file(macho_bin) is True
+
+    fat_bin = tmp_path / "dummy_fat"
+    fat_bin.write_bytes(b"\xca\xfe\xba\xbe\x00\x00\x00\x02")
+    assert build_macos.is_macho_file(fat_bin) is True
+
+    java_class = tmp_path / "Dummy.bin"
+    java_class.write_bytes(b"\xca\xfe\xba\xbe\x00\x00\x00\x41")  # major version 65
+    assert build_macos.is_macho_file(java_class) is False
+
+
+def test_build_isolated_env_strips_python_and_uses_temp_home(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("VIRTUAL_ENV", "/fake/venv")
+    monkeypatch.setenv("PYTHONPATH", "/fake/repo")
+    monkeypatch.setenv("CONDA_PREFIX", "/fake/conda")
+
+    temp_home = tmp_path / "三月七 HOME"
+    env = verify_macos_bundle.build_isolated_env(temp_home)
+    assert env["HOME"] == str(temp_home)
+    assert env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin"
+    assert "VIRTUAL_ENV" not in env
+    assert "PYTHONPATH" not in env
+    assert "CONDA_PREFIX" not in env
+
+
+# ---------- 5. ADB staging 脚本、CI 与发版工作流结构 ----------
+
+def test_stage_adb_service_sh_exists_executable_and_valid_bash():
+    assert STAGE_ADB_SH.is_file()
+    mode = STAGE_ADB_SH.stat().st_mode
+    assert mode & stat.S_IXUSR, "stage-adb-service.sh 必须具备可执行权限"
+    text = STAGE_ADB_SH.read_text(encoding="utf-8")
+    assert ":device-service:assemble" in text
+    assert "m7a.androidPlatform" in text
+    assert "m7a.buildTools" in text
+
+    if shutil.which("bash"):
+        proc = subprocess.run(
+            ["bash", "-n", str(STAGE_ADB_SH)],
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+        )
+        assert proc.returncode == 0, proc.stderr
+
+
+def test_macos_ci_workflow_structure():
+    data = _load_yaml(MACOS_WORKFLOW)
+    on_block = data.get("on", data.get(True))
+    assert "workflow_dispatch" in on_block
+    assert "pull_request" in on_block
+    assert "workflow_call" in on_block
+    assert on_block["workflow_call"]["inputs"]["release"]["type"] == "boolean"
+
+    build_job = data["jobs"]["build"]
+    assert build_job["runs-on"] == "macos-15"
+    assert build_job["timeout-minutes"] == 45
+
+    steps = build_job["steps"]
+    run_scripts = "\n".join(step.get("run", "") for step in steps)
+    assert "uv sync --group build" in run_scripts
+    assert "python -m tools.i18n compile" in run_scripts
+    assert "build.py --task ocr" in run_scripts
+    assert "stage-adb-service.sh" in run_scripts
+    assert "tools/macos/build_macos.py" in run_scripts
+    assert "tools/macos/verify_macos_bundle.py" in run_scripts
+
+    uploaded_names = {
+        step["with"]["name"]
+        for step in steps
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    }
+    assert {"macos-ci", "macos-release"}.issubset(uploaded_names)
+
+
+def test_build_release_workflow_parallel_build_and_unified_publish():
+    data = _load_yaml(RELEASE_WORKFLOW)
+    jobs = data["jobs"]
+
+    # 1. 三端并行构建：build / android / macos 彼此不串行依赖
+    for parallel_job in ("build", "android", "macos"):
+        assert parallel_job in jobs
+        assert _normalize_needs(jobs[parallel_job].get("needs")) == set(), (
+            f"{parallel_job} 不应串行依赖其他构建 job"
+        )
+
+    # 2. macOS 逃生开关与可复用工作流调用
+    macos_job = jobs["macos"]
+    assert "vars.MACOS_RELEASE_ENABLED == 'true'" in macos_job["if"]
+    assert "startsWith(github.ref, 'refs/tags/')" in macos_job["if"]
+    assert macos_job["uses"] == "./.github/workflows/15.macos.yml"
+    assert macos_job["with"]["release"] is True
+
+    # 3. Windows build 仅负责构建并上传 windows-release（含 7z/zip/update.7z/changelog）
+    build_steps = jobs["build"]["steps"]
+    win_upload_steps = [
+        s for s in build_steps
+        if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+        and s.get("with", {}).get("name") == "windows-release"
+    ]
+    assert len(win_upload_steps) == 1
+    win_upload_with = win_upload_steps[0]["with"]
+    assert win_upload_with["compression-level"] == 0
+    for expected_file in (
+        "March7thAssistant_full.zip",
+        "March7thAssistant_full.7z",
+        "update.7z",
+        "changelog_temp.md",
+    ):
+        assert expected_file in win_upload_with["path"]
+
+    # 4. 统一收口 publish job 依赖三端并在草稿态校验全部 SHA-256 与 legacy_pick 后一次性公开
+    publish_job = jobs["publish"]
+    assert publish_job["runs-on"] == "ubuntu-latest"
+    assert _normalize_needs(publish_job.get("needs")) == {"build", "android", "macos"}
+    pub_if = publish_job["if"]
+    assert "needs.build.result == 'success'" in pub_if
+    assert "needs.android.result == 'success' || needs.android.result == 'skipped'" in pub_if
+    assert "needs.macos.result == 'success' || needs.macos.result == 'skipped'" in pub_if
+
+    pub_steps = publish_job["steps"]
+    downloaded_artifacts = {
+        s["with"]["name"]
+        for s in pub_steps
+        if str(s.get("uses", "")).startswith("actions/download-artifact@")
+    }
+    assert downloaded_artifacts == {"windows-release", "android-release", "macos-release"}
+
+    draft_release_steps = [
+        s for s in pub_steps if str(s.get("uses", "")).startswith("softprops/action-gh-release@")
+    ]
+    assert len(draft_release_steps) == 1
+    draft_with = draft_release_steps[0]["with"]
+    assert draft_with["draft"] is True
+    assert draft_with["preserve_order"] is True
+    assert draft_with["fail_on_unmatched_files"] is True
+    files_text = draft_with["files"]
+    assert files_text.index("March7thAssistant_full.zip") < files_text.index("March7thAssistant_full_macos_arm64.dmg")
+    assert files_text.index("March7thAssistant_full.7z") < files_text.index("March7thAssistant_full_macos_arm64.dmg")
+    assert files_text.index("update.7z") < files_text.index("March7thAssistant_full_macos_arm64.dmg")
+
+    verify_step = next(s for s in pub_steps if s.get("id") == "publish_draft")
+    verify_run = verify_step["run"]
+    for token in (
+        "March7thAssistant_full.zip",
+        "March7thAssistant_full.7z",
+        "update.7z",
+        "March7thAssistant_full_android.apk",
+        "March7thAssistant_full_macos_arm64.dmg",
+        "legacy_pick(true)",
+        "legacy_pick(false)",
+        "draft=false",
+    ):
+        assert token in verify_run
+
+    # MirrorChyan 只在 publish 中触发一次
+    mirror_trigger_steps = [s for s in pub_steps if "MirrorChyan Uploading" in s.get("run", "")]
+    assert len(mirror_trigger_steps) == 1
+    assert all("MirrorChyan Uploading" not in s.get("run", "") for s in build_steps)
+
+    # 5. 下游 mirror-android 与 notify-mirror 仅在 publish 成功后单次执行
+    assert _normalize_needs(jobs["mirror-android"].get("needs")) == {"android", "publish"}
+    assert "needs.publish.outputs.mirror_release_ready == 'true'" in jobs["mirror-android"]["if"]
+    assert _normalize_needs(jobs["notify-mirror"].get("needs")) == {"publish"}
+    assert "needs.publish.outputs.mirror_release_ready == 'true'" in jobs["notify-mirror"]["if"]
+    assert "publish-macos" not in jobs
+
+
+def test_legacy_pick_compatibility_with_macos_dmg():
+    upload_order = [
+        "March7thAssistant_full.zip",
+        "March7thAssistant_full.7z",
+        "update.7z",
+        "March7thAssistant_full_android.apk",
+        "March7thAssistant_full_macos_arm64.dmg",
+    ]
+    alpha_order = sorted(upload_order)
+
+    for order in (upload_order, alpha_order):
+        assert _legacy_pick(order, True) in {"March7thAssistant_full.7z", "March7thAssistant_full.zip"}
+        assert _legacy_pick(order, False) == "update.7z"
+
+    # 若环境装有 jq，直接用真实 jq 校验 publish_draft 的草稿校验逻辑（覆盖全开/单开与异常拒放）
+    jq_bin = shutil.which("jq")
+    if not jq_bin:
+        return
+
+    jq_filter = """
+        def legacy_pick($full):
+          [.assets[] | select((.browser_download_url | contains("full")) == $full) | .name][0];
+        .draft and
+        (.tag_name == env.GITHUB_REF_NAME) and
+        (
+          [.assets[] | select(.state == "uploaded") | {key: .name, value: .digest}]
+          | from_entries as $actual
+          | ($actual | keys | sort) == ($expected | keys | sort)
+          and ($expected | to_entries | all($actual[.key] == .value))
+        ) and
+        (legacy_pick(true) | . == "March7thAssistant_full.7z" or . == "March7thAssistant_full.zip") and
+        (legacy_pick(false) == "update.7z")
+    """
+    expected = {
+        "March7thAssistant_full.zip": "sha256:" + "1" * 64,
+        "March7thAssistant_full.7z": "sha256:" + "2" * 64,
+        "update.7z": "sha256:" + "3" * 64,
+        "March7thAssistant_full_android.apk": "sha256:" + "4" * 64,
+        "March7thAssistant_full_macos_arm64.dmg": "sha256:" + "5" * 64,
+    }
+    release_payload = {
+        "draft": True,
+        "tag_name": "v2026.12.12",
+        "assets": [
+            {
+                "name": name,
+                "state": "uploaded",
+                "digest": digest,
+                "browser_download_url": f"https://github.com/moesnow/March7thAssistant/releases/download/v2026.12.12/{name}",
+            }
+            for name, digest in expected.items()
+        ],
+    }
+    env = os.environ.copy()
+    env["GITHUB_REF_NAME"] = "v2026.12.12"
+
+    ok = subprocess.run(
+        [jq_bin, "-e", "--argjson", "expected", json.dumps(expected), jq_filter],
+        input=json.dumps(release_payload),
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        env=env,
+    )
+    assert ok.returncode == 0, ok.stderr
+
+    # 篡改 DMG 摘要时必须拒绝公开
+    tampered = json.loads(json.dumps(release_payload))
+    tampered["assets"][-1]["digest"] = "sha256:" + "0" * 64
+    bad = subprocess.run(
+        [jq_bin, "-e", "--argjson", "expected", json.dumps(expected), jq_filter],
+        input=json.dumps(tampered),
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        env=env,
+    )
+    assert bad.returncode != 0
+
+
+def test_sanitize_macho_code_signature_repairs_misaligned_linkedit_only(tmp_path):
+    import struct
+
+    def _build_fake_macho(trailing_pad: int) -> bytes:
+        # 构造最小 64 位 Mach-O：header(32) + LC_SEGMENT_64 __LINKEDIT(72) + LC_CODE_SIGNATURE(16)
+        le_cmdsize = 72
+        cs_cmdsize = 16
+        sizeofcmds = le_cmdsize + cs_cmdsize
+        le_fileoff = 128
+        cs_dataoff = 192
+        cs_datasize = 64
+        le_filesize = (cs_dataoff - le_fileoff) + cs_datasize + trailing_pad
+
+        buf = bytearray(le_fileoff + le_filesize)
+        struct.pack_into("<8I", buf, 0, 0xFEEDFACF, 0x0100000C, 0, 6, 2, sizeofcmds, 0, 0)
+        struct.pack_into("<2I", buf, 32, 0x19, le_cmdsize)
+        buf[40:50] = b"__LINKEDIT"
+        struct.pack_into("<4Q", buf, 56, 0x4000, 0x4000, le_fileoff, le_filesize)
+        struct.pack_into("<4I", buf, 32 + le_cmdsize, 0x1D, cs_cmdsize, cs_dataoff, cs_datasize)
+        return bytes(buf)
+
+    # 正常对齐的二进制原样返回
+    healthy = tmp_path / "healthy.dylib"
+    healthy.write_bytes(_build_fake_macho(trailing_pad=0))
+    out_dir = tmp_path / "sanitized"
+    assert build_macos.sanitize_macho_code_signature(healthy, out_dir) == healthy
+
+    # 模拟 Intel OpenVINO TBB 尾部多出 16 字节错位的二进制：生成剥离坏签名并截断对齐的副本
+    broken = tmp_path / "libtbb.12.dylib"
+    broken.write_bytes(_build_fake_macho(trailing_pad=16))
+    repaired = build_macos.sanitize_macho_code_signature(broken, out_dir)
+    assert repaired != broken
+    assert repaired.parent.parent == out_dir
+    repaired_bytes = repaired.read_bytes()
+    assert len(repaired_bytes) == 192
+    _magic, _cpu, _sub, _ft, ncmds, sizeofcmds, _fl, _res = struct.unpack_from("<8I", repaired_bytes, 0)
+    assert ncmds == 1
+    assert sizeofcmds == 72
+    _vmaddr, _vmsize, le_fileoff, le_filesize = struct.unpack_from("<4Q", repaired_bytes, 56)
+    assert le_fileoff == 128 and le_filesize == 64
