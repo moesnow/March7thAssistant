@@ -2,18 +2,18 @@
 from enum import Enum
 from functools import lru_cache
 
-from PySide6.QtCore import QRectF
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
-from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon, Theme, themeColor
-from qfluentwidgets.common.icon import writeSvg
+from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon, isDarkTheme, Theme, themeColor
+from qfluentwidgets.common.icon import drawIcon, writeSvg
 
 from .accent import is_evernight
-from .design_tokens import EVERNIGHT_LAVENDER
+from .design_tokens import DARK, EVERNIGHT_LAVENDER, LIGHT
 
 
 class NoticeIcon(IconWidget):
-    """只给底圆上色，保留 Fluent 随明暗主题切换的中心符号。"""
+    """普通提示可跟随主题色，状态图标保留各自的配色。"""
 
     def __init__(self, icon, parent=None, *, evernight=None, accent=False):
         super().__init__(parent)
@@ -23,16 +23,35 @@ class NoticeIcon(IconWidget):
         self.setFixedSize(16, 16)
 
     def paintEvent(self, event):
-        night = is_evernight() if self.evernight is None else self.evernight
-        if night and self._icon == InfoBarIcon.INFORMATION:
-            fill = EVERNIGHT_LAVENDER
-        elif self.accent and isinstance(self._icon, InfoBarIcon):
-            fill = themeColor().name()
-        else:
-            return super().paintEvent(event)
+        if self._icon == InfoBarIcon.WARNING:
+            self._paintWarning()
+            return
+        attributes = {}
+        if self._icon == InfoBarIcon.INFORMATION:
+            night = is_evernight() if self.evernight is None else self.evernight
+            if night or self.accent:
+                attributes = dict(indexes=[0], fill=EVERNIGHT_LAVENDER if night else themeColor().name())
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        self._icon.render(painter, QRectF(self.contentsRect()), indexes=[0], fill=fill)
+        # 浮动提示替换业务图标后，仍需保留图标位的内边距。
+        drawIcon(self._icon, painter, QRectF(self.contentsRect()), **attributes)
+
+    def _paintWarning(self):
+        # Fluent 的 WARNING 也是圆形。改用三角轮廓，小尺寸下也能与错误区分。
+        rect = self.contentsRect()
+        dark = isDarkTheme()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.translate(rect.topLeft())
+        painter.scale(rect.width() / 16, rect.height() / 16)
+        color = QColor(DARK.warning if dark else LIGHT.warning)
+        painter.setBrush(color)
+        painter.setPen(QPen(color, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPolygon(QPolygonF([QPointF(8, 1.5), QPointF(15, 14), QPointF(1, 14)]))
+        ink = Qt.GlobalColor.black if dark else Qt.GlobalColor.white
+        painter.setPen(QPen(ink, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawLine(QPointF(8, 6), QPointF(8, 9))
+        painter.drawPoint(QPointF(8, 12))
 
 
 @lru_cache(maxsize=64)

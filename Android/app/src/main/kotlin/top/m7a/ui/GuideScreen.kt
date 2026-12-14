@@ -112,13 +112,11 @@ internal fun GuideScreen(state: TaskState, device: DeviceInfo, actions: AppActio
                 if (device.oplus) {
                     TipRow(M7Icons.Warning, tr(R.string.guide_tip_oplus), tone = Tone.WARNING)
                     TipRow(M7Icons.Display, tr(R.string.guide_tip_oplus_display), tone = Tone.WARNING)
-                    TipRow(M7Icons.Warning, tr(R.string.guide_tip_miui), tone = Tone.NEUTRAL)
+                    TipRow(NoticeLevel.INFO.icon, tr(R.string.guide_tip_miui))
                 } else {
-                    TipRow(
-                        M7Icons.Warning, tr(R.string.guide_tip_miui),
-                        tone = if (device.miui) Tone.WARNING else Tone.NEUTRAL,
-                    )
-                    TipRow(M7Icons.Warning, tr(R.string.guide_tip_oplus), tone = Tone.NEUTRAL)
+                    val miuiLevel = if (device.miui) NoticeLevel.WARNING else NoticeLevel.INFO
+                    TipRow(miuiLevel.icon, tr(R.string.guide_tip_miui), tone = miuiLevel.tone)
+                    TipRow(NoticeLevel.INFO.icon, tr(R.string.guide_tip_oplus))
                     TipRow(M7Icons.Display, tr(R.string.guide_tip_oplus_display), tone = Tone.NEUTRAL)
                 }
                 TipRow(M7Icons.ScreenOff, tr(R.string.guide_tip_lock))

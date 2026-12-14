@@ -1,0 +1,84 @@
+import pytest
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QWidget
+from qfluentwidgets import FluentIcon, InfoBarIcon, InfoBarPosition, Theme, qconfig, setTheme, setThemeColor
+
+from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT, MARCH7TH_PINK
+from app.common.icon import NoticeIcon
+from app.common.notice import NoticeLevel
+from app.components.notice_bar import InfoBar, NoticeBar, show_notice
+from app.pages.common import NoticeStrip
+
+
+def _render_icon(widget):
+    image = QImage(widget.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    widget.render(image, renderFlags=QWidget.RenderFlag(0))
+    return image
+
+
+def test_embedded_notices_default_to_info(qtbot):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    bar = NoticeBar(parent=parent)
+    strip = NoticeStrip(parent)
+    assert bar.iconWidget._icon == strip.iconWidget._icon == InfoBarIcon.INFORMATION
+
+
+@pytest.mark.parametrize(("theme", "accent", "palette"), [
+    (Theme.LIGHT, MARCH7TH_PINK, LIGHT),
+    (Theme.DARK, MARCH7TH_PINK, DARK),
+    (Theme.DARK, EVERNIGHT_RED, DARK),
+])
+def test_status_icons_keep_their_shape_and_color(qtbot, theme, accent, palette):
+    previous = qconfig.get(qconfig.themeMode), qconfig.get(qconfig.themeColor)
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    bar = NoticeBar(parent=parent, accent=True)
+    strip = NoticeStrip(parent)
+    try:
+        setTheme(theme)
+        setThemeColor(accent)
+        for level, icon, color in (
+            (NoticeLevel.WARNING, InfoBarIcon.WARNING, palette.warning),
+            (NoticeLevel.ERROR, InfoBarIcon.ERROR, palette.error),
+            (NoticeLevel.SUCCESS, InfoBarIcon.SUCCESS, palette.success),
+        ):
+            bar.setIcon(icon)
+            strip.setKind(level.value, accent == EVERNIGHT_RED)
+            assert strip.iconWidget._icon == icon
+            image = _render_icon(bar.iconWidget)
+            assert image == _render_icon(strip.iconWidget)
+            floating = show_notice(level, "提示", parent=parent, duration=-1, position=InfoBarPosition.NONE)
+            for rendered in (image, _render_icon(floating.iconWidget)):
+                # 取图标中心左侧上下两点。三角的左上角留空，圆形在两处都有底色。
+                x, y = rendered.width() // 2 - 5, rendered.height() // 2
+                assert rendered.pixelColor(x, y + 3).name() == color
+                if level is NoticeLevel.WARNING:
+                    assert rendered.pixelColor(x, y - 3).alpha() == 0
+                else:
+                    assert rendered.pixelColor(x, y - 3).name() == color
+    finally:
+        setTheme(previous[0])
+        setThemeColor(previous[1])
+
+
+def test_legacy_bar_preserves_custom_icon_and_layout(qtbot):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    bar = InfoBar.new(FluentIcon.FOLDER, "标题", "内容", isClosable=False, duration=-1,
+                      position=InfoBarPosition.NONE, parent=parent)
+    assert bar.icon == FluentIcon.FOLDER
+    assert bar.closeButton.isHidden()
+
+
+@pytest.mark.parametrize("icon", [InfoBarIcon.INFORMATION, InfoBarIcon.WARNING])
+def test_direct_bar_uses_same_icon_without_showing(qtbot, icon):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    parent.show()
+    direct = InfoBar(icon, "标题", "正文", parent=parent)
+    floating = InfoBar.new(icon, "标题", "正文", duration=-1, position=InfoBarPosition.NONE, parent=parent)
+    assert not direct.isVisible() and floating.isVisible()
+    assert isinstance(direct.iconWidget, NoticeIcon)
+    assert _render_icon(direct.iconWidget) == _render_icon(floating.iconWidget)

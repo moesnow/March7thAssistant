@@ -23,19 +23,27 @@ _BORDER = ((229, 229, 229), (29, 29, 29))
 class InfoBar(FluentInfoBar):
     """浮动信息提示沿用 Fluent 的弹出、关闭和计时行为。"""
 
-    @classmethod
-    def info(cls, title, content, orient=Qt.Horizontal, isClosable=True, duration=1000,
-             position=InfoBarPosition.TOP_RIGHT, parent=None):
-        bar = cls(InfoBarIcon.INFORMATION, title, content, orient, isClosable, duration, position, parent)
+    def __init__(self, icon, title, content, orient=Qt.Horizontal, isClosable=True, duration=1000,
+                 position=InfoBarPosition.TOP_RIGHT, parent=None):
+        super().__init__(icon, title, content, orient, isClosable, duration, position, parent)
+        if icon not in (InfoBarIcon.INFORMATION, InfoBarIcon.WARNING):
+            return
         # 保留 Fluent 的 36 × 36 图标位，中间的 15 × 15 图标与常驻提示共用配色。
-        icon = NoticeIcon(InfoBarIcon.INFORMATION, bar, accent=True)
-        icon.setFixedSize(bar.iconWidget.size())
-        icon.setContentsMargins(10, 10, 11, 11)
-        bar.hBoxLayout.replaceWidget(bar.iconWidget, icon)
-        bar.iconWidget.hide()
-        bar.iconWidget.deleteLater()
-        bar.iconWidget = icon
-        qconfig.themeColorChanged.connect(bar._onThemeChanged)
+        widget = NoticeIcon(icon, self, accent=True)
+        widget.setFixedSize(self.iconWidget.size())
+        widget.setContentsMargins(10, 10, 11, 11)
+        self.hBoxLayout.replaceWidget(self.iconWidget, widget)
+        self.iconWidget.hide()
+        self.iconWidget.deleteLater()
+        self.iconWidget = widget
+        qconfig.themeChanged.connect(self._onThemeChanged)
+        qconfig.themeColorChanged.connect(self._onThemeChanged)
+
+    @classmethod
+    def new(cls, icon, title, content, orient=Qt.Horizontal, isClosable=True, duration=1000,
+            position=InfoBarPosition.TOP_RIGHT, parent=None):
+        # Fluent 的四个快捷入口都经过 new，默认实现会直接构造基类。
+        bar = cls(icon, title, content, orient, isClosable, duration, position, parent)
         bar.show()
         return bar
 
