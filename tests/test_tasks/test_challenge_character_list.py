@@ -179,6 +179,40 @@ def test_stellar_third_team_recovers_clipped_yaoguang_from_index(roster):
     assert roster.drags[-1] < 0 and roster.offset == 0
 
 
+@pytest.mark.parametrize('origin, shift', [(12, 8), (24, 12)])
+def test_join_uses_click_frame_when_list_moves_after_locating(roster, origin, shift):
+    roster.origin = origin
+    roster.offset = 0
+    click = roster.click_element
+
+    def click_after_scroll(*args, **kwargs):
+        # 定位后列表又移动了一小段，点击重新截图时头像仍完整可见。
+        roster.offset += shift
+        return click(*args, **kwargs)
+
+    roster.click_element = click_after_scroll
+    assert character_list.CharacterList(roster).select([['DanHeng', 0]])
+    assert roster.attempts == ['DanHeng']
+    assert roster.selected == ['DanHeng']
+
+
+@pytest.mark.parametrize('status', ['not_found', 'dispatch_failed'])
+def test_missing_avatar_in_click_frame_retries_only_if_no_input_sent(roster, status):
+    click = roster.click_element
+
+    def lose_target(*args, **kwargs):
+        # 点击时首行已被裁切，只有明确未发送点击才允许重新定位。
+        roster.offset = 85
+        roster.take_screenshot(character_list.LIST_CROP)
+        roster.last_click_status = status
+        roster.click_element = click
+        return False
+
+    roster.click_element = lose_target
+    assert character_list.CharacterList(roster).select([['DanHeng', 0]]) is (status == 'not_found')
+    assert roster.attempts == (['DanHeng'] if status == 'not_found' else [])
+
+
 def test_input_failure_after_click_does_not_toggle_joined_character(roster):
     click = roster.click_element
 

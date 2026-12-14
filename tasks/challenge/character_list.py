@@ -152,14 +152,14 @@ class CharacterList:
             return
         raise SelectionError(f"角色列表未找到：{'、'.join(sorted(pending))}")
 
-    def _locate(self, name):
+    def _locate(self, name) -> bool:
         hint = self.positions[name]
         frame = self._capture()
         for _ in range(MAX_DRAGS):
             pos = self._match(name, frame)
             if pos:
                 self.positions[name] = pos
-                return frame, pos
+                return True
             bar = scrollbar(frame)
             if not bar or hint.offset is None:
                 break
@@ -169,20 +169,26 @@ class CharacterList:
             previous, frame = frame, self._move(distance)
             if _still(previous, frame):
                 break
-        return None
+        return False
 
     def _select_one(self, name):
         for _ in range(2):
-            located = self._locate(name)
-            if not located:
+            if not self._locate(name):
                 # 位置失效时只补找当前头像，找到就停。无滚动条时也能就地选中。
                 self._scan({name})
-                located = self._locate(name)
-                if not located:
+                if not self._locate(name):
                     break
-            before, pos = located
-            # 后台输入可能在按下后才报告中断，先看实际入队状态，防止重点击取消选择。
+
+            # click_element 会重新截图。用它缓存的点击前画面匹配坐标，避免列表移动后在旧位置确认。
             self.auto.click_element(self._path(name), "image", 0.7, crop=LIST_CROP)
+            before = self.auto.screenshot
+            pos = self._match(name, before)
+            if not pos:
+                if self.auto.last_click_status == "not_found":
+                    continue  # 未发出点击，可以重新定位。
+                break
+            self.positions[name] = pos
+            # 后台输入可能在按下后才报告中断，先看实际入队状态，防止重点击取消选择。
             for _ in range(6):
                 time.sleep(0.2)
                 after = self._capture()
