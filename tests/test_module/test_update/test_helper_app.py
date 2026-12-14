@@ -70,6 +70,46 @@ class TestVersionCheckResult:
 
 
 class TestVersionCheckRetry:
+    def test_download_warning_clears_on_resumed_progress(self, helper_app, make_window):
+        window = make_window(Mock())
+        window._running = True
+        window.warning_hwnd = 123
+        window._on_download_recovery(helper_app.DownloadRecovery.RETRY)
+        window._refresh_controls()
+        helper_app.user32.ShowWindow.assert_called_with(123, helper_app.SW_SHOW)
+        assert window._status_text == helper_app.DownloadRecovery.RETRY.message
+        window._on_progress(helper_app.UpdateProgress(helper_app.UpdateStage.DOWNLOAD, "progress", 1, 2))
+        window._refresh_controls()
+        helper_app.user32.ShowWindow.assert_called_with(123, helper_app.SW_HIDE)
+        assert window._status_text == "progress"
+        window._request_cancel_from_ui()
+        window._on_download_recovery(helper_app.DownloadRecovery.FALLBACK)
+        window._github_fallback = True
+        window._on_progress(helper_app.UpdateProgress(helper_app.UpdateStage.DOWNLOAD, "late progress", 2, 2))
+        window._on_engine_log("warning", "late warning")
+        window._refresh_controls()
+        helper_app.user32.ShowWindow.assert_called_with(123, helper_app.SW_HIDE)
+        assert window._status_text == helper_app.tr("已请求取消更新，正在等待当前步骤结束")
+        assert window._detail_text == ""
+        assert window._indeterminate
+
+    def test_github_fallback_warns_during_download_only(self, helper_app, make_window, engine, monkeypatch):
+        monkeypatch.setattr("module.config.cfg", Mock(update_source="MirrorChyan", mirrorchyan_cdk="test"))
+        info = UpdateInfo(source="GitHub", url="https://example.com/a.7z", file_name="a.7z", version="v9.9.9")
+        window = make_window(Mock(return_value=info))
+        warnings = []
+
+        def run(**kwargs):
+            for stage in [helper_app.UpdateStage.DOWNLOAD, helper_app.UpdateStage.EXTRACT]:
+                window._on_progress(helper_app.UpdateProgress(stage, "progress"))
+                warnings.append(window._download_warning)
+            return True
+
+        engine.run_full_update.side_effect = run
+        window._worker_main()
+        assert warnings == [True, False]
+        assert window._current_result.kind == "success"
+
     def test_failure_dialog_retries_check(self, helper_app, make_window):
         check = Mock(side_effect=[VersionCheckError("检测更新失败: 请稍后重试"), None])
         window = make_window(check)
@@ -167,3 +207,8 @@ class TestBlockedErrorLogging:
 
         assert window._current_result.kind == "blocked"
         assert any("March7th Updater.exe" in msg for msg in logged)
+        helper_app.user32.MessageBoxW.return_value = helper_app.IDCANCEL
+        window._process_result_state()
+        _, text, _, flags = helper_app.user32.MessageBoxW.call_args.args
+        assert "March7th Updater.exe" in text
+        assert flags == helper_app.MB_RETRYCANCEL | helper_app.MB_ICONERROR

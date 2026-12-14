@@ -1947,8 +1947,8 @@ msgid "当前是最新版本(＾∀＾●)"
 msgstr "目前是最新版本(＾∀＾●)"
 
 #: app/tools/check_update.py:285
-msgid "检测更新失败(╥╯﹏╰╥)"
-msgstr "檢查更新失敗(╥╯﹏╰╥)"
+msgid "检查更新失败，请稍后重试。"
+msgstr "檢查更新失敗，請稍後再試。"
 
 #: app/tools/check_update.py:301
 msgid "正在检测更新"
@@ -4808,6 +4808,18 @@ msgstr "更新日誌會顯示在這裏"
 msgid "请勿关闭此窗口，更新完成后会自动启动新版本"
 msgstr "請勿關閉此窗口，更新完成後會自動啓動新版本"
 
+#: module/update/helper_app.py:557
+msgid "Mirror酱 暂不可用，已改用 GitHub 下载"
+msgstr "Mirror醬 暫時無法使用，已改用 GitHub 下載"
+
+#: module/update/downloader.py:50
+msgid "下载中断，正在自动重试…"
+msgstr "下載中斷，正在自動重試…"
+
+#: module/update/downloader.py:51
+msgid "正在改用备用方式下载更新包…"
+msgstr "正在改用備用方式下載更新套件…"
+
 #: module/update/update_engine.py:263
 msgid "正在下载更新包..."
 msgstr "正在下載更新包..."
@@ -5985,7 +5997,11 @@ msgstr "遊戲內記錄"
 msgid "下次：{time}"
 msgstr "下次：{time}"
 
-#: module/update/version_check.py:331
+#: module/update/version_check.py:381 module/update/version_check.py:487
+msgid "更新接口未返回有效版本信息"
+msgstr "更新介面未傳回有效的版本資訊"
+
+#: module/update/version_check.py:380 module/update/version_check.py:487
 msgid "更新接口未返回有效版本信息，请稍后重试"
 msgstr "更新介面未傳回有效的版本資訊，請稍後再試"
 

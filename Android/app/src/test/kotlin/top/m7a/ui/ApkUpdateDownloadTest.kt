@@ -2,6 +2,7 @@ package top.m7a.ui
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -84,6 +85,27 @@ class ApkUpdateDownloadTest {
             assertEquals(UpdateProblem.PACKAGE, (error as? UpdateException)?.problem)
             assertFalse(part.exists())
         }
+    }
+
+    @Test(timeout = 5000)
+    fun cancellingGitHubKeepsThePartialFileForTheNextDownload() = runBlocking {
+        val part = temporary.newFile().apply { writeBytes(bytes.copyOf(7)) }
+        fun partial() = Response(206, bytes.copyOfRange(7, bytes.size), contentRange = "bytes 7-${bytes.lastIndex}/${bytes.size}")
+        val started = CompletableDeferred<Long>()
+        val job = launch {
+            transferApk(apk, part, UpdateSource.GITHUB, { partial() }) { count, _ ->
+                started.complete(count)
+                awaitCancellation()
+            }
+        }
+        assertEquals(7L, started.await())
+        job.cancelAndJoin()
+        assertArrayEquals(bytes.copyOf(7), part.readBytes())
+
+        val retry = partial()
+        transferApk(apk, part, UpdateSource.GITHUB, { retry }) { _, _ -> }
+        assertEquals("bytes=7-", retry.range)
+        assertArrayEquals(bytes, part.readBytes())
     }
 
     @Test(timeout = 5000)

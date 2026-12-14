@@ -2009,8 +2009,8 @@ msgid "当前是最新版本(＾∀＾●)"
 msgstr "Current version is latest(＾∀＾●)"
 
 #: app/tools/check_update.py:285
-msgid "检测更新失败(╥╯﹏╰╥)"
-msgstr "Check update failed (╥╯﹏╰╥)"
+msgid "检查更新失败，请稍后重试。"
+msgstr "Update check failed. Please try again later."
 
 #: app/tools/check_update.py:301
 msgid "正在检测更新"
@@ -4926,6 +4926,18 @@ msgstr ""
 "Do not close this window. The new version will launch automatically after "
 "the update"
 
+#: module/update/helper_app.py:557
+msgid "Mirror酱 暂不可用，已改用 GitHub 下载"
+msgstr "MirrorChyan is unavailable. Downloading from GitHub instead."
+
+#: module/update/downloader.py:50
+msgid "下载中断，正在自动重试…"
+msgstr "Download interrupted. Retrying automatically…"
+
+#: module/update/downloader.py:51
+msgid "正在改用备用方式下载更新包…"
+msgstr "Trying another way to download the update…"
+
 #: module/update/update_engine.py:263
 msgid "正在下载更新包..."
 msgstr "Downloading update package..."
@@ -6182,7 +6194,11 @@ msgstr "In-Game Log"
 msgid "下次：{time}"
 msgstr "Next: {time}"
 
-#: module/update/version_check.py:331
+#: module/update/version_check.py:381 module/update/version_check.py:487
+msgid "更新接口未返回有效版本信息"
+msgstr "The update service did not return valid version information."
+
+#: module/update/version_check.py:380 module/update/version_check.py:487
 msgid "更新接口未返回有效版本信息，请稍后重试"
 msgstr ""
 "The update service did not return valid version information. Please try "

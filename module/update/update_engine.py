@@ -24,7 +24,7 @@ import psutil
 from utils import paths
 from module.localization import tr
 from module.logger import log
-from module.update.downloader import Downloader, DownloadError, format_size
+from module.update.downloader import Downloader, DownloadError, DownloadRecovery, format_size
 from module.update.extractor import (
     extract as extract_archive,
     strip_windows_long_path,
@@ -144,9 +144,11 @@ class UpdateEngine:
         progress_callback: ProgressCallback | None = None,
         log_callback: LogCallback | None = None,
         checksum_in_subprocess: bool = False,
+        recovery_callback: Callable[[DownloadRecovery], None] | None = None,
     ):
         self.logger = log if logger is None else logger
         self.progress_callback = progress_callback
+        self.recovery_callback = recovery_callback
         self.log_callback = log_callback
         self.checksum_in_subprocess = checksum_in_subprocess
 
@@ -302,6 +304,7 @@ class UpdateEngine:
             checksum_in_subprocess=self.checksum_in_subprocess,
             aria2_path=self.aria2_path,
             log_fn=self._log,
+            recovery_fn=self.recovery_callback,
             progress_fn=lambda cur, tot: self._emit_progress(
                 UpdateStage.DOWNLOAD, tr("正在下载更新包..."), cur, tot, tot is None
             ),

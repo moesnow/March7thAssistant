@@ -53,6 +53,95 @@ def _build_dialog(qapp, content, size=(952, 635)):
     return dlg, parent
 
 
+@pytest.fixture
+def updater(qapp, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from module.update import update_window
+
+    monkeypatch.setattr(update_window.UpdatePrepareWorker, "start", lambda worker: None)
+    monkeypatch.setattr(update_window, "in_desktop_twin", lambda: False)
+    parent = QWidget()
+    parent.resize(952, 635)
+    parent.show()
+    window = update_window.UpdaterWindow(parent, None, None)
+    yield window
+    parent.deleteLater()
+
+
+def test_failed_download_after_automatic_recovery_is_an_error_even_with_retry_button(updater):
+    from module.update.downloader import DownloadRecovery
+
+    for recovery in (DownloadRecovery.RETRY, DownloadRecovery.FALLBACK):
+        updater.worker.recoveryStarted.emit(recovery)
+        assert updater.status.iconWidget._icon.mark == "triangle"
+    updater.worker.failed.emit("offline")
+    assert updater.status.iconWidget._icon.mark == "alert"
+    assert updater.retry_button.isEnabled()
+
+
+def test_download_recovery_and_cancellation(updater):
+    from module.update.downloader import DownloadRecovery
+    from module.update.update_engine import UpdateProgress, UpdateStage
+    from qfluentwidgets import InfoBarIcon
+
+    icon = updater.status.iconWidget
+    assert icon._icon == InfoBarIcon.INFORMATION
+    updater.worker.recoveryStarted.emit(DownloadRecovery.RETRY)
+    assert icon._icon.mark == "triangle"
+    updater._send_to_background()
+    tooltip = updater.background_tooltip
+    assert tooltip.notice_icon._icon.mark == "triangle"
+    updater.worker.progressChanged.emit(UpdateProgress(UpdateStage.DOWNLOAD, "progress", 1, 2))
+    assert icon._icon == InfoBarIcon.INFORMATION
+    assert tooltip.rotateTimer.isActive() and tooltip.notice_icon.isHidden()
+    updater.worker.recoveryStarted.emit(DownloadRecovery.FALLBACK)
+    assert tooltip.notice_icon._icon.mark == "triangle"
+    assert not tooltip.rotateTimer.isActive()
+    tooltip.clicked.emit()
+    updater.close_button.click()
+    cancelling = updater.status.textLabel.text()
+    updater.worker.recoveryStarted.emit(DownloadRecovery.RETRY)
+    updater.worker.progressChanged.emit(UpdateProgress(UpdateStage.DOWNLOAD, "late progress", 2, 2))
+    assert updater.status.textLabel.text() == cancelling
+    assert icon._icon == InfoBarIcon.INFORMATION
+    updater.worker.cancelled.emit()
+    assert icon._icon == InfoBarIcon.INFORMATION
+    assert updater.retry_button.isEnabled()
+    updater.retry_button.click()
+    updater.worker.failed.emit("failed")
+    assert icon._icon.mark == "alert"
+    updater.retry_button.click()
+    assert icon._icon == InfoBarIcon.INFORMATION
+    updater.worker.noUpdate.emit("latest")
+    assert icon._icon == InfoBarIcon.SUCCESS
+
+
+def test_background_ready_keeps_install_action_and_distinguishes_launch_failure(updater, monkeypatch):
+    from unittest.mock import Mock
+    from qfluentwidgets import InfoBarIcon
+    from module.update import update_window
+
+    launch = Mock(side_effect=OSError("unavailable"))
+    monkeypatch.setattr(updater, "_launch_helper", launch)
+    updater._send_to_background()
+    updater.worker.prepared.emit("test.zip", "test")
+    tooltip = updater.background_tooltip
+    assert tooltip.notice_icon._icon == InfoBarIcon.SUCCESS
+    assert not tooltip.rotateTimer.isActive()
+    assert not tooltip.notice_icon.isHidden()
+    tooltip.clicked.emit()
+    assert updater.install_button.isEnabled()
+    monkeypatch.setattr(update_window, "in_desktop_twin", lambda: True)
+    updater.install_button.click()
+    assert updater.status.iconWidget._icon.mark == "triangle"
+    launch.assert_not_called()
+    monkeypatch.setattr(update_window, "in_desktop_twin", lambda: False)
+    updater.install_button.click()
+    launch.assert_called_once()
+    assert updater.status.iconWidget._icon.mark == "alert"
+    assert updater.retry_button.isEnabled()
+
+
 class TestUpdateDialogLayout:
 
     @pytest.mark.parametrize("size", [(952, 635), (1280, 640)])
@@ -133,8 +222,10 @@ class TestUpdateDialogScrollBackground:
             # 滚动区之外的面板底色（按钮区上方）
             p_panel = QPoint(dlg.widget.x() + dlg.widget.width() // 2,
                              dlg.widget.y() + dlg.buttonGroup.y() - 12)
-            c_scroll = img.pixelColor(p_scroll)
-            c_panel = img.pixelColor(p_panel)
+            # mapTo 返回逻辑坐标，抓图的 pixelColor 使用物理像素。
+            ratio = img.devicePixelRatio()
+            c_scroll = img.pixelColor(p_scroll * ratio)
+            c_panel = img.pixelColor(p_panel * ratio)
             delta = max(abs(c_scroll.red() - c_panel.red()),
                         abs(c_scroll.green() - c_panel.green()),
                         abs(c_scroll.blue() - c_panel.blue()))
@@ -150,6 +241,34 @@ class TestUpdateDialogScrollBackground:
 
 
 class TestUpdateDialogHistory:
+    def test_partial_history_warns_without_displacing_channel_buttons(self, qapp, monkeypatch, compiled_locales):
+        import gettext
+        from PySide6.QtWidgets import QWidget
+        from app.card import messagebox_custom
+        from module.update.changelog import UpdateNotes, VersionNote
+
+        catalog = gettext.translation("march7th", compiled_locales, languages=["en_US"])
+        monkeypatch.setattr(messagebox_custom, "tr", catalog.gettext)
+        parent = QWidget()
+        parent.resize(952, 635)
+        parent.show()
+        dlg = messagebox_custom.MessageBoxUpdate("Update", SHORT_CHANGELOG, parent)
+        try:
+            dlg.prepareHistory("v1.0", "v3.0", "latest")
+            dlg.showMirrorMismatch()
+            dlg.show()
+            dlg.setHistory(UpdateNotes((VersionNote("v3.0", "latest"),), partial=True))
+            _pump(qapp, 0.3)
+            assert dlg.historyStatus.iconWidget._icon.mark == "triangle"
+            assert dlg.rect().contains(dlg.widget.geometry())
+            label = dlg.mirrorchyanUpdateCard.contentLabel
+            assert label.width() >= label.sizeHint().width()
+            assert label.height() >= label.sizeHint().height()
+            assert dlg.githubUpdateCard.button.isEnabled()
+        finally:
+            dlg.deleteLater()
+            parent.deleteLater()
+
     def test_history_appends_without_moving_controls_or_scroll(self, qapp):
         from module.update.changelog import UpdateNotes, VersionNote
         from app.card.messagebox_custom import MessageBoxUpdate

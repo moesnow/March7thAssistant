@@ -5,7 +5,11 @@ from unittest.mock import Mock
 
 import pytest
 from PySide6.QtWidgets import QApplication, QWidget
+from qfluentwidgets import InfoBarIcon
 
+from app.common.icon import NoticeIcon
+from app.common.notice import NoticeLevel
+from app.components import update_notice
 from app.tools import check_update
 from module.update.changelog import ChangelogCancelled
 from module.update.version_check import UpdateInfo
@@ -44,6 +48,89 @@ def update_env(qapp, monkeypatch):
     qapp.processEvents()
 
 
+@pytest.mark.parametrize("level, icon, mark", [
+    (NoticeLevel.WARNING, InfoBarIcon.WARNING, "triangle"),
+    (NoticeLevel.ERROR, InfoBarIcon.ERROR, "alert"),
+])
+def test_update_bar_paints_semantic_icon_without_changing_level(monkeypatch, update_env, level, icon, mark):
+    parent, _, _ = update_env
+    marks = []
+    draw = update_notice.glyph
+
+    def record_mark(painter, kind, rect, color):
+        marks.append(kind)
+        draw(painter, kind, rect, color)
+
+    monkeypatch.setattr(update_notice, 'glyph', record_mark)
+    bar = update_notice.show_update_notice(level, "message", parent=parent, duration=-1)
+    try:
+        bar.iconWidget.grab()
+        assert bar.icon == icon
+        assert marks[-1] == mark
+    finally:
+        bar.close()
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+@pytest.mark.parametrize("reason", [None, "offline", "  "])
+@pytest.mark.parametrize("cached", [None, "v2.0"])
+def test_check_notice_depends_on_current_result(monkeypatch, update_env, automatic, reason, cached):
+    parent, _, _ = update_env
+    parent.detected_update_version = cached
+    parent.setDetectedUpdateVersion = Mock()
+    notice = Mock()
+    monkeypatch.setattr(update_notice, 'show_notice', notice)
+    monkeypatch.setattr(check_update, 'check_for_update', Mock(
+        return_value=None, side_effect=OSError(reason) if reason is not None else None,
+    ))
+    check_update.checkUpdate(parent, flag=automatic)
+    if reason is not None:
+        parent.setDetectedUpdateVersion.assert_not_called()
+        assert parent.detected_update_version == cached
+        expected = check_update.tr("检查更新失败，请稍后重试。")
+        if reason.strip():
+            expected += "\n" + reason
+        assert notice.call_args.args == (NoticeLevel.ERROR, expected)
+    else:
+        assert notice.call_args.args[0] is NoticeLevel.SUCCESS
+        parent.setDetectedUpdateVersion.assert_called_once_with(None)
+
+
+@pytest.mark.parametrize("options, enabled", [({"silent": True}, True), ({"flag": True}, False)])
+@pytest.mark.parametrize("failed", [False, True])
+def test_suppressed_check_stays_quiet(monkeypatch, update_env, options, enabled, failed):
+    parent, config, _ = update_env
+    config.check_update = enabled
+    parent.detected_update_version = "v2.0"
+    parent.setDetectedUpdateVersion = Mock()
+    notice = Mock()
+    monkeypatch.setattr(update_notice, 'show_notice', notice)
+    monkeypatch.setattr(check_update, 'check_for_update', Mock(
+        return_value=None, side_effect=OSError("offline") if failed else None,
+    ))
+    check_update.checkUpdate(parent, **options)
+    notice.assert_not_called()
+    check_update.check_for_update.assert_called_once()
+    if failed:
+        parent.setDetectedUpdateVersion.assert_not_called()
+    else:
+        parent.setDetectedUpdateVersion.assert_called_once_with(None)
+
+
+def test_check_in_progress_is_informational_only_for_visible_requests(monkeypatch, update_env):
+    parent, config, _ = update_env
+    config.check_update = False
+    parent.update_thread = Mock(isRunning=Mock(return_value=True))
+    notice = Mock()
+    monkeypatch.setattr(update_notice, 'show_notice', notice)
+    check_update.checkUpdate(parent, flag=True)
+    check_update.checkUpdate(parent, silent=True)
+    notice.assert_not_called()
+    check_update.checkUpdate(parent)
+    assert notice.call_args.args[0] is NoticeLevel.INFO
+    check_update.check_for_update.assert_not_called()
+
+
 def test_history_failure_keeps_release_note_and_download_available(qapp, monkeypatch, update_env):
     parent, _, _ = update_env
     monkeypatch.setattr(check_update, 'fetch_changelog', Mock(side_effect=OSError('offline')))
@@ -53,6 +140,7 @@ def test_history_failure_keeps_release_note_and_download_available(qapp, monkeyp
         assert dlg.githubUpdateCard.isEnabled()
         assert (dlg.banner.currentPill.text(), dlg.banner.targetPill.text()) == ('v1.0', 'v3.0')
         pump_until(qapp, lambda: '暂时无法加载' in dlg.historyStatusLabel.text())
+        assert dlg.historyStatus.iconWidget._icon.mark == "alert"
         assert '最新发布说明' in dlg.contentLabel.text()
         assert dlg.githubUpdateCard.isEnabled()
         seen.append(True)
@@ -86,13 +174,48 @@ def test_closed_dialog_cancels_running_request(qapp, monkeypatch, update_env):
     check_update.checkUpdate(parent)
 
 
-def test_silent_check_does_not_fetch_history(monkeypatch, update_env):
-    parent, _, _ = update_env
+@pytest.mark.parametrize("options, enabled", [({"silent": True}, True), ({"flag": True}, False)])
+def test_suppressed_discovery_updates_badge_without_opening_dialog(monkeypatch, update_env, options, enabled):
+    parent, config, info = update_env
+    config.check_update = enabled
+    parent.setDetectedUpdateVersion = Mock()
     fetch = Mock()
     monkeypatch.setattr(check_update, 'fetch_changelog', fetch)
-    check_update.checkUpdate(parent, silent=True)
+    monkeypatch.setattr(check_update, 'MessageBoxUpdate', Mock())
+    monkeypatch.setattr(update_notice, 'show_notice', Mock())
+    check_update.checkUpdate(parent, **options)
+    parent.setDetectedUpdateVersion.assert_called_once_with(info.version)
+    check_update.MessageBoxUpdate.assert_not_called()
+    update_notice.show_notice.assert_not_called()
     fetch.assert_not_called()
     assert not hasattr(parent, '_update_notes_threads')
+
+
+@pytest.mark.parametrize("options", [{"silent": True}, {"flag": True}])
+def test_desktop_twin_skips_background_checks(monkeypatch, update_env, options):
+    parent, _, _ = update_env
+    monkeypatch.setattr('utils.desktop_twin.in_desktop_twin', lambda: True)
+    monkeypatch.setattr(update_notice, 'show_notice', Mock())
+    check_update.checkUpdate(parent, **options)
+    check_update.check_for_update.assert_not_called()
+    update_notice.show_notice.assert_not_called()
+
+
+def test_unconfigured_mirror_warns_and_keeps_github_available(monkeypatch, update_env):
+    parent, _, _ = update_env
+    notice = Mock()
+    monkeypatch.setattr(update_notice, 'show_notice', notice)
+    monkeypatch.setattr(check_update, 'fetch_changelog', Mock(return_value=''))
+
+    def inspect(dlg):
+        dlg.mirrorchyanUpdateCard.button.click()
+        assert dlg.githubUpdateCard.button.isEnabled()
+        dlg.done(0)
+        return False
+
+    monkeypatch.setattr(check_update.MessageBoxUpdate, 'exec', inspect)
+    check_update.checkUpdate(parent)
+    assert notice.call_args.args[0] is NoticeLevel.WARNING
 
 
 def test_mirror_version_mismatch_does_not_offer_wrong_package(monkeypatch, update_env):
@@ -118,6 +241,7 @@ def test_mirror_version_mismatch_does_not_offer_wrong_package(monkeypatch, updat
     def inspect(dlg):
         card = dlg.mirrorchyanUpdateCard
         assert not card.isEnabled() and not card.button.isEnabled()
+        assert card.findChild(NoticeIcon)._icon.mark == "triangle"
         assert dlg.githubUpdateCard.isEnabled()
         assert card.contentLabel.text() == check_update.tr("该渠道版本与目标版本不一致，请稍后重试")
         assert "QPushButton:disabled" in card.button.styleSheet()
@@ -135,6 +259,7 @@ def test_successful_history_is_appended_after_latest_note(qapp, monkeypatch, upd
     monkeypatch.setattr(check_update, 'fetch_changelog', Mock(return_value=document))
     def inspect(dlg):
         pump_until(qapp, lambda: '中间版本' in dlg.contentLabel.text())
+        assert dlg.historyStatus.iconWidget._icon == InfoBarIcon.SUCCESS
         text = dlg.contentLabel.text()
         assert text.index('最新发布说明') < text.index('中间版本')
         assert '旧的目标说明' not in text

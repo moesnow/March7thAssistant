@@ -3,6 +3,7 @@ import sys
 import pytest
 
 from module.update.downloader import (
+    DownloadRecovery,
     format_size,
     resolve_filename_from_content_disposition,
     normalize_sha256,
@@ -100,6 +101,83 @@ class TestBuildChecksumMismatchDetail:
         result = build_checksum_mismatch_detail("abc123", "def456")
         assert "abc123" in result
         assert "def456" in result
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("broken_notice", [False, True])
+def test_download_recovery_signals_only_scheduled_attempts(tmp_path, monkeypatch, fallback, broken_notice):
+    from unittest.mock import Mock
+    from module.update import downloader
+    from module.update.update_engine import UpdateEngine, UpdateError
+
+    session = Mock()
+    session.get.side_effect = downloader.requests.ConnectionError("offline")
+    monkeypatch.setattr(downloader.requests, "Session", lambda: session)
+    sleep = Mock()
+    monkeypatch.setattr(downloader.Downloader, "_sleep_with_cancel", sleep)
+    aria2 = Mock(side_effect=OSError("offline"))
+    monkeypatch.setattr(downloader.Downloader, "_download_with_aria2", aria2)
+    recovery = []
+
+    def on_recovery(event):
+        recovery.append(event)
+        if broken_notice:
+            raise RuntimeError("Signal source has been deleted")
+
+    engine = UpdateEngine(logger=Mock(), recovery_callback=on_recovery)
+    engine.temp_path = str(tmp_path)
+    engine.set_package("https://example.com/test.zip", "test.zip")
+    engine.aria2_path = str(tmp_path / "aria2c.exe") if fallback else None
+    if fallback:
+        (tmp_path / "aria2c.exe").touch()
+
+    with pytest.raises(UpdateError) as exc:
+        engine.download_with_progress()
+
+    assert isinstance(exc.value.__cause__, downloader.DownloadError)
+    assert str(exc.value.__cause__.__cause__) == "offline"
+    assert session.get.call_count == 5
+    assert [call.args for call in sleep.call_args_list] == [(2,)] * 4
+    expected = [DownloadRecovery.RETRY] * 4
+    if fallback:
+        expected.append(DownloadRecovery.FALLBACK)
+    assert recovery == expected
+    assert aria2.call_count == int(fallback)
+
+
+@pytest.mark.parametrize("cancel_at, attempts", [(DownloadRecovery.RETRY, 1), (DownloadRecovery.FALLBACK, 5)])
+def test_cancelling_during_recovery_stops_further_attempts(tmp_path, monkeypatch, cancel_at, attempts):
+    from unittest.mock import Mock
+    from module.update import downloader
+    from module.update.update_engine import UpdateCancelledError, UpdateEngine
+
+    session = Mock()
+    session.get.side_effect = downloader.requests.ConnectionError("offline")
+    monkeypatch.setattr(downloader.requests, "Session", lambda: session)
+    launch = Mock(side_effect=AssertionError("aria2 should not start after cancellation"))
+    monkeypatch.setattr(downloader.subprocess, "Popen", launch)
+    recovery = []
+
+    def on_recovery(event):
+        recovery.append(event)
+        if event is cancel_at:
+            engine.request_cancel()
+
+    engine = UpdateEngine(logger=Mock(), recovery_callback=on_recovery)
+    engine.temp_path = str(tmp_path)
+    engine.set_package("https://example.com/test.zip", "test.zip")
+    engine.aria2_path = str(tmp_path / "aria2c.exe")
+    (tmp_path / "aria2c.exe").touch()
+    if cancel_at is DownloadRecovery.FALLBACK:
+        monkeypatch.setattr(downloader.Downloader, "_sleep_with_cancel", lambda self, delay: None)
+
+    with pytest.raises(UpdateCancelledError):
+        engine.download_with_progress()
+
+    assert recovery[-1] is cancel_at
+    assert session.get.call_count == attempts
+    launch.assert_not_called()
+    assert engine._active_downloader is None
 
 
 class TestAria2LongPath:

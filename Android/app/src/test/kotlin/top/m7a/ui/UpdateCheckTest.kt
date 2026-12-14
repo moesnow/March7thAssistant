@@ -4,8 +4,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.m7a.R
 
 class UpdateCheckTest {
     @Test
@@ -76,7 +79,91 @@ class UpdateCheckTest {
         )
         checker.check(automatic = true)
 
-        assertEquals("v2026.11.8", checker.snapshot.first { it.state == UpdateState.CheckFailed }.detectedVersion)
+        val result = checker.snapshot.first { it.state == UpdateState.CheckFailed }
+        assertEquals("v2026.11.8", result.detectedVersion)
+        assertEquals(NoticeLevel.ERROR, result.state.checkLevel)
+        assertEquals(R.string.update_check_failed, result.state.checkNoticeText)
+    }
+
+    @Test(timeout = 5000)
+    fun failedManualRecheckKeepsTheVersionButReportsAnError() = runBlocking {
+        val checker = UpdateCheckController(
+            this, UpdateChannel.STABLE, "v2026.11.7", findRelease = { error("offline") }, saveChannel = {},
+            initialState = UpdateState.Available(release("v2026.11.8")),
+        )
+        checker.check()
+
+        val result = checker.snapshot.first { it.state == UpdateState.CheckFailed }
+        assertEquals("v2026.11.8", result.detectedVersion)
+        assertEquals(NoticeLevel.ERROR, result.state.checkLevel)
+        assertEquals(R.string.update_check_failed, result.state.checkNoticeText)
+    }
+
+    @Test
+    fun checkNoticesDistinguishMissingResultsFromCompletedChecks() {
+        assertEquals(NoticeLevel.INFO, UpdateState.Checking.checkLevel)
+        assertEquals(NoticeLevel.INFO, UpdateState.NoAndroidRelease.checkLevel)
+        assertEquals(NoticeLevel.SUCCESS, UpdateState.Latest(null).checkLevel)
+        assertEquals(NoticeLevel.ERROR, UpdateState.CheckFailed.checkLevel)
+        assertEquals(R.string.update_check_failed, UpdateState.CheckFailed.checkNoticeText)
+        assertEquals(R.string.update_no_android_release, UpdateState.NoAndroidRelease.checkNoticeText)
+        assertNull(UpdateState.Latest(null).checkNoticeText)
+        assertNull(UpdateState.Checking.checkNoticeText)
+    }
+
+    @Test
+    fun failedDownloadsAreErrorsEvenWhenTheUserCanSwitchSources() {
+        for (problem in UpdateProblem.entries) {
+            val failed = UpdatePackageState.DownloadFailed(UpdateSource.MIRROR, problem)
+            assertEquals(problem.name, NoticeLevel.ERROR, failed.level)
+        }
+    }
+
+    @Test
+    fun installationRequiresSystemConfirmationEvenAfterThePackageIsReady() {
+        assertEquals(NoticeLevel.SUCCESS, InstallStatus.READY.notice(false).level)
+        assertEquals(NoticeLevel.INFO, InstallStatus.OPENED.notice(false).level)
+        assertEquals(NoticeLevel.WARNING, InstallStatus.PERMISSION_REQUIRED.notice(false).level)
+        assertEquals(NoticeLevel.ERROR, InstallStatus.FAILED.notice(false).level)
+        assertEquals(InstallNotice(NoticeLevel.ERROR, R.string.update_install_failed), InstallStatus.FAILED.notice(true))
+        assertEquals(InstallNotice(NoticeLevel.INFO, R.string.update_install_wait), InstallStatus.READY.notice(true))
+    }
+
+    @Test
+    fun cancellationIgnoresLateResultsAndAllowsANewDownloadAfterCleanup() = runBlocking {
+        val checker = UpdateCheckController(
+            this, UpdateChannel.STABLE, "v2026.11.7", findRelease = { null }, saveChannel = {},
+            initialState = UpdateState.Available(release("v2026.11.8"), UpdatePackageState.Downloading(1, 2)),
+        )
+        fun available() = checker.snapshot.value.state as UpdateState.Available
+        checker.updatePackageState(UpdatePackageState.Cancelling)
+        checker.check()
+        checker.selectChannel(UpdateChannel.BETA)
+        checker.updatePackageState(UpdatePackageState.Downloading(2, 2))
+        checker.updatePackageState(UpdatePackageState.DownloadFailed(UpdateSource.GITHUB))
+        checker.updatePackageState(UpdatePackageState.Ready())
+        assertEquals(UpdateChannel.STABLE, checker.snapshot.value.channel)
+        assertEquals(UpdatePackageState.Cancelling, available().packageState)
+        assertFalse(available().downloadCancelled)
+        checker.updatePackageState(UpdatePackageState.Idle)
+        checker.check(automatic = true)
+        assertEquals(UpdatePackageState.Idle, available().packageState)
+        assertTrue(available().downloadCancelled)
+        assertFalse(available().packageState.busy)
+        checker.updatePackageState(UpdatePackageState.Connecting)
+        assertEquals(UpdatePackageState.Connecting, available().packageState)
+        assertFalse(available().downloadCancelled)
+    }
+
+    @Test
+    fun clearingACdkFailureDoesNotReportCancellation() = runBlocking {
+        val failed = UpdatePackageState.DownloadFailed(UpdateSource.MIRROR, UpdateProblem.CDK_INVALID)
+        val checker = UpdateCheckController(
+            this, UpdateChannel.STABLE, "v2026.11.7", findRelease = { null }, saveChannel = {},
+            initialState = UpdateState.Available(release("v2026.11.8"), failed),
+        )
+        checker.updatePackageState(UpdatePackageState.Idle)
+        assertFalse((checker.snapshot.value.state as UpdateState.Available).downloadCancelled)
     }
 
     @Test(timeout = 5000)

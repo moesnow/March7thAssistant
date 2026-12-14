@@ -3585,7 +3585,7 @@ msgid "当前是最新版本(＾∀＾●)"
 msgstr ""
 
 #: app/tools/check_update.py:285
-msgid "检测更新失败(╥╯﹏╰╥)"
+msgid "检查更新失败，请稍后重试。"
 msgstr ""
 
 #: app/tools/check_update.py:301
@@ -4350,6 +4350,18 @@ msgstr ""
 msgid "检测更新失败"
 msgstr ""
 
+#: module/update/helper_app.py:557
+msgid "Mirror酱 暂不可用，已改用 GitHub 下载"
+msgstr ""
+
+#: module/update/downloader.py:50
+msgid "下载中断，正在自动重试…"
+msgstr ""
+
+#: module/update/downloader.py:51
+msgid "正在改用备用方式下载更新包…"
+msgstr ""
+
 #: module/update/update_engine.py:263
 msgid "正在下载更新包..."
 msgstr ""
@@ -4458,7 +4470,11 @@ msgstr ""
 msgid "Mirror酱 API 请求失败"
 msgstr ""
 
-#: module/update/version_check.py:331
+#: module/update/version_check.py:381 module/update/version_check.py:487
+msgid "更新接口未返回有效版本信息"
+msgstr ""
+
+#: module/update/version_check.py:380 module/update/version_check.py:487
 msgid "更新接口未返回有效版本信息，请稍后重试"
 msgstr ""
 

@@ -77,8 +77,9 @@ internal class UpdateCheckController(
     fun updatePackageState(state: UpdatePackageState) {
         data.update { current ->
             val available = current.state as? UpdateState.Available ?: return@update current
-            if (available.packageState == UpdatePackageState.Cancelling && state != UpdatePackageState.Idle) return@update current
-            current.copy(state = available.copy(packageState = state))
+            val cancelling = available.packageState == UpdatePackageState.Cancelling
+            if (cancelling && state != UpdatePackageState.Idle) return@update current
+            current.copy(state = available.copy(packageState = state, downloadCancelled = cancelling))
         }
     }
 

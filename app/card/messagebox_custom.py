@@ -4,12 +4,15 @@ from PySide6.QtGui import QPixmap, QDesktopServices, QFont
 from qfluentwidgets import (MessageBox, LineEdit, ComboBox, EditableComboBox, DateTimeEdit,
                             BodyLabel, FluentStyleSheet, TextEdit, Slider, FluentIcon, qconfig, StrongBodyLabel,
                             isDarkTheme, PrimaryPushSettingCard, InfoBar, InfoBarPosition, PushButton, CheckBox, SimpleCardWidget,
-                            TextBrowser, setCustomStyleSheet)
+                            TextBrowser, TextWrap, setCustomStyleSheet)
 from app.components.ascii_spin_box import AsciiSpinBox
 from app.common.accent import accent_html
+from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot
+from app.common.notice import NoticeEvent
 from app.components.mascot_dialog import add_mascot
 from app.components.update_banner import UpdateBanner
+from app.components.update_notice import UpdateNoticeStrip
 from app.overview.style import primary_button_qss
 from app.pages.common import is_evernight
 from qfluentwidgets import FluentIcon as FIF
@@ -366,16 +369,16 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self._history_closed = False
         self._history_sections = ()
         self._history_limit = 10
-        self.historyStatusLabel = BodyLabel("", content_container)
-        self.historyStatusLabel.setWordWrap(True)
-        self.historyStatusLabel.hide()
+        self.historyStatus = UpdateNoticeStrip(content_container)
+        self.historyStatusLabel = self.historyStatus.textLabel
+        self.historyStatus.hide()
         self.moreHistoryButton = PushButton(tr("显示更早的更新记录"), content_container)
         self.moreHistoryButton.hide()
         self.moreHistoryButton.clicked.connect(self._showMoreHistory)
         self.fullHistoryLabel = BodyLabel("", content_container)
         self.fullHistoryLabel.setOpenExternalLinks(True)
         self.fullHistoryLabel.hide()
-        content_layout.insertWidget(0, self.historyStatusLabel)
+        content_layout.insertWidget(0, self.historyStatus)
         content_layout.addWidget(self.moreHistoryButton)
         content_layout.addWidget(self.fullHistoryLabel)
         content_layout.addStretch(1)
@@ -405,12 +408,25 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self._heightAnimation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._heightAnimation.valueChanged.connect(lambda value: self._scroll.setFixedHeight(int(value)))
 
+    def showMirrorMismatch(self):
+        card = self.mirrorchyanUpdateCard
+        card.setContent(TextWrap.wrap(tr("该渠道版本与目标版本不一致，请稍后重试"), 46, False)[0])
+        card.vBoxLayout.removeWidget(card.contentLabel)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(NoticeIcon(UpdateNoticeStrip.ICONS[NoticeEvent.DEGRADED.level.value], card))
+        row.addWidget(card.contentLabel)
+        row.addStretch()
+        card.vBoxLayout.addLayout(row)
+        card.setEnabled(False)
+
     def prepareHistory(self, current: str, target: str, latest_note: str):
         self._history_target = target
         self.banner.setVersions(current, target)
         self._history_sections = (VersionNote(target, clean_release_body(latest_note)),)
-        self.historyStatusLabel.setText(tr("正在加载历史更新记录……"))
-        self.historyStatusLabel.show()
+        self.historyStatus.setKind(NoticeEvent.IN_PROGRESS.level.value)
+        self.historyStatus.setText(tr("正在加载历史更新记录……"))
+        self.historyStatus.show()
         self.fullHistoryLabel.setText(accent_html(
             '<style>a {color: #f18cb9; font-weight: bold;}</style>'
             '<a href="' + html.escape(changelog_url(target), quote=True) + '">'
@@ -434,16 +450,19 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
             text = tr("已加载 {count} 份版本更新记录").format(count=len(result.sections))
         else:
             text = ""
-        self.historyStatusLabel.setText(text)
-        self.historyStatusLabel.setVisible(bool(text))
+        event = NoticeEvent.PARTIAL if result.partial else NoticeEvent.COMPLETED
+        self.historyStatus.setKind(event.level.value)
+        self.historyStatus.setText(text)
+        self.historyStatus.setVisible(bool(text))
         self._history_settled = True
         self._renderHistory()
 
     @Slot(str)
     def setHistoryError(self, message):
         if not self._history_closed:
-            self.historyStatusLabel.setText(message)
-            self.historyStatusLabel.show()
+            self.historyStatus.setKind(NoticeEvent.FAILED.level.value)
+            self.historyStatus.setText(message)
+            self.historyStatus.show()
             self._history_settled = True
             self._fitHistoryHeight()
 

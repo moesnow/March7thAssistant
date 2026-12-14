@@ -4,19 +4,21 @@ from concurrent.futures import CancelledError
 from enum import Enum
 
 import markdown
-from PySide6.QtCore import Qt, QCoreApplication, QThread, QUrl, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QThread, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
-from qfluentwidgets import InfoBar, InfoBarPosition
+from qfluentwidgets import InfoBarPosition, TextWrap
 
 from module.config import cfg
 from module.localization import tr
-from module.update.version_check import check_for_update
+from module.update.version_check import VersionCheckError, check_for_update
 from module.update.changelog import (ChangelogCancelled, clean_release_body,
                                      collect_update_notes, fetch_changelog)
 from module.logger import log
 from utils.version import Version
 
 from ..card.messagebox_custom import MessageBoxUpdate
+from ..common.notice import NoticeEvent
+from ..components.update_notice import show_update_notice
 from .network_check import NetworkCheckThread
 
 
@@ -153,7 +155,7 @@ class UpdateThread(NetworkCheckThread):
         except CancelledError:
             raise
         except Exception as e:
-            self.error_msg = str(e)
+            self.error_msg = e.reason if isinstance(e, VersionCheckError) else str(e)
             self.updateSignal.emit(UpdateStatus.FAILURE)
 
 
@@ -204,8 +206,7 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
             message_box.prepareHistory(update_thread.current_version, update_thread.version,
                                        update_thread.latest_note)
             if update_thread.mirror_version_mismatch:
-                message_box.mirrorchyanUpdateCard.setContent(tr("该渠道版本与目标版本不一致，请稍后重试"))
-                message_box.mirrorchyanUpdateCard.setEnabled(False)
+                message_box.showMirrorMismatch()
 
             notes_thread = UpdateNotesThread(
                 update_thread.current_version, update_thread.version, update_thread.latest_note,
@@ -236,11 +237,10 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
 
             def handle_mirrorchyan_click():
                 if not update_thread.mirrorchyan_assert_url:
-                    InfoBar.error(
+                    show_update_notice(
+                        NoticeEvent.DEGRADED.level,
+                        tr('请在“设置 → 更新 → 更新源”中选择 Mirror酱 并填写有效 CDK'),
                         title=tr("尚未配置 Mirror酱 更新源 (╥╯﹏╰╥)"),
-                        content=tr('请在“设置 → 更新 → 更新源”中选择 Mirror酱 并填写有效 CDK'),
-                        orient=Qt.Orientation.Horizontal,
-                        isClosable=True,
                         position=InfoBarPosition.TOP,
                         duration=5000,
                         parent=self,
@@ -271,11 +271,9 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
             if suppress_feedback:
                 return
 
-            InfoBar.success(
+            show_update_notice(
+                NoticeEvent.COMPLETED.level, "",
                 title=tr("当前是最新版本(＾∀＾●)"),
-                content="",
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
                 position=InfoBarPosition.TOP,
                 duration=1000,
                 parent=self,
@@ -284,11 +282,13 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
             if suppress_feedback:
                 return
 
-            InfoBar.warning(
-                title=tr("检测更新失败(╥╯﹏╰╥)"),
-                content=update_thread.error_msg,
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
+            message = tr("检查更新失败，请稍后重试。")
+            # Fluent 横排标题和正文会把较长的译文挤出主窗口，诊断信息另起一行。
+            if reason := update_thread.error_msg.strip():
+                message += f"\n{reason}"
+            message, _ = TextWrap.wrap(message, 56, False)
+            show_update_notice(
+                NoticeEvent.FAILED.level, message,
                 position=InfoBarPosition.TOP,
                 duration=5000,
                 parent=self,
@@ -300,11 +300,9 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
         if existing.isRunning():
             if suppress_feedback:
                 return
-            InfoBar.warning(
+            show_update_notice(
+                NoticeEvent.IN_PROGRESS.level, tr("请稍候，更新检查仍在进行中"),
                 title=tr("正在检测更新"),
-                content=tr("请稍候，更新检查仍在进行中"),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
                 position=InfoBarPosition.TOP,
                 duration=1000,
                 parent=self,

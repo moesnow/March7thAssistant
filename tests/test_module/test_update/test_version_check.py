@@ -173,6 +173,18 @@ class TestCheckGithub:
 
         assert get.call_count == 2
         assert error.value.__cause__ is not None
+        assert str(error.value) == "检测更新失败: 更新接口未返回有效版本信息，请稍后重试"
+        assert error.value.reason == "更新接口未返回有效版本信息"
+
+    def test_failed_check_preserves_http_status_in_notice_and_full_message(self, github_api):
+        _, get = github_api
+        get.return_value = Mock(status_code=502)
+
+        with pytest.raises(version_check.VersionCheckError) as error:
+            version_check._check_github(False, "v2026.10.16")
+
+        assert error.value.reason == "更新接口未返回有效版本信息 (HTTP 502)"
+        assert str(error.value).endswith("请稍后重试 (HTTP 502)")
 
     @pytest.mark.parametrize("failure", [requests.Timeout("timed out"),
                                          requests.ConnectionError("offline"),
@@ -333,8 +345,12 @@ def test_403_rejects_unofficial_latest_redirect(github_api):
         "Location": "https://example.com/moesnow/March7thAssistant/releases/tag/v2026.11.17",
     })]
 
-    with pytest.raises(version_check.VersionCheckError, match="GitHub API 返回 HTTP 403"):
+    with pytest.raises(version_check.VersionCheckError, match="GitHub API 返回 HTTP 403") as error:
         version_check._check_github(False, "v2026.11.8")
+    assert "HTTP 403" in error.value.reason
+    assert "更新接口未返回有效版本信息" in error.value.reason
+    assert "请稍后重试" not in error.value.reason
+    assert "请稍后重试" in str(error.value)
     assert get.call_count == 2
 
 
