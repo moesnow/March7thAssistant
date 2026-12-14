@@ -156,6 +156,11 @@ class GameLogOverlay(QWidget):
         self.logLabel.setWordWrap(False)
         if sys.platform == 'win32':
             self.logLabel.setFont(QFont('NSimSun', 10))
+        elif sys.platform == 'darwin':
+            font = QFont()
+            font.setFamilies(['Menlo', 'PingFang SC'])
+            font.setPointSize(10)
+            self.logLabel.setFont(font)
         else:
             self.logLabel.setFont(QFont('DejaVu Sans Mono', 10))
 

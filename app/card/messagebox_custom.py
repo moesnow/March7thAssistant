@@ -30,6 +30,7 @@ import time
 import base64
 import html
 import re
+import sys
 from module.update.changelog import (VersionNote, changelog_url, clean_release_body,
                                      is_allowed_note_url, render_update_sections,
                                      split_update_html_blocks)
@@ -289,6 +290,18 @@ class MessageBoxHtml(MessageBox):
             QDesktopServices.openUrl(QUrl(url))
 
 
+def _ui_font_css():
+    if sys.platform == "darwin":
+        return "'PingFang SC', '.AppleSystemUIFont'"
+    return "'Segoe UI', 'Microsoft YaHei', 'PingFang SC'"
+
+
+def _mono_font_css(default="'Cascadia Mono', 'Consolas', 'Courier New', monospace"):
+    if sys.platform == "darwin":
+        return "'Menlo', 'PingFang SC'"
+    return default
+
+
 def style_card_button(card):
     """设置卡上的主按钮换成和其他页面一致的深粉。"""
     light, dark = primary_button_qss(is_evernight())
@@ -296,7 +309,7 @@ def style_card_button(card):
                 if isDarkTheme() else
                 "QPushButton:disabled { background-color: rgb(205, 205, 205); border: none; color: rgba(255, 255, 255, 0.9); }")
     card.button.setStyleSheet(
-        "QPushButton { border-radius: 5px; padding: 5px 18px; font: 14px 'Segoe UI', 'Microsoft YaHei', 'PingFang SC'; }"
+        f"QPushButton {{ border-radius: 5px; padding: 5px 18px; font: 14px {_ui_font_css()}; }}"
         + (dark if isDarkTheme() else light).replace("PrimaryPushButton", "QPushButton") + disabled)
 
 
@@ -368,7 +381,7 @@ def style_update_notes_html(body_html: str, *, dark: bool | None = None,
             f'<table width="100%" cellspacing="0" cellpadding="0" '
             f'style="margin: 6px 0; border: 1px solid {border}; background-color: {pre_bg};">'
             f'<tr><td style="padding: 8px 10px;">'
-            f"<pre style=\"margin: 0; font-family: 'Cascadia Mono', 'Consolas', 'Courier New', monospace; "
+            f"<pre style=\"margin: 0; font-family: {_mono_font_css()}; "
             f'font-size: 12px; color: {code_fg};">{code}</pre>'
             f'</td></tr></table>'
         )
@@ -429,7 +442,7 @@ def style_update_notes_html(body_html: str, *, dark: bool | None = None,
         f"p {{ margin: {p_margin}; }}"
         f"ul, ol {{ margin: {list_margin}; }}"
         "li { margin: 2px 0; }"
-        f"code {{ font-family: 'Cascadia Mono', 'Consolas', 'Courier New', monospace; "
+        f"code {{ font-family: {_mono_font_css()}; "
         f"background-color: {code_bg}; color: {code_fg}; }}"
         "del { text-decoration: line-through; }"
         "table.md-table { border-collapse: collapse; margin: 6px 0; }"
@@ -819,6 +832,11 @@ class MessageBoxTutorial(MessageBox):
         }
         </style>
         """
+
+        tutorial_style = tutorial_style.replace(
+            "font-family: Consolas, Monaco, monospace;",
+            f"font-family: {_mono_font_css('Consolas, Monaco, monospace')};",
+        )
 
         # 根据主题调整样式
         if isDarkTheme():
