@@ -140,6 +140,8 @@ private fun NoteBlocks(
     openUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
     nested: Boolean = false,
+    bodyColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    textColors: NoteTextColors? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (nested) 6.dp else 8.dp)) {
@@ -148,26 +150,29 @@ private fun NoteBlocks(
                 is NoteBlock.Heading -> {
                     val topPadding = if (index > 0) (if (block.level <= 3) 4.dp else 2.dp) else 0.dp
                     val style = if (block.level <= 2) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall
-                    val color = if (block.level <= 3) scheme.onSurface else scheme.onSurfaceVariant
+                    val color = textColors?.strong ?: if (block.level <= 3) scheme.onSurface else scheme.onSurfaceVariant
                     NoteRichText(
                         block.inlines, openUrl, style, color,
+                        colorsOverride = textColors,
                         modifier = Modifier.padding(top = topPadding).semantics { heading() },
                     )
                 }
                 is NoteBlock.Paragraph -> NoteRichText(
-                    block.inlines, openUrl, MaterialTheme.typography.bodyMedium, scheme.onSurfaceVariant,
+                    block.inlines, openUrl, MaterialTheme.typography.bodyMedium, bodyColor,
+                    colorsOverride = textColors,
                 )
                 NoteBlock.Divider -> HorizontalDivider(Modifier.padding(vertical = 4.dp), color = scheme.outlineVariant)
                 is NoteBlock.BulletList -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (item in block.items) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             val marker = Modifier.padding(top = 8.dp).size(5.dp)
+                            val dotColor = textColors?.link ?: scheme.primary
                             if (nested) {
-                                Box(marker.border(1.2.dp, scheme.primary, CircleShape))
+                                Box(marker.border(1.2.dp, dotColor, CircleShape))
                             } else {
-                                Box(marker.background(scheme.primary, CircleShape))
+                                Box(marker.background(dotColor, CircleShape))
                             }
-                            NoteListItemContent(item, openUrl, Modifier.weight(1f))
+                            NoteListItemContent(item, openUrl, bodyColor, textColors, Modifier.weight(1f))
                         }
                     }
                 }
@@ -178,14 +183,14 @@ private fun NoteBlocks(
                                 "${item.number ?: 1}.",
                                 Modifier.widthIn(min = 20.dp),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = scheme.primary,
+                                color = textColors?.link ?: scheme.primary,
                             )
-                            NoteListItemContent(item, openUrl, Modifier.weight(1f))
+                            NoteListItemContent(item, openUrl, bodyColor, textColors, Modifier.weight(1f))
                         }
                     }
                 }
                 is NoteBlock.Quote -> {
-                    val barColor = scheme.primary.copy(alpha = 0.45f)
+                    val barColor = (textColors?.link ?: scheme.primary).copy(alpha = 0.45f)
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -201,7 +206,34 @@ private fun NoteBlocks(
                             }
                             .padding(start = 12.dp, top = 2.dp, bottom = 2.dp),
                     ) {
-                        NoteBlocks(block.blocks, openUrl, nested = true)
+                        NoteBlocks(block.blocks, openUrl, nested = true, bodyColor = bodyColor, textColors = textColors)
+                    }
+                }
+                is NoteBlock.Alert -> {
+                    val (tone, icon) = when (block.kind) {
+                        NoteAlertKind.NOTE -> Tone.NEUTRAL to M7Icons.Info
+                        NoteAlertKind.TIP -> Tone.SUCCESS to M7Icons.CheckCircle
+                        NoteAlertKind.IMPORTANT -> Tone.ACTIVE to M7Icons.Info
+                        NoteAlertKind.WARNING -> Tone.WARNING to M7Icons.Warning
+                        NoteAlertKind.CAUTION -> Tone.ERROR to M7Icons.Error
+                    }
+                    NoticeContainer(tone = tone, icon = icon) { colors ->
+                        val alertColors = remember(tone, colors.content, scheme.primary) {
+                            NoteTextColors(
+                                link = if (tone == Tone.NEUTRAL) scheme.primary else colors.content,
+                                strong = colors.content,
+                                codeText = colors.content,
+                                codeBackground = colors.content.copy(alpha = 0.12f),
+                            )
+                        }
+                        NoteBlocks(
+                            block.blocks,
+                            openUrl,
+                            modifier = Modifier.weight(1f),
+                            nested = true,
+                            bodyColor = colors.content,
+                            textColors = alertColors,
+                        )
                     }
                 }
                 is NoteBlock.CodeBlock -> Box(
@@ -224,14 +256,19 @@ private fun NoteBlocks(
 }
 
 @Composable
-private fun NoteListItemContent(item: NoteListItem, openUrl: (String) -> Unit, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
+private fun NoteListItemContent(
+    item: NoteListItem,
+    openUrl: (String) -> Unit,
+    bodyColor: Color,
+    textColors: NoteTextColors?,
+    modifier: Modifier = Modifier,
+) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (item.inlines.isNotEmpty()) {
-            NoteRichText(item.inlines, openUrl, MaterialTheme.typography.bodyMedium, scheme.onSurfaceVariant)
+            NoteRichText(item.inlines, openUrl, MaterialTheme.typography.bodyMedium, bodyColor, colorsOverride = textColors)
         }
         if (item.children.isNotEmpty()) {
-            NoteBlocks(item.children, openUrl, nested = true)
+            NoteBlocks(item.children, openUrl, nested = true, bodyColor = bodyColor, textColors = textColors)
         }
     }
 }
@@ -243,9 +280,10 @@ private fun NoteRichText(
     style: TextStyle,
     color: Color,
     modifier: Modifier = Modifier,
+    colorsOverride: NoteTextColors? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val colors = remember(scheme.primary, scheme.onSurface, scheme.surfaceContainerHigh) {
+    val colors = colorsOverride ?: remember(scheme.primary, scheme.onSurface, scheme.surfaceContainerHigh) {
         NoteTextColors(
             link = scheme.primary,
             strong = scheme.onSurface,

@@ -402,6 +402,41 @@ class TestUpdateDialogHistory:
             dlg.deleteLater()
             parent.deleteLater()
 
+    def test_update_dialog_renders_gfm_alerts_as_notice_cards_without_ghosts(self, qapp):
+        from module.update.changelog import UpdateNotes, VersionNote
+        from app.card.messagebox_custom import MessageBoxUpdate, UpdateAlertCard
+        from PySide6.QtWidgets import QWidget
+
+        parent = QWidget()
+        parent.resize(1320, 758)
+        parent.show()
+        dlg = MessageBoxUpdate('发现新版本', '', parent)
+        note = (
+            "> [!WARNING]\n"
+            "> 使用 **v2026.12.5 ～ v2026.12.7** 的用户请参阅 [处理办法](https://m7a.top/docs/#/assets/docs/UpdateBlocked)。\n\n"
+            "> [!TIP]\n"
+            "> 支持 Mirror酱 增量更新。\n\n"
+            "> 普通引用保持原样。\n"
+        )
+        try:
+            dlg.prepareHistory('v2026.12.7', 'v2026.12.12', note)
+            dlg.setHistory(UpdateNotes((VersionNote('v2026.12.12', note),)))
+            dlg.show()
+            _pump(qapp, 0.3)
+
+            assert dlg._notesBlocksHost.isVisible()
+            assert not dlg.contentLabel.isVisible()
+            cards = dlg._notesBlocksHost.findChildren(UpdateAlertCard)
+            assert [c.alertKind for c in cards] == ['warning', 'tip']
+            assert '旧版本' not in cards[0].textLabel.text()
+            assert 'https://m7a.top/docs/#/assets/docs/UpdateBlocked' in cards[0].textLabel.text()
+            # 重建后不应残留未脱离父控件的幽灵子控件
+            live_children = [w for w in dlg._notesBlocksHost.children() if isinstance(w, QWidget)]
+            assert all(dlg._notesBlocksLayout.indexOf(w) != -1 for w in live_children)
+        finally:
+            dlg.deleteLater()
+            parent.deleteLater()
+
     @pytest.mark.parametrize("deep", [False, True])
     def test_launch_helper_uses_runtime_path(self, qapp, tmp_path, monkeypatch, deep):
         import os

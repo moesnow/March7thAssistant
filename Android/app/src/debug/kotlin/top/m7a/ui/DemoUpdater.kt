@@ -26,7 +26,7 @@ internal fun rememberDemoUpdater(intent: Intent, preferences: UpdatePreferences)
     val assets = LocalContext.current.assets
     return remember(scene, scope, assets, preferences) {
         val fullChangelog = assets.open("Changelog.md").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val changelog = if (scene == "markdown") {
+        val changelog = if (scene == "markdown" || scene == "alerts") {
             fullChangelog.lineSequence().dropWhile { it != "## $MARKDOWN_VERSION" }.joinToString("\n")
         } else {
             fullChangelog.lineSequence().dropWhile { it != "## $BETA_VERSION" }.joinToString("\n")
@@ -37,12 +37,12 @@ internal fun rememberDemoUpdater(intent: Intent, preferences: UpdatePreferences)
                 .takeWhile { !it.startsWith("## ") }.joinToString("\n").trim(),
             187_600_000,
         )
-        val stable = if (scene == "markdown") {
-            release(MARKDOWN_VERSION, LocalDate.of(2026, 12, 11))
-        } else {
-            release(STABLE_VERSION, LocalDate.of(2026, 11, 8))
+        val stable = when (scene) {
+            "alerts" -> UpdateRelease(MARKDOWN_VERSION, LocalDate.of(2026, 12, 12), ALERTS_DEMO_NOTE, 187_600_000)
+            "markdown" -> release(MARKDOWN_VERSION, LocalDate.of(2026, 12, 11))
+            else -> release(STABLE_VERSION, LocalDate.of(2026, 11, 8))
         }
-        val beta = if (scene == "markdown") stable else release(BETA_VERSION, LocalDate.of(2026, 11, 9))
+        val beta = if (scene == "markdown" || scene == "alerts") stable else release(BETA_VERSION, LocalDate.of(2026, 11, 9))
         val installedVersion = demoInstalledVersion(scene)
         val update = if (preferences.channel.includesPrerelease) beta else stable
         val checker = UpdateCheckController(
@@ -59,7 +59,7 @@ internal fun rememberDemoUpdater(intent: Intent, preferences: UpdatePreferences)
             },
             saveChannel = { preferences.channel = it },
             initialState = when (scene) {
-                "available", "history", "history-error", "history-partial", "history-many", "history-live", "markdown" ->
+                "available", "history", "history-error", "history-partial", "history-many", "history-live", "markdown", "alerts" ->
                     UpdateState.Available(update)
                 "failed" -> UpdateState.CheckFailed
                 "latest" -> UpdateState.Latest(null)
@@ -76,10 +76,29 @@ private const val STABLE_VERSION = "v2026.11.8"
 private const val BETA_VERSION = "v2026.11.9-beta"
 private const val MARKDOWN_VERSION = "v2026.12.12"
 
+private val ALERTS_DEMO_NOTE = """
+> [!WARNING]
+> 使用 **v2026.12.5 ～ v2026.12.7** 且提示「更新被阻塞」的用户，请参阅 [旧版本升级处理办法](https://m7a.top/docs/#/assets/docs/UpdateBlocked)。
+
+> [!IMPORTANT]
+> 本次升级调整了配置目录结构，请勿删除 `userdata` 文件夹。
+
+> [!CAUTION]
+> 覆盖安装前请先彻底退出正在运行的旧版本，否则可能写入失败。
+
+> [!TIP]
+> 已有 Mirror酱 CDK 的用户可直接使用高速增量更新。
+
+> [!NOTE]
+> 以下为普通补充说明，适合放兼容性或背景信息。
+
+> 这是普通引用块（不带 `[!...]` 标记），仍然保持原有的粉色竖条样式。
+""".trimIndent()
+
 internal fun demoInstalledVersion(scene: String): String = when (scene) {
     "discovery", "history", "history-error", "history-partial", "history-live" -> "v2026.10.16"
     "history-many" -> "v2026.1.19"
-    "markdown" -> "v2026.12.8"
+    "markdown", "alerts" -> "v2026.12.8"
     else -> "v2026.11.7"
 }
 

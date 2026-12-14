@@ -400,6 +400,51 @@ class UpdateNotesMarkdownTest {
     }
 
     @Test
+    fun parsesGfmAlertsWhilePreservingRegularBlockquotes() {
+        val markdown = """
+            > [!WARNING]
+            > 使用 **v2026.12.5 ～ v2026.12.7**，请参阅 [处理办法](https://m7a.top/docs/#/assets/docs/UpdateBlocked)。
+
+            > [!tip]
+            > - 第一步
+            > - 第二步
+
+            > [!IMPORTANT]
+            >
+            > 第一段
+            >
+            > 第二段
+
+            > [!CAUTION]
+            > 勿删 `userdata`
+
+            > [!NOTE]
+            > 补充说明
+
+            > 普通引用块
+
+            > [!WARNING] 同行文字不算告警
+
+            > [!WARNING]
+        """.trimIndent()
+
+        val blocks = parseUpdateNoteMarkdown(markdown)
+        assertEquals(8, blocks.size)
+        assertEquals(NoteAlertKind.WARNING, (blocks[0] as NoteBlock.Alert).kind)
+        val tipAlert = blocks[1] as NoteBlock.Alert
+        assertEquals(NoteAlertKind.TIP, tipAlert.kind)
+        assertEquals(2, (tipAlert.blocks.single() as NoteBlock.BulletList).items.size)
+        val importantAlert = blocks[2] as NoteBlock.Alert
+        assertEquals(NoteAlertKind.IMPORTANT, importantAlert.kind)
+        assertEquals(2, importantAlert.blocks.size)
+        assertEquals(NoteAlertKind.CAUTION, (blocks[3] as NoteBlock.Alert).kind)
+        assertEquals(NoteAlertKind.NOTE, (blocks[4] as NoteBlock.Alert).kind)
+        assertTrue(blocks[5] is NoteBlock.Quote)
+        assertTrue(blocks[6] is NoteBlock.Quote)
+        assertTrue(blocks[7] is NoteBlock.Quote)
+    }
+
+    @Test
     fun parsesEntireRepositoryChangelogWithoutLeakingCommonMarkdownMarkers() {
         val changelog = File("../../assets/docs/Changelog.md")
         assertTrue("未找到更新日志文件: ${changelog.path}", changelog.isFile)
@@ -434,6 +479,7 @@ class UpdateNotesMarkdownTest {
                     addAll(collectPlainText(item.children))
                 }
                 is NoteBlock.Quote -> addAll(collectPlainText(block.blocks))
+                is NoteBlock.Alert -> addAll(collectPlainText(block.blocks))
                 NoteBlock.Divider, is NoteBlock.CodeBlock -> Unit
             }
         }

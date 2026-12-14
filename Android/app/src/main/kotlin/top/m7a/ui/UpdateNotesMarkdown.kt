@@ -13,6 +13,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 
+internal enum class NoteAlertKind { NOTE, TIP, IMPORTANT, WARNING, CAUTION }
+
 internal sealed interface NoteBlock {
     data class Heading(val level: Int, val inlines: List<NoteInline>) : NoteBlock
     data class Paragraph(val inlines: List<NoteInline>) : NoteBlock
@@ -20,6 +22,7 @@ internal sealed interface NoteBlock {
     data class BulletList(val items: List<NoteListItem>) : NoteBlock
     data class OrderedList(val items: List<NoteListItem>) : NoteBlock
     data class Quote(val blocks: List<NoteBlock>) : NoteBlock
+    data class Alert(val kind: NoteAlertKind, val blocks: List<NoteBlock>) : NoteBlock
     data class CodeBlock(val code: String, val language: String? = null) : NoteBlock
 }
 
@@ -55,6 +58,7 @@ private val atxHeadingRegex = Regex("""^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*)$""")
 private val closingHashesRegex = Regex("""[ \t]+#+[ \t]*$""")
 private val thematicBreakRegex = Regex("""^ {0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$""")
 private val blockquoteLineRegex = Regex("""^ {0,3}> ?(.*)$""")
+private val alertMarkerRegex = Regex("""^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)][ \t]*$""", RegexOption.IGNORE_CASE)
 private val bulletItemRegex = Regex("""^([ \t]*)([-*+])[ \t]+(.*)$""")
 private val orderedItemRegex = Regex("""^([ \t]*)(\d{1,9})([.)])[ \t]+(.*)$""")
 private val brTagRegex = Regex("""^<br\s*/?>""", RegexOption.IGNORE_CASE)
@@ -114,6 +118,16 @@ private fun parseBlocks(lines: List<String>, depth: Int): List<NoteBlock> {
                 val match = blockquoteLineRegex.matchEntire(lines[index]) ?: break
                 quoted += match.groupValues[1]
                 index++
+            }
+            val alertKind = quoted.firstOrNull()?.let { alertMarkerRegex.matchEntire(it) }?.let {
+                NoteAlertKind.valueOf(it.groupValues[1].uppercase())
+            }
+            if (alertKind != null) {
+                val alertInner = parseBlocks(quoted.drop(1), depth + 1)
+                if (alertInner.isNotEmpty()) {
+                    blocks += NoteBlock.Alert(alertKind, alertInner)
+                    continue
+                }
             }
             val inner = parseBlocks(quoted, depth + 1)
             if (inner.isNotEmpty()) blocks += NoteBlock.Quote(inner)

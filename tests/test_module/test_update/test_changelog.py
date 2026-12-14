@@ -275,6 +275,55 @@ def test_render_update_sections_isolates_sections_and_demotes_inner_headings():
     assert '<h3>三级标题</h3>' in rendered
 
 
+def test_render_update_markdown_supports_gfm_alerts_and_separates_quotes():
+    source = (
+        "> [!WARNING]\n"
+        "> 使用 **v2026.12.5 ～ v2026.12.7**，请参阅 [处理办法](https://m7a.top/docs/#/assets/docs/UpdateBlocked)。\n\n"
+        "> [!tip]\n"
+        "> - 第一步\n"
+        "> - 第二步\n\n"
+        "> [!IMPORTANT]\n"
+        ">\n"
+        "> 第一段\n"
+        ">\n"
+        "> 第二段\n\n"
+        "> [!CAUTION]\n"
+        "> 勿删 `userdata`\n\n"
+        "> [!NOTE]\n"
+        "> 补充说明\n\n"
+        "> 普通引用块\n\n"
+        "> [!WARNING] 同行文字不算告警\n\n"
+        "> [!WARNING]\n"
+    )
+    rendered = changelog.render_update_markdown(source)
+
+    assert '<blockquote data-alert="warning">' in rendered
+    assert '<blockquote data-alert="tip">\n<ul>\n<li>第一步</li>\n<li>第二步</li>\n</ul>\n</blockquote>' in rendered
+    assert '<blockquote data-alert="important">\n<p>第一段</p>\n<p>第二段</p>\n</blockquote>' in rendered
+    assert '<blockquote data-alert="caution">\n<p>勿删 <code>userdata</code></p>\n</blockquote>' in rendered
+    assert '<blockquote data-alert="note">\n<p>补充说明</p>\n</blockquote>' in rendered
+    assert '<blockquote>\n<p>普通引用块</p>\n</blockquote>' in rendered
+    assert '<blockquote>\n<p>[!WARNING] 同行文字不算告警</p>\n</blockquote>' in rendered
+    assert '<blockquote>\n<p>[!WARNING]</p>\n</blockquote>' in rendered
+
+    blocks = changelog.split_update_html_blocks(rendered)
+    alerts = [b.alert for b in blocks if b.alert is not None]
+    assert alerts == ['warning', 'tip', 'important', 'caution', 'note']
+    normal_html = "\n".join(b.html for b in blocks if b.alert is None)
+    assert '普通引用块' in normal_html
+    assert '同行文字不算告警' in normal_html
+
+
+def test_split_update_html_blocks_keeps_nested_alerts_inline():
+    source = "- 列表项\n\n    > [!WARNING]\n    > 嵌套警告\n"
+    rendered = changelog.render_update_markdown(source)
+    assert '<blockquote data-alert="warning">' in rendered
+    blocks = changelog.split_update_html_blocks(rendered)
+    assert len(blocks) == 1
+    assert blocks[0].alert is None
+    assert '<blockquote data-alert="warning">' in blocks[0].html
+
+
 def test_render_entire_repository_changelog_without_leaked_markers():
     from pathlib import Path
 

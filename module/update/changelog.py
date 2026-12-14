@@ -34,6 +34,16 @@ _RAW_LINK_OPEN_RE = re.compile(
     r"<a\b[^>]*\bhref\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))[^>]*>",
     re.IGNORECASE,
 )
+_ALERT_KINDS = frozenset(("note", "tip", "important", "warning", "caution"))
+_ALERT_LINE_RE = re.compile(r"^[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$", re.IGNORECASE)
+_BLOCK_TAG_RE = re.compile(r"<(/?)(blockquote|ul|ol|table|pre|div)\b([^>]*)>", re.IGNORECASE)
+_DATA_ALERT_RE = re.compile(r'\bdata-alert\s*=\s*"(note|tip|important|warning|caution)"', re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class UpdateHtmlBlock:
+    html: str
+    alert: str | None = None
 
 
 @dataclass(frozen=True)
@@ -231,6 +241,7 @@ def _trim_bare_url(url: str) -> str:
 
 def _build_markdown_renderer(*, demote_headings: bool):
     from markdown import Markdown
+    from markdown.blockprocessors import BlockQuoteProcessor
     from markdown.extensions import Extension
     from markdown.extensions.fenced_code import FencedCodeExtension
     from markdown.extensions.sane_lists import SaneListExtension
@@ -239,6 +250,33 @@ def _build_markdown_renderer(*, demote_headings: bool):
     from markdown.treeprocessors import Treeprocessor
 
     from module.docs.markup import _Strike
+
+    class _SeparateBlockQuoteProcessor(BlockQuoteProcessor):
+        """对齐 CommonMark/GFM：空行隔开的引用块独立分段，并识别 GFM Alerts（[!WARNING] 等）。"""
+
+        def run(self, parent, blocks):
+            block = blocks.pop(0)
+            m = self.RE.search(block)
+            if m:
+                before = block[:m.start()]
+                if before:
+                    self.parser.parseBlocks(parent, [before])
+                quoted = block[m.start():]
+                if quoted.startswith("\n"):
+                    quoted = quoted[1:]
+                block = "\n".join(self.clean(line) for line in quoted.split("\n"))
+            lines = block.split("\n")
+            alert_match = _ALERT_LINE_RE.fullmatch(lines[0]) if lines else None
+            alert_body = "\n".join(lines[1:]).lstrip("\n") if alert_match else ""
+            quote = ET.SubElement(parent, "blockquote")
+            if alert_match and alert_body.strip():
+                quote.attrib["data-alert"] = alert_match.group(1).lower()
+                chunk = alert_body
+            else:
+                chunk = block
+            self.parser.state.set("blockquote")
+            self.parser.parseChunk(quote, chunk)
+            self.parser.state.reset()
 
     class _BareHttpsLink(InlineProcessor):
         def handleMatch(self, match, data):
@@ -279,6 +317,7 @@ def _build_markdown_renderer(*, demote_headings: bool):
 
     class _UpdateMarkup(Extension):
         def extendMarkdown(self, md):
+            md.parser.blockprocessors.register(_SeparateBlockQuoteProcessor(md.parser), "quote", 20)
             md.inlinePatterns.register(_BareHttpsLink(_BARE_HTTPS_PATTERN, md), "bare_https", 110)
             md.inlinePatterns.register(_Strike(r"~~(?!\s)(.+?)(?<!\s)~~", md), "strike", 75)
             md.treeprocessors.register(_SanitizeUpdateTree(md), "sanitize_update_html", 5)
@@ -338,7 +377,7 @@ def _sanitize_raw_html(rendered: str) -> str:
 
 
 def render_update_markdown(text: str, *, demote_headings: bool = False) -> str:
-    """将更新公告 Markdown 转为语义 HTML，支持围栏代码块、删除线、表格、2 空格嵌套列表与裸 https 链接。"""
+    """将更新公告 Markdown 转为语义 HTML，支持 GFM Alerts、围栏代码块、删除线、表格、2 空格嵌套列表与裸 https 链接。"""
     from module.docs.markup import list_indentation
 
     normalized = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -347,6 +386,49 @@ def render_update_markdown(text: str, *, demote_headings: bool = False) -> str:
     renderer = _get_markdown_renderer(demote_headings=demote_headings)
     rendered = renderer.reset().convert(list_indentation(normalized))
     return _sanitize_raw_html(rendered)
+
+
+def split_update_html_blocks(body_html: str) -> tuple[UpdateHtmlBlock, ...]:
+    """拆分顶层 GFM Alert 块，供桌面端弹窗以原生圆角提示条混排，嵌套块保留在普通 HTML 中。"""
+    if not body_html or "data-alert" not in body_html:
+        return (UpdateHtmlBlock(body_html),) if body_html.strip() else ()
+
+    blocks: list[UpdateHtmlBlock] = []
+    depth = 0
+    cursor = 0
+    alert_kind: str | None = None
+    alert_open_start = 0
+    alert_inner_start = 0
+
+    for match in _BLOCK_TAG_RE.finditer(body_html):
+        is_close = bool(match.group(1))
+        tag = match.group(2).lower()
+        attrs = match.group(3)
+        if not is_close:
+            if depth == 0 and tag == "blockquote":
+                alert_match = _DATA_ALERT_RE.search(attrs)
+                if alert_match:
+                    alert_kind = alert_match.group(1).lower()
+                    alert_open_start = match.start()
+                    alert_inner_start = match.end()
+            depth += 1
+        else:
+            if depth > 0:
+                depth -= 1
+            if depth == 0 and alert_kind is not None and tag == "blockquote":
+                before = body_html[cursor:alert_open_start].strip()
+                if before:
+                    blocks.append(UpdateHtmlBlock(before))
+                inner = body_html[alert_inner_start:match.start()].strip()
+                if inner:
+                    blocks.append(UpdateHtmlBlock(inner, alert=alert_kind))
+                cursor = match.end()
+                alert_kind = None
+
+    tail = body_html[cursor:].strip()
+    if tail:
+        blocks.append(UpdateHtmlBlock(tail))
+    return tuple(blocks)
 
 
 def render_update_sections(sections: Sequence[VersionNote]) -> str:
