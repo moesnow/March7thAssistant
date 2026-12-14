@@ -842,6 +842,28 @@ def test_input_observer_distinguishes_rejected_and_dispatched_taps(adb, s1, stat
     assert sum(request["cmd"] == "tap" for request in s1.requests) == int(state != "blocked")
 
 
+def test_move_back_retry_is_visible_without_failing_the_task(adb, s1):
+    controller, _ = adb
+    controller.start_game_process()
+    s1.event("task_display_changed", to=0)
+    s1.event("move_back_started", attempt=1)
+    assert not controller.get_runtime_status().move_back_retrying
+
+    s1.event("move_back_failed", final=False)
+    s1.event("move_back_started", attempt=2)
+    retry = controller.get_runtime_status()
+    assert retry.move_back_retrying and retry.error_code is None
+
+    s1.event("task_display_changed", to=42)
+    s1.event("move_back_succeeded", first_frame_seq=10)
+    assert not controller.get_runtime_status().move_back_retrying
+
+    s1.event("move_back_failed", final=False)
+    s1.event("move_back_failed", final=True)
+    failed = controller.get_runtime_status()
+    assert not failed.move_back_retrying and failed.error_code == "move_back_failed"
+
+
 def test_watchdog_blocks_input_until_recovered_and_stops_on_manual_login(adb, s1):
     controller, _ = adb
     controller.start_game_process()

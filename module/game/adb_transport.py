@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import time
+from typing import Literal
 
 from module.config import cfg
 from module.localization import tr
@@ -43,8 +44,11 @@ _ADB_DISCONNECT = re.compile(r"device (?:offline|disconnected|unauthorized|not f
 class AdbError(RuntimeError):
     """ADB 操作失败。界面按 code 判断原因，str(error) 用于显示。"""
 
-    def __init__(self, code: str, message: str, *, frame_only: bool = False):
+    def __init__(self, code: str, message: str, *, frame_only: bool = False,
+                 manual_action: Literal["login", "exit_dialog"] | None = None):
         self.code = code
+        # 仅为界面细分 manual_action_required。未识别的窗口不推断成登录。
+        self.manual_action = manual_action
         # 应答结构有效，但截图数据本身不可用时仍可继续从当前会话取帧。
         self.frame_only = frame_only
         super().__init__(message)

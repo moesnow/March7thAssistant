@@ -5,7 +5,10 @@ from PySide6.QtCore import Qt
 from threading import Event
 
 import pytest
+from qfluentwidgets import InfoBarIcon
 
+from app.common.icon import NoticeIcon
+from app.common.notice import NoticeLevel
 from module.game.adb_transport import AdbError, AdbTouchInjectionStatus  # noqa: E402
 
 from .adb_fakes import EMULATOR, PHONE, UNAUTHORIZED, FakeAdb, FakeConfig, status  # noqa: E402
@@ -70,10 +73,33 @@ def test_device_card_lists_devices_with_details(qtbot, config, adb):
     assert rows[1].radio.text() == "Redmi Note 7"
     assert rows[1].summary.text() == "序列号 4e6780d5 · Android 10 · 实体机"
     assert rows[2].summary.text() == "序列号 127.0.0.1:16384 · Android 12 · 模拟器"
+    assert rows[1].findChild(NoticeIcon)._icon == InfoBarIcon.SUCCESS
+    assert rows[3].findChild(NoticeIcon)._icon == InfoBarIcon.WARNING
     assert "未授权 USB 调试" in rows[3].summary.text()
     assert "允许 USB 调试" in rows[3].guide.text()
     assert rows[0].radio.isChecked()
     assert card.refreshButton.isEnabled()
+
+
+def test_device_probe_failure_differs_from_authorization_and_version_limits(qtbot, config):
+    from app.card.adb_setting_cards import AdbDeviceCard
+    from app.tools.adb_service import DeviceInfo
+
+    devices = [
+        DeviceInfo("waiting", "authorizing"),
+        DeviceInfo("old", "device", error_code="android_version", error="需要 Android 10"),
+        DeviceInfo("slow", "device", error_code="adb_timeout", error="设备没有响应"),
+        DeviceInfo("lost", "device", error_code="disconnected", error="连接已断开"),
+    ]
+    card = AdbDeviceCard(list_devices=lambda: devices)
+    qtbot.addWidget(card)
+    card.refresh()
+    wait_idle(qtbot, card)
+    rows = card.deviceRows()[1:]
+    assert [row.findChild(NoticeIcon)._icon for row in rows] == [
+        InfoBarIcon.INFORMATION, InfoBarIcon.WARNING, InfoBarIcon.ERROR, InfoBarIcon.ERROR,
+    ]
+    assert not hasattr(rows[0], "guide")
 
 
 def test_selecting_device_writes_serial(qtbot, config, adb):
@@ -102,7 +128,25 @@ def test_configured_device_that_is_not_connected_stays_selected(qtbot, config, a
     row = card.deviceRows()[-1]
     assert row.radio.property("serial") == "192.168.1.9:5555" and row.radio.isChecked()
     assert row.summary.text() == "当前没有连接这台设备"
+    assert row.findChild(NoticeIcon)._icon == InfoBarIcon.WARNING
     assert config.writes == []
+
+
+def test_failed_list_is_not_evidence_of_a_missing_selected_device(qtbot, config):
+    from app.card.adb_setting_cards import AdbDeviceCard
+
+    def unavailable():
+        raise AdbError("adb_timeout", "读取设备列表失败")
+
+    config.values["adb_serial"] = PHONE.serial
+    card = AdbDeviceCard(list_devices=unavailable)
+    qtbot.addWidget(card)
+    card.refresh()
+    wait_idle(qtbot, card)
+    assert card.messageRow._symbol == InfoBarIcon.ERROR
+    assert card.deviceRows()[-1].findChild(NoticeIcon) is None
+    assert card.deviceRows()[-1].summary.text() == f"序列号 {PHONE.serial}"
+    assert card.card.contentLabel.text() == PHONE.serial
 
 
 def test_manual_connect_selects_new_device(qtbot, config, adb):
@@ -127,7 +171,22 @@ def test_invalid_address_is_explained_without_calling_adb(qtbot, config, adb):
     card.connectButton.click()
     assert not card.isBusy()
     assert card.messageRow.message.text() == "地址格式不对"
+    assert card.messageRow._symbol == InfoBarIcon.WARNING
     assert adb.connected == []
+
+
+def test_connect_failure_is_an_error_even_when_manually_retryable(qtbot, config, adb):
+    from app.card.adb_setting_cards import AdbDeviceCard
+    adb.errors["environment"] = AdbError("adb_timeout", "设备没有响应")
+    card = AdbDeviceCard()
+    qtbot.addWidget(card)
+    assert card.messageRow._symbol == InfoBarIcon.INFORMATION
+    card.addressEdit.setText("127.0.0.1:16384")
+    card.connectButton.click()
+    wait_idle(qtbot, card)
+    assert card.messageRow._symbol == InfoBarIcon.ERROR
+    assert card.connectButton.isEnabled()
+    assert card.addressEdit.text() == "127.0.0.1:16384"
 
 
 def test_list_failure_shows_message_and_guide(qtbot, config, adb):
@@ -139,6 +198,7 @@ def test_list_failure_shows_message_and_guide(qtbot, config, adb):
     card.refresh()
     wait_idle(qtbot, card)
     assert card.messageRow.message.text() == "未找到 adb"
+    assert card.messageRow._symbol == InfoBarIcon.WARNING
     assert card.messageRow.guide.text() == service.error_guide("adb_not_found")
     assert hasattr(card.messageRow, "downloadButton") == service.supports_adb_download()
 
@@ -194,6 +254,7 @@ def test_download_failure_can_retry(qtbot, config, adb, monkeypatch):
     card.messageRow.downloadButton.click()
     wait_idle(qtbot, card)
     assert card.messageRow.message.text() == "下载 adb 失败"
+    assert card.messageRow._symbol == InfoBarIcon.ERROR
     assert card.messageRow.downloadButton.isEnabled()
 
 
@@ -205,6 +266,7 @@ def test_empty_list_tells_user_how_to_connect(qtbot, config, adb):
     card.refresh()
     wait_idle(qtbot, card)
     assert card.messageRow.message.text() == "没有发现设备"
+    assert card.messageRow._symbol == InfoBarIcon.WARNING
     assert "127.0.0.1:16384" in card.messageRow.guide.text()
     assert not hasattr(card.messageRow, "downloadButton")
 
@@ -299,7 +361,15 @@ def test_environment_card_survives_unexpected_error(qtbot, config):
     wait_idle(qtbot, card)
     assert finished == [False]
     assert card.card.contentLabel.text() == "检查中断：意外错误"
+    assert not card.checkError.isHidden() and card.checkError._icon == InfoBarIcon.ERROR
+    assert card.rows["adb"]._symbol == InfoBarIcon.INFORMATION
+    assert card.rows["server"]._symbol == InfoBarIcon.INFORMATION
+    assert card.rows["server"].detail.text() == "这一项没有检查"
     assert card.checkButton.isEnabled()
+    card._run_checks = lambda report: None
+    card.start()
+    wait_idle(qtbot, card)
+    assert card.checkError.isHidden()
 
 
 # ---------- 运行状态 ----------
@@ -318,8 +388,9 @@ def test_status_without_run():
 
 
 def test_status_while_connecting():
-    summary, texts, _ = rows_of(status(phase="starting", connected=False, serial=None, service_version=None,
-                                       display_id=None, game_display_id=None, game_running=False, capture_fps=0.0))
+    summary, texts, rows = rows_of(status(phase="starting", connected=False, serial=None, service_version=None,
+                                          display_id=None, game_display_id=None, game_running=False, capture_fps=0.0))
+    assert rows["device"][0] == rows["service"][0] == NoticeLevel.INFO
     assert summary == "任务正在启动"
     assert (texts["device"], texts["service"], texts["display"]) == ("正在连接…", "正在启动…", "未建立")
 
@@ -338,6 +409,43 @@ def test_status_explains_sdk_bringing_game_to_physical_screen():
         _, texts, rows = rows_of(data)
         assert texts["game"] == "被登录界面带回了实体屏"
         assert "正常现象" in rows["game"][2]
+        assert rows["game"][0] is NoticeLevel.INFO
+
+
+@pytest.mark.parametrize(("display", "other"), [(0, 21), (44, 0)])
+def test_retrying_move_is_not_a_normal_flash_or_a_terminal_error(display, other):
+    data = status(display_id=display, game_display_id=other, move_back_retrying=True)
+    summary, texts, rows = rows_of(data)
+    assert rows["game"][0] is NoticeLevel.WARNING
+    assert texts["game"] == "游戏未能移回目标屏幕，正在重试"
+    assert "正常现象" not in rows["game"][2]
+    assert rows["error"][0] is NoticeLevel.INFO
+    assert summary == "任务正在运行"
+
+
+def test_unavailable_snapshot_does_not_claim_the_device_is_disconnected():
+    summary, texts, rows = rows_of(status(phase="starting", connected=False, status_unavailable="temporary"))
+    assert summary == "暂时读不到运行状态"
+    assert texts["device"] == "—"
+    assert rows["error"][0] is NoticeLevel.WARNING
+    assert rows["error"][2] == "稍后会自动重试。"
+
+
+def test_no_status_service_is_degraded_for_this_run():
+    summary, texts, rows = rows_of(status(phase="starting", connected=False, status_unavailable="disabled"))
+    assert summary == "本次任务无法显示实时设备状态"
+    assert texts["device"] == "—"
+    assert rows["error"][0] is NoticeLevel.WARNING
+    assert "重试" not in rows["error"][2] and "运行页" in rows["error"][2]
+
+
+def test_login_retry_is_a_warning_until_ready_or_exhausted():
+    _, _, rows = rows_of(status(login_network_retrying=True))
+    assert rows["game"][0] is NoticeLevel.WARNING
+    assert "网络异常" in rows["game"][1]
+    assert rows_of(status())[2]["game"][0] is NoticeLevel.SUCCESS
+    failed = status(login_network_retrying=True, error_code="login_network_error", game_running=False)
+    assert rows_of(failed)[2]["error"][0] is NoticeLevel.ERROR
 
 
 def test_status_on_emulator_display_zero():
@@ -354,14 +462,25 @@ def test_status_error_comes_with_next_step():
     assert summary == "上次运行出错，请看“最近一次错误”"
     assert texts["error"] == "ADB 设备或设备端服务已断开，请重新连接后再运行"
     assert rows["error"][2] == service.error_guide("disconnected")
+    assert rows["device"][0] == rows["error"][0] == NoticeLevel.ERROR
     assert texts["device"] == "未连接"
 
 
-def test_status_manual_login_does_not_promise_automatic_recovery():
+@pytest.mark.parametrize("code", ["move_back_failed", "manual_action_required", "game_stuck_off_display"])
+def test_game_failure_survives_loss_of_watchdog_snapshot(code):
+    _, texts, rows = rows_of(status(error_code=code, game_running=False, game_display_id=None))
+    assert rows["game"][0] == NoticeLevel.ERROR
+    assert texts["game"] != "游戏未运行"
+
+
+@pytest.mark.parametrize("action, expected", [("login", "登录或安全验证"), ("exit_dialog", "退出确认"), (None, "处理")])
+def test_manual_guidance_uses_the_reason_not_the_log(action, expected):
     _, texts, rows = rows_of(status(sdk_window=True, game_display_id=0, error_code="manual_action_required",
-                                    error_message="游戏需要手动登录"))
-    assert texts["game"] == "停在登录界面，等待手动登录"
-    assert rows["game"][2] == ""
+                                    error_message="游戏需要手动登录", manual_action=action))
+    assert rows["game"][0] is rows["error"][0] is NoticeLevel.ERROR
+    assert expected in texts["game"] and expected in rows["error"][2]
+    if action != "login":
+        assert "登录" not in texts["error"] + rows["error"][2]
 
 
 @pytest.mark.parametrize("phase, summary", [
@@ -394,7 +513,16 @@ def test_status_card_follows_reader(qtbot, config):
     assert not card._timer.isActive()
 
 
-def test_status_card_ignores_reader_errors(qtbot, config):
+@pytest.mark.parametrize("code", ["login_network_error", "touch_unresponsive", "move_back_failed", "inject_denied"])
+def test_status_failure_does_not_depend_on_translated_error_text(code):
+    _, _, rows = rows_of(status(error_code=code, error_message="正在连接…", game_display_id=0))
+    assert rows["error"][0] is NoticeLevel.ERROR
+    if code == "move_back_failed":
+        assert rows["game"][0] is NoticeLevel.ERROR
+        assert "正常现象" not in rows["game"][2]
+
+
+def test_status_card_warns_until_reader_recovers(qtbot, config):
     from app.card.adb_setting_cards import AdbStatusCard
 
     def reader():
@@ -402,7 +530,16 @@ def test_status_card_ignores_reader_errors(qtbot, config):
 
     card = AdbStatusCard(reader=reader, backend=lambda: "adb")
     qtbot.addWidget(card)
-    assert card.rows["device"].value.text() == "未连接"
+    assert card.rows["device"].value.text() == "—"
+    assert card.rows["error"]._symbol == InfoBarIcon.WARNING
+    assert card.rows["error"].hint.text() == "稍后会自动重试。"
+    card._reader = lambda: None
+    card.refresh()
+    assert card.rows["error"]._symbol == InfoBarIcon.INFORMATION
+    assert card.rows["error"].value.text() == "没有错误"
+    card._reader = status
+    card.refresh()
+    assert card.rows["device"]._symbol == InfoBarIcon.SUCCESS
 
 
 # ---------- 高级设置 ----------

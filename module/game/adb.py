@@ -4,6 +4,7 @@ from collections import deque
 from dataclasses import dataclass
 from io import BytesIO
 from threading import RLock
+from typing import Literal
 import time
 
 from PIL import Image
@@ -46,6 +47,11 @@ class AdbRuntimeStatus:
     capture_fps: float
     error_code: str | None
     error_message: str | None
+    # 只用于界面，默认值兼容旧快照。
+    move_back_retrying: bool = False
+    status_unavailable: Literal["temporary", "disabled"] | None = None
+    manual_action: str | None = None
+    login_network_retrying: bool = False
 
 
 def _pixel_crop(crop):
@@ -86,6 +92,7 @@ class AdbGameController(GameControllerBase):
         self._sdk_window_event = None
         self._sdk_recovery = None
         self._moving = False
+        self._move_back_retrying = False
         self._landscape = False
         self._failure = None
         self._pointer_down = False
@@ -187,6 +194,12 @@ class AdbGameController(GameControllerBase):
         if name == "game_exited" and "game_exit_diagnostics" in self.service_features():
             event = dict(event, diagnostics=self._game_exit_diagnostics(event))
         self._events.append(event)
+        # 开始下一次移回时仍在重试，直到移回、耗尽次数或游戏窗口更换。
+        if name == "move_back_failed":
+            self._move_back_retrying = event.get("final") is False
+        elif (name in ("move_back_succeeded", "move_back_frame_timeout", "game_exited", "game_started", "watchdog_started")
+              or (name == "task_display_changed" and event.get("to") == self._display_id)):
+            self._move_back_retrying = False
         if name == "focus_recovery_needed":
             if event.get("reason") == "move_back":
                 self._pending_move_focus = event
@@ -258,12 +271,18 @@ class AdbGameController(GameControllerBase):
                 else:
                     self._failure = AdbError("move_back_failed", tr("游戏未能回到目标 Android 屏幕，请结束游戏后重试"))
         elif name == "manual_action_required":
-            message = ("游戏退出确认未能自动取消，任务已中断，请取消退出后重新运行"
-                       if (self._sdk_recovery is not None and self._sdk_recovery.recognized
-                           and self._sdk_window_event is not None
-                           and self._sdk_recovery.window == self._sdk_window_event.get("event_seq"))
+            # 只使用当前窗口的识别结果，不能把上个弹窗的操作带到新窗口。
+            recovery = self._sdk_recovery
+            action = None
+            if (recovery is not None and self._sdk_window_event is not None
+                    and recovery.window == self._sdk_window_event.get("event_seq")):
+                if recovery.recognized:
+                    action = "exit_dialog"
+                elif recovery.classification == "login_form":
+                    action = "login"
+            message = ("游戏退出确认未能自动取消，任务已中断，请取消退出后重新运行" if action == "exit_dialog"
                        else "游戏需要手动登录，请在 Android 实体屏或模拟器中完成登录后重试")
-            self._failure = AdbError(name, tr(message))
+            self._failure = AdbError(name, tr(message), manual_action=action)
         elif name == "game_exited":
             exited_pid = event.get("pid")
             if exited_pid is None or getattr(self, "_game_pid", -1) == exited_pid:
@@ -526,6 +545,8 @@ class AdbGameController(GameControllerBase):
                 task.get("display_id", self._game_display_id), watchdog.get("pid", -1) > 0,
                 bool(watchdog.get("sdk_window")) or self._sdk_window, fps,
                 self._failure.code if self._failure else None, str(self._failure) if self._failure else None,
+                move_back_retrying=self._move_back_retrying and self._failure is None,
+                manual_action=self._failure.manual_action if self._failure else None,
             )
 
     def prepare_display(self) -> int:

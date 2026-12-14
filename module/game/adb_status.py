@@ -19,6 +19,8 @@ _QUERY_TIMEOUT = 0.1
 _SAMPLE_INTERVAL = 1.0
 _ENDPOINT = "adb_status_endpoint"
 _IDLE = AdbRuntimeStatus(False, None, None, None, None, False, False, 0.0, None, None)
+_UNAVAILABLE = replace(_IDLE, status_unavailable="temporary")
+_DISABLED = replace(_IDLE, status_unavailable="disabled")
 _END_PHASES = {
     STATUS_SUCCESS: "finished",
     STATUS_STOPPED: "stopped",
@@ -83,6 +85,8 @@ class _StatusServer:
                 runtime = self._controller.get_runtime_status()
                 packet = _encode(runtime)
             except Exception:
+                # 首次采样尚未返回时仍显示启动中。采样已失败时不能继续展示旧快照。
+                self._packet = _encode(_UNAVAILABLE)
                 continue
             if runtime.error_code:
                 self.last_error = runtime
@@ -115,18 +119,27 @@ def publish_status(controller: AdbGameController, session: RunSession, *, interv
                 code, message = server.last_error.error_code, server.last_error.error_message
             if code:
                 # CLI 出错后可能会等待用户关闭。将错误登记到运行记录，界面在此期间也能读取。
-                session.update_record(error_code=code, error=message)
+                details = {}
+                if code == "manual_action_required":
+                    source = failure if failure is not None else server.last_error
+                    details["adb_manual_action"] = getattr(source, "manual_action", None)
+                session.update_record(error_code=code, error=message, **details)
                 session.note(error=message)
         finally:
             server.close()
 
 
-def _query(endpoint):
+def _has_endpoint(endpoint):
     if not isinstance(endpoint, dict):
+        return False
+    port = endpoint.get("port")
+    return type(port) is int and 0 < port < 65536 and isinstance(endpoint.get("key"), str)
+
+
+def _query(endpoint):
+    if not _has_endpoint(endpoint):
         return None
-    port, key = endpoint.get("port"), endpoint.get("key")
-    if type(port) is not int or not 0 < port < 65536 or not isinstance(key, str):
-        return None
+    port, key = endpoint["port"], endpoint["key"]
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
             client.settimeout(_QUERY_TIMEOUT)
@@ -159,6 +172,12 @@ def _latest_adb_run():
     return latest
 
 
+def _recorded_runtime(record, phase):
+    code = record.get("error_code")
+    message = record.get("error") if code or phase == "failed" else None
+    return replace(_IDLE, error_code=code, error_message=message, manual_action=record.get("adb_manual_action"))
+
+
 def read_adb_run_status(run_id: str | None = None) -> AdbRunStatus | None:
     """读取指定任务，或优先读取当前持有运行锁的 ADB 任务，再回退到最近一次 ADB 运行。"""
     record = _latest_adb_run() if run_id is None else load_run(run_id)
@@ -170,16 +189,18 @@ def read_adb_run_status(run_id: str | None = None) -> AdbRunStatus | None:
         runtime = _query(record[_ENDPOINT])
         if runtime is not None:
             phase = "running" if runtime.connected or runtime.error_code else "starting"
+            if record.get("login_network_retrying") is True:
+                runtime = replace(runtime, login_network_retrying=True)
             return AdbRunStatus(run_id, phase, runtime)
         # 查询期间任务可能刚结束，重读运行记录以区分收尾和暂时没有快照。
         record = load_run(run_id) or record
         outcome = effective_status(record)
         if outcome == STATUS_RUNNING:
-            if code := record.get("error_code"):
-                return AdbRunStatus(run_id, "running", replace(_IDLE, error_code=code, error_message=record.get("error")))
-            return AdbRunStatus(run_id, "starting", _IDLE)
+            if record.get("error_code"):
+                return AdbRunStatus(run_id, "running", _recorded_runtime(record, "running"))
+            # 本轮未能创建端点时，继续刷新运行记录也无法取得实时快照。
+            unavailable = _UNAVAILABLE if _has_endpoint(record.get(_ENDPOINT)) else _DISABLED
+            return AdbRunStatus(run_id, "starting", unavailable)
 
     phase = _END_PHASES.get(outcome, "failed")
-    code = record.get("error_code")
-    message = record.get("error") if code or phase == "failed" else None
-    return AdbRunStatus(run_id, phase, replace(_IDLE, error_code=code, error_message=message))
+    return AdbRunStatus(run_id, phase, _recorded_runtime(record, phase))

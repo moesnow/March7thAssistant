@@ -289,10 +289,16 @@ def _install_guide(client):
     return tr("在设备上安装{game}，并先手动登录一次账号。").format(game=tr(client.title))
 
 
-def error_guide(code, state=None):
+def error_guide(code, state=None, *, manual_action=None):
     """错误码对应的下一步做法。未收录的错误码返回通用提示。"""
     if code == "game_not_installed":
         return _install_guide(configured_game_client())
+    if code == "manual_action_required":
+        if manual_action == "exit_dialog":
+            return tr("请在游戏退出确认框中选择取消，然后重新运行任务。")
+        if manual_action == "login":
+            return tr("请在手机或模拟器上完成登录或安全验证，然后重新运行任务。")
+        return tr("请打开游戏，检查并处理屏幕上的提示，然后重新运行任务。")
     if code == "device_not_ready" and state == "unauthorized":
         return tr("手机上会弹出“允许 USB 调试吗？”，勾选“一律允许”后点“确定”。没有弹窗时重新插拔数据线，"
                   "或在开发者选项里点“撤销 USB 调试授权”后再连接。")
@@ -346,8 +352,6 @@ def error_guide(code, state=None):
         "display_scale_abnormal": tr("检测到游戏已进入标题画面，但画面存在缩放或模糊导致无法识别按钮。"
                                      "请先彻底退出游戏后台，关闭系统省电模式、护眼模式、智能分辨率，以及手机自带游戏助手/游戏空间的"
                                      "分辨率调节、超分、低功耗画质选项（或将游戏移出游戏空间），再重新运行任务。"),
-        "manual_action_required": tr("在手机屏幕或模拟器窗口里完成登录，然后重新运行任务。"
-                                     "登录界面这时留在手机屏幕上是正常现象。"),
         "disconnected": tr("设备连接断开了。检查数据线，或确认模拟器还在运行，重新连接后再运行任务。"),
         "game_exited": tr("游戏进程被关闭了，可能是系统清理了后台。请把游戏加入自启动和省电白名单，"
                           "不要在最近任务里一键清理，然后重新运行任务。"),

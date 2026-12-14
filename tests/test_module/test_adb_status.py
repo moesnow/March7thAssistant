@@ -58,6 +58,7 @@ def test_status_can_be_read_while_controller_is_blocked():
             assert polling.wait(1)
             status = adb_status.read_adb_run_status(session.run_id)
             assert (status.running, status.phase, status.runtime.connected) == (True, "starting", False)
+            assert not status.runtime.status_unavailable
         finally:
             ready.set()
         assert wait_for_running().runtime == controller.status
@@ -102,6 +103,7 @@ def test_status_uses_existing_run_result(raised, exit_code, phase, code):
     if code:
         pending = adb_status.read_adb_run_status()
         assert (pending.running, pending.runtime.error_code, pending.runtime.error_message) == (True, code, str(raised))
+        assert not pending.runtime.status_unavailable
     session.finish(exit_code)
     status = adb_status.read_adb_run_status()
     assert (status.running, status.phase, status.runtime.error_code) == (False, phase, code)
@@ -112,19 +114,42 @@ def test_status_uses_existing_run_result(raised, exit_code, phase, code):
 
 
 def test_sampling_failure_does_not_affect_task():
-    polled = Event()
+    class FlakyController(Controller):
+        broken = False
 
-    class BrokenController:
         def get_runtime_status(self):
-            polled.set()
-            raise RuntimeError("状态采样失败")
+            if self.broken:
+                raise RuntimeError("状态采样失败")
+            return self.status
 
+    controller = FlakyController()
     session = runs.RunSession.begin(capture=False)
-    with adb_status.publish_status(BrokenController(), session, interval=0.01):
-        assert polled.wait(1)
-        assert adb_status.read_adb_run_status().phase == "starting"
+    with adb_status.publish_status(controller, session, interval=0.01):
+        assert wait_for_running().runtime == controller.status
+        controller.broken = True
+        deadline = time.monotonic() + 3
+        while not (status := adb_status.read_adb_run_status()).runtime.status_unavailable:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert status.running and status.runtime.error_code is None
+        controller.broken = False
+        assert wait_for_running().runtime == controller.status
     session.finish(runs.EXIT_OK)
     assert adb_status.read_adb_run_status().phase == "finished"
+
+
+def test_missing_reply_warns_until_the_next_valid_snapshot(monkeypatch):
+    controller = Controller()
+    controller.status = replace(controller.status, move_back_retrying=True)
+    session = runs.RunSession.begin(capture=False)
+    with adb_status.publish_status(controller, session, interval=0.01):
+        assert wait_for_running().runtime.move_back_retrying
+        with monkeypatch.context() as patch:
+            patch.setattr(adb_status, "_query", lambda endpoint: None)
+            assert adb_status.read_adb_run_status().runtime.status_unavailable == "temporary"
+        assert wait_for_running().runtime == controller.status
+    session.finish(runs.EXIT_OK)
+    assert not adb_status.read_adb_run_status().runtime.status_unavailable
 
 
 def test_socket_unavailable_does_not_affect_task(monkeypatch):
@@ -134,9 +159,39 @@ def test_socket_unavailable_does_not_affect_task(monkeypatch):
     monkeypatch.setattr(adb_status.socket, "socket", fail_socket)
     session = runs.RunSession.begin(capture=False)
     with adb_status.publish_status(Controller(), session):
-        assert adb_status.read_adb_run_status().phase == "starting"
+        status = adb_status.read_adb_run_status()
+        assert status.phase == "starting" and status.runtime.status_unavailable == "disabled"
     session.finish(runs.EXIT_OK)
     assert adb_status.read_adb_run_status().phase == "finished"
+
+
+@pytest.mark.parametrize("action", ["exit_dialog", "login", None])
+@pytest.mark.parametrize("sampled", [True, False])
+def test_manual_action_survives_cleanup_without_changing_the_error(action, sampled):
+    session = runs.RunSession.begin(capture=False)
+    controller = Controller()
+    error = AdbError("manual_action_required", "原始错误", manual_action=action)
+    with nullcontext() if sampled else pytest.raises(AdbError):
+        with adb_status.publish_status(controller, session, interval=0.01):
+            if not sampled:
+                raise error
+            controller.status = replace(controller.status, error_code=error.code, error_message=str(error), manual_action=action)
+            assert wait_for_running().runtime.manual_action == action
+    assert adb_status.read_adb_run_status().runtime.manual_action == action
+    session.finish(runs.EXIT_FAILED)
+    runtime = adb_status.read_adb_run_status().runtime
+    assert (runtime.error_code, runtime.error_message, runtime.manual_action) == (error.code, str(error), action)
+
+
+def test_login_retry_uses_this_runs_progress():
+    session = runs.RunSession.begin(capture=False)
+    with adb_status.publish_status(Controller(), session, interval=0.01):
+        assert not wait_for_running().runtime.login_network_retrying
+        session.update_record(login_network_retrying=True)
+        assert adb_status.read_adb_run_status().runtime.login_network_retrying
+        session.update_record(login_network_retrying=False)
+        assert not adb_status.read_adb_run_status().runtime.login_network_retrying
+    session.finish(runs.EXIT_OK)
 
 
 def test_current_locked_run_takes_precedence_over_newer_run():

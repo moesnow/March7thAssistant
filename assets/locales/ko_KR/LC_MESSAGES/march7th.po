@@ -7067,6 +7067,42 @@ msgstr "로그인 화면에서 멈춤, 수동 로그인을 기다리는 중"
 msgid "游戏登录时网络异常，正在自动重试，请稍候。"
 msgstr "게임 로그인 중 네트워크 오류가 발생했습니다. 자동으로 다시 시도하고 있으니 잠시 기다려 주세요."
 
+#: app/card/adb_setting_cards.py:654
+msgid "本次任务无法显示实时设备状态"
+msgstr "이번 실행에서는 실시간 기기 상태를 표시할 수 없습니다"
+
+#: app/card/adb_setting_cards.py:655
+msgid "不影响任务运行，可在运行页查看进度。"
+msgstr "작업 실행에는 영향이 없습니다. 실행 페이지에서 진행 상황을 확인하세요."
+
+#: app/card/adb_setting_cards.py:704
+msgid "游戏退出确认未能自动取消"
+msgstr "게임 종료 확인을 자동으로 취소하지 못했습니다"
+
+#: app/card/adb_setting_cards.py:706
+msgid "需要登录或安全验证"
+msgstr "로그인 또는 보안 인증이 필요합니다"
+
+#: app/card/adb_setting_cards.py:708
+msgid "游戏窗口需要手动处理"
+msgstr "게임 화면에서 직접 조치해야 합니다"
+
+#: app/tools/adb_service.py:298
+msgid "请在游戏退出确认框中选择取消，然后重新运行任务。"
+msgstr "게임 종료 확인 창에서 취소를 선택한 후 작업을 다시 실행하세요."
+
+#: app/tools/adb_service.py:300
+msgid "请在手机或模拟器上完成登录或安全验证，然后重新运行任务。"
+msgstr "휴대폰이나 에뮬레이터에서 로그인 또는 보안 인증을 완료한 후 작업을 다시 실행하세요."
+
+#: app/tools/adb_service.py:301
+msgid "请打开游戏，检查并处理屏幕上的提示，然后重新运行任务。"
+msgstr "게임을 열고 화면의 안내에 따라 조치한 후 작업을 다시 실행하세요."
+
+#: app/card/adb_setting_cards.py:713
+msgid "游戏未能移回目标屏幕，正在重试"
+msgstr "게임을 대상 화면으로 되돌리지 못해 다시 시도하는 중입니다"
+
 #: app/card/adb_setting_cards.py:604
 msgid "在模拟器的其他窗口，正在移回"
 msgstr "에뮬레이터의 다른 창에 있어 되돌리는 중"
