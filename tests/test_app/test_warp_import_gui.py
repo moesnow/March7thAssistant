@@ -2,7 +2,7 @@
 from unittest.mock import Mock
 
 import pytest
-from qfluentwidgets import InfoBar, MessageBox
+from qfluentwidgets import InfoBar, InfoBarIcon, MessageBox
 
 from app.content import gacha_dialogs as dialogs
 from app.warp_interface import WarpInterface
@@ -45,6 +45,46 @@ def test_first_import_without_confirmation(page, tmp_path, monkeypatch, empty_fi
     assert page.summary.selected.uid == uid and page.summary.selected.count == 2
     assert page.stack.currentWidget() is page.dashboard
     assert page.store.read(uid)["list"] == data()["list"]
+    assert page.findChild(InfoBar).icon == InfoBarIcon.SUCCESS
+
+
+@pytest.mark.parametrize("result", [False, OSError("folder unavailable")])
+def test_export_shows_location_when_opening_folder_fails(page, tmp_path, monkeypatch, result):
+    import json
+
+    page.store.write("100000001", data())
+    page.reload()
+    destination = tmp_path / "records.json"
+    monkeypatch.setattr(dialogs.QFileDialog, "getSaveFileName", lambda *_: (str(destination), ""))
+    monkeypatch.setattr(dialogs.QDesktopServices, "openUrl", Mock(side_effect=[result]))
+    monkeypatch.setattr(MessageBox, "exec", lambda box: pytest.fail(box.titleLabel.text()))
+    monkeypatch.setattr(dialogs, "tr", lambda _: "same")
+    page.exportRecords("srgf")
+    assert json.loads(destination.read_text(encoding="utf-8"))["list"] == data()["list"]
+    bar = page.findChild(InfoBar)
+    assert bar.icon == InfoBarIcon.WARNING and bar.content == str(destination)
+
+
+def test_failed_export_does_not_count_existing_file_as_a_result(page, tmp_path, monkeypatch):
+    from app.common.icon import NoticeIcon
+    from module.gacha import transfer
+
+    page.store.write("100000001", data())
+    page.reload()
+    destination = tmp_path / "records.json"
+    destination.write_bytes(b"previous export")
+    monkeypatch.setattr(dialogs.QFileDialog, "getSaveFileName", lambda *_: (str(destination), ""))
+    opened = Mock()
+    monkeypatch.setattr(dialogs.QDesktopServices, "openUrl", opened)
+    errors = []
+    monkeypatch.setattr(MessageBox, "exec", lambda box: errors.append(box.findChild(NoticeIcon)._icon))
+    replace = Mock(side_effect=PermissionError("busy"))
+    monkeypatch.setattr(transfer, "os", Mock(wraps=transfer.os, replace=replace))
+    page.exportRecords("srgf")
+    replace.assert_called_once()
+    assert errors == [InfoBarIcon.ERROR]
+    assert destination.read_bytes() == b"previous export"
+    opened.assert_not_called()
 
 
 def test_file_dialog_cancel(page, monkeypatch):

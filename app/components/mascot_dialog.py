@@ -2,19 +2,30 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from app.common.icon import NoticeIcon
 from app.common.mascot import load_mascot
+from app.common.notice import NoticeLevel
 from app.common.scroll_dialog import build_scroll_area
-from app.pages.common import is_evernight, style_primary
+from app.pages.common import NoticeStrip, is_evernight, style_primary
 
 MASCOT_HEIGHT = 108
 MIN_WIDTH = 420
 
 
-def add_mascot(box, pose, *, height=MASCOT_HEIGHT, style_button=True):
+def add_mascot(box, pose, *, height=MASCOT_HEIGHT, style_button=True, level: NoticeLevel | None = None):
     """小人放在文字右侧，站在按钮栏上沿。长夜主题里有对应的图时是长夜月。"""
     text = getattr(box, "textLayout", None)
     if not isinstance(text, QVBoxLayout):
         return box
+    if level is not None:
+        # 结果图标跟随标题一起滚动，保留右侧插画与原有的确认按钮。
+        text.removeWidget(box.titleLabel)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        header.addWidget(NoticeIcon(NoticeStrip.ICONS[level.value], box.widget))
+        header.addWidget(box.titleLabel, 1)
+        text.insertLayout(0, header)
+        text.setAlignment(header, Qt.AlignmentFlag.AlignTop)
     evernight = is_evernight()
     ratio = box.devicePixelRatioF() or 1.0
     pixmap = load_mascot(pose, height, ratio, evernight=evernight)
@@ -42,7 +53,8 @@ def add_mascot(box, pose, *, height=MASCOT_HEIGHT, style_button=True):
     box.vBoxLayout.insertLayout(0, row, 1)
     box.buttonGroup.setMinimumWidth(max(MIN_WIDTH, box.buttonGroup.minimumWidth()))
     size = box.widget.size()
-    box.widget.setFixedSize(max(MIN_WIDTH, size.width() + width + 24),
+    text_width = max(size.width(), text.sizeHint().width()) if level is not None else size.width()
+    box.widget.setFixedSize(max(MIN_WIDTH, text_width + width + 24),
                             max(size.height(), height + 20 + box.buttonGroup.maximumHeight()))
     if style_button:
         style_primary(box.yesButton, evernight)

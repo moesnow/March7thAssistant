@@ -20,6 +20,7 @@ class Outcome:
     uids: tuple[str, ...] = ()
     reason: str = ""
     path: Path | None = None
+    folder_opened: bool | None = None
 
 
 def _choose_mode(parent):
@@ -99,10 +100,15 @@ def export_dialog(parent, format, uid=None, *, store=None):
         if not path:
             return Outcome("cancelled")
         dest = export_records(path, format, uid, store=store)
-        opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(dest.parent)))
-        return Outcome("success", path=dest, reason="" if opened else tr("文件已导出，无法打开所在文件夹。"))
     except Exception as exc:
         return Outcome("failed", reason=str(exc))
+    try:
+        opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(dest.parent)))
+    except Exception:
+        # 文件已经落盘，打开所在目录失败不改变导出结果。
+        opened = False
+    return Outcome("success", path=dest, folder_opened=opened,
+                   reason="" if opened else tr("文件已导出，无法打开所在文件夹。"))
 
 
 def clear_dialog(parent, uid, *, store=None):
