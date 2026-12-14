@@ -25,6 +25,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SPEC_PATH = Path(__file__).resolve().parent / "March7th Assistant.spec"
 VERSION_FILE = REPO_ROOT / "assets" / "config" / "version.txt"
 DEFAULT_ICO_PATH = REPO_ROOT / "assets" / "logo" / "March7th.ico"
+DEFAULT_EVERNIGHT_ICO_PATH = REPO_ROOT / "assets" / "logo" / "evernight" / "icon.ico"
+DEFAULT_MACOS_ICNS_PATH = Path(__file__).resolve().parent / "March7th.icns"
+DEFAULT_EVERNIGHT_ICNS_PATH = Path(__file__).resolve().parent / "Evernight.icns"
 DEFAULT_WORK_DIR = REPO_ROOT / "build" / "macos"
 DEFAULT_DIST_DIR = REPO_ROOT / "dist" / "macos"
 DEFAULT_ADB_JAR_CANDIDATES = (
@@ -33,12 +36,30 @@ DEFAULT_ADB_JAR_CANDIDATES = (
 )
 
 APP_NAME = "March7th Assistant"
+APP_ZH_DISPLAY_NAME = "三月七小助手"
 APP_BUNDLE_NAME = "March7th Assistant.app"
 CLI_EXECUTABLE_NAME = "m7a"
 BUNDLE_IDENTIFIER = "top.m7a.March7thAssistant"
+BUNDLE_DEVELOPMENT_REGION = "en"
+# 仅简体/繁体中文在 macOS 系统中显示中文应用名，其余系统语言统一回退至英文。
+BUNDLE_LOCALIZED_DISPLAY_NAMES: tuple[tuple[str, str], ...] = (
+    ("en", APP_NAME),
+    ("zh-Hans", APP_ZH_DISPLAY_NAME),
+    ("zh-Hant", APP_ZH_DISPLAY_NAME),
+)
 MIN_MACOS_VERSION = "15.0"
 MAX_ALLOWED_MINOS = (15, 0)
 ICON_FILENAME = "March7th.icns"
+EVERNIGHT_ICON_FILENAME = "Evernight.icns"
+MACOS_ICON_REFERENCE_SIZE = 1024
+MACOS_ICON_BODY_RATIO = 824 / 1024
+MACOS_ICON_CORNER_RATIO = 0.225
+MACOS_ICON_SUPERSAMPLE = 4
+MACOS_ICON_SHADOW_OPACITY = 0.22
+MACOS_ICON_SHADOW_BLUR = 18.0
+MACOS_ICON_SHADOW_X = 0.0
+MACOS_ICON_SHADOW_Y = 12.0
+MACOS_ICON_SHADOW_COLOR = "#263047"
 DMG_FILENAME = "March7thAssistant_full_macos_arm64.dmg"
 DMG_VOLUME_NAME = "March7th Assistant"
 RECOMMENDED_PYTHON_VERSION = "3.14.8"
@@ -239,6 +260,7 @@ def build_info_plist(raw_version: str, *, icon_filename: str = ICON_FILENAME) ->
     return {
         "CFBundleName": APP_NAME,
         "CFBundleDisplayName": APP_NAME,
+        "CFBundleDevelopmentRegion": BUNDLE_DEVELOPMENT_REGION,
         "CFBundleIdentifier": BUNDLE_IDENTIFIER,
         "CFBundleExecutable": APP_NAME,
         "CFBundleIconFile": icon_filename,
@@ -246,9 +268,47 @@ def build_info_plist(raw_version: str, *, icon_filename: str = ICON_FILENAME) ->
         "CFBundleVersion": bundle_version,
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundlePackageType": "APPL",
+        "LSHasLocalizedDisplayName": True,
         "LSMinimumSystemVersion": MIN_MACOS_VERSION,
         "NSHighResolutionCapable": True,
     }
+
+
+def format_infoplist_strings(display_name: str, bundle_name: str | None = None) -> str:
+    """生成符合 Apple InfoPlist.strings 规范的 UTF-8 文本内容。"""
+    name = bundle_name if bundle_name is not None else display_name
+
+    def _escape(value: str) -> str:
+        return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+    return (
+        f'"CFBundleDisplayName" = "{_escape(display_name)}";\n'
+        f'"CFBundleName" = "{_escape(name)}";\n'
+    )
+
+
+def stage_bundle_localizations(app_path: Path) -> int:
+    """向 .app/Contents/Resources/ 写入本地化 InfoPlist.strings（须在 codesign 之前调用）。"""
+    resources_dir = app_path / "Contents" / "Resources"
+    resources_dir.mkdir(parents=True, exist_ok=True)
+    expected_lproj = {f"{lang}.lproj" for lang, _ in BUNDLE_LOCALIZED_DISPLAY_NAMES}
+
+    # 清理可能残留的其他 .lproj，确保非中文系统稳定回退至英文显示名。
+    for existing in list(resources_dir.glob("*.lproj")):
+        if existing.name not in expected_lproj:
+            if existing.is_dir() and not existing.is_symlink():
+                shutil.rmtree(existing)
+            else:
+                existing.unlink()
+
+    written = 0
+    for lang, localized_name in BUNDLE_LOCALIZED_DISPLAY_NAMES:
+        lproj_dir = resources_dir / f"{lang}.lproj"
+        lproj_dir.mkdir(parents=True, exist_ok=True)
+        strings_path = lproj_dir / "InfoPlist.strings"
+        strings_path.write_text(format_infoplist_strings(localized_name), encoding="utf-8")
+        written += 1
+    return written
 
 
 # ---------- PyInstaller Spec 裁剪与校验规则（供 .spec 与测试共用） ----------
@@ -605,6 +665,14 @@ def stage_bundle_resources(
         shutil.copy2(src_path, resources_dir / dst_name)
         copied += 1
 
+    # 写入 macOS 原生应用名本地化资源（en / zh-Hans / zh-Hant）。
+    copied += stage_bundle_localizations(app_path)
+
+    # 随包放置「长夜月」彩蛋主题专用 macOS 规范 .icns，切换主题时 Dock 图标与默认图标保持同等清晰度与尺寸。
+    if DEFAULT_EVERNIGHT_ICNS_PATH.is_file():
+        shutil.copy2(DEFAULT_EVERNIGHT_ICNS_PATH, resources_dir / EVERNIGHT_ICON_FILENAME)
+        copied += 1
+
     # 兼容通过 sys._MEIPASS / "assets" 查找资源的路径：在 Contents/Frameworks/assets 创建相对符号链接。
     frameworks_assets = frameworks_dir / "assets"
     if not frameworks_assets.exists() and not frameworks_assets.is_symlink():
@@ -804,14 +872,228 @@ def check_build_environment(*, allow_host_python: bool = False) -> None:
                 raise RuntimeError(msg)
 
 
-# ---------- 图标生成 ----------
+# ---------- 图标生成（遵循 macOS 824/1024 安全边距 + 平滑超椭圆圆角 + 柔光阴影规范） ----------
 
-def generate_icns(ico_path: Path, output_icns: Path) -> Path:
-    """从 assets/logo/March7th.ico 生成标准 macOS .icns 图标文件。"""
+def resize_premultiplied(master, size: tuple[int, int]):
+    """在预乘 Alpha (RGBa) 空间独立缩放图像，避免透明边缘发黑/发白。"""
     from PIL import Image
 
-    if not ico_path.is_file():
-        raise FileNotFoundError(f"找不到源图标文件：{ico_path}")
+    width, height = size
+    side = min(width, height)
+    if master.size == (side, side):
+        scaled = master.copy()
+    else:
+        scaled = master.convert("RGBa").resize((side, side), resample=Image.Resampling.LANCZOS).convert("RGBA")
+    if width == height:
+        return scaled
+    canvas = Image.new("RGBA", size, (0, 0, 0, 0))
+    canvas.alpha_composite(scaled, ((width - side) // 2, (height - side) // 2))
+    return canvas
+
+
+def make_apple_squircle_mask(
+    side: int,
+    body_px: int,
+    *,
+    corner_ratio: float = MACOS_ICON_CORNER_RATIO,
+    supersample: int = MACOS_ICON_SUPERSAMPLE,
+):
+    """生成符合 Apple macOS 连续圆角（kCACornerCurveContinuous）规范的三次贝塞尔超椭圆蒙版。
+
+    与简单 |x|^5+|y|^5=1 近似不同，精确的连续圆角曲线在四条边保持平直并在圆角处平滑过渡，
+    既满足 macOS 15 的 824/1024 安全边距规范，也能被 macOS 26/27 IconServices 识别为原生圆角图标，
+    避免被系统自动套上灰色外框（squircle jail）。
+    """
+    from PIL import Image, ImageDraw
+
+    hi = side * supersample
+    mask = Image.new("L", (hi, hi), 0)
+    draw = ImageDraw.Draw(mask)
+    s = body_px * supersample
+    inset = (hi - s) / 2.0
+    r = s * corner_ratio
+
+    # Apple 连续圆角三次贝塞尔控制点常量（以单角圆角半径 r 归一化）
+    a = min(1.52866483 * r, s / 2.0)
+    b = 1.08849323 * r
+    c = 0.86840689 * r
+    d = 0.63149399 * r
+    e = 0.37282392 * r
+    f = 0.16906013 * r
+    g = 0.07491176 * r
+
+    def _cubic(
+        p0: tuple[float, float],
+        p1: tuple[float, float],
+        p2: tuple[float, float],
+        p3: tuple[float, float],
+        steps: int = 40,
+    ) -> list[tuple[float, float]]:
+        pts: list[tuple[float, float]] = []
+        for i in range(steps + 1):
+            t = i / steps
+            mt = 1.0 - t
+            x = mt**3 * p0[0] + 3 * mt**2 * t * p1[0] + 3 * mt * t**2 * p2[0] + t**3 * p3[0]
+            y = mt**3 * p0[1] + 3 * mt**2 * t * p1[1] + 3 * mt * t**2 * p2[1] + t**3 * p3[1]
+            pts.append((x, y))
+        return pts
+
+    corner = (
+        _cubic((a, 0.0), (b, 0.0), (c, 0.0), (d, g))
+        + _cubic((d, g), (e, f), (f, e), (g, d))[1:]
+        + _cubic((g, d), (0.0, c), (0.0, b), (0.0, a))[1:]
+    )
+
+    x0, y0 = inset, inset
+    x1, y1 = inset + s, inset + s
+    polygon: list[tuple[float, float]] = []
+    polygon.extend((x1 - u, y0 + v) for u, v in corner)
+    polygon.extend((x1 - v, y1 - u) for u, v in corner)
+    polygon.extend((x0 + u, y1 - v) for u, v in corner)
+    polygon.extend((x0 + v, y0 + u) for u, v in corner)
+
+    draw.polygon(polygon, fill=255)
+    return mask.resize((side, side), resample=Image.Resampling.LANCZOS)
+
+
+def _compose_macos_shadow(
+    body,
+    mask,
+    *,
+    shadow_opacity: float = MACOS_ICON_SHADOW_OPACITY,
+    shadow_blur: float = MACOS_ICON_SHADOW_BLUR,
+    shadow_x: float = MACOS_ICON_SHADOW_X,
+    shadow_y: float = MACOS_ICON_SHADOW_Y,
+    shadow_color: str = MACOS_ICON_SHADOW_COLOR,
+):
+    """在图标主体下方合成按画布比例缩放的柔和阴影。"""
+    from PIL import Image, ImageColor, ImageFilter
+
+    if shadow_opacity <= 0:
+        return body
+
+    side = body.width
+    scale = side / float(MACOS_ICON_REFERENCE_SIZE)
+    dx = round(shadow_x * scale)
+    dy = round(shadow_y * scale)
+    shadow_mask = Image.new("L", (side, side), 0)
+    shadow_mask.paste(mask, (dx, dy))
+    blur = shadow_blur * scale
+    if blur > 0:
+        shadow_mask = shadow_mask.filter(ImageFilter.GaussianBlur(radius=blur))
+    shadow_alpha = shadow_mask.point([round(value * shadow_opacity) for value in range(256)])
+    rgb = ImageColor.getrgb(shadow_color)
+    shadow = Image.new("RGBA", (side, side), (*rgb, 0))
+    shadow.putalpha(shadow_alpha)
+    return Image.alpha_composite(shadow, body)
+
+
+def render_macos_icon_master(
+    source_image,
+    *,
+    target_size: int = MACOS_ICON_REFERENCE_SIZE,
+    body_ratio: float = MACOS_ICON_BODY_RATIO,
+    corner_ratio: float = MACOS_ICON_CORNER_RATIO,
+    supersample: int = MACOS_ICON_SUPERSAMPLE,
+    shadow_opacity: float = MACOS_ICON_SHADOW_OPACITY,
+    shadow_blur: float = MACOS_ICON_SHADOW_BLUR,
+    shadow_x: float = MACOS_ICON_SHADOW_X,
+    shadow_y: float = MACOS_ICON_SHADOW_Y,
+    shadow_color: str = MACOS_ICON_SHADOW_COLOR,
+):
+    """将高清方图或 Windows 满格图标规范化为 1024x1024 macOS 标准图标母图。
+
+    - 未裁圆角的满幅原画（四角不透明）：按 824/1024 主体比例裁切 Apple 连续圆角并叠加柔光阴影。
+    - 已带圆角但主体占满画布（> 85%）的 Windows ICO：按主体包围盒居中缩放至 824/1024、套用连续圆角并叠加阴影。
+    - 已带 macOS 安全留白（<= 85%）的图标：直接预乘 Alpha 缩放，不重复缩小。
+    """
+    from PIL import Image, ImageChops, ImageOps
+
+    image = ImageOps.exif_transpose(source_image).convert("RGBA")
+    if image.width != image.height:
+        side = max(image.size)
+        square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        square.alpha_composite(image, ((side - image.width) // 2, (side - image.height) // 2))
+        image = square
+
+    alpha = image.getchannel("A")
+    corners_opaque = all(
+        alpha.getpixel(pt) >= 250
+        for pt in ((0, 0), (image.width - 1, 0), (0, image.height - 1), (image.width - 1, image.height - 1))
+    )
+
+    body_px = round(target_size * body_ratio)
+    inset = (target_size - body_px) // 2
+    effective_ss = max(1, min(supersample, 12000 // target_size))
+
+    if corners_opaque:
+        mask = make_apple_squircle_mask(
+            target_size,
+            body_px,
+            corner_ratio=corner_ratio,
+            supersample=effective_ss,
+        )
+        artwork = resize_premultiplied(image, (body_px, body_px))
+        body = Image.new("RGBA", (target_size, target_size), (0, 0, 0, 0))
+        body.alpha_composite(artwork, (inset, inset))
+        body.putalpha(ImageChops.multiply(body.getchannel("A"), mask))
+        return _compose_macos_shadow(
+            body,
+            mask,
+            shadow_opacity=shadow_opacity,
+            shadow_blur=shadow_blur,
+            shadow_x=shadow_x,
+            shadow_y=shadow_y,
+            shadow_color=shadow_color,
+        )
+
+    # 已有透明角：检查主体占画布比例；超过 85% 视为 Windows 满格图标，需缩放到 macOS 824/1024 安全边距。
+    opaque_bbox = alpha.point(lambda a: 255 if a >= 128 else 0).getbbox()
+    if opaque_bbox is None:
+        return resize_premultiplied(image, (target_size, target_size))
+
+    bw = opaque_bbox[2] - opaque_bbox[0]
+    bh = opaque_bbox[3] - opaque_bbox[1]
+    if max(bw, bh) / float(image.width) <= 0.85:
+        return resize_premultiplied(image, (target_size, target_size))
+
+    cropped = image.crop(opaque_bbox)
+    crop_side = max(cropped.width, cropped.height)
+    if cropped.width != cropped.height:
+        normalized = Image.new("RGBA", (crop_side, crop_side), (0, 0, 0, 0))
+        normalized.alpha_composite(
+            cropped,
+            ((crop_side - cropped.width) // 2, (crop_side - cropped.height) // 2),
+        )
+        cropped = normalized
+
+    mask = make_apple_squircle_mask(
+        target_size,
+        body_px,
+        corner_ratio=corner_ratio,
+        supersample=effective_ss,
+    )
+    artwork = resize_premultiplied(cropped, (body_px, body_px))
+    body = Image.new("RGBA", (target_size, target_size), (0, 0, 0, 0))
+    body.alpha_composite(artwork, (inset, inset))
+    body.putalpha(ImageChops.multiply(body.getchannel("A"), mask))
+    return _compose_macos_shadow(
+        body,
+        body.getchannel("A"),
+        shadow_opacity=shadow_opacity,
+        shadow_blur=shadow_blur,
+        shadow_x=shadow_x,
+        shadow_y=shadow_y,
+        shadow_color=shadow_color,
+    )
+
+
+def generate_icns(source_path: Path, output_icns: Path) -> Path:
+    """从高清原画 PNG 或 ICO 生成符合 macOS 规范的多尺寸 .icns 图标文件。"""
+    from PIL import Image
+
+    if not source_path.is_file():
+        raise FileNotFoundError(f"找不到源图标文件：{source_path}")
 
     output_icns.parent.mkdir(parents=True, exist_ok=True)
 
@@ -819,27 +1101,42 @@ def generate_icns(ico_path: Path, output_icns: Path) -> Path:
         iconset_dir = Path(tmp_dir) / "March7th.iconset"
         iconset_dir.mkdir(parents=True, exist_ok=True)
 
-        with Image.open(ico_path) as ico:
-            available_sizes = set(ico.info.get("sizes") or ())
-            largest_size = max(available_sizes, key=lambda s: s[0] * s[1]) if available_sizes else ico.size
-            if hasattr(ico, "ico") and largest_size in available_sizes:
-                base_rgba = ico.ico.getimage(largest_size).convert("RGBA")
+        with Image.open(source_path) as src:
+            available_sizes = set(src.info.get("sizes") or ())
+            if hasattr(src, "ico") and available_sizes:
+                largest_size = max(available_sizes, key=lambda s: s[0] * s[1])
+                raw_image = src.ico.getimage(largest_size).convert("RGBA")
             else:
-                base_rgba = ico.convert("RGBA")
+                src.load()
+                raw_image = src.copy()
 
-            for filename, dim in ICONSET_ENTRIES:
-                target_size = (dim, dim)
-                if hasattr(ico, "ico") and target_size in available_sizes:
-                    frame = ico.ico.getimage(target_size).convert("RGBA")
-                else:
-                    frame = base_rgba.resize(target_size, Image.Resampling.LANCZOS)
-                frame.save(iconset_dir / filename, format="PNG")
+        master = render_macos_icon_master(raw_image)
+        for filename, dim in ICONSET_ENTRIES:
+            frame = resize_premultiplied(master, (dim, dim))
+            frame.save(iconset_dir / filename, format="PNG", optimize=True)
 
         run_cmd(["/usr/bin/iconutil", "-c", "icns", str(iconset_dir), "-o", str(output_icns)])
 
     if not output_icns.is_file() or output_icns.stat().st_size == 0:
         raise RuntimeError(f"生成 .icns 失败：{output_icns}")
     return output_icns
+
+
+def prepare_macos_icns(work_dir: Path, *, icon_source: Path | None = None) -> Path:
+    """准备打包使用的 macOS .icns：优先使用显式原图生成，其次复用预生成的规范 .icns，最后回退 ICO。"""
+    target_icns = work_dir / ICON_FILENAME
+    target_icns.parent.mkdir(parents=True, exist_ok=True)
+
+    if icon_source is not None:
+        return generate_icns(icon_source, target_icns)
+
+    if DEFAULT_MACOS_ICNS_PATH.is_file():
+        with DEFAULT_MACOS_ICNS_PATH.open("rb") as fh:
+            if fh.read(4) == b"icns":
+                shutil.copy2(DEFAULT_MACOS_ICNS_PATH, target_icns)
+                return target_icns
+
+    return generate_icns(DEFAULT_ICO_PATH, target_icns)
 
 
 # ---------- 前置资源检查 / 准备 ----------
@@ -1137,9 +1434,10 @@ def build_macos(args: argparse.Namespace) -> int:
         allow_missing=args.allow_missing_adb_jar,
     )
 
-    print("[3/7] 生成 macOS 应用图标 (.icns)...")
-    icon_path = generate_icns(DEFAULT_ICO_PATH, work_dir / ICON_FILENAME)
-    print(f"      已生成图标：{icon_path}")
+    print("[3/7] 准备 macOS 应用图标 (.icns)...")
+    icon_source = Path(args.icon_source).resolve() if args.icon_source else None
+    icon_path = prepare_macos_icns(work_dir, icon_source=icon_source)
+    print(f"      已就绪图标：{icon_path}")
 
     print("[4/7] 运行 PyInstaller 构建单 .app 双入口应用...")
     app_path = run_pyinstaller(
@@ -1181,6 +1479,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dist-dir", default=str(DEFAULT_DIST_DIR), help="产物输出目录（默认 dist/macos）")
     parser.add_argument("--output-dmg", default=None, help="自定义输出 DMG 路径（默认 dist/macos/March7thAssistant_full_macos_arm64.dmg）")
     parser.add_argument("--adb-jar", default=None, help="指定 m7a-device-service.jar 路径")
+    parser.add_argument("--icon-source", default=None, help="从指定高清 PNG/ICO 重新生成 macOS .icns 图标")
     parser.add_argument("--allow-missing-adb-jar", action="store_true", help="缺少 ADB 设备端 JAR 时仅警告（仅供本地无 SDK 调试）")
     parser.add_argument("--allow-host-python", action="store_true", help="允许使用 minos > 15.0 的本机 Python（仅供本地临时调试）")
     parser.add_argument("--prepare-resources", action="store_true", help="若缺少 .mo 或 RapidOCR 模型则自动调用工具生成")

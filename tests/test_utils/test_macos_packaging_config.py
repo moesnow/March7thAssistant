@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -74,14 +75,52 @@ def test_build_info_plist_contract():
     plist = build_macos.build_info_plist("v2026.12.12-beta.1")
     assert plist["CFBundleName"] == "March7th Assistant"
     assert plist["CFBundleDisplayName"] == "March7th Assistant"
+    assert plist["CFBundleDevelopmentRegion"] == "en"
     assert plist["CFBundleIdentifier"] == "top.m7a.March7thAssistant"
     assert plist["CFBundleExecutable"] == "March7th Assistant"
     assert plist["CFBundleIconFile"] == "March7th.icns"
     assert plist["CFBundleShortVersionString"] == "2026.12.12"
     assert plist["CFBundleVersion"] == "2026.12.12-beta.1"
+    assert plist["LSHasLocalizedDisplayName"] is True
     assert plist["LSMinimumSystemVersion"] == "15.0"
     assert plist["NSHighResolutionCapable"] is True
     assert "LSBackgroundOnly" not in plist
+
+
+def test_stage_bundle_localizations_chinese_only_display_name(tmp_path):
+    app_path = tmp_path / "March7th Assistant.app"
+    resources = app_path / "Contents" / "Resources"
+    # 预先放入非预期语言目录，确认会被清理，避免非中文系统误匹配。
+    (resources / "ja.lproj").mkdir(parents=True)
+    (resources / "ja.lproj" / "InfoPlist.strings").write_text('"CFBundleDisplayName" = "dummy";\n', encoding="utf-8")
+
+    written = build_macos.stage_bundle_localizations(app_path)
+    assert written == 3
+
+    lprojs = sorted(p.name for p in resources.glob("*.lproj"))
+    assert lprojs == ["en.lproj", "zh-Hans.lproj", "zh-Hant.lproj"]
+
+    expected = {
+        "en.lproj": "March7th Assistant",
+        "zh-Hans.lproj": "三月七小助手",
+        "zh-Hant.lproj": "三月七小助手",
+    }
+    plutil = shutil.which("plutil")
+    for lproj_name, expected_name in expected.items():
+        strings_file = resources / lproj_name / "InfoPlist.strings"
+        content = strings_file.read_text(encoding="utf-8")
+        assert f'"CFBundleDisplayName" = "{expected_name}";' in content
+        assert f'"CFBundleName" = "{expected_name}";' in content
+        if plutil:
+            res = subprocess.run(
+                [plutil, "-convert", "json", "-o", "-", str(strings_file)],
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            parsed = json.loads(res.stdout)
+            assert parsed == {"CFBundleDisplayName": expected_name, "CFBundleName": expected_name}
 
 
 def test_repo_version_txt_parses_cleanly():
@@ -670,3 +709,97 @@ def test_sanitize_macho_code_signature_repairs_misaligned_linkedit_only(tmp_path
     assert sizeofcmds == 72
     _vmaddr, _vmsize, le_fileoff, le_filesize = struct.unpack_from("<4Q", repaired_bytes, 56)
     assert le_fileoff == 128 and le_filesize == 64
+
+
+def test_macos_icon_master_follows_apple_hig_and_avoids_double_padding():
+    from PIL import Image
+
+    # 1. 满幅不透明原画 -> 824/1024 连续圆角 + 透明留白 + 柔光阴影
+    full_bleed = Image.new("RGBA", (1254, 1254), (255, 160, 200, 255))
+    master = build_macos.render_macos_icon_master(full_bleed, target_size=512, supersample=2)
+    assert master.size == (512, 512)
+    alpha = master.getchannel("A")
+    assert alpha.getpixel((0, 0)) == 0
+    body = alpha.point(lambda v: 255 if v >= 200 else 0).getbbox()
+    assert body is not None
+    ratio = max(body[2] - body[0], body[3] - body[1]) / 512.0
+    assert 0.79 <= ratio <= 0.82
+    # 底部存在柔光阴影（主体下方有半透明像素）
+    assert alpha.getpixel((256, min(511, body[3] + 8))) > 0
+
+    # 2. Windows 满格圆角 ICO（不透明主体约 96%）-> 规范缩放到 824/1024
+    with Image.open(build_macos.DEFAULT_ICO_PATH) as ico:
+        ico_rgba = ico.convert("RGBA")
+    from_ico = build_macos.render_macos_icon_master(ico_rgba, target_size=512, supersample=2)
+    ico_body = from_ico.getchannel("A").point(lambda v: 255 if v >= 200 else 0).getbbox()
+    assert ico_body is not None
+    ico_ratio = max(ico_body[2] - ico_body[0], ico_body[3] - ico_body[1]) / 512.0
+    assert 0.79 <= ico_ratio <= 0.82
+
+    # 3. 已经具备 80.5% 留白的母图再次传入，不会二次缩小
+    repadded = build_macos.render_macos_icon_master(master, target_size=512, supersample=2)
+    re_body = repadded.getchannel("A").point(lambda v: 255 if v >= 200 else 0).getbbox()
+    assert re_body == body
+
+
+def test_prebuilt_macos_icns_exists_and_uses_hig_padding():
+    for icns in (build_macos.DEFAULT_MACOS_ICNS_PATH, build_macos.DEFAULT_EVERNIGHT_ICNS_PATH):
+        assert icns.is_file(), f"缺少预生成的规范 macOS 图标：{icns}"
+        with icns.open("rb") as fh:
+            assert fh.read(4) == b"icns"
+
+
+def test_macos_dock_icon_padding_and_bundle_reset(monkeypatch, tmp_path):
+    from PySide6.QtGui import QColor, QImage
+    from app.common import window_icon
+
+    # 1. 满格 256x256 图标在 Dock 渲染时缩放到 824/1024 安全边距
+    src = QImage(256, 256, QImage.Format.Format_RGBA8888)
+    src.fill(QColor(220, 120, 180, 255))
+    padded = window_icon._render_padded_macos_dock_image(src, canvas_size=256)
+    assert padded.size().width() == 256 and padded.size().height() == 256
+    assert padded.pixelColor(0, 0).alpha() == 0
+    assert padded.pixelColor(128, 128).alpha() == 255
+    # 边缘 20px 内应为透明留白（(256 - 206) / 2 = 25px）
+    assert padded.pixelColor(128, 10).alpha() == 0
+    assert padded.pixelColor(128, 245).alpha() == 0
+
+    # 2. 长夜月图标路径优先解析为打包态或源码态的 Evernight.icns
+    fake_res = tmp_path / "Resources"
+    fake_res.mkdir()
+    bundle_evernight = fake_res / "Evernight.icns"
+    bundle_evernight.write_bytes(b"icns")
+    monkeypatch.setattr(window_icon, "is_macos_app_bundle", lambda: True)
+    monkeypatch.setattr(window_icon, "resource_dir", lambda: fake_res)
+    assert window_icon._resolve_macos_icns_path(Path("./assets/logo/evernight/icon.ico").resolve()) == bundle_evernight
+
+    monkeypatch.setattr(window_icon, "is_macos_app_bundle", lambda: False)
+    assert (
+        window_icon._resolve_macos_icns_path(Path("./assets/logo/evernight/icon.ico").resolve())
+        == build_macos.DEFAULT_EVERNIGHT_ICNS_PATH
+    )
+
+    # 3. .app 打包态 + 默认 March7th.ico 时调用 setApplicationIconImage_(None) 恢复原生 .icns
+    calls = []
+
+    class FakeNSApp:
+        def setApplicationIconImage_(self, img):
+            calls.append(img)
+
+    class FakeNSApplication:
+        @staticmethod
+        def sharedApplication():
+            return FakeNSApp()
+
+    fake_appkit = type("AppKit", (), {"NSApplication": FakeNSApplication})
+    monkeypatch.setitem(sys.modules, "AppKit", fake_appkit)
+    monkeypatch.setattr(window_icon, "is_macos_app_bundle", lambda: True)
+
+    window_icon._sync_macos_dock_icon("./assets/logo/March7th.ico")
+    assert calls == [None]
+
+    # 4. 切换到 Evernight 图标时，传给 AppKit 的是带安全边距的自定义图标，而不是 None
+    sentinel = object()
+    monkeypatch.setattr(window_icon, "_build_macos_dock_nsimage", lambda path: sentinel)
+    window_icon._sync_macos_dock_icon("./assets/logo/evernight/icon.ico")
+    assert calls == [None, sentinel]

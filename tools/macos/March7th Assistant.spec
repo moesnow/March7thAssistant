@@ -206,8 +206,14 @@ info_plist = build_info_plist(raw_version)
 
 icon_path = os.environ.get("M7A_MACOS_ICON")
 if not icon_path:
-    default_icns = os.path.join(REPO_ROOT, "build", "macos", "March7th.icns")
-    icon_path = default_icns if os.path.isfile(default_icns) else os.path.join(REPO_ROOT, "assets", "logo", "March7th.ico")
+    for _candidate in (
+        os.path.join(REPO_ROOT, "build", "macos", "March7th.icns"),
+        os.path.join(REPO_ROOT, "tools", "macos", "March7th.icns"),
+        os.path.join(REPO_ROOT, "assets", "logo", "March7th.ico"),
+    ):
+        if os.path.isfile(_candidate):
+            icon_path = _candidate
+            break
 
 app = BUNDLE(
     coll,

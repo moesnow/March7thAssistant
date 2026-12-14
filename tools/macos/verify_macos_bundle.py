@@ -33,10 +33,13 @@ if str(REPO_ROOT) not in sys.path:
 from tools.macos.build_macos import (  # noqa: E402
     APP_BUNDLE_NAME,
     APP_NAME,
+    BUNDLE_DEVELOPMENT_REGION,
     BUNDLE_IDENTIFIER,
+    BUNDLE_LOCALIZED_DISPLAY_NAMES,
     CLI_EXECUTABLE_NAME,
     DEFAULT_DIST_DIR,
     DMG_FILENAME,
+    EVERNIGHT_ICON_FILENAME,
     FORBIDDEN_QT_BINARY_MARKERS,
     ICON_FILENAME,
     MAX_ALLOWED_MINOS,
@@ -288,11 +291,13 @@ def verify_static(
     expected_fields = {
         "CFBundleName": APP_NAME,
         "CFBundleDisplayName": APP_NAME,
+        "CFBundleDevelopmentRegion": BUNDLE_DEVELOPMENT_REGION,
         "CFBundleIdentifier": BUNDLE_IDENTIFIER,
         "CFBundleExecutable": APP_NAME,
         "CFBundleIconFile": ICON_FILENAME,
         "CFBundleShortVersionString": expected_short,
         "CFBundleVersion": expected_bundle,
+        "LSHasLocalizedDisplayName": True,
         "LSMinimumSystemVersion": MIN_MACOS_VERSION,
         "NSHighResolutionCapable": True,
     }
@@ -303,13 +308,55 @@ def verify_static(
     if info.get("LSBackgroundOnly"):
         raise RuntimeError("Info.plist 不应设置 LSBackgroundOnly=True（会导致 GUI 无法在 Dock 显示）")
 
-    # 2.3 图标文件校验
-    icns_path = resources_dir / ICON_FILENAME
-    if not icns_path.is_file():
-        raise RuntimeError(f"缺少应用图标：{icns_path}")
-    with icns_path.open("rb") as fh:
-        if fh.read(4) != b"icns":
-            raise RuntimeError(f"无效的 .icns 文件：{icns_path}")
+    # 2.2.1 应用名本地化资源校验（仅简/繁中文显示中文名，其余语言统一英文）
+    actual_lproj = sorted(p.name for p in resources_dir.glob("*.lproj"))
+    expected_lproj = sorted(f"{lang}.lproj" for lang, _ in BUNDLE_LOCALIZED_DISPLAY_NAMES)
+    if actual_lproj != expected_lproj:
+        raise RuntimeError(f"Contents/Resources/*.lproj 不匹配：期望 {expected_lproj}，实际 {actual_lproj}")
+    for lang, expected_display_name in BUNDLE_LOCALIZED_DISPLAY_NAMES:
+        strings_path = resources_dir / f"{lang}.lproj" / "InfoPlist.strings"
+        if not strings_path.is_file():
+            raise RuntimeError(f"缺少应用名本地化文件：{strings_path.relative_to(app_path)}")
+        parsed = json.loads(_run_checked(["/usr/bin/plutil", "-convert", "json", "-o", "-", str(strings_path)]).stdout)
+        for key in ("CFBundleDisplayName", "CFBundleName"):
+            if parsed.get(key) != expected_display_name:
+                raise RuntimeError(
+                    f"{strings_path.relative_to(app_path)} 字段 {key} 不匹配："
+                    f"期望 {expected_display_name!r}，实际 {parsed.get(key)!r}"
+                )
+
+    # 2.3 图标文件校验（确认主图标与长夜月彩蛋图标的 .icns 均合法且符合 macOS 824/1024 安全边距）
+    from PIL import Image
+
+    for icon_filename, label in (
+        (ICON_FILENAME, "应用主图标"),
+        (EVERNIGHT_ICON_FILENAME, "长夜月彩蛋图标"),
+    ):
+        icns_path = resources_dir / icon_filename
+        if not icns_path.is_file():
+            raise RuntimeError(f"缺少{label}：{icns_path}")
+        with icns_path.open("rb") as fh:
+            if fh.read(4) != b"icns":
+                raise RuntimeError(f"无效的 .icns 文件（{label}）：{icns_path}")
+        with tempfile.TemporaryDirectory(prefix="m7a-icns-check-") as icns_tmp:
+            extracted_png = Path(icns_tmp) / "icon.png"
+            _run_checked(["/usr/bin/sips", "-s", "format", "png", str(icns_path), "--out", str(extracted_png)])
+            with Image.open(extracted_png) as icon_img:
+                rgba = icon_img.convert("RGBA")
+                w, h = rgba.size
+                if w < 512 or w != h:
+                    raise RuntimeError(f"{label}分辨率异常：{w}x{h}（期望 >=512 的正方形）")
+                alpha = rgba.getchannel("A")
+                if alpha.getpixel((0, 0)) != 0:
+                    raise RuntimeError(f"{label}四角应为透明（缺少 macOS 安全边距）")
+                body_bbox = alpha.point(lambda v: 255 if v >= 200 else 0).getbbox()
+                if body_bbox is None:
+                    raise RuntimeError(f"{label}内容为空")
+                body_ratio = max(body_bbox[2] - body_bbox[0], body_bbox[3] - body_bbox[1]) / float(w)
+                if not (0.76 <= body_ratio <= 0.85):
+                    raise RuntimeError(
+                        f"{label}主体占画布比例 {body_ratio:.3f} 不符合 macOS 824/1024 规范（期望 0.76~0.85）"
+                    )
 
     # 2.4 必需资源与关键原生组件校验
     required_resources = [
