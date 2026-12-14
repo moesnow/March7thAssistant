@@ -416,6 +416,12 @@ class Instance:
             return False
         if not auto.click_element(CONFIRM, "image", 0.9):
             return False
+        if cfg.get_value("relic_bag_cleanup_smart_discard_enable", False):
+            from tasks.power.weekly_relic_cleanup import WeeklyRelicCleanup
+            try:
+                return WeeklyRelicCleanup.run(smart_discard=True)
+            except Exception as error:
+                log.warning(f"满包智能弃置清理失败，降级为仅清理低星遗器：{error}")
         return Relicset.run()
 
     @staticmethod

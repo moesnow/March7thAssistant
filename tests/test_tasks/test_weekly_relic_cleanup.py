@@ -60,7 +60,7 @@ def _load_power(cleanup_module):
         "module.config": _stub("module.config", cfg=cleanup_module.cfg),
         "module.logger": _stub("module.logger", log=cleanup_module.log),
         "module.screen": _stub("module.screen", screen=cleanup_module.screen),
-        "tasks.base.task_steps": _stub("tasks.base.task_steps", FATAL_GAME_ERRORS=(), run_steps=MagicMock()),
+        "tasks.base.task_steps": _stub("tasks.base.task_steps", FATAL_GAME_ERRORS=(), GameRecoveryError=RuntimeError, run_steps=MagicMock()),
         "tasks.daily.buildtarget": _stub("tasks.daily.buildtarget", BuildTarget=MagicMock()),
         "tasks.power.instance": _stub(
             "tasks.power.instance",
@@ -69,6 +69,7 @@ def _load_power(cleanup_module):
             ChallengePageUnavailable=RuntimeError,
         ),
         "tasks.power.supplement": _stub("tasks.power.supplement", supplement=MagicMock()),
+        "tasks.power.team": _stub("tasks.power.team", restore_main=MagicMock()),
         "tasks.power.weekly_relic_cleanup": cleanup_module,
     }
     path = Path(__file__).parents[2] / "tasks" / "power" / "power.py"
@@ -276,3 +277,56 @@ def test_weekly_decomposition_uses_ocr_without_changing_legacy_path():
     with patch.object(module.time, "sleep"):
         assert module.Relicset.start_break_down_relicset() is True
     assert all(call.args[1] == "image" for call in auto.click_element.call_args_list)
+
+
+def test_smart_discard_respects_official_rule_options_and_custom_plan():
+    module, auto, _, _ = _load_cleanup()
+    cleanup = module.WeeklyRelicCleanup
+    values = {
+        "weekly_relic_smart_discard_mode": "recommended",
+        "weekly_relic_smart_discard_match_rule": "not_owned",
+        "weekly_relic_smart_discard_substat_rule": "1",
+        "weekly_relic_smart_discard_protection": "off",
+    }
+    module.cfg.get_value.side_effect = lambda key, default=None: values.get(key, default)
+    with patch.object(cleanup, "_click") as click, patch.object(
+        cleanup, "_visible", return_value=True
+    ), patch.object(cleanup, "_ensure_protection") as protect, patch.object(
+        cleanup, "_count", return_value=3
+    ):
+        assert cleanup._mark_smart_discard() == 3
+
+    assert [call.args[0] for call in click.call_args_list] == [
+        "智能弃置", "全部清除", "不匹配已拥有角色", "1次", "确认", "确认弃置"
+    ]
+    protect.assert_called_once_with(enabled=False)
+
+    values["weekly_relic_smart_discard_mode"] = "custom_plan"
+    values["weekly_relic_smart_discard_protection"] = "on"
+    with patch.object(cleanup, "_click") as click, patch.object(
+        cleanup, "_visible", return_value=True
+    ), patch.object(cleanup, "_ensure_protection") as protect, patch.object(
+        cleanup, "_count", return_value=1
+    ):
+        assert cleanup._mark_smart_discard() == 1
+
+    assert [call.args[0] for call in click.call_args_list] == [
+        "智能弃置", "确认", "确认弃置"
+    ]
+    protect.assert_called_once_with()
+
+
+def test_quick_select_switches_five_star_salvage_material_when_exp_selected():
+    module, _, _, _ = _load_cleanup()
+    cleanup = module.WeeklyRelicCleanup
+    module.cfg.get_value.side_effect = (
+        lambda key, default=None: "exp" if key == "relic_salvage_five_star_material" else default
+    )
+    with patch.object(cleanup, "_click") as click, patch.object(
+        cleanup, "_visible", return_value=True
+    ), patch.object(cleanup, "_count", return_value=5):
+        assert cleanup._select_for_salvage(True) == 5
+
+    assert [call.args[0] for call in click.call_args_list] == [
+        "快速选择", "全选已弃置", "4星及以下", "确认", "遗失晶块"
+    ]
