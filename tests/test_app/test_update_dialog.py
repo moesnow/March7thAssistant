@@ -68,6 +68,17 @@ def updater(qapp, monkeypatch):
     parent.deleteLater()
 
 
+def test_failed_download_after_automatic_recovery_is_an_error_even_with_retry_button(updater):
+    from module.update.downloader import DownloadRecovery
+
+    for recovery in (DownloadRecovery.RETRY, DownloadRecovery.FALLBACK):
+        updater.worker.recoveryStarted.emit(recovery)
+        assert updater.status.iconWidget._icon.mark == "triangle"
+    updater.worker.failed.emit("offline")
+    assert updater.status.iconWidget._icon.mark == "alert"
+    assert updater.retry_button.isEnabled()
+
+
 def test_download_recovery_and_cancellation(updater):
     from module.update.downloader import DownloadRecovery
     from module.update.update_engine import UpdateProgress, UpdateStage

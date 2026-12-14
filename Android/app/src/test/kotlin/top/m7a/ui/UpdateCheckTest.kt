@@ -81,26 +81,36 @@ class UpdateCheckTest {
 
         val result = checker.snapshot.first { it.state == UpdateState.CheckFailed }
         assertEquals("v2026.11.8", result.detectedVersion)
-        assertEquals(NoticeLevel.WARNING, result.checkLevel)
+        assertEquals(NoticeLevel.ERROR, result.state.checkLevel)
+    }
+
+    @Test(timeout = 5000)
+    fun failedManualRecheckKeepsTheVersionButReportsAnError() = runBlocking {
+        val checker = UpdateCheckController(
+            this, UpdateChannel.STABLE, "v2026.11.7", findRelease = { error("offline") }, saveChannel = {},
+            initialState = UpdateState.Available(release("v2026.11.8")),
+        )
+        checker.check()
+
+        val result = checker.snapshot.first { it.state == UpdateState.CheckFailed }
+        assertEquals("v2026.11.8", result.detectedVersion)
+        assertEquals(NoticeLevel.ERROR, result.state.checkLevel)
     }
 
     @Test
     fun checkNoticesDistinguishMissingResultsFromCompletedChecks() {
-        val update = UpdateSnapshot(UpdateChannel.STABLE)
-        assertEquals(NoticeLevel.INFO, update.copy(state = UpdateState.Checking).checkLevel)
-        assertEquals(NoticeLevel.INFO, update.copy(state = UpdateState.NoAndroidRelease).checkLevel)
-        assertEquals(NoticeLevel.SUCCESS, update.copy(state = UpdateState.Latest(null)).checkLevel)
-        assertEquals(NoticeLevel.ERROR, update.copy(state = UpdateState.CheckFailed).checkLevel)
+        assertEquals(NoticeLevel.INFO, UpdateState.Checking.checkLevel)
+        assertEquals(NoticeLevel.INFO, UpdateState.NoAndroidRelease.checkLevel)
+        assertEquals(NoticeLevel.SUCCESS, UpdateState.Latest(null).checkLevel)
+        assertEquals(NoticeLevel.ERROR, UpdateState.CheckFailed.checkLevel)
     }
 
     @Test
-    fun sourceLimitationsDoNotHideDownloadOrVerificationFailures() {
-        assertEquals(NoticeLevel.WARNING, UpdateProblem.MIRROR_VERSION.downloadLevel)
-        assertEquals(NoticeLevel.WARNING, UpdateProblem.MIRROR_UNAVAILABLE.downloadLevel)
-        assertEquals(NoticeLevel.ERROR, UpdateProblem.NETWORK.downloadLevel)
-        assertEquals(NoticeLevel.ERROR, UpdateProblem.SPACE.downloadLevel)
-        assertEquals(NoticeLevel.ERROR, UpdateProblem.PACKAGE.downloadLevel)
-        assertEquals(NoticeLevel.ERROR, UpdateProblem.CDK_INVALID.downloadLevel)
+    fun failedDownloadsAreErrorsEvenWhenTheUserCanSwitchSources() {
+        for (problem in UpdateProblem.entries) {
+            val failed = UpdatePackageState.DownloadFailed(UpdateSource.MIRROR, problem)
+            assertEquals(problem.name, NoticeLevel.ERROR, failed.level)
+        }
     }
 
     @Test
@@ -109,6 +119,7 @@ class UpdateCheckTest {
         assertEquals(NoticeLevel.INFO, InstallStatus.OPENED.notice(false).level)
         assertEquals(NoticeLevel.WARNING, InstallStatus.PERMISSION_REQUIRED.notice(false).level)
         assertEquals(NoticeLevel.ERROR, InstallStatus.FAILED.notice(false).level)
+        assertEquals(InstallNotice(NoticeLevel.ERROR, R.string.update_install_failed), InstallStatus.FAILED.notice(true))
         assertEquals(InstallNotice(NoticeLevel.INFO, R.string.update_install_wait), InstallStatus.READY.notice(true))
     }
 

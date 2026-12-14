@@ -2,11 +2,23 @@ package top.m7a.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdateHistoryTest {
+    @Test
+    fun historyLoadFailureIsAnErrorWhileIncompleteHistoryIsAWarning() {
+        val history = UpdateHistory(listOf(VersionNote("v2.0", "notes")), partial = true)
+
+        assertNull(updateHistoryNotice(loadHistory = false, history = null, loadFailed = false))
+        assertEquals(NoticeLevel.INFO, updateHistoryNotice(true, null, loadFailed = false)?.first?.level)
+        assertEquals(NoticeLevel.ERROR, updateHistoryNotice(true, null, loadFailed = true)?.first?.level)
+        assertEquals(NoticeLevel.WARNING, updateHistoryNotice(true, history, loadFailed = false)?.first?.level)
+        assertNull(updateHistoryNotice(true, history.copy(partial = false), loadFailed = false))
+    }
+
     @Test
     fun showsOnlySkippedVersionsInDescendingOrderAndPrefersReleaseNotes() {
         val report = collectUpdateHistory(

@@ -39,6 +39,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import top.m7a.R
 
+internal fun updateHistoryNotice(loadHistory: Boolean, history: UpdateHistory?, loadFailed: Boolean) = when {
+    loadFailed -> NoticeEvent.FAILED to R.string.update_notes_failed
+    history?.partial == true -> NoticeEvent.PARTIAL to R.string.update_notes_partial
+    loadHistory && history == null -> NoticeEvent.IN_PROGRESS to R.string.update_notes_loading
+    else -> null
+}
+
 @Composable
 internal fun UpdateNotes(
     release: UpdateRelease,
@@ -81,12 +88,7 @@ internal fun UpdateNotes(
                 }
             }
         }
-        val status = when {
-            loadFailed -> NoticeEvent.DEGRADED to R.string.update_notes_failed
-            history?.partial == true -> NoticeEvent.PARTIAL to R.string.update_notes_partial
-            loadHistory && history == null -> NoticeEvent.IN_PROGRESS to R.string.update_notes_loading
-            else -> null
-        }
+        val status = updateHistoryNotice(loadHistory, history, loadFailed)
         if (status != null) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },

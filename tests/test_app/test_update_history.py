@@ -72,12 +72,9 @@ def test_update_bar_paints_semantic_icon_without_changing_level(monkeypatch, upd
 
 
 @pytest.mark.parametrize("automatic", [False, True])
-@pytest.mark.parametrize("failed, cached, level", [
-    (False, "v2.0", NoticeLevel.SUCCESS),
-    (True, None, NoticeLevel.ERROR),
-    (True, "v2.0", NoticeLevel.WARNING),
-])
-def test_check_feedback_uses_the_retained_version(monkeypatch, update_env, automatic, failed, cached, level):
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("cached", [None, "v2.0"])
+def test_check_level_depends_on_current_result(monkeypatch, update_env, automatic, failed, cached):
     parent, _, _ = update_env
     parent.detected_update_version = cached
     parent.setDetectedUpdateVersion = Mock()
@@ -87,7 +84,7 @@ def test_check_feedback_uses_the_retained_version(monkeypatch, update_env, autom
         return_value=None, side_effect=OSError("offline") if failed else None,
     ))
     check_update.checkUpdate(parent, flag=automatic)
-    assert notice.call_args.args[0] is level
+    assert notice.call_args.args[0] is (NoticeLevel.ERROR if failed else NoticeLevel.SUCCESS)
     if failed:
         parent.setDetectedUpdateVersion.assert_not_called()
         assert notice.call_args.args[1].endswith("offline")
@@ -141,7 +138,7 @@ def test_history_failure_keeps_release_note_and_download_available(qapp, monkeyp
         assert dlg.githubUpdateCard.isEnabled()
         assert (dlg.banner.currentPill.text(), dlg.banner.targetPill.text()) == ('v1.0', 'v3.0')
         pump_until(qapp, lambda: '暂时无法加载' in dlg.historyStatusLabel.text())
-        assert dlg.historyStatus.iconWidget._icon.mark == "triangle"
+        assert dlg.historyStatus.iconWidget._icon.mark == "alert"
         assert '最新发布说明' in dlg.contentLabel.text()
         assert dlg.githubUpdateCard.isEnabled()
         seen.append(True)

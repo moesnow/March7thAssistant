@@ -283,13 +283,13 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
                 return
 
             cached = getattr(main_window, "detected_update_version", None)
-            event = NoticeEvent.DEGRADED if cached else NoticeEvent.FAILED
+            # 上次发现的版本只补充说明，本次检查仍然失败。
             title = (tr("检测更新失败，上次检测到新版本 {version}").format(version=cached)
                      if cached else tr("检测更新失败(╥╯﹏╰╥)"))
             # Fluent 横排标题和正文会把较长的译文挤出主窗口，诊断信息另起一行。
             message, _ = TextWrap.wrap(f"{title}\n{update_thread.error_msg}", 56, False)
             show_update_notice(
-                event.level, message,
+                NoticeEvent.FAILED.level, message,
                 position=InfoBarPosition.TOP,
                 duration=5000,
                 parent=self,

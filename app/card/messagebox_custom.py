@@ -460,7 +460,7 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
     @Slot(str)
     def setHistoryError(self, message):
         if not self._history_closed:
-            self.historyStatus.setKind(NoticeEvent.DEGRADED.level.value)
+            self.historyStatus.setKind(NoticeEvent.FAILED.level.value)
             self.historyStatus.setText(message)
             self.historyStatus.show()
             self._history_settled = True

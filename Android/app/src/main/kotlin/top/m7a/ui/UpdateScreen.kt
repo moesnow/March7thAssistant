@@ -49,17 +49,16 @@ import top.m7a.R
 import top.m7a.UpdatePreferences
 import java.time.Instant
 
-internal val UpdateSnapshot.checkLevel: NoticeLevel
-    get() = when (state) {
-        UpdateState.CheckFailed -> if (detectedVersion == null) NoticeEvent.FAILED.level else NoticeEvent.DEGRADED.level
+internal val UpdateState.checkLevel: NoticeLevel
+    get() = when (this) {
+        UpdateState.CheckFailed -> NoticeEvent.FAILED.level
         is UpdateState.Latest -> NoticeEvent.COMPLETED.level
         UpdateState.Checking -> NoticeEvent.IN_PROGRESS.level
         UpdateState.Idle, UpdateState.NoAndroidRelease, is UpdateState.Available -> NoticeLevel.INFO
     }
 
-internal val UpdateProblem.downloadLevel: NoticeLevel
-    get() = when (this) {
-        UpdateProblem.MIRROR_UNAVAILABLE, UpdateProblem.MIRROR_VERSION -> NoticeEvent.DEGRADED.level
+internal val UpdatePackageState.DownloadFailed.level: NoticeLevel
+    get() = when (problem) {
         UpdateProblem.PACKAGE -> NoticeEvent.UNSAFE_TO_CONTINUE.level
         else -> NoticeEvent.FAILED.level
     }
@@ -67,7 +66,7 @@ internal val UpdateProblem.downloadLevel: NoticeLevel
 internal data class InstallNotice(val level: NoticeLevel, val text: Int)
 
 internal fun InstallStatus.notice(taskBusy: Boolean): InstallNotice {
-    if (taskBusy) return InstallNotice(NoticeEvent.IN_PROGRESS.level, R.string.update_install_wait)
+    if (taskBusy && this != InstallStatus.FAILED) return InstallNotice(NoticeEvent.IN_PROGRESS.level, R.string.update_install_wait)
     return when (this) {
         InstallStatus.READY -> InstallNotice(NoticeEvent.COMPLETED.level, R.string.update_ready)
         InstallStatus.OPENED -> InstallNotice(NoticeEvent.IN_PROGRESS.level, R.string.update_install_confirm)
@@ -220,16 +219,16 @@ internal fun UpdateScreen(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            UpdateVersionCard(installedVersion, update)
+            UpdateVersionCard(installedVersion, state)
             when (state) {
                 UpdateState.CheckFailed -> {
                     val lastDetected = update.detectedVersion
                     val message = if (lastDetected == null) tr(R.string.update_check_failed)
                     else tr(R.string.update_check_failed_cached, lastDetected)
-                    Notice(update.checkLevel, message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Notice(state.checkLevel, message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 UpdateState.NoAndroidRelease -> Notice(
-                    update.checkLevel, tr(R.string.update_no_android_release),
+                    state.checkLevel, tr(R.string.update_no_android_release),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 else -> Unit
@@ -342,8 +341,7 @@ internal fun UpdateScreen(
 }
 
 @Composable
-private fun UpdateVersionCard(installedVersion: String, update: UpdateSnapshot) {
-    val state = update.state
+private fun UpdateVersionCard(installedVersion: String, state: UpdateState) {
     val available = state as? UpdateState.Available
     val scheme = MaterialTheme.colorScheme
     val brand = LocalBrand.current
@@ -360,7 +358,7 @@ private fun UpdateVersionCard(installedVersion: String, update: UpdateSnapshot) 
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (state is UpdateState.Latest || available != null) {
-                val level = update.checkLevel
+                val level = state.checkLevel
                 val tint = scheme.evernightNoticeTint(LocalEvernight.current, level.tone) ?: level.tone.colors().accent
                 Icon(level.icon, null, Modifier.size(16.dp), tint = tint)
             }
@@ -461,6 +459,7 @@ private fun PackageAction(
         is UpdatePackageState.Ready -> {
             val hint = state.installStatus.notice(taskBusy)
             Notice(hint.level, tr(hint.text), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (taskBusy && state.installStatus == InstallStatus.FAILED) BodyText(tr(R.string.update_install_wait))
             BigActionButton(tr(R.string.update_install), install, enabled = !taskBusy)
         }
         else -> {
@@ -473,7 +472,7 @@ private fun PackageAction(
                 )
             } else if (failed != null) {
                 Notice(
-                    failed.problem.downloadLevel, tr(failed.problem.text),
+                    failed.level, tr(failed.problem.text),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
