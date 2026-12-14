@@ -10,6 +10,18 @@ enum class ShizukuPrompt {
     NOT_SHOWN,
 }
 
+/** 判定授权窗口没弹出来的依据，随使用统计上报，和服务端 policy.py 的 SHIZUKU_PROMPT_RESULTS 一致。 */
+internal enum class PromptMiss(val usage: String) {
+    /** 点了以后界面一直没被盖住。 */
+    TIMEOUT("timeout"),
+    /** 界面被盖住过，回到小助手以后一直没有结果。 */
+    CLOSED("closed"),
+    /** 界面没被盖住就收到拒绝：服务直接回绝了。 */
+    SILENT_DENIAL("silent_denial"),
+    /** 请求本身就出错了。 */
+    REQUEST_FAILED("request_failed"),
+}
+
 /** 点「授权」后等这么久，小助手的界面一直没被盖住，就算授权窗口没弹出来。 */
 internal const val PROMPT_TIMEOUT_MS = 3_000L
 
@@ -30,6 +42,10 @@ internal class ShizukuPromptWatch {
     private var covered = false
     private var paused = false
     private var resumedAt: Long? = null
+
+    /** 正在等这次请求的结果。 */
+    @get:Synchronized
+    val pending: Boolean get() = requestedAt != null
 
     /** 发出了授权请求，从现在开始等窗口。 */
     @Synchronized
@@ -69,18 +85,18 @@ internal class ShizukuPromptWatch {
         }
     }
 
-    /** 到点检查：判定窗口没弹出来时返回 true，并结束这次等待；窗口还盖着时继续等用户选。 */
+    /** 到点检查：判定窗口没弹出来时返回依据，并结束这次等待；时间没到或窗口还盖着（用户在选）时返回 null。 */
     @Synchronized
-    fun expired(now: Long): Boolean {
-        val start = requestedAt ?: return false
-        val notShown = if (!covered) {
-            now - start >= PROMPT_TIMEOUT_MS
+    fun expired(now: Long): PromptMiss? {
+        val start = requestedAt ?: return null
+        val miss = if (!covered) {
+            PromptMiss.TIMEOUT.takeIf { now - start >= PROMPT_TIMEOUT_MS }
         } else {
             val back = resumedAt
-            !paused && back != null && now - back >= PROMPT_RESUME_GRACE_MS
+            PromptMiss.CLOSED.takeIf { !paused && back != null && now - back >= PROMPT_RESUME_GRACE_MS }
         }
-        if (notShown) clear()
-        return notShown
+        if (miss != null) clear()
+        return miss
     }
 
     @Synchronized

@@ -222,12 +222,15 @@ class TaskController private constructor(private val context: Context) {
     })
     private var active: TaskRun? = null
     private val promptWatch = ShizukuPromptWatch()
+    private val promptMissReported = AtomicBoolean()
     // 到点看授权窗口有没有弹出来，见 ShizukuPromptWatch。
     private val promptCheck = Runnable {
         val waiting = stateData.value.let { it.privilege == Privilege.SHIZUKU && it.permission == PermissionState.NOT_AUTHORIZED }
-        if (promptWatch.expired(SystemClock.elapsedRealtime()) && waiting) {
-            Log.i("M7AShizuku", "Shizuku permission window did not appear")
+        val miss = promptWatch.expired(SystemClock.elapsedRealtime())
+        if (miss != null && waiting) {
+            Log.i("M7AShizuku", "Shizuku permission window did not appear: ${miss.usage}")
             stateData.update { it.copy(shizukuPrompt = ShizukuPrompt.NOT_SHOWN) }
+            reportPromptMiss(miss)
         }
     }
 
@@ -264,10 +267,13 @@ class TaskController private constructor(private val context: Context) {
         Shizuku.addRequestPermissionResultListener { code, result ->
             if (code == DeviceAccess.PERMISSION_REQUEST) {
                 main.removeCallbacks(promptCheck)
+                // 用户先点了「没有弹窗？」不再等时，后来的拒绝分不清窗口有没有出来过，不算作服务直接回绝。
+                val waited = promptWatch.pending
                 val prompt = promptWatch.result(result == PackageManager.PERMISSION_GRANTED)
                 stateData.update { it.copy(shizukuPrompt = prompt) }
                 refreshPermission()
                 recover()
+                if (waited && prompt == ShizukuPrompt.NOT_SHOWN) reportPromptMiss(PromptMiss.SILENT_DENIAL)
             }
         }
     }
@@ -370,10 +376,19 @@ class TaskController private constructor(private val context: Context) {
             null -> {
                 promptWatch.clear()
                 stateData.update { it.copy(shizukuPrompt = ShizukuPrompt.NOT_SHOWN) }
+                reportPromptMiss(PromptMiss.REQUEST_FAILED)
             }
             false -> promptWatch.clear()
         }
         refreshPermission()
+    }
+
+    /** 授权窗口没弹出来时记一条使用统计：每次打开 App 最多一次，只报授权服务代号、它的版本和判定依据。 */
+    private fun reportPromptMiss(miss: PromptMiss) {
+        if (!promptMissReported.compareAndSet(false, true)) return
+        val app = state.value.shizukuApp
+        val manager = app?.packageName?.let { runCatching { context.readShizukuManager(it) }.getOrNull() }
+        usage.shizukuPromptMissing(shizukuUsageManager(app, manager), manager?.versionName, miss.usage)
     }
 
     /** 界面被别的窗口盖住（暂停或失去焦点）或回到前台，用来判断 Shizuku 的授权窗口有没有弹出来。 */
@@ -429,7 +444,9 @@ class TaskController private constructor(private val context: Context) {
         val snapshot = state.value
         if (snapshot.busy || snapshot.permission == PermissionState.CHECKING) return false
         if (snapshot.permission != PermissionState.READY) {
-            usage.preflightError(snapshot.task, snapshot.privilege, "permission_unavailable")
+            // 授权服务版本低于 API 13 时小助手用不了，和没授权、没启动分开统计。
+            val code = if (snapshot.shizukuOutdated) "shizuku_unsupported" else "permission_unavailable"
+            usage.preflightError(snapshot.task, snapshot.privilege, code)
             return false
         }
         val steps = plannedSteps(snapshot.task, snapshot.config, LocalDate.now().dayOfWeek.value)

@@ -2,6 +2,7 @@ package top.m7a
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -10,9 +11,9 @@ class ShizukuPromptTest {
     fun windowThatNeverCoversTheAppIsReportedAsNotShown() {
         val watch = ShizukuPromptWatch()
         watch.requested(1_000)
-        assertFalse(watch.expired(1_000 + PROMPT_TIMEOUT_MS - 1))
-        assertTrue(watch.expired(1_000 + PROMPT_TIMEOUT_MS))
-        assertFalse("判定过一次就结束等待", watch.expired(1_000 + PROMPT_TIMEOUT_MS * 2))
+        assertNull(watch.expired(1_000 + PROMPT_TIMEOUT_MS - 1))
+        assertEquals(PromptMiss.TIMEOUT, watch.expired(1_000 + PROMPT_TIMEOUT_MS))
+        assertNull("判定过一次就结束等待", watch.expired(1_000 + PROMPT_TIMEOUT_MS * 2))
     }
 
     @Test
@@ -20,7 +21,9 @@ class ShizukuPromptTest {
         // 服务端已经记成拒绝、或兼容服务直接回绝时，界面不会被盖住。
         val watch = ShizukuPromptWatch()
         watch.requested(0)
+        assertTrue(watch.pending)
         assertEquals(ShizukuPrompt.NOT_SHOWN, watch.result(granted = false))
+        assertFalse(watch.pending)
     }
 
     @Test
@@ -29,7 +32,7 @@ class ShizukuPromptTest {
         watch.requested(0)
         watch.paused()
         assertEquals(ShizukuPrompt.DENIED, watch.result(granted = false))
-        assertFalse("收到结果后不再判定没弹窗", watch.expired(PROMPT_TIMEOUT_MS * 10))
+        assertNull("收到结果后不再判定没弹窗", watch.expired(PROMPT_TIMEOUT_MS * 10))
     }
 
     @Test
@@ -46,10 +49,13 @@ class ShizukuPromptTest {
         val watch = ShizukuPromptWatch()
         watch.requested(0)
         watch.paused()
-        assertFalse("窗口还盖着，用户在选", watch.expired(PROMPT_TIMEOUT_MS * 20))
+        assertNull("窗口还盖着，用户在选", watch.expired(PROMPT_TIMEOUT_MS * 20))
         assertTrue(watch.resumed(60_000))
-        assertFalse(watch.expired(60_000 + PROMPT_RESUME_GRACE_MS - 1))
-        assertTrue("回来以后一直没有结果：窗口没让用户选就关了", watch.expired(60_000 + PROMPT_RESUME_GRACE_MS))
+        assertNull(watch.expired(60_000 + PROMPT_RESUME_GRACE_MS - 1))
+        assertEquals(
+            "回来以后一直没有结果：窗口没让用户选就关了",
+            PromptMiss.CLOSED, watch.expired(60_000 + PROMPT_RESUME_GRACE_MS),
+        )
     }
 
     @Test
@@ -58,7 +64,7 @@ class ShizukuPromptTest {
         watch.paused()
         assertFalse(watch.resumed(0))
         watch.requested(10)
-        assertTrue(watch.expired(10 + PROMPT_TIMEOUT_MS))
+        assertEquals(PromptMiss.TIMEOUT, watch.expired(10 + PROMPT_TIMEOUT_MS))
     }
 
     @Test
@@ -66,7 +72,8 @@ class ShizukuPromptTest {
         val watch = ShizukuPromptWatch()
         watch.requested(0)
         watch.clear()
-        assertFalse(watch.expired(PROMPT_TIMEOUT_MS * 10))
+        assertFalse(watch.pending)
+        assertNull(watch.expired(PROMPT_TIMEOUT_MS * 10))
         assertFalse(watch.resumed(PROMPT_TIMEOUT_MS * 10))
     }
 

@@ -49,6 +49,29 @@ internal fun Context.readShizukuManager(packageName: String): ShizukuManagerInfo
 /** 手机上正在用的授权服务：权限引导按它写按钮和手动授权的步骤。Sui 没有管理应用，[packageName] 为空。 */
 data class ShizukuApp(val packageName: String?, val label: String)
 
+/** 使用统计里的授权服务代号，和服务端 policy.py 的 SHIZUKU_MANAGERS 一致。只报代号，不报包名和签名。 */
+internal fun shizukuUsageManager(app: ShizukuApp?, manager: ShizukuManagerInfo?): String {
+    if (app == null) return "unknown"
+    return when (app.packageName) {
+        null -> "sui"
+        SHIZUKU_MANAGER_PACKAGE -> {
+            val signers = manager?.certificates.orEmpty()
+            when {
+                signers.isEmpty() -> "shizuku_other"
+                signers.all { it.equals(OFFICIAL_SHIZUKU_CERTIFICATE, ignoreCase = true) } -> "shizuku"
+                signers.all { it.equals(THEDJCHI_SHIZUKU_CERTIFICATE, ignoreCase = true) } -> "shizuku_thedjchi"
+                else -> "shizuku_other"
+            }
+        }
+        "roro.stellar.manager" -> "stellar"
+        "kerneldroid.nightzuku" -> "nightzuku"
+        "com.hamondev.shevery" -> "shevery"
+        "com.churan.shizako" -> "shizako"
+        "eu.darken.porter" -> "porter"
+        else -> "unknown"
+    }
+}
+
 /** 和「打开 Shizuku」按钮打开的是同一个：第一个能启动的管理应用；都没有时看是不是 Sui。 */
 internal fun Context.shizukuApp(): ShizukuApp? {
     for (packageName in DeviceAccess.SHIZUKU_MANAGER_PACKAGES) {
