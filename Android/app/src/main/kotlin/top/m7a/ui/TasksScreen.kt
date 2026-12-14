@@ -97,7 +97,7 @@ internal fun TasksScreen(state: TaskState, catalog: () -> Catalog, actions: AppA
     ) {
         ScreenTitle(tr(R.string.tasks_title), Modifier.fillMaxWidth().evernightBackground(), subtitle = tr(R.string.tasks_subtitle))
         if (!enabled) {
-            Notice(tr(R.string.tasks_locked), tone = Tone.WARNING)
+            Notice(NoticeLevel.WARNING, tr(R.string.tasks_locked))
         }
         SectionLabel(tr(R.string.tasks_pick))
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -109,7 +109,7 @@ internal fun TasksScreen(state: TaskState, catalog: () -> Catalog, actions: AppA
         if (state.task == TaskId.REDEEM) {
             RedeemCodes(state, enabled, actions, navigator)
         } else if (plannedSteps(state.task, config, today).idle) {
-            Notice(tr(R.string.tasks_idle_warning), tone = Tone.WARNING, icon = M7Icons.Warning)
+            Notice(NoticeLevel.WARNING, tr(R.string.tasks_idle_warning))
         }
         Column {
             SectionLabel(tr(R.string.tasks_settings))

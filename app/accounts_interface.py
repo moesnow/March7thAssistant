@@ -3,7 +3,8 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import (Action, BodyLabel, DropDownPushButton, FluentIcon, PrimaryPushButton, RoundMenu,
                             TitleLabel, qconfig)
-from app.components.notice_bar import InfoBar
+from app.common.notice import NoticeLevel
+from app.components.notice_bar import InfoBar, show_notice
 
 from app.content.account_model import AccountModel
 from module.localization import tr
@@ -207,7 +208,7 @@ class AccountsInterface(QWidget):
 
     # ---------- 操作 ----------
 
-    def _run(self, title, function, *args, success=""):
+    def _run(self, title, function, *args, success="", rejection_level=NoticeLevel.ERROR):
         try:
             outcome = function(*args)
         except Exception as exc:
@@ -217,7 +218,7 @@ class AccountsInterface(QWidget):
             return False
         if outcome is not None and not outcome.ok:
             if outcome.text:
-                InfoBar.error(title, outcome.text, duration=6000, parent=self.window_)
+                show_notice(rejection_level, outcome.text, title=title, duration=6000, parent=self.window_)
             QTimer.singleShot(0, self, self.refresh)
             return False
         if self.model.working():
@@ -290,10 +291,10 @@ class AccountsInterface(QWidget):
     def runAccount(self):
         info = self.info()
         if info is not None:
-            self._run(tr("只运行此账号"), self.model.run, info.uid)
+            self._run(tr("只运行此账号"), self.model.run, info.uid, rejection_level=NoticeLevel.WARNING)
 
     def runAll(self):
-        self._run(tr("轮流运行全部"), self.model.run_all)
+        self._run(tr("轮流运行全部"), self.model.run_all, rejection_level=NoticeLevel.WARNING)
 
     def saveLogin(self):
         info = self.info()

@@ -24,7 +24,6 @@ from qfluentwidgets import (
     CardWidget,
     ComboBox,
     FluentIcon as FIF,
-    InfoBar,
     InfoBarPosition,
     LineEdit,
     MessageBox,
@@ -40,8 +39,10 @@ from qfluentwidgets import (
 )
 
 from app.common.mascot import Mascot
+from app.common.notice import NoticeEvent, NoticeLevel
 from app.components.ascii_spin_box import AsciiSpinBox, AsciiDoubleSpinBox
 from app.components.mascot_dialog import add_mascot
+from app.components.notice_bar import InfoBar, show_notice
 
 import tasks.tool as tool
 from module.config import cfg
@@ -1243,14 +1244,9 @@ class WorkflowInterface(ScrollArea):
         run_controller = self._get_run_controller()
         game = get_game_controller()
         if run_controller is not None and run_controller.isTaskRunning():
-            InfoBar.warning(
-                title=tr('任务正在运行'),
-                content=tr("请先停止当前任务后再启动新任务"),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self,
+            show_notice(
+                NoticeLevel.WARNING, tr("请先停止当前任务后再启动新任务"),
+                title=tr("任务正在运行"), position=InfoBarPosition.TOP, duration=5000, parent=self,
             )
             if main_window is not None:
                 main_window.switchTo(main_window.logInterface)
@@ -1258,27 +1254,13 @@ class WorkflowInterface(ScrollArea):
 
         # 云游戏由任务进程连接并校验会话，不依赖桌面窗口或 GUI 进程里的 driver。
         if not cfg.cloud_game_enable and not game.is_game_running():
-            InfoBar.warning(
-                title=tr("启动游戏"),
-                content=tr("无法获取游戏窗口截图，请确认游戏窗口已打开"),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self,
-            )
+            show_notice(NoticeLevel.WARNING, tr("游戏未运行"), title=tr("现在无法运行"),
+                        position=InfoBarPosition.TOP, duration=5000, parent=self)
             return
 
         if not cfg.cloud_game_enable and not game.switch_to_game():
-            InfoBar.warning(
-                title=tr("启动游戏"),
-                content=tr("无法获取游戏窗口截图，请确认游戏窗口已打开"),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self,
-            )
+            show_notice(NoticeEvent.FAILED.level, tr("切换到游戏窗口失败"), title=tr("启动失败"),
+                        position=InfoBarPosition.TOP, duration=5000, parent=self)
             return
 
         if run_controller is None:

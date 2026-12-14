@@ -13,6 +13,7 @@ from qfluentwidgets.components.settings.expand_setting_card import GroupSeparato
 from app.common.accent import is_evernight
 from app.common.signal_bus import signalBus
 from app.common.icon import NoticeIcon, UiIcon
+from app.common.notice import NoticeEvent, NoticeLevel
 from app.components.ascii_spin_box import AsciiSpinBox
 from app.overview.style import hint_gradient
 from app.tools import adb_service
@@ -24,10 +25,16 @@ from module.localization import tr
 from .messagebox_custom import MessageBoxEdit
 
 
+_CHECK_LEVELS = {
+    adb_service.PASS: NoticeLevel.SUCCESS,
+    adb_service.WARN: NoticeLevel.WARNING,
+    adb_service.FAIL: NoticeLevel.ERROR,
+}
 _STATUS_ICONS = {
-    adb_service.PASS: InfoBarIcon.SUCCESS,
-    adb_service.WARN: InfoBarIcon.WARNING,
-    adb_service.FAIL: InfoBarIcon.ERROR,
+    NoticeLevel.INFO: InfoBarIcon.INFORMATION,
+    NoticeLevel.SUCCESS: InfoBarIcon.SUCCESS,
+    NoticeLevel.WARNING: InfoBarIcon.WARNING,
+    NoticeLevel.ERROR: InfoBarIcon.ERROR,
 }
 
 
@@ -187,7 +194,8 @@ class _StatusRow(_Row):
         qconfig.themeColorChanged.connect(self._refreshColor)
 
     def setStatus(self, status):
-        self._symbol = _STATUS_ICONS.get(status, InfoBarIcon.INFORMATION)
+        level = status if isinstance(status, NoticeLevel) else _CHECK_LEVELS.get(status, NoticeLevel.INFO)
+        self._symbol = _STATUS_ICONS[level]
         self.icon.setIcon(self._symbol)
         self._refreshColor()
 
@@ -241,10 +249,11 @@ class AdbDeviceCard(_PanelCard):
         self._list_devices = list_devices or adb_service.list_devices
         self._connect_device = connect_device or adb_service.connect_device
         self._devices = []
-        self._message = (tr("点“刷新”查找已连接的设备"), "")
+        self._message = (NoticeLevel.INFO, tr("点“刷新”查找已连接的设备"), "")
         self._showDownload = False
         self._worker = None
         self._loaded = False
+        self._listAvailable = False
         self._group = QButtonGroup(self)
         self._group.buttonClicked.connect(self._onDeviceClicked)
 
@@ -320,17 +329,19 @@ class AdbDeviceCard(_PanelCard):
 
     def _onDevicesListed(self, devices):
         self._loaded = True
+        self._listAvailable = True
         self._devices = list(devices)
         signalBus.adbDevicesChanged.emit(tuple(self._devices))
         self._showDownload = False
         if self._devices:
             self._message = None
         else:
-            self._message = (tr("没有发现设备"), adb_service.error_guide("device_not_found"))
+            self._message = (NoticeLevel.WARNING, tr("没有发现设备"), adb_service.error_guide("device_not_found"))
         self._rebuild()
 
     def _onListFailed(self, code, message):
         self._loaded = True
+        self._listAvailable = False
         self._devices = []
         signalBus.adbDevicesChanged.emit(())
         self._onDeviceError(code, message)
@@ -356,7 +367,7 @@ class AdbDeviceCard(_PanelCard):
         address = adb_service.normalize_address(self.addressEdit.text())
         if address is None:
             self._showDownload = False
-            self._message = (tr("地址格式不对"), tr("请输入“IP:端口”，例如 {address}").format(
+            self._message = (NoticeLevel.WARNING, tr("地址格式不对"), tr("请输入“IP:端口”，例如 {address}").format(
                 address=adb_service.MUMU_ADDRESS))
             self._rebuild()
             return
@@ -374,7 +385,8 @@ class AdbDeviceCard(_PanelCard):
         self._showDownload = adb_service.supports_adb_download() and code in {
             "adb_not_found", "adb_download_failed", "adb_install_failed",
         }
-        self._message = (message, adb_service.error_guide(code))
+        level = NoticeLevel.WARNING if code == "adb_not_found" else NoticeEvent.FAILED.level
+        self._message = (level, message, adb_service.error_guide(code))
         self._rebuild()
 
     # ---- 选择 ----
@@ -402,7 +414,7 @@ class AdbDeviceCard(_PanelCard):
         else:
             device = next((item for item in self._devices if item.serial == serial), None)
             if device is None:
-                text = tr("{serial}（未连接）").format(serial=serial) if self._loaded else serial
+                text = tr("{serial}（未连接）").format(serial=serial) if self._listAvailable else serial
             else:
                 text = tr("{name}（{serial}）").format(name=device.model or serial, serial=serial)
         self.setContent(text)
@@ -440,22 +452,37 @@ class AdbDeviceCard(_PanelCard):
             guide = ""
             if device.error:
                 guide = device.error
-            elif device.state != "device":
+            elif device.state not in ("device", "authorizing"):
                 guide = adb_service.error_guide("device_not_ready", device.state)
             row = self._addRow(self._deviceRow(device.serial, device.model or device.serial,
                                                device_summary(device), guide))
+            if device.ready:
+                level = NoticeEvent.COMPLETED.level
+            elif device.error_code and device.error_code not in ("android_version", "game_client", "device_type", "adb_not_found"):
+                # 列表已读到设备，但进一步查询设备信息失败。
+                level = NoticeEvent.FAILED.level
+            elif device.state == "authorizing":
+                level = NoticeEvent.IN_PROGRESS.level
+            else:
+                level = NoticeLevel.WARNING
+            row.hBoxLayout.addWidget(NoticeIcon(_STATUS_ICONS[level], row))
             row.radio.setChecked(device.serial == selected)
             known = known or device.serial == selected
         if selected and not known:
-            summary = tr("当前没有连接这台设备") if self._loaded else tr("序列号 {serial}").format(serial=selected)
+            summary = tr("当前没有连接这台设备") if self._listAvailable else tr("序列号 {serial}").format(serial=selected)
             row = self._addRow(self._deviceRow(selected, selected, summary))
+            # 只有成功列出设备后，才能确认保存的设备不在列表里。
+            if self._listAvailable:
+                row.hBoxLayout.addWidget(NoticeIcon(_STATUS_ICONS[NoticeLevel.WARNING], row))
             row.radio.setChecked(True)
         if self._message:
-            row = _Row(self.body)
-            row.message = row.addText(BodyLabel(self._message[0], row))
+            level, message, guide = self._message
+            row = _StatusRow(self.body)
+            row.setStatus(level)
+            row.message = row.addText(BodyLabel(message, row))
             row.message.setWordWrap(True)
-            if self._message[1]:
-                row.guide = row.addText(_caption(self._message[1], row))
+            if guide:
+                row.guide = row.addText(_caption(guide, row))
             if self._showDownload:
                 row.downloadButton = PushButton(tr("下载 adb"), row)
                 row.downloadButton.setEnabled(not self.isBusy())
@@ -523,6 +550,9 @@ class EnvironmentCheckCard(_PanelCard):
         self._optional = frozenset(optional)
         self._worker = None
         self.results = {}
+        self.checkError = NoticeIcon(InfoBarIcon.ERROR, self.card)
+        self.card.addWidget(self.checkError)
+        self.checkError.hide()
         self.checkButton = QPushButton(tr("开始检查"), self)
         self.checkButton.setObjectName("primaryButton")
         self.card.addWidget(self.checkButton)
@@ -551,6 +581,7 @@ class EnvironmentCheckCard(_PanelCard):
         if self.isBusy() or (self._blocker is not None and self._blocker()):
             return
         self.results = {}
+        self.checkError.hide()
         for key, row in self.rows.items():
             row.setStatus(None)
             row.detail.setText(tr("正在检查…"))
@@ -587,9 +618,11 @@ class EnvironmentCheckCard(_PanelCard):
         self._worker = None
         self.checkButton.setEnabled(True)
         self.checkButton.setText(tr("重新检查"))
+        # 检查中断时不能从未返回的项目推断哪一项失败。
+        self.checkError.setVisible(bool(error))
         for key, row in self.rows.items():
             if key not in self.results and key not in self._optional:
-                row.detail.setText(error or tr("这一项没有检查"))
+                row.detail.setText(tr("这一项没有检查"))
         failed = sum(result.status == adb_service.FAIL for result in self.results.values())
         skipped = sum(result.status == adb_service.SKIP for result in self.results.values())
         warned = sum(result.status == adb_service.WARN for result in self.results.values())
@@ -613,10 +646,18 @@ class AdbEnvironmentCard(EnvironmentCheckCard):
                          blocker=blocker, optional=("resolution",))
 
 
-def describe_status(data: AdbRunStatus | None, backend):
+def describe_status(data: AdbRunStatus | None, backend, *, read_failed=False):
     """把运行快照整理成界面上的六行文字。返回 (摘要, {行: (级别, 文字, 说明)})。"""
-    idle = adb_service.SKIP
+    idle = NoticeLevel.INFO
     rows = {key: (idle, "—", "") for key in ("device", "service", "display", "game", "fps", "error")}
+    if data is not None and data.runtime.status_unavailable == "disabled":
+        summary = tr("本次任务无法显示实时设备状态")
+        rows["error"] = (NoticeEvent.DEGRADED.level, summary, tr("不影响任务运行，可在运行页查看进度。"))
+        return summary, rows
+    if read_failed or (data is not None and data.runtime.status_unavailable):
+        # 定时器在下次刷新时会再读；暂时没有快照不能断定设备已断开。
+        rows["error"] = (NoticeEvent.RETRYING.level, tr("暂时读不到运行状态"), tr("稍后会自动重试。"))
+        return tr("暂时读不到运行状态"), rows
     rows["error"] = (idle, tr("没有错误"), "")
     if not data:
         summary = tr("运行任务后，这里会显示设备的状态") if backend == "adb" else tr("没有使用 Android 设备后端")
@@ -632,56 +673,79 @@ def describe_status(data: AdbRunStatus | None, backend):
     display_id = runtime.display_id
     game_display = runtime.game_display_id
     code = runtime.error_code
+    problem = runtime.error_message or code
+    progress = NoticeEvent.IN_PROGRESS.level
+    success = NoticeEvent.COMPLETED.level
 
     if connected:
-        rows["device"] = (adb_service.PASS, tr("已连接 {serial}").format(serial=runtime.serial or ""), "")
-        rows["service"] = (adb_service.PASS, tr("运行中，版本 {version}").format(
+        rows["device"] = (success, tr("已连接 {serial}").format(serial=runtime.serial or ""), "")
+        rows["service"] = (success, tr("运行中，版本 {version}").format(
             version=runtime.service_version or "?"), "")
-    elif running and not code:
-        rows["device"] = (adb_service.WARN, tr("正在连接…"), "")
-        rows["service"] = (idle, tr("正在启动…"), "")
+    elif running and not problem:
+        rows["device"] = (progress, tr("正在连接…"), "")
+        rows["service"] = (progress, tr("正在启动…"), "")
     else:
-        rows["device"] = (idle, tr("未连接"), "")
-        rows["service"] = (idle, tr("未启动"), "")
+        disconnected = code in ("disconnected", "invalid_response", "adb_server_restarted",
+                                "device_not_found", "device_not_ready")
+        rows["device"] = (NoticeEvent.FAILED.level if disconnected else idle, tr("未连接"), "")
+        rows["service"] = (NoticeEvent.FAILED.level if code == "service_start" else idle, tr("未启动"), "")
 
     if not connected or display_id is None:
         rows["display"] = (idle, tr("未建立"), "")
     elif display_id == 0:
-        rows["display"] = (adb_service.PASS, tr("不使用虚拟屏，直接用模拟器画面"), "")
+        rows["display"] = (success, tr("不使用虚拟屏，直接用模拟器画面"), "")
     else:
-        rows["display"] = (adb_service.PASS, tr("1280×720，display {display}").format(display=display_id), "")
+        rows["display"] = (success, tr("1280×720，display {display}").format(display=display_id), "")
 
-    if not connected or not runtime.game_running:
+    # 发生故障后控制器不再轮询游戏进程，game_running 此时可能只是默认值。
+    if code == "manual_action_required":
+        # 原始错误保留给日志。旧记录和未识别的窗口不能据日志文案猜测原因。
+        if runtime.manual_action == "exit_dialog":
+            problem = tr("游戏退出确认未能自动取消")
+        elif runtime.manual_action == "login":
+            problem = tr("需要登录或安全验证")
+        else:
+            problem = tr("游戏窗口需要手动处理")
+        rows["game"] = (NoticeEvent.FAILED.level, problem, "")
+    elif code in ("move_back_failed", "game_stuck_off_display"):
+        rows["game"] = (NoticeEvent.FAILED.level, tr("游戏未能回到目标 Android 屏幕，请结束游戏后重试"), "")
+    elif running and not problem and runtime.move_back_retrying:
+        rows["game"] = (NoticeEvent.RETRYING.level, tr("游戏未能移回目标屏幕，正在重试"), "")
+        rows["error"] = (idle, "—", "")
+    elif running and not problem and runtime.login_network_retrying:
+        rows["game"] = (NoticeEvent.RETRYING.level, tr("游戏登录时网络异常，正在自动重试，请稍候。"), "")
+        rows["error"] = (idle, "—", "")
+    elif not connected or not runtime.game_running:
         rows["game"] = (idle, tr("游戏未运行"), "")
-    elif code == "manual_action_required":
-        rows["game"] = (adb_service.FAIL, tr("停在登录界面，等待手动登录"), "")
     elif runtime.sdk_window or (game_display is not None and display_id is not None and game_display != display_id):
         if display_id == 0:
-            rows["game"] = (adb_service.WARN, tr("在模拟器的其他窗口，正在移回"), "")
+            rows["game"] = (progress, tr("在模拟器的其他窗口，正在移回"), "")
         else:
-            rows["game"] = (adb_service.WARN, tr("被登录界面带回了实体屏"), tr(
+            rows["game"] = (progress, tr("被登录界面带回了实体屏"), tr(
                 "游戏启动时，登录界面会把游戏短暂带回手机屏幕，登录完成后小助手会自动把它移回虚拟屏。"
                 "这段时间手机上出现游戏画面是正常现象，不需要操作。"))
     elif display_id == 0:
-        rows["game"] = (adb_service.PASS, tr("模拟器画面"), "")
+        rows["game"] = (success, tr("模拟器画面"), "")
     else:
-        rows["game"] = (adb_service.PASS, tr("虚拟屏，手机屏幕可以照常使用"), "")
+        rows["game"] = (success, tr("虚拟屏，手机屏幕可以照常使用"), "")
 
     fps = runtime.capture_fps
     if connected and fps > 0:
-        rows["fps"] = (adb_service.PASS, tr("{fps:.1f} 帧/秒").format(fps=fps), "")
+        rows["fps"] = (success, tr("{fps:.1f} 帧/秒").format(fps=fps), "")
     elif connected:
         rows["fps"] = (idle, tr("暂时没有取帧"), "")
 
-    if code or runtime.error_message:
-        rows["error"] = (adb_service.FAIL, runtime.error_message or code, adb_service.error_guide(code))
+    if problem:
+        event = (NoticeEvent.RETRIES_EXHAUSTED if code in ("login_network_error", "touch_unresponsive", "move_back_failed")
+                 else NoticeEvent.FAILED)
+        rows["error"] = (event.level, problem, adb_service.error_guide(code, manual_action=runtime.manual_action))
 
     phase = data.phase
     if running:
         summary = tr("任务正在运行") if connected else tr("任务正在启动")
-        if code:
+        if problem:
             summary = tr("任务遇到问题，请看“最近一次错误”")
-    elif phase == "failed" or code:
+    elif phase == "failed" or problem:
         summary = tr("上次运行出错，请看“最近一次错误”")
     elif phase == "stopped":
         summary = tr("上次运行已被停止")
@@ -739,14 +803,16 @@ class AdbStatusCard(_PanelCard):
     def refresh(self):
         try:
             data = self._reader()
+            read_failed = False
         except Exception:
             data = None
+            read_failed = True
         backend = self._backend()
-        key = (backend, data)
+        key = (backend, data, read_failed)
         if key == self._last:
             return
         self._last = key
-        summary, rows = describe_status(data, backend)
+        summary, rows = describe_status(data, backend, read_failed=read_failed)
         self.setContent(summary)
         for name, (level, text, hint) in rows.items():
             row = self.rows[name]

@@ -191,6 +191,7 @@ class SdkExitRecovery:
                             raise AdbError(
                                 "manual_action_required",
                                 tr("检测到游戏弹出登录或安全验证页面，需要手动处理，请在设备屏幕上完成登录后重试"),
+                                manual_action="login",
                             )
                     elif kind == "auto_loading":
                         self.login_hits = 0
@@ -264,7 +265,8 @@ class SdkExitRecovery:
                 self.next_probe = time.monotonic() + (1.0 if self.recognized else 1.5)
         pause_ctl.checkpoint()
         if controller._sdk_window and self.recognized and time.monotonic() >= exit_deadline:
-            raise AdbError("manual_action_required", "游戏退出确认未能自动取消，任务已中断，请取消退出后重新运行")
+            raise AdbError("manual_action_required", "游戏退出确认未能自动取消，任务已中断，请取消退出后重新运行",
+                           manual_action="exit_dialog")
 
     def confirm_frame(self, controller):
         if self.pending:

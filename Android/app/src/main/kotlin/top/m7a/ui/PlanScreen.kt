@@ -61,7 +61,7 @@ internal fun PowerPlanScreen(state: TaskState, catalog: () -> Catalog, actions: 
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!enabled) {
-                Notice(tr(R.string.tasks_locked), tone = Tone.WARNING)
+                Notice(NoticeLevel.WARNING, tr(R.string.tasks_locked))
             }
             BodyText(tr(R.string.plan_intro))
             PanelCard(padding = PaddingValues(0.dp)) {
@@ -266,7 +266,7 @@ internal fun TeamRulesScreen(state: TaskState, catalog: () -> Catalog, actions: 
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!enabled) {
-                Notice(tr(R.string.tasks_locked), tone = Tone.WARNING)
+                Notice(NoticeLevel.WARNING, tr(R.string.tasks_locked))
             }
             BodyText(tr(R.string.team_rules_intro))
             PanelCard(padding = PaddingValues(0.dp)) {

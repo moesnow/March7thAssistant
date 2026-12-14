@@ -7085,6 +7085,46 @@ msgstr "1280×720、display {display}"
 msgid "停在登录界面，等待手动登录"
 msgstr "ログイン画面で停止中。手動ログインを待っています"
 
+#: app/run_interface.py:60
+msgid "游戏登录时网络异常，正在自动重试，请稍候。"
+msgstr "ゲームへのログイン中に通信エラーが発生しました。自動で再試行しています。しばらくお待ちください。"
+
+#: app/card/adb_setting_cards.py:654
+msgid "本次任务无法显示实时设备状态"
+msgstr "今回の実行中はデバイスの状態をリアルタイムで表示できません"
+
+#: app/card/adb_setting_cards.py:655
+msgid "不影响任务运行，可在运行页查看进度。"
+msgstr "タスクの実行には影響しません。進行状況は実行ページで確認できます。"
+
+#: app/card/adb_setting_cards.py:704
+msgid "游戏退出确认未能自动取消"
+msgstr "ゲームの終了確認を自動でキャンセルできませんでした"
+
+#: app/card/adb_setting_cards.py:706
+msgid "需要登录或安全验证"
+msgstr "ログインまたはセキュリティ認証が必要です"
+
+#: app/card/adb_setting_cards.py:708
+msgid "游戏窗口需要手动处理"
+msgstr "ゲーム画面での操作が必要です"
+
+#: app/tools/adb_service.py:298
+msgid "请在游戏退出确认框中选择取消，然后重新运行任务。"
+msgstr "ゲームの終了確認でキャンセルを選び、タスクを再実行してください。"
+
+#: app/tools/adb_service.py:300
+msgid "请在手机或模拟器上完成登录或安全验证，然后重新运行任务。"
+msgstr "スマートフォンまたはエミュレーターでログインまたはセキュリティ認証を済ませ、タスクを再実行してください。"
+
+#: app/tools/adb_service.py:301
+msgid "请打开游戏，检查并处理屏幕上的提示，然后重新运行任务。"
+msgstr "ゲームを開いて画面の案内に従って操作し、タスクを再実行してください。"
+
+#: app/card/adb_setting_cards.py:713
+msgid "游戏未能移回目标屏幕，正在重试"
+msgstr "ゲームを元の画面に戻せなかったため、再試行しています"
+
 #: app/card/adb_setting_cards.py:604
 msgid "在模拟器的其他窗口，正在移回"
 msgstr "エミュレーターの別ウィンドウにあります。移動中です"

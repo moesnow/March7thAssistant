@@ -210,6 +210,47 @@ def test_cloud_progress_goes_to_the_app_without_a_watchdog_log(entry):
     assert bridge.calls == [("cloudState", "queue", "预计等待时间，10～20分钟")]
 
 
+@pytest.mark.parametrize("final", [False, True])
+def test_move_back_notice_distinguishes_retry_from_final_failure(entry, final):
+    bridge = Bridge()
+    session = entry._AppSession(Mock(closed=False), bridge)
+    event = {"event": "move_back_failed", "final": final, "attempt": 2}
+    session.record_event(event)
+
+    expected = "move_back_failed" if final else "move_back_retrying"
+    assert ("gameEvent", expected, -1) in bridge.calls
+    assert event["event"] == "move_back_failed"
+    assert bridge.calls[0][:2] == ("log", "ERROR" if final else "WARNING")
+    assert "move_back_failed" in bridge.calls[0][2]
+
+
+@pytest.mark.parametrize("exhausted", [False, True])
+def test_login_retry_notice_preserves_result(entry, device, monkeypatch, exhausted):
+    bridge = Bridge()
+
+    def retry(*args, on_login_retry, **kwargs):
+        on_login_retry()
+        if exhausted:
+            raise module.game.adb_transport.AdbError("login_network_error", "network")
+
+    monkeypatch.setattr(module.game.adb_ready, "wait_for_game", retry)
+    monkeypatch.setattr(rewards, "run_daily_training", Mock(return_value=True))
+    assert start(entry, "DAILY", bridge) == ("login_network_error" if exhausted else "success")
+    assert bridge.calls.count(("gameEvent", "login_network_retrying", -1)) == 1
+
+
+@pytest.mark.parametrize("action", ["login", "exit_dialog", None])
+def test_manual_action_uses_structured_reason_and_keeps_original_result(entry, device, action):
+    bridge = Bridge()
+    # 同一条文案在三种情况下不能影响 UI 判定。
+    error = module.game.adb_transport.AdbError("manual_action_required", "请手动登录", manual_action=action)
+    module.game.get_game_controller.return_value.start_game_process.side_effect = error
+    assert start(entry, "DAILY", bridge) == "manual_action_required"
+    details = [c[1] for c in bridge.calls if c[0] == "gameEvent" and c[1].startswith("manual_")]
+    assert details == (["manual_" + action] if action else [])
+    assert any(c[0] == "log" and "请手动登录" in c[2] for c in bridge.calls)
+
+
 def test_startup_display_degraded_event_forwards_compact_json_to_app(entry):
     bridge = Bridge()
     session = entry._AppSession(Mock(closed=False), bridge)
@@ -485,6 +526,7 @@ def test_keep_awake_is_requested_before_launch_only_if_supported(entry, device, 
     assert start(entry, "DAILY", bridge) == "success"
     controller.start_game_process.assert_called_once_with(recover_startup=True)
     warnings = [call[2] for call in bridge.calls if call[:2] == ("log", "WARNING")]
+    assert (("gameEvent", "keep_awake_unavailable", -1) in bridge.calls) == (support != "supported")
     assert warnings == {
         "supported": [],
         "missing": ["设备端服务不支持保持系统唤醒"],
@@ -520,6 +562,7 @@ def test_mute_warning_allows_start_and_cleans_up_when_the_socket_survives(entry,
 
     assert start(entry, "DAILY", bridge) == ("disconnected" if disconnect else "success")
     assert ("log", "WARNING", "未能设置游戏静音：device rejected mute") in bridge.calls
+    assert ("gameEvent", "mute_unavailable", -1) in bridge.calls
     assert run_task.call_count == (0 if disconnect else 1)
     recovery_states = [args[1] for args in bridge.calls if args[0] == "audioRecoveryPending"]
     assert recovery_states == ([True] if disconnect else [True, False])
@@ -2131,6 +2174,8 @@ def test_keep_awake_and_mute_transport_failure_aborts_before_launch(
     result = start(entry, "DAILY", bridge)
 
     assert result == error_code
+    assert ("gameEvent", "keep_awake_unavailable", -1) not in bridge.calls
+    assert ("gameEvent", "mute_unavailable", -1) not in bridge.calls
     controller.start_game_process.assert_not_called()
     run_task.assert_not_called()
     if error_code == "disconnected":

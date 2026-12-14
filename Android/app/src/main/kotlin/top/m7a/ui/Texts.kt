@@ -143,6 +143,7 @@ internal fun rootPermissionHint(privilege: Privilege, permission: PermissionStat
     if (privilege != Privilege.ROOT) return null
     return when (permission) {
         PermissionState.NOT_CHECKED -> R.string.guide_root_unchecked
+        PermissionState.NOT_INSTALLED -> R.string.guide_root_missing
         PermissionState.NOT_AUTHORIZED -> R.string.guide_root_denied
         else -> null
     }
@@ -163,8 +164,12 @@ internal val GameState.label: Int
         GameState.STARTING -> R.string.game_starting
         GameState.FLASHING -> R.string.game_flashing
         GameState.RETURNING -> R.string.game_returning
+        GameState.RETRYING_MOVE -> R.string.game_move_retrying
+        GameState.MOVE_FAILED -> R.string.game_move_failed
         GameState.READY -> R.string.game_ready
         GameState.MANUAL_LOGIN -> R.string.game_manual_login
+        GameState.EXIT_DIALOG -> R.string.game_exit_dialog
+        GameState.MANUAL_ACTION -> R.string.game_manual_action
     }
 
 internal val InstanceType.title: Int
@@ -213,6 +218,7 @@ internal class ErrorInfo(
     @param:StringRes val advice: Int,
     val fix: ErrorFix,
     @param:StringRes val additionalAdvice: Int? = null,
+    val event: NoticeEvent = NoticeEvent.FAILED,
 )
 
 @Composable
@@ -238,6 +244,7 @@ internal fun errorInfo(
     gameExitDetails: GameExitDetails? = null,
     shizukuStopped: Boolean = false,
     shizukuStopRisk: Boolean = false,
+    game: GameState = GameState.OFF,
 ): ErrorInfo? = when (code) {
     null -> null
     "service_busy" -> ErrorInfo(R.string.error_busy_title, R.string.error_busy_advice, ErrorFix.NONE)
@@ -297,8 +304,15 @@ internal fun errorInfo(
     "display_failed" -> ErrorInfo(R.string.error_display_failed_title, R.string.error_display_failed_advice, ErrorFix.LOGS)
     "frame_timeout" -> ErrorInfo(R.string.error_frame_timeout_title, R.string.error_frame_timeout_advice, ErrorFix.LOGS)
     "virtual_display_black" -> ErrorInfo(R.string.error_virtual_display_black_title, R.string.error_virtual_display_black_advice, ErrorFix.LOGS)
+    "move_back_failed" -> ErrorInfo(
+        R.string.game_move_failed, R.string.game_move_failed_detail, ErrorFix.LOGS,
+        event = NoticeEvent.RETRIES_EXHAUSTED,
+    )
     "game_stuck_off_display" -> ErrorInfo(R.string.error_game_stuck_off_display_title, R.string.error_game_stuck_off_display_advice, ErrorFix.LOGS)
-    "login_network_error" -> ErrorInfo(R.string.error_login_network_title, R.string.error_login_network_advice, ErrorFix.LOGS)
+    "login_network_error" -> ErrorInfo(
+        R.string.error_login_network_title, R.string.error_login_network_advice, ErrorFix.LOGS,
+        event = NoticeEvent.RETRIES_EXHAUSTED,
+    )
     "app_clone_picker" -> ErrorInfo(R.string.error_app_clone_picker_title, R.string.error_app_clone_picker_advice, ErrorFix.NONE)
     "app_background_frozen" -> ErrorInfo(R.string.error_app_background_frozen_title, R.string.error_app_background_frozen_advice, ErrorFix.APP_SETTINGS)
     "game_updating" -> ErrorInfo(R.string.error_game_updating_title, R.string.error_game_updating_advice, ErrorFix.NONE)
@@ -332,8 +346,13 @@ internal fun errorInfo(
             honor -> R.string.error_honor_smart_resolution_advice
             else -> R.string.error_touch_unresponsive_brands_advice
         },
+        event = NoticeEvent.RETRIES_EXHAUSTED,
     )
-    "manual_action_required" -> ErrorInfo(R.string.error_login_title, R.string.error_login_advice, ErrorFix.NONE)
+    "manual_action_required" -> when (game) {
+        GameState.MANUAL_LOGIN -> ErrorInfo(R.string.error_login_title, R.string.error_login_advice, ErrorFix.NONE)
+        GameState.EXIT_DIALOG -> ErrorInfo(R.string.error_exit_dialog_title, R.string.error_exit_dialog_advice, ErrorFix.NONE)
+        else -> ErrorInfo(R.string.error_manual_action_title, R.string.error_manual_action_advice, ErrorFix.NONE)
+    }
     "keyguard_locked" -> ErrorInfo(R.string.error_locked_title, R.string.error_locked_advice, ErrorFix.NONE)
     "device_asleep" -> ErrorInfo(R.string.error_asleep_title, R.string.error_asleep_advice, ErrorFix.NONE)
     "inject_denied" -> ErrorInfo(

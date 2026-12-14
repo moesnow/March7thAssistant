@@ -447,6 +447,15 @@ def test_known_cloud_popups_continue_through_the_existing_startup(cloud_run, sce
     assert [tap[0] for tap in run.session.taps] == [scene, "lobby", "click_enter"]
 
 
+def test_cloud_login_preserves_manual_action_code_and_identifies_login(cloud_run):
+    cloud_run.session.add_scene("login", [row("安全验证")])
+    cloud_run.session.scene = "login"
+    with pytest.raises(AdbError) as error:
+        cloud_run.run()
+    assert error.value.code == "manual_action_required"
+    assert error.value.manual_action == "login"
+
+
 def test_loading_overlay_does_not_replay_the_lobby_button(cloud_run):
     run = cloud_run
     run.session.rows["loading"] = lobby() + [row("游戏加载中，请耐心等待~")]

@@ -74,6 +74,8 @@ class RunView:
     last: object = None
     can_start: bool = True
     can_start_all: bool = False
+    login_network_retrying: bool = False
+    stopping_after_timeout: bool = False
 
 
 @dataclass(frozen=True)

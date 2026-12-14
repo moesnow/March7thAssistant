@@ -14,7 +14,8 @@ from .common.accent import default_accent_color, set_accent_color
 from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import InfoBarIcon, InfoBarPosition, PrimaryPushButton, SystemTrayMenu, ToolTipFilter, ToolTipPosition
-from app.components.notice_bar import InfoBar
+from app.common.notice import NoticeEvent, NoticeLevel
+from app.components.notice_bar import InfoBar, show_notice
 from app.tools.game_starter import GameStartStatus, GameLaunchThread
 
 from .overview_interface import OverviewInterface
@@ -1097,26 +1098,16 @@ class MainWindow(FluentWindow):
         """处理任务启动信号"""
         if self._desktop_twin_hosting:
             # 快捷方式或其他实例转来的任务请求不能静默丢弃
-            InfoBar.warning(
-                title=tr('桌面分身运行中'),
-                content=tr('主界面暂停期间无法启动任务，请在分身内的小助手中运行'),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.BOTTOM,
-                duration=5000,
-                parent=self
+            show_notice(
+                NoticeLevel.WARNING, tr('主界面暂停期间无法启动任务，请在分身内的小助手中运行'),
+                title=tr('桌面分身运行中'), position=InfoBarPosition.BOTTOM, duration=5000, parent=self,
             )
             return
         # 检查是否有任务正在运行
         if self.runController.isTaskRunning():
-            InfoBar.warning(
-                title=tr('任务正在运行'),
-                content=tr("请先停止当前任务后再启动新任务"),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
+            show_notice(
+                NoticeLevel.WARNING, tr("请先停止当前任务后再启动新任务"),
+                title=tr('任务正在运行'), position=InfoBarPosition.TOP, duration=5000, parent=self,
             )
             # 切换到日志界面
             self.switchTo(self.logInterface)
@@ -1700,31 +1691,21 @@ class MainWindow(FluentWindow):
             return
         connection = display_connection(cfg)
         if connection.error:
-            InfoBar.warning(title=tr('启动失败'), content=connection.error, orient=Qt.Horizontal,
-                            position=InfoBarPosition.TOP, duration=5000, parent=self)
+            show_notice(NoticeLevel.WARNING, connection.error, title=tr("现在无法运行"),
+                        position=InfoBarPosition.TOP, duration=5000, parent=self)
             return
         if connection.control_backend == "adb":
             # 设备会话属于任务进程，在界面进程里启动游戏会一直占着设备端服务。
-            InfoBar.info(
-                title=tr('Android 设备不需要单独启动游戏'),
-                content=tr('运行任务时会自动在设备上启动游戏'),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
+            show_notice(
+                NoticeLevel.INFO, tr('运行任务时会自动在设备上启动游戏'),
+                title=tr('Android 设备不需要单独启动游戏'), position=InfoBarPosition.TOP, duration=5000, parent=self,
             )
             return
         if connection.control_backend == "playcover":
             # 任务进程会自己连接游戏，界面进程不占用 MaaTools 连接。
-            InfoBar.info(
-                title=tr('PlayCover 不需要单独启动游戏'),
-                content=tr('运行任务时会自动在后台启动游戏，也可以直接在 PlayCover 中打开'),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
+            show_notice(
+                NoticeLevel.INFO, tr('运行任务时会自动在后台启动游戏，也可以直接在 PlayCover 中打开'),
+                title=tr('PlayCover 不需要单独启动游戏'), position=InfoBarPosition.TOP, duration=5000, parent=self,
             )
             return
         start_game_button = self.navigationInterface.widget('startGameButton')
@@ -1732,15 +1713,8 @@ class MainWindow(FluentWindow):
             start_game_button.setEnabled(False)
         game = get_game_controller()
         if game.is_game_running():
-            InfoBar.warning(
-                title=tr('游戏已在运行'),
-                content=tr('无需重复启动游戏'),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
-            )
+            show_notice(NoticeLevel.INFO, tr('无需重复启动游戏'), title=tr('游戏已在运行'),
+                        position=InfoBarPosition.TOP, duration=5000, parent=self)
             if start_game_button:
                 start_game_button.setEnabled(True)
             return
@@ -1752,7 +1726,8 @@ class MainWindow(FluentWindow):
             if gameaccount.server_for_path(path) != account.server:
                 if start_game_button:
                     start_game_button.setEnabled(True)
-                InfoBar.warning(tr("启动失败"), tr("请为这个账号设置同一服务器的游戏路径"), parent=self)
+                show_notice(NoticeLevel.WARNING, tr("请为这个账号设置同一服务器的游戏路径"),
+                            title=tr("现在无法运行"), duration=5000, parent=self)
                 return
             game = copy(game)
             game.game_path = path
@@ -1761,28 +1736,17 @@ class MainWindow(FluentWindow):
                     start_game_button.setEnabled(True)
                 outcome = self.accountModel.prepare_login(account.uid, after=self.startGame)
                 if not outcome.ok:
-                    InfoBar.warning(tr("启动失败"), outcome.text, parent=self)
+                    show_notice(NoticeLevel.WARNING, outcome.text, title=tr("现在无法运行"), duration=5000, parent=self)
                 return
+        progress = None
         if cfg.cloud_game_enable and cfg.browser_type == "integrated" and not game.is_integrated_browser_downloaded():
-            InfoBar.warning(
-                title=tr('正在下载内置浏览器(ง •̀_•́)ง'),
-                content=tr("下载成功后，将自动启动云·星穹铁道"),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=10000,
-                parent=self
+            progress = show_notice(
+                NoticeEvent.IN_PROGRESS.level, tr("下载成功后，将自动启动云·星穹铁道"),
+                title=tr('正在下载内置浏览器(ง •̀_•́)ง'), position=InfoBarPosition.TOP, duration=10000, parent=self,
             )
         elif cfg.cloud_game_enable:
-            InfoBar.warning(
-                title=tr('正在启动游戏(❁´◡`❁)'),
-                content="",
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
-            )
+            progress = show_notice(NoticeEvent.IN_PROGRESS.level, "", title=tr('正在启动游戏(❁´◡`❁)'),
+                                   position=InfoBarPosition.TOP, duration=5000, parent=self)
         else:
             from tasks.game.starrailcontroller import StarRailController
             starrail = StarRailController(cfg=cfg, logger=log)
@@ -1791,60 +1755,31 @@ class MainWindow(FluentWindow):
                 starrail.change_auto_battle(True)
 
         self.game_launch_thread = GameLaunchThread(game, cfg)
+        if progress is not None:
+            # 快速返回时及时撤下进度提示。提示已被关闭或自动销毁时，Qt 会断开连接。
+            self.game_launch_thread.finished.connect(progress.close)
         self.game_launch_thread.finished_signal.connect(self.on_game_launched)
         self.game_launch_thread.start()
 
     def on_game_launched(self, result):
         if result == GameStartStatus.SUCCESS:
-            InfoBar.success(
-                title=tr('启动成功(＾∀＾●)'),
-                content="",
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=2000,
-                parent=self
-            )
-        elif result == GameStartStatus.BROWSER_DOWNLOAD_FAIL:
-            InfoBar.warning(
-                title=tr('浏览器或驱动下载失败 (╥╯﹏╰╥)'),
-                content=tr("请检查网络连接是否正常"),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
-            )
-        elif result == GameStartStatus.BROWSER_LAUNCH_FAIL:
-            InfoBar.warning(
-                title=tr('云游戏启动失败(╥╯﹏╰╥)'),
-                content=tr("请检查所选浏览器是否存在，网络连接是否正常"),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
-            )
-        elif result == GameStartStatus.LOCAL_LAUNCH_FAIL:
-            InfoBar.warning(
-                title=tr('游戏路径配置错误(╥╯﹏╰╥)'),
-                content=tr("请在「设置 → 运行方式 → 游戏路径」中选择正确的游戏文件"),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
-            )
+            show_notice(NoticeEvent.COMPLETED.level, "", title=tr('启动成功(＾∀＾●)'),
+                        position=InfoBarPosition.TOP, duration=2000, parent=self)
         else:
-            InfoBar.warning(
-                title=tr('启动失败'),
-                content=str(self.game_launch_thread.error_msg),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
-            )
+            if result == GameStartStatus.BROWSER_DOWNLOAD_FAIL:
+                title, text = tr('浏览器或驱动下载失败 (╥╯﹏╰╥)'), tr("请检查网络连接是否正常")
+            elif result == GameStartStatus.BROWSER_LAUNCH_FAIL:
+                title, text = tr('云游戏启动失败(╥╯﹏╰╥)'), tr("请检查所选浏览器是否存在，网络连接是否正常")
+            elif result == GameStartStatus.LOCAL_LAUNCH_FAIL:
+                title = tr("启动失败")
+                if self.game_launch_thread.local_path_missing:
+                    text = tr("请在「设置 → 运行方式 → 游戏路径」中选择正确的游戏文件")
+                else:
+                    text = tr("请检查日志后重试")
+            else:
+                title, text = tr('启动失败'), str(self.game_launch_thread.error_msg)
+            show_notice(NoticeEvent.FAILED.level, text, title=title,
+                        position=InfoBarPosition.TOP, duration=5000, parent=self)
         start_game_button = self.navigationInterface.widget('startGameButton')
         if start_game_button:
             start_game_button.setEnabled(True)

@@ -94,6 +94,10 @@ internal fun demoFrom(intent: Intent): Demo? {
         "flashing" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.FLASHING, gameDisplayId = 0, steps = planned)
         "returning" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.RETURNING, steps = planned)
         "login" -> live.copy(phase = TaskPhase.WAITING_FOR_GAME, game = GameState.MANUAL_LOGIN, gameDisplayId = 0, steps = planned)
+        "manual_exit_dialog", "manual_action_required" -> ready.copy(
+            phase = TaskPhase.FAILED, errorCode = "manual_action_required",
+            game = GameState.OFF.withManualAction(name), steps = planned,
+        )
         "running" -> live.copy(phase = TaskPhase.RUNNING, game = GameState.READY, steps = running(task, planned))
         "panel" -> live.copy(phase = TaskPhase.RUNNING, game = GameState.READY, panelOff = true, steps = running(task, planned))
         "stopping" -> live.copy(phase = TaskPhase.STOPPING, game = GameState.READY, steps = running(task, planned))

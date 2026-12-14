@@ -32,7 +32,20 @@ import top.m7a.ui.errorInfo
 import top.m7a.ui.label
 
 enum class ServiceState { IDLE, RECOVERING, STARTING, CONNECTED, CLEANING }
-enum class GameState { OFF, STARTING, FLASHING, RETURNING, READY, MANUAL_LOGIN }
+enum class GameState {
+    OFF, STARTING, FLASHING, RETURNING, RETRYING_MOVE, MOVE_FAILED, READY, MANUAL_LOGIN, EXIT_DIALOG, MANUAL_ACTION;
+
+    internal val needsAction: Boolean
+        get() = this == MANUAL_LOGIN || this == EXIT_DIALOG || this == MANUAL_ACTION
+
+    // 看门狗和收尾返回的通用错误码没有具体原因，不能覆盖本轮已识别的窗口。
+    internal fun withManualAction(event: String): GameState = when (event) {
+        "manual_login" -> MANUAL_LOGIN
+        "manual_exit_dialog" -> EXIT_DIALOG
+        else -> if (needsAction) this else MANUAL_ACTION
+    }
+}
+
 enum class TaskPhase { IDLE, PREPARING, WAITING_FOR_GAME, RUNNING, STOPPING, CLEANING, SUCCEEDED, STOPPED, FAILED }
 /** 云·星穹铁道启动时所在的页面，Python 的 CloudAppStartup 按大厅、排队、进入游戏报来。 */
 enum class CloudStage { LOBBY, QUEUE, GAME }
@@ -56,6 +69,10 @@ data class TaskState(
     val phase: TaskPhase = TaskPhase.IDLE,
     val config: TaskConfig = TaskConfig(),
     val panelOff: Boolean = false,
+    /** 仅供界面使用。游戏就绪后才请求关屏，收到设备回报前不能判定关屏失败。 */
+    val panelStateReported: Boolean = false,
+    val keepAwakeUnavailable: Boolean = false,
+    val muteUnavailable: Boolean = false,
     val errorCode: String? = null,
     val summary: String? = null,
     /** 本轮各步骤的结果，开始时按设置生成，保留到下一轮开始。 */
@@ -72,6 +89,7 @@ data class TaskState(
     val waitingForGameSince: Long? = null,
     /** 启动阶段连续多次点按标题界面仍无响应，供首页提前显示排查提示。 */
     val startupInputUnresponsive: Boolean = false,
+    val loginNetworkRetrying: Boolean = false,
     /** 启动阶段检测到标题文字可见但 1:1 模板持续失配（画面缩放或模糊），供首页提前提醒。 */
     val startupDisplayDegraded: Boolean = false,
     /** 仅荣耀设备未确认关闭「智能分辨率」且本轮触发异常时为真，界面据此弹出强确认提示。 */
@@ -365,7 +383,8 @@ class TaskController private constructor(private val context: Context) {
                 phase = TaskPhase.PREPARING, game = GameState.OFF, errorCode = null, summary = null, steps = steps,
                 cleanupUnconfirmed = false, resultTask = null,
                 cloudStage = null, cloudProgress = null, waitingForGameSince = null,
-                startupInputUnresponsive = false, startupDisplayDegraded = false,
+                panelStateReported = false, keepAwakeUnavailable = false, muteUnavailable = false,
+                startupInputUnresponsive = false, startupDisplayDegraded = false, loginNetworkRetrying = false,
                 honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
                 displayScalePrompt = false, displayScaleDetails = null, gameExitDetails = null,
                 shizukuStopped = false,
@@ -540,10 +559,10 @@ class TaskController private constructor(private val context: Context) {
                         service = ServiceState.IDLE,
                         displayId = null,
                         gameDisplayId = null,
-                        panelOff = false,
-                        game = if (result == "manual_action_required") GameState.MANUAL_LOGIN else GameState.OFF,
+                        panelOff = false, panelStateReported = false, keepAwakeUnavailable = false, muteUnavailable = false,
+                        game = if (result == "manual_action_required") it.game.withManualAction(result) else GameState.OFF,
                         waitingForGameSince = null,
-                        startupInputUnresponsive = false,
+                        startupInputUnresponsive = false, loginNetworkRetrying = false,
                         startupDisplayDegraded = false,
                         honorSmartResolutionPrompt = promptHonor,
                         oplusPermissionMonitoringPrompt = promptOplus,
@@ -949,7 +968,7 @@ class TaskController private constructor(private val context: Context) {
         fun gameEvent(event: String, display: Int) {
             when (event) {
                 "move_back_started" -> movingBack = true
-                "move_back_succeeded", "move_back_failed", "game_exited" -> movingBack = false
+                "move_back_succeeded", "move_back_failed", "move_back_retrying", "game_exited" -> movingBack = false
                 "manual_action_required" -> manualLoginSeen = true
             }
             val location = display.takeIf { it >= 0 }
@@ -957,11 +976,18 @@ class TaskController private constructor(private val context: Context) {
                 when (event) {
                     "watchdog_started", "sdk_window_shown" -> if (location != null) it.withGameDisplay(location) else it
                     "task_display_changed" -> it.withGameDisplay(location)
+                    "keep_awake_unavailable" -> it.copy(keepAwakeUnavailable = true)
+                    "mute_unavailable" -> it.copy(muteUnavailable = true)
+                    "login_network_retrying" -> it.copy(loginNetworkRetrying = true)
+                    "move_back_retrying" -> it.copy(game = GameState.RETRYING_MOVE)
+                    "move_back_failed" -> it.copy(game = GameState.MOVE_FAILED)
                     "move_back_succeeded" -> it.copy(
                         game = if (it.phase == TaskPhase.RUNNING) GameState.READY else GameState.STARTING,
                         gameDisplayId = it.displayId
                     )
-                    "manual_action_required" -> it.copy(game = GameState.MANUAL_LOGIN, gameDisplayId = location ?: it.gameDisplayId)
+                    "manual_action_required", "manual_login", "manual_exit_dialog" -> it.copy(
+                        game = it.game.withManualAction(event), gameDisplayId = location ?: it.gameDisplayId,
+                    )
                     "game_exited" -> it.copy(game = GameState.OFF, gameDisplayId = null)
                     else -> it
                 }
@@ -971,7 +997,7 @@ class TaskController private constructor(private val context: Context) {
         private fun TaskState.withGameDisplay(location: Int?) = copy(
             gameDisplayId = location,
             game = when {
-                game == GameState.MANUAL_LOGIN -> game
+                game.needsAction -> game
                 location == null -> GameState.OFF
                 location == Display.DEFAULT_DISPLAY && displayId != null && location != displayId -> GameState.FLASHING
                 location != displayId || movingBack -> GameState.RETURNING
@@ -1037,14 +1063,14 @@ class TaskController private constructor(private val context: Context) {
                     game = GameState.READY, gameDisplayId = it.displayId,
                     phase = if (isCancelled()) it.phase else TaskPhase.RUNNING,
                     waitingForGameSince = null,
-                    startupInputUnresponsive = false,
+                    startupInputUnresponsive = false, loginNetworkRetrying = false,
                     startupDisplayDegraded = false,
                 )
             }
         }
 
         fun panelChanged(off: Boolean) {
-            stateData.update { it.copy(panelOff = off) }
+            stateData.update { it.copy(panelOff = off, panelStateReported = true) }
         }
 
         fun cleaning() {
@@ -1056,6 +1082,7 @@ class TaskController private constructor(private val context: Context) {
                 it.copy(
                     service = ServiceState.CLEANING, phase = TaskPhase.CLEANING,
                     waitingForGameSince = null, startupInputUnresponsive = false, startupDisplayDegraded = false,
+                    loginNetworkRetrying = false,
                 )
             }
         }

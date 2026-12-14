@@ -277,7 +277,8 @@ class CloudAppStartup:
         text = "\n".join(row.text for row in rows)
 
         if any(word in text for word in ("账号密码", "短信验证码", "安全验证")):
-            raise AdbError("manual_action_required", tr("云 App 需要登录或安全验证，本次任务已中断，请先在设备上完成登录"))
+            raise AdbError("manual_action_required", tr("云 App 需要登录或安全验证，本次任务已中断，请先在设备上完成登录"),
+                           manual_action="login")
         if "是否使用星云币时长进入游戏" in text:
             if not self.use_paid:
                 cancel = _find(rows, ("暂不使用",), (160, 180, 1120, 680))

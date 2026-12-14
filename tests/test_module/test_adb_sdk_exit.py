@@ -220,7 +220,17 @@ def test_persistent_exit_is_bounded_and_reports_the_actual_blocker(sdk):
     with screenshot_retry_timeout(5), pytest.raises(AdbError, match="退出确认未能自动取消") as failure:
         engine.take_screenshot()
     assert failure.value.code == "manual_action_required"
+    assert failure.value.manual_action == "exit_dialog"
     assert len(service.inputs) == 3 and service.now - started <= 5.1
+
+
+@pytest.mark.parametrize("classification, action", [("auto_loading", None), ("login_form", "login")])
+def test_watchdog_reports_login_only_for_a_recognized_form(sdk, classification, action):
+    controller, _, _ = sdk
+    controller._record_event({"event": "sdk_window_shown", "event_seq": 50, "activity": ACTIVITY})
+    controller._sdk_recovery = SimpleNamespace(recognized=False, window=50, classification=classification)
+    controller._record_event({"event": "manual_action_required", "event_seq": 51})
+    assert controller.get_runtime_status().manual_action == action
 
 
 @pytest.mark.parametrize("new_window", [False, True])
@@ -232,6 +242,8 @@ def test_manual_prompt_uses_only_the_current_sdk_episode(sdk, new_window):
         controller._record_event({"event": "sdk_window_shown", "event_seq": 51, "activity": GAME_PACKAGE+"/.Login"})
     controller._record_event({"event": "manual_action_required", "event_seq": 52})
     assert ("手动登录" if new_window else "退出确认未能自动取消") in str(controller._failure)
+    assert controller._failure.manual_action == (None if new_window else "exit_dialog")
+    assert controller.get_runtime_status().manual_action == controller._failure.manual_action
 
 
 @pytest.mark.parametrize("fault, attempts", [("stop", 1), ("stop-ocr", 0), ("deadline", 0)])
@@ -277,6 +289,7 @@ def test_virtual_sdk_login_form_fails_fast_without_input(sdk, monkeypatch):
 
     assert failed.value.code == "manual_action_required"
     assert service.inputs == []
+    assert failed.value.manual_action == "login"
     assert service.now < 12.0
 
 
@@ -306,6 +319,20 @@ def test_virtual_sdk_auto_loading_survives_past_15s_and_resumes_game(sdk, monkey
     assert service.inputs == []
 
 
+def test_loading_timeout_is_not_proof_of_login(sdk, monkeypatch):
+    controller, _, service = sdk
+    service.fault = "auto_loading"
+    lines = [([[150, 180], [350, 180], [350, 210], [150, 210]], ("加载中...", 0.99))]
+    monkeypatch.setattr(ocr, "recognize_multi_lines", lambda _image: lines)
+    with pytest.raises(AdbError) as failed:
+        for _ in range(35):
+            controller.capture_frame(capture_deadline=service.now + 60)
+            service.now += 2.0
+    assert failed.value.code == "manual_action_required"
+    assert failed.value.manual_action is None
+    assert service.inputs == []
+
+
 def test_virtual_sdk_unknown_static_fails_bounded_at_30s(sdk, monkeypatch):
     controller, _, service = sdk
     service.fault = "unknown"
@@ -319,4 +346,5 @@ def test_virtual_sdk_unknown_static_fails_bounded_at_30s(sdk, monkeypatch):
 
     assert failed.value.code == "manual_action_required"
     assert service.inputs == []
+    assert failed.value.manual_action is None
     assert 29.0 <= service.now <= 36.0

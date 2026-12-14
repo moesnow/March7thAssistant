@@ -1,4 +1,5 @@
 """共用的 Android 冷启动检查，复用触屏 720p 素材。"""
+from contextlib import suppress
 from pathlib import Path
 import re
 import threading
@@ -531,7 +532,8 @@ def _detect_login_network_prompt(image):
 class _LoginErrorPromptWatch:
     """对已确认的登录网络异常单按钮弹窗做有界点确认恢复，共用原启动预算。"""
 
-    def __init__(self):
+    def __init__(self, on_login_retry=None):
+        self.on_login_retry = on_login_retry
         self.taps = 0
         self.next_probe = 0.0
         self.retry_at = 0.0
@@ -577,6 +579,10 @@ class _LoginErrorPromptWatch:
                     f"检测到游戏登录网络异常提示（{self.last_detail}），已点按确认尝试恢复"
                     f"（{self.taps}/{_LOGIN_PROMPT_MAX_TAPS}）"
                 )
+            # 等待派发返回后再通知界面。提示失败不能中止恢复，RunStopRequested 仍会传出。
+            if self.taps == 1 and (dispatched or clicked) and self.on_login_retry is not None:
+                with suppress(Exception):
+                    self.on_login_retry()
         return True
 
 
@@ -936,6 +942,7 @@ def wait_for_game(
     freeze_tracker=None,
     total_budget=None,
     describe_error=None,
+    on_login_retry=None,
 ):
     """点按标题进入，处理列车补给弹窗，等待游戏可操作。
 
@@ -961,7 +968,7 @@ def wait_for_game(
     monthly_card = _MonthlyCard()
     enter_watch = _EnterTapWatch()
     render_watch = _TitleRenderWatch()
-    login_prompt_watch = _LoginErrorPromptWatch()
+    login_prompt_watch = _LoginErrorPromptWatch(on_login_retry)
     clone_picker_watch = _AppClonePickerWatch()
     resource_watch = _ResourceUpdateWatch()
     next_enter = 0.0

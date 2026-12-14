@@ -5,10 +5,12 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (Action, BodyLabel, CaptionLabel, CheckBox, DropDownPushButton, FluentIcon, IconWidget,
-                            InfoBar, PrimaryPushButton, PrimarySplitPushButton, RoundMenu,
+                            PrimaryPushButton, PrimarySplitPushButton, RoundMenu,
                             SearchLineEdit, SimpleCardWidget, StrongBodyLabel, SubtitleLabel, isDarkTheme)
 
+from app.common.notice import NoticeLevel
 from app.common.scroll_area import PageScrollArea
+from app.components.notice_bar import show_notice
 from app.overview.style import accent, brand, primary_button_qss, text_color, tone
 from app.overview.widgets import ElidedLabel, IconTile, LinkButton, TaskStatusPill
 from module.localization import tr
@@ -383,8 +385,8 @@ class TaskHeader(SideActions, SimpleCardWidget):
 
     def _run(self, action):
         if not self.model.run(self.task.id, action):
-            InfoBar.warning(tr("现在无法运行"), tr("当前运行方式不支持这项任务，或者已有任务正在运行"),
-                            duration=3000, parent=self.window_)
+            show_notice(NoticeLevel.WARNING, tr("当前运行方式不支持这项任务，或者已有任务正在运行"),
+                        title=tr("现在无法运行"), duration=3000, parent=self.window_)
 
 
 class ChecksCard(SimpleCardWidget):

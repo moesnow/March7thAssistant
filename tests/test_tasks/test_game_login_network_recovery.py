@@ -88,6 +88,12 @@ def startup(monkeypatch):
     local_input = importlib.import_module("module.automation.local_input")
     pause = importlib.import_module("utils.pause")
     scene = Scene()
+    scene.retrying = []
+    def progress(**fields):
+        if "login_network_retrying" in fields:
+            scene.retrying.append(fields["login_network_retrying"])
+
+    monkeypatch.setattr("utils.runs.publish_progress", progress)
     pause_ctl = SimpleNamespace(checkpoint=scene.checkpoint, check_stop=scene.checkpoint)
     config = SimpleNamespace(
         control_backend="local", ui_profile="pc_1080", start_game_timeout=0.5,
@@ -166,6 +172,7 @@ def test_network_error_after_enter_resumes_to_main(startup, entry):
     game.start_game(screen_ready=callback)
 
     assert scene.state == "main"
+    assert scene.retrying == [True, False]
     assert [event[0] for event in scene.events] == (["enter", "confirm", "enter"] if entry == "new_process" else ["confirm", "enter"])
     startup.controller.stop_game.assert_not_called()
 
@@ -223,6 +230,7 @@ def test_repeated_network_errors_use_one_bounded_input_budget(startup):
     with pytest.raises(startup.game.GameStartupUnavailable, match="登录网络异常多次重试"):
         startup.game.start_game()
 
+    assert scene.retrying == [True, False]
     assert [event[0] for event in scene.events] == ["confirm", "enter"] * 3
     assert all(later[1] - earlier[1] >= 3 for earlier, later in zip(scene.events, scene.events[1:]))
     startup.controller.stop_game.assert_not_called()
@@ -233,6 +241,7 @@ def test_unrelated_confirmation_is_not_clicked(startup):
     with pytest.raises(startup.game.GameStartupUnavailable):
         startup.game.start_game(screen_ready=lambda: False)
     assert startup.scene.events == []
+    assert startup.scene.retrying == []
 
 
 @pytest.mark.parametrize("fault", ["find_deadline", "input_deadline", "stop"])
@@ -263,6 +272,7 @@ def test_no_input_after_deadline_or_stop_during_confirmation(startup, monkeypatc
     with pytest.raises(error):
         startup.game.start_game()
     assert scene.events == []
+    assert scene.retrying == []
     startup.controller.stop_game.assert_not_called()
 
 
