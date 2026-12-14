@@ -14087,3 +14087,23 @@ msgstr ""
 #: module/docs/catalog.py:31
 msgid "PlayCover（macOS）"
 msgstr ""
+
+#: app/tools/agent_prompt.py:47
+msgid "命令行入口：{cli_path}，数据目录：{data_dir}"
+msgstr ""
+
+#: app/card/messagebox_custom.py:610
+msgid "下载最新 macOS 安装包（.dmg），打开后拖入「应用程序」替换原应用即可，现有设置和数据不会丢失"
+msgstr ""
+
+#: app/card/messagebox_custom.py:612
+msgid "当前平台暂不支持自动更新，请前往官网下载最新版本"
+msgstr ""
+
+#: app/card/messagebox_custom.py:616
+msgid "前往官网"
+msgstr ""
+
+#: app/card/messagebox_custom.py:618
+msgid "前往官网下载新版"
+msgstr ""
