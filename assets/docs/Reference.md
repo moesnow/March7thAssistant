@@ -455,7 +455,7 @@ Telegram、Matrix、SMTP、OneBot、企业微信、飞书、KOOK、Webhook 等�
 ### 更新
 
 - **Windows**：出现新版本弹窗后，点击下载即可。也可以在「设置 → 关于」点「检查更新」，或者手动双击 `March7th Updater.exe`。手动更新时，请下载名称类似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包，解压后把全部文件覆盖到旧版本目录即可。
-- **macOS**：支持新版本提醒与更新日志查看，但暂不提供应用内自动更新。收到更新提醒后，可在弹窗中前往官网或 GitHub Releases 手动下载新版 `March7thAssistant_full_macos_arm64.dmg`，关闭小助手后将新版 `March7th Assistant` 拖入「应用程序」选择「替换」即可完成升级，不会丢失用户数据。
+- **macOS**：支持新版本提醒与更新日志查看，但暂不提供应用内自动更新。收到更新提醒后，可在弹窗中前往官网或 GitHub Releases 手动下载新版 `March7thAssistant_full_macos_arm64.dmg`，关闭小助手后将新版「三月七小助手」（磁盘文件名 `March7th Assistant.app`）拖入「应用程序」选择「替换」即可完成升级，不会丢失用户数据；若覆盖后首次打开再次遇到系统安全拦截，按 [使用教程](/assets/docs/Tutorial.md#macos) 重新清除单应用隔离标记即可。
 
 本分类的设置：
 
@@ -547,4 +547,4 @@ March7th Launcher.exe main -e   # 任务正常完成后自动退出程序
 - `assets`、`libraries`、`3rdparty`：程序运行需要的资源和组件，请不要删除。
 - `userdata`：你的设置、账号和记录，第一次运行后出现。
 
-macOS 安装版会将上述程序资源打包在 `March7th Assistant.app` 内部，平时在「应用程序」中打开它即可；用户数据统一保存在 `~/Library/Application Support/March7thAssistant/userdata`。
+macOS 安装版会将上述程序资源打包在 `March7th Assistant.app` 内部（简/繁体中文系统下显示为「三月七小助手」），平时在「应用程序」中打开它即可；用户数据统一保存在 `~/Library/Application Support/March7thAssistant/userdata`。

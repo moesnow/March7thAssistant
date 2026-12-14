@@ -61,7 +61,7 @@
 
 Windows 用户请前往 [Releases](https://github.com/moesnow/March7thAssistant/releases/latest) 下载后解压，双击三月七图标的 `March7th Launcher.exe` 打开图形界面
 
-macOS（Apple Silicon，M 系列芯片，macOS 15 及以上）请在同一页面下载 `March7thAssistant_full_macos_arm64.dmg`，打开后将 `March7th Assistant.app` 拖入「应用程序（Applications）」即可使用。本项目未经过苹果公证，首次打开如遇到「无法验证开发者」或「已损坏，无法打开」等安全提示，请参考 [使用教程](https://m7a.top/docs/#/assets/docs/Tutorial?id=macos) 或 [FAQ](https://m7a.top/docs/#/assets/docs/FAQ) 的说明
+macOS（Apple Silicon，M 系列芯片，macOS 15 及以上）请在同一页面下载 `March7thAssistant_full_macos_arm64.dmg`，打开后将「三月七小助手」（磁盘文件名 `March7th Assistant.app`）拖入「应用程序（Applications）」即可使用。本项目未经过苹果公证，首次打开如遇到「已损坏，无法打开」或「无法验证开发者」等安全提示，请参考 [使用教程](https://m7a.top/docs/#/assets/docs/Tutorial?id=macos) 或 [FAQ](https://m7a.top/docs/#/assets/docs/FAQ) 清除单应用隔离标记或放行
 
 安卓手机请在同一页面下载 `March7thAssistant_full_android.apk` 安装，打开后按 App 内的权限引导完成 Shizuku 或 Root 授权，详见 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android)
 
