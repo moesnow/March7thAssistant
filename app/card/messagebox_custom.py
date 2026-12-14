@@ -34,6 +34,7 @@ import sys
 from module.update.changelog import (VersionNote, changelog_url, clean_release_body,
                                      is_allowed_note_url, render_update_sections,
                                      split_update_html_blocks)
+from module.update.version_check import OFFICIAL_DOWNLOAD_URL, supports_in_app_update
 
 
 def _cleanup_infobars(widget):
@@ -539,6 +540,8 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self.buttonLayout.addWidget(self.cancelButton, 1, Qt.AlignmentFlag.AlignVCenter)
         self.buttonLayout.addWidget(self.yesButton, 1, Qt.AlignmentFlag.AlignVCenter)
 
+        self._in_app_update = supports_in_app_update()
+
         self.githubUpdateCard = PrimaryPushSettingCard(
             tr('立即更新'),
             FIF.GITHUB,
@@ -591,19 +594,52 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
 
         # 卡片先进布局并强制布局计算：PrimaryPushSettingCard 的 sizeHint 偏小
         # （约 34px，实际 70px），必须取布局后的真实高度才能算准非滚动部分。
-        self.textLayout.addWidget(self.githubUpdateCard, 0, Qt.AlignmentFlag.AlignTop)
-        self.textLayout.addWidget(self.mirrorchyanUpdateCard, 0, Qt.AlignmentFlag.AlignTop)
-        self.textLayout.activate()
+        if self._in_app_update:
+            self.officialDownloadCard = None
+            self.textLayout.addWidget(self.githubUpdateCard, 0, Qt.AlignmentFlag.AlignTop)
+            self.textLayout.addWidget(self.mirrorchyanUpdateCard, 0, Qt.AlignmentFlag.AlignTop)
+            self.textLayout.activate()
+            cards_height = self.githubUpdateCard.height() + self.mirrorchyanUpdateCard.height()
+            spacing_count = 4
+        else:
+            for card in (self.githubUpdateCard, self.mirrorchyanUpdateCard):
+                card.setParent(self.widget)
+                card.setEnabled(False)
+                card.hide()
+            guide_text = (
+                tr("下载最新 macOS 安装包（.dmg），打开后拖入「应用程序」替换原应用即可，现有设置和数据不会丢失")
+                if sys.platform == "darwin"
+                else tr("当前平台暂不支持自动更新，请前往官网下载最新版本")
+            )
+            wrapped_guide, _ = TextWrap.wrap(guide_text, 56, False)
+            self.officialDownloadCard = PrimaryPushSettingCard(
+                tr("前往官网"),
+                FIF.GLOBE,
+                tr("前往官网下载新版"),
+                wrapped_guide,
+                self.widget,
+            )
+            style_card_button(self.officialDownloadCard)
+            card_height = (
+                self.officialDownloadCard.titleLabel.sizeHint().height()
+                + self.officialDownloadCard.contentLabel.sizeHint().height()
+                + 30
+            )
+            self.officialDownloadCard.setFixedHeight(max(70, card_height))
+            self.officialDownloadCard.clicked.connect(self._openOfficialDownload)
+            self.textLayout.addWidget(self.officialDownloadCard, 0, Qt.AlignmentFlag.AlignTop)
+            self.textLayout.activate()
+            cards_height = self.officialDownloadCard.height()
+            spacing_count = 3
 
-        # 非滚动部分的高度：横幅 + 布局边距 + 小标题 + 两张更新卡片 + 按钮区 + 间距 + 余量
+        # 非滚动部分的高度：横幅 + 布局边距 + 小标题 + 更新卡片 + 按钮区 + 间距 + 余量
         chrome = (self.banner.height()
                   + self.textLayout.contentsMargins().top()
                   + self.textLayout.contentsMargins().bottom()
                   + self.notesLabel.sizeHint().height()
-                  + self.githubUpdateCard.height()
-                  + self.mirrorchyanUpdateCard.height()
+                  + cards_height
                   + self.buttonGroup.height()
-                  + self.textLayout.spacing() * 4
+                  + self.textLayout.spacing() * spacing_count
                   + 24)
         self._scroll = build_scroll_area(content_container, host_width, host_height, chrome)
         self.textLayout.insertWidget(1, self._scroll)
@@ -760,6 +796,9 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self.historyCancelled.emit()
         super().done(code)
 
+    def _openOfficialDownload(self):
+        QDesktopServices.openUrl(QUrl(OFFICIAL_DOWNLOAD_URL))
+
     def open_url(self, url):
         if is_allowed_note_url(url):
             QDesktopServices.openUrl(QUrl(url))
@@ -891,7 +930,7 @@ class MessageBoxUpdate(MessageBoxHtmlUpdate):
     def __init__(self, title: str, content: str, parent=None):
         super().__init__(title, content, parent)
 
-        self.yesButton.setText(tr('手动下载'))
+        self.yesButton.setText(tr('手动下载') if self._in_app_update else 'GitHub Releases')
         self.cancelButton.setText(tr('好的'))
 
 

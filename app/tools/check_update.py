@@ -9,7 +9,12 @@ from qfluentwidgets import InfoBarPosition, TextWrap
 
 from module.config import cfg
 from module.localization import tr
-from module.update.version_check import VersionCheckError, check_for_update
+from module.update.version_check import (
+    OFFICIAL_DOWNLOAD_URL,
+    VersionCheckError,
+    check_for_update,
+    supports_in_app_update,
+)
 from module.update.changelog import (ChangelogCancelled, clean_release_body,
                                      collect_update_notes, fetch_changelog,
                                      render_update_markdown)
@@ -99,6 +104,7 @@ class UpdateThread(NetworkCheckThread):
 
     def check(self):
         try:
+            in_app_update = supports_in_app_update()
             source = cfg.update_source
             cdk = cfg.mirrorchyan_cdk
             prerelease = cfg.update_prerelease_enable
@@ -107,10 +113,19 @@ class UpdateThread(NetworkCheckThread):
             full = cfg.update_full_enable or source == "MirrorChyan"
 
             # 始终先请求 GitHub，获取 html_url、更新日志等信息
-            github_info = check_for_update("GitHub", prerelease=prerelease, full=full, http=self.http)
+            if in_app_update:
+                github_info = check_for_update("GitHub", prerelease=prerelease, full=full, http=self.http)
+            else:
+                github_info = check_for_update(
+                    "GitHub",
+                    prerelease=prerelease,
+                    full=False,
+                    http=self.http,
+                    require_asset=False,
+                )
 
-            # 如果用户配置了 Mirror酱，再请求 Mirror酱
-            if source == "MirrorChyan" and cdk:
+            # 仅支持应用内自动更新的平台（Windows）请求 Mirror酱
+            if in_app_update and source == "MirrorChyan" and cdk:
                 mirror_info = check_for_update("MirrorChyan", cdk, prerelease, full=full,
                                                mirrorchyan_fallback=False, http=self.http)
 
@@ -134,9 +149,18 @@ class UpdateThread(NetworkCheckThread):
                 self.updateSignal.emit(UpdateStatus.SUCCESS)
                 return
 
-            self.github_assert_url = github_info.url
-            self.github_assert_name = github_info.file_name
-            self.github_assert_sha256 = github_info.sha256
+            if in_app_update:
+                self.github_assert_url = github_info.url
+                self.github_assert_name = github_info.file_name
+                self.github_assert_sha256 = github_info.sha256
+            else:
+                self.github_assert_url = ""
+                self.github_assert_name = ""
+                self.github_assert_sha256 = ""
+                self.mirrorchyan_assert_url = ""
+                self.mirrorchyan_assert_name = ""
+                self.mirrorchyan_assert_sha256 = ""
+                self.mirror_version_mismatch = False
             self.html_url = github_info.html_url
             self.version = github_info.version
             self.latest_note = github_info.release_note or ""
@@ -171,6 +195,13 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
         assert_sha256: str,
         message_box,
     ):
+        if not supports_in_app_update():
+            log.warning(f"当前平台不支持应用内自动更新，已拦截更新窗口并改为打开官网: {OFFICIAL_DOWNLOAD_URL}")
+            if message_box is not None:
+                message_box.reject()
+            QDesktopServices.openUrl(QUrl(OFFICIAL_DOWNLOAD_URL))
+            return
+
         from module.update.update_window import show_update_window
 
         message_box.reject()
@@ -250,13 +281,16 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
                     message_box
                 )
 
-            if hasattr(message_box, "githubUpdateCard") and message_box.githubUpdateCard:
-                message_box.githubUpdateCard.clicked.connect(handle_github_click)
-            if hasattr(message_box, "mirrorchyanUpdateCard") and message_box.mirrorchyanUpdateCard:
-                message_box.mirrorchyanUpdateCard.clicked.connect(handle_mirrorchyan_click)
+            if supports_in_app_update():
+                if hasattr(message_box, "githubUpdateCard") and message_box.githubUpdateCard:
+                    message_box.githubUpdateCard.clicked.connect(handle_github_click)
+                if hasattr(message_box, "mirrorchyanUpdateCard") and message_box.mirrorchyanUpdateCard:
+                    message_box.mirrorchyanUpdateCard.clicked.connect(handle_mirrorchyan_click)
 
             if message_box.exec():
-                QDesktopServices.openUrl(QUrl(update_thread.html_url))
+                target_url = update_thread.html_url or ("" if supports_in_app_update() else OFFICIAL_DOWNLOAD_URL)
+                if target_url:
+                    QDesktopServices.openUrl(QUrl(target_url))
 
         elif status == UpdateStatus.SUCCESS:
             if hasattr(main_window, "setDetectedUpdateVersion"):

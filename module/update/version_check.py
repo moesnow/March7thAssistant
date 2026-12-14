@@ -9,6 +9,7 @@ import concurrent.futures
 import json
 import os
 import re
+import sys
 import time
 import threading
 from dataclasses import dataclass
@@ -54,12 +55,18 @@ class VersionCheckError(RuntimeError):
 GITHUB_REPO = "moesnow/March7thAssistant"
 GITHUB_API_BASE = f"https://api.github.com/repos/{GITHUB_REPO}"
 GITHUB_API_BASES = (GITHUB_API_BASE, f"https://github.kotori.top/{GITHUB_API_BASE}")
+OFFICIAL_DOWNLOAD_URL = "https://m7a.top"
 
 _GITHUB_API_URLS = [base + "/releases/latest" for base in GITHUB_API_BASES]
 
 _GITHUB_API_PRERELEASE_URLS = [base + "/releases?per_page=1" for base in GITHUB_API_BASES]
 _GITHUB_RELEASES_PATH = f"/{GITHUB_REPO}/releases"
 _GITHUB_RELEASES_URL = f"https://github.com{_GITHUB_RELEASES_PATH}"
+
+
+def supports_in_app_update(platform: str | None = None) -> bool:
+    """仅 Windows 支持应用内自动下载并调用更新器覆盖安装。"""
+    return (sys.platform if platform is None else platform) == "win32"
 
 
 # ── 底层工具函数 ─────────────────────────────────────────────────────
@@ -322,6 +329,7 @@ def _check_github(
     full: bool = True,
     proxies: dict[str, str] | None = None,
     *, http=requests,
+    require_asset: bool = True,
 ) -> UpdateInfo | None:
     """通过 GitHub API 检测更新。
 
@@ -373,6 +381,7 @@ def _check_github(
             version, release.get("assets", []), full,
             release_note=release.get("body", ""), html_url=release.get("html_url", ""),
             api_base=api_url.rsplit("/releases", 1)[0],
+            require_asset=require_asset,
         )
     else:
         detail = f" ({http_error})" if http_error else ""
@@ -383,7 +392,9 @@ def _check_github(
 
     log.warning(f"GitHub 更新接口返回 HTTP 403，改用 GitHub Releases 页面: {api_url}")
     try:
-        return _check_github_releases_page(prerelease, current_version, full, proxies, http=http)
+        return _check_github_releases_page(
+            prerelease, current_version, full, proxies, http=http, require_asset=require_asset,
+        )
     except concurrent.futures.CancelledError:
         raise
     except Exception as error:
@@ -393,7 +404,21 @@ def _check_github(
 
 
 def _github_update_info(version: str, assets: list[dict], full: bool, *,
-                        html_url: str, release_note: str = "", api_base: str | None = None) -> UpdateInfo:
+                        html_url: str, release_note: str = "", api_base: str | None = None,
+                        require_asset: bool = True) -> UpdateInfo:
+    if not require_asset:
+        log.info(f"GitHub 发现新版本: {version}")
+        return UpdateInfo(
+            source="GitHub",
+            url="",
+            file_name="",
+            version=version,
+            sha256="",
+            release_note=release_note,
+            html_url=html_url,
+            api_base=api_base,
+        )
+
     asset = pick_asset(assets, full=full)
     if not asset:
         raise VersionCheckError(tr("没有找到合适的下载URL"))
@@ -470,7 +495,8 @@ class _GitHubReleasesParser(HTMLParser):
 
 
 def _check_github_releases_page(prerelease: bool, current_version: str, full: bool,
-                                proxies: dict[str, str] | None, *, http=requests) -> UpdateInfo | None:
+                                proxies: dict[str, str] | None, *, http=requests,
+                                require_asset: bool = True) -> UpdateInfo | None:
     # 正式版由 /latest 重定向指定，公测频道取发布列表的第一项（可能是正式版）。
     url = _GITHUB_RELEASES_URL if prerelease else _GITHUB_RELEASES_URL + "/latest"
     page = http.get(url, timeout=10, proxies=proxies, allow_redirects=False)
@@ -492,13 +518,17 @@ def _check_github_releases_page(prerelease: bool, current_version: str, full: bo
         return None
 
     tag = quote(version, safe="")
+    html_url = f"{_GITHUB_RELEASES_URL}/tag/{tag}"
+    if not require_asset:
+        return _github_update_info(version, [], full, html_url=html_url, require_asset=False)
+
     assets = http.get(f"{_GITHUB_RELEASES_URL}/expanded_assets/{tag}", timeout=10,
                       proxies=proxies, allow_redirects=False)
     if assets.status_code != 200:
         raise VersionCheckError(f"HTTP {assets.status_code}")
     parser = _GitHubReleasesParser(version)
     parser.feed(assets.text)
-    return _github_update_info(version, parser.assets, full, html_url=f"{_GITHUB_RELEASES_URL}/tag/{tag}")
+    return _github_update_info(version, parser.assets, full, html_url=html_url, require_asset=True)
 
 
 # ── 统一入口 ─────────────────────────────────────────────────────────
@@ -510,6 +540,7 @@ def check_for_update(
     full: bool = True,
     mirrorchyan_fallback: bool = True,
     *, http=requests,
+    require_asset: bool | None = None,
 ) -> UpdateInfo | None:
     """检测更新的统一入口。
 
@@ -522,6 +553,7 @@ def check_for_update(
         full: 是否优先下载完整包
         mirrorchyan_fallback: Mirror酱 失败时是否回退到 GitHub（默认 True）
         http: 提供 get/head 的 HTTP 客户端，图形界面用它取消退出时的网络等待
+        require_asset: 是否要求返回可下载的 Windows 压缩包附件；None 表示按平台能力自动决定
 
     Returns:
         UpdateInfo 如果有新版本；None 如果已是最新。
@@ -529,16 +561,17 @@ def check_for_update(
     Raises:
         VersionCheckError: 检测失败。mirrorchyan_fallback=False 时 Mirror酱 错误会直接抛出。
     """
+    need_asset = supports_in_app_update() if require_asset is None else bool(require_asset)
     current_version = get_local_version()
     request_proxies = get_update_download_requests_proxies()
     proxy_desc = get_update_requests_proxy_description()
     log.debug(f"版本检测: source={source}, prerelease={prerelease}, "
-              f"current={current_version}, cdk={'***' if cdk else 'empty'}")
+              f"current={current_version}, cdk={'***' if cdk else 'empty'}, require_asset={need_asset}")
     if proxy_desc:
         log.info(f"更新检测使用代理: {proxy_desc}")
 
-    # 优先尝试 Mirror酱
-    if source == "MirrorChyan" and cdk:
+    # 优先尝试 Mirror酱（仅支持应用内下载更新包时启用）
+    if need_asset and source == "MirrorChyan" and cdk:
         try:
             result = _check_mirrorchyan(cdk, prerelease, current_version, request_proxies, http=http)
             if result is not None:
@@ -553,7 +586,9 @@ def check_for_update(
                 raise
             log.warning(f"Mirror酱 检测失败，回退到 GitHub: {e}")
 
-    # GitHub（含 source == "GitHub" 或 Mirror酱 失败的回退）
-    result = _check_github(prerelease, current_version, full, request_proxies, http=http)
+    # GitHub（含 source == "GitHub"、非自动更新平台或 Mirror酱 失败的回退）
+    result = _check_github(
+        prerelease, current_version, full, request_proxies, http=http, require_asset=need_asset,
+    )
     log.debug(f"GitHub 检测结果: {result}")
     return result

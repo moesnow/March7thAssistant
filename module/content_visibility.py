@@ -64,7 +64,10 @@ class Visibility:
         if item.id in {"update_via_launcher", "launcher_path", "launcher_title_name", "update_game_timeout",
                        "auto_lower_graphics_enable", "auto_set_resolution_enable"}:
             return self.backend == "local" and self.windows
-        if item.id in {"autostart_open_gui", "uacFreeCard", "debug_mode_enable", "notify_winotify_enable"}:
+        if item.id in {
+            "autostart_open_gui", "uacFreeCard", "debug_mode_enable", "notify_winotify_enable",
+            "update_full_enable", "mirrorchyan_cdk",
+        }:
             return self.windows
         if self.touch and item.id in TOUCH_HIDDEN:
             return False

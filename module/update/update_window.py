@@ -5,8 +5,8 @@ import subprocess
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QThread, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout
 from qfluentwidgets import BodyLabel, IndeterminateProgressBar, MessageBoxBase, PlainTextEdit, PrimaryPushButton, ProgressBar, PushButton, StateToolTip, SubtitleLabel
 
@@ -14,9 +14,11 @@ from app.common.icon import NoticeIcon
 from app.common.notice import NoticeEvent, NoticeLevel
 from app.components.update_notice import UpdateNoticeStrip
 from module.localization import tr
+from module.logger import log
 from utils import paths
 from utils.desktop_twin import in_desktop_twin
 from module.update.downloader import DownloadRecovery, format_size as _format_size
+from module.update.version_check import OFFICIAL_DOWNLOAD_URL, supports_in_app_update
 from module.update.update_engine import (
     UpdateCancelledError,
     UpdateEngine,
@@ -406,6 +408,9 @@ class UpdaterWindow(MessageBoxBase):
             self.detail_label.setText(f"{_format_size(current)} / {_format_size(total)}")
 
     def _launch_helper(self, file_name: str, extract_folder_path: str):
+        if not supports_in_app_update():
+            raise RuntimeError(f"当前平台暂不支持自动更新，请前往官网 {OFFICIAL_DOWNLOAD_URL} 下载最新版本")
+
         source_file = paths.runtime_path(os.path.abspath("./March7th Updater.exe"))
         if not os.path.exists(source_file):
             raise FileNotFoundError(tr("未找到更新程序"))
@@ -543,6 +548,11 @@ def show_update_window(
     file_name: str | None,
     sha256: str | None = None,
 ):
+    if not supports_in_app_update():
+        log.warning(f"当前平台暂不支持应用内自动更新，已改为打开官网下载页: {OFFICIAL_DOWNLOAD_URL}")
+        QDesktopServices.openUrl(QUrl(OFFICIAL_DOWNLOAD_URL))
+        return None
+
     existing = getattr(main_window, "gui_update_window", None)
     if existing is not None:
         existing.restore_from_background()

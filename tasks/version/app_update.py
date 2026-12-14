@@ -12,7 +12,11 @@ from module.config import cfg
 from module.logger import log
 from module.localization import tr
 from module.update.update_engine import build_independent_process_env
-from module.update.version_check import check_for_update
+from module.update.version_check import (
+    OFFICIAL_DOWNLOAD_URL,
+    check_for_update,
+    supports_in_app_update,
+)
 from utils import paths
 from utils.runs import EXIT_FAILED
 
@@ -28,6 +32,11 @@ def start_minimized_to_tray() -> bool:
 
 def start():
     log.hr("开始更新三月七小助手", 0)
+    if not supports_in_app_update():
+        log.warning(f"当前平台暂不支持自动更新，请前往官网 {OFFICIAL_DOWNLOAD_URL} 下载最新版本")
+        log.hr("完成", 2)
+        sys.exit(EXIT_FAILED)
+
     try:
         source = getattr(cfg, "update_source", "GitHub")
         cdk = getattr(cfg, "mirrorchyan_cdk", "")
