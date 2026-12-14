@@ -112,7 +112,7 @@ class Quest(RewardTemplate):
         return activity, TrainingCards(tasks.daily_tasks, sum(tasks.claimable.values())), claimed
 
     @staticmethod
-    def settle(*, complete=False, actions=()):
+    def settle(*, complete=False, actions=(), on_summary=None):
         collect = can_collect(cfg)
         if not (collect or complete):
             log.info("本轮无需补做或领取，跳过每日实训")
@@ -184,6 +184,10 @@ class Quest(RewardTemplate):
                 elif activity is not None:
                     message = f"已领取实训奖励，活跃度 {activity}/{TARGET_ACTIVITY}"
                 notify_reward(auto, message)
+        if on_summary is not None and activity is not None:
+            from module.localization import tr
+
+            on_summary(tr("每日实训活跃度 {activity}/{maximum}").format(activity=activity, maximum=TARGET_ACTIVITY))
         return success and not (action_failed and needs_action(activity, tasks))
 
     def run(self):

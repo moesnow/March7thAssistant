@@ -51,18 +51,21 @@ CLI_ONLY_TASKS = {
 }
 
 TOUCH_ROUTINE_TASKS = frozenset({"main", "routine", "daily", "power", "screen_test", "game"})
+ANDROID_WEBCLOUD_TASKS = frozenset({"routine", "daily", "power"})
 HOST_TASKS = frozenset({"app_update", "notify"})
 UNSUPPORTED_TASK = "当前后端不支持，未执行"
 
 
 def task_is_supported(task_id, config=None):
+    import sys
     from module.config.platform import get_control_backend, get_ui_profile
 
     backend = get_control_backend(config)
+    if sys.platform == "android" and backend == "cloud":
+        return task_id in ANDROID_WEBCLOUD_TASKS
     if task_id == "adb_check":
         return backend == "adb"
     if task_id in ("unknowable", "unknowabletemp"):
-        import sys
         return (get_ui_profile(config).name == "pc_1080"
                 and (backend == "cloud" or sys.platform == "win32" and backend == "local"))
     if task_id == "kitchen":

@@ -165,3 +165,299 @@ def test_missing_paths_cannot_fall_back_to_the_checkout(packaged_project):
     result = cold_start(packaged_project, "ROUTINE")
     assert result.returncode != 0
     assert "cannot import name 'paths'" in result.stderr
+
+
+WEBCLOUD_SMOKE = r'''
+import importlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+# 二进制依赖使用宿主实现；项目模块全部在切换平台后从打包目录导入。
+import cv2
+import numpy
+from PIL import Image
+import requests
+from ruamel.yaml import YAML
+
+workspace, entry, task = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+os.chdir(workspace)
+sys.path.insert(0, str(workspace))
+sys.platform = "android"
+
+spec = importlib.util.spec_from_file_location("android_task", entry)
+android_task = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(android_task)
+
+# 先验证 module.game 在 android 下冷导入不会拉起桌面 cloud / selenium。
+import module.game as game_module
+assert "module.game.cloud" not in sys.modules
+assert "selenium" not in sys.modules
+
+import module.ocr as ocr_module
+ocr_module.ocr.instance_ocr = lambda **kwargs: None
+ocr_module.ocr.exit_ocr = lambda: None
+android_task._ocr_parameters = lambda: {}
+
+
+class WebCloudImportsReady(BaseException):
+    pass
+
+
+class FakeInputHandler:
+    def close(self):
+        pass
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: True
+
+
+class FakeWebCloudController:
+    def __init__(self):
+        self.attached = None
+        self.finished = None
+
+    def attach_web_host(self, web_host, bridge):
+        self.attached = (web_host, bridge)
+
+    def get_input_handler(self):
+        return FakeInputHandler()
+
+    def capture_frame(self, crop=(0, 0, 1, 1), prefer_frame=True):
+        return Image.new("RGB", (1920, 1080)), (0, 0, 1920, 1080), 1.0
+
+    def start_game_process(self):
+        from module.automation import auto
+        from module.config import cfg
+        from module.screen import screen
+        from utils.tasks import task_is_supported
+
+        assert self.attached is not None
+        assert cfg.control_backend == "cloud"
+        assert cfg.ui_profile == "pc_1080"
+        assert auto.connection == ("cloud", "pc_1080")
+        assert cfg.get_game_hotkey("hotkey_map", "m") == "m"
+        assert cfg.get_game_hotkey("hotkey_auto_battle", "v") == "v"
+
+        # 安卓网页版白名单只放行日常、每日实训、清体力。
+        for allowed in ("routine", "daily", "power"):
+            assert task_is_supported(allowed, cfg) is True, allowed
+        for blocked in (
+            "main", "redemption", "unknowable", "kitchen", "app_update", "notify",
+            "currencywars", "divergent", "fight", "universe", "forgottenhall",
+            "purefiction", "apocalyptic", "workflow",
+        ):
+            assert task_is_supported(blocked, cfg) is False, blocked
+
+        # 验证三项电脑版流程所有核心模块均可从 APK 打包目录冷导入。
+        for mod_name in (
+            "module.config.game_hotkeys",
+            "utils.game_key_templates",
+            "utils.tasks",
+            "utils.privacy",
+            "tasks.daily.daily",
+            "tasks.daily.photo",
+            "tasks.daily.synthesis",
+            "tasks.daily.buildtarget",
+            "tasks.daily.redemption",
+            "tasks.power.power",
+            "tasks.power.instance",
+            "tasks.power.character",
+            "tasks.power.relicset",
+            "tasks.power.battle",
+            "tasks.power.policy",
+            "tasks.power.readout",
+            "tasks.power.supplement",
+            "tasks.power.team",
+            "tasks.weekly.echoofwar",
+            "tasks.reward",
+            "tasks.reward.dispatch",
+            "tasks.reward.mail",
+            "tasks.reward.assist",
+            "tasks.reward.srpass",
+            "tasks.reward.message",
+            "tasks.reward.quest",
+        ):
+            importlib.import_module(mod_name)
+
+        # 验证 screens.json、initial_local_storage.json 和全部 screens.json 引用图均存在。
+        screens_raw = (workspace / "assets/config/screens.json").read_text(encoding="utf-8")
+        assert len(screen.screen_map) >= 40
+        for rel in sorted(set(re.findall(r"assets/images/[A-Za-z0-9_./\-]+\.png", screens_raw))):
+            assert (workspace / rel).is_file(), f"缺少 screens.json 引用图片：{rel}"
+
+        local_storage = json.loads((workspace / "assets/config/initial_local_storage.json").read_text(encoding="utf-8"))
+        assert isinstance(local_storage, dict) and local_storage
+
+        # 验证第一版电脑版任务关键 1080p 素材都已打包。
+        for rel in (
+            "assets/images/screen/photo_preview.png",
+            "assets/images/screen/cloud/enter_cloud_game.png",
+            "assets/images/share/build_target/power.png",
+            "assets/images/share/build_target/drop_modal_close.png",
+            "assets/images/share/redemption/clear.png",
+            "assets/images/share/redemption/paste.png",
+            "assets/images/share/synthesis/filter.png",
+            "assets/images/share/synthesis/nuclear.png",
+            "assets/images/share/synthesis/nuclear_selected.png",
+            "assets/images/zh_CN/synthesis/synthesis_button.png",
+            "assets/images/share/power/trailblaze_power/trailblaze_power.png",
+            "assets/images/share/power/trailblaze_power/reserved_trailblaze_power.png",
+            "assets/images/share/power/trailblaze_power/fuel.png",
+            "assets/images/purefiction/battle_speed.png",
+            "assets/images/purefiction/battle_pause.png",
+            "assets/images/purefiction/prepare_fight.png",
+            "assets/images/share/base/not_auto.png",
+            "assets/images/share/base/RedExclamationMark.png",
+            "assets/images/share/universe/empty_character_slot.png",
+            "assets/images/zh_CN/fight/fight_again.png",
+            "assets/images/zh_CN/fight/fight_exit.png",
+            "assets/images/zh_CN/fight/fight_fail.png",
+            "assets/images/zh_CN/exception/relogin.png",
+            "assets/images/zh_CN/exception/retry.png",
+            "assets/images/zh_CN/relicset/enter_break.png",
+            "assets/images/zh_CN/reward/mail/receive_all.png",
+            "assets/images/zh_CN/reward/pass/one_key_receive.png",
+            "assets/images/zh_CN/reward/quest/receive.png",
+            "assets/images/share/reward/assist/gift.png",
+            "assets/images/share/reward/quest/gift.png",
+            "assets/images/share/reward/message/unread_incoming_message_icon.png",
+        ):
+            assert (workspace / rel).is_file(), f"缺少 1080p 任务素材：{rel}"
+
+        # 所有项目模块都必须来自 APK 打包目录，不得泄漏宿主仓库路径。
+        for name, mod in tuple(sys.modules.items()):
+            if name.split(".")[0] in {"module", "tasks", "utils"}:
+                file = getattr(mod, "__file__", None)
+                assert file is None or Path(file).is_relative_to(workspace), (name, file)
+
+        # 不得误加载桌面云游戏、selenium、win32 或非第一版任务模块。
+        for forbidden in (
+            "module.game.cloud",
+            "module.accounts.runtime",
+            "selenium",
+            "win32gui",
+            "win32api",
+            "win32con",
+            "pyautogui",
+            "mss",
+            "pygetwindow",
+            "tasks.weekly.currency_wars",
+            "tasks.weekly.divergent_universe",
+            "tasks.weekly.universe",
+            "tasks.daily.fight",
+            "tasks.challenge",
+            "tasks.activity",
+            "tasks.power.weekly_relic_cleanup",
+        ):
+            assert forbidden not in sys.modules, f"不应加载非第一版/桌面依赖：{forbidden}"
+
+        raise WebCloudImportsReady()
+
+    def finish_run(self, graceful=True):
+        self.finished = graceful
+
+
+fake_controller = FakeWebCloudController()
+orig_get_controller = game_module.get_game_controller
+
+
+def patched_get_controller(backend=None):
+    from module.config import cfg
+    from module.config.platform import get_control_backend
+
+    resolved = get_control_backend(cfg) if backend is None else backend
+    if resolved == "cloud":
+        return fake_controller
+    return orig_get_controller(backend)
+
+
+game_module.get_game_controller = patched_get_controller
+
+
+class Bridge:
+    def __init__(self):
+        self.web_page_ready = False
+        self.web_exit_confirmed = False
+
+    def isCancelled(self):
+        return False
+
+    def ocrStarting(self):
+        pass
+
+    def ocrReady(self, elapsed_ms):
+        pass
+
+    def webPageReady(self):
+        self.web_page_ready = True
+
+    def webExitConfirmed(self):
+        self.web_exit_confirmed = True
+
+    def log(self, time_ms, level, category, message, heading):
+        print(message)
+
+    def reportProgress(self, payload):
+        pass
+
+    def cleaning(self):
+        pass
+
+
+with (workspace / "assets/config/config.example.yaml").open(encoding="utf-8") as source:
+    defaults = YAML(typ="safe").load(source)
+settings = json.dumps({key: defaults[key] for key in android_task.SETTING_KEYS})
+bridge = Bridge()
+try:
+    result = android_task.run(
+        str(workspace), "test", 34, "14", "test", False, task,
+        settings, False, False, "zh_CN", bridge,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+except WebCloudImportsReady:
+    assert bridge.web_page_ready is True
+    assert fake_controller.finished is True
+    assert bridge.web_exit_confirmed is True
+    print("Android webcloud imports ready:", task)
+else:
+    raise AssertionError(f"未能完成网页云游戏 Python 初始化：{result}")
+'''
+
+
+def cold_start_webcloud(workspace, task):
+    env = {key: value for key, value in os.environ.items()
+           if key not in {"M7A_DATA_DIR", "M7A_SESSION_LAYOUT", "MARCH7TH_CONFIG_READONLY"}}
+    return subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", "-c", WEBCLOUD_SMOKE, str(workspace), str(ENTRY), task],
+        cwd=workspace, env=env, capture_output=True, text=True, encoding="utf-8", timeout=45,
+    )
+
+
+@pytest.mark.parametrize("task", ["ROUTINE", "DAILY", "POWER"])
+def test_packaged_android_webcloud_tasks_cold_start(packaged_project, task):
+    result = cold_start_webcloud(packaged_project, task)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"Android webcloud imports ready: {task}" in result.stdout
+
+
+def test_packaged_project_excludes_non_v1_pc_modules_and_heavy_assets(packaged_project):
+    assert (packaged_project / "assets/config/screens.json").is_file()
+    assert (packaged_project / "assets/config/initial_local_storage.json").is_file()
+    for excluded in (
+        "module/game/cloud.py",
+        "tasks/weekly/currency_wars.py",
+        "tasks/weekly/divergent_universe.py",
+        "tasks/weekly/universe.py",
+        "tasks/daily/fight.py",
+        "tasks/power/weekly_relic_cleanup.py",
+        "tasks/challenge",
+        "tasks/activity",
+        "assets/images/screen/divergent_universe",
+        "assets/images/screen/unknowable",
+        "assets/images/screen/aglaea",
+    ):
+        assert not (packaged_project / excluded).exists(), f"不应打包非第一版文件：{excluded}"
