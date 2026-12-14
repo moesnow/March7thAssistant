@@ -149,6 +149,7 @@ class PureFiction(BaseChallenge):
             if status:
                 auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8, max_retries=10, crop=(617.0 / 1920, 432.0 / 1080, 1294.0 / 1920, 510.0 / 1080))
                 time.sleep(0.5)
+                self.character_list.begin(self.team1, self.team2)
                 if not self.select_characters(self.team1, "./assets/images/forgottenhall/team1.png"):
                     return False
                 if not self.select_characters(self.team2, "./assets/images/forgottenhall/team2.png"):

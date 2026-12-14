@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from typing import Optional
 from module.automation import auto
 from module.logger import log
-from tasks.base.list_drag import drag_list
+from .character_list import CharacterList
 import time
 
 
@@ -14,6 +14,7 @@ class BaseChallenge(ABC):
         self.auto_battle_detect_enable = auto_battle_detect_enable
         self.max_level = 0
         self.max_star = 3
+        self.character_list = CharacterList(auto)
 
     @abstractmethod
     def run(self):
@@ -73,30 +74,8 @@ class BaseChallenge(ABC):
         # 切换队伍
         if not switch_team or auto.click_element(team_image_path, "image", 0.8, max_retries=10, crop=(592.0 / 1920, 556.0 / 1080, 256.0 / 1920, 424.0 / 1080)):
             time.sleep(1)
-            list_crop = (30 / 1920, 115 / 1080, 530 / 1920, 810 / 1080)
-            auto.take_screenshot(crop=list_crop)
-            # 选择角色
-            for character in team_config:
-                scrolling_counter = 0  # 统计滚动次数
-                max_scroll_times = 4  # 最大滚动次数
-                while (not auto.click_element(f"./assets/images/share/character/{character[0]}.png", "image", 0.7,
-                                              max_retries=10, take_screenshot=True, crop=list_crop)):
-                    if scrolling_counter > max_scroll_times:
-                        # 滚动超过2页强制结束
-                        log.info(f"{character[0]}未找到")
-                        return False
-                    if not drag_list(auto, (430 / 1920, 840 / 1080), (430 / 1920, 350 / 1080),
-                                     crop=list_crop, duration=1.0):
-                        return False
-                    time.sleep(0.5)
-                    scrolling_counter += 1
-                for _ in range(scrolling_counter):
-                    # 尝试向上滚动 恢复初始位置
-                    if not drag_list(auto, (430 / 1920, 350 / 1080), (430 / 1920, 840 / 1080),
-                                     crop=list_crop, duration=1.0):
-                        return False
-                    time.sleep(0.5)
-                time.sleep(0.5)
+            if not self.character_list.select(team_config):
+                return False
             time.sleep(0.5)
             # 尝试关闭命途切换窗口
             if auto.click_element("切换命途", "text", offset=(0, -68), crop=(804 / 1920, 8 / 1080, 154 / 1920, 294 / 1080)):

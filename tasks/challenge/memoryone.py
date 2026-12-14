@@ -93,6 +93,7 @@ class MemoryOne(BaseChallenge):
         if auto.find_element("./assets/images/forgottenhall/team1.png", "image", 0.8, max_retries=10, crop=(592.0 / 1920, 556.0 / 1080, 256.0 / 1920, 424.0 / 1080)):
             auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8, max_retries=10, crop=(617.0 / 1920, 432.0 / 1080, 1294.0 / 1920, 510.0 / 1080))
             time.sleep(0.5)
+            self.character_list.begin(self.team1)
             if not self.select_characters(self.team1, "./assets/images/forgottenhall/team1.png"):
                 return False
             return True
