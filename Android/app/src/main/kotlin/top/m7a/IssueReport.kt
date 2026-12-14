@@ -293,6 +293,13 @@ internal fun isUploadableFrame(file: File, maxBytes: Long = MAX_PART_BYTES): Boo
     }.getOrDefault(false)
 }
 
+/** 预览和打包使用同一份截图筛选规则。读取文件头，须在 I/O 线程调用。 */
+internal fun reportFrameParts(frames: List<FeedbackFrame>, maxPartBytes: Long = MAX_PART_BYTES) =
+    frames.mapNotNull { frame ->
+        val number = framePart.matchEntire(frame.file.name)?.groupValues?.get(1)
+        if (number != null && isUploadableFrame(frame.file, maxPartBytes)) "frame-$number" to frame else null
+    }.distinctBy { it.first }
+
 private fun reportMeta(sources: FeedbackSources, frames: List<FeedbackFrame>): ByteArray {
     val settings = runCatching { Json.decode(sources.settings) as? Map<*, *> }.getOrNull() ?: emptyMap<String, Any?>()
     val meta = linkedMapOf<String, Any?>("environment" to sources.environment)
@@ -341,10 +348,7 @@ internal fun writeReportPackage(
     check(directory.mkdirs()) { "无法创建 $directory" }
     val sources = input.sources
     // 截图沿用 error-N.png 的序号上传成 frame-N，看板按序号对上 frames.json 里的说明。
-    val frames = if (!input.includeFrames) emptyList() else sources.frames.mapNotNull { frame ->
-        val number = framePart.matchEntire(frame.file.name)?.groupValues?.get(1)
-        if (number != null && isUploadableFrame(frame.file, maxPartBytes)) "frame-$number" to frame else null
-    }.distinctBy { it.first }
+    val frames = if (input.includeFrames) reportFrameParts(sources.frames, maxPartBytes) else emptyList()
     val files = linkedMapOf<String, File>()
     files["meta"] = partFile(directory, "meta").apply { writeBytes(reportMeta(sources, frames.map { it.second })) }
     files["log"] = partFile(directory, "log").apply { writeReportLog(this, sources, maxPartBytes) }

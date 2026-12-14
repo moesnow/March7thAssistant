@@ -54,7 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import top.m7a.Catalog
 import top.m7a.DisplayClue
-import top.m7a.FeedbackFrame
+import top.m7a.FeedbackAttachments
 import top.m7a.GamePreviewSource
 import top.m7a.LogCategory
 import top.m7a.LogEntry
@@ -98,9 +98,9 @@ internal class AppActions(
     val dismissOplusPermissionMonitoringPrompt: (Boolean) -> Unit,
     /** 关闭本次「画面缩放或模糊」排查指引弹窗。 */
     val dismissDisplayScalePrompt: () -> Unit,
-    /** 打包反馈文件后交给系统分享或保存，参数表示是否附带出错画面。 */
-    val saveFeedback: (Boolean) -> Unit,
-    val shareFeedback: (Boolean) -> Unit,
+    /** 打包反馈文件后交给系统分享或保存，区分主动不附图和截图不可用。 */
+    val saveFeedback: (FeedbackFrameSelection) -> Unit,
+    val shareFeedback: (FeedbackFrameSelection) -> Unit,
     /** 一键上报最近一轮：是否附带出错画面和补充说明。 */
     val uploadReport: (Boolean, String) -> Unit,
     val copyReportCode: (String) -> Unit,
@@ -171,7 +171,7 @@ internal fun App(
     gamePreview: GamePreviewSource? = null,
     telemetryEnabled: Boolean,
     lastRun: RunRecord? = null,
-    feedbackFrames: () -> List<FeedbackFrame> = { emptyList() },
+    feedbackFrames: () -> FeedbackAttachments = { FeedbackAttachments() },
     packingFeedback: Boolean = false,
     report: ReportState = ReportState.Idle,
     reportHistory: List<ReportEntry> = emptyList(),

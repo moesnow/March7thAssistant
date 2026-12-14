@@ -203,6 +203,9 @@ class IssueReportTest {
             "[12:00:01 DEBUG DEVICE -] 诊断 100937547\n",
         )
         val directory = File(folder.root, "pending")
+        val preview = reportFrameParts(source.frames)
+        assertEquals(listOf("frame-1"), preview.map { it.first })
+        assertTrue(preview.size < source.frames.size)
         val pkg = writeReportPackage(directory, "run-3", input(source))
 
         assertEquals(listOf("meta", "log", "frame-1"), pkg.files.keys.toList())
