@@ -476,9 +476,9 @@ Telegram、Matrix、SMTP、OneBot、企業微信、飛書、KOOK、Webhook 等�
 
 在「資料資料夾」可以隨時開啟當前生效的資料目錄。
 
-要手動切換到新位置，先停止小助手，把舊安裝資料夾複製到另一處。用 `--data-dir ./userdata` 啟動，在「設定 → 資料與備份 → 從舊版資料夾匯入」選中剛才複製的舊安裝資料夾。日誌、截圖和雲遊戲瀏覽器資料需要在小助手關閉時另行復制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
+要手動切換到新位置，先停止小助手，把舊安裝資料夾複製到另一處。Windows 或原始碼執行可用 `--data-dir ./userdata` 啟動（macOS 安裝版預設已使用 `~/Library/Application Support/March7thAssistant/userdata`，不需要額外傳參），在「設定 → 資料與備份 → 從舊版資料夾匯入」選中剛才複製的舊安裝資料夾。日誌、截圖和雲遊戲瀏覽器資料需要在小助手關閉時另行復制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
 
-要單獨使用另一個數據目錄，可以指定 `--data-dir "D:\M7A-data"` 或設定環境變數 `M7A_DATA_DIR`。明確指定的目錄會直接使用，舊資料可以通過「從舊版資料夾匯入」複製過來。
+要單獨使用另一個數據目錄，可以指定 `--data-dir "D:\M7A-data"`（macOS 如 `--data-dir ~/M7A-data`）或設定環境變數 `M7A_DATA_DIR`。macOS 安裝版下若傳入相對路徑，會按 `~/Library/Application Support/March7thAssistant` 解析，且不允許指向 `.app` 應用包內部。明確指定的目錄會直接使用，舊資料可以通過「從舊版資料夾匯入」複製過來。
 
 抽卡記錄的儲存位置見上文「抽卡記錄」。
 

@@ -474,9 +474,9 @@ Telegram、Matrix、SMTP、OneBot、企业微信、飞书、KOOK、Webhook 等�
 
 在「数据文件夹」可以随时打开当前生效的数据目录。
 
-要手动切换到新位置，先停止小助手，把旧安装文件夹复制到另一处。用 `--data-dir ./userdata` 启动，在「设置 → 数据与备份 → 从旧版文件夹导入」选中刚才复制的旧安装文件夹。日志、截图和云游戏浏览器数据需要在小助手关闭时另行复制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
+要手动切换到新位置，先停止小助手，把旧安装文件夹复制到另一处。Windows 或源码运行可用 `--data-dir ./userdata` 启动（macOS 安装版默认已使用 `~/Library/Application Support/March7thAssistant/userdata`，不需要额外传参），在「设置 → 数据与备份 → 从旧版文件夹导入」选中刚才复制的旧安装文件夹。日志、截图和云游戏浏览器数据需要在小助手关闭时另行复制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
 
-要单独使用另一个数据目录，可以指定 `--data-dir "D:\M7A-data"` 或设置环境变量 `M7A_DATA_DIR`。明确指定的目录会直接使用，旧数据可以通过「从旧版文件夹导入」复制过来。
+要单独使用另一个数据目录，可以指定 `--data-dir "D:\M7A-data"`（macOS 如 `--data-dir ~/M7A-data`）或设置环境变量 `M7A_DATA_DIR`。macOS 安装版下若传入相对路径，会按 `~/Library/Application Support/March7thAssistant` 解析，且不允许指向 `.app` 应用包内部。明确指定的目录会直接使用，旧数据可以通过「从旧版文件夹导入」复制过来。
 
 抽卡记录的保存位置见上文「抽卡记录」。
 
