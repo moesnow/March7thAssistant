@@ -63,6 +63,7 @@ class AndroidWebCloudController(GameControllerBase):
         self._ensure_page_timeout_ms = 30_000
         self._ensure_page_max_retries = 2
         self._entry_ready_timeout_s = 15.0
+        self._login_hydrate_wait_s = 6.0
         self._wallet_poll_attempts = 5
         self._lobby_leave_timeout_s = 20.0
         self._first_frame_timeout_s = 45.0
@@ -85,6 +86,24 @@ class AndroidWebCloudController(GameControllerBase):
         self._reconnect_attempts = 0
         self._consecutive_frame_timeouts = 0
         self._last_interruption_check_time = 0.0
+        self._frame_capture_times_ms: list[float] = []
+
+    def get_frame_stats(self) -> dict:
+        """返回本轮取帧次数、总耗时（秒）及 P50/P95（毫秒）。"""
+        with self._lock:
+            samples = sorted(self._frame_capture_times_ms)
+        count = len(samples)
+        if count == 0:
+            return {"count": 0, "total_s": 0.0, "p50_ms": 0.0, "p95_ms": 0.0}
+        total_ms = sum(samples)
+        p50 = samples[min(count - 1, int((count - 1) * 0.50))]
+        p95 = samples[min(count - 1, int((count - 1) * 0.95))]
+        return {
+            "count": count,
+            "total_s": total_ms / 1000.0,
+            "p50_ms": p50,
+            "p95_ms": p95,
+        }
 
     # ==================== 属性与宿主绑定 ====================
 
@@ -455,6 +474,7 @@ class AndroidWebCloudController(GameControllerBase):
         for attempt in range(max_attempts):
             if attempt > 0:
                 self._checkpoint(respect_pause=respect_pause)
+            frame_started = time.monotonic()
             result = host.captureFrame("auto", 92, c0, c1, c2, c3, bool(prefer_frame), 4000)
 
             if not getattr(result, "ok", False):
@@ -493,8 +513,10 @@ class AndroidWebCloudController(GameControllerBase):
                 raise
 
             self._consecutive_frame_timeouts = 0
+            elapsed_ms = (time.monotonic() - frame_started) * 1000.0
             with self._lock:
                 self._frame_seq = frame_seq if frame_seq > 0 else self._frame_seq + 1
+                self._frame_capture_times_ms.append(elapsed_ms)
             return image, pos, scale_factor
 
         raise WebCloudError("webview_frame_failed")
@@ -602,8 +624,43 @@ class AndroidWebCloudController(GameControllerBase):
                 raise
             self.log_warning(f"注入网页云游戏初始配置失败（可忽略）：{exc}")
 
+        self._apply_android_stream_defaults(respect_pause=respect_pause)
+
         if game_option_enabled(self.cfg, "auto_battle_detect_enable"):
             self.change_auto_battle(True, respect_pause=respect_pause)
+
+    def _apply_android_stream_defaults(self, *, respect_pause: bool = True) -> None:
+        """默认启用兼容模式（ForceH264 <video>）、30 FPS 与关闭首次设置引导，规避 WrappedH265 降帧冻屏（-1038）。"""
+        script = (
+            "(function(){"
+            "var k='clgm_web_app_settings_hkrpg_cn';"
+            "var obj={};"
+            "try{obj=JSON.parse(window.localStorage.getItem(k)||'{}')||{};}catch(e){obj={};}"
+            "if(typeof obj!=='object'||Array.isArray(obj)){obj={};}"
+            "var changed=false;"
+            "if(obj.compatibleModeSwitch!==true){obj.compatibleModeSwitch=true;changed=true;}"
+            "if(obj.fpsSetting!==30){obj.fpsSetting=30;changed=true;}"
+            "if(obj.showGameMenuSettingGuide!==false){obj.showGameMenuSettingGuide=false;changed=true;}"
+            "window.localStorage.setItem(k,JSON.stringify(obj));"
+            "try{"
+            "var app=document.querySelector('#app');"
+            "var pinia=app&&app.__vue_app__&&app.__vue_app__.config&&app.__vue_app__.config.globalProperties&&app.__vue_app__.config.globalProperties.$pinia;"
+            "if(pinia&&pinia._s){"
+            "var cs=pinia._s.get('settings/compatibleModeSwitch');if(cs&&cs.current!==true){cs.current=true;}"
+            "var fs=pinia._s.get('settings/fpsSetting');if(fs&&fs.current!==30){fs.current=30;}"
+            "var gs=pinia._s.get('settings/showGameMenuSettingGuide');if(gs&&gs.current!==false){gs.current=false;}"
+            "}"
+            "}catch(e2){}"
+            "return changed;"
+            "})()"
+        )
+        try:
+            self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
+            self.log_debug("已写入安卓网页云游戏串流默认配置（compatibleModeSwitch=true, fpsSetting=30）")
+        except WebCloudError as exc:
+            if exc.code in ("webview_render_gone", "webview_disconnected", "webview_bridge_mismatch"):
+                raise
+            self.log_warning(f"写入安卓网页云游戏串流默认配置失败（可忽略）：{exc}")
 
     def change_auto_battle(self, status: bool, *, respect_pause: bool = True) -> None:
         """同步游戏内自动战斗与二倍速开关到云游戏网页 localStorage。"""
@@ -722,6 +779,8 @@ class AndroidWebCloudController(GameControllerBase):
 
     def _wait_initial_probe(self, *, respect_pause: bool = True, allow_network_reconnect: bool = False) -> dict:
         active_start = self._active_now()
+        hydrate_wait = min(max(0.0, float(self._login_hydrate_wait_s)), float(self._entry_ready_timeout_s))
+        lobby_unhydrated_since: float | None = None
         while True:
             self._checkpoint(respect_pause=respect_pause)
             self._check_mobile_data_allowed()
@@ -729,9 +788,17 @@ class AndroidWebCloudController(GameControllerBase):
             disc = self._inspect_probe_dialogs(probe, allow_network_reconnect=allow_network_reconnect)
             if disc is not None:
                 return probe
-            if probe.get("entryState") is not None or probe.get("loggedIn") is True:
+            entry_state = probe.get("entryState")
+            logged_in = probe.get("loggedIn") is True
+            if logged_in or (entry_state is not None and entry_state != "lobby"):
                 return probe
-            if self._active_now() - active_start >= self._entry_ready_timeout_s:
+            now = self._active_now()
+            if entry_state == "lobby":
+                if lobby_unhydrated_since is None:
+                    lobby_unhydrated_since = now
+                if (now - lobby_unhydrated_since) >= hydrate_wait:
+                    return probe
+            if (now - active_start) >= self._entry_ready_timeout_s:
                 raise WebCloudError("webview_page_not_ready", "官方云游戏页面大厅标志长时间未加载")
             self._sleep(self._poll_interval_s, respect_pause=respect_pause)
 
@@ -791,15 +858,28 @@ class AndroidWebCloudController(GameControllerBase):
             return max(channel[1] for channel in extrema) <= 8
         return extrema[1] <= 8
 
+    def dismiss_overlays(self, *, respect_pause: bool = True, max_rounds: int = 5) -> int:
+        """清理页面上的非关键引导/协议覆盖层（如画质/全屏三步引导、用户协议弹窗），返回累计关闭数。"""
+        total = 0
+        for round_idx in range(max(1, int(max_rounds))):
+            try:
+                res = self._eval_bridge("window.m7cloud.dismissOverlays()", timeout_ms=3_000, respect_pause=respect_pause)
+            except WebCloudError as exc:
+                if exc.code in ("webview_render_gone", "webview_disconnected"):
+                    raise
+                self.log_debug(f"清理网页覆盖层跳过：{exc}")
+                return total
+            dismissed = int(res.get("dismissed", 0) or 0) if isinstance(res, dict) else 0
+            if dismissed <= 0:
+                return total
+            total += dismissed
+            self.log_debug(f"已关闭网页覆盖层（第 {round_idx + 1} 轮）：{res.get('actions')}")
+            if round_idx + 1 < max_rounds:
+                self._sleep(min(0.35, self._poll_interval_s), respect_pause=respect_pause)
+        return total
+
     def _dismiss_overlays_safely(self, *, respect_pause: bool = True) -> None:
-        try:
-            res = self._eval_bridge("window.m7cloud.dismissOverlays()", timeout_ms=3_000, respect_pause=respect_pause)
-            if isinstance(res, dict) and res.get("dismissed"):
-                self.log_debug(f"已关闭网页覆盖层：{res.get('actions')}")
-        except WebCloudError as exc:
-            if exc.code in ("webview_render_gone", "webview_disconnected"):
-                raise
-            self.log_debug(f"清理网页覆盖层跳过：{exc}")
+        self.dismiss_overlays(respect_pause=respect_pause, max_rounds=5)
 
     def _wait_for_first_frame(
         self,

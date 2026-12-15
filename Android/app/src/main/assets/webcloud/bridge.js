@@ -49,6 +49,7 @@
       userAidFallback: '.wel-card__aid',
       guideCloseBtn: 'div.guide-close-btn__x',
       overlayGuideClose: 'div.guide-close-btn__x, .guide-close-btn',
+      settingGuideStepBtn: '.game-menu-setting-guide__step-btn',
       loginIframe: '#mihoyo-login-platform-iframe',
       queueSelectDialog: "[aria-labelledby*='请选择排队队列']",
       queueChoiceItem: '.coin-prior-choose-item-include-info',
@@ -115,6 +116,11 @@
         '服务器连接中断',
         '重新连接'
       ],
+      disconnectRenderFailed: [
+        '尝试开启兼容模式',
+        '切换至兼容模式',
+        '切换其他浏览器或下载'
+      ],
       browserUnsupported: [
         '当前浏览器无法运行',
         '当前浏览器不支持',
@@ -128,7 +134,17 @@
         '知道了',
         '跳过引导',
         '下次再说',
-        '暂不保存'
+        '暂不保存',
+        '下一步'
+      ],
+      agreementDialogs: [
+        '用户协议',
+        '隐私政策',
+        '免责声明'
+      ],
+      agreementAcceptButtons: [
+        '接受',
+        '同意'
       ]
     }
   };
@@ -793,6 +809,8 @@
       disconnected = 'kicked_idle';
     } else if (containsAny(combined, K.disconnectSessionEnded)) {
       disconnected = 'session_ended';
+    } else if (containsAny(combined, K.disconnectRenderFailed)) {
+      disconnected = 'render_failed';
     } else if (containsAny(combined, K.disconnectNetwork)) {
       disconnected = 'network';
     }
@@ -800,7 +818,9 @@
     if (!disconnected) {
       client = getStore(OFFICIAL_ADAPTER.stores.client);
       playerMounted = hasVisible(S.gamePlayer) || Boolean(client && client.isStart);
-      if (
+      if (playerMounted && client && client.isRenderFailHandled === true) {
+        disconnected = 'render_failed';
+      } else if (
         playerMounted &&
         client &&
         client.isConnect === false &&
@@ -811,12 +831,20 @@
       }
     }
 
+    var hasAgreement = false;
+    for (i = 0; i < visibleDialogs.length; i += 1) {
+      if (containsAny(texts[i], K.agreementDialogs)) {
+        hasAgreement = true;
+        break;
+      }
+    }
+
     return {
       insufficientTime: containsAny(combined, K.insufficientTime),
       paidTimeConfirm: containsAny(combined, K.paidTimeConfirm),
       disconnected: disconnected,
       browserUnsupported: containsAny(combined, K.browserUnsupported),
-      hasGuideClose: hasVisible(S.guideCloseBtn)
+      hasGuideClose: hasVisible(S.guideCloseBtn) || hasVisible(S.settingGuideStepBtn) || hasAgreement
     };
   }
 
@@ -1636,7 +1664,8 @@
         var K = OFFICIAL_ADAPTER.dialogKeywords;
         var actions = [];
         var guideButtons = queryAll(S.overlayGuideClose);
-        var dialogs, i, btn, dlg, txt, isProtected;
+        var stepGuideButtons = queryAll(S.settingGuideStepBtn);
+        var dialogs, i, btn, dlg, txt, btnTxt, isProtected;
 
         for (i = 0; i < guideButtons.length; i += 1) {
           btn = guideButtons[i];
@@ -1648,6 +1677,19 @@
           }
           btn.click();
           actions.push('guide_close');
+        }
+
+        for (i = 0; i < stepGuideButtons.length; i += 1) {
+          btn = stepGuideButtons[i];
+          if (!isVisible(btn) || typeof btn.click !== 'function') {
+            continue;
+          }
+          btnTxt = String(elementText(btn)).replace(/\s+/g, '').trim();
+          if (btnTxt && !containsAny(btnTxt, K.safeOverlayDismissButtons)) {
+            continue;
+          }
+          btn.click();
+          actions.push('setting_guide_step');
         }
 
         dialogs = collectVisibleDialogs();
@@ -1669,10 +1711,20 @@
             containsAny(txt, K.disconnectDuplicateLogin) ||
             containsAny(txt, K.disconnectKickedIdle) ||
             containsAny(txt, K.disconnectSessionEnded) ||
+            containsAny(txt, K.disconnectRenderFailed) ||
             containsAny(txt, K.disconnectNetwork) ||
             containsAny(txt, K.browserUnsupported);
           if (isProtected) {
             continue;
+          }
+          btn = null;
+          if (containsAny(txt, K.agreementDialogs)) {
+            btn = findButtonByText(dlg, K.agreementAcceptButtons, null);
+            if (btn && typeof btn.click === 'function') {
+              btn.click();
+              actions.push('agreement_accept');
+              continue;
+            }
           }
           btn = findButtonByText(dlg, K.safeOverlayDismissButtons, null);
           if (btn && typeof btn.click === 'function') {

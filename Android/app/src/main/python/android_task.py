@@ -609,6 +609,163 @@ def _run_webcloud_routine(cfg, *, on_summary, on_step):
     return result
 
 
+_WEBCLOUD_BOOT_CANDIDATES = frozenset({"main", "menu", "monthly_card", "click_enter", "start_game"})
+_WEBCLOUD_NON_READY_SCREENS = frozenset({"click_enter", "start_game", "enter_cloud_game", "monthly_card"})
+_WEBCLOUD_STARTUP_POPUPS = (
+    ("./assets/images/screen/click_enter.png", 0.9, "点击进入", 3.0),
+    ("./assets/images/screen/start_game.png", 0.9, "开始游戏", 2.5),
+    ("./assets/images/screen/agree_update.png", 0.9, "同意协议更新", 1.5),
+    ("./assets/images/screen/cloud/accept.png", 0.9, "免责声明接受", 1.5),
+    ("./assets/images/screen/cloud/next_time.png", 0.9, "添加到桌面下次再说", 1.5),
+    ("./assets/images/screen/cloud/close.png", 0.9, "关闭网页保存提示", 1.5),
+)
+
+
+def _sleep_webcloud_startup(seconds, bridge):
+    from utils.pause import RunStopRequested, pause_ctl
+
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        pause_ctl.checkpoint()
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(0.1, left))
+
+
+def _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log, *, timeout_seconds=None, poll_interval=1.0):
+    """在云游戏串流首帧后，自动点击标题页进入游戏并等待进入游戏内可操作界面。"""
+    from module.game.cloud_errors import WebCloudError
+    from utils.pause import RunStopRequested, pause_ctl
+
+    timeout = float(timeout_seconds) if timeout_seconds is not None else float(getattr(cfg, "start_game_timeout", 10) or 10) * 60.0
+    timeout = max(5.0, timeout)
+
+    def active_now():
+        return time.monotonic() - pause_ctl.paused_seconds
+
+    start_at = active_now()
+    clicked_enter_at = None
+    last_overlay_check_at = -1e9
+    last_ocr_check_at = -1e9
+    last_esc_at = -1e9
+    check_interruptions = getattr(controller, "check_cloud_game_interruptions", None)
+    dismiss_overlays = getattr(controller, "dismiss_overlays", None)
+
+    while True:
+        pause_ctl.checkpoint()
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        if callable(check_interruptions):
+            check_interruptions()
+        now = active_now()
+        if callable(dismiss_overlays) and (now - start_at) <= 45.0 and (now - last_overlay_check_at) >= 2.5:
+            last_overlay_check_at = now
+            dismiss_overlays(respect_pause=True, max_rounds=4)
+
+        auto.take_screenshot()
+
+        if screen.get_current_screen(
+            autotry=False,
+            max_retries=1,
+            take_screenshot=False,
+            allow_text_fallback=False,
+            candidate_screens=_WEBCLOUD_BOOT_CANDIDATES,
+        ):
+            cur = getattr(screen, "current_screen", None)
+            if cur not in _WEBCLOUD_NON_READY_SCREENS:
+                log.info(f"游戏已进入可操作界面：{cur}")
+                return True
+            if cur == "monthly_card":
+                auto.click_element("./assets/images/screen/monthly_card.png", "image", 0.88, take_screenshot=False)
+                log.info("检测到月卡界面，已点击领取")
+                _sleep_webcloud_startup(2.0, bridge)
+                continue
+            if cur == "click_enter":
+                if auto.click_element("./assets/images/screen/click_enter.png", "image", 0.9, take_screenshot=False):
+                    clicked_enter_at = active_now()
+                    log.info("检测到「点击进入」，已点击进入游戏")
+                    _sleep_webcloud_startup(3.0, bridge)
+                    continue
+            if cur == "start_game":
+                if auto.click_element("./assets/images/screen/start_game.png", "image", 0.9, take_screenshot=False):
+                    log.info("检测到「开始游戏」，已点击")
+                    _sleep_webcloud_startup(2.5, bridge)
+                    continue
+
+        acted = False
+        for img_path, threshold, label, wait_s in _WEBCLOUD_STARTUP_POPUPS:
+            if auto.click_element(img_path, "image", threshold, take_screenshot=False):
+                if label == "点击进入":
+                    clicked_enter_at = active_now()
+                log.info(f"启动阶段检测到「{label}」，已点击")
+                _sleep_webcloud_startup(wait_s, bridge)
+                acted = True
+                break
+        if acted:
+            continue
+
+        if auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9, take_screenshot=False):
+            log.info("启动阶段检测到确认弹窗，已点击确认")
+            _sleep_webcloud_startup(2.0, bridge)
+            continue
+
+        now = active_now()
+        if clicked_enter_at is not None or (now - start_at) >= 90.0:
+            if screen.get_current_screen(
+                autotry=False,
+                max_retries=1,
+                take_screenshot=False,
+                allow_text_fallback=False,
+            ):
+                cur = getattr(screen, "current_screen", None)
+                if cur not in _WEBCLOUD_NON_READY_SCREENS:
+                    log.info(f"游戏已进入可操作界面：{cur}")
+                    return True
+            if (now - last_ocr_check_at) >= 12.0:
+                last_ocr_check_at = now
+                if hasattr(screen, "dismiss_story_recap") and screen.dismiss_story_recap(take_screenshot=False):
+                    _sleep_webcloud_startup(2.0, bridge)
+                    continue
+            if clicked_enter_at is not None and (now - clicked_enter_at) >= 20.0 and (now - last_esc_at) >= 8.0:
+                last_esc_at = now
+                auto.press_key("esc")
+                log.debug("启动进入游戏后尚未识别到主界面，发送 Esc 尝试关闭弹窗")
+                _sleep_webcloud_startup(2.0, bridge)
+                continue
+
+        if (now - start_at) >= timeout:
+            raise WebCloudError("webview_page_not_ready", "等待进入游戏主界面超时")
+        _sleep_webcloud_startup(poll_interval, bridge)
+
+
+def _log_webcloud_vision_stats(log, ocr, auto, controller, run_started_at):
+    """输出本轮手机端视觉识别与取帧耗时统计，便于 T4/T8 性能记录。"""
+    parts = []
+    if run_started_at is not None:
+        parts.append(f"总耗时 {max(0.0, time.monotonic() - run_started_at):.1f} 秒")
+    if ocr is not None:
+        ocr_count = int(getattr(ocr, "ocr_count", 0) or 0)
+        ocr_time = float(getattr(ocr, "ocr_time", 0.0) or 0.0)
+        parts.append(f"OCR {ocr_count} 次共 {ocr_time:.2f} 秒")
+    if auto is not None:
+        tm_count = int(getattr(auto, "template_match_count", 0) or 0)
+        tm_time = float(getattr(auto, "template_match_time", 0.0) or 0.0)
+        parts.append(f"模板匹配 {tm_count} 次共 {tm_time:.2f} 秒")
+    get_frame_stats = getattr(controller, "get_frame_stats", None)
+    if callable(get_frame_stats):
+        stats = get_frame_stats() or {}
+        f_count = int(stats.get("count", 0) or 0)
+        f_total = float(stats.get("total_s", 0.0) or 0.0)
+        p50 = float(stats.get("p50_ms", 0.0) or 0.0)
+        p95 = float(stats.get("p95_ms", 0.0) or 0.0)
+        parts.append(f"取帧 {f_count} 次共 {f_total:.2f} 秒（P50={p50:.1f}ms，P95={p95:.1f}ms）")
+    if parts:
+        log.info("本轮识别与取帧统计：" + "；".join(parts))
+
+
 def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host=None):
     """网页版 WebView 云游戏（pc_1080）任务入口。"""
     from module.config import cfg
@@ -626,8 +783,9 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
     log.logger.setLevel(min(effective_level, logging.DEBUG))
     for logger in loggers:
         logger.addHandler(handler)
-    controller = ocr = restore_capture = None
+    controller = ocr = auto = restore_capture = None
     configured = ocr_ready = False
+    run_started_at = time.monotonic()
 
     def report_progress():
         try:
@@ -704,6 +862,11 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
         # 复用进程或跨模式切换后刷新输入与 1080p 界面图，冷启动则复用刚刚绑定的控制器。
         if automation_loaded or auto.connection != ("cloud", "pc_1080"):
             auto.reload_connection()
+        if hasattr(auto, "reset_match_stats"):
+            auto.reset_match_stats()
+        if ocr is not None:
+            ocr.ocr_time = 0.0
+            ocr.ocr_count = 0
         screen.reload_profile()
 
         started = time.monotonic()
@@ -723,8 +886,11 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                 raise RuntimeError("进入网页云游戏失败")
         if bridge.isCancelled():
             raise RunStopRequested()
+        _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log)
+        if bridge.isCancelled():
+            raise RunStopRequested()
         elapsed = time.monotonic() - started
-        log.info(f"网页云游戏画面就绪，用时 {elapsed:.1f} 秒")
+        log.info(f"网页云游戏进入游戏就绪，用时 {elapsed:.1f} 秒")
         bridge.gameReady(round(elapsed * 1000))
 
         summary = None
@@ -829,6 +995,7 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                         pc=True,
                         passport_rect=final_passport_rect,
                     )
+                _log_webcloud_vision_stats(log, ocr if ocr_ready else None, auto, controller, run_started_at)
                 if ocr is not None:
                     ocr.exit_ocr()
             finally:

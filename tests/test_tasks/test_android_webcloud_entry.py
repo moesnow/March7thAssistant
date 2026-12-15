@@ -182,6 +182,12 @@ def webcloud_env(monkeypatch, tmp_path):
     monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", Mock(return_value=[]))
     monkeypatch.setattr(module.screen.screen, "reload_profile", Mock())
 
+    def _default_get_current_screen(*args, **kwargs):
+        module.screen.screen.current_screen = "main"
+        return True
+
+    monkeypatch.setattr(module.screen.screen, "get_current_screen", _default_get_current_screen)
+
     def install(controller):
         def get_controller(backend=None):
             return controller
@@ -716,3 +722,65 @@ def test_pc_daily_and_power_on_summary_plumbing(webcloud_env, monkeypatch):
     power_summaries = []
     assert Power.run(skip_weekly_cleanup=True, support=SupportDemand(), on_summary=power_summaries.append) is True
     assert power_summaries == ["已完成 2 次挑战，剩余开拓力 60/300"]
+
+
+def test_wait_for_webcloud_game_ready_clicks_title_and_monthly_card(entry, webcloud_env, monkeypatch):
+    controller = webcloud_env(FakeWebCloudController())
+    bridge = Bridge()
+    states = iter([
+        (False, None),           # logo / loading
+        (True, "click_enter"),   # title screen
+        (True, "monthly_card"),  # monthly card popup
+        (True, "main"),          # in-game ready
+    ])
+    clicked = []
+
+    def fake_get_current_screen(*args, **kwargs):
+        matched, name = next(states, (True, "main"))
+        module.screen.screen.current_screen = name
+        return matched
+
+    def fake_click_element(target, *args, **kwargs):
+        clicked.append(target)
+        return target in (
+            "./assets/images/screen/click_enter.png",
+            "./assets/images/screen/monthly_card.png",
+        )
+
+    monkeypatch.setattr(module.screen.screen, "get_current_screen", fake_get_current_screen)
+    monkeypatch.setattr(module.automation.auto, "take_screenshot", Mock(return_value=(controller.frame, (0, 0, 1920, 1080), 1.0)))
+    monkeypatch.setattr(module.automation.auto, "click_element", fake_click_element)
+    monkeypatch.setattr(entry, "_sleep_webcloud_startup", lambda s, b: None)
+
+    assert entry._wait_for_webcloud_game_ready(
+        controller, module.screen.screen, module.automation.auto, bridge, cfg, log,
+        timeout_seconds=10.0, poll_interval=0.0,
+    ) is True
+    assert "./assets/images/screen/click_enter.png" in clicked
+    assert "./assets/images/screen/monthly_card.png" in clicked
+
+
+def test_webcloud_logs_vision_and_frame_stats(entry, webcloud_env, monkeypatch):
+    controller = webcloud_env(FakeWebCloudController())
+    controller.get_frame_stats = lambda: {"count": 12, "total_s": 1.56, "p50_ms": 122.4, "p95_ms": 141.8}
+
+    def fake_daily(*, full_run=False, on_summary=None):
+        module.ocr.ocr.ocr_count = 7
+        module.ocr.ocr.ocr_time = 2.34
+        module.automation.auto._record_template_match(0.45)
+        module.automation.auto._record_template_match(0.55)
+        return True
+
+    monkeypatch.setattr(Daily, "run", staticmethod(fake_daily))
+    bridge = Bridge()
+    result = entry.run(
+        str(ROOT), "tok", 34, "14", "Pixel", False, "DAILY",
+        make_payload(entry, daily_enable=True), False, True, "zh_CN", bridge,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+    assert result == "success"
+    stats_logs = [call[2] for call in bridge.calls if call[0] == "log" and call[1] == "INFO" and "本轮识别与取帧统计" in call[2]]
+    assert len(stats_logs) == 1
+    assert "OCR 7 次共 2.34 秒" in stats_logs[0]
+    assert "模板匹配 2 次共 1.00 秒" in stats_logs[0]
+    assert "取帧 12 次共 1.56 秒（P50=122.4ms，P95=141.8ms）" in stats_logs[0]

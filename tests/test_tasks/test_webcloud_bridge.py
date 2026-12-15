@@ -1567,3 +1567,103 @@ def test_capture_frame_rgba_arraybuffer_jpeg_and_error_paths():
     assert err_no_ab_msg["ok"] is False
     assert err_no_ab_msg["errorCode"] == "webview_frame_failed"
     assert err_no_ab_msg["detail"] == "array_buffer_unsupported"
+
+
+def test_dismiss_overlays_handles_setting_guide_steps_and_user_agreement():
+    out = _run_node_scenario(
+        config={
+            "elements": [
+                {
+                    "tagName": "DIV",
+                    "className": "game-player",
+                    "children": [
+                        {
+                            "tagName": "DIV",
+                            "className": "game-menu-setting-guide",
+                            "children": [
+                                {
+                                    "tagName": "DIV",
+                                    "id": "step1-btn",
+                                    "className": "game-menu-setting-guide__step-btn",
+                                    "text": "下一步（1/3）",
+                                    "visible": False,
+                                },
+                                {
+                                    "tagName": "DIV",
+                                    "id": "step2-btn",
+                                    "className": "game-menu-setting-guide__step-btn",
+                                    "text": "下一步（2/3）",
+                                    "visible": True,
+                                },
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog",
+                    "text": "用户协议和隐私政策提示",
+                    "children": [
+                        {"tagName": "BUTTON", "id": "agree-cancel", "className": "van-button van-dialog__cancel", "text": "拒绝"},
+                        {"tagName": "BUTTON", "id": "agree-confirm", "className": "van-button van-dialog__confirm", "text": "接受"},
+                    ],
+                },
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog",
+                    "text": "是否使用星云币时长进入游戏？",
+                    "children": [
+                        {"tagName": "BUTTON", "id": "paid-confirm", "className": "van-button van-dialog__confirm", "text": "接受"},
+                    ],
+                },
+            ]
+        },
+        steps=[
+            {"op": "call", "method": "probe"},
+            {"op": "call", "method": "dismissOverlays"},
+        ],
+    )
+    probe, dismissed = out["results"]
+    assert probe["dialogs"]["hasGuideClose"] is True
+    assert dismissed["ok"] is True
+    assert dismissed["dismissed"] == 2
+    assert "setting_guide_step" in dismissed["actions"]
+    assert "agreement_accept" in dismissed["actions"]
+    # 受保护的付费时长确认弹窗与隐藏步骤绝不会被误点
+    assert out["state"]["clicks"] == ["step2-btn", "agree-confirm"]
+
+
+def test_probe_detects_render_failed_compatible_mode_dialog_and_pinia_flag():
+    dlg_out = _run_node_scenario(
+        config={
+            "elements": [
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog clg-dialog",
+                    "text": "提示 加载失败，开拓者可以尝试开启兼容模式后重新启动游戏 立即切换",
+                    "children": [
+                        {"tagName": "BUTTON", "id": "switch-compat", "className": "van-dialog__confirm", "text": "立即切换"},
+                    ],
+                }
+            ]
+        },
+        steps=[
+            {"op": "call", "method": "probe"},
+            {"op": "call", "method": "dismissOverlays"},
+        ],
+    )
+    probe, dismissed = dlg_out["results"]
+    assert probe["dialogs"]["disconnected"] == "render_failed"
+    assert dismissed["dismissed"] == 0
+    assert dlg_out["state"]["clicks"] == []
+
+    flag_out = _run_node_scenario(
+        config={
+            "elements": [{"tagName": "DIV", "className": "game-player"}],
+            "piniaStores": {
+                "client": {"isConnect": True, "isStart": True, "isRenderFailHandled": True},
+            },
+        },
+        steps=[{"op": "call", "method": "probe"}],
+    )
+    assert flag_out["results"][0]["dialogs"]["disconnected"] == "render_failed"
