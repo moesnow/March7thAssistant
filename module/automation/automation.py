@@ -87,12 +87,22 @@ class Automation(metaclass=SingletonMeta):
 
     def reset_match_stats(self):
         """重置模板匹配耗时与次数统计。"""
-        with self._stats_lock:
+        lock = getattr(self, "_stats_lock", None)
+        if lock is None:
+            self.template_match_time = 0.0
+            self.template_match_count = 0
+            return
+        with lock:
             self.template_match_time = 0.0
             self.template_match_count = 0
 
     def _record_template_match(self, elapsed: float):
-        with self._stats_lock:
+        lock = getattr(self, "_stats_lock", None)
+        if lock is None:
+            self.template_match_time = getattr(self, "template_match_time", 0.0) + max(0.0, elapsed)
+            self.template_match_count = getattr(self, "template_match_count", 0) + 1
+            return
+        with lock:
             self.template_match_time += max(0.0, elapsed)
             self.template_match_count += 1
 
