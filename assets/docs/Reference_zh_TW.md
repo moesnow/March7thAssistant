@@ -457,15 +457,15 @@ Telegram、Matrix、SMTP、OneBot、企業微信、飛書、KOOK、Webhook 等�
 ### 更新
 
 - **Windows**：出現新版本彈窗後，點選下載即可。也可以在「設定 → 關於」點「檢查更新」，或者手動雙擊 `March7th Updater.exe`。手動更新時，請下載名稱類似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包，解壓後把全部檔案覆蓋到舊版本目錄即可。
-- **macOS**：支援新版本提醒與更新日誌檢視，但暫不提供應用內自動更新。收到更新提醒後，可在彈窗中前往官網或 GitHub Releases 手動下載新版 `March7thAssistant_full_macos_arm64.dmg`，關閉小助手後將新版「三月七小助手」（磁碟檔名 `March7th Assistant.app`）拖入「應用程式」選擇「替換」即可完成升級，不會丟失使用者資料；若覆蓋後首次開啟再次遇到系統安全攔截，按 [使用教程](/assets/docs/Tutorial.md#macos) 重新清除單應用隔離標記即可。
+- **macOS 安裝版（`.app`）**：支援應用內自動更新（GitHub 開源渠道與 Mirror 醬高速渠道）。出現新版本彈窗後直接點選「立即更新」即可自動下載、校驗完整性、替換應用包並重啟新版本（如目錄需要系統許可權會按提示彈出管理員授權框），不會丟失使用者資料，自動更新後也無需再次清除隔離標記；也可以在終端執行 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a" app_update` 觸發更新。如需手動更新，可在 GitHub Releases 下載新版 `March7thAssistant_full_macos_arm64.dmg`，關閉小助手後將新版拖入「應用程式」選擇「替換」即可（手動下載的 DMG 若再次觸發系統安全攔截，按 [使用教程](/assets/docs/Tutorial.md#macos) 重新清除單應用隔離標記）。從原始碼執行時僅檢查版本並跳轉發布頁。
 
 本分類的設定：
 
-- 「更新源」：Windows 支援海外源（GitHub）或 Mirror 醬；macOS 僅通過 GitHub 檢查更新並引導手動下載。
+- 「更新源」：Windows 與 macOS 安裝版均支援海外源（GitHub）或 Mirror 醬；原始碼執行或 Linux 僅通過 GitHub 檢查更新並引導手動下載。
 - 「啟動時檢測更新」。
-- 「更新時下載完整包」（僅 Windows）：更新會包含依賴元件，建議保持開啟。關閉後需要自己手動更新依賴元件，可能出現意外錯誤。
+- 「更新時下載完整包」（僅 Windows）：更新會包含依賴元件，建議保持開啟。關閉後需要自己手動更新依賴元件，可能出現意外錯誤。macOS 安裝版始終以完整 `.dmg` 原子替換升級。
 - 「下載代理」：留空時使用系統代理。
-- 「GitHub Token」「Mirror 醬 CDK」（Mirror 醬 CDK 僅 Windows）：選填。
+- 「GitHub Token」「Mirror 醬 CDK」（Mirror 醬 CDK 支援 Windows 與 macOS 安裝版）：選填。
 
 ### 資料與備份
 

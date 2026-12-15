@@ -181,8 +181,8 @@ Windows 安装目录里有 `March7th Launcher.exe`（图形界面）、`March7th
 
 - 更新小助手：
   - **Windows**：运行 `.\m7a.exe app_update` 或在图形界面检查更新；不要用完整包直接覆盖未备份的旧目录。
-  - **macOS**：暂不支持 `app_update` 应用内自动更新；收到新版本提醒后，前往对应 GitHub Releases 下载兼容的 `March7thAssistant_full_macos_arm64.dmg`，关闭小助手后拖入「应用程序」替换原 `.app` 即可（用户数据单独保存在 `~/Library/Application Support/March7thAssistant/userdata`，覆盖升级不会丢失）。
+  - **macOS 安装版（`.app`）**：支持应用内自动更新（GitHub / Mirror 酱双渠道）及命令行 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a" app_update`（若安装目录需要管理员权限，请在图形界面内更新以弹出系统授权框）；也可手动下载兼容的 `March7thAssistant_full_macos_arm64.dmg`，关闭小助手后拖入「应用程序」替换原 `.app`（用户数据单独保存在 `~/Library/Application Support/March7thAssistant/userdata`，升级不会丢失）。源码运行暂不支持 `app_update`。
 - 这份说明复制到技能目录后，小助手启动时会自动更新副本，不需要你处理。`--status` 的 `agent_skill_copies` 列出各副本的状态：`updated` 表示刚更新过，重新读一遍再继续；`modified` 表示副本被改过，不会自动覆盖，由用户决定是否换成随包版本。
 - 这里写的与 `--help` 或实际行为不符时，以 `--status` 的 `agent_skill` 指向的随包说明为准。
 - 打开图形界面：Windows 运行 `March7th Launcher.exe`（会弹 UAC）；macOS 运行 `open -a "March7th Assistant"` 或直接从「应用程序」打开「三月七小助手」。
-- Mirror酱 是可选的付费下载加速（支持项目维护，仅支持 Windows 自动更新），只在 GitHub 下载困难时提及，不要索要或代填 CDK。
+- Mirror酱 是可选的付费下载加速（支持项目维护，支持 Windows 与 macOS 安装版自动更新），只在 GitHub 下载困难时提及，不要索要或代填 CDK。
