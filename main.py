@@ -22,6 +22,42 @@ configure_dpi_awareness()
 from utils.runs import AFTER_FINISH_CHOICES
 
 
+def _run_ocr_self_check(image_path: str) -> dict:
+    """在当前进程内执行 OpenCC 与双引擎 OCR 自检，并返回结构化结果。"""
+    from PIL import Image
+    from opencc import OpenCC
+    from module.logger import log
+    from module.ocr.ocr import OCR
+
+    converted = OpenCC("t2s").convert("崩壞：星穹鐵道")
+    if converted != "崩坏：星穹铁道":
+        raise RuntimeError(f"OpenCC 自检异常：{converted!r}")
+
+    with Image.open(image_path) as img:
+        sample_img = img.convert("RGB")
+
+    engines = []
+    for label, force_cpu, force_onnx in (
+        ("default", False, False),
+        ("onnx_cpu", True, True),
+    ):
+        checker = OCR(logger=log)
+        try:
+            checker.instance_ocr(force_cpu=force_cpu, force_onnx=force_onnx)
+            result = checker.recognize_multi_lines(sample_img) or []
+            text = "".join(item[1][0] for item in result if item and len(item) >= 2 and item[1])
+            engines.append({
+                "label": label,
+                "resolved_mode": checker._resolved_mode,
+                "using_openvino": bool(checker._using_openvino),
+                "text": text,
+            })
+        finally:
+            checker.exit_ocr()
+
+    return {"opencc": converted, "engines": engines}
+
+
 def parse_args():
     """解析命令行参数"""
     def _cli_example_command():
@@ -198,38 +234,7 @@ def parse_args():
     # 内部自检：在当前进程内验证 OCR（OpenVINO + ONNX Runtime）与 OpenCC 初始化和离线推理
     if args.self_check_ocr:
         import json
-        from PIL import Image
-        from opencc import OpenCC
-        from module.logger import log
-        from module.ocr.ocr import OCR
-
-        converted = OpenCC("t2s").convert("崩壞：星穹鐵道")
-        if converted != "崩坏：星穹铁道":
-            raise RuntimeError(f"OpenCC 自检异常：{converted!r}")
-
-        with Image.open(args.self_check_ocr) as img:
-            sample_img = img.convert("RGB")
-
-        engines = []
-        for label, force_cpu, force_onnx in (
-            ("default", False, False),
-            ("onnx_cpu", True, True),
-        ):
-            checker = OCR(logger=log)
-            try:
-                checker.instance_ocr(force_cpu=force_cpu, force_onnx=force_onnx)
-                result = checker.recognize_multi_lines(sample_img) or []
-                text = "".join(item[1][0] for item in result if item and len(item) >= 2 and item[1])
-                engines.append({
-                    "label": label,
-                    "resolved_mode": checker._resolved_mode,
-                    "using_openvino": bool(checker._using_openvino),
-                    "text": text,
-                })
-            finally:
-                checker.exit_ocr()
-
-        print(json.dumps({"opencc": converted, "engines": engines}, ensure_ascii=True))
+        print(json.dumps(_run_ocr_self_check(args.self_check_ocr), ensure_ascii=True))
         sys.exit(0)
 
     # 处理 --list 参数

@@ -842,3 +842,143 @@ def test_macos_dock_icon_padding_and_bundle_reset(monkeypatch, tmp_path):
     monkeypatch.setattr(window_icon, "_build_macos_dock_nsimage", lambda path: sentinel)
     window_icon._sync_macos_dock_icon("./assets/logo/evernight/icon.ico")
     assert calls == [None, sentinel]
+
+
+# ---------- 8. 冻结版 OCR 自检引擎与状态一致性校验 ----------
+
+def _load_main_run_ocr_self_check():
+    """从 main.py AST 抽取 _run_ocr_self_check，避免触发模块顶层工作目录切换。"""
+    source = (REPO / "main.py").read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(REPO / "main.py"))
+    fn_node = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_run_ocr_self_check"
+    )
+    mod = ast.Module(body=[fn_node], type_ignores=[])
+    namespace: dict = {}
+    exec(compile(mod, str(REPO / "main.py"), "exec"), namespace)
+    return namespace["_run_ocr_self_check"]
+
+
+def test_ocr_self_check_rejects_openvino_init_failure_fallback_to_onnx(monkeypatch, tmp_path):
+    """OpenVINO 初始化抛错并自动回退 ONNX 成功时，验收必须识别模式/标志不一致并失败。"""
+    import importlib.util
+    from types import SimpleNamespace
+    from PIL import Image
+    from module.ocr.ocr import OCR
+
+    run_ocr_self_check = _load_main_run_ocr_self_check()
+    sample_png = tmp_path / "ocr_sample.png"
+    Image.new("RGB", (120, 40), "white").save(sample_png, format="PNG")
+
+    class FakeEngineType:
+        OPENVINO = "openvino"
+        ONNXRUNTIME = "onnxruntime"
+
+    class FakeLangDet:
+        CH = "ch"
+
+    class FakeModelType:
+        MOBILE = "mobile"
+
+    class FakeOCRVersion:
+        PPOCRV4 = "PP-OCRv4"
+
+    class FakeOCRResult:
+        def to_json(self):
+            return [{"box": [[0, 0], [80, 0], [80, 20], [0, 20]], "txt": "三月七小助手 星穹铁道", "score": 0.99}]
+
+    fail_openvino = {"value": True}
+    init_rec_engines: list[str] = []
+
+    class FakeRapidOCR:
+        def __init__(self, params=None):
+            rec_engine = (params or {}).get("Rec.engine_type")
+            init_rec_engines.append(rec_engine)
+            if fail_openvino["value"] and rec_engine == FakeEngineType.OPENVINO:
+                raise RuntimeError("simulated OpenVINO init failure")
+
+        def __call__(self, img):
+            return FakeOCRResult()
+
+    fake_rapidocr = SimpleNamespace(
+        EngineType=FakeEngineType,
+        LangDet=FakeLangDet,
+        ModelType=FakeModelType,
+        OCRVersion=FakeOCRVersion,
+        RapidOCR=FakeRapidOCR,
+    )
+    monkeypatch.setitem(sys.modules, "rapidocr", fake_rapidocr)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    real_find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, package=None: (
+            object() if name in ("onnxruntime", "openvino") else real_find_spec(name, package)
+        ),
+    )
+    monkeypatch.setattr(OCR, "_check_windows_version", lambda self: False)
+    monkeypatch.setattr(OCR, "_can_use_openvino_fallback", lambda self: (True, ""))
+    monkeypatch.setattr(OCR, "_normalize_machine", lambda self: "arm64")
+    monkeypatch.setattr(OCR, "_get_selected_mode", lambda self: "auto")
+    monkeypatch.setattr(OCR, "_disable_openvino_telemetry", lambda self: None)
+    monkeypatch.setattr(OCR, "_disable_openvino_runtime_cache", lambda self: None)
+    monkeypatch.setattr(OCR, "_disable_kleidiai_for_rapidocr", lambda self: None)
+    monkeypatch.setattr(OCR, "_maybe_fallback_openvino_due_to_memory", lambda self: None)
+
+    # 场景 1：OpenVINO 初始化抛错、自动回退 ONNX 成功 -> resolved_mode='onnx_cpu' 但 _using_openvino=True
+    payload_fallback = run_ocr_self_check(str(sample_png))
+    by_label = {entry["label"]: entry for entry in payload_fallback["engines"]}
+    assert init_rec_engines == [FakeEngineType.OPENVINO, FakeEngineType.ONNXRUNTIME, FakeEngineType.ONNXRUNTIME]
+    assert by_label["default"]["resolved_mode"] == "onnx_cpu"
+    assert by_label["default"]["using_openvino"] is True
+    assert by_label["onnx_cpu"]["resolved_mode"] == "onnx_cpu"
+    assert by_label["onnx_cpu"]["using_openvino"] is False
+
+    with pytest.raises(RuntimeError, match="状态不一致"):
+        verify_macos_bundle.validate_ocr_self_check_payload(payload_fallback)
+
+    # 场景 2：OpenVINO 与强制 ONNX 均真正初始化并识别成功 -> 校验通过
+    init_rec_engines.clear()
+    fail_openvino["value"] = False
+    payload_ok = run_ocr_self_check(str(sample_png))
+    validated = verify_macos_bundle.validate_ocr_self_check_payload(payload_ok)
+    assert init_rec_engines == [FakeEngineType.OPENVINO, FakeEngineType.ONNXRUNTIME]
+    assert validated["default"]["resolved_mode"] == "openvino_cpu"
+    assert validated["default"]["using_openvino"] is True
+    assert validated["onnx_cpu"]["resolved_mode"] == "onnx_cpu"
+    assert validated["onnx_cpu"]["using_openvino"] is False
+
+
+@pytest.mark.parametrize(
+    "default_state, onnx_state",
+    [
+        (("onnx_cpu", True), ("onnx_cpu", False)),       # OpenVINO 回退 ONNX 导致标志残留
+        (("onnx_cpu", False), ("onnx_cpu", False)),      # 默认轮未启用 OpenVINO
+        (("openvino_cpu", False), ("onnx_cpu", False)),  # 默认轮模式与标志矛盾
+        (("openvino_cpu", True), ("openvino_cpu", True)),   # 强制回退轮未落到 ONNX
+        (("openvino_cpu", True), ("onnx_cpu", True)),       # 强制回退轮模式与标志矛盾
+        (("openvino_cpu", True), ("openvino_cpu", False)),  # 强制回退轮模式与标志矛盾
+    ],
+)
+def test_validate_ocr_self_check_payload_rejects_mismatched_engines(default_state, onnx_state):
+    payload = {
+        "opencc": "崩坏：星穹铁道",
+        "engines": [
+            {
+                "label": "default",
+                "resolved_mode": default_state[0],
+                "using_openvino": default_state[1],
+                "text": "三月七小助手 星穹铁道",
+            },
+            {
+                "label": "onnx_cpu",
+                "resolved_mode": onnx_state[0],
+                "using_openvino": onnx_state[1],
+                "text": "三月七小助手 星穹铁道",
+            },
+        ],
+    }
+    with pytest.raises(RuntimeError):
+        verify_macos_bundle.validate_ocr_self_check_payload(payload)

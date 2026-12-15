@@ -549,6 +549,44 @@ def _render_chinese_test_image(output_png: Path) -> Path:
     return output_png
 
 
+def validate_ocr_self_check_payload(payload: dict) -> dict[str, dict]:
+    """校验冻结版 m7a --self-check-ocr 输出：OpenCC 正常，且默认 OpenVINO 与回退 ONNX 均真实命中。"""
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"冻结版 OCR 自检输出格式异常：{payload!r}")
+    if payload.get("opencc") != "崩坏：星穹铁道":
+        raise RuntimeError(f"冻结版 OpenCC 自检输出异常：{payload!r}")
+
+    engines = payload.get("engines") or []
+    by_label = {entry.get("label"): entry for entry in engines if isinstance(entry, dict)}
+    expected_specs = (
+        ("default", "openvino_cpu", True),
+        ("onnx_cpu", "onnx_cpu", False),
+    )
+    for required_label, expected_mode, expected_using_ov in expected_specs:
+        entry = by_label.get(required_label)
+        if not entry:
+            raise RuntimeError(f"冻结版 OCR 自检缺少 {required_label} 引擎结果：{payload!r}")
+        texts = str(entry.get("text") or "")
+        mode = entry.get("resolved_mode")
+        using_ov = entry.get("using_openvino")
+        if not isinstance(using_ov, bool):
+            raise RuntimeError(f"冻结版 OCR[{required_label}] using_openvino 字段类型异常：{entry!r}")
+        if (mode == "openvino_cpu") != using_ov:
+            raise RuntimeError(
+                f"冻结版 OCR[{required_label}] 状态不一致（疑似 OpenVINO 初始化失败后自动回退 ONNX）："
+                f"resolved_mode={mode!r}, using_openvino={using_ov!r}, entry={entry!r}"
+            )
+        if mode != expected_mode or using_ov is not expected_using_ov:
+            raise RuntimeError(
+                f"冻结版 OCR[{required_label}] 实际引擎与预期不符："
+                f"期望 ({expected_mode!r}, using_openvino={expected_using_ov!r})，"
+                f"实际 ({mode!r}, using_openvino={using_ov!r})，entry={entry!r}"
+            )
+        if not any(token in texts for token in ("三月", "助手", "星穹", "铁道")):
+            raise RuntimeError(f"冻结版 OCR[{required_label}] 未识别出预期中文文本：{entry!r}")
+    return by_label
+
+
 def _verify_bundled_ocr_and_native_libs(app_path: Path, temp_home: Path) -> None:
     """在完全断网（代理指向无效回环）与只读 .app 条件下，由冻结版 m7a 自身执行 OCR 与 OpenCC 自检。"""
     test_img = _render_chinese_test_image(temp_home / "ocr_test_zh.png")
@@ -571,26 +609,14 @@ def _verify_bundled_ocr_and_native_libs(app_path: Path, temp_home: Path) -> None
     if not json_lines:
         raise RuntimeError(f"冻结版 m7a --self-check-ocr 未输出 JSON 结果：\n{proc.stdout}\n{proc.stderr}")
     payload = json.loads(json_lines[-1])
-    if payload.get("opencc") != "崩坏：星穹铁道":
-        raise RuntimeError(f"冻结版 OpenCC 自检输出异常：{payload!r}")
-    print(f"      FrozenCheck[opencc] => {payload['opencc']}")
-
-    engines = payload.get("engines") or []
-    by_label = {entry.get("label"): entry for entry in engines if isinstance(entry, dict)}
-    for required_label in ("default", "onnx_cpu"):
-        entry = by_label.get(required_label)
-        if not entry:
-            raise RuntimeError(f"冻结版 OCR 自检缺少 {required_label} 引擎结果：{payload!r}")
-        texts = str(entry.get("text") or "")
-        mode = entry.get("resolved_mode")
-        using_ov = entry.get("using_openvino")
-        print(f"      FrozenOCR[{required_label}/{mode}/openvino={using_ov}] => {texts}")
-        if not any(token in texts for token in ("三月", "助手", "星穹", "铁道")):
-            raise RuntimeError(f"冻结版 OCR[{required_label}] 未识别出预期中文文本：{entry!r}")
-    if not by_label["default"].get("using_openvino"):
-        raise RuntimeError(f"Apple Silicon macOS 默认 OCR 应启用 OpenVINO 引擎，实际：{by_label['default']!r}")
-    if by_label["onnx_cpu"].get("using_openvino"):
-        raise RuntimeError(f"ONNX CPU 回退自检不应使用 OpenVINO，实际：{by_label['onnx_cpu']!r}")
+    print(f"      FrozenCheck[opencc] => {payload.get('opencc')!r}")
+    for entry in payload.get("engines") or []:
+        if isinstance(entry, dict):
+            print(
+                f"      FrozenOCR[{entry.get('label')}/{entry.get('resolved_mode')}"
+                f"/openvino={entry.get('using_openvino')}] => {entry.get('text') or ''}"
+            )
+    validate_ocr_self_check_payload(payload)
 
 
 def verify_readonly_and_ocr(
