@@ -204,6 +204,10 @@ internal object M7Icons {
     )
     // Material Icons: swap_horiz，换一种运行方式。
     val Swap by icon("M6.99,11L3,15l3.99,4v-3H14v-2H6.99v-3zM21,9l-3.99,-4v3H10v2h7.01v3L21,9z")
+    // Material Icons: fullscreen、fullscreen_exit、expand_less，网页版运行画面的全屏、退出全屏、缩小。
+    val Fullscreen by icon("M7,14H5v5h5v-2H7v-3zM5,10h2V7h3V5H5v5zM17,17h-3v2h5v-5h-2v3zM14,5v2h3v3h2V5h-5z")
+    val FullscreenExit by icon("M5,16h3v3h2v-5H5v2zM8,8H5v2h5V5H8v3zM14,19h2v-3h3v-2h-5v5zM16,8V5h-2v5h5V8h-3z")
+    val ExpandLess by icon("M12,8l-6,6 1.41,1.41L12,10.83l4.59,4.58L18,14z")
 
     private fun icon(path: String, mirror: Boolean = false) = lazy(LazyThreadSafetyMode.NONE) {
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f, autoMirror = mirror)

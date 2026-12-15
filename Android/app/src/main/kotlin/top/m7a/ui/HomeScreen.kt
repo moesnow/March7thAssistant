@@ -161,11 +161,45 @@ internal fun shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations
 private fun headline(state: TaskState, web: WebSetup?, chooser: Boolean): Headline {
     val task = tr(state.runTaskTitle)
     val result = state.runNotice
+    val webRun = state.config.runMode == RunMode.WEBVIEW_CLOUD
     return when {
         state.service == ServiceState.RECOVERING -> Headline(
             R.string.pill_working, state.service.noticeLevel.tone,
             tr(R.string.home_recovering), tr(R.string.home_recovering_detail), R.drawable.chibi_typing,
             icon = state.service.noticeLevel.icon,
+        )
+        // 网页版运行时画面就在页面上方，这里说清在做什么、要留在小助手里。
+        webRun && state.phase == TaskPhase.PREPARING -> Headline(
+            R.string.pill_running, Tone.ACTIVE, tr(R.string.phase_preparing),
+            tr(R.string.home_web_preparing_detail) + "\n" + tr(R.string.web_run_keep), R.drawable.chibi_typing,
+        )
+        webRun && state.phase == TaskPhase.WAITING_FOR_GAME -> Headline(
+            R.string.pill_running, Tone.ACTIVE, tr(webRunStatus(state) ?: R.string.web_run_opening),
+            when (state.cloudStage) {
+                CloudStage.QUEUE -> cloudDetail(state)
+                CloudStage.GAME -> tr(R.string.home_web_entering_detail)
+                else -> tr(R.string.home_web_lobby_detail, state.config.cloudQueueMinutes)
+            },
+            R.drawable.chibi_typing,
+        )
+        webRun && state.phase == TaskPhase.RUNNING -> {
+            val current = state.steps.progress()
+            val keep = tr(R.string.web_run_keep)
+            Headline(
+                R.string.pill_running, Tone.ACTIVE, tr(R.string.home_running, task),
+                if (current == null) keep
+                else tr(R.string.home_running_step, stepName(current.step), current.number, current.total) + "\n" + keep,
+                R.drawable.chibi_typing,
+            )
+        }
+        state.phase == TaskPhase.PAUSED -> Headline(
+            R.string.phase_paused, NoticeLevel.WARNING.tone, tr(R.string.home_web_paused),
+            tr(webPauseReason(state.pauseReason)) + "\n" + tr(R.string.home_web_paused_detail, PAUSE_AUTO_STOP_MINUTES),
+            R.drawable.chibi_full, icon = M7Icons.Pause,
+        )
+        webRun && state.phase == TaskPhase.CLEANING -> Headline(
+            R.string.pill_working, Tone.ACTIVE, tr(R.string.web_run_cleaning), tr(R.string.home_web_cleaning_detail),
+            R.drawable.chibi_typing,
         )
         state.phase == TaskPhase.PREPARING -> Headline(
             R.string.pill_running, Tone.ACTIVE, tr(R.string.phase_preparing), tr(R.string.home_preparing_detail), R.drawable.chibi_typing
@@ -435,10 +469,11 @@ internal fun HomeScreen(
                     Tile(
                         Modifier.weight(1f).fillMaxHeight(),
                         icon = M7Icons.Web,
-                        tone = web.tone,
+                        // 运行中和「当前任务」一样提示不能换，不再显示「可以开始」。
+                        tone = if (state.busy) Tone.ACTIVE else web.tone,
                         label = tr(R.string.run_mode),
                         value = tr(R.string.run_mode_web),
-                        status = tr(web.status),
+                        status = tr(if (state.busy) R.string.home_task_locked else web.status),
                         onClick = { navigator.open(SubPage.RUN_MODE) },
                     )
                 } else {
@@ -508,10 +543,22 @@ internal fun HomeScreen(
             val winding = state.service == ServiceState.RECOVERING ||
                 state.phase == TaskPhase.STOPPING || state.phase == TaskPhase.CLEANING
             when {
+                // 网页版暂停后由用户决定继续还是停止。
+                state.phase == TaskPhase.PAUSED -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val (resuming, resume) = rememberResume(state, actions)
+                    BigActionButton(
+                        tr(R.string.web_stop_task), actions.stop, Modifier.weight(1f), icon = M7Icons.Stop, style = ActionStyle.STOP,
+                    )
+                    BigActionButton(
+                        tr(if (resuming) R.string.web_resuming else R.string.web_resume), resume, Modifier.weight(1f),
+                        icon = M7Icons.Play, enabled = !resuming, loading = resuming,
+                    )
+                }
                 state.busy -> BigActionButton(
                     tr(
                         when {
                             state.service == ServiceState.RECOVERING -> R.string.service_recovering
+                            web != null && state.phase == TaskPhase.CLEANING -> R.string.web_run_cleaning
                             winding -> state.phase.stopLabel
                             else -> R.string.stop
                         }
@@ -606,7 +653,11 @@ private fun Hero(
                 }
             }
             if (state.busy && state.service != ServiceState.RECOVERING) {
-                PhaseBar(state.phase, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp))
+                val paused = state.phase == TaskPhase.PAUSED
+                PhaseBar(
+                    if (paused) state.pausedPhase else state.phase,
+                    Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp), paused = paused,
+                )
             }
         }
         appearance.hint?.let { FloatingTapHint(it, Modifier.matchParentSize().clip(shape)) }
@@ -667,9 +718,9 @@ private fun ThemeShortcut(onClick: () -> Unit) {
     }
 }
 
-/** 一轮任务的四个阶段。停止请求可能发生在任何阶段，统一算作收尾。 */
+/** 一轮任务的四个阶段。停止请求可能发生在任何阶段，统一算作收尾。网页版暂停时停在暂停前的阶段，不再走动。 */
 @Composable
-internal fun PhaseBar(phase: TaskPhase, modifier: Modifier = Modifier) {
+internal fun PhaseBar(phase: TaskPhase, modifier: Modifier = Modifier, paused: Boolean = false) {
     val current = when (phase) {
         TaskPhase.PREPARING -> 0
         TaskPhase.WAITING_FOR_GAME -> 1
@@ -685,6 +736,7 @@ internal fun PhaseBar(phase: TaskPhase, modifier: Modifier = Modifier) {
                 val bar = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
                 when {
                     index < current -> Box(bar.background(scheme.primary))
+                    index == current && paused -> Box(bar.background(scheme.primary.copy(alpha = 0.45f)))
                     index == current -> LinearProgressIndicator(
                         bar, color = scheme.primary, trackColor = scheme.primary.copy(alpha = 0.25f)
                     )

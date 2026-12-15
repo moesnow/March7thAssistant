@@ -133,7 +133,7 @@ data class TaskState(
     val webRenderAlive: Boolean = true,
     /** 当前暂停原因；非 PAUSED 阶段为 NONE。 */
     val pauseReason: PauseReason = PauseReason.NONE,
-    /** 运行页「一键调暗」状态，离开运行页或任务结束时复位。 */
+    /** 网页版运行时的「调暗」状态，任务结束时复位。 */
     val webStreamDimmed: Boolean = false,
 ) {
     val busy: Boolean
@@ -727,7 +727,7 @@ class TaskController private constructor(private val context: Context) {
         }
     }
 
-    /** 更新运行页「一键调暗」状态。 */
+    /** 更新网页版运行时的「调暗」状态。 */
     fun setWebStreamDimmed(dimmed: Boolean) {
         stateData.update { it.copy(webStreamDimmed = dimmed) }
     }

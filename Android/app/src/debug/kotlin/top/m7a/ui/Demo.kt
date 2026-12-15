@@ -43,6 +43,7 @@ import java.time.ZoneId
  * demo 取下面的场景名，其余值当作错误码；task 取一个 TaskId，默认 ROUTINE；tab 取 Tab，page 取 SubPage，theme 取 ThemeMode。
  * report 取反馈页的上报状态：sending、sent、sent-skipped、done、history，或 failed-network、failed-limit 这样的失败原因。
  * 网页版：demo 取 web- 开头的场景或 webview_ 开头的错误码；其余场景加 --es mode web 也按网页版显示。
+ * 网页版运行中的场景加 --es live FULL 一开始就全屏，加 --es live SMALL 看首页缩小后的样子。
  */
 internal fun demoFrom(intent: Intent): Demo? {
     val name = intent.getStringExtra("demo") ?: return null
@@ -230,6 +231,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         reportHistory = reportHistory,
         // 演示「要登录」和登录页时当作还没登录过，其余网页版场景当作上次已登录。
         webLoginRemembered = web && name !in setOf("web-login", "web-logging-in", "webview_not_logged_in"),
+        live = LiveView.entries.firstOrNull { it.name == intent.getStringExtra("live") },
     )
 }
 

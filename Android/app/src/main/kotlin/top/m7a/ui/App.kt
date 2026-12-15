@@ -39,7 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.window.DialogProperties
@@ -119,10 +120,10 @@ internal class AppActions(
     /** 打开内置登录页时调用：宿主切到手机版网页并开始探测登录态；没登录就离开时调 closeWebLogin。 */
     val openWebLogin: () -> Unit,
     val closeWebLogin: () -> Unit,
-    /** 运行页在「已暂停」时点「继续任务」。 */
+    /** 网页版「已暂停」时点「继续任务」。 */
     val resumeTask: () -> Unit,
     val setWebStreamDimmed: (Boolean) -> Unit,
-    /** 运行页、登录页把承载 WebView 的容器交给宿主，离开页面时收回。 */
+    /** 运行画面、登录页把承载 WebView 的容器交给宿主，不再显示时收回。 */
     val attachWebView: (ViewGroup) -> Unit,
     val detachWebView: (ViewGroup) -> Unit,
 )
@@ -173,6 +174,8 @@ internal class Demo(
     val report: ReportState? = null,
     val reportHistory: List<ReportEntry> = emptyList(),
     val webLoginRemembered: Boolean = false,
+    /** 网页版运行时一开始就全屏或缩小。 */
+    val live: LiveView? = null,
 )
 
 internal class Navigator(val openTab: (Tab) -> Unit, val open: (SubPage) -> Unit, val back: () -> Unit)
@@ -188,6 +191,7 @@ internal fun App(
     updatePreferences: UpdatePreferences,
     initialTab: Tab = Tab.HOME,
     initialPage: SubPage? = null,
+    initialLive: LiveView? = null,
     updater: AppUpdater,
     gamePreview: GamePreviewSource? = null,
     telemetryEnabled: Boolean,
@@ -223,94 +227,122 @@ internal fun App(
         },
         back = { page = null },
     )
-    // 网页版运行期间整屏换成运行页；这一轮结束后回到首页看结果。
+    // 网页版运行期间，云游戏画面固定在各页面顶部：首页是大画面，可以缩小；其他页面是小窗；也可以全屏横屏看。
     val webRun = state.webRunActive
-    var leftForWebRun by remember { mutableStateOf(false) }
+    var fullscreen by rememberSaveable { mutableStateOf(initialLive == LiveView.FULL) }
+    var shrunk by rememberSaveable { mutableStateOf(initialLive == LiveView.SMALL) }
+    var confirmBack by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(webRun) {
-        if (webRun) {
-            leftForWebRun = true
-        } else if (leftForWebRun) {
-            leftForWebRun = false
-            page = null
-            tab = Tab.HOME
+        if (!webRun) {
+            fullscreen = false
+            confirmBack = false
         }
     }
-    if (webRun) {
-        WebRunScreen(state, latestTaskLog, actions, demoMode)
-        return
-    }
+    val onHome = page == null && tab == Tab.HOME
+    val live = liveView(webRun, fullscreen, onHome, shrunk)
     BackHandler(page != null) { page = null }
     BackHandler(page == null && tab != Tab.HOME) { tab = Tab.HOME }
+    // 网页版运行时在首页按返回会离开小助手、任务跟着暂停，先确认要不要停止；收尾期间不响应，等它自己结束。
+    BackHandler(webRun && onHome) { if (!state.windingDown) confirmBack = true }
+    // 全屏时返回键先退出全屏。随全屏重新登记，排在各页面自己的返回处理前面。
+    key(live == LiveView.FULL) { BackHandler(live == LiveView.FULL) { fullscreen = false } }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            if (page == null) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    for (item in Tab.entries) {
-                        NavigationBarItem(
-                            selected = tab == item,
-                            onClick = { tab = item },
-                            icon = { Icon(item.icon, null) },
-                            label = { Text(tr(item.label)) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = if (LocalEvernight.current) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
-                        )
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                if (live != null) {
+                    WebLivePanel(
+                        state, latestTaskLog, live, actions, demoMode,
+                        onFullscreen = { fullscreen = it },
+                        onShrink = { shrunk = true },
+                        onExpand = {
+                            shrunk = false
+                            navigator.openTab(Tab.HOME)
+                        },
+                    )
+                }
+            },
+            bottomBar = {
+                if (page == null && live != LiveView.FULL) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        for (item in Tab.entries) {
+                            NavigationBarItem(
+                                selected = tab == item,
+                                onClick = { tab = item },
+                                icon = { Icon(item.icon, null) },
+                                label = { Text(tr(item.label)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = if (LocalEvernight.current) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                ),
+                            )
+                        }
                     }
                 }
-            }
-        },
-    ) { padding ->
-        AnimatedContent(
-            targetState = page to tab,
-            modifier = Modifier.fillMaxSize().padding(padding),
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "screen",
-        ) { (currentPage, currentTab) ->
-            Box(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 640.dp)) {
-                pages.SaveableStateProvider(currentPage?.name ?: currentTab.name) {
-                    when (currentPage) {
-                        SubPage.GUIDE -> GuideScreen(state, device, actions, navigator)
-                        SubPage.STATUS -> StatusScreen(state, latestTaskLog, navigator)
-                        SubPage.POWER_PLAN -> PowerPlanScreen(state, catalog, actions, navigator)
-                        SubPage.TEAM_RULES -> TeamRulesScreen(state, catalog, actions, navigator)
-                        SubPage.UPDATE -> UpdateScreen(
-                            device.version, state.busy, update, updater, updatePreferences,
-                            actions.openUpdateUrl, navigator.back,
-                        )
-                        SubPage.FEEDBACK -> FeedbackScreen(
-                            state, lastRun, logs.isNotEmpty(), feedbackFrames, packingFeedback, report, reportHistory,
-                            actions, navigator,
-                        )
-                        SubPage.RUN_MODE -> RunModeScreen(state, device, actions, navigator)
-                        SubPage.WEB_LOGIN -> WebLoginScreen(state, actions, navigator, demoMode)
-                        null -> when (currentTab) {
-                            Tab.HOME -> HomeScreen(
-                                state, latestTaskLog, actions, navigator, appearance,
-                                openTheme = {
-                                    appearance.useShortcut()
-                                    focusTheme = true
-                                    navigator.openTab(Tab.SETTINGS)
-                                },
-                                updateVersion = update.detectedVersion,
-                                gamePreview = gamePreview.takeIf { page == null && tab == Tab.HOME },
-                                device = device,
+            },
+        ) { padding ->
+            AnimatedContent(
+                targetState = page to tab,
+                // 全屏时画面盖住整页，下面的页面不让读屏软件读到。
+                modifier = Modifier.fillMaxSize().padding(padding)
+                    .then(if (live == LiveView.FULL) Modifier.clearAndSetSemantics {} else Modifier),
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "screen",
+            ) { (currentPage, currentTab) ->
+                Box(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 640.dp)) {
+                    pages.SaveableStateProvider(currentPage?.name ?: currentTab.name) {
+                        when (currentPage) {
+                            SubPage.GUIDE -> GuideScreen(state, device, actions, navigator)
+                            SubPage.STATUS -> StatusScreen(state, latestTaskLog, navigator)
+                            SubPage.POWER_PLAN -> PowerPlanScreen(state, catalog, actions, navigator)
+                            SubPage.TEAM_RULES -> TeamRulesScreen(state, catalog, actions, navigator)
+                            SubPage.UPDATE -> UpdateScreen(
+                                device.version, state.busy, update, updater, updatePreferences,
+                                actions.openUpdateUrl, navigator.back,
                             )
-                            Tab.TASKS -> TasksScreen(state, catalog, actions, navigator)
-                            Tab.LOGS -> LogsScreen(state, logs, lastRun, device, navigator)
-                            Tab.SETTINGS -> SettingsScreen(
-                                state, device, appearance, actions, navigator, telemetryEnabled, focusTheme,
-                                onThemeFocused = { focusTheme = false },
+                            SubPage.FEEDBACK -> FeedbackScreen(
+                                state, lastRun, logs.isNotEmpty(), feedbackFrames, packingFeedback, report, reportHistory,
+                                actions, navigator,
                             )
+                            SubPage.RUN_MODE -> RunModeScreen(state, device, actions, navigator)
+                            SubPage.WEB_LOGIN -> WebLoginScreen(state, actions, navigator, demoMode)
+                            null -> when (currentTab) {
+                                Tab.HOME -> HomeScreen(
+                                    state, latestTaskLog, actions, navigator, appearance,
+                                    openTheme = {
+                                        appearance.useShortcut()
+                                        focusTheme = true
+                                        navigator.openTab(Tab.SETTINGS)
+                                    },
+                                    updateVersion = update.detectedVersion,
+                                    gamePreview = gamePreview.takeIf { page == null && tab == Tab.HOME },
+                                    device = device,
+                                )
+                                Tab.TASKS -> TasksScreen(state, catalog, actions, navigator)
+                                Tab.LOGS -> LogsScreen(state, logs, lastRun, device, navigator)
+                                Tab.SETTINGS -> SettingsScreen(
+                                    state, device, appearance, actions, navigator, telemetryEnabled, focusTheme,
+                                    onThemeFocused = { focusTheme = false },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+        if (webRun) WebDimLayer(state, actions)
+    }
+    if (confirmBack && webRun && !state.windingDown) {
+        WebBackDialog(
+            onStay = { confirmBack = false },
+            onStop = {
+                confirmBack = false
+                actions.stop()
+            },
+        )
     }
     if (device.honor && state.honorSmartResolutionPrompt) {
         HonorSmartResolutionDialog(

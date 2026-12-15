@@ -135,11 +135,11 @@ internal fun webSetup(state: TaskState, loginRemembered: Boolean): WebSetup = wh
     }
 }
 
-/** 网页版这一轮还没结束（含暂停），整屏换成运行页，WebView 一直挂在页面上。 */
+/** 网页版这一轮还没结束（含暂停）：各页面顶部固定显示云游戏画面，WebView 一直挂着。 */
 internal val TaskState.webRunActive: Boolean
     get() = config.runMode == RunMode.WEBVIEW_CLOUD && runActive
 
-/** 运行页左上角的状态。排队的进度原文另起一行显示。 */
+/** 运行画面旁的状态。排队的进度原文另起一行显示。 */
 internal fun webRunStatus(state: TaskState): Int? = when (state.phase) {
     TaskPhase.PREPARING -> R.string.phase_preparing
     TaskPhase.WAITING_FOR_GAME -> when (state.cloudStage) {

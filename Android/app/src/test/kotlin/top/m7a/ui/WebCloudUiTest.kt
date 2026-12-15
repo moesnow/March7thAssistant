@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.m7a.CloudStage
+import top.m7a.PauseReason
 import top.m7a.GameClient
 import top.m7a.R
 import top.m7a.RunMode
@@ -68,7 +69,7 @@ class WebCloudUiTest {
     }
 
     @Test
-    fun onlyAnUnfinishedWebRunTakesOverTheScreen() {
+    fun onlyAnUnfinishedWebRunShowsTheLivePicture() {
         val active = listOf(
             TaskPhase.PREPARING, TaskPhase.WAITING_FOR_GAME, TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.STOPPING, TaskPhase.CLEANING,
         )
@@ -79,6 +80,26 @@ class WebCloudUiTest {
         for (phase in listOf(TaskPhase.IDLE, TaskPhase.SUCCEEDED, TaskPhase.STOPPED, TaskPhase.FAILED)) {
             assertFalse(phase.name, web.copy(phase = phase).webRunActive)
         }
+    }
+
+    @Test
+    fun livePictureIsLargeOnlyOnTheHomeTabUnlessShrunkOrFullscreen() {
+        assertNull(liveView(webRun = false, fullscreen = true, onHome = true, shrunk = false))
+        assertEquals(LiveView.LARGE, liveView(webRun = true, fullscreen = false, onHome = true, shrunk = false))
+        assertEquals(LiveView.SMALL, liveView(webRun = true, fullscreen = false, onHome = true, shrunk = true))
+        assertEquals(LiveView.SMALL, liveView(webRun = true, fullscreen = false, onHome = false, shrunk = false))
+        assertEquals(LiveView.FULL, liveView(webRun = true, fullscreen = true, onHome = false, shrunk = true))
+    }
+
+    @Test
+    fun pauseStaysInThePhaseItInterrupted() {
+        val planned = plannedSteps(TaskId.ROUTINE, web.config, 1)
+        val paused = web.copy(phase = TaskPhase.PAUSED, steps = planned)
+        assertEquals(TaskPhase.WAITING_FOR_GAME, paused.pausedPhase)
+        assertEquals(TaskPhase.RUNNING, paused.copy(steps = planned.onStepEvent("清体力", "started", null)).pausedPhase)
+        assertEquals(R.string.web_paused_locked, webPauseReason(PauseReason.SCREEN_LOCKED))
+        assertEquals(R.string.web_paused_background, webPauseReason(PauseReason.BACKGROUNDED))
+        assertEquals(3, PAUSE_AUTO_STOP_MINUTES)
     }
 
     @Test
