@@ -530,7 +530,8 @@ def test_config_reload_failure_disposes_unused_settings(window, monkeypatch, fai
     assert error.call_count == 2
 
 
-def test_language_switch_reports_suspended_save(window, persisted_language, monkeypatch, qtbot):
+@pytest.mark.parametrize('readonly', [False, True])
+def test_language_switch_reports_suspended_save(window, persisted_language, monkeypatch, qtbot, readonly):
     from pathlib import Path
     from app import main_window as module
     from app.common.notice import NoticeLevel
@@ -540,7 +541,8 @@ def test_language_switch_reports_suspended_save(window, persisted_language, monk
     path = Path(config.config_path)
     original = b'ui_language: auto\n'
     path.write_bytes(original)
-    monkeypatch.setattr(config, 'writes_suspended', True)
+    monkeypatch.setattr(type(config), '_readonly', readonly)
+    monkeypatch.setattr(config, 'writes_suspended', not readonly)
     show = Mock()
     monkeypatch.setattr(module, 'show_notice', show)
     switch_language(qtbot, window, 'en_US')

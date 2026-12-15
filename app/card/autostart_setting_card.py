@@ -227,7 +227,7 @@ class AutostartSettingCard(SettingCard):
         dialog = AutostartConfigDialog(self.window())
         if dialog.exec():
             self.refreshState()
-            if cfg.writes_suspended:
+            if cfg._readonly or cfg.writes_suspended:
                 show_notice(NoticeEvent.FAILED.level, tr("配置写入已暂停，请恢复后再保存。"),
                             title=tr("无法保存设置"), position=InfoBarPosition.TOP, duration=5000, parent=self.window())
             else:

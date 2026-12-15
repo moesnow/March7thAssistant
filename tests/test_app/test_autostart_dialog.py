@@ -33,6 +33,7 @@ def fake_cfg(monkeypatch):
     }
 
     class FakeCfg:
+        _readonly = False
         writes_suspended = False
 
         def get_value(self, key, default=None):
@@ -130,16 +131,17 @@ class TestAutostartSettingCard:
         assert not card.switchButton.isHidden()
         assert not card.configButton.isHidden()
 
-    @pytest.mark.parametrize("suspended", [True, False])
-    def test_config_confirmation_checks_write_status(self, qapp, monkeypatch, fake_cfg, suspended):
+    @pytest.mark.parametrize("readonly,suspended", [(False, False), (True, False), (False, True)])
+    def test_config_confirmation_checks_write_status(self, qapp, monkeypatch, fake_cfg, readonly, suspended):
         from qfluentwidgets import InfoBar, InfoBarIcon
         from app.card import autostart_setting_card as module
 
+        monkeypatch.setattr(module.cfg, "_readonly", readonly)
         monkeypatch.setattr(module.cfg, "writes_suspended", suspended)
         monkeypatch.setattr(module.AutostartConfigDialog, "exec", lambda _: True)
         card = self._make_card(qapp, monkeypatch, legacy=False)
         card.configButton.click()
-        assert card.findChild(InfoBar).icon == (InfoBarIcon.ERROR if suspended else InfoBarIcon.SUCCESS)
+        assert card.findChild(InfoBar).icon == (InfoBarIcon.ERROR if readonly or suspended else InfoBarIcon.SUCCESS)
 
     def test_enable_failure_reverts_switch(self, qapp, monkeypatch, fake_cfg):
         import app.card.autostart_setting_card as card_module

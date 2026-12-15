@@ -595,7 +595,7 @@ class MainWindow(FluentWindow):
         # 重试时只撤下上一次切换失败的提示，避免成功后仍显示旧错误。
         if notice := self.findChild(QWidget, "themeChangeError", Qt.FindChildOption.FindDirectChildrenOnly):
             notice.close()
-        if cfg.writes_suspended:
+        if cfg._readonly or cfg.writes_suspended:
             self._show_theme_error(tr("配置写入已暂停，请恢复后再保存。"))
             return False
         selected = preference == 'evernight'
@@ -1405,7 +1405,7 @@ class MainWindow(FluentWindow):
             self.refreshBackendTasks()
             self._replace_settings_interface(replacement, state)
             replacement = None
-            if cfg.writes_suspended and lang_code != previous_setting:
+            if (cfg._readonly or cfg.writes_suspended) and lang_code != previous_setting:
                 show_notice(NoticeEvent.PARTIAL.level, tr("配置写入已暂停，请恢复后再保存。"),
                             title=tr("已切换界面语言"), position=InfoBarPosition.TOP, duration=5000, parent=self)
             else:
