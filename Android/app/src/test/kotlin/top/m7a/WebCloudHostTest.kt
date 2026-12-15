@@ -163,6 +163,38 @@ class WebCloudHostTest {
     }
 
     @Test
+    fun scanCodeAndMetaStateSupportAltClickAndModifierKeys() {
+        assertEquals(KeyEvent.KEYCODE_ALT_LEFT, keyCodeForName("alt"))
+        assertEquals(KeyEvent.KEYCODE_ALT_RIGHT, keyCodeForName("altright"))
+        assertEquals(KeyEvent.KEYCODE_SHIFT_LEFT, keyCodeForName("shift"))
+        assertEquals(KeyEvent.KEYCODE_CTRL_LEFT, keyCodeForName("ctrl"))
+
+        // 关键 Linux evdev 扫描码（保证 WebView 正确生成 KeyboardEvent.code 与 location）。
+        assertEquals(56, scanCodeForKeyCode(KeyEvent.KEYCODE_ALT_LEFT))
+        assertEquals(100, scanCodeForKeyCode(KeyEvent.KEYCODE_ALT_RIGHT))
+        assertEquals(42, scanCodeForKeyCode(KeyEvent.KEYCODE_SHIFT_LEFT))
+        assertEquals(54, scanCodeForKeyCode(KeyEvent.KEYCODE_SHIFT_RIGHT))
+        assertEquals(29, scanCodeForKeyCode(KeyEvent.KEYCODE_CTRL_LEFT))
+        assertEquals(97, scanCodeForKeyCode(KeyEvent.KEYCODE_CTRL_RIGHT))
+        assertEquals(1, scanCodeForKeyCode(KeyEvent.KEYCODE_ESCAPE))
+        assertEquals(17, scanCodeForKeyCode(KeyEvent.KEYCODE_W))
+        assertEquals(33, scanCodeForKeyCode(KeyEvent.KEYCODE_F))
+        assertEquals(62, scanCodeForKeyCode(KeyEvent.KEYCODE_F4))
+        assertEquals(88, scanCodeForKeyCode(KeyEvent.KEYCODE_F12))
+        assertEquals(0, scanCodeForKeyCode(KeyEvent.KEYCODE_UNKNOWN))
+
+        assertEquals(0, metaStateForHeldKeys(emptySet()))
+        assertEquals(
+            KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON,
+            metaStateForHeldKeys(setOf(KeyEvent.KEYCODE_ALT_LEFT)),
+        )
+        assertEquals(
+            KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_RIGHT_ON,
+            metaStateForHeldKeys(setOf(KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT)),
+        )
+    }
+
+    @Test
     fun frameChannelCoordinatorHandlesArrayBufferStringFramesAndErrors() {
         val coordinator = FrameChannelCoordinator()
 

@@ -670,6 +670,7 @@ function createHarness(config) {
       clicks,
       windowEvents: windowEvents.map((e) => ({
         type: e.type, key: e.key, code: e.code, keyCode: e.keyCode, which: e.which,
+        location: e.location,
         shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, repeat: e.repeat,
       })),
       dispatchedEvents: dispatchedEvents.map((item) => ({
@@ -681,9 +682,13 @@ function createHarness(config) {
         buttons: item.event.buttons,
         movementX: item.event.movementX,
         movementY: item.event.movementY,
+        shiftKey: item.event.shiftKey,
+        ctrlKey: item.event.ctrlKey,
+        altKey: item.event.altKey,
       })),
       bodyEvents: bodyEvents.map((e) => ({
         type: e.type, deltaY: e.deltaY, clientX: e.clientX, clientY: e.clientY,
+        shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey,
       })),
       docEvents: docEvents.map((e) => ({ type: e.type })),
       pastedTexts,
@@ -1301,8 +1306,8 @@ def test_inputs_key_mouse_drag_wheel_relative_and_release_all():
     assert r_wheel["ok"] is True and r_wheel["deltaY"] == -120
     assert r_wheel_host["ok"] is True and r_wheel_host["deltaY"] == 120
     assert key_mouse_out["state"]["bodyEvents"] == [
-        {"type": "wheel", "deltaY": -120, "clientX": 580, "clientY": 320},
-        {"type": "wheel", "deltaY": 120, "clientX": 580, "clientY": 320},
+        {"type": "wheel", "deltaY": -120, "clientX": 580, "clientY": 320, "shiftKey": False, "ctrlKey": False, "altKey": False},
+        {"type": "wheel", "deltaY": 120, "clientX": 580, "clientY": 320, "shiftKey": False, "ctrlKey": False, "altKey": False},
     ]
 
     assert r_drag["ok"] is True and r_drag["steps"] == 4
@@ -1997,3 +2002,57 @@ def test_probe_detects_lobby_network_error_modal_as_disconnected():
         steps=[{"op": "call", "method": "probe"}],
     )
     assert out["results"][0]["dialogs"]["disconnected"] == "network"
+
+
+def test_keyboard_location_and_mouse_modifier_forwarding():
+    out = _run_node_scenario(
+        config={
+            "elements": [
+                {
+                    "tagName": "DIV",
+                    "className": "game-player",
+                    "children": [
+                        {
+                            "tagName": "DIV",
+                            "className": "game-player__event-layer",
+                            "rect": {"left": 0, "top": 0, "width": 1920, "height": 1080},
+                        }
+                    ],
+                }
+            ],
+            "piniaStores": {
+                "client": {"isConnect": True, "isStart": True, "isReady": True},
+            },
+        },
+        steps=[
+            {"op": "call", "method": "key", "args": ["alt", True]},
+            {"op": "call", "method": "key", "args": ["ralt", True]},
+            {"op": "call", "method": "key", "args": ["w", True]},
+            {"op": "call", "method": "mouse", "args": ["click", 416, 82]},
+            {"op": "call", "method": "key", "args": ["w", False]},
+            {"op": "call", "method": "key", "args": ["ralt", False]},
+            {"op": "call", "method": "key", "args": ["alt", False]},
+            # 原生按住 Alt 时通过 extra 透传 altKey，防止官方 mousedown 监听自动释放 AltLeft。
+            {"op": "call", "method": "mouse", "args": ["click", 416, 82, {"altKey": True}]},
+            {"op": "call", "method": "mouse", "args": ["drag", 100, 100, {"endX": 200, "endY": 200, "durationMs": 0, "altKey": True, "shiftKey": True}]},
+            {"op": "call", "method": "mouse", "args": ["wheel", 416, 82, {"deltaY": 120, "ctrlKey": True}]},
+        ],
+    )
+    win = out["state"]["windowEvents"]
+    assert win[0]["code"] == "AltLeft" and win[0]["location"] == 1 and win[0]["altKey"] is True
+    assert win[1]["code"] == "AltRight" and win[1]["location"] == 2 and win[1]["altKey"] is True
+    assert win[2]["code"] == "KeyW" and win[2]["location"] == 0 and win[2]["altKey"] is True
+
+    mouse_events = [e for e in out["state"]["dispatchedEvents"] if e["type"] in ("mousemove", "mousedown", "mouseup")]
+    # 第 1 次 click（DOM 持有 Alt）的 move/down/up 均带 altKey=True
+    assert all(e["altKey"] is True for e in mouse_events[:3])
+    # 第 2 次 click（原生持有 Alt，经 extra.altKey 透传）的 move/down/up 均带 altKey=True
+    assert all(e["altKey"] is True and e["shiftKey"] is False for e in mouse_events[3:6])
+    # drag 透传 altKey + shiftKey
+    drag_events = mouse_events[6:]
+    assert len(drag_events) >= 4
+    assert all(e["altKey"] is True and e["shiftKey"] is True for e in drag_events)
+
+    wheel_events = out["state"]["bodyEvents"]
+    assert len(wheel_events) == 1
+    assert wheel_events[0]["ctrlKey"] is True and wheel_events[0]["altKey"] is False

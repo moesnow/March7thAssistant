@@ -1040,10 +1040,16 @@
   }
 
   function dispatchMouse(layer, type, point, extra) {
+    var mods = {
+      shiftKey: Boolean(extra && extra.shiftKey) || heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight'),
+      ctrlKey: Boolean(extra && extra.ctrlKey) || heldKeys.has('ControlLeft') || heldKeys.has('ControlRight'),
+      altKey: Boolean(extra && extra.altKey) || heldKeys.has('AltLeft') || heldKeys.has('AltRight')
+    };
     var init = assignObj(
       { view: window, bubbles: true, cancelable: true },
       point || {},
-      extra || {}
+      extra || {},
+      mods
     );
     var ev = new MouseEvent(type, init);
     if (extra && typeof extra.movementX === 'number' && ev.movementX !== extra.movementX) {
@@ -1083,11 +1089,19 @@
   }
 
   function createKeyboardEvent(type, info, repeat) {
+    var code = info[1];
+    var location = 0;
+    if (code.slice(-4) === 'Left') {
+      location = 1;
+    } else if (code.slice(-5) === 'Right') {
+      location = 2;
+    }
     var ev = new KeyboardEvent(type, {
       key: info[0],
-      code: info[1],
+      code: code,
       keyCode: info[2],
       which: info[2],
+      location: location,
       bubbles: true,
       cancelable: true,
       repeat: Boolean(repeat),
@@ -1830,7 +1844,10 @@
             view: window,
             bubbles: true,
             cancelable: true,
-            deltaY: deltaY
+            deltaY: deltaY,
+            shiftKey: Boolean(opts.shiftKey) || heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight'),
+            ctrlKey: Boolean(opts.ctrlKey) || heldKeys.has('ControlLeft') || heldKeys.has('ControlRight'),
+            altKey: Boolean(opts.altKey) || heldKeys.has('AltLeft') || heldKeys.has('AltRight')
           };
           wx = opts.x !== undefined && opts.x !== null ? Number(opts.x) : Number(x);
           wy = opts.y !== undefined && opts.y !== null
@@ -1861,6 +1878,12 @@
           };
         }
 
+        var mouseMods = {
+          altKey: Boolean(opts.altKey),
+          shiftKey: Boolean(opts.shiftKey),
+          ctrlKey: Boolean(opts.ctrlKey)
+        };
+
         if (action === 'drag') {
           startX = Number(x);
           startY = Number(y);
@@ -1884,8 +1907,8 @@
           }
 
           heldMousePoint = point;
-          dispatchMouse(layer, 'mousemove', point, { buttons: 0 });
-          dispatchMouse(layer, 'mousedown', point, { button: 0, buttons: 1 });
+          dispatchMouse(layer, 'mousemove', point, assignObj({ buttons: 0 }, mouseMods));
+          dispatchMouse(layer, 'mousedown', point, assignObj({ button: 0, buttons: 1 }, mouseMods));
 
           if (durationMs === 0) {
             for (s = 1; s <= steps; s += 1) {
@@ -1895,9 +1918,9 @@
                 startY + (endY - startY) * (s / steps)
               );
               heldMousePoint = point;
-              dispatchMouse(layer, 'mousemove', point, { buttons: 1 });
+              dispatchMouse(layer, 'mousemove', point, assignObj({ buttons: 1 }, mouseMods));
             }
-            dispatchMouse(layer, 'mouseup', point, { button: 0, buttons: 0 });
+            dispatchMouse(layer, 'mouseup', point, assignObj({ button: 0, buttons: 0 }, mouseMods));
             heldMousePoint = null;
             forgetTimer('mouse');
             return {
@@ -1917,7 +1940,7 @@
           activeDragToken = token;
           armMouseSafetyTimer();
 
-          (function scheduleDragSteps(dragToken, sx, sy, ex, ey, totalSteps, totalDuration) {
+          (function scheduleDragSteps(dragToken, sx, sy, ex, ey, totalSteps, totalDuration, modsSnapshot) {
             var idx;
             for (idx = 1; idx <= totalSteps; idx += 1) {
               (function (stepIndex) {
@@ -1943,9 +1966,9 @@
                       sy + (ey - sy) * progress
                     );
                     heldMousePoint = curPt;
-                    dispatchMouse(currentLayer, 'mousemove', curPt, { buttons: 1 });
+                    dispatchMouse(currentLayer, 'mousemove', curPt, assignObj({ buttons: 1 }, modsSnapshot));
                     if (isLast) {
-                      dispatchMouse(currentLayer, 'mouseup', curPt, { button: 0, buttons: 0 });
+                      dispatchMouse(currentLayer, 'mouseup', curPt, assignObj({ button: 0, buttons: 0 }, modsSnapshot));
                       activeDragToken = 0;
                       dragTimers = [];
                       heldMousePoint = null;
@@ -1960,7 +1983,7 @@
                 dragTimers.push(tid);
               })(idx);
             }
-          })(token, startX, startY, endX, endY, steps, durationMs);
+          })(token, startX, startY, endX, endY, steps, durationMs, mouseMods);
 
           return {
             ok: true,
@@ -1980,23 +2003,23 @@
           if (timers.has('mouse')) {
             heldMousePoint = point;
           }
-          dispatchMouse(layer, 'mousemove', point, { buttons: timers.has('mouse') ? 1 : 0 });
+          dispatchMouse(layer, 'mousemove', point, assignObj({ buttons: timers.has('mouse') ? 1 : 0 }, mouseMods));
         } else if (action === 'down') {
           clearDragTimers(false);
           heldMousePoint = point;
-          dispatchMouse(layer, 'mousemove', point, { buttons: 0 });
-          dispatchMouse(layer, 'mousedown', point, { button: 0, buttons: 1 });
+          dispatchMouse(layer, 'mousemove', point, assignObj({ buttons: 0 }, mouseMods));
+          dispatchMouse(layer, 'mousedown', point, assignObj({ button: 0, buttons: 1 }, mouseMods));
           armMouseSafetyTimer();
         } else if (action === 'up') {
           clearDragTimers(false);
           forgetTimer('mouse');
           heldMousePoint = null;
-          dispatchMouse(layer, 'mouseup', point, { button: 0, buttons: 0 });
+          dispatchMouse(layer, 'mouseup', point, assignObj({ button: 0, buttons: 0 }, mouseMods));
         } else if (action === 'click') {
           clearDragTimers(true);
-          dispatchMouse(layer, 'mousemove', point, { buttons: 0 });
-          dispatchMouse(layer, 'mousedown', point, { button: 0, buttons: 1 });
-          dispatchMouse(layer, 'mouseup', point, { button: 0, buttons: 0 });
+          dispatchMouse(layer, 'mousemove', point, assignObj({ buttons: 0 }, mouseMods));
+          dispatchMouse(layer, 'mousedown', point, assignObj({ button: 0, buttons: 1 }, mouseMods));
+          dispatchMouse(layer, 'mouseup', point, assignObj({ button: 0, buttons: 0 }, mouseMods));
         } else {
           throw makeError('invalid_argument', 'mouse_action', 'Unsupported mouse action: ' + action);
         }

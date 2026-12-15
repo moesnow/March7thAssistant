@@ -264,6 +264,7 @@ internal fun keyCodeForName(key: String): Int? {
         "enter", "return" -> KeyEvent.KEYCODE_ENTER
         "tab" -> KeyEvent.KEYCODE_TAB
         "backspace" -> KeyEvent.KEYCODE_DEL
+        "delete", "del" -> KeyEvent.KEYCODE_FORWARD_DEL
         "shift", "lshift", "shiftleft" -> KeyEvent.KEYCODE_SHIFT_LEFT
         "rshift", "shiftright" -> KeyEvent.KEYCODE_SHIFT_RIGHT
         "ctrl", "control", "lctrl", "controlleft" -> KeyEvent.KEYCODE_CTRL_LEFT
@@ -292,6 +293,95 @@ internal fun keyCodeForName(key: String): Int? {
             else -> null
         }
     }
+}
+
+/** 将 Android KeyEvent.KEYCODE_* 映射到 Linux evdev 扫描码，使 Chromium WebView 正确生成 KeyboardEvent.code 与 location。 */
+internal fun scanCodeForKeyCode(keyCode: Int): Int = when (keyCode) {
+    KeyEvent.KEYCODE_ESCAPE -> 1
+    KeyEvent.KEYCODE_1 -> 2
+    KeyEvent.KEYCODE_2 -> 3
+    KeyEvent.KEYCODE_3 -> 4
+    KeyEvent.KEYCODE_4 -> 5
+    KeyEvent.KEYCODE_5 -> 6
+    KeyEvent.KEYCODE_6 -> 7
+    KeyEvent.KEYCODE_7 -> 8
+    KeyEvent.KEYCODE_8 -> 9
+    KeyEvent.KEYCODE_9 -> 10
+    KeyEvent.KEYCODE_0 -> 11
+    KeyEvent.KEYCODE_MINUS -> 12
+    KeyEvent.KEYCODE_EQUALS -> 13
+    KeyEvent.KEYCODE_DEL -> 14
+    KeyEvent.KEYCODE_TAB -> 15
+    KeyEvent.KEYCODE_Q -> 16
+    KeyEvent.KEYCODE_W -> 17
+    KeyEvent.KEYCODE_E -> 18
+    KeyEvent.KEYCODE_R -> 19
+    KeyEvent.KEYCODE_T -> 20
+    KeyEvent.KEYCODE_Y -> 21
+    KeyEvent.KEYCODE_U -> 22
+    KeyEvent.KEYCODE_I -> 23
+    KeyEvent.KEYCODE_O -> 24
+    KeyEvent.KEYCODE_P -> 25
+    KeyEvent.KEYCODE_LEFT_BRACKET -> 26
+    KeyEvent.KEYCODE_RIGHT_BRACKET -> 27
+    KeyEvent.KEYCODE_ENTER -> 28
+    KeyEvent.KEYCODE_CTRL_LEFT -> 29
+    KeyEvent.KEYCODE_A -> 30
+    KeyEvent.KEYCODE_S -> 31
+    KeyEvent.KEYCODE_D -> 32
+    KeyEvent.KEYCODE_F -> 33
+    KeyEvent.KEYCODE_G -> 34
+    KeyEvent.KEYCODE_H -> 35
+    KeyEvent.KEYCODE_J -> 36
+    KeyEvent.KEYCODE_K -> 37
+    KeyEvent.KEYCODE_L -> 38
+    KeyEvent.KEYCODE_GRAVE -> 41
+    KeyEvent.KEYCODE_SHIFT_LEFT -> 42
+    KeyEvent.KEYCODE_Z -> 44
+    KeyEvent.KEYCODE_X -> 45
+    KeyEvent.KEYCODE_C -> 46
+    KeyEvent.KEYCODE_V -> 47
+    KeyEvent.KEYCODE_B -> 48
+    KeyEvent.KEYCODE_N -> 49
+    KeyEvent.KEYCODE_M -> 50
+    KeyEvent.KEYCODE_COMMA -> 51
+    KeyEvent.KEYCODE_PERIOD -> 52
+    KeyEvent.KEYCODE_SLASH -> 53
+    KeyEvent.KEYCODE_SHIFT_RIGHT -> 54
+    KeyEvent.KEYCODE_ALT_LEFT -> 56
+    KeyEvent.KEYCODE_SPACE -> 57
+    KeyEvent.KEYCODE_F1 -> 59
+    KeyEvent.KEYCODE_F2 -> 60
+    KeyEvent.KEYCODE_F3 -> 61
+    KeyEvent.KEYCODE_F4 -> 62
+    KeyEvent.KEYCODE_F5 -> 63
+    KeyEvent.KEYCODE_F6 -> 64
+    KeyEvent.KEYCODE_F7 -> 65
+    KeyEvent.KEYCODE_F8 -> 66
+    KeyEvent.KEYCODE_F9 -> 67
+    KeyEvent.KEYCODE_F10 -> 68
+    KeyEvent.KEYCODE_F11 -> 87
+    KeyEvent.KEYCODE_F12 -> 88
+    KeyEvent.KEYCODE_CTRL_RIGHT -> 97
+    KeyEvent.KEYCODE_ALT_RIGHT -> 100
+    KeyEvent.KEYCODE_DPAD_UP -> 103
+    KeyEvent.KEYCODE_DPAD_LEFT -> 105
+    KeyEvent.KEYCODE_DPAD_RIGHT -> 106
+    KeyEvent.KEYCODE_DPAD_DOWN -> 108
+    KeyEvent.KEYCODE_FORWARD_DEL -> 111
+    else -> 0
+}
+
+/** 由当前按住的原生按键集合计算 Android KeyEvent.metaState。 */
+internal fun metaStateForHeldKeys(heldKeys: Set<Int>): Int {
+    var meta = 0
+    if (KeyEvent.KEYCODE_SHIFT_LEFT in heldKeys) meta = meta or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+    if (KeyEvent.KEYCODE_SHIFT_RIGHT in heldKeys) meta = meta or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_RIGHT_ON
+    if (KeyEvent.KEYCODE_CTRL_LEFT in heldKeys) meta = meta or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+    if (KeyEvent.KEYCODE_CTRL_RIGHT in heldKeys) meta = meta or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_RIGHT_ON
+    if (KeyEvent.KEYCODE_ALT_LEFT in heldKeys) meta = meta or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+    if (KeyEvent.KEYCODE_ALT_RIGHT in heldKeys) meta = meta or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+    return meta
 }
 
 internal fun decodeDataUrlBytes(dataUrl: String): Pair<String, ByteArray>? {
@@ -1855,17 +1945,22 @@ class WebCloudHost(
                 }
             }
 
+            val altHeld = KeyEvent.KEYCODE_ALT_LEFT in heldNativeKeys || KeyEvent.KEYCODE_ALT_RIGHT in heldNativeKeys
+            val shiftHeld = KeyEvent.KEYCODE_SHIFT_LEFT in heldNativeKeys || KeyEvent.KEYCODE_SHIFT_RIGHT in heldNativeKeys
+            val ctrlHeld = KeyEvent.KEYCODE_CTRL_LEFT in heldNativeKeys || KeyEvent.KEYCODE_CTRL_RIGHT in heldNativeKeys
+            val modExtraJs = "{altKey:$altHeld,shiftKey:$shiftHeld,ctrlKey:$ctrlHeld}"
+
             when (act) {
                 "wheel" -> {
                     val safeX = if (x.isFinite()) x else LOGICAL_WIDTH / 2.0
                     val safeY = if (y.isFinite()) y else LOGICAL_HEIGHT / 2.0
-                    evalMouse("'wheel',$safeX,$wheelDeltaY,{x:$safeX,y:$safeY,deltaY:$wheelDeltaY}") { resp ->
+                    evalMouse("'wheel',$safeX,$wheelDeltaY,{x:$safeX,y:$safeY,deltaY:$wheelDeltaY,altKey:$altHeld,shiftKey:$shiftHeld,ctrlKey:$ctrlHeld}") { resp ->
                         if (resp?.get("ok") == true) out.complete(mouseOkJson("dom"))
                         else out.complete(bridgeErrorJson(resp, "webview_input_unresponsive", "DOM wheel failed"))
                     }
                 }
                 "drag" -> {
-                    evalMouse("'down',$x,$y") { downResp ->
+                    evalMouse("'down',$x,$y,$modExtraJs") { downResp ->
                         if (downResp?.get("ok") != true) {
                             out.complete(bridgeErrorJson(downResp, "webview_input_unresponsive", "DOM drag down failed"))
                             return@evalMouse
@@ -1877,7 +1972,7 @@ class WebCloudHost(
                             val curY = y + (endY - y) * progress
                             main.postDelayed({
                                 if (generation.get() == callGen && webView != null && renderAliveFlag) {
-                                    evalMouse("'move',$curX,$curY") {}
+                                    evalMouse("'move',$curX,$curY,$modExtraJs") {}
                                 }
                             }, (dragDuration * step / steps).toLong())
                         }
@@ -1890,7 +1985,7 @@ class WebCloudHost(
                                 out.complete(errorJson("webview_render_gone", "WebView render process gone during drag"))
                                 return@postDelayed
                             }
-                            evalMouse("'up',$endX,$endY") { upResp ->
+                            evalMouse("'up',$endX,$endY,$modExtraJs") { upResp ->
                                 if (upResp?.get("ok") == true) out.complete(mouseOkJson("dom"))
                                 else out.complete(bridgeErrorJson(upResp, "webview_input_unresponsive", "DOM drag up failed"))
                             }
@@ -1898,7 +1993,7 @@ class WebCloudHost(
                     }
                 }
                 else -> {
-                    evalMouse("${Json.encode(act)},$x,$y") { resp ->
+                    evalMouse("${Json.encode(act)},$x,$y,$modExtraJs") { resp ->
                         if (resp?.get("ok") == true) out.complete(mouseOkJson("dom"))
                         else out.complete(bridgeErrorJson(resp, "webview_input_unresponsive", "DOM mouse $act failed"))
                     }
@@ -2357,14 +2452,16 @@ class WebCloudHost(
     }
 
     private fun dispatchNativeKeyOnMain(view: WebView, keyCode: Int, down: Boolean) {
-        if (down) heldNativeKeys.add(keyCode)
+        if (down) heldNativeKeys.add(keyCode) else heldNativeKeys.remove(keyCode)
+        val metaState = metaStateForHeldKeys(heldNativeKeys)
+        val scanCode = scanCodeForKeyCode(keyCode)
         view.requestFocus()
         val now = SystemClock.uptimeMillis()
         view.dispatchKeyEvent(
             KeyEvent(
                 now, now,
                 if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
-                keyCode, 0, 0, KeyEvent.KEYCODE_UNKNOWN, 0, 0,
+                keyCode, 0, metaState, KeyEvent.KEYCODE_UNKNOWN, scanCode, 0,
                 InputDevice.SOURCE_KEYBOARD,
             )
         )
