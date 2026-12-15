@@ -31,12 +31,13 @@ from selenium.webdriver.remote.command import Command
 from selenium.common.exceptions import WebDriverException
 
 from module.config import Config
+from module.game import browser_mirror
 from module.game.base import FrameCapture, GameControllerBase
 from module.logger import Logger
 # from utils.encryption import wdp_encrypt, wdp_decrypt
 
 from utils.console import is_docker_started
-from utils.pause import pause_ctl
+from utils.pause import RunStopRequested, pause_ctl
 
 
 class CloudGameLoginTimeoutError(RuntimeError):
@@ -284,46 +285,84 @@ class CloudGameController(GameControllerBase):
             driver_path = self._get_integrated_driver_path(browser_root)
             if not os.path.exists(browser_path) or not os.path.exists(driver_path):
                 os.makedirs(browser_root, exist_ok=True)
-                args = ["--browser", browser_type,
-                        "--cache-path", browser_root,
-                        "--browser-version", self.INTEGRATED_BROWSER_VERSION,
-                        "--force-browser-download",
-                        "--skip-driver-in-path",
-                        "--skip-browser-in-path"]
-                if self.cfg.browser_download_use_mirror:
-                    self.log_info(f"正在使用镜像源，浏览器镜像源：{self.cfg.browser_mirror_urls['chrome']}，"
-                                  f"驱动镜像源：{self.cfg.browser_mirror_urls['chromedriver']}")
-                    args.extend([
-                        "--browser-mirror-url", self.cfg.browser_mirror_urls["chrome"],
-                        "--driver-mirror-url", self.cfg.browser_mirror_urls["chromedriver"],
-                    ])
-                try:
-                    self.log_info("正在下载浏览器和驱动...")
-                    SeleniumManager().binary_paths(args)
-                except WebDriverException as e:
-                    raise RuntimeError(f"浏览器和驱动下载失败：{e}")
+                mirror_error: Exception | None = None
+                if getattr(self.cfg, "browser_download_use_mirror", False):
+                    mirror_urls = getattr(self.cfg, "browser_mirror_urls", None)
+                    chrome_mirror = browser_mirror.normalize_mirror_url(mirror_urls, "chrome")
+                    driver_mirror = browser_mirror.normalize_mirror_url(mirror_urls, "chromedriver")
+                    self.log_info(
+                        f"正在使用镜像源直链下载，浏览器镜像源：{chrome_mirror}，驱动镜像源：{driver_mirror}"
+                    )
+                    try:
+                        browser_path, driver_path = browser_mirror.ensure_integrated_browser_and_driver(
+                            browser_root=browser_root,
+                            version=self.INTEGRATED_BROWSER_VERSION,
+                            platform_dir=platform_dir,
+                            mirror_urls=mirror_urls,
+                            logger=self.logger,
+                        )
+                    except RunStopRequested:
+                        raise
+                    except browser_mirror.MirrorDownloadError as e:
+                        mirror_error = e
+                        self.log_warning(f"镜像源直链下载失败（{e}），将回退到官方源重试...")
+
+                if not os.path.exists(browser_path) or not os.path.exists(driver_path):
+                    args = ["--browser", browser_type,
+                            "--cache-path", browser_root,
+                            "--browser-version", self.INTEGRATED_BROWSER_VERSION,
+                            "--force-browser-download",
+                            "--skip-driver-in-path",
+                            "--skip-browser-in-path",
+                            "--avoid-stats"]
+                    try:
+                        self.log_info("正在下载浏览器和驱动...")
+                        SeleniumManager().binary_paths(args)
+                    except WebDriverException as e:
+                        if mirror_error is not None:
+                            raise RuntimeError(
+                                f"浏览器和驱动下载失败（镜像源：{mirror_error}；官方源回退：{e}）"
+                            ) from e
+                        raise RuntimeError(f"浏览器和驱动下载失败：{e}") from e
         else:
             # 尝试在本地查找浏览器
             os.makedirs(browser_root, exist_ok=True)
-            args = ["--browser", browser_type,
-                    "--cache-path", browser_root,
-                    "--avoid-browser-download",
-                    "--skip-driver-in-path"]
-            if self.cfg.browser_download_use_mirror:
-                if browser_type == "chrome":
-                    args.extend([
-                        "--driver-mirror-url", self.cfg.browser_mirror_urls["chromedriver"]
-                    ])
-                elif browser_type == "edge":
-                    args.extend([
-                        "--driver-mirror-url", self.cfg.browser_mirror_urls["edgedriver"]
-                    ])
-            try:
-                result = SeleniumManager().binary_paths(args)
-            except WebDriverException as e:
-                raise RuntimeError(f"查找 {browser_type} 浏览器出错：{e}")
-            browser_path = result["browser_path"]
-            driver_path = result["driver_path"]
+            mirror_result: tuple[str, str] | None = None
+            mirror_error = None
+            if getattr(self.cfg, "browser_download_use_mirror", False) and browser_type in ("chrome", "edge"):
+                mirror_urls = getattr(self.cfg, "browser_mirror_urls", None)
+                try:
+                    mirror_result = browser_mirror.ensure_local_browser_driver(
+                        browser_type=browser_type,
+                        browser_root=browser_root,
+                        platform_dir=platform_dir,
+                        mirror_urls=mirror_urls,
+                        logger=self.logger,
+                    )
+                except RunStopRequested:
+                    raise
+                except browser_mirror.MirrorDownloadError as e:
+                    mirror_error = e
+                    self.log_warning(f"镜像源直链准备 {browser_type} 驱动失败（{e}），将回退到官方源重试...")
+
+            if mirror_result is not None:
+                browser_path, driver_path = mirror_result
+            else:
+                args = ["--browser", browser_type,
+                        "--cache-path", browser_root,
+                        "--avoid-browser-download",
+                        "--skip-driver-in-path",
+                        "--avoid-stats"]
+                try:
+                    result = SeleniumManager().binary_paths(args)
+                except WebDriverException as e:
+                    if mirror_error is not None:
+                        raise RuntimeError(
+                            f"查找 {browser_type} 浏览器或下载驱动出错（镜像源：{mirror_error}；官方源回退：{e}）"
+                        ) from e
+                    raise RuntimeError(f"查找 {browser_type} 浏览器出错：{e}") from e
+                browser_path = result["browser_path"]
+                driver_path = result["driver_path"]
         self.log_debug(f"browser_path = {browser_path}")
         self.log_debug(f"driver_path = {driver_path}")
         return browser_path, driver_path
