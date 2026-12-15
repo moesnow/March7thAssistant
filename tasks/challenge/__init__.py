@@ -96,7 +96,15 @@ class ChallengeManager:
             if not confirmed_full and getattr(game_mode, "regular_completed", False) is True:
                 verify_fn = getattr(game_mode, "verify_total_full_stars", None)
                 if callable(verify_fn):
-                    confirmed_full = bool(verify_fn())
+                    try:
+                        confirmed_full = bool(verify_fn())
+                    except FATAL_GAME_ERRORS:
+                        raise
+                    except Exception as err:
+                        log.warning(f"[{mode}] 结算后复核常规总星失败，跳过星启追打（不影响已完成常规成绩）：{err}")
+                        if not self._recover_after_stellar_failure():
+                            raise
+                        return
             if not confirmed_full:
                 return
             highest = game_mode.stellar.highest_level

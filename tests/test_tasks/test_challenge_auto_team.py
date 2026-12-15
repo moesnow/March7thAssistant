@@ -452,3 +452,24 @@ def test_challenge_manager_stellar_chase_gates_and_restores(monkeypatch):
     mgr.game_modes = {"memoryofchaos": mode_35_36}
     mgr.run("memoryofchaos")
     assert len(calls) == 1
+
+    # 复核总星导航抛普通异常但成功确认回到主界面时，跳过追打且不把已完成常规任务判失败
+    calls.clear()
+    mode_verify_err = FakeMode(full_stars=False, level_range=(10, 12))
+    mode_verify_err.stellar.highest_level = 12
+    mode_verify_err.regular_completed = True
+
+    def _verify_timeout():
+        raise RuntimeError("guide4 nav timeout")
+
+    mode_verify_err.verify_total_full_stars = _verify_timeout
+    mgr.game_modes = {"memoryofchaos": mode_verify_err}
+    monkeypatch.setattr(challenge_mod.ChallengeManager, "_recover_after_stellar_failure", staticmethod(lambda: True))
+    mgr.run("memoryofchaos")
+    assert len(calls) == 1
+
+    # 复核总星失败且未能确认恢复界面时，必须继续上抛
+    import pytest
+    monkeypatch.setattr(challenge_mod.ChallengeManager, "_recover_after_stellar_failure", staticmethod(lambda: False))
+    with pytest.raises(RuntimeError, match="guide4 nav timeout"):
+        mgr.run("memoryofchaos")
