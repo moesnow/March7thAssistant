@@ -218,39 +218,54 @@ class Synthesis:
     @staticmethod
     def _grid_moved(before, after, threshold=0.015):
         if before is None or after is None:
-            return True
+            return False
         from tasks.base.list_drag import changed_ratio
         return changed_ratio(before, after) >= threshold
+
+    @staticmethod
+    def _clamp_crop(crop):
+        if not isinstance(crop, tuple) or len(crop) != 4:
+            return crop
+        x, y, w, h = crop
+        if not all(isinstance(v, (int, float)) for v in (x, y, w, h)):
+            return crop
+        x1 = max(0.0, min(1.0, float(x)))
+        y1 = max(0.0, min(1.0, float(y)))
+        x2 = max(0.0, min(1.0, float(x + w)))
+        y2 = max(0.0, min(1.0, float(y + h)))
+        if x2 <= x1 or y2 <= y1:
+            return None
+        return (x1, y1, x2 - x1, y2 - y1)
 
     @staticmethod
     def _cell_is_selected(tgt):
         """核对候选格上下边框是否出现高亮白框，确认点击实际落在该光锥上。"""
         ((left, top), (_, bottom)) = tgt
         strips = [
-            auto.calculate_crop_with_pos((max(0, left - 15), bottom + 70), (125, 35)),
-            auto.calculate_crop_with_pos((max(0, left - 15), max(0, top - 55)), (125, 40)),
+            Synthesis._clamp_crop(auto.calculate_crop_with_pos((left - 15, bottom + 70), (125, 35))),
+            Synthesis._clamp_crop(auto.calculate_crop_with_pos((left - 15, top - 55), (125, 40))),
         ]
-        saw_frame = False
         import numpy as np
         for strip_crop in strips:
+            if strip_crop is None:
+                continue
             frame = Synthesis._take_crop_frame(strip_crop)
             if frame is None:
                 continue
-            saw_frame = True
             rgb = np.asarray(frame.convert("RGB"))
             if rgb.size == 0:
                 continue
             white = (rgb[:, :, 0] >= 230) & (rgb[:, :, 1] >= 230) & (rgb[:, :, 2] >= 230)
             if float(white.mean(axis=1).max()) >= 0.50:
                 return True
-        return not saw_frame
+        return False
 
     @staticmethod
     def _detail_title_is_three_star():
         """核对右侧详情面板光锥名称为 3 星蓝色（排除 4 星紫、5 星金及空标题）。"""
         frame = Synthesis._take_crop_frame(Synthesis.LC3_DETAIL_TITLE_CROP)
         if frame is None:
-            return True
+            return False
         import numpy as np
         rgb = np.asarray(frame.convert("RGB"), dtype=np.int16)
         if rgb.size == 0:

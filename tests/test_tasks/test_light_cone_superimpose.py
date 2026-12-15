@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from PIL import Image
 import pytest
 
 from tasks.daily import synthesis
@@ -12,11 +13,37 @@ APPLY = ((1630, 930), (1730, 970))
 RECEIPT = ((860, 920), (1010, 970))
 
 
+def _default_screenshot_handler():
+    white_border = Image.new("RGB", (60, 20), color=(250, 250, 250))
+    blue_title = Image.new("RGB", (60, 20), color=(83, 123, 187))
+    empty_slots = Image.new("RGB", (80, 30), color=(28, 32, 42))
+    filled_slots = Image.new("RGB", (80, 30), color=(90, 145, 220))
+    grid_toggle = {"n": 0}
+    slot_toggle = {"n": 0}
+
+    def take_shot(*args, **kwargs):
+        crop = kwargs.get("crop")
+        if crop == synthesis.Synthesis.LC3_DETAIL_TITLE_CROP:
+            return (blue_title, (0, 0), 1.0)
+        if crop == synthesis.Synthesis.LC3_GRID_CROP:
+            grid_toggle["n"] += 1
+            val = 60 if grid_toggle["n"] % 2 else 180
+            return (Image.new("RGB", (64, 64), color=(val, val, val)), (0, 0), 1.0)
+        if crop == synthesis.Synthesis.LC3_MATERIAL_SLOTS_CROP:
+            slot_toggle["n"] += 1
+            img = empty_slots if slot_toggle["n"] % 2 else filled_slots
+            return (img, (0, 0), 1.0)
+        return (white_border, (0, 0), 1.0)
+
+    return take_shot
+
+
 @pytest.fixture
 def bag(monkeypatch):
     auto = Mock()
     auto.click_element.return_value = True
     auto.click_element_with_pos.return_value = True
+    auto.take_screenshot.side_effect = _default_screenshot_handler()
     auto.find_element.side_effect = lambda _path, kind, *args, **kwargs: [] if kind == "image_with_multiple_targets" else None
     scroll = Mock(return_value=True)
     log = Mock()
@@ -273,14 +300,13 @@ def test_unselected_white_border_skips_candidate(bag):
 
 
 def test_unchanged_material_slots_after_auto_place_skips_apply_without_error(bag):
-    from PIL import Image
-
     empty_slots = Image.new("RGB", (80, 30), color=(28, 32, 42))
+    base_shot = _default_screenshot_handler()
     show_one_cone(bag, missing="close.png")
     bag.auto.take_screenshot.side_effect = (
         lambda *args, **kwargs: (empty_slots, (0, 0), 1.0)
         if kwargs.get("crop") == synthesis.Synthesis.LC3_MATERIAL_SLOTS_CROP
-        else None
+        else base_shot(*args, **kwargs)
     )
 
     assert synthesis.Synthesis.lc3star_superimpose() is True
@@ -290,13 +316,12 @@ def test_unchanged_material_slots_after_auto_place_skips_apply_without_error(bag
 
 
 def test_stagnant_drag_keeps_tried_positions_and_stops_early(bag):
-    from PIL import Image
-
     static_frame = Image.new("RGB", (64, 64), color=(120, 120, 120))
+    base_shot = _default_screenshot_handler()
     bag.auto.take_screenshot.side_effect = (
         lambda *args, **kwargs: (static_frame, (0, 0), 1.0)
         if kwargs.get("crop") == synthesis.Synthesis.LC3_GRID_CROP
-        else None
+        else base_shot(*args, **kwargs)
     )
     detail_clicks = []
 
@@ -319,3 +344,52 @@ def test_stagnant_drag_keeps_tried_positions_and_stops_early(bag):
     assert synthesis.Synthesis.lc3star_superimpose() is True
     assert len(detail_clicks) == 1
     assert bag.scroll.call_count == 2
+
+
+def test_negative_monitor_origin_preserves_client_crop_coordinates(bag):
+    # Game window on a left secondary monitor: origin (-1920, 0), size (1920, 1080)
+    captured_crops = []
+    white_border = Image.new("RGB", (60, 20), color=(250, 250, 250))
+
+    def calc_crop(left_top, size):
+        return ((left_top[0] - (-1920)) / 1920, left_top[1] / 1080, size[0] / 1920, size[1] / 1080)
+
+    def take_shot(*args, **kwargs):
+        captured_crops.append(kwargs.get("crop"))
+        return (white_border, (0, 0), 1.0)
+
+    bag.auto.calculate_crop_with_pos.side_effect = calc_crop
+    bag.auto.take_screenshot.side_effect = take_shot
+
+    neg_tgt = ((-1720, 300), (-1680, 340))
+    assert synthesis.Synthesis._cell_is_selected(neg_tgt) is True
+    assert len(captured_crops) >= 1
+    x, y, w, h = captured_crops[0]
+    assert 0.0 <= x < 0.2
+    assert 0.0 <= y < 1.0
+    assert w > 0 and h > 0
+
+
+@pytest.mark.parametrize("missing_area", ["border", "title", "slots"])
+def test_missing_confirmation_screenshot_fails_closed(bag, missing_area):
+    base_shot = _default_screenshot_handler()
+    show_one_cone(bag)
+
+    def take_shot(*args, **kwargs):
+        crop = kwargs.get("crop")
+        if missing_area == "title" and crop == synthesis.Synthesis.LC3_DETAIL_TITLE_CROP:
+            return None
+        if missing_area == "slots" and crop == synthesis.Synthesis.LC3_MATERIAL_SLOTS_CROP:
+            return None
+        if missing_area == "border" and crop not in (
+            synthesis.Synthesis.LC3_DETAIL_TITLE_CROP,
+            synthesis.Synthesis.LC3_GRID_CROP,
+            synthesis.Synthesis.LC3_MATERIAL_SLOTS_CROP,
+        ):
+            return None
+        return base_shot(*args, **kwargs)
+
+    bag.auto.take_screenshot.side_effect = take_shot
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    clicked_pos = [c.args[0] for c in bag.auto.click_element_with_pos.call_args_list]
+    assert APPLY not in clicked_pos
