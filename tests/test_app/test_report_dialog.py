@@ -176,6 +176,30 @@ def test_turning_off_screenshots_suppresses_the_partial_attachment_warning(windo
     assert "部分截图不可用" in dialog.frames.captionLabel.text()
 
 
+@pytest.mark.parametrize("include_frames", [False, True])
+def test_reopening_during_upload_keeps_the_submitted_selection(window, qtbot, backend, monkeypatch, include_frames):
+    backend.draft.frames_unavailable = True
+    dialog = open_dialog(window, qtbot)
+    dialog.frames.switch.setChecked(include_frames)
+    dialog.noteEdit.setPlainText("本次说明")
+    pool = Mock()
+    monkeypatch.setattr(report, "QThreadPool", Mock(globalInstance=lambda: pool))
+    dialog.yesButton.click()
+    dialog.done(0)
+
+    reopened = open_dialog(window, qtbot, state="sending")
+    assert reopened.frames.checked() == include_frames
+    assert reopened.frames.captionIcon.isVisibleTo(reopened) == include_frames
+    assert not reopened.frames.switch.isEnabled()
+    assert reopened.noteEdit.toPlainText() == "本次说明" and not reopened.noteEdit.isEnabled()
+    if not include_frames:
+        assert reopened.frames.captionLabel.text() == "这份报告未附带截图。"
+    pool.start.assert_called_once()
+    pool.start.call_args.args[0]()
+    assert reopened.state == "done"
+    assert backend.calls == [("run-1", include_frames, "本次说明")]
+
+
 def test_resuming_without_frames_does_not_claim_no_screenshots_were_saved(window, qtbot, backend):
     backend.draft.frames = []
     backend.draft.pending = SimpleNamespace(include_frames=False)

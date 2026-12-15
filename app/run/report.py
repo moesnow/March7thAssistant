@@ -125,6 +125,15 @@ def report_controller(window):
     return shared(window, "reportController", lambda: ReportController(window))
 
 
+class _Sending:
+    """后台上传期间重开对话框时，沿用点击上报时的选择。"""
+
+    def __init__(self, draft, include_frames, note):
+        self.draft = draft
+        self.include_frames = include_frames
+        self.note = note
+
+
 class ReportController(QObject):
     """主窗口上共享一份。整理和上传都在后台线程，关掉对话框也会传完，结果在主窗口提示。"""
     prepared = Signal(str, object)
@@ -137,7 +146,7 @@ class ReportController(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window_ = window
-        self.sending = None       # 正在上传的 Draft
+        self.sending = None       # 正在上传的草稿和选项
         self.dialog = None        # 正在显示的对话框
         self.lastProgress = (0, 0)
         self._codes = None
@@ -178,7 +187,7 @@ class ReportController(QObject):
     def submit(self, draft, include_frames, note):
         if self.sending is not None:
             return False
-        self.sending, self.lastProgress = draft, (0, 0)
+        self.sending, self.lastProgress = _Sending(draft, include_frames, note), (0, 0)
 
         def work():
             try:
@@ -661,9 +670,10 @@ class ReportDialog(MessageBoxBase):
         controller.dialog = self
         for signal, slot in self._connections():
             signal.connect(slot)
-        if controller.sending is not None and controller.sending.run_id == run_id:
+        sending = controller.sending
+        if sending is not None and sending.draft.run_id == run_id:
             self._attempted = True
-            self._showDraft(controller.sending)
+            self._showDraft(sending.draft, sending)
             self._setState("sending")
             self._progress(run_id, *controller.lastProgress)
         else:
@@ -717,14 +727,14 @@ class ReportDialog(MessageBoxBase):
         self.notice.show()
         self.introLabel.hide()
 
-    def _showDraft(self, draft):
+    def _showDraft(self, draft, sending=None):
         self.draft = draft
         self.envRow.setSummary(environment_text(draft.environment))
-        pending = draft.pending
-        if pending is not None:
-            self.noteEdit.setPlainText(getattr(pending, "note", "") or "")
-        self.frames.setFrames(draft.frames, checked=pending.include_frames if pending is not None else True,
-                              locked=pending is not None, unavailable=draft.frames_unavailable)
+        options = draft.pending or sending
+        if options is not None:
+            self.noteEdit.setPlainText(getattr(options, "note", "") or "")
+        self.frames.setFrames(draft.frames, checked=options.include_frames if options is not None else True,
+                              locked=options is not None, unavailable=draft.frames_unavailable)
 
     # 后台结果 ------------------------------------------------------------
 
