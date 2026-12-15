@@ -62,6 +62,7 @@ def iter_matching_characters(
     for page in range(max_pages):
         if not remaining_by_identity and not remaining_by_name:
             break
+        seen_on_page: list[str] = []
         for x in slots:
             if not remaining_by_identity and not remaining_by_name:
                 break
@@ -72,7 +73,16 @@ def iter_matching_characters(
             except FATAL_GAME_ERRORS:
                 raise
             except Exception:
-                continue
+                # 若前序行迹/装配子页切换导致页签状态与 reader.tab 失步，强制重切详情页自愈一次
+                reader.tab = None
+                try:
+                    reader.open_tab("detail")
+                    summary = reader.finish_summary(reader.begin_summary())
+                except FATAL_GAME_ERRORS:
+                    raise
+                except Exception as retry_err:
+                    log.warning(f"角色顶栏第 {page + 1} 页读取摘要失败：{retry_err}")
+                    continue
             # 复用 character_export 的开拓者身份判定；无法确认身份时安全跳过，避免昵称撞名误匹配
             if summary.get("is_trailblazer") is None:
                 from tasks.character_export import parser as export_parser
@@ -83,6 +93,7 @@ def iter_matching_characters(
                     continue
                 summary = dict(summary)
                 summary["is_trailblazer"] = identified is True
+            seen_on_page.append(f"{summary.get('name')}({summary.get('path')})")
             ident = _character_identity(summary)
             if ident in remaining_by_identity:
                 matched_char = remaining_by_identity.pop(ident)
@@ -97,7 +108,9 @@ def iter_matching_characters(
                     matched = remaining_by_name.pop(norm)
                     log.info(f"角色定位成功：{matched}（第 {page + 1} 页）")
                     yield matched, summary
+        log.debug(f"角色顶栏第 {page + 1} 页已扫描：{seen_on_page}")
         if (not remaining_by_identity and not remaining_by_name) or not reader.next_avatars():
+            log.info(f"角色顶栏扫描结束于第 {page + 1} 页（本页：{seen_on_page}）")
             break
         slots = reader.avatar_slots()[1:]
     for missing in remaining_by_identity.values():

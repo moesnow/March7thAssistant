@@ -97,60 +97,73 @@ def upgrade_selected_character_traces(
     """在已选中的角色页打开「行迹」，逐个尝试升级未满级技能节点，仅在确认等级提升后计入成功。"""
     upgraded = 0
     skipped_insufficient = 0
+    node_drawer_open = False
 
-    for _ in range(max_upgrades):
-        nodes = _find_unmaxed_trace_nodes(
-            target_basic=target_basic, target_main=target_main, char_skills=char_skills
-        )
-        if not nodes:
-            log.info("当前角色行迹页面未发现待升级的技能节点")
-            break
-        log.info(f"检测到 {len(nodes)} 个待升级行迹节点：{[(cur, tgt) for _, cur, tgt in nodes]}")
-
-        progressed_in_round = False
-        for (cx, cy), cur, target in nodes:
-            if upgraded >= max_upgrades:
-                break
-            if not auto.click_element_with_pos(((cx - 12, cy - 12), (cx + 12, cy + 12))):
-                continue
+    def _close_node_drawer() -> None:
+        nonlocal node_drawer_open
+        if node_drawer_open:
+            auto.press_key("esc")
             time.sleep(0.8)
+            node_drawer_open = False
 
-            # 检测按钮本身是否显示「材料不足」（位于 TRACE_ACTION_CROP，无需按 esc，避免退出整个行迹树）
-            if auto.find_element("材料不足", "text", crop=TRACE_ACTION_CROP, max_retries=1, include=True):
-                skipped_insufficient += 1
-                continue
-
-            if auto.click_element(("升级", "激活"), "text", crop=TRACE_ACTION_CROP, max_retries=2, include=True):
-                time.sleep(1.0)
-                # 确认是否存在弹窗拦截（如信用点/材料不足提示）
-                if auto.find_element(("材料不足", "信用点不足"), "text", crop=_crop(600, 320, 1320, 760), max_retries=1, include=True):
-                    skipped_insufficient += 1
-                    auto.press_key("esc")
-                    time.sleep(0.6)
-                    continue
-                # 正向重新扫描全部节点，仅当原位置节点明确读到等级上升（ncur > cur）时才计入成功
-                after_all = _scan_all_trace_nodes()
-                confirmed_increased = any(
-                    abs(nx - cx) < 40 and abs(ny - cy) < 40 and ncur > cur
-                    for (nx, ny), ncur, _ in after_all
-                )
-                if not confirmed_increased:
-                    log.info(f"行迹节点（{cur}/{target}）点击后未能正向读到等级上升，不计为成功")
-                    continue
-                upgraded += 1
-                progressed_in_round = True
-                log.info(f"行迹/技能加点成功（{cur} -> {cur + 1}/{target}，本角色累计 {upgraded} 次）")
-                time.sleep(0.6)
+    try:
+        for _ in range(max_upgrades):
+            nodes = _find_unmaxed_trace_nodes(
+                target_basic=target_basic, target_main=target_main, char_skills=char_skills
+            )
+            if not nodes:
+                log.info("当前角色行迹页面未发现待升级的技能节点")
                 break
+            log.info(f"检测到 {len(nodes)} 个待升级行迹节点：{[(cur, tgt) for _, cur, tgt in nodes]}")
 
-        if not progressed_in_round:
-            log.info("当前角色所有待升级行迹均因材料或前置条件限制无法继续，结束本角色行迹培养")
-            break
+            progressed_in_round = False
+            for (cx, cy), cur, target in nodes:
+                if upgraded >= max_upgrades:
+                    break
+                if not auto.click_element_with_pos(((cx - 12, cy - 12), (cx + 12, cy + 12))):
+                    continue
+                node_drawer_open = True
+                time.sleep(0.8)
 
-    # 仅在确认仍处于全屏「行迹」子页时按一次 esc 返回角色详情页，避免误退出角色界面
-    if auto.find_element("行迹", "text", crop=_crop(0, 0, 260, 120), max_retries=1, include=True):
-        auto.press_key("esc")
-        time.sleep(0.8)
+                # 检测按钮本身是否显示「材料不足」（位于 TRACE_ACTION_CROP）
+                if auto.find_element("材料不足", "text", crop=TRACE_ACTION_CROP, max_retries=1, include=True):
+                    skipped_insufficient += 1
+                    _close_node_drawer()
+                    continue
+
+                if auto.click_element(("升级", "激活"), "text", crop=TRACE_ACTION_CROP, max_retries=2, include=True):
+                    time.sleep(1.0)
+                    # 确认是否存在弹窗拦截（如信用点/材料不足提示）
+                    if auto.find_element(("材料不足", "信用点不足"), "text", crop=_crop(600, 320, 1320, 760), max_retries=1, include=True):
+                        skipped_insufficient += 1
+                        auto.press_key("esc")
+                        time.sleep(0.6)
+                        _close_node_drawer()
+                        continue
+                    # 先收起右侧技能详情抽屉，使行迹画布回到原始坐标系后再正向回扫节点等级
+                    _close_node_drawer()
+                    after_all = _scan_all_trace_nodes()
+                    confirmed_increased = any(
+                        abs(nx - cx) < 40 and abs(ny - cy) < 40 and ncur > cur
+                        for (nx, ny), ncur, _ in after_all
+                    )
+                    if not confirmed_increased:
+                        log.info(f"行迹节点（{cur}/{target}）点击后未能正向读到等级上升，不计为成功")
+                        continue
+                    upgraded += 1
+                    progressed_in_round = True
+                    log.info(f"行迹/技能加点成功（{cur} -> {cur + 1}/{target}，本角色累计 {upgraded} 次）")
+                    time.sleep(0.6)
+                    break
+
+                _close_node_drawer()
+
+            if not progressed_in_round:
+                log.info("当前角色所有待升级行迹均因材料或前置条件限制无法继续，结束本角色行迹培养")
+                break
+    finally:
+        # 兜底：若循环异常中断时右侧抽屉仍处于打开状态，按一次 esc 收起以恢复左侧页签栏
+        _close_node_drawer()
 
     return {
         "upgraded": upgraded,

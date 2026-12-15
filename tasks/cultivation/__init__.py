@@ -129,6 +129,7 @@ def _run_unified_character_pass(
                 outcome["name"] = name
                 outcome["found"] = True
                 out["traces"].append(outcome)
+                active_reader.open_tab("detail")
             if ident in equip_by_ident:
                 log.info(f"[合并培养] 官方智能装配：{name}")
                 active_reader.open_tab("relics")
