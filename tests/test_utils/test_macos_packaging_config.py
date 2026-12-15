@@ -22,6 +22,7 @@ REPO = Path(__file__).resolve().parents[2]
 MACOS_SPEC = REPO / "tools" / "macos" / "March7th Assistant.spec"
 STAGE_ADB_SH = REPO / ".github" / "scripts" / "stage-adb-service.sh"
 MACOS_WORKFLOW = REPO / ".github" / "workflows" / "15.macos.yml"
+MIRROR_MACOS_WORKFLOW = REPO / ".github" / "workflows" / "16.upload_mirrorchyan_macos.yml"
 RELEASE_WORKFLOW = REPO / ".github" / "workflows" / "1.build_release.yml"
 
 
@@ -620,9 +621,18 @@ def test_build_release_workflow_parallel_build_and_unified_publish():
     assert len(mirror_trigger_steps) == 1
     assert all("MirrorChyan Uploading" not in s.get("run", "") for s in build_steps)
 
-    # 5. 下游 mirror-android 与 notify-mirror 仅在 publish 成功后单次执行
+    # 5. 下游 mirror-android、mirror-macos 与 notify-mirror 仅在 publish 成功后单次执行
     assert _normalize_needs(jobs["mirror-android"].get("needs")) == {"android", "publish"}
     assert "needs.publish.outputs.mirror_release_ready == 'true'" in jobs["mirror-android"]["if"]
+    assert "mirror-macos" in jobs
+    mirror_macos = jobs["mirror-macos"]
+    assert _normalize_needs(mirror_macos.get("needs")) == {"macos", "publish"}
+    assert "needs.macos.result == 'success'" in mirror_macos["if"]
+    assert "needs.publish.outputs.mirror_release_ready == 'true'" in mirror_macos["if"]
+    assert mirror_macos["uses"] == "./.github/workflows/16.upload_mirrorchyan_macos.yml"
+    assert mirror_macos["permissions"] == {"contents": "read"}
+    assert mirror_macos["with"] == {"tag": "${{ github.ref_name }}"}
+    assert mirror_macos["secrets"] == {"MirrorChyanUploadToken": "${{ secrets.MirrorChyanUploadToken }}"}
     assert _normalize_needs(jobs["notify-mirror"].get("needs")) == {"publish"}
     assert "needs.publish.outputs.mirror_release_ready == 'true'" in jobs["notify-mirror"]["if"]
     assert "publish-macos" not in jobs
@@ -982,3 +992,144 @@ def test_validate_ocr_self_check_payload_rejects_mismatched_engines(default_stat
     }
     with pytest.raises(RuntimeError):
         verify_macos_bundle.validate_ocr_self_check_payload(payload)
+
+
+# ---------- 8. Mirror 酱 macOS DMG 上传工作流校验 ----------
+
+def _extract_heredoc_python(run_script: str) -> str:
+    match = re.search(r"<<'PY'\n(.*?)\nPY(?:\n|$)", run_script, flags=re.DOTALL)
+    assert match is not None, f"未找到内联 Python heredoc：\n{run_script}"
+    return match.group(1)
+
+
+def test_mirrorchyan_macos_workflow_structure_and_security():
+    data = _load_yaml(MIRROR_MACOS_WORKFLOW)
+    on_cfg = data.get("on") or data.get(True)
+    assert on_cfg is not None
+    assert "workflow_dispatch" in on_cfg
+    assert "workflow_call" in on_cfg
+    assert on_cfg["workflow_dispatch"]["inputs"]["tag"]["required"] is True
+    assert on_cfg["workflow_call"]["inputs"]["tag"]["required"] is True
+    assert on_cfg["workflow_call"]["secrets"]["MirrorChyanUploadToken"]["required"] is True
+    assert data["permissions"] == {"contents": "read"}
+
+    job = data["jobs"]["mirrorchyan"]
+    assert job["runs-on"] == "ubuntu-24.04"
+    assert job["concurrency"]["group"] == "mirrorchyan-macos-${{ inputs.tag }}"
+    assert job["concurrency"]["cancel-in-progress"] is False
+
+    steps = job["steps"]
+    step_by_name = {step["name"]: step for step in steps}
+
+    # 1. 下载与校验已公开 Release 的 DMG（SHA-256 + UDIF koly + 通道判定）
+    verify_step = step_by_name["Download and verify the published DMG"]
+    verify_run = verify_step["run"]
+    for token in (
+        "March7thAssistant_full_macos_arm64.dmg",
+        "select(.draft == false)",
+        'select(.name == $dmg and .state == "uploaded")',
+        "sha256sum --check",
+        'b"koly"',
+        "channel=alpha",
+        "channel=beta",
+        "channel=stable",
+    ):
+        assert token in verify_run
+
+    # 2. 固定官方上传脚本 commit + SHA-256、启用 TLS 验证、保留原始文件名并启用流式上传依赖
+    prep_step = step_by_name["Prepare MirrorChyan uploader"]
+    prep_run = prep_step["run"]
+    assert "MirrorChyan/uploading-action/65d6a715a242c8c37216347e238b99a4928717f4/python/upload.py" in prep_run
+    assert "efda2a3940abe26b801b9b29a2207a04c9ae8c4552dae769d7b62a0d138bd98e" in prep_run
+    assert "sha256sum --check" in prep_run
+    assert "verify=False" in prep_run
+    assert "ospkg.path.basename(file)" in prep_run
+    assert "requests==2.34.2" in prep_run
+    assert "requests-toolbelt==1.0.0" in prep_run
+
+    # 3. 上传命令使用规范平台参数 darwin / arm64，直接分发原始 .dmg（不外包 .zip）
+    upload_step = step_by_name["Upload DMG to MirrorChyan"]
+    upload_run = upload_step["run"]
+    assert 'March7thAssistant "$TAG" darwin arm64 "$CHANNEL" "$UPLOAD_TOKEN" "$RUNNER_TEMP/March7thAssistant_full_macos_arm64.dmg"' in upload_run
+    assert "extra_zip" not in upload_run
+
+
+def test_mirrorchyan_macos_workflow_inline_scripts(tmp_path: Path):
+    data = _load_yaml(MIRROR_MACOS_WORKFLOW)
+    steps = {step["name"]: step for step in data["jobs"]["mirrorchyan"]["steps"]}
+
+    # 1. 验证 DMG UDIF koly 校验脚本
+    dmg_check_code = _extract_heredoc_python(steps["Download and verify the published DMG"]["run"])
+
+    valid_dmg = tmp_path / "valid.dmg"
+    valid_dmg.write_bytes(b"\x00" * 1024 + b"koly" + b"\x00" * 508)
+    ok = subprocess.run(
+        [sys.executable, "-", str(valid_dmg)],
+        input=dmg_check_code,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+    )
+    assert ok.returncode == 0, ok.stderr
+
+    truncated = tmp_path / "tiny.dmg"
+    truncated.write_bytes(b"koly")
+    bad_tiny = subprocess.run(
+        [sys.executable, "-", str(truncated)],
+        input=dmg_check_code,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+    )
+    assert bad_tiny.returncode != 0
+
+    not_dmg = tmp_path / "html.dmg"
+    not_dmg.write_bytes(b"<html>error</html>" + b"\x00" * 600)
+    bad_magic = subprocess.run(
+        [sys.executable, "-", str(not_dmg)],
+        input=dmg_check_code,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+    )
+    assert bad_magic.returncode != 0
+
+    # 2. 验证官方 upload.py 安全加固脚本（同时处理多行与行内 verify=False，且替换 download_name）
+    patch_code = _extract_heredoc_python(steps["Prepare MirrorChyan uploader"]["run"])
+    sample_uploader = tmp_path / "mirrorchyan_upload.py"
+    sample_uploader.write_text(
+        (
+            "import os as ospkg\r\n"
+            "import requests\r\n"
+            "\r\n"
+            "def upload(url, data, upload_args):\r\n"
+            "    r1 = requests.post(\r\n"
+            "        url,\r\n"
+            "        data=data,\r\n"
+            "        verify=False,\r\n"
+            "    )\r\n"
+            "    r2 = requests.post(url, verify=False, **upload_args)\r\n"
+            "    r3 = requests.get(\r\n"
+            "            url,\r\n"
+            "            verify=False,\r\n"
+            "    )\r\n"
+            "    return r1, r2, r3\r\n"
+            "\r\n"
+            "def pick_name(rid, version, os_name, arch, file, file_ext):\r\n"
+            '    download_name = "-".join(filter(bool, [rid, version, os_name, arch])) + file_ext\r\n'
+            "    return download_name\r\n"
+        ),
+        encoding="utf-8",
+    )
+    patched = subprocess.run(
+        [sys.executable, "-", str(sample_uploader)],
+        input=patch_code,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+    )
+    assert patched.returncode == 0, patched.stderr
+    result_text = sample_uploader.read_text(encoding="utf-8")
+    assert "verify=False" not in result_text
+    assert "r2 = requests.post(url, **upload_args)" in result_text
+    assert "    download_name = ospkg.path.basename(file)" in result_text

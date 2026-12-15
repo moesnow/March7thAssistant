@@ -378,6 +378,18 @@ jobs:
     secrets:
       MirrorChyanUploadToken: ${{ secrets.MirrorChyanUploadToken }}
 
+  mirror-macos:
+    name: Sync DMG to MirrorChyan
+    needs: [macos, publish]
+    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.publish.outputs.mirror_release_ready == 'true' }}
+    uses: ./.github/workflows/16.upload_mirrorchyan_macos.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      MirrorChyanUploadToken: ${{ secrets.MirrorChyanUploadToken }}
+
   notify-mirror:
     name: Refresh mirror metadata
     needs: publish
