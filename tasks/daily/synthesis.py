@@ -278,8 +278,8 @@ class Synthesis:
         return (int(blue.sum()) / fg_count) >= 0.50
 
     @staticmethod
-    def _confirm_selected_is_three_star(tgt):
-        """在点击候选光锥后，于新一帧正向核对候选格星级、选中白框与右侧详情区 3 星蓝色标题。"""
+    def _classify_selected_rarity(tgt):
+        """在点击候选光锥后，于新一帧区分 3★('three')、4/5★('higher') 与无法确认('unknown')。"""
         time.sleep(0.3)
         ((left, top), (right, bottom)) = tgt
         crop_box = auto.calculate_crop_with_pos((left, bottom + 30), (80, 60))
@@ -305,17 +305,24 @@ class Synthesis:
         log.info(
             f"光锥详情检测结果: 3星:{image_detail_three}, 4星:{image_detail_four}, 5星:{image_detail_five}"
         )
-        if image_detail_four or image_detail_five or not image_detail_three:
-            return False
+        if image_detail_four or image_detail_five:
+            return "higher"
+        if not image_detail_three:
+            return "unknown"
 
         if not Synthesis._cell_is_selected(tgt):
             log.warning("候选光锥格未检测到白色选中框，可能点击未生效，跳过该候选")
-            return False
+            return "unknown"
 
         if not Synthesis._detail_title_is_three_star():
             log.warning("右侧详情区标题颜色未确认为 3星蓝色，跳过该候选")
-            return False
-        return True
+            return "unknown"
+        return "three"
+
+    @staticmethod
+    def _confirm_selected_is_three_star(tgt):
+        """在点击候选光锥后，于新一帧正向核对候选格星级、选中白框与右侧详情区 3 星蓝色标题。"""
+        return Synthesis._classify_selected_rarity(tgt) == "three"
 
     @staticmethod
     def lc3star_superimpose():
@@ -356,6 +363,7 @@ class Synthesis:
                         target_id = ["four", "three", "two", "one"]
                         find_target = False
                         progressed = False
+                        seen_higher_rarity = False
                         for tid in target_id:
                             targets = auto.find_element(
                                 f"./assets/images/share/lc/{tid}.png",
@@ -369,7 +377,10 @@ class Synthesis:
                                 log.info(f"检测到光锥位置: {tgt}")
                                 if not auto.click_element_with_pos(tgt):
                                     raise RuntimeError("无法选中检测到的光锥")
-                                if not Synthesis._confirm_selected_is_three_star(tgt):
+                                rarity = Synthesis._classify_selected_rarity(tgt)
+                                if rarity != "three":
+                                    if rarity == "higher":
+                                        seen_higher_rarity = True
                                     log.info("跳过非3星光锥")
                                     Synthesis._record_tried_pos(tgt, tried_on_screen)
                                     continue
@@ -394,6 +405,11 @@ class Synthesis:
                         if progressed:
                             not_find_times = 0
                             continue
+
+                        # 稀有度升序排序下已扫到 4/5 星区域且本屏无更多可叠加 3 星光锥，直接结束避免无效翻页
+                        if seen_higher_rarity:
+                            log.info("已进入 4/5 星光锥区域且无更多可叠加的 3 星光锥，结束扫描")
+                            return True
 
                         before_drag = Synthesis._capture_lc3_grid()
                         if find_target:

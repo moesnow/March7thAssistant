@@ -441,3 +441,21 @@ def test_missing_drag_screenshot_clears_tried_positions_and_superimposes_new_pag
     assert page.get("done_at_page") == 1
     messages = [entry.args[0] for entry in bag.log.info.call_args_list]
     assert "3星光锥叠加完成，继续查找" in messages
+
+
+def test_stops_immediately_once_four_or_five_star_region_reached(bag):
+    def find(path, kind, *args, **kwargs):
+        name = path.rsplit("/", 1)[-1]
+        if kind == "image_with_multiple_targets":
+            return [CONE] if name == "one.png" else []
+        if name == "four_rarity.png":
+            return CONE
+        return None
+
+    bag.auto.find_element.side_effect = find
+
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    # 稀有度升序扫到 4 星区域后直接停止，不浪费 5 轮无效拖动
+    bag.scroll.assert_not_called()
+    messages = [entry.args[0] for entry in bag.log.info.call_args_list]
+    assert "已进入 4/5 星光锥区域且无更多可叠加的 3 星光锥，结束扫描" in messages
