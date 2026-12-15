@@ -52,10 +52,10 @@ class StyleSheet(StyleSheetBase, Enum):
                 qss_content = qss_content.replace("'Microsoft YaHei'", "'PingFang SC', '.AppleSystemUIFont'")
 
             # 替换 Segoe UI 系列字体
-            qss_content = qss_content.replace('"Segoe UI SemiBold"', '"PingFang SC", "BlinkMacSystemFont"')
-            qss_content = qss_content.replace("'Segoe UI SemiBold'", "'PingFang SC', 'BlinkMacSystemFont'")
-            qss_content = qss_content.replace('"Segoe UI"', '"PingFang SC", "BlinkMacSystemFont"')
-            qss_content = qss_content.replace("'Segoe UI'", "'PingFang SC', 'BlinkMacSystemFont'")
+            qss_content = qss_content.replace('"Segoe UI SemiBold"', '"PingFang SC", ".AppleSystemUIFont"')
+            qss_content = qss_content.replace("'Segoe UI SemiBold'", "'PingFang SC', '.AppleSystemUIFont'")
+            qss_content = qss_content.replace('"Segoe UI"', '"PingFang SC", ".AppleSystemUIFont"')
+            qss_content = qss_content.replace("'Segoe UI'", "'PingFang SC', '.AppleSystemUIFont'")
 
         elif sys.platform == 'linux':
             if is_korean:

@@ -263,7 +263,7 @@ def test_status_entry_concurrent_and_second_launch(install, monkeypatch):
     command = [sys.executable, str(install / "main.py"), "--status"]
     env.pop("MARCH7TH_DOCKER_STARTED", None)
     # Real entry processes use the actual host policy, independent of this test's unit-test fixture.
-    automatic = sys.platform == "win32" and not Path("/.dockerenv").is_file()
+    automatic = sys.platform in ("win32", "darwin") and not Path("/.dockerenv").is_file()
     expected_root = install / paths.USERDATA if automatic else install
     explicit = subprocess.run(command + ["--data-dir", "selected"], cwd=install,
                               env=dict(env, M7A_DATA_DIR=str(install / "from-env")),
@@ -289,10 +289,9 @@ def test_status_entry_concurrent_and_second_launch(install, monkeypatch):
         assert all((install / name).is_file() for name in ALL)
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
 @pytest.mark.parametrize("scenario", ["fresh", "legacy", "both", "pending", "interrupted"])
-def test_non_windows_startup_only_selects_paths(install, monkeypatch, caplog, platform, scenario):
-    monkeypatch.setattr(migration, "sys", SimpleNamespace(platform=platform))
+def test_linux_startup_only_selects_paths(install, monkeypatch, caplog, scenario):
+    monkeypatch.setattr(migration, "sys", SimpleNamespace(platform="linux"))
     # proot may expose neither a Docker flag nor a kernel mount entry.
     if scenario != "fresh":
         populate(install, ALL)
@@ -321,6 +320,27 @@ def test_non_windows_startup_only_selects_paths(install, monkeypatch, caplog, pl
     child = migration.initialize(install, session=paths.layout().serialize())
     assert paths.layout().root == expected_root and child["status"] == outcome["status"]
     assert tree() == before
+
+
+@pytest.mark.parametrize("in_container", [False, True])
+def test_macos_startup_migrates_unless_in_container(install, monkeypatch, in_container):
+    monkeypatch.setattr(migration, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(migration, "_in_container", lambda: in_container)
+    populate(install, ALL)
+    outcome = start(install, monkeypatch)
+    if in_container:
+        assert outcome["status"] == "container"
+        assert paths.layout().mode == "legacy"
+        assert all((install / name).is_file() for name in ALL)
+        assert not (install / paths.USERDATA / "backup").exists()
+    else:
+        assert outcome["status"] == "success"
+        assert paths.layout().mode == "userdata"
+        assert not any((install / name).exists() for name in ALL)
+        assert (install / paths.USERDATA / paths.CONFIG).is_file()
+        assert (install / paths.USERDATA / "logs/runs/run.log").is_file()
+        migration.acknowledge()
+        assert start(install, monkeypatch)["status"] == "unchanged"
 
 
 @pytest.mark.parametrize("new, mounted, mode", [(False, True, "legacy"), (True, True, "legacy"),
