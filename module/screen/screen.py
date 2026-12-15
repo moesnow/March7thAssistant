@@ -18,7 +18,9 @@ from typing import Optional
 from module.automation import auto
 from module.automation.automation import _STALE_CLICK_SCREENSHOT_AGE, screenshot_retry_timeout
 from module.automation.input_base import input_deadline, limit_input_deadline, observe_input_dispatch
-from module.game.adb_cloud import dismiss_exit_confirm_on_screen, raise_if_cloud_floating_ball
+from module.game.adb_cloud import (
+    dismiss_exit_confirm_on_screen, handle_unknown_cloud_screen, raise_if_cloud_floating_ball,
+)
 from module.game.adb_transport import AdbError
 from module.automation.background_input import GameWindowLost, InputInterrupted
 from module.config import cfg
@@ -324,12 +326,12 @@ class Screen(metaclass=SingletonMeta):
                 if not autotry:
                     break
                 if touch and i == 1:
-                    # 退出确认弹窗盖住界面时同样识别不出任何页面，先试着点「继续游戏」，
-                    # 能取消就当这一轮白跑，接着重新识别；取消不了再按悬浮球那条路判。
-                    if dismiss_exit_confirm_on_screen(cfg, auto, logger=self.logger):
+                    # 退出确认弹窗盖住界面时同样识别不出任何页面：整屏只识别一次，
+                    # 先试着点「继续游戏」，能取消就当这一轮白跑接着重新识别；
+                    # 没这个弹窗再按悬浮球面板那条路判。
+                    if handle_unknown_cloud_screen(cfg, auto, logger=self.logger):
                         self._reset_screen_state()
                         continue
-                    raise_if_cloud_floating_ball(cfg, auto, logger=self.logger)
                 if i + 1 < max_retries:
                     delay = 0.5
                     if (deadline := input_deadline.get()) is not None:

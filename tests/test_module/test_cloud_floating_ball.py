@@ -213,3 +213,86 @@ def test_run_steps_escalates_final_step_false_to_cloud_floating_ball_error(monke
         task_steps.run_steps([("每日实训", lambda: False)])
 
     assert error.value.code == "cloud_floating_ball"
+
+
+def exit_dialog_rows():
+    """画面上出现云 App 的退出确认弹窗（标题在上，左「继续游戏」右「退出游戏」）。"""
+    return [
+        ocr_line("是否确认退出游戏", 554, 334, 171, 25),
+        ocr_line("继续游戏", 453, 391, 89, 25),
+        ocr_line("退出游戏", 647, 391, 89, 25),
+    ]
+
+
+def test_exit_confirm_on_unknown_screen_reuses_one_ocr_and_continues(screen_env):
+    """识别不出界面时整屏只 OCR 一次；点掉退出确认框后重新识别，能正常认出界面。"""
+    screen, auto, captures, ocr_mock = screen_env(backend="adb", client="cloud", ocr_rows=exit_dialog_rows())
+    auto.input_handler = SimpleNamespace(mouse_click=Mock(return_value=True))
+    dismissed = {"ok": False}
+    original_find = screen._find_screen_image
+
+    def find(definition, *args, **kwargs):
+        if dismissed["ok"] and definition["name"] == screen.screen_map["main"]["name"]:
+            return 0.95
+        return original_find(definition, *args, **kwargs)
+
+    def click(x, y):
+        dismissed["ok"] = True
+        return True
+
+    auto.input_handler.mouse_click.side_effect = click
+    screen._find_screen_image = Mock(side_effect=find)
+
+    assert screen.get_current_screen(autotry=True, max_retries=4) is True
+    assert dismissed["ok"] is True
+    assert auto.input_handler.mouse_click.call_count == 1
+    assert ocr_mock.call_count == 1
+    assert screen.current_screen == "main"
+
+
+def test_unknown_screen_with_floating_ball_does_not_run_extra_ocr(screen_env):
+    """退出框没命中时，接着判悬浮球也复用同一份识别结果，不再重扫一遍整屏。"""
+    screen, auto, _, ocr_mock = screen_env(backend="adb", client="cloud", ocr_rows=REPORT_XJ0R_OCR)
+    auto.input_handler = SimpleNamespace(mouse_click=Mock(return_value=True))
+
+    with pytest.raises(AdbError) as error:
+        screen.get_current_screen(autotry=True, max_retries=4)
+
+    assert error.value.code == "cloud_floating_ball"
+    assert ocr_mock.call_count == 1
+    auto.input_handler.mouse_click.assert_not_called()
+
+
+def test_screen_change_wait_dismisses_exit_confirm_on_attempt_three_and_nine(screen_env, monkeypatch):
+    """等待切页面时，第 3、9 轮各试着点一次「继续游戏」，其余轮次照原样等待。"""
+    screen_module = importlib.import_module("module.screen.screen")
+    screen, auto, _, ocr_mock = screen_env(backend="adb", client="cloud", ocr_rows=exit_dialog_rows())
+    # 超时收尾还会再判一次悬浮球，这里只关心等待过程中的点按和识别次数。
+    monkeypatch.setattr(screen_module, "raise_if_cloud_floating_ball", Mock())
+    auto.input_handler = SimpleNamespace(mouse_click=Mock(return_value=True))
+    screen.check_screen = Mock(return_value=False)
+    screen.perform_operations = Mock()
+    screen.change_to = Mock()
+
+    with pytest.raises(RuntimeError, match="无法切换到指定游戏界面"):
+        screen.wait_for_screen_change("menu", max_recursion=0)
+
+    assert auto.input_handler.mouse_click.call_count == 2
+    assert ocr_mock.call_count == 2
+    screen.change_to.assert_not_called()
+
+
+def test_exit_confirm_point_is_not_sent_after_wait_deadline(screen_env, monkeypatch):
+    """等待切页面的截止时间已过，不再补发「继续游戏」的点按。"""
+    from module.automation import input_base
+    screen, auto, _, _ = screen_env(backend="adb", client="cloud", ocr_rows=exit_dialog_rows())
+    auto.input_handler = SimpleNamespace(mouse_click=Mock(return_value=True))
+    screen.check_screen = Mock(return_value=False)
+    screen.perform_operations = Mock()
+    screen.change_to = Mock()
+
+    with input_base.limit_input_deadline(0):
+        with pytest.raises(RuntimeError, match="无法切换到指定游戏界面"):
+            screen.wait_for_screen_change("menu", max_recursion=0)
+
+    auto.input_handler.mouse_click.assert_not_called()
