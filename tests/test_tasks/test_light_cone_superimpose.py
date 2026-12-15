@@ -228,3 +228,50 @@ def test_error_screenshot_saved_before_returning_to_main(bag):
 
     assert synthesis.Synthesis.lc3star_superimpose() is False
     assert events == ["screen:bag_lc", "screenshot", "screen:main"]
+
+
+def test_unconfirmed_right_panel_rarity_skips_candidate(bag):
+    candidates = iter([[CONE]])
+
+    def find(path, kind, *args, **kwargs):
+        name = path.rsplit("/", 1)[-1]
+        if kind == "image_with_multiple_targets":
+            return next(candidates, []) if name == "four.png" else []
+        if name == "three_rarity.png":
+            if kwargs.get("crop") == synthesis.Synthesis.LC3_DETAIL_RARITY_CROP:
+                return None
+            return CONE
+        return None
+
+    bag.auto.find_element.side_effect = find
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    clicked = [c.args[0] for c in bag.auto.click_element.call_args_list]
+    assert all("detail.png" not in str(target) for target in clicked)
+
+
+def test_stagnant_drag_keeps_tried_positions_and_stops_early(bag):
+    from PIL import Image
+
+    static_frame = Image.new("RGB", (64, 64), color=(120, 120, 120))
+    bag.auto.take_screenshot.return_value = (static_frame, (0, 0), 1.0)
+    detail_clicks = []
+
+    def click_el(target, *args, **kwargs):
+        if "detail.png" in str(target):
+            detail_clicks.append(target)
+        return True
+
+    def find(path, kind, *args, **kwargs):
+        name = path.rsplit("/", 1)[-1]
+        if kind == "image_with_multiple_targets":
+            return [CONE] if name == "one.png" else []
+        if name == "three_rarity.png":
+            return CONE
+        return None
+
+    bag.auto.click_element.side_effect = click_el
+    bag.auto.find_element.side_effect = find
+
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    assert len(detail_clicks) == 1
+    assert bag.scroll.call_count == 2

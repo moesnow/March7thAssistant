@@ -4,7 +4,7 @@ from module.automation import auto
 from module.logger import log
 from module.notification.notification import NotificationLevel
 from tasks.base.base import Base
-from tasks.base.list_drag import drag_list
+from tasks.base.list_drag import changed_ratio, drag_list
 from tasks.base.task_steps import FATAL_GAME_ERRORS
 from tasks.power.policy import normalize
 from utils.screenshot_util import save_error_screenshot
@@ -198,8 +198,28 @@ class Synthesis:
         tried_positions.append(((left + right) / 2, (top + bottom) / 2))
 
     @staticmethod
+    def _capture_lc3_grid():
+        try:
+            shot = auto.take_screenshot(crop=Synthesis.LC3_GRID_CROP)
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception:
+            return None
+        if isinstance(shot, tuple) and shot and hasattr(shot[0], "convert"):
+            frame = shot[0]
+            return frame.copy() if hasattr(frame, "copy") else frame
+        return None
+
+    @staticmethod
+    def _grid_moved(before, after, threshold=0.015):
+        if before is None or after is None:
+            return True
+        return changed_ratio(before, after) >= threshold
+
+    @staticmethod
     def _confirm_selected_is_three_star(tgt):
-        """在点击候选光锥后，于新一帧核对候选格与右侧详情区均非 4/5 星且确认为 3 星。"""
+        """在点击候选光锥后，于新一帧正向核对候选格与右侧详情区均为 3 星且非 4/5 星。"""
+        time.sleep(0.3)
         ((left, top), (right, bottom)) = tgt
         crop_box = auto.calculate_crop_with_pos((left, bottom + 30), (80, 60))
 
@@ -227,21 +247,32 @@ class Synthesis:
         if image_detail_four or image_detail_five or not image_detail_three:
             return False
 
-        # 二次核对右侧详情面板，避免云游戏点击未送达时误把上一件 4/5 星光锥当成当前选中项
+        # 正向核对右侧详情面板确认为 3 星，避免云游戏点击未送达或漏识别时误操作上一件光锥
+        panel_three = auto.find_element(
+            "./assets/images/share/lc/three_rarity.png",
+            "image",
+            threshold=0.80,
+            crop=Synthesis.LC3_DETAIL_RARITY_CROP,
+            scale_range=(0.75, 1.35),
+        )
         panel_four = auto.find_element(
             "./assets/images/share/lc/four_rarity.png",
             "image",
-            threshold=0.85,
+            threshold=0.80,
             crop=Synthesis.LC3_DETAIL_RARITY_CROP,
+            scale_range=(0.75, 1.35),
         )
         panel_five = auto.find_element(
             "./assets/images/share/lc/five_rarity.png",
             "image",
-            threshold=0.86,
+            threshold=0.80,
             crop=Synthesis.LC3_DETAIL_RARITY_CROP,
+            scale_range=(0.75, 1.35),
         )
-        if panel_four or panel_five:
-            log.warning("右侧详情区检测到 4星/5星光锥，可能点击未生效，跳过该候选")
+        if panel_four or panel_five or not panel_three:
+            log.warning(
+                f"右侧详情区未确认为 3星光锥（3星:{panel_three}, 4星:{panel_four}, 5星:{panel_five}），可能点击未生效，跳过该候选"
+            )
             return False
         return True
 
@@ -277,6 +308,7 @@ class Synthesis:
                     not_find_times = 0
                     no_progress_rounds = 0
                     scan_rounds = 0
+                    stagnant_drags = 0
                     tried_on_screen = []
                     while not_find_times < 5 and scan_rounds < Synthesis.LC3_MAX_SCAN_ROUNDS:
                         scan_rounds += 1
@@ -308,6 +340,7 @@ class Synthesis:
                                     log.info("3星光锥叠加完成，继续查找")
                                     progressed = True
                                     no_progress_rounds = 0
+                                    stagnant_drags = 0
                                     tried_on_screen.clear()
                                     break
                                 if outcome == "unknown":
@@ -321,21 +354,38 @@ class Synthesis:
                             not_find_times = 0
                             continue
 
+                        before_drag = Synthesis._capture_lc3_grid()
                         if find_target:
                             no_progress_rounds += 1
-                            tried_on_screen.clear()
                             if not drag_list(auto, (1280 / 1920, 810 / 1080), (1280 / 1920, 650 / 1080),
                                              crop=(140 / 1920, 150 / 1080, 1110 / 1920, 760 / 1080), duration=1.0):
                                 return False
+                            after_drag = Synthesis._capture_lc3_grid()
+                            if Synthesis._grid_moved(before_drag, after_drag):
+                                tried_on_screen.clear()
+                                stagnant_drags = 0
+                            else:
+                                stagnant_drags += 1
+                                if stagnant_drags >= 2:
+                                    log.info("列表已到底部且无更多可叠加的3星光锥，结束扫描")
+                                    return True
                             if no_progress_rounds >= Synthesis.LC3_MAX_NO_PROGRESS_ROUNDS:
                                 log.info("连续多次未发现可叠加的3星光锥，结束扫描")
                                 return True
                             not_find_times = 0
                         else:
-                            tried_on_screen.clear()
                             if not drag_list(auto, (1280 / 1920, 810 / 1080), (1280 / 1920, 410 / 1080),
                                              crop=(140 / 1920, 150 / 1080, 1110 / 1920, 760 / 1080), duration=1.0):
                                 return False
+                            after_drag = Synthesis._capture_lc3_grid()
+                            if Synthesis._grid_moved(before_drag, after_drag):
+                                tried_on_screen.clear()
+                                stagnant_drags = 0
+                            else:
+                                stagnant_drags += 1
+                                if stagnant_drags >= 2:
+                                    log.info("列表已到底部且无更多可叠加的3星光锥，结束扫描")
+                                    return True
                             not_find_times += 1
 
                     return True
