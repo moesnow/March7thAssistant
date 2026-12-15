@@ -319,6 +319,7 @@ object WebCloudDebugServerImpl : WebCloudDebugHook {
             req.method == "POST" && req.path == "/task/stop" -> handleTaskStop(controller)
             req.method == "POST" && req.path == "/task/resume" -> handleTaskResume(controller)
             req.method == "GET" && req.path == "/task/logs" -> handleTaskLogs(host, controller)
+            req.method == "POST" && req.path == "/report/send" -> handleReportSend(bodyText, host, controller)
             else -> DebugHttpResponse.json("""{"ok":false,"error":"unknown route"}""", 404, "Not Found")
         }
     }
@@ -341,8 +342,11 @@ object WebCloudDebugServerImpl : WebCloudDebugHook {
         merged["webViewCheckReason"] = capReport?.reason
         merged["webViewFromCache"] = capReport?.fromCache
         val connectOutcome = host.readConnectOutcome()
+        val launchOutcome = host.readLaunchOutcome()
         merged["webViewFirstConnectResult"] = connectOutcome?.firstResult ?: capReport?.firstConnectResult
         merged["webViewLastConnectResult"] = connectOutcome?.lastResult ?: capReport?.lastConnectResult
+        merged["webViewLastLaunchResult"] = launchOutcome?.result
+        merged["webViewLastLaunchErrorCode"] = launchOutcome?.errorCode
         merged["cloudStage"] = taskState.cloudStage?.name
         merged["errorCode"] = taskState.errorCode
         merged["pauseReason"] = taskState.pauseReason.name
@@ -668,5 +672,54 @@ object WebCloudDebugServerImpl : WebCloudDebugHook {
                 )
             )
         )
+    }
+
+    /**
+     * 仅 Debug 通道 T6 验收使用：打包最近一轮报告，并在传入本机回环 server URL 时直接上传验证。
+     * 为避免误向生产环境发测试报告，拒绝非 127.0.0.1 的目标地址。
+     */
+    private fun handleReportSend(bodyText: String, host: WebCloudHost, controller: TaskController): DebugHttpResponse {
+        val params = parseOptionalJsonMap(bodyText)
+        val server = (params["server"] as? String)?.trim().orEmpty()
+        if (server.isNotEmpty() && !server.startsWith("http://127.0.0.1:")) {
+            return DebugHttpResponse.json(
+                """{"ok":false,"error":"only http://127.0.0.1:* loopback server is allowed in debug channel"}""",
+                400,
+                "Bad Request",
+            )
+        }
+        val includeFrames = params["includeFrames"] as? Boolean ?: true
+        val note = (params["note"] as? String).orEmpty()
+        val record = controller.lastRun.value
+            ?: return DebugHttpResponse.json("""{"ok":false,"error":"no_run_record"}""", 400, "Bad Request")
+        val runId = (params["runId"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: record.id
+        val tempDir = File(host.appContext.filesDir, "debug-report-pkg")
+        val pkg = controller.prepareReport(tempDir, runId, record.id, includeFrames, note)
+        val applicationMap = runCatching { Json.decode(pkg.application.decodeToString()) as? Map<*, *> }.getOrNull()
+        val metaMap = runCatching { Json.decode(pkg.files.getValue("meta").readText()) as? Map<*, *> }.getOrNull()
+        val out = linkedMapOf<String, Any?>(
+            "ok" to true,
+            "runId" to pkg.runId,
+            "parts" to pkg.files.keys.toList(),
+            "application" to applicationMap,
+            "meta" to metaMap,
+        )
+        if (server.isNotEmpty()) {
+            val (install, secret) = UsageTelemetry.get(host.appContext).identity()
+            when (val outcome = ReportClient(server).send(pkg, install, secret)) {
+                is ReportOutcome.Sent -> {
+                    out["uploaded"] = true
+                    out["code"] = outcome.code
+                    out["framesSkipped"] = outcome.framesSkipped
+                }
+                is ReportOutcome.Failed -> {
+                    out["ok"] = false
+                    out["uploaded"] = false
+                    out["problem"] = outcome.problem.name
+                    out["detail"] = outcome.detail
+                }
+            }
+        }
+        return DebugHttpResponse.json(Json.encode(out))
     }
 }

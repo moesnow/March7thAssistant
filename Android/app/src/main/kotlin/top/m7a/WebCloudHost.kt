@@ -627,6 +627,45 @@ class WebCloudHost(
         recordEvent("webview_connect_outcome", "first=${outcome.firstResult},last=${outcome.lastResult}")
     }
 
+    internal fun readLaunchOutcome(): CachedLaunchOutcome? = capabilityCache.readLaunchOutcome()
+
+    internal fun recordLaunchOutcome(result: String, errorCode: String?) {
+        val outcome = capabilityCache.recordLaunchOutcome(result, errorCode) ?: return
+        recordEvent("webview_launch_outcome", "result=${outcome.result},error=${outcome.errorCode ?: "none"}")
+    }
+
+    internal fun resolvedBridgeVersion(): String? =
+        bridgeVersionValue?.takeIf { it.isNotBlank() } ?: extractBridgeVersion(loadBridgeScript())
+
+    internal fun diagnosticsSnapshot(
+        state: TaskState? = null,
+        minVersion: Int = state?.webViewMinVersion ?: DEFAULT_MIN_WEBVIEW_VERSION,
+    ): WebViewDiagnostics {
+        val pkg = readWebViewPackageInfo()
+        val key = currentCapabilityKey()
+        val report = lastCapabilityReportValue
+        val cachedCheck = key?.let { capabilityCache.readCheck(it) }
+        val connect = key?.let { capabilityCache.readConnectOutcome(it) }
+        val launch = capabilityCache.readLaunchOutcome()
+        val status = report?.status
+            ?: cachedCheck?.status
+            ?: state?.webViewCheck?.takeUnless { it == WebViewCheckStatus.CHECKING }
+            ?: WebViewCheckStatus.UNCHECKED
+        return WebViewDiagnostics(
+            provider = pkg.provider ?: report?.provider ?: state?.webViewProvider,
+            version = pkg.versionName ?: report?.versionName ?: state?.webViewVersion,
+            minVersion = minVersion,
+            bridgeVersion = resolvedBridgeVersion(),
+            checkResult = status.name.lowercase(),
+            checkReason = report?.reason ?: cachedCheck?.reason,
+            fromCache = report?.fromCache ?: (cachedCheck != null),
+            firstConnectResult = connect?.firstResult ?: report?.firstConnectResult,
+            lastConnectResult = connect?.lastResult ?: report?.lastConnectResult,
+            lastLaunchResult = launch?.result,
+            lastLaunchErrorCode = launch?.errorCode,
+        )
+    }
+
     internal fun readWebViewPackageInfo(): WebViewPackageInfo {
         val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull()
         val version = pkg?.versionName
@@ -2544,6 +2583,61 @@ class WebCloudHost(
         private const val CAPABILITY_PROBE_TIMEOUT_MS = 6_000
         private const val SAFETY_KEY_HOLD_MS = 5_000L
         private const val MAX_EVENTS = 500
+        @Volatile private var cachedBundledBridgeVersion: String? = null
+        @Volatile private var bundledBridgeVersionLoaded = false
+
+        /** 轻量读取设备 WebView 与缓存诊断快照，不创建 WebView 实例，避免增加纯 ADB 用户内存开销。 */
+        internal fun readDiagnosticsLightweight(
+            context: Context,
+            state: TaskState? = null,
+            minVersion: Int = state?.webViewMinVersion ?: DEFAULT_MIN_WEBVIEW_VERSION,
+        ): WebViewDiagnostics {
+            val appCtx = context.applicationContext
+            val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appCtx) }.getOrNull()
+            val provider = pkg?.packageName?.takeIf { it.isNotBlank() } ?: state?.webViewProvider
+            val version = pkg?.versionName?.takeIf { it.isNotBlank() } ?: state?.webViewVersion
+            val cache = WebViewCapabilityCache(SharedPreferencesCapabilityStore.create(appCtx))
+            val key = version?.let {
+                WebViewCapabilityKey(provider.orEmpty(), it, Build.VERSION.SDK_INT, CAPABILITY_CHECK_VERSION)
+            }
+            val cachedCheck = key?.let { cache.readCheck(it) }
+            val connect = key?.let { cache.readConnectOutcome(it) }
+            val launch = cache.readLaunchOutcome()
+            val status = cachedCheck?.status
+                ?: state?.webViewCheck?.takeUnless { it == WebViewCheckStatus.CHECKING }
+                ?: WebViewCheckStatus.UNCHECKED
+            return WebViewDiagnostics(
+                provider = provider,
+                version = version,
+                minVersion = minVersion,
+                bridgeVersion = readBundledBridgeVersion(appCtx),
+                checkResult = status.name.lowercase(),
+                checkReason = cachedCheck?.reason,
+                fromCache = if (cachedCheck != null) true else null,
+                firstConnectResult = connect?.firstResult,
+                lastConnectResult = connect?.lastResult,
+                lastLaunchResult = launch?.result,
+                lastLaunchErrorCode = launch?.errorCode,
+            )
+        }
+
+        internal fun readBundledBridgeVersion(context: Context): String? {
+            if (bundledBridgeVersionLoaded) return cachedBundledBridgeVersion
+            bundledBridgeVersionLoaded = true
+            cachedBundledBridgeVersion = runCatching {
+                context.assets.open(BRIDGE_ASSET_PATH).use { stream ->
+                    val buf = ByteArray(4096)
+                    var read = 0
+                    while (read < buf.size) {
+                        val n = stream.read(buf, read, buf.size - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    extractBridgeVersion(String(buf, 0, read, Charsets.UTF_8))
+                }
+            }.getOrNull()
+            return cachedBundledBridgeVersion
+        }
 
         private fun okJson(): String = """{"ok":true}"""
 

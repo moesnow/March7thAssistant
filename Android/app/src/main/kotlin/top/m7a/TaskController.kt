@@ -288,6 +288,7 @@ class TaskController private constructor(private val context: Context) {
     internal val webHost: WebCloudHost
         get() = webHostLazy.value
     private val loginProbeInFlight = AtomicBoolean(false)
+    @Volatile private var lastReportedWebViewCheckKey: String? = null
     private val loginPollRunnable = object : Runnable {
         override fun run() {
             if (state.value.webLogin != WebLoginState.LOGGING_IN) return
@@ -571,6 +572,37 @@ class TaskController private constructor(private val context: Context) {
         recheckWebView(force = true)
     }
 
+    /** 读取脱敏 WebView 诊断快照；未初始化 WebCloudHost 时走轻量只读路径，不创建 WebView。 */
+    internal fun currentWebViewDiagnostics(snapshot: TaskState = state.value): WebViewDiagnostics =
+        if (webHostLazy.isInitialized()) {
+            webHost.diagnosticsSnapshot(snapshot)
+        } else {
+            WebCloudHost.readDiagnosticsLightweight(context, snapshot)
+        }
+
+    private fun reportWebViewCheckFailureIfNeeded(report: WebViewCapabilityReport) {
+        val code = when (report.status) {
+            WebViewCheckStatus.VERSION_TOO_LOW -> "webview_version_low"
+            WebViewCheckStatus.UNSUPPORTED -> "webview_unsupported"
+            else -> return
+        }
+        val key = "${report.provider.orEmpty()}|${report.versionName.orEmpty()}|$code"
+        if (lastReportedWebViewCheckKey == key) return
+        lastReportedWebViewCheckKey = key
+        val diag = WebViewDiagnostics(
+            provider = report.provider,
+            version = report.versionName,
+            minVersion = report.minVersion,
+            bridgeVersion = if (webHostLazy.isInitialized()) webHost.resolvedBridgeVersion() else WebCloudHost.readBundledBridgeVersion(context),
+            checkResult = report.status.name.lowercase(),
+            checkReason = report.reason,
+            fromCache = report.fromCache,
+            firstConnectResult = report.firstConnectResult,
+            lastConnectResult = report.lastConnectResult,
+        )
+        usage.webViewCheckError(code, diag)
+    }
+
     /** 按需执行 WebView 预检（force=false 时优先命中 4 维键缓存，未命中再后台跑离线能力检测页）。 */
     fun recheckWebView(force: Boolean) {
         val minVersion = state.value.webViewMinVersion
@@ -584,6 +616,7 @@ class TaskController private constructor(private val context: Context) {
                         webViewVersion = quick.versionName,
                     )
                 }
+                reportWebViewCheckFailureIfNeeded(quick)
                 return
             }
         }
@@ -597,6 +630,7 @@ class TaskController private constructor(private val context: Context) {
                     webViewVersion = check.versionName,
                 )
             }
+            reportWebViewCheckFailureIfNeeded(check)
         }
     }
 
@@ -1065,14 +1099,22 @@ class TaskController private constructor(private val context: Context) {
 
     /** 在 I/O 线程调用，把最近一轮的日志、出错画面和手机信息打成反馈 zip。流由调用者关闭。 */
     internal fun writeFeedback(output: OutputStream, includeFrames: Boolean) {
-        val expectedId = recordData.value?.id
+        val initialRecord = recordData.value
+        val expectedId = initialRecord?.id
         val snapshot = state.value
+        val effectiveMode = initialRecord?.runMode ?: snapshot.config.runMode
+        val webViewDiag = if (effectiveMode == RunMode.WEBVIEW_CLOUD) {
+            val current = currentWebViewDiagnostics(snapshot)
+            initialRecord?.webViewDiagnostics(snapshot.webViewMinVersion)?.fallbackTo(current) ?: current
+        } else null
         val environment = context.environmentSnapshot(
             snapshot.privilege, snapshot.permission, snapshot.config.gameClient,
-            honorSmartResolutionConfirmed = honorSmartResolutionConfirmedOrNull(),
-            oplusPermissionMonitoringConfirmed = oplusPermissionMonitoringConfirmedOrNull(),
-            displayScaleDiagnosis = parseDisplayScaleMap(snapshot.displayScaleDetails),
-            gameExitDiagnosis = parseGameExitMap(snapshot.gameExitDetails),
+            honorSmartResolutionConfirmed = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else honorSmartResolutionConfirmedOrNull(),
+            oplusPermissionMonitoringConfirmed = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else oplusPermissionMonitoringConfirmedOrNull(),
+            displayScaleDiagnosis = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else parseDisplayScaleMap(snapshot.displayScaleDetails),
+            gameExitDiagnosis = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else parseGameExitMap(snapshot.gameExitDetails),
+            runMode = effectiveMode,
+            webView = webViewDiag,
         )
         synchronized(logLock) {
             check(!state.value.busy)
@@ -1093,13 +1135,21 @@ class TaskController private constructor(private val context: Context) {
 
     /** 在后台线程调用，把最近一轮打成待上传的报告写进 directory。内容和反馈文件是同一份。 */
     internal fun prepareReport(directory: File, runId: String, expectedId: String, includeFrames: Boolean, note: String): ReportPackage {
+        val initialRecord = recordData.value
         val snapshot = state.value
+        val effectiveMode = initialRecord?.takeIf { it.id == expectedId }?.runMode ?: snapshot.config.runMode
+        val webViewDiag = if (effectiveMode == RunMode.WEBVIEW_CLOUD) {
+            val current = currentWebViewDiagnostics(snapshot)
+            initialRecord?.takeIf { it.id == expectedId }?.webViewDiagnostics(snapshot.webViewMinVersion)?.fallbackTo(current) ?: current
+        } else null
         val environment = context.environmentSnapshot(
             snapshot.privilege, snapshot.permission, snapshot.config.gameClient,
-            honorSmartResolutionConfirmed = honorSmartResolutionConfirmedOrNull(),
-            oplusPermissionMonitoringConfirmed = oplusPermissionMonitoringConfirmedOrNull(),
-            displayScaleDiagnosis = parseDisplayScaleMap(snapshot.displayScaleDetails),
-            gameExitDiagnosis = parseGameExitMap(snapshot.gameExitDetails),
+            honorSmartResolutionConfirmed = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else honorSmartResolutionConfirmedOrNull(),
+            oplusPermissionMonitoringConfirmed = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else oplusPermissionMonitoringConfirmedOrNull(),
+            displayScaleDiagnosis = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else parseDisplayScaleMap(snapshot.displayScaleDetails),
+            gameExitDiagnosis = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else parseGameExitMap(snapshot.gameExitDetails),
+            runMode = effectiveMode,
+            webView = webViewDiag,
         )
         synchronized(logLock) {
             check(!state.value.busy)
@@ -1113,7 +1163,10 @@ class TaskController private constructor(private val context: Context) {
                 ?: snapshot.errorCode.takeIf { record?.result == null }
             val input = ReportInput(
                 sources, includeFrames, note, code, record?.privilege ?: snapshot.privilege,
-                record?.client ?: snapshot.config.gameClient, BuildConfig.VERSION_NAME,
+                if (effectiveMode == RunMode.WEBVIEW_CLOUD) GameClient.CLOUD else (record?.client ?: snapshot.config.gameClient),
+                BuildConfig.VERSION_NAME,
+                runMode = effectiveMode,
+                webView = webViewDiag,
             )
             return writeReportPackage(directory, runId, input)
         }
@@ -1204,6 +1257,7 @@ class TaskController private constructor(private val context: Context) {
                     ).withRunResult(result, run.cleanupError != null, run.summary)
                 }
                 run.record?.let { started ->
+                    val finalWv = run.finalWebViewDiagnostics
                     val finished = started.copy(
                         finishedAt = System.currentTimeMillis(), result = result,
                         summary = run.summary, steps = state.value.steps,
@@ -1212,6 +1266,13 @@ class TaskController private constructor(private val context: Context) {
                         disconnect = run.firstDisconnect?.let(::scrubPrivateText),
                         cleanup = run.cleanupError,
                         shizukuStopped = shizukuStopped,
+                        webViewProvider = finalWv?.provider ?: started.webViewProvider,
+                        webViewVersion = finalWv?.version ?: started.webViewVersion,
+                        bridgeVersion = finalWv?.bridgeVersion ?: started.bridgeVersion,
+                        webViewCheckResult = finalWv?.checkResult ?: started.webViewCheckResult,
+                        webViewFirstConnectResult = finalWv?.firstConnectResult ?: started.webViewFirstConnectResult,
+                        webViewLastLaunchResult = finalWv?.lastLaunchResult ?: started.webViewLastLaunchResult,
+                        webViewLastLaunchErrorCode = finalWv?.lastLaunchErrorCode ?: started.webViewLastLaunchErrorCode,
                     )
                     // 在本次主线程回调中同步反馈页，避免等待落盘时把刚结束的任务显示成「没有正常结束」。
                     recordData.value = finished
@@ -1225,15 +1286,26 @@ class TaskController private constructor(private val context: Context) {
 
     private fun failToStart(code: String): Boolean {
         val current = state.value
-        usage.preflightError(current.task, current.privilege, code)
-        val client = current.config.gameClient
+        val mode = current.config.runMode
+        val isWebCloud = mode == RunMode.WEBVIEW_CLOUD
+        val webViewDiag = if (isWebCloud) {
+            if (webHostLazy.isInitialized()) {
+                webHost.recordLaunchOutcome(code, code)
+            }
+            currentWebViewDiagnostics(current).copy(lastLaunchResult = code, lastLaunchErrorCode = code)
+        } else null
+        usage.preflightError(current.task, current.privilege, code, runMode = mode, webView = webViewDiag)
+        val client = if (isWebCloud) GameClient.CLOUD else current.config.gameClient
         val title = errorInfo(code, client = client)?.let { context.getString(it.title) } ?: code
-        val failed = FailedStart(current, code, context.getString(R.string.log_task_not_started, title, code), BuildConfig.VERSION_NAME)
+        val failed = FailedStart(
+            current, code, context.getString(R.string.log_task_not_started, title, code), BuildConfig.VERSION_NAME,
+            webView = webViewDiag,
+        )
         failed.publish(stateData, recordData, logData)
         worker.execute {
             if (recordData.value?.id != failed.record.id) return@execute
             val saved = runCatching {
-                val environment = context.environmentLine(current.privilege, context.getString(client.label))
+                val environment = context.environmentLine(current.privilege, context.getString(client.label), runMode = mode, webView = webViewDiag)
                 synchronized(logLock) {
                     failed.writeFiles(environment, logFile, diagnostics, framesDir) { saveRecord(it, verify = true) }
                 }
@@ -1294,6 +1366,7 @@ class TaskController private constructor(private val context: Context) {
         @Volatile internal var phaseBeforePause: TaskPhase = TaskPhase.RUNNING
         @Volatile internal var forcedErrorCode: String? = null
         @Volatile internal var webExitConfirmed = false
+        @Volatile internal var finalWebViewDiagnostics: WebViewDiagnostics? = null
         @Volatile private var pythonPauseController: PyObject? = null
         @Volatile private var pythonResumeVerifier: PyObject? = null
         @Volatile internal var stoppedAt: Long? = null
@@ -1356,23 +1429,44 @@ class TaskController private constructor(private val context: Context) {
             )
             var result = "runtime_error"
             try {
-                usageRun = usage.startTask(snapshot.task, snapshot.privilege, snapshot.config.panelOff, snapshot.config.gameClient)
+                val isWebCloud = runMode == RunMode.WEBVIEW_CLOUD
+                val initialWebView = if (isWebCloud) currentWebViewDiagnostics(snapshot) else null
+                usageRun = usage.startTask(
+                    snapshot.task, snapshot.privilege, snapshot.config.panelOff, snapshot.config.gameClient,
+                    runMode = runMode, webView = initialWebView,
+                )
                 synchronized(logLock) {
                     logFile.writeText("")
                     diagnostics.clear()
                     framesDir.deleteRecursively()
                     logData.value = emptyList()
                 }
-                val client = snapshot.config.gameClient
+                val client = if (isWebCloud) GameClient.CLOUD else snapshot.config.gameClient
                 val runId = UUID.randomUUID().toString()
                 record = RunRecord(
-                    runId, snapshot.task, snapshot.privilege, client, System.currentTimeMillis(),
-                    BuildConfig.VERSION_NAME, context.environmentLine(snapshot.privilege, context.getString(client.label)),
+                    id = runId,
+                    task = snapshot.task,
+                    privilege = snapshot.privilege,
+                    client = client,
+                    startedAt = System.currentTimeMillis(),
+                    version = BuildConfig.VERSION_NAME,
+                    environment = context.environmentLine(snapshot.privilege, context.getString(client.label), runMode = runMode, webView = initialWebView),
+                    runMode = runMode,
+                    webViewProvider = initialWebView?.provider,
+                    webViewVersion = initialWebView?.version,
+                    bridgeVersion = initialWebView?.bridgeVersion,
+                    webViewCheckResult = initialWebView?.checkResult,
+                    webViewFirstConnectResult = initialWebView?.firstConnectResult,
+                    webViewLastLaunchResult = initialWebView?.lastLaunchResult,
+                    webViewLastLaunchErrorCode = initialWebView?.lastLaunchErrorCode,
                 ).also {
                     writeRecord(it)
                     recordData.value = it
                     // 日志开头写一行手机和版本，只截日志页的反馈也带着它。
                     appLog(LogLevel.INFO, it.environment)
+                }
+                if (initialWebView != null) {
+                    appLog(LogLevel.INFO, initialWebView.toLogSummary(Build.VERSION.RELEASE, Build.VERSION.SDK_INT))
                 }
                 synchronized(logLock) {
                     appLog(LogLevel.INFO, "任务开始时应用在${if (appVisible) "前台" else "后台"}")
@@ -1412,8 +1506,12 @@ class TaskController private constructor(private val context: Context) {
             } finally {
                 if (runMode == RunMode.WEBVIEW_CLOUD) {
                     result = resolveFinalWebCloudResult(result, forcedErrorCode, isCancelled())
-                    if (!gameReadyReached && isWebViewConnectCompatibilityResult(result)) {
-                        webHost.recordConnectOutcome(result)
+                    if (!gameReadyReached) {
+                        if (isWebViewConnectCompatibilityResult(result)) {
+                            webHost.recordConnectOutcome(result)
+                        }
+                        val launchErr = result.takeUnless { it == "success" || it == "stopped" }
+                        webHost.recordLaunchOutcome(result, launchErr)
                     }
                 }
                 val taskResult = result
@@ -1461,10 +1559,17 @@ class TaskController private constructor(private val context: Context) {
                         result == "task_failed" && steps.any { it.status == StepStatus.DONE } -> UsageOutcome.PARTIAL
                         else -> UsageOutcome.FAILED
                     }
+                    val finalWv = if (runMode == RunMode.WEBVIEW_CLOUD) {
+                        currentWebViewDiagnostics(state.value).also { finalWebViewDiagnostics = it }
+                    } else null
                     usage.finishTask(
                         usageRun, outcome, if (result == taskResult) usageStage else UsageStage.CLEANUP,
                         usageReason(result, shizukuLost), steps.firstOrNull { it.status == StepStatus.FAILED }?.step, timings,
+                        extraProperties = webviewTelemetryFields(finalWv),
                     )
+                    if (finalWv != null) {
+                        appLog(LogLevel.INFO, finalWv.toLogSummary(Build.VERSION.RELEASE, Build.VERSION.SDK_INT))
+                    }
                     if (cleanup.confirmed && !audioPending) marker.delete()
                 }
                 val level = if (result == "success" || result == "stopped") LogLevel.INFO else LogLevel.ERROR
@@ -1867,6 +1972,7 @@ class TaskController private constructor(private val context: Context) {
             inCloudQueue = false
             if (runMode == RunMode.WEBVIEW_CLOUD) {
                 webHost.recordConnectOutcome("ok")
+                webHost.recordLaunchOutcome("ok", null)
             }
             timings["game_ready_seconds"] = elapsedMs
             observeStage(UsageStage.TASK)

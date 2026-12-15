@@ -54,6 +54,80 @@ internal data class CachedConnectOutcome(
     val updatedAtMs: Long,
 )
 
+/** 最近一次网页云游戏开局结果记录（供运行日志、反馈包与一键上报诊断使用，不含任何账号信息）。 */
+internal data class CachedLaunchOutcome(
+    val result: String,
+    val errorCode: String?,
+    val updatedAtMs: Long,
+)
+
+private val BRIDGE_VERSION_PATTERN = Regex("""BRIDGE_VERSION\s*=\s*['"]([0-9A-Za-z][0-9A-Za-z._+-]{0,31})['"]""")
+
+internal fun extractBridgeVersion(script: String?): String? {
+    if (script.isNullOrBlank()) return null
+    return BRIDGE_VERSION_PATTERN.find(script)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+}
+
+/** 网页云游戏匿名诊断快照，统一供运行日志、反馈包、一键上报与使用统计复用。 */
+internal data class WebViewDiagnostics(
+    val provider: String? = null,
+    val version: String? = null,
+    val minVersion: Int = WebCloudHost.DEFAULT_MIN_WEBVIEW_VERSION,
+    val bridgeVersion: String? = null,
+    val checkResult: String? = null,
+    val checkReason: String? = null,
+    val fromCache: Boolean? = null,
+    val firstConnectResult: String? = null,
+    val lastConnectResult: String? = null,
+    val lastLaunchResult: String? = null,
+    val lastLaunchErrorCode: String? = null,
+) {
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "provider" to provider,
+        "version" to version,
+        "min_version" to minVersion,
+        "bridge_version" to bridgeVersion,
+        "check_result" to checkResult,
+        "check_reason" to checkReason,
+        "from_cache" to fromCache,
+        "first_connect_result" to firstConnectResult,
+        "last_connect_result" to lastConnectResult,
+        "last_launch_result" to lastLaunchResult,
+        "last_launch_error_code" to lastLaunchErrorCode,
+    )
+
+    fun toLogSummary(androidRelease: String, androidSdk: Int): String = buildString {
+        append("网页云游戏诊断：run_mode=webview_cloud")
+        append(", android=Android ").append(androidRelease).append(" (API ").append(androidSdk).append(")")
+        append(", webview_provider=").append(provider ?: "未知")
+        append(", webview_version=").append(version ?: "未知")
+        append(", bridge_version=").append(bridgeVersion ?: "未知")
+        append(", check_result=").append(checkResult ?: "unchecked")
+        checkReason?.takeIf { it.isNotBlank() }?.let { append(", check_reason=").append(it) }
+        firstConnectResult?.takeIf { it.isNotBlank() }?.let { append(", first_connect_result=").append(it) }
+        lastLaunchResult?.takeIf { it.isNotBlank() }?.let { append(", last_launch_result=").append(it) }
+        lastLaunchErrorCode?.takeIf { it.isNotBlank() }?.let { append(", last_launch_error_code=").append(it) }
+    }
+
+    /** 优先保留主快照（如历史 RunRecord 当时留存的字段），缺省项用当前快照补齐。 */
+    fun fallbackTo(other: WebViewDiagnostics?): WebViewDiagnostics {
+        if (other == null) return this
+        return WebViewDiagnostics(
+            provider = provider ?: other.provider,
+            version = version ?: other.version,
+            minVersion = if (minVersion > 0) minVersion else other.minVersion,
+            bridgeVersion = bridgeVersion ?: other.bridgeVersion,
+            checkResult = checkResult ?: other.checkResult,
+            checkReason = checkReason ?: other.checkReason,
+            fromCache = fromCache ?: other.fromCache,
+            firstConnectResult = firstConnectResult ?: other.firstConnectResult,
+            lastConnectResult = lastConnectResult ?: other.lastConnectResult,
+            lastLaunchResult = lastLaunchResult ?: other.lastLaunchResult,
+            lastLaunchErrorCode = lastLaunchErrorCode ?: other.lastLaunchErrorCode,
+        )
+    }
+}
+
 /** 完整的 WebView 兼容性检查报告，供 TaskController、Debug 通道与 T6 诊断上报复用。 */
 internal data class WebViewCapabilityReport(
     val status: WebViewCheckStatus,
@@ -266,6 +340,29 @@ internal class WebViewCapabilityCache(
         CachedConnectOutcome(key, nextFirst, resultCode, ts)
     }
 
+    fun readLaunchOutcome(): CachedLaunchOutcome? = synchronized(lock) {
+        val raw = store.getString(KEY_LAST_LAUNCH) ?: return null
+        val map = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull() ?: return null
+        val result = (map["result"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val errorCode = (map["errorCode"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val updatedAt = (map["updatedAtMs"] as? Number)?.toLong() ?: 0L
+        CachedLaunchOutcome(result, errorCode, updatedAt)
+    }
+
+    fun recordLaunchOutcome(result: String, errorCode: String?): CachedLaunchOutcome? = synchronized(lock) {
+        val normalizedResult = result.trim().take(64)
+        if (normalizedResult.isEmpty()) return null
+        val normalizedError = errorCode?.trim()?.take(64)?.takeIf { it.isNotEmpty() }
+        val ts = nowMs()
+        val payload = linkedMapOf<String, Any?>(
+            "result" to normalizedResult,
+            "errorCode" to normalizedError,
+            "updatedAtMs" to ts,
+        )
+        store.putString(KEY_LAST_LAUNCH, Json.encode(payload))
+        CachedLaunchOutcome(normalizedResult, normalizedError, ts)
+    }
+
     fun clear() = synchronized(lock) {
         store.clear()
     }
@@ -290,6 +387,7 @@ internal class WebViewCapabilityCache(
     companion object {
         private const val KEY_CHECK = "cached_check_v1"
         private const val KEY_CONNECT = "first_connect_v1"
+        private const val KEY_LAST_LAUNCH = "last_launch_v1"
     }
 }
 

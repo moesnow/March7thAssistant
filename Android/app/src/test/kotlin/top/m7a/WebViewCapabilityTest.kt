@@ -217,4 +217,46 @@ class WebViewCapabilityTest {
         assertNull(cache.readConnectOutcome(key.copy(versionName = "157.0.0.1")))
         assertNull(cache.readConnectOutcome(key.copy(androidSdk = 38)))
     }
+
+    @Test
+    fun launchOutcomeAndBridgeVersionAndDiagnosticsSummaryWorkWithoutPii() {
+        assertEquals("2026.12.1", extractBridgeVersion("var BRIDGE_VERSION = '2026.12.1';"))
+        assertEquals("2026.12.2-beta", extractBridgeVersion("const BRIDGE_VERSION=\"2026.12.2-beta\""))
+        assertNull(extractBridgeVersion("no version here"))
+        assertNull(extractBridgeVersion(null))
+
+        val store = MemoryCapabilityStore()
+        val cache = WebViewCapabilityCache(store, nowMs = { 1_700_000_000_000L })
+        assertNull(cache.readLaunchOutcome())
+        val failed = cache.recordLaunchOutcome("webview_no_frame", "webview_no_frame")
+        assertNotNull(failed)
+        assertEquals("webview_no_frame", cache.readLaunchOutcome()?.result)
+        assertEquals("webview_no_frame", cache.readLaunchOutcome()?.errorCode)
+
+        val ok = cache.recordLaunchOutcome("ok", null)
+        assertNotNull(ok)
+        assertEquals("ok", cache.readLaunchOutcome()?.result)
+        assertNull(cache.readLaunchOutcome()?.errorCode)
+
+        val diag = WebViewDiagnostics(
+            provider = "com.android.webview",
+            version = "156.0.8078.47",
+            minVersion = 82,
+            bridgeVersion = "2026.12.1",
+            checkResult = "ready",
+            firstConnectResult = "ok",
+            lastLaunchResult = "webview_no_frame",
+            lastLaunchErrorCode = "webview_no_frame",
+        )
+        val line = diag.toLogSummary("17", 37)
+        assertTrue(line.contains("run_mode=webview_cloud"))
+        assertTrue(line.contains("Android 17 (API 37)"))
+        assertTrue(line.contains("webview_provider=com.android.webview"))
+        assertTrue(line.contains("webview_version=156.0.8078.47"))
+        assertTrue(line.contains("bridge_version=2026.12.1"))
+        assertTrue(line.contains("check_result=ready"))
+        assertTrue(line.contains("first_connect_result=ok"))
+        assertTrue(line.contains("last_launch_result=webview_no_frame"))
+        assertTrue(line.contains("last_launch_error_code=webview_no_frame"))
+    }
 }

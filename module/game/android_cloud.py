@@ -587,6 +587,14 @@ class AndroidWebCloudController(GameControllerBase):
 
         if not result:
             try:
+                # 回退整窗 PixelCopy（常见于大厅报错）前刷新一次探测：
+                # 1) 避免登录态失效瞬间把登录弹窗截入；2) 同步刷新大厅通行证 ID 的动态坐标框 passport_rect。
+                probe = self._probe_page(timeout_ms=1500, respect_pause=False)
+                if probe.get("entryState") == "login" or not probe.get("loggedIn"):
+                    return None
+            except BaseException:
+                pass
+            try:
                 result = self._capture_frame_internal(
                     crop=(0, 0, 1, 1),
                     prefer_frame=False,

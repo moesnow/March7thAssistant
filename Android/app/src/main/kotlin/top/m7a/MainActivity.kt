@@ -264,7 +264,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        usage.appOpened()
+        usage.appOpened(controller.currentWebViewDiagnostics())
         controller.foregroundChanged(resumed = true)
         if (!demoMode) {
             val locked = runCatching { getSystemService(KeyguardManager::class.java).isKeyguardLocked }.getOrDefault(false)

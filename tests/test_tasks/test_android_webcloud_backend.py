@@ -1299,3 +1299,42 @@ def test_startup_entry_retries_no_frame_once_then_fails_cleanly(fast_controller)
     # 验证确实仅重试了 1 次（1 次 setViewportMode 重载）而非无限重试
     assert ctl._reconnect_attempts == 1
     assert len(host.viewport_modes) == 1
+
+
+def test_capture_error_frame_refreshes_passport_rect_and_blocks_login_on_pixelcopy_fallback(fast_controller):
+    # 场景 1：进游戏时 passport_rect 曾清空为 None；回退 PixelCopy 抓大厅报错帧时刷新 probe 并拿到动态 passportRect
+    host = FakeWebCloudHost()
+    lobby_rect = {"x": 0.8715, "y": 0.7553, "w": 0.0764, "h": 0.0167}
+    host.probe_responses = [
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=10, passport_rect=lobby_rect),
+    ]
+    host.frame_responses = [
+        FakeFrameResult(ok=False, errorCode="webview_no_frame", errorMessage="no video"),
+        make_jpeg_frame(1733, 974, (20, 40, 60), source_size=(1733, 974), frame_seq=40),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl._logged_in = True
+    ctl._passport_rect = None
+
+    captured = ctl.capture_error_frame()
+    assert captured is not None
+    img, pos, scale = captured
+    assert img.size == (1920, 1080)
+    assert pos == (0, 0, 1920, 1080)
+    assert scale == 1.0
+    assert ctl.get_passport_rect() == lobby_rect
+
+    # 场景 2：回退 PixelCopy 前刷新 probe 发现登录失效弹登录框 -> 绝不截屏，直接返回 None
+    host2 = FakeWebCloudHost()
+    host2.probe_responses = [
+        make_probe(entry_state="login", logged_in=False),
+    ]
+    host2.frame_responses = [
+        FakeFrameResult(ok=False, errorCode="webview_no_frame", errorMessage="no video"),
+        make_jpeg_frame(1733, 974, (20, 40, 60), source_size=(1733, 974), frame_seq=41),
+    ]
+    ctl2, _, _, _ = fast_controller(host=host2)
+    ctl2._logged_in = True
+    assert ctl2.capture_error_frame() is None
+    # 确认没有调用 PixelCopy（仅调用了第 1 次 prefer_frame=True）
+    assert len(host2.capture_calls) == 1
