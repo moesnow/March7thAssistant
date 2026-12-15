@@ -76,12 +76,16 @@ class CharacterList:
     def __init__(self, auto):
         self.auto = auto
         self.positions = {}
+        self.matched_templates = {}
         self.remaining = set()
 
     def begin(self, *teams):
         """清空编队后登记本关需要的所有人。同一任务跨关仅保留位置提示。"""
         self.remaining = {name for team in teams for name, _ in team}
         self.positions = {name: pos for name, pos in self.positions.items() if name in self.remaining}
+        self.matched_templates = {
+            name: tpl for name, tpl in self.matched_templates.items() if name in self.remaining
+        }
 
     def _capture(self):
         return self.auto.take_screenshot(crop=LIST_CROP)[0]
@@ -133,15 +137,30 @@ class CharacterList:
     def _match(self, name, frame):
         # 本轮所有模板共用同一张列表截图。relative=True 保持与裁剪图同一坐标系。
         # 兼容已穿戴皮肤的角色头像变体（如风堇/遐蝶/流萤/阮梅等皮肤立绘）。
-        variants = self.CHARACTER_SKIN_VARIANTS.get(name, (name,))
+        variants = list(self.CHARACTER_SKIN_VARIANTS.get(name, (name,)))
+        preferred = self.matched_templates.get(name)
+        if preferred and preferred in variants:
+            variants.remove(preferred)
+            variants.insert(0, preferred)
         box = None
-        for idx, variant in enumerate(variants):
-            threshold = 0.68 if idx > 0 else 0.7
-            box = self.auto.find_element(self._path(variant), "image", threshold, take_screenshot=False, relative=True)
+        matched_variant = name
+        for variant in variants:
+            is_skin = variant != name
+            threshold = 0.68 if is_skin else 0.7
+            try:
+                box = self.auto.find_element(
+                    self._path(variant), "image", threshold, take_screenshot=False, relative=True
+                )
+            except KeyError:
+                if is_skin:
+                    continue
+                raise
             if box:
+                matched_variant = variant
                 break
         if not box:
             return None
+        self.matched_templates[name] = matched_variant
         (left, top), (right, bottom) = box
         x, y = (left + right) // 2, (top + bottom) // 2
         if y < 46 or y + 54 > frame.height:
@@ -200,7 +219,9 @@ class CharacterList:
                     break
 
             # click_element 会重新截图。用它缓存的点击前画面匹配坐标，避免列表移动后在旧位置确认。
-            self.auto.click_element(self._path(name), "image", 0.7, crop=LIST_CROP)
+            template_name = self.matched_templates.get(name, name)
+            threshold = 0.68 if template_name != name else 0.7
+            self.auto.click_element(self._path(template_name), "image", threshold, crop=LIST_CROP)
             before = self.auto.screenshot
             pos = self._match(name, before)
             if not pos:
@@ -234,5 +255,6 @@ class CharacterList:
         except SelectionError as error:
             log.error(str(error))
             self.positions.clear()
+            self.matched_templates.clear()
             return False
         return True
