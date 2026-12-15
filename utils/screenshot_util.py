@@ -1,4 +1,5 @@
 import os
+import sys
 from datetime import datetime
 
 from utils import paths
@@ -17,6 +18,8 @@ def save_error_screenshot(logger, *, propagate_errors=(), error=None, kind="task
     :param since: 步骤开始前的截图标记，期间已留图则跳过
     :return: 截图保存路径，如果失败则返回None。
     """
+    if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+        return None
     from utils import runs
     from utils.pause import RunStopRequested, pause_ctl
 

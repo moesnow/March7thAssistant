@@ -4,7 +4,7 @@ import sys
 from module.accounts.errors import AccountError
 
 from module.automation import auto
-from module.automation.background_input import GameWindowLost, InputInterrupted
+from module.automation.input_base import GameWindowLost, InputInterrupted
 from module.config import cfg
 from module.config.platform import ProfileAssetNotFoundError, TouchProfileInputError
 from module.game.adb_cloud import raise_if_cloud_floating_ball

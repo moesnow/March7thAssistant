@@ -27,6 +27,11 @@ FATAL_INPUT_ERROR_CODES = frozenset({
 })
 
 MAX_CONSECUTIVE_DISPATCH_FAILURES = 3
+NON_FATAL_DISPATCH_CODES = frozenset({
+    "invalid_argument",
+    "cursor_not_locked",
+    "game_menu_open",
+})
 
 
 class AndroidWebCloudInput(InputBase):
@@ -147,7 +152,7 @@ class AndroidWebCloudInput(InputBase):
             self._log_warning(f"私密输入操作失败（{code or 'unknown'}）")
         else:
             self._log_warning(f"{action_desc}失败（{code or 'unknown'}）：{message}")
-        if code == "invalid_argument":
+        if code in NON_FATAL_DISPATCH_CODES:
             return False
         self._consecutive_dispatch_failures += 1
         if self._consecutive_dispatch_failures >= MAX_CONSECUTIVE_DISPATCH_FAILURES:

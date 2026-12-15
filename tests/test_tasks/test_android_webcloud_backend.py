@@ -1446,3 +1446,18 @@ def test_frame_failure_offline_reconnect_lobby_timeout_reports_disconnected(fast
     with pytest.raises(WebCloudError) as exc_info:
         ctl.capture_frame()
     assert exc_info.value.code == "webview_disconnected"
+
+
+def test_relative_move_transient_unlocked_does_not_trip_unresponsive(fast_controller):
+    """不可知域切界面瞬间出现 cursor_not_locked / game_menu_open 时只返回 False，不触发连续失败中止。"""
+    host = FakeWebCloudHost()
+    ctl, _, _, _ = fast_controller(host=host)
+    inp = ctl.get_input_handler()
+
+    for code in ("cursor_not_locked", "game_menu_open"):
+        host.sendRelativeMove = lambda dx, dy, timeout, c=code: json.dumps(
+            {"ok": False, "code": c, "message": c}
+        )
+        for _ in range(5):
+            assert inp.mouse_move_relative(200, 0) is False
+        assert inp._consecutive_dispatch_failures == 0

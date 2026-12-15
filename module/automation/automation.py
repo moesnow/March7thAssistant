@@ -731,8 +731,20 @@ class Automation(metaclass=SingletonMeta):
             # if "DmlExecutionProvider" in providers:
             #     preferred.append("DmlExecutionProvider")
             preferred.append("CPUExecutionProvider")
-            self._yolo_sessions[model_path] = ort.InferenceSession(model_path, providers=preferred)
+            kwargs = {"providers": preferred}
+            if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+                sess_options = ort.SessionOptions()
+                sess_options.intra_op_num_threads = 2
+                sess_options.inter_op_num_threads = 1
+                kwargs["sess_options"] = sess_options
+            self._yolo_sessions[model_path] = ort.InferenceSession(model_path, **kwargs)
         return self._yolo_sessions[model_path]
+
+    def clear_yolo_sessions(self):
+        """释放已缓存的 YOLO ONNX 会话，避免安卓端任务结束后常驻内存。"""
+        sessions = getattr(self, "_yolo_sessions", None)
+        if isinstance(sessions, dict):
+            sessions.clear()
 
     def _normalize_yolo_input_size(self, input_size):
         """将YOLO输入尺寸标准化为 (width, height)。"""

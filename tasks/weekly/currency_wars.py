@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from logging import DEBUG
 import re
+import sys
 import time
 from time import perf_counter
 from typing import NamedTuple
@@ -12,8 +13,7 @@ import numpy as np
 
 from module.automation import auto
 from module.automation.automation import screenshot_retry_timeout
-from module.automation.background_input import GameWindowLost, input_wait_limit
-from module.automation.input_base import observe_input_dispatch
+from module.automation.input_base import GameWindowLost, input_wait_limit, observe_input_dispatch
 from module.config import cfg
 from module.config.platform import get_ui_profile
 from module.logger import log
@@ -152,6 +152,17 @@ def task_limit_seconds(minutes) -> int | None:
     except (TypeError, ValueError, OverflowError):
         return TASK_SECONDS
     return value * 60 if value > 0 else None
+
+
+def _is_android():
+    return sys.platform == "android" or hasattr(sys, "getandroidapilevel")
+
+
+def _android_wait_budget(seconds):
+    """安卓端 CPU 全屏 1080p OCR 单次可达数秒，适当放宽单步等待预算且桌面端完全不变。"""
+    if _is_android():
+        return max(seconds * 3, seconds + 25)
+    return seconds
 
 
 class CurrencyWarsError(RuntimeError):
@@ -474,7 +485,7 @@ class CurrencyWars:
         raise CurrencyWarsUnavailable("多次复核后仍未确认云游戏连接恢复，请检查连接后继续对局")
 
     def _wait(self, predicate, seconds, *, until=None):
-        end = time.monotonic() + seconds
+        end = time.monotonic() + _android_wait_budget(seconds)
         if until is not None:
             end = min(end, until)
         while time.monotonic() < end:
@@ -586,8 +597,9 @@ class CurrencyWars:
         """用新画面确认控件稳定，按实际回执推进；只有原操作仍可确认时才重发。"""
         context = frame.action_context
         started = time.monotonic()
+        seconds = _android_wait_budget(seconds)
         # 整次操作为稳定控件、各次输入后的复核和迟到回执预留一个有上限的预算。
-        receipt_grace = 4
+        receipt_grace = 15 if _is_android() else 4
         retry_end = started + seconds * (attempts + 1)
         action_end = retry_end + receipt_grace
         if until is not None:
