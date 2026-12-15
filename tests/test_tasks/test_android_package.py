@@ -260,27 +260,36 @@ class FakeWebCloudController:
         assert cfg.get_game_hotkey("hotkey_map", "m") == "m"
         assert cfg.get_game_hotkey("hotkey_auto_battle", "v") == "v"
 
-        # 安卓网页版白名单只放行日常、每日实训、清体力。
-        for allowed in ("routine", "daily", "power"):
+        # 安卓网页版白名单放行全部 13 项电脑版任务，继续屏蔽桌面外置程序与宿主工具。
+        for allowed in (
+            "main", "routine", "daily", "power", "redemption",
+            "currencywars", "currencywarsloop", "divergent", "divergentloop",
+            "forgottenhall", "purefiction", "apocalyptic", "unknowable",
+        ):
             assert task_is_supported(allowed, cfg) is True, allowed
         for blocked in (
-            "main", "redemption", "unknowable", "kitchen", "app_update", "notify",
-            "currencywars", "divergent", "fight", "universe", "forgottenhall",
-            "purefiction", "apocalyptic", "workflow",
+            "unknowabletemp", "currencywarstemp", "divergenttemp", "kitchen",
+            "app_update", "notify", "fight", "universe", "workflow",
         ):
             assert task_is_supported(blocked, cfg) is False, blocked
 
-        # 验证三项电脑版流程所有核心模块均可从 APK 打包目录冷导入。
+        # 验证全部已开放电脑版任务模块均可从 APK 打包目录冷导入。
         for mod_name in (
+            "dynamic_guide",
             "module.config.game_hotkeys",
             "utils.game_key_templates",
             "utils.tasks",
             "utils.privacy",
+            "utils.autoplot_config",
+            "utils.autoplot_detector",
+            "utils.screenshot_util",
+            "tasks.base.universe_expansion",
             "tasks.daily.daily",
             "tasks.daily.photo",
             "tasks.daily.synthesis",
             "tasks.daily.buildtarget",
             "tasks.daily.redemption",
+            "tasks.daily.ember_exchange",
             "tasks.power.power",
             "tasks.power.instance",
             "tasks.power.character",
@@ -290,8 +299,23 @@ class FakeWebCloudController:
             "tasks.power.readout",
             "tasks.power.supplement",
             "tasks.power.team",
+            "tasks.power.fuel_ticket",
+            "tasks.power.fuel_ticket_ui",
+            "tasks.power.weekly_relic_cleanup",
+            "tasks.activity",
+            "tasks.challenge",
+            "tasks.challenge.memoryofchaos",
+            "tasks.challenge.purefiction",
+            "tasks.challenge.apocalyptic",
+            "tasks.challenge.memoryone",
             "tasks.weekly.echoofwar",
+            "tasks.weekly.weekly_reward",
+            "tasks.weekly.currency_wars",
+            "tasks.weekly.divergent_universe",
+            "tasks.weekly.unknowable",
+            "tasks.weekly.unknowable_collection",
             "tasks.reward",
+            "tasks.reward.achievement",
             "tasks.reward.dispatch",
             "tasks.reward.mail",
             "tasks.reward.assist",
@@ -300,6 +324,15 @@ class FakeWebCloudController:
             "tasks.reward.quest",
         ):
             importlib.import_module(mod_name)
+
+        # 验证 screenshot_util 在安卓平台直接跳过不访问桌面 cloud_game.driver。
+        from utils.screenshot_util import save_error_screenshot
+        assert save_error_screenshot(None) is None
+
+        # 验证 OpenCV SIFT（货币战争局内动态攻略）可用且 ONNX 模型已随包打包。
+        assert cv2.SIFT_create() is not None
+        assert (workspace / "assets/model/divergent.onnx").is_file()
+        assert (workspace / "assets/model/skip.onnx").is_file()
 
         # 验证 screens.json、initial_local_storage.json 和全部 screens.json 引用图均存在。
         screens_raw = (workspace / "assets/config/screens.json").read_text(encoding="utf-8")
@@ -310,7 +343,7 @@ class FakeWebCloudController:
         local_storage = json.loads((workspace / "assets/config/initial_local_storage.json").read_text(encoding="utf-8"))
         assert isinstance(local_storage, dict) and local_storage
 
-        # 验证第一版电脑版任务关键 1080p 素材都已打包。
+        # 验证全部已开放电脑版任务关键 1080p 素材都已打包。
         for rel in (
             "assets/images/screen/photo_preview.png",
             "assets/images/screen/cloud/enter_cloud_game.png",
@@ -321,6 +354,8 @@ class FakeWebCloudController:
             "assets/images/share/synthesis/filter.png",
             "assets/images/share/synthesis/nuclear.png",
             "assets/images/share/synthesis/nuclear_selected.png",
+            "assets/images/share/synthesis/resin.png",
+            "assets/images/share/synthesis/resin2.png",
             "assets/images/zh_CN/synthesis/synthesis_button.png",
             "assets/images/share/power/trailblaze_power/trailblaze_power.png",
             "assets/images/share/power/trailblaze_power/reserved_trailblaze_power.png",
@@ -328,9 +363,24 @@ class FakeWebCloudController:
             "assets/images/purefiction/battle_speed.png",
             "assets/images/purefiction/battle_pause.png",
             "assets/images/purefiction/prepare_fight.png",
+            "assets/images/purefiction/confirm.png",
+            "assets/images/forgottenhall/team1.png",
+            "assets/images/apocalyptic/team.png",
+            "assets/images/screen/currency_wars/s2_guide_book.png",
+            "assets/images/screen/divergent_universe/door.png",
+            "assets/images/share/unknowable/catalog.png",
+            "assets/images/share/plot/continue.png",
+            "assets/images/share/base/F.png",
+            "assets/images/share/base/key_prompts/F.png",
             "assets/images/share/base/not_auto.png",
             "assets/images/share/base/RedExclamationMark.png",
+            "assets/images/share/ember_exchange/plus.png",
+            "assets/images/share/relicset/discard_protection_on.png",
             "assets/images/share/universe/empty_character_slot.png",
+            "assets/images/zh_CN/activity/double/receive.png",
+            "assets/images/zh_CN/base/use.png",
+            "assets/images/zh_CN/ember_exchange/underlined_tab.png",
+            "assets/images/zh_CN/universe/one_key_receive.png",
             "assets/images/zh_CN/fight/fight_again.png",
             "assets/images/zh_CN/fight/fight_exit.png",
             "assets/images/zh_CN/fight/fight_fail.png",
@@ -348,14 +398,15 @@ class FakeWebCloudController:
 
         # 所有项目模块都必须来自 APK 打包目录，不得泄漏宿主仓库路径。
         for name, mod in tuple(sys.modules.items()):
-            if name.split(".")[0] in {"module", "tasks", "utils"}:
+            if name.split(".")[0] in {"module", "tasks", "utils", "dynamic_guide"}:
                 file = getattr(mod, "__file__", None)
                 assert file is None or Path(file).is_relative_to(workspace), (name, file)
 
-        # 不得误加载桌面云游戏、selenium、win32 或非第一版任务模块。
+        # 不得误加载桌面云游戏、桌面分身、selenium、win32 或外部 Windows 程序任务。
         for forbidden in (
             "module.game.cloud",
             "module.accounts.runtime",
+            "utils.desktop_twin",
             "selenium",
             "win32gui",
             "win32api",
@@ -363,15 +414,10 @@ class FakeWebCloudController:
             "pyautogui",
             "mss",
             "pygetwindow",
-            "tasks.weekly.currency_wars",
-            "tasks.weekly.divergent_universe",
             "tasks.weekly.universe",
             "tasks.daily.fight",
-            "tasks.challenge",
-            "tasks.activity",
-            "tasks.power.weekly_relic_cleanup",
         ):
-            assert forbidden not in sys.modules, f"不应加载非第一版/桌面依赖：{forbidden}"
+            assert forbidden not in sys.modules, f"不应加载桌面专属依赖：{forbidden}"
 
         raise WebCloudImportsReady()
 
@@ -455,27 +501,28 @@ def cold_start_webcloud(workspace, task):
     )
 
 
-@pytest.mark.parametrize("task", ["ROUTINE", "DAILY", "POWER"])
+@pytest.mark.parametrize("task", [
+    "MAIN", "ROUTINE", "DAILY", "POWER", "REDEEM",
+    "CURRENCY_WARS", "CURRENCY_WARS_LOOP",
+    "DIVERGENT", "DIVERGENT_LOOP",
+    "FORGOTTEN_HALL", "PURE_FICTION", "APOCALYPTIC",
+    "UNKNOWABLE",
+])
 def test_packaged_android_webcloud_tasks_cold_start(packaged_project, task):
     result = cold_start_webcloud(packaged_project, task)
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"Android webcloud imports ready: {task}" in result.stdout
 
 
-def test_packaged_project_excludes_non_v1_pc_modules_and_heavy_assets(packaged_project):
+def test_packaged_project_excludes_desktop_only_modules(packaged_project):
     assert (packaged_project / "assets/config/screens.json").is_file()
     assert (packaged_project / "assets/config/initial_local_storage.json").is_file()
+    assert (packaged_project / "assets/model/divergent.onnx").is_file()
+    assert (packaged_project / "assets/model/skip.onnx").is_file()
     for excluded in (
         "module/game/cloud.py",
-        "tasks/weekly/currency_wars.py",
-        "tasks/weekly/divergent_universe.py",
         "tasks/weekly/universe.py",
         "tasks/daily/fight.py",
-        "tasks/power/weekly_relic_cleanup.py",
-        "tasks/challenge",
-        "tasks/activity",
-        "assets/images/screen/divergent_universe",
-        "assets/images/screen/unknowable",
-        "assets/images/screen/aglaea",
+        "utils/desktop_twin.py",
     ):
-        assert not (packaged_project / excluded).exists(), f"不应打包非第一版文件：{excluded}"
+        assert not (packaged_project / excluded).exists(), f"不应打包桌面专属文件：{excluded}"

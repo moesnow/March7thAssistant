@@ -75,6 +75,43 @@ def make_payload(entry, **changes):
         "already_used_codes": [],
         "adb_game_client": "cn",
         "cloud_game_max_queue_time": 60,
+        "weekly_relic_cleanup_day_of_week": 1,
+        "daily_memory_one_team": [["DanHeng", -1]],
+        "activity_gardenofplenty_instance_type": "拟造花萼（金）",
+        "currencywars_type": "overclock",
+        "currencywars_time_limit": 240,
+        "currencywars_rank_difficulty": "lowest",
+        "currencywars_unfinished_match": "restart",
+        "currencywars_strategy": "default",
+        "currencywars_investment_priority": "strategy",
+        "currencywars_remembrance_trailblazer_name": "",
+        "weekly_divergent_type": "cycle",
+        "weekly_divergent_level": 5,
+        "divergent_station_priority": {
+            "战斗": 1, "精英": 1, "事件": 2, "奖励": 2, "异常": 2,
+            "铸造": 2, "空白": 3, "商店": 3, "财富": 3,
+        },
+        "divergent_station_disabled": [],
+        "forgottenhall_level": [10, 12],
+        "forgottenhall_team1": [["Asta", -1]],
+        "forgottenhall_team2": [["FuXuan", 1]],
+        "forgottenhall_team3": [["DanHeng", -1]],
+        "purefiction_level": [3, 4],
+        "purefiction_team1": [["Asta", -1]],
+        "purefiction_team2": [["FuXuan", 1]],
+        "purefiction_team3": [["DanHeng", -1]],
+        "apocalyptic_level": [3, 4],
+        "apocalyptic_team1": [["Asta", -1]],
+        "apocalyptic_team2": [["FuXuan", 1]],
+        "apocalyptic_team3": [["DanHeng", -1]],
+        "unknowable_mode": "分形档案",
+        "unknowable_tendency": "终结技",
+        "unknowable_difficulty": 0,
+        "unknowable_team_number": 1,
+        "unknowable_rewrite_limit": 20,
+        "unknowable_count": 1,
+        "unknowable_time_limit": 240,
+        "unknowable_max_restarts": 3,
     })
     values.update(changes)
     return json.dumps(values, ensure_ascii=False)
@@ -212,14 +249,18 @@ def test_task_is_supported_android_webcloud_whitelist(monkeypatch):
     monkeypatch.setattr(sys, "platform", "android")
     cloud_cfg = SimpleNamespace(control_backend="cloud", ui_profile="pc_1080", cloud_game_enable=False)
 
-    assert ANDROID_WEBCLOUD_TASKS == frozenset({"routine", "daily", "power"})
-    for allowed in ("routine", "daily", "power"):
+    expected = frozenset({
+        "main", "routine", "daily", "power", "redemption",
+        "currencywars", "currencywarsloop", "divergent", "divergentloop",
+        "forgottenhall", "purefiction", "apocalyptic", "unknowable",
+    })
+    assert ANDROID_WEBCLOUD_TASKS == expected
+    for allowed in expected:
         assert task_is_supported(allowed, cloud_cfg) is True
     for blocked in (
-        "main", "redemption", "unknowable", "unknowabletemp", "kitchen",
-        "app_update", "notify", "adb_check", "currencywars", "divergent",
-        "fight", "universe", "forgottenhall", "purefiction", "apocalyptic",
-        "game", "screen_test", "workflow",
+        "unknowabletemp", "currencywarstemp", "divergenttemp", "kitchen",
+        "app_update", "notify", "adb_check",
+        "fight", "universe", "game", "screen_test", "workflow",
     ):
         assert task_is_supported(blocked, cloud_cfg) is False
 
@@ -257,10 +298,10 @@ def test_webcloud_fixed_settings_align_with_template_and_kotlin_to_settings(entr
     assert settings["ui_profile"] == "pc_1080"
     assert settings["notification_enable"] is False
     assert settings["game_optimization_enable"] is True
-    assert settings["reward_achievement_enable"] is False
-    assert settings["daily_memory_one_enable"] is False
-    assert settings["activity_enable"] is False
-    assert settings["break_down_level_four_relicset"] is False
+    assert settings["activity_journey_highlights_notification_enable"] is False
+    assert settings["asset_lc3_star_superimpose_enable"] is False
+    assert settings["weekly_divergent_stable_mode"] is True
+    assert settings["unknowable_debug"] is False
     assert settings["cloud_game_login_timeout"] == 10
 
     adb_settings = entry.build_settings(make_payload(entry))
@@ -505,7 +546,7 @@ def test_webcloud_rejects_unsupported_task(entry, webcloud_env):
     bridge = Bridge()
 
     result = entry.run(
-        str(ROOT), "tok", 34, "14", "Pixel", False, "REDEEM",
+        str(ROOT), "tok", 34, "14", "Pixel", False, "FIGHT",
         make_payload(entry), False, True, "zh_CN", bridge,
         run_mode="WEBVIEW_CLOUD", web_host=object(),
     )
@@ -578,7 +619,7 @@ def test_webcloud_exit_confirmed_skipped_when_cleanup_fails_or_returns_false(ent
     webcloud_env(FakeWebCloudController())
     bridge3 = Bridge()
     assert entry.run(
-        str(ROOT), "tok", 34, "14", "Pixel", False, "REDEEM",
+        str(ROOT), "tok", 34, "14", "Pixel", False, "FIGHT",
         make_payload(entry), False, True, "zh_CN", bridge3,
         run_mode="WEBVIEW_CLOUD", web_host=object(),
     ) == "unsupported_task"
@@ -840,3 +881,343 @@ def test_wait_for_webcloud_game_ready_does_not_false_positive_when_frames_change
         controller, module.screen.screen, module.automation.auto, bridge, cfg, log,
         timeout_seconds=30.0, poll_interval=0.0,
     ) is True
+
+
+# ==================== 5. 第二批电脑版任务编排、循环止损与清理 ====================
+
+
+def test_webcloud_routine_includes_pc_weekly_relic_activity_and_achievement(entry, webcloud_env, monkeypatch):
+    import tasks.activity as pc_activity
+
+    webcloud_env(FakeWebCloudController())
+    order = []
+
+    monkeypatch.setattr(Power, "run_weekly_relic_cleanup", staticmethod(lambda: order.append("relic_cleanup")))
+    monkeypatch.setattr(Daily, "support_demand", staticmethod(lambda *, full_run=False: order.append(("support", full_run)) or SupportDemand(True)))
+    monkeypatch.setattr(pc_activity, "start", lambda *, support=None: order.append(("activity", bool(support and support.pending))) or True)
+    monkeypatch.setattr(Power, "run", staticmethod(lambda skip_weekly_cleanup=False, *, support=None, on_summary=None: order.append("power") or True))
+    monkeypatch.setattr(pc_reward, "start", lambda: order.append("reward") or True)
+    monkeypatch.setattr(Daily, "run", staticmethod(lambda *, full_run=False, on_summary=None: order.append("daily") or True))
+
+    bridge = Bridge()
+    payload = make_payload(
+        entry,
+        power_enable=True,
+        break_down_level_four_relicset=True,
+        activity_enable=True,
+        activity_dailycheckin_enable=True,
+        activity_gardenofplenty_enable=True,
+        reward_enable=True,
+        reward_achievement_enable=True,
+        daily_enable=True,
+    )
+    result = entry.run(
+        str(ROOT), "tok", 34, "14", "Pixel", False, "ROUTINE",
+        payload, False, True, "zh_CN", bridge,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+    assert result == "success"
+    assert order == [
+        "relic_cleanup",
+        ("support", False),
+        ("activity", True),
+        "power",
+        "reward",
+        "daily",
+    ]
+    assert [(name, state) for name, state, _ in bridge.steps] == [
+        ("每周遗器清理", "started"), ("每周遗器清理", "succeeded"),
+        ("查询支援实训", "started"), ("查询支援实训", "succeeded"),
+        ("活动", "started"), ("活动", "succeeded"),
+        ("清体力", "started"), ("清体力", "succeeded"),
+        ("日常领奖", "started"), ("日常领奖", "succeeded"),
+        ("每日实训", "started"), ("每日实训", "succeeded"),
+    ]
+
+
+def test_webcloud_main_full_run_steps_and_cycle_timestamp_skips(entry, webcloud_env, monkeypatch):
+    import time
+    import tasks.activity as pc_activity
+    import tasks.challenge as pc_challenge
+    from tasks.daily.ember_exchange import EmberExchange
+    from tasks.daily.synthesis import Synthesis
+
+    webcloud_env(FakeWebCloudController())
+    order = []
+    now = time.time()
+
+    monkeypatch.setattr(Redemption, "get", staticmethod(lambda: order.append("redemption") or True))
+    monkeypatch.setattr(Power, "run_weekly_relic_cleanup", staticmethod(lambda: (
+        order.append("relic_cleanup"),
+        cfg.set_value("weekly_relic_cleanup_timestamp", now),
+    )))
+    monkeypatch.setattr(BuildTarget, "init_build_targets", staticmethod(lambda: order.append("build_target") or True))
+    monkeypatch.setattr(Daily, "support_demand", staticmethod(lambda *, full_run=False: order.append(("support", full_run)) or SupportDemand(False)))
+    monkeypatch.setattr(pc_activity, "start", lambda *, support=None: order.append("activity") or True)
+    monkeypatch.setattr(Echoofwar, "start", staticmethod(lambda *, support=None: (
+        order.append("echo"),
+        cfg.set_value("echo_of_war_timestamp", now),
+    ) or True))
+    monkeypatch.setattr(Power, "run", staticmethod(lambda skip_weekly_cleanup=False, *, support=None, on_summary=None: order.append("power") or True))
+    monkeypatch.setattr(Synthesis, "self_molding_resin", staticmethod(lambda: (
+        order.append("resin"),
+        cfg.set_value("asset_self_molding_resin_timestamp", now),
+    ) or True))
+    monkeypatch.setattr(EmberExchange, "start", classmethod(lambda cls: (
+        order.append("ember"),
+        cfg.set_value("asset_ember_special_pass_timestamp", now),
+    ) or True))
+    monkeypatch.setattr(Daily, "_run_currency_wars", staticmethod(lambda: (
+        order.append("currencywars"),
+        cfg.set_value("currencywars_timestamp", now),
+    ) or True))
+    monkeypatch.setattr(Daily, "_run_weekly_divergent", staticmethod(lambda: (
+        order.append("divergent"),
+        cfg.set_value("weekly_divergent_timestamp", now),
+    ) or True))
+
+    def fake_challenge(mode):
+        order.append(mode)
+        key = {"memoryofchaos": "forgottenhall_timestamp", "purefiction": "purefiction_timestamp", "apocalyptic": "apocalyptic_timestamp"}[mode]
+        cfg.set_value(key, now)
+        return None
+
+    monkeypatch.setattr(pc_challenge, "start", fake_challenge)
+    monkeypatch.setattr(pc_reward, "start", lambda: order.append("reward") or True)
+    monkeypatch.setattr(Daily, "run", staticmethod(lambda *, full_run=False, on_summary=None: order.append(("daily", full_run)) or True))
+
+    # 重置周期时间戳为 0，确保所有周/月常均到期。
+    for key in (
+        "echo_of_war_timestamp", "weekly_relic_cleanup_timestamp",
+        "asset_self_molding_resin_timestamp", "asset_ember_special_pass_timestamp",
+        "currencywars_timestamp", "weekly_divergent_timestamp",
+        "forgottenhall_timestamp", "purefiction_timestamp", "apocalyptic_timestamp",
+    ):
+        cfg.set_value(key, 0)
+
+    payload = make_payload(
+        entry,
+        power_enable=True,
+        break_down_level_four_relicset=True,
+        build_target_enable=True,
+        activity_enable=True,
+        activity_dailycheckin_enable=True,
+        echo_of_war_enable=True,
+        asset_manager_enable=True,
+        asset_self_molding_resin_enable=True,
+        asset_ember_special_pass_enable=True,
+        currencywars_enable=True,
+        weekly_divergent_enable=True,
+        forgottenhall_enable=True,
+        purefiction_enable=True,
+        apocalyptic_enable=True,
+        reward_enable=True,
+        reward_redemption_code_enable=True,
+        reward_mail_enable=True,
+        daily_enable=True,
+    )
+
+    bridge = Bridge()
+    result = entry.run(
+        str(ROOT), "tok", 34, "14", "Pixel", False, "MAIN",
+        payload, False, True, "zh_CN", bridge,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+    assert result == "success"
+    assert order == [
+        "redemption", "relic_cleanup", "build_target", ("support", True), "activity",
+        "echo", "power", "resin", "ember", "currencywars", "divergent",
+        "memoryofchaos", "purefiction", "apocalyptic", "reward", ("daily", True),
+    ]
+    assert bridge.progress["currencywars_timestamp"] == now
+    assert bridge.progress["weekly_divergent_timestamp"] == now
+    assert bridge.progress["forgottenhall_timestamp"] == now
+    assert bridge.progress["asset_self_molding_resin_timestamp"] == now
+    assert bridge.progress["asset_ember_special_pass_timestamp"] == now
+
+    # 第二轮执行 MAIN 时，本周/本月已完成的时间戳自动跳过对应周/月常步骤。
+    order.clear()
+    bridge2 = Bridge()
+    result2 = entry.run(
+        str(ROOT), "tok", 34, "14", "Pixel", False, "MAIN",
+        payload, False, True, "zh_CN", bridge2,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+    assert result2 == "success"
+    assert order == [
+        "redemption", "relic_cleanup", "build_target", ("support", True), "activity",
+        "power", "reward", ("daily", True),
+    ]
+
+
+def test_webcloud_single_pc_tasks_and_yolo_cleanup(entry, webcloud_env, monkeypatch):
+    import tasks.challenge as pc_challenge
+    from tasks.weekly.currency_wars import CurrencyWars
+    from tasks.weekly.divergent_universe import DivergentUniverse
+    from tasks.weekly.unknowable import UnknowableDomain
+
+    webcloud_env(FakeWebCloudController())
+    clear_spy = Mock(wraps=module.automation.auto.clear_yolo_sessions)
+    monkeypatch.setattr(module.automation.auto, "clear_yolo_sessions", clear_spy)
+
+    called = []
+    monkeypatch.setattr(Redemption, "start", staticmethod(lambda: called.append("redeem") or True))
+    monkeypatch.setattr(CurrencyWars, "start", lambda self, **kw: called.append(("cw", kw)) or True)
+    monkeypatch.setattr(DivergentUniverse, "start", lambda self, **kw: called.append(("div", kw)) or True)
+    monkeypatch.setattr(pc_challenge, "start", lambda mode: called.append(("ch", mode)) or None)
+    monkeypatch.setattr(UnknowableDomain, "start", lambda self, **kw: called.append(("unk", kw)) or True)
+
+    cases = [
+        ("REDEEM", "兑换码", "redeem"),
+        ("CURRENCY_WARS", "货币战争", ("cw", {})),
+        ("DIVERGENT", "差分宇宙", ("div", {})),
+        ("FORGOTTEN_HALL", "混沌回忆", ("ch", "memoryofchaos")),
+        ("PURE_FICTION", "虚构叙事", ("ch", "purefiction")),
+        ("APOCALYPTIC", "末日幻影", ("ch", "apocalyptic")),
+        ("UNKNOWABLE", "模拟宇宙·不可知域", ("unk", {})),
+    ]
+    for task_id, step_name, expected_call in cases:
+        called.clear()
+        bridge = Bridge()
+        res = entry.run(
+            str(ROOT), "tok", 34, "14", "Pixel", False, task_id,
+            make_payload(entry), False, True, "zh_CN", bridge,
+            run_mode="WEBVIEW_CLOUD", web_host=object(),
+        )
+        assert res == "success", task_id
+        assert called == [expected_call]
+        assert bridge.steps == [(step_name, "started", None), (step_name, "succeeded", None)]
+    assert clear_spy.call_count == len(cases)
+
+
+def test_webcloud_loop_tasks_cancel_and_consecutive_failure_cutoff(entry, webcloud_env, monkeypatch):
+    from tasks.weekly.currency_wars import CurrencyWars
+    from tasks.weekly.divergent_universe import DivergentUniverse
+
+    webcloud_env(FakeWebCloudController())
+
+    # 1. CURRENCY_WARS_LOOP：成功两轮 + 中间穿插 1 次失败（不触发 3 连败），第 4 次时收到停止信号
+    bridge_cw = Bridge()
+    cw_outcomes = iter([True, False, True, True])
+    cw_calls = []
+
+    def fake_cw_start(self, loop=False, **kw):
+        cw_calls.append(loop)
+        outcome = next(cw_outcomes)
+        if len(cw_calls) == 4:
+            bridge_cw.cancelled = True
+        return outcome
+
+    monkeypatch.setattr(CurrencyWars, "start", fake_cw_start)
+    res_cw = entry.run(
+        str(ROOT), "tok", 34, "14", "Pixel", False, "CURRENCY_WARS_LOOP",
+        make_payload(entry), False, True, "zh_CN", bridge_cw,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+    assert res_cw == "stopped"
+    assert cw_calls == [True, True, True, True]
+
+    # 2. DIVERGENT_LOOP：连续 3 轮返回 False 时自动止损退出
+    bridge_div = Bridge()
+    div_calls = []
+    monkeypatch.setattr(DivergentUniverse, "start", lambda self, **kw: div_calls.append(True) or False)
+    res_div = entry.run(
+        str(ROOT), "tok", 34, "14", "Pixel", False, "DIVERGENT_LOOP",
+        make_payload(entry), False, True, "zh_CN", bridge_div,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+    assert res_div == "task_failed"
+    assert len(div_calls) == entry._WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES
+    assert bridge_div.steps[0] == ("差分宇宙", "started", None)
+    assert bridge_div.steps[1][0:2] == ("差分宇宙", "failed")
+    assert "自动停止循环" in (bridge_div.steps[1][2] or "")
+
+
+def test_webcloud_single_step_game_recovery_error_handling(entry, webcloud_env, monkeypatch):
+    from module.game.cloud_errors import WebCloudError
+    from tasks.base.task_steps import GameRecoveryError
+    from tasks.weekly.unknowable import UnknowableDomain
+
+    webcloud_env(FakeWebCloudController())
+
+    # 1. 不带错误码的 GameRecoveryError -> 步骤记失败原因并返回 task_failed
+    monkeypatch.setattr(
+        UnknowableDomain, "start",
+        lambda self, **kw: (_ for _ in ()).throw(GameRecoveryError("达到最大重启次数")),
+    )
+    bridge1 = Bridge()
+    res1 = entry.run(
+        str(ROOT), "tok", 34, "14", "Pixel", False, "UNKNOWABLE",
+        make_payload(entry), False, True, "zh_CN", bridge1,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+    assert res1 == "task_failed"
+    assert bridge1.steps[0] == ("模拟宇宙·不可知域", "started", None)
+    assert bridge1.steps[1][0:2] == ("模拟宇宙·不可知域", "failed")
+    assert "达到最大重启次数" in (bridge1.steps[1][2] or "")
+
+    # 2. 带 code 的 WebCloudError -> 透传原错误码
+    monkeypatch.setattr(
+        UnknowableDomain, "start",
+        lambda self, **kw: (_ for _ in ()).throw(WebCloudError("webview_disconnected", "连接断开")),
+    )
+    bridge2 = Bridge()
+    res2 = entry.run(
+        str(ROOT), "tok", 34, "14", "Pixel", False, "UNKNOWABLE",
+        make_payload(entry), False, True, "zh_CN", bridge2,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+    assert res2 == "webview_disconnected"
+
+
+def test_android_yolo_session_options_and_clear_sessions(monkeypatch):
+    created = {}
+
+    class FakeSessionOptions:
+        def __init__(self):
+            self.intra_op_num_threads = 0
+            self.inter_op_num_threads = 0
+
+    class FakeInferenceSession:
+        def __init__(self, path, sess_options=None, providers=None):
+            created["path"] = path
+            created["sess_options"] = sess_options
+            created["providers"] = providers
+
+    fake_ort = SimpleNamespace(SessionOptions=FakeSessionOptions, InferenceSession=FakeInferenceSession)
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake_ort)
+    monkeypatch.setattr(sys, "platform", "android")
+    module.automation.auto.clear_yolo_sessions()
+    try:
+        sess = module.automation.auto._get_yolo_session("assets/model/divergent.onnx")
+        assert isinstance(sess, FakeInferenceSession)
+        assert created["sess_options"] is not None
+        assert created["sess_options"].intra_op_num_threads == 2
+        assert created["sess_options"].inter_op_num_threads == 1
+        assert created["providers"] == ["CPUExecutionProvider"]
+        assert "assets/model/divergent.onnx" in module.automation.auto._yolo_sessions
+    finally:
+        module.automation.auto.clear_yolo_sessions()
+        assert module.automation.auto._yolo_sessions == {}
+
+
+def test_android_step_budgets_and_unknowable_screenshot_privacy_guard(monkeypatch, tmp_path):
+    from tasks.weekly import currency_wars as cw_mod
+    from tasks.weekly import unknowable as unk_mod
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert unk_mod._android_operation_budget(15) == 15
+    assert cw_mod._android_wait_budget(8) == 8
+
+    monkeypatch.setattr(sys, "platform", "android")
+    assert unk_mod._android_operation_budget(15) >= 45
+    assert cw_mod._android_wait_budget(8) >= 33
+
+    # 安卓端 _terminal 不得将未脱敏截图落盘。
+    err_dir = tmp_path / "err_shots"
+    monkeypatch.setattr("utils.paths.error_screenshots_dir", lambda: str(err_dir))
+    domain = unk_mod.UnknowableDomain()
+    domain.frame = SimpleNamespace(image=Image.new("RGB", (1920, 1080), "white"))
+    terminal = domain._terminal("测试中断")
+    assert getattr(terminal, "screenshot", None) is None
+    assert not err_dir.exists()

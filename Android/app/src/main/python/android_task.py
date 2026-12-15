@@ -29,7 +29,37 @@ TASK_TARGETS = {
 }
 # 单任务入口的步骤名，与 module.overview.plan 的步骤名相同。
 SINGLE_STEPS = {"DAILY": "每日实训", "POWER": "清体力", "REDEEM": "兑换码"}
-PROGRESS_KEYS = ("power_plan", "last_run_timestamp", "echo_of_war_timestamp", "already_used_codes")
+# 网页云游戏单任务/循环任务的步骤名，与 Kotlin StepId 对齐。
+WEBCLOUD_SINGLE_STEPS = {
+    **SINGLE_STEPS,
+    "CURRENCY_WARS": "货币战争",
+    "CURRENCY_WARS_LOOP": "货币战争",
+    "DIVERGENT": "差分宇宙",
+    "DIVERGENT_LOOP": "差分宇宙",
+    "FORGOTTEN_HALL": "混沌回忆",
+    "PURE_FICTION": "虚构叙事",
+    "APOCALYPTIC": "末日幻影",
+    "UNKNOWABLE": "模拟宇宙·不可知域",
+}
+PROGRESS_KEYS = (
+    "power_plan",
+    "last_run_timestamp",
+    "echo_of_war_timestamp",
+    "already_used_codes",
+)
+WEBCLOUD_PROGRESS_KEYS = (
+    *PROGRESS_KEYS,
+    "weekly_relic_cleanup_timestamp",
+    "asset_self_molding_resin_timestamp",
+    "asset_ember_special_pass_timestamp",
+    "asset_ember_regular_pass_timestamp",
+    "asset_ember_tracks_of_destiny_timestamp",
+    "currencywars_timestamp",
+    "weekly_divergent_timestamp",
+    "forgottenhall_timestamp",
+    "purefiction_timestamp",
+    "apocalyptic_timestamp",
+)
 # 手机上固定的配置。game_optimization_enable 只用来放行自动战斗检测。
 FIXED_SETTINGS = {
     "control_backend": "adb",
@@ -39,19 +69,32 @@ FIXED_SETTINGS = {
 }
 RUN_MODE_ADB = "ADB"
 RUN_MODE_WEBVIEW_CLOUD = "WEBVIEW_CLOUD"
-# 网页云游戏第一版支持的电脑版任务集合。
-WEBCLOUD_TASKS = frozenset({"ROUTINE", "DAILY", "POWER"})
-# 网页版 PC 云游戏固定配置：不扩大 SETTING_KEYS，屏蔽不随安卓第一版打包的电脑版子项。
+# 网页云游戏支持的电脑版任务集合。
+WEBCLOUD_TASKS = frozenset({
+    "MAIN",
+    "ROUTINE",
+    "DAILY",
+    "POWER",
+    "REDEEM",
+    "CURRENCY_WARS",
+    "CURRENCY_WARS_LOOP",
+    "DIVERGENT",
+    "DIVERGENT_LOOP",
+    "FORGOTTEN_HALL",
+    "PURE_FICTION",
+    "APOCALYPTIC",
+    "UNKNOWABLE",
+})
+# 网页版 PC 云游戏固定配置：屏蔽安卓无意义项或强制云游戏兼容项。
 WEBCLOUD_FIXED_SETTINGS = {
     "control_backend": "cloud",
     "ui_profile": "pc_1080",
     "notification_enable": False,
     "game_optimization_enable": True,
-    "reward_achievement_enable": False,
-    "daily_memory_one_enable": False,
-    "activity_enable": False,
-    "break_down_level_four_relicset": False,
-    "prefer_fuel_tickets": False,
+    "activity_journey_highlights_notification_enable": False,
+    "asset_lc3_star_superimpose_enable": False,
+    "weekly_divergent_stable_mode": True,
+    "unknowable_debug": False,
     "cloud_game_login_timeout": 10,
 }
 # 虚拟屏的画面尺寸。出错时只保存整屏画面，局部截图不留。
@@ -59,20 +102,55 @@ FRAME_SIZE = (1280, 720)
 # 网页版 PC 云游戏的整屏画面尺寸。
 WEBCLOUD_FRAME_SIZE = (1920, 1080)
 _MISSING = object()
+# 循环模式连续失败保护上限，避免异常页面死循环白耗云游戏时长。
+_WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES = 3
 # Kotlin 的 TaskConfig.toSettings() 每轮都写全这些键，界面契约里有对照表。
 SETTING_KEYS = frozenset({
+    # 体力与副本
     "power_enable", "power_plan", "power_plan_keep", "power_plan_continue",
     "instance_type", "instance_names", "use_reserved_trailblaze_power", "use_fuel",
+    "prefer_fuel_tickets",
     "build_target_enable", "build_target_scheme", "build_target_ornament_weekly_count",
     "build_target_use_user_instance_when_only_erosion_and_ornament",
     "instance_team_enable", "instance_team_number", "instance_teams",
     "borrow_enable", "borrow_character_enable", "borrow_friends", "borrow_scroll_times",
     "echo_of_war_enable", "echo_of_war_start_day_of_week",
     "tp_before_instance", "relic_bag_cleanup_enable", "instance_names_challenge_count", "auto_battle_detect_enable",
+    "break_down_level_four_relicset", "weekly_relic_smart_discard_enable", "weekly_relic_cleanup_day_of_week",
+    # 奖励与日常
     "reward_enable", "reward_dispatch_enable", "reward_mail_enable", "reward_assist_enable",
     "reward_quest_enable", "reward_srpass_enable", "reward_redemption_code_enable", "reward_message_enable",
+    "reward_achievement_enable",
     "redemption_code", "already_used_codes", "daily_enable", "daily_material_enable",
+    "daily_memory_one_enable", "daily_memory_one_team",
+    # 客户端与云游戏
     "adb_game_client", "cloud_game_use_paid_time", "cloud_game_max_queue_time", "cloud_game_use_mobile_data",
+    # 活动与每月资产（网页版 PC）
+    "activity_enable", "activity_dailycheckin_enable", "activity_gardenofplenty_enable",
+    "activity_gardenofplenty_instance_type", "activity_realmofthestrange_enable", "activity_planarfissure_enable",
+    "asset_manager_enable", "asset_self_molding_resin_enable",
+    "asset_ember_special_pass_enable", "asset_ember_regular_pass_enable", "asset_ember_tracks_of_destiny_enable",
+    # 货币战争
+    "currencywars_enable", "currencywars_type", "currencywars_time_limit",
+    "currencywars_rank_difficulty", "currencywars_unfinished_match",
+    "currencywars_bonus_enable", "currencywars_fast_mode", "currencywars_inmatch_guide",
+    "currencywars_strategy", "currencywars_investment_priority", "currencywars_remembrance_trailblazer_name",
+    # 差分宇宙
+    "weekly_divergent_enable", "weekly_divergent_type", "weekly_divergent_level",
+    "weekly_divergent_bonus_enable", "divergent_auto_save_enable",
+    "divergent_station_priority_enable", "divergent_station_priority", "divergent_station_disabled",
+    # 逐光捡金：混沌回忆 / 虚构叙事 / 末日幻影
+    "forgottenhall_enable", "forgottenhall_stellar_enable", "forgottenhall_level",
+    "forgottenhall_team1", "forgottenhall_team2", "forgottenhall_team3",
+    "purefiction_enable", "purefiction_stellar_enable", "purefiction_level",
+    "purefiction_team1", "purefiction_team2", "purefiction_team3",
+    "apocalyptic_enable", "apocalyptic_stellar_enable", "apocalyptic_level",
+    "apocalyptic_team1", "apocalyptic_team2", "apocalyptic_team3",
+    # 模拟宇宙·不可知域
+    "unknowable_mode", "unknowable_tendency", "unknowable_difficulty",
+    "unknowable_team_number", "unknowable_fourth_plane", "unknowable_workbench",
+    "unknowable_rewrite_limit", "unknowable_count", "unknowable_retry_defeat",
+    "unknowable_time_limit", "unknowable_max_restarts",
 })
 
 
@@ -543,9 +621,38 @@ def _call_with_optional_summary(fn, *args, on_summary=None, **kwargs):
     return fn(*args, **kwargs)
 
 
-def _run_webcloud_routine(cfg, *, on_summary, on_step):
-    """网页版电脑日常扁平步骤编排，步骤名与 Kotlin TaskSteps.StepId 对齐。"""
+def _any_webcloud_activity_enabled(cfg):
+    return bool(cfg.activity_enable) and any((
+        cfg.activity_dailycheckin_enable,
+        cfg.activity_gardenofplenty_enable,
+        cfg.activity_realmofthestrange_enable,
+        cfg.activity_planarfissure_enable,
+    ))
+
+
+def _any_webcloud_double_activity_enabled(cfg):
+    return bool(cfg.activity_enable) and any((
+        cfg.activity_gardenofplenty_enable,
+        cfg.activity_realmofthestrange_enable,
+        cfg.activity_planarfissure_enable,
+    ))
+
+
+def _any_webcloud_reward_enabled(cfg):
+    return bool(cfg.reward_enable) and any((
+        cfg.reward_dispatch_enable,
+        cfg.reward_mail_enable,
+        cfg.reward_assist_enable,
+        cfg.reward_srpass_enable,
+        cfg.reward_message_enable,
+        cfg.reward_achievement_enable,
+    ))
+
+
+def _run_webcloud_composite(cfg, *, full_run, on_summary, on_step):
+    """网页版电脑日常（ROUTINE）与完整运行（MAIN）扁平步骤编排，步骤名与 Kotlin StepId 对齐。"""
     from module.localization import tr
+    from module.overview import plan
     from tasks.base.task_steps import run_steps
     from tasks.daily.buildtarget import BuildTarget
     from tasks.daily.daily import Daily
@@ -572,32 +679,61 @@ def _run_webcloud_routine(cfg, *, on_summary, on_step):
     demand = SupportDemand()
 
     def query_support():
-        demand.pending = Daily.support_demand(full_run=False).pending
+        demand.pending = Daily.support_demand(full_run=full_run).pending
+
+    def run_activity():
+        import tasks.activity as pc_activity
+        return pc_activity.start(support=demand)
 
     steps = []
     if cfg.reward_enable and cfg.reward_redemption_code_enable:
         steps.append(("兑换码", Redemption.get))
+    if cfg.power_enable and cfg.break_down_level_four_relicset:
+        steps.append(("每周遗器清理", Power.run_weekly_relic_cleanup))
     if cfg.power_enable and cfg.build_target_enable:
         steps.append(("培养目标", BuildTarget.init_build_targets))
-    if cfg.power_enable:
+    if cfg.power_enable or _any_webcloud_double_activity_enabled(cfg):
         steps.append(("查询支援实训", query_support))
+    if _any_webcloud_activity_enabled(cfg):
+        steps.append(("活动", run_activity))
     if cfg.power_enable and cfg.echo_of_war_enable:
-        steps.append(("历战余响", lambda: Echoofwar.start(support=demand)))
+        if not full_run or plan.due("week", cfg.get_value("echo_of_war_timestamp", 0), cfg.refresh_hour):
+            steps.append(("历战余响", lambda: Echoofwar.start(support=demand)))
     if cfg.power_enable:
         steps.append(("清体力", lambda: _call_with_optional_summary(
             Power.run, skip_weekly_cleanup=True, support=demand, on_summary=collector("清体力"),
         )))
-    if cfg.reward_enable and any((
-        cfg.reward_dispatch_enable,
-        cfg.reward_mail_enable,
-        cfg.reward_assist_enable,
-        cfg.reward_srpass_enable,
-        cfg.reward_message_enable,
-    )):
+
+    if full_run:
+        if cfg.asset_manager_enable and cfg.asset_self_molding_resin_enable:
+            if plan.due("month", cfg.get_value("asset_self_molding_resin_timestamp", 0), cfg.refresh_hour):
+                from tasks.daily.synthesis import Synthesis
+                steps.append(("合成自塑尘脂", Synthesis.self_molding_resin))
+        if cfg.asset_manager_enable and any(
+            cfg.get_value(base + "_enable", False) and plan.ember_due(cfg, base + "_timestamp")
+            for _, base, _ in plan.EMBER_ITEMS
+        ):
+            from tasks.daily.ember_exchange import EmberExchange
+            steps.append(("余烬兑换", EmberExchange.start))
+        if cfg.currencywars_enable and plan.due("week", cfg.get_value("currencywars_timestamp", 0), cfg.refresh_hour):
+            steps.append(("货币战争", Daily._run_currency_wars))
+        if cfg.weekly_divergent_enable and plan.due("week", cfg.get_value("weekly_divergent_timestamp", 0), cfg.refresh_hour):
+            steps.append(("差分宇宙", Daily._run_weekly_divergent))
+        if cfg.forgottenhall_enable and plan.due("week", cfg.get_value("forgottenhall_timestamp", 0), cfg.refresh_hour):
+            import tasks.challenge as pc_challenge
+            steps.append(("混沌回忆", lambda: pc_challenge.start("memoryofchaos")))
+        if cfg.purefiction_enable and plan.due("week", cfg.get_value("purefiction_timestamp", 0), cfg.refresh_hour):
+            import tasks.challenge as pc_challenge
+            steps.append(("虚构叙事", lambda: pc_challenge.start("purefiction")))
+        if cfg.apocalyptic_enable and plan.due("week", cfg.get_value("apocalyptic_timestamp", 0), cfg.refresh_hour):
+            import tasks.challenge as pc_challenge
+            steps.append(("末日幻影", lambda: pc_challenge.start("apocalyptic")))
+
+    if _any_webcloud_reward_enabled(cfg):
         steps.append(("日常领奖", reward.start))
     if cfg.daily_enable or (cfg.reward_enable and cfg.reward_quest_enable):
         steps.append(("每日实训", lambda: _call_with_optional_summary(
-            Daily.run, full_run=False, on_summary=collector("每日实训"),
+            Daily.run, full_run=full_run, on_summary=collector("每日实训"),
         )))
 
     def report(name, state):
@@ -607,6 +743,43 @@ def _run_webcloud_routine(cfg, *, on_summary, on_step):
     if summaries and on_summary is not None:
         on_summary(tr("；").join(summaries))
     return result
+
+
+def _run_webcloud_routine(cfg, *, on_summary, on_step):
+    """网页版电脑日常扁平步骤编排，步骤名与 Kotlin TaskSteps.StepId 对齐。"""
+    return _run_webcloud_composite(cfg, full_run=False, on_summary=on_summary, on_step=on_step)
+
+
+def _run_webcloud_main(cfg, *, on_summary, on_step):
+    """网页版电脑完整运行扁平步骤编排，步骤名与 Kotlin TaskSteps.StepId 对齐。"""
+    return _run_webcloud_composite(cfg, full_run=True, on_summary=on_summary, on_step=on_step)
+
+
+def _run_webcloud_loop(task_label, run_once, bridge, log):
+    """循环运行电脑版周常玩法，连续多次失败时自动止损，避免空耗云游戏时长。"""
+    from utils.pause import RunStopRequested, pause_ctl
+
+    completed = 0
+    consecutive_failures = 0
+    while True:
+        pause_ctl.checkpoint()
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        ok = run_once() is not False
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        if ok:
+            completed += 1
+            consecutive_failures = 0
+            log.info(f"{task_label}循环已完成第 {completed} 轮，准备继续下一轮")
+        else:
+            consecutive_failures += 1
+            log.warning(
+                f"{task_label}循环本轮未完成（连续失败 {consecutive_failures}/{_WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES}）"
+            )
+            if consecutive_failures >= _WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES:
+                log.error(f"{task_label}连续 {_WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES} 轮未完成，已自动停止循环")
+                return False
 
 
 _WEBCLOUD_BOOT_CANDIDATES = frozenset({"main", "menu", "monthly_card", "click_enter", "start_game"})
@@ -844,7 +1017,11 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
 
     def report_progress():
         try:
-            bridge.reportProgress(json.dumps({key: getattr(cfg, key) for key in PROGRESS_KEYS}, ensure_ascii=False))
+            payload = {
+                key: cfg.get_value(key, 0 if key.endswith("_timestamp") else None)
+                for key in WEBCLOUD_PROGRESS_KEYS
+            }
+            bridge.reportProgress(json.dumps(payload, ensure_ascii=False))
         except Exception as error:
             log.warning(f"未能把任务进度交回 App：{error}")
 
@@ -862,7 +1039,7 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
 
         def set_value_and_report(key, value):
             result = set_value(key, value)
-            if key in PROGRESS_KEYS:
+            if key in WEBCLOUD_PROGRESS_KEYS:
                 report_progress()
             return result
 
@@ -901,15 +1078,42 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
         automation_loaded = "module.automation" in sys.modules
         from module.automation import auto
         from module.screen import screen
-        from tasks.base.task_steps import FATAL_GAME_ERRORS
+        from tasks.base.task_steps import FATAL_GAME_ERRORS, GameRecoveryError
         from tasks.daily.daily import Daily
         from tasks.power.policy import PowerError
         from tasks.power.power import Power
-        if task == "ROUTINE":
+        if task in ("MAIN", "ROUTINE"):
             importlib.import_module("tasks.daily.buildtarget")
             importlib.import_module("tasks.daily.redemption")
             importlib.import_module("tasks.reward")
             importlib.import_module("tasks.weekly.echoofwar")
+            if _any_webcloud_activity_enabled(cfg):
+                importlib.import_module("tasks.activity")
+            if cfg.power_enable and cfg.break_down_level_four_relicset:
+                importlib.import_module("tasks.power.weekly_relic_cleanup")
+        if task == "MAIN":
+            if cfg.asset_manager_enable and any(cfg.get_value(base + "_enable", False) for _, base, _ in (
+                ("星轨专票", "asset_ember_special_pass", 5),
+                ("星轨通票", "asset_ember_regular_pass", 5),
+                ("命运的足迹", "asset_ember_tracks_of_destiny", 2),
+            )):
+                importlib.import_module("tasks.daily.ember_exchange")
+            if cfg.currencywars_enable:
+                importlib.import_module("tasks.weekly.currency_wars")
+            if cfg.weekly_divergent_enable:
+                importlib.import_module("tasks.weekly.divergent_universe")
+            if cfg.forgottenhall_enable or cfg.purefiction_enable or cfg.apocalyptic_enable:
+                importlib.import_module("tasks.challenge")
+        elif task == "REDEEM":
+            importlib.import_module("tasks.daily.redemption")
+        elif task in ("CURRENCY_WARS", "CURRENCY_WARS_LOOP"):
+            importlib.import_module("tasks.weekly.currency_wars")
+        elif task in ("DIVERGENT", "DIVERGENT_LOOP"):
+            importlib.import_module("tasks.weekly.divergent_universe")
+        elif task in ("FORGOTTEN_HALL", "PURE_FICTION", "APOCALYPTIC"):
+            importlib.import_module("tasks.challenge")
+        elif task == "UNKNOWABLE":
+            importlib.import_module("tasks.weekly.unknowable")
         build_target = sys.modules.get("tasks.daily.buildtarget")
         if build_target is not None:
             build_target.BuildTarget.reset()
@@ -964,28 +1168,93 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                 detail = handler.last_error
             bridge.reportStep(name, state, detail)
 
-        if task == "ROUTINE":
-            succeeded = _run_webcloud_routine(cfg, on_summary=keep_summary, on_step=report_step)
-        elif task == "DAILY":
-            step = SINGLE_STEPS["DAILY"]
-            report_step(step, "started")
-            succeeded = _call_with_optional_summary(Daily.run, on_summary=keep_summary)
-            report_step(step, "failed" if succeeded is False else "succeeded", summary)
-        else:
-            step = SINGLE_STEPS["POWER"]
-            report_step(step, "started")
+        def run_single_step(step_name, action):
+            report_step(step_name, "started")
             try:
-                succeeded = _call_with_optional_summary(
-                    Power.run, skip_weekly_cleanup=True, on_summary=keep_summary,
-                )
+                ok = action()
+            except GameRecoveryError as error:
+                if getattr(error, "code", None):
+                    raise
+                log.error(f"{step_name}未完成：{error}")
+                ok = False
             except FATAL_GAME_ERRORS:
                 raise
             except PowerError as error:
                 if getattr(error, "code", None):
                     raise
                 log.error(f"清体力失败：{error}")
-                succeeded = False
-            report_step(step, "failed" if succeeded is False else "succeeded", summary)
+                ok = False
+            report_step(step_name, "failed" if ok is False else "succeeded", summary)
+            return ok
+
+        if task == "MAIN":
+            succeeded = _run_webcloud_main(cfg, on_summary=keep_summary, on_step=report_step)
+        elif task == "ROUTINE":
+            succeeded = _run_webcloud_routine(cfg, on_summary=keep_summary, on_step=report_step)
+        elif task == "DAILY":
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["DAILY"],
+                lambda: _call_with_optional_summary(Daily.run, on_summary=keep_summary),
+            )
+        elif task == "POWER":
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["POWER"],
+                lambda: _call_with_optional_summary(
+                    Power.run, skip_weekly_cleanup=True, on_summary=keep_summary,
+                ),
+            )
+        elif task == "REDEEM":
+            from tasks.daily.redemption import Redemption
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["REDEEM"],
+                lambda: _call_with_optional_summary(Redemption.start, on_summary=keep_summary),
+            )
+        elif task == "CURRENCY_WARS":
+            from tasks.weekly.currency_wars import CurrencyWars
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["CURRENCY_WARS"],
+                lambda: CurrencyWars().start(),
+            )
+        elif task == "CURRENCY_WARS_LOOP":
+            from tasks.weekly.currency_wars import CurrencyWars
+            war = CurrencyWars()
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["CURRENCY_WARS_LOOP"],
+                lambda: _run_webcloud_loop("货币战争", lambda: war.start(loop=True), bridge, log),
+            )
+        elif task == "DIVERGENT":
+            from tasks.weekly.divergent_universe import DivergentUniverse
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["DIVERGENT"],
+                lambda: DivergentUniverse().start(),
+            )
+        elif task == "DIVERGENT_LOOP":
+            from tasks.weekly.divergent_universe import DivergentUniverse
+            universe = DivergentUniverse()
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["DIVERGENT_LOOP"],
+                lambda: _run_webcloud_loop("差分宇宙", universe.start, bridge, log),
+            )
+        elif task in ("FORGOTTEN_HALL", "PURE_FICTION", "APOCALYPTIC"):
+            import tasks.challenge as pc_challenge
+            mode_map = {
+                "FORGOTTEN_HALL": "memoryofchaos",
+                "PURE_FICTION": "purefiction",
+                "APOCALYPTIC": "apocalyptic",
+            }
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS[task],
+                lambda: pc_challenge.start(mode_map[task]),
+            )
+        elif task == "UNKNOWABLE":
+            from tasks.weekly.unknowable import UnknowableDomain
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["UNKNOWABLE"],
+                lambda: UnknowableDomain().start(),
+            )
+        else:
+            log.error(f"网页云游戏暂不支持任务：{task}")
+            return "unsupported_task"
 
         if bridge.isCancelled():
             return "stopped"
@@ -1051,6 +1320,8 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                         passport_rect=final_passport_rect,
                     )
                 _log_webcloud_vision_stats(log, ocr if ocr_ready else None, auto, controller, run_started_at)
+                if auto is not None and hasattr(auto, "clear_yolo_sessions"):
+                    auto.clear_yolo_sessions()
                 if ocr is not None:
                     ocr.exit_ocr()
             finally:
@@ -1102,7 +1373,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
 
     def report_progress():
         try:
-            bridge.reportProgress(json.dumps({key: getattr(cfg, key) for key in PROGRESS_KEYS}, ensure_ascii=False))
+            bridge.reportProgress(json.dumps({key: cfg.get_value(key) for key in PROGRESS_KEYS}, ensure_ascii=False))
         except Exception as error:
             log.warning(f"未能把任务进度交回 App：{error}")
 

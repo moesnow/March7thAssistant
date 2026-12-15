@@ -51,7 +51,21 @@ CLI_ONLY_TASKS = {
 }
 
 TOUCH_ROUTINE_TASKS = frozenset({"main", "routine", "daily", "power", "screen_test", "game"})
-ANDROID_WEBCLOUD_TASKS = frozenset({"routine", "daily", "power"})
+ANDROID_WEBCLOUD_TASKS = frozenset({
+    "main",
+    "routine",
+    "daily",
+    "power",
+    "redemption",
+    "currencywars",
+    "currencywarsloop",
+    "divergent",
+    "divergentloop",
+    "forgottenhall",
+    "purefiction",
+    "apocalyptic",
+    "unknowable",
+})
 HOST_TASKS = frozenset({"app_update", "notify"})
 UNSUPPORTED_TASK = "当前后端不支持，未执行"
 
