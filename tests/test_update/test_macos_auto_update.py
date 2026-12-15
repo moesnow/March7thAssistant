@@ -721,3 +721,87 @@ class TestMacosUpdaterValidationAndAtomicSwap:
             assert (old_app / "Contents" / "Resources" / "assets" / "config" / "version.txt").read_text(encoding="utf-8").strip() == "v2026.1.1"
         finally:
             os.chmod(staged_parent, 0o755)
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="macOS 原生回滚失败保备份测试仅在 darwin 运行")
+    def test_apply_script_preserves_backup_and_reports_path_when_rollback_fails(self, tmp_path):
+        install_dir = tmp_path / "Applications"
+        old_app = _make_fake_app_bundle(install_dir / "March7th Assistant.app", version="v2026.1.1")
+        cache_root = tmp_path / "cache"
+        session_dir = cache_root / "session-rollback-fail"
+        staged_app = _make_fake_app_bundle(
+            session_dir / "staged" / "March7th Assistant.app",
+            version="v2026.12.20",
+        )
+        apply_script, swap_script = macos_updater.write_macos_helper_scripts(session_dir)
+
+        # 用测试包装命令模拟「旧包移走后安装目录瞬间变得不可写」，令新包移入与旧包回滚同时失败
+        mv_counter = tmp_path / "mv_count.txt"
+        fake_mv = tmp_path / "fake_mv.sh"
+        fake_mv.write_text(
+            "#!/bin/sh\n"
+            f'COUNT_FILE="{mv_counter}"\n'
+            f'INSTALL_DIR="{install_dir}"\n'
+            'if [ ! -f "$COUNT_FILE" ]; then\n'
+            '    echo 1 > "$COUNT_FILE"\n'
+            '    /bin/mv "$@"\n'
+            '    rc=$?\n'
+            '    /bin/chmod 555 "$INSTALL_DIR"\n'
+            '    exit $rc\n'
+            'fi\n'
+            'exec /bin/mv "$@"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.chmod(fake_mv, 0o700)
+        swap_script.write_text(
+            swap_script.read_text(encoding="utf-8").replace("/bin/mv", str(fake_mv)),
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        log_file = tmp_path / "logs" / "macos_updater.log"
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with log_file.open("wb") as log_stream:
+                proc = subprocess.run(
+                    [
+                        "/bin/sh",
+                        str(apply_script),
+                        str(old_app),
+                        str(staged_app),
+                        str(session_dir),
+                        str(swap_script),
+                        "0",
+                        "0",
+                        "0",
+                        "0",
+                        "",
+                        "0",
+                    ],
+                    stdout=log_stream,
+                    stderr=subprocess.STDOUT,
+                    check=False,
+                    timeout=15,
+                )
+
+            log_text = log_file.read_text(encoding="utf-8")
+            expected_backup = session_dir / "backup" / "March7th Assistant.app"
+            marker = session_dir / macos_updater.MACOS_ROLLBACK_BACKUP_MARKER
+
+            assert proc.returncode == 12, log_text
+            assert not old_app.exists()
+            assert expected_backup.is_dir(), log_text
+            assert (
+                expected_backup / "Contents" / "Resources" / "assets" / "config" / "version.txt"
+            ).read_text(encoding="utf-8").strip() == "v2026.1.1"
+            assert marker.is_file()
+            assert marker.read_text(encoding="utf-8").strip() == str(expected_backup)
+            assert str(expected_backup) in log_text
+            assert "original app remains intact" not in log_text
+
+            # 后续常规暂存目录清理不得误删仍保留着旧应用备份的会话目录
+            macos_updater.cleanup_stale_staging_dirs(cache_root)
+            assert expected_backup.is_dir()
+            assert session_dir.is_dir()
+        finally:
+            os.chmod(install_dir, 0o755)

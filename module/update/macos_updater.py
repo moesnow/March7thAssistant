@@ -55,6 +55,7 @@ MACOS_APP_EXECUTABLE = "March7th Assistant"
 MACOS_CLI_EXECUTABLE = "m7a"
 MACOS_UPDATE_CACHE_SUBDIR = "macos_update"
 MACOS_UPDATER_LOG_NAME = "macos_updater.log"
+MACOS_ROLLBACK_BACKUP_MARKER = "rollback_backup_path.txt"
 
 UDIF_TRAILER_SIZE = 512
 UDIF_TRAILER_MAGIC = b"koly"
@@ -477,6 +478,26 @@ def _detach_mountpoint(mount_point: Path, log_fn: LogCallback | None = None) -> 
         time.sleep(0.5)
 
 
+def _session_has_preserved_backup(session_dir: Path) -> bool:
+    """判断暂存目录是否保留着换包回滚失败后的旧应用备份，避免后续清理误删。"""
+    marker = session_dir / MACOS_ROLLBACK_BACKUP_MARKER
+    if marker.is_file():
+        try:
+            lines = marker.read_text(encoding="utf-8").strip().splitlines()
+            if lines and Path(lines[0]).exists():
+                return True
+        except OSError:
+            return True
+    backup_dir = session_dir / "backup"
+    if backup_dir.is_dir():
+        try:
+            if any(backup_dir.iterdir()):
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def cleanup_stale_staging_dirs(
     base_dir: Path,
     *,
@@ -501,6 +522,9 @@ def cleanup_stale_staging_dirs(
                     continue
             except OSError:
                 pass
+        if _session_has_preserved_backup(entry):
+            _log("warning", f"跳过包含未恢复旧应用备份的暂存目录: {entry}")
+            continue
         mnt = entry / "mnt"
         if mnt.exists() and os.path.ismount(str(mnt)):
             _detach_mountpoint(mnt, log_fn=_log)
@@ -577,6 +601,8 @@ fi
 
 TARGET_PARENT=$(dirname "$TARGET_APP")
 TARGET_NAME=$(basename "$TARGET_APP")
+ROLLBACK_MARKER="$SESSION_DIR/rollback_backup_path.txt"
+/bin/rm -f "$ROLLBACK_MARKER" 2>/dev/null || true
 
 TARGET_DEV=$(/usr/bin/stat -f %d "$TARGET_PARENT")
 STAGED_DEV=$(/usr/bin/stat -f %d "$STAGED_APP")
@@ -612,11 +638,24 @@ fi
 
 if ! /bin/mv "$SWAP_SRC" "$TARGET_APP"; then
     echo "[swap] failed to move new bundle into place; rolling back" >&2
-    /bin/mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true
-    if [ -n "$SAME_VOL_WORK" ]; then
-        /bin/rm -rf "$SAME_VOL_WORK" 2>/dev/null || true
+    if /bin/mv "$BACKUP_APP" "$TARGET_APP"; then
+        if [ -n "$SAME_VOL_WORK" ]; then
+            /bin/rm -rf "$SAME_VOL_WORK" 2>/dev/null || true
+        fi
+        exit 11
     fi
-    exit 11
+    echo "[swap] rollback also failed; preserving original bundle backup at: $BACKUP_APP" >&2
+    if [ "$(/usr/bin/id -u)" = "0" ] && [ -n "$ORIG_UID" ] && [ -n "$ORIG_GID" ]; then
+        /usr/sbin/chown -Rh "$ORIG_UID:$ORIG_GID" "$BACKUP_APP" 2>/dev/null || true
+    fi
+    (printf '%s\n' "$BACKUP_APP" > "$ROLLBACK_MARKER") 2>/dev/null || true
+    if [ "$(/usr/bin/id -u)" = "0" ] && [ -n "$ORIG_UID" ] && [ -n "$ORIG_GID" ]; then
+        /usr/sbin/chown "$ORIG_UID:$ORIG_GID" "$ROLLBACK_MARKER" 2>/dev/null || true
+    fi
+    if [ -n "$SAME_VOL_WORK" ]; then
+        /bin/rm -rf "$SWAP_SRC" 2>/dev/null || true
+    fi
+    exit 12
 fi
 
 if [ "$(/usr/bin/id -u)" = "0" ] && [ -n "$ORIG_UID" ] && [ -n "$ORIG_GID" ]; then
@@ -765,11 +804,15 @@ relaunch_target() {
 
 # 3. 执行原子替换（无权限时交互模式自动拉起 macOS 原生管理员授权对话框）
 swap_ok=0
+swap_rc=1
 if [ "$PREFER_ADMIN" = "1" ]; then
     if [ "$INTERACTIVE" = "1" ]; then
         log_msg "target requires elevated permissions, requesting administrator authorization"
         if run_privileged_swap; then
             swap_ok=1
+            swap_rc=0
+        else
+            swap_rc=$?
         fi
     else
         log_msg "target requires elevated permissions in non-interactive mode; aborting swap"
@@ -777,15 +820,49 @@ if [ "$PREFER_ADMIN" = "1" ]; then
 else
     if /bin/sh "$SWAP_SCRIPT" "$TARGET_APP" "$STAGED_APP" "$SESSION_DIR" "$ORIG_UID" "$ORIG_GID"; then
         swap_ok=1
-    elif [ "$INTERACTIVE" = "1" ] && [ -d "$TARGET_APP" ]; then
-        log_msg "unprivileged swap failed, retrying with administrator authorization"
-        if run_privileged_swap; then
-            swap_ok=1
+        swap_rc=0
+    else
+        swap_rc=$?
+        if [ "$INTERACTIVE" = "1" ] && [ -d "$TARGET_APP" ]; then
+            log_msg "unprivileged swap failed (rc=$swap_rc), retrying with administrator authorization"
+            if run_privileged_swap; then
+                swap_ok=1
+                swap_rc=0
+            else
+                swap_rc=$?
+            fi
         fi
     fi
 fi
 
 if [ "$swap_ok" != "1" ]; then
+    ROLLBACK_MARKER="$SESSION_DIR/rollback_backup_path.txt"
+    if [ ! -d "$TARGET_APP" ] || [ "$swap_rc" = "12" ] || [ -f "$ROLLBACK_MARKER" ]; then
+        BACKUP_PATH=""
+        if [ -f "$ROLLBACK_MARKER" ]; then
+            BACKUP_PATH=$(/usr/bin/head -n 1 "$ROLLBACK_MARKER" 2>/dev/null || true)
+        fi
+        if [ -z "$BACKUP_PATH" ]; then
+            TARGET_NAME=$(basename "$TARGET_APP")
+            if [ -d "$SESSION_DIR/backup/$TARGET_NAME" ]; then
+                BACKUP_PATH="$SESSION_DIR/backup/$TARGET_NAME"
+                (printf '%s\n' "$BACKUP_PATH" > "$ROLLBACK_MARKER") 2>/dev/null || true
+            else
+                BACKUP_PATH="$SESSION_DIR/backup"
+            fi
+        fi
+        log_msg "bundle replacement failed and rollback did not restore target (rc=$swap_rc); original app backup preserved at: $BACKUP_PATH"
+        if [ "$INTERACTIVE" = "1" ]; then
+            /usr/bin/osascript \
+                -e 'on run argv' \
+                -e 'set backupPath to item 1 of argv' \
+                -e 'display alert "March7th Assistant" message ("未能完成应用替换，且未能自动恢复原有应用。旧版应用备份已保留在以下路径：" & return & backupPath & return & return & "请将其移回安装目录，或前往发布页重新下载安装包（您的用户数据未受影响）。") as critical' \
+                -e 'end run' \
+                -- "$BACKUP_PATH" >/dev/null 2>&1 || true
+        fi
+        exit 12
+    fi
+
     log_msg "bundle replacement failed; original app remains intact"
     /bin/rm -rf "$SESSION_DIR" 2>/dev/null || true
     if [ "$INTERACTIVE" = "1" ]; then
