@@ -176,7 +176,8 @@ class Synthesis:
     LC3_MAX_SCAN_ROUNDS = 40
     LC3_MAX_NO_PROGRESS_ROUNDS = 5
     LC3_GRID_CROP = (110 / 1920, 120 / 1080, 1160 / 1920, 800 / 1080)
-    LC3_DETAIL_RARITY_CROP = (1380 / 1920, 320 / 1080, 220 / 1920, 80 / 1080)
+    LC3_DETAIL_TITLE_CROP = (1395 / 1920, 130 / 1080, 445 / 1920, 50 / 1080)
+    LC3_MATERIAL_SLOTS_CROP = (1490 / 1920, 785 / 1080, 385 / 1920, 115 / 1080)
 
     @staticmethod
     def _click_lc3_control(image_path, text_fallback, threshold=0.9, crop=(0, 0, 1, 1)):
@@ -198,9 +199,9 @@ class Synthesis:
         tried_positions.append(((left + right) / 2, (top + bottom) / 2))
 
     @staticmethod
-    def _capture_lc3_grid():
+    def _take_crop_frame(crop):
         try:
-            shot = auto.take_screenshot(crop=Synthesis.LC3_GRID_CROP)
+            shot = auto.take_screenshot(crop=crop)
         except FATAL_GAME_ERRORS:
             raise
         except Exception:
@@ -211,6 +212,10 @@ class Synthesis:
         return None
 
     @staticmethod
+    def _capture_lc3_grid():
+        return Synthesis._take_crop_frame(Synthesis.LC3_GRID_CROP)
+
+    @staticmethod
     def _grid_moved(before, after, threshold=0.015):
         if before is None or after is None:
             return True
@@ -218,8 +223,48 @@ class Synthesis:
         return changed_ratio(before, after) >= threshold
 
     @staticmethod
+    def _cell_is_selected(tgt):
+        """核对候选格上下边框是否出现高亮白框，确认点击实际落在该光锥上。"""
+        ((left, top), (_, bottom)) = tgt
+        strips = [
+            auto.calculate_crop_with_pos((max(0, left - 15), bottom + 70), (125, 35)),
+            auto.calculate_crop_with_pos((max(0, left - 15), max(0, top - 55)), (125, 40)),
+        ]
+        saw_frame = False
+        import numpy as np
+        for strip_crop in strips:
+            frame = Synthesis._take_crop_frame(strip_crop)
+            if frame is None:
+                continue
+            saw_frame = True
+            rgb = np.asarray(frame.convert("RGB"))
+            if rgb.size == 0:
+                continue
+            white = (rgb[:, :, 0] >= 230) & (rgb[:, :, 1] >= 230) & (rgb[:, :, 2] >= 230)
+            if float(white.mean(axis=1).max()) >= 0.50:
+                return True
+        return not saw_frame
+
+    @staticmethod
+    def _detail_title_is_three_star():
+        """核对右侧详情面板光锥名称为 3 星蓝色（排除 4 星紫、5 星金及空标题）。"""
+        frame = Synthesis._take_crop_frame(Synthesis.LC3_DETAIL_TITLE_CROP)
+        if frame is None:
+            return True
+        import numpy as np
+        rgb = np.asarray(frame.convert("RGB"), dtype=np.int16)
+        if rgb.size == 0:
+            return False
+        fg = rgb.max(axis=2) >= 120
+        fg_count = int(fg.sum())
+        if fg_count < 20:
+            return False
+        blue = fg & ((rgb[:, :, 2] - rgb[:, :, 0]) >= 25) & ((rgb[:, :, 1] - rgb[:, :, 0]) >= 10) & (rgb[:, :, 2] >= 140)
+        return (int(blue.sum()) / fg_count) >= 0.50
+
+    @staticmethod
     def _confirm_selected_is_three_star(tgt):
-        """在点击候选光锥后，于新一帧正向核对候选格与右侧详情区均为 3 星且非 4/5 星。"""
+        """在点击候选光锥后，于新一帧正向核对候选格星级、选中白框与右侧详情区 3 星蓝色标题。"""
         time.sleep(0.3)
         ((left, top), (right, bottom)) = tgt
         crop_box = auto.calculate_crop_with_pos((left, bottom + 30), (80, 60))
@@ -248,32 +293,12 @@ class Synthesis:
         if image_detail_four or image_detail_five or not image_detail_three:
             return False
 
-        # 正向核对右侧详情面板确认为 3 星，避免云游戏点击未送达或漏识别时误操作上一件光锥
-        panel_three = auto.find_element(
-            "./assets/images/share/lc/three_rarity.png",
-            "image",
-            threshold=0.80,
-            crop=Synthesis.LC3_DETAIL_RARITY_CROP,
-            scale_range=(0.75, 1.35),
-        )
-        panel_four = auto.find_element(
-            "./assets/images/share/lc/four_rarity.png",
-            "image",
-            threshold=0.80,
-            crop=Synthesis.LC3_DETAIL_RARITY_CROP,
-            scale_range=(0.75, 1.35),
-        )
-        panel_five = auto.find_element(
-            "./assets/images/share/lc/five_rarity.png",
-            "image",
-            threshold=0.80,
-            crop=Synthesis.LC3_DETAIL_RARITY_CROP,
-            scale_range=(0.75, 1.35),
-        )
-        if panel_four or panel_five or not panel_three:
-            log.warning(
-                f"右侧详情区未确认为 3星光锥（3星:{panel_three}, 4星:{panel_four}, 5星:{panel_five}），可能点击未生效，跳过该候选"
-            )
+        if not Synthesis._cell_is_selected(tgt):
+            log.warning("候选光锥格未检测到白色选中框，可能点击未生效，跳过该候选")
+            return False
+
+        if not Synthesis._detail_title_is_three_star():
+            log.warning("右侧详情区标题颜色未确认为 3星蓝色，跳过该候选")
             return False
         return True
 
@@ -423,25 +448,28 @@ class Synthesis:
         if not auto_place:
             auto_place = auto.find_element("自动置入", "text", include=True)
         if auto_place:
+            slots_before = Synthesis._take_crop_frame(Synthesis.LC3_MATERIAL_SLOTS_CROP)
             if not auto.click_element_with_pos(auto_place):
                 raise RuntimeError("无法点击自动置入")
             time.sleep(2)
-            apply = auto.find_element("./assets/images/zh_CN/lc/superimpose.png", "image", 0.9)
-            if not apply:
-                apply = auto.find_element("叠影", "text", crop=(1450 / 1920, 880 / 1080, 420 / 1920, 140 / 1080), include=True)
-            if apply:
-                if not auto.click_element_with_pos(apply):
-                    raise RuntimeError("无法点击叠影")
-                time.sleep(2)
-                receipt = auto.find_element("./assets/images/zh_CN/lc/close.png", "image", 0.9, max_retries=5)
-                if not receipt:
-                    receipt = auto.find_element("点击空白处关闭", "text", max_retries=3, include=True)
-                if receipt:
-                    if not auto.click_element_with_pos(receipt):
-                        raise RuntimeError("三星光锥叠加完成后无法关闭结果")
-                    outcome = "superimposed"
-                else:
-                    outcome = "unknown"
+            slots_after = Synthesis._take_crop_frame(Synthesis.LC3_MATERIAL_SLOTS_CROP)
+            if Synthesis._grid_moved(slots_before, slots_after, threshold=0.04):
+                apply = auto.find_element("./assets/images/zh_CN/lc/superimpose.png", "image", 0.9)
+                if not apply:
+                    apply = auto.find_element("叠影", "text", crop=(1450 / 1920, 880 / 1080, 420 / 1920, 140 / 1080), include=True)
+                if apply:
+                    if not auto.click_element_with_pos(apply):
+                        raise RuntimeError("无法点击叠影")
+                    time.sleep(2)
+                    receipt = auto.find_element("./assets/images/zh_CN/lc/close.png", "image", 0.9, max_retries=5)
+                    if not receipt:
+                        receipt = auto.find_element("点击空白处关闭", "text", max_retries=3, include=True)
+                    if receipt:
+                        if not auto.click_element_with_pos(receipt):
+                            raise RuntimeError("三星光锥叠加完成后无法关闭结果")
+                        outcome = "superimposed"
+                    else:
+                        outcome = "unknown"
 
         time.sleep(2)
         if auto.press_key("esc", wait_time=3) is False:

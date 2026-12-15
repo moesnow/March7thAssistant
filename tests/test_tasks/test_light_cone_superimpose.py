@@ -138,8 +138,21 @@ def test_ocr_fallback_completes_superimpose_when_image_templates_miss(bag):
     assert "3星光锥叠加完成，继续查找" in messages
 
 
-def test_right_panel_four_or_five_star_skips_candidate(bag):
+def test_non_three_star_detail_title_color_skips_candidate(bag):
+    from PIL import Image
+
     candidates = iter([[CONE]])
+    # 4-star purple title (R=180, G=120, B=230) must be rejected
+    purple_title = Image.new("RGB", (60, 20), color=(180, 120, 230))
+    white_border = Image.new("RGB", (60, 20), color=(250, 250, 250))
+
+    def take_shot(*args, **kwargs):
+        crop = kwargs.get("crop")
+        if crop == synthesis.Synthesis.LC3_DETAIL_TITLE_CROP:
+            return (purple_title, (0, 0), 1.0)
+        if crop == synthesis.Synthesis.LC3_GRID_CROP:
+            return None
+        return (white_border, (0, 0), 1.0)
 
     def find(path, kind, *args, **kwargs):
         name = path.rsplit("/", 1)[-1]
@@ -147,10 +160,9 @@ def test_right_panel_four_or_five_star_skips_candidate(bag):
             return next(candidates, []) if name == "four.png" else []
         if name == "three_rarity.png":
             return CONE
-        if name == "four_rarity.png" and kwargs.get("crop") == synthesis.Synthesis.LC3_DETAIL_RARITY_CROP:
-            return ((1400, 340), (1440, 380))
         return None
 
+    bag.auto.take_screenshot.side_effect = take_shot
     bag.auto.find_element.side_effect = find
     assert synthesis.Synthesis.lc3star_superimpose() is True
     clicked = [c.args[0] for c in bag.auto.click_element.call_args_list]
@@ -230,30 +242,62 @@ def test_error_screenshot_saved_before_returning_to_main(bag):
     assert events == ["screen:bag_lc", "screenshot", "screen:main"]
 
 
-def test_unconfirmed_right_panel_rarity_skips_candidate(bag):
+def test_unselected_white_border_skips_candidate(bag):
+    from PIL import Image
+
     candidates = iter([[CONE]])
+    dark_border = Image.new("RGB", (60, 20), color=(20, 24, 32))
+    blue_title = Image.new("RGB", (60, 20), color=(83, 123, 187))
+
+    def take_shot(*args, **kwargs):
+        crop = kwargs.get("crop")
+        if crop == synthesis.Synthesis.LC3_DETAIL_TITLE_CROP:
+            return (blue_title, (0, 0), 1.0)
+        if crop == synthesis.Synthesis.LC3_GRID_CROP:
+            return None
+        return (dark_border, (0, 0), 1.0)
 
     def find(path, kind, *args, **kwargs):
         name = path.rsplit("/", 1)[-1]
         if kind == "image_with_multiple_targets":
             return next(candidates, []) if name == "four.png" else []
         if name == "three_rarity.png":
-            if kwargs.get("crop") == synthesis.Synthesis.LC3_DETAIL_RARITY_CROP:
-                return None
             return CONE
         return None
 
+    bag.auto.take_screenshot.side_effect = take_shot
     bag.auto.find_element.side_effect = find
     assert synthesis.Synthesis.lc3star_superimpose() is True
     clicked = [c.args[0] for c in bag.auto.click_element.call_args_list]
     assert all("detail.png" not in str(target) for target in clicked)
 
 
+def test_unchanged_material_slots_after_auto_place_skips_apply_without_error(bag):
+    from PIL import Image
+
+    empty_slots = Image.new("RGB", (80, 30), color=(28, 32, 42))
+    show_one_cone(bag, missing="close.png")
+    bag.auto.take_screenshot.side_effect = (
+        lambda *args, **kwargs: (empty_slots, (0, 0), 1.0)
+        if kwargs.get("crop") == synthesis.Synthesis.LC3_MATERIAL_SLOTS_CROP
+        else None
+    )
+
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    bag.log.error.assert_not_called()
+    clicked_pos = [c.args[0] for c in bag.auto.click_element_with_pos.call_args_list]
+    assert APPLY not in clicked_pos
+
+
 def test_stagnant_drag_keeps_tried_positions_and_stops_early(bag):
     from PIL import Image
 
     static_frame = Image.new("RGB", (64, 64), color=(120, 120, 120))
-    bag.auto.take_screenshot.return_value = (static_frame, (0, 0), 1.0)
+    bag.auto.take_screenshot.side_effect = (
+        lambda *args, **kwargs: (static_frame, (0, 0), 1.0)
+        if kwargs.get("crop") == synthesis.Synthesis.LC3_GRID_CROP
+        else None
+    )
     detail_clicks = []
 
     def click_el(target, *args, **kwargs):
