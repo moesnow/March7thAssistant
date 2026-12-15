@@ -556,8 +556,9 @@
     <string name="feedback_frames_none_detail">这一轮没有保存游戏画面</string>
     <string name="feedback_frames_loading">正在读取游戏画面…</string>
     <string name="feedback_frames_unavailable">截图不可用，反馈文件将不附带游戏画面。</string>
-    <string name="feedback_frames_partial">部分截图不可用，只能附带预览中的画面。</string>
-    <string name="feedback_frames_upload_limited">有截图不符合上传要求，一键上报时会跳过。仍可将截图保存到手机。</string>
+    <string name="feedback_frames_partial">部分截图已不可用，重新打包时会跳过。</string>
+    <string name="feedback_frames_upload_limited">有截图不符合上传要求，重新打包上报时会跳过。仍可将截图保存到手机。</string>
+    <string name="feedback_frames_retry">重试时会沿用仍有效的原报告，其中可能包含这里未显示的截图。如不想发送截图，请关闭附图开关。</string>
     <string name="feedback_frames_unchecked">有 %1$d 张没能用文字识别复查，只遮了固定位置。发出去之前请点开看一眼。</string>
     <string name="feedback_frame_open">放大查看</string>
     <string name="feedback_frame_partial">这张只遮了固定位置</string>

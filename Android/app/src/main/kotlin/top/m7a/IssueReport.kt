@@ -522,20 +522,25 @@ internal fun decodeReportHistory(text: String?): List<ReportEntry> {
 }
 
 /** 打好还没传完的那一份：对应哪一轮、第几次打包、当时的选项。 */
-private class Pending(val record: String, val attempt: Int, val frames: Boolean, val note: String, val created: Long)
+internal class PendingReport(val record: String, val attempt: Int, val frames: Boolean, val note: String, val created: Long) {
+    // 预览只核对选项和时效。文件完整性仍在发送前由 loadReportPackage 校验。
+    fun matches(record: String, frames: Boolean, note: String, now: Long) =
+        this.record == record && this.frames == frames && this.note == note &&
+            now - created < TimeUnit.HOURS.toMillis(PENDING_HOURS)
+}
 
-private fun encodePending(pending: Pending) = Json.encode(
+private fun encodePending(pending: PendingReport) = Json.encode(
     linkedMapOf(
         "record" to pending.record, "attempt" to pending.attempt, "frames" to pending.frames,
         "note" to pending.note, "created" to pending.created,
     )
 )
 
-private fun decodePending(text: String?): Pending? {
+private fun decodePending(text: String?): PendingReport? {
     if (text == null) return null
     return runCatching {
         val row = Json.decode(text) as Map<*, *>
-        Pending(
+        PendingReport(
             row["record"] as String, (row["attempt"] as Long).toInt(), row["frames"] as Boolean,
             row["note"] as String, row["created"] as Long,
         )
@@ -600,6 +605,8 @@ internal class IssueReporter private constructor(context: Context) {
         stateData.update { if (it is ReportState.Sending) it else ReportState.Idle }
     }
 
+    fun pendingReport() = decodePending(prefs.getString(KEY_PENDING, null))
+
     private fun pendingPackage(
         record: String,
         frames: Boolean,
@@ -607,16 +614,14 @@ internal class IssueReporter private constructor(context: Context) {
         prepare: (File, String) -> ReportPackage,
     ): ReportPackage {
         val folder = File(directory, "pending")
-        val pending = decodePending(prefs.getString(KEY_PENDING, null))
+        val pending = pendingReport()
         val now = System.currentTimeMillis()
-        if (pending != null && pending.record == record && pending.frames == frames && pending.note == note &&
-            now - pending.created < TimeUnit.HOURS.toMillis(PENDING_HOURS)
-        ) {
+        if (pending != null && pending.matches(record, frames, note, now)) {
             loadReportPackage(folder)?.takeIf { it.runId == runId(record, pending.attempt) }?.let { return it }
         }
         val attempt = if (pending != null && pending.record == record) pending.attempt + 1 else 1
         val pkg = prepare(folder, runId(record, attempt))
-        check(prefs.edit().putString(KEY_PENDING, encodePending(Pending(record, attempt, frames, note, now))).commit())
+        check(prefs.edit().putString(KEY_PENDING, encodePending(PendingReport(record, attempt, frames, note, now))).commit())
         return pkg
     }
 

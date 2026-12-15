@@ -9,6 +9,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import top.m7a.FeedbackFrameStatus
 import top.m7a.FeedbackSources
+import top.m7a.PendingReport
 import top.m7a.readFeedbackAttachments
 import top.m7a.writeFeedbackZip
 import java.io.ByteArrayOutputStream
@@ -18,6 +19,43 @@ import java.util.zip.ZipInputStream
 
 class FeedbackNoticeTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test fun pickerRecreationPreservesTheChoiceAndWhetherThereWasAPreview() {
+        fun restored(selected: Boolean, preview: Boolean) =
+            FeedbackFrameSelection.restore(FeedbackFrameSelection(selected, preview).savedState().copyOf())
+
+        val noFrames = restored(true, false)
+        assertFalse(noFrames.withFrames)
+        assertFalse(noFrames.missingFromPackage(FeedbackFrameStatus.NONE))
+        assertTrue(noFrames.missingFromPackage(FeedbackFrameStatus.UNAVAILABLE))
+        val omitted = restored(false, true)
+        assertFalse(omitted.withFrames)
+        assertFalse(omitted.missingFromPackage(FeedbackFrameStatus.PARTIAL))
+        val selected = restored(true, true)
+        assertTrue(selected.withFrames)
+        assertTrue(selected.missingFromPackage(FeedbackFrameStatus.NONE))
+        for (invalid in listOf(null, booleanArrayOf(true))) {
+            val fallback = FeedbackFrameSelection.restore(invalid)
+            assertFalse(fallback.withFrames)
+            assertFalse(fallback.missingFromPackage(FeedbackFrameStatus.NONE))
+        }
+    }
+
+    @Test fun previewChecksUploadLimitsBeforeReportingAndRespectsOptOut() {
+        val dir = folder.newFolder()
+        File(dir, "frames.json").writeText("""[{"file":"error-1.png"}]""")
+        File(dir, "error-1.png").writeText("not a PNG")
+        val preview = FeedbackPreview(readFeedbackAttachments(dir))
+        assertEquals(FeedbackFrameStatus.AVAILABLE, preview.attachments.status)
+        assertTrue(preview.uploadLimited)
+        val pending = PendingReport("run", 1, true, "说明", System.currentTimeMillis())
+        val selected = FeedbackFrameSelection(selected = true, hasPreview = true)
+        val omitted = FeedbackFrameSelection(selected = false, hasPreview = true)
+        assertTrue(preview.showRetryNotice(pending, "run", selected, " 说明 "))
+        assertFalse(preview.showRetryNotice(null, "run", selected, "说明"))
+        assertFalse(preview.showRetryNotice(pending, "run", selected, "别的说明"))
+        assertFalse(preview.showRetryNotice(pending, "run", omitted, "说明"))
+    }
 
     @Test fun anOmittedFrameDiffersFromAnUnavailableOneEvenWhenBothFilesHaveNoScreenshots() {
         val dir = folder.newFolder()

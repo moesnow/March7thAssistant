@@ -59,6 +59,7 @@ import top.m7a.FeedbackAttachments
 import top.m7a.FeedbackFiles
 import top.m7a.FeedbackFrame
 import top.m7a.FeedbackFrameStatus
+import top.m7a.PendingReport
 import top.m7a.R
 import top.m7a.REPORT_NOTE_LIMIT
 import top.m7a.ReportEntry
@@ -80,8 +81,19 @@ private val frameFormat = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
 private fun Long.format(pattern: DateTimeFormatter): String = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).format(pattern)
 
 /** 没有预览时不能附图，但只有主动关闭开关才表示用户不需要截图。 */
-internal class FeedbackFrameSelection(private val selected: Boolean, hasPreview: Boolean) {
+internal class FeedbackFrameSelection(private val selected: Boolean, private val hasPreview: Boolean) {
     val withFrames = selected && hasPreview
+
+    // 系统文件选择器返回时 Activity 可能已重建，不能根据返回时的文件反推当时的选择。
+    fun savedState() = booleanArrayOf(selected, hasPreview)
+
+    companion object {
+        fun restore(state: BooleanArray?) = if (state?.size == 2) {
+            FeedbackFrameSelection(selected = state[0], hasPreview = state[1])
+        } else {
+            FeedbackFrameSelection(selected = true, hasPreview = false)
+        }
+    }
 
     fun missingFromPackage(status: FeedbackFrameStatus): Boolean {
         if (!selected) return false
@@ -91,6 +103,15 @@ internal class FeedbackFrameSelection(private val selected: Boolean, hasPreview:
             FeedbackFrameStatus.PARTIAL, FeedbackFrameStatus.UNAVAILABLE -> true
         }
     }
+}
+
+/** 在 I/O 线程一次读完附件索引和上传限制，再允许提交这一轮。 */
+internal class FeedbackPreview(val attachments: FeedbackAttachments) {
+    val uploadLimited = reportFrameParts(attachments.frames).size < attachments.frames.size
+
+    fun showRetryNotice(pending: PendingReport?, record: String, selection: FeedbackFrameSelection, note: String) =
+        selection.withFrames && (attachments.status == FeedbackFrameStatus.PARTIAL || uploadLimited) &&
+            pending?.matches(record, selection.withFrames, note.trim(), System.currentTimeMillis()) == true
 }
 
 /** 由系统文件选择器、分享面板和剪贴板回调产生的提示。 */
@@ -138,13 +159,16 @@ internal fun FeedbackScreen(
     val files = record?.feedbackFiles ?: FeedbackFiles.READY
     val ready = !state.busy && files == FeedbackFiles.READY && (record != null || hasLogs)
     // 缩略图和缺图提示读取同一份索引，换轮时一起清空。
-    val attachments by key(record?.id, ready) {
-        produceState<FeedbackAttachments?>(null, record?.finishedAt) {
+    val preview by key(record?.id, record?.finishedAt, ready) {
+        produceState<FeedbackPreview?>(null) {
             if (ready) value = withContext(Dispatchers.IO) {
-                runCatching(loadFrames).getOrElse { FeedbackAttachments(unavailable = true) }
+                runCatching { FeedbackPreview(loadFrames()) }.getOrElse {
+                    FeedbackPreview(FeedbackAttachments(unavailable = true))
+                }
             }
         }
     }
+    val attachments = preview?.attachments
     val frames = attachments?.frames.orEmpty()
     val frameStatus = attachments?.status
     var includeFrames by rememberSaveable { mutableStateOf(true) }
@@ -154,12 +178,9 @@ internal fun FeedbackScreen(
     val sentCode = record?.let { run -> history.firstOrNull { it.record == run.id }?.code }
     val sending = (report as? ReportState.Sending)?.takeIf { it.record == record?.id }
     val failed = (report as? ReportState.Failed)?.takeIf { it.record == record?.id }
+    val pending = remember(record?.id, failed) { actions.pendingReport() }
     val selection = FeedbackFrameSelection(includeFrames, frames.isNotEmpty())
-    val uploadLimited by key(record?.id, frames) {
-        produceState(false) {
-            if (frames.isNotEmpty()) value = withContext(Dispatchers.IO) { reportFrameParts(frames).size < frames.size }
-        }
-    }
+    val canReport = ready && record != null && sentCode == null
     Column(Modifier.fillMaxSize()) {
         SubPageBar(tr(R.string.feedback_title), navigator.back)
         Column(
@@ -216,7 +237,7 @@ internal fun FeedbackScreen(
                             Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         )
                     }
-                    if (uploadLimited && includeFrames && record != null && sentCode == null) {
+                    if (preview?.uploadLimited == true && includeFrames && canReport) {
                         Notice(
                             NoticeEvent.DEGRADED.level, tr(R.string.feedback_frames_upload_limited),
                             Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
@@ -247,6 +268,9 @@ internal fun FeedbackScreen(
                 )
             }
             Notice(tr(R.string.feedback_privacy), tone = NoticeLevel.INFO.tone, icon = M7Icons.Shield)
+            if (canReport && sending == null && preview?.showRetryNotice(pending, record.id, selection, note) == true) {
+                Notice(NoticeEvent.DEGRADED.level, tr(R.string.feedback_frames_retry))
+            }
             if (failed != null) Notice(NoticeEvent.FAILED.level, failureText(failed))
 
             Spacer(Modifier.height(4.dp))
@@ -260,7 +284,7 @@ internal fun FeedbackScreen(
                 },
                 { actions.uploadReport(selection.withFrames, note) },
                 icon = if (sentCode != null) NoticeEvent.COMPLETED.level.icon else M7Icons.Upload,
-                enabled = ready && record != null && sentCode == null && report !is ReportState.Sending && !packing,
+                enabled = canReport && preview != null && report !is ReportState.Sending && !packing,
                 loading = sending != null,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

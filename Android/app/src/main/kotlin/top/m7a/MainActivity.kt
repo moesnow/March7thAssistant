@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
     private var telemetryEnabled by mutableStateOf(true)
     private var preparingShizukuInstall = false
     private var packingFeedback by mutableStateOf(false)
-    private var feedbackSelection = FeedbackFrameSelection(selected = true, hasPreview = true)
+    private var pendingFeedbackSelection: BooleanArray? = null
     private val feedbackNotices = SnackbarHostState()
 
     private val notificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -108,11 +108,19 @@ class MainActivity : ComponentActivity() {
         controller.start()
     }
     private val feedbackRequest = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { target ->
-        if (target != null) saveFeedback(target) else showFeedbackNotice(FeedbackNotice.CANCELED)
+        val selection = FeedbackFrameSelection.restore(pendingFeedbackSelection)
+        pendingFeedbackSelection = null
+        if (target != null) saveFeedback(target, selection) else showFeedbackNotice(FeedbackNotice.CANCELED)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBooleanArray(FEEDBACK_SELECTION, pendingFeedbackSelection)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingFeedbackSelection = savedInstanceState?.getBooleanArray(FEEDBACK_SELECTION)
         telemetryEnabled = usage.enabled
         val demo = demoFrom(intent)
         demoMode = demo != null
@@ -311,11 +319,15 @@ class MainActivity : ComponentActivity() {
             else controller.dismissDisplayScalePrompt()
         },
         saveFeedback = { selection ->
-            feedbackSelection = selection
+            pendingFeedbackSelection = selection.savedState()
             runCatching { feedbackRequest.launch(feedbackFileName(System.currentTimeMillis())) }
-                .onFailure { showFeedbackNotice(FeedbackNotice.PICKER_FAILED) }
+                .onFailure {
+                    pendingFeedbackSelection = null
+                    showFeedbackNotice(FeedbackNotice.PICKER_FAILED)
+                }
         },
         shareFeedback = ::shareFeedback,
+        pendingReport = reporter::pendingReport,
         uploadReport = ::uploadReport,
         copyReportCode = ::copyReportCode,
         dismissReport = { reporter.dismiss() },
@@ -409,9 +421,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun saveFeedback(target: Uri) {
+    private fun saveFeedback(target: Uri, selection: FeedbackFrameSelection) {
         if (packingFeedback) return
-        val selection = feedbackSelection
         packingFeedback = true
         lifecycleScope.launch {
             try {
@@ -517,6 +528,7 @@ class MainActivity : ComponentActivity() {
     private fun toast(message: Int) = Toast.makeText(this, tr(message), Toast.LENGTH_SHORT).show()
 
     companion object {
+        private const val FEEDBACK_SELECTION = "feedback.selection"
         // 与 res/xml/feedback_paths.xml 的 cache-path 一致。
         private const val FEEDBACK_FOLDER = "feedback"
         private const val PROJECT_PAGE = "https://github.com/moesnow/March7thAssistant"
