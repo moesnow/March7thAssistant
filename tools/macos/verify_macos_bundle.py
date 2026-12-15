@@ -521,8 +521,8 @@ def verify_dynamic_cli(app_path: Path, expected_raw_version: str, temp_home: Pat
     task_ids = {item["id"] for item in tasks if isinstance(item, dict) and "id" in item}
     if "main" not in task_ids or "daily" not in task_ids:
         raise RuntimeError(f"m7a --list --json 缺少核心任务：{sorted(task_ids)}")
-    if "app_update" in task_ids:
-        raise RuntimeError("macOS 上 m7a --list --json 不应包含 app_update")
+    if "app_update" not in task_ids:
+        raise RuntimeError(f"macOS 打包版 m7a --list --json 应包含 app_update：{sorted(task_ids)}")
 
 
 # ---------- 4. 只读 .app 与离线 RapidOCR（OpenVINO + ONNX Runtime）验收 ----------
@@ -665,10 +665,106 @@ def verify_readonly_and_ocr(
         _chmod_tree_writable(app_path)
 
 
-# ---------- 5. 覆盖升级模拟 ----------
+# ---------- 5. 覆盖升级与离线自动更新模拟 ----------
 
-def verify_overwrite_upgrade(dmg_path: Path, install_parent: Path, temp_home: Path) -> Path:
-    """模拟用户从新版 DMG 覆盖拖入 .app 后，验证原有 userdata 配置完整保留。"""
+def _verify_offline_in_app_auto_update(
+    dmg_path: Path,
+    app_path: Path,
+    data_dir: Path,
+    expected_version: str,
+) -> None:
+    """使用本地回环 HTTP 服务托管真实 DMG，离线验收 MacOSUpdateEngine 下载、校验、挂载、签名检查与原子换包全流程。"""
+    import functools
+    import hashlib
+    import http.server
+    import threading
+    from module.update import downloader as updater_downloader
+    from module.update.macos_updater import MacOSUpdateEngine, launch_macos_finalize_helper
+
+    # 1. 计算真实 DMG 的 SHA-256
+    digest = hashlib.sha256()
+    with dmg_path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    dmg_sha256 = digest.hexdigest()
+
+    # 2. 将当前已安装副本的 version.txt 降为旧版本，模拟从旧版原地自动升级
+    ver_file = app_path / "Contents" / "Resources" / "assets" / "config" / "version.txt"
+    ver_file.write_text("v2025.1.1\n", encoding="utf-8")
+
+    # 3. 通过本地回环 HTTP 托管真实 DMG（绕过本机系统代理）
+    class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+    handler = functools.partial(_QuietHandler, directory=str(dmg_path.parent))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    orig_get_proxies = updater_downloader.get_update_download_requests_proxies
+    orig_get_proxy_desc = updater_downloader.get_update_requests_proxy_description
+    updater_downloader.get_update_download_requests_proxies = lambda: None
+    updater_downloader.get_update_requests_proxy_description = lambda: None
+    try:
+        cache_root = data_dir / "cache" / "macos_update"
+        engine = MacOSUpdateEngine(
+            expected_version=expected_version,
+            target_app_path=app_path,
+            cache_root=cache_root,
+            interactive=False,
+            verify_codesign=True,
+        )
+        engine.set_package(
+            f"http://127.0.0.1:{port}/{dmg_path.name}",
+            dmg_path.name,
+            dmg_sha256,
+            expected_version=expected_version,
+        )
+        if not engine.prepare_update() or not engine.extract_folder_path:
+            raise RuntimeError("离线自动更新 prepare_update() 未生成暂存应用包")
+
+        staged_app = Path(engine.extract_folder_path)
+        session_dir = staged_app.parent.parent
+        updater_log = data_dir / "logs" / "macos_updater.log"
+
+        waiter = subprocess.Popen(["/bin/sleep", "0.3"])
+        helper = launch_macos_finalize_helper(
+            staged_app,
+            target_app_path=app_path,
+            wait_pid=waiter.pid,
+            start_minimized_to_tray=False,
+            interactive=False,
+            relaunch_app=False,
+            custom_data_dir="",
+            log_file_path=updater_log,
+        )
+        waiter.wait(timeout=5.0)
+        rc = helper.wait(timeout=30.0)
+        log_text = updater_log.read_text(encoding="utf-8", errors="replace") if updater_log.is_file() else ""
+        if rc != 0 or "bundle replacement succeeded" not in log_text:
+            raise RuntimeError(f"macOS 自动更新原子换包失败（rc={rc}）：\n{log_text}")
+        if session_dir.exists():
+            raise RuntimeError(f"自动更新完成后暂存目录未清理：{session_dir}")
+    finally:
+        updater_downloader.get_update_download_requests_proxies = orig_get_proxies
+        updater_downloader.get_update_requests_proxy_description = orig_get_proxy_desc
+        server.shutdown()
+        server.server_close()
+
+    actual_ver = ver_file.read_text(encoding="utf-8").strip()
+    if actual_ver != expected_version:
+        raise RuntimeError(f"自动更新后 version.txt 异常：期望 {expected_version!r}，实际 {actual_ver!r}")
+    verify_codesign(app_path)
+
+
+def verify_overwrite_upgrade(
+    dmg_path: Path,
+    install_parent: Path,
+    temp_home: Path,
+    expected_version: str,
+) -> Path:
+    """模拟手动 DMG 覆盖升级与内置自动更新，验证用户数据零丢失且新包签名完好。"""
     data_dir = temp_home / "Library" / "Application Support" / "March7thAssistant" / "userdata"
     config_file = data_dir / "config.yaml"
     sentinel = "verify_upgrade_sentinel: keep-macos-user-data"
@@ -676,16 +772,25 @@ def verify_overwrite_upgrade(dmg_path: Path, install_parent: Path, temp_home: Pa
     if sentinel not in existing:
         config_file.write_text(existing.rstrip() + "\n" + sentinel + "\n", encoding="utf-8")
 
+    # 5.1 手动 DMG 覆盖拖入升级
     upgraded_app = mount_dmg_and_copy(dmg_path, install_parent)
     after_text = config_file.read_text(encoding="utf-8")
     if sentinel not in after_text:
         raise RuntimeError("模拟覆盖升级后用户配置被意外清空或覆盖")
 
+    # 5.2 应用内自动更新全流程离线验收（HTTP 下载 -> SHA-256 -> DMG 挂载 -> ditto -> codesign -> 原子换包）
+    _verify_offline_in_app_auto_update(dmg_path, upgraded_app, data_dir, expected_version)
+    if sentinel not in config_file.read_text(encoding="utf-8"):
+        raise RuntimeError("模拟自动更新后用户配置被意外清空或覆盖")
+
     env = build_isolated_env(temp_home)
     m7a = upgraded_app / "Contents" / "MacOS" / CLI_EXECUTABLE_NAME
+    ver_out = _run_checked([str(m7a), "--version"], cwd="/", env=env).stdout.strip()
+    if expected_version not in ver_out:
+        raise RuntimeError(f"自动更新后 m7a --version 异常：期望包含 {expected_version!r}，实际 {ver_out!r}")
     status = json.loads(_run_checked([str(m7a), "--status"], cwd="/", env=env).stdout)
     if Path(status["data_dir"]).resolve() != data_dir.resolve():
-        raise RuntimeError("模拟覆盖升级后 data_dir 指向发生变化")
+        raise RuntimeError("模拟升级后 data_dir 指向发生变化")
     return upgraded_app
 
 
@@ -878,9 +983,9 @@ def verify_bundle(args: argparse.Namespace) -> int:
         print("      只读 .app 与离线 OCR 验收通过")
 
         if dmg_path is not None:
-            print("[5/6] 执行 DMG 覆盖升级模拟（校验用户数据零丢失）...")
-            app_path = verify_overwrite_upgrade(dmg_path, install_parent, temp_home)
-            print("      覆盖升级模拟通过")
+            print("[5/6] 执行覆盖升级与内置自动更新离线验收（校验换包、签名与用户数据零丢失）...")
+            app_path = verify_overwrite_upgrade(dmg_path, install_parent, temp_home, expected_version)
+            print("      覆盖升级与自动更新验收通过")
         else:
             print("[5/6] 未提供 DMG，跳过覆盖升级模拟。")
 
