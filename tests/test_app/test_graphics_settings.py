@@ -45,15 +45,15 @@ def test_confirmed_switch_does_not_save_before_acceptance(qtbot, monkeypatch):
     cfg.set_value.assert_called_once_with("auto_lower_graphics_enable", True)
 
 
-def test_desktop_twin_manual_launch_skips_battle_setting_write():
-    # 界面里的“启动游戏”同样不改写共用的自动战斗和二倍速设置。
+def test_desktop_twin_manual_launch_applies_battle_setting():
+    # 桌面分身内手动启动游戏同样遵循自动战斗和二倍速开关，不再特殊跳过。
     tree = ast.parse(Path("app/main_window.py").read_text(encoding="utf-8"))
     method = next(node for node in ast.walk(tree)
                   if isinstance(node, ast.FunctionDef) and node.name == "startGame")
-    assert any(isinstance(node, ast.If)
-               and "in_desktop_twin" in ast.unparse(node.test)
-               and "change_auto_battle" in ast.unparse(node)
-               for node in ast.walk(method))
+    battle_ifs = [node for node in ast.walk(method)
+                  if isinstance(node, ast.If) and "change_auto_battle" in ast.unparse(node)]
+    assert battle_ifs
+    assert all("in_desktop_twin" not in ast.unparse(node.test) for node in battle_ifs)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="原生设置界面仅在 Windows 验证")

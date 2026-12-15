@@ -1,4 +1,5 @@
 import ast
+import sys
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import MethodType, SimpleNamespace
@@ -636,15 +637,183 @@ def test_no_quality_change_for_excluded_launches(startup, monkeypatch, mode):
         controller.change_auto_battle.assert_not_called()
 
 
-def test_desktop_twin_skips_battle_setting_write(startup, monkeypatch):
+def test_desktop_twin_applies_game_optimizations(startup, tmp_path, monkeypatch):
+    import utils.desktop_twin as twin
+
     game, controller, cfg = startup
-    monkeypatch.setattr(game, "in_desktop_twin", lambda: True)
+    exe = tmp_path / "StarRail.exe"
+    exe.write_bytes(b"")
+    cfg.game_path = str(exe)
+    cfg.get_value = lambda key, default=None: getattr(cfg, key, default)
+    controller.game_path = str(exe)
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "1")
+    monkeypatch.setitem(sys.modules, "win32ts", None)
+    monkeypatch.setattr("utils.windows_session.process_session_id", lambda pid=None: 2)
+    monkeypatch.setattr(twin, "process_session_id", lambda pid=None: 2)
+    monkeypatch.setattr(twin.psutil, "process_iter", lambda attrs: [])
 
     game.start_game()
 
-    # 分身与主桌面共用游戏设置，启动前不改写；战斗中检测到未开启会按 V 补开。
-    controller.change_auto_battle.assert_not_called()
+    # 分身内同样执行分辨率、自动 HDR、自动战斗/二倍速与临时降画质优化。
+    controller.change_resolution.assert_called_once_with(1920, 1080)
+    controller.change_auto_hdr.assert_called_once_with("disable")
+    controller.change_auto_battle.assert_called_once_with(True)
+    game.begin_temporary_graphics.assert_called_once()
     controller.start_game_process.assert_called_once_with()
+
+
+def test_desktop_twin_cross_session_check_runs_before_registry_writes(startup, tmp_path, monkeypatch):
+    import utils.desktop_twin as twin
+
+    game, controller, cfg = startup
+    exe = tmp_path / "StarRail.exe"
+    exe.write_bytes(b"")
+    cfg.game_path = str(exe)
+    cfg.get_value = lambda key, default=None: getattr(cfg, key, default)
+    controller.game_path = str(exe)
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+    other = SimpleNamespace(pid=4321, info={"name": "StarRail.exe"}, is_running=lambda: True)
+    monkeypatch.setattr(twin.psutil, "process_iter", lambda attrs: [other])
+    fake_session = lambda pid=None: 1 if pid == 4321 else 2
+    monkeypatch.setattr("utils.windows_session.process_session_id", fake_session)
+    monkeypatch.setattr(twin, "process_session_id", fake_session)
+
+    with pytest.raises(twin.DesktopTwinError, match="其他桌面会话"):
+        game.start_game()
+
+    controller.change_resolution.assert_not_called()
+    controller.change_auto_hdr.assert_not_called()
+    controller.change_auto_battle.assert_not_called()
+    game.begin_temporary_graphics.assert_not_called()
+    controller.start_game_process.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 注册表设置接口")
+def test_change_auto_battle_uses_bound_account_uid_and_client_path(monkeypatch):
+    import tasks.game.starrailcontroller as src
+
+    writes = []
+    monkeypatch.setattr(src, "get_registry_key_path", lambda game_path=None: f"REG::{game_path}")
+    monkeypatch.setattr(src, "get_auto_battle_open_setting", lambda **kw: False)
+    monkeypatch.setattr(src, "set_auto_battle_open_setting", lambda v, **kw: writes.append(("auto", v, kw)))
+    monkeypatch.setattr(src, "get_is_save_battle_speed_setting", lambda **kw: False)
+    monkeypatch.setattr(src, "set_is_save_battle_speed_setting", lambda v, **kw: writes.append(("save", v, kw)))
+    monkeypatch.setattr(src, "get_user_speed_up_open_setting", lambda uid, **kw: False)
+    monkeypatch.setattr(src, "set_user_speed_up_open_setting", lambda uid, v, **kw: writes.append(("speed", uid, v, kw)))
+    monkeypatch.setattr(src, "gamereg_uid", lambda _=None: 200000002)
+
+    controller = object.__new__(src.StarRailController)
+    controller.game_path = r"D:\Global\StarRail.exe"
+    controller._config = SimpleNamespace(bound_account="100000001")
+    controller.logger = Mock()
+
+    controller.change_auto_battle(True)
+
+    assert writes == [
+        ("auto", True, {"registry_path": r"REG::D:\Global\StarRail.exe"}),
+        ("save", True, {"registry_path": r"REG::D:\Global\StarRail.exe"}),
+        ("speed", "100000001", True, {"registry_path": r"REG::D:\Global\StarRail.exe"}),
+    ]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 注册表设置接口")
+def test_change_resolution_and_auto_hdr_skip_write_when_backup_fails(monkeypatch):
+    import tasks.game.starrailcontroller as src
+
+    set_res = Mock()
+    set_hdr = Mock()
+    monkeypatch.setattr(src, "get_registry_key_path", lambda game_path=None: r"SOFTWARE\miHoYo\崩坏：星穹铁道")
+    monkeypatch.setattr(src, "get_game_resolution", lambda **kw: (3840, 2160, False))
+    monkeypatch.setattr(src, "set_game_resolution", set_res)
+    monkeypatch.setattr(src, "begin_temporary_resolution", lambda *a, **kw: False)
+    monkeypatch.setattr(src, "get_game_auto_hdr", lambda _path: "enable")
+    monkeypatch.setattr(src, "set_game_auto_hdr", set_hdr)
+    monkeypatch.setattr(src, "begin_temporary_auto_hdr", lambda *a, **kw: False)
+
+    controller = object.__new__(src.StarRailController)
+    controller.game_path = r"D:\CN\StarRail.exe"
+    controller.screen_resolution = (1920, 1080)
+    controller.logger = Mock()
+    controller.game_resolution = None
+    controller._resolution_registry_path = None
+    controller._resolution_backed_up = False
+    controller.game_auto_hdr = None
+    controller._auto_hdr_backed_up = False
+
+    controller.change_resolution(1920, 1080)
+    controller.change_auto_hdr("disable")
+
+    set_res.assert_not_called()
+    set_hdr.assert_not_called()
+    assert controller._resolution_backed_up is False
+    assert controller.game_resolution is None
+    assert controller._auto_hdr_backed_up is False
+    assert controller.game_auto_hdr is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 注册表设置接口")
+def test_missing_target_registry_does_not_fallback_to_shared_client(monkeypatch):
+    import tasks.game.starrailcontroller as src
+
+    reads_writes = Mock()
+    monkeypatch.setattr(src, "get_registry_key_path", lambda game_path=None: None)
+    monkeypatch.setattr(src, "get_auto_battle_open_setting", reads_writes)
+    monkeypatch.setattr(src, "set_auto_battle_open_setting", reads_writes)
+    monkeypatch.setattr(src, "get_is_save_battle_speed_setting", reads_writes)
+    monkeypatch.setattr(src, "set_is_save_battle_speed_setting", reads_writes)
+    monkeypatch.setattr(src, "get_user_speed_up_open_setting", reads_writes)
+    monkeypatch.setattr(src, "set_user_speed_up_open_setting", reads_writes)
+    monkeypatch.setattr(src, "get_game_resolution", reads_writes)
+    monkeypatch.setattr(src, "set_game_resolution", reads_writes)
+
+    controller = object.__new__(src.StarRailController)
+    controller.game_path = r"D:\CN\StarRail.exe"
+    controller._config = SimpleNamespace(bound_account="100000001")
+    controller.screen_resolution = (2560, 1440)
+    controller.logger = Mock()
+
+    controller.change_auto_battle(True, uid="100000001")
+    controller.change_resolution(1920, 1080)
+
+    reads_writes.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 会话检测")
+def test_auto_set_game_path_rejects_unknown_session_and_substring_names(startup, monkeypatch):
+    game, controller, cfg = startup
+    cfg.auto_set_game_path_enable = True
+    cfg.game_process_name = "StarRail"
+    cfg.game_path = r"D:\Old\StarRail.exe"
+    written = []
+    cfg.set_value = lambda key, val: written.append((key, val))
+    controller.switch_to_game.return_value = True
+    controller.get_window_handle.return_value = 0
+
+    procs = [
+        SimpleNamespace(info={"pid": 100, "name": "StarRailHelper.exe"}),
+        SimpleNamespace(info={"pid": 200, "name": "StarRail.exe"}),
+        SimpleNamespace(info={"pid": 300, "name": "StarRail.exe"}),
+    ]
+    exe_map = {100: r"D:\Tools\StarRailHelper.exe", 200: r"D:\OtherSession\StarRail.exe", 300: r"D:\Real\StarRail.exe"}
+    monkeypatch.setattr(game.psutil, "process_iter", lambda attrs=None: procs)
+    monkeypatch.setattr(game.psutil, "Process", lambda pid: SimpleNamespace(exe=lambda: exe_map[pid]))
+
+    # 1. 当前会话查询失败 -> 停止自动识别，不写入任何路径。
+    monkeypatch.setattr("utils.windows_session.process_session_id", Mock(side_effect=OSError("wts failed")))
+    game.start_game()
+    assert written == []
+
+    # 2. 候选进程 200 会话查询权限不足 -> 跳过；子串 StarRailHelper.exe -> 跳过；仅采纳同会话精确匹配 300。
+    def fake_session(pid=None):
+        if pid is None:
+            return 2
+        if pid == 200:
+            raise PermissionError("access denied")
+        return 2
+
+    monkeypatch.setattr("utils.windows_session.process_session_id", fake_session)
+    game.start_game()
+    assert written == [("game_path", r"D:\Real\StarRail.exe")]
 
 
 def test_failed_launch_restores_each_attempt(startup):

@@ -15,7 +15,6 @@ from .adb_check import login_network_notice, wait_for_game as wait_for_adb_game
 
 from utils.date import Date
 from utils.console import pause_on_success
-from utils.desktop_twin import in_desktop_twin
 from tasks.power.power import Power
 from module.game import cloud_game, get_game_controller
 from module.game.adb_transport import AdbError
@@ -47,6 +46,19 @@ from utils.temporary_graphics import begin_temporary_graphics, restore_temporary
 from utils.wait import wait_until
 from utils.windows_power import task_power_request
 from utils.windows_session import process_session_id
+
+_DEFAULT_PROCESS_SESSION_ID = process_session_id
+
+
+def _session_id(pid=None):
+    from utils import windows_session
+
+    fn = (
+        windows_session.process_session_id
+        if windows_session.process_session_id is not _DEFAULT_PROCESS_SESSION_ID
+        else process_session_id
+    )
+    return fn() if pid is None else fn(pid)
 
 
 class GameClientOutdatedError(RuntimeError):
@@ -439,12 +451,48 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
             time.sleep(0.5)
             auto.press_key("esc")
 
-    def get_process_path(name):
-        # 通过进程名获取运行路径
+    def get_process_path(name, controller=None):
+        # 优先按当前会话游戏窗口 PID 获取路径，否则仅扫描当前桌面会话，避免跨会话读取错误客户端。
+        if sys.platform == "win32" and controller is not None:
+            try:
+                hwnd = controller.get_window_handle()
+                if type(hwnd) is int and hwnd > 0:
+                    import win32process
+
+                    _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                    if pid:
+                        return psutil.Process(pid).exe()
+            except Exception:
+                pass
+        from module.game.local import LocalGameController
+
+        expected_names = LocalGameController._expected_process_names(name)
+        if not expected_names:
+            return None
+        current_session = None
+        if sys.platform == "win32":
+            try:
+                current_session = _session_id()
+            except Exception:
+                return None
+            if current_session is None:
+                return None
         for proc in psutil.process_iter(attrs=['pid', 'name']):
-            if name in proc.info['name']:
-                process = psutil.Process(proc.info['pid'])
+            proc_name = (proc.info['name'] or '').strip().lower()
+            if proc_name not in expected_names:
+                continue
+            pid = proc.info['pid']
+            if sys.platform == "win32":
+                try:
+                    if _session_id(pid) != current_session:
+                        continue
+                except Exception:
+                    continue
+            try:
+                process = psutil.Process(pid)
                 return process.exe()
+            except Exception:
+                continue
         return None
 
     def update_game_path(program_path):
@@ -475,17 +523,19 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
             _wait_for_local_window(starrail, remaining_startup_time())
             switched = True
         if not switched:
+            from utils.desktop_twin import in_desktop_twin
+
+            if in_desktop_twin():
+                from utils.desktop_twin import check_game_config
+
+                check_game_config(cfg, _session_id(), game_path=starrail.game_path)
             try:
                 if auto_set_resolution:
                     starrail.change_resolution(*resolution)
                     starrail.change_auto_hdr("disable")
 
                 if game_option_enabled(cfg, "auto_battle_detect_enable"):
-                    if in_desktop_twin():
-                        # 分身与主桌面共用游戏设置，启动前不改写；战斗中检测到未开启会自动补开。
-                        log.debug("桌面分身内跳过启动前改写自动战斗和二倍速")
-                    else:
-                        starrail.change_auto_battle(True)
+                    starrail.change_auto_battle(True)
 
                 if optimize_graphics and game_option_enabled(cfg, "auto_lower_graphics_enable"):
                     begin_temporary_graphics(starrail.game_path, log)
@@ -538,7 +588,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
             auto.press_mouse()
         else:
             if cfg.auto_set_game_path_enable:
-                update_game_path(get_process_path(cfg.game_process_name))
+                update_game_path(get_process_path(cfg.game_process_name, starrail))
             time.sleep(1)
 
     cloud_disconnected = False
@@ -731,6 +781,11 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                         raise GameStartupUnavailable(f"游戏窗口持续不可用，已保留游戏现场：{e}") from e
                     time.sleep(1)
                     continue
+            if backend == "local":
+                from utils.desktop_twin import DesktopTwinError
+
+                if isinstance(e, DesktopTwinError):
+                    raise
             if backend == "local" and starrail is not None and starrail.launch_method == "epic":
                 from module.game.epic import EpicLaunchError
                 if isinstance(e, EpicLaunchError):
@@ -741,7 +796,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                     raise GameStartupUnavailable(f"{e}，已保留游戏现场") from e
                 if cfg.auto_set_game_path_enable:
                     try:
-                        update_game_path(get_process_path(cfg.game_process_name))
+                        update_game_path(get_process_path(cfg.game_process_name, starrail))
                     except (psutil.Error, OSError) as path_error:
                         log.warning(f"暂未读取到当前游戏路径，沿用已配置的路径。{path_error}")
                     starrail.game_path = os.path.normpath(cfg.game_path)
@@ -898,7 +953,8 @@ def _start_launcher_and_get_automation(game):
             log.error("未找到米哈游启动器路径")
             return None, None
     launcher = LauncherController(path=path, process_name=cfg.launcher_process_name, window_name=cfg.launcher_title_name, logger=log)
-    launcher.start_game_process(f"--game={game}")
+    if not launcher.start_game_process(f"--game={game}"):
+        return None, None
     time.sleep(10)
     if launcher.switch_to_game():
         time.sleep(5)

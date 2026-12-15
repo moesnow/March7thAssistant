@@ -721,3 +721,68 @@ def test_rotation_only_suppresses_finish_when_every_retry_already_completed(
         finish.assert_called_once()
         assert record["status"] == runs.STATUS_FAILED
         assert [(row["status"], row["reason"]) for row in record["rotation"]["accounts"]] == results
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 桌面分身进程终止逻辑")
+def test_rotation_finalize_closes_last_account_client_in_desktop_twin(setup, tmp_path, monkeypatch):
+    import module.game.local as local
+    import tasks.game as game
+
+    store, config, _, session = setup
+    cn_exe = tmp_path / "cn" / "StarRail.exe"
+    global_exe = tmp_path / "global" / "StarRail.exe"
+    cn_exe.parent.mkdir()
+    global_exe.parent.mkdir()
+    cn_exe.write_bytes(b"")
+    global_exe.write_bytes(b"")
+    config.game_path = str(cn_exe)
+    config.shared_value = lambda key, default=None: str(cn_exe) if key == "game_path" else default
+    config.get_value = lambda key, default=None: False if key == "play_audio" else getattr(config, key, default)
+    config.after_finish = "Exit"
+    store.update(B, server="global", game_path=str(global_exe))
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
+
+    terminated = []
+    alive = {"global": True}
+
+    class FakeProc:
+        def __init__(self, pid, name, exe_path, key):
+            self.pid = pid
+            self.info = {"pid": pid, "name": name, "username": local.getpass.getuser()}
+            self._exe = str(exe_path)
+            self._key = key
+
+        def exe(self):
+            return self._exe
+
+        def is_running(self):
+            return alive[self._key]
+
+        def terminate(self):
+            terminated.append(self._exe)
+            alive[self._key] = False
+
+        def wait(self, timeout=None):
+            return 0
+
+    proc = FakeProc(5001, "StarRail.exe", global_exe, "global")
+    monkeypatch.setattr(local.psutil, "process_iter", lambda attrs=None: [proc] if alive["global"] else [])
+    monkeypatch.setattr("utils.windows_session.process_session_id", lambda pid=None: 2)
+    monkeypatch.setattr(local, "restore_temporary_graphics", Mock())
+    monkeypatch.setattr(game, "_finish_game_run", Mock())
+    monkeypatch.setattr("module.accounts.messages.send_summary", Mock())
+
+    controller = object.__new__(local.LocalGameController)
+    controller.process_name = "StarRail"
+    controller.game_path = str(cn_exe)
+    controller.script_path = None
+    controller.logger = Mock()
+    monkeypatch.setattr(game, "get_game_controller", lambda: controller)
+
+    rotation.finalize(session, config, {"accounts": [{"uid": A, "name": "甲"}, {"uid": B, "name": "乙"}], "merge": False})
+    assert terminated == [str(global_exe)]
+    assert not hasattr(controller, "_allowed_executables")
+
+    # 若分身内存在不在允许列表中的客户端且未被关闭，stop_game 必须返回 False 而不是静默成功。
+    alive["global"] = True
+    assert controller.stop_game() is False
