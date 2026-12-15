@@ -421,13 +421,14 @@ def test_missing_drag_screenshot_clears_tried_positions_and_superimposes_new_pag
             return [CONE]
         if name == "three_rarity.png":
             return CONE
-        if page["n"] >= 1:
+        if page["n"] == 1:
             if name == "auto_superimpose.png":
                 return AUTO_PLACE
             if name == "superimpose.png":
                 return APPLY
             if name == "close.png":
                 page["done"] = True
+                page["done_at_page"] = page["n"]
                 return RECEIPT
         return None
 
@@ -437,5 +438,6 @@ def test_missing_drag_screenshot_clears_tried_positions_and_superimposes_new_pag
 
     assert synthesis.Synthesis.lc3star_superimpose() is True
     assert page["done"] is True
+    assert page.get("done_at_page") == 1
     messages = [entry.args[0] for entry in bag.log.info.call_args_list]
     assert "3星光锥叠加完成，继续查找" in messages
