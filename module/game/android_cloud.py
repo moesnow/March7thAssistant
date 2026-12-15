@@ -161,7 +161,7 @@ class AndroidWebCloudController(GameControllerBase):
     def preserve_running_browser(self) -> None:
         """兼容电脑版接口；安卓 WebView 生命周期由宿主统一管理。"""
 
-    def copy(self, text: str) -> None:
+    def copy(self, text: str) -> bool:
         host = self._require_web_host()
         data = self._parse_host_json(host.setClipboard(str(text)), default_code="webview_page_not_ready")
         if data.get("ok") is not True:
@@ -170,6 +170,10 @@ class AndroidWebCloudController(GameControllerBase):
             if code == "webview_render_gone":
                 raise WebCloudError(code, msg)
             self.log_warning(f"写入剪贴板未确认（{code or 'unknown'}）：{msg}")
+            return False
+        # 留出短暂窗口让远端云游戏 DataChannel 完成 Windows 剪贴板同步，避免粘贴读到旧值。
+        self._sleep(min(0.15, max(0.05, self._poll_interval_s)), respect_pause=True)
+        return True
 
     # ==================== 内部协议与状态辅助 ====================
 

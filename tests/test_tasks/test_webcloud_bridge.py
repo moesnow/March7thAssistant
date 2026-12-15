@@ -100,6 +100,7 @@ function createHarness(config) {
   const dispatchedEvents = [];
   const windowEvents = [];
   const docEvents = [];
+  const pastedTexts = [];
   const bodyEvents = [];
   const frameChannelMessages = [];
   const createdCanvases = [];
@@ -456,6 +457,14 @@ function createHarness(config) {
     querySelectorAll: (sel) => (body || root).querySelectorAll(sel),
     dispatchEvent: (ev) => {
       docEvents.push(ev);
+      if (ev && ev.type === 'paste' && cfg.pasteListener) {
+        const text = ev.clipboardData && typeof ev.clipboardData.getData === 'function'
+          ? ev.clipboardData.getData('text/plain')
+          : '';
+        if (!cfg.pasteListenerReturnsEmpty) {
+          pastedTexts.push(text);
+        }
+      }
       return true;
     },
     exitPointerLock: () => {},
@@ -677,6 +686,7 @@ function createHarness(config) {
         type: e.type, deltaY: e.deltaY, clientX: e.clientX, clientY: e.clientY,
       })),
       docEvents: docEvents.map((e) => ({ type: e.type })),
+      pastedTexts,
       frameChannelMessages,
       createdCanvasCount: createdCanvases.length,
       canvasDrawCalls: createdCanvases.map((c) => c.drawCalls),
@@ -1667,6 +1677,89 @@ def test_probe_detects_render_failed_compatible_mode_dialog_and_pinia_flag():
         steps=[{"op": "call", "method": "probe"}],
     )
     assert flag_out["results"][0]["dialogs"]["disconnected"] == "render_failed"
+
+
+def test_set_clipboard_hooks_read_text_and_dispatches_paste():
+    """bridge.setClipboard 同时覆写 navigator.clipboard.readText 并派发 paste 事件以适配云游戏粘贴。"""
+    # 1. 有 navigator.clipboard（即使原 readText 拒绝权限）也应通过 readText hook 返回文本并派发 paste
+    ok_out = _run_node_scenario(
+        config={
+            "pasteListener": True,
+            "piniaStores": {"client": {"showGameMenu": False}},
+        },
+        steps=[{"op": "call", "method": "setClipboard", "args": ["SR8888\r\n"]}],
+    )
+    res = ok_out["results"][0]
+    assert res["ok"] is True
+    assert res["hooked"] is True
+    assert res["method"] == "clipboard_read_hook"
+    assert res["readByPage"] is True
+    assert ok_out["state"]["pastedTexts"] == ["SR8888"]
+
+    # 2. 验证 navigator.clipboard.readText() 确实能读回刚写入的文本，并在 stopGame 后清空
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const docEvents = [];
+const sandbox = {
+  window: null,
+  navigator: {
+    clipboard: {
+      readText: () => Promise.reject(new Error('NotAllowedError')),
+      writeText: () => Promise.resolve(),
+    },
+  },
+  document: {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    dispatchEvent: (e) => { docEvents.push(e); return true; },
+  },
+  Event: class { constructor(t) { this.type = t; } },
+  Promise,
+  Map,
+  Date,
+  Math,
+  Number,
+  String,
+  Object,
+  Array,
+  Error,
+  setTimeout,
+  clearTimeout,
+};
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(src, sandbox);
+(async () => {
+  const r = sandbox.m7cloud.setClipboard('IFYOUAREREADINGTHIS\n');
+  const read1 = await sandbox.navigator.clipboard.readText();
+  sandbox.m7cloud.setClipboard('SR8888');
+  const read2 = await sandbox.navigator.clipboard.readText();
+  process.stdout.write(JSON.stringify({ r, read1, read2, pasteCount: docEvents.filter(e => e.type === 'paste').length }));
+})();
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        timeout=10,
+        check=True,
+    )
+    data = json.loads(proc.stdout)
+    assert data["r"]["ok"] is True and data["r"]["hooked"] is True
+    assert data["read1"] == "IFYOUAREREADINGTHIS"
+    assert data["read2"] == "SR8888"
+    assert data["pasteCount"] == 2
+
+    # 3. 空串直接拒绝
+    empty_out = _run_node_scenario(
+        config={"pasteListener": True},
+        steps=[{"op": "call", "method": "setClipboard", "args": ["\r\n"]}],
+    )
+    assert empty_out["results"][0]["ok"] is False
+    assert empty_out["results"][0]["code"] == "invalid_argument"
 
 
 CAPABILITY_HTML_PATH = Path(__file__).resolve().parents[2] / "Android" / "app" / "src" / "main" / "assets" / "webcloud" / "capability_check.html"

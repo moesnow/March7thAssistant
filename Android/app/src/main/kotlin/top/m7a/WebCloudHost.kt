@@ -1988,17 +1988,46 @@ class WebCloudHost(
         return errorJson("cleanup_pending", "Timed out confirming cloud game disconnect; navigated to about:blank")
     }
 
-    /** 12. 写入 Android 系统剪贴板并同步尝试页面写入（供兑换码步骤使用）。 */
+    /** 12. 写入 Android 系统剪贴板，并经页面 bridge.setClipboard 同步到远端云游戏剪贴板（供兑换码步骤使用）。 */
     fun setClipboard(text: String): String {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            return setClipboardOnMain(text)
+            return setClipboardSyncFallbackOnMain(text)
         }
         return executeOnMain(2_000, respectCancel = false) { out ->
-            out.complete(setClipboardOnMain(text))
+            val copied = runCatching {
+                val cm = appContext.getSystemService(ClipboardManager::class.java)
+                cm.setPrimaryClip(ClipData.newPlainText("m7a", text))
+            }
+            if (copied.isFailure) {
+                out.complete(errorJson("clipboard_failed", copied.exceptionOrNull()?.message ?: "Clipboard error"))
+                return@executeOnMain
+            }
+            val view = webView
+            if (view == null || !renderAliveFlag) {
+                out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
+                return@executeOnMain
+            }
+            if (!isOfficialCloudHost(view.url)) {
+                out.complete(errorJson("webview_page_not_ready", "setClipboard requires official cloud host"))
+                return@executeOnMain
+            }
+            val quoted = Json.encode(text)
+            val js = "(()=>{try{if(!window.m7cloud||typeof window.m7cloud.setClipboard!=='function'){" +
+                "return {ok:false,code:'webview_bridge_mismatch',message:'m7cloud.setClipboard unavailable'};" +
+                "}return window.m7cloud.setClipboard($quoted);}catch(e){" +
+                "return {ok:false,code:'clipboard_failed',message:String(e&&e.message?e.message:e)};}})()"
+            view.evaluateJavascript(js) { raw ->
+                val map = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+                if (map == null) {
+                    out.complete(errorJson("clipboard_failed", "Failed to parse setClipboard response"))
+                } else {
+                    out.complete(Json.encode(map))
+                }
+            }
         } ?: errorJson("webview_timeout", "setClipboard timed out")
     }
 
-    private fun setClipboardOnMain(text: String): String {
+    private fun setClipboardSyncFallbackOnMain(text: String): String {
         val copied = runCatching {
             val cm = appContext.getSystemService(ClipboardManager::class.java)
             cm.setPrimaryClip(ClipData.newPlainText("m7a", text))

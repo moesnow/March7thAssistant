@@ -1004,9 +1004,16 @@ def test_webcloud_input_dispatch_aliases_release_and_errors(fast_controller):
     assert ("shiftleft", "down", 0, "native", 3000) in host.key_calls
     assert ("shiftleft", "up", 0, "native", 3000) in host.key_calls
 
-    # 剪贴板
-    ctl.copy("STARRAIL2026")
+    # 剪贴板：成功返回 True，未确认返回 False，渲染退出抛 WebCloudError
+    assert ctl.copy("STARRAIL2026") is True
     assert host.clipboard_texts == ["STARRAIL2026"]
+    host.clipboard_response = {"ok": False, "code": "clipboard_not_synced", "message": "not synced"}
+    assert ctl.copy("STARRAIL2026") is False
+    host.clipboard_response = {"ok": False, "code": "webview_render_gone", "message": "gone"}
+    with pytest.raises(WebCloudError) as clip_exc:
+        ctl.copy("STARRAIL2026")
+    assert clip_exc.value.code == "webview_render_gone"
+    host.clipboard_response = {"ok": True}
 
     # 释放全部输入
     inp.release_all()

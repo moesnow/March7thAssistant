@@ -160,6 +160,9 @@
   var captureCanvasRgba = null;
   var captureCanvasEncoded = null;
   var cachedSdkFallback = null;
+  var clipboardBuffer = null;
+  var clipboardReadHooked = false;
+  var origClipboardReadText = null;
   var relativeStats = {
     dom: 0,
     sdkFallback: 0
@@ -1745,6 +1748,7 @@
     stopGame: function () {
       return runSafe(function () {
         var client, ret;
+        clipboardBuffer = null;
         releaseAllInternal();
         client = getStore(OFFICIAL_ADAPTER.stores.client);
         if (!client || typeof client.stopGame !== 'function') {
@@ -2286,8 +2290,170 @@
       } catch (err) {
         return postFrameError(channel, reqId, 'webview_frame_failed', errorMessage(err), 'capture_exception');
       }
+    },
+
+    /**
+     * 同步明文到远端云游戏剪贴板（供兑换码步骤点击游戏内「粘贴」使用）。
+     * 官方网页两套剪贴板通道同时支持：
+     * 1) 游戏内点「粘贴」触发 SdkCloudInvoker.cloudGetClipboardData -> navigator.clipboard.readText()，
+     *    但 Android WebView 默认拒绝网页 clipboard-read 权限；此处在 navigator.clipboard 上安全覆写 readText，
+     *    仅当本次由宿主写入 clipboardBuffer 时返回对应文本，退出云游戏时清空。
+     * 2) 同时在 document 派发合成 paste 事件，触发官方页 onPaste -> SDK sendClipboardString (IME_CLIPBOARD)。
+     */
+    setClipboard: function (text) {
+      var raw = text === undefined || text === null ? '' : String(text);
+      var cleaned = raw.replace(/[\r\n]/g, '');
+      var client, menuOpen, hooked, evt, readByPage, sdk, sdkSent, err;
+
+      if (!cleaned) {
+        return {
+          ok: false,
+          code: 'invalid_argument',
+          message: 'Clipboard text is empty',
+          bridgeVersion: BRIDGE_VERSION
+        };
+      }
+
+      clipboardBuffer = cleaned;
+      hooked = ensureClipboardReadHook();
+      client = getStore(OFFICIAL_ADAPTER.stores.client);
+      menuOpen = !!(client && client.showGameMenu === true);
+      readByPage = false;
+      sdkSent = false;
+      err = null;
+
+      try {
+        try {
+          evt = new Event('paste', { bubbles: true, cancelable: true });
+        } catch (e1) {
+          evt = document.createEvent('Event');
+          evt.initEvent('paste', true, true);
+        }
+        Object.defineProperty(evt, 'clipboardData', {
+          configurable: true,
+          value: {
+            types: ['text/plain'],
+            getData: function (type) {
+              var t = type ? String(type).toLowerCase() : 'text/plain';
+              if (t === 'text/plain' || t === 'text' || t === '') {
+                readByPage = true;
+                return cleaned;
+              }
+              return '';
+            }
+          }
+        });
+        document.dispatchEvent(evt);
+      } catch (e2) {
+        err = errorMessage(e2);
+      }
+
+      if (!readByPage) {
+        try {
+          sdk = findSdkFallback();
+          if (sdk && typeof sdk.sendClipboardString === 'function') {
+            sdkSent = !!sdk.sendClipboardString(cleaned);
+          }
+        } catch (e3) {
+          err = err || errorMessage(e3);
+        }
+      }
+
+      try {
+        if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(cleaned).catch(function () {});
+        }
+      } catch (e4) {}
+
+      if (hooked || readByPage || sdkSent) {
+        return {
+          ok: true,
+          dispatched: true,
+          method: hooked ? 'clipboard_read_hook' : (readByPage ? 'paste_event' : 'sdk'),
+          hooked: hooked,
+          readByPage: readByPage,
+          sdkSent: sdkSent,
+          menuOpen: menuOpen,
+          bridgeVersion: BRIDGE_VERSION
+        };
+      }
+
+      return {
+        ok: false,
+        code: 'clipboard_not_synced',
+        message: err || (menuOpen ? 'Cloud game menu is open; paste listener skipped' : 'Official page clipboard sync unavailable'),
+        dispatched: !err,
+        hooked: false,
+        readByPage: false,
+        sdkSent: false,
+        menuOpen: menuOpen,
+        bridgeVersion: BRIDGE_VERSION
+      };
     }
   };
+
+  function ensureClipboardReadHook() {
+    var clip, proto, wrapper;
+    if (clipboardReadHooked) {
+      return true;
+    }
+    if (typeof navigator === 'undefined' || !navigator) {
+      return false;
+    }
+    wrapper = function () {
+      if (clipboardBuffer !== null) {
+        return Promise.resolve(clipboardBuffer);
+      }
+      if (typeof origClipboardReadText === 'function') {
+        return origClipboardReadText.call(this);
+      }
+      return Promise.reject(new Error('Clipboard read unavailable'));
+    };
+    try {
+      clip = navigator.clipboard;
+      if (clip && typeof clip === 'object') {
+        if (typeof clip.readText === 'function') {
+          origClipboardReadText = clip.readText;
+        }
+        try {
+          Object.defineProperty(clip, 'readText', {
+            configurable: true,
+            writable: true,
+            value: wrapper
+          });
+          clipboardReadHooked = true;
+          return true;
+        } catch (eInst) {
+          proto = Object.getPrototypeOf(clip);
+          if (proto) {
+            Object.defineProperty(proto, 'readText', {
+              configurable: true,
+              writable: true,
+              value: wrapper
+            });
+            clipboardReadHooked = true;
+            return true;
+          }
+        }
+      } else {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            readText: wrapper,
+            writeText: function (v) {
+              clipboardBuffer = v === undefined || v === null ? '' : String(v);
+              return Promise.resolve();
+            }
+          }
+        });
+        clipboardReadHooked = true;
+        return true;
+      }
+    } catch (eHook) {
+      return false;
+    }
+    return false;
+  }
 
   Object.defineProperty(api, 'relativeStats', {
     enumerable: true,
