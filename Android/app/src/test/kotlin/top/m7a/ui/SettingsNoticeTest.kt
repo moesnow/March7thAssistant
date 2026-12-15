@@ -3,6 +3,7 @@ package top.m7a.ui
 import org.junit.Assert.*
 import org.junit.Test
 import top.m7a.GameClient
+import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.TaskConfig
 import top.m7a.TaskPhase
@@ -26,6 +27,20 @@ class SettingsNoticeTest {
             assertFalse(changed.configFallback)
             assertEquals(legacy.config, changed.config)
         }
+    }
+
+    @Test fun homeWarnsBeforeDirectStartUntilSettingsAreAccepted() {
+        val home = TaskState(permission = PermissionState.READY)
+        assertFalse(home.withStoredConfig(null).showConfigFallbackBeforeStart)
+        assertFalse(home.withStoredConfig("{}").showConfigFallbackBeforeStart)
+
+        val fallback = home.withStoredConfig("{")
+        assertTrue(fallback.showConfigFallbackBeforeStart)
+        val running = fallback.copy(phase = TaskPhase.RUNNING)
+        assertFalse(running.showConfigFallbackBeforeStart)
+        val finished = running.copy(phase = TaskPhase.SUCCEEDED)
+        assertTrue(finished.showConfigFallbackBeforeStart)
+        assertFalse(finished.withUpdatedConfig(finished.config.copy(panelOff = true)).showConfigFallbackBeforeStart)
     }
 
     @Test fun changingToAnInstalledClientClearsBothFallbackAndMissingClient() {

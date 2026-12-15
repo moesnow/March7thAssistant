@@ -75,6 +75,11 @@ internal fun SaveFailureNotice(state: SettingsSaveNotice) {
 }
 
 @Composable
+internal fun ConfigFallbackNotice(modifier: Modifier = Modifier) {
+    Notice(NoticeEvent.DEGRADED.level, tr(R.string.settings_load_fallback), modifier)
+}
+
+@Composable
 private fun ThemePicker(appearance: Appearance) {
     val options = buildList {
         add(ThemeMode.SYSTEM to tr(R.string.theme_system))
@@ -132,7 +137,7 @@ internal fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenTitle(tr(R.string.settings_title), Modifier.fillMaxWidth().evernightBackground())
-        if (state.configFallback) Notice(NoticeEvent.DEGRADED.level, tr(R.string.settings_load_fallback))
+        if (state.configFallback) ConfigFallbackNotice()
 
         SectionLabel(tr(R.string.settings_game))
         PanelCard(padding = PaddingValues(0.dp)) {
