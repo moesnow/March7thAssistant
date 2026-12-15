@@ -67,6 +67,7 @@ import top.m7a.GamePreviewSource
 import top.m7a.PermissionState
 import top.m7a.Privilege
 import top.m7a.R
+import top.m7a.RunMode
 import top.m7a.ServiceState
 import top.m7a.StepResult
 import top.m7a.StepStatus
@@ -157,7 +158,7 @@ internal fun shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations
     ignoringBatteryOptimizations == false
 
 @Composable
-private fun headline(state: TaskState): Headline {
+private fun headline(state: TaskState, web: WebSetup?, chooser: Boolean): Headline {
     val task = tr(state.runTaskTitle)
     val result = state.runNotice
     return when {
@@ -194,6 +195,15 @@ private fun headline(state: TaskState): Headline {
         state.phase == TaskPhase.CLEANING -> Headline(
             R.string.pill_working, Tone.ACTIVE, tr(R.string.phase_cleaning), tr(R.string.home_cleaning_detail), R.drawable.chibi_typing
         )
+        // 网页版的 WebView 用不了时，上一轮的结果也帮不上忙，先说清要更新还是换方式。
+        web == WebSetup.VERSION_LOW -> Headline(
+            R.string.pill_update, NoticeLevel.WARNING.tone, tr(R.string.home_web_version_low),
+            tr(R.string.home_web_version_low_detail), R.drawable.chibi_lost, icon = NoticeLevel.WARNING.icon,
+        )
+        web == WebSetup.UNSUPPORTED -> Headline(
+            R.string.pill_unsupported, NoticeEvent.FAILED.level.tone, tr(R.string.home_web_unsupported),
+            tr(R.string.home_web_unsupported_detail), R.drawable.chibi_lost, icon = NoticeEvent.FAILED.level.icon,
+        )
         result == RunNotice.PARTIAL -> Headline(
             result, tr(R.string.home_partial, state.failedStepCount),
             tr(R.string.home_partial_detail), R.drawable.chibi_lost,
@@ -201,18 +211,30 @@ private fun headline(state: TaskState): Headline {
         result == RunNotice.FAILED -> Headline(
             result, tr(R.string.home_failed), tr(R.string.home_failed_detail), R.drawable.chibi_lost
         )
-        state.permission == PermissionState.CHECKING -> Headline(
+        web == WebSetup.CHECKING -> Headline(
+            R.string.pill_checking, Tone.ACTIVE, tr(R.string.home_web_checking), tr(R.string.home_web_checking_detail),
+            R.drawable.chibi_typing,
+        )
+        web == WebSetup.LOGIN -> Headline(
+            R.string.pill_login, NoticeLevel.WARNING.tone, tr(R.string.home_web_login), tr(R.string.home_web_login_detail),
+            R.drawable.overview_ok, icon = NoticeLevel.WARNING.icon,
+        )
+        web == null && state.permission == PermissionState.CHECKING -> Headline(
             R.string.pill_working, state.permissionLevel.tone, tr(R.string.permission_checking_root), "",
             R.drawable.chibi_typing, icon = state.permissionLevel.icon,
         )
-        state.permissionLevel == NoticeLevel.ERROR -> Headline(
+        web == null && state.permissionLevel == NoticeLevel.ERROR -> Headline(
             permissionLabel(state.privilege, state.permission), state.permissionLevel.tone, tr(R.string.error_root_title),
             tr(rootPermissionHint(state.privilege, state.permission) ?: R.string.error_root_advice), R.drawable.chibi_lost,
             icon = state.permissionLevel.icon,
         )
-        state.permission != PermissionState.READY -> Headline(
+        web == null && state.permission != PermissionState.READY -> Headline(
             R.string.pill_setup, state.permissionLevel.tone, tr(R.string.home_setup),
-            tr(rootPermissionHint(state.privilege, state.permission) ?: R.string.home_setup_detail), R.drawable.overview_ok,
+            tr(
+                rootPermissionHint(state.privilege, state.permission)
+                    ?: if (chooser) R.string.home_setup_choose_detail else R.string.home_setup_detail
+            ),
+            R.drawable.overview_ok,
             icon = state.permissionLevel.icon,
         )
         result == RunNotice.COMPLETED -> Headline(
@@ -221,6 +243,13 @@ private fun headline(state: TaskState): Headline {
         )
         result == RunNotice.STOPPED -> Headline(
             result, tr(R.string.phase_stopped), tr(R.string.home_stopped_detail), R.drawable.chibi_full
+        )
+        web == WebSetup.INDETERMINATE -> Headline(
+            R.string.pill_unconfirmed, NoticeLevel.WARNING.tone, tr(R.string.home_web_indeterminate),
+            tr(R.string.home_web_indeterminate_detail), R.drawable.chibi_full, icon = NoticeLevel.WARNING.icon,
+        )
+        web != null -> Headline(
+            R.string.pill_ready, Tone.SUCCESS, tr(R.string.home_ready), tr(R.string.home_web_ready_detail), R.drawable.chibi_full
         )
         else -> Headline(
             R.string.pill_ready, Tone.SUCCESS, tr(R.string.home_ready), tr(R.string.home_ready_detail), R.drawable.chibi_full
@@ -240,6 +269,10 @@ internal fun HomeScreen(
     gamePreview: GamePreviewSource?,
     device: DeviceInfo,
 ) {
+    val web = if (state.config.runMode == RunMode.WEBVIEW_CLOUD) webSetup(state, device.webLoginRemembered) else null
+    // 还没授权时把三种运行方式摆在首页，新用户一眼就能看到免授权的网页版。
+    val chooser = web == null && !state.busy &&
+        state.permission != PermissionState.READY && state.permission != PermissionState.CHECKING
     val finished = !state.busy && state.runNotice != null
     val started = state.steps.any { it.status in setOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.STOPPED) }
     // 有步骤失败时结果卡已经说清了情况，不再显示通用的错误卡。
@@ -257,7 +290,11 @@ internal fun HomeScreen(
         shizukuStopped = state.shizukuStopped,
         shizukuStopRisk = state.shizukuStopRisk,
         game = state.game,
-    ).takeUnless { state.busy || stepFailure }
+        runMode = state.config.runMode,
+    ).takeUnless {
+        // 版本过低由下面的更新说明代替错误卡。
+        state.busy || stepFailure || (web == WebSetup.VERSION_LOW && state.noticeCode == "webview_version_low")
+    }
     val showResult = finished && state.steps.isNotEmpty() && (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
     val idle = plannedSteps(state.task, state.config, LocalDate.now().dayOfWeek.value).idle
     // 登录网络重试时游戏窗口可以不变，计时器也要随具体提示的出现和撤下重新判断。
@@ -321,7 +358,14 @@ internal fun HomeScreen(
                     }
                 }
             }
-            Hero(state, appearance, openTheme, idle)
+            Hero(state, appearance, openTheme, idle, web, chooser)
+            if (chooser) {
+                SectionLabel(tr(R.string.run_mode))
+                RunModeOptions(state, actions)
+            }
+            if (web == WebSetup.VERSION_LOW && !state.busy) {
+                WebViewUpdateCard(state, actions, showUpdate = false)
+            }
             if (state.showGameNotice) {
                 gameNotice?.let { Notice(state.gameNoticeLevel, tr(it)) }
             }
@@ -353,7 +397,7 @@ internal fun HomeScreen(
                     .joinToString("\n")
                 Notice(slowNotice, tone = NoticeEvent.IN_PROGRESS.level.tone, icon = M7Icons.Hourglass)
             }
-            if (!state.busy) {
+            if (!state.busy && web == null) {
                 // Android 17 上的旧版 Shizuku 打开游戏后不久就会停止，开始前先提醒换装；错误卡已经在说这件事时不重复。
                 val android17StopCard = error != null && state.errorCode == "disconnected" && state.shizukuStopped
                 if (state.shizukuStopRisk && !android17StopCard) {
@@ -387,15 +431,27 @@ internal fun HomeScreen(
                 }
             }
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Tile(
-                    Modifier.weight(1f).fillMaxHeight(),
-                    icon = M7Icons.Shield,
-                    tone = state.permissionLevel.tone,
-                    label = tr(R.string.home_permission),
-                    value = tr(state.privilege.title),
-                    status = tr(permissionLabel(state.privilege, state.permission)),
-                    onClick = { navigator.open(SubPage.GUIDE) },
-                )
+                if (web != null) {
+                    Tile(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        icon = M7Icons.Web,
+                        tone = web.tone,
+                        label = tr(R.string.run_mode),
+                        value = tr(R.string.run_mode_web),
+                        status = tr(web.status),
+                        onClick = { navigator.open(SubPage.RUN_MODE) },
+                    )
+                } else {
+                    Tile(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        icon = M7Icons.Shield,
+                        tone = state.permissionLevel.tone,
+                        label = tr(R.string.home_permission),
+                        value = tr(state.privilege.title),
+                        status = tr(permissionLabel(state.privilege, state.permission)),
+                        onClick = { navigator.open(SubPage.GUIDE) },
+                    )
+                }
                 Tile(
                     Modifier.weight(1f).fillMaxHeight(),
                     icon = state.task.icon,
@@ -407,13 +463,25 @@ internal fun HomeScreen(
                 )
             }
             PanelCard(padding = PaddingValues(0.dp)) {
-                SettingRow(
-                    tr(R.string.status_title),
-                    icon = M7Icons.Display,
-                    iconTone = if (state.displayId != null) Tone.ACTIVE else Tone.NEUTRAL,
-                    summary = runSummary(state),
-                    onClick = { navigator.open(SubPage.STATUS) },
-                )
+                if (web != null) {
+                    WebAccountRow(state, device.webLoginRemembered, navigator)
+                } else {
+                    SettingRow(
+                        tr(R.string.run_mode),
+                        icon = state.config.runChoice.icon,
+                        iconTone = Tone.ACTIVE,
+                        summary = runModeSummary(state),
+                        onClick = { navigator.open(SubPage.RUN_MODE) },
+                    )
+                    RowDivider()
+                    SettingRow(
+                        tr(R.string.status_title),
+                        icon = M7Icons.Display,
+                        iconTone = if (state.displayId != null) Tone.ACTIVE else Tone.NEUTRAL,
+                        summary = runSummary(state),
+                        onClick = { navigator.open(SubPage.STATUS) },
+                    )
+                }
                 if (state.busy && lastLog != null) {
                     RowDivider()
                     SettingRow(
@@ -427,7 +495,12 @@ internal fun HomeScreen(
                 }
             }
             if (!state.busy) {
-                Notice(NoticeLevel.INFO, tr(if (state.config.gameClient.cloud) R.string.home_tip_cloud else R.string.home_tip_cold_start))
+                val tip = when {
+                    web != null -> R.string.home_tip_web
+                    state.config.gameClient.cloud -> R.string.home_tip_cloud
+                    else -> R.string.home_tip_cold_start
+                }
+                Notice(NoticeLevel.INFO, tr(tip))
                 Notice(NoticeLevel.INFO, tr(R.string.home_tip_mobile_stability))
             }
         }
@@ -445,6 +518,20 @@ internal fun HomeScreen(
                     ),
                     actions.stop, icon = M7Icons.Stop, style = ActionStyle.STOP, enabled = !winding, loading = winding,
                 )
+                web == WebSetup.CHECKING -> BigActionButton(
+                    tr(R.string.home_web_checking_action), {}, icon = M7Icons.Web, enabled = false, loading = true,
+                )
+                web == WebSetup.VERSION_LOW -> BigActionButton(tr(R.string.web_update), actions.openWebViewUpdate, icon = M7Icons.Download)
+                web == WebSetup.UNSUPPORTED -> BigActionButton(
+                    tr(R.string.web_switch_mode), { navigator.open(SubPage.RUN_MODE) }, icon = M7Icons.Swap, style = ActionStyle.PLAIN,
+                )
+                web == WebSetup.LOGIN -> BigActionButton(
+                    tr(R.string.home_web_login_action), { navigator.open(SubPage.WEB_LOGIN) }, icon = M7Icons.Login,
+                )
+                web != null && idle -> BigActionButton(
+                    tr(R.string.go_enable), { navigator.openTab(Tab.TASKS) }, icon = M7Icons.Tasks, style = ActionStyle.PLAIN,
+                )
+                web != null -> BigActionButton(tr(R.string.start_task, tr(state.task.title)), actions.start, icon = M7Icons.Play)
                 state.permission == PermissionState.CHECKING -> BigActionButton(
                     tr(R.string.start_task, tr(state.task.title)), actions.start, icon = M7Icons.Play,
                     enabled = false, loading = true,
@@ -474,15 +561,18 @@ internal fun runSummary(state: TaskState): String {
 }
 
 @Composable
-private fun Hero(state: TaskState, appearance: Appearance, openTheme: () -> Unit, idle: Boolean) {
+private fun Hero(
+    state: TaskState, appearance: Appearance, openTheme: () -> Unit, idle: Boolean, web: WebSetup?, chooser: Boolean,
+) {
     val brand = LocalBrand.current
-    val hint = state.launchHint(idle)
+    // 网页版先把 WebView 和登录弄好，再提示任务没有可做的内容。
+    val hint = if (web == null || web == WebSetup.READY || web == WebSetup.INDETERMINATE) state.launchHint(idle) else null
     val head = if (hint != null) {
         Headline(
             R.string.pill_configure, NoticeLevel.WARNING.tone, tr(R.string.home_configure), tr(hint),
             R.drawable.overview_ok, icon = NoticeLevel.WARNING.icon,
         )
-    } else headline(state)
+    } else headline(state, web, chooser)
     val active = LocalEvernight.current
     val revealing = appearance.intro == IntroPhase.AFTER_SWITCH
     // 只有中点时已经可见的卡片才渐变，稍后切回首页直接显示当前主题。
@@ -709,6 +799,12 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                 }
                 ErrorFix.APP_SETTINGS -> TextButton(actions.openAppSettings) { Text(tr(R.string.open_app_settings)) }
                 ErrorFix.SETTINGS -> TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
+                ErrorFix.WEB_LOGIN -> TextButton({ navigator.open(SubPage.WEB_LOGIN) }) { Text(tr(R.string.web_login_action)) }
+                ErrorFix.WEBVIEW_UPDATE -> {
+                    TextButton(actions.recheckWebView) { Text(tr(R.string.web_recheck)) }
+                    TextButton(actions.openWebViewUpdate) { Text(tr(R.string.web_update)) }
+                }
+                ErrorFix.RUN_MODE -> TextButton({ navigator.open(SubPage.RUN_MODE) }) { Text(tr(R.string.web_switch_mode)) }
                 ErrorFix.SWITCH_CLIENT -> switchPlan?.let { plan ->
                     if (plan.startImmediately) {
                         TextButton({

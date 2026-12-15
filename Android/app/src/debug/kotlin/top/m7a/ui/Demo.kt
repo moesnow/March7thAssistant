@@ -14,6 +14,7 @@ import top.m7a.Privilege
 import top.m7a.ReportEntry
 import top.m7a.ReportProblem
 import top.m7a.ReportState
+import top.m7a.RunMode
 import top.m7a.RunRecord
 import top.m7a.SHIZUKU_MANAGER_PACKAGE
 import top.m7a.ServiceState
@@ -25,7 +26,11 @@ import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.TaskPhase
 import top.m7a.TaskState
+import top.m7a.PauseReason
+import top.m7a.WebLoginState
+import top.m7a.WebViewCheckStatus
 import top.m7a.environmentLine
+import top.m7a.isSupportedIn
 import top.m7a.finished
 import top.m7a.onStepEvent
 import top.m7a.plannedSteps
@@ -37,20 +42,61 @@ import java.time.ZoneId
  * adb shell am start -n top.m7a/.MainActivity --es demo running --es tab LOGS --es page STATUS
  * demo 取下面的场景名，其余值当作错误码；task 取一个 TaskId，默认 ROUTINE；tab 取 Tab，page 取 SubPage，theme 取 ThemeMode。
  * report 取反馈页的上报状态：sending、sent、sent-skipped、done、history，或 failed-network、failed-limit 这样的失败原因。
+ * 网页版：demo 取 web- 开头的场景或 webview_ 开头的错误码；其余场景加 --es mode web 也按网页版显示。
  */
 internal fun demoFrom(intent: Intent): Demo? {
     val name = intent.getStringExtra("demo") ?: return null
-    val task = TaskId.entries.firstOrNull { it.name == intent.getStringExtra("task") } ?: TaskId.ROUTINE
+    val web = name.startsWith("web-") || name.startsWith("webview_") || intent.getStringExtra("mode") == "web"
+    val picked = TaskId.entries.firstOrNull { it.name == intent.getStringExtra("task") } ?: TaskId.ROUTINE
+    val task = if (web && !picked.isSupportedIn(RunMode.WEBVIEW_CLOUD)) TaskId.ROUTINE else picked
     // 演示用周一，历战余响不会因为开始日期被跳过；兑换码任务带几个示例兑换码。
-    val config = if (task == TaskId.REDEEM) TaskConfig(redemptionCodes = DEMO_CODES, usedCodes = listOf("OLDCODE1")) else TaskConfig()
+    val base = if (task == TaskId.REDEEM) TaskConfig(redemptionCodes = DEMO_CODES, usedCodes = listOf("OLDCODE1")) else TaskConfig()
+    val config = if (web) base.copy(runMode = RunMode.WEBVIEW_CLOUD) else base
     val planned = plannedSteps(task, config, 1)
     val ready = TaskState(permission = PermissionState.READY, task = task, config = config, installedClients = setOf(GameClient.CN))
+        .let { if (web) it.copy(webViewCheck = WebViewCheckStatus.READY, webViewProvider = DEMO_WEBVIEW, webViewVersion = DEMO_WEBVIEW_VERSION) else it }
+    // 网页版运行中：已在大厅确认登录，云游戏走到进入游戏。
+    val webLive = ready.copy(webLogin = WebLoginState.LOGGED_IN, cloudStage = CloudStage.GAME)
     val live = ready.copy(service = ServiceState.CONNECTED, displayId = 65, gameDisplayId = 65, game = GameState.STARTING)
     // 云·星穹铁道的场景：设置页多出三项，首页显示排队进度。
     val cloud = config.copy(gameClient = GameClient.CLOUD)
     // 权限引导第 3 步：Shizuku 在运行、还没授权。
     val granting = ready.copy(permission = PermissionState.NOT_AUTHORIZED, shizukuApp = DEMO_SHIZUKU)
     val state = when (name) {
+        // 网页版开始前：检查 WebView、版本过低、用不了、没能确认、要登录、登录页、就绪。
+        "web-checking" -> ready.copy(webViewCheck = WebViewCheckStatus.CHECKING)
+        "web-version-low" -> ready.copy(
+            webViewCheck = WebViewCheckStatus.VERSION_TOO_LOW, webViewProvider = DEMO_OLD_WEBVIEW, webViewVersion = DEMO_OLD_WEBVIEW_VERSION,
+        )
+        "web-unsupported" -> ready.copy(webViewCheck = WebViewCheckStatus.UNSUPPORTED)
+        "web-indeterminate" -> ready.copy(webViewCheck = WebViewCheckStatus.INDETERMINATE)
+        "web-login", "web-ready" -> ready
+        "web-logging-in" -> ready.copy(webLogin = WebLoginState.LOGGING_IN)
+        // 网页版运行中：准备、打开网页、排队、进入游戏、执行、调暗、暂停、停止、收尾。
+        "web-preparing" -> ready.copy(phase = TaskPhase.PREPARING, steps = planned)
+        "web-lobby" -> ready.copy(phase = TaskPhase.WAITING_FOR_GAME, steps = planned, cloudStage = CloudStage.LOBBY, webLogin = WebLoginState.LOGGED_IN)
+        "web-queue" -> ready.copy(
+            phase = TaskPhase.WAITING_FOR_GAME, steps = planned, cloudStage = CloudStage.QUEUE,
+            cloudProgress = "预计等待时间，10～20分钟", webLogin = WebLoginState.LOGGED_IN,
+        )
+        "web-entering" -> webLive.copy(phase = TaskPhase.WAITING_FOR_GAME, steps = planned)
+        "web-running" -> webLive.copy(phase = TaskPhase.RUNNING, steps = running(task, planned))
+        "web-dimmed" -> webLive.copy(phase = TaskPhase.RUNNING, steps = running(task, planned), webStreamDimmed = true)
+        "web-paused" -> webLive.copy(phase = TaskPhase.PAUSED, steps = running(task, planned), pauseReason = PauseReason.BACKGROUNDED)
+        "web-paused-locked" -> webLive.copy(phase = TaskPhase.PAUSED, steps = running(task, planned), pauseReason = PauseReason.SCREEN_LOCKED)
+        "web-stopping" -> webLive.copy(phase = TaskPhase.STOPPING, steps = running(task, planned))
+        "web-cleaning" -> webLive.copy(phase = TaskPhase.CLEANING, steps = running(task, planned))
+        "web-done" -> webLive.copy(phase = TaskPhase.SUCCEEDED, steps = done(task, planned), summary = summary(task))
+        "web-partial" -> webLive.copy(phase = TaskPhase.FAILED, errorCode = "task_failed", steps = partial(task, planned))
+        "web-stopped" -> webLive.copy(phase = TaskPhase.STOPPED, steps = running(task, planned).finished("stopped"))
+        "webview_version_low" -> ready.copy(
+            phase = TaskPhase.FAILED, errorCode = name, steps = planned, webViewCheck = WebViewCheckStatus.VERSION_TOO_LOW,
+            webViewProvider = DEMO_OLD_WEBVIEW, webViewVersion = DEMO_OLD_WEBVIEW_VERSION,
+        )
+        "webview_unsupported" -> ready.copy(
+            phase = TaskPhase.FAILED, errorCode = name, steps = planned, webViewCheck = WebViewCheckStatus.UNSUPPORTED,
+        )
+        "webview_not_logged_in" -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = planned, webLogin = WebLoginState.LOGGED_OUT)
         "ready" -> ready
         "checking" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.CHECKING)
         "recovering" -> ready.copy(service = ServiceState.RECOVERING)
@@ -136,16 +182,18 @@ internal fun demoFrom(intent: Intent): Demo? {
         in MID_RUN_ERRORS -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = running(task, planned).finished(name))
         else -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = planned)
     }
+    val baseLogs = if (web) WEB_SAMPLE else SAMPLE
     val logs = when {
         name in setOf(
             "ready", "install", "start", "grant", "android17-shizuku", "android17-old-shizuku", "android17-official-shizuku", "root",
             "root-unchecked", "idle", "cloud",
-        ) || name.startsWith("grant-") -> emptyList()
+        ) || name.startsWith("grant-") || name in WEB_SETUP_DEMOS -> emptyList()
         state.phase == TaskPhase.FAILED ->
-            SAMPLE + FAILURE + sample("21:47:10", "本轮结束：${state.errorCode}", LogLevel.ERROR, LogCategory.APP)
+            baseLogs + FAILURE + sample("21:47:10", "本轮结束：${state.errorCode}", LogLevel.ERROR, LogCategory.APP)
         state.phase == TaskPhase.SUCCEEDED ->
-            SAMPLE + sample("21:47:02", "本轮结束：success", category = LogCategory.APP)
-        else -> SAMPLE + sample("21:47:02", "ADB 看门狗 frames_resumed", category = LogCategory.DEVICE)
+            baseLogs + sample("21:47:02", "本轮结束：success", category = LogCategory.APP)
+        web -> baseLogs
+        else -> baseLogs + sample("21:47:02", "ADB 看门狗 frames_resumed", category = LogCategory.DEVICE)
     }
     // 有日志的场景带一份本轮概况，日志页顶部和反馈页都读它。
     val started = LocalDateTime.of(2026, 12, 4, 21, 44, 13).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -180,6 +228,8 @@ internal fun demoFrom(intent: Intent): Demo? {
         record = record,
         report = report,
         reportHistory = reportHistory,
+        // 演示「要登录」和登录页时当作还没登录过，其余网页版场景当作上次已登录。
+        webLoginRemembered = web && name !in setOf("web-login", "web-logging-in", "webview_not_logged_in"),
     )
 }
 
@@ -210,7 +260,18 @@ private fun demoReport(name: String?, task: TaskId): Pair<ReportState?, List<Rep
     }
 }
 
-private val MID_RUN_ERRORS = setOf("device_asleep", "runtime_error")
+private val MID_RUN_ERRORS = setOf(
+    "device_asleep", "runtime_error",
+    "webview_no_frame", "webview_frame_failed", "webview_input_unresponsive", "webview_disconnected", "webview_render_gone",
+    "webview_bridge_mismatch", "webview_pause_timeout",
+)
+private val WEB_SETUP_DEMOS = setOf(
+    "web-checking", "web-version-low", "web-unsupported", "web-indeterminate", "web-login", "web-ready", "web-logging-in",
+)
+private const val DEMO_WEBVIEW = "com.android.webview"
+private const val DEMO_WEBVIEW_VERSION = "156.0.8078.47"
+private const val DEMO_OLD_WEBVIEW = "com.google.android.webview"
+private const val DEMO_OLD_WEBVIEW_VERSION = "74.0.3729.186"
 private val ANDROID17_DEMOS = setOf(
     "android17-shizuku", "android17-old-shizuku", "android17-official-shizuku", "android17-shizuku-stopped",
     "grant-no-dialog-android17",
@@ -286,6 +347,20 @@ private val SAMPLE = listOf(
     sample("21:47:01", "派遣委托或收取1次委托奖励：已完成"),
     sample("21:47:01", "档位奖励：100 档已领取，200 档已领取，300 档已领取，400 档未达成，500 档未达成"),
     sample("21:47:01", "每日实训活跃度 300/500"),
+)
+
+private val WEB_SAMPLE = listOf(
+    sample("21:44:15", "Python 启动与资源准备耗时 962 ms", category = LogCategory.APP),
+    sample("21:44:15", "强制使用 ONNXRuntime(CPU) 初始化 OCR", LogLevel.INFO),
+    sample("21:44:16", "OCR 运行时就绪，用时 1.41 秒"),
+    sample("21:44:18", "WebView 兼容性预检：status=READY, provider=com.android.webview, version=156.0.8078.47, min=82, fromCache=true", category = LogCategory.APP),
+    sample("21:44:21", "云·星穹铁道大厅已登录，剩余免费时长 2100 分钟"),
+    sample("21:46:01", "游戏画面就绪，用时 101.2 秒"),
+    sample("21:46:01", "开始日常", heading = true),
+    sample("21:46:11", "当前界面：主界面"),
+    sample("21:46:19", "切换到：星际和平指南-每日实训"),
+    sample("21:46:22", "当前活跃度 300/500"),
+    sample("21:47:01", "派遣委托或收取1次委托奖励：已完成"),
 )
 
 private val FAILURE = listOf(

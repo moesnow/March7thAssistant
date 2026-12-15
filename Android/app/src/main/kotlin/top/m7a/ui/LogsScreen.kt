@@ -63,6 +63,7 @@ import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.LogLevel
 import top.m7a.R
+import top.m7a.RunMode
 import top.m7a.RunRecord
 import top.m7a.TaskPhase
 import top.m7a.TaskState
@@ -135,6 +136,7 @@ internal fun LogsScreen(
 internal fun TaskState.logErrorInfo(code: String? = noticeCode) = errorInfo(
     code, shizukuStopped = shizukuStopped && code == noticeCode, shizukuStopRisk = shizukuStopRisk,
     game = if (code == noticeCode) game else GameState.OFF,
+    runMode = config.runMode,
 )
 
 @Composable
@@ -367,7 +369,7 @@ private fun HelpList(
     val targetTitle = state.logErrorInfo(target)?.title
     // 共用同一条说明的错误码只列一次，也按说明匹配跳转目标。
     val codes = remember(current, target, currentTitle, targetTitle) {
-        val known = commonErrors.toMutableList()
+        val known = (if (state.config.runMode == RunMode.WEBVIEW_CLOUD) commonWebErrors else commonErrors).toMutableList()
         for (code in listOfNotNull(target, current)) {
             val title = state.logErrorInfo(code)?.title
             if (known.none { state.logErrorInfo(it)?.title == title }) known.add(0, code)
@@ -397,6 +399,7 @@ private fun HelpList(
                 game = if (code == current) state.game else GameState.OFF,
                 shizukuStopped = state.shizukuStopped && code == current,
                 shizukuStopRisk = state.shizukuStopRisk,
+                runMode = state.config.runMode,
             ) ?: return@items
             val active = currentTitle == info.title
             var open by rememberSaveable(active, info.title) { mutableStateOf(active || targetTitle == info.title) }

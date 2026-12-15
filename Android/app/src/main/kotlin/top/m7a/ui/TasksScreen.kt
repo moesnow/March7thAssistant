@@ -67,6 +67,7 @@ import top.m7a.InstanceType
 import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.RedemptionCodeList
+import top.m7a.RunMode
 import top.m7a.StepResult
 import top.m7a.StepStatus
 import top.m7a.Support
@@ -74,6 +75,7 @@ import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.TaskState
 import top.m7a.idle
+import top.m7a.isSupportedIn
 import top.m7a.parseRedemptionCodes
 import top.m7a.plannedSteps
 import top.m7a.usedCodesForCurrentServer
@@ -101,9 +103,13 @@ internal fun TasksScreen(state: TaskState, catalog: () -> Catalog, actions: AppA
         }
         SectionLabel(tr(R.string.tasks_pick))
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (task in TaskId.entries) {
+            // 网页版第一版只开放日常、每日实训和清体力。
+            for (task in TaskId.entries.filter { it.isSupportedIn(config.runMode) }) {
                 TaskCard(task, task == state.task, enabled, taskBrief(task, config, catalog, today)) { actions.selectTask(task) }
             }
+        }
+        if (config.runMode == RunMode.WEBVIEW_CLOUD) {
+            Notice(tr(R.string.tasks_web_scope))
         }
         // 兑换码只在「兑换码」任务里用到，选中时才显示。面板自己会提示还没有要兑换的码。
         if (state.task == TaskId.REDEEM) {

@@ -64,6 +64,7 @@ import top.m7a.ui.UpdateApkStore
 import top.m7a.ui.apkInstallIntent
 import top.m7a.ui.demoFrom
 import top.m7a.ui.rememberDemoUpdater
+import top.m7a.ui.rememberedWebLogin
 import top.m7a.ui.reportServerFrom
 import top.m7a.ui.unknownApkSourcesIntent
 
@@ -87,6 +88,9 @@ class MainActivity : ComponentActivity() {
     private var colorCorrectionActive by mutableStateOf<Boolean?>(null)
     private var hasOplusGameAssistant by mutableStateOf(false)
     private var telemetryEnabled by mutableStateOf(true)
+    private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, MODE_PRIVATE) }
+    /** 网页版上次确认过已登录。App 重启后网页登录态回到 UNKNOWN，首页据此直接给「开始」。 */
+    private var webLoginRemembered by mutableStateOf(false)
     private var preparingShizukuInstall = false
     private var packingFeedback by mutableStateOf(false)
     private var feedbackWithFrames = true
@@ -110,6 +114,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         telemetryEnabled = usage.enabled
+        webLoginRemembered = uiPrefs.getBoolean(KEY_WEB_LOGIN, false)
         val demo = demoFrom(intent)
         demoMode = demo != null
         if (!demoMode) {
@@ -143,6 +148,9 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
             val state by controller.state.collectAsStateWithLifecycle()
+            LaunchedEffect(state.webLogin, state.errorCode) {
+                if (demo == null) rememberWebLogin(rememberedWebLogin(webLoginRemembered, state.webLogin, state.errorCode))
+            }
             val keepScreenOn = shouldKeepScreenOn(state, demo != null)
             DisposableEffect(keepScreenOn) {
                 if (keepScreenOn) {
@@ -160,6 +168,7 @@ class MainActivity : ComponentActivity() {
             val reportHistory by reporter.history.collectAsStateWithLifecycle()
             val device = remember(
                 notificationsAllowed, ignoringBatteryOptimizations, powerSaveMode, colorCorrectionActive, hasOplusGameAssistant,
+                webLoginRemembered,
             ) {
                 DeviceInfo(
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
@@ -174,6 +183,7 @@ class MainActivity : ComponentActivity() {
                     powerSaveMode = if (demo != null) demo.powerSaveMode else powerSaveMode,
                     colorCorrectionActive = if (demo != null) null else colorCorrectionActive,
                     hasOplusGameAssistant = if (demo != null) demo.oplus == true else hasOplusGameAssistant,
+                    webLoginRemembered = if (demo != null) demo.webLoginRemembered else webLoginRemembered,
                 )
             }
             val evernight = appearance.evernightActive
@@ -198,6 +208,7 @@ class MainActivity : ComponentActivity() {
                             initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
                             lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = demo.report ?: ReportState.Idle, reportHistory = demo.reportHistory,
+                            demoMode = true,
                         )
                     } else {
                         val gamePreview by controller.preview.collectAsStateWithLifecycle()
@@ -334,7 +345,23 @@ class MainActivity : ComponentActivity() {
             usage.setEnabled(it)
             telemetryEnabled = usage.enabled
         },
+        // 演示模式不碰真实的运行方式、WebView 和任务。
+        selectRunMode = { if (!demoMode) controller.selectRunMode(it) },
+        recheckWebView = { if (!demoMode) controller.recheckWebView() },
+        openWebViewUpdate = { if (!controller.openWebViewUpdate(this)) toast(R.string.no_app_to_open) },
+        openWebLogin = { if (!demoMode) controller.openWebLogin() },
+        closeWebLogin = { if (!demoMode) controller.closeWebLogin() },
+        resumeTask = { if (!demoMode) controller.resumeTask() },
+        setWebStreamDimmed = { if (!demoMode) controller.setWebStreamDimmed(it) },
+        attachWebView = { if (!demoMode) controller.attachWebView(this, it) },
+        detachWebView = { if (!demoMode) controller.detachWebView(it) },
     )
+
+    private fun rememberWebLogin(value: Boolean) {
+        if (value == webLoginRemembered) return
+        webLoginRemembered = value
+        uiPrefs.edit().putBoolean(KEY_WEB_LOGIN, value).apply()
+    }
 
     /** Android 13 起先问一次通知权限，前台服务的进度和停止按钮靠它显示。无论是否允许都继续启动。 */
     private fun start() {
@@ -513,6 +540,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         // 与 res/xml/feedback_paths.xml 的 cache-path 一致。
         private const val FEEDBACK_FOLDER = "feedback"
+        // 与 AppearanceViewModel 共用界面自己的偏好文件。
+        private const val UI_PREFS = "ui"
+        private const val KEY_WEB_LOGIN = "web_login_remembered"
         private const val PROJECT_PAGE = "https://github.com/moesnow/March7thAssistant"
         private var askedForNotifications = false
     }

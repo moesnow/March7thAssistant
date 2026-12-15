@@ -1,6 +1,7 @@
 package top.m7a.ui
 
 import android.os.SystemClock
+import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -38,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -62,6 +64,7 @@ import top.m7a.Privilege
 import top.m7a.R
 import top.m7a.ReportEntry
 import top.m7a.ReportState
+import top.m7a.RunMode
 import top.m7a.RunRecord
 import top.m7a.TaskConfig
 import top.m7a.TaskId
@@ -109,6 +112,19 @@ internal class AppActions(
     val dismissReport: () -> Unit,
     val setTelemetryEnabled: (Boolean) -> Unit,
     val openShizukuSettings: () -> Unit,
+    /** 切换运行方式，切到网页版时顺带检查系统 WebView。 */
+    val selectRunMode: (RunMode) -> Unit,
+    val recheckWebView: () -> Unit,
+    val openWebViewUpdate: () -> Unit,
+    /** 打开内置登录页时调用：宿主切到手机版网页并开始探测登录态；没登录就离开时调 closeWebLogin。 */
+    val openWebLogin: () -> Unit,
+    val closeWebLogin: () -> Unit,
+    /** 运行页在「已暂停」时点「继续任务」。 */
+    val resumeTask: () -> Unit,
+    val setWebStreamDimmed: (Boolean) -> Unit,
+    /** 运行页、登录页把承载 WebView 的容器交给宿主，离开页面时收回。 */
+    val attachWebView: (ViewGroup) -> Unit,
+    val detachWebView: (ViewGroup) -> Unit,
 )
 
 /** 不来自任务契约的界面状态。 */
@@ -125,6 +141,8 @@ internal class DeviceInfo(
     val powerSaveMode: Boolean? = null,
     val colorCorrectionActive: Boolean? = null,
     val hasOplusGameAssistant: Boolean = false,
+    /** 网页版上次确认过已登录，App 重启后登录态回到 UNKNOWN 时据此显示。 */
+    val webLoginRemembered: Boolean = false,
 )
 
 internal enum class Tab(val label: Int, val icon: ImageVector) {
@@ -134,7 +152,7 @@ internal enum class Tab(val label: Int, val icon: ImageVector) {
     SETTINGS(R.string.tab_settings, M7Icons.Settings),
 }
 
-internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK }
+internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK, RUN_MODE, WEB_LOGIN }
 
 /** 调试构建用模拟数据预览界面时的输入，见 debug 源集的 demoFrom。 */
 internal class Demo(
@@ -154,6 +172,7 @@ internal class Demo(
     val record: RunRecord? = null,
     val report: ReportState? = null,
     val reportHistory: List<ReportEntry> = emptyList(),
+    val webLoginRemembered: Boolean = false,
 )
 
 internal class Navigator(val openTab: (Tab) -> Unit, val open: (SubPage) -> Unit, val back: () -> Unit)
@@ -177,6 +196,7 @@ internal fun App(
     packingFeedback: Boolean = false,
     report: ReportState = ReportState.Idle,
     reportHistory: List<ReportEntry> = emptyList(),
+    demoMode: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var page by rememberSaveable { mutableStateOf(initialPage) }
@@ -203,6 +223,22 @@ internal fun App(
         },
         back = { page = null },
     )
+    // 网页版运行期间整屏换成运行页；这一轮结束后回到首页看结果。
+    val webRun = state.webRunActive
+    var leftForWebRun by remember { mutableStateOf(false) }
+    LaunchedEffect(webRun) {
+        if (webRun) {
+            leftForWebRun = true
+        } else if (leftForWebRun) {
+            leftForWebRun = false
+            page = null
+            tab = Tab.HOME
+        }
+    }
+    if (webRun) {
+        WebRunScreen(state, latestTaskLog, actions, demoMode)
+        return
+    }
     BackHandler(page != null) { page = null }
     BackHandler(page == null && tab != Tab.HOME) { tab = Tab.HOME }
 
@@ -250,6 +286,8 @@ internal fun App(
                             state, lastRun, logs.isNotEmpty(), feedbackFrames, packingFeedback, report, reportHistory,
                             actions, navigator,
                         )
+                        SubPage.RUN_MODE -> RunModeScreen(state, device, actions, navigator)
+                        SubPage.WEB_LOGIN -> WebLoginScreen(state, actions, navigator, demoMode)
                         null -> when (currentTab) {
                             Tab.HOME -> HomeScreen(
                                 state, latestTaskLog, actions, navigator, appearance,

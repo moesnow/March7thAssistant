@@ -18,6 +18,7 @@ import top.m7a.PermissionState
 import top.m7a.PlanItem
 import top.m7a.Privilege
 import top.m7a.R
+import top.m7a.RunMode
 import top.m7a.ServiceState
 import top.m7a.StepId
 import top.m7a.StepResult
@@ -210,8 +211,14 @@ internal val GameClient.detail: Int
         GameClient.GLOBAL -> R.string.client_global_detail
     }
 
-/** 出错后界面能直接带用户去的地方。SWITCH_CLIENT 改用手机上装着的另一个客户端；能直接开始时立即开始，否则前往任务页。 */
-internal enum class ErrorFix { NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT, DEVELOPER_SETTINGS, DISPLAY_SETTINGS }
+/**
+ * 出错后界面能直接带用户去的地方。SWITCH_CLIENT 改用手机上装着的另一个客户端；能直接开始时立即开始，否则前往任务页。
+ * 网页版另有：WEB_LOGIN 去内置登录页，WEBVIEW_UPDATE 更新系统 WebView 后重新检查，RUN_MODE 换一种运行方式。
+ */
+internal enum class ErrorFix {
+    NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT, DEVELOPER_SETTINGS, DISPLAY_SETTINGS,
+    WEB_LOGIN, WEBVIEW_UPDATE, RUN_MODE,
+}
 
 internal class ErrorInfo(
     @param:StringRes val title: Int,
@@ -245,6 +252,7 @@ internal fun errorInfo(
     shizukuStopped: Boolean = false,
     shizukuStopRisk: Boolean = false,
     game: GameState = GameState.OFF,
+    runMode: RunMode = RunMode.ADB,
 ): ErrorInfo? = when (code) {
     null -> null
     "service_busy" -> ErrorInfo(R.string.error_busy_title, R.string.error_busy_advice, ErrorFix.NONE)
@@ -265,14 +273,24 @@ internal fun errorInfo(
     "cloud_time_exhausted" -> ErrorInfo(R.string.error_cloud_time_title, R.string.error_cloud_time_advice, ErrorFix.SETTINGS)
     "cloud_paid_time_disabled" -> ErrorInfo(R.string.error_cloud_paid_title, R.string.error_cloud_paid_advice, ErrorFix.SETTINGS)
     "cloud_queue_timeout" -> ErrorInfo(R.string.error_cloud_queue_title, R.string.error_cloud_queue_advice, ErrorFix.SETTINGS)
-    "cloud_mobile_data_disabled" -> ErrorInfo(R.string.error_cloud_mobile_title, R.string.error_cloud_mobile_advice, ErrorFix.SETTINGS)
-    "cloud_floating_ball" -> ErrorInfo(R.string.error_cloud_floating_ball_title, R.string.error_cloud_floating_ball_advice, ErrorFix.NONE)
-    "cloud_app_start_timeout", "cloud_time_unreadable", "cloud_app_input_unconfirmed" -> ErrorInfo(
-        R.string.error_cloud_start_title, R.string.error_cloud_start_advice, ErrorFix.LOGS,
-        additionalAdvice = R.string.error_oplus_permission_monitoring_advice.takeIf {
-            oplus && privilege == Privilege.SHIZUKU && code != "cloud_time_unreadable"
-        },
+    // 网页版由小助手自己检查网络类型，不是云·星穹铁道弹的提示。
+    "cloud_mobile_data_disabled" -> ErrorInfo(
+        R.string.error_cloud_mobile_title,
+        if (runMode == RunMode.WEBVIEW_CLOUD) R.string.error_cloud_mobile_web_advice else R.string.error_cloud_mobile_advice,
+        ErrorFix.SETTINGS,
     )
+    "cloud_floating_ball" -> ErrorInfo(R.string.error_cloud_floating_ball_title, R.string.error_cloud_floating_ball_advice, ErrorFix.NONE)
+    "cloud_app_start_timeout", "cloud_time_unreadable", "cloud_app_input_unconfirmed" ->
+        if (runMode == RunMode.WEBVIEW_CLOUD && code == "cloud_time_unreadable") {
+            ErrorInfo(R.string.error_web_time_unreadable_title, R.string.error_web_time_unreadable_advice, ErrorFix.LOGS)
+        } else {
+            ErrorInfo(
+                R.string.error_cloud_start_title, R.string.error_cloud_start_advice, ErrorFix.LOGS,
+                additionalAdvice = R.string.error_oplus_permission_monitoring_advice.takeIf {
+                    oplus && privilege == Privilege.SHIZUKU && code != "cloud_time_unreadable"
+                },
+            )
+        }
     "game_exited" -> when (classifyGameExitGuidance(gameExitDetails, vivo)) {
         GameExitGuidance.PRIMARY_DISPLAY_PULL -> ErrorInfo(
             R.string.error_game_exited_title,
@@ -353,7 +371,11 @@ internal fun errorInfo(
         GameState.EXIT_DIALOG -> ErrorInfo(R.string.error_exit_dialog_title, R.string.error_exit_dialog_advice, ErrorFix.NONE)
         else -> ErrorInfo(R.string.error_manual_action_title, R.string.error_manual_action_advice, ErrorFix.NONE)
     }
-    "keyguard_locked" -> ErrorInfo(R.string.error_locked_title, R.string.error_locked_advice, ErrorFix.NONE)
+    "keyguard_locked" -> ErrorInfo(
+        R.string.error_locked_title,
+        if (runMode == RunMode.WEBVIEW_CLOUD) R.string.error_locked_web_advice else R.string.error_locked_advice,
+        ErrorFix.NONE,
+    )
     "device_asleep" -> ErrorInfo(R.string.error_asleep_title, R.string.error_asleep_advice, ErrorFix.NONE)
     "inject_denied" -> ErrorInfo(
         R.string.error_inject_title,
@@ -374,6 +396,30 @@ internal fun errorInfo(
         else -> ErrorInfo(R.string.error_disconnected_title, R.string.error_disconnected_advice, ErrorFix.APP_SETTINGS)
     }
     "foreground_start" -> ErrorInfo(R.string.error_foreground_title, R.string.error_foreground_advice, ErrorFix.APP_SETTINGS)
+    "webview_version_low" -> ErrorInfo(
+        R.string.error_webview_version_title, R.string.error_webview_version_advice, ErrorFix.WEBVIEW_UPDATE,
+    )
+    "webview_unsupported" -> ErrorInfo(
+        R.string.error_webview_unsupported_title, R.string.error_webview_unsupported_advice, ErrorFix.RUN_MODE,
+    )
+    "webview_not_logged_in" -> ErrorInfo(R.string.error_webview_login_title, R.string.error_webview_login_advice, ErrorFix.WEB_LOGIN)
+    "webview_page_not_ready" -> ErrorInfo(
+        R.string.error_webview_page_title, R.string.error_webview_page_advice, ErrorFix.LOGS, event = NoticeEvent.RETRIES_EXHAUSTED,
+    )
+    "webview_no_frame" -> ErrorInfo(
+        R.string.error_webview_no_frame_title, R.string.error_webview_no_frame_advice, ErrorFix.LOGS,
+        event = NoticeEvent.RETRIES_EXHAUSTED,
+    )
+    "webview_frame_failed" -> ErrorInfo(
+        R.string.error_webview_frame_title, R.string.error_webview_frame_advice, ErrorFix.LOGS, event = NoticeEvent.RETRIES_EXHAUSTED,
+    )
+    "webview_input_unresponsive" -> ErrorInfo(
+        R.string.error_webview_input_title, R.string.error_webview_input_advice, ErrorFix.LOGS, event = NoticeEvent.RETRIES_EXHAUSTED,
+    )
+    "webview_disconnected" -> ErrorInfo(R.string.error_webview_disconnected_title, R.string.error_webview_disconnected_advice, ErrorFix.LOGS)
+    "webview_render_gone" -> ErrorInfo(R.string.error_webview_render_title, R.string.error_webview_render_advice, ErrorFix.LOGS)
+    "webview_bridge_mismatch" -> ErrorInfo(R.string.error_webview_bridge_title, R.string.error_webview_bridge_advice, ErrorFix.LOGS)
+    "webview_pause_timeout" -> ErrorInfo(R.string.error_webview_pause_title, R.string.error_webview_pause_advice, ErrorFix.NONE)
     "task_failed" -> ErrorInfo(R.string.error_task_title, R.string.error_task_advice, ErrorFix.LOGS)
     "runtime_error" -> ErrorInfo(R.string.error_runtime_title, R.string.error_runtime_advice, ErrorFix.LOGS)
     else -> ErrorInfo(R.string.error_unknown_title, R.string.error_unknown_advice, ErrorFix.LOGS)
@@ -384,4 +430,11 @@ internal val commonErrors = listOf(
     "service_start", "disconnected", "inject_denied", "touch_unresponsive", "display_scale_abnormal", "keyguard_locked", "device_asleep",
     "manual_action_required", "service_busy", "interrupted", "game_exited", "game_not_installed", "root_unavailable",
     "task_failed", "runtime_error",
+)
+
+/** 网页版的「常见问题」，按这个顺序列出。 */
+internal val commonWebErrors = listOf(
+    "webview_not_logged_in", "webview_disconnected", "webview_pause_timeout", "webview_render_gone", "webview_no_frame",
+    "webview_page_not_ready", "webview_version_low", "webview_unsupported", "webview_bridge_mismatch", "keyguard_locked",
+    "cloud_mobile_data_disabled", "interrupted", "task_failed", "runtime_error",
 )

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import top.m7a.CatalogItem
 import top.m7a.GameClient
 import top.m7a.R
+import top.m7a.RunMode
 import top.m7a.TaskState
 import top.m7a.withGameClient
 
@@ -96,6 +97,7 @@ internal fun SettingsScreen(
     var queuePicker by rememberSaveable { mutableStateOf(false) }
     var paidConfirm by rememberSaveable { mutableStateOf(false) }
     val config = state.config
+    val web = config.runMode == RunMode.WEBVIEW_CLOUD
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -106,17 +108,27 @@ internal fun SettingsScreen(
         PanelCard(padding = PaddingValues(0.dp)) {
             val client = config.gameClient
             SettingRow(
-                tr(R.string.game_client),
-                icon = M7Icons.Game,
-                iconTone = if (client in state.installedClients) NoticeEvent.COMPLETED.level.tone else NoticeLevel.WARNING.tone,
-                summary = tr(
-                    R.string.game_client_summary, tr(client.label),
-                    tr(if (client in state.installedClients) R.string.client_installed else R.string.client_not_installed),
-                ),
-                enabled = !state.busy,
-                onClick = { clientPicker = true },
+                tr(R.string.run_mode),
+                icon = config.runChoice.icon,
+                summary = runModeSummary(state),
+                onClick = { navigator.open(SubPage.RUN_MODE) },
             )
-            if (client.cloud) {
+            // 网页版固定打开云·星穹铁道网页，不用选客户端。
+            if (!web) {
+                RowDivider()
+                SettingRow(
+                    tr(R.string.game_client),
+                    icon = M7Icons.Game,
+                    iconTone = if (client in state.installedClients) NoticeEvent.COMPLETED.level.tone else NoticeLevel.WARNING.tone,
+                    summary = tr(
+                        R.string.game_client_summary, tr(client.label),
+                        tr(if (client in state.installedClients) R.string.client_installed else R.string.client_not_installed),
+                    ),
+                    enabled = !state.busy,
+                    onClick = { clientPicker = true },
+                )
+            }
+            if (web || client.cloud) {
                 RowDivider()
                 SwitchRow(
                     tr(R.string.cloud_paid_time),
@@ -141,52 +153,61 @@ internal fun SettingsScreen(
                     config.cloudMobileData,
                     { actions.updateConfig(config.copy(cloudMobileData = it)) },
                     icon = M7Icons.MobileData,
-                    summary = tr(R.string.cloud_mobile_data_summary),
+                    summary = tr(if (web) R.string.cloud_mobile_data_web_summary else R.string.cloud_mobile_data_summary),
                     enabled = !state.busy,
                 )
             }
         }
 
-        SectionLabel(tr(R.string.settings_run))
-        PanelCard(padding = PaddingValues(0.dp)) {
-            val permission = tr(
-                R.string.settings_permission_summary,
-                tr(state.privilege.title), tr(permissionLabel(state.privilege, state.permission)),
-            )
-            val hint = rootPermissionHint(state.privilege, state.permission)
-            SettingRow(
-                tr(R.string.home_permission),
-                icon = M7Icons.Shield,
-                iconTone = state.permissionLevel.tone,
-                summary = if (hint == null) permission else "$permission\n${tr(hint)}",
-                onClick = { navigator.open(SubPage.GUIDE) },
-            )
-            RowDivider()
-            SwitchRow(
-                tr(R.string.panel_off),
-                state.config.panelOff,
-                { actions.updateConfig(state.config.copy(panelOff = it)) },
-                icon = M7Icons.ScreenOff,
-                summary = tr(R.string.panel_off_summary),
-                enabled = !state.busy,
-            )
-            RowDivider()
-            SwitchRow(
-                tr(R.string.mute_game),
-                state.config.muteGame,
-                { actions.updateConfig(state.config.copy(muteGame = it)) },
-                icon = M7Icons.Mute,
-                summary = tr(R.string.mute_game_summary),
-                enabled = !state.busy,
-            )
-            RowDivider()
-            SettingRow(
-                tr(R.string.status_title),
-                icon = M7Icons.Display,
-                iconTone = if (state.displayId != null) Tone.ACTIVE else Tone.NEUTRAL,
-                summary = runSummary(state),
-                onClick = { navigator.open(SubPage.STATUS) },
-            )
+        if (web) {
+            SectionLabel(tr(R.string.settings_web))
+            PanelCard(padding = PaddingValues(0.dp)) {
+                WebViewRow(state, actions)
+                RowDivider()
+                WebAccountRow(state, device.webLoginRemembered, navigator)
+            }
+        } else {
+            SectionLabel(tr(R.string.settings_run))
+            PanelCard(padding = PaddingValues(0.dp)) {
+                val permission = tr(
+                    R.string.settings_permission_summary,
+                    tr(state.privilege.title), tr(permissionLabel(state.privilege, state.permission)),
+                )
+                val hint = rootPermissionHint(state.privilege, state.permission)
+                SettingRow(
+                    tr(R.string.home_permission),
+                    icon = M7Icons.Shield,
+                    iconTone = state.permissionLevel.tone,
+                    summary = if (hint == null) permission else "$permission\n${tr(hint)}",
+                    onClick = { navigator.open(SubPage.GUIDE) },
+                )
+                RowDivider()
+                SwitchRow(
+                    tr(R.string.panel_off),
+                    state.config.panelOff,
+                    { actions.updateConfig(state.config.copy(panelOff = it)) },
+                    icon = M7Icons.ScreenOff,
+                    summary = tr(R.string.panel_off_summary),
+                    enabled = !state.busy,
+                )
+                RowDivider()
+                SwitchRow(
+                    tr(R.string.mute_game),
+                    state.config.muteGame,
+                    { actions.updateConfig(state.config.copy(muteGame = it)) },
+                    icon = M7Icons.Mute,
+                    summary = tr(R.string.mute_game_summary),
+                    enabled = !state.busy,
+                )
+                RowDivider()
+                SettingRow(
+                    tr(R.string.status_title),
+                    icon = M7Icons.Display,
+                    iconTone = if (state.displayId != null) Tone.ACTIVE else Tone.NEUTRAL,
+                    summary = runSummary(state),
+                    onClick = { navigator.open(SubPage.STATUS) },
+                )
+            }
         }
 
         SectionLabel(tr(R.string.settings_appearance))

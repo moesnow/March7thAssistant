@@ -1,0 +1,301 @@
+package top.m7a.ui
+
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import top.m7a.CloudStage
+import top.m7a.GameClient
+import top.m7a.R
+import top.m7a.RunMode
+import top.m7a.TaskConfig
+import top.m7a.TaskPhase
+import top.m7a.TaskState
+import top.m7a.WebLoginState
+import top.m7a.WebViewCheckStatus
+import top.m7a.progress
+import top.m7a.withGameClient
+
+/** 界面上并列的三种运行方式。两种要授权的方式都走 ADB，只是游戏客户端不同。 */
+internal enum class RunChoice { WEB, CLIENT, CLOUD_APP }
+
+internal val TaskConfig.runChoice: RunChoice
+    get() = when {
+        runMode == RunMode.WEBVIEW_CLOUD -> RunChoice.WEB
+        gameClient.cloud -> RunChoice.CLOUD_APP
+        else -> RunChoice.CLIENT
+    }
+
+/** 换成某种运行方式后的设置。从云·星穹铁道 App 换回手机上的游戏时改回官服，其余客户端保持不变。 */
+internal fun TaskConfig.withRunChoice(choice: RunChoice): TaskConfig = when (choice) {
+    RunChoice.WEB -> copy(runMode = RunMode.WEBVIEW_CLOUD)
+    RunChoice.CLOUD_APP -> copy(runMode = RunMode.ADB).withGameClient(GameClient.CLOUD)
+    RunChoice.CLIENT -> copy(runMode = RunMode.ADB).let { if (it.gameClient.cloud) it.withGameClient(GameClient.CN) else it }
+}
+
+/** 网页版交给 selectRunMode，顺带检查 WebView；另外两种连同客户端一次保存。 */
+internal fun selectRunChoice(config: TaskConfig, choice: RunChoice, actions: AppActions) {
+    if (choice == config.runChoice) return
+    if (choice == RunChoice.WEB) actions.selectRunMode(RunMode.WEBVIEW_CLOUD)
+    else actions.updateConfig(config.withRunChoice(choice))
+}
+
+internal val RunChoice.title: Int
+    get() = when (this) {
+        RunChoice.WEB -> R.string.run_mode_web
+        RunChoice.CLIENT -> R.string.run_mode_client
+        RunChoice.CLOUD_APP -> R.string.run_mode_cloud_app
+    }
+
+internal val RunChoice.detail: Int
+    get() = when (this) {
+        RunChoice.WEB -> R.string.run_mode_web_detail
+        RunChoice.CLIENT -> R.string.run_mode_client_detail
+        RunChoice.CLOUD_APP -> R.string.run_mode_cloud_app_detail
+    }
+
+internal val RunChoice.icon: ImageVector
+    get() = when (this) {
+        RunChoice.WEB -> M7Icons.Web
+        RunChoice.CLIENT -> M7Icons.Game
+        RunChoice.CLOUD_APP -> M7Icons.Cloud
+    }
+
+/** 卡片上的标签，第二项为真的用绿色突出。 */
+internal val RunChoice.tags: List<Pair<Int, Boolean>>
+    get() = when (this) {
+        RunChoice.WEB -> listOf(
+            R.string.run_mode_tag_no_grant to true, R.string.run_mode_tag_foreground to false, R.string.run_mode_tag_cloud_time to false,
+        )
+        RunChoice.CLIENT -> listOf(R.string.run_mode_tag_grant to false, R.string.run_mode_tag_background to false)
+        RunChoice.CLOUD_APP -> listOf(
+            R.string.run_mode_tag_grant to false, R.string.run_mode_tag_background to false, R.string.run_mode_tag_cloud_time to false,
+        )
+    }
+
+/** 「网页版」，或「手机上的游戏 · Shizuku」这样带上权限方式。 */
+@Composable
+@ReadOnlyComposable
+internal fun runModeSummary(state: TaskState): String {
+    val choice = state.config.runChoice
+    return if (choice == RunChoice.WEB) tr(choice.title) else tr(R.string.run_mode_summary, tr(choice.title), tr(state.privilege.title))
+}
+
+/** 网页版开始前还差什么，按检查 WebView、登录的顺序一次只提示一件事。 */
+internal enum class WebSetup(val tone: Tone, val status: Int) {
+    CHECKING(Tone.ACTIVE, R.string.web_status_checking),
+    VERSION_LOW(Tone.WARNING, R.string.web_status_version_low),
+    UNSUPPORTED(Tone.ERROR, R.string.web_status_unsupported),
+    LOGIN(Tone.WARNING, R.string.web_status_login),
+    INDETERMINATE(Tone.WARNING, R.string.web_status_indeterminate),
+    READY(Tone.SUCCESS, R.string.web_status_ready),
+}
+
+/** 网页登录态在 App 重启后回到 UNKNOWN，这时按上次是否登录过显示；跑起来以后以 Python 报的实际状态为准。 */
+internal fun webLoggedIn(login: WebLoginState, remembered: Boolean): Boolean =
+    login == WebLoginState.LOGGED_IN || (login == WebLoginState.UNKNOWN && remembered)
+
+/** 要不要记作登录过：确认已登录就记住；网页报没登录、或这一轮因为没登录而失败就忘掉；其余情况不变。 */
+internal fun rememberedWebLogin(previous: Boolean, login: WebLoginState, errorCode: String?): Boolean = when {
+    login == WebLoginState.LOGGED_IN -> true
+    login == WebLoginState.LOGGED_OUT || errorCode == "webview_not_logged_in" -> false
+    else -> previous
+}
+
+internal fun webSetup(state: TaskState, loginRemembered: Boolean): WebSetup = when (state.webViewCheck) {
+    WebViewCheckStatus.UNCHECKED, WebViewCheckStatus.CHECKING -> WebSetup.CHECKING
+    WebViewCheckStatus.VERSION_TOO_LOW -> WebSetup.VERSION_LOW
+    WebViewCheckStatus.UNSUPPORTED -> WebSetup.UNSUPPORTED
+    WebViewCheckStatus.READY, WebViewCheckStatus.INDETERMINATE -> when {
+        !webLoggedIn(state.webLogin, loginRemembered) -> WebSetup.LOGIN
+        state.webViewCheck == WebViewCheckStatus.INDETERMINATE -> WebSetup.INDETERMINATE
+        else -> WebSetup.READY
+    }
+}
+
+/** 网页版这一轮还没结束（含暂停），整屏换成运行页，WebView 一直挂在页面上。 */
+internal val TaskState.webRunActive: Boolean
+    get() = config.runMode == RunMode.WEBVIEW_CLOUD && runActive
+
+/** 运行页左上角的状态。排队的进度原文另起一行显示。 */
+internal fun webRunStatus(state: TaskState): Int? = when (state.phase) {
+    TaskPhase.PREPARING -> R.string.phase_preparing
+    TaskPhase.WAITING_FOR_GAME -> when (state.cloudStage) {
+        CloudStage.QUEUE -> R.string.home_cloud_queue
+        CloudStage.GAME -> R.string.web_run_entering
+        else -> R.string.web_run_opening
+    }
+    TaskPhase.RUNNING -> if (state.steps.progress() != null) R.string.web_run_step else R.string.home_running
+    TaskPhase.PAUSED -> R.string.phase_paused
+    TaskPhase.STOPPING -> R.string.phase_stopping
+    TaskPhase.CLEANING -> R.string.web_run_cleaning
+    else -> null
+}
+
+internal val WebViewCheckStatus.label: Int
+    get() = when (this) {
+        WebViewCheckStatus.UNCHECKED -> R.string.web_check_unchecked
+        WebViewCheckStatus.CHECKING -> R.string.web_check_checking
+        WebViewCheckStatus.READY -> R.string.web_check_ready
+        WebViewCheckStatus.VERSION_TOO_LOW -> R.string.web_check_low
+        WebViewCheckStatus.UNSUPPORTED -> R.string.web_check_unsupported
+        WebViewCheckStatus.INDETERMINATE -> R.string.web_check_indeterminate
+    }
+
+/** 常见的系统 WebView 提供方。Android 7～9 上可能由 Chrome 提供，这时要更新的是 Chrome。 */
+internal fun webViewProviderName(provider: String?): Int? = when (provider) {
+    "com.google.android.webview", "com.android.webview", "com.google.android.webview.beta",
+    "com.google.android.webview.dev", "com.google.android.webview.canary" -> R.string.webview_provider_system
+    "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary" -> R.string.webview_provider_chrome
+    else -> null
+}
+
+@Composable
+@ReadOnlyComposable
+private fun webViewSummary(state: TaskState): String {
+    val name = webViewProviderName(state.webViewProvider)?.let { tr(it) }
+    val version = state.webViewVersion
+    val label = when {
+        name != null && version != null -> tr(R.string.web_webview_version, name, version)
+        version != null -> version
+        name != null -> name
+        else -> tr(R.string.web_webview_unknown)
+    }
+    return tr(R.string.web_webview_summary, label, tr(state.webViewCheck.label))
+}
+
+private val WebViewCheckStatus.tone: Tone
+    get() = when (this) {
+        WebViewCheckStatus.READY -> Tone.SUCCESS
+        WebViewCheckStatus.UNCHECKED, WebViewCheckStatus.CHECKING -> Tone.ACTIVE
+        WebViewCheckStatus.VERSION_TOO_LOW, WebViewCheckStatus.INDETERMINATE -> Tone.WARNING
+        WebViewCheckStatus.UNSUPPORTED -> Tone.ERROR
+    }
+
+/** 系统 WebView 的版本和检查结果，右侧可以重新检查。 */
+@Composable
+internal fun WebViewRow(state: TaskState, actions: AppActions) {
+    SettingRow(
+        tr(R.string.web_webview),
+        icon = M7Icons.Web,
+        iconTone = state.webViewCheck.tone,
+        summary = webViewSummary(state),
+        trailing = {
+            TextButton(
+                actions.recheckWebView,
+                enabled = !state.busy && state.webViewCheck != WebViewCheckStatus.CHECKING,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) { Text(tr(R.string.web_recheck)) }
+        },
+    )
+}
+
+/** 云·星穹铁道网页的登录状态，点按进内置登录页。 */
+@Composable
+internal fun WebAccountRow(state: TaskState, loginRemembered: Boolean, navigator: Navigator) {
+    val loggedIn = webLoggedIn(state.webLogin, loginRemembered)
+    SettingRow(
+        tr(R.string.web_account),
+        icon = M7Icons.Account,
+        iconTone = if (loggedIn) Tone.SUCCESS else Tone.WARNING,
+        summary = tr(
+            when {
+                state.webLogin == WebLoginState.LOGGING_IN -> R.string.web_account_logging_in
+                loggedIn -> R.string.web_account_logged_in
+                else -> R.string.web_account_logged_out
+            }
+        ),
+        enabled = !state.busy,
+        onClick = { navigator.open(SubPage.WEB_LOGIN) },
+    )
+}
+
+/**
+ * 版本过低时的更新办法。各品牌应用商店的入口没有实机截图，先用通用说法。
+ * 首页底部的大按钮已经是「去更新 WebView」，那里传 showUpdate = false，卡片只留「重新检查」。
+ */
+@Composable
+internal fun WebViewUpdateCard(state: TaskState, actions: AppActions, modifier: Modifier = Modifier, showUpdate: Boolean = true) {
+    val chrome = webViewProviderName(state.webViewProvider) == R.string.webview_provider_chrome
+    PanelCard(modifier, padding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(NoticeLevel.WARNING.icon, null, Modifier.size(22.dp), tint = NoticeLevel.WARNING.tone.colors().accent)
+            Spacer(Modifier.width(8.dp))
+            Text(tr(R.string.web_update_title), style = MaterialTheme.typography.titleMedium)
+        }
+        BodyText(
+            tr(R.string.web_update_version, state.webViewVersion ?: tr(R.string.web_webview_unknown), state.webViewMinVersion),
+            Modifier.padding(top = 8.dp),
+        )
+        Text(
+            tr(if (chrome) R.string.web_update_chrome else R.string.web_update_steps),
+            Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(actions.recheckWebView, enabled = state.webViewCheck != WebViewCheckStatus.CHECKING) {
+                Text(tr(R.string.web_recheck))
+            }
+            if (showUpdate) {
+                Button(actions.openWebViewUpdate, Modifier.heightIn(min = 44.dp)) {
+                    Text(tr(R.string.web_update))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(M7Icons.OpenInNew, null, Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/** 运行方式卡片上的小标签。 */
+@Composable
+internal fun ModeTag(text: String, highlight: Boolean = false) {
+    val scheme = MaterialTheme.colorScheme
+    val brand = LocalBrand.current
+    Text(
+        text,
+        Modifier.clip(CircleShape).background(if (highlight) brand.successContainer else scheme.surfaceContainerHigh)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = if (highlight) brand.onSuccessContainer else scheme.onSurfaceVariant,
+    )
+}
+
+/**
+ * 承载宿主的 WebView。容器离开界面时卸下 WebView，宿主把它挂回应用级 Context，网页和串流都不断；
+ * 回到页面时再挂上同一个实例，不用重新加载。
+ */
+@Composable
+internal fun WebViewSlot(attach: (ViewGroup) -> Unit, detach: (ViewGroup) -> Unit, modifier: Modifier = Modifier) {
+    AndroidView(
+        factory = { context -> FrameLayout(context).also(attach) },
+        modifier = modifier,
+        onRelease = detach,
+    )
+}
