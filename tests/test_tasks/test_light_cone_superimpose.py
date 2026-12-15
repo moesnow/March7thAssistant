@@ -393,3 +393,49 @@ def test_missing_confirmation_screenshot_fails_closed(bag, missing_area):
     assert synthesis.Synthesis.lc3star_superimpose() is True
     clicked_pos = [c.args[0] for c in bag.auto.click_element_with_pos.call_args_list]
     assert APPLY not in clicked_pos
+
+
+def test_missing_drag_screenshot_clears_tried_positions_and_superimposes_new_page_cone(bag):
+    base_shot = _default_screenshot_handler()
+    page = {"n": 0, "done": False}
+    grid_calls = {"n": 0}
+
+    def scroll(*args, **kwargs):
+        page["n"] += 1
+        return True
+
+    def take_shot(*args, **kwargs):
+        crop = kwargs.get("crop")
+        if crop == synthesis.Synthesis.LC3_GRID_CROP:
+            grid_calls["n"] += 1
+            if grid_calls["n"] == 1:
+                return None
+            return base_shot(*args, **kwargs)
+        return base_shot(*args, **kwargs)
+
+    def find(path, kind, *args, **kwargs):
+        name = path.rsplit("/", 1)[-1]
+        if kind == "image_with_multiple_targets":
+            if name != "one.png" or page["done"]:
+                return []
+            return [CONE]
+        if name == "three_rarity.png":
+            return CONE
+        if page["n"] >= 1:
+            if name == "auto_superimpose.png":
+                return AUTO_PLACE
+            if name == "superimpose.png":
+                return APPLY
+            if name == "close.png":
+                page["done"] = True
+                return RECEIPT
+        return None
+
+    bag.scroll.side_effect = scroll
+    bag.auto.take_screenshot.side_effect = take_shot
+    bag.auto.find_element.side_effect = find
+
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    assert page["done"] is True
+    messages = [entry.args[0] for entry in bag.log.info.call_args_list]
+    assert "3星光锥叠加完成，继续查找" in messages

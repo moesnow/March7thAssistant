@@ -218,7 +218,7 @@ class Synthesis:
     @staticmethod
     def _grid_moved(before, after, threshold=0.015):
         if before is None or after is None:
-            return False
+            return None
         from tasks.base.list_drag import changed_ratio
         return changed_ratio(before, after) >= threshold
 
@@ -402,14 +402,15 @@ class Synthesis:
                                              crop=(140 / 1920, 150 / 1080, 1110 / 1920, 760 / 1080), duration=1.0):
                                 return False
                             after_drag = Synthesis._capture_lc3_grid()
-                            if Synthesis._grid_moved(before_drag, after_drag):
-                                tried_on_screen.clear()
-                                stagnant_drags = 0
-                            else:
+                            moved = Synthesis._grid_moved(before_drag, after_drag)
+                            if moved is False:
                                 stagnant_drags += 1
                                 if stagnant_drags >= 2:
                                     log.info("列表已到底部且无更多可叠加的3星光锥，结束扫描")
                                     return True
+                            else:
+                                tried_on_screen.clear()
+                                stagnant_drags = 0
                             if no_progress_rounds >= Synthesis.LC3_MAX_NO_PROGRESS_ROUNDS:
                                 log.info("连续多次未发现可叠加的3星光锥，结束扫描")
                                 return True
@@ -419,14 +420,15 @@ class Synthesis:
                                              crop=(140 / 1920, 150 / 1080, 1110 / 1920, 760 / 1080), duration=1.0):
                                 return False
                             after_drag = Synthesis._capture_lc3_grid()
-                            if Synthesis._grid_moved(before_drag, after_drag):
-                                tried_on_screen.clear()
-                                stagnant_drags = 0
-                            else:
+                            moved = Synthesis._grid_moved(before_drag, after_drag)
+                            if moved is False:
                                 stagnant_drags += 1
                                 if stagnant_drags >= 2:
                                     log.info("列表已到底部且无更多可叠加的3星光锥，结束扫描")
                                     return True
+                            else:
+                                tried_on_screen.clear()
+                                stagnant_drags = 0
                             not_find_times += 1
 
                     return True
@@ -468,7 +470,7 @@ class Synthesis:
                 raise RuntimeError("无法点击自动置入")
             time.sleep(2)
             slots_after = Synthesis._take_crop_frame(Synthesis.LC3_MATERIAL_SLOTS_CROP)
-            if Synthesis._grid_moved(slots_before, slots_after, threshold=0.04):
+            if Synthesis._grid_moved(slots_before, slots_after, threshold=0.04) is True:
                 apply = auto.find_element("./assets/images/zh_CN/lc/superimpose.png", "image", 0.9)
                 if not apply:
                     apply = auto.find_element("叠影", "text", crop=(1450 / 1920, 880 / 1080, 420 / 1920, 140 / 1080), include=True)
