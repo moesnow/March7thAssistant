@@ -14518,3 +14518,11 @@ msgstr "この新バージョンには互換性のある macOS インストー�
 #: app/card/messagebox_custom.py:627
 msgid "当前平台暂不支持自动更新，请前往发布页查看最新版本"
 msgstr "現在のプラットフォームでは自動更新に対応していません。リリースページで最新バージョンを確認してください。"
+
+#: app/card/messagebox_custom.py:633
+msgid "发现新版本，请前往发布页查看安装包"
+msgstr "新しいバージョンがあります。リリースページでインストーラーをご確認ください"
+
+#: app/card/messagebox_custom.py:635
+msgid "发现新版本，请前往官网查看安装包"
+msgstr "新しいバージョンがあります。公式サイトでインストーラーをご確認ください"

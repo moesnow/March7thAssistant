@@ -101,7 +101,7 @@ class UpdateThread(NetworkCheckThread):
         self.api_base = ""
         self.prerelease = False
         self.mirror_version_mismatch = False
-        self.has_compatible_macos_dmg = False
+        self.has_compatible_macos_dmg: bool | None = None
 
     def check(self):
         try:
@@ -166,7 +166,8 @@ class UpdateThread(NetworkCheckThread):
             self.version = github_info.version
             self.latest_note = github_info.release_note or ""
             self.api_base = github_info.api_base
-            self.has_compatible_macos_dmg = bool(getattr(github_info, "has_compatible_macos_dmg", False))
+            raw_has_dmg = getattr(github_info, "has_compatible_macos_dmg", None)
+            self.has_compatible_macos_dmg = None if raw_has_dmg is None else bool(raw_has_dmg)
 
             # 构建更新日志（始终使用 GitHub 的 release notes）
             raw_note = self.latest_note

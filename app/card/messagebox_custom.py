@@ -516,10 +516,10 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         parent=None,
         *,
         release_url: str = "",
-        has_macos_dmg: bool = False,
+        has_macos_dmg: bool | None = None,
     ):
         self._release_url = (release_url or "").strip()
-        self._has_macos_dmg = bool(has_macos_dmg)
+        self._has_macos_dmg = None if has_macos_dmg is None else bool(has_macos_dmg)
         raw_html = None if "<style>" in content else content
         styled_content = accent_html(content) if "<style>" in content else style_update_notes_html(content)
         super().__init__(title, styled_content, parent)
@@ -618,14 +618,21 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
                 card.setEnabled(False)
                 card.hide()
             is_macos_bundle = sys.platform == "darwin" and is_macos_app_bundle()
-            show_macos_dmg_guide = is_macos_bundle and self._has_macos_dmg
             has_release_url = bool(self._release_url and is_allowed_note_url(self._release_url))
-            if show_macos_dmg_guide:
+            if is_macos_bundle and self._has_macos_dmg is True:
                 guide_text = tr("下载最新 macOS 安装包（.dmg），打开后拖入「应用程序」替换原应用即可，现有设置和数据不会丢失")
                 card_btn = tr("前往下载") if has_release_url else tr("前往官网")
                 card_title = tr("前往发布页下载新版") if has_release_url else tr("前往官网下载新版")
-            elif is_macos_bundle:
+            elif is_macos_bundle and self._has_macos_dmg is False:
                 guide_text = tr("当前新版本暂未提供兼容的 macOS 安装包，请前往发布页查看更新详情")
+                card_btn = tr("前往查看") if has_release_url else tr("前往官网")
+                card_title = tr("查看版本发布页") if has_release_url else tr("前往官网下载新版")
+            elif is_macos_bundle:
+                guide_text = (
+                    tr("发现新版本，请前往发布页查看安装包")
+                    if has_release_url
+                    else tr("发现新版本，请前往官网查看安装包")
+                )
                 card_btn = tr("前往查看") if has_release_url else tr("前往官网")
                 card_title = tr("查看版本发布页") if has_release_url else tr("前往官网下载新版")
             else:
@@ -964,7 +971,7 @@ class MessageBoxUpdate(MessageBoxHtmlUpdate):
         parent=None,
         *,
         release_url: str = "",
-        has_macos_dmg: bool = False,
+        has_macos_dmg: bool | None = None,
     ):
         super().__init__(
             title,

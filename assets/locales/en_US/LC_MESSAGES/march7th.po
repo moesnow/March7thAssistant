@@ -15234,3 +15234,11 @@ msgstr "This release does not yet include a compatible macOS installer. Visit th
 #: app/card/messagebox_custom.py:627
 msgid "当前平台暂不支持自动更新，请前往发布页查看最新版本"
 msgstr "Auto-update is not supported on this platform yet. Visit the release page to view the latest version."
+
+#: app/card/messagebox_custom.py:633
+msgid "发现新版本，请前往发布页查看安装包"
+msgstr "A new version is available. Visit the release page to check available installers."
+
+#: app/card/messagebox_custom.py:635
+msgid "发现新版本，请前往官网查看安装包"
+msgstr "A new version is available. Visit the official website to check available installers."

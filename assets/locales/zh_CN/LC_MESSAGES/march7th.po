@@ -14367,3 +14367,11 @@ msgstr "当前新版本暂未提供兼容的 macOS 安装包，请前往发布�
 #: app/card/messagebox_custom.py:627
 msgid "当前平台暂不支持自动更新，请前往发布页查看最新版本"
 msgstr "当前平台暂不支持自动更新，请前往发布页查看最新版本"
+
+#: app/card/messagebox_custom.py:633
+msgid "发现新版本，请前往发布页查看安装包"
+msgstr "发现新版本，请前往发布页查看安装包"
+
+#: app/card/messagebox_custom.py:635
+msgid "发现新版本，请前往官网查看安装包"
+msgstr "发现新版本，请前往官网查看安装包"

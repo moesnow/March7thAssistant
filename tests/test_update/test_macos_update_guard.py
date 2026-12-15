@@ -166,6 +166,7 @@ class TestPlatformCapabilityAndAssetPicking:
         assert info.url == ""
         assert info.file_name == ""
         assert info.api_base is None
+        assert info.has_compatible_macos_dmg is None
         assert get.call_count == 2
 
 
@@ -274,14 +275,18 @@ class TestMacosUpdateThreadAndDialog:
         dlg.done(0)
 
     @pytest.mark.parametrize(
-        "is_bundle, has_dmg",
+        "is_bundle, has_dmg, expected_fragment, forbidden_fragment",
         [
-            (True, False),   # macOS 打包版，但目标 Release 不含兼容 DMG
-            (False, True),   # macOS 源码运行，即使 Release 含 DMG 也不提示拖入 .app 替换
-            (False, False),  # macOS 源码运行且无 DMG
+            (True, False, "暂未提供兼容的 macOS 安装包", ".dmg"),   # macOS 打包版，确知不含兼容 DMG
+            (True, None, "发现新版本，请前往发布页查看安装包", "暂未提供"),  # macOS 打包版，403 回退未查资产（未知）
+            (False, True, "当前平台暂不支持自动更新", "暂未提供"),   # macOS 源码运行，即使含 DMG 也不提示拖入 .app
+            (False, False, "当前平台暂不支持自动更新", "暂未提供"),  # macOS 源码运行且无 DMG
+            (False, None, "当前平台暂不支持自动更新", "暂未提供"),   # macOS 源码运行且资产未知
         ],
     )
-    def test_message_box_update_hides_dmg_replace_guide_when_inapplicable(self, qtbot, monkeypatch, is_bundle, has_dmg):
+    def test_message_box_update_hides_dmg_replace_guide_when_inapplicable(
+        self, qtbot, monkeypatch, is_bundle, has_dmg, expected_fragment, forbidden_fragment
+    ):
         from app.card import messagebox_custom
 
         monkeypatch.setattr(sys, "platform", "darwin")
@@ -304,11 +309,127 @@ class TestMacosUpdateThreadAndDialog:
         qtbot.addWidget(dlg)
 
         assert dlg.officialDownloadCard is not None
-        assert ".dmg" not in dlg.officialDownloadCard.contentLabel.text()
-        assert "拖入" not in dlg.officialDownloadCard.contentLabel.text()
+        content = dlg.officialDownloadCard.contentLabel.text()
+        assert ".dmg" not in content
+        assert "拖入" not in content
+        assert expected_fragment in content
+        assert forbidden_fragment not in content
         dlg.officialDownloadCard.button.click()
         assert opened_urls == [release_url]
         dlg.done(0)
+
+    def test_403_fallback_shows_neutral_release_guide_in_macos_bundle(self, qtbot, monkeypatch):
+        """GitHub API 返回 403 回退页面未查资产时，macOS 安装版应给中性提示，不能误报“暂未提供”。"""
+        from app.card import messagebox_custom
+
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(messagebox_custom, "is_macos_app_bundle", lambda: True)
+        opened_urls = []
+        monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened_urls.append(url.toString()) or True)
+
+        config = Mock(
+            update_source="GitHub",
+            mirrorchyan_cdk="",
+            update_prerelease_enable=False,
+            update_full_enable=False,
+            version="v2026.12.1",
+            check_update=True,
+        )
+        monkeypatch.setattr(check_update, "cfg", config)
+        monkeypatch.setattr(version_check, "get_local_version", lambda: config.version)
+        monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
+        monkeypatch.setattr(version_check, "get_update_requests_proxy_description", lambda: "")
+        monkeypatch.setattr(version_check, "get_github_api_auth_headers", lambda: {})
+        monkeypatch.setattr(version_check, "_find_fastest_api", lambda urls, **kwargs: urls[0])
+        monkeypatch.setattr(check_update, "fetch_changelog", Mock(return_value=""))
+        monkeypatch.setattr(check_update.UpdateThread, "start", lambda self: self.run())
+
+        release_url = "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.15"
+        http_get = Mock(side_effect=[
+            Mock(status_code=403),
+            Mock(status_code=302, headers={"Location": release_url}),
+        ])
+        monkeypatch.setattr(version_check.requests, "get", http_get)
+
+        parent = QWidget()
+        parent.resize(952, 635)
+        qtbot.addWidget(parent)
+
+        captured_text = []
+
+        def fake_exec(dlg):
+            assert dlg.officialDownloadCard is not None
+            captured_text.append(dlg.officialDownloadCard.contentLabel.text())
+            dlg.officialDownloadCard.button.click()
+            dlg.done(0)
+            return False
+
+        monkeypatch.setattr(check_update.MessageBoxUpdate, "exec", fake_exec)
+
+        check_update.checkUpdate(parent)
+        qtbot.waitUntil(lambda: not getattr(parent, "_update_notes_threads", set()))
+
+        assert http_get.call_count == 2
+        assert parent.update_thread.has_compatible_macos_dmg is None
+        assert len(captured_text) == 1
+        assert "发现新版本，请前往发布页查看安装包" in captured_text[0]
+        assert "暂未提供" not in captured_text[0]
+        assert ".dmg" not in captured_text[0]
+        assert opened_urls == [release_url]
+
+    def test_api_release_without_dmg_explicitly_reports_unavailable_in_macos_bundle(self, qtbot, monkeypatch):
+        """GitHub API 明确返回资产列表且不含兼容 DMG 时，macOS 安装版仍应明确说明暂未提供。"""
+        from app.card import messagebox_custom
+
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(messagebox_custom, "is_macos_app_bundle", lambda: True)
+
+        config = Mock(
+            update_source="GitHub",
+            mirrorchyan_cdk="",
+            update_prerelease_enable=False,
+            update_full_enable=False,
+            version="v2026.12.1",
+            check_update=True,
+        )
+        monkeypatch.setattr(check_update, "cfg", config)
+        monkeypatch.setattr(version_check, "get_local_version", lambda: config.version)
+        monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
+        monkeypatch.setattr(version_check, "get_update_requests_proxy_description", lambda: "")
+        monkeypatch.setattr(version_check, "get_github_api_auth_headers", lambda: {})
+        monkeypatch.setattr(version_check, "_find_fastest_api", lambda urls, **kwargs: urls[0])
+        monkeypatch.setattr(check_update, "fetch_changelog", Mock(return_value=""))
+        monkeypatch.setattr(check_update.UpdateThread, "start", lambda self: self.run())
+
+        release = {
+            "tag_name": "v2026.12.15",
+            "body": "- 仅发布 Windows 版",
+            "html_url": "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.15",
+            "assets": _make_assets(["March7thAssistant_full.zip", "update.7z"]),
+        }
+        http_get = Mock(return_value=Mock(status_code=200, json=Mock(return_value=release)))
+        monkeypatch.setattr(version_check.requests, "get", http_get)
+
+        parent = QWidget()
+        parent.resize(952, 635)
+        qtbot.addWidget(parent)
+
+        captured_text = []
+
+        def fake_exec(dlg):
+            assert dlg.officialDownloadCard is not None
+            captured_text.append(dlg.officialDownloadCard.contentLabel.text())
+            dlg.done(0)
+            return False
+
+        monkeypatch.setattr(check_update.MessageBoxUpdate, "exec", fake_exec)
+
+        check_update.checkUpdate(parent)
+        qtbot.waitUntil(lambda: not getattr(parent, "_update_notes_threads", set()))
+
+        assert parent.update_thread.has_compatible_macos_dmg is False
+        assert len(captured_text) == 1
+        assert "当前新版本暂未提供兼容的 macOS 安装包" in captured_text[0]
 
     def test_check_update_flow_on_macos_never_calls_show_update_window(self, qtbot, monkeypatch):
         monkeypatch.setattr(sys, "platform", "darwin")

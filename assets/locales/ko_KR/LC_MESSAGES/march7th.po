@@ -14542,3 +14542,11 @@ msgstr "이번 새 버전에는 호환되는 macOS 설치 파일이 아직 제�
 #: app/card/messagebox_custom.py:627
 msgid "当前平台暂不支持自动更新，请前往发布页查看最新版本"
 msgstr "현재 플랫폼에서는 자동 업데이트를 지원하지 않습니다. 릴리스 페이지에서 최신 버전을 확인해 주세요."
+
+#: app/card/messagebox_custom.py:633
+msgid "发现新版本，请前往发布页查看安装包"
+msgstr "새 버전이 있습니다. 릴리스 페이지에서 설치 패키지를 확인해 주세요"
+
+#: app/card/messagebox_custom.py:635
+msgid "发现新版本，请前往官网查看安装包"
+msgstr "새 버전이 있습니다. 공식 웹사이트에서 설치 패키지를 확인해 주세요"

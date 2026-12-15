@@ -40,7 +40,7 @@ class UpdateInfo:
     release_note: str = ""   # 更新日志（Markdown）
     html_url: str = ""       # 发布页面 URL（仅 GitHub 来源有值）
     api_base: str | None = ""  # GitHub API 地址（含镜像前缀），None 表示来自 Releases 页面
-    has_compatible_macos_dmg: bool = False  # 目标发布页是否包含与当前 macOS 宿主架构/系统兼容的 .dmg 安装包
+    has_compatible_macos_dmg: bool | None = None  # 目标发布页是否包含兼容当前 macOS 的 .dmg；None 表示未查询资产列表（未知）
 
 
 class VersionCheckError(RuntimeError):
@@ -429,8 +429,10 @@ def _check_github(
             log.info(f"GitHub 确认已是最新版本: {current_version}")
             return None
 
+        raw_assets = release.get("assets")
+        assets = raw_assets if isinstance(raw_assets, list) else None
         return _github_update_info(
-            version, release.get("assets", []), full,
+            version, assets, full,
             release_note=release.get("body", ""), html_url=release.get("html_url", ""),
             api_base=api_url.rsplit("/releases", 1)[0],
             require_asset=require_asset,
@@ -455,11 +457,11 @@ def _check_github(
         raise VersionCheckError(f"{message} · {error}", reason=f"{message} · {reason}") from error
 
 
-def _github_update_info(version: str, assets: list[dict], full: bool, *,
+def _github_update_info(version: str, assets: list[dict] | None, full: bool, *,
                         html_url: str, release_note: str = "", api_base: str | None = None,
                         require_asset: bool = True) -> UpdateInfo:
     if not require_asset:
-        has_macos_dmg = pick_macos_dmg_asset(assets) is not None
+        has_macos_dmg = None if assets is None else (pick_macos_dmg_asset(assets) is not None)
         log.info(f"GitHub 发现新版本: {version}")
         return UpdateInfo(
             source="GitHub",
@@ -473,7 +475,7 @@ def _github_update_info(version: str, assets: list[dict], full: bool, *,
             has_compatible_macos_dmg=has_macos_dmg,
         )
 
-    asset = pick_asset(assets, full=full)
+    asset = pick_asset(assets or [], full=full)
     if not asset:
         raise VersionCheckError(tr("没有找到合适的下载URL"))
 
@@ -574,7 +576,7 @@ def _check_github_releases_page(prerelease: bool, current_version: str, full: bo
     tag = quote(version, safe="")
     html_url = f"{_GITHUB_RELEASES_URL}/tag/{tag}"
     if not require_asset:
-        return _github_update_info(version, [], full, html_url=html_url, require_asset=False)
+        return _github_update_info(version, None, full, html_url=html_url, require_asset=False)
 
     assets = http.get(f"{_GITHUB_RELEASES_URL}/expanded_assets/{tag}", timeout=10,
                       proxies=proxies, allow_redirects=False)
