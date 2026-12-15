@@ -468,7 +468,7 @@ Telegram、Matrix、SMTP、OneBot、企业微信、飞书、KOOK、Webhook 等�
 
 #### 数据保存在哪里
 
-新安装默认把设置、账号、流程编排和记录保存在程序目录的 `userdata` 文件夹。Windows 桌面版升级时会先备份再迁移。Linux 和 macOS 上已有的旧安装继续使用原位置。在「数据文件夹」可以找到它。
+新安装默认把设置、账号、流程编排和记录保存在程序目录的 `userdata` 文件夹。Windows 和 macOS 桌面版升级时会先备份再迁移。Linux 上已有的旧安装继续使用原位置。在「数据文件夹」可以找到它。
 
 要手动切换到新位置，先停止小助手，把旧安装文件夹复制到另一处。用 `--data-dir ./userdata` 启动，在「设置 → 数据与备份 → 从旧版文件夹导入」选中刚才复制的旧安装文件夹。日志、截图和云游戏浏览器数据需要在小助手关闭时另行复制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
 

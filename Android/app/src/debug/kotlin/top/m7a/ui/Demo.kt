@@ -15,7 +15,10 @@ import top.m7a.ReportEntry
 import top.m7a.ReportProblem
 import top.m7a.ReportState
 import top.m7a.RunRecord
+import top.m7a.SHIZUKU_MANAGER_PACKAGE
 import top.m7a.ServiceState
+import top.m7a.ShizukuApp
+import top.m7a.ShizukuPrompt
 import top.m7a.StepResult
 import top.m7a.StepStatus
 import top.m7a.TaskConfig
@@ -45,13 +48,26 @@ internal fun demoFrom(intent: Intent): Demo? {
     val live = ready.copy(service = ServiceState.CONNECTED, displayId = 65, gameDisplayId = 65, game = GameState.STARTING)
     // 云·星穹铁道的场景：设置页多出三项，首页显示排队进度。
     val cloud = config.copy(gameClient = GameClient.CLOUD)
+    // 权限引导第 3 步：Shizuku 在运行、还没授权。
+    val granting = ready.copy(permission = PermissionState.NOT_AUTHORIZED, shizukuApp = DEMO_SHIZUKU)
     val state = when (name) {
         "ready" -> ready
         "checking" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.CHECKING)
         "recovering" -> ready.copy(service = ServiceState.RECOVERING)
         "install" -> ready.copy(permission = PermissionState.NOT_INSTALLED)
-        "start" -> ready.copy(permission = PermissionState.NOT_RUNNING)
-        "grant" -> ready.copy(permission = PermissionState.NOT_AUTHORIZED)
+        "start" -> ready.copy(permission = PermissionState.NOT_RUNNING, shizukuApp = DEMO_SHIZUKU)
+        "grant" -> granting
+        // 点「授权」以后：点了拒绝；窗口没弹出来（Shizuku、Stellar、Sui、Android 17 上的官方版）；服务版本太旧。
+        "grant-denied" -> granting.copy(shizukuPrompt = ShizukuPrompt.DENIED)
+        "grant-no-dialog" -> granting.copy(shizukuPrompt = ShizukuPrompt.NOT_SHOWN)
+        "grant-no-dialog-stellar" -> granting.copy(
+            shizukuPrompt = ShizukuPrompt.NOT_SHOWN, shizukuApp = ShizukuApp("roro.stellar.manager", "Stellar"),
+        )
+        "grant-no-dialog-sui" -> granting.copy(shizukuPrompt = ShizukuPrompt.NOT_SHOWN, shizukuApp = ShizukuApp(null, "Sui"))
+        "grant-no-dialog-android17" -> granting.copy(
+            shizukuPrompt = ShizukuPrompt.NOT_SHOWN, shizukuAndroid17Warning = true, officialShizukuOnAndroid17 = true,
+        )
+        "grant-outdated" -> granting.copy(shizukuOutdated = true)
         "android17-shizuku" -> ready.copy(permission = PermissionState.NOT_RUNNING, shizukuAndroid17Warning = true)
         // Android 17 上装着旧版 Shizuku：已就绪时首页提醒换装；跑起来以后 Shizuku 停了的错误卡。
         "android17-old-shizuku" -> ready.copy(shizukuStopRisk = true)
@@ -124,7 +140,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         name in setOf(
             "ready", "install", "start", "grant", "android17-shizuku", "android17-old-shizuku", "android17-official-shizuku", "root",
             "root-unchecked", "idle", "cloud",
-        ) -> emptyList()
+        ) || name.startsWith("grant-") -> emptyList()
         state.phase == TaskPhase.FAILED ->
             SAMPLE + FAILURE + sample("21:47:10", "本轮结束：${state.errorCode}", LogLevel.ERROR, LogCategory.APP)
         state.phase == TaskPhase.SUCCEEDED ->
@@ -150,7 +166,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         state, logs,
         Tab.entries.firstOrNull { it.name == intent.getStringExtra("tab") } ?: Tab.HOME,
         SubPage.entries.firstOrNull { it.name == intent.getStringExtra("page") }
-            ?: SubPage.GUIDE.takeIf { name == "android17-shizuku" || name == "android17-official-shizuku" },
+            ?: SubPage.GUIDE.takeIf { name == "android17-shizuku" || name == "android17-official-shizuku" || name.startsWith("grant-") },
         ThemeMode.entries.firstOrNull { it.name == intent.getStringExtra("theme") },
         demoInstalledVersion(intent.getStringExtra("update") ?: "idle"),
         sdk = 37.takeIf { name in ANDROID17_DEMOS },
@@ -197,11 +213,13 @@ private fun demoReport(name: String?, task: TaskId): Pair<ReportState?, List<Rep
 private val MID_RUN_ERRORS = setOf("device_asleep", "runtime_error")
 private val ANDROID17_DEMOS = setOf(
     "android17-shizuku", "android17-old-shizuku", "android17-official-shizuku", "android17-shizuku-stopped",
+    "grant-no-dialog-android17",
 )
 private const val POWER_SUMMARY = "已完成 6 次挑战，剩余开拓力 3/300"
 private const val DAILY_SUMMARY = "每日实训活跃度 500/500"
 private const val REDEEM_SUMMARY = "兑换成功 2 个，兑换码已被使用 1 个"
 private val DEMO_CODES = listOf("ABC123DEF", "永远不会抛弃你", "XYZ789")
+private val DEMO_SHIZUKU = ShizukuApp(SHIZUKU_MANAGER_PACKAGE, "Shizuku")
 
 /** 日常做到第三个启用的步骤，单个任务正在进行它唯一的一步。 */
 private fun running(task: TaskId, planned: List<StepResult>): List<StepResult> = when (task) {

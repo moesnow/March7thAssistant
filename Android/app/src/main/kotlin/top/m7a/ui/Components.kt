@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -435,6 +436,26 @@ internal fun Notice(
 }
 
 @Composable
+internal fun NoticeContainer(
+    tone: Tone,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    padding: PaddingValues = PaddingValues(12.dp),
+    content: @Composable RowScope.(ToneColors) -> Unit,
+) {
+    val colors = tone.colors()
+    val infoTint = MaterialTheme.colorScheme.evernightNoticeTint(LocalEvernight.current, tone)
+    val background = if (infoTint != null) Modifier.evernightInfoBackground() else Modifier.background(colors.container)
+    Row(
+        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(background).padding(padding),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = infoTint ?: colors.accent)
+        content(colors)
+    }
+}
+
+@Composable
 internal fun Notice(
     text: String,
     modifier: Modifier = Modifier,
@@ -443,21 +464,19 @@ internal fun Notice(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    val colors = tone.colors()
-    val infoTint = MaterialTheme.colorScheme.evernightNoticeTint(LocalEvernight.current, tone)
-    val background = if (infoTint != null) Modifier.evernightInfoBackground() else Modifier.background(colors.container)
-    Row(
-        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(background)
-            .padding(
-                start = 12.dp,
-                end = if (actionLabel != null && onAction != null) 4.dp else 12.dp,
-                top = 12.dp,
-                bottom = if (actionLabel != null && onAction != null) 6.dp else 12.dp,
-            ),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = infoTint ?: colors.accent)
-        if (actionLabel != null && onAction != null) {
+    val hasAction = actionLabel != null && onAction != null
+    NoticeContainer(
+        tone = tone,
+        icon = icon,
+        modifier = modifier,
+        padding = PaddingValues(
+            start = 12.dp,
+            end = if (hasAction) 4.dp else 12.dp,
+            top = 12.dp,
+            bottom = if (hasAction) 6.dp else 12.dp,
+        ),
+    ) { colors ->
+        if (hasAction) {
             Column(Modifier.weight(1f)) {
                 Text(text, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.content)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

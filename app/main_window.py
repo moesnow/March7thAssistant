@@ -1627,7 +1627,10 @@ class MainWindow(FluentWindow):
             except Exception:
                 pass
 
-        QApplication.quit()
+        # 使用 QApplication.exit(0) 直接结束事件循环，避免 macOS 上 QApplication.quit()
+        # 经 QCocoaIntegration::quit() 调用 [NSApp terminate:nil] 在 closeEvent 内重入，
+        # 触发 AppKit 直接执行 C exit(0) 跳过 Python 清理并在 Shiboken 析构时崩溃。
+        QApplication.exit(0)
 
     def closeEvent(self, e):
         """关闭窗口时根据配置执行对应操作"""

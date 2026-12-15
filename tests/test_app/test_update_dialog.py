@@ -362,6 +362,81 @@ class TestUpdateDialogHistory:
         dlg.deleteLater()
         parent.deleteLater()
 
+    def test_update_dialog_renders_extended_markdown_with_theme_styles(self, qapp):
+        from module.update.changelog import UpdateNotes, VersionNote
+        from app.card.messagebox_custom import MessageBoxUpdate
+        from PySide6.QtWidgets import QWidget
+
+        parent = QWidget()
+        parent.resize(952, 635)
+        parent.show()
+        dlg = MessageBoxUpdate('发现新版本', '', parent)
+        note = (
+            "使用 **v2026.12.5 ～ v2026.12.7**，详见 https://m7a.top/docs/。\n\n"
+            "***\n\n"
+            "### 升级步骤\n\n"
+            "1. 打开目录并双击 `March7th Updater.exe`\n"
+            "2. ~~旧方法~~ 已废弃，勿点 [危险链接](javascript:alert(1))\n\n"
+            "> **提示：** 不要删除 `userdata`\n\n"
+            "```bash\n"
+            "m7a --report\n"
+            "```\n\n"
+            "| 平台 | 支持 |\n"
+            "| --- | --- |\n"
+            "| 桌面端 | 是 |\n"
+        )
+        try:
+            dlg.prepareHistory('v2026.12.8', 'v2026.12.12', note)
+            dlg.setHistory(UpdateNotes((VersionNote('v2026.12.12', note),)))
+            html_text = dlg.contentLabel.text()
+            assert '<h2 class="version-first">v2026.12.12</h2>' in html_text
+            assert '<strong>v2026.12.5 ～ v2026.12.7</strong>' in html_text
+            assert '<a href="https://m7a.top/docs/">https://m7a.top/docs/</a>' in html_text
+            assert '<h3>升级步骤</h3>' in html_text
+            assert '<ol>' in html_text and '<code>March7th Updater.exe</code>' in html_text
+            assert '<del>旧方法</del>' in html_text
+            assert 'javascript:' not in html_text
+            assert '<pre style=' in html_text and 'm7a --report' in html_text
+            assert 'class="md-table"' in html_text and 'class="md-th"' in html_text
+        finally:
+            dlg.deleteLater()
+            parent.deleteLater()
+
+    def test_update_dialog_renders_gfm_alerts_as_notice_cards_without_ghosts(self, qapp):
+        from module.update.changelog import UpdateNotes, VersionNote
+        from app.card.messagebox_custom import MessageBoxUpdate, UpdateAlertCard
+        from PySide6.QtWidgets import QWidget
+
+        parent = QWidget()
+        parent.resize(1320, 758)
+        parent.show()
+        dlg = MessageBoxUpdate('发现新版本', '', parent)
+        note = (
+            "> [!WARNING]\n"
+            "> 使用 **v2026.12.5 ～ v2026.12.7** 的用户请参阅 [处理办法](https://m7a.top/docs/#/assets/docs/UpdateBlocked)。\n\n"
+            "> [!TIP]\n"
+            "> 支持 Mirror酱 增量更新。\n\n"
+            "> 普通引用保持原样。\n"
+        )
+        try:
+            dlg.prepareHistory('v2026.12.7', 'v2026.12.12', note)
+            dlg.setHistory(UpdateNotes((VersionNote('v2026.12.12', note),)))
+            dlg.show()
+            _pump(qapp, 0.3)
+
+            assert dlg._notesBlocksHost.isVisible()
+            assert not dlg.contentLabel.isVisible()
+            cards = dlg._notesBlocksHost.findChildren(UpdateAlertCard)
+            assert [c.alertKind for c in cards] == ['warning', 'tip']
+            assert '旧版本' not in cards[0].textLabel.text()
+            assert 'https://m7a.top/docs/#/assets/docs/UpdateBlocked' in cards[0].textLabel.text()
+            # 重建后不应残留未脱离父控件的幽灵子控件
+            live_children = [w for w in dlg._notesBlocksHost.children() if isinstance(w, QWidget)]
+            assert all(dlg._notesBlocksLayout.indexOf(w) != -1 for w in live_children)
+        finally:
+            dlg.deleteLater()
+            parent.deleteLater()
+
     @pytest.mark.parametrize("deep", [False, True])
     def test_launch_helper_uses_runtime_path(self, qapp, tmp_path, monkeypatch, deep):
         import os

@@ -3,7 +3,6 @@ from __future__ import annotations
 from concurrent.futures import CancelledError
 from enum import Enum
 
-import markdown
 from PySide6.QtCore import QCoreApplication, QThread, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from qfluentwidgets import InfoBarPosition, TextWrap
@@ -12,7 +11,8 @@ from module.config import cfg
 from module.localization import tr
 from module.update.version_check import VersionCheckError, check_for_update
 from module.update.changelog import (ChangelogCancelled, clean_release_body,
-                                     collect_update_notes, fetch_changelog)
+                                     collect_update_notes, fetch_changelog,
+                                     render_update_markdown)
 from module.logger import log
 from utils.version import Version
 
@@ -146,10 +146,7 @@ class UpdateThread(NetworkCheckThread):
             raw_note = self.latest_note
             clean_note = _parse_release_body(raw_note)
             self.title = tr("发现新版本")
-            self.content = (
-                '<style>a {color: #f18cb9; font-weight: bold;}</style>'
-                + markdown.markdown(clean_note)
-            )
+            self.content = render_update_markdown(clean_note)
             self.updateSignal.emit(UpdateStatus.UPDATE_AVAILABLE)
 
         except CancelledError:

@@ -44,6 +44,7 @@
     <string name="permission_inactive">未运行</string>
     <string name="permission_denied">未授权</string>
     <string name="permission_ready">已就绪</string>
+    <string name="permission_outdated">版本太旧</string>
     <string name="permission_checking_root">正在检查 Root 权限</string>
     <string name="install_shizuku_offline">离线安装</string>
     <string name="shizuku_releases">官方发布页</string>
@@ -55,7 +56,7 @@
     <string name="shizuku_android17_empty_list">官方 Shizuku 在 Android 17 上，首页会显示「已授权 0 个应用」，点进去列表也是空的。这是显示问题，不代表没有授权，以这里显示的「已就绪」为准。</string>
     <string name="shizuku_android17_stop_warning">这台手机是 Android 17，装的 Shizuku 版本太旧，在 Android 17 上打开游戏后不久就会停止服务，就算显示已就绪也一样。请换成内置的兼容版：先点「卸载原版」，卸载后回到这里点「离线安装」，再重新配对、启动和授权。两者签名不同，不卸载会提示安装冲突。</string>
     <string name="shizuku_install_failed">无法准备 Shizuku 安装包，请重试。</string>
-    <string name="open_shizuku">打开授权管理</string>
+    <string name="open_shizuku">打开 %1$s</string>
     <string name="authorize">授权</string>
     <string name="check_root">检查 Root</string>
     <string name="shizuku_manual">Shizuku 激活教程</string>
@@ -408,11 +409,21 @@
     <string name="guide_start_wireless_reboot">全程不需要电脑。重启手机后，要回到 Shizuku 再点一次「启动」。</string>
     <string name="guide_other_wireless">Android 11 及以上怎么启动</string>
     <string name="guide_other_usb">Android 10 怎么启动</string>
-    <string name="guide_grant_title">允许小助手使用服务</string>
-    <string name="guide_grant_pending">服务运行后再授权</string>
+    <string name="guide_grant_title">在 Shizuku 里允许小助手</string>
+    <string name="guide_grant_pending">Shizuku 运行后再授权</string>
     <string name="guide_grant_done">已授权</string>
     <string name="guide_grant_detail">点下面的按钮，在弹出的窗口里选「始终允许」。</string>
-    <string name="guide_grant_hint">没有弹窗？到所用服务的授权管理中，允许三月七小助手。</string>
+    <string name="guide_grant_manual_link">没有弹窗？改为在 %1$s 里手动授权</string>
+    <string name="guide_grant_denied">你在弹窗里点了「拒绝」。再点一次「授权」，这次选「始终允许」。</string>
+    <string name="guide_grant_not_shown">%1$s 没有弹出授权窗口。小助手本身不缺权限，不用去手机设置里找，在 %1$s 里打开小助手的开关就行。</string>
+    <string name="guide_grant_manual_shizuku">1. 点下面的按钮打开 Shizuku。\n2. 点首页的「已授权 0 个应用」（数字不一定是 0）。\n3. 进入「应用管理」后，点「三月七小助手」那一行，让右边的开关打开。\n4. 回到小助手，这里会自动变成「已授权」。</string>
+    <string name="guide_grant_manual_other">打开 %1$s，在它的授权应用列表里允许「三月七小助手」，再回到这里。</string>
+    <string name="guide_grant_manual_sui">Sui 没有单独的应用：在桌面长按「设置」图标，点「Sui」快捷方式（或在拨号盘输入 *#*#784784#*#*），在里面允许「三月七小助手」，再回到这里。</string>
+    <string name="guide_grant_manual_unknown">在你用的授权服务里允许「三月七小助手」，再回到这里。</string>
+    <string name="guide_grant_open_manager">打开 %1$s 手动授权</string>
+    <string name="guide_grant_retry">再试一次弹窗</string>
+    <string name="guide_grant_not_shown_android17">Shizuku 没有弹出授权窗口。官方 Shizuku 在 Android 17 上的授权列表是空的，没法在里面手动打开开关，请按上面的提示换装内置兼容版。</string>
+    <string name="guide_grant_outdated">这台手机上的 %1$s 版本太旧，小助手用不了（需要 Shizuku 13 或更新的版本）。点下面的「离线安装」装上新版，装好后在 Shizuku 里重新启动服务。提示安装冲突时，先卸载旧版再装。</string>
     <string name="guide_root_check_title">检查并授予 Root 权限</string>
     <string name="guide_root_unchecked">点「检查 Root」确认设备是否已授权。</string>
     <string name="guide_root_denied">在 Root 管理应用（如 Magisk）里允许小助手使用 Root，再检查一次。</string>
@@ -771,7 +782,7 @@
     <string name="settings_manual_summary">按手机品牌讲解配对、启动和排错</string>
     <string name="settings_telemetry">匿名使用数据收集</string>
     <string name="settings_telemetry_details">查看说明</string>
-    <string name="settings_telemetry_description">使用随机安装标识统计活跃度，上报 App 版本、Android 版本和 API 级别、厂商、机型及 CPU 架构。任务统计包含任务类型、权限方式、息屏设置、结果及耗时，故障仅记录固定的阶段、错误码和步骤。\n\n关闭后停止收集和发送，并清除待发送的数据。日志和截图只在你上报或分享时发送，关掉这里也能上报。</string>
+    <string name="settings_telemetry_description">使用随机安装标识统计活跃度，上报 App 版本、Android 版本和 API 级别、厂商、机型及 CPU 架构。任务统计包含任务类型、权限方式、息屏设置、结果及耗时，故障仅记录固定的阶段、错误码和步骤；授权窗口没弹出时，另记所用授权服务的名称和版本。\n\n关闭后停止收集和发送，并清除待发送的数据。日志和截图只在你上报或分享时发送，关掉这里也能上报。</string>
 
     <!-- 应用更新 -->
     <string name="update_title">应用更新</string>
