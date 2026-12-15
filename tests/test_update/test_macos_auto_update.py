@@ -559,7 +559,8 @@ class TestMacosUpdaterValidationAndAtomicSwap:
     def test_preflight_blocks_translocation_readonly_and_non_writable_cli(self, tmp_path, monkeypatch):
         app_dir = _make_fake_app_bundle(tmp_path / "March7th Assistant.app")
 
-        translocated = Path("/private/var/folders/xx/AppTranslocation/1234/d/March7th Assistant.app")
+        # 使用 POSIX 路径字符串模拟 macOS 隔离路径，避免 Windows 下 Path() 转为反斜杠导致误判
+        translocated = "/private/var/folders/xx/AppTranslocation/1234/d/March7th Assistant.app"
         assert macos_updater.is_translocated_path(translocated) is True
 
         monkeypatch.setattr(macos_updater, "is_translocated_path", lambda p: True)
@@ -598,7 +599,10 @@ class TestMacosUpdaterValidationAndAtomicSwap:
         # 挂载目录忽略符号链接（如 /Applications）并定位匹配 CFBundleIdentifier 的真实 .app
         mnt = tmp_path / "mnt"
         mnt.mkdir()
-        (mnt / "Applications").symlink_to(tmp_path)
+        try:
+            (mnt / "Applications").symlink_to(tmp_path, target_is_directory=True)
+        except OSError:
+            pass
         _make_fake_app_bundle(mnt / "Other.app", bundle_id="com.example.other")
         real_app = _make_fake_app_bundle(mnt / "March7th Assistant.app")
         assert macos_updater.find_app_bundle_in_mount(mnt) == real_app
