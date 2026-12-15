@@ -117,3 +117,25 @@ def test_show_notice_selects_fluent_style(qtbot, level, icon):
     assert bar.titleLabel.text() == "标题"
     assert bar.contentLabel.text() == "相同的正文"
     assert bar.duration == -1
+
+
+def test_warning_bar_draws_triangle_and_keeps_fluent_controls(qtbot, monkeypatch):
+    from app.pages import style
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    marks = []
+    draw = style.glyph
+
+    def record(painter, kind, rect, color):
+        marks.append((kind, color.name()))
+        draw(painter, kind, rect, color)
+
+    monkeypatch.setattr(style, "glyph", record)
+    bar = show_notice(NoticeLevel.WARNING, "message", parent=parent, duration=-1, position=InfoBarPosition.NONE)
+    try:
+        bar.iconWidget.grab()
+        assert marks[-1] == ("triangle", style.status_line("warning").name())
+        assert bar.icon == InfoBarIcon.WARNING and bar.isClosable and bar.duration == -1
+    finally:
+        bar.close()

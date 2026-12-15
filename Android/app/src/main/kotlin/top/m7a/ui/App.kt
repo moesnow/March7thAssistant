@@ -77,7 +77,7 @@ internal class AppActions(
     val start: () -> Unit,
     val stop: () -> Unit,
     val selectTask: (TaskId) -> Unit,
-    val updateConfig: (TaskConfig) -> Unit,
+    tryUpdateConfig: (TaskConfig) -> Boolean,
     val selectPrivilege: (Privilege) -> Unit,
     val requestPermission: () -> Unit,
     /** 点了「没有弹窗？」：直接显示到授权服务里手动授权的步骤。 */
@@ -111,7 +111,10 @@ internal class AppActions(
     val dismissReport: () -> Unit,
     val setTelemetryEnabled: (Boolean) -> Unit,
     val openShizukuSettings: () -> Unit,
-)
+) {
+    val configSave = SettingsSaveNotice(R.string.settings_save_failed)
+    val updateConfig: (TaskConfig) -> Unit = { configSave.report(tryUpdateConfig(it)) }
+}
 
 /** 不来自任务契约的界面状态。 */
 internal class DeviceInfo(
@@ -210,6 +213,12 @@ internal fun App(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = {
+            Column(Modifier.widthIn(max = 640.dp)) {
+                SaveFailureNotice(appearance.themeSave)
+                SaveFailureNotice(actions.configSave)
+            }
+        },
         bottomBar = {
             if (page == null) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {

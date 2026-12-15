@@ -278,7 +278,7 @@ class MainActivity : ComponentActivity() {
         start = ::start,
         stop = controller::stop,
         selectTask = { controller.selectTask(it) },
-        updateConfig = { controller.updateConfig(it) },
+        tryUpdateConfig = controller::updateConfig,
         selectPrivilege = { controller.selectPrivilege(it) },
         requestPermission = controller::requestPermission,
         showManualGrant = controller::showManualGrant,
@@ -558,7 +558,6 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
                         ok
                     }
                     done(saved)
-                    if (!saved) Toast.makeText(app, R.string.theme_save_failed, Toast.LENGTH_SHORT).show()
                 }
             }
         },

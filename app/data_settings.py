@@ -10,6 +10,7 @@ from qfluentwidgets import (FluentIcon as FIF, InfoBar, InfoBarPosition, Message
 from app.common.mascot import Mascot
 from app.common.notice import NoticeEvent
 from app.components.mascot_dialog import add_mascot
+from app.components.notice_bar import show_notice
 from module.localization import tr
 from utils import data_backup, data_migration, paths
 
@@ -23,36 +24,39 @@ def open_data(parent):
         reason = str(folder)
     except OSError as exc:
         reason = str(exc)
-    InfoBar.error(tr("无法打开数据文件夹"), reason, parent=parent)
+    show_notice(NoticeEvent.FAILED.level, reason, title=tr("无法打开数据文件夹"), parent=parent)
 
 
 def show_migration(window, result):
     status = result["status"]
     options = dict(parent=window, position=InfoBarPosition.TOP, duration=-1, orient=Qt.Vertical)
     if status == "success":
-        bar = InfoBar.success(tr("数据已移到 userdata 文件夹"),
-                              tr("设置、账号、流程编排和记录现在都保存在这个文件夹里，迁移前的副本在 userdata\\backup。"), **options)
+        bar = show_notice(NoticeEvent.COMPLETED.level,
+                          tr("设置、账号、流程编排和记录现在都保存在这个文件夹里，迁移前的副本在 userdata\\backup。"),
+                          title=tr("数据已移到 userdata 文件夹"), **options)
         button = PushButton(tr("打开文件夹"), bar)
         button.clicked.connect(lambda: open_data(window))
         bar.addWidget(button)
         bar.adjustSize()
     elif status == "pending":
         labels = {paths.LOGS: tr("日志"), paths.SCREENSHOTS: tr("截图"), "browser": tr("云游戏浏览器数据")}
-        bar = InfoBar.warning(tr("部分数据还在原来的位置"),
-                              tr("{items}暂时沿用原位置，下次启动会再试。").format(
-                                  items="、".join(labels.get(s, s) for s in result["pending"])), **options)
+        items = "、".join(labels.get(s, s) for s in result["pending"])
+        bar = show_notice(NoticeEvent.RETRYING.level, tr("{items}暂时沿用原位置，下次启动会再试。").format(items=items),
+                          title=tr("部分数据还在原来的位置"), **options)
     elif status == "recovery_pending":
-        bar = InfoBar.error(tr(data_migration.recovery_instruction()),
-                            result["reason"] + "\n" + result["backup_dir"], **options)
+        bar = show_notice(NoticeEvent.UNSAFE_TO_CONTINUE.level, result["reason"] + "\n" + result["backup_dir"],
+                          title=tr(data_migration.recovery_instruction()), **options)
     elif status == "attention":
-        bar = InfoBar.warning(tr("数据操作没有完成"), paths.data_dir() + "\n" + result["reason"], **options)
+        event = NoticeEvent.PARTIAL if result.get("migrated") else NoticeEvent.FAILED
+        bar = show_notice(event.level, paths.data_dir() + "\n" + result["reason"],
+                          title=tr("数据操作没有完成"), **options)
     elif status in ("failed", "deferred"):
         reason = result["reason"]
         if reason in data_migration.REASONS.values():
             reason = tr(reason)
-        bar = InfoBar.warning(tr("数据迁移没有完成"),
-                              tr("这次继续使用原来的位置，下次启动会再试。原因：{reason}").format(
-                                  reason=reason), **options)
+        bar = show_notice(NoticeEvent.RETRYING.level,
+                          tr("这次继续使用原来的位置，下次启动会再试。原因：{reason}").format(reason=reason),
+                          title=tr("数据迁移没有完成"), **options)
     else:
         return
     data_migration.acknowledge()
@@ -143,16 +147,16 @@ def save_data(parent):
         try:
             data_backup.backup(path)
         except Exception as exc:
-            InfoBar.error(tr("文件保存失败"), str(exc), parent=parent.window())
+            show_notice(NoticeEvent.FAILED.level, str(exc), title=tr("文件保存失败"), parent=parent.window())
         else:
-            InfoBar.success(tr("文件已保存"), path, parent=parent.window())
+            show_notice(NoticeEvent.COMPLETED.level, path, title=tr("文件已保存"), parent=parent.window())
 
 
 def restore_data(parent, importing):
     window = parent.window()
     running = getattr(window, "runController", None)
     if running and running.isTaskRunning():
-        InfoBar.warning(tr("请先停止正在运行的任务"), "", parent=window)
+        show_notice(NoticeEvent.UNSAFE_TO_CONTINUE.level, "", title=tr("请先停止正在运行的任务"), parent=window)
         return
     if importing:
         path = QFileDialog.getExistingDirectory(parent, tr("从旧版文件夹导入"))
@@ -165,11 +169,12 @@ def restore_data(parent, importing):
     except data_backup.RecoveryPendingError as exc:
         from module.config import cfg
         cfg.writes_suspended = True
-        InfoBar.error(tr(data_migration.recovery_instruction()), str(exc), duration=-1, parent=window)
+        show_notice(NoticeEvent.UNSAFE_TO_CONTINUE.level, str(exc),
+                    title=tr(data_migration.recovery_instruction()), duration=-1, parent=window)
     except data_backup.TaskRunningError:
-        InfoBar.warning(tr("请先停止正在运行的任务"), "", parent=window)
+        show_notice(NoticeEvent.UNSAFE_TO_CONTINUE.level, "", title=tr("请先停止正在运行的任务"), parent=window)
     except Exception as exc:
-        InfoBar.error(tr("数据操作没有完成"), str(exc), duration=-1, parent=window)
+        show_notice(NoticeEvent.FAILED.level, str(exc), title=tr("数据操作没有完成"), duration=-1, parent=window)
     else:
         from module.config import cfg
         # Prevent the old in-memory settings/window geometry from overwriting restored bytes on exit.
@@ -178,6 +183,6 @@ def restore_data(parent, importing):
                              tr("请重新启动小助手以使用这份数据。"), window)
         message.yesButton.setText(tr("关闭小助手"))
         message.cancelButton.hide()
-        add_mascot(message, Mascot.STAMP)
+        add_mascot(message, Mascot.STAMP, level=NoticeEvent.COMPLETED.level)
         message.exec()
         window.quitApp()

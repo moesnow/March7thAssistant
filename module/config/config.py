@@ -280,8 +280,8 @@ class Config(metaclass=SingletonMeta):
                 break
         return last_status, None, last_detail
 
-    def _load_config(self, path=None, save=True):
-        """加载用户配置信息
+    def _load_config(self, path=None, save=True) -> bool:
+        """加载用户配置信息，返回本次是否实际读入了文件中的配置。
 
         - 文件缺失（首次运行）：保存默认配置
         - 并发占用冲突：短暂重试，仍失败则放弃本次加载（不动文件，更不判损坏）
@@ -294,19 +294,19 @@ class Config(metaclass=SingletonMeta):
         if status == "missing":
             _diag("info", f"配置文件不存在（首次运行或已被移走），写入默认配置: {os.path.abspath(path)}")
             self.save_config()
-            return
+            return False
         if status == "unreadable":
             # 典型场景：读取撞上另一进程 os.replace 的瞬间（Permission denied）。
             # 文件大概率完好，走损坏保护会把好文件移走并重置配置——绝不能做。
             _diag("error", f"配置文件暂时无法读取，放弃本次加载（不判定损坏、不改动文件）: "
                            f"{os.path.abspath(path)} 原因={detail}\n文件内容: {_file_fingerprint(path)}")
-            return
+            return False
         if status == "broken":
             _diag("error", f"配置文件损坏: {os.path.abspath(path)} 原因={detail}\n"
                            f"文件内容: {_file_fingerprint(path)}")
             if not Config._readonly:
                 self._handle_broken_config(path, detail)
-            return
+            return False
 
         # 旧体力循环统一转为定时模式；缺失的定时时间沿用模板默认值。
         if loaded_config.get("loop_mode") == "power":
@@ -321,6 +321,7 @@ class Config(metaclass=SingletonMeta):
             self.save_config()
 
         self._notify_changes(before, reloaded=True)
+        return True
 
     def _handle_broken_config(self, path, reason):
         """处理损坏的配置文件：备份损坏内容并提示用户，避免静默重置为默认配置"""

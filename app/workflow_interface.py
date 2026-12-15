@@ -501,15 +501,8 @@ class StepEditDialog(QDialog):
     def _on_accept(self):
         is_valid, message = self._validate()
         if not is_valid:
-            InfoBar.error(
-                title=tr("保存失败"),
-                content=message,
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self,
-            )
+            show_notice(NoticeLevel.WARNING, message, title=tr("编辑步骤"),
+                        position=InfoBarPosition.TOP, duration=3000, parent=self)
             return
         self.accept()
 
@@ -981,15 +974,8 @@ class WorkflowInterface(ScrollArea):
         if self._current_workflow_is_read_only():
             return
         if len(self.workflows) <= 1:
-            InfoBar.warning(
-                title=tr("无法删除"),
-                content=tr("至少需要保留一个流程"),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self,
-            )
+            show_notice(NoticeLevel.WARNING, tr("至少需要保留一个流程"), title=tr("无法删除"),
+                        position=InfoBarPosition.TOP, duration=3000, parent=self)
             return
 
         current_workflow = self._current_workflow()
@@ -1039,19 +1025,12 @@ class WorkflowInterface(ScrollArea):
             file_path += ".zip"
         try:
             export_workflow_to_zip(workflow, file_path)
-            InfoBar.success(
-                title=tr("导出成功"),
-                content=file_path,
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=4000,
-                parent=self,
-            )
+            show_notice(NoticeEvent.COMPLETED.level, file_path, title=tr("导出成功"),
+                        position=InfoBarPosition.TOP, duration=4000, parent=self)
         except Exception as e:
             box = MessageBox(tr("导出失败"), str(e), self)
             box.cancelButton.hide()
-            add_mascot(box, Mascot.STARTLED)
+            add_mascot(box, Mascot.STARTLED, level=NoticeEvent.FAILED.level)
             box.exec()
 
     def _import_workflow(self):
@@ -1065,7 +1044,7 @@ class WorkflowInterface(ScrollArea):
         except Exception as e:
             box = MessageBox(tr("导入失败"), str(e), self)
             box.cancelButton.hide()
-            add_mascot(box, Mascot.STARTLED)
+            add_mascot(box, Mascot.STARTLED, level=NoticeEvent.FAILED.level)
             box.exec()
             return
         existing_names = {w["name"] for w in self.workflows}
@@ -1084,6 +1063,9 @@ class WorkflowInterface(ScrollArea):
             box = MessageBox(tr("流程说明"), "\n\n".join(lines), self)
             box.cancelButton.hide()
             box.exec()
+        else:
+            show_notice(NoticeEvent.COMPLETED.level, workflow["name"], title=tr("导入成功"),
+                        position=InfoBarPosition.TOP, duration=4000, parent=self)
 
     def _insert_step(self, step_data, as_child=False):
         if self._current_workflow_is_read_only():

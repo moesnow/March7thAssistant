@@ -601,11 +601,20 @@ class MainWindow(FluentWindow):
         self._evernight.selected = evernight_selected
         applyTheme(self, on_palette_unchanged=self._on_theme_changed if selection_changed else None)
 
+    def _show_theme_error(self, text):
+        bar = show_notice(NoticeEvent.FAILED.level, text, title=tr("界面主题"), duration=5000, parent=self)
+        bar.setObjectName("themeChangeError")
+
     def set_ui_theme(self, preference, *, unlock_evernight=False):
-        if cfg.writes_suspended:
+        # 重试时只撤下上一次切换失败的提示，避免成功后仍显示旧错误。
+        if notice := self.findChild(QWidget, "themeChangeError", Qt.FindChildOption.FindDirectChildrenOnly):
+            notice.close()
+        if cfg._readonly or cfg.writes_suspended:
+            self._show_theme_error(tr("配置写入已暂停，请恢复后再保存。"))
             return False
         selected = preference == 'evernight'
         if selected and (not self._evernight.unlocked or not self._prepare_evernight()):
+            self._show_theme_error(tr("无法加载长夜主题，已保留当前主题。"))
             return False
 
         values = {'ui_theme': preference}
@@ -622,6 +631,7 @@ class MainWindow(FluentWindow):
                 cfg.config.pop(key, None)
             cfg.config.update(previous)
             log.warning(f'无法保存界面主题：{error}')
+            self._show_theme_error(tr("无法保存设置：{error}").format(error=error))
             return False
 
         self._apply_ui_theme(selected)
@@ -997,7 +1007,7 @@ class MainWindow(FluentWindow):
 
     def openSetup(self, *, automatic=False):
         if reason := self.setupModel.blocked_reason():
-            InfoBar.warning(tr("首次配置向导"), reason, parent=self)
+            show_notice(NoticeLevel.WARNING, reason, title=tr("首次配置向导"), parent=self)
             return False
         if self._setup_dialog is not None:
             self._setup_dialog.raise_()
@@ -1008,7 +1018,7 @@ class MainWindow(FluentWindow):
             dialog = SetupDialog(self.setupModel, self)
         except Exception as error:
             log.error(f"打开首次配置向导失败：{type(error).__name__}: {error}")
-            InfoBar.error(tr("无法打开首次配置向导"), str(error), parent=self)
+            show_notice(NoticeEvent.FAILED.level, str(error), title=tr("无法打开首次配置向导"), parent=self)
             return False
         self._setup_dialog = dialog
         # 向导还没走完时不要弹更新提示。
@@ -1029,9 +1039,11 @@ class MainWindow(FluentWindow):
                 self._reload_after_setup = False
                 self._config_reload_timer.start(0)
             if not self.setupModel.close_result.ok:
-                InfoBar.error(tr("无法保存设置"), self.setupModel.close_result.text, parent=self)
+                show_notice(NoticeEvent.FAILED.level, self.setupModel.close_result.text,
+                            title=tr("无法保存设置"), parent=self)
             elif automatic and not completed:
-                InfoBar.info(tr("首次配置向导"), tr("可以在「设置 › 高级」重新打开向导"), duration=6000, parent=self)
+                show_notice(NoticeLevel.INFO, tr("可以在「设置 › 高级」重新打开向导"),
+                            title=tr("首次配置向导"), duration=6000, parent=self)
             for action in actions:
                 QTimer.singleShot(0, self, action)
             actions.clear()
@@ -1576,10 +1588,12 @@ class MainWindow(FluentWindow):
             self.refreshBackendTasks()
             self._replace_settings_interface(replacement, state)
             replacement = None
-            InfoBar.success(
-                title=tr('更新成功'), content='', orient=Qt.Horizontal,
-                isClosable=True, position=InfoBarPosition.TOP, duration=1500, parent=self
-            )
+            if (cfg._readonly or cfg.writes_suspended) and lang_code != previous_setting:
+                show_notice(NoticeEvent.PARTIAL.level, tr("配置写入已暂停，请恢复后再保存。"),
+                            title=tr("已切换界面语言"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+            else:
+                show_notice(NoticeEvent.COMPLETED.level, "", title=tr("已切换界面语言"),
+                            position=InfoBarPosition.TOP, duration=1500, parent=self)
         except Exception as e:
             # 原位回滚运行时语言、持久配置及旧页面的选择，允许重选同一语言。
             cfg.ui_language_now = previous_lang
@@ -1599,10 +1613,8 @@ class MainWindow(FluentWindow):
                 self._retranslate_persistent_interfaces()
             except Exception:
                 log.error(f'还原界面文案失败\n{traceback.format_exc()}')
-            InfoBar.warning(
-                title=tr('语言切换失败'), content=str(e), orient=Qt.Horizontal,
-                isClosable=True, position=InfoBarPosition.TOP, duration=3000, parent=self
-            )
+            show_notice(NoticeEvent.FAILED.level, str(e), title=tr('语言切换失败'),
+                        position=InfoBarPosition.TOP, duration=3000, parent=self)
         finally:
             if replacement is not None:
                 replacement.hide()
@@ -1697,10 +1709,11 @@ class MainWindow(FluentWindow):
 
             # 重新加载配置
             log.info("[config-watch] 重新加载配置文件并刷新界面")
-            cfg._load_config(None, save=False)
+            loaded = cfg._load_config(None, save=False)
             self.accountModel.refresh()
             self.homeInterface.model.request_refresh()
-            self._apply_ui_theme(self._load_evernight_selection())
+            evernight = self._load_evernight_selection()
+            self._apply_ui_theme(evernight)
 
             # 重新初始化通知器
             try:
@@ -1728,27 +1741,20 @@ class MainWindow(FluentWindow):
 
             # 只有在窗口可见时才显示提示
             if self.isVisible():
-                InfoBar.success(
-                    title=tr('配置已更新'),
-                    content=tr("检测到配置文件变化，已自动重新加载"),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=2000,
-                    parent=self
-                )
+                if not loaded:
+                    show_notice(NoticeEvent.FAILED.level, tr("未能读取新配置，继续使用当前设置。请检查配置文件。"),
+                                position=InfoBarPosition.TOP, duration=5000, parent=self)
+                elif cfg.get_value('ui_theme') == 'evernight' and not evernight:
+                    show_notice(NoticeEvent.DEGRADED.level, tr("无法加载长夜主题，已改为跟随系统。"),
+                                title=tr('配置已更新'), position=InfoBarPosition.TOP, duration=5000, parent=self)
+                else:
+                    show_notice(NoticeEvent.COMPLETED.level, tr("检测到配置文件变化，已自动重新加载"),
+                                title=tr('配置已更新'), position=InfoBarPosition.TOP, duration=2000, parent=self)
         except Exception as e:
             # 只有在窗口可见时才显示提示
             if self.isVisible():
-                InfoBar.warning(
-                    title=tr('配置加载失败'),
-                    content=str(e),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
-                )
+                show_notice(NoticeEvent.FAILED.level, str(e), title=tr('配置加载失败'),
+                            position=InfoBarPosition.TOP, duration=3000, parent=self)
         finally:
             if replacement is not None:
                 replacement.hide()

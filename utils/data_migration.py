@@ -530,6 +530,7 @@ def initialize(install=None, override=None, session=None):
         inherited = None
     observer = paths.readonly_role()
     recovering = False
+    initial = None
     try:
         initial = inherited or paths.select(install, explicit)
         if (initial.storage / "backup" / paths.RESTORE_RECORD).is_file():
@@ -559,6 +560,9 @@ def initialize(install=None, override=None, session=None):
                             (k in chosen.pending or not (chosen.root / k).exists()))
             chosen = paths.Layout(install, chosen.root, chosen.mode, pending)
             result.update(status="pending" if pending else "attention", pending=list(pending))
+            # 原来就使用 userdata 不能证明本次迁移取得了部分结果。
+            if not pending and initial is not None and (initial.mode == "legacy" or initial.pending):
+                result["migrated"] = True
     if chosen.mode == "legacy" and result["status"] in ("unchanged", "deferred"):
         try:
             recovering = recovering or _read(chosen.storage).get("phase") == "moving"

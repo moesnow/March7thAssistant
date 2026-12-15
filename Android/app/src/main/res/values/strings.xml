@@ -733,6 +733,8 @@
 
     <!-- 设置 -->
     <string name="settings_title">设置</string>
+    <string name="settings_save_failed">未能保存设置。请确认任务已结束，检查选项后重试。</string>
+    <string name="settings_load_fallback">无法读取已保存的设置，已使用默认设置。请在运行前检查设置和任务选项。</string>
     <string name="settings_run">权限与运行</string>
     <string name="settings_game">游戏</string>
     <string name="game_client">游戏客户端</string>
