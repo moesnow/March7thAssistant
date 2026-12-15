@@ -693,6 +693,13 @@ def sync_all_box_build_plan(
         report["manual_power_plan_backup"] = prev_manual_backup
 
     sync_enabled = bool(cfg.get_value("build_target_all_box_sync_power_plan", False))
+    # 多账号模式下若当前账号使用共享体力计划（非 independent），只生成按 UID 隔离的报告，不写入共享 power_plan 避免串号
+    if sync_enabled and uid is not None:
+        layer = getattr(cfg, "_account_layer", None)
+        plan_mode = (getattr(layer, "row", None) or {}).get("plan") if layer is not None else None
+        if plan_mode != "independent":
+            log.info(f"账号 {uid} 当前使用共享体力计划，全角色培养仅生成个人报告，不写入共享 power_plan")
+            sync_enabled = False
     already_applied = prev_applied_snapshot == source_snapshot
     need_apply = sync_enabled and bool(report["power_plan"]) and not already_applied
 

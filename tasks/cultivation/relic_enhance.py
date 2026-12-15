@@ -40,6 +40,18 @@ GOOD_SUBSTAT_KEYWORDS: dict[str, float] = {
     "效果抵抗": 0.65,
 }
 PERCENT_STAT_KEYWORDS = ("攻击力", "生命值", "防御力")
+MAIN_ONLY_STAT_KEYWORDS = (
+    "能量恢复效率",
+    "治疗量加成",
+    "物理属性伤害提高",
+    "火属性伤害提高",
+    "冰属性伤害提高",
+    "雷属性伤害提高",
+    "风属性伤害提高",
+    "量子属性伤害提高",
+    "虚数属性伤害提高",
+    "属性伤害提高",
+)
 
 
 def score_relic_substats(ocr_lines: list[str]) -> dict[str, Any]:
@@ -55,10 +67,13 @@ def score_relic_substats(ocr_lines: list[str]) -> dict[str, Any]:
     if lv_match:
         level = int(lv_match.group(1))
 
-    # 跳过主属性行（通常在第一条属性出现），对其余副属性行评分
+    # 跳过主属性行（含仅主词条属性如能量恢复效率/属性伤/治疗量，始终位于第一条属性），对其余副属性行评分
     seen_stat_lines = 0
     for line in cleaned_lines:
         if "可激活" in line:
+            continue
+        if seen_stat_lines == 0 and any(k in line for k in MAIN_ONLY_STAT_KEYWORDS):
+            seen_stat_lines += 1
             continue
         is_percent = "%" in line
         matched_key = None

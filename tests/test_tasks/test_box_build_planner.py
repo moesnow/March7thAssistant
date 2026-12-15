@@ -218,3 +218,16 @@ def test_incomplete_export_and_account_isolation(tmp_path, monkeypatch):
     cfg_b.bound_account = "10002"
     cfg_b.get_value.side_effect = lambda key, default=None: {"challenge_auto_team_auto_export_enable": False}.get(key, default)
     assert planner.load_exported_characters(cfg_b) == []
+
+    # 多账号共享体力计划（plan="shared"）只生成个人报告，不写入共享 power_plan 避免串号
+    from types import SimpleNamespace
+    cfg_shared = Mock()
+    cfg_shared.bound_account = "10001"
+    cfg_shared._account_layer = SimpleNamespace(row={"plan": "shared"})
+    cfg_shared.get_value.side_effect = lambda key, default=None: {
+        "challenge_auto_team_auto_export_enable": False,
+        "build_target_all_box_sync_power_plan": True,
+    }.get(key, default)
+    rep_shared = planner.sync_all_box_build_plan(cfg_shared, report_path=tmp_path / "plan.10001.json")
+    assert rep_shared is not None
+    cfg_shared.set_value.assert_not_called()

@@ -120,10 +120,39 @@ def test_cultivate_cli_is_in_exclusive_actions_and_reports_failures(monkeypatch)
     assert cult_mod.run(only="relic") is False
 
 
-def test_character_identity_distinguishes_trailblazer_nickname():
-    tb_same_path = {"name": "流萤", "is_trailblazer": False, "path": "毁灭", "element": "物理"}
-    ff = {"name": "流萤", "is_trailblazer": False, "path": "毁灭", "element": "火"}
-    assert character_level._character_identity(tb_same_path) != character_level._character_identity(ff)
+def test_character_identity_matches_real_export_and_distinguishes_trailblazer():
+    # 真实导出含 element，而 finish_summary() 不含 element，二者身份键必须一致
+    exported_ff = {"name": "流萤", "is_trailblazer": False, "path": "毁灭", "element": "火"}
+    live_summary_ff = {"name": "流萤", "is_trailblazer": False, "path": "毁灭", "switchable": False}
+    live_summary_tb = {"name": "流萤", "is_trailblazer": True, "path": "毁灭", "switchable": True}
+    assert character_level._character_identity(exported_ff) == character_level._character_identity(live_summary_ff)
+    assert character_level._character_identity(exported_ff) != character_level._character_identity(live_summary_tb)
+
+    # 通过 iter_matching_characters 端到端验证：先遇到同昵称开拓者跳过，再遇到真实流萤成功匹配
+    reader = Mock()
+    reader.avatar_slots.return_value = [100, 200]
+    reader.next_avatars.return_value = False
+    reader.finish_summary.side_effect = [live_summary_tb, live_summary_ff]
+    matched = list(character_level.iter_matching_characters(reader, [exported_ff]))
+    assert len(matched) == 1
+    assert matched[0][0] == "流萤"
+    assert matched[0][1]["is_trailblazer"] is False
+
+
+def test_energy_regen_rope_preserves_all_four_substats():
+    rope_lines = [
+        "生命的翁瓦克",
+        "+6",
+        "能量恢复效率 10.6%",
+        "暴击率 5.8%",
+        "暴击伤害 11.7%",
+        "速度 4",
+        "效果抵抗 3.4%",
+    ]
+    res = relic_enhance.score_relic_substats(rope_lines)
+    assert res["level"] == 6
+    assert len(res["substats"]) == 4
+    assert res["good_substats"] == 3
 
 
 def test_relic_empty_ocr_returns_none_level():

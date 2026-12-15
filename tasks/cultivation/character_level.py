@@ -30,13 +30,12 @@ def _normalize(name: str) -> str:
     return (name or "").strip().replace("•", "·").replace("・", "·").replace(" ", "")
 
 
-def _character_identity(item: dict[str, Any]) -> tuple[str | None, str, str]:
-    """与 character_export 一致的身份键：开拓者按 (None, 命途, 属性) 识别，普通角色同时核对名称/命途/属性，防止开拓者昵称撞名误培养。"""
+def _character_identity(item: dict[str, Any]) -> tuple[str | None, str]:
+    """与 character_export 一致的身份键：开拓者按 (None, 命途) 识别，普通角色按 (名称, 命途) 识别。"""
     is_tb = bool(item.get("is_trailblazer"))
     path = _normalize(str(item.get("path") or ""))
-    element = _normalize(str(item.get("element") or ""))
     name = None if is_tb else _normalize(str(item.get("name") or ""))
-    return (name, path, element)
+    return (name, path)
 
 
 def iter_matching_characters(
@@ -74,6 +73,16 @@ def iter_matching_characters(
                 raise
             except Exception:
                 continue
+            # 复用 character_export 的开拓者身份判定；无法确认身份时安全跳过，避免昵称撞名误匹配
+            if summary.get("is_trailblazer") is None:
+                from tasks.character_export import parser as export_parser
+                identified = export_parser.is_trailblazer(
+                    str(summary.get("name") or ""), bool(summary.get("switchable"))
+                )
+                if identified is None:
+                    continue
+                summary = dict(summary)
+                summary["is_trailblazer"] = identified is True
             ident = _character_identity(summary)
             if ident in remaining_by_identity:
                 matched_char = remaining_by_identity.pop(ident)

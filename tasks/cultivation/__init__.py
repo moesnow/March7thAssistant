@@ -134,11 +134,11 @@ def run(only: str | None = None) -> bool:
             if int(val.get("unverified_ocr_stops") or 0) > 0:
                 return False
         elif isinstance(val, list) and val:
-            if all(isinstance(item, dict) and item.get("found") is False for item in val):
-                return False
             for item in val:
                 if not isinstance(item, dict):
                     continue
+                if item.get("found") is False:
+                    return False
                 if item.get("stopped_reason") in UNVERIFIED_STOP_REASONS or item.get("reason") in UNVERIFIED_STOP_REASONS:
                     return False
     return True
