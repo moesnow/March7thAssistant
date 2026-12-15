@@ -231,3 +231,43 @@ def test_incomplete_export_and_account_isolation(tmp_path, monkeypatch):
     rep_shared = planner.sync_all_box_build_plan(cfg_shared, report_path=tmp_path / "plan.10001.json")
     assert rep_shared is not None
     cfg_shared.set_value.assert_not_called()
+
+
+def test_box_build_meta_remote_update_and_stale_invalidation(tmp_path):
+    cache_file = tmp_path / "box_build_meta.json"
+    bundled = json.loads(planner.BUNDLED_BUILD_META_PATH.read_text(encoding="utf-8"))
+    remote = dict(bundled)
+    remote["updated_at"] = "2099-01-01"
+    remote["character_calyx_map"] = dict(bundled["character_calyx_map"], **{"测试新角色": "鳞渊境"})
+
+    cfg = Mock()
+    cfg.bound_account = None
+    cfg.get_value.side_effect = lambda k, d=None: {
+        "build_target_all_box_meta_url": "https://example.invalid/box_build_meta.json",
+        "build_target_all_box_meta_refresh_days": 7,
+    }.get(k, d)
+    loaded = planner.load_box_build_meta(cfg, cache_path=cache_file, fetcher=lambda url: remote)
+    assert loaded["character_calyx_map"]["测试新角色"] == "鳞渊境"
+
+    # 标记角色面板缓存待刷新后，下一次 load_exported_payload 会触发自动重新导出
+    export_file = tmp_path / "characters.json"
+    export_file.write_text(
+        json.dumps({"exported_at": datetime.now(timezone.utc).isoformat(), "complete": True, "characters": [_char("流萤", "毁灭", 60, 60, [{"type": "战技", "level": 6}])]}),
+        encoding="utf-8",
+    )
+    assert planner.mark_exported_characters_stale(cfg, export_path=export_file) is True
+    exported = {"called": False}
+
+    def _reexport():
+        exported["called"] = True
+        export_file.write_text(
+            json.dumps({"exported_at": datetime.now(timezone.utc).isoformat(), "complete": True, "characters": [_char("流萤", "毁灭", 70, 70, [{"type": "战技", "level": 6}])]}),
+            encoding="utf-8",
+        )
+
+    cfg_re = Mock()
+    cfg_re.bound_account = None
+    cfg_re.get_value.side_effect = lambda k, d=None: {"challenge_auto_team_auto_export_enable": True, "challenge_auto_team_refresh_days": 7}.get(k, d)
+    chars = planner.load_exported_characters(cfg_re, export_path=export_file, exporter=_reexport)
+    assert exported["called"] is True
+    assert chars[0]["level"] == 70

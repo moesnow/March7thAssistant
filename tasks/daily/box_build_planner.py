@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import urllib.request
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -114,7 +115,11 @@ def load_exported_payload(
             log.warning(f"读取角色面板缓存失败：{error}")
             data = None
 
-    needs_export = data is None or _is_iso_stale(data.get("exported_at"), refresh_days)
+    needs_export = (
+        data is None
+        or data.get("needs_refresh") is True
+        or _is_iso_stale(data.get("exported_at"), refresh_days)
+    )
     if needs_export and auto_export:
         log.info("全角色培养：角色面板数据缺失、未完成或已过期，开始自动导出角色 Box")
         try:
@@ -153,7 +158,112 @@ def load_exported_characters(
     return list(payload["characters"])
 
 
+def mark_exported_characters_stale(
+    cfg,
+    *,
+    export_path: str | Path | None = None,
+) -> bool:
+    """在角色升级/行迹/装配实际产生进度后，将本地角色面板缓存标记为待刷新，避免下次沿用过期进度。"""
+    uid = _current_account_uid(cfg)
+    if export_path is not None:
+        target = Path(export_path)
+    else:
+        base = Path(paths.characters_path())
+        target = base.parent / f"characters.{uid}.json" if uid is not None else base
+    if not target.is_file():
+        return False
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        data["needs_refresh"] = True
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+        log.info("角色实际培养产生进度，已标记角色面板缓存为待刷新，下次将自动重新采集并重算缺口")
+        return True
+    except (OSError, json.JSONDecodeError) as error:
+        log.warning(f"标记角色面板缓存待刷新失败：{error}")
+        return False
+
+
 INSTANCE_NAMES_PATH = Path("assets/config/instance_names.json")
+BUNDLED_BUILD_META_PATH = Path("assets/config/box_build_meta.json")
+
+
+def _validate_box_build_meta(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    version = data.get("schema_version")
+    if not isinstance(version, int) or isinstance(version, bool) or version != 1:
+        return False
+    for list_key in ("four_star_names", "legacy_characters"):
+        val = data.get(list_key)
+        if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+            return False
+    for dict_key in ("legacy_calyx_by_path", "character_calyx_map"):
+        val = data.get(dict_key)
+        if not isinstance(val, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in val.items()):
+            return False
+    return True
+
+
+def load_box_build_meta(
+    cfg=None,
+    *,
+    bundled_path: Path | str = BUNDLED_BUILD_META_PATH,
+    cache_path: Path | str | None = None,
+    fetcher=None,
+) -> dict[str, Any]:
+    """加载角色培养材料映射元数据；配置远程 URL 时按来源绑定缓存热更新，校验失败或离线安全回退内置数据。"""
+    bundled = Path(bundled_path)
+    cache = Path(cache_path) if cache_path is not None else (Path(paths.characters_path()).parent / "box_build_meta.json")
+
+    meta_url = ""
+    refresh_days = 7
+    if cfg is not None:
+        get_val = getattr(cfg, "get_value", None)
+        if callable(get_val):
+            meta_url = str(get_val("build_target_all_box_meta_url", "") or "").strip()
+            refresh_days = int(get_val("build_target_all_box_meta_refresh_days", 7) or 0)
+
+    if not meta_url:
+        return json.loads(bundled.read_text(encoding="utf-8"))
+
+    cached_data = None
+    if cache.is_file():
+        try:
+            loaded = json.loads(cache.read_text(encoding="utf-8"))
+            if _validate_box_build_meta(loaded) and loaded.get("_source_url") == meta_url:
+                cached_data = loaded
+        except (OSError, json.JSONDecodeError) as error:
+            log.warning(f"读取本地培养元数据缓存失败：{error}")
+
+    cache_ts = cached_data.get("_fetched_at") if cached_data else None
+    if cached_data is None or _is_iso_stale(cache_ts, refresh_days):
+        try:
+            if fetcher is not None:
+                remote = fetcher(meta_url)
+            else:
+                with urllib.request.urlopen(meta_url, timeout=8) as resp:
+                    remote = json.loads(resp.read().decode("utf-8"))
+            if _validate_box_build_meta(remote):
+                remote = dict(remote)
+                remote["_fetched_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                remote["_source_url"] = meta_url
+                os.makedirs(cache.parent, exist_ok=True)
+                tmp = cache.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(remote, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, cache)
+                log.info(f"已自动更新全角色培养元数据（updated_at={remote.get('updated_at')}）")
+                return remote
+            log.warning("远程培养元数据格式校验未通过，保留上次可用数据")
+        except Exception as error:
+            log.warning(f"自动更新培养元数据失败，安全回退本地数据：{error}")
+
+    if cached_data is not None:
+        return cached_data
+    return json.loads(bundled.read_text(encoding="utf-8"))
 
 # 5★ 角色升级分段经验需求（按区间线性插值）
 LEVEL_SEGMENTS: list[tuple[int, int, int]] = [
@@ -303,11 +413,12 @@ CHARACTER_CALYX_MAP: dict[str, str] = {
 # 周本（历战余响）仅统计缺口数量供参考，不自动写入 power_plan（避免无材料 ID 映射时错配副本或耗尽周奖励后练习误扣计划）
 
 
-def _is_four_star(char: dict[str, Any]) -> bool:
+def _is_four_star(char: dict[str, Any], four_star_names: set[str] | None = None) -> bool:
     rarity = char.get("rarity")
     if isinstance(rarity, int) and not isinstance(rarity, bool):
         return rarity == 4
-    return _normalize_name(str(char.get("name") or "")) in FOUR_STAR_NAMES
+    names = four_star_names if four_star_names is not None else FOUR_STAR_NAMES
+    return _normalize_name(str(char.get("name") or "")) in names
 
 
 def _normalize_name(name: str) -> str:
@@ -443,6 +554,8 @@ def _pick_calyx_for_character(
     char_name: str,
     path: str,
     path_to_calyxes: dict[str, list[str]],
+    *,
+    meta: dict[str, Any] | None = None,
 ) -> str | None:
     calyxes = path_to_calyxes.get(path) or []
     if not calyxes:
@@ -451,11 +564,14 @@ def _pick_calyx_for_character(
     if len(calyxes) == 1:
         return calyxes[0]
     norm = _normalize_name(char_name)
-    explicit = CHARACTER_CALYX_MAP.get(norm)
+    calyx_map = (meta.get("character_calyx_map") if isinstance(meta, dict) else None) or CHARACTER_CALYX_MAP
+    explicit = calyx_map.get(norm)
     if explicit and explicit in calyxes:
         return explicit
-    if norm in LEGACY_CHARACTERS:
-        legacy = LEGACY_CALYX_BY_PATH.get(path)
+    legacy_chars = set(meta["legacy_characters"]) if isinstance(meta, dict) and "legacy_characters" in meta else LEGACY_CHARACTERS
+    legacy_by_path = (meta.get("legacy_calyx_by_path") if isinstance(meta, dict) else None) or LEGACY_CALYX_BY_PATH
+    if norm in legacy_chars:
+        legacy = legacy_by_path.get(path)
         if legacy and legacy in calyxes:
             return legacy
     # 存在多个同名途花萼且未在显式映射中确认时，返回 None 避免刷错副本
@@ -470,8 +586,11 @@ def calculate_box_build_plan(
     target_main_level: int = 10,
     include_bonus_traces: bool = True,
     instance_names_path: Path | str = INSTANCE_NAMES_PATH,
+    meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """统计全 Box 所有未满级/未满技能角色的材料缺口并生成优先级体力刷取计划。"""
+    active_meta = meta if meta is not None else load_box_build_meta()
+    four_star_names = set(active_meta.get("four_star_names") or FOUR_STAR_NAMES)
     char_to_shadow, path_to_calyxes = load_instance_mappings(instance_names_path)
 
     per_character: list[dict[str, Any]] = []
@@ -493,7 +612,7 @@ def calculate_box_build_plan(
         norm_name = _normalize_name(name)
         path = str(char.get("path") or "").strip()
         is_tb = bool(char.get("is_trailblazer"))
-        four_star = _is_four_star(char)
+        four_star = _is_four_star(char, four_star_names)
         raw_level = char.get("level")
         raw_max_level = char.get("max_level")
         if not isinstance(raw_level, int) or isinstance(raw_level, bool):
@@ -523,7 +642,7 @@ def calculate_box_build_plan(
             continue
 
         shadow_instance = None if is_tb else char_to_shadow.get(norm_name)
-        calyx_instance = _pick_calyx_for_character(name, path, path_to_calyxes)
+        calyx_instance = _pick_calyx_for_character(name, path, path_to_calyxes, meta=active_meta)
 
         if shadow_need > 0 and shadow_instance:
             shadow_drops_by_instance[shadow_instance] += shadow_need
@@ -680,12 +799,14 @@ def sync_all_box_build_plan(
         except (OSError, json.JSONDecodeError):
             prev_applied_snapshot = None
 
+    active_meta = load_box_build_meta(cfg)
     report = calculate_box_build_plan(
         characters,
         target_level=target_level,
         target_basic_level=target_basic,
         target_main_level=target_main,
         include_bonus_traces=include_bonus,
+        meta=active_meta,
     )
     report["source_snapshot"] = source_snapshot
     report["applied_power_plan_snapshot"] = prev_applied_snapshot

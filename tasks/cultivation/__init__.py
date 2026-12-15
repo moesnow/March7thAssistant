@@ -13,15 +13,162 @@ from typing import Any
 
 from module.config import cfg
 from module.logger import log
+from module.screen import screen
 from tasks.base.task_steps import FATAL_GAME_ERRORS
-from tasks.daily.box_build_planner import load_exported_characters, sync_all_box_build_plan
-from .character_level import run_character_leveling
-from .character_traces import run_character_traces
+from tasks.character_export.reader import CharacterReader
+from tasks.daily.box_build_planner import (
+    load_exported_characters,
+    mark_exported_characters_stale,
+    sync_all_box_build_plan,
+)
+from .character_level import (
+    _character_identity,
+    iter_matching_characters,
+    run_character_leveling,
+    upgrade_selected_character_level,
+)
+from .character_traces import (
+    _needs_trace_upgrade,
+    run_character_traces,
+    upgrade_selected_character_traces,
+)
 from .relic_enhance import run_relic_enhancement
-from .relic_equip import run_relic_smart_equip
+from .relic_equip import (
+    _needs_relic_equip,
+    run_relic_smart_equip,
+    smart_equip_selected_character,
+)
 
 
 VALID_STEPS = ("plan", "level", "traces", "relic", "equip")
+
+
+def _run_unified_character_pass(
+    characters: list[dict[str, Any]],
+    *,
+    run_level: bool,
+    run_traces: bool,
+    run_equip: bool,
+    target_level: int,
+    target_basic: int,
+    target_main: int,
+    max_characters: int,
+    reader: CharacterReader | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """合并升级/行迹/智能装配为单趟角色界面遍历，每名候选角色只定位一次即依次完成多项培养，显著加速。"""
+    cap = max(1, int(max_characters))
+    level_cands = (
+        sorted(
+            [c for c in characters if int(c.get("level") or 0) < target_level],
+            key=lambda c: (-int(c.get("level") or 0), str(c.get("name") or "")),
+        )[:cap]
+        if run_level else []
+    )
+    trace_cands = (
+        sorted(
+            [c for c in characters if _needs_trace_upgrade(c, target_basic=target_basic, target_main=target_main)],
+            key=lambda c: (-int(c.get("level") or 0), str(c.get("name") or "")),
+        )[:cap]
+        if run_traces else []
+    )
+    equip_cands = (
+        sorted(
+            [c for c in characters if _needs_relic_equip(c)],
+            key=lambda c: (-int(c.get("level") or 0), str(c.get("name") or "")),
+        )[:cap]
+        if run_equip else []
+    )
+
+    level_by_ident = {_character_identity(c): c for c in level_cands}
+    trace_by_ident = {_character_identity(c): c for c in trace_cands}
+    equip_by_ident = {_character_identity(c): c for c in equip_cands}
+
+    merged_by_ident: dict[tuple[str | None, str], dict[str, Any]] = {}
+    for group in (level_cands, trace_cands, equip_cands):
+        for c in group:
+            merged_by_ident.setdefault(_character_identity(c), c)
+
+    out: dict[str, list[dict[str, Any]]] = {}
+    if run_level:
+        out["level"] = []
+    if run_traces:
+        out["traces"] = []
+    if run_equip:
+        out["equip"] = []
+
+    if not merged_by_ident:
+        log.info("所有角色均已满足等级、行迹与遗器目标，无需进入角色页培养")
+        return out
+
+    log.hr("角色统一培养（单趟合并：升级 → 行迹 → 智能装配）", 2)
+    own_reader = reader is None
+    active_reader = reader or CharacterReader()
+    found_idents: set[tuple[str | None, str]] = set()
+    try:
+        screen.change_to("menu")
+        screen.change_to("character")
+        for name, summary in iter_matching_characters(active_reader, list(merged_by_ident.values())):
+            ident = _character_identity(summary)
+            found_idents.add(ident)
+            if ident in level_by_ident:
+                c = level_by_ident[ident]
+                log.info(f"[合并培养] 升级/晋阶：{name}（当前 {c.get('level')} 级 -> 目标 {target_level} 级）")
+                outcome = upgrade_selected_character_level(target_level=target_level)
+                outcome["name"] = name
+                outcome["found"] = True
+                out["level"].append(outcome)
+            if ident in trace_by_ident:
+                c = trace_by_ident[ident]
+                log.info(f"[合并培养] 行迹加点：{name}")
+                active_reader.open_traces()
+                outcome = upgrade_selected_character_traces(
+                    target_basic=target_basic,
+                    target_main=target_main,
+                    char_skills=c.get("skills"),
+                )
+                outcome["name"] = name
+                outcome["found"] = True
+                out["traces"].append(outcome)
+            if ident in equip_by_ident:
+                log.info(f"[合并培养] 官方智能装配：{name}")
+                active_reader.open_tab("relics")
+                outcome = smart_equip_selected_character()
+                outcome["name"] = name
+                outcome["found"] = True
+                out["equip"].append(outcome)
+                active_reader.open_tab("detail")
+        for ident, c in level_by_ident.items():
+            if ident not in found_idents:
+                out["level"].append({"name": str(c.get("name") or ""), "found": False})
+        for ident, c in trace_by_ident.items():
+            if ident not in found_idents:
+                out["traces"].append({"name": str(c.get("name") or ""), "found": False})
+        for ident, c in equip_by_ident.items():
+            if ident not in found_idents:
+                out["equip"].append({"name": str(c.get("name") or ""), "found": False})
+    finally:
+        if own_reader:
+            active_reader.close()
+        try:
+            screen.change_to("main")
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as err:
+            log.debug(f"统一角色培养结束后返回主界面失败：{err}")
+    return out
+
+
+def _made_character_progress(summary: dict[str, Any]) -> bool:
+    for item in summary.get("level") or []:
+        if isinstance(item, dict) and (int(item.get("upgrades") or 0) > 0 or int(item.get("ascensions") or 0) > 0):
+            return True
+    for item in summary.get("traces") or []:
+        if isinstance(item, dict) and int(item.get("upgraded") or 0) > 0:
+            return True
+    for item in summary.get("equip") or []:
+        if isinstance(item, dict) and item.get("equipped") is True:
+            return True
+    return False
 
 
 class Cultivation:
@@ -63,35 +210,54 @@ class Cultivation:
         target_basic = int(cfg.get_value("build_target_all_box_basic_level", 6) or 6)
         target_main = int(cfg.get_value("build_target_all_box_skill_level", 10) or 10)
 
-        if run_level and characters:
-            summary["level"] = Cultivation._run_isolated(
-                "level",
-                lambda: run_character_leveling(
+        if characters and only is None and sum(bool(x) for x in (run_level, run_traces, run_equip)) >= 2:
+            unified = Cultivation._run_isolated(
+                "character_unified",
+                lambda: _run_unified_character_pass(
                     characters,
+                    run_level=run_level,
+                    run_traces=run_traces,
+                    run_equip=run_equip,
                     target_level=target_level,
-                    max_characters=max_chars,
-                ),
-            )
-
-        if run_traces and characters:
-            summary["traces"] = Cultivation._run_isolated(
-                "traces",
-                lambda: run_character_traces(
-                    characters,
                     target_basic=target_basic,
                     target_main=target_main,
                     max_characters=max_chars,
                 ),
             )
+            if isinstance(unified, dict) and "error" in unified:
+                summary["character_unified"] = unified
+            elif isinstance(unified, dict):
+                summary.update(unified)
+        else:
+            if run_level and characters:
+                summary["level"] = Cultivation._run_isolated(
+                    "level",
+                    lambda: run_character_leveling(
+                        characters,
+                        target_level=target_level,
+                        max_characters=max_chars,
+                    ),
+                )
 
-        if run_equip and characters:
-            summary["equip"] = Cultivation._run_isolated(
-                "equip",
-                lambda: run_relic_smart_equip(
-                    characters,
-                    max_characters=max_chars,
-                ),
-            )
+            if run_traces and characters:
+                summary["traces"] = Cultivation._run_isolated(
+                    "traces",
+                    lambda: run_character_traces(
+                        characters,
+                        target_basic=target_basic,
+                        target_main=target_main,
+                        max_characters=max_chars,
+                    ),
+                )
+
+            if run_equip and characters:
+                summary["equip"] = Cultivation._run_isolated(
+                    "equip",
+                    lambda: run_relic_smart_equip(
+                        characters,
+                        max_characters=max_chars,
+                    ),
+                )
 
         if run_relic:
             summary["relic"] = Cultivation._run_isolated(
@@ -103,6 +269,10 @@ class Cultivation:
                     discard_on_bad_roll=bool(cfg.get_value("cultivate_relic_discard_on_bad_roll", False)),
                 ),
             )
+
+        # 若角色升级/行迹/装配实际产生了进度，立即标记角色面板缓存待刷新，避免后续继续使用旧进度
+        if _made_character_progress(summary):
+            mark_exported_characters_stale(cfg)
 
         return summary
 
