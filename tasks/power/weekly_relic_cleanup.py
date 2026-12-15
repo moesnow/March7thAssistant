@@ -34,6 +34,7 @@ class WeeklyRelicCleanup:
         "remains": "遗器残骸",
         "exp": "遗失晶块",
     }
+    LOW_STAR_MATERIAL_LABELS = ("遗失碎金", "遗失微尘", "遗失光尘")
 
     @staticmethod
     def _cfg_choice(key, default, valid):
@@ -78,16 +79,20 @@ class WeeklyRelicCleanup:
             raise RuntimeError("无法确认弃置保护已开启")
 
     @staticmethod
-    def _select_five_star_material():
+    def _select_five_star_material(has_five_star=False):
         cls = WeeklyRelicCleanup
         material = cls._cfg_choice("relic_salvage_five_star_material", "remains", cls.SALVAGE_MATERIAL_LABELS)
         if material == "remains":
             return
         target_label = cls.SALVAGE_MATERIAL_LABELS[material]
         material_crop = _crop(830, 860, 1440, 955)
-        # 仅在底部确实存在五星分解产物切换区域时切换，避免本批仅有低星遗器时误报失败
-        if cls._visible("遗器残骸", material_crop, retries=1) or cls._visible(target_label, material_crop, retries=1):
-            cls._click(target_label, material_crop)
+        if has_five_star or cls._visible("遗器残骸", material_crop, retries=3) or cls._visible(target_label, material_crop, retries=3):
+            cls._click(target_label, material_crop, retries=5)
+            return
+        if any(cls._visible(label, material_crop, retries=2) for label in cls.LOW_STAR_MATERIAL_LABELS):
+            log.info("当前批次确认仅含低星遗器，无需切换五星分解产物")
+            return
+        raise RuntimeError(f"无法确认五星分解产物选项（目标：{target_label}），停止分解")
 
     @staticmethod
     def _mark_smart_discard():
@@ -134,7 +139,7 @@ class WeeklyRelicCleanup:
         return count
 
     @staticmethod
-    def _select_for_salvage(include_discarded):
+    def _select_for_salvage(include_discarded, *, marked_count=0):
         cls = WeeklyRelicCleanup
         if not cls._visible("遗器分解", cls.BREAK_SCREEN, retries=5):
             raise RuntimeError("无法确认遗器分解页")
@@ -151,7 +156,7 @@ class WeeklyRelicCleanup:
         if count == 0:
             return 0
         if include_discarded:
-            cls._select_five_star_material()
+            cls._select_five_star_material(has_five_star=marked_count > 0)
         return count
 
     @staticmethod
@@ -174,7 +179,7 @@ class WeeklyRelicCleanup:
                 if WeeklyRelicCleanup._count(_crop(610, 875, 830, 930)) != 0:
                     raise RuntimeError("分解页已有其他选中的遗器，停止清理")
                 marked_count = WeeklyRelicCleanup._mark_smart_discard() if smart_discard else 0
-                count = WeeklyRelicCleanup._select_for_salvage(smart_discard)
+                count = WeeklyRelicCleanup._select_for_salvage(smart_discard, marked_count=marked_count)
                 if count < marked_count:
                     raise RuntimeError(
                         f"快速选择后已选数量少于智能弃置数量：{count} < {marked_count}，停止清理"

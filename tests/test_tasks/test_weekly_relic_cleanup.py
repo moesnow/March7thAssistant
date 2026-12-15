@@ -153,7 +153,7 @@ def test_weekly_cleanup_without_smart_discard_selects_only_four_star():
         assert cleanup.run() is True
 
     mark.assert_not_called()
-    select.assert_called_once_with(False)
+    select.assert_called_once_with(False, marked_count=0)
     relicset.start_break_down_relicset.assert_not_called()
 
     with patch.object(cleanup, "_click") as click, patch.object(
@@ -240,7 +240,7 @@ def test_cleanup_only_decomposes_when_selected_and_returns_to_main():
         assert cleanup.run() is True
     assert [call.args[0] for call in screen.change_to.call_args_list] == ["bag_relicset", "main"]
     auto.press_key.assert_called_once_with("esc")
-    select.assert_called_once_with(True)
+    select.assert_called_once_with(True, marked_count=1)
     relicset.start_break_down_relicset.assert_called_once_with(use_ocr=True)
 
 
@@ -348,6 +348,39 @@ def test_quick_select_zero_count_skips_five_star_material_selection():
 
     assert [call.args[0] for call in click.call_args_list] == [
         "快速选择", "全选已弃置", "4星及以下", "确认"
+    ]
+
+
+def test_five_star_material_raises_when_unreadable_and_skips_only_when_low_star_confirmed():
+    module, _, _, _ = _load_cleanup()
+    cleanup = module.WeeklyRelicCleanup
+    module.cfg.get_value.side_effect = (
+        lambda key, default=None: "exp" if key == "relic_salvage_five_star_material" else default
+    )
+
+    # 1) Unreadable bottom material area -> must raise, never silently salvage to remains
+    with patch.object(cleanup, "_click") as click, patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择"}
+    ), patch.object(cleanup, "_count", return_value=5):
+        with pytest.raises(RuntimeError, match="无法确认五星分解产物选项"):
+            cleanup._select_for_salvage(True, marked_count=0)
+
+    # 2) Confirmed pure low-star batch (shows 遗失碎金, no 遗器残骸/遗失晶块) -> skips safely
+    with patch.object(cleanup, "_click") as click, patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    ), patch.object(cleanup, "_count", return_value=5):
+        assert cleanup._select_for_salvage(True, marked_count=0) == 5
+    assert [call.args[0] for call in click.call_args_list] == [
+        "快速选择", "全选已弃置", "4星及以下", "确认"
+    ]
+
+    # 3) Known 5-star batch (marked_count > 0) -> always requires clicking target material
+    with patch.object(cleanup, "_click") as click, patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择"}
+    ), patch.object(cleanup, "_count", return_value=5):
+        assert cleanup._select_for_salvage(True, marked_count=2) == 5
+    assert [call.args[0] for call in click.call_args_list] == [
+        "快速选择", "全选已弃置", "4星及以下", "确认", "遗失晶块"
     ]
 
 
