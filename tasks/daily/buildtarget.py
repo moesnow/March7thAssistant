@@ -553,21 +553,31 @@ class BuildTarget:
         BuildTarget._target_instances = {}
 
         if cfg.get_value("build_target_all_box_enable", False) or cfg.build_target_scheme == "all_box":
-            from tasks.daily.box_build_planner import sync_all_box_build_plan
+            from module.config.platform import get_control_backend, is_touch_device
+            from tasks.base.task_steps import FATAL_GAME_ERRORS
+            backend = get_control_backend(cfg)
+            if is_touch_device(backend) or get_ui_profile(cfg).name == "touch_720":
+                log.warning("当前触屏后端暂不支持 PC 角色导出与全局培养，已回退至常规培养目标识别")
+            else:
+                from tasks.daily.box_build_planner import sync_all_box_build_plan
 
-            log.hr("开始计算全角色满级满技能培养目标")
-            report = sync_all_box_build_plan(cfg)
-            if report is not None:
-                BuildTarget._build_target_name = "全角色满级满技能"
-                BuildTarget._target_instances = {
-                    inst_type: list(names)
-                    for inst_type, names in report["target_instances"].items()
-                    if names
-                }
-                if not BuildTarget._target_instances:
-                    log.info("全 Box 角色均已达成满级与技能目标，将使用默认副本")
-                return
-            log.warning("全角色培养目标计算失败，回退至游戏内单角色培养目标识别")
+                log.hr("开始计算全角色满级满技能培养目标")
+                try:
+                    report = sync_all_box_build_plan(cfg)
+                    if isinstance(report, dict) and isinstance(report.get("summary"), dict):
+                        BuildTarget._build_target_name = "全角色满级满技能"
+                        # 有限次数的材料目标由 power_plan 队列按次消耗，不再写入无限循环的 _target_instances
+                        BuildTarget._target_instances = {}
+                        if not report.get("power_plan"):
+                            log.info("全 Box 角色均已达成满级与技能目标，或暂无可确认副本的材料缺口，将使用默认副本")
+                        return
+                    log.warning("全角色培养目标计算结果无效，回退至游戏内单角色培养目标识别")
+                except FATAL_GAME_ERRORS:
+                    raise
+                except Exception as err:
+                    log.warning(f"全角色培养目标计算或落盘异常，已清空半成品并回退单角色识别：{err}")
+                BuildTarget._build_target_name = None
+                BuildTarget._target_instances = {}
 
         handler = BuildTarget._get_handler()
 

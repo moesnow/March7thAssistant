@@ -78,3 +78,49 @@ def test_find_unmaxed_trace_nodes_prioritizes_main_skills(monkeypatch):
     # 高上限核心技能（8/10）排在普攻（4/6）之前
     assert nodes[0][1:] == (8, 10)
     assert nodes[1][1:] == (4, 6)
+
+
+def test_basic_skill_with_eidolon_cap_seven_is_not_upgraded_past_six(monkeypatch):
+    auto = Mock()
+    auto.screenshot_pos = (280, 120, 1000, 800)
+    auto.ocr_result = [
+        (((100, 200), (140, 200), (140, 220), (100, 220)), ("6/7", 0.99)),
+    ]
+    monkeypatch.setattr(character_traces, "auto", auto)
+    skills = [{"type": "普攻", "level": 6, "max_level": 7}]
+    assert character_traces._needs_trace_upgrade({"skills": skills}, target_basic=6, target_main=10) is False
+    assert character_traces._find_unmaxed_trace_nodes(target_basic=6, target_main=10, char_skills=skills) == []
+
+
+def test_cultivate_cli_is_in_exclusive_actions_and_reports_failures(monkeypatch):
+    import ast
+    from pathlib import Path
+    import tasks.cultivation as cult_mod
+
+    main_src = Path("main.py").read_text(encoding="utf-8")
+    tree = ast.parse(main_src)
+    found_exclusive = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name) and t.id == "EXCLUSIVE_ACTIONS":
+                    found_exclusive = '"cultivate"' in ast.get_source_segment(main_src, node) or "'cultivate'" in ast.get_source_segment(main_src, node)
+    assert found_exclusive is True
+
+    monkeypatch.setattr(cult_mod.Cultivation, "run", staticmethod(lambda only=None: {"plan": None}))
+    assert cult_mod.run(only="plan") is False
+
+    monkeypatch.setattr(cult_mod.Cultivation, "run", staticmethod(lambda only=None: {"level": {"error": "boom"}}))
+    assert cult_mod.run(only="level") is False
+
+
+def test_character_identity_distinguishes_trailblazer_nickname():
+    tb = {"name": "流萤", "is_trailblazer": True, "path": "同谐"}
+    ff = {"name": "流萤", "is_trailblazer": False, "path": "毁灭"}
+    assert character_level._character_identity(tb) != character_level._character_identity(ff)
+
+
+def test_relic_empty_ocr_returns_none_level():
+    res = relic_enhance.score_relic_substats([])
+    assert res["level"] is None
+    assert res["has_ocr"] is False

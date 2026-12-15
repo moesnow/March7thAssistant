@@ -10,6 +10,7 @@ from module.automation import auto
 from module.config import cfg
 from module.logger import log
 from module.screen import screen
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from tasks.character_export.reader import CharacterReader
 
 
@@ -29,39 +30,69 @@ def _normalize(name: str) -> str:
     return (name or "").strip().replace("•", "·").replace("・", "·").replace(" ", "")
 
 
+def _character_identity(item: dict[str, Any]) -> tuple[str | None, str]:
+    """与 character_export 一致的身份键：开拓者按 (None, 命途) 识别，避免玩家昵称撞名误培养。"""
+    is_tb = bool(item.get("is_trailblazer"))
+    path = _normalize(str(item.get("path") or ""))
+    name = None if is_tb else _normalize(str(item.get("name") or ""))
+    return (name, path)
+
+
 def iter_matching_characters(
     reader: CharacterReader,
-    target_names: list[str],
+    targets: list[Any],
     *,
     max_pages: int = 16,
 ):
-    """单次遍历角色顶栏，遇到目标角色即 yield，避免多次调用时停在末页找不到前页角色。"""
-    remaining = {_normalize(n): n for n in target_names if str(n or "").strip()}
-    if not remaining:
+    """单次遍历角色顶栏，按角色身份（含开拓者标记与命途）或名称匹配并 yield。"""
+    remaining_by_identity: dict[tuple[str | None, str], dict[str, Any]] = {}
+    remaining_by_name: dict[str, str] = {}
+    for entry in targets:
+        if isinstance(entry, dict):
+            ident = _character_identity(entry)
+            if ident[0] is not None or ident[1]:
+                remaining_by_identity[ident] = entry
+        elif str(entry or "").strip():
+            remaining_by_name[_normalize(str(entry))] = str(entry).strip()
+
+    if not remaining_by_identity and not remaining_by_name:
         return
     reader.reset()
     slots = reader.avatar_slots()
     for page in range(max_pages):
-        if not remaining:
+        if not remaining_by_identity and not remaining_by_name:
             break
         for x in slots:
-            if not remaining:
+            if not remaining_by_identity and not remaining_by_name:
                 break
             reader.select_avatar(x, required=False)
             reader.open_tab("detail")
             try:
                 summary = reader.finish_summary(reader.begin_summary())
+            except FATAL_GAME_ERRORS:
+                raise
             except Exception:
                 continue
-            norm = _normalize(summary.get("name", ""))
-            if norm in remaining:
-                matched = remaining.pop(norm)
-                log.info(f"角色定位成功：{matched}（第 {page + 1} 页）")
-                yield matched, summary
-        if not remaining or not reader.next_avatars():
+            ident = _character_identity(summary)
+            if ident in remaining_by_identity:
+                matched_char = remaining_by_identity.pop(ident)
+                label = str(matched_char.get("name") or summary.get("name") or "开拓者")
+                log.info(f"角色身份定位成功：{label}（命途={summary.get('path')}，第 {page + 1} 页）")
+                yield label, summary
+                continue
+            # 仅当调用方传入纯字符串且当前屏幕不是开拓者时才按名称匹配
+            if remaining_by_name and not summary.get("is_trailblazer"):
+                norm = _normalize(summary.get("name", ""))
+                if norm in remaining_by_name:
+                    matched = remaining_by_name.pop(norm)
+                    log.info(f"角色定位成功：{matched}（第 {page + 1} 页）")
+                    yield matched, summary
+        if (not remaining_by_identity and not remaining_by_name) or not reader.next_avatars():
             break
         slots = reader.avatar_slots()[1:]
-    for missing in remaining.values():
+    for missing in remaining_by_identity.values():
+        log.warning(f"未在角色顶栏找到目标角色：{missing.get('name')}（命途={missing.get('path')}）")
+    for missing in remaining_by_name.values():
         log.warning(f"未在角色顶栏找到目标角色：{missing}")
 
 
@@ -93,14 +124,17 @@ def _dismiss_receipt():
 
 
 def upgrade_selected_character_level(target_level: int = 80, *, max_steps: int = 8) -> dict[str, Any]:
-    """对当前已选中的角色执行自动升级与晋阶，直到达到 target_level 或材料不足。"""
+    """对当前已选中的角色执行自动升级与晋阶，仅在确认等级或上限实际提升后计入成功。"""
     upgrades = 0
     ascensions = 0
-    stopped_reason = "reached_target"
+    stopped_reason = "step_limit_reached"
 
     for _ in range(max_steps):
         lv_pair = _read_current_level_pair()
-        if lv_pair and lv_pair[0] >= target_level:
+        if lv_pair is None:
+            stopped_reason = "level_unreadable"
+            break
+        if lv_pair[0] >= target_level:
             stopped_reason = "reached_target"
             break
 
@@ -114,10 +148,14 @@ def upgrade_selected_character_level(target_level: int = 80, *, max_steps: int =
                 time.sleep(0.8)
                 break
             if auto.click_element(("晋阶", "确认"), "text", crop=_crop(1200, 860, 1890, 1040), max_retries=3, include=True):
-                ascensions += 1
-                log.info(f"执行角色晋阶成功（累计 {ascensions} 次）")
                 _dismiss_receipt()
-                continue
+                after_pair = _read_current_level_pair()
+                if after_pair and after_pair[1] > lv_pair[1]:
+                    ascensions += 1
+                    log.info(f"执行角色晋阶成功（上限 {lv_pair[1]} -> {after_pair[1]}，累计 {ascensions} 次）")
+                    continue
+                stopped_reason = "ascend_not_confirmed"
+                break
             stopped_reason = "ascend_button_unavailable"
             auto.press_key("esc")
             time.sleep(0.8)
@@ -129,10 +167,14 @@ def upgrade_selected_character_level(target_level: int = 80, *, max_steps: int =
             if auto.click_element("自动放入", "text", crop=AUTO_ADD_CROP, max_retries=3, include=True):
                 time.sleep(0.8)
                 if auto.click_element("升级", "text", crop=ACTION_BTN_CROP, max_retries=3, include=True):
-                    upgrades += 1
-                    log.info(f"执行角色升级成功（累计 {upgrades} 次）")
                     _dismiss_receipt()
-                    continue
+                    after_pair = _read_current_level_pair()
+                    if after_pair and after_pair[0] > lv_pair[0]:
+                        upgrades += 1
+                        log.info(f"执行角色升级成功（等级 {lv_pair[0]} -> {after_pair[0]}，累计 {upgrades} 次）")
+                        continue
+                    stopped_reason = "upgrade_not_confirmed"
+                    break
             log.info("经验书或信用点不足，停止当前角色升级")
             stopped_reason = "insufficient_materials"
             auto.press_key("esc")
@@ -176,25 +218,27 @@ def run_character_leveling(
     try:
         screen.change_to("menu")
         screen.change_to("character")
-        level_by_name = {str(c.get("name") or "").strip(): c.get("level") for c in candidates if str(c.get("name") or "").strip()}
-        target_names = list(level_by_name.keys())
-        found_names: set[str] = set()
-        for name, _summary in iter_matching_characters(active_reader, target_names):
-            found_names.add(name)
-            log.info(f"开始培养角色等级：{name}（当前 {level_by_name.get(name)} 级 -> 目标 {target_level} 级）")
+        level_by_ident = {_character_identity(c): c.get("level") for c in candidates}
+        found_idents: set[tuple[str | None, str]] = set()
+        for name, summary in iter_matching_characters(active_reader, candidates):
+            ident = _character_identity(summary)
+            found_idents.add(ident)
+            log.info(f"开始培养角色等级：{name}（当前 {level_by_ident.get(ident)} 级 -> 目标 {target_level} 级）")
             outcome = upgrade_selected_character_level(target_level=target_level)
             outcome["name"] = name
             outcome["found"] = True
             results.append(outcome)
             log.info(f"角色 {name} 升级阶段结束：{outcome}")
-        for name in target_names:
-            if name not in found_names:
-                results.append({"name": name, "found": False})
+        for cand in candidates:
+            if _character_identity(cand) not in found_idents:
+                results.append({"name": str(cand.get("name") or ""), "found": False})
     finally:
         if own_reader:
             active_reader.close()
         try:
             screen.change_to("main")
+        except FATAL_GAME_ERRORS:
+            raise
         except Exception as err:
             log.debug(f"角色升级结束后返回主界面失败：{err}")
     return results

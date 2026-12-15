@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from module.logger import log
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from utils import paths
 
 
@@ -30,42 +31,127 @@ def _is_iso_stale(timestamp_text: str | None, refresh_days: int) -> bool:
         return True
 
 
+def _current_account_uid(cfg) -> str | None:
+    bound = getattr(cfg, "bound_account", None)
+    if callable(bound):
+        try:
+            uid = bound()
+            if uid:
+                return str(uid)
+        except Exception:
+            pass
+    return None
+
+
+def _is_multi_account_enabled() -> bool:
+    try:
+        from module.accounts.store import AccountStore
+        index = AccountStore().index()
+        return bool(index.get("enabled") and index.get("accounts"))
+    except Exception:
+        return False
+
+
+def _is_valid_export_payload(data: Any, expected_uid: str | None) -> bool:
+    if not isinstance(data, dict):
+        return False
+    if data.get("complete") is False:
+        return False
+    chars = data.get("characters")
+    if not isinstance(chars, list) or not chars:
+        return False
+    if expected_uid is not None and data.get("account_uid") != expected_uid:
+        return False
+    return True
+
+
+def _tag_export_account(target: Path, uid: str | None) -> dict[str, Any] | None:
+    if not target.is_file():
+        return None
+    data = json.loads(target.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and uid is not None and data.get("account_uid") != uid:
+        data["account_uid"] = uid
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+    return data
+
+
+def load_exported_payload(
+    cfg,
+    *,
+    export_path: str | Path | None = None,
+    exporter=None,
+) -> dict[str, Any] | None:
+    """读取 characters.json（按账号隔离、拒绝 complete=false、透传致命异常）。"""
+    uid = _current_account_uid(cfg)
+    if export_path is not None:
+        target = Path(export_path)
+    else:
+        base = Path(paths.characters_path())
+        if uid is not None:
+            target = base.parent / f"characters.{uid}.json"
+        elif _is_multi_account_enabled():
+            log.warning("全角色培养：多账号模式下未能确认当前绑定账号 UID，不复用共享角色缓存")
+            return None
+        else:
+            target = base
+
+    get_val = getattr(cfg, "get_value", None)
+    auto_export = bool(get_val("challenge_auto_team_auto_export_enable", True) if callable(get_val) else True)
+    refresh_days = int((get_val("challenge_auto_team_refresh_days", 7) if callable(get_val) else 7) or 0)
+
+    previous_valid: dict[str, Any] | None = None
+    data = None
+    if target.is_file():
+        try:
+            loaded = json.loads(target.read_text(encoding="utf-8"))
+            if _is_valid_export_payload(loaded, uid):
+                data = loaded
+                previous_valid = loaded
+            elif isinstance(loaded, dict) and loaded.get("complete") is False:
+                log.warning("全角色培养：本地角色面板为未完成导出（complete=false），不用于驱动刷取或培养")
+        except (OSError, json.JSONDecodeError) as error:
+            log.warning(f"读取角色面板缓存失败：{error}")
+            data = None
+
+    needs_export = data is None or _is_iso_stale(data.get("exported_at"), refresh_days)
+    if needs_export and auto_export:
+        log.info("全角色培养：角色面板数据缺失、未完成或已过期，开始自动导出角色 Box")
+        try:
+            if exporter is not None:
+                exporter()
+            else:
+                from tasks.character_export import CharacterExport
+                partial = target.with_name(target.stem + ".partial.json")
+                CharacterExport(output=str(target), partial=str(partial)).run()
+            fresh = _tag_export_account(target, uid)
+            if _is_valid_export_payload(fresh, uid):
+                data = fresh
+            else:
+                log.warning("全角色培养：本次角色面板导出不完整或归属校验失败，回退至同账号上次完整缓存")
+                data = previous_valid
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as error:
+            log.warning(f"自动导出角色面板失败，将尝试使用同账号上次完整缓存：{error}")
+            data = previous_valid
+
+    if not _is_valid_export_payload(data, uid):
+        return None
+    return data
+
+
 def load_exported_characters(
     cfg,
     *,
     export_path: str | Path | None = None,
     exporter=None,
 ) -> list[dict[str, Any]]:
-    """读取 characters.json；若缺失或已过期且允许自动导出，则先触发角色面板导出。"""
-    target = Path(export_path or paths.characters_path())
-    auto_export = bool(cfg.get_value("challenge_auto_team_auto_export_enable", True))
-    refresh_days = int(cfg.get_value("challenge_auto_team_refresh_days", 7) or 0)
-
-    data = None
-    if target.is_file():
-        try:
-            data = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            log.warning(f"读取角色面板缓存失败：{error}")
-            data = None
-
-    needs_export = data is None or not data.get("characters") or _is_iso_stale(data.get("exported_at"), refresh_days)
-    if needs_export and auto_export:
-        log.info("全角色培养：角色面板数据缺失或已过期，开始自动导出角色 Box")
-        run_export = exporter
-        if run_export is None:
-            from tasks import character_export
-            run_export = character_export.run
-        try:
-            run_export()
-            if target.is_file():
-                data = json.loads(target.read_text(encoding="utf-8"))
-        except Exception as error:
-            log.warning(f"自动导出角色面板失败，将尝试使用现有缓存：{error}")
-
-    if not data or not data.get("characters"):
+    payload = load_exported_payload(cfg, export_path=export_path, exporter=exporter)
+    if not payload:
         return []
-    return list(data["characters"])
+    return list(payload["characters"])
 
 
 INSTANCE_NAMES_PATH = Path("assets/config/instance_names.json")
@@ -81,7 +167,7 @@ LEVEL_SEGMENTS: list[tuple[int, int, int]] = [
     (70, 80, 2_932_010),
 ]
 
-# 各突破上限节点对应的凝滞虚影掉落数量与突破信用点（按 5★ 标准保守估算，避免少刷）
+# 各突破上限节点对应的凝滞虚影掉落数量与突破信用点（按稀有度区分 5★ / 4★）
 ASCENSION_PHASES: list[tuple[int, int, int]] = [
     # (突破前等级上限, 凝滞虚影掉落数, 信用点)
     (20, 0, 4_000),
@@ -90,6 +176,15 @@ ASCENSION_PHASES: list[tuple[int, int, int]] = [
     (50, 7, 40_000),
     (60, 20, 80_000),
     (70, 35, 160_000),
+]
+
+ASCENSION_PHASES_4STAR: list[tuple[int, int, int]] = [
+    (20, 0, 3_200),
+    (30, 0, 6_400),
+    (40, 2, 12_800),
+    (50, 5, 32_000),
+    (60, 15, 64_000),
+    (70, 28, 128_000),
 ]
 
 # 普攻 / 忆灵技（最高 6 级）每升一级所需：绿色等价行迹材料数、周本材料数、信用点
@@ -101,7 +196,16 @@ BASIC_SKILL_COSTS: dict[int, tuple[int, int, int]] = {
     6: (72, 0, 160_000),
 }
 
+BASIC_SKILL_COSTS_4STAR: dict[int, tuple[int, int, int]] = {
+    2: (2, 0, 4_000),
+    3: (6, 0, 8_000),
+    4: (12, 0, 16_000),
+    5: (21, 0, 36_000),
+    6: (54, 0, 128_000),
+}
+
 # 战技 / 终结技 / 天赋 / 欢愉技（最高 10 级）每升一级所需：绿色等价行迹材料数、周本材料数、信用点
+# 游戏实际周本消耗：升 8/9/10 级各需 1 个周本材料（共 3 个）
 MAIN_SKILL_COSTS: dict[int, tuple[int, int, int]] = {
     2: (3, 0, 2_500),
     3: (3, 0, 5_000),
@@ -109,9 +213,27 @@ MAIN_SKILL_COSTS: dict[int, tuple[int, int, int]] = {
     5: (15, 0, 20_000),
     6: (21, 0, 30_000),
     7: (27, 0, 45_000),
-    8: (45, 0, 80_000),
+    8: (45, 1, 80_000),
     9: (72, 1, 160_000),
-    10: (126, 2, 300_000),
+    10: (126, 1, 300_000),
+}
+
+MAIN_SKILL_COSTS_4STAR: dict[int, tuple[int, int, int]] = {
+    2: (2, 0, 2_000),
+    3: (2, 0, 4_000),
+    4: (6, 0, 8_000),
+    5: (12, 0, 16_000),
+    6: (15, 0, 24_000),
+    7: (21, 0, 36_000),
+    8: (36, 1, 64_000),
+    9: (54, 1, 128_000),
+    10: (96, 1, 240_000),
+}
+
+FOUR_STAR_NAMES = {
+    "阿兰", "艾丝妲", "丹恒", "加拉赫", "桂乃芬", "寒鸦", "黑塔", "虎克",
+    "卢卡", "玲可", "三月七", "米沙", "貊泽", "娜塔莎", "佩拉", "青雀",
+    "桑博", "希露瓦", "素裳", "停云", "雪衣", "驭空",
 }
 
 # 额外能力 + 小行迹属性点满的保守估算（当角色尚未满级且未点满主技能时计入）
@@ -158,6 +280,45 @@ LEGACY_CHARACTERS = {
     "桑博", "素裳", "三月七", "托帕&账账", "停云", "瓦尔特", "希儿", "希露瓦",
     "雪衣", "驭空", "银狼", "彦卿", "银枝", "真理医生",
 }
+
+
+# 显式确认的 2.x/3.x 角色 -> 拟造花萼（赤）映射；多花萼命途下未确认的角色绝不按命途瞎猜
+CHARACTER_CALYX_MAP: dict[str, str] = {
+    # 毁灭（鳞渊境）
+    "流萤": "鳞渊境", "米沙": "鳞渊境", "云璃": "鳞渊境", "万敌": "鳞渊境", "白厄": "鳞渊境", "Saber": "鳞渊境",
+    # 虚无（丹鼎司）
+    "黑天鹅": "丹鼎司", "黄泉": "丹鼎司", "椒丘": "丹鼎司", "忘归人": "丹鼎司", "赛飞儿": "丹鼎司", "海瑟音": "丹鼎司",
+    # 同谐（「白日梦」酒店-梦境）
+    "花火": "「白日梦」酒店-梦境", "知更鸟": "「白日梦」酒店-梦境", "星期日": "「白日梦」酒店-梦境", "缇宝": "「白日梦」酒店-梦境",
+    # 存护（克劳克影视乐园）
+    "砂金": "克劳克影视乐园", "丹恒·腾荒": "克劳克影视乐园",
+    # 丰饶（绥园）
+    "加拉赫": "绥园", "灵砂": "绥园",
+    # 巡猎（苏乐达™热砂海选会场）
+    "波提欧": "苏乐达™热砂海选会场", "飞霄": "苏乐达™热砂海选会场", "貊泽": "苏乐达™热砂海选会场", "Archer": "苏乐达™热砂海选会场",
+    # 智识（匹诺康尼大剧院）
+    "翡翠": "匹诺康尼大剧院", "乱破": "匹诺康尼大剧院", "大黑塔": "匹诺康尼大剧院", "那刻夏": "匹诺康尼大剧院",
+}
+
+# 显式确认的角色 -> 历战余响副本映射；未确认则仅统计数量不自动安排刷取
+CHARACTER_ECHO_MAP: dict[str, str] = {
+    "流萤": "尘梦的赞礼", "波提欧": "尘梦的赞礼", "知更鸟": "尘梦的赞礼", "翡翠": "尘梦的赞礼",
+    "云璃": "尘梦的赞礼", "椒丘": "尘梦的赞礼", "飞霄": "心兽的战场", "灵砂": "心兽的战场",
+    "貊泽": "心兽的战场", "乱破": "心兽的战场", "星期日": "心兽的战场", "忘归人": "心兽的战场",
+    "大黑塔": "心兽的战场", "阿格莱雅": "心兽的战场", "缇宝": "心兽的战场", "万敌": "心兽的战场",
+    "遐蝶": "心兽的战场", "那刻夏": "心兽的战场", "风堇": "晨昏的回眸", "赛飞儿": "晨昏的回眸",
+    "白厄": "晨昏的回眸", "海瑟音": "晨昏的回眸", "长夜月": "晨昏的回眸", "丹恒·腾荒": "晨昏的回眸",
+    "昔涟": "晨昏的回眸",
+    "黄泉": "蛀星的旧魇", "砂金": "蛀星的旧魇", "黑天鹅": "蛀星的旧魇", "花火": "蛀星的旧魇",
+    "加拉赫": "蛀星的旧魇", "米沙": "蛀星的旧魇", "阮·梅": "蛀星的旧魇", "真理医生": "蛀星的旧魇",
+}
+
+
+def _is_four_star(char: dict[str, Any]) -> bool:
+    rarity = char.get("rarity")
+    if isinstance(rarity, int) and not isinstance(rarity, bool):
+        return rarity == 4
+    return _normalize_name(str(char.get("name") or "")) in FOUR_STAR_NAMES
 
 
 def _normalize_name(name: str) -> str:
@@ -224,13 +385,15 @@ def estimate_ascension_cost(
     max_level: int,
     *,
     is_trailblazer: bool = False,
+    is_four_star: bool = False,
     target_level: int = 80,
 ) -> tuple[int, int]:
-    """计算从当前突破上限到 target_level 所需凝滞虚影掉落数与突破信用点。"""
+    """计算从当前突破上限到 target_level 所需凝滞虚影掉落数与突破信用点（按 4★/5★ 区分）。"""
     cur_max = int(max_level or 20)
+    phases = ASCENSION_PHASES_4STAR if is_four_star else ASCENSION_PHASES
     drops = 0
     credits = 0
-    for cap, shadow_need, credit_need in ASCENSION_PHASES:
+    for cap, shadow_need, credit_need in phases:
         if cur_max <= cap < target_level:
             if not is_trailblazer:
                 drops += shadow_need
@@ -244,52 +407,45 @@ def estimate_skills_cost(
     target_basic_level: int = 6,
     target_main_level: int = 10,
     include_bonus_traces: bool = True,
+    is_four_star: bool = False,
     level: int = 80,
 ) -> tuple[int, int, int]:
-    """计算技能与行迹点满所需（绿材等价数、周本材料数、信用点）。"""
+    """计算技能与行迹点满所需（绿材等价数、周本材料数、信用点）；缺少技能列表时不凭空按 1 级估算。"""
+    valid_skills = [
+        s for s in (skills or [])
+        if isinstance(s, dict) and str(s.get("type") or "").strip() and isinstance(s.get("level"), int)
+    ]
+    if not valid_skills:
+        return 0, 0, 0
+
+    basic_table = BASIC_SKILL_COSTS_4STAR if is_four_star else BASIC_SKILL_COSTS
+    main_table = MAIN_SKILL_COSTS_4STAR if is_four_star else MAIN_SKILL_COSTS
     green_equiv = 0
     echo_drops = 0
     credits = 0
 
-    seen_types: set[str] = set()
-    for skill in skills or []:
-        if not isinstance(skill, dict):
-            continue
+    for skill in valid_skills:
         skill_type = str(skill.get("type") or "").strip()
-        seen_types.add(skill_type)
-        cur_lv = int(skill.get("level") or 1)
+        cur_lv = int(skill["level"])
         if skill_type in ("普攻", "忆灵技", "忆灵天赋"):
             target = min(SKILL_MAX_LEVEL.get(skill_type, 6), target_basic_level)
-            table = BASIC_SKILL_COSTS
+            table = basic_table
         else:
             target = min(SKILL_MAX_LEVEL.get(skill_type, 10), target_main_level)
-            table = MAIN_SKILL_COSTS
+            table = main_table
         for nxt in range(cur_lv + 1, target + 1):
             g, e, c = table.get(nxt, (0, 0, 0))
             green_equiv += g
             echo_drops += e
             credits += c
 
-    # 若角色导出中缺少技能记录，按全 1 级（普攻+战技+终结技+天赋）保守估算
-    if not seen_types:
-        for nxt in range(2, target_basic_level + 1):
-            g, e, c = BASIC_SKILL_COSTS.get(nxt, (0, 0, 0))
-            green_equiv += g
-            echo_drops += e
-            credits += c
-        for _ in range(3):
-            for nxt in range(2, target_main_level + 1):
-                g, e, c = MAIN_SKILL_COSTS.get(nxt, (0, 0, 0))
-                green_equiv += g
-                echo_drops += e
-                credits += c
-
     # 角色尚未满级且仍有技能未点满时，按比例估算尚未解锁的额外能力/属性行迹
     if include_bonus_traces and (int(level or 1) < 80 or green_equiv > 0):
         ratio = 1.0 if int(level or 1) < 70 else (0.5 if green_equiv > 0 else 0.0)
-        green_equiv += int(math.ceil(BONUS_TRACE_GREEN_EQUIV * ratio))
+        scale = 0.8 if is_four_star else 1.0
+        green_equiv += int(math.ceil(BONUS_TRACE_GREEN_EQUIV * ratio * scale))
         echo_drops += int(math.ceil(BONUS_TRACE_ECHO_DROPS * ratio))
-        credits += int(math.ceil(BONUS_TRACE_CREDITS * ratio))
+        credits += int(math.ceil(BONUS_TRACE_CREDITS * ratio * scale))
 
     return green_equiv, echo_drops, credits
 
@@ -302,12 +458,27 @@ def _pick_calyx_for_character(
     calyxes = path_to_calyxes.get(path) or []
     if not calyxes:
         return None
+    # 该命途只有唯一花萼（赤）时直接确定（如记忆/欢愉）
+    if len(calyxes) == 1:
+        return calyxes[0]
     norm = _normalize_name(char_name)
+    explicit = CHARACTER_CALYX_MAP.get(norm)
+    if explicit and explicit in calyxes:
+        return explicit
     if norm in LEGACY_CHARACTERS:
         legacy = LEGACY_CALYX_BY_PATH.get(path)
         if legacy and legacy in calyxes:
             return legacy
-    return calyxes[0]
+    # 存在多个同名途花萼且未在显式映射中确认时，返回 None 避免刷错副本
+    return None
+
+
+def _pick_echo_for_character(char_name: str, available_echoes: set[str]) -> str | None:
+    norm = _normalize_name(char_name)
+    inst = CHARACTER_ECHO_MAP.get(norm)
+    if inst and (not available_echoes or inst in available_echoes):
+        return inst
+    return None
 
 
 def calculate_box_build_plan(
@@ -321,10 +492,15 @@ def calculate_box_build_plan(
 ) -> dict[str, Any]:
     """统计全 Box 所有未满级/未满技能角色的材料缺口并生成优先级体力刷取计划。"""
     char_to_shadow, path_to_calyxes = load_instance_mappings(instance_names_path)
+    raw_instances = json.loads(Path(instance_names_path).read_text(encoding="utf-8"))
+    available_echoes = {k for k in (raw_instances.get("历战余响") or {}) if k != "无"}
 
     per_character: list[dict[str, Any]] = []
     shadow_drops_by_instance: dict[str, int] = defaultdict(int)
     calyx_green_by_instance: dict[str, int] = defaultdict(int)
+    echo_drops_by_instance: dict[str, int] = defaultdict(int)
+    incomplete_characters: list[str] = []
+    unmapped_calyx_characters: list[str] = []
 
     total_exp = 0
     total_credits = 0
@@ -333,23 +509,34 @@ def calculate_box_build_plan(
     total_echo_drops = 0
 
     for char in characters:
+        if not isinstance(char, dict):
+            continue
         name = str(char.get("name") or "未知角色").strip()
         norm_name = _normalize_name(name)
         path = str(char.get("path") or "").strip()
         is_tb = bool(char.get("is_trailblazer"))
-        level = int(char.get("level") or 1)
-        max_level = int(char.get("max_level") or max(level, 20))
-        skills = char.get("skills") or []
+        four_star = _is_four_star(char)
+        raw_level = char.get("level")
+        raw_max_level = char.get("max_level")
+        if not isinstance(raw_level, int) or isinstance(raw_level, bool):
+            incomplete_characters.append(name)
+            continue
+        level = raw_level
+        max_level = raw_max_level if isinstance(raw_max_level, int) and not isinstance(raw_max_level, bool) else max(level, 20)
+        skills = char.get("skills")
+        if not isinstance(skills, list) or not skills:
+            incomplete_characters.append(name)
 
         exp_need, lv_credits = estimate_level_exp_and_credits(level, target_level=target_level)
         shadow_need, asc_credits = estimate_ascension_cost(
-            max_level, is_trailblazer=is_tb, target_level=target_level
+            max_level, is_trailblazer=is_tb, is_four_star=four_star, target_level=target_level
         )
         green_need, echo_need, skill_credits = estimate_skills_cost(
-            skills,
+            skills or [],
             target_basic_level=target_basic_level,
             target_main_level=target_main_level,
             include_bonus_traces=include_bonus_traces,
+            is_four_star=four_star,
             level=level,
         )
         char_credits = lv_credits + asc_credits + skill_credits
@@ -359,11 +546,17 @@ def calculate_box_build_plan(
 
         shadow_instance = None if is_tb else char_to_shadow.get(norm_name)
         calyx_instance = _pick_calyx_for_character(name, path, path_to_calyxes)
+        echo_instance = _pick_echo_for_character(name, available_echoes)
 
         if shadow_need > 0 and shadow_instance:
             shadow_drops_by_instance[shadow_instance] += shadow_need
-        if green_need > 0 and calyx_instance:
-            calyx_green_by_instance[calyx_instance] += green_need
+        if green_need > 0:
+            if calyx_instance:
+                calyx_green_by_instance[calyx_instance] += green_need
+            else:
+                unmapped_calyx_characters.append(name)
+        if echo_need > 0 and echo_instance:
+            echo_drops_by_instance[echo_instance] += echo_need
 
         total_exp += exp_need
         total_credits += char_credits
@@ -375,6 +568,7 @@ def calculate_box_build_plan(
             {
                 "name": name,
                 "path": path,
+                "rarity": 4 if four_star else 5,
                 "level": level,
                 "max_level": max_level,
                 "exp_needed": exp_need,
@@ -384,6 +578,7 @@ def calculate_box_build_plan(
                 "shadow_drops_needed": shadow_need,
                 "calyx_instance": calyx_instance,
                 "trace_green_equiv_needed": green_need,
+                "echo_instance": echo_instance,
                 "echo_drops_needed": echo_need,
             }
         )
@@ -422,6 +617,17 @@ def calculate_box_build_plan(
         target_instances.setdefault("拟造花萼（金）", []).append("藏珍之蕾")
         total_stamina += credit_waves * 10
 
+    # 5. 历战余响（周本，仅针对已确认映射的角色，按每周上限 3 次约束）
+    weekly_echo_budget = 3
+    for inst, drops in sorted(echo_drops_by_instance.items(), key=lambda kv: -kv[1]):
+        if weekly_echo_budget <= 0:
+            break
+        runs = min(weekly_echo_budget, math.ceil(drops / ECHO_DROPS_PER_RUN))
+        if runs > 0:
+            power_plan.append(["历战余响", inst, runs])
+            target_instances.setdefault("历战余响", []).append(inst)
+            weekly_echo_budget -= runs
+
     echo_runs = math.ceil(total_echo_drops / ECHO_DROPS_PER_RUN) if total_echo_drops > 0 else 0
     total_stamina += echo_runs * 30
 
@@ -432,6 +638,8 @@ def calculate_box_build_plan(
         "target_main_level": target_main_level,
         "unfinished_characters": len(per_character),
         "total_characters": len(characters),
+        "incomplete_characters": incomplete_characters,
+        "unmapped_calyx_characters": unmapped_calyx_characters,
         "summary": {
             "total_exp": total_exp,
             "travelers_guides": math.ceil(total_exp / TRAVELERS_GUIDE_EXP),
@@ -447,6 +655,16 @@ def calculate_box_build_plan(
         "power_plan": power_plan,
         "characters": per_character,
     }
+
+
+def _resolve_report_path(cfg, output_path: Path | str | None = None) -> Path:
+    if output_path is not None:
+        return Path(output_path)
+    base_dir = Path(paths.characters_path()).parent
+    uid = _current_account_uid(cfg)
+    if uid is not None:
+        return base_dir / f"box_build_plan.{uid}.json"
+    return base_dir / "box_build_plan.json"
 
 
 def save_box_build_report(report: dict[str, Any], output_path: Path | str | None = None) -> Path:
@@ -465,16 +683,39 @@ def sync_all_box_build_plan(
     report_path: str | Path | None = None,
     exporter=None,
 ) -> dict[str, Any] | None:
-    """加载全 Box 面板、计算材料缺口、落盘报告，并按配置同步写入 power_plan。"""
-    characters = load_exported_characters(cfg, export_path=export_path, exporter=exporter)
-    if not characters:
-        log.warning("全角色培养目标：未获取到角色面板数据，无法生成刷取计划")
+    """加载全 Box 面板、计算材料缺口、落盘报告；仅在明确授权且存在新快照数据时更新 power_plan，避免覆盖手动计划或回滚已刷进度。"""
+    payload = load_exported_payload(cfg, export_path=export_path, exporter=exporter)
+    if not payload:
+        log.warning("全角色培养目标：未获取到有效角色面板数据，无法生成刷取计划")
         return None
 
+    characters = list(payload["characters"])
     target_level = int(cfg.get_value("build_target_all_box_target_level", 80) or 80)
     target_basic = int(cfg.get_value("build_target_all_box_basic_level", 6) or 6)
     target_main = int(cfg.get_value("build_target_all_box_skill_level", 10) or 10)
     include_bonus = bool(cfg.get_value("build_target_all_box_include_bonus_traces", True))
+
+    uid = _current_account_uid(cfg)
+    source_snapshot = {
+        "account_uid": uid,
+        "exported_at": payload.get("exported_at"),
+        "target_level": target_level,
+        "target_basic_level": target_basic,
+        "target_main_level": target_main,
+        "include_bonus_traces": include_bonus,
+    }
+
+    target_report_path = _resolve_report_path(cfg, report_path)
+    prev_snapshot = None
+    prev_manual_backup = None
+    if target_report_path.is_file():
+        try:
+            prev_report = json.loads(target_report_path.read_text(encoding="utf-8"))
+            if isinstance(prev_report, dict):
+                prev_snapshot = prev_report.get("source_snapshot")
+                prev_manual_backup = prev_report.get("manual_power_plan_backup")
+        except (OSError, json.JSONDecodeError):
+            prev_snapshot = None
 
     report = calculate_box_build_plan(
         characters,
@@ -483,15 +724,28 @@ def sync_all_box_build_plan(
         target_main_level=target_main,
         include_bonus_traces=include_bonus,
     )
-    saved = save_box_build_report(report, report_path)
+    report["source_snapshot"] = source_snapshot
+    if prev_manual_backup is not None:
+        report["manual_power_plan_backup"] = prev_manual_backup
+
+    sync_enabled = bool(cfg.get_value("build_target_all_box_sync_power_plan", False))
+    snapshot_unchanged = prev_snapshot == source_snapshot
+    if sync_enabled and report["power_plan"]:
+        if snapshot_unchanged:
+            log.info("全角色培养计划源快照未变化，保留当前 power_plan 剩余进度不回填")
+        else:
+            if prev_manual_backup is None:
+                existing_plan = cfg.get_value("power_plan", [])
+                if existing_plan:
+                    report["manual_power_plan_backup"] = existing_plan
+            cfg.set_value("power_plan", report["power_plan"])
+            log.info(f"已将 {len(report['power_plan'])} 项材料刷取任务同步至体力计划")
+
+    saved = save_box_build_report(report, target_report_path)
     summary = report["summary"]
     log.info(
         f"全角色满级满技能培养计划已更新：{report['unfinished_characters']}/{report['total_characters']} 名角色待培养，"
         f"预计总开拓力 {summary['estimated_stamina']}（约 {summary['estimated_days']} 天），详情已保存至 {saved}"
     )
-
-    if cfg.get_value("build_target_all_box_sync_power_plan", True) and report["power_plan"]:
-        cfg.set_value("power_plan", report["power_plan"])
-        log.info(f"已自动将 {len(report['power_plan'])} 项材料刷取任务同步至体力计划")
 
     return report

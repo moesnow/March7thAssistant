@@ -15188,12 +15188,12 @@ msgid "PlayCover（macOS）"
 msgstr "PlayCover (macOS)"
 
 #: module/search/setting_text.py:203
-msgid "全局培养（全角色材料+自动培养）"
-msgstr "All-Box Cultivation (Materials + Auto Build)"
+msgid "全局培养（仅生成全角色材料计划）"
+msgstr "All-Box Cultivation (Material Plan Only)"
 
 #: module/search/setting_text.py:76
-msgid "副本名称识别会进入挑战页读取副本信息；掉落物识别根据列表中的掉落物匹配副本；全局培养会自动计算全角色满级满技能材料并在清体力后自动培养"
-msgstr "Instance recognition reads stages on the challenge page; drop recognition matches stages by drop items; all-box cultivation calculates max-level/max-trace materials for all characters and auto-builds after spending Trailblaze Power"
+msgid "副本名称识别会进入挑战页读取副本信息；掉落物识别根据列表中的掉落物匹配副本；全局培养仅统计全角色满级满技能材料并生成计划，自动同步体力计划与自动培养需在配置中另行开启分项开关"
+msgstr "Instance recognition reads stages on the challenge page; drop recognition matches stages by drop items; all-box cultivation only calculates materials and generates a plan; syncing power_plan and auto-cultivation require enabling separate config toggles"
 
 #: utils/tasks.py:51
 msgid "角色与遗器自动培养"

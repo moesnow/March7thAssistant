@@ -68,6 +68,8 @@ def task_is_supported(task_id, config=None):
                 and (backend == "cloud" or sys.platform == "win32" and backend == "local"))
     if task_id == "kitchen":
         return backend in {"local", "cloud"} and get_ui_profile(config).name != "touch_720"
+    if task_id == "cultivate":
+        return backend in {"local", "cloud"} and get_ui_profile(config).name != "touch_720"
     if task_id == "app_update":
         from utils.desktop_twin import in_desktop_twin
 

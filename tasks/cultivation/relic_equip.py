@@ -8,12 +8,18 @@ from typing import Any
 from module.automation import auto
 from module.logger import log
 from module.screen import screen
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from tasks.character_export.reader import CharacterReader
-from .character_level import find_and_select_character, iter_matching_characters
+from .character_level import _character_identity, find_and_select_character, iter_matching_characters
 
 
 def _crop(x1: int, y1: int, x2: int, y2: int) -> tuple[float, float, float, float]:
     return (x1 / 1920, y1 / 1080, (x2 - x1) / 1920, (y2 - y1) / 1080)
+
+
+DIALOG_FULL_CROP = _crop(480, 260, 1440, 880)
+CONFLICT_KEYWORDS = ("已被", "其他角色", "卸下", "替换其他", "正在穿戴")
+SAFE_CONFIRM_KEYWORDS = ("装配", "穿戴", "方案", "遗器")
 
 
 SMART_EQUIP_ENTRY_CROP = _crop(1360, 860, 1890, 1040)
@@ -62,8 +68,13 @@ def smart_equip_selected_character() -> dict[str, Any]:
         return {"equipped": False, "reason": "no_better_relics"}
 
     time.sleep(1.0)
-    # 若弹出替换他人已装备遗器的二次确认框，默认点「取消」避免拆散主力队；仅在无冲突时生效
-    if auto.find_element("已被", "text", crop=_crop(520, 320, 1400, 700), max_retries=1, include=True):
+    # 在同一帧读取弹窗正文，仅在正向确认无冲突弹窗时点击确认；冲突或无法识别时取消以防误拆其他角色配装
+    auto.take_screenshot(crop=DIALOG_FULL_CROP)
+    auto.perform_ocr()
+    dialog_lines = [text for _, (text, _) in (auto.ocr_result or []) if text]
+    dialog_text = " ".join(dialog_lines)
+
+    if any(kw in dialog_text for kw in CONFLICT_KEYWORDS):
         log.info("检测到推荐遗器已被其他角色穿戴，取消替换以保护主力配装")
         auto.click_element("取消", "text", crop=DIALOG_CONFIRM_CROP, max_retries=2, include=True)
         time.sleep(0.6)
@@ -71,11 +82,25 @@ def smart_equip_selected_character() -> dict[str, Any]:
         time.sleep(0.8)
         return {"equipped": False, "reason": "conflict_protected"}
 
-    # 普通确认弹窗
-    auto.click_element("确认", "text", crop=DIALOG_CONFIRM_CROP, max_retries=1, include=True)
-    time.sleep(1.0)
+    if "确认" in dialog_text:
+        if any(kw in dialog_text for kw in SAFE_CONFIRM_KEYWORDS):
+            auto.click_element("确认", "text", crop=DIALOG_CONFIRM_CROP, max_retries=1, include=True)
+            time.sleep(1.0)
+        else:
+            log.warning("检测到未知确认弹窗且未正向确认安全装配，已取消以防误拆装备")
+            auto.click_element("取消", "text", crop=DIALOG_CONFIRM_CROP, max_retries=2, include=True)
+            time.sleep(0.6)
+            auto.press_key("esc")
+            time.sleep(0.8)
+            return {"equipped": False, "reason": "unverified_dialog"}
+
+    # 正向核验装配按钮已消失或提示已穿戴推荐
+    still_waiting = auto.find_element(("快速装配", "一键装配", "确认装配"), "text", crop=EQUIP_CONFIRM_CROP, max_retries=1, include=True)
     auto.press_key("esc")
     time.sleep(0.8)
+    if still_waiting:
+        log.info("官方智能装配后装配按钮仍存在，未确认生效")
+        return {"equipped": False, "reason": "equip_not_confirmed"}
     log.info("官方智能装配遗器完成")
     return {"equipped": True, "reason": "ok"}
 
@@ -110,10 +135,9 @@ def run_relic_smart_equip(
     try:
         screen.change_to("menu")
         screen.change_to("character")
-        target_names = [str(c.get("name") or "").strip() for c in candidates if str(c.get("name") or "").strip()]
-        found_names: set[str] = set()
-        for name, _summary in iter_matching_characters(active_reader, target_names):
-            found_names.add(name)
+        found_idents: set[tuple[str | None, str]] = set()
+        for name, summary in iter_matching_characters(active_reader, candidates):
+            found_idents.add(_character_identity(summary))
             log.info(f"开始为角色执行官方智能装配遗器：{name}")
             active_reader.open_tab("relics")
             time.sleep(1.0)
@@ -122,14 +146,16 @@ def run_relic_smart_equip(
             outcome["found"] = True
             results.append(outcome)
             log.info(f"角色 {name} 智能装配结果：{outcome}")
-        for name in target_names:
-            if name not in found_names:
-                results.append({"name": name, "found": False})
+        for cand in candidates:
+            if _character_identity(cand) not in found_idents:
+                results.append({"name": str(cand.get("name") or ""), "found": False})
     finally:
         if own_reader:
             active_reader.close()
         try:
             screen.change_to("main")
+        except FATAL_GAME_ERRORS:
+            raise
         except Exception as err:
             log.debug(f"智能装配后返回主界面失败：{err}")
     return results

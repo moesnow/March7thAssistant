@@ -9,8 +9,11 @@ from typing import Any
 from module.automation import auto
 from module.logger import log
 from module.screen import screen
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from tasks.character_export.reader import CharacterReader
-from .character_level import find_and_select_character, iter_matching_characters
+from .character_level import _character_identity, find_and_select_character, iter_matching_characters
+
+BASIC_SKILL_TYPES = frozenset({"普攻", "忆灵技", "忆灵天赋"})
 
 
 def _crop(x1: int, y1: int, x2: int, y2: int) -> tuple[float, float, float, float]:
@@ -23,8 +26,37 @@ TRACE_COST_CROP = _crop(1420, 680, 1890, 880)
 TRACE_LABEL_RE = re.compile(r"^(\d+)\s*/\s*(\d+)$")
 
 
-def _find_unmaxed_trace_nodes(target_basic: int = 6, target_main: int = 10) -> list[tuple[tuple[float, float], int, int]]:
+def _target_for_node(
+    cur: int,
+    cap: int,
+    *,
+    target_basic: int,
+    target_main: int,
+    basic_caps: set[int] | None = None,
+) -> int:
+    """结合导出技能类型判定节点上限，避免星魂加成导致 6/7 普攻被误当成主技能继续升级。"""
+    if basic_caps and cap in basic_caps:
+        return min(cap, target_basic)
+    # 无导出技能元数据时，分母 <= 7（6 或星魂 +1 后的 7）按普攻目标保守封顶，避免超升普攻
+    if cap <= 7:
+        return min(cap, target_basic)
+    return min(cap, target_main)
+
+
+def _find_unmaxed_trace_nodes(
+    target_basic: int = 6,
+    target_main: int = 10,
+    *,
+    char_skills: list[dict[str, Any]] | None = None,
+) -> list[tuple[tuple[float, float], int, int]]:
     """扫描当前行迹画布上的 `当前/上限` 文本节点，返回尚未达标的点击坐标。"""
+    basic_caps: set[int] = set()
+    for s in (char_skills or []):
+        if isinstance(s, dict) and str(s.get("type") or "").strip() in BASIC_SKILL_TYPES:
+            cap_val = s.get("max_level")
+            if isinstance(cap_val, int):
+                basic_caps.add(cap_val)
+
     auto.take_screenshot(crop=TRACE_CANVAS_CROP)
     auto.perform_ocr()
     left, top, _, _ = auto.screenshot_pos
@@ -34,7 +66,9 @@ def _find_unmaxed_trace_nodes(target_basic: int = 6, target_main: int = 10) -> l
         if not match:
             continue
         cur, cap = int(match.group(1)), int(match.group(2))
-        target = min(cap, target_basic if cap <= 6 else target_main)
+        target = _target_for_node(
+            cur, cap, target_basic=target_basic, target_main=target_main, basic_caps=basic_caps
+        )
         if cur >= target:
             continue
         cx = left + sum(p[0] for p in box) / len(box)
@@ -50,13 +84,16 @@ def upgrade_selected_character_traces(
     target_basic: int = 6,
     target_main: int = 10,
     max_upgrades: int = 12,
+    char_skills: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """在已选中的角色页打开「行迹」，逐个尝试升级未满级技能节点。"""
+    """在已选中的角色页打开「行迹」，逐个尝试升级未满级技能节点，仅在确认等级提升后计入成功。"""
     upgraded = 0
     skipped_insufficient = 0
 
     for _ in range(max_upgrades):
-        nodes = _find_unmaxed_trace_nodes(target_basic=target_basic, target_main=target_main)
+        nodes = _find_unmaxed_trace_nodes(
+            target_basic=target_basic, target_main=target_main, char_skills=char_skills
+        )
         if not nodes:
             log.info("当前角色行迹页面未发现待升级的技能节点")
             break
@@ -83,6 +120,17 @@ def upgrade_selected_character_traces(
                     auto.press_key("esc")
                     time.sleep(0.6)
                     continue
+                # 重新扫描节点确认等级实际提升（或该节点已达标消失）后才计入成功
+                after_nodes = _find_unmaxed_trace_nodes(
+                    target_basic=target_basic, target_main=target_main, char_skills=char_skills
+                )
+                same_still_unupgraded = any(
+                    abs(nx - cx) < 40 and abs(ny - cy) < 40 and ncur <= cur
+                    for (nx, ny), ncur, _ in after_nodes
+                )
+                if same_still_unupgraded:
+                    log.info(f"行迹节点（{cur}/{target}）点击后未确认等级提升，不计为成功")
+                    continue
                 upgraded += 1
                 progressed_in_round = True
                 log.info(f"行迹/技能加点成功（{cur} -> {cur + 1}/{target}，本角色累计 {upgraded} 次）")
@@ -108,9 +156,13 @@ def _needs_trace_upgrade(char: dict[str, Any], target_basic: int = 6, target_mai
     for skill in char.get("skills") or []:
         if not isinstance(skill, dict):
             continue
-        cur = int(skill.get("level") or 0)
-        cap = int(skill.get("max_level") or (6 if skill.get("type") in ("普攻", "忆灵技", "忆灵天赋") else 10))
-        target = min(cap, target_basic if cap <= 6 else target_main)
+        skill_type = str(skill.get("type") or "").strip()
+        if not skill_type or not isinstance(skill.get("level"), int):
+            continue
+        cur = int(skill["level"])
+        is_basic = skill_type in BASIC_SKILL_TYPES
+        cap = int(skill.get("max_level") or (6 if is_basic else 10))
+        target = min(cap, target_basic if is_basic else target_main)
         if cur < target:
             return True
     return False
@@ -144,10 +196,11 @@ def run_character_traces(
     try:
         screen.change_to("menu")
         screen.change_to("character")
-        target_names = [str(c.get("name") or "").strip() for c in candidates if str(c.get("name") or "").strip()]
-        found_names: set[str] = set()
-        for name, _summary in iter_matching_characters(active_reader, target_names):
-            found_names.add(name)
+        skills_by_ident = {_character_identity(c): c.get("skills") for c in candidates}
+        found_idents: set[tuple[str | None, str]] = set()
+        for name, summary in iter_matching_characters(active_reader, candidates):
+            ident = _character_identity(summary)
+            found_idents.add(ident)
             log.info(f"开始培养角色行迹：{name}")
             active_reader.open_traces()
             time.sleep(1.0)
@@ -155,19 +208,22 @@ def run_character_traces(
                 target_basic=target_basic,
                 target_main=target_main,
                 max_upgrades=max_upgrades_per_character,
+                char_skills=skills_by_ident.get(ident),
             )
             outcome["name"] = name
             outcome["found"] = True
             results.append(outcome)
             log.info(f"角色 {name} 行迹培养结束：{outcome}")
-        for name in target_names:
-            if name not in found_names:
-                results.append({"name": name, "found": False})
+        for cand in candidates:
+            if _character_identity(cand) not in found_idents:
+                results.append({"name": str(cand.get("name") or ""), "found": False})
     finally:
         if own_reader:
             active_reader.close()
         try:
             screen.change_to("main")
+        except FATAL_GAME_ERRORS:
+            raise
         except Exception as err:
             log.debug(f"角色行迹培养后返回主界面失败：{err}")
     return results

@@ -41,6 +41,21 @@ class Power:
             lookup_ok = run_steps((("查询支援实训", query_support),))
 
         log.hr("开始清体力", 0)
+        # 若启用了全局培养（all_box），先计算并同步有限次材料队列，再读取 power_plan 执行
+        if (
+            getattr(cfg, "build_target_enable", False)
+            and (
+                getattr(cfg, "build_target_scheme", None) == "all_box"
+                or (cfg.get_value("build_target_all_box_enable", False) if hasattr(cfg, "get_value") else False)
+            )
+        ):
+            try:
+                BuildTarget._ensure_initialized()
+            except FATAL_GAME_ERRORS:
+                raise
+            except Exception as error:
+                log.warning(f"初始化全局培养计划失败，继续按现有体力配置执行：{error}")
+
         plan = remaining_plan(cfg)
         if plan:
             complete = Power.execute_power_plan(support=support)
@@ -77,6 +92,10 @@ class Power:
             return
         cultivate_enable = get_val("cultivate_enable", False) if callable(get_val) else getattr(cfg, "cultivate_enable", False)
         if not cultivate_enable:
+            return
+        from module.config.platform import get_control_backend, get_ui_profile, is_touch_device
+        backend = get_control_backend(cfg)
+        if is_touch_device(backend) or get_ui_profile(cfg).name == "touch_720":
             return
         try:
             from tasks.cultivation import Cultivation

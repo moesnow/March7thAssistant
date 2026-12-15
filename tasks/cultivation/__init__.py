@@ -41,7 +41,8 @@ class Cultivation:
             raise ValueError(f"无效的培养调试子项：{only}，可选值：{VALID_STEPS}")
 
         summary: dict[str, Any] = {}
-        run_plan = only == "plan" or (only is None and bool(cfg.get_value("build_target_all_box_enable", False)))
+        all_box_active = bool(cfg.get_value("build_target_all_box_enable", False)) or getattr(cfg, "build_target_scheme", None) == "all_box"
+        run_plan = only == "plan" or (only is None and all_box_active)
         run_level = only == "level" or (only is None and bool(cfg.get_value("cultivate_level_enable", False)))
         run_traces = only == "traces" or (only is None and bool(cfg.get_value("cultivate_traces_enable", False)))
         run_equip = only == "equip" or (only is None and bool(cfg.get_value("cultivate_relic_smart_equip_enable", False)))
@@ -54,7 +55,8 @@ class Cultivation:
         if run_level or run_traces or run_equip:
             characters = load_exported_characters(cfg)
             if not characters:
-                log.warning("角色自动培养：未找到导出角色面板数据，跳过角色相关培养步骤")
+                log.warning("角色自动培养：未找到有效导出角色面板数据，跳过角色相关培养步骤")
+                summary["_characters_unavailable"] = True
 
         max_chars = int(cfg.get_value("cultivate_max_characters_per_run", 2) or 2)
         target_level = int(cfg.get_value("build_target_all_box_target_level", 80) or 80)
@@ -106,5 +108,16 @@ class Cultivation:
 
 
 def run(only: str | None = None) -> bool:
-    Cultivation.run(only=only)
+    summary = Cultivation.run(only=only)
+    if not summary:
+        return False
+    if summary.get("_characters_unavailable"):
+        return False
+    if "plan" in summary and summary["plan"] is None:
+        return False
+    for key, val in summary.items():
+        if key.startswith("_"):
+            continue
+        if isinstance(val, dict) and "error" in val:
+            return False
     return True

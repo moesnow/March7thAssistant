@@ -490,7 +490,7 @@ if not adb_check_only and not is_docker_started():
 
 # 会操控游戏或替换程序文件的任务：同一时间只允许一个在运行
 EXCLUSIVE_ACTIONS = PAUSABLE_TASKS | {
-    "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen",
+    "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen", "cultivate",
 }
 
 

@@ -148,7 +148,7 @@ build_target_all_box_target_level: 80 # 全角色培养目标等级上限（默�
 build_target_all_box_basic_level: 6 # 全角色普攻/忆灵技目标等级（默认 6 级）。
 build_target_all_box_skill_level: 10 # 全角色战技/终结技/天赋目标等级（默认 10 级）。
 build_target_all_box_include_bonus_traces: true # 是否计入额外能力与属性小行迹的材料估算。
-build_target_all_box_sync_power_plan: true # 计算完成后自动将全角色所需材料副本同步写入 power_plan。
+build_target_all_box_sync_power_plan: false # 是否将全角色所需材料副本写入 power_plan（默认关闭，避免覆盖手动体力计划）。
 
 # 角色与遗器自动培养设置（各子项独立开关，便于分项调试）
 cultivate_enable: false # 是否启用自动培养总开关。

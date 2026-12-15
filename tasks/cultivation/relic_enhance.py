@@ -15,6 +15,7 @@ from typing import Any
 from module.automation import auto
 from module.logger import log
 from module.screen import screen
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 
 
 def _crop(x1: int, y1: int, x2: int, y2: int) -> tuple[float, float, float, float]:
@@ -22,6 +23,7 @@ def _crop(x1: int, y1: int, x2: int, y2: int) -> tuple[float, float, float, floa
 
 
 RELIC_DETAIL_CROP = _crop(1340, 120, 1890, 760)
+RELIC_HEADER_CROP = _crop(1340, 120, 1890, 210)
 RELIC_ENHANCE_BTN_CROP = _crop(1420, 920, 1890, 1040)
 ENHANCE_QUICK_ADD_CROP = _crop(1650, 575, 1900, 655)
 ENHANCE_SLOTS_CROP = _crop(1475, 645, 1890, 880)
@@ -42,21 +44,21 @@ PERCENT_STAT_KEYWORDS = ("攻击力", "生命值", "防御力")
 
 def score_relic_substats(ocr_lines: list[str]) -> dict[str, Any]:
     """根据遗器右侧详情页 OCR 文本解析当前等级与有效副词条评分。"""
-    level = 0
+    level: int | None = None
     good_count = 0
     weighted_score = 0.0
     matched_stats: list[str] = []
 
-    joined = "\n".join(ocr_lines)
+    cleaned_lines = [(raw or "").strip() for raw in (ocr_lines or []) if (raw or "").strip()]
+    joined = "\n".join(cleaned_lines)
     lv_match = re.search(r"\+(\d{1,2})", joined)
     if lv_match:
         level = int(lv_match.group(1))
 
     # 跳过主属性行（通常在第一条属性出现），对其余副属性行评分
     seen_stat_lines = 0
-    for raw in ocr_lines:
-        line = (raw or "").strip()
-        if not line or "可激活" in line:
+    for line in cleaned_lines:
+        if "可激活" in line:
             continue
         is_percent = "%" in line
         matched_key = None
@@ -89,7 +91,26 @@ def score_relic_substats(ocr_lines: list[str]) -> dict[str, Any]:
         "good_substats": good_count,
         "weighted_score": round(weighted_score, 2),
         "substats": matched_stats,
+        "has_ocr": bool(cleaned_lines),
+        "title": cleaned_lines[0] if cleaned_lines else "",
     }
+
+
+def _is_five_star_relic_selected() -> bool:
+    """正向校验右侧详情标题栏呈现五星遗器的金橙色调，无法确认时返回 False 避免强化低星遗器。"""
+    shot = auto.take_screenshot(crop=RELIC_HEADER_CROP)
+    frame = shot[0] if isinstance(shot, tuple) and shot else None
+    if frame is None or not hasattr(frame, "convert"):
+        return False
+    try:
+        import numpy as np
+        arr = np.asarray(frame.convert("RGB"), dtype=np.int16)
+        r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+        # 五星遗器标题底色为暖金/琥珀色（高 R、中 G、低 B），与四星紫/三星蓝/二星绿明显区分
+        gold_mask = (r >= 135) & (g >= 85) & (b <= 105) & ((r - b) >= 50) & (r > g)
+        return float(gold_mask.mean()) >= 0.08
+    except Exception:
+        return False
 
 
 def _read_current_relic_info() -> dict[str, Any]:
@@ -151,15 +172,30 @@ def run_relic_enhancement(
             log.info("遗器列表已切换为升序，优先扫描未满级遗器")
             time.sleep(0.8)
 
+        # 获取窗口屏幕原点与宽高，将 1920x1080 客户区网格坐标换算为实际屏幕点击坐标
+        auto.take_screenshot(crop=(0, 0, 1, 1))
+        win_left, win_top, win_w, win_h = getattr(auto, "screenshot_pos", (0, 0, 1920, 1080))
+        if not win_w or not win_h:
+            win_left, win_top, win_w, win_h = 0, 0, 1920, 1080
+
         for cx, cy in grid_positions:
             if enhanced_count >= max_enhances:
                 break
             scanned += 1
-            if not auto.click_element_with_pos(((cx - 20, cy - 20), (cx + 20, cy + 20))):
+            sx = win_left + cx * win_w / 1920.0
+            sy = win_top + cy * win_h / 1080.0
+            if not auto.click_element_with_pos(((sx - 20, sy - 20), (sx + 20, sy + 20))):
                 continue
             time.sleep(0.6)
 
+            if not _is_five_star_relic_selected():
+                log.debug("跳过非五星或无法确认星级的遗器")
+                continue
+
             info = _read_current_relic_info()
+            if not info["has_ocr"] or info["level"] is None:
+                log.debug("遗器详情 OCR 未读取到有效等级，跳过")
+                continue
             if info["level"] >= target_level:
                 continue
             if info["good_substats"] < min_good_substats:
@@ -172,6 +208,9 @@ def run_relic_enhancement(
             time.sleep(1.0)
 
             steps_done = 0
+            current_level = info["level"]
+            relic_title = info["title"]
+            this_relic_stopped_loss = False
             for _ in range(5):
                 if not _step_enhance_once():
                     log.info("遗器强化材料或信用点不足，结束本次遗器强化")
@@ -179,13 +218,26 @@ def run_relic_enhancement(
                 steps_done += 1
                 enhanced_count += 1
                 after = _read_current_relic_info()
+                # 强化后必须读到实际等级上升且副词条完整，否则立刻停止投入且绝不误弃置
+                if (
+                    not after["has_ocr"]
+                    or after["level"] is None
+                    or after["level"] <= current_level
+                    or len(after["substats"]) < 3
+                ):
+                    log.warning(
+                        f"遗器强化后未能完整确认结果（level={after['level']}, substats={after['substats']}），停止继续投入且不弃置"
+                    )
+                    break
+                current_level = after["level"]
                 log.info(
                     f"遗器强化完成：+{after['level']}，有效副词条 {after['good_substats']}（{after['substats']}）"
                 )
                 if after["level"] >= target_level or enhanced_count >= max_enhances:
                     break
-                # +6 及以上若有效副词条仍不达标，立即止损
+                # +6 及以上若有效副词条仍不达标，立即止损（仅标记当前这一件）
                 if after["level"] >= 6 and after["good_substats"] < min_good_substats:
+                    this_relic_stopped_loss = True
                     stopped_loss_count += 1
                     log.info(f"遗器强化止损：+{after['level']} 有效词条不足，停止继续投入")
                     break
@@ -194,8 +246,15 @@ def run_relic_enhancement(
             in_enhance_page = False
             time.sleep(0.8)
 
-            if discard_on_bad_roll and stopped_loss_count > 0:
-                auto.click_element("弃置", "text", crop=RELIC_DISCARD_ICON_CROP, max_retries=1, include=True)
+            # 仅对本件触发止损的遗器执行弃置，且退出强化页后再次核对当前选中项仍为本件
+            if discard_on_bad_roll and this_relic_stopped_loss:
+                check_back = _read_current_relic_info()
+                if check_back["has_ocr"] and check_back["level"] == current_level and (
+                    not relic_title or check_back["title"] == relic_title
+                ):
+                    auto.click_element("弃置", "text", crop=RELIC_DISCARD_ICON_CROP, max_retries=1, include=True)
+                else:
+                    log.warning("退出强化页后未能确认仍选中同一件遗器，跳过自动弃置")
 
             if steps_done == 0:
                 break
@@ -212,5 +271,7 @@ def run_relic_enhancement(
             time.sleep(0.5)
         try:
             screen.change_to("main")
+        except FATAL_GAME_ERRORS:
+            raise
         except Exception as err:
             log.debug(f"遗器强化后返回主界面失败：{err}")
