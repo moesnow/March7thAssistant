@@ -1224,3 +1224,78 @@ def test_module_game_android_factory_dispatch(monkeypatch):
         if saved_cloud is not None:
             monkeypatch.setattr(game_mod, "cloud_game", saved_cloud)
     assert importlib.util.find_spec("module.game.android_cloud") is not None
+
+
+# ==================== 9. T5 首连最终确认与有限重试 ====================
+
+
+def test_input_unresponsive_fatal_code_and_consecutive_dispatch_failures(fast_controller):
+    # 1. 宿主直接返回 webview_input_unresponsive -> 立即抛出对应 WebCloudError
+    host = FakeWebCloudHost()
+    host.mouse_handler = lambda *args: {"ok": False, "code": "webview_input_unresponsive", "message": "event layer missing"}
+    ctl, _, _, _ = fast_controller(host=host)
+    inp = ctl.get_input_handler()
+    with pytest.raises(WebCloudError) as exc_info:
+        inp.mouse_click(100, 100)
+    assert exc_info.value.code == "webview_input_unresponsive"
+
+    # 2. 连续 3 次非暂停派发失败（例如超时）触发 webview_input_unresponsive；中途成功一次则计数清零
+    host2 = FakeWebCloudHost()
+    ctl2, _, _, _ = fast_controller(host=host2)
+    inp2 = ctl2.get_input_handler()
+    host2.mouse_handler = lambda *args: {"ok": False, "code": "webview_timeout", "message": "timeout"}
+    assert inp2.mouse_click(100, 100) is False
+    assert inp2.mouse_click(100, 100) is False
+    # 中途成功一次，清零计数
+    host2.mouse_handler = lambda *args: {"ok": True, "dispatched": True, "mode": "dom"}
+    assert inp2.mouse_click(100, 100) is True
+    # 再次连续失败 3 次后抛出 webview_input_unresponsive
+    host2.mouse_handler = lambda *args: {"ok": False, "code": "webview_timeout", "message": "timeout"}
+    assert inp2.mouse_click(100, 100) is False
+    assert inp2.mouse_click(100, 100) is False
+    with pytest.raises(WebCloudError) as exc_info2:
+        inp2.mouse_click(100, 100)
+    assert exc_info2.value.code == "webview_input_unresponsive"
+
+
+def test_probe_timeout_retries_once_and_maps_to_page_not_ready(fast_controller):
+    host = FakeWebCloudHost()
+    # 连续两次 webview_timeout -> 重试 1 次后统一归类为 webview_page_not_ready
+    host.probe_responses = [
+        {"ok": False, "code": "webview_timeout", "message": "probe timed out"},
+        {"ok": False, "code": "webview_timeout", "message": "probe timed out"},
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl._probe_page()
+    assert exc_info.value.code == "webview_page_not_ready"
+    assert exc_info.value.detail == "webview_timeout"
+    assert len([c for c in host.calls if c[0] == "probePage"]) == 2
+
+    # 首次超时、重试一次成功 -> 正常返回
+    host2 = FakeWebCloudHost()
+    host2.probe_responses = [
+        {"ok": False, "code": "webview_timeout", "message": "transient timeout"},
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=60),
+    ]
+    ctl2, _, _, _ = fast_controller(host=host2)
+    probe = ctl2._probe_page()
+    assert probe["ok"] is True
+    assert probe["entryState"] == "signed_in_lobby"
+
+
+def test_startup_entry_retries_no_frame_once_then_fails_cleanly(fast_controller):
+    host = FakeWebCloudHost()
+    host.probe_responses = [
+        # 第 1 次进入串流但始终 frameReady=False -> 触发 webview_no_frame 并重载重试 1 次
+        make_probe(entry_state="game_running", logged_in=True, frame_ready=False, connected=True, started=True),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl._first_frame_timeout_s = 0.02
+    ctl._poll_interval_s = 0.005
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl.enter_cloud_game()
+    assert exc_info.value.code == "webview_no_frame"
+    # 验证确实仅重试了 1 次（1 次 setViewportMode 重载）而非无限重试
+    assert ctl._reconnect_attempts == 1
+    assert len(host.viewport_modes) == 1

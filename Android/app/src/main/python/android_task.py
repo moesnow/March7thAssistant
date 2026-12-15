@@ -611,6 +611,7 @@ def _run_webcloud_routine(cfg, *, on_summary, on_step):
 
 _WEBCLOUD_BOOT_CANDIDATES = frozenset({"main", "menu", "monthly_card", "click_enter", "start_game"})
 _WEBCLOUD_NON_READY_SCREENS = frozenset({"click_enter", "start_game", "enter_cloud_game", "monthly_card"})
+_WEBCLOUD_MAX_UNRESPONSIVE_ENTRY_CLICKS = 4
 _WEBCLOUD_STARTUP_POPUPS = (
     ("./assets/images/screen/click_enter.png", 0.9, "点击进入", 3.0),
     ("./assets/images/screen/start_game.png", 0.9, "开始游戏", 2.5),
@@ -619,6 +620,23 @@ _WEBCLOUD_STARTUP_POPUPS = (
     ("./assets/images/screen/cloud/next_time.png", 0.9, "添加到桌面下次再说", 1.5),
     ("./assets/images/screen/cloud/close.png", 0.9, "关闭网页保存提示", 1.5),
 )
+
+
+def _frames_nearly_identical(img_a, img_b, *, threshold=1.5):
+    """极轻量 64x36 灰度平均绝对差对比，用于判定连续点击标题入口后画面是否完全无响应。"""
+    if img_a is None or img_b is None:
+        return False
+    if not (hasattr(img_a, "resize") and hasattr(img_b, "resize")):
+        return False
+    try:
+        a_bytes = img_a.resize((64, 36)).convert("L").tobytes()
+        b_bytes = img_b.resize((64, 36)).convert("L").tobytes()
+        if not a_bytes or len(a_bytes) != len(b_bytes):
+            return False
+        mad = sum(abs(x - y) for x, y in zip(a_bytes, b_bytes)) / float(len(a_bytes))
+        return mad <= float(threshold)
+    except Exception:
+        return False
 
 
 def _sleep_webcloud_startup(seconds, bridge):
@@ -648,11 +666,35 @@ def _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log, *,
 
     start_at = active_now()
     clicked_enter_at = None
+    last_entry_target = None
+    last_entry_frame = None
+    unresponsive_entry_clicks = 0
     last_overlay_check_at = -1e9
     last_ocr_check_at = -1e9
     last_esc_at = -1e9
     check_interruptions = getattr(controller, "check_cloud_game_interruptions", None)
     dismiss_overlays = getattr(controller, "dismiss_overlays", None)
+
+    def note_entry_click(target_key, target_label, frame_snapshot):
+        nonlocal last_entry_target, last_entry_frame, unresponsive_entry_clicks
+        if last_entry_target == target_key and _frames_nearly_identical(last_entry_frame, frame_snapshot):
+            unresponsive_entry_clicks += 1
+            if unresponsive_entry_clicks >= _WEBCLOUD_MAX_UNRESPONSIVE_ENTRY_CLICKS:
+                raise WebCloudError(
+                    "webview_input_unresponsive",
+                    f"连续 {unresponsive_entry_clicks} 次点击「{target_label}」后画面无变化，网页输入无响应",
+                    detail=target_key,
+                )
+        else:
+            unresponsive_entry_clicks = 0
+        last_entry_target = target_key
+        last_entry_frame = frame_snapshot
+
+    def reset_entry_tracking():
+        nonlocal last_entry_target, last_entry_frame, unresponsive_entry_clicks
+        last_entry_target = None
+        last_entry_frame = None
+        unresponsive_entry_clicks = 0
 
     while True:
         pause_ctl.checkpoint()
@@ -666,6 +708,7 @@ def _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log, *,
             dismiss_overlays(respect_pause=True, max_rounds=4)
 
         auto.take_screenshot()
+        current_frame = getattr(auto, "screenshot", None)
 
         if screen.get_current_screen(
             autotry=False,
@@ -679,18 +722,21 @@ def _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log, *,
                 log.info(f"游戏已进入可操作界面：{cur}")
                 return True
             if cur == "monthly_card":
+                reset_entry_tracking()
                 auto.click_element("./assets/images/screen/monthly_card.png", "image", 0.88, take_screenshot=False)
                 log.info("检测到月卡界面，已点击领取")
                 _sleep_webcloud_startup(2.0, bridge)
                 continue
             if cur == "click_enter":
                 if auto.click_element("./assets/images/screen/click_enter.png", "image", 0.9, take_screenshot=False):
+                    note_entry_click("click_enter", "点击进入", current_frame)
                     clicked_enter_at = active_now()
                     log.info("检测到「点击进入」，已点击进入游戏")
                     _sleep_webcloud_startup(3.0, bridge)
                     continue
             if cur == "start_game":
                 if auto.click_element("./assets/images/screen/start_game.png", "image", 0.9, take_screenshot=False):
+                    note_entry_click("start_game", "开始游戏", current_frame)
                     log.info("检测到「开始游戏」，已点击")
                     _sleep_webcloud_startup(2.5, bridge)
                     continue
@@ -699,7 +745,12 @@ def _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log, *,
         for img_path, threshold, label, wait_s in _WEBCLOUD_STARTUP_POPUPS:
             if auto.click_element(img_path, "image", threshold, take_screenshot=False):
                 if label == "点击进入":
+                    note_entry_click("click_enter", label, current_frame)
                     clicked_enter_at = active_now()
+                elif label == "开始游戏":
+                    note_entry_click("start_game", label, current_frame)
+                else:
+                    reset_entry_tracking()
                 log.info(f"启动阶段检测到「{label}」，已点击")
                 _sleep_webcloud_startup(wait_s, bridge)
                 acted = True
@@ -708,9 +759,13 @@ def _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log, *,
             continue
 
         if auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9, take_screenshot=False):
+            reset_entry_tracking()
             log.info("启动阶段检测到确认弹窗，已点击确认")
             _sleep_webcloud_startup(2.0, bridge)
             continue
+
+        if last_entry_target is not None and not _frames_nearly_identical(last_entry_frame, current_frame):
+            reset_entry_tracking()
 
         now = active_now()
         if clicked_enter_at is not None or (now - start_at) >= 90.0:

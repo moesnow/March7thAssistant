@@ -314,6 +314,7 @@ object WebCloudDebugServerImpl : WebCloudDebugHook {
             }
             req.method == "POST" && req.path == "/viewport" -> handleViewport(bodyText, host)
             req.method == "POST" && req.path == "/login" -> handleLogin(bodyText, controller)
+            req.method == "POST" && req.path == "/webview/check" -> handleWebViewCheck(bodyText, controller)
             req.method == "POST" && req.path == "/task/start" -> handleTaskStart(bodyText, controller)
             req.method == "POST" && req.path == "/task/stop" -> handleTaskStop(controller)
             req.method == "POST" && req.path == "/task/resume" -> handleTaskResume(controller)
@@ -333,6 +334,15 @@ object WebCloudDebugServerImpl : WebCloudDebugHook {
         merged["runMode"] = taskState.config.runMode.name
         merged["webLogin"] = taskState.webLogin.name
         merged["webViewCheck"] = taskState.webViewCheck.name
+        merged["webViewProvider"] = taskState.webViewProvider
+        merged["webViewVersion"] = taskState.webViewVersion
+        merged["webViewMinVersion"] = taskState.webViewMinVersion
+        val capReport = host.lastCapabilityReport
+        merged["webViewCheckReason"] = capReport?.reason
+        merged["webViewFromCache"] = capReport?.fromCache
+        val connectOutcome = host.readConnectOutcome()
+        merged["webViewFirstConnectResult"] = connectOutcome?.firstResult ?: capReport?.firstConnectResult
+        merged["webViewLastConnectResult"] = connectOutcome?.lastResult ?: capReport?.lastConnectResult
         merged["cloudStage"] = taskState.cloudStage?.name
         merged["errorCode"] = taskState.errorCode
         merged["pauseReason"] = taskState.pauseReason.name
@@ -527,6 +537,22 @@ object WebCloudDebugServerImpl : WebCloudDebugHook {
                 )
             )
         )
+    }
+
+    private fun handleWebViewCheck(bodyText: String, controller: TaskController): DebugHttpResponse {
+        val params = parseOptionalJsonMap(bodyText)
+        val force = params["force"] as? Boolean ?: false
+        val clearCache = params["clearCache"] as? Boolean ?: false
+        val minVersionOverride = (params["minVersion"] as? Number)?.toInt()
+        val report = controller.recheckWebViewSync(
+            minVersionOverride = minVersionOverride,
+            force = force,
+            clearCache = clearCache,
+        )
+        val out = LinkedHashMap<String, Any?>()
+        out["ok"] = true
+        out.putAll(report.toDiagnosticMap())
+        return DebugHttpResponse.json(Json.encode(out))
     }
 
     private fun handleTaskStart(bodyText: String, controller: TaskController): DebugHttpResponse {

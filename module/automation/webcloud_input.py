@@ -23,7 +23,10 @@ FATAL_INPUT_ERROR_CODES = frozenset({
     "webview_disconnected",
     "webview_bridge_mismatch",
     "webview_page_not_ready",
+    "webview_input_unresponsive",
 })
+
+MAX_CONSECUTIVE_DISPATCH_FAILURES = 3
 
 
 class AndroidWebCloudInput(InputBase):
@@ -66,6 +69,7 @@ class AndroidWebCloudInput(InputBase):
         self.logger = logger if logger is not None else getattr(controller, "logger", None)
         self.last_x = LOGICAL_WIDTH / 2.0
         self.last_y = LOGICAL_HEIGHT / 2.0
+        self._consecutive_dispatch_failures = 0
         pause_ctl.register_input(self)
 
     def _log_debug(self, message: str) -> None:
@@ -138,6 +142,24 @@ class AndroidWebCloudInput(InputBase):
                 return
             time.sleep(min(0.05, left))
 
+    def _record_dispatch_failure(self, *, code: str, message: str, action_desc: str, secret: bool) -> bool:
+        if secret:
+            self._log_warning(f"私密输入操作失败（{code or 'unknown'}）")
+        else:
+            self._log_warning(f"{action_desc}失败（{code or 'unknown'}）：{message}")
+        if code == "invalid_argument":
+            return False
+        self._consecutive_dispatch_failures += 1
+        if self._consecutive_dispatch_failures >= MAX_CONSECUTIVE_DISPATCH_FAILURES:
+            count = self._consecutive_dispatch_failures
+            self._consecutive_dispatch_failures = 0
+            raise WebCloudError(
+                "webview_input_unresponsive",
+                f"连续 {count} 次网页输入未收到成功回执",
+                detail=code or "dispatch_failed",
+            )
+        return False
+
     def _parse_host_response(self, raw, *, action_desc: str, secret: bool = False) -> bool:
         if isinstance(raw, dict):
             data = raw
@@ -146,16 +168,32 @@ class AndroidWebCloudInput(InputBase):
                 data = json.loads(raw)
             except Exception as exc:
                 self._log_error(f"{action_desc}解析宿主响应失败：{exc}")
-                return False
+                return self._record_dispatch_failure(
+                    code="invalid_json",
+                    message=str(exc),
+                    action_desc=action_desc,
+                    secret=secret,
+                )
         else:
             self._log_error(f"{action_desc}收到未知宿主响应类型：{type(raw).__name__}")
-            return False
+            return self._record_dispatch_failure(
+                code="invalid_response_type",
+                message=type(raw).__name__,
+                action_desc=action_desc,
+                secret=secret,
+            )
 
         if not isinstance(data, dict):
             self._log_error(f"{action_desc}收到非对象宿主响应")
-            return False
+            return self._record_dispatch_failure(
+                code="non_object_response",
+                message="non-object response",
+                action_desc=action_desc,
+                secret=secret,
+            )
 
         if data.get("ok") is True:
+            self._consecutive_dispatch_failures = 0
             return True
 
         code = str(data.get("code") or data.get("errorCode") or "")
@@ -171,11 +209,12 @@ class AndroidWebCloudInput(InputBase):
         if code in FATAL_INPUT_ERROR_CODES:
             raise WebCloudError(code, message, detail=detail)
 
-        if secret:
-            self._log_warning(f"私密输入操作失败（{code or 'unknown'}）")
-        else:
-            self._log_warning(f"{action_desc}失败（{code or 'unknown'}）：{message}")
-        return False
+        return self._record_dispatch_failure(
+            code=code,
+            message=message,
+            action_desc=action_desc,
+            secret=secret,
+        )
 
     # ---------------- Mouse ----------------
 

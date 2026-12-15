@@ -350,7 +350,7 @@ class TaskController private constructor(private val context: Context) {
         refreshPermission()
         recover(onStartup = true)
         if (state.value.config.runMode == RunMode.WEBVIEW_CLOUD) {
-            recheckWebView()
+            recheckWebView(force = false)
         }
         if (BuildConfig.DEBUG) {
             WebCloudDebugServerImpl.start(webHost, this)
@@ -545,7 +545,7 @@ class TaskController private constructor(private val context: Context) {
         edit.apply()
         stateData.update { it.withUpdatedConfig(config) }
         if (config.runMode == RunMode.WEBVIEW_CLOUD && state.value.webViewCheck == WebViewCheckStatus.UNCHECKED) {
-            recheckWebView()
+            recheckWebView(force = false)
         }
         return true
     }
@@ -561,17 +561,35 @@ class TaskController private constructor(private val context: Context) {
         edit.apply()
         stateData.update { it.withUpdatedConfig(nextConfig) }
         if (mode == RunMode.WEBVIEW_CLOUD) {
-            recheckWebView()
+            recheckWebView(force = false)
         }
         return true
     }
 
-    /** 检查系统 WebView 版本与核心通信特性，供网页版入口和「重新检查」按钮使用。 */
+    /** 检查系统 WebView 版本与本地空白页核心能力；用户点击「重新检查」时默认忽略缓存重新检测。 */
     fun recheckWebView() {
+        recheckWebView(force = true)
+    }
+
+    /** 按需执行 WebView 预检（force=false 时优先命中 4 维键缓存，未命中再后台跑离线能力检测页）。 */
+    fun recheckWebView(force: Boolean) {
         val minVersion = state.value.webViewMinVersion
+        if (!force) {
+            val quick = webHost.checkWebViewQuick(minVersion, force = false)
+            if (quick.status != WebViewCheckStatus.UNCHECKED) {
+                stateData.update {
+                    it.copy(
+                        webViewCheck = quick.status,
+                        webViewProvider = quick.provider,
+                        webViewVersion = quick.versionName,
+                    )
+                }
+                return
+            }
+        }
         stateData.update { it.copy(webViewCheck = WebViewCheckStatus.CHECKING) }
         controlExecutor.execute {
-            val check = webHost.checkWebViewVersion(minVersion)
+            val check = webHost.checkWebViewCapability(minVersion, force = force)
             stateData.update {
                 it.copy(
                     webViewCheck = check.status,
@@ -580,6 +598,35 @@ class TaskController private constructor(private val context: Context) {
                 )
             }
         }
+    }
+
+    /** 仅 Debug 通道实机验收使用：在工作线程同步执行能力检查，可选临时调整最低版本或清空缓存。 */
+    internal fun recheckWebViewSync(
+        minVersionOverride: Int? = null,
+        force: Boolean = true,
+        clearCache: Boolean = false,
+    ): WebViewCapabilityReport {
+        if (clearCache) {
+            webHost.clearCapabilityCache()
+        }
+        val effectiveMin = when {
+            minVersionOverride == null -> state.value.webViewMinVersion
+            minVersionOverride > 0 -> minVersionOverride
+            else -> WebCloudHost.DEFAULT_MIN_WEBVIEW_VERSION
+        }
+        if (minVersionOverride != null) {
+            stateData.update { it.copy(webViewMinVersion = effectiveMin) }
+        }
+        val report = webHost.checkWebViewCapability(effectiveMin, force = force)
+        stateData.update {
+            it.copy(
+                webViewCheck = report.status,
+                webViewProvider = report.provider,
+                webViewVersion = report.versionName,
+                webViewMinVersion = effectiveMin,
+            )
+        }
+        return report
     }
 
     /** 将 WebView 宿主容器挂载到前台页面（运行页或登录页）。 */
@@ -920,18 +967,18 @@ class TaskController private constructor(private val context: Context) {
         if (!initial.task.isSupportedIn(RunMode.WEBVIEW_CLOUD)) return false
         val steps = plannedSteps(initial.task, initial.config, LocalDate.now().dayOfWeek.value)
         if (steps.idle) return false
-        val check = webHost.checkWebViewVersion(initial.webViewMinVersion)
+        val quick = webHost.checkWebViewQuick(initial.webViewMinVersion, force = false)
         stateData.update {
             it.copy(
-                webViewCheck = check.status,
-                webViewProvider = check.provider,
-                webViewVersion = check.versionName,
+                webViewCheck = if (quick.status == WebViewCheckStatus.UNCHECKED) it.webViewCheck else quick.status,
+                webViewProvider = quick.provider,
+                webViewVersion = quick.versionName,
             )
         }
-        if (check.status == WebViewCheckStatus.VERSION_TOO_LOW) {
+        if (quick.status == WebViewCheckStatus.VERSION_TOO_LOW) {
             return failToStart("webview_version_low")
         }
-        if (check.status == WebViewCheckStatus.UNSUPPORTED) {
+        if (quick.status == WebViewCheckStatus.UNSUPPORTED) {
             return failToStart("webview_unsupported")
         }
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
@@ -1349,7 +1396,14 @@ class TaskController private constructor(private val context: Context) {
                     throw error
                 }
                 renewal.start()
-                result = if (isCancelled()) "stopped" else runPython()
+                result = if (isCancelled()) {
+                    "stopped"
+                } else {
+                    val webCheckFailure = if (runMode == RunMode.WEBVIEW_CLOUD) {
+                        ensureWebViewCapabilityBeforeRun()
+                    } else null
+                    webCheckFailure ?: if (isCancelled()) "stopped" else runPython()
+                }
             } catch (error: Exception) {
                 val message = "任务执行失败：${error.message}"
                 noteFailure(message)
@@ -1358,6 +1412,9 @@ class TaskController private constructor(private val context: Context) {
             } finally {
                 if (runMode == RunMode.WEBVIEW_CLOUD) {
                     result = resolveFinalWebCloudResult(result, forcedErrorCode, isCancelled())
+                    if (!gameReadyReached && isWebViewConnectCompatibilityResult(result)) {
+                        webHost.recordConnectOutcome(result)
+                    }
                 }
                 val taskResult = result
                 try {
@@ -1414,6 +1471,43 @@ class TaskController private constructor(private val context: Context) {
                 appLog(level, "$RUN_END_LOG$result")
             }
             return result
+        }
+
+        /** 进入官方网页和 Python 之前完成 WebView 版本与本地空白页能力检测，不登录也不耗云游戏时长。 */
+        private fun ensureWebViewCapabilityBeforeRun(): String? {
+            val check = webHost.checkWebViewCapability(snapshot.webViewMinVersion, force = false)
+            stateData.update {
+                it.copy(
+                    webViewCheck = check.status,
+                    webViewProvider = check.provider,
+                    webViewVersion = check.versionName,
+                )
+            }
+            val summaryLine = "WebView 兼容性预检：status=${check.status.name}, provider=${check.provider ?: "未知"}, " +
+                "version=${check.versionName ?: "未知"}, min=${check.minVersion}, fromCache=${check.fromCache}" +
+                (check.reason?.let { ", reason=$it" } ?: "")
+            when (check.status) {
+                WebViewCheckStatus.READY -> {
+                    appLog(LogLevel.INFO, summaryLine)
+                    return null
+                }
+                WebViewCheckStatus.VERSION_TOO_LOW -> {
+                    val msg = "系统 WebView 版本过低（当前 ${check.versionName ?: "未知"}，最低要求 Chromium ${check.minVersion}），请先更新系统 WebView"
+                    noteFailure(msg)
+                    appLog(LogLevel.ERROR, "$summaryLine；$msg")
+                    return "webview_version_low"
+                }
+                WebViewCheckStatus.UNSUPPORTED -> {
+                    val msg = "当前系统 WebView 缺少云游戏所需接口能力（${check.reason ?: "unknown"}），已中止启动"
+                    noteFailure(msg)
+                    appLog(LogLevel.ERROR, "$summaryLine；$msg")
+                    return "webview_unsupported"
+                }
+                else -> {
+                    appLog(LogLevel.WARNING, "$summaryLine；预检结果暂不确定，将通过首次正式连接最终确认")
+                    return null
+                }
+            }
         }
 
         private fun runPython(): String {
@@ -1771,6 +1865,9 @@ class TaskController private constructor(private val context: Context) {
         fun gameReady(elapsedMs: Long) {
             gameReadyReached = true
             inCloudQueue = false
+            if (runMode == RunMode.WEBVIEW_CLOUD) {
+                webHost.recordConnectOutcome("ok")
+            }
             timings["game_ready_seconds"] = elapsedMs
             observeStage(UsageStage.TASK)
             phaseBeforePause = TaskPhase.RUNNING

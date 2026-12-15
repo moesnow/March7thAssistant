@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>M7A WebView Capability Check</title>
+</head>
+<body>
+<script>
+(function () {
+  'use strict';
+
+  var startTs = Date.now();
+  var finished = false;
+
+  function safeError(err) {
+    if (!err) return 'unknown';
+    if (typeof err === 'object' && err.message) return String(err.message).slice(0, 160);
+    return String(err).slice(0, 160);
+  }
+
+  function deliver(result) {
+    if (finished) return;
+    finished = true;
+    result.elapsedMs = Math.max(0, Date.now() - startTs);
+    window.__m7capResult = result;
+    try {
+      if (window.m7capChannel && typeof window.m7capChannel.postMessage === 'function') {
+        window.m7capChannel.postMessage(JSON.stringify(result));
+      }
+    } catch (e) {
+      // Fallback: Kotlin side can still read window.__m7capResult if needed.
+    }
+  }
+
+  function checkCanvas2d() {
+    try {
+      var canvas = document.createElement('canvas');
+      canvas.width = 16;
+      canvas.height = 16;
+      var ctx = canvas.getContext('2d');
+      if (!ctx || typeof ctx.fillRect !== 'function' || typeof ctx.getImageData !== 'function') {
+        return { ok: false, error: 'no_2d_context' };
+      }
+      ctx.fillStyle = 'rgb(18, 52, 86)';
+      ctx.fillRect(0, 0, 16, 16);
+      var data = ctx.getImageData(4, 4, 1, 1).data;
+      if (!data || data.length < 4) {
+        return { ok: false, error: 'empty_image_data' };
+      }
+      var pixelOk =
+        Math.abs(data[0] - 18) <= 2 &&
+        Math.abs(data[1] - 52) <= 2 &&
+        Math.abs(data[2] - 86) <= 2 &&
+        data[3] >= 250;
+      if (!pixelOk) {
+        return { ok: false, error: 'pixel_mismatch:' + data[0] + ',' + data[1] + ',' + data[2] + ',' + data[3] };
+      }
+      var dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+      if (typeof dataUrl !== 'string' || dataUrl.indexOf('data:image/jpeg;base64,') !== 0) {
+        return { ok: false, error: 'jpeg_dataurl_invalid' };
+      }
+      return { ok: true, error: null };
+    } catch (err) {
+      return { ok: false, error: safeError(err) };
+    }
+  }
+
+  function closePeerSafely(pc) {
+    if (!pc) return;
+    try {
+      pc.onicecandidate = null;
+      pc.ondatachannel = null;
+      pc.close();
+    } catch (e) {
+      // Ignore close error.
+    }
+  }
+
+  function checkH264Sdp() {
+    return new Promise(function (resolve) {
+      var pc = null;
+      try {
+        pc = new RTCPeerConnection({ sdpSemantics: 'unified-plan' });
+      } catch (err) {
+        resolve({ addTransceiver: false, h264Sdp: false, h265Sdp: false, error: safeError(err) });
+        return;
+      }
+      if (typeof pc.addTransceiver !== 'function') {
+        closePeerSafely(pc);
+        resolve({ addTransceiver: false, h264Sdp: false, h265Sdp: false, error: 'missing_addTransceiver' });
+        return;
+      }
+      try {
+        pc.addTransceiver('video', { direction: 'recvonly' });
+      } catch (err2) {
+        closePeerSafely(pc);
+        resolve({ addTransceiver: false, h264Sdp: false, h265Sdp: false, error: safeError(err2) });
+        return;
+      }
+      try {
+        Promise.resolve(pc.createOffer())
+          .then(function (offer) {
+            var sdp = offer && typeof offer.sdp === 'string' ? offer.sdp : '';
+            var h264 = /H264\/90000/i.test(sdp);
+            var h265 = /(?:H265|HEVC)\/90000/i.test(sdp);
+            closePeerSafely(pc);
+            resolve({
+              addTransceiver: true,
+              h264Sdp: h264,
+              h265Sdp: h265,
+              error: h264 ? null : 'no_h264_in_sdp'
+            });
+          })
+          .catch(function (err3) {
+            closePeerSafely(pc);
+            resolve({ addTransceiver: true, h264Sdp: false, h265Sdp: false, error: safeError(err3) });
+          });
+      } catch (err4) {
+        closePeerSafely(pc);
+        resolve({ addTransceiver: true, h264Sdp: false, h265Sdp: false, error: safeError(err4) });
+      }
+    });
+  }
+
+  function checkDataChannelLoopback() {
+    return new Promise(function (resolve) {
+      var done = false;
+      var pc1 = null;
+      var pc2 = null;
+      var dc1 = null;
+      var timer = null;
+
+      function finish(status, errMsg) {
+        if (done) return;
+        done = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        try {
+          if (dc1) dc1.close();
+        } catch (e) {
+          // Ignore close error.
+        }
+        closePeerSafely(pc1);
+        closePeerSafely(pc2);
+        resolve({ status: status, error: errMsg || null });
+      }
+
+      timer = setTimeout(function () {
+        finish('timeout', 'loopback_timeout');
+      }, 2500);
+
+      try {
+        pc1 = new RTCPeerConnection({ iceServers: [] });
+        pc2 = new RTCPeerConnection({ iceServers: [] });
+        if (typeof pc1.createDataChannel !== 'function') {
+          finish('error', 'missing_createDataChannel');
+          return;
+        }
+
+        pc1.onicecandidate = function (ev) {
+          if (done || !ev || !ev.candidate) return;
+          try {
+            Promise.resolve(pc2.addIceCandidate(ev.candidate)).catch(function () {});
+          } catch (e) {}
+        };
+        pc2.onicecandidate = function (ev) {
+          if (done || !ev || !ev.candidate) return;
+          try {
+            Promise.resolve(pc1.addIceCandidate(ev.candidate)).catch(function () {});
+          } catch (e) {}
+        };
+
+        pc2.ondatachannel = function (ev) {
+          var ch = ev && ev.channel;
+          if (!ch) return;
+          ch.onmessage = function (msgEv) {
+            if (msgEv && msgEv.data === 'm7a-ping') {
+              finish('ok', null);
+            }
+          };
+          ch.onerror = function (errEv) {
+            finish('error', safeError(errEv && errEv.error ? errEv.error : 'dc2_error'));
+          };
+        };
+
+        dc1 = pc1.createDataChannel('m7a-probe');
+        dc1.onopen = function () {
+          try {
+            dc1.send('m7a-ping');
+          } catch (sendErr) {
+            finish('error', safeError(sendErr));
+          }
+        };
+        dc1.onerror = function (errEv) {
+          finish('error', safeError(errEv && errEv.error ? errEv.error : 'dc1_error'));
+        };
+
+        Promise.resolve(pc1.createOffer())
+          .then(function (offer) {
+            return Promise.resolve(pc1.setLocalDescription(offer)).then(function () {
+              return pc2.setRemoteDescription(offer);
+            });
+          })
+          .then(function () {
+            return pc2.createAnswer();
+          })
+          .then(function (answer) {
+            return Promise.resolve(pc2.setLocalDescription(answer)).then(function () {
+              return pc1.setRemoteDescription(answer);
+            });
+          })
+          .catch(function (err) {
+            finish('error', safeError(err));
+          });
+      } catch (outerErr) {
+        finish('error', safeError(outerErr));
+      }
+    });
+  }
+
+  var proxyOk =
+    typeof Proxy === 'function' &&
+    typeof Symbol === 'function' &&
+    typeof WeakMap === 'function' &&
+    typeof Promise === 'function';
+  var webSocketOk = typeof WebSocket === 'function';
+  var rtcPeerOk = typeof RTCPeerConnection === 'function';
+  var rtcDataChannelOk =
+    typeof RTCDataChannel === 'function' ||
+    typeof RTCDataChannel === 'object' ||
+    (rtcPeerOk && typeof RTCPeerConnection.prototype.createDataChannel === 'function');
+  var mediaStreamTrackOk = typeof MediaStreamTrack === 'function';
+  var videoDecoderOk = typeof VideoDecoder === 'function';
+  var encodedStreamsOk =
+    typeof RTCRtpReceiver === 'function' &&
+    RTCRtpReceiver.prototype &&
+    typeof RTCRtpReceiver.prototype.createEncodedStreams === 'function';
+  var canvasRes = checkCanvas2d();
+
+  var baseResult = {
+    ok: true,
+    proxy: proxyOk,
+    webSocket: webSocketOk,
+    rtcPeerConnection: rtcPeerOk,
+    rtcDataChannel: rtcDataChannelOk,
+    mediaStreamTrack: mediaStreamTrackOk,
+    addTransceiver: false,
+    h264Sdp: false,
+    h265Sdp: false,
+    h264Error: null,
+    dataChannelLoopback: 'skipped',
+    dataChannelError: null,
+    canvas2d: canvasRes.ok,
+    canvasError: canvasRes.error,
+    videoDecoder: videoDecoderOk,
+    encodedStreams: encodedStreamsOk
+  };
+
+  if (typeof Promise !== 'function' || !rtcPeerOk) {
+    baseResult.dataChannelLoopback = rtcPeerOk ? 'error' : 'skipped';
+    deliver(baseResult);
+    return;
+  }
+
+  var globalGuard = setTimeout(function () {
+    if (!finished) {
+      baseResult.dataChannelLoopback = 'timeout';
+      baseResult.dataChannelError = 'global_probe_timeout';
+      deliver(baseResult);
+    }
+  }, 4500);
+
+  var h264Promise = checkH264Sdp().then(function (h264Res) {
+    h264Res = h264Res || {};
+    baseResult.addTransceiver = Boolean(h264Res.addTransceiver);
+    baseResult.h264Sdp = Boolean(h264Res.h264Sdp);
+    baseResult.h265Sdp = Boolean(h264Res.h265Sdp);
+    baseResult.h264Error = h264Res.error || null;
+    return h264Res;
+  });
+
+  var dcPromise = checkDataChannelLoopback().then(function (dcRes) {
+    dcRes = dcRes || {};
+    baseResult.dataChannelLoopback = dcRes.status || 'error';
+    baseResult.dataChannelError = dcRes.error || null;
+    return dcRes;
+  });
+
+  Promise.all([h264Promise, dcPromise])
+    .then(function () {
+      clearTimeout(globalGuard);
+      deliver(baseResult);
+    })
+    .catch(function (err) {
+      clearTimeout(globalGuard);
+      baseResult.dataChannelLoopback = 'error';
+      baseResult.dataChannelError = safeError(err);
+      deliver(baseResult);
+    });
+})();
+</script>
+</body>
+</html>

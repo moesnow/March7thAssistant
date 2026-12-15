@@ -1667,3 +1667,221 @@ def test_probe_detects_render_failed_compatible_mode_dialog_and_pinia_flag():
         steps=[{"op": "call", "method": "probe"}],
     )
     assert flag_out["results"][0]["dialogs"]["disconnected"] == "render_failed"
+
+
+CAPABILITY_HTML_PATH = Path(__file__).resolve().parents[2] / "Android" / "app" / "src" / "main" / "assets" / "webcloud" / "capability_check.html"
+
+
+def _extract_capability_script() -> str:
+    html = CAPABILITY_HTML_PATH.read_text(encoding="utf-8")
+    m = re.search(r"<script>([\s\S]*?)</script>", html)
+    assert m is not None, "capability_check.html 必须包含内联 <script>"
+    return m.group(1)
+
+
+def _run_capability_probe_scenario(scenario: dict) -> dict:
+    script = _extract_capability_script()
+    harness = r"""
+const vm = require('vm');
+const scenario = JSON.parse(process.argv[1]);
+const scriptSource = process.argv[2];
+
+let posted = null;
+let peersClosed = 0;
+
+function makeCanvas() {
+  return {
+    width: 0,
+    height: 0,
+    getContext(kind) {
+      if (kind !== '2d') return null;
+      if (scenario.canvasThrows) throw new Error('SecurityError');
+      if (scenario.noCanvas2d) return null;
+      return {
+        fillStyle: '',
+        fillRect() {},
+        getImageData() {
+          if (scenario.badCanvasPixel) return { data: new Uint8ClampedArray([0, 0, 0, 255]) };
+          return { data: new Uint8ClampedArray([18, 52, 86, 255]) };
+        },
+      };
+    },
+    toDataURL(mime) {
+      if (scenario.badDataUrl) return 'data:,';
+      return 'data:' + mime + ';base64,AAAA';
+    },
+  };
+}
+
+class FakeDataChannel {
+  constructor(peer) {
+    this._peer = peer;
+    this.onopen = null;
+    this.onmessage = null;
+    this.onerror = null;
+  }
+  send(msg) {
+    if (this._remote && typeof this._remote.onmessage === 'function') {
+      setTimeout(() => this._remote.onmessage({ data: msg }), 1);
+    }
+  }
+  close() {}
+}
+
+class FakeRTCPeerConnection {
+  constructor(cfg) {
+    this._cfg = cfg || {};
+    this.onicecandidate = null;
+    this.ondatachannel = null;
+    this._dc = null;
+  }
+  addTransceiver(kind, opts) {
+    if (scenario.noAddTransceiver) throw new Error('not supported');
+    this._transceiver = { kind, opts };
+  }
+  createDataChannel(label) {
+    if (scenario.dcError) throw new Error('dc_unsupported');
+    this._dc = new FakeDataChannel(this);
+    return this._dc;
+  }
+  async createOffer() {
+    if (this._transceiver) {
+      const sdp = scenario.noH264
+        ? 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n'
+        : 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 H264/90000\r\na=rtpmap:97 H265/90000\r\n';
+      return { type: 'offer', sdp };
+    }
+    return { type: 'offer', sdp: 'v=0\r\nm=application 9 DTLS/SCTP 5000\r\n' };
+  }
+  async createAnswer() {
+    return { type: 'answer', sdp: 'v=0\r\nm=application 9 DTLS/SCTP 5000\r\n' };
+  }
+  async setLocalDescription(desc) {
+    this._local = desc;
+    if (desc && desc.type === 'offer' && this._dc && !scenario.dcTimeout) {
+      this._peerOfferReady = true;
+    }
+  }
+  async setRemoteDescription(desc) {
+    this._remoteDesc = desc;
+    if (desc && desc.type === 'answer' && this._dc && !scenario.dcTimeout) {
+      const remoteCh = new FakeDataChannel(null);
+      this._dc._remote = remoteCh;
+      setTimeout(() => {
+        if (FakeRTCPeerConnection._lastCallee && typeof FakeRTCPeerConnection._lastCallee.ondatachannel === 'function') {
+          FakeRTCPeerConnection._lastCallee.ondatachannel({ channel: remoteCh });
+        }
+        if (typeof this._dc.onopen === 'function') this._dc.onopen();
+      }, 2);
+    }
+    if (desc && desc.type === 'offer') {
+      FakeRTCPeerConnection._lastCallee = this;
+    }
+  }
+  async addIceCandidate() {}
+  close() {
+    peersClosed += 1;
+  }
+}
+
+if (scenario.noAddTransceiver) {
+  delete FakeRTCPeerConnection.prototype.addTransceiver;
+}
+
+const sandbox = {
+  console,
+  Date,
+  Math,
+  JSON,
+  Promise,
+  Proxy,
+  Symbol,
+  WeakMap,
+  setTimeout: (fn, ms) => setTimeout(fn, scenario.dcTimeout ? (ms === 2500 ? 25 : Math.min(ms, 200)) : ms),
+  clearTimeout,
+  document: {
+    createElement(tag) {
+      if (tag === 'canvas') return makeCanvas();
+      return {};
+    },
+  },
+  WebSocket: scenario.noWebSocket ? undefined : function WebSocket() {},
+  RTCPeerConnection: scenario.noWebRTC ? undefined : FakeRTCPeerConnection,
+  RTCDataChannel: scenario.noWebRTC ? undefined : FakeDataChannel,
+  MediaStreamTrack: scenario.noMediaStreamTrack ? undefined : function MediaStreamTrack() {},
+  VideoDecoder: scenario.noVideoDecoder ? undefined : function VideoDecoder() {},
+  RTCRtpReceiver: { prototype: { createEncodedStreams() {} } },
+};
+sandbox.window = sandbox;
+sandbox.m7capChannel = {
+  postMessage(str) {
+    posted = JSON.parse(str);
+  },
+};
+
+vm.runInNewContext(scriptSource, sandbox);
+
+function waitDone(tries) {
+  if (posted !== null || tries <= 0) {
+    process.stdout.write(JSON.stringify({ posted, peersClosed }));
+    process.exit(0);
+  }
+  setTimeout(() => waitDone(tries - 1), 10);
+}
+waitDone(80);
+"""
+    proc = subprocess.run(
+        ["node", "-e", harness, json.dumps(scenario), script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=10,
+    )
+    return json.loads(proc.stdout)
+
+
+def test_capability_check_html_syntax_and_all_probe_branches():
+    script = _extract_capability_script()
+    # 严禁引入现代运算符（?. / ?? / ||=），保证旧版 Chromium WebView 也能完整回报缺失项。
+    assert "?." not in script
+    assert "??" not in script
+    assert "||=" not in script
+    assert "=>" not in script
+
+    # 1. 全量支持场景
+    ok_res = _run_capability_probe_scenario({})
+    p = ok_res["posted"]
+    assert p is not None and p["ok"] is True
+    assert p["proxy"] is True
+    assert p["webSocket"] is True
+    assert p["rtcPeerConnection"] is True
+    assert p["rtcDataChannel"] is True
+    assert p["mediaStreamTrack"] is True
+    assert p["addTransceiver"] is True
+    assert p["h264Sdp"] is True
+    assert p["h265Sdp"] is True
+    assert p["dataChannelLoopback"] == "ok"
+    assert p["canvas2d"] is True
+    assert ok_res["peersClosed"] == 3  # 1 个 H264 探测 PC + 2 个 DataChannel 环回 PC 均已释放
+
+    # 2. 缺 H.264 解码器
+    no_h264 = _run_capability_probe_scenario({"noH264": True})["posted"]
+    assert no_h264["addTransceiver"] is True
+    assert no_h264["h264Sdp"] is False
+    assert no_h264["h264Error"] == "no_h264_in_sdp"
+
+    # 3. 缺 addTransceiver（旧内核）
+    no_tr = _run_capability_probe_scenario({"noAddTransceiver": True})["posted"]
+    assert no_tr["addTransceiver"] is False
+    assert no_tr["h264Sdp"] is False
+
+    # 4. Canvas 2D SecurityError
+    bad_canvas = _run_capability_probe_scenario({"canvasThrows": True})["posted"]
+    assert bad_canvas["canvas2d"] is False
+    assert "SecurityError" in bad_canvas["canvasError"]
+
+    # 5. DataChannel 环回超时 -> 返回 timeout（供 Kotlin 判 INDETERMINATE）
+    dc_timeout = _run_capability_probe_scenario({"dcTimeout": True})["posted"]
+    assert dc_timeout["dataChannelLoopback"] == "timeout"
+    assert dc_timeout["h264Sdp"] is True

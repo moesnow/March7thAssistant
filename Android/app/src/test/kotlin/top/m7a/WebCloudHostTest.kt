@@ -112,6 +112,9 @@ class WebCloudHostTest {
         assertTrue(mobile.contains("Android"))
         assertTrue(mobile.contains("Mobile"))
         assertTrue(mobile.contains("Chrome/156.0.0.0"))
+
+        assertEquals(WebCloudHost.OFFICIAL_URL, defaultUrlForViewportMode(WebCloudHost.MODE_GAME_1080))
+        assertEquals(WebCloudHost.OFFICIAL_MOBILE_URL, defaultUrlForViewportMode(WebCloudHost.MODE_LOGIN_PORTRAIT))
     }
 
     @Test

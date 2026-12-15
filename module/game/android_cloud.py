@@ -289,7 +289,9 @@ class AndroidWebCloudController(GameControllerBase):
 
     def _probe_page(self, timeout_ms: int = 4_000, *, respect_pause: bool = True) -> dict:
         host = self._require_web_host()
-        for attempt in range(3):
+        pause_recoveries = 0
+        timeout_retries = 0
+        while True:
             self._checkpoint(respect_pause=respect_pause)
             data = self._parse_host_json(host.probePage(int(timeout_ms)), default_code="webview_page_not_ready")
             if data.get("ok") is True:
@@ -299,11 +301,19 @@ class AndroidWebCloudController(GameControllerBase):
             if code == "webview_call_cancelled":
                 if self.is_cancelled():
                     raise RunStopRequested()
-                if respect_pause and attempt < 2:
+                if respect_pause and pause_recoveries < 2:
+                    pause_recoveries += 1
                     self._checkpoint(respect_pause=True)
                     continue
+            if code == "webview_timeout":
+                if timeout_retries < 1:
+                    timeout_retries += 1
+                    self.log_warning("页面状态探测超时，正在重试一次（1/1）")
+                    self._sleep(min(0.5, self._poll_interval_s), respect_pause=respect_pause)
+                    continue
+                msg = data.get("message") or data.get("error") or "页面状态探测超时"
+                raise WebCloudError("webview_page_not_ready", msg, detail="webview_timeout")
             self._raise_for_host_error(data, default_code="webview_page_not_ready")
-        raise WebCloudError("webview_page_not_ready", "页面状态探测被中断")
 
     def _record_probe_state(self, probe: dict) -> None:
         entry_state = probe.get("entryState")
@@ -323,7 +333,9 @@ class AndroidWebCloudController(GameControllerBase):
 
     def _eval_bridge(self, expression: str, timeout_ms: int = 5_000, *, respect_pause: bool = True):
         host = self._require_web_host()
-        for attempt in range(3):
+        pause_recoveries = 0
+        timeout_retries = 0
+        while True:
             self._checkpoint(respect_pause=respect_pause)
             outer = self._parse_host_json(host.evalScript(expression, int(timeout_ms)), default_code="webview_page_not_ready")
             if outer.get("ok") is not True:
@@ -331,15 +343,23 @@ class AndroidWebCloudController(GameControllerBase):
                 if code == "webview_call_cancelled":
                     if self.is_cancelled():
                         raise RunStopRequested()
-                    if respect_pause and attempt < 2:
+                    if respect_pause and pause_recoveries < 2:
+                        pause_recoveries += 1
                         self._checkpoint(respect_pause=True)
                         continue
+                if code == "webview_timeout":
+                    if timeout_retries < 1:
+                        timeout_retries += 1
+                        self.log_warning("页面脚本执行超时，正在重试一次（1/1）")
+                        self._sleep(min(0.5, self._poll_interval_s), respect_pause=respect_pause)
+                        continue
+                    msg = outer.get("message") or outer.get("error") or "页面脚本执行超时"
+                    raise WebCloudError("webview_page_not_ready", msg, detail="webview_timeout")
                 self._raise_for_host_error(outer, default_code="webview_page_not_ready")
             value = outer.get("value")
             if isinstance(value, dict) and value.get("ok") is False:
                 self._raise_for_host_error(value, default_code="webview_bridge_mismatch")
             return value
-        raise WebCloudError("webview_page_not_ready", "页面脚本执行被中断")
 
     # ==================== 取帧与错误截图 ====================
 
@@ -1071,11 +1091,18 @@ class AndroidWebCloudController(GameControllerBase):
                 if not game_stage_reported:
                     self._notify_cloud_state("game", None)
                     game_stage_reported = True
-                wait_outcome = self._wait_for_first_frame(
-                    initial_probe=probe,
-                    respect_pause=respect_pause,
-                    allow_reconnect=allow_net_reconnect,
-                )
+                try:
+                    wait_outcome = self._wait_for_first_frame(
+                        initial_probe=probe,
+                        respect_pause=respect_pause,
+                        allow_reconnect=allow_net_reconnect,
+                    )
+                except WebCloudError as exc:
+                    if exc.code == "webview_no_frame" and allow_net_reconnect:
+                        self._reconnect_attempts += 1
+                        self.log_warning("等待云游戏首帧超时，重新加载官方页重试一次（1/1）")
+                        return self.startup_entry(disconnected=True, respect_pause=respect_pause)
+                    raise
                 if wait_outcome == "reconnect":
                     self._reconnect_attempts += 1
                     self.log_warning("等待首帧期间检测到云游戏断线，尝试重连（1/1）")

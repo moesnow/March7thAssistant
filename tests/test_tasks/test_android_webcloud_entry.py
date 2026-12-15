@@ -784,3 +784,59 @@ def test_webcloud_logs_vision_and_frame_stats(entry, webcloud_env, monkeypatch):
     assert "OCR 7 次共 2.34 秒" in stats_logs[0]
     assert "模板匹配 2 次共 1.00 秒" in stats_logs[0]
     assert "取帧 12 次共 1.56 秒（P50=122.4ms，P95=141.8ms）" in stats_logs[0]
+
+
+def test_wait_for_webcloud_game_ready_detects_unresponsive_entry_clicks(entry, webcloud_env, monkeypatch):
+    from module.game.cloud_errors import WebCloudError
+
+    controller = webcloud_env(FakeWebCloudController())
+    bridge = Bridge()
+    static_frame = Image.new("RGB", (1920, 1080), (42, 64, 96))
+
+    def fake_take_screenshot(*args, **kwargs):
+        module.automation.auto.screenshot = static_frame
+        return (static_frame, (0, 0, 1920, 1080), 1.0)
+
+    def fake_get_current_screen(*args, **kwargs):
+        module.screen.screen.current_screen = "click_enter"
+        return True
+
+    monkeypatch.setattr(module.automation.auto, "take_screenshot", fake_take_screenshot)
+    monkeypatch.setattr(module.screen.screen, "get_current_screen", fake_get_current_screen)
+    monkeypatch.setattr(module.automation.auto, "click_element", lambda target, *a, **kw: target.endswith("click_enter.png"))
+    monkeypatch.setattr(entry, "_sleep_webcloud_startup", lambda s, b: None)
+
+    with pytest.raises(WebCloudError) as exc_info:
+        entry._wait_for_webcloud_game_ready(
+            controller, module.screen.screen, module.automation.auto, bridge, cfg, log,
+            timeout_seconds=30.0, poll_interval=0.0,
+        )
+    assert exc_info.value.code == "webview_input_unresponsive"
+
+
+def test_wait_for_webcloud_game_ready_does_not_false_positive_when_frames_change(entry, webcloud_env, monkeypatch):
+    controller = webcloud_env(FakeWebCloudController())
+    bridge = Bridge()
+    step = {"n": 0}
+
+    def fake_take_screenshot(*args, **kwargs):
+        step["n"] += 1
+        # 每轮画面都在变化（模拟加载动画/开门），即使连续多次出现 click_enter 也不误报输入无响应。
+        color = ((step["n"] * 45) % 255, 80, 120)
+        frame = Image.new("RGB", (1920, 1080), color)
+        module.automation.auto.screenshot = frame
+        return (frame, (0, 0, 1920, 1080), 1.0)
+
+    def fake_get_current_screen(*args, **kwargs):
+        module.screen.screen.current_screen = "click_enter" if step["n"] <= 5 else "main"
+        return True
+
+    monkeypatch.setattr(module.automation.auto, "take_screenshot", fake_take_screenshot)
+    monkeypatch.setattr(module.screen.screen, "get_current_screen", fake_get_current_screen)
+    monkeypatch.setattr(module.automation.auto, "click_element", lambda target, *a, **kw: target.endswith("click_enter.png"))
+    monkeypatch.setattr(entry, "_sleep_webcloud_startup", lambda s, b: None)
+
+    assert entry._wait_for_webcloud_game_ready(
+        controller, module.screen.screen, module.automation.auto, bridge, cfg, log,
+        timeout_seconds=30.0, poll_interval=0.0,
+    ) is True

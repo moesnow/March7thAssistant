@@ -28,7 +28,9 @@ import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -37,8 +39,10 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -195,6 +199,13 @@ internal fun uaForViewportMode(mode: String, chromeMajor: Int?): String {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
     }
 }
+
+internal fun defaultUrlForViewportMode(mode: String): String =
+    if (mode == WebCloudHost.MODE_LOGIN_PORTRAIT) {
+        WebCloudHost.OFFICIAL_MOBILE_URL
+    } else {
+        WebCloudHost.OFFICIAL_URL
+    }
 
 internal fun normalizeCrop(left: Double, top: Double, width: Double, height: Double): DoubleArray? {
     if (!left.isFinite() || !top.isFinite() || !width.isFinite() || !height.isFinite()) return null
@@ -580,6 +591,42 @@ class WebCloudHost(
         if (all.size <= count) all else all.takeLast(count)
     }
 
+    private val capabilityCache = WebViewCapabilityCache(SharedPreferencesCapabilityStore.create(appContext))
+    @Volatile private var lastCapabilityReportValue: WebViewCapabilityReport? = null
+
+    internal val lastCapabilityReport: WebViewCapabilityReport?
+        get() = lastCapabilityReportValue
+
+    internal fun clearCapabilityCache() {
+        capabilityCache.clear()
+        lastCapabilityReportValue = null
+    }
+
+    internal fun currentCapabilityKey(): WebViewCapabilityKey? {
+        val pkg = readWebViewPackageInfo()
+        val version = pkg.versionName?.takeIf { it.isNotBlank() } ?: return null
+        return WebViewCapabilityKey(
+            provider = pkg.provider.orEmpty(),
+            versionName = version,
+            androidSdk = Build.VERSION.SDK_INT,
+            checkVersion = CAPABILITY_CHECK_VERSION,
+        )
+    }
+
+    internal fun readConnectOutcome(): CachedConnectOutcome? =
+        currentCapabilityKey()?.let { capabilityCache.readConnectOutcome(it) }
+
+    internal fun recordConnectOutcome(resultCode: String) {
+        if (!isWebViewConnectCompatibilityResult(resultCode)) return
+        val key = currentCapabilityKey() ?: return
+        val outcome = capabilityCache.recordConnectOutcome(key, resultCode) ?: return
+        lastCapabilityReportValue = lastCapabilityReportValue?.copy(
+            firstConnectResult = outcome.firstResult,
+            lastConnectResult = outcome.lastResult,
+        )
+        recordEvent("webview_connect_outcome", "first=${outcome.firstResult},last=${outcome.lastResult}")
+    }
+
     internal fun readWebViewPackageInfo(): WebViewPackageInfo {
         val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull()
         val version = pkg?.versionName
@@ -593,6 +640,240 @@ class WebCloudHost(
         }.getOrDefault(false)
         val status = evaluateWebViewCompatibility(pkg.versionName, minVersion, msgSupported)
         return WebViewVersionCheckResult(status, pkg.provider, pkg.versionName, pkg.majorVersion)
+    }
+
+    /**
+     * 同步快速预检（不创建检测 WebView，可在主线程安全调用）：
+     * 先实时比对最低版本号与 WEB_MESSAGE_LISTENER，再查 4 维键缓存；未命中缓存返回 UNCHECKED。
+     */
+    internal fun checkWebViewQuick(
+        minVersion: Int = DEFAULT_MIN_WEBVIEW_VERSION,
+        force: Boolean = false,
+    ): WebViewCapabilityReport {
+        val pkg = readWebViewPackageInfo()
+        val msgSupported = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        }.getOrDefault(false)
+        val report = evaluateQuickWebViewCheck(
+            pkg = pkg,
+            minVersion = minVersion,
+            androidSdk = Build.VERSION.SDK_INT,
+            webMessageSupported = msgSupported,
+            cache = capabilityCache,
+            force = force,
+            checkVersion = CAPABILITY_CHECK_VERSION,
+        )
+        if (report.status != WebViewCheckStatus.UNCHECKED) {
+            lastCapabilityReportValue = report
+        }
+        return report
+    }
+
+    /**
+     * 完整 WebView 兼容性检测（必须在工作线程调用）：
+     * 版本不达标立刻返回 VERSION_TOO_LOW；命中缓存且 !force 直接返回；否则使用独立临时 WebView + WebViewAssetLoader
+     * 加载离线空白检测页（不登录、不联网、不耗云游戏时长），冷启动超时最多有限重试 1 次。
+     */
+    internal fun checkWebViewCapability(
+        minVersion: Int = DEFAULT_MIN_WEBVIEW_VERSION,
+        force: Boolean = false,
+    ): WebViewCapabilityReport {
+        val quick = checkWebViewQuick(minVersion, force)
+        if (quick.status != WebViewCheckStatus.UNCHECKED) {
+            recordEvent(
+                "webview_check",
+                "status=${quick.status.name},reason=${quick.reason},cache=${quick.fromCache},ver=${quick.versionName},min=$minVersion",
+            )
+            return quick
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return quick.copy(status = WebViewCheckStatus.INDETERMINATE, reason = "called_on_main_thread")
+        }
+
+        val docStartSupported = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        }.getOrDefault(false)
+        val abSupported = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
+        }.getOrDefault(false)
+
+        var probeMap: Map<*, *>? = null
+        var evaluated: Pair<WebViewCheckStatus, String?> = WebViewCheckStatus.INDETERMINATE to "probe_timeout"
+        // 冷启动偶发超时仅有限重试 1 次（总上限 2 次），避免误判或无限循环。
+        for (attempt in 0 until 2) {
+            probeMap = runLocalCapabilityProbe(CAPABILITY_PROBE_TIMEOUT_MS)
+            evaluated = evaluateCapabilityProbeResult(probeMap, webMessageSupported = true)
+            if (evaluated.first != WebViewCheckStatus.INDETERMINATE) break
+            if (evaluated.second == "probe_create_failed" || evaluated.second == "probe_render_gone") break
+        }
+
+        val (status, reason) = evaluated
+        val details = sanitizeProbeDetails(
+            probe = probeMap,
+            webMessageSupported = true,
+            docStartScriptSupported = docStartSupported,
+            arrayBufferSupported = abSupported,
+        )
+        val key = quick.versionName?.takeIf { it.isNotBlank() }?.let {
+            WebViewCapabilityKey(quick.provider.orEmpty(), it, Build.VERSION.SDK_INT, CAPABILITY_CHECK_VERSION)
+        }
+        if (key != null && (status == WebViewCheckStatus.READY || status == WebViewCheckStatus.UNSUPPORTED)) {
+            capabilityCache.writeCheck(key, status, reason, details)
+        }
+        val connect = key?.let { capabilityCache.readConnectOutcome(it) }
+        val report = WebViewCapabilityReport(
+            status = status,
+            provider = quick.provider,
+            versionName = quick.versionName,
+            majorVersion = quick.majorVersion,
+            minVersion = minVersion,
+            androidSdk = Build.VERSION.SDK_INT,
+            checkVersion = CAPABILITY_CHECK_VERSION,
+            fromCache = false,
+            reason = reason,
+            probeDetails = details,
+            firstConnectResult = connect?.firstResult,
+            lastConnectResult = connect?.lastResult,
+        )
+        lastCapabilityReportValue = report
+        recordEvent(
+            "webview_check",
+            "status=${status.name},reason=$reason,cache=false,ver=${report.versionName},min=$minVersion,h264=${details["h264Sdp"]},dc=${details["dataChannelLoopback"]}",
+        )
+        return report
+    }
+
+    /**
+     * 创建独立的离线临时 WebView，经 WebViewAssetLoader 加载本地 capability_check.html 检测接口能力，结束后立刻销毁。
+     */
+    private fun runLocalCapabilityProbe(timeoutMs: Int): Map<*, *> {
+        val future = CompletableFuture<Map<*, *>>()
+        val viewRef = arrayOfNulls<WebView>(1)
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(appContext))
+            .build()
+
+        main.post {
+            if (future.isDone) return@post
+            try {
+                val probeView = WebView(MutableContextWrapper(appContext))
+                viewRef[0] = probeView
+                probeView.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = false
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    mediaPlaybackRequiresUserGesture = false
+                    cacheMode = WebSettings.LOAD_NO_CACHE
+                }
+                WebViewCompat.addWebMessageListener(
+                    probeView,
+                    CAPABILITY_CHANNEL_NAME,
+                    setOf(CAPABILITY_ORIGIN),
+                ) { _, message, _, isMainFrame, _ ->
+                    if (!isMainFrame || future.isDone) return@addWebMessageListener
+                    if (message.type == WebMessageCompat.TYPE_STRING) {
+                        val parsed = message.data?.let { raw ->
+                            runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+                        }
+                        if (parsed != null) {
+                            future.complete(parsed)
+                        } else {
+                            future.complete(mapOf("ok" to false, "reason" to "invalid_probe_json"))
+                        }
+                    }
+                }
+                probeView.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? {
+                        val uri = request.url
+                        val isLocalAsset = uri != null &&
+                            "https".equals(uri.scheme, ignoreCase = true) &&
+                            "appassets.androidplatform.net".equals(uri.host, ignoreCase = true) &&
+                            (uri.path ?: "").startsWith(CAPABILITY_PATH_PREFIX)
+                        if (isLocalAsset) {
+                            return assetLoader.shouldInterceptRequest(uri)
+                        }
+                        // 硬隔离：拒绝检测页发起任何外网或非本目录请求，保证零流量、零云游戏时长消耗。
+                        return WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            403,
+                            "Forbidden",
+                            emptyMap(),
+                            ByteArrayInputStream(ByteArray(0)),
+                        )
+                    }
+
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+                    override fun onReceivedError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        error: WebResourceError,
+                    ) {
+                        if (request.isForMainFrame && !future.isDone) {
+                            future.complete(mapOf("ok" to false, "reason" to "probe_load_error_${error.errorCode}"))
+                        }
+                    }
+
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        if (!future.isDone) {
+                            future.complete(mapOf("ok" to false, "reason" to "probe_render_gone"))
+                        }
+                        return true
+                    }
+                }
+                probeView.loadUrl(CAPABILITY_URL)
+            } catch (error: Throwable) {
+                Log.w(TAG, "Failed to create capability probe WebView", error)
+                future.complete(mapOf("ok" to false, "reason" to "probe_create_failed"))
+            }
+        }
+
+        return try {
+            try {
+                future.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                // 兜底：若 postMessage 未及时送达但页面已写入 window.__m7capResult，抢救读取一次。
+                val fallback = CompletableFuture<Map<*, *>?>()
+                main.post {
+                    val v = viewRef[0]
+                    if (v == null) {
+                        fallback.complete(null)
+                        return@post
+                    }
+                    runCatching {
+                        v.evaluateJavascript("window.__m7capResult||null") { raw ->
+                            val parsed = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+                            fallback.complete(parsed)
+                        }
+                    }.onFailure { fallback.complete(null) }
+                }
+                val rescued = runCatching { fallback.get(500L, TimeUnit.MILLISECONDS) }.getOrNull()
+                rescued ?: mapOf("ok" to false, "reason" to "probe_timeout")
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                mapOf("ok" to false, "reason" to "probe_interrupted")
+            } catch (error: Throwable) {
+                Log.w(TAG, "Local capability probe failed", error)
+                mapOf("ok" to false, "reason" to "probe_exception")
+            }
+        } finally {
+            main.post {
+                val probeView = viewRef[0]
+                viewRef[0] = null
+                if (probeView != null) {
+                    runCatching {
+                        probeView.stopLoading()
+                        probeView.loadUrl("about:blank")
+                        probeView.destroy()
+                    }
+                }
+            }
+        }
     }
 
     fun getNetworkType(): String = runCatching {
@@ -734,15 +1015,15 @@ class WebCloudHost(
     /** 2. 确认 WebView 已按对应模式加载官方页并完成 bridge.js 注入。 */
     @JvmOverloads
     fun ensurePageReady(
-        url: String = OFFICIAL_URL,
+        url: String = "",
         viewportMode: String = MODE_GAME_1080,
         timeoutMs: Int = 30_000,
     ): String {
-        val targetUrl = url.trim().ifEmpty { OFFICIAL_URL }
         val targetMode = viewportMode.trim().ifEmpty { MODE_GAME_1080 }
         if (targetMode != MODE_GAME_1080 && targetMode != MODE_LOGIN_PORTRAIT) {
             return errorJson("invalid_argument", "Unsupported viewportMode: $targetMode")
         }
+        val targetUrl = url.trim().ifEmpty { defaultUrlForViewportMode(targetMode) }
         if (classifyNavigationUrl(targetUrl) != NavigationPolicy.ALLOW_IN_WEBVIEW) {
             return errorJson("invalid_argument", "URL is outside official allowlist")
         }
@@ -762,7 +1043,8 @@ class WebCloudHost(
                 current.isBlank() ||
                 current.equals("about:blank", ignoreCase = true) ||
                 !isOfficialCloudHost(current) ||
-                (targetMode == MODE_GAME_1080 && current.contains("/cloud/m/"))
+                (targetMode == MODE_GAME_1080 && current.contains("/cloud/m/")) ||
+                (targetMode == MODE_LOGIN_PORTRAIT && !current.contains("/cloud/m/"))
             if (modeChanged) {
                 applyViewportModeOnMain(targetMode, loadOfficial = true, targetUrl = targetUrl)
             } else if (needsLoad) {
@@ -854,18 +1136,19 @@ class WebCloudHost(
         }
     }
 
-    /** 3. 切换视口与 UA 模式；切模式前先 flushCookies() 再显式 loadUrl("https://sr.mihoyo.com/cloud/")。 */
+    /** 3. 切换视口与 UA 模式；切模式前先 flushCookies() 再显式加载对应入口（登录直达 /cloud/m/，游戏直达 /cloud/）。 */
     fun setViewportMode(mode: String): String {
         val targetMode = mode.trim()
         if (targetMode != MODE_GAME_1080 && targetMode != MODE_LOGIN_PORTRAIT) {
             return errorJson("invalid_argument", "Unsupported viewportMode: $targetMode")
         }
+        val targetUrl = defaultUrlForViewportMode(targetMode)
         if (Looper.myLooper() == Looper.getMainLooper()) {
             ensureWebViewOnMain()
             if (webView == null || !renderAliveFlag) {
                 return errorJson("webview_render_gone", "WebView render process unavailable")
             }
-            applyViewportModeOnMain(targetMode, loadOfficial = true, targetUrl = OFFICIAL_URL)
+            applyViewportModeOnMain(targetMode, loadOfficial = true, targetUrl = targetUrl)
             return okJson()
         }
         return executeOnMain(5_000, respectCancel = false) { out ->
@@ -874,7 +1157,7 @@ class WebCloudHost(
                 out.complete(errorJson("webview_render_gone", "WebView render process unavailable"))
                 return@executeOnMain
             }
-            applyViewportModeOnMain(targetMode, loadOfficial = true, targetUrl = OFFICIAL_URL)
+            applyViewportModeOnMain(targetMode, loadOfficial = true, targetUrl = targetUrl)
             out.complete(okJson())
         } ?: errorJson("webview_timeout", "setViewportMode timed out")
     }
@@ -1734,7 +2017,7 @@ class WebCloudHost(
             domStorageEnabled = true
             userAgentString = uaForViewportMode(viewportModeValue, cachedChromeMajor)
             useWideViewPort = true
-            loadWithOverviewMode = true
+            loadWithOverviewMode = (viewportModeValue == MODE_GAME_1080)
             builtInZoomControls = true
             displayZoomControls = false
             mediaPlaybackRequiresUserGesture = false
@@ -1880,10 +2163,11 @@ class WebCloudHost(
         bridgeReadyFlag = false
         val view = webView ?: return
         view.settings.userAgentString = uaForViewportMode(mode, cachedChromeMajor)
+        view.settings.loadWithOverviewMode = (mode == MODE_GAME_1080)
         hostWrapperLayout?.requestLayout()
         CookieManager.getInstance().flush()
         if (loadOfficial) {
-            // 方案 §7.3 硬性要求：切模式时必须显式 loadUrl("https://sr.mihoyo.com/cloud/")，严禁对 /cloud/m/#/ 直接 reload()。
+            // 方案 §7.3 硬性要求：切回 game_1080 时显式 loadUrl("/cloud/")，严禁对 /cloud/m/#/ 直接 reload()；登录直达 /cloud/m/。
             view.loadUrl(targetUrl)
             currentUrl = targetUrl
         }
@@ -2037,7 +2321,7 @@ class WebCloudHost(
             domStorageEnabled = true
             userAgentString = uaForViewportMode(viewportModeValue, cachedChromeMajor)
             useWideViewPort = true
-            loadWithOverviewMode = true
+            loadWithOverviewMode = (viewportModeValue == MODE_GAME_1080)
             allowFileAccess = false
             allowContentAccess = false
         }
@@ -2247,6 +2531,7 @@ class WebCloudHost(
     companion object {
         private const val TAG = "M7AWebCloud"
         const val OFFICIAL_URL = "https://sr.mihoyo.com/cloud/"
+        const val OFFICIAL_MOBILE_URL = "https://sr.mihoyo.com/cloud/m/"
         const val OFFICIAL_ORIGIN = "https://sr.mihoyo.com"
         const val MODE_GAME_1080 = "game_1080"
         const val MODE_LOGIN_PORTRAIT = "login_portrait"
@@ -2256,6 +2541,7 @@ class WebCloudHost(
         private const val LOGICAL_WIDTH = 1920.0
         private const val LOGICAL_HEIGHT = 1080.0
         private const val POLL_SLICE_MS = 150L
+        private const val CAPABILITY_PROBE_TIMEOUT_MS = 6_000
         private const val SAFETY_KEY_HOLD_MS = 5_000L
         private const val MAX_EVENTS = 500
 
