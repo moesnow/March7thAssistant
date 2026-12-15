@@ -22,6 +22,7 @@ class PureFiction(BaseChallenge):
     def run(self):
         '''执行挑战'''
         self.regular_full_stars = False
+        self.regular_completed = False
         self.stellar.validate_teams()
         log.hr(f"准备{self.name}", 0)
         if self.prepare():
@@ -29,7 +30,7 @@ class PureFiction(BaseChallenge):
                 self.stellar.run_selected_levels()
             else:
                 self.stellar.ensure_mode(False)
-                self.start_challenges()
+                self.regular_completed = bool(self.start_challenges())
                 self.collect_rewards()
         log.hr("完成", 2)
 
@@ -83,8 +84,6 @@ class PureFiction(BaseChallenge):
             stars = self.judge_stars(top_left)
             log.info(f"第{level}层星数{stars}")
             if stars == self.max_star:
-                if level == self.stellar.highest_level:
-                    self.regular_full_stars = True
                 continue
 
             if not self.start_challenge(level):

@@ -314,8 +314,17 @@ def test_load_exported_characters_isolates_accounts(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
+    # 账号 A 以真实字符串属性 bound_account="10001" 可正常加载自己的完整面板
+    cfg_a = Mock()
+    cfg_a.bound_account = "10001"
+    cfg_a.get_value.side_effect = lambda key, default=None: {
+        "challenge_auto_team_auto_export_enable": False,
+        "challenge_auto_team_refresh_days": 7,
+    }.get(key, default)
+    assert len(auto_team.load_exported_characters(cfg_a)) == len(SAMPLE_BOX)
+
     cfg_b = Mock()
-    cfg_b.bound_account.return_value = "10002"
+    cfg_b.bound_account = "10002"
     cfg_b.get_value.side_effect = lambda key, default=None: {
         "challenge_auto_team_auto_export_enable": False,
         "challenge_auto_team_refresh_days": 7,
@@ -420,3 +429,26 @@ def test_challenge_manager_stellar_chase_gates_and_restores(monkeypatch):
     ]
     assert mode_full.stellar.enabled is False
     assert mode_full.level_range == [3, 4]
+
+    # 本轮刚打满星（开打前未满，打完后 verify_total_full_stars 返回 True）应触发追打
+    calls.clear()
+    mode_just_cleared = FakeMode(full_stars=False, level_range=(10, 12))
+    mode_just_cleared.stellar.highest_level = 12
+    mode_just_cleared.regular_completed = True
+    mode_just_cleared.verify_total_full_stars = lambda: True
+    mgr.game_modes = {"memoryofchaos": mode_just_cleared}
+    mgr.run("memoryofchaos")
+    assert calls == [
+        (False, [10, 12], ["ManualA"]),
+        (True, [12, 12], ["ManualA"]),
+    ]
+
+    # 最高关 3 星但总星未满（如 35/36，verify_total_full_stars 返回 False）不得追打
+    calls.clear()
+    mode_35_36 = FakeMode(full_stars=False, level_range=(10, 12))
+    mode_35_36.stellar.highest_level = 12
+    mode_35_36.regular_completed = True
+    mode_35_36.verify_total_full_stars = lambda: False
+    mgr.game_modes = {"memoryofchaos": mode_35_36}
+    mgr.run("memoryofchaos")
+    assert len(calls) == 1

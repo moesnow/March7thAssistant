@@ -654,15 +654,16 @@ def _generate_candidate_teams(
                 combos = [
                     (mates[i], mates[j])
                     for i in range(len(mates))
-                    for j in range(i + 1, min(len(mates), i + 5))
+                    for j in range(i + 1, min(len(mates), i + 6))
                     if mates[i]["identity"] != mates[j]["identity"]
-                ][:10]
+                ]
             elif need == 3:
+                # C(6, 3) = 20，保留全部组合避免截取前 10 组时所有候选都包含 mates[0] 导致无互斥解
                 combos = [
                     combo
                     for combo in itertools.combinations(mates[:6], 3)
                     if len({m["identity"] for m in combo}) == 3
-                ][:10]
+                ]
             else:
                 combos = [tuple(mates[:need])]
 
@@ -928,13 +929,12 @@ def read_stage_context() -> StageContext:
 
 def _current_account_uid(cfg) -> str | None:
     bound = getattr(cfg, "bound_account", None)
-    if callable(bound):
-        try:
-            uid = bound()
-            if uid:
-                return str(uid)
-        except Exception:
-            pass
+    try:
+        uid = bound() if callable(bound) else bound
+    except Exception:
+        return None
+    if isinstance(uid, str) and uid.strip():
+        return uid.strip()
     return None
 
 

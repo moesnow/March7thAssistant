@@ -85,17 +85,23 @@ class ChallengeManager:
         self._apply_auto_team(mode, game_mode, manual_teams=manual_teams)
         game_mode.run()
 
-        # 仅在确认本期常规已满星且配置关卡范围包含最高关时，追打最高关星启模式（3 队）
+        # 仅在确认本期常规总星已满且配置关卡范围包含最高关时，追打最高关星启模式（3 队）
         if (
             mode in ("memoryofchaos", "purefiction", "apocalyptic")
             and not game_mode.stellar.enabled
             and cfg.get_value("challenge_auto_stellar_after_full_stars", False) is True
-            and getattr(game_mode, "regular_full_stars", False) is True
             and self._range_includes_highest(game_mode)
         ):
+            confirmed_full = getattr(game_mode, "regular_full_stars", False) is True
+            if not confirmed_full and getattr(game_mode, "regular_completed", False) is True:
+                verify_fn = getattr(game_mode, "verify_total_full_stars", None)
+                if callable(verify_fn):
+                    confirmed_full = bool(verify_fn())
+            if not confirmed_full:
+                return
             highest = game_mode.stellar.highest_level
             orig_range = list(game_mode.level_range)
-            log.info(f"[{mode}] 已确认常规模式满星，自动切换星启模式（3 队）追打第 {highest} 关")
+            log.info(f"[{mode}] 已确认常规模式总星满星，自动切换星启模式（3 队）追打第 {highest} 关")
             game_mode.stellar.enabled = True
             game_mode.level_range = [highest, highest]
             try:

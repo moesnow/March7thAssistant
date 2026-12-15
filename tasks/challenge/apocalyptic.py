@@ -22,6 +22,7 @@ class Apocalyptic(BaseChallenge):
     def run(self):
         '''执行挑战'''
         self.regular_full_stars = False
+        self.regular_completed = False
         self.stellar.validate_teams()
         log.hr(f"准备{self.name}", 0)
         if self.prepare():
@@ -29,7 +30,7 @@ class Apocalyptic(BaseChallenge):
                 self.stellar.run_selected_levels()
             else:
                 self.stellar.ensure_mode(False)
-                self.start_challenges()
+                self.regular_completed = bool(self.start_challenges())
                 self.collect_rewards()
         log.hr("完成", 2)
 
@@ -85,8 +86,6 @@ class Apocalyptic(BaseChallenge):
             stars = self.judge_stars(top_left)
             log.info(f"第{level}层星数{stars}")
             if stars == self.max_star:
-                if level == self.stellar.highest_level:
-                    self.regular_full_stars = True
                 auto.click_element(f"{level:02}", "text", max_retries=20, crop=(330.0 / 1920, 90.0 / 1080, 1562.0 / 1920, 1060.0 / 1080), include=True)
                 time.sleep(0.5)
                 continue

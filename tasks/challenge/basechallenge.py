@@ -16,6 +16,7 @@ class BaseChallenge(ABC):
         self.max_level = 0
         self.max_star = 3
         self.regular_full_stars = False
+        self.regular_completed = False
         self.character_list = CharacterList(auto)
 
     @abstractmethod
@@ -71,6 +72,26 @@ class BaseChallenge(ABC):
                 else:
                     return False
         return False
+
+    def verify_total_full_stars(self) -> bool:
+        """在指南页核验本期常规总星数是否已达满星（如 36/36 或 12/12）。"""
+        if self.regular_full_stars:
+            return True
+        from module.screen import screen
+        screen.change_to("guide4")
+        tab_text = "忘却之庭" if self.name == "混沌回忆" else ("日幻影" if self.name == "末日幻影" else self.name)
+        tab_crop = (
+            (274.0 / 1920, 419.0 / 1080, 670.0 / 1920, (419.0 + 322.0) / 1080)
+            if self.name == "末日幻影"
+            else (231.0 / 1920, 420.0 / 1080, 450.0 / 1920, 536.0 / 1080)
+        )
+        if not auto.click_element(tab_text, "text", max_retries=10, crop=tab_crop, include=(self.name == "末日幻影")):
+            return False
+        time.sleep(1)
+        find_text = "日幻影" if self.name == "末日幻影" else self.name
+        if not auto.find_element(find_text, "text", max_retries=10, crop=(689.0 / 1920, 285.0 / 1080, 970.0 / 1920, 474.0 / 1080), include=True):
+            return False
+        return bool(self.check_star_in_ocr_results(auto.ocr_result))
 
     def select_characters(self, team_config, team_image_path, *, switch_team=True):
         '''选择角色'''
