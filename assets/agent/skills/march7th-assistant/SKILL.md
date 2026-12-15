@@ -21,7 +21,7 @@ license: GPL-3.0
 
 ## 1. 找到安装位置
 
-1. 读安装登记文件：Windows 为 `%LOCALAPPDATA%\March7thAssistant\installs.json`，macOS 为 `~/Library/Application Support/March7thAssistant/installs.json`（Linux 为 `${XDG_DATA_HOME:-~/.local/share}/March7thAssistant/installs.json`）；小助手每次启动都会登记安装路径与版本，最近使用的排在最前。
+1. 读安装登记文件：Windows 为 `%LOCALAPPDATA%\March7thAssistant\installs.json`，macOS / Linux 为 `${XDG_DATA_HOME:-~/.local/share}/March7thAssistant/installs.json`；小助手每次启动都会登记安装路径与版本，最近使用的排在最前。
 2. 用户给出的路径。
 3. 少数常见位置（Windows 如 `~\Games\March7thAssistant`、`D:\March7thAssistant`；macOS 如 `/Applications/March7th Assistant.app`）。**不要全盘搜索**；找不到就问用户。
 
