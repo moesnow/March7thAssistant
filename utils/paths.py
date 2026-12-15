@@ -135,6 +135,38 @@ def _is_macos_bundle_install(install) -> bool:
         return False
 
 
+def _is_inside_macos_bundle(path: Path) -> bool:
+    bundle = bundle_path()
+    if bundle is None:
+        return False
+    try:
+        resolved = path.resolve()
+        bundle_resolved = bundle.resolve()
+        return resolved == bundle_resolved or resolved.is_relative_to(bundle_resolved)
+    except OSError:
+        return False
+
+
+def resolve_custom_data_dir(install, override) -> Path:
+    """解析 ``--data-dir`` / ``M7A_DATA_DIR`` 指定的自定义数据目录。
+
+    macOS ``.app`` 打包态下，相对路径改按 Application Support 目录解析，
+    并禁止最终目录落入当前 ``.app`` 应用包内部。
+    """
+    install_path = Path(install).absolute()
+    override_path = Path(override)
+    if _is_macos_bundle_install(install_path):
+        override_path = override_path.expanduser()
+        base = default_macos_support_dir()
+        resolved = override_path.resolve() if override_path.is_absolute() else (base / override_path).resolve()
+        if _is_inside_macos_bundle(resolved):
+            raise ValueError(
+                f"macOS 安装版不能将数据目录设置在 .app 应用包内部（{resolved}），请指定应用包外的路径。"
+            )
+        return resolved
+    return (install_path / override_path).resolve()
+
+
 def default_macos_support_dir() -> Path:
     """macOS ``.app`` 默认可写应用支持目录（遵循 ``Path.home()`` 以便测试与用户环境隔离）。"""
     return Path.home() / "Library" / "Application Support" / "March7thAssistant"
@@ -215,7 +247,7 @@ def legacy_name(member):
 def select(install, override=None):
     install = Path(install).absolute()
     if override:
-        return Layout(install, (install / override).resolve(), "custom")
+        return Layout(install, resolve_custom_data_dir(install, override), "custom")
     new = default_data_dir(install)
     if _is_macos_bundle_install(install):
         return Layout(install, new, "userdata")
@@ -239,7 +271,8 @@ def inherited(install, value):
             base, root, mode, pending = json.loads(value)
             root = Path(root)
             if (Path(base) == install_path and root.is_absolute() and isinstance(pending, list) and
-                    all(k in OPTIONAL for k in pending) and (mode == "custom" or
+                    all(k in OPTIONAL for k in pending) and (
+                    mode == "custom" and not (_is_macos_bundle_install(install_path) and _is_inside_macos_bundle(root)) or
                     mode == "legacy" and root == install_path and not _is_macos_bundle_install(install_path) or
                     mode == "userdata" and root == default_data_dir(install_path))):
                 return Layout(install_path, root, mode, tuple(pending))

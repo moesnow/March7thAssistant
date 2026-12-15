@@ -535,8 +535,14 @@ def initialize(install=None, override=None, session=None):
     inherited = paths.inherited(install, session or os.getenv(paths.SESSION_ENV))
     if session and inherited and not override:
         explicit = str(inherited.root) if inherited.mode == "custom" else None
-    elif explicit and inherited and (inherited.mode != "custom" or inherited.root != (install / explicit).resolve()):
-        inherited = None
+    elif explicit and inherited:
+        try:
+            expected_custom = paths.resolve_custom_data_dir(install, explicit)
+        except ValueError:
+            inherited = None
+        else:
+            if inherited.mode != "custom" or inherited.root != expected_custom:
+                inherited = None
     observer = paths.readonly_role()
     recovering = False
     try:

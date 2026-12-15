@@ -180,6 +180,49 @@ class TestReadOnlyBundleMigrationAndBackup:
             for d in reversed(locked_dirs):
                 d.chmod(stat.S_IRWXU)
 
+    def test_macos_bundle_custom_data_dir_resolves_relative_to_support_and_blocks_in_bundle(self, tmp_path, monkeypatch):
+        bundle, fake_home = _activate_fake_macos_bundle(monkeypatch, tmp_path)
+        resources = bundle["resources"]
+        support_dir = fake_home / "Library" / "Application Support" / "March7thAssistant"
+        monkeypatch.delenv("M7A_DATA_DIR", raising=False)
+        monkeypatch.delenv(paths.SESSION_ENV, raising=False)
+
+        # 1. 相对路径（如 --data-dir ./userdata 或 M7A_DATA_DIR=profile_b）按 Application Support 解析，绝不落入 .app
+        layout_rel = paths.select(resources, "./userdata")
+        assert layout_rel.mode == "custom"
+        assert layout_rel.root == (support_dir / "userdata").resolve()
+        assert not layout_rel.root.is_relative_to(bundle["app"].resolve())
+
+        monkeypatch.setenv("M7A_DATA_DIR", "profile_b")
+        outcome = data_migration.initialize(install=resources)
+        assert outcome["status"] == "unchanged"
+        assert Path(paths.data_dir()) == (support_dir / "profile_b").resolve()
+        # 子进程通过 SESSION_ENV 继承该自定义路径
+        child_session = os.environ[paths.SESSION_ENV]
+        inherited = paths.inherited(resources, child_session)
+        assert inherited is not None and inherited.root == (support_dir / "profile_b").resolve()
+
+        # 2. 包外绝对路径正常使用并可继承
+        outside = tmp_path / "外部 数据目录"
+        monkeypatch.delenv("M7A_DATA_DIR", raising=False)
+        monkeypatch.delenv(paths.SESSION_ENV, raising=False)
+        outcome_abs = data_migration.initialize(install=resources, override=str(outside))
+        assert outcome_abs["status"] == "unchanged"
+        assert Path(paths.data_dir()) == outside.resolve()
+
+        # 3. 显式指向 .app 内部（绝对路径、相对越界、或伪造会话继承）均被拒绝
+        for bad_target in (
+            str(resources / "userdata"),
+            str(bundle["app"]),
+            str(bundle["app"] / "Contents" / "MacOS" / "data"),
+            os.path.relpath(resources / "userdata", support_dir),
+        ):
+            with pytest.raises(ValueError, match=r"\.app"):
+                paths.select(resources, bad_target)
+
+        bad_session = paths.Layout(resources.absolute(), (resources / "userdata").resolve(), "custom").serialize()
+        assert paths.inherited(resources, bad_session) is None
+
 
 class TestSingleInstanceIPCAndDock:
     def test_launcher_server_key_short_on_non_windows_and_long_on_windows(self, tmp_path, monkeypatch):
@@ -291,6 +334,27 @@ class TestSingleInstanceIPCAndDock:
 
 
 class TestAppArgvAndSubprocessEntrypoints:
+    def test_filter_launcher_argv_strips_psn_only_on_darwin(self, monkeypatch):
+        import ast
+
+        source = (REPO / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        func_node = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "filter_launcher_argv"
+        )
+        ns = {"sys": sys}
+        exec(compile(ast.Module(body=[func_node], type_ignores=[]), str(REPO / "app.py"), "exec"), ns)
+        filter_launcher_argv = ns["filter_launcher_argv"]
+
+        monkeypatch.setattr(sys, "platform", "darwin")
+        assert filter_launcher_argv(["-psn_0_123456", "--list"]) == ["--list"]
+
+        for plat in ("win32", "linux"):
+            monkeypatch.setattr(sys, "platform", plat)
+            assert filter_launcher_argv(["-psn_0_123456", "--list"]) == ["-psn_0_123456", "--list"]
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="仅 macOS 宿主会在 app.py 中过滤 Finder -psn_* 参数")
     def test_app_py_filters_psn_argument_on_macos(self, tmp_path):
         env = dict(
             os.environ,
