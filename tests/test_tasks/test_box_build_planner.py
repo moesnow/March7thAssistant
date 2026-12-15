@@ -271,3 +271,69 @@ def test_box_build_meta_remote_update_and_stale_invalidation(tmp_path):
     chars = planner.load_exported_characters(cfg_re, export_path=export_file, exporter=_reexport)
     assert exported["called"] is True
     assert chars[0]["level"] == 70
+
+
+def test_power_plan_reconciles_by_effective_entries_not_just_timestamp(tmp_path, monkeypatch):
+    export_file = tmp_path / "characters.json"
+    report_file = tmp_path / "box_build_plan.json"
+    chars = [
+        _char(
+            "流萤",
+            "毁灭",
+            80,
+            80,
+            [{"type": "普攻", "level": 6}, {"type": "战技", "level": 8}, {"type": "终结技", "level": 10}, {"type": "天赋", "level": 10}],
+        ),
+        _char(
+            "未映射毁灭角色",
+            "毁灭",
+            80,
+            80,
+            [{"type": "普攻", "level": 6}, {"type": "战技", "level": 8}, {"type": "终结技", "level": 10}, {"type": "天赋", "level": 10}],
+        ),
+    ]
+    ts1 = datetime.now(timezone.utc).isoformat()
+    export_file.write_text(json.dumps({"exported_at": ts1, "complete": True, "characters": chars}), encoding="utf-8")
+
+    bundled = json.loads(planner.BUNDLED_BUILD_META_PATH.read_text(encoding="utf-8"))
+    meta_state = {"meta": dict(bundled)}
+    monkeypatch.setattr(planner, "load_box_build_meta", lambda *a, **kw: meta_state["meta"])
+
+    stored = {"power_plan": []}
+    cfg = Mock()
+    cfg.bound_account = None
+    cfg.get_value.side_effect = lambda key, default=None: {
+        "build_target_all_box_sync_power_plan": True,
+        "build_target_all_box_include_bonus_traces": False,
+        "power_plan": stored["power_plan"],
+    }.get(key, default)
+    cfg.set_value.side_effect = lambda key, val: stored.__setitem__(key, val)
+
+    # 1. 首次同步写入鳞渊境计划
+    rep1 = planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file)
+    assert rep1 is not None
+    initial_runs = {row[1]: row[2] for row in stored["power_plan"]}
+    assert "鳞渊境" in initial_runs and initial_runs["鳞渊境"] > 2
+
+    # 模拟已刷完一部分：鳞渊境剩余 2 次
+    stored["power_plan"] = [["拟造花萼（赤）", "鳞渊境", 2]]
+    cfg.set_value.reset_mock()
+
+    # 2. 仅装配触发重导导致 exported_at 变化，但有效材料计划未变：不得把鳞渊境回填
+    export_file.write_text(
+        json.dumps({"exported_at": "2099-02-02T00:00:00+00:00", "complete": True, "characters": chars}),
+        encoding="utf-8",
+    )
+    planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file)
+    cfg.set_value.assert_not_called()
+    assert stored["power_plan"] == [["拟造花萼（赤）", "鳞渊境", 2]]
+
+    # 3. 同一 exported_at 下元数据热更新：为「未映射毁灭角色」补上另一毁灭花萼「收容舱段」
+    updated_meta = dict(bundled)
+    updated_meta["character_calyx_map"] = dict(bundled["character_calyx_map"], **{"未映射毁灭角色": "收容舱段"})
+    meta_state["meta"] = updated_meta
+    planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file)
+    by_name = {row[1]: row[2] for row in stored["power_plan"]}
+    # 既有未变项保留已刷剩余进度（2 次），新增副本按新缺口加入
+    assert by_name["鳞渊境"] == 2
+    assert by_name["收容舱段"] > 0

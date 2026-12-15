@@ -159,3 +159,87 @@ def test_relic_empty_ocr_returns_none_level():
     res = relic_enhance.score_relic_substats([])
     assert res["level"] is None
     assert res["has_ocr"] is False
+
+
+def test_unified_pass_grabs_full_frame_before_tab_switch_and_isolates_recoverable_errors(monkeypatch):
+    import tasks.cultivation as cult_mod
+
+    events: list[str] = []
+
+    class FakeReader:
+        def __init__(self):
+            self.tab = "detail"
+
+        def grab(self):
+            events.append("grab")
+
+        def open_traces(self):
+            events.append("open_traces")
+            raise RuntimeError("行迹页内容未稳定")
+
+        def open_tab(self, tab):
+            events.append(f"open_tab:{tab}")
+            self.tab = tab
+
+        def close(self):
+            pass
+
+    char_a = {
+        "name": "流萤",
+        "path": "毁灭",
+        "is_trailblazer": False,
+        "level": 60,
+        "skills": [{"type": "战技", "level": 6, "max_level": 10}],
+        "relics": {"pieces": []},
+    }
+    char_b = {
+        "name": "阮·梅",
+        "path": "同谐",
+        "is_trailblazer": False,
+        "level": 80,
+        "skills": [{"type": "战技", "level": 10, "max_level": 10}],
+        "relics": {"pieces": []},
+    }
+
+    monkeypatch.setattr(cult_mod.screen, "change_to", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        cult_mod,
+        "iter_matching_characters",
+        lambda reader, targets: [
+            ("流萤", {"name": "流萤", "path": "毁灭", "is_trailblazer": False}),
+            ("阮·梅", {"name": "阮·梅", "path": "同谐", "is_trailblazer": False}),
+        ],
+    )
+    monkeypatch.setattr(
+        cult_mod,
+        "upgrade_selected_character_level",
+        lambda target_level=80: (events.append("level"), {"upgrades": 1, "ascensions": 0, "stopped_reason": "reached_target"})[1],
+    )
+    monkeypatch.setattr(
+        cult_mod,
+        "smart_equip_selected_character",
+        lambda: (events.append("equip"), {"equipped": True, "reason": "ok"})[1],
+    )
+
+    out = cult_mod._run_unified_character_pass(
+        [char_a, char_b],
+        run_level=True,
+        run_traces=True,
+        run_equip=True,
+        target_level=80,
+        target_basic=6,
+        target_main=10,
+        max_characters=5,
+        reader=FakeReader(),
+    )
+
+    # 1. 升级结束后必须先 grab() 恢复全屏帧，再切到行迹页
+    assert events.index("level") < events.index("grab") < events.index("open_traces")
+    # 2. 流萤的行迹可恢复异常不丢弃已完成的升级结果，且恢复详情页后继续完成流萤与阮·梅的智能装配
+    assert out["level"] == [{"upgrades": 1, "ascensions": 0, "stopped_reason": "reached_target", "name": "流萤", "found": True}]
+    assert len(out["traces"]) == 1 and "error" in out["traces"][0]
+    assert [item["name"] for item in out["equip"]] == ["流萤", "阮·梅"]
+    assert cult_mod._made_character_progress(out) is True
+    # 3. 存在子项错误时 run() 仍保守返回 False
+    monkeypatch.setattr(cult_mod.Cultivation, "run", staticmethod(lambda only=None: out))
+    assert cult_mod.run() is False

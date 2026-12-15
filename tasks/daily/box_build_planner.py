@@ -758,6 +758,81 @@ def save_box_build_report(report: dict[str, Any], output_path: Path | str | None
     return target
 
 
+def _plan_entry_key(entry: Any) -> tuple[str, str] | None:
+    if isinstance(entry, (list, tuple)) and len(entry) >= 3:
+        itype, iname = str(entry[0] or "").strip(), str(entry[1] or "").strip()
+        if itype and iname:
+            return (itype, iname)
+    return None
+
+
+def _plan_runs_map(plan: list[Any] | None) -> dict[tuple[str, str], int]:
+    result: dict[tuple[str, str], int] = {}
+    for entry in plan or []:
+        key = _plan_entry_key(entry)
+        if key is None:
+            continue
+        try:
+            runs = int(entry[2])
+        except (TypeError, ValueError):
+            continue
+        if runs > 0:
+            result[key] = result.get(key, 0) + runs
+    return result
+
+
+def _reconcile_power_plan(
+    existing_plan: list[Any] | None,
+    prev_applied_plan: list[Any] | None,
+    new_plan: list[Any] | None,
+) -> tuple[list[list[Any]], bool]:
+    """按有效材料计划条目对账：仅更新新增/变更/失效的副本，保留未变项在现有 power_plan 中的已刷进度。"""
+    new_list = [list(e) for e in (new_plan or []) if _plan_entry_key(e) is not None]
+    existing_list = [list(e) for e in (existing_plan or []) if _plan_entry_key(e) is not None]
+
+    if prev_applied_plan is None:
+        return new_list, bool(new_list)
+
+    prev_map = _plan_runs_map(prev_applied_plan)
+    new_map = _plan_runs_map(new_list)
+    if prev_map == new_map:
+        return existing_list, False
+
+    existing_remaining = _plan_runs_map(existing_list)
+    reconciled: list[list[Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+
+    for entry in new_list:
+        key = _plan_entry_key(entry)
+        if key is None or key in seen_keys:
+            continue
+        seen_keys.add(key)
+        itype, iname = key
+        new_runs = new_map.get(key, 0)
+        if new_runs <= 0:
+            continue
+        if key not in prev_map:
+            reconciled.append([itype, iname, new_runs])
+        elif prev_map[key] == new_runs:
+            rem = existing_remaining.get(key, 0)
+            if rem > 0:
+                reconciled.append([itype, iname, rem])
+        else:
+            cur_rem = existing_remaining.get(key, 0)
+            delta = new_runs - prev_map[key]
+            updated = min(new_runs, max(0, cur_rem + delta)) if delta > 0 else min(cur_rem, new_runs)
+            if updated > 0:
+                reconciled.append([itype, iname, updated])
+
+    # 保留用户手动添加且不属于上次自动应用集合的条目
+    for entry in existing_list:
+        key = _plan_entry_key(entry)
+        if key is not None and key not in prev_map and key not in new_map:
+            reconciled.append(entry)
+
+    return reconciled, True
+
+
 def sync_all_box_build_plan(
     cfg,
     *,
@@ -765,7 +840,7 @@ def sync_all_box_build_plan(
     report_path: str | Path | None = None,
     exporter=None,
 ) -> dict[str, Any] | None:
-    """加载全 Box 面板、计算材料缺口、落盘报告；仅在明确授权且存在新快照数据时更新 power_plan，避免覆盖手动计划或回滚已刷进度。"""
+    """加载全 Box 面板、计算材料缺口、落盘报告；按有效材料计划条目对账更新 power_plan，避免覆盖手动计划或回填已刷进度。"""
     payload = load_exported_payload(cfg, export_path=export_path, exporter=exporter)
     if not payload:
         log.warning("全角色培养目标：未获取到有效角色面板数据，无法生成刷取计划")
@@ -789,15 +864,21 @@ def sync_all_box_build_plan(
 
     target_report_path = _resolve_report_path(cfg, report_path)
     prev_applied_snapshot = None
+    prev_applied_plan = None
     prev_manual_backup = None
     if target_report_path.is_file():
         try:
             prev_report = json.loads(target_report_path.read_text(encoding="utf-8"))
             if isinstance(prev_report, dict):
                 prev_applied_snapshot = prev_report.get("applied_power_plan_snapshot")
+                prev_applied_plan = prev_report.get("applied_power_plan")
+                if prev_applied_plan is None and prev_applied_snapshot is not None:
+                    # 兼容旧版报告：仅存有 applied_power_plan_snapshot 时复用其 power_plan 作为上次已应用明细
+                    prev_applied_plan = prev_report.get("power_plan")
                 prev_manual_backup = prev_report.get("manual_power_plan_backup")
         except (OSError, json.JSONDecodeError):
             prev_applied_snapshot = None
+            prev_applied_plan = None
 
     active_meta = load_box_build_meta(cfg)
     report = calculate_box_build_plan(
@@ -810,6 +891,8 @@ def sync_all_box_build_plan(
     )
     report["source_snapshot"] = source_snapshot
     report["applied_power_plan_snapshot"] = prev_applied_snapshot
+    if prev_applied_plan is not None:
+        report["applied_power_plan"] = prev_applied_plan
     if prev_manual_backup is not None:
         report["manual_power_plan_backup"] = prev_manual_backup
 
@@ -821,27 +904,31 @@ def sync_all_box_build_plan(
         if plan_mode != "independent":
             log.info(f"账号 {uid} 当前使用共享体力计划，全角色培养仅生成个人报告，不写入共享 power_plan")
             sync_enabled = False
-    already_applied = prev_applied_snapshot == source_snapshot
-    need_apply = sync_enabled and bool(report["power_plan"]) and not already_applied
+
+    existing_plan = cfg.get_value("power_plan", [])
+    reconciled_plan, plan_changed = _reconcile_power_plan(
+        existing_plan, prev_applied_plan, report["power_plan"]
+    )
+    need_apply = sync_enabled and plan_changed
 
     if need_apply:
-        existing_plan = cfg.get_value("power_plan", [])
         if prev_manual_backup is None and existing_plan:
             report["manual_power_plan_backup"] = existing_plan
         # 先把备份与待应用报告原子落盘；若落盘失败则不触碰原手动 power_plan
         saved = save_box_build_report(report, target_report_path)
-        cfg.set_value("power_plan", report["power_plan"])
+        cfg.set_value("power_plan", reconciled_plan)
         try:
             report["applied_power_plan_snapshot"] = source_snapshot
+            report["applied_power_plan"] = report["power_plan"]
             saved = save_box_build_report(report, target_report_path)
         except Exception:
             # 标记已应用失败时恢复原手动计划，避免配置与报告状态失步
             cfg.set_value("power_plan", existing_plan)
             raise
-        log.info(f"已将 {len(report['power_plan'])} 项材料刷取任务同步至体力计划")
+        log.info(f"已按有效材料计划对账同步 {len(reconciled_plan)} 项材料刷取任务至体力计划")
     else:
-        if sync_enabled and already_applied:
-            log.info("全角色培养计划已应用过当前快照，保留当前 power_plan 剩余进度不回填")
+        if sync_enabled and not plan_changed and prev_applied_plan is not None:
+            log.info("全角色培养有效材料计划未变化，保留当前 power_plan 剩余进度不回填")
         saved = save_box_build_report(report, target_report_path)
     summary = report["summary"]
     log.info(

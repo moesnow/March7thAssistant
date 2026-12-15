@@ -43,6 +43,32 @@ from .relic_equip import (
 VALID_STEPS = ("plan", "level", "traces", "relic", "equip")
 
 
+def _restore_full_frame_and_tab(active_reader: CharacterReader, tab: str) -> None:
+    """在子步骤局部截图后先抓取完整全屏帧恢复坐标系，再切换并确认目标页签。"""
+    if hasattr(active_reader, "grab"):
+        active_reader.grab()
+    if tab == "traces":
+        active_reader.open_traces()
+    else:
+        active_reader.open_tab(tab)
+
+
+def _recover_reader_to_detail(active_reader: CharacterReader) -> bool:
+    """子步骤发生可恢复异常后，抓取完整帧并强制重切回详情页；返回是否恢复成功。"""
+    try:
+        if hasattr(active_reader, "grab"):
+            active_reader.grab()
+        if hasattr(active_reader, "tab"):
+            active_reader.tab = None
+        active_reader.open_tab("detail")
+        return True
+    except FATAL_GAME_ERRORS:
+        raise
+    except Exception as err:
+        log.warning(f"合并培养子步骤异常后未能恢复到角色详情页，停止本轮后续角色：{err}")
+        return False
+
+
 def _run_unified_character_pass(
     characters: list[dict[str, Any]],
     *,
@@ -110,34 +136,68 @@ def _run_unified_character_pass(
         for name, summary in iter_matching_characters(active_reader, list(merged_by_ident.values())):
             ident = _character_identity(summary)
             found_idents.add(ident)
+            aborted = False
             if ident in level_by_ident:
                 c = level_by_ident[ident]
                 log.info(f"[合并培养] 升级/晋阶：{name}（当前 {c.get('level')} 级 -> 目标 {target_level} 级）")
-                outcome = upgrade_selected_character_level(target_level=target_level)
-                outcome["name"] = name
-                outcome["found"] = True
-                out["level"].append(outcome)
+                try:
+                    outcome = upgrade_selected_character_level(target_level=target_level)
+                    outcome["name"] = name
+                    outcome["found"] = True
+                    out["level"].append(outcome)
+                except FATAL_GAME_ERRORS:
+                    raise
+                except Exception as err:
+                    log.warning(f"[合并培养] 角色 {name} 升级/晋阶异常，保留已完成结果并尝试恢复：{err}")
+                    out["level"].append({"name": name, "found": True, "error": str(err)})
+                    if not _recover_reader_to_detail(active_reader):
+                        aborted = True
+                else:
+                    if hasattr(active_reader, "grab"):
+                        active_reader.grab()
+            if aborted:
+                break
             if ident in trace_by_ident:
                 c = trace_by_ident[ident]
                 log.info(f"[合并培养] 行迹加点：{name}")
-                active_reader.open_traces()
-                outcome = upgrade_selected_character_traces(
-                    target_basic=target_basic,
-                    target_main=target_main,
-                    char_skills=c.get("skills"),
-                )
-                outcome["name"] = name
-                outcome["found"] = True
-                out["traces"].append(outcome)
-                active_reader.open_tab("detail")
+                try:
+                    _restore_full_frame_and_tab(active_reader, "traces")
+                    outcome = upgrade_selected_character_traces(
+                        target_basic=target_basic,
+                        target_main=target_main,
+                        char_skills=c.get("skills"),
+                    )
+                    outcome["name"] = name
+                    outcome["found"] = True
+                    out["traces"].append(outcome)
+                    _restore_full_frame_and_tab(active_reader, "detail")
+                except FATAL_GAME_ERRORS:
+                    raise
+                except Exception as err:
+                    log.warning(f"[合并培养] 角色 {name} 行迹加点异常，保留已完成结果并尝试恢复：{err}")
+                    out["traces"].append({"name": name, "found": True, "error": str(err)})
+                    if not _recover_reader_to_detail(active_reader):
+                        aborted = True
+            if aborted:
+                break
             if ident in equip_by_ident:
                 log.info(f"[合并培养] 官方智能装配：{name}")
-                active_reader.open_tab("relics")
-                outcome = smart_equip_selected_character()
-                outcome["name"] = name
-                outcome["found"] = True
-                out["equip"].append(outcome)
-                active_reader.open_tab("detail")
+                try:
+                    _restore_full_frame_and_tab(active_reader, "relics")
+                    outcome = smart_equip_selected_character()
+                    outcome["name"] = name
+                    outcome["found"] = True
+                    out["equip"].append(outcome)
+                    _restore_full_frame_and_tab(active_reader, "detail")
+                except FATAL_GAME_ERRORS:
+                    raise
+                except Exception as err:
+                    log.warning(f"[合并培养] 角色 {name} 官方智能装配异常，保留已完成结果并尝试恢复：{err}")
+                    out["equip"].append({"name": name, "found": True, "error": str(err)})
+                    if not _recover_reader_to_detail(active_reader):
+                        aborted = True
+            if aborted:
+                break
         for ident, c in level_by_ident.items():
             if ident not in found_idents:
                 out["level"].append({"name": str(c.get("name") or ""), "found": False})
@@ -308,6 +368,8 @@ def run(only: str | None = None) -> bool:
             for item in val:
                 if not isinstance(item, dict):
                     continue
+                if "error" in item:
+                    return False
                 if item.get("found") is False:
                     return False
                 if item.get("stopped_reason") in UNVERIFIED_STOP_REASONS or item.get("reason") in UNVERIFIED_STOP_REASONS:
