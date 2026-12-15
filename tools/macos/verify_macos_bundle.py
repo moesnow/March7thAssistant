@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
@@ -288,6 +289,8 @@ def verify_static(
         info = plistlib.load(fh)
 
     expected_short, expected_bundle = parse_bundle_versions(expected_raw_version)
+    if not re.fullmatch(r"\d+(?:\.\d+){0,2}", expected_bundle):
+        raise RuntimeError(f"CFBundleVersion 不符合 Apple 1~3 段纯数字格式：{expected_bundle!r}")
     expected_fields = {
         "CFBundleName": APP_NAME,
         "CFBundleDisplayName": APP_NAME,
@@ -547,122 +550,47 @@ def _render_chinese_test_image(output_png: Path) -> Path:
 
 
 def _verify_bundled_ocr_and_native_libs(app_path: Path, temp_home: Path) -> None:
-    """在完全断网（代理指向无效回环）与只读 .app 条件下校验原生库加载、OpenCC 与双引擎 RapidOCR 推理。"""
+    """在完全断网（代理指向无效回环）与只读 .app 条件下，由冻结版 m7a 自身执行 OCR 与 OpenCC 自检。"""
     test_img = _render_chinese_test_image(temp_home / "ocr_test_zh.png")
+    m7a = app_path / "Contents" / "MacOS" / CLI_EXECUTABLE_NAME
 
-    # 子进程脚本仅使用 .app 内的原生库与模型文件完成加载与离线推理。
-    native_probe = r"""
-import ctypes
-import importlib.util
-import sys
-from pathlib import Path
-
-app_path = Path(sys.argv[1])
-frameworks = app_path / "Contents" / "Frameworks"
-resources = app_path / "Contents" / "Resources"
-
-# 1. 直接 dlopen 校验 .app 内的 OpenVINO 核心动态库（验证 @rpath/@loader_path 无 Homebrew 泄漏）
-ov_libs = frameworks / "openvino" / "libs"
-for pattern in (
-    "libtbb.*.dylib",
-    "libopenvino.[0-9]*.dylib",
-    "libopenvino_onnx_frontend*.dylib",
-    "libopenvino_arm_cpu_plugin.so",
-):
-    matches = sorted(ov_libs.glob(pattern))
-    if not matches:
-        raise RuntimeError(f"缺少 OpenVINO 动态库：{pattern}")
-    ctypes.CDLL(str(matches[0]))
-
-# 2. 若当前验收 Python 次版本与包内 .so 一致，直接加载包内 _pyopenvino 与 opencc_clib 验证原生扩展
-py_tag = f"cpython-{sys.version_info.major}{sys.version_info.minor}-darwin.so"
-rec_model = resources / "rapidocr" / "models" / "ch_PP-OCRv4_rec_mobile.onnx"
-
-pyov_so = frameworks / "openvino" / f"_pyopenvino.{py_tag}"
-if pyov_so.is_file():
-    spec = importlib.util.spec_from_file_location("_pyopenvino", str(pyov_so))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    core = mod.Core()
-    model = core.read_model(str(rec_model))
-    core.compile_model(model, "CPU", {})
-    print("NativeCheck[openvino] => OK")
-
-opencc_so = frameworks / "opencc" / "clib" / f"opencc_clib.{py_tag}"
-opencc_share = resources / "opencc" / "clib" / "share" / "opencc"
-if opencc_so.is_file():
-    spec = importlib.util.spec_from_file_location("opencc_clib", str(opencc_so))
-    occ = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(occ)
-    conv = occ._OpenCC(str(opencc_share / "t2s.json"))
-    sample_text = "崩壞：星穹鐵道"
-    converted = conv.convert(sample_text, len(sample_text.encode("utf-8")))
-    if converted != "崩坏：星穹铁道":
-        raise RuntimeError(f"OpenCC 转换异常：{converted!r}")
-    print("NativeCheck[opencc] => OK")
-"""
-
-    ocr_probe = r"""
-import sys
-from pathlib import Path
-from rapidocr import EngineType, LangDet, ModelType, OCRVersion, RapidOCR
-
-app_path = Path(sys.argv[1])
-test_img = Path(sys.argv[2])
-resources = app_path / "Contents" / "Resources"
-det_model = resources / "rapidocr" / "models" / "ch_PP-OCRv4_det_mobile.onnx"
-rec_model = resources / "rapidocr" / "models" / "ch_PP-OCRv4_rec_mobile.onnx"
-rec_keys = resources / "rapidocr" / "models" / "ppocr_keys_v1.txt"
-
-def run_ocr_engine(name: str, det_engine, rec_engine):
-    engine = RapidOCR(
-        params={
-            "Global.use_cls": False,
-            "Global.min_height": 100,
-            "Global.log_level": "error",
-            "Det.lang_type": LangDet.CH,
-            "Det.ocr_version": OCRVersion.PPOCRV4,
-            "Rec.ocr_version": OCRVersion.PPOCRV4,
-            "Det.model_type": ModelType.MOBILE,
-            "Rec.model_type": ModelType.MOBILE,
-            "Det.engine_type": det_engine,
-            "Rec.engine_type": rec_engine,
-            "Det.model_path": str(det_model),
-            "Rec.model_path": str(rec_model),
-            "Rec.rec_keys_path": str(rec_keys),
-        }
-    )
-    out = engine(str(test_img))
-    texts = "".join(out.txts or ())
-    print(f"OCR[{name}] => {texts}")
-    if not any(token in texts for token in ("三月", "助手", "星穹", "铁道")):
-        raise RuntimeError(f"OCR[{name}] 未识别出预期中文文本：{texts!r}")
-
-run_ocr_engine("openvino_hybrid_arm64", EngineType.ONNXRUNTIME, EngineType.OPENVINO)
-run_ocr_engine("onnxruntime_cpu", EngineType.ONNXRUNTIME, EngineType.ONNXRUNTIME)
-"""
-
-    offline_env = os.environ.copy()
-    offline_env["HOME"] = str(temp_home)
+    offline_env = build_isolated_env(temp_home)
     offline_env["HTTP_PROXY"] = "http://127.0.0.1:1"
     offline_env["HTTPS_PROXY"] = "http://127.0.0.1:1"
     offline_env["ALL_PROXY"] = "http://127.0.0.1:1"
     offline_env["NO_PROXY"] = ""
     offline_env["PYTHONIOENCODING"] = "utf-8"
 
-    # 分开进程执行，避免同一进程内先后加载包内 _pyopenvino 与 venv 的 openvino 触发 pybind11 重复注册。
-    for script, args in (
-        (native_probe, [str(app_path)]),
-        (ocr_probe, [str(app_path), str(test_img)]),
-    ):
-        proc = _run_checked(
-            [sys.executable, "-c", script, *args],
-            cwd="/",
-            env=offline_env,
-            timeout=120.0,
-        )
-        for line in proc.stdout.strip().splitlines():
-            print(f"      {line}")
+    proc = _run_checked(
+        [str(m7a), "--self-check-ocr", str(test_img)],
+        cwd="/",
+        env=offline_env,
+        timeout=120.0,
+    )
+    json_lines = [line.strip() for line in proc.stdout.splitlines() if line.strip().startswith("{")]
+    if not json_lines:
+        raise RuntimeError(f"冻结版 m7a --self-check-ocr 未输出 JSON 结果：\n{proc.stdout}\n{proc.stderr}")
+    payload = json.loads(json_lines[-1])
+    if payload.get("opencc") != "崩坏：星穹铁道":
+        raise RuntimeError(f"冻结版 OpenCC 自检输出异常：{payload!r}")
+    print(f"      FrozenCheck[opencc] => {payload['opencc']}")
+
+    engines = payload.get("engines") or []
+    by_label = {entry.get("label"): entry for entry in engines if isinstance(entry, dict)}
+    for required_label in ("default", "onnx_cpu"):
+        entry = by_label.get(required_label)
+        if not entry:
+            raise RuntimeError(f"冻结版 OCR 自检缺少 {required_label} 引擎结果：{payload!r}")
+        texts = str(entry.get("text") or "")
+        mode = entry.get("resolved_mode")
+        using_ov = entry.get("using_openvino")
+        print(f"      FrozenOCR[{required_label}/{mode}/openvino={using_ov}] => {texts}")
+        if not any(token in texts for token in ("三月", "助手", "星穹", "铁道")):
+            raise RuntimeError(f"冻结版 OCR[{required_label}] 未识别出预期中文文本：{entry!r}")
+    if not by_label["default"].get("using_openvino"):
+        raise RuntimeError(f"Apple Silicon macOS 默认 OCR 应启用 OpenVINO 引擎，实际：{by_label['default']!r}")
+    if by_label["onnx_cpu"].get("using_openvino"):
+        raise RuntimeError(f"ONNX CPU 回退自检不应使用 OpenVINO，实际：{by_label['onnx_cpu']!r}")
 
 
 def verify_readonly_and_ocr(
@@ -825,11 +753,17 @@ def verify_gui_smoke(app_path: Path, temp_home: Path) -> None:
 
         first.send_signal(signal.SIGTERM)
         try:
-            first.wait(timeout=15.0)
+            term_rc = first.wait(timeout=15.0)
         except subprocess.TimeoutExpired:
             first.kill()
             first.wait(timeout=5.0)
             raise RuntimeError("GUI 进程收到 SIGTERM 后未能在 15 秒内优雅退出")
+        if term_rc not in (0, -signal.SIGTERM):
+            out, err = first.communicate(timeout=5)
+            raise RuntimeError(
+                f"GUI 进程收到 SIGTERM 后退出码异常（rc={term_rc}）：\nstdout:\n{out}\nstderr:\n{err}"
+            )
+        _assert_no_crash_entries(crash_log)
     finally:
         if first.poll() is None:
             first.kill()
@@ -884,7 +818,7 @@ def verify_bundle(args: argparse.Namespace) -> int:
     if dmg_path is None and app_arg is None:
         dmg_path = (DEFAULT_DIST_DIR / DMG_FILENAME).resolve()
 
-    tmp_ctx = tempfile.TemporaryDirectory(prefix="m7a-macos-verify-")
+    tmp_ctx = tempfile.TemporaryDirectory(prefix="m7a-macos-verify-", delete=not args.keep_temp)
     tmp_root = Path(tmp_ctx.name)
     try:
         install_parent = tmp_root / "三月七 测试安装"

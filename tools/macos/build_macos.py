@@ -229,28 +229,73 @@ def read_repo_version(repo_root: Path | str = REPO_ROOT) -> str:
     return version_path.read_text(encoding="utf-8").strip()
 
 
-def parse_bundle_versions(raw_version: str) -> tuple[str, str]:
-    """将 version.txt 版本字符串转为 (CFBundleShortVersionString, CFBundleVersion)。
+_PRERELEASE_STAGE_CODES = {
+    "dev": 0,
+    "alpha": 1,
+    "a": 1,
+    "beta": 2,
+    "b": 2,
+    "rc": 3,
+    "pre": 4,
+}
 
-    示例：
-        "v2026.12.12"        -> ("2026.12.12", "2026.12.12")
-        "v2026.12.12-beta.1" -> ("2026.12.12", "2026.12.12-beta.1")
-        "v2026.12.12-rc.2"   -> ("2026.12.12", "2026.12.12-rc.2")
+
+def parse_bundle_versions(raw_version: str) -> tuple[str, str]:
+    """将 version.txt 版本字符串转为符合 Apple CoreFoundationKeys 规范的
+    ``(CFBundleShortVersionString, CFBundleVersion)``（均仅含 1~3 段非负整数与小数点）。
+
+    单调递增编码规则（以常见 3 段 CalVer ``vYYYY.M.D`` 为例）：
+        "v2026.12.12"         -> ("2026.12.12", "20261212.9.0")
+        "v2026.12.12-alpha.2" -> ("2026.12.12", "20261212.1.2")
+        "v2026.12.12-beta.1"  -> ("2026.12.12", "20261212.2.1")
+        "v2026.12.12-rc.3"    -> ("2026.12.12", "20261212.3.3")
+        "v2026.12.12+build.9" -> ("2026.12.12", "20261212.9.9")
     """
     cleaned = raw_version.strip()
     if not cleaned:
         raise ValueError("版本号为空，无法生成 Info.plist 版本字段")
 
-    bundle_version = cleaned[1:] if cleaned.startswith(("v", "V")) else cleaned
-    bundle_version = bundle_version.strip()
-    if not bundle_version:
+    stripped = cleaned[1:] if cleaned.startswith(("v", "V")) else cleaned
+    stripped = stripped.strip()
+    if not stripped:
         raise ValueError(f"版本号无效：{raw_version!r}")
 
-    match = re.match(r"^(\d+(?:\.\d+)*)(?:$|[+-].*)", bundle_version)
+    match = re.match(r"^(\d+(?:\.\d+)*)(?:([+-])(.*))?$", stripped)
     if not match:
         raise ValueError(f"无法从版本号提取数字短版本：{raw_version!r}")
 
-    short_version = match.group(1)
+    numeric_parts = [int(part) for part in match.group(1).split(".")]
+    short_parts = numeric_parts[:3]
+    short_version = ".".join(str(part) for part in short_parts)
+
+    sep = match.group(2)
+    suffix = (match.group(3) or "").strip()
+
+    # 将基础版本编码为首段整数：CalVer YYYY.M.D -> YYYYMMDD，其余按 3 段定宽打包。
+    if len(short_parts) == 3 and 2000 <= short_parts[0] <= 9999 and 1 <= short_parts[1] <= 12 and 1 <= short_parts[2] <= 31:
+        base_code = short_parts[0] * 10000 + short_parts[1] * 100 + short_parts[2]
+    elif len(short_parts) == 3:
+        base_code = short_parts[0] * 1000000 + short_parts[1] * 1000 + short_parts[2]
+    elif len(short_parts) == 2:
+        base_code = short_parts[0] * 1000 + short_parts[1]
+    else:
+        base_code = short_parts[0]
+
+    if sep == "-":
+        lower_suffix = suffix.lower()
+        stage_match = re.match(r"^([a-z]+)", lower_suffix)
+        stage_code = _PRERELEASE_STAGE_CODES.get(stage_match.group(1), 5) if stage_match else 5
+        num_match = re.search(r"(\d+)", lower_suffix)
+        build_num = int(num_match.group(1)) if num_match else 0
+    elif sep == "+":
+        stage_code = 9
+        num_match = re.search(r"(\d+)", suffix)
+        build_num = int(num_match.group(1)) if num_match else 0
+    else:
+        stage_code = 9
+        build_num = numeric_parts[3] if len(numeric_parts) > 3 else 0
+
+    bundle_version = f"{base_code}.{stage_code}.{build_num}"
     return short_version, bundle_version
 
 

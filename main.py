@@ -163,6 +163,7 @@ def parse_args():
     optional.add_argument('--page-task', choices=('activity', 'reward', 'echo', 'assets', 'daily'), help=argparse.SUPPRESS)
     optional.add_argument('--startup-task', action='store_true', help=argparse.SUPPRESS)
     optional.add_argument('--scheduled', action='store_true', help=argparse.SUPPRESS)
+    optional.add_argument('--self-check-ocr', metavar='IMAGE_PATH', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.account is not None and (not args.account.strip() or any(ord(c) < 32 for c in args.account)):
         parser.error("--account 需要有效的 UID 或名称")
@@ -185,13 +186,50 @@ def parse_args():
         sync_installed_skills()
 
     # 查询类命令只读配置：可能由未提权的 m7a.exe 调用，安装目录不一定可写
-    if args.list or args.list_workflows:
+    if args.list or args.list_workflows or args.self_check_ocr:
         os.environ["MARCH7TH_CONFIG_READONLY"] = "1"
 
     # 处理 --version 参数
     if args.version:
         from utils.cli_entry import read_version
         print(read_version())
+        sys.exit(0)
+
+    # 内部自检：在当前进程内验证 OCR（OpenVINO + ONNX Runtime）与 OpenCC 初始化和离线推理
+    if args.self_check_ocr:
+        import json
+        from PIL import Image
+        from opencc import OpenCC
+        from module.logger import log
+        from module.ocr.ocr import OCR
+
+        converted = OpenCC("t2s").convert("崩壞：星穹鐵道")
+        if converted != "崩坏：星穹铁道":
+            raise RuntimeError(f"OpenCC 自检异常：{converted!r}")
+
+        with Image.open(args.self_check_ocr) as img:
+            sample_img = img.convert("RGB")
+
+        engines = []
+        for label, force_cpu, force_onnx in (
+            ("default", False, False),
+            ("onnx_cpu", True, True),
+        ):
+            checker = OCR(logger=log)
+            try:
+                checker.instance_ocr(force_cpu=force_cpu, force_onnx=force_onnx)
+                result = checker.recognize_multi_lines(sample_img) or []
+                text = "".join(item[1][0] for item in result if item and len(item) >= 2 and item[1])
+                engines.append({
+                    "label": label,
+                    "resolved_mode": checker._resolved_mode,
+                    "using_openvino": bool(checker._using_openvino),
+                    "text": text,
+                })
+            finally:
+                checker.exit_ocr()
+
+        print(json.dumps({"opencc": converted, "engines": engines}, ensure_ascii=True))
         sys.exit(0)
 
     # 处理 --list 参数

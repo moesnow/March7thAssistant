@@ -52,17 +52,39 @@ def _legacy_pick(asset_names: list[str], full: bool) -> str | None:
 @pytest.mark.parametrize(
     "raw, expected_short, expected_bundle",
     [
-        ("v2026.12.12", "2026.12.12", "2026.12.12"),
-        ("v2026.12.12-beta.1", "2026.12.12", "2026.12.12-beta.1"),
-        ("v2026.12.12-alpha.2", "2026.12.12", "2026.12.12-alpha.2"),
-        ("v2026.12.12-rc.3", "2026.12.12", "2026.12.12-rc.3"),
-        ("2026.12.12", "2026.12.12", "2026.12.12"),
-        ("  V2026.12.12-beta.4\n", "2026.12.12", "2026.12.12-beta.4"),
-        ("v2026.12.12+build.9", "2026.12.12", "2026.12.12+build.9"),
+        ("v2026.12.12", "2026.12.12", "20261212.9.0"),
+        ("v2026.12.12-beta.1", "2026.12.12", "20261212.2.1"),
+        ("v2026.12.12-alpha.2", "2026.12.12", "20261212.1.2"),
+        ("v2026.12.12-rc.3", "2026.12.12", "20261212.3.3"),
+        ("2026.12.12", "2026.12.12", "20261212.9.0"),
+        ("  V2026.12.12-beta.4\n", "2026.12.12", "20261212.2.4"),
+        ("v2026.12.12+build.9", "2026.12.12", "20261212.9.9"),
     ],
 )
 def test_parse_bundle_versions_valid(raw: str, expected_short: str, expected_bundle: str):
-    assert build_macos.parse_bundle_versions(raw) == (expected_short, expected_bundle)
+    short, bundle = build_macos.parse_bundle_versions(raw)
+    assert (short, bundle) == (expected_short, expected_bundle)
+    assert re.fullmatch(r"\d+(?:\.\d+){0,2}", short)
+    assert re.fullmatch(r"\d+(?:\.\d+){0,2}", bundle)
+
+
+def test_parse_bundle_versions_monotonic_order():
+    def _tuple(raw: str) -> tuple[int, ...]:
+        _, bundle = build_macos.parse_bundle_versions(raw)
+        return tuple(int(part) for part in bundle.split("."))
+
+    ordered = [
+        "v2026.12.11",
+        "v2026.12.12-alpha.1",
+        "v2026.12.12-alpha.2",
+        "v2026.12.12-beta.1",
+        "v2026.12.12-rc.1",
+        "v2026.12.12",
+        "v2026.12.12+build.1",
+        "v2026.12.13-alpha.1",
+    ]
+    tuples = [_tuple(v) for v in ordered]
+    assert tuples == sorted(tuples) and len(set(tuples)) == len(tuples)
 
 
 @pytest.mark.parametrize("raw", ["", "   ", "v", "beta.1", "vbeta", "dev-snapshot"])
@@ -80,7 +102,7 @@ def test_build_info_plist_contract():
     assert plist["CFBundleExecutable"] == "March7th Assistant"
     assert plist["CFBundleIconFile"] == "March7th.icns"
     assert plist["CFBundleShortVersionString"] == "2026.12.12"
-    assert plist["CFBundleVersion"] == "2026.12.12-beta.1"
+    assert plist["CFBundleVersion"] == "20261212.2.1"
     assert plist["LSHasLocalizedDisplayName"] is True
     assert plist["LSMinimumSystemVersion"] == "15.0"
     assert plist["NSHighResolutionCapable"] is True
@@ -126,8 +148,8 @@ def test_stage_bundle_localizations_chinese_only_display_name(tmp_path):
 def test_repo_version_txt_parses_cleanly():
     raw = build_macos.read_repo_version(REPO)
     short, bundle = build_macos.parse_bundle_versions(raw)
-    assert re.fullmatch(r"\d+(?:\.\d+)+", short)
-    assert bundle.startswith(short)
+    assert re.fullmatch(r"\d+(?:\.\d+){0,2}", short)
+    assert re.fullmatch(r"\d+(?:\.\d+){0,2}", bundle)
 
 
 # ---------- 2. PyInstaller Spec 语法、裁剪规则与 TOC 断言 ----------
@@ -450,8 +472,20 @@ def test_build_isolated_env_strips_python_and_uses_temp_home(tmp_path: Path, mon
 
 def test_stage_adb_service_sh_exists_executable_and_valid_bash():
     assert STAGE_ADB_SH.is_file()
-    mode = STAGE_ADB_SH.stat().st_mode
-    assert mode & stat.S_IXUSR, "stage-adb-service.sh 必须具备可执行权限"
+    if os.name != "nt":
+        mode = STAGE_ADB_SH.stat().st_mode
+        assert mode & stat.S_IXUSR, "stage-adb-service.sh 必须具备可执行权限"
+    elif shutil.which("git") and (REPO / ".git").exists():
+        staged = subprocess.run(
+            ["git", "ls-files", "--stage", "--", ".github/scripts/stage-adb-service.sh"],
+            cwd=REPO,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+        if staged:
+            assert staged.startswith("100755 "), f"Git 索引中的 stage-adb-service.sh 应为 100755，实际：{staged!r}"
     text = STAGE_ADB_SH.read_text(encoding="utf-8")
     assert ":device-service:assemble" in text
     assert "m7a.androidPlatform" in text
@@ -465,6 +499,11 @@ def test_stage_adb_service_sh_exists_executable_and_valid_bash():
             capture_output=True,
         )
         assert proc.returncode == 0, proc.stderr
+
+
+def test_verify_macos_bundle_keep_temp_passes_delete_false():
+    src = (REPO / "tools" / "macos" / "verify_macos_bundle.py").read_text(encoding="utf-8")
+    assert "delete=not args.keep_temp" in src
 
 
 def test_macos_ci_workflow_structure():
