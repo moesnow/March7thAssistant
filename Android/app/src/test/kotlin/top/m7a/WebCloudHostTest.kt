@@ -332,7 +332,7 @@ class WebCloudHostTest {
         assertEquals(PauseReason.NONE, finished.pauseReason)
         assertFalse(finished.webStreamDimmed)
 
-        // 切换到 WEBVIEW_CLOUD 时自动将 REDEEM 切回 ROUTINE 并清除过时的本地客户端缺失错误。
+        // 切换到 WEBVIEW_CLOUD 时保留 REDEEM 并清除过时的本地客户端缺失错误；切回 ADB 时不支持的 PC 任务切回 ROUTINE。
         val failedAdb = TaskState(
             task = TaskId.REDEEM,
             phase = TaskPhase.FAILED,
@@ -340,9 +340,20 @@ class WebCloudHostTest {
             config = TaskConfig(runMode = RunMode.ADB),
         )
         val switched = failedAdb.withUpdatedConfig(failedAdb.config.copy(runMode = RunMode.WEBVIEW_CLOUD))
-        assertEquals(TaskId.ROUTINE, switched.task)
+        assertEquals(TaskId.REDEEM, switched.task)
         assertEquals(TaskPhase.IDLE, switched.phase)
         assertNull(switched.errorCode)
+
+        val pcOnlyWeb = TaskState(
+            task = TaskId.UNKNOWABLE,
+            phase = TaskPhase.FAILED,
+            errorCode = "webview_disconnected",
+            config = TaskConfig(runMode = RunMode.WEBVIEW_CLOUD),
+        )
+        val backToAdb = pcOnlyWeb.withUpdatedConfig(pcOnlyWeb.config.copy(runMode = RunMode.ADB))
+        assertEquals(TaskId.ROUTINE, backToAdb.task)
+        assertEquals(TaskPhase.IDLE, backToAdb.phase)
+        assertNull(backToAdb.errorCode)
 
         // 强制中止错误码优先级高于 cancelled 导致的 stopped。
         assertEquals("webview_pause_timeout", resolveFinalWebCloudResult("stopped", "webview_pause_timeout", cancelled = true))

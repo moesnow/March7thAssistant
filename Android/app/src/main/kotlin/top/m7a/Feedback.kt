@@ -213,9 +213,11 @@ internal fun readFeedbackFrames(directory: File): List<FeedbackFrame> = runCatch
     }
 }.getOrDefault(emptyList())
 
-/** 反馈文件的设置副本：支援角色只留角色，好友昵称换成星号。 */
-internal fun TaskConfig.feedbackSettings(): String =
-    copy(supports = supports.map { if (it.owner.isEmpty()) it else it.copy(owner = "***") }).encode()
+/** 反馈文件的设置副本：支援好友昵称与记忆开拓者名称换成星号。 */
+internal fun TaskConfig.feedbackSettings(): String = copy(
+    supports = supports.map { if (it.owner.isEmpty()) it else it.copy(owner = "***") },
+    currencyWarsTrailblazerName = if (currencyWarsTrailblazerName.isEmpty()) "" else "***",
+).encode()
 
 private const val MB = 1024L * 1024
 private val marketNameKeys = listOf(

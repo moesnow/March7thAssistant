@@ -115,9 +115,15 @@ class FeedbackTest {
 
     @Test
     fun settingsHideFriendNamesButKeepTheCharacters() {
-        val config = TaskConfig(supports = listOf(Support("1001", "好友甲"), Support("1002")))
+        val config = TaskConfig(
+            supports = listOf(Support("1001", "好友甲"), Support("1002")),
+            currencyWarsTrailblazerName = "星穹玩家",
+        )
         val settings = config.feedbackSettings()
         assertTrue(settings.contains("1001") && settings.contains("1002"))
+        assertFalse(settings.contains("好友甲"))
+        assertFalse(settings.contains("星穹玩家"))
+        assertTrue(settings.contains("\"currencyWarsTrailblazerName\":\"***\""))
         assertFalse(settings.contains("好友甲"))
         assertEquals(listOf(Support("1001", "***"), Support("1002")), decodeTaskConfig(settings).supports)
     }

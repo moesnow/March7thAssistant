@@ -78,6 +78,7 @@ import top.m7a.idle
 import top.m7a.isSupportedIn
 import top.m7a.parseRedemptionCodes
 import top.m7a.plannedSteps
+import top.m7a.redemptionServer
 import top.m7a.usedCodesForCurrentServer
 import top.m7a.withFetchedCodes
 import top.m7a.withoutCurrentServerUsedCodes
@@ -194,6 +195,7 @@ private fun TaskCard(task: TaskId, selected: Boolean, enabled: Boolean, brief: B
 /** 收起设置也能看出这一轮会做什么。 */
 @Composable
 private fun taskBrief(task: TaskId, config: TaskConfig, catalog: () -> Catalog, today: Int): Brief = when (task) {
+    TaskId.MAIN -> routineBrief(plannedSteps(TaskId.MAIN, config, today))
     TaskId.ROUTINE -> routineBrief(plannedSteps(TaskId.ROUTINE, config, today))
     TaskId.DAILY -> Brief(
         tr(
@@ -213,6 +215,7 @@ private fun taskBrief(task: TaskId, config: TaskConfig, catalog: () -> Catalog, 
             tr(R.string.task_redeem_codes, config.redemptionCodes.size)
         }
     )
+    else -> Brief(tr(task.title))
 }
 
 private enum class CodesDialog { EDIT, USED, CLEAR }
@@ -239,10 +242,10 @@ private fun RedeemCodes(state: TaskState, enabled: Boolean, actions: AppActions,
         result = null
         scope.launch {
             result = try {
-                val server = current.gameClient.server
+                val server = current.redemptionServer
                 val latest = RedemptionCodeList.latest(context, server)
                 val before = current
-                if (before.gameClient.server != server) {
+                if (before.redemptionServer != server) {
                     null
                 } else {
                     val merged = before.withFetchedCodes(latest.codes)

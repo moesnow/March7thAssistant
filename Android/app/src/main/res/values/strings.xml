@@ -4,12 +4,25 @@
     <string name="app_name">三月七小助手</string>
 
     <!-- 任务和步骤。步骤名里的「领取奖励」对应 Python 的「日常领奖」，「读取培养目标」对应「培养目标」。 -->
+    <string name="task_main">完整运行</string>
     <string name="routine">日常</string>
     <string name="daily">每日实训</string>
     <string name="rewards">领取奖励</string>
     <string name="power">清体力</string>
     <string name="redemption">兑换码</string>
+    <string name="task_currency_wars">货币战争</string>
+    <string name="task_currency_wars_loop">货币战争循环</string>
+    <string name="task_divergent">差分宇宙</string>
+    <string name="task_divergent_loop">差分宇宙循环</string>
+    <string name="task_forgotten_hall">混沌回忆</string>
+    <string name="task_pure_fiction">虚构叙事</string>
+    <string name="task_apocalyptic">末日幻影</string>
+    <string name="task_unknowable">模拟宇宙·不可知域</string>
     <string name="step_build_target">读取培养目标</string>
+    <string name="step_relic_cleanup">每周遗器清理</string>
+    <string name="step_activity">活动</string>
+    <string name="step_resin">合成自塑尘脂</string>
+    <string name="step_ember">余烬兑换</string>
     <string name="list_separator">、</string>
     <string name="step_separator">" → "</string>
 

@@ -93,6 +93,8 @@ data class TaskState(
     /** Python 记下的上次完成每日实训和历战余响的时间（毫秒），没有记录时为空。 */
     val lastDailyDone: Long? = null,
     val lastEchoDone: Long? = null,
+    /** 各周期/月常/挑战任务的最近完成时间（键为 Python 时间戳名，值为毫秒时间戳）。 */
+    val taskTimestamps: Map<String, Long> = emptyMap(),
     /** 手机上装了的游戏客户端，回到前台和开始前刷新。 */
     val installedClients: Set<GameClient> = emptySet(),
     /** 本轮云·星穹铁道的启动阶段和最新排队进度（Python 记录的原文），不是云游戏时为空。 */
@@ -265,6 +267,7 @@ class TaskController private constructor(private val context: Context) {
             config = decodeTaskConfig(prefs.getString(KEY_CONFIG, null)),
             lastDailyDone = prefs.getLong(KEY_DAILY_DONE, 0).takeIf { it > 0 },
             lastEchoDone = prefs.getLong(KEY_ECHO_DONE, 0).takeIf { it > 0 },
+            taskTimestamps = decodeTimestamps(prefs.getString(KEY_TASK_TIMESTAMPS, null)),
         )
     )
     private val previewData = MutableStateFlow<GamePreviewSource?>(null)
@@ -1787,6 +1790,7 @@ class TaskController private constructor(private val context: Context) {
                     config = it.config.withProgress(progress),
                     lastDailyDone = progress.lastDailyDone,
                     lastEchoDone = progress.lastEchoDone,
+                    taskTimestamps = it.taskTimestamps + progress.timestamps,
                 )
             }
             val saved = state.value
@@ -1795,6 +1799,7 @@ class TaskController private constructor(private val context: Context) {
                 .putString(KEY_CONFIG, saved.config.encode())
                 .putLong(KEY_DAILY_DONE, saved.lastDailyDone ?: 0)
                 .putLong(KEY_ECHO_DONE, saved.lastEchoDone ?: 0)
+                .putString(KEY_TASK_TIMESTAMPS, Json.encode(saved.taskTimestamps))
                 .commit()
             if (!persisted) {
                 appLog(LogLevel.WARNING, context.getString(R.string.log_task_progress_write_failed))
@@ -2060,6 +2065,7 @@ class TaskController private constructor(private val context: Context) {
         private const val KEY_ROOT_VERIFIED = "root-probe-verified"
         private const val KEY_DAILY_DONE = "last-daily-done"
         private const val KEY_ECHO_DONE = "last-echo-done"
+        private const val KEY_TASK_TIMESTAMPS = "task-timestamps"
         private const val KEY_HONOR_SMART_RESOLUTION_CONFIRMED = "honor-smart-resolution-confirmed"
         private const val KEY_OPLUS_PERMISSION_MONITORING_CONFIRMED = "oplus-permission-monitoring-confirmed"
         private const val LOG_LINES = 200
@@ -2072,6 +2078,17 @@ class TaskController private constructor(private val context: Context) {
 
         fun get(context: Context): TaskController = instance ?: synchronized(this) {
             instance ?: TaskController(context.applicationContext).also { instance = it }
+        }
+
+        internal fun decodeTimestamps(text: String?): Map<String, Long> {
+            val root = text?.let { runCatching { Json.decode(it) }.getOrNull() } as? Map<*, *> ?: return emptyMap()
+            return buildMap {
+                for ((key, value) in root) {
+                    val name = key as? String ?: continue
+                    val millis = (value as? Number)?.toLong()?.takeIf { it > 0 } ?: continue
+                    if (name in PROGRESS_TIMESTAMP_KEYS) put(name, millis)
+                }
+            }
         }
     }
 }

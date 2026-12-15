@@ -286,11 +286,11 @@ private val DEMO_SHIZUKU = ShizukuApp(SHIZUKU_MANAGER_PACKAGE, "Shizuku")
 
 /** 日常做到第三个启用的步骤，单个任务正在进行它唯一的一步。 */
 private fun running(task: TaskId, planned: List<StepResult>): List<StepResult> = when (task) {
-    TaskId.ROUTINE -> planned
+    TaskId.MAIN, TaskId.ROUTINE -> planned
         .onStepEvent("兑换码", "started", null).onStepEvent("兑换码", "succeeded", null)
         .onStepEvent("清体力", "started", null).onStepEvent("清体力", "succeeded", POWER_SUMMARY)
         .onStepEvent("日常领奖", "started", null)
-    else -> planned.onStepEvent(planned.single().name, "started", null)
+    else -> planned.firstOrNull()?.let { planned.onStepEvent(it.name, "started", null) } ?: planned
 }
 
 private fun done(task: TaskId, planned: List<StepResult>): List<StepResult> = planned.map { step ->
@@ -310,15 +310,16 @@ private fun done(task: TaskId, planned: List<StepResult>): List<StepResult> = pl
 }
 
 private fun summary(task: TaskId) = when (task) {
-    TaskId.ROUTINE -> "$POWER_SUMMARY；$DAILY_SUMMARY"
+    TaskId.MAIN, TaskId.ROUTINE -> "$POWER_SUMMARY；$DAILY_SUMMARY"
     TaskId.DAILY -> DAILY_SUMMARY
     TaskId.POWER -> POWER_SUMMARY
     TaskId.REDEEM -> REDEEM_SUMMARY
+    else -> null
 }
 
 /** 领奖一步失败，其余照常完成；单个任务就是唯一的一步失败。 */
 private fun partial(task: TaskId, planned: List<StepResult>): List<StepResult> {
-    val failing = if (task == TaskId.ROUTINE) "日常领奖" else planned.single().name
+    val failing = if (task == TaskId.ROUTINE || task == TaskId.MAIN) "日常领奖" else planned.firstOrNull()?.name.orEmpty()
     val reason = when (task) {
         TaskId.ROUTINE -> "邮件失败：未确认邮箱附件状态"
         TaskId.REDEEM -> "兑换码使用失败: XYZ789 (3/3)"

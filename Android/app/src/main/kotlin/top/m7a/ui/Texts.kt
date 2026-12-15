@@ -42,28 +42,50 @@ internal fun tr(@StringRes id: Int, vararg args: Any): String = stringResource(i
 
 internal val TaskId.title: Int
     get() = when (this) {
+        TaskId.MAIN -> R.string.task_main
         TaskId.ROUTINE -> R.string.routine
         TaskId.DAILY -> R.string.daily
         TaskId.POWER -> R.string.power
         TaskId.REDEEM -> R.string.redemption
+        TaskId.CURRENCY_WARS -> R.string.task_currency_wars
+        TaskId.CURRENCY_WARS_LOOP -> R.string.task_currency_wars_loop
+        TaskId.DIVERGENT -> R.string.task_divergent
+        TaskId.DIVERGENT_LOOP -> R.string.task_divergent_loop
+        TaskId.FORGOTTEN_HALL -> R.string.task_forgotten_hall
+        TaskId.PURE_FICTION -> R.string.task_pure_fiction
+        TaskId.APOCALYPTIC -> R.string.task_apocalyptic
+        TaskId.UNKNOWABLE -> R.string.task_unknowable
     }
 
 internal val TaskId.icon: ImageVector
     get() = when (this) {
-        TaskId.ROUTINE -> M7Icons.Routine
+        TaskId.MAIN, TaskId.ROUTINE -> M7Icons.Routine
         TaskId.DAILY -> M7Icons.Daily
         TaskId.POWER -> M7Icons.Bolt
         TaskId.REDEEM -> M7Icons.Ticket
+        TaskId.CURRENCY_WARS, TaskId.CURRENCY_WARS_LOOP -> M7Icons.Gift
+        TaskId.DIVERGENT, TaskId.DIVERGENT_LOOP, TaskId.UNKNOWABLE -> M7Icons.Game
+        TaskId.FORGOTTEN_HALL, TaskId.PURE_FICTION, TaskId.APOCALYPTIC -> M7Icons.Bolt
     }
 
 internal val StepId.title: Int
     get() = when (this) {
         StepId.REDEMPTION -> R.string.redemption
+        StepId.RELIC_CLEANUP -> R.string.step_relic_cleanup
         StepId.BUILD_TARGET -> R.string.step_build_target
+        StepId.ACTIVITY -> R.string.step_activity
         StepId.ECHO -> R.string.instance_echo
         StepId.POWER -> R.string.power
+        StepId.RESIN -> R.string.step_resin
+        StepId.EMBER -> R.string.step_ember
+        StepId.CURRENCY_WARS -> R.string.task_currency_wars
+        StepId.DIVERGENT -> R.string.task_divergent
+        StepId.FORGOTTEN_HALL -> R.string.task_forgotten_hall
+        StepId.PURE_FICTION -> R.string.task_pure_fiction
+        StepId.APOCALYPTIC -> R.string.task_apocalyptic
         StepId.REWARDS -> R.string.rewards
         StepId.DAILY -> R.string.daily
+        StepId.UNKNOWABLE -> R.string.task_unknowable
     }
 
 /** 表里的步骤用界面上的名字，其余步骤用 Python 报来的原名。 */
