@@ -8,6 +8,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import platform
 import re
 import sys
 import time
@@ -39,6 +40,7 @@ class UpdateInfo:
     release_note: str = ""   # 更新日志（Markdown）
     html_url: str = ""       # 发布页面 URL（仅 GitHub 来源有值）
     api_base: str | None = ""  # GitHub API 地址（含镜像前缀），None 表示来自 Releases 页面
+    has_compatible_macos_dmg: bool = False  # 目标发布页是否包含与当前 macOS 宿主架构/系统兼容的 .dmg 安装包
 
 
 class VersionCheckError(RuntimeError):
@@ -64,9 +66,59 @@ _GITHUB_RELEASES_PATH = f"/{GITHUB_REPO}/releases"
 _GITHUB_RELEASES_URL = f"https://github.com{_GITHUB_RELEASES_PATH}"
 
 
-def supports_in_app_update(platform: str | None = None) -> bool:
+def supports_in_app_update(platform_name: str | None = None) -> bool:
     """仅 Windows 支持应用内自动下载并调用更新器覆盖安装。"""
-    return (sys.platform if platform is None else platform) == "win32"
+    return (sys.platform if platform_name is None else platform_name) == "win32"
+
+
+def is_compatible_macos_dmg_host(
+    *,
+    platform_name: str | None = None,
+    machine: str | None = None,
+    mac_ver: str | None = None,
+) -> bool:
+    """判断当前宿主机是否满足 macOS arm64 DMG 安装包运行条件（Apple Silicon 且 macOS 15+）。"""
+    plat = sys.platform if platform_name is None else platform_name
+    if plat != "darwin":
+        return False
+    arch = (platform.machine() if machine is None else machine).strip().lower()
+    if arch not in ("arm64", "aarch64"):
+        return False
+    ver_str = (platform.mac_ver()[0] if mac_ver is None else mac_ver).strip()
+    if ver_str:
+        try:
+            major = int(ver_str.split(".", 1)[0])
+        except ValueError:
+            return False
+        if major < 15:
+            return False
+    return True
+
+
+def pick_macos_dmg_asset(
+    assets: list[dict],
+    *,
+    platform_name: str | None = None,
+    machine: str | None = None,
+    mac_ver: str | None = None,
+) -> dict | None:
+    """从 GitHub Release 附件列表中匹配兼容当前 macOS 宿主的 DMG 安装包。"""
+    if not assets or not is_compatible_macos_dmg_host(
+        platform_name=platform_name,
+        machine=machine,
+        mac_ver=mac_ver,
+    ):
+        return None
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = (asset.get("name") or "").strip().lower()
+        if not name:
+            url = (asset.get("browser_download_url") or "").strip()
+            name = url.rsplit("/", 1)[-1].lower()
+        if name.endswith(".dmg") and "macos" in name and "arm64" in name:
+            return asset
+    return None
 
 
 # ── 底层工具函数 ─────────────────────────────────────────────────────
@@ -407,6 +459,7 @@ def _github_update_info(version: str, assets: list[dict], full: bool, *,
                         html_url: str, release_note: str = "", api_base: str | None = None,
                         require_asset: bool = True) -> UpdateInfo:
     if not require_asset:
+        has_macos_dmg = pick_macos_dmg_asset(assets) is not None
         log.info(f"GitHub 发现新版本: {version}")
         return UpdateInfo(
             source="GitHub",
@@ -417,6 +470,7 @@ def _github_update_info(version: str, assets: list[dict], full: bool, *,
             release_note=release_note,
             html_url=html_url,
             api_base=api_base,
+            has_compatible_macos_dmg=has_macos_dmg,
         )
 
     asset = pick_asset(assets, full=full)

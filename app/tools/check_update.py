@@ -101,6 +101,7 @@ class UpdateThread(NetworkCheckThread):
         self.api_base = ""
         self.prerelease = False
         self.mirror_version_mismatch = False
+        self.has_compatible_macos_dmg = False
 
     def check(self):
         try:
@@ -165,6 +166,7 @@ class UpdateThread(NetworkCheckThread):
             self.version = github_info.version
             self.latest_note = github_info.release_note or ""
             self.api_base = github_info.api_base
+            self.has_compatible_macos_dmg = bool(getattr(github_info, "has_compatible_macos_dmg", False))
 
             # 构建更新日志（始终使用 GitHub 的 release notes）
             raw_note = self.latest_note
@@ -194,12 +196,15 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
         assert_name: str,
         assert_sha256: str,
         message_box,
+        *,
+        fallback_url: str = "",
     ):
         if not supports_in_app_update():
-            log.warning(f"当前平台不支持应用内自动更新，已拦截更新窗口并改为打开官网: {OFFICIAL_DOWNLOAD_URL}")
+            target_url = fallback_url or OFFICIAL_DOWNLOAD_URL
+            log.warning(f"当前平台不支持应用内自动更新，已拦截更新窗口并改为打开链接: {target_url}")
             if message_box is not None:
                 message_box.reject()
-            QDesktopServices.openUrl(QUrl(OFFICIAL_DOWNLOAD_URL))
+            QDesktopServices.openUrl(QUrl(target_url))
             return
 
         from module.update.update_window import show_update_window
@@ -230,6 +235,8 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
                 update_thread.title,
                 update_thread.content,
                 self.window(),
+                release_url=update_thread.html_url,
+                has_macos_dmg=update_thread.has_compatible_macos_dmg,
             )
             message_box.prepareHistory(update_thread.current_version, update_thread.version,
                                        update_thread.latest_note)
@@ -261,6 +268,7 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
                     update_thread.github_assert_name,
                     update_thread.github_assert_sha256,
                     message_box,
+                    fallback_url=update_thread.html_url,
                 )
 
             def handle_mirrorchyan_click():

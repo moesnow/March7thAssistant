@@ -130,6 +130,22 @@ class TestPlatformCapabilityAndAssetPicking:
         assert info.url == ""
         assert info.file_name == ""
         assert info.sha256 == ""
+        assert info.has_compatible_macos_dmg == version_check.is_compatible_macos_dmg_host()
+
+    def test_pick_macos_dmg_asset_checks_host_arch_and_os_version(self):
+        assets = _make_assets(MIXED_RELEASE_ASSETS)
+        win_only = _make_assets(["March7thAssistant_full.zip", "update.7z"])
+
+        # Apple Silicon + macOS 15+ 且存在 arm64 DMG 时匹配成功
+        picked = version_check.pick_macos_dmg_asset(assets, platform_name="darwin", machine="arm64", mac_ver="15.2")
+        assert picked is not None and picked["name"] == "March7thAssistant_full_macos_arm64.dmg"
+
+        # 目标 Release 不含 DMG 时返回 None
+        assert version_check.pick_macos_dmg_asset(win_only, platform_name="darwin", machine="arm64", mac_ver="15.2") is None
+        # Intel Mac 或 macOS 14 不视为兼容
+        assert version_check.pick_macos_dmg_asset(assets, platform_name="darwin", machine="x86_64", mac_ver="15.2") is None
+        assert version_check.pick_macos_dmg_asset(assets, platform_name="darwin", machine="arm64", mac_ver="14.7") is None
+        assert version_check.pick_macos_dmg_asset(assets, platform_name="linux", machine="aarch64", mac_ver="") is None
 
     def test_403_fallback_with_require_asset_false_skips_expanded_assets(self, monkeypatch):
         monkeypatch.setattr(version_check, "get_github_api_auth_headers", lambda: {})
@@ -202,7 +218,10 @@ class TestMacosUpdateThreadAndDialog:
         assert thread.mirror_version_mismatch is False
 
     def test_message_box_update_on_macos_shows_official_guide_and_opens_links(self, qtbot, monkeypatch):
+        from app.card import messagebox_custom
+
         monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(messagebox_custom, "is_macos_app_bundle", lambda: True)
         opened_urls = []
         monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened_urls.append(url.toString()) or True)
 
@@ -211,8 +230,15 @@ class TestMacosUpdateThreadAndDialog:
         qtbot.addWidget(parent)
         parent.show()
 
+        release_url = "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.15"
         long_notes = "<ul>" + "".join(f"<li>第 {i} 条更新说明</li>" for i in range(120)) + "</ul>"
-        dlg = MessageBoxUpdate("发现新版本", long_notes, parent)
+        dlg = MessageBoxUpdate(
+            "发现新版本",
+            long_notes,
+            parent,
+            release_url=release_url,
+            has_macos_dmg=True,
+        )
         qtbot.addWidget(dlg)
         dlg.show()
         qtbot.wait(50)
@@ -244,7 +270,44 @@ class TestMacosUpdateThreadAndDialog:
         assert label.height() >= label.sizeHint().height()
 
         dlg.officialDownloadCard.button.click()
-        assert opened_urls == [version_check.OFFICIAL_DOWNLOAD_URL]
+        assert opened_urls == [release_url]
+        dlg.done(0)
+
+    @pytest.mark.parametrize(
+        "is_bundle, has_dmg",
+        [
+            (True, False),   # macOS 打包版，但目标 Release 不含兼容 DMG
+            (False, True),   # macOS 源码运行，即使 Release 含 DMG 也不提示拖入 .app 替换
+            (False, False),  # macOS 源码运行且无 DMG
+        ],
+    )
+    def test_message_box_update_hides_dmg_replace_guide_when_inapplicable(self, qtbot, monkeypatch, is_bundle, has_dmg):
+        from app.card import messagebox_custom
+
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(messagebox_custom, "is_macos_app_bundle", lambda: is_bundle)
+        opened_urls = []
+        monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened_urls.append(url.toString()) or True)
+
+        parent = QWidget()
+        parent.resize(952, 635)
+        qtbot.addWidget(parent)
+
+        release_url = "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.15"
+        dlg = MessageBoxUpdate(
+            "发现新版本",
+            "<p>更新说明</p>",
+            parent,
+            release_url=release_url,
+            has_macos_dmg=has_dmg,
+        )
+        qtbot.addWidget(dlg)
+
+        assert dlg.officialDownloadCard is not None
+        assert ".dmg" not in dlg.officialDownloadCard.contentLabel.text()
+        assert "拖入" not in dlg.officialDownloadCard.contentLabel.text()
+        dlg.officialDownloadCard.button.click()
+        assert opened_urls == [release_url]
         dlg.done(0)
 
     def test_check_update_flow_on_macos_never_calls_show_update_window(self, qtbot, monkeypatch):
@@ -301,7 +364,7 @@ class TestMacosUpdateThreadAndDialog:
         assert check_mock.call_args.kwargs.get("require_asset") is False
         show_updater.assert_not_called()
         assert opened_urls == [
-            version_check.OFFICIAL_DOWNLOAD_URL,
+            "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.15",
             "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.15",
         ]
 

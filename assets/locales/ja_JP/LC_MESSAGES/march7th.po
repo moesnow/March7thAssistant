@@ -14494,3 +14494,27 @@ msgstr "公式サイトへ"
 #: app/card/messagebox_custom.py:618
 msgid "前往官网下载新版"
 msgstr "公式サイトから最新版をダウンロード"
+
+#: app/card/messagebox_custom.py:619
+msgid "前往下载"
+msgstr "ダウンロード"
+
+#: app/card/messagebox_custom.py:620
+msgid "前往发布页下载新版"
+msgstr "リリースページから最新版をダウンロード"
+
+#: app/card/messagebox_custom.py:623
+msgid "前往查看"
+msgstr "表示"
+
+#: app/card/messagebox_custom.py:624
+msgid "查看版本发布页"
+msgstr "リリースページを表示"
+
+#: app/card/messagebox_custom.py:622
+msgid "当前新版本暂未提供兼容的 macOS 安装包，请前往发布页查看更新详情"
+msgstr "この新バージョンには互換性のある macOS インストーラーがまだ用意されていません。リリースページで詳細を確認してください。"
+
+#: app/card/messagebox_custom.py:627
+msgid "当前平台暂不支持自动更新，请前往发布页查看最新版本"
+msgstr "現在のプラットフォームでは自動更新に対応していません。リリースページで最新バージョンを確認してください。"

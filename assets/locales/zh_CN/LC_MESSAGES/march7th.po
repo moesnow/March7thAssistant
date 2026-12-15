@@ -14343,3 +14343,27 @@ msgstr "前往官网"
 #: app/card/messagebox_custom.py:618
 msgid "前往官网下载新版"
 msgstr "前往官网下载新版"
+
+#: app/card/messagebox_custom.py:619
+msgid "前往下载"
+msgstr "前往下载"
+
+#: app/card/messagebox_custom.py:620
+msgid "前往发布页下载新版"
+msgstr "前往发布页下载新版"
+
+#: app/card/messagebox_custom.py:623
+msgid "前往查看"
+msgstr "前往查看"
+
+#: app/card/messagebox_custom.py:624
+msgid "查看版本发布页"
+msgstr "查看版本发布页"
+
+#: app/card/messagebox_custom.py:622
+msgid "当前新版本暂未提供兼容的 macOS 安装包，请前往发布页查看更新详情"
+msgstr "当前新版本暂未提供兼容的 macOS 安装包，请前往发布页查看更新详情"
+
+#: app/card/messagebox_custom.py:627
+msgid "当前平台暂不支持自动更新，请前往发布页查看最新版本"
+msgstr "当前平台暂不支持自动更新，请前往发布页查看最新版本"

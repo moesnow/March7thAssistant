@@ -35,6 +35,7 @@ from module.update.changelog import (VersionNote, changelog_url, clean_release_b
                                      is_allowed_note_url, render_update_sections,
                                      split_update_html_blocks)
 from module.update.version_check import OFFICIAL_DOWNLOAD_URL, supports_in_app_update
+from utils.paths import is_macos_app_bundle
 
 
 def _cleanup_infobars(widget):
@@ -508,7 +509,17 @@ class UpdateAlertCard(QWidget):
 class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
     historyCancelled = Signal()
 
-    def __init__(self, title: str, content: str, parent=None):
+    def __init__(
+        self,
+        title: str,
+        content: str,
+        parent=None,
+        *,
+        release_url: str = "",
+        has_macos_dmg: bool = False,
+    ):
+        self._release_url = (release_url or "").strip()
+        self._has_macos_dmg = bool(has_macos_dmg)
         raw_html = None if "<style>" in content else content
         styled_content = accent_html(content) if "<style>" in content else style_update_notes_html(content)
         super().__init__(title, styled_content, parent)
@@ -606,16 +617,30 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
                 card.setParent(self.widget)
                 card.setEnabled(False)
                 card.hide()
-            guide_text = (
-                tr("下载最新 macOS 安装包（.dmg），打开后拖入「应用程序」替换原应用即可，现有设置和数据不会丢失")
-                if sys.platform == "darwin"
-                else tr("当前平台暂不支持自动更新，请前往官网下载最新版本")
-            )
+            is_macos_bundle = sys.platform == "darwin" and is_macos_app_bundle()
+            show_macos_dmg_guide = is_macos_bundle and self._has_macos_dmg
+            has_release_url = bool(self._release_url and is_allowed_note_url(self._release_url))
+            if show_macos_dmg_guide:
+                guide_text = tr("下载最新 macOS 安装包（.dmg），打开后拖入「应用程序」替换原应用即可，现有设置和数据不会丢失")
+                card_btn = tr("前往下载") if has_release_url else tr("前往官网")
+                card_title = tr("前往发布页下载新版") if has_release_url else tr("前往官网下载新版")
+            elif is_macos_bundle:
+                guide_text = tr("当前新版本暂未提供兼容的 macOS 安装包，请前往发布页查看更新详情")
+                card_btn = tr("前往查看") if has_release_url else tr("前往官网")
+                card_title = tr("查看版本发布页") if has_release_url else tr("前往官网下载新版")
+            else:
+                guide_text = (
+                    tr("当前平台暂不支持自动更新，请前往发布页查看最新版本")
+                    if has_release_url
+                    else tr("当前平台暂不支持自动更新，请前往官网下载最新版本")
+                )
+                card_btn = tr("前往查看") if has_release_url else tr("前往官网")
+                card_title = tr("查看版本发布页") if has_release_url else tr("前往官网下载新版")
             wrapped_guide, _ = TextWrap.wrap(guide_text, 56, False)
             self.officialDownloadCard = PrimaryPushSettingCard(
-                tr("前往官网"),
+                card_btn,
                 FIF.GLOBE,
-                tr("前往官网下载新版"),
+                card_title,
                 wrapped_guide,
                 self.widget,
             )
@@ -796,8 +821,13 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self.historyCancelled.emit()
         super().done(code)
 
+    def _download_target_url(self) -> str:
+        if self._release_url and is_allowed_note_url(self._release_url):
+            return self._release_url
+        return OFFICIAL_DOWNLOAD_URL
+
     def _openOfficialDownload(self):
-        QDesktopServices.openUrl(QUrl(OFFICIAL_DOWNLOAD_URL))
+        QDesktopServices.openUrl(QUrl(self._download_target_url()))
 
     def open_url(self, url):
         if is_allowed_note_url(url):
@@ -927,8 +957,22 @@ class MessageBoxTutorial(MessageBox):
 
 
 class MessageBoxUpdate(MessageBoxHtmlUpdate):
-    def __init__(self, title: str, content: str, parent=None):
-        super().__init__(title, content, parent)
+    def __init__(
+        self,
+        title: str,
+        content: str,
+        parent=None,
+        *,
+        release_url: str = "",
+        has_macos_dmg: bool = False,
+    ):
+        super().__init__(
+            title,
+            content,
+            parent,
+            release_url=release_url,
+            has_macos_dmg=has_macos_dmg,
+        )
 
         self.yesButton.setText(tr('手动下载') if self._in_app_update else 'GitHub Releases')
         self.cancelButton.setText(tr('好的'))
