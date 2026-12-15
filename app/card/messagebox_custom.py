@@ -517,6 +517,7 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         *,
         release_url: str = "",
         has_macos_dmg: bool | None = None,
+        can_in_app_update: bool | None = None,
     ):
         self._release_url = (release_url or "").strip()
         self._has_macos_dmg = None if has_macos_dmg is None else bool(has_macos_dmg)
@@ -551,7 +552,12 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self.buttonLayout.addWidget(self.cancelButton, 1, Qt.AlignmentFlag.AlignVCenter)
         self.buttonLayout.addWidget(self.yesButton, 1, Qt.AlignmentFlag.AlignVCenter)
 
-        self._in_app_update = supports_in_app_update()
+        if can_in_app_update is None:
+            self._in_app_update = supports_in_app_update() and not (
+                sys.platform == "darwin" and self._has_macos_dmg is False
+            )
+        else:
+            self._in_app_update = bool(can_in_app_update)
 
         self.githubUpdateCard = PrimaryPushSettingCard(
             tr('立即更新'),
@@ -560,11 +566,16 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
             tr("直接从 GitHub 下载并更新")
         )
 
+        mirror_desc = (
+            tr("Mirror酱 用户可以通过 CDK 高速下载并更新")
+            if sys.platform == "darwin"
+            else tr("Mirror酱 用户可以通过 CDK 高速更新（支持任意版本间增量更新）")
+        )
         self.mirrorchyanUpdateCard = PrimaryPushSettingCard(
             tr('立即更新'),
             FIF.CLOUD,
             tr('Mirror酱 服务 ⚡'),
-            tr("Mirror酱 用户可以通过 CDK 高速更新（支持任意版本间增量更新）")
+            mirror_desc,
         )
         for card in (self.githubUpdateCard, self.mirrorchyanUpdateCard):
             style_card_button(card)
@@ -682,9 +693,9 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self._heightAnimation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._heightAnimation.valueChanged.connect(lambda value: self._scroll.setFixedHeight(int(value)))
 
-    def showMirrorMismatch(self):
+    def showMirrorUnavailable(self, message: str):
         card = self.mirrorchyanUpdateCard
-        card.setContent(TextWrap.wrap(tr("该渠道版本与目标版本不一致，请稍后重试"), 46, False)[0])
+        card.setContent(TextWrap.wrap(message, 46, False)[0])
         card.vBoxLayout.removeWidget(card.contentLabel)
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -693,6 +704,9 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         row.addStretch()
         card.vBoxLayout.addLayout(row)
         card.setEnabled(False)
+
+    def showMirrorMismatch(self):
+        self.showMirrorUnavailable(tr("该渠道版本与目标版本不一致，请稍后重试"))
 
     def prepareHistory(self, current: str, target: str, latest_note: str):
         self._history_target = target
@@ -972,6 +986,7 @@ class MessageBoxUpdate(MessageBoxHtmlUpdate):
         *,
         release_url: str = "",
         has_macos_dmg: bool | None = None,
+        can_in_app_update: bool | None = None,
     ):
         super().__init__(
             title,
@@ -979,6 +994,7 @@ class MessageBoxUpdate(MessageBoxHtmlUpdate):
             parent,
             release_url=release_url,
             has_macos_dmg=has_macos_dmg,
+            can_in_app_update=can_in_app_update,
         )
 
         self.yesButton.setText(tr('手动下载') if self._in_app_update else 'GitHub Releases')

@@ -18,7 +18,11 @@ from module.logger import log
 from utils import paths
 from utils.desktop_twin import in_desktop_twin
 from module.update.downloader import DownloadRecovery, format_size as _format_size
-from module.update.version_check import OFFICIAL_DOWNLOAD_URL, supports_in_app_update
+from module.update.version_check import (
+    OFFICIAL_DOWNLOAD_URL,
+    is_macos_bundle_update_supported,
+    supports_in_app_update,
+)
 from module.update.update_engine import (
     UpdateCancelledError,
     UpdateEngine,
@@ -80,12 +84,15 @@ class UpdatePrepareWorker(QThread):
         file_name: str | None,
         sha256: str | None = None,
         parent=None,
+        *,
+        expected_version: str | None = None,
     ):
         super().__init__(parent)
         self.download_url = download_url
         self.file_name = file_name
         self.sha256 = sha256
-        self.engine: UpdateEngine | None = None
+        self.expected_version = expected_version
+        self.engine = None
         self._cancel_requested = False
 
     def _on_progress(self, progress: UpdateProgress):
@@ -101,12 +108,23 @@ class UpdatePrepareWorker(QThread):
 
     def run(self):
         try:
-            engine = UpdateEngine(
-                progress_callback=self._on_progress,
-                recovery_callback=self.recoveryStarted.emit,
-                log_callback=self._on_log,
-                checksum_in_subprocess=True,
-            )
+            if is_macos_bundle_update_supported():
+                from module.update.macos_updater import MacOSUpdateEngine
+
+                engine = MacOSUpdateEngine(
+                    progress_callback=self._on_progress,
+                    recovery_callback=self.recoveryStarted.emit,
+                    log_callback=self._on_log,
+                    expected_version=self.expected_version,
+                    interactive=True,
+                )
+            else:
+                engine = UpdateEngine(
+                    progress_callback=self._on_progress,
+                    recovery_callback=self.recoveryStarted.emit,
+                    log_callback=self._on_log,
+                    checksum_in_subprocess=True,
+                )
             self.engine = engine
             if self.download_url and self.file_name:
                 engine.set_package(self.download_url, self.file_name, self.sha256)
@@ -145,12 +163,15 @@ class UpdaterWindow(MessageBoxBase):
         download_url: str | None,
         file_name: str | None,
         sha256: str | None = None,
+        *,
+        expected_version: str | None = None,
     ):
         super().__init__(parent=main_window)
         self.main_window = main_window
         self.download_url = download_url
         self.file_name = file_name
         self.sha256 = sha256
+        self.expected_version = expected_version
         self.worker: UpdatePrepareWorker | None = None
         self.background_tooltip: ClickableStateToolTip | None = None
         self.is_running = False
@@ -365,6 +386,7 @@ class UpdaterWindow(MessageBoxBase):
             self.file_name,
             self.sha256,
             self,
+            expected_version=self.expected_version,
         )
         self.worker.progressChanged.connect(self._on_progress_changed)
         self.worker.recoveryStarted.connect(self._on_download_recovery)
@@ -411,13 +433,29 @@ class UpdaterWindow(MessageBoxBase):
         if not supports_in_app_update():
             raise RuntimeError(f"当前平台暂不支持自动更新，请前往官网 {OFFICIAL_DOWNLOAD_URL} 下载最新版本")
 
+        start_minimized = bool(self.main_window is not None and self.main_window.is_minimized_to_tray())
+        if is_macos_bundle_update_supported():
+            from module.update.macos_updater import launch_macos_finalize_helper
+
+            if not extract_folder_path:
+                raise FileNotFoundError(tr("未找到已暂存的新版本应用包"))
+            self._append_log("info", f"启动 macOS 更新安装器 (PID={os.getpid()})")
+            launch_macos_finalize_helper(
+                extract_folder_path,
+                wait_pid=os.getpid(),
+                start_minimized_to_tray=start_minimized,
+                interactive=True,
+                relaunch_app=True,
+            )
+            return
+
         source_file = paths.runtime_path(os.path.abspath("./March7th Updater.exe"))
         if not os.path.exists(source_file):
             raise FileNotFoundError(tr("未找到更新程序"))
 
         creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         command = [source_file, "--mode", "finalize", "--wait-pid", str(os.getpid())]
-        if self.main_window is not None and self.main_window.is_minimized_to_tray():
+        if start_minimized:
             command.append("--start-minimized-to-tray")
         command.extend(["--file-name", file_name])
         if extract_folder_path:
@@ -547,6 +585,8 @@ def show_update_window(
     download_url: str | None,
     file_name: str | None,
     sha256: str | None = None,
+    *,
+    expected_version: str | None = None,
 ):
     if not supports_in_app_update():
         log.warning(f"当前平台暂不支持应用内自动更新，已改为打开官网下载页: {OFFICIAL_DOWNLOAD_URL}")
@@ -558,7 +598,13 @@ def show_update_window(
         existing.restore_from_background()
         return existing
 
-    window = UpdaterWindow(main_window, download_url, file_name, sha256)
+    window = UpdaterWindow(
+        main_window,
+        download_url,
+        file_name,
+        sha256,
+        expected_version=expected_version,
+    )
     main_window.gui_update_window = window
     window.show()
     window.raise_()

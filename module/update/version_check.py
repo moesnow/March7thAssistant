@@ -26,6 +26,7 @@ from module.update.download_proxy import (
     get_update_requests_proxy_description,
 )
 from module.update.extractor import to_windows_long_path
+from utils.paths import is_macos_app_bundle
 from utils.version import Version
 
 
@@ -46,10 +47,11 @@ class UpdateInfo:
 class VersionCheckError(RuntimeError):
     """版本检测流程基础异常。"""
 
-    def __init__(self, message: str, *, reason: str | None = None):
+    def __init__(self, message: str, *, reason: str | None = None, error_code: int | None = None):
         super().__init__(message)
         # 界面已有失败标题和重试提示，日志与独立更新器仍使用完整消息。
         self.reason = reason or message
+        self.error_code = error_code
 
 
 # ── GitHub API 镜像列表 ──────────────────────────────────────────────
@@ -66,9 +68,35 @@ _GITHUB_RELEASES_PATH = f"/{GITHUB_REPO}/releases"
 _GITHUB_RELEASES_URL = f"https://github.com{_GITHUB_RELEASES_PATH}"
 
 
+def is_macos_bundle_update_supported(
+    *,
+    platform_name: str | None = None,
+    machine: str | None = None,
+    mac_ver: str | None = None,
+    is_bundle: bool | None = None,
+) -> bool:
+    """判断当前是否运行在支持应用内自动更新的 macOS .app 打包环境（Apple Silicon 且 macOS 15+）。"""
+    plat = sys.platform if platform_name is None else platform_name
+    if plat != "darwin":
+        return False
+    bundle_mode = is_macos_app_bundle() if is_bundle is None else bool(is_bundle)
+    if not bundle_mode:
+        return False
+    return is_compatible_macos_dmg_host(
+        platform_name=plat,
+        machine=machine,
+        mac_ver=mac_ver,
+    )
+
+
 def supports_in_app_update(platform_name: str | None = None) -> bool:
-    """仅 Windows 支持应用内自动下载并调用更新器覆盖安装。"""
-    return (sys.platform if platform_name is None else platform_name) == "win32"
+    """Windows 与 Apple Silicon macOS 15+ 打包版（.app）支持应用内自动下载并更新。"""
+    plat = sys.platform if platform_name is None else platform_name
+    if plat == "win32":
+        return True
+    if plat == "darwin":
+        return is_macos_bundle_update_supported(platform_name=plat)
+    return False
 
 
 def is_compatible_macos_dmg_host(
@@ -226,6 +254,7 @@ def pick_asset(assets: list[dict], full: bool = True) -> dict | None:
 _CONTENT_TYPE_EXT_MAP = {
     "application/zip": ".zip",
     "application/x-7z-compressed": ".7z",
+    "application/x-apple-diskimage": ".dmg",
     "application/x-tar": ".tar",
     "application/gzip": ".tar.gz",
     "application/x-bzip2": ".tar.bz2",
@@ -261,13 +290,63 @@ def detect_extension_from_url(url: str) -> str | None:
 
 # ── Mirror酱 API ─────────────────────────────────────────────────────
 
+MIRRORCHYAN_ERROR_RESOURCE_NOT_FOUND = 8001
+
 _CDK_ERROR_MESSAGES = {
     7001: "Mirror酱 CDK 已过期",
     7002: "Mirror酱 CDK 错误",
     7003: "Mirror酱 CDK 今日下载次数已达上限",
     7004: "Mirror酱 CDK 类型和待下载的资源不匹配",
     7005: "Mirror酱 CDK 已被封禁",
+    8001: "Mirror酱 暂未提供当前平台或通道的更新包",
+    8002: "Mirror酱 系统参数不受支持",
+    8003: "Mirror酱 架构参数不受支持",
+    8004: "Mirror酱 更新通道参数不受支持",
+    8009: "当前 Mirror酱 CDK 不支持实际下载，请使用正式 CDK",
 }
+
+
+def _mirrorchyan_user_agent(*, macos_bundle: bool | None = None) -> str:
+    is_macos = is_macos_bundle_update_supported() if macos_bundle is None else macos_bundle
+    return "m7a_app_macos" if is_macos else "m7a_app"
+
+
+def _resolve_mirrorchyan_dmg_filename(dl_url: str, version_name: str) -> str:
+    candidate = os.path.basename(unquote(urlsplit(dl_url).path)).strip()
+    if candidate and candidate.lower().endswith(".dmg") and "/" not in candidate and "\\" not in candidate:
+        return candidate
+    return f"March7thAssistant-{version_name}_macos_arm64.dmg"
+
+
+def _parse_mirrorchyan_response(resp) -> dict:
+    try:
+        data = resp.json()
+    except Exception as exc:
+        raise VersionCheckError(
+            f"{tr('Mirror酱 API 请求失败')} (HTTP {resp.status_code}): {exc}",
+            error_code=resp.status_code if isinstance(resp.status_code, int) else None,
+        ) from exc
+
+    if not isinstance(data, dict):
+        raise VersionCheckError(
+            f"{tr('Mirror酱 API 请求失败')} (HTTP {resp.status_code}): invalid response",
+            error_code=resp.status_code if isinstance(resp.status_code, int) else None,
+        )
+
+    if resp.status_code != 200 or data.get("code") != 0:
+        code = data.get("code", resp.status_code)
+        msg = data.get("msg", "unknown error")
+        if code in _CDK_ERROR_MESSAGES:
+            msg = tr(_CDK_ERROR_MESSAGES[code])
+        raise VersionCheckError(
+            f"{tr('Mirror酱 API 请求失败')} (code={code}): {msg}",
+            error_code=code if isinstance(code, int) else None,
+        )
+
+    payload = data.get("data")
+    if not isinstance(payload, dict):
+        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: missing data")
+    return payload
 
 
 def _check_mirrorchyan(
@@ -281,42 +360,63 @@ def _check_mirrorchyan(
 
     返回 UpdateInfo 如果有新版本；返回 None 如果已是最新。
     """
+    macos_bundle = is_macos_bundle_update_supported()
+    encoded_version = quote(current_version, safe="")
+    encoded_cdk = quote(cdk, safe="")
+    user_agent = _mirrorchyan_user_agent(macos_bundle=macos_bundle)
     api_url = (
         "https://mirrorchyan.com/api/resources/March7thAssistant/latest"
-        f"?current_version={current_version}&cdk={cdk}&user_agent=m7a_app"
+        f"?current_version={encoded_version}&cdk={encoded_cdk}"
     )
+    if macos_bundle:
+        # 与 16.upload_mirrorchyan_macos.yml 上传参数（darwin / arm64）保持一致
+        api_url += "&os=darwin&arch=arm64"
+    api_url += f"&user_agent={user_agent}"
     if prerelease:
         api_url += "&channel=beta"
 
-    masked_url = api_url.replace(f"cdk={cdk}", f"cdk=***" if cdk else f"cdk={cdk}")
+    masked_url = api_url.replace(f"cdk={encoded_cdk}", "cdk=***" if cdk else "cdk=")
     log.debug(f"Mirror酱 API: {masked_url}")
 
     try:
         resp = http.get(api_url, timeout=10, proxies=proxies)
-        data = resp.json()
     except concurrent.futures.CancelledError:
         raise
     except Exception as e:
         raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: {e}") from e
 
-    if resp.status_code != 200 or data.get("code") != 0:
-        code = data.get("code", resp.status_code)
-        msg = data.get("msg", "unknown error")
-        # CDK 相关错误优先使用预定义的本地化消息
-        if code in _CDK_ERROR_MESSAGES:
-            msg = tr(_CDK_ERROR_MESSAGES[code])
-        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')} (code={code}): {msg}")
-
-    version_name = data["data"]["version_name"]
+    payload = _parse_mirrorchyan_response(resp)
+    version_name = str(payload.get("version_name") or "").strip()
+    if not version_name:
+        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: missing version_name")
 
     if not is_update_available(version_name, current_version):
         log.info(f"Mirror酱 确认已是最新版本: {current_version}")
         return None
 
-    # 有新版本时才访问 url 字段（最新版本时 API 不返回该字段）
-    dl_url = data["data"]["url"]
-    sha256 = normalize_sha256(data["data"].get("sha256"))
-    release_note = data["data"].get("release_note", "")
+    # 有新版本时才访问 url 字段（最新版本或未带有效 CDK 时 API 不返回该字段）
+    dl_url = str(payload.get("url") or "").strip()
+    if not dl_url:
+        raise VersionCheckError(tr("Mirror酱 未返回下载地址，请检查 CDK 是否有效"))
+    sha256 = normalize_sha256(payload.get("sha256"))
+    release_note = payload.get("release_note", "")
+    update_type = str(payload.get("update_type") or "").strip().lower()
+
+    if macos_bundle:
+        if update_type and update_type != "full":
+            raise VersionCheckError(tr("Mirror酱 返回了不受支持的 macOS 更新包类型"))
+        file_name = _resolve_mirrorchyan_dmg_filename(dl_url, version_name)
+        log.info(f"Mirror酱 发现新版本 (macOS): {version_name}")
+        return UpdateInfo(
+            source="MirrorChyan",
+            url=dl_url,
+            file_name=file_name,
+            version=version_name,
+            sha256=sha256,
+            release_note=release_note,
+            has_compatible_macos_dmg=True,
+        )
+
     file_name = f"March7thAssistant-{version_name}.zip"
     log.info(f"Mirror酱 发现新版本: {version_name}")
     return UpdateInfo(
@@ -335,27 +435,28 @@ def validate_mirrorchyan_cdk(
 ) -> int | float:
     """验证 Mirror酱 CDK 有效性，返回 cdk_expired_time 时间戳。"""
     current_version = get_local_version()
+    request_proxies = get_update_download_requests_proxies() if proxies is None else proxies
+    encoded_version = quote(current_version, safe="")
+    encoded_cdk = quote(cdk, safe="")
+    user_agent = _mirrorchyan_user_agent()
+    # CDK 按项目（March7thAssistant）全局校验，不附加 os/arch，避免单端同步前误报 8001。
     api_url = (
         "https://mirrorchyan.com/api/resources/March7thAssistant/latest"
-        f"?current_version={current_version}&cdk={cdk}&user_agent=m7a_app"
+        f"?current_version={encoded_version}&cdk={encoded_cdk}&user_agent={user_agent}"
     )
-    masked_url = api_url.replace(f"cdk={cdk}", f"cdk=***" if cdk else f"cdk={cdk}")
+    masked_url = api_url.replace(f"cdk={encoded_cdk}", "cdk=***" if cdk else "cdk=")
     log.debug(f"Mirror酱 CDK 验证: {masked_url}")
 
     try:
-        resp = requests.get(api_url, timeout=10, proxies=proxies)
-        data = resp.json()
+        resp = requests.get(api_url, timeout=10, proxies=request_proxies)
     except Exception as e:
         raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: {e}") from e
 
-    if resp.status_code != 200 or data.get("code") != 0:
-        code = data.get("code", resp.status_code)
-        msg = data.get("msg", "unknown error")
-        if code in _CDK_ERROR_MESSAGES:
-            msg = tr(_CDK_ERROR_MESSAGES[code])
-        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')} (code={code}): {msg}")
-
-    return data["data"]["cdk_expired_time"]
+    payload = _parse_mirrorchyan_response(resp)
+    expired_time = payload.get("cdk_expired_time")
+    if not isinstance(expired_time, (int, float)) or expired_time <= 0:
+        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: missing cdk_expired_time")
+    return expired_time
 
 
 # ── GitHub API ───────────────────────────────────────────────────────
@@ -382,6 +483,7 @@ def _check_github(
     proxies: dict[str, str] | None = None,
     *, http=requests,
     require_asset: bool = True,
+    allow_missing_asset: bool = False,
 ) -> UpdateInfo | None:
     """通过 GitHub API 检测更新。
 
@@ -436,6 +538,7 @@ def _check_github(
             release_note=release.get("body", ""), html_url=release.get("html_url", ""),
             api_base=api_url.rsplit("/releases", 1)[0],
             require_asset=require_asset,
+            allow_missing_asset=allow_missing_asset,
         )
     else:
         detail = f" ({http_error})" if http_error else ""
@@ -447,7 +550,8 @@ def _check_github(
     log.warning(f"GitHub 更新接口返回 HTTP 403，改用 GitHub Releases 页面: {api_url}")
     try:
         return _check_github_releases_page(
-            prerelease, current_version, full, proxies, http=http, require_asset=require_asset,
+            prerelease, current_version, full, proxies, http=http,
+            require_asset=require_asset, allow_missing_asset=allow_missing_asset,
         )
     except concurrent.futures.CancelledError:
         raise
@@ -459,7 +563,7 @@ def _check_github(
 
 def _github_update_info(version: str, assets: list[dict] | None, full: bool, *,
                         html_url: str, release_note: str = "", api_base: str | None = None,
-                        require_asset: bool = True) -> UpdateInfo:
+                        require_asset: bool = True, allow_missing_asset: bool = False) -> UpdateInfo:
     if not require_asset:
         has_macos_dmg = None if assets is None else (pick_macos_dmg_asset(assets) is not None)
         log.info(f"GitHub 发现新版本: {version}")
@@ -473,6 +577,39 @@ def _github_update_info(version: str, assets: list[dict] | None, full: bool, *,
             html_url=html_url,
             api_base=api_base,
             has_compatible_macos_dmg=has_macos_dmg,
+        )
+
+    if is_macos_bundle_update_supported():
+        asset = pick_macos_dmg_asset(assets or [])
+        if not asset:
+            if allow_missing_asset:
+                log.info(f"GitHub 发现新版本 {version}，但当前发布暂未包含兼容的 macOS 安装包")
+                return UpdateInfo(
+                    source="GitHub",
+                    url="",
+                    file_name="",
+                    version=version,
+                    sha256="",
+                    release_note=release_note,
+                    html_url=html_url,
+                    api_base=api_base,
+                    has_compatible_macos_dmg=False,
+                )
+            raise VersionCheckError(tr("当前新版本暂未提供兼容的 macOS 安装包"))
+        download_url = asset.get("browser_download_url", "")
+        file_name = asset.get("name") or download_url.rsplit("/", 1)[-1]
+        sha256 = normalize_sha256(asset.get("digest") or asset.get("sha256"))
+        log.info(f"GitHub 发现新版本 (macOS): {version}")
+        return UpdateInfo(
+            source="GitHub",
+            url=download_url,
+            file_name=file_name,
+            version=version,
+            sha256=sha256,
+            release_note=release_note,
+            html_url=html_url,
+            api_base=api_base,
+            has_compatible_macos_dmg=True,
         )
 
     asset = pick_asset(assets or [], full=full)
@@ -552,7 +689,8 @@ class _GitHubReleasesParser(HTMLParser):
 
 def _check_github_releases_page(prerelease: bool, current_version: str, full: bool,
                                 proxies: dict[str, str] | None, *, http=requests,
-                                require_asset: bool = True) -> UpdateInfo | None:
+                                require_asset: bool = True,
+                                allow_missing_asset: bool = False) -> UpdateInfo | None:
     # 正式版由 /latest 重定向指定，公测频道取发布列表的第一项（可能是正式版）。
     url = _GITHUB_RELEASES_URL if prerelease else _GITHUB_RELEASES_URL + "/latest"
     page = http.get(url, timeout=10, proxies=proxies, allow_redirects=False)
@@ -584,7 +722,10 @@ def _check_github_releases_page(prerelease: bool, current_version: str, full: bo
         raise VersionCheckError(f"HTTP {assets.status_code}")
     parser = _GitHubReleasesParser(version)
     parser.feed(assets.text)
-    return _github_update_info(version, parser.assets, full, html_url=html_url, require_asset=True)
+    return _github_update_info(
+        version, parser.assets, full, html_url=html_url,
+        require_asset=True, allow_missing_asset=allow_missing_asset,
+    )
 
 
 # ── 统一入口 ─────────────────────────────────────────────────────────
@@ -597,6 +738,7 @@ def check_for_update(
     mirrorchyan_fallback: bool = True,
     *, http=requests,
     require_asset: bool | None = None,
+    allow_missing_asset: bool = False,
 ) -> UpdateInfo | None:
     """检测更新的统一入口。
 
@@ -609,7 +751,8 @@ def check_for_update(
         full: 是否优先下载完整包
         mirrorchyan_fallback: Mirror酱 失败时是否回退到 GitHub（默认 True）
         http: 提供 get/head 的 HTTP 客户端，图形界面用它取消退出时的网络等待
-        require_asset: 是否要求返回可下载的 Windows 压缩包附件；None 表示按平台能力自动决定
+        require_asset: 是否要求返回可下载的安装包附件；None 表示按平台能力自动决定
+        allow_missing_asset: macOS 打包版下当目标发布暂缺 DMG 时是否允许返回无下载链接的版本信息
 
     Returns:
         UpdateInfo 如果有新版本；None 如果已是最新。
@@ -644,7 +787,8 @@ def check_for_update(
 
     # GitHub（含 source == "GitHub"、非自动更新平台或 Mirror酱 失败的回退）
     result = _check_github(
-        prerelease, current_version, full, request_proxies, http=http, require_asset=need_asset,
+        prerelease, current_version, full, request_proxies, http=http,
+        require_asset=need_asset, allow_missing_asset=allow_missing_asset,
     )
     log.debug(f"GitHub 检测结果: {result}")
     return result

@@ -1,12 +1,15 @@
 """命令行更新入口。
 
-检测到新版本后启动 March7th Updater.exe 进行完整更新。
+检测到新版本后：
+- Windows：启动 March7th Updater.exe 进行完整更新；
+- macOS 打包版（.app）：下载校验 DMG、暂存并验证新应用包，启动脱离会话的安装器完成替换与重启。
 """
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 from module.config import cfg
 from module.logger import log
@@ -15,6 +18,7 @@ from module.update.update_engine import build_independent_process_env
 from module.update.version_check import (
     OFFICIAL_DOWNLOAD_URL,
     check_for_update,
+    is_macos_bundle_update_supported,
     supports_in_app_update,
 )
 from utils import paths
@@ -50,9 +54,31 @@ def start():
             return
 
         log.info(f"发现新版本: {info.version} ({info.source})")
-        log.debug(f"下载URL: {info.url[:80]}..., 文件名: {info.file_name}")
+        url_parts = urlsplit(info.url)
+        safe_url = f"{url_parts.scheme}://{url_parts.netloc}{url_parts.path}" if url_parts.scheme else "<url>"
+        log.debug(f"下载URL: {safe_url}, 文件名: {info.file_name}")
 
-        # 启动更新程序
+        if is_macos_bundle_update_supported():
+            from module.update.macos_updater import MacOSUpdateEngine, launch_macos_finalize_helper
+
+            engine = MacOSUpdateEngine(logger=log, interactive=False)
+            engine.set_update_info(info)
+            if not engine.prepare_update() or not engine.extract_folder_path:
+                log.info("当前已是最新版本")
+                log.hr("完成", 2)
+                return
+
+            log.info("启动 macOS 更新安装器，程序即将退出并替换为新版本")
+            launch_macos_finalize_helper(
+                engine.extract_folder_path,
+                wait_pid=os.getpid(),
+                start_minimized_to_tray=start_minimized_to_tray(),
+                interactive=False,
+                relaunch_app=True,
+            )
+            sys.exit(0)
+
+        # Windows: 启动独立更新程序
         updater = paths.runtime_path(os.path.abspath("./March7th Updater.exe"))
         if not os.path.exists(updater):
             raise FileNotFoundError("未找到更新程序 March7th Updater.exe")
