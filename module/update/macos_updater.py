@@ -56,6 +56,8 @@ MACOS_CLI_EXECUTABLE = "m7a"
 MACOS_UPDATE_CACHE_SUBDIR = "macos_update"
 MACOS_UPDATER_LOG_NAME = "macos_updater.log"
 MACOS_ROLLBACK_BACKUP_MARKER = "rollback_backup_path.txt"
+MACOS_SESSION_LOCK_NAME = ".session.lock"
+MACOS_HELPER_PID_NAME = ".helper.pid"
 
 UDIF_TRAILER_SIZE = 512
 UDIF_TRAILER_MAGIC = b"koly"
@@ -478,6 +480,125 @@ def _detach_mountpoint(mount_point: Path, log_fn: LogCallback | None = None) -> 
         time.sleep(0.5)
 
 
+_ACTIVE_SESSION_DIRS_LOCK = threading.Lock()
+_ACTIVE_SESSION_DIRS: dict[Path, int] = {}
+
+
+class MacOSSessionLease:
+    """持有单个 macOS 更新暂存会话的活跃租约（跨进程 flock + 进程内引用计数）。
+
+    用于在「准备完成 → 等待点击开始安装」期间保护待安装会话不被同数据目录的
+    其他更新准备流程误清理；持有进程异常退出时操作系统会自动释放 flock。
+    """
+
+    def __init__(self, session_dir: Path):
+        self.session_dir = Path(session_dir).resolve()
+        self._lock_fh = None
+        self._released = False
+        self._acquire()
+
+    def _acquire(self) -> None:
+        self.session_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.session_dir / MACOS_SESSION_LOCK_NAME
+        fh = open(lock_path, "ab")
+        try:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_SH)
+        except Exception:
+            fh.close()
+            raise
+        self._lock_fh = fh
+        with _ACTIVE_SESSION_DIRS_LOCK:
+            _ACTIVE_SESSION_DIRS[self.session_dir] = _ACTIVE_SESSION_DIRS.get(self.session_dir, 0) + 1
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        with _ACTIVE_SESSION_DIRS_LOCK:
+            count = _ACTIVE_SESSION_DIRS.get(self.session_dir, 0)
+            if count <= 1:
+                _ACTIVE_SESSION_DIRS.pop(self.session_dir, None)
+            else:
+                _ACTIVE_SESSION_DIRS[self.session_dir] = count - 1
+        fh = self._lock_fh
+        self._lock_fh = None
+        if fh is not None:
+            if fcntl is not None:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            try:
+                fh.close()
+            except OSError:
+                pass
+
+    def __del__(self) -> None:
+        try:
+            self.release()
+        except Exception:
+            pass
+
+
+def _is_helper_pid_alive(session_dir: Path) -> bool:
+    """判断是否有与该会话绑定的脱离式换包脚本仍在运行。"""
+    pid_file = session_dir / MACOS_HELPER_PID_NAME
+    if not pid_file.is_file():
+        return False
+    try:
+        lines = pid_file.read_text(encoding="utf-8").strip().splitlines()
+        if not lines or not lines[0].strip().isdigit():
+            return False
+        pid = int(lines[0].strip())
+    except OSError:
+        return False
+    try:
+        proc = psutil.Process(pid)
+        if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+            return False
+        cmdline = proc.cmdline()
+    except (psutil.NoSuchProcess, psutil.ZombieProcess):
+        return False
+    except psutil.AccessDenied:
+        return True
+    except Exception:
+        return False
+    joined = " ".join(cmdline)
+    return not joined or session_dir.name in joined or "apply_update.sh" in joined
+
+
+def _is_session_in_use(session_dir: Path) -> bool:
+    """判断暂存会话是否仍被等待安装的界面或正在执行的换包脚本持有。"""
+    try:
+        resolved = session_dir.resolve()
+    except OSError:
+        resolved = session_dir
+    with _ACTIVE_SESSION_DIRS_LOCK:
+        if _ACTIVE_SESSION_DIRS.get(resolved, 0) > 0:
+            return True
+    if _is_helper_pid_alive(session_dir):
+        return True
+    lock_path = session_dir / MACOS_SESSION_LOCK_NAME
+    if fcntl is not None and lock_path.is_file():
+        try:
+            with open(lock_path, "rb") as fh:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError as exc:
+                    if exc.errno in (errno.EACCES, errno.EAGAIN):
+                        return True
+                    return False
+                finally:
+                    try:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+        except OSError:
+            return False
+    return False
+
+
 def _session_has_preserved_backup(session_dir: Path) -> bool:
     """判断暂存目录是否保留着换包回滚失败后的旧应用备份，避免后续清理误删。"""
     marker = session_dir / MACOS_ROLLBACK_BACKUP_MARKER
@@ -504,7 +625,7 @@ def cleanup_stale_staging_dirs(
     keep_dir: Path | None = None,
     log_fn: LogCallback | None = None,
 ) -> None:
-    """清理历史残留的 macOS 更新暂存目录，先卸载可能残留的 DMG 挂载点再删除目录。"""
+    """清理已失效的历史 macOS 更新暂存目录，保留活跃会话与未恢复的回滚备份。"""
     if not base_dir.is_dir():
         return
     _log = log_fn or (lambda level, msg: None)
@@ -522,6 +643,9 @@ def cleanup_stale_staging_dirs(
                     continue
             except OSError:
                 pass
+        if _is_session_in_use(entry):
+            _log("debug", f"跳过仍处于活跃/待安装状态的暂存目录: {entry}")
+            continue
         if _session_has_preserved_backup(entry):
             _log("warning", f"跳过包含未恢复旧应用备份的暂存目录: {entry}")
             continue
@@ -702,6 +826,8 @@ log_msg() {
 }
 
 log_msg "macOS updater helper started (pid=$$, wait_pid=$WAIT_PID, target=$TARGET_APP)"
+HELPER_PID_FILE="$SESSION_DIR/.helper.pid"
+(printf '%s\n' "$$" > "$HELPER_PID_FILE") 2>/dev/null || true
 
 # 1. 等待触发更新的主进程退出（让主程序完成窗口状态与配置保存）
 if [ -n "$WAIT_PID" ] && [ "$WAIT_PID" != "0" ]; then
@@ -852,6 +978,7 @@ if [ "$swap_ok" != "1" ]; then
             fi
         fi
         log_msg "bundle replacement failed and rollback did not restore target (rc=$swap_rc); original app backup preserved at: $BACKUP_PATH"
+        /bin/rm -f "$HELPER_PID_FILE" 2>/dev/null || true
         if [ "$INTERACTIVE" = "1" ]; then
             /usr/bin/osascript \
                 -e 'on run argv' \
@@ -967,7 +1094,7 @@ def launch_macos_finalize_helper(
     ]
 
     with open(log_path, "ab") as log_stream:
-        return subprocess.Popen(
+        proc = subprocess.Popen(
             command,
             cwd="/",
             env=_build_helper_env(),
@@ -977,6 +1104,11 @@ def launch_macos_finalize_helper(
             start_new_session=True,
             close_fds=True,
         )
+    try:
+        (session_dir / MACOS_HELPER_PID_NAME).write_text(f"{proc.pid}\n", encoding="utf-8")
+    except OSError:
+        pass
+    return proc
 
 
 # ── macOS 更新引擎 ────────────────────────────────────────────────────
@@ -1012,6 +1144,7 @@ class MacOSUpdateEngine:
         )
         self.cache_root.mkdir(parents=True, exist_ok=True)
         self.session_dir: Path | None = None
+        self._session_lease: MacOSSessionLease | None = None
 
         self.target_app_path = target_app_path
         self.interactive = interactive
@@ -1113,14 +1246,30 @@ class MacOSUpdateEngine:
                 raise
         return lock_fh
 
+    def take_session_lease(self) -> MacOSSessionLease | None:
+        """移交当前暂存会话的活跃租约所有权（供 GUI 等待开始安装期间持有）。"""
+        lease = self._session_lease
+        self._session_lease = None
+        return lease
+
+    def release_session_lease(self) -> None:
+        """释放当前暂存会话的活跃租约。"""
+        lease = self._session_lease
+        self._session_lease = None
+        if lease is not None:
+            lease.release()
+
     def _create_session_dir(self) -> Path:
+        self.release_session_lease()
         token = f"session-{int(time.time())}-{os.getpid()}-{secrets.token_hex(4)}"
         session = self.cache_root / token
         session.mkdir(parents=True, exist_ok=True)
         self.session_dir = session
+        self._session_lease = MacOSSessionLease(session)
         return session
 
     def _cleanup_current_session(self):
+        self.release_session_lease()
         session = self.session_dir
         if session is None or not session.exists():
             return
@@ -1324,13 +1473,13 @@ class MacOSUpdateEngine:
             self._emit_progress(UpdateStage.PREPARE, tr("正在检查更新环境..."), indeterminate=True)
             check_macos_update_environment(self.target_app_path, interactive=self.interactive)
 
-            self._create_session_dir()
-            cleanup_stale_staging_dirs(self.cache_root, keep_dir=self.session_dir, log_fn=self._log)
-
             if not self.download_url or not self.file_name:
                 if not self.check_and_set_update():
-                    self._cleanup_current_session()
                     return False
+
+            self._check_cancelled()
+            self._create_session_dir()
+            cleanup_stale_staging_dirs(self.cache_root, keep_dir=self.session_dir, log_fn=self._log)
 
             self._check_cancelled()
             self.download_with_progress()

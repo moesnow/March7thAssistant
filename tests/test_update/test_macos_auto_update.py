@@ -805,3 +805,165 @@ class TestMacosUpdaterValidationAndAtomicSwap:
             assert session_dir.is_dir()
         finally:
             os.chmod(install_dir, 0o755)
+
+    def test_failed_second_prepare_preserves_awaiting_install_session_and_cleans_stale(self, tmp_path, monkeypatch):
+        app_dir = _make_fake_app_bundle(tmp_path / "Applications" / "March7th Assistant.app", version="v2026.1.1")
+        cache_root = tmp_path / "cache" / "macos_update"
+        stale_session = cache_root / "session-0000-stale"
+        (stale_session / "staged").mkdir(parents=True)
+        (stale_session / "staged" / "orphan.txt").write_text("stale", encoding="utf-8")
+
+        monkeypatch.setattr(macos_updater, "check_macos_update_environment", lambda path=None, interactive=True: app_dir)
+
+        # 第一份更新准备完成并进入「等待开始安装」（租约已移交给界面窗口）
+        first_engine = macos_updater.MacOSUpdateEngine(target_app_path=app_dir, cache_root=cache_root, interactive=True)
+        first_engine.set_package(
+            "https://example.com/March7thAssistant_full_macos_arm64.dmg",
+            "March7thAssistant_full_macos_arm64.dmg",
+        )
+
+        def fake_first_download():
+            assert first_engine.session_dir is not None
+            dmg = first_engine.session_dir / "March7thAssistant_full_macos_arm64.dmg"
+            dmg.write_bytes(b"dmg" + b"koly" + b"\x00" * 508)
+            first_engine.download_file_path = str(dmg)
+
+        def fake_first_extract():
+            assert first_engine.session_dir is not None
+            staged = _make_fake_app_bundle(
+                first_engine.session_dir / "staged" / "March7th Assistant.app",
+                version="v2026.12.20",
+            )
+            first_engine.extract_folder_path = str(staged)
+
+        monkeypatch.setattr(first_engine, "download_with_progress", fake_first_download)
+        monkeypatch.setattr(first_engine, "extract_file", fake_first_extract)
+
+        assert first_engine.prepare_update() is True
+        first_session = first_engine.session_dir
+        assert first_session is not None
+        first_staged = Path(first_engine.extract_folder_path)
+        assert first_staged.is_dir()
+        assert not stale_session.exists()
+
+        # 模拟 UpdaterWindow 在「等待开始安装」期间接管会话租约
+        waiting_lease = first_engine.take_session_lease()
+        assert waiting_lease is not None
+        try:
+            # 同一数据目录触发第二次准备（如定时任务 app_update）但下载失败
+            second_stale = cache_root / "session-0001-stale"
+            second_stale.mkdir(parents=True)
+            second_engine = macos_updater.MacOSUpdateEngine(
+                target_app_path=app_dir, cache_root=cache_root, interactive=False
+            )
+            second_engine.set_package(
+                "https://example.com/March7thAssistant_full_macos_arm64.dmg",
+                "March7thAssistant_full_macos_arm64.dmg",
+            )
+            monkeypatch.setattr(
+                second_engine,
+                "download_with_progress",
+                Mock(side_effect=UpdateError("模拟第二次下载网络超时")),
+            )
+
+            with pytest.raises(UpdateError, match="网络超时"):
+                second_engine.prepare_update()
+
+            # 失效旧会话与本次失败会话均已清理，但第一份待安装会话必须完好无损
+            assert not second_stale.exists()
+            assert second_engine.session_dir is not None
+            assert not second_engine.session_dir.exists()
+            assert first_session.is_dir()
+            assert first_staged.is_dir()
+
+            # 无新版本时的检查也不得误删待安装会话
+            third_engine = macos_updater.MacOSUpdateEngine(
+                target_app_path=app_dir, cache_root=cache_root, interactive=False
+            )
+            monkeypatch.setattr(third_engine, "check_and_set_update", lambda *a, **kw: None)
+            assert third_engine.prepare_update() is False
+            assert first_staged.is_dir()
+        finally:
+            waiting_lease.release()
+
+        # 窗口关闭释放租约后，该会话转为失效并可被正常清理
+        macos_updater.cleanup_stale_staging_dirs(cache_root)
+        assert not first_session.exists()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="跨进程 flock 会话租约测试仅在 POSIX 平台运行")
+    def test_cross_process_session_lease_protects_session_until_holder_exits(self, tmp_path):
+        cache_root = tmp_path / "cache" / "macos_update"
+        held_session = cache_root / "session-held-by-other-proc"
+        held_session.mkdir(parents=True)
+        ready_file = tmp_path / "lease_ready.txt"
+
+        holder_code = (
+            "import pathlib, sys, time\n"
+            "from module.update.macos_updater import MacOSSessionLease\n"
+            "lease = MacOSSessionLease(pathlib.Path(sys.argv[1]))\n"
+            "pathlib.Path(sys.argv[2]).write_text('ready', encoding='utf-8')\n"
+            "time.sleep(30)\n"
+        )
+        holder = subprocess.Popen(
+            [sys.executable, "-c", holder_code, str(held_session), str(ready_file)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            deadline = time.monotonic() + 10.0
+            while not ready_file.exists() and time.monotonic() < deadline:
+                assert holder.poll() is None
+                time.sleep(0.05)
+            assert ready_file.exists()
+
+            # 另一进程仍持有会话租约期间，清理必须跳过该会话
+            macos_updater.cleanup_stale_staging_dirs(cache_root)
+            assert held_session.is_dir()
+        finally:
+            holder.terminate()
+            holder.wait(timeout=5)
+
+        # 持有进程退出后内核自动释放 flock，后续清理即可正常回收
+        macos_updater.cleanup_stale_staging_dirs(cache_root)
+        assert not held_session.exists()
+
+    def test_updater_window_holds_and_releases_macos_session_lease(self, qtbot, tmp_path, monkeypatch):
+        cache_root = tmp_path / "cache" / "macos_update"
+        session_dir = cache_root / "session-gui-awaiting"
+        staged_app = _make_fake_app_bundle(session_dir / "staged" / "March7th Assistant.app")
+        lease = macos_updater.MacOSSessionLease(session_dir)
+
+        win = update_window.UpdaterWindow.__new__(update_window.UpdaterWindow)
+        win._session_lease = None
+        win._cancel_requested = False
+        win._is_in_background = True
+        win._awaiting_install = False
+        win._prepared_file_name = None
+        win._prepared_extract_folder_path = None
+        win.progress_bar = Mock()
+        win.title_label = Mock()
+        win.detail_label = Mock()
+        win._set_running_state = Mock()
+        win._set_indeterminate = Mock()
+        win._set_status = Mock()
+        win._append_log = Mock()
+        win._close_background_tooltip = Mock()
+        win.main_window = None
+        win.is_running = False
+
+        worker = Mock()
+        worker.take_session_lease = Mock(return_value=lease)
+        worker.release_session_lease = Mock()
+        win.worker = worker
+
+        win._on_prepared("March7thAssistant_full_macos_arm64.dmg", str(staged_app))
+        assert win._awaiting_install is True
+        assert win._session_lease is lease
+        macos_updater.cleanup_stale_staging_dirs(cache_root)
+        assert staged_app.is_dir()
+
+        # 关闭窗口后租约释放，目录恢复可清理状态
+        win.closeEvent(Mock())
+        assert win._session_lease is None
+        macos_updater.cleanup_stale_staging_dirs(cache_root)
+        assert not session_dir.exists()

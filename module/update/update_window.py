@@ -94,6 +94,18 @@ class UpdatePrepareWorker(QThread):
         self.expected_version = expected_version
         self.engine = None
         self._cancel_requested = False
+        self._prepared_session_lease = None
+
+    def take_session_lease(self):
+        lease = self._prepared_session_lease
+        self._prepared_session_lease = None
+        return lease
+
+    def release_session_lease(self):
+        lease = self._prepared_session_lease
+        self._prepared_session_lease = None
+        if lease is not None:
+            lease.release()
 
     def _on_progress(self, progress: UpdateProgress):
         self.progressChanged.emit(progress)
@@ -133,6 +145,8 @@ class UpdatePrepareWorker(QThread):
                 engine.request_cancel()
 
             if not engine.prepare_update():
+                if hasattr(engine, "release_session_lease"):
+                    engine.release_session_lease()
                 if self._cancel_requested:
                     self.cancelled.emit()
                     return
@@ -140,9 +154,15 @@ class UpdatePrepareWorker(QThread):
                 return
 
             if self._cancel_requested:
+                if hasattr(engine, "_cleanup_current_session"):
+                    engine._cleanup_current_session()
+                elif hasattr(engine, "release_session_lease"):
+                    engine.release_session_lease()
                 self.cancelled.emit()
                 return
 
+            if hasattr(engine, "take_session_lease"):
+                self._prepared_session_lease = engine.take_session_lease()
             self.prepared.emit(engine.file_name or "", engine.extract_folder_path or "")
         except UpdateCancelledError:
             self.cancelled.emit()
@@ -153,6 +173,8 @@ class UpdatePrepareWorker(QThread):
             self.logWritten.emit("error", traceback.format_exc())
             self.failed.emit(str(e) or tr("更新失败"))
         finally:
+            if self.engine is not None and hasattr(self.engine, "release_session_lease"):
+                self.engine.release_session_lease()
             self.engine = None
 
 
@@ -180,6 +202,7 @@ class UpdaterWindow(MessageBoxBase):
         self._awaiting_install = False
         self._prepared_file_name: str | None = None
         self._prepared_extract_folder_path: str | None = None
+        self._session_lease = None
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowModality(Qt.NonModal)
         self._init_ui()
@@ -359,10 +382,20 @@ class UpdaterWindow(MessageBoxBase):
         if self.worker is not None:
             self.worker.cancel()
 
+    def _release_session_lease(self, *, include_worker: bool = True):
+        lease = getattr(self, "_session_lease", None)
+        self._session_lease = None
+        if lease is not None:
+            lease.release()
+        worker = getattr(self, "worker", None)
+        if include_worker and worker is not None and hasattr(worker, "release_session_lease"):
+            worker.release_session_lease()
+
     def _start_update(self):
         if self.worker is not None and self.worker.isRunning():
             return
 
+        self._release_session_lease()
         self._cancel_requested = False
         self._is_in_background = False
         self._awaiting_install = False
@@ -469,6 +502,10 @@ class UpdaterWindow(MessageBoxBase):
         )
 
     def _on_prepared(self, file_name: str, extract_folder_path: str):
+        self._release_session_lease(include_worker=False)
+        worker = getattr(self, "worker", None)
+        if worker is not None and hasattr(worker, "take_session_lease"):
+            self._session_lease = worker.take_session_lease()
         if self._cancel_requested:
             self._on_cancelled()
             return
@@ -533,6 +570,7 @@ class UpdaterWindow(MessageBoxBase):
             QTimer.singleShot(200, self.close)
 
     def _on_cancelled(self):
+        self._release_session_lease()
         self.restore_from_background()
         self._awaiting_install = False
         self._set_running_state(False)
@@ -545,6 +583,7 @@ class UpdaterWindow(MessageBoxBase):
         self._append_log("info", "更新已取消")
 
     def _on_failed(self, message: str):
+        self._release_session_lease()
         self.restore_from_background()
         self._awaiting_install = False
         self._set_running_state(False)
@@ -557,6 +596,7 @@ class UpdaterWindow(MessageBoxBase):
         self._append_log("error", message)
 
     def _on_no_update(self, message: str):
+        self._release_session_lease()
         self.restore_from_background()
         self._awaiting_install = False
         self._set_running_state(False)
@@ -574,6 +614,7 @@ class UpdaterWindow(MessageBoxBase):
             event.ignore()
             return
 
+        self._release_session_lease()
         self._close_background_tooltip()
         if self.main_window is not None and getattr(self.main_window, "gui_update_window", None) is self:
             self.main_window.gui_update_window = None
