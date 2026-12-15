@@ -22,6 +22,7 @@ class WebCloudHostTest {
             "https://sr.mihoyo.com/cloud/",
             "https://sr.mihoyo.com/cloud/m/#/",
             "https://user.mihoyo.com/single-page/cross-page.html?complete=1",
+            "https://passport-api.mihoyogift.com/account/ma-cn-session/web/crossLogin",
             "https://webstatic.mihoyo.com/mihoyo/common/accountSystemFE/index.html",
             "https://miyoushe.com/",
             "https://bbs.miyoushe.com/sr/",

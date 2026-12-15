@@ -1500,9 +1500,9 @@ class TaskController private constructor(private val context: Context) {
 
         /** Python 注册同进程内存版 pause_ctl 及可选的恢复前重连钩子。 */
         @JvmOverloads
-        fun registerPauseController(controller: Any?, resumeVerifier: Any? = null) {
-            pythonPauseController = controller as? PyObject
-            pythonResumeVerifier = resumeVerifier as? PyObject
+        fun registerPauseController(controller: PyObject?, resumeVerifier: PyObject? = null) {
+            pythonPauseController = controller
+            pythonResumeVerifier = resumeVerifier
         }
 
         /** Python pause_ctl 状态回执（pausing / paused / running / stopping）。 */

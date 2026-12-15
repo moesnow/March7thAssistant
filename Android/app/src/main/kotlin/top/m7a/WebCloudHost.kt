@@ -63,17 +63,17 @@ import kotlin.math.roundToInt
  * 网页云游戏单帧抓取结果，供 Python 经 Chaquopy 直接读取二进制字节（零 Base64 往返）。
  */
 data class WebFrameResult(
-    val ok: Boolean,
-    val bytes: ByteArray?,
-    val format: String,
-    val width: Int,
-    val height: Int,
-    val sourceWidth: Int,
-    val sourceHeight: Int,
-    val frameSeq: Long,
-    val elapsedMs: Long,
-    val errorCode: String?,
-    val errorMessage: String?,
+    @JvmField val ok: Boolean,
+    @JvmField val bytes: ByteArray?,
+    @JvmField val format: String,
+    @JvmField val width: Int,
+    @JvmField val height: Int,
+    @JvmField val sourceWidth: Int,
+    @JvmField val sourceHeight: Int,
+    @JvmField val frameSeq: Long,
+    @JvmField val elapsedMs: Long,
+    @JvmField val errorCode: String?,
+    @JvmField val errorMessage: String?,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -141,6 +141,9 @@ internal data class WebViewVersionCheckResult(
 private val ALLOWED_IN_APP_DOMAINS = setOf(
     "mihoyo.com",
     "miyoushe.com",
+    "mihoyogift.com",
+    "mihoyocdn.com",
+    "bhsr.com",
     "geetest.com",
     "gtimg.com",
     "captcha.qq.com",
@@ -635,6 +638,11 @@ class WebCloudHost(
             }
             attachedFlag = true
             visibleFlag = wrapper.isShown
+            wrapper.post {
+                if (attachedFlag) {
+                    visibleFlag = wrapper.isShown
+                }
+            }
             webView?.onResume()
             wrapper.requestLayout()
             recordEvent("attached", "mode=$viewportModeValue")
@@ -2193,6 +2201,11 @@ class WebCloudHost(
     }
 
     private inner class AspectFrameLayout(context: Context) : FrameLayout(context) {
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            super.onWindowVisibilityChanged(visibility)
+            visibleFlag = attachedFlag && visibility == View.VISIBLE && isShown
+        }
+
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             val w = measuredWidth

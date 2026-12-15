@@ -1,8 +1,11 @@
 package top.m7a
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
@@ -11,6 +14,8 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class DebugHttpRequest(
@@ -307,6 +312,12 @@ object WebCloudDebugServerImpl : WebCloudDebugHook {
                 val payload = if (lines.isEmpty()) "" else lines.joinToString("\n") + "\n"
                 DebugHttpResponse.ndjson(payload)
             }
+            req.method == "POST" && req.path == "/viewport" -> handleViewport(bodyText, host)
+            req.method == "POST" && req.path == "/login" -> handleLogin(bodyText, controller)
+            req.method == "POST" && req.path == "/task/start" -> handleTaskStart(bodyText, controller)
+            req.method == "POST" && req.path == "/task/stop" -> handleTaskStop(controller)
+            req.method == "POST" && req.path == "/task/resume" -> handleTaskResume(controller)
+            req.method == "GET" && req.path == "/task/logs" -> handleTaskLogs(host, controller)
             else -> DebugHttpResponse.json("""{"ok":false,"error":"unknown route"}""", 404, "Not Found")
         }
     }
@@ -463,5 +474,173 @@ object WebCloudDebugServerImpl : WebCloudDebugHook {
         if (trimmed.isEmpty()) return emptyMap<String, Any?>()
         return runCatching { Json.decode(trimmed) as? Map<*, *> }.getOrNull()
             ?: throw IllegalArgumentException("JSON object expected")
+    }
+
+    private fun <T> runOnMainSync(timeoutMs: Long = 5_000, block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return block()
+        val future = CompletableFuture<T>()
+        Handler(Looper.getMainLooper()).post {
+            try {
+                future.complete(block())
+            } catch (error: Throwable) {
+                future.completeExceptionally(error)
+            }
+        }
+        return future.get(timeoutMs, TimeUnit.MILLISECONDS)
+    }
+
+    private fun handleViewport(bodyText: String, host: WebCloudHost): DebugHttpResponse {
+        val params = parseOptionalJsonMap(bodyText)
+        val mode = (params["mode"] as? String)?.trim().orEmpty()
+        if (mode != WebCloudHost.MODE_GAME_1080 && mode != WebCloudHost.MODE_LOGIN_PORTRAIT) {
+            return DebugHttpResponse.json("""{"ok":false,"code":"invalid_argument","message":"invalid mode"}""", 400, "Bad Request")
+        }
+        WebCloudDebugActivity.applyOrientation(mode)
+        return DebugHttpResponse.json(host.setViewportMode(mode))
+    }
+
+    private fun handleLogin(bodyText: String, controller: TaskController): DebugHttpResponse {
+        val params = parseOptionalJsonMap(bodyText)
+        val action = (params["action"] as? String)?.trim()?.lowercase().orEmpty()
+        when (action) {
+            "open" -> {
+                WebCloudDebugActivity.applyOrientation(WebCloudHost.MODE_LOGIN_PORTRAIT)
+                runOnMainSync { controller.openWebLogin() }
+            }
+            "confirm" -> {
+                WebCloudDebugActivity.applyOrientation(WebCloudHost.MODE_GAME_1080)
+                runOnMainSync { controller.confirmWebLogin() }
+            }
+            "close" -> {
+                WebCloudDebugActivity.applyOrientation(WebCloudHost.MODE_GAME_1080)
+                runOnMainSync { controller.closeWebLogin() }
+            }
+            else -> return DebugHttpResponse.json("""{"ok":false,"code":"invalid_argument","message":"unknown login action"}""", 400, "Bad Request")
+        }
+        val state = controller.state.value
+        return DebugHttpResponse.json(
+            Json.encode(
+                linkedMapOf<String, Any?>(
+                    "ok" to true,
+                    "action" to action,
+                    "webLogin" to state.webLogin.name,
+                )
+            )
+        )
+    }
+
+    private fun handleTaskStart(bodyText: String, controller: TaskController): DebugHttpResponse {
+        val params = parseOptionalJsonMap(bodyText)
+        val taskName = (params["task"] as? String)?.trim()?.uppercase().orEmpty()
+        val taskId = TaskId.entries.firstOrNull { it.name == taskName }
+            ?: return DebugHttpResponse.json("""{"ok":false,"code":"invalid_argument","message":"unknown task"}""", 400, "Bad Request")
+        val overrides = params["config"] as? Map<*, *>
+
+        WebCloudDebugActivity.applyOrientation(WebCloudHost.MODE_GAME_1080)
+        val started = runOnMainSync {
+            val current = controller.state.value.config
+            val mergedConfig = if (overrides != null) {
+                val baseMap = (runCatching { Json.decode(current.encode()) as? Map<*, *> }.getOrNull().orEmpty())
+                    .entries
+                    .mapNotNull { (k, v) -> if (k is String) k to v else null }
+                    .toMap(LinkedHashMap())
+                for ((k, v) in overrides) {
+                    if (k is String) baseMap[k] = v
+                }
+                baseMap["runMode"] = RunMode.WEBVIEW_CLOUD.name
+                decodeTaskConfig(Json.encode(baseMap))
+            } else {
+                current.copy(runMode = RunMode.WEBVIEW_CLOUD)
+            }
+            if (!controller.updateConfig(mergedConfig)) {
+                return@runOnMainSync false
+            }
+            if (!controller.selectTask(taskId)) {
+                return@runOnMainSync false
+            }
+            controller.start()
+        }
+        val snapshot = controller.state.value
+        return DebugHttpResponse.json(
+            Json.encode(
+                linkedMapOf<String, Any?>(
+                    "ok" to started,
+                    "started" to started,
+                    "task" to snapshot.task.name,
+                    "phase" to snapshot.phase.name,
+                    "errorCode" to snapshot.errorCode,
+                    "runMode" to snapshot.config.runMode.name,
+                )
+            )
+        )
+    }
+
+    private fun handleTaskStop(controller: TaskController): DebugHttpResponse {
+        runOnMainSync { controller.stop() }
+        val snapshot = controller.state.value
+        return DebugHttpResponse.json(
+            Json.encode(linkedMapOf<String, Any?>("ok" to true, "phase" to snapshot.phase.name))
+        )
+    }
+
+    private fun handleTaskResume(controller: TaskController): DebugHttpResponse {
+        runOnMainSync { controller.resumeTask() }
+        val snapshot = controller.state.value
+        return DebugHttpResponse.json(
+            Json.encode(linkedMapOf<String, Any?>("ok" to true, "phase" to snapshot.phase.name))
+        )
+    }
+
+    private fun handleTaskLogs(host: WebCloudHost, controller: TaskController): DebugHttpResponse {
+        val snapshot = controller.state.value
+        val lastRun = controller.lastRun.value
+        val logFile = File(host.appContext.filesDir, "last-run.log")
+        val rawTail = runCatching {
+            if (!logFile.exists()) "" else {
+                val text = logFile.readText(StandardCharsets.UTF_8)
+                if (text.length <= 65_536) text else text.takeLast(65_536)
+            }
+        }.getOrDefault("")
+        val stepsList = snapshot.steps.map { step ->
+            linkedMapOf<String, Any?>(
+                "step" to step.step?.name,
+                "name" to step.name,
+                "status" to step.status.name,
+                "detail" to step.detail,
+            )
+        }
+        val uiLogs = controller.logs.value.map { entry ->
+            linkedMapOf<String, Any?>(
+                "time" to entry.time,
+                "level" to entry.level.name,
+                "category" to entry.category.name,
+                "message" to entry.message,
+                "heading" to entry.heading,
+            )
+        }
+        return DebugHttpResponse.json(
+            Json.encode(
+                linkedMapOf<String, Any?>(
+                    "ok" to true,
+                    "task" to snapshot.task.name,
+                    "resultTask" to snapshot.resultTask?.name,
+                    "phase" to snapshot.phase.name,
+                    "errorCode" to snapshot.errorCode,
+                    "summary" to snapshot.summary,
+                    "cloudStage" to snapshot.cloudStage?.name,
+                    "cloudProgress" to snapshot.cloudProgress,
+                    "webLogin" to snapshot.webLogin.name,
+                    "webViewCheck" to snapshot.webViewCheck.name,
+                    "pauseReason" to snapshot.pauseReason.name,
+                    "cleanupUnconfirmed" to snapshot.cleanupUnconfirmed,
+                    "steps" to stepsList,
+                    "logs" to uiLogs,
+                    "lastRunResult" to lastRun?.result,
+                    "lastRunFailure" to lastRun?.failure,
+                    "lastRunSummary" to lastRun?.summary,
+                    "rawLog" to rawTail,
+                )
+            )
+        )
     }
 }

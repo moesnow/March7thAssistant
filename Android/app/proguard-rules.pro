@@ -30,8 +30,8 @@
     public void panelChanged(boolean);
     public void cleaning();
     public boolean isPaused();
-    public void registerPauseController(java.lang.Object);
-    public void registerPauseController(java.lang.Object, java.lang.Object);
+    public void registerPauseController(com.chaquo.python.PyObject);
+    public void registerPauseController(com.chaquo.python.PyObject, com.chaquo.python.PyObject);
     public void onPauseStateChanged(java.lang.String);
     public void webPageReady();
     public void webLoginChanged(java.lang.String);
