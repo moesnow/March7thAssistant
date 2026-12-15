@@ -19,7 +19,7 @@ _EXTRA = {
         "divergent_team_type currencywars_remembrance_trailblazer_name full_run_order "
         "challenge_auto_team_enable challenge_auto_team_auto_export_enable "
         "challenge_auto_team_refresh_days challenge_auto_team_meta_url "
-        "challenge_auto_team_meta_refresh_days challenge_auto_team_stage_adapt_enable "
+        "challenge_auto_team_meta_refresh_days "
         "challenge_auto_stellar_after_full_stars challenge_auto_team_trailblazer_gender"
     ),
     Scope.SECRET: "telemetry_secret",

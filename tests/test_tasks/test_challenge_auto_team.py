@@ -255,3 +255,168 @@ def test_ranked_plans_returns_multiple_distinct_balanced_lineups():
     b_score, _ = auto_team._best_node_ordering(balanced, "memoryofchaos", None)
     u_score, _ = auto_team._best_node_ordering(unbalanced, "memoryofchaos", None)
     assert b_score > u_score
+
+
+def test_load_exported_characters_rejects_incomplete_and_propagates_fatal(tmp_path):
+    from module.automation.background_input import GameWindowLost
+
+    export_file = tmp_path / "characters.json"
+    export_file.write_text(
+        json.dumps({"exported_at": datetime.now(timezone.utc).isoformat(), "complete": False, "characters": SAMPLE_BOX}),
+        encoding="utf-8",
+    )
+
+    cfg = Mock()
+    cfg.bound_account.return_value = None
+    cfg.get_value.side_effect = lambda key, default=None: {
+        "challenge_auto_team_auto_export_enable": False,
+        "challenge_auto_team_refresh_days": 7,
+    }.get(key, default)
+
+    assert auto_team.load_exported_characters(cfg, export_path=export_file) == []
+
+    # 致命游戏异常必须向上透传，不可被吞掉
+    cfg_fatal = Mock()
+    cfg_fatal.bound_account.return_value = None
+    cfg_fatal.get_value.side_effect = lambda key, default=None: {
+        "challenge_auto_team_enable": True,
+        "challenge_auto_team_auto_export_enable": True,
+        "challenge_auto_team_refresh_days": 7,
+    }.get(key, default)
+
+    def _boom():
+        raise GameWindowLost("lost")
+
+    import pytest
+    with pytest.raises(GameWindowLost):
+        auto_team.resolve_teams_for_mode(
+            "memoryofchaos",
+            cfg_fatal,
+            fallback_team1=[["Asta", -1]],
+            fallback_team2=[["DanHeng", -1]],
+            fallback_team3=[["March7th", -1]],
+            export_path=tmp_path / "missing.json",
+            exporter=_boom,
+        )
+
+
+def test_load_exported_characters_isolates_accounts(tmp_path, monkeypatch):
+    base = tmp_path / "characters.json"
+    monkeypatch.setattr(auto_team.paths, "characters_path", lambda: str(base))
+    acct_a = tmp_path / "characters.10001.json"
+    acct_a.write_text(
+        json.dumps({
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "complete": True,
+            "account_uid": "10001",
+            "characters": SAMPLE_BOX,
+        }),
+        encoding="utf-8",
+    )
+
+    cfg_b = Mock()
+    cfg_b.bound_account.return_value = "10002"
+    cfg_b.get_value.side_effect = lambda key, default=None: {
+        "challenge_auto_team_auto_export_enable": False,
+        "challenge_auto_team_refresh_days": 7,
+    }.get(key, default)
+
+    # 账号 B 不得复用账号 A 的缓存
+    assert auto_team.load_exported_characters(cfg_b) == []
+
+
+def test_meta_cache_binds_source_url_and_validates_nested_schema(tmp_path):
+    cache_file = tmp_path / "meta_cache.json"
+    valid_remote = json.loads(auto_team.BUNDLED_META_PATH.read_text(encoding="utf-8"))
+    valid_remote["updated_at"] = "2099-01-01"
+
+    cfg_a = Mock()
+    cfg_a.get_value.side_effect = lambda k, d=None: {
+        "challenge_auto_team_meta_url": "https://example.invalid/a.json",
+        "challenge_auto_team_meta_refresh_days": 7,
+    }.get(k, d)
+    m_a = auto_team.load_challenge_meta(cfg_a, cache_path=cache_file, fetcher=lambda url: valid_remote)
+    assert m_a["updated_at"] == "2099-01-01"
+
+    # 清空 URL 后必须直接使用内置数据而非旧来源 A 的缓存
+    cfg_empty = Mock()
+    cfg_empty.get_value.side_effect = lambda k, d=None: {
+        "challenge_auto_team_meta_url": "",
+        "challenge_auto_team_meta_refresh_days": 7,
+    }.get(k, d)
+    m_empty = auto_team.load_challenge_meta(cfg_empty, cache_path=cache_file)
+    assert m_empty["updated_at"] != "2099-01-01"
+
+    # 嵌套字段非法时不覆盖已有缓存
+    bad_remote = dict(valid_remote)
+    bad_remote["archetype_packages"] = [{"name": 123, "pair_bonus": "bad"}]
+    assert auto_team._validate_meta(bad_remote) is False
+
+
+def test_single_sustain_box_solves_disjoint_teams_without_dps_clumping():
+    # 2 DPS + 5 Support + 1 Sustain：应由全局求解分配 1 队带生存、1 队无生存，且两名主 C 分开
+    one_sustain_box = [
+        _char("遐蝶", "记忆", element="量子"),
+        _char("流萤", "毁灭", element="火"),
+        _char("风堇", "记忆", element="风"),  # 唯一生存位
+        _char("昔涟", "记忆", element="冰"),
+        _char("缇宝", "同谐", element="量子"),
+        _char("阮•梅", "同谐", element="冰"),
+        _char("忘归人", "虚无", element="火"),
+        _char("知更鸟", "同谐", element="物理"),
+    ]
+    teams = auto_team.build_teams_for_mode(one_sustain_box, "memoryofchaos", team_count=2, assets_dir=None)
+    assert len(teams) == 2
+    t1 = {m[0] for m in teams[0]}
+    t2 = {m[0] for m in teams[1]}
+    assert t1.isdisjoint(t2)
+    assert len(t1) == 4 and len(t2) == 4
+    # 两名主 C（Castorice 与 Firefly）不应被挤在同一队
+    assert ("Castorice" in t1) != ("Firefly" in t1)
+
+
+def test_challenge_manager_stellar_chase_gates_and_restores(monkeypatch):
+    from types import SimpleNamespace
+    import tasks.challenge as challenge_mod
+
+    calls = []
+
+    class FakeMode:
+        def __init__(self, full_stars=True, level_range=(1, 4)):
+            self.team1 = [["ManualA", -1]]
+            self.team2 = [["ManualB", -1]]
+            self.level_range = list(level_range)
+            self.stellar = SimpleNamespace(enabled=False, highest_level=4, team3=[["ManualC", -1]])
+            self.regular_full_stars = False
+            self._full_stars = full_stars
+
+        def run(self):
+            calls.append((self.stellar.enabled, list(self.level_range), [m[0] for m in self.team1]))
+            if not self.stellar.enabled:
+                self.regular_full_stars = self._full_stars
+
+    mgr = object.__new__(challenge_mod.ChallengeManager)
+    mode_not_full = FakeMode(full_stars=False, level_range=(1, 4))
+    mgr.game_modes = {"purefiction": mode_not_full}
+    monkeypatch.setattr(challenge_mod.cfg, "get_value", lambda k, d=None: True if k == "challenge_auto_stellar_after_full_stars" else False)
+    mgr.run("purefiction")
+    assert len(calls) == 1  # 未确认满星时不追打星启
+
+    # 范围不含最高关时不追打
+    calls.clear()
+    mode_out_of_range = FakeMode(full_stars=True, level_range=(1, 2))
+    mgr.game_modes = {"purefiction": mode_out_of_range}
+    mgr.run("purefiction")
+    assert len(calls) == 1
+
+    # 确认满星且含最高关时，仅追打最高关 [4, 4]，结束后还原范围与开关
+    calls.clear()
+    mode_full = FakeMode(full_stars=True, level_range=(3, 4))
+    mgr.game_modes = {"purefiction": mode_full}
+    mgr.run("purefiction")
+    assert calls == [
+        (False, [3, 4], ["ManualA"]),
+        (True, [4, 4], ["ManualA"]),
+    ]
+    assert mode_full.stellar.enabled is False
+    assert mode_full.level_range == [3, 4]

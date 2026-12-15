@@ -21,6 +21,7 @@ class Apocalyptic(BaseChallenge):
 
     def run(self):
         '''执行挑战'''
+        self.regular_full_stars = False
         self.stellar.validate_teams()
         log.hr(f"准备{self.name}", 0)
         if self.prepare():
@@ -42,7 +43,7 @@ class Apocalyptic(BaseChallenge):
 
         if not auto.find_element("日幻影", "text", max_retries=10, crop=(689.0 / 1920, 285.0 / 1080, 970.0 / 1920, 474.0 / 1080), include=True):
             return False
-        # 星启模式改在关卡页判断最高关星数（StellarChallenge._open_highest_level），避免常规满星后跳过星启挑战。
+        # 末日幻影星启模式进入独立星启选队流程，避免因常规 12/12 满星而在指南页被提前拦截。
         if not self.stellar.enabled and self.check_star_in_ocr_results(auto.ocr_result):
             self.save_timestamp_into_config()
             return False
@@ -84,6 +85,8 @@ class Apocalyptic(BaseChallenge):
             stars = self.judge_stars(top_left)
             log.info(f"第{level}层星数{stars}")
             if stars == self.max_star:
+                if level == self.stellar.highest_level:
+                    self.regular_full_stars = True
                 auto.click_element(f"{level:02}", "text", max_retries=20, crop=(330.0 / 1920, 90.0 / 1080, 1562.0 / 1920, 1060.0 / 1080), include=True)
                 time.sleep(0.5)
                 continue

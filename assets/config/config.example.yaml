@@ -336,8 +336,7 @@ challenge_auto_team_auto_export_enable: true # 开启自动配队时，若角色
 challenge_auto_team_refresh_days: 7 # 自动重新导出角色面板的间隔天数；0 表示仅缺失时导出。
 challenge_auto_team_meta_url: "" # 可选：外部深渊配队元数据（challenge_meta.json）自动更新地址；留空时使用内置数据。
 challenge_auto_team_meta_refresh_days: 7 # 自动拉取外部配队元数据的间隔天数。
-challenge_auto_team_stage_adapt_enable: true # 是否根据当期环境 Buff 与节点弱点动态优化配队与上下半顺序。
-challenge_auto_stellar_after_full_stars: false # 常规模式完成/满星后，自动切换星启模式（3 队）尝试冲击更高星启成绩与奖励。
+challenge_auto_stellar_after_full_stars: false # 常规模式确认满星后，自动切换星启模式（3 队）仅针对范围内最高关尝试冲击更高星启成绩。
 challenge_auto_team_trailblazer_gender: "stelle" # 开拓者立绘性别："stelle"（星）或 "caelum"（穹）。
 
 # 忘却之庭配置

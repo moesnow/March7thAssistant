@@ -15,6 +15,7 @@ class BaseChallenge(ABC):
         self.auto_battle_detect_enable = auto_battle_detect_enable
         self.max_level = 0
         self.max_star = 3
+        self.regular_full_stars = False
         self.character_list = CharacterList(auto)
 
     @abstractmethod
@@ -65,6 +66,7 @@ class BaseChallenge(ABC):
                 current_star, _ = text.split('/')
                 if current_star == str(self.total_star):
                     log.info(f"{self.name}未刷新")
+                    self.regular_full_stars = True
                     return True
                 else:
                     return False
@@ -118,12 +120,19 @@ class BaseChallenge(ABC):
 
     def use_technique_and_attack_monster(self, team):
         '''使用秘技并攻击怪物'''
-        # 确保游戏窗口处于激活状态（双屏或战斗期间焦点切走时，避免按键打到其他窗口导致不开怪）
-        if hasattr(auto, "find_element"):
+        # 仅在本地前台模式激活游戏窗口，绝不在后台模式下抢占用户前台焦点
+        if hasattr(auto, "find_element") and hasattr(auto, "input_handler"):
             try:
-                from tasks import game
-                game.switch_to_game()
-                time.sleep(0.3)
+                from module.config import cfg
+                from module.connection_values import configured_backend
+                from tasks.base.task_steps import FATAL_GAME_ERRORS
+                is_bg = getattr(auto.input_handler, "is_background", False) is True
+                if configured_backend(cfg) == "local" and not is_bg:
+                    from tasks import game
+                    game.switch_to_game()
+                    time.sleep(0.3)
+            except FATAL_GAME_ERRORS:
+                raise
             except Exception as err:
                 log.debug(f"开怪前切换游戏窗口失败（继续尝试）：{err}")
 

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from module.logger import log
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from utils import paths
 
 
@@ -53,11 +54,79 @@ def _load_json_file(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _is_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
+def _is_str_list(val: Any) -> bool:
+    return isinstance(val, list) and all(isinstance(item, str) for item in val)
+
+
 def _validate_meta(data: Any) -> bool:
     if not isinstance(data, dict):
         return False
-    required = ("schema_version", "archetype_packages", "mode_path_bonus", "mode_character_bonus")
-    return all(key in data for key in required) and isinstance(data["archetype_packages"], list)
+    version = data.get("schema_version")
+    if not isinstance(version, int) or isinstance(version, bool) or version != 1:
+        return False
+    packages = data.get("archetype_packages")
+    if not isinstance(packages, list):
+        return False
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            return False
+        if not isinstance(pkg.get("name"), str) or not pkg["name"]:
+            return False
+        for key in ("paths", "anchors", "partners"):
+            if key in pkg and not _is_str_list(pkg[key]):
+                return False
+        for key in ("pair_bonus", "full_bonus"):
+            if key in pkg and not _is_number(pkg[key]):
+                return False
+        if "mode_mult" in pkg:
+            mm = pkg["mode_mult"]
+            if not isinstance(mm, dict) or not all(isinstance(k, str) and _is_number(v) for k, v in mm.items()):
+                return False
+    for dict_key in ("mode_path_bonus", "mode_character_bonus"):
+        mapping = data.get(dict_key)
+        if not isinstance(mapping, dict):
+            return False
+        for mode_name, inner in mapping.items():
+            if not isinstance(mode_name, str) or not isinstance(inner, dict):
+                return False
+            if not all(isinstance(k, str) and _is_number(v) for k, v in inner.items()):
+                return False
+    for list_key in (
+        "four_star_keys", "extra_sustains", "extra_dps", "extra_supports",
+        "hp_scaling_keys", "def_scaling_keys", "break_scaling_keys", "dot_scaling_keys",
+        "dual_dps_allowed_archetypes",
+    ):
+        if list_key in data and not _is_str_list(data[list_key]):
+            return False
+    if "bis_core_pairs" in data:
+        pairs = data["bis_core_pairs"]
+        if not isinstance(pairs, list):
+            return False
+        for entry in pairs:
+            if not (
+                isinstance(entry, list)
+                and len(entry) == 3
+                and isinstance(entry[0], str)
+                and isinstance(entry[1], str)
+                and _is_number(entry[2])
+            ):
+                return False
+    if "buff_rules" in data:
+        rules = data["buff_rules"]
+        if not isinstance(rules, list):
+            return False
+        for rule in rules:
+            if not isinstance(rule, dict):
+                return False
+            if "keywords" in rule and not _is_str_list(rule["keywords"]):
+                return False
+            if "bonus" in rule and not _is_number(rule["bonus"]):
+                return False
+    return True
 
 
 def _is_iso_stale(timestamp_text: str | None, refresh_days: int) -> bool:
@@ -83,18 +152,9 @@ def load_challenge_meta(
     cache_path: Path | str | None = None,
     fetcher=None,
 ) -> dict[str, Any]:
-    """加载配队元数据；若配置了远程更新 URL 且缓存过期，则自动拉取更新并原子落盘，失败安全回退内置数据。"""
+    """加载配队元数据；未配置远程地址时直接使用内置数据；配置了远程 URL 时按来源绑定缓存并严格校验。"""
     bundled = Path(bundled_path)
     cache = Path(cache_path) if cache_path is not None else (Path(paths.characters_path()).parent / "challenge_meta.json")
-
-    cached_data = None
-    if cache.is_file():
-        try:
-            loaded = _load_json_file(cache)
-            if _validate_meta(loaded):
-                cached_data = loaded
-        except (OSError, json.JSONDecodeError) as error:
-            log.warning(f"读取本地配队元数据缓存失败：{error}")
 
     meta_url = ""
     refresh_days = 7
@@ -102,27 +162,40 @@ def load_challenge_meta(
         meta_url = str(cfg.get_value("challenge_auto_team_meta_url", "") or "").strip()
         refresh_days = int(cfg.get_value("challenge_auto_team_meta_refresh_days", 7) or 0)
 
-    if meta_url:
-        cache_ts = cached_data.get("_fetched_at") if cached_data else None
-        if cached_data is None or _is_iso_stale(cache_ts, refresh_days):
-            try:
-                if fetcher is not None:
-                    remote = fetcher(meta_url)
-                else:
-                    with urllib.request.urlopen(meta_url, timeout=8) as resp:
-                        remote = json.loads(resp.read().decode("utf-8"))
-                if _validate_meta(remote):
-                    remote = dict(remote)
-                    remote["_fetched_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                    os.makedirs(cache.parent, exist_ok=True)
-                    tmp = cache.with_suffix(".json.tmp")
-                    tmp.write_text(json.dumps(remote, ensure_ascii=False, indent=2), encoding="utf-8")
-                    os.replace(tmp, cache)
-                    log.info(f"已自动更新深渊配队元数据（updated_at={remote.get('updated_at')}）")
-                    return remote
-                log.warning("远程深渊配队元数据格式校验未通过，继续使用本地数据")
-            except Exception as error:
-                log.warning(f"自动更新深渊配队元数据失败，安全回退本地数据：{error}")
+    # 未配置远程地址时直接读内置数据，不复用旧来源缓存
+    if not meta_url:
+        return _load_json_file(bundled)
+
+    cached_data = None
+    if cache.is_file():
+        try:
+            loaded = _load_json_file(cache)
+            if _validate_meta(loaded) and loaded.get("_source_url") == meta_url:
+                cached_data = loaded
+        except (OSError, json.JSONDecodeError) as error:
+            log.warning(f"读取本地配队元数据缓存失败：{error}")
+
+    cache_ts = cached_data.get("_fetched_at") if cached_data else None
+    if cached_data is None or _is_iso_stale(cache_ts, refresh_days):
+        try:
+            if fetcher is not None:
+                remote = fetcher(meta_url)
+            else:
+                with urllib.request.urlopen(meta_url, timeout=8) as resp:
+                    remote = json.loads(resp.read().decode("utf-8"))
+            if _validate_meta(remote):
+                remote = dict(remote)
+                remote["_fetched_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                remote["_source_url"] = meta_url
+                os.makedirs(cache.parent, exist_ok=True)
+                tmp = cache.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(remote, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, cache)
+                log.info(f"已自动更新深渊配队元数据（updated_at={remote.get('updated_at')}）")
+                return remote
+            log.warning("远程深渊配队元数据格式校验未通过，继续使用本地数据")
+        except Exception as error:
+            log.warning(f"自动更新深渊配队元数据失败，安全回退本地数据：{error}")
 
     if cached_data is not None:
         return cached_data
@@ -523,6 +596,7 @@ def _generate_candidate_teams(
     meta: dict[str, Any],
     stage_context: StageContext | None = None,
     *,
+    team_count: int = 2,
     max_candidates: int = 80,
 ) -> list[dict[str, Any]]:
     dps_list = sorted([c for c in eligible if c["role"] == "dps"], key=lambda c: -c["mode_score"])[:14]
@@ -533,6 +607,7 @@ def _generate_candidate_teams(
         dps_list = sorted(eligible, key=lambda c: -c["mode_score"])[:8]
 
     candidates_by_sig: dict[frozenset[str], dict[str, Any]] = {}
+    need_sustain_free = len(sustain_list) < team_count
 
     def _pair_affinity(anchor: dict[str, Any], cand: dict[str, Any]) -> float:
         best = 0.0
@@ -552,7 +627,10 @@ def _generate_candidate_teams(
             [s for s in sustain_list if s["identity"] != dps["identity"]],
             key=lambda s: -(s["mode_score"] + _pair_affinity(dps, s)),
         )[:3]
-        sustain_options: list[dict[str, Any] | None] = list(ranked_sustains) if ranked_sustains else [None]
+        sustain_options: list[dict[str, Any] | None] = list(ranked_sustains)
+        # 当生存位数量不足以支撑多队时，保留无生存位候选以支持全局无冲突求解
+        if not sustain_options or need_sustain_free:
+            sustain_options.append(None)
 
         ranked_mates = sorted(
             [m for m in support_list if m["identity"] != dps["identity"]],
@@ -579,6 +657,12 @@ def _generate_candidate_teams(
                     for j in range(i + 1, min(len(mates), i + 5))
                     if mates[i]["identity"] != mates[j]["identity"]
                 ][:10]
+            elif need == 3:
+                combos = [
+                    combo
+                    for combo in itertools.combinations(mates[:6], 3)
+                    if len({m["identity"] for m in combo}) == 3
+                ][:10]
             else:
                 combos = [tuple(mates[:need])]
 
@@ -596,9 +680,17 @@ def _generate_candidate_teams(
                     "identities": identities,
                     "score": score,
                     "archetype": pkg_name,
+                    "has_sustain": sustain is not None,
                 }
 
     ranked = sorted(candidates_by_sig.values(), key=lambda item: -item["score"])
+    if need_sustain_free:
+        with_sustain = [c for c in ranked if c.get("has_sustain")]
+        without_sustain = [c for c in ranked if not c.get("has_sustain")]
+        half = max_candidates // 2
+        merged = with_sustain[:half] + without_sustain[: max_candidates - min(len(with_sustain), half)]
+        merged.sort(key=lambda item: -item["score"])
+        return merged[:max_candidates]
     return ranked[:max_candidates]
 
 
@@ -759,7 +851,9 @@ def build_ranked_plans_for_mode(
     if len({c["identity"] for c in eligible}) < team_count:
         raise RuntimeError(f"可用角色不足，无法为 {mode} 构建 {team_count} 支队伍")
 
-    candidates = _generate_candidate_teams(eligible, mode, active_meta, stage_context=stage_context)
+    candidates = _generate_candidate_teams(
+        eligible, mode, active_meta, stage_context=stage_context, team_count=team_count
+    )
     ranked_solutions = _solve_disjoint_teams(
         candidates, team_count, mode, stage_context=stage_context, top_k=max(1, top_k)
     )
@@ -832,40 +926,113 @@ def read_stage_context() -> StageContext:
         return StageContext()
 
 
+def _current_account_uid(cfg) -> str | None:
+    bound = getattr(cfg, "bound_account", None)
+    if callable(bound):
+        try:
+            uid = bound()
+            if uid:
+                return str(uid)
+        except Exception:
+            pass
+    return None
+
+
+def _is_multi_account_enabled() -> bool:
+    try:
+        from module.accounts.store import AccountStore
+        index = AccountStore().index()
+        return bool(index.get("enabled") and index.get("accounts"))
+    except Exception:
+        return False
+
+
+def _is_valid_export_payload(data: Any, expected_uid: str | None) -> bool:
+    if not isinstance(data, dict):
+        return False
+    # 不接受部分失败写出的未完成导出（complete=False）
+    if data.get("complete") is False:
+        return False
+    chars = data.get("characters")
+    if not isinstance(chars, list) or not chars:
+        return False
+    if expected_uid is not None and data.get("account_uid") != expected_uid:
+        return False
+    return True
+
+
+def _tag_export_account(target: Path, uid: str | None) -> dict[str, Any] | None:
+    if not target.is_file():
+        return None
+    data = _load_json_file(target)
+    if isinstance(data, dict) and uid is not None and data.get("account_uid") != uid:
+        data["account_uid"] = uid
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+    return data
+
+
 def load_exported_characters(
     cfg,
     *,
     export_path: str | Path | None = None,
     exporter=None,
 ) -> list[dict[str, Any]]:
-    """读取 characters.json；若缺失或已过期且允许自动导出，则先触发角色面板导出。"""
-    target = Path(export_path or paths.characters_path())
+    """读取 characters.json；按账号隔离缓存，校验导出完整性并透传致命异常。"""
+    uid = _current_account_uid(cfg)
+    if export_path is not None:
+        target = Path(export_path)
+    else:
+        base = Path(paths.characters_path())
+        if uid is not None:
+            target = base.parent / f"characters.{uid}.json"
+        elif _is_multi_account_enabled():
+            log.warning("自动配队：多账号模式下未能确认当前绑定账号 UID，不复用共享角色缓存")
+            return []
+        else:
+            target = base
+
     auto_export = bool(cfg.get_value("challenge_auto_team_auto_export_enable", True))
     refresh_days = int(cfg.get_value("challenge_auto_team_refresh_days", 7) or 0)
 
+    previous_valid: dict[str, Any] | None = None
     data = None
     if target.is_file():
         try:
-            data = _load_json_file(target)
+            loaded = _load_json_file(target)
+            if _is_valid_export_payload(loaded, uid):
+                data = loaded
+                previous_valid = loaded
+            elif isinstance(loaded, dict) and loaded.get("complete") is False:
+                log.warning("自动配队：本地角色面板为未完成导出（complete=false），不作为完整角色池使用")
         except (OSError, json.JSONDecodeError) as error:
             log.warning(f"读取角色面板缓存失败：{error}")
             data = None
 
-    needs_export = data is None or not data.get("characters") or _is_iso_stale(data.get("exported_at"), refresh_days)
+    needs_export = data is None or _is_iso_stale(data.get("exported_at"), refresh_days)
     if needs_export and auto_export:
-        log.info("自动配队：角色面板数据缺失或已过期，开始自动导出角色 Box")
-        run_export = exporter
-        if run_export is None:
-            from tasks import character_export
-            run_export = character_export.run
+        log.info("自动配队：角色面板数据缺失、未完成或已过期，开始自动导出角色 Box")
         try:
-            run_export()
-            if target.is_file():
-                data = _load_json_file(target)
+            if exporter is not None:
+                exporter()
+            else:
+                from tasks.character_export import CharacterExport
+                partial = target.with_name(target.stem + ".partial.json")
+                CharacterExport(output=str(target), partial=str(partial)).run()
+            fresh = _tag_export_account(target, uid)
+            if _is_valid_export_payload(fresh, uid):
+                data = fresh
+            else:
+                log.warning("自动配队：本次角色面板导出不完整或归属校验失败，回退至同账号上次完整缓存或手动配队")
+                data = previous_valid
+        except FATAL_GAME_ERRORS:
+            raise
         except Exception as error:
-            log.warning(f"自动导出角色面板失败，将尝试使用现有缓存或手动配队：{error}")
+            log.warning(f"自动导出角色面板失败，将尝试使用同账号上次完整缓存或手动配队：{error}")
+            data = previous_valid
 
-    if not data or not data.get("characters"):
+    if not _is_valid_export_payload(data, uid):
         return []
     return list(data["characters"])
 
@@ -882,14 +1049,14 @@ def resolve_teams_for_mode(
     exporter=None,
     stage_context: StageContext | None = None,
 ):
-    """为深渊模式返回 (team1, team2, team3)；未开启自动配队或失败时安全回退手动配队。"""
+    """为深渊模式返回 (team1, team2, team3)；未开启自动配队或可恢复失败时安全回退手动配队，致命异常向上透传。"""
     if not cfg.get_value("challenge_auto_team_enable", False):
         return fallback_team1, fallback_team2, fallback_team3
 
     try:
         characters = load_exported_characters(cfg, export_path=export_path, exporter=exporter)
         if not characters:
-            log.warning(f"{mode} 自动配队未找到角色 Box 数据，回退为手动配置的队伍")
+            log.warning(f"{mode} 自动配队未找到有效角色 Box 数据，回退为手动配置的队伍")
             return fallback_team1, fallback_team2, fallback_team3
 
         meta = load_challenge_meta(cfg)
@@ -911,6 +1078,8 @@ def resolve_teams_for_mode(
             + (f"，三队={[c[0] for c in team3]}" if stellar_enable else "")
         )
         return team1, team2, team3
+    except FATAL_GAME_ERRORS:
+        raise
     except Exception as error:
         log.warning(f"{mode} 自动配队失败，安全回退手动配队：{error}")
         return fallback_team1, fallback_team2, fallback_team3

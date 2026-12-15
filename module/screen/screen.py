@@ -171,7 +171,14 @@ class Screen(metaclass=SingletonMeta):
             return False
         self.logger.info("检测到深渊暂停或结算返回按钮，已尝试退出当前挑战")
         time.sleep(1.5)
-        auto.click_element("确认", "text", crop=(0.45, 0.55, 0.35, 0.25), max_retries=2, include=True)
+        if auto.find_element(
+            ("退出", "放弃", "终止", "挑战"),
+            "text",
+            crop=(0.25, 0.30, 0.50, 0.30),
+            max_retries=1,
+            include=True,
+        ):
+            auto.click_element("确认", "text", crop=(0.45, 0.55, 0.35, 0.25), max_retries=2, include=True)
         return True
 
     def recover_current_screen(self):
