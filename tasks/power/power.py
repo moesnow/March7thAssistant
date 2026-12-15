@@ -45,6 +45,7 @@ class Power:
         if plan:
             complete = Power.execute_power_plan(support=support)
             if not complete or not cfg.power_plan_continue:
+                Power._run_global_cultivation_if_enabled()
                 return lookup_ok
 
         instance_type = cfg.instance_type
@@ -58,10 +59,29 @@ class Power:
                 log.warning(f"获取培养目标副本失败，使用配置的副本：{error}")
         if instance_name == "无":
             log.info(f"{instance_type}未开启")
+            Power._run_global_cultivation_if_enabled()
             return lookup_ok
         Power.process(instance_type, instance_name, support=support)
+        Power._run_global_cultivation_if_enabled()
         log.hr("完成", 2)
         return lookup_ok
+
+    @staticmethod
+    def _run_global_cultivation_if_enabled():
+        """当「培养目标」设为全局培养（all_box）且启用了自动培养时，清体力后自动执行升级/行迹/遗器培养。"""
+        if not cfg.build_target_enable:
+            return
+        if not (cfg.build_target_scheme == "all_box" or cfg.get_value("build_target_all_box_enable", False)):
+            return
+        if not cfg.get_value("cultivate_enable", False):
+            return
+        try:
+            from tasks.cultivation import Cultivation
+            Cultivation.run()
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as error:
+            log.warning(f"全局培养自动执行失败（不影响清体力结果）：{error}")
 
     @staticmethod
     def run_weekly_relic_cleanup():

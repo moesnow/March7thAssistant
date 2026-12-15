@@ -552,6 +552,23 @@ class BuildTarget:
         BuildTarget._build_target_name = None
         BuildTarget._target_instances = {}
 
+        if cfg.get_value("build_target_all_box_enable", False) or cfg.build_target_scheme == "all_box":
+            from tasks.daily.box_build_planner import sync_all_box_build_plan
+
+            log.hr("开始计算全角色满级满技能培养目标")
+            report = sync_all_box_build_plan(cfg)
+            if report is not None:
+                BuildTarget._build_target_name = "全角色满级满技能"
+                BuildTarget._target_instances = {
+                    inst_type: list(names)
+                    for inst_type, names in report["target_instances"].items()
+                    if names
+                }
+                if not BuildTarget._target_instances:
+                    log.info("全 Box 角色均已达成满级与技能目标，将使用默认副本")
+                return
+            log.warning("全角色培养目标计算失败，回退至游戏内单角色培养目标识别")
+
         handler = BuildTarget._get_handler()
 
         log.hr("开始获取培养目标")

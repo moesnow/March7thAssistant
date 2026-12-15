@@ -14324,3 +14324,15 @@ msgstr "本週期已完成"
 #: module/docs/catalog.py:31
 msgid "PlayCover（macOS）"
 msgstr "PlayCover（macOS）"
+
+#: module/search/setting_text.py:203
+msgid "全局培养（全角色材料+自动培养）"
+msgstr "全域培養（全角色材料+自動培養）"
+
+#: module/search/setting_text.py:76
+msgid "副本名称识别会进入挑战页读取副本信息；掉落物识别根据列表中的掉落物匹配副本；全局培养会自动计算全角色满级满技能材料并在清体力后自动培养"
+msgstr "副本名稱識別會進入挑戰頁讀取副本資訊；掉落物識別根據列表中的掉落物匹配副本；全域培養會自動計算全角色滿級滿技能材料並在清體力後自動培養"
+
+#: utils/tasks.py:51
+msgid "角色与遗器自动培养"
+msgstr "角色與遺器自動培養"
