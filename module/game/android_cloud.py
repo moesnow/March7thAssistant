@@ -86,6 +86,7 @@ class AndroidWebCloudController(GameControllerBase):
         self._reconnect_attempts = 0
         self._consecutive_frame_timeouts = 0
         self._last_interruption_check_time = 0.0
+        self._last_black_frame_probe_time = 0.0
         self._frame_capture_times_ms: list[float] = []
 
     def get_frame_stats(self) -> dict:
@@ -541,6 +542,18 @@ class AndroidWebCloudController(GameControllerBase):
             with self._lock:
                 self._frame_seq = frame_seq if frame_seq > 0 else self._frame_seq + 1
                 self._frame_capture_times_ms.append(elapsed_ms)
+            # 顶号或断线弹窗常伴随播放器变全黑但 <video> 仍在出黑帧；遇全黑整屏立即低频复核一次中断状态。
+            if (
+                check_interruptions
+                and self._started
+                and prefer_frame
+                and (c0, c1, c2, c3) == (0.0, 0.0, 1.0, 1.0)
+                and self._is_black_frame(image)
+            ):
+                now_black = time.monotonic()
+                if (now_black - self._last_black_frame_probe_time) >= 3.0:
+                    self._last_black_frame_probe_time = now_black
+                    self.check_cloud_game_interruptions(force=True)
             return image, pos, scale_factor
 
         raise WebCloudError("webview_frame_failed")
@@ -1166,7 +1179,6 @@ class AndroidWebCloudController(GameControllerBase):
         now = time.monotonic()
         if not force and (now - self._last_interruption_check_time) < self._interruption_check_interval_s:
             return
-        self._last_interruption_check_time = now
 
         self._check_mobile_data_allowed()
         probe = self._probe_page(respect_pause=True)
@@ -1176,11 +1188,14 @@ class AndroidWebCloudController(GameControllerBase):
             self._reconnect_attempts += 1
             self.log_warning(f"任务运行中检测到云游戏断线（{disc}），尝试重连（1/1）")
             self.startup_entry(disconnected=True, respect_pause=True)
+            self._last_interruption_check_time = time.monotonic()
             return
 
         if probe.get("entryState") == "login" or not probe.get("loggedIn"):
             self._notify_login_state("LOGGED_OUT")
             raise WebCloudError("webview_not_logged_in", "云游戏登录态已失效，请重新登录")
+
+        self._last_interruption_check_time = time.monotonic()
 
     def verify_or_reconnect_after_resume(self) -> bool | str:
         """供 Kotlin resumeTask() 在 controlExecutor 线程同步调用。

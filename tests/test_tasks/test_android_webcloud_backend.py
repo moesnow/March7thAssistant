@@ -1345,3 +1345,52 @@ def test_capture_error_frame_refreshes_passport_rect_and_blocks_login_on_pixelco
     assert ctl2.capture_error_frame() is None
     # 确认没有调用 PixelCopy（仅调用了第 1 次 prefer_frame=True）
     assert len(host2.capture_calls) == 1
+
+
+def test_black_frame_immediately_probes_duplicate_login_and_screen_propagates_webcloud_error(fast_controller, monkeypatch):
+    """顶号黑屏首帧立即触发中断探测且不消耗冷却；screen 异常捕获不得吞掉 WebCloudError。"""
+    import importlib
+    from unittest.mock import Mock
+    screen_mod = importlib.import_module("module.screen.screen")
+
+    host = FakeWebCloudHost()
+    host.frame_responses = [
+        make_rgba_frame(1920, 1080, (0, 0, 0), frame_seq=50),
+        make_rgba_frame(1920, 1080, (0, 0, 0), frame_seq=51),
+    ]
+    host.probe_responses = [
+        make_probe(entry_state="game_running", logged_in=True, connected=False, disconnected="duplicate_login"),
+        make_probe(entry_state="game_running", logged_in=True, connected=False, disconnected="duplicate_login"),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl._started = True
+    ctl._interruption_check_interval_s = 60.0
+    ctl._last_interruption_check_time = time.monotonic()
+
+    # 即使 60s 定期检查刚完成，抓到全黑整屏也会立刻触发一次探测并报 webview_disconnected
+    with pytest.raises(WebCloudError) as exc1:
+        ctl.capture_frame()
+    assert exc1.value.code == "webview_disconnected"
+    assert exc1.value.detail == "duplicate_login"
+
+    # 确认失败未推进 _last_interruption_check_time 冷却（将冷却重置为过期后连续两次调用均直接抛错）
+    ctl._last_interruption_check_time = 0.0
+    with pytest.raises(WebCloudError):
+        ctl.check_cloud_game_interruptions()
+    assert ctl._last_interruption_check_time == 0.0
+
+    # 验证 screen._detect_overlay_monitor_text 与 perform_operations 不再吞掉 WebCloudError
+    scr = object.__new__(screen_mod.Screen)
+    scr.logger = Mock()
+    monkeypatch.setattr(
+        screen_mod.auto,
+        "take_screenshot",
+        Mock(side_effect=WebCloudError("webview_disconnected", "顶号断线", detail="duplicate_login")),
+    )
+    with pytest.raises(WebCloudError) as exc2:
+        scr._detect_overlay_monitor_text()
+    assert exc2.value.code == "webview_disconnected"
+    with pytest.raises(WebCloudError) as exc3:
+        scr.perform_operations(["auto.take_screenshot()"])
+    assert exc3.value.code == "webview_disconnected"
+
