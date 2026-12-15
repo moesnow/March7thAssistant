@@ -192,10 +192,28 @@ spec = importlib.util.spec_from_file_location("android_task", entry)
 android_task = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(android_task)
 
-# 先验证 module.game 在 android 下冷导入不会拉起桌面 cloud / selenium。
+# 先验证 module.game 在 android 下冷导入绑定 AndroidWebCloudController，不会拉起桌面 cloud / selenium / psutil。
 import module.game as game_module
+from module.game.android_cloud import AndroidWebCloudController
+from module.game.cloud_errors import WebCloudError
+from module.automation.webcloud_input import AndroidWebCloudInput
 assert "module.game.cloud" not in sys.modules
 assert "selenium" not in sys.modules
+assert "psutil" not in sys.modules
+real_cloud = game_module.get_game_controller("cloud")
+assert isinstance(real_cloud, AndroidWebCloudController)
+assert real_cloud is game_module.cloud_game
+assert real_cloud.is_headless() is False
+real_input = real_cloud.get_input_handler()
+assert isinstance(real_input, AndroidWebCloudInput)
+real_input.close()
+for blocked_backend in ("local", "playcover"):
+    try:
+        game_module.get_game_controller(blocked_backend)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"Android 平台不应放行后端：{blocked_backend}")
 
 import module.ocr as ocr_module
 ocr_module.ocr.instance_ocr = lambda **kwargs: None

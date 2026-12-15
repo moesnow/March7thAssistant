@@ -128,6 +128,7 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         include 'module/overview/__init__.py', 'module/overview/plan.py'
         include 'module/overview/readings.py', 'module/overview/types.py'
         include 'module/game/__init__.py', 'module/game/adb*.py', 'module/game/base.py', 'module/game_clients.py'
+        include 'module/game/android_cloud.py', 'module/game/cloud_errors.py', 'module/automation/webcloud_input.py'
         include 'module/automation/*.py'
         exclude 'module/automation/cdp_input.py', 'module/automation/launcher_automation.py', 'module/automation/local_input.py'
         exclude 'module/automation/playcover_input.py'

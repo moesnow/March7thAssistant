@@ -18,6 +18,7 @@ from utils.image_utils import ImageUtils
 from utils.pause import pause_ctl, pause_guard
 from module.game import get_game_controller
 from module.game.adb_transport import AdbError
+from module.game.cloud_errors import WebCloudError
 from module.localization import tr
 from module.ocr import ocr
 from module.config import cfg
@@ -277,7 +278,7 @@ class Automation(metaclass=SingletonMeta):
                     return result
                 elif timeout > 0 and not touch_device:
                     self.logger.error("截图失败：未能获取游戏窗口画面" if background else "截图失败：没有找到游戏窗口")
-            except (AdbError, GameWindowLost):
+            except (AdbError, GameWindowLost, WebCloudError):
                 raise
             except Exception as e:
                 if timeout <= 0:
@@ -1131,7 +1132,7 @@ class Automation(metaclass=SingletonMeta):
             if error.code not in ("frame_clock_unavailable", "frame_timeout"):
                 raise
             return None
-        except GameWindowLost:
+        except (GameWindowLost, WebCloudError):
             raise
         except RuntimeError:
             return None
