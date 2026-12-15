@@ -126,8 +126,6 @@ class CharacterList:
         "Sparxie": ("Sparxie", "SparxieCandyCoatedWaves"),
         "Evanescia": ("Evanescia", "EvanesciaLunarBlossoming"),
         "AeonAha": ("AeonAha", "AeonAhaStarLotto"),
-        "Aventurine": ("Aventurine", "AventurineWaveflair"),
-        "Robin": ("Robin", "RobinSummeretto"),
     }
 
     @staticmethod

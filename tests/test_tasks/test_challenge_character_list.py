@@ -234,3 +234,24 @@ def test_movement_without_team_badge_stops_instead_of_clicking_again(roster):
     roster.click_element = shift
     assert not character_list.CharacterList(roster).select([['DanHeng', 0], ['March7th', 1]])
     assert roster.attempts == ['shift']
+
+
+def test_sp_characters_are_not_matched_as_base_skins(roster):
+    # 首屏只有独立角色知更鸟·晴歌/砂金·戏浪，原版在后续屏；扫描不能误匹配独立角色。
+    roster.offset = 0
+    roster.row = {
+        'RobinSummeretto': 1,
+        'AventurineWaveflair': 2,
+        'Robin': 8,
+        'Aventurine': 9,
+    }
+    roster.templates = {
+        name: np.array(Image.open(f'assets/images/share/character/{name}.png').convert('RGB'))
+        for name in roster.row
+    }
+    assert 'Robin' not in character_list.CharacterList.CHARACTER_SKIN_VARIANTS
+    assert 'Aventurine' not in character_list.CharacterList.CHARACTER_SKIN_VARIANTS
+    assert character_list.CharacterList(roster).select([['Robin', 0], ['Aventurine', 1]])
+    assert roster.selected == ['Robin', 'Aventurine']
+    assert 'RobinSummeretto' not in roster.attempts
+    assert 'AventurineWaveflair' not in roster.attempts
