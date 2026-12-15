@@ -52,6 +52,7 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
 import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -206,6 +207,32 @@ internal fun defaultUrlForViewportMode(mode: String): String =
     } else {
         WebCloudHost.OFFICIAL_URL
     }
+
+/** WebView 的排版尺寸和显示时的缩放比例。 */
+internal data class GameViewSize(val width: Int, val height: Int, val scale: Float)
+
+/**
+ * 运行画面里 WebView 怎么摆：游戏模式按 16:9 放进承载区域。
+ * 网页最小只能缩到 0.1 倍，1920 宽的整页要放得下，WebView 至少得有 192dp 宽；
+ * 承载区域比 minWidthPx 还窄时（运行画面的小窗），按 minWidthPx 排版、再整体缩小显示，看到的仍是一整页。
+ */
+internal fun gameViewSize(availWidth: Int, availHeight: Int, minWidthPx: Int, aspect16x9: Boolean): GameViewSize {
+    if (!aspect16x9) return GameViewSize(availWidth.coerceAtLeast(1), availHeight.coerceAtLeast(1), 1f)
+    val width = minOf(availWidth, (availHeight * 16.0 / 9.0).roundToInt()).coerceAtLeast(1)
+    val height = (width * 9.0 / 16.0).roundToInt().coerceAtLeast(1)
+    if (width >= minWidthPx) return GameViewSize(width, height, 1f)
+    return GameViewSize(minWidthPx, (minWidthPx * 9.0 / 16.0).roundToInt(), width.toFloat() / minWidthPx)
+}
+
+/**
+ * 游戏模式的 viewport：按 1920×1080 排版，初始、最小、最大缩放都定成刚好铺满 WebView 宽度的值。
+ * 只写 width 时最小只缩到 0.25 倍，竖屏首页的运行画面只能显示左上角一块。还不知道宽度时只写排版尺寸。
+ */
+internal fun gameViewportContent(widthPx: Int, density: Float): String {
+    if (widthPx <= 0 || density <= 0f) return "width=1920,height=1080"
+    val fit = String.format(Locale.ROOT, "%.6f", widthPx / density / 1920.0)
+    return "width=1920,height=1080,initial-scale=$fit,minimum-scale=$fit,maximum-scale=$fit"
+}
 
 internal fun normalizeCrop(left: Double, top: Double, width: Double, height: Double): DoubleArray? {
     if (!left.isFinite() || !top.isFinite() || !width.isFinite() || !height.isFinite()) return null
@@ -534,6 +561,8 @@ class WebCloudHost(
     private var contextWrapper: MutableContextWrapper? = null
     private var hostWrapperLayout: AspectFrameLayout? = null
     private var popupLayer: FrameLayout? = null
+    /** 上次按哪个排版宽度写的 viewport，宽度变了要重写。 */
+    private var fittedViewportWidth = 0
     private var webView: WebView? = null
     private var popupWebView: WebView? = null
     private var attachedActivity: WeakReference<Activity>? = null
@@ -1439,8 +1468,9 @@ class WebCloudHost(
             }
             val loc = IntArray(2)
             view.getLocationInWindow(loc)
-            val webW = view.width
-            val webH = view.height
+            // 小窗里 WebView 是缩小显示的，按屏幕上实际画出来的大小截。
+            val webW = (view.width * view.scaleX).roundToInt().coerceAtLeast(1)
+            val webH = (view.height * view.scaleY).roundToInt().coerceAtLeast(1)
             val left = floor(webW * crop[0]).toInt().coerceIn(0, webW - 1)
             val top = floor(webH * crop[1]).toInt().coerceIn(0, webH - 1)
             val width = floor(webW * crop[2]).toInt().coerceIn(1, webW - left)
@@ -2213,10 +2243,13 @@ class WebCloudHost(
         recordEvent("viewport_mode", "mode=$mode,reloaded=$loadOfficial")
     }
 
+    /** 固定 1920×1080 的 PC 排版，并让整页正好铺满 WebView。WebView 改了排版宽度要重写一次，见 AspectFrameLayout。 */
     private fun injectGameViewportOnMain(view: WebView) {
+        fittedViewportWidth = view.width
+        val content = gameViewportContent(view.width, view.resources.displayMetrics.density)
         view.evaluateJavascript(
             "(()=>{var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');" +
-                "m.name='viewport';(document.head||document.documentElement).appendChild(m);}m.content='width=1920,height=1080';})()",
+                "m.name='viewport';(document.head||document.documentElement).appendChild(m);}m.content='$content';})()",
             null,
         )
     }
@@ -2535,12 +2568,16 @@ class WebCloudHost(
             val h = measuredHeight
             val view = webView
             if (view != null && view.parent === this && w > 0 && h > 0) {
-                val targetW = if (aspect16x9) minOf(w, (h * 16.0 / 9.0).roundToInt()) else w
-                val targetH = if (aspect16x9) (targetW * 9.0 / 16.0).roundToInt() else h
+                // 比整页所需宽度还窄时（运行画面的小窗）按最小宽度排版，再整体缩小显示。
+                val size = gameViewSize(w, h, (MIN_GAME_WIDTH_DP * resources.displayMetrics.density).roundToInt(), aspect16x9)
                 view.measure(
-                    MeasureSpec.makeMeasureSpec(targetW.coerceAtLeast(1), MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(targetH.coerceAtLeast(1), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(size.width, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(size.height, MeasureSpec.EXACTLY),
                 )
+                view.pivotX = 0f
+                view.pivotY = 0f
+                view.scaleX = size.scale
+                view.scaleY = size.scale
             }
             val overlay = popupLayer
             if (overlay != null && overlay.parent === this && w > 0 && h > 0) {
@@ -2556,9 +2593,15 @@ class WebCloudHost(
             val h = bottom - top
             val view = webView
             if (view != null && view.parent === this) {
-                val x = (w - view.measuredWidth) / 2
-                val y = (h - view.measuredHeight) / 2
+                // 缩小显示时按缩小后的尺寸居中。
+                val x = (w - (view.measuredWidth * view.scaleX).roundToInt()) / 2
+                val y = (h - (view.measuredHeight * view.scaleY).roundToInt()) / 2
                 view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
+                // 排版宽度变了（切页签、缩小展开、进出全屏），重新让整页正好铺满。
+                if (forceGameViewport && view.measuredWidth != fittedViewportWidth) {
+                    fittedViewportWidth = view.measuredWidth
+                    view.post { if (webView === view && forceGameViewport) injectGameViewportOnMain(view) }
+                }
             }
             val overlay = popupLayer
             if (overlay != null && overlay.parent === this) {
@@ -2579,6 +2622,8 @@ class WebCloudHost(
         private const val BRIDGE_ASSET_PATH = "webcloud/bridge.js"
         private const val LOGICAL_WIDTH = 1920.0
         private const val LOGICAL_HEIGHT = 1080.0
+        /** 网页最小缩到 0.1 倍，1920 宽的整页至少要 192dp；留一点余量。 */
+        private const val MIN_GAME_WIDTH_DP = 200f
         private const val POLL_SLICE_MS = 150L
         private const val CAPABILITY_PROBE_TIMEOUT_MS = 6_000
         private const val SAFETY_KEY_HOLD_MS = 5_000L

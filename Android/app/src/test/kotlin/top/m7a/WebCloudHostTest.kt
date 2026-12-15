@@ -17,6 +17,28 @@ import java.util.concurrent.CompletableFuture
 
 class WebCloudHostTest {
     @Test
+    fun narrowHostLaysOutAWholePageThenShrinksIt() {
+        // 竖屏首页的大画面：放得下整页，按 16:9 摆，不缩放。
+        assertEquals(GameViewSize(996, 560, 1f), gameViewSize(996, 600, 525, aspect16x9 = true))
+        // 小窗比整页所需宽度窄：按最小宽度排版，再缩到小窗大小。
+        val small = gameViewSize(294, 165, 525, aspect16x9 = true)
+        assertEquals(525, small.width)
+        assertEquals(295, small.height)
+        assertEquals(293f / 525f, small.scale, 0.0001f)
+        // 登录页不按 16:9，也不缩放。
+        assertEquals(GameViewSize(294, 600, 1f), gameViewSize(294, 600, 525, aspect16x9 = false))
+    }
+
+    @Test
+    fun gameViewportPinsTheWholePageToTheWebViewWidth() {
+        assertEquals("width=1920,height=1080", gameViewportContent(0, 2.625f))
+        assertEquals(
+            "width=1920,height=1080,initial-scale=0.197619,minimum-scale=0.197619,maximum-scale=0.197619",
+            gameViewportContent(996, 2.625f),
+        )
+    }
+
+    @Test
     fun navigationPolicyRestrictsInAppLoadingToOfficialAndAuthDomains() {
         val allowed = listOf(
             "https://sr.mihoyo.com/cloud/",
