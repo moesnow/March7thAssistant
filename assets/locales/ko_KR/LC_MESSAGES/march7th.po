@@ -8090,6 +8090,14 @@ msgstr "이전 도우미 폴더에서 설정, 계정, 워크플로 및 기록을
 msgid "导出排查包"
 msgstr "진단 파일 내보내기"
 
+#: app/data_settings.py:93
+msgid "已取消导出排查包"
+msgstr "진단 파일 내보내기를 취소했습니다"
+
+#: app/data_settings.py:95
+msgid "排查包已保存，部分截图未能导出"
+msgstr "진단 파일을 저장했지만 일부 스크린샷은 포함하지 못했습니다"
+
 #: app/data_settings.py:70
 msgid "导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"
 msgstr "민감한 정보를 가린 설정, 최근 실행 및 최근 실패 로그, 실패 기록과 스크린샷, 충돌, 설정 및 데스크톱 분신 로그를 내보냅니다. 공유 전에 스크린샷을 확인하세요."
@@ -14010,6 +14018,18 @@ msgstr "스크린샷의 UID를 가리는 중…"
 msgid "这次运行没有保存游戏画面"
 msgstr "이 실행에서는 게임 화면이 저장되지 않았습니다"
 
+#: app/run/report.py:449
+msgid "截图不可用"
+msgstr "스크린샷을 사용할 수 없습니다"
+
+#: app/run/report.py:453
+msgid "这份报告未附带截图。"
+msgstr "이 보고서에는 스크린샷이 첨부되지 않았습니다."
+
+#: app/run/report.py:465
+msgid "部分截图不可用，只能附带预览中的画面。"
+msgstr "일부 스크린샷을 사용할 수 없어 미리 보기에 표시된 이미지만 첨부할 수 있습니다."
+
 #: app/run/report.py:404
 msgid "出错时的游戏画面（{count} 张）"
 msgstr "오류 당시 게임 화면({count}장)"
@@ -14104,9 +14124,9 @@ msgstr "신고 보내기"
 msgid "关掉窗口也会接着上报，传完会提示编号。"
 msgstr "창을 닫아도 계속 보내며, 끝나면 번호를 알려 드립니다."
 
-#: app/run/report.py:648
-msgid "上次没发完，这次会接着发同样的内容。"
-msgstr "지난번에 다 보내지 못해 같은 내용으로 이어서 보냅니다."
+#: app/run/report.py:706
+msgid "上次上报未完成。点击「{action}」继续发送同一份报告。"
+msgstr "지난번에 보고서를 다 보내지 못했습니다. 「{action}」를 눌러 같은 보고서를 계속 보내세요."
 
 #: app/run/report.py:691
 msgid "正在上报（{done}/{total}）"

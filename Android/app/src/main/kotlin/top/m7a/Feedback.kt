@@ -141,10 +141,23 @@ internal fun FeedbackFrame.indexEntry(): Map<String, Any?> = linkedMapOf(
 
 private val frameName = Regex("error-[0-9]{1,2}\\.png")
 
+internal enum class FeedbackFrameStatus { NONE, AVAILABLE, PARTIAL, UNAVAILABLE }
+
+internal data class FeedbackAttachments(val frames: List<FeedbackFrame> = emptyList(), val unavailable: Boolean = false) {
+    val status: FeedbackFrameStatus get() = when {
+        unavailable && frames.isEmpty() -> FeedbackFrameStatus.UNAVAILABLE
+        unavailable -> FeedbackFrameStatus.PARTIAL
+        frames.isEmpty() -> FeedbackFrameStatus.NONE
+        else -> FeedbackFrameStatus.AVAILABLE
+    }
+}
+
 /** 读 Python 写下的 frames.json，只认同一目录里存在的 error-N.png。 */
-internal fun readFeedbackFrames(directory: File): List<FeedbackFrame> = runCatching {
-    val rows = Json.decode(File(directory, "frames.json").readText()) as List<*>
-    rows.mapNotNull { item ->
+internal fun readFeedbackAttachments(directory: File): FeedbackAttachments = runCatching {
+    val index = File(directory, "frames.json")
+    if (!index.exists()) return FeedbackAttachments()
+    val rows = Json.decode(index.readText()) as List<*>
+    val frames = rows.mapNotNull { item ->
         val row = item as? Map<*, *> ?: return@mapNotNull null
         val name = row["file"] as? String
         val file = name?.takeIf(frameName::matches)?.let { File(directory, it) }
@@ -152,7 +165,10 @@ internal fun readFeedbackFrames(directory: File): List<FeedbackFrame> = runCatch
         FeedbackFrame(file, row["error_time"] as? Long, row["frame_time"] as? Long, row["message"] as? String ?: "",
             row["ocr"] == true, row["cached"] == true)
     }
-}.getOrDefault(emptyList())
+    FeedbackAttachments(frames, unavailable = frames.size < rows.size)
+}.getOrDefault(FeedbackAttachments(unavailable = true))
+
+internal fun readFeedbackFrames(directory: File): List<FeedbackFrame> = readFeedbackAttachments(directory).frames
 
 /** 反馈文件的设置副本：支援角色只留角色，好友昵称换成星号。 */
 internal fun TaskConfig.feedbackSettings(): String =

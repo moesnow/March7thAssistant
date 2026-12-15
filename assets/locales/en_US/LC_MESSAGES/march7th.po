@@ -8431,6 +8431,14 @@ msgstr "Choose a previous installation to copy its settings, accounts, workflows
 msgid "导出排查包"
 msgstr "Export diagnostic bundle"
 
+#: app/data_settings.py:93
+msgid "已取消导出排查包"
+msgstr "Diagnostic bundle export canceled"
+
+#: app/data_settings.py:95
+msgid "排查包已保存，部分截图未能导出"
+msgstr "Diagnostic bundle saved without some screenshots"
+
 #: app/data_settings.py:70
 msgid "导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"
 msgstr "Export redacted settings, logs for the latest run and last failure, the failure record and screenshot, and crash, configuration and Desktop Twin logs. Check the screenshot before sharing."
@@ -14631,6 +14639,20 @@ msgstr "Hiding UIDs in the screenshots…"
 msgid "这次运行没有保存游戏画面"
 msgstr "No game screens were saved for this run"
 
+#: app/run/report.py:449
+msgid "截图不可用"
+msgstr "Screenshots unavailable"
+
+#: app/run/report.py:453
+msgid "这份报告未附带截图。"
+msgstr "No screenshots are attached to this report."
+
+#: app/run/report.py:465
+msgid "部分截图不可用，只能附带预览中的画面。"
+msgstr ""
+"Some screenshots are unavailable. Only the images shown here can be "
+"attached."
+
 #: app/run/report.py:404
 msgid "出错时的游戏画面（{count} 张）"
 msgstr "Game screens at the error ({count})"
@@ -14736,10 +14758,9 @@ msgstr ""
 "You can close this window. The report keeps sending and the code will pop up"
 " when it's done."
 
-#: app/run/report.py:648
-msgid "上次没发完，这次会接着发同样的内容。"
-msgstr ""
-"The last attempt didn't finish; this will resume with the same content."
+#: app/run/report.py:706
+msgid "上次上报未完成。点击「{action}」继续发送同一份报告。"
+msgstr "The last upload didn't finish. Click “{action}” to resume sending the same report."
 
 #: app/run/report.py:691
 msgid "正在上报（{done}/{total}）"

@@ -522,8 +522,8 @@ class TaskController private constructor(private val context: Context) {
         stateData.update { it.copy(displayScalePrompt = false) }
     }
 
-    /** 在 I/O 线程调用，把最近一轮的日志、出错画面和手机信息打成反馈 zip。流由调用者关闭。 */
-    internal fun writeFeedback(output: OutputStream, includeFrames: Boolean) {
+    /** 在 I/O 线程写反馈 zip，返回本次打包所用的截图状态。流由调用者关闭。 */
+    internal fun writeFeedback(output: OutputStream, includeFrames: Boolean): FeedbackFrameStatus {
         val expectedId = recordData.value?.id
         val snapshot = state.value
         val environment = context.environmentSnapshot(
@@ -535,19 +535,22 @@ class TaskController private constructor(private val context: Context) {
         )
         synchronized(logLock) {
             check(!state.value.busy)
+            val record = recordData.value.forFeedback(expectedId)
+            val attachments = readFeedbackAttachments(framesDir)
             val sources = FeedbackSources(
-                recordData.value.forFeedback(expectedId), logFile, diagnostics.files(), readFeedbackFrames(framesDir),
+                record, logFile, diagnostics.files(), attachments.frames,
                 environment, snapshot.config.feedbackSettings(),
             )
             writeFeedbackZip(output, sources, includeFrames)
+            return attachments.status
         }
     }
 
     /** 在 I/O 线程调用，读最近一轮保存的出错画面。 */
-    internal fun feedbackFrames(): List<FeedbackFrame> {
+    internal fun feedbackFrames(): FeedbackAttachments {
         val record = recordData.value
-        if (state.value.busy || (record != null && record.feedbackFiles != FeedbackFiles.READY)) return emptyList()
-        return readFeedbackFrames(framesDir)
+        if (state.value.busy || (record != null && record.feedbackFiles != FeedbackFiles.READY)) return FeedbackAttachments()
+        return readFeedbackAttachments(framesDir)
     }
 
     /** 在后台线程调用，把最近一轮打成待上传的报告写进 directory。内容和反馈文件是同一份。 */
