@@ -41,7 +41,7 @@ class Power:
             lookup_ok = run_steps((("查询支援实训", query_support),))
 
         log.hr("开始清体力", 0)
-        # 若启用了全局培养（all_box），先计算并同步有限次材料队列，再读取 power_plan 执行
+        # 若启用了全局培养（all_box），先通过现有 init_build_targets() 生成有限次材料队列，再读取 power_plan 执行
         if (
             getattr(cfg, "build_target_enable", False)
             and (
@@ -50,7 +50,8 @@ class Power:
             )
         ):
             try:
-                BuildTarget._ensure_initialized()
+                if not BuildTarget._initialized:
+                    BuildTarget.init_build_targets()
             except FATAL_GAME_ERRORS:
                 raise
             except Exception as error:

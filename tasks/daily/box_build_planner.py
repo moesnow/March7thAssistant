@@ -33,13 +33,12 @@ def _is_iso_stale(timestamp_text: str | None, refresh_days: int) -> bool:
 
 def _current_account_uid(cfg) -> str | None:
     bound = getattr(cfg, "bound_account", None)
-    if callable(bound):
-        try:
-            uid = bound()
-            if uid:
-                return str(uid)
-        except Exception:
-            pass
+    try:
+        uid = bound() if callable(bound) else bound
+    except Exception:
+        return None
+    if isinstance(uid, str) and uid.strip():
+        return uid.strip()
     return None
 
 
@@ -200,7 +199,7 @@ BASIC_SKILL_COSTS_4STAR: dict[int, tuple[int, int, int]] = {
     2: (2, 0, 4_000),
     3: (6, 0, 8_000),
     4: (12, 0, 16_000),
-    5: (21, 0, 36_000),
+    5: (18, 0, 36_000),
     6: (54, 0, 128_000),
 }
 
@@ -218,16 +217,17 @@ MAIN_SKILL_COSTS: dict[int, tuple[int, int, int]] = {
     10: (126, 1, 300_000),
 }
 
+# 4★ 主技能官方消耗（1 蓝 = 3 绿，1 紫 = 9 绿）：2g, 2g, 2b(6), 4b(12), 6b(18), 2p(18), 4p(36), 6p(54), 11p(99)
 MAIN_SKILL_COSTS_4STAR: dict[int, tuple[int, int, int]] = {
     2: (2, 0, 2_000),
     3: (2, 0, 4_000),
     4: (6, 0, 8_000),
     5: (12, 0, 16_000),
-    6: (15, 0, 24_000),
-    7: (21, 0, 36_000),
+    6: (18, 0, 24_000),
+    7: (18, 0, 36_000),
     8: (36, 1, 64_000),
     9: (54, 1, 128_000),
-    10: (96, 1, 240_000),
+    10: (99, 1, 240_000),
 }
 
 FOUR_STAR_NAMES = {
@@ -300,18 +300,7 @@ CHARACTER_CALYX_MAP: dict[str, str] = {
     "翡翠": "匹诺康尼大剧院", "乱破": "匹诺康尼大剧院", "大黑塔": "匹诺康尼大剧院", "那刻夏": "匹诺康尼大剧院",
 }
 
-# 显式确认的角色 -> 历战余响副本映射；未确认则仅统计数量不自动安排刷取
-CHARACTER_ECHO_MAP: dict[str, str] = {
-    "流萤": "尘梦的赞礼", "波提欧": "尘梦的赞礼", "知更鸟": "尘梦的赞礼", "翡翠": "尘梦的赞礼",
-    "云璃": "尘梦的赞礼", "椒丘": "尘梦的赞礼", "飞霄": "心兽的战场", "灵砂": "心兽的战场",
-    "貊泽": "心兽的战场", "乱破": "心兽的战场", "星期日": "心兽的战场", "忘归人": "心兽的战场",
-    "大黑塔": "心兽的战场", "阿格莱雅": "心兽的战场", "缇宝": "心兽的战场", "万敌": "心兽的战场",
-    "遐蝶": "心兽的战场", "那刻夏": "心兽的战场", "风堇": "晨昏的回眸", "赛飞儿": "晨昏的回眸",
-    "白厄": "晨昏的回眸", "海瑟音": "晨昏的回眸", "长夜月": "晨昏的回眸", "丹恒·腾荒": "晨昏的回眸",
-    "昔涟": "晨昏的回眸",
-    "黄泉": "蛀星的旧魇", "砂金": "蛀星的旧魇", "黑天鹅": "蛀星的旧魇", "花火": "蛀星的旧魇",
-    "加拉赫": "蛀星的旧魇", "米沙": "蛀星的旧魇", "阮·梅": "蛀星的旧魇", "真理医生": "蛀星的旧魇",
-}
+# 周本（历战余响）仅统计缺口数量供参考，不自动写入 power_plan（避免无材料 ID 映射时错配副本或耗尽周奖励后练习误扣计划）
 
 
 def _is_four_star(char: dict[str, Any]) -> bool:
@@ -473,14 +462,6 @@ def _pick_calyx_for_character(
     return None
 
 
-def _pick_echo_for_character(char_name: str, available_echoes: set[str]) -> str | None:
-    norm = _normalize_name(char_name)
-    inst = CHARACTER_ECHO_MAP.get(norm)
-    if inst and (not available_echoes or inst in available_echoes):
-        return inst
-    return None
-
-
 def calculate_box_build_plan(
     characters: list[dict[str, Any]],
     *,
@@ -492,13 +473,10 @@ def calculate_box_build_plan(
 ) -> dict[str, Any]:
     """统计全 Box 所有未满级/未满技能角色的材料缺口并生成优先级体力刷取计划。"""
     char_to_shadow, path_to_calyxes = load_instance_mappings(instance_names_path)
-    raw_instances = json.loads(Path(instance_names_path).read_text(encoding="utf-8"))
-    available_echoes = {k for k in (raw_instances.get("历战余响") or {}) if k != "无"}
 
     per_character: list[dict[str, Any]] = []
     shadow_drops_by_instance: dict[str, int] = defaultdict(int)
     calyx_green_by_instance: dict[str, int] = defaultdict(int)
-    echo_drops_by_instance: dict[str, int] = defaultdict(int)
     incomplete_characters: list[str] = []
     unmapped_calyx_characters: list[str] = []
 
@@ -546,7 +524,6 @@ def calculate_box_build_plan(
 
         shadow_instance = None if is_tb else char_to_shadow.get(norm_name)
         calyx_instance = _pick_calyx_for_character(name, path, path_to_calyxes)
-        echo_instance = _pick_echo_for_character(name, available_echoes)
 
         if shadow_need > 0 and shadow_instance:
             shadow_drops_by_instance[shadow_instance] += shadow_need
@@ -555,8 +532,6 @@ def calculate_box_build_plan(
                 calyx_green_by_instance[calyx_instance] += green_need
             else:
                 unmapped_calyx_characters.append(name)
-        if echo_need > 0 and echo_instance:
-            echo_drops_by_instance[echo_instance] += echo_need
 
         total_exp += exp_need
         total_credits += char_credits
@@ -578,7 +553,6 @@ def calculate_box_build_plan(
                 "shadow_drops_needed": shadow_need,
                 "calyx_instance": calyx_instance,
                 "trace_green_equiv_needed": green_need,
-                "echo_instance": echo_instance,
                 "echo_drops_needed": echo_need,
             }
         )
@@ -616,17 +590,6 @@ def calculate_box_build_plan(
         power_plan.append(["拟造花萼（金）", "藏珍之蕾", credit_waves])
         target_instances.setdefault("拟造花萼（金）", []).append("藏珍之蕾")
         total_stamina += credit_waves * 10
-
-    # 5. 历战余响（周本，仅针对已确认映射的角色，按每周上限 3 次约束）
-    weekly_echo_budget = 3
-    for inst, drops in sorted(echo_drops_by_instance.items(), key=lambda kv: -kv[1]):
-        if weekly_echo_budget <= 0:
-            break
-        runs = min(weekly_echo_budget, math.ceil(drops / ECHO_DROPS_PER_RUN))
-        if runs > 0:
-            power_plan.append(["历战余响", inst, runs])
-            target_instances.setdefault("历战余响", []).append(inst)
-            weekly_echo_budget -= runs
 
     echo_runs = math.ceil(total_echo_drops / ECHO_DROPS_PER_RUN) if total_echo_drops > 0 else 0
     total_stamina += echo_runs * 30
@@ -706,16 +669,16 @@ def sync_all_box_build_plan(
     }
 
     target_report_path = _resolve_report_path(cfg, report_path)
-    prev_snapshot = None
+    prev_applied_snapshot = None
     prev_manual_backup = None
     if target_report_path.is_file():
         try:
             prev_report = json.loads(target_report_path.read_text(encoding="utf-8"))
             if isinstance(prev_report, dict):
-                prev_snapshot = prev_report.get("source_snapshot")
+                prev_applied_snapshot = prev_report.get("applied_power_plan_snapshot")
                 prev_manual_backup = prev_report.get("manual_power_plan_backup")
         except (OSError, json.JSONDecodeError):
-            prev_snapshot = None
+            prev_applied_snapshot = None
 
     report = calculate_box_build_plan(
         characters,
@@ -725,23 +688,33 @@ def sync_all_box_build_plan(
         include_bonus_traces=include_bonus,
     )
     report["source_snapshot"] = source_snapshot
+    report["applied_power_plan_snapshot"] = prev_applied_snapshot
     if prev_manual_backup is not None:
         report["manual_power_plan_backup"] = prev_manual_backup
 
     sync_enabled = bool(cfg.get_value("build_target_all_box_sync_power_plan", False))
-    snapshot_unchanged = prev_snapshot == source_snapshot
-    if sync_enabled and report["power_plan"]:
-        if snapshot_unchanged:
-            log.info("全角色培养计划源快照未变化，保留当前 power_plan 剩余进度不回填")
-        else:
-            if prev_manual_backup is None:
-                existing_plan = cfg.get_value("power_plan", [])
-                if existing_plan:
-                    report["manual_power_plan_backup"] = existing_plan
-            cfg.set_value("power_plan", report["power_plan"])
-            log.info(f"已将 {len(report['power_plan'])} 项材料刷取任务同步至体力计划")
+    already_applied = prev_applied_snapshot == source_snapshot
+    need_apply = sync_enabled and bool(report["power_plan"]) and not already_applied
 
-    saved = save_box_build_report(report, target_report_path)
+    if need_apply:
+        existing_plan = cfg.get_value("power_plan", [])
+        if prev_manual_backup is None and existing_plan:
+            report["manual_power_plan_backup"] = existing_plan
+        # 先把备份与待应用报告原子落盘；若落盘失败则不触碰原手动 power_plan
+        saved = save_box_build_report(report, target_report_path)
+        cfg.set_value("power_plan", report["power_plan"])
+        try:
+            report["applied_power_plan_snapshot"] = source_snapshot
+            saved = save_box_build_report(report, target_report_path)
+        except Exception:
+            # 标记已应用失败时恢复原手动计划，避免配置与报告状态失步
+            cfg.set_value("power_plan", existing_plan)
+            raise
+        log.info(f"已将 {len(report['power_plan'])} 项材料刷取任务同步至体力计划")
+    else:
+        if sync_enabled and already_applied:
+            log.info("全角色培养计划已应用过当前快照，保留当前 power_plan 剩余进度不回填")
+        saved = save_box_build_report(report, target_report_path)
     summary = report["summary"]
     log.info(
         f"全角色满级满技能培养计划已更新：{report['unfinished_characters']}/{report['total_characters']} 名角色待培养，"

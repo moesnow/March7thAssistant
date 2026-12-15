@@ -153,6 +153,7 @@ def run_relic_enhancement(
     log.hr("遗器自动强化培养", 2)
     enhanced_count = 0
     stopped_loss_count = 0
+    unverified_ocr_stops = 0
     scanned = 0
     in_enhance_page = False
 
@@ -218,13 +219,15 @@ def run_relic_enhancement(
                 steps_done += 1
                 enhanced_count += 1
                 after = _read_current_relic_info()
-                # 强化后必须读到实际等级上升且副词条完整，否则立刻停止投入且绝不误弃置
+                # 强化后必须读到实际等级上升且副词条完整（五星 +3 及以上必然具备 4 条副词条），否则立刻停止投入且绝不误弃置
+                min_expected_substats = 4 if (after["level"] is not None and after["level"] >= 3) else 3
                 if (
                     not after["has_ocr"]
                     or after["level"] is None
                     or after["level"] <= current_level
-                    or len(after["substats"]) < 3
+                    or len(after["substats"]) < min_expected_substats
                 ):
+                    unverified_ocr_stops += 1
                     log.warning(
                         f"遗器强化后未能完整确认结果（level={after['level']}, substats={after['substats']}），停止继续投入且不弃置"
                     )
@@ -264,6 +267,7 @@ def run_relic_enhancement(
             "scanned": scanned,
             "enhanced_steps": enhanced_count,
             "stopped_loss": stopped_loss_count,
+            "unverified_ocr_stops": unverified_ocr_stops,
         }
     finally:
         if in_enhance_page:

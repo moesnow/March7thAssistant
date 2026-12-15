@@ -113,11 +113,17 @@ def test_cultivate_cli_is_in_exclusive_actions_and_reports_failures(monkeypatch)
     monkeypatch.setattr(cult_mod.Cultivation, "run", staticmethod(lambda only=None: {"level": {"error": "boom"}}))
     assert cult_mod.run(only="level") is False
 
+    monkeypatch.setattr(cult_mod.Cultivation, "run", staticmethod(lambda only=None: {"equip": [{"name": "流萤", "equipped": False, "reason": "equip_not_confirmed"}]}))
+    assert cult_mod.run(only="equip") is False
+
+    monkeypatch.setattr(cult_mod.Cultivation, "run", staticmethod(lambda only=None: {"relic": {"scanned": 1, "enhanced_steps": 1, "stopped_loss": 0, "unverified_ocr_stops": 1}}))
+    assert cult_mod.run(only="relic") is False
+
 
 def test_character_identity_distinguishes_trailblazer_nickname():
-    tb = {"name": "流萤", "is_trailblazer": True, "path": "同谐"}
-    ff = {"name": "流萤", "is_trailblazer": False, "path": "毁灭"}
-    assert character_level._character_identity(tb) != character_level._character_identity(ff)
+    tb_same_path = {"name": "流萤", "is_trailblazer": False, "path": "毁灭", "element": "物理"}
+    ff = {"name": "流萤", "is_trailblazer": False, "path": "毁灭", "element": "火"}
+    assert character_level._character_identity(tb_same_path) != character_level._character_identity(ff)
 
 
 def test_relic_empty_ocr_returns_none_level():

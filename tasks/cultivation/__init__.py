@@ -107,6 +107,16 @@ class Cultivation:
         return summary
 
 
+UNVERIFIED_STOP_REASONS = frozenset({
+    "level_unreadable",
+    "ascend_not_confirmed",
+    "upgrade_not_confirmed",
+    "ascend_button_unavailable",
+    "unverified_dialog",
+    "equip_not_confirmed",
+})
+
+
 def run(only: str | None = None) -> bool:
     summary = Cultivation.run(only=only)
     if not summary:
@@ -118,6 +128,17 @@ def run(only: str | None = None) -> bool:
     for key, val in summary.items():
         if key.startswith("_"):
             continue
-        if isinstance(val, dict) and "error" in val:
-            return False
+        if isinstance(val, dict):
+            if "error" in val:
+                return False
+            if int(val.get("unverified_ocr_stops") or 0) > 0:
+                return False
+        elif isinstance(val, list) and val:
+            if all(isinstance(item, dict) and item.get("found") is False for item in val):
+                return False
+            for item in val:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("stopped_reason") in UNVERIFIED_STOP_REASONS or item.get("reason") in UNVERIFIED_STOP_REASONS:
+                    return False
     return True

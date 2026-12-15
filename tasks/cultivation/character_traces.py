@@ -43,6 +43,23 @@ def _target_for_node(
     return min(cap, target_main)
 
 
+def _scan_all_trace_nodes() -> list[tuple[tuple[float, float], int, int]]:
+    """扫描当前行迹画布上的全部 `当前/上限` 文本节点（含已满级），用于正向核验升级结果。"""
+    auto.take_screenshot(crop=TRACE_CANVAS_CROP)
+    auto.perform_ocr()
+    left, top, _, _ = auto.screenshot_pos
+    nodes: list[tuple[tuple[float, float], int, int]] = []
+    for box, (text, _) in (auto.ocr_result or []):
+        match = TRACE_LABEL_RE.match((text or "").replace(" ", ""))
+        if not match:
+            continue
+        cur, cap = int(match.group(1)), int(match.group(2))
+        cx = left + sum(p[0] for p in box) / len(box)
+        cy = top + sum(p[1] for p in box) / len(box) - 36  # 文本在技能图标正下方，上移点击节点圆心
+        nodes.append(((cx, cy), cur, cap))
+    return nodes
+
+
 def _find_unmaxed_trace_nodes(
     target_basic: int = 6,
     target_main: int = 10,
@@ -57,22 +74,13 @@ def _find_unmaxed_trace_nodes(
             if isinstance(cap_val, int):
                 basic_caps.add(cap_val)
 
-    auto.take_screenshot(crop=TRACE_CANVAS_CROP)
-    auto.perform_ocr()
-    left, top, _, _ = auto.screenshot_pos
     nodes: list[tuple[tuple[float, float], int, int]] = []
-    for box, (text, _) in (auto.ocr_result or []):
-        match = TRACE_LABEL_RE.match((text or "").replace(" ", ""))
-        if not match:
-            continue
-        cur, cap = int(match.group(1)), int(match.group(2))
+    for (cx, cy), cur, cap in _scan_all_trace_nodes():
         target = _target_for_node(
             cur, cap, target_basic=target_basic, target_main=target_main, basic_caps=basic_caps
         )
         if cur >= target:
             continue
-        cx = left + sum(p[0] for p in box) / len(box)
-        cy = top + sum(p[1] for p in box) / len(box) - 36  # 文本在技能图标正下方，上移点击节点圆心
         nodes.append(((cx, cy), cur, target))
     # 优先升级高上限核心技能（战技/终结技/天赋），再升普攻
     nodes.sort(key=lambda item: (-item[2], item[1]))
@@ -120,16 +128,14 @@ def upgrade_selected_character_traces(
                     auto.press_key("esc")
                     time.sleep(0.6)
                     continue
-                # 重新扫描节点确认等级实际提升（或该节点已达标消失）后才计入成功
-                after_nodes = _find_unmaxed_trace_nodes(
-                    target_basic=target_basic, target_main=target_main, char_skills=char_skills
+                # 正向重新扫描全部节点，仅当原位置节点明确读到等级上升（ncur > cur）时才计入成功
+                after_all = _scan_all_trace_nodes()
+                confirmed_increased = any(
+                    abs(nx - cx) < 40 and abs(ny - cy) < 40 and ncur > cur
+                    for (nx, ny), ncur, _ in after_all
                 )
-                same_still_unupgraded = any(
-                    abs(nx - cx) < 40 and abs(ny - cy) < 40 and ncur <= cur
-                    for (nx, ny), ncur, _ in after_nodes
-                )
-                if same_still_unupgraded:
-                    log.info(f"行迹节点（{cur}/{target}）点击后未确认等级提升，不计为成功")
+                if not confirmed_increased:
+                    log.info(f"行迹节点（{cur}/{target}）点击后未能正向读到等级上升，不计为成功")
                     continue
                 upgraded += 1
                 progressed_in_round = True

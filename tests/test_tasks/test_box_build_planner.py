@@ -112,7 +112,7 @@ def test_sync_all_box_build_plan_writes_report_and_power_plan(tmp_path):
     )
 
     cfg = Mock()
-    cfg.bound_account.return_value = None
+    cfg.bound_account = None
     values = {
         "challenge_auto_team_auto_export_enable": False,
         "challenge_auto_team_refresh_days": 7,
@@ -120,18 +120,26 @@ def test_sync_all_box_build_plan_writes_report_and_power_plan(tmp_path):
         "build_target_all_box_basic_level": 6,
         "build_target_all_box_skill_level": 10,
         "build_target_all_box_include_bonus_traces": True,
-        "build_target_all_box_sync_power_plan": True,
+        "build_target_all_box_sync_power_plan": False,
     }
     cfg.get_value.side_effect = lambda key, default=None: values.get(key, default)
 
+    # 先以仅生成报告模式运行，不应写入 power_plan
     report = planner.sync_all_box_build_plan(
         cfg, export_path=export_file, report_path=report_file
     )
     assert report is not None
     assert report_file.is_file()
-    cfg.set_value.assert_called_once_with("power_plan", report["power_plan"])
+    cfg.set_value.assert_not_called()
 
-    # 同一快照再次同步时不得覆盖已刷取递减的 power_plan
+    # 从仅生成报告切到开启同步后，首次同步同一快照必须生效
+    values["build_target_all_box_sync_power_plan"] = True
+    report2 = planner.sync_all_box_build_plan(
+        cfg, export_path=export_file, report_path=report_file
+    )
+    cfg.set_value.assert_called_once_with("power_plan", report2["power_plan"])
+
+    # 同一快照已应用过后再同步时不得覆盖已刷取递减的 power_plan
     cfg.set_value.reset_mock()
     planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file)
     cfg.set_value.assert_not_called()
@@ -143,7 +151,17 @@ def test_four_star_ascension_calyx_and_weekly_boss_accuracy():
     assert drops == 28
     assert credits == 128_000
 
-    # 流萤战技 9 -> 10 仅需 1 个周本材料，花萼映射到鳞渊境，周本映射到尘梦的赞礼
+    # 加拉赫（4★）战技 5->6 需 6 个蓝材 = 18 绿材等价量（而非 15）
+    g_4star, _, _ = planner.estimate_skills_cost(
+        [{"type": "战技", "level": 5}],
+        target_basic_level=6,
+        target_main_level=6,
+        include_bonus_traces=False,
+        is_four_star=True,
+    )
+    assert g_4star == 18
+
+    # 流萤战技 9 -> 10 仅需 1 个周本材料，花萼映射到鳞渊境，且不把历战余响自动写入 power_plan
     firefly = _char(
         "流萤",
         "毁灭",
@@ -159,8 +177,7 @@ def test_four_star_ascension_calyx_and_weekly_boss_accuracy():
     report = planner.calculate_box_build_plan([firefly], include_bonus_traces=False)
     assert report["summary"]["total_echo_drops"] == 1
     assert report["characters"][0]["calyx_instance"] == "鳞渊境"
-    assert report["characters"][0]["echo_instance"] == "尘梦的赞礼"
-    assert ["历战余响", "尘梦的赞礼", 1] in report["power_plan"]
+    assert all(row[0] != "历战余响" for row in report["power_plan"])
 
     # 未映射的新角色在多花萼命途下不猜花萼，且空技能列表不按全 1 级瞎算
     unknown_char = _char("未知毁灭新角色", "毁灭", 70, 70, [])
@@ -169,13 +186,35 @@ def test_four_star_ascension_calyx_and_weekly_boss_accuracy():
     assert "未知毁灭新角色" in rep2["incomplete_characters"]
 
 
-def test_incomplete_export_and_account_isolation(tmp_path):
+def test_incomplete_export_and_account_isolation(tmp_path, monkeypatch):
     bad_file = tmp_path / "characters.json"
     bad_file.write_text(
         json.dumps({"exported_at": datetime.now(timezone.utc).isoformat(), "complete": False, "characters": [_char("流萤", "毁灭", 60, 60, [{"type": "战技", "level": 6}])]}),
         encoding="utf-8",
     )
     cfg = Mock()
-    cfg.bound_account.return_value = None
+    cfg.bound_account = None
     cfg.get_value.side_effect = lambda key, default=None: {"challenge_auto_team_auto_export_enable": False}.get(key, default)
     assert planner.load_exported_characters(cfg, export_path=bad_file) == []
+
+    # 真实字符串属性 bound_account="10001" 可正常加载自己的完整面板，且与 10002 隔离
+    monkeypatch.setattr(planner.paths, "characters_path", lambda: str(tmp_path / "characters.json"))
+    acct_a = tmp_path / "characters.10001.json"
+    acct_a.write_text(
+        json.dumps({
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "complete": True,
+            "account_uid": "10001",
+            "characters": [_char("流萤", "毁灭", 60, 60, [{"type": "战技", "level": 6}])],
+        }),
+        encoding="utf-8",
+    )
+    cfg_a = Mock()
+    cfg_a.bound_account = "10001"
+    cfg_a.get_value.side_effect = lambda key, default=None: {"challenge_auto_team_auto_export_enable": False}.get(key, default)
+    assert len(planner.load_exported_characters(cfg_a)) == 1
+
+    cfg_b = Mock()
+    cfg_b.bound_account = "10002"
+    cfg_b.get_value.side_effect = lambda key, default=None: {"challenge_auto_team_auto_export_enable": False}.get(key, default)
+    assert planner.load_exported_characters(cfg_b) == []

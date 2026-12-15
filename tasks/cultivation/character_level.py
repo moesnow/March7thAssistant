@@ -30,12 +30,13 @@ def _normalize(name: str) -> str:
     return (name or "").strip().replace("•", "·").replace("・", "·").replace(" ", "")
 
 
-def _character_identity(item: dict[str, Any]) -> tuple[str | None, str]:
-    """与 character_export 一致的身份键：开拓者按 (None, 命途) 识别，避免玩家昵称撞名误培养。"""
+def _character_identity(item: dict[str, Any]) -> tuple[str | None, str, str]:
+    """与 character_export 一致的身份键：开拓者按 (None, 命途, 属性) 识别，普通角色同时核对名称/命途/属性，防止开拓者昵称撞名误培养。"""
     is_tb = bool(item.get("is_trailblazer"))
     path = _normalize(str(item.get("path") or ""))
+    element = _normalize(str(item.get("element") or ""))
     name = None if is_tb else _normalize(str(item.get("name") or ""))
-    return (name, path)
+    return (name, path, element)
 
 
 def iter_matching_characters(

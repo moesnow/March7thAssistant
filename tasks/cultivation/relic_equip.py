@@ -82,9 +82,11 @@ def smart_equip_selected_character() -> dict[str, Any]:
         time.sleep(0.8)
         return {"equipped": False, "reason": "conflict_protected"}
 
+    confirmed_safe_dialog = False
     if "确认" in dialog_text:
         if any(kw in dialog_text for kw in SAFE_CONFIRM_KEYWORDS):
             auto.click_element("确认", "text", crop=DIALOG_CONFIRM_CROP, max_retries=1, include=True)
+            confirmed_safe_dialog = True
             time.sleep(1.0)
         else:
             log.warning("检测到未知确认弹窗且未正向确认安全装配，已取消以防误拆装备")
@@ -94,15 +96,16 @@ def smart_equip_selected_character() -> dict[str, Any]:
             time.sleep(0.8)
             return {"equipped": False, "reason": "unverified_dialog"}
 
-    # 正向核验装配按钮已消失或提示已穿戴推荐
-    still_waiting = auto.find_element(("快速装配", "一键装配", "确认装配"), "text", crop=EQUIP_CONFIRM_CROP, max_retries=1, include=True)
+    # 正向核验装配生效：必须看到「已穿戴推荐/已装备」或安全确认弹窗关闭且装配按钮已消失
+    already_worn = bool(auto.find_element(("已穿戴推荐", "已装备"), "text", crop=_crop(1100, 780, 1680, 960), max_retries=1, include=True))
+    still_waiting = bool(auto.find_element(("快速装配", "一键装配", "确认装配"), "text", crop=EQUIP_CONFIRM_CROP, max_retries=1, include=True))
     auto.press_key("esc")
     time.sleep(0.8)
-    if still_waiting:
-        log.info("官方智能装配后装配按钮仍存在，未确认生效")
-        return {"equipped": False, "reason": "equip_not_confirmed"}
-    log.info("官方智能装配遗器完成")
-    return {"equipped": True, "reason": "ok"}
+    if already_worn or (confirmed_safe_dialog and not still_waiting):
+        log.info("官方智能装配遗器完成")
+        return {"equipped": True, "reason": "ok"}
+    log.info("官方智能装配未能正向确认生效，已保守记为未确认")
+    return {"equipped": False, "reason": "equip_not_confirmed"}
 
 
 def _needs_relic_equip(char: dict[str, Any]) -> bool:
