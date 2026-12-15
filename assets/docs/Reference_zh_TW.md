@@ -470,7 +470,7 @@ Telegram、Matrix、SMTP、OneBot、企業微信、飛書、KOOK、Webhook 等�
 
 #### 資料儲存在哪裡
 
-新安裝預設把設定、賬號、流程編排和記錄儲存在程式目錄的 `userdata` 資料夾。Windows 桌面版升級時會先備份再遷移。Linux 和 macOS 上已有的舊安裝繼續使用原位置。在「資料資料夾」可以找到它。
+新安裝預設把設定、賬號、流程編排和記錄儲存在程式目錄的 `userdata` 資料夾。Windows 和 macOS 桌面版升級時會先備份再遷移。Linux 上已有的舊安裝繼續使用原位置。在「資料資料夾」可以找到它。
 
 要手動切換到新位置，先停止小助手，把舊安裝資料夾複製到另一處。用 `--data-dir ./userdata` 啟動，在「設定 → 資料與備份 → 從舊版資料夾匯入」選中剛才複製的舊安裝資料夾。日誌、截圖和雲遊戲瀏覽器資料需要在小助手關閉時另行復制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
 

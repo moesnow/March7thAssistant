@@ -390,8 +390,8 @@ def _in_container():
 
 
 def automatic_migration_allowed():
-    # proot bind mounts need not appear in mountinfo or carry the Docker environment.
-    return sys.platform == "win32" and not _in_container()
+    # proot bind mounts on Linux/Termux need not appear in mountinfo or carry the Docker environment.
+    return sys.platform in ("win32", "darwin") and not _in_container()
 
 
 def recovery_instruction():

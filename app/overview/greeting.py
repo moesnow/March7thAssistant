@@ -1,5 +1,6 @@
 """总览顶部的问候区：状态胶囊、标题、说明、运行阶段、操作按钮，右侧是 Q 版小人和星轨背景。"""
 import math
+import sys
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QElapsedTimer, QEvent, QPoint, QPointF, QRect, QRectF, \
     QSize, Qt, QTimer, QVariantAnimation, Signal
@@ -423,8 +424,11 @@ class LogoHint(QLabel):
         self._source = "logo"
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setStyleSheet('color: #ff91c1; font-family: "Sans Serif Collection", "Microsoft YaHei UI", '
-                           '"PingFang SC", "Noto Sans CJK SC", sans-serif; font-size: 18px; font-weight: 600;')
+        if sys.platform == "darwin":
+            hint_fonts = '"PingFang SC", ".AppleSystemUIFont"'
+        else:
+            hint_fonts = '"Sans Serif Collection", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif'
+        self.setStyleSheet(f'color: #ff91c1; font-family: {hint_fonts}; font-size: 18px; font-weight: 600;')
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._progress = 0.0
         self._text_path = QPainterPath()
