@@ -69,11 +69,14 @@ class Power:
     @staticmethod
     def _run_global_cultivation_if_enabled():
         """当「培养目标」设为全局培养（all_box）且启用了自动培养时，清体力后自动执行升级/行迹/遗器培养。"""
-        if not cfg.build_target_enable:
+        if not getattr(cfg, "build_target_enable", False):
             return
-        if not (cfg.build_target_scheme == "all_box" or cfg.get_value("build_target_all_box_enable", False)):
+        get_val = getattr(cfg, "get_value", None)
+        all_box_enable = get_val("build_target_all_box_enable", False) if callable(get_val) else getattr(cfg, "build_target_all_box_enable", False)
+        if not (getattr(cfg, "build_target_scheme", None) == "all_box" or all_box_enable):
             return
-        if not cfg.get_value("cultivate_enable", False):
+        cultivate_enable = get_val("cultivate_enable", False) if callable(get_val) else getattr(cfg, "cultivate_enable", False)
+        if not cultivate_enable:
             return
         try:
             from tasks.cultivation import Cultivation

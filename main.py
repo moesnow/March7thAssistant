@@ -681,6 +681,10 @@ def run_sub_task(action, task_override=None):
         else:
             return universe.start()
 
+    def run_cultivation():
+        from tasks import cultivation
+        return cultivation.run(only=args.cultivate_step)
+
     sub_tasks = {
         "routine": Daily.routine,
         "daily": Daily.run_standalone,
@@ -696,7 +700,7 @@ def run_sub_task(action, task_override=None):
         "fight": Fight.start,
         "screen_test": screen_test.run,
         "character_export": character_export.run,
-        "cultivate": lambda: __import__("tasks.cultivation", fromlist=["run"]).run(only=args.cultivate_step),
+        "cultivate": run_cultivation,
         "universe": lambda: Universe.start(category="universe"),
         "forgottenhall": lambda: challenge.start("memoryofchaos"),
         "purefiction": lambda: challenge.start("purefiction"),
