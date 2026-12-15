@@ -176,6 +176,17 @@ internal fun isOfficialCloudHost(url: String?): Boolean {
     return scheme == "https" && host == "sr.mihoyo.com"
 }
 
+/**
+ * 仅当真实 DOM location.href 属于官方云游戏域名且当前主帧未处于加载失败状态时，才允许判定页面就绪或注入 bridge。
+ * Android WebView 在离线/DNS 失败时 WebView.getUrl() 仍保留原 https://sr.mihoyo.com/...，
+ * 但 DOM location.href 会变成 chrome-error://chromewebdata/，必须据此识破错误页并触发重载。
+ */
+internal fun isOfficialDomHrefReady(href: String?, mainFrameLoadFailed: Boolean): Boolean =
+    !mainFrameLoadFailed && isOfficialCloudHost(href)
+
+internal fun isChromeErrorHref(href: String?): Boolean =
+    href?.trim()?.startsWith("chrome-error://", ignoreCase = true) == true
+
 internal fun parseWebViewMajorVersion(versionName: String?): Int? {
     val head = versionName?.trim()?.substringBefore('.') ?: return null
     return head.toIntOrNull()?.takeIf { it > 0 }
@@ -590,6 +601,7 @@ class WebCloudHost(
     @Volatile private var currentUrl = ""
     @Volatile private var renderAliveFlag = true
     @Volatile private var bridgeReadyFlag = false
+    @Volatile private var mainFrameLoadFailed = false
     @Volatile private var bridgeVersionValue: String? = null
     @Volatile private var viewportModeValue = MODE_GAME_1080
     @Volatile private var pausedFlag = false
@@ -1108,15 +1120,20 @@ class WebCloudHost(
             val modeChanged = viewportModeValue != targetMode
             val current = view.url.orEmpty()
             val needsLoad = modeChanged ||
+                mainFrameLoadFailed ||
                 current.isBlank() ||
                 current.equals("about:blank", ignoreCase = true) ||
                 !isOfficialCloudHost(current) ||
                 (targetMode == MODE_GAME_1080 && current.contains("/cloud/m/")) ||
                 (targetMode == MODE_LOGIN_PORTRAIT && !current.contains("/cloud/m/"))
             if (modeChanged) {
+                mainFrameLoadFailed = false
                 applyViewportModeOnMain(targetMode, loadOfficial = true, targetUrl = targetUrl)
             } else if (needsLoad) {
+                mainFrameLoadFailed = false
+                bridgeReadyFlag = false
                 CookieManager.getInstance().flush()
+                view.evaluateJavascript("try{window.__m7NavPending=true;}catch(e){}", null)
                 view.loadUrl(targetUrl)
                 currentUrl = targetUrl
             }
@@ -1125,6 +1142,7 @@ class WebCloudHost(
         if (initError != null) return initError
 
         var manualInjectAttempts = 0
+        var errorReloadAttempts = 0
         while (true) {
             if (isCancellationRequested?.invoke() == true) {
                 return errorJson("webview_call_cancelled", "ensurePageReady cancelled")
@@ -1154,6 +1172,7 @@ class WebCloudHost(
                 val script = loadBridgeScript()
                 view.evaluateJavascript(
                     "(()=>{return {readyState:document.readyState,href:location.href," +
+                        "navPending:window.__m7NavPending===true," +
                         "hasBridge:!!(window.m7cloud&&typeof window.m7cloud.probe==='function')," +
                         "version:(window.m7cloud&&window.m7cloud.version)?String(window.m7cloud.version):null}})()"
                 ) { raw ->
@@ -1164,9 +1183,28 @@ class WebCloudHost(
                     }
                     val readyState = parsed["readyState"] as? String
                     val href = (parsed["href"] as? String).orEmpty().ifEmpty { loadedUrl }
+                    val navPending = parsed["navPending"] == true
                     val hasBridge = parsed["hasBridge"] == true
                     val version = parsed["version"] as? String
-                    if (hasBridge && (readyState == "interactive" || readyState == "complete")) {
+                    if (navPending && !mainFrameLoadFailed && !isChromeErrorHref(href)) {
+                        // 等待新发起的 loadUrl 真正提交，避免误把即将卸载的旧文档当成已就绪。
+                        out.complete(null)
+                    } else if (isChromeErrorHref(href) || mainFrameLoadFailed) {
+                        bridgeReadyFlag = false
+                        currentUrl = href
+                        if (errorReloadAttempts < 2 && getNetworkType() != "none") {
+                            errorReloadAttempts++
+                            mainFrameLoadFailed = false
+                            recordEvent("ensure_reload_error_page", "attempt=$errorReloadAttempts")
+                            CookieManager.getInstance().flush()
+                            view.evaluateJavascript("try{window.__m7NavPending=true;}catch(e){}", null)
+                            view.loadUrl(targetUrl)
+                            currentUrl = targetUrl
+                        }
+                        out.complete(null)
+                    } else if (!isOfficialDomHrefReady(href, mainFrameLoadFailed)) {
+                        out.complete(null)
+                    } else if (hasBridge && (readyState == "interactive" || readyState == "complete")) {
                         bridgeReadyFlag = true
                         bridgeVersionValue = version
                         currentUrl = href
@@ -1245,11 +1283,14 @@ class WebCloudHost(
                 out.complete(errorJson("webview_call_cancelled", "Generation changed before probe"))
                 return@executeOnMain
             }
-            if (!isOfficialCloudHost(view.url)) {
+            if (mainFrameLoadFailed || !isOfficialCloudHost(view.url)) {
                 out.complete(errorJson("webview_page_not_ready", "Current page is not official cloud host"))
                 return@executeOnMain
             }
-            val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.probe!=='function'){" +
+            val js = "(()=>{var h=String(location.href||'');" +
+                "if(h.indexOf('chrome-error://')===0||h.indexOf('https://sr.mihoyo.com/cloud')!==0){" +
+                "return {ok:false,code:'webview_page_not_ready',message:'official page not loaded: '+h};}" +
+                "if(!window.m7cloud||typeof window.m7cloud.probe!=='function'){" +
                 "return {ok:false,code:'webview_bridge_mismatch',message:'window.m7cloud.probe unavailable'};}" +
                 "try{return window.m7cloud.probe()}catch(e){return {ok:false,code:'webview_bridge_mismatch',message:String(e&&e.message?e.message:e)}}})()"
             view.evaluateJavascript(js) { raw ->
@@ -2039,7 +2080,7 @@ class WebCloudHost(
         if (view != null && renderAliveFlag && isOfficialCloudHost(view.url)) {
             val quoted = Json.encode(text)
             view.evaluateJavascript(
-                "(()=>{try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText($quoted).catch(()=>{})}}catch(_){}})()",
+                "(()=>{try{if(window.m7cloud&&typeof window.m7cloud.setClipboard==='function'){window.m7cloud.setClipboard($quoted);}}catch(_){}})()",
                 null,
             )
         }
@@ -2059,7 +2100,7 @@ class WebCloudHost(
             out.complete(Json.encode(linkedMapOf("ok" to true, "connected" to false, "started" to false)))
             return@executeOnMain
         }
-        if (!isOfficialCloudHost(view.url)) {
+        if (mainFrameLoadFailed || !isOfficialCloudHost(view.url)) {
             out.complete(Json.encode(linkedMapOf("ok" to true, "connected" to false, "started" to false)))
             return@executeOnMain
         }
@@ -2165,8 +2206,22 @@ class WebCloudHost(
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 val nextUrl = url.orEmpty()
                 currentUrl = nextUrl
-                if (!isOfficialCloudHost(nextUrl)) {
+                if (isOfficialCloudHost(nextUrl)) {
+                    mainFrameLoadFailed = false
+                } else {
                     bridgeReadyFlag = false
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError,
+            ) {
+                if (request.isForMainFrame) {
+                    mainFrameLoadFailed = true
+                    bridgeReadyFlag = false
+                    recordEvent("main_frame_error", "code=${error.errorCode}")
                 }
             }
 
@@ -2178,7 +2233,8 @@ class WebCloudHost(
                 CookieManager.getInstance().flush()
                 val loadedUrl = url.orEmpty()
                 currentUrl = loadedUrl
-                if (isOfficialCloudHost(loadedUrl)) {
+                if (isOfficialCloudHost(loadedUrl) && !mainFrameLoadFailed) {
+                    view.evaluateJavascript("try{delete window.__m7NavPending;}catch(e){}", null)
                     if (forceGameViewport) {
                         injectGameViewportOnMain(view)
                     }
@@ -2232,6 +2288,7 @@ class WebCloudHost(
         webView = view
         renderAliveFlag = true
         bridgeReadyFlag = false
+        mainFrameLoadFailed = false
         recordEvent(
             "webview_created",
             "mode=$viewportModeValue,msg=$webMessageSupported,ab=$arrayBufferSupported,docStart=$docStartScriptSupported",
@@ -2265,7 +2322,9 @@ class WebCloudHost(
         hostWrapperLayout?.requestLayout()
         CookieManager.getInstance().flush()
         if (loadOfficial) {
+            mainFrameLoadFailed = false
             // 方案 §7.3 硬性要求：切回 game_1080 时显式 loadUrl("/cloud/")，严禁对 /cloud/m/#/ 直接 reload()；登录直达 /cloud/m/。
+            view.evaluateJavascript("try{window.__m7NavPending=true;}catch(e){}", null)
             view.loadUrl(targetUrl)
             currentUrl = targetUrl
         }

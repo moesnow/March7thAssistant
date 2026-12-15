@@ -995,6 +995,14 @@ class AndroidWebCloudController(GameControllerBase):
 
     def startup_entry(self, *, disconnected: bool = False, respect_pause: bool = True) -> bool:
         """统一开局与断线重连入口。"""
+        try:
+            return self._startup_entry_impl(disconnected=disconnected, respect_pause=respect_pause)
+        except WebCloudError as exc:
+            if disconnected and exc.code == "webview_page_not_ready":
+                raise WebCloudError("webview_disconnected", "断线后重连云游戏页面失败", detail=str(exc)) from exc
+            raise
+
+    def _startup_entry_impl(self, *, disconnected: bool = False, respect_pause: bool = True) -> bool:
         self._checkpoint(respect_pause=respect_pause)
         self._check_mobile_data_allowed()
 
@@ -1004,8 +1012,15 @@ class AndroidWebCloudController(GameControllerBase):
         allow_net_reconnect = not disconnected and self._reconnect_attempts < 1
         probe = self._wait_initial_probe(respect_pause=respect_pause, allow_network_reconnect=True)
 
-        # 若断线重连时页面仍停留在断线弹窗或旧串流（如后台黑屏/僵死 Canvas），先重载官方页回到大厅再继续。
+        # 若新一轮开局时复用 WebView 仍残留上一轮的断线/网络错误弹窗，先重载官方页清理残余模态框，不消耗本轮 1/1 重连额度。
         dialogs = probe.get("dialogs") or {}
+        if not disconnected and not self._started and dialogs.get("disconnected"):
+            self.log_info(f"开局检测到上一轮残留断线弹窗（{dialogs.get('disconnected')}），重新加载官方页清理现场")
+            self._reload_official_page_for_reconnect(respect_pause=respect_pause)
+            probe = self._wait_initial_probe(respect_pause=respect_pause, allow_network_reconnect=False)
+            dialogs = probe.get("dialogs") or {}
+
+        # 若断线重连时页面仍停留在断线弹窗或旧串流（如后台黑屏/僵死 Canvas），先重载官方页回到大厅再继续。
         stale_game_session = disconnected and probe.get("entryState") == "game_running"
         if dialogs.get("disconnected") or stale_game_session:
             if disconnected:

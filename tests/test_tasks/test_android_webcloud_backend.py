@@ -1394,3 +1394,55 @@ def test_black_frame_immediately_probes_duplicate_login_and_screen_propagates_we
         scr.perform_operations(["auto.take_screenshot()"])
     assert exc3.value.code == "webview_disconnected"
 
+
+def test_running_disconnect_offline_reload_failure_reports_disconnected(fast_controller):
+    """运行期断网触发 1/1 重连重载官方页，若离线无法加载页面应归因 webview_disconnected。"""
+    host = FakeWebCloudHost()
+    host.probe_responses = [
+        make_probe(entry_state="game_running", logged_in=True, connected=False, disconnected="network"),
+        make_probe(entry_state="game_running", logged_in=True, connected=False, disconnected="network"),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl._page_ready = True
+    ctl._last_interruption_check_time = 0.0
+    host.ensurePageReady = lambda *args, **kwargs: json.dumps(
+        {"ok": False, "code": "webview_page_not_ready", "message": "offline chrome-error"}
+    )
+
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl.check_cloud_game_interruptions(force=True)
+    assert exc_info.value.code == "webview_disconnected"
+
+
+def test_fresh_startup_reloads_when_previous_run_left_disconnect_dialog(fast_controller):
+    """新一轮开局若复用 WebView 残留上一轮断线/网络错误弹窗，应重载官方页清理现场且不消耗本轮重连额度。"""
+    host = FakeWebCloudHost()
+    host.probe_responses = [
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30, disconnected="network"),
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30),
+        make_probe(entry_state="game_running", logged_in=True, frame_ready=True, connected=True, started=True),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    assert ctl.enter_cloud_game() is True
+    assert host.viewport_modes == ["game_1080"]
+    assert ctl._reconnect_attempts == 0
+
+
+def test_frame_failure_offline_reconnect_lobby_timeout_reports_disconnected(fast_controller):
+    """运行期取帧失败后断线重连，若离线卡在大厅超时也应归因 webview_disconnected。"""
+    host = FakeWebCloudHost()
+    host.frame_responses = [
+        FakeFrameResult(ok=False, errorCode="webview_no_frame", errorMessage="no video"),
+    ]
+    host.probe_responses = [
+        make_probe(entry_state="game_running", logged_in=True, connected=False, disconnected="network"),
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30),
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30),
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl._started = True
+    ctl._lobby_leave_timeout_s = 0.01
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl.capture_frame()
+    assert exc_info.value.code == "webview_disconnected"

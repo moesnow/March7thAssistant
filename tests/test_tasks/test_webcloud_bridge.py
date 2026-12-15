@@ -1978,3 +1978,22 @@ def test_capability_check_html_syntax_and_all_probe_branches():
     dc_timeout = _run_capability_probe_scenario({"dcTimeout": True})["posted"]
     assert dc_timeout["dataChannelLoopback"] == "timeout"
     assert dc_timeout["h264Sdp"] is True
+
+
+def test_probe_detects_lobby_network_error_modal_as_disconnected():
+    out = _run_node_scenario(
+        config={
+            "elements": [
+                {"tagName": "DIV", "className": "user-aid wel-card__aid"},
+                {"tagName": "DIV", "className": "wel-card__content--start", "text": "进入游戏"},
+                {
+                    "tagName": "DIV",
+                    "className": "mihoyo-dialog",
+                    "attrs": {"role": "dialog"},
+                    "text": "网络错误 当前网络异常,请稍后重试 好的",
+                },
+            ]
+        },
+        steps=[{"op": "call", "method": "probe"}],
+    )
+    assert out["results"][0]["dialogs"]["disconnected"] == "network"

@@ -426,6 +426,18 @@ class WebCloudHostTest {
         assertTrue(error is IOException)
     }
 
+    @Test
+    fun officialDomHrefGuardRejectsChromeErrorPageAndFailedMainFrame() {
+        assertTrue(isChromeErrorHref("chrome-error://chromewebdata/"))
+        assertTrue(isChromeErrorHref("CHROME-ERROR://chromewebdata/"))
+        assertFalse(isChromeErrorHref("https://sr.mihoyo.com/cloud/#/"))
+
+        assertTrue(isOfficialDomHrefReady("https://sr.mihoyo.com/cloud/#/", mainFrameLoadFailed = false))
+        assertFalse(isOfficialDomHrefReady("https://sr.mihoyo.com/cloud/#/", mainFrameLoadFailed = true))
+        assertFalse(isOfficialDomHrefReady("chrome-error://chromewebdata/", mainFrameLoadFailed = false))
+        assertFalse(isOfficialDomHrefReady("about:blank", mainFrameLoadFailed = false))
+    }
+
     private fun sendRawHttp(port: Int, header: String, body: ByteArray = ByteArray(0)): String {
         Socket("127.0.0.1", port).use { socket ->
             socket.soTimeout = 5_000
