@@ -444,8 +444,13 @@ def test_missing_drag_screenshot_clears_tried_positions_and_superimposes_new_pag
 
 
 def test_stops_immediately_once_four_or_five_star_region_reached(bag):
+    descend_checks = {"n": 0}
+
     def find(path, kind, *args, **kwargs):
         name = path.rsplit("/", 1)[-1]
+        if name == "descend.png":
+            descend_checks["n"] += 1
+            return CONE if descend_checks["n"] == 1 else None
         if kind == "image_with_multiple_targets":
             return [CONE] if name == "one.png" else []
         if name == "four_rarity.png":
@@ -455,7 +460,69 @@ def test_stops_immediately_once_four_or_five_star_region_reached(bag):
     bag.auto.find_element.side_effect = find
 
     assert synthesis.Synthesis.lc3star_superimpose() is True
-    # 稀有度升序扫到 4 星区域后直接停止，不浪费 5 轮无效拖动
+    # 已正向确认稀有度升序后，扫到 4 星区域即直接停止，不浪费 5 轮无效拖动
     bag.scroll.assert_not_called()
     messages = [entry.args[0] for entry in bag.log.info.call_args_list]
-    assert "已进入 4/5 星光锥区域且无更多可叠加的 3 星光锥，结束扫描" in messages
+    assert "已确认稀有度升序并进入 4/5 星光锥区域且无更多可叠加的 3 星光锥，结束扫描" in messages
+
+
+def test_unconfirmed_sort_direction_continues_past_four_star_to_superimpose_three_star(bag):
+    page = {"n": 0, "done": False}
+    frames = [
+        Image.new("RGB", (80, 60), (10, 20, 30)),
+        Image.new("RGB", (80, 60), (200, 210, 220)),
+        Image.new("RGB", (80, 60), (200, 210, 220)),
+    ]
+
+    def scroll(*args, **kwargs):
+        page["n"] += 1
+        return True
+
+    def take_shot(crop=None):
+        if crop == synthesis.Synthesis.LC3_GRID_CROP:
+            idx = min(page["n"], len(frames) - 1)
+            return frames[idx], (0, 0, 80, 60), 1.0
+        if crop == synthesis.Synthesis.LC3_MATERIAL_SLOTS_CROP:
+            # 模拟自动置入后槽位画面变化
+            if not page.get("slot_seen"):
+                page["slot_seen"] = True
+                return Image.new("RGB", (40, 20), (10, 10, 10)), (0, 0, 40, 20), 1.0
+            return Image.new("RGB", (40, 20), (240, 240, 240)), (0, 0, 40, 20), 1.0
+        if crop == synthesis.Synthesis.LC3_DETAIL_TITLE_CROP:
+            return Image.new("RGB", (40, 20), (40, 120, 240)), (0, 0, 40, 20), 1.0
+        return Image.new("RGB", (40, 20), (255, 255, 255)), (0, 0, 40, 20), 1.0
+
+    def find(path, kind, *args, **kwargs):
+        name = path.rsplit("/", 1)[-1]
+        if name == "descend.png":
+            # 首帧未识别到降序图标，排序方向未确认
+            return None
+        if kind == "image_with_multiple_targets":
+            if name != "one.png" or page["done"]:
+                return []
+            return [CONE]
+        if page["n"] == 0:
+            if name == "four_rarity.png":
+                return CONE
+            return None
+        if page["n"] == 1:
+            if name == "three_rarity.png":
+                return CONE
+            if name == "auto_superimpose.png":
+                return AUTO_PLACE
+            if name == "superimpose.png":
+                return APPLY
+            if name == "close.png":
+                page["done"] = True
+                return RECEIPT
+        return None
+
+    bag.scroll.side_effect = scroll
+    bag.auto.take_screenshot.side_effect = take_shot
+    bag.auto.find_element.side_effect = find
+
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    assert page["done"] is True
+    assert page["n"] >= 1
+    messages = [entry.args[0] for entry in bag.log.info.call_args_list]
+    assert "3星光锥叠加完成，继续查找" in messages

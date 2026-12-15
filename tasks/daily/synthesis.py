@@ -345,13 +345,23 @@ class Synthesis:
                     "./assets/images/zh_CN/lc/rarity.png", "稀有度", 0.9
                 ):
                     log.info("升序排序光锥")
+                    rarity_asc_confirmed = False
                     descending = auto.find_element(
                         "./assets/images/share/synthesis/descend.png",
                         "image",
                         0.9,
                     )
-                    if descending and not auto.click_element_with_pos(descending):
-                        raise RuntimeError("无法切换光锥排序顺序")
+                    if descending:
+                        if not auto.click_element_with_pos(descending):
+                            raise RuntimeError("无法切换光锥排序顺序")
+                        time.sleep(0.5)
+                        rarity_asc_confirmed = not bool(
+                            auto.find_element(
+                                "./assets/images/share/synthesis/descend.png",
+                                "image",
+                                0.9,
+                            )
+                        )
                     log.hr("开始叠加3星光锥")
                     not_find_times = 0
                     no_progress_rounds = 0
@@ -406,9 +416,9 @@ class Synthesis:
                             not_find_times = 0
                             continue
 
-                        # 稀有度升序排序下已扫到 4/5 星区域且本屏无更多可叠加 3 星光锥，直接结束避免无效翻页
-                        if seen_higher_rarity:
-                            log.info("已进入 4/5 星光锥区域且无更多可叠加的 3 星光锥，结束扫描")
+                        # 仅在已正向确认稀有度升序时，遇到 4/5 星区域且本屏无更多可叠加 3 星光锥才提前结束
+                        if seen_higher_rarity and rarity_asc_confirmed:
+                            log.info("已确认稀有度升序并进入 4/5 星光锥区域且无更多可叠加的 3 星光锥，结束扫描")
                             return True
 
                         before_drag = Synthesis._capture_lc3_grid()
