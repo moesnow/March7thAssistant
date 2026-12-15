@@ -113,13 +113,33 @@ class CharacterList:
                 break
         raise SelectionError("未能将角色列表滚动到顶部")
 
+    CHARACTER_SKIN_VARIANTS = {
+        "Firefly": ("Firefly", "FireflySpringMissive"),
+        "RuanMei": ("RuanMei", "RuanMeiPlumblossomLetter"),
+        "March7th": ("March7th", "March7thNascentSpring"),
+        "Castorice": ("Castorice", "CastoriceGossamerFlutter"),
+        "Hyacine": ("Hyacine", "HyacineWarmCottonSkies"),
+        "Sparxie": ("Sparxie", "SparxieCandyCoatedWaves"),
+        "Evanescia": ("Evanescia", "EvanesciaLunarBlossoming"),
+        "AeonAha": ("AeonAha", "AeonAhaStarLotto"),
+        "Aventurine": ("Aventurine", "AventurineWaveflair"),
+        "Robin": ("Robin", "RobinSummeretto"),
+    }
+
     @staticmethod
     def _path(name):
         return f"./assets/images/share/character/{name}.png"
 
     def _match(self, name, frame):
         # 本轮所有模板共用同一张列表截图。relative=True 保持与裁剪图同一坐标系。
-        box = self.auto.find_element(self._path(name), "image", 0.7, take_screenshot=False, relative=True)
+        # 兼容已穿戴皮肤的角色头像变体（如风堇/遐蝶/流萤/阮梅等皮肤立绘）。
+        variants = self.CHARACTER_SKIN_VARIANTS.get(name, (name,))
+        box = None
+        for idx, variant in enumerate(variants):
+            threshold = 0.68 if idx > 0 else 0.7
+            box = self.auto.find_element(self._path(variant), "image", threshold, take_screenshot=False, relative=True)
+            if box:
+                break
         if not box:
             return None
         (left, top), (right, bottom) = box

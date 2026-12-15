@@ -473,3 +473,18 @@ def test_challenge_manager_stellar_chase_gates_and_restores(monkeypatch):
     monkeypatch.setattr(challenge_mod.ChallengeManager, "_recover_after_stellar_failure", staticmethod(lambda: False))
     with pytest.raises(RuntimeError, match="guide4 nav timeout"):
         mgr.run("memoryofchaos")
+
+
+def test_character_list_matches_skin_variants():
+    from PIL import Image
+    from tasks.challenge.character_list import CharacterList
+
+    auto = Mock()
+    auto.find_element.side_effect = lambda path, *args, **kwargs: (
+        ((100, 120), (180, 200)) if path.endswith("HyacineWarmCottonSkies.png") else None
+    )
+    clist = CharacterList(auto)
+    frame = Image.new("RGB", (560, 766), (30, 30, 30))
+    pos = clist._match("Hyacine", frame)
+    assert pos is not None
+    assert (pos.x, pos.y) == (140, 160)
