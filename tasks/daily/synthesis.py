@@ -4,7 +4,7 @@ from module.automation import auto
 from module.logger import log
 from module.notification.notification import NotificationLevel
 from tasks.base.base import Base
-from tasks.base.list_drag import changed_ratio, drag_list
+from tasks.base.list_drag import drag_list
 from tasks.base.task_steps import FATAL_GAME_ERRORS
 from tasks.power.policy import normalize
 from utils.screenshot_util import save_error_screenshot
@@ -214,6 +214,7 @@ class Synthesis:
     def _grid_moved(before, after, threshold=0.015):
         if before is None or after is None:
             return True
+        from tasks.base.list_drag import changed_ratio
         return changed_ratio(before, after) >= threshold
 
     @staticmethod
