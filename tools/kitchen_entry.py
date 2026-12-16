@@ -537,7 +537,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 action = '打开活动札记'
         elif view.kind == 'talk-prince':
             sequence += 1
-            _save_sample(image, directory / f'entry-{sequence:02}.jpg')
+            _save_sample(image, directory / f'entry-{sequence:02}.jpg', progress=True)
             log('活动入口：和幻太子对话')
             try:
                 snapshot = _talk_to_prince(snapshot, log, recover=recover_game)
@@ -553,7 +553,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             continue
         elif view.kind == 'find-prince':
             sequence += 1
-            _save_sample(image, directory / f'entry-{sequence:02}.jpg')
+            _save_sample(image, directory / f'entry-{sequence:02}.jpg', progress=True)
             try:
                 snapshot = _approach_prince(snapshot, log, directory)
             except GameUnavailable as error:
@@ -623,7 +623,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                     raise RuntimeError(f'活动入口两次{action}后画面未推进，已保留截图')
                 attempts[action] += 1
                 sequence += 1
-                _save_sample(image, directory / f'entry-{sequence:02}.jpg')
+                _save_sample(image, directory / f'entry-{sequence:02}.jpg', progress=True)
                 log(f'活动入口：{action}')
                 try:
                     if action == '打开活动札记':

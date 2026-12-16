@@ -322,7 +322,7 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
         snapshot = read_after(
             "e", lambda image: _tofu_plate_state(image)[1] == index, f"未确认第 {index} 块油豆腐落盘",
         )
-        _save_sample(snapshot[1][0], directory / f"recipe-tofu-{index}.jpg")
+        _save_sample(snapshot[1][0], directory / f"recipe-tofu-{index}.jpg", progress=True)
     if _send_input("press_key", "space", wait_time=.085) is False:
         raise _PageActionUnconfirmed("豆豆豆教学未能添加白巧片")
     time.sleep(.35)
@@ -339,7 +339,7 @@ def _finish_tofu_intro(snapshot, directory: Path) -> None:
         if other != hwnd:
             raise RuntimeError("游戏窗口已变化，已停止教学操作")
         if not _tofu_intro_order(image) and _tofu_plate_state(image)[1] == 0:
-            _save_sample(image, directory / "recipe-tofu-served.jpg")
+            _save_sample(image, directory / "recipe-tofu-served.jpg", progress=True)
             return
     raise _PageActionUnconfirmed("游戏未确认豆豆豆教学出餐")
 
@@ -356,7 +356,7 @@ def _upgrade_shop(log, directory: Path | None = None, status: dict | None = None
         nonlocal shots
         if directory is not None:
             shots += 1
-            _save_sample(image, directory / f"shop-{shots:02d}-{reason}.jpg")
+            _save_sample(image, directory / f"shop-{shots:02d}-{reason}.jpg", progress=reason == "prices")
 
     def shop_frame():
         snapshot = capture_game()
@@ -932,7 +932,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
             log(f"{error}，重新识别当前页面")
 
         if page.guide_page is not None and action != last_action:
-            _save_sample(image, directory / f"recipe-guide-{page.guide_page}.jpg")
+            _save_sample(image, directory / f"recipe-guide-{page.guide_page}.jpg", progress=True)
         attempts[action] += 1
         stalled_since = None
         uncertain_since = time.monotonic()

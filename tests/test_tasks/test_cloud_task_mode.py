@@ -144,6 +144,35 @@ def test_overview_retry_dispatches_only_requested_full_run_step(runner, monkeypa
     runner.Daily.routine.assert_not_called()
 
 
+@pytest.mark.parametrize("debug", [False, True])
+def test_kitchen_progress_images_require_explicit_sample_dir(runner, monkeypatch, tmp_path, debug):
+    from tools import kitchen, kitchen_entry, kitchen_flow
+
+    monkeypatch.delenv("M7A_KITCHEN_SAMPLE_DIR", raising=False)
+    if debug:
+        monkeypatch.setenv("M7A_KITCHEN_SAMPLE_DIR", str(tmp_path))
+    image = Image.new("RGB", (64, 64), "white")
+
+    def enter(*args, **kwargs):
+        kitchen_entry._save_sample(image, tmp_path / "entry.jpg", progress=True)
+
+    def flow(*args, **kwargs):
+        kitchen_flow._save_sample(image, tmp_path / "step.jpg", progress=True)
+        kitchen._save_sample(image, tmp_path / "failed.jpg")
+        return True
+
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", enter)
+    monkeypatch.setattr(kitchen_flow, "run_flow", flow)
+    runner.cfg.control_backend = "local"
+    runner.cfg.ui_profile = "pc_1080"
+    assert runner.main(action="kitchen") is True
+    assert (tmp_path / "entry.jpg").exists() is debug
+    assert (tmp_path / "step.jpg").exists() is debug
+    assert (tmp_path / "failed.jpg").is_file()
+    kitchen._save_sample(image, tmp_path / "standalone.jpg", progress=True)
+    assert (tmp_path / "standalone.jpg").is_file()
+
+
 @pytest.mark.parametrize("backend", ["local", "cloud"])
 def test_kitchen_cli_uses_the_entry_and_continuous_flow(runner, monkeypatch, backend):
     from tools import kitchen_entry, kitchen_flow
