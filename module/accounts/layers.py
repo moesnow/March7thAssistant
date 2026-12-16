@@ -18,7 +18,16 @@ _EXTRA = {
     Scope.STATE: "weekly_relic_cleanup_timestamp already_used_codes",
     Scope.PLAN: (
         "calyx_golden_preference fuel_ticket_batch_enable daily_tasks "
-        "divergent_team_type currencywars_remembrance_trailblazer_name full_run_order"
+        "divergent_team_type currencywars_remembrance_trailblazer_name full_run_order "
+        "build_target_all_box_enable build_target_all_box_target_level "
+        "build_target_all_box_basic_level build_target_all_box_skill_level "
+        "build_target_all_box_include_bonus_traces build_target_all_box_sync_power_plan "
+        "build_target_all_box_meta_url build_target_all_box_meta_refresh_days "
+        "cultivate_enable cultivate_level_enable cultivate_traces_enable "
+        "cultivate_relic_smart_equip_enable cultivate_relic_enhance_enable "
+        "cultivate_max_characters_per_run cultivate_relic_target_level "
+        "cultivate_relic_min_good_substats cultivate_relic_max_enhances_per_run "
+        "cultivate_relic_discard_on_bad_roll"
     ),
     Scope.SECRET: "telemetry_secret",
     Scope.GLOBAL: (

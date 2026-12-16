@@ -48,6 +48,7 @@ AVAILABLE_TASKS = {
 
 CLI_ONLY_TASKS = {
     "adb_check": "ADB 自检",
+    "cultivate": "角色与遗器自动培养",
 }
 
 TOUCH_ROUTINE_TASKS = frozenset({"main", "routine", "daily", "power", "screen_test", "game"})
@@ -67,6 +68,8 @@ def task_is_supported(task_id, config=None):
                 and (backend == "cloud" or sys.platform == "win32" and backend == "local"))
     if task_id == "kitchen":
         return backend in {"local", "cloud"} and get_ui_profile(config).name != "touch_720"
+    if task_id == "cultivate":
+        return backend in {"local", "cloud"} and get_ui_profile(config).name != "touch_720"
     if task_id == "app_update":
         from utils.desktop_twin import in_desktop_twin
 
@@ -82,7 +85,7 @@ def task_is_supported(task_id, config=None):
         if backend == "cloud":
             return task_id == "mobileui_update"
         return task_id in TOUCH_ROUTINE_TASKS or task_id == "mobileui_update"
-    return task_id in AVAILABLE_TASKS or task_id == "workflow"
+    return task_id in AVAILABLE_TASKS or task_id in CLI_ONLY_TASKS or task_id == "workflow"
 
 
 def supported_tasks(config=None, *, include_cli=False):
