@@ -56,6 +56,7 @@ internal fun ChoiceDialog(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
     searchable: Boolean = choices.size > 8,
+    searchHint: String? = null,
 ) {
     var query by remember { mutableStateOf("") }
     AlertDialog(
@@ -67,7 +68,7 @@ internal fun ChoiceDialog(
                 if (searchable) {
                     OutlinedTextField(
                         query, { query = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        placeholder = { Text(tr(R.string.instance_search)) },
+                        placeholder = { Text(searchHint ?: tr(R.string.instance_search)) },
                         leadingIcon = { Icon(M7Icons.Search, null) },
                         singleLine = true,
                     )

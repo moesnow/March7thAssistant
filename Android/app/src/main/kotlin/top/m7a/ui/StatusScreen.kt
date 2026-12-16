@@ -311,7 +311,7 @@ private fun Timeline(state: TaskState, result: RunNotice?) {
             // 本轮各步骤及状态列在「执行任务」下面。
             if (index == 2 && state.steps.isNotEmpty()) {
                 Column(Modifier.padding(top = 6.dp)) {
-                    for (item in state.steps) StepResultRow(item, running = state.runActive)
+                    StepList(state.steps, running = state.runActive)
                 }
             }
         }

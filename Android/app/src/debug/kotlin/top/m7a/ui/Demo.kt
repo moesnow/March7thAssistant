@@ -44,6 +44,9 @@ import java.time.ZoneId
  * report 取反馈页的上报状态：sending、sent、sent-skipped、done、history，或 failed-network、failed-limit 这样的失败原因。
  * 网页版：demo 取 web- 开头的场景或 webview_ 开头的错误码；其余场景加 --es mode web 也按网页版显示。
  * 网页版运行中的场景加 --es live FULL 一开始就全屏，加 --es live SMALL 看首页缩小后的样子。
+ * 任务页：--es page TASK --es page_arg CURRENCY_WARS 打开某个任务页（逐光捡金可写 CHALLENGE.PURE_FICTION），
+ * --es page TEAM --es page_arg FORGOTTEN_HALL.1 打开队伍编辑；--es home MAIN 指定首页任务；
+ * --ez full true 打开几项周常、月常并带上完成记录，看任务列表、完整运行和结果卡的样子。
  */
 internal fun demoFrom(intent: Intent): Demo? {
     val name = intent.getStringExtra("demo") ?: return null
@@ -51,10 +54,22 @@ internal fun demoFrom(intent: Intent): Demo? {
     val picked = TaskId.entries.firstOrNull { it.name == intent.getStringExtra("task") } ?: TaskId.ROUTINE
     val task = if (web && !picked.isSupportedIn(RunMode.WEBVIEW_CLOUD)) TaskId.ROUTINE else picked
     // 演示用周一，历战余响不会因为开始日期被跳过；兑换码任务带几个示例兑换码。
-    val base = if (task == TaskId.REDEEM) TaskConfig(redemptionCodes = DEMO_CODES, usedCodes = listOf("OLDCODE1")) else TaskConfig()
+    val plain = if (task == TaskId.REDEEM) TaskConfig(redemptionCodes = DEMO_CODES, usedCodes = listOf("OLDCODE1")) else TaskConfig()
+    val full = intent.getBooleanExtra("full", false)
+    val base = if (full) {
+        plain.copy(
+            currencyWarsEnable = true, forgottenHallEnable = true, pureFictionEnable = true,
+            assetManagerEnable = true, assetResinEnable = true, assetEmberSpecialPass = true, echoEnable = true,
+            redemptionCodes = plain.redemptionCodes.ifEmpty { DEMO_CODES.take(2) },
+        )
+    } else plain
     val config = if (web) base.copy(runMode = RunMode.WEBVIEW_CLOUD) else base
+    val stamps = if (full) demoStamps() else emptyMap()
     val planned = plannedSteps(task, config, 1)
-    val ready = TaskState(permission = PermissionState.READY, task = task, config = config, installedClients = setOf(GameClient.CN))
+    val ready = TaskState(
+        permission = PermissionState.READY, task = task, config = config, installedClients = setOf(GameClient.CN),
+        taskTimestamps = stamps, lastDailyDone = stamps["last_run_timestamp"], lastEchoDone = stamps["echo_of_war_timestamp"],
+    )
         .let { if (web) it.copy(webViewCheck = WebViewCheckStatus.READY, webViewProvider = DEMO_WEBVIEW, webViewVersion = DEMO_WEBVIEW_VERSION) else it }
     // 网页版运行中：已在大厅确认登录，云游戏走到进入游戏。
     val webLive = ready.copy(webLogin = WebLoginState.LOGGED_IN, cloudStage = CloudStage.GAME)
@@ -232,6 +247,22 @@ internal fun demoFrom(intent: Intent): Demo? {
         // 演示「要登录」和登录页时当作还没登录过，其余网页版场景当作上次已登录。
         webLoginRemembered = web && name !in setOf("web-login", "web-logging-in", "webview_not_logged_in"),
         live = LiveView.entries.firstOrNull { it.name == intent.getStringExtra("live") },
+        pageArg = intent.getStringExtra("page_arg"),
+        homeTask = TaskId.entries.firstOrNull { it.name == intent.getStringExtra("home") },
+    )
+}
+
+/** 演示用的完成记录：今天做过每日实训，本周拿满货币战争积分、打过混沌回忆和历战余响，虚构叙事是两周前，本月合成过自塑尘脂。 */
+private fun demoStamps(): Map<String, Long> {
+    val now = System.currentTimeMillis()
+    val hour = 3_600_000L
+    return mapOf(
+        "last_run_timestamp" to now - 2 * hour,
+        "currencywars_timestamp" to now - hour,
+        "forgottenhall_timestamp" to now - hour,
+        "purefiction_timestamp" to now - 15 * 24 * hour,
+        "echo_of_war_timestamp" to now - hour,
+        "asset_self_molding_resin_timestamp" to now - hour,
     )
 }
 

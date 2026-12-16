@@ -57,6 +57,7 @@ import top.m7a.ui.Appearance
 import top.m7a.ui.EvernightIntro
 import top.m7a.ui.DeviceInfo
 import top.m7a.ui.GitHubUpdateReleases
+import top.m7a.ui.HOME_TASKS
 import top.m7a.ui.M7ATheme
 import top.m7a.ui.ThemeMode
 import top.m7a.ui.UpdateCheckController
@@ -91,6 +92,8 @@ class MainActivity : ComponentActivity() {
     private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, MODE_PRIVATE) }
     /** 网页版上次确认过已登录。App 重启后网页登录态回到 UNKNOWN，首页据此直接给「开始」。 */
     private var webLoginRemembered by mutableStateOf(false)
+    /** 首页大按钮固定跑的任务。任务页里单独开始的任务不改它。 */
+    private var homeTask by mutableStateOf(TaskId.ROUTINE)
     private var preparingShizukuInstall = false
     private var packingFeedback by mutableStateOf(false)
     private var feedbackWithFrames = true
@@ -117,6 +120,7 @@ class MainActivity : ComponentActivity() {
         webLoginRemembered = uiPrefs.getBoolean(KEY_WEB_LOGIN, false)
         val demo = demoFrom(intent)
         demoMode = demo != null
+        homeTask = if (demo != null) demo.homeTask ?: demo.state.task.takeIf { it in HOME_TASKS } ?: TaskId.ROUTINE else loadHomeTask()
         if (!demoMode) {
             ContextCompat.registerReceiver(
                 this,
@@ -168,7 +172,7 @@ class MainActivity : ComponentActivity() {
             val reportHistory by reporter.history.collectAsStateWithLifecycle()
             val device = remember(
                 notificationsAllowed, ignoringBatteryOptimizations, powerSaveMode, colorCorrectionActive, hasOplusGameAssistant,
-                webLoginRemembered,
+                webLoginRemembered, homeTask,
             ) {
                 DeviceInfo(
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
@@ -184,6 +188,7 @@ class MainActivity : ComponentActivity() {
                     colorCorrectionActive = if (demo != null) null else colorCorrectionActive,
                     hasOplusGameAssistant = if (demo != null) demo.oplus == true else hasOplusGameAssistant,
                     webLoginRemembered = if (demo != null) demo.webLoginRemembered else webLoginRemembered,
+                    homeTask = homeTask,
                 )
             }
             val evernight = appearance.evernightActive
@@ -205,7 +210,7 @@ class MainActivity : ComponentActivity() {
                                 displayScalePrompt = demoDisplayScalePrompt,
                             ),
                             demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
-                            initialTab = demo.tab, initialPage = demo.page, initialLive = demo.live,
+                            initialTab = demo.tab, initialPage = demo.page, initialPageArg = demo.pageArg, initialLive = demo.live,
                             updater = preview, telemetryEnabled = telemetryEnabled,
                             lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = demo.report ?: ReportState.Idle, reportHistory = demo.reportHistory,
@@ -353,10 +358,27 @@ class MainActivity : ComponentActivity() {
         openWebLogin = { if (!demoMode) controller.openWebLogin() },
         closeWebLogin = { if (!demoMode) controller.closeWebLogin() },
         resumeTask = { if (!demoMode) controller.resumeTask() },
+        // 先选中再开始；选不上（运行中或这种运行方式没有这个任务）就什么都不做，免得开始了别的任务。
+        startTask = { task -> if (!demoMode && controller.selectTask(task)) start() },
+        setHomeTask = ::saveHomeTask,
         setWebStreamDimmed = { if (!demoMode) controller.setWebStreamDimmed(it) },
         attachWebView = { if (!demoMode) controller.attachWebView(this, it) },
         detachWebView = { if (!demoMode) controller.detachWebView(it) },
     )
+
+    /** 读首页任务。第一次用到时沿用原来选中的任务（能放在首页的那几项），以后就不再跟着任务页里开始的任务变。 */
+    private fun loadHomeTask(): TaskId {
+        val saved = uiPrefs.getString(KEY_HOME_TASK, null)?.let { name -> TaskId.entries.firstOrNull { it.name == name } }
+        if (saved != null) return saved
+        val migrated = controller.state.value.task.takeIf { it in HOME_TASKS } ?: TaskId.ROUTINE
+        uiPrefs.edit().putString(KEY_HOME_TASK, migrated.name).apply()
+        return migrated
+    }
+
+    private fun saveHomeTask(task: TaskId) {
+        homeTask = task
+        if (!demoMode) uiPrefs.edit().putString(KEY_HOME_TASK, task.name).apply()
+    }
 
     private fun rememberWebLogin(value: Boolean) {
         if (value == webLoginRemembered) return
@@ -544,6 +566,7 @@ class MainActivity : ComponentActivity() {
         // 与 AppearanceViewModel 共用界面自己的偏好文件。
         private const val UI_PREFS = "ui"
         private const val KEY_WEB_LOGIN = "web_login_remembered"
+        private const val KEY_HOME_TASK = "home_task"
         private const val PROJECT_PAGE = "https://github.com/moesnow/March7thAssistant"
         private var askedForNotifications = false
     }

@@ -28,11 +28,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +81,7 @@ import top.m7a.TaskId
 import top.m7a.TaskPhase
 import top.m7a.TaskState
 import top.m7a.idle
+import top.m7a.isSupportedIn
 import top.m7a.parseGameExitDetails
 import top.m7a.plannedSteps
 import top.m7a.progress
@@ -330,7 +336,11 @@ internal fun HomeScreen(
         state.busy || stepFailure || (web == WebSetup.VERSION_LOW && state.noticeCode == "webview_version_low")
     }
     val showResult = finished && state.steps.isNotEmpty() && (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
-    val idle = plannedSteps(state.task, state.config, LocalDate.now().dayOfWeek.value).idle
+    // 首页大按钮只跑首页任务；从任务页单独开始的任务不改它。
+    val homeTask = homeTaskFor(device.homeTask, state.config.runMode)
+    var pickingHomeTask by rememberSaveable { mutableStateOf(false) }
+    val idle = plannedSteps(homeTask, state.config, LocalDate.now().dayOfWeek.value).idle
+    val openHomeTask = { navigator.openRoute(Route(SubPage.TASK, taskPageArg(homeTask.page))) }
     // 登录网络重试时游戏窗口可以不变，计时器也要随具体提示的出现和撤下重新判断。
     val gameNotice = state.gameNoticeText
     var slowStartup by remember(state.waitingForGameSince, state.phase, gameNotice, state.cloudStage) {
@@ -489,12 +499,12 @@ internal fun HomeScreen(
                 }
                 Tile(
                     Modifier.weight(1f).fillMaxHeight(),
-                    icon = state.task.icon,
+                    icon = homeTask.icon,
                     tone = Tone.ACTIVE,
                     label = tr(R.string.home_task),
-                    value = tr(state.task.title),
-                    status = tr(if (state.busy) R.string.home_task_locked else R.string.home_task_change),
-                    onClick = { navigator.openTab(Tab.TASKS) },
+                    value = tr(homeTask.title),
+                    status = tr(R.string.home_task_change),
+                    onClick = { pickingHomeTask = true },
                 )
             }
             PanelCard(padding = PaddingValues(0.dp)) {
@@ -576,23 +586,92 @@ internal fun HomeScreen(
                     tr(R.string.home_web_login_action), { navigator.open(SubPage.WEB_LOGIN) }, icon = M7Icons.Login,
                 )
                 web != null && idle -> BigActionButton(
-                    tr(R.string.go_enable), { navigator.openTab(Tab.TASKS) }, icon = M7Icons.Tasks, style = ActionStyle.PLAIN,
+                    tr(R.string.go_enable), openHomeTask, icon = M7Icons.Tasks, style = ActionStyle.PLAIN,
                 )
-                web != null -> BigActionButton(tr(R.string.start_task, tr(state.task.title)), actions.start, icon = M7Icons.Play)
+                web != null -> BigActionButton(
+                    tr(R.string.start_task, tr(homeTask.title)), { actions.startTask(homeTask) }, icon = M7Icons.Play,
+                )
                 state.permission == PermissionState.CHECKING -> BigActionButton(
-                    tr(R.string.start_task, tr(state.task.title)), actions.start, icon = M7Icons.Play,
+                    tr(R.string.start_task, tr(homeTask.title)), {}, icon = M7Icons.Play,
                     enabled = false, loading = true,
                 )
                 state.permission != PermissionState.READY -> BigActionButton(
                     tr(R.string.go_authorize), { navigator.open(SubPage.GUIDE) }, icon = M7Icons.Shield, style = ActionStyle.PLAIN,
                 )
                 idle -> BigActionButton(
-                    tr(R.string.go_enable), { navigator.openTab(Tab.TASKS) }, icon = M7Icons.Tasks, style = ActionStyle.PLAIN,
+                    tr(R.string.go_enable), openHomeTask, icon = M7Icons.Tasks, style = ActionStyle.PLAIN,
                 )
-                else -> BigActionButton(tr(R.string.start_task, tr(state.task.title)), actions.start, icon = M7Icons.Play)
+                else -> BigActionButton(
+                    tr(R.string.start_task, tr(homeTask.title)), { actions.startTask(homeTask) }, icon = M7Icons.Play,
+                )
             }
         }
     }
+    if (pickingHomeTask) {
+        HomeTaskDialog(
+            homeTask, state.config.runMode,
+            onSelect = {
+                actions.setHomeTask(it)
+                pickingHomeTask = false
+            },
+            onOpenSettings = {
+                pickingHomeTask = false
+                openHomeTask()
+            },
+            onDismiss = { pickingHomeTask = false },
+        )
+    }
+}
+
+/** 选首页任务：首页大按钮每次跑的那一项。周常和专项在任务页里单独开始。 */
+@Composable
+private fun HomeTaskDialog(
+    current: TaskId,
+    mode: RunMode,
+    onSelect: (TaskId) -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr(R.string.cancel)) } },
+        dismissButton = { TextButton(onClick = onOpenSettings) { Text(tr(R.string.home_task_settings)) } },
+        title = { Text(tr(R.string.home_task_dialog_title)) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                Text(
+                    tr(R.string.home_task_dialog_body), Modifier.padding(bottom = 8.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for (task in HOME_TASKS.filter { it.isSupportedIn(mode) }) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .selectable(selected = task == current, role = Role.RadioButton) { onSelect(task) }
+                            .heightIn(min = 56.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(task == current, null, Modifier.padding(end = 16.dp))
+                        Column(Modifier.padding(vertical = 8.dp)) {
+                            Text(tr(task.title), style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                tr(homeTaskDetail(task)), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+private fun homeTaskDetail(task: TaskId): Int = when (task) {
+    TaskId.MAIN -> R.string.home_task_main_detail
+    TaskId.DAILY -> R.string.home_task_daily_detail
+    TaskId.POWER -> R.string.home_task_power_detail
+    else -> R.string.home_task_routine_detail
 }
 
 private val TaskPhase.stopLabel: Int
@@ -787,9 +866,7 @@ private fun ResultCard(task: String, steps: List<StepResult>, navigator: Navigat
     PanelCard(padding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)) {
         Text(tr(R.string.result_title, task), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
-        for (step in steps.sortedBy { it.status == StepStatus.DISABLED }) {
-            StepResultRow(step)
-        }
+        StepList(steps)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (reportable) TextButton({ navigator.open(SubPage.FEEDBACK) }) { Text(tr(R.string.report_problem)) }
             TextButton({ navigator.openTab(Tab.LOGS) }) { Text(tr(R.string.view_logs)) }

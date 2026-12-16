@@ -57,16 +57,9 @@ internal val TaskId.title: Int
         TaskId.UNKNOWABLE -> R.string.task_unknowable
     }
 
+/** 和任务所在的任务页用同一个图标。 */
 internal val TaskId.icon: ImageVector
-    get() = when (this) {
-        TaskId.MAIN, TaskId.ROUTINE -> M7Icons.Routine
-        TaskId.DAILY -> M7Icons.Daily
-        TaskId.POWER -> M7Icons.Bolt
-        TaskId.REDEEM -> M7Icons.Ticket
-        TaskId.CURRENCY_WARS, TaskId.CURRENCY_WARS_LOOP -> M7Icons.Gift
-        TaskId.DIVERGENT, TaskId.DIVERGENT_LOOP, TaskId.UNKNOWABLE -> M7Icons.Game
-        TaskId.FORGOTTEN_HALL, TaskId.PURE_FICTION, TaskId.APOCALYPTIC -> M7Icons.Bolt
-    }
+    get() = page.icon
 
 internal val StepId.title: Int
     get() = when (this) {
