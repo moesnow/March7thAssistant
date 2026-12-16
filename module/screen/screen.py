@@ -18,7 +18,9 @@ from typing import Optional
 from module.automation import auto
 from module.automation.automation import _STALE_CLICK_SCREENSHOT_AGE, screenshot_retry_timeout
 from module.automation.input_base import input_deadline, limit_input_deadline, observe_input_dispatch
-from module.game.adb_cloud import raise_if_cloud_floating_ball
+from module.game.adb_cloud import (
+    dismiss_exit_confirm_on_screen, handle_unknown_cloud_screen, raise_if_cloud_floating_ball,
+)
 from module.game.adb_transport import AdbError
 from module.automation.background_input import GameWindowLost, InputInterrupted
 from module.config import cfg
@@ -324,7 +326,12 @@ class Screen(metaclass=SingletonMeta):
                 if not autotry:
                     break
                 if touch and i == 1:
-                    raise_if_cloud_floating_ball(cfg, auto, logger=self.logger)
+                    # 退出确认弹窗盖住界面时同样识别不出任何页面：整屏只识别一次，
+                    # 先试着点「继续游戏」，能取消就当这一轮白跑接着重新识别；
+                    # 没这个弹窗再按悬浮球面板那条路判。
+                    if handle_unknown_cloud_screen(cfg, auto, logger=self.logger):
+                        self._reset_screen_state()
+                        continue
                 if i + 1 < max_retries:
                     delay = 0.5
                     if (deadline := input_deadline.get()) is not None:
@@ -735,6 +742,12 @@ class Screen(metaclass=SingletonMeta):
                 time.sleep(self.wait_screen_change_time)
                 break
             check_deadline()
+            if attempt in (2, 8):
+                # 退出确认弹窗会把整块画面盖住，任何界面都识别不出来。按几秒一帧的节奏试着
+                # 点掉它，不占别的重试额度；万一真是别的弹窗就照原样继续等。
+                if dismiss_exit_confirm_on_screen(cfg, auto, logger=self.logger):
+                    check_deadline()
+                    continue
             if can_resend and attempt < 19 and (operations_succeeded is False or attempt >= 5):
                 # 复用刚检测目标时取得的新帧；未知界面或转场期间不能重发旧坐标。
                 on_origin = self.check_screen(current_screen, take_screenshot=False)
