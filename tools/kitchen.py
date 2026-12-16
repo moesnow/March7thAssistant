@@ -9,6 +9,8 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -778,7 +780,22 @@ def enter_first_shift() -> None:
     raise RuntimeError("未确认 1-2 关卡的经营目标页，已停止输入")
 
 
-def _save_sample(image: Image.Image, file: Path) -> None:
+# 源码采样工具默认保存完整过程，助手入口仅在指定采样目录时开启。
+_progress_samples = ContextVar("kitchen_progress_samples", default=True)
+
+
+@contextmanager
+def kitchen_samples(*, progress: bool):
+    token = _progress_samples.set(progress)
+    try:
+        yield
+    finally:
+        _progress_samples.reset(token)
+
+
+def _save_sample(image: Image.Image, file: Path, *, progress: bool = False) -> None:
+    if progress and not _progress_samples.get():
+        return
     from PIL import ImageDraw
 
     redacted = image.copy()
@@ -959,12 +976,12 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
                 continue
         else:
             if final_shift_cleared and _is_kitchen_epilogue(image):
-                _save_sample(image, directory / "after-story.jpg")
+                _save_sample(image, directory / "after-story.jpg", progress=True)
                 return True
             page = _current_page(image)
             kitchen_page = page.name != "未识别画面" and page.action != "story"
             if kitchen_page or "友人来访" in _read_label(image, (.556, .445, .729, .527)):
-                _save_sample(image, directory / "after-story.jpg")
+                _save_sample(image, directory / "after-story.jpg", progress=True)
                 return False
             if time.monotonic() - last_dialog > STORY_TRANSITION_SECONDS:
                 _save_sample(image, directory / "unknown-after-story.jpg")
@@ -1484,7 +1501,8 @@ def run_shift(
     def record(step, image, detail=""):
         nonlocal sequence
         sequence += 1
-        _save_sample(image, directory / f"{sequence:03d}-{step}.jpg")
+        diagnostic = step in {"failed", "unconfirmed-result", "service-interrupted", "exit-prompt"}
+        _save_sample(image, directory / f"{sequence:03d}-{step}.jpg", progress=not diagnostic)
         log_progress(step, detail)
 
     latest_snapshot = None

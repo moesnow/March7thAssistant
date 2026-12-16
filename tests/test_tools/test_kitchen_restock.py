@@ -83,7 +83,7 @@ class KitchenRestockTests(unittest.TestCase):
             self.events.append(('up', key))
             self.held.discard(key)
 
-        def record(_, path):
+        def record(_, path, *, progress=False):
             # 只有等补货结果的用例在第一次记录时结束；其余用例跑到营业时限。
             if expect is RefillRecorded and ('-stock' in path.name or '-retry-restock' in path.name):
                 raise RefillRecorded(path.name)
