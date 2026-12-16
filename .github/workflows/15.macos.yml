@@ -15,6 +15,7 @@ on:
       - 'tools/macos/**'
       - 'tools/pyi_rth_openssl_env.py'
       - 'tools/i18n/**'
+      - 'assets/cloud/**'
       - 'assets/config/**'
       - 'assets/locales/**'
       - 'assets/logo/**'

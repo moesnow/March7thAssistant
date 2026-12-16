@@ -47,6 +47,8 @@ from tools.macos.build_macos import (  # noqa: E402
     MIN_MACOS_VERSION,
     REQUIRED_LOCALES,
     SELENIUM_MACOS_MANAGER_REL,
+    WEBKIT_BRIDGE_REL,
+    WEBKIT_HOST_EXECUTABLE_NAME,
     compare_versions_le,
     is_macho_file,
     parse_bundle_versions,
@@ -267,17 +269,22 @@ def verify_static(
     frameworks_dir = contents / "Frameworks"
     resources_dir = contents / "Resources"
 
-    # 2.1 双入口与 Contents/MacOS 洁净性
+    # 2.1 三入口与 Contents/MacOS 洁净性（GUI + CLI + macOS 内置 WebKit 宿主）
     gui_exe = macos_dir / APP_NAME
     cli_exe = macos_dir / CLI_EXECUTABLE_NAME
-    for exe in (gui_exe, cli_exe):
+    webkit_host_exe = macos_dir / WEBKIT_HOST_EXECUTABLE_NAME
+    for exe in (gui_exe, cli_exe, webkit_host_exe):
         if not exe.is_file() or not os.access(exe, os.X_OK):
             raise RuntimeError(f"缺少可执行入口：{exe}")
         archs = _run_checked(["/usr/bin/lipo", "-archs", str(exe)]).stdout.strip().split()
         if archs != ["arm64"]:
             raise RuntimeError(f"入口二进制必须为纯 arm64，实际 {exe.name}: {archs}")
 
-    extra_macos_entries = [p.name for p in macos_dir.iterdir() if p.name not in {APP_NAME, CLI_EXECUTABLE_NAME}]
+    extra_macos_entries = [
+        p.name
+        for p in macos_dir.iterdir()
+        if p.name not in {APP_NAME, CLI_EXECUTABLE_NAME, WEBKIT_HOST_EXECUTABLE_NAME}
+    ]
     if extra_macos_entries:
         raise RuntimeError(f"Contents/MacOS 包含预期之外的文件：{extra_macos_entries}")
 
@@ -370,6 +377,7 @@ def verify_static(
         resources_dir / "assets" / "logo" / "March7th.ico",
         resources_dir / "assets" / "logo" / "evernight" / "icon.ico",
         resources_dir / "assets" / "screenshot" / "March7th.png",
+        resources_dir / WEBKIT_BRIDGE_REL,
         resources_dir / "assets" / "agent" / "skills" / "march7th-assistant" / "SKILL.md",
     ]
     for lang in REQUIRED_LOCALES:
@@ -523,6 +531,15 @@ def verify_dynamic_cli(app_path: Path, expected_raw_version: str, temp_home: Pat
         raise RuntimeError(f"m7a --list --json 缺少核心任务：{sorted(task_ids)}")
     if "app_update" not in task_ids:
         raise RuntimeError(f"macOS 打包版 m7a --list --json 应包含 app_update：{sorted(task_ids)}")
+
+    # 3.4 macOS 内置 WebKit 云游戏宿主离线自检
+    webkit_host = app_path / "Contents" / "MacOS" / WEBKIT_HOST_EXECUTABLE_NAME
+    host_ver = _run_checked([str(webkit_host), "--version"], cwd="/", env=env).stdout.strip()
+    if not host_ver.startswith(WEBKIT_HOST_EXECUTABLE_NAME):
+        raise RuntimeError(f"{WEBKIT_HOST_EXECUTABLE_NAME} --version 输出异常：{host_ver!r}")
+    self_check = json.loads(_run_checked([str(webkit_host), "--self-check"], cwd="/", env=env).stdout)
+    if self_check.get("ok") is not True or self_check.get("arch") != "arm64" or self_check.get("webkitAvailable") is not True:
+        raise RuntimeError(f"{WEBKIT_HOST_EXECUTABLE_NAME} --self-check 输出异常：{self_check!r}")
 
 
 # ---------- 4. 只读 .app 与离线 RapidOCR（OpenVINO + ONNX Runtime）验收 ----------

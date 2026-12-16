@@ -36,7 +36,10 @@ from tools.macos.build_macos import (  # noqa: E402
 OPENSSL_RUNTIME_HOOKS = [os.path.join(REPO_ROOT, "tools", "pyi_rth_openssl_env.py")]
 
 COMMON_HIDDEN_IMPORTS = [
-    # Selenium 浏览器驱动（云游戏）
+    # Selenium 浏览器驱动与 macOS 系统内置 WebKit 云游戏适配器
+    "module.game.cloud_errors",
+    "module.game.cloud_webkit",
+    "module.automation.webkit_input",
     "selenium.webdriver.chrome.webdriver",
     "selenium.webdriver.chrome.service",
     "selenium.webdriver.chrome.options",

@@ -39,6 +39,9 @@ APP_NAME = "March7th Assistant"
 APP_ZH_DISPLAY_NAME = "三月七小助手"
 APP_BUNDLE_NAME = "March7th Assistant.app"
 CLI_EXECUTABLE_NAME = "m7a"
+WEBKIT_HOST_EXECUTABLE_NAME = "m7a-webview-host"
+WEBKIT_HOST_SOURCE = Path(__file__).resolve().parent / "webview_host" / "main.swift"
+WEBKIT_BRIDGE_REL = "assets/cloud/webkit_bridge.js"
 BUNDLE_IDENTIFIER = "top.m7a.March7thAssistant"
 BUNDLE_DEVELOPMENT_REGION = "en"
 # 仅简体/繁体中文在 macOS 系统中显示中文应用名，其余系统语言统一回退至英文。
@@ -1248,6 +1251,54 @@ def ensure_prerequisites(
             )
 
 
+# ---------- 编译 macOS 系统内置 WebKit 云游戏宿主 ----------
+
+def compile_webkit_host(
+    output_path: Path,
+    *,
+    source_path: Path = WEBKIT_HOST_SOURCE,
+    min_macos_version: str = MIN_MACOS_VERSION,
+) -> Path:
+    """编译纯系统框架 Swift 辅助进程 m7a-webview-host（纯 arm64，minos <= 15.0）。"""
+    if not source_path.is_file():
+        raise FileNotFoundError(f"缺少 macOS WebKit 宿主源码：{source_path}")
+    swiftc = Path("/usr/bin/swiftc")
+    if not swiftc.is_file() or not os.access(swiftc, os.X_OK):
+        raise RuntimeError("未找到 /usr/bin/swiftc，请安装 Xcode Command Line Tools 后再构建 macOS 安装包")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    run_cmd(
+        [
+            str(swiftc),
+            "-O",
+            "-target",
+            f"arm64-apple-macos{min_macos_version}",
+            "-framework",
+            "AppKit",
+            "-framework",
+            "WebKit",
+            "-framework",
+            "Foundation",
+            "-framework",
+            "Security",
+            str(source_path),
+            "-o",
+            str(output_path),
+        ]
+    )
+    output_path.chmod(0o755)
+
+    archs = run_cmd(["/usr/bin/lipo", "-archs", str(output_path)], capture=True).stdout.strip().split()
+    if archs != ["arm64"]:
+        raise RuntimeError(f"{output_path.name} 架构异常，期望纯 arm64，实际：{archs}")
+    minos = query_macho_minos(output_path)
+    if minos is not None and not compare_versions_le(minos, MAX_ALLOWED_MINOS):
+        raise RuntimeError(
+            f"{output_path.name} minos={'.'.join(str(x) for x in minos)} 超过 {MIN_MACOS_VERSION}"
+        )
+    return output_path
+
+
 # ---------- 包内原生二进制收尾：selenium-manager 瘦身 & OpenVINO hwloc rpath 修复 ----------
 
 def fixup_bundle_binaries(app_path: Path) -> None:
@@ -1493,10 +1544,12 @@ def build_macos(args: argparse.Namespace) -> int:
         clean=not args.no_clean,
     )
 
-    print("[5/7] 复制并裁剪只读资源到 Contents/Resources/ 并修复原生二进制...")
+    print("[5/7] 复制并裁剪只读资源、编译内置 WebKit 宿主并修复原生二进制...")
     stats = stage_bundle_resources(app_path, REPO_ROOT, adb_jar_path=adb_jar)
+    webkit_host_path = compile_webkit_host(app_path / "Contents" / "MacOS" / WEBKIT_HOST_EXECUTABLE_NAME)
     fixup_bundle_binaries(app_path)
     print(f"      资源已放置：复制 {stats['copied']} 项，排除 {stats['skipped']} 项")
+    print(f"      内置 WebKit 宿主：{webkit_host_path.name} ({webkit_host_path.stat().st_size / 1024:.0f} KiB)")
 
     print("[6/7] 自底向上执行 Ad-hoc 代码签名并校验...")
     sign_app_bundle(app_path)
