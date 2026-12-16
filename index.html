@@ -1192,9 +1192,9 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
     select(androidTab);
     document.querySelector('.on-phone').hidden = true;
   }
-  // 用 Mac 打开时默认显示 macOS 版。iPad 上的 Safari 也自称 Macintosh，用触点数排除
+  // 用 Mac 打开时默认显示 macOS 版。iPad 上的 Safari 也自称 Macintosh，用触点数排除；同时显式排除含 like Mac OS X 的 iOS UA
   var macTab = document.getElementById('t-mac');
-  if (macTab && /Macintosh|Mac OS X/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1)) select(macTab);
+  if (macTab && /Macintosh|Mac OS X/.test(navigator.userAgent) && !/iPhone|iPad|iPod/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1)) select(macTab);
   document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('[data-tab]');
     if (a) select(document.getElementById(a.getAttribute('data-tab')));
