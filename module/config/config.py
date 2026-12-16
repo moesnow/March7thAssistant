@@ -156,8 +156,10 @@ _DESKTOP_TWIN_OVERRIDES = {
 def default_config_overrides(platform_name=None, machine=None):
     """按运行平台返回默认配置覆写（不修改跨平台模板文件，老配置显式值仍优先）。"""
     plat = sys.platform if platform_name is None else platform_name
+    if plat != "darwin":
+        return {}
     arch = (platform.machine() if machine is None else machine).lower()
-    if plat == "darwin" and arch in ("arm64", "aarch64"):
+    if arch in ("arm64", "aarch64"):
         return {
             "browser_type": "webkit",
             "cloud_game_fullscreen_enable": False,
