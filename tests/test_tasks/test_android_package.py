@@ -49,6 +49,15 @@ def packaged_project(tmp_path):
         target = workspace / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+
+    ocr_models_dir = ROOT / "Android/app/src/main/ocr-models"
+    if ocr_models_dir.is_dir():
+        target_ocr_dir = workspace / "assets/model/ocr"
+        target_ocr_dir.mkdir(parents=True, exist_ok=True)
+        for pattern in ("*.ncnn.param", "*.ncnn.bin"):
+            for source in ocr_models_dir.glob(pattern):
+                if source.is_file():
+                    shutil.copy2(source, target_ocr_dir / source.name)
     return workspace
 
 
@@ -329,10 +338,18 @@ class FakeWebCloudController:
         from utils.screenshot_util import save_error_screenshot
         assert save_error_screenshot(None) is None
 
-        # 验证 OpenCV SIFT（货币战争局内动态攻略）可用且 ONNX 模型已随包打包。
+        # 验证 OpenCV SIFT（货币战争局内动态攻略）可用且 ONNX/NCNN 模型已随包打包。
         assert cv2.SIFT_create() is not None
         assert (workspace / "assets/model/divergent.onnx").is_file()
         assert (workspace / "assets/model/skip.onnx").is_file()
+        for rel in (
+            "assets/model/ocr/ch_PP-OCRv4_det_infer.ncnn.param",
+            "assets/model/ocr/ch_PP-OCRv4_det_infer.ncnn.bin",
+            "assets/model/ocr/ch_PP-OCRv4_rec_infer.ncnn.param",
+            "assets/model/ocr/ch_PP-OCRv4_rec_infer.ncnn.bin",
+        ):
+            assert (workspace / rel).is_file(), f"缺少 NCNN OCR 模型：{rel}"
+        importlib.import_module("module.ocr.ncnn_engine")
 
         # 验证 screens.json、initial_local_storage.json 和全部 screens.json 引用图均存在。
         screens_raw = (workspace / "assets/config/screens.json").read_text(encoding="utf-8")
@@ -519,6 +536,11 @@ def test_packaged_project_excludes_desktop_only_modules(packaged_project):
     assert (packaged_project / "assets/config/initial_local_storage.json").is_file()
     assert (packaged_project / "assets/model/divergent.onnx").is_file()
     assert (packaged_project / "assets/model/skip.onnx").is_file()
+    assert (packaged_project / "assets/model/ocr/ch_PP-OCRv4_det_infer.ncnn.param").is_file()
+    assert (packaged_project / "assets/model/ocr/ch_PP-OCRv4_det_infer.ncnn.bin").is_file()
+    assert (packaged_project / "assets/model/ocr/ch_PP-OCRv4_rec_infer.ncnn.param").is_file()
+    assert (packaged_project / "assets/model/ocr/ch_PP-OCRv4_rec_infer.ncnn.bin").is_file()
+    assert (packaged_project / "module/ocr/ncnn_engine.py").is_file()
     for excluded in (
         "module/game/cloud.py",
         "tasks/weekly/universe.py",

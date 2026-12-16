@@ -18,6 +18,14 @@ _MODELS = {
     "Rec": ("ch_PP-OCRv4_rec_infer.onnx", "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b"),
     "Cls": ("ch_ppocr_mobile_v2.0_cls_infer.onnx", "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"),
 }
+_NCNN_MODELS = {
+    "det_param": ("ch_PP-OCRv4_det_infer.ncnn.param", "4e07173813c87069d0cbd839c5d00bcc232611f40cc0b05e9baf4773ef5993d9"),
+    "det_bin": ("ch_PP-OCRv4_det_infer.ncnn.bin", "cbacb103f93ba123115b0d8891b93146f6773cc58f457c0fa1c22c0a2264ec3a"),
+    "rec_param": ("ch_PP-OCRv4_rec_infer.ncnn.param", "3b80ee05b2bb85fd85a848b33b9645795e72019993cd22113df3ee2fc3f1ffd0"),
+    "rec_bin": ("ch_PP-OCRv4_rec_infer.ncnn.bin", "f91ebdcf4d6b58c58a87704160e59d07ae56bc2d5021eae09d095c5a20bf7525"),
+}
+_PPOCR_DICT = ("ppocr_keys_v1.txt", "28b2362ad4ab2dc38769aa72feb535e3a9ddb3fd2a7585a05920e6393b1dc7f7")
+_NCNN_MODEL_FINGERPRINT = "-".join(digest[:8] for _, digest in _NCNN_MODELS.values())
 
 # 前三项与 main.py 的 touch_actions 一致，兑换码与 main.py 的 redemption 子任务一致。
 # tests/test_tasks/test_android_entry.py 会对照。
@@ -172,23 +180,96 @@ def build_settings(payload, run_mode=RUN_MODE_ADB):
     return {**values, **fixed}
 
 
+def _verify_sha256(path, expected, label):
+    if not path.is_file():
+        raise FileNotFoundError(f"缺少 {label}：{path}")
+    with path.open("rb") as handle:
+        if file_digest(handle, "sha256").hexdigest() != expected:
+            raise ValueError(f"{label}校验失败：{path.name}")
+
+
+@lru_cache(maxsize=1)
+def _android_ocr_threads():
+    from module.ocr.ncnn_engine import resolve_android_ocr_threads
+
+    return resolve_android_ocr_threads()
+
+
 @lru_cache(maxsize=1)
 def _ocr_parameters():
     import rapidocr
 
+    threads, _ = _android_ocr_threads()
     model_dir = Path(rapidocr.__file__).parent / "models"
     params = {
         "Global.model_root_dir": str(model_dir),
-        "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+        "EngineConfig.onnxruntime.intra_op_num_threads": threads,
         "EngineConfig.onnxruntime.inter_op_num_threads": 1,
     }
     for task, (name, expected) in _MODELS.items():
         path = model_dir / name
-        with path.open("rb") as model:
-            if file_digest(model, "sha256").hexdigest() != expected:
-                raise ValueError(f"OCR 模型校验失败：{name}")
+        _verify_sha256(path, expected, "OCR 模型")
         params[f"{task}.model_path"] = str(path)
     return params
+
+
+@lru_cache(maxsize=2)
+def _ncnn_ocr_parameters(workdir_str):
+    """校验 APK 打包的 NCNN 模型与字典，返回 NCNN 配置；缺失或损坏时抛出异常由上层回退 ORT。"""
+    import platform
+    import rapidocr
+
+    workdir = Path(workdir_str)
+    ncnn_dir = workdir / "assets" / "model" / "ocr"
+    paths = {}
+    for key, (name, expected) in _NCNN_MODELS.items():
+        path = ncnn_dir / name
+        _verify_sha256(path, expected, "NCNN OCR 模型")
+        paths[key] = str(path)
+
+    dict_name, dict_expected = _PPOCR_DICT
+    dict_path = Path(rapidocr.__file__).parent / "models" / dict_name
+    _verify_sha256(dict_path, dict_expected, "OCR 字典")
+
+    version_file = workdir / "assets" / "config" / "version.txt"
+    app_version = version_file.read_text(encoding="utf-8").strip() if version_file.is_file() else "unknown"
+    threads, thread_detail = _android_ocr_threads()
+    probe_key = f"{app_version}:{platform.machine()}:{_NCNN_MODEL_FINGERPRINT}"
+    return {
+        **paths,
+        "rec_keys_path": str(dict_path),
+        "num_threads": threads,
+        "thread_detail": thread_detail,
+        "probe_path": str(workdir / "ncnn_ocr_probe.json"),
+        "probe_key": probe_key,
+    }
+
+
+def _init_android_ocr(ocr, bridge, log, workdir=None):
+    """统一初始化 Android OCR：优先使用 NCNN 纯 CPU FP32，异常或首启崩溃时自动回退 ORT。"""
+    bridge.ocrStarting()
+    started = time.monotonic()
+    root = str(Path(workdir).resolve() if workdir else Path.cwd().resolve())
+    ncnn_cfg = None
+    try:
+        ncnn_cfg = _ncnn_ocr_parameters(root)
+    except Exception as error:
+        log.warning(f"未启用 NCNN OCR，将使用 ONNXRuntime(CPU)：{error}")
+
+    ocr.instance_ocr(
+        force_onnx=(ncnn_cfg is None),
+        runtime_params=_ocr_parameters,
+        ncnn_config=ncnn_cfg,
+    )
+    elapsed = time.monotonic() - started
+    bridge.ocrReady(round(elapsed * 1000))
+    resolved = getattr(ocr, "_resolved_mode", None)
+    threads, thread_detail = _android_ocr_threads()
+    if isinstance(resolved, str) and resolved:
+        log.info(f"OCR 运行时就绪（{resolved}，{threads} 线程，{thread_detail}），用时 {elapsed:.2f} 秒")
+    else:
+        log.info(f"OCR 运行时就绪，用时 {elapsed:.2f} 秒")
+    return elapsed
 
 
 class _TaskLog(logging.Handler):
@@ -1050,13 +1131,8 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
         from module.game import get_game_controller
         from module.ocr import ocr
 
-        bridge.ocrStarting()
-        started = time.monotonic()
-        ocr.instance_ocr(force_onnx=True, runtime_params=_ocr_parameters())
+        _init_android_ocr(ocr, bridge, log)
         ocr_ready = True
-        elapsed = time.monotonic() - started
-        bridge.ocrReady(round(elapsed * 1000))
-        log.info(f"OCR 运行时就绪，用时 {elapsed:.2f} 秒")
 
         if bridge.isCancelled():
             raise RunStopRequested()
@@ -1417,13 +1493,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         if build_target is not None:
             build_target.BuildTarget.reset()
         # 等 Python 模块可用再请 Kotlin 启动设备端服务，避免冷导入耗尽握手期限。
-        bridge.ocrStarting()
-        started = time.monotonic()
-        ocr.instance_ocr(force_onnx=True, runtime_params=_ocr_parameters())
+        _init_android_ocr(ocr, bridge, log, workdir=workdir)
         ocr_ready = True
-        elapsed = time.monotonic() - started
-        bridge.ocrReady(round(elapsed * 1000))
-        log.info(f"OCR 运行时就绪，用时 {elapsed:.2f} 秒")
 
         port = bridge.openDevice()
         if bridge.isCancelled():

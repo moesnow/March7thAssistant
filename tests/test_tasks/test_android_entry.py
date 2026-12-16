@@ -384,6 +384,7 @@ def device(monkeypatch, entry):
     monkeypatch.setattr(module.localization, "load_language", Mock())
     monkeypatch.setattr(module.ocr, "ocr", Mock())
     monkeypatch.setattr(entry, "_ocr_parameters", Mock(return_value={}))
+    monkeypatch.setattr(entry, "_ncnn_ocr_parameters", Mock(return_value=None))
     controller = Mock()
     controller.prepare_display.return_value = 65
     monkeypatch.setattr(module.game, "get_game_controller", Mock(return_value=controller))
