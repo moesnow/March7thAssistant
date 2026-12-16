@@ -374,9 +374,9 @@ internal fun ChallengePage(context: PageContext, initial: ChallengeMode?) {
                 val example = team == slot.example
                 SettingRow(
                     teamLabel(index),
-                    value = teamSummary(team, catalog),
                     summary = if (index == 3) tr(if (stellar) R.string.challenge_team3_on else R.string.challenge_team3_off) else null,
                     onClick = { context.navigator.openRoute(Route(SubPage.TEAM, slot.key)) },
+                    media = { TeamPreview(team, catalog) },
                     trailing = {
                         if (example) {
                             StatusPill(tr(R.string.team_example), Tone.WARNING)

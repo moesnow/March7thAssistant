@@ -2,9 +2,11 @@ package top.m7a.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,7 +49,7 @@ private fun ChoiceText(choice: CatalogItem) {
     }
 }
 
-/** 单选列表，点选即生效。副本这类选项多于 8 个的列表带搜索框，按名称和说明筛选。 */
+/** 单选列表，点选即生效。副本这类选项多于 8 个的列表带搜索框，按名称和说明筛选。leading 在每项名称前放头像这类图。 */
 @Composable
 internal fun ChoiceDialog(
     title: String,
@@ -57,6 +59,7 @@ internal fun ChoiceDialog(
     onDismiss: () -> Unit,
     searchable: Boolean = choices.size > 8,
     searchHint: String? = null,
+    leading: (@Composable (CatalogItem) -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
     AlertDialog(
@@ -91,6 +94,10 @@ internal fun ChoiceDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(choice.id == selected, null, Modifier.padding(end = 16.dp), enabled = choice.enabled)
+                            if (leading != null) {
+                                leading(choice)
+                                Spacer(Modifier.width(12.dp))
+                            }
                             ChoiceText(choice)
                         }
                     }
@@ -153,6 +160,7 @@ internal fun MultiChoiceDialog(
     limit: Int,
     onConfirm: (List<String>) -> Unit,
     onDismiss: () -> Unit,
+    leading: (@Composable (CatalogItem) -> Unit)? = null,
 ) {
     var picked by remember { mutableStateOf(selected) }
     var query by remember { mutableStateOf("") }
@@ -188,6 +196,10 @@ internal fun MultiChoiceDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(checked, null, Modifier.padding(end = 16.dp), enabled = available)
+                            if (leading != null) {
+                                leading(choice)
+                                Spacer(Modifier.width(12.dp))
+                            }
                             ChoiceText(choice)
                         }
                     }

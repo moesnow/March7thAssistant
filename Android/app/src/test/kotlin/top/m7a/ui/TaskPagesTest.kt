@@ -239,4 +239,22 @@ class TaskPagesTest {
         assertEquals("CHALLENGE.PURE_FICTION", routes[0].arg)
         assertNull(Route.parse("NOPE"))
     }
+
+    @Test
+    fun longNamesBreakBeforeBracketsAndAfterTheDot() {
+        assertEquals(listOf("三月七", "「冬去煦至」"), nameParts("三月七「冬去煦至」"))
+        assertEquals(listOf("三月七", "（虚数）"), nameParts("三月七（虚数）"))
+        assertEquals(listOf("风堇·", "云边拾暖"), nameParts("风堇·云边拾暖"))
+        assertEquals(listOf("阮·", "梅", "「雪绽梅笺」"), nameParts("阮·梅「雪绽梅笺」"))
+        assertEquals(listOf("景元"), nameParts("景元"))
+    }
+
+    @Test
+    fun avatarsAreTheCharacterScreenshotsInProjectZip() {
+        assertEquals("Acheron", avatarKey("assets/images/share/character/Acheron.png"))
+        assertNull(avatarKey("assets/images/share/character/"))
+        assertNull(avatarKey("assets/images/share/character/old/Acheron.png"))
+        assertNull(avatarKey("assets/images/share/character_panel/element_fire.png"))
+        assertNull(avatarKey("assets/config/character_names.json"))
+    }
 }

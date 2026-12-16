@@ -10,7 +10,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import top.m7a.Catalog
-import top.m7a.ChallengeMember
 import top.m7a.CurrencyWarsDifficulty
 import top.m7a.CurrencyWarsInvestment
 import top.m7a.CurrencyWarsStrategy
@@ -117,14 +116,19 @@ internal fun techniqueLabel(technique: Int): String = when (technique) {
 internal fun characterName(key: String, catalog: Catalog): String =
     catalog.characters.firstOrNull { it.id == key }?.title ?: key
 
-/** 「艾丝妲（开怪）· 景元 · 停云 · 藿藿」。 */
-@Composable
-@ReadOnlyComposable
-internal fun teamSummary(team: List<ChallengeMember>, catalog: Catalog): String =
-    team.map { member ->
-        val name = characterName(member.key, catalog)
-        if (member.technique == -1) tr(R.string.team_member_opener, name) else name
-    }.joinToString(tr(R.string.team_separator))
+/** 长名字可以断开的地方：括号前、间隔号后。「三月七「冬去煦至」」排不下时换成「三月七」和「「冬去煦至」」两行。 */
+internal fun nameParts(name: String): List<String> {
+    val parts = mutableListOf<String>()
+    var start = 0
+    for (i in 1 until name.length) {
+        if (name[i] == '「' || name[i] == '（' || name[i - 1] == '·') {
+            parts += name.substring(start, i)
+            start = i
+        }
+    }
+    parts += name.substring(start)
+    return parts
+}
 
 /** 这一轮会做的步骤，按顺序用「、」连起来；一步都不做时提示去打开。 */
 @Composable

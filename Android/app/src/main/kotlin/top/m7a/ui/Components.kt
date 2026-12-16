@@ -161,7 +161,7 @@ internal fun IconBadge(icon: ImageVector, tone: Tone = Tone.ACTIVE, modifier: Mo
     }
 }
 
-/** 设置项和状态行：左侧图标，标题、当前取值加说明，右侧可放开关、状态或箭头。 */
+/** 设置项和状态行：左侧图标或头像，标题、当前取值加说明，右侧可放开关、状态或箭头。media 放在标题下面，例如一排队伍头像。 */
 @Composable
 internal fun SettingRow(
     title: String,
@@ -173,6 +173,8 @@ internal fun SettingRow(
     summaryMaxLines: Int = Int.MAX_VALUE,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
+    leading: @Composable (() -> Unit)? = null,
+    media: @Composable (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     Row(
@@ -184,12 +186,16 @@ internal fun SettingRow(
             .alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(14.dp))
+        } else if (icon != null) {
             IconBadge(icon, iconTone)
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
+            media?.invoke()
             if (value != null) {
                 Text(
                     value,

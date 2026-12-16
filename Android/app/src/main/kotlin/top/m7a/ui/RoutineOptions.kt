@@ -251,10 +251,12 @@ internal fun PowerOptions(state: TaskState, catalog: Catalog, enabled: Boolean, 
                     )
                 }
                 for (support in config.supports) {
+                    val name = characters[support.key] ?: support.key
                     SettingRow(
-                        characters[support.key] ?: support.key,
+                        name,
                         value = if (support.owner.isEmpty()) tr(R.string.support_any_owner) else tr(R.string.support_owner, support.owner),
                         enabled = enabled, onClick = { ownerOf = support.key },
+                        leading = { CharacterAvatar(support.key, name) },
                     )
                 }
                 SwitchRow(
@@ -316,6 +318,7 @@ internal fun PowerOptions(state: TaskState, catalog: Catalog, enabled: Boolean, 
                 close()
             },
             onDismiss = ::close,
+            leading = { CharacterAvatar(it.id, it.title) },
         )
         Picker.ECHO_DAY -> ChoiceDialog(
             tr(R.string.option_echo_day),
@@ -531,9 +534,9 @@ internal fun DailyOptions(state: TaskState, catalog: Catalog, enabled: Boolean, 
         val example = config.memoryOneTeam == TeamSlot.MEMORY.example
         SettingRow(
             tr(R.string.option_memory_one_team),
-            value = teamSummary(config.memoryOneTeam, catalog),
             summary = tr(if (example) R.string.team_example_hint else R.string.option_memory_one_team_summary),
             onClick = { navigator.openRoute(Route(SubPage.TEAM, TeamSlot.MEMORY.key)) },
+            media = { TeamPreview(config.memoryOneTeam, catalog) },
         )
     }
     RowDivider()

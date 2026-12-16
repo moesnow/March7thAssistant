@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
@@ -79,7 +81,7 @@ internal fun TeamScreen(arg: String?, state: TaskState, catalog: () -> Catalog, 
                 team.forEachIndexed { index, member ->
                     if (index > 0) RowDivider()
                     MemberRow(
-                        index, characterName(member.key, catalog()), member.technique, enabled,
+                        index, member.key, characterName(member.key, catalog()), member.technique, enabled,
                         onPick = { picking = index },
                         onTechnique = { save(team.withTechnique(index, it)) },
                     )
@@ -108,9 +110,9 @@ internal fun TeamScreen(arg: String?, state: TaskState, catalog: () -> Catalog, 
                         val otherTeam = config.team(other)
                         SettingRow(
                             tr(R.string.team_swap, teamLabel(index)),
-                            summary = teamSummary(otherTeam, catalog()),
                             enabled = enabled,
                             onClick = { actions.updateConfig(config.withTeam(slot, otherTeam).withTeam(other, team)) },
+                            media = { TeamPreview(otherTeam, catalog(), avatarSize = 32.dp, secondary = true) },
                         )
                     }
                 }
@@ -146,13 +148,24 @@ internal fun TeamScreen(arg: String?, state: TaskState, catalog: () -> Catalog, 
             onDismiss = { picking = null },
             searchable = true,
             searchHint = tr(R.string.option_supports_search),
+            leading = { choice ->
+                if (choice.id == REMOVE) AvatarIcon(M7Icons.Remove) else CharacterAvatar(choice.id, choice.title)
+            },
         )
     }
 }
 
-/** 一个位置：几号位、角色（点开换人）和秘技选项。 */
+/** 一个位置：角色头像和名字（点开换人）、几号位，右边是秘技选项。 */
 @Composable
-private fun MemberRow(index: Int, name: String, technique: Int, enabled: Boolean, onPick: () -> Unit, onTechnique: (Int) -> Unit) {
+private fun MemberRow(
+    index: Int,
+    key: String,
+    name: String,
+    technique: Int,
+    enabled: Boolean,
+    onPick: () -> Unit,
+    onTechnique: (Int) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -162,21 +175,30 @@ private fun MemberRow(index: Int, name: String, technique: Int, enabled: Boolean
         Row(
             Modifier.weight(1f).clip(MaterialTheme.shapes.small)
                 .clickable(enabled, onClickLabel = tr(R.string.team_change_member), role = Role.Button, onClick = onPick)
-                .heightIn(min = 52.dp).padding(horizontal = 8.dp)
+                .heightIn(min = 60.dp).padding(horizontal = 8.dp, vertical = 6.dp)
                 .alpha(if (enabled) 1f else 0.5f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                tr(R.string.team_position, index + 1), Modifier.width(44.dp),
-                style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
-            )
-            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            CharacterAvatar(key, name, size = 44.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                FlowRow {
+                    for (part in nameParts(name)) {
+                        Text(part, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                Text(
+                    tr(R.string.team_position, index + 1),
+                    style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+                )
+            }
             Icon(M7Icons.ChevronRight, null, tint = scheme.outline)
         }
         Spacer(Modifier.width(8.dp))
         Box {
+            // 按最长的「秘技 / 开怪」留宽，各行左边的箭头才对得齐。
             OutlinedButton(
-                { menu = true }, enabled = enabled,
+                { menu = true }, Modifier.widthIn(min = 104.dp), enabled = enabled,
                 contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
             ) {
                 Text(techniqueLabel(technique), style = MaterialTheme.typography.labelLarge, maxLines = 1)

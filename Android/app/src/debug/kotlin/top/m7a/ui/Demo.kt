@@ -3,6 +3,7 @@ package top.m7a.ui
 import android.content.Intent
 import android.os.SystemClock
 import top.m7a.BuildConfig
+import top.m7a.ChallengeMember
 import top.m7a.CloudStage
 import top.m7a.GameClient
 import top.m7a.GameState
@@ -22,6 +23,7 @@ import top.m7a.ShizukuApp
 import top.m7a.ShizukuPrompt
 import top.m7a.StepResult
 import top.m7a.StepStatus
+import top.m7a.Support
 import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.TaskPhase
@@ -60,10 +62,14 @@ internal fun demoFrom(intent: Intent): Demo? {
         plain.copy(
             currencyWarsEnable = true, forgottenHallEnable = true, pureFictionEnable = true,
             assetManagerEnable = true, assetResinEnable = true, assetEmberSpecialPass = true, echoEnable = true,
+            borrowEnable = true, supports = listOf(Support("Robin"), Support("RuanMei", "小三月")),
             redemptionCodes = plain.redemptionCodes.ifEmpty { DEMO_CODES.take(2) },
         )
     } else plain
-    val config = if (web) base.copy(runMode = RunMode.WEBVIEW_CLOUD) else base
+    // 演示长名字：--es team 键1,键2,… 换掉混沌回忆队伍一，例如 March7thNascentSpring,AeonAhaStarLotto。
+    val team = intent.getStringExtra("team")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.map { ChallengeMember(it) }
+    val teamed = if (team.isNullOrEmpty()) base else base.withTeam(TeamSlot(ChallengeMode.FORGOTTEN_HALL, 1), team.take(TaskConfig.MAX_CHALLENGE_TEAM_SIZE))
+    val config = if (web) teamed.copy(runMode = RunMode.WEBVIEW_CLOUD) else teamed
     val stamps = if (full) demoStamps() else emptyMap()
     val planned = plannedSteps(task, config, 1)
     val ready = TaskState(
