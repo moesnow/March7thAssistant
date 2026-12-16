@@ -619,12 +619,29 @@ def test_build_release_workflow_parallel_build_and_unified_publish():
     ):
         assert token in verify_run
 
-    # MirrorChyan 只在 publish 中触发一次
-    mirror_trigger_steps = [s for s in pub_steps if "MirrorChyan Uploading" in s.get("run", "")]
-    assert len(mirror_trigger_steps) == 1
+    # MirrorChyan 改为通过 workflow_call 统一并入主发版流程，publish 不再外部 gh workflow run 也不再需要 actions: write
+    assert publish_job["permissions"] == {"contents": "write"}
+    assert all("MirrorChyan Uploading" not in s.get("run", "") for s in pub_steps)
     assert all("MirrorChyan Uploading" not in s.get("run", "") for s in build_steps)
 
-    # 5. 下游 mirror-android、mirror-macos 与 notify-mirror 仅在 publish 成功后单次执行
+    # 5. 下游 mirror-windows、mirror-release-note、mirror-android、mirror-macos 与 notify-mirror 仅在 publish 成功后单次执行
+    mirror_windows = jobs["mirror-windows"]
+    assert _normalize_needs(mirror_windows.get("needs")) == {"build", "publish"}
+    assert "needs.build.result == 'success'" in mirror_windows["if"]
+    assert "needs.publish.outputs.mirror_release_ready == 'true'" in mirror_windows["if"]
+    assert mirror_windows["uses"] == "./.github/workflows/4.upload_mirrorchyan.yml"
+    assert mirror_windows["permissions"] == {"contents": "read"}
+    assert mirror_windows["with"] == {"tag": "${{ github.ref_name }}"}
+    assert mirror_windows["secrets"] == {"MirrorChyanUploadToken": "${{ secrets.MirrorChyanUploadToken }}"}
+
+    mirror_note = jobs["mirror-release-note"]
+    assert _normalize_needs(mirror_note.get("needs")) == {"publish"}
+    assert "needs.publish.outputs.mirror_release_ready == 'true'" in mirror_note["if"]
+    assert mirror_note["uses"] == "./.github/workflows/5.upload_mirrorchyan_release_note.yml"
+    assert mirror_note["permissions"] == {"contents": "read"}
+    assert mirror_note["with"] == {"tag": "${{ github.ref_name }}"}
+    assert mirror_note["secrets"] == {"MirrorChyanUploadToken": "${{ secrets.MirrorChyanUploadToken }}"}
+
     assert _normalize_needs(jobs["mirror-android"].get("needs")) == {"android", "publish"}
     assert "needs.publish.outputs.mirror_release_ready == 'true'" in jobs["mirror-android"]["if"]
     assert "mirror-macos" in jobs
@@ -639,6 +656,19 @@ def test_build_release_workflow_parallel_build_and_unified_publish():
     assert _normalize_needs(jobs["notify-mirror"].get("needs")) == {"publish"}
     assert "needs.publish.outputs.mirror_release_ready == 'true'" in jobs["notify-mirror"]["if"]
     assert "publish-macos" not in jobs
+
+    # 校验 4/5 均声明 workflow_call 且保留原有独立触发入口
+    for wf_name, extra_triggers in (
+        ("4.upload_mirrorchyan.yml", ("workflow_dispatch",)),
+        ("5.upload_mirrorchyan_release_note.yml", ("workflow_dispatch", "release")),
+    ):
+        wf_data = _load_yaml(REPO / ".github" / "workflows" / wf_name)
+        wf_on = wf_data.get("on") or wf_data.get(True)
+        for trigger in (*extra_triggers, "workflow_call"):
+            assert trigger in wf_on, f"{wf_name} 缺少触发器 {trigger}"
+        assert wf_on["workflow_call"]["inputs"]["tag"]["required"] is True
+        assert wf_on["workflow_call"]["secrets"]["MirrorChyanUploadToken"]["required"] is True
+        assert wf_data["permissions"] == {"contents": "read"}
 
 
 def test_legacy_pick_compatibility_with_macos_dmg():

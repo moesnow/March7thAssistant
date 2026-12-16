@@ -226,7 +226,6 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-      actions: write
     concurrency:
       group: publish-release-${{ github.ref }}
       cancel-in-progress: false
@@ -357,14 +356,30 @@ jobs:
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
             -f tag_name="$GITHUB_REF_NAME" -F draft=false -f make_latest="$latest" --jq '.html_url'
 
-      # 仅在统一公开后触发一次 MirrorChyan 上传与更新日志同步
-      - name: Trigger MirrorChyanUploading
-        shell: bash
-        run: |
-          gh workflow run --repo "$GITHUB_REPOSITORY" 'MirrorChyan Uploading' -f tag="$GITHUB_REF_NAME"
-          gh workflow run --repo "$GITHUB_REPOSITORY" 'MirrorChyan Release Note' -f tag="$GITHUB_REF_NAME"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # 仅在统一公开后并行同步三端产物与更新日志到 MirrorChyan
+  mirror-windows:
+    name: Sync Windows ZIP to MirrorChyan
+    needs: [build, publish]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.publish.outputs.mirror_release_ready == 'true' }}
+    uses: ./.github/workflows/4.upload_mirrorchyan.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      MirrorChyanUploadToken: ${{ secrets.MirrorChyanUploadToken }}
+
+  mirror-release-note:
+    name: Sync Release Note to MirrorChyan
+    needs: [publish]
+    if: ${{ !cancelled() && needs.publish.outputs.mirror_release_ready == 'true' }}
+    uses: ./.github/workflows/5.upload_mirrorchyan_release_note.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      MirrorChyanUploadToken: ${{ secrets.MirrorChyanUploadToken }}
 
   mirror-android:
     name: Sync APK to MirrorChyan
