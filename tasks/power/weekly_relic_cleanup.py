@@ -6,6 +6,7 @@ from module.automation import auto
 from module.config import cfg
 from module.logger import log
 from module.screen import screen
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from .relicset import Relicset
 
 
@@ -18,6 +19,27 @@ class WeeklyRelicCleanup:
     PROTECTION_ON = "./assets/images/share/relicset/discard_protection_on.png"
     BREAK_SCREEN = _crop(75, 35, 300, 105)
     MAX_BATCHES = 7  # 3000-slot inventory, plus a final empty check
+    MATCH_RULE_LABELS = {
+        "no_recommended": "不匹配任意推荐角色",
+        "not_owned": "不匹配已拥有角色",
+        "none": None,
+    }
+    SUBSTAT_RULE_LABELS = {
+        "0": "0次",
+        "1": "1次",
+        "2": "2次",
+        "none": None,
+    }
+    SALVAGE_MATERIAL_LABELS = {
+        "remains": "遗器残骸",
+        "exp": "遗失晶块",
+    }
+    LOW_STAR_MATERIAL_LABELS = ("遗失碎金", "遗失微尘", "遗失光尘")
+
+    @staticmethod
+    def _cfg_choice(key, default, valid):
+        value = cfg.get_value(key, default)
+        return value if isinstance(value, str) and value in valid else default
 
     @staticmethod
     def _visible(text, crop, retries=2):
@@ -57,15 +79,44 @@ class WeeklyRelicCleanup:
             raise RuntimeError("无法确认弃置保护已开启")
 
     @staticmethod
+    def _select_five_star_material(has_five_star=False):
+        cls = WeeklyRelicCleanup
+        material = cls._cfg_choice("relic_salvage_five_star_material", "remains", cls.SALVAGE_MATERIAL_LABELS)
+        if material == "remains":
+            return
+        target_label = cls.SALVAGE_MATERIAL_LABELS[material]
+        material_crop = _crop(830, 860, 1440, 955)
+        if has_five_star or cls._visible("遗器残骸", material_crop, retries=3) or cls._visible(target_label, material_crop, retries=3):
+            cls._click(target_label, material_crop, retries=5)
+            return
+        if any(cls._visible(label, material_crop, retries=2) for label in cls.LOW_STAR_MATERIAL_LABELS):
+            log.info("当前批次确认仅含低星遗器，无需切换五星分解产物")
+            return
+        raise RuntimeError(f"无法确认五星分解产物选项（目标：{target_label}），停止分解")
+
+    @staticmethod
     def _mark_smart_discard():
         cls = WeeklyRelicCleanup
+        mode = cls._cfg_choice("weekly_relic_smart_discard_mode", "recommended", {"recommended", "custom_plan"})
+        match_rule = cls._cfg_choice("weekly_relic_smart_discard_match_rule", "no_recommended", cls.MATCH_RULE_LABELS)
+        substat_rule = cls._cfg_choice("weekly_relic_smart_discard_substat_rule", "0", cls.SUBSTAT_RULE_LABELS)
+
         cls._click("智能弃置", _crop(570, 945, 805, 1030))
         if not cls._visible("待弃置遗器", _crop(425, 295, 615, 345)):
             raise RuntimeError("未进入智能弃置弹窗")
 
-        cls._click("全部清除", _crop(570, 725, 935, 795))
-        cls._click("不匹配任意推荐角色", _crop(465, 450, 950, 510))
-        cls._click("0次", _crop(465, 570, 950, 630))
+        if mode == "custom_plan":
+            # 沿用智能弃置弹窗当前已勾选的筛选条件，不点击全部清除
+            log.info("智能弃置：沿用弹窗当前已勾选的筛选条件")
+        else:
+            cls._click("全部清除", _crop(570, 725, 935, 795))
+            match_label = cls.MATCH_RULE_LABELS[match_rule]
+            if match_label:
+                cls._click(match_label, _crop(465, 430, 1480, 540))
+            substat_label = cls.SUBSTAT_RULE_LABELS[substat_rule]
+            if substat_label:
+                cls._click(substat_label, _crop(465, 550, 1480, 645))
+
         cls._ensure_protection()
 
         count = cls._count(_crop(605, 302, 830, 350))
@@ -88,7 +139,7 @@ class WeeklyRelicCleanup:
         return count
 
     @staticmethod
-    def _select_for_salvage(include_discarded):
+    def _select_for_salvage(include_discarded, *, marked_count=0):
         cls = WeeklyRelicCleanup
         if not cls._visible("遗器分解", cls.BREAK_SCREEN, retries=5):
             raise RuntimeError("无法确认遗器分解页")
@@ -101,14 +152,22 @@ class WeeklyRelicCleanup:
         cls._click("确认", _crop(775, 725, 1145, 795))
         if not cls._visible("遗器分解", cls.BREAK_SCREEN, retries=5):
             raise RuntimeError("快速选择后未返回遗器分解页")
-        return cls._count(_crop(610, 875, 830, 930))
+        count = cls._count(_crop(610, 875, 830, 930))
+        if count == 0:
+            return 0
+        if include_discarded:
+            cls._select_five_star_material(has_five_star=marked_count > 0)
+        return count
 
     @staticmethod
-    def run():
+    def run(smart_discard=None, *, require_salvage=False):
         """Drain bounded 500-item batches; never complete on an uncertain UI."""
-        smart_discard = cfg.get_value("weekly_relic_smart_discard_enable", False)
+        if smart_discard is None:
+            smart_discard = bool(cfg.get_value("weekly_relic_smart_discard_enable", False))
         log.hr("每周清理遗器", 2)
         in_break_screen = False
+        fatal = False
+        total_salvaged = 0
         try:
             screen.change_to("bag_relicset")
             WeeklyRelicCleanup._click("分解", _crop(1130, 945, 1390, 1030))
@@ -120,21 +179,29 @@ class WeeklyRelicCleanup:
                 if WeeklyRelicCleanup._count(_crop(610, 875, 830, 930)) != 0:
                     raise RuntimeError("分解页已有其他选中的遗器，停止清理")
                 marked_count = WeeklyRelicCleanup._mark_smart_discard() if smart_discard else 0
-                count = WeeklyRelicCleanup._select_for_salvage(smart_discard)
+                count = WeeklyRelicCleanup._select_for_salvage(smart_discard, marked_count=marked_count)
                 if count < marked_count:
                     raise RuntimeError(
                         f"快速选择后已选数量少于智能弃置数量：{count} < {marked_count}，停止清理"
                     )
                 if not count:
+                    if require_salvage and total_salvaged == 0:
+                        log.warning("没有找到可分解的遗器，未腾出背包空间")
+                        return False
                     log.info("没有剩余可分解的遗器")
                     return True
                 if not Relicset.start_break_down_relicset(use_ocr=True):
                     raise RuntimeError("遗器分解未完成")
+                total_salvaged += count
                 log.info(f"第 {batch + 1} 批分解了 {count} 件遗器")
                 if count < 500:
                     return True
             raise RuntimeError("连续七批仍有待分解遗器，停止清理")
+        except FATAL_GAME_ERRORS:
+            fatal = True
+            raise
         finally:
-            if in_break_screen:
-                auto.press_key("esc")
-            screen.change_to("main")
+            if not fatal:
+                if in_break_screen:
+                    auto.press_key("esc")
+                screen.change_to("main")

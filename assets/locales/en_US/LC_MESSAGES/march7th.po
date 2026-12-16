@@ -15244,3 +15244,7 @@ msgstr "Account configuration sync failed"
 #: app/content/account_model.py:372
 msgid "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
 msgstr "Failed to read the latest account configuration. Account-related edits and task launches are paused. Please try again later."
+
+#: app/content/tasks/assets.py:11
+msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
+msgstr "Run Smart Discard when relic bag is full, salvaging discarded 5-star and 4-star or lower relics"
