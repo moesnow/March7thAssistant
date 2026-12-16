@@ -529,8 +529,34 @@ def test_queue_wait_skips_the_hint_line_between_title_and_time():
         row("预计等待>30分钟", 200, 420, 480, 445),
     ]
 
-    assert _queue_wait(rows) == 30 * 60
+    assert _queue_wait(rows) > 30 * 60
+    assert _queue_wait(rows) < 31 * 60
     assert _queue_short(rows) is False
+
+
+def test_over_thirty_minutes_is_strictly_longer_than_a_range_ending_at_thirty():
+    """「>30 分钟」和「20~30 分钟」不能算等长，后者按上限 30 分钟算，前者要排在它后面。"""
+    over = [row("普通队列", 200, 300, 320, 325), row("预计等待>30分钟", 200, 330, 480, 355)]
+    rng = [row("普通队列", 200, 300, 320, 325), row("预估排队时间20~30分钟", 200, 330, 480, 355)]
+
+    assert _queue_wait(rng) == 30 * 60
+    assert _queue_wait(over) > _queue_wait(rng)
+
+
+def test_a_range_ending_at_thirty_beats_an_open_ended_over_thirty():
+    server, inputs = picker(), Inputs()
+    server.node_plan = scan_plan()
+    server.node_plan["nodes"] = [
+        Node("节点1", 30, "拥挤", (120, 300)),
+        Node("节点2", 90, "拥挤", (120, 380)),
+    ]
+    server.node_plan["waits"] = {"节点1": _queue_wait(
+        [row("普通队列", 200, 300, 320, 325), row("预计等待>30分钟", 200, 330, 480, 355)]),
+        "节点2": _queue_wait(
+        [row("普通队列", 200, 300, 320, 325), row("预估排队时间20~30分钟", 200, 330, 480, 355)])}
+
+    server._decide_target(server.node_plan)
+    assert server.node_plan["target"].name == "节点2"
 
 
 def test_all_nodes_over_thirty_minutes_picks_the_lowest_latency():
@@ -693,3 +719,193 @@ def test_the_countdown_keeps_waiting_instead_of_starting_the_scan(monkeypatch):
     clock[0] += 5                                  # 过了缓冲三秒，但倒计时还在走
     assert server._pick_server(nodes, inputs) is True
     assert server.node_plan["stage"] == "bootstrap_queue"
+
+
+def test_a_seen_node_is_refreshed_when_the_next_ocr_shows_it_idle():
+    """首帧漏读状态先按非空闲记，之后同一节点刷成空闲时得能翻过来，不能被旧缓存拖住。"""
+    server, inputs = picker(), Inputs()
+    page1 = node_page(("节点1", 45, "少量"))
+    page1 += [row("节点2", 100, 200, 160, 225), row("90ms", 300, 200, 350, 225)]
+    page2 = node_page(("节点1", 45, "少量"), ("节点2", 90, "空闲"))
+
+    server._pick_server(page1, inputs)               # 开始扫，点开节点1
+    server._pick_server(queue_dialog(15), inputs)    # 节点1 量到 15 分钟
+    server._pick_server(page2, inputs)               # 框关掉
+    server._pick_server(page2, inputs)               # 回列表，节点2 现在明写空闲
+
+    by_name = {node.name: node for node in server.node_plan["nodes"]}
+    assert by_name["节点2"].status == "空闲"
+    assert server.node_plan["target"].name == "节点2"
+
+
+def test_swipe_failures_have_their_own_limit():
+    """翻页一直没送达不能再原地重试四次，到上限就用已量到的结果选。"""
+    server, inputs = picker(), Inputs()
+    server.node_plan = scan_plan()
+    server.node_plan["nodes"] = [Node("节点1", 45, "少量", (120, 120))]
+    server.node_plan["names"] = {"节点1"}
+    server.node_plan["done"] = {"节点1"}
+    server.node_plan["waits"] = {"节点1": 10 * 60}
+
+    class NoSwipe(Inputs):
+        def mouse_drag(self, *args, **kwargs):
+            return False
+
+    inputs = NoSwipe()
+    nodes = node_page(("节点1", 45, "少量"))
+    for _ in range(3):
+        assert server._pick_server(nodes, inputs) is True
+    assert server.node_plan["target"].name == "节点1"
+    assert server.node_plan["scrolls"] == 0
+
+
+def test_enter_taps_that_never_deliver_stop_measuring_that_node(monkeypatch):
+    """进入游戏按钮一直点不出去（设备失焦之类），别死在这一个节点上，跳过它。"""
+    import module.game.adb_cloud as adb_cloud
+
+    clock = [1000.0]
+    monkeypatch.setattr(adb_cloud.time, "monotonic", lambda: clock[0])
+    server, inputs = picker(), Inputs()
+    server.node_plan = scan_plan()
+    nodes = node_page(("节点2", 70, "少量")) + [row("进入游戏", 480, 620, 800, 660)]
+
+    server._pick_server(nodes, inputs)               # 点开节点2
+    assert server.node_plan["arming"] == "节点2"
+
+    def click(action, item, inputs):
+        server.steps.append(action)
+        return not action.startswith("node_enter")
+
+    server._click = click
+    clock[0] += 0.2
+    for _ in range(3):
+        server._pick_server(nodes, inputs)
+    assert server.node_plan["arming"] is None
+    assert sum(step.startswith("node_enter") for step in server.steps) == 3
+
+
+def test_enter_stage_gives_up_when_the_tap_never_delivers(monkeypatch):
+    """选完节点后进入游戏一直点不出去，三次就交回默认流程，不拖到启动总超时。"""
+    import module.game.adb_cloud as adb_cloud
+
+    clock = [1000.0]
+    monkeypatch.setattr(adb_cloud.time, "monotonic", lambda: clock[0])
+    server, inputs = picker(), Inputs()
+    server.node_plan = {
+        "stage": "enter", "target": Node("节点3", 40, "拥挤", (120, 300)),
+        "clicked": True, "clicked_at": 1000.0, "entered_at": 0.0, "entry_retries": 0,
+        "entered": False, "enter_seq": 0, "close_seq": 0, "enter_fail": 0,
+    }
+    rows = node_page(("节点3", 40, "拥挤")) + [row("进入游戏", 480, 620, 800, 660)]
+
+    server._click = lambda *args: False
+    clock[0] += 0.2
+    assert server._pick_server(rows, inputs) is True
+    assert server._pick_server(rows, inputs) is True
+    assert server._pick_server(rows, inputs) is False
+    assert server.node_plan is None
+
+
+def test_locate_click_must_be_delivered_before_entering(monkeypatch):
+    """跨页回找时点选没送达，不能直接标记成已选中。"""
+    import module.game.adb_cloud as adb_cloud
+
+    clock = [1000.0]
+    monkeypatch.setattr(adb_cloud.time, "monotonic", lambda: clock[0])
+    server, inputs = picker(), Inputs()
+    server.node_plan = {
+        "stage": "locate", "target": Node("节点2", 40, "少量", (120, 300)),
+        "up": 0, "finds": 0, "clicked": False, "clicked_at": 0.0,
+    }
+    page = node_page(("节点2", 40, "少量"))
+    server._click = lambda *args: False
+
+    assert server._pick_server(page, inputs) is True
+    assert server.node_plan["stage"] == "locate"
+    assert server.node_plan["clicked"] is False
+
+
+def test_bootstrap_does_not_credit_the_wait_to_the_row_below():
+    """首行名称读到了、延迟漏了时，不能把下一行当默认节点，排队时间也不能记到它头上。"""
+    server, inputs = picker(), Inputs()
+    rows = [
+        row("节点选择", 600, 30, 660, 55),
+        row("节点1", 100, 120, 160, 145),             # 名称在，延迟没读出来
+        row("节点2", 100, 200, 160, 225),
+        row("61ms", 300, 200, 350, 225),
+        row("少量", 800, 200, 840, 225),
+        row("进入游戏(7s)", 480, 620, 800, 660),
+    ]
+
+    server._pick_server(rows, inputs)
+    assert server.node_plan["default"] == "节点1"
+    assert server.node_plan["stage"] == "bootstrap_queue"
+
+    server._pick_server(queue_dialog(15), inputs)
+    assert server.node_plan["waits"] == {}
+    assert "节点2" not in server.node_plan["done"]
+
+
+def test_bootstrap_skips_measuring_when_the_top_node_is_unconfirmed():
+    """没有倒计时又确认不了最上面那个节点，就不去点进入游戏，直接开始扫节点。"""
+    server, inputs = picker(), Inputs()
+    rows = [
+        row("节点选择", 600, 30, 660, 55),
+        row("节点1", 100, 120, 160, 145),
+        row("节点2", 100, 200, 160, 225),
+        row("61ms", 300, 200, 350, 225),
+        row("少量", 800, 200, 840, 225),
+        row("进入游戏", 480, 620, 800, 660),
+    ]
+
+    server._pick_server(rows, inputs)
+    assert server.node_plan["stage"] in ("scan", "enter")
+    assert not any(step.startswith("node_enter") for step in server.steps)
+
+
+def test_a_pending_queue_dialog_close_is_retried_instead_of_dropping_the_plan():
+    """读完等待时间、叉还没点到的下一帧，先接着关框，不能当成「途中弹框」把计划丢掉。"""
+    server, inputs = picker(), Inputs()
+    server.node_plan = scan_plan()
+    nodes = node_page(("节点1", 45, "少量"))
+
+    def click(action, item, inputs):
+        server.steps.append(action)
+        return not action.startswith("close_queue")
+
+    server._click = click
+    server._pick_server(nodes, inputs)               # 点开节点1
+    server._pick_server(queue_dialog(20), inputs)    # 读到 20 分钟，叉没点到
+    assert server.node_plan["waits"] == {"节点1": 20 * 60}
+    assert server.node_plan["closing"] is True
+
+    assert server._pick_server(queue_dialog(20), inputs) is True
+    assert server.node_plan is not None
+    assert sum(step.startswith("close_queue") for step in server.steps) == 2
+
+    assert server._pick_server(queue_dialog(20), inputs) is True
+    assert server.node_plan is not None
+    assert server._pick_server(queue_dialog(20), inputs) is False   # 关三次还没关掉才作罢
+    assert server.node_plan is None
+
+
+def test_scan_hands_a_foreign_screen_back_to_the_normal_flow():
+    """扫描途中画面变成网络失败弹窗时不能按节点页盲滑；空帧则先等下一帧。"""
+    server, inputs = picker(), Inputs()
+    server.node_plan = scan_plan()
+
+    popup = [row("网络连接失败", 500, 300, 700, 340), row("重试", 600, 400, 680, 440)]
+    assert server._pick_server(popup, inputs) is False
+    assert server.node_plan is not None
+    assert inputs.drags == []
+
+    assert server._pick_server([], inputs) is True
+    assert inputs.drags == []
+
+
+def test_regular_read_interval_stays_at_two_seconds():
+    """普通大厅识别还是两秒一帧，别把等待免费时长数值的窗口改窄了。"""
+    import module.game.adb_cloud as adb_cloud
+
+    assert adb_cloud._CLOUD_READ_INTERVAL == 2
+    assert adb_cloud._NODE_PICK_INTERVAL == 0.2
