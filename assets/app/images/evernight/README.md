@@ -32,10 +32,7 @@
 
 在长夜首页，宽屏显示「界面主题」按钮。空间不足时，点带调色盘图标的状态标签也可以打开主题设置。
 
-安卓长夜主题竖屏实拍
-
-- 主页面：[首页](../../../../docs/images/android-evernight/home.webp) · [任务](../../../../docs/images/android-evernight/tasks.webp) · [运行日志](../../../../docs/images/android-evernight/logs.webp) · [日志中的常见问题](../../../../docs/images/android-evernight/faq.webp) · [设置](../../../../docs/images/android-evernight/settings.webp)
-- 二级页面：[权限引导](../../../../docs/images/android-evernight/permissions.webp) · [运行状态](../../../../docs/images/android-evernight/status.webp) · [体力计划](../../../../docs/images/android-evernight/power-plan.webp) · [按副本指定队伍](../../../../docs/images/android-evernight/team-rules.webp) · [应用更新](../../../../docs/images/android-evernight/update.webp)
+安卓长夜主题的界面展示见 [PR #1511](https://github.com/moesnow/March7thAssistant/pull/1511)。
 
 ## evey-floating.png 生成提示词
 
