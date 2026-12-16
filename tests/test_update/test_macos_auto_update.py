@@ -26,6 +26,7 @@ from module.settings_registry import find_setting
 from module.update import macos_updater, update_window, version_check
 from module.update.update_engine import UpdateError
 from tasks.version import app_update
+from utils import paths
 from utils.tasks import supported_tasks, task_is_supported
 
 
@@ -55,7 +56,7 @@ MIXED_RELEASE_ASSETS = [
 
 def _enable_macos_bundle_env(monkeypatch, *, machine: str = "arm64", mac_ver: str = "15.2"):
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(version_check, "is_macos_app_bundle", lambda executable=None: True)
+    monkeypatch.setattr(paths, "is_macos_app_bundle", lambda executable=None: True)
     monkeypatch.setattr(messagebox_custom, "is_macos_app_bundle", lambda executable=None: True)
     monkeypatch.setattr(version_check.platform, "machine", lambda: machine)
     monkeypatch.setattr(version_check.platform, "mac_ver", lambda: (mac_ver, ("", "", ""), machine))
@@ -112,7 +113,7 @@ class TestMacosBundleCapabilityAndChannels:
         assert version_check.supports_in_app_update("darwin") is True
 
         # 源码运行仍不支持应用内更新
-        monkeypatch.setattr(version_check, "is_macos_app_bundle", lambda executable=None: False)
+        monkeypatch.setattr(paths, "is_macos_app_bundle", lambda executable=None: False)
         assert version_check.is_macos_bundle_update_supported() is False
         assert version_check.supports_in_app_update("darwin") is False
 

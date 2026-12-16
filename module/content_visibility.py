@@ -5,7 +5,7 @@ import sys
 from module.connection_values import configured_backend, configured_profile, is_touch_device
 from module.content_pages import PAGE_BY_ID
 from module.game_clients import find_game_client
-from module.update.version_check import supports_in_app_update
+from module.update.capabilities import supports_in_app_update
 from tasks.weekly.currency_wars_strategy import STRATEGY_NAMES
 from utils.desktop_twin import in_desktop_twin
 
