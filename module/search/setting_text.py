@@ -199,7 +199,7 @@ CHOICES = {
     'adb_game_client': {'cn': '官服', 'cloud': '云·星穹铁道', 'bilibili': 'B 服', 'global': '国际服'},
     'after_finish': {'None': '无', 'Exit': '退出', 'Shutdown': '关机', 'Sleep': '睡眠', 'Hibernate': '休眠', 'Restart': '重启', 'Logoff': '注销', 'TurnOffDisplay': '关闭显示器', 'RunScript': '运行脚本', 'Loop': '循环'},
     'browser_scale_factor': {1.0: '无缩放（100%）'},
-    'browser_type': {'integrated': '集成（Chrome For Testing）', 'chrome': 'Chrome', 'edge': 'Edge'},
+    'browser_type': {'webkit': '系统内置（WebKit）', 'integrated': '集成（Chrome For Testing）', 'chrome': 'Chrome', 'edge': 'Edge'},
     'build_target_scheme': {'instance': '副本名称识别', 'drop': '掉落物识别'},
     'close_window_action': {'ask': '询问', 'minimize': '最小化到托盘', 'close': '关闭程序'},
     'control_backend': {'local': '本地客户端', 'cloud': '云·星穹铁道', 'adb': '安卓设备', 'playcover': 'PlayCover'},

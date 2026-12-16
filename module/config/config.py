@@ -3,6 +3,7 @@ import time
 import copy
 import hashlib
 import os
+import platform
 import shutil
 import tempfile
 import threading
@@ -131,7 +132,7 @@ _ENV_OVERRIDE_MAP = {
     "MARCH7TH_BROWSER_DOWNLOAD_USE_MIRROR": ("browser_download_use_mirror", lambda v: v.lower() in ("true", "1")),
     "MARCH7TH_LOG_LEVEL": ("log_level", lambda v: v.upper()),  # 日志等级：INFO, DEBUG, WARNING, ERROR
     "MARCH7TH_AFTER_FINISH": ("after_finish", lambda v: v),  # 任务完成后操作：None, Exit, Loop, Shutdown, Sleep, Hibernate, Restart, Logoff, TurnOffDisplay, RunScript
-    "MARCH7TH_BROWSER_TYPE": ("browser_type", lambda v: v),  # 浏览器类型：integrated, edge, chrome
+    "MARCH7TH_BROWSER_TYPE": ("browser_type", lambda v: v),  # 浏览器类型：webkit, integrated, edge, chrome
     "MARCH7TH_NO_RUN_IMMEDIATELY": ("no_run_immediately", lambda v: v.lower() in ("true", "1")),
 }
 
@@ -150,6 +151,18 @@ _DESKTOP_TWIN_OVERRIDES = {
     "auto_set_resolution_enable": False,
     "auto_set_game_path_enable": False,
 }
+
+
+def default_config_overrides(platform_name=None, machine=None):
+    """按运行平台返回默认配置覆写（不修改跨平台模板文件，老配置显式值仍优先）。"""
+    plat = sys.platform if platform_name is None else platform_name
+    arch = (platform.machine() if machine is None else machine).lower()
+    if plat == "darwin" and arch in ("arm64", "aarch64"):
+        return {
+            "browser_type": "webkit",
+            "cloud_game_fullscreen_enable": False,
+        }
+    return {}
 
 
 def _get_env_override(config_key):
@@ -225,7 +238,9 @@ class Config(metaclass=SingletonMeta):
         """加载默认配置信息"""
         try:
             with open(config_example_path, 'r', encoding='utf-8') as file:
-                return self.yaml.load(file) or {}
+                defaults = self.yaml.load(file) or {}
+            defaults.update(default_config_overrides())
+            return defaults
         except FileNotFoundError:
             sys.exit("默认配置文件未找到")
 
