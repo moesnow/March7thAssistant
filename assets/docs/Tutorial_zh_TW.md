@@ -41,7 +41,7 @@
 4. 開啟解壓出來的資料夾，雙擊 `March7th Launcher.exe`。
 5. 第一次開啟會顯示《免責宣告》，讀完後點同意。
 
-> 小助手接入了第三方服務 [Mirror醬](https://mirrorchyan.com/?source=m7a-tutorial)。在中國大陸下載慢的話，可以試試 [Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-tutorial)。
+> 小助手接入了第三方服務 [Mirror醬](https://mirrorchyan.com/?source=m7a-tutorial)。在中國大陸下載慢的話，可以試試 [Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=windows&arch=&channel=stable&source=m7a-tutorial)。
 
 ### macOS
 
@@ -51,7 +51,7 @@
 2. 雙擊開啟下載好的 `.dmg` 檔案，將「三月七小助手」（非中文系統與終端中的實際檔名為 `March7th Assistant.app`）拖進右側的「應用程式（Applications）」資料夾。
 3. 在「應用程式」裡雙擊開啟「三月七小助手」。第一次開啟會顯示《免責宣告》，讀完後點同意。
 
-> 在中國大陸下載慢的話，可以試試 [Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=darwin&arch=arm64&channel=stable&source=m7a-tutorial)，下載到的是同一個安裝包。
+> 在中國大陸下載慢的話，可以試試 [Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=macos&arch=arm64&channel=stable&source=m7a-tutorial)，下載到的是同一個安裝包。
 
 **首次開啟遇到安全提示怎麼辦？**
 

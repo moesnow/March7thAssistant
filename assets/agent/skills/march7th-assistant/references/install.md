@@ -73,7 +73,7 @@ try {
 
 - 只支持 Apple 芯片（`sysctl -n hw.optional.arm64` 输出 `1`）且 macOS 15 及以上（`sw_vers -productVersion`）。不满足时告诉用户这台 Mac 装不了安装包，只能按项目 README 的「源码运行」使用，不要硬装。
 - 已有 `/Applications/March7th Assistant.app` 或登记过的 `.app` 时直接复用；要更新就用应用内更新或 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a" app_update`，不要用 DMG 覆盖。
-- 从同一个正式版接口取名为 `March7thAssistant_full_macos_arm64.dmg`、`state` 为 `uploaded` 的附件，用 `curl -fL` 下载到新建的临时目录；`shasum -a 256` 的结果与附件的 `digest` 一致才继续。GitHub 访问困难时，可以告诉用户有 [Mirror酱 macOS 下载页](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=darwin&arch=arm64&channel=stable&source=m7a-agent)，由用户自己决定是否使用。
+- 从同一个正式版接口取名为 `March7thAssistant_full_macos_arm64.dmg`、`state` 为 `uploaded` 的附件，用 `curl -fL` 下载到新建的临时目录；`shasum -a 256` 的结果与附件的 `digest` 一致才继续。GitHub 访问困难时，可以告诉用户有 [Mirror酱 macOS 下载页](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=macos&arch=arm64&channel=stable&source=m7a-agent)，由用户自己决定是否使用。
 - 用 `hdiutil attach -nobrowse -readonly -mountpoint <新建的临时目录> <DMG 路径>` 挂载，确认里面有 `March7th Assistant.app`，再用 `ditto` 复制成 `/Applications/March7th Assistant.app`（目标已存在就停下），最后 `hdiutil detach` 卸载并删掉临时文件。DMG 里指向「应用程序」的快捷方式不用管。
 - `/Applications` 写不进去时不要用 `sudo`：请用户打开下载好的 DMG，自己把「三月七小助手」拖进「应用程序」。
 - 用 `curl` 下载的安装包没有浏览器加的隔离标记，一般能直接打开。用户反馈首次打开提示「已损坏」或「无法验证开发者」时，先确认装的是刚才校验过的文件，再征得用户同意执行 `xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"`；不要关闭整个系统的 Gatekeeper。

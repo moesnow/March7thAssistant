@@ -16,7 +16,7 @@ A：March7thAssistant 接入了第三方服務 [Mirror醬](https://mirrorchyan.c
 
 同時 CDK 也可以用於其他接入 Mirror醬 的專案，例如 MAA 等。
 
-[首次下載可點我前往 Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-faq)，macOS 安裝包請前往 [Mirror醬 macOS 下載頁](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=darwin&arch=arm64&channel=stable&source=m7a-faq)
+[首次下載可點我前往 Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=windows&arch=&channel=stable&source=m7a-faq)，macOS 安裝包請前往 [Mirror醬 macOS 下載頁](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=macos&arch=arm64&channel=stable&source=m7a-faq)
 
 ### Q：手機上能用小助手嗎？
 
