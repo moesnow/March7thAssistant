@@ -33,7 +33,7 @@ def save_error_screenshot(logger, *, propagate_errors=(), error=None, kind="task
         backend = get_control_backend(cfg)
         if backend == 'cloud':
             from module.game import cloud_game
-            if not cloud_game.driver:
+            if not cloud_game.driver and not getattr(cloud_game, "is_session_active", lambda: False)():
                 logger.debug("云游戏浏览器未运行，跳过错误截图")
                 return None
 

@@ -79,7 +79,7 @@ adb_tap_ms: 50 # 单次触摸点按的毫秒数。
 
 # 云崩铁配置
 cloud_game_enable: False # 是否启动云游戏
-cloud_game_fullscreen_enable: True # 云崩铁是否全屏运行
+cloud_game_fullscreen_enable: True # 云崩铁是否全屏运行（Apple Silicon macOS 默认 WebKit 下默认 False）
 cloud_game_use_paid_time: False # 是否使用付费时长（浏览器和 ADB 云 App 共用）
 cloud_game_max_queue_time: 60 # 最大排队等待时间（分钟，浏览器和 ADB 云 App 共用）
 cloud_game_use_mobile_data: False # 云·星穹铁道 App 提示正在用移动数据时是否继续，关闭时中断任务（仅 ADB 云 App 和安卓版）
@@ -94,7 +94,7 @@ cloud_game_login_timeout: 20 # 等待登录的超时时间（分钟），超时�
 
 # 云崩铁浏览器配置
 # integrated 模式下，启动时会自己自动下载一个浏览器专门用于执行脚本，
-browser_type: integrated # 云崩铁使用的浏览器类型，可选值：["integrated"（集成）, "edge", "chrome"]。
+browser_type: integrated # 云崩铁使用的浏览器类型，可选值：["webkit"（仅 Apple Silicon macOS 系统内置）, "integrated"（集成）, "edge", "chrome"]。
 browser_headless_enable: False # 是否启用无窗口模式。
 browser_headless_restart_on_not_logged_in: True # 无窗口模式下若未登录，是否自动以有窗口模式重启浏览器以便登录。
 browser_dump_cookies_enable: False # （用于调试）是否转储 Cookies

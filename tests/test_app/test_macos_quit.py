@@ -49,7 +49,7 @@ def test_macos_theme_listener_uses_qt_color_scheme_without_thread(qtbot, monkeyp
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="仅 macOS 有 Cocoa 退出流程")
-@pytest.mark.parametrize("close_action", ["close", "ask"])
+@pytest.mark.parametrize("close_action", ["close", "ask", "minimize"])
 def test_macos_terminate_unwinds_event_loop_cleanly(tmp_path, close_action):
     pytest.importorskip("AppKit")
 
@@ -105,17 +105,23 @@ def test_macos_terminate_unwinds_event_loop_cleanly(tmp_path, close_action):
 
         w = mw.MainWindow()
         assert isinstance(w.themeListener, QtThemeListener), type(w.themeListener)
+
+        orig_do_quit = w._do_quit
+        def tracked_do_quit(*a, **k):
+            print("DO_QUIT_CALLED", flush=True)
+            return orig_do_quit(*a, **k)
+        w._do_quit = tracked_do_quit
+
+        orig_close_event = w.closeEvent
+        def tracked_close_event(e):
+            print("CLOSE_EVENT_CALLED", flush=True)
+            return orig_close_event(e)
+        w.closeEvent = tracked_close_event
+
         w.setWindowOpacity(0.0)
         w.show()
 
         def trigger():
-            if close_action == "ask":
-                def confirm_close():
-                    from app.card.messagebox_custom import MessageBoxCloseWindow
-                    dialog = w.findChild(MessageBoxCloseWindow)
-                    if dialog is not None:
-                        dialog.cancelButton.click()
-                QTimer.singleShot(150, confirm_close)
             AppKit.NSApp.terminate_(None)
 
         QTimer.singleShot(200, trigger)
@@ -144,5 +150,123 @@ def test_macos_terminate_unwinds_event_loop_cleanly(tmp_path, close_action):
         timeout=20,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "DO_QUIT_CALLED" in result.stdout, result.stdout + result.stderr
+    assert "CLOSE_EVENT_CALLED" not in result.stdout, result.stdout + result.stderr
+    assert "EXEC_RETURNED rc=0" in result.stdout, result.stdout + result.stderr
+    assert "ATEXIT_OK" in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="仅 macOS 有 Cmd+W 与 Cocoa 退出交互")
+def test_macos_cmd_w_minimizes_without_quitting_and_cmd_q_quits_even_with_modal(tmp_path):
+    pytest.importorskip("AppKit")
+
+    source = textwrap.dedent("""\
+        import atexit
+        import faulthandler
+        from functools import partial
+        import os
+        import resource
+        import sys
+
+        import AppKit
+        from PySide6.QtCore import Qt, QTimer
+        from PySide6.QtGui import QKeySequence
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication, QWidget
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        faulthandler.enable(all_threads=True)
+        atexit.register(lambda: print("ATEXIT_OK", flush=True))
+
+        from utils import data_migration
+        data_migration.initialize(override=os.environ["TEST_DATA_DIR"])
+
+        from app.common.application import create_application
+        QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+        QApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
+        app = create_application(sys.argv)
+
+        from module.config import cfg
+        cfg.set_value("close_window_action", "ask")
+        cfg.set_value("auto_update", True)
+
+        from app import main_window as mw
+
+        def _stub_page(object_name, parent=None):
+            page = QWidget(parent)
+            page.setObjectName(object_name)
+            return page
+
+        mw.checkUpdate = lambda *a, **k: None
+        mw.checkAnnouncement = lambda *a, **k: None
+        mw.disclaimer = lambda *a, **k: None
+        mw.SetupModel.pending = staticmethod(lambda *a, **k: False)
+        for name, object_name in (
+            ("HelpInterface", "helpInterface"),
+            ("WarpInterface", "warpInterface"),
+            ("ToolsInterface", "toolsInterface"),
+            ("WorkflowInterface", "workflowInterface"),
+            ("SettingInterface", "settingInterface"),
+        ):
+            setattr(mw, name, partial(_stub_page, object_name))
+
+        w = mw.MainWindow()
+        assert w._closeWindowShortcut.key() == QKeySequence(QKeySequence.StandardKey.Close)
+        w.setWindowOpacity(0.0)
+        w.show()
+        w.activateWindow()
+
+        # 第 1 步：真实发送 Cmd+W 按键事件 -> 弹出关闭确认 -> 点「最小化到托盘」-> 隐藏且进程存活
+        def step1_cmd_w_minimize():
+            def click_minimize():
+                from app.card.messagebox_custom import MessageBoxCloseWindow
+                dialog = w.findChild(MessageBoxCloseWindow)
+                assert dialog is not None, "Cmd+W 未弹出关闭确认弹窗"
+                dialog.yesButton.click()
+            QTimer.singleShot(120, click_minimize)
+            QTest.keyClick(w, Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)
+
+        # 第 2 步：确认主窗口已最小化到托盘且程序未退出，再恢复窗口并打开关闭确认弹窗，此时按 Cmd+Q 应干净退出且不改写配置
+        def step2_verify_minimized_then_cmd_q_with_modal():
+            assert not w.isVisible(), "点最小化到托盘后主窗口仍可见"
+            assert w.is_minimized_to_tray(), "未进入最小化到托盘状态"
+            assert not w._quitting, "点最小化到托盘不应退出程序"
+            print("MINIMIZE_OK", flush=True)
+
+            w.show()
+            w.activateWindow()
+            def trigger_cmd_q():
+                AppKit.NSApp.terminate_(None)
+            QTimer.singleShot(120, trigger_cmd_q)
+            QTest.keyClick(w, Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)
+
+        QTimer.singleShot(150, step1_cmd_w_minimize)
+        QTimer.singleShot(550, step2_verify_minimized_then_cmd_q_with_modal)
+        QTimer.singleShot(6000, lambda: (print("TIMEOUT", flush=True), os._exit(99)))
+        rc = app.exec()
+        assert cfg.get_value("close_window_action") == "ask", f"Cmd+Q 不应改写配置: {cfg.get_value('close_window_action')}"
+        print(f"EXEC_RETURNED rc={rc}", flush=True)
+        sys.exit(rc)
+    """)
+
+    data_dir = tmp_path / "data_cmd_w_q"
+    data_dir.mkdir()
+    environment = dict(
+        os.environ,
+        QT_QPA_PLATFORM="cocoa",
+        TEST_DATA_DIR=str(data_dir),
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", source],
+        cwd=Path(__file__).resolve().parents[2],
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MINIMIZE_OK" in result.stdout, result.stdout + result.stderr
     assert "EXEC_RETURNED rc=0" in result.stdout, result.stdout + result.stderr
     assert "ATEXIT_OK" in result.stdout, result.stdout + result.stderr

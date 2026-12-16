@@ -14,7 +14,7 @@ A：March7thAssistant 接入了第三方服务 [Mirror酱](https://mirrorchyan.c
 
 同时 CDK 也可以用于其他接入 Mirror酱 的项目，例如 MAA 等。
 
-[首次下载可点我前往 Mirror酱 高速下载](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-faq)
+[首次下载可点我前往 Mirror酱 高速下载](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-faq)，macOS 安装包请前往 [Mirror酱 macOS 下载页](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=darwin&arch=arm64&channel=stable&source=m7a-faq)
 
 ### Q：手机上能用小助手吗？
 
@@ -33,6 +33,39 @@ Windows Defender：`病毒和威胁防护` → `管理设置` → `添加或删�
 （注意：可能还需要将 `应用和浏览器控制` → `智能应用控制设置` → `切换为关闭` ）
 
 火绒安全软件：`主界面` → `右上角菜单` → `信任区` 可以参考 [教程](https://cs.xunyou.com/html/282/15252.shtml) 图示操作
+
+### Q：macOS 首次打开提示「无法验证开发者」或「已损坏，无法打开」怎么办？
+
+A：本项目是免费开源软件，未购买 Apple 开发者会员，因此未经过苹果公证。通过浏览器下载安装包并拖入「应用程序」后，macOS 会为文件加上下载隔离标记（`com.apple.quarantine`），首次打开可能出现两种提示：
+
+- **「无法验证开发者」/「Apple 无法检查其是否包含恶意软件」**：未公证开源应用的常规安全拦截。
+- **「已损坏，无法打开」**：既可能是未公证应用触发的隔离拦截，也可能是安装包**下载不完整或来源异常**导致的真实损坏。**请先确认安装包来自官方 [GitHub Releases](https://github.com/moesnow/March7thAssistant/releases/latest) 或 Mirror酱（可以在终端执行 `shasum -a 256 ~/Downloads/March7thAssistant_full_macos_arm64.dmg`，把结果和发布页上这个文件旁边显示的 SHA-256 校验值对比，或者重新下载一次）**，确认来源与完整性后再执行单应用放行。
+
+请先确认已经把「三月七小助手」（非中文系统与终端中的实际文件名为 `March7th Assistant.app`）拖进了「应用程序（Applications）」文件夹，再按下面方式二选一：
+
+1. **方法一（推荐：核验来源后清除单应用隔离标记，一步到位）**：确认来自官方发布页且文件完整后，不需要输入管理员密码。按 `Command + 空格` 搜并打开 Mac 自带的「终端」，粘贴执行下面这行命令（路径需保持英文文件名 `March7th Assistant.app`），无报错返回后重新双击打开「三月七小助手」即可（若仍提示损坏，请重新下载并核对 SHA-256 校验值）：
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"
+```
+
+2. **方法二（图形界面放行，仅适合提示「无法验证开发者」时）**：先点「完成」关闭提示框。打开 Mac 的「系统设置」，进入「隐私与安全性」，往下滑找到被拦截的「三月七小助手」（非中文系统显示为 `March7th Assistant`），点「仍要打开」，输入开机密码确认即可。如果页面里未出现「仍要打开」按钮，在确认官方来源与文件完整后改用上面的方法一。
+
+注意：只需清除这一个应用的隔离属性，请不要关闭整个系统的 Gatekeeper 或关闭系统完整性保护（SIP）。首次放行后，后续通过小助手内置的自动更新升级无需再次手动清除隔离标记；若是手动重新下载 DMG 覆盖安装且再次出现拦截提示，确认文件完整后重新执行上面的 `xattr` 命令即可。如果提示系统版本过低或无法在此 Mac 上运行，请确认电脑为 Apple Silicon（M 系列芯片）且系统为 macOS 15 及以上。
+
+### Q：macOS 安装版如何更新？数据和日志保存在哪里？升级会丢数据吗？
+
+A：macOS 安装版（中文系统下显示为「三月七小助手」，实际包路径为 `/Applications/March7th Assistant.app`）支持在应用内通过 **GitHub** 或 **Mirror 酱** 直接自动更新：发现新版本后点击「立即更新」，程序会自动下载并校验安装包完整性，退出后原地替换 `.app` 并重启新版本（若应用位于需要管理员权限的目录，会弹出 macOS 原生授权框）。也可以手动下载新版 `.dmg` 关闭小助手后拖入「应用程序」选择「替换」。
+
+配置、运行记录、抽卡记录、日志等用户数据统一保存在：
+
+```text
+~/Library/Application Support/March7thAssistant/userdata
+```
+
+因为用户数据与应用程序包分开存放，无论应用内自动更新还是手动拖入覆盖升级，都不会丢失任何设置和记录。注意：由于应用采用免费 Ad-hoc 签名，升级后若使用 PlayCover 模式时发现辅助功能或录屏权限失效，打开 Mac 的「系统设置」，在「隐私与安全性」中重新勾选一次即可。
+
+在 Finder（访达）中 `~/Library`（资源库）默认是隐藏的，平时不需要手动翻找目录，直接打开小助手的「设置 → 数据与备份」，点击「数据文件夹」右侧的「打开文件夹」即可直达该目录；查看运行日志也可以在「运行」页点「打开日志文件夹」。Apple Silicon Mac 玩云游戏默认使用「系统内置（WebKit）」，无需额外下载浏览器；若改用集成/Chrome/Edge 浏览器或 ADB 工具，相关组件保存在同级的 `WebBrowser` 与 `PlatformTools` 目录中。如果是从源码运行小助手，数据仍保存在代码仓库目录内的 `userdata`。
 
 ### Q：开了滤镜、帧率显示或性能检测软件后，为什么总是识别失败/提示切换到界面失败？
 

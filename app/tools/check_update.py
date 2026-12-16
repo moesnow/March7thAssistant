@@ -9,7 +9,14 @@ from qfluentwidgets import InfoBarPosition, TextWrap
 
 from module.config import cfg
 from module.localization import tr
-from module.update.version_check import VersionCheckError, check_for_update
+from module.update.version_check import (
+    MIRRORCHYAN_ERROR_RESOURCE_NOT_FOUND,
+    OFFICIAL_DOWNLOAD_URL,
+    VersionCheckError,
+    check_for_update,
+    is_macos_bundle_update_supported,
+    supports_in_app_update,
+)
 from module.update.changelog import (ChangelogCancelled, clean_release_body,
                                      collect_update_notes, fetch_changelog,
                                      render_update_markdown)
@@ -96,9 +103,13 @@ class UpdateThread(NetworkCheckThread):
         self.api_base = ""
         self.prerelease = False
         self.mirror_version_mismatch = False
+        self.mirror_unavailable_reason = ""
+        self.has_compatible_macos_dmg: bool | None = None
 
     def check(self):
         try:
+            in_app_update = supports_in_app_update()
+            macos_bundle = is_macos_bundle_update_supported()
             source = cfg.update_source
             cdk = cfg.mirrorchyan_cdk
             prerelease = cfg.update_prerelease_enable
@@ -107,40 +118,91 @@ class UpdateThread(NetworkCheckThread):
             full = cfg.update_full_enable or source == "MirrorChyan"
 
             # 始终先请求 GitHub，获取 html_url、更新日志等信息
-            github_info = check_for_update("GitHub", prerelease=prerelease, full=full, http=self.http)
+            if in_app_update:
+                github_kwargs = {"prerelease": prerelease, "full": full, "http": self.http}
+                if macos_bundle:
+                    github_kwargs["allow_missing_asset"] = True
+                github_info = check_for_update("GitHub", **github_kwargs)
+            else:
+                github_info = check_for_update(
+                    "GitHub",
+                    prerelease=prerelease,
+                    full=False,
+                    http=self.http,
+                    require_asset=False,
+                )
 
-            # 如果用户配置了 Mirror酱，再请求 Mirror酱
-            if source == "MirrorChyan" and cdk:
-                mirror_info = check_for_update("MirrorChyan", cdk, prerelease, full=full,
-                                               mirrorchyan_fallback=False, http=self.http)
+            macos_missing_dmg = (
+                macos_bundle
+                and github_info is not None
+                and getattr(github_info, "has_compatible_macos_dmg", None) is False
+            )
+
+            # 支持应用内自动更新的平台（Windows / macOS .app）在目标发布有包时请求 Mirror酱
+            if in_app_update and not macos_missing_dmg and source == "MirrorChyan" and cdk:
+                mirror_unavailable = False
+                try:
+                    mirror_info = check_for_update("MirrorChyan", cdk, prerelease, full=full,
+                                                   mirrorchyan_fallback=False, http=self.http)
+                except VersionCheckError as mirror_error:
+                    if (
+                        mirror_error.error_code == MIRRORCHYAN_ERROR_RESOURCE_NOT_FOUND
+                        and github_info is not None
+                    ):
+                        log.warning(f"Mirror酱 暂未提供当前平台或通道安装包，保留开源渠道更新: {mirror_error}")
+                        self.mirror_unavailable_reason = tr("该渠道暂未提供当前平台安装包，请稍后重试")
+                        mirror_info = None
+                        mirror_unavailable = True
+                    else:
+                        raise
 
                 if github_info is None:
                     self.updateSignal.emit(UpdateStatus.SUCCESS)
                     return
 
-                if mirror_info is None:
-                    # Mirror酱 认为已是最新版本，以 Mirror酱 为准
-                    self.updateSignal.emit(UpdateStatus.SUCCESS)
-                    return
+                if not mirror_unavailable:
+                    if mirror_info is None:
+                        # Mirror酱 认为已是最新版本，以 Mirror酱 为准
+                        self.updateSignal.emit(UpdateStatus.SUCCESS)
+                        return
 
-                if Version(mirror_info.version) == Version(github_info.version):
-                    self.mirrorchyan_assert_url = mirror_info.url
-                    self.mirrorchyan_assert_name = mirror_info.file_name
-                    self.mirrorchyan_assert_sha256 = mirror_info.sha256
-                else:
-                    self.mirror_version_mismatch = True
+                    same_version = Version(mirror_info.version) == Version(github_info.version)
+                    same_macos_digest = (
+                        not macos_bundle
+                        or not github_info.sha256
+                        or not mirror_info.sha256
+                        or mirror_info.sha256 == github_info.sha256
+                    )
+                    if same_version and same_macos_digest:
+                        self.mirrorchyan_assert_url = mirror_info.url
+                        self.mirrorchyan_assert_name = mirror_info.file_name
+                        self.mirrorchyan_assert_sha256 = mirror_info.sha256
+                    else:
+                        self.mirror_version_mismatch = True
 
             if github_info is None:
                 self.updateSignal.emit(UpdateStatus.SUCCESS)
                 return
 
-            self.github_assert_url = github_info.url
-            self.github_assert_name = github_info.file_name
-            self.github_assert_sha256 = github_info.sha256
+            if in_app_update and not macos_missing_dmg:
+                self.github_assert_url = github_info.url
+                self.github_assert_name = github_info.file_name
+                self.github_assert_sha256 = github_info.sha256
+            else:
+                self.github_assert_url = ""
+                self.github_assert_name = ""
+                self.github_assert_sha256 = ""
+                self.mirrorchyan_assert_url = ""
+                self.mirrorchyan_assert_name = ""
+                self.mirrorchyan_assert_sha256 = ""
+                self.mirror_version_mismatch = False
+                self.mirror_unavailable_reason = ""
             self.html_url = github_info.html_url
             self.version = github_info.version
             self.latest_note = github_info.release_note or ""
             self.api_base = github_info.api_base
+            raw_has_dmg = getattr(github_info, "has_compatible_macos_dmg", None)
+            self.has_compatible_macos_dmg = None if raw_has_dmg is None else bool(raw_has_dmg)
 
             # 构建更新日志（始终使用 GitHub 的 release notes）
             raw_note = self.latest_note
@@ -170,12 +232,29 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
         assert_name: str,
         assert_sha256: str,
         message_box,
+        *,
+        fallback_url: str = "",
+        expected_version: str | None = None,
     ):
+        if not supports_in_app_update() or not assert_url or not assert_name:
+            target_url = fallback_url or OFFICIAL_DOWNLOAD_URL
+            log.warning(f"当前平台或版本不支持应用内自动更新，已改为打开链接: {target_url}")
+            if message_box is not None:
+                message_box.reject()
+            QDesktopServices.openUrl(QUrl(target_url))
+            return
+
         from module.update.update_window import show_update_window
 
         message_box.reject()
         main_window = self.window() if hasattr(self, "window") else self
-        show_update_window(main_window, assert_url, assert_name, assert_sha256)
+        show_update_window(
+            main_window,
+            assert_url,
+            assert_name,
+            assert_sha256,
+            expected_version=expected_version,
+        )
 
     def handle_update(status: UpdateStatus):
         if thread.cancelled or self.update_thread is not thread:
@@ -195,15 +274,24 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
             if suppress_feedback:
                 return
 
+            can_in_app_update = supports_in_app_update() and bool(
+                update_thread.github_assert_url or update_thread.mirrorchyan_assert_url
+            )
             message_box = MessageBoxUpdate(
                 update_thread.title,
                 update_thread.content,
                 self.window(),
+                release_url=update_thread.html_url,
+                has_macos_dmg=update_thread.has_compatible_macos_dmg,
+                can_in_app_update=can_in_app_update,
             )
             message_box.prepareHistory(update_thread.current_version, update_thread.version,
                                        update_thread.latest_note)
-            if update_thread.mirror_version_mismatch:
-                message_box.showMirrorMismatch()
+            if can_in_app_update:
+                if update_thread.mirror_version_mismatch:
+                    message_box.showMirrorMismatch()
+                elif update_thread.mirror_unavailable_reason:
+                    message_box.showMirrorUnavailable(update_thread.mirror_unavailable_reason)
 
             notes_thread = UpdateNotesThread(
                 update_thread.current_version, update_thread.version, update_thread.latest_note,
@@ -230,6 +318,8 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
                     update_thread.github_assert_name,
                     update_thread.github_assert_sha256,
                     message_box,
+                    fallback_url=update_thread.html_url,
+                    expected_version=update_thread.version,
                 )
 
             def handle_mirrorchyan_click():
@@ -247,16 +337,21 @@ def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False
                     update_thread.mirrorchyan_assert_url,
                     update_thread.mirrorchyan_assert_name,
                     update_thread.mirrorchyan_assert_sha256,
-                    message_box
+                    message_box,
+                    fallback_url=update_thread.html_url,
+                    expected_version=update_thread.version,
                 )
 
-            if hasattr(message_box, "githubUpdateCard") and message_box.githubUpdateCard:
-                message_box.githubUpdateCard.clicked.connect(handle_github_click)
-            if hasattr(message_box, "mirrorchyanUpdateCard") and message_box.mirrorchyanUpdateCard:
-                message_box.mirrorchyanUpdateCard.clicked.connect(handle_mirrorchyan_click)
+            if can_in_app_update:
+                if hasattr(message_box, "githubUpdateCard") and message_box.githubUpdateCard:
+                    message_box.githubUpdateCard.clicked.connect(handle_github_click)
+                if hasattr(message_box, "mirrorchyanUpdateCard") and message_box.mirrorchyanUpdateCard:
+                    message_box.mirrorchyanUpdateCard.clicked.connect(handle_mirrorchyan_click)
 
             if message_box.exec():
-                QDesktopServices.openUrl(QUrl(update_thread.html_url))
+                target_url = update_thread.html_url or ("" if can_in_app_update else OFFICIAL_DOWNLOAD_URL)
+                if target_url:
+                    QDesktopServices.openUrl(QUrl(target_url))
 
         elif status == UpdateStatus.SUCCESS:
             if hasattr(main_window, "setDetectedUpdateVersion"):

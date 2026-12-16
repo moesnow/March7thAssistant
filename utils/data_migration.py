@@ -410,9 +410,18 @@ def _legacy_mount(old):
         return False
 
 
+def _is_macos_bundle_install(install: Path) -> bool:
+    if not paths.is_macos_app_bundle():
+        return False
+    try:
+        return install.resolve() == paths.resource_dir().resolve()
+    except OSError:
+        return False
+
+
 def _choose(install, override, session):
     chosen = session or paths.select(install, override)
-    if chosen.mode == "custom":
+    if chosen.mode == "custom" or _is_macos_bundle_install(install):
         return chosen, {"status": "unchanged"}
     old = paths.Layout(install, install, "legacy")
     if not automatic_migration_allowed():
@@ -526,8 +535,14 @@ def initialize(install=None, override=None, session=None):
     inherited = paths.inherited(install, session or os.getenv(paths.SESSION_ENV))
     if session and inherited and not override:
         explicit = str(inherited.root) if inherited.mode == "custom" else None
-    elif explicit and inherited and (inherited.mode != "custom" or inherited.root != (install / explicit).resolve()):
-        inherited = None
+    elif explicit and inherited:
+        try:
+            expected_custom = paths.resolve_custom_data_dir(install, explicit)
+        except ValueError:
+            inherited = None
+        else:
+            if inherited.mode != "custom" or inherited.root != expected_custom:
+                inherited = None
     observer = paths.readonly_role()
     recovering = False
     initial = None
@@ -547,14 +562,15 @@ def initialize(install=None, override=None, session=None):
     except Exception as exc:
         chosen = paths.select(install, explicit)
         result = {"status": "failed", "reason": str(exc)}
+        bundle_install = _is_macos_bundle_install(install)
         try:
-            if not explicit and _read(chosen.storage).get("phase") == "moving":
+            if not explicit and not bundle_install and _read(chosen.storage).get("phase") == "moving":
                 chosen = paths.Layout(install, install, "legacy")
                 recovering = True
         except (OSError, ValueError):
             pass
         # A bookkeeping failure after commit must still route unfinished bulk items to the old paths.
-        if chosen.mode == "userdata":
+        if chosen.mode == "userdata" and not bundle_install:
             old = paths.Layout(install, install, "legacy")
             pending = tuple(k for k in paths.OPTIONAL if old.path(k).exists() and
                             (k in chosen.pending or not (chosen.root / k).exists()))

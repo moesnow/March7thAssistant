@@ -486,6 +486,8 @@ PC_TASK_HANDLERS = {
 def test_pc_command_dispatches_to_expected_handler(runner, action):
     if action in ("unknowable", "unknowabletemp") and sys.platform != "win32":
         pytest.skip("不可知域只支持 Windows 本地客户端")
+    if action == "app_update" and sys.platform != "win32":
+        pytest.skip("应用内自动更新仅支持 Windows")
     handler = runner
     for attribute in PC_TASK_HANDLERS[action].split("."):
         handler = getattr(handler, attribute)

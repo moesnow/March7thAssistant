@@ -909,6 +909,13 @@ class MainWindow(FluentWindow):
             'evey-decoration-upright.png', (-4, -9, 4, 3))
         self._searchShortcut = QShortcut(QKeySequence('Ctrl+K'), self)
         self._searchShortcut.activated.connect(self.openSearch)
+        if sys.platform == 'darwin':
+            from .common.application import install_macos_quit_event_filter
+
+            self._closeWindowShortcut = QShortcut(QKeySequence.StandardKey.Close, self)
+            self._closeWindowShortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            self._closeWindowShortcut.activated.connect(self.close)
+            self._macos_quit_filter = install_macos_quit_event_filter(QApplication.instance(), self)
         self.sidebar = WindowSidebar(self, self._initial_sidebar_width)
         self.sidebar.settled.connect(self._saveWindowState)
 

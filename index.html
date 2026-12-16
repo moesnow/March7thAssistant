@@ -9,8 +9,8 @@
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>三月七小助手 · 崩坏：星穹铁道全自动日常助手 | March7thAssistant</title>
-<meta name="description" content="三月七小助手（March7thAssistant）是免费开源的《崩坏：星穹铁道》自动化助手：每日实训、清体力、差分宇宙、货币战争、锄大地等日常周常一键完成，支持定时启动、消息推送，也可以交给 AI 助手操作；安卓版可以直接装在手机上，在后台完成日常和清体力。">
-<meta name="keywords" content="三月七小助手,March7thAssistant,M7A,崩坏星穹铁道,星穹铁道,星铁,崩铁,自动化,清体力,每日实训,差分宇宙,货币战争,锄大地,模拟宇宙,AI 助手,安卓版,手机,Shizuku">
+<meta name="description" content="三月七小助手（March7thAssistant）是免费开源的《崩坏：星穹铁道》自动化助手：每日实训、清体力、差分宇宙、货币战争、锄大地等日常周常一键完成，支持定时启动、消息推送，也可以交给 AI 助手操作。支持 Windows 和 macOS 电脑，安卓版可以直接装在手机上，在后台完成日常和清体力。">
+<meta name="keywords" content="三月七小助手,March7thAssistant,M7A,崩坏星穹铁道,星穹铁道,星铁,崩铁,自动化,清体力,每日实训,差分宇宙,货币战争,锄大地,模拟宇宙,AI 助手,macOS,Mac,安卓版,手机,Shizuku">
 <link rel="canonical" href="https://m7a.top/">
 <meta name="theme-color" content="#fff7fb" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1d1f20" media="(prefers-color-scheme: dark)">
@@ -21,13 +21,13 @@
 <meta property="og:locale" content="zh_CN">
 <meta property="og:url" content="https://m7a.top/">
 <meta property="og:title" content="三月七小助手 · 日常交给三月七，开拓留给你">
-<meta property="og:description" content="免费开源的《崩坏：星穹铁道》自动化助手：每日实训、清体力、周常玩法一键完成，支持定时启动、消息推送与 AI 助手操作，安卓手机也能用。">
+<meta property="og:description" content="免费开源的《崩坏：星穹铁道》自动化助手：每日实训、清体力、周常玩法一键完成，支持定时启动、消息推送与 AI 助手操作，Mac 和安卓手机也能用。">
 <meta property="og:image" content="https://m7a.top/website/img/og-cover.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"三月七小助手","alternateName":["March7thAssistant","M7A"],"url":"https://m7a.top/","image":"https://m7a.top/website/img/og-cover.jpg","description":"免费开源的《崩坏：星穹铁道》自动化助手：每日实训、清体力、周常玩法一键完成，支持定时启动、消息推送与 AI 助手操作，安卓手机也能用。","applicationCategory":"GameApplication","operatingSystem":"Windows 10, Windows 11, Android 10+","offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"},"license":"https://www.gnu.org/licenses/gpl-3.0.html","downloadUrl":"https://github.com/moesnow/March7thAssistant/releases/latest","codeRepository":"https://github.com/moesnow/March7thAssistant","inLanguage":"zh-CN"}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"三月七小助手","alternateName":["March7thAssistant","M7A"],"url":"https://m7a.top/","image":"https://m7a.top/website/img/og-cover.jpg","description":"免费开源的《崩坏：星穹铁道》自动化助手：每日实训、清体力、周常玩法一键完成，支持定时启动、消息推送与 AI 助手操作，Mac 和安卓手机也能用。","applicationCategory":"GameApplication","operatingSystem":"Windows 10, Windows 11, macOS 15+, Android 10+","offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"},"license":"https://www.gnu.org/licenses/gpl-3.0.html","downloadUrl":"https://github.com/moesnow/March7thAssistant/releases/latest","codeRepository":"https://github.com/moesnow/March7thAssistant","inLanguage":"zh-CN"}
 </script>
 <style>
 :root{
@@ -384,6 +384,8 @@ html:not(.js) .plat{display:none}
 .plat button:hover{color:var(--ink)}
 .plat [aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
 .plat .i{width:19px;height:19px}
+/* 三个选项卡在窄屏上放不下图标，只留文字并平分宽度 */
+@media (max-width:479px){.plat{width:100%}.plat button{flex:1 1 auto;min-width:0;padding:0 10px;font-size:15px;white-space:normal;line-height:1.2}.plat .i{display:none}}
 .dl-pt{margin:0 0 20px;font-size:20px;text-align:center}
 .js .dl-pt{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
@@ -398,18 +400,26 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 .start .n{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:var(--btn);color:#fff;font-weight:800}
 .start code{padding:1px 6px;border-radius:6px;background:var(--bg-soft);border:1px solid var(--line);color:var(--ink);font-size:.88em}
 .env{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px 24px;margin-top:20px;font-size:14.5px}
-.resale,.apk-tip{display:flex;gap:12px;margin-top:20px;padding:16px 20px;border-radius:18px;background:#fff7e6;border:1px solid #f5d9a3;color:#6b4a12;font-size:14.5px}
-.resale .i,.apk-tip .i{color:#c47f0a;margin-top:3px}
-.resale strong,.apk-tip strong{color:#5a3d0a}
-@media (prefers-color-scheme:dark){.resale,.apk-tip{background:rgba(255,196,90,.08);border-color:rgba(255,196,90,.28);color:#f2d9a8}.resale strong,.apk-tip strong{color:#ffe2a8}}
-/* 点 GitHub 直链后的提示：安卓安装包多一段安装报错的说明 */
+.resale,.dl-tip{display:flex;gap:12px;margin-top:20px;padding:16px 20px;border-radius:18px;background:#fff7e6;border:1px solid #f5d9a3;color:#6b4a12;font-size:14.5px}
+.resale .i,.dl-tip .i{color:#c47f0a;margin-top:3px}
+.resale strong,.dl-tip strong{color:#5a3d0a}
+@media (prefers-color-scheme:dark){.resale,.dl-tip{background:rgba(255,196,90,.08);border-color:rgba(255,196,90,.28);color:#f2d9a8}.resale strong,.dl-tip strong{color:#ffe2a8}}
+/* 安装提示（安卓安装包报错、Mac 首次打开被拦截）：标题单独一行 */
+.dl-tip>div{flex:1;min-width:0}
+.dl-tip strong{display:block;margin-bottom:4px}
+.dl-tip p+p{margin-top:6px}
+/* 放行命令：浅底代码框 + 复制按钮，窄屏时命令自动换行 */
+.cmd{display:flex;align-items:center;gap:10px;margin:10px 0;padding:8px 8px 8px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line-2)}
+.cmd code{flex:1;min-width:0;color:var(--ink);font-size:13.5px;overflow-wrap:anywhere}
+.cmd .copy{border-color:var(--line-2);background:var(--card);color:var(--ink)}
+.cmd .copy.ok{background:#1f9d6b;border-color:#1f9d6b;color:#fff}
+/* 点 GitHub 直链后的提示：安卓、Mac 安装包各多一段安装时的说明 */
 .gh-dlg{padding:26px 26px 22px}
 .gh-dlg h3{margin:0 40px 12px 0;font-size:19px}
 .gh-dlg p{font-size:15px}
 .gh-dlg p+p{margin-top:8px}
-.gh-dlg .apk-tip{margin-top:16px;padding:14px 16px;border-radius:16px}
-.gh-dlg .apk-tip strong{display:block;margin-bottom:4px}
-.gh-dlg .apk-tip p{font-size:14.5px}
+.gh-dlg .dl-tip{margin-top:16px;padding:14px 16px;border-radius:16px}
+.gh-dlg .dl-tip p{font-size:14.5px}
 .gh-dlg .acts{margin-top:22px}
 .gh-dlg [hidden]{display:none}
 @media (min-width:900px){.chans{grid-template-columns:1fr 1fr}.start{grid-template-columns:repeat(3,1fr)}}
@@ -423,6 +433,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 .faq details[open] summary::after{transform:translateY(-25%) rotate(225deg)}
 .faq details div{padding:0 0 22px;font-size:15.5px}
 .faq details div p+p{margin-top:8px}
+.faq code{padding:1px 6px;border-radius:6px;background:var(--card);border:1px solid var(--line);color:var(--ink);overflow-wrap:anywhere}
 .faq-more{margin-top:28px;text-align:center}
 
 /* 社区与支持 */
@@ -495,6 +506,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><path d="M8 2.5h8A1.5 1.5 0 0 1 17.5 4v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5Zm3 16h2"/></symbol>
   <symbol id="i-pc" viewBox="0 0 24 24"><path d="M3.5 4.5h17v11h-17v-11Zm5 15h7M12 15.5v4"/></symbol>
+  <symbol id="i-mac" viewBox="0 0 24 24"><path d="M5 16V6.5A1.5 1.5 0 0 1 6.5 5h11A1.5 1.5 0 0 1 19 6.5V16M2.5 16h19v.5a2.5 2.5 0 0 1-2.5 2.5H5a2.5 2.5 0 0 1-2.5-2.5V16Z"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8 12 3.5Zm-8.5 8.5 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20h-5v-5.5H9V20H4v-9.5Z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></symbol>
@@ -538,7 +550,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 <section class="hero">
   <div class="wrap">
     <div>
-      <a class="pill" href="#android"><b>新</b>安卓版来了，手机也能清体力<svg class="i"><use href="#i-chev"/></svg></a>
+      <a class="pill" href="#download" data-tab="t-mac"><b>新</b>macOS 版来了，Mac 也能清体力<svg class="i"><use href="#i-chev"/></svg></a>
       <h1>日常交给三月七，<br><span class="hl">开拓留给你。</span></h1>
       <p class="lead">免费开源的《崩坏：星穹铁道》自动化助手。每日实训、清体力、差分宇宙等日常与周常一键完成，还能定时启动、把结果推送到手机。</p>
       <div class="cta">
@@ -547,7 +559,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       </div>
       <ul class="facts">
         <li><svg class="i"><use href="#i-check"/></svg>完全免费 · GPL-3.0 开源</li>
-        <li><svg class="i"><use href="#i-check"/></svg>Windows 10 / 11 · Android 10+</li>
+        <li><svg class="i"><use href="#i-check"/></svg>Windows 10 / 11 · macOS 15+ · Android 10+</li>
         <li><svg class="i"><use href="#i-check"/></svg><span data-version="hero">持续更新中</span></li>
       </ul>
     </div>
@@ -633,7 +645,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       <article class="card">
         <span class="ic b"><svg class="i"><use href="#i-cloud"/></svg></span>
         <h3>云·星穹铁道</h3>
-        <p>通过浏览器运行云游戏，支持无窗口后台运行；macOS、Linux、Docker 和安卓 Termux 上也能用。</p>
+        <p>通过浏览器运行云游戏，支持无窗口后台运行；macOS 版不用另装浏览器，Linux、Docker 和安卓 Termux 上也能用。</p>
       </article>
       <article class="card">
         <span class="ic b"><svg class="i"><use href="#i-flow"/></svg></span>
@@ -744,7 +756,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
           <button role="tab" id="t-dev" aria-controls="p-dev" aria-selected="false" tabindex="-1">命令行</button>
         </div>
         <div class="panel" id="p-new" role="tabpanel" aria-labelledby="t-new">
-          <p>把这句话发给你的 AI 助手，它会按说明下载官方正式版、校验文件并解压到新目录：</p>
+          <p>把这句话发给你的 AI 助手，它会按说明下载官方正式版、校验文件，再解压到新目录（Mac 上是装进「应用程序」）：</p>
           <div class="prompt"><span id="prompt-install">帮我安装三月七小助手，说明见 https://m7a.top/assets/agent/skills/march7th-assistant/SKILL.md</span><button class="copy" type="button" data-copy="prompt-install"><svg class="i"><use href="#i-copy"/></svg><span>复制</span></button></div>
           <p>首次打开时的免责声明需要你本人阅读并确认，AI 助手不会代你点击。</p>
         </div>
@@ -760,6 +772,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 .\m7a.exe daily --after-finish None   <i># 运行每日实训</i>
 .\m7a.exe main --account all          <i># 多个账号轮流完整运行</i>
 .\m7a.exe --follow latest             <i># 查看最近一次运行</i></code></pre>
+          <p>macOS 版的入口是 <code>"/Applications/March7th Assistant.app/Contents/MacOS/m7a"</code>，参数相同，运行任务不需要提权。</p>
         </div>
       </div>
 
@@ -820,13 +833,14 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       <p class="eyebrow"><svg class="i"><use href="#i-down"/></svg>下载</p>
       <h2 id="download-t">下载三月七小助手</h2>
       <p>软件本身完全免费。电脑版和安卓版各有两个下载渠道，内容相同，按网络情况选择就好。</p>
-      <p class="dl-meta"><span>最新版本 <b data-version="full">最新正式版</b></span><span>Windows 10 / 11（64 位）</span><span>Android 10 及以上</span><a href="/docs/#/assets/docs/Changelog">更新日志</a></p>
+      <p class="dl-meta"><span>最新版本 <b data-version="full">最新正式版</b></span><span>Windows 10 / 11（64 位）</span><span>macOS 15 及以上（Apple 芯片）</span><span>Android 10 及以上</span><a href="/docs/#/assets/docs/Changelog">更新日志</a></p>
     </div>
 
     <div class="on-phone"><svg class="i"><use href="#i-info"/></svg><span style="flex:1">iPhone 暂不支持。想用电脑版的话，可以把下载页链接发到电脑上打开。</span><span id="page-link" hidden>https://m7a.top/#download</span><button class="copy" type="button" data-copy="page-link"><svg class="i"><use href="#i-copy"/></svg><span>复制链接</span></button></div>
 
     <div class="plat" role="tablist" aria-label="选择设备">
       <button role="tab" id="t-win" aria-controls="p-win" aria-selected="true"><svg class="i"><use href="#i-pc"/></svg>Windows 电脑</button>
+      <button role="tab" id="t-mac" aria-controls="p-mac" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-mac"/></svg>Mac 电脑</button>
       <button role="tab" id="t-and" aria-controls="p-and" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-phone"/></svg>安卓手机</button>
     </div>
 
@@ -882,7 +896,63 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       <a class="more" href="/docs/#/assets/docs/Tutorial">完整使用教程<svg class="i"><use href="#i-arrow"/></svg></a>
     </div>
     <div class="env" style="margin-top:8px">
-      <span>macOS / Linux：使用云·星穹铁道模式，见 <a href="https://github.com/moesnow/March7thAssistant#源码运行" target="_blank" rel="noopener">源码运行</a> · <a href="/docs/#/assets/docs/Docker">Docker 部署</a></span>
+      <span>Linux 电脑：使用云·星穹铁道模式，见 <a href="https://github.com/moesnow/March7thAssistant#源码运行" target="_blank" rel="noopener">源码运行</a> · <a href="/docs/#/assets/docs/Docker">Docker 部署</a></span>
+    </div>
+    </div>
+
+    <div class="dl-panel" id="p-mac" role="tabpanel" aria-labelledby="t-mac">
+    <h3 class="dl-pt">Mac 电脑版</h3>
+    <div class="chans">
+      <article class="chan rec">
+        <div><span class="badge">中国大陆推荐</span></div>
+        <div class="chan-hd">
+          <span class="ic"><svg class="i"><use href="#i-bolt"/></svg></span>
+          <div><h3>Mirror酱 高速下载</h3><p>国内 CDN 加速，大文件也能稳定下完</p></div>
+        </div>
+        <ul class="pros">
+          <li><svg class="i"><use href="#i-check"/></svg>国内网络下载快，不容易中断</li>
+          <li><svg class="i"><use href="#i-check"/></svg>填写 CDK 后，软件内更新同样走高速通道</li>
+          <li><svg class="i"><use href="#i-heart"/></svg>收入与开发者分成，直接支持三月七小助手的持续开发</li>
+          <li class="n"><svg class="i"><use href="#i-info"/></svg>付费服务，需要购买 CDK；Windows 版、安卓版和 MAA 等其他接入 Mirror酱 的项目也能用同一个 CDK</li>
+        </ul>
+        <div class="acts">
+          <a class="btn btn-primary" href="https://mirrorchyan.com/zh/download?rid=March7thAssistant&amp;os=darwin&amp;arch=arm64&amp;channel=stable&amp;source=m7a-website" target="_blank" rel="noopener">前往 Mirror酱 下载<svg class="i"><use href="#i-out"/></svg></a>
+          <a href="https://mirrorchyan.com/?source=m7a-website" target="_blank" rel="noopener">了解 Mirror酱</a>
+        </div>
+      </article>
+      <article class="chan">
+        <div><span class="badge g">官方 · 免费</span></div>
+        <div class="chan-hd">
+          <span class="ic b"><svg class="i"><use href="#i-gh"/></svg></span>
+          <div><h3>GitHub 免费下载</h3><p>项目官方发布页，与 Windows 版同时发布</p></div>
+        </div>
+        <ul class="pros">
+          <li><svg class="i"><use href="#i-check"/></svg>完全免费，下载与软件内更新都不收费</li>
+          <li><svg class="i"><use href="#i-check"/></svg>一个 DMG 安装包，打开后拖进「应用程序」就能用</li>
+          <li><svg class="i"><use href="#i-check"/></svg>发布页附带 SHA-256 校验值，可以核对文件是否完整</li>
+          <li class="n"><svg class="i"><use href="#i-info"/></svg>中国大陆访问 GitHub 可能很慢，甚至无法连接</li>
+        </ul>
+        <div class="acts">
+          <a class="btn btn-ghost" href="https://github.com/moesnow/March7thAssistant/releases/latest/download/March7thAssistant_full_macos_arm64.dmg" data-gh-dl="mac"><svg class="i"><use href="#i-down"/></svg>下载安装包 .dmg</a>
+          <a href="https://github.com/moesnow/March7thAssistant/releases/latest" target="_blank" rel="noopener">全部版本</a>
+        </div>
+      </article>
+    </div>
+    <p class="which"><svg class="i"><use href="#i-info"/></svg><span>不知道选哪个？能流畅打开 GitHub 就用 GitHub；下载很慢、经常中断，推荐 Mirror酱，顺便支持一下开发者。</span></p>
+
+    <h3 class="start-t">下载之后，三步开始</h3>
+    <div class="start">
+      <div class="card"><span class="n">1</span><h3>安装</h3><p>打开下载好的 DMG，把「三月七小助手」拖进「应用程序」文件夹。</p></div>
+      <div class="card"><span class="n">2</span><h3>打开</h3><p>在「应用程序」里打开「三月七小助手」，阅读并确认免责声明。第一次打开被系统拦截时，按下面的说明放行。</p></div>
+      <div class="card"><span class="n">3</span><h3>开始</h3><p>在配置向导里选好运行方式（云游戏默认用系统自带的 WebKit，不用另装浏览器），点击「完整运行」，剩下的交给三月七。</p></div>
+    </div>
+    <div class="dl-tip"><svg class="i"><use href="#i-warn"/></svg><div><strong>第一次打开提示“无法验证开发者”或“已损坏，无法打开”？</strong><p>小助手免费开源，没有经过苹果公证，macOS 会拦截从浏览器下载的应用。确认安装包是从上面两个渠道下载的，打开「终端」执行下面这行命令，再重新打开就好。它只放行小助手这一个应用，不需要关闭系统的安全保护。</p><div class="cmd"><code id="mac-xattr">xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"</code><button class="copy" type="button" data-copy="mac-xattr"><svg class="i"><use href="#i-copy"/></svg><span>复制</span></button></div><p>执行后仍提示已损坏，说明安装包没下完整，请重新下载。之后用软件内更新升级，不需要再执行这行命令。</p></div></div>
+    <div class="env">
+      <span>需要 <strong>Apple 芯片（M 系列）的 Mac</strong>，系统为 <strong>macOS 15 及以上</strong>，游戏语言设为<strong>简体中文</strong>。可以用云·星穹铁道运行，也可以用 PlayCover 运行 iOS 版（实验性），或者通过 ADB 连接安卓设备。</span>
+      <a class="more" href="/docs/#/assets/docs/Tutorial?id=macos">macOS 使用教程<svg class="i"><use href="#i-arrow"/></svg></a>
+    </div>
+    <div class="env" style="margin-top:8px">
+      <span>Intel 芯片的 Mac：使用云·星穹铁道模式，见 <a href="https://github.com/moesnow/March7thAssistant#源码运行" target="_blank" rel="noopener">源码运行</a> · <a href="/docs/#/assets/docs/Docker">Docker 部署</a></span>
     </div>
     </div>
 
@@ -946,11 +1016,13 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       <h3 id="gh-dl-t">正在连接 GitHub…</h3>
       <p>浏览器正在向 GitHub 请求文件。在中国大陆，有时要等几十秒甚至更久才开始下载，这段时间页面看起来没有反应，不用重复点击。</p>
       <p>开始下载后，进度会显示在浏览器的下载列表里（手机上一般在通知栏）。如果一直没开始，或者下载很慢、经常中断，可以改用 Mirror酱 高速下载。</p>
-      <div class="apk-tip" data-for="android"><svg class="i"><use href="#i-warn"/></svg><div><strong>安装时提示“安装失败”“该安装包未包含任何证书”“安装包没有签名文件”？</strong><p>官方安装包都有签名，出现这类提示，说明安装包没下完整或下载时损坏了。删掉下载好的 APK 再下一次；反复出现就换个浏览器或网络，或者改用 Mirror酱。</p></div></div>
+      <div class="dl-tip" data-for="android"><svg class="i"><use href="#i-warn"/></svg><div><strong>安装时提示“安装失败”“该安装包未包含任何证书”“安装包没有签名文件”？</strong><p>官方安装包都有签名，出现这类提示，说明安装包没下完整或下载时损坏了。删掉下载好的 APK 再下一次；反复出现就换个浏览器或网络，或者改用 Mirror酱。</p></div></div>
+      <div class="dl-tip" data-for="mac"><svg class="i"><use href="#i-warn"/></svg><div><strong>装好后第一次打开，提示“无法验证开发者”或“已损坏，无法打开”？</strong><p>小助手没有经过苹果公证，macOS 会拦截从浏览器下载的应用。关闭这个提示后，按页面上「三步开始」下面的说明放行就好；放行后仍提示已损坏，说明安装包没下完整，请重新下载。</p></div></div>
       <form method="dialog" class="acts">
         <button class="btn btn-primary" autofocus>知道了</button>
         <a class="btn btn-ghost" data-for="win" href="https://mirrorchyan.com/zh/download?rid=March7thAssistant&amp;os=&amp;arch=&amp;channel=stable&amp;source=m7a-website" target="_blank" rel="noopener">改用 Mirror酱 下载<svg class="i"><use href="#i-out"/></svg></a>
         <a class="btn btn-ghost" data-for="android" href="https://mirrorchyan.com/zh/download?rid=March7thAssistant&amp;os=android&amp;arch=&amp;channel=stable&amp;source=m7a-website" target="_blank" rel="noopener">改用 Mirror酱 下载<svg class="i"><use href="#i-out"/></svg></a>
+        <a class="btn btn-ghost" data-for="mac" href="https://mirrorchyan.com/zh/download?rid=March7thAssistant&amp;os=darwin&amp;arch=arm64&amp;channel=stable&amp;source=m7a-website" target="_blank" rel="noopener">改用 Mirror酱 下载<svg class="i"><use href="#i-out"/></svg></a>
       </form>
     </dialog>
   </div>
@@ -973,7 +1045,11 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       </details>
       <details>
         <summary>电脑和游戏需要怎么设置？</summary>
-        <div><p>需要 Windows 10 / 11 和 PC 版游戏客户端。游戏以 1920×1080 分辨率窗口化运行（不可用时再选全屏），语言设为简体中文，并关闭帧率监控、HDR、N 卡游戏滤镜等会遮挡或改变画面的软件。macOS / Linux 用户可以使用云·星穹铁道模式，安卓手机请使用安卓版。</p></div>
+        <div><p>Windows 电脑需要 Windows 10 / 11 和 PC 版游戏客户端。游戏以 1920×1080 分辨率窗口化运行（不可用时再选全屏），语言设为简体中文，并关闭帧率监控、HDR、N 卡游戏滤镜等会遮挡或改变画面的软件。</p><p>Mac 需要 Apple 芯片（M 系列）和 macOS 15 及以上，安装 macOS 版后用云·星穹铁道运行，也可以用 PlayCover 运行 iOS 版（实验性），或者通过 ADB 连接安卓设备。Linux 用户可以使用云·星穹铁道模式，安卓手机请使用安卓版。</p></div>
+      </details>
+      <details>
+        <summary>Mac 第一次打开提示“已损坏”或“无法验证开发者”怎么办？</summary>
+        <div><p>小助手免费开源，没有经过苹果公证，macOS 会拦截从浏览器下载的应用。确认安装包来自官方 GitHub 或 Mirror酱，并且已经拖进「应用程序」，然后打开「终端」执行 <code>xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"</code>，再重新打开就好。这只放行小助手这一个应用，不需要关闭系统的安全保护；之后用软件内更新升级也不用再执行。</p><p>只提示“无法验证开发者”时，也可以打开「系统设置 → 隐私与安全性」，找到小助手后点「仍要打开」。执行命令后仍提示已损坏，说明安装包没下完整，请重新下载。详见 <a href="/docs/#/assets/docs/Tutorial?id=macos">使用教程</a>。</p></div>
       </details>
       <details>
         <summary>手机上能用吗？安卓版和电脑版有什么不同？</summary>
@@ -985,11 +1061,11 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       </details>
       <details>
         <summary>运行的时候还能用电脑吗？</summary>
-        <div><p>可以。本地游戏默认使用前台模式，运行期间请不要动电脑；在「设置 → 运行方式 → 本地操作模式」切换为后台后，游戏窗口留在其他窗口后面也能运行（点击时会短暂借用鼠标，游戏窗口不能最小化）。Windows 专业版、企业版还可以使用<a href="/docs/#/assets/docs/DesktopTwin">桌面分身</a>（实验性），让游戏和小助手在独立的 Windows 桌面里运行，完全不占用键鼠。也可以开启云·星穹铁道的无窗口模式（锄大地、模拟宇宙除外），或者使用远程本地多用户桌面。详见 <a href="/docs/#/assets/docs/Background">后台运行</a>。</p></div>
+        <div><p>可以。本地游戏默认使用前台模式，运行期间请不要动电脑；在「设置 → 运行方式 → 本地操作模式」切换为后台后，游戏窗口留在其他窗口后面也能运行（点击时会短暂借用鼠标，游戏窗口不能最小化）。Windows 专业版、企业版还可以使用<a href="/docs/#/assets/docs/DesktopTwin">桌面分身</a>（实验性），让游戏和小助手在独立的 Windows 桌面里运行，完全不占用键鼠。也可以开启云·星穹铁道的无窗口模式（锄大地、模拟宇宙除外），或者使用远程本地多用户桌面。Mac 上的 PlayCover 运行方式同样不占用键鼠，游戏窗口被挡住也能运行（不能最小化）。详见 <a href="/docs/#/assets/docs/Background">后台运行</a>。</p></div>
       </details>
       <details>
         <summary>以后怎么更新？</summary>
-        <div><p>有新版本时小助手会弹窗提示，点击即可下载更新；也可以在设置页最底部手动检查更新。默认从 GitHub 免费下载更新，填写 Mirror酱 CDK 后可以在国内高速增量更新。</p><p>安卓版有新版本时首页会提示，也可以在 App 的「设置 → 应用更新」里检查和安装更新。</p></div>
+        <div><p>有新版本时小助手会弹窗提示，点击即可下载更新；也可以在设置页最底部手动检查更新。默认从 GitHub 免费下载更新，填写 Mirror酱 CDK 后可以在国内高速更新，Windows 版还支持增量更新。macOS 版更新时会自动替换应用并重新打开，设置和记录都会保留。</p><p>安卓版有新版本时首页会提示，也可以在 App 的「设置 → 应用更新」里检查和安装更新。</p></div>
       </details>
       <details>
         <summary>被杀毒软件拦截或删除了怎么办？</summary>
@@ -1035,7 +1111,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
         <a class="brand" href="/"><img src="/website/img/m7a-mark-120.webp" width="36" height="36" alt=""><span>三月七小助手<small>March7thAssistant</small></span></a>
         <p>日常交给三月七，开拓留给你。免费开源的《崩坏：星穹铁道》自动化助手。</p>
       </div>
-      <div><h4>产品</h4><ul><li><a href="#download">下载</a></li><li><a href="#android">安卓版</a></li><li><a href="/docs/#/assets/docs/Changelog">更新日志</a></li><li><a href="/docs/#/assets/docs/TasksTable">每日实训支持表</a></li><li><a href="https://github.com/moesnow/March7thAssistant/releases" target="_blank" rel="noopener">历史版本</a></li></ul></div>
+      <div><h4>产品</h4><ul><li><a href="#download">下载</a></li><li><a href="#download" data-tab="t-mac">macOS 版</a></li><li><a href="#android">安卓版</a></li><li><a href="/docs/#/assets/docs/Changelog">更新日志</a></li><li><a href="/docs/#/assets/docs/TasksTable">每日实训支持表</a></li><li><a href="https://github.com/moesnow/March7thAssistant/releases" target="_blank" rel="noopener">历史版本</a></li></ul></div>
       <div><h4>文档</h4><ul><li><a href="/docs/#/assets/docs/Tutorial">使用教程</a></li><li><a href="/docs/#/assets/docs/Reference">功能与设置详解</a></li><li><a href="/docs/#/assets/docs/Android">安卓版教程</a></li><li><a href="/docs/#/assets/docs/FAQ">常见问题</a></li><li><a href="/docs/#/assets/docs/Workflow">流程编排</a></li><li><a href="/docs/#/assets/docs/Background">后台运行</a></li></ul></div>
       <div><h4>AI 助手</h4><ul><li><a href="/docs/#/assets/docs/Agent">使用说明</a></li><li><a href="/assets/agent/skills/march7th-assistant/SKILL.md">SKILL.md</a></li><li><a href="https://github.com/moesnow/March7thAssistant/tree/main/assets/agent/skills/march7th-assistant" target="_blank" rel="noopener">Skill 源文件</a></li></ul></div>
       <div><h4>Language</h4><ul><li><a href="/docs/#/README_TW">繁體中文</a></li><li><a href="/docs/#/README_EN">English</a></li><li><a href="/docs/#/README_JA">日本語</a></li><li><a href="/docs/#/README_KR">한국어</a></li></ul></div>
@@ -1116,12 +1192,15 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
     select(androidTab);
     document.querySelector('.on-phone').hidden = true;
   }
+  // 用 Mac 打开时默认显示 macOS 版。iPad 上的 Safari 也自称 Macintosh，用触点数排除；同时显式排除含 like Mac OS X 的 iOS UA
+  var macTab = document.getElementById('t-mac');
+  if (macTab && /Macintosh|Mac OS X/.test(navigator.userAgent) && !/iPhone|iPad|iPod/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1)) select(macTab);
   document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('[data-tab]');
     if (a) select(document.getElementById(a.getAttribute('data-tab')));
   });
 
-  // GitHub 直链：不拦截点击，浏览器照常下载，同时弹窗说明国内可能要等一会儿；安卓安装包另外提醒安装时的证书、签名报错
+  // GitHub 直链：不拦截点击，浏览器照常下载，同时弹窗说明国内可能要等一会儿；安卓安装包另外提醒安装时的证书、签名报错，Mac 安装包提醒首次打开时的系统拦截
   var ghDlg = document.getElementById('gh-dl');
   if (ghDlg && ghDlg.showModal) {
     document.addEventListener('click', function (e) {

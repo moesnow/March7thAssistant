@@ -68,9 +68,10 @@ def task_is_supported(task_id, config=None):
     if task_id == "kitchen":
         return backend in {"local", "cloud"} and get_ui_profile(config).name != "touch_720"
     if task_id == "app_update":
+        from module.update.version_check import supports_in_app_update
         from utils.desktop_twin import in_desktop_twin
 
-        return not in_desktop_twin()
+        return supports_in_app_update() and not in_desktop_twin()
     if task_id in HOST_TASKS:
         return True
     if backend == "adb":

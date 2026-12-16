@@ -7,7 +7,7 @@ from ruamel.yaml import YAML
 
 from app.common.signal_bus import signalBus
 from module.config import cfg
-from module.config.config import _get_env_override
+from module.config.config import _get_env_override, default_config_overrides
 from module.localization import tr
 from module.settings_registry import Scope, find_part, find_setting, merge_part, part_value
 from .base import card_for
@@ -37,7 +37,9 @@ def config_events(config=cfg):
 @lru_cache
 def _defaults(path):
     with open(path, encoding="utf-8") as source:
-        return YAML(typ="safe").load(source)
+        defaults = YAML(typ="safe").load(source) or {}
+    defaults.update(default_config_overrides())
+    return defaults
 
 
 def defaults_for(item, config=cfg):

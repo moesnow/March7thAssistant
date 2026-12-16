@@ -1,0 +1,130 @@
+name: macOS CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app.py'
+      - 'main.py'
+      - 'build.py'
+      - 'app/**'
+      - 'module/**'
+      - 'tasks/**'
+      - 'utils/**'
+      - 'tools/macos/**'
+      - 'tools/pyi_rth_openssl_env.py'
+      - 'tools/i18n/**'
+      - 'assets/cloud/**'
+      - 'assets/config/**'
+      - 'assets/locales/**'
+      - 'assets/logo/**'
+      - 'assets/agent/**'
+      - 'Android/device-service/**'
+      - 'Android/gradle.properties'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/scripts/stage-adb-service.sh'
+      - '.github/workflows/15.macos.yml'
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build & Verify macOS arm64 DMG
+    runs-on: macos-15
+    timeout-minutes: 45
+    # 同一 PR 又有新提交时取消还没跑完的旧 CI；发版调用（release=true）不取消。
+    concurrency:
+      group: macos-${{ inputs.release && 'release' || 'ci' }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ !inputs.release }}
+    env:
+      PYTHONHASHSEED: 0
+      SOURCE_DATE_EPOCH: 315532800
+      PYTHONIOENCODING: utf-8
+      PYTHONWARNDEFAULTENCODING: "1"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          submodules: "false"
+          persist-credentials: false
+
+      - name: Validate release tag
+        if: inputs.release
+        run: |
+          version="$(tr -d '\r\n' < assets/config/version.txt)"
+          if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" != "$version" ||
+                ! "$GITHUB_REF_NAME" =~ ^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]]; then
+            echo "::error::macOS 发版需使用与 assets/config/version.txt（$version）一致的标签，当前为 $GITHUB_REF_NAME。"
+            exit 1
+          fi
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          version: "0.13.0"
+          python-version: "3.14.8"
+          enable-cache: true
+          cache-python: true
+          prune-cache: false
+
+      - name: Install dependencies
+        run: uv sync --group build
+
+      - name: Compile translation catalogs
+        run: uv run --no-sync python -m tools.i18n compile
+
+      - name: Prepare OCR resources
+        run: uv run --no-sync python build.py --task ocr
+
+      - name: Build and stage ADB device service
+        run: ./.github/scripts/stage-adb-service.sh
+
+      - name: Build macOS app bundle and DMG
+        run: uv run --no-sync python tools/macos/build_macos.py
+
+      - name: Verify macOS bundle
+        run: uv run --no-sync python tools/macos/verify_macos_bundle.py --dmg dist/macos/March7thAssistant_full_macos_arm64.dmg
+
+      - name: Upload CI package
+        if: ${{ !inputs.release }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-ci
+          path: |
+            dist/macos/March7thAssistant_full_macos_arm64.dmg
+            dist/macos/March7thAssistant_full_macos_arm64.dmg.sha256
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload release package
+        if: ${{ inputs.release }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-release
+          path: |
+            dist/macos/March7thAssistant_full_macos_arm64.dmg
+            dist/macos/March7thAssistant_full_macos_arm64.dmg.sha256
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true

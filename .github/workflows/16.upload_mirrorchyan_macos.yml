@@ -1,0 +1,129 @@
+name: MirrorChyan macOS Uploading
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已发布的 GitHub Release 标签
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      MirrorChyanUploadToken:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  mirrorchyan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: mirrorchyan-macos-${{ inputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Download and verify the published DMG
+        id: dmg
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]]; then
+            echo '::error::请指定 macOS 发版标签，例如 v2026.12.12 或 v2026.12.12-beta。'
+            exit 1
+          fi
+
+          dmg=March7thAssistant_full_macos_arm64.dmg
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          digest=$(jq -er --arg dmg "$dmg" '
+            select(.draft == false) | .assets[] |
+            select(.name == $dmg and .state == "uploaded") | .digest | select(test("^sha256:[0-9a-f]{64}$"))
+          ' <<< "$release")
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$dmg" --dir "$RUNNER_TEMP" --clobber
+          printf '%s  %s\n' "${digest#sha256:}" "$RUNNER_TEMP/$dmg" | sha256sum --check
+
+          python3 - "$RUNNER_TEMP/$dmg" <<'PY'
+          import sys
+          from pathlib import Path
+
+          dmg_path = Path(sys.argv[1])
+          size = dmg_path.stat().st_size
+          if size < 512:
+              raise SystemExit(f"DMG 文件过小（{size} 字节），疑似损坏或下载异常")
+          with dmg_path.open("rb") as fh:
+              fh.seek(-512, 2)
+              trailer_magic = fh.read(4)
+          if trailer_magic != b"koly":
+              raise SystemExit(f"DMG 尾部缺少 Apple UDIF koly 魔数头（实际为 {trailer_magic!r}）")
+          print(f"DMG 完整性校验通过：{dmg_path.name}（{size} 字节，UDIF koly）")
+          PY
+
+          tag_lower=${TAG,,}
+          channel=stable
+          if [[ "$tag_lower" == *-alpha* ]]; then
+            channel=alpha
+          elif [[ $(jq -r .prerelease <<< "$release") == true ]]; then
+            channel=beta
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      # 固定官方上传脚本（支持 requests-toolbelt 流式分块上传），启用 HTTPS 证书验证并沿用 Release 原始文件名。
+      # Mirror 酱后端已按平台维护 update_type，首次向 darwin/arm64 上传 .dmg 会自动设为 full 模式原样分发，无需外包 .zip。
+      - name: Prepare MirrorChyan uploader
+        shell: bash
+        run: |
+          set -euo pipefail
+          uploader="$RUNNER_TEMP/mirrorchyan_upload.py"
+          curl --fail --silent --show-error --location --retry 3 \
+            'https://raw.githubusercontent.com/MirrorChyan/uploading-action/65d6a715a242c8c37216347e238b99a4928717f4/python/upload.py' \
+            --output "$uploader"
+          printf '%s  %s\n' efda2a3940abe26b801b9b29a2207a04c9ae8c4552dae769d7b62a0d138bd98e "$uploader" | sha256sum --check
+          python3 - "$uploader" <<'PY'
+          import py_compile
+          import re
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+          # 移除全部 verify=False（包含多行参数与单行内联参数），确保启用 TLS 证书验证。
+          text, removed_lines = re.subn(r"^[ \t]*verify=False,\n", "", text, flags=re.MULTILINE)
+          text, removed_inline = re.subn(r",[ \t]*verify=False\b", "", text)
+          if removed_lines + removed_inline == 0 or "verify=False" in text:
+              raise SystemExit("未能完整移除官方上传脚本中的 verify=False")
+
+          # 沿用 GitHub Release 原始文件名（March7thAssistant_full_macos_arm64.dmg）。
+          text, replaced_name = re.subn(
+              r"^([ \t]*)download_name = .*$",
+              r"\1download_name = ospkg.path.basename(file)",
+              text,
+              flags=re.MULTILINE,
+          )
+          if replaced_name != 1:
+              raise SystemExit(f"download_name 替换次数异常：{replaced_name}")
+
+          path.write_text(text, encoding="utf-8")
+          py_compile.compile(str(path), doraise=True)
+          PY
+          python3 -m venv "$RUNNER_TEMP/mirrorchyan-venv"
+          "$RUNNER_TEMP/mirrorchyan-venv/bin/python" -m pip install 'requests==2.34.2' 'requests-toolbelt==1.0.0'
+
+      - name: Upload DMG to MirrorChyan
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          CHANNEL: ${{ steps.dmg.outputs.channel }}
+          UPLOAD_TOKEN: ${{ secrets.MirrorChyanUploadToken }}
+        run: |
+          set -euo pipefail
+          : "${UPLOAD_TOKEN:?缺少 MirrorChyanUploadToken}"
+          "$RUNNER_TEMP/mirrorchyan-venv/bin/python" "$RUNNER_TEMP/mirrorchyan_upload.py" \
+            March7thAssistant "$TAG" darwin arm64 "$CHANNEL" "$UPLOAD_TOKEN" "$RUNNER_TEMP/March7thAssistant_full_macos_arm64.dmg"

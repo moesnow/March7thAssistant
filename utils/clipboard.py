@@ -5,6 +5,7 @@
 - Linux：依次尝试 wl-copy（Wayland）、xclip、xsel
 - 无可用剪贴板机制时抛出 ClipboardError（与原 pyperclip 的失败行为一致，由调用方处理提示）
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,23 @@ def copy(text: str):
         _copy_linux(text)
 
 
+def _utf8_subprocess_env() -> dict[str, str]:
+    """构建确保 UTF-8 编码生效的子进程环境。
+
+    macOS 从 Finder / Dock 启动 .app 时默认不提供 LANG/LC_CTYPE，
+    /usr/bin/pbcopy 会回退到 MacRoman 解码标准输入，导致中文 UTF-8 文本变成乱码。
+    """
+    env = os.environ.copy()
+    if sys.platform == "darwin":
+        lc_all = env.get("LC_ALL", "")
+        if lc_all and "utf" not in lc_all.lower():
+            env.pop("LC_ALL", None)
+        env["LC_CTYPE"] = "UTF-8"
+        if "utf" not in env.get("LANG", "").lower():
+            env["LANG"] = "en_US.UTF-8"
+    return env
+
+
 def _run_command(command, text: str):
     """向子进程的标准输入写入文本（UTF-8）。"""
     try:
@@ -38,6 +56,7 @@ def _run_command(command, text: str):
             input=text.encode("utf-8"),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env=_utf8_subprocess_env(),
             timeout=10,
             check=True,
         )

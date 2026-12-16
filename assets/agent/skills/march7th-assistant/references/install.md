@@ -1,10 +1,12 @@
-# 下载与安装（Windows）
+# 下载与安装
 
-只在用户明确要求安装时才下载和写盘；用户只是问「怎么下载」时，给出 [官方 Releases](https://github.com/moesnow/March7thAssistant/releases/latest) 并说明：下载 `March7thAssistant_full.zip`，解压后双击 `March7th Launcher.exe`。
+只在用户明确要求安装时才下载和写盘；用户只是问「怎么下载」时，给出 [官方 Releases](https://github.com/moesnow/March7thAssistant/releases/latest) 并说明：Windows 下载 `March7thAssistant_full.zip`，解压后双击 `March7th Launcher.exe`；macOS（Apple 芯片、macOS 15 及以上）下载 `March7thAssistant_full_macos_arm64.dmg`，打开后把「三月七小助手」拖进「应用程序」。
+
+下面先写 Windows 的流程，macOS 见「macOS」一节。
 
 ## 先确认是否已经安装
 
-- 读 `%LOCALAPPDATA%\March7thAssistant\installs.json`，再看用户给出的路径与少数常见位置；不要全盘搜索，也不要因为存在 `python.exe` 就认定已安装。
+- 读 `%LOCALAPPDATA%\March7thAssistant\installs.json`（macOS 为 `${XDG_DATA_HOME:-~/.local/share}/March7thAssistant/installs.json`），再看用户给出的路径与少数常见位置（macOS 先看 `/Applications/March7th Assistant.app`）；不要全盘搜索，也不要因为存在 `python.exe` 就认定已安装。
 - 已有安装：报告路径与版本（`assets\config\version.txt`），直接复用；要更新就用小助手自带的更新（`m7a.exe app_update` 或图形界面），**不要用完整包覆盖已有目录**。
 - 源码目录（有 `main.py`、`app.py`）不是成品包。除非用户要求从源码运行，否则安装成品版，不要为此安装 Python、Git 或开发依赖。
 
@@ -67,10 +69,19 @@ try {
 }
 ```
 
+## macOS
+
+- 只支持 Apple 芯片（`sysctl -n hw.optional.arm64` 输出 `1`）且 macOS 15 及以上（`sw_vers -productVersion`）。不满足时告诉用户这台 Mac 装不了安装包，只能按项目 README 的「源码运行」使用，不要硬装。
+- 已有 `/Applications/March7th Assistant.app` 或登记过的 `.app` 时直接复用；要更新就用应用内更新或 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a" app_update`，不要用 DMG 覆盖。
+- 从同一个正式版接口取名为 `March7thAssistant_full_macos_arm64.dmg`、`state` 为 `uploaded` 的附件，用 `curl -fL` 下载到新建的临时目录；`shasum -a 256` 的结果与附件的 `digest` 一致才继续。GitHub 访问困难时，可以告诉用户有 [Mirror酱 macOS 下载页](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=darwin&arch=arm64&channel=stable&source=m7a-agent)，由用户自己决定是否使用。
+- 用 `hdiutil attach -nobrowse -readonly -mountpoint <新建的临时目录> <DMG 路径>` 挂载，确认里面有 `March7th Assistant.app`，再用 `ditto` 复制成 `/Applications/March7th Assistant.app`（目标已存在就停下），最后 `hdiutil detach` 卸载并删掉临时文件。DMG 里指向「应用程序」的快捷方式不用管。
+- `/Applications` 写不进去时不要用 `sudo`：请用户打开下载好的 DMG，自己把「三月七小助手」拖进「应用程序」。
+- 用 `curl` 下载的安装包没有浏览器加的隔离标记，一般能直接打开。用户反馈首次打开提示「已损坏」或「无法验证开发者」时，先确认装的是刚才校验过的文件，再征得用户同意执行 `xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"`；不要关闭整个系统的 Gatekeeper。
+
 ## 安装之后
 
-1. 运行 `March7th Launcher.exe` 打开图形界面（会弹 UAC）。首次启动会显示免责声明，**请用户本人阅读并确认**，不要代为点击。
+1. 运行 `March7th Launcher.exe` 打开图形界面（会弹 UAC）；macOS 用 `open -a "March7th Assistant"`。首次启动会显示免责声明，**请用户本人阅读并确认**，不要代为点击。
 2. 在图形界面里确认游戏路径（多数情况下会自动识别），或使用云游戏。
-3. 之后就可以用 `.\m7a.exe --status` 检查状态并运行任务。
+3. 之后就可以用 `.\m7a.exe --status`（macOS 为 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a" --status`）检查状态并运行任务。
 
-汇报时区分：已有安装 / 已下载 / 已校验 / 已解压 / 已打开图形界面 / 用户已完成首次确认。没有亲自验证的项目如实说明。
+汇报时区分：已有安装 / 已下载 / 已校验 / 已解压（macOS 为已复制到「应用程序」） / 已打开图形界面 / 用户已完成首次确认。没有亲自验证的项目如实说明。
