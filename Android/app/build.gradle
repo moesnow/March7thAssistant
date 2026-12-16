@@ -118,6 +118,10 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         into 'assets/locales'
         include '*/LC_MESSAGES/march7th.mo'
     }
+    from(file('src/main/ocr-models')) {
+        into 'assets/model/ocr'
+        include '*.ncnn.param', '*.ncnn.bin'
+    }
     from(repo) {
         include 'LICENSE', 'README.md'
         include 'module/config/__init__.py', 'module/config/config.py', 'module/config/platform.py', 'module/config/game_hotkeys.py'

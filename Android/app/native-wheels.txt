@@ -14,6 +14,8 @@ https://pypi.flet.dev/-/ver_KZlmo/shapely-2.1.2-1-cp314-cp314-android_24_arm64_v
 https://pypi.flet.dev/-/ver_1g99d9/shapely-2.1.2-1-cp314-cp314-android_24_x86_64.whl#sha256=d59f0098b91e8ac85935b8f32ef3c0ba54802a7d2993e25a76741454e2255946
 https://pypi.flet.dev/-/ver_pvYsy/onnxruntime-1.27.0-2-cp314-cp314-android_24_arm64_v8a.whl#sha256=d8011ea24d1197fefabe11fb01979d03e2edcef07a4a3c084ad04163b3c9915f
 https://pypi.flet.dev/-/ver_Zetop/onnxruntime-1.27.0-2-cp314-cp314-android_24_x86_64.whl#sha256=12266174bef7791f846f9ffcc1293154fd9f07f446984103c3e8c3d79878a974
+https://pypi.flet.dev/-/ver_1u1Jr7/ncnn-1.0.20261020-1-cp314-cp314-android_24_arm64_v8a.whl#sha256=63da938287a90b6a4325216e7e5ada040a09f65384d76decd53814ba86dcbdf5
+https://pypi.flet.dev/-/ver_1WIH7t/ncnn-1.0.20261020-1-cp314-cp314-android_24_x86_64.whl#sha256=39ceae95b7dd05e6e45947f75c963ff4dc12431fbda4a8f38384d88be8b700f7
 https://pypi.flet.dev/-/ver_1L5bdR/flet_libcpp_shared-27.3.13750724-11-py3-none-android_24_arm64_v8a.whl#sha256=2ade437af638dfdb6a6a7ecea4dca4da391f27e09fcf753e34173f775287d3ea
 https://pypi.flet.dev/-/ver_17L0Rn/flet_libcpp_shared-27.3.13750724-11-py3-none-android_24_x86_64.whl#sha256=a551f0c6717717becbb5e0569c151c85b208c7e31befb8c3da48acaf40c54923
 https://pypi.flet.dev/-/ver_20huNN/flet_libgeos-3.13.1-2-py3-none-android_24_arm64_v8a.whl#sha256=6ed85ec80ae60c532e289f252d480e8afcab3542d1d7e9afbf98a9193ba93ace
