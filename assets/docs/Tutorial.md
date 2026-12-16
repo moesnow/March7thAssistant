@@ -76,7 +76,7 @@ xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"
 同意免责声明后，小助手会打开首次配置向导。跟着它走完五步，基本设置就完成了。
 
 1. **游戏在哪里运行？** 选「本地客户端」（macOS 上为「PlayCover」）「云·星穹铁道」或「安卓设备」。用 Windows 电脑玩的，选本地客户端就行。
-2. **找到游戏。** 本地客户端会自动查找游戏。没找到时点「选择 StarRail.exe」，到游戏安装文件夹里选它。Epic 版要打开「通过 Epic 启动」。云游戏和安卓设备在这一步选浏览器或连接设备。
+2. **找到游戏。** 本地客户端会自动查找游戏。没找到时点「选择 StarRail.exe」，到游戏安装文件夹里选它。Epic 版要打开「通过 Epic 启动」。云游戏和安卓设备在这一步选浏览器或连接设备（Apple Silicon Mac 玩云游戏默认推荐「系统内置（WebKit）」，免下载即可直接启动）。
 3. **每天想让小助手做什么？** 打开你想每天做的任务，再选好清体力要刷的副本。也可以点「快速选择」后面的选项，一次选好一组。
 4. **什么时候运行？** 三选一：「我自己点开始」「每天定时运行」「登录 Windows 后运行」。下面的「跑完之后」可以选做完后关机、睡眠等。
 5. **做完了怎么通知你？** 想在手机上收到结果，就选一个推送渠道。不需要的话直接跳过。
@@ -217,7 +217,7 @@ xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"
 ## 更新
 
 - **Windows**：有新版本时会弹出提示，点下载就行。也可以在「设置 → 关于」点「检查更新」，或者双击文件夹里的 `March7th Updater.exe`。想手动更新，下载新的完整包，解压后把全部文件覆盖到原来的文件夹；你的设置保存在文件夹里的 `userdata` 中，覆盖更新不会丢。
-- **macOS**：暂不支持应用内自动更新。收到更新提醒后，请前往官网或 [下载页面](https://github.com/moesnow/March7thAssistant/releases/latest) 下载新版 `March7thAssistant_full_macos_arm64.dmg`，先关闭小助手，打开 `.dmg` 后将新版 `March7th Assistant` 拖入「应用程序」并选择「替换」即可。用户数据存放在 `~/Library/Application Support/March7thAssistant/userdata`，覆盖安装不会丢失设置和记录。
+- **macOS**：支持在应用内通过 **GitHub** 或 **Mirror 酱** 自动更新——收到更新提醒后点击「立即更新」，程序会自动下载并校验新版 `.dmg`，退出后原地替换 `.app` 并重启新版本。也可以手动前往 [下载页面](https://github.com/moesnow/March7thAssistant/releases/latest) 下载新版 `March7thAssistant_full_macos_arm64.dmg`，关闭小助手后拖入「应用程序」选择「替换」。用户数据存放在 `~/Library/Application Support/March7thAssistant/userdata`，无论自动更新还是手动覆盖安装都不会丢失设置和记录。
 
 ## 更多文档
 
