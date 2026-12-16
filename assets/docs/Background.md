@@ -1,15 +1,16 @@
 # 后台运行
 
-想在小助手运行任务时继续使用电脑，可以从下面四种方式中选择：
+想在小助手运行任务时继续使用电脑，可以从下面五种方式中选择：
 
 | 方式 | 适用 | 对你的键鼠 | 配置难度 |
 |------|------|-----------|---------|
 | Windows 后台模式（推荐） | Windows 本地游戏 | 点击时短暂借用鼠标，完成后归还 | 设置里切换即可 |
 | [桌面分身](/assets/docs/DesktopTwin.md)（实验性） | Windows 专业版、企业版的本地游戏 | 不占用 | 工具箱里打开，需要账户登录密码 |
 | 云·星穹铁道 | 云游戏 | 不占用 | 设置里开启 |
+| [PlayCover](/assets/docs/PlayCover.md)（实验性） | Apple Silicon 芯片的 Mac 上的 iOS 版游戏 | 不占用 | 需要自行准备 PlayCover 和 iOS 版游戏 |
 | 远程本地多用户桌面（不推荐） | Windows 本地游戏 | 不占用当前桌面 | 需要给系统打补丁，已被桌面分身取代 |
 
-一般用 Windows 后台模式就够了。需要完全不占用键鼠时，请使用 [桌面分身](/assets/docs/DesktopTwin.md)，开启步骤、窗口操作和常见问题都在它的独立页面里。
+一般用 Windows 后台模式就够了。需要完全不占用键鼠时，请使用 [桌面分身](/assets/docs/DesktopTwin.md)，开启步骤、窗口操作和常见问题都在它的独立页面里。用 Mac 的话，选云·星穹铁道或 PlayCover：PlayCover 通过游戏进程内的 MaaTools 接口截图和点击，游戏窗口可以被其他窗口挡住，但不能最小化。
 
 ## Windows 后台模式（推荐）
 
@@ -73,6 +74,8 @@ background_mouse_protection: false
 开启 `云·星穹铁道` 后，清体力、每日实训、货币战争、差分宇宙等任务不再要求固定窗口，支持后台运行，也可以开启无窗口模式；锄大地和模拟宇宙仍需要保持前台全屏。
 
 云游戏不依赖本机游戏窗口，也可以在 macOS、Linux、[Docker](/assets/docs/Docker.md) 和 [Termux 安卓](/assets/docs/Termux.md) 上运行，开启方式见 [功能与设置详解](/assets/docs/Reference.md#云·星穹铁道) 的「云·星穹铁道」。云游戏保持单账号运行。
+
+Apple Silicon 芯片的 Mac 安装 macOS 版后，云游戏默认使用系统内置的 WebKit，不需要另外下载浏览器，同样可以开启无窗口模式。
 
 ## 桌面分身（实验性）
 

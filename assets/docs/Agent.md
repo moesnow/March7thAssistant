@@ -14,9 +14,9 @@
 帮我安装三月七小助手，说明见 https://m7a.top/assets/agent/skills/march7th-assistant/SKILL.md
 ```
 
-AI 助手会从 GitHub 下载最新正式版，核对官方 SHA-256 后解压到一个新目录（默认 `~\Games\March7thAssistant`），不会覆盖或删除已有的安装。
+AI 助手会从 GitHub 下载最新正式版，核对官方 SHA-256 后解压到一个新目录（默认 `~\Games\March7thAssistant`）；在 Mac 上会把「三月七小助手」装进「应用程序」。它不会覆盖或删除已有的安装。
 
-安装完成后，请你本人打开 `March7th Launcher.exe`，阅读并确认免责声明，之后就可以让 AI 助手运行任务了。
+安装完成后，请你本人打开 `March7th Launcher.exe`（Mac 上是「应用程序」里的「三月七小助手」），阅读并确认免责声明，之后就可以让 AI 助手运行任务了。
 
 ### 已经安装
 
@@ -26,7 +26,7 @@ AI 助手会从 GitHub 下载最新正式版，核对官方 SHA-256 后解压到
 
 ### 把 Skill 装进 AI 助手
 
-支持 Skill（技能）的 AI 助手，可以把安装目录下的 `assets\agent\skills\march7th-assistant` 文件夹复制到它会加载的用户级技能目录（支持 `~/.agents/skills/` 时优先放这里，其他如 `~/.qwenworkcn/skills/`、`~/.claude/skills/` 以你所用 AI 助手的说明为准）。
+支持 Skill（技能）的 AI 助手，可以把安装目录下的 `assets\agent\skills\march7th-assistant` 文件夹复制到它会加载的用户级技能目录（支持 `~/.agents/skills/` 时优先放这里，其他如 `~/.qwenworkcn/skills/`、`~/.claude/skills/` 以你所用 AI 助手的说明为准）。macOS 安装版的这个文件夹在 `/Applications/March7th Assistant.app/Contents/Resources/assets/agent/skills/march7th-assistant`。
 
 之后直接说「帮我清体力」「看看昨天为什么失败了」就行，不用每次提供说明。如果所用 AI 助手默认会折叠部分已安装技能（例如豆包工作），发指令时带上「三月七小助手」更容易触发。
 
@@ -48,7 +48,7 @@ AI 助手会从 GitHub 下载最新正式版，核对官方 SHA-256 后解压到
 AI 助手按照说明操作，下面这些始终由你本人决定：
 
 - **免责声明**：首次使用必须由你本人在图形界面中阅读并确认，AI 助手不会代为点击，也不会用修改文件等方式绕过。
-- **管理员权限**：默认每次运行任务都会弹出一次 UAC，需要你点「是」。想在不在电脑前时让 AI 助手远程运行任务，可以自己开启「免 UAC 运行」（见下文），AI 助手不会替你开启。
+- **管理员权限**：默认每次运行任务都会弹出一次 UAC，需要你点「是」。想在不在电脑前时让 AI 助手远程运行任务，可以自己开启「免 UAC 运行」（见下文），AI 助手不会替你开启。macOS 运行任务不需要管理员权限，没有这一步。
 - **完成后操作**：AI 助手运行任务时默认加上 `--after-finish None`，不会执行你配置的关机、睡眠等操作，除非你明确要求。
 - **敏感信息**：Mirror酱 CDK、推送令牌、账号等不会出现在对话中；需要填写时，请在图形界面里输入。
 
@@ -77,6 +77,8 @@ AI 助手按照说明操作，下面这些始终由你本人决定：
 ## 命令行入口 m7a.exe
 
 AI 助手使用的是安装目录里的 `m7a.exe`。它和 `March7th Assistant.exe` 是同一份程序、参数相同，但不需要以管理员身份启动：查询类命令直接返回；运行任务时默认弹出一次 UAC（开启免 UAC 运行后不弹），输出实时转回当前终端，结束后返回任务的真实退出码。你也可以在自己的脚本里使用它。
+
+macOS 安装版的命令行入口是 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a"`，参数相同；运行任务不需要提权，也没有免 UAC 运行，`--detach` 只在 Windows 上使用。
 
 ```powershell
 .\m7a.exe --status                           # 安装、配置与运行状态（JSON）
@@ -132,7 +134,7 @@ AI 助手可只对本次命令设置环境变量 `M7A_RUN_TRIGGER=ai`，让运�
 
 ### 提示需要先确认免责声明（退出码 3）
 
-首次使用必须由你本人打开 `March7th Launcher.exe` 并确认免责声明，确认后再让 AI 助手运行任务。
+首次使用必须由你本人打开 `March7th Launcher.exe`（Mac 上是「三月七小助手」）并确认免责声明，确认后再让 AI 助手运行任务。
 
 ### UAC 弹窗被取消（退出码 5）
 
@@ -142,4 +144,4 @@ AI 助手可只对本次命令设置环境变量 `M7A_RUN_TRIGGER=ai`，让运�
 
 ### AI 助手找不到小助手
 
-小助手每次启动都会在 `%LOCALAPPDATA%\March7thAssistant\installs.json` 登记安装位置。如果还从没启动过，直接把安装目录告诉 AI 助手即可。
+小助手每次启动都会在 `%LOCALAPPDATA%\March7thAssistant\installs.json`（macOS 为 `~/.local/share/March7thAssistant/installs.json`）登记安装位置。如果还从没启动过，直接把安装目录告诉 AI 助手即可。

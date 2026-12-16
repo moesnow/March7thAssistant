@@ -16,7 +16,7 @@ A：March7thAssistant 接入了第三方服務 [Mirror醬](https://mirrorchyan.c
 
 同時 CDK 也可以用於其他接入 Mirror醬 的專案，例如 MAA 等。
 
-[首次下載可點我前往 Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-faq)
+[首次下載可點我前往 Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-faq)，macOS 安裝包請前往 [Mirror醬 macOS 下載頁](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=darwin&arch=arm64&channel=stable&source=m7a-faq)
 
 ### Q：手機上能用小助手嗎？
 
@@ -41,11 +41,11 @@ Windows Defender：`病毒和威脅防護` → `管理設定` → `新增或刪�
 A：本專案是免費開源軟體，未購買 Apple 開發者會員，因此未經過蘋果公證。通過瀏覽器下載安裝包並拖入「應用程式」後，macOS 會為檔案加上下載隔離標記（`com.apple.quarantine`），首次開啟可能出現兩種提示：
 
 - **「無法驗證開發者」/「Apple 無法檢查其是否包含惡意軟體」**：未公證開源應用的常規安全攔截。
-- **「已損壞，無法開啟」**：既可能是未公證應用觸發的隔離攔截，也可能是安裝包**下載不完整或來源異常**導致的真實損壞。**請先確認安裝包來自官方 [GitHub Releases](https://github.com/moesnow/March7thAssistant/releases/latest)（可對照同頁面 `.dmg.sha256` 核對校驗值，或重新下載一次）**，確認來源與完整性後再執行單應用放行。
+- **「已損壞，無法開啟」**：既可能是未公證應用觸發的隔離攔截，也可能是安裝包**下載不完整或來源異常**導致的真實損壞。**請先確認安裝包來自官方 [GitHub Releases](https://github.com/moesnow/March7thAssistant/releases/latest) 或 Mirror醬（可以在終端執行 `shasum -a 256 ~/Downloads/March7thAssistant_full_macos_arm64.dmg`，把結果和釋出頁上這個檔案旁邊顯示的 SHA-256 校驗值對比，或者重新下載一次）**，確認來源與完整性後再執行單應用放行。
 
 請先確認已經把「三月七小助手」（非中文系統與終端中的實際檔名為 `March7th Assistant.app`）拖進了「應用程式（Applications）」資料夾，再按下面方式二選一：
 
-1. **方法一（推薦：核驗來源後清除單應用隔離標記，一步到位）**：確認來自官方釋出頁且檔案完整後，不需要輸入管理員密碼。按 `Command + 空格` 搜並開啟 Mac 自帶的「終端」，貼上執行下面這行命令（路徑需保持英文檔名 `March7th Assistant.app`），無報錯返回後重新雙擊開啟「三月七小助手」即可（若仍提示損壞，請重新下載並核對 `.sha256`）：
+1. **方法一（推薦：核驗來源後清除單應用隔離標記，一步到位）**：確認來自官方釋出頁且檔案完整後，不需要輸入管理員密碼。按 `Command + 空格` 搜並開啟 Mac 自帶的「終端」，貼上執行下面這行命令（路徑需保持英文檔名 `March7th Assistant.app`），無報錯返回後重新雙擊開啟「三月七小助手」即可（若仍提示損壞，請重新下載並核對 SHA-256 校驗值）：
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"

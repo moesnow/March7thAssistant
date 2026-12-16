@@ -14,7 +14,7 @@ A：March7thAssistant 接入了第三方服务 [Mirror酱](https://mirrorchyan.c
 
 同时 CDK 也可以用于其他接入 Mirror酱 的项目，例如 MAA 等。
 
-[首次下载可点我前往 Mirror酱 高速下载](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-faq)
+[首次下载可点我前往 Mirror酱 高速下载](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-faq)，macOS 安装包请前往 [Mirror酱 macOS 下载页](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=darwin&arch=arm64&channel=stable&source=m7a-faq)
 
 ### Q：手机上能用小助手吗？
 
@@ -39,11 +39,11 @@ Windows Defender：`病毒和威胁防护` → `管理设置` → `添加或删�
 A：本项目是免费开源软件，未购买 Apple 开发者会员，因此未经过苹果公证。通过浏览器下载安装包并拖入「应用程序」后，macOS 会为文件加上下载隔离标记（`com.apple.quarantine`），首次打开可能出现两种提示：
 
 - **「无法验证开发者」/「Apple 无法检查其是否包含恶意软件」**：未公证开源应用的常规安全拦截。
-- **「已损坏，无法打开」**：既可能是未公证应用触发的隔离拦截，也可能是安装包**下载不完整或来源异常**导致的真实损坏。**请先确认安装包来自官方 [GitHub Releases](https://github.com/moesnow/March7thAssistant/releases/latest)（可对照同页面 `.dmg.sha256` 核对校验值，或重新下载一次）**，确认来源与完整性后再执行单应用放行。
+- **「已损坏，无法打开」**：既可能是未公证应用触发的隔离拦截，也可能是安装包**下载不完整或来源异常**导致的真实损坏。**请先确认安装包来自官方 [GitHub Releases](https://github.com/moesnow/March7thAssistant/releases/latest) 或 Mirror酱（可以在终端执行 `shasum -a 256 ~/Downloads/March7thAssistant_full_macos_arm64.dmg`，把结果和发布页上这个文件旁边显示的 SHA-256 校验值对比，或者重新下载一次）**，确认来源与完整性后再执行单应用放行。
 
 请先确认已经把「三月七小助手」（非中文系统与终端中的实际文件名为 `March7th Assistant.app`）拖进了「应用程序（Applications）」文件夹，再按下面方式二选一：
 
-1. **方法一（推荐：核验来源后清除单应用隔离标记，一步到位）**：确认来自官方发布页且文件完整后，不需要输入管理员密码。按 `Command + 空格` 搜并打开 Mac 自带的「终端」，粘贴执行下面这行命令（路径需保持英文文件名 `March7th Assistant.app`），无报错返回后重新双击打开「三月七小助手」即可（若仍提示损坏，请重新下载并核对 `.sha256`）：
+1. **方法一（推荐：核验来源后清除单应用隔离标记，一步到位）**：确认来自官方发布页且文件完整后，不需要输入管理员密码。按 `Command + 空格` 搜并打开 Mac 自带的「终端」，粘贴执行下面这行命令（路径需保持英文文件名 `March7th Assistant.app`），无报错返回后重新双击打开「三月七小助手」即可（若仍提示损坏，请重新下载并核对 SHA-256 校验值）：
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"
