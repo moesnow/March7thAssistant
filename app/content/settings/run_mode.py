@@ -15,6 +15,7 @@ from app.common.mascot import Mascot
 from app.components.mascot_dialog import add_mascot
 from module.localization import tr
 from app.content.backend import block_while_running
+from utils.desktop_twin import in_desktop_twin
 
 
 def build(host):
@@ -175,7 +176,9 @@ def build(host):
         blocker=lambda: block_while_running(host.window, tr("环境检查会连接游戏，请等任务结束后再检查")),
         parent=host.card_parent)
     def refresh_mouse_protection_option(*_args):
-        host.backgroundMouseProtectionCard.setEnabled(cfg.get_value('local_control_mode') == 'background')
+        twin = in_desktop_twin()
+        host.localControlModeCard.setDisabled(twin)
+        host.backgroundMouseProtectionCard.setEnabled(not twin and cfg.get_value('local_control_mode') == 'background')
     host.localControlModeCard.currentIndexChanged.connect(refresh_mouse_protection_option)
     host.refresh_mouse_option = refresh_mouse_protection_option
     refresh_mouse_protection_option()

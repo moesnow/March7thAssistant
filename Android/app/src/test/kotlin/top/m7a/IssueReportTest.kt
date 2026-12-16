@@ -2,12 +2,15 @@ package top.m7a
 
 import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import top.m7a.ui.FeedbackFrameSelection
+import top.m7a.ui.FeedbackPreview
 import java.awt.image.BufferedImage
 import java.io.File
 import java.net.InetSocketAddress
@@ -203,6 +206,9 @@ class IssueReportTest {
             "[12:00:01 DEBUG DEVICE -] 诊断 100937547\n",
         )
         val directory = File(folder.root, "pending")
+        val preview = reportFrameParts(source.frames)
+        assertEquals(listOf("frame-1"), preview.map { it.first })
+        assertTrue(preview.size < source.frames.size)
         val pkg = writeReportPackage(directory, "run-3", input(source))
 
         assertEquals(listOf("meta", "log", "frame-1"), pkg.files.keys.toList())
@@ -233,6 +239,34 @@ class IssueReportTest {
         val withoutFrames = writeReportPackage(File(folder.root, "plain"), "run-3-2", input(source, frames = false))
         assertEquals(listOf("meta", "log"), withoutFrames.files.keys.toList())
         assertEquals(emptyList<Any>(), (Json.decode(withoutFrames.files.getValue("meta").readText()) as Map<*, *>)["frames"])
+    }
+
+    @Test
+    fun retryKeepsBothPackagedFramesWhenOnlyOneCanStillBePreviewed() {
+        val frames = folder.newFolder()
+        png(File(frames, "error-1.png"))
+        val second = png(File(frames, "error-2.png"))
+        File(frames, "frames.json").writeText("""[{"file":"error-1.png"},{"file":"error-2.png"}]""")
+        val original = sources(null, "test", readFeedbackFrames(frames))
+        val directory = File(folder.root, "pending")
+        val pkg = writeReportPackage(directory, "run-1", input(original))
+        val now = System.currentTimeMillis()
+        val pending = PendingReport("run-1", 1, true, "", now)
+        assertTrue(pending.matches("run-1", true, "", now))
+        assertFalse(pending.matches("run-1", false, "", now))
+        assertFalse(pending.matches("run-1", true, "新说明", now))
+        assertFalse(pending.matches("run-2", true, "", now))
+        assertFalse(pending.matches("run-1", true, "", now + 20 * 60 * 60 * 1000L))
+
+        assertTrue(second.delete())
+        val preview = readFeedbackAttachments(frames)
+        assertEquals(FeedbackFrameStatus.PARTIAL, preview.status)
+        assertEquals(listOf("frame-1"), reportFrameParts(preview.frames).map { it.first })
+        val selected = FeedbackFrameSelection(selected = true, hasPreview = true)
+        assertTrue(FeedbackPreview(preview).showRetryNotice(pending, "run-1", selected, ""))
+        val retry = checkNotNull(loadReportPackage(directory))
+        assertEquals(pkg.application.toList(), retry.application.toList())
+        assertEquals(listOf("meta", "log", "frame-1", "frame-2"), retry.files.keys.toList())
     }
 
     @Test

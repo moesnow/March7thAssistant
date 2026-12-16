@@ -117,7 +117,7 @@ class LocalGameController(GameControllerBase):
 
         if in_desktop_twin():
             from utils.desktop_twin import check_game_config
-            check_game_config(self._config, process_session_id())
+            check_game_config(self._config, process_session_id(), game_path=self.game_path)
 
         if not os.path.exists(self.game_path):
             self.log_error(f"游戏路径不存在：{self.game_path}")
@@ -155,7 +155,37 @@ class LocalGameController(GameControllerBase):
             return False
 
     @staticmethod
-    def terminate_named_process(target_process_name, termination_timeout=10, *, executable=None):
+    def _expected_process_names(target_process_name):
+        target = (target_process_name or "").strip().lower()
+        if not target:
+            return set()
+        return {target} if target.endswith(".exe") else {target, f"{target}.exe"}
+
+    @staticmethod
+    def _has_session_process(target_process_name) -> bool:
+        expected_names = LocalGameController._expected_process_names(target_process_name)
+        if not expected_names:
+            return False
+        session_id = None
+        process_session_id = None
+        if sys.platform == "win32":
+            from utils.windows_session import process_session_id
+            session_id = process_session_id()
+        for proc in psutil.process_iter(attrs=["pid", "name"]):
+            try:
+                name = (proc.info["name"] or "").lower()
+                if name not in expected_names:
+                    continue
+                if session_id is not None and process_session_id(proc.pid) != session_id:
+                    continue
+                if proc.is_running():
+                    return True
+            except Exception:
+                continue
+        return False
+
+    @staticmethod
+    def terminate_named_process(target_process_name, termination_timeout=10, *, executable=None, executables=None):
         """
         根据进程名终止属于当前用户和当前桌面会话的进程。
 
@@ -163,16 +193,25 @@ class LocalGameController(GameControllerBase):
         - target_process_name (str): 要终止的进程名。
         - termination_timeout (int, optional): 终止进程前等待的超时时间（秒）。
         - executable (str, optional): 要求实际可执行文件路径相符。
+        - executables (Iterable[str], optional): 允许匹配的多个可执行文件路径。
 
         返回值:
         - bool: 如果成功终止进程则返回True，否则返回False。
         """
         current_user = getpass.getuser()
         session_id = None
+        process_session_id = None
         if sys.platform == "win32":
             from utils.windows_session import process_session_id
             session_id = process_session_id()
-        expected_path = os.path.normcase(os.path.abspath(executable)) if executable else None
+        expected_names = LocalGameController._expected_process_names(target_process_name)
+        allowed_paths = set()
+        if executable:
+            allowed_paths.add(os.path.normcase(os.path.abspath(executable)))
+        if executables:
+            for item in executables:
+                if item:
+                    allowed_paths.add(os.path.normcase(os.path.abspath(item)))
         success = False
 
         for proc in psutil.process_iter(attrs=["pid", "name", "username"]):
@@ -182,12 +221,12 @@ class LocalGameController(GameControllerBase):
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
 
-            # 精准匹配进程名并属于当前用户
-            if name and target_process_name.lower() in name.lower() and user == current_user:
+            # 精准匹配进程名（不子串误伤，例如 HYP 不匹配 HyperExample.exe）并属于当前用户
+            if name and name.lower() in expected_names and user == current_user:
                 try:
                     if session_id is not None and process_session_id(proc.pid) != session_id:
                         continue
-                    if expected_path and os.path.normcase(proc.exe()) != expected_path:
+                    if allowed_paths and os.path.normcase(os.path.abspath(proc.exe())) not in allowed_paths:
                         continue
                     # psutil 会在 terminate / kill 前复核进程创建时间，避免 PID 复用。
                     proc.terminate()
@@ -227,7 +266,14 @@ class LocalGameController(GameControllerBase):
         """终止游戏"""
         try:
             if in_desktop_twin():
-                self.terminate_named_process(self.process_name, executable=self.game_path)
+                allowed = getattr(self, "_allowed_executables", None)
+                if allowed:
+                    terminated = self.terminate_named_process(self.process_name, executables=allowed)
+                else:
+                    terminated = self.terminate_named_process(self.process_name, executable=self.game_path)
+                if not terminated and self._has_session_process(self.process_name):
+                    self.log_error(f"未能终止当前分身会话中的游戏进程：{self.process_name}")
+                    return False
             else:
                 self.terminate_named_process(self.process_name)
             # 终止后、关机/睡眠等系统操作之前恢复，避免退出时写回临时设置。

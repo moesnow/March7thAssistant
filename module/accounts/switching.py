@@ -7,7 +7,6 @@
 """
 
 import logging
-import os
 import time
 
 from utils.registry.gameaccount import gamereg_uid
@@ -43,8 +42,6 @@ def _failure(error):
 
 def check(config, row, store, actual, method="snapshot"):
     """任务开始前先确认能切过去。没登录过、但保存了账号密码时，交给客户端的登录页。"""
-    if os.getenv("MARCH7TH_DESKTOP_TWIN"):
-        raise AccountError("account_unsupported", "桌面分身里不能切换账号", 2)
     if method == "game":
         from module.config.platform import get_ui_profile
 
@@ -142,7 +139,6 @@ def renew(config):
         or layer.renewed
         or layer.verify_identity is None
         or layer.switch_method == "game"
-        or os.getenv("MARCH7TH_DESKTOP_TWIN")
     ):
         return False
     layer.renewed = True

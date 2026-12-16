@@ -24,6 +24,14 @@ class LauncherController(GameControllerBase):
             self.log_error(f"启动器路径不存在：{self.game_path}")
             return False
 
+        from utils.desktop_twin import in_desktop_twin
+        if in_desktop_twin():
+            from utils.desktop_twin import check_launcher_not_running_elsewhere
+            from utils.windows_session import process_session_id
+            check_launcher_not_running_elsewhere(
+                self.process_name, process_session_id(), executable=self.game_path
+            )
+
         game_folder = self.game_path.rpartition('\\')[0]
         args_str = f' {args.strip()}' if args else ''
 
@@ -53,8 +61,9 @@ class LauncherController(GameControllerBase):
     def stop_game(self) -> bool:
         """终止启动器"""
         try:
-            # os.system(f'taskkill /f /im {self.process_name}')
-            self.terminate_named_process(self.process_name)
+            proc_lower = (self.process_name or "").strip().lower()
+            exe = self.game_path if proc_lower in ("launcher", "launcher.exe") else None
+            self.terminate_named_process(self.process_name, executable=exe)
             self.log_info(f"启动器终止：{self.process_name}")
             return True
         except Exception as e:

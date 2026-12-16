@@ -8,17 +8,19 @@ from datetime import timedelta
 from PySide6.QtCore import QObject, QRectF, Qt, QThreadPool, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from qfluentwidgets import (BodyLabel, CaptionLabel, FluentIcon as FIF, IconWidget, IndeterminateProgressRing, InfoBar,
+from qfluentwidgets import (BodyLabel, CaptionLabel, FluentIcon as FIF, IconWidget, IndeterminateProgressRing,
                             MessageBoxBase, PlainTextEdit, PushButton, SubtitleLabel)
 
+from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot, load_mascot
-from app.common.notice import NoticeEvent
+from app.common.notice import NoticeEvent, NoticeLevel
 from app.common.run_result import RUN_TONES
-from app.components.notice_bar import show_notice
+from app.components.update_notice import UpdateNoticeStrip as NoticeStrip, show_update_notice as show_notice
+from app.data_settings import show_diagnostic_result
 from app.overview.style import format_duration
 from app.overview.widgets import ElidedLabel, Pill
 from app.pages import style
-from app.pages.common import NoticeStrip, bare_switch, is_evernight, secondary, shared, style_primary
+from app.pages.common import bare_switch, is_evernight, secondary, shared, style_primary
 from module.localization import tr
 from module.logger import log
 from .cards import StatusDot, run_text
@@ -100,12 +102,36 @@ def environment_text(environment):
 
 
 def copy_code(parent, code):
-    QGuiApplication.clipboard().setText(code)
-    InfoBar.success(tr("编号已复制"), code, duration=2000, parent=parent.window())
+    try:
+        clipboard = QGuiApplication.clipboard()
+        clipboard.setText(code)
+        copied = clipboard.text() == code
+    except RuntimeError:
+        copied = False
+    event = NoticeEvent.COMPLETED if copied else NoticeEvent.FAILED
+    show_notice(event.level, code, title=tr("编号已复制") if copied else tr("复制失败"),
+                duration=2000 if copied else -1, parent=parent.window())
+
+
+def _sent_title(again):
+    return tr("这次运行已经上报过") if again else tr("已上报")
+
+
+def _skipped_text():
+    return tr("这次只需要日志和电脑信息，截图没有上传。")
 
 
 def report_controller(window):
     return shared(window, "reportController", lambda: ReportController(window))
+
+
+class _Sending:
+    """后台上传期间重开对话框时，沿用点击上报时的选择。"""
+
+    def __init__(self, draft, include_frames, note):
+        self.draft = draft
+        self.include_frames = include_frames
+        self.note = note
 
 
 class ReportController(QObject):
@@ -120,7 +146,7 @@ class ReportController(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window_ = window
-        self.sending = None       # 正在上传的 Draft
+        self.sending = None       # 正在上传的草稿和选项
         self.dialog = None        # 正在显示的对话框
         self.lastProgress = (0, 0)
         self._codes = None
@@ -161,7 +187,7 @@ class ReportController(QObject):
     def submit(self, draft, include_frames, note):
         if self.sending is not None:
             return False
-        self.sending, self.lastProgress = draft, (0, 0)
+        self.sending, self.lastProgress = _Sending(draft, include_frames, note), (0, 0)
 
         def work():
             try:
@@ -191,11 +217,15 @@ class ReportController(QObject):
         self.historyChanged.emit()
         if self._shown(run_id):
             return
-        bar = InfoBar.success(tr("已上报"), tr("诊断编号 {code}").format(code=result.code), duration=-1,
-                              parent=self.window_)
+        text = tr("诊断编号 {code}").format(code=result.code)
+        bar = show_notice(NoticeEvent.COMPLETED.level, text, title=_sent_title(result.already),
+                          duration=-1, parent=self.window_)
         button = PushButton(FIF.COPY, tr("复制编号"), bar)
         button.clicked.connect(lambda: copy_code(self.window_, result.code))
         bar.addWidget(button)
+        bar.adjustSize()
+        if result.frames_skipped:
+            show_notice(NoticeEvent.PARTIAL.level, _skipped_text(), duration=-1, parent=self.window_)
 
     def _submitFailed(self, run_id, problem):
         self.sending = None
@@ -212,7 +242,8 @@ def open_report(window, run_id=None):
         last = history.last()
         run_id = last.id if last is not None else None
     if run_id is None:
-        InfoBar.info(tr("还没有运行记录"), tr("运行过一次任务后，就能把出错的那次发给开发者。"), parent=window)
+        show_notice(NoticeLevel.INFO, tr("运行过一次任务后，就能把出错的那次发给开发者。"),
+                    title=tr("还没有运行记录"), parent=window)
         return None
     dialog = ReportDialog(window, report_controller(window), run_id, history.entry(run_id))
     dialog.exec()
@@ -223,6 +254,16 @@ def _section(text, parent):
     label = secondary(CaptionLabel(text, parent))
     label.setFont(style.strong(12))
     return label
+
+
+def _notice_line(label, level):
+    """紧凑的图标和说明行，沿用页内提示条的图标和主题。"""
+    row = QHBoxLayout()
+    row.setSpacing(6)
+    alignment = Qt.AlignmentFlag.AlignTop if label.wordWrap() else Qt.AlignmentFlag.AlignVCenter
+    row.addWidget(NoticeIcon(NoticeStrip.ICONS[level.value], label.parentWidget()), 0, alignment)
+    row.addWidget(label, 1)
+    return row
 
 
 class _ContentRow(QWidget):
@@ -343,15 +384,25 @@ class _FramesPanel(QWidget):
         self.ring = IndeterminateProgressRing(self.placeholder)
         self.ring.setFixedSize(28, 28)
         self.placeholderLabel = secondary(CaptionLabel(self.placeholder))
+        self.placeholderIcon = NoticeIcon(NoticeStrip.ICONS[NoticeLevel.INFO.value], self.placeholder)
         self.placeholderLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.placeholderLabel.setWordWrap(True)
         box = QVBoxLayout(self.placeholder)
         box.addStretch(1)
         box.addWidget(self.ring, 0, Qt.AlignmentFlag.AlignHCenter)
+        box.addWidget(self.placeholderIcon, 0, Qt.AlignmentFlag.AlignHCenter)
         box.addWidget(self.placeholderLabel)
         box.addStretch(1)
         self.captionLabel = secondary(CaptionLabel(self))
         self.captionLabel.setWordWrap(True)
+        self._caption = ""
+        self._captionWarning = False
+        self.captionIcon = NoticeIcon(NoticeStrip.ICONS[NoticeEvent.DEGRADED.level.value], self)
+        self.captionIcon.hide()
+        caption = QHBoxLayout()
+        caption.setSpacing(6)
+        caption.addWidget(self.captionIcon, 0, Qt.AlignmentFlag.AlignTop)
+        caption.addWidget(self.captionLabel, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
@@ -359,7 +410,7 @@ class _FramesPanel(QWidget):
         layout.addWidget(self.placeholder)
         layout.addWidget(self.big)
         layout.addLayout(smallRow)
-        layout.addWidget(self.captionLabel)
+        layout.addLayout(caption)
         layout.addStretch(1)
         self.setLoading()
 
@@ -388,22 +439,32 @@ class _FramesPanel(QWidget):
         for thumb in (self.big, *self.small):
             thumb.hide()
         self.placeholder.show()
+        self.placeholderIcon.hide()
         self.ring.show()
         self.ring.start()
         self.placeholderLabel.setText(tr("正在遮挡截图里的 UID…"))
         self.captionLabel.setText("")
         self.update()
 
-    def setFrames(self, frames, *, checked=True, locked=False):
+    def setFrames(self, frames, *, checked=True, locked=False, unavailable=False):
         self.ring.stop()
         self.ring.hide()
+        self.captionIcon.hide()
         if not frames:
             self.titleLabel.setText(tr("出错时的游戏画面"))
             self.switch.hide()
             for thumb in (self.big, *self.small):
                 thumb.hide()
             self.placeholder.show()
-            self.placeholderLabel.setText(tr("这次运行没有保存游戏画面"))
+            level = NoticeEvent.DEGRADED.level if unavailable else NoticeLevel.INFO
+            self.placeholderIcon.setIcon(NoticeStrip.ICONS[level.value])
+            self.placeholderIcon.show()
+            if unavailable:
+                self.placeholderLabel.setText(tr("截图不可用"))
+            elif locked and not checked:
+                self.placeholderLabel.setText(tr("这份报告未附带截图。"))
+            else:
+                self.placeholderLabel.setText(tr("这次运行没有保存游戏画面"))
             self.captionLabel.setText("")
             self.update()
             return
@@ -416,15 +477,20 @@ class _FramesPanel(QWidget):
         self.switch.setAccessibleName(tr("附带出错时的游戏画面"))
         self._showThumbs(frames)
         pixelated = sum(frame.status == "pixelated" for frame in frames)
-        self.captionLabel.setText(
-            tr("UID 和个人资料已遮挡，点图可以放大检查。有 {count} 张和登录有关或没能识别文字，整张打了码。").format(count=pixelated)
-            if pixelated else tr("UID 和个人资料已遮挡，点图可以放大检查。"))
+        caption = (tr("UID 和个人资料已遮挡，点图可以放大检查。有 {count} 张和登录有关或没能识别文字，整张打了码。").format(count=pixelated)
+                   if pixelated else tr("UID 和个人资料已遮挡，点图可以放大检查。"))
+        if unavailable:
+            caption = tr("部分截图不可用，只能附带预览中的画面。") + "\n" + caption
+        self._caption = caption
+        self._captionWarning = bool(pixelated or unavailable)
         self._toggled(checked)
         self.update()
 
     def _toggled(self, checked):
         for thumb in (self.big, *self.small):
             thumb.setDimmed(not checked)
+        self.captionIcon.setVisible(checked and self._captionWarning)
+        self.captionLabel.setText(self._caption if checked else tr("这份报告未附带截图。"))
         self.toggled.emit(checked)
 
     def checked(self):
@@ -494,8 +560,8 @@ class _SuccessPanel(QWidget):
         self.copyButton.clicked.connect(self.copyClicked)
         self.hintLabel = BodyLabel(tr("如需反馈，带上这个编号，我们就能找到这次的记录。"), self)
         self.hintLabel.setWordWrap(True)
-        self.skippedLabel = secondary(CaptionLabel(tr("这次只需要日志和电脑信息，截图没有上传。"), self))
-        self.skippedLabel.setWordWrap(True)
+        self.skippedLabel = NoticeStrip(self, kind=NoticeEvent.PARTIAL.level.value)
+        self.skippedLabel.setText(_skipped_text())
         code = QHBoxLayout()
         code.setContentsMargins(0, 0, 0, 0)
         code.setSpacing(14)
@@ -505,7 +571,7 @@ class _SuccessPanel(QWidget):
         text = QVBoxLayout()
         text.setContentsMargins(0, 0, 0, 0)
         text.setSpacing(6)
-        text.addWidget(self.titleLabel)
+        text.addLayout(_notice_line(self.titleLabel, NoticeEvent.COMPLETED.level))
         text.addSpacing(4)
         text.addWidget(self.codeCaption)
         text.addLayout(code)
@@ -524,7 +590,7 @@ class _SuccessPanel(QWidget):
     def setResult(self, code, *, again=False, skipped=False):
         ratio = self.devicePixelRatioF() or 1.0
         self.mascot.setPixmap(load_mascot(Mascot.OK, 132, ratio, evernight=is_evernight()))
-        self.titleLabel.setText(tr("这次运行已经上报过") if again else tr("已上报"))
+        self.titleLabel.setText(_sent_title(again))
         self.codeLabel.setText(code)
         self.codeLabel.setAccessibleName(tr("诊断编号 {code}").format(code=code))
         self.skippedLabel.setVisible(skipped)
@@ -578,7 +644,7 @@ class ReportDialog(MessageBoxBase):
         left.addLayout(noteHead)
         left.addWidget(self.noteEdit)
         left.addSpacing(2)
-        left.addWidget(self.privacyLabel)
+        left.addLayout(_notice_line(self.privacyLabel, NoticeLevel.INFO))
         left.addStretch(1)
         self.frames = _FramesPanel(self.widget)
         self.body = QWidget(self.widget)
@@ -587,7 +653,7 @@ class ReportDialog(MessageBoxBase):
         columns.setSpacing(24)
         columns.addLayout(left, 1)
         columns.addWidget(self.frames)
-        self.notice = NoticeStrip(self.widget, kind="error")
+        self.notice = NoticeStrip(self.widget)
         self.notice.hide()
         self.success = _SuccessPanel(self.widget)
         self.success.copyClicked.connect(lambda: copy_code(self, self.success.codeLabel.text()))
@@ -604,9 +670,10 @@ class ReportDialog(MessageBoxBase):
         controller.dialog = self
         for signal, slot in self._connections():
             signal.connect(slot)
-        if controller.sending is not None and controller.sending.run_id == run_id:
+        sending = controller.sending
+        if sending is not None and sending.draft.run_id == run_id:
             self._attempted = True
-            self._showDraft(controller.sending)
+            self._showDraft(sending.draft, sending)
             self._setState("sending")
             self._progress(run_id, *controller.lastProgress)
         else:
@@ -644,28 +711,30 @@ class ReportDialog(MessageBoxBase):
         self.yesButton.setText({"done": tr("完成"), "sent": tr("完成"), "failed": tr("重试"),
                                 "sending": tr("正在上报…")}.get(state, tr("一键上报")))
         if state == "sending":
-            self._notice(tr("关掉窗口也会接着上报，传完会提示编号。"), "info")
-        elif state in ("ready", "loading") and self.draft is not None and self.draft.pending is not None:
-            self._notice(tr("上次没发完，这次会接着发同样的内容。"), "info")
+            self._notice(tr("关掉窗口也会接着上报，传完会提示编号。"), NoticeEvent.IN_PROGRESS.level)
+        elif state == "ready" and self.draft.pending is not None:
+            # 只恢复了待发包，用户点击上报后才会重新发送。
+            self._notice(tr("上次上报未完成。点击「{action}」继续发送同一份报告。").format(action=self.yesButton.text()),
+                         NoticeEvent.FAILED.level)
         elif state not in ("failed", "unavailable"):
             self.notice.hide()
             self.introLabel.setVisible(not finished)
 
-    def _notice(self, text, kind):
+    def _notice(self, text, level):
         # 提示条顶替开头那句说明，免得对话框比最小窗口还高。
-        self.notice.setKind(kind, is_evernight())
+        self.notice.setKind(level.value, is_evernight())
         self.notice.setText(text)
         self.notice.show()
         self.introLabel.hide()
 
-    def _showDraft(self, draft):
+    def _showDraft(self, draft, sending=None):
         self.draft = draft
         self.envRow.setSummary(environment_text(draft.environment))
-        pending = draft.pending
-        if pending is not None:
-            self.noteEdit.setPlainText(getattr(pending, "note", "") or "")
-        self.frames.setFrames(draft.frames, checked=pending.include_frames if pending is not None else True,
-                              locked=pending is not None)
+        options = draft.pending or sending
+        if options is not None:
+            self.noteEdit.setPlainText(getattr(options, "note", "") or "")
+        self.frames.setFrames(draft.frames, checked=options.include_frames if options is not None else True,
+                              locked=options is not None, unavailable=draft.frames_unavailable)
 
     # 后台结果 ------------------------------------------------------------
 
@@ -684,8 +753,9 @@ class ReportDialog(MessageBoxBase):
             return
         self.envRow.setSummary(tr("读不到电脑信息"))
         self.frames.setFrames(())
+        self.frames.placeholder.hide()
         self._setState("unavailable")
-        self._notice(problem_text(problem, preparing=True), "error")
+        self._notice(problem_text(problem, preparing=True), NoticeEvent.FAILED.level)
 
     def _progress(self, run_id, done, total):
         if run_id == self.run_id and self.state == "sending" and total:
@@ -701,7 +771,7 @@ class ReportDialog(MessageBoxBase):
         if run_id != self.run_id:
             return
         self._setState("failed")
-        self._notice(problem_text(problem), "error")
+        self._notice(problem_text(problem), NoticeEvent.FAILED.level)
 
     # 操作 ---------------------------------------------------------------
 
@@ -730,6 +800,7 @@ class ReportDialog(MessageBoxBase):
             return
         path, _ = QFileDialog.getSaveFileName(self, tr("导出排查包"), "March7th-diagnostics.zip", "ZIP (*.zip)")
         if not path:
+            show_diagnostic_result(self.window(), path)
             return
         self._exporting = True
         self.exportButton.setEnabled(False)
@@ -740,24 +811,21 @@ class ReportDialog(MessageBoxBase):
         def work():
             try:
                 from utils import data_backup
-                data_backup.diagnostics(path)
+                skipped = data_backup.diagnostics(path)
             except Exception as error:
-                signals.done.emit(path, str(error) or type(error).__name__)
+                signals.done.emit(path, str(error) or type(error).__name__, 0)
             else:
-                signals.done.emit(path, "")
+                signals.done.emit(path, "", skipped)
 
         self._exportSignals = signals
         QThreadPool.globalInstance().start(work)
 
-    def _exported(self, path, error):
+    def _exported(self, path, error, skipped):
         self._exporting = False
         self.exportButton.setEnabled(True)
         self.exportButton.setText(tr("导出排查包"))
-        if error:
-            InfoBar.error(tr("文件保存失败"), error, parent=self.window())
-        else:
-            InfoBar.success(tr("文件已保存"), path, parent=self.window())
+        show_diagnostic_result(self.window(), path, error, skipped)
 
 
 class _ExportSignals(QObject):
-    done = Signal(str, str)
+    done = Signal(str, str, int)

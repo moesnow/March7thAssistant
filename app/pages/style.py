@@ -1,4 +1,6 @@
 """各页自绘控件共用的字号、配色和小图形。颜色跟随主题和长夜彩蛋，每次绘制时重新取值。"""
+import sys
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainterPath, QPen
 from qfluentwidgets import getFont, isDarkTheme
@@ -6,7 +8,14 @@ from qfluentwidgets import getFont, isDarkTheme
 from app.overview.style import accent, brand, palette, text_color, tone, with_alpha
 from .common import border_color, is_evernight
 
-MONO = ("Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC")
+
+def mono_families():
+    if sys.platform == "darwin":
+        return ("Menlo", "PingFang SC")
+    return ("Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC")
+
+
+MONO = mono_families()
 
 
 def font(size, weight=QFont.Weight.Normal):
@@ -19,7 +28,7 @@ def strong(size):
 
 def mono(size, weight=QFont.Weight.Normal):
     result = QFont()
-    result.setFamilies(list(MONO))
+    result.setFamilies(list(mono_families()))
     result.setPixelSize(size)
     result.setWeight(weight)
     return result

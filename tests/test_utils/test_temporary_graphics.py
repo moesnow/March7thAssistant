@@ -323,3 +323,170 @@ def test_inaccessible_backup_is_not_treated_as_missing(session, monkeypatch):
     with pytest.raises(PermissionError):
         session.begin("game")
     assert not session.registry.writes
+
+
+def test_display_session_recovers_resolution_and_auto_hdr_after_force_kill(tmp_path):
+    class FakeDisplayBackend:
+        def __init__(self):
+            self.running = False
+            self.resolutions = {graphics.REGISTRY_PATHS[("miHoYo", "崩坏：星穹铁道")]: (3840, 2160, False)}
+            self.hdr = {str(tmp_path / "StarRail.exe"): "enable"}
+
+        def game_running(self):
+            return self.running
+
+        def get_resolution(self, registry_path):
+            return self.resolutions.get(registry_path)
+
+        def set_resolution(self, registry_path, width, height, is_fullscreen):
+            self.resolutions[registry_path] = (width, height, is_fullscreen)
+
+        def get_auto_hdr(self, game_path):
+            return self.hdr.get(game_path, "unset")
+
+        def set_auto_hdr(self, game_path, status):
+            self.hdr[game_path] = status
+
+    reg_path = graphics.REGISTRY_PATHS[("miHoYo", "崩坏：星穹铁道")]
+    game_exe = str(tmp_path / "StarRail.exe")
+    backend = FakeDisplayBackend()
+    backup = tmp_path / "temporary-display.json"
+    logger = Mock()
+
+    ds = graphics.DisplaySession(backend, backup, logger)
+    assert ds.begin_resolution(reg_path, (3840, 2160, False), (1920, 1080, True))
+    backend.set_resolution(reg_path, 1920, 1080, True)
+    assert ds.begin_auto_hdr(game_exe, "enable", "disable")
+    backend.set_auto_hdr(game_exe, "disable")
+    assert backup.exists()
+
+    # 模拟进程启动等待期间被强杀（finally 未执行）：将备份里的 owner 改为已退出 PID。
+    record = json.loads(backup.read_text(encoding="utf-8"))
+    record["pid"] = 999999
+    record["created"] = 1.0
+    backup.write_text(json.dumps(record), encoding="utf-8")
+
+    # 恢复后原分辨率与自动 HDR 应还原，且游戏未运行时清理备份文件。
+    assert graphics.DisplaySession(backend, backup, logger).recover() is True
+    assert backend.get_resolution(reg_path) == (3840, 2160, False)
+    assert backend.get_auto_hdr(game_exe) == "enable"
+    assert not backup.exists()
+
+    # 若用户在故障期间已手动改为其它分辨率，游戏退出后保留用户新设置、归档冲突备份并解除待恢复状态。
+    ds2 = graphics.DisplaySession(backend, backup, logger)
+    assert ds2.begin_resolution(reg_path, (3840, 2160, False), (1920, 1080, True))
+    backend.set_resolution(reg_path, 2560, 1440, False)
+    record2 = json.loads(backup.read_text(encoding="utf-8"))
+    record2["pid"] = 999999
+    record2["created"] = 1.0
+    backup.write_text(json.dumps(record2), encoding="utf-8")
+    # 游戏仍运行时保守保留备份，直到游戏退出后再归档。
+    backend.running = True
+    assert graphics.DisplaySession(backend, backup, logger).recover() is False
+    assert backup.exists()
+    backend.running = False
+    assert graphics.DisplaySession(backend, backup, logger).recover() is True
+    assert backend.get_resolution(reg_path) == (2560, 1440, False)
+    assert not backup.exists()
+    archives = list(tmp_path.glob("temporary-display.conflict-*.json"))
+    assert len(archives) == 1
+    archived = json.loads(archives[0].read_text(encoding="utf-8"))
+    assert archived["reason"] == "user_modified"
+    assert archived["observed"]["resolution"] == [2560, 1440, False]
+
+
+def test_display_user_modified_archives_conflict_and_unblocks_snapshots(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    import sys
+    from module.accounts import snapshots
+
+    class FakeDisplayBackend:
+        def __init__(self):
+            self.running = False
+            self.resolutions = {graphics.REGISTRY_PATHS[("miHoYo", "崩坏：星穹铁道")]: (3840, 2160, False)}
+            self.hdr = {str(tmp_path / "StarRail.exe"): "enable"}
+            self.fail_read = False
+
+        def game_running(self):
+            return self.running
+
+        def get_resolution(self, registry_path):
+            if self.fail_read:
+                raise PermissionError("denied")
+            return self.resolutions.get(registry_path)
+
+        def set_resolution(self, registry_path, width, height, is_fullscreen):
+            self.resolutions[registry_path] = (width, height, is_fullscreen)
+
+        def get_auto_hdr(self, game_path):
+            if self.fail_read:
+                raise PermissionError("denied")
+            return self.hdr.get(game_path, "unset")
+
+        def set_auto_hdr(self, game_path, status):
+            self.hdr[game_path] = status
+
+    reg_path = graphics.REGISTRY_PATHS[("miHoYo", "崩坏：星穹铁道")]
+    game_exe = str(tmp_path / "StarRail.exe")
+    backend = FakeDisplayBackend()
+    graphics_file = tmp_path / "temporary-graphics.json"
+    display_file = tmp_path / "temporary-display.json"
+    monkeypatch.setitem(sys.modules, "winreg", None)
+    monkeypatch.setitem(sys.modules, "msvcrt", None)
+    monkeypatch.setattr(graphics, "backup_path", lambda: graphics_file)
+    monkeypatch.setattr(graphics, "display_backup_path", lambda: display_file)
+    monkeypatch.setattr(graphics, "journal_lock", lambda _path: nullcontext())
+    monkeypatch.setattr(graphics, "WindowsDisplayBackend", lambda: backend)
+    monkeypatch.setattr(graphics, "WindowsGraphicsRegistry", lambda: SimpleNamespace(game_running=lambda: backend.running))
+    monkeypatch.setattr(graphics, "_session", None)
+    monkeypatch.setattr(graphics, "_display_session", None)
+    monkeypatch.setattr(graphics.sys, "platform", "win32")
+
+    # 1. 助手临时改 1080p 与关闭 HDR，启动后恢复持久设置，任务结束时游戏仍在运行。
+    ds = graphics.DisplaySession(backend, display_file, Mock())
+    assert ds.begin_resolution(reg_path, (3840, 2160, False), (1920, 1080, True))
+    backend.set_resolution(reg_path, 1920, 1080, True)
+    assert ds.begin_auto_hdr(game_exe, "enable", "disable")
+    backend.set_auto_hdr(game_exe, "disable")
+    backend.running = True
+    assert ds.restore(final=True) is True
+    assert display_file.exists()
+
+    # 2. 用户在游戏内修改分辨率和 HDR 后退出游戏，快照切号连续三次均不得被 graphics_pending 阻塞。
+    backend.set_resolution(reg_path, 2560, 1440, False)
+    backend.set_auto_hdr(game_exe, "unset")
+    backend.running = False
+    for _ in range(3):
+        snapshots._idle()
+    assert backend.get_resolution(reg_path) == (2560, 1440, False)
+    assert backend.get_auto_hdr(game_exe) == "unset"
+    assert not display_file.exists()
+    assert list(tmp_path.glob("temporary-display.conflict-*.json"))
+
+    # 3. 权限错误、读取缺失（None）、损坏备份和存活任务继续保守阻塞切号。
+    ds_missing = graphics.DisplaySession(backend, display_file, Mock())
+    assert ds_missing.begin_resolution(reg_path, (2560, 1440, False), (1920, 1080, True))
+    backend.set_resolution(reg_path, 1920, 1080, True)
+    # owner 仍存活且 completed=False -> 阻塞。
+    with pytest.raises(snapshots.SnapshotError) as err_alive:
+        snapshots._idle()
+    assert err_alive.value.reason == "graphics_pending"
+    # 标记已完成，但读不到注册表（None）-> 保守阻塞。
+    rec = json.loads(display_file.read_text(encoding="utf-8"))
+    rec["completed"] = True
+    display_file.write_text(json.dumps(rec), encoding="utf-8")
+    backend.resolutions[reg_path] = None
+    with pytest.raises(snapshots.SnapshotError) as err_none:
+        snapshots._idle()
+    assert err_none.value.reason == "graphics_pending"
+    # 权限异常 -> 保守阻塞。
+    backend.fail_read = True
+    with pytest.raises(snapshots.SnapshotError) as err_perm:
+        snapshots._idle()
+    assert err_perm.value.reason == "graphics_pending"
+    backend.fail_read = False
+    # 损坏备份 -> 保守阻塞。
+    display_file.write_text("{broken", encoding="utf-8")
+    with pytest.raises(snapshots.SnapshotError) as err_corrupt:
+        snapshots._idle()
+    assert err_corrupt.value.reason == "graphics_pending"

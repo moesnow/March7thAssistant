@@ -28,11 +28,17 @@ internal fun Context.hasPackage(packageName: String): Boolean = try {
     false
 }
 
+/** 小助手用的进程接口从 Shizuku API 13 起才有。 */
+internal const val MIN_SHIZUKU_API = 13
+
+/** 服务连着、接口版本却低于 13：小助手用不了，点「授权」也不会有弹窗。读不到版本（-1）时不下结论。 */
+internal fun shizukuOutdated(api: Int): Boolean = api in 0 until MIN_SHIZUKU_API
+
 internal fun shizukuPermissionState(
     hasProvider: () -> Boolean,
     pingBinder: () -> Boolean = Shizuku::pingBinder,
     isAuthorized: () -> Boolean = {
-        Shizuku.getVersion() >= 13 && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        Shizuku.getVersion() >= MIN_SHIZUKU_API && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     },
 ): PermissionState = runCatching {
     // Sui 没有管理 APK，其他兼容实现也不需要安装原版 Shizuku。
@@ -64,11 +70,15 @@ internal class DeviceAccess(private val context: Context, trace: (String) -> Uni
         return context.shizukuPermission()
     }
 
-    fun requestShizukuPermission() {
-        if (state(Privilege.SHIZUKU) == PermissionState.NOT_AUTHORIZED && Shizuku.getVersion() >= 13) {
-            Shizuku.requestPermission(PERMISSION_REQUEST)
-        }
+    /** 请 Shizuku 弹出授权窗口。返回 false 表示没有发出请求：已经授权、服务没连上或版本太旧。 */
+    fun requestShizukuPermission(): Boolean {
+        if (state(Privilege.SHIZUKU) != PermissionState.NOT_AUTHORIZED || Shizuku.getVersion() < MIN_SHIZUKU_API) return false
+        Shizuku.requestPermission(PERMISSION_REQUEST)
+        return true
     }
+
+    fun isShizukuOutdated(): Boolean =
+        runCatching { Shizuku.pingBinder() && shizukuOutdated(Shizuku.getVersion()) }.getOrDefault(false)
 
     fun probeRoot() = root.probe()
 
