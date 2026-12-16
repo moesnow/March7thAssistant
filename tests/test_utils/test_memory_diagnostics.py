@@ -11,7 +11,7 @@ from utils import memory_diagnostics as memory
 
 @pytest.fixture(autouse=True)
 def isolated_reports(monkeypatch):
-    for name in ("_last_warning", "_last_failure"):
+    for name in ("_last_warning", "_last_failure", "_recent_failure"):
         monkeypatch.setattr(memory, name, ContextVar(name, default=None))
 
 
@@ -72,3 +72,23 @@ def test_wrapped_memory_error_and_failed_diagnostics(monkeypatch):
     monkeypatch.setattr(memory, "_snapshot", snapshot)
     memory.report_memory(Mock(), "OCR", error=error)
     snapshot.assert_called_once()
+
+
+def test_exit_hint_uses_latest_failure_even_when_snapshot_throttled(monkeypatch):
+    clock = SimpleNamespace(monotonic=Mock(return_value=0))
+    monkeypatch.setattr(memory, "time", clock)
+    monkeypatch.setattr(memory, "_snapshot", Mock(return_value="测试快照"))
+    original = "游戏进程已退出，游戏窗口已关闭"
+    memory.report_memory(Mock(), "OCR")
+    memory.report_memory(Mock(), "图片匹配", error=ValueError("failed to allocate port"))
+    assert memory.game_exit_message() == original
+    memory.report_memory(Mock(), "OCR", error=RuntimeError("bad allocation"))
+    clock.monotonic.return_value = 25
+    memory.report_memory(Mock(), "图片匹配", error=RuntimeError("cv::OutOfMemoryError"))
+    clock.monotonic.return_value = 37
+    assert "图片匹配曾申请内存失败" in memory.game_exit_message()
+    clock.monotonic.return_value = 56
+    assert memory.game_exit_message() == original
+    memory.report_memory(Mock(), "OCR", error=MemoryError())
+    memory.reset_memory_context()
+    assert memory.game_exit_message() == original

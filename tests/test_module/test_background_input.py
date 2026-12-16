@@ -1388,6 +1388,27 @@ def test_exited_game_is_reported_immediately_not_as_restore_window(backend):
     assert not isinstance(GameWindowLost('x'), InputInterrupted)  # 不阻止启动流程重启游戏
 
 
+def test_image_allocation_failure_before_game_exit(backend, monkeypatch):
+    from contextvars import ContextVar
+    from module.automation import automation
+    from utils import memory_diagnostics as memory
+
+    monkeypatch.setattr(memory, "_recent_failure", ContextVar("recent", default=None))
+    monkeypatch.setattr(memory, "_last_failure", ContextVar("last", default=None))
+    monkeypatch.setattr(memory, "_snapshot", Mock(return_value="测试快照"))
+    monkeypatch.setattr(automation, "get_ui_profile", lambda cfg: Mock(name="pc_1080"))
+    error = RuntimeError("OpenCV (-4:Insufficient memory) Failed to allocate 49838424 bytes")
+    monkeypatch.setattr(automation.ImageUtils, "read_template_with_mask", Mock(side_effect=error))
+    auto = object.__new__(automation.Automation)
+    auto.logger = Mock()
+    assert auto.find_image_element("test.png", .88, None, cacheable=False) == (None, None, None)
+    assert "测试快照" in auto.logger.warning.call_args.args[0]
+
+    backend.api.problem = "exited"
+    with pytest.raises(GameWindowLost, match="图片匹配曾申请内存失败"):
+        backend.input.wait_for_window(60)
+
+
 def test_window_missing_for_whole_timeout_is_reported_as_window_lost(backend):
     b = backend
     b.api.problem = 'missing'

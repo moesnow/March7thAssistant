@@ -7,7 +7,9 @@ from contextvars import ContextVar
 
 _last_warning = ContextVar("last_memory_warning", default=None)
 _last_failure = ContextVar("last_memory_failure", default=None)
+_recent_failure = ContextVar("recent_allocation_failure", default=None)
 _INTERVAL = 60
+_EXIT_WINDOW = 30
 
 
 def _windows_commit():
@@ -89,10 +91,11 @@ def is_allocation_error(error):
         message = str(error).lower()
         if any(marker in message for marker in (
             "bad allocation", "bad_alloc", "out of memory", "outofmemoryerror",
-            "insufficient memory", "failed to allocate", "cannot allocate memory",
+            "insufficient memory", "failed to allocate memory", "failed to allocate buffer",
+            "cannot allocate memory",
         )):
             return True
-        error = error.__cause__ or error.__context__
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
     return False
 
 
@@ -103,6 +106,8 @@ def report_memory(logger, source, *, error=None):
             return
         last = _last_failure if error is not None else _last_warning
         now = time.monotonic()
+        if error is not None:
+            _recent_failure.set((now, source))
         previous = last.get()
         if previous is not None and 0 <= now - previous < _INTERVAL:
             return
@@ -111,3 +116,33 @@ def report_memory(logger, source, *, error=None):
         logger.warning(f"{source} {reason}，资源快照：{_snapshot()}")
     except Exception:
         pass
+
+
+def reset_memory_context():
+    """新任务不沿用上一任务的故障提示，快照仍独立限频。"""
+    _recent_failure.set(None)
+
+
+def _advice():
+    if sys.platform == "win32":
+        return "请关闭占用内存较多的程序，检查系统盘剩余空间后重试。"
+    return "请关闭占用内存较多的程序后重试。"
+
+
+def game_exit_message():
+    message = "游戏进程已退出，游戏窗口已关闭"
+    recent = _recent_failure.get()
+    if recent is not None:
+        when, source = recent
+        if 0 <= time.monotonic() - when <= _EXIT_WINDOW:
+            return f"{message}。退出前，{source}曾申请内存失败。{_advice()}"
+    return message
+
+
+def task_error_message(error, logger):
+    """保留底层异常供日志排查，在任务记录和通知中给出简短提示。"""
+    if not is_allocation_error(error):
+        return str(error)
+    report_memory(logger, "任务执行", error=error)
+    logger.error(f"{type(error).__name__}: {error}")
+    return f"任务执行时申请内存失败，当前任务已停止。{_advice()}"
