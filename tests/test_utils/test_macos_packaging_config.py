@@ -1196,7 +1196,8 @@ def test_build_dmg_settings_contract(tmp_path: Path):
     assert settings["symlinks"] == {"Applications": "/Applications"}
     assert settings["icon_locations"] == build_macos.DMG_ICON_LOCATIONS
     assert set(settings["icon_locations"]) == {"March7th Assistant.app", "Applications"}
-    assert settings["hide_extensions"] == ["March7th Assistant.app"]
+    # SetFile -a E 会给 .app 写入 com.apple.FinderInfo，导致 codesign --verify --deep --strict 失败。
+    assert "hide_extensions" not in settings
     assert settings["background"] == str(build_macos.DMG_BACKGROUND_PATH)
     assert settings["window_rect"] == build_macos.DMG_WINDOW_RECT == ((200, 120), (760, 452))
     assert (settings["format"], settings["filesystem"]) == ("UDZO", "HFS+")

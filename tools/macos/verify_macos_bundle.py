@@ -284,7 +284,9 @@ def mount_dmg_and_copy(dmg_path: Path, install_parent: Path) -> Path:
         if dst_app.exists():
             _chmod_tree_writable(dst_app)
             shutil.rmtree(dst_app)
-        shutil.copytree(src_app, dst_app, symlinks=True)
+        # 使用 ditto 保留扩展属性与符号链接，真实还原 Finder 拖拽与自动更新提取行为，
+        # 确保 DMG 内若残留 com.apple.FinderInfo 等非法 detritus 能在静态 codesign 阶段立即暴露。
+        _run_checked(["/usr/bin/ditto", str(src_app), str(dst_app)], timeout=180.0)
         return dst_app
     finally:
         detach = subprocess.run(

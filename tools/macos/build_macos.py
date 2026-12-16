@@ -1452,7 +1452,9 @@ def build_dmg_settings(app_path: Path, *, volume_icon: Path | None = None) -> di
         # 镜像里的名字固定为 March7th Assistant.app，和图标位置的键对应
         "files": [(str(app_path), APP_BUNDLE_NAME)],
         "symlinks": {"Applications": "/Applications"},
-        "hide_extensions": [APP_BUNDLE_NAME],
+        # 不要设置 hide_extensions：dmgbuild 会调用 SetFile -a E 写入 com.apple.FinderInfo，
+        # 导致 codesign --verify --deep --strict 报 Finder information detritus 错误；
+        # macOS Finder 原生就会隐藏 .app 扩展名并显示本地化名称。
         "background": str(DMG_BACKGROUND_PATH),
         "window_rect": DMG_WINDOW_RECT,
         "default_view": "icon-view",
