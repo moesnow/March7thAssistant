@@ -65,6 +65,20 @@ MACOS_ICON_SHADOW_Y = 12.0
 MACOS_ICON_SHADOW_COLOR = "#263047"
 DMG_FILENAME = "March7thAssistant_full_macos_arm64.dmg"
 DMG_VOLUME_NAME = "March7th Assistant"
+# DMG 打开后的窗口。背景图 tools/macos/dmg/background.png 是 1 倍图，同目录的 background@2x.png 是 2 倍图，
+# dmgbuild 会把两张合成一个多分辨率 TIFF。尺寸和坐标的单位是点，图标坐标指图标中心；换背景图时一起改。
+DMG_BACKGROUND_PATH = Path(__file__).resolve().parent / "dmg" / "background.png"
+DMG_BACKGROUND_SIZE = (760, 424)
+# Finder 把 .DS_Store 里的窗口大小当作含标题栏的整个窗口。窗口高度按 macOS 15 的 28 点标题栏算，内容区正好是整张背景图；
+# macOS 27 实测标题栏高 32 点，内容区少 4 点，背景图最下面 4 点只有渐变，被挡住也不影响。
+DMG_TITLEBAR_HEIGHT = 28
+DMG_WINDOW_RECT = ((200, 120), (DMG_BACKGROUND_SIZE[0], DMG_BACKGROUND_SIZE[1] + DMG_TITLEBAR_HEIGHT))
+DMG_ICON_SIZE = 128
+DMG_TEXT_SIZE = 14
+DMG_ICON_LOCATIONS = {
+    APP_BUNDLE_NAME: (382, 200),
+    "Applications": (650, 200),
+}
 RECOMMENDED_PYTHON_VERSION = "3.14.8"
 
 REQUIRED_LOCALES = ("zh_CN", "zh_TW", "en_US", "ja_JP", "ko_KR")
@@ -1430,33 +1444,52 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def create_dmg(app_path: Path, output_dmg: Path, *, volume_name: str = DMG_VOLUME_NAME) -> tuple[Path, str]:
-    """创建包含 March7th Assistant.app 与 /Applications 替身的 UDZO DMG，并写出 .sha256 文件。"""
+def build_dmg_settings(app_path: Path, *, volume_icon: Path | None = None) -> dict[str, object]:
+    """生成 dmgbuild 的设置：.app 与 /Applications 替身、背景图、窗口大小和图标位置。"""
+    settings: dict[str, object] = {
+        "format": "UDZO",
+        "filesystem": "HFS+",
+        # 镜像里的名字固定为 March7th Assistant.app，和图标位置的键对应
+        "files": [(str(app_path), APP_BUNDLE_NAME)],
+        "symlinks": {"Applications": "/Applications"},
+        "hide_extensions": [APP_BUNDLE_NAME],
+        "background": str(DMG_BACKGROUND_PATH),
+        "window_rect": DMG_WINDOW_RECT,
+        "default_view": "icon-view",
+        "show_status_bar": False,
+        "show_tab_view": False,
+        "show_toolbar": False,
+        "show_pathbar": False,
+        "show_sidebar": False,
+        "show_icon_preview": False,
+        "arrange_by": None,
+        "icon_size": DMG_ICON_SIZE,
+        "text_size": DMG_TEXT_SIZE,
+        "icon_locations": dict(DMG_ICON_LOCATIONS),
+    }
+    if volume_icon is not None:
+        settings["icon"] = str(volume_icon)
+    return settings
+
+
+def create_dmg(
+    app_path: Path,
+    output_dmg: Path,
+    *,
+    volume_name: str = DMG_VOLUME_NAME,
+    volume_icon: Path | None = None,
+) -> tuple[Path, str]:
+    """用 dmgbuild 创建 UDZO DMG（.app、/Applications 替身、背景图与窗口布局），并写出 .sha256 文件。"""
+    try:
+        import dmgbuild
+    except ImportError as exc:
+        raise RuntimeError("缺少 dmgbuild，请先执行 uv sync --group build") from exc
+
     output_dmg.parent.mkdir(parents=True, exist_ok=True)
     if output_dmg.exists():
         output_dmg.unlink()
 
-    with tempfile.TemporaryDirectory(prefix="m7a-dmg-stage-") as tmp_dir:
-        staging = Path(tmp_dir) / "staging"
-        staging.mkdir(parents=True, exist_ok=True)
-        staged_app = staging / APP_BUNDLE_NAME
-        shutil.copytree(app_path, staged_app, symlinks=True)
-        os.symlink("/Applications", staging / "Applications")
-
-        run_cmd(
-            [
-                "/usr/bin/hdiutil",
-                "create",
-                "-volname",
-                volume_name,
-                "-srcfolder",
-                str(staging),
-                "-ov",
-                "-format",
-                "UDZO",
-                str(output_dmg),
-            ]
-        )
+    dmgbuild.build_dmg(str(output_dmg), volume_name, settings=build_dmg_settings(app_path, volume_icon=volume_icon))
 
     if not output_dmg.is_file() or output_dmg.stat().st_size == 0:
         raise RuntimeError(f"生成 DMG 失败：{output_dmg}")
@@ -1562,7 +1595,7 @@ def build_macos(args: argparse.Namespace) -> int:
         return 0
 
     print("[7/7] 生成可拖拽安装 DMG 镜像...")
-    dmg_path, digest = create_dmg(app_path, output_dmg)
+    dmg_path, digest = create_dmg(app_path, output_dmg, volume_icon=icon_path)
     dmg_size_mb = dmg_path.stat().st_size / (1024 * 1024)
     print(f"      .dmg 体积：{dmg_size_mb:.1f} MiB ({dmg_path})")
     print(f"      SHA-256  ：{digest}")

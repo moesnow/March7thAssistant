@@ -2,7 +2,7 @@
 """macOS 打包产物自动化离线验收脚本（本机与 CI 共用）。
 
 验证流程：
-1. 挂载 DMG（校验 /Applications 替身），将 March7th Assistant.app 复制到含空格与中文的独立临时目录并卸载 DMG；
+1. 挂载 DMG（校验 /Applications 替身、背景图与窗口布局），将 March7th Assistant.app 复制到含空格与中文的独立临时目录并卸载 DMG；
 2. 静态检查：双入口纯 arm64、全部 Mach-O 无 Homebrew/本机绝对路径依赖且 minos <= 15.0、无 Windows 垃圾与重型冗余 Qt 库、
    必需资源与 Info.plist 完整、codesign --verify --deep --strict 通过；
 3. 脱离源码与 Python 环境的动态验收：在临时 HOME、最小 Finder PATH、cwd=/ 下校验 m7a --version / --status / --list --json；
@@ -39,7 +39,12 @@ from tools.macos.build_macos import (  # noqa: E402
     BUNDLE_LOCALIZED_DISPLAY_NAMES,
     CLI_EXECUTABLE_NAME,
     DEFAULT_DIST_DIR,
+    DMG_BACKGROUND_SIZE,
     DMG_FILENAME,
+    DMG_ICON_LOCATIONS,
+    DMG_ICON_SIZE,
+    DMG_TEXT_SIZE,
+    DMG_WINDOW_RECT,
     EVERNIGHT_ICON_FILENAME,
     FORBIDDEN_QT_BINARY_MARKERS,
     ICON_FILENAME,
@@ -196,8 +201,56 @@ def _chmod_tree_readonly(root: Path) -> None:
 
 # ---------- 1. DMG 挂载与复制 ----------
 
+def verify_dmg_layout(mount_point: Path) -> None:
+    """校验 DMG 打开后的窗口：背景图含 1 倍和 2 倍两张、有磁盘图标，.DS_Store 里的窗口大小和图标位置与打包设置一致。"""
+    from PIL import Image
+
+    background = mount_point / ".background.tiff"
+    if not background.is_file():
+        raise RuntimeError(f"DMG 内缺少窗口背景图：{background}")
+    width, height = DMG_BACKGROUND_SIZE
+    with Image.open(background) as image:
+        sizes = set()
+        for index in range(getattr(image, "n_frames", 1)):
+            image.seek(index)
+            sizes.add(image.size)
+    if sizes != {(width, height), (width * 2, height * 2)}:
+        raise RuntimeError(f"DMG 背景图应包含 {width}×{height} 和它的 2 倍图，实际为 {sorted(sizes)}")
+
+    volume_icon = mount_point / ".VolumeIcon.icns"
+    if not volume_icon.is_file():
+        raise RuntimeError(f"DMG 内缺少磁盘图标：{volume_icon}")
+
+    try:
+        from ds_store import DSStore
+    except ImportError as exc:
+        raise RuntimeError("缺少 ds_store（随 dmgbuild 安装），请先执行 uv sync --group build") from exc
+
+    with DSStore.open(str(mount_point / ".DS_Store"), "r") as store:
+        try:
+            window = store["."]["bwsp"]
+            icon_view = store["."]["icvp"]
+            positions = {name: tuple(store[name]["Iloc"]) for name in DMG_ICON_LOCATIONS}
+        except KeyError as exc:
+            raise RuntimeError(f"DMG 的 .DS_Store 缺少窗口或图标位置记录：{exc}") from exc
+
+    (x, y), (window_width, window_height) = DMG_WINDOW_RECT
+    expected_bounds = f"{{{{{x}, {y}}}, {{{window_width}, {window_height}}}}}"
+    if window.get("WindowBounds") != expected_bounds:
+        raise RuntimeError(f"DMG 窗口大小应为 {expected_bounds}，实际为 {window.get('WindowBounds')}")
+    shown = [key for key in ("ShowToolbar", "ShowSidebar", "ShowPathbar", "ShowStatusBar", "ShowTabView") if window.get(key)]
+    if shown:
+        raise RuntimeError(f"DMG 窗口不应显示 {shown}")
+    view = {key: icon_view.get(key) for key in ("backgroundType", "iconSize", "textSize")}
+    if view != {"backgroundType": 2, "iconSize": DMG_ICON_SIZE, "textSize": DMG_TEXT_SIZE}:
+        raise RuntimeError(f"DMG 图标视图设置不符：{view}")
+    expected_positions = {name: tuple(point) for name, point in DMG_ICON_LOCATIONS.items()}
+    if positions != expected_positions:
+        raise RuntimeError(f"DMG 图标位置应为 {expected_positions}，实际为 {positions}")
+
+
 def mount_dmg_and_copy(dmg_path: Path, install_parent: Path) -> Path:
-    """以只读不浏览方式挂载 DMG，校验 /Applications 替身，并将 .app 复制到目标目录。"""
+    """以只读不浏览方式挂载 DMG，校验 /Applications 替身、背景图与窗口布局，并将 .app 复制到目标目录。"""
     if not dmg_path.is_file():
         raise FileNotFoundError(f"找不到待验收的 DMG：{dmg_path}")
 
@@ -224,6 +277,7 @@ def mount_dmg_and_copy(dmg_path: Path, install_parent: Path) -> Path:
         apps_link = mount_point / "Applications"
         if not apps_link.is_symlink() or os.readlink(apps_link) != "/Applications":
             raise RuntimeError(f"DMG 内缺少指向 /Applications 的替身链接：{apps_link}")
+        verify_dmg_layout(mount_point)
 
         install_parent.mkdir(parents=True, exist_ok=True)
         dst_app = install_parent / APP_BUNDLE_NAME

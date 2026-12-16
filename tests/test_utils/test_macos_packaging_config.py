@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -11,7 +12,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from ruamel.yaml import YAML
@@ -1156,4 +1159,125 @@ def test_macos_webkit_host_packaging_and_ci_wiring():
     pr_paths = on_cfg["pull_request"]["paths"]
     assert "assets/cloud/**" in pr_paths
     assert "tools/macos/**" in pr_paths
+
+
+# ---------- 10. DMG 打开后的窗口：背景图、图标位置与 dmgbuild 设置 ----------
+
+def test_dmg_background_matches_window_layout():
+    from PIL import Image
+
+    background = build_macos.DMG_BACKGROUND_PATH
+    width, height = build_macos.DMG_BACKGROUND_SIZE
+    with Image.open(background) as base, Image.open(background.with_name("background@2x.png")) as hidpi:
+        assert base.size == (width, height)
+        assert hidpi.size == (width * 2, height * 2)
+    # dmgbuild 会把同目录下所有 background@Nx.png 合成一张 TIFF，不能混进别的倍率
+    assert sorted(p.name for p in background.parent.glob("background@*")) == ["background@2x.png"]
+
+    # 窗口高度按 28 点标题栏算；macOS 27 的标题栏高 32 点，内容区要少 4 点，图标和文字都得在这个范围里
+    assert build_macos.DMG_WINDOW_RECT[1] == (width, height + build_macos.DMG_TITLEBAR_HEIGHT)
+    visible_height = height - 4
+    half = build_macos.DMG_ICON_SIZE / 2
+    label = build_macos.DMG_TEXT_SIZE * 2  # 图标下方一行文字的大致高度
+    spans = []
+    for name, (x, y) in build_macos.DMG_ICON_LOCATIONS.items():
+        assert half <= x <= width - half, name
+        assert half <= y and y + half + label <= visible_height, name
+        spans.append((x - half, x + half))
+    (_, first_right), (second_left, _) = sorted(spans)
+    assert first_right < second_left
+
+
+def test_build_dmg_settings_contract(tmp_path: Path):
+    app = tmp_path / "dist" / "Some.app"
+    icon = tmp_path / "March7th.icns"
+    settings = build_macos.build_dmg_settings(app, volume_icon=icon)
+    assert settings["files"] == [(str(app), "March7th Assistant.app")]
+    assert settings["symlinks"] == {"Applications": "/Applications"}
+    assert settings["icon_locations"] == build_macos.DMG_ICON_LOCATIONS
+    assert set(settings["icon_locations"]) == {"March7th Assistant.app", "Applications"}
+    assert settings["hide_extensions"] == ["March7th Assistant.app"]
+    assert settings["background"] == str(build_macos.DMG_BACKGROUND_PATH)
+    assert settings["window_rect"] == build_macos.DMG_WINDOW_RECT == ((200, 120), (760, 452))
+    assert (settings["format"], settings["filesystem"]) == ("UDZO", "HFS+")
+    assert (settings["icon_size"], settings["text_size"]) == (128, 14)
+    assert settings["icon"] == str(icon)
+    for key in ("show_status_bar", "show_tab_view", "show_toolbar", "show_pathbar", "show_sidebar"):
+        assert settings[key] is False
+    assert "icon" not in build_macos.build_dmg_settings(app)
+
+
+def test_create_dmg_uses_dmgbuild_and_writes_sha256(tmp_path: Path, monkeypatch):
+    calls = []
+
+    def fake_build_dmg(filename, volume_name, settings=None, **kwargs):
+        assert not Path(filename).exists()  # 旧产物要先删掉
+        calls.append((filename, volume_name, settings, kwargs))
+        Path(filename).write_bytes(b"\x00" * 1024 + b"koly" + b"\x00" * 508)
+
+    monkeypatch.setitem(sys.modules, "dmgbuild", SimpleNamespace(build_dmg=fake_build_dmg))
+    app = tmp_path / "March7th Assistant.app"
+    icon = tmp_path / "March7th.icns"
+    output = tmp_path / "out" / build_macos.DMG_FILENAME
+    output.parent.mkdir()
+    output.write_bytes(b"stale")
+
+    dmg_path, digest = build_macos.create_dmg(app, output, volume_icon=icon)
+
+    assert calls == [(str(output), "March7th Assistant", build_macos.build_dmg_settings(app, volume_icon=icon), {})]
+    assert dmg_path == output
+    assert digest == hashlib.sha256(output.read_bytes()).hexdigest()
+    sha_file = output.with_name(f"{output.name}.sha256")
+    assert sha_file.read_text(encoding="utf-8") == f"{digest}  {output.name}\n"
+
+
+def test_build_group_installs_dmgbuild_on_macos_only():
+    pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    pins = [req for req in pyproject["dependency-groups"]["build"] if isinstance(req, str) and req.startswith("dmgbuild")]
+    assert len(pins) == 1 and re.fullmatch(r"dmgbuild==[\d.]+; sys_platform == 'darwin'", pins[0])
+    assert 'name = "dmgbuild"' in (REPO / "uv.lock").read_text(encoding="utf-8")
+
+
+def _write_multires_tiff(path: Path, size: tuple[int, int]) -> None:
+    from PIL import Image
+
+    base = Image.new("RGB", size, (255, 240, 246))
+    hidpi = Image.new("RGB", (size[0] * 2, size[1] * 2), (255, 240, 246))
+    base.save(path, save_all=True, append_images=[hidpi])
+
+
+def test_verify_dmg_layout_rejects_missing_or_single_resolution_background(tmp_path: Path):
+    from PIL import Image
+
+    with pytest.raises(RuntimeError, match="背景图"):
+        verify_macos_bundle.verify_dmg_layout(tmp_path)
+
+    Image.new("RGB", build_macos.DMG_BACKGROUND_SIZE).save(tmp_path / ".background.tiff")
+    with pytest.raises(RuntimeError, match="2 倍图"):
+        verify_macos_bundle.verify_dmg_layout(tmp_path)
+
+    _write_multires_tiff(tmp_path / ".background.tiff", build_macos.DMG_BACKGROUND_SIZE)
+    with pytest.raises(RuntimeError, match="磁盘图标"):
+        verify_macos_bundle.verify_dmg_layout(tmp_path)
+
+
+def test_verify_dmg_layout_reads_window_and_icon_positions(tmp_path: Path):
+    ds_store = pytest.importorskip("ds_store")  # 只在 macOS 的 build 依赖组里
+    _write_multires_tiff(tmp_path / ".background.tiff", build_macos.DMG_BACKGROUND_SIZE)
+    (tmp_path / ".VolumeIcon.icns").write_bytes(b"icns")
+    (x, y), (width, height) = build_macos.DMG_WINDOW_RECT
+
+    def write_store(positions):
+        with ds_store.DSStore.open(str(tmp_path / ".DS_Store"), "w+") as store:
+            store["."]["bwsp"] = {"WindowBounds": f"{{{{{x}, {y}}}, {{{width}, {height}}}}}", "ShowToolbar": False}
+            store["."]["icvp"] = {"backgroundType": 2, "iconSize": 128.0, "textSize": 14.0}
+            for name, point in positions.items():
+                store[name]["Iloc"] = point
+
+    write_store(build_macos.DMG_ICON_LOCATIONS)
+    verify_macos_bundle.verify_dmg_layout(tmp_path)
+
+    write_store({**build_macos.DMG_ICON_LOCATIONS, "Applications": (100, 100)})
+    with pytest.raises(RuntimeError, match="图标位置"):
+        verify_macos_bundle.verify_dmg_layout(tmp_path)
 
