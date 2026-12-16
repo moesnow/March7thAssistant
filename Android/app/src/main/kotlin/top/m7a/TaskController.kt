@@ -75,6 +75,8 @@ data class TaskState(
     val task: TaskId = TaskId.ROUTINE,
     val phase: TaskPhase = TaskPhase.IDLE,
     val config: TaskConfig = TaskConfig(),
+    /** 曾有保存的设置，但未能读取，仍在使用默认值。 */
+    val configFallback: Boolean = false,
     val panelOff: Boolean = false,
     /** 仅供界面使用。游戏就绪后才请求关屏，收到设备回报前不能判定关屏失败。 */
     val panelStateReported: Boolean = false,
@@ -134,8 +136,20 @@ internal fun shizukuGone(permission: PermissionState?): Boolean =
 /** 一次设备端诊断：写进日志的那一行，以及当时的授权状态，读不到时为空。 */
 private class DeviceDiagnosis(val line: String, val permission: PermissionState?)
 
-/** 更新配置时，若原先因客户端未安装失败且新选客户端已安装，清除过时的客户端错误状态。 */
+internal fun TaskState.withStoredConfig(text: String?): TaskState {
+    if (text == null) return this
+    val stored = decodeStoredConfig(text)
+    return copy(config = stored ?: TaskConfig(), configFallback = stored == null)
+}
+
+/** 接受用户的新设置后，清除读取旧设置失败时的回退提示。 */
 internal fun TaskState.withUpdatedConfig(config: TaskConfig): TaskState {
+    val updated = applyClientSelection(config)
+    return if (configFallback) updated.copy(configFallback = false) else updated
+}
+
+/** 更新配置时，若原先因客户端未安装失败且新选客户端已安装，清除过时的客户端错误状态。 */
+private fun TaskState.applyClientSelection(config: TaskConfig): TaskState {
     val resolvedMissingClient = phase == TaskPhase.FAILED &&
         errorCode in setOf("game_not_installed", "game_client_other") &&
         config.gameClient != this.config.gameClient &&
@@ -205,10 +219,9 @@ class TaskController private constructor(private val context: Context) {
         TaskState(
             privilege = if (prefs.getBoolean("root", false)) Privilege.ROOT else Privilege.SHIZUKU,
             task = TaskId.entries.firstOrNull { it.name == prefs.getString(KEY_TASK, null) } ?: TaskId.ROUTINE,
-            config = decodeTaskConfig(prefs.getString(KEY_CONFIG, null)),
             lastDailyDone = prefs.getLong(KEY_DAILY_DONE, 0).takeIf { it > 0 },
             lastEchoDone = prefs.getLong(KEY_ECHO_DONE, 0).takeIf { it > 0 },
-        )
+        ).withStoredConfig(prefs.getString(KEY_CONFIG, null))
     )
     private val previewData = MutableStateFlow<GamePreviewSource?>(null)
     // Python 收尾时把遮挡过 UID 的出错画面写在这里，下一轮开始时和日志一起清空。
@@ -522,8 +535,8 @@ class TaskController private constructor(private val context: Context) {
         stateData.update { it.copy(displayScalePrompt = false) }
     }
 
-    /** 在 I/O 线程调用，把最近一轮的日志、出错画面和手机信息打成反馈 zip。流由调用者关闭。 */
-    internal fun writeFeedback(output: OutputStream, includeFrames: Boolean) {
+    /** 在 I/O 线程写反馈 zip，返回本次打包所用的截图状态。流由调用者关闭。 */
+    internal fun writeFeedback(output: OutputStream, includeFrames: Boolean): FeedbackFrameStatus {
         val expectedId = recordData.value?.id
         val snapshot = state.value
         val environment = context.environmentSnapshot(
@@ -535,19 +548,22 @@ class TaskController private constructor(private val context: Context) {
         )
         synchronized(logLock) {
             check(!state.value.busy)
+            val record = recordData.value.forFeedback(expectedId)
+            val attachments = readFeedbackAttachments(framesDir)
             val sources = FeedbackSources(
-                recordData.value.forFeedback(expectedId), logFile, diagnostics.files(), readFeedbackFrames(framesDir),
+                record, logFile, diagnostics.files(), attachments.frames,
                 environment, snapshot.config.feedbackSettings(),
             )
             writeFeedbackZip(output, sources, includeFrames)
+            return attachments.status
         }
     }
 
     /** 在 I/O 线程调用，读最近一轮保存的出错画面。 */
-    internal fun feedbackFrames(): List<FeedbackFrame> {
+    internal fun feedbackFrames(): FeedbackAttachments {
         val record = recordData.value
-        if (state.value.busy || (record != null && record.feedbackFiles != FeedbackFiles.READY)) return emptyList()
-        return readFeedbackFrames(framesDir)
+        if (state.value.busy || (record != null && record.feedbackFiles != FeedbackFiles.READY)) return FeedbackAttachments()
+        return readFeedbackAttachments(framesDir)
     }
 
     /** 在后台线程调用，把最近一轮打成待上传的报告写进 directory。内容和反馈文件是同一份。 */

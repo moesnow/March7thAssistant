@@ -339,8 +339,11 @@ private fun canonicalInstanceName(name: String): String =
     if (name == "蛀星的旧靥") "蛀星的旧魇" else name
 
 /** 读不出或超出范围的项用默认值，整份读不出时返回默认设置。 */
-fun decodeTaskConfig(text: String?): TaskConfig {
-    val root = text?.let { runCatching { Json.decode(it) }.getOrNull() } as? Map<*, *> ?: return TaskConfig()
+fun decodeTaskConfig(text: String?): TaskConfig = text?.let(::decodeStoredConfig) ?: TaskConfig()
+
+/** 整份配置损坏时返回 null，便于界面区分回退和首次使用。缺少个别字段仍兼容旧版。 */
+internal fun decodeStoredConfig(text: String): TaskConfig? {
+    val root = runCatching { Json.decode(text) }.getOrNull() as? Map<*, *> ?: return null
     val default = TaskConfig()
     fun flag(key: String, fallback: Boolean) = root[key] as? Boolean ?: fallback
     fun number(key: String, range: IntRange, fallback: Int) =

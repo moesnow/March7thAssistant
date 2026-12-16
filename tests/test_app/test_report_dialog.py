@@ -10,7 +10,7 @@ from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QPushButton, QWidget
-from qfluentwidgets import InfoBar
+from qfluentwidgets import InfoBar, InfoBarIcon
 
 import utils
 from app.run import report
@@ -32,6 +32,7 @@ class Draft:
     frames: list = field(default_factory=list)
     sent: object = None
     pending: object = None
+    frames_unavailable: bool = False
 
 
 class Problem(Exception):
@@ -107,6 +108,16 @@ def test_dialog_shows_what_will_be_sent_and_reports(window, qtbot, backend):
     assert report.report_controller(window).sent_code("run-1") == "A7K3-F9QX"
     qtbot.mouseClick(dialog.success.copyButton, Qt.MouseButton.LeftButton)
     assert QGuiApplication.clipboard().text() == "A7K3-F9QX"
+    assert bars(window)[0].icon == InfoBarIcon.SUCCESS
+
+
+def test_failed_copy_keeps_code_available(window, monkeypatch):
+    clipboard = Mock()
+    clipboard.text.return_value = ""
+    monkeypatch.setattr(report, "QGuiApplication", Mock(clipboard=lambda: clipboard))
+    report.copy_code(window, "QP1X-HBX1")
+    bar, = bars(window)
+    assert bar.icon == InfoBarIcon.ERROR and "QP1X-HBX1" in bar.content
 
 
 def test_frames_can_be_left_out(window, qtbot, backend):
@@ -115,6 +126,86 @@ def test_frames_can_be_left_out(window, qtbot, backend):
     qtbot.mouseClick(dialog.yesButton, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: dialog.state == "done")
     assert backend.calls == [("run-1", False, "")]
+    assert not dialog.success.skippedLabel.isVisible()
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_missing_screenshots_are_distinct_from_no_screenshots(window, qtbot, backend, unavailable):
+    backend.draft.frames = []
+    backend.draft.frames_unavailable = unavailable
+    dialog = open_dialog(window, qtbot)
+    icon = dialog.frames.placeholderIcon._icon
+    if unavailable:
+        assert icon.mark == "triangle"
+    else:
+        assert icon == InfoBarIcon.INFORMATION
+    assert dialog.yesButton.isEnabled() and not dialog.frames.checked()
+
+
+def test_pending_report_needs_manual_retry_even_with_a_usable_preview(window, qtbot, backend, monkeypatch):
+    backend.draft.frames_unavailable = True
+    backend.draft.pending = SimpleNamespace(include_frames=True)
+    backend.sent["old-run"] = "QP1X-HBX1"
+    dialog = open_dialog(window, qtbot)
+    assert dialog.controller.sent_code("old-run") == "QP1X-HBX1"
+    assert not backend.calls and dialog.controller.sending is None
+    assert dialog.notice.iconWidget._icon.mark == "alert"
+    assert dialog.yesButton.text() in dialog.notice.textLabel.text()
+    assert dialog.frames.captionIcon.isVisibleTo(dialog) and dialog.frames.captionIcon._icon.mark == "triangle"
+    # 暂停工作线程，确认只有用户按下按钮后才进入上传中。
+    pool = Mock()
+    monkeypatch.setattr(report, "QThreadPool", Mock(globalInstance=lambda: pool))
+    dialog.yesButton.click()
+    pool.start.assert_called_once()
+    assert dialog.state == "sending"
+    assert dialog.notice.iconWidget._icon == InfoBarIcon.INFORMATION
+    assert dialog.frames.captionIcon.isVisibleTo(dialog)
+    backend.error = Problem("network")
+    pool.start.call_args.args[0]()
+    assert dialog.state == "failed" and dialog.notice.iconWidget._icon.mark == "alert"
+
+
+def test_turning_off_screenshots_suppresses_the_partial_attachment_warning(window, qtbot, backend):
+    backend.draft.frames_unavailable = True
+    dialog = open_dialog(window, qtbot)
+    dialog.frames.switch.setChecked(False)
+    assert not dialog.frames.captionIcon.isVisibleTo(dialog)
+    assert dialog.frames.captionLabel.text() == "这份报告未附带截图。"
+    dialog.frames.switch.setChecked(True)
+    assert dialog.frames.captionIcon.isVisibleTo(dialog)
+    assert "部分截图不可用" in dialog.frames.captionLabel.text()
+
+
+@pytest.mark.parametrize("include_frames", [False, True])
+def test_reopening_during_upload_keeps_the_submitted_selection(window, qtbot, backend, monkeypatch, include_frames):
+    backend.draft.frames_unavailable = True
+    dialog = open_dialog(window, qtbot)
+    dialog.frames.switch.setChecked(include_frames)
+    dialog.noteEdit.setPlainText("本次说明")
+    pool = Mock()
+    monkeypatch.setattr(report, "QThreadPool", Mock(globalInstance=lambda: pool))
+    dialog.yesButton.click()
+    dialog.done(0)
+
+    reopened = open_dialog(window, qtbot, state="sending")
+    assert reopened.frames.checked() == include_frames
+    assert reopened.frames.captionIcon.isVisibleTo(reopened) == include_frames
+    assert not reopened.frames.switch.isEnabled()
+    assert reopened.noteEdit.toPlainText() == "本次说明" and not reopened.noteEdit.isEnabled()
+    if not include_frames:
+        assert reopened.frames.captionLabel.text() == "这份报告未附带截图。"
+    pool.start.assert_called_once()
+    pool.start.call_args.args[0]()
+    assert reopened.state == "done"
+    assert backend.calls == [("run-1", include_frames, "本次说明")]
+
+
+def test_resuming_without_frames_does_not_claim_no_screenshots_were_saved(window, qtbot, backend):
+    backend.draft.frames = []
+    backend.draft.pending = SimpleNamespace(include_frames=False)
+    dialog = open_dialog(window, qtbot)
+    assert dialog.frames.placeholderIcon._icon == InfoBarIcon.INFORMATION
+    assert dialog.frames.placeholderLabel.text() == "这份报告未附带截图。"
 
 
 def test_failure_explains_and_retries_the_same_package(window, qtbot, backend):
@@ -124,6 +215,7 @@ def test_failure_explains_and_retries_the_same_package(window, qtbot, backend):
     qtbot.mouseClick(dialog.yesButton, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: dialog.state == "failed")
     assert "约 2 小时" in dialog.notice.textLabel.text() and dialog.yesButton.text() == "重试"
+    assert dialog.notice.iconWidget._icon.mark == "alert"
     # 包已经打好，重试时补充说明和截图开关都不能再改。
     assert not dialog.noteEdit.isEnabled() and not dialog.frames.switch.isEnabled()
     backend.error = None
@@ -139,15 +231,31 @@ def test_closed_dialog_still_shows_the_code_in_the_window(window, qtbot, backend
     controller.submitted.emit("run-1", SimpleNamespace(code="A7K3-F9QX", frames_skipped=False, already=False))
     qtbot.waitUntil(lambda: bool(bars(window)))
     assert "A7K3-F9QX" in bars(window)[0].content
+    assert bars(window)[0].icon == InfoBarIcon.SUCCESS
     controller.submitFailed.emit("run-1", Problem("network"))
     qtbot.waitUntil(lambda: len(bars(window)) == 2)
     assert "没连上服务器" in bars(window)[1].content
+    assert bars(window)[1].icon == InfoBarIcon.ERROR
+
+
+def test_closed_dialog_reports_skipped_frames_and_keeps_copy_action(window, qtbot, backend):
+    dialog = open_dialog(window, qtbot)
+    dialog.done(0)
+    dialog.controller.submitted.emit("run-1", SimpleNamespace(code="QP1X-HBX1", frames_skipped=True, already=True))
+    bar, skipped = bars(window)
+    assert bar.icon == InfoBarIcon.SUCCESS and "已经上报过" in bar.title
+    assert skipped.icon == InfoBarIcon.WARNING and "截图没有上传" in skipped.content
+    assert "QP1X-HBX1" in bar.content
+    bar.findChild(report.PushButton).click()
+    assert QGuiApplication.clipboard().text() == "QP1X-HBX1"
 
 
 def test_preparing_failure_disables_reporting(window, qtbot, backend):
     backend.prepare_error = Problem("running")
     dialog = open_dialog(window, qtbot, state="unavailable")
     assert dialog.notice.textLabel.text() == "这次运行还没结束，结束后再上报。"
+    assert not dialog.frames.placeholder.isVisibleTo(dialog)
+    assert dialog.notice.iconWidget._icon.mark == "alert"
     assert not dialog.yesButton.isEnabled() and dialog.exportButton.isEnabled()
 
 
@@ -156,6 +264,41 @@ def test_already_reported_run_shows_its_code(window, qtbot, backend):
     dialog = open_dialog(window, qtbot, state="sent")
     assert dialog.success.titleLabel.text() == "这次运行已经上报过"
     assert dialog.success.codeLabel.text() == "QP1X-HBX1" and dialog.success.skippedLabel.isVisibleTo(dialog)
+    assert dialog.success.skippedLabel.iconWidget._icon.mark == "triangle"
+
+
+@pytest.mark.parametrize(("path", "outcome", "icon"), [
+    ("", None, InfoBarIcon.INFORMATION),
+    ("report.zip", 0, InfoBarIcon.SUCCESS),
+    ("report.zip", 1, InfoBarIcon.WARNING),
+    ("report.zip", OSError("disk full"), InfoBarIcon.ERROR),
+])
+def test_export_notice_does_not_replace_upload_failure(window, qtbot, backend, monkeypatch, path, outcome, icon):
+    from utils import data_backup
+    dialog = open_dialog(window, qtbot)
+    dialog._submitFailed("run-1", Problem("network"))
+    monkeypatch.setattr(report.QFileDialog, "getSaveFileName", lambda *args: (path, ""))
+    export = Mock(side_effect=[outcome])
+    monkeypatch.setattr(data_backup, "diagnostics", export)
+    dialog.exportButton.click()
+    qtbot.waitUntil(dialog.exportButton.isEnabled)
+    assert export.call_count == int(bool(path))
+    bar, = bars(window)
+    assert bar.icon == icon
+    if icon in (InfoBarIcon.WARNING, InfoBarIcon.ERROR):
+        # Fluent 的级别决定底色，实际绘制的图形还要单独检查。
+        from app.components import update_notice
+        marks = []
+        draw = update_notice.glyph
+
+        def record_mark(painter, kind, rect, color):
+            marks.append(kind)
+            draw(painter, kind, rect, color)
+
+        monkeypatch.setattr(update_notice, "glyph", record_mark)
+        bar.iconWidget.grab()
+        assert marks[-1] == ("triangle" if icon == InfoBarIcon.WARNING else "alert")
+    assert dialog.notice.iconWidget._icon.mark == "alert" and dialog.state == "failed"
 
 
 def test_note_is_capped(window, qtbot, backend):
@@ -187,6 +330,7 @@ def test_open_report_without_runs_explains(window, backend):
     window.runHistory = Mock(last=Mock(return_value=None))
     assert report.open_report(window) is None
     assert bars(window)[0].title == "还没有运行记录"
+    assert bars(window)[0].icon == InfoBarIcon.INFORMATION
 
 
 def test_history_button_reports_then_copies_the_code(qtbot, backend, monkeypatch):
@@ -206,7 +350,8 @@ def test_history_button_reports_then_copies_the_code(qtbot, backend, monkeypatch
     qtbot.mouseClick(page.reportButton, Qt.MouseButton.LeftButton)
     opened.assert_called_once_with(page.window(), "run-1")
     backend.sent["run-1"] = "A7K3-F9QX"
-    report.report_controller(page.window()).submitted.emit("run-1", SimpleNamespace(code="A7K3-F9QX"))
+    result = SimpleNamespace(code="A7K3-F9QX", frames_skipped=False, already=False)
+    report.report_controller(page.window()).submitted.emit("run-1", result)
     qtbot.waitUntil(lambda: page.reportButton.text() == "已上报 · A7K3-F9QX")
     qtbot.mouseClick(page.reportButton, Qt.MouseButton.LeftButton)
     assert QGuiApplication.clipboard().text() == "A7K3-F9QX" and opened.call_count == 1

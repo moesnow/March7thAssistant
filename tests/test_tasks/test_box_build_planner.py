@@ -421,3 +421,98 @@ def test_independent_account_reconcile_preserves_settled_remaining_runs(tmp_path
     rem_after = {row[1]: row[2] for row in cfg.remaining_power_plan()}
     assert rem_after["鳞渊境"] == orig_runs - 3
     assert rem_after["收容舱段"] > 0
+
+
+def test_independent_account_progress_migration_failure_rolls_back_and_retries_cleanly(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+
+    export_file = tmp_path / "characters.10002.json"
+    report_file = tmp_path / "box_build_plan.10002.json"
+    char_v1 = [
+        _char(
+            "流萤",
+            "毁灭",
+            80,
+            80,
+            [{"type": "普攻", "level": 6}, {"type": "战技", "level": 8}, {"type": "终结技", "level": 10}, {"type": "天赋", "level": 10}],
+        )
+    ]
+    # 第二版需求提升：额外多出终结技 8->10，同副本「鳞渊境」总需求增加
+    char_v2 = [
+        _char(
+            "流萤",
+            "毁灭",
+            80,
+            80,
+            [{"type": "普攻", "level": 6}, {"type": "战技", "level": 8}, {"type": "终结技", "level": 8}, {"type": "天赋", "level": 10}],
+        )
+    ]
+    ts = datetime.now(timezone.utc).isoformat()
+    export_file.write_text(
+        json.dumps({"exported_at": ts, "complete": True, "account_uid": "10002", "characters": char_v1}),
+        encoding="utf-8",
+    )
+
+    class FlakyProgressConfig:
+        def __init__(self):
+            self.bound_account = "10002"
+            self._account_layer = SimpleNamespace(row={"plan": "independent"})
+            self._base_plan = []
+            self._progress = None
+            self.fail_next_consume = False
+
+        def get_value(self, key, default=None):
+            if key == "power_plan":
+                return [list(row) for row in self._base_plan]
+            return {
+                "build_target_all_box_sync_power_plan": True,
+                "build_target_all_box_include_bonus_traces": False,
+            }.get(key, default)
+
+        def set_value(self, key, value):
+            if key == "power_plan":
+                self._base_plan = [list(row) for row in value]
+
+        def remaining_power_plan(self):
+            if isinstance(self._progress, dict) and self._progress.get("base") == self._base_plan:
+                return [list(row) for row in self._progress["remaining"]]
+            return [list(row) for row in self._base_plan]
+
+        def consume_power_plan(self, remaining, *, base):
+            if self.fail_next_consume:
+                self.fail_next_consume = False
+                raise OSError("state.yaml 写入失败")
+            self._progress = {
+                "base": [list(row) for row in base],
+                "remaining": [list(row) for row in remaining],
+            }
+
+    cfg = FlakyProgressConfig()
+    rep1 = planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file)
+    assert rep1 is not None
+    orig_runs = {row[1]: row[2] for row in cfg.remaining_power_plan()}["鳞渊境"]
+    assert orig_runs > 3
+
+    # 已刷 3 次，剩余 orig_runs - 3
+    cfg.consume_power_plan([["拟造花萼（赤）", "鳞渊境", orig_runs - 3]], base=cfg.get_value("power_plan"))
+
+    # 需求增加，但首次同步时 state.yaml 进度迁移写入失败
+    export_file.write_text(
+        json.dumps({"exported_at": "2099-03-03T00:00:00+00:00", "complete": True, "account_uid": "10002", "characters": char_v2}),
+        encoding="utf-8",
+    )
+    cfg.fail_next_consume = True
+    with pytest.raises(OSError, match="state.yaml"):
+        planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file)
+
+    # 失败后已回滚 base plan，旧进度仍匹配，剩余仍为 orig_runs - 3
+    assert cfg.get_value("power_plan")[0][2] == orig_runs
+    assert cfg.remaining_power_plan()[0][2] == orig_runs - 3
+
+    # 再次重试成功：剩余应精确等于 new_runs - 3，不得重复叠加差额
+    rep2 = planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file)
+    assert rep2 is not None
+    new_runs = {row[1]: row[2] for row in rep2["power_plan"]}["鳞渊境"]
+    assert new_runs > orig_runs
+    assert {row[1]: row[2] for row in cfg.remaining_power_plan()}["鳞渊境"] == new_runs - 3

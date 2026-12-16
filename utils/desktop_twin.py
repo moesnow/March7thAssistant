@@ -180,10 +180,34 @@ def session_exists(identity):
                    for entry in win32ts.WTSEnumerateSessions(None, 1, 0))
 
 
-def check_game_config(config, session_id):
+def _is_missing_process_error(error):
+    if isinstance(error, psutil.NoSuchProcess):
+        return True
+    code = getattr(error, "winerror", None)
+    if code is None and getattr(error, "args", ()):
+        code = error.args[0] if isinstance(error.args[0], int) else None
+    return code == 87  # ERROR_INVALID_PARAMETER: PID 已退出
+
+
+def _normalized_exe_names(process_name, executable=None):
+    targets = set()
+    name = (process_name or "").strip().casefold()
+    if name:
+        targets.add(name)
+        if not name.endswith(".exe"):
+            targets.add(f"{name}.exe")
+    if executable:
+        exe_name = Path(executable).name.casefold()
+        if exe_name:
+            targets.add(exe_name)
+    return targets
+
+
+def check_game_config(config, session_id, *, game_path=None):
     if config.get_value("game_launch_method", "direct") != "direct":
         raise DesktopTwinError("桌面分身需要直接启动本地游戏")
-    path = Path(config.get_value("game_path") or "")
+    raw_path = game_path if game_path is not None else (config.get_value("game_path") or "")
+    path = Path(raw_path)
     if not path.is_absolute() or path.suffix.lower() != ".exe" or not path.is_file():
         raise DesktopTwinError("请先在设置中填写本地游戏路径")
     for proc in psutil.process_iter(["name"]):
@@ -191,8 +215,39 @@ def check_game_config(config, session_id):
             try:
                 if proc.is_running() and process_session_id(proc.pid) != session_id:
                     raise DesktopTwinError("请先关闭其他桌面会话中的游戏")
-            except psutil.NoSuchProcess:
+            except DesktopTwinError:
+                raise
+            except Exception as error:
+                if _is_missing_process_error(error):
+                    continue
+                raise DesktopTwinError("无法核对其他桌面会话中的游戏进程，请先关闭其他桌面中的游戏") from None
+
+
+def check_launcher_not_running_elsewhere(process_name, session_id, *, executable=None):
+    targets = _normalized_exe_names(process_name, executable=executable)
+    if not targets:
+        return
+    expected_path = os.path.normcase(os.path.abspath(executable)) if executable else None
+    expected_dir = os.path.normcase(os.path.dirname(expected_path)) if expected_path else None
+    for proc in psutil.process_iter(["name"]):
+        proc_name = (proc.info["name"] or "").casefold()
+        if proc_name not in targets:
+            continue
+        try:
+            if not proc.is_running():
                 continue
+            if proc_name == "launcher.exe" and expected_path:
+                proc_exe = os.path.normcase(os.path.abspath(proc.exe()))
+                if proc_exe != expected_path and os.path.normcase(os.path.dirname(proc_exe)) != expected_dir:
+                    continue
+            if process_session_id(proc.pid) != session_id:
+                raise DesktopTwinError("请先关闭其他桌面会话中的启动器（如主桌面托盘中的米哈游启动器）")
+        except DesktopTwinError:
+            raise
+        except Exception as error:
+            if _is_missing_process_error(error):
+                continue
+            raise DesktopTwinError("无法核对其他桌面会话中的启动器进程，请先关闭其他桌面中的米哈游启动器") from None
 
 
 class SessionContext(NamedTuple):

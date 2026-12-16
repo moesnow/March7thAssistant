@@ -10,6 +10,8 @@ from .errors import AccountError
 from .layers import supported
 from .store import AccountStore, masked_uid, switch_method
 
+_DEFAULT_GAMEREG_UID = gamereg_uid
+
 IGNORED = HOST_TASKS | {
     "adb_check",
     "game_update",
@@ -63,7 +65,7 @@ ROTATABLE = frozenset(
 def require_supported(config, index):
     if not supported(config, index):
         raise AccountError(
-            "account_unsupported", "按账号运行需要在 Windows 主桌面使用「本地客户端」运行方式，并在图形界面的账号页添加账号、打开「多账号轮流运行」", 2
+            "account_unsupported", "按账号运行需要在 Windows 上使用「本地客户端」运行方式，并在图形界面的账号页添加账号、打开「多账号轮流运行」", 2
         )
 
 
@@ -114,6 +116,14 @@ def running_clients():
     return clients
 
 
+def _read_login_uid(path):
+    from utils.registry import gameaccount
+
+    if gamereg_uid is not _DEFAULT_GAMEREG_UID:
+        return gamereg_uid(path)
+    return gameaccount.gamereg_uid(path)
+
+
 def current_login(game_path, *, strict=False):
     if sys.platform != "win32":
         return None
@@ -122,7 +132,10 @@ def current_login(game_path, *, strict=False):
         if strict:
             raise AccountError("account_mismatch", "同时检测到多个游戏客户端，无法确认当前账号")
         return None
-    return gamereg_uid(clients[0][1] if clients else game_path)
+    return _read_login_uid(clients[0][1] if clients else game_path)
+
+
+_DEFAULT_CURRENT_LOGIN = current_login
 
 
 def check_client(game_path, *, require_running, switch=False):

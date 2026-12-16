@@ -554,6 +554,11 @@
     <string name="feedback_frames_detail">UID 已遮挡，点图可以放大检查</string>
     <string name="feedback_frames_none">出错时的游戏画面</string>
     <string name="feedback_frames_none_detail">这一轮没有保存游戏画面</string>
+    <string name="feedback_frames_loading">正在读取游戏画面…</string>
+    <string name="feedback_frames_unavailable">截图不可用，反馈文件将不附带游戏画面。</string>
+    <string name="feedback_frames_partial">部分截图已不可用，重新打包时会跳过。</string>
+    <string name="feedback_frames_upload_limited">有截图不符合上传要求，重新打包上报时会跳过。仍可将截图保存到手机。</string>
+    <string name="feedback_frames_retry">重试时会沿用仍有效的原报告，其中可能包含这里未显示的截图。如不想发送截图，请关闭附图开关。</string>
     <string name="feedback_frames_unchecked">有 %1$d 张没能用文字识别复查，只遮了固定位置。发出去之前请点开看一眼。</string>
     <string name="feedback_frame_open">放大查看</string>
     <string name="feedback_frame_partial">这张只遮了固定位置</string>
@@ -563,8 +568,14 @@
     <string name="feedback_save">保存到手机</string>
     <string name="feedback_where">上报不了的话，可以先「保存到手机」，再上传到 GitHub Issues。</string>
     <string name="feedback_share_title">发送反馈文件</string>
+    <string name="feedback_packing">正在打包反馈文件…</string>
     <string name="feedback_saved">反馈文件已保存</string>
-    <string name="feedback_failed">打包失败，请稍后再试</string>
+    <string name="feedback_save_canceled">已取消保存反馈文件</string>
+    <string name="feedback_saved_partial">反馈文件已保存，但有截图未能附带。</string>
+    <string name="feedback_save_failed">反馈文件保存失败，请检查存储空间或换个位置重试。</string>
+    <string name="feedback_picker_failed">无法打开保存位置选择窗口，请稍后重试或选择分享。</string>
+    <string name="feedback_pack_partial">反馈文件已打包，但有截图未能附带。</string>
+    <string name="feedback_failed">无法分享反馈文件，请稍后重试或先保存到手机。</string>
     <string name="report_problem">上报问题</string>
     <string name="feedback_old_logs">这份日志来自旧版本，不能一键上报。请用下面的「保存到手机」保存，再上传到 GitHub Issues。</string>
     <string name="feedback_note">补充说明（选填）</string>
@@ -583,6 +594,7 @@
     <string name="feedback_copy_code">复制编号</string>
     <string name="feedback_code_label">诊断编号</string>
     <string name="feedback_code_copied">编号已复制</string>
+    <string name="feedback_code_copy_failed">复制失败，请在上报记录中重试。</string>
     <string name="feedback_history">上报记录</string>
     <string name="feedback_failed_network">没连上服务器，检查网络后再试。也可以先「保存到手机」，再上传到 GitHub Issues。</string>
     <string name="feedback_failed_limit">上报次数到上限了，%1$s后再试。也可以先「保存到手机」，再上传到 GitHub Issues。</string>
@@ -721,6 +733,8 @@
 
     <!-- 设置 -->
     <string name="settings_title">设置</string>
+    <string name="settings_save_failed">未能保存设置。请确认任务已结束，检查选项后重试。</string>
+    <string name="settings_load_fallback">无法读取已保存的设置，已使用默认设置。请在运行前检查设置和任务选项。</string>
     <string name="settings_run">权限与运行</string>
     <string name="settings_game">游戏</string>
     <string name="game_client">游戏客户端</string>

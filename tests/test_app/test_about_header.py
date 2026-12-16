@@ -3,13 +3,23 @@ from unittest.mock import Mock
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QWidget
-from qfluentwidgets import Theme, qconfig, setTheme, setThemeColor
+from qfluentwidgets import InfoBar, InfoBarIcon, Theme, qconfig, setTheme, setThemeColor
 
 from app.common.design_tokens import EVERNIGHT_RED, MARCH7TH_PINK
 from app.common.mascot import Mascot, load_mascot
 from app.common.theme_assets import application_icon_path
 from app.content import PageHost
 from app.content.settings import about
+
+
+def test_copy_prompt_uses_clipboard_result(content_window, monkeypatch):
+    host = PageHost(content_window, content_window)
+    about.build(host)
+    monkeypatch.setattr(about, "build_agent_prompt", lambda: "prompt")
+    monkeypatch.setattr(about.clipboard, "copy", Mock(side_effect=[OSError("busy"), None]))
+    for icon in (InfoBarIcon.ERROR, InfoBarIcon.SUCCESS):
+        host.agentPromptCard.button.click()
+        assert content_window.findChildren(InfoBar)[-1].icon == icon
 
 
 def test_header_actions_and_theme_assets(qtbot, monkeypatch):

@@ -370,11 +370,10 @@ if __name__ == "__main__":
     # 传递任务参数给主窗口
     if sys.platform == "win32":
         from module.config import cfg
-        from utils.desktop_twin import in_desktop_twin
         from module.accounts.layers import bind_desktop
         from module.accounts.store import AccountStore
         try:
-            bind_desktop(cfg, AccountStore(role="observer" if in_desktop_twin() else "ui"))
+            bind_desktop(cfg, AccountStore(role="ui"))
         except (OSError, ValueError) as error:
             import logging
             logging.getLogger("March7thAssistant").warning("账号设置暂时无法读取（%s）", type(error).__name__)

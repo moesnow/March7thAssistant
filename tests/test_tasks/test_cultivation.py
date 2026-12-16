@@ -202,6 +202,7 @@ def test_unified_pass_grabs_full_frame_before_tab_switch_and_isolates_recoverabl
     }
 
     monkeypatch.setattr(cult_mod.screen, "change_to", lambda *a, **kw: None)
+    monkeypatch.setattr(cult_mod, "_is_on_detail_tab", lambda: False)
     monkeypatch.setattr(
         cult_mod,
         "iter_matching_characters",

@@ -88,7 +88,32 @@ class FeedbackTest {
         assertEquals("邮件失败", frames.single().message)
         assertTrue(frames.single().ocr)
         assertFalse(frames.single().cached)
-        assertEquals(emptyList<FeedbackFrame>(), readFeedbackFrames(folder.newFolder("empty")))
+        val attachments = readFeedbackAttachments(directory)
+        assertTrue(attachments.unavailable)
+        assertEquals(FeedbackFrameStatus.PARTIAL, attachments.status)
+    }
+
+    @Test
+    fun absentScreenshotsDifferFromAnUnreadableIndexOrMissingFiles() {
+        val directory = folder.newFolder("empty")
+        assertEquals(FeedbackAttachments(), readFeedbackAttachments(directory))
+        val index = File(directory, "frames.json")
+        index.writeText("[]")
+        assertEquals(FeedbackAttachments(), readFeedbackAttachments(directory))
+        for (contents in listOf("broken", """[{"file":"error-1.png"}]""")) {
+            index.writeText(contents)
+            val attachments = readFeedbackAttachments(directory)
+            assertTrue(attachments.unavailable)
+            assertTrue(attachments.frames.isEmpty())
+            assertEquals(FeedbackFrameStatus.UNAVAILABLE, attachments.status)
+        }
+        File(directory, "error-1.png").writeBytes(byteArrayOf(1))
+        val available = readFeedbackAttachments(directory)
+        assertFalse(available.unavailable)
+        assertEquals(FeedbackFrameStatus.AVAILABLE, available.status)
+        // 在选择附图和写文件之间，整份索引也可能已被清理。
+        index.delete()
+        assertEquals(FeedbackFrameStatus.NONE, readFeedbackAttachments(directory).status)
     }
 
     @Test

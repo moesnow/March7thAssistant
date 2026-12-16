@@ -587,6 +587,8 @@ class RunController(QObject):
     def _account_for(self, command):
         from module.accounts.runtime import IGNORED, ROTATABLE
         model = getattr(self.parent(), "accountModel", None)
+        if model and model.binding_blocked():
+            return None
         if isinstance(command, dict):
             program = command.get("program", "self")
             if program != "self":
@@ -602,17 +604,20 @@ class RunController(QObject):
         return model.current() if model and model.active() and task not in IGNORED else None
 
     def _account_problem(self, task):
+        model = getattr(self.parent(), "accountModel", None)
+        if model and model.binding_blocked():
+            if not model.refresh(require_sync=True):
+                return tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试")
         uid = task.get("account") if isinstance(task, dict) else None
         if not uid or uid == "all" or task.get("program", "self") not in ("self", "workflow"):
             return ""
-        model = getattr(self.parent(), "accountModel", None)
         if not model or not model.active() or not any(a.uid == uid for a in model.accounts()):
             return tr("指定的账号不可用，本次任务已跳过")
         return ""
 
     def _launch_problem(self, command, *, check_saved_config=False):
         problem = self._account_problem(command)
-        if problem and command.get("notify"):
+        if problem and isinstance(command, dict) and command.get("notify"):
             name = command.get("name") or command.get("args")
             threading.Thread(target=notif.notify, kwargs={"content": f"{name} · {problem}", "level": "error"},
                              daemon=True).start()
@@ -2303,7 +2308,7 @@ class RunController(QObject):
                 text = self._post_action_label(self._pending_post_action)
             elif getattr(self.parent(), "_task_exit_pending", False):
                 text, timer = tr("关闭助手"), self.parent()._task_exit_timer
-            allowed = not getattr(self, "_desktop_twin_hosting", False)
+            allowed = not getattr(self, "_desktop_twin_hosting", False) and not (model and model.binding_blocked())
             return RunView(last=last, can_start=allowed, can_start_all=bool(allowed and model and model.active()
                            and any(a.rotate for a in model.accounts())), finish_text=text,
                            countdown=max(0, (timer.remainingTime()+999)//1000) if timer else None)

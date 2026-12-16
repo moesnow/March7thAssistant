@@ -935,16 +935,18 @@ def sync_all_box_build_plan(
             and hasattr(type(cfg), "consume_power_plan")
         )
         cfg.set_value("power_plan", reconciled_plan)
-        if has_account_progress:
-            cfg.consume_power_plan(reconciled_plan, base=reconciled_plan)
+        migrated_progress = False
         try:
+            if has_account_progress:
+                cfg.consume_power_plan(reconciled_plan, base=reconciled_plan)
+                migrated_progress = True
             report["applied_power_plan_snapshot"] = source_snapshot
             report["applied_power_plan"] = report["power_plan"]
             saved = save_box_build_report(report, target_report_path)
         except Exception:
-            # 标记已应用失败时恢复原计划与独立账号进度，避免配置与报告状态失步
+            # 进度迁移或报告落盘任一步失败时，均回滚已改写的 power_plan（及已迁移的账号进度），避免重试重复叠加差额
             cfg.set_value("power_plan", existing_base_plan)
-            if has_account_progress:
+            if migrated_progress:
                 cfg.consume_power_plan(current_remaining_plan, base=existing_base_plan)
             raise
         log.info(f"已按有效材料计划对账同步 {len(reconciled_plan)} 项材料刷取任务至体力计划")
