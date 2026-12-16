@@ -364,8 +364,24 @@ def _top_node_name(rows):
     return min(same_line, key=lambda row: row.point[0]).text
 
 
+class _QueueWait(float):
+    """排队等待秒数（参与排序）和原始识别到的区间文案（只用于日志）。
+
+    「<15 秒」和「>30 分钟」在内部都带半秒偏移参与排序，光看数字分不出方向，
+    所以把识别到的区间文案单独记下来，别让日志把上限写成下限。
+    """
+
+    def __new__(cls, value, text):
+        obj = super().__new__(cls, value)
+        obj.text = text
+        return obj
+
+
 def _format_wait(value):
-    """等待秒数转成给人看的文字；带半秒的是「>30 分钟」这种没上界的写法。"""
+    """等待时长转成给人看的文字。"""
+    text = getattr(value, "text", None)
+    if text is not None:
+        return text
     whole = int(value)
     if value == whole:
         return str(whole)
@@ -385,10 +401,10 @@ def _queue_wait(rows, label="普通队列"):
         unit = 60 if match[4] == "分钟" else 1
         if match[1] in (">", "＞"):
             # 「>30 分钟」是没有上界的，比「20~30 分钟」严格更久，用半秒把它排在 30 分钟之后。
-            return high * unit + 0.5
+            return _QueueWait(high * unit + 0.5, f">{high * unit}")
         if match[1] in ("<", "＜"):
-            return max(0.0, low * unit - 0.5)
-        return high * unit
+            return _QueueWait(max(0.0, low * unit - 0.5), f"<{low * unit}")
+        return _QueueWait(high * unit, str(high * unit))
 
     head = next((row for row in rows if row.text == label), None)
     if head is None:
@@ -722,8 +738,13 @@ class CloudAppStartup:
     def _scan_nodes(self, plan, rows, inputs):
         """逐页扫节点：当前屏没处理的先量，量完再往下翻，翻到头就挑目标。"""
         dialog = any(row.text == "请选择排队队列" for row in rows)
+        page = _node_rows(rows)
+        on_node_page = (bool(page) or any(row.text in _NODE_PAGE_TITLES for row in rows)
+                        or _enter_button(rows) is not None or _entry_countdown(rows) is not None)
 
-        if not dialog:
+        if not dialog and on_node_page:
+            # 只有真回到节点页才算框关好了；空 OCR 帧不能把「待关闭」冲掉，
+            # 否则下一帧队列框还在时会被当成途中弹框，把计划交回普通流程。
             plan["closing"] = False
 
         if plan["arming"]:
@@ -785,9 +806,7 @@ class CloudAppStartup:
             plan["back_tries"] = 0
             return True
 
-        page = _node_rows(rows)
-        if not page and not any(row.text in _NODE_PAGE_TITLES for row in rows) \
-                and _enter_button(rows) is None and _entry_countdown(rows) is None:
+        if not on_node_page:
             # 已经不在节点页了：空帧就等下一帧，有字的画面（比如网络失败弹窗）交还原流程。
             if not rows:
                 return True
@@ -823,7 +842,14 @@ class CloudAppStartup:
             if not self._click(f"node_measure_{node.name}", node, inputs):
                 # 点按没送达（唤醒后要刷新画面、设备暂时失焦等），把这个节点放回去，下帧重试。
                 plan["done"].discard(node.name)
+                if self._count_input_failure(plan, "node_fail"):
+                    log.warning("ADB 云 App 节点一直点不动，不再继续量排队")
+                    if plan["waits"] or any(_node_status_level(item.status) == 0 for item in plan["nodes"]):
+                        return self._decide_target(plan, rows, inputs)
+                    self.node_plan = None
+                    return False
                 return True
+            plan["node_fail"] = 0
             plan["arming"] = node.name
             plan["entered"] = False
             plan["clicked_at"] = time.monotonic()
@@ -847,18 +873,33 @@ class CloudAppStartup:
     def _locate_target(self, plan, rows, inputs):
         """先划回列表顶部，再一页页往下找目标节点。"""
         target = plan["target"]
-        if not _node_rows(rows) and not any(row.text in _NODE_PAGE_TITLES for row in rows):
-            # 回找时要先确认还在节点页，别在别的弹窗上盲滑。
+        page = _node_rows(rows)
+        if not page and not any(row.text in _NODE_PAGE_TITLES for row in rows):
             if not rows:
                 return True
+            if _enter_button(rows) is not None or _entry_countdown(rows) is not None:
+                # 只认出底部「进入游戏」的残缺帧：这时候点它进去的还是刚量过的那个节点，
+                # 不是回找的目标。保留定位状态，限次等下一帧把标题和节点行补齐。
+                if self._count_input_failure(plan, "locate_fail"):
+                    log.warning(f"ADB 云 App 节点页一直认不全，没找到 {target.name}，改回默认选服")
+                    self.node_plan = None
+                    return False
+                return True
+            # 回找时要先确认还在节点页，别在别的弹窗上盲滑。
             log.info("ADB 云 App 节点页不见了，把画面交回原流程")
             return False
-        hit = next((node for node in _node_rows(rows) if node.name == target.name), None)
+        plan["locate_fail"] = 0
+        hit = next((node for node in page if node.name == target.name), None)
         if hit is not None:
             if self._click("node_select", hit, inputs):
                 plan["stage"] = "enter"
                 plan["clicked"] = True
                 plan["clicked_at"] = time.monotonic()
+                plan["select_fail"] = 0
+            elif self._count_input_failure(plan, "select_fail"):
+                log.warning(f"ADB 云 App 点不动目标节点 {target.name}，改回默认选服")
+                self.node_plan = None
+                return False
             return True
         if plan["up"] < _NODE_SCROLL_LIMIT:
             if self._swipe(inputs, forward=False):

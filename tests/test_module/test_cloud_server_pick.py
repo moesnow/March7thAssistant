@@ -1,8 +1,8 @@
 """「排队最少」选服的纯文本解析和推进步骤，不连设备。"""
 from types import SimpleNamespace
 
-from module.game.adb_cloud import (CloudAppStartup, _Node as Node, _Text, _node_rows, _node_status_level,
-                                    _queue_short, _queue_wait)
+from module.game.adb_cloud import (CloudAppStartup, _Node as Node, _Text, _format_wait, _node_rows,
+                                    _node_status_level, _queue_short, _queue_wait)
 
 
 def row(text, left, top, right, bottom):
@@ -909,3 +909,67 @@ def test_regular_read_interval_stays_at_two_seconds():
 
     assert adb_cloud._CLOUD_READ_INTERVAL == 2
     assert adb_cloud._NODE_PICK_INTERVAL == 0.2
+
+
+def test_under_fifteen_seconds_logs_the_lower_bound_not_an_upper_bound():
+    """「<15 秒」内部按 14.5 排，日志里得写 <15，不能显示成 >14。"""
+    wait = _queue_wait(short_queue_dialog())
+    assert wait == 29.5
+    assert _format_wait(wait) == "<30"
+    over = _queue_wait([row("普通队列", 200, 300, 320, 325), row("预计等待>30分钟", 200, 330, 480, 355)])
+    assert _format_wait(over) == ">1800"
+
+
+def test_an_empty_ocr_frame_does_not_forget_a_pending_dialog_close():
+    """读完等待时间、叉还没点到，中间插一帧空 OCR，下一帧队列框还在时还得接着关。"""
+    server, inputs = picker(), Inputs()
+    server.node_plan = scan_plan()
+    nodes = node_page(("节点1", 45, "少量"))
+
+    def click(action, item, inputs):
+        server.steps.append(action)
+        return not action.startswith("close_queue")
+
+    server._click = click
+    server._pick_server(nodes, inputs)               # 点开节点1
+    server._pick_server(queue_dialog(20), inputs)    # 读到 20 分钟，叉没点到
+    assert server.node_plan["closing"] is True
+    assert server._pick_server([], inputs) is True   # 空 OCR 帧
+    assert server.node_plan is not None
+    assert server.node_plan["closing"] is True
+
+    assert server._pick_server(queue_dialog(20), inputs) is True
+    assert server.node_plan is not None
+    assert sum(step.startswith("close_queue") for step in server.steps) == 2
+
+
+def test_node_measure_clicks_that_never_deliver_stop_the_scan():
+    """点节点一直没送达时也要有上限，别原地重试到启动总超时。"""
+    server, inputs = picker(), Inputs()
+    server._click = lambda *args: False
+    nodes = node_page(("节点1", 45, "少量"))
+
+    assert server._pick_server(nodes, inputs) is True
+    assert server._pick_server(nodes, inputs) is True
+    assert server._pick_server(nodes, inputs) is False
+    assert server.node_plan is None
+
+
+def test_locate_does_not_click_the_enter_button_on_a_partial_frame(monkeypatch):
+    """回找目标时只认出「进入游戏」的残缺帧不能点，否则进的是刚量过的那个节点。"""
+    import module.game.adb_cloud as adb_cloud
+
+    server = CloudAppStartup(SimpleNamespace(cloud_game_server_mode="shortest_queue"), 60, float("inf"))
+    server.node_plan = {
+        "stage": "locate", "target": Node("节点1", 30, "少量", (120, 300)),
+        "up": 0, "finds": 0, "clicked": False, "clicked_at": 0.0,
+    }
+    frame = [row("进入游戏", 480, 620, 800, 660)]
+    monkeypatch.setattr(adb_cloud, "_read_text", lambda image: frame)
+    clicked = []
+    server._click = lambda action, item, inputs: clicked.append(action) or True
+
+    assert server.handle(object(), Inputs()) is True
+    assert clicked == []
+    assert server.node_plan is not None
+    assert server.node_plan["stage"] == "locate"
