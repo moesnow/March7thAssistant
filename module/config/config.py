@@ -209,6 +209,7 @@ class Config(metaclass=SingletonMeta):
         self.version = self._load_version(version_path)
         self.config = self._load_default_config(example_path)
         self._account_defaults = copy.deepcopy(self.config)
+        self._account_defaults_path = example_path
         self.config_path = config_path
         try:
             self._load_config()

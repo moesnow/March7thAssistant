@@ -213,3 +213,15 @@ def test_accounts_switch_avoids_stacked_repolish(window, monkeypatch):
     window.switchTo(window.accountsInterface)
     assert window.stackedWidget.currentWidget() is window.accountsInterface
     set_style.assert_not_called()
+
+
+def test_settings_state_reuses_loaded_defaults(monkeypatch):
+    """settings_state 优先复用 Config 启动时载入的默认配置，不再二次解析 YAML。"""
+    from app.content import settings_state
+    from module.config import cfg
+    from module.settings_registry import find_setting
+
+    monkeypatch.setattr(settings_state, "_defaults", Mock(side_effect=AssertionError("不应重新解析 YAML")))
+    item = find_setting("ui_theme")
+    values = settings_state.defaults_for(item, cfg)
+    assert values == {"ui_theme": cfg._account_defaults["ui_theme"]}
