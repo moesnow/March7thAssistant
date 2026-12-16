@@ -89,6 +89,81 @@ def scheduled_task(task_id='root', **overrides):
     return task
 
 
+def test_poll_catches_up_once_then_retries_at_anchored_interval(schedule_runtime, schedule_clock, monkeypatch):
+    schedule_runtime.settings['scheduled_tasks'] = [
+        scheduled_task(time='22:00', poll_hours=2), scheduled_task('child', trigger_mode='chain')]
+    records = {}
+    monkeypatch.setattr(run_controller.runs, 'list_run_ids', lambda: list(records))
+    monkeypatch.setattr(run_controller.runs, 'load_run', records.get)
+    schedule_clock.now = schedule_clock.now.addSecs(19 * 3600 + 15 * 60)
+    schedule_runtime._startScheduleTimer()
+    schedule_clock.now = schedule_clock.now.addSecs(60)
+    schedule_runtime._onScheduleTimerTimeout()
+    assert schedule_runtime.startTask.call_count == 1
+    assert [t['id'] for t, _ in schedule_runtime._active_task_chain] == ['child']
+    schedule_runtime.process = None
+    records['first'] = dict(task='daily', status='failed', started_at='2026-10-17T23:16:10')
+    schedule_runtime._last_triggered_ts.clear()  # 重启后仍要等到下个检查点
+    schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(60))
+    assert schedule_runtime.startTask.call_count == 1
+    midnight = schedule_clock.now.addSecs(44 * 60)
+    schedule_runtime._checkScheduledTime(midnight)
+    assert schedule_runtime.startTask.call_count == 2
+    schedule_runtime.process = None
+    records['second'] = dict(task='daily', status='success', started_at='2026-10-18T00:00:10',
+                             ended_at='2026-10-18T00:05:10')
+    schedule_runtime._checkScheduledTime(midnight.addSecs(10 * 3600))
+    assert schedule_runtime.startTask.call_count == 2
+    schedule_runtime._checkScheduledTime(midnight.addSecs(22 * 3600))
+    assert schedule_runtime.startTask.call_count == 3
+
+
+def test_poll_respects_manual_success_and_refresh(schedule_runtime, schedule_clock, isolated_layout):
+    import json
+    from pathlib import Path
+
+    schedule_runtime.settings.update(scheduled_tasks=[scheduled_task(time='22:00', poll_hours=1)], refresh_hour=5)
+    record = dict(task='daily', status='success', trigger='manual', started_at='2026-10-17T04:50:00',
+                  ended_at='2026-10-17T05:01:00')
+    path = Path(run_controller.runs.run_file('20261017-045000-abcd', '.json'))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), encoding='utf-8')
+    schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(18 * 3600))
+    schedule_runtime.startTask.assert_not_called()
+    record.update(ended_at='2026-10-17T04:59:00')
+    path.write_text(json.dumps(record), encoding='utf-8')
+    schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(19 * 3600))
+    schedule_runtime.startTask.assert_called_once()
+
+
+def test_poll_yields_to_fixed_plan_and_never_preempts(schedule_runtime, schedule_clock, monkeypatch):
+    schedule_runtime.settings.update(scheduled_on_conflict='stop', scheduled_tasks=[
+        scheduled_task('poll', time='03:00', poll_hours=1), scheduled_task('fixed')])
+    monkeypatch.setattr(run_controller.runs, 'list_run_ids', lambda: [])
+    schedule_runtime.stopTask = Mock()
+    schedule_runtime._checkScheduledTime()
+    assert schedule_runtime.startTask.call_args.args[0]['id'] == 'fixed'
+    schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(3600))
+    schedule_runtime.stopTask.assert_not_called()
+    schedule_runtime.process = None
+    schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(7200))
+    assert schedule_runtime.startTask.call_args.args[0]['id'] == 'poll'
+
+
+def test_poll_only_after_enabling_and_on_selected_days(schedule_runtime, schedule_clock, monkeypatch):
+    task = scheduled_task(time='22:00', poll_hours=2, weekdays=[5, 6])
+    monkeypatch.setattr(run_controller.runs, 'list_run_ids', lambda: [])
+    schedule_runtime._saveScheduledTasks([task])
+    schedule_runtime.settings['scheduled_tasks'] = [task]
+    schedule_runtime._checkScheduledTime()
+    schedule_runtime.startTask.assert_not_called()
+    schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(18 * 3600))
+    schedule_runtime.startTask.assert_called_once()
+    schedule_runtime.process = None
+    schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(20 * 3600))
+    schedule_runtime.startTask.assert_called_once()
+
+
 def test_chain_uses_enabled_contiguous_children(schedule_runtime):
     root = scheduled_task()
     tasks = [root, scheduled_task('disabled', trigger_mode='chain', enabled=False),

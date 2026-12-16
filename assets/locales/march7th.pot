@@ -14139,3 +14139,23 @@ msgstr ""
 #: app/content/account_model.py:372
 msgid "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
 msgstr ""
+
+#: app/content/run_controller.py:870
+msgid "定时检查未找到成功记录，启动「{name}」"
+msgstr ""
+
+#: app/content/run_controller.py:874
+msgid "检查补跑计划失败：{error}"
+msgstr ""
+
+#: app/content/run_models.py:299
+msgid "每 {hours} 小时检查一次"
+msgstr ""
+
+#: app/schedule_dialog.py:294
+msgid "未完成时定期补跑"
+msgstr ""
+
+#: app/schedule_dialog.py:510
+msgid "定期补跑从启动时间开始检查。错过时会在打开小助手后检查，当前游戏日已成功的同一任务会跳过。"
+msgstr ""

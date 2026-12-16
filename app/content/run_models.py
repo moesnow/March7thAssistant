@@ -8,7 +8,7 @@ import uuid
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 
-from app.common.schedule import format_task_weekdays, task_launch_block_reason, task_timeout_seconds
+from app.common.schedule import format_task_weekdays, task_launch_block_reason, task_timeout_seconds, poll_hours
 from module.config import cfg
 from module.localization import get_current_language, tr
 from module.overview.labels import post_action_label
@@ -295,6 +295,8 @@ class ScheduleModel(QObject):
                     account_text = tr("全部账号轮流")
             action = task.get("post_action") or "None"
             parts = [tr("上一项完成后") if chained else format_task_weekdays(task)]
+            if hours := poll_hours(task):
+                parts.append(tr("每 {hours} 小时检查一次").format(hours=hours))
             if builtin:
                 parts.append(tr(TASK_NAMES.get(task_id, task_id)))
             elif task.get("program") == "workflow":

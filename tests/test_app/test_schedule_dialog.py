@@ -46,6 +46,22 @@ def test_explicit_timeout_edit_uses_minutes(schedule_editor):
     assert editor.get_task()['timeout'] == 120
 
 
+def test_optional_poll_interval_round_trip(schedule_editor):
+    editor = schedule_editor()
+    assert 'poll_hours' not in editor.get_task()
+    editor.poll_check.setChecked(True)
+    editor.poll_spin.setValue(3)
+    saved = editor.get_task()
+    assert saved['poll_hours'] == 3 and saved['time'] == '04:00'
+    reopened = schedule_editor(**saved)
+    assert reopened.poll_check.isChecked() and reopened.poll_spin.value() == 3
+    reopened._set_trigger_mode('chain')
+    assert reopened.poll_row.isHidden() and 'poll_hours' not in reopened.get_task()
+    reopened._set_trigger_mode('time')
+    reopened._set_program_type('external')
+    assert reopened.poll_row.isHidden() and 'poll_hours' not in reopened.get_task()
+
+
 def test_missing_workflow_is_not_replaced_by_first_available(schedule_editor):
     editor = schedule_editor(program='workflow', workflow_name='removed-workflow', args='removed-workflow')
     assert editor.workflow_combo.currentText() == 'removed-workflow'

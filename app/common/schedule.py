@@ -1,4 +1,5 @@
 from copy import deepcopy
+from datetime import datetime, timedelta
 import ctypes
 import re
 import shlex
@@ -20,6 +21,78 @@ def parse_schedule_time(value) -> QTime | None:
 def milliseconds_to_next_minute(now: QDateTime) -> int:
     current_time = now.time()
     return 60000 - current_time.second() * 1000 - current_time.msec()
+
+
+def supports_polling(program, task_id):
+    from module.accounts.runtime import ROTATABLE
+
+    return program == 'self' and isinstance(task_id, str) and task_id in ROTATABLE
+
+
+def poll_hours(task):
+    hours = task.get('poll_hours')
+    if not isinstance(hours, int) or isinstance(hours, bool) or not 1 <= hours <= 23:
+        return 0
+    if task_trigger_mode(task) == 'time' and supports_polling(task.get('program', 'self'), task.get('args') or 'main'):
+        return hours
+    return 0
+
+
+def poll_window(task, now):
+    """返回最近一次计划时间和检查点。启动或唤醒时只补最近一轮，不回放错过的检查点。"""
+    hours = poll_hours(task)
+    clock = schedule_time(task.get('time'))
+    if not hours or not clock or not task.get('enabled', True):
+        return None
+    due = datetime.combine(now.date(), clock)
+    if due > now:
+        due -= timedelta(days=1)
+    days = task_weekdays(task)
+    if due.isoweekday() not in days or now.isoweekday() not in days:
+        return None
+    enabled_at = task.get('poll_from', 0)
+    if not isinstance(enabled_at, (int, float)) or due.timestamp() < enabled_at:
+        return None
+    interval = timedelta(hours=hours)
+    return due, due + ((now - due) // interval) * interval
+
+
+def poll_already_ran(task_id, account, due, slot, now, refresh_hour, rotation_uids=()):
+    """只认同一任务、同一账号范围的记录。跨刷新补跑时，原游戏日和补跑日的成功都有效。"""
+    from module.overview.history import game_day, record_uid
+    from utils import runs
+
+    start = datetime.combine(game_day(due, refresh_hour), datetime.min.time()).replace(hour=refresh_hour)
+    since, checkpoint, current = start.timestamp(), slot.timestamp(), now.timestamp()
+    # 编号按本地开始时间排序。多看一天，覆盖跨日结束的任务。
+    earliest = (start - timedelta(days=1)).strftime('%Y%m%d')
+    for run_id in reversed(runs.list_run_ids()):
+        if run_id[:8] < earliest:
+            break
+        record = runs.load_run(run_id)
+        if not record or record.get('task') != task_id or record.get('retry_step') or record.get('page_task'):
+            continue
+        rotation = record.get('rotation')
+        if account == 'all':
+            rows = rotation.get('accounts') if isinstance(rotation, dict) else None
+            if not isinstance(rows, list) or not rows or not all(isinstance(a, dict) for a in rows):
+                continue
+            if {a.get('uid') for a in rows} != set(rotation_uids):
+                continue
+        elif rotation or record_uid(record, None) != account:
+            continue
+        # 同一检查点内重启也不要立刻重试已失败的任务。
+        try:
+            started = datetime.fromisoformat(record['started_at']).timestamp()
+            if checkpoint <= started <= current:
+                return True
+            if record.get('status') == runs.STATUS_SUCCESS:
+                ended = datetime.fromisoformat(record['ended_at']).timestamp()
+                if since <= ended <= current:
+                    return True
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+    return False
 
 
 def scheduled_task_slot(task, now: QDateTime) -> int | None:
