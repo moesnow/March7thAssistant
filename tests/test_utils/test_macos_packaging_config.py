@@ -1133,3 +1133,27 @@ def test_mirrorchyan_macos_workflow_inline_scripts(tmp_path: Path):
     assert "verify=False" not in result_text
     assert "r2 = requests.post(url, **upload_args)" in result_text
     assert "    download_name = ospkg.path.basename(file)" in result_text
+
+
+# ---------- 9. macOS 系统内置 WebKit 云游戏宿主打包与 CI 校验 ----------
+
+def test_macos_webkit_host_packaging_and_ci_wiring():
+    assert build_macos.WEBKIT_HOST_EXECUTABLE_NAME == "m7a-webview-host"
+    assert build_macos.WEBKIT_HOST_SOURCE.is_file()
+    assert (REPO / build_macos.WEBKIT_BRIDGE_REL).is_file()
+    assert build_macos.should_include_asset("cloud/webkit_bridge.js") is True
+
+    spec_text = MACOS_SPEC.read_text(encoding="utf-8")
+    for hidden in (
+        "module.game.cloud_errors",
+        "module.game.cloud_webkit",
+        "module.automation.webkit_input",
+    ):
+        assert f'"{hidden}"' in spec_text
+
+    ci_data = _load_yaml(MACOS_WORKFLOW)
+    on_cfg = ci_data.get("on") or ci_data.get(True)
+    pr_paths = on_cfg["pull_request"]["paths"]
+    assert "assets/cloud/**" in pr_paths
+    assert "tools/macos/**" in pr_paths
+
