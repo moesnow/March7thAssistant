@@ -665,8 +665,8 @@ class OCR:
                 if force_cpu:
                     self._dml_fallback = True
                     self.logger.warning("强制使用 CPU 模式初始化 OCR")
+                self._openvino_fallback = force_onnx
                 if force_onnx:
-                    self._openvino_fallback = True
                     self.logger.info("强制使用 ONNXRuntime(CPU) 初始化 OCR")
 
                 self._use_dml = use_dml
@@ -718,6 +718,8 @@ class OCR:
                     if prefer_engine == EngineType.OPENVINO:
                         self.logger.debug(f"使用引擎 OpenVINO 初始化 OCR 失败: {e_engine}")
                         prefer_engine = EngineType.ONNXRUNTIME
+                        self._using_openvino = False
+                        self._openvino_fallback = True
                         self._resolved_mode = OCR_MODE_ONNX_CPU
                         self.logger.debug(f"尝试回退到 ONNXRuntime 并重新初始化 OCR")
                         params["Det.engine_type"] = prefer_engine

@@ -329,6 +329,40 @@ def _create_ocr_for_internal_tests(config_values=None):
     return ocr
 
 
+def test_failed_openvino_init_does_not_rebuild_onnx_again_on_low_memory(monkeypatch):
+    from unittest.mock import Mock
+    import rapidocr
+
+    ocr = _create_ocr_for_internal_tests()
+    ocr.ocr = None
+    monkeypatch.setattr(ocr, "_resolve_engine", Mock(return_value=(
+        rapidocr.EngineType.OPENVINO, False, OCR_MODE_OPENVINO_CPU,
+    )))
+    monkeypatch.setattr(ocr, "_disable_openvino_telemetry", Mock())
+    monkeypatch.setattr(ocr, "_disable_openvino_runtime_cache", Mock())
+    monkeypatch.setattr(ocr, "_is_memory_low", Mock(return_value=True))
+    monkeypatch.setattr("atexit.register", Mock())
+    engine = object()
+    factory = Mock(side_effect=[RuntimeError("OpenVINO unavailable"), engine])
+    monkeypatch.setattr(rapidocr, "RapidOCR", factory)
+
+    ocr.instance_ocr()
+    ocr._maybe_fallback_openvino_due_to_memory()
+
+    assert factory.call_count == 2
+    assert ocr.ocr is engine
+    assert ocr._resolved_mode == OCR_MODE_ONNX_CPU
+    assert not ocr._using_openvino and ocr._openvino_fallback
+
+    # 下一轮释放后重新选用 OpenVINO 时仍应检查内存。
+    ocr.ocr = None
+    ocr._is_memory_low.return_value = False
+    factory.side_effect = [object()]
+    ocr.instance_ocr()
+    assert ocr._using_openvino and not ocr._openvino_fallback
+    ocr._is_memory_low.assert_called_once()
+
+
 @pytest.mark.parametrize(
     ("platform_name", "machine", "mode", "disable_kleidiai"),
     [
