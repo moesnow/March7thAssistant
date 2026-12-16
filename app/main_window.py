@@ -899,6 +899,7 @@ class MainWindow(FluentWindow):
             ).exec(),
             selectable=False, position=NavigationItemPosition.BOTTOM, tooltip=tr('赞赏')
         )
+        self.accountsInterface.setProperty('isStackedTransparent', False)
         self.stackedWidget.addWidget(self.accountsInterface)
         self._refreshAccountNavigation()
 

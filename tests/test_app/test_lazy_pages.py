@@ -203,3 +203,13 @@ def test_language_switch_keeps_visited_category_state(window, qtbot):
     assert refreshed is not setting
     game = refreshed.pages["game"]
     assert game.verticalScrollBar().value() == 80
+
+
+def test_accounts_switch_avoids_stacked_repolish(window, monkeypatch):
+    """切到账号页不应触发 stackedWidget 全树样式重算。"""
+    assert window.accountsInterface.property("isStackedTransparent") is False
+    set_style = Mock(wraps=window.stackedWidget.setStyle)
+    monkeypatch.setattr(window.stackedWidget, "setStyle", set_style)
+    window.switchTo(window.accountsInterface)
+    assert window.stackedWidget.currentWidget() is window.accountsInterface
+    set_style.assert_not_called()
