@@ -10218,13 +10218,7 @@ msgid "账号 UID：{uid}"
 msgstr ""
 
 #: app/content/gacha_dialogs.py:36
-msgid ""
-"账号 UID：{uid}\n"
-"现有记录：{existing} 条\n"
-"文件记录：{incoming} 条\n"
-"新增记录：{added} 条\n"
-"重复记录：{duplicates} 条\n"
-"导入后：{total} 条"
+msgid "账号 UID：{uid}\n现有记录：{existing} 条\n文件记录：{incoming} 条\n新增记录：{added} 条\n重复记录：{duplicates} 条\n导入后：{total} 条"
 msgstr ""
 
 #: app/content/gacha_update.py:71
@@ -12795,8 +12789,7 @@ msgstr ""
 msgid "按界面位置查找每个页面和设置的说明。"
 msgstr ""
 
-#: module/search/setting_text.py:190
-#: tasks/weekly/currency_wars_strategy.py:152
+#: module/search/setting_text.py:190 tasks/weekly/currency_wars_strategy.py:152
 msgid "那刻夏（A820）"
 msgstr ""
 
@@ -13398,27 +13391,21 @@ msgstr ""
 #: module/notification/results.py:12
 msgid "Windows 通知身份注册失败，请检查安装文件及开始菜单的访问权限"
 msgstr ""
-
 #: module/notification/results.py:12
 msgid "此应用的 Windows 通知已关闭，请在系统通知设置中打开「三月七小助手」"
 msgstr ""
-
 #: module/notification/results.py:12
 msgid "Windows 通知已关闭，请在系统通知设置中打开通知"
 msgstr ""
-
 #: module/notification/results.py:12
 msgid "Windows 通知被系统策略禁用，请联系系统管理员"
 msgstr ""
-
 #: module/notification/results.py:12
 msgid "Windows 未识别小助手的通知身份，请重新启动小助手后重试"
 msgstr ""
-
 #: module/notification/results.py:12
 msgid "当前系统不支持 Windows 原生通知"
 msgstr ""
-
 #: module/notification/results.py:12
 msgid "Windows 未能发送通知，请重启小助手后重试"
 msgstr ""
@@ -13428,8 +13415,7 @@ msgid "Windows 阻止了此通知，请检查系统通知设置中的通知开�
 msgstr ""
 
 #: app/tools/adb_service.py:296
-msgid ""
-"运行过程中触发了云·星穹铁道的悬浮球，弹出的菜单遮挡了游戏界面。请先在设备上手动打开云·星穹铁道，将悬浮球移动到不遮挡任何按钮位置的区域后再重新运行。"
+msgid "运行过程中触发了云·星穹铁道的悬浮球，弹出的菜单遮挡了游戏界面。请先在设备上手动打开云·星穹铁道，将悬浮球移动到不遮挡任何按钮位置的区域后再重新运行。"
 msgstr ""
 
 #: module/game/adb_cloud.py:41
@@ -13437,15 +13423,11 @@ msgid "检测到云·星穹铁道悬浮球被触发并遮挡游戏界面，本�
 msgstr ""
 
 #: app/tools/adb_service.py:305
-msgid ""
-"系统拒绝了触摸注入。小米、红米手机请在开发者选项里打开“USB 调试（安全设置）”，OPPO、一加、真我手机请打开“禁止权限监控”（新版 ColorOS"
-" 可能叫“禁用系统优化”），其他品牌请打开名称相近的开关，然后重新插拔数据线。"
+msgid "系统拒绝了触摸注入。小米、红米手机请在开发者选项里打开“USB 调试（安全设置）”，OPPO、一加、真我手机请打开“禁止权限监控”（新版 ColorOS 可能叫“禁用系统优化”），其他品牌请打开名称相近的开关，然后重新插拔数据线。"
 msgstr ""
 
 #: app/tools/adb_service.py:308
-msgid ""
-"多次点按标题界面仍无响应。请先确认游戏里没有弹窗挡住画面；若画面正常却点不动，请在开发者选项里打开对应品牌的模拟点击/权限开关（如 "
-"OPPO、一加、真我的“禁止权限监控”或“禁用系统优化”，小米、红米的“USB 调试（安全设置）”），再重新连接重试。"
+msgid "多次点按标题界面仍无响应。请先确认游戏里没有弹窗挡住画面；若画面正常却点不动，请在开发者选项里打开对应品牌的模拟点击/权限开关（如 OPPO、一加、真我的“禁止权限监控”或“禁用系统优化”，小米、红米的“USB 调试（安全设置）”），再重新连接重试。"
 msgstr ""
 
 #: module/game/adb.py:347
@@ -13469,9 +13451,7 @@ msgid "设备已点亮但仍处于锁屏界面，请解锁后重试"
 msgstr ""
 
 #: module/game/adb_ready.py:161
-msgid ""
-"已连续多次点按标题界面仍无响应，请检查游戏是否有弹窗挡住画面，或检查设备是否拦截了模拟点按（如 OPPO / 一加 / "
-"真我「禁止权限监控」、小米「USB 调试（安全设置）」）"
+msgid "已连续多次点按标题界面仍无响应，请检查游戏是否有弹窗挡住画面，或检查设备是否拦截了模拟点按（如 OPPO / 一加 / 真我「禁止权限监控」、小米「USB 调试（安全设置）」）"
 msgstr ""
 
 #: app/content/special_model.py:30
@@ -13527,13 +13507,11 @@ msgid "历战余响在「任务 › 历战余响」里选"
 msgstr ""
 
 #: app/tools/adb_service.py:311
-msgid ""
-"检测到游戏已进入标题画面，但画面存在缩放或模糊导致无法识别按钮。请先彻底退出游戏后台，关闭系统省电模式、护眼模式、智能分辨率，以及手机自带游戏助手/游戏空间的分辨率调节、超分、低功耗画质选项（或将游戏移出游戏空间），再重新运行任务。"
+msgid "检测到游戏已进入标题画面，但画面存在缩放或模糊导致无法识别按钮。请先彻底退出游戏后台，关闭系统省电模式、护眼模式、智能分辨率，以及手机自带游戏助手/游戏空间的分辨率调节、超分、低功耗画质选项（或将游戏移出游戏空间），再重新运行任务。"
 msgstr ""
 
 #: module/game/adb_ready.py:386
-msgid ""
-"检测到游戏已进入标题画面，但后台画面存在缩放或模糊，导致无法识别「点击进入」。请彻底退出游戏后台后，关闭系统游戏助手/游戏空间的分辨率、超分、低功耗调节，以及省电模式、护眼模式或智能分辨率后再试"
+msgid "检测到游戏已进入标题画面，但后台画面存在缩放或模糊，导致无法识别「点击进入」。请彻底退出游戏后台后，关闭系统游戏助手/游戏空间的分辨率、超分、低功耗调节，以及省电模式、护眼模式或智能分辨率后再试"
 msgstr ""
 
 #: module/game/adb.py:250
@@ -13557,9 +13535,7 @@ msgid "系统弹出了应用分身选择页，导致无法自动进入游戏，�
 msgstr ""
 
 #: module/game/adb_ready.py:991
-msgid ""
-"小助手在后台运行时疑似被系统省电策略冻结（累计停顿约 {seconds} "
-"秒），导致未能在时限内完成启动。请将小助手电池策略设为「无限制」并允许后台高耗电，或在启动游戏期间保持小助手在前台"
+msgid "小助手在后台运行时疑似被系统省电策略冻结（累计停顿约 {seconds} 秒），导致未能在时限内完成启动。请将小助手电池策略设为「无限制」并允许后台高耗电，或在启动游戏期间保持小助手在前台"
 msgstr ""
 
 #: module/game/adb_ready.py:1105
