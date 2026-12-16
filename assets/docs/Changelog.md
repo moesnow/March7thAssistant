@@ -1,5 +1,49 @@
 # 更新日志
 
+## v2026.12.16
+
+使用 **v2026.12.5 ～ v2026.12.7** 且提示「更新被阻塞」的用户，请参阅 [旧版本升级处理办法](https://m7a.top/docs/#/assets/docs/UpdateBlocked)。
+
+***
+
+开拓者开拓者！猜猜本姑娘这次跑到哪里去了？嘿嘿，答案是——**苹果电脑！** 🍎🎉
+
+没错！**macOS 正式安装包终于来啦！** 现在用 Apple Silicon Mac 的开拓者，只要下载 `.dmg`，拖进「应用程序」，就能把本姑娘接回家啦！不用再折腾那些让人头大的 Python 和命令行，以后还能直接在小助手里更新哦！
+
+还有还有！Mac 上的云游戏现在可以使用系统自带的 WebKit 浏览器，连额外下载都省了，悄悄在后台就能帮你完成任务！想试试 PlayCover？嘿嘿，本姑娘也准备了实验性支持哦！
+
+Windows 的开拓者也别急着抗议！**桌面分身**现在能管理多个账号，还能调整游戏画质啦！就算中途出了点小意外，临时分辨率和 HDR 设置也会尽力恢复原样。
+
+对啦对啦！这次还有个特别好玩的新东西——**首页的小人偶可以拖来拖去啦！** 拎起来、摇一摇、放下去还会弹两下……喂喂！本姑娘可不是玩具呀！😤
+
+当然，编队选人、跃迁记录和货币战争里那些不听话的小 Bug，也都被好好收拾了一番！
+
+好啦！这次可是值得庆祝的大更新！Mac 上的新朋友们，欢迎登上小助手的列车！老朋友们也快来看看新变化吧！
+
+咦？你问安卓版的开拓者有没有新惊喜？嘿嘿……**听说那边也在偷偷准备一个大更新哦！** 至于是什么嘛……哼哼，本姑娘才不会这么轻易告诉你呢！🤫✨
+
+不过说好了啊……**戳戳本姑娘可以，不许一直拎着摇！** 😭💕
+
+- 新增 macOS 正式安装包（`.dmg`，支持 Apple Silicon 与 macOS 15 及以上），拖入「应用程序」即可使用，支持通过 GitHub / Mirror酱 双渠道应用内自动更新
+- Apple Silicon macOS 云游戏默认启用「系统内置（WebKit）」浏览器，免下载且支持无窗口后台运行；集成浏览器与驱动改用国内镜像直链下载
+- 新增实验性 PlayCover（Apple Silicon Mac）运行方式、设置引导及使用文档 [#1585](https://github.com/moesnow/March7thAssistant/pull/1585) [#1593](https://github.com/moesnow/March7thAssistant/pull/1593) [#1602](https://github.com/moesnow/March7thAssistant/pull/1602) @64673a
+- 桌面分身开放多账号管理与游戏画质优化，完善跨会话进程隔离、启动器检查与状态隔离
+- 为临时分辨率与自动 HDR 新增持久化恢复与冲突归档，异常中断后也能可靠恢复原设置
+- 双端首页人偶支持拖拽、摇摆与落地回弹 [#1591](https://github.com/moesnow/March7thAssistant/pull/1591) @Oc8369
+- 电脑版与安卓版更新公告支持扩展 Markdown 与提示条渲染；优化更新器文件比对性能并细化更新进度提示 [#1601](https://github.com/moesnow/March7thAssistant/pull/1601) @23swccp
+- 统一电脑版和安卓版任务运行结果、启动与降级、更新下载、问题反馈、设置与数据操作的提示级别与图标 [#1592](https://github.com/moesnow/March7thAssistant/pull/1592) [#1609](https://github.com/moesnow/March7thAssistant/pull/1609) [#1610](https://github.com/moesnow/March7thAssistant/pull/1610) [#1616](https://github.com/moesnow/March7thAssistant/pull/1616) [#1617](https://github.com/moesnow/March7thAssistant/pull/1617) @Oc8369
+- 修复 Windows 桌面端侧栏开合时的文字抖动和花饰拖影 [#1590](https://github.com/moesnow/March7thAssistant/pull/1590) @Oc8369
+- 安卓权限引导在未弹出系统授权窗口时自动引导至 Shizuku 手动授权
+- 重构挑战编队选人逻辑并确认混沌回忆结算返回关卡列表，修复角色漏选与结算推进过快的问题 [#1611](https://github.com/moesnow/March7thAssistant/pull/1611) [#1612](https://github.com/moesnow/March7thAssistant/pull/1612) @Oc8369
+- 修复货币战争「穿戴」装备时因配方界面持续刷新导致卡住的问题 [#1596](https://github.com/moesnow/March7thAssistant/pull/1596) @Zhou-Yujing114514
+- 修复抽卡记录缓存链接含 `begin_id` 导致只能获取一页的问题 [#1599](https://github.com/moesnow/March7thAssistant/pull/1599) @Eric98712
+- 修复已完成的单项重试误关游戏的问题 [#1586](https://github.com/moesnow/March7thAssistant/pull/1586) @Xicheng-Z
+- 兼容游戏登录记录中手机号尾号间多识别的标点 [#1606](https://github.com/moesnow/March7thAssistant/pull/1606) @23swccp
+- 修复英、日、韩语常见问题在桌面端帮助中无法跳转到对应条目的问题
+- 官网新增 macOS 下载入口与 GitHub 直链下载说明弹窗
+- 优化性能和稳定性并修复若干已知问题
+- [欢迎关注我们的B站账号，获取最新动态和教程](https://space.bilibili.com/3706960664857075)
+
 ## v2026.12.12
 
 使用 **v2026.12.5 ～ v2026.12.7** 且提示「更新被阻塞」的用户，请参阅 [旧版本升级处理办法](https://m7a.top/docs/#/assets/docs/UpdateBlocked)。
@@ -27,7 +71,6 @@
 - 修复桌面分身隐藏窗口后仍会移动主桌面鼠标光标的问题 [#1583](https://github.com/moesnow/March7thAssistant/pull/1583) @23swccp
 - 改进桌面分身登录认证失败时的「仅来宾」策略修复触发条件，覆盖更多连接错误码
 - 优化性能和稳定性并修复若干已知问题
-- [欢迎关注我们的B站账号，获取最新动态和教程](https://space.bilibili.com/3706960664857075)
 
 ## v2026.12.10
 
