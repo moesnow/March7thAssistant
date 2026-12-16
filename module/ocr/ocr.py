@@ -6,6 +6,7 @@ import platform
 import re
 import subprocess
 from utils.logger.logger import Logger
+from utils.memory_diagnostics import report_memory
 from typing import Optional
 from PIL import Image, ImageDraw
 import atexit
@@ -90,6 +91,7 @@ class OCR:
             available_gb = psutil.virtual_memory().available / (1024 ** 3)
             if available_gb < threshold_gb:
                 self.logger.warning(f"可用物理内存不足：{available_gb:.2f} GB < {threshold_gb} GB")
+                report_memory(self.logger, f"OCR({getattr(self, '_resolved_mode', 'unknown')})")
                 return True
             return False
         except Exception as e:
@@ -759,6 +761,7 @@ class OCR:
                     self._maybe_fallback_openvino_due_to_memory()
                 atexit.register(self.exit_ocr)
             except Exception as e:
+                report_memory(self.logger, "OCR 初始化", error=e)
                 self.logger.error(f"初始化OCR失败：{e}")
                 raise RuntimeError("初始化OCR失败")
 
@@ -939,6 +942,7 @@ class OCR:
                 raise last_error
             raise ValueError("max_retries 必须大于 0")
         except Exception as e:
+            report_memory(self.logger, f"OCR({getattr(self, '_resolved_mode', 'unknown')})", error=e)
             self.logger.error(e)
             raise
 
