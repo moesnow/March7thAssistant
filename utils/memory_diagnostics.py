@@ -54,6 +54,16 @@ def _pair(used, total):
     return f"{used / 1024**3:.2f}/{_gib(total)}"
 
 
+def ocr_memory_usage():
+    """用于引擎切换前后对照，采集失败不影响识别。"""
+    try:
+        import psutil
+        return (f"助手 RSS {_gib(psutil.Process().memory_info().rss)}，"
+                f"系统可用 {_gib(psutil.virtual_memory().available)}")
+    except Exception:
+        return "不可用"
+
+
 def _snapshot():
     import psutil
 
