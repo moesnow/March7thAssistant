@@ -243,3 +243,53 @@ def test_unified_pass_grabs_full_frame_before_tab_switch_and_isolates_recoverabl
     # 3. 存在子项错误时 run() 仍保守返回 False
     monkeypatch.setattr(cult_mod.Cultivation, "run", staticmethod(lambda only=None: out))
     assert cult_mod.run() is False
+
+
+def test_detail_ocr_miss_retries_without_reclicking_detail_tab(monkeypatch):
+    # 模拟真实 Reader：已在 detail 页时，若 tab 被清空后再 open_tab("detail") 会因标题无变化而抛错
+    class StrictDetailReader:
+        def __init__(self):
+            self.tab = "detail"
+            self.grabs = 0
+            self.detail_clicks = 0
+            self.idx = -1
+
+        def reset(self):
+            self.tab = "detail"
+
+        def avatar_slots(self):
+            return [100, 200]
+
+        def next_avatars(self):
+            return False
+
+        def grab(self):
+            self.grabs += 1
+
+        def select_avatar(self, x, required=False):
+            self.idx = 0 if x == 100 else 1
+
+        def open_tab(self, tab):
+            if self.tab != tab:
+                if tab == "detail":
+                    self.detail_clicks += 1
+                    raise RuntimeError("切换到详情页：界面没有响应或未稳定")
+                self.tab = tab
+
+        def begin_summary(self):
+            return self.idx
+
+        def finish_summary(self, pending):
+            if pending == 0:
+                raise ValueError("详情页 OCR 漏读等级")
+            return {"name": "流萤", "path": "毁灭", "is_trailblazer": False, "switchable": False}
+
+    monkeypatch.setattr(character_level, "_is_on_detail_tab", lambda: True)
+    reader = StrictDetailReader()
+    target = {"name": "流萤", "path": "毁灭", "is_trailblazer": False}
+    matched = list(character_level.iter_matching_characters(reader, [target]))
+    assert len(matched) == 1
+    assert matched[0][0] == "流萤"
+    assert reader.detail_clicks == 0
+    assert reader.tab == "detail"
+    assert reader.grabs >= 1

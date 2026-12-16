@@ -337,3 +337,87 @@ def test_power_plan_reconciles_by_effective_entries_not_just_timestamp(tmp_path,
     # 既有未变项保留已刷剩余进度（2 次），新增副本按新缺口加入
     assert by_name["鳞渊境"] == 2
     assert by_name["收容舱段"] > 0
+
+
+def test_independent_account_reconcile_preserves_settled_remaining_runs(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    export_file = tmp_path / "characters.10001.json"
+    report_file = tmp_path / "box_build_plan.10001.json"
+    chars = [
+        _char(
+            "流萤",
+            "毁灭",
+            80,
+            80,
+            [{"type": "普攻", "level": 6}, {"type": "战技", "level": 8}, {"type": "终结技", "level": 10}, {"type": "天赋", "level": 10}],
+        ),
+        _char(
+            "未映射毁灭角色",
+            "毁灭",
+            80,
+            80,
+            [{"type": "普攻", "level": 6}, {"type": "战技", "level": 8}, {"type": "终结技", "level": 10}, {"type": "天赋", "level": 10}],
+        ),
+    ]
+    ts = datetime.now(timezone.utc).isoformat()
+    export_file.write_text(
+        json.dumps({"exported_at": ts, "complete": True, "account_uid": "10001", "characters": chars}),
+        encoding="utf-8",
+    )
+
+    bundled = json.loads(planner.BUNDLED_BUILD_META_PATH.read_text(encoding="utf-8"))
+    meta_state = {"meta": dict(bundled)}
+    monkeypatch.setattr(planner, "load_box_build_meta", lambda *a, **kw: meta_state["meta"])
+
+    # 模拟真实独立账号 Config：power_plan 保留 base，已刷进度另存在 power_progress（经 remaining_power_plan 读取）
+    class IndependentAccountConfig:
+        def __init__(self):
+            self.bound_account = "10001"
+            self._account_layer = SimpleNamespace(row={"plan": "independent"})
+            self._base_plan = []
+            self._progress = None
+
+        def get_value(self, key, default=None):
+            if key == "power_plan":
+                return [list(row) for row in self._base_plan]
+            return {
+                "build_target_all_box_sync_power_plan": True,
+                "build_target_all_box_include_bonus_traces": False,
+            }.get(key, default)
+
+        def set_value(self, key, value):
+            if key == "power_plan":
+                self._base_plan = [list(row) for row in value]
+
+        def remaining_power_plan(self):
+            if isinstance(self._progress, dict) and self._progress.get("base") == self._base_plan:
+                return [list(row) for row in self._progress["remaining"]]
+            return [list(row) for row in self._base_plan]
+
+        def consume_power_plan(self, remaining, *, base):
+            self._progress = {
+                "base": [list(row) for row in base],
+                "remaining": [list(row) for row in remaining],
+            }
+
+    cfg = IndependentAccountConfig()
+    rep1 = planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file)
+    assert rep1 is not None
+    orig_runs = {row[1]: row[2] for row in cfg.remaining_power_plan()}["鳞渊境"]
+    assert orig_runs > 3
+
+    # 模拟该独立账号已刷掉 3 次鳞渊境：get_value("power_plan") 仍是 orig_runs，但 remaining_power_plan() 少 3 次
+    cfg.consume_power_plan([["拟造花萼（赤）", "鳞渊境", orig_runs - 3]], base=cfg.get_value("power_plan"))
+    assert cfg.get_value("power_plan")[0][2] == orig_runs
+    assert cfg.remaining_power_plan()[0][2] == orig_runs - 3
+
+    # 元数据热更新新增另一项「收容舱段」：对账必须读取实际剩余次数（orig_runs - 3），不得回退到 orig_runs 导致超刷
+    updated_meta = dict(bundled)
+    updated_meta["character_calyx_map"] = dict(bundled["character_calyx_map"], **{"未映射毁灭角色": "收容舱段"})
+    meta_state["meta"] = updated_meta
+    planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file)
+
+    rem_after = {row[1]: row[2] for row in cfg.remaining_power_plan()}
+    assert rem_after["鳞渊境"] == orig_runs - 3
+    assert rem_after["收容舱段"] > 0

@@ -23,6 +23,7 @@ from tasks.daily.box_build_planner import (
 )
 from .character_level import (
     _character_identity,
+    _is_on_detail_tab,
     iter_matching_characters,
     run_character_leveling,
     upgrade_selected_character_level,
@@ -54,10 +55,16 @@ def _restore_full_frame_and_tab(active_reader: CharacterReader, tab: str) -> Non
 
 
 def _recover_reader_to_detail(active_reader: CharacterReader) -> bool:
-    """子步骤发生可恢复异常后，抓取完整帧并强制重切回详情页；返回是否恢复成功。"""
+    """子步骤发生可恢复异常后，确认或切回详情页；失败时恢复原 reader.tab，不留下空状态。"""
+    prev_tab = getattr(active_reader, "tab", "detail")
     try:
+        on_detail = _is_on_detail_tab()
         if hasattr(active_reader, "grab"):
             active_reader.grab()
+        if on_detail is True:
+            if hasattr(active_reader, "tab"):
+                active_reader.tab = "detail"
+            return True
         if hasattr(active_reader, "tab"):
             active_reader.tab = None
         active_reader.open_tab("detail")
@@ -65,6 +72,8 @@ def _recover_reader_to_detail(active_reader: CharacterReader) -> bool:
     except FATAL_GAME_ERRORS:
         raise
     except Exception as err:
+        if hasattr(active_reader, "tab"):
+            active_reader.tab = prev_tab
         log.warning(f"合并培养子步骤异常后未能恢复到角色详情页，停止本轮后续角色：{err}")
         return False
 

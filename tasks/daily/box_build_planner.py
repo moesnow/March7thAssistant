@@ -833,6 +833,19 @@ def _reconcile_power_plan(
     return reconciled, True
 
 
+def _current_remaining_power_plan(cfg) -> list[Any]:
+    """读取当前生效的剩余体力计划（独立账号优先读取 remaining_power_plan() 结算后剩余次数）。"""
+    if hasattr(type(cfg), "remaining_power_plan"):
+        try:
+            rem = cfg.remaining_power_plan()
+            if isinstance(rem, list):
+                return rem
+        except Exception:
+            pass
+    raw = cfg.get_value("power_plan", [])
+    return list(raw) if isinstance(raw, list) else []
+
+
 def sync_all_box_build_plan(
     cfg,
     *,
@@ -905,25 +918,34 @@ def sync_all_box_build_plan(
             log.info(f"账号 {uid} 当前使用共享体力计划，全角色培养仅生成个人报告，不写入共享 power_plan")
             sync_enabled = False
 
-    existing_plan = cfg.get_value("power_plan", [])
+    existing_base_plan = cfg.get_value("power_plan", [])
+    current_remaining_plan = _current_remaining_power_plan(cfg)
     reconciled_plan, plan_changed = _reconcile_power_plan(
-        existing_plan, prev_applied_plan, report["power_plan"]
+        current_remaining_plan, prev_applied_plan, report["power_plan"]
     )
     need_apply = sync_enabled and plan_changed
 
     if need_apply:
-        if prev_manual_backup is None and existing_plan:
-            report["manual_power_plan_backup"] = existing_plan
+        if prev_manual_backup is None and existing_base_plan:
+            report["manual_power_plan_backup"] = existing_base_plan
         # 先把备份与待应用报告原子落盘；若落盘失败则不触碰原手动 power_plan
         saved = save_box_build_report(report, target_report_path)
+        has_account_progress = (
+            getattr(cfg, "_account_layer", None) is not None
+            and hasattr(type(cfg), "consume_power_plan")
+        )
         cfg.set_value("power_plan", reconciled_plan)
+        if has_account_progress:
+            cfg.consume_power_plan(reconciled_plan, base=reconciled_plan)
         try:
             report["applied_power_plan_snapshot"] = source_snapshot
             report["applied_power_plan"] = report["power_plan"]
             saved = save_box_build_report(report, target_report_path)
         except Exception:
-            # 标记已应用失败时恢复原手动计划，避免配置与报告状态失步
-            cfg.set_value("power_plan", existing_plan)
+            # 标记已应用失败时恢复原计划与独立账号进度，避免配置与报告状态失步
+            cfg.set_value("power_plan", existing_base_plan)
+            if has_account_progress:
+                cfg.consume_power_plan(current_remaining_plan, base=existing_base_plan)
             raise
         log.info(f"已按有效材料计划对账同步 {len(reconciled_plan)} 项材料刷取任务至体力计划")
     else:

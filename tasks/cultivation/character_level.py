@@ -24,6 +24,25 @@ AUTO_ADD_CROP = _crop(1200, 820, 1890, 1040)
 CONFIRM_CROP = _crop(900, 680, 1480, 960)
 RECEIPT_CROP = _crop(600, 820, 1320, 1050)
 LEVEL_INFO_CROP = _crop(1340, 180, 1890, 340)
+DETAIL_TITLE_CROP = _crop(100, 35, 320, 60)
+NON_DETAIL_TAB_TITLES = ("行迹", "遗器", "光锥", "星魂", "信息")
+
+
+def _is_on_detail_tab() -> bool | None:
+    """识别左上角页签标题：True=确认在详情页，False=确认在其他页签，None=无法确认。"""
+    try:
+        auto.take_screenshot(crop=DETAIL_TITLE_CROP)
+        auto.perform_ocr()
+        joined = "".join(str(text or "") for _, (text, _) in (auto.ocr_result or []))
+        if "详情" in joined:
+            return True
+        if any(tab in joined for tab in NON_DETAIL_TAB_TITLES):
+            return False
+    except FATAL_GAME_ERRORS:
+        raise
+    except Exception:
+        return None
+    return None
 
 
 def _normalize(name: str) -> str:
@@ -72,17 +91,36 @@ def iter_matching_characters(
                 summary = reader.finish_summary(reader.begin_summary())
             except FATAL_GAME_ERRORS:
                 raise
-            except Exception:
-                # 若前序行迹/装配子页切换导致页签状态与 reader.tab 失步，强制重切详情页自愈一次
-                reader.tab = None
+            except Exception as err:
+                # 先抓完整帧原地重读，避免已在详情页时因单次 OCR 漏读而重复点击详情页签抛错
                 try:
-                    reader.open_tab("detail")
+                    if hasattr(reader, "grab"):
+                        reader.grab()
                     summary = reader.finish_summary(reader.begin_summary())
                 except FATAL_GAME_ERRORS:
                     raise
                 except Exception as retry_err:
-                    log.warning(f"角色顶栏第 {page + 1} 页读取摘要失败：{retry_err}")
-                    continue
+                    # 仅在正向确认当前不在详情页时才尝试切回详情页，且失败时恢复原 reader.tab
+                    on_detail = _is_on_detail_tab()
+                    if hasattr(reader, "grab"):
+                        reader.grab()
+                    if on_detail is False:
+                        prev_tab = getattr(reader, "tab", "detail")
+                        try:
+                            if hasattr(reader, "tab"):
+                                reader.tab = None
+                            reader.open_tab("detail")
+                            summary = reader.finish_summary(reader.begin_summary())
+                        except FATAL_GAME_ERRORS:
+                            raise
+                        except Exception as switch_err:
+                            if hasattr(reader, "tab"):
+                                reader.tab = prev_tab
+                            log.warning(f"角色顶栏第 {page + 1} 页切回详情页重试失败：{switch_err}")
+                            continue
+                    else:
+                        log.warning(f"角色顶栏第 {page + 1} 页读取摘要失败：{retry_err or err}")
+                        continue
             # 复用 character_export 的开拓者身份判定；无法确认身份时安全跳过，避免昵称撞名误匹配
             if summary.get("is_trailblazer") is None:
                 from tasks.character_export import parser as export_parser
