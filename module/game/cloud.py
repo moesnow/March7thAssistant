@@ -33,39 +33,20 @@ from selenium.common.exceptions import WebDriverException
 from module.config import Config
 from module.game import browser_mirror
 from module.game.base import FrameCapture, GameControllerBase
+from module.game.cloud_errors import (
+    CloudGameDisconnectedError,
+    CloudGameLoginTimeoutError,
+    CloudGamePageNotReadyError,
+    CloudGamePaidTimeExhaustedError,
+    CloudGameProbeUnready,
+    CloudGameQueueTimeoutError,
+    CloudGameZeroDurationError,
+)
 from module.logger import Logger
 # from utils.encryption import wdp_encrypt, wdp_decrypt
 
 from utils.console import is_docker_started
 from utils.pause import RunStopRequested, pause_ctl
-
-
-class CloudGameLoginTimeoutError(RuntimeError):
-    """云游戏登录等待超时，不应按启动失败重试。"""
-
-
-class CloudGamePageNotReadyError(RuntimeError):
-    """浏览器已连接，等待页面登录标志超时。"""
-
-
-class CloudGameZeroDurationError(RuntimeError):
-    """云游戏剩余时长为 0。"""
-
-
-class CloudGameQueueTimeoutError(RuntimeError):
-    """当前云游戏队列已达到配置的等待时限。"""
-
-
-class CloudGameDisconnectedError(ConnectionError):
-    """正在运行的浏览器显示云游戏连接中断。"""
-
-
-class CloudGameProbeUnready(ConnectionError):
-    """读取云游戏会话时页面节点已更新，需要从新页面重新确认。"""
-
-
-class CloudGamePaidTimeExhaustedError(SystemExit):
-    """对局中的付费时长已耗尽，由 CLI 记录为明确的结束原因。"""
 
 
 class _DynamicPath:
@@ -197,6 +178,7 @@ class CloudGameController(GameControllerBase):
     def __init__(self, cfg: Config, logger: Logger):
         super().__init__(script_path=cfg.script_path, logger=logger)
         self.driver = None
+        self._webkit_session = None
         self.cfg = cfg
         self.logger = logger
         self._headless_override = None
@@ -212,6 +194,50 @@ class CloudGameController(GameControllerBase):
         self._qr_notify_last_link = ""
         self._qr_notify_last_sent_ts = 0.0
         self._qr_notify_min_interval_sec = 60
+
+    def _is_webkit_mode(self) -> bool:
+        return getattr(getattr(self, "cfg", None), "browser_type", None) == "webkit"
+
+    def _get_webkit_session(self):
+        session = getattr(self, "_webkit_session", None)
+        if session is None:
+            from module.game.cloud_webkit import WebKitCloudSession
+            session = WebKitCloudSession(self)
+            self._webkit_session = session
+        return session
+
+    def _get_active_webkit_session(self):
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and session.is_connected():
+            return session
+        if self._is_webkit_mode():
+            return self._get_webkit_session()
+        return None
+
+    def _use_webkit(self) -> bool:
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and session.is_connected():
+            return True
+        return self._is_webkit_mode()
+
+    def _ensure_exit_cleanup_registered(self) -> None:
+        if not self._exit_cleanup_registered:
+            atexit.register(self._clean_at_exit)
+            self._exit_cleanup_registered = True
+
+    def is_session_active(self) -> bool:
+        """返回当前是否持有活跃的云游戏浏览器会话（Selenium 或 macOS WebKit）。"""
+        if getattr(self, "driver", None) is not None:
+            return True
+        session = getattr(self, "_webkit_session", None)
+        return bool(session is not None and session.is_connected())
+
+    def dismiss_web_overlays(self) -> bool:
+        """清理覆盖在云游戏视频层上的网页 DOM 弹窗（WebKit 生效，其他模式为安全空操作）。"""
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and session.is_connected():
+            return session.dismiss_web_overlays()
+        return False
 
     def _wait_game_page_loaded(self, timeout=30) -> None:
         """等待云崩铁网页加载出来，这里以背景图是否加载出来为准"""
@@ -789,6 +815,8 @@ class CloudGameController(GameControllerBase):
         return self._entry_request == "sent" and self._queue_deadline is not None
 
     def startup_entry(self, *, disconnected=False) -> str | None:
+        if self._use_webkit():
+            return self._get_webkit_session().startup_entry(disconnected=disconnected)
         # 已尝试入场或看到过队列时，回到大厅的瞬间无法证明原请求没有生效。
         entry_pending = self._entry_request is not None or self._queue_deadline is not None
         if not disconnected and not entry_pending and not self._preserve_browser_on_exit:
@@ -899,6 +927,9 @@ class CloudGameController(GameControllerBase):
         self._queue_deadline = None
         self._entry_request = None
         self._paid_time = 0
+        session = getattr(self, "_webkit_session", None)
+        if session is not None:
+            session.reset_queue_wait()
 
     def _wait_in_queue(self, timeout=600, *, resume_queue=False, waiting_state=None) -> bool:
         """在同一等待期限内排队、加载并等待播放器出现。"""
@@ -1021,6 +1052,9 @@ class CloudGameController(GameControllerBase):
 
     def check_cloud_game_interruptions(self) -> None:
         """检测云游戏中的中断弹窗（时长不足等），检测到则推送通知并中断运行"""
+        if self._use_webkit():
+            self._get_webkit_session().check_cloud_game_interruptions()
+            return
         if not self.driver:
             return
 
@@ -1042,9 +1076,14 @@ class CloudGameController(GameControllerBase):
 
     def _clean_at_exit(self) -> None:
         """关闭本次启动模式对应的后台浏览器，独立接管只释放驱动。"""
+        session = getattr(self, "_webkit_session", None)
         if self._preserve_browser_on_exit:
             self._release_attached_driver()
+            if session is not None:
+                session.release_attached_client()
             return
+        if session is not None and session.close_all_m7a_hosts(headless=True, stop_cloud_game=True):
+            self.log_info("已关闭所有后台内置浏览器")
         if self.close_all_m7a_browser(headless=True):
             self.log_info("已关闭所有后台浏览器")
 
@@ -1066,6 +1105,8 @@ class CloudGameController(GameControllerBase):
 
         return 浏览器的 Process
         """
+        if self._use_webkit():
+            return self._get_webkit_session().get_m7a_hosts(headless=headless)
         browsers: list[psutil.Process] = []
 
         browser_names = {
@@ -1113,6 +1154,8 @@ class CloudGameController(GameControllerBase):
 
         return 被关闭浏览器的 Process
         """
+        if self._use_webkit():
+            return self._get_webkit_session().close_all_m7a_hosts(headless=headless)
         closed_proc = []
         for proc in self.get_m7a_browsers(headless=headless) or []:
             try:
@@ -1190,6 +1233,9 @@ class CloudGameController(GameControllerBase):
         return closed
 
     def try_dump_page(self, dump_dir=None) -> None:
+        if self._use_webkit():
+            self._get_webkit_session().try_dump_page(dump_dir=dump_dir)
+            return
         if self.driver:
             dump_dir = dump_dir or paths.webdump_dir()
             os.makedirs(dump_dir, exist_ok=True)
@@ -1459,6 +1505,21 @@ class CloudGameController(GameControllerBase):
 
     def start_game_process(self, headless=None, *, preserve_existing=False) -> bool:
         """启动浏览器进程"""
+        if self._is_webkit_mode():
+            # 若此前存在已打开的 Selenium 浏览器且不保留，先关闭以免双开冲突
+            if not preserve_existing and getattr(self, "driver", None) is not None:
+                try:
+                    self._release_attached_driver()
+                except Exception:
+                    pass
+            return self._get_webkit_session().start_game_process(
+                headless=headless, preserve_existing=preserve_existing
+            )
+        # 若此前运行过 WebKit 宿主而用户已切换为 Chromium，释放/关闭旧宿主
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and not preserve_existing:
+            if session.is_connected():
+                session.stop_game()
         pause_ctl.checkpoint()
         self._preserve_browser_on_exit = preserve_existing
         try:
@@ -1483,6 +1544,8 @@ class CloudGameController(GameControllerBase):
 
     def connect_to_running_game(self) -> bool:
         """为独立运行的流程连接已有云游戏会话，不启动游戏或重新排队。"""
+        if self._use_webkit():
+            return self._get_webkit_session().connect_to_running_game()
         self.preserve_running_browser()
         try:
             if self.driver is None:
@@ -1520,11 +1583,21 @@ class CloudGameController(GameControllerBase):
 
     def is_headless(self) -> bool:
         """返回本次启动选用的模式，未指定覆盖时遵循配置。"""
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and session.is_connected():
+            return session.is_headless()
         if getattr(self, "_headless_override", None) is not None:
             return bool(self._headless_override)
         return bool(self.cfg.browser_headless_enable)
 
+    def is_game_running(self) -> bool:
+        if self._use_webkit():
+            return self._get_webkit_session().is_running()
+        return super().is_game_running()
+
     def is_in_game(self) -> bool:
+        if self._use_webkit():
+            return self._get_webkit_session().is_in_game()
         if not self.driver:
             return False
         client_config = self.driver.command_executor._client_config
@@ -1550,6 +1623,10 @@ class CloudGameController(GameControllerBase):
 
     def enter_cloud_game(self, *, resume_queue=False, signed_in_lobby_only=False) -> bool | str:
         """进入云游戏；重入前播放器恢复时返回 game_running。"""
+        if self._use_webkit():
+            return self._get_webkit_session().enter_cloud_game(
+                resume_queue=resume_queue, signed_in_lobby_only=signed_in_lobby_only
+            )
         try:
             if resume_queue:
                 return self._finish_cloud_entry(resume_queue=not self._can_continue_queue_selection())
@@ -1971,6 +2048,8 @@ class CloudGameController(GameControllerBase):
 
     def take_screenshot(self, crop=(0, 0, 1, 1), prefer_frame=True) -> bytes | tuple[bytes, tuple[int, int]] | None:
         """浏览器内截图"""
+        if self._use_webkit():
+            return self._get_webkit_session().take_screenshot(crop=crop, prefer_frame=prefer_frame)
         if not self.driver:
             return None
 
@@ -2039,7 +2118,19 @@ class CloudGameController(GameControllerBase):
             crop_width = screenshot.width
             crop_height = screenshot.height
 
-        # Selenium 截图分辨率一般就是浏览器窗口实际像素，所以 scale_factor 默认为 1
+        if self._use_webkit():
+            if screenshot.mode != "RGB":
+                screenshot = screenshot.convert("RGB")
+            expected_w = max(1, int(round(1920 * crop[2])))
+            expected_h = max(1, int(round(1080 * crop[3])))
+            if abs(screenshot.width - expected_w) > 2 or abs(screenshot.height - expected_h) > 2:
+                screenshot = screenshot.resize((expected_w, expected_h), Image.Resampling.BILINEAR)
+            left = int(1920 * crop[0])
+            top = int(1080 * crop[1])
+            crop_width = screenshot.width
+            crop_height = screenshot.height
+
+        # Selenium / WebKit 截图分辨率一般就是逻辑 1920x1080 像素，所以 scale_factor 默认为 1
         screenshot_scale_factor = 1
 
         screenshot_pos = (left, top, crop_width, crop_height)
@@ -2050,6 +2141,8 @@ class CloudGameController(GameControllerBase):
         return self.driver.execute_cdp_cmd(cmd, cmd_args)
 
     def get_window_handle(self) -> int:
+        if self._use_webkit():
+            return 1 if self.is_session_active() else 0
         if sys.platform != "win32":
             self.log_warning("当前平台不支持获取云游戏窗口句柄，将返回 None")
             return None
@@ -2057,6 +2150,8 @@ class CloudGameController(GameControllerBase):
         return win32gui.FindWindow(None, "云·星穹铁道")
 
     def switch_to_game(self) -> bool:
+        if self._use_webkit():
+            return self._get_webkit_session().switch_to_game()
         if self.is_headless():
             self.log_warning("游戏切换至前台失败：当前为无窗口模式")
             return False
@@ -2064,10 +2159,15 @@ class CloudGameController(GameControllerBase):
             return super().switch_to_game()
 
     def get_input_handler(self):
+        if self._use_webkit():
+            from module.automation.webkit_input import WebKitCloudInput
+            return WebKitCloudInput(cloud_game=self, logger=self.logger)
         from module.automation.cdp_input import CdpInput
         return CdpInput(cloud_game=self, logger=self.logger)
 
     def copy(self, text):
+        if self._use_webkit():
+            return self._get_webkit_session().copy(text)
         self.driver.execute_script("""
             (function copy(text) {
                 const ta = document.createElement('textarea');
@@ -2133,6 +2233,9 @@ class CloudGameController(GameControllerBase):
         - 如果已开启兼容模式: 直接重连
         - 如果未开启兼容模式: 弹窗提示用户选择 (退出游戏 / 开启兼容模式 / 下载客户端)
         """
+        if self._use_webkit():
+            self._get_webkit_session().change_auto_battle(status)
+            return
         ls = json.loads(self.driver.execute_script("return JSON.stringify(localStorage)"))
         cloud = json.loads(ls.get("cg_hkrpg_cn_cloudData", "{}"))
         cloud.setdefault("value", {})
@@ -2168,6 +2271,8 @@ class CloudGameController(GameControllerBase):
 
     def stop_game(self) -> bool:
         """退出游戏，关闭浏览器"""
+        if self._use_webkit():
+            return self._get_webkit_session().stop_game()
         # 删除可能残留的二维码图片
         try:
             qr_filename = paths.qr_login_path()
