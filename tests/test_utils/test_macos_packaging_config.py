@@ -495,7 +495,7 @@ def test_stage_adb_service_sh_exists_executable_and_valid_bash():
     assert "m7a.androidPlatform" in text
     assert "m7a.buildTools" in text
 
-    if shutil.which("bash"):
+    if os.name != "nt" and shutil.which("bash"):
         proc = subprocess.run(
             ["bash", "-n", str(STAGE_ADB_SH)],
             text=True,
@@ -1061,7 +1061,8 @@ def test_mirrorchyan_macos_workflow_inline_scripts(tmp_path: Path):
     data = _load_yaml(MIRROR_MACOS_WORKFLOW)
     steps = {step["name"]: step for step in data["jobs"]["mirrorchyan"]["steps"]}
 
-    # 1. 验证 DMG UDIF koly 校验脚本
+    # 1. 验证 DMG UDIF koly 校验脚本（该工作流运行在 ubuntu-latest，需按 UTF-8 输出避免 Windows cp1252 编码报错）
+    utf8_env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     dmg_check_code = _extract_heredoc_python(steps["Download and verify the published DMG"]["run"])
 
     valid_dmg = tmp_path / "valid.dmg"
@@ -1072,6 +1073,7 @@ def test_mirrorchyan_macos_workflow_inline_scripts(tmp_path: Path):
         text=True,
         encoding="utf-8",
         capture_output=True,
+        env=utf8_env,
     )
     assert ok.returncode == 0, ok.stderr
 
@@ -1083,6 +1085,7 @@ def test_mirrorchyan_macos_workflow_inline_scripts(tmp_path: Path):
         text=True,
         encoding="utf-8",
         capture_output=True,
+        env=utf8_env,
     )
     assert bad_tiny.returncode != 0
 
@@ -1094,6 +1097,7 @@ def test_mirrorchyan_macos_workflow_inline_scripts(tmp_path: Path):
         text=True,
         encoding="utf-8",
         capture_output=True,
+        env=utf8_env,
     )
     assert bad_magic.returncode != 0
 
@@ -1130,6 +1134,7 @@ def test_mirrorchyan_macos_workflow_inline_scripts(tmp_path: Path):
         text=True,
         encoding="utf-8",
         capture_output=True,
+        env=utf8_env,
     )
     assert patched.returncode == 0, patched.stderr
     result_text = sample_uploader.read_text(encoding="utf-8")
