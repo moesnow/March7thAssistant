@@ -295,19 +295,20 @@ def test_cleanup_only_removes_old_generated_files_and_scans_once(tmp_path, monke
     directory.mkdir(parents=True)
     now = 1_800_000_000
     monkeypatch.setattr(runs.time, "time", lambda: now)
-    old = ("error_old.png", "adb-check-old.png", "unknowable_old.png")
-    kept = ("error_recent.png", "error_boundary.png", "private.png", "error_old.jpg", "other_error_old.png")
+    old = ("error_2026-01-01_00-00-00.png", "adb-check-20260101-000000-123456.png", "unknowable_1234567890.png")
+    kept = ("error_2026-01-02_00-00-00_012345.png", "error_2026-01-03_00-00-00.png",
+            "private.png", "error_personal.png", "adb-check-private.png", "unknowable_notes.png")
     for name in (*old, *kept):
         file = directory / name
         file.touch()
-        age = 10 if name == "error_recent.png" else 14 if name == "error_boundary.png" else 15
+        age = 10 if name == kept[0] else 14 if name == kept[1] else 15
         os.utime(file, (now - age * 86400, now - age * 86400))
     (directory / "error_folder.png").mkdir()
-    scan = Mock(wraps=runs.os.scandir)
-    monkeypatch.setattr(runs.os, "scandir", scan)
+    scan = Mock(wraps=runs.log_retention.screenshots)
+    monkeypatch.setattr(runs.log_retention, "screenshots", scan)
     runs.cleanup_old_screenshots()
     runs.cleanup_old_screenshots()
-    scan.assert_called_once_with(str(directory))
+    scan.assert_called_once_with()
     assert not any((directory / name).exists() for name in old)
     assert all((directory / name).exists() for name in kept)
     assert (directory / "error_folder.png").is_dir()
@@ -353,7 +354,7 @@ def test_readonly_role_and_cleanup_errors_are_silent(monkeypatch):
     monkeypatch.setattr(runs, "_screenshots_cleaned", False)
     monkeypatch.setattr(paths, "readonly_role", lambda: True)
     scan = Mock(side_effect=PermissionError("不可读"))
-    monkeypatch.setattr(runs.os, "scandir", scan)
+    monkeypatch.setattr(Path, "iterdir", scan)
     runs.cleanup_old_screenshots()
     scan.assert_not_called()
     monkeypatch.setattr(paths, "readonly_role", lambda: False)

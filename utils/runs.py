@@ -190,6 +190,7 @@ def cleanup_old_runs(keep: int = KEEP_RUNS):
     retained = set(ids[-keep:]) if keep else set()
     groups = {}
     last_failure = None
+    last_failed_loop = None
     for run_id in ids:
         record = load_run(run_id) or {}
         parent = record.get("parent_run_id")
@@ -197,6 +198,8 @@ def cleanup_old_runs(keep: int = KEEP_RUNS):
         groups.setdefault(group, set()).add(run_id)
         if record.get("status") == STATUS_FAILED:
             last_failure = run_id
+        if record.get("last_failed_round"):
+            last_failed_loop = run_id
         if record and effective_status(record) == STATUS_RUNNING:
             retained.add(run_id)
         rotation = record.get("rotation") or {}
@@ -205,8 +208,8 @@ def cleanup_old_runs(keep: int = KEEP_RUNS):
                 child = row.get("run_id") if isinstance(row, dict) else None
                 if is_valid_run_id(child):
                     groups[group].add(child)
-    if last_failure and keep:
-        retained.add(last_failure)
+    if keep:
+        retained.update(rid for rid in (last_failure, last_failed_loop) if rid)
     for group, members in groups.items():
         if members & retained or group in retained:
             retained.update(members)
@@ -231,30 +234,17 @@ def cleanup_old_screenshots():
         return
     _screenshots_cleaned = True
     now = time.time()
-    cutoff = now - 14 * 86400
-    try:
-        for file in log_retention.kitchen_samples():
-            try:
-                if file.stat().st_mtime < now - 7 * 86400:
-                    file.unlink()
-            except OSError:
-                continue
-    except OSError:
-        pass
-    try:
-        if log_retention.linked(Path(paths.error_screenshots_dir())):
-            return
-        with os.scandir(paths.error_screenshots_dir()) as entries:
-            for entry in entries:
-                if not re.fullmatch(log_retention.SCREENSHOT_NAME, entry.name):
-                    continue
+    for files, days in ((log_retention.kitchen_samples(), 7), (log_retention.screenshots(), 14)):
+        cutoff = now - days * 86400
+        try:
+            for file in files:
                 try:
-                    if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
-                        os.remove(entry.path)
+                    if file.stat().st_mtime < cutoff:
+                        file.unlink()
                 except OSError:
-                    pass
-    except OSError:
-        pass
+                    continue
+        except OSError:
+            continue
 
 
 # ---------- 运行锁 ----------

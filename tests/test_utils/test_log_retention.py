@@ -29,7 +29,7 @@ def test_budget_prefers_oldest_sample_and_stops_at_limit(root, monkeypatch):
     daily = make(root / "2026-01-02.log")
     old = make(root / "kitchen/shift-01/001-initial.jpg", timestamp=200)
     recent = make(root / "kitchen/shift-01/002-success.jpg", timestamp=300)
-    error = make(root / "screenshots/error_1.png")
+    error = make(root / "screenshots/error_2026-01-02_12-11-00.png")
     other = make(root / "personal.log", size=500)
     retention.enforce_budget()
     assert not old.exists()
@@ -42,7 +42,7 @@ def test_budget_keeps_running_and_latest_failed_diagnostics(root, monkeypatch):
     for i, status in enumerate(("failed", "failed", "running"), start=1):
         rid = f"2026010{i}-120000-aaaa"
         output = make(root / "runs" / f"{rid}.log")
-        image = make(root / "screenshots" / f"error_{i}.png")
+        image = make(root / "screenshots" / f"error_2026-01-0{i}_12-00-00.png")
         record = output.with_suffix(".json")
         record.write_text(json.dumps(dict(run_id=rid, status=status, pid=os.getpid(),
                                           frames=[{"file": str(image)}])), encoding="utf-8")
@@ -57,6 +57,21 @@ def test_budget_keeps_running_and_latest_failed_diagnostics(root, monkeypatch):
     retention.enforce_budget()
     assert all(file.exists() for file in active)
     assert not any(file.exists() for file in [*expired, rotated])
+
+
+def test_budget_keeps_last_failed_round_and_ignores_unrelated_files(root, monkeypatch):
+    monkeypatch.setattr(retention, "LOG_BUDGET", 1)
+    loop = make(root / "runs/20260101-120000-aaaa.log")
+    image = make(root / "screenshots/error_2026-01-01_12-00-00.png")
+    private = make(root / "screenshots/error_personal.png")
+    orphan = make(root / "runs/20260102-120000-bbbb.log")
+    starting = make(root / "runs/20260103-120000-cccc.log", timestamp=datetime.now().timestamp())
+    loop.with_suffix(".json").write_text(json.dumps({
+        "status": "success", "last_failed_round": {"screenshot": str(image)},
+    }), encoding="utf-8")
+    retention.enforce_budget()
+    assert all(file.exists() for file in (loop, image, private, starting))
+    assert not orphan.exists()
 
 
 def test_budget_skips_readonly_and_locked_files(root, monkeypatch):
