@@ -677,8 +677,9 @@ def test_persistent_abnormal_cloud_lobby_fails_with_cloud_time_unreadable(cloud_
     assert [cmd for cmd, _ in run.session.requests].count("stop_app") == 1
 
 
-def test_exit_confirm_dialog_is_dismissed_by_continue_button():
-    rows = [adb_cloud._Text("是否确认退出游戏", 554, 334, 725, 359),
+@pytest.mark.parametrize("title", ["是否确认退出游戏", "是否确认退出游戏？", "确认退出游戏?"])
+def test_exit_confirm_dialog_is_dismissed_by_continue_button(title):
+    rows = [adb_cloud._Text(title, 554, 334, 725, 359),
             adb_cloud._Text("继续游戏", 453, 391, 542, 416),
             adb_cloud._Text("退出游戏", 647, 391, 736, 416)]
     stay = adb_cloud.exit_confirm_continue_point(rows)
@@ -694,7 +695,7 @@ def test_exit_confirm_dialog_requires_the_leave_button_beside_it():
     # 「取消」和标题离得太远，也不算同一个面板。
     rows = [adb_cloud._Text("确认退出游戏", 554, 100, 725, 125),
             adb_cloud._Text("取消", 453, 600, 542, 625),
-            adb_cloud._Text("确定", 647, 600, 736, 625)]
+            adb_cloud._Text("退出游戏", 647, 600, 736, 625)]
     assert adb_cloud.exit_confirm_continue_point(rows) is None
 
 
@@ -712,30 +713,26 @@ def test_exit_confirm_dialog_is_dismissed_during_cloud_startup(cloud_run):
     assert run.session.scene == "main"
 
 
-def test_exit_confirm_dismiss_does_not_swallow_unrecoverable_input_errors():
+def test_exit_confirm_dismiss_does_not_swallow_unrecoverable_input_errors(monkeypatch):
     """触摸被系统拒绝时要把 AdbError 传出去，不能当成「没看到弹窗」吞掉。"""
     rows = [adb_cloud._Text("是否确认退出游戏", 554, 334, 725, 359),
             adb_cloud._Text("继续游戏", 453, 391, 542, 416),
             adb_cloud._Text("退出游戏", 647, 391, 736, 416)]
+    config = SimpleNamespace(control_backend="adb", ui_profile="touch_720", adb_game_client="cloud")
     frame = Image.new("RGB", (1280, 720), (20, 20, 20))
-    inputs = Mock()
-    inputs.mouse_click = Mock(side_effect=AdbError("inject_denied", "系统拒绝触摸注入"))
-    original = adb_cloud._read_text
-    adb_cloud._read_text = lambda image: rows
-    try:
-        with pytest.raises(AdbError) as error:
-            adb_cloud.dismiss_exit_confirm(frame, inputs)
-        assert error.value.code == "inject_denied"
-    finally:
-        adb_cloud._read_text = original
+    auto = SimpleNamespace(
+        screenshot=frame,
+        mouse_click=Mock(side_effect=AdbError("inject_denied", "系统拒绝触摸注入")),
+    )
+    monkeypatch.setattr(adb_cloud, "_read_text", lambda image: rows)
+
+    with pytest.raises(AdbError) as error:
+        adb_cloud.dismiss_exit_confirm_on_screen(config, auto)
+    assert error.value.code == "inject_denied"
 
     # 取帧类的临时错误照旧降级成 False，不打断主流程。
-    inputs.mouse_click = Mock(side_effect=AdbError("frame_timeout", "取帧超时", frame_only=True))
-    adb_cloud._read_text = lambda image: rows
-    try:
-        assert adb_cloud.dismiss_exit_confirm(frame, inputs) is False
-    finally:
-        adb_cloud._read_text = original
+    auto.mouse_click = Mock(side_effect=AdbError("frame_timeout", "取帧超时", frame_only=True))
+    assert adb_cloud.dismiss_exit_confirm_on_screen(config, auto) is False
 
 def test_exit_confirm_ignores_ordinary_confirmation_dialog():
     # 同样位置是「取消 / 确定」的普通确认框，不能被当成退出框点掉。

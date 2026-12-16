@@ -128,7 +128,7 @@ def exit_confirm_continue_point(rows):
     或者两个按钮都跑到标题左边的也不算。
     """
     for title in rows:
-        if title.text not in _EXIT_CONFIRM_TITLES:
+        if title.text.strip("？?！!。") not in _EXIT_CONFIRM_TITLES:
             continue
         for stay in rows:
             if stay.text not in _EXIT_CONFIRM_STAY:
@@ -147,10 +147,21 @@ def exit_confirm_continue_point(rows):
     return None
 
 
-def _click_exit_confirm(row, inputs, logger=None):
+def _click_exit_confirm(row, auto_instance, logger=None):
     """点「继续游戏」。点按失败按已知临时错误降级成 False，不可恢复的输入错误照旧抛出。"""
+    click = getattr(auto_instance, "mouse_click", None)
+    if not callable(click):
+        return False
+    was_paused = pause_ctl.is_paused()
+    paused_before = pause_ctl.paused_seconds
+    pause_ctl.checkpoint()
+    if was_paused or pause_ctl.paused_seconds != paused_before:
+        return False
+    deadline = input_deadline.get()
+    if deadline is not None and time.monotonic() >= deadline:
+        return False
     try:
-        delivered = inputs.mouse_click(*row.point)
+        delivered = click(*row.point)
     except RunStopRequested:
         raise
     except AdbError as error:
@@ -169,23 +180,6 @@ def _click_exit_confirm(row, inputs, logger=None):
     return True
 
 
-def dismiss_exit_confirm(frame, inputs, *, logger=None):
-    """任何阶段兜底：画面里有退出确认弹窗就点「继续游戏」，避免任务卡在这个弹窗上。"""
-    if frame is None or inputs is None:
-        return False
-    try:
-        rows = _read_text(frame)
-    except RunStopRequested:
-        raise
-    except Exception as error:
-        log.debug(f"ADB 云 App 退出确认检测识别失败：{error}")
-        return False
-    point = exit_confirm_continue_point(rows)
-    if point is None:
-        return False
-    return _click_exit_confirm(point, inputs, logger=logger)
-
-
 def dismiss_exit_confirm_on_screen(config, auto_instance, *, logger=None, take_screenshot=False):
     """任务阶段兜底：拿当前整屏画面看一眼，有退出确认弹窗就点继续游戏。
 
@@ -197,13 +191,10 @@ def dismiss_exit_confirm_on_screen(config, auto_instance, *, logger=None, take_s
     rows = _cloud_screen_rows(config, auto_instance, take_screenshot=take_screenshot)
     if rows is None:
         return False
-    inputs = getattr(auto_instance, "input_handler", None)
-    if inputs is None or not callable(getattr(inputs, "mouse_click", None)):
-        return False
     point = exit_confirm_continue_point(rows)
     if point is None:
         return False
-    return _click_exit_confirm(point, inputs, logger=logger)
+    return _click_exit_confirm(point, auto_instance, logger=logger)
 
 
 def handle_unknown_cloud_screen(config, auto_instance, *, logger=None):
@@ -219,10 +210,7 @@ def handle_unknown_cloud_screen(config, auto_instance, *, logger=None):
         return False
     point = exit_confirm_continue_point(rows)
     if point is not None:
-        inputs = getattr(auto_instance, "input_handler", None)
-        if inputs is None or not callable(getattr(inputs, "mouse_click", None)):
-            return False
-        return _click_exit_confirm(point, inputs, logger=logger)
+        return _click_exit_confirm(point, auto_instance, logger=logger)
     if has_cloud_floating_ball_panel(rows):
         error = cloud_floating_ball_error()
         (logger or log).error(str(error))
@@ -306,13 +294,11 @@ def _is_abnormal_lobby_layout(rows, text):
 
 
 class CloudAppStartup:
-    def __init__(self, config, timeout, deadline, notify=None, rebuild_lobby=None, controller=None):
+    def __init__(self, config, timeout, deadline, notify=None, rebuild_lobby=None):
         self.config = config
         # notify(state, progress)：大厅、排队、进入游戏时通知控制器，安卓 App 首页据此显示进度。
         self.notify = notify
         self.rebuild_lobby = rebuild_lobby
-        # controller：偶尔要按返回键或查串流状态，触摸输入层没有这些接口。
-        self.controller = controller
         self.timeout = timeout
         self.deadline = deadline
         self.queue_deadline = None

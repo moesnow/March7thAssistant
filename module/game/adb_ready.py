@@ -962,7 +962,6 @@ def wait_for_game(
             deadline,
             notify=getattr(controller, "report_cloud_state", None),
             rebuild_lobby=getattr(controller, "cold_restart_cloud_lobby", None),
-            controller=controller,
         )
     templates = {name: _load_template(name) for name in _TEMPLATES}
     inputs = controller.get_input_handler()
