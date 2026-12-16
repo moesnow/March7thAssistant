@@ -300,7 +300,7 @@ def test_cleanup_only_removes_old_generated_files_and_scans_once(tmp_path, monke
     for name in (*old, *kept):
         file = directory / name
         file.touch()
-        age = 10 if name == "error_recent.png" else 30 if name == "error_boundary.png" else 31
+        age = 10 if name == "error_recent.png" else 14 if name == "error_boundary.png" else 15
         os.utime(file, (now - age * 86400, now - age * 86400))
     (directory / "error_folder.png").mkdir()
     scan = Mock(wraps=runs.os.scandir)
@@ -329,7 +329,7 @@ def test_cleanup_kitchen_only_removes_expired_generated_files(tmp_path, monkeypa
         file = root / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.touch()
-        age = 30 if name.endswith("failed.jpg") else 31
+        age = 7 if name.endswith("failed.jpg") else 8
         os.utime(file, (now - age * 86400, now - age * 86400))
 
     runs.cleanup_old_screenshots()
@@ -346,8 +346,7 @@ def test_kitchen_cleanup_skips_linked_shift(tmp_path, monkeypatch):
     sample = shift / "001-initial.jpg"
     sample.touch()
     monkeypatch.setattr(Path, "is_junction", lambda path: path == shift)
-    runs._cleanup_kitchen_samples(sample.stat().st_mtime + 1)
-    assert sample.is_file()
+    assert not list(runs.log_retention.kitchen_samples())
 
 
 def test_readonly_role_and_cleanup_errors_are_silent(monkeypatch):

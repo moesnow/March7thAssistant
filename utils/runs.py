@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from utils import paths
+from utils import paths, log_retention
 from utils.pause import CONTROL_FILE_ENV, STATE_FILE_SUFFIX, _atomic_write_json, _read_json, pause_ctl, reset_files
 
 # ---------- 退出码约定（--help、AGENTS.md 与 Agent Skill 同步说明）----------
@@ -62,7 +62,8 @@ _LOCK_RETRY_DELAY = 0.1
 
 RUN_SCHEMA = 1
 # 保留最近多少次运行的记录与输出
-KEEP_RUNS = 300
+KEEP_RUNS = 100
+LOG_CHECK_INTERVAL = 15 * 60
 AFTER_FINISH_CHOICES = ("None", "Exit", "Loop", "Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript")
 
 _RUN_ID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
@@ -181,16 +182,21 @@ def recent_runs(limit: int = 5) -> list:
 
 def cleanup_old_runs(keep: int = KEEP_RUNS):
     """以最近的记录作保留线，父子记录作为一组一起回收。"""
+    if paths.readonly_role() or log_retention.linked(Path(paths.logs_dir())) or log_retention.linked(Path(runs_dir())):
+        return
     ids = list_run_ids()
     if len(ids) <= keep:
         return
     retained = set(ids[-keep:]) if keep else set()
     groups = {}
+    last_failure = None
     for run_id in ids:
         record = load_run(run_id) or {}
         parent = record.get("parent_run_id")
         group = parent if is_valid_run_id(parent) else run_id
         groups.setdefault(group, set()).add(run_id)
+        if record.get("status") == STATUS_FAILED:
+            last_failure = run_id
         if record and effective_status(record) == STATUS_RUNNING:
             retained.add(run_id)
         rotation = record.get("rotation") or {}
@@ -199,6 +205,8 @@ def cleanup_old_runs(keep: int = KEEP_RUNS):
                 child = row.get("run_id") if isinstance(row, dict) else None
                 if is_valid_run_id(child):
                     groups[group].add(child)
+    if last_failure and keep:
+        retained.add(last_failure)
     for group, members in groups.items():
         if members & retained or group in retained:
             retained.update(members)
@@ -216,57 +224,29 @@ def cleanup_old_runs(keep: int = KEEP_RUNS):
 _screenshots_cleaned = False
 
 
-def _cleanup_kitchen_samples(cutoff: float):
-    """只回收默认目录中已知的厨房日志和截图，不扫描用户指定的采样目录。"""
-    root = Path(paths.logs_dir()) / "kitchen"
-    if not root.is_dir() or root.is_symlink() or root.is_junction():
-        return
-
-    def prune(directory: Path, pattern: str):
-        try:
-            for file in directory.iterdir():
-                if not re.fullmatch(pattern, file.name):
-                    continue
-                try:
-                    if file.is_file() and not file.is_symlink() and file.stat().st_mtime < cutoff:
-                        file.unlink()
-                except OSError:
-                    continue
-        except OSError:
-            return
-
-    prune(root, r"flow\.log|(?:recipe-guide-\d+|recipe-tofu-(?:\d+|served)|shop-\d+-(?:prices|unconfirmed)"
-                r"|stalled-page|unknown-page|interrupted-restart)\.jpg")
-    for directory in root.iterdir():
-        if not directory.is_dir() or directory.is_symlink() or directory.is_junction():
-            continue
-        if re.fullmatch(r"shift-\d{2,}", directory.name):
-            prune(directory, r"progress\.log|opening-exit-prompt\.jpg|\d{3,}-(?:initial|success|failed|"
-                             r"unconfirmed-result|exit-prompt|ice-cream-batch|unrecognized-combination|"
-                             r"(?:served|stored|prepared|parfait|retry|stocked|stock|discard|discarded|"
-                             r"skip|service|recovered)-.+)\.jpg")
-        elif re.fullmatch(r"story-\d{2,}", directory.name):
-            prune(directory, r"story\.log|(?:after-story|stalled-story|unknown-after-story)\.jpg")
-        elif directory.name in ("entry", "theme-entry"):
-            prune(directory, r"entry\.log|(?:entry-(?:\d+|stalled|timeout|unrecognized)|prince-marker-(?:behind|missing)"
-                             r"|prince-approach-stalled|theme-walk-stalled|unverified-unlock|event-list-not-found)\.jpg")
-
-
 def cleanup_old_screenshots():
-    """每进程清理一次，只删除小助手生成且超过 30 天的诊断图。"""
+    """每进程清理一次，只删除小助手生成且超过 14 天的诊断图和超过 7 天的厨房采样。"""
     global _screenshots_cleaned
-    if _screenshots_cleaned or paths.readonly_role():
+    if _screenshots_cleaned or paths.readonly_role() or log_retention.linked(Path(paths.logs_dir())):
         return
     _screenshots_cleaned = True
-    cutoff = time.time() - 30 * 24 * 60 * 60
+    now = time.time()
+    cutoff = now - 14 * 86400
     try:
-        _cleanup_kitchen_samples(cutoff)
+        for file in log_retention.kitchen_samples():
+            try:
+                if file.stat().st_mtime < now - 7 * 86400:
+                    file.unlink()
+            except OSError:
+                continue
     except OSError:
         pass
     try:
+        if log_retention.linked(Path(paths.error_screenshots_dir())):
+            return
         with os.scandir(paths.error_screenshots_dir()) as entries:
             for entry in entries:
-                if not re.fullmatch(r"(?:error_.*|adb-check-.*|unknowable_.*)\.png", entry.name):
+                if not re.fullmatch(log_retention.SCREENSHOT_NAME, entry.name):
                     continue
                 try:
                     if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
@@ -641,6 +621,7 @@ class RunSession:
         self.run_id = record["run_id"]
         self._pending = {}
         self._finished = False
+        self._next_log_cleanup = time.monotonic() + LOG_CHECK_INTERVAL
         self._record_write_failed = False
         self.lock_held = False
         self.account_prepared = False
@@ -659,6 +640,7 @@ class RunSession:
             os.makedirs(runs_dir(), exist_ok=True)
             cleanup_old_runs()
             cleanup_old_screenshots()
+            log_retention.enforce_budget()
         except Exception:
             pass
         log_path = run_file(run_id, ".log")
@@ -742,6 +724,9 @@ class RunSession:
         if not self._finished:
             self.record.update(fields)
             self._save()
+            if time.monotonic() >= self._next_log_cleanup:
+                self._next_log_cleanup = time.monotonic() + LOG_CHECK_INTERVAL
+                log_retention.enforce_budget()
 
     def note(self, **fields):
         """登记收尾时要写入的字段（status / error / reason / screenshot / steps_finished）。"""
@@ -834,6 +819,7 @@ class RunSession:
         })
         self._save()
         self.release_lock()
+        log_retention.enforce_budget()
         if self.print_json:
             try:
                 print(json.dumps(self.record, ensure_ascii=True), flush=True)
