@@ -22,6 +22,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import NamedTuple, Optional
 
 from utils import paths
@@ -215,6 +216,42 @@ def cleanup_old_runs(keep: int = KEEP_RUNS):
 _screenshots_cleaned = False
 
 
+def _cleanup_kitchen_samples(cutoff: float):
+    """只回收默认目录中已知的厨房日志和截图，不扫描用户指定的采样目录。"""
+    root = Path(paths.logs_dir()) / "kitchen"
+    if not root.is_dir() or root.is_symlink() or root.is_junction():
+        return
+
+    def prune(directory: Path, pattern: str):
+        try:
+            for file in directory.iterdir():
+                if not re.fullmatch(pattern, file.name):
+                    continue
+                try:
+                    if file.is_file() and not file.is_symlink() and file.stat().st_mtime < cutoff:
+                        file.unlink()
+                except OSError:
+                    continue
+        except OSError:
+            return
+
+    prune(root, r"flow\.log|(?:recipe-guide-\d+|recipe-tofu-(?:\d+|served)|shop-\d+-(?:prices|unconfirmed)"
+                r"|stalled-page|unknown-page|interrupted-restart)\.jpg")
+    for directory in root.iterdir():
+        if not directory.is_dir() or directory.is_symlink() or directory.is_junction():
+            continue
+        if re.fullmatch(r"shift-\d{2,}", directory.name):
+            prune(directory, r"progress\.log|opening-exit-prompt\.jpg|\d{3,}-(?:initial|success|failed|"
+                             r"unconfirmed-result|exit-prompt|ice-cream-batch|unrecognized-combination|"
+                             r"(?:served|stored|prepared|parfait|retry|stocked|stock|discard|discarded|"
+                             r"skip|service|recovered)-.+)\.jpg")
+        elif re.fullmatch(r"story-\d{2,}", directory.name):
+            prune(directory, r"story\.log|(?:after-story|stalled-story|unknown-after-story)\.jpg")
+        elif directory.name in ("entry", "theme-entry"):
+            prune(directory, r"entry\.log|(?:entry-(?:\d+|stalled|timeout|unrecognized)|prince-marker-(?:behind|missing)"
+                             r"|prince-approach-stalled|theme-walk-stalled|unverified-unlock|event-list-not-found)\.jpg")
+
+
 def cleanup_old_screenshots():
     """每进程清理一次，只删除小助手生成且超过 30 天的诊断图。"""
     global _screenshots_cleaned
@@ -222,6 +259,10 @@ def cleanup_old_screenshots():
         return
     _screenshots_cleaned = True
     cutoff = time.time() - 30 * 24 * 60 * 60
+    try:
+        _cleanup_kitchen_samples(cutoff)
+    except OSError:
+        pass
     try:
         with os.scandir(paths.error_screenshots_dir()) as entries:
             for entry in entries:

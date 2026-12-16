@@ -313,6 +313,43 @@ def test_cleanup_only_removes_old_generated_files_and_scans_once(tmp_path, monke
     assert (directory / "error_folder.png").is_dir()
 
 
+def test_cleanup_kitchen_only_removes_expired_generated_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(runs, "_screenshots_cleaned", False)
+    monkeypatch.setattr(paths, "readonly_role", lambda: False)
+    root = Path(paths.logs_dir()) / "kitchen"
+    now = 1_800_000_000
+    monkeypatch.setattr(runs.time, "time", lambda: now)
+    expired = ("flow.log", "recipe-guide-1.jpg", "shop-01-prices.jpg", "entry/entry-01.jpg",
+               "story-02/after-story.jpg", "shift-14/003-parfait-1.38s.jpg",
+               "shift-14/004-stored-标准芭菲.jpg", "shift-14/progress.log")
+    kept = ("private.jpg", "shift-14/004-private.jpg", "shift-14/notes.log",
+            "other/001-initial.jpg", "shift-14/backup/001-initial.jpg")
+    for name in (*expired, *kept, "shift-14/005-failed.jpg"):
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+        age = 30 if name.endswith("failed.jpg") else 31
+        os.utime(file, (now - age * 86400, now - age * 86400))
+
+    runs.cleanup_old_screenshots()
+
+    assert not any((root / name).exists() for name in expired)
+    assert all((root / name).is_file() for name in kept)
+    assert (root / "shift-14/005-failed.jpg").is_file()
+
+
+def test_kitchen_cleanup_skips_linked_shift(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "logs_dir", lambda: str(tmp_path))
+    shift = tmp_path / "kitchen" / "shift-01"
+    shift.mkdir(parents=True)
+    sample = shift / "001-initial.jpg"
+    sample.touch()
+    monkeypatch.setattr(Path, "is_junction", lambda path: path == shift)
+    runs._cleanup_kitchen_samples(sample.stat().st_mtime + 1)
+    assert sample.is_file()
+
+
 def test_readonly_role_and_cleanup_errors_are_silent(monkeypatch):
     monkeypatch.setattr(runs, "_screenshots_cleaned", False)
     monkeypatch.setattr(paths, "readonly_role", lambda: True)
