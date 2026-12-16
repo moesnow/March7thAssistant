@@ -14376,3 +14376,23 @@ msgstr "帳號設定同步失敗"
 #: app/content/account_model.py:372
 msgid "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
 msgstr "讀取最新帳號設定失敗，已暫停帳號相關編輯與任務啟動，請稍後重試"
+
+#: app/content/run_controller.py:870
+msgid "定时检查未找到成功记录，启动「{name}」"
+msgstr "定時檢查未找到成功紀錄，啟動「{name}」"
+
+#: app/content/run_controller.py:874
+msgid "检查补跑计划失败：{error}"
+msgstr "檢查補跑計畫失敗：{error}"
+
+#: app/content/run_models.py:299
+msgid "每 {hours} 小时检查一次"
+msgstr "每 {hours} 小時檢查一次"
+
+#: app/schedule_dialog.py:294
+msgid "未完成时定期补跑"
+msgstr "未完成時定期補跑"
+
+#: app/schedule_dialog.py:510
+msgid "定期补跑从启动时间开始检查。错过时会在打开小助手后检查，当前游戏日已成功的同一任务会跳过。"
+msgstr "定期補跑從啟動時間開始檢查。錯過時會在開啟小幫手後檢查，略過本遊戲日已成功的相同任務。"

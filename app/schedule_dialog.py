@@ -18,7 +18,7 @@ import json
 from module.config import cfg
 from module.localization import tr
 from app.pages.common import is_evernight, style_primary
-from app.common.schedule import (parse_schedule_time, task_timeout_seconds, task_trigger_mode,
+from app.common.schedule import (parse_schedule_time, task_timeout_seconds, task_trigger_mode, poll_hours, supports_polling,
                                  task_weekdays, schedule_weekday_labels, format_task_weekdays)
 
 
@@ -288,6 +288,25 @@ class AddEditScheduleDialog(MessageBox):
         self.weekday_row.setToolTip(tr('按电脑本地日期判断执行星期'))
         form.addWidget(self.weekday_row)
 
+        self.poll_row = QWidget(self)
+        poll_layout = QHBoxLayout(self.poll_row)
+        poll_layout.setContentsMargins(0, 0, 0, 0)
+        self.poll_check = CheckBox(tr("未完成时定期补跑"), self.poll_row)
+        self.poll_spin = AsciiSpinBox(self.poll_row)
+        self.poll_spin.setRange(1, 23)
+        self.poll_spin.setValue(poll_hours(self.task) or 1)
+        self.poll_check.setChecked(bool(poll_hours(self.task)))
+        self.poll_spin.setEnabled(self.poll_check.isChecked())
+        self.poll_check.toggled.connect(self.poll_spin.setEnabled)
+        prefix, _, suffix = tr("每 {hours} 小时检查一次").partition("{hours}")
+        self.poll_spin.setPrefix(prefix)
+        self.poll_spin.setSuffix(suffix)
+        poll_layout.addWidget(self.poll_check)
+        poll_layout.addWidget(self.poll_spin)
+        poll_layout.addStretch()
+        form.addWidget(self.poll_row)
+        self.args_combo.currentIndexChanged.connect(self._on_trigger_mode_changed)
+
         # 程序路径行
         row = QHBoxLayout()
         label = BodyLabel(tr("程序路径："))
@@ -474,6 +493,9 @@ class AddEditScheduleDialog(MessageBox):
         self.time_label.setVisible(is_time_mode)
         self.time_picker.setVisible(is_time_mode)
         self.weekday_row.setVisible(is_time_mode)
+        idx = self.args_combo.currentIndex()
+        self.poll_row.setVisible(is_time_mode and 0 <= idx < len(self._task_keys)
+                                 and supports_polling(self._current_program_type(), self._task_keys[idx]))
 
     def _show_trigger_mode_help(self):
         content = tr(
@@ -481,6 +503,7 @@ class AddEditScheduleDialog(MessageBox):
             '链式启动：不会单独按时间触发，需要放在前一个任务后面；当前一个任务正常结束后，会按列表顺序立即启动，不单独判断星期。\n'
             '立即运行：不受星期限制，从当前任务开始，后面连续的链式任务也会跟随执行。'
         )
+        content += '\n' + tr("定期补跑从启动时间开始检查。错过时会在打开小助手后检查，当前游戏日已成功的同一任务会跳过。")
         box = MessageBox(tr('启动方式说明'), content, self)
         box.cancelButton.hide()
         box.yesButton.setText(tr('确认'))
@@ -489,6 +512,7 @@ class AddEditScheduleDialog(MessageBox):
     def _on_program_type_changed(self, text):
         """根据程序类型调整界面：本体 -> 显示任务下拉；外部程序 -> 显示路径与参数输入，并修改标签文本"""
         program_type = self._current_program_type()
+        self._on_trigger_mode_changed()
         self.account_row.setVisible(self._show_accounts and program_type == 'self')
         if program_type == 'self':
             self.program_path_edit.setVisible(False)
@@ -709,6 +733,12 @@ class AddEditScheduleDialog(MessageBox):
         else:
             task['program'] = self.program_path_edit.text().strip() or ''
             task['args'] = self.args_edit.text().strip()
+
+        if self.poll_check.isChecked() and not self.poll_row.isHidden():
+            task['poll_hours'] = self.poll_spin.value()
+        else:
+            task.pop('poll_hours', None)
+            task.pop('poll_from', None)
 
         if program_type == "self" and self._show_accounts:
             task["account"] = self.account_combo.currentData()

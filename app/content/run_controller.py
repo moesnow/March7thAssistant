@@ -21,7 +21,7 @@ from PySide6.QtCore import QObject, Qt, QProcess, QProcessEnvironment, Signal, Q
 from app.common.notice import NoticeEvent, NoticeLevel
 from app.common.schedule import (task_trigger_mode, scheduled_task_slot, scheduled_task_payload, find_scheduled_task,
                                  scheduled_task_chain, split_task_arguments, milliseconds_to_next_minute,
-                                 task_launch_block_reason)
+                                 task_launch_block_reason, poll_hours, poll_window, poll_already_ran)
 from app.run.overlay import GameLogOverlay
 from module.config import cfg
 from module.game import get_game_controller
@@ -685,6 +685,15 @@ class RunController(QObject):
 
     def _saveScheduledTasks(self, tasks, values=None):
         """保存定时任务列表到配置文件"""
+        polling = [t for t in tasks if isinstance(t, dict) and poll_hours(t)]
+        if polling:
+            previous = {t.get('id'): t for t in cfg.get_value('scheduled_tasks', []) or [] if isinstance(t, dict)}
+            for task in polling:
+                old = previous.get(task.get('id'), {})
+                # 新增、改期或重新启用时，不追溯用户设置前的计划。
+                fields = ('enabled', 'time', 'weekdays', 'args', 'account')
+                if not poll_hours(old) or any(old.get(k) != task.get(k) for k in fields):
+                    task['poll_from'] = QDateTime.currentDateTime().toSecsSinceEpoch()
         valid_ids = {t['id'] for t in tasks if isinstance(t, dict) and isinstance(t.get('id'), str)}
         if values:
             cfg.set_values({**values, 'scheduled_tasks': tasks})
@@ -775,7 +784,7 @@ class RunController(QObject):
 
         taken = None  # 这一分钟已经启动或排队的计划
         for task in tasks:
-            if not task.get('enabled', True) or task_trigger_mode(task) != 'time':
+            if not task.get('enabled', True) or task_trigger_mode(task) != 'time' or poll_hours(task):
                 continue
             slot = scheduled_task_slot(task, now)
             if slot is None:
@@ -830,6 +839,41 @@ class RunController(QObject):
                 taken = task
             except Exception as error:
                 self.appendLog(f"启动任务失败: {error}\n")
+
+        self._checkPollSchedules(tasks, now.toPython(), taken is not None)
+
+    def _checkPollSchedules(self, tasks, now, busy):
+        """普通定时任务优先。补跑不使用「停止当前任务」策略。"""
+        for task in tasks:
+            if not poll_hours(task):
+                continue
+            try:
+                window = poll_window(task, now)
+                if not window:
+                    continue
+                due, slot = window
+                stamp = int(slot.timestamp())
+                key = task['id']
+                if self._last_triggered_ts.get(key) == stamp:
+                    continue
+                self._last_triggered_ts[key] = stamp
+                if busy or self.isTaskRunning() or self._pending_start_task_after_stop:
+                    continue
+                payload = self._buildScheduledTaskPayload(task)
+                account = self._account_for(payload)
+                if account == 'all':
+                    uids = [a.uid for a in self.parent().accountModel.accounts() if a.rotate]
+                    hour = cfg.shared_value('refresh_hour', 4)
+                else:
+                    uids = ()
+                    hour = cfg.account_value(account, 'refresh_hour') if account else cfg.get_value('refresh_hour', 4)
+                if poll_already_ran(payload['args'] or 'main', account, due, slot, now, hour, uids):
+                    continue
+                self.appendLog(tr("定时检查未找到成功记录，启动「{name}」").format(name=task.get('name')) + "\n")
+                if self.runScheduledTask(task, tasks=tasks):
+                    busy = True
+            except Exception as error:
+                self.appendLog(tr("检查补跑计划失败：{error}").format(error=error) + "\n")
 
     def _clearTaskTimeout(self):
         timer = getattr(self, '_timeout_timer', None)

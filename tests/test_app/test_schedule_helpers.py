@@ -1,12 +1,32 @@
 import shlex
 import subprocess
 import sys
+from datetime import datetime
 
 import pytest
 from PySide6.QtCore import QDateTime
 
 from app.common.schedule import (milliseconds_to_next_minute, scheduled_task_slot, split_task_arguments,
-                                 task_weekdays, next_scheduled_datetime)
+                                 task_weekdays, next_scheduled_datetime, poll_already_ran)
+
+
+def test_poll_matches_account_scope_and_excludes_partial_retries(monkeypatch):
+    from utils import runs
+
+    record = dict(task='main', status='success', started_at='2026-10-17T08:00:00', ended_at='2026-10-17T08:15:00',
+                  account={'uid': 'A'})
+    monkeypatch.setattr(runs, 'list_run_ids', lambda: ['20261017-080000-abcd'])
+    monkeypatch.setattr(runs, 'load_run', lambda _: record)
+    due = datetime(2026, 10, 17, 22)
+
+    def completed(uid, members=()):
+        return poll_already_ran('main', uid, due, due, due, 4, members)
+
+    assert completed('A') and not completed('B') and not completed('all', ['A', 'B'])
+    record.update(retry_step='reward')
+    assert not completed('A')
+    record.update(retry_step=None, account=None, rotation={'accounts': [{'uid': 'A'}, {'uid': 'B'}]})
+    assert completed('all', ['B', 'A']) and not completed('all', ['A', 'C']) and not completed(None)
 
 
 @pytest.mark.parametrize(('task', 'expected'), [
