@@ -133,6 +133,7 @@ SETTING_KEYS = frozenset({
     "daily_memory_one_enable", "daily_memory_one_team",
     # 客户端与云游戏
     "adb_game_client", "cloud_game_use_paid_time", "cloud_game_max_queue_time", "cloud_game_use_mobile_data",
+    "cloud_game_compatible_mode",
     # 活动与每月资产（网页版 PC）
     "activity_enable", "activity_dailycheckin_enable", "activity_gardenofplenty_enable",
     "activity_gardenofplenty_instance_type", "activity_realmofthestrange_enable", "activity_planarfissure_enable",

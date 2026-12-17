@@ -93,6 +93,7 @@ internal fun SettingsScreen(
     var telemetryInfo by rememberSaveable { mutableStateOf(false) }
     var queuePicker by rememberSaveable { mutableStateOf(false) }
     var paidConfirm by rememberSaveable { mutableStateOf(false) }
+    var compatOffConfirm by rememberSaveable { mutableStateOf(false) }
     val config = state.config
     val web = config.runMode == RunMode.WEBVIEW_CLOUD
     Column(
@@ -148,6 +149,15 @@ internal fun SettingsScreen(
                 WebViewRow(state, actions)
                 RowDivider()
                 WebAccountRow(state, device.webLoginRemembered, navigator)
+                RowDivider()
+                SwitchRow(
+                    tr(R.string.web_compatible_mode),
+                    config.cloudCompatibleMode,
+                    { on -> if (on) actions.updateConfig(config.copy(cloudCompatibleMode = true)) else compatOffConfirm = true },
+                    icon = M7Icons.Display,
+                    summary = tr(R.string.web_compatible_mode_summary),
+                    enabled = !state.busy,
+                )
             }
         } else {
             SectionLabel(tr(R.string.settings_run))
@@ -312,6 +322,16 @@ internal fun SettingsScreen(
                 paidConfirm = false
             },
             onDismiss = { paidConfirm = false },
+        )
+    }
+    if (compatOffConfirm) {
+        ConfirmDialog(
+            tr(R.string.web_compatible_mode_off_title), tr(R.string.web_compatible_mode_off_body),
+            onConfirm = {
+                actions.updateConfig(config.copy(cloudCompatibleMode = false))
+                compatOffConfirm = false
+            },
+            onDismiss = { compatOffConfirm = false },
         )
     }
     if (telemetryInfo) {

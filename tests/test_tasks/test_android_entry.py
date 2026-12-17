@@ -45,7 +45,7 @@ WINDOWS_TARGETS = {
 # 兑换码沿用 Windows 的 main.py redemption 子任务。
 WINDOWS_REDEEM = "tasks.daily.redemption.Redemption.start"
 APP_TASKS = {"ROUTINE": "routine", "DAILY": "daily", "POWER": "power", "REDEEM": "redemption"}
-# 界面契约里设置对照表的 107 个键（ADB 与网页版共用同一份校验集合）。
+# 界面契约里设置对照表的 108 个键（ADB 与网页版共用同一份校验集合）。
 SETTING_KEYS = {
     "power_enable", "power_plan", "power_plan_keep", "power_plan_continue", "instance_type", "instance_names",
     "use_reserved_trailblaze_power", "use_fuel", "prefer_fuel_tickets", "build_target_enable", "build_target_scheme",
@@ -60,6 +60,7 @@ SETTING_KEYS = {
     "redemption_code", "already_used_codes", "daily_enable", "daily_material_enable",
     "daily_memory_one_enable", "daily_memory_one_team",
     "adb_game_client", "cloud_game_use_paid_time", "cloud_game_max_queue_time", "cloud_game_use_mobile_data",
+    "cloud_game_compatible_mode",
     "activity_enable", "activity_dailycheckin_enable", "activity_gardenofplenty_enable",
     "activity_gardenofplenty_instance_type", "activity_realmofthestrange_enable", "activity_planarfissure_enable",
     "asset_manager_enable", "asset_self_molding_resin_enable",
@@ -140,7 +141,7 @@ def test_single_steps_use_the_routine_step_names(entry):
 
 def test_setting_keys_match_the_contract_and_exist_in_the_template(entry):
     assert entry.SETTING_KEYS == SETTING_KEYS
-    assert len(SETTING_KEYS) == 107
+    assert len(SETTING_KEYS) == 108
     template = YAML(typ="safe").load((ROOT / "assets" / "config" / "config.example.yaml").read_text(encoding="utf-8"))
     assert SETTING_KEYS <= template.keys()
     assert entry.FIXED_SETTINGS.keys() <= template.keys()

@@ -101,6 +101,7 @@ def make_probe(
     wait_text=None,
     insufficient_time=False,
     paid_confirm=False,
+    compatible_mode_prompt=False,
     disconnected=None,
     browser_unsupported=False,
     has_guide_close=False,
@@ -127,6 +128,7 @@ def make_probe(
         "dialogs": {
             "insufficientTime": insufficient_time,
             "paidTimeConfirm": paid_confirm,
+            "compatibleModePrompt": compatible_mode_prompt,
             "disconnected": disconnected,
             "browserUnsupported": browser_unsupported,
             "hasGuideClose": has_guide_close,
@@ -377,6 +379,8 @@ def test_cloud_errors_shared_identity_and_webcloud_error_fields():
         "webview_frame_failed",
         "webview_input_unresponsive",
         "webview_disconnected",
+        "webview_compatible_mode_required",
+        "webview_render_failed",
         "webview_render_gone",
         "webview_bridge_mismatch",
         "cloud_time_exhausted",
@@ -1461,3 +1465,79 @@ def test_relative_move_transient_unlocked_does_not_trip_unresponsive(fast_contro
         for _ in range(5):
             assert inp.mouse_move_relative(200, 0) is False
         assert inp._consecutive_dispatch_failures == 0
+
+
+def test_compatible_mode_prompt_requires_enabling_when_disabled(fast_controller):
+    """用户关闭兼容模式且运行中弹出兼容模式提示时，应立即报 webview_compatible_mode_required 且不白费重连。"""
+    host = FakeWebCloudHost()
+    host.probe_responses = [
+        make_probe(
+            entry_state="game_running",
+            logged_in=True,
+            connected=True,
+            compatible_mode_prompt=True,
+            disconnected="compatible_mode_prompt",
+        ),
+    ]
+    ctl, _, _, _ = fast_controller(cfg_overrides={"cloud_game_compatible_mode": False}, host=host)
+    ctl._page_ready = True
+    ctl._started = True
+    ctl._last_interruption_check_time = 0.0
+
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl.check_cloud_game_interruptions(force=True)
+    assert exc_info.value.code == "webview_compatible_mode_required"
+    assert ctl._reconnect_attempts == 0
+
+
+def test_render_failed_when_compatible_mode_enabled_retries_once_then_reports_render_failed(fast_controller):
+    """已开启兼容模式仍发生渲染失败时，先尝试重连一次，再次失败应归因 webview_render_failed 而非网络断线。"""
+    host = FakeWebCloudHost()
+    host.probe_responses = [
+        # 第一次检测触发 render_failed -> 触发 1/1 重连
+        make_probe(entry_state="game_running", logged_in=True, connected=True, disconnected="render_failed"),
+        # 重连进入 startup_entry：先探到旧断线弹窗 -> 重载官方页 -> 大厅 -> 进游戏
+        make_probe(entry_state="game_running", logged_in=True, connected=True, disconnected="render_failed"),
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30),
+        make_probe(entry_state="game_running", logged_in=True, frame_ready=True, connected=True, started=True),
+        # 重连后再次触发 render_failed -> 已无重连额度，直接报 webview_render_failed
+        make_probe(entry_state="game_running", logged_in=True, connected=True, disconnected="render_failed"),
+    ]
+    ctl, _, _, _ = fast_controller(cfg_overrides={"cloud_game_compatible_mode": True}, host=host)
+    ctl._page_ready = True
+    ctl._started = True
+    ctl._last_interruption_check_time = 0.0
+
+    ctl.check_cloud_game_interruptions(force=True)
+    assert ctl._reconnect_attempts == 1
+    assert any("compatibleMode:true" in js for js in host.eval_scripts)
+
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl.check_cloud_game_interruptions(force=True)
+    assert exc_info.value.code == "webview_render_failed"
+
+
+def test_stream_settings_reload_once_when_store_unavailable_and_storage_changed(fast_controller):
+    """大厅尚未挂载 settings Pinia store 但 localStorage 发生变更时，重载一次官方页确保配置生效。"""
+    host = FakeWebCloudHost()
+    host.probe_responses = [
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30),
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30),
+        make_probe(entry_state="game_running", logged_in=True, frame_ready=True, connected=True, started=True),
+    ]
+    apply_calls = 0
+
+    def custom_eval(script):
+        nonlocal apply_calls
+        if "applyStreamSettings" in script:
+            apply_calls += 1
+            if apply_calls == 1:
+                return {"ok": True, "value": {"ok": True, "appliedViaStore": False, "storageChanged": True, "compatibleMode": True}}
+            return {"ok": True, "value": {"ok": True, "appliedViaStore": True, "storageChanged": False, "compatibleMode": True}}
+        return {"ok": True, "value": True}
+
+    host.eval_handler = custom_eval
+    ctl, _, _, _ = fast_controller(cfg_overrides={"cloud_game_compatible_mode": True}, host=host)
+    assert ctl.enter_cloud_game() is True
+    assert apply_calls == 2
+    assert host.viewport_modes == ["game_1080"]

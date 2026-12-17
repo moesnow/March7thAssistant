@@ -176,6 +176,8 @@ data class TaskConfig(
     val cloudQueueMinutes: Int = DEFAULT_QUEUE_MINUTES,
     /** 云·星穹铁道提示正在用移动数据时继续玩；关闭时停止本轮。 */
     val cloudMobileData: Boolean = false,
+    /** 网页版默认开启兼容模式（强制 H264 解码），规避部分设备 HEVC 渲染失败。 */
+    val cloudCompatibleMode: Boolean = true,
     val powerEnable: Boolean = true,
     val powerPlan: List<PlanItem> = emptyList(),
     val planKeep: Boolean = false,
@@ -549,6 +551,7 @@ fun TaskConfig.toSettings(catalog: Catalog): Map<String, Any> = linkedMapOf(
     "cloud_game_use_paid_time" to cloudPaidTime,
     "cloud_game_max_queue_time" to cloudQueueMinutes,
     "cloud_game_use_mobile_data" to cloudMobileData,
+    "cloud_game_compatible_mode" to cloudCompatibleMode,
     "activity_enable" to activityEnable,
     "activity_dailycheckin_enable" to activityDailyCheckin,
     "activity_gardenofplenty_enable" to activityGardenOfPlenty,
@@ -621,6 +624,7 @@ fun TaskConfig.encode(): String = Json.encode(
         "cloudPaidTime" to cloudPaidTime,
         "cloudQueueMinutes" to cloudQueueMinutes,
         "cloudMobileData" to cloudMobileData,
+        "cloudCompatibleMode" to cloudCompatibleMode,
         "powerEnable" to powerEnable,
         "powerPlan" to powerPlan.map { listOf(it.type.name, it.name, it.count) },
         "planKeep" to planKeep,
@@ -821,6 +825,7 @@ fun decodeTaskConfig(text: String?): TaskConfig {
         cloudPaidTime = flag("cloudPaidTime", default.cloudPaidTime),
         cloudQueueMinutes = number("cloudQueueMinutes", 1..TaskConfig.MAX_QUEUE_MINUTES, default.cloudQueueMinutes),
         cloudMobileData = flag("cloudMobileData", default.cloudMobileData),
+        cloudCompatibleMode = flag("cloudCompatibleMode", default.cloudCompatibleMode),
         powerEnable = flag("powerEnable", default.powerEnable),
         powerPlan = plan,
         planKeep = flag("planKeep", default.planKeep),

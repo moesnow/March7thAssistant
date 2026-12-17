@@ -1649,6 +1649,7 @@ def test_dismiss_overlays_handles_setting_guide_steps_and_user_agreement():
 
 
 def test_probe_detects_render_failed_compatible_mode_dialog_and_pinia_flag():
+    # 1. 未开启兼容模式时弹出的兼容模式引导弹窗 -> compatible_mode_prompt + compatibleModePrompt=True，且不受 dismissOverlays 误点
     dlg_out = _run_node_scenario(
         config={
             "elements": [
@@ -1668,20 +1669,162 @@ def test_probe_detects_render_failed_compatible_mode_dialog_and_pinia_flag():
         ],
     )
     probe, dismissed = dlg_out["results"]
-    assert probe["dialogs"]["disconnected"] == "render_failed"
+    assert probe["dialogs"]["disconnected"] == "compatible_mode_prompt"
+    assert probe["dialogs"]["compatibleModePrompt"] is True
     assert dismissed["dismissed"] == 0
     assert dlg_out["state"]["clicks"] == []
+
+    # 2. 已开启兼容模式后仍触发的「换浏览器/下载客户端」加载失败弹窗 -> render_failed，compatibleModePrompt=False
+    dl_out = _run_node_scenario(
+        config={
+            "elements": [
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog clg-dialog",
+                    "text": "提示 加载失败，开拓者可以尝试切换其他浏览器或下载《云•星穹铁道》移动端体验游戏 退出游戏",
+                    "children": [
+                        {"tagName": "BUTTON", "id": "exit-game", "className": "van-dialog__cancel", "text": "退出游戏"},
+                    ],
+                }
+            ]
+        },
+        steps=[
+            {"op": "call", "method": "probe"},
+            {"op": "call", "method": "dismissOverlays"},
+        ],
+    )
+    dl_probe, dl_dismissed = dl_out["results"]
+    assert dl_probe["dialogs"]["disconnected"] == "render_failed"
+    assert dl_probe["dialogs"]["compatibleModePrompt"] is False
+    assert dl_dismissed["dismissed"] == 0
+
+    # 3. client.isRenderFailHandled=true 时结合 settings/compatibleModeSwitch.current 区分
+    flag_compat_off = _run_node_scenario(
+        config={
+            "elements": [{"tagName": "DIV", "className": "game-player"}],
+            "piniaStores": {
+                "client": {"isConnect": True, "isStart": True, "isRenderFailHandled": True},
+                "settings/compatibleModeSwitch": {"current": False},
+            },
+        },
+        steps=[{"op": "call", "method": "probe"}],
+    )
+    assert flag_compat_off["results"][0]["dialogs"]["disconnected"] == "compatible_mode_prompt"
+    assert flag_compat_off["results"][0]["dialogs"]["compatibleModePrompt"] is True
 
     flag_out = _run_node_scenario(
         config={
             "elements": [{"tagName": "DIV", "className": "game-player"}],
             "piniaStores": {
                 "client": {"isConnect": True, "isStart": True, "isRenderFailHandled": True},
+                "settings/compatibleModeSwitch": {"current": True},
             },
         },
         steps=[{"op": "call", "method": "probe"}],
     )
     assert flag_out["results"][0]["dialogs"]["disconnected"] == "render_failed"
+    assert flag_out["results"][0]["dialogs"]["compatibleModePrompt"] is False
+
+
+def test_apply_stream_settings_updates_pinia_store_and_local_storage():
+    """bridge.applyStreamSettings 通过 Pinia update() 同步写入内存状态与 localStorage，避免被 settings.init() 重置。"""
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+const storageMap = new Map();
+const localStorage = {
+  getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+  setItem: (k, v) => { storageMap.set(k, String(v)); },
+};
+
+// 模拟官方 VueUse useStorage({ listenToStorageChanges: false }) + Pinia settings/* store
+const memSettings = {};
+function makeSettingStore(key, defaultVal) {
+  const s = {
+    current: defaultVal,
+    updateCalls: [],
+    async update(val) {
+      this.updateCalls.push(val);
+      memSettings[key] = val;
+      this.current = val;
+      localStorage.setItem('clgm_web_app_settings_hkrpg_cn', JSON.stringify(memSettings));
+    },
+    init() {
+      this.current = memSettings[key] !== undefined ? memSettings[key] : defaultVal;
+    },
+  };
+  return s;
+}
+
+const cs = makeSettingStore('compatibleModeSwitch', false);
+const fsStore = makeSettingStore('fpsSetting', 60);
+const gs = makeSettingStore('showGameMenuSettingGuide', true);
+const stores = new Map([
+  ['settings/compatibleModeSwitch', cs],
+  ['settings/fpsSetting', fsStore],
+  ['settings/showGameMenuSettingGuide', gs],
+  ['connectV2', { videoCoding: { get codeType() { return cs.current ? 'ForceH264' : 'WrappedH265'; } } }],
+]);
+
+const appEl = {
+  __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } },
+};
+const sandbox = {
+  window: { localStorage },
+  document: { querySelector: (sel) => (sel === '#app' ? appEl : null) },
+  performance: { now: () => 1000 },
+  Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date,
+  setTimeout, clearTimeout,
+};
+sandbox.window.window = sandbox.window;
+sandbox.window.document = sandbox.document;
+vm.runInNewContext(src, sandbox);
+
+const r1 = sandbox.window.m7cloud.applyStreamSettings({ compatibleMode: true, fps: 30, hideSettingGuide: true });
+// 模拟官方页面后续触发 settings.init()，验证不会被重置回 false / true
+cs.init();
+fsStore.init();
+gs.init();
+const afterInit = { compat: cs.current, fps: fsStore.current, guide: gs.current };
+
+// 关闭兼容模式时应同步切回 false / WrappedH265
+const r2 = sandbox.window.m7cloud.applyStreamSettings({ compatibleMode: false, fps: 30, hideSettingGuide: true });
+cs.init();
+const afterDisable = { compat: cs.current, ls: JSON.parse(localStorage.getItem('clgm_web_app_settings_hkrpg_cn')) };
+
+// store 不存在时返回 appliedViaStore=false, storageChanged=true
+stores.clear();
+const r3 = sandbox.window.m7cloud.applyStreamSettings({ compatibleMode: true, fps: 30, hideSettingGuide: true });
+
+process.stdout.write(JSON.stringify({ r1, afterInit, r2, afterDisable, r3 }));
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["r1"]["ok"] is True
+    assert out["r1"]["appliedViaStore"] is True
+    assert out["r1"]["compatibleMode"] is True
+    assert out["r1"]["codeType"] == "ForceH264"
+    assert out["afterInit"] == {"compat": True, "fps": 30, "guide": False}
+
+    assert out["r2"]["ok"] is True
+    assert out["r2"]["appliedViaStore"] is True
+    assert out["r2"]["compatibleMode"] is False
+    assert out["r2"]["codeType"] == "WrappedH265"
+    assert out["afterDisable"]["compat"] is False
+    assert out["afterDisable"]["ls"]["compatibleModeSwitch"] is False
+
+    assert out["r3"]["ok"] is True
+    assert out["r3"]["appliedViaStore"] is False
+    assert out["r3"]["storageChanged"] is True
 
 
 def test_set_clipboard_hooks_read_text_and_dispatches_paste():

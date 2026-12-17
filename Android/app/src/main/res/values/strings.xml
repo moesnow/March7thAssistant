@@ -1232,6 +1232,12 @@
     <string name="home_web_paused">任务已暂停</string>
     <string name="home_web_paused_detail">看看上方画面是否正常，再点「继续任务」。暂停超过 %1$d 分钟会自动停止本轮。</string>
     <string name="settings_web">网页版</string>
+    <string name="web_compatible_mode">兼容模式</string>
+    <string name="web_compatible_mode_summary">强制使用兼容性更好的视频解码，减少卡顿、黑屏和加载失败。建议保持开启。</string>
+    <string name="web_compatible_mode_off_title">确定要关闭兼容模式吗？</string>
+    <string name="web_compatible_mode_off_body">关闭后，云·星穹铁道会改用默认的视频解码方式，在部分手机上容易出现掉帧、黑屏或加载失败弹窗，导致任务中断。只有确认这台手机能稳定运行时再关闭。</string>
+    <string name="enable_compatible_mode_start">开启兼容模式并开始</string>
+    <string name="enable_compatible_mode">开启兼容模式</string>
     <string name="cloud_mobile_data_web_summary">关闭时，手机用移动数据就不开始，运行中切到移动数据也会停止本轮；打开后照常用流量玩。</string>
     <string name="error_webview_version_title">系统 WebView 版本过低</string>
     <string name="error_webview_version_advice">手机自带的网页组件太旧，跑不了云游戏。更新系统 WebView 后点「重新检查」，也可以在「用哪个游戏」里换成手机上装的游戏。</string>
@@ -1249,6 +1255,10 @@
     <string name="error_webview_input_advice">小助手的点按和按键在网页里没有生效，本轮已退出云游戏。可以再试一次；反复出现的话，点「上报问题」。</string>
     <string name="error_webview_disconnected_title">云游戏连接断开了</string>
     <string name="error_webview_disconnected_advice">可能是网络不稳定，或者这个账号在别处登录了云游戏。本轮已停止，检查网络后可以重新开始。</string>
+    <string name="error_webview_compatible_mode_title">需要开启兼容模式</string>
+    <string name="error_webview_compatible_mode_advice">云·星穹铁道提示当前画面渲染不稳定，需要开启兼容模式。点下方按钮开启兼容模式后重新开始；也可以在「设置 → 网页版」里调整。</string>
+    <string name="error_webview_render_failed_title">云游戏画面渲染失败</string>
+    <string name="error_webview_render_failed_advice">已开启兼容模式，但系统 WebView 仍未能稳定播放云游戏画面。可以先更新系统 WebView 再试，或在「设置 → 用哪个游戏」换成手机上装的游戏。反复出现的话，点「上报问题」。</string>
     <string name="error_webview_render_title">网页意外退出了</string>
     <string name="error_webview_render_advice">手机内存紧张时，系统可能会关掉网页。本轮已停止，清理一下后台应用再开始。</string>
     <string name="error_webview_bridge_title">云·星穹铁道网页改版了</string>

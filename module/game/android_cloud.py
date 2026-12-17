@@ -35,10 +35,20 @@ class AndroidWebCloudController(GameControllerBase):
     _IMMEDIATE_FRAME_ERROR_CODES = frozenset({
         "webview_render_gone",
         "webview_disconnected",
+        "webview_compatible_mode_required",
+        "webview_render_failed",
         "webview_bridge_mismatch",
         "webview_page_not_ready",
         "webview_not_logged_in",
         "webview_unsupported",
+    })
+
+    _TERMINAL_BRIDGE_ERROR_CODES = frozenset({
+        "webview_render_gone",
+        "webview_disconnected",
+        "webview_compatible_mode_required",
+        "webview_render_failed",
+        "webview_bridge_mismatch",
     })
 
     _RETRYABLE_FRAME_ERROR_CODES = frozenset({
@@ -80,6 +90,7 @@ class AndroidWebCloudController(GameControllerBase):
         self._logged_in: bool | None = None
         self._in_login_screen = False
         self._local_storage_injected = False
+        self._reloaded_for_stream_settings = False
         self._page_ready = False
         self._started = False
         self._pause_active = False
@@ -637,6 +648,9 @@ class AndroidWebCloudController(GameControllerBase):
             return self.INITIAL_LOCAL_STORAGE_PATH
         return Path(__file__).resolve().parents[2] / self.INITIAL_LOCAL_STORAGE_PATH
 
+    def _is_compatible_mode_enabled(self) -> bool:
+        return bool(getattr(self.cfg, "cloud_game_compatible_mode", True))
+
     def _inject_initial_local_storage(self, *, respect_pause: bool = True) -> None:
         if self._local_storage_injected:
             return
@@ -655,7 +669,18 @@ class AndroidWebCloudController(GameControllerBase):
             f"var items={payload_json};"
             "var ks=Object.keys(items);"
             "for(var i=0;i<ks.length;i++){"
-            "window.localStorage.setItem(ks[i],String(items[ks[i]]));"
+            "var key=ks[i];"
+            "if(key==='clgm_web_app_settings_hkrpg_cn'){"
+            "var existing={};var defaults={};"
+            "try{existing=JSON.parse(window.localStorage.getItem(key)||'{}')||{};}catch(e1){existing={};}"
+            "try{defaults=JSON.parse(String(items[key]))||{};}catch(e2){defaults={};}"
+            "if(typeof existing!=='object'||Array.isArray(existing)){existing={};}"
+            "var dks=Object.keys(defaults);"
+            "for(var j=0;j<dks.length;j++){if(!(dks[j] in existing)){existing[dks[j]]=defaults[dks[j]];}}"
+            "window.localStorage.setItem(key,JSON.stringify(existing));"
+            "}else{"
+            "window.localStorage.setItem(key,String(items[key]));"
+            "}"
             "}"
             "return true;"
             "})()"
@@ -665,47 +690,61 @@ class AndroidWebCloudController(GameControllerBase):
             self._local_storage_injected = True
             self.log_info("网页云游戏初始配置注入成功")
         except WebCloudError as exc:
-            if exc.code in ("webview_render_gone", "webview_disconnected", "webview_bridge_mismatch"):
+            if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
                 raise
             self.log_warning(f"注入网页云游戏初始配置失败（可忽略）：{exc}")
-
-        self._apply_android_stream_defaults(respect_pause=respect_pause)
 
         if game_option_enabled(self.cfg, "auto_battle_detect_enable"):
             self.change_auto_battle(True, respect_pause=respect_pause)
 
-    def _apply_android_stream_defaults(self, *, respect_pause: bool = True) -> None:
-        """默认启用兼容模式（ForceH264 <video>）、30 FPS 与关闭首次设置引导，规避 WrappedH265 降帧冻屏（-1038）。"""
+    def _apply_android_stream_defaults(self, *, respect_pause: bool = True) -> dict | None:
+        """同步安卓网页云游戏串流设置：兼容模式开关（经 Pinia update 持久化）、30 FPS 与关闭首次设置引导。"""
+        compat = self._is_compatible_mode_enabled()
+        compat_js = "true" if compat else "false"
         script = (
             "(function(){"
+            "if(window.m7cloud&&typeof window.m7cloud.applyStreamSettings==='function'){"
+            f"return window.m7cloud.applyStreamSettings({{compatibleMode:{compat_js},fps:30,hideSettingGuide:true}});"
+            "}"
             "var k='clgm_web_app_settings_hkrpg_cn';"
             "var obj={};"
             "try{obj=JSON.parse(window.localStorage.getItem(k)||'{}')||{};}catch(e){obj={};}"
             "if(typeof obj!=='object'||Array.isArray(obj)){obj={};}"
             "var changed=false;"
-            "if(obj.compatibleModeSwitch!==true){obj.compatibleModeSwitch=true;changed=true;}"
+            f"if(obj.compatibleModeSwitch!=={compat_js}){{obj.compatibleModeSwitch={compat_js};changed=true;}}"
             "if(obj.fpsSetting!==30){obj.fpsSetting=30;changed=true;}"
             "if(obj.showGameMenuSettingGuide!==false){obj.showGameMenuSettingGuide=false;changed=true;}"
             "window.localStorage.setItem(k,JSON.stringify(obj));"
+            "var appliedViaStore=false;"
             "try{"
             "var app=document.querySelector('#app');"
             "var pinia=app&&app.__vue_app__&&app.__vue_app__.config&&app.__vue_app__.config.globalProperties&&app.__vue_app__.config.globalProperties.$pinia;"
             "if(pinia&&pinia._s){"
-            "var cs=pinia._s.get('settings/compatibleModeSwitch');if(cs&&cs.current!==true){cs.current=true;}"
-            "var fs=pinia._s.get('settings/fpsSetting');if(fs&&fs.current!==30){fs.current=30;}"
-            "var gs=pinia._s.get('settings/showGameMenuSettingGuide');if(gs&&gs.current!==false){gs.current=false;}"
+            "var cs=pinia._s.get('settings/compatibleModeSwitch');"
+            f"if(cs){{if(typeof cs.update==='function'){{cs.update({compat_js});}}else{{cs.current={compat_js};}}appliedViaStore=true;}}"
+            "var fs=pinia._s.get('settings/fpsSetting');"
+            "if(fs){if(typeof fs.update==='function'){fs.update(30);}else{fs.current=30;}}"
+            "var gs=pinia._s.get('settings/showGameMenuSettingGuide');"
+            "if(gs){if(typeof gs.update==='function'){gs.update(false);}else{gs.current=false;}}"
             "}"
             "}catch(e2){}"
-            "return changed;"
+            f"return {{ok:true,storageChanged:changed,appliedViaStore:appliedViaStore,compatibleMode:{compat_js}}};"
             "})()"
         )
         try:
-            self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
-            self.log_debug("已写入安卓网页云游戏串流默认配置（compatibleModeSwitch=true, fpsSetting=30）")
+            res = self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
+            via_store = res.get("appliedViaStore") if isinstance(res, dict) else None
+            code_type = res.get("codeType") if isinstance(res, dict) else None
+            self.log_debug(
+                f"已同步安卓网页云游戏串流配置（compatibleModeSwitch={compat}, fpsSetting=30, "
+                f"viaStore={via_store}, codeType={code_type}）"
+            )
+            return res if isinstance(res, dict) else None
         except WebCloudError as exc:
-            if exc.code in ("webview_render_gone", "webview_disconnected", "webview_bridge_mismatch"):
+            if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
                 raise
-            self.log_warning(f"写入安卓网页云游戏串流默认配置失败（可忽略）：{exc}")
+            self.log_warning(f"同步安卓网页云游戏串流配置失败（可忽略）：{exc}")
+            return None
 
     def change_auto_battle(self, status: bool, *, respect_pause: bool = True) -> None:
         """同步游戏内自动战斗与二倍速开关到云游戏网页 localStorage。"""
@@ -733,7 +772,7 @@ class AndroidWebCloudController(GameControllerBase):
             self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
             self.log_debug(f"已写入云游戏自动战斗配置：status={bool(status)}")
         except WebCloudError as exc:
-            if exc.code in ("webview_render_gone", "webview_disconnected", "webview_bridge_mismatch"):
+            if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
                 raise
             self.log_warning(f"写入云游戏自动战斗配置失败（可忽略）：{exc}")
 
@@ -808,6 +847,31 @@ class AndroidWebCloudController(GameControllerBase):
         if dialogs.get("insufficientTime"):
             raise WebCloudError("cloud_time_exhausted")
         disconnected = dialogs.get("disconnected")
+        compat_enabled = self._is_compatible_mode_enabled()
+        compat_prompt = bool(dialogs.get("compatibleModePrompt")) or disconnected == "compatible_mode_prompt"
+        if compat_prompt or (disconnected == "render_failed" and not compat_enabled):
+            reason = str(disconnected or "compatible_mode_prompt")
+            if not compat_enabled:
+                raise WebCloudError(
+                    "webview_compatible_mode_required",
+                    "云游戏画面渲染异常，请开启「兼容模式」后重新开始",
+                    detail=reason,
+                )
+            if allow_network_reconnect:
+                return reason
+            raise WebCloudError(
+                "webview_render_failed",
+                "云游戏画面渲染失败，即使已开启兼容模式仍无法正常播放",
+                detail=reason,
+            )
+        if disconnected == "render_failed":
+            if allow_network_reconnect:
+                return "render_failed"
+            raise WebCloudError(
+                "webview_render_failed",
+                "云游戏画面渲染失败，即使已开启兼容模式仍无法正常播放",
+                detail="render_failed",
+            )
         if disconnected:
             reason = str(disconnected)
             if reason in self.TERMINAL_DISCONNECT_REASONS:
@@ -910,7 +974,7 @@ class AndroidWebCloudController(GameControllerBase):
             try:
                 res = self._eval_bridge("window.m7cloud.dismissOverlays()", timeout_ms=3_000, respect_pause=respect_pause)
             except WebCloudError as exc:
-                if exc.code in ("webview_render_gone", "webview_disconnected"):
+                if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
                     raise
                 self.log_debug(f"清理网页覆盖层跳过：{exc}")
                 return total
@@ -1042,6 +1106,24 @@ class AndroidWebCloudController(GameControllerBase):
         self._notify_login_state("LOGGED_IN")
 
         self._inject_initial_local_storage(respect_pause=respect_pause)
+        stream_res = self._apply_android_stream_defaults(respect_pause=respect_pause)
+        if (
+            entry_state in self.LOBBY_STATES
+            and not self._reloaded_for_stream_settings
+            and isinstance(stream_res, dict)
+            and stream_res.get("appliedViaStore") is False
+            and stream_res.get("storageChanged") is True
+        ):
+            self._reloaded_for_stream_settings = True
+            self.log_info("串流配置写入 localStorage 后页面设置存储尚未就绪，重载官方页以立即生效")
+            self._reload_official_page_for_reconnect(respect_pause=respect_pause)
+            probe = self._wait_initial_probe(respect_pause=respect_pause, allow_network_reconnect=False)
+            self._inspect_probe_dialogs(probe, allow_network_reconnect=False)
+            entry_state = probe.get("entryState")
+            if entry_state == "login" or not probe.get("loggedIn"):
+                self._notify_login_state("LOGGED_OUT")
+                raise WebCloudError("webview_not_logged_in")
+            self._apply_android_stream_defaults(respect_pause=respect_pause)
 
         if entry_state in self.LOBBY_STATES:
             probe = self._validate_wallet_and_time(probe, respect_pause=respect_pause)
@@ -1181,9 +1263,7 @@ class AndroidWebCloudController(GameControllerBase):
         if self._web_host is None:
             return False
         probe = self._probe_page(respect_pause=True)
-        dialogs = probe.get("dialogs") or {}
-        if dialogs.get("disconnected"):
-            raise WebCloudError("webview_disconnected", detail=str(dialogs.get("disconnected")))
+        self._inspect_probe_dialogs(probe, allow_network_reconnect=False)
         player = probe.get("player") or {}
         return probe.get("entryState") == "game_running" and player.get("connected") is not False
 

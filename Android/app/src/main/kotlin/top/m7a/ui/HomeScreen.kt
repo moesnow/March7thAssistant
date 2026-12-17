@@ -934,6 +934,16 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                     TextButton(actions.openWebViewUpdate) { Text(tr(R.string.web_update)) }
                 }
                 ErrorFix.RUN_MODE -> TextButton({ navigator.open(SubPage.RUN_MODE) }) { Text(tr(R.string.web_switch_mode)) }
+                ErrorFix.ENABLE_COMPATIBLE_MODE -> if (!state.config.cloudCompatibleMode) {
+                    val nextConfig = state.config.copy(cloudCompatibleMode = true)
+                    val canStart = !plannedSteps(state.task, nextConfig, LocalDate.now().dayOfWeek.value).idle
+                    TextButton({
+                        actions.updateConfig(nextConfig)
+                        if (canStart) actions.start()
+                    }) { Text(tr(if (canStart) R.string.enable_compatible_mode_start else R.string.enable_compatible_mode)) }
+                } else {
+                    TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
+                }
                 ErrorFix.SWITCH_CLIENT -> switchPlan?.let { plan ->
                     if (plan.startImmediately) {
                         TextButton({

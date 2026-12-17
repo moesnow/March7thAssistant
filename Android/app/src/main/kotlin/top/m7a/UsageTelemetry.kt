@@ -41,7 +41,8 @@ internal val reportedErrors = setOf(
     "shizuku_stopped", "shizuku_prompt_missing",
     "webview_version_low", "webview_unsupported", "webview_not_logged_in",
     "webview_page_not_ready", "webview_no_frame", "webview_frame_failed",
-    "webview_input_unresponsive", "webview_disconnected", "webview_render_gone",
+    "webview_input_unresponsive", "webview_disconnected", "webview_compatible_mode_required", "webview_render_failed",
+    "webview_render_gone",
     "webview_bridge_mismatch", "webview_pause_timeout",
 )
 private val reportedTimings = setOf("ocr_init_seconds", "device_service_seconds", "game_ready_seconds")

@@ -90,6 +90,7 @@ class TaskModelTest {
         "cloud_game_use_paid_time" to false,
         "cloud_game_max_queue_time" to 60,
         "cloud_game_use_mobile_data" to false,
+        "cloud_game_compatible_mode" to true,
         "activity_enable" to true,
         "activity_dailycheckin_enable" to true,
         "activity_gardenofplenty_enable" to false,
@@ -173,6 +174,7 @@ class TaskModelTest {
         cloudPaidTime = true,
         cloudQueueMinutes = 90,
         cloudMobileData = true,
+        cloudCompatibleMode = false,
         powerEnable = false,
         powerPlan = listOf(
             PlanItem(InstanceType.CRIMSON_CALYX, "支援舱段", 6),
@@ -291,7 +293,7 @@ class TaskModelTest {
         val settings = TaskConfig().toSettings(catalog)
 
         assertEquals(defaultSettings, settings)
-        assertEquals(107, settings.size)
+        assertEquals(108, settings.size)
         assertEquals("6", settings["instance_team_number"])
     }
 
@@ -352,6 +354,7 @@ class TaskModelTest {
             "cloud_game_use_paid_time" to true,
             "cloud_game_max_queue_time" to 90,
             "cloud_game_use_mobile_data" to true,
+            "cloud_game_compatible_mode" to false,
             "activity_enable" to false,
             "activity_dailycheckin_enable" to false,
             "activity_gardenofplenty_enable" to true,
@@ -468,6 +471,8 @@ class TaskModelTest {
         assertEquals(TaskConfig.DEFAULT_QUEUE_MINUTES, decoded.cloudQueueMinutes)
         assertTrue(decoded.cloudPaidTime)
         assertTrue(decoded.cloudMobileData)
+        assertFalse(decoded.cloudCompatibleMode)
+        assertTrue(decodeTaskConfig("{}").cloudCompatibleMode)
         assertFalse(custom.copy(cloudQueueMinutes = 0).isValid)
         assertTrue(custom.isValid)
     }
@@ -613,7 +618,7 @@ class TaskModelTest {
         assertEquals(webConfig, decoded)
         assertEquals(RunMode.WEBVIEW_CLOUD, decoded.runMode)
         assertTrue(decoded.isValid)
-        assertEquals(107, decoded.toSettings(catalog).size)
+        assertEquals(108, decoded.toSettings(catalog).size)
 
         // 网页版云游戏开放全部 13 项电脑版任务；ADB 触屏仅保留 4 项。
         assertEquals(13, WEBVIEW_CLOUD_TASKS.size)

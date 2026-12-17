@@ -119,6 +119,9 @@ internal fun demoFrom(intent: Intent): Demo? {
             phase = TaskPhase.FAILED, errorCode = name, steps = planned, webViewCheck = WebViewCheckStatus.UNSUPPORTED,
         )
         "webview_not_logged_in" -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = planned, webLogin = WebLoginState.LOGGED_OUT)
+        "webview_compatible_mode_required" -> ready.copy(
+            phase = TaskPhase.FAILED, errorCode = name, steps = planned, config = config.copy(cloudCompatibleMode = false),
+        )
         "ready" -> ready
         "checking" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.CHECKING)
         "recovering" -> ready.copy(service = ServiceState.RECOVERING)
@@ -301,7 +304,8 @@ private fun demoReport(name: String?, task: TaskId): Pair<ReportState?, List<Rep
 
 private val MID_RUN_ERRORS = setOf(
     "device_asleep", "runtime_error",
-    "webview_no_frame", "webview_frame_failed", "webview_input_unresponsive", "webview_disconnected", "webview_render_gone",
+    "webview_no_frame", "webview_frame_failed", "webview_input_unresponsive", "webview_disconnected",
+    "webview_compatible_mode_required", "webview_render_failed", "webview_render_gone",
     "webview_bridge_mismatch", "webview_pause_timeout",
 )
 private val WEB_SETUP_DEMOS = setOf(

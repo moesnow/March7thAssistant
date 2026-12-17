@@ -34,7 +34,12 @@
       dispatch: 'dispatch',
       login: 'login',
       home: 'home',
-      walletPlaycard: 'walletPlaycard'
+      walletPlaycard: 'walletPlaycard',
+      settings: 'settings',
+      compatibleModeSwitch: 'settings/compatibleModeSwitch',
+      fpsSetting: 'settings/fpsSetting',
+      showGameMenuSettingGuide: 'settings/showGameMenuSettingGuide',
+      connectV2: 'connectV2'
     },
     webpackChunk: 'webpackChunkcloudgame_web_app',
     sdkMethodSignature: 'mouseMove',
@@ -120,10 +125,16 @@
         '网络错误',
         '重新连接'
       ],
-      disconnectRenderFailed: [
+      compatibleModePrompt: [
         '尝试开启兼容模式',
+        '开启兼容模式后重新启动',
         '切换至兼容模式',
-        '切换其他浏览器或下载'
+        '当前渲染性能不足'
+      ],
+      disconnectRenderFailed: [
+        '切换其他浏览器或下载',
+        '下载《云•星穹铁道》',
+        '下载《云·星穹铁道》'
       ],
       browserUnsupported: [
         '当前浏览器无法运行',
@@ -797,12 +808,33 @@
     return out;
   }
 
+  function getSettingSubStore(storeName, rootKey) {
+    var sub = getStore(storeName);
+    var root;
+    if (sub) {
+      return sub;
+    }
+    root = getStore(OFFICIAL_ADAPTER.stores.settings);
+    if (root && rootKey && root[rootKey]) {
+      return root[rootKey];
+    }
+    return null;
+  }
+
+  function readCompatibleModeCurrent() {
+    var cs = getSettingSubStore(OFFICIAL_ADAPTER.stores.compatibleModeSwitch, 'compatibleModeSwitch');
+    if (cs && typeof cs.current === 'boolean') {
+      return cs.current;
+    }
+    return null;
+  }
+
   function readDialogs() {
     var K = OFFICIAL_ADAPTER.dialogKeywords;
     var S = OFFICIAL_ADAPTER.selectors;
     var visibleDialogs = collectVisibleDialogs();
     var texts = [];
-    var combined, i, disconnected, client, playerMounted;
+    var combined, i, disconnected, compatibleModePrompt, client, playerMounted, compatCurrent;
 
     for (i = 0; i < visibleDialogs.length; i += 1) {
       texts.push(elementText(visibleDialogs[i]));
@@ -810,12 +842,16 @@
     combined = texts.join('\n');
 
     disconnected = null;
+    compatibleModePrompt = false;
     if (containsAny(combined, K.disconnectDuplicateLogin)) {
       disconnected = 'duplicate_login';
     } else if (containsAny(combined, K.disconnectKickedIdle)) {
       disconnected = 'kicked_idle';
     } else if (containsAny(combined, K.disconnectSessionEnded)) {
       disconnected = 'session_ended';
+    } else if (containsAny(combined, K.compatibleModePrompt)) {
+      disconnected = 'compatible_mode_prompt';
+      compatibleModePrompt = true;
     } else if (containsAny(combined, K.disconnectRenderFailed)) {
       disconnected = 'render_failed';
     } else if (containsAny(combined, K.disconnectNetwork)) {
@@ -826,7 +862,13 @@
       client = getStore(OFFICIAL_ADAPTER.stores.client);
       playerMounted = hasVisible(S.gamePlayer) || Boolean(client && client.isStart);
       if (playerMounted && client && client.isRenderFailHandled === true) {
-        disconnected = 'render_failed';
+        compatCurrent = readCompatibleModeCurrent();
+        if (compatCurrent === false) {
+          disconnected = 'compatible_mode_prompt';
+          compatibleModePrompt = true;
+        } else {
+          disconnected = 'render_failed';
+        }
       } else if (
         playerMounted &&
         client &&
@@ -849,6 +891,7 @@
     return {
       insufficientTime: containsAny(combined, K.insufficientTime),
       paidTimeConfirm: containsAny(combined, K.paidTimeConfirm),
+      compatibleModePrompt: compatibleModePrompt,
       disconnected: disconnected,
       browserUnsupported: containsAny(combined, K.browserUnsupported),
       hasGuideClose: hasVisible(S.guideCloseBtn) || hasVisible(S.settingGuideStepBtn) || hasAgreement
@@ -1732,6 +1775,7 @@
             containsAny(txt, K.disconnectDuplicateLogin) ||
             containsAny(txt, K.disconnectKickedIdle) ||
             containsAny(txt, K.disconnectSessionEnded) ||
+            containsAny(txt, K.compatibleModePrompt) ||
             containsAny(txt, K.disconnectRenderFailed) ||
             containsAny(txt, K.disconnectNetwork) ||
             containsAny(txt, K.browserUnsupported);
@@ -2416,6 +2460,113 @@
         menuOpen: menuOpen,
         bridgeVersion: BRIDGE_VERSION
       };
+    },
+
+    applyStreamSettings: function (opts) {
+      return runSafe(function () {
+        var o = opts && typeof opts === 'object' ? opts : {};
+        var hasCompat = typeof o.compatibleMode === 'boolean';
+        var compatVal = hasCompat ? Boolean(o.compatibleMode) : null;
+        var hasFps = typeof o.fps === 'number' && Number.isFinite(o.fps) && o.fps > 0;
+        var fpsVal = hasFps ? Math.floor(o.fps) : null;
+        var hasHideGuide = typeof o.hideSettingGuide === 'boolean';
+        var guideVal = hasHideGuide ? !o.hideSettingGuide : null;
+        var storageKey = 'clgm_web_app_settings_hkrpg_cn';
+        var obj = {};
+        var raw = null;
+        var storageChanged = false;
+        var appliedViaStore = false;
+        var updatedStores = [];
+        var cs, fs, gs, connectV2, codeType;
+
+        function applySubStore(store, val, name) {
+          var ret;
+          if (!store) {
+            return false;
+          }
+          try {
+            if (typeof store.update === 'function') {
+              ret = store.update(val);
+              if (ret && typeof ret.catch === 'function') {
+                ret.catch(function () {});
+              }
+            } else {
+              if ('storage' in store) {
+                store.storage = val;
+              }
+              store.current = val;
+            }
+            updatedStores.push(name);
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }
+
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            raw = window.localStorage.getItem(storageKey);
+            if (raw) {
+              obj = JSON.parse(raw) || {};
+            }
+            if (typeof obj !== 'object' || Array.isArray(obj)) {
+              obj = {};
+            }
+            if (hasCompat && obj.compatibleModeSwitch !== compatVal) {
+              obj.compatibleModeSwitch = compatVal;
+              storageChanged = true;
+            }
+            if (hasFps && obj.fpsSetting !== fpsVal) {
+              obj.fpsSetting = fpsVal;
+              storageChanged = true;
+            }
+            if (hasHideGuide) {
+              if (obj.showGameMenuSettingGuide !== guideVal) {
+                obj.showGameMenuSettingGuide = guideVal;
+                storageChanged = true;
+              }
+              if (obj.showGameMenuSettingGuideMigratedFromUseConfig !== true) {
+                obj.showGameMenuSettingGuideMigratedFromUseConfig = true;
+                storageChanged = true;
+              }
+            }
+            window.localStorage.setItem(storageKey, JSON.stringify(obj));
+          }
+        } catch (eStorage) {}
+
+        if (hasCompat) {
+          cs = getSettingSubStore(OFFICIAL_ADAPTER.stores.compatibleModeSwitch, 'compatibleModeSwitch');
+          if (applySubStore(cs, compatVal, 'compatibleModeSwitch')) {
+            appliedViaStore = true;
+          }
+        }
+        if (hasFps) {
+          fs = getSettingSubStore(OFFICIAL_ADAPTER.stores.fpsSetting, 'fpsSetting');
+          applySubStore(fs, fpsVal, 'fpsSetting');
+        }
+        if (hasHideGuide) {
+          gs = getSettingSubStore(OFFICIAL_ADAPTER.stores.showGameMenuSettingGuide, 'gameMenuSettingGuideSwitch');
+          applySubStore(gs, guideVal, 'showGameMenuSettingGuide');
+        }
+
+        codeType = null;
+        try {
+          connectV2 = getStore(OFFICIAL_ADAPTER.stores.connectV2);
+          if (connectV2 && connectV2.videoCoding && connectV2.videoCoding.codeType !== undefined && connectV2.videoCoding.codeType !== null) {
+            codeType = String(connectV2.videoCoding.codeType);
+          }
+        } catch (eCode) {}
+
+        return {
+          ok: true,
+          storageChanged: storageChanged,
+          appliedViaStore: appliedViaStore,
+          updatedStores: updatedStores,
+          compatibleMode: readCompatibleModeCurrent(),
+          codeType: codeType,
+          bridgeVersion: BRIDGE_VERSION
+        };
+      });
     }
   };
 

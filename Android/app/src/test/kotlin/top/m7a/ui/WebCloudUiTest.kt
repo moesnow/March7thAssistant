@@ -156,6 +156,8 @@ class WebCloudUiTest {
         assertEquals(ErrorFix.WEB_LOGIN, errorInfo("webview_not_logged_in", runMode = mode)!!.fix)
         assertEquals(ErrorFix.WEBVIEW_UPDATE, errorInfo("webview_version_low", runMode = mode)!!.fix)
         assertEquals(ErrorFix.RUN_MODE, errorInfo("webview_unsupported", runMode = mode)!!.fix)
+        assertEquals(ErrorFix.ENABLE_COMPATIBLE_MODE, errorInfo("webview_compatible_mode_required", runMode = mode)!!.fix)
+        assertEquals(ErrorFix.WEBVIEW_UPDATE, errorInfo("webview_render_failed", runMode = mode)!!.fix)
         assertEquals(R.string.error_cloud_mobile_web_advice, errorInfo("cloud_mobile_data_disabled", runMode = mode)!!.advice)
         assertEquals(R.string.error_cloud_mobile_advice, errorInfo("cloud_mobile_data_disabled")!!.advice)
         assertEquals(R.string.error_locked_web_advice, errorInfo("keyguard_locked", runMode = mode)!!.advice)

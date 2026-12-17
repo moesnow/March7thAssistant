@@ -79,7 +79,8 @@ class UsageTelemetryTest {
         val webViewCodes = setOf(
             "webview_version_low", "webview_unsupported", "webview_not_logged_in",
             "webview_page_not_ready", "webview_no_frame", "webview_frame_failed",
-            "webview_input_unresponsive", "webview_disconnected", "webview_render_gone",
+            "webview_input_unresponsive", "webview_disconnected", "webview_compatible_mode_required", "webview_render_failed",
+            "webview_render_gone",
             "webview_bridge_mismatch", "webview_pause_timeout",
         )
         assertEquals(emptySet<String>(), webViewCodes - reportedErrors)

@@ -224,7 +224,7 @@ internal val GameClient.label: Int
  */
 internal enum class ErrorFix {
     NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT, DEVELOPER_SETTINGS, DISPLAY_SETTINGS,
-    WEB_LOGIN, WEBVIEW_UPDATE, RUN_MODE,
+    WEB_LOGIN, WEBVIEW_UPDATE, RUN_MODE, ENABLE_COMPATIBLE_MODE,
 }
 
 internal class ErrorInfo(
@@ -424,6 +424,12 @@ internal fun errorInfo(
         R.string.error_webview_input_title, R.string.error_webview_input_advice, ErrorFix.LOGS, event = NoticeEvent.RETRIES_EXHAUSTED,
     )
     "webview_disconnected" -> ErrorInfo(R.string.error_webview_disconnected_title, R.string.error_webview_disconnected_advice, ErrorFix.LOGS)
+    "webview_compatible_mode_required" -> ErrorInfo(
+        R.string.error_webview_compatible_mode_title, R.string.error_webview_compatible_mode_advice, ErrorFix.ENABLE_COMPATIBLE_MODE,
+    )
+    "webview_render_failed" -> ErrorInfo(
+        R.string.error_webview_render_failed_title, R.string.error_webview_render_failed_advice, ErrorFix.WEBVIEW_UPDATE,
+    )
     "webview_render_gone" -> ErrorInfo(R.string.error_webview_render_title, R.string.error_webview_render_advice, ErrorFix.LOGS)
     "webview_bridge_mismatch" -> ErrorInfo(R.string.error_webview_bridge_title, R.string.error_webview_bridge_advice, ErrorFix.LOGS)
     "webview_pause_timeout" -> ErrorInfo(R.string.error_webview_pause_title, R.string.error_webview_pause_advice, ErrorFix.NONE)
@@ -441,7 +447,8 @@ internal val commonErrors = listOf(
 
 /** 网页版的「常见问题」，按这个顺序列出。 */
 internal val commonWebErrors = listOf(
-    "webview_not_logged_in", "webview_disconnected", "webview_pause_timeout", "webview_render_gone", "webview_no_frame",
+    "webview_not_logged_in", "webview_compatible_mode_required", "webview_render_failed", "webview_disconnected",
+    "webview_pause_timeout", "webview_render_gone", "webview_no_frame",
     "webview_page_not_ready", "webview_version_low", "webview_unsupported", "webview_bridge_mismatch", "keyguard_locked",
     "cloud_mobile_data_disabled", "interrupted", "task_failed", "runtime_error",
 )
