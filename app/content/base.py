@@ -84,7 +84,8 @@ class PageHost(QObject):
         for item in self._items:
             if keys.intersection(item.keys):
                 refresh_card(item, self)
-        if keys.intersection({"control_backend", "cloud_game_enable", "ui_profile", "adb_game_client", "currencywars_strategy", "unknowable_mode"}):
+        if keys.intersection({"control_backend", "cloud_game_enable", "ui_profile", "adb_game_client",
+                              "currencywars_strategy", "unknowable_mode", "divergent_guide_enable"}):
             self.refresh_visibility()
             if self.page_id == "run_mode":
                 self.adbStatusCard.refresh()

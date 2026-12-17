@@ -17,6 +17,7 @@ import time
 import os
 import re
 from tasks.power.power import Power
+from tasks.weekly.divergent_guide import apply_guide
 from tasks.weekly.weekly_reward import claim_weekly_reward
 
 
@@ -27,6 +28,7 @@ class DivergentUniverse:
         self.current_stage: str = ""  # 当前关卡阶段
         self.process_stage: bool = False  # 是否正在处理关卡中
         self.end_loop: bool = False  # 是否结束主循环
+        self._guide_pending = False
         self._save_attempted: bool = False  # 本轮是否尝试过存档
         self.stage_finish: bool = False  # 是否完成当前阶段
         self.unsupported_area: bool = False  # 是否遇到暂不支持区域
@@ -121,7 +123,7 @@ class DivergentUniverse:
         if universe_type is None:
             universe_type = cfg.weekly_divergent_type
         if self.start_war(universe_type):
-            return self.loop()
+            return self.loop(new_run=True)
         return False
 
     def get_reward(self):
@@ -226,13 +228,15 @@ class DivergentUniverse:
                         auto.press_key("esc")
             time.sleep(1.0)
 
-    def loop(self) -> bool:
+    def loop(self, *, new_run=False) -> bool:
         """
         差分宇宙任务主循环
         """
         self.screenshot = None  # 任务截图
         self.result = None  # 重置结果
         self.current_stage = ""  # 重置当前关卡阶段
+        # 接管和旧局结算也会进入 loop，只有新局可以应用攻略。
+        self._guide_pending = new_run and cfg.divergent_guide_enable
         self.process_stage = False  # 重置关卡处理状态
         self.end_loop = False  # 重置结束循环标志
         self._save_attempted = False  # 每轮探索最多尝试一次存档
@@ -315,6 +319,7 @@ class DivergentUniverse:
             stage_text
         )
         if stage_match:
+            self._guide_pending = False
             current, total, plane, station = stage_match.groups()
 
             # 修复 OCR 识别错误问题，“第二位面” 在特定场景下小概率会识别成 “第三位面”
@@ -1205,6 +1210,11 @@ class DivergentUniverse:
         """
         处理选择方程界面：优先选择未收集的方程或已展开的方程
         """
+        if self._guide_pending:
+            self._guide_pending = False
+            time.sleep(2)
+            apply_guide(auto, use_team=cfg.divergent_guide_use_team)
+
         equation_positions = [
             (281 / 1920, 244 / 1080, 417 / 1920, 607 / 1080),
             (753 / 1920, 243 / 1080, 418 / 1920, 609 / 1080),

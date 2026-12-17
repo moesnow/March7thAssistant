@@ -55,6 +55,20 @@ def build(host):
         texts={f"{tr('难度')} Ⅰ": 1, f"{tr('难度')} Ⅱ": 2, f"{tr('难度')} Ⅲ": 3, f"{tr('难度')} Ⅳ": 4, f"{tr('难度')} Ⅴ": 5, f"{tr('难度')} Ⅹ{tr('（星阶模式）')}": 6},
         parent=host.card_parent,
     )
+    host.divergentGuideCard = ExpandableSwitchSettingCard(
+        "divergent_guide_enable",
+        UiIcon.COMPASS,
+        tr("自动应用局内攻略"),
+        tr("新开局时，从前四条攻略中选择收藏最多的一条"),
+        parent=host.card_parent,
+    )
+    host.divergentGuideTeamCard = SwitchSettingCard1(
+        UiIcon.PEOPLE_TEAM,
+        tr("使用推荐编队"),
+        tr("使用第一支推荐编队，关闭后保留当前编队"),
+        "divergent_guide_use_team",
+        parent=host.card_parent,
+    )
     host.stationPriorityCard = StationPrioritySettingCard(
         UiIcon.LIST,
         tr('站点优先级'),
@@ -172,6 +186,16 @@ def build(host):
         parent=host.card_parent,
     )
     host.universeEnableCard.switchChanged.connect(confirm_external)
+
+    def sync_guide_options():
+        guide = host.divergentGuideCard
+        enabled = not host.divergentGuideTeamCard.isHidden()
+        guide.card.expandButton.setEnabled(enabled)
+        if guide.isExpand != enabled:
+            guide.setExpand(enabled)
+
+    host.visibilityChanged.connect(sync_guide_options)
     return host.finish("universe", (
+        ("divergentGuideCard", ("divergentGuideTeamCard",)),
         ("universeEnableCard", ('universeCategoryCard', 'divergentTypeCard', 'universeBonusEnableCard', 'universeFrequencyCard', 'universeCountCard', 'universeFateCard', 'universeDifficultyCard', 'universeOperationModeCard', 'universeEnableGpuCard', 'universeTimeoutCard')),
     ))

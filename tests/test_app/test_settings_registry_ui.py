@@ -71,6 +71,33 @@ def test_every_registered_widget_and_every_built_card(pages):
     assert host.universeEnableCard.isExpand
 
 
+def test_divergent_guide_team_follows_parent_and_remembers_choice(pages):
+    _, hosts = pages
+    host = hosts["universe"]
+    guide = card_for("divergent_guide_enable", host)
+    team = card_for("divergent_guide_use_team", host)
+    assert not guide.switchButton.isChecked()
+    assert team.switchButton.isChecked() and team.isHidden()
+    assert not setting_visible(setting_for(team))
+    assert guide.view.isAncestorOf(team)
+
+    guide.switchButton.setChecked(True)
+    assert guide.isExpand and not team.isHidden()
+    assert setting_visible(setting_for(team))
+    team.switchButton.setChecked(False)
+    guide.switchButton.setChecked(False)
+    assert not guide.isExpand and team.isHidden()
+    assert not setting_visible(setting_for(team))
+    saved = YAML(typ="safe").load(Path(cfg.config_path))
+    assert saved["divergent_guide_use_team"] is False
+
+    cfg.set_value("divergent_guide_enable", True)
+    assert guide.isExpand and not team.isHidden()
+    assert not team.switchButton.isChecked()
+    assert restore_default(setting_for(team), host)
+    assert team.switchButton.isChecked()
+
+
 def test_backend_visibility_and_running_guard(pages, monkeypatch):
     from app.content import backend
     window, hosts = pages

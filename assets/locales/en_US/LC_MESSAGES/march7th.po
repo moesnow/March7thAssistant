@@ -15480,3 +15480,19 @@ msgstr "Recommended on macOS: Built-in (WebKit) requires no download and support
 
 msgid "推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载"
 msgstr "Recommended: Built-in (WebKit) requires no extra download; Integrated browser downloads automatically on first run"
+
+#: app/content/tasks/universe.py:61
+msgid "自动应用局内攻略"
+msgstr "Auto-apply an in-game guide"
+
+#: app/content/tasks/universe.py:62
+msgid "新开局时，从前四条攻略中选择收藏最多的一条"
+msgstr "Start each new run with the most saved of the first four guides"
+
+#: app/content/tasks/universe.py:67
+msgid "使用推荐编队"
+msgstr "Use recommended team"
+
+#: app/content/tasks/universe.py:68
+msgid "使用第一支推荐编队，关闭后保留当前编队"
+msgstr "Use the first recommended team. Turn off to keep your current team."

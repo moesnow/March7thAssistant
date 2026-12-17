@@ -176,6 +176,8 @@ SETTINGS = (
     _plan('weeklyDivergentTypeCard', '类别', 'universe', 'points', ('weekly_divergent_type',)),
     _plan('weeklyDivergentBonusEnableCard', '自动执行饰品提取', 'universe', 'points', ('weekly_divergent_bonus_enable',)),
     _plan('weeklyDivergentLevelCard', '难度等级', 'universe', 'points', ('weekly_divergent_level',)),
+    _plan('divergentGuideCard', '自动应用局内攻略', 'universe', 'points', ('divergent_guide_enable',)),
+    _plan('divergentGuideTeamCard', '使用推荐编队', 'universe', 'points', ('divergent_guide_use_team',)),
     _plan('stationPriorityCard', '站点优先级', 'universe', 'points',
         ('divergent_station_priority_enable', 'divergent_station_priority', 'divergent_station_disabled')),
     _plan('weeklyDivergentStableModeCard', '启用低性能兼容模式', 'universe', 'points', ('weekly_divergent_stable_mode',)),

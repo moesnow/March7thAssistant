@@ -14568,3 +14568,19 @@ msgstr "macOS 推荐使用“系统内置（WebKit）”，免下载且支持无
 
 msgid "推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载"
 msgstr "推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载"
+
+#: app/content/tasks/universe.py:61
+msgid "自动应用局内攻略"
+msgstr "自动应用局内攻略"
+
+#: app/content/tasks/universe.py:62
+msgid "新开局时，从前四条攻略中选择收藏最多的一条"
+msgstr "新开局时，从前四条攻略中选择收藏最多的一条"
+
+#: app/content/tasks/universe.py:67
+msgid "使用推荐编队"
+msgstr "使用推荐编队"
+
+#: app/content/tasks/universe.py:68
+msgid "使用第一支推荐编队，关闭后保留当前编队"
+msgstr "使用第一支推荐编队，关闭后保留当前编队"

@@ -14748,3 +14748,19 @@ msgstr "macOS에서는 별도 다운로드 없이 백그라운드 실행을 지�
 
 msgid "推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载"
 msgstr "추가 다운로드가 필요 없는 '시스템 내장 (WebKit)' 사용을 권장합니다. 통합 브라우저는 첫 실행 시 자동으로 다운로드됩니다"
+
+#: app/content/tasks/universe.py:61
+msgid "自动应用局内攻略"
+msgstr "게임 내 공략 자동 적용"
+
+#: app/content/tasks/universe.py:62
+msgid "新开局时，从前四条攻略中选择收藏最多的一条"
+msgstr "새로 시작할 때 첫 네 개의 공략 중 저장 수가 가장 많은 공략을 선택합니다"
+
+#: app/content/tasks/universe.py:67
+msgid "使用推荐编队"
+msgstr "추천 편성 사용"
+
+#: app/content/tasks/universe.py:68
+msgid "使用第一支推荐编队，关闭后保留当前编队"
+msgstr "첫 번째 추천 편성을 사용합니다. 끄면 현재 편성을 유지합니다."

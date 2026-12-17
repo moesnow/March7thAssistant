@@ -95,6 +95,8 @@ DESCRIPTIONS = {
     'daily_memory_one_team': '用于“回忆一”的队伍配置',
     'debug_mode_enable': '开启后会在屏幕上实时绘制检测范围框（透明悬浮窗），用于调试自动化识别效果。仅 Windows 生效。',
     'divergent_auto_save_enable': '探索成功后保存到第一个空存档位；存档已满时跳过',
+    'divergent_guide_enable': '新开局时，从前四条攻略中选择收藏最多的一条',
+    'divergent_guide_use_team': '使用第一支推荐编队，关闭后保留当前编队',
     'divergent_station_priority_enable': '自定义差分宇宙「选择下一站」的站点优先级',
     'divergent_universe_daily_completed_count': '当日成功通关差分宇宙的次数，任何方式运行并成功通关都会记录此值',
     'echo_of_war_enable': '是否体力优先完成3次「历战余响」',

@@ -14723,3 +14723,19 @@ msgstr "macOS では「システム内蔵（WebKit）」を推奨します。追
 
 msgid "推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载"
 msgstr "追加ダウンロード不要の「システム内蔵（WebKit）」を推奨します。統合ブラウザーは初回起動時に自動ダウンロードされます"
+
+#: app/content/tasks/universe.py:61
+msgid "自动应用局内攻略"
+msgstr "ゲーム内攻略を自動適用"
+
+#: app/content/tasks/universe.py:62
+msgid "新开局时，从前四条攻略中选择收藏最多的一条"
+msgstr "新規開始時に上位4件の攻略からお気に入り数が最も多いものを選択"
+
+#: app/content/tasks/universe.py:67
+msgid "使用推荐编队"
+msgstr "おすすめ編成を使用"
+
+#: app/content/tasks/universe.py:68
+msgid "使用第一支推荐编队，关闭后保留当前编队"
+msgstr "最初のおすすめ編成を使用します。オフにすると現在の編成を維持します。"
