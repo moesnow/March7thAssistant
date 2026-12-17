@@ -388,28 +388,6 @@ def _scrub_values(value, scrub):
     return value
 
 
-def _rotation_rows(record):
-    rotation = record.get("rotation") if record else None
-    rows = rotation.get("accounts") if isinstance(rotation, dict) else None
-    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-
-
-def _failed_rotation_child(parent_id, parent, read_record):
-    """按父记录的执行顺序选择失败子任务，并校验反向关联。"""
-    for row in reversed(_rotation_rows(parent)):
-        outcome = row.get("status")
-        if outcome not in ("failed", "partial", "timeout", "running"):
-            continue
-        child_id = row.get("run_id")
-        child = read_record(child_id)
-        if not child or child.get("parent_run_id") != parent_id:
-            continue
-        if outcome == "running" and child.get("status") != runs.STATUS_FAILED:
-            continue
-        return child_id, child
-    return None
-
-
 def _run_sources(directory, values, *, run_id=None):
     """按任务编号选取日志，绝不跟随记录里的 log_file 或 control_file。"""
     if linked(directory.parent) or linked(directory):
@@ -428,7 +406,7 @@ def _run_sources(directory, values, *, run_id=None):
     if run_id is not None:
         record = read_record(run_id)
         reports = {run_id: record} if record else {}
-        if record and (child := _failed_rotation_child(run_id, record, read_record)):
+        if record and (child := runs.failed_rotation_child(run_id, record, read_record)):
             reports[child[0]] = child[1]
         for record in reports.values():
             _collect_identities(record, values)
@@ -455,28 +433,12 @@ def _run_sources(directory, values, *, run_id=None):
                 sources[rid] = logs[rid]
             break
 
-    for rid in reversed(run_ids):
-        record = read_record(rid)
-        if not record or record.get("status") != runs.STATUS_FAILED:
-            continue
-        # 同一秒内的编号后缀是随机数。按父记录中的实际执行顺序选取失败子任务，
-        # 双向校验后才允许关联，避免损坏的记录指向无关任务。
-        parent_id = record.get("parent_run_id")
-        parent = read_record(parent_id)
-        parent_row = next((row for row in _rotation_rows(parent) if row.get("run_id") == rid), None)
-        if parent_row is None:
-            parent_id, parent = rid, record
-        elif parent_row.get("status") in ("stopped", "skipped", "success"):
-            # 用户在结束前手动跳过或停止时，子进程可能已经写下了失败状态。
-            continue
-        reports[parent_id] = parent
-        # 父进程判定的超时、崩溃可能对应仍为 running 或已经 stopped 的子记录。
-        if child := _failed_rotation_child(parent_id, parent, read_record):
-            rid, record = child
-        reports[rid] = record
+    failure_group = runs.latest_failure_group(reversed(run_ids), read_record)
+    if failure_group:
+        reports.update(failure_group)
+        rid = next(reversed(failure_group))
         if rid in logs:
             sources[rid] = logs[rid]
-        break
     for record in reports.values():
         _collect_identities(record, values)
     return list(sources.values()), reports

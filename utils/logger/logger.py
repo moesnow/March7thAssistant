@@ -2,10 +2,11 @@ import logging
 import os
 import unicodedata
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 from utils import paths
-from utils.log_retention import root_logs
+from utils.log_retention import protected_files, root_logs
 from utils.singleton import SingletonMeta
 
 from .appendfilehandler import AppendFileHandler
@@ -86,10 +87,15 @@ class Logger(metaclass=SingletonMeta):
         """清理超过保留天数的旧日志文件."""
         try:
             cutoff = (datetime.now() - timedelta(days=self._retention_days)).timestamp()
-            today = f"{self._current_datetime()}.log"
+            protected = None
             for file in root_logs():
                 try:
-                    if file.name != today and file.stat().st_mtime < cutoff:
+                    modified = file.stat().st_mtime_ns
+                    if modified >= cutoff * 10**9:
+                        continue
+                    if protected is None:
+                        protected = protected_files(Path(paths.logs_dir()))
+                    if file not in protected and file.stat().st_mtime_ns == modified:
                         file.unlink()
                 except OSError:
                     continue

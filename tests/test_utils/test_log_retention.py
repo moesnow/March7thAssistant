@@ -74,6 +74,59 @@ def test_budget_keeps_last_failed_round_and_ignores_unrelated_files(root, monkey
     assert not orphan.exists()
 
 
+@pytest.mark.parametrize("child_status", ["stopped", "running"])
+def test_cleanup_keeps_failed_rotation_parent_and_child(root, monkeypatch, child_status):
+    monkeypatch.setattr(runs, "_screenshots_cleaned", False)
+    monkeypatch.setattr(retention, "LOG_BUDGET", 1)
+    monkeypatch.setattr(runs, "is_process_alive", lambda *args: False)
+    old = datetime.now().timestamp() - 32 * 86400
+    parent_id, child_id = "20260101-120000-ffff", "20260101-120000-0000"
+    parent = make(root / "runs" / f"{parent_id}.log", timestamp=old)
+    child = make(root / "runs" / f"{child_id}.log", timestamp=old)
+    image = make(root / "screenshots/error_2026-01-01_12-00-00.png", timestamp=old)
+    daily = make(root / "2026-01-01.log", timestamp=old)
+    unrelated = make(root / "screenshots/error_2026-01-01_12-00-01.png", timestamp=old)
+    parent.with_suffix(".json").write_text(json.dumps({
+        "status": "failed", "rotation": {"accounts": [{"run_id": child_id, "status": "timeout"}]},
+    }), encoding="utf-8")
+    child.with_suffix(".json").write_text(json.dumps({
+        "status": child_status, "parent_run_id": parent_id, "screenshot": str(image),
+    }), encoding="utf-8")
+
+    runs.cleanup_old_screenshots()
+    logger = Logger.__new__(Logger)
+    logger._retention_days = 14
+    logger._cleanup_old_logs()
+    retention.enforce_budget()
+
+    assert all(file.exists() for file in (parent, child, image, daily))
+    assert not unrelated.exists()
+
+
+def test_failed_kitchen_samples_survive_finish_and_expiry(root, monkeypatch):
+    monkeypatch.setattr(runs, "_screenshots_cleaned", False)
+    monkeypatch.setattr(retention, "LOG_BUDGET", 1)
+    start = int(datetime.now().timestamp()) - 8 * 86400
+    monkeypatch.setattr(runs, "_now_iso", lambda: datetime.fromtimestamp(start + 1).astimezone().isoformat())
+    previous = make(root / "kitchen/stalled-page.jpg", timestamp=start - 1)
+    failed = make(root / "kitchen/unknown-page.jpg", timestamp=start + 1.5)
+    flow = make(root / "kitchen/flow.log", timestamp=start + 1.75)
+    run_id = "20260101-120000-aaaa"
+    session = runs.RunSession({"run_id": run_id, "task": "kitchen",
+                               "started_at": datetime.fromtimestamp(start).astimezone().isoformat()})
+    session.release_lock = Mock()
+    session.finish(1)
+    assert failed.exists() and flow.exists() and not previous.exists()
+
+    # 新的非厨房失败和历史条数上限也不会让厨房的失败保护失效。
+    newer = root / "runs/20260102-120000-bbbb.json"
+    newer.write_text(json.dumps({"status": "failed"}), encoding="utf-8")
+    runs.cleanup_old_runs(keep=1)
+    runs.cleanup_old_screenshots()
+    assert (root / "runs" / f"{run_id}.json").exists()
+    assert failed.exists() and flow.exists()
+
+
 def test_budget_skips_readonly_and_locked_files(root, monkeypatch):
     monkeypatch.setattr(retention, "LOG_BUDGET", 10)
     locked = make(root / "2026-01-01.log")
