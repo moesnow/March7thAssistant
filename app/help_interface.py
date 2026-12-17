@@ -126,6 +126,13 @@ class HelpInterface(QWidget):
             page.restyle()
         return page
 
+    def prewarmDocument(self, doc_id):
+        """后台预热指定文档页，不切换当前文档，也不清除更新日志未读标记。"""
+        doc_id = self._canonical(doc_id)
+        if doc_id is None:
+            return None
+        return self._page(doc_id)
+
     def currentPage(self):
         return self.pages.get(self.current)
 

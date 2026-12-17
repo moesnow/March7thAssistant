@@ -29,24 +29,58 @@
 
 ## 下载和打开
 
+> 本项目免费开源，如果你是花钱买来的，请立刻退款。本项目已经因为倒卖受到严重影响，看到倒卖请帮忙举报。
+
+### Windows
+
 1. 打开 [下载页面](https://github.com/moesnow/March7thAssistant/releases/latest)，滚动到页面最下面。
 2. 下载名字类似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包。
 3. 在下载的文件上点右键，选「全部解压缩」，也可以用 [压缩软件](https://yasuo.360.cn/) 解压。请解压到一个你找得到的文件夹，不要在压缩包里直接双击运行。
 4. 打开解压出来的文件夹，双击 `March7th Launcher.exe`。
 5. 第一次打开会显示《免责声明》，读完后点同意。
 
-> 小助手接入了第三方服务 [Mirror酱](https://mirrorchyan.com/?source=m7a-tutorial)。在中国大陆下载慢的话，可以试试 [Mirror酱 高速下载](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-tutorial)。
+> 小助手接入了第三方服务 [Mirror酱](https://mirrorchyan.com/?source=m7a-tutorial)。在中国大陆下载慢的话，可以试试 [Mirror酱 高速下载](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=windows&arch=&channel=stable&source=m7a-tutorial)。
 
-> 本项目免费开源，如果你是花钱买来的，请立刻退款。本项目已经因为倒卖受到严重影响，看到倒卖请帮忙举报。
+### macOS
+
+安装包目前支持 **Apple Silicon（M 系列芯片）的 Mac**，系统要求 **macOS 15 及以上**（Intel 芯片的 Mac 请按项目首页说明从源码运行）。
+
+1. 打开 [下载页面](https://github.com/moesnow/March7thAssistant/releases/latest)，滚动到页面最下面，下载 `March7thAssistant_full_macos_arm64.dmg`。
+2. 双击打开下载好的 `.dmg` 文件，将「三月七小助手」（非中文系统与终端中的实际文件名为 `March7th Assistant.app`）拖进右侧的「应用程序（Applications）」文件夹。
+3. 在「应用程序」里双击打开「三月七小助手」。第一次打开会显示《免责声明》，读完后点同意。
+
+> 在中国大陆下载慢的话，可以试试 [Mirror酱 高速下载](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=macos&arch=arm64&channel=stable&source=m7a-tutorial)，下载到的是同一个安装包。
+
+**首次打开遇到安全提示怎么办？**
+
+因为本项目是免费开源软件，未购买 Apple 开发者会员，所以应用未经过苹果公证。通过浏览器下载安装包并拖入「应用程序」后，macOS 会为文件加上下载隔离标记（`com.apple.quarantine`），首次打开通常会遇到以下两种安全提示之一：
+
+- **提示「无法验证开发者」或「Apple 无法检查其是否包含恶意软件」**：未公证开源应用的常规安全拦截。
+- **提示「已损坏，无法打开」**：既可能是 macOS 对未公证应用触发的隔离拦截，也可能是安装包**下载不完整或来源异常**导致的文件确实损坏。**请先确认安装包来自官方 [GitHub Releases](https://github.com/moesnow/March7thAssistant/releases/latest) 或 Mirror酱（可以在终端执行 `shasum -a 256 ~/Downloads/March7thAssistant_full_macos_arm64.dmg`，把结果和发布页上这个文件旁边显示的 SHA-256 校验值对比，或者重新下载一次）**，确认来源与文件完整后再执行下方单应用放行操作，不要把所有损坏提示都当作未公证。
+
+下面两种方法都仅放行小助手这一个应用，不需要关闭系统的安全保护：
+
+- **方法一（推荐：核验来源后清除单应用隔离标记，一步到位）**：确认安装包来自官方发布页并已拖入「应用程序」后，无需管理员密码，按下面三步操作：
+  1. 打开 Mac 自带的「终端」（按 `Command + 空格` 打开聚焦搜索，输入 `终端` 并回车）。
+  2. 复制下面这行命令粘贴到终端并按回车执行（命令里必须写磁盘上的英文文件名 `March7th Assistant.app`）：
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"
+```
+
+  3. 回车后没有任何报错即表示清除完成，回到「应用程序」重新双击打开「三月七小助手」即可（若仍提示损坏，请重新下载官方安装包并核对 SHA-256 校验值）。首次放行后，后续在应用内通过 **GitHub** 或 **Mirror 酱** 自动更新通常无需再次执行此命令；若后续手动重新下载 DMG 覆盖安装并再次被拦截，确认文件完整后重新执行这行命令即可。
+- **方法二（图形界面放行，仅适合提示「无法验证开发者」时）**：先点提示框上的「完成」关闭弹窗。打开 Mac 的「系统设置」，进入左侧的「隐私与安全性」，往下滑找到被拦截的「三月七小助手」（非中文系统显示为 `March7th Assistant`），点「仍要打开」，按提示输入开机密码确认即可。如果页面里没有出现「仍要打开」按钮，在确认官方来源与文件完整后改用上面的方法一。
+
+> 只需放行小助手这一个应用即可，请不要关闭整个系统的 Gatekeeper（「任何来源」保护）或关闭系统完整性保护（SIP）。
 
 ## 首次配置向导
 
 同意免责声明后，小助手会打开首次配置向导。跟着它走完五步，基本设置就完成了。
 
 1. **游戏在哪里运行？** 选「本地客户端」（macOS 上为「PlayCover」）「云·星穹铁道」或「安卓设备」。用 Windows 电脑玩的，选本地客户端就行。
-2. **找到游戏。** 本地客户端会自动查找游戏。没找到时点「选择 StarRail.exe」，到游戏安装文件夹里选它。Epic 版要打开「通过 Epic 启动」。云游戏和安卓设备在这一步选浏览器或连接设备。
+2. **找到游戏。** 本地客户端会自动查找游戏。没找到时点「选择 StarRail.exe」，到游戏安装文件夹里选它。Epic 版要打开「通过 Epic 启动」。云游戏和安卓设备在这一步选浏览器或连接设备（Apple Silicon Mac 玩云游戏默认推荐「系统内置（WebKit）」，免下载即可直接启动）。
 3. **每天想让小助手做什么？** 打开你想每天做的任务，再选好清体力要刷的副本。也可以点「快速选择」后面的选项，一次选好一组。
-4. **什么时候运行？** 三选一：「我自己点开始」「每天定时运行」「登录 Windows 后运行」。下面的「跑完之后」可以选做完后关机、睡眠等。
+4. **什么时候运行？** 三选一：「我自己点开始」「每天定时运行」「登录 Windows 后运行」（macOS 上只有前两项）。下面的「跑完之后」可以选做完后关机、睡眠等。
 5. **做完了怎么通知你？** 想在手机上收到结果，就选一个推送渠道。不需要的话直接跳过。
 
 每一步点「下一步」都会保存，中途关掉也不会丢。最后点「完成设置」。
@@ -184,9 +218,8 @@
 
 ## 更新
 
-- 有新版本时会弹出提示，点下载就行。
-- 也可以在「设置 → 关于」点「检查更新」，或者双击文件夹里的 `March7th Updater.exe`。
-- 想手动更新，下载新的完整包，解压后把全部文件覆盖到原来的文件夹。你的设置保存在文件夹里的 `userdata` 中，覆盖更新不会丢。
+- **Windows**：有新版本时会弹出提示，点下载就行。也可以在「设置 → 关于」点「检查更新」，或者双击文件夹里的 `March7th Updater.exe`。想手动更新，下载新的完整包，解压后把全部文件覆盖到原来的文件夹；你的设置保存在文件夹里的 `userdata` 中，覆盖更新不会丢。
+- **macOS**：支持在应用内通过 **GitHub** 或 **Mirror 酱** 自动更新——收到更新提醒后点击「立即更新」，程序会自动下载并校验新版 `.dmg`，退出后原地替换 `.app` 并重启新版本。也可以手动前往 [下载页面](https://github.com/moesnow/March7thAssistant/releases/latest) 下载新版 `March7thAssistant_full_macos_arm64.dmg`，关闭小助手后拖入「应用程序」选择「替换」。用户数据存放在 `~/Library/Application Support/March7thAssistant/userdata`，无论自动更新还是手动覆盖安装都不会丢失设置和记录。
 
 ## 更多文档
 

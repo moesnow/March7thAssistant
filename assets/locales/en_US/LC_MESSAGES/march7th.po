@@ -15244,3 +15244,239 @@ msgstr "Account configuration sync failed"
 #: app/content/account_model.py:372
 msgid "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
 msgstr "Failed to read the latest account configuration. Account-related edits and task launches are paused. Please try again later."
+
+#: app/tools/agent_prompt.py:47
+msgid "命令行入口：{cli_path}，数据目录：{data_dir}"
+msgstr "CLI entry: {cli_path}, data directory: {data_dir}"
+
+#: app/card/messagebox_custom.py:610
+msgid "下载最新 macOS 安装包（.dmg），打开后拖入「应用程序」替换原应用即可，现有设置和数据不会丢失"
+msgstr ""
+"Download the latest macOS installer (.dmg), drag it into Applications to "
+"replace the app; your settings and data will be kept"
+
+#: app/card/messagebox_custom.py:612
+msgid "当前平台暂不支持自动更新，请前往官网下载最新版本"
+msgstr ""
+"Automatic updates are not yet supported on this platform. Please download "
+"the latest version from the official website"
+
+#: app/card/messagebox_custom.py:616
+msgid "前往官网"
+msgstr "Visit Website"
+
+#: app/card/messagebox_custom.py:618
+msgid "前往官网下载新版"
+msgstr "Download latest version from website"
+
+#: app/card/messagebox_custom.py:619
+msgid "前往下载"
+msgstr "Download"
+
+#: app/card/messagebox_custom.py:620
+msgid "前往发布页下载新版"
+msgstr "Download latest version from release page"
+
+#: app/card/messagebox_custom.py:623
+msgid "前往查看"
+msgstr "View"
+
+#: app/card/messagebox_custom.py:624
+msgid "查看版本发布页"
+msgstr "View release page"
+
+#: app/card/messagebox_custom.py:622
+msgid "当前新版本暂未提供兼容的 macOS 安装包，请前往发布页查看更新详情"
+msgstr "This release does not yet include a compatible macOS installer. Visit the release page for details."
+
+#: app/card/messagebox_custom.py:627
+msgid "当前平台暂不支持自动更新，请前往发布页查看最新版本"
+msgstr "Auto-update is not supported on this platform yet. Visit the release page to view the latest version."
+
+#: app/card/messagebox_custom.py:633
+msgid "发现新版本，请前往发布页查看安装包"
+msgstr "A new version is available. Visit the release page to check available installers."
+
+#: app/card/messagebox_custom.py:635
+msgid "发现新版本，请前往官网查看安装包"
+msgstr "A new version is available. Visit the official website to check available installers."
+
+msgid "Mirror酱 暂未提供当前平台或通道的更新包"
+msgstr ""
+"MirrorChyan does not have an update package for this platform or channel yet"
+
+msgid "Mirror酱 更新通道参数不受支持"
+msgstr "Unsupported MirrorChyan update channel parameter"
+
+msgid "Mirror酱 未返回下载地址，请检查 CDK 是否有效"
+msgstr ""
+"MirrorChyan did not return a download URL; please check whether your CDK is "
+"valid"
+
+msgid "Mirror酱 架构参数不受支持"
+msgstr "Unsupported MirrorChyan architecture parameter"
+
+msgid "Mirror酱 用户可以通过 CDK 高速下载并更新"
+msgstr "MirrorChyan users can download and update at high speed with a CDK"
+
+msgid "Mirror酱 系统参数不受支持"
+msgstr "Unsupported MirrorChyan OS parameter"
+
+msgid "Mirror酱 返回了不受支持的 macOS 更新包类型"
+msgstr "MirrorChyan returned an unsupported macOS update package type"
+
+msgid "下载的 macOS 安装包不存在"
+msgstr "The downloaded macOS installer package does not exist"
+
+msgid "下载的 macOS 安装包不完整或已损坏，请重试"
+msgstr ""
+"The downloaded macOS installer package is incomplete or corrupted; please "
+"retry"
+
+msgid "下载的文件不是有效的 macOS 磁盘映像（.dmg），请重试或切换更新源"
+msgstr ""
+"The downloaded file is not a valid macOS disk image (.dmg); please retry or "
+"switch update source"
+
+msgid "为防止异常降级，已拒绝从 {current} 降级安装到 {target}"
+msgstr "Refused to downgrade from {current} to {target} for safety"
+
+msgid "安装包中未找到有效的三月七小助手应用包（.app）"
+msgstr ""
+"No valid March7th Assistant application bundle (.app) was found in the "
+"installer"
+
+msgid "安装包版本（{actual}）与目标版本（{expected}）不一致，已中止安装"
+msgstr ""
+"Installer version ({actual}) does not match target version ({expected}); "
+"installation aborted"
+
+msgid "已有更新任务正在进行中，请稍候"
+msgstr "Another update task is already in progress; please wait"
+
+msgid "当前 Mirror酱 CDK 不支持实际下载，请使用正式 CDK"
+msgstr ""
+"This MirrorChyan CDK does not support actual downloads; please use a "
+"standard CDK"
+
+msgid "当前应用位于只读磁盘映像或只读目录，请先拖入「应用程序」文件夹后再自动更新"
+msgstr ""
+"The app is running from a read-only disk image or folder; please move it to "
+"Applications before auto-updating"
+
+msgid "当前应用正在系统临时隔离路径运行，请先将其移入「应用程序」文件夹后再自动更新"
+msgstr ""
+"The app is running from a temporary App Translocation path; please move it "
+"to Applications before auto-updating"
+
+msgid "当前新版本暂未提供兼容的 macOS 安装包"
+msgstr "No compatible macOS installer is available for this release yet"
+
+msgid "当前未以 macOS 应用包（.app）方式运行，无法执行自动更新"
+msgstr ""
+"Not running as a macOS application bundle (.app); cannot perform auto-update"
+
+msgid "当前账户对 {path} 缺少写入权限，请在图形界面中进行更新（按提示授权），或将应用移入用户「应用程序」目录后重试"
+msgstr ""
+"The current account lacks write permission to {path}; please update from the"
+" GUI to authorize, or move the app to ~/Applications and retry"
+
+msgid "挂载目录无效，无法定位新版本应用"
+msgstr "Invalid mount directory; unable to locate the new application bundle"
+
+msgid "新版本应用 Info.plist 无法解析"
+msgstr "Failed to parse Info.plist in the new application bundle"
+
+msgid "新版本应用包含越界链接：{path}"
+msgstr "The new application bundle contains an out-of-bounds symlink: {path}"
+
+msgid "新版本应用可执行文件缺少执行权限：{path}"
+msgstr ""
+"Executable in the new application bundle lacks execute permission: {path}"
+
+msgid "新版本应用架构与当前 Apple Silicon（arm64）不兼容，已中止安装"
+msgstr ""
+"The new application architecture is incompatible with Apple Silicon (arm64);"
+" installation aborted"
+
+msgid "新版本应用标识不匹配（期望 {expected}，实际 {actual}），已中止安装"
+msgstr ""
+"Bundle identifier mismatch (expected {expected}, got {actual}); installation"
+" aborted"
+
+msgid "新版本应用的版本号格式无效：{version}"
+msgstr "Invalid version format in the new application bundle: {version}"
+
+msgid "新版本应用签名校验未通过，安装包可能已损坏，已中止安装"
+msgstr ""
+"Code signature verification failed for the new app; the package may be "
+"corrupted and installation was aborted"
+
+msgid "新版本应用缺少 Info.plist，已中止安装"
+msgstr ""
+"Info.plist is missing from the new application bundle; installation aborted"
+
+msgid "新版本应用缺少必要组件：{path}"
+msgstr "Required component is missing from the new application bundle: {path}"
+
+msgid "新版本应用缺少版本标识文件，已中止安装"
+msgstr ""
+"Version file is missing from the new application bundle; installation "
+"aborted"
+
+msgid "新版本要求 macOS {required} 及以上，当前系统为 macOS {current}，已中止安装"
+msgstr ""
+"The new version requires macOS {required} or later (current: macOS "
+"{current}); installation aborted"
+
+msgid "无法挂载 macOS 安装包（.dmg），文件可能已损坏"
+msgstr "Unable to mount the macOS installer (.dmg); the file may be corrupted"
+
+msgid "无法读取 macOS 安装包"
+msgstr "Unable to read the macOS installer package"
+
+msgid "无法读取安装包内容"
+msgstr "Unable to read installer contents"
+
+msgid "暂存的新版本应用包不存在，请重新下载更新"
+msgstr ""
+"The staged new application bundle does not exist; please download the update"
+" again"
+
+msgid "暂存的新版本应用包无效"
+msgstr "The staged new application bundle is invalid"
+
+msgid "未找到已暂存的新版本应用包"
+msgstr "Staged new application bundle not found"
+
+msgid "未找到有效的 macOS 应用包路径，无法执行自动更新"
+msgstr ""
+"No valid macOS application bundle path was found; cannot perform auto-update"
+
+msgid "正在挂载并解压 macOS 安装包..."
+msgstr "Mounting and extracting macOS installer..."
+
+msgid "正在校验新版本应用完整性..."
+msgstr "Verifying new application bundle integrity..."
+
+msgid "正在检查更新环境..."
+msgstr "Checking update environment..."
+
+msgid "解压 macOS 安装包失败，请检查磁盘空间后重试"
+msgstr ""
+"Failed to extract the macOS installer; please check free disk space and "
+"retry"
+
+msgid "该渠道暂未提供当前平台安装包，请稍后重试"
+msgstr ""
+"This channel does not have an installer for your platform yet; please try "
+"again later"
+
+msgid "系统内置（WebKit）"
+msgstr "Built-in (WebKit)"
+
+msgid "macOS 推荐使用“系统内置（WebKit）”，免下载且支持无窗口后台运行"
+msgstr "Recommended on macOS: Built-in (WebKit) requires no download and supports background headless mode"
+
+msgid "推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载"
+msgstr "Recommended: Built-in (WebKit) requires no extra download; Integrated browser downloads automatically on first run"

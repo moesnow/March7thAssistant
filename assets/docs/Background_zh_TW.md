@@ -2,16 +2,17 @@
 
 > 本文件由簡體中文版經 OpenCC 簡繁轉換產生，用語以台灣習慣為準；內容如有差異，請以簡體中文版為準。
 
-想在小助手執行任務時繼續使用電腦，可以從下面四種方式中選擇：
+想在小助手執行任務時繼續使用電腦，可以從下面五種方式中選擇：
 
 | 方式 | 適用 | 對你的鍵鼠 | 配置難度 |
 |------|------|-----------|---------|
 | Windows 後臺模式（推薦） | Windows 本地遊戲 | 點選時短暫借用滑鼠，完成後歸還 | 設定裡切換即可 |
 | [桌面分身](/assets/docs/DesktopTwin.md)（實驗性） | Windows 專業版、企業版的本地遊戲 | 不佔用 | 工具箱裡開啟，需要賬戶登入密碼 |
 | 雲·星穹鐵道 | 雲遊戲 | 不佔用 | 設定裡開啟 |
+| [PlayCover](/assets/docs/PlayCover.md)（實驗性） | Apple Silicon 晶片的 Mac 上的 iOS 版遊戲 | 不佔用 | 需要自行準備 PlayCover 和 iOS 版遊戲 |
 | 遠端本地多使用者桌面（不推薦） | Windows 本地遊戲 | 不佔用當前桌面 | 需要給系統打補丁，已被桌面分身取代 |
 
-一般用 Windows 後臺模式就夠了。需要完全不佔用鍵鼠時，請使用 [桌面分身](/assets/docs/DesktopTwin.md)，開啟步驟、視窗操作和常見問題都在它的獨立頁面裡。
+一般用 Windows 後臺模式就夠了。需要完全不佔用鍵鼠時，請使用 [桌面分身](/assets/docs/DesktopTwin.md)，開啟步驟、視窗操作和常見問題都在它的獨立頁面裡。用 Mac 的話，選雲·星穹鐵道或 PlayCover：PlayCover 通過遊戲程序內的 MaaTools 介面截圖和點選，遊戲視窗可以被其他視窗擋住，但不能最小化。
 
 ## Windows 後臺模式（推薦）
 
@@ -75,6 +76,8 @@ background_mouse_protection: false
 開啟 `雲·星穹鐵道` 後，清體力、每日實訓、貨幣戰爭、差分宇宙等任務不再要求固定視窗，支援後臺執行，也可以開啟無視窗模式；鋤大地和模擬宇宙仍需要保持前臺全屏。
 
 雲遊戲不依賴本機遊戲視窗，也可以在 macOS、Linux、[Docker](/assets/docs/Docker.md) 和 [Termux 安卓](/assets/docs/Termux.md) 上執行，開啟方式見 [功能與設定詳解](/assets/docs/Reference.md#雲·星穹鐵道) 的「雲·星穹鐵道」。雲遊戲保持單賬號執行。
+
+Apple Silicon 晶片的 Mac 安裝 macOS 版後，雲遊戲預設使用系統內建的 WebKit，不需要另外下載瀏覽器，同樣可以開啟無視窗模式。
 
 ## 桌面分身（實驗性）
 

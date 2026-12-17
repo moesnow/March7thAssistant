@@ -252,6 +252,18 @@ class MainWindow(FluentWindow):
     TASK_EXIT_DELAY_MS = 5000
     ACCOUNT_BINDING_RETRY_LIMIT = 5
     ACCOUNT_BINDING_RETRY_INTERVAL_MS = 500
+    PREWARM_INITIAL_DELAY_MS = 400
+    PREWARM_INTERVAL_MS = 40
+    PREWARM_RETRY_MS = 200
+    PREWARM_PAGE_ORDER = (
+        'taskInterface',
+        'settingInterface',
+        'specialInterface',
+        'toolsInterface',
+        'warpInterface',
+        'workflowInterface',
+        'helpInterface',
+    )
     # 这些页面启动时先放占位页，取用时才真正构造（见 _lazy_interface）。
     taskInterface = _lazy_interface('taskInterface')
     specialInterface = _lazy_interface('specialInterface')
@@ -286,6 +298,13 @@ class MainWindow(FluentWindow):
         self._navigation_animation_running = False
         self.stackedWidget.view.aniStart.connect(lambda: setattr(self, '_navigation_animation_running', True))
         self.stackedWidget.view.aniFinished.connect(lambda: setattr(self, '_navigation_animation_running', False))
+        # 关闭切页时的上滑弹入动画，让已预热的页面点击即刻呈现。
+        self.stackedWidget.setAnimationEnabled(False)
+        self._defer_prewarm = False
+        self._prewarm_failed = set()
+        self._prewarm_timer = QTimer(self)
+        self._prewarm_timer.setSingleShot(True)
+        self._prewarm_timer.timeout.connect(self._runPrewarmStep)
         self._language_change_timer = QTimer(self)
         self._language_change_timer.setSingleShot(True)
         self._language_change_timer.timeout.connect(self._rebuild_interfaces_for_language)
@@ -342,13 +361,15 @@ class MainWindow(FluentWindow):
         if self.startup_task:
             QTimer.singleShot(1000, self._executeStartupTask)
         elif self.start_minimized_to_tray:
-            # 最小化到托盘启动：不弹出任何窗口，检查更新与公告推迟到主窗口首次显示
+            # 最小化到托盘启动：不弹出任何窗口，检查更新、公告与页面预热推迟到主窗口首次显示
             self._defer_startup_checks = True
+            self._defer_prewarm = True
         elif self._shouldOpenSetup():
             self._setup_checks_pending = True
             QTimer.singleShot(0, self, self._openInitialSetup)
         else:
             self._scheduleStartupChecks()
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
 
     def _restoreAutoPlot(self):
         # 复用工具箱既有的平台、连接状态及选项检查；已创建时不会再次启动。
@@ -398,6 +419,131 @@ class MainWindow(FluentWindow):
         if self._setup_checks_pending:
             self._setup_checks_pending = False
             self._scheduleStartupChecks()
+        self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
+
+    def _schedulePrewarm(self, delay=None):
+        """在界面空闲时逐片预建尚未构造的页面和子分类，不拖慢冷启动，也减少首次切页卡顿。"""
+        if (self._quitting or self.startup_task or self._defer_prewarm
+                or self._desktop_twin_hosting or self._setup_checks_pending or self._setup_dialog is not None
+                or not self.isVisible() or self.isMinimized()):
+            return
+        if self._nextPrewarmStep() is None:
+            return
+        self._prewarm_timer.start(self.PREWARM_INTERVAL_MS if delay is None else delay)
+
+    def _canPrewarm(self):
+        if (self._quitting or not self.isVisible() or self.isMinimized()
+                or self._desktop_twin_hosting
+                or self._setup_checks_pending or self._setup_dialog is not None):
+            return 'stop'
+        sidebar = getattr(self, 'sidebar', None)
+        sidebar_busy = (sidebar is not None and (
+            sidebar._dragWindowWidth is not None
+            or sidebar.animation.state() != QAbstractAnimation.State.Stopped
+        ))
+        if (self._navigation_animation_running
+                or self._evey_animation is not None
+                or self._pending_ui_language is not None
+                or self._language_change_timer.isActive()
+                or self._config_reload_timer.isActive()
+                or sidebar_busy
+                or QApplication.activeModalWidget() is not None
+                or QApplication.activePopupWidget() is not None
+                or QApplication.mouseButtons() != Qt.MouseButton.NoButton):
+            return 'defer'
+        return 'ready'
+
+    def _nextSubpageStep(self, name, page):
+        """返回已构建页面中下一个待预热的子项 (key, callable)；都已预热则返回 None。"""
+        if name in ('settingInterface', 'taskInterface', 'specialInterface'):
+            pages = getattr(page, 'pages', None)
+            if pages is None or not hasattr(pages, 'built'):
+                return None
+            built = pages.built()
+            for sub_id in pages:
+                key = (name, sub_id)
+                if sub_id not in built and key not in self._prewarm_failed:
+                    return key, lambda p=page, sid=sub_id: p.ensurePage(sid)
+            return None
+        if name == 'helpInterface':
+            from module.docs.catalog import SIDEBAR
+            docs = getattr(page, 'pages', None)
+            if docs is None:
+                return None
+            for manual in SIDEBAR:
+                doc_id = manual.id
+                key = (name, doc_id)
+                if doc_id not in docs and key not in self._prewarm_failed:
+                    return key, lambda p=page, did=doc_id: p.prewarmDocument(did)
+            return None
+        if name == 'warpInterface':
+            key = (name, '_data')
+            if (getattr(page, '_dirty', False) and key not in self._prewarm_failed
+                    and not cfg._readonly and not cfg.writes_suspended):
+                return key, page.reload
+        return None
+
+    def _nextPrewarmStep(self):
+        # 1. 若用户已打开某个多子页界面，优先把当前页其余子项补齐。
+        current = self.stackedWidget.currentWidget() if hasattr(self, 'stackedWidget') else None
+        if current is not None:
+            for name, page in self._pages.items():
+                if page is current:
+                    step = self._nextSubpageStep(name, page)
+                    if step is not None:
+                        return step
+                    break
+
+        # 2. 先补齐所有顶层页面（以及帮助默认文档、抽卡数据），保证侧栏各入口即点即开。
+        for name in self.PREWARM_PAGE_ORDER:
+            if name in self._page_builders and name not in self._prewarm_failed:
+                return name, lambda n=name: self.ensurePage(n)
+            page = self.builtPage(name)
+            if page is None:
+                continue
+            if name == 'helpInterface':
+                from .help_interface import DEFAULT_DOCUMENT
+                key = (name, DEFAULT_DOCUMENT)
+                if DEFAULT_DOCUMENT not in page.pages and key not in self._prewarm_failed:
+                    return key, lambda p=page, did=DEFAULT_DOCUMENT: p.prewarmDocument(did)
+            elif name == 'warpInterface':
+                step = self._nextSubpageStep(name, page)
+                if step is not None:
+                    return step
+
+        # 3. 再把其余已建页面里的子分类、子任务和帮助文档逐个补齐。
+        for name in ('settingInterface', 'taskInterface', 'specialInterface', 'helpInterface'):
+            page = self.builtPage(name)
+            if page is not None:
+                step = self._nextSubpageStep(name, page)
+                if step is not None:
+                    return step
+
+        return None
+
+    def _runPrewarmStep(self):
+        state = self._canPrewarm()
+        if state == 'stop':
+            return
+        if state == 'defer':
+            self._prewarm_timer.start(self.PREWARM_RETRY_MS)
+            return
+        step = self._nextPrewarmStep()
+        if step is None:
+            return
+        key, action = step
+        try:
+            action()
+        except Exception as exc:
+            self._prewarm_failed.add(key)
+            log.warning(f'后台预热页面失败：{key} {type(exc).__name__}: {exc}')
+        else:
+            # 某些步骤（例如损坏的帮助文档）内部吞掉异常而未产出页面，避免同一项反复重试。
+            next_step = self._nextPrewarmStep()
+            if next_step is not None and next_step[0] == key:
+                self._prewarm_failed.add(key)
+        if self._canPrewarm() != 'stop' and self._nextPrewarmStep() is not None:
+            self._prewarm_timer.start(self.PREWARM_INTERVAL_MS)
 
     def _executeStartupTask(self):
         """执行启动时指定的任务"""
@@ -827,7 +973,12 @@ class MainWindow(FluentWindow):
         page = self.ensurePage(name)
         if page is None:
             return False
+        if name == 'helpInterface' and page.current is None:
+            page._showDefault()
         self.switchTo(page)
+        # 用户刚主动切页时把下一次预热往后让一拍，优先让当前页完成首帧绘制。
+        if self._prewarm_timer.isActive():
+            self._prewarm_timer.start(self.PREWARM_RETRY_MS)
         return True
 
     def switchTo(self, interface):
@@ -899,6 +1050,7 @@ class MainWindow(FluentWindow):
             ).exec(),
             selectable=False, position=NavigationItemPosition.BOTTOM, tooltip=tr('赞赏')
         )
+        self.accountsInterface.setProperty('isStackedTransparent', False)
         self.stackedWidget.addWidget(self.accountsInterface)
         self._refreshAccountNavigation()
 
@@ -909,6 +1061,13 @@ class MainWindow(FluentWindow):
             'evey-decoration-upright.png', (-4, -9, 4, 3))
         self._searchShortcut = QShortcut(QKeySequence('Ctrl+K'), self)
         self._searchShortcut.activated.connect(self.openSearch)
+        if sys.platform == 'darwin':
+            from .common.application import install_macos_quit_event_filter
+
+            self._closeWindowShortcut = QShortcut(QKeySequence.StandardKey.Close, self)
+            self._closeWindowShortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            self._closeWindowShortcut.activated.connect(self.close)
+            self._macos_quit_filter = install_macos_quit_event_filter(QApplication.instance(), self)
         self.sidebar = WindowSidebar(self, self._initial_sidebar_width)
         self.sidebar.settled.connect(self._saveWindowState)
 
@@ -1021,8 +1180,9 @@ class MainWindow(FluentWindow):
             show_notice(NoticeEvent.FAILED.level, str(error), title=tr("无法打开首次配置向导"), parent=self)
             return False
         self._setup_dialog = dialog
-        # 向导还没走完时不要弹更新提示。
+        # 向导还没走完时不要弹更新提示，也暂停页面预热。
         self._startup_checks_timer.stop()
+        self._prewarm_timer.stop()
         actions = []
 
         def after_close(action):
@@ -1071,13 +1231,30 @@ class MainWindow(FluentWindow):
             return False
 
     def showEvent(self, event):
-        """主窗口显示时补做静默启动推迟的启动检查（检查更新/公告）"""
+        """主窗口显示时补做静默启动推迟的启动检查（检查更新/公告）与页面预热"""
         super().showEvent(event)
         if self._defer_startup_checks:
             self._defer_startup_checks = False
             self._scheduleStartupChecks()
+        if self._defer_prewarm:
+            self._defer_prewarm = False
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
+        elif not self.startup_task and not self._prewarm_timer.isActive():
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
         if self._evernight.unlocked and not self._evernight.animation_played:
             QTimer.singleShot(0, self._play_evey_animation)
+
+    def hideEvent(self, event):
+        self._prewarm_timer.stop()
+        super().hideEvent(event)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.isMinimized():
+                self._prewarm_timer.stop()
+            elif not self.startup_task and not self._prewarm_timer.isActive():
+                self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
 
     def _show_main_window(self):
         """显示主界面，macOS 下确保窗口置顶"""
@@ -1177,6 +1354,8 @@ class MainWindow(FluentWindow):
                 log.warning(f'切换账号后刷新专项任务页失败：{type(exc).__name__}: {exc}')
         self.searchIndex.invalidate()
         self.homeInterface.model.request_refresh()
+        self._prewarm_failed.clear()
+        self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
 
     def openAccountSwitcher(self, target):
         from .accounts.switcher import AccountSwitcher
@@ -1241,6 +1420,7 @@ class MainWindow(FluentWindow):
         self._desktop_twin_hosting = active
         cfg.writes_suspended = active
         if active:
+            self._prewarm_timer.stop()
             self._stopAccountBindingRetry(reset_exhausted=True)
         self._cancelTaskExit()
         self.runController.setDesktopTwinHosting(active)
@@ -1270,6 +1450,8 @@ class MainWindow(FluentWindow):
                 self._stopAccountBindingRetry(reset_exhausted=True)
         self._syncAccountBindingUi()
         self.toolsInterface.setDesktopTwinHosting(active)
+        if not active:
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
 
     def _ensureNoticeColumn(self):
         if self._notice_column is not None:
@@ -1588,6 +1770,8 @@ class MainWindow(FluentWindow):
             self.refreshBackendTasks()
             self._replace_settings_interface(replacement, state)
             replacement = None
+            self._prewarm_failed.clear()
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
             if (cfg._readonly or cfg.writes_suspended) and lang_code != previous_setting:
                 show_notice(NoticeEvent.PARTIAL.level, tr("配置写入已暂停，请恢复后再保存。"),
                             title=tr("已切换界面语言"), position=InfoBarPosition.TOP, duration=5000, parent=self)
@@ -1734,6 +1918,8 @@ class MainWindow(FluentWindow):
                 special.rebuild()
             self._replace_settings_interface(replacement, state)
             replacement = None
+            self._prewarm_failed.clear()
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
             if self._search_popup is not None and self._search_popup.isVisible():
                 self._search_popup.open(self._search_popup.input.text())
             if display_connection(cfg) != self._backend_connection:
@@ -1786,6 +1972,7 @@ class MainWindow(FluentWindow):
         # 保存窗口和清理任务期间会处理 Qt 事件，先停止定时器并拦住已排队的回调。
         self._quitting = True
         self._startup_checks_timer.stop()
+        self._prewarm_timer.stop()
         self._account_binding_retry_timer.stop()
         for check in self.findChildren(NetworkCheckThread):
             check.cancelAndWait()

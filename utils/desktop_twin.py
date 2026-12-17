@@ -69,7 +69,17 @@ def launcher_path():
 def launcher_server_key(session_id=None):
     """主 GUI 沿用安装路径的键，分身 GUI 追加 Windows 会话 ID。"""
     path_hash = hashlib.sha1(launcher_path().encode("utf-8")).hexdigest()
-    key = f"March7thAssistant_{path_hash}"
+    if sys.platform == "win32":
+        key = f"March7thAssistant_{path_hash}"
+    else:
+        # macOS / POSIX 的 Unix domain socket 路径上限为 104 字节（且含 $TMPDIR 前缀）；
+        # 常规情况缩短键名，若 $TMPDIR 本身过长则回退到 /tmp 下的每用户绝对路径，确保 listen 永不超长。
+        key = f"m7a_{path_hash[:16]}"
+        suffix = "" if session_id is None else f"_{session_id}"
+        tmp_dir = os.environ.get("TMPDIR") or "/tmp"
+        if len(os.path.join(tmp_dir, key + suffix).encode("utf-8")) >= 100:
+            uid = os.getuid() if hasattr(os, "getuid") else 0
+            key = f"/tmp/m7a_{uid}_{path_hash[:16]}"
     return key if session_id is None else f"{key}_{session_id}"
 
 

@@ -5,8 +5,8 @@ import subprocess
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QThread, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout
 from qfluentwidgets import BodyLabel, IndeterminateProgressBar, MessageBoxBase, PlainTextEdit, PrimaryPushButton, ProgressBar, PushButton, StateToolTip, SubtitleLabel
 
@@ -14,9 +14,15 @@ from app.common.icon import NoticeIcon
 from app.common.notice import NoticeEvent, NoticeLevel
 from app.components.update_notice import UpdateNoticeStrip
 from module.localization import tr
+from module.logger import log
 from utils import paths
 from utils.desktop_twin import in_desktop_twin
 from module.update.downloader import DownloadRecovery, format_size as _format_size
+from module.update.version_check import (
+    OFFICIAL_DOWNLOAD_URL,
+    is_macos_bundle_update_supported,
+    supports_in_app_update,
+)
 from module.update.update_engine import (
     UpdateCancelledError,
     UpdateEngine,
@@ -78,13 +84,28 @@ class UpdatePrepareWorker(QThread):
         file_name: str | None,
         sha256: str | None = None,
         parent=None,
+        *,
+        expected_version: str | None = None,
     ):
         super().__init__(parent)
         self.download_url = download_url
         self.file_name = file_name
         self.sha256 = sha256
-        self.engine: UpdateEngine | None = None
+        self.expected_version = expected_version
+        self.engine = None
         self._cancel_requested = False
+        self._prepared_session_lease = None
+
+    def take_session_lease(self):
+        lease = self._prepared_session_lease
+        self._prepared_session_lease = None
+        return lease
+
+    def release_session_lease(self):
+        lease = self._prepared_session_lease
+        self._prepared_session_lease = None
+        if lease is not None:
+            lease.release()
 
     def _on_progress(self, progress: UpdateProgress):
         self.progressChanged.emit(progress)
@@ -99,12 +120,23 @@ class UpdatePrepareWorker(QThread):
 
     def run(self):
         try:
-            engine = UpdateEngine(
-                progress_callback=self._on_progress,
-                recovery_callback=self.recoveryStarted.emit,
-                log_callback=self._on_log,
-                checksum_in_subprocess=True,
-            )
+            if is_macos_bundle_update_supported():
+                from module.update.macos_updater import MacOSUpdateEngine
+
+                engine = MacOSUpdateEngine(
+                    progress_callback=self._on_progress,
+                    recovery_callback=self.recoveryStarted.emit,
+                    log_callback=self._on_log,
+                    expected_version=self.expected_version,
+                    interactive=True,
+                )
+            else:
+                engine = UpdateEngine(
+                    progress_callback=self._on_progress,
+                    recovery_callback=self.recoveryStarted.emit,
+                    log_callback=self._on_log,
+                    checksum_in_subprocess=True,
+                )
             self.engine = engine
             if self.download_url and self.file_name:
                 engine.set_package(self.download_url, self.file_name, self.sha256)
@@ -113,6 +145,8 @@ class UpdatePrepareWorker(QThread):
                 engine.request_cancel()
 
             if not engine.prepare_update():
+                if hasattr(engine, "release_session_lease"):
+                    engine.release_session_lease()
                 if self._cancel_requested:
                     self.cancelled.emit()
                     return
@@ -120,9 +154,15 @@ class UpdatePrepareWorker(QThread):
                 return
 
             if self._cancel_requested:
+                if hasattr(engine, "_cleanup_current_session"):
+                    engine._cleanup_current_session()
+                elif hasattr(engine, "release_session_lease"):
+                    engine.release_session_lease()
                 self.cancelled.emit()
                 return
 
+            if hasattr(engine, "take_session_lease"):
+                self._prepared_session_lease = engine.take_session_lease()
             self.prepared.emit(engine.file_name or "", engine.extract_folder_path or "")
         except UpdateCancelledError:
             self.cancelled.emit()
@@ -133,6 +173,8 @@ class UpdatePrepareWorker(QThread):
             self.logWritten.emit("error", traceback.format_exc())
             self.failed.emit(str(e) or tr("更新失败"))
         finally:
+            if self.engine is not None and hasattr(self.engine, "release_session_lease"):
+                self.engine.release_session_lease()
             self.engine = None
 
 
@@ -143,12 +185,15 @@ class UpdaterWindow(MessageBoxBase):
         download_url: str | None,
         file_name: str | None,
         sha256: str | None = None,
+        *,
+        expected_version: str | None = None,
     ):
         super().__init__(parent=main_window)
         self.main_window = main_window
         self.download_url = download_url
         self.file_name = file_name
         self.sha256 = sha256
+        self.expected_version = expected_version
         self.worker: UpdatePrepareWorker | None = None
         self.background_tooltip: ClickableStateToolTip | None = None
         self.is_running = False
@@ -157,6 +202,7 @@ class UpdaterWindow(MessageBoxBase):
         self._awaiting_install = False
         self._prepared_file_name: str | None = None
         self._prepared_extract_folder_path: str | None = None
+        self._session_lease = None
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowModality(Qt.NonModal)
         self._init_ui()
@@ -336,10 +382,20 @@ class UpdaterWindow(MessageBoxBase):
         if self.worker is not None:
             self.worker.cancel()
 
+    def _release_session_lease(self, *, include_worker: bool = True):
+        lease = getattr(self, "_session_lease", None)
+        self._session_lease = None
+        if lease is not None:
+            lease.release()
+        worker = getattr(self, "worker", None)
+        if include_worker and worker is not None and hasattr(worker, "release_session_lease"):
+            worker.release_session_lease()
+
     def _start_update(self):
         if self.worker is not None and self.worker.isRunning():
             return
 
+        self._release_session_lease()
         self._cancel_requested = False
         self._is_in_background = False
         self._awaiting_install = False
@@ -363,6 +419,7 @@ class UpdaterWindow(MessageBoxBase):
             self.file_name,
             self.sha256,
             self,
+            expected_version=self.expected_version,
         )
         self.worker.progressChanged.connect(self._on_progress_changed)
         self.worker.recoveryStarted.connect(self._on_download_recovery)
@@ -406,13 +463,32 @@ class UpdaterWindow(MessageBoxBase):
             self.detail_label.setText(f"{_format_size(current)} / {_format_size(total)}")
 
     def _launch_helper(self, file_name: str, extract_folder_path: str):
+        if not supports_in_app_update():
+            raise RuntimeError(f"当前平台暂不支持自动更新，请前往官网 {OFFICIAL_DOWNLOAD_URL} 下载最新版本")
+
+        start_minimized = bool(self.main_window is not None and self.main_window.is_minimized_to_tray())
+        if is_macos_bundle_update_supported():
+            from module.update.macos_updater import launch_macos_finalize_helper
+
+            if not extract_folder_path:
+                raise FileNotFoundError(tr("未找到已暂存的新版本应用包"))
+            self._append_log("info", f"启动 macOS 更新安装器 (PID={os.getpid()})")
+            launch_macos_finalize_helper(
+                extract_folder_path,
+                wait_pid=os.getpid(),
+                start_minimized_to_tray=start_minimized,
+                interactive=True,
+                relaunch_app=True,
+            )
+            return
+
         source_file = paths.runtime_path(os.path.abspath("./March7th Updater.exe"))
         if not os.path.exists(source_file):
             raise FileNotFoundError(tr("未找到更新程序"))
 
         creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         command = [source_file, "--mode", "finalize", "--wait-pid", str(os.getpid())]
-        if self.main_window is not None and self.main_window.is_minimized_to_tray():
+        if start_minimized:
             command.append("--start-minimized-to-tray")
         command.extend(["--file-name", file_name])
         if extract_folder_path:
@@ -426,6 +502,10 @@ class UpdaterWindow(MessageBoxBase):
         )
 
     def _on_prepared(self, file_name: str, extract_folder_path: str):
+        self._release_session_lease(include_worker=False)
+        worker = getattr(self, "worker", None)
+        if worker is not None and hasattr(worker, "take_session_lease"):
+            self._session_lease = worker.take_session_lease()
         if self._cancel_requested:
             self._on_cancelled()
             return
@@ -490,6 +570,7 @@ class UpdaterWindow(MessageBoxBase):
             QTimer.singleShot(200, self.close)
 
     def _on_cancelled(self):
+        self._release_session_lease()
         self.restore_from_background()
         self._awaiting_install = False
         self._set_running_state(False)
@@ -502,6 +583,7 @@ class UpdaterWindow(MessageBoxBase):
         self._append_log("info", "更新已取消")
 
     def _on_failed(self, message: str):
+        self._release_session_lease()
         self.restore_from_background()
         self._awaiting_install = False
         self._set_running_state(False)
@@ -514,6 +596,7 @@ class UpdaterWindow(MessageBoxBase):
         self._append_log("error", message)
 
     def _on_no_update(self, message: str):
+        self._release_session_lease()
         self.restore_from_background()
         self._awaiting_install = False
         self._set_running_state(False)
@@ -531,6 +614,7 @@ class UpdaterWindow(MessageBoxBase):
             event.ignore()
             return
 
+        self._release_session_lease()
         self._close_background_tooltip()
         if self.main_window is not None and getattr(self.main_window, "gui_update_window", None) is self:
             self.main_window.gui_update_window = None
@@ -542,13 +626,26 @@ def show_update_window(
     download_url: str | None,
     file_name: str | None,
     sha256: str | None = None,
+    *,
+    expected_version: str | None = None,
 ):
+    if not supports_in_app_update():
+        log.warning(f"当前平台暂不支持应用内自动更新，已改为打开官网下载页: {OFFICIAL_DOWNLOAD_URL}")
+        QDesktopServices.openUrl(QUrl(OFFICIAL_DOWNLOAD_URL))
+        return None
+
     existing = getattr(main_window, "gui_update_window", None)
     if existing is not None:
         existing.restore_from_background()
         return existing
 
-    window = UpdaterWindow(main_window, download_url, file_name, sha256)
+    window = UpdaterWindow(
+        main_window,
+        download_url,
+        file_name,
+        sha256,
+        expected_version=expected_version,
+    )
     main_window.gui_update_window = window
     window.show()
     window.raise_()

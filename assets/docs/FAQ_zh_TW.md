@@ -16,7 +16,7 @@ A：March7thAssistant 接入了第三方服務 [Mirror醬](https://mirrorchyan.c
 
 同時 CDK 也可以用於其他接入 Mirror醬 的專案，例如 MAA 等。
 
-[首次下載可點我前往 Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=&arch=&channel=stable&source=m7a-faq)
+[首次下載可點我前往 Mirror醬 高速下載](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=windows&arch=&channel=stable&source=m7a-faq)，macOS 安裝包請前往 [Mirror醬 macOS 下載頁](https://mirrorchyan.com/zh/download?rid=March7thAssistant&os=macos&arch=arm64&channel=stable&source=m7a-faq)
 
 ### Q：手機上能用小助手嗎？
 
@@ -35,6 +35,39 @@ Windows Defender：`病毒和威脅防護` → `管理設定` → `新增或刪�
 （注意：可能還需要將 `應用和瀏覽器控制` → `智慧應用控制設定` → `切換為關閉` ）
 
 火絨安全軟體：`主介面` → `右上角選單` → `信任區` 可以參考 [教程](https://cs.xunyou.com/html/282/15252.shtml) 圖示操作
+
+### Q：macOS 首次開啟提示「無法驗證開發者」或「已損壞，無法開啟」怎麼辦？
+
+A：本專案是免費開源軟體，未購買 Apple 開發者會員，因此未經過蘋果公證。通過瀏覽器下載安裝包並拖入「應用程式」後，macOS 會為檔案加上下載隔離標記（`com.apple.quarantine`），首次開啟可能出現兩種提示：
+
+- **「無法驗證開發者」/「Apple 無法檢查其是否包含惡意軟體」**：未公證開源應用的常規安全攔截。
+- **「已損壞，無法開啟」**：既可能是未公證應用觸發的隔離攔截，也可能是安裝包**下載不完整或來源異常**導致的真實損壞。**請先確認安裝包來自官方 [GitHub Releases](https://github.com/moesnow/March7thAssistant/releases/latest) 或 Mirror醬（可以在終端執行 `shasum -a 256 ~/Downloads/March7thAssistant_full_macos_arm64.dmg`，把結果和釋出頁上這個檔案旁邊顯示的 SHA-256 校驗值對比，或者重新下載一次）**，確認來源與完整性後再執行單應用放行。
+
+請先確認已經把「三月七小助手」（非中文系統與終端中的實際檔名為 `March7th Assistant.app`）拖進了「應用程式（Applications）」資料夾，再按下面方式二選一：
+
+1. **方法一（推薦：核驗來源後清除單應用隔離標記，一步到位）**：確認來自官方釋出頁且檔案完整後，不需要輸入管理員密碼。按 `Command + 空格` 搜並開啟 Mac 自帶的「終端」，貼上執行下面這行命令（路徑需保持英文檔名 `March7th Assistant.app`），無報錯返回後重新雙擊開啟「三月七小助手」即可（若仍提示損壞，請重新下載並核對 SHA-256 校驗值）：
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/March7th Assistant.app"
+```
+
+2. **方法二（圖形介面放行，僅適合提示「無法驗證開發者」時）**：先點「完成」關閉提示框。開啟 Mac 的「系統設定」，進入「隱私與安全性」，往下滑找到被攔截的「三月七小助手」（非中文系統顯示為 `March7th Assistant`），點「仍要開啟」，輸入開機密碼確認即可。如果頁面裡未出現「仍要開啟」按鈕，在確認官方來源與檔案完整後改用上面的方法一。
+
+注意：只需清除這一個應用的隔離屬性，請不要關閉整個系統的 Gatekeeper 或關閉系統完整性保護（SIP）。首次放行後，後續通過小助手內建的自動更新升級無需再次手動清除隔離標記；若是手動重新下載 DMG 覆蓋安裝且再次出現攔截提示，確認檔案完整後重新執行上面的 `xattr` 命令即可。如果提示系統版本過低或無法在此 Mac 上執行，請確認電腦為 Apple Silicon（M 系列晶片）且系統為 macOS 15 及以上。
+
+### Q：macOS 安裝版如何更新？資料和日誌儲存在哪裡？升級會丟資料嗎？
+
+A：macOS 安裝版（中文系統下顯示為「三月七小助手」，實際包路徑為 `/Applications/March7th Assistant.app`）支援在應用內通過 **GitHub** 或 **Mirror 醬** 直接自動更新：發現新版本後點擊「立即更新」，程式會自動下載並校驗安裝包完整性，退出後原地替換 `.app` 並重啟新版本（若應用位於需要管理員許可權的目錄，會彈出 macOS 原生授權框）。也可以手動下載新版 `.dmg` 關閉小助手後拖入「應用程式」選擇「替換」。
+
+配置、執行記錄、抽卡記錄、日誌等使用者資料統一儲存在：
+
+```text
+~/Library/Application Support/March7thAssistant/userdata
+```
+
+因為使用者資料與應用程式包分開存放，無論應用內自動更新還是手動拖入覆蓋升級，都不會丟失任何設定和記錄。注意：由於應用採用免費 Ad-hoc 簽名，升級後若使用 PlayCover 模式時發現輔助功能或錄屏許可權失效，開啟 Mac 的「系統設定」，在「隱私與安全性」中重新勾選一次即可。
+
+在 Finder（訪達）中 `~/Library`（資源庫）預設是隱藏的，平時不需要手動翻找目錄，直接開啟小助手的「設定 → 資料與備份」，點選「資料資料夾」右側的「開啟資料夾」即可直達該目錄；檢視執行日誌也可以在「執行」頁點「開啟日誌資料夾」。Apple Silicon Mac 玩雲遊戲預設使用「系統內建（WebKit）」，無需額外下載瀏覽器；若改用整合/Chrome/Edge 瀏覽器或 ADB 工具，相關元件儲存在同級的 `WebBrowser` 與 `PlatformTools` 目錄中。如果是從原始碼執行小助手，資料仍儲存在程式碼倉庫目錄內的 `userdata`。
 
 ### Q：開了濾鏡、幀率顯示或效能檢測軟體後，為什麼總是識別失敗/提示切換到介面失敗？
 

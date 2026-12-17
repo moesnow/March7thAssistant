@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from utils import paths
 from tools.kitchen import (
     _send_input,
     _work_clock,
@@ -73,12 +74,7 @@ class EntryView:
 
 @cache
 def _world_template():
-    # 打包版的 assets 与 exe 同级，模块的 __file__ 则位于 libraries 下。
-    if getattr(sys, 'frozen', False):
-        root = Path(sys.executable).resolve().parent
-    else:
-        root = Path(__file__).resolve().parents[1]
-    path = root / 'assets/images/screen/main.png'
+    path = paths.resource_dir() / 'assets/images/screen/main.png'
     with Image.open(path) as image:
         return np.asarray(image.convert('L'))
 

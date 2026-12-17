@@ -11,10 +11,11 @@ from module.notification.results import Delivery
 from module.overview.cards import preview
 from module.search import SearchIndex
 from module.task_catalog import TASKS, estimate, status
+from utils import paths
 
 
 class SampleConfig:
-    example_path = str(Path(__file__).resolve().parents[1] / "assets/config/config.example.yaml")
+    example_path = str(paths.resource_dir() / "assets/config/config.example.yaml")
 
     def __init__(self):
         self.config = YAML(typ="safe").load(Path(self.example_path))

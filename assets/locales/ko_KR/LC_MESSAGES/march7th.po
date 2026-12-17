@@ -14552,3 +14552,199 @@ msgstr "계정 설정 동기화 실패"
 #: app/content/account_model.py:372
 msgid "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
 msgstr "최신 계정 설정을 불러오지 못해 계정 관련 편집과 작업 시작이 일시 중지되었습니다. 잠시 후 다시 시도해 주세요"
+
+#: app/tools/agent_prompt.py:47
+msgid "命令行入口：{cli_path}，数据目录：{data_dir}"
+msgstr "CLI 진입점: {cli_path}, 데이터 디렉터리: {data_dir}"
+
+#: app/card/messagebox_custom.py:610
+msgid "下载最新 macOS 安装包（.dmg），打开后拖入「应用程序」替换原应用即可，现有设置和数据不会丢失"
+msgstr "최신 macOS 설치 파일(.dmg)을 다운로드하여 응용 프로그램 폴더로 끌어다 덮어쓰세요. 기존 설정과 데이터는 유지됩니다"
+
+#: app/card/messagebox_custom.py:612
+msgid "当前平台暂不支持自动更新，请前往官网下载最新版本"
+msgstr "현재 플랫폼에서는 자동 업데이트를 지원하지 않습니다. 공식 사이트에서 최신 버전을 다운로드하세요"
+
+#: app/card/messagebox_custom.py:616
+msgid "前往官网"
+msgstr "공식 사이트로 이동"
+
+#: app/card/messagebox_custom.py:618
+msgid "前往官网下载新版"
+msgstr "공식 사이트에서 새 버전 다운로드"
+
+#: app/card/messagebox_custom.py:619
+msgid "前往下载"
+msgstr "다운로드"
+
+#: app/card/messagebox_custom.py:620
+msgid "前往发布页下载新版"
+msgstr "릴리스 페이지에서 최신 버전 다운로드"
+
+#: app/card/messagebox_custom.py:623
+msgid "前往查看"
+msgstr "보기"
+
+#: app/card/messagebox_custom.py:624
+msgid "查看版本发布页"
+msgstr "릴리스 페이지 보기"
+
+#: app/card/messagebox_custom.py:622
+msgid "当前新版本暂未提供兼容的 macOS 安装包，请前往发布页查看更新详情"
+msgstr "이번 새 버전에는 호환되는 macOS 설치 파일이 아직 제공되지 않습니다. 릴리스 페이지에서 업데이트 내용을 확인해 주세요."
+
+#: app/card/messagebox_custom.py:627
+msgid "当前平台暂不支持自动更新，请前往发布页查看最新版本"
+msgstr "현재 플랫폼에서는 자동 업데이트를 지원하지 않습니다. 릴리스 페이지에서 최신 버전을 확인해 주세요."
+
+#: app/card/messagebox_custom.py:633
+msgid "发现新版本，请前往发布页查看安装包"
+msgstr "새 버전이 있습니다. 릴리스 페이지에서 설치 패키지를 확인해 주세요"
+
+#: app/card/messagebox_custom.py:635
+msgid "发现新版本，请前往官网查看安装包"
+msgstr "새 버전이 있습니다. 공식 웹사이트에서 설치 패키지를 확인해 주세요"
+
+msgid "Mirror酱 暂未提供当前平台或通道的更新包"
+msgstr "MirrorChyan에 현재 플랫폼 또는 채널용 업데이트 패키지가 아직 없습니다"
+
+msgid "Mirror酱 更新通道参数不受支持"
+msgstr "지원되지 않는 MirrorChyan 업데이트 채널 매개변수입니다"
+
+msgid "Mirror酱 未返回下载地址，请检查 CDK 是否有效"
+msgstr "MirrorChyan에서 다운로드 URL을 반환하지 않았습니다. CDK가 유효한지 확인해 주세요"
+
+msgid "Mirror酱 架构参数不受支持"
+msgstr "지원되지 않는 MirrorChyan 아키텍처 매개변수입니다"
+
+msgid "Mirror酱 用户可以通过 CDK 高速下载并更新"
+msgstr "MirrorChyan 사용자는 CDK로 고속 다운로드 및 업데이트를 할 수 있습니다"
+
+msgid "Mirror酱 系统参数不受支持"
+msgstr "지원되지 않는 MirrorChyan 운영체제 매개변수입니다"
+
+msgid "Mirror酱 返回了不受支持的 macOS 更新包类型"
+msgstr "MirrorChyan에서 지원되지 않는 macOS 업데이트 패키지 형식을 반환했습니다"
+
+msgid "下载的 macOS 安装包不存在"
+msgstr "다운로드한 macOS 설치 패키지가 존재하지 않습니다"
+
+msgid "下载的 macOS 安装包不完整或已损坏，请重试"
+msgstr "다운로드한 macOS 설치 패키지가 불완전하거나 손상되었습니다. 다시 시도해 주세요"
+
+msgid "下载的文件不是有效的 macOS 磁盘映像（.dmg），请重试或切换更新源"
+msgstr "다운로드한 파일이 유효한 macOS 디스크 이미지(.dmg)가 아닙니다. 다시 시도하거나 업데이트 소스를 변경해 주세요"
+
+msgid "为防止异常降级，已拒绝从 {current} 降级安装到 {target}"
+msgstr "예기치 않은 다운그레이드를 방지하기 위해 {current}에서 {target}(으)로의 설치를 거부했습니다"
+
+msgid "安装包中未找到有效的三月七小助手应用包（.app）"
+msgstr "설치 패키지에서 유효한 March7th Assistant 앱 번들(.app)을 찾지 못했습니다"
+
+msgid "安装包版本（{actual}）与目标版本（{expected}）不一致，已中止安装"
+msgstr "설치 패키지 버전({actual})이 대상 버전({expected})과 일치하지 않아 설치를 중단했습니다"
+
+msgid "已有更新任务正在进行中，请稍候"
+msgstr "다른 업데이트 작업이 이미 진행 중입니다. 잠시 기다려 주세요"
+
+msgid "当前 Mirror酱 CDK 不支持实际下载，请使用正式 CDK"
+msgstr "현재 MirrorChyan CDK는 실제 다운로드를 지원하지 않습니다. 정식 CDK를 사용해 주세요"
+
+msgid "当前应用位于只读磁盘映像或只读目录，请先拖入「应用程序」文件夹后再自动更新"
+msgstr "앱이 읽기 전용 디스크 이미지 또는 폴더에서 실행 중입니다. 자동 업데이트 전에 응용 프로그램 폴더로 옮겨 주세요"
+
+msgid "当前应用正在系统临时隔离路径运行，请先将其移入「应用程序」文件夹后再自动更新"
+msgstr ""
+"앱이 임시 격리 경로(App Translocation)에서 실행 중입니다. 자동 업데이트 전에 응용 프로그램 폴더로 옮겨 주세요"
+
+msgid "当前新版本暂未提供兼容的 macOS 安装包"
+msgstr "이번 새 버전에는 호환되는 macOS 설치 패키지가 아직 제공되지 않았습니다"
+
+msgid "当前未以 macOS 应用包（.app）方式运行，无法执行自动更新"
+msgstr "macOS 앱 번들(.app) 형태로 실행 중이 아니므로 자동 업데이트를 수행할 수 없습니다"
+
+msgid "当前账户对 {path} 缺少写入权限，请在图形界面中进行更新（按提示授权），或将应用移入用户「应用程序」目录后重试"
+msgstr ""
+"현재 계정에 {path}에 대한 쓰기 권한이 없습니다. GUI에서 업데이트하여 인증하거나 앱을 ~/Applications로 옮긴 뒤 다시"
+" 시도해 주세요"
+
+msgid "挂载目录无效，无法定位新版本应用"
+msgstr "마운트 디렉터리가 유효하지 않아 새 버전 앱을 찾을 수 없습니다"
+
+msgid "新版本应用 Info.plist 无法解析"
+msgstr "새 버전 앱의 Info.plist를 구문 분석할 수 없습니다"
+
+msgid "新版本应用包含越界链接：{path}"
+msgstr "새 버전 앱에 범위를 벗어난 링크가 포함되어 있습니다: {path}"
+
+msgid "新版本应用可执行文件缺少执行权限：{path}"
+msgstr "새 버전 앱의 실행 파일에 실행 권한이 없습니다: {path}"
+
+msgid "新版本应用架构与当前 Apple Silicon（arm64）不兼容，已中止安装"
+msgstr "새 버전 앱 아키텍처가 Apple Silicon(arm64)과 호환되지 않아 설치를 중단했습니다"
+
+msgid "新版本应用标识不匹配（期望 {expected}，实际 {actual}），已中止安装"
+msgstr "새 버전 앱의 번들 식별자가 일치하지 않아 설치를 중단했습니다 (예상: {expected}, 실제: {actual})"
+
+msgid "新版本应用的版本号格式无效：{version}"
+msgstr "새 버전 앱의 버전 형식이 유효하지 않습니다: {version}"
+
+msgid "新版本应用签名校验未通过，安装包可能已损坏，已中止安装"
+msgstr "새 버전 앱의 코드 서명 검증에 실패했습니다. 패키지가 손상되었을 수 있어 설치를 중단했습니다"
+
+msgid "新版本应用缺少 Info.plist，已中止安装"
+msgstr "새 버전 앱에 Info.plist가 없어 설치를 중단했습니다"
+
+msgid "新版本应用缺少必要组件：{path}"
+msgstr "새 버전 앱에 필수 구성 요소가 누락되었습니다: {path}"
+
+msgid "新版本应用缺少版本标识文件，已中止安装"
+msgstr "새 버전 앱에 버전 파일이 없어 설치를 중단했습니다"
+
+msgid "新版本要求 macOS {required} 及以上，当前系统为 macOS {current}，已中止安装"
+msgstr "새 버전은 macOS {required} 이상이 필요합니다 (현재: macOS {current}). 설치를 중단했습니다"
+
+msgid "无法挂载 macOS 安装包（.dmg），文件可能已损坏"
+msgstr "macOS 설치 패키지(.dmg)를 마운트할 수 없습니다. 파일이 손상되었을 수 있습니다"
+
+msgid "无法读取 macOS 安装包"
+msgstr "macOS 설치 패키지를 읽을 수 없습니다"
+
+msgid "无法读取安装包内容"
+msgstr "설치 패키지 내용을 읽을 수 없습니다"
+
+msgid "暂存的新版本应用包不存在，请重新下载更新"
+msgstr "임시 준비된 새 버전 앱 번들이 존재하지 않습니다. 업데이트를 다시 다운로드해 주세요"
+
+msgid "暂存的新版本应用包无效"
+msgstr "임시 준비된 새 버전 앱 번들이 유효하지 않습니다"
+
+msgid "未找到已暂存的新版本应用包"
+msgstr "임시 준비된 새 버전 앱 번들을 찾지 못했습니다"
+
+msgid "未找到有效的 macOS 应用包路径，无法执行自动更新"
+msgstr "유효한 macOS 앱 번들 경로를 찾지 못해 자동 업데이트를 수행할 수 없습니다"
+
+msgid "正在挂载并解压 macOS 安装包..."
+msgstr "macOS 설치 패키지를 마운트하고 압축을 푸는 중..."
+
+msgid "正在校验新版本应用完整性..."
+msgstr "새 버전 앱의 무결성을 검증하는 중..."
+
+msgid "正在检查更新环境..."
+msgstr "업데이트 환경을 확인하는 중..."
+
+msgid "解压 macOS 安装包失败，请检查磁盘空间后重试"
+msgstr "macOS 설치 패키지 압축 해제에 실패했습니다. 디스크 여유 공간을 확인한 뒤 다시 시도해 주세요"
+
+msgid "该渠道暂未提供当前平台安装包，请稍后重试"
+msgstr "이 채널에는 현재 플랫폼용 설치 패키지가 아직 없습니다. 잠시 후 다시 시도해 주세요"
+
+msgid "系统内置（WebKit）"
+msgstr "시스템 내장 (WebKit)"
+
+msgid "macOS 推荐使用“系统内置（WebKit）”，免下载且支持无窗口后台运行"
+msgstr "macOS에서는 별도 다운로드 없이 백그라운드 실행을 지원하는 '시스템 내장 (WebKit)' 사용을 권장합니다"
+
+msgid "推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载"
+msgstr "추가 다운로드가 필요 없는 '시스템 내장 (WebKit)' 사용을 권장합니다. 통합 브라우저는 첫 실행 시 자동으로 다운로드됩니다"
