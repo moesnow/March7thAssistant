@@ -119,6 +119,29 @@ def detect_cards(rgb, kind):
     return cards
 
 
+def selection_matches(before, after, kind, cards):
+    """点击前复核静态区域，避免重新执行整套 OCR 和模板匹配。"""
+    def changed(left, top, right, bottom):
+        # 先平滑图标边缘的压缩噪声，再判断局部是否有明显变化。
+        old = cv2.blur(before[top:bottom, left:right], (5, 5))
+        new = cv2.blur(after[top:bottom, left:right], (5, 5))
+        return np.mean(cv2.absdiff(old, new) > 32) > 0.03
+
+    if changed(96, 63, 238, 97):  # 前一帧已识别的标题
+        return False
+    spacing, y = CARD_LAYOUT[kind]
+    centers = _card_centers(cv2.cvtColor(after, cv2.COLOR_RGB2HSV), spacing, y)
+    if centers != tuple(card.x for card in cards):
+        return False
+    for x in centers:
+        if (changed(x - 205, 250, x - 119, 292)  # 左上角标记
+                or changed(x + 156, 255, x + 195, 294)  # 推荐标记
+                or changed(x - 145, y - 10, x + 145, y + 11)  # 品质色带
+                or changed(x - 145, 555, x + 145, 650)):  # 卡片内容
+            return False
+    return True
+
+
 def choose_card(cards, *, prefer_new=True, prefer_expanded=True, prefer_recommended=True, prefer_quality=True):
     """逐级查找，命中同一优先级时取最左侧。二选一无可用信息时沿用左侧。"""
     for enabled, attr, label in (

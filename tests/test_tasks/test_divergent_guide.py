@@ -86,7 +86,7 @@ def test_apply_once_and_return_to_equation(game, monkeypatch, use_team, label, c
     assert len(rest) == 6
     # 橙色推荐方程胜过蓝色推荐，蓝色推荐祝福胜过金卡，无推荐时选金卡。
     for click, confirm, expected in zip(rest[::2], rest[1::2], [1430, 484, 960]):
-        assert click.args[1] == "crop"
+        assert click.args[1] == "crop" and click.kwargs["take_screenshot"] is False
         x, _, width, _ = click.args[0]
         assert round((x + width / 2) * 1920) == expected
         assert confirm.args[0] == "确认"
@@ -213,3 +213,37 @@ def test_last_escape_can_return_to_equation(game):
     guide.apply_guide(auto, use_team=True)
     assert [call.args for call in auto.press_key.call_args_list] == [("esc",), ("esc",)]
     assert auto.find_element.call_args.args[0] == "选择方程"
+
+
+@pytest.mark.parametrize("change", ["title", "layout", "card", "book", "quality"])
+def test_screen_changes_during_card_recognition(game, monkeypatch, change):
+    obj, auto = game
+    first = _selection_frame(476, [(484, (110, 150, 250))])
+    second = first.copy()
+    if change == "title":
+        second[65:95, 177:228] = 230
+    elif change == "layout":
+        second[520:550] = 0
+        for x in (722, 1198):
+            second[520:550, x - 190:x + 190] = 180
+    elif change == "card":
+        second[560:637, 360:620] = 180
+    elif change == "book":
+        second[255:294, 640:679] = 0
+    else:
+        second[520:550, 320:640] = 180
+
+    frames = iter([first, second])
+    auto.take_screenshot.side_effect = lambda: setattr(auto, "screenshot", next(frames))
+    monkeypatch.setattr(cards, "read_line", lambda _: "选择祝福")
+    obj.process_blessing()
+    auto.click_element.assert_not_called()
+
+
+def test_card_recheck_tolerates_local_noise():
+    frame = _selection_frame(476, [(484, (16, 235, 255))])
+    noisy = frame.copy()
+    # 模拟推荐图标周围的高频压缩噪声，布局和卡片内容没有改变。
+    noisy[255:294:2, 640:679:2] ^= 40
+    options = cards.detect_cards(frame, "blessing")
+    assert cards.selection_matches(frame, noisy, "blessing", options)

@@ -1237,9 +1237,14 @@ class DivergentUniverse:
             prefer_recommended=cfg.divergent_prefer_recommended, prefer_quality=cfg.divergent_prefer_quality,
         )
         log.debug(f"{title}识别结果：{cards}")
+        # crop 点击只换算坐标，先校验新帧并用这一帧定位，避免点击变化后的界面。
+        auto.take_screenshot()
+        if not divergent_cards.selection_matches(rgb, divergent_cards.game_frame(auto.screenshot), kind, cards):
+            log.warning(f"{title}界面已变化，跳过点击并等待重新识别")
+            return
         log.info(f"{title}：按{reason}选择第 {cards.index(card) + 1} 张")
         position = ((card.x - 45) / 1920, 408 / 1080, 90 / 1920, 100 / 1080)
-        if not auto.click_element(position, "crop"):
+        if not auto.click_element(position, "crop", take_screenshot=False):
             log.warning(f"{title}卡片点击失败，等待重新识别")
             return
 
