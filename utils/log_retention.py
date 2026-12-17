@@ -8,7 +8,7 @@ import time
 from utils import paths
 
 
-LOG_BUDGET = 200 * 1024 ** 2
+LOG_BUDGET = 5 * 1024 ** 3
 SCREENSHOT_NAME = (r"(?:error_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:_\d{6})?"
                    r"|adb-check-\d{8}-\d{6}-\d{6}|unknowable_\d+)\.png")
 ROOT_LOG_NAME = r"(?:\d{4}-\d{2}-\d{2}|(?:config_diag|crash|desktop-twin)(?:\.1)?)\.log"
