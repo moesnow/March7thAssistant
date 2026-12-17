@@ -467,9 +467,22 @@ def test_build_isolated_env_strips_python_and_uses_temp_home(tmp_path: Path, mon
     env = verify_macos_bundle.build_isolated_env(temp_home)
     assert env["HOME"] == str(temp_home)
     assert env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin"
+    assert env["M7A_DISABLE_TELEMETRY"] == "1"
     assert "VIRTUAL_ENV" not in env
     assert "PYTHONPATH" not in env
     assert "CONDA_PREFIX" not in env
+
+
+def test_assert_telemetry_not_initialized(tmp_path: Path):
+    cfg = tmp_path / "config.yaml"
+    verify_macos_bundle._assert_telemetry_not_initialized(cfg)
+
+    cfg.write_text("telemetry_enable: true\ntelemetry_id: ''\ntelemetry_secret: ''\n", encoding="utf-8")
+    verify_macos_bundle._assert_telemetry_not_initialized(cfg)
+
+    cfg.write_text("telemetry_id: '0123456789abcdef0123456789abcdef'\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="遥测身份"):
+        verify_macos_bundle._assert_telemetry_not_initialized(cfg)
 
 
 # ---------- 5. ADB staging 脚本、CI 与发版工作流结构 ----------
@@ -521,6 +534,7 @@ def test_macos_ci_workflow_structure():
     build_job = data["jobs"]["build"]
     assert build_job["runs-on"] == "macos-15"
     assert build_job["timeout-minutes"] == 45
+    assert build_job["env"]["M7A_DISABLE_TELEMETRY"] == "1"
 
     steps = build_job["steps"]
     run_scripts = "\n".join(step.get("run", "") for step in steps)

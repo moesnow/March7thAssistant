@@ -1,9 +1,11 @@
 import atexit
 import json
+import os
 import threading
 import time
 import uuid
 from collections import deque
+from collections.abc import Mapping
 from typing import Any
 
 import requests
@@ -64,6 +66,42 @@ _ACTIVITY_FEATURE_FLAG_MAP = (
 )
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "no", "off"}
+_TELEMETRY_DISABLE_ENV_VARS = (
+    "M7A_DISABLE_TELEMETRY",
+    "DO_NOT_TRACK",
+)
+_CI_ENV_VARS = (
+    "CI",
+    "GITHUB_ACTIONS",
+    "GITLAB_CI",
+    "TF_BUILD",
+    "JENKINS_URL",
+    "BUILDKITE",
+    "CIRCLECI",
+    "TRAVIS",
+    "APPVEYOR",
+    "TEAMCITY_VERSION",
+    "CODEBUILD_BUILD_ID",
+)
+
+
+def _env_flag_enabled(name: str, env: Mapping[str, str] | None = None) -> bool:
+    source = os.environ if env is None else env
+    raw = source.get(name)
+    if raw is None:
+        return False
+    normalized = raw.strip().lower()
+    return bool(normalized) and normalized not in _FALSE_VALUES
+
+
+def is_ci_environment(env: Mapping[str, str] | None = None) -> bool:
+    """判断当前进程是否运行在常见 CI 环境中。"""
+    return any(_env_flag_enabled(name, env) for name in _CI_ENV_VARS)
+
+
+def is_telemetry_disabled_by_env(env: Mapping[str, str] | None = None) -> bool:
+    """判断当前环境变量是否要求禁止遥测上报（显式开关或 CI 环境）。"""
+    return any(_env_flag_enabled(name, env) for name in _TELEMETRY_DISABLE_ENV_VARS) or is_ci_environment(env)
 
 
 def _resolve_effective_ocr_mode() -> str:
@@ -228,7 +266,7 @@ class Telemetry(metaclass=SingletonMeta):
         self._save_secret = False
 
     def init(self, enabled: bool, telemetry_id: str, telemetry_secret: str, version: str):
-        self._enabled = enabled
+        self._enabled = _as_bool(enabled, False) and not is_telemetry_disabled_by_env()
         self._version = version
         self._system_context = get_system_context()
 
@@ -284,7 +322,7 @@ class Telemetry(metaclass=SingletonMeta):
     def _register(self) -> bool:
         if self._registered:
             return True
-        if self._session is None:
+        if self._session is None or is_telemetry_disabled_by_env():
             return False
         try:
             resp = self._session.post(
@@ -306,7 +344,7 @@ class Telemetry(metaclass=SingletonMeta):
             self._drain_queue()
 
     def _drain_queue(self):
-        if not self._queue:
+        if not self._queue or is_telemetry_disabled_by_env():
             return
 
         batch: list[dict[str, Any]] = []
@@ -341,7 +379,7 @@ class Telemetry(metaclass=SingletonMeta):
                 self._queue.appendleft(event)
 
     def _send_batch(self, events: list[dict[str, Any]]) -> bool:
-        if self._session is None:
+        if self._session is None or is_telemetry_disabled_by_env():
             return False
         try:
             payload_events = self._strip_internal_fields(events)
@@ -378,6 +416,8 @@ class Telemetry(metaclass=SingletonMeta):
             pass
 
     def track_startup(self, backend: str):
+        if not self._enabled:
+            return
         props = dict(self._system_context)
         try:
             props["game_runtime"] = GAME_RUNTIME_BY_BACKEND.get(backend)
