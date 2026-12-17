@@ -6,6 +6,8 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
+from module.config.platform import InvalidGameConnection
+from module.logger import log
 from utils.image_utils import ImageUtils
 
 
@@ -38,8 +40,15 @@ def game_frame(screenshot):
 def read_line(pixels):
     from module.ocr import ocr
 
-    lines = ocr.recognize_multi_lines(np.ascontiguousarray(pixels), recognition_only=True)
-    return lines[0][1][0].strip() if lines else ""
+    # 单帧推理失败时 OCR.run 可能返回 "{}"，转换结果时会抛出 TypeError。
+    try:
+        lines = ocr.recognize_multi_lines(np.ascontiguousarray(pixels), recognition_only=True)
+        return lines[0][1][0].strip() if lines else ""
+    except InvalidGameConnection:
+        raise
+    except (TypeError, ValueError, LookupError, AttributeError, cv2.error) as error:
+        log.warning(f"差分宇宙单行 OCR 识别失败，本帧按未识别处理：{error}")
+        return ""
 
 
 @lru_cache(maxsize=5)

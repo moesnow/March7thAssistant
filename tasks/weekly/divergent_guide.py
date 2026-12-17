@@ -4,10 +4,8 @@ import re
 import time
 import unicodedata
 
-import cv2
-import numpy as np
-
 from module.logger import log
+from tasks.weekly.divergent_cards import game_frame, read_line
 
 
 TITLE = (96 / 1920, 63 / 1080, 142 / 1920, 34 / 1080)
@@ -30,17 +28,8 @@ def parse_favorites(text: str) -> int | None:
 
 def read_favorites(screenshot):
     """同一帧内只读爱心右侧的数字，保留小数点和单位。"""
-    from module.ocr import ocr
-
-    frame = np.asarray(screenshot)
-    if frame.shape[:2] != (1080, 1920):
-        frame = cv2.resize(frame, (1920, 1080))
-    counts = []
-    for y in GUIDE_ROWS:
-        pixels = np.ascontiguousarray(frame[y - 16:y + 16, 1737:1830, :3])
-        lines = ocr.recognize_multi_lines(pixels, recognition_only=True)
-        counts.append(parse_favorites(lines[0][1][0]) if lines else None)
-    return counts
+    frame = game_frame(screenshot)
+    return [parse_favorites(read_line(frame[y - 16:y + 16, 1737:1830])) for y in GUIDE_ROWS]
 
 
 def _select_guide(auto, use_team):
@@ -98,4 +87,6 @@ def apply_guide(auto, *, use_team: bool):
             time.sleep(1)
         else:
             time.sleep(0.5)
-    raise RuntimeError("未能返回选择方程界面，停止本次差分宇宙，避免误点")
+    # 最后一轮按键或等待也可能刚好完成切页，只复核，不再按 Esc。
+    if not auto.find_element("选择方程", "text", crop=TITLE, include=True):
+        raise RuntimeError("未能返回选择方程界面，停止本次差分宇宙，避免误点")

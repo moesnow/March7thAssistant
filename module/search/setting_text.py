@@ -100,7 +100,7 @@ DESCRIPTIONS = {
     'divergent_prefer_new': '图鉴未收集的方程、祝福、奇物和奇迹优先于其他选项',
     'divergent_prefer_expanded': '优先级低于未收集，高于攻略推荐',
     'divergent_prefer_recommended': '先选橙色书，再选蓝色书或普通建议，优先级高于品质',
-    'divergent_prefer_quality': '同品质选最左一张，无法判断品质时选中间',
+    'divergent_prefer_quality': '同品质选最左侧。品质不明时，三选一选中间，二选一选左侧',
     'divergent_station_priority_enable': '自定义差分宇宙「选择下一站」的站点优先级',
     'divergent_universe_daily_completed_count': '当日成功通关差分宇宙的次数，任何方式运行并成功通关都会记录此值',
     'echo_of_war_enable': '是否体力优先完成3次「历战余响」',

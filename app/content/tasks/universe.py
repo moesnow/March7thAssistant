@@ -93,7 +93,7 @@ def build(host):
     host.divergentQualityCard = SwitchSettingCard1(
         UiIcon.DIAMOND,
         tr("优先选择高品质卡片"),
-        tr("同品质选最左一张，无法判断品质时选中间"),
+        tr("同品质选最左侧。品质不明时，三选一选中间，二选一选左侧"),
         "divergent_prefer_quality",
         parent=host.card_parent,
     )

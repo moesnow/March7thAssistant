@@ -164,3 +164,52 @@ def test_changed_screen_skips_card_and_confirm(game, monkeypatch):
     monkeypatch.setattr(cards, "read_line", lambda _: "选择方程")
     obj.process_blessing()
     auto.click_element.assert_not_called()
+
+
+def test_ocr_failure_skips_unknown_title_and_recovers_next_frame(game, monkeypatch):
+    from module.ocr import ocr
+
+    obj, auto = game
+    auto.screenshot = _selection_frame(470, [])
+    # OCR.run 推理失败时返回字符串，走真实的 convert_format 解析路径。
+    title = [{"box": [], "txt": "选择方程", "score": 1.0}]
+    monkeypatch.setattr(ocr, "run", Mock(side_effect=["{}", title, "{}", [], []]))
+    obj.process_equation()
+    auto.click_element.assert_not_called()
+    obj.process_equation()
+    assert auto.click_element.call_count == 2
+
+
+def test_favorite_ocr_failure_retries_whole_frame(game, monkeypatch):
+    from module.ocr import ocr
+
+    _, auto = game
+    auto.screenshot = np.zeros((1080, 1920, 3), np.uint8)
+    auto.find_element.return_value = True
+    results = ["{}", "900", "1", "2", "3", "4", "50", "6"]
+    rows = ["{}" if n == "{}" else [{"box": [], "txt": n, "score": 1.0}] for n in results]
+    monkeypatch.setattr(ocr, "run", Mock(side_effect=rows))
+    guide.apply_guide(auto, use_team=False)
+    assert auto.take_screenshot.call_count == 2
+    apply = auto.click_element.call_args_list[1]
+    assert apply.args[0] == "快速应用" and round(apply.kwargs["crop"][1] * 1080) == 668
+
+
+def test_ocr_does_not_swallow_stop_or_connection_errors(monkeypatch):
+    from module.game.adb_transport import AdbError
+    from module.ocr import ocr
+    from utils.pause import RunStopRequested
+
+    for error in (RunStopRequested(), AdbError("offline", "设备离线"), ConnectionError()):
+        monkeypatch.setattr(ocr, "recognize_multi_lines", Mock(side_effect=error))
+        with pytest.raises(type(error)):
+            cards.read_line(np.zeros((32, 96, 3), np.uint8))
+
+
+def test_last_escape_can_return_to_equation(game):
+    _, auto = game
+    # 入口未命中，前六轮未知，第七轮编队页，第八轮攻略页，最后才出现方程。
+    auto.find_element.side_effect = [False] + [False] * 18 + [False, True, False, False, True, True]
+    guide.apply_guide(auto, use_team=True)
+    assert [call.args for call in auto.press_key.call_args_list] == [("esc",), ("esc",)]
+    assert auto.find_element.call_args.args[0] == "选择方程"
