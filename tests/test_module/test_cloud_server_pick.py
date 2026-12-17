@@ -1037,3 +1037,30 @@ def test_click_cooldown_frames_do_not_burn_the_measure_budget(monkeypatch):
     assert server.node_plan is not None
     assert server.node_plan["node_fail"] == 1
     assert len(clicked) == 1
+
+
+def test_same_screen_first_click_failure_is_counted_and_gives_up_cleanly(monkeypatch):
+    """目标就在当前屏、首次点按没送达，也要记 select_fail，三次后交回默认选服，不能让 _click 抛错。"""
+    server, inputs, clock, clicked = _real_click_server(monkeypatch)
+    server.node_plan = scan_plan()
+    server.node_plan["nodes"] = [Node("节点1", 45, "空闲", (130, 232))]
+    server.node_plan["names"] = {"节点1"}
+    server.node_plan["done"] = {"节点1"}
+    page = node_page(("节点1", 45, "空闲"))
+
+    frame = server._pick_server(page, inputs)        # 同屏直点，没送达
+    assert frame is True
+    assert server.node_plan["select_fail"] == 1
+    assert server.node_plan["stage"] == "locate"
+
+    for _ in range(4):                               # 5 秒冷却内的帧不耗预算
+        clock[0] += 1
+        assert server._pick_server(page, inputs) is True
+        assert server.node_plan["select_fail"] == 1
+    clock[0] += 2
+    assert server._pick_server(page, inputs) is True  # 第二次真派发没送达
+    assert server.node_plan["select_fail"] == 2
+    clock[0] += 6
+    assert server._pick_server(page, inputs) is False  # 第三次没送达 → 干净退出，不是抛异常
+    assert server.node_plan is None
+    assert len(clicked) == 3

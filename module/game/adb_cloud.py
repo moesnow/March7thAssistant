@@ -671,9 +671,16 @@ class CloudAppStartup:
                 plan["stage"] = "enter"
                 plan["clicked"] = True
                 plan["clicked_at"] = time.monotonic()
+                plan["select_fail"] = 0
                 log.info(f"ADB 云 App 目标就在当前屏，直接点 {target.name}")
                 return True
-            # 没送达就别装成点上了：回到 locate 重新找这一行再点。
+            # 没送达就别装成点上了。这一次也得记进「点选失败」，
+            # 否则 _click 的 3 次派发上限会比选服预算先用完，直接抛错中止启动。
+            if self._count_input_failure(plan, "select_fail"):
+                log.warning(f"ADB 云 App 点不动目标节点 {target.name}，改回默认选服")
+                self.node_plan = None
+                return False
+            # 回到 locate 重新找这一行再点。
             plan["stage"] = "locate"
             plan["up"] = 0
             plan["finds"] = 0
