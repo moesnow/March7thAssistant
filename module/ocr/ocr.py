@@ -699,6 +699,7 @@ class OCR:
                     self.ocr = RapidOCR(params=params)
                 except Exception as e_engine:
                     if prefer_engine == EngineType.OPENVINO:
+                        report_memory(self.logger, "OCR 初始化", error=e_engine)
                         self.logger.debug(f"使用引擎 OpenVINO 初始化 OCR 失败: {e_engine}")
                         prefer_engine = EngineType.ONNXRUNTIME
                         self._resolved_mode = OCR_MODE_ONNX_CPU
@@ -723,6 +724,7 @@ class OCR:
                     try:
                         warmup_elapsed = self._warmup_dml()
                     except Exception as we:
+                        report_memory(self.logger, "OCR DML 预热", error=we)
                         self.logger.warning(f"DML 预热失败: {we}，降级到 CPU 模式")
                         self._disable_gpu_acceleration()
                         self.ocr = None
@@ -878,6 +880,7 @@ class OCR:
                     # 其他 ONNXRuntimeError 直接降级到 CPU 模式，不重试
                     if "ONNXRuntimeError" in type(e).__name__ or "ONNXRuntimeError" in str(e):
                         if self._use_dml and not self._dml_fallback:
+                            report_memory(self.logger, "OCR(onnx_dml)", error=e)
                             self.logger.warning(f"OCR 执行出现 ONNX 错误: {e}，直接降级到 CPU 模式...")
                             self._disable_gpu_acceleration()
                             self.exit_ocr()

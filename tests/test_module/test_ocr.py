@@ -412,9 +412,11 @@ def test_oom_during_inference_records_switch_and_retries_once(openvino_ocr, monk
 def test_failed_openvino_init_does_not_rebuild_onnx_again_on_low_memory(openvino_ocr):
     ocr, factory = openvino_ocr
     engine = object()
-    factory.side_effect = [RuntimeError("OpenVINO unavailable"), engine]
+    error = MemoryError("bad allocation")
+    factory.side_effect = [error, engine]
 
     ocr.instance_ocr()
+    import_module("module.ocr.ocr").report_memory.assert_called_once_with(ocr.logger, "OCR 初始化", error=error)
     ocr._is_memory_low.return_value = True
     ocr._check_ocr_memory(ocr._next_memory_check)
 
