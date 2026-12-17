@@ -69,6 +69,34 @@ def build(host):
         "divergent_guide_use_team",
         parent=host.card_parent,
     )
+    host.divergentNewCard = SwitchSettingCard1(
+        UiIcon.LIST,
+        tr("优先选择未收集的卡片"),
+        tr("图鉴未收集的方程、祝福、奇物和奇迹优先于其他选项"),
+        "divergent_prefer_new",
+        parent=host.card_parent,
+    )
+    host.divergentExpandedCard = SwitchSettingCard1(
+        UiIcon.OPTIONS,
+        tr("优先选择已展开的方程"),
+        tr("优先级低于未收集，高于攻略推荐"),
+        "divergent_prefer_expanded",
+        parent=host.card_parent,
+    )
+    host.divergentRecommendationCard = SwitchSettingCard1(
+        UiIcon.STAR,
+        tr("优先选择推荐卡片"),
+        tr("先选橙色书，再选蓝色书或普通建议，优先级高于品质"),
+        "divergent_prefer_recommended",
+        parent=host.card_parent,
+    )
+    host.divergentQualityCard = SwitchSettingCard1(
+        UiIcon.DIAMOND,
+        tr("优先选择高品质卡片"),
+        tr("同品质选最左一张，无法判断品质时选中间"),
+        "divergent_prefer_quality",
+        parent=host.card_parent,
+    )
     host.stationPriorityCard = StationPrioritySettingCard(
         UiIcon.LIST,
         tr('站点优先级'),

@@ -17,6 +17,7 @@ import time
 import os
 import re
 from tasks.power.power import Power
+from tasks.weekly import divergent_cards
 from tasks.weekly.divergent_guide import apply_guide
 from tasks.weekly.weekly_reward import claim_weekly_reward
 
@@ -1207,137 +1208,49 @@ class DivergentUniverse:
         time.sleep(2)
 
     def process_equation(self):
-        """
-        处理选择方程界面：优先选择未收集的方程或已展开的方程
-        """
+        time.sleep(2)
         if self._guide_pending:
             self._guide_pending = False
-            time.sleep(2)
             apply_guide(auto, use_team=cfg.divergent_guide_use_team)
-
-        equation_positions = [
-            (281 / 1920, 244 / 1080, 417 / 1920, 607 / 1080),
-            (753 / 1920, 243 / 1080, 418 / 1920, 609 / 1080),
-            (1222 / 1920, 243 / 1080, 418 / 1920, 606 / 1080),
-        ]
-
-        has_choose = False
-
-        time.sleep(2)
-        # if auto.click_element(("繁育", "巡猎"), "text", 0.9, crop=(274 / 1920, 790 / 1080, 1371 / 1920, 59 / 1080), include=True):
-        #     log.info(f"检测到“{auto.matched_text}”选项，尝试点击")
-        #     has_choose = True
-
-        # if not has_choose:
-        #     if auto.click_element(("欢愉", "智识"), "text", 0.9, crop=(274 / 1920, 790 / 1080, 1371 / 1920, 59 / 1080), include=True):
-        #         log.info(f"检测到“{auto.matched_text}”选项，尝试点击")
-        #         has_choose = True
-
-        if not has_choose:
-            for pos in equation_positions:
-                if auto.click_element("./assets/images/screen/divergent_universe/new_equation.png", "image", 0.9, crop=pos):
-                    log.info("检测到 “图鉴未收集” 选项，尝试点击")
-                    has_choose = True
-                    break
-
-        if not has_choose:
-            for pos in equation_positions:
-                if auto.click_element("已展开", "text", crop=pos):
-                    log.info("检测到 “已展开” 选项，尝试点击")
-                    has_choose = True
-                    break
-
-        if not has_choose:
-            log.info("未检测到优先可选项，默认选择中间的方程")
-            auto.click_element(equation_positions[1], 'crop')
-            has_choose = True
-
-        time.sleep(1)
-        auto.click_element('确认', 'text', None, 10, crop=(1657 / 1920, 948 / 1080, 99 / 1920, 49 / 1080), include=True)
-        time.sleep(2)
+            time.sleep(1)
+        self._select_card("equation", "选择方程")
 
     def process_blessing(self):
-        """
-        处理选择祝福界面：优先选择未收集的祝福或建议选项
-        """
-        blessing_positions = [
-            (280 / 1920, 241 / 1080, 409 / 1920, 611 / 1080),
-            (758 / 1920, 242 / 1080, 407 / 1920, 608 / 1080),
-            (1236 / 1920, 242 / 1080, 409 / 1920, 610 / 1080),
-        ]
-
-        blessing2_positions = [
-            (519 / 1920, 241 / 1080, 408 / 1920, 610 / 1080),
-            (999 / 1920, 242 / 1080, 405 / 1920, 609 / 1080),
-        ]
-
-        has_choose = False
-
         time.sleep(2)
-        # if auto.click_element(("繁育", "巡猎"), "text", 0.9, crop=(274 / 1920, 790 / 1080, 1371 / 1920, 59 / 1080), include=True):
-        #     log.info(f"检测到“{auto.matched_text}”选项，尝试点击")
-        #     has_choose = True
-
-        # if not has_choose:
-        #     if auto.click_element(("欢愉", "智识"), "text", 0.9, crop=(274 / 1920, 790 / 1080, 1371 / 1920, 59 / 1080), include=True):
-        #         log.info(f"检测到“{auto.matched_text}”选项，尝试点击")
-        #         has_choose = True
-
-        if not has_choose:
-            for pos in blessing_positions:
-                if auto.click_element("./assets/images/screen/divergent_universe/new_blessing.png", "image", 0.9, crop=pos,):
-                    log.info("检测到 “图鉴未收集” 选项，尝试点击")
-                    has_choose = True
-                    break
-
-        if not has_choose:
-            for pos in blessing_positions:
-                if auto.click_element("./assets/images/screen/divergent_universe/rec_blessing.png", "image", 0.9, crop=pos):
-                    log.info("检测到建议选项，尝试点击")
-                    has_choose = True
-                    break
-
-        if not has_choose:
-            log.info("未检测到优先可选项，默认选择中间的祝福")
-            auto.click_element(blessing2_positions[0], 'crop')
-            auto.click_element(blessing_positions[1], 'crop')
-            has_choose = True
-
-        time.sleep(1)
-        auto.click_element('确认', 'text', None, 10, crop=(1644 / 1920, 934 / 1080, 88 / 1920, 48 / 1080), include=True)
-        time.sleep(2)
+        self._select_card("blessing", "选择祝福")
 
     def process_relic_selection(self):
-        """
-        处理选择奇物界面：优先选择未收集的奇物或建议选项
-        """
-        relic_positions = [
-            (281 / 1920, 242 / 1080, 407 / 1920, 610 / 1080),
-            (757 / 1920, 242 / 1080, 410 / 1920, 610 / 1080),
-            (1235 / 1920, 242 / 1080, 410 / 1920, 610 / 1080),
-        ]
-        relic2_positions = [
-            (517 / 1920, 242 / 1080, 409 / 1920, 610 / 1080),
-            (997 / 1920, 241 / 1080, 405 / 1920, 609 / 1080)
-        ]
-
         time.sleep(2)
-        has_choose = False
+        self._select_card("relic", "选择奇物")
 
-        for pos in relic_positions:
-            if auto.click_element("./assets/images/screen/divergent_universe/new_relic.png", "image", 0.9, crop=pos):
-                log.info("检测到 “图鉴未收集” 选项，尝试点击")
-                has_choose = True
-                break
-
-        if not has_choose:
-            log.info("未检测到优先可选项，默认选择中间的奇物")
-            auto.click_element(relic2_positions[0], 'crop')
-            auto.click_element(relic_positions[1], 'crop')
-            has_choose = True
+    @staticmethod
+    def _select_card(kind, title):
+        # 在同一帧中判断布局、图鉴、推荐和品质，避免多次截图拼出错误的优先级。
+        auto.take_screenshot()
+        rgb = divergent_cards.game_frame(auto.screenshot)
+        if title not in divergent_cards.read_line(rgb[63:97, 96:238]):
+            log.warning(f"未能再次确认“{title}”界面，等待重新识别")
+            return
+        cards = divergent_cards.detect_cards(rgb, kind)
+        card, reason = divergent_cards.choose_card(
+            cards, prefer_new=cfg.divergent_prefer_new, prefer_expanded=cfg.divergent_prefer_expanded,
+            prefer_recommended=cfg.divergent_prefer_recommended, prefer_quality=cfg.divergent_prefer_quality,
+        )
+        log.debug(f"{title}识别结果：{cards}")
+        log.info(f"{title}：按{reason}选择第 {cards.index(card) + 1} 张")
+        position = ((card.x - 45) / 1920, 408 / 1080, 90 / 1920, 100 / 1080)
+        if not auto.click_element(position, "crop"):
+            log.warning(f"{title}卡片点击失败，等待重新识别")
+            return
 
         time.sleep(1)
-        auto.click_element('确认', 'text', None, 10, crop=(1660 / 1920, 948 / 1080, 93 / 1920, 49 / 1080), include=True)
+        # 奇迹的左边是重随按钮，不能让 OCR 把两处文字合并后点到按钮间隙。
+        if kind == "wish":
+            confirm = (895 / 1920, 942 / 1080, 368 / 1920, 62 / 1080)
+        else:
+            confirm = (1620 / 1920, 931 / 1080, 170 / 1920, 69 / 1080)
+        if not auto.click_element("确认", "text", max_retries=5, crop=confirm, include=True):
+            log.warning(f"{title}未能点击确认，等待重新识别")
         time.sleep(2)
 
     def process_relic_discard(self):
@@ -1401,37 +1314,8 @@ class DivergentUniverse:
         raise RuntimeError("奇物损毁：点击后界面未退出，停止任务并保留现场")
 
     def process_wish(self):
-        """
-        处理愿力满盈界面：优先选择未收集的奇迹或建议选项
-        """
-        wish_positions = [
-            (268 / 1920, 244 / 1080, 406 / 1920, 627 / 1080),
-            (756 / 1920, 245 / 1080, 408 / 1920, 624 / 1080),
-            (1246 / 1920, 245 / 1080, 406 / 1920, 623 / 1080),
-        ]
-        wish2_positions = [
-            (519 / 1920, 257 / 1080, 392 / 1920, 599 / 1080),
-            (1008 / 1920, 258 / 1080, 392 / 1920, 598 / 1080),
-        ]
-
-        has_choose = False
-
         time.sleep(2)
-        for pos in wish_positions:
-            if auto.click_element("./assets/images/screen/divergent_universe/new_wish.png", "image", 0.9, crop=pos):
-                log.info("检测到 “图鉴未收集” 选项，尝试点击")
-                has_choose = True
-                break
-
-        if not has_choose:
-            log.info("未检测到优先可选项，默认选择中间的奇迹")
-            auto.click_element(wish2_positions[0], 'crop')
-            auto.click_element(wish_positions[1], 'crop')
-            has_choose = True
-
-        time.sleep(1)
-        auto.click_element('确认', 'text', None, 10, crop=(551 / 1920, 942 / 1080, 805 / 1920, 62 / 1080), include=True)
-        time.sleep(2)
+        self._select_card("wish", "愿力满盈")
 
     def process_next_station(self):
         # 战斗/精英/事件/异常/奖励/财富/冒险/商店/铸造/空白 奇遇（宝箱/祝福/奇物合成/铸造/惊喜升级） 首领/休整/转化

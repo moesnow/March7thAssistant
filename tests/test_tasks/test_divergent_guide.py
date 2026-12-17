@@ -3,9 +3,11 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import cv2
 import numpy as np
 import pytest
 
+from tasks.weekly import divergent_cards as cards
 from tasks.weekly import divergent_guide as guide
 from tasks.weekly import divergent_universe as task
 
@@ -40,8 +42,23 @@ def game(monkeypatch):
     monkeypatch.setattr(guide, "time", clock)
     monkeypatch.setattr(task, "time", clock)
     monkeypatch.setattr(task, "auto", auto)
-    monkeypatch.setattr(task, "cfg", SimpleNamespace(divergent_guide_enable=True, divergent_guide_use_team=True))
+    monkeypatch.setattr(task, "cfg", SimpleNamespace(
+        divergent_guide_enable=True, divergent_guide_use_team=True,
+        divergent_prefer_new=True, divergent_prefer_expanded=True,
+        divergent_prefer_recommended=True, divergent_prefer_quality=True,
+    ))
     return task.DivergentUniverse(), auto
+
+
+def _selection_frame(spacing, books):
+    # 中间为金卡，两侧为蓝卡，给指定的卡片添加模拟推荐标记。
+    hsv = np.zeros((1080, 1920, 3), np.uint8)
+    for x in (960 - spacing, 960, 960 + spacing):
+        hsv[520:550, x - 190:x + 190] = (17, 116, 218) if x == 960 else (110, 143, 231)
+    for x, color in books:
+        cv2.circle(hsv, (x + 175, 274), 17, (0, 0, 30), -1)
+        cv2.rectangle(hsv, (x + 168, 267), (x + 182, 281), color, -1)
+    return cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
 
 
 @pytest.mark.parametrize("use_team, label, center", [(True, "使用此队", 480), (False, "不更换编队", 350)])
@@ -51,8 +68,14 @@ def test_apply_once_and_return_to_equation(game, monkeypatch, use_team, label, c
     task.cfg.divergent_guide_use_team = use_team
     monkeypatch.setattr(guide, "read_favorites", Mock(return_value=[363, 16200, 16200, 800]))
     auto.find_element.side_effect = [True, True, True, False, False, True, True]
-    # 进入攻略、快速应用、编队选择，之后两次方程都沿用原有的未收集优先判断。
+    titles = iter(["选择方程", "选择祝福", "选择方程"])
+    monkeypatch.setattr(cards, "read_line", lambda pixels: next(titles) if pixels.shape[1] == 142 else "")
+    blue, orange = (110, 150, 250), (16, 235, 255)
+    auto.screenshot = _selection_frame(470, [(490, blue), (1430, orange)])
     obj.process_equation()
+    auto.screenshot = _selection_frame(476, [(484, blue)])
+    obj.process_blessing()
+    auto.screenshot = _selection_frame(470, [])
     obj.process_equation()
     entrance, apply, team, *rest = auto.click_element.call_args_list
     assert entrance.args[1] == "crop"
@@ -60,7 +83,13 @@ def test_apply_once_and_return_to_equation(game, monkeypatch, use_team, label, c
     assert team.args[0] == label
     _, y, _, h = team.kwargs["crop"]
     assert abs((y + h / 2) * 1080 - center) <= 2
-    assert [call.args[0].split("/")[-1] for call in rest] == ["new_equation.png", "确认"] * 2
+    assert len(rest) == 6
+    # 橙色推荐方程胜过蓝色推荐，蓝色推荐祝福胜过金卡，无推荐时选金卡。
+    for click, confirm, expected in zip(rest[::2], rest[1::2], [1430, 484, 960]):
+        assert click.args[1] == "crop"
+        x, _, width, _ = click.args[0]
+        assert round((x + width / 2) * 1920) == expected
+        assert confirm.args[0] == "确认"
     auto.press_key.assert_called_once_with("esc")
 
 
@@ -127,3 +156,11 @@ def test_reaching_a_stage_cancels_a_missed_opening_guide(game):
     obj.check_stage()
     obj.process_battle_stage.assert_called_once()
     assert not obj._guide_pending
+
+
+def test_changed_screen_skips_card_and_confirm(game, monkeypatch):
+    obj, auto = game
+    auto.screenshot = _selection_frame(476, [])
+    monkeypatch.setattr(cards, "read_line", lambda _: "选择方程")
+    obj.process_blessing()
+    auto.click_element.assert_not_called()

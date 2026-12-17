@@ -14585,3 +14585,35 @@ msgstr "使用推薦編隊"
 #: app/content/tasks/universe.py:68
 msgid "使用第一支推荐编队，关闭后保留当前编队"
 msgstr "使用第一支推薦編隊，關閉後保留目前編隊"
+
+#: app/content/tasks/universe.py:74
+msgid "优先选择未收集的卡片"
+msgstr "優先選擇未收集的卡片"
+
+#: app/content/tasks/universe.py:75
+msgid "图鉴未收集的方程、祝福、奇物和奇迹优先于其他选项"
+msgstr "優先選擇圖鑑未收集的方程、祝福、奇物和奇蹟"
+
+#: app/content/tasks/universe.py:81
+msgid "优先选择已展开的方程"
+msgstr "優先選擇已展開的方程"
+
+#: app/content/tasks/universe.py:82
+msgid "优先级低于未收集，高于攻略推荐"
+msgstr "優先順序低於未收集，高於攻略推薦"
+
+#: app/content/tasks/universe.py:88
+msgid "优先选择推荐卡片"
+msgstr "優先選擇推薦卡片"
+
+#: app/content/tasks/universe.py:89
+msgid "先选橙色书，再选蓝色书或普通建议，优先级高于品质"
+msgstr "先選橘色書，再選藍色書或一般建議，優先於品質"
+
+#: app/content/tasks/universe.py:95
+msgid "优先选择高品质卡片"
+msgstr "優先選擇高品質卡片"
+
+#: app/content/tasks/universe.py:96
+msgid "同品质选最左一张，无法判断品质时选中间"
+msgstr "同品質選最左邊一張，無法判斷品質時選中間"

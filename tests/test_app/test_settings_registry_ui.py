@@ -98,6 +98,19 @@ def test_divergent_guide_team_follows_parent_and_remembers_choice(pages):
     assert team.switchButton.isChecked()
 
 
+def test_divergent_card_preferences(pages):
+    _, hosts = pages
+    host = hosts["universe"]
+    switches = ("divergent_prefer_new", "divergent_prefer_expanded",
+                "divergent_prefer_recommended", "divergent_prefer_quality")
+    for key in switches:
+        switch = card_for(key, host).switchButton
+        assert switch.isChecked()
+        switch.setChecked(False)
+    saved = YAML(typ="safe").load(Path(cfg.config_path))
+    assert all(saved[key] is False for key in switches)
+
+
 def test_backend_visibility_and_running_guard(pages, monkeypatch):
     from app.content import backend
     window, hosts = pages
