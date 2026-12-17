@@ -357,6 +357,16 @@ class MainActivity : ComponentActivity() {
         openWebViewUpdate = { if (!controller.openWebViewUpdate(this)) toast(R.string.no_app_to_open) },
         openWebLogin = { if (!demoMode) controller.openWebLogin() },
         closeWebLogin = { if (!demoMode) controller.closeWebLogin() },
+        logoutWebLogin = { onCleared ->
+            if (demoMode) {
+                onCleared()
+            } else {
+                rememberWebLogin(false)
+                controller.logoutWebLogin {
+                    if (!isFinishing && !isDestroyed) onCleared()
+                }
+            }
+        },
         resumeTask = { if (!demoMode) controller.resumeTask() },
         // 先选中再开始；选不上（运行中或这种运行方式没有这个任务）就什么都不做，免得开始了别的任务。
         startTask = { task -> if (!demoMode && controller.selectTask(task)) start() },

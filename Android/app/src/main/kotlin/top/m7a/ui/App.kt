@@ -121,6 +121,8 @@ internal class AppActions(
     /** 打开内置登录页时调用：宿主切到手机版网页并开始探测登录态；没登录就离开时调 closeWebLogin。 */
     val openWebLogin: () -> Unit,
     val closeWebLogin: () -> Unit,
+    /** 清除网页版登录态（Cookie 与本地存储）；清理完成后回调 onCleared，用于退出或更换账号。 */
+    val logoutWebLogin: (onCleared: () -> Unit) -> Unit,
     /** 网页版「已暂停」时点「继续任务」。 */
     val resumeTask: () -> Unit,
     /** 任务页底部的开始按钮：选中这个任务并开始，不改首页任务。 */

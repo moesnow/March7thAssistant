@@ -230,7 +230,7 @@ internal fun GameChoiceScreen(state: TaskState, device: DeviceInfo, actions: App
                 PanelCard(padding = PaddingValues(0.dp)) {
                     WebViewRow(state, actions)
                     RowDivider()
-                    WebAccountRow(state, device.webLoginRemembered, navigator)
+                    WebAccountRow(state, device.webLoginRemembered, actions, navigator)
                 }
                 if (webSetup(state, device.webLoginRemembered) == WebSetup.VERSION_LOW) {
                     WebViewUpdateCard(state, actions)

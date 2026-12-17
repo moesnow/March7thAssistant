@@ -148,7 +148,7 @@ internal fun SettingsScreen(
             PanelCard(padding = PaddingValues(0.dp)) {
                 WebViewRow(state, actions)
                 RowDivider()
-                WebAccountRow(state, device.webLoginRemembered, navigator)
+                WebAccountRow(state, device.webLoginRemembered, actions, navigator)
                 RowDivider()
                 SwitchRow(
                     tr(R.string.web_compatible_mode),

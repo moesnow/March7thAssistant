@@ -99,6 +99,16 @@ class WebCloudUiTest {
     }
 
     @Test
+    fun accountRowManagesSessionWhenLoggedInAndOpensLoginWhenLoggedOut() {
+        assertEquals(WebAccountAction.MANAGE_ACCOUNT, webAccountAction(WebLoginState.LOGGED_IN, remembered = false))
+        assertEquals(WebAccountAction.MANAGE_ACCOUNT, webAccountAction(WebLoginState.LOGGED_IN, remembered = true))
+        assertEquals(WebAccountAction.MANAGE_ACCOUNT, webAccountAction(WebLoginState.UNKNOWN, remembered = true))
+        assertEquals(WebAccountAction.OPEN_LOGIN, webAccountAction(WebLoginState.UNKNOWN, remembered = false))
+        assertEquals(WebAccountAction.OPEN_LOGIN, webAccountAction(WebLoginState.LOGGED_OUT, remembered = true))
+        assertEquals(WebAccountAction.OPEN_LOGIN, webAccountAction(WebLoginState.LOGGING_IN, remembered = true))
+    }
+
+    @Test
     fun onlyAnUnfinishedWebRunShowsTheLivePicture() {
         val active = listOf(
             TaskPhase.PREPARING, TaskPhase.WAITING_FOR_GAME, TaskPhase.RUNNING, TaskPhase.PAUSED, TaskPhase.STOPPING, TaskPhase.CLEANING,

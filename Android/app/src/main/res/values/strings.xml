@@ -1174,9 +1174,14 @@
     <string name="web_update_steps">1. 打开手机自带的应用商店，搜索「Android System WebView」或「WebView」，有更新就点更新。\n2. 应用商店里找不到的话，到系统「设置」的应用列表里找到它，看看能不能更新。\n3. 更新好以后回到小助手，点「重新检查」。</string>
     <string name="web_update_chrome">这台手机的 WebView 由 Chrome 提供。在应用商店里更新 Chrome，再回到小助手点「重新检查」。</string>
     <string name="web_account">云·星穹铁道账号</string>
-    <string name="web_account_logged_in">已登录</string>
+    <string name="web_account_logged_in">已登录，可退出或换号</string>
     <string name="web_account_logged_out">还没登录，点按去登录</string>
     <string name="web_account_logging_in">正在登录</string>
+    <string name="web_account_logout_action">退出登录</string>
+    <string name="web_account_dialog_title">退出或更换账号</string>
+    <string name="web_account_dialog_body">将清除小助手里的云·星穹铁道网页登录状态，不会影响手机上其他应用里的登录。</string>
+    <string name="web_account_switch">更换账号</string>
+    <string name="web_account_logout_only">仅退出登录</string>
     <string name="pill_checking">检查中</string>
     <string name="pill_update">待更新</string>
     <string name="pill_unsupported">用不了</string>

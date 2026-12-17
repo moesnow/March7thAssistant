@@ -32,8 +32,10 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewDatabase
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -2185,6 +2187,123 @@ class WebCloudHost(
     /** 13. 强制持久化登录 Cookie。 */
     fun flushCookies() {
         runCatching { CookieManager.getInstance().flush() }
+    }
+
+    /**
+     * 清除网页云游戏登录态：清掉当前页存储、销毁现有 WebView（连同 sessionStorage 与内存状态）、
+     * 清空 WebStorage、HTTP 认证与全部 Cookie，并等待 Cookie 删除回调完成并刷盘。
+     */
+    @JvmOverloads
+    fun clearLoginData(timeoutMs: Int = 5_000): String {
+        val effectiveTimeout = timeoutMs.coerceAtLeast(1_000)
+        return executeOnMain(effectiveTimeout, respectCancel = false) { out ->
+            generation.incrementAndGet()
+            frameChannel.failAll("webview_call_cancelled", "Web login cleared")
+            for (timer in nativeKeyTimers.values) main.removeCallbacks(timer)
+            nativeKeyTimers.clear()
+            heldNativeKeys.clear()
+            heldDomKeys.clear()
+            touchHeld = false
+            closePopupOnMain()
+
+            val finishClear: () -> Unit = {
+                webView?.let { oldView ->
+                    runCatching {
+                        oldView.stopLoading()
+                        oldView.clearHistory()
+                        oldView.clearCache(true)
+                        oldView.clearFormData()
+                    }
+                    hostWrapperLayout?.removeView(oldView)
+                    runCatching { oldView.destroy() }
+                }
+                webView = null
+                bridgeReadyFlag = false
+                mainFrameLoadFailed = false
+                currentUrl = ""
+                renderAliveFlag = true
+                runCatching { WebViewDatabase.getInstance(appContext).clearHttpAuthUsernamePassword() }
+
+                var cookiesDone = false
+                var storageDone = false
+                var removedCookies: Boolean? = null
+                var completed = false
+                val completeNow = Runnable {
+                    if (!completed) {
+                        completed = true
+                        recordEvent("login_cleared", "removed=$removedCookies,storage=$storageDone")
+                        out.complete(okJson())
+                    }
+                }
+                fun tryComplete() {
+                    if (cookiesDone && storageDone) {
+                        main.removeCallbacks(completeNow)
+                        completeNow.run()
+                    }
+                }
+                main.postDelayed(completeNow, 2_000L)
+
+                val storage = runCatching { WebStorage.getInstance() }.getOrNull()
+                if (storage == null) {
+                    storageDone = true
+                } else {
+                    runCatching {
+                        storage.deleteAllData()
+                        // getOrigins 排在同一个 quota 队列后方，收到回调可确认 deleteAllData 已执行完成。
+                        storage.getOrigins {
+                            storageDone = true
+                            tryComplete()
+                        }
+                    }.onFailure {
+                        storageDone = true
+                    }
+                }
+
+                val cookies = runCatching { CookieManager.getInstance() }.getOrNull()
+                if (cookies == null) {
+                    cookiesDone = true
+                    tryComplete()
+                } else {
+                    runCatching {
+                        cookies.removeAllCookies { removed ->
+                            runCatching { cookies.flush() }
+                            removedCookies = removed
+                            cookiesDone = true
+                            tryComplete()
+                        }
+                    }.onFailure {
+                        cookiesDone = true
+                        tryComplete()
+                    }
+                }
+            }
+
+            val existing = webView
+            if (existing != null && renderAliveFlag && isOfficialCloudHost(existing.url)) {
+                var finished = false
+                val runOnce = Runnable {
+                    if (!finished) {
+                        finished = true
+                        finishClear()
+                    }
+                }
+                main.postDelayed(runOnce, 500L)
+                runCatching {
+                    existing.evaluateJavascript(
+                        "(()=>{try{window.localStorage&&window.localStorage.clear();}catch(e){}" +
+                            "try{window.sessionStorage&&window.sessionStorage.clear();}catch(e){}return true;})()",
+                    ) {
+                        main.removeCallbacks(runOnce)
+                        runOnce.run()
+                    }
+                }.onFailure {
+                    main.removeCallbacks(runOnce)
+                    runOnce.run()
+                }
+            } else {
+                finishClear()
+            }
+        } ?: errorJson("webview_timeout", "clearLoginData timed out")
     }
 
     // ==================== 内部实现（主线程 WebView 管理） ====================

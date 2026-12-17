@@ -730,6 +730,26 @@ class TaskController private constructor(private val context: Context) {
         }
     }
 
+    /** 退出网页版登录：清除 Cookie、网页存储和现有 WebView 实例；完成后在主线程回调 onCleared（用于立即换号登录）。 */
+    fun logoutWebLogin(onCleared: (() -> Unit)? = null) {
+        if (state.value.busy) return
+        main.removeCallbacks(loginPollRunnable)
+        stateData.update {
+            it.copy(
+                webLogin = WebLoginState.LOGGED_OUT,
+                webRenderAlive = true,
+            )
+        }
+        controlExecutor.execute {
+            webHost.clearLoginData()
+            if (onCleared != null) {
+                main.post {
+                    if (!state.value.busy) onCleared()
+                }
+            }
+        }
+    }
+
     /** 更新网页版运行时的「调暗」状态。 */
     fun setWebStreamDimmed(dimmed: Boolean) {
         stateData.update { it.copy(webStreamDimmed = dimmed) }

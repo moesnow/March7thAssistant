@@ -4,22 +4,30 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -250,10 +258,21 @@ internal fun WebViewRow(state: TaskState, actions: AppActions) {
     )
 }
 
-/** 云·星穹铁道网页的登录状态，点按进内置登录页。 */
+/** 点按账号行的动作：未登录直接去登录页，已登录弹出退出或换号确认框。 */
+internal enum class WebAccountAction { OPEN_LOGIN, MANAGE_ACCOUNT }
+
+internal fun webAccountAction(login: WebLoginState, remembered: Boolean): WebAccountAction =
+    if (webLoggedIn(login, remembered)) WebAccountAction.MANAGE_ACCOUNT else WebAccountAction.OPEN_LOGIN
+
+/** 云·星穹铁道网页的登录状态：未登录时点按进内置登录页，已登录时可退出登录或更换账号。 */
 @Composable
-internal fun WebAccountRow(state: TaskState, loginRemembered: Boolean, navigator: Navigator) {
-    val loggedIn = webLoggedIn(state.webLogin, loginRemembered)
+internal fun WebAccountRow(state: TaskState, loginRemembered: Boolean, actions: AppActions, navigator: Navigator) {
+    val action = webAccountAction(state.webLogin, loginRemembered)
+    val loggedIn = action == WebAccountAction.MANAGE_ACCOUNT
+    var showAccountDialog by rememberSaveable { mutableStateOf(false) }
+    val onOpen: () -> Unit = {
+        if (loggedIn) showAccountDialog = true else navigator.open(SubPage.WEB_LOGIN)
+    }
     SettingRow(
         tr(R.string.web_account),
         icon = M7Icons.Account,
@@ -266,7 +285,55 @@ internal fun WebAccountRow(state: TaskState, loginRemembered: Boolean, navigator
             }
         ),
         enabled = !state.busy,
-        onClick = { navigator.open(SubPage.WEB_LOGIN) },
+        onClick = onOpen,
+        trailing = if (loggedIn) {
+            {
+                TextButton(
+                    onOpen,
+                    enabled = !state.busy,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) { Text(tr(R.string.web_account_logout_action)) }
+            }
+        } else null,
+    )
+    if (showAccountDialog && loggedIn && !state.busy) {
+        WebAccountDialog(
+            onSwitchAccount = {
+                showAccountDialog = false
+                actions.logoutWebLogin { navigator.open(SubPage.WEB_LOGIN) }
+            },
+            onLogoutOnly = {
+                showAccountDialog = false
+                actions.logoutWebLogin {}
+            },
+            onDismiss = { showAccountDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun WebAccountDialog(
+    onSwitchAccount: () -> Unit,
+    onLogoutOnly: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(M7Icons.Account, null, tint = MaterialTheme.colorScheme.primary) },
+        title = { Text(tr(R.string.web_account_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr(R.string.web_account_dialog_body), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(2.dp))
+                Button(onSwitchAccount, Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                    Text(tr(R.string.web_account_switch))
+                }
+                OutlinedButton(onLogoutOnly, Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                    Text(tr(R.string.web_account_logout_only), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text(tr(R.string.cancel)) } },
     )
 }
 

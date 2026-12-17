@@ -509,7 +509,7 @@ internal fun HomeScreen(
             }
             PanelCard(padding = PaddingValues(0.dp)) {
                 if (web != null) {
-                    WebAccountRow(state, device.webLoginRemembered, navigator)
+                    WebAccountRow(state, device.webLoginRemembered, actions, navigator)
                 } else {
                     SettingRow(
                         tr(R.string.game_choice),
