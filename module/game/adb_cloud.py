@@ -533,6 +533,8 @@ class CloudAppStartup:
         self.node_unread = 0
         # 「排队最少」选服进行到哪一步，None 表示没在选。
         self.node_plan = None
+        # 上一次 _click 是否根本没尝试派发（冷却中或过了截止），这类帧不该算失败。
+        self.click_blocked = False
         self.progress = CloudQueueProgress(on_progress=lambda progress: self._notify("queue", progress))
 
     @property
@@ -575,8 +577,11 @@ class CloudAppStartup:
     def _click(self, action, row, inputs):
         """点一下；返回是否真的点出去了，没点出去时调用方不该推进状态机。"""
         pause_ctl.check_stop()
+        self.click_blocked = False
         now = time.monotonic()
         if now >= self.deadline or now < self.retry_at[action]:
+            # 冷却中或过了截止：根本没去点，调用方不该把它当成一次失败。
+            self.click_blocked = True
             return False
         if self.attempts[action] >= 3:
             raise AdbError("cloud_app_input_unconfirmed", tr("云 App 页面持续未响应，已停止本次启动，请检查设备上的云游戏提示"))
@@ -694,7 +699,13 @@ class CloudAppStartup:
         return self._click(f"close_queue_{plan['close_seq']}", _CLOSE_BUTTON, inputs)
 
     def _count_input_failure(self, plan, key):
-        """同一种输入连续没送达就记一笔，到上限返回 True。送达一次就清零。"""
+        """同一种输入连续没送达就记一笔，到上限返回 True。送达一次就清零。
+
+        按钮冷却中、过了截止时间这些根本没尝试派发的帧不算失败，否则 5 秒冷却会把预算耗光。
+        """
+        if getattr(self, "click_blocked", False):
+            self.click_blocked = False
+            return False
         plan[key] = plan.get(key, 0) + 1
         return plan[key] >= _INPUT_FAIL_LIMIT
 
@@ -929,6 +940,7 @@ class CloudAppStartup:
         看到节点页的那一帧就开始读，不额外空转一帧；目标就在当前屏时直接点掉。
         """
         plan = self.node_plan
+        self.click_blocked = False
         if plan is None:
             if not any(row.text in _NODE_PAGE_TITLES for row in rows):
                 self.node_unread = 0

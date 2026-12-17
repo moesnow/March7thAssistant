@@ -973,3 +973,67 @@ def test_locate_does_not_click_the_enter_button_on_a_partial_frame(monkeypatch):
     assert clicked == []
     assert server.node_plan is not None
     assert server.node_plan["stage"] == "locate"
+
+
+def _real_click_server(monkeypatch):
+    """带真实 _click 的选服对象，模拟时钟 + 鼠标点击会报告派发了但没送达。"""
+    import module.game.adb_cloud as adb_cloud
+    from module.automation import input_base
+
+    clock = [1000.0]
+    monkeypatch.setattr(adb_cloud.time, "monotonic", lambda: clock[0])
+    server = CloudAppStartup(SimpleNamespace(cloud_game_server_mode="shortest_queue"), 60, float("inf"))
+    clicked = []
+
+    class StubInputs:
+        def mouse_click(self, *point):
+            clicked.append(point)
+            input_base.record_input_dispatch(clock[0])
+            return False
+
+        def mouse_drag(self, *args, **kwargs):
+            return True
+
+    return server, StubInputs(), clock, clicked
+
+
+def test_click_cooldown_frames_do_not_burn_the_select_budget(monkeypatch):
+    """点目标节点派发了但没送达，5 秒冷却内的帧不算失败，别把定位计划提前清掉。"""
+    server, inputs, clock, clicked = _real_click_server(monkeypatch)
+    server.node_plan = {
+        "stage": "locate", "target": Node("节点1", 30, "少量", (130, 232)),
+        "up": 0, "finds": 0, "clicked": False, "clicked_at": 0.0,
+    }
+    page = node_page(("节点1", 30, "少量"))
+
+    assert server._pick_server(page, inputs) is True      # 真去点了，没送达
+    assert server.node_plan["select_fail"] == 1
+    assert server._pick_server(page, inputs) is True      # 冷却中，不再派发
+    assert server._pick_server(page, inputs) is True
+    assert server.node_plan is not None
+    assert server.node_plan["select_fail"] == 1
+    assert len(clicked) == 1
+
+    clock[0] += 6                                         # 冷却结束，再点一次仍没送达
+    assert server._pick_server(page, inputs) is True
+    assert server.node_plan["select_fail"] == 2
+    assert len(clicked) == 2
+
+    clock[0] += 6
+    assert server._pick_server(page, inputs) is False     # 第三次真派发没送达才放弃
+    assert server.node_plan is None
+
+
+def test_click_cooldown_frames_do_not_burn_the_measure_budget(monkeypatch):
+    """量测点节点时冷却帧同样不算失败：不能因为冷却把节点失败预算耗光。"""
+    server, inputs, clock, clicked = _real_click_server(monkeypatch)
+    server.node_plan = scan_plan()
+    page = node_page(("节点1", 45, "少量"))
+
+    assert server._pick_server(page, inputs) is True
+    assert server.node_plan["node_fail"] == 1
+    for _ in range(4):                                    # 冷却期内的帧
+        assert server._pick_server(page, inputs) is True
+    assert server.node_plan is not None
+    assert server.node_plan["node_fail"] == 1
+    assert len(clicked) == 1
