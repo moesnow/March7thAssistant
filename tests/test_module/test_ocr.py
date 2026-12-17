@@ -327,7 +327,7 @@ def _create_ocr_for_internal_tests(config_values=None):
 
 
 @pytest.fixture
-def openvino_ocr(monkeypatch):
+def openvino_ocr(monkeypatch, isolated_ort_session):
     from unittest.mock import Mock
     import rapidocr
 
