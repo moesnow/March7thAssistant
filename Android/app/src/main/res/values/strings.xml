@@ -216,7 +216,7 @@
     <string name="task_group_special">专项</string>
     <string name="task_group_special_note">奖励领完就不用再跑</string>
     <string name="task_home_tag">首页</string>
-    <string name="tasks_more_in_web">货币战争、差分宇宙、逐光捡金等电脑版任务只在网页版里有，可以在「设置 → 用哪个游戏」换成网页版。</string>
+    <string name="tasks_more_in_web">货币战争、差分宇宙、逐光捡金、不可知域等更多任务只在网页版里支持，可以在「设置 → 用哪个游戏」换成网页版。</string>
     <string name="task_brief_nothing">现在什么都不会做，点开打开要做的事</string>
     <string name="task_main_same">现在和日常一样，还没加入周常、月常</string>
     <string name="task_main_brief">日常，再加上%1$s</string>
@@ -1126,15 +1126,15 @@
     <string name="update_cdk_remove_failed">移除 CDK 失败，请重试。</string>
     <!-- 用哪个游戏（运行方式和游戏客户端合成一项）与网页版（App 里用系统 WebView 打开云·星穹铁道网页版，跑电脑版任务） -->
     <string name="game_choice">用哪个游戏</string>
-    <string name="game_choice_intro">选你要让小助手玩的那个，以后随时可以换，任务设置都通用。手机上没装游戏、也不想授权，就选网页版。</string>
+    <string name="game_choice_intro">选你要让小助手玩的那个，以后随时可以换，任务设置都通用。想跑更多任务、没装游戏或不想授权，就选网页版。</string>
     <string name="game_choice_no_grant">不用授权</string>
     <string name="game_choice_apps">手机上装的游戏</string>
-    <string name="game_choice_apps_hint">需要 Shizuku 或 Root · 在后台运行</string>
-    <string name="game_choice_apps_header">以下需要 Shizuku 或 Root · 在后台运行</string>
+    <string name="game_choice_apps_hint">仅支持日常、每日实训、清体力、兑换码 · 需要 Shizuku 或 Root，在后台运行</string>
+    <string name="game_choice_apps_header">仅日常、清体力等 · 需 Shizuku/Root · 后台运行</string>
     <string name="game_choice_cloud_app">云·星穹铁道 App</string>
     <string name="game_choice_cloud_app_detail">不用下载游戏，可能要排队</string>
     <string name="game_choice_global_detail">游戏语言需为简体中文</string>
-    <string name="game_choice_web_short">不用下载游戏，运行时留在小助手里</string>
+    <string name="game_choice_web_short">多支持货币战争、差分宇宙、逐光捡金等；不用下载游戏，运行时留在小助手里</string>
     <string name="game_choice_more">另外 %1$d 个手机上没有找到</string>
     <string name="game_choice_expand">展开</string>
     <string name="game_choice_collapse">收起</string>
@@ -1142,11 +1142,12 @@
     <string name="game_choice_summary">%1$s · %2$s</string>
     <string name="run_mode_locked">任务运行期间不能换游戏。</string>
     <string name="run_mode_web">网页版</string>
-    <string name="run_mode_web_detail">在小助手里打开云·星穹铁道网页，跑电脑版的任务，不用下载游戏。</string>
+    <string name="run_mode_web_detail">比手机游戏多支持货币战争、差分宇宙、逐光捡金、不可知域等任务。在小助手里打开云·星穹铁道网页，不用下载。</string>
     <string name="run_mode_tag_no_grant">免授权</string>
+    <string name="run_mode_tag_more_tasks">支持更多任务</string>
     <string name="run_mode_tag_foreground">运行时留在小助手里</string>
     <string name="run_mode_tag_cloud_time">用云游戏时长</string>
-    <string name="home_setup_choose_detail">要用 Shizuku 授权一次，小助手才能在后台操作游戏。不想授权的话，下面选「网页版」。</string>
+    <string name="home_setup_choose_detail">要用 Shizuku 授权一次，才能在后台操作游戏。不想授权或想跑更多任务，下面选「网页版」。</string>
     <string name="webview_provider_system">Android System WebView</string>
     <string name="webview_provider_chrome">Chrome</string>
     <string name="web_webview">系统 WebView</string>

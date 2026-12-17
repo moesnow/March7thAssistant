@@ -83,15 +83,11 @@ internal fun GameChoiceOptions(state: TaskState, actions: AppActions, modifier: 
             PanelCard(padding = PaddingValues(0.dp)) {
                 GameOptionRow(GameChoice.WEB, state, compact = false, onSelect = select)
             }
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.Bottom,
-            ) {
-                SectionLabel(tr(R.string.game_choice_apps), Modifier.padding(end = 12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SectionLabel(tr(R.string.game_choice_apps))
                 Text(
                     tr(R.string.game_choice_apps_hint),
-                    Modifier.align(Alignment.Bottom).padding(start = 4.dp, bottom = 1.dp),
+                    Modifier.padding(horizontal = 4.dp),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -129,11 +125,19 @@ private fun GameOptionRow(choice: GameChoice, state: TaskState, compact: Boolean
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Row(faded, verticalAlignment = Alignment.CenterVertically) {
-                Text(tr(choice.title), style = MaterialTheme.typography.titleMedium)
+            FlowRow(
+                faded,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    tr(choice.title),
+                    Modifier.align(Alignment.CenterVertically),
+                    style = MaterialTheme.typography.titleMedium,
+                )
                 if (compact && choice == GameChoice.WEB) {
-                    Spacer(Modifier.width(8.dp))
-                    ModeTag(tr(R.string.run_mode_tag_no_grant), highlight = true)
+                    ModeTag(tr(R.string.run_mode_tag_no_grant), highlight = true, Modifier.align(Alignment.CenterVertically))
+                    ModeTag(tr(R.string.run_mode_tag_more_tasks), highlight = true, Modifier.align(Alignment.CenterVertically))
                 }
             }
             val tags = if (compact) emptyList() else choice.tags

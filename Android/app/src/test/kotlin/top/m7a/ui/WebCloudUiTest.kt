@@ -40,6 +40,11 @@ class WebCloudUiTest {
         val bilibili = TaskConfig().withGameChoice(GameChoice.BILIBILI)
         assertEquals(RunMode.ADB, bilibili.runMode)
         assertEquals(GameClient.BILIBILI, bilibili.withGameChoice(GameChoice.WEB).gameClient)
+        // 网页版把「免授权」和「支持更多任务」作为绿色突出标签排在前面。
+        assertEquals(
+            listOf(R.string.run_mode_tag_no_grant to true, R.string.run_mode_tag_more_tasks to true),
+            GameChoice.WEB.tags.take(2),
+        )
     }
 
     @Test

@@ -97,11 +97,14 @@ internal val GameChoice.icon: ImageVector
         else -> M7Icons.Game
     }
 
-/** 选项上的标签，第二项为真的用绿色突出。要不要授权、在不在后台运行写在分组标题上，这里只写各自不同的地方。 */
+/** 选项上的标签，第二项为真的用绿色突出核心优势（免授权、支持更多任务），灰色说明使用条件。 */
 internal val GameChoice.tags: List<Pair<Int, Boolean>>
     get() = when (this) {
         GameChoice.WEB -> listOf(
-            R.string.run_mode_tag_no_grant to true, R.string.run_mode_tag_foreground to false, R.string.run_mode_tag_cloud_time to false,
+            R.string.run_mode_tag_no_grant to true,
+            R.string.run_mode_tag_more_tasks to true,
+            R.string.run_mode_tag_foreground to false,
+            R.string.run_mode_tag_cloud_time to false,
         )
         GameChoice.CLOUD_APP -> listOf(R.string.run_mode_tag_cloud_time to false)
         else -> emptyList()
@@ -310,12 +313,12 @@ internal fun WebViewUpdateCard(state: TaskState, actions: AppActions, modifier: 
 
 /** 游戏选项上的小标签。 */
 @Composable
-internal fun ModeTag(text: String, highlight: Boolean = false) {
+internal fun ModeTag(text: String, highlight: Boolean = false, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val brand = LocalBrand.current
     Text(
         text,
-        Modifier.clip(CircleShape).background(if (highlight) brand.successContainer else scheme.surfaceContainerHigh)
+        modifier.clip(CircleShape).background(if (highlight) brand.successContainer else scheme.surfaceContainerHigh)
             .padding(horizontal = 8.dp, vertical = 2.dp),
         style = MaterialTheme.typography.labelSmall,
         color = if (highlight) brand.onSuccessContainer else scheme.onSurfaceVariant,
