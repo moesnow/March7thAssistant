@@ -1,6 +1,6 @@
 """仅回收助手生成的历史输出。保留运行索引，不能跟随记录中提供的任意文件路径。"""
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import re
 import time
@@ -63,7 +63,9 @@ def kitchen_samples():
 def protected_files(root, records=None, *, kitchen_files=()):
     from utils import runs
 
-    protected = {root / f"{datetime.now():%Y-%m-%d}.log"}
+    today = datetime.now().date()
+    # 跨午夜尚未完成的写入仍可能落在昨天的文件里。
+    protected = {root / f"{day}.log" for day in (today, today - timedelta(days=1))}
     if records is None:
         records = _files(Path(paths.runs_dir()), r"\d{8}-\d{6}-[0-9a-f]{4}\.json")
     history = {}
@@ -93,6 +95,9 @@ def protected_files(root, records=None, *, kitchen_files=()):
         protected.add(Path(runs.run_file(run_id, ".log")))
         date = run_id[:8]
         protected.add(root / f"{date[:4]}-{date[4:6]}-{date[6:]}.log")
+        ended_at = record.get("ended_at")
+        if isinstance(ended_at, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", ended_at[:10]):
+            protected.add(root / f"{ended_at[:10]}.log")
         if keep_round:
             latest_round = True
         for scene in (record, last_round) if keep_round else (record,):
