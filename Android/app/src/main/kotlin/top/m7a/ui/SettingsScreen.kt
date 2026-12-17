@@ -38,11 +38,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import top.m7a.CatalogItem
-import top.m7a.GameClient
 import top.m7a.R
 import top.m7a.RunMode
 import top.m7a.TaskState
-import top.m7a.withGameClient
 
 @Composable
 private fun ThemePicker(appearance: Appearance) {
@@ -93,7 +91,6 @@ internal fun SettingsScreen(
     val scheme = MaterialTheme.colorScheme
     val telemetryTitle = tr(R.string.settings_telemetry)
     var telemetryInfo by rememberSaveable { mutableStateOf(false) }
-    var clientPicker by rememberSaveable { mutableStateOf(false) }
     var queuePicker by rememberSaveable { mutableStateOf(false) }
     var paidConfirm by rememberSaveable { mutableStateOf(false) }
     val config = state.config
@@ -106,29 +103,15 @@ internal fun SettingsScreen(
 
         SectionLabel(tr(R.string.settings_game))
         PanelCard(padding = PaddingValues(0.dp)) {
-            val client = config.gameClient
+            // 运行方式和游戏客户端合成一项，点进去五选一。
             SettingRow(
-                tr(R.string.run_mode),
-                icon = config.runChoice.icon,
-                summary = runModeSummary(state),
+                tr(R.string.game_choice),
+                icon = config.gameChoice.icon,
+                iconTone = gameChoiceTone(state, device.webLoginRemembered),
+                summary = gameChoiceSummary(state, device.webLoginRemembered),
                 onClick = { navigator.open(SubPage.RUN_MODE) },
             )
-            // 网页版固定打开云·星穹铁道网页，不用选客户端。
-            if (!web) {
-                RowDivider()
-                SettingRow(
-                    tr(R.string.game_client),
-                    icon = M7Icons.Game,
-                    iconTone = if (client in state.installedClients) NoticeEvent.COMPLETED.level.tone else NoticeLevel.WARNING.tone,
-                    summary = tr(
-                        R.string.game_client_summary, tr(client.label),
-                        tr(if (client in state.installedClients) R.string.client_installed else R.string.client_not_installed),
-                    ),
-                    enabled = !state.busy,
-                    onClick = { clientPicker = true },
-                )
-            }
-            if (web || client.cloud) {
+            if (web || config.gameClient.cloud) {
                 RowDivider()
                 SwitchRow(
                     tr(R.string.cloud_paid_time),
@@ -306,22 +289,6 @@ internal fun SettingsScreen(
                 },
             )
         }
-    }
-    if (clientPicker) {
-        ChoiceDialog(
-            tr(R.string.game_client),
-            GameClient.entries.map { client ->
-                val installed = tr(if (client in state.installedClients) R.string.client_installed else R.string.client_not_installed)
-                val detail = if (client.available) tr(R.string.game_client_detail, tr(client.detail), installed) else tr(client.detail)
-                CatalogItem(client.name, tr(client.label), detail, enabled = client.available)
-            },
-            config.gameClient.name,
-            onSelect = { name ->
-                GameClient.entries.firstOrNull { it.name == name && it.available }?.let { actions.updateConfig(config.withGameClient(it)) }
-                clientPicker = false
-            },
-            onDismiss = { clientPicker = false },
-        )
     }
     if (queuePicker) {
         ChoiceDialog(

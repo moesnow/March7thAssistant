@@ -24,21 +24,46 @@ class WebCloudUiTest {
     private val web = TaskState(config = TaskConfig(runMode = RunMode.WEBVIEW_CLOUD), webViewCheck = WebViewCheckStatus.READY)
 
     @Test
-    fun threeRunChoicesMapToRunModeAndClient() {
-        assertEquals(RunChoice.CLIENT, TaskConfig().runChoice)
-        assertEquals(RunChoice.CLOUD_APP, TaskConfig(gameClient = GameClient.CLOUD).runChoice)
-        assertEquals(RunChoice.WEB, TaskConfig(runMode = RunMode.WEBVIEW_CLOUD, gameClient = GameClient.CLOUD).runChoice)
-        val cloud = TaskConfig().withRunChoice(RunChoice.CLOUD_APP)
-        assertEquals(RunMode.ADB, cloud.runMode)
-        assertEquals(GameClient.CLOUD, cloud.gameClient)
-        // 换到网页版不动客户端；从云·星穹铁道 App 换回手机上的游戏时改回官服。
-        assertEquals(RunMode.WEBVIEW_CLOUD, cloud.withRunChoice(RunChoice.WEB).runMode)
-        assertEquals(GameClient.CLOUD, cloud.withRunChoice(RunChoice.WEB).gameClient)
-        assertEquals(GameClient.CN, cloud.withRunChoice(RunChoice.CLIENT).gameClient)
-        for (choice in RunChoice.entries) {
-            assertEquals(choice, TaskConfig().withRunChoice(choice).runChoice)
-            assertTrue(choice.name, TaskConfig().withRunChoice(choice).isValid)
+    fun everyGameIsOneChoiceThatSetsModeAndClientTogether() {
+        // 网页版排第一，手机上的每个客户端都有一项。
+        assertEquals(GameChoice.WEB, GameChoice.entries.first())
+        assertEquals(GameClient.entries.toSet(), GameChoice.entries.mapNotNull { it.client }.toSet())
+        assertEquals(GameChoice.CN, TaskConfig().gameChoice)
+        assertEquals(GameChoice.CLOUD_APP, TaskConfig(gameClient = GameClient.CLOUD).gameChoice)
+        assertEquals(GameChoice.WEB, TaskConfig(runMode = RunMode.WEBVIEW_CLOUD, gameClient = GameClient.GLOBAL).gameChoice)
+        for (choice in GameChoice.entries) {
+            val next = TaskConfig(runMode = RunMode.WEBVIEW_CLOUD).withGameChoice(choice)
+            assertEquals(choice, next.gameChoice)
+            assertTrue(choice.name, next.isValid)
         }
+        // 换到网页版不动手机上的游戏，换回来还是它。
+        val bilibili = TaskConfig().withGameChoice(GameChoice.BILIBILI)
+        assertEquals(RunMode.ADB, bilibili.runMode)
+        assertEquals(GameClient.BILIBILI, bilibili.withGameChoice(GameChoice.WEB).gameClient)
+    }
+
+    @Test
+    fun switchingToAnotherServerClearsPendingCodes() {
+        val codes = listOf("ABC123")
+        val cn = TaskConfig(redemptionCodes = codes)
+        assertEquals(codes, cn.withGameChoice(GameChoice.BILIBILI).redemptionCodes)
+        assertEquals(codes, cn.withGameChoice(GameChoice.CLOUD_APP).redemptionCodes)
+        assertTrue(cn.withGameChoice(GameChoice.GLOBAL).redemptionCodes.isEmpty())
+        // 网页版按官服算：网页版下即使记着国际服，换到官服也不清，换到国际服才清。
+        val web = TaskConfig(runMode = RunMode.WEBVIEW_CLOUD, gameClient = GameClient.GLOBAL, redemptionCodes = codes)
+        assertEquals(codes, web.withGameChoice(GameChoice.CN).redemptionCodes)
+        assertTrue(web.withGameChoice(GameChoice.GLOBAL).redemptionCodes.isEmpty())
+    }
+
+    @Test
+    fun homeFoldsGamesThatAreNotInstalled() {
+        val state = TaskState(installedClients = setOf(GameClient.CN))
+        assertEquals(listOf(GameChoice.CN), visibleAppChoices(state))
+        // 选中的没装也留在外面，免得看不出自己选了什么。
+        val global = state.copy(config = TaskConfig(gameClient = GameClient.GLOBAL))
+        assertEquals(listOf(GameChoice.CN, GameChoice.GLOBAL), visibleAppChoices(global))
+        // 选了网页版、一个都没装：手机上的游戏全部折叠。
+        assertTrue(visibleAppChoices(TaskState(config = TaskConfig(runMode = RunMode.WEBVIEW_CLOUD))).isEmpty())
     }
 
     @Test

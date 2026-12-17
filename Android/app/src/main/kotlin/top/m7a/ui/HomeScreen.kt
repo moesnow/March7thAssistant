@@ -310,7 +310,7 @@ internal fun HomeScreen(
     device: DeviceInfo,
 ) {
     val web = if (state.config.runMode == RunMode.WEBVIEW_CLOUD) webSetup(state, device.webLoginRemembered) else null
-    // 还没授权时把三种运行方式摆在首页，新用户一眼就能看到免授权的网页版。
+    // 还没授权时把「用哪个游戏」摆在首页，新用户一眼就能看到免授权的网页版。
     val chooser = web == null && !state.busy &&
         state.permission != PermissionState.READY && state.permission != PermissionState.CHECKING
     val finished = !state.busy && state.runNotice != null
@@ -404,8 +404,8 @@ internal fun HomeScreen(
             }
             Hero(state, appearance, openTheme, idle, web, chooser)
             if (chooser) {
-                SectionLabel(tr(R.string.run_mode))
-                RunModeOptions(state, actions)
+                SectionLabel(tr(R.string.game_choice))
+                GameChoiceOptions(state, actions, compact = true)
             }
             if (web == WebSetup.VERSION_LOW && !state.busy) {
                 WebViewUpdateCard(state, actions, showUpdate = false)
@@ -481,7 +481,7 @@ internal fun HomeScreen(
                         icon = M7Icons.Web,
                         // 运行中和「当前任务」一样提示不能换，不再显示「可以开始」。
                         tone = if (state.busy) Tone.ACTIVE else web.tone,
-                        label = tr(R.string.run_mode),
+                        label = tr(R.string.game_choice),
                         value = tr(R.string.run_mode_web),
                         status = tr(if (state.busy) R.string.home_task_locked else web.status),
                         onClick = { navigator.open(SubPage.RUN_MODE) },
@@ -512,10 +512,10 @@ internal fun HomeScreen(
                     WebAccountRow(state, device.webLoginRemembered, navigator)
                 } else {
                     SettingRow(
-                        tr(R.string.run_mode),
-                        icon = state.config.runChoice.icon,
+                        tr(R.string.game_choice),
+                        icon = state.config.gameChoice.icon,
                         iconTone = Tone.ACTIVE,
-                        summary = runModeSummary(state),
+                        summary = gameChoiceWithPrivilege(state),
                         onClick = { navigator.open(SubPage.RUN_MODE) },
                     )
                     RowDivider()

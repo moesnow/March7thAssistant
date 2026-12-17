@@ -218,17 +218,9 @@ internal val GameClient.label: Int
         GameClient.GLOBAL -> R.string.client_global
     }
 
-internal val GameClient.detail: Int
-    get() = when (this) {
-        GameClient.CN -> R.string.client_cn_detail
-        GameClient.CLOUD -> R.string.client_cloud_detail
-        GameClient.BILIBILI -> R.string.client_bilibili_detail
-        GameClient.GLOBAL -> R.string.client_global_detail
-    }
-
 /**
  * 出错后界面能直接带用户去的地方。SWITCH_CLIENT 改用手机上装着的另一个客户端；能直接开始时立即开始，否则前往任务页。
- * 网页版另有：WEB_LOGIN 去内置登录页，WEBVIEW_UPDATE 更新系统 WebView 后重新检查，RUN_MODE 换一种运行方式。
+ * 网页版另有：WEB_LOGIN 去内置登录页，WEBVIEW_UPDATE 更新系统 WebView 后重新检查，RUN_MODE 去「用哪个游戏」换一个。
  */
 internal enum class ErrorFix {
     NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT, DEVELOPER_SETTINGS, DISPLAY_SETTINGS,

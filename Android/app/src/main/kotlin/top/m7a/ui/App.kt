@@ -350,7 +350,7 @@ internal fun App(
                                 state, lastRun, logs.isNotEmpty(), feedbackFrames, packingFeedback, report, reportHistory,
                                 actions, navigator,
                             )
-                            SubPage.RUN_MODE -> RunModeScreen(state, device, actions, navigator)
+                            SubPage.RUN_MODE -> GameChoiceScreen(state, device, actions, navigator)
                             SubPage.WEB_LOGIN -> WebLoginScreen(state, actions, navigator, demoMode)
                             SubPage.TASK -> TaskPageScreen(currentPage?.arg, state, catalog, device, actions, navigator)
                             SubPage.TEAM -> TeamScreen(currentPage?.arg, state, catalog, actions, navigator)

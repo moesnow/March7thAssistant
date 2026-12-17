@@ -36,71 +36,106 @@ import top.m7a.TaskState
 import top.m7a.WebLoginState
 import top.m7a.WebViewCheckStatus
 import top.m7a.progress
-import top.m7a.withGameClient
+import top.m7a.redemptionServer
 
-/** 界面上并列的三种运行方式。两种要授权的方式都走 ADB，只是游戏客户端不同。 */
-internal enum class RunChoice { WEB, CLIENT, CLOUD_APP }
+/**
+ * 界面上的「用哪个游戏」，一次选定运行方式和游戏客户端：网页版免授权；其余都是手机上装的游戏，走 ADB，要 Shizuku 或 Root。
+ * 排列顺序就是界面上的顺序。
+ */
+internal enum class GameChoice(val client: GameClient?) {
+    WEB(null),
+    CN(GameClient.CN),
+    BILIBILI(GameClient.BILIBILI),
+    GLOBAL(GameClient.GLOBAL),
+    CLOUD_APP(GameClient.CLOUD);
 
-internal val TaskConfig.runChoice: RunChoice
-    get() = when {
-        runMode == RunMode.WEBVIEW_CLOUD -> RunChoice.WEB
-        gameClient.cloud -> RunChoice.CLOUD_APP
-        else -> RunChoice.CLIENT
+    companion object {
+        fun of(client: GameClient): GameChoice = entries.first { it.client == client }
     }
-
-/** 换成某种运行方式后的设置。从云·星穹铁道 App 换回手机上的游戏时改回官服，其余客户端保持不变。 */
-internal fun TaskConfig.withRunChoice(choice: RunChoice): TaskConfig = when (choice) {
-    RunChoice.WEB -> copy(runMode = RunMode.WEBVIEW_CLOUD)
-    RunChoice.CLOUD_APP -> copy(runMode = RunMode.ADB).withGameClient(GameClient.CLOUD)
-    RunChoice.CLIENT -> copy(runMode = RunMode.ADB).let { if (it.gameClient.cloud) it.withGameClient(GameClient.CN) else it }
 }
 
-/** 网页版交给 selectRunMode，顺带检查 WebView；另外两种连同客户端一次保存。 */
-internal fun selectRunChoice(config: TaskConfig, choice: RunChoice, actions: AppActions) {
-    if (choice == config.runChoice) return
-    if (choice == RunChoice.WEB) actions.selectRunMode(RunMode.WEBVIEW_CLOUD)
-    else actions.updateConfig(config.withRunChoice(choice))
+internal val TaskConfig.gameChoice: GameChoice
+    get() = if (runMode == RunMode.WEBVIEW_CLOUD) GameChoice.WEB else GameChoice.of(gameClient)
+
+/**
+ * 换成某个游戏后的设置。网页版只改运行方式，保留上次的手机游戏；
+ * 换到另一服的游戏时清空待兑换列表（网页版按官服算），免得把旧服的兑换码交给新服。
+ */
+internal fun TaskConfig.withGameChoice(choice: GameChoice): TaskConfig {
+    val client = choice.client ?: return copy(runMode = RunMode.WEBVIEW_CLOUD)
+    val next = copy(runMode = RunMode.ADB, gameClient = client)
+    return if (client.server != redemptionServer) next.copy(redemptionCodes = emptyList()) else next
 }
 
-internal val RunChoice.title: Int
+/** 网页版交给 selectRunMode，顺带检查 WebView；手机上的游戏连同客户端一次保存。 */
+internal fun selectGameChoice(config: TaskConfig, choice: GameChoice, actions: AppActions) {
+    if (choice == config.gameChoice) return
+    if (choice == GameChoice.WEB) actions.selectRunMode(RunMode.WEBVIEW_CLOUD)
+    else actions.updateConfig(config.withGameChoice(choice))
+}
+
+internal val GameChoice.title: Int
     get() = when (this) {
-        RunChoice.WEB -> R.string.run_mode_web
-        RunChoice.CLIENT -> R.string.run_mode_client
-        RunChoice.CLOUD_APP -> R.string.run_mode_cloud_app
+        GameChoice.WEB -> R.string.run_mode_web
+        GameChoice.CLOUD_APP -> R.string.game_choice_cloud_app
+        else -> client!!.label
     }
 
-internal val RunChoice.detail: Int
+/** 选项下面的一句说明，没有要特别说的就不写。 */
+internal val GameChoice.detail: Int?
     get() = when (this) {
-        RunChoice.WEB -> R.string.run_mode_web_detail
-        RunChoice.CLIENT -> R.string.run_mode_client_detail
-        RunChoice.CLOUD_APP -> R.string.run_mode_cloud_app_detail
+        GameChoice.WEB -> R.string.run_mode_web_detail
+        GameChoice.GLOBAL -> R.string.game_choice_global_detail
+        GameChoice.CLOUD_APP -> R.string.game_choice_cloud_app_detail
+        else -> null
     }
 
-internal val RunChoice.icon: ImageVector
+internal val GameChoice.icon: ImageVector
     get() = when (this) {
-        RunChoice.WEB -> M7Icons.Web
-        RunChoice.CLIENT -> M7Icons.Game
-        RunChoice.CLOUD_APP -> M7Icons.Cloud
+        GameChoice.WEB -> M7Icons.Web
+        GameChoice.CLOUD_APP -> M7Icons.Cloud
+        else -> M7Icons.Game
     }
 
-/** 卡片上的标签，第二项为真的用绿色突出。 */
-internal val RunChoice.tags: List<Pair<Int, Boolean>>
+/** 选项上的标签，第二项为真的用绿色突出。要不要授权、在不在后台运行写在分组标题上，这里只写各自不同的地方。 */
+internal val GameChoice.tags: List<Pair<Int, Boolean>>
     get() = when (this) {
-        RunChoice.WEB -> listOf(
+        GameChoice.WEB -> listOf(
             R.string.run_mode_tag_no_grant to true, R.string.run_mode_tag_foreground to false, R.string.run_mode_tag_cloud_time to false,
         )
-        RunChoice.CLIENT -> listOf(R.string.run_mode_tag_grant to false, R.string.run_mode_tag_background to false)
-        RunChoice.CLOUD_APP -> listOf(
-            R.string.run_mode_tag_grant to false, R.string.run_mode_tag_background to false, R.string.run_mode_tag_cloud_time to false,
-        )
+        GameChoice.CLOUD_APP -> listOf(R.string.run_mode_tag_cloud_time to false)
+        else -> emptyList()
     }
 
-/** 「网页版」，或「手机上的游戏 · Shizuku」这样带上权限方式。 */
+/** 手机上装没装这个游戏；网页版不用装，返回 null。 */
+internal fun GameChoice.installed(state: TaskState): Boolean? = client?.let { it in state.installedClients }
+
+/** 设置页「用哪个游戏」的摘要：「官服 · 已安装」，网页版写开始前的状态，如「网页版 · 可以开始」。 */
 @Composable
 @ReadOnlyComposable
-internal fun runModeSummary(state: TaskState): String {
-    val choice = state.config.runChoice
-    return if (choice == RunChoice.WEB) tr(choice.title) else tr(R.string.run_mode_summary, tr(choice.title), tr(state.privilege.title))
+internal fun gameChoiceSummary(state: TaskState, webLoginRemembered: Boolean): String {
+    val choice = state.config.gameChoice
+    val status = when (choice.installed(state)) {
+        null -> webSetup(state, webLoginRemembered).status
+        true -> R.string.client_installed
+        false -> R.string.client_not_installed
+    }
+    return tr(R.string.game_choice_summary, tr(choice.title), tr(status))
+}
+
+/** 设置页那一行的图标颜色：没装所选的游戏时提醒。 */
+internal fun gameChoiceTone(state: TaskState, webLoginRemembered: Boolean): Tone = when (state.config.gameChoice.installed(state)) {
+    null -> webSetup(state, webLoginRemembered).tone
+    true -> NoticeEvent.COMPLETED.level.tone
+    false -> NoticeLevel.WARNING.tone
+}
+
+/** 首页那一行：「官服 · Shizuku」这样带上权限方式；网页版只写「网页版」。 */
+@Composable
+@ReadOnlyComposable
+internal fun gameChoiceWithPrivilege(state: TaskState): String {
+    val choice = state.config.gameChoice
+    return if (choice == GameChoice.WEB) tr(choice.title) else tr(R.string.game_choice_summary, tr(choice.title), tr(state.privilege.title))
 }
 
 /** 网页版开始前还差什么，按检查 WebView、登录的顺序一次只提示一件事。 */
@@ -273,7 +308,7 @@ internal fun WebViewUpdateCard(state: TaskState, actions: AppActions, modifier: 
     }
 }
 
-/** 运行方式卡片上的小标签。 */
+/** 游戏选项上的小标签。 */
 @Composable
 internal fun ModeTag(text: String, highlight: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
