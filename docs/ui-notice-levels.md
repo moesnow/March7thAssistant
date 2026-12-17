@@ -66,6 +66,8 @@ Android 调用 `Notice(level, text)`，有操作时一起传入 `actionLabel` �
 | `WARNING` | 三角感叹号 | `InfoBarIcon.WARNING` | `Tone.WARNING` |
 | `ERROR` | 圆形错误 | `InfoBarIcon.ERROR` | `Tone.ERROR` |
 
+桌面端浮动和常驻 `INFO` 提示共用 `NoticeIcon`。浅色和深色主题的图标分别使用 `LIGHT_INFO_ICON` 和 `DARK.info`，长夜使用 `EVERNIGHT_LAVENDER`。按钮、链接和进度条保留各自的强调色。
+
 桌面页内的 `NoticeStrip` 可直接使用 `kind=level.value`。同一个控件从等待变为成功或失败时，要同步切换图标和配色。浅色、深色和长夜主题都应保留成功、警告和错误的状态色。单凭颜色也可能分不清状态，文案要说清发生了什么，必要时说明下一步。
 
 ### 回归检查

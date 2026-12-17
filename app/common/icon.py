@@ -5,15 +5,15 @@ from functools import lru_cache
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QPainter
 from PySide6.QtSvg import QSvgRenderer
-from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon, Theme, themeColor
+from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon, Theme, isDarkTheme, themeColor
 from qfluentwidgets.common.icon import drawIcon, writeSvg
 
 from .accent import is_evernight
-from .design_tokens import EVERNIGHT_LAVENDER
+from .design_tokens import DARK, EVERNIGHT_LAVENDER, LIGHT_INFO_ICON
 
 
 class NoticeIcon(IconWidget):
-    """普通提示可跟随主题色，状态图标保留各自的配色。"""
+    """普通信息使用当前主题的信息色，保留 Fluent 随明暗切换的中心符号。"""
 
     def __init__(self, icon, parent=None, *, evernight=None, accent=False):
         super().__init__(parent)
@@ -35,8 +35,14 @@ class NoticeIcon(IconWidget):
         attributes = {}
         if self._icon == InfoBarIcon.INFORMATION:
             night = is_evernight() if self.evernight is None else self.evernight
-            if night or self.accent:
-                attributes = dict(indexes=[0], fill=EVERNIGHT_LAVENDER if night else themeColor().name())
+            if night:
+                fill = EVERNIGHT_LAVENDER
+            elif self.accent:
+                # 更新日志的 IMPORTANT 是强调块，与普通 NOTE 共用图形。
+                fill = themeColor().name()
+            else:
+                fill = DARK.info if isDarkTheme() else LIGHT_INFO_ICON
+            attributes = dict(indexes=[0], fill=fill)
         drawIcon(self._icon, painter, rect, **attributes)
 
 

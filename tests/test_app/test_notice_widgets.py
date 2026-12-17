@@ -3,7 +3,7 @@ from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import FluentIcon, InfoBarIcon, InfoBarPosition, Theme, qconfig, setTheme, setThemeColor
 
-from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT, MARCH7TH_PINK
+from app.common.design_tokens import DARK, EVERNIGHT_LAVENDER, EVERNIGHT_RED, LIGHT, LIGHT_INFO_ICON, MARCH7TH_PINK
 from app.common.icon import NoticeIcon
 from app.common.notice import NoticeLevel
 from app.components.notice_bar import InfoBar, NoticeBar, show_notice
@@ -25,12 +25,12 @@ def test_embedded_notices_default_to_info(qtbot):
     assert bar.iconWidget._icon == strip.iconWidget._icon == InfoBarIcon.INFORMATION
 
 
-@pytest.mark.parametrize(("theme", "accent", "palette"), [
-    (Theme.LIGHT, MARCH7TH_PINK, LIGHT),
-    (Theme.DARK, MARCH7TH_PINK, DARK),
-    (Theme.DARK, EVERNIGHT_RED, DARK),
+@pytest.mark.parametrize(("theme", "accent", "palette", "info_color"), [
+    (Theme.LIGHT, LIGHT.deep_pink, LIGHT, LIGHT_INFO_ICON),
+    (Theme.DARK, MARCH7TH_PINK, DARK, DARK.info),
+    (Theme.DARK, EVERNIGHT_RED, DARK, EVERNIGHT_LAVENDER),
 ])
-def test_status_icons_keep_their_shape_and_color(qtbot, theme, accent, palette):
+def test_status_icons_keep_their_shape_and_color(qtbot, theme, accent, palette, info_color):
     previous = qconfig.get(qconfig.themeMode), qconfig.get(qconfig.themeColor)
     parent = QWidget()
     qtbot.addWidget(parent)
@@ -40,6 +40,7 @@ def test_status_icons_keep_their_shape_and_color(qtbot, theme, accent, palette):
         setTheme(theme)
         setThemeColor(accent)
         for level, icon, color in (
+            (NoticeLevel.INFO, InfoBarIcon.INFORMATION, info_color),
             (NoticeLevel.WARNING, InfoBarIcon.WARNING, palette.warning),
             (NoticeLevel.ERROR, InfoBarIcon.ERROR, palette.error),
             (NoticeLevel.SUCCESS, InfoBarIcon.SUCCESS, palette.success),
@@ -65,6 +66,23 @@ def test_status_icons_keep_their_shape_and_color(qtbot, theme, accent, palette):
                 else:
                     assert rendered.pixelColor(x, y + 3).name() == color
                     assert rendered.pixelColor(x, y - 3).name() == color
+    finally:
+        setTheme(previous[0])
+        setThemeColor(previous[1])
+
+
+def test_update_note_uses_info_color_but_important_keeps_accent(qtbot):
+    from app.card.messagebox_custom import UpdateAlertCard
+
+    previous = qconfig.get(qconfig.themeMode), qconfig.get(qconfig.themeColor)
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    try:
+        setTheme(Theme.LIGHT)
+        setThemeColor(LIGHT.deep_pink)
+        for kind, color in (("note", LIGHT_INFO_ICON), ("important", LIGHT.deep_pink)):
+            alert = UpdateAlertCard(kind, "更新说明", lambda _: None, parent)
+            assert _render_icon(alert.iconWidget).pixelColor(3, 8).name() == color
     finally:
         setTheme(previous[0])
         setThemeColor(previous[1])

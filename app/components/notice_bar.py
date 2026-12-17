@@ -29,7 +29,7 @@ class InfoBar(FluentInfoBar):
         if icon not in (InfoBarIcon.INFORMATION, InfoBarIcon.WARNING):
             return
         # 保留 Fluent 的 36 × 36 图标位，中间的 15 × 15 图标与常驻提示共用配色。
-        widget = NoticeIcon(icon, self, accent=True)
+        widget = NoticeIcon(icon, self)
         widget.setFixedSize(self.iconWidget.size())
         widget.setContentsMargins(10, 10, 11, 11)
         self.hBoxLayout.replaceWidget(self.iconWidget, widget)
@@ -83,7 +83,8 @@ class NoticeBar(QFrame):
     def __init__(self, icon=InfoBarIcon.INFORMATION, parent=None, *, closable=False, accent=False):
         super().__init__(parent)
         self._icon = icon
-        self.iconWidget = NoticeIcon(icon, self, accent=accent)
+        # 兼容旧调用的 accent 参数，常驻普通提示与浮动提示共用信息色。
+        self.iconWidget = NoticeIcon(icon, self)
         self.titleLabel = StrongBodyLabel(self)
         self.titleLabel.hide()
         self.contentLabel = BodyLabel(self)
