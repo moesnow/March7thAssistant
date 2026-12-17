@@ -17,10 +17,10 @@ from qfluentwidgets import (
     SettingCard,
     SwitchButton,
 )
-from app.components.notice_bar import InfoBar
-
 from app.common.mascot import Mascot
+from app.common.notice import NoticeEvent
 from app.components.mascot_dialog import add_mascot
+from app.components.notice_bar import show_notice
 from module.localization import tr
 from utils import uac_free
 
@@ -71,38 +71,11 @@ class UacFreeSettingCard(SettingCard):
         ok = uac_free.enable() if isChecked else uac_free.disable()
         if not ok:
             self.setValue(not isChecked)
-            InfoBar.error(
-                title=tr('免 UAC 运行设置失败'),
-                content=(
-                    tr('请检查日志后重试') if isChecked
-                    else tr('请确认小助手以管理员权限运行，并且没有被安全软件拦截')
-                ),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self.window()
-            )
+            reason = tr('请检查日志后重试') if isChecked else tr('请确认小助手以管理员权限运行，并且没有被安全软件拦截')
+            show_notice(NoticeEvent.FAILED.level, reason, title=tr('免 UAC 运行设置失败'),
+                        position=InfoBarPosition.TOP, duration=3000, parent=self.window())
             return
         self.setValue(isChecked)
         self.checkedChanged.emit(isChecked)
-        if isChecked:
-            InfoBar.success(
-                title=tr('免 UAC 运行已开启'),
-                content="",
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=1000,
-                parent=self.window()
-            )
-        else:
-            InfoBar.info(
-                title=tr('免 UAC 运行已关闭'),
-                content="",
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=1000,
-                parent=self.window()
-            )
+        title = tr('免 UAC 运行已开启') if isChecked else tr('免 UAC 运行已关闭')
+        show_notice(NoticeEvent.COMPLETED.level, "", title=title, position=InfoBarPosition.TOP, parent=self.window())

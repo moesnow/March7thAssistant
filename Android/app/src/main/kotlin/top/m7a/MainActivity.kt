@@ -25,17 +25,30 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
@@ -51,8 +64,11 @@ import top.m7a.ui.AppActions
 import top.m7a.ui.Appearance
 import top.m7a.ui.EvernightIntro
 import top.m7a.ui.DeviceInfo
+import top.m7a.ui.FeedbackFrameSelection
+import top.m7a.ui.FeedbackNotice
 import top.m7a.ui.GitHubUpdateReleases
 import top.m7a.ui.M7ATheme
+import top.m7a.ui.Notice
 import top.m7a.ui.ThemeMode
 import top.m7a.ui.UpdateCheckController
 import top.m7a.ui.UpdateApkStore
@@ -84,18 +100,27 @@ class MainActivity : ComponentActivity() {
     private var telemetryEnabled by mutableStateOf(true)
     private var preparingShizukuInstall = false
     private var packingFeedback by mutableStateOf(false)
-    private var feedbackWithFrames = true
+    private var pendingFeedbackSelection: BooleanArray? = null
+    private val feedbackNotices = SnackbarHostState()
 
     private val notificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshNotifications()
         controller.start()
     }
     private val feedbackRequest = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { target ->
-        if (target != null) saveFeedback(target)
+        val selection = FeedbackFrameSelection.restore(pendingFeedbackSelection)
+        pendingFeedbackSelection = null
+        if (target != null) saveFeedback(target, selection) else showFeedbackNotice(FeedbackNotice.CANCELED)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBooleanArray(FEEDBACK_SELECTION, pendingFeedbackSelection)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingFeedbackSelection = savedInstanceState?.getBooleanArray(FEEDBACK_SELECTION)
         telemetryEnabled = usage.enabled
         val demo = demoFrom(intent)
         demoMode = demo != null
@@ -186,6 +211,18 @@ class MainActivity : ComponentActivity() {
                             report = report, reportHistory = reportHistory,
                         )
                     }
+                    // 系统分享面板挡住界面时暂停计时，回到应用后仍能看到打包提示。
+                    if (lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED) {
+                        SnackbarHost(
+                            feedbackNotices,
+                            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp),
+                        ) { data ->
+                            val message = data.visuals as FeedbackMessage
+                            Surface(shape = MaterialTheme.shapes.medium) {
+                                Notice(message.notice.level, message.message)
+                            }
+                        }
+                    }
                     if (appearance.intro != null) EvernightIntro(appearance)
                 }
             }
@@ -241,7 +278,7 @@ class MainActivity : ComponentActivity() {
         start = ::start,
         stop = controller::stop,
         selectTask = { controller.selectTask(it) },
-        updateConfig = { controller.updateConfig(it) },
+        tryUpdateConfig = controller::updateConfig,
         selectPrivilege = { controller.selectPrivilege(it) },
         requestPermission = controller::requestPermission,
         showManualGrant = controller::showManualGrant,
@@ -281,12 +318,16 @@ class MainActivity : ComponentActivity() {
             if (demoMode) demoDisplayScalePrompt = false
             else controller.dismissDisplayScalePrompt()
         },
-        saveFeedback = { withFrames ->
-            feedbackWithFrames = withFrames
+        saveFeedback = { selection ->
+            pendingFeedbackSelection = selection.savedState()
             runCatching { feedbackRequest.launch(feedbackFileName(System.currentTimeMillis())) }
-                .onFailure { toast(R.string.no_app_to_open) }
+                .onFailure {
+                    pendingFeedbackSelection = null
+                    showFeedbackNotice(FeedbackNotice.PICKER_FAILED)
+                }
         },
         shareFeedback = ::shareFeedback,
+        pendingReport = reporter::pendingReport,
         uploadReport = ::uploadReport,
         copyReportCode = ::copyReportCode,
         dismissReport = { reporter.dismiss() },
@@ -367,17 +408,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun saveFeedback(target: Uri) {
+    private class FeedbackMessage(val notice: FeedbackNotice, override val message: String) : SnackbarVisuals {
+        override val actionLabel: String? = null
+        override val withDismissAction = false
+        override val duration = SnackbarDuration.Short
+    }
+
+    private fun showFeedbackNotice(notice: FeedbackNotice) {
+        lifecycleScope.launch {
+            feedbackNotices.currentSnackbarData?.dismiss()
+            feedbackNotices.showSnackbar(FeedbackMessage(notice, tr(notice.text)))
+        }
+    }
+
+    private fun saveFeedback(target: Uri, selection: FeedbackFrameSelection) {
         if (packingFeedback) return
         packingFeedback = true
         lifecycleScope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        checkNotNull(contentResolver.openOutputStream(target)).use { controller.writeFeedback(it, feedbackWithFrames) }
-                    }.isSuccess
+                        checkNotNull(contentResolver.openOutputStream(target)).use { output ->
+                            val status = controller.writeFeedback(output, selection.withFrames)
+                            selection.missingFromPackage(status)
+                        }
+                    }
                 }
-                toast(if (saved) R.string.feedback_saved else R.string.feedback_failed)
+                showFeedbackNotice(FeedbackNotice.saved(result))
             } finally {
                 packingFeedback = false
             }
@@ -385,20 +442,20 @@ class MainActivity : ComponentActivity() {
     }
 
     /** 打包到缓存目录再交给系统分享面板。 */
-    private fun shareFeedback(withFrames: Boolean) {
+    private fun shareFeedback(selection: FeedbackFrameSelection) {
         if (packingFeedback) return
         packingFeedback = true
         lifecycleScope.launch {
             try {
-                val file = withContext(Dispatchers.IO) {
+                val (file, missingFrames) = withContext(Dispatchers.IO) {
                     // 缓存里只留最新的一份。
                     val folder = File(cacheDir, FEEDBACK_FOLDER).apply {
                         deleteRecursively()
                         mkdirs()
                     }
-                    File(folder, feedbackFileName(System.currentTimeMillis())).also { zip ->
-                        zip.outputStream().use { controller.writeFeedback(it, withFrames) }
-                    }
+                    val zip = File(folder, feedbackFileName(System.currentTimeMillis()))
+                    val status = zip.outputStream().use { controller.writeFeedback(it, selection.withFrames) }
+                    zip to selection.missingFromPackage(status)
                 }
                 val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.feedback", file)
                 val send = Intent(Intent.ACTION_SEND)
@@ -407,10 +464,11 @@ class MainActivity : ComponentActivity() {
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 send.clipData = ClipData.newRawUri(null, uri)
                 startActivity(Intent.createChooser(send, tr(R.string.feedback_share_title)))
+                FeedbackNotice.packed(missingFrames)?.let(::showFeedbackNotice)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                toast(R.string.feedback_failed)
+                showFeedbackNotice(FeedbackNotice.SHARE_FAILED)
             } finally {
                 packingFeedback = false
             }
@@ -430,8 +488,7 @@ class MainActivity : ComponentActivity() {
         val copied = runCatching {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr(R.string.feedback_code_label), code))
         }.isSuccess
-        // Android 13 起系统自己会提示已复制。
-        if (copied && Build.VERSION.SDK_INT < 33) toast(R.string.feedback_code_copied)
+        FeedbackNotice.copied(copied, Build.VERSION.SDK_INT)?.let(::showFeedbackNotice)
     }
 
     private fun openDisplaySettings() {
@@ -471,6 +528,7 @@ class MainActivity : ComponentActivity() {
     private fun toast(message: Int) = Toast.makeText(this, tr(message), Toast.LENGTH_SHORT).show()
 
     companion object {
+        private const val FEEDBACK_SELECTION = "feedback.selection"
         // 与 res/xml/feedback_paths.xml 的 cache-path 一致。
         private const val FEEDBACK_FOLDER = "feedback"
         private const val PROJECT_PAGE = "https://github.com/moesnow/March7thAssistant"
@@ -500,7 +558,6 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
                         ok
                     }
                     done(saved)
-                    if (!saved) Toast.makeText(app, R.string.theme_save_failed, Toast.LENGTH_SHORT).show()
                 }
             }
         },

@@ -604,7 +604,8 @@ def test_scheduler_waits_until_next_minute(schedule_runtime, schedule_clock):
 
 
 @pytest.mark.parametrize('restart_time', ['04:00:20', '04:00:00', '04:00:59'])
-def test_restart_after_update_does_not_repeat_startup_minute(schedule_runtime, schedule_clock, restart_time):
+def test_restart_after_update_does_not_repeat_startup_minute(schedule_runtime, schedule_clock, restart_time, monkeypatch):
+    monkeypatch.setattr(sys, 'platform', 'win32')
     schedule_clock.now = QDateTime.fromString(f'2026-10-17T{restart_time}', 'yyyy-MM-ddTHH:mm:ss')
     schedule_runtime.settings['scheduled_tasks'] = [scheduled_task(args='app_update')]
     schedule_runtime._startScheduleTimer()

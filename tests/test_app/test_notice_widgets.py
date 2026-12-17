@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import FluentIcon, InfoBarIcon, InfoBarPosition, Theme, qconfig, setTheme, setThemeColor
 
@@ -50,13 +50,20 @@ def test_status_icons_keep_their_shape_and_color(qtbot, theme, accent, palette):
             image = _render_icon(bar.iconWidget)
             assert image == _render_icon(strip.iconWidget)
             floating = show_notice(level, "提示", parent=parent, duration=-1, position=InfoBarPosition.NONE)
-            for rendered in (image, _render_icon(floating.iconWidget)):
-                # 取图标中心左侧上下两点。三角的左上角留空，圆形在两处都有底色。
+            direct = InfoBar(icon, "", "提示", parent=parent)
+            floating_image = _render_icon(floating.iconWidget)
+            assert _render_icon(direct.iconWidget) == floating_image
+            for rendered in (image, floating_image):
+                # 警告三角的左上角留空，底边使用主题警告色。圆形在左侧上下两处都有底色。
                 x, y = rendered.width() // 2 - 5, rendered.height() // 2
-                assert rendered.pixelColor(x, y + 3).name() == color
                 if level is NoticeLevel.WARNING:
-                    assert rendered.pixelColor(x, y - 3).alpha() == 0
+                    assert rendered.pixelColor(x, y - 5).alpha() == 0
+                    edge = rendered.pixelColor(x, y + 5)
+                    assert edge.alpha() > 128
+                    # 抗锯齿边缘的半透明像素在还原 RGB 时会有取整误差。
+                    assert edge.getRgb()[:3] == pytest.approx(QColor(color).getRgb()[:3], abs=1)
                 else:
+                    assert rendered.pixelColor(x, y + 3).name() == color
                     assert rendered.pixelColor(x, y - 3).name() == color
     finally:
         setTheme(previous[0])

@@ -304,11 +304,11 @@ def test_constructor_failure_keeps_old_page_and_allows_retry(window, qtbot, monk
     old = window.settingInterface
     window.stackedWidget.setAnimationEnabled(False)
     window.switchTo(old)
-    warning = Mock()
-    monkeypatch.setattr(module.InfoBar, 'warning', warning)
+    error = Mock()
+    monkeypatch.setattr(module.InfoBar, 'error', error)
     monkeypatch.setattr(module, 'SettingInterface', Mock(side_effect=RuntimeError('test failure')))
     window._on_ui_language_changed('en_US')
-    qtbot.waitUntil(lambda: warning.called, timeout=10000)
+    qtbot.waitUntil(lambda: error.called, timeout=10000)
     assert window.settingInterface is old
     assert window.stackedWidget.currentWidget() is old
     assert localization.get_current_language() == 'zh_CN'
@@ -402,11 +402,11 @@ def test_failed_state_restore_does_not_remove_old_settings(window, qtbot, monkey
     old = window.settingInterface
     window.stackedWidget.setAnimationEnabled(False)
     window.switchTo(old)
-    warning = Mock()
-    monkeypatch.setattr(module.InfoBar, 'warning', warning)
+    error = Mock()
+    monkeypatch.setattr(module.InfoBar, 'error', error)
     monkeypatch.setattr(module.SettingInterface, 'restoreViewState', Mock(side_effect=RuntimeError('restore failure')))
     window._on_ui_language_changed('en_US')
-    qtbot.waitUntil(lambda: warning.called, timeout=15000)
+    qtbot.waitUntil(lambda: error.called, timeout=15000)
     assert window.settingInterface is old
     assert window.stackedWidget.currentWidget() is old
     assert window.stackedWidget.count() == 10
@@ -437,8 +437,8 @@ def test_failed_combo_change_restores_saved_preference_and_retries(
     combo.blockSignals(False)
     window.stackedWidget.setAnimationEnabled(False)
     window.switchTo(old)
-    warning = Mock()
-    monkeypatch.setattr(module.InfoBar, 'warning', warning)
+    error = Mock()
+    monkeypatch.setattr(module.InfoBar, 'error', error)
     requests = []
     signalBus.uiLanguageChanged.connect(requests.append)
     try:
@@ -448,7 +448,7 @@ def test_failed_combo_change_restores_saved_preference_and_retries(
             method = '_refreshHints' if failure_stage == 'constructor' else 'restoreViewState'
             fault.setattr(module.SettingInterface, method, Mock(side_effect=RuntimeError('test failure')))
             combo.setCurrentIndex(combo.findData('en_US'))
-            qtbot.waitUntil(lambda: warning.called, timeout=15000)
+            qtbot.waitUntil(lambda: error.called, timeout=15000)
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         assert window.settingInterface is old
         assert window.stackedWidget.currentWidget() is old
@@ -512,8 +512,8 @@ def test_config_reload_failure_disposes_unused_settings(window, monkeypatch, fai
     monkeypatch.setattr(module.cfg, '_load_config', Mock())
     monkeypatch.setattr(notification, 'init_notifiers', Mock())
     monkeypatch.setattr(window.runController, 'reloadConfigState', Mock())
-    warning = Mock()
-    monkeypatch.setattr(module.InfoBar, 'warning', warning)
+    error = Mock()
+    monkeypatch.setattr(module.InfoBar, 'error', error)
     method = '_refreshHints' if failure_stage == 'constructor' else 'restoreViewState'
     # 设置页现在是按需构建：先取到旧页面，再打桩让重建失败。
     old = window.settingInterface
@@ -527,7 +527,85 @@ def test_config_reload_failure_disposes_unused_settings(window, monkeypatch, fai
         assert window.stackedWidget.currentWidget() is old
         assert window.stackedWidget.count() == 10
         assert len(window.findChildren(module.SettingInterface)) == 1
-    assert warning.call_count == 2
+    assert error.call_count == 2
+
+
+@pytest.mark.parametrize('readonly', [False, True])
+def test_language_switch_reports_suspended_save(window, persisted_language, monkeypatch, qtbot, readonly):
+    from pathlib import Path
+    from app import main_window as module
+    from app.common.notice import NoticeLevel
+
+    config = persisted_language
+    window.config_watcher.blockSignals(True)  # 写入测试初值不应触发另一次重载。
+    path = Path(config.config_path)
+    original = b'ui_language: auto\n'
+    path.write_bytes(original)
+    monkeypatch.setattr(type(config), '_readonly', readonly)
+    monkeypatch.setattr(config, 'writes_suspended', not readonly)
+    show = Mock()
+    monkeypatch.setattr(module, 'show_notice', show)
+    switch_language(qtbot, window, 'en_US')
+    assert localization.get_current_language() == 'en_US'
+    assert path.read_bytes() == original
+    show.assert_called_once()
+    assert show.call_args.args[0] is NoticeLevel.WARNING
+
+
+def test_config_reload_reports_only_applied_settings_as_success(window, monkeypatch):
+    from app import main_window as module
+    from app.common.notice import NoticeLevel
+    from app.tools.check_theme_change import current_theme_preference
+    from module import notification
+    from module.config import config as config_module
+    from pathlib import Path
+
+    config = module.cfg
+    path = Path(config.config_path)
+    monkeypatch.setattr(notification, 'init_notifiers', Mock())
+    monkeypatch.setattr(window.runController, 'reloadConfigState', Mock())
+    monkeypatch.setattr(config, '_notify_config_error', Mock())
+    show = Mock()
+    monkeypatch.setattr(module, 'show_notice', show)
+
+    def reload_with_level(level):
+        window.config_watcher._emit_change()
+        show.assert_called_once()
+        assert show.call_args.args[0] is level
+        show.reset_mock()
+
+    path.write_text('ui_theme: light', encoding='utf-8')
+    reload_with_level(NoticeLevel.SUCCESS)
+    assert current_theme_preference(window) == 'light'
+
+    path.write_text('ui_theme: dark', encoding='utf-8')
+    with monkeypatch.context() as busy:
+        reads = 0
+
+        def open_config(name, mode, **kwargs):
+            nonlocal reads
+            if name == config.config_path and mode == 'r':
+                reads += 1
+                if reads > 1:  # 监视器已确认文件有变化，正式重载时才出现占用冲突。
+                    raise PermissionError('busy')
+            return open(name, mode, **kwargs)
+
+        busy.setattr(config_module, 'open', open_config, raising=False)
+        reload_with_level(NoticeLevel.ERROR)
+        assert reads == 1 + config_module._READ_RETRY_ATTEMPTS
+        assert config.ui_theme == 'light' and not window._config_reload_timer.isActive()
+        config._notify_config_error.assert_not_called()
+    reload_with_level(NoticeLevel.SUCCESS)
+    assert config.ui_theme == 'dark'
+
+    path.write_text('[]', encoding='utf-8')
+    reload_with_level(NoticeLevel.ERROR)
+    assert config.ui_theme == 'dark'
+    config._notify_config_error.assert_called_once()
+
+    path.write_text('ui_theme: evernight\nevernight_unlocked: false', encoding='utf-8')
+    reload_with_level(NoticeLevel.WARNING)
+    assert config.ui_theme == 'evernight' and current_theme_preference(window) == 'auto'
 
 
 def test_config_reload_refreshes_overview_and_tools_for_new_backend(window, monkeypatch, qtbot):

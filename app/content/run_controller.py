@@ -587,6 +587,8 @@ class RunController(QObject):
     def _account_for(self, command):
         from module.accounts.runtime import IGNORED, ROTATABLE
         model = getattr(self.parent(), "accountModel", None)
+        if model and model.binding_blocked():
+            return None
         if isinstance(command, dict):
             program = command.get("program", "self")
             if program != "self":
@@ -602,17 +604,20 @@ class RunController(QObject):
         return model.current() if model and model.active() and task not in IGNORED else None
 
     def _account_problem(self, task):
+        model = getattr(self.parent(), "accountModel", None)
+        if model and model.binding_blocked():
+            if not model.refresh(require_sync=True):
+                return tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试")
         uid = task.get("account") if isinstance(task, dict) else None
         if not uid or uid == "all" or task.get("program", "self") not in ("self", "workflow"):
             return ""
-        model = getattr(self.parent(), "accountModel", None)
         if not model or not model.active() or not any(a.uid == uid for a in model.accounts()):
             return tr("指定的账号不可用，本次任务已跳过")
         return ""
 
     def _launch_problem(self, command, *, check_saved_config=False):
         problem = self._account_problem(command)
-        if problem and command.get("notify"):
+        if problem and isinstance(command, dict) and command.get("notify"):
             name = command.get("name") or command.get("args")
             threading.Thread(target=notif.notify, kwargs={"content": f"{name} · {problem}", "level": "error"},
                              daemon=True).start()
@@ -983,9 +988,12 @@ class RunController(QObject):
                 self._notifyLaunchFailed()
                 self._onProcessFinished(-1, QProcess.CrashExit, proc)
                 return
-            # 将工作目录设置为程序所在目录，确保相对路径正常工作
+            # 将工作目录设置为程序所在目录（macOS .app 的内置流程设为 Contents/Resources），确保相对路径正常工作
             try:
-                cwd = os.path.dirname(executable_path) or os.getcwd()
+                if workflow_launch and paths.is_macos_app_bundle():
+                    cwd = str(paths.resource_dir())
+                else:
+                    cwd = os.path.dirname(executable_path) or os.getcwd()
                 if not os.path.exists(cwd):
                     cwd = os.getcwd()
                 proc.setWorkingDirectory(cwd)
@@ -1144,17 +1152,23 @@ class RunController(QObject):
 
         # 构建命令
         if getattr(sys, 'frozen', False):
-            executable_path = os.path.abspath("./March7th Assistant.exe")
+            executable_path = paths.cli_executable_path()
             if not os.path.exists(executable_path):
-                self.appendLog("错误: 未找到可执行文件 March7th Assistant.exe" + "\n")
-                self.appendLog("请将`小助手文件夹`加入杀毒软件排除项/白名单/信任区，然后重新解压覆盖一次" + "\n")
-                self.appendLog("具体操作方法可以参考“常见问题”（FAQ）" + "\n")
+                if sys.platform == 'win32':
+                    self.appendLog(f"错误: 未找到可执行文件 {os.path.basename(executable_path)}" + "\n")
+                    self.appendLog("请将`小助手文件夹`加入杀毒软件排除项/白名单/信任区，然后重新解压覆盖一次" + "\n")
+                    self.appendLog("具体操作方法可以参考“常见问题”（FAQ）" + "\n")
+                else:
+                    self.appendLog(f"错误: 未找到可执行文件 {os.path.basename(executable_path)} ({executable_path})\n")
+                    self.appendLog("应用包文件可能不完整，请重新下载安装包并完整拖入「应用程序」文件夹后重试\n")
                 self._notifyLaunchFailed()
                 self._onProcessFinished(-1, QProcess.CrashExit, proc)
                 return
-            # 将工作目录设置为可执行文件所在目录
+            # 将工作目录设置为程序资源目录（Windows 为可执行文件所在目录，macOS .app 为 Contents/Resources）
             try:
-                cwd = os.path.dirname(executable_path) or os.getcwd()
+                cwd = str(paths.resource_dir())
+                if not os.path.exists(cwd):
+                    cwd = os.path.dirname(executable_path) or os.getcwd()
                 if not os.path.exists(cwd):
                     cwd = os.getcwd()
                 self.process.setWorkingDirectory(cwd)
@@ -1423,7 +1437,11 @@ class RunController(QObject):
         if step_path not in (None, ''):
             command.extend(['--workflow-step-path', str(step_path)])
         if getattr(sys, 'frozen', False):
-            program = os.path.abspath('./March7th Assistant.exe')
+            program = (
+                paths.cli_executable_path()
+                if (paths.is_macos_app_bundle() or sys.platform == 'win32')
+                else os.path.abspath('./March7th Assistant.exe')
+            )
             return program, shlex.join(command)
         program = sys.executable
         return program, shlex.join([os.path.abspath('main.py'), *command])
@@ -2032,7 +2050,10 @@ class RunController(QObject):
         if error == QProcess.Crashed:
             self.appendLog(f"\n可尝试将 「设置 → 高级 → OCR 加速模式」 修改为 CPU 后重新运行\n")
         elif error == QProcess.FailedToStart:
-            self.appendLog(f"\n请查看 “帮助-常见问题” 中关于杀毒软件的处理方式，必要时将小助手文件夹加入排除项/白名单\n")
+            if sys.platform == 'win32':
+                self.appendLog(f"\n请查看 “帮助-常见问题” 中关于杀毒软件的处理方式，必要时将小助手文件夹加入排除项/白名单\n")
+            else:
+                self.appendLog("\n任务进程无法启动，请检查应用文件是否完整以及可执行权限后重试\n")
             self._notifyLaunchFailed()
             self._onProcessFinished(-1, QProcess.CrashExit, process)
             return
@@ -2303,7 +2324,7 @@ class RunController(QObject):
                 text = self._post_action_label(self._pending_post_action)
             elif getattr(self.parent(), "_task_exit_pending", False):
                 text, timer = tr("关闭助手"), self.parent()._task_exit_timer
-            allowed = not getattr(self, "_desktop_twin_hosting", False)
+            allowed = not getattr(self, "_desktop_twin_hosting", False) and not (model and model.binding_blocked())
             return RunView(last=last, can_start=allowed, can_start_all=bool(allowed and model and model.active()
                            and any(a.rotate for a in model.accounts())), finish_text=text,
                            countdown=max(0, (timer.remainingTime()+999)//1000) if timer else None)

@@ -19,7 +19,7 @@
 
 | 现象 | 处理 |
 |---|---|
-| 退出码 3 / `reason: first_run_required` | 打开 `March7th Launcher.exe`，请用户本人阅读并确认免责声明 |
+| 退出码 3 / `reason: first_run_required` | 打开 `March7th Launcher.exe`（macOS 打开「三月七小助手」），请用户本人阅读并确认免责声明 |
 | 退出码 4 / `reason: busy` | 已有任务在操控游戏（`--status` 的 `active_run`）。等它结束，或询问用户后用 `--control current stop` 停止 |
 | 退出码 5 | 看输出里的原因。UAC 被取消或无法弹出：请用户在电脑前点「是」；用户需要远程运行时，说明「免 UAC 运行」及其风险，由用户本人决定是否开启（见 SKILL.md 第 5 节）。免 UAC 运行没能启动任务：请用户在图形界面「设置 → 高级」把开关关掉再打开，仍失败时检查是否被安全软件拦截 |
 | 已开启免 UAC 运行，仍然弹出 UAC | 看 `--status` 的 `uac_free`：`other` 表示开关是在另一个安装目录开启的（或移动过安装目录），`disabled` 表示计划任务在任务计划程序中被禁用，`off` 表示没有开启。请用户在当前目录的图形界面中重新打开开关 |

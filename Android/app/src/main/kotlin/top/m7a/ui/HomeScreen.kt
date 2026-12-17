@@ -156,6 +156,9 @@ internal fun preflightDisplayNoticeParts(
 internal fun shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations: Boolean?): Boolean =
     ignoringBatteryOptimizations == false
 
+internal val TaskState.showConfigFallbackBeforeStart: Boolean
+    get() = configFallback && !busy
+
 @Composable
 private fun headline(state: TaskState): Headline {
     val task = tr(state.runTaskTitle)
@@ -430,6 +433,10 @@ internal fun HomeScreen(
                 Notice(NoticeLevel.INFO, tr(if (state.config.gameClient.cloud) R.string.home_tip_cloud else R.string.home_tip_cold_start))
                 Notice(NoticeLevel.INFO, tr(R.string.home_tip_mobile_stability))
             }
+        }
+        // 与开始按钮一起固定在滚动区域外，直接从首页运行也能看到回退提醒。
+        if (state.showConfigFallbackBeforeStart) {
+            ConfigFallbackNotice(Modifier.padding(horizontal = 16.dp))
         }
         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) {
             val winding = state.service == ServiceState.RECOVERING ||

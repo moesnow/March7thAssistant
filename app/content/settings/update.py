@@ -1,3 +1,4 @@
+from PySide6.QtCore import QSignalBlocker
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import MessageBox
 from app.common.icon import UiIcon
@@ -6,7 +7,9 @@ from app.card.pushsettingcard1 import PushSettingCardMirrorchyan, PushSettingCar
 from app.card.expandable_switch_setting_card import ExpandableComboBoxSettingCardUpdateSource
 from app.common.mascot import Mascot
 from app.components.mascot_dialog import add_mascot
+from app.content.settings_state import config_events
 from module.localization import tr
+from module.update.version_check import supports_in_app_update
 
 
 def build(host):
@@ -34,13 +37,19 @@ def build(host):
         host._ignoreCheckUpdateCardSwitchChanged = True
         host.checkUpdateCard.switchButton.setChecked(True)
 
+    in_app_update = supports_in_app_update()
+    source_texts = (
+        {tr('海外源'): 'GitHub', tr('Mirror 酱'): 'MirrorChyan'}
+        if in_app_update
+        else {tr('海外源'): 'GitHub'}
+    )
     host.updateSourceCard = ExpandableComboBoxSettingCardUpdateSource(
         "update_source",
         UiIcon.CLOUD_SYNC,
         tr('更新源'),
         host.window,
         "",
-        texts={tr('海外源'): 'GitHub', tr('Mirror 酱'): 'MirrorChyan'},
+        texts=source_texts,
         secondary_configname="update_prerelease_enable",
         secondary_texts={tr('正式版'): False, tr('公测版'): True},
         parent=host.card_parent,
@@ -84,6 +93,30 @@ def build(host):
         parent=host.card_parent,
     )
     host.checkUpdateCard.switchButton.checkedChanged.connect(confirm_updates)
-    return host.finish("update", (
+    sections = host.finish("update", (
         ("updateSourceCard", ('checkUpdateCard', 'updateFullEnableCard', 'updateDownloadProxyCard', 'githubTokenCard')),
     ))
+    if not in_app_update:
+        combo = host.updateSourceCard.comboBox
+        combo.setEnabled(False)
+
+        def _keep_github_selected(_keys=None):
+            try:
+                if combo.currentIndex() < 0 and combo.count() > 0:
+                    with QSignalBlocker(combo):
+                        combo.setCurrentIndex(0)
+            except RuntimeError:
+                pass
+
+        def _cleanup_source_sync(*_args):
+            try:
+                events.changed.disconnect(_keep_github_selected)
+            except (RuntimeError, TypeError):
+                pass
+
+        _keep_github_selected()
+        events = config_events()
+        events.changed.connect(_keep_github_selected)
+        host.destroyed.connect(_cleanup_source_sync)
+        host.updateSourceCard._adjustViewSize()
+    return sections

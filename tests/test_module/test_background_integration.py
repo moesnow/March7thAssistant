@@ -187,10 +187,11 @@ def test_cloud_selection_ignores_local_background_setting(monkeypatch):
     import module.game as game
     from module.automation.input_base import background_enabled
     from module.automation.cdp_input import CdpInput
+    from module.automation.webkit_input import WebKitCloudInput
     cfg=config('background',cloud=True)
     assert not background_enabled(cfg)
     monkeypatch.setattr(game,'cfg',cfg)
-    assert isinstance(game.get_game_controller().get_input_handler(),CdpInput)
+    assert isinstance(game.get_game_controller().get_input_handler(),(CdpInput,WebKitCloudInput))
 
 
 

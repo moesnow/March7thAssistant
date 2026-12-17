@@ -357,7 +357,13 @@ class CloudGame(QWidget):
         self.browserCombo = ComboBox(self.group)
         self.browserCombo.setMinimumWidth(240)
         self.headlessSwitch = bare_switch(self.group)
-        self.group.addRow(FieldRow(tr("浏览器"), tr("集成浏览器会在第一次运行时自动下载，效果最好"), self.browserCombo, self.group))
+        from module.game.cloud_webkit import is_webkit_supported_platform
+        browser_note = (
+            tr("推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载")
+            if is_webkit_supported_platform()
+            else tr("集成浏览器会在第一次运行时自动下载，效果最好")
+        )
+        self.group.addRow(FieldRow(tr("浏览器"), browser_note, self.browserCombo, self.group))
         self.group.addRow(FieldRow(tr("无窗口运行"), tr("在后台运行，看不到画面；锄大地和模拟宇宙不支持"), self.headlessSwitch, self.group))
         self.noteTitle = StrongBodyLabel(tr("第一次运行"), self)
         self.notes = Notes(self)

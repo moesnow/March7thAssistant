@@ -675,3 +675,118 @@ def test_persistent_abnormal_cloud_lobby_fails_with_cloud_time_unreadable(cloud_
     assert error.value.code == "cloud_time_unreadable"
     assert run.session.taps == []
     assert [cmd for cmd, _ in run.session.requests].count("stop_app") == 1
+
+
+@pytest.mark.parametrize("title", ["是否确认退出游戏", "是否确认退出游戏？", "确认退出游戏?"])
+def test_exit_confirm_dialog_is_dismissed_by_continue_button(title):
+    rows = [adb_cloud._Text(title, 554, 334, 725, 359),
+            adb_cloud._Text("继续游戏", 453, 391, 542, 416),
+            adb_cloud._Text("退出游戏", 647, 391, 736, 416)]
+    stay = adb_cloud.exit_confirm_continue_point(rows)
+    assert stay is not None and stay.text == "继续游戏"
+    assert abs(stay.point[0] - 497.5) < 1 and abs(stay.point[1] - 403.5) < 1
+
+
+def test_exit_confirm_dialog_requires_the_leave_button_beside_it():
+    # 只有标题和「继续游戏」、没有右边的「退出游戏」，不当成退出确认弹窗。
+    rows = [adb_cloud._Text("确认退出游戏", 554, 334, 725, 359),
+            adb_cloud._Text("继续游戏", 453, 391, 542, 416)]
+    assert adb_cloud.exit_confirm_continue_point(rows) is None
+    # 「取消」和标题离得太远，也不算同一个面板。
+    rows = [adb_cloud._Text("确认退出游戏", 554, 100, 725, 125),
+            adb_cloud._Text("取消", 453, 600, 542, 625),
+            adb_cloud._Text("退出游戏", 647, 600, 736, 625)]
+    assert adb_cloud.exit_confirm_continue_point(rows) is None
+
+
+def test_exit_confirm_dialog_is_dismissed_during_cloud_startup(cloud_run):
+    run = cloud_run
+    run.session.add_scene("exit_dialog", exit_dialog())
+    run.session.next_scene["exit_dialog"] = "lobby"
+    run.session.scene = "exit_dialog"
+
+    run.run()
+
+    # 点的是左边的「继续游戏」，然后照常从大厅走到游戏主界面，不会被弹窗卡住。
+    first = run.session.taps[0]
+    assert first[0] == "exit_dialog" and first[2] < 600
+    assert run.session.scene == "main"
+
+
+def test_exit_confirm_dismiss_does_not_swallow_unrecoverable_input_errors(monkeypatch):
+    """触摸被系统拒绝时要把 AdbError 传出去，不能当成「没看到弹窗」吞掉。"""
+    rows = [adb_cloud._Text("是否确认退出游戏", 554, 334, 725, 359),
+            adb_cloud._Text("继续游戏", 453, 391, 542, 416),
+            adb_cloud._Text("退出游戏", 647, 391, 736, 416)]
+    config = SimpleNamespace(control_backend="adb", ui_profile="touch_720", adb_game_client="cloud")
+    frame = Image.new("RGB", (1280, 720), (20, 20, 20))
+    auto = SimpleNamespace(
+        screenshot=frame,
+        mouse_click=Mock(side_effect=AdbError("inject_denied", "系统拒绝触摸注入")),
+    )
+    monkeypatch.setattr(adb_cloud, "_read_text", lambda image: rows)
+
+    with pytest.raises(AdbError) as error:
+        adb_cloud.dismiss_exit_confirm_on_screen(config, auto)
+    assert error.value.code == "inject_denied"
+
+    # 取帧类的临时错误照旧降级成 False，不打断主流程。
+    auto.mouse_click = Mock(side_effect=AdbError("frame_timeout", "取帧超时", frame_only=True))
+    assert adb_cloud.dismiss_exit_confirm_on_screen(config, auto) is False
+
+def test_exit_confirm_ignores_ordinary_confirmation_dialog():
+    # 同样位置是「取消 / 确定」的普通确认框，不能被当成退出框点掉。
+    rows = [adb_cloud._Text("提示", 612, 276, 668, 301),
+            adb_cloud._Text("是否确认退出游戏", 554, 334, 725, 359),
+            adb_cloud._Text("取消", 453, 391, 542, 416),
+            adb_cloud._Text("确定", 647, 391, 736, 416)]
+    assert adb_cloud.exit_confirm_continue_point(rows) is None
+    # 「继续游戏 / 确认」也不行，右边必须明写「退出」。
+    rows[-1] = adb_cloud._Text("确认", 647, 391, 736, 416)
+    assert adb_cloud.exit_confirm_continue_point(rows) is None
+
+
+def test_exit_confirm_requires_title_above_and_between_the_buttons():
+    # 标题和按钮挤在同一行，不算同一个面板的上下关系。
+    rows = [adb_cloud._Text("确认退出游戏", 500, 391, 650, 416),
+            adb_cloud._Text("继续游戏", 453, 391, 542, 416),
+            adb_cloud._Text("退出游戏", 647, 391, 736, 416)]
+    assert adb_cloud.exit_confirm_continue_point(rows) is None
+    # 两个按钮都在标题左边，标题没有夹在中间。
+    rows = [adb_cloud._Text("确认退出游戏", 900, 334, 1050, 359),
+            adb_cloud._Text("继续游戏", 453, 391, 542, 416),
+            adb_cloud._Text("退出游戏", 647, 391, 736, 416)]
+    assert adb_cloud.exit_confirm_continue_point(rows) is None
+
+
+def test_exit_confirm_during_startup_respects_click_cooldown_and_gives_up(cloud_run):
+    """启动阶段的弹窗点按走统一入口：受冷却和次数限制，不会连点也不无限重试。"""
+    run = cloud_run
+    run.session.add_scene("exit_dialog", exit_dialog())
+    run.session.scene = "exit_dialog"
+
+    with pytest.raises(AdbError) as error:
+        run.run()
+
+    assert error.value.code == "cloud_app_input_unconfirmed"
+    taps = run.session.taps
+    assert len(taps) == 3 and all(tap[0] == "exit_dialog" for tap in taps)
+    assert all(later[1] - earlier[1] >= 5 for earlier, later in zip(taps, taps[1:]))
+
+
+def test_exit_confirm_during_startup_propagates_inject_denied(cloud_run):
+    """触摸被系统拒绝时要把 AdbError 报出去，不能降级成「没看到弹窗」等到启动超时。"""
+    run = cloud_run
+    run.session.add_scene("exit_dialog", exit_dialog())
+    run.session.scene = "exit_dialog"
+    original_request = run.session.request
+
+    def deny_tap(cmd, **params):
+        if cmd == "tap":
+            raise AdbError("inject_denied", "系统拒绝触摸注入")
+        return original_request(cmd, **params)
+
+    run.session.request = deny_tap
+    with pytest.raises(AdbError) as error:
+        run.run()
+    assert error.value.code == "inject_denied"

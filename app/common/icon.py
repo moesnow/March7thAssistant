@@ -2,14 +2,14 @@
 from enum import Enum
 from functools import lru_cache
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtCore import QRectF
+from PySide6.QtGui import QPainter
 from PySide6.QtSvg import QSvgRenderer
-from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon, isDarkTheme, Theme, themeColor
+from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon, Theme, themeColor
 from qfluentwidgets.common.icon import drawIcon, writeSvg
 
 from .accent import is_evernight
-from .design_tokens import DARK, EVERNIGHT_LAVENDER, LIGHT
+from .design_tokens import EVERNIGHT_LAVENDER
 
 
 class NoticeIcon(IconWidget):
@@ -23,35 +23,21 @@ class NoticeIcon(IconWidget):
         self.setFixedSize(16, 16)
 
     def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        # 浮动提示替换业务图标后，仍需保留图标位的内边距。
+        rect = QRectF(self.contentsRect())
         if self._icon == InfoBarIcon.WARNING:
-            self._paintWarning()
+            # pages.style 通过 pages.common 引用 NoticeIcon，绘制时再导入。
+            from app.pages import style
+            style.glyph(painter, "triangle", rect, style.status_line("warning"))
             return
         attributes = {}
         if self._icon == InfoBarIcon.INFORMATION:
             night = is_evernight() if self.evernight is None else self.evernight
             if night or self.accent:
                 attributes = dict(indexes=[0], fill=EVERNIGHT_LAVENDER if night else themeColor().name())
-        painter = QPainter(self)
-        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        # 浮动提示替换业务图标后，仍需保留图标位的内边距。
-        drawIcon(self._icon, painter, QRectF(self.contentsRect()), **attributes)
-
-    def _paintWarning(self):
-        # Fluent 的 WARNING 也是圆形。改用三角轮廓，小尺寸下也能与错误区分。
-        rect = self.contentsRect()
-        dark = isDarkTheme()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.translate(rect.topLeft())
-        painter.scale(rect.width() / 16, rect.height() / 16)
-        color = QColor(DARK.warning if dark else LIGHT.warning)
-        painter.setBrush(color)
-        painter.setPen(QPen(color, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.drawPolygon(QPolygonF([QPointF(8, 1.5), QPointF(15, 14), QPointF(1, 14)]))
-        ink = Qt.GlobalColor.black if dark else Qt.GlobalColor.white
-        painter.setPen(QPen(ink, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawLine(QPointF(8, 6), QPointF(8, 9))
-        painter.drawPoint(QPointF(8, 12))
+        drawIcon(self._icon, painter, rect, **attributes)
 
 
 @lru_cache(maxsize=64)

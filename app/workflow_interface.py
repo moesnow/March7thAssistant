@@ -1016,7 +1016,7 @@ class WorkflowInterface(ScrollArea):
         except Exception as e:
             box = MessageBox(tr("导出失败"), str(e), self)
             box.cancelButton.hide()
-            add_mascot(box, Mascot.STARTLED)
+            add_mascot(box, Mascot.STARTLED, level=NoticeEvent.FAILED.level)
             box.exec()
 
     def _import_workflow(self):
@@ -1030,7 +1030,7 @@ class WorkflowInterface(ScrollArea):
         except Exception as e:
             box = MessageBox(tr("导入失败"), str(e), self)
             box.cancelButton.hide()
-            add_mascot(box, Mascot.STARTLED)
+            add_mascot(box, Mascot.STARTLED, level=NoticeEvent.FAILED.level)
             box.exec()
             return
         existing_names = {w["name"] for w in self.workflows}
@@ -1049,6 +1049,9 @@ class WorkflowInterface(ScrollArea):
             box = MessageBox(tr("流程说明"), "\n\n".join(lines), self)
             box.cancelButton.hide()
             box.exec()
+        else:
+            show_notice(NoticeEvent.COMPLETED.level, workflow["name"], title=tr("导入成功"),
+                        position=InfoBarPosition.TOP, duration=4000, parent=self)
 
     def _insert_step(self, step_data, as_child=False):
         if self._current_workflow_is_read_only():

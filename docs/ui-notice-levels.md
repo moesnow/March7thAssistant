@@ -53,7 +53,7 @@
 
 异步操作要区分发起和完成。例如流程编排启动截图线程时显示 `IN_PROGRESS`，截图失败后再由回调显示 `FAILED`。如果进度控件结束时只会显示对勾，先关闭进度控件，再按回调结果显示提示。
 
-桌面端从 `app.components.notice_bar` 导入 `show_notice`，调用 `show_notice(level, text, parent=window, title=...)`。可在返回的提示条上调用 `addWidget` 添加按钮，或调用 `close` 关闭。已有页面需要纵向排版等 Fluent 参数时，可继续用同一模块的 `InfoBar`。直接调用第三方 `InfoBar.warning` 会绕过项目的三角图标。
+桌面端从 `app.components.notice_bar` 导入 `show_notice`，调用 `show_notice(level, text, parent=window, title=...)`。需要纵向排版时传入 `orient=Qt.Vertical`。可在返回的提示条上调用 `addWidget` 添加按钮，或调用 `close` 关闭。已有页面可继续用同一模块的 `InfoBar`。直接调用第三方 `InfoBar.warning` 会绕过项目的三角图标。
 
 Android 调用 `Notice(level, text)`，有操作时一起传入 `actionLabel` 和 `onAction`。已有的 `Notice(text, tone = ...)` 会按 `tone` 选默认图标，省略 `tone` 时为普通提示。`Tone.ACTIVE` 沿用强调色和信息图标。沙漏、盾牌等能说明业务含义的图标可以继续用 `icon` 显式指定。
 

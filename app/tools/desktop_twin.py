@@ -1288,6 +1288,7 @@ class DesktopTwinDialog(QDialog):
                 self._replace_assistant = False
                 self._session = None
                 self._cancel_connection()
+                self._recover_after_logoff()
             elif self._session is None and self.isVisible() and now >= self._recovery_check_at:
                 self._recovery_check_at = now + 1.0
                 self._refresh_recovery_session()
@@ -1342,11 +1343,18 @@ class DesktopTwinDialog(QDialog):
             self._report(tr("等待分身注销超时"), stage="等待分身注销超时")
             return
         self._error = ""
+        self._recover_after_logoff()
         if self._session is not None:
             self._session = None
             self.close()
         else:
             self.retranslateUi()
+
+    @staticmethod
+    def _recover_after_logoff():
+        from utils.temporary_graphics import recover_temporary_graphics
+
+        recover_temporary_graphics(log)
 
     def reject(self):
         self.close()

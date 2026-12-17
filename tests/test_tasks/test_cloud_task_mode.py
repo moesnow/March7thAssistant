@@ -486,6 +486,8 @@ PC_TASK_HANDLERS = {
 def test_pc_command_dispatches_to_expected_handler(runner, action):
     if action in ("unknowable", "unknowabletemp") and sys.platform != "win32":
         pytest.skip("不可知域只支持 Windows 本地客户端")
+    if action == "app_update" and sys.platform != "win32":
+        pytest.skip("应用内自动更新仅支持 Windows")
     handler = runner
     for attribute in PC_TASK_HANDLERS[action].split("."):
         handler = getattr(handler, attribute)
@@ -2975,9 +2977,13 @@ def test_currency_wars_startup_uses_local_restart_to_apply_resolution(
     registry = SimpleNamespace(resolution=original_resolution)
     controller.screen_resolution = original_resolution[:2]
     controller.get_resolution.return_value = original_resolution[:2]
-    monkeypatch.setattr(local, "get_game_resolution", lambda: registry.resolution, raising=False)
+    monkeypatch.setattr(local, "get_registry_key_path", lambda *a, **kw: r"SOFTWARE\miHoYo\崩坏：星穹铁道", raising=False)
+    monkeypatch.setattr(local, "get_game_resolution", lambda **kw: registry.resolution, raising=False)
     monkeypatch.setattr(local, "set_game_resolution",
-                        lambda *resolution: setattr(registry, "resolution", resolution), raising=False)
+                        lambda *resolution, **kw: setattr(registry, "resolution", resolution), raising=False)
+    monkeypatch.setattr(local, "begin_temporary_resolution", lambda *a, **kw: True, raising=False)
+    monkeypatch.setattr(local, "restore_temporary_display",
+                        lambda *a, **kw: setattr(registry, "resolution", original_resolution) or True, raising=False)
     controller.change_resolution.side_effect = lambda *size: local.StarRailController.change_resolution(controller, *size)
     controller.restore_resolution.side_effect = lambda: local.StarRailController.restore_resolution(controller)
 
@@ -2987,6 +2993,7 @@ def test_currency_wars_startup_uses_local_restart_to_apply_resolution(
         game.cfg.game_path = controller.game_path = str(tmp_path / "missing.exe")
         game.cfg.set_value = MagicMock(side_effect=lambda key, value: setattr(game.cfg, key, value))
         process = MagicMock(return_value=SimpleNamespace(exe=lambda: str(game_path)))
+        monkeypatch.setattr(game, "process_session_id", lambda pid=None: 1)
         monkeypatch.setattr(game, "psutil", SimpleNamespace(
             Process=process, Error=game.psutil.Error,
             process_iter=lambda **_: [SimpleNamespace(info={"pid": 123, "name": "StarRail.exe"})],

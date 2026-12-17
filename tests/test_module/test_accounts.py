@@ -424,13 +424,15 @@ def test_unsupported_and_implicit_binding(config, store, monkeypatch):
     with pytest.raises(runtime.AccountError) as error:
         runtime.prepare(config, A, "daily", session, store=store)
     assert error.value.reason == "account_unsupported"
+    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "1")
     layers.set_enabled(store, config, True, logged_uid=A)
     monkeypatch.setattr(runtime, "gamereg_uid", lambda _: int(B))
-    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "1")
+    monkeypatch.setattr(gameaccount, "get_reg_path", lambda _=None: gameaccount.reg_path_cn)
     runtime.prepare(config, None, "daily", session, store=store)
     assert config.bound_account == B
-    with pytest.raises(runtime.AccountError):
-        runtime.prepare(config, B, "daily", session, store=store)
+    # 分身内同样支持指定账号运行和切号。
+    runtime.prepare(config, A, "daily", session, store=store)
+    assert config.bound_account == A
     runtime.prepare(config, A, "app_update", session, store=store)
 
 
@@ -795,8 +797,11 @@ def test_closing_the_game_is_bounded(monkeypatch, stuck):
     process.kill.assert_called_once()
 
 
+@pytest.mark.parametrize("twin", [False, True])
 @pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
-def test_snapshot_is_renewed_once_after_the_identity_is_verified(config, store, client, monkeypatch):
+def test_snapshot_is_renewed_once_after_the_identity_is_verified(config, store, client, monkeypatch, twin):
+    if twin:
+        monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "1")
     client["uid"] = A
     fresh = snapshot(A).decode("utf-16") + '"token"="new"\r\n'
     exported = Mock(side_effect=lambda path, _: Path(path).write_bytes(fresh.encode("utf-16")))
@@ -811,7 +816,7 @@ def test_snapshot_is_renewed_once_after_the_identity_is_verified(config, store, 
     assert store.read(A, "state.yaml")["snapshot_saved_at"]
 
 
-@pytest.mark.parametrize("case", ["expired", "twin", "no_snapshot", "export_fails", "unbound"])
+@pytest.mark.parametrize("case", ["expired", "no_snapshot", "export_fails", "unbound"])
 @pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地账号开关生效")
 def test_snapshot_is_kept_when_it_should_not_be_renewed(config, store, client, monkeypatch, case):
     client["uid"] = A
@@ -821,8 +826,6 @@ def test_snapshot_is_kept_when_it_should_not_be_renewed(config, store, client, m
     runtime.verify_ready(config)
     if case == "expired":
         runtime.mark_expired(config)
-    elif case == "twin":
-        monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "1")
     elif case == "no_snapshot":
         store.path(A, "login.reg").unlink()
     elif case == "unbound":

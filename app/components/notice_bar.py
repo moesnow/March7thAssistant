@@ -64,7 +64,7 @@ class InfoBar(FluentInfoBar):
 
 
 def show_notice(level: NoticeLevel, text: str, *, parent, title="", duration=1000,
-                position=InfoBarPosition.TOP_RIGHT):
+                position=InfoBarPosition.TOP_RIGHT, orient=Qt.Horizontal):
     """按级别显示浮动提示，返回提示条以便调用方添加按钮或关闭。"""
     show = {
         NoticeLevel.INFO: InfoBar.info,
@@ -72,7 +72,7 @@ def show_notice(level: NoticeLevel, text: str, *, parent, title="", duration=100
         NoticeLevel.WARNING: InfoBar.warning,
         NoticeLevel.ERROR: InfoBar.error,
     }[level]
-    return show(title, text, parent=parent, duration=duration, position=position)
+    return show(title, text, parent=parent, duration=duration, position=position, orient=orient)
 
 
 class NoticeBar(QFrame):
