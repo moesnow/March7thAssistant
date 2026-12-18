@@ -3,9 +3,13 @@ package top.m7a
 import android.Manifest
 import android.app.ActivityManager
 import android.app.Application
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -39,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +72,7 @@ import top.m7a.ui.DeviceInfo
 import top.m7a.ui.FeedbackFrameSelection
 import top.m7a.ui.FeedbackNotice
 import top.m7a.ui.GitHubUpdateReleases
+import top.m7a.ui.HOME_TASKS
 import top.m7a.ui.M7ATheme
 import top.m7a.ui.Notice
 import top.m7a.ui.ThemeMode
@@ -75,6 +81,7 @@ import top.m7a.ui.UpdateApkStore
 import top.m7a.ui.apkInstallIntent
 import top.m7a.ui.demoFrom
 import top.m7a.ui.rememberDemoUpdater
+import top.m7a.ui.rememberedWebLogin
 import top.m7a.ui.reportServerFrom
 import top.m7a.ui.unknownApkSourcesIntent
 
@@ -98,10 +105,23 @@ class MainActivity : ComponentActivity() {
     private var colorCorrectionActive by mutableStateOf<Boolean?>(null)
     private var hasOplusGameAssistant by mutableStateOf(false)
     private var telemetryEnabled by mutableStateOf(true)
+    private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, MODE_PRIVATE) }
+    /** 网页版上次确认过已登录。App 重启后网页登录态回到 UNKNOWN，首页据此直接给「开始」。 */
+    private var webLoginRemembered by mutableStateOf(false)
+    /** 首页大按钮固定跑的任务。任务页里单独开始的任务不改它。 */
+    private var homeTask by mutableStateOf(TaskId.ROUTINE)
     private var preparingShizukuInstall = false
     private var packingFeedback by mutableStateOf(false)
     private var pendingFeedbackSelection: BooleanArray? = null
     private val feedbackNotices = SnackbarHostState()
+    private var screenOffRegistered = false
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && !demoMode) {
+                controller.onScreenOff()
+            }
+        }
+    }
 
     private val notificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshNotifications()
@@ -122,8 +142,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pendingFeedbackSelection = savedInstanceState?.getBooleanArray(FEEDBACK_SELECTION)
         telemetryEnabled = usage.enabled
+        webLoginRemembered = uiPrefs.getBoolean(KEY_WEB_LOGIN, false)
         val demo = demoFrom(intent)
         demoMode = demo != null
+        homeTask = if (demo != null) demo.homeTask ?: demo.state.task.takeIf { it in HOME_TASKS } ?: TaskId.ROUTINE else loadHomeTask()
+        if (!demoMode) {
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenOffRegistered = true
+        }
         demoHonorPrompt = demo?.state?.honorSmartResolutionPrompt == true
         demoOplusPrompt = demo?.state?.oplusPermissionMonitoringPrompt == true
         demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
@@ -146,6 +177,9 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
             val state by controller.state.collectAsStateWithLifecycle()
+            LaunchedEffect(state.webLogin, state.errorCode) {
+                if (demo == null) rememberWebLogin(rememberedWebLogin(webLoginRemembered, state.webLogin, state.errorCode))
+            }
             val keepScreenOn = shouldKeepScreenOn(state, demo != null)
             DisposableEffect(keepScreenOn) {
                 if (keepScreenOn) {
@@ -163,6 +197,7 @@ class MainActivity : ComponentActivity() {
             val reportHistory by reporter.history.collectAsStateWithLifecycle()
             val device = remember(
                 notificationsAllowed, ignoringBatteryOptimizations, powerSaveMode, colorCorrectionActive, hasOplusGameAssistant,
+                webLoginRemembered, homeTask,
             ) {
                 DeviceInfo(
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
@@ -177,6 +212,8 @@ class MainActivity : ComponentActivity() {
                     powerSaveMode = if (demo != null) demo.powerSaveMode else powerSaveMode,
                     colorCorrectionActive = if (demo != null) null else colorCorrectionActive,
                     hasOplusGameAssistant = if (demo != null) demo.oplus == true else hasOplusGameAssistant,
+                    webLoginRemembered = if (demo != null) demo.webLoginRemembered else webLoginRemembered,
+                    homeTask = homeTask,
                 )
             }
             val evernight = appearance.evernightActive
@@ -198,9 +235,11 @@ class MainActivity : ComponentActivity() {
                                 displayScalePrompt = demoDisplayScalePrompt,
                             ),
                             demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
-                            initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
+                            initialTab = demo.tab, initialPage = demo.page, initialPageArg = demo.pageArg, initialLive = demo.live,
+                            updater = preview, telemetryEnabled = telemetryEnabled,
                             lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = demo.report ?: ReportState.Idle, reportHistory = demo.reportHistory,
+                            demoMode = true,
                         )
                     } else {
                         val gamePreview by controller.preview.collectAsStateWithLifecycle()
@@ -237,11 +276,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         if (!isChangingConfigurations) {
-            if (!demoMode) controller.appVisibilityChanged(false)
+            if (!demoMode) {
+                controller.appVisibilityChanged(false)
+                controller.onActivityBackgrounded()
+            }
             appearance.visible = false
             appearance.finishIntro()
         }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (screenOffRegistered) {
+            runCatching { unregisterReceiver(screenOffReceiver) }
+            screenOffRegistered = false
+        }
+        if (!demoMode) {
+            controller.onActivityDestroyed(this, isChangingConfigurations, isFinishing)
+        }
+        super.onDestroy()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -265,8 +318,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        usage.appOpened()
+        usage.appOpened(controller.currentWebViewDiagnostics())
         controller.foregroundChanged(resumed = true)
+        if (!demoMode) {
+            val locked = runCatching { getSystemService(KeyguardManager::class.java).isKeyguardLocked }.getOrDefault(false)
+            controller.onActivityForegroundResumed(locked)
+        }
         controller.refreshPermission()
         controller.recover()
         refreshNotifications()
@@ -335,7 +392,50 @@ class MainActivity : ComponentActivity() {
             usage.setEnabled(it)
             telemetryEnabled = usage.enabled
         },
+        // 演示模式不碰真实的运行方式、WebView 和任务。
+        selectRunMode = { if (!demoMode) controller.selectRunMode(it) },
+        recheckWebView = { if (!demoMode) controller.recheckWebView() },
+        openWebViewUpdate = { if (!controller.openWebViewUpdate(this)) toast(R.string.no_app_to_open) },
+        openWebLogin = { if (!demoMode) controller.openWebLogin() },
+        closeWebLogin = { if (!demoMode) controller.closeWebLogin() },
+        logoutWebLogin = { onCleared ->
+            if (demoMode) {
+                onCleared()
+            } else {
+                rememberWebLogin(false)
+                controller.logoutWebLogin {
+                    if (!isFinishing && !isDestroyed) onCleared()
+                }
+            }
+        },
+        resumeTask = { if (!demoMode) controller.resumeTask() },
+        // 先选中再开始；选不上（运行中或这种运行方式没有这个任务）就什么都不做，免得开始了别的任务。
+        startTask = { task -> if (!demoMode && controller.selectTask(task)) start() },
+        setHomeTask = ::saveHomeTask,
+        setWebStreamDimmed = { if (!demoMode) controller.setWebStreamDimmed(it) },
+        attachWebView = { if (!demoMode) controller.attachWebView(this, it) },
+        detachWebView = { if (!demoMode) controller.detachWebView(it) },
     )
+
+    /** 读首页任务。第一次用到时沿用原来选中的任务（能放在首页的那几项），以后就不再跟着任务页里开始的任务变。 */
+    private fun loadHomeTask(): TaskId {
+        val saved = uiPrefs.getString(KEY_HOME_TASK, null)?.let { name -> TaskId.entries.firstOrNull { it.name == name } }
+        if (saved != null) return saved
+        val migrated = controller.state.value.task.takeIf { it in HOME_TASKS } ?: TaskId.ROUTINE
+        uiPrefs.edit().putString(KEY_HOME_TASK, migrated.name).apply()
+        return migrated
+    }
+
+    private fun saveHomeTask(task: TaskId) {
+        homeTask = task
+        if (!demoMode) uiPrefs.edit().putString(KEY_HOME_TASK, task.name).apply()
+    }
+
+    private fun rememberWebLogin(value: Boolean) {
+        if (value == webLoginRemembered) return
+        webLoginRemembered = value
+        uiPrefs.edit().putBoolean(KEY_WEB_LOGIN, value).apply()
+    }
 
     /** Android 13 起先问一次通知权限，前台服务的进度和停止按钮靠它显示。无论是否允许都继续启动。 */
     private fun start() {
@@ -531,6 +631,10 @@ class MainActivity : ComponentActivity() {
         private const val FEEDBACK_SELECTION = "feedback.selection"
         // 与 res/xml/feedback_paths.xml 的 cache-path 一致。
         private const val FEEDBACK_FOLDER = "feedback"
+        // 与 AppearanceViewModel 共用界面自己的偏好文件。
+        private const val UI_PREFS = "ui"
+        private const val KEY_WEB_LOGIN = "web_login_remembered"
+        private const val KEY_HOME_TASK = "home_task"
         private const val PROJECT_PAGE = "https://github.com/moesnow/March7thAssistant"
         private var askedForNotifications = false
     }

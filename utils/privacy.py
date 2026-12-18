@@ -3,6 +3,7 @@
 安卓 App 打包反馈文件时，用它给出错画面涂黑 UID、给日志去掉 UID 和手机号；
 game_mcp 给模型看的触屏截图也遮这里的固定位置。电脑版的排查包和问题上报按电脑版版面遮。
 """
+import math
 import re
 
 from PIL import ImageDraw
@@ -165,11 +166,44 @@ def is_pc_loading(lines, size):
     return False
 
 
-def mask_pc_frame(image, lines=None):
+def _rect_box(rect, size, padding=(10, 5)):
+    """把动态坐标框（归一化 {x, y, w, h} 或像素四元组）转换为遮挡矩形，非法输入返回 None。"""
+    if isinstance(rect, dict):
+        raw = (
+            rect.get("x", rect.get("left")),
+            rect.get("y", rect.get("top")),
+            rect.get("w", rect.get("width")),
+            rect.get("h", rect.get("height")),
+        )
+    elif isinstance(rect, (tuple, list)) and len(rect) == 4:
+        raw = tuple(rect)
+    else:
+        return None
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in raw):
+        return None
+    x, y, w, h = (float(value) for value in raw)
+    if w <= 0 or h <= 0 or x < 0 or y < 0:
+        return None
+    width, height = size
+    if x <= 1.0 and y <= 1.0 and w <= 1.0 and h <= 1.0 and x + w <= 1.001 and y + h <= 1.001:
+        left = round(x * width)
+        top = round(y * height)
+        right = round((x + w) * width)
+        bottom = round((y + h) * height)
+    else:
+        left = round(x)
+        top = round(y)
+        right = round(x + w)
+        bottom = round(y + h)
+    return (left - padding[0], top - padding[1], right + padding[0], bottom + padding[1])
+
+
+def mask_pc_frame(image, lines=None, passport_rect=None):
     """就地涂黑电脑版画面里的账号标识，返回涂黑的矩形。
 
     左下的 UID 水印每张都遮。只在特定界面出现的位置，认出界面才遮：手机菜单右上的 UID、头像、昵称和签名，
-    加载画面左下接在版本号后面的 UID，浏览器云游戏大厅的通行证 ID。lines 为 None（认不出文字）时整张已经打码，这些位置也一并遮住。
+    加载画面左下接在版本号后面的 UID，浏览器云游戏大厅的通行证 ID（优先叠加动态 passport_rect，并保留固定区域兜底）。
+    lines 为 None（认不出文字）时整张已经打码，这些位置也一并遮住。
     """
     regions = [_scaled(PC_UID_REGION, image.size)]
     if lines is None or is_pc_phone_menu(lines, image.size):
@@ -179,5 +213,9 @@ def mask_pc_frame(image, lines=None):
     texts = [text for text in map(_line_text, lines or ()) if text]
     if lines is None or any(word in text for text in texts for word in _PC_CLOUD_LOBBY_WORDS):
         regions.append(_scaled(PC_CLOUD_PASSPORT_REGION, image.size))
+    if passport_rect is not None:
+        dynamic = _rect_box(passport_rect, image.size)
+        if dynamic is not None:
+            regions.append(dynamic)
     regions.extend(private_boxes(lines))
     return _fill(image, regions)

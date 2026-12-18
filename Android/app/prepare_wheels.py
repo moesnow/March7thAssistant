@@ -37,6 +37,8 @@ def prepare(source, target):
                 paths[name] = "chaquopy/lib/" + Path(name).name
             if name == "onnxruntime/capi/onnxruntime_pybind11_state.cpython-314.so":
                 paths[name] = "onnxruntime/capi/onnxruntime_pybind11_state.so"
+            if name == "ncnn/ncnn.cpython-314.so":
+                paths[name] = "ncnn/ncnn.so"
         if not paths:
             shutil.copyfile(source, target)
             return

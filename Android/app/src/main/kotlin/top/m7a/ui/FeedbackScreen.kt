@@ -65,6 +65,7 @@ import top.m7a.REPORT_NOTE_LIMIT
 import top.m7a.ReportEntry
 import top.m7a.ReportProblem
 import top.m7a.ReportState
+import top.m7a.RunMode
 import top.m7a.RunRecord
 import top.m7a.TaskState
 import top.m7a.reportFrameParts
@@ -106,8 +107,8 @@ internal class FeedbackFrameSelection(private val selected: Boolean, private val
 }
 
 /** 在 I/O 线程一次读完附件索引和上传限制，再允许提交这一轮。 */
-internal class FeedbackPreview(val attachments: FeedbackAttachments) {
-    val uploadLimited = reportFrameParts(attachments.frames).size < attachments.frames.size
+internal class FeedbackPreview(val attachments: FeedbackAttachments, allow1080p: Boolean = false) {
+    val uploadLimited = reportFrameParts(attachments.frames, allow1080p = allow1080p).size < attachments.frames.size
 
     fun showRetryNotice(pending: PendingReport?, record: String, selection: FeedbackFrameSelection, note: String) =
         selection.withFrames && (attachments.status == FeedbackFrameStatus.PARTIAL || uploadLimited) &&
@@ -158,12 +159,13 @@ internal fun FeedbackScreen(
 ) {
     val files = record?.feedbackFiles ?: FeedbackFiles.READY
     val ready = !state.busy && files == FeedbackFiles.READY && (record != null || hasLogs)
+    val allow1080p = (record?.runMode ?: state.config.runMode) == RunMode.WEBVIEW_CLOUD
     // 缩略图和缺图提示读取同一份索引，换轮时一起清空。
-    val preview by key(record?.id, record?.finishedAt, ready) {
+    val preview by key(record?.id, record?.finishedAt, ready, allow1080p) {
         produceState<FeedbackPreview?>(null) {
             if (ready) value = withContext(Dispatchers.IO) {
-                runCatching { FeedbackPreview(loadFrames()) }.getOrElse {
-                    FeedbackPreview(FeedbackAttachments(unavailable = true))
+                runCatching { FeedbackPreview(loadFrames(), allow1080p = allow1080p) }.getOrElse {
+                    FeedbackPreview(FeedbackAttachments(unavailable = true), allow1080p = allow1080p)
                 }
             }
         }
