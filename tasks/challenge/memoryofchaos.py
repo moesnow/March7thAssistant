@@ -23,6 +23,8 @@ class MemoryOfChaos(BaseChallenge):
 
     def run(self):
         '''执行挑战'''
+        self.regular_full_stars = False
+        self.regular_completed = False
         self.stellar.validate_teams()
         log.hr(f"准备{self.name}", 0)
         if self.prepare():
@@ -30,7 +32,7 @@ class MemoryOfChaos(BaseChallenge):
                 self.stellar.run_selected_levels()
             else:
                 self.stellar.ensure_mode(False)
-                self.start_challenges()
+                self.regular_completed = bool(self.start_challenges())
                 self.collect_rewards()
         log.hr("完成", 2)
 
@@ -209,7 +211,22 @@ class MemoryOfChaos(BaseChallenge):
         time.sleep(5)
 
         start_time = time.monotonic()
+        stall_nudges = 0
         while time.monotonic() - start_time < timeout:
+            # 若进入战斗检测后 60 秒内仍停留在准备界面（未真正开怪），补切人近身普攻，避免等待 30 分钟超时
+            if (not first_room or final) and (time.monotonic() - start_time) < 60 and stall_nudges < 3:
+                if not self.is_in_battle_hud(auto) and self.is_on_prepare_screen(auto):
+                    stall_nudges += 1
+                    slot = (stall_nudges % 4) + 1
+                    log.info(f"战斗循环中检测到仍停留在准备战斗界面，切换 {slot} 号位补近身开怪（{stall_nudges}/3）")
+                    auto.press_key(str(slot))
+                    time.sleep(0.4)
+                    auto.press_key("w", 2.8)
+                    for _ in range(3):
+                        auto.press_mouse()
+                        time.sleep(0.4)
+                    time.sleep(2.0)
+                    continue
             if first_room and auto.find_element("./assets/images/purefiction/prepare_fight.png", "image", 200000,
                                                 crop=(0, 0, 300 / 1920, 300 / 1080)):
                 return True

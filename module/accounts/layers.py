@@ -18,7 +18,11 @@ _EXTRA = {
     Scope.STATE: "weekly_relic_cleanup_timestamp already_used_codes",
     Scope.PLAN: (
         "calyx_golden_preference fuel_ticket_batch_enable daily_tasks "
-        "divergent_team_type currencywars_remembrance_trailblazer_name full_run_order"
+        "divergent_team_type currencywars_remembrance_trailblazer_name full_run_order "
+        "challenge_auto_team_enable challenge_auto_team_auto_export_enable "
+        "challenge_auto_team_refresh_days challenge_auto_team_meta_url "
+        "challenge_auto_team_meta_refresh_days "
+        "challenge_auto_stellar_after_full_stars challenge_auto_team_trailblazer_gender"
     ),
     Scope.SECRET: "telemetry_secret",
     Scope.GLOBAL: (

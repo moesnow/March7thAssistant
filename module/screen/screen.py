@@ -166,12 +166,35 @@ class Screen(metaclass=SingletonMeta):
         self.logger.info("检测到开拓任务前情提要弹窗，已点击稍后再看")
         return True
 
+    def dismiss_challenge_exit(self, *, take_screenshot=True):
+        """仅在深渊战斗暂停/结算界面识别到返回入口时安全退出，避免后续无人值守任务卡死。"""
+        point = auto.find_element(
+            ("返回忘却之庭", "返回虚构叙事", "返回末日幻影"),
+            "text",
+            crop=(0.25, 0.78, 0.55, 0.20),
+            include=True,
+            take_screenshot=take_screenshot,
+        )
+        if not point or not auto.click_element_with_pos(point):
+            return False
+        self.logger.info("检测到深渊暂停或结算返回按钮，已尝试退出当前挑战")
+        time.sleep(1.5)
+        if auto.find_element(
+            ("退出", "放弃", "终止", "挑战"),
+            "text",
+            crop=(0.25, 0.30, 0.50, 0.30),
+            max_retries=1,
+            include=True,
+        ):
+            auto.click_element("确认", "text", crop=(0.45, 0.55, 0.35, 0.25), max_retries=2, include=True)
+        return True
+
     def recover_current_screen(self):
         """
         处理自动重试逻辑，包括按ESC键和处理特定的异常情况。
         """
         self._warn_overlay_monitor_text_if_needed()
-        if not self.dismiss_story_recap(take_screenshot=False):
+        if not self.dismiss_story_recap(take_screenshot=False) and not self.dismiss_challenge_exit(take_screenshot=False):
             auto.press_key("esc")
             self.logger.warning("未识别出任何界面，请确保游戏画面干净，按ESC后重试")
         time.sleep(2)  # 等待屏幕变化

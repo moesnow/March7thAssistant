@@ -1,4 +1,7 @@
+from module.logger import log
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from utils.game_options import game_option_enabled
+from .auto_team import resolve_teams_for_mode
 from .memoryofchaos import MemoryOfChaos
 from .memoryone import MemoryOne
 from .purefiction import PureFiction
@@ -9,26 +12,118 @@ from module.config import cfg
 
 class ChallengeManager:
     def __init__(self):
-        technique_key = cfg.get_game_hotkey("hotkey_technique", "e")
+        self.technique_key = cfg.get_game_hotkey("hotkey_technique", "e")
+        self.auto_battle_detect = game_option_enabled(cfg, "auto_battle_detect_enable")
         self.game_modes = {
-            "memoryofchaos": MemoryOfChaos(cfg.forgottenhall_team1, cfg.forgottenhall_team2, cfg.forgottenhall_level, technique_key, game_option_enabled(cfg, "auto_battle_detect_enable"),
+            "memoryofchaos": MemoryOfChaos(cfg.forgottenhall_team1, cfg.forgottenhall_team2, cfg.forgottenhall_level, self.technique_key, self.auto_battle_detect,
                                           team3=cfg.get_value("forgottenhall_team3", [["DanHeng", -1]]) or [["DanHeng", -1]],
                                           stellar_enable=bool(cfg.get_value("forgottenhall_stellar_enable", False))),
-            "purefiction": PureFiction(cfg.purefiction_team1, cfg.purefiction_team2, cfg.purefiction_level, technique_key, game_option_enabled(cfg, "auto_battle_detect_enable"),
+            "purefiction": PureFiction(cfg.purefiction_team1, cfg.purefiction_team2, cfg.purefiction_level, self.technique_key, self.auto_battle_detect,
                                       team3=cfg.get_value("purefiction_team3", [["DanHeng", -1]]) or [["DanHeng", -1]],
                                       stellar_enable=bool(cfg.get_value("purefiction_stellar_enable", False))),
-            "memoryone": MemoryOne(cfg.daily_memory_one_team, technique_key, game_option_enabled(cfg, "auto_battle_detect_enable")),
-            "apocalyptic": Apocalyptic(cfg.apocalyptic_team1, cfg.apocalyptic_team2, cfg.apocalyptic_level, technique_key, game_option_enabled(cfg, "auto_battle_detect_enable"),
+            "memoryone": MemoryOne(cfg.daily_memory_one_team, self.technique_key, self.auto_battle_detect),
+            "apocalyptic": Apocalyptic(cfg.apocalyptic_team1, cfg.apocalyptic_team2, cfg.apocalyptic_level, self.technique_key, self.auto_battle_detect,
                                       team3=cfg.get_value("apocalyptic_team3", [["DanHeng", -1]]) or [["DanHeng", -1]],
                                       stellar_enable=bool(cfg.get_value("apocalyptic_stellar_enable", False))),
         }
+
+    @staticmethod
+    def _range_includes_highest(game_mode) -> bool:
+        level_range = getattr(game_mode, "level_range", None)
+        highest = getattr(getattr(game_mode, "stellar", None), "highest_level", None)
+        if not level_range or len(level_range) < 2 or highest is None:
+            return False
+        return int(level_range[0]) <= int(highest) <= int(level_range[1])
+
+    def _apply_auto_team(self, mode: str, game_mode, *, manual_teams=None):
+        if mode not in ("memoryofchaos", "purefiction", "apocalyptic"):
+            return
+        fb1, fb2, fb3 = manual_teams if manual_teams is not None else (
+            game_mode.team1,
+            game_mode.team2,
+            game_mode.stellar.team3,
+        )
+        need_three_teams = bool(game_mode.stellar.enabled) and self._range_includes_highest(game_mode)
+        team1, team2, team3 = resolve_teams_for_mode(
+            mode,
+            cfg,
+            fallback_team1=fb1,
+            fallback_team2=fb2,
+            fallback_team3=fb3,
+            stellar_enable=need_three_teams,
+        )
+        game_mode.team1 = team1
+        game_mode.team2 = team2
+        game_mode.stellar.team3 = team3
+
+    @staticmethod
+    def _recover_after_stellar_failure() -> bool:
+        """星启追打失败后确认已回到可操作界面，避免把残留异常现场静默标成成功。"""
+        try:
+            from module.screen import screen
+            if screen.check_screen("main") or screen.check_screen("guide4"):
+                return True
+            screen.change_to("main")
+            return bool(screen.check_screen("main"))
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as rec_err:
+            log.warning(f"星启追打失败后画面恢复未确认：{rec_err}")
+            return False
 
     def run(self, mode: Literal["memoryofchaos", "purefiction", "memoryone", "apocalyptic"], count=1):
         game_mode = self.game_modes.get(mode)
         if mode == "memoryone":
             return game_mode.run(count)
-        else:
-            game_mode.run()
+
+        # 在首次覆盖前快照完整原始手动阵容，确保任何阶段回退都不会混拼自动队与手动队
+        manual_teams = (
+            list(game_mode.team1),
+            list(game_mode.team2),
+            list(game_mode.stellar.team3),
+        )
+        self._apply_auto_team(mode, game_mode, manual_teams=manual_teams)
+        game_mode.run()
+
+        # 仅在确认本期常规总星已满且配置关卡范围包含最高关时，追打最高关星启模式（3 队）
+        if (
+            mode in ("memoryofchaos", "purefiction", "apocalyptic")
+            and not game_mode.stellar.enabled
+            and cfg.get_value("challenge_auto_stellar_after_full_stars", False) is True
+            and self._range_includes_highest(game_mode)
+        ):
+            confirmed_full = getattr(game_mode, "regular_full_stars", False) is True
+            if not confirmed_full and getattr(game_mode, "regular_completed", False) is True:
+                verify_fn = getattr(game_mode, "verify_total_full_stars", None)
+                if callable(verify_fn):
+                    try:
+                        confirmed_full = bool(verify_fn())
+                    except FATAL_GAME_ERRORS:
+                        raise
+                    except Exception as err:
+                        log.warning(f"[{mode}] 结算后复核常规总星失败，跳过星启追打（不影响已完成常规成绩）：{err}")
+                        if not self._recover_after_stellar_failure():
+                            raise
+                        return
+            if not confirmed_full:
+                return
+            highest = game_mode.stellar.highest_level
+            orig_range = list(game_mode.level_range)
+            log.info(f"[{mode}] 已确认常规模式总星满星，自动切换星启模式（3 队）追打第 {highest} 关")
+            game_mode.stellar.enabled = True
+            game_mode.level_range = [highest, highest]
+            try:
+                self._apply_auto_team(mode, game_mode, manual_teams=manual_teams)
+                game_mode.run()
+            except FATAL_GAME_ERRORS:
+                raise
+            except Exception as err:
+                log.warning(f"[{mode}] 自动尝试星启模式失败（不影响已完成的常规模式成绩）：{err}")
+                if not self._recover_after_stellar_failure():
+                    raise
+            finally:
+                game_mode.stellar.enabled = False
+                game_mode.level_range = orig_range
 
 
 def start(mode: Literal["memoryofchaos", "purefiction", "memoryone", "apocalyptic"], count=1):
