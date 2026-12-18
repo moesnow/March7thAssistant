@@ -42,7 +42,7 @@ from app.common.mascot import Mascot
 from app.common.notice import NoticeEvent, NoticeLevel
 from app.components.ascii_spin_box import AsciiSpinBox, AsciiDoubleSpinBox
 from app.components.mascot_dialog import add_mascot
-from app.components.notice_bar import InfoBar, show_notice
+from app.components.notice_bar import show_notice
 
 import tasks.tool as tool
 from module.config import cfg
@@ -769,28 +769,14 @@ class WorkflowInterface(ScrollArea):
         selected_path = self._selected_path()
         if selected_path is None:
             if show_message:
-                InfoBar.warning(
-                    title=tr("无法添加子步骤"),
-                    content=tr("请先选中一个 if / for / while 节点"),
-                    orient=Qt.Orientation.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self,
-                )
+                show_notice(NoticeLevel.WARNING, tr("请先选中一个 if / for / while 节点"),
+                            title=tr("无法添加子步骤"), position=InfoBarPosition.TOP, duration=3000, parent=self)
             return False
 
         if self._step_for_path(selected_path).get("type") not in self.CONTROL_STEP_TYPES:
             if show_message:
-                InfoBar.warning(
-                    title=tr("无法添加子步骤"),
-                    content=tr("只有 if / for / while 才能包含子步骤"),
-                    orient=Qt.Orientation.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self,
-                )
+                show_notice(NoticeLevel.WARNING, tr("只有 if / for / while 才能包含子步骤"),
+                            title=tr("无法添加子步骤"), position=InfoBarPosition.TOP, duration=3000, parent=self)
             return False
 
         return True
@@ -1265,29 +1251,20 @@ class WorkflowInterface(ScrollArea):
         if self._current_workflow_is_read_only():
             return
         game = get_game_controller()
-        if not game.is_game_running() or not game.switch_to_game():
-            InfoBar.warning(
-                title=tr("启动游戏"),
-                content=tr("无法获取游戏窗口截图，请确认游戏窗口已打开"),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self,
-            )
+        if not game.is_game_running():
+            show_notice(NoticeLevel.WARNING, tr("游戏未运行"),
+                        title=tr("游戏截图"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+            return
+        if not game.switch_to_game():
+            show_notice(NoticeEvent.FAILED.level, tr("切换到游戏窗口失败"),
+                        title=tr("截图失败(╥╯﹏╰╥)"), position=InfoBarPosition.TOP, duration=5000, parent=self)
             return
         tool.start_workflow_capture(kind, self._current_workflow()["name"])
         message = tr("截图窗口已打开，请框选后保存为流程素材")
         self._append_log(message)
-        InfoBar.success(
-            title=tr("已打开截图工具"),
-            content=message,
-            orient=Qt.Orientation.Horizontal,
-            isClosable=True,
-            position=InfoBarPosition.TOP,
-            duration=2500,
-            parent=self,
-        )
+        # 此时只启动了后台采集线程，截图仍可能失败。
+        show_notice(NoticeEvent.IN_PROGRESS.level, tr("截图窗口打开后，请框选并保存为流程素材"), title=tr("正在启动…"),
+                    position=InfoBarPosition.TOP, duration=2500, parent=self)
 
     def _open_directory(self, path: str):
         os.makedirs(path, exist_ok=True)

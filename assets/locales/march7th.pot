@@ -573,6 +573,14 @@ msgstr ""
 msgid "获取最新兑换码失败"
 msgstr ""
 
+#: app/toolbox/redemption.py:105
+msgid "内置列表中也没有可用的兑换码"
+msgstr ""
+
+#: app/toolbox/redemption.py:112
+msgid "在线获取失败，已使用内置兑换码列表"
+msgstr ""
+
 #: app/card/pushsettingcard1.py:379
 msgid "未获取到兑换码"
 msgstr ""
@@ -3807,6 +3815,10 @@ msgid "请在“设置”→“程序”中配置正确的游戏路径"
 msgstr ""
 
 #: app/tools_interface.py:248
+msgid "触屏工具已启动，但命令复制失败"
+msgstr ""
+
+#: app/tools_interface.py:251
 msgid "已将命令复制到剪贴板"
 msgstr ""
 
@@ -4272,8 +4284,8 @@ msgstr ""
 msgid "截图窗口已打开，请框选后保存为流程素材"
 msgstr ""
 
-#: app/workflow_interface.py:1280
-msgid "已打开截图工具"
+#: app/workflow_interface.py:1282
+msgid "截图窗口打开后，请框选并保存为流程素材"
 msgstr ""
 
 #: module/automation/background_input.py:471
@@ -4636,6 +4648,10 @@ msgstr ""
 
 #: tasks/tool/__init__.py:84
 msgid "图片文件不存在，请重新选择"
+msgstr ""
+
+#: tasks/tool/__init__.py:124
+msgid "无法打开截图窗口，请重试"
 msgstr ""
 
 #: tasks/tool/__init__.py:132

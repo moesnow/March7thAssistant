@@ -44,6 +44,34 @@
 
 对于已知结果，两端用 `NoticeEvent` 表达业务已经确认的事实，通过 `.level` 取得级别。同一业务结果出现在多个页面时，在产生结果或将结果转换为界面状态的位置完成映射，各页面复用。普通说明等固定文案也可以直接传入 `NoticeLevel.INFO`。判级依据是业务结果，翻译后的文字可以自由调整。
 
-桌面端调用 `show_notice(level, text, parent=window, title=...)`。需要加按钮或关闭提示时，可以使用返回的 Fluent 提示条。Android 调用 `Notice(level, text)`，可附加操作按钮。两端组件负责该级别的默认图标和主题配色，文案负责告诉用户发生了什么，必要时说明下一步。
+判断结果时只看这次操作实际取得了什么。
 
-两端测试读取[同一份边界用例](../Android/app/src/test/resources/ui-notice-cases.tsv)。调整规则时一起更新用例，并分别运行桌面的 `tests/test_app/test_notice_levels.py` 和 Android 的 `NoticeLevelTest`。
+- 上次的结果仍可查看，不会改变本次失败的事实。例如更新检查超时后仍有旧版本号，本次检查用 `FAILED`。其他功能仍可用也不算本次操作的部分成果。
+- 用户可以手动再试，不能说明程序正在恢复。只有已经安排了自动重试才用 `RETRYING`。操作开始前提示缺少必填项等限制，用 `WARNING`。
+- 单独复制链接失败用 `FAILED`。如果提示概括的是启动工具和复制命令两项操作，工具已启动、只有复制失败，整项用 `PARTIAL`，文案要说明哪一项失败。
+- 在线查询兑换码成功但没有新增，用 `INFO`。在线查询失败后，内置清单实际提供了可用码才用 `DEGRADED`。备用清单也没有可用结果时用 `FAILED`，即使输入框里还有旧码。
+
+异步操作要区分发起和完成。例如流程编排启动截图线程时显示 `IN_PROGRESS`，截图失败后再由回调显示 `FAILED`。如果进度控件结束时只会显示对勾，先关闭进度控件，再按回调结果显示提示。
+
+桌面端从 `app.components.notice_bar` 导入 `show_notice`，调用 `show_notice(level, text, parent=window, title=...)`。需要纵向排版时传入 `orient=Qt.Vertical`。可在返回的提示条上调用 `addWidget` 添加按钮，或调用 `close` 关闭。已有页面可继续用同一模块的 `InfoBar`。直接调用第三方 `InfoBar.warning` 会绕过项目的三角图标。
+
+Android 调用 `Notice(level, text)`，有操作时一起传入 `actionLabel` 和 `onAction`。已有的 `Notice(text, tone = ...)` 会按 `tone` 选默认图标，省略 `tone` 时为普通提示。`Tone.ACTIVE` 沿用强调色和信息图标。沙漏、盾牌等能说明业务含义的图标可以继续用 `icon` 显式指定。
+
+### 图标与主题
+
+| 级别 | 默认图标 | 桌面 `NoticeBar` 的图标参数 | Android 配色 |
+| --- | --- | --- | --- |
+| `INFO` | 圆形信息 | `InfoBarIcon.INFORMATION` | `Tone.NEUTRAL` |
+| `SUCCESS` | 圆形对勾 | `InfoBarIcon.SUCCESS` | `Tone.SUCCESS` |
+| `WARNING` | 三角感叹号 | `InfoBarIcon.WARNING` | `Tone.WARNING` |
+| `ERROR` | 圆形错误 | `InfoBarIcon.ERROR` | `Tone.ERROR` |
+
+桌面端浮动和常驻 `INFO` 提示共用 `NoticeIcon`。浅色和深色主题的图标分别使用 `LIGHT_INFO_ICON` 和 `DARK.info`，长夜使用 `EVERNIGHT_LAVENDER`。按钮、链接和进度条保留各自的强调色。
+
+桌面页内的 `NoticeStrip` 可直接使用 `kind=level.value`。同一个控件从等待变为成功或失败时，要同步切换图标和配色。浅色、深色和长夜主题都应保留成功、警告和错误的状态色。单凭颜色也可能分不清状态，文案要说清发生了什么，必要时说明下一步。
+
+### 回归检查
+
+- 两端测试读取[同一份边界用例](../Android/app/src/test/resources/ui-notice-cases.tsv)，覆盖所有 `NoticeEvent` 和 `NoticeLevel`。新增事件时同步更新两端枚举及用例。用例中的 `scenario` 仅供人阅读，代码不得从原文、译文或异常消息中的关键词推断级别。
+- 改业务提示时，测试应构造实际的返回值或状态转换，检查选中的级别。例如同一操作自动重试时检查警告，重试耗尽时检查错误。对照旧入口确认按钮、关闭方式和业务图标仍可用。日志、系统通知和推送继续使用各自的规则。
+- 在项目根目录运行 `python -m pytest tests/test_app/test_notice_levels.py tests/test_app/test_notice_widgets.py`，在 `Android` 目录运行 `./gradlew :app:testDebugUnitTest --tests top.m7a.ui.NoticeLevelTest --tests top.m7a.ui.EvernightTest`。Windows 使用 `gradlew.bat`。现有两端 CI 都会在共享用例变更时运行。

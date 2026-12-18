@@ -631,8 +631,15 @@ private fun AssetSwitch(title: String, summary: String, checked: Boolean, enable
 
 private enum class CodesDialog { EDIT, USED, CLEAR }
 
-/** 获取最新兑换码的结果。failed 为真时什么列表都没拿到；bundled 为真时联网失败，用的是安装包自带的列表。 */
-private class FetchResult(val added: Int, val bundled: Boolean = false, val failed: Boolean = false)
+/** 联网失败时，只有内置清单实际补充了可用码，才算降级成功。 */
+internal class RedemptionFetchResult(val added: Int, val bundled: Boolean = false, failed: Boolean = false) {
+    val level = when {
+        failed || (bundled && added == 0) -> NoticeEvent.FAILED.level
+        bundled -> NoticeEvent.DEGRADED.level
+        added > 0 -> NoticeEvent.COMPLETED.level
+        else -> NoticeLevel.INFO
+    }
+}
 
 /** 「兑换码」任务页的面板：获取最新兑换码、编辑要兑换的码、查看和清空已使用的码。开始按钮在页面底部。 */
 @Composable
@@ -642,7 +649,7 @@ internal fun RedeemPanel(state: TaskState, enabled: Boolean, actions: AppActions
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var dialog by rememberSaveable { mutableStateOf<CodesDialog?>(null) }
-    var result by remember { mutableStateOf<FetchResult?>(null) }
+    var result by remember { mutableStateOf<RedemptionFetchResult?>(null) }
     val codes = config.redemptionCodes
     val used = config.usedCodesForCurrentServer()
 
@@ -660,12 +667,12 @@ internal fun RedeemPanel(state: TaskState, enabled: Boolean, actions: AppActions
                     val merged = before.withFetchedCodes(latest.codes)
                     val added = merged.redemptionCodes.count { it !in before.redemptionCodes }
                     if (merged != before) actions.updateConfig(merged)
-                    FetchResult(added, bundled = latest.bundled)
+                    RedemptionFetchResult(added, bundled = latest.bundled)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                FetchResult(0, failed = true)
+                RedemptionFetchResult(0, failed = true)
             } finally {
                 onFetching(false)
             }
@@ -683,7 +690,7 @@ internal fun RedeemPanel(state: TaskState, enabled: Boolean, actions: AppActions
                 Spacer(Modifier.width(8.dp))
                 Text(tr(if (fetching) R.string.redeem_fetching else R.string.redeem_fetch))
             }
-            result?.let { Notice(fetchText(it), Modifier.padding(top = 8.dp), tone = fetchTone(it)) }
+            result?.let { Notice(it.level, fetchText(it), Modifier.padding(top = 8.dp)) }
         }
         SettingRow(
             tr(R.string.redeem_codes), icon = M7Icons.Ticket,
@@ -726,16 +733,10 @@ internal fun RedeemPanel(state: TaskState, enabled: Boolean, actions: AppActions
 }
 
 @Composable
-private fun fetchText(result: FetchResult): String {
-    if (result.failed) return tr(R.string.redeem_fetch_failed)
+private fun fetchText(result: RedemptionFetchResult): String {
+    if (result.level == NoticeLevel.ERROR) return tr(R.string.redeem_fetch_failed)
     val text = if (result.added > 0) tr(R.string.redeem_fetch_added, result.added) else tr(R.string.redeem_fetch_none)
     return if (result.bundled) tr(R.string.redeem_fetch_bundled, text) else text
-}
-
-private fun fetchTone(result: FetchResult) = when {
-    result.failed || result.bundled -> Tone.WARNING
-    result.added > 0 -> Tone.SUCCESS
-    else -> Tone.NEUTRAL
 }
 
 /** 已使用的兑换码，最近的在前，可以长按复制，也可以清空。 */

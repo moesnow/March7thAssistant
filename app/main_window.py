@@ -1472,7 +1472,7 @@ class MainWindow(FluentWindow):
             return self._desktop_twin_notice
         from .components.notice_bar import NoticeBar
 
-        notice = NoticeBar(InfoBarIcon.INFORMATION, self, accent=True)
+        notice = NoticeBar(InfoBarIcon.INFORMATION, self)
         notice.openButton = PrimaryPushButton(notice)
         notice.openButton.clicked.connect(self.toolsInterface.openDesktopTwin)
         notice.addWidget(notice.openButton)

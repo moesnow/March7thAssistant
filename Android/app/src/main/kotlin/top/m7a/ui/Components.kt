@@ -501,8 +501,8 @@ internal fun NoticeContainer(
 internal fun Notice(
     text: String,
     modifier: Modifier = Modifier,
-    tone: Tone = Tone.NEUTRAL,
-    icon: ImageVector = M7Icons.Info,
+    tone: Tone = NoticeLevel.INFO.tone,
+    icon: ImageVector = tone.defaultNoticeIcon,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {

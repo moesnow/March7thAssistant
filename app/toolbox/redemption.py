@@ -2,12 +2,14 @@
 import re
 import sys
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
-from qfluentwidgets import InfoBar, InfoBarPosition, MessageBox
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
+from qfluentwidgets import InfoBarPosition, MessageBox
 
 from app.card.messagebox_custom import MessageBoxEditCode
 from app.common.mascot import Mascot
+from app.common.notice import NoticeEvent, NoticeLevel
 from app.components.mascot_dialog import add_mascot
+from app.components.notice_bar import show_notice
 from module.config import cfg
 from module.config.platform import get_control_backend
 from module.localization import tn, tr
@@ -16,7 +18,7 @@ from .cards import ToolCard
 
 
 class _FetchSignals(QObject):
-    finished = Signal(list, str)
+    finished = Signal(list, bool, str)
 
 
 class FetchLatestCodesWorker(QRunnable):
@@ -27,12 +29,12 @@ class FetchLatestCodesWorker(QRunnable):
 
     def run(self):
         try:
-            from tasks.daily.redemption import valid_codes_for_server
-            codes = valid_codes_for_server(self.server)
+            from tasks.daily.redemption import query_valid_codes
+            codes, used_builtin = query_valid_codes(self.server)
         except Exception as exc:
-            self.signals.finished.emit([], str(exc))
+            self.signals.finished.emit([], False, str(exc) or type(exc).__name__)
         else:
-            self.signals.finished.emit(codes, "")
+            self.signals.finished.emit(codes, used_builtin, "")
 
 
 class RedemptionCodeCard(ToolCard):
@@ -68,7 +70,7 @@ class RedemptionCodeCard(ToolCard):
     def _fetch_latest(self):
         mb = self.message_box
         if self._fetch_job is not None:
-            self._info_warning(tr('正在获取'), tr('请等待当前获取完成'), mb)
+            self._notice(NoticeEvent.IN_PROGRESS.level, tr('正在获取'), tr('请等待当前获取完成'), mb)
             return
         server = self._get_server()
         if not server:
@@ -77,10 +79,10 @@ class RedemptionCodeCard(ToolCard):
         self._fetch_job.signals.finished.connect(self._on_fetch_finished)
         mb.fetchButton.setEnabled(False)
         QThreadPool.globalInstance().start(self._fetch_job)
-        self._info_success(tr('开始获取'), tr('正在获取最新兑换码...'), mb)
+        self._notice(NoticeEvent.IN_PROGRESS.level, tr('开始获取'), tr('正在获取最新兑换码...'), mb)
 
-    @Slot(list, str)
-    def _on_fetch_finished(self, codes, err):
+    @Slot(list, bool, str)
+    def _on_fetch_finished(self, codes, used_builtin, err):
         # 旧弹窗关闭后，迟到的结果不能覆盖新弹窗中正在编辑的内容。
         if self._fetch_job is None or self.sender() is not self._fetch_job.signals:
             return
@@ -91,20 +93,25 @@ class RedemptionCodeCard(ToolCard):
         current_server = self._server_silently()
         if current_server is not None and current_server != job.server:
             return
+        if err:
+            self._notice(NoticeEvent.FAILED.level, tr('获取最新兑换码失败'), err, mb)
+            return
         from tasks.daily.redemption import used_code_key
         used = set(cfg.get_value("already_used_codes") or [])
         codes = [code for code in codes if used_code_key(code, job.server) not in used]
-        if err:
-            self._info_warning(tr('获取最新兑换码失败'), err, mb)
-        elif not codes:
-            self._info_warning(tr('未获取到兑换码'), '', mb)
+        if not codes:
+            # 只有在线查询成功时，空列表才表示正常查完但没有可用码。
+            if used_builtin:
+                self._notice(NoticeEvent.FAILED.level, tr('获取最新兑换码失败'), tr('内置列表中也没有可用的兑换码'), mb)
+            else:
+                self._notice(NoticeLevel.INFO, tr('未获取到兑换码'), '', mb)
+            return
+        mb.textEdit.setText('\n'.join(codes))
+        summary = tn('已获取 {count} 个兑换码', len(codes))
+        if used_builtin:
+            self._notice(NoticeEvent.DEGRADED.level, tr('在线获取失败，已使用内置兑换码列表'), summary, mb)
         else:
-            mb.textEdit.setText('\n'.join(codes))
-            self._info_success(
-                tr('获取成功'),
-                tn('已获取 {count} 个兑换码', len(codes)),
-                mb
-            )
+            self._notice(NoticeEvent.COMPLETED.level, tr('获取成功'), summary, mb)
 
     # ===================== 已使用兑换码 =====================
 
@@ -112,7 +119,7 @@ class RedemptionCodeCard(ToolCard):
         from tasks.daily.redemption import used_codes_for_server
         used = used_codes_for_server(cfg.get_value('already_used_codes') or [], self._server_silently())
         if not used:
-            self._info_warning(tr('暂无已使用兑换码'), '', self.message_box)
+            self._notice(NoticeLevel.INFO, tr('暂无已使用兑换码'), '', self.message_box)
             return
 
         mb = MessageBoxEditCode(
@@ -143,7 +150,7 @@ class RedemptionCodeCard(ToolCard):
             from tasks.daily.redemption import clear_used_codes_for_server
             remaining = clear_used_codes_for_server(cfg.get_value('already_used_codes') or [], self._server_silently())
             cfg.set_value('already_used_codes', remaining)
-            self._info_success('', tr('已清空已使用兑换码'), self.message_box)
+            self._notice(NoticeEvent.COMPLETED.level, '', tr('已清空已使用兑换码'), self.message_box)
         confirm.deleteLater()
 
     # ===================== 保存兑换码 =====================
@@ -164,7 +171,7 @@ class RedemptionCodeCard(ToolCard):
         if code:
             start_task("redemption")
         else:
-            self._info_warning(tr('兑换码为空'), '', self.page)
+            self._notice(NoticeLevel.WARNING, tr('兑换码为空'), '', self.page)
 
     # ===================== 工具方法 =====================
 
@@ -189,39 +196,16 @@ class RedemptionCodeCard(ToolCard):
                 from utils.registry.star_rail_setting import get_server_by_registry
                 server = get_server_by_registry()
                 if not server and warn:
-                    self._info_warning(
-                        tr('无法判断服务器类型'),
-                        tr('无法获取最新兑换码'),
-                        self.message_box
-                    )
+                    self._notice(NoticeEvent.FAILED.level, tr('无法判断服务器类型'),
+                                 tr('无法获取最新兑换码'), self.message_box)
             else:
                 server = 'cn'  # 云游戏默认国服
             return server
         except Exception as e:
             if warn:
-                self._info_warning(tr('获取服务器信息失败'), str(e), self.message_box)
+                self._notice(NoticeEvent.FAILED.level, tr('获取服务器信息失败'), str(e), self.message_box)
             return None
 
-    def _info_warning(self, title, content, parent):
-        """title / content 由调用方负责翻译（这里只负责弹 InfoBar）。"""
-        InfoBar.warning(
-            title,
-            content,
-            orient=Qt.Horizontal,
-            isClosable=True,
-            position=InfoBarPosition.TOP,
-            duration=1500,
-            parent=parent
-        )
-
-    def _info_success(self, title, content, parent):
-        """title / content 由调用方负责翻译（这里只负责弹 InfoBar）。"""
-        InfoBar.success(
-            title,
-            content,
-            orient=Qt.Horizontal,
-            isClosable=True,
-            position=InfoBarPosition.TOP,
-            duration=1500,
-            parent=parent
-        )
+    @staticmethod
+    def _notice(level, title, content, parent):
+        show_notice(level, content, title=title, position=InfoBarPosition.TOP, duration=1500, parent=parent)

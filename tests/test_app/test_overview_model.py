@@ -82,10 +82,15 @@ def test_signals_actions_and_late_created_runs(qtbot, monkeypatch, tmp_path):
     window.runHistory.retry.assert_called_once()
 
 
-def test_run_navigation(monkeypatch, tmp_path):
-    from PySide6.QtGui import QDesktopServices
+def test_run_navigation(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QWidget
+    from qfluentwidgets import InfoBarIcon
+    from app.components.notice_bar import InfoBar
     monkeypatch.setattr(runs, "runs_dir", lambda: str(tmp_path))
-    window = Mock()
+    window = QWidget()
+    qtbot.addWidget(window)
+    window.logInterface = Mock()
+    window.switchTo = Mock()
     monkeypatch.setattr("app.navigation.highlight", Mock())
     assert navigate(window, "run:current")
     window.switchTo.assert_called_once_with(window.logInterface)
@@ -94,14 +99,14 @@ def test_run_navigation(monkeypatch, tmp_path):
     for link in ("run:../test", "run:current#file", "run:fake.json"):
         assert parse_link(link) is None
     run_id = "20261123-130000-abcd"
-    warning = Mock()
-    monkeypatch.setattr("qfluentwidgets.InfoBar.warning", warning)
     window.logInterface.showRun.return_value = False
     assert not navigate(window, "run:" + run_id)
-    warning.assert_called_once()
+    bar, = window.findChildren(InfoBar)
+    assert bar.icon == InfoBarIcon.ERROR and bar.duration == 3500
     window.logInterface.showRun.return_value = True
     assert navigate(window, "run:" + run_id)
     window.logInterface.showRun.assert_called_with(run_id)
+    assert window.findChildren(InfoBar) == [bar]
 
 
 @pytest.mark.parametrize("activation", ["mouse", "keyboard"])

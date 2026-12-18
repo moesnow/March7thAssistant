@@ -478,11 +478,12 @@ def test_evernight_information_notices_match_help_card(window):
 
 
 @pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'evernight'}], indirect=True)
-def test_floating_info_bar_follows_open_window_theme(window):
-    from qfluentwidgets import InfoBarPosition, setThemeColor, themeColor
-    from app.common.design_tokens import EVERNIGHT_LAVENDER, MARCH7TH_PINK
+def test_floating_info_bar_follows_open_window_theme(window, monkeypatch):
+    from qfluentwidgets import InfoBarPosition
+    from app.common.design_tokens import DARK, EVERNIGHT_LAVENDER, LIGHT_INFO_ICON
     from app.components.notice_bar import InfoBar
 
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
     bar = InfoBar.info('提示', '可以在设置中重新打开向导', duration=-1, position=InfoBarPosition.NONE, parent=window)
 
     def samples():
@@ -495,9 +496,10 @@ def test_floating_info_bar_follows_open_window_theme(window):
     left, right, icon = samples()
     assert left.red() > right.red() and right.blue() > left.blue()
     assert icon == EVERNIGHT_LAVENDER
-    setThemeColor(MARCH7TH_PINK, save=False)
-    left, right, icon = samples()
-    assert left == right and icon == themeColor().name()
+    for mode, color in (('dark', DARK.info), ('light', LIGHT_INFO_ICON)):
+        assert window.set_ui_theme(mode)
+        left, right, icon = samples()
+        assert left == right and icon == color
     bar.close()
 
 

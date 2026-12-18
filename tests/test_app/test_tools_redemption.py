@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from threading import Event
 from unittest.mock import Mock
 
@@ -6,6 +7,7 @@ import pytest
 from qfluentwidgets import MessageBox
 from app.common.icon import UiIcon
 from app.common.mascot import Mascot
+from app.common.notice import NoticeLevel
 from app.toolbox import redemption
 from tests.test_app.mascot_assertions import assert_pose
 
@@ -31,15 +33,72 @@ def test_adb_global_client_fetches_global_codes_in_toolbox(qtbot, monkeypatch, p
     assert card._get_server() == "global"
 
 
+@pytest.mark.parametrize("fallback", [False, True])
+def test_task_code_lookup_keeps_list_and_expiration_filter(monkeypatch, fallback):
+    from tasks.daily import redemption as daily
+
+    rows = [
+        {"server": "cn", "code": "OLD", "expires_at": "2024-12-31T00:00:00Z"},
+        {"server": "cn", "code": "VALID", "expires_at": "2025-01-02T00:00:00Z"},
+        {"server": "global", "code": "OTHER"},
+    ]
+    online = Mock(side_effect=OSError()) if fallback else Mock(return_value=rows)
+    monkeypatch.setattr(daily, "load_codes_from_url", online)
+    local = Mock(return_value=rows)
+    monkeypatch.setattr(daily, "load_codes", local)
+    assert daily.valid_codes_for_server("cn", datetime(2025, 1, 1, tzinfo=timezone.utc)) == ["VALID"]
+    assert local.called == fallback
+
+
+@pytest.mark.parametrize(("online", "builtin", "level", "expected"), [
+    (["NEW"], None, NoticeLevel.SUCCESS, "NEW"),
+    ([], None, NoticeLevel.INFO, "KEEP"),
+    (["USED"], None, NoticeLevel.INFO, "KEEP"),
+    (None, ["LOCAL"], NoticeLevel.WARNING, "LOCAL"),
+    (None, [], NoticeLevel.ERROR, "KEEP"),
+    (None, ["USED"], NoticeLevel.ERROR, "KEEP"),
+    (None, None, NoticeLevel.ERROR, "KEEP"),
+])
+def test_fetch_notices_follow_source_and_result(qtbot, monkeypatch, page_config, online, builtin, level, expected):
+    from tasks.daily import redemption as daily
+
+    page_config("redemption_code: [KEEP]\nalready_used_codes: [USED]\n")
+    card = redemption.RedemptionCodeCard(UiIcon.TICKET)
+    qtbot.addWidget(card)
+    monkeypatch.setattr(card, "_get_server", lambda: "cn")
+    notice = Mock()
+    monkeypatch.setattr(redemption, "show_notice", notice)
+
+    def codes(values):
+        if values is None:
+            raise OSError()
+        return [{"server": "cn", "code": value} for value in values]
+
+    monkeypatch.setattr(daily, "load_codes_from_url", lambda _: codes(online))
+    local = Mock(side_effect=lambda _: codes(builtin))
+    monkeypatch.setattr(daily, "load_codes", local)
+
+    def edit(box):
+        box.fetchButton.click()
+        assert notice.call_args.args[0] == NoticeLevel.INFO
+        qtbot.waitUntil(box.fetchButton.isEnabled)
+        assert [call.args[0] for call in notice.call_args_list] == [NoticeLevel.INFO, level]
+        assert box.getText() == expected
+        return False
+
+    monkeypatch.setattr(redemption.MessageBoxEditCode, "exec", edit)
+    card.button.click()
+    assert local.called == (online is None)
+
+
 def test_fetch_edit_used_codes_and_execute(qtbot, monkeypatch, page_config):
     config = page_config("redemption_code: [OLD]\nalready_used_codes: [USED]\n")
     card = redemption.RedemptionCodeCard(UiIcon.TICKET)
     qtbot.addWidget(card)
     monkeypatch.setattr(card, "_get_server", lambda: "cn")
-    monkeypatch.setattr(card, "_info_success", Mock())
-    monkeypatch.setattr(card, "_info_warning", Mock())
-    fetch = Mock(return_value=["USED", "NEW"])
-    monkeypatch.setattr("tasks.daily.redemption.valid_codes_for_server", fetch)
+    monkeypatch.setattr(redemption, "show_notice", Mock())
+    fetch = Mock(return_value=(["USED", "NEW"], False))
+    monkeypatch.setattr("tasks.daily.redemption.query_valid_codes", fetch)
     start = Mock()
     monkeypatch.setattr(redemption, "start_task", start)
     confirmed = []
@@ -75,13 +134,12 @@ def test_reopened_editor_ignores_previous_fetch(qtbot, monkeypatch, page_config)
     card = redemption.RedemptionCodeCard(UiIcon.TICKET)
     qtbot.addWidget(card)
     monkeypatch.setattr(card, "_get_server", lambda: "cn")
-    monkeypatch.setattr(card, "_info_success", Mock())
-    monkeypatch.setattr(card, "_info_warning", Mock())
+    monkeypatch.setattr(redemption, "show_notice", Mock())
     release = Event()
     def fetch(server):
         assert release.wait(4)
-        return ["stale"]
-    monkeypatch.setattr("tasks.daily.redemption.valid_codes_for_server", fetch)
+        return ["stale"], False
+    monkeypatch.setattr("tasks.daily.redemption.query_valid_codes", fetch)
     pending = []
     def edit(box):
         if not pending:
@@ -112,10 +170,9 @@ def test_global_toolbox_scopes_fetch_view_and_clear_to_global_server(qtbot, monk
     )
     card = redemption.RedemptionCodeCard(UiIcon.TICKET)
     qtbot.addWidget(card)
-    monkeypatch.setattr(card, "_info_success", Mock())
-    monkeypatch.setattr(card, "_info_warning", Mock())
-    fetch = Mock(return_value=["SHARED", "STARRAILGIFT", "GLOBALNEW"])
-    monkeypatch.setattr("tasks.daily.redemption.valid_codes_for_server", fetch)
+    monkeypatch.setattr(redemption, "show_notice", Mock())
+    fetch = Mock(return_value=(["SHARED", "STARRAILGIFT", "GLOBALNEW"], False))
+    monkeypatch.setattr("tasks.daily.redemption.query_valid_codes", fetch)
     monkeypatch.setattr(MessageBox, "exec", lambda self: True)
 
     seen_used = []
@@ -142,16 +199,15 @@ def test_fetch_discards_result_when_server_changes_in_flight(qtbot, monkeypatch,
     config = page_config("control_backend: adb\nadb_game_client: global\nredemption_code: [KEEP]\n")
     card = redemption.RedemptionCodeCard(UiIcon.TICKET)
     qtbot.addWidget(card)
-    monkeypatch.setattr(card, "_info_success", Mock())
-    monkeypatch.setattr(card, "_info_warning", Mock())
+    monkeypatch.setattr(redemption, "show_notice", Mock())
     release = Event()
 
     def fetch(server):
         assert server == "global"
         assert release.wait(4)
-        return ["STARRAILGIFT"]
+        return ["STARRAILGIFT"], False
 
-    monkeypatch.setattr("tasks.daily.redemption.valid_codes_for_server", fetch)
+    monkeypatch.setattr("tasks.daily.redemption.query_valid_codes", fetch)
 
     def edit(box):
         box.fetchButton.click()
