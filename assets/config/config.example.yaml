@@ -83,6 +83,7 @@ cloud_game_fullscreen_enable: True # 云崩铁是否全屏运行（Apple Silicon
 cloud_game_use_paid_time: False # 是否使用付费时长（浏览器和 ADB 云 App 共用）
 cloud_game_max_queue_time: 60 # 最大排队等待时间（分钟，浏览器和 ADB 云 App 共用）
 cloud_game_use_mobile_data: False # 云·星穹铁道 App 提示正在用移动数据时是否继续，关闭时中断任务（仅 ADB 云 App 和安卓版）
+cloud_game_compatible_mode: True # 网页云游戏是否启用兼容模式（强制 H264 解码，规避部分设备 HEVC 渲染失败，仅安卓网页版）
 cloud_game_login_timeout: 20 # 等待登录的超时时间（分钟），超时后终止运行
 # cloud_game_video_quality: '0' # 云崩铁画质 '0'(超高清)，'1'（高清）, '2'（标清）, '3'（低清）
 # cloud_game_smooth_first_enable: False # 是否流畅优先

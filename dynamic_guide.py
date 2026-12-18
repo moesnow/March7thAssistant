@@ -20,9 +20,18 @@ def _asset_root() -> Path:
 ROOT = _asset_root()
 CH_DIR = ROOT / "assets" / "images" / "share" / "character"
 NAMES = json.loads((ROOT / "assets" / "config" / "character_names.json").read_text(encoding="utf-8"))
+_IS_ANDROID = sys.platform == "android" or hasattr(sys, "getandroidapilevel")
 from utils.paths import error_screenshots_dir
 OUT_DIR = Path(error_screenshots_dir())  # 读攻略失败的诊断截图与本次读到的攻略，落在项目标准日志目录
-OUT_DIR.mkdir(parents=True, exist_ok=True)
+if not _IS_ANDROID:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _save_debug_image(image, filename):
+    if _IS_ANDROID:
+        return
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    image.save(OUT_DIR / filename)
 
 # 面板导航坐标（截图1920x1080）
 GUIDE_ICON = (1585, 35, 1635, 95)       # 对局右上角四个图标最左的书本（实测 x1590-1635,y35-95）
@@ -95,7 +104,7 @@ def _read_detail(auto, logger):
             break
     if not any("热门攻略" in t or "推荐攻略" in t for t, _ in texts):
         logger.warning(f"动态攻略：未识别到攻略列表，跳过。当前文字={[t for t, _ in texts][:12]}")
-        auto.screenshot.save(OUT_DIR / "reread_fail.png")
+        _save_debug_image(auto.screenshot, "reread_fail.png")
         _back_to_battle(auto)
         return None, None
     # 对局内面板第二层有「推荐攻略|热门攻略|收藏」，推荐攻略才是按当前阵容动态推荐的列表。
@@ -136,7 +145,7 @@ def _read_detail(auto, logger):
         if any("攻略详情" in t or "运营思路" in t or "阵容详情" in t for t, _ in detail_texts):
             return detail_texts, auto.screenshot.copy()
     logger.warning("动态攻略：详情页未加载完成，跳过")
-    auto.screenshot.save(OUT_DIR / "reread_detail_fail.png")
+    _save_debug_image(auto.screenshot, "reread_detail_fail.png")
     _back_to_battle(auto)
     return None, None
 
@@ -263,7 +272,7 @@ def read_and_build_lineup(auto, logger, save=True):
         if len(front) < 2 or len(front) + len(back) < 4:
             tops = {k: (v[0]["cn"], v[0]["score"]) for k, v in details.items()}
             logger.warning(f"动态攻略：头像配对不完整 front={front} back={back} top1={tops} 图尺寸={image.size}")
-            image.save(OUT_DIR / "reread_match_fail.png")
+            _save_debug_image(image, "reread_match_fail.png")
             _back_to_battle(auto)
             return None, None
         op = _parse_operation(operation)
@@ -296,7 +305,8 @@ def read_and_build_lineup(auto, logger, save=True):
         top3 = {k: [(x["cn"], x["score"]) for x in v[:3]] for k, v in details.items()}
         logger.debug(f"动态攻略详情 title={title!r} bonds={bonds} operation={operation!r} "
                      f"front={front} back={back} core={core} top3={top3}")
-        if save:
+        if save and not _IS_ANDROID:
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
             (OUT_DIR / "auto_guide.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
         logger.info(f"动态攻略（每局自动读取）：{title} 核心={cores} 前台={tuple(front)} 后台={tuple(back)}")
     except Exception as e:

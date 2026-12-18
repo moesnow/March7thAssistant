@@ -1,19 +1,12 @@
 from module.logger import log
 from module.config import cfg
 from module.config.platform import get_control_backend
-from module.game import cloud_game
 from utils.date import Date
 from module.overview import plan
 from tasks.base.task_steps import optional_reward, run_steps
 from tasks.daily.photo import Photo
-from tasks.weekly.currency_wars import CurrencyWars
-from tasks.weekly.divergent_universe import DivergentUniverse
-from tasks.daily.fight import Fight
-from tasks.weekly.universe import Universe
 import tasks.reward as reward
-import tasks.activity as activity
 from tasks.daily.synthesis import Synthesis
-import tasks.challenge as challenge
 from tasks.power.power import Power
 from tasks.power.policy import SupportDemand
 from tasks.daily.training import SUPPORT_TASK, MATERIAL_TASK, can_complete, needs_action
@@ -21,11 +14,40 @@ from tasks.reward.quest import Quest
 from tasks.weekly.echoofwar import Echoofwar
 from tasks.daily.buildtarget import BuildTarget
 from tasks.daily.redemption import Redemption
-from tasks.daily.ember_exchange import EmberExchange
+
+def __getattr__(name):
+    # 非安卓第一版任务与桌面云游戏模块按需加载，避免安卓精简包在导入日常模块时拉起未打包依赖。
+    # 显式使用 import 语句以保证 PyInstaller 静态收集全部桌面模块。
+    if name == "cloud_game":
+        from module.game import cloud_game as value
+    elif name == "CurrencyWars":
+        from tasks.weekly.currency_wars import CurrencyWars as value
+    elif name == "DivergentUniverse":
+        from tasks.weekly.divergent_universe import DivergentUniverse as value
+    elif name == "Fight":
+        from tasks.daily.fight import Fight as value
+    elif name == "Universe":
+        from tasks.weekly.universe import Universe as value
+    elif name == "activity":
+        import tasks.activity as value
+    elif name == "challenge":
+        import tasks.challenge as value
+    elif name == "EmberExchange":
+        from tasks.daily.ember_exchange import EmberExchange as value
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value
+
+
+def _lazy(name):
+    if name in globals():
+        return globals()[name]
+    return __getattr__(name)
 
 
 def _run_desktop_extra(name, action):
-    if not plan.desktop_extra_supported(lambda: get_control_backend(cfg), cloud_game.is_headless):
+    if not plan.desktop_extra_supported(lambda: get_control_backend(cfg), lambda: _lazy("cloud_game").is_headless()):
         log.info(f"当前环境不支持{name}，本轮跳过")
         return
     return action()
@@ -53,7 +75,7 @@ class Daily:
             "relic_cleanup": Power.run_weekly_relic_cleanup,
             "build_target": BuildTarget.init_build_targets,
             "support": lookup,
-            "activity": lambda: activity.start(support=demand),
+            "activity": lambda: _lazy("activity").start(support=demand),
             "echo": lambda: Echoofwar.start(support=demand),
             "power": lambda: Power.run(skip_weekly_cleanup=True, support=demand),
         }
@@ -77,7 +99,7 @@ class Daily:
         ))
 
     @staticmethod
-    def _run_scheduled_divergent_universe(divergent: DivergentUniverse):
+    def _run_scheduled_divergent_universe(divergent: "DivergentUniverse"):
         target_count = int(cfg.universe_count)
         cycle = "weekly" if cfg.universe_frequency == "weekly" else "daily"
         cycle_label = "本周" if cycle == "weekly" else "今日"
@@ -87,7 +109,8 @@ class Daily:
             cfg.save_timestamp("universe_timestamp")
             return
 
-        completed_count = DivergentUniverse.get_recorded_run_count(cycle)
+        divergent_cls = _lazy("DivergentUniverse")
+        completed_count = divergent_cls.get_recorded_run_count(cycle)
         remaining_runs = plan.remaining_runs(target_count, completed_count)
         if not remaining_runs:
             log.info(f"差分宇宙固定次数（{cycle_label}）已完成 {completed_count}/{target_count}，跳过执行")
@@ -101,7 +124,7 @@ class Daily:
                 log.warning(f"差分宇宙本轮未完成，不计入固定次数，下次将从 {cycle_label} {completed_count}/{target_count} 继续")
                 return False
 
-            completed_count = DivergentUniverse.get_recorded_run_count(cycle)
+            completed_count = divergent_cls.get_recorded_run_count(cycle)
             log.info(f"差分宇宙固定次数（{cycle_label}）已完成 {completed_count}/{target_count}")
 
         cfg.save_timestamp("universe_timestamp")
@@ -112,15 +135,15 @@ class Daily:
         actions = {
             "prepare": Daily.prepare_daily if only is None else lambda: Daily.prepare_daily(only=only),
             "resin": Synthesis.self_molding_resin,
-            "ember": EmberExchange.start,
+            "ember": lambda: _lazy("EmberExchange").start(),
             "weekly_currencywars": Daily._run_currency_wars,
             "weekly_divergent": Daily._run_weekly_divergent,
-            "fight": lambda: _run_desktop_extra("锄大地", Fight.start),
-            "divergent_count": lambda: Daily._run_scheduled_divergent_universe(DivergentUniverse()),
-            "universe": lambda: _run_desktop_extra("模拟宇宙", Universe.start),
-            "forgottenhall": lambda: challenge.start("memoryofchaos"),
-            "purefiction": lambda: challenge.start("purefiction"),
-            "apocalyptic": lambda: challenge.start("apocalyptic"),
+            "fight": lambda: _run_desktop_extra("锄大地", _lazy("Fight").start),
+            "divergent_count": lambda: Daily._run_scheduled_divergent_universe(_lazy("DivergentUniverse")()),
+            "universe": lambda: _run_desktop_extra("模拟宇宙", _lazy("Universe").start),
+            "forgottenhall": lambda: _lazy("challenge").start("memoryofchaos"),
+            "purefiction": lambda: _lazy("challenge").start("purefiction"),
+            "apocalyptic": lambda: _lazy("challenge").start("apocalyptic"),
             "lc3": Synthesis.lc3star_superimpose,
             "reward": reward.start,
             "daily": lambda: Daily.run(full_run=True),
@@ -146,11 +169,11 @@ class Daily:
 
     @staticmethod
     def _run_currency_wars():
-        return CurrencyWars().start(weekly=True)
+        return _lazy("CurrencyWars")().start(weekly=True)
 
     @staticmethod
     def _run_weekly_divergent():
-        divergent = DivergentUniverse()
+        divergent = _lazy("DivergentUniverse")()
         for _ in range(3):
             if divergent.check_divergent_universe_score():
                 return True
@@ -162,18 +185,21 @@ class Daily:
         return False
 
     @staticmethod
-    def run(*, full_run=False):
+    def run(*, full_run=False, on_summary=None):
         actions = []
         if cfg.daily_memory_one_enable:
+            ch = _lazy("challenge")
             actions.extend((
-                ("累计消灭20个敌人", lambda: challenge.start_memory_one(2)),
-                ("完成1次「忘却之庭」", challenge.start_memory_one),
-                ("单场战斗中，触发3种不同属性的弱点击破", challenge.start_memory_one),
-                ("累计触发弱点击破效果5次", challenge.start_memory_one),
-                ("利用弱点进入战斗并获胜3次", lambda: challenge.start_memory_one(3)),
-                ("施放终结技造成制胜一击1次", challenge.start_memory_one),
+                ("累计消灭20个敌人", lambda: ch.start_memory_one(2)),
+                ("完成1次「忘却之庭」", ch.start_memory_one),
+                ("单场战斗中，触发3种不同属性的弱点击破", ch.start_memory_one),
+                ("累计触发弱点击破效果5次", ch.start_memory_one),
+                ("利用弱点进入战斗并获胜3次", lambda: ch.start_memory_one(3)),
+                ("施放终结技造成制胜一击1次", ch.start_memory_one),
             ))
         if cfg.daily_material_enable:
             actions.append((MATERIAL_TASK, Synthesis.material))
         actions.append(("拍照1次", Photo.photograph))
-        return Quest.settle(complete=can_complete(cfg, full_run=full_run), actions=actions)
+        if on_summary is None:
+            return Quest.settle(complete=can_complete(cfg, full_run=full_run), actions=actions)
+        return Quest.settle(complete=can_complete(cfg, full_run=full_run), actions=actions, on_summary=on_summary)

@@ -8,7 +8,11 @@ from module.game.adb_transport import AdbError
 from module.game.base import GameControllerBase
 from module.localization import tr
 
-if sys.platform != "android":
+if sys.platform == "android":
+    from module.game.android_cloud import AndroidWebCloudController
+
+    cloud_game = AndroidWebCloudController(cfg=cfg, logger=log)
+else:
     from module.game.cloud import CloudGameController
     from module.game.local import LocalGameController
     from module.game.playcover import PlayCoverGameController
@@ -49,6 +53,6 @@ _CONTROLLER_FACTORIES = {
 def get_game_controller(backend: ControlBackend | None = None) -> GameControllerBase:
     if backend is None:
         backend = get_control_backend(cfg)
-    if sys.platform == "android" and backend != "adb":
+    if sys.platform == "android" and backend not in ("adb", "cloud"):
         raise ValueError(backend)
     return _CONTROLLER_FACTORIES[backend]()

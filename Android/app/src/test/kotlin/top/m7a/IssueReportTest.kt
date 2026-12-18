@@ -440,4 +440,71 @@ class IssueReportTest {
             decodeReportHistory("""[{"code":"A","record":"r","task":"GONE"},{"code":1},42]"""),
         )
     }
+
+    @Test
+    fun webViewCloudReportCarriesWebViewFieldsAndAllows1080pFrames() {
+        val frames = folder.newFolder("wv-frames")
+        png(File(frames, "error-1.png"), 1920, 1080)
+        png(File(frames, "error-2.png"), 1280, 720)
+        png(File(frames, "error-3.png"), 640, 360)
+        File(frames, "frames.json").writeText(
+            """[{"file":"error-1.png","message":"大厅报错","ocr":true},""" +
+                """{"file":"error-2.png","message":"720p","ocr":true},""" +
+                """{"file":"error-3.png","message":"非法尺寸","ocr":false}]"""
+        )
+        val wv = WebViewDiagnostics(
+            provider = "com.android.webview",
+            version = "101.0.4951.61",
+            minVersion = 82,
+            bridgeVersion = "2026.12.1",
+            checkResult = "ready",
+            firstConnectResult = "ok",
+            lastLaunchResult = "webview_no_frame",
+            lastLaunchErrorCode = "webview_no_frame",
+        )
+        val record = RunRecord(
+            id = "wv-report-1",
+            task = TaskId.DAILY,
+            privilege = Privilege.SHIZUKU,
+            client = GameClient.CLOUD,
+            startedAt = 1_000,
+            version = "v2026.12.12",
+            environment = "v2026.12.12 · M2007J17C · Android 12（API 32）· 网页云游戏 · WebView com.android.webview 101.0.4951.61 · bridge 2026.12.1",
+            finishedAt = 2_000,
+            result = "webview_no_frame",
+            failure = "云游戏串流未出画面",
+            runMode = RunMode.WEBVIEW_CLOUD,
+            webViewProvider = wv.provider,
+            webViewVersion = wv.version,
+            bridgeVersion = wv.bridgeVersion,
+            webViewCheckResult = wv.checkResult,
+            webViewFirstConnectResult = wv.firstConnectResult,
+            webViewLastLaunchResult = wv.lastLaunchResult,
+            webViewLastLaunchErrorCode = wv.lastLaunchErrorCode,
+        )
+        val src = sources(record, "[12:00:00 INFO APP -] 网页云游戏诊断\n", readFeedbackFrames(frames))
+        // ADB 模式仍拒绝 1920×1080 截图，只放行 1280×720。
+        val adbPkg = writeReportPackage(folder.newFolder(), "adb-check", input(src, code = "frame_timeout"))
+        assertEquals(listOf("meta", "log", "frame-2"), adbPkg.files.keys.toList())
+
+        // 网页云游戏模式同时放行 1920×1080 与 1280×720 截图，并携带全部 T6 诊断字段。
+        val wvInput = ReportInput(
+            src, true, "大厅测试上报", "webview_no_frame", Privilege.SHIZUKU, GameClient.CLOUD, "v2026.12.12",
+            runMode = RunMode.WEBVIEW_CLOUD,
+            webView = wv,
+        )
+        val pkg = writeReportPackage(folder.newFolder(), "wv-report-1", wvInput)
+        assertEquals(listOf("meta", "log", "frame-1", "frame-2"), pkg.files.keys.toList())
+        val app = Json.decode(pkg.application.decodeToString()) as Map<*, *>
+        assertEquals("none", app["privilege"])
+        assertEquals("webview_cloud", app["run_mode"])
+        assertEquals("cloud", app["game_client"])
+        assertEquals("com.android.webview", app["webview_provider"])
+        assertEquals("101.0.4951.61", app["webview_version"])
+        assertEquals("2026.12.1", app["bridge_version"])
+        assertEquals("ready", app["webview_check_result"])
+        assertEquals("ok", app["webview_first_connect_result"])
+        assertEquals("webview_no_frame", app["webview_last_launch_result"])
+        assertEquals("webview_no_frame", app["webview_last_launch_error_code"])
+    }
 }
