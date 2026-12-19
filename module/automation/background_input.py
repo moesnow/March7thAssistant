@@ -14,6 +14,10 @@ from .windows_input import (WINDOW_EMPTY, WINDOW_EXITED, WINDOW_HIDDEN, WINDOW_M
 from utils.pause import pause_ctl
 
 
+class BackgroundInputDeadlineExceeded(InputInterrupted):
+    """后台输入等待超过调用方设置的输入时限。"""
+
+
 class _PauseRequested(Exception):
     pass
 
@@ -227,7 +231,7 @@ class BackgroundInput(InputBase):
     def _check(self):
         self._pause.check_stop()
         if input_deadline_reached(time.monotonic()):
-            raise InputInterrupted('后台输入等待已达到任务总时限')
+            raise BackgroundInputDeadlineExceeded('后台输入等待已达到任务总时限')
         if self._closed:
             raise InputInterrupted('后台输入已取消')
         if self._pause.is_paused():
@@ -400,7 +404,7 @@ class BackgroundInput(InputBase):
     def _check_mouse_context(self, context):
         self._pause.check_stop()
         if input_deadline_reached(time.monotonic()):
-            raise InputInterrupted('后台输入等待已达到任务总时限')
+            raise BackgroundInputDeadlineExceeded('后台输入等待已达到任务总时限')
         if self._closed:
             raise InputInterrupted('后台输入已取消')
         if self._pause.is_paused():
@@ -649,7 +653,7 @@ class BackgroundInput(InputBase):
         self._pause.check_stop()
         now = time.monotonic()
         if input_deadline_reached(now):
-            raise InputInterrupted('后台输入等待已达到任务总时限')
+            raise BackgroundInputDeadlineExceeded('后台输入等待已达到任务总时限')
         return now
 
     def _down(self):
