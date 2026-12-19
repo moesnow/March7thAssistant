@@ -9,6 +9,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.m7a.ui.NoticeLevel
+import top.m7a.ui.RedemptionFetchResult
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -154,6 +156,29 @@ class RedemptionCodesTest {
         assertEquals(listOf("BUNDLED"), result.codes)
         assertTrue(result.bundled)
         assertTrue(blocked.all { it.disconnected.get() })
+    }
+
+    @Test(timeout = 5000)
+    fun fetchNoticeDependsOnWhatWasAddedThisTime() = runBlocking {
+        val before = TaskConfig(redemptionCodes = listOf("OLD"), usedCodes = listOf("USED"))
+        suspend fun fetch(online: Boolean, code: String): NoticeLevel {
+            val json = """[{"server":"cn","code":"$code"}]"""
+            val latest = RedemptionCodeList.latest(
+                bundled = { json },
+                openConnection = { if (online) Response(json) else throw IOException("offline") },
+            )
+            val merged = before.withFetchedCodes(latest.codes)
+            val added = merged.redemptionCodes.count { it !in before.redemptionCodes }
+            return RedemptionFetchResult(added, latest.bundled).level
+        }
+
+        assertEquals(NoticeLevel.SUCCESS, fetch(true, "NEW"))
+        assertEquals(NoticeLevel.WARNING, fetch(false, "NEW"))
+        for (code in listOf("", "USED", "OLD")) {
+            assertEquals(NoticeLevel.INFO, fetch(true, code))
+            assertEquals(NoticeLevel.ERROR, fetch(false, code))
+        }
+        assertEquals(NoticeLevel.ERROR, RedemptionFetchResult(0, failed = true).level)
     }
 
     @Test(timeout = 5000)

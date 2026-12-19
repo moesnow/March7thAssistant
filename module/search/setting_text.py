@@ -79,7 +79,7 @@ DESCRIPTIONS = {
     'close_window_action': '选择关闭窗口时的默认行为，也可以在关闭时由对话框询问',
     'cloud_game_fullscreen_enable': '云崩铁是否全屏运行',
     'cloud_game_login_timeout': '等待用户完成登录的最长时间，超时后将终止运行',
-    'cloud_game_max_queue_time': '最大排队等待时间（分钟）',
+    'cloud_game_max_queue_time': '排队超过该时间将停止本轮；调至“无限制”时不主动停止',
     'cloud_game_use_mobile_data': '设备没连 Wi-Fi 时，云·星穹铁道会提示正在用流量。关闭时小助手会停止本次任务，打开后继续用流量玩',
     'cloud_game_use_paid_time': '打开后可在使用云游戏时使用付费时长免除排队',
     'currencywars_bonus_enable': '在领取积分奖励后自动执行位面饰品快速提取消耗深度沉浸器',

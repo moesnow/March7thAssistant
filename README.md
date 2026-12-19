@@ -36,7 +36,7 @@
 - **日常**：清体力、每日实训、领取奖励、委托、锄大地
 - **周常**：历战余响、模拟宇宙、差分宇宙、货币战争、混沌回忆、虚构叙事、末日幻影
 - **云·星穹铁道**：支持后台运行、无窗口运行和 [Docker](https://m7a.top/docs/#/assets/docs/Docker) 运行
-- **安卓版**：直接安装在手机上，游戏在后台虚拟屏中运行，支持日常、每日实训和清体力，详见 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android)
+- **安卓版**：直接安装在手机上，支持**免授权「网页版」**（App 内打开官服云·星穹铁道网页版，不用 Shizuku / Root）与**后台虚拟屏**两种方式，支持日常、每日实训和清体力，详见 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android)
 - **macOS 版**：Apple 芯片的 Mac 直接安装，可以用云·星穹铁道（系统内置 WebKit，不用另装浏览器）、PlayCover 或 ADB 连接的安卓设备运行，支持应用内自动更新，详见 [使用教程](https://m7a.top/docs/#/assets/docs/Tutorial?id=macos)
 - **多账号轮流**：Windows 本地客户端可以添加多个账号，按顺序轮流完成任务；国服官服直接在游戏登录框里换号，定时计划和 `m7a.exe --account` 也能按账号运行，详见 [功能与设置详解](https://m7a.top/docs/#/assets/docs/Reference?id=账号与多账号轮流)
 - **抽卡记录导出**：支持 [UIGF](https://uigf.org/zh/standards/uigf.html)/[SRGF](https://uigf.org/zh/standards/srgf.html) 标准
@@ -64,7 +64,7 @@ Windows 用户请前往 [Releases](https://github.com/moesnow/March7thAssistant/
 
 macOS（Apple Silicon，M 系列芯片，macOS 15 及以上）请在同一页面下载 `March7thAssistant_full_macos_arm64.dmg`，打开后将「三月七小助手」（磁盘文件名 `March7th Assistant.app`）拖入「应用程序（Applications）」即可使用。本项目未经过苹果公证，首次打开如遇到「已损坏，无法打开」或「无法验证开发者」等安全提示，请参考 [使用教程](https://m7a.top/docs/#/assets/docs/Tutorial?id=macos) 或 [FAQ](https://m7a.top/docs/#/assets/docs/FAQ) 清除单应用隔离标记或放行
 
-安卓手机请在同一页面下载 `March7thAssistant_full_android.apk` 安装，打开后按 App 内的权限引导完成 Shizuku 或 Root 授权，详见 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android)
+安卓手机请在同一页面下载 `March7thAssistant_full_android.apk` 安装，打开后可直接选免授权的「网页版」登录官服云·星穹铁道，或按 App 内权限引导完成 Shizuku / Root 授权使用后台虚拟屏，详见 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android)
 
 ## 使用 AI 助手操作
 

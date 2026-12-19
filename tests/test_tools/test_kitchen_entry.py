@@ -149,7 +149,7 @@ class EntryTests(unittest.TestCase):
         generic = entry.EntryView('other')
         story = flow.KitchenPage('剧情对话', 'story')
         with self.assertRaisesRegex(RuntimeError, '未能确认属于欢闹厨房'):
-            self.record([generic] * 10, [story] * 10)
+            self.record([generic] * 12, [story] * 12)
         for options in ({'kitchen_prologue': True}, {'resume_story': True}):
             with self.subTest(options=options):
                 self.assertEqual(self.record([generic], [story], **options), story)
@@ -188,7 +188,7 @@ class EntryTests(unittest.TestCase):
                 entry.enter_kitchen(Path('sample-entry'), wait_for_game=3, log=Mock())
 
     def test_pause_inside_an_action_does_not_count_toward_the_entry_time_limit(self):
-        # 停在「立即解锁」点击里 500 秒（远超 110 秒入口时限），恢复后仍要接着识别，不能直接报超时。
+        # 停在「立即解锁」点击里 500 秒（远超入口总时限），恢复后仍要接着识别，不能直接报超时。
         clock = [0.0]
         snapshots = [(5, (i, None, None)) for i in range(3)]
 
@@ -244,13 +244,14 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(clicks, [(.865, .912), (.612, .688)])
 
     def test_pause_while_first_waiting_for_the_game_extends_the_entry_limit(self):
-        # 任务刚启动、首次等待游戏窗口可用时暂停 120 秒（超过 110 秒入口时限）：恢复后仍要接着识别。
+        # 任务刚启动、首次等待游戏窗口可用时暂停超过入口总时限：恢复后仍要接着识别。
         clock = [0.0]
         snapshots = [(5, (i, None, None)) for i in range(2)]
+        pause_for = entry.ENTRY_MAX_SECONDS + 30
 
         def wait_for_game(*_, **__):
-            clock[0] += 120
-            flow._paused_total += 120
+            clock[0] += pause_for
+            flow._paused_total += pause_for
             return snapshots[0]
 
         home = flow.KitchenPage('活动主页', 'open-briefing')
@@ -277,6 +278,58 @@ class EntryTests(unittest.TestCase):
                         [home])
         approach.assert_called_once()
         self.f1.assert_called_once()
+
+    def test_slow_loading_after_unlock_waits_for_scene_and_hands_off_story(self):
+        # 确认提前解锁后低速磁盘加载场景超过 1 分钟（远超原 32 秒上限），加载完仍正常交接剧情。
+        clock = [0.0]
+        snapshot = (5, (object(), None, None))
+        story = flow.KitchenPage('剧情对话', 'story')
+        unknown = flow.KitchenPage('未识别画面')
+        initial = iter([entry.EntryView('locked', (.865, .912)), entry.EntryView('confirm', (.612, .688))])
+
+        with ExitStack() as stack:
+            def use(module, name, **kw):
+                return stack.enter_context(patch.object(module, name, **kw))
+            use(Path, 'mkdir')
+            save = use(entry, '_save_sample')
+            use(entry, '_wait_for_game', return_value=snapshot)
+            use(entry, 'capture_game', return_value=snapshot)
+            use(entry, 'inspect_entry', side_effect=lambda _: next(initial, entry.EntryView('other')))
+            use(entry, '_has_kitchen_prologue', return_value=False)
+            use(entry.time, 'sleep', side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+            use(entry.time, 'monotonic', side_effect=lambda: clock[0])
+            use(flow, '_click')
+            use(flow, '_current_page', side_effect=lambda _: story if clock[0] >= 90 else unknown)
+            result = entry.enter_kitchen(Path('sample-entry'), log=Mock())
+        self.assertEqual(result, story)
+        self.assertGreaterEqual(clock[0], 90)
+        self.assertFalse(any(call.args[1].name == 'entry-unrecognized.jpg' for call in save.call_args_list))
+
+    def test_stalled_loading_after_unlock_still_times_out_at_entered_limit(self):
+        # 确认解锁后一直卡在未识别画面，达到新的入口加载上限后仍会安全报错并保存诊断图。
+        clock = [0.0]
+        snapshot = (5, (object(), None, None))
+        unknown = flow.KitchenPage('未识别画面')
+        initial = iter([entry.EntryView('locked', (.865, .912)), entry.EntryView('confirm', (.612, .688))])
+
+        with ExitStack() as stack:
+            def use(module, name, **kw):
+                return stack.enter_context(patch.object(module, name, **kw))
+            use(Path, 'mkdir')
+            save = use(entry, '_save_sample')
+            use(entry, '_wait_for_game', return_value=snapshot)
+            use(entry, 'capture_game', return_value=snapshot)
+            use(entry, 'inspect_entry', side_effect=lambda _: next(initial, entry.EntryView('other')))
+            use(entry, '_has_kitchen_prologue', return_value=False)
+            use(entry.time, 'sleep', side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+            use(entry.time, 'monotonic', side_effect=lambda: clock[0])
+            use(flow, '_click')
+            use(flow, '_current_page', return_value=unknown)
+            with self.assertRaisesRegex(RuntimeError, '活动入口未能确认下一步'):
+                entry.enter_kitchen(Path('sample-entry'), log=Mock())
+        self.assertGreaterEqual(clock[0], entry.ENTERED_UNSEEN_SECONDS)
+        self.assertLess(clock[0], entry.ENTRY_MAX_SECONDS)
+        self.assertEqual(save.call_args.args[1].name, 'entry-unrecognized.jpg')
 
 
 class EntryCommandTests(unittest.TestCase):

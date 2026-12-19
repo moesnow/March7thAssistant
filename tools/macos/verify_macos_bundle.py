@@ -110,6 +110,8 @@ def build_isolated_env(temp_home: Path) -> dict[str, str]:
         "LANG": "en_US.UTF-8",
         "LC_ALL": "en_US.UTF-8",
         "TMPDIR": str(tmp_dir),
+        # 隔离环境会剥离宿主 CI/GITHUB_ACTIONS 变量，必须显式关闭遥测避免验收污染生产统计。
+        "M7A_DISABLE_TELEMETRY": "1",
     }
     for key in ("USER", "LOGNAME", "SHELL", "DISPLAY"):
         val = os.environ.get(key)
@@ -723,6 +725,7 @@ def verify_readonly_and_ocr(
 
         # 4.2 触发一次真实 CLI 任务（notify）：验证读取只读包内 assets/screenshot/March7th.png 并写入 userdata/logs/
         _run_checked([str(m7a), "notify", "--non-interactive"], cwd="/", env=env, timeout=60.0)
+        _assert_telemetry_not_initialized(config_file)
         logs_dir = data_dir / "logs"
         log_files = list(logs_dir.rglob("*.log")) if logs_dir.is_dir() else []
         if not log_files:
@@ -881,6 +884,17 @@ def _assert_no_crash_entries(crash_log: Path) -> None:
             raise RuntimeError(f"GUI 冒烟期间检测到崩溃日志（命中 {marker!r}）：\n{text}")
 
 
+def _assert_telemetry_not_initialized(config_file: Path) -> None:
+    """确认验收运行未初始化遥测身份（防止 CI 或本机验收向生产统计上报脏数据）。"""
+    if not config_file.is_file():
+        return
+    from ruamel.yaml import YAML
+
+    data = YAML(typ="safe").load(config_file.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and (data.get("telemetry_id") or data.get("telemetry_secret")):
+        raise RuntimeError(f"验收运行意外初始化了遥测身份（{config_file}），可能已向生产遥测上报")
+
+
 def verify_gui_smoke(app_path: Path, temp_home: Path) -> None:
     """启动包内 GUI 入口，校验单实例 IPC、GUI→m7a 子进程通信与优雅退出。"""
     env = build_isolated_env(temp_home)
@@ -1002,6 +1016,7 @@ def verify_gui_smoke(app_path: Path, temp_home: Path) -> None:
     record = json.loads(new_runs[-1].read_text(encoding="utf-8"))
     if record.get("invoker") != "gui" or record.get("exit_code") != 0:
         raise RuntimeError(f"GUI 子进程运行记录异常：{record}")
+    _assert_telemetry_not_initialized(config_file)
     _assert_no_crash_entries(crash_log)
 
 

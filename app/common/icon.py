@@ -5,15 +5,15 @@ from functools import lru_cache
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QPainter
 from PySide6.QtSvg import QSvgRenderer
-from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon, Theme, themeColor
-from qfluentwidgets.common.icon import writeSvg
+from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon, Theme, isDarkTheme, themeColor
+from qfluentwidgets.common.icon import drawIcon, writeSvg
 
 from .accent import is_evernight
-from .design_tokens import EVERNIGHT_LAVENDER
+from .design_tokens import DARK, EVERNIGHT_LAVENDER, LIGHT_INFO_ICON
 
 
 class NoticeIcon(IconWidget):
-    """只给底圆上色，保留 Fluent 随明暗主题切换的中心符号。"""
+    """普通信息使用当前主题的信息色，保留 Fluent 随明暗切换的中心符号。"""
 
     def __init__(self, icon, parent=None, *, evernight=None, accent=False):
         super().__init__(parent)
@@ -23,16 +23,27 @@ class NoticeIcon(IconWidget):
         self.setFixedSize(16, 16)
 
     def paintEvent(self, event):
-        night = is_evernight() if self.evernight is None else self.evernight
-        if night and self._icon == InfoBarIcon.INFORMATION:
-            fill = EVERNIGHT_LAVENDER
-        elif self.accent and isinstance(self._icon, InfoBarIcon):
-            fill = themeColor().name()
-        else:
-            return super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        self._icon.render(painter, QRectF(self.contentsRect()), indexes=[0], fill=fill)
+        # 浮动提示替换业务图标后，仍需保留图标位的内边距。
+        rect = QRectF(self.contentsRect())
+        if self._icon == InfoBarIcon.WARNING:
+            # pages.style 通过 pages.common 引用 NoticeIcon，绘制时再导入。
+            from app.pages import style
+            style.glyph(painter, "triangle", rect, style.status_line("warning"))
+            return
+        attributes = {}
+        if self._icon == InfoBarIcon.INFORMATION:
+            night = is_evernight() if self.evernight is None else self.evernight
+            if night:
+                fill = EVERNIGHT_LAVENDER
+            elif self.accent:
+                # 更新日志的 IMPORTANT 是强调块，与普通 NOTE 共用图形。
+                fill = themeColor().name()
+            else:
+                fill = DARK.info if isDarkTheme() else LIGHT_INFO_ICON
+            attributes = dict(indexes=[0], fill=fill)
+        drawIcon(self._icon, painter, rect, **attributes)
 
 
 @lru_cache(maxsize=64)

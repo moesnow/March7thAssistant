@@ -4,11 +4,12 @@ import sys
 from module.accounts.errors import AccountError
 
 from module.automation import auto
-from module.automation.background_input import GameWindowLost, InputInterrupted
+from module.automation.input_base import GameWindowLost, InputInterrupted
 from module.config import cfg
 from module.config.platform import ProfileAssetNotFoundError, TouchProfileInputError
 from module.game.adb_cloud import raise_if_cloud_floating_ball
 from module.game.adb_transport import AdbError
+from module.game.cloud_errors import WebCloudError
 from module.logger import log
 from module.screen import screen
 from utils.runs import failure_screenshot_marker
@@ -22,8 +23,8 @@ class GameRecoveryError(RuntimeError):
     preserve_game = True
 
 
-FATAL_GAME_ERRORS = (AccountError, AdbError, GameWindowLost, InputInterrupted, ProfileAssetNotFoundError,
-                     TouchProfileInputError, GameRecoveryError)
+FATAL_GAME_ERRORS = (AccountError, AdbError, WebCloudError, GameWindowLost, InputInterrupted,
+                     ProfileAssetNotFoundError, TouchProfileInputError, GameRecoveryError)
 
 
 def save_error_screenshot(logger, **kwargs):

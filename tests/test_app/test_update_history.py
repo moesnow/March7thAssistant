@@ -58,7 +58,7 @@ def test_update_bar_paints_semantic_icon_without_changing_level(monkeypatch, upd
     draw = update_notice.glyph
 
     def record_mark(painter, kind, rect, color):
-        marks.append(kind)
+        marks.append((kind, rect.getRect()))
         draw(painter, kind, rect, color)
 
     monkeypatch.setattr(update_notice, 'glyph', record_mark)
@@ -66,7 +66,7 @@ def test_update_bar_paints_semantic_icon_without_changing_level(monkeypatch, upd
     try:
         bar.iconWidget.grab()
         assert bar.icon == icon
-        assert marks[-1] == mark
+        assert marks[-1] == (mark, (10, 10, 15, 15))
     finally:
         bar.close()
 

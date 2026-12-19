@@ -63,6 +63,10 @@ ENTRY_NAMES = {
     'start-business': '神的甜品店开始营业提示',
     'find-prince': '走向幻太子',
 }
+# 入口等待时限：机械硬盘等低速环境下，提前解锁或传送后的场景加载可能超过 1 分钟。
+ENTRY_MAX_SECONDS = 300
+ENTERED_UNSEEN_SECONDS = 120
+UNSEEN_SECONDS = 20
 
 
 @dataclass(frozen=True)
@@ -386,7 +390,9 @@ def _talk_to_prince(snapshot, log, max_seconds=90, recover=None):
     raise RuntimeError('幻太子对话超过 90 秒仍未结束，已停止操作')
 
 
-def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=110, resume_story=False, echo=None):
+def enter_kitchen(
+    directory: Path, *, wait_for_game=30, log=None, max_seconds=ENTRY_MAX_SECONDS, resume_story=False, echo=None
+):
     """从大世界、活动札记或已打开的厨房接管，返回已确认的厨房页面。
 
     不传 log 时写 entry.log；echo 接收给用户看的进度（主程序传入日志模块），不传则带秒数直接打印。
@@ -533,7 +539,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                 action = '打开活动札记'
         elif view.kind == 'talk-prince':
             sequence += 1
-            _save_sample(image, directory / f'entry-{sequence:02}.jpg')
+            _save_sample(image, directory / f'entry-{sequence:02}.jpg', progress=True)
             log('活动入口：和幻太子对话')
             try:
                 snapshot = _talk_to_prince(snapshot, log, recover=recover_game)
@@ -549,7 +555,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
             continue
         elif view.kind == 'find-prince':
             sequence += 1
-            _save_sample(image, directory / f'entry-{sequence:02}.jpg')
+            _save_sample(image, directory / f'entry-{sequence:02}.jpg', progress=True)
             try:
                 snapshot = _approach_prince(snapshot, log, directory)
             except GameUnavailable as error:
@@ -619,7 +625,7 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
                     raise RuntimeError(f'活动入口两次{action}后画面未推进，已保留截图')
                 attempts[action] += 1
                 sequence += 1
-                _save_sample(image, directory / f'entry-{sequence:02}.jpg')
+                _save_sample(image, directory / f'entry-{sequence:02}.jpg', progress=True)
                 log(f'活动入口：{action}')
                 try:
                     if action == '打开活动札记':
@@ -655,8 +661,8 @@ def enter_kitchen(directory: Path, *, wait_for_game=30, log=None, max_seconds=11
         else:
             if unseen_since is None:
                 unseen_since = now
-            # 确认解锁后可能先播放动画，等下一张可识别的剧情或活动画面再操作。
-            if now - unseen_since >= (32 if entered else 12):
+            # 确认解锁、传送或进入厨房后可能先播放动画或加载场景，低速磁盘耗时可能超过 1 分钟。
+            if now - unseen_since >= (ENTERED_UNSEEN_SECONDS if entered else UNSEEN_SECONDS):
                 _save_sample(image, directory / 'entry-unrecognized.jpg')
                 if view.kind == 'other' and page.action == 'story':
                     raise RuntimeError('当前剧情未能确认属于欢闹厨房。如已确认，可用 --resume-kitchen-story 接回剧情')

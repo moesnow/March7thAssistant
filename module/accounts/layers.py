@@ -27,7 +27,7 @@ _EXTRA = {
         "launcher_process_name autoplot_click_enable autoplot_battle_detect_enable pypi_mirror_urls locales "
         "scheduled_time scheduled_run_time autoplot_skip_enable genshin_starRail_fps_unlocker_allow "
         "overview_shortcuts loop_mode telemetry_id fight_requirements autoplot_remember_enable "
-        "browser_debug_port browser_mirror_urls hotkey_toggle_autoplot_enable genshin_starRail_fps_unlocker_path "
+        "browser_debug_port browser_mirror_urls cloud_game_compatible_mode hotkey_toggle_autoplot_enable genshin_starRail_fps_unlocker_path "
         "scheduled_run_enable autoplot_phone_detect_enable window_x adb_service_jar autoplot_enable "
         "window_height auto_update browser_dump_cookies_enable log_retention_days autoplot_hero_chronicle_enable "
         "window_width window_sidebar_width evernight_unlocked evernight_theme_button_used scheduled_on_conflict game_title_name fight_path "

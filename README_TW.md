@@ -40,7 +40,7 @@
 - **日常**：清體力、每日實訓、領取獎勵、委託、鋤大地
 - **周常**：歷戰餘響、模擬宇宙、差分宇宙、貨幣戰爭、混沌回憶、虛構敘事、末日幻影
 - **雲·星穹鐵道**：支援背景執行、無視窗執行與 [Docker](https://m7a.top/docs/#/assets/docs/Docker) 執行
-- **安卓版**：直接安裝在手機上，遊戲在背景虛擬螢幕中執行，支援日常、每日實訓與清體力（支援官服、B 服、國際服與雲·星穹鐵道），詳見 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android_zh_TW)
+- **安卓版**：直接安裝在手機上，支援**免授權「網頁版」**（App 內開啟官服雲·星穹鐵道網頁版，不用 Shizuku / Root）與**背景虛擬螢幕**兩種方式，支援日常、每日實訓與清體力，詳見 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android_zh_TW)
 - **macOS 版**：Apple 晶片的 Mac 直接安裝，可以使用雲·星穹鐵道（系統內建 WebKit，不用另裝瀏覽器）、PlayCover 或透過 ADB 連線的安卓裝置執行，支援應用程式內自動更新，詳見 [使用教程](https://m7a.top/docs/#/assets/docs/Tutorial_zh_TW?id=macos)
 - **多帳號輪流**：Windows 本地客戶端可以新增多個帳號，依序輪流完成任務；國服官服直接在遊戲登入框裡換號，定時計劃和 `m7a.exe --account` 也能依帳號執行，詳見 [功能與設定詳解](https://m7a.top/docs/#/assets/docs/Reference_zh_TW?id=賬號與多賬號輪流)
 - **抽卡記錄導出**：支援 [UIGF](https://uigf.org/zh/standards/uigf.html) / [SRGF](https://uigf.org/zh/standards/srgf.html) 標準
@@ -68,7 +68,7 @@ Windows 使用者請前往 [Releases](https://github.com/moesnow/March7thAssista
 
 macOS（Apple Silicon，M 系列晶片，macOS 15 及以上）請在同一頁面下載 `March7thAssistant_full_macos_arm64.dmg`，打開後將「三月七小助手」（磁碟檔名 `March7th Assistant.app`）拖入「應用程式（Applications）」即可使用。本專案未經過蘋果公證，首次開啟如遇到「已損壞，無法打開」或「無法驗證開發者」等安全提示，請參考 [使用教程](https://m7a.top/docs/#/assets/docs/Tutorial_zh_TW?id=macos) 或 [FAQ](https://m7a.top/docs/#/assets/docs/FAQ_zh_TW) 清除單一應用程式隔離標記或放行。
 
-安卓手機請在同一頁面下載 `March7thAssistant_full_android.apk` 安裝，打開後依照 App 內的權限引導完成 Shizuku 或 Root 授權，詳見 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android_zh_TW)。
+安卓手機請在同一頁面下載 `March7thAssistant_full_android.apk` 安裝，打開後可直接選免授權的「網頁版」登入官服雲·星穹鐵道，或依照 App 內的權限引導完成 Shizuku / Root 授權使用背景虛擬螢幕，詳見 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android_zh_TW)。
 
 ## 原始碼執行
 

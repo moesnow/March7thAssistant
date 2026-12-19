@@ -153,6 +153,41 @@ class KitchenStoryTests(unittest.TestCase):
         self.assertAlmostEqual(second[0] * 1920, 958, delta=1)
         self.assertAlmostEqual(second[1] * 1080, 1010, delta=1)
 
+    def test_slow_loading_after_skip_waits_beyond_old_limit(self):
+        # 跳过剧情后低速磁盘加载场景超过 1 分钟（超过原 25 秒上限），加载完仍正常交回流程。
+        first, confirm, loading = object(), object(), object()
+        self.skip.side_effect = lambda frame: (.760, .054) if frame is first else None
+        self.confirm.side_effect = lambda frame: frame is confirm
+        home = kitchen_flow.KitchenPage("活动主页", "open-briefing")
+        unknown = kitchen_flow.KitchenPage("未识别画面")
+        self.page.side_effect = lambda _: home if self.elapsed >= 90 else unknown
+
+        def frames():
+            yield first
+            yield confirm
+            while True:
+                yield loading
+
+        self.assertFalse(self.run_story(frames()))
+        self.assertGreaterEqual(self.elapsed, 90)
+        self.assertEqual(self.save.call_args.args[1].name, "after-story.jpg")
+
+    def test_stalled_transition_after_skip_still_times_out(self):
+        first, confirm, loading = object(), object(), object()
+        self.skip.side_effect = lambda frame: (.760, .054) if frame is first else None
+        self.confirm.side_effect = lambda frame: frame is confirm
+
+        def frames():
+            yield first
+            yield confirm
+            while True:
+                yield loading
+
+        with self.assertRaisesRegex(RuntimeError, "剧情转场后仍未识别到活动或教学页面"):
+            self.run_story(frames())
+        self.assertGreaterEqual(self.elapsed, kitchen.STORY_TRANSITION_SECONDS)
+        self.assertEqual(self.save.call_args.args[1].name, "unknown-after-story.jpg")
+
 
 class KitchenSkipPromptTests(unittest.TestCase):
     def test_visible_dialog_controls_do_not_trigger_confirmation_ocr(self):
