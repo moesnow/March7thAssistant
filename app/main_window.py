@@ -1,7 +1,7 @@
 from utils.game_options import game_option_enabled
 from utils.desktop_twin import in_desktop_twin
-from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPoint, QSignalBlocker,
-                            QSize, QThread, QTimer, Qt, Signal, QVariantAnimation)
+from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPoint, QRect,
+                            QSignalBlocker, QSize, QThread, QTimer, Qt, Signal, QVariantAnimation)
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QGraphicsEffect, QHBoxLayout, QLabel, QStackedWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
@@ -11,7 +11,7 @@ from .components.window_frame import publish_brand_with_theme
 from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
 from .common.accent import default_accent_color, set_accent_color
 
-from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
+from qfluentwidgets import NavigationItemPosition, FluentTitleBar, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import InfoBarIcon, InfoBarPosition, PrimaryPushButton, SystemTrayMenu, ToolTipFilter, ToolTipPosition
 from app.common.notice import NoticeEvent, NoticeLevel
@@ -246,6 +246,27 @@ class NavIconDecoration(EveyControlDecoration):
         rect = self._control.geometry()
         rect.setWidth(min(rect.width(), 40))
         self.setGeometry(rect.adjusted(*self._outsets))
+
+
+class _MacFluentTitleBar(FluentTitleBar):
+    """macOS 原生窗口按钮位于左上角时，避免在红绿灯区域触发拖拽或双击最大化。"""
+
+    def _inSystemButtonRect(self, pos) -> bool:
+        window = self.window()
+        if window is not None and hasattr(window, 'isSystemButtonVisible') and window.isSystemButtonVisible():
+            return window.systemTitleBarRect(self.size()).contains(pos)
+        return False
+
+    def _isDragRegion(self, pos):
+        if self._inSystemButtonRect(pos):
+            return False
+        return super()._isDragRegion(pos)
+
+    def mouseDoubleClickEvent(self, event):
+        if self._inSystemButtonRect(event.position().toPoint()):
+            event.ignore()
+            return
+        super().mouseDoubleClickEvent(event)
 
 
 class MainWindow(FluentWindow):
@@ -599,8 +620,19 @@ class MainWindow(FluentWindow):
         self.setMinimumSize(minimum_page_width + rail_width, min_height)
         self.resize(window_width, window_height)
 
-        # 标题栏从窗口最左边开始，给图标留出和侧栏一致的左边距。
-        self.titleBar.hBoxLayout.setContentsMargins(14, 0, 0, 0)
+        if sys.platform == 'darwin':
+            if not isinstance(self.titleBar, _MacFluentTitleBar):
+                self.setTitleBar(_MacFluentTitleBar(self))
+                self.navigationInterface.displayModeChanged.connect(self.titleBar.raise_)
+                self.titleBar.raise_()
+            self.setSystemTitleBarButtonVisible(True)
+            self.titleBar.minBtn.hide()
+            self.titleBar.maxBtn.hide()
+            self.titleBar.closeBtn.hide()
+
+        # 标题栏从窗口最左边开始；macOS 上给左上角原生红绿灯及标志点击区留出足够边距。
+        left_margin = 96 if sys.platform == 'darwin' else 14
+        self.titleBar.hBoxLayout.setContentsMargins(left_margin, 0, 0, 0)
         easter_egg_click = EasterEggClickFilter(self.titleBar.iconLabel)
         easter_egg_click.clicked.connect(self._on_logo_clicked)
         set_application_icon(self, application_icon_path(self._evernight_active), self._assistant_name())
@@ -1137,6 +1169,12 @@ class MainWindow(FluentWindow):
     def navigate(self, link: str) -> bool:
         from app.navigation import navigate
         return navigate(self, link)
+
+    def systemTitleBarRect(self, size: QSize) -> QRect:
+        """macOS 将原生关闭/最小化/缩放按钮定位在左上角。"""
+        if sys.platform == 'darwin':
+            return QRect(6, 0 if self.isFullScreen() else 2, 75, size.height())
+        return super().systemTitleBarRect(size)
 
     def hasHeightForWidth(self):
         # 主窗口的宽高独立调整，页面内的文字换行只参与内容布局。
