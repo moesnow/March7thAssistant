@@ -160,6 +160,7 @@ SETTING_KEYS = frozenset({
     "unknowable_team_number", "unknowable_fourth_plane", "unknowable_workbench",
     "unknowable_rewrite_limit", "unknowable_count", "unknowable_retry_defeat",
     "unknowable_time_limit", "unknowable_max_restarts",
+    "cloud_game_server_mode",
 })
 
 

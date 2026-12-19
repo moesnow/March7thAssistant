@@ -137,6 +137,9 @@ enum class UnknowableTendency(val value: String) {
     FOLLOW_UP("追加攻击"),
     BREAK("击破"),
 }
+/** 云·星穹铁道 App 的服务器选择方式。shortest_queue 是自动挑排队最少的节点。 */
+const val CLOUD_SERVER_MODE_DEFAULT = "default"
+const val CLOUD_SERVER_MODE_SHORTEST = "shortest_queue"
 
 /**
  * 本轮的一个步骤。step 为空的是 Python 报来的其他步骤，name 是它的原名。
@@ -178,6 +181,8 @@ data class TaskConfig(
     val cloudMobileData: Boolean = false,
     /** 网页版默认开启兼容模式（强制 H264 解码），规避部分设备 HEVC 渲染失败。 */
     val cloudCompatibleMode: Boolean = true,
+    /** 云·星穹铁道 App 的服务器选择方式：default 按原来的流程，shortest_queue 自动挑排队最少的节点。 */
+    val cloudServerMode: String = CLOUD_SERVER_MODE_DEFAULT,
     val powerEnable: Boolean = true,
     val powerPlan: List<PlanItem> = emptyList(),
     val planKeep: Boolean = false,
@@ -614,6 +619,7 @@ fun TaskConfig.toSettings(catalog: Catalog): Map<String, Any> = linkedMapOf(
     "unknowable_retry_defeat" to unknowableRetryDefeat,
     "unknowable_time_limit" to unknowableTimeLimit,
     "unknowable_max_restarts" to unknowableMaxRestarts,
+    "cloud_game_server_mode" to cloudServerMode,
 )
 
 /** 保存到偏好的写法。枚举存名称，读取见 [decodeTaskConfig]。 */
@@ -626,6 +632,7 @@ fun TaskConfig.encode(): String = Json.encode(
         "cloudQueueMinutes" to cloudQueueMinutes,
         "cloudMobileData" to cloudMobileData,
         "cloudCompatibleMode" to cloudCompatibleMode,
+        "cloudServerMode" to cloudServerMode,
         "powerEnable" to powerEnable,
         "powerPlan" to powerPlan.map { listOf(it.type.name, it.name, it.count) },
         "planKeep" to planKeep,
@@ -830,6 +837,8 @@ internal fun decodeStoredConfig(text: String): TaskConfig? {
         cloudQueueMinutes = number("cloudQueueMinutes", 0..TaskConfig.MAX_QUEUE_MINUTES, default.cloudQueueMinutes),
         cloudMobileData = flag("cloudMobileData", default.cloudMobileData),
         cloudCompatibleMode = flag("cloudCompatibleMode", default.cloudCompatibleMode),
+        cloudServerMode = (root["cloudServerMode"] as? String)
+            ?.takeIf { it == CLOUD_SERVER_MODE_SHORTEST } ?: default.cloudServerMode,
         powerEnable = flag("powerEnable", default.powerEnable),
         powerPlan = plan,
         planKeep = flag("planKeep", default.planKeep),

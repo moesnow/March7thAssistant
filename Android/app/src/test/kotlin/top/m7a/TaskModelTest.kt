@@ -165,6 +165,7 @@ class TaskModelTest {
         "unknowable_retry_defeat" to true,
         "unknowable_time_limit" to 240,
         "unknowable_max_restarts" to 3,
+        "cloud_game_server_mode" to "default",
     )
 
     private val custom = TaskConfig(
@@ -175,6 +176,7 @@ class TaskModelTest {
         cloudQueueMinutes = 90,
         cloudMobileData = true,
         cloudCompatibleMode = false,
+        cloudServerMode = CLOUD_SERVER_MODE_SHORTEST,
         powerEnable = false,
         powerPlan = listOf(
             PlanItem(InstanceType.CRIMSON_CALYX, "支援舱段", 6),
@@ -293,7 +295,7 @@ class TaskModelTest {
         val settings = TaskConfig().toSettings(catalog)
 
         assertEquals(defaultSettings, settings)
-        assertEquals(108, settings.size)
+        assertEquals(109, settings.size)
         assertEquals("6", settings["instance_team_number"])
     }
 
@@ -417,6 +419,7 @@ class TaskModelTest {
             "unknowable_retry_defeat" to false,
             "unknowable_time_limit" to 180,
             "unknowable_max_restarts" to 5,
+            "cloud_game_server_mode" to "shortest_queue",
         )
 
         assertEquals(expected, custom.toSettings(catalog))
@@ -621,7 +624,7 @@ class TaskModelTest {
         assertEquals(webConfig, decoded)
         assertEquals(RunMode.WEBVIEW_CLOUD, decoded.runMode)
         assertTrue(decoded.isValid)
-        assertEquals(108, decoded.toSettings(catalog).size)
+        assertEquals(109, decoded.toSettings(catalog).size)
 
         // 网页版云游戏开放全部 13 项电脑版任务；ADB 触屏仅保留 4 项。
         assertEquals(13, WEBVIEW_CLOUD_TASKS.size)
