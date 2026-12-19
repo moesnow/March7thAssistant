@@ -14803,3 +14803,8 @@ msgstr "원본 IP 숨기기"
 
 msgid "可选参数，是否在消息详情中隐藏请求方来源 IP"
 msgstr "선택 사항, 메시지 상세에서 요청자의 원본 IP 숨기기"
+
+#: module/game/adb_ready.py:626 module/game/adb_sdk.py:388
+msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"
+msgstr ""
+"bilibili 서버 개인정보 처리방침 안내를 자동으로 동의하지 못해 작업이 중단되었습니다. 기기 화면에서 처리한 뒤 다시 시도해 주세요"

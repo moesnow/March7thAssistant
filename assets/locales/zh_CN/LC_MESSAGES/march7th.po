@@ -14623,3 +14623,7 @@ msgstr "隐藏来源 IP"
 
 msgid "可选参数，是否在消息详情中隐藏请求方来源 IP"
 msgstr "可选参数，是否在消息详情中隐藏请求方来源 IP"
+
+#: module/game/adb_ready.py:626 module/game/adb_sdk.py:388
+msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"
+msgstr "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"

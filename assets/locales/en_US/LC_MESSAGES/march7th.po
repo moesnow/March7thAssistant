@@ -15535,3 +15535,9 @@ msgstr "Hide source IP"
 
 msgid "可选参数，是否在消息详情中隐藏请求方来源 IP"
 msgstr "Optional: hide the requester's source IP in message details"
+
+#: module/game/adb_ready.py:626 module/game/adb_sdk.py:388
+msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"
+msgstr ""
+"Could not automatically accept the Bilibili privacy policy prompt. The task "
+"has stopped; please handle it on the device screen and try again"
