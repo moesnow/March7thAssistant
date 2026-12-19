@@ -233,8 +233,8 @@ class AccountsInterface(QWidget):
 
     def _operationFinished(self, result):
         if result.text:
-            show = InfoBar.success if result.ok else InfoBar.error
-            show(tr("账号"), result.text, duration=4000, parent=self.window_)
+            level = NoticeLevel.SUCCESS if result.ok else account_rejection_level(result)
+            show_notice(level, result.text, title=tr("账号"), duration=4000, parent=self.window_)
 
     def setEnabledState(self, on):
         if on and not self.model.accounts():

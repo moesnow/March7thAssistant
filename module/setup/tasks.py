@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from module.instance_limits import GOLDEN_CALYX, CRIMSON_CALYX, STAGNANT_SHADOW, CAVERN, ORNAMENT
 from module.localization import get_instance_names, get_raw_instance_names, tr
+from module.setup.validation import InvalidSelection
 from module.task_catalog import BY_ID
 
 TASK_IDS = ("power", "daily", "reward", "activity", "echo", "currencywars", "universe", "challenge", "fight")
@@ -93,7 +94,7 @@ def task_changes(config, available, enabled, selected, before_enabled, before_in
     if selected and selected != before_instance and "power" in available and not instance_note(config):
         kind, name = selected
         if kind not in INSTANCE_TYPES or name not in get_raw_instance_names().get(kind, {}):
-            raise ValueError(tr("请选择列表中的副本。"))
+            raise InvalidSelection(tr("请选择列表中的副本。"))
         names = config.get_value("instance_names") or {}
         if names.get(kind) != name:
             values["instance_names"] = {**names, kind: name}
