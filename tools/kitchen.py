@@ -889,6 +889,11 @@ def _story_subtitles(image: Image.Image) -> np.ndarray:
     return np.asarray(_crop(image, (.18, .80, .82, .93)).convert("L").resize((160, 30)), dtype=np.int16)
 
 
+# 剧情推进与转场加载时限（低速磁盘跳过剧情后加载场景可能超过 1 分钟）。
+STORY_MAX_SECONDS = 300
+STORY_TRANSITION_SECONDS = 120
+
+
 def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover=None) -> bool:
     """逐帧推进剧情。终局尾声返回 True，进入活动或营业页面时将控制交回流程。
 
@@ -919,7 +924,7 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
         last_dialog = time.monotonic()
 
     # 暂停和窗口恢复的时长不计入剧情的总时限和「多久没有可用操作」的等待。
-    while time.monotonic() - started - lost - (paused_seconds() - pause_mark) < 180:
+    while time.monotonic() - started - lost - (paused_seconds() - pause_mark) < STORY_MAX_SECONDS:
         if _wait_out_pause():
             last_dialog = time.monotonic()
             continue
@@ -961,7 +966,7 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
             if kitchen_page or "友人来访" in _read_label(image, (.556, .445, .729, .527)):
                 _save_sample(image, directory / "after-story.jpg")
                 return False
-            if time.monotonic() - last_dialog > 25:
+            if time.monotonic() - last_dialog > STORY_TRANSITION_SECONDS:
                 _save_sample(image, directory / "unknown-after-story.jpg")
                 raise RuntimeError("剧情转场后仍未识别到活动或教学页面，已保存截图")
             time.sleep(.15)

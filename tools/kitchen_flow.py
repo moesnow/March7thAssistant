@@ -166,6 +166,10 @@ def _shop_offers(image, maxed: set | None = None) -> list[tuple[int | None, Shop
 
 # 窗口和截图恢复后持续可用这么多秒，下一次恢复重新计时。
 GAME_STABLE_SECONDS = 15.0
+# 页面转场或场景加载期间等待可执行操作的上限（低速磁盘加载可能超过 1 分钟）。
+UNCERTAIN_PAGE_SECONDS = 120
+# 终局后前往「神的甜品店」的入口总时限（含传送加载、对话与进店加载）。
+THEME_ENTRY_MAX_SECONDS = 360
 
 
 def _known_goal(value: int | None) -> int | None:
@@ -788,7 +792,7 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
             time.sleep(.35)
             continue
         if action is None:
-            if time.monotonic() - uncertain_since > (30 if opening else 20):
+            if time.monotonic() - uncertain_since > UNCERTAIN_PAGE_SECONDS:
                 _save_sample(image, directory / "unknown-page.jpg")
                 raise RuntimeError(f"当前页面：{page.description()}，等待可执行操作超时，已保存截图")
             time.sleep(.25 if opening else .4)
@@ -909,7 +913,12 @@ def run_flow(directory: Path, *, max_minutes: int = 30, wait_for_game: int = 30,
                     log("欢闹厨房终局已通过，前往「神的甜品店」和幻太子对话并营业一轮")
                     from tools.kitchen_entry import enter_kitchen
                     try:
-                        enter_kitchen(directory / "theme-entry", wait_for_game=wait_for_game, log=log, max_seconds=180)
+                        enter_kitchen(
+                            directory / "theme-entry",
+                            wait_for_game=wait_for_game,
+                            log=log,
+                            max_seconds=THEME_ENTRY_MAX_SECONDS,
+                        )
                     except RuntimeError as error:
                         log(f"未能自动进入神的甜品店：{error}。主线已完成，请手动和幻太子对话后营业一轮")
                         return False
