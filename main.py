@@ -27,7 +27,7 @@ def _run_ocr_self_check(image_path: str) -> dict:
     from PIL import Image
     from opencc import OpenCC
     from module.logger import log
-    from module.ocr.ocr import OCR
+    from module.ocr.ocr import OCR, OCR_MODE_OPENVINO_CPU
 
     converted = OpenCC("t2s").convert("崩壞：星穹鐵道")
     if converted != "崩坏：星穹铁道":
@@ -49,7 +49,7 @@ def _run_ocr_self_check(image_path: str) -> dict:
             engines.append({
                 "label": label,
                 "resolved_mode": checker._resolved_mode,
-                "using_openvino": bool(checker._using_openvino),
+                "using_openvino": checker._resolved_mode == OCR_MODE_OPENVINO_CPU,
                 "text": text,
             })
         finally:
