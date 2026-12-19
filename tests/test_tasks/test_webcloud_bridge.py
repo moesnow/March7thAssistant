@@ -2074,6 +2074,7 @@ const sandbox = {
       return {};
     },
   },
+  navigator: scenario.userAgent ? { userAgent: scenario.userAgent } : undefined,
   WebSocket: scenario.noWebSocket ? undefined : function WebSocket() {},
   RTCPeerConnection: scenario.noWebRTC ? undefined : FakeRTCPeerConnection,
   RTCDataChannel: scenario.noWebRTC ? undefined : FakeDataChannel,
@@ -2118,10 +2119,12 @@ def test_capability_check_html_syntax_and_all_probe_branches():
     assert "||=" not in script
     assert "=>" not in script
 
-    # 1. 全量支持场景
-    ok_res = _run_capability_probe_scenario({})
+    # 1. 全量支持场景（同时透传 navigator.userAgent 供厂商包解析真实 Chromium 主版本）
+    honor_ua = "Mozilla/5.0 (Linux; Android 14; PGT-AN10; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.5845.163 Mobile Safari/537.36"
+    ok_res = _run_capability_probe_scenario({"userAgent": honor_ua})
     p = ok_res["posted"]
     assert p is not None and p["ok"] is True
+    assert p["userAgent"] == honor_ua
     assert p["proxy"] is True
     assert p["webSocket"] is True
     assert p["rtcPeerConnection"] is True

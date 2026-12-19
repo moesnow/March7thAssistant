@@ -127,8 +127,10 @@ data class TaskState(
     val webViewCheck: WebViewCheckStatus = WebViewCheckStatus.UNCHECKED,
     /** 当前系统 WebView 提供方包名（如 com.google.android.webview）。 */
     val webViewProvider: String? = null,
-    /** 当前系统 WebView 版本号（如 156.0.8078.47）。 */
+    /** 当前系统 WebView 版本号（如 156.0.8078.47 或荣耀 1.0.2.300）。 */
     val webViewVersion: String? = null,
+    /** 解析出的系统 WebView 真实 Chromium 内核主版本号（用于校验与厂商包区分展示）。 */
+    val webViewMajorVersion: Int? = null,
     /** 要求的最低 Chromium 主版本号。 */
     val webViewMinVersion: Int = WebCloudHost.DEFAULT_MIN_WEBVIEW_VERSION,
     /** 官方云游戏网页登录态。 */
@@ -630,6 +632,7 @@ class TaskController private constructor(private val context: Context) {
                         webViewCheck = quick.status,
                         webViewProvider = quick.provider,
                         webViewVersion = quick.versionName,
+                        webViewMajorVersion = quick.majorVersion,
                     )
                 }
                 reportWebViewCheckFailureIfNeeded(quick)
@@ -644,6 +647,7 @@ class TaskController private constructor(private val context: Context) {
                     webViewCheck = check.status,
                     webViewProvider = check.provider,
                     webViewVersion = check.versionName,
+                    webViewMajorVersion = check.majorVersion,
                 )
             }
             reportWebViewCheckFailureIfNeeded(check)
@@ -673,6 +677,7 @@ class TaskController private constructor(private val context: Context) {
                 webViewCheck = report.status,
                 webViewProvider = report.provider,
                 webViewVersion = report.versionName,
+                webViewMajorVersion = report.majorVersion,
                 webViewMinVersion = effectiveMin,
             )
         }
@@ -1039,10 +1044,12 @@ class TaskController private constructor(private val context: Context) {
         if (steps.idle) return false
         val quick = webHost.checkWebViewQuick(initial.webViewMinVersion, force = false)
         stateData.update {
+            val samePkg = quick.provider == it.webViewProvider && quick.versionName == it.webViewVersion
             it.copy(
                 webViewCheck = if (quick.status == WebViewCheckStatus.UNCHECKED) it.webViewCheck else quick.status,
                 webViewProvider = quick.provider,
                 webViewVersion = quick.versionName,
+                webViewMajorVersion = quick.majorVersion ?: if (samePkg) it.webViewMajorVersion else null,
             )
         }
         if (quick.status == WebViewCheckStatus.VERSION_TOO_LOW) {
@@ -1629,10 +1636,11 @@ class TaskController private constructor(private val context: Context) {
                     webViewCheck = check.status,
                     webViewProvider = check.provider,
                     webViewVersion = check.versionName,
+                    webViewMajorVersion = check.majorVersion,
                 )
             }
             val summaryLine = "WebView 兼容性预检：status=${check.status.name}, provider=${check.provider ?: "未知"}, " +
-                "version=${check.versionName ?: "未知"}, min=${check.minVersion}, fromCache=${check.fromCache}" +
+                "version=${check.versionName ?: "未知"}, major=${check.majorVersion ?: "未知"}, min=${check.minVersion}, fromCache=${check.fromCache}" +
                 (check.reason?.let { ", reason=$it" } ?: "")
             when (check.status) {
                 WebViewCheckStatus.READY -> {
@@ -1640,7 +1648,12 @@ class TaskController private constructor(private val context: Context) {
                     return null
                 }
                 WebViewCheckStatus.VERSION_TOO_LOW -> {
-                    val msg = "系统 WebView 版本过低（当前 ${check.versionName ?: "未知"}，最低要求 Chromium ${check.minVersion}），请先更新系统 WebView"
+                    val versionDesc = if (check.majorVersion != null && parseWebViewMajorVersion(check.versionName) != check.majorVersion) {
+                        "当前内核 Chromium ${check.majorVersion}，组件 ${check.versionName ?: "未知"}"
+                    } else {
+                        "当前 ${check.versionName ?: "未知"}"
+                    }
+                    val msg = "系统 WebView 版本过低（$versionDesc，最低要求 Chromium ${check.minVersion}），请先更新系统 WebView"
                     noteFailure(msg)
                     appLog(LogLevel.ERROR, "$summaryLine；$msg")
                     return "webview_version_low"

@@ -337,6 +337,7 @@ object WebCloudDebugServerImpl : WebCloudDebugHook {
         merged["webViewCheck"] = taskState.webViewCheck.name
         merged["webViewProvider"] = taskState.webViewProvider
         merged["webViewVersion"] = taskState.webViewVersion
+        merged["webViewMajorVersion"] = taskState.webViewMajorVersion ?: host.lastCapabilityReport?.majorVersion
         merged["webViewMinVersion"] = taskState.webViewMinVersion
         val capReport = host.lastCapabilityReport
         merged["webViewCheckReason"] = capReport?.reason

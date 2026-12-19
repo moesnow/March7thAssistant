@@ -238,9 +238,14 @@
     RTCRtpReceiver.prototype &&
     typeof RTCRtpReceiver.prototype.createEncodedStreams === 'function';
   var canvasRes = checkCanvas2d();
+  var userAgent =
+    typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string'
+      ? navigator.userAgent.slice(0, 512)
+      : null;
 
   var baseResult = {
     ok: true,
+    userAgent: userAgent,
     proxy: proxyOk,
     webSocket: webSocketOk,
     rtcPeerConnection: rtcPeerOk,

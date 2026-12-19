@@ -189,17 +189,67 @@ internal fun isOfficialDomHrefReady(href: String?, mainFrameLoadFailed: Boolean)
 internal fun isChromeErrorHref(href: String?): Boolean =
     href?.trim()?.startsWith("chrome-error://", ignoreCase = true) == true
 
+/** 仅标准 Google/AOSP/Chrome 发行包的 versionName 首段对应 Chromium 主版本号；厂商定制包常使用独立外壳版本号（如荣耀 1.0.2.300、华为 14.0.0.331）。 */
+private val STANDARD_CHROMIUM_WEBVIEW_PACKAGES = setOf(
+    "com.google.android.webview",
+    "com.google.android.webview.beta",
+    "com.google.android.webview.dev",
+    "com.google.android.webview.canary",
+    "com.google.android.webview.debug",
+    "com.android.webview",
+    "com.android.chrome",
+    "com.chrome.beta",
+    "com.chrome.dev",
+    "com.chrome.canary",
+)
+
+/** Android Chromium WebView 历史最低主版本号，用于排除被 ROM 改写成系统号（如 14.0、1.0）的误判。 */
+internal const val MIN_PLAUSIBLE_CHROMIUM_MAJOR = 37
+
+private val CHROME_UA_MAJOR_PATTERN = Regex("""(?:^|[\s(])Chrome/(\d+)(?:\.\d+)*""", RegexOption.IGNORE_CASE)
+
+internal fun isStandardChromiumWebViewPackage(provider: String?): Boolean {
+    val normalized = provider?.trim()?.lowercase(Locale.ROOT) ?: return false
+    return normalized in STANDARD_CHROMIUM_WEBVIEW_PACKAGES
+}
+
 internal fun parseWebViewMajorVersion(versionName: String?): Int? {
     val head = versionName?.trim()?.substringBefore('.') ?: return null
     return head.toIntOrNull()?.takeIf { it > 0 }
+}
+
+internal fun parseChromeMajorFromUserAgent(userAgent: String?): Int? {
+    if (userAgent.isNullOrBlank()) return null
+    val major = CHROME_UA_MAJOR_PATTERN.find(userAgent)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
+    return major.takeIf { it >= MIN_PLAUSIBLE_CHROMIUM_MAJOR }
+}
+
+/**
+ * 解析系统 WebView 真实的 Chromium 内核主版本号：
+ * 1. 优先取默认 User-Agent 中的 Chrome/<major>（荣耀、华为等厂商定制 WebView 的真实内核版本只能从这里拿到）；
+ * 2. 拿不到 UA 时，仅对标准 Google/AOSP/Chrome 包（或未传包名的兼容路径）且首段 >= 37 时回退取 versionName 首段；
+ * 3. 非标准厂商包的壳版本号（如荣耀 1.0.2.300、华为 14.0.0.331）绝不当作 Chromium 主版本号。
+ */
+internal fun resolveWebViewMajorVersion(
+    provider: String?,
+    versionName: String?,
+    userAgent: String? = null,
+): Int? {
+    parseChromeMajorFromUserAgent(userAgent)?.let { return it }
+    if (!provider.isNullOrBlank() && !isStandardChromiumWebViewPackage(provider)) {
+        return null
+    }
+    return parseWebViewMajorVersion(versionName)?.takeIf { it >= MIN_PLAUSIBLE_CHROMIUM_MAJOR }
 }
 
 internal fun evaluateWebViewCompatibility(
     versionName: String?,
     minVersion: Int,
     webMessageSupported: Boolean,
+    provider: String? = null,
+    userAgent: String? = null,
 ): WebViewCheckStatus {
-    val major = parseWebViewMajorVersion(versionName) ?: return WebViewCheckStatus.INDETERMINATE
+    val major = resolveWebViewMajorVersion(provider, versionName, userAgent) ?: return WebViewCheckStatus.INDETERMINATE
     if (major < minVersion) return WebViewCheckStatus.VERSION_TOO_LOW
     if (!webMessageSupported) return WebViewCheckStatus.UNSUPPORTED
     return WebViewCheckStatus.READY
@@ -736,6 +786,8 @@ class WebCloudHost(
 
     private val capabilityCache = WebViewCapabilityCache(SharedPreferencesCapabilityStore.create(appContext))
     @Volatile private var lastCapabilityReportValue: WebViewCapabilityReport? = null
+    @Volatile private var cachedDefaultUaKey: String? = null
+    @Volatile private var cachedDefaultUaValue: String? = null
 
     internal val lastCapabilityReport: WebViewCapabilityReport?
         get() = lastCapabilityReportValue
@@ -743,6 +795,32 @@ class WebCloudHost(
     internal fun clearCapabilityCache() {
         capabilityCache.clear()
         lastCapabilityReportValue = null
+        cachedDefaultUaKey = null
+        cachedDefaultUaValue = null
+    }
+
+    private fun cachedDefaultUserAgentFor(provider: String?, versionName: String?): String? {
+        val key = "${provider.orEmpty()}|${versionName.orEmpty()}"
+        return if (cachedDefaultUaKey == key) cachedDefaultUaValue else null
+    }
+
+    private fun rememberDefaultUserAgent(provider: String?, versionName: String?, userAgent: String?) {
+        val cleaned = userAgent?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        cachedDefaultUaKey = "${provider.orEmpty()}|${versionName.orEmpty()}"
+        cachedDefaultUaValue = cleaned
+    }
+
+    private fun resolveDefaultUserAgentOnWorker(
+        provider: String?,
+        versionName: String?,
+        forceRefresh: Boolean = false,
+    ): String? {
+        if (!forceRefresh) {
+            cachedDefaultUserAgentFor(provider, versionName)?.let { return it }
+        }
+        val ua = runCatching { WebSettings.getDefaultUserAgent(appContext) }.getOrNull()
+        rememberDefaultUserAgent(provider, versionName, ua)
+        return ua
     }
 
     internal fun currentCapabilityKey(): WebViewCapabilityKey? {
@@ -809,10 +887,12 @@ class WebCloudHost(
         )
     }
 
-    internal fun readWebViewPackageInfo(): WebViewPackageInfo {
+    internal fun readWebViewPackageInfo(userAgent: String? = null): WebViewPackageInfo {
         val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull()
+        val provider = pkg?.packageName
         val version = pkg?.versionName
-        return WebViewPackageInfo(pkg?.packageName, version, parseWebViewMajorVersion(version))
+        val effectiveUa = userAgent ?: cachedDefaultUserAgentFor(provider, version)
+        return WebViewPackageInfo(provider, version, resolveWebViewMajorVersion(provider, version, effectiveUa))
     }
 
     internal fun checkWebViewVersion(minVersion: Int = DEFAULT_MIN_WEBVIEW_VERSION): WebViewVersionCheckResult {
@@ -820,19 +900,21 @@ class WebCloudHost(
         val msgSupported = runCatching {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         }.getOrDefault(false)
-        val status = evaluateWebViewCompatibility(pkg.versionName, minVersion, msgSupported)
+        val effectiveUa = cachedDefaultUserAgentFor(pkg.provider, pkg.versionName)
+        val status = evaluateWebViewCompatibility(pkg.versionName, minVersion, msgSupported, pkg.provider, effectiveUa)
         return WebViewVersionCheckResult(status, pkg.provider, pkg.versionName, pkg.majorVersion)
     }
 
     /**
-     * 同步快速预检（不创建检测 WebView，可在主线程安全调用）：
-     * 先实时比对最低版本号与 WEB_MESSAGE_LISTENER，再查 4 维键缓存；未命中缓存返回 UNCHECKED。
+     * 同步快速预检（不创建检测 WebView，也不在主线程触发 getDefaultUserAgent，可在主线程安全调用）：
+     * 先实时比对已知真实内核版本号与 WEB_MESSAGE_LISTENER，再查 4 维键缓存；未命中缓存返回 UNCHECKED。
      */
     internal fun checkWebViewQuick(
         minVersion: Int = DEFAULT_MIN_WEBVIEW_VERSION,
         force: Boolean = false,
+        userAgent: String? = null,
     ): WebViewCapabilityReport {
-        val pkg = readWebViewPackageInfo()
+        val pkg = readWebViewPackageInfo(userAgent)
         val msgSupported = runCatching {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         }.getOrDefault(false)
@@ -853,6 +935,7 @@ class WebCloudHost(
 
     /**
      * 完整 WebView 兼容性检测（必须在工作线程调用）：
+     * 对非标准厂商包或尚未拿到内核主版本的设备，先在工作线程读取默认 UA 解析真实 Chromium 主版本；
      * 版本不达标立刻返回 VERSION_TOO_LOW；命中缓存且 !force 直接返回；否则使用独立临时 WebView + WebViewAssetLoader
      * 加载离线空白检测页（不登录、不联网、不耗云游戏时长），冷启动超时最多有限重试 1 次。
      */
@@ -860,16 +943,31 @@ class WebCloudHost(
         minVersion: Int = DEFAULT_MIN_WEBVIEW_VERSION,
         force: Boolean = false,
     ): WebViewCapabilityReport {
-        val quick = checkWebViewQuick(minVersion, force)
+        val initialQuick = checkWebViewQuick(minVersion, force)
+        if (initialQuick.status != WebViewCheckStatus.UNCHECKED) {
+            recordEvent(
+                "webview_check",
+                "status=${initialQuick.status.name},reason=${initialQuick.reason},cache=${initialQuick.fromCache},ver=${initialQuick.versionName},major=${initialQuick.majorVersion},min=$minVersion",
+            )
+            return initialQuick
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return initialQuick.copy(status = WebViewCheckStatus.INDETERMINATE, reason = "called_on_main_thread")
+        }
+
+        val needsUaResolution = initialQuick.majorVersion == null || !isStandardChromiumWebViewPackage(initialQuick.provider)
+        val defaultUa = if (needsUaResolution) {
+            resolveDefaultUserAgentOnWorker(initialQuick.provider, initialQuick.versionName, forceRefresh = force)
+        } else null
+        val quick = if (defaultUa != null) {
+            checkWebViewQuick(minVersion, force, userAgent = defaultUa)
+        } else initialQuick
         if (quick.status != WebViewCheckStatus.UNCHECKED) {
             recordEvent(
                 "webview_check",
-                "status=${quick.status.name},reason=${quick.reason},cache=${quick.fromCache},ver=${quick.versionName},min=$minVersion",
+                "status=${quick.status.name},reason=${quick.reason},cache=${quick.fromCache},ver=${quick.versionName},major=${quick.majorVersion},min=$minVersion",
             )
             return quick
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return quick.copy(status = WebViewCheckStatus.INDETERMINATE, reason = "called_on_main_thread")
         }
 
         val docStartSupported = runCatching {
@@ -880,11 +978,24 @@ class WebCloudHost(
         }.getOrDefault(false)
 
         var probeMap: Map<*, *>? = null
+        var resolvedMajor = quick.majorVersion
         var evaluated: Pair<WebViewCheckStatus, String?> = WebViewCheckStatus.INDETERMINATE to "probe_timeout"
         // 冷启动偶发超时仅有限重试 1 次（总上限 2 次），避免误判或无限循环。
         for (attempt in 0 until 2) {
             probeMap = runLocalCapabilityProbe(CAPABILITY_PROBE_TIMEOUT_MS)
-            evaluated = evaluateCapabilityProbeResult(probeMap, webMessageSupported = true)
+            val probedUa = (probeMap["userAgent"] as? String)?.takeIf { it.isNotBlank() }
+            if (probedUa != null) {
+                rememberDefaultUserAgent(quick.provider, quick.versionName, probedUa)
+                if (resolvedMajor == null) {
+                    resolvedMajor = parseChromeMajorFromUserAgent(probedUa)
+                }
+            }
+            evaluated = finalizeCapabilityProbeResult(
+                resolvedMajor = resolvedMajor,
+                minVersion = minVersion,
+                probe = probeMap,
+                webMessageSupported = true,
+            )
             if (evaluated.first != WebViewCheckStatus.INDETERMINATE) break
             if (evaluated.second == "probe_create_failed" || evaluated.second == "probe_render_gone") break
         }
@@ -895,19 +1006,21 @@ class WebCloudHost(
             webMessageSupported = true,
             docStartScriptSupported = docStartSupported,
             arrayBufferSupported = abSupported,
+            chromeMajor = resolvedMajor,
+            chromeMajorProbed = true,
         )
         val key = quick.versionName?.takeIf { it.isNotBlank() }?.let {
             WebViewCapabilityKey(quick.provider.orEmpty(), it, Build.VERSION.SDK_INT, CAPABILITY_CHECK_VERSION)
         }
         if (key != null && (status == WebViewCheckStatus.READY || status == WebViewCheckStatus.UNSUPPORTED)) {
-            capabilityCache.writeCheck(key, status, reason, details)
+            capabilityCache.writeCheck(key, status, reason, details, chromeMajor = resolvedMajor)
         }
         val connect = key?.let { capabilityCache.readConnectOutcome(it) }
         val report = WebViewCapabilityReport(
             status = status,
             provider = quick.provider,
             versionName = quick.versionName,
-            majorVersion = quick.majorVersion,
+            majorVersion = resolvedMajor,
             minVersion = minVersion,
             androidSdk = Build.VERSION.SDK_INT,
             checkVersion = CAPABILITY_CHECK_VERSION,
@@ -920,7 +1033,7 @@ class WebCloudHost(
         lastCapabilityReportValue = report
         recordEvent(
             "webview_check",
-            "status=${status.name},reason=$reason,cache=false,ver=${report.versionName},min=$minVersion,h264=${details["h264Sdp"]},dc=${details["dataChannelLoopback"]}",
+            "status=${status.name},reason=$reason,cache=false,ver=${report.versionName},major=$resolvedMajor,min=$minVersion,h264=${details["h264Sdp"]},dc=${details["dataChannelLoopback"]}",
         )
         return report
     }
@@ -2492,13 +2605,15 @@ class WebCloudHost(
             visibility = View.GONE
         }.also { popupLayer = it }
 
-        val pkgInfo = readWebViewPackageInfo()
-        cachedChromeMajor = pkgInfo.majorVersion
         webMessageSupported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) }.getOrDefault(false)
         arrayBufferSupported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER) }.getOrDefault(false)
         docStartScriptSupported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)
 
         val view = WebView(wrapperCtx)
+        val defaultUa = runCatching { view.settings.userAgentString }.getOrNull()
+        val pkgInfo = readWebViewPackageInfo(defaultUa)
+        rememberDefaultUserAgent(pkgInfo.provider, pkgInfo.versionName, defaultUa)
+        cachedChromeMajor = pkgInfo.majorVersion
         WebView.setWebContentsDebuggingEnabled(false)
         view.setBackgroundColor(Color.BLACK)
 

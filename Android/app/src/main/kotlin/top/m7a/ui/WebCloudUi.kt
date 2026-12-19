@@ -43,8 +43,10 @@ import top.m7a.TaskPhase
 import top.m7a.TaskState
 import top.m7a.WebLoginState
 import top.m7a.WebViewCheckStatus
+import top.m7a.parseWebViewMajorVersion
 import top.m7a.progress
 import top.m7a.redemptionServer
+import java.util.Locale
 
 /**
  * 界面上的「用哪个游戏」，一次选定运行方式和游戏客户端：网页版免授权；其余都是手机上装的游戏，走 ADB，要 Shizuku 或 Root。
@@ -210,22 +212,44 @@ internal val WebViewCheckStatus.label: Int
         WebViewCheckStatus.INDETERMINATE -> R.string.web_check_indeterminate
     }
 
-/** 常见的系统 WebView 提供方。Android 7～9 上可能由 Chrome 提供，这时要更新的是 Chrome。 */
-internal fun webViewProviderName(provider: String?): Int? = when (provider) {
+/** 常见的系统 WebView 提供方（覆盖 Google/AOSP、Chrome 与国内主流厂商自带实现）。 */
+internal fun webViewProviderName(provider: String?): Int? = when (provider?.trim()?.lowercase(Locale.ROOT)) {
     "com.google.android.webview", "com.android.webview", "com.google.android.webview.beta",
-    "com.google.android.webview.dev", "com.google.android.webview.canary" -> R.string.webview_provider_system
+    "com.google.android.webview.dev", "com.google.android.webview.canary",
+    "com.google.android.webview.debug" -> R.string.webview_provider_system
     "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary" -> R.string.webview_provider_chrome
+    "com.hihonor.webview" -> R.string.webview_provider_honor
+    "com.huawei.webview" -> R.string.webview_provider_huawei
+    "com.miui.webview" -> R.string.webview_provider_xiaomi
+    "com.heytap.webview", "com.coloros.webview" -> R.string.webview_provider_vendor
+    "com.vivo.webview" -> R.string.webview_provider_vivo
+    "com.sec.android.webview" -> R.string.webview_provider_samsung
     else -> null
+}
+
+/** 厂商定制包的组件版本号（如 1.0.2.300、14.0.0.331）与真实 Chromium 内核主版本不一致时，单独标出内核版本避免误解。 */
+internal fun shouldShowSeparateCoreVersion(versionName: String?, majorVersion: Int?): Boolean {
+    if (majorVersion == null || majorVersion <= 0) return false
+    if (versionName.isNullOrBlank()) return false
+    return parseWebViewMajorVersion(versionName) != majorVersion
 }
 
 @Composable
 @ReadOnlyComposable
 private fun webViewSummary(state: TaskState): String {
     val name = webViewProviderName(state.webViewProvider)?.let { tr(it) }
-    val version = state.webViewVersion
-    val label = when {
-        name != null && version != null -> tr(R.string.web_webview_version, name, version)
+    val version = state.webViewVersion?.takeIf { it.isNotBlank() }
+    val major = state.webViewMajorVersion
+    val versionText = when {
+        version != null && shouldShowSeparateCoreVersion(version, major) ->
+            tr(R.string.web_webview_version_with_core, version, major!!)
         version != null -> version
+        major != null -> tr(R.string.web_webview_core_only, major)
+        else -> null
+    }
+    val label = when {
+        name != null && versionText != null -> tr(R.string.web_webview_version, name, versionText)
+        versionText != null -> versionText
         name != null -> name
         else -> tr(R.string.web_webview_unknown)
     }
@@ -350,10 +374,20 @@ internal fun WebViewUpdateCard(state: TaskState, actions: AppActions, modifier: 
             Spacer(Modifier.width(8.dp))
             Text(tr(R.string.web_update_title), style = MaterialTheme.typography.titleMedium)
         }
-        BodyText(
-            tr(R.string.web_update_version, state.webViewVersion ?: tr(R.string.web_webview_unknown), state.webViewMinVersion),
-            Modifier.padding(top = 8.dp),
-        )
+        val versionText = when {
+            shouldShowSeparateCoreVersion(state.webViewVersion, state.webViewMajorVersion) ->
+                tr(
+                    R.string.web_update_version_with_core,
+                    state.webViewMajorVersion!!,
+                    state.webViewVersion!!,
+                    state.webViewMinVersion,
+                )
+            state.webViewVersion.isNullOrBlank() && state.webViewMajorVersion != null ->
+                tr(R.string.web_update_version_core_only, state.webViewMajorVersion, state.webViewMinVersion)
+            else ->
+                tr(R.string.web_update_version, state.webViewVersion ?: tr(R.string.web_webview_unknown), state.webViewMinVersion)
+        }
+        BodyText(versionText, Modifier.padding(top = 8.dp))
         Text(
             tr(if (chrome) R.string.web_update_chrome else R.string.web_update_steps),
             Modifier.padding(top = 8.dp),
