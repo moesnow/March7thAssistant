@@ -115,6 +115,9 @@ def test_webkit_bridge_asset_exists_and_contains_core_api():
         "setBackgroundMute",
         "setClipboardText",
         "changeAutoBattle",
+        ".clg-coin-prior-choose-dialog",
+        ".coin-prior-choose-item, .coin-prior-choose-item-include-info",
+        "是否使用星云币时长进入游戏",
     ):
         assert token in source
 

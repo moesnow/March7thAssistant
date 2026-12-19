@@ -78,7 +78,7 @@ class CloudGameController(GameControllerBase):
         const entryState = () => {
             if (hasVisible('.game-loading')) return "game_loading";
             if (hasVisible('.game-player')) return "game_running";
-            if (hasVisible("[aria-labelledby*='请选择排队队列']")) return "select_queue";
+            if (hasVisible("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog")) return "select_queue";
             if (hasVisible("[class*='waiting-in-queue']")) return "in_queue";
             if (hasVisible('#mihoyo-login-platform-iframe')) return "login";
             const signedIn = hasVisible('div.user-aid.wel-card__aid');
@@ -1068,9 +1068,12 @@ class CloudGameController(GameControllerBase):
                     # 入场成功可以接续选队列，选择回执丢失后只观察队列或播放器。
                     self._entry_request = "pending"
                 self.driver.execute_script("""
-                    const dialog = Array.from(document.querySelectorAll("[aria-labelledby*='请选择排队队列']"))
+                    const dialog = Array.from(document.querySelectorAll("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog"))
                         .find(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
-                    dialog?.getElementsByClassName("coin-prior-choose-item-include-info")[arguments[0]]?.click();
+                    const items = dialog
+                        ? Array.from(dialog.querySelectorAll(".coin-prior-choose-item, .coin-prior-choose-item-include-info"))
+                        : [];
+                    items[arguments[0]]?.click();
                 """, queue_index)
                 time.sleep(min(2, remaining_queue_time()))
                 status = wait_for_queue_status(self.QUEUE_ENTRY_WAIT_TIMEOUT)
@@ -1133,12 +1136,16 @@ class CloudGameController(GameControllerBase):
         if not self.driver:
             return False
         try:
-            dialog = self.driver.find_elements(By.CSS_SELECTOR, "[aria-labelledby='温馨提示']")
-            if not dialog:
-                return False
-            content = dialog[0].text
-            if "星云币时长不足" in content or "无法消耗免费时长" in content:
-                return True
+            dialogs = self.driver.find_elements(By.CSS_SELECTOR, "[aria-labelledby='温馨提示']")
+            for dialog in dialogs:
+                is_displayed = getattr(dialog, "is_displayed", None)
+                if callable(is_displayed) and not is_displayed():
+                    continue
+                content = getattr(dialog, "text", "") or ""
+                if "是否使用星云币时长进入游戏" in content or "使用星云币时长进入游戏" in content:
+                    continue
+                if "星云币时长不足" in content or "无法消耗免费时长" in content:
+                    return True
             return False
         except Exception:
             return False

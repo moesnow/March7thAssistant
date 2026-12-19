@@ -889,7 +889,7 @@
       var state = null;
       if (hasVisibleSelector('.game-loading')) state = 'game_loading';
       else if (hasVisibleSelector('.game-player')) state = 'game_running';
-      else if (hasVisibleSelector("[aria-labelledby*='请选择排队队列']")) state = 'select_queue';
+      else if (hasVisibleSelector("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog")) state = 'select_queue';
       else if (hasVisibleSelector("[class*='waiting-in-queue']")) state = 'in_queue';
       else if (hasVisibleSelector('#mihoyo-login-platform-iframe')) state = 'login';
       else {
@@ -913,7 +913,9 @@
       for (var w = 0; w < warmDialogs.length; w++) {
         if (!isElementVisible(warmDialogs[w])) continue;
         var wt = normText(warmDialogs[w]);
-        if (wt.indexOf('星云币时长不足') !== -1 || wt.indexOf('无法消耗免费时长') !== -1) {
+        if (wt.indexOf('是否使用星云币时长进入游戏') === -1 &&
+            wt.indexOf('使用星云币时长进入游戏') === -1 &&
+            (wt.indexOf('星云币时长不足') !== -1 || wt.indexOf('无法消耗免费时长') !== -1)) {
           timeInsufficientDialog = true;
           break;
         }
@@ -1002,7 +1004,7 @@
       if (action === 'select_queue') {
         var usePaid = !!opts.usePaid;
         var queueIndex = usePaid ? 0 : 1;
-        var dialogs = document.querySelectorAll("[aria-labelledby*='请选择排队队列']");
+        var dialogs = document.querySelectorAll("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog");
         var dialog = null;
         for (var dIdx = 0; dIdx < dialogs.length; dIdx++) {
           if (isElementVisible(dialogs[dIdx])) {
@@ -1011,7 +1013,13 @@
           }
         }
         if (dialog) {
-          var items = dialog.getElementsByClassName('coin-prior-choose-item-include-info');
+          var items = dialog.querySelectorAll('.coin-prior-choose-item, .coin-prior-choose-item-include-info');
+          if (!items.length && typeof dialog.getElementsByClassName === 'function') {
+            items = dialog.getElementsByClassName('coin-prior-choose-item');
+            if (!items.length) {
+              items = dialog.getElementsByClassName('coin-prior-choose-item-include-info');
+            }
+          }
           if (items && items.length > queueIndex && isElementVisible(items[queueIndex])) {
             items[queueIndex].click();
             return { ok: true, via: 'index', queueIndex: queueIndex };

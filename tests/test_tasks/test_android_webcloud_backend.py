@@ -1432,6 +1432,41 @@ def test_fresh_startup_reloads_when_previous_run_left_disconnect_dialog(fast_con
     assert ctl._reconnect_attempts == 0
 
 
+@pytest.mark.parametrize("stale_probe", [
+    make_probe(entry_state="select_queue", logged_in=True, free_min=30, paid_min=20),
+    make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30, paid_confirm=True),
+    make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=0, insufficient_time=True),
+    make_probe(entry_state="game_running", logged_in=True, disconnected="duplicate_login"),
+])
+def test_fresh_startup_reloads_when_previous_run_left_modal(fast_controller, stale_probe):
+    """新一轮开局若复用 WebView 仍残留队列选择、付费确认、时长不足或终态断线弹窗，应先重载回到干净大厅。"""
+    host = FakeWebCloudHost()
+    host.probe_responses = [
+        stale_probe,
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30, paid_min=20),
+        make_probe(entry_state="game_running", logged_in=True, frame_ready=True, connected=True, started=True),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    assert ctl.enter_cloud_game() is True
+    assert host.viewport_modes == ["game_1080"]
+    assert ctl._reconnect_attempts == 0
+    assert any("clickEnter({signedInLobbyOnly:true})" in s for s in host.eval_scripts)
+
+
+def test_fresh_startup_persisting_insufficient_time_after_reload_still_raises(fast_controller):
+    """重载清理后若官方页仍弹出时长不足弹窗，应正常报 cloud_time_exhausted。"""
+    host = FakeWebCloudHost()
+    host.probe_responses = [
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=0, insufficient_time=True),
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=0, insufficient_time=True),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    with pytest.raises(WebCloudError) as exc:
+        ctl.enter_cloud_game()
+    assert exc.value.code == "cloud_time_exhausted"
+    assert host.viewport_modes == ["game_1080"]
+
+
 def test_frame_failure_offline_reconnect_lobby_timeout_reports_disconnected(fast_controller):
     """运行期取帧失败后断线重连，若离线卡在大厅超时也应归因 webview_disconnected。"""
     host = FakeWebCloudHost()

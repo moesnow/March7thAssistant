@@ -1168,3 +1168,54 @@ def test_click_enter_game_ignores_transient_probe_timeout_inside_wait(monkeypatc
     assert controller._click_enter_game(timeout=5) is True
     assert clicked == [button]
     assert driver.command_executor._client_config.timeout == 120
+
+
+def test_pc_queue_selection_supports_hide_info_items_and_class_fallback(monkeypatch):
+    """PC 端选队脚本需兼容 .coin-prior-choose-item（含 hide-info）与 .clg-coin-prior-choose-dialog。"""
+    controller, driver, _now, _sleep = _make_queue_wait_env(monkeypatch, preserve_browser=False)
+    controller.cfg = SimpleNamespace(cloud_game_use_paid_time=False)
+    controller._paid_time = 0
+    controller._wait_game_canvas_ready = MagicMock(return_value=True)
+
+    select_scripts = []
+    states = iter(["select_queue", "game_running"])
+
+    def execute(script, *args):
+        if script.endswith("return entryState();"):
+            assert ".clg-coin-prior-choose-dialog" in script
+            return next(states, "game_running")
+        if "coin-prior-choose-item" in script:
+            select_scripts.append((script, args))
+            return None
+        return True
+
+    driver.execute_script.side_effect = execute
+
+    assert controller._wait_in_queue(300) is True
+    assert len(select_scripts) == 1
+    script, args = select_scripts[0]
+    assert ".clg-coin-prior-choose-dialog" in script
+    assert ".coin-prior-choose-item, .coin-prior-choose-item-include-info" in script
+    assert args == (1,)
+
+
+def test_pc_time_insufficient_dialog_ignores_hidden_and_paid_confirm_dialog():
+    """PC 端时长不足检测应跳过隐藏节点，且不得把含「无法消耗免费时长」的付费二次确认弹窗误判为时长不足。"""
+    controller = object.__new__(CloudGameController)
+    controller.driver = MagicMock()
+
+    controller.driver.find_elements.return_value = [
+        SimpleNamespace(is_displayed=lambda: False, text="星云币时长不足"),
+        SimpleNamespace(
+            is_displayed=lambda: True,
+            text="是否使用星云币时长进入游戏 使用后可优先排队进入游戏，本次游戏仅可使用星云币时长，无法消耗免费时长",
+        ),
+    ]
+    assert controller._check_time_insufficient_dialog() is False
+
+    controller.driver.find_elements.return_value = [
+        SimpleNamespace(is_displayed=lambda: False, text="星云币时长不足"),
+        SimpleNamespace(is_displayed=lambda: True, text="本次游戏享受了星云币专属优先通道，无法消耗免费时长"),
+    ]
+    assert controller._check_time_insufficient_dialog() is True
+
