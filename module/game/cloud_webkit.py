@@ -1605,6 +1605,50 @@ class WebKitCloudSession:
 
         self._log_error(f"相关页面和截图已经保存到：{dump_dir}")
 
+    def _leave_queue_before_quit(self, *, timeout: float = 4.0) -> bool:
+        """关闭 WebKit 宿主前若处于排队态，先点击「退出排队 → 确认退出」触发服务端 leaveDispatchQueue。"""
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        confirmed_leave = False
+        saw_queue = False
+        while time.monotonic() < deadline:
+            try:
+                res = self._lobby_action("leave_queue", {})
+            except Exception as exc:
+                self._log_debug(f"关闭前退出云游戏排队失败（可忽略）：{exc}")
+                return False
+            if not isinstance(res, dict):
+                return False
+            action = res.get("action")
+            queuing = bool(res.get("queuing"))
+            if action == "not_queuing" and not queuing:
+                if saw_queue:
+                    if confirmed_leave:
+                        settle = min(0.7, max(0.0, deadline - time.monotonic()))
+                        if settle > 0:
+                            time.sleep(settle)
+                    self._log_info("已退出云游戏排队")
+                    return True
+                return False
+            if action is None:
+                return False
+            saw_queue = True
+            if action in ("confirm_leave_queue", "clicked_and_confirmed"):
+                confirmed_leave = True
+                if not queuing:
+                    settle = min(0.7, max(0.0, deadline - time.monotonic()))
+                    if settle > 0:
+                        time.sleep(settle)
+                    self._log_info("已退出云游戏排队")
+                    return True
+            if res.get("ok") is False:
+                self._log_debug(f"退出云游戏排队未找到按钮（{action}），继续关闭宿主")
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.2, remaining))
+        return False
+
     def stop_game(self) -> bool:
         # 清理可能残留的二维码图片
         try:
@@ -1625,6 +1669,7 @@ class WebKitCloudSession:
                     )
                 except Exception:
                     pass
+                self._leave_queue_before_quit(timeout=4.0)
                 try:
                     self.eval_js(
                         "JSON.stringify(window.__m7aWebKitBridge ? window.__m7aWebKitBridge.stopGame() : {ok:false})",
@@ -1694,5 +1739,6 @@ class WebKitCloudSession:
             self._log_warning(f"关闭内置浏览器失败: {exc}")
             return False
 
+        self.reset_queue_wait()
         self.controller._preserve_browser_on_exit = True
         return True

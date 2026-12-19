@@ -118,6 +118,8 @@ def test_webkit_bridge_asset_exists_and_contains_core_api():
         ".clg-coin-prior-choose-dialog",
         ".coin-prior-choose-item, .coin-prior-choose-item-include-info",
         "是否使用星云币时长进入游戏",
+        "leave_queue",
+        "退出排队后再次进入将重新排队",
     ):
         assert token in source
 
@@ -381,6 +383,58 @@ def test_webkit_session_stop_game_releases_stops_and_quits(monkeypatch):
     assert "/flush_cookies" in http_paths
     assert "/quit" in http_paths
     assert session.is_connected() is False
+
+
+def test_webkit_session_stop_game_leaves_queue_before_quit(monkeypatch):
+    ctrl = _make_controller(browser_type="webkit")
+    session = WebKitCloudSession(ctrl)
+    session._queue_deadline = 999.0
+    session._entry_request = "sent"
+    session._paid_time = 30
+
+    now = [0.0]
+    sleeps = []
+    monkeypatch.setattr(cloud_webkit.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(cloud_webkit.time, "sleep", lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)))
+
+    leave_steps = iter([
+        {"ok": True, "action": "clicked_quit", "queuing": True},
+        {"ok": True, "action": "confirm_leave_queue", "queuing": False},
+    ])
+    actions = []
+    fake_client = MagicMock()
+
+    def _req(path, payload=None, timeout=10.0):
+        if path == "/eval":
+            script = payload["script"]
+            if "leave_queue" in script:
+                res = next(leave_steps)
+                actions.append(("leave_queue", res["action"]))
+                return {"ok": True, "result": res}
+            if "stopGame" in script:
+                actions.append(("stopGame", None))
+            return {"ok": True, "result": {"ok": True}}
+        if path == "/probe":
+            return {"ok": True, "result": {"probe": {"pinia": {"clientConnect": False}}, "entry": {"videoReady": False}}}
+        if path == "/quit":
+            actions.append(("quit", None))
+        return {"ok": True}
+
+    fake_client.request_json.side_effect = _req
+    session.client = fake_client
+    monkeypatch.setattr(session, "close_all_m7a_hosts", lambda **_: [])
+
+    assert session.stop_game() is True
+    assert actions[:3] == [
+        ("leave_queue", "clicked_quit"),
+        ("leave_queue", "confirm_leave_queue"),
+        ("stopGame", None),
+    ]
+    assert ("quit", None) in actions
+    assert any(s >= 0.5 for s in sleeps)
+    assert session._queue_deadline is None
+    assert session._entry_request is None
+    assert session._paid_time == 0
 
 
 def test_webkit_is_game_running_clears_stale_client_after_window_close(monkeypatch):

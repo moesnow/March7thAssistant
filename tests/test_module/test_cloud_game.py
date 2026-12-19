@@ -1219,3 +1219,56 @@ def test_pc_time_insufficient_dialog_ignores_hidden_and_paid_confirm_dialog():
     ]
     assert controller._check_time_insufficient_dialog() is True
 
+
+def test_pc_stop_game_leaves_queue_before_closing_browser_and_resets_state(monkeypatch):
+    """PC 端 stop_game 关闭浏览器前若在排队，应先走退出排队确认流程，并重置队列等待状态。"""
+    from module.game import cloud as cloud_module
+
+    now = [0.0]
+    sleeps = []
+    monkeypatch.setattr(cloud_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(cloud_module.time, "sleep", lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)))
+
+    controller = object.__new__(CloudGameController)
+    controller._use_webkit = lambda: False
+    controller.logger = MagicMock()
+    controller._queue_deadline = 999.0
+    controller._entry_request = "sent"
+    controller._paid_time = 60
+    controller.close_all_m7a_browser = MagicMock(return_value=[])
+
+    driver = MagicMock()
+    driver.command_executor._client_config.timeout = 120
+    events = []
+    responses = iter([
+        {"ok": True, "action": "clicked_quit", "queuing": True},
+        {"ok": True, "action": "confirm_leave_queue", "queuing": False},
+    ])
+
+    def exec_script(script, *_args):
+        if "退出排队后再次进入将重新排队" in script:
+            res = next(responses)
+            events.append(("leave_step", res["action"]))
+            return res
+        return None
+
+    driver.execute_script.side_effect = exec_script
+    driver.execute.side_effect = lambda cmd: events.append(("driver_execute", cmd))
+    driver.quit.side_effect = lambda: events.append(("driver_quit", None))
+    controller.driver = driver
+
+    with patch.object(os.path, "exists", return_value=False):
+        assert controller.stop_game() is True
+
+    assert events[0] == ("leave_step", "clicked_quit")
+    assert events[1] == ("leave_step", "confirm_leave_queue")
+    assert events[2][0] == "driver_execute"
+    assert events[3] == ("driver_quit", None)
+    assert any(s >= 0.5 for s in sleeps), "确认退排后应留出短暂窗口让 leaveDispatchQueue 请求发出"
+    assert controller.driver is None
+    assert controller._queue_deadline is None
+    assert controller._entry_request is None
+    assert controller._paid_time == 0
+    assert driver.command_executor._client_config.timeout == 120
+
+

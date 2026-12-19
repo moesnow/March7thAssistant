@@ -334,8 +334,16 @@ class WebCloudHostTest {
         assertTrue(isProbeDisconnected("""{"ok":true,"connected":false,"started":false}"""))
         assertFalse(isProbeDisconnected("""{"ok":true,"entryState":"game_running","player":{"connected":true,"started":true,"pcEventLayer":true}}"""))
         assertFalse(isProbeDisconnected("""{"ok":true,"entryState":"game_loading","player":{"connected":false,"started":false,"pcEventLayer":false}}"""))
+        assertFalse(isProbeDisconnected("""{"ok":true,"entryState":"in_queue","queue":{"queuing":true},"player":{"connected":false,"started":false,"pcEventLayer":false}}"""))
+        assertFalse(isProbeDisconnected("""{"ok":true,"entryState":null,"queue":{"queuing":true},"player":{"connected":false,"started":false,"pcEventLayer":false}}"""))
         assertFalse(isProbeDisconnected("""{"ok":true,"entryState":"signed_in_lobby","player":{"connected":false,"started":true,"pcEventLayer":false}}"""))
         assertFalse(isProbeDisconnected("""{"ok":false,"code":"webview_bridge_mismatch"}"""))
+
+        assertTrue(isProbeQueuing("""{"ok":true,"entryState":"in_queue","queue":{"queuing":true}}"""))
+        assertTrue(isProbeQueuing("""{"ok":true,"entryState":"in_queue","queue":{"queuing":false}}"""))
+        assertTrue(isProbeQueuing("""{"ok":true,"entryState":null,"queue":{"queuing":true}}"""))
+        assertFalse(isProbeQueuing("""{"ok":true,"entryState":"signed_in_lobby","queue":{"queuing":false}}"""))
+        assertFalse(isProbeQueuing("""{"ok":false,"entryState":"in_queue"}"""))
 
         assertEquals(true, isProbeLoggedIn("""{"ok":true,"loggedIn":true,"entryState":"signed_in_lobby"}"""))
         assertEquals(false, isProbeLoggedIn("""{"ok":true,"loggedIn":false,"entryState":"login"}"""))

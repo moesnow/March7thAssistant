@@ -1202,12 +1202,25 @@ def test_finish_run_graceful_stop_and_unconfirmed(fast_controller):
     assert local_pause2.enabled is False
     assert local_pause2.stop_requested is False
 
-    # 3. 宿主未确认退出 -> 返回 False
+    # 3. 宿主未确认退出 -> 返回 False，但仍调用 resetSessionState 兜底重置浏览器状态
     host3 = FakeWebCloudHost()
     host3.exit_response = {"ok": False, "code": "cleanup_pending", "message": "timeout"}
+    reset_calls = []
+    host3.resetSessionState = lambda: (reset_calls.append("reset"), json.dumps({"ok": True}))[1]
     ctl3, _, _, _ = fast_controller(host=host3)
     assert ctl3.finish_run(graceful=True) is False
     assert host3.exit_calls == [8000]
+    assert reset_calls == ["reset"]
+
+    # 4. 排队中退出返回 leftQueue=True -> 确认退出并触发 resetSessionState
+    host4 = FakeWebCloudHost()
+    host4.exit_response = {"ok": True, "disconnected": True, "leftQueue": True}
+    reset_calls_4 = []
+    host4.resetSessionState = lambda: (reset_calls_4.append("reset"), json.dumps({"ok": True}))[1]
+    ctl4, _, _, _ = fast_controller(host=host4)
+    assert ctl4.finish_run(graceful=False) is True
+    assert host4.exit_calls == [8000]
+    assert reset_calls_4 == ["reset"]
 
 
 # ==================== 8. Android 平台控制器工厂分派 ====================

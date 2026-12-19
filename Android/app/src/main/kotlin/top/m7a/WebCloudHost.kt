@@ -421,11 +421,21 @@ internal fun readStreamBytesCompat(input: InputStream, maxBytes: Int = Int.MAX_V
 internal fun sanitizeEvalExpression(expression: String): String =
     expression.trim().trimEnd(';').trim()
 
+internal fun isProbeQueuing(probeJson: String): Boolean {
+    val root = runCatching { Json.decode(probeJson) as? Map<*, *> }.getOrNull() ?: return false
+    if (root["ok"] != true) return false
+    if (root["entryState"] as? String == "in_queue") return true
+    val queue = root["queue"] as? Map<*, *>
+    return queue?.get("queuing") == true
+}
+
 internal fun isProbeDisconnected(probeJson: String): Boolean {
     val root = runCatching { Json.decode(probeJson) as? Map<*, *> }.getOrNull() ?: return false
     if (root["ok"] != true) return false
     val entryState = root["entryState"] as? String
-    if (entryState == "game_running" || entryState == "game_loading") return false
+    if (entryState == "game_running" || entryState == "game_loading" || entryState == "in_queue") return false
+    val queue = root["queue"] as? Map<*, *>
+    if (queue?.get("queuing") == true) return false
     val player = root["player"] as? Map<*, *>
     if (player != null) {
         val connected = player["connected"] as? Boolean
@@ -1213,6 +1223,7 @@ class WebCloudHost(
             val current = view.url.orEmpty()
             val needsLoad = modeChanged ||
                 mainFrameLoadFailed ||
+                currentUrl.equals("about:blank", ignoreCase = true) ||
                 current.isBlank() ||
                 current.equals("about:blank", ignoreCase = true) ||
                 !isOfficialCloudHost(current) ||
@@ -2058,17 +2069,79 @@ class WebCloudHost(
             .getOrElse { errorJson("webview_timeout", "releaseAllInputs timed out") }
     }
 
-    /** 11. 调用官方页面 stopGame() 并轮询确认串流断开；永不因任务取消而跳过。 */
+    /** 11. 若在排队先走官方退出排队接口，否则调用 stopGame() 并轮询确认断开；收尾强制重置 WebView 状态，永不因任务取消而跳过。 */
     @JvmOverloads
     fun exitCloudGame(timeoutMs: Int = 8_000): String {
         val effectiveTimeout = timeoutMs.coerceAtLeast(1_000)
         val deadline = SystemClock.elapsedRealtime() + effectiveTimeout
         releaseAllInputs()
 
-        // 未进入游戏（如未登录、大厅、排队前取消或页面尚未加载播放器）时直接确认已断开，避免误触 stopGame 报 cleanup_pending。
-        val preProbe = probePageNoCancel(minOf(effectiveTimeout, 1_500))
+        var preProbe = probePageNoCancel(minOf(effectiveTimeout, 1_500))
+        if (isProbeQueuing(preProbe)) {
+            var leftByAction = false
+            var bridgeFailed = false
+            var transitionedToGame = false
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (!renderAliveFlag || webView == null) {
+                    resetSessionStateSync()
+                    return Json.encode(linkedMapOf("ok" to true, "disconnected" to true, "leftQueue" to true))
+                }
+                val leaveResp = callLeaveQueueOnMain(minOf(2_000, (deadline - SystemClock.elapsedRealtime()).toInt().coerceAtLeast(400)))
+                val leaveMap = runCatching { Json.decode(leaveResp) as? Map<*, *> }.getOrNull()
+                val leaveOk = leaveMap?.get("ok") == true
+                val leaveCode = (leaveMap?.get("code") as? String) ?: (leaveMap?.get("errorCode") as? String)
+                val action = leaveMap?.get("action") as? String
+                if (action == "confirm_leave_queue" || action == "clicked_and_confirmed") {
+                    leftByAction = true
+                }
+                if (!leaveOk && leaveCode == "webview_bridge_mismatch") {
+                    bridgeFailed = true
+                    break
+                }
+                try {
+                    Thread.sleep(minOf(200L, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+                val probe = probePageNoCancel(minOf(1_500, (deadline - SystemClock.elapsedRealtime()).toInt().coerceAtLeast(300)))
+                preProbe = probe
+                if (!isProbeQueuing(probe)) {
+                    if (isProbeDisconnected(probe)) {
+                        if (leftByAction) {
+                            // 官方 exitQueue() 先切回大厅再异步发 POST /dispatcher/api/leaveDispatchQueue，留出短暂窗口让请求落达服务端。
+                            val settleMs = minOf(700L, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                            if (settleMs > 0L) {
+                                try {
+                                    Thread.sleep(settleMs)
+                                } catch (_: InterruptedException) {
+                                    Thread.currentThread().interrupt()
+                                }
+                            }
+                        }
+                        resetSessionStateSync()
+                        recordEvent("exit_queue_left", "confirmed=$leftByAction,reset=blank")
+                        return Json.encode(linkedMapOf("ok" to true, "disconnected" to true, "leftQueue" to true))
+                    }
+                    // 刚巧在退排瞬间排到并切入游戏加载/串流，继续走下方 stopGame() 断开。
+                    transitionedToGame = true
+                    break
+                }
+            }
+            if (!transitionedToGame) {
+                resetSessionStateSync()
+                recordEvent("exit_queue_timeout_blank", if (bridgeFailed) "bridge_mismatch" else "forced about:blank")
+                return errorJson(
+                    if (bridgeFailed) "webview_bridge_mismatch" else "cleanup_pending",
+                    "Timed out leaving cloud game queue; navigated to about:blank",
+                )
+            }
+        }
+
+        // 未进入游戏（如未登录、大厅、选队弹窗、报错弹窗或播放器未加载）时直接确认已断开并重置页面状态，避免残留弹窗或前端状态。
         if (isProbeDisconnected(preProbe)) {
-            recordEvent("exit_already_disconnected", "pre_probe")
+            resetSessionStateSync()
+            recordEvent("exit_already_disconnected", "pre_probe,reset=blank")
             return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
         }
 
@@ -2093,12 +2166,13 @@ class WebCloudHost(
 
         val stopMap = runCatching { Json.decode(stopResp) as? Map<*, *> }.getOrNull()
         if (stopMap?.get("disconnected") == true && stopMap["ok"] == true) {
+            resetSessionStateSync()
             return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
         }
         val stopOk = stopMap?.get("ok") == true
         val stopCode = (stopMap?.get("code") as? String) ?: (stopMap?.get("errorCode") as? String)
         if (!stopOk && stopCode == "webview_bridge_mismatch") {
-            forceNavigateBlankOnMain()
+            resetSessionStateSync()
             recordEvent("exit_fallback_blank", "bridge_mismatch")
             return errorJson("webview_bridge_mismatch", (stopMap?.get("message") as? String) ?: "stopGame unavailable; navigated to about:blank")
         }
@@ -2106,11 +2180,13 @@ class WebCloudHost(
         // 轮询 probe() 至 !connected && !started 且播放器卸载。
         while (SystemClock.elapsedRealtime() < deadline) {
             if (!renderAliveFlag || webView == null) {
+                resetSessionStateSync()
                 return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
             }
             val probe = probePageNoCancel(minOf(1_500, (deadline - SystemClock.elapsedRealtime()).toInt().coerceAtLeast(300)))
             if (isProbeDisconnected(probe)) {
-                recordEvent("exit_confirmed", "disconnected=true")
+                resetSessionStateSync()
+                recordEvent("exit_confirmed", "disconnected=true,reset=blank")
                 return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
             }
             try {
@@ -2121,9 +2197,25 @@ class WebCloudHost(
             }
         }
         // 超时兜底：强制导航 about:blank 断开 WebRTC 串流，避免白耗免费时长。
-        forceNavigateBlankOnMain()
+        resetSessionStateSync()
         recordEvent("exit_timeout_blank", "forced about:blank")
         return errorJson("cleanup_pending", "Timed out confirming cloud game disconnect; navigated to about:blank")
+    }
+
+    /**
+     * 任务收尾兜底：强制重置 WebView 页面状态至 about:blank，清理残余弹窗、排队轮询定时器与前端内存态，
+     * 同时持久化并保留登录态 Cookie；登录竖屏模式期间不干扰用户登录。
+     */
+    fun resetSessionState(): String {
+        if (viewportModeValue == MODE_LOGIN_PORTRAIT) {
+            return okJson()
+        }
+        return executeOnMain(3_000, respectCancel = false) { out ->
+            if (viewportModeValue != MODE_LOGIN_PORTRAIT) {
+                resetSessionStateOnMain()
+            }
+            out.complete(okJson())
+        } ?: errorJson("webview_timeout", "resetSessionState timed out")
     }
 
     /** 12. 写入 Android 系统剪贴板，并经页面 bridge.setClipboard 同步到远端云游戏剪贴板（供兑换码步骤使用）。 */
@@ -2319,7 +2411,7 @@ class WebCloudHost(
             return@executeOnMain
         }
         val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.probe!=='function'){" +
-            "if(!document.querySelector('.game-player')){return {ok:true,connected:false,started:false};}" +
+            "if(!document.querySelector('.game-player')&&!document.querySelector(\"[class*='waiting-in-queue']\")){return {ok:true,connected:false,started:false};}" +
             "return {ok:false};}" +
             "try{return window.m7cloud.probe()}catch(e){return {ok:false}}})()"
         view.evaluateJavascript(js) { raw ->
@@ -2328,12 +2420,61 @@ class WebCloudHost(
         }
     } ?: errorJson("webview_timeout", "probe timed out")
 
-    private fun forceNavigateBlankOnMain() {
-        runOnMain {
-            webView?.takeIf { renderAliveFlag }?.loadUrl("about:blank")
-            currentUrl = "about:blank"
-            bridgeReadyFlag = false
+    private fun callLeaveQueueOnMain(timeoutMs: Int): String = executeOnMain(timeoutMs, respectCancel = false) { out ->
+        val view = webView
+        if (view == null || !renderAliveFlag || !isOfficialCloudHost(view.url)) {
+            out.complete(Json.encode(linkedMapOf("ok" to true, "action" to "not_queuing", "queuing" to false)))
+            return@executeOnMain
         }
+        val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.leaveQueue!=='function'){" +
+            "return {ok:false,code:'webview_bridge_mismatch',message:'window.m7cloud.leaveQueue unavailable'};}" +
+            "try{return window.m7cloud.leaveQueue()}catch(e){return {ok:false,code:'webview_bridge_mismatch',message:String(e&&e.message?e.message:e)}}})()"
+        view.evaluateJavascript(js) { raw ->
+            val map = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+            out.complete(if (map != null) Json.encode(map) else errorJson("webview_bridge_mismatch", "leaveQueue() returned non-object"))
+        }
+    } ?: errorJson("webview_timeout", "leaveQueue call timed out")
+
+    private fun resetSessionStateSync() {
+        if (viewportModeValue == MODE_LOGIN_PORTRAIT) return
+        val done = executeOnMain(2_000, respectCancel = false) { out ->
+            if (viewportModeValue != MODE_LOGIN_PORTRAIT) {
+                resetSessionStateOnMain()
+            }
+            out.complete("ok")
+        }
+        if (done == null) {
+            runOnMain {
+                if (viewportModeValue != MODE_LOGIN_PORTRAIT) {
+                    resetSessionStateOnMain()
+                }
+            }
+        }
+    }
+
+    private fun resetSessionStateOnMain() {
+        val view = webView
+        val alreadyBlank = currentUrl.equals("about:blank", ignoreCase = true) &&
+            !bridgeReadyFlag &&
+            popupWebView == null &&
+            (view == null || !renderAliveFlag || view.url.orEmpty().equals("about:blank", ignoreCase = true))
+        generation.incrementAndGet()
+        frameChannel.failAll("webview_call_cancelled", "WebView session reset")
+        releaseAllOnMain()
+        closePopupOnMain()
+        if (alreadyBlank) {
+            return
+        }
+        if (view != null && renderAliveFlag) {
+            runCatching { CookieManager.getInstance().flush() }
+            runCatching { view.stopLoading() }
+            view.loadUrl("about:blank")
+        }
+        currentUrl = "about:blank"
+        bridgeReadyFlag = false
+        mainFrameLoadFailed = false
+        fittedViewportWidth = 0
+        recordEvent("session_reset_blank", "forced about:blank")
     }
 
     private fun ensureWebViewOnMain(): AspectFrameLayout {

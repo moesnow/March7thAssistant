@@ -2369,6 +2369,110 @@ class CloudGameController(GameControllerBase):
         for k, v in ls.items():
             self.driver.execute_script(f"localStorage.setItem('{k}', arguments[0]);", v)
 
+    _LEAVE_QUEUE_STEP_SCRIPT = """
+        const visible = el => !!(el && el.isConnected && el.getClientRects().length && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
+        const norm = el => String((el && (el.innerText || el.textContent)) || '').replace(/\\s+/g, '').trim();
+        const isStoreQueuing = () => {
+            try {
+                const app = document.querySelector('#app');
+                const pinia = app && app.__vue_app__ && app.__vue_app__.config && app.__vue_app__.config.globalProperties && app.__vue_app__.config.globalProperties.$pinia;
+                const dispatch = pinia && pinia._s && pinia._s.get('dispatch');
+                return !!(dispatch && dispatch.isQueuing);
+            } catch (e) {
+                return false;
+            }
+        };
+        const isQueuingNow = () => Array.from(document.querySelectorAll("[class*='waiting-in-queue']")).some(visible) || isStoreQueuing();
+        const findConfirmExit = () => {
+            const dlgs = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], .van-dialog, .clg-confirm-dialog, [class*='dialog'], [class*='modal']")).filter(visible);
+            let sawDialog = false;
+            for (const d of dlgs) {
+                if (!norm(d).includes('退出排队后再次进入将重新排队')) continue;
+                sawDialog = true;
+                const btns = Array.from(d.querySelectorAll("button, [role='button'], a, div[class*='btn'], span[class*='btn']")).filter(visible);
+                for (const b of btns) {
+                    const t = norm(b);
+                    if (!t || t.length > 24 || t.includes('继续排队') || t.includes('取消')) continue;
+                    if (t.includes('确认退出') || t.includes('确定退出') || t === '确定' || t === '确认') {
+                        return {sawDialog: true, btn: b};
+                    }
+                }
+            }
+            return {sawDialog: sawDialog, btn: null};
+        };
+        const c0 = findConfirmExit();
+        if (c0.sawDialog) {
+            if (c0.btn) {
+                c0.btn.click();
+                return {ok: true, action: 'confirm_leave_queue', queuing: isQueuingNow()};
+            }
+            return {ok: false, action: 'confirm_button_missing', queuing: isQueuingNow()};
+        }
+        if (!isQueuingNow()) {
+            return {ok: true, action: 'not_queuing', queuing: false};
+        }
+        let quitBtn = Array.from(document.querySelectorAll('.waiting-in-queue-footer, .waiting-in-queue__bottom__footer')).find(visible);
+        if (!quitBtn) {
+            const roots = Array.from(document.querySelectorAll("[class*='waiting-in-queue']")).filter(visible);
+            for (const r of roots) {
+                quitBtn = Array.from(r.querySelectorAll('button, div, span')).find(el => visible(el) && norm(el) === '退出排队');
+                if (quitBtn) break;
+            }
+        }
+        if (!quitBtn) {
+            return {ok: false, action: 'quit_button_missing', queuing: true};
+        }
+        quitBtn.click();
+        const c1 = findConfirmExit();
+        if (c1.btn) {
+            c1.btn.click();
+            return {ok: true, action: 'clicked_and_confirmed', queuing: isQueuingNow()};
+        }
+        return {ok: true, action: 'clicked_quit', queuing: isQueuingNow()};
+    """
+
+    def _leave_queue_if_needed(self, driver, *, timeout: float = 4.0) -> bool:
+        """关闭浏览器前若页面处于排队态，先通过官方「退出排队 → 确认退出」触发服务端 leaveDispatchQueue。"""
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        confirmed_leave = False
+        saw_queue = False
+        while time.monotonic() < deadline:
+            try:
+                res = driver.execute_script(self._LEAVE_QUEUE_STEP_SCRIPT)
+            except Exception as exc:
+                self.log_debug(f"关闭浏览器前检查/退出云游戏排队失败（可忽略）: {exc}")
+                return False
+            if not isinstance(res, dict):
+                return False
+            action = res.get("action")
+            queuing = bool(res.get("queuing"))
+            if action == "not_queuing" and not queuing:
+                if saw_queue:
+                    if confirmed_leave:
+                        settle = min(0.7, max(0.0, deadline - time.monotonic()))
+                        if settle > 0:
+                            time.sleep(settle)
+                    self.log_info("已退出云游戏排队")
+                    return True
+                return False
+            saw_queue = True
+            if action in ("confirm_leave_queue", "clicked_and_confirmed"):
+                confirmed_leave = True
+                if not queuing:
+                    settle = min(0.7, max(0.0, deadline - time.monotonic()))
+                    if settle > 0:
+                        time.sleep(settle)
+                    self.log_info("已退出云游戏排队")
+                    return True
+            if res.get("ok") is False:
+                self.log_debug(f"退出云游戏排队未找到目标按钮（{action}），将继续关闭浏览器")
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.2, remaining))
+        return False
+
     def stop_game(self) -> bool:
         """退出游戏，关闭浏览器"""
         if self._use_webkit():
@@ -2386,8 +2490,10 @@ class CloudGameController(GameControllerBase):
             driver = self.driver
             client_config = driver.command_executor._client_config
             previous_timeout = client_config.timeout
-            client_config.timeout = min(previous_timeout, 15) if previous_timeout is not None else 15
             try:
+                client_config.timeout = min(previous_timeout, 3) if previous_timeout is not None else 3
+                self._leave_queue_if_needed(driver, timeout=4.0)
+                client_config.timeout = min(previous_timeout, 15) if previous_timeout is not None else 15
                 try:
                     driver.execute(Command.CLOSE)
                     self.log_info("关闭浏览器成功")
@@ -2400,6 +2506,8 @@ class CloudGameController(GameControllerBase):
             finally:
                 client_config.timeout = previous_timeout
                 self.driver = None
+
+        self.reset_queue_wait()
 
         # 清理所有未正常退出的浏览器
         try:

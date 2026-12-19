@@ -59,6 +59,7 @@
       queueSelectDialog: "[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog",
       queueChoiceItem: '.coin-prior-choose-item, .coin-prior-choose-item-include-info',
       waitingInQueue: "[class*='waiting-in-queue']",
+      queueQuitBtn: '.waiting-in-queue-footer, .waiting-in-queue__bottom__footer',
       queueTimeHideText: '.time-hide__text',
       queueSingleRow: '.single-row',
       queueSingleRowVal: '.single-row .single-row__val',
@@ -161,6 +162,19 @@
       agreementAcceptButtons: [
         '接受',
         '同意'
+      ],
+      queueExitConfirm: [
+        '退出排队后再次进入将重新排队'
+      ],
+      queueExitConfirmButtons: [
+        '确认退出',
+        '确定退出',
+        '确定',
+        '确认'
+      ],
+      queueExitCancelButtons: [
+        '继续排队',
+        '取消'
       ]
     }
   };
@@ -1835,6 +1849,7 @@
           isProtected =
             containsAny(txt, K.insufficientTime) ||
             containsAny(txt, K.paidTimeConfirm) ||
+            containsAny(txt, K.queueExitConfirm) ||
             containsAny(txt, K.disconnectDuplicateLogin) ||
             containsAny(txt, K.disconnectKickedIdle) ||
             containsAny(txt, K.disconnectSessionEnded) ||
@@ -1865,6 +1880,98 @@
           ok: true,
           dismissed: actions.length,
           actions: actions,
+          bridgeVersion: BRIDGE_VERSION
+        };
+      });
+    },
+
+    leaveQueue: function () {
+      return runSafe(function () {
+        var S = OFFICIAL_ADAPTER.selectors;
+        var K = OFFICIAL_ADAPTER.dialogKeywords;
+        var dispatchStore = getStore(OFFICIAL_ADAPTER.stores.dispatch);
+        var confirmDialog, confirmBtn, quitBtn, queuing, queueRoots, candidates, i, j, txt;
+
+        confirmDialog = findDialogMatching(K.queueExitConfirm);
+        if (confirmDialog) {
+          confirmBtn = findButtonByText(
+            confirmDialog,
+            K.queueExitConfirmButtons,
+            K.queueExitCancelButtons
+          );
+          if (confirmBtn && typeof confirmBtn.click === 'function') {
+            confirmBtn.click();
+            return {
+              ok: true,
+              clicked: true,
+              action: 'confirm_leave_queue',
+              queuing: Boolean(hasVisible(S.waitingInQueue) || (dispatchStore && dispatchStore.isQueuing)),
+              bridgeVersion: BRIDGE_VERSION
+            };
+          }
+          throw mismatchError('queueExitConfirmButton', 'Queue exit confirmation button not found');
+        }
+
+        queuing = Boolean(hasVisible(S.waitingInQueue) || (dispatchStore && dispatchStore.isQueuing));
+        if (!queuing) {
+          return {
+            ok: true,
+            clicked: false,
+            action: 'not_queuing',
+            queuing: false,
+            bridgeVersion: BRIDGE_VERSION
+          };
+        }
+
+        quitBtn = findVisible(S.queueQuitBtn);
+        if (!quitBtn) {
+          queueRoots = queryAll(S.waitingInQueue);
+          for (i = 0; i < queueRoots.length && !quitBtn; i += 1) {
+            if (!isVisible(queueRoots[i])) {
+              continue;
+            }
+            candidates = queryAll('button, div, span', queueRoots[i]);
+            for (j = 0; j < candidates.length; j += 1) {
+              if (!isVisible(candidates[j])) {
+                continue;
+              }
+              txt = String(elementText(candidates[j])).replace(/\s+/g, '').trim();
+              if (txt === '退出排队') {
+                quitBtn = candidates[j];
+                break;
+              }
+            }
+          }
+        }
+        if (!quitBtn || typeof quitBtn.click !== 'function') {
+          throw mismatchError('queueQuitBtn', 'Queue quit button (.waiting-in-queue-footer) not found');
+        }
+        quitBtn.click();
+
+        confirmDialog = findDialogMatching(K.queueExitConfirm);
+        if (confirmDialog) {
+          confirmBtn = findButtonByText(
+            confirmDialog,
+            K.queueExitConfirmButtons,
+            K.queueExitCancelButtons
+          );
+          if (confirmBtn && typeof confirmBtn.click === 'function') {
+            confirmBtn.click();
+            return {
+              ok: true,
+              clicked: true,
+              action: 'clicked_and_confirmed',
+              queuing: Boolean(hasVisible(S.waitingInQueue) || (dispatchStore && dispatchStore.isQueuing)),
+              bridgeVersion: BRIDGE_VERSION
+            };
+          }
+        }
+
+        return {
+          ok: true,
+          clicked: true,
+          action: 'clicked_quit',
+          queuing: Boolean(hasVisible(S.waitingInQueue) || (dispatchStore && dispatchStore.isQueuing)),
           bridgeVersion: BRIDGE_VERSION
         };
       });

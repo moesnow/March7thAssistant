@@ -1437,13 +1437,23 @@ class AndroidWebCloudController(GameControllerBase):
             data = self._parse_host_json(host.exitCloudGame(int(self._exit_timeout_ms)), default_code="cleanup_pending")
             confirmed = data.get("ok") is True and data.get("disconnected") is True
             if confirmed:
-                self.log_info("网页云游戏串流已确认断开")
+                if data.get("leftQueue") is True:
+                    self.log_info("已退出云游戏排队并重置页面状态")
+                else:
+                    self.log_info("网页云游戏串流已确认断开")
             else:
                 self.log_warning(f"网页云游戏退出未确认：{data.get('code') or data.get('message')}")
             return confirmed
         except Exception as exc:
             self.log_warning(f"退出网页云游戏异常：{exc}")
             return False
+        finally:
+            reset_state = getattr(host, "resetSessionState", None)
+            if callable(reset_state):
+                try:
+                    reset_state()
+                except Exception as exc:
+                    self.log_debug(f"重置网页云游戏会话状态失败（可忽略）：{exc}")
 
     def finish_run(self, graceful: bool = True) -> bool:
         """任务收尾：先释放输入、解绑暂停控制，再确认串流已断开；返回是否确认退出。"""

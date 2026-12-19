@@ -1563,14 +1563,18 @@ class TaskController private constructor(private val context: Context) {
                                 if (webHostLazy.isInitialized()) {
                                     webHost.setPaused(false)
                                     webHost.releaseAllInputs()
-                                    if (!webExitConfirmed) {
-                                        val exitResp = webHost.exitCloudGame(8_000)
-                                        val exitMap = runCatching { Json.decode(exitResp) as? Map<*, *> }.getOrNull()
-                                        if (exitMap?.get("ok") != true) {
-                                            val code = exitMap?.get("code") as? String ?: "cleanup_pending"
-                                            val msg = exitMap?.get("message") as? String ?: "WebView exit unconfirmed"
-                                            throw IllegalStateException("$code: $msg")
+                                    try {
+                                        if (!webExitConfirmed) {
+                                            val exitResp = webHost.exitCloudGame(8_000)
+                                            val exitMap = runCatching { Json.decode(exitResp) as? Map<*, *> }.getOrNull()
+                                            if (exitMap?.get("ok") != true) {
+                                                val code = exitMap?.get("code") as? String ?: "cleanup_pending"
+                                                val msg = exitMap?.get("message") as? String ?: "WebView exit unconfirmed"
+                                                throw IllegalStateException("$code: $msg")
+                                            }
                                         }
+                                    } finally {
+                                        webHost.resetSessionState()
                                     }
                                 }
                             } else {

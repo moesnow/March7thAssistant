@@ -445,6 +445,34 @@ function createHarness(config) {
     };
   }
 
+  if (cfg.spawnQueueExitConfirmOnQuitClick) {
+    onClickHandlers.spawnQueueExitConfirm = () => {
+      addNode({
+        tagName: 'DIV',
+        className: 'van-popup van-dialog clg-confirm-dialog',
+        attrs: { role: 'dialog', 'aria-labelledby': '提示' },
+        children: [
+          { tagName: 'DIV', className: 'van-dialog__header', text: '提示' },
+          {
+            tagName: 'DIV',
+            className: 'van-dialog__content',
+            children: [
+              { tagName: 'DIV', className: 'van-dialog__message', text: '退出排队后再次进入将重新排队' },
+            ],
+          },
+          {
+            tagName: 'DIV',
+            className: 'van-dialog__footer',
+            children: [
+              { tagName: 'BUTTON', id: 'btn-keep-queue', className: 'van-dialog__cancel', text: '继续排队' },
+              { tagName: 'BUTTON', id: 'btn-confirm-exit-queue', className: 'van-dialog__confirm', text: '确认退出' },
+            ],
+          },
+        ],
+      }, body || root);
+    };
+  }
+
   function DocumentCtor() {}
   function ElementCtor() {}
   ElementCtor.prototype = MockElement.prototype;
@@ -2355,4 +2383,89 @@ def test_paid_time_confirm_official_vant_dom_not_insufficient_and_finds_buttons(
     assert decline_res["results"][0]["code"] == "cloud_paid_time_disabled"
     assert decline_res["results"][0]["declined"] is True
     assert decline_res["state"]["clicks"] == ["btn-cancel"]
+
+
+def test_leave_queue_clicks_quit_and_confirms_vant_dialog():
+    """退出排队应点击 .waiting-in-queue-footer 并确认官方 Vant 弹窗「确认退出」，触发服务端 leaveDispatchQueue。"""
+    # 1. 不在排队时返回 not_queuing
+    idle = _run_node_scenario(
+        config={"elements": [{"tagName": "DIV", "className": "user-aid wel-card__aid"}]},
+        steps=[{"op": "call", "method": "leaveQueue"}],
+    )
+    assert idle["results"][0]["ok"] is True
+    assert idle["results"][0]["action"] == "not_queuing"
+    assert idle["results"][0]["queuing"] is False
+
+    # 2. 点击退出排队同步弹出确认弹窗 -> 一次完成两步点击
+    sync_out = _run_node_scenario(
+        config={
+            "spawnQueueExitConfirmOnQuitClick": True,
+            "elements": [
+                {
+                    "tagName": "DIV",
+                    "className": "waiting-in-queue",
+                    "children": [
+                        {
+                            "tagName": "DIV",
+                            "id": "queue-quit",
+                            "className": "waiting-in-queue-footer waiting-in-queue__bottom__footer",
+                            "text": "退出排队",
+                            "onClick": "spawnQueueExitConfirm",
+                        }
+                    ],
+                }
+            ],
+            "piniaStores": {"dispatch": {"isQueuing": True}},
+        },
+        steps=[{"op": "call", "method": "leaveQueue"}],
+    )
+    assert sync_out["results"][0]["ok"] is True
+    assert sync_out["results"][0]["action"] == "clicked_and_confirmed"
+    assert sync_out["state"]["clicks"] == ["queue-quit", "btn-confirm-exit-queue"]
+
+    # 3. 确认弹窗已打开时只点「确认退出」且不会被 dismissOverlays 误关
+    confirm_only_dom = [
+        {
+            "tagName": "DIV",
+            "className": "waiting-in-queue",
+            "children": [
+                {"tagName": "DIV", "id": "queue-quit", "className": "waiting-in-queue-footer", "text": "退出排队"}
+            ],
+        },
+        {
+            "tagName": "DIV",
+            "className": "van-popup van-dialog clg-confirm-dialog",
+            "attrs": {"role": "dialog", "aria-labelledby": "提示"},
+            "children": [
+                {"tagName": "DIV", "className": "van-dialog__header", "text": "提示"},
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog__content",
+                    "children": [
+                        {"tagName": "DIV", "className": "van-dialog__message", "text": "退出排队后再次进入将重新排队"}
+                    ],
+                },
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog__footer",
+                    "children": [
+                        {"tagName": "BUTTON", "id": "btn-keep", "className": "van-dialog__cancel", "text": "继续排队"},
+                        {"tagName": "BUTTON", "id": "btn-exit", "className": "van-dialog__confirm", "text": "确认退出"},
+                    ],
+                },
+            ],
+        },
+    ]
+    step2 = _run_node_scenario(
+        config={"elements": confirm_only_dom, "piniaStores": {"dispatch": {"isQueuing": True}}},
+        steps=[
+            {"op": "call", "method": "dismissOverlays"},
+            {"op": "call", "method": "leaveQueue"},
+        ],
+    )
+    assert step2["results"][0]["dismissed"] == 0
+    assert step2["results"][1]["ok"] is True
+    assert step2["results"][1]["action"] == "confirm_leave_queue"
+    assert step2["state"]["clicks"] == ["btn-exit"]
+
 
