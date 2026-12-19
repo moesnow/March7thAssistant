@@ -879,7 +879,7 @@ class OCR:
         return type(img).__name__
 
     def run(self, img, max_retries=3, *, recognition_only=False):
-        """执行OCR识别，支持Image对象、文件路径和np.ndarray对象"""
+        """执行 OCR 识别。重试和降级均失败时向调用方传递原始异常。"""
         self.instance_ocr()
         try:
             # start_time = time.monotonic()
@@ -1017,21 +1017,16 @@ class OCR:
                 self._disable_gpu_acceleration()
                 self.exit_ocr()
                 self.instance_ocr(force_cpu=True)
-                try:
-                    original_dict = self._infer(img, recognition_only)
-                    self.logger.info("CPU 模式执行成功")
-                    return self.replace_strings(original_dict)
-                except Exception as e:
-                    if self._is_unicode_error(e):
-                        self.logger.error(f"CPU 模式仍然失败: {e}")
-                        return "{}"
-                    raise
+                original_dict = self._infer(img, recognition_only)
+                self.logger.info("CPU 模式执行成功")
+                return self.replace_strings(original_dict)
 
-            self.logger.error(f"OCR 重试 {max_retries} 次后仍失败: {last_error}")
-            return "{}"
+            if last_error is not None:
+                raise last_error
+            raise ValueError("max_retries 必须大于 0")
         except Exception as e:
             self.logger.error(e)
-            return "{}"
+            raise
 
     def replace_strings(self, results):
         """替换OCR结果中的错误字符串，并记录所有替换详情到日志"""
