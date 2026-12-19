@@ -533,6 +533,8 @@ class CloudAppStartup:
         self.node_unread = 0
         # 「排队最少」选服进行到哪一步，None 表示没在选。
         self.node_plan = None
+        # 已放弃本轮优选：钉住到离开节点页为止，免得退回默认流程只生效一帧又重开一遍。
+        self.node_pick_off = False
         # 上一次 _click 是否根本没尝试派发（冷却中或过了截止），这类帧不该算失败。
         self.click_blocked = False
         self.progress = CloudQueueProgress(on_progress=lambda progress: self._notify("queue", progress))
@@ -573,6 +575,16 @@ class CloudAppStartup:
             raise
         except Exception as error:
             log.debug(f"ADB 云 App 状态未能交给界面：{error}")
+
+    def _abandon_pick(self):
+        """放弃本轮优选：清掉计划并钉住，直到离开节点页都不再重开。
+
+        只清 node_plan 的话，退回默认流程只生效一帧，下一帧还是同一个节点页
+        又会从头开始挑，默认流程的点击反被抢掉。
+        """
+        self.node_plan = None
+        self.node_pick_off = True
+        return False
 
     def _click(self, action, row, inputs):
         """点一下；返回是否真的点出去了，没点出去时调用方不该推进状态机。"""
@@ -661,8 +673,7 @@ class CloudAppStartup:
             log.info(f"ADB 云 App 来不及量排队，按状态挑 {target.name}（{target.status} {target.latency}ms）")
         else:
             log.warning("ADB 云 App 一个节点都没量到，改回默认选服")
-            self.node_plan = None
-            return False
+            return self._abandon_pick()
         plan["target"] = target
         # 目标就在这一屏的话直接点掉，不用等下一帧再滑回去找。
         hit = next((node for node in _node_rows(rows) if node.name == target.name), None) if rows else None
@@ -678,8 +689,7 @@ class CloudAppStartup:
             # 否则 _click 的 3 次派发上限会比选服预算先用完，直接抛错中止启动。
             if self._count_input_failure(plan, "select_fail"):
                 log.warning(f"ADB 云 App 点不动目标节点 {target.name}，改回默认选服")
-                self.node_plan = None
-                return False
+                return self._abandon_pick()
             # 回到 locate 重新找这一行再点。
             plan["stage"] = "locate"
             plan["up"] = 0
@@ -750,8 +760,7 @@ class CloudAppStartup:
             self._close_dialog(plan, inputs)
             return True
         log.info("ADB 云 App 的队列框一直关不掉，本次选服作罢")
-        self.node_plan = None
-        return False
+        return self._abandon_pick()
 
     def _scan_nodes(self, plan, rows, inputs):
         """逐页扫节点：当前屏没处理的先量，量完再往下翻，翻到头就挑目标。"""
@@ -864,8 +873,7 @@ class CloudAppStartup:
                     log.warning("ADB 云 App 节点一直点不动，不再继续量排队")
                     if plan["waits"] or any(_node_status_level(item.status) == 0 for item in plan["nodes"]):
                         return self._decide_target(plan, rows, inputs)
-                    self.node_plan = None
-                    return False
+                    return self._abandon_pick()
                 return True
             plan["node_fail"] = 0
             plan["arming"] = node.name
@@ -900,8 +908,7 @@ class CloudAppStartup:
                 # 不是回找的目标。保留定位状态，限次等下一帧把标题和节点行补齐。
                 if self._count_input_failure(plan, "locate_fail"):
                     log.warning(f"ADB 云 App 节点页一直认不全，没找到 {target.name}，改回默认选服")
-                    self.node_plan = None
-                    return False
+                    return self._abandon_pick()
                 return True
             # 回找时要先确认还在节点页，别在别的弹窗上盲滑。
             log.info("ADB 云 App 节点页不见了，把画面交回原流程")
@@ -916,8 +923,7 @@ class CloudAppStartup:
                 plan["select_fail"] = 0
             elif self._count_input_failure(plan, "select_fail"):
                 log.warning(f"ADB 云 App 点不动目标节点 {target.name}，改回默认选服")
-                self.node_plan = None
-                return False
+                return self._abandon_pick()
             return True
         if plan["up"] < _NODE_SCROLL_LIMIT:
             if self._swipe(inputs, forward=False):
@@ -925,8 +931,7 @@ class CloudAppStartup:
                 plan["swipe_fail"] = 0
             elif self._count_input_failure(plan, "swipe_fail"):
                 log.warning(f"ADB 云 App 节点列表一直翻不动，没找到 {target.name}，改回默认选服")
-                self.node_plan = None
-                return False
+                return self._abandon_pick()
             return True
         if plan["finds"] < _NODE_SCROLL_LIMIT + 2:
             if self._swipe(inputs, forward=True):
@@ -934,12 +939,10 @@ class CloudAppStartup:
                 plan["swipe_fail"] = 0
             elif self._count_input_failure(plan, "swipe_fail"):
                 log.warning(f"ADB 云 App 节点列表一直翻不动，没找到 {target.name}，改回默认选服")
-                self.node_plan = None
-                return False
+                return self._abandon_pick()
             return True
         log.warning(f"ADB 云 App 翻遍列表也没看到 {target.name}，改回默认选服")
-        self.node_plan = None
-        return False
+        return self._abandon_pick()
 
     def _pick_server(self, rows, inputs):
         """排队最少：翻完节点列表，挑空闲且延迟最低的，或者排队最短的。
@@ -949,6 +952,12 @@ class CloudAppStartup:
         plan = self.node_plan
         self.click_blocked = False
         if plan is None:
+            on_node_page = any(row.text in _NODE_PAGE_TITLES for row in rows) or bool(_node_rows(rows))
+            if getattr(self, "node_pick_off", False):
+                # 本轮已经放弃优选：还停在节点页（或空帧）就不重开，真的离开节点页才解锁。
+                if rows and not on_node_page:
+                    self.node_pick_off = False
+                return False
             if not any(row.text in _NODE_PAGE_TITLES for row in rows):
                 self.node_unread = 0
                 return False
@@ -957,6 +966,8 @@ class CloudAppStartup:
                 log.debug(f"ADB 云 App 没认出节点列表：{_ocr_summary(rows)}")
                 if self.node_unread >= 3:
                     log.info("ADB 云 App 连续读不到节点延迟，放弃优选，按默认流程进")
+                    self.node_unread = 0
+                    self.node_pick_off = True
                     return False
                 return True
             self.node_unread = 0
@@ -1042,8 +1053,7 @@ class CloudAppStartup:
                     return True
                 return False
             log.info("ADB 云 App 选服途中出现排队框，交回原队列流程")
-            self.node_plan = None
-            return False
+            return self._abandon_pick()
 
         if plan["stage"] == "scan":
             return self._scan_nodes(plan, rows, inputs)
@@ -1060,8 +1070,7 @@ class CloudAppStartup:
                     log.info(f"ADB 云 App 已点选 {target.name}")
                 elif self._count_input_failure(plan, "select_fail"):
                     log.warning(f"ADB 云 App 点不动目标节点 {target.name}，改回默认选服")
-                    self.node_plan = None
-                    return False
+                    return self._abandon_pick()
                 return True
             # 选完节点要自己点「进入游戏」，中间停 0.1 秒，别让选中动画把点击吞掉。
             if time.monotonic() - plan["clicked_at"] < _NODE_ENTER_DELAY:
@@ -1079,13 +1088,11 @@ class CloudAppStartup:
                 elif self._count_input_failure(plan, "enter_fail"):
                     # 进入游戏一直点不出去，别耗到启动总超时，把画面交回原流程。
                     log.warning("ADB 云 App 进入游戏按钮一直点不出去，改回默认选服")
-                    self.node_plan = None
-                    return False
+                    return self._abandon_pick()
                 return True
             if time.monotonic() - plan["clicked_at"] > 12:
                 log.warning("ADB 云 App 点完目标节点一直找不到进入游戏按钮，改回默认选服")
-                self.node_plan = None
-                return False
+                return self._abandon_pick()
             return True
 
         # launch：等画面离开节点页；点了没反应就原地再点，最多三次。
@@ -1103,15 +1110,12 @@ class CloudAppStartup:
                     log.info("ADB 云 App 进入游戏没反应，再点一次")
                 elif self._count_input_failure(plan, "enter_fail"):
                     log.warning("ADB 云 App 进入游戏按钮一直点不出去，改回默认选服")
-                    self.node_plan = None
-                    return False
+                    return self._abandon_pick()
                 return True
             log.warning("ADB 云 App 点了进入游戏还停在节点页，改回默认选服")
-            self.node_plan = None
-            return False
+            return self._abandon_pick()
 
-        self.node_plan = None
-        return False
+        return self._abandon_pick()
 
     def handle(self, image, inputs):
         if time.monotonic() < self.next_read:

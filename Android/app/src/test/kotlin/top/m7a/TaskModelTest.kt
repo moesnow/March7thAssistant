@@ -141,7 +141,7 @@ class TaskModelTest {
         val settings = TaskConfig().toSettings(catalog)
 
         assertEquals(defaultSettings, settings)
-        assertEquals(41, settings.size)
+        assertEquals(42, settings.size)
         assertEquals("6", settings["instance_team_number"])
     }
 

@@ -1064,3 +1064,43 @@ def test_same_screen_first_click_failure_is_counted_and_gives_up_cleanly(monkeyp
     assert server._pick_server(page, inputs) is False  # 第三次没送达 → 干净退出，不是抛异常
     assert server.node_plan is None
     assert len(clicked) == 3
+
+
+def test_abandoned_pick_stays_abandoned_on_the_same_node_page():
+    """放弃本轮优选后，同一张节点页的下一帧不能再重开选服，要把画面让给默认流程。"""
+    server, inputs = picker(), Inputs()
+    nodes = node_page(("节点1", 45, "少量"))
+    server._click = lambda *args: False
+
+    assert server._pick_server(nodes, inputs) is True   # 建计划并第一次派发，没送达
+    assert server._pick_server(nodes, inputs) is True   # 第二次没送达
+    assert server._pick_server(nodes, inputs) is False  # 第三次放弃
+    assert server.node_plan is None
+    assert server.node_pick_off is True
+
+    # 同一张节点页的下一帧：不再重建计划，交回默认流程。
+    assert server._pick_server(nodes, inputs) is False
+    assert server.node_plan is None
+
+    # 空 OCR 帧也不能解锁。
+    assert server._pick_server([], inputs) is False
+    assert server.node_pick_off is True
+
+    # 真的离开节点页之后才解锁。
+    assert server._pick_server([row("进入游戏", 480, 620, 800, 660)], inputs) is False
+    assert server.node_pick_off is False
+
+
+def test_a_pick_abandoned_for_unreadable_nodes_does_not_restart(monkeypatch):
+    """连续读不到节点延迟放弃后，同一张节点页下一帧不重新开始，交回默认流程。"""
+    server, inputs = picker(), Inputs()
+    rows = [row("节点选择", 600, 30, 660, 55), row("节点1", 100, 120, 160, 145)]
+
+    assert server._pick_server(rows, inputs) is True
+    assert server._pick_server(rows, inputs) is True
+    assert server._pick_server(rows, inputs) is False
+    assert server.node_pick_off is True
+
+    assert server._pick_server(rows, inputs) is False
+    assert server.node_plan is None
+    assert server.node_pick_off is True
