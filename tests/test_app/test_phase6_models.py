@@ -756,6 +756,77 @@ def test_history_reruns_a_single_currency_wars_run_instead_of_the_full_run_step(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地多账号生效")
+@pytest.mark.parametrize("entry", ["switcher", "edit_plan", "switch_account"])
+@pytest.mark.parametrize("case, icon", [
+    ("readonly", "WARNING"), ("working", "WARNING"), ("blocked", "WARNING"),
+    ("write_failed", "ERROR"), ("refresh_failed", "WARNING"), ("success", "SUCCESS"),
+])
+def test_account_selection_notices(host, monkeypatch, entry, case, icon):
+    from qfluentwidgets import InfoBar, InfoBarIcon
+    from app.accounts.switcher import AccountSwitcher
+    from app.accounts_interface import AccountsInterface
+    from app.main_window import MainWindow
+    from module.overview.run_data import Outcome
+
+    model = host.accountModel
+    # 只验证是否进入登录步骤，不读写真实的游戏登录信息。
+    login = Mock(return_value=Outcome(True, "已切换登录"))
+    monkeypatch.setattr(model, "prepare_login", login)
+    write = Mock(wraps=model.store.set_current)
+    monkeypatch.setattr(model.store, "set_current", write)
+    if case == "readonly":
+        monkeypatch.setattr(model, "readonly", lambda: True)
+    elif case == "working":
+        monkeypatch.setattr(model, "_working", True)
+    elif case == "blocked":
+        monkeypatch.setattr(model, "binding_blocked", lambda: True)
+    elif case == "write_failed":
+        write.side_effect = OSError("index write failed")
+    elif case == "refresh_failed":
+        bind = model.config.bind_account
+
+        def fail_binding(uid, **kwargs):
+            if uid == B:
+                raise OSError("plan read failed")
+            return bind(uid, **kwargs)
+
+        monkeypatch.setattr(model.config, "bind_account", fail_binding)
+
+    host.switchTo = Mock()
+    host.taskInterface = QWidget(host)
+    if entry == "switcher":
+        monkeypatch.setattr(AccountSwitcher, "open", lambda self, target: self.accountClicked.emit(B))
+        MainWindow.openAccountSwitcher(host, None)
+    else:
+        page = AccountsInterface(host)
+        assert page.showAccount(B)
+        if entry == "edit_plan":
+            page.editPlan()
+        else:
+            page.switchAccount()
+
+    if entry == "switch_account" and case == "success":
+        login.assert_called_once_with(B)
+    else:
+        login.assert_not_called()
+    if case in ("readonly", "working", "blocked"):
+        write.assert_not_called()
+    else:
+        write.assert_called_once_with(B)
+    assert model.store.index()["current"] == (B if case in ("success", "refresh_failed") else A)
+    assert model.current() == (B if case == "success" else A)
+    if entry == "edit_plan" and case == "success":
+        host.switchTo.assert_called_once_with(host.taskInterface)
+        assert not host.findChildren(InfoBar)
+    else:
+        host.switchTo.assert_not_called()
+        bar, = host.findChildren(InfoBar)
+        assert bar.icon == InfoBarIcon[icon]
+        if case == "write_failed":
+            assert "index write failed" in bar.content
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 本地多账号生效")
 def test_account_binding_state_only_refresh_and_snapshot_failures(host, qtbot, monkeypatch):
     m = host.accountModel
     changes = Mock()

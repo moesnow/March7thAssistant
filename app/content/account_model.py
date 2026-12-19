@@ -8,6 +8,7 @@ import threading
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
+from app.common.notice import NoticeLevel
 from app.common.run_result import RUN_TONES
 from module.accounts import layers, snapshots, status
 from module.accounts.differences import differences
@@ -22,6 +23,14 @@ from utils import runs
 from utils.desktop import open_path
 from utils.registry import gameaccount
 from module.overview.run_data import Outcome
+
+
+class _AccountWarning(Outcome):
+    """操作受限或只完成了一部分，仍需阻止后续动作。"""
+
+
+def account_rejection_level(result: Outcome, default: NoticeLevel = NoticeLevel.ERROR) -> NoticeLevel:
+    return NoticeLevel.WARNING if isinstance(result, _AccountWarning) else default
 
 
 @dataclass(frozen=True)
@@ -400,16 +409,17 @@ class AccountModel(QObject):
                 return Outcome(False, tr("无法读写账号文件或登录信息：{error}").format(error=str(error)))
             return Outcome(False, reason_text(getattr(error, "reason", None), tr(str(error))))
 
-    def _change(self, operation):
+    def _change(self, operation, *, incomplete: type[Outcome] = Outcome):
+        # 写入本身失败时始终保留 _outcome 的错误，不能被后续刷新结果覆盖。
         if self.binding_blocked():
-            return Outcome(False, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"))
+            return incomplete(False, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"))
         if self.readonly():
-            return Outcome(False, tr("账号资料当前只读"))
+            return incomplete(False, tr("账号资料当前只读"))
         if self._working:
-            return Outcome(False, tr("正在处理账号操作，请稍后再试"))
+            return incomplete(False, tr("正在处理账号操作，请稍后再试"))
         result = self._outcome(operation)
         if not self.refresh() and result.ok:
-            return Outcome(False, tr("账号设置已保存，但读取最新账号配置失败，请稍后重试"))
+            return incomplete(False, tr("账号设置已保存，但读取最新账号配置失败，请稍后重试"))
         return result
 
     def _background(self, operation, after=None):
@@ -440,7 +450,7 @@ class AccountModel(QObject):
 
     def set_current(self, uid):
         self._finish_editing()
-        return self._change(lambda: self.store.set_current(uid))
+        return self._change(lambda: self.store.set_current(uid), incomplete=_AccountWarning)
 
     def set_enabled(self, on):
         if self.busy():
@@ -540,7 +550,7 @@ class AccountModel(QObject):
 
     def switch_to(self, uid):
         if self.readonly():
-            return Outcome(False, tr("账号资料当前只读"))
+            return _AccountWarning(False, tr("账号资料当前只读"))
         if sys.platform != "win32":
             return Outcome(False, tr("切换登录需要 Windows 本地客户端"))
         active = self.active()
