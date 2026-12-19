@@ -185,8 +185,10 @@
     <string name="home_cloud_queue">正在排队</string>
     <string name="home_cloud_queue_waiting">还没读到预计等待时间。</string>
     <string name="home_cloud_queue_limit">最多等 %1$d 分钟，超过就停止本轮，可以在设置里调整。</string>
+    <string name="home_cloud_queue_unlimited">不限排队时间，会一直等到进入游戏，可以在设置里调整。</string>
     <string name="home_cloud_entering">排队结束，正在进入游戏。</string>
     <string name="home_cloud_launching_detail">正在打开云·星穹铁道。可能需要排队，最多等 %1$d 分钟。</string>
+    <string name="home_cloud_launching_detail_unlimited">正在打开云·星穹铁道。可能需要排队，会一直等到进入游戏。</string>
     <string name="home_tip_mobile_stability">手机版还在完善，运行中可能遇到异常。我们会通过后续更新逐步改善稳定性。遇到问题时，点出错提示里的「上报问题」，或在「日志」页点「反馈」，一键把这一轮的记录发给我们。</string>
 
     <!-- 任务页 -->
@@ -906,7 +908,7 @@
     <string name="error_cloud_paid_title">需要使用星云币时长</string>
     <string name="error_cloud_paid_advice">云·星穹铁道要求用星云币时长才能进入游戏，当前设置不允许。确定要用的话，在设置里打开「使用付费时长」。</string>
     <string name="error_cloud_queue_title">排队时间太长</string>
-    <string name="error_cloud_queue_advice">排队超过了设置里的最长排队时间，本轮已停止。可以错开高峰再开始，或在设置里调大「最长排队时间」。</string>
+    <string name="error_cloud_queue_advice">排队超过了设置里的最长排队时间，本轮已停止。可以错开高峰再开始，或在设置里调大「最长排队时间」或设为「无限制」。</string>
     <string name="error_cloud_mobile_title">正在使用移动数据</string>
     <string name="error_cloud_mobile_advice">云·星穹铁道提示正在用流量，本轮已停止。连上 Wi-Fi 后再开始；确定要用流量的话，在设置里打开「允许使用移动数据」。</string>
     <string name="error_cloud_floating_ball_title">云游戏悬浮球被误触</string>
@@ -1025,6 +1027,8 @@
     <string name="cloud_paid_confirm_body">打开后，排队会优先走星云币时长的快速通道，免费时长用完时也会继续消耗星云币时长。用掉的时长无法恢复。</string>
     <string name="cloud_queue_minutes">最长排队时间</string>
     <string name="cloud_queue_minutes_summary">排队超过这个时间就停止本轮。</string>
+    <string name="cloud_queue_minutes_unlimited_summary">不限排队时间，一直等到进入游戏或手动停止。</string>
+    <string name="cloud_queue_unlimited">无限制</string>
     <string name="minutes_value">%1$d 分钟</string>
     <string name="cloud_mobile_data">允许使用移动数据</string>
     <string name="cloud_mobile_data_summary">没连 Wi-Fi 时，云·星穹铁道会提示正在用流量。关闭时停止本轮，打开后继续用流量玩。</string>
@@ -1166,8 +1170,16 @@
     <string name="home_game_choice_web_hint">网页版免授权，多支持货币战争、差分宇宙等任务</string>
     <string name="webview_provider_system">Android System WebView</string>
     <string name="webview_provider_chrome">Chrome</string>
+    <string name="webview_provider_honor">荣耀系统 WebView</string>
+    <string name="webview_provider_huawei">华为系统 WebView</string>
+    <string name="webview_provider_xiaomi">小米系统 WebView</string>
+    <string name="webview_provider_vendor">系统 WebView</string>
+    <string name="webview_provider_vivo">vivo 系统 WebView</string>
+    <string name="webview_provider_samsung">三星系统 WebView</string>
     <string name="web_webview">系统 WebView</string>
     <string name="web_webview_version">%1$s %2$s</string>
+    <string name="web_webview_version_with_core">%1$s（内核 %2$d）</string>
+    <string name="web_webview_core_only">内核 %1$d</string>
     <string name="web_webview_summary">%1$s · %2$s</string>
     <string name="web_webview_unknown">版本未知</string>
     <string name="web_check_unchecked">还没检查</string>
@@ -1187,6 +1199,8 @@
     <string name="web_switch_mode">换一个游戏</string>
     <string name="web_update_title">怎么更新系统 WebView</string>
     <string name="web_update_version">这台手机的 WebView 是 %1$s 版，网页版至少要 %2$d 版。</string>
+    <string name="web_update_version_with_core">这台手机的 WebView 内核是 %1$d 版（组件版本 %2$s），网页版至少要 %3$d 版。</string>
+    <string name="web_update_version_core_only">这台手机的 WebView 内核是 %1$d 版，网页版至少要 %2$d 版。</string>
     <string name="web_update_steps">1. 打开手机自带的应用商店，搜索「Android System WebView」或「WebView」，有更新就点更新。\n2. 应用商店里找不到的话，到系统「设置」的应用列表里找到它，看看能不能更新。\n3. 更新好以后回到小助手，点「重新检查」。</string>
     <string name="web_update_chrome">这台手机的 WebView 由 Chrome 提供。在应用商店里更新 Chrome，再回到小助手点「重新检查」。</string>
     <string name="web_account">云·星穹铁道账号</string>
@@ -1227,6 +1241,7 @@
     <string name="web_run_step">正在%1$s（%2$d/%3$d）</string>
     <string name="web_run_cleaning">正在退出云游戏</string>
     <string name="web_run_queue_limit">最多等 %1$d 分钟</string>
+    <string name="web_run_queue_unlimited">排队时长：无限制</string>
     <string name="web_run_keep">请留在小助手里、保持亮屏。切走或锁屏会暂停任务。</string>
     <string name="web_run_dim">调暗</string>
     <string name="web_run_undim">任务在继续运行。点按任意位置恢复亮度</string>
@@ -1248,6 +1263,7 @@
     <string name="web_run_expand">展开画面</string>
     <string name="home_web_preparing_detail">正在加载文字识别模型并打开云游戏网页，通常只要几秒。</string>
     <string name="home_web_lobby_detail">正在进入云游戏大厅。人多时要排队，最多等 %1$d 分钟。</string>
+    <string name="home_web_lobby_detail_unlimited">正在进入云游戏大厅。人多时要排队，会一直等到进入游戏。</string>
     <string name="home_web_entering_detail">云游戏已经连上，正在等游戏画面加载出来。</string>
     <string name="home_web_cleaning_detail">正在退出云游戏，马上就好。</string>
     <string name="home_web_paused">任务已暂停</string>

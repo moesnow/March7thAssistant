@@ -15496,3 +15496,12 @@ msgstr "Recommended on macOS: Built-in (WebKit) requires no download and support
 
 msgid "推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载"
 msgstr "Recommended: Built-in (WebKit) requires no extra download; Integrated browser downloads automatically on first run"
+
+msgid "无限制"
+msgstr "Unlimited"
+
+msgid "排队超过该时间将停止本轮；调至“无限制”时不主动停止"
+msgstr "Stops the run if queuing exceeds this time; set to \"Unlimited\" to keep waiting"
+
+msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
+msgstr "The queue took longer than \"Max Queue Wait Time\". Run again outside peak hours, or raise this time or set it to \"Unlimited\" under \"Cloud StarRail\" on this page."

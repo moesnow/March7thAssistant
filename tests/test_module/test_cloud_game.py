@@ -1272,3 +1272,55 @@ def test_pc_stop_game_leaves_queue_before_closing_browser_and_resets_state(monke
     assert driver.command_executor._client_config.timeout == 120
 
 
+def test_pc_queue_unlimited_waits_past_120_minutes_without_timeout(monkeypatch):
+    """cloud_game_max_queue_time=0 表示无限制排队：超过 120 分钟不主动超时，排进后正常进入游戏。"""
+    import math
+    from module.game import cloud as cloud_module
+
+    now = [0.0]
+
+    def fake_sleep(seconds):
+        assert math.isfinite(seconds) and seconds >= 0
+        now[0] += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=fake_sleep)
+    monkeypatch.setattr(cloud_module, "time", clock)
+    monkeypatch.setattr(selenium_wait, "time", clock)
+
+    controller = object.__new__(CloudGameController)
+    controller.driver = driver = MagicMock()
+    driver.command_executor._client_config.timeout = 120
+    controller._webkit_session = None
+    controller._preserve_browser_on_exit = False
+    controller._queue_deadline = None
+    controller._entry_request = "sent"
+    controller._paid_time = 0
+    controller.logger = MagicMock()
+    controller.cfg = SimpleNamespace(cloud_game_max_queue_time=0, cloud_game_use_paid_time=False)
+    controller._wait_game_canvas_ready = MagicMock(return_value=True)
+    controller._confirm_viewport_resolution = MagicMock()
+
+    polls = [0]
+    saw_inf_deadline = []
+
+    def execute(script, *_args):
+        if script.endswith("return entryState();"):
+            polls[0] += 1
+            if polls[0] <= 3:
+                saw_inf_deadline.append(controller._queue_deadline)
+                now[0] += 3600.0  # 累计推进 3 小时（> 120 分钟）
+                return "in_queue"
+            return "game_running"
+        return None
+
+    driver.execute_script.side_effect = execute
+
+    assert controller._finish_cloud_entry() is True
+    assert now[0] > 7200.0
+    assert saw_inf_deadline and all(math.isinf(d) for d in saw_inf_deadline)
+    assert controller._queue_deadline is None
+    controller._wait_game_canvas_ready.assert_called_once()
+    controller._confirm_viewport_resolution.assert_called_once()
+
+
+

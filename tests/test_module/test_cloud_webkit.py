@@ -597,6 +597,44 @@ def test_webkit_copy_uses_virtual_clipboard_and_redemption_uses_paste_button(mon
     mock_start_specific.assert_called_once_with("mail")
 
 
+def test_webkit_queue_unlimited_waits_past_120_minutes_without_timeout(monkeypatch):
+    """WebKit 模式下 cloud_game_max_queue_time=0 表示无限制排队，不得被 max(60, 0) 截断为 1 分钟。"""
+    import math
+
+    now = [0.0]
+
+    def fake_sleep(seconds):
+        assert math.isfinite(seconds) and seconds >= 0
+        now[0] += seconds
+
+    monkeypatch.setattr(cloud_webkit.time, "monotonic", lambda: now[0])
+
+    ctrl = _make_controller(browser_type="webkit", cloud_game_max_queue_time=0)
+    session = ctrl._get_webkit_session()
+    session._assert_webcontent_alive = lambda: None
+    session.dismiss_web_overlays = lambda: None
+    session.wake_video_playback = lambda: None
+    session._sleep_cancellable = fake_sleep
+
+    polls = [0]
+    observed_deadlines = []
+
+    def fake_read_entry_info(timeout=4.0):
+        polls[0] += 1
+        observed_deadlines.append(session._queue_deadline)
+        if polls[0] <= 3:
+            now[0] += 3600.0  # 累计推进 3 小时
+            return {"state": "in_queue", "queueText": "预计等待时间: 30分钟以上"}
+        return {"state": "game_running", "videoReady": True}
+
+    session._read_entry_info = fake_read_entry_info
+
+    assert session._finish_cloud_entry() is True
+    assert now[0] > 7200.0
+    assert observed_deadlines and all(math.isinf(d) for d in observed_deadlines)
+    assert session._queue_deadline is None
+
+
 # ---------- 5. macOS 本机真实 m7a-webview-host 端到端离线集成验证 ----------
 
 def _has_aqua_gui_session() -> bool:

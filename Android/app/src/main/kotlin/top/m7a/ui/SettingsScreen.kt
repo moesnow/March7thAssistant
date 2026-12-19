@@ -44,6 +44,7 @@ import kotlinx.coroutines.delay
 import top.m7a.CatalogItem
 import top.m7a.R
 import top.m7a.RunMode
+import top.m7a.TaskConfig
 import top.m7a.TaskState
 
 /** 普通设置只知道修改是否被接受，不能把异步写入当成已落盘。 */
@@ -163,8 +164,8 @@ internal fun SettingsScreen(
                 SettingRow(
                     tr(R.string.cloud_queue_minutes),
                     icon = M7Icons.Hourglass,
-                    value = tr(R.string.minutes_value, config.cloudQueueMinutes),
-                    summary = tr(R.string.cloud_queue_minutes_summary),
+                    value = cloudQueueValue(config.cloudQueueMinutes),
+                    summary = tr(cloudQueueSummaryRes(config.cloudQueueMinutes)),
                     enabled = !state.busy,
                     onClick = { queuePicker = true },
                 )
@@ -340,8 +341,8 @@ internal fun SettingsScreen(
     if (queuePicker) {
         ChoiceDialog(
             tr(R.string.cloud_queue_minutes),
-            (QUEUE_CHOICES + config.cloudQueueMinutes).distinct().sorted().map {
-                CatalogItem(it.toString(), tr(R.string.minutes_value, it))
+            cloudQueueChoices(config.cloudQueueMinutes).map {
+                CatalogItem(it.toString(), cloudQueueValue(it))
             },
             config.cloudQueueMinutes.toString(),
             onSelect = { value ->
@@ -349,6 +350,7 @@ internal fun SettingsScreen(
                 queuePicker = false
             },
             onDismiss = { queuePicker = false },
+            searchable = false,
         )
     }
     if (paidConfirm) {
@@ -382,4 +384,18 @@ internal fun SettingsScreen(
 }
 
 /** 最长排队时间的可选值（分钟），与电脑版滑块的 1～120 同一范围。 */
-private val QUEUE_CHOICES = listOf(10, 20, 30, 45, 60, 90, 120)
+private val QUEUE_CHOICES = listOf(10, 20, 30, 45, 60, 90, 120, TaskConfig.UNLIMITED_QUEUE_MINUTES)
+
+internal fun cloudQueueChoices(current: Int): List<Int> =
+    (QUEUE_CHOICES + current).distinct().sortedBy {
+        if (it == TaskConfig.UNLIMITED_QUEUE_MINUTES) Int.MAX_VALUE else it
+    }
+
+internal fun cloudQueueSummaryRes(minutes: Int): Int =
+    if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) R.string.cloud_queue_minutes_unlimited_summary
+    else R.string.cloud_queue_minutes_summary
+
+@Composable
+private fun cloudQueueValue(minutes: Int): String =
+    if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) tr(R.string.cloud_queue_unlimited)
+    else tr(R.string.minutes_value, minutes)

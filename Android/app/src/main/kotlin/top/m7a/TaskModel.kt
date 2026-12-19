@@ -304,7 +304,7 @@ data class TaskConfig(
     /** 是否都在 Windows 设置页允许的范围内。网页版不依赖本地游戏客户端。 */
     val isValid: Boolean
         get() = (runMode == RunMode.WEBVIEW_CLOUD || gameClient.available) &&
-            cloudQueueMinutes in 1..MAX_QUEUE_MINUTES &&
+            cloudQueueMinutes in 0..MAX_QUEUE_MINUTES &&
             powerPlan.size <= MAX_PLAN_ITEMS &&
             powerPlan.all { it.count in 1..MAX_PLAN_COUNT && it.name.isNotBlank() } &&
             instanceType != InstanceType.ECHO &&
@@ -376,8 +376,9 @@ data class TaskConfig(
         const val MAX_CODES = 20
         const val MAX_CODE_LENGTH = 32
         const val MAX_USED_CODES = 200
-        /** 与电脑版「最大排队等待时间（分钟）」的范围相同。 */
-        const val DEFAULT_QUEUE_MINUTES = 60
+        /** 0 表示无限制（不主动停止），其余与电脑版「最大排队等待时间（分钟）」的范围相同。 */
+        const val UNLIMITED_QUEUE_MINUTES = 0
+        const val DEFAULT_QUEUE_MINUTES = UNLIMITED_QUEUE_MINUTES
         const val MAX_QUEUE_MINUTES = 120
         const val DEFAULT_TIME_LIMIT_MINUTES = 240
         const val MAX_TIME_LIMIT_MINUTES = 1440
@@ -826,7 +827,7 @@ internal fun decodeStoredConfig(text: String): TaskConfig? {
         muteGame = flag("muteGame", default.muteGame),
         gameClient = GameClient.entries.firstOrNull { it.name == root["gameClient"] && it.available } ?: default.gameClient,
         cloudPaidTime = flag("cloudPaidTime", default.cloudPaidTime),
-        cloudQueueMinutes = number("cloudQueueMinutes", 1..TaskConfig.MAX_QUEUE_MINUTES, default.cloudQueueMinutes),
+        cloudQueueMinutes = number("cloudQueueMinutes", 0..TaskConfig.MAX_QUEUE_MINUTES, default.cloudQueueMinutes),
         cloudMobileData = flag("cloudMobileData", default.cloudMobileData),
         cloudCompatibleMode = flag("cloudCompatibleMode", default.cloudCompatibleMode),
         powerEnable = flag("powerEnable", default.powerEnable),

@@ -197,4 +197,21 @@ class WebCloudUiTest {
         assertNull(webViewProviderName("com.huawei.webview"))
         assertNull(webViewProviderName(null))
     }
+
+    @Test
+    fun cloudQueueUnlimitedIsDefaultAndPlacedAfterMaxMinutes() {
+        assertEquals(TaskConfig.UNLIMITED_QUEUE_MINUTES, TaskConfig().cloudQueueMinutes)
+        assertEquals(listOf(10, 20, 30, 45, 60, 90, 120, 0), cloudQueueChoices(0))
+        assertEquals(listOf(10, 15, 20, 30, 45, 60, 90, 120, 0), cloudQueueChoices(15))
+        assertEquals(R.string.cloud_queue_minutes_unlimited_summary, cloudQueueSummaryRes(0))
+        assertEquals(R.string.cloud_queue_minutes_summary, cloudQueueSummaryRes(60))
+        assertEquals(R.string.home_web_lobby_detail_unlimited, webLobbyDetailRes(0))
+        assertEquals(R.string.home_web_lobby_detail, webLobbyDetailRes(60))
+        assertEquals(R.string.home_cloud_queue_unlimited, cloudQueueLimitRes(0))
+        assertEquals(R.string.home_cloud_queue_limit, cloudQueueLimitRes(60))
+        assertEquals(R.string.home_cloud_launching_detail_unlimited, cloudLaunchingDetailRes(0))
+        assertEquals(R.string.home_cloud_launching_detail, cloudLaunchingDetailRes(60))
+        assertEquals(R.string.web_run_queue_unlimited, webRunQueueLimitRes(0))
+        assertEquals(R.string.web_run_queue_limit, webRunQueueLimitRes(60))
+    }
 }

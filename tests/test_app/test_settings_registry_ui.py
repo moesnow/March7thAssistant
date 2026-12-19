@@ -431,3 +431,41 @@ def test_catalog_icon_names_exist():
     for icon in icons:
         family, member = icon.split(".")
         assert member in enums[family].__members__, icon
+
+
+def test_cloud_queue_time_card_unlimited_default_and_slider_mapping(pages):
+    _, hosts = pages
+    card = hosts["run_mode"].cloudGameMaxQueueTimeCard
+    item = find_setting("cloud_game_max_queue_time")
+
+    # 默认配置为 0（无限制），滑块停在最右端 121，标签显示「无限制」。
+    assert cfg.cloud_game_max_queue_time == 0
+    assert card.slider.maximum() == 121
+    assert card.slider.value() == 121
+    assert card.valueLabel.text() == "无限制"
+
+    # 从「无限制」点减号回到 120 分钟，再点加号切回 0（无限制）。
+    card.decreaseValue()
+    assert cfg.cloud_game_max_queue_time == 120
+    assert card.slider.value() == 120
+    assert card.valueLabel.text() == "120"
+
+    card.increaseValue()
+    assert cfg.cloud_game_max_queue_time == 0
+    assert card.slider.value() == 121
+    assert card.valueLabel.text() == "无限制"
+
+    # 外部/旧配置大于 120 时只钳制到 120，不能误映射为 121（无限制）。
+    card.setConfigValue(180)
+    assert card.slider.value() == 120
+    assert card.valueLabel.text() == "120"
+
+    # 修改为有限分钟后恢复默认，应回到 0 并显示「无限制」。
+    card.setValue(45)
+    assert cfg.cloud_game_max_queue_time == 45
+    assert card.valueLabel.text() == "45"
+    assert restore_default(item, hosts["run_mode"])
+    assert cfg.cloud_game_max_queue_time == 0
+    assert card.slider.value() == 121
+    assert card.valueLabel.text() == "无限制"
+

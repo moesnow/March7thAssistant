@@ -1589,3 +1589,32 @@ def test_stream_settings_reload_once_when_store_unavailable_and_storage_changed(
     assert ctl.enter_cloud_game() is True
     assert apply_calls == 2
     assert host.viewport_modes == ["game_1080"]
+
+
+def test_unlimited_queue_time_waits_without_timeout_until_game_ready(fast_controller, monkeypatch):
+    """cloud_game_max_queue_time=0 时（无限制）长时间排队不主动超时，进入游戏后正常完成启动。"""
+    clock = [100.0]
+    monkeypatch.setattr("module.game.android_cloud.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("module.game.android_cloud.time.sleep", lambda _s: None)
+
+    host = FakeWebCloudHost()
+    step = [0]
+
+    def next_probe():
+        step[0] += 1
+        if step[0] == 1:
+            return make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30)
+        if step[0] <= 4:
+            clock[0] += 3600.0  # 推进 3 小时（远超 120 分钟）
+            return make_probe(entry_state="in_queue", logged_in=True, queuing=True, wait_text="预计等待 30 分钟以上")
+        return make_probe(entry_state="game_running", logged_in=True, frame_ready=True, connected=True, started=True)
+
+    host.probe_responses = [next_probe]
+    ctl, _, bridge, _ = fast_controller(cfg_overrides={"cloud_game_max_queue_time": 0}, host=host)
+
+    assert ctl._get_max_queue_minutes() == 0.0
+    assert ctl.enter_cloud_game() is True
+    assert clock[0] > 10_000.0
+    assert ("queue", "预计等待 30 分钟以上") in bridge.cloud_states
+    assert ("game", None) in bridge.cloud_states
+

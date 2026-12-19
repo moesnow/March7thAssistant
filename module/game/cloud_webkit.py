@@ -8,6 +8,7 @@ import hashlib
 import http.client
 import io
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -1160,9 +1161,19 @@ class WebKitCloudSession:
         return remaining
 
     def _finish_cloud_entry(self, *, resume_queue: bool = False, waiting_state: str | None = None) -> bool:
-        max_queue_seconds = max(60, int(self.cfg.cloud_game_max_queue_time) * 60)
+        raw_minutes = getattr(self.cfg, "cloud_game_max_queue_time", 0)
+        if isinstance(raw_minutes, bool):
+            queue_minutes = 0
+        else:
+            try:
+                queue_minutes = int(raw_minutes)
+            except (TypeError, ValueError, OverflowError):
+                queue_minutes = 0
         if self._queue_deadline is None:
-            self._queue_deadline = time.monotonic() + max_queue_seconds
+            if queue_minutes <= 0:
+                self._queue_deadline = math.inf
+            else:
+                self._queue_deadline = time.monotonic() + max(60, queue_minutes * 60)
 
         queue_states = self.QUEUE_STATES - {"select_queue"} if resume_queue else self.QUEUE_STATES
         select_retries = 0

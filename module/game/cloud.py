@@ -3,6 +3,7 @@ from utils.game_options import game_option_enabled
 import atexit
 import os
 import json
+import math
 import psutil
 import platform
 import sys
@@ -973,9 +974,9 @@ class CloudGameController(GameControllerBase):
             client_config.timeout = previous_timeout
 
     def _wait_in_queue(self, timeout=600, *, resume_queue=False, waiting_state=None) -> bool:
-        """在同一等待期限内排队、加载并等待播放器出现。"""
+        """在同一等待期限内排队、加载并等待播放器出现。timeout 为 None 或 <= 0 表示无限制排队。"""
         if self._queue_deadline is None:
-            self._queue_deadline = time.monotonic() + timeout
+            self._queue_deadline = math.inf if (timeout is None or timeout <= 0) else time.monotonic() + timeout
 
         queue_states = self.QUEUE_STATES - {"select_queue"} if resume_queue else self.QUEUE_STATES
 
@@ -1838,8 +1839,18 @@ class CloudGameController(GameControllerBase):
             self.log_error(f"进入云游戏失败: {e}")
             return False
 
+    def _get_max_queue_seconds(self) -> float | None:
+        raw = getattr(self.cfg, "cloud_game_max_queue_time", 0)
+        if isinstance(raw, bool):
+            return None
+        try:
+            minutes = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return None if minutes <= 0 else minutes * 60
+
     def _finish_cloud_entry(self, *, resume_queue=False, waiting_state=None) -> bool:
-        if not self._wait_in_queue(int(self.cfg.cloud_game_max_queue_time) * 60,
+        if not self._wait_in_queue(self._get_max_queue_seconds(),
                                    resume_queue=resume_queue, waiting_state=waiting_state):
             return False
         pause_ctl.checkpoint()

@@ -831,14 +831,16 @@ class AndroidWebCloudController(GameControllerBase):
         return True
 
     def _get_max_queue_minutes(self) -> float:
-        raw = getattr(self.cfg, "cloud_game_max_queue_time", 60)
+        raw = getattr(self.cfg, "cloud_game_max_queue_time", 0)
+        if isinstance(raw, bool):
+            return 0.0
         try:
             minutes = float(raw)
-            if math.isfinite(minutes) and minutes > 0:
+            if math.isfinite(minutes) and minutes >= 0:
                 return minutes
         except (TypeError, ValueError):
             pass
-        return 60.0
+        return 0.0
 
     def _inspect_probe_dialogs(self, probe: dict, *, allow_network_reconnect: bool = False) -> str | None:
         dialogs = probe.get("dialogs") or {}
@@ -1170,7 +1172,7 @@ class AndroidWebCloudController(GameControllerBase):
                 probe = None  # 点击进入后下一轮立即重新探测
 
         max_queue_minutes = self._get_max_queue_minutes()
-        max_queue_seconds = max_queue_minutes * 60.0
+        max_queue_seconds = math.inf if max_queue_minutes <= 0 else max_queue_minutes * 60.0
         queue_active_start: float | None = None
         lobby_wait_start: float | None = None
         lobby_retry_clicked = False
@@ -1232,7 +1234,7 @@ class AndroidWebCloudController(GameControllerBase):
                 if wait_text and wait_text != last_wait_text:
                     self.log_info(f"云游戏排队进度：{wait_text}")
                     last_wait_text = wait_text
-                if self._active_now() - queue_active_start >= max_queue_seconds:
+                if math.isfinite(max_queue_seconds) and self._active_now() - queue_active_start >= max_queue_seconds:
                     raise WebCloudError(
                         "cloud_queue_timeout",
                         f"云游戏排队已超过最长等待时间（{max_queue_minutes:g} 分钟）",

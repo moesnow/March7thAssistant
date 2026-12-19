@@ -459,13 +459,16 @@ class CloudAppStartup:
         if any(word in text for word in ("正在排队", "排队中", "前方还有", "预计等待", "退出排队")):
             if self.queue_deadline is None:
                 try:
-                    minutes = float(getattr(self.config, "cloud_game_max_queue_time", 60))
+                    raw = getattr(self.config, "cloud_game_max_queue_time", 0)
+                    if isinstance(raw, bool):
+                        raise ValueError
+                    minutes = float(raw)
                     seconds = minutes * 60
                     if not math.isfinite(seconds) or minutes < 0:
                         raise ValueError
                 except (TypeError, ValueError, OverflowError) as error:
                     raise AdbError("cloud_queue_time_config", tr("cloud_game_max_queue_time 必须是有限的非负分钟数")) from error
-                self.queue_deadline = time.monotonic() + seconds
+                self.queue_deadline = math.inf if minutes == 0 else time.monotonic() + seconds
                 self.deadline = self.queue_deadline
             if not self.queue_finished:
                 # 已进入排队，之前的点击已生效；重回大厅后使用新的重试额度，排队总时限沿用。
