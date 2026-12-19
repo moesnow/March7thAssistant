@@ -125,7 +125,7 @@ class CollectionRun:
 
     def start(self, *, resume=False):
         owner = self.owner
-        if domain.get_control_backend(domain.cfg) not in ('local', 'cloud') or domain.get_ui_profile(domain.cfg).name != 'pc_1080':
+        if domain.get_control_backend(domain.cfg) not in ('local', 'cloud', 'playcover') or domain.get_ui_profile(domain.cfg).name != 'pc_1080':
             raise domain.UnknowableUnavailable('不可知域需要 PC 游戏画面，请使用 Windows 本地客户端或云游戏的 PC 界面')
         minutes = owner._time_limit()
         max_restarts = int(domain.cfg.get_value('unknowable_max_restarts', 3))

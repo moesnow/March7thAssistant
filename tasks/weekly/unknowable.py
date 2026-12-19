@@ -328,7 +328,7 @@ class UnknowableDomain:
         if self.mode == "庸众集":
             from tasks.weekly.unknowable_collection import CollectionRun
             return CollectionRun(self).start(resume=resume)
-        if get_control_backend(cfg) not in ("local", "cloud") or get_ui_profile(cfg).name != "pc_1080":
+        if get_control_backend(cfg) not in ("local", "cloud", "playcover") or get_ui_profile(cfg).name != "pc_1080":
             raise UnknowableUnavailable("不可知域需要 PC 游戏画面，请使用 Windows 本地客户端或云游戏的 PC 界面")
         if not 0 <= self.difficulty <= 6:
             raise ValueError("unknowable_difficulty 必须为 0–6")

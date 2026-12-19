@@ -55,13 +55,15 @@ def _support_list_stable(before, after):
 def _button_in_crop(button, crop, frame_crop):
     if not button:
         return False
+    from module import mobile
+
     (left, top), (right, bottom) = button
     frame_left, frame_top, frame_width, frame_height = auto.screenshot_pos
-    frame_x, frame_y, frame_width_ratio, frame_height_ratio = frame_crop
+    frame_x, frame_y, frame_width_ratio, frame_height_ratio = mobile.map_crop(frame_crop)
     scale = auto.screenshot_scale_factor
     x = frame_x + ((left + right) / 2 - frame_left) * scale * frame_width_ratio / frame_width
     y = frame_y + ((top + bottom) / 2 - frame_top) * scale * frame_height_ratio / frame_height
-    crop_x, crop_y, crop_width, crop_height = crop
+    crop_x, crop_y, crop_width, crop_height = mobile.map_crop(crop)
     return crop_x <= x <= crop_x + crop_width and crop_y <= y <= crop_y + crop_height
 
 

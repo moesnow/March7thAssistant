@@ -706,6 +706,8 @@ def run_sub_task(action, task_override=None):
         if action == "divergenttemp":
             if backend == "cloud" and not cloud_game.start_game_process():
                 raise ConnectionError("启动或连接浏览器失败")
+            elif backend == "playcover":
+                game.get_game_controller("playcover").start_game_process()
             game.switch_to_game()
         elif backend == "cloud":
             if not game.connect_to_running_cloud_game():

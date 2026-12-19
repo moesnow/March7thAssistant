@@ -62,7 +62,7 @@ def read_game_connection_config(config):
     if status != "ok":
         raise InvalidGameConnection(tr("配置加载失败"))
     connection = {}
-    for key in ("control_backend", "cloud_game_enable", "ui_profile"):
+    for key in ("control_backend", "cloud_game_enable", "ui_profile", "playcover_desktop_ui_enable"):
         overridden, value = _get_env_override(key)
         connection[key] = value if overridden else values.get(key)
     return SimpleNamespace(**connection)

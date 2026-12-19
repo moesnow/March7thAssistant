@@ -81,9 +81,9 @@ def task_is_supported(task_id, config=None):
         return backend == "adb"
     if task_id in ("unknowable", "unknowabletemp"):
         return (get_ui_profile(config).name == "pc_1080"
-                and (backend == "cloud" or sys.platform == "win32" and backend == "local"))
+                and (backend in ("cloud", "playcover") or sys.platform == "win32" and backend == "local"))
     if task_id == "kitchen":
-        return backend in {"local", "cloud"} and get_ui_profile(config).name != "touch_720"
+        return backend in {"local", "cloud", "playcover"} and get_ui_profile(config).name != "touch_720"
     if task_id == "app_update":
         from module.update.version_check import supports_in_app_update
         from utils.desktop_twin import in_desktop_twin
@@ -94,7 +94,17 @@ def task_is_supported(task_id, config=None):
     if backend == "adb":
         return task_id in TOUCH_ROUTINE_TASKS or task_id == "redemption"
     if backend == "playcover":
-        # 兑换码依赖安卓设备端服务写入剪贴板，PlayCover 暂不支持。
+        if get_ui_profile(config).name == "pc_1080":
+            # iOS 版无兑换码入口，且不包含 Windows 外部工具与角色导出。
+            if task_id in (
+                "redemption", "fight", "fight_gui", "fight_update",
+                "universe", "universe_gui", "universe_update",
+                "game_update", "game_pre_download", "character_export",
+                "mobileui_update",
+            ):
+                return False
+            return task_id in AVAILABLE_TASKS or task_id == "workflow"
+        # 兑换码依赖安卓设备端服务写入剪贴板，PlayCover 触屏模式暂不支持。
         return task_id in TOUCH_ROUTINE_TASKS
     if get_ui_profile(config).name == "touch_720":
         if backend == "cloud":
