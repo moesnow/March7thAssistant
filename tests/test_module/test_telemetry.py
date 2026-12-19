@@ -191,6 +191,10 @@ def test_main_notify_does_not_initialize_or_send_telemetry_in_ci(tmp_path, extra
         "auto_update: true\ntelemetry_enable: true\nnotification_enable: false\n",
         encoding="utf-8",
     )
+    program_data = tmp_path / "programdata"
+    disclaimer_file = program_data / "March7thAssistant" / "disclaimer"
+    disclaimer_file.parent.mkdir(parents=True)
+    disclaimer_file.write_text("", encoding="utf-8")
 
     script = """
 import runpy, sys
@@ -212,11 +216,13 @@ runpy.run_path("main.py", run_name="__main__")
         k: v
         for k, v in os.environ.items()
         if k not in (*_TELEMETRY_DISABLE_ENV_VARS, *_CI_ENV_VARS)
+        and k.upper() != "PROGRAMDATA"
     }
     env.update(
         {
             "M7A_DATA_DIR": str(data_dir),
             "M7A_SESSION_LAYOUT": "",
+            "ProgramData": str(program_data),
             **extra_env,
         }
     )

@@ -304,6 +304,14 @@ class TestNcnnInferSession:
 
 
 class TestOcrNcnnIntegrationAndFallback:
+    @pytest.fixture(autouse=True)
+    def _isolate_global_ocr_hooks(self, monkeypatch):
+        from importlib import import_module
+
+        ocr_module = import_module("module.ocr.ocr")
+        monkeypatch.setattr(OCR, "_disable_kleidiai_for_rapidocr", staticmethod(lambda: None))
+        monkeypatch.setattr(ocr_module, "atexit", SimpleNamespace(register=Mock()))
+
     def _make_ocr(self):
         ocr = OCR(logger=MagicMock(), replacements=None)
         ocr._cfg = SimpleNamespace(

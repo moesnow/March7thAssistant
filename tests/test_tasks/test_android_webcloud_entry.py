@@ -213,6 +213,7 @@ def webcloud_env(monkeypatch, tmp_path):
     saved_connection = module.automation.auto.connection
     saved_input_handler = module.automation.auto.input_handler
     monkeypatch.setattr(cfg, "config_path", str(tmp_path / "config.yaml"))
+    monkeypatch.setenv("MARCH7TH_NON_INTERACTIVE", "1")
     monkeypatch.setattr(module.localization, "load_language", lambda language: None)
     monkeypatch.setattr(module.ocr.ocr, "instance_ocr", Mock())
     monkeypatch.setattr(module.ocr.ocr, "exit_ocr", Mock())

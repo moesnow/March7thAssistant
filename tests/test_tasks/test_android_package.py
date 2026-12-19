@@ -388,7 +388,7 @@ class FakeWebCloudController:
             "assets/images/share/unknowable/catalog.png",
             "assets/images/share/plot/continue.png",
             "assets/images/share/base/F.png",
-            "assets/images/share/base/key_prompts/F.png",
+            "assets/images/share/base/key_prompts/f.png",
             "assets/images/share/base/not_auto.png",
             "assets/images/share/base/RedExclamationMark.png",
             "assets/images/share/ember_exchange/plus.png",

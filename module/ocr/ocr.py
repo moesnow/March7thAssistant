@@ -200,6 +200,7 @@ class OCR:
             options.add_session_config_entry("mlas.disable_kleidiai", "1")
             return options
 
+        OrtInferSession._march7th_original_init_sess_opts = staticmethod(original_init)
         OrtInferSession._init_sess_opts = staticmethod(init_session_options)
         OrtInferSession._march7th_kleidiai_disabled = True
 

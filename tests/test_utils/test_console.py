@@ -32,16 +32,19 @@ class TestConsole:
     def test_should_skip_pause_gui(self, monkeypatch):
         monkeypatch.setenv("MARCH7TH_GUI_STARTED", "true")
         monkeypatch.delenv("MARCH7TH_DOCKER_STARTED", raising=False)
+        monkeypatch.delenv("MARCH7TH_NON_INTERACTIVE", raising=False)
         assert should_skip_pause() is True
 
     def test_should_skip_pause_docker(self, monkeypatch):
         monkeypatch.delenv("MARCH7TH_GUI_STARTED", raising=False)
         monkeypatch.setenv("MARCH7TH_DOCKER_STARTED", "true")
+        monkeypatch.delenv("MARCH7TH_NON_INTERACTIVE", raising=False)
         assert should_skip_pause() is True
 
     def test_should_skip_pause_neither(self, monkeypatch):
         monkeypatch.delenv("MARCH7TH_GUI_STARTED", raising=False)
         monkeypatch.delenv("MARCH7TH_DOCKER_STARTED", raising=False)
+        monkeypatch.delenv("MARCH7TH_NON_INTERACTIVE", raising=False)
         assert should_skip_pause() is False
 
 
