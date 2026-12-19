@@ -6,11 +6,12 @@
 from datetime import timedelta
 
 from PySide6.QtCore import QObject, QRectF, Qt, QThreadPool, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QDesktopServices, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, FluentIcon as FIF, IconWidget, IndeterminateProgressRing,
                             MessageBoxBase, PlainTextEdit, PushButton, SubtitleLabel)
 
+from app.common.clipboard import copy_text
 from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot, load_mascot
 from app.common.notice import NoticeEvent, NoticeLevel
@@ -102,12 +103,7 @@ def environment_text(environment):
 
 
 def copy_code(parent, code):
-    try:
-        clipboard = QGuiApplication.clipboard()
-        clipboard.setText(code)
-        copied = clipboard.text() == code
-    except RuntimeError:
-        copied = False
+    copied = copy_text(code)
     event = NoticeEvent.COMPLETED if copied else NoticeEvent.FAILED
     show_notice(event.level, code, title=tr("编号已复制") if copied else tr("复制失败"),
                 duration=2000 if copied else -1, parent=parent.window())
