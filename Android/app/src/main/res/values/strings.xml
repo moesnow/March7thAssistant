@@ -1250,7 +1250,7 @@
     <string name="web_paused_background">刚才切到了别的应用，任务已暂停，按住的按键都已松开。</string>
     <string name="web_paused_locked">刚才锁屏了，任务已暂停，按住的按键都已松开。</string>
     <string name="web_paused_user">任务已暂停。</string>
-    <string name="web_paused_hint">看看画面是否正常，再点「继续任务」。</string>
+    <string name="web_paused_hint">看看画面是否正常，再点「继续任务」。暂停超过 %1$d 分钟会自动停止本轮。</string>
     <string name="web_resume">继续任务</string>
     <string name="web_resuming">正在检查连接</string>
     <string name="web_stop_task">停止任务</string>
