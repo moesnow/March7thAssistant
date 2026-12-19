@@ -533,14 +533,10 @@ def test_cloud_browser_sqldb_yields_newest_page_url_and_skips_polluted_api_urls(
 
 def test_cloud_browser_candidates_merge_with_local_game_cache(tmp_path, monkeypatch):
     fake_home = tmp_path / "home"
-    prefix = fake_home / ".wine"
-    (prefix / "dosdevices").mkdir(parents=True)
-    os.symlink(tmp_path, prefix / "dosdevices" / "z:")
-    log_file = prefix / "drive_c/users/player/AppData/LocalLow/miHoYo/崩坏：星穹铁道/Player.log"
-    log_file.parent.mkdir(parents=True)
-    log_file.write_text("Loading player data from Z:/games/StarRail_Data/data.unity3d\n", encoding="utf-8")
+    fake_home.mkdir()
 
-    # 本地游戏缓存比云游戏浏览器缓存更新（data_1 微秒时间戳胜出 sqldb 的文件 mtime）。
+    # 显式 game_path 定位本地游戏目录：本地来源的发现不依赖 wine 前缀（Windows 下
+    # 不扫描 wine），混合来源的排序在所有平台都能拿到同一份候选集合。
     _put_single_entry_cache(tmp_path / "games", "NEW_LOCAL_KEY", 1796600000.0)
     cache_data = tmp_path / "browser" / "Integrated" / "Default" / "Cache" / "Cache_Data"
     cache_data.mkdir(parents=True)
@@ -552,6 +548,54 @@ def test_cloud_browser_candidates_merge_with_local_game_cache(tmp_path, monkeypa
     monkeypatch.setattr("utils.paths.browser_profile_dir", lambda *a, **k: str(tmp_path / "browser"))
     monkeypatch.delenv("WINEPREFIX", raising=False)
     monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
-    urls = fetch.WarpClient().get_urls()
+    urls = fetch.WarpClient(game_path=tmp_path / "games").get_urls()
     keys = [parse_qs(urlparse(u).query)["authkey"][0] for u in urls]
     assert keys.index("NEW_LOCAL_KEY") < keys.index("CLOUD_KEY")
+
+
+def test_browser_mtime_refresh_cannot_evict_local_candidate_from_fallbacks(tmp_path, monkeypatch):
+    # 浏览器数据库文件的 mtime 会因任何无关写入而刷新。5 个过期的云缓存 key 借此在
+    # 时间排序里全部压过本地有效 key 时，回退列表必须仍为本地来源保留席位。
+    _put_single_entry_cache(tmp_path / "games", "LOCAL_VALID_KEY", 1796600000.0)
+    cache_data = tmp_path / "browser" / "Integrated" / "Default" / "Cache" / "Cache_Data"
+    cache_data.mkdir(parents=True)
+    page = "/hkrpg/event/e20211215gacha-v2/index.html"
+    (cache_data / "sqldb").write_bytes(b"".join(
+        _gacha_url(f"CLOUD_OLD_{i}", host="webstatic.mihoyo.com", path=page).encode() + b"\x00"
+        for i in range(5)
+    ))
+    # 无关写入刷新 mtime，云缓存的表观时间压过本地缓存条目的真实时间戳。
+    os.utime(cache_data / "sqldb", (1796600001.0, 1796600001.0))
+
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr("utils.paths.browser_profile_dir", lambda *a, **k: str(tmp_path / "browser"))
+    monkeypatch.delenv("WINEPREFIX", raising=False)
+    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
+
+    client = fetch.WarpClient(game_path=tmp_path / "games")
+    client.get_urls()
+    fallback_keys = [
+        parse_qs(urlparse(u).query)["authkey"][0]
+        for u in client.candidate_urls_for(client.get_url())
+    ]
+    assert len(fallback_keys) <= 5
+    assert "LOCAL_VALID_KEY" in fallback_keys  # 本地来源保住回退席位
+    assert fallback_keys[0].startswith("CLOUD_OLD_")  # 全局最新者保持首选
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
+def test_wineprefix_env_value_is_literal_path_not_glob_pattern(tmp_path, monkeypatch):
+    # WINEPREFIX 是用户显式指定的前缀，必须按字面路径解析：目录名里的 glob 元字符
+    #（"HSR [CN]" 的方括号）若被展开成字符类，会误匹配到相邻的 "HSR C"、反而漏掉
+    # 真正指定的前缀。
+    real = tmp_path / "prefixes" / "HSR [CN]"
+    decoy = tmp_path / "prefixes" / "HSR C"
+    for prefix in (real, decoy):
+        (prefix / "dosdevices").mkdir(parents=True)
+
+    monkeypatch.setenv("WINEPREFIX", str(real))
+    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(tmp_path) + p[1:] if p.startswith("~") else p)
+
+    prefixes = list(fetch._iter_wine_prefixes())
+    assert prefixes == [real]

@@ -422,23 +422,33 @@ def _iter_wine_prefixes():
     prefix, and every Steam Proton compatdata prefix. Missing locations are skipped;
     duplicates are yielded once, in the order listed.
     """
-    patterns = []
+    seen = set()
+
+    def _accept(prefix_path: str) -> Path | None:
+        if prefix_path in seen:
+            return None
+        if (Path(prefix_path) / "dosdevices").is_dir():
+            seen.add(prefix_path)
+            return Path(prefix_path)
+        return None
+
+    # WINEPREFIX 是用户显式指定的前缀，按字面路径解析、不走 glob：值中的元字符
+    #（如目录名 "HSR [CN]" 的方括号）会被 glob 当成字符类、误匹配到相邻的其他
+    # 前缀，反而漏掉真正指定的目录。内置搜索位置才用 glob 自动展开。
     env_prefix = os.environ.get("WINEPREFIX")
     if env_prefix:
-        patterns.append(env_prefix)
-    patterns.extend(_WINE_PREFIX_GLOBS)
-    seen = set()
-    for pattern in patterns:
+        prefix = _accept(os.path.expanduser(env_prefix))
+        if prefix is not None:
+            yield prefix
+    for pattern in _WINE_PREFIX_GLOBS:
         try:
             matches = sorted(glob.glob(os.path.expanduser(pattern)))
         except (OSError, ValueError):
             continue
         for match in matches:
-            if match in seen:
-                continue
-            if (Path(match) / "dosdevices").is_dir():
-                seen.add(match)
-                yield Path(match)
+            prefix = _accept(match)
+            if prefix is not None:
+                yield prefix
 
 
 def _wine_path_to_host(win_path: str, prefix: Path) -> Path | None:
@@ -628,6 +638,29 @@ class WarpClient:
             deduped.append(candidate)
         return deduped
 
+    @staticmethod
+    def _interleave_fallback_sources(ranked: list[CacheUrlCandidate]) -> list[CacheUrlCandidate]:
+        """让本地缓存来源在回退列表中保有一席，不被云缓存的表观时间挤没。
+
+        browser_sqldb 候选的 created_at 是浏览器数据库文件的 mtime：浏览器写入任何
+        无关缓存都会刷新它，一排过期的云缓存 authkey 便会表观上整体变新、在时间
+        排序里压过本地游戏缓存的候选，把仍有效的本地 authkey 挤出回退尝试范围。
+        首位保持全局最新者不变（云游戏场景下那常是刚访问过的云缓存页面）；其后
+        的候选按「本地、云」轮转分配，本地来源只要存在就至少占有一席。
+        """
+        if len(ranked) < 2:
+            return ranked
+        local_pool: list[CacheUrlCandidate] = []
+        cloud_pool: list[CacheUrlCandidate] = []
+        for candidate in ranked[1:]:
+            (cloud_pool if candidate.source == "browser_sqldb" else local_pool).append(candidate)
+        ordered = [ranked[0]]
+        while local_pool or cloud_pool:
+            for pool in (local_pool, cloud_pool):
+                if pool:
+                    ordered.append(pool.pop(0))
+        return ordered
+
     def get_url_from_cache_text(self, game_path):
         candidates = self.get_candidates_from_game_dir(game_path)
         return candidates[0].url if candidates else None
@@ -647,6 +680,7 @@ class WarpClient:
             _log.info("[gacha] 云游戏浏览器缓存候选=%d", len(browser_candidates))
         all_candidates.extend(browser_candidates)
         ranked = self._rank_and_dedupe(all_candidates)
+        ranked = self._interleave_fallback_sources(ranked)
         self._candidates = ranked
         if ranked:
             top = ranked[0]
