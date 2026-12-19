@@ -3,7 +3,7 @@ from PySide6.QtWidgets import QLabel, QHBoxLayout, QVBoxLayout, QToolButton, QCo
 from PySide6.QtGui import QPainter, QPen, QPixmap, QDesktopServices, QFont
 from qfluentwidgets import (MessageBox, LineEdit, ComboBox, EditableComboBox, DateTimeEdit,
                             BodyLabel, FluentStyleSheet, TextEdit, Slider, FluentIcon, qconfig, StrongBodyLabel,
-                            isDarkTheme, PrimaryPushSettingCard, InfoBar, InfoBarIcon, InfoBarPosition, PushButton,
+                            isDarkTheme, PrimaryPushSettingCard, InfoBarIcon, InfoBarPosition, PushButton,
                             CheckBox, SimpleCardWidget, TextBrowser, TextWrap, setCustomStyleSheet)
 from app.components.ascii_spin_box import AsciiSpinBox
 from app.common.accent import accent_html
@@ -12,7 +12,7 @@ from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot
 from app.common.notice import NoticeEvent, NoticeLevel
 from app.components.mascot_dialog import add_mascot
-from app.components.notice_bar import show_notice
+from app.components.notice_bar import FluentInfoBar, show_notice
 from app.components.update_banner import UpdateBanner
 from app.components.update_notice import UpdateNoticeStrip
 from app.overview.style import notice_colors, primary_button_qss, with_alpha
@@ -46,7 +46,7 @@ def _cleanup_infobars(widget):
     while an InfoBar is still animating/painting.
     """
     try:
-        for bar in widget.findChildren(InfoBar):
+        for bar in widget.findChildren(FluentInfoBar):
             try:
                 bar.hide()
             except Exception:
@@ -1027,14 +1027,12 @@ class MessageBoxDisclaimer(MessageBoxHtml):
         return self._opened_at is not None and (time.monotonic() - self._opened_at) >= self._min_confirm_seconds
 
     def _show_fast_warning(self):
-        InfoBar.error(
+        show_notice(
+            NoticeLevel.WARNING, "",
             title=base64.b64decode("6ZiF6K+75pe26Ze05aSq55+t5LqG77yM5aSa5YGc55WZ5LiA5Lya5ZCnKO+8vuKIgO+8vuKXjyk=").decode("utf-8"),
-            content="",
-            orient=Qt.Horizontal,
-            isClosable=True,
             position=InfoBarPosition.TOP,
             duration=5000,
-            parent=self
+            parent=self,
         )
 
     def accept(self):
