@@ -23,7 +23,11 @@ class UpdateResult:
 
 
 def unavailable_reason():
-    return "" if sys.platform == "win32" else tr("从游戏更新抽卡记录仅支持 Windows。")
+    # 桌面平台（含 wine/Proton，见 fetch.detect_game_locale）都可从游戏缓存更新；
+    # 仅移动端没有本地游戏文件（云游戏缓存不可达）。
+    if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+        return tr("从游戏更新抽卡记录仅支持 Windows。")
+    return ""
 
 
 def update_records(store, mode="normal", progress=None):
