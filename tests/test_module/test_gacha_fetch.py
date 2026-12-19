@@ -1,6 +1,8 @@
 import logging
+import os
 from pathlib import Path
 import struct
+import sys
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -268,6 +270,48 @@ def test_detect_game_locale_parses_player_logs_and_configured_game_path(tmp_path
     assert str(cfg_root / "StarRail_Data").replace("\\", "/") in normalized
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
+def test_detect_game_locale_maps_wine_prefix_player_log_via_dosdevices(tmp_path, monkeypatch):
+    fake_home = tmp_path / "home"
+    prefix = fake_home / ".wine"
+    (prefix / "dosdevices").mkdir(parents=True)
+    # wine 的 z: 按惯例指向宿主根目录；这里指到 tmp_path 便于断言。
+    os.symlink(tmp_path, prefix / "dosdevices" / "z:")
+    (tmp_path / "games/Star Rail/Game/StarRail_Data").mkdir(parents=True)
+    log_file = prefix / "drive_c/users/player/AppData/LocalLow/miHoYo/崩坏：星穹铁道/Player.log"
+    log_file.parent.mkdir(parents=True)
+    log_file.write_text(
+        # 正斜杠与反斜杠两种日志形式都要归一成同一个宿主目录；缺失盘符的记录被忽略。
+        "Loading player data from Z:/games/Star Rail/Game/StarRail_Data/data.unity3d\n"
+        "WwiseUnity: Setting Plugin DLL path to: Z:\\games\\Star Rail\\Game\\StarRail_Data\\Plugins\n"
+        "dead drive Q:/missing/StarRail_Data/\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("WINEPREFIX", raising=False)
+    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
+    locales = fetch.WarpClient().detect_game_locale()
+    assert locales == [str(tmp_path / "games/Star Rail/Game/StarRail_Data")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
+def test_get_urls_ranks_wine_prefix_cache_by_creation_time(tmp_path, monkeypatch):
+    fake_home = tmp_path / "home"
+    prefix = fake_home / ".wine"
+    (prefix / "dosdevices").mkdir(parents=True)
+    os.symlink(tmp_path, prefix / "dosdevices" / "z:")
+    log_file = prefix / "drive_c/users/player/AppData/LocalLow/Cognosphere/Star Rail/Player.log"
+    log_file.parent.mkdir(parents=True)
+    log_file.write_text("Loading player data from Z:/games/StarRail_Data/data.unity3d\n", encoding="utf-8")
+    _put_single_entry_cache(tmp_path / "games", "WINE_PREFIX_KEY", 1796500000.0,
+                            host="public-operation-hkrpg.mihoyo.com")
+
+    monkeypatch.delenv("WINEPREFIX", raising=False)
+    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
+    urls = fetch.WarpClient().get_urls()
+    assert [parse_qs(urlparse(u).query)["authkey"][0] for u in urls] == ["WINE_PREFIX_KEY"]
+
+
 def test_cross_locale_picks_newer_global_over_older_cn_and_supports_brackets(tmp_path, monkeypatch):
     cn_root = tmp_path / "Games [CN]"
     os_root = tmp_path / "Games [Global]"
@@ -458,3 +502,56 @@ def test_update_records_fallback_boundaries(tmp_path, monkeypatch, scenario):
         assert "身份认证已过期" not in result.reason
     else:
         assert all(ak == "KEY_0" for ak, _ in tried_keys)
+
+
+def test_cloud_browser_sqldb_yields_newest_page_url_and_skips_polluted_api_urls(tmp_path, monkeypatch):
+    cache_data = tmp_path / "browser" / "Integrated" / "Default" / "Cache" / "Cache_Data"
+    cache_data.mkdir(parents=True)
+    page = "/hkrpg/event/e20211215gacha-v2/index.html"
+
+    def page_url(authkey):
+        return _gacha_url(authkey, host="webstatic.mihoyo.com", path=page)
+
+    # 主库存旧会话，-wal（追加写）末尾是最新会话；API URL 末位参数粘连 SQLite 字节。
+    (cache_data / "sqldb").write_bytes(b"noise\x00" + page_url("OLD_CLOUD_KEY").encode() + b"\x00more")
+    (cache_data / "sqldb-wal").write_bytes(
+        page_url("MID_CLOUD_KEY").encode() + b"\x00"
+        + (_gacha_url("POLLUTED_API_KEY") + "tX").encode() + b"\x00"
+        + page_url("NEW_CLOUD_KEY").encode() + b"\x00"
+    )
+    monkeypatch.setattr("utils.paths.browser_profile_dir", lambda *a, **k: str(tmp_path / "browser"))
+
+    client = fetch.WarpClient()
+    urls = client.get_urls()
+    keys = [parse_qs(urlparse(u).query)["authkey"][0] for u in urls]
+    assert keys[0] == "NEW_CLOUD_KEY"  # wal 中偏移最大的页面 URL 最优先
+    assert "MID_CLOUD_KEY" in keys
+    assert "OLD_CLOUD_KEY" in keys
+    assert "POLLUTED_API_KEY" not in keys  # API URL 不采用，避开末位参数污染
+    assert client.candidate_summary(0).startswith("ver=cloud")
+
+
+def test_cloud_browser_candidates_merge_with_local_game_cache(tmp_path, monkeypatch):
+    fake_home = tmp_path / "home"
+    prefix = fake_home / ".wine"
+    (prefix / "dosdevices").mkdir(parents=True)
+    os.symlink(tmp_path, prefix / "dosdevices" / "z:")
+    log_file = prefix / "drive_c/users/player/AppData/LocalLow/miHoYo/崩坏：星穹铁道/Player.log"
+    log_file.parent.mkdir(parents=True)
+    log_file.write_text("Loading player data from Z:/games/StarRail_Data/data.unity3d\n", encoding="utf-8")
+
+    # 本地游戏缓存比云游戏浏览器缓存更新（data_1 微秒时间戳胜出 sqldb 的文件 mtime）。
+    _put_single_entry_cache(tmp_path / "games", "NEW_LOCAL_KEY", 1796600000.0)
+    cache_data = tmp_path / "browser" / "Integrated" / "Default" / "Cache" / "Cache_Data"
+    cache_data.mkdir(parents=True)
+    page = "/hkrpg/event/e20211215gacha-v2/index.html"
+    (cache_data / "sqldb").write_bytes(
+        _gacha_url("CLOUD_KEY", host="webstatic.mihoyo.com", path=page).encode() + b"\x00")
+    os.utime(cache_data / "sqldb", (1790000000, 1790000000))
+
+    monkeypatch.setattr("utils.paths.browser_profile_dir", lambda *a, **k: str(tmp_path / "browser"))
+    monkeypatch.delenv("WINEPREFIX", raising=False)
+    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
+    urls = fetch.WarpClient().get_urls()
+    keys = [parse_qs(urlparse(u).query)["authkey"][0] for u in urls]
+    assert keys.index("NEW_LOCAL_KEY") < keys.index("CLOUD_KEY")

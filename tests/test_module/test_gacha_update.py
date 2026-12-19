@@ -198,9 +198,17 @@ def test_tenth_page_wait_and_concurrent_write(game, monkeypatch):
     assert json.loads(before.read_bytes()) == concurrent
 
 
-def test_non_windows_has_reason_before_reading_any_game_cache(game, monkeypatch):
+def test_android_has_reason_before_reading_any_game_cache(game, monkeypatch):
     store, server = game
-    monkeypatch.setattr(update, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(update, "sys", SimpleNamespace(platform="android"))
     monkeypatch.setattr(fetch.WarpClient, "get_url", lambda *a: pytest.fail("looked for a game cache"))
     result = update.update_records(store)
     assert not result.success and "Windows" in result.reason and not server.calls
+
+
+def test_non_windows_updates_through_wine_prefixes(game, monkeypatch):
+    store, server = game
+    server.fill(range(3, 0, -1))
+    monkeypatch.setattr(update, "sys", SimpleNamespace(platform="linux"))
+    result = update.update_records(store)
+    assert result.success and result.uid == "111"

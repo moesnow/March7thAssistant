@@ -2,6 +2,7 @@
 from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import datetime
+import glob
 import logging
 import os
 from pathlib import Path
@@ -44,6 +45,15 @@ _BLOCK_SIZES = {
 }
 
 _PLAYER_LOG_RE = re.compile(r'[A-Za-z]:[/\\][^\r\n"\'<>|*?\x00]*?[/\\]StarRail_Data[/\\]')
+_PLAYER_LOG_SUBDIRS = ('miHoYo/崩坏：星穹铁道', 'Cognosphere/Star Rail')
+_WINE_USER_GLOB = "drive_c/users/*/AppData/LocalLow"
+_WINE_PREFIX_GLOBS = (
+    "~/.wine",
+    "~/.local/share/honkers-railway-launcher/prefix",
+    "~/.steam/steam/steamapps/compatdata/*/pfx",
+    "~/.local/share/Steam/steamapps/compatdata/*/pfx",
+    "~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/compatdata/*/pfx",
+)
 _CLEAN_URL_RE = re.compile(rb'https://[^\x00-\x20\x7f"<>\\]+')
 _TOP_CACHE_DIRS_PER_LOCALE = 3
 _MAX_AUTHKEY_CANDIDATES = 5
@@ -405,6 +415,121 @@ def _configured_game_data_dir(explicit_game_path=None) -> Path | None:
     return data_dir if data_dir.is_dir() else None
 
 
+def _iter_wine_prefixes():
+    """Yield existing wine/Proton prefix roots (directories containing dosdevices).
+
+    Covers an explicit WINEPREFIX, the default ~/.wine, the Honkers Railway Launcher
+    prefix, and every Steam Proton compatdata prefix. Missing locations are skipped;
+    duplicates are yielded once, in the order listed.
+    """
+    patterns = []
+    env_prefix = os.environ.get("WINEPREFIX")
+    if env_prefix:
+        patterns.append(env_prefix)
+    patterns.extend(_WINE_PREFIX_GLOBS)
+    seen = set()
+    for pattern in patterns:
+        try:
+            matches = sorted(glob.glob(os.path.expanduser(pattern)))
+        except (OSError, ValueError):
+            continue
+        for match in matches:
+            if match in seen:
+                continue
+            if (Path(match) / "dosdevices").is_dir():
+                seen.add(match)
+                yield Path(match)
+
+
+def _wine_path_to_host(win_path: str, prefix: Path) -> Path | None:
+    """Map a drive-letter path logged by the game under wine onto the host filesystem.
+
+    The prefix's dosdevices symlinks are the authoritative drive mapping (``z:`` -> ``/``
+    by convention), so paths like ``Z:/games/Star Rail/Game/StarRail_Data`` resolve even
+    when the log mixes slashes. Returns None when the drive or the directory is absent.
+    """
+    if len(win_path) < 3 or win_path[1] != ":":
+        return None
+    rest = win_path[2:].replace("\\", "/").strip("/")
+    if not rest:
+        return None
+    drive_root = prefix / "dosdevices" / (win_path[0].lower() + ":")
+    if not drive_root.exists():
+        return None
+    host = (drive_root / rest).resolve()
+    return host if host.is_dir() else None
+
+
+def _add_locales_from_player_log(log_file_path, add_locale, *, prefix) -> None:
+    """Extract StarRail_Data paths from one Player.log and record them as locales.
+
+    Without a prefix (native Windows) the logged drive paths are used as-is; with one
+    (wine/Proton) they are mapped onto the host filesystem through dosdevices first.
+    """
+    try:
+        with open(log_file_path, 'r', encoding='utf-8', errors='ignore') as file:
+            log_content = file.read()
+    except OSError:
+        return
+    for match in _PLAYER_LOG_RE.findall(log_content):
+        if prefix is None:
+            add_locale(match)
+            continue
+        host = _wine_path_to_host(match, prefix)
+        if host is not None:
+            add_locale(str(host))
+
+
+def _browser_cache_candidates() -> list[CacheUrlCandidate]:
+    """Collect gacha authkey candidates from the managed cloud-game browser cache.
+
+    网页云游戏中的抽卡记录页面由本软件管理的浏览器在本地渲染，authkey URL 会留在
+    Chromium 缓存里（Chromium 140+ 为 sqldb 后端）。只采用页面 URL：其 authkey 位于
+    参数中段、以 & 结界，不会被存储边界污染；而 API URL 的末位参数（end_id）可能
+    粘连 SQLite 相邻字节。sqldb-wal 是追加写，文件内偏移越靠后越新，编码进 block
+    参与排名；不同 authkey 之间仍按已有的去重与回退机制处理。
+    """
+    try:
+        from utils import paths
+        root = Path(paths.browser_profile_dir())
+        files = sorted(root.glob("*/Default/Cache/Cache_Data/sqldb*"))
+    except Exception:
+        return []
+    found: list[CacheUrlCandidate] = []
+    for order, fp in enumerate(files):
+        try:
+            if not fp.is_file():
+                continue
+            mtime = fp.stat().st_mtime
+            raw = fp.read_bytes()
+        except OSError:
+            continue
+        if b"webview_gacha" not in raw:
+            continue
+        base = order * 1_000_000_000  # 让后枚举的 -wal 在同 mtime 下胜出
+        for match in _CLEAN_URL_RE.finditer(raw):
+            if b"webview_gacha" not in match.group(0):
+                continue
+            url = match.group(0).decode("ascii", errors="ignore")
+            parsed = _parse_gacha_url(url)
+            if parsed is None or parsed[2]:
+                continue
+            api_domain, authkey, _is_api, path = parsed
+            found.append(CacheUrlCandidate(
+                url=url,
+                authkey=authkey,
+                api_domain=api_domain,
+                created_at=mtime,
+                source="browser_sqldb",
+                version="cloud",
+                block=base + match.start(),
+                allocated=True,
+                is_api_url=False,
+                path=path,
+            ))
+    return found
+
+
 class WarpClient:
     def __init__(self, config=None, *, progress=None, load_uid=None, game_path=None):
         self.progress = progress
@@ -457,19 +582,18 @@ class WarpClient:
                 seen.add(key)
                 locales.append(normalized)
 
-        strs = ['/miHoYo/崩坏：星穹铁道/', '/Cognosphere/Star Rail/']
-        for sub in strs:
-            log_file_path = os.path.join(os.path.expanduser('~'), f"AppData/LocalLow{sub}Player.log")
-            if not os.path.exists(log_file_path):
-                continue
+        home = os.path.expanduser('~')
+        for sub in _PLAYER_LOG_SUBDIRS:
+            log_file_path = os.path.join(home, "AppData/LocalLow", sub, "Player.log")
+            _add_locales_from_player_log(log_file_path, add_locale, prefix=None)
 
-            try:
-                with open(log_file_path, 'r', encoding='utf-8', errors='ignore') as file:
-                    log_content = file.read()
-                for match in _PLAYER_LOG_RE.findall(log_content):
-                    add_locale(match)
-            except Exception:
-                pass
+        if sys.platform != "win32":
+            # Game runs under wine/Proton: Player.log lives inside the prefix and the
+            # game paths it logs are drive letters, mapped back via each prefix's dosdevices.
+            for prefix in _iter_wine_prefixes():
+                for local_low in sorted(prefix.glob(_WINE_USER_GLOB)):
+                    for sub in _PLAYER_LOG_SUBDIRS:
+                        _add_locales_from_player_log(local_low / sub / "Player.log", add_locale, prefix=prefix)
 
         configured = _configured_game_data_dir(self.game_path)
         if configured is not None:
@@ -511,23 +635,28 @@ class WarpClient:
     def get_urls(self) -> list[str]:
         self._candidates = []
         game_locales = self.detect_game_locale()
-        if not game_locales:
-            _log.info("[gacha] 未发现游戏数据目录")
-            return []
         all_candidates: list[CacheUrlCandidate] = []
-        for locale in game_locales:
-            all_candidates.extend(self.get_candidates_from_game_dir(locale))
+        if game_locales:
+            for locale in game_locales:
+                all_candidates.extend(self.get_candidates_from_game_dir(locale))
+        else:
+            _log.info("[gacha] 未发现游戏数据目录")
+        # 网页云游戏：抽卡记录页面在本地浏览器渲染，缓存里同样留有 authkey。
+        browser_candidates = _browser_cache_candidates()
+        if browser_candidates:
+            _log.info("[gacha] 云游戏浏览器缓存候选=%d", len(browser_candidates))
+        all_candidates.extend(browser_candidates)
         ranked = self._rank_and_dedupe(all_candidates)
         self._candidates = ranked
         if ranked:
             top = ranked[0]
             _log.info(
                 "[gacha] 缓存目录数=%d 唯一候选=%d 首选版本=%s 来源=%s 时间=%s 块=%d 路径=%s",
-                len(game_locales), len(ranked), top.version, top.source,
+                len(game_locales or []), len(ranked), top.version, top.source,
                 _format_ts(top.created_at), top.block, top.path,
             )
         else:
-            _log.info("[gacha] 扫描 %d 个游戏目录后未找到跃迁缓存链接", len(game_locales))
+            _log.info("[gacha] 扫描 %d 个游戏目录后未找到跃迁缓存链接", len(game_locales or []))
         return [candidate.url for candidate in ranked]
 
     def get_url(self):
