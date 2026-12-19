@@ -349,6 +349,7 @@ def openvino_ocr(monkeypatch, isolated_ort_session):
     monkeypatch.setattr(ocr, "_disable_openvino_telemetry", Mock())
     monkeypatch.setattr(ocr, "_disable_openvino_runtime_cache", Mock())
     monkeypatch.setattr(ocr, "_is_memory_low", Mock(return_value=False))
+    monkeypatch.setattr(import_module("module.ocr.ocr"), "report_memory", Mock())
     monkeypatch.setattr("atexit.register", Mock())
     factory = Mock()
     monkeypatch.setattr(rapidocr, "RapidOCR", factory)
@@ -381,29 +382,37 @@ def test_memory_drops_during_openvino_initialization(openvino_ocr):
     assert factory.call_count == 2 and ocr._resolved_mode == OCR_MODE_ONNX_CPU
 
 
-def test_memory_fallback_keeps_monitoring(openvino_ocr):
+def test_memory_fallback_logs_before_after_and_keeps_monitoring(openvino_ocr, monkeypatch):
+    from unittest.mock import Mock
     ocr, factory = openvino_ocr
+    usage = Mock(side_effect=["1.25 GiB", "0.58 GiB"])
+    monkeypatch.setattr(import_module("module.ocr.ocr"), "ocr_memory_usage", usage)
     ocr.instance_ocr()
     ocr._is_memory_low.reset_mock()
     ocr._is_memory_low.return_value = True
     now = ocr._next_memory_check
     ocr._check_ocr_memory(now)
+    assert any("1.25 GiB" in c.args[0] and "0.58 GiB" in c.args[0] for c in ocr.logger.info.call_args_list)
     next_check = ocr._next_memory_check
     ocr._check_ocr_memory(next_check - 1)
     ocr._is_memory_low.assert_called_once()
     ocr._check_ocr_memory(next_check)
     assert ocr._is_memory_low.call_count == 2
-    assert factory.call_count == 2
+    assert usage.call_count == 2 and factory.call_count == 2
     assert ocr._resolved_mode == OCR_MODE_ONNX_CPU
 
 
-def test_oom_during_inference_switches_and_retries_once(openvino_ocr, monkeypatch):
+def test_oom_during_inference_records_switch_and_retries_once(openvino_ocr, monkeypatch):
     from unittest.mock import Mock
+    module = import_module("module.ocr.ocr")
     ocr, factory = openvino_ocr
+    usage = Mock(return_value="1 GiB")
+    monkeypatch.setattr(module, "ocr_memory_usage", usage)
     error = RuntimeError("bad allocation")
     monkeypatch.setattr(ocr, "_infer", Mock(side_effect=[error, []]))
     assert ocr.run(None) == []
-    assert factory.call_count == 2
+    module.report_memory.assert_called_once_with(ocr.logger, "OCR(openvino_cpu)", error=error)
+    assert usage.call_count == 2 and factory.call_count == 2
     assert ocr._resolved_mode == OCR_MODE_ONNX_CPU
 
 
@@ -414,6 +423,7 @@ def test_failed_openvino_init_does_not_rebuild_onnx_again_on_low_memory(openvino
     factory.side_effect = [error, engine]
 
     ocr.instance_ocr()
+    import_module("module.ocr.ocr").report_memory.assert_called_once_with(ocr.logger, "OCR 初始化", error=error)
     ocr._is_memory_low.return_value = True
     ocr._check_ocr_memory(ocr._next_memory_check)
 

@@ -6,6 +6,7 @@ import platform
 import re
 import subprocess
 from utils.logger.logger import Logger
+from utils.memory_diagnostics import ocr_memory_usage, report_memory
 from typing import Optional
 from PIL import Image, ImageDraw
 import atexit
@@ -101,15 +102,17 @@ class OCR:
         self._next_memory_check = now + OCR_MEMORY_CHECK_INTERVAL
         if not self._is_memory_low():
             return
-        self.logger.warning(f"OCR 可用物理内存低于 1 GiB，当前引擎：{self._resolved_mode}")
+        report_memory(self.logger, f"OCR({self._resolved_mode})")
         if self._resolved_mode == OCR_MODE_OPENVINO_CPU:
             self._switch_to_onnx()
 
     def _switch_to_onnx(self):
+        before = ocr_memory_usage()
         self.exit_ocr()
         self.instance_ocr(force_onnx=True)
         self._next_memory_check = time.monotonic() + OCR_MEMORY_CHECK_INTERVAL
-        self.logger.info("OpenVINO 已切换至 ONNXRuntime(CPU)")
+        self.logger.info(f"OpenVINO 已切换至 ONNXRuntime(CPU)。"
+                         f"切换前：{before}；切换后：{ocr_memory_usage()}")
 
     def _disable_openvino_telemetry(self):
         """在导入 OpenVINO 前显式关闭 telemetry，避免额外统计和写入用户目录。"""
@@ -706,6 +709,7 @@ class OCR:
                 )
                 monitor_memory = prefer_engine == EngineType.OPENVINO
                 if monitor_memory and self._is_memory_low():
+                    report_memory(self.logger, "OCR 初始化")
                     self.logger.info("可用内存低于 1 GiB，跳过 OpenVINO，直接使用 ONNXRuntime(CPU)")
                     prefer_engine = EngineType.ONNXRUNTIME
                     resolved_mode = OCR_MODE_ONNX_CPU
@@ -762,6 +766,7 @@ class OCR:
                     self.ocr = RapidOCR(params=params)
                 except Exception as e_engine:
                     if prefer_engine == EngineType.OPENVINO:
+                        report_memory(self.logger, "OCR 初始化", error=e_engine)
                         self.logger.debug(f"使用引擎 OpenVINO 初始化 OCR 失败: {e_engine}")
                         prefer_engine = EngineType.ONNXRUNTIME
                         self._resolved_mode = OCR_MODE_ONNX_CPU
@@ -786,6 +791,7 @@ class OCR:
                     try:
                         warmup_elapsed = self._warmup_dml()
                     except Exception as we:
+                        report_memory(self.logger, "OCR DML 预热", error=we)
                         self.logger.warning(f"DML 预热失败: {we}，降级到 CPU 模式")
                         self._disable_gpu_acceleration()
                         self.ocr = None
@@ -807,6 +813,7 @@ class OCR:
                     self._check_ocr_memory(time.monotonic())
                 atexit.register(self.exit_ocr)
             except Exception as e:
+                report_memory(self.logger, "OCR 初始化", error=e)
                 self.logger.error(f"初始化OCR失败：{e}")
                 raise RuntimeError("初始化OCR失败")
 
@@ -944,6 +951,7 @@ class OCR:
                     # 其他 ONNXRuntimeError 直接降级到 CPU 模式，不重试
                     if "ONNXRuntimeError" in type(e).__name__ or "ONNXRuntimeError" in str(e):
                         if self._use_dml and not self._dml_fallback:
+                            report_memory(self.logger, "OCR(onnx_dml)", error=e)
                             self.logger.warning(f"OCR 执行出现 ONNX 错误: {e}，直接降级到 CPU 模式...")
                             self._disable_gpu_acceleration()
                             self.exit_ocr()
@@ -976,6 +984,7 @@ class OCR:
                             raise
                     # OpenVINO 执行失败时降级到 ONNXRuntime
                     if self._resolved_mode == OCR_MODE_OPENVINO_CPU:
+                        report_memory(self.logger, "OCR(openvino_cpu)", error=e)
                         self.logger.warning(f"OpenVINO 执行失败: {e}，尝试降级到 ONNXRuntime...")
                         self._switch_to_onnx()
                         try:
@@ -1002,6 +1011,7 @@ class OCR:
                 raise last_error
             raise ValueError("max_retries 必须大于 0")
         except Exception as e:
+            report_memory(self.logger, f"OCR({getattr(self, '_resolved_mode', 'unknown')})", error=e)
             raise
 
     def replace_strings(self, results):
