@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QPushButton, QWidget
 from qfluentwidgets import InfoBarIcon, InfoBarPosition
 
 from app.common.notice import NoticeEvent, NoticeLevel
@@ -23,8 +23,9 @@ def test_shared_notice_case(case):
     assert NoticeEvent[case["event"]].level is NoticeLevel[case["level"]], case["scenario"]
 
 
-def test_shared_cases_cover_all_events():
+def test_shared_cases_cover_all_events_and_levels():
     assert {row["event"] for row in cases} == {event.name for event in NoticeEvent}
+    assert {row["level"] for row in cases} == {level.name for level in NoticeLevel}
 
 
 with CASES.with_name("ui-run-result-cases.tsv").open(encoding="utf-8", newline="") as stream:
@@ -108,7 +109,7 @@ def test_current_run_shows_distinct_step_without_repeating_the_title(qtbot):
     (NoticeLevel.WARNING, InfoBarIcon.WARNING),
     (NoticeLevel.ERROR, InfoBarIcon.ERROR),
 ])
-def test_show_notice_selects_fluent_style(qtbot, level, icon):
+def test_notice_styles_and_actions(qtbot, level, icon):
     parent = QWidget()
     qtbot.addWidget(parent)
     bar = show_notice(level, "相同的正文", parent=parent, title="标题",
@@ -117,6 +118,12 @@ def test_show_notice_selects_fluent_style(qtbot, level, icon):
     assert bar.titleLabel.text() == "标题"
     assert bar.contentLabel.text() == "相同的正文"
     assert bar.duration == -1
+    assert bar.position == InfoBarPosition.NONE
+    action = QPushButton("操作")
+    bar.addWidget(action)
+    assert bar.widgetLayout.indexOf(action) >= 0
+    with qtbot.waitSignal(bar.closedSignal):
+        bar.closeButton.click()
 
 
 def test_warning_bar_draws_triangle_and_keeps_fluent_controls(qtbot, monkeypatch):

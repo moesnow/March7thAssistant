@@ -889,7 +889,7 @@
       var state = null;
       if (hasVisibleSelector('.game-loading')) state = 'game_loading';
       else if (hasVisibleSelector('.game-player')) state = 'game_running';
-      else if (hasVisibleSelector("[aria-labelledby*='请选择排队队列']")) state = 'select_queue';
+      else if (hasVisibleSelector("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog")) state = 'select_queue';
       else if (hasVisibleSelector("[class*='waiting-in-queue']")) state = 'in_queue';
       else if (hasVisibleSelector('#mihoyo-login-platform-iframe')) state = 'login';
       else {
@@ -913,7 +913,9 @@
       for (var w = 0; w < warmDialogs.length; w++) {
         if (!isElementVisible(warmDialogs[w])) continue;
         var wt = normText(warmDialogs[w]);
-        if (wt.indexOf('星云币时长不足') !== -1 || wt.indexOf('无法消耗免费时长') !== -1) {
+        if (wt.indexOf('是否使用星云币时长进入游戏') === -1 &&
+            wt.indexOf('使用星云币时长进入游戏') === -1 &&
+            (wt.indexOf('星云币时长不足') !== -1 || wt.indexOf('无法消耗免费时长') !== -1)) {
           timeInsufficientDialog = true;
           break;
         }
@@ -1002,7 +1004,7 @@
       if (action === 'select_queue') {
         var usePaid = !!opts.usePaid;
         var queueIndex = usePaid ? 0 : 1;
-        var dialogs = document.querySelectorAll("[aria-labelledby*='请选择排队队列']");
+        var dialogs = document.querySelectorAll("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog");
         var dialog = null;
         for (var dIdx = 0; dIdx < dialogs.length; dIdx++) {
           if (isElementVisible(dialogs[dIdx])) {
@@ -1011,7 +1013,13 @@
           }
         }
         if (dialog) {
-          var items = dialog.getElementsByClassName('coin-prior-choose-item-include-info');
+          var items = dialog.querySelectorAll('.coin-prior-choose-item, .coin-prior-choose-item-include-info');
+          if (!items.length && typeof dialog.getElementsByClassName === 'function') {
+            items = dialog.getElementsByClassName('coin-prior-choose-item');
+            if (!items.length) {
+              items = dialog.getElementsByClassName('coin-prior-choose-item-include-info');
+            }
+          }
           if (items && items.length > queueIndex && isElementVisible(items[queueIndex])) {
             items[queueIndex].click();
             return { ok: true, via: 'index', queueIndex: queueIndex };
@@ -1051,6 +1059,79 @@
           }
         }
         return { ok: !!(clickedText || confirmText), via: 'text', clicked: clickedText, confirm: confirmText };
+      }
+
+      if (action === 'leave_queue') {
+        var dispatchStore = null;
+        try {
+          var appEl = document.querySelector('#app');
+          var pinia = appEl && appEl.__vue_app__ && appEl.__vue_app__.config && appEl.__vue_app__.config.globalProperties && appEl.__vue_app__.config.globalProperties.$pinia;
+          dispatchStore = pinia && pinia._s && typeof pinia._s.get === 'function' ? pinia._s.get('dispatch') : null;
+        } catch (_) {}
+        var isQueuingNow = function () {
+          return hasVisibleSelector("[class*='waiting-in-queue']") || !!(dispatchStore && dispatchStore.isQueuing);
+        };
+        var findConfirmExit = function () {
+          var nodes = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .van-dialog, .clg-confirm-dialog, [class*="dialog"], [class*="modal"]');
+          var sawDialog = false;
+          for (var i = 0; i < nodes.length; i++) {
+            if (!isElementVisible(nodes[i])) continue;
+            if (normText(nodes[i]).indexOf('退出排队后再次进入将重新排队') === -1) continue;
+            sawDialog = true;
+            var btns = nodes[i].querySelectorAll('button, [role="button"], a, div[class*="btn"], span[class*="btn"]');
+            for (var b = 0; b < btns.length; b++) {
+              if (!isElementVisible(btns[b])) continue;
+              var t = normText(btns[b]);
+              if (!t || t.length > 24 || t.indexOf('继续排队') !== -1 || t.indexOf('取消') !== -1) continue;
+              if (t.indexOf('确认退出') !== -1 || t.indexOf('确定退出') !== -1 || t === '确定' || t === '确认') {
+                return { sawDialog: true, btn: btns[b] };
+              }
+            }
+          }
+          return { sawDialog: sawDialog, btn: null };
+        };
+        var c0 = findConfirmExit();
+        if (c0.sawDialog) {
+          if (c0.btn) {
+            c0.btn.click();
+            return { ok: true, action: 'confirm_leave_queue', queuing: isQueuingNow() };
+          }
+          return { ok: false, action: 'confirm_button_missing', queuing: isQueuingNow() };
+        }
+        if (!isQueuingNow()) {
+          return { ok: true, action: 'not_queuing', queuing: false };
+        }
+        var quitBtns = document.querySelectorAll('.waiting-in-queue-footer, .waiting-in-queue__bottom__footer');
+        var quitBtn = null;
+        for (var qi = 0; qi < quitBtns.length; qi++) {
+          if (isElementVisible(quitBtns[qi])) {
+            quitBtn = quitBtns[qi];
+            break;
+          }
+        }
+        if (!quitBtn) {
+          var qRoots = document.querySelectorAll("[class*='waiting-in-queue']");
+          for (var qr = 0; qr < qRoots.length && !quitBtn; qr++) {
+            if (!isElementVisible(qRoots[qr])) continue;
+            var qCands = qRoots[qr].querySelectorAll('button, div, span');
+            for (var qc = 0; qc < qCands.length; qc++) {
+              if (isElementVisible(qCands[qc]) && normText(qCands[qc]) === '退出排队') {
+                quitBtn = qCands[qc];
+                break;
+              }
+            }
+          }
+        }
+        if (!quitBtn) {
+          return { ok: false, action: 'quit_button_missing', queuing: true };
+        }
+        quitBtn.click();
+        var c1 = findConfirmExit();
+        if (c1.btn) {
+          c1.btn.click();
+          return { ok: true, action: 'clicked_and_confirmed', queuing: isQueuingNow() };
+        }
+        return { ok: true, action: 'clicked_quit', queuing: isQueuingNow() };
       }
 
       if (action === 'dismiss_render_fail') {

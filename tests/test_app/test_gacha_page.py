@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QAction
-from qfluentwidgets import InfoBar, Theme, qconfig, setTheme, setThemeColor
+from qfluentwidgets import InfoBar, InfoBarIcon, Theme, qconfig, setTheme, setThemeColor
 
 from app import warp_interface
 from app.common.design_tokens import EVERNIGHT_RED, MARCH7TH_PINK
@@ -238,6 +238,19 @@ class FakeUpdater(QObject):
         if result.success:
             self.last_link = result.link
         self.finished.emit(result)
+
+
+def test_copy_link_failure_is_an_error(make_page, monkeypatch):
+    from utils.clipboard import ClipboardError
+
+    monkeypatch.setattr(warp_interface.GachaUpdater, "_last_successful_link", "fixture-link")
+    monkeypatch.setattr("utils.clipboard.copy", Mock(side_effect=ClipboardError("剪贴板不可用")))
+    page = make_page()
+    page.copyAction.trigger()
+    bar, = page.findChildren(InfoBar)
+    assert bar.icon == InfoBarIcon.ERROR
+    assert bar.content == "剪贴板不可用"
+    assert bar.duration == 4000
 
 
 def test_update_actions_follow_signals_and_returned_uid(make_page, monkeypatch):

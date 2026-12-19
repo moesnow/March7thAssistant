@@ -16,6 +16,7 @@ class NoticeLevelTest {
             tested.add(event)
         }
         assertEquals(NoticeEvent.entries.toSet(), tested)
+        assertEquals(NoticeLevel.entries.toSet(), tested.map { it.level }.toSet())
     }
 
     @Test fun eachLevelProvidesTheDefaultToneAndIcon() {
@@ -29,6 +30,8 @@ class NoticeLevelTest {
         for ((level, style) in styles) {
             assertEquals(style.first, level.tone)
             assertSame(style.second, level.icon)
+            assertSame(style.second, style.first.defaultNoticeIcon)
         }
+        assertSame(M7Icons.Info, Tone.ACTIVE.defaultNoticeIcon)
     }
 }

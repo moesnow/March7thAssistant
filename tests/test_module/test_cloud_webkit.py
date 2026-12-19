@@ -115,6 +115,11 @@ def test_webkit_bridge_asset_exists_and_contains_core_api():
         "setBackgroundMute",
         "setClipboardText",
         "changeAutoBattle",
+        ".clg-coin-prior-choose-dialog",
+        ".coin-prior-choose-item, .coin-prior-choose-item-include-info",
+        "是否使用星云币时长进入游戏",
+        "leave_queue",
+        "退出排队后再次进入将重新排队",
     ):
         assert token in source
 
@@ -380,6 +385,58 @@ def test_webkit_session_stop_game_releases_stops_and_quits(monkeypatch):
     assert session.is_connected() is False
 
 
+def test_webkit_session_stop_game_leaves_queue_before_quit(monkeypatch):
+    ctrl = _make_controller(browser_type="webkit")
+    session = WebKitCloudSession(ctrl)
+    session._queue_deadline = 999.0
+    session._entry_request = "sent"
+    session._paid_time = 30
+
+    now = [0.0]
+    sleeps = []
+    monkeypatch.setattr(cloud_webkit.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(cloud_webkit.time, "sleep", lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)))
+
+    leave_steps = iter([
+        {"ok": True, "action": "clicked_quit", "queuing": True},
+        {"ok": True, "action": "confirm_leave_queue", "queuing": False},
+    ])
+    actions = []
+    fake_client = MagicMock()
+
+    def _req(path, payload=None, timeout=10.0):
+        if path == "/eval":
+            script = payload["script"]
+            if "leave_queue" in script:
+                res = next(leave_steps)
+                actions.append(("leave_queue", res["action"]))
+                return {"ok": True, "result": res}
+            if "stopGame" in script:
+                actions.append(("stopGame", None))
+            return {"ok": True, "result": {"ok": True}}
+        if path == "/probe":
+            return {"ok": True, "result": {"probe": {"pinia": {"clientConnect": False}}, "entry": {"videoReady": False}}}
+        if path == "/quit":
+            actions.append(("quit", None))
+        return {"ok": True}
+
+    fake_client.request_json.side_effect = _req
+    session.client = fake_client
+    monkeypatch.setattr(session, "close_all_m7a_hosts", lambda **_: [])
+
+    assert session.stop_game() is True
+    assert actions[:3] == [
+        ("leave_queue", "clicked_quit"),
+        ("leave_queue", "confirm_leave_queue"),
+        ("stopGame", None),
+    ]
+    assert ("quit", None) in actions
+    assert any(s >= 0.5 for s in sleeps)
+    assert session._queue_deadline is None
+    assert session._entry_request is None
+    assert session._paid_time == 0
+
+
 def test_webkit_is_game_running_clears_stale_client_after_window_close(monkeypatch):
     """复现并回归验证：手动关闭 WebKit 窗口后，is_game_running() 必须回收已退出进程并返回 False。"""
     ctrl = _make_controller(browser_type="webkit")
@@ -538,6 +595,44 @@ def test_webkit_copy_uses_virtual_clipboard_and_redemption_uses_paste_button(mon
     assert "offset" not in clicked_args[0][1]
     mock_auto.secretly_write.assert_not_called()
     mock_start_specific.assert_called_once_with("mail")
+
+
+def test_webkit_queue_unlimited_waits_past_120_minutes_without_timeout(monkeypatch):
+    """WebKit 模式下 cloud_game_max_queue_time=0 表示无限制排队，不得被 max(60, 0) 截断为 1 分钟。"""
+    import math
+
+    now = [0.0]
+
+    def fake_sleep(seconds):
+        assert math.isfinite(seconds) and seconds >= 0
+        now[0] += seconds
+
+    monkeypatch.setattr(cloud_webkit.time, "monotonic", lambda: now[0])
+
+    ctrl = _make_controller(browser_type="webkit", cloud_game_max_queue_time=0)
+    session = ctrl._get_webkit_session()
+    session._assert_webcontent_alive = lambda: None
+    session.dismiss_web_overlays = lambda: None
+    session.wake_video_playback = lambda: None
+    session._sleep_cancellable = fake_sleep
+
+    polls = [0]
+    observed_deadlines = []
+
+    def fake_read_entry_info(timeout=4.0):
+        polls[0] += 1
+        observed_deadlines.append(session._queue_deadline)
+        if polls[0] <= 3:
+            now[0] += 3600.0  # 累计推进 3 小时
+            return {"state": "in_queue", "queueText": "预计等待时间: 30分钟以上"}
+        return {"state": "game_running", "videoReady": True}
+
+    session._read_entry_info = fake_read_entry_info
+
+    assert session._finish_cloud_entry() is True
+    assert now[0] > 7200.0
+    assert observed_deadlines and all(math.isinf(d) for d in observed_deadlines)
+    assert session._queue_deadline is None
 
 
 # ---------- 5. macOS 本机真实 m7a-webview-host 端到端离线集成验证 ----------

@@ -329,7 +329,7 @@ def error_guide(code, state=None, *, manual_action=None):
         "cloud_paid_time_disabled": tr("云·星穹铁道要求用星云币时长才能进入游戏。确定要用的话，"
                                        "在本页“云·星穹铁道”里打开“使用付费时长”。"),
         "cloud_time_unreadable": tr("在设备上打开云·星穹铁道，确认大厅能正常显示免费时长，然后重新运行。"),
-        "cloud_queue_timeout": tr("排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间。"),
+        "cloud_queue_timeout": tr("排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"),
         "cloud_queue_time_config": tr("在本页“云·星穹铁道”里重新设置“最大排队等待时间”。"),
         "cloud_app_start_timeout": tr("在设备上打开云·星穹铁道，看看是否需要登录、网络是否正常、有没有弹窗挡住，然后重新运行。"),
         "cloud_app_input_unconfirmed": tr("云·星穹铁道的页面一直没有响应点按。在设备上打开它，关掉弹窗后重新运行。"),

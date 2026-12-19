@@ -922,6 +922,7 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
     if action == "kitchen":
         from pathlib import Path
 
+        from tools.kitchen import kitchen_samples
         from tools.kitchen_entry import enter_kitchen
         from tools.kitchen_flow import fast_input, game_screen_ready, run_flow
         from utils.paths import logs_dir
@@ -929,9 +930,10 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         publish_progress(phase="launch")
         game.start(screen_ready=game_screen_ready, preserve_cloud_session=True)
         publish_progress(phase="execute")
-        sample_dir = Path(os.environ.get("M7A_KITCHEN_SAMPLE_DIR", Path(logs_dir()) / "kitchen"))
+        debug_dir = os.environ.get("M7A_KITCHEN_SAMPLE_DIR")
+        sample_dir = Path(debug_dir) if debug_dir else Path(logs_dir()) / "kitchen"
         # 进度经日志模块输出，图形界面才能显示时间和级别；只打印纯文本时两列都是空的。
-        with fast_input():
+        with kitchen_samples(progress=bool(debug_dir)), fast_input():
             enter_kitchen(sample_dir / "entry", wait_for_game=60, echo=log.info)
             completed = run_flow(sample_dir, max_minutes=120, wait_for_game=60, echo=log.info)
         if not completed:

@@ -54,6 +54,7 @@ jobs:
       SOURCE_DATE_EPOCH: 315532800
       PYTHONIOENCODING: utf-8
       PYTHONWARNDEFAULTENCODING: "1"
+      M7A_DISABLE_TELEMETRY: "1"
 
     steps:
       - name: Checkout code

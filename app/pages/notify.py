@@ -3,14 +3,16 @@ import json
 from datetime import datetime
 
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FluentIcon, IconWidget, InfoBar, LineEdit,
+from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FluentIcon, InfoBarIcon, LineEdit,
                             MessageBox, MessageBoxBase, PasswordLineEdit, PlainTextEdit, PushButton, ScrollArea,
                             SimpleCardWidget, StrongBodyLabel, SubtitleLabel, ToolButton, getFont, isDarkTheme, qconfig)
 
+from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot
 from app.components.mascot_dialog import add_mascot
+from app.components.notice_bar import InfoBar
 from app.overview.style import accent, format_when, text_color, tone
 from app.overview.widgets import IconTile, LinkButton
 from module.channel_catalog import CHANNEL_BY_ID
@@ -40,7 +42,7 @@ class ChannelRow(QWidget):
         self.tile = IconTile(self, size=36, icon_size=18)
         self.tile.setIcon(icon_of(row.channel.icon), "neutral")
         self.nameLabel = StrongBodyLabel(tr(row.channel.name), self)
-        self.statusIcon = IconWidget(self)
+        self.statusIcon = NoticeIcon(InfoBarIcon.INFORMATION, self)
         self.statusIcon.setFixedSize(12, 12)
         self.statusLabel = CaptionLabel(self)
         self.statusLabel.setWordWrap(True)
@@ -83,10 +85,10 @@ class ChannelRow(QWidget):
             kind, icon, text = "neutral", None, row.summary
         elif last.success:
             when = _delivery_time(last.at)
-            kind, icon = "success", FluentIcon.ACCEPT
+            kind, icon = "success", InfoBarIcon.SUCCESS
             text = tr("上次发送成功") + (f" · {when}" if when else "")
         else:
-            kind, icon = "error", FluentIcon.INFO
+            kind, icon = "error", InfoBarIcon.ERROR
             text = tr("上次发送失败：{reason}").format(reason=last.reason)
         if not row.enabled:
             kind = "neutral"
@@ -97,7 +99,10 @@ class ChannelRow(QWidget):
         self.statusLabel.setToolTip(text)
         self.statusIcon.setVisible(icon is not None)
         if icon is not None:
-            self.statusIcon.setIcon(icon.icon(color=color))
+            if not row.enabled:
+                # 停用后只保留上次结果的轮廓，不再以红绿强调。
+                icon = QIcon(icon.icon().pixmap(self.statusIcon.size(), QIcon.Mode.Disabled))
+            self.statusIcon.setIcon(icon)
 
     def setTesting(self, testing):
         self.testButton.setEnabled(not testing)
@@ -378,6 +383,7 @@ class ChannelDialog(MessageBoxBase):
         scroll.setFixedHeight(min(400, max(80, form.sizeHint().height() + 8)))
         self.viewLayout.addWidget(scroll)
         self.formError = CaptionLabel(self.widget)
+        self._bindingErrorKey = None
         self.formError.setWordWrap(True)
         self.formError.hide()
         self.viewLayout.addWidget(self.formError)
@@ -463,6 +469,7 @@ class ChannelDialog(MessageBoxBase):
             label.setText(message)
             label.setVisible(bool(message))
         general = errors.get("", "") or "\n".join(m for k, m in errors.items() if k and k not in self.errors)
+        self._bindingErrorKey = None
         self.formError.setTextColor(color, color)
         self.formError.setText(general)
         self.formError.setVisible(bool(general))
@@ -488,9 +495,16 @@ class ChannelDialog(MessageBoxBase):
         self.testResult.setText(tr("测试消息已发出，请确认是否收到") if success else message)
 
     def _bound(self, success, key, value):
-        if success and key in self.editors:
+        if key not in self.editors:
+            return
+        if success:
             self.editors[key][1].setText(value)
-        elif not success:
+            if self._bindingErrorKey == key:
+                self.formError.clear()
+                self.formError.hide()
+                self._bindingErrorKey = None
+        else:
+            self._bindingErrorKey = key
             color = tone("error")[1]
             self.formError.setTextColor(color, color)
             self.formError.setText(value)

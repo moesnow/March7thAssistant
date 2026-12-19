@@ -165,7 +165,8 @@ def build(host):
         [1, 120],
         UiIcon.HOURGLASS,
         tr("最大排队等待时间（分钟）"),
-        '',
+        tr("排队超过该时间将停止本轮；调至“无限制”时不主动停止"),
+        special_max=(0, tr("无限制")),
         parent=host.card_parent,
     )
     host.cloudGameUseMobileDataCard = SwitchSettingCard1(

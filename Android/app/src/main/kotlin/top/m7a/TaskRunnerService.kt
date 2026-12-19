@@ -23,6 +23,7 @@ internal val TaskPhase.label: Int
         TaskPhase.PREPARING -> R.string.phase_preparing
         TaskPhase.WAITING_FOR_GAME -> R.string.phase_waiting
         TaskPhase.RUNNING -> R.string.phase_running
+        TaskPhase.PAUSED -> R.string.phase_paused
         TaskPhase.STOPPING -> R.string.phase_stopping
         TaskPhase.CLEANING -> R.string.phase_cleaning
         TaskPhase.SUCCEEDED -> R.string.phase_succeeded
@@ -83,7 +84,7 @@ class TaskRunnerService : Service() {
         )
         val step = when (state.phase) {
             TaskPhase.WAITING_FOR_GAME -> 1
-            TaskPhase.RUNNING -> 2
+            TaskPhase.RUNNING, TaskPhase.PAUSED -> 2
             TaskPhase.CLEANING -> 3
             else -> 0
         }

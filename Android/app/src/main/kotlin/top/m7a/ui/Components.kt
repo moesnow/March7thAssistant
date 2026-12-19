@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,7 +162,7 @@ internal fun IconBadge(icon: ImageVector, tone: Tone = Tone.ACTIVE, modifier: Mo
     }
 }
 
-/** 设置项和状态行：左侧图标，标题、当前取值加说明，右侧可放开关、状态或箭头。 */
+/** 设置项和状态行：左侧图标或头像，标题、当前取值加说明，右侧可放开关、状态或箭头。media 放在标题下面，例如一排队伍头像。 */
 @Composable
 internal fun SettingRow(
     title: String,
@@ -172,6 +174,9 @@ internal fun SettingRow(
     summaryMaxLines: Int = Int.MAX_VALUE,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
+    leading: @Composable (() -> Unit)? = null,
+    titleBadge: @Composable (() -> Unit)? = null,
+    media: @Composable (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     Row(
@@ -183,12 +188,26 @@ internal fun SettingRow(
             .alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(14.dp))
+        } else if (icon != null) {
             IconBadge(icon, iconTone)
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (titleBadge == null) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(title, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.titleMedium)
+                    Box(Modifier.align(Alignment.CenterVertically)) { titleBadge() }
+                }
+            }
+            media?.invoke()
             if (value != null) {
                 Text(
                     value,
@@ -365,6 +384,41 @@ internal fun StepResultRow(step: StepResult, modifier: Modifier = Modifier, runn
     }
 }
 
+/** 步骤清单：没启用的步骤收成一行「另有 N 项未启用」，点开再看。running 同 StepResultRow。 */
+@Composable
+internal fun StepList(steps: List<StepResult>, running: Boolean = false) {
+    val scheme = MaterialTheme.colorScheme
+    var showHidden by rememberSaveable { mutableStateOf(false) }
+    val shown = steps.filter { it.listed }
+    val hidden = steps.filterNot { it.listed }
+    for (step in shown) StepResultRow(step, running = running)
+    if (hidden.isNotEmpty()) {
+        val action = tr(if (showHidden) R.string.task_collapse else R.string.task_expand)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .clickable(onClickLabel = action, role = Role.Button) { showHidden = !showHidden }
+                .heightIn(min = 40.dp)
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(M7Icons.Remove, null, Modifier.size(20.dp), tint = scheme.outline)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                tr(R.string.steps_disabled_more, hidden.size), Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+            )
+            Icon(M7Icons.ExpandMore, null, Modifier.rotate(if (showHidden) 180f else 0f), tint = scheme.onSurfaceVariant)
+        }
+        AnimatedVisibility(showHidden) {
+            Column {
+                for (step in hidden) StepResultRow(step, running = running)
+            }
+        }
+    }
+}
+
 internal val StepStatus.label: Int
     get() = when (this) {
         StepStatus.PENDING -> R.string.step_pending
@@ -459,8 +513,8 @@ internal fun NoticeContainer(
 internal fun Notice(
     text: String,
     modifier: Modifier = Modifier,
-    tone: Tone = Tone.NEUTRAL,
-    icon: ImageVector = M7Icons.Info,
+    tone: Tone = NoticeLevel.INFO.tone,
+    icon: ImageVector = tone.defaultNoticeIcon,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
@@ -547,7 +601,7 @@ internal fun <T> Segmented(
 
 internal enum class ActionStyle { START, STOP, PLAIN }
 
-/** 首页底部的主按钮，拇指够得到的位置，够高够宽。 */
+/** 首页底部的主按钮，拇指够得到的位置，够高够宽。compact 用在两个按钮并排的时候。 */
 @Composable
 internal fun BigActionButton(
     text: String,
@@ -557,6 +611,7 @@ internal fun BigActionButton(
     style: ActionStyle = ActionStyle.START,
     enabled: Boolean = true,
     loading: Boolean = false,
+    compact: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val brand = LocalBrand.current
@@ -587,7 +642,7 @@ internal fun BigActionButton(
             .then(if (nightButton && style == ActionStyle.STOP) Modifier.border(1.dp, scheme.primary.copy(alpha = 0.35f), CircleShape) else Modifier)
             .clickable(interactionSource = interactions, indication = if (nightButton) null else androidx.compose.foundation.LocalIndication.current,
                 enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = if (compact) 12.dp else 24.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -595,16 +650,24 @@ internal fun BigActionButton(
             CircularProgressIndicator(Modifier.size(20.dp), color = content, strokeWidth = 2.5.dp)
             Spacer(Modifier.width(12.dp))
         } else if (icon != null) {
-            Icon(icon, null, Modifier.size(26.dp), tint = content)
-            Spacer(Modifier.width(8.dp))
+            Icon(icon, null, Modifier.size(if (compact) 22.dp else 26.dp), tint = content)
+            Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
         }
-        Text(text, style = MaterialTheme.typography.titleLarge, color = content, maxLines = 1)
+        Text(
+            text, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+            color = content, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
-/** 二级页顶部：返回和标题。 */
+/** 二级页顶部：返回和标题，右侧可以放一个操作。 */
 @Composable
-internal fun SubPageBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SubPageBar(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
+) {
     Row(
         modifier.fillMaxWidth().height(56.dp).evernightBackground().padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -615,7 +678,11 @@ internal fun SubPageBar(title: String, onBack: () -> Unit, modifier: Modifier = 
         ) {
             Icon(M7Icons.ArrowBack, tr(R.string.back))
         }
-        Text(title, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.titleLarge)
+        Text(
+            title, Modifier.padding(start = 4.dp).weight(1f), style = MaterialTheme.typography.titleLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (action != null) action()
     }
 }
 
