@@ -9,7 +9,12 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support import wait as selenium_wait
 import pytest
 
-from module.game.cloud import CloudGameController, CloudGameZeroDurationError
+from module.game.cloud import (
+    CloudGameController,
+    CloudGameProbeUnready,
+    CloudGameQueueTimeoutError,
+    CloudGameZeroDurationError,
+)
 from utils.pause import PauseController, RunStopRequested
 
 
@@ -919,3 +924,247 @@ class TestCloudGameZeroDuration(unittest.TestCase):
 
             mock_power.get.assert_not_called()
             mock_date.time_to_seconds.assert_called_once_with("4:00")
+
+
+def _make_queue_wait_env(monkeypatch, *, preserve_browser=False, max_queue_minutes=60, use_paid=False):
+    from module.game import cloud as cloud_module
+
+    now = [0.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+        assert now[0] <= 7200, "云游戏排队等待模拟超出时间上限"
+
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
+    monkeypatch.setattr(cloud_module, "time", clock)
+    monkeypatch.setattr(selenium_wait, "time", clock)
+
+    controller = object.__new__(CloudGameController)
+    controller.driver = driver = MagicMock()
+    driver.command_executor._client_config.timeout = 120
+    controller._webkit_session = None
+    controller._preserve_browser_on_exit = preserve_browser
+    controller._queue_deadline = None
+    controller._entry_request = "sent"
+    controller._paid_time = 0
+    controller.logger = MagicMock()
+    controller.cfg = SimpleNamespace(
+        cloud_game_max_queue_time=max_queue_minutes,
+        cloud_game_use_paid_time=use_paid,
+    )
+    controller._wait_game_canvas_ready = MagicMock(return_value=True)
+    return controller, driver, now, sleep
+
+
+def test_read_entry_state_uses_custom_timeout_and_restores_config():
+    controller = object.__new__(CloudGameController)
+    controller.driver = driver = MagicMock()
+    client_config = driver.command_executor._client_config
+    client_config.timeout = 120
+    seen_timeouts = []
+
+    def execute(_script):
+        seen_timeouts.append(client_config.timeout)
+        if len(seen_timeouts) == 2:
+            raise ReadTimeoutError(None, None, "read timeout")
+        return "signed_in_lobby"
+
+    driver.execute_script.side_effect = execute
+
+    assert controller._read_entry_state() == "signed_in_lobby"
+    assert client_config.timeout == 120
+
+    with pytest.raises(CloudGameProbeUnready, match="云游戏入口状态读取超时"):
+        controller._read_entry_state(timeout=15)
+
+    assert seen_timeouts == [CloudGameController.ENTRY_STATE_PROBE_TIMEOUT, 15.0]
+    assert client_config.timeout == 120
+
+
+def test_wait_in_queue_uses_relaxed_probe_timeout_for_slow_entry_transition(monkeypatch):
+    # 复现 #1633：点击进入游戏后约 2 秒触发页面初始化卡顿（单次 execute_script 阻塞 ~11 秒），
+    # 队列过渡阶段应使用 15 秒探测超时而不是 3 秒，单次调用即可等到状态就绪，避免命令堆积和重启浏览器。
+    controller, driver, now, sleep = _make_queue_wait_env(monkeypatch)
+    client_config = driver.command_executor._client_config
+    probe_timeouts = []
+    polls = [0]
+
+    def execute(script, *_args):
+        if script.endswith("return entryState();"):
+            polls[0] += 1
+            probe_timeouts.append(client_config.timeout)
+            if polls[0] <= 4:
+                return "signed_in_lobby"
+            # 模拟约 10.8 秒的渲染器阻塞：超时为 3 秒时会 ReadTimeoutError，超时为 15 秒时应正常返回
+            if client_config.timeout < 11:
+                sleep(client_config.timeout)
+                raise ReadTimeoutError(None, None, f"read timeout={client_config.timeout}")
+            sleep(10.8)
+            return "game_loading" if polls[0] == 5 else "game_running"
+        return None
+
+    driver.execute_script.side_effect = execute
+
+    assert controller._wait_in_queue(3600) is True
+    assert probe_timeouts[0] == CloudGameController.QUEUE_STATE_PROBE_TIMEOUT
+    assert probe_timeouts[4] == CloudGameController.QUEUE_STATE_PROBE_TIMEOUT
+    assert client_config.timeout == 120
+    controller._wait_game_canvas_ready.assert_called_once()
+
+
+def test_wait_in_queue_retries_transient_probe_timeout_and_slow_queue_popup(monkeypatch):
+    # 首次进入过渡期遇到单次 ReadTimeoutError（超过 15 秒）或排队框在 10~30 秒间才出现，都应继续等待并成功进入。
+    controller, driver, now, sleep = _make_queue_wait_env(monkeypatch)
+    client_config = driver.command_executor._client_config
+    timed_out_once = [False]
+    queue_wait_errors = [0]
+
+    def execute(script, *_args):
+        if script.endswith("return entryState();"):
+            if not timed_out_once[0] and now[0] >= 2.0:
+                timed_out_once[0] = True
+                sleep(client_config.timeout)
+                raise ReadTimeoutError(None, None, "read timeout=15")
+            if now[0] < 18.0:
+                return "signed_in_lobby"
+            if now[0] < 25.0:
+                return "in_queue"
+            return "game_running"
+        if "time-hide__text" in script:
+            queue_wait_errors[0] += 1
+            raise ReadTimeoutError(None, None, "eta read timeout")
+        return None
+
+    driver.execute_script.side_effect = execute
+
+    assert controller._wait_in_queue(3600) is True
+    assert timed_out_once[0] is True
+    assert queue_wait_errors[0] >= 1
+    assert client_config.timeout == 120
+    assert any("读取云游戏入口状态短暂超时" in call_args.args[0] for call_args in controller.logger.warning.call_args_list)
+
+
+def test_wait_in_queue_bounds_persistent_probe_timeout_to_entry_window(monkeypatch):
+    controller, driver, now, sleep = _make_queue_wait_env(monkeypatch)
+    client_config = driver.command_executor._client_config
+    observed_timeouts = []
+
+    def execute(script, *_args):
+        if script.endswith("return entryState();"):
+            observed_timeouts.append(client_config.timeout)
+            sleep(client_config.timeout)
+            raise ReadTimeoutError(None, None, "persistent timeout")
+        return None
+
+    driver.execute_script.side_effect = execute
+
+    assert controller._wait_in_queue(3600) is False
+    assert now[0] == pytest.approx(CloudGameController.QUEUE_ENTRY_WAIT_TIMEOUT)
+    assert len(observed_timeouts) == 2
+    assert observed_timeouts[0] == pytest.approx(CloudGameController.QUEUE_STATE_PROBE_TIMEOUT)
+    assert observed_timeouts[1] == pytest.approx(CloudGameController.QUEUE_ENTRY_WAIT_TIMEOUT - 15.5)
+    assert client_config.timeout == 120
+    assert any("云游戏入口状态读取持续超时" in call_args.args[0] for call_args in controller.logger.error.call_args_list)
+
+
+def test_wait_in_queue_raises_queue_timeout_when_remaining_time_shorter_than_entry_window(monkeypatch):
+    controller, driver, now, sleep = _make_queue_wait_env(monkeypatch)
+    client_config = driver.command_executor._client_config
+
+    def execute(script, *_args):
+        if script.endswith("return entryState();"):
+            sleep(client_config.timeout)
+            raise ReadTimeoutError(None, None, "timeout")
+        return None
+
+    driver.execute_script.side_effect = execute
+
+    with pytest.raises(CloudGameQueueTimeoutError, match="云游戏排队已达到等待时限"):
+        controller._wait_in_queue(20)
+    assert now[0] == pytest.approx(20.0)
+    assert client_config.timeout == 120
+
+
+def test_wait_in_queue_loop_tolerates_transient_probe_timeout_in_normal_mode(monkeypatch):
+    controller, driver, now, sleep = _make_queue_wait_env(monkeypatch, preserve_browser=False)
+    client_config = driver.command_executor._client_config
+    loop_polls = [0]
+
+    def execute(script, *_args):
+        if script.endswith("return entryState();"):
+            loop_polls[0] += 1
+            if loop_polls[0] == 1:
+                return "game_loading"
+            if loop_polls[0] in (2, 3):
+                sleep(client_config.timeout)
+                raise ReadTimeoutError(None, None, "loading stall")
+            return "game_running"
+        return None
+
+    driver.execute_script.side_effect = execute
+
+    assert controller._wait_in_queue(3600) is True
+    assert loop_polls[0] == 4
+    assert client_config.timeout == 120
+
+
+def test_wait_in_queue_loop_aborts_after_consecutive_probe_timeouts(monkeypatch):
+    controller, driver, now, sleep = _make_queue_wait_env(monkeypatch, preserve_browser=False)
+    client_config = driver.command_executor._client_config
+    loop_polls = [0]
+
+    def execute(script, *_args):
+        if script.endswith("return entryState();"):
+            loop_polls[0] += 1
+            if loop_polls[0] == 1:
+                return "game_loading"
+            sleep(client_config.timeout)
+            raise ReadTimeoutError(None, None, "frozen renderer")
+        return None
+
+    driver.execute_script.side_effect = execute
+
+    assert controller._wait_in_queue(3600) is False
+    # 1 次成功进入 game_loading + (QUEUE_LOOP_PROBE_MAX_FAILURES + 1) 次连续超时后熔断
+    assert loop_polls[0] == 1 + CloudGameController.QUEUE_LOOP_PROBE_MAX_FAILURES + 1
+    assert client_config.timeout == 120
+
+
+def test_click_enter_game_ignores_transient_probe_timeout_inside_wait(monkeypatch):
+    from module.game import cloud as cloud_module
+
+    now = [0.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+    monkeypatch.setattr(cloud_module, "time", clock)
+    monkeypatch.setattr(selenium_wait, "time", clock)
+
+    controller = object.__new__(CloudGameController)
+    controller.driver = driver = MagicMock()
+    driver.command_executor._client_config.timeout = 120
+    controller.logger = MagicMock()
+    controller._entry_request = None
+    controller._queue_deadline = None
+
+    button = SimpleNamespace(is_displayed=lambda: True)
+    driver.find_elements.return_value = []
+    driver.find_element.return_value = button
+
+    state_calls = [0]
+    clicked = []
+
+    def execute(script, *args):
+        if script.endswith("return entryState();"):
+            state_calls[0] += 1
+            if state_calls[0] == 2:
+                raise ReadTimeoutError(None, None, "brief probe timeout")
+            return "signed_in_lobby"
+        if script == "arguments[0].click();":
+            clicked.append(args[0])
+            return True
+        return None
+
+    driver.execute_script.side_effect = execute
+
+    assert controller._click_enter_game(timeout=5) is True
+    assert clicked == [button]
+    assert driver.command_executor._client_config.timeout == 120

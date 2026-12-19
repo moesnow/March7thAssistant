@@ -68,6 +68,10 @@ class CloudGameController(GameControllerBase):
     QUEUE_STATES = ENTRY_WAIT_STATES | {"game_running", "select_queue"}
     LOBBY_STATES = frozenset(("lobby", "signed_in_lobby"))
     LOGIN_PAGE_READY_TIMEOUT = 30
+    ENTRY_STATE_PROBE_TIMEOUT = 3
+    QUEUE_STATE_PROBE_TIMEOUT = 15
+    QUEUE_ENTRY_WAIT_TIMEOUT = 30
+    QUEUE_LOOP_PROBE_MAX_FAILURES = 2
     _ENTRY_STATE_SCRIPT = """
         const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
         const hasVisible = selector => Array.from(document.querySelectorAll(selector)).some(visible);
@@ -797,13 +801,18 @@ class CloudGameController(GameControllerBase):
         if time.monotonic() >= deadline:
             self._abort_login_timeout(timeout_seconds)
 
-    def _read_entry_state(self) -> str | None:
+    def _read_entry_state(self, *, timeout: float | None = None) -> str | None:
         pause_ctl.checkpoint()
         if not self.driver:
             return None
+        probe_timeout = self.ENTRY_STATE_PROBE_TIMEOUT if timeout is None else float(timeout)
+        if probe_timeout <= 0:
+            raise CloudGameProbeUnready("云游戏入口状态读取超时")
         client_config = self.driver.command_executor._client_config
         previous_timeout = client_config.timeout
-        client_config.timeout = min(previous_timeout, 3) if previous_timeout is not None else 3
+        client_config.timeout = (
+            min(previous_timeout, probe_timeout) if previous_timeout is not None else probe_timeout
+        )
         try:
             return self.driver.execute_script(self._ENTRY_STATE_SCRIPT + "return entryState();")
         except (TransportTimeoutError, TimeoutException) as error:
@@ -877,7 +886,9 @@ class CloudGameController(GameControllerBase):
                     return enter_visible(driver)
                 return False
 
-            enter_button = WebDriverWait(self.driver, timeout).until(find_enter_button)
+            enter_button = WebDriverWait(
+                self.driver, timeout, ignored_exceptions=(CloudGameProbeUnready,)
+            ).until(find_enter_button)
             state = enter_button if isinstance(enter_button, str) else self._read_entry_state()
             if state in self.QUEUE_STATES:
                 if state == "game_loading" or (signed_in_lobby_only and state == "game_running"):
@@ -931,6 +942,36 @@ class CloudGameController(GameControllerBase):
         if session is not None:
             session.reset_queue_wait()
 
+    def _read_queue_wait_time(self, *, timeout: float) -> str | None:
+        pause_ctl.checkpoint()
+        if not self.driver or timeout <= 0:
+            return None
+        client_config = self.driver.command_executor._client_config
+        previous_timeout = client_config.timeout
+        client_config.timeout = min(previous_timeout, timeout) if previous_timeout is not None else timeout
+        try:
+            return self.driver.execute_script("""
+                // 方式1: "预估排队时间30分钟以上，建议开拓者错峰进行游戏~"
+                var timeHide = document.querySelector('.time-hide__text');
+                if (timeHide && timeHide.textContent) {
+                    return timeHide.textContent.trim();
+                }
+                // 方式2: "预计等待时间 10~20 分钟"
+                var singleRow = document.querySelector('.single-row');
+                if (singleRow) {
+                    var valEl = singleRow.querySelector('.single-row__val');
+                    if (valEl && valEl.textContent) {
+                        return '预计等待时间: ' + valEl.textContent.replace(/\\s+/g, '').trim();
+                    }
+                }
+                return null;
+            """)
+        except (TransportTimeoutError, TimeoutException, WebDriverException) as error:
+            self.log_debug(f"读取云游戏预计等待时间失败（忽略，继续等待排队）: {error}")
+            return None
+        finally:
+            client_config.timeout = previous_timeout
+
     def _wait_in_queue(self, timeout=600, *, resume_queue=False, waiting_state=None) -> bool:
         """在同一等待期限内排队、加载并等待播放器出现。"""
         if self._queue_deadline is None:
@@ -945,18 +986,67 @@ class CloudGameController(GameControllerBase):
                 raise CloudGameQueueTimeoutError("云游戏排队已达到等待时限")
             return remaining
 
+        def read_queue_state(*, max_probe_timeout=None):
+            remaining = remaining_queue_time()
+            probe_timeout = min(self.QUEUE_STATE_PROBE_TIMEOUT, remaining)
+            if max_probe_timeout is not None:
+                probe_timeout = min(probe_timeout, max_probe_timeout)
+            state = self._read_entry_state(timeout=probe_timeout)
+            remaining_queue_time()
+            return state
+
         def queue_status(_):
-            remaining_queue_time()
-            state = self._read_entry_state()
-            remaining_queue_time()
+            state = read_queue_state()
             return state if state in queue_states else None
+
+        def wait_for_queue_status(wait_timeout):
+            started_at = time.monotonic()
+            wait_limit = started_at + min(wait_timeout, remaining_queue_time())
+            last_state = None
+            last_probe_error = None
+            probe_timeout_logged = False
+            while True:
+                remaining_queue_time()
+                remaining_wait = wait_limit - time.monotonic()
+                if remaining_wait <= 0:
+                    break
+                try:
+                    state = read_queue_state(max_probe_timeout=remaining_wait)
+                except CloudGameProbeUnready as error:
+                    last_probe_error = error
+                    remaining_queue_time()
+                    remaining_wait = wait_limit - time.monotonic()
+                    if remaining_wait <= 0:
+                        break
+                    if not probe_timeout_logged:
+                        self.log_warning(f"读取云游戏入口状态短暂超时，继续等待页面就绪（上次状态：{last_state}）")
+                        probe_timeout_logged = True
+                    time.sleep(min(0.5, remaining_wait, remaining_queue_time()))
+                    continue
+                last_state = state
+                last_probe_error = None
+                if state in queue_states:
+                    return state
+                remaining_wait = wait_limit - time.monotonic()
+                if remaining_wait <= 0:
+                    break
+                time.sleep(min(0.5, remaining_wait, remaining_queue_time()))
+
+            elapsed = time.monotonic() - started_at
+            if last_probe_error is not None:
+                raise CloudGameProbeUnready(
+                    f"云游戏入口状态读取持续超时（已等待 {elapsed:.1f} 秒，最后状态：{last_state}）"
+                ) from last_probe_error
+            raise TimeoutException(
+                f"等待云游戏进入排队或加载界面超时（已等待 {elapsed:.1f} 秒，最后状态：{last_state}）"
+            )
 
         try:
             # 已确认排队或加载时，接续等待播放器，期间不再选择队列。
             if waiting_state in self.ENTRY_WAIT_STATES:
                 status = waiting_state
             else:
-                status = WebDriverWait(self.driver, min(10, remaining_queue_time())).until(queue_status)
+                status = wait_for_queue_status(self.QUEUE_ENTRY_WAIT_TIMEOUT)
 
             select_retries = 0
             while status == "select_queue":
@@ -983,7 +1073,7 @@ class CloudGameController(GameControllerBase):
                     dialog?.getElementsByClassName("coin-prior-choose-item-include-info")[arguments[0]]?.click();
                 """, queue_index)
                 time.sleep(min(2, remaining_queue_time()))
-                status = WebDriverWait(self.driver, min(10, remaining_queue_time())).until(queue_status)
+                status = wait_for_queue_status(self.QUEUE_ENTRY_WAIT_TIMEOUT)
 
             if status in self.ENTRY_WAIT_STATES:
                 if self._entry_request == "sent":
@@ -993,6 +1083,7 @@ class CloudGameController(GameControllerBase):
                 loading_reported = False
                 last_wait_time = None
                 poll_interval = 5  # 每5秒检测一次
+                consecutive_probe_timeouts = 0
                 while status != "game_running":
                     if status == "game_loading" and not loading_reported:
                         self.log_info("检测到云游戏启动界面，等待播放器出现...")
@@ -1000,27 +1091,29 @@ class CloudGameController(GameControllerBase):
                     elif status == "in_queue":
                         remaining_queue_time()
                         # 检测预计等待时间
-                        wait_time = self.driver.execute_script("""
-                            // 方式1: "预估排队时间30分钟以上，建议开拓者错峰进行游戏~"
-                            var timeHide = document.querySelector('.time-hide__text');
-                            if (timeHide && timeHide.textContent) {
-                                return timeHide.textContent.trim();
-                            }
-                            // 方式2: "预计等待时间 10~20 分钟"
-                            var singleRow = document.querySelector('.single-row');
-                            if (singleRow) {
-                                var valEl = singleRow.querySelector('.single-row__val');
-                                if (valEl && valEl.textContent) {
-                                    return '预计等待时间: ' + valEl.textContent.replace(/\\s+/g, '').trim();
-                                }
-                            }
-                            return null;
-                        """)
+                        wait_time = self._read_queue_wait_time(
+                            timeout=min(self.ENTRY_STATE_PROBE_TIMEOUT, remaining_queue_time())
+                        )
                         if wait_time and wait_time != last_wait_time:
                             self.log_info(f"当前状态: {wait_time}")
                             last_wait_time = wait_time
                     time.sleep(min(poll_interval, remaining_queue_time()))
-                    status = queue_status(self.driver)
+                    try:
+                        status = queue_status(self.driver)
+                        consecutive_probe_timeouts = 0
+                    except CloudGameProbeUnready as error:
+                        remaining_queue_time()
+                        consecutive_probe_timeouts += 1
+                        if (
+                            getattr(self, "_preserve_browser_on_exit", False)
+                            or consecutive_probe_timeouts > self.QUEUE_LOOP_PROBE_MAX_FAILURES
+                        ):
+                            raise
+                        self.log_warning(
+                            f"排队/加载阶段读取云游戏状态超时，将继续重试"
+                            f"（{consecutive_probe_timeouts}/{self.QUEUE_LOOP_PROBE_MAX_FAILURES}）：{error}"
+                        )
+                        status = None
                 self.log_info("云游戏已启动，等待游戏画面加载...")
             else:
                 self.log_info("游戏已启动，无需排队，等待游戏画面加载...")
