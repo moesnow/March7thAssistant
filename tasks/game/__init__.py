@@ -228,10 +228,14 @@ def _start_local_touch_game():
 
 def _start_playcover_pc_game(timeout, *, screen_ready=None):
     controller = get_game_controller("playcover")
+    already_running = controller.is_game_running()
     deadline = time.monotonic() + timeout
     controller.start_game_process(deadline=deadline)
+    unrecognized_since = None
+    last_recover_at = 0.0
 
     def _pc_entry_ready():
+        nonlocal unrecognized_since, last_recover_at
         pause_ctl.checkpoint()
         if screen_ready is not None:
             try:
@@ -240,17 +244,33 @@ def _start_playcover_pc_game(timeout, *, screen_ready=None):
             except Exception as error:
                 log.debug(f"PlayCover 补充画面识别暂不可用：{error}")
         if screen.get_current_screen(autotry=False, max_retries=1):
-            return True
-        for path in (
+            if screen.current_screen not in ("click_enter", "start_game"):
+                return True
+            unrecognized_since = None
+        elif unrecognized_since is None:
+            unrecognized_since = time.monotonic()
+        for idx, path in enumerate((
             "./assets/images/screen/click_enter.png",
             "./assets/images/zh_CN/base/confirm.png",
             "./assets/images/zh_CN/base/restart.png",
             "./assets/images/screen/start_game.png",
             "./assets/images/screen/agree_update.png",
-        ):
-            if auto.click_element(path, "image", 0.9, take_screenshot=(path == "./assets/images/screen/click_enter.png")):
+        )):
+            take = idx == 0 and getattr(auto, "screenshot", None) is None
+            if auto.click_element(path, "image", 0.9, take_screenshot=take):
+                unrecognized_since = None
+                time.sleep(2)
                 return False
-        screen.recover_current_screen()
+        now = time.monotonic()
+        if (
+            already_running
+            and screen_ready is None
+            and unrecognized_since is not None
+            and (now - unrecognized_since) >= 15.0
+            and (now - last_recover_at) >= 10.0
+        ):
+            last_recover_at = now
+            screen.recover_current_screen()
         return False
 
     if not wait_until(_pc_entry_ready, max(1.0, deadline - time.monotonic())):

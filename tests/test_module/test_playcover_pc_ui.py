@@ -283,3 +283,69 @@ def test_mobile_layout_distinguishes_pc_folded_header_and_automation_skips_missi
 
     monkeypatch.setitem(sys.modules, "module.mobile", None)
     assert automation._mobile_adapter() is None
+
+
+def test_start_playcover_pc_game_clicks_login_and_skips_premature_recover(monkeypatch):
+    import tasks.game as game_mod
+
+    # Case A: click_enter -> main, must click click_enter.png and never call recover_current_screen
+    screens_a = iter([("click_enter", True), ("main", True)])
+    clicked_a = []
+    recovered_a = []
+
+    class _FakeController:
+        def __init__(self, running):
+            self._running = running
+
+        def is_game_running(self):
+            return self._running
+
+        def start_game_process(self, deadline=None):
+            return True
+
+    fake_screen = SimpleNamespace(
+        current_screen=None,
+        get_current_screen=lambda autotry=False, max_retries=1: (
+            setattr(fake_screen, "current_screen", name), found
+        )[1]
+        if (pair := next(screens_a, ("main", True))) and (name := pair[0], found := pair[1])
+        else False,
+        recover_current_screen=lambda: recovered_a.append(True),
+    )
+    fake_auto = SimpleNamespace(
+        screenshot=object(),
+        click_element=lambda path, *args, **kwargs: (
+            clicked_a.append((path, kwargs.get("take_screenshot"))),
+            path.endswith("click_enter.png"),
+        )[1],
+    )
+    monkeypatch.setattr(game_mod, "get_game_controller", lambda backend=None: _FakeController(running=True))
+    monkeypatch.setattr(game_mod, "screen", fake_screen)
+    monkeypatch.setattr(game_mod, "auto", fake_auto)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(game_mod, "wait_until", lambda fn, timeout: any(fn() for _ in range(5)))
+
+    game_mod._start_playcover_pc_game(30.0)
+    assert clicked_a == [("./assets/images/screen/click_enter.png", False)]
+    assert recovered_a == []
+
+    # Case B: cold start (already_running=False) with several unrecognized polls -> never calls recover
+    screens_b = iter([(None, False), (None, False), (None, False), ("main", True)])
+    recovered_b = []
+    fake_screen_b = SimpleNamespace(
+        current_screen=None,
+        get_current_screen=lambda autotry=False, max_retries=1: (
+            setattr(fake_screen_b, "current_screen", name), found
+        )[1]
+        if (pair := next(screens_b, ("main", True))) and (name := pair[0], found := pair[1])
+        else False,
+        recover_current_screen=lambda: recovered_b.append(True),
+    )
+    fake_auto_b = SimpleNamespace(screenshot=object(), click_element=lambda *args, **kwargs: False)
+    monkeypatch.setattr(game_mod, "get_game_controller", lambda backend=None: _FakeController(running=False))
+    monkeypatch.setattr(game_mod, "screen", fake_screen_b)
+    monkeypatch.setattr(game_mod, "auto", fake_auto_b)
+    monkeypatch.setattr(game_mod.time, "monotonic", lambda: 100.0)
+
+    game_mod._start_playcover_pc_game(30.0)
+    assert recovered_b == []
