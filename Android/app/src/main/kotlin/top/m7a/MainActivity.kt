@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import android.view.KeyEvent
@@ -93,6 +94,7 @@ class MainActivity : ComponentActivity() {
     private val controller by lazy { TaskController.get(this) }
     private lateinit var appearance: Appearance
     private val updatePreferences by lazy { UpdatePreferences(applicationContext) }
+    private val liveUpdater by lazy { ViewModelProvider(this)[AndroidUpdateViewModel::class.java].updater }
     private val usage by lazy { UsageTelemetry.get(this) }
     private val reporter by lazy { IssueReporter.get(this) }
     private var demoMode = false
@@ -160,10 +162,6 @@ class MainActivity : ComponentActivity() {
         demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
         appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
-        val liveUpdater by lazy {
-            val updates = ViewModelProvider(this)[AndroidUpdateViewModel::class.java]
-            updates.updater
-        }
         val actions = actions()
         setContent {
             val dark = when (appearance.mode) {
@@ -271,7 +269,10 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         appearance.visible = true
-        if (!demoMode) controller.appVisibilityChanged(true)
+        if (!demoMode) {
+            controller.appVisibilityChanged(true)
+            liveUpdater.check(automatic = true)
+        }
     }
 
     override fun onStop() {
@@ -685,10 +686,7 @@ internal class AndroidUpdateViewModel(application: Application) : AndroidViewMod
         initialDetectedVersion = preferences.detectedVersion,
         saveDetectedVersion = preferences::setDetectedVersion,
         restorePackage = packages::restore,
+        now = SystemClock::elapsedRealtime,
     )
     val updater = AndroidAppUpdater(viewModelScope, checker, packages)
-
-    init {
-        updater.check(automatic = true)
-    }
 }
