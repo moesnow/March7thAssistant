@@ -1,7 +1,7 @@
 import sys
 
 from module.config import cfg
-from module.config.platform import ControlBackend, get_control_backend
+from module.config.platform import ControlBackend, get_control_backend, get_ui_profile
 from module.logger import log
 from module.game.adb import AdbGameController
 from module.game.adb_transport import AdbError
@@ -30,7 +30,7 @@ def require_desktop_task(config, task: str) -> None:
         raise AdbError("desktop_task_unsupported", tr(
             "ADB 模式不支持「{task}」，请使用本地或云游戏后端"
         ).format(task=task))
-    if backend == "playcover":
+    if backend == "playcover" and get_ui_profile(config).name != "pc_1080":
         from module.game.playcover_transport import PlayCoverError
         raise PlayCoverError("desktop_task_unsupported", tr(
             "PlayCover 模式不支持「{task}」，请使用本地或云游戏后端"

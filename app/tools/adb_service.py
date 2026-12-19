@@ -124,7 +124,17 @@ def display_connection(config=None):
     except ValueError as exc:
         profile = "touch_720" if is_touch_device(backend) else "pc_1080"
         error = error or str(exc)
-    return SimpleNamespace(control_backend=backend, ui_profile=profile, error=error)
+    desktop_ui = (
+        bool(config.get_value("playcover_desktop_ui_enable", False))
+        if hasattr(config, "get_value")
+        else bool(getattr(config, "playcover_desktop_ui_enable", False))
+    )
+    return SimpleNamespace(
+        control_backend=backend,
+        ui_profile=profile,
+        error=error,
+        playcover_desktop_ui_enable=desktop_ui,
+    )
 
 
 def current_backend(config=None):

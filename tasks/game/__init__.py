@@ -142,6 +142,9 @@ def _wait_for_local_window(controller, timeout):
 def prepare_local_takeover():
     """让已有本地游戏进入可操作状态，保留游戏进程与对局。"""
     pause_ctl.checkpoint()
+    if get_control_backend(cfg) == "playcover":
+        get_game_controller("playcover").start_game_process()
+        return
     try:
         _wait_for_local_window(StarRailController(cfg=cfg, logger=log), WINDOW_WAIT_SECONDS)
     except GameWindowLost as error:
@@ -223,10 +226,64 @@ def _start_local_touch_game():
             raise TimeoutError(tr("未能进入触屏主界面，请检查游戏登录状态"))
 
 
+def _start_playcover_pc_game(timeout, *, screen_ready=None):
+    controller = get_game_controller("playcover")
+    already_running = controller.is_game_running()
+    deadline = time.monotonic() + timeout
+    controller.start_game_process(deadline=deadline)
+    unrecognized_since = None
+    last_recover_at = 0.0
+
+    def _pc_entry_ready():
+        nonlocal unrecognized_since, last_recover_at
+        pause_ctl.checkpoint()
+        if screen_ready is not None:
+            try:
+                if screen_ready():
+                    return True
+            except Exception as error:
+                log.debug(f"PlayCover 补充画面识别暂不可用：{error}")
+        if screen.get_current_screen(autotry=False, max_retries=1):
+            if screen.current_screen not in ("click_enter", "start_game"):
+                return True
+            unrecognized_since = None
+        elif unrecognized_since is None:
+            unrecognized_since = time.monotonic()
+        for idx, path in enumerate((
+            "./assets/images/screen/click_enter.png",
+            "./assets/images/zh_CN/base/confirm.png",
+            "./assets/images/zh_CN/base/restart.png",
+            "./assets/images/screen/start_game.png",
+            "./assets/images/screen/agree_update.png",
+        )):
+            take = idx == 0 and getattr(auto, "screenshot", None) is None
+            if auto.click_element(path, "image", 0.9, take_screenshot=take):
+                unrecognized_since = None
+                time.sleep(2)
+                return False
+        now = time.monotonic()
+        if (
+            already_running
+            and screen_ready is None
+            and unrecognized_since is not None
+            and (now - unrecognized_since) >= 15.0
+            and (now - last_recover_at) >= 10.0
+        ):
+            last_recover_at = now
+            screen.recover_current_screen()
+        return False
+
+    if not wait_until(_pc_entry_ready, max(1.0, deadline - time.monotonic())):
+        raise GameStartupUnavailable("未能确认游戏起始画面，已保留游戏现场")
+
+
 def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, preserve_cloud_session=False):
     """启动或接管游戏。可选的任务就绪回调补充只读画面识别。"""
     backend = get_control_backend(cfg)
     timeout = getattr(cfg, "start_game_timeout", 10) * 60
+    if backend == "playcover" and get_ui_profile(cfg).name == "pc_1080":
+        _start_playcover_pc_game(timeout, screen_ready=screen_ready)
+        return
     if is_touch_device(backend):
         controller = get_game_controller(backend)
 

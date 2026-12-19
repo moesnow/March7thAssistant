@@ -164,6 +164,10 @@ class MaaToolsClient:
             raise _timed_out()
         try:
             sock = socket.create_connection((_HOST, self.port), timeout=remaining)
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
         except TimeoutError as error:
             raise _timed_out() from error
         except OSError as error:

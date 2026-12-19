@@ -132,6 +132,13 @@ class Screenshot:
                         require_background=None, capture_deadline=None):
         backend = get_control_backend(cfg)
         if backend != "local":
+            if backend == "playcover":
+                try:
+                    from module import mobile
+                except ImportError:
+                    mobile = None
+                if mobile is not None and mobile.is_mobile():
+                    crop = mobile.map_crop(crop)
             from module.game import get_game_controller
             options = {"capture_deadline": capture_deadline} if is_touch_device(backend) else {}
             return get_game_controller(backend).capture_frame(crop=crop, prefer_frame=prefer_frame_screenshot, **options)
