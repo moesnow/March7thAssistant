@@ -14527,11 +14527,11 @@ msgstr "アカウント設定の同期に失敗しました"
 msgid "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
 msgstr "最新のアカウント設定の読み込みに失敗したため、アカウント関連の編集とタスク開始を一時停止しました。しばらくしてから再試行してください"
 
-#: app/content/run_controller.py:870
-msgid "定时检查未找到成功记录，启动「{name}」"
-msgstr "成功した実行記録がないため「{name}」を開始します。"
+#: app/content/run_controller.py:872
+msgid "定时检查未找到启动记录，启动「{name}」"
+msgstr "開始記録がないため「{name}」を開始します。"
 
-#: app/content/run_controller.py:874
+#: app/content/run_controller.py:876
 msgid "检查补跑计划失败：{error}"
 msgstr "再実行の確認に失敗しました：{error}"
 
@@ -14540,9 +14540,9 @@ msgid "每 {hours} 小时检查一次"
 msgstr "{hours} 時間ごとに確認"
 
 #: app/schedule_dialog.py:294
-msgid "未完成时定期补跑"
-msgstr "完了するまで定期的に再実行"
+msgid "错过时定期检查并补跑"
+msgstr "未実行のタスクを定期的に確認"
 
-#: app/schedule_dialog.py:510
-msgid "定期补跑从启动时间开始检查。错过时会在打开小助手后检查，当前游戏日已成功的同一任务会跳过。"
-msgstr "指定時刻から定期的に確認します。時刻を過ぎた場合は起動後に確認し、ゲーム内の当日に成功した同じタスクはスキップします。"
+#: app/schedule_dialog.py:506
+msgid "从计划时间开始检查，错过后在打开小助手时检查。同一游戏日启动过同一任务就跳过，即使失败或停止也不自动重试。"
+msgstr "予定時刻から確認を開始し、起動が遅れた場合は起動後に確認します。同じゲーム日に開始したタスクは、失敗または停止しても自動で再実行しません。"

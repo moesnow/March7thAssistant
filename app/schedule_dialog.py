@@ -291,7 +291,7 @@ class AddEditScheduleDialog(MessageBox):
         self.poll_row = QWidget(self)
         poll_layout = QHBoxLayout(self.poll_row)
         poll_layout.setContentsMargins(0, 0, 0, 0)
-        self.poll_check = CheckBox(tr("未完成时定期补跑"), self.poll_row)
+        self.poll_check = CheckBox(tr("错过时定期检查并补跑"), self.poll_row)
         self.poll_spin = AsciiSpinBox(self.poll_row)
         self.poll_spin.setRange(1, 23)
         self.poll_spin.setValue(poll_hours(self.task) or 1)
@@ -503,7 +503,7 @@ class AddEditScheduleDialog(MessageBox):
             '链式启动：不会单独按时间触发，需要放在前一个任务后面；当前一个任务正常结束后，会按列表顺序立即启动，不单独判断星期。\n'
             '立即运行：不受星期限制，从当前任务开始，后面连续的链式任务也会跟随执行。'
         )
-        content += '\n' + tr("定期补跑从启动时间开始检查。错过时会在打开小助手后检查，当前游戏日已成功的同一任务会跳过。")
+        content += '\n' + tr("从计划时间开始检查，错过后在打开小助手时检查。同一游戏日启动过同一任务就跳过，即使失败或停止也不自动重试。")
         box = MessageBox(tr('启动方式说明'), content, self)
         box.cancelButton.hide()
         box.yesButton.setText(tr('确认'))

@@ -89,7 +89,8 @@ def scheduled_task(task_id='root', **overrides):
     return task
 
 
-def test_poll_catches_up_once_then_retries_at_anchored_interval(schedule_runtime, schedule_clock, monkeypatch):
+@pytest.mark.parametrize('status', ['failed', 'stopped', 'aborted', 'running', 'success'])
+def test_poll_catches_up_once_without_retry_after_restart(schedule_runtime, schedule_clock, monkeypatch, status):
     schedule_runtime.settings['scheduled_tasks'] = [
         scheduled_task(time='22:00', poll_hours=2), scheduled_task('child', trigger_mode='chain')]
     records = {}
@@ -102,20 +103,37 @@ def test_poll_catches_up_once_then_retries_at_anchored_interval(schedule_runtime
     assert schedule_runtime.startTask.call_count == 1
     assert [t['id'] for t, _ in schedule_runtime._active_task_chain] == ['child']
     schedule_runtime.process = None
-    records['first'] = dict(task='daily', status='failed', started_at='2026-10-17T23:16:10')
-    schedule_runtime._last_triggered_ts.clear()  # 重启后仍要等到下个检查点
+    records['20261017-231610-abcd'] = dict(task='daily', status=status, started_at='2026-10-17T23:16:10')
+    schedule_runtime._last_triggered_ts.clear()  # 重启后也应记住本游戏日已有尝试
     schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(60))
     assert schedule_runtime.startTask.call_count == 1
     midnight = schedule_clock.now.addSecs(44 * 60)
     schedule_runtime._checkScheduledTime(midnight)
-    assert schedule_runtime.startTask.call_count == 2
-    schedule_runtime.process = None
-    records['second'] = dict(task='daily', status='success', started_at='2026-10-18T00:00:10',
-                             ended_at='2026-10-18T00:05:10')
+    assert schedule_runtime.startTask.call_count == 1
     schedule_runtime._checkScheduledTime(midnight.addSecs(10 * 3600))
-    assert schedule_runtime.startTask.call_count == 2
+    assert schedule_runtime.startTask.call_count == 1
     schedule_runtime._checkScheduledTime(midnight.addSecs(22 * 3600))
-    assert schedule_runtime.startTask.call_count == 3
+    assert schedule_runtime.startTask.call_count == 2
+
+
+@pytest.mark.parametrize('trigger', ['manual', 'scheduled'])
+def test_morning_attempt_blocks_hourly_and_evening_poll(schedule_runtime, schedule_clock, isolated_layout, trigger):
+    import json
+    from pathlib import Path
+
+    schedule_runtime.settings.update(scheduled_tasks=[scheduled_task(time='22:00', args='main', poll_hours=1)],
+                                     refresh_hour=4)
+    record = dict(task='main', trigger=trigger, status='failed', started_at='2026-10-17T06:28:23',
+                  ended_at='2026-10-17T06:58:49')
+    path = Path(run_controller.runs.run_file('20261017-062823-abcd', '.json'))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), encoding='utf-8')
+    for offset in (3, 4, 18, 19, 23, 24, 41):
+        schedule_runtime._last_triggered_ts.clear()
+        schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(offset * 3600))
+        schedule_runtime.startTask.assert_not_called()
+    schedule_runtime._checkScheduledTime(schedule_clock.now.addSecs(42 * 3600))
+    schedule_runtime.startTask.assert_called_once()
 
 
 def test_poll_respects_manual_success_and_refresh(schedule_runtime, schedule_clock, isolated_layout):

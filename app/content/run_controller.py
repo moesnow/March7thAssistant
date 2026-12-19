@@ -867,9 +867,9 @@ class RunController(QObject):
                 else:
                     uids = ()
                     hour = cfg.account_value(account, 'refresh_hour') if account else cfg.get_value('refresh_hour', 4)
-                if poll_already_ran(payload['args'] or 'main', account, due, slot, now, hour, uids):
+                if poll_already_ran(payload['args'] or 'main', account, due, now, hour, uids):
                     continue
-                self.appendLog(tr("定时检查未找到成功记录，启动「{name}」").format(name=task.get('name')) + "\n")
+                self.appendLog(tr("定时检查未找到启动记录，启动「{name}」").format(name=task.get('name')) + "\n")
                 if self.runScheduledTask(task, tasks=tasks):
                     busy = True
             except Exception as error:

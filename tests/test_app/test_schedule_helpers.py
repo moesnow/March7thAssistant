@@ -20,7 +20,7 @@ def test_poll_matches_account_scope_and_excludes_partial_retries(monkeypatch):
     due = datetime(2026, 10, 17, 22)
 
     def completed(uid, members=()):
-        return poll_already_ran('main', uid, due, due, due, 4, members)
+        return poll_already_ran('main', uid, due, due, 4, members)
 
     assert completed('A') and not completed('B') and not completed('all', ['A', 'B'])
     record.update(retry_step='reward')

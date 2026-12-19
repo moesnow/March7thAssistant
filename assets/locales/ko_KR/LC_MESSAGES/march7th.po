@@ -14553,11 +14553,11 @@ msgstr "계정 설정 동기화 실패"
 msgid "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
 msgstr "최신 계정 설정을 불러오지 못해 계정 관련 편집과 작업 시작이 일시 중지되었습니다. 잠시 후 다시 시도해 주세요"
 
-#: app/content/run_controller.py:870
-msgid "定时检查未找到成功记录，启动「{name}」"
-msgstr "성공한 실행 기록이 없어 '{name}'을(를) 시작합니다."
+#: app/content/run_controller.py:872
+msgid "定时检查未找到启动记录，启动「{name}」"
+msgstr "시작 기록이 없어 '{name}'을(를) 시작합니다."
 
-#: app/content/run_controller.py:874
+#: app/content/run_controller.py:876
 msgid "检查补跑计划失败：{error}"
 msgstr "재실행 일정 확인 실패: {error}"
 
@@ -14566,9 +14566,9 @@ msgid "每 {hours} 小时检查一次"
 msgstr "{hours}시간마다 확인"
 
 #: app/schedule_dialog.py:294
-msgid "未完成时定期补跑"
-msgstr "완료될 때까지 주기적으로 재시도"
+msgid "错过时定期检查并补跑"
+msgstr "놓친 작업 주기적으로 확인"
 
-#: app/schedule_dialog.py:510
-msgid "定期补跑从启动时间开始检查。错过时会在打开小助手后检查，当前游戏日已成功的同一任务会跳过。"
-msgstr "예약 시각부터 확인합니다. 시각을 놓치면 도우미를 연 뒤 확인하며, 게임 내 오늘 이미 성공한 동일한 작업은 건너뜁니다."
+#: app/schedule_dialog.py:506
+msgid "从计划时间开始检查，错过后在打开小助手时检查。同一游戏日启动过同一任务就跳过，即使失败或停止也不自动重试。"
+msgstr "예약 시각부터 확인하며 놓친 경우 도우미를 열면 확인합니다. 같은 게임 일자에 이미 시작한 작업은 실패하거나 중지되어도 자동으로 다시 실행하지 않습니다."

@@ -57,13 +57,13 @@ def poll_window(task, now):
     return due, due + ((now - due) // interval) * interval
 
 
-def poll_already_ran(task_id, account, due, slot, now, refresh_hour, rotation_uids=()):
-    """只认同一任务、同一账号范围的记录。跨刷新补跑时，原游戏日和补跑日的成功都有效。"""
+def poll_already_ran(task_id, account, due, now, refresh_hour, rotation_uids=()):
+    """同一账号范围内，从计划所属游戏日开始，手动或自动启动过同一任务就跳过。"""
     from module.overview.history import game_day, record_uid
     from utils import runs
 
     start = datetime.combine(game_day(due, refresh_hour), datetime.min.time()).replace(hour=refresh_hour)
-    since, checkpoint, current = start.timestamp(), slot.timestamp(), now.timestamp()
+    since, current = start.timestamp(), now.timestamp()
     # 编号按本地开始时间排序。多看一天，覆盖跨日结束的任务。
     earliest = (start - timedelta(days=1)).strftime('%Y%m%d')
     for run_id in reversed(runs.list_run_ids()):
@@ -81,11 +81,12 @@ def poll_already_ran(task_id, account, due, slot, now, refresh_hour, rotation_ui
                 continue
         elif rotation or record_uid(record, None) != account:
             continue
-        # 同一检查点内重启也不要立刻重试已失败的任务。
+        # 启动即计入本轮，失败、停止、异常退出或重启小助手都不再自动重试。
         try:
             started = datetime.fromisoformat(record['started_at']).timestamp()
-            if checkpoint <= started <= current:
+            if since <= started <= current:
                 return True
+            # 刷新前启动、刷新后成功的任务仍可覆盖新游戏日。
             if record.get('status') == runs.STATUS_SUCCESS:
                 ended = datetime.fromisoformat(record['ended_at']).timestamp()
                 if since <= ended <= current:
