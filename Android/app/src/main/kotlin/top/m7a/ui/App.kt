@@ -137,7 +137,8 @@ internal class AppActions(
     val detachWebView: (ViewGroup) -> Unit,
 ) {
     val configSave = SettingsSaveNotice(R.string.settings_save_failed)
-    val updateConfig: (TaskConfig) -> Unit = { configSave.report(tryUpdateConfig(it)) }
+    val applyConfig: (TaskConfig) -> Boolean = { tryUpdateConfig(it).also(configSave::report) }
+    val updateConfig: (TaskConfig) -> Unit = { applyConfig(it) }
 }
 
 /** 不来自任务契约的界面状态。 */
