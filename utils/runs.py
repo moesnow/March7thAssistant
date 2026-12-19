@@ -63,6 +63,7 @@ _LOCK_RETRY_DELAY = 0.1
 RUN_SCHEMA = 1
 # 保留最近多少次运行的记录与输出
 KEEP_RUNS = 100
+LOG_CHECK_INTERVAL = 15 * 60
 AFTER_FINISH_CHOICES = ("None", "Exit", "Loop", "Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript")
 
 _RUN_ID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
@@ -668,6 +669,7 @@ class RunSession:
         self.run_id = record["run_id"]
         self._pending = {}
         self._finished = False
+        self._next_log_cleanup = time.monotonic() + LOG_CHECK_INTERVAL
         self._record_write_failed = False
         self.lock_held = False
         self.account_prepared = False
@@ -686,6 +688,7 @@ class RunSession:
             os.makedirs(runs_dir(), exist_ok=True)
             cleanup_old_runs()
             cleanup_old_screenshots()
+            log_retention.enforce_budget()
         except Exception:
             pass
         log_path = run_file(run_id, ".log")
@@ -769,6 +772,9 @@ class RunSession:
         if not self._finished:
             self.record.update(fields)
             self._save()
+            if time.monotonic() >= self._next_log_cleanup:
+                self._next_log_cleanup = time.monotonic() + LOG_CHECK_INTERVAL
+                log_retention.enforce_budget()
 
     def note(self, **fields):
         """登记收尾时要写入的字段（status / error / reason / screenshot / steps_finished）。"""
@@ -861,6 +867,7 @@ class RunSession:
         })
         self._save()
         self.release_lock()
+        log_retention.enforce_budget()
         if self.print_json:
             try:
                 print(json.dumps(self.record, ensure_ascii=True), flush=True)

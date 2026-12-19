@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
-from utils import paths
+from utils import log_retention, paths
 from utils.logger import appendfilehandler
 from utils.logger.appendfilehandler import DailyAppendFileHandler
 from utils.logger.logger import Logger
@@ -88,5 +88,32 @@ def test_daily_handler_switches_after_idle(isolated_layout, monkeypatch):
         handler.handle(logging.makeLogRecord({"msg": "after"}))
         assert (log_dir / f"{today}.log").read_text(encoding="utf-8").strip() == "after"
         assert old_log.read_text(encoding="utf-8").strip() == "before"
+    finally:
+        handler.close()
+
+
+def test_daily_handler_switches_after_idle_even_if_previous_file_was_reclaimed(isolated_layout, monkeypatch):
+    today = date.today()
+    previous = today - timedelta(days=2)
+    yesterday = today - timedelta(days=1)
+    log_dir = Path(paths.logs_dir())
+    log_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(log_retention, "LOG_BUDGET", 1)
+    clock = Mock()
+    clock.today.return_value = previous
+    monkeypatch.setattr(appendfilehandler, "date", clock)
+    handler = DailyAppendFileHandler(log_dir, encoding="utf-8")
+    try:
+        handler.handle(logging.makeLogRecord({"msg": "before"}))
+        old_log = log_dir / f"{previous}.log"
+        assert old_log.read_text(encoding="utf-8").strip() == "before"
+        yesterday_log = log_dir / f"{yesterday}.log"
+        yesterday_log.write_text("recent", encoding="utf-8")
+        clock.today.return_value = today
+        log_retention.enforce_budget()
+        assert yesterday_log.exists()
+        assert not old_log.exists()
+        handler.handle(logging.makeLogRecord({"msg": "after"}))
+        assert (log_dir / f"{today}.log").read_text(encoding="utf-8").strip() == "after"
     finally:
         handler.close()

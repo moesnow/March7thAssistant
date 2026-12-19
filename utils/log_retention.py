@@ -1,11 +1,14 @@
 """仅回收助手生成的历史输出。保留运行索引，不能跟随记录中提供的任意文件路径。"""
+import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 import re
+import time
 
 from utils import paths
 
 
+LOG_BUDGET = 5 * 1024 ** 3
 SCREENSHOT_NAME = (r"(?:error_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:_\d{6})?"
                    r"|adb-check-\d{8}-\d{6}-\d{6}|unknowable_\d+)\.png")
 ROOT_LOG_NAME = r"(?:\d{4}-\d{2}-\d{2}|(?:config_diag|crash|desktop-twin)(?:\.1)?)\.log"
@@ -117,3 +120,62 @@ def protected_files(root, records=None, *, kitchen_files=()):
             protected.update(file for file, modified in kitchen_files
                              if start * 10**9 <= modified < (end + 1) * 10**9)
     return protected
+
+
+def enforce_budget():
+    """按类别、修改时间回收。活跃文件和最近一次失败现场可暂时超过预算。"""
+    try:
+        root = Path(paths.logs_dir())
+        if paths.readonly_role() or linked(root) or not root.is_dir():
+            return
+        _trim(root)
+    except Exception:
+        # 存储故障或损坏的运行记录不能阻止任务启动、退出或释放运行锁。
+        logging.getLogger(__name__).debug("日志容量检查失败", exc_info=True)
+
+
+def _trim(root):
+    run_dir = Path(paths.runs_dir())
+    records = set()
+    candidates = []
+    total = 0
+    sources = (
+        kitchen_samples(),
+        root_logs(),
+        _files(run_dir, r"\d{8}-\d{6}-[0-9a-f]{4}\.(?:log|json)"),
+        screenshots(),
+    )
+    for priority, files in enumerate(sources):
+        for file in files:
+            try:
+                stat = file.stat()
+            except OSError:
+                continue
+            total += stat.st_size
+            if file.suffix == ".json":
+                records.add(file)
+            elif file.parent == root and not (file.name[0].isdigit() or file.name.endswith(".1.log")):
+                continue  # 正在追加的配置、崩溃和分身日志由各自写入器轮转。
+            elif stat.st_size:
+                candidates.append((priority, stat.st_mtime_ns, file, stat.st_size))
+
+    if total <= LOG_BUDGET:
+        return
+    kitchen = [(file, modified) for priority, modified, file, _ in candidates if priority == 0]
+    protected = protected_files(root, records, kitchen_files=kitchen)
+    orphan_cutoff = time.time_ns() - 86400 * 10**9
+    for priority, modified, file, size in sorted(candidates):
+        if total <= LOG_BUDGET:
+            break
+        if file in protected:
+            continue
+        # 新任务可能尚未写入 JSON，旧版残留的孤立输出至少保留一天。
+        if file.parent == run_dir and file.with_suffix(".json") not in records and modified >= orphan_cutoff:
+            continue
+        try:
+            if file.stat().st_mtime_ns != modified or file.is_symlink():
+                continue
+            file.unlink()
+            total -= size
+        except OSError:
+            continue
