@@ -224,7 +224,7 @@ internal val GameClient.label: Int
  */
 internal enum class ErrorFix {
     NONE, GUIDE, LOGS, APP_SETTINGS, SETTINGS, SWITCH_CLIENT, DEVELOPER_SETTINGS, DISPLAY_SETTINGS,
-    WEB_LOGIN, WEBVIEW_UPDATE, RUN_MODE, ENABLE_COMPATIBLE_MODE,
+    WEB_LOGIN, WEBVIEW_UPDATE, RUN_MODE, ENABLE_COMPATIBLE_MODE, OFFICIAL_DOWNLOAD,
 }
 
 internal class ErrorInfo(
@@ -433,6 +433,7 @@ internal fun errorInfo(
     "webview_render_gone" -> ErrorInfo(R.string.error_webview_render_title, R.string.error_webview_render_advice, ErrorFix.LOGS)
     "webview_bridge_mismatch" -> ErrorInfo(R.string.error_webview_bridge_title, R.string.error_webview_bridge_advice, ErrorFix.LOGS)
     "webview_pause_timeout" -> ErrorInfo(R.string.error_webview_pause_title, R.string.error_webview_pause_advice, ErrorFix.NONE)
+    "apk_corrupted" -> ErrorInfo(R.string.error_apk_corrupted_title, R.string.error_apk_corrupted_advice, ErrorFix.OFFICIAL_DOWNLOAD)
     "task_failed" -> ErrorInfo(R.string.error_task_title, R.string.error_task_advice, ErrorFix.LOGS)
     "runtime_error" -> ErrorInfo(R.string.error_runtime_title, R.string.error_runtime_advice, ErrorFix.LOGS)
     else -> ErrorInfo(R.string.error_unknown_title, R.string.error_unknown_advice, ErrorFix.LOGS)

@@ -114,6 +114,8 @@ class MainActivity : ComponentActivity() {
     private var demoHonorPrompt by mutableStateOf(false)
     private var demoOplusPrompt by mutableStateOf(false)
     private var demoDisplayScalePrompt by mutableStateOf(false)
+    private lateinit var signaturePromptGate: UnofficialSignaturePromptGate
+    private var showUnofficialSignatureDialog by mutableStateOf(false)
     private var notificationsAllowed by mutableStateOf(true)
     private var ignoringBatteryOptimizations by mutableStateOf<Boolean?>(null)
     private var powerSaveMode by mutableStateOf<Boolean?>(null)
@@ -150,6 +152,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBooleanArray(FEEDBACK_SELECTION, pendingFeedbackSelection)
+        outState.putBoolean(UNOFFICIAL_SIGNATURE_VISIBLE, signaturePromptGate.visible)
+        outState.putBoolean(UNOFFICIAL_SIGNATURE_ARMED, signaturePromptGate.armed)
         super.onSaveInstanceState(outState)
     }
 
@@ -160,6 +164,17 @@ class MainActivity : ComponentActivity() {
         webLoginRemembered = uiPrefs.getBoolean(KEY_WEB_LOGIN, false)
         val demo = demoFrom(intent)
         demoMode = demo != null
+        val shouldWarnSignature = if (demo != null) {
+            demo.unofficialSignaturePrompt
+        } else {
+            checkAppSignature().shouldWarnOnLaunch
+        }
+        signaturePromptGate = UnofficialSignaturePromptGate(
+            shouldWarn = shouldWarnSignature,
+            initialVisible = savedInstanceState?.getBoolean(UNOFFICIAL_SIGNATURE_VISIBLE, false) ?: false,
+            initialArmed = savedInstanceState?.getBoolean(UNOFFICIAL_SIGNATURE_ARMED, true) ?: true,
+        )
+        showUnofficialSignatureDialog = signaturePromptGate.visible
         homeTask = if (demo != null) demo.homeTask ?: demo.state.task.takeIf { it in HOME_TASKS } ?: TaskId.ROUTINE else loadHomeTask()
         if (!demoMode) {
             ContextCompat.registerReceiver(
@@ -251,6 +266,11 @@ class MainActivity : ComponentActivity() {
                             lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = demo.report ?: ReportState.Idle, reportHistory = demo.reportHistory,
                             demoMode = true,
+                            unofficialSignaturePrompt = showUnofficialSignatureDialog,
+                            onDismissUnofficialSignaturePrompt = {
+                                signaturePromptGate.onDismiss()
+                                showUnofficialSignatureDialog = false
+                            },
                         )
                     } else {
                         val gamePreview by controller.preview.collectAsStateWithLifecycle()
@@ -259,6 +279,11 @@ class MainActivity : ComponentActivity() {
                             updater = liveUpdater, gamePreview = gamePreview, telemetryEnabled = telemetryEnabled,
                             lastRun = lastRun, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = report, reportHistory = reportHistory,
+                            unofficialSignaturePrompt = showUnofficialSignatureDialog,
+                            onDismissUnofficialSignaturePrompt = {
+                                signaturePromptGate.onDismiss()
+                                showUnofficialSignatureDialog = false
+                            },
                         )
                     }
                     // 系统分享面板挡住界面时暂停计时，回到应用后仍能看到打包提示。
@@ -282,6 +307,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         appearance.visible = true
+        showUnofficialSignatureDialog = signaturePromptGate.onStart()
         if (!demoMode) {
             controller.appVisibilityChanged(true)
             liveUpdater.check(automatic = true)
@@ -289,6 +315,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        signaturePromptGate.onStop(isChangingConfigurations)
         if (!isChangingConfigurations) {
             if (!demoMode) {
                 controller.appVisibilityChanged(false)
@@ -646,6 +673,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val FEEDBACK_SELECTION = "feedback.selection"
+        private const val UNOFFICIAL_SIGNATURE_VISIBLE = "unofficial_signature.visible"
+        private const val UNOFFICIAL_SIGNATURE_ARMED = "unofficial_signature.armed"
         // 与 res/xml/feedback_paths.xml 的 cache-path 一致。
         private const val FEEDBACK_FOLDER = "feedback"
         // 与 AppearanceViewModel 共用界面自己的偏好文件。
