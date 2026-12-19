@@ -1589,6 +1589,35 @@ def test_stream_settings_reload_once_when_store_unavailable_and_storage_changed(
     assert ctl.enter_cloud_game() is True
     assert apply_calls == 2
     assert host.viewport_modes == ["game_1080"]
+    assert any("gameLang:'zh-CN'" in s for s in host.eval_scripts)
+
+
+def test_stream_settings_reload_once_when_initial_local_storage_added_game_lang(fast_controller):
+    """初始 localStorage 注入写入了 clgm_web_app_settings（如补写 gameLang）且 Pinia 尚未就绪时，仍应重载官方页使其生效。"""
+    host = FakeWebCloudHost()
+    host.probe_responses = [
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30),
+        make_probe(entry_state="signed_in_lobby", logged_in=True, free_min=30),
+        make_probe(entry_state="game_running", logged_in=True, frame_ready=True, connected=True, started=True),
+    ]
+    apply_calls = 0
+
+    def custom_eval(script):
+        nonlocal apply_calls
+        if "applyStreamSettings" in script:
+            apply_calls += 1
+            if apply_calls == 1:
+                return {"ok": True, "value": {"ok": True, "appliedViaStore": False, "storageChanged": False, "compatibleMode": True}}
+            return {"ok": True, "value": {"ok": True, "appliedViaStore": True, "storageChanged": False, "compatibleMode": True, "gameLang": "zh-CN"}}
+        if "settingsChanged" in script:
+            return {"ok": True, "value": {"ok": True, "settingsChanged": True}}
+        return {"ok": True, "value": True}
+
+    host.eval_handler = custom_eval
+    ctl, _, _, _ = fast_controller(cfg_overrides={"cloud_game_compatible_mode": True}, host=host)
+    assert ctl.enter_cloud_game() is True
+    assert apply_calls == 2
+    assert host.viewport_modes == ["game_1080"]
 
 
 def test_unlimited_queue_time_waits_without_timeout_until_game_ready(fast_controller, monkeypatch):
