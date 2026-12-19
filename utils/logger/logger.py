@@ -6,7 +6,7 @@ import unicodedata
 from utils import paths
 from utils.singleton import SingletonMeta
 
-from .appendfilehandler import AppendFileHandler
+from .appendfilehandler import DailyAppendFileHandler
 from .coloredformatter import ColoredFormatter
 from .colorcodefilter import ColorCodeFilter
 
@@ -68,8 +68,7 @@ class Logger(metaclass=SingletonMeta):
             return
         try:
             self._ensure_log_directory_exists()
-            path = os.path.join(paths.logs_dir(), f"{self._current_datetime()}.log")
-            file_handler = AppendFileHandler(path, encoding="utf-8")
+            file_handler = DailyAppendFileHandler(paths.logs_dir(), encoding="utf-8")
         except OSError as exc:
             logger.warning("日志文件暂时无法写入，本次继续输出到控制台：%s", exc)
             return
