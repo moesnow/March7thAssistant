@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -174,6 +175,7 @@ internal fun SettingRow(
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     leading: @Composable (() -> Unit)? = null,
+    titleBadge: @Composable (() -> Unit)? = null,
     media: @Composable (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
@@ -194,7 +196,17 @@ internal fun SettingRow(
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (titleBadge == null) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(title, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.titleMedium)
+                    Box(Modifier.align(Alignment.CenterVertically)) { titleBadge() }
+                }
+            }
             media?.invoke()
             if (value != null) {
                 Text(

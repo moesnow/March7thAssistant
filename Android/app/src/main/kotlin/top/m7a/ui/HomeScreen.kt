@@ -166,6 +166,12 @@ internal fun shouldShowBatteryOptimizationPreflight(ignoringBatteryOptimizations
 internal val TaskState.showConfigFallbackBeforeStart: Boolean
     get() = configFallback && !busy
 
+/** 已授权待机且处于手机游戏模式时，在首页「用哪个游戏」行提醒可切换网页版，避免老用户看不到新模式。 */
+internal fun shouldShowWebModeRowHint(state: TaskState): Boolean =
+    state.config.runMode == RunMode.ADB &&
+        !state.busy &&
+        state.permission == PermissionState.READY
+
 @Composable
 private fun headline(state: TaskState, web: WebSetup?, chooser: Boolean): Headline {
     val task = tr(state.runTaskTitle)
@@ -514,11 +520,16 @@ internal fun HomeScreen(
                 if (web != null) {
                     WebAccountRow(state, device.webLoginRemembered, actions, navigator)
                 } else {
+                    val webHint = shouldShowWebModeRowHint(state)
                     SettingRow(
                         tr(R.string.game_choice),
                         icon = state.config.gameChoice.icon,
                         iconTone = Tone.ACTIVE,
-                        summary = gameChoiceWithPrivilege(state),
+                        value = if (webHint) gameChoiceWithPrivilege(state) else null,
+                        summary = if (webHint) tr(R.string.home_game_choice_web_hint) else gameChoiceWithPrivilege(state),
+                        titleBadge = if (webHint) {
+                            { ModeTag(tr(R.string.home_game_choice_web_tag), highlight = true) }
+                        } else null,
                         onClick = { navigator.open(SubPage.RUN_MODE) },
                     )
                     RowDivider()

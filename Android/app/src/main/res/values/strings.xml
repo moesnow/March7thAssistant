@@ -1162,6 +1162,8 @@
     <string name="run_mode_tag_foreground">运行时留在小助手里</string>
     <string name="run_mode_tag_cloud_time">用云游戏时长</string>
     <string name="home_setup_choose_detail">要用 Shizuku 授权一次，才能在后台操作游戏。不想授权或想跑更多任务，下面选「网页版」。</string>
+    <string name="home_game_choice_web_tag">可换网页版</string>
+    <string name="home_game_choice_web_hint">网页版免授权，多支持货币战争、差分宇宙等任务</string>
     <string name="webview_provider_system">Android System WebView</string>
     <string name="webview_provider_chrome">Chrome</string>
     <string name="web_webview">系统 WebView</string>
