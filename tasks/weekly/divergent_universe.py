@@ -1,6 +1,8 @@
 from utils.game_options import game_option_enabled
 from module.screen import screen
 from module.automation import auto
+from module.automation.automation import _STALE_CLICK_SCREENSHOT_AGE
+from module.automation.input_base import limit_input_deadline
 from module.config import cfg
 from module.config.platform import get_control_backend
 from module.logger import log
@@ -1242,11 +1244,14 @@ class DivergentUniverse:
         if not divergent_cards.selection_matches(rgb, divergent_cards.game_frame(auto.screenshot), kind, cards):
             log.warning(f"{title}界面已变化，跳过点击并等待重新识别")
             return
-        log.info(f"{title}：按{reason}选择第 {cards.index(card) + 1} 张")
+        # 复用复核帧时 click_element 不再检查帧龄。按采集时间限制输入，覆盖点击前的暂停。
+        deadline = auto._last_screenshot_at + _STALE_CLICK_SCREENSHOT_AGE
         position = ((card.x - 45) / 1920, 408 / 1080, 90 / 1920, 100 / 1080)
-        if not auto.click_element(position, "crop", take_screenshot=False):
-            log.warning(f"{title}卡片点击失败，等待重新识别")
-            return
+        with limit_input_deadline(deadline):
+            if not auto.click_element(position, "crop", take_screenshot=False):
+                log.warning(f"{title}画面已过期或卡片点击失败，等待重新识别")
+                return
+        log.info(f"{title}：按{reason}选择第 {cards.index(card) + 1} 张")
 
         time.sleep(1)
         # 奇迹的左边是重随按钮，不能让 OCR 把两处文字合并后点到按钮间隙。

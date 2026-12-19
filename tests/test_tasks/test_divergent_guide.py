@@ -37,7 +37,7 @@ def test_read_only_four_complete_rows(monkeypatch):
 
 @pytest.fixture
 def game(monkeypatch):
-    auto = Mock()
+    auto = Mock(_last_screenshot_at=100.0)
     clock = SimpleNamespace(sleep=Mock(), monotonic=Mock(side_effect=[0, 7201]))
     monkeypatch.setattr(guide, "time", clock)
     monkeypatch.setattr(task, "time", clock)
@@ -247,3 +247,34 @@ def test_card_recheck_tolerates_local_noise():
     noisy[255:294:2, 640:679:2] ^= 40
     options = cards.detect_cards(frame, "blessing")
     assert cards.selection_matches(frame, noisy, "blessing", options)
+
+
+@pytest.mark.parametrize("age, expected_clicks", [(14.9, 2), (15.0, 0), (20.0, 0)])
+def test_card_click_expires_during_pause_after_recheck(game, monkeypatch, age, expected_clicks):
+    from module.automation import automation
+    from module.automation.input_base import input_deadline
+
+    obj, _ = game
+    # 使用真实 click_element 的暂停检查和输入时限，只替换截图、定位和鼠标派发。
+    auto = object.__new__(automation.Automation)
+    auto.screenshot = _selection_frame(476, [])
+    auto.find_element = Mock(return_value=((0, 0), (10, 10)))
+    auto.click_element_with_pos = Mock(return_value=True)
+    capture_times = iter([80.0, 100.0])
+    now = [80.0]
+
+    def capture():
+        now[0] = auto._last_screenshot_at = next(capture_times)
+
+    def resume():
+        now[0] = 100.0 + age
+
+    auto.take_screenshot = capture
+    monkeypatch.setattr(task, "auto", auto)
+    monkeypatch.setattr(cards, "read_line", lambda _: "选择祝福")
+    monkeypatch.setattr(automation, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(automation, "pause_ctl", SimpleNamespace(checkpoint=resume))
+    obj.process_blessing()
+    assert auto.click_element_with_pos.call_count == expected_clicks
+    assert auto.find_element.call_count == (2 if expected_clicks else 1)
+    assert input_deadline.get() is None
