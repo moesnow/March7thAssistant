@@ -181,18 +181,21 @@ internal fun SettingsScreen(
                     summary = tr(if (web) R.string.cloud_mobile_data_web_summary else R.string.cloud_mobile_data_summary),
                     enabled = !state.busy,
                 )
-                RowDivider()
-                SettingRow(
-                    tr(R.string.cloud_server_mode),
-                    icon = M7Icons.Server,
-                    value = tr(
-                        if (config.cloudServerMode == CLOUD_SERVER_MODE_SHORTEST) R.string.cloud_server_shortest
-                        else R.string.cloud_server_default
-                    ),
-                    summary = tr(R.string.cloud_server_mode_summary),
-                    enabled = !state.busy,
-                    onClick = { serverPicker = true },
-                )
+                // 「排队最少」只在 ADB 云 App 的流程里生效；网页版走 android_cloud.py，不读这个配置。
+                if (!web && config.gameClient.cloud) {
+                    RowDivider()
+                    SettingRow(
+                        tr(R.string.cloud_server_mode),
+                        icon = M7Icons.Server,
+                        value = tr(
+                            if (config.cloudServerMode == CLOUD_SERVER_MODE_SHORTEST) R.string.cloud_server_shortest
+                            else R.string.cloud_server_default
+                        ),
+                        summary = tr(R.string.cloud_server_mode_summary),
+                        enabled = !state.busy,
+                        onClick = { serverPicker = true },
+                    )
+                }
             }
         }
 

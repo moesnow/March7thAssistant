@@ -821,8 +821,7 @@ class CloudAppStartup:
                 return True
             # 秒进：没弹框直接进游戏了，这时候挑节点已经没意义。
             log.info(f"ADB 云 App 点开 {name} 直接进游戏了，不用再挑节点")
-            self.node_plan = None
-            return False
+            return self._abandon_pick()
 
         if dialog:
             return self._close_queue_dialog(plan, rows, inputs)
@@ -1040,8 +1039,7 @@ class CloudAppStartup:
                 return True
             # 少量也可能秒进：繁忙度文本不实时，点进去刚好有空位，就不弹队列框了。
             log.info("ADB 云 App 点进去没弹队列框，直接进游戏了，不用挑节点")
-            self.node_plan = None
-            return False
+            return self._abandon_pick()
 
         # 选服中途自己弹到队列框（比如倒计时走完自动进了队列）：把计划清掉，
         # 让 handle 里的原队列处理接手，否则「进入游戏」找不到就一直卡在选服态。
