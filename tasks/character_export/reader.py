@@ -198,8 +198,11 @@ def _mask_relic_badges(crop, box):
     bx, _, bw, _ = RELIC_BADGES
     left = bx - box[0]
     for y in RELIC_VALUES:
-        top = max(0, y - VALUE_HEIGHT // 2 - box[1])
-        bottom = min(pixels.shape[0], top + VALUE_HEIGHT)
+        row_top = y - VALUE_HEIGHT // 2 - box[1]
+        top = max(0, row_top)
+        bottom = min(pixels.shape[0], row_top + VALUE_HEIGHT)
+        if top >= bottom:
+            continue
         region = pixels[top:bottom, left:left + bw]
         if ((region[:, :, 1] > 170) & (region[:, :, 0] < 160)).sum() >= 30:
             crop.paste((0, 0, 0), (left, top, left + bw, bottom))
@@ -278,7 +281,7 @@ class CharacterReader:
         crop = _crop(image, box)
         origin = box[:2]
         if blank is not None:
-            if blank == RELIC_BADGES and box == RELIC_PIECE_BOX:
+            if blank == RELIC_BADGES:
                 crop = _mask_relic_badges(crop, box)
             else:
                 x, y, width, height = blank
@@ -289,8 +292,8 @@ class CharacterReader:
             origin = (origin[0] + offset[0], origin[1] + offset[1])
         return self.ocr_pool.submit(_recognize_numeric if white_text else _recognize, crop, origin)
 
-    def _submit_cells(self, image, rows):
-        return {y: self._submit(image, (x, y - VALUE_HEIGHT // 2, width, VALUE_HEIGHT), white_text=True)
+    def _submit_cells(self, image, rows, blank=None):
+        return {y: self._submit(image, (x, y - VALUE_HEIGHT // 2, width, VALUE_HEIGHT), blank=blank, white_text=True)
                 for y, (x, width) in rows.items()}
 
     @staticmethod
@@ -615,7 +618,7 @@ class CharacterReader:
                         worn = self._settle(RELIC_PIECE_BOX, timeout=0.5, still=PANEL_STILL) or worn
                     worn = self._wait_relic_values(worn)
                     pieces.append((slot, self._submit(worn, RELIC_PIECE_BOX, blank=RELIC_BADGES),
-                                   self._submit_cells(worn, RELIC_VALUES)))
+                                   self._submit_cells(worn, RELIC_VALUES, blank=RELIC_BADGES)))
                 if slot == remaining[-1]:
                     break
         finally:
