@@ -837,7 +837,7 @@ class SectionReader(reader_module.CharacterReader):
     def finish_light_cone(self, pending):
         return None, []
 
-    def begin_relics(self):
+    def begin_relics(self, skip_slots=()):
         self.calls.append(("relics",))
         return []
 
@@ -1701,6 +1701,65 @@ def test_relic_from_wrong_slot_is_rejected():
 def test_incomplete_export_reports_task_failure(monkeypatch):
     from tasks import character_export
 
-    monkeypatch.setattr(character_export, "CharacterExport", lambda: SimpleNamespace(run=lambda: False))
+    monkeypatch.setattr(character_export, "CharacterExport", lambda **kwargs: SimpleNamespace(run=lambda: False))
     with pytest.raises(RuntimeError, match="未完成"):
         character_export.run()
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("数虚数属性伤害提高", "虚数属性伤害提高"),
+    ("伯数虚数属性伤害提高", "虚数属性伤害提高"),
+    ("伯攻击力", "攻击力"),
+])
+def test_label_matching_strips_relic_icon_noise_prefix(text, expected):
+    assert parser.match_label(text, parser.ALL_STATS) == expected
+
+
+def test_relic_slot_tolerates_trailing_star_dot():
+    lines = [L("躯干.", line.x, line.y) if line.text == "头部" else line for line in RELIC]
+    assert parser.parse_relic_piece(lines)["slot"] == "躯干"
+
+
+def test_finish_relics_cancels_futures_for_known_slots():
+    cancelled = []
+
+    class Cancellable:
+        def __init__(self, name):
+            self.name = name
+
+        def cancel(self):
+            cancelled.append(self.name)
+
+        def result(self):
+            raise AssertionError("known slot should not be awaited")
+
+    known = {"手部": {"slot": "手部", "set": "闪耀功勋的魔法少女", "set_count": 4, "level": 15, "main_stat": {}, "sub_stats": []}}
+    relic_reader().finish_relics([("手部", Cancellable("block"), {355: Cancellable("cell")})], known)
+    assert cancelled == ["block", "cell"]
+
+
+def test_backfill_retries_warned_and_failed_characters(monkeypatch):
+    exp = CharacterExport(reader=SimpleNamespace(close=lambda: None), backfill=True)
+    exp.characters = [
+        {"name": "甲", "is_trailblazer": False, "path": "巡猎", "warnings": []},
+        {"name": "乙", "is_trailblazer": False, "path": "记忆", "warnings": ["遗器词条读取失败"]},
+    ]
+    exp.failed = [{"name": "丙", "path": "欢愉"}]
+    exp.seen = {("甲", "巡猎"), ("乙", "记忆"), ("丙", "欢愉")}
+
+    def fake_walk():
+        assert ("甲", "巡猎") in exp.seen
+        assert ("乙", "记忆") not in exp.seen
+        assert ("丙", "欢愉") not in exp.seen
+        idx, _ = exp._backfill_previous.pop(("乙", "记忆"))
+        exp.characters[idx] = {"name": "乙", "is_trailblazer": False, "path": "记忆", "warnings": []}
+        exp.seen.add(("乙", "记忆"))
+        exp.characters.append({"name": "丙", "is_trailblazer": False, "path": "欢愉", "warnings": []})
+        exp.seen.add(("丙", "欢愉"))
+        return True
+
+    monkeypatch.setattr(exp, "_walk_with_restarts", fake_walk)
+    exp._backfill()
+    assert [c["name"] for c in exp.characters] == ["甲", "乙", "丙"]
+    assert all(not c["warnings"] for c in exp.characters)
+    assert exp.failed == []

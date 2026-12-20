@@ -48,19 +48,23 @@ def _character_key(summary):
 
 
 class CharacterExport:
-    def __init__(self, reader=None, output=OUTPUT, partial=PARTIAL):
+    def __init__(self, reader=None, output=OUTPUT, partial=PARTIAL, backfill=False):
         self.reader = reader or CharacterReader()
         self.output = output
         self.partial = partial
+        self.backfill = backfill
         self.characters = []
         self.seen = set()
         self.attempts = Counter()
         self.failed = []
         self.interrupted_character = False
+        self._backfill_previous = {}
 
     def run(self):
         try:
             complete = self._walk_with_restarts()
+            if self.backfill and self.characters:
+                self._backfill()
             if not self.characters:
                 raise RuntimeError("没有读取到角色，当前仅支持简体中文客户端")
             complete = complete and not self.failed
@@ -244,7 +248,7 @@ class CharacterExport:
                                        lambda _: reader.finish_light_cone(reader.begin_light_cone()))
         warnings += problems
         relics, problems = _finish(relics, reader.finish_relics,
-                                   lambda first: reader.finish_relics(reader.begin_relics(), first["by_slot"]))
+                                   lambda first: reader.finish_relics(reader.begin_relics(skip_slots=first["by_slot"]), first["by_slot"]))
         warnings += problems
 
         character = {
@@ -263,12 +267,56 @@ class CharacterExport:
             "warnings": warnings,
         }
         self.seen.add(_character_key(summary))
-        self.characters.append(character)
+        key = _character_key(summary)
+        if key in self._backfill_previous:
+            index, previous = self._backfill_previous.pop(key)
+            if len(warnings) <= len(previous["warnings"]):
+                self.characters[index] = character
+                log.info(f"[补全] {name}（{summary['path']}/{element}）警告 {len(previous['warnings'])} -> {len(warnings)}")
+            else:
+                log.info(f"[补全] {name} 警告未减少（{len(previous['warnings'])} -> {len(warnings)}），保留上次结果")
+        else:
+            self.characters.append(character)
+            log.info(f"[{len(self.characters)}] {name}（{summary['path']}/{element}）"
+                     f"{summary['level']} 级 {eidolon} 魂")
         self._save(self.partial, False)
-        log.info(f"[{len(self.characters)}] {name}（{summary['path']}/{element}）"
-                 f"{summary['level']} 级 {eidolon} 魂")
         for warning in warnings:
             log.warning(f"{name}：{warning}")
+
+    def _backfill(self):
+        """遍历结束后，对有警告或读取失败的角色再补跑一轮。"""
+        targets = {}
+        for index, character in enumerate(self.characters):
+            if character.get("warnings"):
+                key = (None if character.get("is_trailblazer") else character["name"], character["path"])
+                targets[key] = (index, character)
+        failed_keys = {(None if item["name"] == TRAILBLAZER_NAME else item["name"], item["path"]) for item in self.failed}
+        if not targets and not failed_keys:
+            return
+        log.info(f"开始补全 {len(targets) + len(failed_keys)} 个未完整读取的角色")
+        self._backfill_previous = dict(targets)
+        previous_failed = list(self.failed)
+        self.failed = []
+        for key in (*targets, *failed_keys):
+            self.seen.discard(key)
+            self.attempts.pop(key, None)
+        self.interrupted_character = False
+        self._walk_with_restarts()
+        # 仍未在补跑中重新读到的旧警告角色，恢复 seen 标记
+        for key in self._backfill_previous:
+            self.seen.add(key)
+        self._backfill_previous.clear()
+        # 若此前失败的角色补跑仍未读到且不在 self.failed，按去重保留
+        recovered = {
+            (None if c.get("is_trailblazer") else c["name"], c["path"])
+            for c in self.characters
+        }
+        seen_failed = {(item["name"], item["path"]) for item in self.failed}
+        for item in previous_failed:
+            key = (None if item["name"] == TRAILBLAZER_NAME else item["name"], item["path"])
+            if key not in recovered and (item["name"], item["path"]) not in seen_failed:
+                self.failed.append(item)
+                seen_failed.add((item["name"], item["path"]))
 
     def _reread_totals(self, totals):
         """重新识别详情页的总值。只需要一次 OCR，比重读属性详情快得多。"""
@@ -307,6 +355,6 @@ class CharacterExport:
 
 
 def run():
-    if not CharacterExport().run():
+    if not CharacterExport(backfill=True).run():
         raise RuntimeError("角色面板导出未完成，请检查 characters.json 中的 complete、failed 和运行日志")
     return True

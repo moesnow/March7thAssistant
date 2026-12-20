@@ -192,6 +192,12 @@ def _numeric_crop(image):
     return padded, (left - 16, top - 16)
 
 
+def _cancel_futures(futures):
+    for future in futures:
+        if hasattr(future, "cancel"):
+            future.cancel()
+
+
 def _recognize(image, origin, *, recognition_only=False):
     try:
         options = {"recognition_only": True} if recognition_only else {}
@@ -567,13 +573,14 @@ class CharacterReader:
             self._act(lambda: self._click(*STAT_TAB), SKILL_LABELS)
         return skills, []
 
-    def begin_relics(self):
+    def begin_relics(self, skip_slots=()):
         frame = self.open_tab("relics")
         equipped = []
         for slot, (x, y) in RELIC_SLOTS.items():
             if self._score(frame, RELIC_EMPTY_SLOT, (x - 30, y - 30, 60, 60)) < RELIC_EMPTY_THRESHOLD:
                 equipped.append(slot)
-        if not equipped:
+        remaining = [slot for slot in equipped if slot not in skip_slots]
+        if not remaining:
             return []
         # 空槽位也能进入替换页；不点替换页里的任何按钮，遗器就不会变
         frame = self._act(lambda: self._click(*RELIC_SLOTS["头部"]), RIGHT_PANEL, operation="打开遗器详情", still=PANEL_STILL)
@@ -583,17 +590,35 @@ class CharacterReader:
                 if index:
                     frame = self._act(lambda: self._press("e"), RELIC_PIECE_BOX, retries=2,
                                       operation=f"切换遗器部位到{slot}", still=PANEL_STILL)
-                if slot in equipped:
+                if slot in remaining:
                     worn = self._wait_unequip_button(frame)
                     if worn is None:
                         raise PageError(f"未能确认{slot}已装备的遗器")
+                    if index == 0 and hasattr(worn, "crop"):
+                        worn = self._settle(RELIC_PIECE_BOX, timeout=0.5, still=PANEL_STILL) or worn
+                    worn = self._wait_relic_values(worn)
                     pieces.append((slot, self._submit(worn, RELIC_PIECE_BOX, blank=RELIC_BADGES),
                                    self._submit_cells(worn, RELIC_VALUES)))
-                if slot == equipped[-1]:
+                if slot == remaining[-1]:
                     break
         finally:
             self._act(lambda: self._press("esc"), RELIC_BACK_BOX, operation="退出遗器详情")
         return pieces
+
+    def _wait_relic_values(self, frame, timeout=0.5):
+        """淡入未完成时白字阈值会把整组副词条过滤成全黑，确认至少有一格可见再提交 OCR。"""
+        if not hasattr(frame, "crop"):
+            return frame
+        deadline = time.monotonic() + timeout
+        current = frame
+        while all(
+            not _white_text(_crop(current, (x, y - VALUE_HEIGHT // 2, width, VALUE_HEIGHT))).any()
+            for y, (x, width) in RELIC_VALUES.items()
+        ):
+            if time.monotonic() >= deadline:
+                return current
+            current = self.grab()
+        return current
 
     def _wait_unequip_button(self, frame):
         """切到空槽时游戏会自动选中一件未装备的遗器，有“卸下”才是身上那件。按钮比面板出现得晚。"""
@@ -610,6 +635,7 @@ class CharacterReader:
         problems = []
         for slot, block, cells in pending:
             if slot in pieces:
+                _cancel_futures((block, *(cells or {}).values()))
                 continue
             try:
                 piece = parser.parse_relic_piece(block.result(), self._cell_texts(cells))
