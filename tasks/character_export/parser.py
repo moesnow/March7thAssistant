@@ -63,6 +63,7 @@ _SUPERIMPOSITION = re.compile(r"叠影\s*(\d)\s*阶")
 _TRACE_LABEL = re.compile(r"^(\d+)/(\d+)$")
 _RELIC_LEVEL = re.compile(r"^\+(\d{1,2})$")
 _RELIC_SET = re.compile(r"^(.+?)[(（](\d)[)）]$")
+_UNACTIVATED_SUBSTAT = re.compile(r"[(（]\+\d+可激活[)）]")
 _ICON_NOISE_PREFIX = re.compile(r"^[伯锁弃]+")
 
 
@@ -363,6 +364,8 @@ def parse_relic_piece(lines, cells=None):
     values = sorted((line for line in rows if line.x >= 1700), key=lambda line: line.x)
     stats = []
     for line in labels:
+        if _UNACTIVATED_SUBSTAT.search(line.text):
+            continue
         label = match_label(line.text, ALL_STATS) or line.text
         cell = next((value for value in values if abs(value.y - line.y) <= ROW_TOLERANCE), None)
         text = _cell_text(cells, line.y)

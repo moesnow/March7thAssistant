@@ -117,11 +117,11 @@ RELIC_EMPTY_SLOT = "./assets/images/share/character_panel/relic_empty_slot.png"
 RELIC_EMPTY_THRESHOLD = 0.7
 RELIC_UNEQUIP = "./assets/images/zh_CN/character_panel/relic_unequip.png"
 RELIC_UNEQUIP_BOX = (1530, 950, 120, 80)
-RELIC_PIECE_BOX = (1470, 205, 400, 385)
-# 副词条右边的强化次数徽标紧贴数值，OCR 会读成 `23.3%3`，识别前涂掉
-RELIC_BADGES = (1854, 335, 16, 155)
-# 主词条在实色色带上，不受星星影响，只有副词条要单独识别
-RELIC_VALUES = {355: (1760, 94), 393: (1760, 94), 431: (1760, 94), 470: (1760, 94)}
+RELIC_PIECE_BOX = (1470, 205, 430, 385)
+# 副词条右边的强化次数徽标紧贴数值，OCR 会读成 `23.3%3`；仅在存在青绿色徽标的行擦除
+RELIC_BADGES = (1854, 335, 32, 155)
+# 主词条在实色色带上，不受星星影响，只有副词条要单独识别；加宽到 1890 以免 +0 遗器右对齐裁切
+RELIC_VALUES = {355: (1760, 130), 393: (1760, 130), 431: (1760, 130), 470: (1760, 130)}
 RELIC_BACK_BOX = (1660, 30, 240, 70)
 RELIC_SET_NAMES = "./assets/config/instance_drops.json"
 RELIC_SET_GROUPS = ("侵蚀隧洞", "饰品提取")
@@ -190,6 +190,20 @@ def _numeric_crop(image):
     bottom = min(image.height, max(g[3] for g in glyphs) + 2)
     padded = cv2.copyMakeBorder(pixels[top:bottom, left:right], 16, 16, 16, 16, cv2.BORDER_CONSTANT, value=0)
     return padded, (left - 16, top - 16)
+
+
+def _mask_relic_badges(crop, box):
+    """仅在存在青绿色强化徽标的行擦除徽标列，避免误擦 +0 遗器右移进该区域的数值或百分号。"""
+    pixels = np.asarray(crop.convert("RGB"))
+    bx, _, bw, _ = RELIC_BADGES
+    left = bx - box[0]
+    for y in RELIC_VALUES:
+        top = max(0, y - VALUE_HEIGHT // 2 - box[1])
+        bottom = min(pixels.shape[0], top + VALUE_HEIGHT)
+        region = pixels[top:bottom, left:left + bw]
+        if ((region[:, :, 1] > 170) & (region[:, :, 0] < 160)).sum() >= 30:
+            crop.paste((0, 0, 0), (left, top, left + bw, bottom))
+    return crop
 
 
 def _cancel_futures(futures):
@@ -264,9 +278,12 @@ class CharacterReader:
         crop = _crop(image, box)
         origin = box[:2]
         if blank is not None:
-            x, y, width, height = blank
-            left, top = x - box[0], y - box[1]
-            crop.paste((0, 0, 0), (left, top, left + width, top + height))
+            if blank == RELIC_BADGES and box == RELIC_PIECE_BOX:
+                crop = _mask_relic_badges(crop, box)
+            else:
+                x, y, width, height = blank
+                left, top = x - box[0], y - box[1]
+                crop.paste((0, 0, 0), (left, top, left + width, top + height))
         if white_text:
             crop, offset = _numeric_crop(crop)
             origin = (origin[0] + offset[0], origin[1] + offset[1])

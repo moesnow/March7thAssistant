@@ -1763,3 +1763,29 @@ def test_backfill_retries_warned_and_failed_characters(monkeypatch):
     assert [c["name"] for c in exp.characters] == ["甲", "乙", "丙"]
     assert all(not c["warnings"] for c in exp.characters)
     assert exp.failed == []
+
+
+def test_relic_piece_skips_unactivated_preview_substats():
+    lines = [
+        L("头部", 1512, 230), L("+0", 1514, 262),
+        L("生命值", 1575, 310), L("67", 1860, 311),
+        L("攻击力", 1566, 355), L("2.0%", 1850, 354),
+        L("暴击伤害（+3可激活）", 1580, 393),
+        L("效果命中（+6可激活）.", 1580, 431),
+        L("生命值（+9可激活）", 1580, 470),
+        L("套装效果", 1539, 531), L("净庭教宗的圣骑士（1）", 1613, 567),
+    ]
+    piece = parser.parse_relic_piece(lines, {355: "2.0%", 393: "", 431: "", 470: ""})
+    assert piece["main_stat"] == {"stat": "hp", "value": 67, "percent": False}
+    assert piece["sub_stats"] == [{"stat": "atk", "value": 2.0, "percent": True}]
+
+
+def test_mask_relic_badges_preserves_unupgraded_white_text():
+    image = Image.new("RGB", (430, 385), (20, 30, 50))
+    pixels = np.asarray(image).copy()
+    # 第一行（y=355）放青绿色徽标，第二行（y=393）放 +0 遗器右移的白色数字像素
+    pixels[138:162, 386:406] = (90, 215, 175)
+    pixels[178:198, 388:402] = (240, 240, 240)
+    masked = np.asarray(reader_module._mask_relic_badges(Image.fromarray(pixels), reader_module.RELIC_PIECE_BOX))
+    assert masked[138:162, 384:416].sum() == 0
+    assert (masked[178:198, 388:402] == 240).all()
