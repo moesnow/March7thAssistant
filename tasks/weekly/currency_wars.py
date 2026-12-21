@@ -85,6 +85,8 @@ BOX_SETTLE_SECONDS = 4
 LANDING_SETTLE_SECONDS = 3
 # 奇遇「菇菇兔」在第三位面首领节点前的奖励节点触发一次：每 4 秒强制刷新商店、共 7 次，约 28 秒刷完。
 SHOP_FORCED_REFRESH_SECONDS = 36
+# 结算页不响应 ESC，连续滞留超时后直接报错退出，避免耗尽任务总时限。
+RESULT_STALL_SECONDS = 180
 RANK_CLICK_BATCH = 80
 LOWEST_RANK_CLICK_BATCH = 6
 RANK_CLICK_HOLD = 0.03
@@ -6860,6 +6862,8 @@ class CurrencyWars:
         preparation_fallbacks = 0
         page_failures = 0
         failed_context = None
+        result_stall_context = None
+        result_stall_since = None
         tried_conflict = None
         resumed_from_world = False
         while True:
@@ -6936,6 +6940,8 @@ class CurrencyWars:
                 else:
                     frame = self._play_step(frame)
                 page_failures = 0
+                result_stall_context = None
+                result_stall_since = None
             except CurrencyWarsPageBlocked as error:
                 frame = self._escape_blocked_page(error, self._escaped_pages)
                 same_stage = prepare_failures = preparation_fallbacks = 0
@@ -6950,6 +6956,22 @@ class CurrencyWars:
                     prepare_failures += 1
                 try:
                     frame = self._recover_play_step(before, error)
+                    if (before.page in (Page.NODE_RESULT, Page.MATCH_RESULT)
+                            and self._same_recovery_layer(before.action_context, frame.action_context)):
+                        page, node, title = frame.action_context
+                        _, previous_node, previous_title = before.action_context
+                        context = page, node or previous_node or stage, title or previous_title
+                        now = time.monotonic()
+                        if result_stall_context is None or not self._same_recovery_layer(result_stall_context, context):
+                            result_stall_context = context
+                            result_stall_since = now
+                        elif now - result_stall_since >= RESULT_STALL_SECONDS:
+                            raise CurrencyWarsUnavailable(
+                                f"{frame.page.value}持续 {RESULT_STALL_SECONDS} 秒未确认转场，保留当前现场并退出：{error}"
+                            ) from error
+                    else:
+                        result_stall_context = None
+                        result_stall_since = None
                     if (before.page != Page.BOARD and before.page in ESC_RECOVERY_PAGES
                             and self._same_recovery_layer(before.action_context, frame.action_context)):
                         page, node, title = frame.action_context
