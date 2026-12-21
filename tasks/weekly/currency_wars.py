@@ -6596,9 +6596,11 @@ class CurrencyWars:
         return current
 
     def _recover_play_step(self, before, error):
+        self._transit_recovered = False
         if isinstance(error, CurrencyWarsReceiptTimeout):
             advanced = self._recover_transit(before, error)
             if advanced is not None:
+                self._transit_recovered = True
                 return advanced
         log.warning(f"{self.last_result_stage or ''} {before.page.value}操作暂未完成，重新读取现场：{error}")
         # 已确认的姓名缓存保留，下次读盘仍逐格比对肖像，换过的卡会重新读取。
@@ -6864,6 +6866,7 @@ class CurrencyWars:
         failed_context = None
         result_stall_context = None
         result_stall_since = None
+        result_stall_paused = 0.0
         tried_conflict = None
         resumed_from_world = False
         while True:
@@ -6942,6 +6945,7 @@ class CurrencyWars:
                 page_failures = 0
                 result_stall_context = None
                 result_stall_since = None
+                result_stall_paused = 0.0
             except CurrencyWarsPageBlocked as error:
                 frame = self._escape_blocked_page(error, self._escaped_pages)
                 same_stage = prepare_failures = preparation_fallbacks = 0
@@ -6956,22 +6960,26 @@ class CurrencyWars:
                     prepare_failures += 1
                 try:
                     frame = self._recover_play_step(before, error)
-                    if (before.page in (Page.NODE_RESULT, Page.MATCH_RESULT)
+                    if (not getattr(self, "_transit_recovered", False)
+                            and before.page in (Page.NODE_RESULT, Page.MATCH_RESULT)
                             and self._same_recovery_layer(before.action_context, frame.action_context)):
                         page, node, title = frame.action_context
                         _, previous_node, previous_title = before.action_context
                         context = page, node or previous_node or stage, title or previous_title
                         now = time.monotonic()
+                        paused = pause_ctl.paused_seconds
                         if result_stall_context is None or not self._same_recovery_layer(result_stall_context, context):
                             result_stall_context = context
                             result_stall_since = now
-                        elif now - result_stall_since >= RESULT_STALL_SECONDS:
+                            result_stall_paused = paused
+                        elif (now - result_stall_since) - (paused - result_stall_paused) >= RESULT_STALL_SECONDS:
                             raise CurrencyWarsUnavailable(
                                 f"{frame.page.value}持续 {RESULT_STALL_SECONDS} 秒未确认转场，保留当前现场并退出：{error}"
                             ) from error
                     else:
                         result_stall_context = None
                         result_stall_since = None
+                        result_stall_paused = 0.0
                     if (before.page != Page.BOARD and before.page in ESC_RECOVERY_PAGES
                             and self._same_recovery_layer(before.action_context, frame.action_context)):
                         page, node, title = frame.action_context
