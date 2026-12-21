@@ -14594,3 +14594,23 @@ msgstr "排隊超過該時間將停止本輪；調至「無限制」時不主動
 
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr "排隊超過了「最大排隊等待時間」。可以錯開高峰再執行，或在本頁「雲·星穹鐵道」裡調大這個時間或設為「無限制」。"
+
+#: app/card/fontsettingcard.py:39
+msgid "未安装"
+msgstr "未安裝"
+
+#: app/content/settings/appearance.py:42
+msgid "界面字体"
+msgstr "介面字型"
+
+#: app/content/settings/appearance.py:43
+msgid "选择界面显示使用的字体，重启后生效"
+msgstr "選擇介面顯示使用的字型，重新啟動後生效"
+
+#: app/content/settings/appearance.py:47
+msgid "代码字体"
+msgstr "程式碼字型"
+
+#: app/content/settings/appearance.py:48
+msgid "用于日志、帮助代码块和运行提示，重启后生效"
+msgstr "用於日誌、幫助程式碼區塊和執行提示，重新啟動後生效"

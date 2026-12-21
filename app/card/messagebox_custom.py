@@ -8,6 +8,7 @@ from qfluentwidgets import (MessageBox, LineEdit, ComboBox, EditableComboBox, Da
 from app.components.ascii_spin_box import AsciiSpinBox
 from app.common.accent import accent_html
 from app.common.design_tokens import DARK, LIGHT
+from app.common.fonts import mono_font_css, ui_font_css
 from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot
 from app.common.notice import NoticeEvent
@@ -294,14 +295,16 @@ class MessageBoxHtml(MessageBox):
 
 def _ui_font_css():
     if sys.platform == "darwin":
-        return "'PingFang SC', '.AppleSystemUIFont'"
-    return "'Segoe UI', 'Microsoft YaHei', 'PingFang SC'"
+        default = "'PingFang SC', '.AppleSystemUIFont'"
+    else:
+        default = "'Segoe UI', 'Microsoft YaHei', 'PingFang SC'"
+    return ui_font_css(default)
 
 
 def _mono_font_css(default="'Cascadia Mono', 'Consolas', 'Courier New', monospace"):
     if sys.platform == "darwin":
-        return "'Menlo', 'PingFang SC'"
-    return default
+        default = "'Menlo', 'PingFang SC'"
+    return mono_font_css(default, generic="monospace")
 
 
 def style_card_button(card):

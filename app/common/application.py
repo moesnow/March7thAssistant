@@ -103,6 +103,28 @@ def install_macos_dock_activate_filter(app, window_getter):
     return event_filter
 
 
+def configure_application_fonts(app):
+    """Apply the configured UI font to this process only.
+
+    In auto mode Windows and Linux keep their existing platform defaults, while
+    macOS retains its existing PingFang SC selection. Choosing a custom family
+    applies it on every platform with the fallback chain coming from fonts.py.
+    """
+    from qfluentwidgets import setFontFamilies
+    from app.common.fonts import AUTO_FONT, configured_font_family, ui_font_families
+
+    custom = configured_font_family("ui_font") != AUTO_FONT
+    if not custom and sys.platform != "darwin":
+        return
+
+    families = list(ui_font_families())
+    setFontFamilies(families, save=False)
+    if custom:
+        font = app.font()
+        font.setFamilies(families)
+        app.setFont(font)
+
+
 def create_application(argv):
     app = QApplication(argv)
     # 对话框关闭后保留托盘任务，退出由主窗口显式调用 quit。

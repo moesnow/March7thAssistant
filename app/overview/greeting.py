@@ -11,6 +11,7 @@ from qfluentwidgets import BodyLabel, DropDownPushButton, FluentIcon as FIF, Pri
     isDarkTheme, setCustomStyleSheet
 
 from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT
+from app.common.fonts import ui_font_css
 from app.common.mascot import Mascot, load_mascot, mascot_path
 from app.common.notice import NoticeEvent
 from app.common.run_result import LEVEL_BADGES, RUN_BADGES
@@ -425,9 +426,10 @@ class LogoHint(QLabel):
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if sys.platform == "darwin":
-            hint_fonts = '"PingFang SC", ".AppleSystemUIFont"'
+            default_fonts = '"PingFang SC", ".AppleSystemUIFont"'
         else:
-            hint_fonts = '"Sans Serif Collection", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif'
+            default_fonts = '"Sans Serif Collection", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif'
+        hint_fonts = ui_font_css(default_fonts)
         self.setStyleSheet(f'color: #ff91c1; font-family: {hint_fonts}; font-size: 18px; font-weight: 600;')
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._progress = 0.0

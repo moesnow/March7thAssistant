@@ -51,6 +51,7 @@ else:
         使用 NONANTIALIASED_QUALITY 关闭 ClearType 抗锯齿，
         避免颜色键透明窗口上出现文字边缘杂色。
         """
+        from app.common.fonts import code_font_face
         font_height = int(round(-14 * scale))  # 负值 = 字符高度
         return _gdi32.CreateFontW(
             font_height, 0, 0, 0,
@@ -61,7 +62,7 @@ else:
             win32con.CLIP_DEFAULT_PRECIS,
             win32con.NONANTIALIASED_QUALITY,
             win32con.DEFAULT_PITCH | win32con.FF_DONTCARE,
-            "Microsoft YaHei",
+            code_font_face("Microsoft YaHei"),
         )
 
     # 透明颜色键 — 品红色像素变为全透明

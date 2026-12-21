@@ -15505,3 +15505,23 @@ msgstr "Stops the run if queuing exceeds this time; set to \"Unlimited\" to keep
 
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr "The queue took longer than \"Max Queue Wait Time\". Run again outside peak hours, or raise this time or set it to \"Unlimited\" under \"Cloud StarRail\" on this page."
+
+#: app/card/fontsettingcard.py:39
+msgid "未安装"
+msgstr "Not installed"
+
+#: app/content/settings/appearance.py:42
+msgid "界面字体"
+msgstr "Interface font"
+
+#: app/content/settings/appearance.py:43
+msgid "选择界面显示使用的字体，重启后生效"
+msgstr "Choose the font used by the interface. Restart to apply."
+
+#: app/content/settings/appearance.py:47
+msgid "代码字体"
+msgstr "Code font"
+
+#: app/content/settings/appearance.py:48
+msgid "用于日志、帮助代码块和运行提示，重启后生效"
+msgstr "Used for logs, help code blocks, and run hints. Restart to apply."

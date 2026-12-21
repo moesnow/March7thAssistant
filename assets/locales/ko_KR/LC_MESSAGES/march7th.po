@@ -14773,3 +14773,23 @@ msgstr "대기 시간이 이 값을 넘으면 이번 실행을 중단합니다. 
 
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr "대기 시간이 '최대 대기열 대기 시간'을 넘었습니다. 붐비는 시간을 피해 다시 실행하거나 이 페이지의 '클라우드·붕괴: 스타레일'에서 이 시간을 늘리거나 '무제한'으로 설정하세요."
+
+#: app/card/fontsettingcard.py:39
+msgid "未安装"
+msgstr "미설치"
+
+#: app/content/settings/appearance.py:42
+msgid "界面字体"
+msgstr "인터페이스 글꼴"
+
+#: app/content/settings/appearance.py:43
+msgid "选择界面显示使用的字体，重启后生效"
+msgstr "인터페이스에 표시할 글꼴을 선택합니다. 재시작 후 적용됩니다."
+
+#: app/content/settings/appearance.py:47
+msgid "代码字体"
+msgstr "코드 글꼴"
+
+#: app/content/settings/appearance.py:48
+msgid "用于日志、帮助代码块和运行提示，重启后生效"
+msgstr "로그, 도움말 코드 블록, 실행 힌트에 사용합니다. 재시작 후 적용됩니다."

@@ -14748,3 +14748,23 @@ msgstr "待機がこの時間を超えると今回の実行を停止します。
 
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr "待機が「最大待機時間」を超えました。混雑する時間帯を避けて再実行するか、このページの「クラウド・崩壊：スターレイル」でこの時間を長くするか「無制限」に設定してください。"
+
+#: app/card/fontsettingcard.py:39
+msgid "未安装"
+msgstr "未インストール"
+
+#: app/content/settings/appearance.py:42
+msgid "界面字体"
+msgstr "インターフェースフォント"
+
+#: app/content/settings/appearance.py:43
+msgid "选择界面显示使用的字体，重启后生效"
+msgstr "インターフェースに表示するフォントを選択します。再起動後に適用されます。"
+
+#: app/content/settings/appearance.py:47
+msgid "代码字体"
+msgstr "コードフォント"
+
+#: app/content/settings/appearance.py:48
+msgid "用于日志、帮助代码块和运行提示，重启后生效"
+msgstr "ログ、ヘルプのコードブロック、実行ヒントに使用します。再起動後に適用されます。"

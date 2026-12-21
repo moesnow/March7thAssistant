@@ -31,6 +31,8 @@ DESCRIPTIONS = {
     'qqGroupCard': '加入用户交流群',
     'aboutCard': '检查更新',
     'ui_language': '切换后即时生效',
+    'ui_font': '选择界面显示使用的字体，重启后生效',
+    'code_font': '用于日志、帮助代码块和运行提示，重启后生效',
     'activity_dailycheckin_enable': '自动领取「星轨专票」或「星琼」，包含巡星之礼、巡光之礼和庆典祝礼活动',
     'activity_enable': '是否启用活动功能',
     'activity_gardenofplenty_enable': '存在双倍次数时体力优先「拟造花萼」',
