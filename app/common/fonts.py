@@ -1,109 +1,69 @@
-"""Configurable interface and code/log fonts with cross-platform fallbacks."""
+"""Font preferences applied once, before building the desktop interface."""
 import sys
+
+from PySide6.QtGui import QFontDatabase
 
 
 AUTO_FONT = "auto"
-
-_UI_FONT_FALLBACKS = (
-    "Segoe UI",
-    "Microsoft YaHei UI",
-    "Microsoft YaHei",
-    "PingFang SC",
-    "Noto Sans CJK SC",
-)
-_MONO_FONT_FALLBACKS = (
-    "Cascadia Mono",
-    "Consolas",
-    "Menlo",
-    "DejaVu Sans Mono",
-    "Microsoft YaHei UI",
-    "Microsoft YaHei",
-    "PingFang SC",
-)
+_FONT_KEYS = ("ui_font", "code_font")
+_active_families = {}
 
 
 def normalize_font_family(value):
-    """Treat blank values and ``auto`` as the platform default."""
-    text = str(value or "").strip()
-    if not text or text.casefold() == AUTO_FONT:
-        return AUTO_FONT
-    return text
+    family = value.strip() if isinstance(value, str) else ""
+    return family if family and family.casefold() != AUTO_FONT else AUTO_FONT
 
 
-def configured_font_family(configname):
-    """Read the selected family without saving anything back to the config."""
-    try:
-        from module.config import cfg
-        return normalize_font_family(cfg.get_value(configname, AUTO_FONT))
-    except Exception:
-        return AUTO_FONT
+def installed_font_families():
+    """Return canonical family names keyed case-insensitively, sorted for the picker."""
+    return {
+        family.casefold(): family
+        for family in sorted(QFontDatabase.families(), key=lambda name: (name.casefold(), name))
+        if normalize_font_family(family) != AUTO_FONT and family.isprintable()
+    }
 
 
-def _with_fallbacks(selected, fallbacks):
-    return (selected,) + tuple(family for family in fallbacks if family != selected)
+def load_font_preferences(config):
+    """Keep the startup selection; a later settings save only affects the next launch."""
+    global _active_families
+    selected = {key: normalize_font_family(config.get_value(key)).casefold() for key in _FONT_KEYS}
+    installed = installed_font_families() if any(v != AUTO_FONT for v in selected.values()) else {}
+    _active_families = {key: installed[family] for key, family in selected.items() if family in installed}
 
 
-def default_ui_font_families():
-    if sys.platform == "darwin":
-        return ("PingFang SC",)
-    return ("Segoe UI", "Microsoft YaHei", "PingFang SC")
+def _prepend(family, defaults):
+    return (family, *(name for name in defaults if name.casefold() != family.casefold()))
 
 
 def ui_font_families():
-    selected = configured_font_family("ui_font")
-    if selected == AUTO_FONT:
-        return default_ui_font_families()
-    return _with_fallbacks(selected, _UI_FONT_FALLBACKS)
-
-
-def mono_font_families(default=None):
-    selected = configured_font_family("code_font")
-    if selected == AUTO_FONT:
-        if default is not None:
-            return tuple(default)
-        if sys.platform == "darwin":
-            return ("Menlo", "PingFang SC")
-        return ("Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono",
-                "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC")
-    return _with_fallbacks(selected, _MONO_FONT_FALLBACKS)
-
-
-def _css_families(families):
-    return ", ".join(
-        "'" + str(family).replace("\\", "\\\\").replace("'", "\\'") + "'"
-        for family in families
-    )
-
-
-def default_ui_font_css():
+    selected = _active_families.get("ui_font")
+    if selected is None:
+        return ()
     if sys.platform == "darwin":
-        return "'PingFang SC', '.AppleSystemUIFont'"
-    return "'Segoe UI', 'Microsoft YaHei', 'PingFang SC'"
+        defaults = ("PingFang SC", ".AppleSystemUIFont")
+    elif sys.platform == "win32":
+        defaults = ("Segoe UI", "Microsoft YaHei", "Malgun Gothic")
+    else:
+        defaults = ("Noto Sans", "Noto Sans CJK SC", "Noto Sans CJK KR")
+    return _prepend(selected, defaults)
+
+
+def mono_font_families(defaults):
+    selected = _active_families.get("code_font")
+    return _prepend(selected, defaults) if selected else tuple(defaults)
+
+
+def _css_family(family):
+    # Escape the quote for Qt's CSS parser and angle brackets for CSS in rich text.
+    text = family.replace("\\", "\\\\").replace("'", "\\'").replace("<", r"\3c ").replace(">", r"\3e ")
+    return f"'{text}'"
 
 
 def ui_font_css(default=None):
-    """Return the selected UI font chain, or the caller's original default."""
-    if configured_font_family("ui_font") == AUTO_FONT:
-        return default if default is not None else default_ui_font_css()
-    return _css_families(ui_font_families())
+    families = ui_font_families()
+    return ", ".join(map(_css_family, families)) if families else default
 
 
-def mono_font_css(default=None, generic=None):
-    """Return the selected code font chain, with an optional CSS generic."""
-    if configured_font_family("code_font") == AUTO_FONT:
-        if default is not None:
-            return default
-        css = _css_families(mono_font_families())
-    else:
-        css = _css_families(mono_font_families())
-    return f"{css}, {generic}" if generic else css
-
-
-def ui_font_face(default):
-    selected = configured_font_family("ui_font")
-    return default if selected == AUTO_FONT else selected
-
-
-def code_font_face(default):
-    selected = configured_font_family("code_font")
-    return default if selected == AUTO_FONT else selected
+def mono_font_css(default):
+    selected = _active_families.get("code_font")
+    return f"{_css_family(selected)}, {default}" if selected else default

@@ -1,10 +1,10 @@
 from typing import Union
 
 from PySide6.QtCore import Qt, QSignalBlocker
-from PySide6.QtGui import QFontDatabase, QIcon
+from PySide6.QtGui import QIcon
 from qfluentwidgets import ComboBox, FluentIconBase, SettingCard
 
-from app.common.fonts import AUTO_FONT, normalize_font_family
+from app.common.fonts import AUTO_FONT, installed_font_families, normalize_font_family
 from module.config import cfg
 from module.localization import tr
 
@@ -21,9 +21,9 @@ class FontSettingCard(SettingCard):
         self.comboBox.setMinimumWidth(220)
         self.comboBox.setMaxVisibleItems(16)
         self.comboBox.addItem(tr("跟随系统"), userData=AUTO_FONT)
-        for family in sorted(set(QFontDatabase.families()), key=str.casefold):
-            if family:
-                self.comboBox.addItem(family, userData=family)
+        self._installed = installed_font_families()
+        for family in self._installed.values():
+            self.comboBox.addItem(family, userData=family)
         self.hBoxLayout.addWidget(self.comboBox, 0, Qt.AlignmentFlag.AlignRight)
         self.hBoxLayout.addSpacing(16)
         self.setConfigValue(cfg.get_value(configname, AUTO_FONT))
@@ -32,6 +32,7 @@ class FontSettingCard(SettingCard):
     def setConfigValue(self, value):
         """Show the saved value even if that font is no longer installed."""
         value = normalize_font_family(value)
+        value = self._installed.get(value.casefold(), value)
         with QSignalBlocker(self.comboBox):
             if self._extra_value is not None:
                 index = self.comboBox.findData(self._extra_value)

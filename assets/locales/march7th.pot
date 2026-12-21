@@ -14358,7 +14358,7 @@ msgstr ""
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr ""
 
-#: app/card/fontsettingcard.py:39
+#: app/card/fontsettingcard.py:44
 msgid "未安装"
 msgstr ""
 

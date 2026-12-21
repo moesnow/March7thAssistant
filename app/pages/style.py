@@ -18,9 +18,6 @@ def mono_families():
     return mono_font_families(default)
 
 
-MONO = mono_families()
-
-
 def font(size, weight=QFont.Weight.Normal):
     return getFont(size, weight)
 

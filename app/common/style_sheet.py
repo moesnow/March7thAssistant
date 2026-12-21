@@ -4,7 +4,7 @@ import sys
 from enum import Enum
 from qfluentwidgets import StyleSheetBase, Theme, isDarkTheme, qconfig
 
-from app.common.fonts import AUTO_FONT, configured_font_family, ui_font_css
+from app.common.fonts import ui_font_css
 
 
 _BASE_UI_FONT_FAMILIES_RE = re.compile(
@@ -43,13 +43,13 @@ class StyleSheet(StyleSheetBase, Enum):
     def content(self, theme=Theme.AUTO):
         """重写 content 方法以支持跨平台字体替换"""
         qss_content = super().content(theme)
-        is_korean = _is_korean_language()
 
         # 用户明确选中的字体覆盖各平台的默认 UI 字体。
-        if configured_font_family("ui_font") != AUTO_FONT:
-            return _BASE_UI_FONT_FAMILIES_RE.sub(lambda _match: ui_font_css(), qss_content)
+        if families := ui_font_css():
+            return _BASE_UI_FONT_FAMILIES_RE.sub(lambda _match: families, qss_content)
 
         # 根据操作系统替换字体
+        is_korean = _is_korean_language()
         if sys.platform == 'darwin':
             if is_korean:
                 # macOS 한국어: Apple SD Gothic Neo 사용

@@ -304,7 +304,7 @@ def _ui_font_css():
 def _mono_font_css(default="'Cascadia Mono', 'Consolas', 'Courier New', monospace"):
     if sys.platform == "darwin":
         default = "'Menlo', 'PingFang SC'"
-    return mono_font_css(default, generic="monospace")
+    return mono_font_css(default)
 
 
 def style_card_button(card):
@@ -386,7 +386,7 @@ def style_update_notes_html(body_html: str, *, dark: bool | None = None,
             f'<table width="100%" cellspacing="0" cellpadding="0" '
             f'style="margin: 6px 0; border: 1px solid {border}; background-color: {pre_bg};">'
             f'<tr><td style="padding: 8px 10px;">'
-            f"<pre style=\"margin: 0; font-family: {_mono_font_css()}; "
+            f"<pre style=\"margin: 0; font-family: {html.escape(_mono_font_css(), quote=True)}; "
             f'font-size: 12px; color: {code_fg};">{code}</pre>'
             f'</td></tr></table>'
         )

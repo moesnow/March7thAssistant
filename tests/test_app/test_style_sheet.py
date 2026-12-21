@@ -1,5 +1,5 @@
-import sys
 import re
+import sys
 import pytest
 
 @pytest.fixture(scope="session")
@@ -16,11 +16,18 @@ def qapp():
 
 @pytest.fixture
 def set_fonts(monkeypatch):
+    from app.common import fonts
     from module.config import cfg
+
+    monkeypatch.setattr(fonts, "_active_families", {})
+    monkeypatch.setattr(fonts, "installed_font_families", lambda: {
+        "harmonyos sans sc": "HarmonyOS Sans SC", "google sans mono": "Google Sans Mono",
+    })
 
     def apply(ui="auto", code="auto"):
         monkeypatch.setitem(cfg.config, "ui_font", ui)
         monkeypatch.setitem(cfg.config, "code_font", code)
+        fonts.load_font_preferences(cfg)
 
     apply()
     return apply
@@ -195,17 +202,24 @@ class TestMacOSFonts:
             assert link_qss.count("'HarmonyOS Sans SC'") == link_qss.count("font:")
             assert workflow_qss.count("'HarmonyOS Sans SC'") == workflow_qss.count("font:")
 
-    def test_auto_ui_font_keeps_windows_qss_default(self, qapp, monkeypatch, set_fonts):
+    @pytest.mark.parametrize("ui", ["auto", "Uninstalled UI"])
+    def test_auto_or_missing_fonts_preserve_defaults(self, qapp, monkeypatch, set_fonts, ui):
         from qfluentwidgets import Theme
+        from app.common import style_sheet
+        from app.help import style as help_style
         from app.common.style_sheet import StyleSheet
 
+        set_fonts(ui=ui, code="Uninstalled Code")
         monkeypatch.setattr(sys, "platform", "win32")
-        workflow_qss = StyleSheet.WORKFLOW_INTERFACE.content(Theme.LIGHT)
-        assert "font: 33px 'Microsoft YaHei';" in workflow_qss
+        monkeypatch.setattr(style_sheet, "_is_korean_language", lambda: False)
+        assert "font: 33px 'Microsoft YaHei';" in StyleSheet.WORKFLOW_INTERFACE.content(Theme.LIGHT)
+        monkeypatch.setattr(style_sheet, "_is_korean_language", lambda: True)
+        assert "font: 33px 'Malgun Gothic';" in StyleSheet.WORKFLOW_INTERFACE.content(Theme.LIGHT)
+        assert help_style.mono(13).families()[0] == "Cascadia Mono"
 
     def test_custom_ui_font_applies_to_qfluent_and_application(self, qapp, monkeypatch, set_fonts):
         from PySide6.QtWidgets import QLabel
-        from qfluentwidgets import Theme, getFont, qconfig, setFontFamilies
+        from qfluentwidgets import getFont, qconfig, setFontFamilies
         from app.common.application import configure_application_fonts
         from app.common.fonts import ui_font_families
 
@@ -230,20 +244,39 @@ class TestMacOSFonts:
             qapp.setFont(old_font)
             setFontFamilies(old_families, save=False)
 
-    def test_configured_fonts_resolve_to_installed_families(self, qapp, set_fonts):
-        from PySide6.QtGui import QFont, QFontDatabase, QFontInfo
-        from app.common.fonts import mono_font_families, ui_font_families
+    def test_configured_fonts_resolve_in_native_widgets_and_rich_text(self, qapp, monkeypatch):
+        from PySide6.QtGui import QFont, QFontInfo, QTextDocument
+        from PySide6.QtWidgets import QLabel
+        from app.card.messagebox_custom import style_update_notes_html
+        from app.common import fonts
+        from module.config import cfg
 
-        installed = set(QFontDatabase.families())
-        if not {"HarmonyOS Sans SC", "Google Sans Mono"} <= installed:
-            pytest.skip("本机未安装 HarmonyOS Sans SC / Google Sans Mono")
-        set_fonts(ui="HarmonyOS Sans SC", code="Google Sans Mono")
-        ui_font = QFont()
-        ui_font.setFamilies(list(ui_font_families()))
-        mono_font = QFont()
-        mono_font.setFamilies(list(mono_font_families()))
-        assert QFontInfo(ui_font).family() == "HarmonyOS Sans SC"
-        assert QFontInfo(mono_font).family() == "Google Sans Mono"
+        installed = tuple(fonts.installed_font_families().values())
+
+        def resolvable_family(*preferred):
+            for family in (*preferred, *installed):
+                if family in installed and QFontInfo(QFont(family)).family() == family:
+                    return family
+            pytest.skip("No installed font family resolved by its canonical name")
+
+        ui = resolvable_family("HarmonyOS Sans SC", "PingFang SC", "Segoe UI", "DejaVu Sans")
+        code = resolvable_family("Google Sans Mono", "Menlo", "Consolas", "DejaVu Sans Mono")
+        monkeypatch.setattr(fonts, "_active_families", {})
+        monkeypatch.setitem(cfg.config, "ui_font", ui)
+        monkeypatch.setitem(cfg.config, "code_font", code)
+        fonts.load_font_preferences(cfg)
+
+        label = QLabel("Font test")
+        label.setStyleSheet(f"QLabel {{ font: 18px {fonts.ui_font_css()}; }}")
+        label.ensurePolished()
+        assert QFontInfo(label.font()).family() == ui
+        assert label.font().pixelSize() == 18
+
+        document = QTextDocument()
+        document.setHtml(style_update_notes_html("<p><code>inline</code></p><pre><code>block</code></pre>"))
+        for text in ("inline", "block"):
+            format_ = document.find(text).charFormat()
+            assert QFontInfo(format_.font()).family() == code
 
     @pytest.mark.skipif(sys.platform != "darwin", reason="仅在 macOS 验证系统字体表")
     def test_macos_target_families_exist_in_font_database(self, qapp):

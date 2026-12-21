@@ -21,7 +21,6 @@ def _mono_families():
     return list(mono_font_families(default))
 
 
-MONO_FAMILIES = _mono_families()
 CALLOUT_TONES = {"info": "info", "tip": "success", "warning": "warning", "danger": "error", "declaration": "neutral"}
 
 # 代码块在浅色和深色主题下都用深色底，和效果图一致。
