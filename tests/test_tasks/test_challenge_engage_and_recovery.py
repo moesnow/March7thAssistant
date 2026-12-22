@@ -129,3 +129,89 @@ def test_moc_check_fight_nudges_stalled_second_room_then_finishes(monkeypatch):
     assert moc.check_fight(60, first_room=False) is True
     assert sum(1 for call in auto.press_key.call_args_list if call.args == ("w", 2.8)) == 1
     moc.return_to_stage_list.assert_called_once()
+
+
+def test_engage_respects_pinned_cloud_backend_when_next_run_config_changes_to_local(monkeypatch):
+    auto = Mock()
+    auto.input_handler = SimpleNamespace(is_background=False)
+    auto.click_element.return_value = False
+    auto.find_element.side_effect = lambda target, *args, **kwargs: (
+        True if isinstance(target, str) and target.endswith("battle_pause.png") else None
+    )
+    monkeypatch.setattr(base_mod, "auto", auto)
+    monkeypatch.setattr(base_mod, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0))
+
+    import module.config.platform as platform_mod
+    import module.connection_values as conn_mod
+    import tasks.game as game_mod
+    switch_mock = Mock()
+    monkeypatch.setattr(game_mod, "switch_to_game", switch_mock)
+    # 模拟下一轮共享配置已被修改为 local，但本轮已锁定为 cloud
+    monkeypatch.setattr(conn_mod, "configured_backend", lambda _cfg: "local")
+    monkeypatch.setattr(platform_mod, "get_control_backend", lambda _cfg=None: "cloud")
+
+    challenge = _DummyChallenge("测试深渊", 12, "e", False)
+    challenge.use_technique_and_attack_monster([["DanHeng", -1]])
+    switch_mock.assert_not_called()
+
+
+def test_settlement_and_fake_prepare_template_never_sends_followup_clicks(monkeypatch):
+    auto = Mock()
+
+    def find_el(target, *args, **kwargs):
+        if isinstance(target, str) and (
+            target.endswith("prepare_fight.png")
+            or target.endswith("back.png")
+            or target == "返回忘却之庭"
+        ):
+            return True
+        return None
+
+    auto.find_element.side_effect = find_el
+    monkeypatch.setattr(moc_mod, "auto", auto)
+    monkeypatch.setattr(base_mod, "auto", auto)
+    monkeypatch.setattr(moc_mod, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0))
+    monkeypatch.setattr(base_mod, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0))
+
+    moc = moc_mod.MemoryOfChaos([["DanHeng", -1]], [["March7th", -1]], [1, 1], "e", False)
+    moc.return_to_stage_list = Mock()
+
+    # 1) 常规第二间：结算返回与准备模板同时命中时，先走结算返回，不发任何移动或鼠标点击
+    assert moc.check_fight(60, first_room=False) is True
+    auto.press_key.assert_not_called()
+    auto.press_mouse.assert_not_called()
+    moc.return_to_stage_list.assert_called_once()
+
+    # 2) 星启最终节点：结算返回与准备模板同时命中时同样不发任何补刀输入
+    auto.reset_mock()
+    assert moc.check_fight(60, final=True) is True
+    auto.press_key.assert_not_called()
+    auto.press_mouse.assert_not_called()
+
+    # 3) 共用开怪补刀循环遇到结算界面时也立刻退出，不发送 ("w", 2.8) 补刀
+    auto.reset_mock()
+    auto.input_handler = SimpleNamespace(is_background=True)
+    auto.click_element.return_value = False
+    moc.use_technique_and_attack_monster([["DanHeng", -1]])
+    assert not any(call.args == ("w", 2.8) for call in auto.press_key.call_args_list)
+
+
+def test_recover_current_screen_captures_bottom_crop_for_challenge_exit(monkeypatch):
+    auto = Mock()
+    auto.find_element.return_value = None
+    monkeypatch.setattr(screen_mod, "auto", auto)
+    monkeypatch.setattr(screen_mod, "time", SimpleNamespace(sleep=Mock()))
+
+    scr = object.__new__(screen_mod.Screen)
+    scr.logger = Mock()
+    scr._warn_overlay_monitor_text_if_needed = Mock()
+    scr.dismiss_story_recap = Mock(return_value=False)
+
+    scr.recover_current_screen()
+    exit_calls = [
+        c for c in auto.find_element.call_args_list
+        if c.args and c.args[0] == ("返回忘却之庭", "返回虚构叙事", "返回末日幻影")
+    ]
+    assert len(exit_calls) == 1
+    assert exit_calls[0].kwargs["take_screenshot"] is True
+    assert exit_calls[0].kwargs["crop"] == (0.25, 0.78, 0.55, 0.20)

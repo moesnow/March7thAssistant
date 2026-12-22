@@ -211,20 +211,6 @@ class MemoryOfChaos(BaseChallenge):
         start_time = time.monotonic()
         stall_nudges = 0
         while time.monotonic() - start_time < timeout:
-            # 若进入战斗检测后 60 秒内仍停留在准备界面（未真正开怪），补切人近身普攻，避免等待 30 分钟超时
-            if (not first_room or final) and (time.monotonic() - start_time) < 60 and stall_nudges < 3:
-                if not self.is_in_battle_hud(auto) and self.is_on_prepare_screen(auto):
-                    stall_nudges += 1
-                    slot = (stall_nudges % 4) + 1
-                    log.info(f"战斗循环中检测到仍停留在准备战斗界面，切换 {slot} 号位补近身开怪（{stall_nudges}/3）")
-                    auto.press_key(str(slot))
-                    time.sleep(0.4)
-                    auto.press_key("w", 2.8)
-                    for _ in range(3):
-                        auto.press_mouse()
-                        time.sleep(0.4)
-                    time.sleep(2.0)
-                    continue
             if first_room and auto.find_element("./assets/images/purefiction/prepare_fight.png", "image", 200000,
                                                 crop=(0, 0, 300 / 1920, 300 / 1080)):
                 return True
@@ -241,6 +227,24 @@ class MemoryOfChaos(BaseChallenge):
                 self.return_to_stage_list(confirm_exit=bool(paused))
                 # 第一间就退回列表时，不能在列表上执行第二队的开怪操作。
                 return not (first_room or failed or paused)
+            # 先处理已识别的结算/失败/暂停，确认既非战斗 HUD 也非结算/暂停界面后才允许补刀开怪
+            if (not first_room or final) and (time.monotonic() - start_time) < 60 and stall_nudges < 3:
+                if (
+                    not self.is_in_battle_hud(auto)
+                    and not self.is_on_settlement_or_pause_screen(auto)
+                    and self.is_on_prepare_screen(auto)
+                ):
+                    stall_nudges += 1
+                    slot = (stall_nudges % 4) + 1
+                    log.info(f"战斗循环中检测到仍停留在准备战斗界面，切换 {slot} 号位补近身开怪（{stall_nudges}/3）")
+                    auto.press_key(str(slot))
+                    time.sleep(0.4)
+                    auto.press_key("w", 2.8)
+                    for _ in range(3):
+                        auto.press_mouse()
+                        time.sleep(0.4)
+                    time.sleep(2.0)
+                    continue
             if self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.9, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
                 log.info("尝试开启自动战斗")
                 auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))

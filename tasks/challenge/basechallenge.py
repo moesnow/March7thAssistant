@@ -118,14 +118,14 @@ class BaseChallenge(ABC):
 
     def use_technique_and_attack_monster(self, team):
         '''使用秘技并攻击怪物'''
-        # 仅在本地前台模式激活游戏窗口，绝不在后台模式下抢占用户前台焦点
+        # 仅在本地前台模式激活游戏窗口，绝不在后台模式或本轮已锁定为云游戏时抢占本地前台焦点
         if hasattr(auto, "find_element") and hasattr(auto, "input_handler"):
             try:
                 from module.config import cfg
-                from module.connection_values import configured_backend
+                from module.config.platform import get_control_backend
                 from tasks.base.task_steps import FATAL_GAME_ERRORS
                 is_bg = getattr(auto.input_handler, "is_background", False) is True
-                if configured_backend(cfg) == "local" and not is_bg:
+                if get_control_backend(cfg) == "local" and not is_bg:
                     from tasks import game
                     game.switch_to_game()
                     time.sleep(0.3)
@@ -181,7 +181,7 @@ class BaseChallenge(ABC):
         # 若仍停留在准备战斗界面（如秘技带隐身/妨害/位移或距离略远未打到怪），切换其他角色并补近身普攻确保真正入战
         team_len = max(1, len(team))
         for attempt in range(8):
-            if self.is_in_battle_hud(auto):
+            if self.is_in_battle_hud(auto) or self.is_on_settlement_or_pause_screen(auto):
                 break
             if hasattr(auto, "click_element") and auto.click_element(
                 "点击空白处关闭", "text", crop=(0.30, 0.70, 0.40, 0.25), max_retries=1, include=True
@@ -190,7 +190,11 @@ class BaseChallenge(ABC):
                 time.sleep(1.0)
             if not self.is_on_prepare_screen(auto):
                 time.sleep(1.5)
-                if self.is_in_battle_hud(auto) or not self.is_on_prepare_screen(auto):
+                if (
+                    self.is_in_battle_hud(auto)
+                    or self.is_on_settlement_or_pause_screen(auto)
+                    or not self.is_on_prepare_screen(auto)
+                ):
                     break
             slot = ((attempt + 1) % team_len) + 1
             log.info(f"检测到仍停留在准备战斗界面，切换 {slot} 号位补近身开怪（第 {attempt + 1}/8 次）")
@@ -201,6 +205,21 @@ class BaseChallenge(ABC):
                 auto.press_mouse()
                 time.sleep(0.4)
             time.sleep(2.0)
+
+    @staticmethod
+    def is_on_settlement_or_pause_screen(auto_client=None):
+        client = auto if auto_client is None else auto_client
+        if not hasattr(client, "find_element"):
+            return False
+        return bool(
+            client.find_element("返回忘却之庭", "text", crop=(0.25, 0.75, 0.5, 0.25), include=True)
+            or client.find_element("返回虚构叙事", "text", crop=(0.25, 0.75, 0.5, 0.25), include=True)
+            or client.find_element("返回末日幻影", "text", crop=(0.25, 0.75, 0.5, 0.25), include=True)
+            or client.find_element("./assets/images/forgottenhall/back.png", "image", 0.9)
+            or client.find_element("./assets/images/forgottenhall/again.png", "image", 0.9)
+            or client.find_element("./assets/images/forgottenhall/pause.png", "image", 0.9)
+            or client.find_element("失败", "text", crop=(0.3, 0.15, 0.4, 0.3), include=True)
+        )
 
     @staticmethod
     def is_in_battle_hud(auto_client=None):

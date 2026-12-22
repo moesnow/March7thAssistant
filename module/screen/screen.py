@@ -194,7 +194,7 @@ class Screen(metaclass=SingletonMeta):
         处理自动重试逻辑，包括按ESC键和处理特定的异常情况。
         """
         self._warn_overlay_monitor_text_if_needed()
-        if not self.dismiss_story_recap(take_screenshot=False) and not self.dismiss_challenge_exit(take_screenshot=False):
+        if not self.dismiss_story_recap(take_screenshot=False) and not self.dismiss_challenge_exit(take_screenshot=True):
             auto.press_key("esc")
             self.logger.warning("未识别出任何界面，请确保游戏画面干净，按ESC后重试")
         time.sleep(2)  # 等待屏幕变化
