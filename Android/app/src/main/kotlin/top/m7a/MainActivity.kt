@@ -403,9 +403,9 @@ class MainActivity : ComponentActivity() {
             if (demoMode) onResult(QqbotResult(false, "config"))
             else controller.testQqbotNotification(config, onResult)
         },
-        bindQqbotOpenId = { config, mode, verifyCode, onResult ->
+        bindQqbotOpenId = { config, mode, verifyCode, onResult, onReady ->
             if (demoMode) onResult(QqbotResult(false, "config"))
-            else controller.bindQqbotOpenId(config, mode, verifyCode, onResult)
+            else controller.bindQqbotOpenId(config, mode, verifyCode, onResult, onReady)
         },
         openDisplaySettings = ::openDisplaySettings,
         openBatterySaverSettings = ::openBatterySaverSettings,

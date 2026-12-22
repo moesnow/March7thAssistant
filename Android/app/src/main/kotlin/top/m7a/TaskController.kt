@@ -608,7 +608,13 @@ class TaskController private constructor(private val context: Context) {
     }
 
     /** 临时监听 QQ 机器人网关事件，捕获单聊 openid 或群聊 group_openid；结果回到主线程。 */
-    fun bindQqbotOpenId(config: TaskConfig, mode: QqbotBindMode, verifyCode: String, onResult: (QqbotResult) -> Unit) {
+    fun bindQqbotOpenId(
+        config: TaskConfig,
+        mode: QqbotBindMode,
+        verifyCode: String,
+        onResult: (QqbotResult) -> Unit,
+        onReady: () -> Unit = {},
+    ) {
         if (state.value.busy || !qqbotBusy.compareAndSet(false, true)) {
             main.post { onResult(QqbotResult(false, "busy")) }
             return
@@ -640,7 +646,12 @@ class TaskController private constructor(private val context: Context) {
                         runCatching {
                             val workspace = prepareRuntime()
                             val module = Python.getInstance().getModule("android_task")
-                            parseQqbotResult(module.callAttr("bind_qqbot_openid", workspace.path, payload).toString())
+                            // 网关鉴权完成（READY）时回调主线程，UI 此时才提示用户发送验证码。
+                            // Chaquopy 会把 Java Runnable 交给 Python，Python 侧调用其 run()。
+                            val ready = Runnable { main.post { onReady() } }
+                            parseQqbotResult(
+                                module.callAttr("bind_qqbot_openid", workspace.path, payload, ready).toString()
+                            )
                         }.getOrElse { QqbotResult(false, "failed", it.message.orEmpty()) }
                     }
                 } finally {

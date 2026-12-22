@@ -1100,6 +1100,7 @@
     <string name="notify_bind_user_tip">点击「开始监听」后，请在 %1$d 秒内用 QQ 私聊机器人并发送验证码 %2$s</string>
     <string name="notify_bind_group_tip">点击「开始监听」后，请在 %1$d 秒内在群聊中 @ 机器人并发送验证码 %2$s，或将机器人拉进目标群</string>
     <string name="notify_bind_start">开始监听</string>
+    <string name="notify_bind_connecting">正在连接机器人网关，请稍候，连接成功后会提示发送验证码</string>
     <string name="notify_bind_listening_user">监听中，请私聊机器人发送验证码 %1$s（%2$d 秒内）</string>
     <string name="notify_bind_listening_group">监听中，请在群聊中 @ 机器人发送验证码 %1$s（%2$d 秒内）</string>
     <string name="notify_bind_need_credentials">请先填写机器人 AppID 和 AppSecret，再自动绑定</string>

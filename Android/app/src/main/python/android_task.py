@@ -2162,11 +2162,12 @@ def test_qqbot_notification(workdir, payload):
     return _qqbot_reply(delivery.success, delivery.code)
 
 
-def bind_qqbot_openid(workdir, payload):
+def bind_qqbot_openid(workdir, payload, on_ready=None):
     """临时监听机器人网关事件，捕获单聊 openid 或群聊 group_openid。
 
     payload 含四项机器人参数（与配置键同名）、mode（user 或 group）、
     可选的 verify_code（消息内容需包含的验证码）和 timeout（监听秒数，默认 60）。
+    on_ready 为网关就绪（收到 READY）时回调一次的 Java Runnable，供 App 提示用户发送验证码。
     返回 JSON：成功时带 target（配置键名）与 value，失败时带 code 与说明。
     """
     _prepare_workspace(workdir)
@@ -2193,7 +2194,7 @@ def bind_qqbot_openid(workdir, payload):
             {"appid": draft["notify_qqbot_appid"], "client_secret": draft["notify_qqbot_client_secret"]},
             logging.getLogger("m7a.qqbot.bind"),
         )
-        captured = binder.capture(mode, verify_code=verify_code or None, timeout=timeout)
+        captured = binder.capture(mode, verify_code=verify_code or None, timeout=timeout, on_ready=on_ready)
     except TimeoutError as error:
         return _qqbot_reply(False, "timeout", str(error))
     except ValueError as error:

@@ -99,8 +99,8 @@ internal class AppActions(
     val openNotificationSettings: () -> Unit,
     /** 用当前设置里的 QQ 官方机器人参数发送测试消息；回调在主线程。 */
     val testQqbotNotification: (TaskConfig, (QqbotResult) -> Unit) -> Unit,
-    /** 监听 QQ 机器人网关事件自动绑定收件标识；回调在主线程。 */
-    val bindQqbotOpenId: (TaskConfig, QqbotBindMode, String, (QqbotResult) -> Unit) -> Unit,
+    /** 监听 QQ 机器人网关事件自动绑定收件标识；onReady 在网关就绪时触发，回调均在主线程。 */
+    val bindQqbotOpenId: (TaskConfig, QqbotBindMode, String, (QqbotResult) -> Unit, () -> Unit) -> Unit,
     val openDisplaySettings: () -> Unit,
     val openBatterySaverSettings: () -> Unit,
     val openOplusGameAssistant: () -> Unit,

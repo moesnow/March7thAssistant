@@ -57,6 +57,7 @@ internal fun QqbotScreen(state: TaskState, actions: AppActions, navigator: Navig
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<QqbotResult?>(null) }
     var binding by remember { mutableStateOf<QqbotBindMode?>(null) }
+    var bindReady by remember { mutableStateOf(false) }
     var bindCode by rememberSaveable { mutableStateOf("") }
     var bindResult by remember { mutableStateOf<QqbotResult?>(null) }
     var bindDialog by remember { mutableStateOf<QqbotBindMode?>(null) }
@@ -65,11 +66,17 @@ internal fun QqbotScreen(state: TaskState, actions: AppActions, navigator: Navig
 
     fun startBind(mode: QqbotBindMode, code: String) {
         binding = mode
+        bindReady = false
         bindResult = null
-        actions.bindQqbotOpenId(latestConfig.value, mode, code) { result ->
-            binding = null
-            bindResult = if (result.ok && result.value.isNullOrBlank()) QqbotResult(false, "failed") else result
-        }
+        actions.bindQqbotOpenId(
+            latestConfig.value, mode, code,
+            { result ->
+                binding = null
+                bindReady = false
+                bindResult = if (result.ok && result.value.isNullOrBlank()) QqbotResult(false, "failed") else result
+            },
+            { bindReady = true },
+        )
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -199,11 +206,15 @@ internal fun QqbotScreen(state: TaskState, actions: AppActions, navigator: Navig
                     }
                     binding?.let { mode ->
                         Notice(
-                            tr(
-                                if (mode == QqbotBindMode.USER) R.string.notify_bind_listening_user
-                                else R.string.notify_bind_listening_group,
-                                bindCode, QQBOT_BIND_TIMEOUT_SECONDS,
-                            ),
+                            if (bindReady) {
+                                tr(
+                                    if (mode == QqbotBindMode.USER) R.string.notify_bind_listening_user
+                                    else R.string.notify_bind_listening_group,
+                                    bindCode, QQBOT_BIND_TIMEOUT_SECONDS,
+                                )
+                            } else {
+                                tr(R.string.notify_bind_connecting)
+                            },
                             tone = NoticeLevel.INFO.tone,
                             icon = M7Icons.Refresh,
                         )

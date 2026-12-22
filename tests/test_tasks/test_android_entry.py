@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from PIL import Image
@@ -2556,7 +2556,7 @@ def test_bind_qqbot_openid_returns_the_matching_setting_key(entry, monkeypatch):
 
     seen = {}
 
-    def fake_capture(self, mode, verify_code=None, timeout=60):
+    def fake_capture(self, mode, verify_code=None, timeout=60, on_ready=None):
         seen.update(mode=mode, verify_code=verify_code, timeout=timeout, appid=self._notifier.appid)
         return "group-open-id"
 
@@ -2572,7 +2572,7 @@ def test_bind_qqbot_openid_returns_the_matching_setting_key(entry, monkeypatch):
 
     monkeypatch.setattr(
         QqBotOpenIdBinder, "capture",
-        lambda self, mode, verify_code=None, timeout=60: "user-open-id",
+        lambda self, mode, verify_code=None, timeout=60, on_ready=None: "user-open-id",
     )
     user = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "user"})))
     assert user["target"] == "notify_qqbot_openid"
@@ -2582,7 +2582,7 @@ def test_bind_qqbot_openid_returns_the_matching_setting_key(entry, monkeypatch):
 def test_bind_qqbot_openid_reports_timeout_and_capture_errors(entry, monkeypatch):
     from module.notification.qqbot import QqBotOpenIdBinder
 
-    def timeout(self, mode, verify_code=None, timeout=60):
+    def timeout(self, mode, verify_code=None, timeout=60, on_ready=None):
         raise TimeoutError("绑定超时，请在 60 秒内用 QQ 私聊机器人并发送验证码")
 
     monkeypatch.setattr(QqBotOpenIdBinder, "capture", timeout)
@@ -2590,13 +2590,85 @@ def test_bind_qqbot_openid_reports_timeout_and_capture_errors(entry, monkeypatch
     assert result["ok"] is False and result["code"] == "timeout"
     assert "60 秒" in result["detail"]
 
-    def missing_dependency(self, mode, verify_code=None, timeout=60):
+    def missing_dependency(self, mode, verify_code=None, timeout=60, on_ready=None):
         raise RuntimeError("缺少 websocket-client 依赖，无法自动绑定，请先安装后重试")
 
     monkeypatch.setattr(QqBotOpenIdBinder, "capture", missing_dependency)
     result = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "group"})))
     assert result["ok"] is False and result["code"] == "failed"
     assert "websocket-client" in result["detail"]
+
+
+def test_bind_qqbot_openid_forwards_ready_callback(entry, monkeypatch):
+    """Android 绑定把 Java Runnable 透传给 capture，网关 READY 时触发一次。"""
+    from module.notification.qqbot import QqBotOpenIdBinder
+
+    ready = Mock()
+
+    def fake_capture(self, mode, verify_code=None, timeout=60, on_ready=None):
+        # capture 内部负责去重；这里按 Java Runnable 的 .run() 约定触发一次即可。
+        runner = getattr(on_ready, "run", None)
+        if callable(runner):
+            runner()
+        return "user-open-id"
+
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", fake_capture)
+    result = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "user"}), ready))
+    assert result["ok"] is True and result["value"] == "user-open-id"
+    ready.run.assert_called_once()
+
+
+def test_capture_notifies_ready_once_on_gateway_ready(monkeypatch):
+    """READY 事件到达时回调 on_ready，后续 READY 或心跳不重复回调。"""
+    import json as _json
+    import threading as _threading
+    from module.notification import qqbot as qqbot_module
+    from module.notification.qqbot import QqBotOpenIdBinder
+
+    ready = Mock()
+
+    class FakeWSApp:
+        def __init__(self, url, on_open=None, on_message=None, on_error=None):
+            self.on_open = on_open
+            self.on_message = on_message
+            self.closed = _threading.Event()
+
+        def send(self, raw):
+            pass
+
+        def close(self):
+            self.closed.set()
+
+        def run_forever(self):
+            self.on_open(self)
+            self.on_message(self, _json.dumps({"op": 10, "d": {"heartbeat_interval": 60000}}))
+            self.on_message(self, _json.dumps({"op": 0, "s": 1, "t": "READY", "d": {}}))
+            self.on_message(self, _json.dumps({"op": 0, "s": 2, "t": "READY", "d": {}}))
+            self.on_message(self, _json.dumps({"op": 11, "d": {}}))
+            self.on_message(self, _json.dumps({"op": 0, "s": 3, "t": "C2C_MESSAGE_CREATE",
+                                               "d": {"author": {"user_openid": "u9"}, "content": "1234"}}))
+            self.closed.wait(5)
+
+    def _resp(payload):
+        resp = MagicMock()
+        resp.json.return_value = payload
+        resp.text = str(payload)
+        return resp
+
+    fake_websocket = MagicMock()
+    fake_websocket.WebSocketApp = FakeWSApp
+    monkeypatch.setattr(qqbot_module, "websocket", fake_websocket)
+
+    with patch("module.notification.qqbot.requests.post",
+               return_value=_resp({"access_token": "tok", "expires_in": "7200"})), \
+            patch("module.notification.qqbot.requests.get",
+                  return_value=_resp({"url": "wss://gateway.example/ws"})):
+        value = QqBotOpenIdBinder({"appid": "app11", "client_secret": "sec"}, MagicMock()).capture(
+            "user", "1234", timeout=5, on_ready=ready
+        )
+
+    assert value == "u9"
+    ready.run.assert_called_once()
 
 
 def test_qqbot_result_detail_is_truncated(entry):
