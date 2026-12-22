@@ -205,9 +205,11 @@ internal fun resolveFinalWebCloudResult(taskResult: String, forcedErrorCode: Str
         else -> taskResult
     }
 
-/** 仅这些宿主额外故障码需要宿主补发通知；普通 task_failed 等 Python 侧已发具体错误，避免重复推送。 */
-internal fun isHostOnlyFailureResult(result: String): Boolean =
-    result in setOf("webview_render_gone", "webview_disconnected", "webview_pause_timeout", "cleanup_pending")
+/** 依据来源而非最终错误码判断是否由宿主补发：宿主通过 abortWebRun 设立 forcedErrorCode
+ *  （含移动数据中止等），或清理阶段新形成 cleanup_pending 时补发；Python 自身返回的同名
+ *  失败（如重复登录断线 webview_disconnected）已发具体错误，不再重复推送。 */
+internal fun isHostRaisedFailure(result: String, forcedErrorCode: String?): Boolean =
+    forcedErrorCode != null || result == "cleanup_pending"
 
 /** 绑定监听期间机器人凭证或目标字段是否变化，用于丢弃过期绑定结果。 */
 internal fun isQqbotBindStale(
@@ -1783,10 +1785,10 @@ class TaskController private constructor(private val context: Context) {
                 }
                 val level = if (result == "success" || result == "stopped") LogLevel.INFO else LogLevel.ERROR
                 appLog(level, "$RUN_END_LOG$result")
-                // 仅对宿主额外故障码补发：WebView 渲染进程退出、暂停超时、清理未完成等场景里
-                // Python 侧可能已收到停止信号而静默；普通 task_failed 等 Python 已发具体错误，
-                // 不再重复补发，同一任务结果只通知一次。
-                if (pythonStarted && isHostOnlyFailureResult(result) && !isUserStopped()) {
+                // 仅对宿主来源的故障补发：宿主强制中止（forcedErrorCode，含移动数据中止等）以及
+                // 清理阶段新形成的故障，Python 侧可能已因停止信号静默；Python 自身返回的同名失败
+                // 与普通 task_failed 已发具体错误，不再重复补发，同一任务结果只通知一次。
+                if (pythonStarted && isHostRaisedFailure(result, forcedErrorCode) && !isUserStopped()) {
                     notifyHostFailure(result)
                 }
             }

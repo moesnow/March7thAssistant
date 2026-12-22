@@ -3072,8 +3072,9 @@ def test_is_user_stopped_distinguishes_forced_failure(entry):
     assert entry._is_user_stopped(bridge)
 
 
-def test_notify_host_failure_sends_once(entry, monkeypatch):
-    """宿主按最终状态补发一次故障通知，已投递过 ERROR 时去重跳过。"""
+@pytest.mark.parametrize("code", ["webview_render_gone", "cloud_mobile_data_disabled"])
+def test_notify_host_failure_sends_once(entry, monkeypatch, code):
+    """宿主强制中止（含移动数据中止）按故障码补发一次，重复调用去重跳过。"""
     import module.notification as notification_pkg
     from module.notification.notification import NotificationLevel
 
@@ -3082,10 +3083,51 @@ def test_notify_host_failure_sends_once(entry, monkeypatch):
     monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
     entry._install_notification_guard()
 
-    entry.notify_host_failure(str(ROOT), "webview_render_gone")
+    entry.notify_host_failure(str(ROOT), code)
     assert len(sent) == 1
     assert sent[0]["level"] == NotificationLevel.ERROR
-    assert "webview_render_gone" in sent[0]["content"]
+    assert code in sent[0]["content"]
 
-    entry.notify_host_failure(str(ROOT), "webview_render_gone")
+    entry.notify_host_failure(str(ROOT), code)
     assert len(sent) == 1
+
+
+def test_python_detected_webview_disconnected_notifies_once(entry, monkeypatch):
+    """Python 自身检测到重复登录断线时只发一次具体 ERROR，宿主不重复补发。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._begin_notification_round()
+
+    # Python 侧异常收尾发出具体错误，已记入本轮 delivered；
+    # 宿主侧按来源判定不补发（Kotlin isHostRaisedFailure 为 false），总计只发一条。
+    entry._notify_task_result(
+        Mock(), entry._error_notification_message("webview_disconnected"), [], None,
+    )
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert "webview_disconnected" in sent[0]["content"]
+
+
+def test_host_mobile_data_abort_notifies_once(entry, monkeypatch):
+    """移动数据中止由宿主设立 forcedErrorCode，Python 静默时宿主补发一次。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._begin_notification_round()
+
+    # Python 按取消收尾，result_message 为空，不发送任何正文。
+    entry._notify_task_result(Mock(), None, [], None)
+    assert sent == []
+    # 宿主依据 forcedErrorCode（Kotlin isHostRaisedFailure 为 true）补发一次。
+    code = "cloud_mobile_data_disabled"
+    entry.notify_host_failure(str(ROOT), code)
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert code in sent[0]["content"]

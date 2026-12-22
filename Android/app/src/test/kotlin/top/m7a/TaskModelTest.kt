@@ -754,15 +754,21 @@ class TaskModelTest {
     }
 
     @Test
-    fun hostFailureNotificationOnlyForExtraHostCodes() {
+    fun hostFailureNotificationFollowsSourceNotFinalCode() {
+        // 宿主强制中止（含移动数据中止）都设立 forcedErrorCode，须补发一次。
         for (code in listOf(
-            "webview_render_gone", "webview_disconnected", "webview_pause_timeout", "cleanup_pending",
+            "cloud_mobile_data_disabled", "webview_render_gone", "webview_pause_timeout", "webview_disconnected",
         )) {
-            assertTrue(isHostOnlyFailureResult(code))
+            assertTrue(isHostRaisedFailure(code, code))
         }
-        for (code in listOf("success", "stopped", "task_failed", "runtime_error", "apk_corrupted")) {
-            assertFalse(isHostOnlyFailureResult(code))
-        }
+        // 清理阶段新形成的故障。
+        assertTrue(isHostRaisedFailure("cleanup_pending", null))
+        // Python 自身返回的同名失败（如重复登录断线）与普通失败不补发。
+        assertFalse(isHostRaisedFailure("webview_disconnected", null))
+        assertFalse(isHostRaisedFailure("task_failed", null))
+        assertFalse(isHostRaisedFailure("runtime_error", null))
+        assertFalse(isHostRaisedFailure("success", null))
+        assertFalse(isHostRaisedFailure("stopped", null))
     }
 
     @Test
