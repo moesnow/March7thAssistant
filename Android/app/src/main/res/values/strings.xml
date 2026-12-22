@@ -1114,6 +1114,7 @@
     <string name="notify_result_auth">鉴权失败，请检查 AppID 和 AppSecret 是否正确</string>
     <string name="notify_result_http">服务返回错误（HTTP %1$s）</string>
     <string name="notify_result_rejected">消息被拒绝，可能是主动消息额度已用完或触发了发送频控</string>
+    <string name="notify_result_stale">绑定期间机器人或收件标识已变更，本次结果已忽略，请重新绑定</string>
     <string name="notify_result_failed">操作失败，请稍后重试</string>
     <string name="notify_secret_notice">AppSecret 属于敏感凭证，只保存在本机应用私有目录，反馈包里会自动打码。请勿截图、录屏或分享给他人。</string>
     <string name="notify_help_title">配置说明</string>

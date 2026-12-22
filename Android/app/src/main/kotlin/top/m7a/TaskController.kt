@@ -262,6 +262,8 @@ class TaskController private constructor(private val context: Context) {
     }
     // Python 入口和首次解压不能和任务同时进行；测试、绑定拿到锁后才会开机 Python。
     private val pythonLock = ReentrantLock()
+    /** 测试消息/自动绑定正在持有 Python 锁时，禁止启动任务，避免停止看门狗杀掉宿主。 */
+    private val qqbotBusy = AtomicBoolean(false)
     private val prefs = context.getSharedPreferences("task-options", Context.MODE_PRIVATE)
     private val usage = UsageTelemetry.get(context)
     private val access = DeviceAccess(context) { detail ->
@@ -574,39 +576,49 @@ class TaskController private constructor(private val context: Context) {
 
     /** 用当前填写的机器人参数发送测试消息；Python 调用放在控制线程，结果回到主线程。 */
     fun testQqbotNotification(config: TaskConfig, onResult: (QqbotResult) -> Unit) {
-        if (state.value.busy) {
+        if (state.value.busy || !qqbotBusy.compareAndSet(false, true)) {
             main.post { onResult(QqbotResult(false, "busy")) }
             return
         }
         val payload = Json.encode(config.qqbotDraft())
         controlExecutor.execute {
-            if (state.value.busy || !pythonLock.tryLock()) {
-                main.post { onResult(QqbotResult(false, "busy")) }
-                return@execute
-            }
-            val result = try {
-                if (state.value.busy) {
-                    QqbotResult(false, "busy")
-                } else {
-                    runCatching {
-                        val workspace = prepareRuntime()
-                        val module = Python.getInstance().getModule("android_task")
-                        parseQqbotResult(module.callAttr("test_qqbot_notification", workspace.path, payload).toString())
-                    }.getOrElse { QqbotResult(false, "failed", it.message.orEmpty()) }
+            try {
+                if (state.value.busy || !pythonLock.tryLock()) {
+                    main.post { onResult(QqbotResult(false, "busy")) }
+                    return@execute
                 }
+                val result = try {
+                    if (state.value.busy) {
+                        QqbotResult(false, "busy")
+                    } else {
+                        runCatching {
+                            val workspace = prepareRuntime()
+                            val module = Python.getInstance().getModule("android_task")
+                            parseQqbotResult(module.callAttr("test_qqbot_notification", workspace.path, payload).toString())
+                        }.getOrElse { QqbotResult(false, "failed", it.message.orEmpty()) }
+                    }
+                } finally {
+                    pythonLock.unlock()
+                }
+                main.post { onResult(result) }
             } finally {
-                pythonLock.unlock()
+                qqbotBusy.set(false)
             }
-            main.post { onResult(result) }
         }
     }
 
     /** 临时监听 QQ 机器人网关事件，捕获单聊 openid 或群聊 group_openid；结果回到主线程。 */
     fun bindQqbotOpenId(config: TaskConfig, mode: QqbotBindMode, verifyCode: String, onResult: (QqbotResult) -> Unit) {
-        if (state.value.busy) {
+        if (state.value.busy || !qqbotBusy.compareAndSet(false, true)) {
             main.post { onResult(QqbotResult(false, "busy")) }
             return
         }
+        // 记下发起绑定时的机器人与目标字段；监听期间用户若改了任一项，过期结果必须丢弃。
+        val boundAppId = config.qqbotAppId
+        val boundSecret = config.qqbotAppSecret
+        val boundOpenId = config.qqbotOpenId
+        val boundGroupOpenId = config.qqbotGroupOpenId
+        val targetKey = mode.target
         val payload = Json.encode(
             linkedMapOf<String, Any>().apply {
                 putAll(config.qqbotDraft())
@@ -616,35 +628,49 @@ class TaskController private constructor(private val context: Context) {
             }
         )
         controlExecutor.execute {
-            if (state.value.busy || !pythonLock.tryLock()) {
-                main.post { onResult(QqbotResult(false, "busy")) }
-                return@execute
-            }
-            val result = try {
-                if (state.value.busy) {
-                    QqbotResult(false, "busy")
-                } else {
-                    runCatching {
-                        val workspace = prepareRuntime()
-                        val module = Python.getInstance().getModule("android_task")
-                        parseQqbotResult(module.callAttr("bind_qqbot_openid", workspace.path, payload).toString())
-                    }.getOrElse { QqbotResult(false, "failed", it.message.orEmpty()) }
+            try {
+                if (state.value.busy || !pythonLock.tryLock()) {
+                    main.post { onResult(QqbotResult(false, "busy")) }
+                    return@execute
                 }
-            } finally {
-                pythonLock.unlock()
-            }
-            // 绑定成功后直接写入最新的配置，页面离开或改过其他项也不会覆盖旧值。
-            val saved = if (result.ok && !result.value.isNullOrBlank()) {
+                val result = try {
+                    if (state.value.busy) {
+                        QqbotResult(false, "busy")
+                    } else {
+                        runCatching {
+                            val workspace = prepareRuntime()
+                            val module = Python.getInstance().getModule("android_task")
+                            parseQqbotResult(module.callAttr("bind_qqbot_openid", workspace.path, payload).toString())
+                        }.getOrElse { QqbotResult(false, "failed", it.message.orEmpty()) }
+                    }
+                } finally {
+                    pythonLock.unlock()
+                }
+                // 机器人凭证或目标字段已变化，说明这是一份过期绑定结果，不覆盖用户的新输入。
                 val latest = state.value.config
-                val updated = when (result.target) {
-                    QqbotBindMode.USER.target -> latest.copy(qqbotOpenId = result.value)
-                    QqbotBindMode.GROUP.target -> latest.copy(qqbotGroupOpenId = result.value)
-                    else -> null
+                val stale = result.target != targetKey ||
+                    latest.qqbotAppId != boundAppId ||
+                    latest.qqbotAppSecret != boundSecret ||
+                    latest.qqbotOpenId != boundOpenId ||
+                    latest.qqbotGroupOpenId != boundGroupOpenId
+                val saved = if (!stale && result.ok && !result.value.isNullOrBlank()) {
+                    val updated = when (result.target) {
+                        QqbotBindMode.USER.target -> latest.copy(qqbotOpenId = result.value)
+                        QqbotBindMode.GROUP.target -> latest.copy(qqbotGroupOpenId = result.value)
+                        else -> null
+                    }
+                    updated != null && updateConfig(updated)
+                } else false
+                val finalResult = when {
+                    stale -> QqbotResult(false, "stale")
+                    !result.ok -> result
+                    !saved -> QqbotResult(false, "failed")
+                    else -> result
                 }
-                updated != null && updateConfig(updated)
-            } else false
-            val finalResult = if (result.ok && !saved) QqbotResult(false, "failed") else result
-            main.post { onResult(finalResult) }
+                main.post { onResult(finalResult) }
+            } finally {
+                qqbotBusy.set(false)
+            }
         }
     }
 
@@ -1058,12 +1084,15 @@ class TaskController private constructor(private val context: Context) {
 
     private fun abortWebRun(run: TaskRun, errorCode: String, logMessage: String) {
         run.forcedErrorCode = errorCode
+        // 标记这是真实故障导致的强制结束，不是用户主动点停止，收尾仍要发一次 ERROR 通知。
+        run.forcedFailure = true
         run.noteForcedFailure(logMessage)
         appLog(LogLevel.ERROR, logMessage)
         stop()
     }
 
     fun start(): Boolean {
+        if (qqbotBusy.get()) return false
         val current = state.value
         if (current.config.runMode == RunMode.WEBVIEW_CLOUD) {
             return startWebCloud()
@@ -1116,6 +1145,7 @@ class TaskController private constructor(private val context: Context) {
 
     /** 网页云游戏启动流：跳过 Shizuku/Root 与客户端安装检查，校验任务白名单、WebView 版本、锁屏与移动数据策略。 */
     private fun startWebCloud(): Boolean {
+        if (qqbotBusy.get()) return false
         val initial = state.value
         if (initial.busy) return false
         if (!initial.task.isSupportedIn(RunMode.WEBVIEW_CLOUD)) return false
@@ -1490,6 +1520,10 @@ class TaskController private constructor(private val context: Context) {
         @Volatile internal var pauseReason: PauseReason = PauseReason.NONE
         @Volatile internal var phaseBeforePause: TaskPhase = TaskPhase.RUNNING
         @Volatile internal var forcedErrorCode: String? = null
+        /** 因 WebView 故障/暂停超时被强制中止，而非用户主动点停止；用于决定是否补发错误通知。 */
+        @Volatile internal var forcedFailure = false
+        /** 已进入 runPython，本轮配置已写入 cfg 且渠道已初始化；预检阶段失败时不得沿用旧渠道发通知。 */
+        @Volatile internal var pythonStarted = false
         @Volatile internal var webExitConfirmed = false
         @Volatile internal var finalWebViewDiagnostics: WebViewDiagnostics? = null
         @Volatile private var pythonPauseController: PyObject? = null
@@ -1718,8 +1752,22 @@ class TaskController private constructor(private val context: Context) {
                 }
                 val level = if (result == "success" || result == "stopped") LogLevel.INFO else LogLevel.ERROR
                 appLog(level, "$RUN_END_LOG$result")
+                // 宿主按最终状态补发一次故障通知：WebView 渲染进程退出、暂停超时、清理未完成等
+                // 场景里 Python 侧可能已收到停止信号而静默，这里统一按最终结果兜底；
+                // 已投递过 ERROR 或用户主动取消时由 Python 侧去重/过滤，不会重复或误发。
+                if (pythonStarted && result != "success" && result != "stopped" && !isUserStopped()) {
+                    notifyHostFailure(result)
+                }
             }
             return result
+        }
+
+        private fun notifyHostFailure(code: String) {
+            runCatching {
+                val workspace = prepareRuntime()
+                Python.getInstance().getModule("android_task")
+                    .callAttr("notify_host_failure", workspace.path, code)
+            }.onFailure { Log.w("M7ATask", "Failed to notify host failure", it) }
         }
 
         /** 进入官方网页和 Python 之前完成 WebView 版本与本地空白页能力检测，不登录也不耗云游戏时长。 */
@@ -1768,6 +1816,7 @@ class TaskController private constructor(private val context: Context) {
         private fun runPython(): String {
             pythonLock.lock()
             try {
+                pythonStarted = true
                 val boot = SystemClock.elapsedRealtime()
                 val workspace = prepareRuntime()
                 val module = Python.getInstance().getModule("android_task")
@@ -1849,6 +1898,9 @@ class TaskController private constructor(private val context: Context) {
 
         // 以下方法由同一工作线程上的 Python 调用。
         fun isCancelled(): Boolean = cancelled.get()
+
+        /** 供 Python 通知收尾判断：只有用户主动取消才静默，WebView 故障等强制中止仍算真实故障。 */
+        fun isUserStopped(): Boolean = cancelled.get() && !forcedFailure
 
         fun isPaused(): Boolean = paused.get()
 

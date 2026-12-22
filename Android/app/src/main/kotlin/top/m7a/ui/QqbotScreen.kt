@@ -327,6 +327,7 @@ private fun qqbotResultText(result: QqbotResult, success: String): String {
     if (detail.isNotEmpty()) return detail
     return when {
         result.code == "busy" -> tr(R.string.notify_result_busy)
+        result.code == "stale" -> tr(R.string.notify_result_stale)
         result.code == "config" -> tr(R.string.notify_result_config)
         result.code == "timeout" -> tr(R.string.notify_result_timeout)
         result.code == "connection" -> tr(R.string.notify_result_connection)

@@ -97,6 +97,26 @@ def entry():
     return module
 
 
+@pytest.fixture(autouse=True)
+def _reset_notification_guard(entry):
+    """每个用例前清空出站守卫状态，避免投递记录跨用例残留。"""
+    import module.notification as notification_pkg
+
+    entry._NOTIFICATION_STATE.update({
+        "frames_dir": None,
+        "verified_frames": frozenset(),
+        "delivered": [],
+        "pc": False,
+        "cloud": True,
+        "passport_rect": None,
+    })
+    notification_pkg.notif.__dict__.pop("_m7a_guard", None)
+    notification_pkg.notif.__dict__.pop("notify", None)
+    yield
+    notification_pkg.notif.__dict__.pop("_m7a_guard", None)
+    notification_pkg.notif.__dict__.pop("notify", None)
+
+
 def main_touch_actions():
     """读出 main.py 里 touch_actions 的写法，例如 {"daily": "rewards.run_daily_training"}。"""
     tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
@@ -2729,3 +2749,155 @@ def test_cancelled_run_does_not_send_notification(entry, device, monkeypatch, tm
                        bridge, str(tmp_path / "frames"))
     assert result == "stopped"
     assert sent == []
+
+
+# ==================== AI 前置审查 P2 修复回归 ====================
+
+def test_first_failure_is_kept_across_steps(entry):
+    """组合任务后续步骤清空 last_error 时，first_failure 仍留住首次失败原因。"""
+    handler = entry._TaskLog(Mock())
+    handler.begin_step("清体力")
+    record = Mock(levelno=logging.ERROR, created=time.time(), section_title=None)
+    handler.formatter = Mock()
+    handler.formatter.color_pattern.sub.return_value = "清体力失败：未进入首领场地"
+    handler.formatter.format.return_value = "清体力失败：未进入首领场地"
+    handler.scrub = lambda text: text
+    handler.bridge = Mock()
+    handler.capture_error_screen = None
+    handler.emit(record)
+    assert handler.last_error == "清体力失败：未进入首领场地"
+    assert handler.first_failure == "清体力失败：未进入首领场地"
+
+    handler.begin_step("每日实训")
+    assert handler.last_error is None
+    assert handler.first_failure == "清体力失败：未进入首领场地"
+
+
+def test_notification_guard_blocks_unverified_image(entry, monkeypatch):
+    """出站守卫：未列入已核验白名单的路径改发文字；OCR 无法确认的内存图片同样改发文字。"""
+    import io
+    import module.notification as notification_pkg
+    import module.ocr
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    # 让 OCR 不可用，验证「无法确认已脱敏 → 改发文字」分支。
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: None)
+    entry._install_notification_guard()
+
+    frames_dir = "/tmp/m7a-guard-frames"
+    image = Image.new("RGB", (16, 16), "white")
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    buf.seek(0)
+
+    # 未核验的内存图片与路径都不得发送图片
+    notification_pkg.notif.notify(content="未核验", image=buf)
+    notification_pkg.notif.notify(content="未核验路径", image=f"{frames_dir}/error-1.png")
+    assert sent[0]["image"] is None
+    assert sent[1]["image"] is None
+
+    # 列白名单后放行
+    entry._NOTIFICATION_STATE["frames_dir"] = frames_dir
+    entry._NOTIFICATION_STATE["verified_frames"] = frozenset({"error-1.png"})
+    monkeypatch.setattr(Path, "is_file", lambda self: True)
+    notification_pkg.notif.notify(content="已核验", image=f"{frames_dir}/error-1.png")
+    assert sent[2]["image"] == f"{frames_dir}/error-1.png"
+
+
+def test_notification_guard_masks_image_with_ocr(entry, monkeypatch):
+    """出站守卫：内存图片经过 OCR 复查后生成脱敏副本；敏感登录界面改发文字。"""
+    import io
+    import module.notification as notification_pkg
+    import module.ocr
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._install_notification_guard()
+
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), "white").save(buf, format="PNG")
+    buf.seek(0)
+
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: [])
+    notification_pkg.notif.notify(content="普通", image=buf)
+    assert isinstance(sent[0]["image"], io.BytesIO)
+    assert sent[0]["image"].getvalue().startswith(b"\x89PNG")
+
+    buf.seek(0)
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: None)
+    notification_pkg.notif.notify(content="OCR失败", image=buf)
+    assert sent[1]["image"] is None
+
+
+def test_notify_task_result_deduplicates_error(entry, monkeypatch):
+    """同一轮已发过 ERROR 时，收尾不再重复补发。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._install_notification_guard()
+
+    notification_pkg.notif.notify(content="差分宇宙未完成", level=NotificationLevel.ERROR)
+    entry._notify_task_result(Mock(), "发生错误 差分宇宙未完成", [], None)
+    assert len(sent) == 1
+
+
+def test_notify_task_result_reports_success_summary(entry, monkeypatch):
+    """全部通知模式下，正常结束且本轮尚无投递时补发一条 ALL 摘要。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._install_notification_guard()
+
+    entry._notify_task_result(Mock(), "每日实训 500/500", [], None, level=NotificationLevel.ALL)
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ALL
+    assert sent[0]["content"] == "每日实训 500/500"
+
+
+def test_reset_notifiers_clears_previous_recipients(entry, monkeypatch):
+    """每轮开始清空上一轮渠道，配置写入失败时不再沿用旧收件人。"""
+    import module.notification as notification_pkg
+
+    notification_pkg.notif.notifiers = {"qqbot": Mock()}
+    entry._reset_notifiers()
+    assert notification_pkg.notif.notifiers == {}
+
+
+def test_is_user_stopped_distinguishes_forced_failure(entry):
+    """只有用户主动取消才静默；WebView 故障强制结束仍算真实故障。"""
+    bridge = Mock()
+    bridge.isCancelled.return_value = True
+    bridge.isUserStopped.return_value = False
+    assert not entry._is_user_stopped(bridge)
+    bridge.isUserStopped.return_value = True
+    assert entry._is_user_stopped(bridge)
+    del bridge.isUserStopped
+    assert entry._is_user_stopped(bridge)
+
+
+def test_notify_host_failure_sends_once(entry, monkeypatch):
+    """宿主按最终状态补发一次故障通知，已投递过 ERROR 时去重跳过。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._install_notification_guard()
+
+    entry.notify_host_failure(str(ROOT), "webview_render_gone")
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert "webview_render_gone" in sent[0]["content"]
+
+    entry.notify_host_failure(str(ROOT), "webview_render_gone")
+    assert len(sent) == 1

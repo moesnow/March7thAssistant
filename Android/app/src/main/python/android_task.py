@@ -414,6 +414,9 @@ class _TaskLog(logging.Handler):
         self.frame_size = frame_size
         self.step = None
         self.last_error = None
+        # 组合任务里后续步骤会清空 last_error，这里单独留住本轮首次失败原因，
+        # 避免收尾通知把后来成功步骤的摘要当成失败原因。
+        self.first_failure = None
         self.diagnostics = []
         self.last_flush = time.monotonic()
         self.screen = None
@@ -450,6 +453,8 @@ class _TaskLog(logging.Handler):
             if title is None and message != f"{self.step}未完成":
                 self.keep_frame(time_ms, message)
                 self.last_error = message
+                if self.first_failure is None:
+                    self.first_failure = message
             elif title is None and self.last_error is None:
                 self.keep_frame(time_ms, message)
         elif record.levelno >= logging.WARNING:
@@ -661,6 +666,116 @@ def _remember_screens(handler, controller, frame_size=None):
     return restore
 
 
+# ── 安卓端消息出站守卫 ─────────────────────────────────────────────────────
+# 桌面端的通知策略不做改动；安卓端所有出站图片统一在此核验脱敏，
+# 并记下本轮已投递的通知，避免重复补发或沿用上一轮收件人。
+_NOTIFICATION_STATE = {
+    "frames_dir": None,
+    "verified_frames": frozenset(),
+    "delivered": [],
+    "pc": False,
+    "cloud": True,
+    "passport_rect": None,
+}
+
+
+def _reset_notifiers():
+    """每轮开始清空上一轮的推送渠道，配置写入失败时不再发给上一轮收件人。"""
+    try:
+        from module.notification import notif
+        notif.notifiers = {}
+    except Exception:
+        pass
+
+
+def _sanitize_notification_image(image):
+    """核验并生成脱敏后的出站图片；无法确认已脱敏时返回 None（改发文字）。"""
+    import io
+
+    frames_dir = _NOTIFICATION_STATE.get("frames_dir")
+    if isinstance(image, (str, os.PathLike)):
+        path = Path(image)
+        if (frames_dir and path.parent == Path(frames_dir)
+                and path.name in _NOTIFICATION_STATE.get("verified_frames", ())
+                and path.is_file()):
+            return str(path)
+    try:
+        from PIL import Image as PILImage
+
+        if isinstance(image, io.BytesIO):
+            image.seek(0)
+        frame = PILImage.open(image).convert("RGB")
+    except Exception:
+        return None
+    try:
+        from module.ocr import ocr as ocr_engine
+        lines = ocr_engine.recognize_multi_lines(frame)
+    except Exception:
+        lines = None
+    # OCR 不可用或超时说明无法核验截图内容，改发纯文字。
+    if lines is None:
+        return None
+    try:
+        from utils.privacy import is_sensitive_login_screen, mask_pc_frame, mask_touch_frame
+        if is_sensitive_login_screen(lines):
+            return None
+        if _NOTIFICATION_STATE.get("pc"):
+            mask_pc_frame(frame, lines, passport_rect=_NOTIFICATION_STATE.get("passport_rect"))
+        else:
+            mask_touch_frame(frame, lines, _NOTIFICATION_STATE.get("cloud", True))
+        output = io.BytesIO()
+        frame.save(output, format="PNG")
+        output.seek(0)
+        return output
+    except Exception:
+        return None
+
+
+def _install_notification_guard():
+    """一次性包装 notif.notify，对所有出站图片做统一脱敏核验并记录本轮投递。"""
+    from module.notification import notif
+    from module.notification.notification import NotificationLevel
+
+    if getattr(notif, "_m7a_guard", False):
+        return
+    original = notif.notify
+
+    def guarded(content="", image=None, level=NotificationLevel.ALL,
+                _image_already_processed=False, **kwargs):
+        if image is not None:
+            clean = _sanitize_notification_image(image)
+            if clean is None:
+                logging.getLogger("m7a.notification").warning(
+                    "通知截图未通过脱敏核验，改为仅发送文字"
+                )
+            image = clean
+        try:
+            original(content=content, image=image, level=level,
+                     _image_already_processed=_image_already_processed, **kwargs)
+        finally:
+            # 记录本轮经过级别过滤的通知，供收尾判断是否已投递过结果；
+            # 渠道为空时 notify 是空操作，去重与否都不影响实际投递。
+            if notif.level_filter != NotificationLevel.ERROR or level == NotificationLevel.ERROR:
+                _NOTIFICATION_STATE["delivered"].append((level, content))
+
+    notif.notify = guarded
+    notif._m7a_guard = True
+
+
+def _begin_notification_round(frames_dir=None, *, pc=False, cloud=True, passport_rect=None):
+    """每轮任务开始：清空上一轮投递记录与渠道，必要时安装出站守卫。"""
+    _NOTIFICATION_STATE.update({
+        "frames_dir": str(frames_dir) if frames_dir else None,
+        "verified_frames": frozenset(),
+        "delivered": [],
+        "pc": pc,
+        "cloud": cloud,
+        "passport_rect": passport_rect,
+    })
+    _reset_notifiers()
+    _install_notification_guard()
+
+
 def _save_error_frames(handler, directory, ocr, cloud, log, *, pc=False, passport_rect=None):
     """收尾时把出错画面遮挡后存下。这一步失败不影响任务结果，只记一条警告。"""
     try:
@@ -677,6 +792,11 @@ def _save_error_frames(handler, directory, ocr, cloud, log, *, pc=False, passpor
         log.warning("本轮未取得可用的整屏游戏画面，无法保存出错截图")
     if getattr(handler, "skipped_sensitive_frames", 0):
         log.info(f"为保护账号隐私，已跳过保存 {handler.skipped_sensitive_frames} 张登录或验证页面截图")
+    # 只把经过 OCR 复查确认脱敏的画面列入出站白名单，其余画面改发纯文字。
+    _NOTIFICATION_STATE["frames_dir"] = str(directory)
+    _NOTIFICATION_STATE["verified_frames"] = frozenset(
+        item["file"] for item in saved if item.get("ocr")
+    )
     return saved or []
 
 
@@ -690,30 +810,49 @@ def _error_notification_message(error, fallback=""):
         return f"发生错误 {text}"
 
 
-def _notify_task_result(log, message, saved_frames, frames_dir):
+def _is_user_stopped(bridge):
+    """只有用户主动取消才对结果通知保持静默；WebView 故障等强制结束仍算真实故障。"""
+    method = getattr(bridge, "isUserStopped", None)
+    if callable(method):
+        try:
+            return bool(method())
+        except Exception:
+            pass
+    return bool(bridge.isCancelled())
+
+
+def _notify_task_result(log, message, saved_frames, frames_dir, level=None):
     """把本轮结果补发到消息推送渠道。
 
     桌面端由 main.py 在任务收尾时调用 notif.flush_batch() / notif.notify()；
-    安卓端重写了任务调度，必须在这里显式补上，否则任务失败时渠道收不到任何消息。
-    message 为空时只冲刷任务过程中合并收集的通知；非空时额外发一条 ERROR 通知。
-    发送失败只记警告，不影响已经确定的任务结果。通知统一走 notif（内部按级别过滤）。
+    安卓端重写了任务调度，必须在这里显式补上。先冲刷任务过程中合并收集的通知，
+    只有本轮尚未投递过对应结果时才补发一条，避免同一轮失败重复推送；
+    继续遵守 notif 内部的通知级别过滤。发送失败只记警告，不影响任务结果。
     """
-    try:
-        from module.notification import notif
-        from module.notification.notification import NotificationLevel
+    from module.notification import notif
+    from module.notification.notification import NotificationLevel
 
+    level = level or NotificationLevel.ERROR
+    try:
         # 先冲刷任务过程中合并收集的通知（notify_merge=true 时有效）。
         notif.flush_batch()
         if not message:
+            return
+        delivered = _NOTIFICATION_STATE.get("delivered", [])
+        # 失败通知只要本轮已发过 ERROR 就不再补发；成功摘要在本轮尚无任何投递时才补发。
+        if level == NotificationLevel.ERROR:
+            if any(sent_level == NotificationLevel.ERROR for sent_level, _ in delivered):
+                return
+        elif delivered:
             return
         image = None
         if frames_dir:
             for frame in saved_frames or ():
                 candidate = Path(frames_dir) / frame["file"]
-                if candidate.is_file():
+                if candidate.is_file() and frame.get("ocr", True):
                     image = str(candidate)
                     break
-        notif.notify(content=message, image=image, level=NotificationLevel.ERROR)
+        notif.notify(content=message, image=image, level=level)
     except Exception as error:
         log.warning(f"任务结果通知发送失败：{type(error).__name__}: {error}")
 
@@ -1252,8 +1391,10 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
     controller = ocr = auto = restore_capture = None
     configured = ocr_ready = False
     run_started_at = time.monotonic()
-    # 本轮失败时补发给消息推送渠道的文案；成功或取消时留空，只冲刷已收集的通知。
+    # 本轮收尾补发给消息推送渠道的文案与级别；取消时留空，只冲刷已收集的通知。
     result_message = None
+    result_level = None
+    _begin_notification_round(frames_dir, pc=True, cloud=True)
 
     def report_progress():
         try:
@@ -1496,11 +1637,16 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
             return "stopped"
         if succeeded is False:
             # 单任务失败（如清体力未完成）：桌面端由 game.stop 发送 ERROR 通知，安卓端在这里补上。
-            failure = getattr(handler, "last_error", None) or summary or "任务未完成"
+            failure = (getattr(handler, "first_failure", None)
+                       or getattr(handler, "last_error", None)
+                       or summary or "任务未完成")
             result_message = _error_notification_message(failure)
             return "task_failed"
         if summary:
             bridge.reportSummary(summary)
+            from module.notification.notification import NotificationLevel
+            result_message = summary
+            result_level = NotificationLevel.ALL
         return "success"
     except RunStopRequested:
         log.info("任务已停止")
@@ -1568,8 +1714,8 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                         pc=True,
                         passport_rect=final_passport_rect,
                     )
-                if not bridge.isCancelled():
-                    _notify_task_result(log, result_message, saved_frames, frames_dir)
+                if not _is_user_stopped(bridge):
+                    _notify_task_result(log, result_message, saved_frames, frames_dir, level=result_level)
                 _log_webcloud_vision_stats(log, ocr if ocr_ready else None, auto, controller, run_started_at)
                 if auto is not None and hasattr(auto, "clear_yolo_sessions"):
                     auto.clear_yolo_sessions()
@@ -1621,8 +1767,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
     configured = ocr_ready = game_ready = keep_awake_enabled = False
     # 认不出客户端时按云·星穹铁道多遮一块。
     cloud = True
-    # 本轮失败时补发给消息推送渠道的文案；成功或取消时留空，只冲刷已收集的通知。
+    # 本轮收尾补发给消息推送渠道的文案与级别；取消时留空，只冲刷已收集的通知。
     result_message = None
+    result_level = None
+    _begin_notification_round(frames_dir, pc=False, cloud=True)
 
     def report_progress():
         try:
@@ -1638,6 +1786,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         cfg.set_values(values)
         _init_notifiers(log)
         cloud = values.get("adb_game_client") == "cloud"
+        _NOTIFICATION_STATE["cloud"] = cloud
         # 同进程内从网页云游戏切回 ADB 时，需要同步回触屏 720p 的输入和界面图。
         auto_module = sys.modules.get("module.automation")
         if auto_module is not None and getattr(auto_module.auto, "connection", None) == ("cloud", "pc_1080"):
@@ -1795,11 +1944,16 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             return "stopped"
         if succeeded is False:
             # 单任务失败（如清体力未完成）：桌面端由 game.stop 发送 ERROR 通知，安卓端在这里补上。
-            failure = getattr(handler, "last_error", None) or summary or "任务未完成"
+            failure = (getattr(handler, "first_failure", None)
+                       or getattr(handler, "last_error", None)
+                       or summary or "任务未完成")
             result_message = _error_notification_message(failure)
             return "task_failed"
         if summary:
             bridge.reportSummary(summary)
+            from module.notification.notification import NotificationLevel
+            result_message = summary
+            result_level = NotificationLevel.ALL
         return "success"
     except RunStopRequested:
         log.info("任务已停止")
@@ -1900,8 +2054,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 saved_frames = []
                 if frames_dir:
                     saved_frames = _save_error_frames(handler, frames_dir, ocr if ocr_ready else None, cloud, log)
-                if not bridge.isCancelled():
-                    _notify_task_result(log, result_message, saved_frames, frames_dir)
+                if not _is_user_stopped(bridge):
+                    _notify_task_result(log, result_message, saved_frames, frames_dir, level=result_level)
                 if ocr is not None:
                     ocr.exit_ocr()
             finally:
@@ -1913,6 +2067,19 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                     log.logger.setLevel(original_level)
                     for output, level in existing_levels:
                         output.setLevel(level)
+
+def notify_host_failure(workdir, code):
+    """宿主按最终状态判定的真实故障（如 WebView 渲染进程退出、暂停超时、清理未完成）。
+
+    Python 侧此时可能因为收到停止信号而静默，这里由宿主补发一次 ERROR 通知；
+    本轮已发过 ERROR 或渠道未启用时由 _notify_task_result 去重/过滤。
+    """
+    _prepare_workspace(workdir)
+    from module.logger import log
+
+    message = _error_notification_message(str(code or "任务未完成"))
+    _notify_task_result(log, message, [], None)
+
 
 def cfg_get(key, default=None):
     """从共享配置读值；配置模块尚未就绪时返回默认值。"""
