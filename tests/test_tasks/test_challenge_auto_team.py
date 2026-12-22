@@ -750,4 +750,156 @@ def test_trailblazer_free_e6_does_not_inflate_above_limited_five_star_harmony():
     assert m_robin["support_amp"] > m_tb["support_amp"]
 
 
+def test_validate_meta_rejects_malformed_new_fields_and_preserves_good_cache(tmp_path):
+    base = json.loads(auto_team.BUNDLED_META_PATH.read_text(encoding="utf-8"))
+    assert auto_team._validate_meta(base) is True
+
+    bad_cases = [
+        {"support_amp_overrides": {"Robin": "124%"}},
+        {"support_amp_overrides": {"Robin": True}},
+        {"sustain_amp_overrides": {"FuXuan": {"base": "0.18"}}},
+        {"sustain_eidolon_survival_bonus": {"FuXuan": {"min_eidolon": "2", "mult": 1.05}}},
+        {"sustain_path_synergy": {"Pearl": {"path": "欢愉", "tiers": [["4", 1.22]]}}},
+        {"specialist_support_rules": {"Cyrene": {"path": "记忆", "min_path_count": "2", "off_fit": 0.45}}},
+        {"dps_path_requirements": {"TheHerta": {"path": "智识", "min_count": 2, "penalty": "0.76"}}},
+        {"anti_synergy_pairs": [["Castorice", "Huohuo", "0.85"]]},
+        {"weakness_implant_keys": [123]},
+    ]
+    for patch in bad_cases:
+        bad = dict(base, **patch)
+        assert auto_team._validate_meta(bad) is False, f"应拒绝非法字段：{patch}"
+
+    # 已有正常缓存过期后，远程返回含 "124%" 的非法 JSON 时不得覆盖旧缓存
+    cache = tmp_path / "challenge_meta.json"
+    good_cached = dict(
+        base,
+        updated_at="2026-12-20",
+        _source_url="https://example.invalid/meta.json",
+        _fetched_at=(datetime.now(timezone.utc) - timedelta(days=10)).isoformat(),
+    )
+    cache.write_text(json.dumps(good_cached, ensure_ascii=False), encoding="utf-8")
+
+    cfg = Mock()
+    cfg.get_value.side_effect = lambda k, d=None: {
+        "challenge_auto_team_meta_url": "https://example.invalid/meta.json",
+        "challenge_auto_team_meta_refresh_days": 7,
+    }.get(k, d)
+    bad_remote = dict(base, updated_at="2027-01-01", support_amp_overrides={"Robin": "124%"})
+    loaded = auto_team.load_challenge_meta(cfg, cache_path=cache, fetcher=lambda url: bad_remote)
+    assert loaded["updated_at"] == "2026-12-20"
+    assert loaded["support_amp_overrides"]["Robin"] == base["support_amp_overrides"]["Robin"]
+    assert json.loads(cache.read_text(encoding="utf-8"))["updated_at"] == "2026-12-20"
+
+
+def test_real_candidate_builder_propagates_hp_and_spd_for_low_hp_slow_healer_discount():
+    def _mk_char(name, path, elem, *, hp=3010, atk=3100, spd=140, cr=72, cd=130, ohb=0.0):
+        c = _char(name, path, elem)
+        c["stats"] = {
+            "base": {
+                "hp": {"total": hp, "base": 1200, "extra": hp - 1200},
+                "atk": {"total": atk, "base": 1200, "extra": atk - 1200},
+                "def": {"total": 1200, "base": 600, "extra": 600},
+                "spd": {"total": spd, "base": 100, "extra": spd - 100},
+            },
+            "advanced": {
+                "crit_rate": cr, "crit_dmg": cd, "break_effect": 0.0,
+                "outgoing_healing": ohb, "energy_regen": 119.4, "effect_hit_rate": 0.0,
+                "effect_res": 0.0, "elation": 0.0,
+            },
+            "damage": {},
+        }
+        return c
+
+    def _team_score_with_huohuo_spd(hh_spd: float) -> float:
+        box = [
+            _mk_char("大黑塔", "智识", "冰", hp=3010, atk=3100, spd=144),
+            _mk_char("缇宝", "同谐", "量子", hp=6000, atk=1200, spd=88),
+            _mk_char("远坂凛", "智识", "量子", hp=3190, atk=2700, spd=140),
+            _mk_char("藿藿", "丰饶", "风", hp=8500, atk=1400, spd=hh_spd, ohb=34.5),
+            # 凑满第 2 队让 build_ranked_plans_with_scores 走完整真实候选构建入口
+            _mk_char("遐蝶", "记忆", "量子", hp=8100, atk=1200, spd=87),
+            _mk_char("风堇", "记忆", "风", hp=5200, atk=1600, spd=175, ohb=34.5),
+            _mk_char("昔涟", "记忆", "冰", hp=5500, atk=1400, spd=170),
+            _mk_char("长夜月", "记忆", "冰", hp=5100, atk=1400, spd=137),
+        ]
+        plans = auto_team.build_ranked_plans_with_scores(
+            box, "memoryofchaos", team_count=2, top_k=1, assets_dir=None
+        )
+        herta_team = next(d for d in plans[0]["details"] if "TheHerta" in d["members"])
+        return herta_team["score"]
+
+    # 105 速藿藿搭 3010 血大黑塔会触发 <120 速 0.86 折扣，且比 122 速（不触发折扣）出现明显断崖
+    score_105 = _team_score_with_huohuo_spd(105.0)
+    score_122 = _team_score_with_huohuo_spd(122.0)
+    assert score_105 < score_122 * 0.84
+
+
+def test_partial_refresh_failure_preserves_previous_complete_box_across_stage_resolves(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import tasks.challenge as challenge_mod
+
+    cache = tmp_path / "characters.json"
+    old_2h = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    cache.write_text(
+        json.dumps({"exported_at": old_2h, "complete": True, "characters": SAMPLE_BOX}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        auto_team.paths,
+        "characters_path",
+        lambda partial=False: str(tmp_path / ("characters.partial.json" if partial else "characters.json")),
+    )
+
+    # 模拟本次刷新只导出一部分角色，写入 complete=false
+    class PartialExporter:
+        def __init__(self, output, partial):
+            self.output = output
+
+        def run(self):
+            with open(self.output, "w", encoding="utf-8") as fh:
+                json.dump({"exported_at": datetime.now(timezone.utc).isoformat(), "complete": False, "characters": SAMPLE_BOX[:2]}, fh)
+
+    monkeypatch.setattr("tasks.character_export.CharacterExport", PartialExporter)
+    fake_cfg = Mock()
+    fake_cfg.bound_account = None
+    cfg_vals = {
+        "challenge_auto_team_enable": True,
+        "challenge_auto_team_auto_export_enable": True,
+        "challenge_auto_team_refresh_days": 0,
+        "challenge_auto_team_trailblazer_gender": "stelle",
+    }
+    fake_cfg.get_value.side_effect = lambda k, d=None: cfg_vals.get(k, d)
+    monkeypatch.setattr(challenge_mod, "cfg", fake_cfg)
+    monkeypatch.setattr(auto_team, "_is_multi_account_enabled", lambda: False)
+
+    # 1) load_exported_characters 保留磁盘旧完整缓存并返回完整列表
+    chars = auto_team.load_exported_characters(fake_cfg, allow_export=True)
+    assert len(chars) == len(SAMPLE_BOX)
+    on_disk = json.loads(cache.read_text(encoding="utf-8"))
+    assert on_disk["complete"] is True
+    assert len(on_disk["characters"]) == len(SAMPLE_BOX)
+
+    # 2) ChallengeManager 刷新失败后，刷新回调与后续关卡解析都继续复用旧完整数据而非退回手动队
+    mgr = object.__new__(challenge_mod.ChallengeManager)
+    fake_mode = SimpleNamespace(
+        team1=[["ManualA", -1]],
+        team2=[["ManualB", -1]],
+        level_range=[1, 4],
+        stellar=SimpleNamespace(enabled=False, highest_level=4, team3=[["ManualC", -1]]),
+    )
+    monkeypatch.setattr(
+        auto_team,
+        "build_teams_for_mode",
+        lambda c, mode, team_count=2, **kw: [
+            [[f"Auto{t}_{i}", -1 if i == 0 else 1] for i in range(4)] for t in range(team_count)
+        ],
+    )
+    mgr._apply_auto_team("purefiction", fake_mode)
+    assert fake_mode._auto_team_refresh_box() is True
+    assert fake_mode.team1[0][0] == "Auto0_0"
+    fake_mode._auto_team_stage_resolver(auto_team.StageContext(), 2)
+    assert fake_mode.team1[0][0] == "Auto0_0"
+    assert fake_mode.team2[0][0] == "Auto1_0"
+
+
 

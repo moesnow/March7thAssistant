@@ -44,11 +44,11 @@ class Apocalyptic(BaseChallenge):
 
         if not auto.find_element("日幻影", "text", max_retries=10, crop=(689.0 / 1920, 285.0 / 1080, 970.0 / 1920, 474.0 / 1080), include=True):
             return False
-        # 末日幻影星启模式进入独立星启选队流程，避免因常规 12/12 满星而在指南页被提前拦截。
+        # 末日幻影星启模式进入独立星启选队流程，未确认需开打前不提前刷新 Box。
         if not self.stellar.enabled and self.check_star_in_ocr_results(auto.ocr_result):
             self.save_timestamp_into_config()
             return False
-        if self.ensure_auto_team_box_fresh():
+        if not self.stellar.enabled and self.ensure_auto_team_box_fresh():
             return self.prepare()
         time.sleep(1)
         if not auto.click_element("传送", "text", max_retries=10, need_ocr=False):
@@ -91,6 +91,11 @@ class Apocalyptic(BaseChallenge):
                 auto.click_element(f"{level:02}", "text", max_retries=20, crop=(330.0 / 1920, 90.0 / 1080, 1562.0 / 1920, 1060.0 / 1080), include=True)
                 time.sleep(0.5)
                 continue
+
+            if self.ensure_auto_team_box_fresh():
+                if not self.prepare():
+                    return False
+                self.stellar.ensure_mode(False)
 
             if not self.start_challenge(level):
                 log.error(f"第{level}层挑战失败")

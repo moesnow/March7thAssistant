@@ -46,12 +46,12 @@ class MemoryOfChaos(BaseChallenge):
 
         if not auto.find_element(self.name, "text", max_retries=10, crop=(689.0 / 1920, 285.0 / 1080, 970.0 / 1920, 474.0 / 1080), include=True):
             return False
-        # 星启模式改在关卡页判断最高关星数（StellarChallenge._open_highest_level）。
+        # 星启模式改在关卡页判断最高关星数（StellarChallenge._open_highest_level），未确认需开打前不提前刷新 Box。
         if not self.stellar.enabled and self.check_star_in_ocr_results(auto.ocr_result):
             self.save_timestamp_into_config()
             return False
 
-        if self.ensure_auto_team_box_fresh():
+        if not self.stellar.enabled and self.ensure_auto_team_box_fresh():
             return self.prepare()
 
         if not auto.click_element("传送", "text", max_retries=10, need_ocr=False):
@@ -83,6 +83,11 @@ class MemoryOfChaos(BaseChallenge):
             log.info(f"第{level}层星数{stars}")
             if stars == self.max_star:
                 continue
+
+            if self.ensure_auto_team_box_fresh():
+                if not self.prepare():
+                    return False
+                self.stellar.ensure_mode(False)
 
             if not self.start_challenge(level):
                 log.error(f"第{level}层挑战失败")

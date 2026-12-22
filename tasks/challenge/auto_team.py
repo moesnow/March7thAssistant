@@ -79,18 +79,35 @@ def _load_json_file(path: Path) -> dict[str, Any]:
 
 
 def _is_number(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool)
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
+def _is_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
 
 
 def _is_str_list(val: Any) -> bool:
     return isinstance(val, list) and all(isinstance(item, str) for item in val)
 
 
+def _is_pair_triples(val: Any) -> bool:
+    if not isinstance(val, list):
+        return False
+    return all(
+        isinstance(entry, list)
+        and len(entry) == 3
+        and isinstance(entry[0], str)
+        and isinstance(entry[1], str)
+        and _is_number(entry[2])
+        for entry in val
+    )
+
+
 def _validate_meta(data: Any) -> bool:
     if not isinstance(data, dict):
         return False
     version = data.get("schema_version")
-    if not isinstance(version, int) or isinstance(version, bool) or version != 1:
+    if not _is_int(version) or version != 1:
         return False
     packages = data.get("archetype_packages")
     if not isinstance(packages, list):
@@ -121,10 +138,13 @@ def _validate_meta(data: Any) -> bool:
                 return False
     for list_key in (
         "four_star_keys", "extra_sustains", "extra_dps", "extra_supports",
-        "sub_dps_keys", "weakness_bypass_keys", "superbreak_enablers",
-        "requires_healer_keys", "pure_shielder_keys", "cleanse_healer_keys",
-        "sp_hungry_keys", "sp_positive_keys",
-        "technique_state_engage_keys", "technique_attack_engage_keys", "technique_dimension_keys", "technique_buff_override_keys",
+        "sub_dps_keys", "weakness_bypass_keys", "weakness_implant_keys", "superbreak_enablers",
+        "requires_healer_keys", "true_healer_keys", "pure_shielder_keys",
+        "anti_oneshot_sustain_keys", "cleanse_healer_keys",
+        "fixed_speed_support_keys", "sp_battery_keys", "sp_hungry_keys", "sp_positive_keys",
+        "crit_only_support_keys", "break_friendly_support_keys",
+        "technique_priority_starter_keys", "technique_state_engage_keys",
+        "technique_attack_engage_keys", "technique_dimension_keys", "technique_buff_override_keys",
         "hp_scaling_keys", "def_scaling_keys", "atk_sustain_keys",
         "atk_support_keys", "cd_support_keys",
         "break_scaling_keys", "dot_scaling_keys",
@@ -132,19 +152,77 @@ def _validate_meta(data: Any) -> bool:
     ):
         if list_key in data and not _is_str_list(data[list_key]):
             return False
-    if "bis_core_pairs" in data:
-        pairs = data["bis_core_pairs"]
-        if not isinstance(pairs, list):
+    if "support_amp_overrides" in data:
+        overrides = data["support_amp_overrides"]
+        if not isinstance(overrides, dict) or not all(isinstance(k, str) and _is_number(v) for k, v in overrides.items()):
             return False
-        for entry in pairs:
-            if not (
-                isinstance(entry, list)
-                and len(entry) == 3
-                and isinstance(entry[0], str)
-                and isinstance(entry[1], str)
-                and _is_number(entry[2])
-            ):
+    if "sustain_amp_overrides" in data:
+        sus_ov = data["sustain_amp_overrides"]
+        if not isinstance(sus_ov, dict):
+            return False
+        for k, inner in sus_ov.items():
+            if not isinstance(k, str) or not isinstance(inner, dict):
                 return False
+            if not all(isinstance(ik, str) and _is_number(iv) for ik, iv in inner.items()):
+                return False
+    if "sustain_eidolon_survival_bonus" in data:
+        eid_ov = data["sustain_eidolon_survival_bonus"]
+        if not isinstance(eid_ov, dict):
+            return False
+        for k, rule in eid_ov.items():
+            if not isinstance(k, str) or not isinstance(rule, dict):
+                return False
+            if "min_eidolon" in rule and not _is_number(rule["min_eidolon"]):
+                return False
+            if "mult" in rule and not _is_number(rule["mult"]):
+                return False
+    if "sustain_path_synergy" in data:
+        syn = data["sustain_path_synergy"]
+        if not isinstance(syn, dict):
+            return False
+        for k, rule in syn.items():
+            if not isinstance(k, str) or not isinstance(rule, dict):
+                return False
+            if "path" in rule and not isinstance(rule["path"], str):
+                return False
+            if "tiers" in rule:
+                tiers = rule["tiers"]
+                if not isinstance(tiers, list) or not all(
+                    isinstance(t, list) and len(t) == 2 and _is_int(t[0]) and _is_number(t[1])
+                    for t in tiers
+                ):
+                    return False
+    if "specialist_support_rules" in data:
+        spec = data["specialist_support_rules"]
+        if not isinstance(spec, dict):
+            return False
+        for k, rule in spec.items():
+            if not isinstance(k, str) or not isinstance(rule, dict):
+                return False
+            if "path" in rule and not isinstance(rule["path"], str):
+                return False
+            if "min_path_count" in rule and not _is_int(rule["min_path_count"]):
+                return False
+            if "allowed_dps" in rule and not _is_str_list(rule["allowed_dps"]):
+                return False
+            if "off_fit" in rule and not _is_number(rule["off_fit"]):
+                return False
+    if "dps_path_requirements" in data:
+        reqs = data["dps_path_requirements"]
+        if not isinstance(reqs, dict):
+            return False
+        for k, rule in reqs.items():
+            if not isinstance(k, str) or not isinstance(rule, dict):
+                return False
+            if "path" in rule and not isinstance(rule["path"], str):
+                return False
+            if "min_count" in rule and not _is_int(rule["min_count"]):
+                return False
+            if "penalty" in rule and not _is_number(rule["penalty"]):
+                return False
+    for pair_key in ("bis_core_pairs", "anti_synergy_pairs"):
+        if pair_key in data and not _is_pair_triples(data[pair_key]):
+            return False
     for rules_key in ("buff_rules", "buff_keyword_rules"):
         if rules_key in data:
             rules = data[rules_key]
@@ -152,6 +230,8 @@ def _validate_meta(data: Any) -> bool:
                 return False
             for rule in rules:
                 if not isinstance(rule, dict):
+                    return False
+                if "archetype" in rule and not isinstance(rule["archetype"], str):
                     return False
                 if "keywords" in rule and not _is_str_list(rule["keywords"]):
                     return False
@@ -1596,6 +1676,8 @@ def build_ranked_plans_with_scores(
                 "dps_output": metrics["dps_output"],
                 "support_amp": metrics["support_amp"],
                 "sustain_power": metrics["sustain_power"],
+                "hp": metrics["hp"],
+                "spd": metrics["spd"],
                 "base_score": metrics["overall"],
                 "mode_mult": mode_mult,
                 "mode_score": metrics["overall"] * mode_mult,
@@ -1957,13 +2039,16 @@ def load_exported_characters(
     refresh_days = int(0 if raw_refresh is None else raw_refresh)
 
     previous_valid: dict[str, Any] | None = None
+    previous_raw: str | None = None
     data = None
     if target.is_file():
         try:
-            loaded = _load_json_file(target)
+            raw_text = target.read_text(encoding="utf-8")
+            loaded = json.loads(raw_text)
             if _is_valid_export_payload(loaded, uid):
                 data = loaded
                 previous_valid = loaded
+                previous_raw = raw_text
             elif isinstance(loaded, dict) and loaded.get("complete") is False:
                 log.warning("自动配队：本地角色面板为未完成导出（complete=false），不作为完整角色池使用")
         except (OSError, json.JSONDecodeError) as error:
@@ -1973,23 +2058,50 @@ def load_exported_characters(
     needs_export = data is None or _is_box_stale(data.get("exported_at"), refresh_days)
     if needs_export and auto_export and allow_export:
         log.info("自动配队：角色面板数据缺失、未完成或需开打前刷新，开始自动导出最新角色 Box")
+        staged = target.with_name(target.stem + ".staging.json")
         try:
             if exporter is not None:
                 exporter()
+                fresh = _tag_export_account(target, uid)
+                if _is_valid_export_payload(fresh, uid):
+                    data = fresh
+                else:
+                    log.warning("自动配队：本次角色面板导出不完整或归属校验失败，回退至同账号上次完整缓存或手动配队")
+                    if previous_raw is not None:
+                        tmp = target.with_suffix(".json.tmp")
+                        tmp.write_text(previous_raw, encoding="utf-8")
+                        os.replace(tmp, target)
+                    data = previous_valid
             else:
                 from tasks.character_export import CharacterExport
                 partial = target.with_name(target.stem + ".partial.json")
-                CharacterExport(output=str(target), partial=str(partial)).run()
-            fresh = _tag_export_account(target, uid)
-            if _is_valid_export_payload(fresh, uid):
-                data = fresh
-            else:
-                log.warning("自动配队：本次角色面板导出不完整或归属校验失败，回退至同账号上次完整缓存或手动配队")
-                data = previous_valid
+                CharacterExport(output=str(staged), partial=str(partial)).run()
+                fresh = _tag_export_account(staged, uid)
+                if _is_valid_export_payload(fresh, uid):
+                    os.replace(staged, target)
+                    data = fresh
+                else:
+                    log.warning("自动配队：本次角色面板导出不完整或归属校验失败，保留同账号上次完整缓存或回退手动配队")
+                    try:
+                        staged.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    data = previous_valid
         except FATAL_GAME_ERRORS:
             raise
         except Exception as error:
             log.warning(f"自动导出角色面板失败，将尝试使用同账号上次完整缓存或手动配队：{error}")
+            try:
+                staged.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if exporter is not None and previous_raw is not None:
+                try:
+                    tmp = target.with_suffix(".json.tmp")
+                    tmp.write_text(previous_raw, encoding="utf-8")
+                    os.replace(tmp, target)
+                except OSError:
+                    pass
             data = previous_valid
 
     if not _is_valid_export_payload(data, uid):
@@ -2031,15 +2143,17 @@ def resolve_teams_for_mode(
     exporter=None,
     stage_context: StageContext | None = None,
     allow_export: bool = True,
+    characters: list[dict[str, Any]] | None = None,
 ):
     """为深渊模式返回 (team1, team2, team3)；未开启自动配队或可恢复失败时安全回退手动配队，致命异常向上透传。"""
     if not cfg.get_value("challenge_auto_team_enable", False):
         return fallback_team1, fallback_team2, fallback_team3
 
     try:
-        characters = load_exported_characters(
-            cfg, export_path=export_path, exporter=exporter, allow_export=allow_export
-        )
+        if characters is None:
+            characters = load_exported_characters(
+                cfg, export_path=export_path, exporter=exporter, allow_export=allow_export
+            )
         if not characters:
             log.warning(f"{mode} 自动配队未找到有效角色 Box 数据，回退为手动配置的队伍")
             return fallback_team1, fallback_team2, fallback_team3

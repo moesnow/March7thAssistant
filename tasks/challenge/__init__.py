@@ -50,6 +50,7 @@ class ChallengeManager:
 
         need_three_teams = bool(game_mode.stellar.enabled) and self._range_includes_highest(game_mode)
         # 进本前仅读本地已有缓存做初始占位，避免已满星跳过时白白执行角色导出；真正进本前再由钩子自动刷新。
+        session_characters = load_exported_characters(cfg, allow_export=False)
         team1, team2, team3 = resolve_teams_for_mode(
             mode,
             cfg,
@@ -58,6 +59,7 @@ class ChallengeManager:
             fallback_team3=fb3,
             stellar_enable=need_three_teams,
             allow_export=False,
+            characters=session_characters or None,
         )
         game_mode.team1 = team1
         game_mode.team2 = team2
@@ -67,7 +69,9 @@ class ChallengeManager:
         def _refresh_box() -> bool:
             if not needs_box_refresh(cfg):
                 return False
-            load_exported_characters(cfg, allow_export=True)
+            refreshed = load_exported_characters(cfg, allow_export=True)
+            if refreshed:
+                session_characters[:] = refreshed
             t1, t2, t3 = resolve_teams_for_mode(
                 mode,
                 cfg,
@@ -76,6 +80,7 @@ class ChallengeManager:
                 fallback_team3=fb3,
                 stellar_enable=need_three_teams,
                 allow_export=False,
+                characters=session_characters or None,
             )
             game_mode.team1 = t1
             game_mode.team2 = t2
@@ -93,6 +98,7 @@ class ChallengeManager:
                 stellar_enable=use_three,
                 stage_context=stage_context,
                 allow_export=False,
+                characters=session_characters or None,
             )
             game_mode.team1 = t1
             game_mode.team2 = t2
@@ -158,6 +164,7 @@ class ChallengeManager:
             log.info(f"[{mode}] 已确认常规模式总星满星，自动切换星启模式（3 队）追打第 {highest} 关")
             game_mode.stellar.enabled = True
             game_mode.level_range = [highest, highest]
+            game_mode._auto_stellar_chase = True
             try:
                 self._apply_auto_team(mode, game_mode, manual_teams=manual_teams)
                 game_mode.run()
@@ -168,6 +175,7 @@ class ChallengeManager:
                 if not self._recover_after_stellar_failure():
                     raise
             finally:
+                game_mode._auto_stellar_chase = False
                 game_mode.stellar.enabled = False
                 game_mode.level_range = orig_range
 

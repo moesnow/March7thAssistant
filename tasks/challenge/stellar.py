@@ -22,7 +22,7 @@ class StellarChallenge:
         self.enabled = bool(enabled)
         self.result = None
 
-    def validate_teams(self):
+    def validate_teams(self, *, check_teams=None):
         if not self.enabled:
             return
         levels = self.challenge.level_range
@@ -30,6 +30,11 @@ class StellarChallenge:
                 or any(type(level) is not int for level in levels)
                 or not 1 <= levels[0] <= levels[1] <= self.highest_level):
             raise ValueError(f"{self.challenge.name}关卡范围需在1至{self.highest_level}之间，且起始值不能大于结束值")
+        if check_teams is None:
+            # 自动配队模式下编队会在实际进入星启编队界面时统一重算三队，避免在普通关→最高关过渡或冷启动导出前误拦旧占位队。
+            check_teams = not callable(getattr(self.challenge, "_auto_team_stage_resolver", None))
+        if not check_teams:
+            return
         seen = set()
         teams = (self.challenge.team1, self.challenge.team2)
         if levels[1] == self.highest_level:
@@ -129,6 +134,10 @@ class StellarChallenge:
     def _open_highest_level(self):
         '''打开最高关的三节点编队；最高关已满星时不打开，返回 False'''
         if self.challenge.name == "末日幻影":
+            if self.challenge.ensure_auto_team_box_fresh():
+                if not self.challenge.prepare():
+                    raise RuntimeError(f"刷新角色面板后未能重新进入{self.challenge.name}")
+                self.ensure_mode(True)
             self._open_apocalyptic_teams()
             return True
         top_left = self.challenge.find_level(self.highest_level)
@@ -139,6 +148,11 @@ class StellarChallenge:
         log.info(f"星启模式第{self.highest_level}层星数{stars}")
         if stars == self.challenge.max_star:
             return False
+        if self.challenge.ensure_auto_team_box_fresh():
+            if not self.challenge.prepare():
+                raise RuntimeError(f"刷新角色面板后未能重新进入{self.challenge.name}")
+            self.ensure_mode(True)
+            return self._open_highest_level()
         if not auto.click_element(f"{self.highest_level:02}", "text", max_retries=5,
                                   crop=(0.17, 0.08, 0.82, 0.82), include=False):
             raise RuntimeError("点击星启模式最高关失败")
@@ -251,7 +265,7 @@ class StellarChallenge:
         apply_stage = getattr(self.challenge, "apply_stage_auto_teams", None)
         if callable(apply_stage):
             apply_stage(team_count=3)
-            self.validate_teams()
+        self.validate_teams(check_teams=True)
         if not auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8,
                                   crop=(0.75, 0.015, 0.10, 0.10)):
             # 三节点和编队标题已确认后，点击截图中顶部的清空编队图标。
@@ -294,7 +308,11 @@ class StellarChallenge:
                         time.sleep(0.5)
                 log.info(f"已进入星启节点{number}准备画面")
                 return
-            if number == 1 and not reset_confirmed and auto.find_element(
+            auto_confirm_reset = (
+                callable(getattr(self.challenge, "_auto_team_stage_resolver", None))
+                or bool(getattr(self.challenge, "_auto_stellar_chase", False))
+            )
+            if auto_confirm_reset and number == 1 and not reset_confirmed and auto.find_element(
                 "重置对应关卡", "text", crop=(0.24, 0.36, 0.52, 0.22), include=True
             ):
                 if auto.click_element("确认", "text", crop=(0.50, 0.56, 0.25, 0.14), max_retries=2, include=False):
