@@ -14773,3 +14773,33 @@ msgstr "대기 시간이 이 값을 넘으면 이번 실행을 중단합니다. 
 
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr "대기 시간이 '최대 대기열 대기 시간'을 넘었습니다. 붐비는 시간을 피해 다시 실행하거나 이 페이지의 '클라우드·붕괴: 스타레일'에서 이 시간을 늘리거나 '무제한'으로 설정하세요."
+
+msgid "Server酱 Max"
+msgstr "ServerChan Max"
+
+msgid "Server酱 Max APP 推送"
+msgstr "ServerChan Max 앱 푸시"
+
+msgid "启用 Server酱 Max 通知"
+msgstr "ServerChan Max 알림 활성화"
+
+msgid "在 https://max.ft07.com/keys 获取的 SendKey"
+msgstr "https://max.ft07.com/keys 에서 발급받은 SendKey"
+
+msgid "通知栏摘要"
+msgstr "알림 요약"
+
+msgid "可选参数，通知栏显示的预览摘要"
+msgstr "선택 사항, 알림 표시줄에 표시되는 미리보기 요약"
+
+msgid "标签"
+msgstr "태그"
+
+msgid "可选参数，多个标签用 | 分隔"
+msgstr "선택 사항, 여러 태그는 | 로 구분"
+
+msgid "隐藏来源 IP"
+msgstr "원본 IP 숨기기"
+
+msgid "可选参数，是否在消息详情中隐藏请求方来源 IP"
+msgstr "선택 사항, 메시지 상세에서 요청자의 원본 IP 숨기기"

@@ -14593,3 +14593,33 @@ msgstr "排队超过该时间将停止本轮；调至“无限制”时不主动
 
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
+
+msgid "Server酱 Max"
+msgstr "Server酱 Max"
+
+msgid "Server酱 Max APP 推送"
+msgstr "Server酱 Max APP 推送"
+
+msgid "启用 Server酱 Max 通知"
+msgstr "启用 Server酱 Max 通知"
+
+msgid "在 https://max.ft07.com/keys 获取的 SendKey"
+msgstr "在 https://max.ft07.com/keys 获取的 SendKey"
+
+msgid "通知栏摘要"
+msgstr "通知栏摘要"
+
+msgid "可选参数，通知栏显示的预览摘要"
+msgstr "可选参数，通知栏显示的预览摘要"
+
+msgid "标签"
+msgstr "标签"
+
+msgid "可选参数，多个标签用 | 分隔"
+msgstr "可选参数，多个标签用 | 分隔"
+
+msgid "隐藏来源 IP"
+msgstr "隐藏来源 IP"
+
+msgid "可选参数，是否在消息详情中隐藏请求方来源 IP"
+msgstr "可选参数，是否在消息详情中隐藏请求方来源 IP"

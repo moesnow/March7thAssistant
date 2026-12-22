@@ -15505,3 +15505,33 @@ msgstr "Stops the run if queuing exceeds this time; set to \"Unlimited\" to keep
 
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr "The queue took longer than \"Max Queue Wait Time\". Run again outside peak hours, or raise this time or set it to \"Unlimited\" under \"Cloud StarRail\" on this page."
+
+msgid "Server酱 Max"
+msgstr "ServerChan Max"
+
+msgid "Server酱 Max APP 推送"
+msgstr "ServerChan Max app push"
+
+msgid "启用 Server酱 Max 通知"
+msgstr "Enable ServerChan Max Notification"
+
+msgid "在 https://max.ft07.com/keys 获取的 SendKey"
+msgstr "SendKey obtained from https://max.ft07.com/keys"
+
+msgid "通知栏摘要"
+msgstr "Notification summary"
+
+msgid "可选参数，通知栏显示的预览摘要"
+msgstr "Optional: preview summary shown in the notification shade"
+
+msgid "标签"
+msgstr "Tags"
+
+msgid "可选参数，多个标签用 | 分隔"
+msgstr "Optional: multiple tags separated by |"
+
+msgid "隐藏来源 IP"
+msgstr "Hide source IP"
+
+msgid "可选参数，是否在消息详情中隐藏请求方来源 IP"
+msgstr "Optional: hide the requester's source IP in message details"
