@@ -45,19 +45,43 @@ WINDOWS_TARGETS = {
 # 兑换码沿用 Windows 的 main.py redemption 子任务。
 WINDOWS_REDEEM = "tasks.daily.redemption.Redemption.start"
 APP_TASKS = {"ROUTINE": "routine", "DAILY": "daily", "POWER": "power", "REDEEM": "redemption"}
-# 界面契约里设置对照表的 41 个键。
+# 界面契约里设置对照表的 108 个键（ADB 与网页版共用同一份校验集合）。
 SETTING_KEYS = {
     "power_enable", "power_plan", "power_plan_keep", "power_plan_continue", "instance_type", "instance_names",
-    "use_reserved_trailblaze_power", "use_fuel", "build_target_enable", "build_target_scheme",
+    "use_reserved_trailblaze_power", "use_fuel", "prefer_fuel_tickets", "build_target_enable", "build_target_scheme",
     "build_target_ornament_weekly_count", "build_target_use_user_instance_when_only_erosion_and_ornament",
     "instance_team_enable", "instance_team_number", "instance_teams",
     "borrow_enable", "borrow_character_enable", "borrow_friends", "borrow_scroll_times", "echo_of_war_enable",
     "echo_of_war_start_day_of_week", "tp_before_instance", "relic_bag_cleanup_enable",
+    "break_down_level_four_relicset", "weekly_relic_smart_discard_enable", "weekly_relic_cleanup_day_of_week",
     "instance_names_challenge_count", "auto_battle_detect_enable", "reward_enable", "reward_dispatch_enable",
     "reward_mail_enable", "reward_assist_enable", "reward_quest_enable", "reward_srpass_enable",
-    "reward_redemption_code_enable", "reward_message_enable", "redemption_code", "already_used_codes",
-    "daily_enable", "daily_material_enable",
+    "reward_redemption_code_enable", "reward_message_enable", "reward_achievement_enable",
+    "redemption_code", "already_used_codes", "daily_enable", "daily_material_enable",
+    "daily_memory_one_enable", "daily_memory_one_team",
     "adb_game_client", "cloud_game_use_paid_time", "cloud_game_max_queue_time", "cloud_game_use_mobile_data",
+    "cloud_game_compatible_mode",
+    "activity_enable", "activity_dailycheckin_enable", "activity_gardenofplenty_enable",
+    "activity_gardenofplenty_instance_type", "activity_realmofthestrange_enable", "activity_planarfissure_enable",
+    "asset_manager_enable", "asset_self_molding_resin_enable",
+    "asset_ember_special_pass_enable", "asset_ember_regular_pass_enable", "asset_ember_tracks_of_destiny_enable",
+    "currencywars_enable", "currencywars_type", "currencywars_time_limit",
+    "currencywars_rank_difficulty", "currencywars_unfinished_match",
+    "currencywars_bonus_enable", "currencywars_fast_mode", "currencywars_inmatch_guide",
+    "currencywars_strategy", "currencywars_investment_priority", "currencywars_remembrance_trailblazer_name",
+    "weekly_divergent_enable", "weekly_divergent_type", "weekly_divergent_level",
+    "weekly_divergent_bonus_enable", "divergent_auto_save_enable",
+    "divergent_station_priority_enable", "divergent_station_priority", "divergent_station_disabled",
+    "forgottenhall_enable", "forgottenhall_stellar_enable", "forgottenhall_level",
+    "forgottenhall_team1", "forgottenhall_team2", "forgottenhall_team3",
+    "purefiction_enable", "purefiction_stellar_enable", "purefiction_level",
+    "purefiction_team1", "purefiction_team2", "purefiction_team3",
+    "apocalyptic_enable", "apocalyptic_stellar_enable", "apocalyptic_level",
+    "apocalyptic_team1", "apocalyptic_team2", "apocalyptic_team3",
+    "unknowable_mode", "unknowable_tendency", "unknowable_difficulty",
+    "unknowable_team_number", "unknowable_fourth_plane", "unknowable_workbench",
+    "unknowable_rewrite_limit", "unknowable_count", "unknowable_retry_defeat",
+    "unknowable_time_limit", "unknowable_max_restarts",
 }
 
 
@@ -117,7 +141,7 @@ def test_single_steps_use_the_routine_step_names(entry):
 
 def test_setting_keys_match_the_contract_and_exist_in_the_template(entry):
     assert entry.SETTING_KEYS == SETTING_KEYS
-    assert len(SETTING_KEYS) == 41
+    assert len(SETTING_KEYS) == 108
     template = YAML(typ="safe").load((ROOT / "assets" / "config" / "config.example.yaml").read_text(encoding="utf-8"))
     assert SETTING_KEYS <= template.keys()
     assert entry.FIXED_SETTINGS.keys() <= template.keys()
@@ -361,6 +385,7 @@ def device(monkeypatch, entry):
     monkeypatch.setattr(module.localization, "load_language", Mock())
     monkeypatch.setattr(module.ocr, "ocr", Mock())
     monkeypatch.setattr(entry, "_ocr_parameters", Mock(return_value={}))
+    monkeypatch.setattr(entry, "_ncnn_ocr_parameters", Mock(return_value=None))
     controller = Mock()
     controller.prepare_display.return_value = 65
     monkeypatch.setattr(module.game, "get_game_controller", Mock(return_value=controller))

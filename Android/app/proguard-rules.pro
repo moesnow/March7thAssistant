@@ -29,4 +29,20 @@
     public void gameReady(long);
     public void panelChanged(boolean);
     public void cleaning();
+    public boolean isPaused();
+    public void registerPauseController(com.chaquo.python.PyObject);
+    public void registerPauseController(com.chaquo.python.PyObject, com.chaquo.python.PyObject);
+    public void onPauseStateChanged(java.lang.String);
+    public void webPageReady();
+    public void webLoginChanged(java.lang.String);
+    public void webExitConfirmed();
+}
+
+# Python 通过 Chaquopy 反射调用网页云游戏宿主与帧结果数据类。
+-keep class top.m7a.WebCloudHost {
+    public <methods>;
+}
+-keep class top.m7a.WebFrameResult {
+    <fields>;
+    public <methods>;
 }

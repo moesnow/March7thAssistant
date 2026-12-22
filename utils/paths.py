@@ -66,18 +66,133 @@ def runtime_path(path: str) -> str:
     return "\\\\?\\" + plain
 
 
+def bundle_path(executable=None) -> Path | None:
+    """在 macOS 冻结态 ``*.app/Contents/MacOS/`` 内返回 ``*.app`` 路径，否则返回 ``None``。"""
+    if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+        return None
+    target = sys.executable if executable is None else executable
+    if not target:
+        return None
+    exe = Path(target).resolve()
+    macos_dir = exe.parent
+    contents_dir = macos_dir.parent
+    app_dir = contents_dir.parent
+    if macos_dir.name == "MacOS" and contents_dir.name == "Contents" and app_dir.suffix.lower() == ".app":
+        return app_dir
+    return None
+
+
+def is_macos_app_bundle(executable=None) -> bool:
+    """当前进程（或指定可执行文件）是否以 macOS ``.app`` 打包形态运行。"""
+    return bundle_path(executable) is not None
+
+
+def executable_dir() -> Path:
+    """冻结态返回可执行文件所在目录，源码态返回仓库根目录。"""
+    if getattr(sys, "frozen", False):
+        return Path(runtime_path(str(Path(sys.executable).resolve().parent)))
+    return Path(__file__).resolve().parents[1]
+
+
+def resource_dir() -> Path:
+    """只读程序资源根目录：macOS ``.app`` 为 ``Contents/Resources``，其他冻结态为可执行目录，源码态为仓库根目录。"""
+    bundle = bundle_path()
+    if bundle is not None:
+        return bundle / "Contents" / "Resources"
+    return executable_dir()
+
+
+def cli_executable_path() -> str:
+    """当前运行形态下的任务 / CLI 可执行文件路径。"""
+    bundle = bundle_path()
+    if bundle is not None:
+        return str(bundle / "Contents" / "MacOS" / "m7a")
+    if getattr(sys, "frozen", False):
+        if sys.platform == "win32":
+            return runtime_path(str(executable_dir() / "March7th Assistant.exe"))
+        return runtime_path(os.path.abspath(sys.executable))
+    return runtime_path(sys.executable)
+
+
+def gui_executable_path() -> str:
+    """当前运行形态下的图形界面可执行文件路径。"""
+    bundle = bundle_path()
+    if bundle is not None:
+        return str(bundle / "Contents" / "MacOS" / "March7th Assistant")
+    if getattr(sys, "frozen", False):
+        if sys.platform == "win32":
+            return runtime_path(str(executable_dir() / "March7th Launcher.exe"))
+        return runtime_path(os.path.abspath(sys.executable))
+    return runtime_path(sys.executable)
+
+
+def _is_macos_bundle_install(install) -> bool:
+    if not is_macos_app_bundle():
+        return False
+    try:
+        return Path(install).resolve() == resource_dir().resolve()
+    except OSError:
+        return False
+
+
+def _is_inside_macos_bundle(path: Path) -> bool:
+    bundle = bundle_path()
+    if bundle is None:
+        return False
+    try:
+        resolved = path.resolve()
+        bundle_resolved = bundle.resolve()
+        return resolved == bundle_resolved or resolved.is_relative_to(bundle_resolved)
+    except OSError:
+        return False
+
+
+def resolve_custom_data_dir(install, override) -> Path:
+    """解析 ``--data-dir`` / ``M7A_DATA_DIR`` 指定的自定义数据目录。
+
+    macOS ``.app`` 打包态下，相对路径改按 Application Support 目录解析，
+    并禁止最终目录落入当前 ``.app`` 应用包内部。
+    """
+    install_path = Path(install).absolute()
+    override_path = Path(override)
+    if _is_macos_bundle_install(install_path):
+        override_path = override_path.expanduser()
+        base = default_macos_support_dir()
+        resolved = override_path.resolve() if override_path.is_absolute() else (base / override_path).resolve()
+        if _is_inside_macos_bundle(resolved):
+            raise ValueError(
+                f"macOS 安装版不能将数据目录设置在 .app 应用包内部（{resolved}），请指定应用包外的路径。"
+            )
+        return resolved
+    return (install_path / override_path).resolve()
+
+
+def default_macos_support_dir() -> Path:
+    """macOS ``.app`` 默认可写应用支持目录（遵循 ``Path.home()`` 以便测试与用户环境隔离）。"""
+    return Path.home() / "Library" / "Application Support" / "March7thAssistant"
+
+
+def default_data_dir(install) -> Path:
+    """给定安装目录对应的默认 ``userdata`` 目录。"""
+    install_path = Path(install).absolute()
+    if _is_macos_bundle_install(install_path):
+        return default_macos_support_dir() / USERDATA
+    return install_path / USERDATA
+
+
 def init_process_paths(entry_file: str) -> str:
-    """规范化进程自身路径并切换工作目录到程序所在目录，避免短路径下残留 ``\\\\?\\`` 前缀。"""
+    """规范化进程自身路径并切换工作目录到程序资源目录，避免短路径下残留 ``\\\\?\\`` 前缀。"""
     if os.name == "nt":
         if sys.executable:
             sys.executable = runtime_path(sys.executable)
         if sys.argv and sys.argv[0] and (getattr(sys, "frozen", False) or sys.argv[0].startswith("\\\\?\\")):
             sys.argv[0] = runtime_path(sys.argv[0])
-    app_dir = runtime_path(
-        os.path.dirname(sys.executable)
-        if getattr(sys, "frozen", False)
-        else os.path.dirname(os.path.abspath(entry_file))
-    )
+    if is_macos_app_bundle():
+        app_dir = str(resource_dir())
+    elif getattr(sys, "frozen", False):
+        app_dir = runtime_path(os.path.dirname(sys.executable))
+    else:
+        app_dir = runtime_path(os.path.dirname(os.path.abspath(entry_file)))
     os.chdir(app_dir)
     return app_dir
 
@@ -132,8 +247,10 @@ def legacy_name(member):
 def select(install, override=None):
     install = Path(install).absolute()
     if override:
-        return Layout(install, (install / override).resolve(), "custom")
-    new = install / USERDATA
+        return Layout(install, resolve_custom_data_dir(install, override), "custom")
+    new = default_data_dir(install)
+    if _is_macos_bundle_install(install):
+        return Layout(install, new, "userdata")
     if (sys.platform == "android" or hasattr(sys, "getandroidapilevel") or
             (not (new / CONFIG).is_file() and (install / CONFIG).exists())):
         return Layout(install, install, "legacy")
@@ -150,12 +267,15 @@ def select(install, override=None):
 def inherited(install, value):
     if value:
         try:
+            install_path = Path(install).absolute()
             base, root, mode, pending = json.loads(value)
             root = Path(root)
-            if (Path(base) == install and root.is_absolute() and isinstance(pending, list) and
-                    all(k in OPTIONAL for k in pending) and (mode == "custom" or
-                    mode == "legacy" and root == install or mode == "userdata" and root == install / USERDATA)):
-                return Layout(install, root, mode, tuple(pending))
+            if (Path(base) == install_path and root.is_absolute() and isinstance(pending, list) and
+                    all(k in OPTIONAL for k in pending) and (
+                    mode == "custom" and not (_is_macos_bundle_install(install_path) and _is_inside_macos_bundle(root)) or
+                    mode == "legacy" and root == install_path and not _is_macos_bundle_install(install_path) or
+                    mode == "userdata" and root == default_data_dir(install_path))):
+                return Layout(install_path, root, mode, tuple(pending))
         except (ValueError, TypeError):
             pass
 
@@ -265,7 +385,10 @@ def cache_dir():
 
 
 def browser_install_dir():
-    return str(layout().install / "3rdparty" / "WebBrowser")
+    current = layout()
+    if _is_macos_bundle_install(current.install):
+        return str(default_macos_support_dir() / "WebBrowser")
+    return str(current.install / "3rdparty" / "WebBrowser")
 
 
 def browser_profile_dir(install_dir=None):

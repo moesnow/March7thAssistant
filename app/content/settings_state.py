@@ -7,7 +7,7 @@ from ruamel.yaml import YAML
 
 from app.common.signal_bus import signalBus
 from module.config import cfg
-from module.config.config import _get_env_override
+from module.config.config import _get_env_override, default_config_overrides
 from module.localization import tr
 from module.settings_registry import Scope, find_part, find_setting, merge_part, part_value
 from .base import card_for
@@ -34,14 +34,43 @@ def config_events(config=cfg):
     return ConfigEvents(config)
 
 
+def _plain(value):
+    """把 ruamel 的 CommentedMap/CommentedSeq 转成普通容器，避免反复 deepcopy 带注释对象。"""
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    return value
+
+
+_PLAIN_DEFAULTS_CACHE = (None, None)
+
+
 @lru_cache
 def _defaults(path):
     with open(path, encoding="utf-8") as source:
-        return YAML(typ="safe").load(source)
+        defaults = YAML(typ="safe").load(source) or {}
+    defaults.update(default_config_overrides())
+    return defaults
+
+
+def _defaults_map(config):
+    """优先复用 Config 启动时已加载的默认配置，避免首次打开任务/设置页再解析一次 YAML。"""
+    global _PLAIN_DEFAULTS_CACHE
+    raw = getattr(config, "_account_defaults", None)
+    if (isinstance(raw, dict) and raw
+            and getattr(config, "_account_defaults_path", None) == getattr(config, "example_path", None)):
+        cached_raw, cached_plain = _PLAIN_DEFAULTS_CACHE
+        if cached_raw is raw:
+            return cached_plain
+        plain = _plain(raw)
+        _PLAIN_DEFAULTS_CACHE = (raw, plain)
+        return plain
+    return _defaults(config.example_path)
 
 
 def defaults_for(item, config=cfg):
-    defaults = _defaults(config.example_path)
+    defaults = _defaults_map(config)
     return {key: deepcopy(defaults[key]) for key in item.keys if item.key_scope(key) != Scope.STATE}
 
 
@@ -58,8 +87,12 @@ def doc_link(item):
 
 def is_modified(item, config=cfg):
     # Defaults apply to the plan currently visible in the page.
+    defaults = _defaults_map(config)
     value = config.get_value if hasattr(config, "get_value") else config.config.get
-    return any(part_value(item, k, value(k)) != part_value(item, k, v) for k, v in defaults_for(item, config).items())
+    return any(
+        part_value(item, k, value(k)) != part_value(item, k, defaults[k])
+        for k in item.keys if item.key_scope(k) != Scope.STATE
+    )
 
 
 MANUAL = {

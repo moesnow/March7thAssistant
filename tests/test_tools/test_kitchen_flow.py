@@ -149,6 +149,7 @@ class KitchenFlowTests(unittest.TestCase):
             self.assertIs(kitchen_flow.run_flow(Path("test-kitchen-flow")), False)
         self.assertTrue(story.call_args.kwargs["final_shift_cleared"])
         theme.assert_called_once()
+        self.assertEqual(theme.call_args.kwargs["max_seconds"], kitchen_flow.THEME_ENTRY_MAX_SECONDS)
 
     def test_final_clear_is_recorded_from_the_result_page_after_an_interrupted_shift(self):
         # 终局营业途中被打断（run_shift 没有正常返回成功），结算页显示成功：仍要记下终局已通过，
@@ -490,6 +491,32 @@ class KitchenSceneRecoveryTests(unittest.TestCase):
     def run_pages(self, pages):
         with patch.object(kitchen_flow, "_current_page", side_effect=pages):
             kitchen_flow.run_flow(self.directory)
+
+    def test_slow_transition_after_begin_shift_waits_beyond_old_limit(self):
+        briefing = kitchen_flow.KitchenPage("今日经营目标", "begin-shift", 800)
+        unknown = kitchen_flow.KitchenPage("未识别画面")
+        live = kitchen_flow.KitchenPage("营业中", "run-shift", 800)
+        self.shift.side_effect = _StartedShift
+        started = False
+
+        def current_page(_):
+            nonlocal started
+            if not started:
+                started = True
+                return briefing
+            return live if self.elapsed >= 90 else unknown
+
+        with patch.object(kitchen_flow, "_current_page", side_effect=current_page):
+            with self.assertRaises(_StartedShift):
+                kitchen_flow.run_flow(self.directory)
+        self.assertGreaterEqual(self.elapsed, 90)
+        self.save.assert_not_called()
+
+    def test_stalled_unknown_page_still_times_out_at_uncertain_limit(self):
+        with self.assertRaisesRegex(RuntimeError, "等待可执行操作超时"):
+            self.run_pages(repeat(kitchen_flow.KitchenPage("未识别画面")))
+        self.assertGreaterEqual(self.elapsed, kitchen_flow.UNCERTAIN_PAGE_SECONDS)
+        self.assertEqual(self.save.call_args.args[1].name, "unknown-page.jpg")
 
     def test_two_alternating_pages_cannot_restart_clicks_forever(self):
         home = kitchen_flow.KitchenPage("活动主页", "open-briefing")

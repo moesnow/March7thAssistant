@@ -6,9 +6,9 @@ from .autoplot import AutoPlot
 from module.game import get_game_controller
 from module.automation.screenshot import Screenshot
 from module.logger import log
-from PySide6.QtCore import QObject, Signal, Qt
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
-from qfluentwidgets import InfoBar, InfoBarPosition
+from qfluentwidgets import InfoBarPosition
 from module.localization import tr
 import threading
 import time
@@ -121,6 +121,7 @@ class ToolManager:
             log.error(f"_show_screenshot_window_slot 发生异常: {e}")
             import traceback
             log.error(traceback.format_exc())
+            self.show_error_dialog(tr("无法打开截图窗口，请重试"))
 
     def show_screenshot_window(self):
         """触发显示截图窗口的信号（可从任何线程调用）"""
@@ -129,15 +130,10 @@ class ToolManager:
     def _show_error_dialog_slot(self, message: str):
         """槽函数：显示错误提示（自动在主线程中调用）"""
         try:
-            InfoBar.error(
-                title=tr('截图失败(╥╯﹏╰╥)'),
-                content=message,
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=QApplication.activeWindow()
-            )
+            from app.common.notice import NoticeEvent
+            from app.components.notice_bar import show_notice
+            show_notice(NoticeEvent.FAILED.level, message, title=tr('截图失败(╥╯﹏╰╥)'),
+                        position=InfoBarPosition.TOP, duration=5000, parent=QApplication.activeWindow())
         except Exception as e:
             log.error(f"_show_error_dialog_slot 发生异常: {e}")
 

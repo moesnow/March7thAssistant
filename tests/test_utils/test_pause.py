@@ -313,6 +313,23 @@ def test_stop_without_callback_has_no_timer(controller):
     assert controller._stop_timer is None
 
 
+def test_in_memory_stop_skips_stop_timeout_timer(monkeypatch):
+    """同进程内存模式下不启动进程强杀定时器，即使提前设过 on_stop_timeout 也由宿主统一托管。"""
+    monkeypatch.setattr(pause_mod, "STOP_GRACE_SECONDS", 0.05)
+    ctl = PauseController()
+    fired = threading.Event()
+    ctl.on_stop_timeout = fired.set
+    states = []
+    ctl.start_in_memory(on_state=states.append)
+    try:
+        ctl.request_stop()
+        assert ctl._stop_timer is None
+        assert not fired.wait(0.15)
+        assert states == [STATE_RUNNING, pause_mod.STATE_STOPPING]
+    finally:
+        ctl.stop_in_memory()
+
+
 
 # ---------- 后台输入：暂停与停止先释放键鼠 ----------
 

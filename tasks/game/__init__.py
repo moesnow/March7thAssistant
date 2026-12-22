@@ -417,6 +417,9 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
         return False
 
     def cloud_game_check_and_enter():
+        if getattr(cloud_game, "dismiss_web_overlays", lambda: False)():
+            time.sleep(0.5)
+
         def cloud_click_element(*args, **kwargs):
             kwargs.setdefault("prefer_frame_screenshot", False)
             return auto.click_element(*args, **kwargs)
@@ -630,6 +633,11 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
         pause_ctl.checkpoint()
         if not started:
             raise ConnectionError("启动或连接浏览器失败")
+        current_input = getattr(auto, "input_handler", None)
+        if current_input is not None and callable(getattr(auto, "reload_connection", None)):
+            expected_input = type(cloud_game.get_input_handler())
+            if type(current_input) is not expected_input:
+                auto.reload_connection()
         entry = cloud_startup_entry()
         if entry != "running":
             if entry == "resume_queue":

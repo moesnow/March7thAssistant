@@ -10,7 +10,10 @@ import org.junit.Test
 import top.m7a.CloudStage
 import top.m7a.GameClient
 import top.m7a.GameState
+import top.m7a.PermissionState
 import top.m7a.R
+import top.m7a.RunMode
+import top.m7a.ServiceState
 import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.TaskPhase
@@ -253,5 +256,20 @@ class HomeScreenTest {
         val afterUnrelated = unrelated.withUpdatedConfig(unrelated.config.copy(gameClient = GameClient.GLOBAL))
         assertEquals(TaskPhase.FAILED, afterUnrelated.phase)
         assertEquals("task_failed", afterUnrelated.errorCode)
+    }
+
+    @Test
+    fun webModeRowHintShowsOnlyWhenAdbPermissionIsReadyAndIdle() {
+        val ready = TaskState(permission = PermissionState.READY)
+        assertTrue(shouldShowWebModeRowHint(ready))
+        assertTrue(shouldShowWebModeRowHint(ready.copy(phase = TaskPhase.SUCCEEDED)))
+        assertTrue(shouldShowWebModeRowHint(ready.copy(phase = TaskPhase.FAILED)))
+
+        for (permission in PermissionState.entries - PermissionState.READY) {
+            assertFalse(permission.name, shouldShowWebModeRowHint(ready.copy(permission = permission)))
+        }
+        assertFalse(shouldShowWebModeRowHint(ready.copy(phase = TaskPhase.RUNNING)))
+        assertFalse(shouldShowWebModeRowHint(ready.copy(service = ServiceState.RECOVERING)))
+        assertFalse(shouldShowWebModeRowHint(ready.copy(config = TaskConfig(runMode = RunMode.WEBVIEW_CLOUD))))
     }
 }

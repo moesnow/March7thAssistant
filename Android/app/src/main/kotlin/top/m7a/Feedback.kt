@@ -43,6 +43,16 @@ internal fun scrubPrivateText(text: String): String = text
 /** 启动失败时的本地文件状态，不写入反馈文件或上报数据。 */
 internal enum class FeedbackFiles { PREPARING, READY, UNAVAILABLE }
 
+internal fun RunMode.wireName(): String = when (this) {
+    RunMode.ADB -> "adb"
+    RunMode.WEBVIEW_CLOUD -> "webview_cloud"
+}
+
+internal fun parseRunModeWire(value: String?): RunMode = when (value?.trim()?.lowercase()) {
+    "webview_cloud" -> RunMode.WEBVIEW_CLOUD
+    else -> RunMode.ADB
+}
+
 /** 一轮任务的概况：开始时写下，结束时补上结果。日志页顶部和反馈文件都读它。 */
 internal data class RunRecord(
     val id: String,
@@ -67,13 +77,42 @@ internal data class RunRecord(
     /** 这一轮是 Shizuku 服务中途停止导致的断开。 */
     val shizukuStopped: Boolean = false,
     val feedbackFiles: FeedbackFiles = FeedbackFiles.READY,
+    val runMode: RunMode = RunMode.ADB,
+    val webViewProvider: String? = null,
+    val webViewVersion: String? = null,
+    val bridgeVersion: String? = null,
+    val webViewCheckResult: String? = null,
+    val webViewFirstConnectResult: String? = null,
+    val webViewLastLaunchResult: String? = null,
+    val webViewLastLaunchErrorCode: String? = null,
 ) {
+    fun webViewDiagnostics(minVersion: Int = WebCloudHost.DEFAULT_MIN_WEBVIEW_VERSION): WebViewDiagnostics? {
+        if (runMode != RunMode.WEBVIEW_CLOUD &&
+            webViewProvider == null && webViewVersion == null && bridgeVersion == null &&
+            webViewCheckResult == null && webViewFirstConnectResult == null &&
+            webViewLastLaunchResult == null && webViewLastLaunchErrorCode == null
+        ) {
+            return null
+        }
+        return WebViewDiagnostics(
+            provider = webViewProvider,
+            version = webViewVersion,
+            minVersion = minVersion,
+            bridgeVersion = bridgeVersion,
+            checkResult = webViewCheckResult,
+            firstConnectResult = webViewFirstConnectResult,
+            lastLaunchResult = webViewLastLaunchResult,
+            lastLaunchErrorCode = webViewLastLaunchErrorCode,
+        )
+    }
+
     /** 反馈文件的 run.json 和上报的 meta.run 都是这份。 */
-    fun toMap(): Map<String, Any?> = linkedMapOf(
+    fun toMap(): Map<String, Any?> = linkedMapOf<String, Any?>(
         "id" to id,
         "task" to task.name,
-        "privilege" to privilege.name,
-        "client" to client.id,
+        "privilege" to if (runMode == RunMode.WEBVIEW_CLOUD) "NONE" else privilege.name,
+        "client" to if (runMode == RunMode.WEBVIEW_CLOUD) GameClient.CLOUD.id else client.id,
+        "run_mode" to runMode.wireName(),
         "started_at" to startedAt,
         "version" to version,
         "environment" to environment,
@@ -85,7 +124,15 @@ internal data class RunRecord(
         "disconnect" to disconnect,
         "cleanup" to cleanup,
         "shizuku_stopped" to shizukuStopped,
-    )
+    ).apply {
+        if (runMode == RunMode.WEBVIEW_CLOUD || webViewProvider != null) put("webview_provider", webViewProvider)
+        if (runMode == RunMode.WEBVIEW_CLOUD || webViewVersion != null) put("webview_version", webViewVersion)
+        if (runMode == RunMode.WEBVIEW_CLOUD || bridgeVersion != null) put("bridge_version", bridgeVersion)
+        if (runMode == RunMode.WEBVIEW_CLOUD || webViewCheckResult != null) put("webview_check_result", webViewCheckResult)
+        if (runMode == RunMode.WEBVIEW_CLOUD || webViewFirstConnectResult != null) put("webview_first_connect_result", webViewFirstConnectResult)
+        if (runMode == RunMode.WEBVIEW_CLOUD || webViewLastLaunchResult != null) put("webview_last_launch_result", webViewLastLaunchResult)
+        if (runMode == RunMode.WEBVIEW_CLOUD || webViewLastLaunchErrorCode != null) put("webview_last_launch_error_code", webViewLastLaunchErrorCode)
+    }
 
     fun encode(): String = Json.encode(toMap())
 
@@ -96,10 +143,14 @@ internal data class RunRecord(
     companion object {
         fun decode(text: String): RunRecord? = runCatching {
             val root = Json.decode(text) as Map<*, *>
+            val mode = parseRunModeWire(root["run_mode"] as? String)
+            val rawPriv = root["privilege"] as? String
+            val privilege = Privilege.entries.firstOrNull { it.name == rawPriv }
+                ?: if (mode == RunMode.WEBVIEW_CLOUD || rawPriv == "NONE") Privilege.SHIZUKU else return@runCatching null
             RunRecord(
                 id = root["id"] as String,
                 task = TaskId.valueOf(root["task"] as String),
-                privilege = Privilege.valueOf(root["privilege"] as String),
+                privilege = privilege,
                 client = GameClient.entries.first { it.id == root["client"] },
                 startedAt = root["started_at"] as Long,
                 version = root["version"] as String,
@@ -118,6 +169,14 @@ internal data class RunRecord(
                 cleanup = root["cleanup"] as? String,
                 shizukuStopped = root["shizuku_stopped"] == true,
                 feedbackFiles = if (root["feedback_incomplete"] == true) FeedbackFiles.UNAVAILABLE else FeedbackFiles.READY,
+                runMode = mode,
+                webViewProvider = root["webview_provider"] as? String,
+                webViewVersion = root["webview_version"] as? String,
+                bridgeVersion = root["bridge_version"] as? String,
+                webViewCheckResult = root["webview_check_result"] as? String,
+                webViewFirstConnectResult = root["webview_first_connect_result"] as? String,
+                webViewLastLaunchResult = root["webview_last_launch_result"] as? String,
+                webViewLastLaunchErrorCode = root["webview_last_launch_error_code"] as? String,
             )
         }.getOrNull()
     }
@@ -170,9 +229,11 @@ internal fun readFeedbackAttachments(directory: File): FeedbackAttachments = run
 
 internal fun readFeedbackFrames(directory: File): List<FeedbackFrame> = readFeedbackAttachments(directory).frames
 
-/** 反馈文件的设置副本：支援角色只留角色，好友昵称换成星号。 */
-internal fun TaskConfig.feedbackSettings(): String =
-    copy(supports = supports.map { if (it.owner.isEmpty()) it else it.copy(owner = "***") }).encode()
+/** 反馈文件的设置副本：支援好友昵称与记忆开拓者名称换成星号。 */
+internal fun TaskConfig.feedbackSettings(): String = copy(
+    supports = supports.map { if (it.owner.isEmpty()) it else it.copy(owner = "***") },
+    currencyWarsTrailblazerName = if (currencyWarsTrailblazerName.isEmpty()) "" else "***",
+).encode()
 
 private const val MB = 1024L * 1024
 private val marketNameKeys = listOf(
@@ -255,11 +316,42 @@ private fun deviceName(properties: Map<String, String>): String =
     marketNameKeys.firstNotNullOfOrNull { properties[it] } ?: Build.MODEL
 
 /** 日志开头和日志页顶部的一行：版本、机型、系统、权限方式和游戏客户端。version.txt 本身带 v，这里先去掉再拼。 */
-internal fun environmentLine(version: String, device: String, release: String, sdk: Int, privilege: Privilege, client: String) =
-    "v${version.removePrefix("v")} · $device · Android $release（API $sdk）· ${if (privilege == Privilege.ROOT) "Root" else "Shizuku"} · $client"
+internal fun environmentLine(
+    version: String,
+    device: String,
+    release: String,
+    sdk: Int,
+    privilege: Privilege,
+    client: String,
+    runMode: RunMode = RunMode.ADB,
+    webView: WebViewDiagnostics? = null,
+): String {
+    val head = "v${version.removePrefix("v")} · $device · Android $release（API $sdk）"
+    if (runMode == RunMode.WEBVIEW_CLOUD) {
+        val wvLabel = listOfNotNull(
+            webView?.provider?.takeIf { it.isNotBlank() },
+            webView?.version?.takeIf { it.isNotBlank() },
+        ).joinToString(" ").ifEmpty { "未知" }
+        val bridge = webView?.bridgeVersion?.takeIf { it.isNotBlank() } ?: "未知"
+        return "$head· 网页云游戏 · WebView $wvLabel · bridge $bridge"
+    }
+    return "$head· ${if (privilege == Privilege.ROOT) "Root" else "Shizuku"} · $client"
+}
 
-internal fun Context.environmentLine(privilege: Privilege, client: String): String = environmentLine(
-    BuildConfig.VERSION_NAME, deviceName(systemProperties()), Build.VERSION.RELEASE, Build.VERSION.SDK_INT, privilege, client,
+internal fun Context.environmentLine(
+    privilege: Privilege,
+    client: String,
+    runMode: RunMode = RunMode.ADB,
+    webView: WebViewDiagnostics? = null,
+): String = environmentLine(
+    BuildConfig.VERSION_NAME,
+    deviceName(systemProperties()),
+    Build.VERSION.RELEASE,
+    Build.VERSION.SDK_INT,
+    privilege,
+    client,
+    runMode,
+    webView,
 )
 
 private fun Context.packageVersion(name: String): String? = runCatching {
@@ -286,8 +378,11 @@ internal fun Context.environmentSnapshot(
     oplusPermissionMonitoringConfirmed: Boolean? = null,
     displayScaleDiagnosis: Map<String, Any?>? = null,
     gameExitDiagnosis: Map<String, Any?>? = null,
+    runMode: RunMode = RunMode.ADB,
+    webView: WebViewDiagnostics? = null,
 ): Map<String, Any?> {
-    val properties = systemProperties() + privilegedSystemProperties(privilege, permission)
+    val isWebCloud = runMode == RunMode.WEBVIEW_CLOUD
+    val properties = systemProperties() + if (isWebCloud) emptyMap() else privilegedSystemProperties(privilege, permission)
     val activities = getSystemService(ActivityManager::class.java)
     val power = runCatching { getSystemService(PowerManager::class.java) }.getOrNull()
     val memory = runCatching { ActivityManager.MemoryInfo().also(activities::getMemoryInfo) }.getOrNull()
@@ -304,6 +399,7 @@ internal fun Context.environmentSnapshot(
             "version" to BuildConfig.VERSION_NAME, "version_code" to BuildConfig.VERSION_CODE,
             "build_type" to BuildConfig.BUILD_TYPE, "package" to packageName,
         ),
+        "run_mode" to runMode.wireName(),
         "device" to linkedMapOf(
             "manufacturer" to Build.MANUFACTURER, "brand" to Build.BRAND, "model" to Build.MODEL,
             "market_name" to marketNameKeys.firstNotNullOfOrNull { properties[it] },
@@ -332,7 +428,8 @@ internal fun Context.environmentSnapshot(
         "locale" to resources.configuration.locales[0].toLanguageTag(),
         "time_zone" to TimeZone.getDefault().id,
         "permission" to linkedMapOf<String, Any?>(
-            "privilege" to privilege.name.lowercase(), "state" to permission.name.lowercase(),
+            "privilege" to if (isWebCloud) "none" else privilege.name.lowercase(),
+            "state" to if (isWebCloud) "not_required" else permission.name.lowercase(),
             "notifications" to runCatching { getSystemService(NotificationManager::class.java).areNotificationsEnabled() }.getOrNull(),
             "ignore_battery_optimizations" to runCatching {
                 power?.isIgnoringBatteryOptimizations(packageName)
@@ -343,11 +440,14 @@ internal fun Context.environmentSnapshot(
         },
         "shizuku" to shizukuSnapshot(),
         "game" to linkedMapOf(
-            "client" to client.id,
+            "client" to if (isWebCloud) GameClient.CLOUD.id else client.id,
             "installed" to GameClient.entries.mapNotNull { it.packageName }.associateWith { packageVersion(it) },
         ),
         "last_exit" to lastProcessExitDescription(),
     ).apply {
+        if (webView != null) {
+            put("webview", webView.toMap())
+        }
         if (honorSmartResolutionConfirmed != null) {
             put("honor_smart_resolution_confirmed", honorSmartResolutionConfirmed)
         }
@@ -474,9 +574,25 @@ internal fun feedbackSummary(sources: FeedbackSources, frames: List<FeedbackFram
             appendLine("系统版本：" + rom.entries.joinToString("；") { "${it.key}=${it.value}" })
         }
         appendLine("内存：${memory["total_mb"]} MB，可用 ${memory["available_mb"]} MB；存储剩余 ${env.child("storage")["free_mb"]} MB")
+        (env["run_mode"] as? String)?.takeIf { it.isNotBlank() }?.let { mode ->
+            val modeLabel = if (mode == "webview_cloud") "网页云游戏（webview_cloud）" else "ADB 触屏（$mode）"
+            appendLine("运行方式：$modeLabel")
+        }
         appendLine("权限：${permission["privilege"]}（${permission["state"]}）；通知 ${permission["notifications"]}；" +
             "忽略电池优化 ${permission["ignore_battery_optimizations"]}；后台受限 ${permission["background_restricted"]}")
         appendLine("游戏：${game["client"]} · ${game["installed"]}")
+        (env["webview"] as? Map<*, *>)?.takeIf { it.isNotEmpty() }?.let { wv ->
+            val parts = buildList {
+                add("提供方=${wv["provider"] ?: "未知"}")
+                add("版本=${wv["version"] ?: "未知"}")
+                add("bridge=${wv["bridge_version"] ?: "未知"}")
+                wv["check_result"]?.let { add("预检=$it") }
+                wv["first_connect_result"]?.let { add("首连=$it") }
+                wv["last_launch_result"]?.let { add("最近开局=$it") }
+                wv["last_launch_error_code"]?.let { add("开局错误码=$it") }
+            }
+            appendLine("WebView：${parts.joinToString("，")}")
+        }
         (env["honor_smart_resolution_confirmed"] as? Boolean)?.let { confirmed ->
             appendLine("荣耀智能分辨率：${if (confirmed) "已确认关闭" else "尚未确认关闭"}")
         }

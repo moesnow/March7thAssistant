@@ -21,35 +21,35 @@ license: GPL-3.0
 
 ## 1. 找到安装位置
 
-1. 读 `%LOCALAPPDATA%\March7thAssistant\installs.json`：小助手每次启动都会登记安装路径与版本，最近使用的排在最前。
+1. 读安装登记文件：Windows 为 `%LOCALAPPDATA%\March7thAssistant\installs.json`，macOS / Linux 为 `${XDG_DATA_HOME:-~/.local/share}/March7thAssistant/installs.json`；小助手每次启动都会登记安装路径与版本，最近使用的排在最前。
 2. 用户给出的路径。
-3. 少数常见位置（如 `~\Games\March7thAssistant`、`D:\March7thAssistant`）。**不要全盘搜索**；找不到就问用户。
+3. 少数常见位置（Windows 如 `~\Games\March7thAssistant`、`D:\March7thAssistant`；macOS 如 `/Applications/March7th Assistant.app`）。**不要全盘搜索**；找不到就问用户。
 
-安装目录里有 `March7th Launcher.exe`（图形界面）、`March7th Assistant.exe`（命令行，需要管理员权限）、
-`m7a.exe`（给脚本与 AI 用的命令行）。`--status` 返回 `data_dir`、`config_file`、`logs_dir` 和 `runs_dir` 的完整路径。
-源码目录（有 `main.py`、`app.py`）用 `python main.py` 代替 `m7a.exe`，参数完全相同。
+Windows 安装目录里有 `March7th Launcher.exe`（图形界面）、`March7th Assistant.exe`（命令行，需要管理员权限）、
+`m7a.exe`（给脚本与 AI 用的命令行）。macOS 安装版为 `/Applications/March7th Assistant.app`，图形界面入口为 `.app` 本体（可用 `open -a "March7th Assistant"` 启动），命令行入口为 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a"`，只读资源位于 `.app/Contents/Resources/`，可写用户数据默认位于 `~/Library/Application Support/March7thAssistant/userdata`。
+`--status` 返回 `data_dir`、`config_file`、`logs_dir` 和 `runs_dir` 的完整路径。
+源码目录（有 `main.py`、`app.py`）用 `python main.py` 代替 `m7a.exe` / `m7a`，参数完全相同。
 还没安装：按 [安装说明](references/install.md) 操作。
 
-## 2. 用 m7a.exe 操作
+## 2. 用 m7a.exe / m7a 操作
 
-`m7a.exe` 不需要管理员权限：查询类命令直接返回；运行任务需要管理员权限，默认会弹出一次 UAC 由用户点「是」，
-用户开启了「免 UAC 运行」时不弹（见第 5 节）。任务在最小化的管理员窗口中执行，
-**输出会实时转回你的终端，结束后返回任务的真实退出码**。
+- **Windows**：`m7a.exe` 不需要管理员权限；查询类命令直接返回；运行任务需要管理员权限，默认会弹出一次 UAC 由用户点「是」，用户开启了「免 UAC 运行」时不弹（见第 5 节）。任务在最小化的管理员窗口中执行，**输出会实时转回你的终端，结束后返回任务的真实退出码**。
+- **macOS / Linux**：直接执行 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a"`（或源码 `python main.py`），**不需要 UAC 提权**，也没有「免 UAC 运行」设置；`--detach` 仅用于 Windows 未提权移交管理员窗口，在 macOS/Linux 上请直接前台运行等待或使用终端自身的后台运行方式。
 
-| 命令（在安装目录执行） | 作用 |
+| 命令（Windows 在安装目录执行；macOS 把 `.\m7a.exe` 换为 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a"`） | 作用 |
 |---|---|
 | `.\m7a.exe --status` | 版本、首次使用是否已确认、游戏路径是否有效、图形界面是否在运行、运行任务是否会弹 UAC、多账号（`accounts`）、正在运行的任务、最近 5 次运行（JSON） |
 | `.\m7a.exe --list --json` | 全部任务 ID 与名称 |
 | `.\m7a.exe <任务ID> --after-finish None` | 运行任务并等待结束 |
 | `.\m7a.exe --workflow-name "流程名称"` | 运行用户在「流程编排」里建好的流程（`--list-workflows` 查看名称） |
-| `.\m7a.exe <任务ID> --after-finish None --detach` | 启动后立即返回运行编号，不等待（长任务用） |
+| `.\m7a.exe <任务ID> --after-finish None --detach` | 仅 Windows 未提权移交时生效：启动后立即返回运行编号，不等待（长任务用） |
 | `.\m7a.exe --follow latest` | 跟随最近一次运行的输出直到结束（也可写运行编号） |
 | `.\m7a.exe --control current pause` | 暂停 / 继续 / 停止正在运行的任务（`pause` / `resume` / `stop`），图形界面启动的任务也可以 |
 | `.\m7a.exe --report [运行编号] --json` | 把一次运行（默认最近一次）的日志、电脑信息和出错截图发给开发者，返回诊断编号；先征得用户同意，见第 7 节 |
 
 - 运行类命令加 `--json`，最后一行输出完整运行记录；所有 JSON 输出只含 ASCII，中文以 `\uXXXX` 转义。
 - PowerShell 读取中文输出前先执行 `[Console]::OutputEncoding = [Text.Encoding]::UTF8`，否则可能出现个别乱码字符。
-- 安装目录里**没有 `m7a.exe`** 说明是旧版本：见 [排查说明](references/troubleshooting.md#旧版本没有-m7aexe) 的替代做法，并建议用户更新。
+- **仅 Windows** 安装目录里没有 `m7a.exe` 才说明是旧版本：见 [排查说明](references/troubleshooting.md#旧版本没有-m7aexe) 的替代做法，并建议用户更新（macOS 安装版没有 `m7a.exe`，对应入口是 `.app/Contents/MacOS/m7a`）。
 
 | 退出码 | 含义 | 该怎么做 |
 |---|---|---|
@@ -179,8 +179,10 @@ license: GPL-3.0
 
 ## 8. 更新与其他
 
-- 更新小助手：`.\m7a.exe app_update` 或在图形界面检查更新；不要用完整包覆盖已有安装。
+- 更新小助手：
+  - **Windows**：运行 `.\m7a.exe app_update` 或在图形界面检查更新；不要用完整包直接覆盖未备份的旧目录。
+  - **macOS 安装版（`.app`）**：支持应用内自动更新（GitHub / Mirror 酱双渠道）及命令行 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a" app_update`（若安装目录需要管理员权限，请在图形界面内更新以弹出系统授权框）；也可手动下载兼容的 `March7thAssistant_full_macos_arm64.dmg`，关闭小助手后拖入「应用程序」替换原 `.app`（用户数据单独保存在 `~/Library/Application Support/March7thAssistant/userdata`，升级不会丢失）。源码运行暂不支持 `app_update`。
 - 这份说明复制到技能目录后，小助手启动时会自动更新副本，不需要你处理。`--status` 的 `agent_skill_copies` 列出各副本的状态：`updated` 表示刚更新过，重新读一遍再继续；`modified` 表示副本被改过，不会自动覆盖，由用户决定是否换成随包版本。
 - 这里写的与 `--help` 或实际行为不符时，以 `--status` 的 `agent_skill` 指向的随包说明为准。
-- 打开图形界面：运行 `March7th Launcher.exe`（会弹 UAC）。
-- Mirror酱 是可选的付费下载加速（支持项目维护），只在 GitHub 下载困难时提及，不要索要或代填 CDK。
+- 打开图形界面：Windows 运行 `March7th Launcher.exe`（会弹 UAC）；macOS 运行 `open -a "March7th Assistant"` 或直接从「应用程序」打开「三月七小助手」。
+- Mirror酱 是可选的付费下载加速（支持项目维护，支持 Windows 与 macOS 安装版自动更新），只在 GitHub 下载困难时提及，不要索要或代填 CDK。

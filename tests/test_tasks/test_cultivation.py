@@ -294,3 +294,63 @@ def test_detail_ocr_miss_retries_without_reclicking_detail_tab(monkeypatch):
     assert reader.detail_clicks == 0
     assert reader.tab == "detail"
     assert reader.grabs >= 1
+
+
+def test_post_level_grab_error_preserves_progress_and_marks_failure(monkeypatch):
+    import tasks.cultivation as cult_mod
+
+    class GrabFailReader:
+        def __init__(self):
+            self.tab = "detail"
+            self.grab_calls = 0
+
+        def grab(self):
+            self.grab_calls += 1
+            if self.grab_calls == 1:
+                raise RuntimeError("截图超时")
+
+        def open_tab(self, tab):
+            self.tab = tab
+
+        def close(self):
+            pass
+
+    char_a = {
+        "name": "流萤",
+        "path": "毁灭",
+        "is_trailblazer": False,
+        "level": 60,
+        "skills": [{"type": "战技", "level": 10, "max_level": 10}],
+        "relics": {"pieces": [{"level": 15}] * 6},
+    }
+
+    monkeypatch.setattr(cult_mod.screen, "change_to", lambda *a, **kw: None)
+    monkeypatch.setattr(cult_mod, "_is_on_detail_tab", lambda: True)
+    monkeypatch.setattr(
+        cult_mod,
+        "iter_matching_characters",
+        lambda reader, targets: [("流萤", {"name": "流萤", "path": "毁灭", "is_trailblazer": False})],
+    )
+    monkeypatch.setattr(
+        cult_mod,
+        "upgrade_selected_character_level",
+        lambda target_level=80: {"upgrades": 2, "ascensions": 0, "stopped_reason": "reached_target"},
+    )
+
+    out = cult_mod._run_unified_character_pass(
+        [char_a],
+        run_level=True,
+        run_traces=False,
+        run_equip=False,
+        target_level=80,
+        target_basic=6,
+        target_main=10,
+        max_characters=5,
+        reader=GrabFailReader(),
+    )
+
+    assert out["level"] == [{"upgrades": 2, "ascensions": 0, "stopped_reason": "reached_target", "name": "流萤", "found": True}]
+    assert cult_mod._made_character_progress(out) is True
+    assert out.get("_errors")
+    monkeypatch.setattr(cult_mod.Cultivation, "run", staticmethod(lambda only=None: out))
+    assert cult_mod.run() is False

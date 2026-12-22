@@ -67,6 +67,8 @@ def value_text(key, value, subkey=None):
         if isinstance(info, str) and info and info != name:
             return f"{name} · {info}"
         return name
+    if key == "cloud_game_max_queue_time" and value == 0:
+        return tr("无限制")
     label = CHOICES.get(key, {}).get(value)
     if label is not None:
         return tr(label)

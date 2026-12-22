@@ -1,4 +1,5 @@
 import sys
+import threading
 import time
 import math
 from contextlib import contextmanager
@@ -18,6 +19,7 @@ from utils.image_utils import ImageUtils
 from utils.pause import pause_ctl, pause_guard
 from module.game import get_game_controller
 from module.game.adb_transport import AdbError
+from module.game.cloud_errors import WebCloudError
 from module.localization import tr
 from module.ocr import ocr
 from module.config import cfg
@@ -77,8 +79,32 @@ class Automation(metaclass=SingletonMeta):
             # 设置页可以先打开并修复配置，实际发出输入前仍须解析有效连接。
             pass
         self.img_cache = {}
+        self._stats_lock = threading.Lock()
+        self.template_match_time = 0.0
+        self.template_match_count = 0
         self._debug_overlay = None
         self._debug_initialized = False
+
+    def reset_match_stats(self):
+        """重置模板匹配耗时与次数统计。"""
+        lock = getattr(self, "_stats_lock", None)
+        if lock is None:
+            self.template_match_time = 0.0
+            self.template_match_count = 0
+            return
+        with lock:
+            self.template_match_time = 0.0
+            self.template_match_count = 0
+
+    def _record_template_match(self, elapsed: float):
+        lock = getattr(self, "_stats_lock", None)
+        if lock is None:
+            self.template_match_time = getattr(self, "template_match_time", 0.0) + max(0.0, elapsed)
+            self.template_match_count = getattr(self, "template_match_count", 0) + 1
+            return
+        with lock:
+            self.template_match_time += max(0.0, elapsed)
+            self.template_match_count += 1
 
     def __getattr__(self, name):
         if name in _INPUT_METHODS and self.__dict__.get("input_handler") is None:
@@ -277,7 +303,7 @@ class Automation(metaclass=SingletonMeta):
                     return result
                 elif timeout > 0 and not touch_device:
                     self.logger.error("截图失败：未能获取游戏窗口画面" if background else "截图失败：没有找到游戏窗口")
-            except (AdbError, GameWindowLost):
+            except (AdbError, GameWindowLost, WebCloudError):
                 raise
             except Exception as e:
                 if timeout <= 0:
@@ -359,10 +385,12 @@ class Automation(metaclass=SingletonMeta):
                 if cacheable:
                     self.img_cache[target] = {'mask': mask, 'template': template}
             screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)  # 将截图转换为RGB
+            match_started = time.monotonic()
             if mask is not None:
                 matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range, mask)  # 执行缩放并匹配模板
             else:
                 matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range)  # 执行缩放并匹配模板
+            self._record_template_match(time.monotonic() - match_started)
 
             # 这里的相似度文本说明有问题，对于无mask匹配相似度越高越好。有mask匹配则是越低越好
             self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 相似度：{matchVal:.2f} 匹配阈值：{threshold}")
@@ -424,7 +452,9 @@ class Automation(metaclass=SingletonMeta):
             if template is None:
                 raise ValueError(f"读取图片失败：{target}")
             bw_map = self.generate_black_white_map(pixel_bgr)
+            match_started = time.monotonic()
             cnt = ImageUtils.count_template_matches(bw_map, template, threshold)
+            self._record_template_match(time.monotonic() - match_started)
             self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 匹配数量：{cnt} 匹配阈值：{threshold} 目标像素BGR：{pixel_bgr}")
             return cnt
         except Exception as e:
@@ -442,9 +472,11 @@ class Automation(metaclass=SingletonMeta):
             if template is None:
                 raise ValueError(f"读取图片失败：{target}")
             screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2GRAY)
+            match_started = time.monotonic()
             matches = ImageUtils.scale_and_match_template_with_multiple_targets(
                 screenshot, template, threshold, scale_range, mask_top_right_ratio=mask_top_right_ratio
             )
+            self._record_template_match(time.monotonic() - match_started)
             if len(matches) == 0:
                 return []
             new_matches = []
@@ -699,8 +731,20 @@ class Automation(metaclass=SingletonMeta):
             # if "DmlExecutionProvider" in providers:
             #     preferred.append("DmlExecutionProvider")
             preferred.append("CPUExecutionProvider")
-            self._yolo_sessions[model_path] = ort.InferenceSession(model_path, providers=preferred)
+            kwargs = {"providers": preferred}
+            if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+                sess_options = ort.SessionOptions()
+                sess_options.intra_op_num_threads = 2
+                sess_options.inter_op_num_threads = 1
+                kwargs["sess_options"] = sess_options
+            self._yolo_sessions[model_path] = ort.InferenceSession(model_path, **kwargs)
         return self._yolo_sessions[model_path]
+
+    def clear_yolo_sessions(self):
+        """释放已缓存的 YOLO ONNX 会话，避免安卓端任务结束后常驻内存。"""
+        sessions = getattr(self, "_yolo_sessions", None)
+        if isinstance(sessions, dict):
+            sessions.clear()
 
     def _normalize_yolo_input_size(self, input_size):
         """将YOLO输入尺寸标准化为 (width, height)。"""
@@ -1131,7 +1175,7 @@ class Automation(metaclass=SingletonMeta):
             if error.code not in ("frame_clock_unavailable", "frame_timeout"):
                 raise
             return None
-        except GameWindowLost:
+        except (GameWindowLost, WebCloudError):
             raise
         except RuntimeError:
             return None

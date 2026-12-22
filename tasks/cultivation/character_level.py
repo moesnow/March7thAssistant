@@ -121,12 +121,19 @@ def iter_matching_characters(
                     else:
                         log.warning(f"角色顶栏第 {page + 1} 页读取摘要失败：{retry_err or err}")
                         continue
-            # 复用 character_export 的开拓者身份判定；无法确认身份时安全跳过，避免昵称撞名误匹配
+            # 复用 character_export 的开拓者身份判定（含信息页兜底）；无法确认身份时安全跳过，避免昵称撞名误匹配
             if summary.get("is_trailblazer") is None:
                 from tasks.character_export import parser as export_parser
                 identified = export_parser.is_trailblazer(
                     str(summary.get("name") or ""), bool(summary.get("switchable"))
                 )
+                if identified is None and hasattr(reader, "read_trailblazer_intro"):
+                    try:
+                        identified = reader.read_trailblazer_intro()
+                    except FATAL_GAME_ERRORS:
+                        raise
+                    except Exception:
+                        identified = None
                 if identified is None:
                     continue
                 summary = dict(summary)

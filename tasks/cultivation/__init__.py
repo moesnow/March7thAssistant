@@ -142,71 +142,107 @@ def _run_unified_character_pass(
     try:
         screen.change_to("menu")
         screen.change_to("character")
-        for name, summary in iter_matching_characters(active_reader, list(merged_by_ident.values())):
-            ident = _character_identity(summary)
-            found_idents.add(ident)
-            aborted = False
-            if ident in level_by_ident:
-                c = level_by_ident[ident]
-                log.info(f"[合并培养] 升级/晋阶：{name}（当前 {c.get('level')} 级 -> 目标 {target_level} 级）")
-                try:
-                    outcome = upgrade_selected_character_level(target_level=target_level)
-                    outcome["name"] = name
-                    outcome["found"] = True
-                    out["level"].append(outcome)
-                except FATAL_GAME_ERRORS:
-                    raise
-                except Exception as err:
-                    log.warning(f"[合并培养] 角色 {name} 升级/晋阶异常，保留已完成结果并尝试恢复：{err}")
-                    out["level"].append({"name": name, "found": True, "error": str(err)})
-                    if not _recover_reader_to_detail(active_reader):
-                        aborted = True
-                else:
-                    if hasattr(active_reader, "grab"):
-                        active_reader.grab()
-            if aborted:
-                break
-            if ident in trace_by_ident:
-                c = trace_by_ident[ident]
-                log.info(f"[合并培养] 行迹加点：{name}")
-                try:
-                    _restore_full_frame_and_tab(active_reader, "traces")
-                    outcome = upgrade_selected_character_traces(
-                        target_basic=target_basic,
-                        target_main=target_main,
-                        char_skills=c.get("skills"),
-                    )
-                    outcome["name"] = name
-                    outcome["found"] = True
-                    out["traces"].append(outcome)
-                    _restore_full_frame_and_tab(active_reader, "detail")
-                except FATAL_GAME_ERRORS:
-                    raise
-                except Exception as err:
-                    log.warning(f"[合并培养] 角色 {name} 行迹加点异常，保留已完成结果并尝试恢复：{err}")
-                    out["traces"].append({"name": name, "found": True, "error": str(err)})
-                    if not _recover_reader_to_detail(active_reader):
-                        aborted = True
-            if aborted:
-                break
-            if ident in equip_by_ident:
-                log.info(f"[合并培养] 官方智能装配：{name}")
-                try:
-                    _restore_full_frame_and_tab(active_reader, "relics")
-                    outcome = smart_equip_selected_character()
-                    outcome["name"] = name
-                    outcome["found"] = True
-                    out["equip"].append(outcome)
-                    _restore_full_frame_and_tab(active_reader, "detail")
-                except FATAL_GAME_ERRORS:
-                    raise
-                except Exception as err:
-                    log.warning(f"[合并培养] 角色 {name} 官方智能装配异常，保留已完成结果并尝试恢复：{err}")
-                    out["equip"].append({"name": name, "found": True, "error": str(err)})
-                    if not _recover_reader_to_detail(active_reader):
-                        aborted = True
-            if aborted:
-                break
+        try:
+            for name, summary in iter_matching_characters(active_reader, list(merged_by_ident.values())):
+                ident = _character_identity(summary)
+                found_idents.add(ident)
+                aborted = False
+                if ident in level_by_ident:
+                    c = level_by_ident[ident]
+                    log.info(f"[合并培养] 升级/晋阶：{name}（当前 {c.get('level')} 级 -> 目标 {target_level} 级）")
+                    try:
+                        outcome = upgrade_selected_character_level(target_level=target_level)
+                        outcome["name"] = name
+                        outcome["found"] = True
+                        out["level"].append(outcome)
+                    except FATAL_GAME_ERRORS:
+                        raise
+                    except Exception as err:
+                        log.warning(f"[合并培养] 角色 {name} 升级/晋阶异常，保留已完成结果并尝试恢复：{err}")
+                        out["level"].append({"name": name, "found": True, "error": str(err)})
+                        if not _recover_reader_to_detail(active_reader):
+                            aborted = True
+                    else:
+                        try:
+                            if hasattr(active_reader, "grab"):
+                                active_reader.grab()
+                        except FATAL_GAME_ERRORS:
+                            raise
+                        except Exception as err:
+                            log.warning(f"[合并培养] 角色 {name} 升级后抓帧恢复异常，保留已完成升级结果：{err}")
+                            out.setdefault("_errors", []).append(f"{name}:level_post_grab:{err}")
+                            if not _recover_reader_to_detail(active_reader):
+                                aborted = True
+                if aborted:
+                    break
+                if ident in trace_by_ident:
+                    c = trace_by_ident[ident]
+                    log.info(f"[合并培养] 行迹加点：{name}")
+                    traces_recorded = False
+                    try:
+                        _restore_full_frame_and_tab(active_reader, "traces")
+                        outcome = upgrade_selected_character_traces(
+                            target_basic=target_basic,
+                            target_main=target_main,
+                            char_skills=c.get("skills"),
+                        )
+                        outcome["name"] = name
+                        outcome["found"] = True
+                        out["traces"].append(outcome)
+                        traces_recorded = True
+                    except FATAL_GAME_ERRORS:
+                        raise
+                    except Exception as err:
+                        log.warning(f"[合并培养] 角色 {name} 行迹加点异常，保留已完成结果并尝试恢复：{err}")
+                        out["traces"].append({"name": name, "found": True, "error": str(err)})
+                        if not _recover_reader_to_detail(active_reader):
+                            aborted = True
+                    if traces_recorded and not aborted:
+                        try:
+                            _restore_full_frame_and_tab(active_reader, "detail")
+                        except FATAL_GAME_ERRORS:
+                            raise
+                        except Exception as err:
+                            log.warning(f"[合并培养] 角色 {name} 行迹结束后切回详情页异常，保留已完成结果：{err}")
+                            out.setdefault("_errors", []).append(f"{name}:traces_post_detail:{err}")
+                            if not _recover_reader_to_detail(active_reader):
+                                aborted = True
+                if aborted:
+                    break
+                if ident in equip_by_ident:
+                    log.info(f"[合并培养] 官方智能装配：{name}")
+                    equip_recorded = False
+                    try:
+                        _restore_full_frame_and_tab(active_reader, "relics")
+                        outcome = smart_equip_selected_character()
+                        outcome["name"] = name
+                        outcome["found"] = True
+                        out["equip"].append(outcome)
+                        equip_recorded = True
+                    except FATAL_GAME_ERRORS:
+                        raise
+                    except Exception as err:
+                        log.warning(f"[合并培养] 角色 {name} 官方智能装配异常，保留已完成结果并尝试恢复：{err}")
+                        out["equip"].append({"name": name, "found": True, "error": str(err)})
+                        if not _recover_reader_to_detail(active_reader):
+                            aborted = True
+                    if equip_recorded and not aborted:
+                        try:
+                            _restore_full_frame_and_tab(active_reader, "detail")
+                        except FATAL_GAME_ERRORS:
+                            raise
+                        except Exception as err:
+                            log.warning(f"[合并培养] 角色 {name} 智能装配后切回详情页异常，保留已完成结果：{err}")
+                            out.setdefault("_errors", []).append(f"{name}:equip_post_detail:{err}")
+                            if not _recover_reader_to_detail(active_reader):
+                                aborted = True
+                if aborted:
+                    break
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as err:
+            log.warning(f"[合并培养] 角色顶栏遍历发生可恢复异常，保留已完成结果：{err}")
+            out.setdefault("_errors", []).append(f"iter:{err}")
         for ident, c in level_by_ident.items():
             if ident not in found_idents:
                 out["level"].append({"name": str(c.get("name") or ""), "found": False})
@@ -362,6 +398,8 @@ def run(only: str | None = None) -> bool:
     if not summary:
         return False
     if summary.get("_characters_unavailable"):
+        return False
+    if summary.get("_errors"):
         return False
     if "plan" in summary and summary["plan"] is None:
         return False

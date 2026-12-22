@@ -144,6 +144,35 @@ def test_overview_retry_dispatches_only_requested_full_run_step(runner, monkeypa
     runner.Daily.routine.assert_not_called()
 
 
+@pytest.mark.parametrize("debug", [False, True])
+def test_kitchen_progress_images_require_explicit_sample_dir(runner, monkeypatch, tmp_path, debug):
+    from tools import kitchen, kitchen_entry, kitchen_flow
+
+    monkeypatch.delenv("M7A_KITCHEN_SAMPLE_DIR", raising=False)
+    if debug:
+        monkeypatch.setenv("M7A_KITCHEN_SAMPLE_DIR", str(tmp_path))
+    image = Image.new("RGB", (64, 64), "white")
+
+    def enter(*args, **kwargs):
+        kitchen_entry._save_sample(image, tmp_path / "entry.jpg", progress=True)
+
+    def flow(*args, **kwargs):
+        kitchen_flow._save_sample(image, tmp_path / "step.jpg", progress=True)
+        kitchen._save_sample(image, tmp_path / "failed.jpg")
+        return True
+
+    monkeypatch.setattr(kitchen_entry, "enter_kitchen", enter)
+    monkeypatch.setattr(kitchen_flow, "run_flow", flow)
+    runner.cfg.control_backend = "local"
+    runner.cfg.ui_profile = "pc_1080"
+    assert runner.main(action="kitchen") is True
+    assert (tmp_path / "entry.jpg").exists() is debug
+    assert (tmp_path / "step.jpg").exists() is debug
+    assert (tmp_path / "failed.jpg").is_file()
+    kitchen._save_sample(image, tmp_path / "standalone.jpg", progress=True)
+    assert (tmp_path / "standalone.jpg").is_file()
+
+
 @pytest.mark.parametrize("backend", ["local", "cloud"])
 def test_kitchen_cli_uses_the_entry_and_continuous_flow(runner, monkeypatch, backend):
     from tools import kitchen_entry, kitchen_flow
@@ -486,6 +515,8 @@ PC_TASK_HANDLERS = {
 def test_pc_command_dispatches_to_expected_handler(runner, action):
     if action in ("unknowable", "unknowabletemp") and sys.platform != "win32":
         pytest.skip("不可知域只支持 Windows 本地客户端")
+    if action == "app_update" and sys.platform != "win32":
+        pytest.skip("应用内自动更新仅支持 Windows")
     handler = runner
     for attribute in PC_TASK_HANDLERS[action].split("."):
         handler = getattr(handler, attribute)

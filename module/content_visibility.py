@@ -5,6 +5,7 @@ import sys
 from module.connection_values import configured_backend, configured_profile, is_touch_device
 from module.content_pages import PAGE_BY_ID
 from module.game_clients import find_game_client
+from module.update.capabilities import supports_in_app_update
 from tasks.weekly.currency_wars_strategy import STRATEGY_NAMES
 from utils.desktop_twin import in_desktop_twin
 
@@ -29,10 +30,12 @@ class Visibility:
     twin: bool
     collection: bool = False  # 不可知域选了庸众集：分形档案的设置不生效
     adb_cloud: bool = False  # 安卓设备选了云·星穹铁道 App
+    in_app_update: bool = False  # 是否支持应用内自动更新（Windows 与 Apple Silicon macOS 15+ 打包版）
 
     @classmethod
     def read(cls, config, platform=None):
         windows = (platform or sys.platform) == "win32"
+        in_app_update = supports_in_app_update(platform)
         backend, profile = configured_backend(config), configured_profile(config)
         invalid_backend = backend not in ("cloud", "adb", "local", "playcover")
         if invalid_backend:
@@ -43,7 +46,8 @@ class Visibility:
         return cls(backend, touch, windows, invalid_backend or invalid_profile,
                    config.get_value("currencywars_strategy") in tuple(STRATEGY_NAMES), in_desktop_twin(),
                    config.get_value("unknowable_mode") == "庸众集",
-                   backend == "adb" and client is not None and client.available and client.cloud)
+                   backend == "adb" and client is not None and client.available and client.cloud,
+                   in_app_update)
 
     def page(self, page):
         if page == "accounts":
@@ -64,8 +68,13 @@ class Visibility:
         if item.id in {"update_via_launcher", "launcher_path", "launcher_title_name", "update_game_timeout",
                        "auto_lower_graphics_enable", "auto_set_resolution_enable"}:
             return self.backend == "local" and self.windows
-        if item.id in {"autostart_open_gui", "uacFreeCard", "debug_mode_enable", "notify_winotify_enable"}:
+        if item.id in {
+            "autostart_open_gui", "uacFreeCard", "debug_mode_enable", "notify_winotify_enable",
+            "update_full_enable",
+        }:
             return self.windows
+        if item.id == "mirrorchyan_cdk":
+            return self.in_app_update
         if self.touch and item.id in TOUCH_HIDDEN:
             return False
         if self.touch and item.id in BUILD_TARGET_SETTINGS and not is_touch_device(self.backend):

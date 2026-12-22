@@ -7,6 +7,17 @@ from module.config.platform import get_control_backend
 
 input_deadline = ContextVar("input_dispatch_deadline", default=None)
 _dispatch_observer = ContextVar("input_dispatch_observer", default=None)
+# 本线程内后台输入的阻塞等待上限（秒），包括等待鼠标空闲和等待窗口恢复；
+# None 表示任务进程的默认行为：鼠标一直等到空闲、窗口最多等 WINDOW_WAIT_SECONDS（可随时暂停或停止）。
+_input_wait_limit = ContextVar("background_input_wait_limit", default=None)
+
+
+class InputInterrupted(RuntimeError):
+    """后台输入无法继续且需要用户处理（例如窗口持续最小化、无法读写光标）；不会触发重启游戏。"""
+
+
+class GameWindowLost(RuntimeError):
+    """游戏进程已退出或长时间找不到游戏窗口：与前台模式找不到窗口一样按普通错误处理（启动阶段会重启游戏）。"""
 
 
 def input_deadline_reached(now):
@@ -24,6 +35,17 @@ def limit_input_deadline(deadline):
         yield
     finally:
         input_deadline.reset(token)
+
+
+@contextmanager
+def input_wait_limit(seconds, *, deadline=None):
+    """限制后台输入的阻塞等待，并按可选的单调时钟截止时间检查输入。"""
+    token = _input_wait_limit.set(max(0.0, float(seconds)))
+    try:
+        with limit_input_deadline(deadline):
+            yield
+    finally:
+        _input_wait_limit.reset(token)
 
 
 @contextmanager

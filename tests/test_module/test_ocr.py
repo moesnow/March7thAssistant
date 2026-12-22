@@ -283,8 +283,15 @@ class TestDisableOpenVINOTelemetry:
 def isolated_ort_session(monkeypatch):
     from rapidocr.inference_engine import onnxruntime
 
+    original_init = getattr(
+        onnxruntime.OrtInferSession,
+        "_march7th_original_init_sess_opts",
+        onnxruntime.OrtInferSession._init_sess_opts,
+    )
+
     class IsolatedSession(onnxruntime.OrtInferSession):
-        pass
+        _init_sess_opts = staticmethod(original_init)
+        _march7th_kleidiai_disabled = False
 
     monkeypatch.setattr(onnxruntime, "OrtInferSession", IsolatedSession)
     return IsolatedSession
