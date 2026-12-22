@@ -2798,6 +2798,7 @@ def test_failed_run_sends_error_notification_to_qqbot(entry, device, monkeypatch
         notification_pkg.notif, "notify",
         lambda **kwargs: sent.append(kwargs),
     )
+    monkeypatch.setattr(notification_pkg.notif, "_has_image_notifier", lambda: True)
     bridge = Bridge()
 
     result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, True, "zh_CN",
@@ -2857,6 +2858,7 @@ def test_notification_guard_blocks_unverified_image(entry, monkeypatch):
     sent = []
     monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
     monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr(notification_pkg.notif, "_has_image_notifier", lambda: True)
     # 让 OCR 不可用，验证「无法确认已脱敏 → 改发文字」分支。
     monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: None)
     entry._install_notification_guard()
@@ -2890,6 +2892,7 @@ def test_notification_guard_masks_image_with_ocr(entry, monkeypatch):
     sent = []
     monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
     monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr(notification_pkg.notif, "_has_image_notifier", lambda: True)
     entry._install_notification_guard()
 
     lines = [[[[0, 0], [16, 0], [16, 16], [0, 16]], ("开拓等级 70", 0.99)]]
@@ -2912,6 +2915,33 @@ def test_notification_guard_masks_image_with_ocr(entry, monkeypatch):
         monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image, r=result: r)
         notification_pkg.notif.notify(content=label, image=buf)
         assert sent[-1]["image"] is None
+
+
+def test_notification_guard_skips_ocr_without_image_channel(entry, monkeypatch):
+    """没有图片出站渠道时直接丢弃图片，不执行整屏 OCR 与编码。"""
+    import io
+    import module.notification as notification_pkg
+    import module.ocr
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr(notification_pkg.notif, "notifiers", {})
+    monkeypatch.setattr(notification_pkg.notif, "image_enable", True)
+    ocr_calls = []
+    monkeypatch.setattr(
+        module.ocr.ocr, "recognize_multi_lines",
+        lambda image: ocr_calls.append(image) or [],
+    )
+    entry._install_notification_guard()
+
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), "white").save(buf, format="PNG")
+    buf.seek(0)
+    notification_pkg.notif.notify(content="无图片渠道", image=buf)
+
+    assert sent[0]["image"] is None
+    assert ocr_calls == []
 
 
 def test_notify_task_result_deduplicates_error(entry, monkeypatch):
@@ -2976,20 +3006,49 @@ def test_save_frames_empty_ocr_is_not_verified(entry, tmp_path):
     assert saved[0]["ocr"] is False
 
 
-def test_report_step_keeps_failed_step_reason_when_only_warning(entry):
-    """失败步骤只有 WARNING 时也从该步骤保存原因，不被后续成功摘要顶替。"""
+def test_report_step_failed_branch_ignores_success_summary(entry):
+    """失败步骤只有 WARNING 时，first_failure 用步骤名兜底，不采用传入的成功摘要。"""
     handler = entry._TaskLog(Mock())
     handler.bridge = Mock()
     handler.begin_step("兑换码")
     handler.emit(record(logging.WARNING, "兑换码已提交，未收到明确回执"))
-    step_summary = "兑换码已提交"
+    step_summary = "兑换成功 1 个"
 
     # 复刻 run/_run_webcloud 的 report_step 失败分支
     detail = handler.last_error
     if handler.first_failure is None:
-        handler.first_failure = detail or step_summary or "兑换码未完成"
+        handler.first_failure = detail or "兑换码未完成"
 
-    assert handler.first_failure == "兑换码已提交"
+    assert detail is None
+    assert handler.first_failure == "兑换码未完成"
+    assert step_summary not in handler.first_failure
+
+
+def test_partial_redemption_failure_notification_distinguishes_success_from_unfinished(entry, device, monkeypatch, tmp_path):
+    """兑换码部分成功但返回 False 时，失败通知不把成功数量当失败原因。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+    from tasks.daily import redemption
+
+    def redeem(on_summary):
+        log.warning("仍有1个兑换码未确认结果，留待下次重试")
+        on_summary("兑换成功 1 个")
+        return False
+
+    monkeypatch.setattr(redemption.Redemption, "start", staticmethod(redeem))
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    bridge = Bridge()
+
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "REDEEM", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "frames"))
+
+    assert result == "task_failed"
+    assert sent
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert "兑换码未完成" in sent[0]["content"]
+    assert "兑换成功 1 个" not in sent[0]["content"]
 
 
 def test_reset_notifiers_clears_previous_recipients(entry, monkeypatch):

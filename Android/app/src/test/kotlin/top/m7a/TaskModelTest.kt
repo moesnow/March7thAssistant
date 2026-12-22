@@ -754,6 +754,18 @@ class TaskModelTest {
     }
 
     @Test
+    fun hostFailureNotificationOnlyForExtraHostCodes() {
+        for (code in listOf(
+            "webview_render_gone", "webview_disconnected", "webview_pause_timeout", "cleanup_pending",
+        )) {
+            assertTrue(isHostOnlyFailureResult(code))
+        }
+        for (code in listOf("success", "stopped", "task_failed", "runtime_error", "apk_corrupted")) {
+            assertFalse(isHostOnlyFailureResult(code))
+        }
+    }
+
+    @Test
     fun qqbotBindSuccessDetectsChangedCredentialsOrTarget() {
         val bound = TaskConfig(
             qqbotAppId = "102000001",

@@ -205,6 +205,10 @@ internal fun resolveFinalWebCloudResult(taskResult: String, forcedErrorCode: Str
         else -> taskResult
     }
 
+/** 仅这些宿主额外故障码需要宿主补发通知；普通 task_failed 等 Python 侧已发具体错误，避免重复推送。 */
+internal fun isHostOnlyFailureResult(result: String): Boolean =
+    result in setOf("webview_render_gone", "webview_disconnected", "webview_pause_timeout", "cleanup_pending")
+
 /** 绑定监听期间机器人凭证或目标字段是否变化，用于丢弃过期绑定结果。 */
 internal fun isQqbotBindStale(
     result: QqbotResult,
@@ -1779,10 +1783,10 @@ class TaskController private constructor(private val context: Context) {
                 }
                 val level = if (result == "success" || result == "stopped") LogLevel.INFO else LogLevel.ERROR
                 appLog(level, "$RUN_END_LOG$result")
-                // 宿主按最终状态补发一次故障通知：WebView 渲染进程退出、暂停超时、清理未完成等
-                // 场景里 Python 侧可能已收到停止信号而静默，这里统一按最终结果兜底；
-                // 已投递过 ERROR 或用户主动取消时由 Python 侧去重/过滤，不会重复或误发。
-                if (pythonStarted && result != "success" && result != "stopped" && !isUserStopped()) {
+                // 仅对宿主额外故障码补发：WebView 渲染进程退出、暂停超时、清理未完成等场景里
+                // Python 侧可能已收到停止信号而静默；普通 task_failed 等 Python 已发具体错误，
+                // 不再重复补发，同一任务结果只通知一次。
+                if (pythonStarted && isHostOnlyFailureResult(result) && !isUserStopped()) {
                     notifyHostFailure(result)
                 }
             }

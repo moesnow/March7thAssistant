@@ -749,12 +749,20 @@ def _install_notification_guard():
     def guarded(content="", image=None, level=NotificationLevel.ALL,
                 _image_already_processed=False, **kwargs):
         if image is not None:
-            clean = _sanitize_notification_image(image)
-            if clean is None:
-                logging.getLogger("m7a.notification").warning(
-                    "通知截图未通过脱敏核验，改为仅发送文字"
-                )
-            image = clean
+            # 确认本次没有图片出站渠道时直接丢弃图片，避免无谓的整屏拷贝、OCR 与 PNG 编码。
+            has_image_channel = bool(
+                notif.image_enable
+                and getattr(notif, "_has_image_notifier", lambda: False)()
+            )
+            if not has_image_channel:
+                image = None
+            else:
+                clean = _sanitize_notification_image(image)
+                if clean is None:
+                    logging.getLogger("m7a.notification").warning(
+                        "通知截图未通过脱敏核验，改为仅发送文字"
+                    )
+                image = clean
         try:
             original(content=content, image=image, level=level,
                      _image_already_processed=_image_already_processed, **kwargs)
@@ -1560,10 +1568,10 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                 detail = step_summary
             else:
                 detail = handler.last_error
-                # 失败步骤只记 WARNING 时 last_error 为空，仍从该步骤保存原因，
-                # 避免收尾把后续成功步骤的摘要当成失败原因。
+                # 失败步骤只记 WARNING 时 last_error 为空，仍从该步骤保存原因；
+                # 不用 step_summary（单任务传入的是成功摘要），避免把「兑换成功 1 个」当成失败原因。
                 if handler.first_failure is None:
-                    handler.first_failure = detail or step_summary or f"{name}未完成"
+                    handler.first_failure = detail or f"{name}未完成"
             bridge.reportStep(name, state, detail)
 
         def run_single_step(step_name, action):
@@ -1659,8 +1667,11 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
         if succeeded is False:
             # 单任务失败（如清体力未完成）：桌面端由 game.stop 发送 ERROR 通知，安卓端在这里补上。
             failure = (getattr(handler, "first_failure", None)
-                       or getattr(handler, "last_error", None)
-                       or summary or "任务未完成")
+                       or getattr(handler, "last_error", None))
+            if not failure:
+                # 仅记 WARNING 的任务返回 False 时（如兑换码部分成功、部分无回执），
+                # 不能把成功摘要直接当失败原因，需区分「未完成」与「已完成部分」。
+                failure = f"任务未完成（已完成：{summary}）" if summary else "任务未完成"
             result_message = _error_notification_message(failure)
             return "task_failed"
         from module.notification.notification import NotificationLevel
@@ -1948,10 +1959,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 detail = step_summary
             else:
                 detail = handler.last_error
-                # 失败步骤只记 WARNING 时 last_error 为空，仍从该步骤保存原因，
-                # 避免收尾把后续成功步骤的摘要当成失败原因。
+                # 失败步骤只记 WARNING 时 last_error 为空，仍从该步骤保存原因；
+                # 不用 step_summary（单任务传入的是成功摘要），避免把「兑换成功 1 个」当成失败原因。
                 if handler.first_failure is None:
-                    handler.first_failure = detail or step_summary or f"{name}未完成"
+                    handler.first_failure = detail or f"{name}未完成"
             bridge.reportStep(name, state, detail)
 
         # 与 Windows 的触屏入口相同：返回值不是 False 就算成功。
@@ -1972,8 +1983,11 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         if succeeded is False:
             # 单任务失败（如清体力未完成）：桌面端由 game.stop 发送 ERROR 通知，安卓端在这里补上。
             failure = (getattr(handler, "first_failure", None)
-                       or getattr(handler, "last_error", None)
-                       or summary or "任务未完成")
+                       or getattr(handler, "last_error", None))
+            if not failure:
+                # 仅记 WARNING 的任务返回 False 时（如兑换码部分成功、部分无回执），
+                # 不能把成功摘要直接当失败原因，需区分「未完成」与「已完成部分」。
+                failure = f"任务未完成（已完成：{summary}）" if summary else "任务未完成"
             result_message = _error_notification_message(failure)
             return "task_failed"
         from module.notification.notification import NotificationLevel
