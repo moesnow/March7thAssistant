@@ -216,6 +216,8 @@ internal class Demo(
     val pageArg: String? = null,
     /** 首页任务，--es home MAIN。 */
     val homeTask: TaskId? = null,
+    /** 预览非官方签名安装包启动警告弹窗。 */
+    val unofficialSignaturePrompt: Boolean = false,
 )
 
 internal class Navigator(
@@ -247,6 +249,8 @@ internal fun App(
     report: ReportState = ReportState.Idle,
     reportHistory: List<ReportEntry> = emptyList(),
     demoMode: Boolean = false,
+    unofficialSignaturePrompt: Boolean = false,
+    onDismissUnofficialSignaturePrompt: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var routes by rememberSaveable(stateSaver = RoutesSaver) {
@@ -406,7 +410,13 @@ internal fun App(
             },
         )
     }
-    if (device.honor && state.honorSmartResolutionPrompt) {
+    if (unofficialSignaturePrompt) {
+        UnofficialSignatureDialog(
+            onOpenGitHub = { actions.openUpdateUrl(UpdateSource.GITHUB.pageUrl) },
+            onOpenMirror = { actions.openUpdateUrl(UpdateSource.MIRROR.pageUrl) },
+            onDismiss = onDismissUnofficialSignaturePrompt,
+        )
+    } else if (device.honor && state.honorSmartResolutionPrompt) {
         HonorSmartResolutionDialog(
             onOpenDisplaySettings = actions.openDisplaySettings,
             onDismissTemporarily = { actions.dismissHonorSmartResolutionPrompt(false) },
@@ -700,6 +710,53 @@ private fun OplusPermissionMonitoringDialog(
         dismissButton = {
             TextButton(onClick = onDismissTemporarily) {
                 Text(tr(R.string.oplus_permission_monitoring_later_button))
+            }
+        },
+    )
+}
+
+/**
+ * 正式构建中检测到安装包签名与官方发布证书不一致时的启动警告弹窗。
+ * 每次打开软件都会提示，不阻断继续使用，引导卸载后从官方渠道重新下载完整包。
+ */
+@Composable
+private fun UnofficialSignatureDialog(
+    onOpenGitHub: () -> Unit,
+    onOpenMirror: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        icon = { Icon(M7Icons.Warning, null, tint = LocalBrand.current.warning) },
+        title = { Text(tr(R.string.unofficial_signature_dialog_title)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(tr(R.string.unofficial_signature_dialog_body), style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(
+                    onOpenGitHub,
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                ) {
+                    Text(tr(R.string.update_open_github))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(M7Icons.OpenInNew, null, Modifier.size(16.dp))
+                }
+                OutlinedButton(
+                    onOpenMirror,
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                ) {
+                    Text(tr(R.string.update_open_mirror))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(M7Icons.OpenInNew, null, Modifier.size(16.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr(R.string.unofficial_signature_dialog_continue))
             }
         },
     )

@@ -984,6 +984,9 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                 } else {
                     TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
                 }
+                ErrorFix.OFFICIAL_DOWNLOAD -> TextButton({ actions.openUpdateUrl(UpdateSource.GITHUB.pageUrl) }) {
+                    Text(tr(R.string.open_official_download))
+                }
                 ErrorFix.SWITCH_CLIENT -> switchPlan?.let { plan ->
                     if (plan.startImmediately) {
                         TextButton({

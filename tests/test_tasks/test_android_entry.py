@@ -2375,5 +2375,98 @@ def test_privacy_scrubs_email_and_skips_saving_sensitive_login_frames(entry, tmp
     assert not (tmp_path / "fail_closed").exists()
 
 
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_init_android_ocr_reports_apk_corrupted_on_bad_zip_without_ort_fallback(entry, monkeypatch, wrapped):
+    import zipfile
+
+    def broken_ncnn(_root):
+        cause = zipfile.BadZipFile("Bad magic number for file header")
+        if wrapped:
+            raise ImportError("failed importing omegaconf") from cause
+        raise cause
+
+    monkeypatch.setattr(entry, "_ncnn_ocr_parameters", broken_ncnn)
+    ocr = Mock()
+    bridge = Bridge()
+    messages = []
+    logger = SimpleNamespace(
+        info=lambda msg: messages.append(("INFO", msg)),
+        warning=lambda msg: messages.append(("WARNING", msg)),
+        error=lambda msg: messages.append(("ERROR", msg)),
+        debug=lambda msg: messages.append(("DEBUG", msg)),
+    )
+
+    with pytest.raises(entry._ApkCorruptedError) as caught:
+        entry._init_android_ocr(ocr, bridge, logger, workdir=str(ROOT))
+
+    assert caught.value.code == "apk_corrupted"
+    ocr.instance_ocr.assert_not_called()
+    assert not any("未启用 NCNN OCR" in msg for _, msg in messages)
+    assert any(level == "ERROR" and "安装包内置运行库损坏" in msg for level, msg in messages)
+
+
+def test_init_android_ocr_reports_apk_corrupted_on_chained_bad_zip_from_instance_ocr(entry, monkeypatch):
+    import zipfile
+
+    monkeypatch.setattr(entry, "_ncnn_ocr_parameters", Mock(return_value=None))
+
+    def broken_instance(**_kwargs):
+        cause = zipfile.BadZipFile("Bad CRC-32 for file 'omegaconf/vendor/antlr4/BufferedTokenStream.pyc'")
+        raise RuntimeError(f"初始化OCR失败: {cause}") from cause
+
+    ocr = Mock()
+    ocr.instance_ocr.side_effect = broken_instance
+    bridge = Bridge()
+    messages = []
+    logger = SimpleNamespace(
+        info=lambda msg: messages.append(("INFO", msg)),
+        warning=lambda msg: messages.append(("WARNING", msg)),
+        error=lambda msg: messages.append(("ERROR", msg)),
+        debug=lambda msg: messages.append(("DEBUG", msg)),
+    )
+
+    with pytest.raises(entry._ApkCorruptedError) as caught:
+        entry._init_android_ocr(ocr, bridge, logger, workdir=str(ROOT))
+
+    assert caught.value.code == "apk_corrupted"
+    assert any(level == "ERROR" and "Bad CRC-32" in msg for level, msg in messages)
+
+
+@pytest.mark.parametrize("run_mode", ["ADB", "WEBVIEW_CLOUD"])
+def test_bad_zip_during_ocr_init_returns_apk_corrupted(entry, device, monkeypatch, run_mode):
+    import zipfile
+
+    monkeypatch.setattr(
+        entry,
+        "_ncnn_ocr_parameters",
+        Mock(side_effect=zipfile.BadZipFile("Bad magic number for file header")),
+    )
+    bridge = Bridge()
+    result = entry.run(
+        str(ROOT), "token", 35, "15", "Redmi", False, "DAILY", payload(),
+        False, True, "zh_CN", bridge, run_mode=run_mode,
+    )
+
+    assert result == "apk_corrupted"
+    module.ocr.ocr.instance_ocr.assert_not_called()
+    module.game.get_game_controller.return_value.start_game_process.assert_not_called()
+    assert any(call[:2] == ("log", "ERROR") and "安装包内置运行库损坏" in call[2] for call in bridge.calls)
+
+
+def test_uncaught_bad_zip_during_task_returns_apk_corrupted(entry, device, monkeypatch):
+    import zipfile
+
+    monkeypatch.setattr(
+        rewards,
+        "run_daily_training",
+        Mock(side_effect=zipfile.BadZipFile("Bad CRC-32 for file 'omegaconf/omegaconf.pyc'")),
+    )
+    bridge = Bridge()
+
+    assert start(entry, "DAILY", bridge) == "apk_corrupted"
+    assert any(call[:2] == ("log", "ERROR") and "安装包内置运行库损坏" in call[2] for call in bridge.calls)
+
+
+
 
 
