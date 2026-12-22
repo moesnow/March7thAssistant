@@ -91,52 +91,38 @@ class EpicGameLauncher:
             return True
         if self.launcher.get_window_handle() != self.hwnd:
             raise EpicLaunchError("Epic 启动[识别按钮]：HoYoPlay 窗口已变化，停止操作")
-        if win32gui.GetForegroundWindow() != self.hwnd:
-            try:
-                self.launcher.set_foreground_window_with_retry(self.hwnd)
-            except RuntimeError:
-                return False
         from module.automation.launcher_automation import LauncherAutomation
-        from module.automation.screenshot import Screenshot
         if self.automation is None:
-            self.automation = LauncherAutomation("HoYoPlay", self.game.logger)
-        left, top, right, bottom = win32gui.GetClientRect(self.hwnd)
-        origin = win32gui.ClientToScreen(self.hwnd, (left, top))
-        width, height = right - left, bottom - top
-        crop_left, crop_top, crop_width, crop_height = self.BUTTON_REGION
-        monitor = {
-            "left": origin[0] + int(width * crop_left),
-            "top": origin[1] + int(height * crop_top),
-            "width": int(width * crop_width),
-            "height": int(height * crop_height),
-        }
-        if monitor["width"] <= 0 or monitor["height"] <= 0:
+            self.automation = LauncherAutomation(
+                "HoYoPlay",
+                self.game.logger,
+                hwnd_resolver=lambda: self.hwnd,
+                process_name="HYP",
+            )
+        target_hwnd = self.automation.resolve_target_hwnd(self.hwnd) or self.hwnd
+        rect = win32gui.GetClientRect(target_hwnd)
+        origin = win32gui.ClientToScreen(target_hwnd, (rect[0], rect[1]))
+        width, height = rect[2] - rect[0], rect[3] - rect[1]
+        if width <= 0 or height <= 0:
             return False
-        if win32gui.GetForegroundWindow() != self.hwnd:
-            return False
-        # 截取窗口右下客户区，供 OCR 识别开始游戏按钮。
-        image = Screenshot.capture_screen_with_mss(monitor)
-        if image is None:
-            return False
-        self.automation.screenshot = image
-        self.automation.screenshot_pos = (monitor["left"], monitor["top"])
-        self.automation.screenshot_scale_factor = 1
+        # 优先使用 UIA 读取 HoYoPlay 右下角按钮，未命中时回退 PrintWindow 后台截图 + OCR，不切换前台。
         position = self.automation.find_element(
-            self.START_TEXTS, "text", take_screenshot=False, include=False)
+            self.START_TEXTS, "text", crop=self.BUTTON_REGION, include=False)
         if not position:
             return False
-        # 暂停后重新截图识别；点击前确认窗口位置和前台状态。
+        # 暂停后重新识别；点击前确认窗口归属、渲染子窗口与位置均未变化。
         if pause_ctl.is_paused():
             return False
         if self._game_ready():
             return True
         if (self.launcher.get_window_handle() != self.hwnd
-                or win32gui.GetForegroundWindow() != self.hwnd
-                or win32gui.GetClientRect(self.hwnd) != (left, top, right, bottom)
-                or win32gui.ClientToScreen(self.hwnd, (left, top)) != origin):
+                or (self.automation.resolve_target_hwnd(self.hwnd) or self.hwnd) != target_hwnd
+                or win32gui.GetClientRect(target_hwnd) != rect
+                or win32gui.ClientToScreen(target_hwnd, (rect[0], rect[1])) != origin):
             return False
-        self.automation.click_element_with_pos(position)
-        self.game.log_info("Epic 启动[识别按钮]：已点击 HoYoPlay 开始游戏，停止按钮操作")
+        if not self.automation.click_match(position):
+            return False
+        self.game.log_info("Epic 启动[识别按钮]：已后台点击 HoYoPlay 开始游戏，停止按钮操作")
         return True
 
     def start(self):
@@ -163,7 +149,7 @@ class EpicGameLauncher:
                     self.stage = "识别按钮"
                     self.automation = None
                     if not self._wait(self._click_start, self.BUTTON_TIMEOUT):
-                        raise EpicLaunchError("Epic 启动[识别按钮]超时：未识别到右下角开始游戏，请确认 HoYoPlay 在前台、已登录、星铁页面已打开且无需更新")
+                        raise EpicLaunchError("Epic 启动[识别按钮]超时：未识别到右下角开始游戏，请确认 HoYoPlay 已登录、星铁页面已打开且无需更新")
             self.stage = "等待游戏"
             self.game.log_info("Epic 启动[等待游戏]：等待星铁窗口")
             if not self._wait(self._game_ready, self.GAME_TIMEOUT):
