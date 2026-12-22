@@ -2,10 +2,13 @@ import logging
 import os
 import subprocess
 import sys
+from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 from utils import paths
-from utils.logger.appendfilehandler import AppendFileHandler
+from utils.logger import appendfilehandler
+from utils.logger.appendfilehandler import DailyAppendFileHandler
 from utils.logger.logger import Logger
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -55,7 +58,7 @@ def test_logger_writes_the_daily_log_through_append_handlers(isolated_layout, mo
                 if isinstance(handler, logging.FileHandler)]
     try:
         assert len(handlers) == 2
-        assert all(isinstance(handler, AppendFileHandler) for handler in handlers)
+        assert all(isinstance(handler, DailyAppendFileHandler) for handler in handlers)
         logger.info("中文日志")
         logger.hr("标题", level=1)
     finally:
@@ -66,3 +69,24 @@ def test_logger_writes_the_daily_log_through_append_handlers(isolated_layout, mo
     assert "| INFO | 中文日志" + os.linesep in text
     assert " 标题 " in text
     assert data.count(b"\n") == data.count(os.linesep.encode())
+
+
+def test_daily_handler_switches_after_idle(isolated_layout, monkeypatch):
+    today = date.today()
+    previous = today - timedelta(days=2)
+    log_dir = Path(paths.logs_dir())
+    log_dir.mkdir(parents=True, exist_ok=True)
+    clock = Mock()
+    clock.today.return_value = previous
+    monkeypatch.setattr(appendfilehandler, "date", clock)
+    handler = DailyAppendFileHandler(log_dir, encoding="utf-8")
+    try:
+        handler.handle(logging.makeLogRecord({"msg": "before"}))
+        old_log = log_dir / f"{previous}.log"
+        assert old_log.read_text(encoding="utf-8").strip() == "before"
+        clock.today.return_value = today
+        handler.handle(logging.makeLogRecord({"msg": "after"}))
+        assert (log_dir / f"{today}.log").read_text(encoding="utf-8").strip() == "after"
+        assert old_log.read_text(encoding="utf-8").strip() == "before"
+    finally:
+        handler.close()
