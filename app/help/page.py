@@ -1,12 +1,14 @@
 """一篇文档的阅读页：页眉、标题和正文。负责滚到锚点、目录随滚动高亮，以及保存和恢复阅读位置。"""
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (CaptionLabel, FluentIcon, InfoBarPosition, PushButton,
                             TransparentToolButton, setFont)
 
+from app.common.clipboard import copy_text
+from app.common.notice import NoticeEvent
 from app.common.scroll_area import PageScrollArea
-from app.components.notice_bar import InfoBar
+from app.components.notice_bar import show_notice
 from app.navigation import highlight
 from app.pages.common import NoticeStrip, is_evernight, secondary
 from module.docs.catalog import DOCUMENTS, current_version, source_for, website_url
@@ -159,9 +161,10 @@ class DocPage(PageScrollArea):
 
     def copySectionLink(self, anchor):
         url = website_url(self.doc.id, anchor, self.doc.language)
-        QApplication.clipboard().setText(url)
-        InfoBar.success(title="", content=tr("已复制本节的官网链接"), duration=1800,
-                        position=InfoBarPosition.TOP, parent=self.interface.window())
+        copied = copy_text(url)
+        event = NoticeEvent.COMPLETED if copied else NoticeEvent.FAILED
+        show_notice(event.level, tr("已复制本节的官网链接") if copied else tr("复制失败"),
+                    duration=1800 if copied else 3000, position=InfoBarPosition.TOP, parent=self.interface.window())
 
     def openWebsite(self):
         from PySide6.QtCore import QUrl

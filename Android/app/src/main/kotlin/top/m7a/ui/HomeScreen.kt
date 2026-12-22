@@ -423,9 +423,7 @@ internal fun HomeScreen(
             if (web == WebSetup.VERSION_LOW && !state.busy) {
                 WebViewUpdateCard(state, actions, showUpdate = false)
             }
-            if (state.showGameNotice) {
-                gameNotice?.let { Notice(state.gameNoticeLevel, tr(it)) }
-            }
+            gameNotice?.let { Notice(state.gameNoticeLevel, tr(it)) }
             val degraded = state.degradedNotices()
             if (degraded.isNotEmpty()) {
                 Notice(NoticeEvent.DEGRADED.level, degraded.map { tr(it) }.joinToString("\n"))

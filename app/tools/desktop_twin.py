@@ -11,7 +11,7 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Sig
 from PySide6.QtGui import QColor, QPainter, QPen, QTextLayout
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QDialog, QFrame, QHBoxLayout, QLayout, QPushButton,
                                QSizePolicy, QVBoxLayout, QWidget)
-from qfluentwidgets import (Action, BodyLabel, Dialog, HyperlinkButton, IconWidget, IndeterminateProgressRing, InfoBar,
+from qfluentwidgets import (Action, BodyLabel, Dialog, HyperlinkButton, IconWidget, IndeterminateProgressRing,
                             InfoBarIcon, MenuAnimationType, PrimaryPushButton, PushButton, RoundMenu, SplitPushButton,
                             SubtitleLabel, TextWrap, ToolTipFilter, ToolTipPosition, isDarkTheme, qconfig)
 from qfluentwidgets import FluentIcon as FIF
@@ -22,7 +22,7 @@ from app.common.local_instance import notify_existing_instance
 from app.common.style_sheet import StyleSheet
 from app.common.theme_assets import application_icon_path, application_name
 from app.common.window_icon import set_window_icon
-from app.components.notice_bar import NoticeBar
+from app.components.notice_bar import InfoBar, NoticeBar
 from app.components.pill_label import PillLabel, pill_colors
 from app.pages.common import is_evernight
 from app.tools.process_audio import ProcessAudioMuter

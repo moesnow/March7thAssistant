@@ -28,6 +28,32 @@ def schedule_editor(request, monkeypatch):
     return create_editor
 
 
+@pytest.mark.parametrize("case", ["empty_name", "conflict", "missing_workflow", "empty_path"])
+def test_editable_schedule_limits_use_warning_icon(schedule_editor, monkeypatch, case):
+    from qfluentwidgets import InfoBarIcon, MessageBox
+    from app.common.icon import NoticeIcon
+    from module.localization import tr
+
+    editor = schedule_editor()
+    if case == "empty_name":
+        editor.name_edit.clear()
+    elif case == "conflict":
+        editor.existing_tasks = [{"time": "04:00", "id": "other", "name": "other-task"}]
+    elif case == "missing_workflow":
+        editor = schedule_editor(program="workflow", workflow_name="removed", args="removed")
+    else:
+        editor.program_type_combo.setCurrentIndex(editor.program_type_combo.findData("external"))
+        editor.program_path_edit.clear()
+
+    shown = []
+    monkeypatch.setattr(MessageBox, "exec", lambda box: shown.append(box))
+    editor.accept()
+    box, = shown
+    assert editor.result() != QDialog.DialogCode.Accepted
+    assert box.titleLabel.text() == tr("警告") and box.contentLabel.text()
+    assert box.findChild(NoticeIcon)._icon == InfoBarIcon.WARNING
+
+
 def test_edit_preserves_unexposed_fields_and_timeout_seconds(schedule_editor):
     editor = schedule_editor(program='workflow', args='available-workflow', workflow_name='available-workflow',
                              timeout=90, workflow_step_path='0/1', extra={'value': 1})
