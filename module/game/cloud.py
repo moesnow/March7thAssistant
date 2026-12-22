@@ -1,7 +1,9 @@
+from utils import paths
 from utils.game_options import game_option_enabled
 import atexit
 import os
 import json
+import math
 import psutil
 import platform
 import sys
@@ -11,6 +13,8 @@ import time
 import io
 import ctypes
 import socket
+from subprocess import TimeoutExpired
+from PIL import Image
 from urllib3.exceptions import TimeoutError as TransportTimeoutError
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException, SessionNotCreatedException, StaleElementReferenceException
@@ -28,29 +32,68 @@ from selenium.webdriver.remote.command import Command
 from selenium.common.exceptions import WebDriverException
 
 from module.config import Config
-from module.game.base import GameControllerBase
+from module.game import browser_mirror
+from module.game.base import FrameCapture, GameControllerBase
+from module.game.cloud_errors import (
+    CloudGameDisconnectedError,
+    CloudGameLoginTimeoutError,
+    CloudGamePageNotReadyError,
+    CloudGamePaidTimeExhaustedError,
+    CloudGameProbeUnready,
+    CloudGameQueueTimeoutError,
+    CloudGameZeroDurationError,
+)
 from module.logger import Logger
 # from utils.encryption import wdp_encrypt, wdp_decrypt
 
 from utils.console import is_docker_started
+from utils.pause import RunStopRequested, pause_ctl
 
 
-class CloudGameLoginTimeoutError(RuntimeError):
-    """云游戏登录等待超时，不应按启动失败重试。"""
+class _DynamicPath:
+    """按当前路径布局动态解析类属性，同时兼容测试在实例或类上覆写。"""
 
+    def __init__(self, getter):
+        self._getter = getter
 
-class CloudGameZeroDurationError(RuntimeError):
-    """云游戏剩余时长为 0。"""
+    def __get__(self, instance, owner=None):
+        return self._getter()
 
 
 class CloudGameController(GameControllerBase):
-    COOKIE_PATH = "settings/cookies.enc"          # Cookies 保存地址（仅用于调试）
+    _exit_cleanup_registered = False
+    COOKIE_PATH = _DynamicPath(paths.cookies_path)          # Cookies 保存地址（仅用于调试）
     GAME_URL = "https://sr.mihoyo.com/cloud"            # 游戏地址
     BROWSER_TAG = "--march-7th-assistant-sr-cloud-game"  # 自定义浏览器参数作为标识，用于识别哪些浏览器进程属于三月七小助手
-    BROWSER_INSTALL_PATH = os.path.join(os.getcwd(), "3rdparty", "WebBrowser")  # 浏览器安装路径
+    ENTRY_WAIT_STATES = frozenset(("in_queue", "game_loading"))
+    QUEUE_STATES = ENTRY_WAIT_STATES | {"game_running", "select_queue"}
+    LOBBY_STATES = frozenset(("lobby", "signed_in_lobby"))
+    LOGIN_PAGE_READY_TIMEOUT = 30
+    ENTRY_STATE_PROBE_TIMEOUT = 3
+    QUEUE_STATE_PROBE_TIMEOUT = 15
+    QUEUE_ENTRY_WAIT_TIMEOUT = 30
+    QUEUE_LOOP_PROBE_MAX_FAILURES = 2
+    _ENTRY_STATE_SCRIPT = """
+        const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+        const hasVisible = selector => Array.from(document.querySelectorAll(selector)).some(visible);
+        const entryState = () => {
+            if (hasVisible('.game-loading')) return "game_loading";
+            if (hasVisible('.game-player')) return "game_running";
+            if (hasVisible("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog")) return "select_queue";
+            if (hasVisible("[class*='waiting-in-queue']")) return "in_queue";
+            if (hasVisible('#mihoyo-login-platform-iframe')) return "login";
+            const signedIn = hasVisible('div.user-aid.wel-card__aid');
+            const enterAvailable = hasVisible('div.wel-card__content--start');
+            if (signedIn && enterAvailable) return "signed_in_lobby";
+            if (signedIn || enterAvailable) return "lobby";
+            return null;
+        };
+    """
+    BROWSER_INSTALL_PATH = _DynamicPath(paths.browser_install_dir)  # 浏览器安装路径
     INTEGRATED_BROWSER_VERSION = "140.0.7339.207"      # 浏览器版本
     DISABLE_POINTER_LOCK_SCRIPT = """
         (() => {
+            if (window[Symbol.for('March7thAssistant.relativeMouse')]) return;
             const blocked = function () {
                 return Promise.reject(new DOMException(
                     'Pointer Lock is disabled in background mode.',
@@ -95,10 +138,10 @@ class CloudGameController(GameControllerBase):
             return "win64"
 
     @staticmethod
-    def _get_integrated_browser_path() -> str:
+    def _get_integrated_browser_path(browser_install_path: str | None = None) -> str:
         """获取内置浏览器路径"""
         platform_dir = CloudGameController._get_platform_dir()
-        browser_install_path = CloudGameController.BROWSER_INSTALL_PATH
+        browser_install_path = os.path.abspath(browser_install_path or CloudGameController.BROWSER_INSTALL_PATH)
         browser_version = CloudGameController.INTEGRATED_BROWSER_VERSION
 
         if platform.system() == "Darwin":
@@ -109,10 +152,10 @@ class CloudGameController(GameControllerBase):
             return os.path.join(browser_install_path, "chrome", platform_dir, browser_version, "chrome")  # 未验证
 
     @staticmethod
-    def _get_integrated_driver_path() -> str:
+    def _get_integrated_driver_path(browser_install_path: str | None = None) -> str:
         """获取内置驱动路径"""
         platform_dir = CloudGameController._get_platform_dir()
-        browser_install_path = CloudGameController.BROWSER_INSTALL_PATH
+        browser_install_path = os.path.abspath(browser_install_path or CloudGameController.BROWSER_INSTALL_PATH)
         browser_version = CloudGameController.INTEGRATED_BROWSER_VERSION
 
         if platform.system() == "Darwin":  # macOS
@@ -140,9 +183,13 @@ class CloudGameController(GameControllerBase):
     def __init__(self, cfg: Config, logger: Logger):
         super().__init__(script_path=cfg.script_path, logger=logger)
         self.driver = None
+        self._webkit_session = None
         self.cfg = cfg
         self.logger = logger
         self._headless_override = None
+        self._preserve_browser_on_exit = True
+        self._queue_deadline = None
+        self._entry_request = None
 
         self._last_interruption_check_time = 0.0
 
@@ -153,26 +200,70 @@ class CloudGameController(GameControllerBase):
         self._qr_notify_last_sent_ts = 0.0
         self._qr_notify_min_interval_sec = 60
 
-        atexit.register(self._clean_at_exit)
+    def _is_webkit_mode(self) -> bool:
+        return getattr(getattr(self, "cfg", None), "browser_type", None) == "webkit"
+
+    def _get_webkit_session(self):
+        session = getattr(self, "_webkit_session", None)
+        if session is None:
+            from module.game.cloud_webkit import WebKitCloudSession
+            session = WebKitCloudSession(self)
+            self._webkit_session = session
+        return session
+
+    def _get_active_webkit_session(self):
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and session.is_connected():
+            return session
+        if self._is_webkit_mode():
+            return self._get_webkit_session()
+        return None
+
+    def _use_webkit(self) -> bool:
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and session.is_connected():
+            return True
+        return self._is_webkit_mode()
+
+    def _ensure_exit_cleanup_registered(self) -> None:
+        if not self._exit_cleanup_registered:
+            atexit.register(self._clean_at_exit)
+            self._exit_cleanup_registered = True
+
+    def is_session_active(self) -> bool:
+        """返回当前是否持有活跃的云游戏浏览器会话（Selenium 或 macOS WebKit）。"""
+        if getattr(self, "driver", None) is not None:
+            return True
+        session = getattr(self, "_webkit_session", None)
+        return bool(session is not None and session.is_connected())
+
+    def dismiss_web_overlays(self) -> bool:
+        """清理覆盖在云游戏视频层上的网页 DOM 弹窗（WebKit 生效，其他模式为安全空操作）。"""
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and session.is_connected():
+            return session.dismiss_web_overlays()
+        return False
 
     def _wait_game_page_loaded(self, timeout=30) -> None:
         """等待云崩铁网页加载出来，这里以背景图是否加载出来为准"""
         if not self.driver:
             return
+
+        def background_loaded(driver):
+            pause_ctl.checkpoint()
+            return driver.execute_script("""
+                const img = document.querySelector('#app > div.home-wrapper > picture > img');
+                if (!img) return false;
+                return img && img.complete && img.naturalWidth > 0;
+            """)
+
         for retry in range(self.MAX_RETRIES + 1):
+            pause_ctl.checkpoint()
             if retry > 0:
                 self.log_warning(f"页面加载超时，正在刷新重试... ({retry}/{self.MAX_RETRIES})")
                 self.driver.refresh()
             try:
-                WebDriverWait(self.driver, timeout).until(
-                    lambda d: d.execute_script(
-                        """
-                        const img = document.querySelector('#app > div.home-wrapper > picture > img');
-                        if (!img) return false;
-                        return img && img.complete && img.naturalWidth > 0;
-                        """
-                    )
-                )
+                WebDriverWait(self.driver, timeout).until(background_loaded)
                 return
             except TimeoutException:
                 pass
@@ -205,7 +296,8 @@ class CloudGameController(GameControllerBase):
             self.log_warning(f"无窗口模式禁用 Pointer Lock 失败: {e}")
 
     def _prepare_browser_and_driver(self, browser_type: str, integrated: bool) -> tuple[str, str]:
-        self.user_profile_path = os.path.join(self.BROWSER_INSTALL_PATH, "UserProfile", self.cfg.browser_type.capitalize())
+        browser_root = os.path.abspath(self.BROWSER_INSTALL_PATH)
+        self.user_profile_path = os.path.join(paths.browser_profile_dir(browser_root), self.cfg.browser_type.capitalize())
         # 判断环境变量 MARCH7TH_BROWSER_PATH 和 MARCH7TH_DRIVER_PATH，同时存在时优先使用
         env_browser_path = os.environ.get("MARCH7TH_BROWSER_PATH")
         env_driver_path = os.environ.get("MARCH7TH_DRIVER_PATH")
@@ -220,48 +312,88 @@ class CloudGameController(GameControllerBase):
         self.log_debug(f"检测到系统平台: {platform.system()} {platform.machine()}, 使用目录: {platform_dir}")
 
         if integrated:
-            browser_path = self._get_integrated_browser_path()
-            driver_path = self._get_integrated_driver_path()
+            browser_path = self._get_integrated_browser_path(browser_root)
+            driver_path = self._get_integrated_driver_path(browser_root)
             if not os.path.exists(browser_path) or not os.path.exists(driver_path):
-                args = ["--browser", browser_type,
-                        "--cache-path", self.BROWSER_INSTALL_PATH,
-                        "--browser-version", self.INTEGRATED_BROWSER_VERSION,
-                        "--force-browser-download",
-                        "--skip-driver-in-path",
-                        "--skip-browser-in-path"]
-                if self.cfg.browser_download_use_mirror:
-                    self.log_info(f"正在使用镜像源，浏览器镜像源：{self.cfg.browser_mirror_urls['chrome']}，"
-                                  f"驱动镜像源：{self.cfg.browser_mirror_urls['chromedriver']}")
-                    args.extend([
-                        "--browser-mirror-url", self.cfg.browser_mirror_urls["chrome"],
-                        "--driver-mirror-url", self.cfg.browser_mirror_urls["chromedriver"],
-                    ])
-                try:
-                    self.log_info("正在下载浏览器和驱动...")
-                    SeleniumManager().binary_paths(args)
-                except WebDriverException as e:
-                    raise RuntimeError(f"浏览器和驱动下载失败：{e}")
+                os.makedirs(browser_root, exist_ok=True)
+                mirror_error: Exception | None = None
+                if getattr(self.cfg, "browser_download_use_mirror", False):
+                    mirror_urls = getattr(self.cfg, "browser_mirror_urls", None)
+                    chrome_mirror = browser_mirror.normalize_mirror_url(mirror_urls, "chrome")
+                    driver_mirror = browser_mirror.normalize_mirror_url(mirror_urls, "chromedriver")
+                    self.log_info(
+                        f"正在使用镜像源直链下载，浏览器镜像源：{chrome_mirror}，驱动镜像源：{driver_mirror}"
+                    )
+                    try:
+                        browser_path, driver_path = browser_mirror.ensure_integrated_browser_and_driver(
+                            browser_root=browser_root,
+                            version=self.INTEGRATED_BROWSER_VERSION,
+                            platform_dir=platform_dir,
+                            mirror_urls=mirror_urls,
+                            logger=self.logger,
+                        )
+                    except RunStopRequested:
+                        raise
+                    except browser_mirror.MirrorDownloadError as e:
+                        mirror_error = e
+                        self.log_warning(f"镜像源直链下载失败（{e}），将回退到官方源重试...")
+
+                if not os.path.exists(browser_path) or not os.path.exists(driver_path):
+                    args = ["--browser", browser_type,
+                            "--cache-path", browser_root,
+                            "--browser-version", self.INTEGRATED_BROWSER_VERSION,
+                            "--force-browser-download",
+                            "--skip-driver-in-path",
+                            "--skip-browser-in-path",
+                            "--avoid-stats"]
+                    try:
+                        self.log_info("正在下载浏览器和驱动...")
+                        SeleniumManager().binary_paths(args)
+                    except WebDriverException as e:
+                        if mirror_error is not None:
+                            raise RuntimeError(
+                                f"浏览器和驱动下载失败（镜像源：{mirror_error}；官方源回退：{e}）"
+                            ) from e
+                        raise RuntimeError(f"浏览器和驱动下载失败：{e}") from e
         else:
             # 尝试在本地查找浏览器
-            args = ["--browser", browser_type,
-                    "--cache-path", self.BROWSER_INSTALL_PATH,
-                    "--avoid-browser-download",
-                    "--skip-driver-in-path"]
-            if self.cfg.browser_download_use_mirror:
-                if browser_type == "chrome":
-                    args.extend([
-                        "--driver-mirror-url", self.cfg.browser_mirror_urls["chromedriver"]
-                    ])
-                elif browser_type == "edge":
-                    args.extend([
-                        "--driver-mirror-url", self.cfg.browser_mirror_urls["edgedriver"]
-                    ])
-            try:
-                result = SeleniumManager().binary_paths(args)
-            except WebDriverException as e:
-                raise RuntimeError(f"查找 {browser_type} 浏览器出错：{e}")
-            browser_path = result["browser_path"]
-            driver_path = result["driver_path"]
+            os.makedirs(browser_root, exist_ok=True)
+            mirror_result: tuple[str, str] | None = None
+            mirror_error = None
+            if getattr(self.cfg, "browser_download_use_mirror", False) and browser_type in ("chrome", "edge"):
+                mirror_urls = getattr(self.cfg, "browser_mirror_urls", None)
+                try:
+                    mirror_result = browser_mirror.ensure_local_browser_driver(
+                        browser_type=browser_type,
+                        browser_root=browser_root,
+                        platform_dir=platform_dir,
+                        mirror_urls=mirror_urls,
+                        logger=self.logger,
+                    )
+                except RunStopRequested:
+                    raise
+                except browser_mirror.MirrorDownloadError as e:
+                    mirror_error = e
+                    self.log_warning(f"镜像源直链准备 {browser_type} 驱动失败（{e}），将回退到官方源重试...")
+
+            if mirror_result is not None:
+                browser_path, driver_path = mirror_result
+            else:
+                args = ["--browser", browser_type,
+                        "--cache-path", browser_root,
+                        "--avoid-browser-download",
+                        "--skip-driver-in-path",
+                        "--avoid-stats"]
+                try:
+                    result = SeleniumManager().binary_paths(args)
+                except WebDriverException as e:
+                    if mirror_error is not None:
+                        raise RuntimeError(
+                            f"查找 {browser_type} 浏览器或下载驱动出错（镜像源：{mirror_error}；官方源回退：{e}）"
+                        ) from e
+                    raise RuntimeError(f"查找 {browser_type} 浏览器出错：{e}") from e
+                browser_path = result["browser_path"]
+                driver_path = result["driver_path"]
         self.log_debug(f"browser_path = {browser_path}")
         self.log_debug(f"driver_path = {driver_path}")
         return browser_path, driver_path
@@ -349,20 +481,24 @@ class CloudGameController(GameControllerBase):
         args.extend(self.cfg.browser_launch_argument)  # 用户自定义参数
         return args
 
-    def _connect_or_create_browser(self, headless=False, *, connect_only=False) -> None:
-        """连接小助手的浏览器；connect_only 时不启动、关闭或重建浏览器。"""
-        if connect_only:
-            existing = self.get_m7a_browsers()
-            if not existing:
-                raise ConnectionError("未检测到正在运行的云游戏浏览器，请先启动游戏")
-            # “启动游戏”可以临时使用有窗口模式，连接时应遵循实际进程而非配置。
-            headless = "--headless=new" in existing[0].cmdline()
-            self._headless_override = headless
+    def _connect_or_create_browser(self, headless=False, *, connect_only=False, preserve_existing=False) -> bool:
+        """连接或创建小助手的浏览器，返回是否连接了已有浏览器。"""
+        keep_existing = connect_only or preserve_existing
+        existing = self.get_m7a_browsers() if connect_only else []
+        if connect_only and not existing:
+            raise ConnectionError("未检测到正在运行的云游戏浏览器，请先启动游戏")
 
         browser_type = "chrome" if self.cfg.browser_type in ["integrated", "chrome"] else "edge" if self.cfg.browser_type == "edge" else "chromium"
         integrated = self.cfg.browser_type == "integrated"
         first_run = False
         browser_path, driver_path = self._prepare_browser_and_driver(browser_type, integrated)
+        pause_ctl.checkpoint()
+        if preserve_existing:
+            existing = self.get_m7a_browsers()
+        if existing:
+            # 当前浏览器可能使用了临时窗口模式，连接时遵循实际进程。
+            headless = "--headless=new" in existing[0].cmdline()
+            self._headless_override = headless
 
         # 端口可用性检测：若配置端口被占，递增找一个空闲端口
         try:
@@ -372,7 +508,7 @@ class CloudGameController(GameControllerBase):
         if not 1 <= configured_port <= 65535:
             raise RuntimeError(f"browser_debug_port 超出有效范围: {configured_port}")
         actual_port = configured_port
-        bind_error = None if connect_only else self._get_port_bind_error(configured_port)
+        bind_error = None if existing else self._get_port_bind_error(configured_port)
         if bind_error is not None:
             self.log_warning(
                 f"端口 {configured_port} 无法绑定（{bind_error}），正在查找可用端口..."
@@ -404,8 +540,13 @@ class CloudGameController(GameControllerBase):
         except AttributeError:
             self._driver_pid = None
 
+        if not self._exit_cleanup_registered:
+            atexit.register(self._clean_at_exit)
+            self._exit_cleanup_registered = True
+
         # 关掉 headless 不匹配的浏览器，防止端口冲突
-        if not connect_only:
+        if not keep_existing:
+            self._preserve_browser_on_exit = False
             if self.close_all_m7a_browser(headless=not headless):
                 self.log_info(f"已关闭正在运行的{'前台' if headless else '后台'}浏览器")
             existing = self.get_m7a_browsers(headless=headless)
@@ -414,12 +555,19 @@ class CloudGameController(GameControllerBase):
             reconnect_port = self._get_debug_port_from_cmdline(existing[0]) or configured_port
             try:
                 options.debugger_address = f"127.0.0.1:{reconnect_port}"
+                pause_ctl.checkpoint()
                 self.driver = webdriver_type(service=service, options=options)
+                pause_ctl.checkpoint()
                 self._configure_pointer_lock(headless)
+                result = self.driver.execute_cdp_cmd("Runtime.evaluate", {
+                    "expression": "!!window[Symbol.for('March7thAssistant.relativeMouse')]",
+                    "returnByValue": True,
+                })
+                self._relative_mouse_active = result.get("result", {}).get("value") is True
                 self.log_info("已连接到现有浏览器")
-                return
+                return True
             except Exception:
-                if connect_only:
+                if keep_existing:
                     raise
                 self.log_info("连接现有浏览器失败")
                 self.close_all_m7a_browser()
@@ -458,6 +606,7 @@ class CloudGameController(GameControllerBase):
 
         try:
             self.log_debug("启动浏览器中...")
+            pause_ctl.checkpoint()
             self.driver = webdriver_type(service=service, options=options)
             self.log_debug("浏览器启动成功")
         except SessionNotCreatedException as e:
@@ -480,6 +629,7 @@ class CloudGameController(GameControllerBase):
             self.log_error(f"浏览器启动失败: {e}")
             raise RuntimeError("浏览器启动失败")
 
+        pause_ctl.checkpoint()
         self._configure_pointer_lock(headless)
         if not self.cfg.cloud_game_fullscreen_enable:
             self.driver.set_window_size(1920, 1120)
@@ -489,7 +639,9 @@ class CloudGameController(GameControllerBase):
             self.change_auto_battle(True)
         if self.cfg.browser_dump_cookies_enable:
             self._load_cookies()
+        pause_ctl.checkpoint()
         self._refresh_page()
+        return False
 
     def _restart_browser(self, headless=False) -> None:
         """重启浏览器"""
@@ -500,7 +652,7 @@ class CloudGameController(GameControllerBase):
         """加载初始配置，去除初始引导，免责协议等弹窗"""
 
         try:
-            with open("assets/config/initial_local_storage.json", "r", encoding="utf-8") as f:
+            with open(paths.resource_dir() / "assets/config/initial_local_storage.json", "r", encoding="utf-8") as f:
                 data = json.load(f)
 
             # settings = json.loads(data["clgm_web_app_settings_hkrpg_cn"])
@@ -535,6 +687,7 @@ class CloudGameController(GameControllerBase):
             return
         try:
             cookies_json = json.dumps(self.driver.get_cookies(), ensure_ascii=False, indent=4)
+            os.makedirs(os.path.dirname(os.path.abspath(self.COOKIE_PATH)), exist_ok=True)
             with open(self.COOKIE_PATH, "wb") as f:
                 # f.write(wdp_encrypt(cookies_json.encode()))
                 f.write(cookies_json.encode())
@@ -596,31 +749,37 @@ class CloudGameController(GameControllerBase):
             self.log_debug(f"获取剩余时长失败: {e}")
             return None, None
 
-    def _check_login(self, timeout=5) -> bool:
-        """检查是否已经登录"""
-        if not self.driver:
-            return None
+    def _check_login(self, timeout=5) -> bool | None:
+        """检查是否已经登录；无法确认登录状态时返回 None"""
+        driver = self.driver
+        if driver is None:
+            raise ConnectionError("云游戏浏览器未连接")
 
-        logged_in_selector = "div.user-aid.wel-card__aid, .game-player, [class*='waiting-in-queue']"
-        not_logged_in_id = "mihoyo-login-platform-iframe"
-
+        markers = (
+            (True, By.CSS_SELECTOR, "div.user-aid.wel-card__aid, .game-player, [class*='waiting-in-queue']"),
+            (False, By.ID, "mihoyo-login-platform-iframe"),
+        )
+        deadline = time.monotonic() + timeout
+        client_config = driver.command_executor._client_config
+        previous_timeout = client_config.timeout
+        probe_timeout = min(previous_timeout, 3) if previous_timeout is not None else 3
         try:
-            state = WebDriverWait(self.driver, timeout).until(
-                lambda d: (
-                    "logged_in"
-                    if d.find_elements(By.CSS_SELECTOR, logged_in_selector)
-                    else (
-                        "not_logged_in"
-                        if d.find_elements(By.ID, not_logged_in_id)
-                        else None
-                    )
-                )
-            )
-
-            return state == "logged_in"
-        except TimeoutException:
-            self.log_warning("检测登录状态超时：未出现登录或未登录标志元素")
-            return None
+            while True:
+                for logged_in, by, selector in markers:
+                    pause_ctl.checkpoint()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return None
+                    client_config.timeout = min(probe_timeout, remaining)
+                    try:
+                        elements = driver.find_elements(by, selector)
+                    except (TimeoutException, TransportTimeoutError):
+                        break
+                    if elements and time.monotonic() < deadline:
+                        return logged_in
+                time.sleep(max(0, min(0.5, deadline - time.monotonic())))
+        finally:
+            client_config.timeout = previous_timeout
 
     def _get_login_timeout_seconds(self) -> int:
         try:
@@ -632,36 +791,128 @@ class CloudGameController(GameControllerBase):
     def _abort_login_timeout(self, timeout_seconds: int) -> None:
         timeout_minutes = timeout_seconds // 60
         message = f"等待云游戏登录超时（{timeout_minutes} 分钟），停止运行"
+        from utils.runs import publish_progress
+        publish_progress(login_required="cloud")
         self.log_error(message)
         self.stop_game()
         raise CloudGameLoginTimeoutError(message)
 
     def _check_login_timeout(self, deadline: float, timeout_seconds: int) -> None:
+        pause_ctl.check_stop()
         if time.monotonic() >= deadline:
             self._abort_login_timeout(timeout_seconds)
 
-    def _click_enter_game(self, timeout=5) -> None:
+    def _read_entry_state(self, *, timeout: float | None = None) -> str | None:
+        pause_ctl.checkpoint()
+        if not self.driver:
+            return None
+        probe_timeout = self.ENTRY_STATE_PROBE_TIMEOUT if timeout is None else float(timeout)
+        if probe_timeout <= 0:
+            raise CloudGameProbeUnready("云游戏入口状态读取超时")
+        client_config = self.driver.command_executor._client_config
+        previous_timeout = client_config.timeout
+        client_config.timeout = (
+            min(previous_timeout, probe_timeout) if previous_timeout is not None else probe_timeout
+        )
+        try:
+            return self.driver.execute_script(self._ENTRY_STATE_SCRIPT + "return entryState();")
+        except (TransportTimeoutError, TimeoutException) as error:
+            raise CloudGameProbeUnready("云游戏入口状态读取超时") from error
+        finally:
+            client_config.timeout = previous_timeout
+
+    def _can_continue_queue_selection(self) -> bool:
+        return self._entry_request == "sent" and self._queue_deadline is not None
+
+    def startup_entry(self, *, disconnected=False) -> str | None:
+        if self._use_webkit():
+            return self._get_webkit_session().startup_entry(disconnected=disconnected)
+        # 已尝试入场或看到过队列时，回到大厅的瞬间无法证明原请求没有生效。
+        entry_pending = self._entry_request is not None or self._queue_deadline is not None
+        if not disconnected and not entry_pending and not self._preserve_browser_on_exit:
+            return "enter"
+        state = self._read_entry_state()
+        if state in self.ENTRY_WAIT_STATES:
+            if self._entry_request == "sent":
+                self._entry_request = "pending"
+            return "resume_queue"
+        if state == "select_queue" and self._can_continue_queue_selection():
+            return "resume_queue"
+        if disconnected:
+            return "signed_in_lobby" if not entry_pending and state == "signed_in_lobby" else None
+        if not entry_pending and state in self.LOBBY_STATES | {"login", "select_queue"}:
+            return "enter"
+        return None
+
+    def _click_lobby_button(self, button, *, signed_in_lobby_only):
+        if not signed_in_lobby_only:
+            self.driver.execute_script("arguments[0].click();", button)
+            return True
+        # 暂停恢复或 DOM 更新可能使旧大厅失效。重入时在浏览器内确认页面和派发输入。
+        return self.driver.execute_script(self._ENTRY_STATE_SCRIPT + """
+            const state = entryState();
+            if (state === "game_running" || state === "game_loading") return state;
+            const button = arguments[0];
+            if (state !== "signed_in_lobby" || !button.isConnected || !visible(button)) return false;
+            button.click();
+            return true;
+        """, button)
+
+    def _click_enter_game(self, timeout=5, *, signed_in_lobby_only=False) -> bool | str:
         """
         点击‘进入游戏’按钮。
         """
+        pause_ctl.checkpoint()
         if not self.driver:
-            return
+            return False
 
-        game_selector = ".game-player"
+        lobby_states = {"signed_in_lobby"} if signed_in_lobby_only else self.LOBBY_STATES
         guide_close_selector = "div.guide-close-btn__x"
         enter_button_selector = "div.wel-card__content--start"
         try:
-            if self.driver.find_elements(By.CSS_SELECTOR, game_selector):
-                self.log_info("已在游戏中")
-                return
-            guide_close_btn = self.driver.find_elements(By.CSS_SELECTOR, guide_close_selector)
-            if guide_close_btn:
-                # 先关闭 “保存网页地址，下次可一键游玩” 引导弹窗，避免遮挡后续游戏画面
-                self.driver.execute_script("arguments[0].click();", guide_close_btn[0])
-            enter_button = WebDriverWait(self.driver, timeout).until(
-                EC.visibility_of_element_located((By.CSS_SELECTOR, enter_button_selector))
-            )
-            self.driver.execute_script("arguments[0].click();", enter_button)
+            if self._read_entry_state() in lobby_states:
+                guide_close_btn = self.driver.find_elements(By.CSS_SELECTOR, guide_close_selector)
+                if guide_close_btn and self._read_entry_state() in lobby_states:
+                    # 先关闭 “保存网页地址，下次可一键游玩” 引导弹窗，避免遮挡后续游戏画面。
+                    pause_ctl.checkpoint()
+                    self._click_lobby_button(guide_close_btn[0], signed_in_lobby_only=signed_in_lobby_only)
+            enter_visible = EC.visibility_of_element_located((By.CSS_SELECTOR, enter_button_selector))
+
+            def find_enter_button(driver):
+                pause_ctl.checkpoint()
+                state = self._read_entry_state()
+                if state in self.QUEUE_STATES:
+                    return state
+                if state in lobby_states:
+                    return enter_visible(driver)
+                return False
+
+            enter_button = WebDriverWait(
+                self.driver, timeout, ignored_exceptions=(CloudGameProbeUnready,)
+            ).until(find_enter_button)
+            state = enter_button if isinstance(enter_button, str) else self._read_entry_state()
+            if state in self.QUEUE_STATES:
+                if state == "game_loading" or (signed_in_lobby_only and state == "game_running"):
+                    return state
+                return False
+            if state not in lobby_states:
+                raise CloudGameProbeUnready("点击进入前无法确认仍在云游戏大厅")
+            pause_ctl.checkpoint()
+            self._entry_request = "pending"
+            try:
+                dispatched = self._click_lobby_button(enter_button, signed_in_lobby_only=signed_in_lobby_only)
+            except StaleElementReferenceException:
+                # WebDriver 无法解析旧按钮时未执行脚本，可以用新画面重试。
+                self._entry_request = None
+                raise
+            if dispatched is True:
+                self._entry_request = "sent"
+                self._queue_deadline = None
+                return True
+            self._entry_request = None
+            if dispatched in ("game_running", "game_loading"):
+                return dispatched
+            raise CloudGameProbeUnready("点击进入时已离开已登录的云游戏大厅")
         except Exception as e:
             self.log_error(f"点击进入游戏按钮游戏异常: {e}")
             raise e
@@ -684,22 +935,119 @@ class CloudGameController(GameControllerBase):
             self.log_warning("等待游戏画面加载超时，继续尝试")
             return False
 
-    def _wait_in_queue(self, timeout=600) -> bool:
-        """排队等待进入"""
-        in_queue_selector = "[class*='waiting-in-queue']"
-        cloud_game_selector = ".game-player"
-        select_queue_selector = "[aria-labelledby*='请选择排队队列']"
+    def reset_queue_wait(self) -> None:
+        self._queue_deadline = None
+        self._entry_request = None
+        self._paid_time = 0
+        session = getattr(self, "_webkit_session", None)
+        if session is not None:
+            session.reset_queue_wait()
+
+    def _read_queue_wait_time(self, *, timeout: float) -> str | None:
+        pause_ctl.checkpoint()
+        if not self.driver or timeout <= 0:
+            return None
+        client_config = self.driver.command_executor._client_config
+        previous_timeout = client_config.timeout
+        client_config.timeout = min(previous_timeout, timeout) if previous_timeout is not None else timeout
+        try:
+            return self.driver.execute_script("""
+                // 方式1: "预估排队时间30分钟以上，建议开拓者错峰进行游戏~"
+                var timeHide = document.querySelector('.time-hide__text');
+                if (timeHide && timeHide.textContent) {
+                    return timeHide.textContent.trim();
+                }
+                // 方式2: "预计等待时间 10~20 分钟"
+                var singleRow = document.querySelector('.single-row');
+                if (singleRow) {
+                    var valEl = singleRow.querySelector('.single-row__val');
+                    if (valEl && valEl.textContent) {
+                        return '预计等待时间: ' + valEl.textContent.replace(/\\s+/g, '').trim();
+                    }
+                }
+                return null;
+            """)
+        except (TransportTimeoutError, TimeoutException, WebDriverException) as error:
+            self.log_debug(f"读取云游戏预计等待时间失败（忽略，继续等待排队）: {error}")
+            return None
+        finally:
+            client_config.timeout = previous_timeout
+
+    def _wait_in_queue(self, timeout=600, *, resume_queue=False, waiting_state=None) -> bool:
+        """在同一等待期限内排队、加载并等待播放器出现。timeout 为 None 或 <= 0 表示无限制排队。"""
+        if self._queue_deadline is None:
+            self._queue_deadline = math.inf if (timeout is None or timeout <= 0) else time.monotonic() + timeout
+
+        queue_states = self.QUEUE_STATES - {"select_queue"} if resume_queue else self.QUEUE_STATES
+
+        def remaining_queue_time():
+            pause_ctl.checkpoint()
+            remaining = self._queue_deadline - time.monotonic()
+            if remaining <= 0:
+                raise CloudGameQueueTimeoutError("云游戏排队已达到等待时限")
+            return remaining
+
+        def read_queue_state(*, max_probe_timeout=None):
+            remaining = remaining_queue_time()
+            probe_timeout = min(self.QUEUE_STATE_PROBE_TIMEOUT, remaining)
+            if max_probe_timeout is not None:
+                probe_timeout = min(probe_timeout, max_probe_timeout)
+            state = self._read_entry_state(timeout=probe_timeout)
+            remaining_queue_time()
+            return state
+
+        def queue_status(_):
+            state = read_queue_state()
+            return state if state in queue_states else None
+
+        def wait_for_queue_status(wait_timeout):
+            started_at = time.monotonic()
+            wait_limit = started_at + min(wait_timeout, remaining_queue_time())
+            last_state = None
+            last_probe_error = None
+            probe_timeout_logged = False
+            while True:
+                remaining_queue_time()
+                remaining_wait = wait_limit - time.monotonic()
+                if remaining_wait <= 0:
+                    break
+                try:
+                    state = read_queue_state(max_probe_timeout=remaining_wait)
+                except CloudGameProbeUnready as error:
+                    last_probe_error = error
+                    remaining_queue_time()
+                    remaining_wait = wait_limit - time.monotonic()
+                    if remaining_wait <= 0:
+                        break
+                    if not probe_timeout_logged:
+                        self.log_warning(f"读取云游戏入口状态短暂超时，继续等待页面就绪（上次状态：{last_state}）")
+                        probe_timeout_logged = True
+                    time.sleep(min(0.5, remaining_wait, remaining_queue_time()))
+                    continue
+                last_state = state
+                last_probe_error = None
+                if state in queue_states:
+                    return state
+                remaining_wait = wait_limit - time.monotonic()
+                if remaining_wait <= 0:
+                    break
+                time.sleep(min(0.5, remaining_wait, remaining_queue_time()))
+
+            elapsed = time.monotonic() - started_at
+            if last_probe_error is not None:
+                raise CloudGameProbeUnready(
+                    f"云游戏入口状态读取持续超时（已等待 {elapsed:.1f} 秒，最后状态：{last_state}）"
+                ) from last_probe_error
+            raise TimeoutException(
+                f"等待云游戏进入排队或加载界面超时（已等待 {elapsed:.1f} 秒，最后状态：{last_state}）"
+            )
 
         try:
-            # 检查是否需要排队
-            status = WebDriverWait(self.driver, 10).until(
-                lambda d: d.execute_script("""
-                    if (document.querySelector(arguments[0])) return "game_running";
-                    else if (document.querySelector(arguments[1])) return "in_queue";
-                    else if (document.querySelector(arguments[2])) return "select_queue";
-                    else return null;
-                """, cloud_game_selector, in_queue_selector, select_queue_selector)
-            )
+            # 已确认排队或加载时，接续等待播放器，期间不再选择队列。
+            if waiting_state in self.ENTRY_WAIT_STATES:
+                status = waiting_state
+            else:
+                status = wait_for_queue_status(self.QUEUE_ENTRY_WAIT_TIMEOUT)
 
             select_retries = 0
             while status == "select_queue":
@@ -710,69 +1058,74 @@ class CloudGameController(GameControllerBase):
 
                 if self.cfg.cloud_game_use_paid_time and getattr(self, '_paid_time', 0) > 0:
                     self.log_info("检测到选择排队队列界面，配置开启了使用付费时间，选择快速队列")
-                    self.driver.execute_script("""
-                        try {
-                            document.getElementsByClassName("coin-prior-choose-item-include-info")[0].click();
-                        } catch(e) {}
-                    """)
+                    queue_index = 0
                 else:
                     if self.cfg.cloud_game_use_paid_time:
-                        # self.cfg.cloud_game_use_paid_time = False
                         self.log_warning("当前账号付费时间不足，已切换为免费时间。")
                     self.log_info("检测到选择排队队列界面，选择普通队列")
-                    self.driver.execute_script("""
-                        try {
-                            document.getElementsByClassName("coin-prior-choose-item-include-info")[1].click();
-                        } catch(e) {}
-                    """)
-                time.sleep(2)
-                status = WebDriverWait(self.driver, 10).until(
-                    lambda d: d.execute_script("""
-                        if (document.querySelector(arguments[0])) return "game_running";
-                        else if (document.querySelector(arguments[1])) return "in_queue";
-                        else if (document.querySelector(arguments[2])) return "select_queue";
-                        else return null;
-                    """, cloud_game_selector, in_queue_selector, select_queue_selector)
-                )
+                    queue_index = 1
+                remaining_queue_time()
+                if self._entry_request == "sent":
+                    # 入场成功可以接续选队列，选择回执丢失后只观察队列或播放器。
+                    self._entry_request = "pending"
+                self.driver.execute_script("""
+                    const dialog = Array.from(document.querySelectorAll("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog"))
+                        .find(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+                    const items = dialog
+                        ? Array.from(dialog.querySelectorAll(".coin-prior-choose-item, .coin-prior-choose-item-include-info"))
+                        : [];
+                    items[arguments[0]]?.click();
+                """, queue_index)
+                time.sleep(min(2, remaining_queue_time()))
+                status = wait_for_queue_status(self.QUEUE_ENTRY_WAIT_TIMEOUT)
 
-            if status == "game_running":
-                self.log_info("游戏已启动，无需排队，等待游戏画面加载...")
-                self._wait_game_canvas_ready()
-                return True
-            elif status == "in_queue":
-                self.log_info("正在排队...")
+            if status in self.ENTRY_WAIT_STATES:
+                if self._entry_request == "sent":
+                    self._entry_request = "pending"
+                if status == "in_queue":
+                    self.log_info("正在排队...")
+                loading_reported = False
                 last_wait_time = None
                 poll_interval = 5  # 每5秒检测一次
-                start_time = time.monotonic()
-                while time.monotonic() - start_time < timeout:
-                    # 检查是否已退出排队
-                    if not self.driver.find_elements(By.CSS_SELECTOR, in_queue_selector):
-                        self.log_info("排队成功，等待游戏画面加载...")
-                        self._wait_game_canvas_ready()
-                        return True
-                    # 检测预计等待时间
-                    wait_time = self.driver.execute_script("""
-                        // 方式1: "预估排队时间30分钟以上，建议开拓者错峰进行游戏~"
-                        var timeHide = document.querySelector('.time-hide__text');
-                        if (timeHide && timeHide.textContent) {
-                            return timeHide.textContent.trim();
-                        }
-                        // 方式2: "预计等待时间 10~20 分钟"
-                        var singleRow = document.querySelector('.single-row');
-                        if (singleRow) {
-                            var valEl = singleRow.querySelector('.single-row__val');
-                            if (valEl && valEl.textContent) {
-                                return '预计等待时间: ' + valEl.textContent.replace(/\\s+/g, '').trim();
-                            }
-                        }
-                        return null;
-                    """)
-                    if wait_time and wait_time != last_wait_time:
-                        self.log_info(f"当前状态: {wait_time}")
-                        last_wait_time = wait_time
-                    time.sleep(poll_interval)
-                self.log_error("排队超时")
-                return False
+                consecutive_probe_timeouts = 0
+                while status != "game_running":
+                    if status == "game_loading" and not loading_reported:
+                        self.log_info("检测到云游戏启动界面，等待播放器出现...")
+                        loading_reported = True
+                    elif status == "in_queue":
+                        remaining_queue_time()
+                        # 检测预计等待时间
+                        wait_time = self._read_queue_wait_time(
+                            timeout=min(self.ENTRY_STATE_PROBE_TIMEOUT, remaining_queue_time())
+                        )
+                        if wait_time and wait_time != last_wait_time:
+                            self.log_info(f"当前状态: {wait_time}")
+                            last_wait_time = wait_time
+                    time.sleep(min(poll_interval, remaining_queue_time()))
+                    try:
+                        status = queue_status(self.driver)
+                        consecutive_probe_timeouts = 0
+                    except CloudGameProbeUnready as error:
+                        remaining_queue_time()
+                        consecutive_probe_timeouts += 1
+                        if (
+                            getattr(self, "_preserve_browser_on_exit", False)
+                            or consecutive_probe_timeouts > self.QUEUE_LOOP_PROBE_MAX_FAILURES
+                        ):
+                            raise
+                        self.log_warning(
+                            f"排队/加载阶段读取云游戏状态超时，将继续重试"
+                            f"（{consecutive_probe_timeouts}/{self.QUEUE_LOOP_PROBE_MAX_FAILURES}）：{error}"
+                        )
+                        status = None
+                self.log_info("云游戏已启动，等待游戏画面加载...")
+            else:
+                self.log_info("游戏已启动，无需排队，等待游戏画面加载...")
+            remaining_queue_time()
+            self._wait_game_canvas_ready()
+            return True
+        except CloudGameQueueTimeoutError:
+            raise
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -784,18 +1137,25 @@ class CloudGameController(GameControllerBase):
         if not self.driver:
             return False
         try:
-            dialog = self.driver.find_elements(By.CSS_SELECTOR, "[aria-labelledby='温馨提示']")
-            if not dialog:
-                return False
-            content = dialog[0].text
-            if "星云币时长不足" in content or "无法消耗免费时长" in content:
-                return True
+            dialogs = self.driver.find_elements(By.CSS_SELECTOR, "[aria-labelledby='温馨提示']")
+            for dialog in dialogs:
+                is_displayed = getattr(dialog, "is_displayed", None)
+                if callable(is_displayed) and not is_displayed():
+                    continue
+                content = getattr(dialog, "text", "") or ""
+                if "是否使用星云币时长进入游戏" in content or "使用星云币时长进入游戏" in content:
+                    continue
+                if "星云币时长不足" in content or "无法消耗免费时长" in content:
+                    return True
             return False
         except Exception:
             return False
 
     def check_cloud_game_interruptions(self) -> None:
         """检测云游戏中的中断弹窗（时长不足等），检测到则推送通知并中断运行"""
+        if self._use_webkit():
+            self._get_webkit_session().check_cloud_game_interruptions()
+            return
         if not self.driver:
             return
 
@@ -813,10 +1173,18 @@ class CloudGameController(GameControllerBase):
                 level=NotificationLevel.ERROR,
             )
             self.stop_game()
-            raise SystemExit("云游戏付费时长已耗尽，游戏中断")
+            raise CloudGamePaidTimeExhaustedError("云游戏付费时长已耗尽，游戏中断")
 
     def _clean_at_exit(self) -> None:
-        """当脚本退出时，关闭所有 headless 浏览器"""
+        """关闭本次启动模式对应的后台浏览器，独立接管只释放驱动。"""
+        session = getattr(self, "_webkit_session", None)
+        if self._preserve_browser_on_exit:
+            self._release_attached_driver()
+            if session is not None:
+                session.release_attached_client()
+            return
+        if session is not None and session.close_all_m7a_hosts(headless=True, stop_cloud_game=True):
+            self.log_info("已关闭所有后台内置浏览器")
         if self.close_all_m7a_browser(headless=True):
             self.log_info("已关闭所有后台浏览器")
 
@@ -825,7 +1193,11 @@ class CloudGameController(GameControllerBase):
 
     def is_integrated_browser_downloaded(self) -> bool:
         """当前是否已经下载内置浏览器"""
-        return os.path.exists(self._get_integrated_browser_path()) and os.path.exists(self._get_integrated_driver_path())
+        browser_root = os.path.abspath(self.BROWSER_INSTALL_PATH)
+        return (
+            os.path.exists(self._get_integrated_browser_path(browser_root))
+            and os.path.exists(self._get_integrated_driver_path(browser_root))
+        )
 
     def get_m7a_browsers(self, headless=None) -> list[psutil.Process]:
         """
@@ -834,6 +1206,8 @@ class CloudGameController(GameControllerBase):
 
         return 浏览器的 Process
         """
+        if self._use_webkit():
+            return self._get_webkit_session().get_m7a_hosts(headless=headless)
         browsers: list[psutil.Process] = []
 
         browser_names = {
@@ -881,6 +1255,8 @@ class CloudGameController(GameControllerBase):
 
         return 被关闭浏览器的 Process
         """
+        if self._use_webkit():
+            return self._get_webkit_session().close_all_m7a_hosts(headless=headless)
         closed_proc = []
         for proc in self.get_m7a_browsers(headless=headless) or []:
             try:
@@ -957,8 +1333,12 @@ class CloudGameController(GameControllerBase):
 
         return closed
 
-    def try_dump_page(self, dump_dir="logs/webdump") -> None:
+    def try_dump_page(self, dump_dir=None) -> None:
+        if self._use_webkit():
+            self._get_webkit_session().try_dump_page(dump_dir=dump_dir)
+            return
         if self.driver:
+            dump_dir = dump_dir or paths.webdump_dir()
             os.makedirs(dump_dir, exist_ok=True)
             from datetime import datetime
             ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -983,6 +1363,7 @@ class CloudGameController(GameControllerBase):
             EC.element_to_be_clickable((By.CSS_SELECTOR, "div.qr-login-btn"))
         )
         try:
+            pause_ctl.checkpoint()
             qr_login_button.click()
             time.sleep(0.5)
         except Exception as click_err:
@@ -1030,9 +1411,8 @@ class CloudGameController(GameControllerBase):
     def _save_qr_img(self, qr_img) -> str:
         import os
         # 将二维码保存到 logs 目录，方便 Docker 挂载访问
-        logs_dir = "logs"
-        os.makedirs(logs_dir, exist_ok=True)
-        qr_filename = os.path.join(logs_dir, "qrcode_login.png")
+        os.makedirs(paths.logs_dir(), exist_ok=True)
+        qr_filename = paths.qr_login_path()
         self._save_qr_from_src(qr_img, qr_filename)
         self.log_info("=" * 60)
         self.log_info("请使用手机米游社 APP 扫描二维码登录")
@@ -1137,6 +1517,7 @@ class CloudGameController(GameControllerBase):
         import os
         check_interval = 2
         while True:
+            pause_ctl.checkpoint()
             if login_deadline is not None and timeout_seconds is not None:
                 self._check_login_timeout(login_deadline, timeout_seconds)
 
@@ -1157,6 +1538,7 @@ class CloudGameController(GameControllerBase):
                 self.log_warning("二维码已过期，正在刷新...")
                 try:
                     qr_wrap = self.driver.find_element(By.CSS_SELECTOR, "div.qr-wrap")
+                    pause_ctl.checkpoint()
                     qr_wrap.click()
                     time.sleep(1)
 
@@ -1198,7 +1580,7 @@ class CloudGameController(GameControllerBase):
                 qr_filename = self._save_qr_img(qr_img)
             except Exception as save_err:
                 self.log_warning(f"保存二维码截图失败: {save_err}")
-                qr_filename = os.path.join("logs", "qrcode_login.png")
+                qr_filename = paths.qr_login_path()
 
             # 初次解码
             self._decode_qr_from_element(qr_img, qr_filename)
@@ -1222,21 +1604,50 @@ class CloudGameController(GameControllerBase):
             except Exception as switch_err:
                 self.log_warning(f"切回主文档失败: {switch_err}")
 
-    def start_game_process(self, headless=None) -> bool:
+    def start_game_process(self, headless=None, *, preserve_existing=False) -> bool:
         """启动浏览器进程"""
+        if self._is_webkit_mode():
+            # 若此前存在已打开的 Selenium 浏览器且不保留，先关闭以免双开冲突
+            if not preserve_existing and getattr(self, "driver", None) is not None:
+                try:
+                    self._release_attached_driver()
+                except Exception:
+                    pass
+            return self._get_webkit_session().start_game_process(
+                headless=headless, preserve_existing=preserve_existing
+            )
+        # 若此前运行过 WebKit 宿主而用户已切换为 Chromium，释放/关闭旧宿主
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and not preserve_existing:
+            if session.is_connected():
+                session.stop_game()
+        pause_ctl.checkpoint()
+        self._preserve_browser_on_exit = preserve_existing
         try:
             self._headless_override = headless
             if headless is None:
                 headless = self.cfg.browser_headless_enable
-            self._connect_or_create_browser(headless=headless)
+            if preserve_existing:
+                self._release_attached_driver()
+                attached = self._connect_or_create_browser(headless=headless, preserve_existing=True)
+            else:
+                attached = self._connect_or_create_browser(headless=headless)
+            pause_ctl.checkpoint()
             self._confirm_viewport_resolution()
+            self._preserve_browser_on_exit = preserve_existing and attached
             return True
         except Exception as e:
+            if preserve_existing:
+                self._release_attached_driver()
+                raise
             self.log_error(f"启动或连接浏览器失败 {e}")
             return False
 
     def connect_to_running_game(self) -> bool:
         """为独立运行的流程连接已有云游戏会话，不启动游戏或重新排队。"""
+        if self._use_webkit():
+            return self._get_webkit_session().connect_to_running_game()
+        self.preserve_running_browser()
         try:
             if self.driver is None:
                 self._connect_or_create_browser(connect_only=True)
@@ -1245,43 +1656,118 @@ class CloudGameController(GameControllerBase):
                 self.log_error("云游戏尚未进入游戏画面，请先启动游戏")
                 return False
             return True
+        except (CloudGameDisconnectedError, CloudGameProbeUnready) as e:
+            self.log_warning(str(e))
+            return False
         except Exception as e:
             self.log_error(f"连接正在运行的云游戏失败: {e}")
+            self._release_attached_driver()
             return False
+
+    def preserve_running_browser(self):
+        """保留游戏浏览器，退出时仅释放当前驱动。"""
+        self._preserve_browser_on_exit = True
+
+    def _release_attached_driver(self):
+        driver, self.driver = self.driver, None
+        process = getattr(getattr(driver, "service", None), "process", None)
+        # WebDriver quit 会向已接管的会话发命令。只结束本进程启动的驱动服务。
+        try:
+            if process is not None and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=1)
+                except TimeoutExpired:
+                    process.kill()
+        except OSError as error:
+            self.log_debug(f"释放云游戏连接驱动失败：{error}")
 
     def is_headless(self) -> bool:
         """返回本次启动选用的模式，未指定覆盖时遵循配置。"""
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and session.is_connected():
+            return session.is_headless()
         if getattr(self, "_headless_override", None) is not None:
             return bool(self._headless_override)
         return bool(self.cfg.browser_headless_enable)
 
+    def is_game_running(self) -> bool:
+        if self._use_webkit():
+            return self._get_webkit_session().is_running()
+        return super().is_game_running()
+
     def is_in_game(self) -> bool:
+        if self._use_webkit():
+            return self._get_webkit_session().is_in_game()
         if not self.driver:
             return False
-        # 断联后播放器节点仍然存在，不能据此跳过重新连接。
-        # 启动流程捕获 ConnectionError 后会关闭失效会话并按原有上限重试。
-        disconnected = self.driver.find_elements(
-            By.XPATH, "//*[normalize-space(text())='连接中断']")
-        exit_buttons = self.driver.find_elements(
-            By.XPATH, "//*[normalize-space(text())='退出游戏']")
-        if (any(element.is_displayed() for element in disconnected)
-                and any(element.is_displayed() for element in exit_buttons)):
-            raise ConnectionError("云游戏会话已断开，重新连接游戏")
-        return any(element.is_displayed() for element in
-                   self.driver.find_elements(By.CSS_SELECTOR, ".game-player"))
-
-    def enter_cloud_game(self) -> bool:
-        """进入云游戏"""
+        client_config = self.driver.command_executor._client_config
+        previous_timeout = client_config.timeout
+        client_config.timeout = min(previous_timeout, 3) if previous_timeout is not None else 3
         try:
+            # 断联后播放器节点仍然存在，不能据此跳过重新连接。
+            disconnected = self.driver.find_elements(
+                By.XPATH, "//*[normalize-space(text())='连接中断']")
+            if any(element.is_displayed() for element in disconnected):
+                exit_buttons = self.driver.find_elements(
+                    By.XPATH, "//*[normalize-space(text())='退出游戏']")
+                if any(element.is_displayed() for element in exit_buttons):
+                    raise CloudGameDisconnectedError("云游戏会话已断开")
+            return any(element.is_displayed() for element in
+                       self.driver.find_elements(By.CSS_SELECTOR, ".game-player"))
+        except StaleElementReferenceException as error:
+            raise CloudGameProbeUnready("云游戏页面正在更新，暂未确认会话状态") from error
+        except (TransportTimeoutError, TimeoutException) as error:
+            raise TimeoutError("读取云游戏会话状态超时") from error
+        finally:
+            client_config.timeout = previous_timeout
+
+    def enter_cloud_game(self, *, resume_queue=False, signed_in_lobby_only=False) -> bool | str:
+        """进入云游戏；重入前播放器恢复时返回 game_running。"""
+        if self._use_webkit():
+            return self._get_webkit_session().enter_cloud_game(
+                resume_queue=resume_queue, signed_in_lobby_only=signed_in_lobby_only
+            )
+        try:
+            if resume_queue:
+                return self._finish_cloud_entry(resume_queue=not self._can_continue_queue_selection())
+            entry = self._read_entry_state()
+            if entry == "game_loading":
+                return self._finish_cloud_entry(resume_queue=True, waiting_state=entry)
+            if signed_in_lobby_only and entry != "signed_in_lobby":
+                if entry == "game_running":
+                    return entry
+                if entry == "in_queue":
+                    return self._finish_cloud_entry(resume_queue=True)
+                raise CloudGameProbeUnready("重入前无法确认已登录的云游戏大厅")
+            if entry == "select_queue" and self.cfg.cloud_game_use_paid_time:
+                paid, _ = self._get_remaining_playtime()
+                if paid is not None:
+                    self._paid_time = paid
+            if entry in self.QUEUE_STATES:
+                return self._finish_cloud_entry()
             # 检测登录状态
-            while not self._check_login():
+            while not signed_in_lobby_only:
+                pause_ctl.checkpoint()
+                probe_timeout = 5 if self._preserve_browser_on_exit else self.LOGIN_PAGE_READY_TIMEOUT
+                logged_in = self._check_login(timeout=probe_timeout)
+                pause_ctl.checkpoint()
+                if logged_in:
+                    break
+                if logged_in is None:
+                    if self._preserve_browser_on_exit:
+                        raise CloudGameProbeUnready("未确认云游戏登录状态，等待重新读取")
+                    raise CloudGamePageNotReadyError("云游戏页面未就绪，未能确认登录状态")
                 login_timeout_seconds = self._get_login_timeout_seconds()
                 login_deadline = time.monotonic() + login_timeout_seconds
                 self.log_info("未登录")
 
                 # 如果是 headless 且配置了自动重启，则以非 headless 模式重启启动让用户登录
                 if self.is_headless() and self.cfg.browser_headless_restart_on_not_logged_in:
+                    if self._preserve_browser_on_exit and self._read_entry_state() != "login":
+                        raise CloudGameProbeUnready("未确认云游戏登录页，保留当前浏览器")
                     self.log_info("无窗口模式下检测到未登录，将以有窗口模式重启浏览器")
+                    pause_ctl.checkpoint()
                     self._restart_browser(headless=False)
 
                 # 如果是 headless 且配置了不重启，则尝试二维码登录
@@ -1304,6 +1790,7 @@ class CloudGameController(GameControllerBase):
                     if self.cfg.browser_dump_cookies_enable:
                         self._save_cookies()
                     self.log_info("登录完成，将重启为无窗口模式")
+                    pause_ctl.checkpoint()
                     self._restart_browser(headless=True)
 
             if self.cfg.browser_dump_cookies_enable:
@@ -1313,43 +1800,64 @@ class CloudGameController(GameControllerBase):
             self.log_info("正在检测云游戏剩余时长...")
             paid, free = None, None
             for _ in range(5):
+                pause_ctl.checkpoint()
                 paid, free = self._get_remaining_playtime()
                 if paid is not None or free is not None:
                     break
                 time.sleep(1)
 
+            pause_ctl.checkpoint()
             remaining = (paid or 0) + (free or 0)
             self._paid_time = paid or 0
 
             if paid is None and free is None:
                 self.log_warning("无法识别剩余时长，将继续尝试进入游戏")
-                remaining = None
-                self._click_enter_game()
-                if not self._wait_in_queue(int(self.cfg.cloud_game_max_queue_time) * 60):
-                    return False
-                self._confirm_viewport_resolution()  # 将浏览器内部分辨率设置为 1920x1080
-                self.log_info("进入云游戏成功")
-                return True
             elif remaining == 0:
+                if signed_in_lobby_only:
+                    entry = self._read_entry_state()
+                    if entry == "game_running":
+                        return entry
+                    if entry in self.ENTRY_WAIT_STATES:
+                        return self._finish_cloud_entry(resume_queue=True, waiting_state=entry)
+                    if entry != "signed_in_lobby":
+                        raise CloudGameProbeUnready("核对剩余时长时已无法确认已登录的云游戏大厅")
                 self.log_error("云游戏剩余时长为 0，停止运行")
+                raise CloudGameZeroDurationError("云游戏剩余时长为 0，停止运行")
             else:
                 self.log_info(f"云游戏剩余时长：{remaining} 分钟（付费：{paid or 0} 分钟，免费：{free or 0} 分钟）")
-                self._click_enter_game()
-                if not self._wait_in_queue(int(self.cfg.cloud_game_max_queue_time) * 60):
-                    return False
-                self._confirm_viewport_resolution()  # 将浏览器内部分辨率设置为 1920x1080
-                self.log_info("进入云游戏成功")
-                return True
-        except CloudGameLoginTimeoutError:
+            entered = self._click_enter_game(signed_in_lobby_only=signed_in_lobby_only)
+            if entered == "game_running":
+                return entered
+            if entered == "game_loading":
+                return self._finish_cloud_entry(resume_queue=True, waiting_state=entered)
+            return self._finish_cloud_entry(resume_queue=signed_in_lobby_only and entered is not True)
+        except (CloudGameLoginTimeoutError, CloudGamePageNotReadyError, CloudGameQueueTimeoutError,
+                CloudGameZeroDurationError):
             raise
         except Exception as e:
             self.try_dump_page()
             self.log_error(f"进入云游戏失败: {e}")
             return False
 
-        if remaining == 0:
-            raise CloudGameZeroDurationError("云游戏剩余时长为 0，停止运行")
-        return False
+    def _get_max_queue_seconds(self) -> float | None:
+        raw = getattr(self.cfg, "cloud_game_max_queue_time", 0)
+        if isinstance(raw, bool):
+            return None
+        try:
+            minutes = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return None if minutes <= 0 else minutes * 60
+
+    def _finish_cloud_entry(self, *, resume_queue=False, waiting_state=None) -> bool:
+        if not self._wait_in_queue(self._get_max_queue_seconds(),
+                                   resume_queue=resume_queue, waiting_state=waiting_state):
+            return False
+        pause_ctl.checkpoint()
+        self._queue_deadline = None
+        self._confirm_viewport_resolution()  # 将浏览器内部分辨率设置为 1920x1080
+        self.log_info("进入云游戏成功")
+        return True
 
     def _take_video_screenshot(self, crop=(0, 0, 1, 1)) -> tuple[bytes, tuple[int, int]] | None:
         """直接从云游戏画面元素抓取当前帧，避免整页截图开销。"""
@@ -1651,6 +2159,8 @@ class CloudGameController(GameControllerBase):
 
     def take_screenshot(self, crop=(0, 0, 1, 1), prefer_frame=True) -> bytes | tuple[bytes, tuple[int, int]] | None:
         """浏览器内截图"""
+        if self._use_webkit():
+            return self._get_webkit_session().take_screenshot(crop=crop, prefer_frame=prefer_frame)
         if not self.driver:
             return None
 
@@ -1673,10 +2183,77 @@ class CloudGameController(GameControllerBase):
 
         return self._take_browser_screenshot()
 
+    @staticmethod
+    def _decode_screenshot(screenshot_bytes):
+        screenshot = Image.open(io.BytesIO(screenshot_bytes))
+        screenshot.load()
+        return screenshot.copy()
+
+    def capture_frame(self, crop=(0, 0, 1, 1), *, prefer_frame=True) -> FrameCapture:
+        """将云游戏截图转换为共用层使用的帧和坐标。"""
+        screenshot_result = self.take_screenshot(crop=crop, prefer_frame=prefer_frame)
+        if not screenshot_result:
+            return False
+
+        source_width = None
+        source_height = None
+        screenshot_bytes = screenshot_result
+        if isinstance(screenshot_result, tuple):
+            screenshot_bytes, (source_width, source_height) = screenshot_result
+
+        try:
+            screenshot = self._decode_screenshot(screenshot_bytes)
+        except Exception as e:
+            self.log_debug(f"游戏画面截图解码失败，回退浏览器截图: {e}")
+            screenshot_result = self.take_screenshot(crop=crop, prefer_frame=False)
+            if not screenshot_result:
+                return False
+
+            source_width = None
+            source_height = None
+            screenshot_bytes = screenshot_result
+            if isinstance(screenshot_result, tuple):
+                screenshot_bytes, (source_width, source_height) = screenshot_result
+            screenshot = self._decode_screenshot(screenshot_bytes)
+
+        if source_width is None or source_height is None:
+            source_width, source_height = screenshot.size
+            left = int(source_width * crop[0])
+            top = int(source_height * crop[1])
+            crop_width = int(source_width * crop[2])
+            crop_height = int(source_height * crop[3])
+            screenshot = screenshot.crop((left, top, left + crop_width, top + crop_height))
+        else:
+            left = int(source_width * crop[0])
+            top = int(source_height * crop[1])
+            crop_width = screenshot.width
+            crop_height = screenshot.height
+
+        if self._use_webkit():
+            if screenshot.mode != "RGB":
+                screenshot = screenshot.convert("RGB")
+            expected_w = max(1, int(round(1920 * crop[2])))
+            expected_h = max(1, int(round(1080 * crop[3])))
+            if abs(screenshot.width - expected_w) > 2 or abs(screenshot.height - expected_h) > 2:
+                screenshot = screenshot.resize((expected_w, expected_h), Image.Resampling.BILINEAR)
+            left = int(1920 * crop[0])
+            top = int(1080 * crop[1])
+            crop_width = screenshot.width
+            crop_height = screenshot.height
+
+        # Selenium / WebKit 截图分辨率一般就是逻辑 1920x1080 像素，所以 scale_factor 默认为 1
+        screenshot_scale_factor = 1
+
+        screenshot_pos = (left, top, crop_width, crop_height)
+
+        return screenshot, screenshot_pos, screenshot_scale_factor
+
     def execute_cdp_cmd(self, cmd: str, cmd_args: dict):
         return self.driver.execute_cdp_cmd(cmd, cmd_args)
 
     def get_window_handle(self) -> int:
+        if self._use_webkit():
+            return 1 if self.is_session_active() else 0
         if sys.platform != "win32":
             self.log_warning("当前平台不支持获取云游戏窗口句柄，将返回 None")
             return None
@@ -1684,6 +2261,8 @@ class CloudGameController(GameControllerBase):
         return win32gui.FindWindow(None, "云·星穹铁道")
 
     def switch_to_game(self) -> bool:
+        if self._use_webkit():
+            return self._get_webkit_session().switch_to_game()
         if self.is_headless():
             self.log_warning("游戏切换至前台失败：当前为无窗口模式")
             return False
@@ -1691,10 +2270,15 @@ class CloudGameController(GameControllerBase):
             return super().switch_to_game()
 
     def get_input_handler(self):
+        if self._use_webkit():
+            from module.automation.webkit_input import WebKitCloudInput
+            return WebKitCloudInput(cloud_game=self, logger=self.logger)
         from module.automation.cdp_input import CdpInput
         return CdpInput(cloud_game=self, logger=self.logger)
 
     def copy(self, text):
+        if self._use_webkit():
+            return self._get_webkit_session().copy(text)
         self.driver.execute_script("""
             (function copy(text) {
                 const ta = document.createElement('textarea');
@@ -1760,6 +2344,9 @@ class CloudGameController(GameControllerBase):
         - 如果已开启兼容模式: 直接重连
         - 如果未开启兼容模式: 弹窗提示用户选择 (退出游戏 / 开启兼容模式 / 下载客户端)
         """
+        if self._use_webkit():
+            self._get_webkit_session().change_auto_battle(status)
+            return
         ls = json.loads(self.driver.execute_script("return JSON.stringify(localStorage)"))
         cloud = json.loads(ls.get("cg_hkrpg_cn_cloudData", "{}"))
         cloud.setdefault("value", {})
@@ -1793,11 +2380,117 @@ class CloudGameController(GameControllerBase):
         for k, v in ls.items():
             self.driver.execute_script(f"localStorage.setItem('{k}', arguments[0]);", v)
 
+    _LEAVE_QUEUE_STEP_SCRIPT = """
+        const visible = el => !!(el && el.isConnected && el.getClientRects().length && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
+        const norm = el => String((el && (el.innerText || el.textContent)) || '').replace(/\\s+/g, '').trim();
+        const isStoreQueuing = () => {
+            try {
+                const app = document.querySelector('#app');
+                const pinia = app && app.__vue_app__ && app.__vue_app__.config && app.__vue_app__.config.globalProperties && app.__vue_app__.config.globalProperties.$pinia;
+                const dispatch = pinia && pinia._s && pinia._s.get('dispatch');
+                return !!(dispatch && dispatch.isQueuing);
+            } catch (e) {
+                return false;
+            }
+        };
+        const isQueuingNow = () => Array.from(document.querySelectorAll("[class*='waiting-in-queue']")).some(visible) || isStoreQueuing();
+        const findConfirmExit = () => {
+            const dlgs = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], .van-dialog, .clg-confirm-dialog, [class*='dialog'], [class*='modal']")).filter(visible);
+            let sawDialog = false;
+            for (const d of dlgs) {
+                if (!norm(d).includes('退出排队后再次进入将重新排队')) continue;
+                sawDialog = true;
+                const btns = Array.from(d.querySelectorAll("button, [role='button'], a, div[class*='btn'], span[class*='btn']")).filter(visible);
+                for (const b of btns) {
+                    const t = norm(b);
+                    if (!t || t.length > 24 || t.includes('继续排队') || t.includes('取消')) continue;
+                    if (t.includes('确认退出') || t.includes('确定退出') || t === '确定' || t === '确认') {
+                        return {sawDialog: true, btn: b};
+                    }
+                }
+            }
+            return {sawDialog: sawDialog, btn: null};
+        };
+        const c0 = findConfirmExit();
+        if (c0.sawDialog) {
+            if (c0.btn) {
+                c0.btn.click();
+                return {ok: true, action: 'confirm_leave_queue', queuing: isQueuingNow()};
+            }
+            return {ok: false, action: 'confirm_button_missing', queuing: isQueuingNow()};
+        }
+        if (!isQueuingNow()) {
+            return {ok: true, action: 'not_queuing', queuing: false};
+        }
+        let quitBtn = Array.from(document.querySelectorAll('.waiting-in-queue-footer, .waiting-in-queue__bottom__footer')).find(visible);
+        if (!quitBtn) {
+            const roots = Array.from(document.querySelectorAll("[class*='waiting-in-queue']")).filter(visible);
+            for (const r of roots) {
+                quitBtn = Array.from(r.querySelectorAll('button, div, span')).find(el => visible(el) && norm(el) === '退出排队');
+                if (quitBtn) break;
+            }
+        }
+        if (!quitBtn) {
+            return {ok: false, action: 'quit_button_missing', queuing: true};
+        }
+        quitBtn.click();
+        const c1 = findConfirmExit();
+        if (c1.btn) {
+            c1.btn.click();
+            return {ok: true, action: 'clicked_and_confirmed', queuing: isQueuingNow()};
+        }
+        return {ok: true, action: 'clicked_quit', queuing: isQueuingNow()};
+    """
+
+    def _leave_queue_if_needed(self, driver, *, timeout: float = 4.0) -> bool:
+        """关闭浏览器前若页面处于排队态，先通过官方「退出排队 → 确认退出」触发服务端 leaveDispatchQueue。"""
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        confirmed_leave = False
+        saw_queue = False
+        while time.monotonic() < deadline:
+            try:
+                res = driver.execute_script(self._LEAVE_QUEUE_STEP_SCRIPT)
+            except Exception as exc:
+                self.log_debug(f"关闭浏览器前检查/退出云游戏排队失败（可忽略）: {exc}")
+                return False
+            if not isinstance(res, dict):
+                return False
+            action = res.get("action")
+            queuing = bool(res.get("queuing"))
+            if action == "not_queuing" and not queuing:
+                if saw_queue:
+                    if confirmed_leave:
+                        settle = min(0.7, max(0.0, deadline - time.monotonic()))
+                        if settle > 0:
+                            time.sleep(settle)
+                    self.log_info("已退出云游戏排队")
+                    return True
+                return False
+            saw_queue = True
+            if action in ("confirm_leave_queue", "clicked_and_confirmed"):
+                confirmed_leave = True
+                if not queuing:
+                    settle = min(0.7, max(0.0, deadline - time.monotonic()))
+                    if settle > 0:
+                        time.sleep(settle)
+                    self.log_info("已退出云游戏排队")
+                    return True
+            if res.get("ok") is False:
+                self.log_debug(f"退出云游戏排队未找到目标按钮（{action}），将继续关闭浏览器")
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.2, remaining))
+        return False
+
     def stop_game(self) -> bool:
         """退出游戏，关闭浏览器"""
+        if self._use_webkit():
+            return self._get_webkit_session().stop_game()
         # 删除可能残留的二维码图片
         try:
-            qr_filename = os.path.join("logs", "qrcode_login.png")
+            qr_filename = paths.qr_login_path()
             if os.path.exists(qr_filename):
                 os.remove(qr_filename)
                 self.log_debug(f"已删除残留的二维码图片: {os.path.abspath(qr_filename)}")
@@ -1808,8 +2501,10 @@ class CloudGameController(GameControllerBase):
             driver = self.driver
             client_config = driver.command_executor._client_config
             previous_timeout = client_config.timeout
-            client_config.timeout = min(previous_timeout, 15) if previous_timeout is not None else 15
             try:
+                client_config.timeout = min(previous_timeout, 3) if previous_timeout is not None else 3
+                self._leave_queue_if_needed(driver, timeout=4.0)
+                client_config.timeout = min(previous_timeout, 15) if previous_timeout is not None else 15
                 try:
                     driver.execute(Command.CLOSE)
                     self.log_info("关闭浏览器成功")
@@ -1823,6 +2518,8 @@ class CloudGameController(GameControllerBase):
                 client_config.timeout = previous_timeout
                 self.driver = None
 
+        self.reset_queue_wait()
+
         # 清理所有未正常退出的浏览器
         try:
             if self.close_all_m7a_browser():
@@ -1831,4 +2528,5 @@ class CloudGameController(GameControllerBase):
             self.log_warning(f"检测到由小助手启动的浏览器，关闭失败: {e}")
             return False
 
+        self._preserve_browser_on_exit = True
         return True

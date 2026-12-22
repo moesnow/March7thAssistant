@@ -64,7 +64,7 @@ def test_dialog_failure_logs_and_exits(marker_root, ui):
 
 
 def test_marker_failure_keeps_running_and_tells_user(marker_root, ui):
-    marker_dir(marker_root).write_text("")  # 同名文件占位，makedirs 必然失败
+    marker_dir(marker_root).write_text("", encoding="utf-8")  # 同名文件占位，makedirs 必然失败
     window = MagicMock()
     owner = MagicMock(window=MagicMock(return_value=window))
 
@@ -85,6 +85,45 @@ def test_config_failure_keeps_running_and_tells_user(marker_root, ui):
 
     assert "PermissionError: denied" in ui.info_bar.error.call_args.kwargs["content"]
     assert "Traceback" in ui.log.error.call_args.args[0]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_unused_config_saves_pending_with_confirmation_once(marker_root, ui, fails):
+    ui.cfg.config = {"game_path": "auto.exe"}
+    ui.cfg._account_defaults = {}
+    if fails:
+        ui.cfg.set_values.side_effect = PermissionError("denied")
+    disclaimer_module.disclaimer(MagicMock())
+    ui.cfg.set_values.assert_called_once_with({AUTO_UPDATE_KEY: True, "setup_wizard_pending": True})
+    ui.cfg.set_value.assert_not_called()
+    assert (marker_dir(marker_root) / "disclaimer").exists() != fails
+    assert ui.info_bar.error.called == fails
+
+
+def test_early_confirmation_warns_without_skipping_wait(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from qfluentwidgets import InfoBar, InfoBarIcon
+    from app.card import messagebox_custom
+    from app.common.icon import NoticeIcon
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    parent.resize(1000, 700)
+    parent.show()
+    box = messagebox_custom.MessageBoxDisclaimer("test", "test", parent)
+    qtbot.addWidget(box)
+    box.show()
+    now = box._opened_at
+    monkeypatch.setattr(messagebox_custom, "time", MagicMock(monotonic=MagicMock(return_value=now + 1)))
+    box.reject()
+    bar, = box.findChildren(InfoBar)
+    assert box.isVisible() and not box._confirm_waited_long_enough()
+    assert bar.icon == InfoBarIcon.WARNING and isinstance(bar.iconWidget, NoticeIcon)
+    assert bar.duration == 5000
+    messagebox_custom.time.monotonic.return_value = now + 11
+    assert box._confirm_waited_long_enough()
+    box.reject()
+    assert bar.isHidden()
 
 
 def test_disclaimer_runs_before_background_threads():

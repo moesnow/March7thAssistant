@@ -1,4 +1,5 @@
 import sys
+import threading
 import time
 import math
 from contextlib import contextmanager
@@ -7,19 +8,41 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .background_input import GameWindowLost
 from .screenshot import Screenshot
 from .debug_overlay import get_debug_overlay, DebugOverlay
+from .input_base import input_deadline, input_deadline_reached
 from utils.logger.logger import Logger
 from typing import Optional
 from utils.singleton import SingletonMeta
 from utils.image_utils import ImageUtils
-from utils.pause import pause_guard
+from utils.pause import pause_ctl, pause_guard
 from module.game import get_game_controller
+from module.game.adb_transport import AdbError
+from module.game.cloud_errors import WebCloudError
+from module.localization import tr
 from module.ocr import ocr
 from module.config import cfg
+from module.config.platform import (
+    InvalidGameConnection, TouchProfileInputError, get_control_backend, get_ui_profile, is_touch_device,
+)
 
 
 _screenshot_retry_timeout = ContextVar("screenshot_retry_timeout", default=60.0)
+_STALE_CLICK_SCREENSHOT_AGE = 15.0
+_FOCUS_RECOVERY_GRACE_SECONDS = 6.0
+_TOUCH_UNSUPPORTED_INPUTS = (
+    "press_key", "press_key_down", "press_key_up", "secretly_press_key", "press_mouse", "mouse_scroll",
+)
+_INPUT_METHODS = ("mouse_click", "mouse_down", "mouse_up", "mouse_move", "mouse_park", "mouse_drag",
+                  "secretly_write") + _TOUCH_UNSUPPORTED_INPUTS
+
+
+def _reject_touch_input(name):
+    def reject(*args, **kwargs):
+        raise TouchProfileInputError(name)
+
+    return reject
 
 
 @contextmanager
@@ -45,36 +68,81 @@ class Automation(metaclass=SingletonMeta):
         self.window_title = window_title
         self.logger = logger
         self.screenshot = None
-        self._init_input()
+        self._last_screenshot_at = None
+        self._screenshot_seq = 0
+        self.last_click_status = None
+        self.input_handler = None
+        self.connection = None
+        try:
+            self._init_input()
+        except InvalidGameConnection:
+            # 设置页可以先打开并修复配置，实际发出输入前仍须解析有效连接。
+            pass
         self.img_cache = {}
+        self._stats_lock = threading.Lock()
+        self.template_match_time = 0.0
+        self.template_match_count = 0
         self._debug_overlay = None
         self._debug_initialized = False
+
+    def reset_match_stats(self):
+        """重置模板匹配耗时与次数统计。"""
+        lock = getattr(self, "_stats_lock", None)
+        if lock is None:
+            self.template_match_time = 0.0
+            self.template_match_count = 0
+            return
+        with lock:
+            self.template_match_time = 0.0
+            self.template_match_count = 0
+
+    def _record_template_match(self, elapsed: float):
+        lock = getattr(self, "_stats_lock", None)
+        if lock is None:
+            self.template_match_time = getattr(self, "template_match_time", 0.0) + max(0.0, elapsed)
+            self.template_match_count = getattr(self, "template_match_count", 0) + 1
+            return
+        with lock:
+            self.template_match_time += max(0.0, elapsed)
+            self.template_match_count += 1
+
+    def __getattr__(self, name):
+        if name in _INPUT_METHODS and self.__dict__.get("input_handler") is None:
+            self._init_input()
+            return self.__dict__[name]
+        raise AttributeError(name)
 
     def _init_input(self):
         """
         初始化输入处理器，将输入操作如点击、移动等绑定至实例变量。
 
-        所有输入均包一层暂停卡点（`pause_guard`）：暂停期间任何键鼠输入都会停在发出之前。
+        支持的输入操作经过暂停卡点。不支持的操作立即报错。
         """
+        profile = get_ui_profile(cfg).name
+        backend = get_control_backend(cfg)
         previous = getattr(self, 'input_handler', None)
         if previous is not None and callable(getattr(previous, 'close', None)):
             previous.close()
         self.input_handler = get_game_controller().get_input_handler()
-        self.mouse_click = pause_guard(self.input_handler.mouse_click)
-        self.mouse_down = pause_guard(self.input_handler.mouse_down)
-        self.mouse_up = pause_guard(self.input_handler.mouse_up)
-        self.mouse_move = pause_guard(self.input_handler.mouse_move)
-        self.mouse_drag = pause_guard(self.input_handler.mouse_drag)
-        self.mouse_scroll = pause_guard(self.input_handler.mouse_scroll)
-        self.press_key = pause_guard(self.input_handler.press_key)
-        self.press_key_down = pause_guard(self.input_handler.press_key_down)
-        self.press_key_up = pause_guard(self.input_handler.press_key_up)
-        self.secretly_press_key = pause_guard(self.input_handler.secretly_press_key)
-        self.press_mouse = pause_guard(self.input_handler.press_mouse)
-        self.secretly_write = pause_guard(self.input_handler.secretly_write)
+
+        for name in _INPUT_METHODS:
+            if profile == "touch_720" and name in _TOUCH_UNSUPPORTED_INPUTS:
+                method = _reject_touch_input(name)
+            else:
+                method = pause_guard(getattr(self.input_handler, name))
+            setattr(self, name, method)
+        self.connection = backend, profile
 
     def close_input(self):
-        self.input_handler.close()
+        if self.input_handler is not None:
+            self.input_handler.close()
+
+    def reload_connection(self):
+        self.shutdown_debug()
+        self.window_title = cfg.get_value('game_title_name')
+        self.screenshot = None
+        self.ocr_result = []
+        self._init_input()
 
     def _is_debug_enabled(self):
         """检查调试模式是否启用。"""
@@ -82,10 +150,8 @@ class Automation(metaclass=SingletonMeta):
             return False
         if not bool(cfg.get_value('debug_mode_enable', False)):
             return False
-        # 云游戏无窗口模式下没有可见画面，无需显示叠加层
-        if cfg.get_value('cloud_game_enable', False) and cfg.get_value('browser_headless_enable', False):
-            return False
-        return True
+        backend = get_control_backend(cfg)
+        return backend == 'local' or (backend == 'cloud' and not cfg.get_value('browser_headless_enable', False))
 
     def _ensure_debug_overlay(self):
         """确保调试叠加层已初始化并显示。"""
@@ -187,23 +253,47 @@ class Automation(metaclass=SingletonMeta):
         """
         start_time = time.monotonic()
         timeout = _screenshot_retry_timeout.get()
+        deadline = start_time + timeout
+        backend = get_control_backend(cfg)
+        touch_device = is_touch_device(backend)
+        controller = None
+        recovery_epoch = None
+        if touch_device and timeout > 0:
+            try:
+                controller = get_game_controller(backend)
+            except Exception:
+                controller = None
+            epoch = getattr(controller, "focus_recovery_epoch", None)
+            if type(epoch) is int:
+                recovery_epoch = epoch
+        recovery_grace_applied = False
+        stale_retry_applied = False
+        stale_retry_pending = False
         while True:
+            if touch_device:
+                pause_ctl.checkpoint()
+            epoch = getattr(controller, "stale_frame_discard_epoch", None)
+            attempt_stale_epoch = epoch if type(epoch) is int else None
             handler = getattr(self, 'input_handler', None)
             background = getattr(handler, 'is_background', False) is True
             if background:
                 # 窗口暂时不可用（最小化、重建等）时等待恢复，与前台截图找不到窗口时的重试时限一致；
                 # 游戏进程已退出或超时则抛出写明原因的异常。
-                handler.wait_for_window(max(0.0, timeout - (time.monotonic() - start_time)))
+                handler.wait_for_window(max(0.0, deadline - time.monotonic()))
             try:
+                options = {"capture_deadline": deadline} if touch_device else {}
                 result = Screenshot.take_screenshot(
                     self.window_title,
                     crop=crop,
                     use_background_screenshot=use_background_screenshot,
                     prefer_frame_screenshot=prefer_frame_screenshot,
                     require_background=background,
+                    **options,
                 )
                 if result:
                     self.screenshot, self.screenshot_pos, self.screenshot_scale_factor = result
+                    self._last_screenshot_at = time.monotonic()
+                    self._screenshot_seq = getattr(self, "_screenshot_seq", 0) + 1
                     # 调试模式：清除上一帧的矩形框，并显示裁剪区域
                     if self._is_debug_enabled():
                         self._ensure_debug_overlay()
@@ -211,14 +301,42 @@ class Automation(metaclass=SingletonMeta):
                         if crop != (0, 0, 1, 1):
                             self._debug_draw_crop_region(crop)
                     return result
-                elif timeout > 0:
+                elif timeout > 0 and not touch_device:
                     self.logger.error("截图失败：未能获取游戏窗口画面" if background else "截图失败：没有找到游戏窗口")
+            except (AdbError, GameWindowLost, WebCloudError):
+                raise
             except Exception as e:
                 if timeout <= 0:
                     raise RuntimeError(f"截图失败：{e}") from e
                 self.logger.error(f"截图失败：{e}")
-            remaining = timeout - (time.monotonic() - start_time)
-            if remaining <= 0:
+            now = time.monotonic()
+            remaining = deadline - now
+            if (not recovery_grace_applied and recovery_epoch is not None
+                    and getattr(controller, "focus_recovery_epoch", None) != recovery_epoch):
+                recovery_grace_applied = True
+                grace_deadline = now + _FOCUS_RECOVERY_GRACE_SECONDS
+                from .input_base import input_deadline
+                op_deadline = input_deadline.get()
+                if op_deadline is not None:
+                    grace_deadline = min(grace_deadline, op_deadline)
+                if grace_deadline > deadline:
+                    deadline = grace_deadline
+                    # 补采期间发生焦点恢复时，也保留完整的接帧窗口。
+                    stale_retry_pending = False
+                    continue
+            if (remaining <= 0 and not stale_retry_applied and attempt_stale_epoch is not None
+                    and getattr(controller, "stale_frame_discard_epoch", None) != attempt_stale_epoch):
+                # 本轮冻结前的缓冲帧已被丢弃，只即时补采一次，再次失败便结束本次截图。
+                stale_retry_applied = True
+                stale_retry_pending = True
+                deadline = now + min(timeout, 2.0)
+                continue
+            if stale_retry_pending or remaining <= 0:
+                if backend == "playcover":
+                    from module.game.playcover_transport import PlayCoverError
+                    raise PlayCoverError("frame_timeout", tr("PlayCover 截图超时，未取得可用的游戏画面"))
+                if touch_device:
+                    raise AdbError("frame_timeout", tr("ADB 截图超时，未取得可用的游戏画面"))
                 raise RuntimeError("截图超时")
             time.sleep(min(1, remaining))
 
@@ -251,6 +369,10 @@ class Automation(metaclass=SingletonMeta):
         :param relative: 是否返回相对位置。
         :return: 最佳匹配位置和相似度。
         """
+        profile = get_ui_profile(cfg)
+        target = profile.resolve_image_path(target)
+        if profile.name == "touch_720":
+            scale_range = None
         try:
             if cacheable and target in self.img_cache:
                 mask = self.img_cache[target]['mask']
@@ -263,10 +385,12 @@ class Automation(metaclass=SingletonMeta):
                 if cacheable:
                     self.img_cache[target] = {'mask': mask, 'template': template}
             screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)  # 将截图转换为RGB
+            match_started = time.monotonic()
             if mask is not None:
                 matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range, mask)  # 执行缩放并匹配模板
             else:
                 matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range)  # 执行缩放并匹配模板
+            self._record_template_match(time.monotonic() - match_started)
 
             # 这里的相似度文本说明有问题，对于无mask匹配相似度越高越好。有mask匹配则是越低越好
             self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 相似度：{matchVal:.2f} 匹配阈值：{threshold}")
@@ -322,12 +446,15 @@ class Automation(metaclass=SingletonMeta):
         返回:
         - 匹配的数量，或在出错时返回 None。
         """
+        target = get_ui_profile(cfg).resolve_image_path(target)
         try:
             template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
             if template is None:
                 raise ValueError(f"读取图片失败：{target}")
             bw_map = self.generate_black_white_map(pixel_bgr)
+            match_started = time.monotonic()
             cnt = ImageUtils.count_template_matches(bw_map, template, threshold)
+            self._record_template_match(time.monotonic() - match_started)
             self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 匹配数量：{cnt} 匹配阈值：{threshold} 目标像素BGR：{pixel_bgr}")
             return cnt
         except Exception as e:
@@ -336,14 +463,20 @@ class Automation(metaclass=SingletonMeta):
 
     @pause_guard
     def find_image_with_multiple_targets(self, target, threshold, scale_range, relative=False, mask_top_right_ratio=None):
+        profile = get_ui_profile(cfg)
+        target = profile.resolve_image_path(target)
+        if profile.name == "touch_720":
+            scale_range = None
         try:
             template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
             if template is None:
                 raise ValueError(f"读取图片失败：{target}")
             screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2GRAY)
+            match_started = time.monotonic()
             matches = ImageUtils.scale_and_match_template_with_multiple_targets(
                 screenshot, template, threshold, scale_range, mask_top_right_ratio=mask_top_right_ratio
             )
+            self._record_template_match(time.monotonic() - match_started)
             if len(matches) == 0:
                 return []
             new_matches = []
@@ -414,16 +547,18 @@ class Automation(metaclass=SingletonMeta):
         self.logger.debug(f"目标文字：{', '.join(targets)} 未找到匹配文字")
         return None, None
 
-    def perform_ocr(self):
-        """执行OCR识别，并更新OCR结果列表。如果未识别到文字，保留ocr_result为一个空列表。"""
+    def perform_ocr(self, *, raise_on_error=False):
+        """刷新 OCR 结果。调用方需要重试时，可以接收识别异常。"""
         try:
             self.ocr_result = ocr.recognize_multi_lines(np.array(self.screenshot))
             if not self.ocr_result:
                 self.logger.debug(f"未识别出任何文字")
                 self.ocr_result = []
         except Exception as e:
-            self.logger.error(f"OCR识别失败：{e}")
             self.ocr_result = []  # 确保在异常情况下，ocr_result为列表类型
+            if raise_on_error:
+                raise
+            self.logger.error(f"OCR识别失败：{e}")
 
     @pause_guard
     def find_text_element(self, target, include, need_ocr=True, relative=False):
@@ -596,8 +731,20 @@ class Automation(metaclass=SingletonMeta):
             # if "DmlExecutionProvider" in providers:
             #     preferred.append("DmlExecutionProvider")
             preferred.append("CPUExecutionProvider")
-            self._yolo_sessions[model_path] = ort.InferenceSession(model_path, providers=preferred)
+            kwargs = {"providers": preferred}
+            if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+                sess_options = ort.SessionOptions()
+                sess_options.intra_op_num_threads = 2
+                sess_options.inter_op_num_threads = 1
+                kwargs["sess_options"] = sess_options
+            self._yolo_sessions[model_path] = ort.InferenceSession(model_path, **kwargs)
         return self._yolo_sessions[model_path]
+
+    def clear_yolo_sessions(self):
+        """释放已缓存的 YOLO ONNX 会话，避免安卓端任务结束后常驻内存。"""
+        sessions = getattr(self, "_yolo_sessions", None)
+        if isinstance(sessions, dict):
+            sessions.clear()
 
     def _normalize_yolo_input_size(self, input_size):
         """将YOLO输入尺寸标准化为 (width, height)。"""
@@ -889,8 +1036,11 @@ class Automation(metaclass=SingletonMeta):
                 if normalized_press_duration > 0:
                     if self.mouse_down(x, y) is False:
                         return False
-                    time.sleep(normalized_press_duration)
-                    result = self.mouse_up()
+                    try:
+                        time.sleep(normalized_press_duration)
+                    finally:
+                        # 已按下的按钮必须释放，即使这时收到暂停或停止。
+                        result = self.input_handler.mouse_up()
                 else:
                     result = self.mouse_click(x, y)
             elif action == "down":
@@ -911,8 +1061,8 @@ class Automation(metaclass=SingletonMeta):
 
         return True
 
-    def drag_mouse(self, start, end, duration=0.5, end_pause=0.0, repeats=1):
-        """按归一化坐标连续拖动，只截图定位一次，仅最后一次可在终点停留。"""
+    def drag_mouse(self, start, end, duration=0.5, end_pause=0.0, repeats=1, *, take_screenshot=True):
+        """按归一化坐标连续拖动。调用方已核对画面时可复用它的截图定位。"""
         duration = float(duration)
         if not math.isfinite(duration) or not 0 <= duration <= 60:
             raise ValueError("滑动时长必须在 0 到 60 秒之间")
@@ -923,26 +1073,139 @@ class Automation(metaclass=SingletonMeta):
             raise ValueError("连续拖动次数必须是 1 到 10 之间的整数")
         if any(not 0 <= value <= 1 for value in (*start, *end)):
             raise ValueError("坐标必须在 0 到 1 之间")
-        self.take_screenshot()
-        if self.screenshot is None or self.screenshot_pos is None:
-            raise RuntimeError("无法获取游戏窗口尺寸")
-
-        scale_factor = self.screenshot_scale_factor or 1
-        width = int(self.screenshot_pos[2] / scale_factor)
-        height = int(self.screenshot_pos[3] / scale_factor)
-        if width <= 0 or height <= 0:
-            raise RuntimeError("无法获取游戏窗口尺寸")
-        offset_x, offset_y = self.screenshot_pos[:2]
-        start_xy = (offset_x + min(int(start[0] * width), width - 1),
-                    offset_y + min(int(start[1] * height), height - 1))
-        end_xy = (offset_x + min(int(end[0] * width), width - 1),
-                  offset_y + min(int(end[1] * height), height - 1))
+        if take_screenshot:
+            self.take_screenshot()
+        else:
+            pause_ctl.checkpoint()
+        start_xy, end_xy = self._window_points(start, end)
 
         if repeats != 1:
             return bool(self.mouse_drag(*start_xy, *end_xy, duration, end_pause, repeats))
         if end_pause:
             return bool(self.mouse_drag(*start_xy, *end_xy, duration, end_pause))
         return bool(self.mouse_drag(*start_xy, *end_xy, duration))
+
+    def move_mouse(self, point, *, take_screenshot=False):
+        """把指针移到归一化坐标处，不按下按键。调用方已核对画面时可复用它的截图定位。"""
+        if any(not 0 <= value <= 1 for value in point):
+            raise ValueError("坐标必须在 0 到 1 之间")
+        if take_screenshot:
+            self.take_screenshot()
+        else:
+            pause_ctl.checkpoint()
+        (x, y), = self._window_points(point)
+        return self.mouse_move(x, y) is not False
+
+    def park_mouse(self, point):
+        """把指针停到归一化坐标处并留在那里，避免指针悬停改变画面。后台模式只在用户光标原本落在游戏画面范围内时不归还光标。"""
+        if any(not 0 <= value <= 1 for value in point):
+            raise ValueError("坐标必须在 0 到 1 之间")
+        pause_ctl.checkpoint()
+        (x, y), = self._window_points(point)
+        return self.mouse_park(x, y) is not False
+
+    def _window_points(self, *points):
+        """把归一化坐标换算成游戏窗口内的屏幕坐标。截图可能被缩放，按窗口实际宽高换算，端点保持在窗口内。"""
+        if self.screenshot is None or self.screenshot_pos is None:
+            raise RuntimeError("无法获取游戏窗口尺寸")
+        scale_factor = self.screenshot_scale_factor or 1
+        width = int(self.screenshot_pos[2] / scale_factor)
+        height = int(self.screenshot_pos[3] / scale_factor)
+        if width <= 0 or height <= 0:
+            raise RuntimeError("无法获取游戏窗口尺寸")
+        offset_x, offset_y = self.screenshot_pos[:2]
+        return tuple((offset_x + min(int(x * width), width - 1), offset_y + min(int(y * height), height - 1))
+                     for x, y in points)
+
+    @property
+    def screenshot_age(self):
+        """当前识别帧的年龄；没有采图时间的调用方沿用原有行为。"""
+        captured_at = getattr(self, "_last_screenshot_at", None)
+        return None if captured_at is None else max(0.0, time.monotonic() - captured_at)
+
+    def _recheck_stale_text_click(self, coordinates, crop, relative, use_background_screenshot, prefer_frame_screenshot):
+        """仅比较新旧帧的像素，确认慢 OCR 的坐标仍在原处，不再运行 OCR。"""
+        ocr_frame = getattr(self, "screenshot", None)
+        ocr_pos = getattr(self, "screenshot_pos", None)
+        ocr_scale = getattr(self, "screenshot_scale_factor", None)
+        capture = getattr(self, "take_screenshot", None)
+        if not isinstance(ocr_frame, Image.Image) or not callable(capture):
+            return None
+        try:
+            if (len(crop) != 4 or not all(math.isfinite(value) and 0 <= value <= 1 for value in crop)
+                    or crop[2] <= 0 or crop[3] <= 0 or crop[0] + crop[2] > 1 or crop[1] + crop[3] > 1
+                    or len(ocr_pos) != 4 or not all(math.isfinite(value) for value in ocr_pos)
+                    or not math.isfinite(ocr_scale) or ocr_scale <= 0):
+                return None
+            ocr_pos = tuple(ocr_pos)
+            offset_x, offset_y = (0, 0) if relative else ocr_pos[:2]
+            (left, top), (right, bottom) = coordinates
+            left, right = (left - offset_x) * ocr_scale, (right - offset_x) * ocr_scale
+            top, bottom = (top - offset_y) * ocr_scale, (bottom - offset_y) * ocr_scale
+            width, height = ocr_frame.size
+            if (not all(math.isfinite(value) for value in (left, top, right, bottom))
+                    or right <= left or bottom <= top or right <= 0 or bottom <= 0
+                    or left >= width or top >= height):
+                return None
+            region = (max(0, math.floor(left) - 3), max(0, math.floor(top) - 3),
+                      min(width, math.ceil(right) + 3), min(height, math.ceil(bottom) + 3))
+        except (TypeError, ValueError):
+            return None
+        if input_deadline_reached(time.monotonic()):
+            return None
+        ocr_frame = ocr_frame.copy()
+        controller = getattr(getattr(self, "input_handler", None), "_controller", None)
+        if controller is None and is_touch_device(backend := get_control_backend(cfg)):
+            controller = get_game_controller(backend)
+        state_fields = ("focus_recovery_epoch", "stale_frame_discard_epoch",
+                        "_focus_recovery_epoch", "_stale_frame_discard_epoch", "_interactive")
+        state = tuple(getattr(controller, field, None) for field in state_fields)
+        if getattr(controller, "_interactive", None) is False:
+            return None
+        pause_ctl.checkpoint()
+        if input_deadline_reached(time.monotonic()):
+            return None
+        remaining = 3.0
+        if (deadline := input_deadline.get()) is not None:
+            remaining = min(remaining, max(0.0, deadline - time.monotonic()))
+        try:
+            with screenshot_retry_timeout(remaining):
+                result = capture(crop, use_background_screenshot, prefer_frame_screenshot)
+        except AdbError as error:
+            if error.code not in ("frame_clock_unavailable", "frame_timeout"):
+                raise
+            return None
+        except (GameWindowLost, WebCloudError):
+            raise
+        except RuntimeError:
+            return None
+        pause_ctl.checkpoint()
+        if (input_deadline_reached(time.monotonic()) or not isinstance(result, (tuple, list))
+                or len(result) != 3):
+            return None
+        fresh_frame, fresh_pos, fresh_scale = result
+        fresh_age = self.screenshot_age
+        if (not isinstance(fresh_frame, Image.Image) or fresh_frame.size != ocr_frame.size
+                or fresh_pos is None or tuple(fresh_pos) != ocr_pos or fresh_scale != ocr_scale
+                or fresh_age is None or fresh_age >= _STALE_CLICK_SCREENSHOT_AGE
+                or tuple(getattr(controller, field, None) for field in state_fields) != state):
+            return None
+        before = np.asarray(ocr_frame.convert("L"), dtype=np.int16)
+        after = np.asarray(fresh_frame.convert("L"), dtype=np.int16)
+        if after.size == 0 or after.max() <= 16:
+            return None
+        changed = np.abs(after - before) > 24
+        changed_ratio = float(changed.mean())
+        left, top, right, bottom = region
+        local_ratio = float(changed[top:bottom, left:right].mean())
+        pause_ctl.checkpoint()
+        fresh_age = self.screenshot_age
+        if (input_deadline_reached(time.monotonic()) or fresh_age is None
+                or fresh_age >= _STALE_CLICK_SCREENSHOT_AGE
+                or tuple(getattr(controller, field, None) for field in state_fields) != state
+                or changed_ratio > 0.01 or local_ratio > 0.01):
+            return None
+        return changed_ratio, local_ratio
 
     def click_element(self, target, find_type, threshold=None, max_retries=1, crop=(0, 0, 1, 1), take_screenshot=True, relative=False, scale_range=None, include=None, need_ocr=True, source=None, source_type=None, pixel_bgr=None, position="bottom_right", offset=(0, 0), action="click", retry_delay: float = 1.0, use_background_screenshot=None, press_duration: float = 0.0, prefer_frame_screenshot=True):
         """
@@ -958,11 +1221,77 @@ class Automation(metaclass=SingletonMeta):
         返回:
         如果找到元素并点击成功，则返回True；否则返回False。
         """
+        self.last_click_status = "not_found"
+        prev_seq = getattr(self, "_screenshot_seq", 0)
+        prev_screenshot_at = getattr(self, "_last_screenshot_at", None)
         coordinates = self.find_element(target, find_type, threshold, max_retries, crop, take_screenshot, relative, scale_range, include,
                                         need_ocr, source, source_type, pixel_bgr, position, retry_delay, use_background_screenshot, prefer_frame_screenshot)
-        if coordinates:
-            return self.click_element_with_pos(coordinates, offset, action, press_duration=press_duration)
-        return False
+        last_screenshot_at = getattr(self, "_last_screenshot_at", None)
+        last_seq = getattr(self, "_screenshot_seq", 0)
+        check_age = (take_screenshot and need_ocr and last_screenshot_at is not None
+                     and (last_seq != prev_seq or last_screenshot_at != prev_screenshot_at))
+        refreshes = min(max(max_retries - 1, 0), 2)
+        recovering = False
+        while True:
+            pause_ctl.checkpoint()
+            if input_deadline_reached(time.monotonic()):
+                self.last_click_status = "deadline_reached"
+                return False
+            if coordinates:
+                age = self.screenshot_age
+                stale = check_age and age is not None and age >= _STALE_CLICK_SCREENSHOT_AGE
+                if stale and find_type in ("text", "min_distance_text"):
+                    ratios = self._recheck_stale_text_click(
+                        coordinates, crop, relative if find_type == "text" else False,
+                        use_background_screenshot, prefer_frame_screenshot,
+                    )
+                    if input_deadline_reached(time.monotonic()):
+                        self.last_click_status = "deadline_reached"
+                        return False
+                    if ratios is not None:
+                        stale = False
+                        if getattr(self, "logger", None) is not None:
+                            self.logger.info(
+                                f"点击目标 {target}：慢识别后已通过新帧一致性复核，放行点击"
+                                f"（旧帧年龄={age:.2f}s，整体变化率={ratios[0]:.4%}，局部变化率={ratios[1]:.4%}）"
+                            )
+                if stale:
+                    self.last_click_status = "stale_screenshot"
+                    if getattr(self, "logger", None) is not None:
+                        self.logger.warning(
+                            f"点击目标 {target} 时截图已过期（{age:.2f}s >= "
+                            f"{_STALE_CLICK_SCREENSHOT_AGE:.0f}s），放弃本次点击等待重新识别"
+                        )
+                    recovering = True
+                else:
+                    self.last_click_status = "dispatch_failed"
+                    delivered = self.click_element_with_pos(coordinates, offset, action, press_duration=press_duration)
+                    self.last_click_status = ("clicked" if delivered else "deadline_reached"
+                                              if input_deadline_reached(time.monotonic()) else "dispatch_failed")
+                    return delivered
+            else:
+                self.last_click_status = "not_found"
+                return False
+            if not recovering or refreshes <= 0:
+                return False
+            delay = min(0.3, max(0.0, retry_delay))
+            if (deadline := input_deadline.get()) is not None:
+                delay = min(delay, max(0.0, deadline - time.monotonic()))
+            time.sleep(delay)
+            pause_ctl.checkpoint()
+            if input_deadline_reached(time.monotonic()):
+                self.last_click_status = "deadline_reached"
+                return False
+            prev_seq = getattr(self, "_screenshot_seq", 0)
+            prev_screenshot_at = getattr(self, "_last_screenshot_at", None)
+            coordinates = self.find_element(target, find_type, threshold, 1, crop, True, relative, scale_range, include,
+                                            need_ocr, source, source_type, pixel_bgr, position, retry_delay,
+                                            use_background_screenshot, prefer_frame_screenshot)
+            refreshes -= 1
+            last_screenshot_at = getattr(self, "_last_screenshot_at", None)
+            last_seq = getattr(self, "_screenshot_seq", 0)
+            check_age = (take_screenshot and need_ocr and last_screenshot_at is not None
+                         and (last_seq != prev_seq or last_screenshot_at != prev_screenshot_at))
 
     @pause_guard
     def get_single_line_text(self, crop=(0, 0, 1, 1), blacklist=None, max_retries=3, retry_delay=0.0):

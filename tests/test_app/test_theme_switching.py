@@ -1,0 +1,662 @@
+"""Verify theme preferences, overview artwork and application icons."""
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import Mock
+
+import sys
+
+import pytest
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QIcon, QPalette, QPixmap
+from qfluentwidgets import FluentIcon, Theme, isDarkTheme, setTheme, themeColor
+
+from app.common.mascot import Mascot
+from module.config import cfg
+from tests.test_app.test_language_switch import window, switch_language
+
+
+@pytest.fixture
+def startup_theme(request, monkeypatch):
+    from app.tools import check_theme_change
+    preference, system_dark, expected_dark = request.param
+    config = deepcopy(cfg.config)
+    if preference is None:
+        config.pop('ui_theme', None)
+    else:
+        config['ui_theme'] = preference
+    monkeypatch.setattr(cfg, 'config', config)
+    monkeypatch.setattr(check_theme_change.darkdetect, 'isDark', lambda: system_dark)
+    return preference or 'auto', expected_dark
+
+
+@pytest.mark.parametrize('startup_theme', [
+    (None, True, True), ('auto', False, False),
+    ('light', True, False), ('dark', False, True),
+], indirect=True)
+def test_startup_restores_saved_theme_or_defaults_to_system(startup_theme, window):
+    preference, expected_dark = startup_theme
+    assert isDarkTheme() is expected_dark
+    assert window.settingInterface.themeCard.comboBox.currentData() == preference
+    assert window.titleBar.iconLabel.pixmap().toImage() == QIcon(
+        './assets/logo/March7th.ico').pixmap(window.titleBar.iconLabel.size()).toImage()
+
+
+def test_standalone_theme_card_saves_and_applies_regular_themes(qtbot, monkeypatch):
+    from app.card.comboboxsettingcard2 import ComboBoxSettingCardTheme
+
+    config = dict(cfg.config, ui_theme='light')
+    monkeypatch.setattr(cfg, 'config', config)
+    monkeypatch.setattr(cfg, 'set_value', config.__setitem__)
+    card = ComboBoxSettingCardTheme(None)
+    qtbot.addWidget(card)
+    combo = card.comboBox
+    assert [combo.itemData(i) for i in range(combo.count())] == ['auto', 'light', 'dark']
+    previous = Theme.DARK if isDarkTheme() else Theme.LIGHT
+    try:
+        for mode in ('dark', 'light'):
+            combo.setCurrentIndex(combo.findData(mode))
+            assert config['ui_theme'] == mode
+            assert isDarkTheme() is (mode == 'dark')
+    finally:
+        setTheme(previous)
+
+
+def test_theme_preferences_follow_system_only_in_auto_without_icon_refresh(window, qtbot, monkeypatch):
+    from app.tools import check_theme_change
+    monkeypatch.setattr(cfg, 'set_value', Mock(side_effect=lambda key, value: cfg.config.__setitem__(key, value)))
+    monkeypatch.setattr(check_theme_change.darkdetect, 'isDark', lambda: True)
+    refresh_icon = Mock()
+    monkeypatch.setattr(window, 'setWindowIcon', refresh_icon)
+    # The shared window fixture disables the real tray during UI tests.
+    window.tray_icon = Mock()
+    window.tray_icon.isVisible.return_value = False
+    window.tray_icon.setIcon = refresh_icon
+    monkeypatch.setattr(window.titleBar, 'setIcon', refresh_icon)
+    combo = window.settingInterface.themeCard.comboBox
+    assert [combo.itemData(i) for i in range(combo.count())] == ['auto', 'light', 'dark']
+    combo.setCurrentIndex(combo.findData('auto'))
+    for mode, expected_dark in [('light', False), ('dark', True), ('auto', True)]:
+        combo.setCurrentIndex(combo.findData(mode))
+        assert cfg.config['ui_theme'] == mode
+        cfg.set_value.assert_called_with('ui_theme', mode)
+        assert isDarkTheme() is expected_dark
+        check_theme_change.applyTheme(window, Theme.LIGHT if expected_dark else Theme.DARK)
+        assert isDarkTheme() is (not expected_dark if mode == 'auto' else expected_dark)
+    refresh_icon.assert_not_called()
+    assert window.windowIcon().pixmap(32, 32).toImage() == QIcon('./assets/logo/March7th.ico').pixmap(32, 32).toImage()
+
+
+@pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'evernight'}], indirect=True)
+def test_settings_task_link_color_is_independent_of_theme_switch_order(window, qtbot, monkeypatch):
+    from app.common.design_tokens import DARK, LIGHT
+
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
+    settings = window.settingInterface
+    window.stackedWidget.setAnimationEnabled(False)
+    window.switchTo(settings)
+    settings.showCategory('appearance')
+    link = settings.hint.actionButton
+    qtbot.waitUntil(link.isVisible)
+    combo = settings.themeCard.comboBox
+    for theme in ('evernight', 'dark', 'light', 'evernight', 'light', 'dark'):
+        combo.setCurrentIndex(combo.findData(theme))
+        link.ensurePolished()
+        expected = DARK.evernight_accent if theme == 'evernight' else (DARK.accent_ink if theme == 'dark' else LIGHT.accent_ink)
+        assert link.palette().color(QPalette.ColorRole.ButtonText).name() == expected, theme
+
+
+def test_fixed_themes_stop_qt_following_the_system_color_scheme(window, monkeypatch):
+    """Qt resets Mica and the palette on system theme changes unless a color scheme is pinned."""
+    from app.tools import check_theme_change
+
+    # 记录请求而非读取 colorScheme()：offscreen 等平台插件会忽略配色请求。
+    requested = []
+    hints = Mock(setColorScheme=requested.append)
+    monkeypatch.setattr(check_theme_change, 'QApplication', Mock(instance=lambda: Mock(styleHints=lambda: hints)))
+    monkeypatch.setattr(window._evernight, 'selected', False)
+    for preference, expected in [('light', Qt.ColorScheme.Light), ('dark', Qt.ColorScheme.Dark),
+                                 ('auto', Qt.ColorScheme.Unknown)]:
+        cfg.config['ui_theme'] = preference
+        check_theme_change.applyTheme(window)
+        assert requested[-1] == expected, preference
+    cfg.config['ui_theme'] = 'evernight'
+    window._evernight.selected = True
+    check_theme_change.applyTheme(window)
+    assert requested[-1] == Qt.ColorScheme.Dark
+    # 系统主题事件不改动固定主题请求的配色。
+    check_theme_change.applyTheme(window, Theme.LIGHT)
+    assert requested == [Qt.ColorScheme.Light, Qt.ColorScheme.Dark, Qt.ColorScheme.Unknown, Qt.ColorScheme.Dark]
+
+
+@pytest.mark.parametrize('window', [{'ui_theme': 'dark'}, {'ui_theme': 'evernight', 'evernight_unlocked': True}],
+                         indirect=True)
+def test_visible_window_switches_directly_between_theme_palettes(window, qtbot, monkeypatch):
+    from app.common import accent
+    from app.tools import check_theme_change
+
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
+    settings = window.settingInterface
+    window.stackedWidget.setAnimationEnabled(False)
+    window.switchTo(settings)
+    settings.showCategory('appearance')
+    qtbot.waitUntil(settings.titleLabel.isVisible)
+    # Also exercise the Windows backdrop path on Qt platforms without a native Mica surface.
+    monkeypatch.setattr(window, 'isMicaEffectEnabled', lambda: True)
+    label = settings.titleLabel
+    backgrounds = Mock(wraps=window.setBackgroundColor)
+    monkeypatch.setattr(window, 'setBackgroundColor', backgrounds)
+
+    at_mica = []
+    monkeypatch.setattr(window.windowEffect, 'setMicaEffect',
+                        lambda *_: at_mica.append(window.updatesEnabled()))
+    at_scheme = []
+    hints = check_theme_change.QApplication.instance().styleHints()
+
+    def pin_scheme(scheme):
+        foreground = label.palette().color(QPalette.ColorRole.WindowText)
+        at_scheme.append((scheme, foreground.lightness(), window.titleBar.titleLabel.text()))
+        hints.setColorScheme(scheme)
+
+    monkeypatch.setattr(check_theme_change, 'QApplication',
+                        Mock(instance=lambda: Mock(styleHints=lambda: Mock(setColorScheme=pin_scheme))))
+
+    extra_style_pass = Mock(wraps=accent.getStyleSheet)
+    monkeypatch.setattr(accent, 'getStyleSheet', extra_style_pass)
+    combo = settings.themeCard.comboBox
+    initial = combo.currentData()
+    combo.setCurrentIndex(combo.findData('light'))
+    assert at_scheme[-1][0] == Qt.ColorScheme.Light and at_scheme[-1][1] < 128
+    assert at_scheme[-1][2] == f'March7th Assistant {cfg.version}'
+    combo.setCurrentIndex(combo.findData(initial))
+    assert at_scheme[-1][0] == Qt.ColorScheme.Dark and at_scheme[-1][1] > 128
+    name = 'Evernight Assistant' if initial == 'evernight' else 'March7th Assistant'
+    assert at_scheme[-1][2] == f'{name} {cfg.version}'
+    assert at_mica and not any(at_mica)
+    assert backgrounds.call_args_list and all(c.args[0].alpha() == 0 for c in backgrounds.call_args_list)
+    assert window.updatesEnabled() and isDarkTheme()
+    extra_style_pass.assert_not_called()
+
+
+def test_taskbar_update_follows_the_visible_frame_when_retargeted_or_interrupted(qtbot):
+    from contextlib import ExitStack
+    from PySide6.QtWidgets import QWidget
+    from app.components.window_frame import _FrameTransition, publish_brand_with_theme
+
+    window = QWidget()
+    qtbot.addWidget(window)
+    window.show()
+    update = Mock()
+    first = _FrameTransition(window, ExitStack(), lambda _: None, 250, 180, palette_changed=True)
+    publish_brand_with_theme(window, lambda: update('first'))
+    first.present()
+    first.setCurrentTime(300)
+    update.assert_not_called()
+
+    second = _FrameTransition(window, ExitStack(), lambda _: None, 0, 180, palette_changed=True)
+    publish_brand_with_theme(window, lambda: update('second'))
+    second.present()
+    second.setCurrentTime(89)
+    update.assert_not_called()
+    second.setCurrentTime(91)
+    update.assert_called_once_with('second')
+    second.close()
+    update.assert_called_once()
+
+    last = _FrameTransition(window, ExitStack(), lambda _: None, 250, 0, palette_changed=True)
+    publish_brand_with_theme(window, lambda: update('last'))
+    last.present()
+    window.hide()
+    update.assert_called_with('last')
+    assert window._theme_transition is None
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows 主窗口消息')
+def test_window_keeps_active_frame_without_blocking_focus_change(window, monkeypatch):
+    from ctypes import addressof
+    from ctypes.wintypes import MSG
+    import win32con
+
+    def send(message, state):
+        msg = MSG(hWnd=int(window.winId()), message=message, wParam=state)
+        return window.nativeEvent(b'windows_generic_MSG', addressof(msg))
+
+    # 仅跳过失焦外观的重绘，返回 TRUE 允许 Windows 把焦点交给别的窗口。
+    assert send(win32con.WM_NCACTIVATE, 0) == (True, 1)
+    assert send(win32con.WM_NCACTIVATE, 1) == (False, 0)
+    assert send(win32con.WM_ACTIVATE, win32con.WA_INACTIVE) == (False, 0)
+    assert send(win32con.WM_KILLFOCUS, 0) == (False, 0)
+    monkeypatch.setattr(window, 'isMinimized', lambda: True)
+    assert send(win32con.WM_NCACTIVATE, 0) == (False, 0)
+
+
+@pytest.mark.parametrize('window', [{'ui_theme': 'evernight', 'evernight_unlocked': True}], indirect=True)
+def test_windows_theme_menu_fades_content_and_native_shadow_together(window, qtbot, monkeypatch, request):
+    if sys.platform != 'win32' or not request.config.getoption('--show-ui') or not window.isMicaEffectEnabled():
+        pytest.skip('需要可见的 Windows Mica 窗口')
+    from ctypes import windll
+    from time import monotonic
+    import win32gui
+    from win32com.propsys import propsys, pscon
+    from PySide6.QtWidgets import QWidget
+    from app.common.theme_assets import application_icon_path, application_name
+    from app.tools import check_theme_change
+
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
+    monkeypatch.setattr(check_theme_change, 'animations_enabled', lambda: True)
+    backdrop = QWidget(None, Qt.WindowType.FramelessWindowHint)
+    qtbot.addWidget(backdrop)
+    backdrop.setStyleSheet('background-color: #e0e0e0')
+    backdrop.setGeometry(window.screen().availableGeometry())
+    backdrop.show()
+    window.stackedWidget.setAnimationEnabled(False)
+    settings = window.settingInterface
+    window.switchTo(settings)
+    settings.showCategory('appearance')
+    window.raise_()
+    window.activateWindow()
+    qtbot.wait(1200)
+    if win32gui.GetForegroundWindow() != int(window.winId()):
+        pytest.skip('测试窗口需要在前台')
+
+    def pixels():
+        screen = window.screen()
+        # 这两块区域分别包含原生 Mica 底色和带文字的页面，不与下拉菜单相交。
+        title = settings.titleLabel.mapTo(window, QPoint())
+        areas = (QRect(40, 4, 40, 8), QRect(title, settings.titleLabel.size()))
+        origin = window.mapToGlobal(QPoint()) - screen.geometry().topLeft()
+        return [screen.grabWindow(0, *area.translated(origin).getRect()).toImage() for area in areas]
+
+    def frame_colors():
+        # 一次截取一条竖线，从同一帧读取标题栏 Mica 和底边外的原生阴影。
+        screen = window.screen()
+        start = window.mapToGlobal(QPoint(42, 6)) - screen.geometry().topLeft()
+        image = screen.grabWindow(0, start.x(), start.y(), 1, window.height()).toImage()
+        return [image.pixelColor(0, y).getRgb()[:3] for y in (0, image.height() - 1)]
+
+    hwnd = int(window.winId())
+    store = propsys.SHGetPropertyStoreForWindow(hwnd)
+
+    def shell_brand():
+        return (win32gui.GetWindowText(hwnd),
+                store.GetValue(pscon.PKEY_AppUserModel_RelaunchIconResource).GetValue(),
+                store.GetValue(pscon.PKEY_AppUserModel_RelaunchDisplayNameResource).GetValue())
+
+    def expected_brand(theme):
+        night = theme == 'evernight'
+        name = application_name(night)
+        return name, str(Path(application_icon_path(night)).resolve()) + ',0', name
+
+    set_theme = check_theme_change.setTheme
+    during = []
+
+    def switch(*args, **kwargs):
+        set_theme(*args, **kwargs)
+        windll.dwmapi.DwmFlush()
+        during.append((pixels(), frame_colors(), shell_brand()))
+
+    monkeypatch.setattr(check_theme_change, 'setTheme', switch)
+    combo = settings.themeCard.comboBox
+    for target in ('light', 'dark', 'light', 'evernight'):
+        previous = expected_brand(combo.currentData())
+        qtbot.mouseClick(combo, Qt.MouseButton.LeftButton)
+        view = combo.dropMenu.view
+        item = view.item(combo.findData(target))
+        qtbot.wait(250)
+        before, initial = pixels(), frame_colors()
+        qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualItemRect(item).center())
+        assert combo.currentData() == target
+        assert during.pop() == (before, initial, previous)
+        samples = []
+        brands = []
+        end = monotonic() + 0.8
+        while monotonic() < end:
+            samples.append(frame_colors())
+            brands.append(shell_brand())
+            qtbot.wait(8)
+        final = samples[-1]
+        assert abs(final[0][0] - initial[0][0]) > 80, (target, initial, final, shell_brand(),
+                                                        win32gui.GetForegroundWindow() == hwnd)
+        assert abs(final[1][0] - initial[1][0]) > 15
+        progress = []
+        for surface, shadow in samples:
+            amount = (shadow[0] - initial[1][0]) / (final[1][0] - initial[1][0])
+            progress.append(amount)
+            # 阴影和内容使用同一个混合比例；检查三个通道，防止过渡时闪出第三种底色。
+            for old, new, actual in zip(initial[0], final[0], surface):
+                assert abs(actual - (old + amount * (new - old))) <= 8, (target, surface, shadow, amount)
+        assert any(0.1 < value < 0.9 for value in progress), (target, progress)
+        assert all(left <= right + 0.04 for left, right in zip(progress, progress[1:])), (target, progress)
+        target_brand = expected_brand(target)
+        assert brands[0] == previous and brands[-1] == target_brand
+        for amount, brand in zip(progress, brands):
+            if amount < 0.2:
+                assert brand == previous, (target, amount)
+            elif amount > 0.8:
+                assert brand == target_brand, (target, amount)
+        assert window.titleBar.titleLabel.text() == f'{target_brand[0]} {cfg.version}'
+
+    # 共用深色调色板的两个主题仍在选择时立即更换图标。
+    for target in ('dark', 'evernight'):
+        combo.setCurrentIndex(combo.findData(target))
+        assert shell_brand() == expected_brand(target)
+
+    # 快速切回时，不应向任务栏短暂发布已撤回的浅色图标。
+    titles = []
+    window.windowTitleChanged.connect(titles.append)
+    for target in ('light', 'evernight'):
+        combo.setCurrentIndex(combo.findData(target))
+    qtbot.waitUntil(lambda: window._theme_transition is None)
+    assert titles == [] and shell_brand() == expected_brand('evernight')
+
+    # 关闭动画时，在旧画面撤下的瞬间更新任务栏。
+    monkeypatch.setattr(check_theme_change, 'animations_enabled', lambda: False)
+    combo.setCurrentIndex(combo.findData('light'))
+    assert shell_brand() == expected_brand('evernight')
+    qtbot.waitUntil(lambda: window._theme_transition is None)
+    assert shell_brand() == expected_brand('light')
+
+
+def test_external_config_reload_applies_theme_and_updates_setting(window, monkeypatch):
+    from module import notification
+    from app.tools import check_theme_change
+    monkeypatch.setattr(notification, 'init_notifiers', lambda: None)
+    monkeypatch.setattr(cfg, '_load_config', lambda *a, **kw: cfg.config.__setitem__('ui_theme', 'dark'))
+    monkeypatch.setattr(check_theme_change.darkdetect, 'isDark', lambda: False)
+    setTheme(Theme.LIGHT)
+    window.hide()
+    window._on_config_file_changed()
+    assert isDarkTheme()
+    assert window.settingInterface.themeCard.comboBox.currentData() == 'dark'
+
+
+@pytest.mark.full_window
+def test_overview_refresh_allows_window_to_apply_external_settings(qtbot, tmp_path, request, monkeypatch):
+    from module import notification
+
+    # Arm the real window's file watcher before replacing a complete settings file.
+    path = tmp_path / "config.yaml"
+    config = dict(cfg.config, ui_theme="light", evernight_unlocked=False, overview_show_mascot=True)
+    with path.open("w", encoding="utf-8") as stream:
+        cfg.yaml.dump(config, stream)
+    monkeypatch.setattr(cfg, "config", config.copy())
+    monkeypatch.setattr(notification, "init_notifiers", lambda: None)
+    window = request.getfixturevalue("window")
+    window.hide()
+    original = window.settingInterface
+    replacement = dict(cfg.config, ui_theme="dark", overview_show_mascot=False)
+    external = tmp_path / "external.yaml"
+    with external.open("w", encoding="utf-8") as stream:
+        cfg.yaml.dump(replacement, stream)
+
+    def replace_config():
+        try:
+            external.replace(path)
+        except PermissionError as error:
+            raise AssertionError(f"临时配置文件仍被占用：{error}") from error
+
+    # Windows 的短暂读取句柄可能阻止原子替换，等待占用释放后再触发刷新。
+    qtbot.waitUntil(replace_config, timeout=2000)
+    window.homeInterface.model.refresh()  # The overview's debounce fires before the main window's.
+    qtbot.waitUntil(lambda: window.settingInterface is not original, timeout=7000)
+    assert window.settingInterface.themeCard.comboBox.currentData() == "dark" and isDarkTheme()
+    qtbot.waitUntil(lambda: window.homeInterface.greeting.mascot.isHidden(), timeout=2500)
+
+
+@pytest.mark.parametrize('window,theme,image', [
+    ({}, Theme.LIGHT, 'sponsor.jpg'), ({}, Theme.DARK, 'sponsor_dark.jpg'),
+    ({'evernight_unlocked': True, 'ui_theme': 'evernight'}, Theme.DARK, 'sponsor_evernight.webp'),
+], indirect=['window'])
+def test_sponsor_code_follows_theme(window, monkeypatch, theme, image):
+    from app import main_window as module
+    dialogs = []
+    monkeypatch.setattr(module.MessageBoxSupport, 'exec', lambda box: dialogs.append(box))
+    setTheme(theme)
+    window.navigationInterface.widget('avatar').clicked.emit(True)
+    box, = dialogs
+    artwork = box._supportPixmap.toImage()
+    assert not artwork.isNull()
+    assert artwork == QPixmap(str(Path('assets/app/images') / image)).toImage()
+    if image == 'sponsor_evernight.webp':
+        run = window.workflowInterface.runButton
+        run.setEnabled(True)
+        red = themeColor().name()
+        assert red == '#e0656d'
+        assert run.grab().toImage().pixelColor(9, 7).name() == red
+        assert box.yesButton.grab().toImage().pixelColor(9, 7).name() == red
+        assert artwork.pixelColor(330, 235).name() == red  # 点赞圆底的左侧，避开白色手势。
+
+
+@pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'evernight'}], indirect=True)
+def test_evernight_information_notices_match_help_card(window):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QWidget
+    from app.common.design_tokens import EVERNIGHT_LAVENDER, EVERNIGHT_RED
+    from app.card.adb_setting_cards import _StatusRow
+    from app.content.special_model import Check as Requirement
+    from app.components.notice_bar import NoticeBar
+    from app.help.blocks import CalloutView
+    from app.help.side import SupportCard
+    from app.overview.cards import CheckItem
+    from app.pages.common import NoticeStrip
+    from app.pages.special import RequirementStrip
+    from app.tools import adb_service
+    from module.docs.model import Callout
+    from module.overview.types import Check
+
+    def background_samples(widget):
+        widget.setFixedSize(320, 140)
+        image = QImage(widget.size(), QImage.Format.Format_RGB32)
+        image.fill('#202020')
+        widget.render(image, renderFlags=QWidget.RenderFlag(0))
+        return [image.pixelColor(x, 8) for x in (15, 160, 305)]
+
+    reference = background_samples(SupportCard(window))
+    assert reference[0].red() > reference[0].blue() and reference[-1].blue() > reference[-1].red()
+    strip = NoticeStrip(window)
+    requirements = RequirementStrip(window)
+    requirements.setChecks([Requirement('note', '游戏语言用简体中文')])
+    check = CheckItem(Check('push', 'info', '', '', 'setting:notification_enable'), evernight=True, parent=window)
+    callout = CalloutView(Callout('info', (), ()), None, window)
+    status = _StatusRow(window)
+    bars = [NoticeBar(parent=window, accent=accent) for accent in (False, True)]
+    for widget in (strip, requirements, check, callout, status, *bars):
+        for actual, expected in zip(background_samples(widget), reference):
+            assert max(abs(a - b) for a, b in zip(actual.getRgb(), expected.getRgb())) <= 1
+        icon = widget.icon if widget in (callout, status) else widget.iconWidget
+        image = icon.grab().toImage()
+        scale = image.devicePixelRatio()
+        assert image.pixelColor(round(3 * scale), round(8 * scale)).name() == EVERNIGHT_LAVENDER
+    assert check.link.palette().color(QPalette.ColorRole.ButtonText).name() == EVERNIGHT_RED
+
+    strip.setKind('warning', True)
+    assert len({color.name() for color in background_samples(strip)}) == 1
+    requirements.setChecks([Requirement('fail', '运行方式不满足')])
+    assert background_samples(requirements) == background_samples(strip)
+    assert requirements.iconWidget.grab().toImage() == strip.iconWidget.grab().toImage()
+    status.setStatus(adb_service.WARN)
+    assert len({color.name() for color in background_samples(status)}) == 1
+
+
+@pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'evernight'}], indirect=True)
+def test_floating_info_bar_follows_open_window_theme(window, monkeypatch):
+    from qfluentwidgets import InfoBarPosition
+    from app.common.design_tokens import DARK, EVERNIGHT_LAVENDER, LIGHT_INFO_ICON
+    from app.components.notice_bar import InfoBar
+
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
+    bar = InfoBar.info('提示', '可以在设置中重新打开向导', duration=-1, position=InfoBarPosition.NONE, parent=window)
+
+    def samples():
+        image = bar.grab().toImage()
+        dpr = image.devicePixelRatio()
+        left, right = (image.pixelColor(round(x * dpr), round(4 * dpr)) for x in (10, bar.width() - 10))
+        icon = bar.iconWidget.grab().toImage()
+        return left, right, icon.pixelColor(round(13 * dpr), round(17 * dpr)).name()
+
+    left, right, icon = samples()
+    assert left.red() > right.red() and right.blue() > left.blue()
+    assert icon == EVERNIGHT_LAVENDER
+    for mode, color in (('dark', DARK.info), ('light', LIGHT_INFO_ICON)):
+        assert window.set_ui_theme(mode)
+        left, right, icon = samples()
+        assert left == right and icon == color
+    bar.close()
+
+
+def test_unrelated_config_reload_in_tray_does_not_reapply_theme(window, monkeypatch):
+    from app.tools import check_theme_change
+    from module import notification
+
+    monkeypatch.setattr(notification, 'init_notifiers', lambda: None)
+    monkeypatch.setattr(check_theme_change.darkdetect, 'isDark', lambda: False)
+    cfg.config['ui_theme'] = 'auto'
+    cfg.config['log_level'] = 'INFO'
+    setTheme(Theme.LIGHT)
+    window.hide()
+    window.tray_icon = Mock()
+    window.tray_icon.isVisible.return_value = True
+
+    set_theme = Mock()
+    timer = Mock()
+    monkeypatch.setattr(check_theme_change, 'setTheme', set_theme)
+    monkeypatch.setattr(check_theme_change, 'QTimer', timer)
+    updated = deepcopy(cfg.config)
+    updated['log_level'] = 'DEBUG'
+    with Path(cfg.config_path).open('w', encoding='utf-8') as f:
+        cfg.yaml.dump(updated, f)
+    window.config_watcher._emit_change()
+
+    assert cfg.config['log_level'] == 'DEBUG'  # The unrelated change was applied.
+    set_theme.assert_not_called()
+    timer.singleShot.assert_not_called()
+
+
+def test_theme_setting_preserves_custom_assets_and_does_not_start_tasks(window, qtbot, monkeypatch, tmp_path):
+    image = QPixmap(32, 32)
+    image.fill(Qt.GlobalColor.red)
+    path = str(tmp_path / "custom.png")
+    assert image.save(path)
+    shortcuts = [{"id": "main", "name": "自定义快捷启动", "icon": "FIF.PLAY", "image": path}]
+    cfg.config.update(banner_path=path, overview_shortcuts=shortcuts)
+    monkeypatch.setattr(cfg, 'set_value', Mock(side_effect=lambda key, value: cfg.config.__setitem__(key, value)))
+    page = window.homeInterface
+    launch = Mock()
+    monkeypatch.setattr(page.model, 'launch_shortcut', launch)
+    page.model.refresh()
+    for key in ('dark', 'light'):
+        combo = window.settingInterface.themeCard.comboBox
+        combo.setCurrentIndex(combo.findData(key))
+        assert isDarkTheme() is (key == 'dark')
+        assert page.greeting._background.pixelColor(0, 0).red() == 255
+        button, = page.shortcutsCard._buttons
+        assert button.icon().pixmap(16, 16).toImage() == FluentIcon.PLAY.icon().pixmap(16, 16).toImage()
+        assert window.windowTitle() == 'March7th Assistant'
+    switch_language(qtbot, window, 'en_US')
+    combo = window.settingInterface.themeCard.comboBox
+    assert [combo.itemText(i) for i in range(combo.count())] == ['Follow system', 'Light', 'Dark']
+    assert combo.currentData() == 'light'
+    assert page.shortcutsCard._buttons[0].text() == '自定义快捷启动'
+    assert page._snapshot.background == path and cfg.config['overview_shortcuts'] == shortcuts
+    assert not any(c.args[0] in ('banner_path', 'overview_shortcuts') for c in cfg.set_value.call_args_list)
+    launch.assert_not_called()
+
+
+@pytest.fixture
+def window_size_case(request, monkeypatch):
+    memory, saved_height, expected = request.param
+    config = deepcopy(cfg.config)
+    config['window_memory'] = memory
+    config['window_width'] = 960
+    config['window_maximized'] = False
+    if saved_height is None:
+        config.pop('window_height', None)
+    else:
+        config['window_height'] = saved_height
+    monkeypatch.setattr(cfg, 'config', config)
+    return expected
+
+
+@pytest.mark.parametrize('window_size_case', [
+    ('size', None, 758), ('size', 640, 640), ('size', 680, 680), ('none', None, 640),
+], indirect=True)
+def test_default_size_memory_and_navigation(window_size_case, window):
+    assert window.height() == window_size_case
+    assert window.minimumHeight() == 640
+    navigation = window.navigationInterface
+    routes = ('accountsInterface', 'searchBox', 'homeInterface', 'taskInterface', 'specialInterface', 'logInterface',
+              'warpInterface',
+              'toolsInterface', 'workflowInterface', 'helpInterface', 'startGameButton', 'avatar',
+              'settingInterface')
+    assert tuple(navigation.panel.items) == routes
+    rectangles = []
+    for route in routes:
+        widget = navigation.widget(route)
+        assert widget.isVisible() and widget.visibleRegion().boundingRect() == widget.rect(), route
+        rectangle = widget.rect().translated(widget.mapTo(navigation, widget.rect().topLeft()))
+        assert navigation.rect().contains(rectangle), route
+        hit = navigation.childAt(rectangle.center())
+        assert hit is widget or widget.isAncestorOf(hit), route
+        # Upstream's compact layout permits touching/overlapping button edges;
+        # each entry must remain fully visible with an unobstructed click center.
+        assert not any(rectangle.contains(other.center()) or other.contains(rectangle.center())
+                       for other in rectangles), route
+        rectangles.append(rectangle)
+    assert 'themeButton' not in navigation.panel.items
+
+
+def test_overview_mascot_and_window_icon_follow_regular_themes(window):
+    from module.overview.samples import sample_snapshot
+
+    page = window.homeInterface
+    for theme in (Theme.LIGHT, Theme.DARK, Theme.LIGHT):
+        setTheme(theme, save=False)
+        page.render(sample_snapshot("running"))
+        assert page.greeting._mode() == theme.value.lower()
+        assert page.greeting.mascot.pose() == Mascot.TYPING
+        assert not page.greeting.mascot._pixmap.isNull()
+        assert page.greeting.mascot._pixmap.hasAlphaChannel()
+        icon = QIcon('./assets/logo/March7th.ico')
+        assert window.windowIcon().pixmap(32, 32).toImage() == icon.pixmap(32, 32).toImage()
+        assert window.titleBar.iconLabel.pixmap().toImage() == icon.pixmap(window.titleBar.iconLabel.size()).toImage()
+
+
+@pytest.mark.parametrize('window', [{'evernight_unlocked': True, 'ui_theme': 'light'}], indirect=True)
+def test_light_and_dark_themes_unify_fluent_accent_and_html(window, monkeypatch):
+    from qfluentwidgets import qconfig
+    from app.common.accent import accent_html
+    from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT, MARCH7TH_PINK
+
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
+    combo = window.settingInterface.themeCard.comboBox
+    run = window.workflowInterface.runButton
+    run.setEnabled(True)
+
+    # 浅色下原生主按钮统一使用深粉 #c93a76，富文本链接使用光学加深的 #9e2459，深色底浮窗继续保留柔和亮粉。
+    assert not isDarkTheme()
+    assert qconfig.get(qconfig.themeColor).name() == LIGHT.deep_pink
+    assert themeColor().name() == LIGHT.deep_pink
+    assert run.grab().toImage().pixelColor(9, 7).name() == LIGHT.deep_pink
+    assert LIGHT.accent_ink in accent_html(f'<style>a {{ color: {MARCH7TH_PINK}; }}</style>')
+    assert DARK.accent_ink in accent_html(f'rgba(241, 140, 185, 220); color: {MARCH7TH_PINK};', dark=True)
+
+    # 切回深色时主题色种子恢复为 MARCH7TH_PINK，避免 Fluent 推算出过饱和荧光粉。
+    combo.setCurrentIndex(combo.findData('dark'))
+    assert isDarkTheme()
+    assert qconfig.get(qconfig.themeColor).name() == MARCH7TH_PINK
+    assert themeColor().name() == '#ffa5cd'
+    assert DARK.deep_pink in accent_html(f'<style>a {{ color: {MARCH7TH_PINK}; }}</style>')
+
+    # 长夜模式切长夜红，再切回浅色时仍恢复深粉。
+    combo.setCurrentIndex(combo.findData('evernight'))
+    assert qconfig.get(qconfig.themeColor).name() == EVERNIGHT_RED
+    assert themeColor().name() == '#e0656d'
+    assert window.navigate('task:power')
+    task_run = window.taskInterface.pages['power'].header.runButton
+    for button in (run, task_run):
+        assert button.grab().toImage().pixelColor(9, 7).name() == EVERNIGHT_RED
+    assert themeColor().name() in accent_html(f'<style>a {{ color: {MARCH7TH_PINK}; }}</style>')
+
+    combo.setCurrentIndex(combo.findData('light'))
+    assert not isDarkTheme()
+    assert qconfig.get(qconfig.themeColor).name() == LIGHT.deep_pink
+    assert run.grab().toImage().pixelColor(9, 7).name() == LIGHT.deep_pink

@@ -1,7 +1,63 @@
 # coding: utf-8
 from enum import Enum
+from functools import lru_cache
 
-from qfluentwidgets import FluentIconBase, getIconColor, Theme
+from PySide6.QtCore import QRectF
+from PySide6.QtGui import QPainter
+from PySide6.QtSvg import QSvgRenderer
+from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon, Theme, isDarkTheme, themeColor
+from qfluentwidgets.common.icon import drawIcon, writeSvg
+
+from .accent import is_evernight
+from .design_tokens import DARK, EVERNIGHT_LAVENDER, LIGHT_INFO_ICON
+
+
+class NoticeIcon(IconWidget):
+    """普通信息使用当前主题的信息色，保留 Fluent 随明暗切换的中心符号。"""
+
+    def __init__(self, icon, parent=None, *, evernight=None, accent=False):
+        super().__init__(parent)
+        self.setIcon(icon)
+        self.evernight = evernight
+        self.accent = accent
+        self.setFixedSize(16, 16)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        # 浮动提示替换业务图标后，仍需保留图标位的内边距。
+        rect = QRectF(self.contentsRect())
+        if self._icon == InfoBarIcon.WARNING:
+            # pages.style 通过 pages.common 引用 NoticeIcon，绘制时再导入。
+            from app.pages import style
+            style.glyph(painter, "triangle", rect, style.status_line("warning"))
+            return
+        attributes = {}
+        if self._icon == InfoBarIcon.INFORMATION:
+            night = is_evernight() if self.evernight is None else self.evernight
+            if night:
+                fill = EVERNIGHT_LAVENDER
+            elif self.accent:
+                # 更新日志的 IMPORTANT 是强调块，与普通 NOTE 共用图形。
+                fill = themeColor().name()
+            else:
+                fill = DARK.info if isDarkTheme() else LIGHT_INFO_ICON
+            attributes = dict(indexes=[0], fill=fill)
+        drawIcon(self._icon, painter, rect, **attributes)
+
+
+@lru_cache(maxsize=64)
+def _tinted_svg(path, fill):
+    return QSvgRenderer(writeSvg(path, fill=fill).encode())
+
+
+def paint_tinted_icon(symbol, painter, rect, color):
+    """总览与侧栏重绘时复用已解析的图标。主题或前景色改变会使用新的缓存项。"""
+    path = symbol.path()
+    if path.endswith('.svg'):
+        _tinted_svg(path, color.name()).render(painter, QRectF(rect))
+    else:
+        symbol.icon(color=color).paint(painter, rect)
 
 
 class UiIcon(FluentIconBase, Enum):
@@ -78,11 +134,14 @@ class UiIcon(FluentIconBase, Enum):
     HISTORY = "history"
     LINK = "link"
     TAP = "tap-single"
+    PHONE = "phone"
     PERSON = "person"
     STAR = "star"
     IMPORT = "arrow-import"
     EXPORT = "arrow-export"
     SELECT_ALL = "select-all-on"
+    DESKTOP = "desktop"
+    WINDOW_MULTIPLE = "window-multiple"
 
     def path(self, theme=Theme.AUTO):
         return f"./assets/app/images/icons/ui/{self.value}_{getIconColor(theme)}.svg"

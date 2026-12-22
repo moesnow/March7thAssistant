@@ -24,19 +24,29 @@ class TestEnsureUtf8Output:
 
         ensure_utf8_output([Fake()])  # 不支持 reconfigure 的流不得抛异常
 
-    def test_cli_check_survives_cp1252_stdout(self, capsys):
-        """回归：cp1252 环境下运行 check 不得因打印中文崩溃。"""
-        import sys
-        from tools.i18n.__main__ import main
+    def test_cli_check_survives_cp1252_stdout(self, monkeypatch):
+        """回归：cp1252 环境下运行 check 不得因打印中文崩溃。
 
-        buf = io.BytesIO()
-        fake_out = io.TextIOWrapper(buf, encoding="cp1252")
-        old_out, old_err = sys.stdout, sys.stderr
-        fake_err = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
-        try:
-            sys.stdout, sys.stderr = fake_out, fake_err
-            code = main(["check"])
-        finally:
-            sys.stdout, sys.stderr = old_out, old_err
-        if code != 0:
-            raise AssertionError(f"check 应通过（仅警告），实际返回 {code}")
+        这里只替换校验结果、不跑整套校验；仓库的翻译目录是否通过由 test_check_no_error 和 CI 的翻译作业负责。
+        """
+        import sys
+        from tools.i18n import __main__ as cli
+
+        for result, expected in ((([], ["文档译文缺失"]), 0), ((["位置占位符请改为命名占位符"], []), 1)):
+            monkeypatch.setattr(cli, "run_checks", lambda result=result: result)
+            out, err = io.BytesIO(), io.BytesIO()
+            fake_out = io.TextIOWrapper(out, encoding="cp1252")
+            fake_err = io.TextIOWrapper(err, encoding="cp1252")
+            old_out, old_err = sys.stdout, sys.stderr
+            try:
+                sys.stdout, sys.stderr = fake_out, fake_err
+                code = cli.main(["check"])
+                fake_out.flush()
+                fake_err.flush()
+            finally:
+                sys.stdout, sys.stderr = old_out, old_err
+            if code != expected:
+                raise AssertionError(f"check 应返回 {expected}，实际返回 {code}")
+            printed = (out.getvalue() + err.getvalue()).decode("utf-8")
+            if "校验" not in printed or (result[0] or result[1])[0] not in printed:
+                raise AssertionError(f"中文结果应按 UTF-8 写出，实际输出：{printed!r}")

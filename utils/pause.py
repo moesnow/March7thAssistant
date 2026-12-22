@@ -24,6 +24,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import weakref
 
 
@@ -61,6 +62,10 @@ POLL_INTERVAL = 0.3
 # 收到停止指令后，任务迟迟走不到卡点（例如长时间等待中）时，兜底强制结束前的等待时间（秒）
 STOP_GRACE_SECONDS = 60
 
+# 替换重试：对方读取文件只持有毫秒级，参数与 module/config 的配置文件替换一致
+_REPLACE_RETRY_ATTEMPTS = 5
+_REPLACE_RETRY_BASE_DELAY = 0.03
+
 # 暂停/恢复时输出的日志（按仓库约定：日志固定中文原文，不走 tr()）
 PAUSE_LOG_MESSAGE = (
     "任务已暂停：脚本已停止一切操作，您可以手动控制游戏。"
@@ -80,6 +85,21 @@ class RunStopRequested(BaseException):
     """
 
 
+def _replace_with_retry(src, dst):
+    """Windows 上目标文件正被对方打开读取时，os.replace 报 PermissionError（WinError 5/32），稍等重试。
+
+    回执和指令都只写一次，替换失败就丢了：例如停止回执没写进去，图形界面只能等到超时。
+    """
+    for attempt in range(1, _REPLACE_RETRY_ATTEMPTS + 1):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_RETRY_ATTEMPTS:
+                raise
+            time.sleep(_REPLACE_RETRY_BASE_DELAY * attempt)
+
+
 def _atomic_write_json(path, data):
     """原子写 JSON 文件（先写临时文件再替换，避免读到半截内容）。"""
     directory = os.path.dirname(os.path.abspath(path))
@@ -88,7 +108,7 @@ def _atomic_write_json(path, data):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp_path, path)
+        _replace_with_retry(tmp_path, path)
     except Exception:
         try:
             os.remove(tmp_path)
@@ -154,9 +174,12 @@ class PauseController:
         self._enabled = False
         self._control_path = None
         self._state_path = None
+        self._on_state = None
+        self._in_memory = False
         # 置位 = 允许运行；复位 = 暂停中（任务线程在卡点处等待该事件）
         self._resume_event = threading.Event()
         self._resume_event.set()
+        # 暂停和恢复的回执需要与卡点的 paused 回执按顺序写入
         self._announce_lock = threading.Lock()
         self._announced_pause = False
         self._watcher = None
@@ -169,10 +192,16 @@ class PauseController:
         # 持有键鼠状态的输入后端（后台输入）；暂停与停止时先释放它们
         self._inputs = weakref.WeakSet()
         self._inputs_lock = threading.Lock()
+        # 本进程在暂停卡点上累计等待的秒数（含各输入后端内部的卡点），供任务把暂停时长从自身时限中扣除
+        self._paused_total = 0.0
 
     def register_input(self, handler):
         with self._inputs_lock:
             self._inputs.add(handler)
+
+    def unregister_input(self, handler):
+        with self._inputs_lock:
+            self._inputs.discard(handler)
 
     def _release_inputs(self):
         with self._inputs_lock:
@@ -211,6 +240,46 @@ class PauseController:
         # 启动即回执「运行中」，避免 GUI 读到上一轮任务的陈旧状态
         self._write_state(STATE_RUNNING)
 
+    def start_in_memory(self, *, on_state=None):
+        """同进程嵌入式场景（如安卓 Chaquopy）启用暂停卡点，不写磁盘控制文件、不起文件轮询线程。"""
+        if self._stop_timer is not None:
+            self._stop_timer.cancel()
+            self._stop_timer = None
+        if self._watcher is not None:
+            self._watcher_stop.set()
+            self._watcher = None
+        with self._announce_lock:
+            self._control_path = None
+            self._state_path = None
+            self._on_state = on_state
+            self._in_memory = True
+            self._stop_requested = False
+            self._last_command = COMMAND_RESUME
+            self._announced_pause = False
+            self._paused_total = 0.0
+            self._resume_event.set()
+            self._enabled = True
+            self._write_state(STATE_RUNNING)
+
+    def stop_in_memory(self):
+        """停止同进程内存暂停控制并清理回调与状态，便于同进程下一轮任务干净复用。"""
+        try:
+            self._release_inputs()
+        except Exception as e:
+            log.warning(f"停止内存暂停控制时释放输入失败：{e}")
+        finally:
+            with self._announce_lock:
+                self._on_state = None
+                self._in_memory = False
+                self._stop_requested = False
+                self._last_command = COMMAND_RESUME
+                self._announced_pause = False
+                self._resume_event.set()
+                self._enabled = False
+            if self._stop_timer is not None:
+                self._stop_timer.cancel()
+                self._stop_timer = None
+
     def stop(self):
         """停止控制器（进程收尾时调用）。"""
         try:
@@ -218,6 +287,8 @@ class PauseController:
         finally:
             self._watcher_stop.set()
             self._resume_event.set()
+            self._on_state = None
+            self._in_memory = False
             self._enabled = False
             self._watcher = None
             if self._stop_timer is not None:
@@ -260,7 +331,16 @@ class PauseController:
                 log.warning(PAUSE_LOG_MESSAGE)
                 self._write_state(STATE_PAUSED)
         # 阻塞至 watcher 线程收到恢复指令并置位事件
-        self._resume_event.wait()
+        paused_at = time.monotonic()
+        try:
+            self._resume_event.wait()
+        finally:
+            self._paused_total += time.monotonic() - paused_at
+
+    @property
+    def paused_seconds(self):
+        """本进程在暂停卡点上累计等待的秒数，不论卡点位于任务代码还是输入后端内部。"""
+        return self._paused_total
 
     # ---------- 指令侧（GUI / 测试可直接调用）----------
 
@@ -289,6 +369,10 @@ class PauseController:
     def _watch_loop(self):
         while not self._watcher_stop.is_set():
             try:
+                cancel = os.getenv("M7A_ROTATION_CANCEL")
+                if cancel and not self._stop_requested and (_read_json(cancel) or {}).get("command") == COMMAND_STOP:
+                    self._apply_command(COMMAND_STOP)
+                    continue
                 data = _read_json(self._control_path) or {}
                 command = data.get("command")
                 if command in (COMMAND_PAUSE, COMMAND_RESUME, COMMAND_STOP) and command != self._last_command:
@@ -298,15 +382,16 @@ class PauseController:
             self._watcher_stop.wait(POLL_INTERVAL)
 
     def _apply_command(self, command):
-        if self._stop_requested:
-            # 停止是终态：之后的暂停/恢复指令一律忽略
-            return
-        self._last_command = command
         if command == COMMAND_STOP:
-            self._stop_requested = True
+            with self._announce_lock:
+                if self._stop_requested:
+                    # 停止是终态：之后的暂停/恢复/重复停止指令一律忽略
+                    return
+                self._stop_requested = True
+                self._last_command = COMMAND_STOP
+                # 暂停中的任务也要立刻走到卡点，由卡点抛出停止
+                self._resume_event.set()
             log.warning(STOP_LOG_MESSAGE)
-            # 暂停中的任务也要立刻走到卡点，由卡点抛出停止
-            self._resume_event.set()
             self._arm_stop_timer()
             # 先释放后台输入再回执：清理失败时不回执，图形界面超时后仍会强制结束
             try:
@@ -317,22 +402,31 @@ class PauseController:
             self._write_state(STATE_STOPPING)
             return
         if command == COMMAND_PAUSE:
-            self._announced_pause = False
-            self._write_state(STATE_PAUSING)
-            self._resume_event.clear()
+            with self._announce_lock:
+                if self._stop_requested:
+                    return
+                self._last_command = COMMAND_PAUSE
+                self._announced_pause = False
+                self._resume_event.clear()
             self._release_inputs()
+            with self._announce_lock:
+                if not self._stop_requested and not self._resume_event.is_set() and not self._announced_pause:
+                    self._write_state(STATE_PAUSING)
         else:
-            was_paused = not self._resume_event.is_set()
-            if was_paused:
-                # 恢复日志先于动作输出（先播报，再放行）
-                log.warning(RESUME_LOG_MESSAGE)
-            self._write_state(STATE_RUNNING)
-            self._resume_event.set()
-            self._announced_pause = False
+            with self._announce_lock:
+                if self._stop_requested:
+                    return
+                self._last_command = command
+                if not self._resume_event.is_set():
+                    # 恢复日志先于动作输出（先播报，再放行）
+                    log.warning(RESUME_LOG_MESSAGE)
+                self._announced_pause = False
+                self._resume_event.set()
+                self._write_state(STATE_RUNNING)
 
     def _arm_stop_timer(self):
         """任务长时间走不到卡点（例如等待体力恢复的长睡眠）时，宽限期满后交给兜底回调强制结束。"""
-        if self.on_stop_timeout is None or self._stop_timer is not None:
+        if self._in_memory or self.on_stop_timeout is None or self._stop_timer is not None:
             return
         self._stop_timer = threading.Timer(STOP_GRACE_SECONDS, self._on_stop_grace_expired)
         self._stop_timer.daemon = True
@@ -348,12 +442,17 @@ class PauseController:
             pass
 
     def _write_state(self, state):
-        if not self._state_path:
-            return
-        try:
-            _atomic_write_json(self._state_path, {"state": state})
-        except Exception:
-            pass
+        if self._state_path:
+            try:
+                _atomic_write_json(self._state_path, {"state": state})
+            except Exception:
+                pass
+        callback = self._on_state
+        if callback is not None:
+            try:
+                callback(state)
+            except Exception:
+                pass
 
 
 # 模块级单例（与 module.automation.auto / module.config.cfg 同风格）

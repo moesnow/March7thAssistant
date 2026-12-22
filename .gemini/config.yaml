@@ -1,0 +1,44 @@
+have_fun: false
+
+memory_config:
+  disabled: true
+
+code_review:
+  disable: false
+  comment_severity_threshold: HIGH
+  max_review_comments: -1
+
+pull_request_opened:
+  help: false
+  summary: true
+  code_review: true
+  include_drafts: false
+
+ignore_patterns:
+  - "3rdparty/**"
+  - "Fhoe-Rail/**"
+  - "website/**"
+  - "docs/**"
+  - "assets/app/images/**"
+  - "assets/audio/**"
+  - "assets/binary/**"
+  - "assets/docsify/**"
+  - "assets/images/**"
+  - "assets/logo/**"
+  - "assets/model/**"
+  - "assets/screenshot/**"
+  - "assets/touch_720/**"
+  - "**/*.png"
+  - "**/*.jpg"
+  - "**/*.jpeg"
+  - "**/*.webp"
+  - "**/*.gif"
+  - "**/*.ico"
+  - "**/*.icns"
+  - "**/*.qm"
+  - "**/*.mo"
+  - "**/*.onnx"
+  - "**/*.bin"
+  - "index.html"
+  - "404.html"
+  - "uv.lock"

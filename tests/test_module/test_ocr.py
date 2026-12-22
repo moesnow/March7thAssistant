@@ -1,6 +1,13 @@
+import json
+from pathlib import Path
+
+import pytest
+
 from module.ocr.ocr import (
     OCR,
     OCR_MODE_CPU,
+    OCR_MODE_ONNX_CPU,
+    OCR_MODE_OPENVINO_CPU,
     OCR_SLOW_CONSECUTIVE_LIMIT,
     OCR_SLOW_THRESHOLD,
     OCR_WARMUP_HARD_LIMIT,
@@ -151,6 +158,90 @@ class TestOCRReplaceStrings:
         replaced = ocr.replace_strings(results)
         assert replaced[0]["txt"] == "world"
 
+    def test_currency_wars_name_replacement_is_stable_with_a_shop_price(self):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config/ocr_replacements.json"
+        ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
+        rows = [{"txt": name} for name in ("刻律德拉1", "刻律德1", "刻律德菈1", "刻律德拉", "刻律德菈")]
+        expected = ["刻律德菈1", "刻律德菈1", "刻律德菈1", "刻律德菈", "刻律德菈"]
+        assert [row["txt"] for row in ocr.replace_strings(rows)] == expected
+        assert [row["txt"] for row in ocr.replace_strings(rows)] == expected
+
+    def test_replacements_preserve_all_configured_instance_names(self):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config"
+        ocr.replacements = json.loads((config / "ocr_replacements.json").read_text(encoding="utf-8"))
+        instances = json.loads((config / "instance_names.json").read_text(encoding="utf-8"))
+        names = [name for group in instances.values() for name in group if name != "无"]
+        rows = [{"txt": name} for name in names]
+        assert [row["txt"] for row in ocr.replace_strings(rows)] == names
+        assert [row["txt"] for row in ocr.replace_strings(rows)] == names
+
+    @pytest.mark.parametrize("location,suffix", [
+        ("纷争荒墟", "悬锋城"),
+        ("白日梦", "酒店-梦境"),
+        ("世界尽头", "酒馆"),
+        ("辉痕圣林", "神悟树庭"),
+        ("葬忆彼岸", "时光归墟"),
+    ])
+    @pytest.mark.parametrize("opening,closing", [
+        ("", ""), ("「", ""), ("", "」"), ("「", "」"),
+        ("『", "』"), ("“", "”"), ('"', '"'), ("'", "'"),
+        ("「", "，"), ("", "："), ("“", ","),
+    ])
+    def test_partial_name_affixes_are_consumed_once(self, location, suffix, opening, closing):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config/ocr_replacements.json"
+        ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
+        rows = [{"txt": f"{opening}{location}{closing}{suffix}"}]
+        expected = f"「{location}」{suffix}"
+        assert ocr.replace_strings(rows)[0]["txt"] == expected
+        assert ocr.replace_strings(rows)[0]["txt"] == expected
+
+    @pytest.mark.parametrize("text,expected", [
+        ("雷涌之径", "雳涌之径"), ("涌之径", "雳涌之径"),
+        ("翼风之形", "巽风之形"), ("风之形", "巽风之形"),
+        ("煜目之形", "烬日之形"), ("目之形", "烬日之形"),
+        ("苏乐达热砂海选会场", "苏乐达™热砂海选会场"),
+        ("苏乐达TM热砂海选会场", "苏乐达™热砂海选会场"),
+        ("「白日梦酒店—梦境", "「白日梦」酒店-梦境"),
+        ("「纷争荒墟」悬锋", "「纷争荒墟」悬锋城"),
+        ("刻律德菈1 刻律德1", "刻律德菈1 刻律德菈1"),
+    ])
+    def test_short_stems_and_existing_affixes_are_idempotent(self, text, expected):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config/ocr_replacements.json"
+        ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
+        rows = [{"txt": text}]
+        assert ocr.replace_strings(rows)[0]["txt"] == expected
+        assert ocr.replace_strings(rows)[0]["txt"] == expected
+
+    def test_every_configured_replacement_reaches_a_fixed_point(self):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config/ocr_replacements.json"
+        ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
+        rows = [{"txt": text} for group in ocr.replacements.values() for text in group]
+        first = [row["txt"] for row in ocr.replace_strings(rows)]
+        assert [row["txt"] for row in ocr.replace_strings(rows)] == first
+
+    def test_calyx_name_corrections_restore_missing_quotes_once(self):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config/ocr_replacements.json"
+        ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
+        for location, suffix in (("世界尽头", "酒馆"), ("葬忆彼岸", "时光归墟"), ("辉痕圣林", "神悟树庭")):
+            aliases = (location, f"{location}{suffix}", f"{location}」{suffix}", f"「{location}{suffix}")
+            rows = [{"txt": alias} for alias in aliases]
+            expected = [f"「{location}」{suffix}"] * len(rows)
+            assert [row["txt"] for row in ocr.replace_strings(rows)] == expected
+            assert [row["txt"] for row in ocr.replace_strings(rows)] == expected
+
+    def test_calyx_venue_restores_partial_trademark(self):
+        ocr = self._create_ocr_with_mock_logger()
+        config = Path(__file__).resolve().parents[2] / "assets/config/ocr_replacements.json"
+        ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
+        rows = [{"txt": "苏乐达T热砂海选会场"}]
+        assert ocr.replace_strings(rows)[0]["txt"] == "苏乐达™热砂海选会场"
+
 
 class TestDisableOpenVINOTelemetry:
     def test_disable_openvino_telemetry_does_not_create_consent_files(self, monkeypatch, tmp_path):
@@ -188,6 +279,39 @@ class TestDisableOpenVINOTelemetry:
                 delattr(OptInChecker, "_march7th_telemetry_disabled")
 
 
+@pytest.fixture
+def isolated_ort_session(monkeypatch):
+    from rapidocr.inference_engine import onnxruntime
+
+    original_init = getattr(
+        onnxruntime.OrtInferSession,
+        "_march7th_original_init_sess_opts",
+        onnxruntime.OrtInferSession._init_sess_opts,
+    )
+
+    class IsolatedSession(onnxruntime.OrtInferSession):
+        _init_sess_opts = staticmethod(original_init)
+        _march7th_kleidiai_disabled = False
+
+    monkeypatch.setattr(onnxruntime, "OrtInferSession", IsolatedSession)
+    return IsolatedSession
+
+
+def test_kleidiai_workaround_preserves_rapidocr_session_options(isolated_ort_session):
+    from omegaconf import OmegaConf
+    from rapidocr import EngineType
+    from rapidocr.inference_engine.base import get_engine
+
+    OCR._disable_kleidiai_for_rapidocr()
+    factory = get_engine(EngineType.ONNXRUNTIME)._init_sess_opts
+    OCR._disable_kleidiai_for_rapidocr()
+    assert isolated_ort_session._init_sess_opts is factory
+    options = factory(OmegaConf.create({"enable_cpu_mem_arena": False, "inter_op_num_threads": 1}))
+    assert options.get_session_config_entry("mlas.disable_kleidiai") == "1"
+    assert options.enable_cpu_mem_arena is False
+    assert options.inter_op_num_threads == 1
+
+
 class _FakeConfig:
     """最小配置桩：仅实现 OCR 用到的 get_value / set_value。"""
 
@@ -210,6 +334,64 @@ def _create_ocr_for_internal_tests(config_values=None):
     ocr._slow_threshold = OCR_SLOW_THRESHOLD
     ocr._slow_count = 0
     return ocr
+
+
+@pytest.mark.parametrize(
+    ("platform_name", "machine", "mode", "disable_kleidiai"),
+    [
+        ("darwin", "arm64", OCR_MODE_ONNX_CPU, True),
+        ("darwin", "aarch64", OCR_MODE_OPENVINO_CPU, True),
+        ("darwin", "x86_64", OCR_MODE_ONNX_CPU, False),
+        ("linux", "aarch64", OCR_MODE_ONNX_CPU, False),
+        ("win32", "ARM64", OCR_MODE_ONNX_CPU, False),
+    ],
+)
+def test_instance_ocr_configures_kleidiai_by_platform(
+    monkeypatch, isolated_ort_session, platform_name, machine, mode, disable_kleidiai,
+):
+    from importlib import import_module
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import rapidocr
+    from omegaconf import OmegaConf
+    from rapidocr.inference_engine.base import get_engine
+
+    ocr_module = import_module("module.ocr.ocr")
+    monkeypatch.setattr(ocr_module, "sys", SimpleNamespace(platform=platform_name))
+    monkeypatch.setattr(ocr_module, "platform", SimpleNamespace(machine=lambda: machine))
+    monkeypatch.setattr(ocr_module, "atexit", SimpleNamespace(register=Mock()))
+
+    ocr = _create_ocr_for_internal_tests()
+    ocr.ocr = None
+    ocr._cfg.ocr_gpu_acceleration = mode
+    monkeypatch.setattr(ocr, "_can_use_openvino_fallback", Mock(return_value=(True, "")))
+    monkeypatch.setattr(ocr, "_disable_openvino_telemetry", Mock())
+    monkeypatch.setattr(ocr, "_disable_openvino_runtime_cache", Mock())
+    monkeypatch.setattr(ocr, "_maybe_fallback_openvino_due_to_memory", Mock())
+
+    def create_rapidocr(*, params):
+        engine = get_engine(params["Det.engine_type"])
+        assert engine is isolated_ort_session
+        options = engine._init_sess_opts(OmegaConf.create({"enable_cpu_mem_arena": False}))
+        return SimpleNamespace(options=options)
+
+    rapidocr_factory = Mock(side_effect=create_rapidocr)
+    monkeypatch.setattr(rapidocr, "RapidOCR", rapidocr_factory)
+
+    ocr.instance_ocr()
+
+    rapidocr_factory.assert_called_once()
+    params = rapidocr_factory.call_args.kwargs["params"]
+    expected_rec_engine = (
+        rapidocr.EngineType.OPENVINO if mode == OCR_MODE_OPENVINO_CPU else rapidocr.EngineType.ONNXRUNTIME
+    )
+    assert params["Rec.engine_type"] == expected_rec_engine
+    if disable_kleidiai:
+        assert ocr.ocr.options.get_session_config_entry("mlas.disable_kleidiai") == "1"
+    else:
+        with pytest.raises(RuntimeError, match=r"mlas\.disable_kleidiai"):
+            ocr.ocr.options.get_session_config_entry("mlas.disable_kleidiai")
 
 
 class TestLoadThresholds:
@@ -302,6 +484,30 @@ class TestRunSlowDegradeStateMachine:
         ocr.instance_ocr = MagicMock(side_effect=fake_instance_ocr)
         return ocr
 
+    @pytest.mark.parametrize("method", ["recognize_single_line", "recognize_multi_lines"])
+    def test_inference_failure_preserves_original_error(self, method):
+        ocr = self._create_running_ocr()
+        ocr._use_dml = False
+        error = RuntimeError("[ONNXRuntimeError] : 1 : FAIL : bad allocation")
+        ocr.ocr.side_effect = error
+        with pytest.raises(RuntimeError) as caught:
+            getattr(ocr, method)(ocr.img)
+        assert caught.value is error
+
+    @pytest.mark.parametrize("use_dml", [False, True])
+    def test_exhausted_retries_propagate_last_error(self, use_dml, monkeypatch):
+        from unittest.mock import Mock
+
+        ocr = self._create_running_ocr()
+        ocr._use_dml = use_dml
+        errors = [UnicodeDecodeError("utf8", b"\xff", 0, 1, "invalid") for _ in range(4)]
+        infer = Mock(side_effect=errors)
+        monkeypatch.setattr(ocr, "_infer", infer)
+        with pytest.raises(UnicodeDecodeError) as caught:
+            ocr.recognize_multi_lines(ocr.img)
+        assert infer.call_count == (4 if use_dml else 3)
+        assert caught.value is errors[infer.call_count - 1]
+
     def test_consecutive_slow_calls_trigger_degrade(self):
         ocr = self._create_running_ocr({"ocr_gpu_acceleration": "auto"})
         ocr._slow_threshold = -1  # 任何耗时都计为一次“慢”
@@ -337,6 +543,31 @@ class TestRunSlowDegradeStateMachine:
         ocr._slow_threshold = 999999  # 恢复正常速度
         ocr.run(ocr.img)
         assert ocr._slow_count == 0
+
+    def test_non_dml_slow_call_logs_warning_without_dml_degrade(self, monkeypatch):
+        import sys
+        from unittest.mock import MagicMock
+
+        ocr_mod = sys.modules["module.ocr.ocr"]
+        ocr = self._create_running_ocr({"ocr_gpu_acceleration": "cpu"})
+        ocr._use_dml = False
+        ocr._resolved_mode = OCR_MODE_ONNX_CPU
+        ocr._slow_threshold = 5.0
+        ocr._disable_gpu_acceleration = MagicMock()
+
+        ticks = iter([100.0, 108.5])
+        monkeypatch.setattr(ocr_mod.time, "monotonic", lambda: next(ticks))
+
+        ocr.run(ocr.img)
+
+        ocr._disable_gpu_acceleration.assert_not_called()
+        assert ocr._slow_count == 0
+        assert ocr._dml_fallback is False
+        ocr.logger.warning.assert_called_once()
+        message = ocr.logger.warning.call_args.args[0]
+        assert "8.50s" in message
+        assert OCR_MODE_ONNX_CPU in message
+        assert "32x32" in message
 
 
 class TestWarmupDmlFallback:

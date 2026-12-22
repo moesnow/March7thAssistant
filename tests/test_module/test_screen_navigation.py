@@ -17,13 +17,14 @@
 """
 import importlib.util
 import sys
-import threading
 import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+from module.automation import input_base
 
 ROOT = Path(__file__).resolve().parents[2]
 SCREENS_CONFIG = ROOT / "assets" / "config" / "screens.json"
@@ -126,11 +127,10 @@ def _load_screen_module(auto):
     """加载真实的 Screen 类，只替换掉依赖游戏环境的 module.automation。"""
     stubs = {
         "module.automation": _stub("module.automation", auto=auto),
+        "module.automation.input_base": input_base,
         "module.automation.background_input": _stub(
             "module.automation.background_input",
             InputInterrupted=_InputInterrupted, GameWindowLost=_GameWindowLost),
-        "module.config": _stub("module.config", cfg=MagicMock()),
-        "module.logger": _stub("module.logger", log=MagicMock()),
     }
     spec = importlib.util.spec_from_file_location(
         "screen_under_test", ROOT / "module" / "screen" / "screen.py"
@@ -148,13 +148,7 @@ def _build_screen(monkeypatch, back_stack, swallowed_presses=0):
 
     module = _load_screen_module(MagicMock())
     screen = module.Screen.__new__(module.Screen)
-    screen.screen_map = {}
-    screen.current_screen = None
-    screen.current_screen_threshold = 0
-    screen.wait_screen_change_time = 0.5
-    screen.lock = threading.Lock()
-    screen.logger = MagicMock()
-    screen._setup_screens_from_config(str(SCREENS_CONFIG))
+    screen.__init__(SCREENS_CONFIG, MagicMock())
 
     module.auto = _FakeAuto(screen.screen_map, game)
     return screen, game
@@ -181,6 +175,28 @@ def test_relic_bag_navigation_keeps_menu_entry_untouched(monkeypatch):
 
 
 
+@pytest.mark.parametrize("initial_screen", ["unknown", "guide3"])
+def test_navigation_disables_autotry_on_initial_recognition_and_retry(monkeypatch, initial_screen):
+    screen, game = _build_screen(monkeypatch, ["main", initial_screen])
+
+    if initial_screen == "guide3":
+        original = screen.perform_operations
+
+        def transition(operations):
+            original(operations)
+            game.stack.append("unknown")
+
+        monkeypatch.setattr(screen, "perform_operations", transition)
+        monkeypatch.setattr(screen, "get_timeout_operations", lambda *_: [])
+
+    with pytest.raises(RuntimeError, match="无法识别当前游戏界面"):
+        screen.change_to("bag_relicset", autotry=False)
+
+    assert game.state == "unknown"
+    # 从指南出发时，只有作为已识别路线的一次 Esc。
+    assert game.esc_transitions == ([("guide3", "main")] if initial_screen == "guide3" else [])
+
+
 def test_background_window_errors_are_not_swallowed_as_unmatched(monkeypatch):
     """后台模式下窗口持续不可用或游戏已退出：界面识别不能把它当作“未匹配”吞掉后反复重试。"""
     screen, _game = _build_screen(monkeypatch, MENU_ENTRY_STACK)
@@ -196,6 +212,191 @@ def test_background_window_errors_are_not_swallowed_as_unmatched(monkeypatch):
         screen.perform_operations(["auto.find_element('x', 'image')"])
 
 
+@pytest.mark.parametrize("expires_at", ["first_read", "last_sleep", "recovery_read"])
+def test_screen_wait_does_not_recover_or_recurse_after_outer_deadline(monkeypatch, expires_at):
+    module = _load_screen_module(MagicMock())
+    screen = module.Screen.__new__(module.Screen)
+    screen.__init__(SCREENS_CONFIG, MagicMock())
+    now = 0.0
+    reads = 0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def check(_target):
+        nonlocal now, reads
+        reads += 1
+        if expires_at == "first_read" or (expires_at == "recovery_read" and reads == 21):
+            now += 11
+        return False
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    monkeypatch.setattr(module, "raise_if_cloud_floating_ball", MagicMock())
+    screen.check_screen = MagicMock(side_effect=check)
+    screen.perform_operations = MagicMock()
+    screen.change_to = MagicMock()
+    on_timeout = MagicMock()
+    with input_base.limit_input_deadline(10.25 if expires_at == "recovery_read" else 10):
+        with pytest.raises(RuntimeError, match="无法切换到指定游戏界面"):
+            screen.wait_for_screen_change("guide3", timeout_operations=["补救输入"], on_timeout=on_timeout)
+    assert screen.perform_operations.call_count == int(expires_at == "recovery_read")
+    screen.change_to.assert_not_called()
+    on_timeout.assert_not_called()
+    assert reads == {"first_read": 1, "last_sleep": 20, "recovery_read": 21}[expires_at]
+
+
+@pytest.mark.parametrize("matched", [False, True])
+@pytest.mark.parametrize("deadline", [None, 0])
+def test_screen_wait_supports_clock_without_monotonic_and_accepts_matched_screen(monkeypatch, matched, deadline):
+    module = _load_screen_module(MagicMock())
+    screen = module.Screen.__new__(module.Screen)
+    screen.__init__(SCREENS_CONFIG, MagicMock())
+    monotonic = MagicMock(return_value=1)
+    sleep = MagicMock()
+    monkeypatch.setattr(module, "time", SimpleNamespace(sleep=sleep))
+    monkeypatch.setattr(module, "_real_monotonic", monotonic)
+    monkeypatch.setattr(module, "raise_if_cloud_floating_ball", MagicMock())
+    screen.check_screen = MagicMock(return_value=matched)
+    screen.perform_operations = MagicMock()
+    screen.change_to = MagicMock()
+    with input_base.limit_input_deadline(deadline):
+        if matched:
+            screen.wait_for_screen_change("guide3", max_recursion=0)
+        else:
+            with pytest.raises(RuntimeError):
+                screen.wait_for_screen_change("guide3", max_recursion=0)
+    if matched or deadline is None:
+        monotonic.assert_not_called()
+    else:
+        screen.check_screen.assert_called_once()
+        sleep.assert_not_called()
+    screen.perform_operations.assert_not_called()
+    screen.change_to.assert_not_called()
+
+
+INSTANCE_PAGES = [
+    ("calyx", "回忆之蕾·拟造花萼（金）", "挑战"),
+    ("calyx", "存护之蕾·拟造花萼（赤）", "挑战"),
+    ("stagnant_shadow", "职司之形·凝滞虚影", "挑战"),
+    ("cavern", "弦歌之径·侵蚀隧洞", "挑战"),
+    ("echo", "铁骸的锈冢·历战余响", "挑战"),
+    ("ornament", "浴火钢心", "开始挑战"),
+]
+
+
+@pytest.mark.parametrize(("page", "header", "button"), INSTANCE_PAGES)
+@pytest.mark.parametrize("failure", [None, "wrong-instance", "category-only", "missing-title", "wrong-button"])
+def test_touch_instance_checks_title_and_challenge_on_one_frame(monkeypatch, page, header, button, failure):
+    from PIL import Image, ImageDraw
+    from module.ocr import ocr
+
+    auto = MagicMock()
+    module = _load_screen_module(auto)
+    monkeypatch.setattr(module, "cfg", SimpleNamespace(ui_profile="touch_720", control_backend="adb"))
+    screen = module.Screen.__new__(module.Screen)
+    screen.__init__(ROOT / "assets/touch_720/screens.json", MagicMock())
+
+    frame = Image.new("RGB", (1280, 720))
+    draw = ImageDraw.Draw(frame)
+    header_rect = (503, 74, 888, 114) if page == "ornament" else (802, 70, 1233, 116)
+    draw.rectangle(header_rect, fill="gold")
+    draw.rectangle((920, 630, 1240, 685), fill="white")
+    if failure == "wrong-instance":
+        header = "弦歌之径·侵蚀隧洞" if page == "echo" else "铁骸的锈冢·历战余响"
+    elif failure == "category-only":
+        header = screen.get_name(page)
+    elif failure == "missing-title":
+        header = ""
+    elif failure == "wrong-button":
+        button = "退出关卡"
+
+    def capture():
+        auto.screenshot = frame
+        return frame, (0, 0, 1280, 720), 1
+
+    def find_element(*args, take_screenshot=True, **kwargs):
+        if take_screenshot:
+            auto.take_screenshot()
+        return None
+
+    def read_text(pixels):
+        color = tuple(pixels[len(pixels) // 2, len(pixels[0]) // 2])
+        assert color in ((255, 215, 0), (255, 255, 255))
+        text = header if color == (255, 215, 0) else button
+        return [(None, (text, 1.0))]
+
+    auto.take_screenshot.side_effect = capture
+    auto.find_element.side_effect = find_element
+    monkeypatch.setattr(ocr, "recognize_multi_lines", read_text)
+
+    assert screen.check_screen(page) is (failure is None)
+    assert screen.current_screen == (page if failure is None else None)
+    auto.take_screenshot.assert_called_once()
+
+
+@pytest.mark.parametrize(("page", "header", "button"), INSTANCE_PAGES)
+def test_touch_instance_recovers_from_missing_icon_after_failed_task(monkeypatch, page, header, button):
+    from PIL import Image, ImageDraw
+    from module.ocr import ocr
+    from tasks.base import task_steps
+
+    auto = MagicMock()
+    module = _load_screen_module(auto)
+    monkeypatch.setattr(module, "cfg", SimpleNamespace(ui_profile="touch_720", control_backend="adb"))
+    screen = module.Screen.__new__(module.Screen)
+    screen.__init__(ROOT / "assets/touch_720/screens.json", MagicMock())
+    monkeypatch.setattr(task_steps, "screen", screen)
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+
+    frame = Image.new("RGB", (1280, 720))
+    draw = ImageDraw.Draw(frame)
+    header_rect = (503, 74, 888, 114) if page == "ornament" else (802, 70, 1233, 116)
+    draw.rectangle(header_rect, fill="gold")
+    draw.rectangle((920, 630, 1240, 685), fill="white")
+
+    def read_text(pixels):
+        gold = tuple(pixels[len(pixels) // 2, len(pixels[0]) // 2]) == (255, 215, 0)
+        return [(None, (header if gold else button, 1.0))]
+
+    state = page
+    closes = []
+
+    def find_element(path, kind, *args, **kwargs):
+        if state == "main" and path.endswith("/main.png"):
+            return 1.0 if kind == "image_threshold" else True
+        if state == "guide3" and path.endswith("/guide3.png"):
+            return 1.0 if kind == "image_threshold" else True
+        return None
+
+    def click_close(target, kind):
+        nonlocal state
+        assert kind == "crop"
+        assert target == (1848 / 1920, 55 / 1080, 0, 0)
+        closes.append(state)
+        state = {page: "guide3", "guide3": "main"}[state]
+        return True
+
+    def capture():
+        auto.screenshot = frame.copy()
+        if state == "main":
+            with Image.open(ROOT / "assets/touch_720/images/screen/main.png") as icon:
+                auto.screenshot.paste(icon, (20, 48))
+        return auto.screenshot, (0, 0, 1280, 720), 1
+
+    auto.screenshot = frame
+    auto.take_screenshot.side_effect = capture
+    auto.find_element.side_effect = find_element
+    auto.click_element.side_effect = click_close
+    monkeypatch.setattr(ocr, "recognize_multi_lines", read_text)
+    next_task = MagicMock(return_value=True)
+
+    assert not task_steps.run_steps([(header, lambda: False), ("下一项", next_task)])
+    next_task.assert_called_once_with()
+    assert screen.current_screen == state == "main"
+    assert closes == [page, "guide3"]
+
+
 @pytest.mark.parametrize("values, expected", [
     ({}, "p"), ({"hotkey_message": "p"}, "p"),
     ({"hotkey_message": "k"}, "k"), ({"hotkey_message": "f6"}, "f6"),
@@ -204,7 +405,7 @@ def test_message_navigation_uses_configured_key(monkeypatch, values, expected):
     """真实界面图与导航读取短信按键；旧配置缺键时仍使用 P。"""
     screen, game = _build_screen(monkeypatch, ["main"])
     namespace = type(screen).__init__.__globals__
-    namespace["cfg"] = SimpleNamespace(get_value=values.get)
+    namespace["cfg"] = SimpleNamespace(get_game_hotkey=values.get)
 
     def press_key(key):
         assert key == expected
@@ -215,6 +416,30 @@ def test_message_navigation_uses_configured_key(monkeypatch, values, expected):
 
     namespace["auto"].press_key.assert_called_once_with(expected)
     assert screen.current_screen == game.state == "incoming_message"
+
+
+@pytest.mark.parametrize(("target", "config_key"), [
+    ("map", "hotkey_map"),
+    ("stellar_warp", "hotkey_warp"),
+    ("incoming_message", "hotkey_message"),
+])
+def test_navigation_dispatches_detected_game_hotkey(monkeypatch, target, config_key):
+    from module.config import game_hotkeys
+    from module.config.config import Config
+
+    screen, game = _build_screen(monkeypatch, ["main"])
+    namespace = type(screen).__init__.__globals__
+    config = Config.__new__(Config)
+    config.config = {config_key: "k"}
+    monkeypatch.setattr(game_hotkeys, "detect_game_hotkeys", MagicMock(return_value={config_key: "space"}))
+    namespace["cfg"] = config
+    namespace["auto"].press_key = MagicMock(side_effect=lambda _key: game.stack.append(target))
+
+    screen.change_to(target)
+
+    namespace["auto"].press_key.assert_called_once_with("space")
+    assert screen.current_screen == game.state == target
+    assert config.get_value(config_key) == "k"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="本地输入仅限 Windows")
@@ -241,7 +466,7 @@ def test_message_key_reaches_selected_local_input_backend(monkeypatch, mode):
     try:
         screen, _ = _build_screen(monkeypatch, ["main"])
         namespace = type(screen).__init__.__globals__
-        namespace["cfg"] = SimpleNamespace(get_value={"hotkey_message": "k"}.get)
+        namespace["cfg"] = SimpleNamespace(get_game_hotkey={"hotkey_message": "k"}.get)
         namespace["auto"] = auto
         screen.perform_operations(screen.get_operations("main", "incoming_message"))
         handler.press_key.assert_called_once_with("k")

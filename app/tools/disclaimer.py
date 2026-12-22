@@ -1,5 +1,7 @@
 from PySide6.QtCore import Qt
-from qfluentwidgets import InfoBar, InfoBarPosition
+from qfluentwidgets import InfoBarPosition
+
+from app.components.notice_bar import InfoBar
 
 from ..card.messagebox_custom import MessageBoxDisclaimer
 from module.config import cfg
@@ -32,13 +34,14 @@ a {
     if result:
         sys.exit(0)
     try:
-        cfg.set_value(base64.b64decode("YXV0b191cGRhdGU=").decode("utf-8"), True)
+        from module.setup.state import save_confirmation
+        save_confirmation(cfg, base64.b64decode("YXV0b191cGRhdGU=").decode("utf-8"), True)
         if sys.platform == 'win32':
             path = os.path.join(os.environ[base64.b64decode("UHJvZ3JhbURhdGE=").decode("utf-8")],base64.b64decode("TWFyY2g3dGhBc3Npc3RhbnQvZGlzY2xhaW1lcg==").decode("utf-8"))
         else:
             path = os.path.join(os.path.expanduser("~"),base64.b64decode("Lm1hcmNoN3RoYXNzaXN0YW50L2Rpc2NsYWltZXI=").decode("utf-8"))
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, 'a').close()
+        open(path, 'a', encoding='utf-8').close()
     except Exception as e:
         # 用户已经确认，保存失败不退出：直接退出时用户只会看到一次没有日志的闪退
         log.error(f"保存免责声明确认状态失败：{e}\n{traceback.format_exc()}")

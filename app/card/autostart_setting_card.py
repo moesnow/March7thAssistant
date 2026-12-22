@@ -18,7 +18,6 @@ from qfluentwidgets import (
     ComboBox,
     FluentIconBase,
     IndicatorPosition,
-    InfoBar,
     InfoBarPosition,
     MessageBoxBase,
     PrimaryPushButton,
@@ -27,11 +26,15 @@ from qfluentwidgets import (
     SubtitleLabel,
     SwitchButton,
 )
+from app.common.notice import NoticeEvent
+from app.components.notice_bar import show_notice
 
 from module.config import cfg
 from module.localization import tr
+from app.common.signal_bus import signalBus
 from utils import autostart
-from utils.tasks import AVAILABLE_TASKS
+from utils.tasks import AVAILABLE_TASKS, supported_tasks, UNSUPPORTED_TASK
+from app.tools.adb_service import display_connection
 
 
 class AutostartConfigDialog(MessageBoxBase):
@@ -40,10 +43,6 @@ class AutostartConfigDialog(MessageBoxBase):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.titleLabel = SubtitleLabel(tr("开机启动设置"), self.widget)
-
-        # 显示本地化任务名，保存时保留任务ID（AVAILABLE_TASKS 存的是中文原文）
-        self._task_ids = list(AVAILABLE_TASKS.keys())
-        self._task_labels = [tr(name) for name in AVAILABLE_TASKS.values()]
 
         # 启动后是否打开图形界面
         self.openGuiCheck = CheckBox(tr("登录后打开图形界面"), self.widget)
@@ -56,17 +55,13 @@ class AutostartConfigDialog(MessageBoxBase):
         # 打开图形界面后是否启动某一个任务（可不执行）
         self.guiTaskLabel = BodyLabel(tr("打开图形界面后自动执行的任务："), self.widget)
         self.guiTaskCombo = ComboBox(self.widget)
-        self.guiTaskCombo.addItem(tr("不执行"))
-        self.guiTaskCombo.addItems(self._task_labels)
-        gui_task = cfg.get_value("autostart_gui_task") or ""
-        self.guiTaskCombo.setCurrentIndex(self._task_ids.index(gui_task) + 1 if gui_task in self._task_ids else 0)
+        self.guiTaskCombo.addItem(tr("不执行"), userData="")
+        self._loadTasks(self.guiTaskCombo, cfg.get_value("autostart_gui_task") or "")
 
         # 不打开图形界面时必须选择一项任务
         self.headlessTaskLabel = BodyLabel(tr("不打开图形界面时执行的任务："), self.widget)
         self.headlessTaskCombo = ComboBox(self.widget)
-        self.headlessTaskCombo.addItems(self._task_labels)
-        headless_task = cfg.get_value("autostart_headless_task") or "main"
-        self.headlessTaskCombo.setCurrentIndex(self._task_ids.index(headless_task) if headless_task in self._task_ids else 0)
+        self._loadTasks(self.headlessTaskCombo, cfg.get_value("autostart_headless_task") or "main")
         self.headlessHintLabel = BodyLabel(
             tr("不打开图形界面时必须选择一项任务，将以命令行窗口执行，与手动运行命令行版一致"), self.widget)
 
@@ -91,6 +86,14 @@ class AutostartConfigDialog(MessageBoxBase):
         self.openGuiCheck.stateChanged.connect(self._updateModeVisibility)
         self._updateModeVisibility()
 
+    def _loadTasks(self, combo, current):
+        for task_id, name in supported_tasks(display_connection(cfg)).items():
+            combo.addItem(tr(name), userData=task_id)
+        if combo.findData(current) < 0:
+            name = tr(AVAILABLE_TASKS.get(current, current))
+            combo.addItem(f"{name}（{tr(UNSUPPORTED_TASK)}）", userData=current)
+        combo.setCurrentIndex(combo.findData(current))
+
     def _updateModeVisibility(self):
         """打开图形界面时配置最小化与自动任务，否则必须选择一项任务"""
         open_gui = self.openGuiCheck.isChecked()
@@ -111,18 +114,16 @@ class AutostartConfigDialog(MessageBoxBase):
         return True
 
     def accept(self):
-        gui_task = ""
-        if self.guiTaskCombo.currentIndex() > 0:
-            gui_task = self._task_ids[self.guiTaskCombo.currentIndex() - 1]
-        headless_task = "main"
-        if self.headlessTaskCombo.currentIndex() >= 0:
-            headless_task = self._task_ids[self.headlessTaskCombo.currentIndex()]
-        cfg.set_values({
-            "autostart_open_gui": self.openGuiCheck.isChecked(),
-            "autostart_minimize": self.minimizeCheck.isChecked(),
-            "autostart_gui_task": gui_task,
-            "autostart_headless_task": headless_task,
-        })
+        try:
+            cfg.set_values({
+                "autostart_open_gui": self.openGuiCheck.isChecked(),
+                "autostart_minimize": self.minimizeCheck.isChecked(),
+                "autostart_gui_task": self.guiTaskCombo.currentData() or "",
+                "autostart_headless_task": self.headlessTaskCombo.currentData() or "main",
+            })
+        except OSError as error:
+            show_notice(NoticeEvent.FAILED.level, str(error), title=tr("无法保存设置"), duration=5000, parent=self)
+            return
         super().accept()
 
 
@@ -151,6 +152,7 @@ class AutostartSettingCard(SettingCard):
         self.switchButton.checkedChanged.connect(self.__onCheckedChanged)
         self.configButton.clicked.connect(self.__onConfigClicked)
         self.upgradeButton.clicked.connect(self.__onUpgradeClicked)
+        signalBus.autostartChanged.connect(self._externalChange)
 
         self.refreshState()
 
@@ -164,6 +166,10 @@ class AutostartSettingCard(SettingCard):
             self.switchButton.blockSignals(False)
         finally:
             self._syncing = False
+
+    def _externalChange(self, source):
+        if source is not self:
+            self.refreshState()
 
     def refreshState(self):
         """按旧版/新版切换卡片形态，并同步开/关状态（保持页面滚动位置不动）"""
@@ -209,71 +215,31 @@ class AutostartSettingCard(SettingCard):
         if ok:
             self.setValue(isChecked)
             self.checkedChanged.emit(isChecked)
-            if isChecked:
-                InfoBar.success(
-                    title=tr('开机启动已开启'),
-                    content="",
-                    orient=Qt.Orientation.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=1000,
-                    parent=self.window()
-                )
-            else:
-                InfoBar.info(
-                    title=tr('开机启动已关闭'),
-                    content="",
-                    orient=Qt.Orientation.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=1000,
-                    parent=self.window()
-                )
+            signalBus.autostartChanged.emit(self)
+            title = tr('开机启动已开启') if isChecked else tr('开机启动已关闭')
+            show_notice(NoticeEvent.COMPLETED.level, "", title=title, position=InfoBarPosition.TOP, parent=self.window())
         else:
             self.setValue(not isChecked)
-            InfoBar.error(
-                title=tr('开机启动设置失败'),
-                content=tr('请以管理员权限运行后重试'),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self.window()
-            )
+            show_notice(NoticeEvent.FAILED.level, tr('请检查日志后重试') if isChecked else tr('请以管理员权限运行后重试'),
+                        title=tr('开机启动设置失败'), position=InfoBarPosition.TOP, duration=3000, parent=self.window())
 
     def __onConfigClicked(self):
         dialog = AutostartConfigDialog(self.window())
         if dialog.exec():
             self.refreshState()
-            InfoBar.success(
-                title=tr('开机启动设置已保存'),
-                content="",
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=1000,
-                parent=self.window()
-            )
+            if cfg._readonly or cfg.writes_suspended:
+                show_notice(NoticeEvent.FAILED.level, tr("配置写入已暂停，请恢复后再保存。"),
+                            title=tr("无法保存设置"), position=InfoBarPosition.TOP, duration=5000, parent=self.window())
+            else:
+                show_notice(NoticeEvent.COMPLETED.level, "", title=tr('开机启动设置已保存'),
+                            position=InfoBarPosition.TOP, parent=self.window())
 
     def __onUpgradeClicked(self):
         if autostart.remove_legacy_task():
             self.refreshState()
-            InfoBar.success(
-                title=tr('已升级到新版开机启动'),
-                content=tr('旧的计划任务已删除，请按需配置并重新开启开关'),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self.window()
-            )
+            signalBus.autostartChanged.emit(self)
+            show_notice(NoticeEvent.COMPLETED.level, tr('旧的计划任务已删除，请按需配置并重新开启开关'),
+                        title=tr('已升级到新版开机启动'), position=InfoBarPosition.TOP, duration=3000, parent=self.window())
         else:
-            InfoBar.error(
-                title=tr('升级到新版失败'),
-                content=tr('删除旧的计划任务失败，请重试'),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self.window()
-            )
+            show_notice(NoticeEvent.FAILED.level, tr('删除旧的计划任务失败，请重试'),
+                        title=tr('升级到新版失败'), position=InfoBarPosition.TOP, duration=3000, parent=self.window())

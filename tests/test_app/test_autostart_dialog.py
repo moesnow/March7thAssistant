@@ -33,6 +33,9 @@ def fake_cfg(monkeypatch):
     }
 
     class FakeCfg:
+        _readonly = False
+        writes_suspended = False
+
         def get_value(self, key, default=None):
             return values.get(key, default)
 
@@ -56,6 +59,22 @@ def _build_dialog(qapp, fake_cfg):
 
 
 class TestAutostartConfigDialog:
+    def test_failed_save_keeps_options_for_retry(self, qapp, qtbot, fake_cfg, monkeypatch):
+        from unittest.mock import Mock
+        from qfluentwidgets import InfoBar, InfoBarIcon
+        from app.card import autostart_setting_card as module
+
+        dlg, parent = _build_dialog(qapp, fake_cfg)
+        dlg.minimizeCheck.setChecked(True)
+        with monkeypatch.context() as blocked:
+            blocked.setattr(module.cfg, "set_values", Mock(side_effect=PermissionError("busy")))
+            dlg.yesButton.click()
+        assert not dlg.result() and not fake_cfg["autostart_minimize"]
+        assert dlg.findChild(InfoBar).icon == InfoBarIcon.ERROR
+        with qtbot.waitSignal(dlg.accepted):
+            dlg.yesButton.click()
+        assert fake_cfg["autostart_minimize"]
+
     def test_gui_mode_shows_gui_options(self, qapp, fake_cfg):
         dlg, parent = _build_dialog(qapp, fake_cfg)
         dlg.openGuiCheck.setChecked(True)
@@ -78,7 +97,7 @@ class TestAutostartConfigDialog:
         dlg.headlessTaskCombo.setCurrentIndex(1)  # 第二个内置任务
         dlg.accept()
         assert fake_cfg["autostart_open_gui"] is False
-        assert fake_cfg["autostart_headless_task"] == dlg._task_ids[1]
+        assert fake_cfg["autostart_headless_task"] == dlg.headlessTaskCombo.itemData(1)
 
     def test_accept_persists_gui_task(self, qapp, fake_cfg):
         dlg, parent = _build_dialog(qapp, fake_cfg)
@@ -88,7 +107,7 @@ class TestAutostartConfigDialog:
         dlg.accept()
         assert fake_cfg["autostart_open_gui"] is True
         assert fake_cfg["autostart_minimize"] is True
-        assert fake_cfg["autostart_gui_task"] == dlg._task_ids[1]
+        assert fake_cfg["autostart_gui_task"] == dlg.guiTaskCombo.itemData(2)
 
 
 class TestAutostartSettingCard:
@@ -111,6 +130,29 @@ class TestAutostartSettingCard:
         assert card.upgradeButton.isHidden()
         assert not card.switchButton.isHidden()
         assert not card.configButton.isHidden()
+
+    @pytest.mark.parametrize("readonly,suspended", [(False, False), (True, False), (False, True)])
+    def test_config_confirmation_checks_write_status(self, qapp, monkeypatch, fake_cfg, readonly, suspended):
+        from qfluentwidgets import InfoBar, InfoBarIcon
+        from app.card import autostart_setting_card as module
+
+        monkeypatch.setattr(module.cfg, "_readonly", readonly)
+        monkeypatch.setattr(module.cfg, "writes_suspended", suspended)
+        monkeypatch.setattr(module.AutostartConfigDialog, "exec", lambda _: True)
+        card = self._make_card(qapp, monkeypatch, legacy=False)
+        card.configButton.click()
+        assert card.findChild(InfoBar).icon == (InfoBarIcon.ERROR if readonly or suspended else InfoBarIcon.SUCCESS)
+
+    def test_enable_failure_reverts_switch(self, qapp, monkeypatch, fake_cfg):
+        import app.card.autostart_setting_card as card_module
+
+        from qfluentwidgets import InfoBar, InfoBarIcon
+        monkeypatch.setattr(card_module.autostart, "enable", lambda: False)
+        card = self._make_card(qapp, monkeypatch, legacy=False)
+        card.switchButton.setChecked(True)
+        assert card.switchButton.isChecked() is False
+        bar = card.findChild(InfoBar)
+        assert bar.icon == InfoBarIcon.ERROR and bar.content == card_module.tr("请检查日志后重试")
 
     def test_programmatic_set_value_does_not_toggle(self, qapp, monkeypatch, fake_cfg):
         """回归：程序化同步开关状态不得触发 checkedChanged（曾误弹「开机启动已开启」并重复写配置）"""

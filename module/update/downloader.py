@@ -5,23 +5,27 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import subprocess
 import threading
 import time
+from enum import Enum, auto
 from typing import Callable
 from urllib.parse import unquote, urlparse
 
 import requests
 
 from module.localization import tr
+from module.update.extractor import to_windows_long_path
 from module.update.download_proxy import (
     get_update_aria2_proxy_description,
     get_update_download_aria2_args,
     get_update_download_requests_proxies,
     get_update_requests_proxy_description,
 )
+from utils.paths import runtime_path, strip_windows_long_path
 
 
 # ── 类型定义 ─────────────────────────────────────────────────────────
@@ -34,6 +38,17 @@ REQUESTS_PROGRESS_REPORT_MAX_INTERVAL = 0.5
 SHA256_READ_CHUNK_SIZE = 16 * 1024 * 1024
 SHA256_SUBPROCESS_POLL_INTERVAL = 0.05
 DOWNLOAD_CANCEL_POLL_INTERVAL = 0.1
+
+
+class DownloadRecovery(Enum):
+    RETRY = auto()
+    FALLBACK = auto()
+
+    @property
+    def message(self) -> str:
+        if self is DownloadRecovery.RETRY:
+            return tr("下载中断，正在自动重试…")
+        return tr("正在改用备用方式下载更新包…")
 
 
 class ChecksumMismatchError(RuntimeError):
@@ -173,6 +188,7 @@ class Downloader:
         log_fn: Callable[[str, str], None] | None = None,
         progress_fn: ProgressCallback | None = None,
         cancel_check: Callable[[], None] | None = None,
+        recovery_fn: Callable[[DownloadRecovery], None] | None = None,
     ):
         self.url = url
         self.dest_path = dest_path
@@ -182,6 +198,7 @@ class Downloader:
         self.aria2_path = aria2_path
         self._log = log_fn or (lambda level, msg: None)
         self._progress = progress_fn
+        self._recovery = recovery_fn
         self._cancel_check = cancel_check or (lambda: None)
         self._active_process: subprocess.Popen | None = None
         self._active_request_session: requests.Session | None = None
@@ -212,8 +229,9 @@ class Downloader:
             raise DownloadError(build_download_error_message(error)) from error
         except Exception as e:
             self._cancel_check()
-            if self.aria2_path and os.path.exists(self.aria2_path):
+            if self.aria2_path and os.path.exists(to_windows_long_path(self.aria2_path)):
                 self._log("warning", f"内置下载失败，尝试使用 aria2: {e}")
+                self._report_recovery(DownloadRecovery.FALLBACK)
                 if aria2_proxy_desc:
                     self._log("info", f"aria2 下载使用代理: {aria2_proxy_desc}")
                 try:
@@ -310,8 +328,9 @@ class Downloader:
         attempt = 0
         while attempt < max_retries:
             self._cancel_check()
+            dest_fs = to_windows_long_path(self.dest_path)
             existing_size = (
-                os.path.getsize(self.dest_path) if os.path.exists(self.dest_path) else 0
+                os.path.getsize(dest_fs) if os.path.exists(dest_fs) else 0
             )
             self._log("debug", f"下载尝试 {attempt + 1}/{max_retries}，已下载={existing_size}")
 
@@ -363,7 +382,7 @@ class Downloader:
                             last_report_time = time.monotonic()
                             self._report_progress(downloaded, total)
 
-                            with open(self.dest_path, mode) as f:
+                            with open(to_windows_long_path(self.dest_path), mode) as f:
                                 for chunk in resp.iter_content(chunk_size=8192):
                                     self._cancel_check()
                                     if not chunk:
@@ -436,9 +455,10 @@ class Downloader:
             self._log("info", "检测到本地文件已完整，无需继续下载")
             return True
 
-        if os.path.exists(self.dest_path):
+        dest_fs = to_windows_long_path(self.dest_path)
+        if os.path.exists(dest_fs):
             try:
-                os.remove(self.dest_path)
+                os.remove(dest_fs)
                 self._log("warning", "检测到无效续传区间(416)，已清理分片并从头重试")
             except Exception as rm_err:
                 self._log("warning", f"清理分片失败: {rm_err}")
@@ -452,6 +472,7 @@ class Downloader:
             raise
         self._cancel_check()
         self._log("warning", f"下载中断，准备重试 ({attempt}/{max_retries}): {error}")
+        self._report_recovery(DownloadRecovery.RETRY)
         self._sleep_with_cancel(delay)
         return attempt
 
@@ -476,7 +497,7 @@ class Downloader:
         self._log("warning", build_checksum_mismatch_detail(self.sha256, actual))
 
         try:
-            os.remove(self.dest_path)
+            os.remove(to_windows_long_path(self.dest_path))
         except Exception as cleanup_error:
             self._log("warning", f"校验失败后清理文件失败: {cleanup_error}")
 
@@ -496,7 +517,7 @@ class Downloader:
         digest = hashlib.sha256()
         buffer = bytearray(SHA256_READ_CHUNK_SIZE)
         view = memoryview(buffer)
-        with open(file_path, "rb", buffering=0) as f:
+        with open(to_windows_long_path(file_path), "rb", buffering=0) as f:
             while True:
                 self._cancel_check()
                 read_size = f.readinto(buffer)
@@ -506,12 +527,13 @@ class Downloader:
         return digest.hexdigest()
 
     def _calculate_sha256_in_subprocess(self, file_path: str) -> str:
-        command = ["certutil", "-hashfile", file_path, "SHA256"]
+        command = ["certutil", "-hashfile", runtime_path(file_path), "SHA256"]
         process = subprocess.Popen(
             command,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="locale",
             creationflags=_creationflags(),
         )
         self._set_active_process(process)
@@ -556,16 +578,17 @@ class Downloader:
         self._cancel_check()
         self._log("info", "正在使用 aria2 下载更新包")
 
+        clean_dest = strip_windows_long_path(self.dest_path)
         command = [
-            self.aria2_path,
+            runtime_path(self.aria2_path),
             "--disable-ipv6=true",
-            f"--dir={os.path.dirname(self.dest_path)}",
-            f"--out={os.path.basename(self.dest_path)}",
+            f"--dir={os.path.dirname(clean_dest)}",
+            f"--out={os.path.basename(clean_dest)}",
         ]
 
         if "github.com" in self.url:
             command.insert(2, "--max-connection-per-server=16")
-            if os.path.exists(self.dest_path):
+            if os.path.exists(to_windows_long_path(self.dest_path)):
                 command.insert(2, "--continue=true")
 
         command.extend(proxy_args)
@@ -601,6 +624,15 @@ class Downloader:
             self._clear_active_process(process)
 
     # ── 进度上报 ─────────────────────────────────────────────────────
+
+    def _report_recovery(self, recovery: DownloadRecovery) -> None:
+        if self._recovery is None:
+            return
+        try:
+            self._recovery(recovery)
+        except Exception:
+            # 窗口可能已经关闭，提示失败不能中断重试或切换下载器。
+            logging.getLogger(__name__).debug("下载恢复提示回调失败", exc_info=True)
 
     def _report_progress(self, current: int | None, total: int | None) -> None:
         if self._progress:

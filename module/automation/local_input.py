@@ -1,14 +1,14 @@
 import pyautogui
+import sys
 import time
-import win32api
-import win32con
-import win32gui
+from math import ceil
 
-from module.automation.input_base import InputBase
+from module.automation.input_base import InputBase, begin_input_dispatch, input_deadline_reached
 from utils.pause import pause_ctl
 
 
 class LocalInput(InputBase):
+    reports_dispatch = True
     # 禁用pyautogui的失败安全特性，防止意外中断
     pyautogui.FAILSAFE = False
 
@@ -17,6 +17,9 @@ class LocalInput(InputBase):
 
     def mouse_click(self, x, y):
         '''在屏幕上的（x，y）位置执行鼠标点击操作'''
+        pause_ctl.check_stop()
+        if not begin_input_dispatch(time.monotonic()):
+            return False
         try:
             pyautogui.click(x, y)
             self.logger.debug(f"鼠标点击 ({x}, {y})")
@@ -25,11 +28,15 @@ class LocalInput(InputBase):
 
     def mouse_down(self, x, y):
         '''在屏幕上的（x，y）位置按下鼠标按钮'''
+        pause_ctl.check_stop()
+        if not begin_input_dispatch(time.monotonic()):
+            return False
         try:
             pyautogui.mouseDown(x, y)
             self.logger.debug(f"鼠标按下 ({x}, {y})")
         except Exception as e:
             self.logger.error(f"鼠标按下出错：{e}")
+            return False
 
     def mouse_up(self):
         '''释放鼠标按钮'''
@@ -38,6 +45,7 @@ class LocalInput(InputBase):
             self.logger.debug("鼠标释放")
         except Exception as e:
             self.logger.error(f"鼠标释放出错：{e}")
+            return False
 
     def mouse_move(self, x, y):
         '''将鼠标光标移动到屏幕上的（x，y）位置'''
@@ -48,36 +56,44 @@ class LocalInput(InputBase):
             self.logger.error(f"鼠标移动出错：{e}")
 
     def mouse_drag(self, start_x, start_y, end_x, end_y, duration=0.5, end_pause=0.0, repeats=1):
-        '''拖动界面元素，或在光标隐藏时移动镜头。'''
+        '''按住鼠标左键从起点拖动到终点'''
+        duration = max(0.0, float(duration or 0.0))
+        steps = max(1, ceil(duration * 60))
         try:
-            duration = max(0.0, float(duration or 0.0))
-            # 探索时游戏隐藏并锁住光标，需要相对移动来转动镜头。
-            # 菜单显示光标时继续使用原有左键拖动。
-            if win32gui.GetCursorInfo()[0] == 0:
-                steps = max(1, round(duration * 60))
-                for index in range(repeats):
-                    sent_x = sent_y = 0
-                    for step in range(1, steps + 1):
-                        pause_ctl.checkpoint()
-                        next_x = round((end_x - start_x) * step / steps)
-                        next_y = round((end_y - start_y) * step / steps)
-                        win32api.mouse_event(win32con.MOUSEEVENTF_MOVE,
-                                             next_x - sent_x, next_y - sent_y, 0, 0)
-                        sent_x, sent_y = next_x, next_y
-                        time.sleep(duration / steps)
-                    if end_pause and index == repeats - 1:
-                        time.sleep(end_pause)
-                self.logger.debug(f"镜头相对移动 ({end_x - start_x}, {end_y - start_y})")
-                return True
             for index in range(repeats):
+                pause_ctl.check_stop()
+                if input_deadline_reached(time.monotonic()):
+                    return False
                 pyautogui.moveTo(start_x, start_y)
+                pause_ctl.check_stop()
+                if not begin_input_dispatch(time.monotonic()):
+                    return False
                 try:
                     pyautogui.mouseDown()
-                    pyautogui.moveTo(end_x, end_y, duration=duration)
+                    started = time.monotonic()
+                    for step in range(1, steps + 1):
+                        pause_ctl.check_stop()
+                        progress = step / steps
+                        remaining = started + duration * progress - time.monotonic()
+                        if remaining > 0:
+                            time.sleep(remaining)
+                        pause_ctl.check_stop()
+                        x = round(start_x + (end_x - start_x) * progress)
+                        y = round(start_y + (end_y - start_y) * progress)
+                        pyautogui.moveTo(x, y, _pause=False)
                     if end_pause and index == repeats - 1:
-                        time.sleep(end_pause)
+                        release_at = time.monotonic() + end_pause
+                        while (remaining := release_at - time.monotonic()) > 0:
+                            pause_ctl.check_stop()
+                            time.sleep(min(1 / 60, remaining))
                 finally:
-                    pyautogui.mouseUp()
+                    try:
+                        pyautogui.mouseUp()
+                    except Exception as error:
+                        self.logger.error(f"鼠标拖动结束时释放失败：{error}")
+                        pause_ctl.check_stop()
+                        raise
+                pause_ctl.check_stop()
             self.logger.debug(f"鼠标拖动 ({start_x}, {start_y}) -> ({end_x}, {end_y})")
             return True
         except Exception as e:
@@ -92,13 +108,18 @@ class LocalInput(InputBase):
 
     def press_key(self, key, wait_time=0.2):
         '''模拟键盘按键，可以指定按下的时间'''
+        pause_ctl.check_stop()
+        if not begin_input_dispatch(time.monotonic()):
+            return False
         try:
             pyautogui.keyDown(key)
             time.sleep(wait_time)  # 等待指定的时间
             pyautogui.keyUp(key)
             self.logger.debug(f"键盘按下 {key}")
+            return True
         except Exception as e:
             self.logger.error(f"键盘按下 {key} 出错：{e}")
+            return False
 
     def press_key_down(self, key):
         '''模拟键盘按下指定按键'''
@@ -140,7 +161,21 @@ class LocalInput(InputBase):
     def secretly_write(self, text, interval=0.1):
         '''模拟键盘输入字符串，可以指定字符输入间隔'''
         try:
-            pyautogui.write(text, interval=interval)
+            if sys.platform == "win32":
+                from win32api import GetKeyState
+            for character in text:
+                pause_ctl.check_stop()
+                # PyAutoGUI 按字符决定是否按 Shift；Caps Lock 开启时需反向补偿，不能切换用户的锁定键。
+                if (sys.platform == "win32" and character.isascii() and character.isalpha()
+                        and GetKeyState(0x14) & 1):
+                    character = character.swapcase()
+                if not begin_input_dispatch(time.monotonic()):
+                    return False
+                pyautogui.write(character, interval=interval, _pause=False)
+            pause_ctl.check_stop()
             self.logger.debug("键盘输入 ***")
-        except Exception as e:
-            self.logger.error(f"键盘输入 *** 出错：{e}")
+            return True
+        except Exception:
+            pause_ctl.check_stop()
+            self.logger.error("键盘输入 *** 出错")
+            return False

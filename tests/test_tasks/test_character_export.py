@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
@@ -503,6 +504,13 @@ def test_trailblazer_detection(name, switchable, expected):
     assert parser.is_trailblazer(name, switchable) is expected
 
 
+@pytest.mark.parametrize("gender", ["少年", "少女"])
+def test_trailblazer_intro_accepts_both_protagonists_and_wrapped_lines(gender):
+    lines = [L("角色简介", 1538, 394), L(f"登上星穹列车的{gender}。", 1605, 430),
+             L("为了消除星核带来的", 1600, 463), L("危机，选择与星穹列车同行。", 1620, 495)]
+    assert parser.is_trailblazer_intro(lines) is True
+
+
 class Done:
     """已完成的 OCR 任务。"""
 
@@ -543,6 +551,9 @@ class FakeReader:
 
     def begin_summary(self):
         return Done(summary_lines(self.selected))
+
+    def finish_summary(self, pending):
+        return {**parser.parse_summary(pending.result()), "is_trailblazer": False}
 
     def open_tab(self, tab):
         self.tab = tab
@@ -759,25 +770,39 @@ def test_stopped_run_keeps_previous_output(export, tmp_path, monkeypatch):
     assert json.loads((tmp_path / "characters.partial.json").read_text(encoding="utf-8"))["complete"] is False
 
 
-class SectionReader:
+class SectionReader(reader_module.CharacterReader):
     """读取层的替身：每段读取都成功，finish 的行为由测试指定。"""
 
     def __init__(self):
         self.tab = "detail"
         self.calls = []
         self.first_summary = full_summary_lines()
+        self.avatar = None
         self.switchable = False
+        self.frame = None
+        self.intro_lines = []
 
     def grab(self):
         pass
 
     def begin_summary(self):
-        return Done(full_summary_lines())
+        return Done(full_summary_lines()), self.avatar
+
+    def _match_avatar(self, frame):
+        return frame
+
+    def has_path_switch(self, frame):
+        return self.switchable
+
+    def _submit(self, frame, box):
+        assert self.tab == "info" and box == reader_module.INTRO_BOX
+        self.calls.append(("intro",))
+        return Done(self.intro_lines)
 
     def begin_detail(self):
         self.calls.append(("detail",))
         self.tab = "detail"
-        return {"summary": Done(self.first_summary), "element": "火", "switchable": self.switchable, "stats": "stats"}
+        return {"summary": (Done(self.first_summary), self.avatar), "element": "火", "stats": "stats"}
 
     def read_eidolon(self):
         self.calls.append(("eidolon",))
@@ -873,8 +898,8 @@ def test_problems_that_survive_the_reread_become_warnings(tmp_path):
     assert character["warnings"] == ["攻击力 总值不符"]
 
 
-def full_summary_lines(name="火花", without=()):
-    lines = summary_lines(name)
+def full_summary_lines(name="火花", without=(), *, path="欢愉"):
+    lines = summary_lines(name, path)
     for index, (label, value) in enumerate(TOTALS.items()):
         if label not in without:
             y = 369 + index * 36
@@ -901,7 +926,7 @@ def test_missing_total_is_reread_without_reopening_the_popup(tmp_path):
 
 def test_missing_crit_total_needs_no_warning(tmp_path):
     reader = SectionReader()
-    reader.begin_summary = lambda: Done(full_summary_lines(without=("暴击率",)))
+    reader.begin_summary = lambda: (Done(full_summary_lines(without=("暴击率",))), None)
     job = CharacterExport(reader, output=str(tmp_path / "out.json"), partial=str(tmp_path / "part.json"))
     reader.first_summary = full_summary_lines(without=("暴击率",))
     job.read_character()
@@ -910,7 +935,7 @@ def test_missing_crit_total_needs_no_warning(tmp_path):
 
 def test_total_that_cannot_be_read_is_reported(tmp_path):
     reader = SectionReader()
-    reader.begin_summary = lambda: Done(full_summary_lines(without=("防御力",)))
+    reader.begin_summary = lambda: (Done(full_summary_lines(without=("防御力",))), None)
     job = CharacterExport(reader, output=str(tmp_path / "out.json"), partial=str(tmp_path / "part.json"))
     reader.first_summary = full_summary_lines(without=("防御力",))
     job.read_character()
@@ -977,6 +1002,148 @@ def test_trailblazer_keeps_ocr_name(tmp_path):
     assert character["path_switchable"] is True
 
 
+@pytest.mark.parametrize("avatar", ["CaelumPreservation", "StellePreservation"])
+def test_trailblazer_without_nickname_is_exported_and_deduplicated(tmp_path, avatar):
+    reader = SectionReader()
+    reader.avatar = Path(f"{avatar}.png")
+    reader.switchable = True
+    reader.first_summary = full_summary_lines("", path="存护")
+    reader.begin_summary = lambda: (Done(reader.first_summary), reader.avatar)
+    job = CharacterExport(reader, partial=str(tmp_path / "part.json"))
+
+    job.read_character()
+    character, = job.characters
+    assert character["name"] == "开拓者"
+    assert character["is_trailblazer"] and character["path_switchable"]
+    assert character["path"] == "存护"
+    assert character["warnings"] == ["未能识别开拓者昵称，使用默认名称「开拓者」"]
+
+    reader.first_summary = full_summary_lines("테스트", path="存护")
+    assert job._known(job._current_summary())
+    job.read_character()
+    assert job.characters == [character]
+
+    reader.avatar = Path("March7th.png")
+    reader.first_summary = full_summary_lines("三月七", path="存护")
+    job.read_character()
+    assert [item["name"] for item in job.characters] == ["开拓者", "三月七"]
+    assert job.characters[-1]["is_trailblazer"] is False
+
+
+def test_nickname_reread_replaces_fallback(tmp_path):
+    reader = SectionReader()
+    reader.avatar = Path("StelleElation.png")
+    reader.first_summary = full_summary_lines("")
+    reader.begin_summary = lambda: (Done(full_summary_lines("ひかり")), reader.avatar)
+    job = CharacterExport(reader, partial=str(tmp_path / "part.json"))
+    job.read_character()
+    character, = job.characters
+    assert character["name"] == "ひかり"
+    assert character["is_trailblazer"]
+    assert character["warnings"] == []
+
+
+@pytest.mark.parametrize("avatar", [None, Path("March7th.png")])
+def test_switch_button_alone_does_not_allow_missing_name(avatar):
+    reader = SectionReader()
+    reader.switchable = True
+    reader.avatar = avatar
+    reader.first_summary = full_summary_lines("", path="存护")
+    reader.begin_summary = lambda: (Done(reader.first_summary), reader.avatar)
+    reader.intro_lines = [L("角色简介", 1538, 394), L("精灵古怪的少女，来自星穹列车。", 1670, 430)]
+    with pytest.raises(parser.ParseError, match="未能识别角色名"):
+        CharacterExport(reader)._current_summary()
+
+
+def test_named_switchable_trailblazer_is_exported_when_the_intro_page_fails(tmp_path, monkeypatch):
+    reader = SectionReader()
+    reader.switchable = True
+    intro = Mock(side_effect=reader_module.PageError("信息页未稳定"))
+    monkeypatch.setattr(reader, "read_trailblazer_intro", intro)
+
+    character = read_one(reader, tmp_path, name="星穹旅客")
+
+    assert character["name"] == "星穹旅客"
+    assert character["is_trailblazer"] and character["path_switchable"]
+    intro.assert_called_once()
+
+
+def test_intro_disambiguates_a_misread_switchable_character_name(tmp_path):
+    reader = SectionReader()
+    reader.switchable = True
+    reader.intro_lines = [L("角色简介", 1538, 394), L("精灵古怪的少女，来自星穹列车。", 1670, 430)]
+
+    character = read_one(reader, tmp_path, name="三月柒")
+
+    assert character["name"] == "三月柒"
+    assert not character["is_trailblazer"] and character["path_switchable"]
+
+
+def test_confirmed_trailblazer_is_exported_when_nickname_reread_cannot_open_details(tmp_path, monkeypatch):
+    reader = SectionReader()
+    reader.avatar = Path("StelleElation.png")
+    reader.switchable = True
+    open_details = Mock(side_effect=reader_module.PageError("详情页未稳定"))
+    monkeypatch.setattr(reader, "open_tab", open_details)
+
+    character = read_one(reader, tmp_path, name="")
+
+    assert character["name"] == "开拓者"
+    assert character["is_trailblazer"] and character["path_switchable"]
+    open_details.assert_called_once_with("detail")
+
+
+def test_intro_identifies_trailblazer_without_an_avatar_asset(tmp_path):
+    reader = SectionReader()
+    reader.switchable = True
+    reader.first_summary = full_summary_lines("", path="同谐")
+    reader.begin_summary = lambda: (Done(reader.first_summary), reader.avatar)
+    reader.intro_lines = [L("角色简介", 1538, 394), L("登上星穹列车的少年。", 1605, 430),
+                          L("为了消除星核带来的危机，选择与星穹列车同行。", 1670, 463)]
+    job = CharacterExport(reader, partial=str(tmp_path / "part.json"))
+    job.read_character()
+    character, = job.characters
+    assert character["name"] == "开拓者"
+    assert character["path"] == "同谐"
+    assert character["is_trailblazer"]
+    assert reader.calls.count(("intro",)) == 1
+    assert reader.tab == "detail"
+
+    reader.first_summary = full_summary_lines("三月七", path="同谐")
+    assert job._known(job._current_summary())
+    job.read_character()
+    assert job.characters == [character]
+
+
+@pytest.mark.parametrize("prefix", ["Stelle", "Caelum"])
+def test_avatar_matching_uses_selected_slot_and_discovers_new_forms(tmp_path, monkeypatch, prefix):
+    assets = reader_module.AVATAR_ASSETS
+    new_form = tmp_path / f"{prefix}NewPath.png"
+    new_form.write_bytes((assets / f"{prefix}Preservation.png").read_bytes())
+    march = tmp_path / "March7th.png"
+    march.write_bytes((assets / march.name).read_bytes())
+    monkeypatch.setattr(reader_module, "AVATAR_ASSETS", tmp_path)
+
+    def frame(selected):
+        canvas = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        for x, asset in ((600, new_form), (708, march)):
+            avatar = cv2.imread(str(asset))
+            avatar = cv2.resize(avatar, None, fx=0.6, fy=0.6, interpolation=cv2.INTER_AREA)
+            h, w = avatar.shape[:2]
+            left, top = x - w // 2, 65 - h // 2
+            canvas[top:top + h, left:left + w] = avatar
+            cv2.circle(canvas, (x, 65), 35, (200, 180, 120), 2)
+        cv2.circle(canvas, (selected, 65), 44, (245, 245, 245), 2)
+        return Image.fromarray(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB))
+
+    reader = reader_module.CharacterReader()
+    try:
+        assert reader._match_avatar(frame(600)) == new_form
+        assert reader._match_avatar(frame(708)) == march
+    finally:
+        reader.close()
+
+
 def test_avatar_slots_are_found_at_any_offset():
     canvas = np.zeros((1080, 1920, 3), dtype=np.uint8)
     for x in range(549, 1500, 108):
@@ -1008,6 +1175,20 @@ def test_every_template_exists():
     assert len(reader_module.ELEMENT_TEMPLATES) == 7
     for path in paths:
         assert Path(path).is_file(), path
+
+
+def test_character_screen_matches_without_character_guide():
+    from module.screen.screen import Screen
+    from utils.image_utils import ImageUtils
+
+    # 实机裁剪，来自 #1375 中未显示「角色攻略」的角色详情页。
+    frame = ImageUtils.read_image(Path(__file__).parent / "fixtures/character_header_without_guide.png")
+    screens = json.loads(Path("assets/config/screens.json").read_text(encoding="utf-8"))
+    character = next(screen for screen in screens if screen["id"] == "character")
+    template = ImageUtils.read_image(character["image_path"])
+    score, _ = ImageUtils.scale_and_match_template(frame, template)
+
+    assert score >= Screen.SCREEN_MATCH_THRESHOLD
 
 
 @pytest.fixture
@@ -1185,6 +1366,67 @@ def test_eidolon_empty_first_frames_are_not_six(eidolon_frames, eidolon_reader):
     assert clock.captures > 4
 
 
+@pytest.fixture
+def affinitive_eidolon_frame(eidolon_frames):
+    frame = eidolon_frames[0].copy()
+    # 用饮月的实机按钮验证取自景元的模板。
+    with Image.open(Path(__file__).parent / "fixtures/affinitive_eidolon_button.png") as button:
+        frame.paste(button, (1560, 955))
+    return frame
+
+
+@pytest.mark.parametrize("respond_on", [1, 2])
+def test_affinitive_eidolon_switch_waits_for_original_nodes(
+        respond_on, affinitive_eidolon_frame, eidolon_frames, eidolon_reader, monkeypatch):
+    empty, _, _, two, _ = eidolon_frames
+    reader, feed, clock = eidolon_reader
+    frames = [empty] * 26 + [affinitive_eidolon_frame] * 80
+    feed(frames)
+    clicks = []
+
+    def click(x, y):
+        assert reader.frame is affinitive_eidolon_frame
+        assert 1585 <= x <= 1757 and 975 <= y <= 1002
+        clicks.append(clock.now)
+        if len(clicks) == respond_on:
+            # 已点中，按钮稍后才消失，六个原星魂节点又过了一段时间才出现。
+            frames[clock.captures:] = [affinitive_eidolon_frame] * 8 + [empty] * 6 + [two]
+
+    monkeypatch.setattr(reader, "_click", click)
+    assert CharacterExport(reader)._read_eidolon() == 2
+    assert len(clicks) == respond_on
+    if respond_on == 2:
+        assert clicks[1] - clicks[0] >= reader_module.EIDOLON_TIMEOUT
+
+
+def test_affinitive_eidolon_unresponsive_switch_is_bounded(affinitive_eidolon_frame, eidolon_reader, monkeypatch):
+    reader, feed, _ = eidolon_reader
+    feed([affinitive_eidolon_frame])
+    click = Mock()
+    monkeypatch.setattr(reader, "_click", click)
+    with pytest.raises(parser.ParseError, match="星魂"):
+        CharacterExport(reader)._read_eidolon()
+    assert click.call_count == 2
+
+
+def test_affinitive_eidolon_switch_is_not_sent_after_deadline(affinitive_eidolon_frame, eidolon_reader, monkeypatch):
+    reader, feed, clock = eidolon_reader
+    feed([affinitive_eidolon_frame])
+    score = reader._score
+
+    def slow_score(frame, template, box):
+        if template == reader_module.EIDOLON_SWITCH:
+            clock.now += reader_module.EIDOLON_TIMEOUT
+        return score(frame, template, box)
+
+    click = Mock()
+    monkeypatch.setattr(reader, "_score", slow_score)
+    monkeypatch.setattr(reader, "_click", click)
+    with pytest.raises(parser.ParseError, match="星魂"):
+        CharacterExport(reader)._read_eidolon()
+    click.assert_not_called()
+
+
 @pytest.mark.parametrize("count", range(7))
 def test_eidolon_all_counts_need_visible_nodes(count, eidolon_frames, eidolon_reader):
     _, zero, six, _, _ = eidolon_frames
@@ -1270,6 +1512,7 @@ def test_eidolon_readiness_is_checked_again_for_next_character(eidolon_frames, e
 def test_eidolon_avatar_change_requires_panel_response(monkeypatch):
     reader = reader_module.CharacterReader.__new__(reader_module.CharacterReader)
     reader.tab = "eidolons"
+    reader.templates = {}
     reader.frame = Image.new("RGB", (1920, 1080))
     monkeypatch.setattr(reader, "grab", lambda: reader.frame)
     monkeypatch.setattr(reader, "_click", lambda *args: None)
@@ -1277,6 +1520,29 @@ def test_eidolon_avatar_change_requires_panel_response(monkeypatch):
     monkeypatch.setattr(reader, "_settle", lambda box, *args, **kwargs: reader.frame if box == reader_module.BREADCRUMB else None)
     with pytest.raises(PageError, match="星魂"):
         reader.select_avatar(600, required=True)
+
+
+@pytest.mark.parametrize("already_visible", [False, True])
+def test_eidolon_avatar_can_land_on_animated_affinitive_page(
+        already_visible, affinitive_eidolon_frame, eidolon_frames, eidolon_reader, monkeypatch):
+    reader, feed, _ = eidolon_reader
+    before = affinitive_eidolon_frame if already_visible else eidolon_frames[1]
+    animation = []
+    for color in (80, 180):
+        frame = affinitive_eidolon_frame.copy()
+        frame.paste("white", (100, 60, 430, 100))  # 名字已切换
+        for x, y in reader_module.EIDOLON_SLOTS:
+            frame.paste((color,) * 3, (x - 24, y - 24, x + 24, y + 24))
+        animation.append(frame)
+    feed([before] + animation * 24)
+    click = Mock()
+    monkeypatch.setattr(reader, "_click", click)
+    if already_visible:
+        with pytest.raises(PageError, match="星魂"):
+            reader.select_avatar(600, required=True)
+    else:
+        assert reader.select_avatar(600, required=True)
+    click.assert_called_once_with(600, reader_module.AVATAR_Y)
 
 
 def test_eidolon_avatar_waits_past_previous_characters_nodes(eidolon_frames, eidolon_reader, monkeypatch):

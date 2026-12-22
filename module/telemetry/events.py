@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable
 
+from module.game_clients import GAME_CLIENTS
+
 _URL_AUTH_RE = re.compile(r"://[^@]+:[^@]+@")
 _WINDOWS_PATH_RE = re.compile(r"[A-Za-z]:\\(?:[^\\\s]+\\)*[^\\\s]*")
 _UNIX_PATH_RE = re.compile(r"/(?:Users|home|root|var|tmp|opt|etc)(?:/[^/\s]+)+")
@@ -16,9 +18,13 @@ _NUMBER_TOKEN_RE = re.compile(r"\b\d{3,}\b")
 _WHITESPACE_RE = re.compile(r"\s+")
 _MAX_STRING_LEN = 80
 _MAX_ERROR_TEXT_LEN = 200
-GAME_RUNTIME_LOCAL = "local_game"
-GAME_RUNTIME_CLOUD = "cloud_game"
-_VALID_GAME_RUNTIMES = {GAME_RUNTIME_LOCAL, GAME_RUNTIME_CLOUD}
+GAME_RUNTIME_BY_BACKEND = {
+    "local": "local_game",
+    "cloud": "cloud_game",
+    "adb": "adb_game",
+}
+_VALID_GAME_RUNTIMES = set(GAME_RUNTIME_BY_BACKEND.values())
+_VALID_GAME_CLIENTS = {client.id for client in GAME_CLIENTS}
 STARTUP_FEATURE_CODES = (
     "cloud_game",
     "power",
@@ -46,6 +52,7 @@ STARTUP_NOTIFICATION_CHANNEL_CODES = (
     "matrix",
     "serverchanturbo",
     "serverchan3",
+    "serverchanmax",
     "bark",
     "smtp",
     "onebot",
@@ -137,6 +144,10 @@ def _sanitize_game_runtime(value: Any) -> str | None:
     return None
 
 
+def _sanitize_game_client(value: Any) -> str | None:
+    return value if isinstance(value, str) and value in _VALID_GAME_CLIENTS else None
+
+
 def _sanitize_code_list(value: Any, *, allowed_values: set[str], max_items: int = 32) -> list[str] | None:
     if not isinstance(value, (list, tuple, set)):
         return None
@@ -221,6 +232,7 @@ EVENT_PROPERTY_SCHEMAS: dict[str, dict[str, Callable[[Any], Any]]] = {
         "screen_resolution": _sanitize_small_text,
         "is_frozen": _sanitize_bool,
         "game_runtime": _sanitize_game_runtime,
+        "game_client": _sanitize_game_client,
         "enabled_features": _sanitize_startup_features,
         "enabled_activity_features": _sanitize_startup_activity_features,
         "notification_master_enabled": _sanitize_bool,

@@ -1,11 +1,17 @@
 - **新手入门**
   - [使用教程](/assets/docs/Tutorial.md)
+  - [安卓版教程](/assets/docs/Android.md)
+  - [Shizuku 激活教程](/assets/docs/Shizuku.md)
   - [常见问题](/assets/docs/FAQ.md)
   - [更新日志](/assets/docs/Changelog.md)
 - **进阶使用**
+  - [功能与设置详解](/assets/docs/Reference.md)
   - [流程编排](/assets/docs/Workflow.md)
+  - [模拟宇宙·不可知域](/assets/docs/Unknowable.md)
   - [AI 助手](/assets/docs/Agent.md)
   - [后台运行](/assets/docs/Background.md)
+  - [桌面分身](/assets/docs/DesktopTwin.md)
+  - [PlayCover（macOS）](/assets/docs/PlayCover.md)
   - [Docker 部署](/assets/docs/Docker.md)
   - [Termux 安卓部署](/assets/docs/Termux.md)
 - **参与项目**

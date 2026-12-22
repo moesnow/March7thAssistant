@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="32" height="32" viewBox="0 0 144 144">
+  <defs>
+    <linearGradient id="velvet" x1="0" y1="0" x2=".72" y2="1">
+      <stop stop-color="#54263b"/><stop offset=".45" stop-color="#843348"/>
+      <stop offset=".78" stop-color="#b84357"/><stop offset="1" stop-color="#742b43"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="1" y2=".8">
+      <stop stop-color="#847f96"/><stop offset=".42" stop-color="#dad6e3"/>
+      <stop offset=".65" stop-color="#aaa6ba"/><stop offset="1" stop-color="#706a80"/>
+    </linearGradient>
+    <g id="petal">
+      <path d="M72 77 C62 66 50 56 48 43 C45 29 51 22 59 18
+               C66 14 70 9 72 2 C74 9 78 14 85 18 C93 22 99 29 96 43
+               C94 56 82 66 72 77Z" fill="url(#velvet)" stroke="#532635" stroke-width="2.6"/>
+      <path d="M52 45 Q47 30 60 22 Q69 17 72 10 Q75 17 84 22 Q92 27 93 34"
+            fill="none" stroke="#bd5366" stroke-width="1.7" stroke-linecap="round"/>
+    </g>
+    <path id="silver-leaf" fill="url(#silver)" stroke="#645d75" stroke-width="1.2"
+          fill-rule="evenodd" stroke-linejoin="round"
+          d="M72 73 C65 68 59 62 59 54 C59 47 64 43 68 39 L72 22 L76 39
+             C80 43 85 47 85 54 C85 62 79 68 72 73Z
+             M72 67 Q65 61 64 55 Q63 50 69 45 L70.5 53 Q65 59 72 67Z
+             M72 67 Q79 61 80 55 Q81 50 75 45 L73.5 53 Q79 59 72 67Z"/>
+  </defs>
+  <use xlink:href="#petal"/>
+  <use xlink:href="#petal" transform="rotate(90 72 72)"/>
+  <use xlink:href="#petal" transform="rotate(180 72 72)"/>
+  <use xlink:href="#petal" transform="rotate(270 72 72)"/>
+  <use xlink:href="#silver-leaf"/>
+  <use xlink:href="#silver-leaf" transform="rotate(90 72 72)"/>
+  <use xlink:href="#silver-leaf" transform="rotate(180 72 72)"/>
+  <use xlink:href="#silver-leaf" transform="rotate(270 72 72)"/>
+  <circle cx="72" cy="72" r="4" fill="url(#silver)" stroke="#756d84" stroke-width="1.5"/>
+</svg>

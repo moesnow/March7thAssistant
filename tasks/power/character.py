@@ -1,17 +1,76 @@
-from module.automation import auto
-from module.logger import log
-from module.config import cfg
 import time
+
+import numpy as np
+
+from module.automation import auto
 from module.automation.screenshot import Screenshot
-from tasks.base.list_drag import drag_list
+from module.config import cfg
+from module.localization import get_character_names
+from module.logger import log
+from tasks.base.list_drag import changed_ratio, drag_list
+from tasks.power.policy import SupportNameSearch
+
+
+SUPPORT_BUTTON_CROPS = {
+    "standard": (966 / 1920, 954 / 1080, 176 / 1920, 60 / 1080),
+    "ornament": (610 / 1920, 864 / 1080, 184 / 1920, 64 / 1080),
+}
+CHALLENGE = (1392 / 1920, 946 / 1080, 487 / 1920, 83 / 1080)
+SUPPORT_RETRY_CROPS = {
+    "standard": (966 / 1920, 946 / 1080, 913 / 1920, 83 / 1080),
+    "ornament": (610 / 1920, 864 / 1080, 1269 / 1920, 165 / 1080),
+}
+SUPPORT_LIST_TITLES = ["支援列表", "支援角色"]
+SUPPORT_LIST_TITLE_CROP = (157 / 1920, 22 / 1080, 300 / 1920, 81 / 1080)
+SUPPORT_LIST_CROP = (40 / 1920, 180 / 1080, 544 / 1920, 770 / 1080)
+
+
+def _support_scrollbar(frame):
+    # 1080P 下轨道位于 x=568–583，滑块比左右两侧亮。
+    track = frame.crop((round(frame.width * 528 / 544), 0, frame.width, frame.height))
+    gray = np.asarray(track.convert("L"), dtype=np.int16)
+    width = track.width
+    side = round(width * 5 / 16)
+    center = np.median(gray[:, round(width * 6 / 16):round(width * 10 / 16)], axis=1)
+    sides = (np.median(gray[:, :side], axis=1) + np.median(gray[:, -side:], axis=1)) / 2
+    edges = np.flatnonzero(np.diff(np.r_[False, center - sides >= 30, False]))
+    top, bottom = max(zip(edges[::2], edges[1::2]), key=lambda span: span[1] - span[0], default=(0, 0))
+    if bottom - top >= round(24 * frame.height / 770):
+        return top, bottom
+    return None
+
+
+def _support_list_stable(before, after):
+    previous = _support_scrollbar(before)
+    current = _support_scrollbar(after)
+    if previous is None and current is None:
+        # 没有滑块时只比较头像列，避开持续播放的横幅。
+        avatars = (0, 0, round(before.width * 106 / 544), before.height)
+        return changed_ratio(before.crop(avatars), after.crop(avatars)) <= 0.01
+    return previous is not None and current is not None and all(
+        abs(a - b) <= 1 for a, b in zip(previous, current)
+    )
+
+
+def _button_in_crop(button, crop, frame_crop):
+    if not button:
+        return False
+    (left, top), (right, bottom) = button
+    frame_left, frame_top, frame_width, frame_height = auto.screenshot_pos
+    frame_x, frame_y, frame_width_ratio, frame_height_ratio = frame_crop
+    scale = auto.screenshot_scale_factor
+    x = frame_x + ((left + right) / 2 - frame_left) * scale * frame_width_ratio / frame_width
+    y = frame_y + ((top + bottom) / 2 - frame_top) * scale * frame_height_ratio / frame_height
+    crop_x, crop_y, crop_width, crop_height = crop
+    return crop_x <= x <= crop_x + crop_width and crop_y <= y <= crop_y + crop_height
 
 
 class Character:
     @staticmethod
-    def borrow(type="standard"):
+    def borrow(type="standard", *, for_training=False):
         # 检测是否可以执行借助支援角色
-        if Character.is_borrow_disabled():
-            return True
+        if Character.is_borrow_disabled(for_training):
+            return False
 
         # 点击支援按钮并进入支援列表
         if not Character.click_support_button(type):
@@ -21,46 +80,59 @@ class Character:
         return Character.find_and_select_support(type)
 
     @staticmethod
-    def is_borrow_disabled():
+    def is_borrow_disabled(for_training=False):
         """检测是否需要使用支援角色"""
         if not cfg.borrow_enable:
             return True
-        if not (("使用支援角色并获得战斗胜利1次" in cfg.daily_tasks and cfg.daily_tasks["使用支援角色并获得战斗胜利1次"])
-                or cfg.borrow_character_enable):
-            return True
-        return False
+        return not (cfg.borrow_character_enable or for_training)
 
     @staticmethod
     def click_support_button(type):
         """点击支援按钮，进入支援列表"""
-        if type == "standard":
-            if not auto.click_element("支援", "text", max_retries=10, crop=(966 / 1920, 954 / 1080, 176 / 1920, 60 / 1080)):
-                log.error("找不到支援按钮")
-                return False
-        elif type == "ornament":
-            if not auto.click_element("支援", "text", max_retries=10, crop=(610 / 1920, 864 / 1080, 184 / 1920, 64 / 1080)):
-                log.error("找不到支援按钮")
-                return False
-        time.sleep(1)
-        return auto.find_element(["支援列表", "支援角色"], "text", max_retries=10, crop=(157.0 / 1920, 22.0 / 1080, 300.0 / 1920, 81.0 / 1080))
+        crop = SUPPORT_BUTTON_CROPS.get(type)
+        if crop is None:
+            return False
+        button = auto.find_element("支援", "text", max_retries=10, crop=crop)
+        if not button:
+            log.warning("找不到支援按钮，本次跳过借用支援")
+            return False
+
+        for attempt in range(2):
+            auto.click_element_with_pos(button)
+            time.sleep(1)
+            if auto.find_element(SUPPORT_LIST_TITLES, "text", max_retries=10, crop=SUPPORT_LIST_TITLE_CROP):
+                return True
+            if attempt:
+                break
+            # 补点前用同一帧确认仍在挑战页，且支援按钮还在。
+            frame_crop = SUPPORT_RETRY_CROPS[type]
+            challenge = auto.find_element("开始挑战", "text", crop=frame_crop)
+            if not _button_in_crop(challenge, CHALLENGE, frame_crop):
+                break
+            button = auto.find_element("支援", "text", take_screenshot=False, need_ocr=False)
+            if not _button_in_crop(button, crop, frame_crop):
+                break
+        log.warning("未确认打开支援列表，本次跳过借用支援")
+        return False
 
     @staticmethod
     def find_and_select_support(type):
         """查找并选择支援角色"""
         window = Screenshot.get_window(cfg.game_title_name)
         left, top, width, height = Screenshot.get_window_region(window)
+        name_search = SupportNameSearch()
 
         for i in range(cfg.borrow_scroll_times):
             for key, value in cfg.borrow_friends:
                 if key == "None":
                     continue
-                if Character.find_character_and_click(key, value, left, top, width, height):
+                if Character.find_character_and_click(key, value, left, top, width, height, name_search=name_search):
                     break
             else:
                 # 若未找到角色，尝试滚动页面
                 if i < cfg.borrow_scroll_times - 1:
                     if not Character.scroll_support_list():
-                        if auto.find_element(["支援列表", "支援角色"], "text", crop=(157 / 1920, 22 / 1080, 300 / 1920, 81 / 1080)):
+                        if auto.find_element(SUPPORT_LIST_TITLES, "text", crop=SUPPORT_LIST_TITLE_CROP):
                             Character.exit_support_list(type)
                         return False
                 continue
@@ -82,16 +154,19 @@ class Character:
             elif Character.confirm_selection(type):
                 return True
 
-        # 未找到支援角色，退出
+        # 未借到支援角色，退出
+        name_search.warn_if_unmatched()
         Character.exit_support_list(type)
         return False
 
     @staticmethod
-    def find_character_and_click(key, value, left, top, width, height):
+    def find_character_and_click(key, value, left, top, width, height, *, name_search=None):
         """查找支援角色并点击"""
-        # crop = (40.0 / 1920, 152.0 / 1080, 531.0 / 1920, 809.0 / 1080)
         crop = (0 / 1920, 0 / 1080, 593.0 / 1920, 1005.0 / 1080)
         image_path = "./assets/images/share/character/" + key + ".png"
+        if name_search is None:
+            name_search = SupportNameSearch()
+        name = get_character_names().get(key, key) if value else key
         # 已入队头像可能带有右上角角标；原匹配未选到目标时才遮罩该区域重试。
         for mask_ratio in (None, 0.26):
             matches = auto.find_element(
@@ -106,7 +181,8 @@ class Character:
                     auto.click_element_with_pos(match, (left, top))
                     time.sleep(1)
                     return True
-                elif auto.click_element(value, "text", crop=crop_new, include=True):
+                owner_match = name_search.find_owner(auto, name, value, crop_new)
+                if owner_match and auto.click_element_with_pos(owner_match):
                     time.sleep(1)
                     return True
         return False
@@ -122,15 +198,13 @@ class Character:
             result = auto.find_element(("解除支援", "取消"), "text", max_retries=10, include=True)
             return Character.process_support_selection_result(result)
         elif type == "ornament":
-            Character.complete_ornament_borrow()
-            return True
+            return Character.complete_ornament_borrow()
 
     @staticmethod
     def process_support_selection_result(result):
         """处理支援选择的结果"""
         if result:
             if auto.matched_text == "解除支援":
-                Character.complete_daily_task()
                 return True
             elif auto.matched_text == "取消":
                 auto.click_element_with_pos(result)
@@ -142,23 +216,15 @@ class Character:
     @staticmethod
     def complete_ornament_borrow():
         """完成饰品提取的后续操作"""
-        Character.complete_daily_task()
         auto.press_key("esc")
         time.sleep(1)
-        auto.find_element("解除支援", "text", max_retries=10, crop=(610 / 1920, 864 / 1080, 184 / 1920, 64 / 1080))
-
-    @staticmethod
-    def complete_daily_task():
-        """标记日常任务已完成"""
-        if "使用支援角色并获得战斗胜利1次" in cfg.daily_tasks:
-            cfg.daily_tasks["使用支援角色并获得战斗胜利1次"] = False
-            cfg.save_config()
+        return bool(auto.find_element("解除支援", "text", max_retries=10, crop=SUPPORT_BUTTON_CROPS["ornament"]))
 
     @staticmethod
     def scroll_support_list():
         """拖动支援列表，失败时由调用方退出，不继续选择角色。"""
         completed = drag_list(auto, (400 / 1920, 850 / 1080), (400 / 1920, 400 / 1080),
-                              crop=(40 / 1920, 152 / 1080, 531 / 1920, 809 / 1080), duration=1.0)
+                              crop=SUPPORT_LIST_CROP, duration=1.0, is_stable=_support_list_stable)
         time.sleep(0.5)
         return completed
 
@@ -167,7 +233,6 @@ class Character:
         """退出支援列表"""
         auto.press_key("esc")
         time.sleep(1)
-        if type == "standard":
-            auto.find_element("支援", "text", max_retries=10, crop=(966 / 1920, 954 / 1080, 176 / 1920, 60 / 1080))
-        elif type == "ornament":
-            auto.find_element("支援", "text", max_retries=10, crop=(610 / 1920, 864 / 1080, 184 / 1920, 64 / 1080))
+        crop = SUPPORT_BUTTON_CROPS.get(type)
+        if crop is not None:
+            auto.find_element("支援", "text", max_retries=10, crop=crop)

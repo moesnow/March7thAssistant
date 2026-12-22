@@ -32,16 +32,19 @@ class TestConsole:
     def test_should_skip_pause_gui(self, monkeypatch):
         monkeypatch.setenv("MARCH7TH_GUI_STARTED", "true")
         monkeypatch.delenv("MARCH7TH_DOCKER_STARTED", raising=False)
+        monkeypatch.delenv("MARCH7TH_NON_INTERACTIVE", raising=False)
         assert should_skip_pause() is True
 
     def test_should_skip_pause_docker(self, monkeypatch):
         monkeypatch.delenv("MARCH7TH_GUI_STARTED", raising=False)
         monkeypatch.setenv("MARCH7TH_DOCKER_STARTED", "true")
+        monkeypatch.delenv("MARCH7TH_NON_INTERACTIVE", raising=False)
         assert should_skip_pause() is True
 
     def test_should_skip_pause_neither(self, monkeypatch):
         monkeypatch.delenv("MARCH7TH_GUI_STARTED", raising=False)
         monkeypatch.delenv("MARCH7TH_DOCKER_STARTED", raising=False)
+        monkeypatch.delenv("MARCH7TH_NON_INTERACTIVE", raising=False)
         assert should_skip_pause() is False
 
 
@@ -56,9 +59,9 @@ class TestGuiStartedEnvContract:
     def test_all_written_values_are_recognized(self, monkeypatch):
         import re
         from pathlib import Path
-        source = (Path(__file__).resolve().parents[2] / 'app' / 'log_interface.py').read_text(encoding='utf-8')
+        source = (Path(__file__).resolve().parents[2] / 'app' / 'content' / 'run_controller.py').read_text(encoding='utf-8')
         written = re.findall(r'env\.insert\("MARCH7TH_GUI_STARTED", "([^"]+)"\)', source)
-        assert written, "app/log_interface.py 中应存在 MARCH7TH_GUI_STARTED 写入点"
+        assert written, "app/run_controller.py 中应存在 MARCH7TH_GUI_STARTED 写入点"
         for value in written:
             monkeypatch.setenv("MARCH7TH_GUI_STARTED", value)
             assert is_gui_started() is True, f"写入值 {value!r} 未被 is_gui_started() 认可"
@@ -108,6 +111,51 @@ class TestNonInteractive:
         with pytest.raises(SystemExit) as exc:
             console.pause_and_retry()
         assert exc.value.code == 1
+
+
+@pytest.mark.parametrize("parent,create,expected_allocate", [
+    (True, False, False),
+    (False, False, False),
+    (False, True, True),
+])
+def test_launcher_connects_missing_output(monkeypatch, parent, create, expected_allocate):
+    import ctypes
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from utils import console
+
+    kernel32 = Mock()
+    kernel32.GetConsoleWindow.return_value = 0
+    kernel32.AttachConsole.return_value = parent
+    kernel32.AllocConsole.return_value = True
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel32), raising=False)
+    redirected = object()
+    streams = SimpleNamespace(platform="win32", stdout=redirected, stderr=None)
+    monkeypatch.setattr(console, "sys", streams)
+    open_output = Mock()
+    monkeypatch.setattr(console, "open", open_output, raising=False)
+
+    console.connect_launcher_console(create=create)
+
+    assert streams.stdout is redirected
+    kernel32.AttachConsole.assert_called_once_with(-1)
+    assert kernel32.AllocConsole.called == expected_allocate
+    if parent or expected_allocate:
+        assert streams.stderr is open_output.return_value
+    else:
+        assert streams.stderr is None
+        open_output.assert_not_called()
+
+
+def test_redirected_launcher_leaves_pipes_intact(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+    from utils import console
+
+    streams = SimpleNamespace(platform="win32", stdout=object(), stderr=object())
+    monkeypatch.setattr(console, "sys", streams)
+    monkeypatch.setattr(ctypes, "windll", None, raising=False)
+    console.connect_launcher_console(create=True)
 
 
 class TestMinimizeConsoleWindow:

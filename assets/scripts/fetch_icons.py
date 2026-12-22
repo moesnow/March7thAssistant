@@ -94,11 +94,14 @@ UI_ICONS = {
     "history": "history-24-regular",
     "link": "link-24-regular",
     "tap-single": "tap-single-24-regular",
+    "phone": "phone-24-regular",
     "person": "person-24-regular",
     "star": "star-24-regular",
     "arrow-import": "arrow-import-24-regular",
     "arrow-export": "arrow-export-24-regular",
     "select-all-on": "select-all-on-24-regular",
+    "desktop": "desktop-24-regular",
+    "window-multiple": "window-multiple-24-regular",
 }
 
 # 品牌 logo：本地图标名 -> (Iconify 集合, 图标名)

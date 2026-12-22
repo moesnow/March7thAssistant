@@ -349,18 +349,23 @@ def test_apocalyptic_confirms_teams_before_starting_challenge(stellar, monkeypat
     owner.use_technique_and_attack_monster = Mock()
 
     def find(target, *args, **kwargs):
+        if target == ['确认', '前往挑战'] and state['page'] == 'teams':
+            stellar.auto.matched_text = '确认'
+            return ((1600, 970), (1700, 990))
         return target in ({'角色列表', '星启模式'} if state['page'] == 'teams' else {'当前队伍'})
 
+    def confirm(coordinates):
+        assert state['page'] == 'teams' and coordinates == ((1600, 970), (1700, 990))
+        state['page'] = 'details'
+        return True
+
     def click(target, *args, **kwargs):
-        if target == '确认':
-            assert state['page'] == 'teams'
-            state['page'] = 'details'
-        else:
-            assert '前往挑战' in target and state['page'] == 'details'
-            state['page'] = 'battle'
+        assert '前往挑战' in target and state['page'] == 'details'
+        state['page'] = 'battle'
         return True
 
     stellar.auto.find_element.side_effect = find
+    stellar.auto.click_element_with_pos.side_effect = confirm
     stellar.auto.click_element.side_effect = click
     stellar.runner.run()
     assert state['page'] == 'battle'
@@ -372,12 +377,14 @@ def test_apocalyptic_failed_confirmation_does_not_start_challenge(stellar, monke
     for name in ('ensure_mode', '_open_highest_level', '_prepare_teams'):
         monkeypatch.setattr(stellar.runner, name, Mock())
     stellar.auto.find_element.side_effect = None
-    stellar.auto.find_element.return_value = True
-    stellar.auto.click_element.side_effect = None
-    stellar.auto.click_element.return_value = False
+    coordinates = ((1600, 970), (1700, 990))
+    stellar.auto.find_element.return_value = coordinates
+    stellar.auto.matched_text = '确认'
+    stellar.auto.click_element_with_pos.return_value = False
     with pytest.raises(RuntimeError, match='确认末日幻影星启编队失败'):
         stellar.runner.run()
-    assert [c.args[0] for c in stellar.auto.click_element.call_args_list] == ['确认']
+    stellar.auto.click_element_with_pos.assert_called_once_with(coordinates)
+    stellar.auto.click_element.assert_not_called()
 
 
 @pytest.mark.parametrize('mode', ['虚构叙事', '混沌回忆', '末日幻影'])
@@ -496,79 +503,21 @@ def test_chaos_closes_each_node_popup_three_times_before_using_techniques(stella
 
 @pytest.mark.parametrize('switch_team', [False, True])
 def test_stellar_character_search_scrolls_list_instead_of_enemy_level(stellar, monkeypatch, switch_team):
-    from PIL import Image
+    from tests.test_tasks.test_challenge_character_list import Roster
     from tasks.base import list_drag
 
     owner = stellar.runner.challenge
-    monkeypatch.setitem(owner.select_characters.__func__.__globals__, 'time', SimpleNamespace(sleep=Mock()))
-    monkeypatch.setattr(list_drag, 'time', SimpleNamespace(sleep=Mock()))
-    state = {'scrolled': False, 'fresh': False}
-    list_crop = (30 / 1920, 115 / 1080, 530 / 1920, 810 / 1080)
-
-    def click(target, *args, **kwargs):
-        if target.endswith('/DanHeng.png'):
-            assert kwargs.get('crop') == list_crop
-            assert kwargs.get('take_screenshot') is True
-            if state['scrolled']:
-                assert state['fresh'], '拖动后必须重新截取列表，不能复用全屏缓存'
-            return state['scrolled']
-        return True
-
-    def capture(crop):
-        assert crop == list_crop
-        state['fresh'] = True
-        stellar.auto.screenshot = Image.new('RGB', (53, 81))
-        return stellar.auto.screenshot, crop, 1
-
-    def drag(start, end, duration):
-        assert start[0] == end[0] == 430 / 1920
-        assert all(list_crop[1] < point[1] < list_crop[1] + list_crop[3] for point in (start, end))
-        state.update(scrolled=end[1] < start[1], fresh=False)
-        return True
-
-    stellar.auto.click_element.side_effect = click
-    stellar.auto.take_screenshot.side_effect = capture
-    stellar.auto.drag_mouse.side_effect = drag
-    assert owner.select_characters([['DanHeng', 0]], './assets/images/forgottenhall/team1.png', switch_team=switch_team)
-    assert stellar.auto.drag_mouse.call_args_list == [
-        call((430 / 1920, 840 / 1080), (430 / 1920, 350 / 1080), 1.0),
-        call((430 / 1920, 350 / 1080), (430 / 1920, 840 / 1080), 1.0),
-    ]
-
-
-@pytest.mark.parametrize('failed_drag', [1, 2])
-def test_character_drag_interruption_stops_before_next_selection(stellar, monkeypatch, failed_drag):
-    from PIL import Image
-    from tasks.base import list_drag
-
-    owner = stellar.runner.challenge
-    monkeypatch.setitem(owner.select_characters.__func__.__globals__, 'time', SimpleNamespace(sleep=Mock()))
-    monkeypatch.setattr(list_drag, 'time', SimpleNamespace(sleep=Mock()))
-    selected = []
-    drags = []
-
-    def capture(crop):
-        stellar.auto.screenshot = Image.new('RGB', (53, 81))
-        return stellar.auto.screenshot, crop, 1
-
-    def click(target, *args, **kwargs):
-        if target.endswith('/DanHeng.png'):
-            if drags:
-                selected.append(target)
-            return bool(drags)
-        assert not target.endswith('/March7th.png'), '中断后不应继续选下一个角色'
-        return True
-
-    def drag(*args):
-        drags.append(args)
-        return len(drags) != failed_drag
-
-    stellar.auto.take_screenshot.side_effect = capture
-    stellar.auto.click_element.side_effect = click
-    stellar.auto.drag_mouse.side_effect = drag
-    assert owner.select_characters([['DanHeng', 0], ['March7th', 0]], None, switch_team=False) is False
-    assert len(drags) == failed_drag
-    assert len(selected) == failed_drag - 1
+    clock = SimpleNamespace(sleep=Mock())
+    monkeypatch.setitem(owner.select_characters.__func__.__globals__, 'time', clock)
+    monkeypatch.setitem(owner.character_list.select.__func__.__globals__, 'time', clock)
+    monkeypatch.setattr(list_drag, 'time', clock)
+    roster = Roster()
+    owner.character_list.auto = roster
+    stellar.auto.click_element.side_effect = lambda target, *args, **kwargs: target.endswith('team1.png')
+    assert owner.select_characters([['Himeko', 0]], './assets/images/forgottenhall/team1.png', switch_team=switch_team)
+    assert roster.selected == ['Himeko']
+    assert roster.drags[0] < 0 and roster.drags[-1] > 0
+    assert sum(c.args[0].endswith('team1.png') for c in stellar.auto.click_element.call_args_list) == int(switch_team)
 
 
 @pytest.mark.parametrize('number,button', [(1, '前往节点二'), (2, '前往节点三')])
@@ -593,6 +542,55 @@ def test_unknown_intermediate_settlement_is_not_treated_as_completion(stellar):
     with pytest.raises(RuntimeError, match='前往节点二'):
         stellar.runner._wait_node_end(1)
     stellar.auto.click_element.assert_not_called()
+
+
+def test_chaos_node_result_stuck_after_click_does_not_advance(chaos):
+    # 节点一结算始终可见，点击已发出，但节点二的准备画面一直没出现。
+    visible = {'挑战结束', '退出', '重新挑战', '前往节点二'}
+
+    def find(target, kind, *args, **kwargs):
+        targets = [target] if isinstance(target, str) else target
+        return kind == 'text' and not visible.isdisjoint(targets)
+
+    chaos.auto.find_element.side_effect = find
+    chaos.auto.click_element.side_effect = find
+    with pytest.raises(RuntimeError, match='节点2准备画面超时'):
+        chaos.owner.stellar._wait_node_end(1)
+    assert [c.args[0] for c in chaos.auto.click_element.call_args_list] == ['前往节点二'] * 5
+    assert chaos.owner.stellar.result is None
+    assert chaos.owner.max_level == 0
+
+
+@pytest.mark.parametrize('number', [1, 2])
+@pytest.mark.parametrize('stuck', [False, True])
+def test_chaos_intermediate_failure_must_return_before_cleanup(chaos, number, stuck):
+    runner, auto = chaos.owner.stellar, chaos.auto
+    game = chaos.context.game
+    auto.find_element.side_effect = lambda target, *args, **kwargs: target == '失败'
+    game.return_after = 99 if stuck else 2
+
+    def click(target, kind, *args, **kwargs):
+        # 部分失败画面只能识别出较短的“返回”。
+        if target != '返回':
+            return False
+        game.clicks += 1
+        if game.clicks == game.return_after:
+            game.page = 'stages'
+        return True
+
+    auto.click_element.side_effect = click
+    if stuck:
+        with pytest.raises(RuntimeError, match='结算后返回混沌回忆失败'):
+            runner._wait_node_end(number)
+        assert runner.result is None
+        assert game.clicks == 5
+    else:
+        assert runner._wait_node_end(number) is False
+        assert runner.result is False
+        assert game.page == 'stages'
+        assert game.clicks == 2
+    assert chaos.owner.max_level == 0
+    chaos.module.cfg.save_timestamp.assert_not_called()
 
 
 @pytest.mark.parametrize('title,button', [
@@ -704,6 +702,119 @@ def test_chaos_regular_settlement_keeps_original_result(chaos, failure_image):
     chaos.auto.find_element.side_effect = lambda target, *args, **kwargs: (
         target.endswith('/back.png') or (failure_image and target.endswith('/' + failure_image)))
     assert chaos.owner.check_fight(3) is (failure_image is None)
+    assert chaos.context.game.page == 'stages'
+
+
+def test_chaos_first_room_return_does_not_start_second_team_on_stage_list(chaos):
+    owner = chaos.owner
+    owner.use_technique_and_attack_monster = Mock()
+    assert owner.start_battle() is False
+    assert chaos.context.game.page == 'stages'
+    owner.use_technique_and_attack_monster.assert_called_once_with(owner.team1)
+
+
+@pytest.fixture
+def regular_chaos(chaos):
+    owner, auto, game = chaos.owner, chaos.auto, chaos.context.game
+    owner.stellar.enabled = False
+    owner.level_range = (11, 12)
+    owner.prepare = Mock(return_value=True)
+    owner.stellar.ensure_mode = Mock()
+    owner.judge_stars = Mock(side_effect=[0, 3])
+    owner.prepare_level = Mock(return_value=True)
+    owner.start_level = Mock(return_value=True)
+    owner.use_technique_and_attack_monster = Mock()
+    owner.collect_rewards = Mock()
+    original_click = auto.click_element.side_effect
+
+    def find_level(level):
+        if level == 12:
+            assert game.page == 'stages'
+        return (100, 200)
+
+    def find(target, *args, **kwargs):
+        # 准备图标在第二间误命中时，仍须等到真正的结算返回入口。
+        if target.endswith('/prepare_fight.png'):
+            return True
+        return owner.use_technique_and_attack_monster.call_count == 2 and target.endswith('/back.png')
+
+    def click(target, *args, **kwargs):
+        assert owner.max_level == 0
+        return target == '11' or original_click(target, *args, **kwargs)
+
+    owner.find_level = Mock(side_effect=find_level)
+    auto.find_element.side_effect = find
+    auto.click_element.side_effect = click
+    return chaos
+
+
+@pytest.mark.parametrize('clickable', [True, False])
+def test_chaos_regular_stuck_settlement_stops_before_recording_or_retrying(regular_chaos, clickable):
+    owner, game = regular_chaos.owner, regular_chaos.context.game
+    game.clickable = clickable
+    game.return_after = 99
+    with pytest.raises(RuntimeError, match='结算后返回混沌回忆失败'):
+        owner.run()
+    assert owner.max_level == 0
+    owner.prepare_level.assert_called_once_with(True)
+    owner.find_level.assert_called_once_with(11)
+    owner.collect_rewards.assert_not_called()
+    regular_chaos.module.cfg.save_timestamp.assert_not_called()
+    regular_chaos.context.screen.wait_for_screen_change.assert_not_called()
+
+
+@pytest.mark.parametrize('return_after', [2, 5])
+def test_chaos_regular_returns_to_stage_list_before_next_level(regular_chaos, return_after):
+    owner, game = regular_chaos.owner, regular_chaos.context.game
+    game.return_after = return_after
+    owner.run()
+    assert game.clicks == return_after
+    assert owner.find_level.call_args_list == [call(11), call(12)]
+    assert owner.use_technique_and_attack_monster.call_args_list == [call(owner.team1), call(owner.team2)]
+    assert owner.max_level == 11
+    owner.collect_rewards.assert_called_once_with()
+
+
+def test_chaos_regular_retries_return_text_after_failed_click(chaos):
+    # 动画结束后模板不再匹配，只有按钮文字可见。
+    game, auto = chaos.context.game, chaos.auto
+    attempts = []
+
+    def click(target, *args, **kwargs):
+        if target != '返回忘却之庭':
+            return False
+        attempts.append(target)
+        if len(attempts) == 1:
+            return False
+        game.page = 'stages'
+        return True
+
+    auto.click_element.side_effect = click
+    assert chaos.owner.check_fight(3) is True
+    assert game.page == 'stages'
+    assert len(attempts) == 2
+
+
+def test_chaos_incapacitated_retries_exit_confirmation_before_team_swap(chaos):
+    game, auto = chaos.context.game, chaos.auto
+    auto.find_element.side_effect = lambda target, *a, **kw: target.endswith(('/back.png', '/pause.png'))
+    clicks = []
+
+    def click(target, *args, **kwargs):
+        if game.page == 'animation' and target == '返回忘却之庭':
+            game.page = 'confirm'
+        elif game.page == 'confirm' and target.endswith('/confirm.png'):
+            if 'confirm.png' in clicks:
+                game.page = 'stages'
+        else:
+            pytest.fail(f'不应在 {game.page} 点击 {target}')
+        clicks.append(Path(target).name)
+        return True
+
+    auto.click_element.side_effect = click
+    assert chaos.owner.check_fight(3) is False
+    assert clicks == ['返回忘却之庭', 'confirm.png', 'confirm.png']
+    assert game.page == 'stages'
 
 
 @pytest.mark.parametrize('succeeded', [True, False])

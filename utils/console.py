@@ -19,6 +19,27 @@ def ensure_utf8_output(streams=None) -> None:
             pass
 
 
+def connect_launcher_console(*, create=False):
+    """窗口版启动器按需连接调用方的终端，保留已有的管道和文件重定向。"""
+    if sys.platform != "win32" or (sys.stdout is not None and sys.stderr is not None):
+        return
+
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    if not kernel32.GetConsoleWindow() and not kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
+        # 从快捷方式显式要求 -S 时，调用方可能没有终端。
+        if not create or not kernel32.AllocConsole():
+            return
+
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            try:
+                stream = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
+            except OSError:
+                continue
+            setattr(sys, name, stream)
+
+
 def minimize_console_window():
     """最小化当前控制台窗口且不抢焦点（仅 Windows，没有控制台窗口时不做任何事）。"""
     if sys.platform != "win32":

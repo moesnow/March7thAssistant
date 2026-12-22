@@ -13,28 +13,56 @@ import sys
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
+from itertools import batched
+from pathlib import Path
 from typing import Callable
 
 import psutil
 
+from utils import paths
 from module.localization import tr
 from module.logger import log
-from module.update.downloader import Downloader, DownloadError, format_size
-from module.update.extractor import extract as extract_archive
+from module.update.downloader import Downloader, DownloadError, DownloadRecovery, format_size
+from module.update.extractor import (
+    extract as extract_archive,
+    strip_windows_long_path,
+    to_windows_long_path,
+)
 from module.update.version_check import UpdateInfo, check_for_update
 
 
+def _resolve_clean_path(path: str | Path) -> Path:
+    """在支持 Windows 长路径的前提下规范化并解析符号链接，返回不带 ``\\\\?\\`` 前缀的 Path。"""
+    return Path(strip_windows_long_path(os.path.realpath(to_windows_long_path(str(path)))))
+
+
+def _clean_abs_path(path: str | Path) -> str:
+    """返回规范化且不带 Windows ``\\\\?\\`` 前缀的绝对路径字符串。"""
+    raw = strip_windows_long_path(str(path))
+    if not raw:
+        return ""
+    return strip_windows_long_path(os.path.normpath(os.path.abspath(raw)))
+
+
+def _normalize_compare_path(path: str | Path) -> str:
+    """返回可用于跨长路径前缀、大小写不敏感比较的规范路径。"""
+    return os.path.normcase(_clean_abs_path(path))
+
+
 FILE_COMPARE_CHUNK_SIZE = 64 * 1024
+FILE_COMPARE_WORKERS = 4
+FILE_COMPARE_BATCH_SIZE = 64
 
 # 更新流程中需要重点盯防的用户数据文件（损坏/丢失即用户可感知的故障）
-USER_DATA_MARKERS = ("config.yaml", "config.yaml.bak", "settings", "config/workflows")
+USER_DATA_MARKERS = (*paths.LEGACY_MARKERS, paths.USERDATA)
 
 
 def describe_path(path: str) -> str:
     """返回文件的简要指纹（大小/sha256 前 12 位），用于更新前后对比用户数据文件"""
     try:
-        with open(path, "rb") as f:
+        with open(to_windows_long_path(path), "rb") as f:
             data = f.read()
     except OSError as e:
         return f"<读取失败: {e}>"
@@ -116,9 +144,11 @@ class UpdateEngine:
         progress_callback: ProgressCallback | None = None,
         log_callback: LogCallback | None = None,
         checksum_in_subprocess: bool = False,
+        recovery_callback: Callable[[DownloadRecovery], None] | None = None,
     ):
         self.logger = log if logger is None else logger
         self.progress_callback = progress_callback
+        self.recovery_callback = recovery_callback
         self.log_callback = log_callback
         self.checksum_in_subprocess = checksum_in_subprocess
 
@@ -135,11 +165,11 @@ class UpdateEngine:
         ]
 
         # 路径
-        self.temp_path = os.path.abspath("./temp")
-        os.makedirs(self.temp_path, exist_ok=True)
-        self.cover_folder_path = os.path.abspath("./")
-        self.exe_path = os.path.abspath("./assets/binary/7za.exe")
-        self.aria2_path = os.path.abspath("./assets/binary/aria2c.exe")
+        self.temp_path = _clean_abs_path(paths.cache_dir())
+        os.makedirs(to_windows_long_path(self.temp_path), exist_ok=True)
+        self.cover_folder_path = _clean_abs_path("./")
+        self.exe_path = _clean_abs_path("./assets/binary/7za.exe")
+        self.aria2_path = _clean_abs_path("./assets/binary/aria2c.exe")
 
         # 更新包信息
         self.download_url: str | None = None
@@ -175,8 +205,10 @@ class UpdateEngine:
         self.file_name = file_name
         self.sha256 = ""
         self.download_file_path = os.path.join(self.temp_path, file_name)
-        self.extract_folder_path = extract_folder_path or os.path.join(
-            self.temp_path, file_name.rsplit(".", 1)[0]
+        self.extract_folder_path = (
+            strip_windows_long_path(extract_folder_path)
+            if extract_folder_path
+            else os.path.join(self.temp_path, file_name.rsplit(".", 1)[0])
         )
         self._log("debug", f"设置本地更新包: {file_name}")
 
@@ -189,7 +221,9 @@ class UpdateEngine:
     def get_local_version(self) -> str:
         """获取本地版本号。"""
         try:
-            with open("./assets/config/version.txt", "r", encoding="utf-8") as f:
+            base_dir = getattr(self, "cover_folder_path", "./")
+            version_file = os.path.join(base_dir, "assets", "config", "version.txt")
+            with open(to_windows_long_path(version_file), "r", encoding="utf-8") as f:
                 return f.read().strip()
         except Exception:
             return ""
@@ -270,6 +304,7 @@ class UpdateEngine:
             checksum_in_subprocess=self.checksum_in_subprocess,
             aria2_path=self.aria2_path,
             log_fn=self._log,
+            recovery_fn=self.recovery_callback,
             progress_fn=lambda cur, tot: self._emit_progress(
                 UpdateStage.DOWNLOAD, tr("正在下载更新包..."), cur, tot, tot is None
             ),
@@ -365,27 +400,30 @@ class UpdateEngine:
     def cover_folder(self):
         """将解压后的文件覆盖到应用目录。"""
         self._check_cancelled()
-        self._emit_progress(UpdateStage.COVER, tr("正在检测文件占用..."), indeterminate=True)
+        self._emit_progress(UpdateStage.COVER, tr("正在扫描更新文件..."), indeterminate=True)
         self._log("info", "开始覆盖安装")
         self._log("info", f"[config-snapshot] 覆盖前用户数据: {self._describe_user_data()}")
 
+        started = time.monotonic()
         files = self._get_files_to_overwrite()
-        self._log("debug", f"需要覆盖 {len(files)} 个文件")
-        self._warn_user_data_in_package(files)
-
+        scanned = time.monotonic()
+        self._log("debug", f"扫描到 {len(files)} 个更新文件，耗时 {scanned - started:.2f} 秒")
         files = self._filter_changed_files(files)
+        self._check_cancelled()
+        compared = time.monotonic()
+        self._log("debug", f"比对完成，需覆盖 {len(files)} 个文件，耗时 {compared - scanned:.2f} 秒")
 
-        # 检测文件占用
+        if not files:
+            self._log("info", f"覆盖完成: {self.cover_folder_path}")
+            return
+
         locked = self._check_target_files_locked(files)
+        self._log("debug", f"检测到 {len(locked)} 个占用文件，耗时 {time.monotonic() - compared:.2f} 秒")
         if locked:
             raise UpdateBlockedError(
                 tr("以下目标文件正在被占用，暂时无法覆盖。请打开任务管理器尝试关闭相关进程后重试，或直接重启电脑后再试。"),
                 locked,
             )
-
-        if not files:
-            self._log("info", f"覆盖完成: {self.cover_folder_path}")
-            return
 
         self._emit_progress(UpdateStage.COVER, tr("正在覆盖安装新版本..."), 0, len(files))
 
@@ -394,7 +432,7 @@ class UpdateEngine:
         others = []
         self_items = []
         for src, dest in files:
-            if self_path and os.path.normcase(os.path.normpath(os.path.abspath(dest))) == self_path:
+            if self_path and _normalize_compare_path(dest) == self_path:
                 self_items.append((src, dest))
             else:
                 others.append((src, dest))
@@ -407,8 +445,9 @@ class UpdateEngine:
 
         # 重命名自身
         if not self._ensure_self_renamed(files):
+            self_display = self._get_self_raw_path() or strip_windows_long_path(sys.argv[0])
             raise UpdateBlockedError(
-                tr("无法为当前更新程序创建备份，请关闭占用后重试"), [sys.argv[0]]
+                tr("无法为当前更新程序创建备份，请关闭占用后重试"), [self_display]
             )
 
         # 再覆盖自身文件
@@ -424,11 +463,13 @@ class UpdateEngine:
         self._check_cancelled()
         self._emit_progress(UpdateStage.CLEANUP, tr("正在清理临时文件..."), indeterminate=True)
 
-        if self.download_file_path and os.path.exists(self.download_file_path):
+        if self.download_file_path and os.path.exists(to_windows_long_path(self.download_file_path)):
             self._check_cancelled()
+            self._check_staging_path(self.download_file_path)
             self._remove_cleanup_file(self.download_file_path)
-        if self.extract_folder_path and os.path.exists(self.extract_folder_path):
+        if self.extract_folder_path and os.path.exists(to_windows_long_path(self.extract_folder_path)):
             self._check_cancelled()
+            self._check_staging_path(self.extract_folder_path)
             self._remove_cleanup_tree(self.extract_folder_path)
 
         self._log("info", "清理临时文件完成")
@@ -440,10 +481,11 @@ class UpdateEngine:
         self._check_cancelled()
         self._emit_progress(UpdateStage.LAUNCH, tr("正在启动新版本..."), indeterminate=True)
 
-        launcher = os.path.abspath("./March7th Launcher.exe")
+        launcher = paths.runtime_path(os.path.abspath("./March7th Launcher.exe"))
         env = build_independent_process_env()
         # 主程序需要写配置，不能继承更新器的只读角色；仅修改子进程环境。
         env.pop("MARCH7TH_CONFIG_READONLY", None)
+        env.pop(paths.SESSION_ENV, None)
         command = [launcher]
         if start_minimized_to_tray:
             command.append("--start-minimized-to-tray")
@@ -509,36 +551,86 @@ class UpdateEngine:
         if (require_download_url and not self.download_url) or not self.file_name:
             raise UpdateError(tr("更新包信息不完整"))
 
-    def _get_self_path(self) -> str | None:
+    def _get_self_raw_path(self) -> str | None:
         try:
-            return os.path.normcase(os.path.normpath(os.path.abspath(sys.argv[0])))
+            raw = sys.executable if getattr(sys, "frozen", False) and sys.executable else sys.argv[0]
+            if not raw:
+                return None
+            return _clean_abs_path(raw)
         except Exception:
             return None
 
+    def _get_self_path(self) -> str | None:
+        clean_self = self._get_self_raw_path()
+        return os.path.normcase(clean_self) if clean_self else None
+
+    def _protected_data(self):
+        install = _resolve_clean_path(self.cover_folder_path)
+        storage = _resolve_clean_path(paths.layout().storage)
+        roots = {_resolve_clean_path(install / paths.USERDATA), _resolve_clean_path(install / paths.LEGACY_GACHA),
+                 _resolve_clean_path(install / paths.legacy_name(paths.OLD_GACHA))}
+        if storage != install:
+            roots.add(storage)
+        else:
+            roots.update(install / name.split("/")[0] for name in (*paths.CRITICAL, *paths.OPTIONAL))
+            roots.update(install / name for name in ("backup", "cache", "external", paths.MIGRATION_RECORD))
+        return roots
+
+    def _check_staging_path(self, path):
+        candidate = _resolve_clean_path(path)
+        cache = _resolve_clean_path(self.temp_path)
+        if candidate != cache and candidate.is_relative_to(cache):
+            return
+        install = _resolve_clean_path(self.cover_folder_path)
+        protected = self._protected_data() | {cache}
+        if candidate == install or any(p.is_relative_to(candidate) or candidate.is_relative_to(p) for p in protected):
+            raise UpdateError(tr("更新临时路径与用户数据目录重叠：{path}").format(path=path))
+
     def _get_files_to_overwrite(self) -> list[tuple[str, str]]:
         items = []
-        if not self.extract_folder_path or not os.path.isdir(self.extract_folder_path):
+        if not self.extract_folder_path:
             return items
-        for root, _, files in os.walk(self.extract_folder_path):
+        walk_root = to_windows_long_path(self.extract_folder_path)
+        if not os.path.isdir(walk_root):
+            return items
+        self._check_staging_path(self.extract_folder_path)
+        protected = self._protected_data()
+        staging = _resolve_clean_path(self.extract_folder_path)
+        for root, directories, files in os.walk(walk_root):
+            self._check_cancelled()
+            if root == walk_root:
+                directories[:] = [d for d in directories if d.casefold() != paths.USERDATA]
+            rel_dir = os.path.relpath(root, walk_root) if root != walk_root else ""
             for fname in files:
-                src = os.path.join(root, fname)
-                rel = os.path.relpath(src, self.extract_folder_path)
+                src_fs = os.path.join(root, fname)
+                if not _resolve_clean_path(src_fs).is_relative_to(staging):
+                    continue
+                rel = os.path.join(rel_dir, fname)
+                src = os.path.join(self.extract_folder_path, rel)
                 dest = os.path.join(self.cover_folder_path, rel)
+                relative = Path(rel).as_posix().casefold()
+                if (any(relative == key or relative.startswith(key + "/") for key in USER_DATA_MARKERS)
+                        or paths.is_extra_backup(f"{paths.GACHA}/{relative}")):
+                    continue
+                resolved = _resolve_clean_path(dest)
+                if any(resolved.is_relative_to(directory) for directory in protected):
+                    continue
                 items.append((src, dest))
         return items
 
     def _describe_user_data(self) -> str:
         """描述当前用户数据文件（config.yaml 等）的状态，用于更新前后对比"""
         parts = []
-        config_path = os.path.abspath("./config.yaml")
-        if os.path.exists(config_path):
-            parts.append(f"config.yaml[{describe_path(config_path)}]")
+        config_name = paths.CONFIG
+        config_path = paths.config_path()
+        if os.path.exists(to_windows_long_path(config_path)):
+            parts.append(f"{config_name}[{describe_path(config_path)}]")
         else:
-            parts.append("config.yaml[不存在]")
+            parts.append(f"{config_name}[不存在]")
         try:
             leftovers = [
-                name for name in os.listdir(os.path.dirname(config_path))
-                if name.startswith("config.yaml.") or name.startswith("config.yaml.bak")
+                name for name in os.listdir(to_windows_long_path(os.path.dirname(config_path)))
+                if name.startswith(f"{config_name}.")
             ]
             if leftovers:
                 parts.append(f"残留文件={sorted(leftovers)}")
@@ -546,40 +638,53 @@ class UpdateEngine:
             pass
         return " ".join(parts)
 
-    def _warn_user_data_in_package(self, files: list[tuple[str, str]]):
-        """更新包中若携带用户数据文件（如 config.yaml），覆盖会直接抹掉用户配置，必须告警留痕"""
-        for _, dest in files:
-            rel = os.path.relpath(dest, self.cover_folder_path)
-            rel_norm = rel.replace("\\", "/")
-            if rel_norm == "config.yaml" or rel_norm.startswith(("settings/", "config/workflows/")):
-                self._log("warning", f"更新包包含用户数据文件，覆盖后会覆盖用户现有数据: {rel}")
-
     def _check_target_files_locked(self, files: list[tuple[str, str]]) -> list[str]:
         locked = []
         self_path = self._get_self_path()
-        for _, dest in files:
-            norm_dest = os.path.normcase(os.path.normpath(os.path.abspath(dest)))
-            if self_path and norm_dest == self_path:
-                continue
-            if os.path.exists(dest) and self._is_file_locked(dest):
-                locked.append(str(dest))
+        message = tr("正在检测文件占用...")
+        total = len(files)
+        last_emitted = 0
+        self._emit_progress(UpdateStage.COVER, message, 0, total)
+        for completed, (_, dest) in enumerate(files, 1):
+            self._check_cancelled()
+            if (not self_path or _normalize_compare_path(dest) != self_path) and self._is_file_locked(dest):
+                locked.append(strip_windows_long_path(str(dest)))
+            if self._should_emit_cover_progress(completed, last_emitted, total):
+                self._emit_progress(UpdateStage.COVER, message, completed, total)
+                last_emitted = completed
         return locked
 
     def _filter_changed_files(self, files: list[tuple[str, str]]) -> list[tuple[str, str]]:
-        changed = []
-        for src, dest in files:
+        if not files:
+            return []
+        total = len(files)
+        message = tr("正在比对文件内容...")
+        self._emit_progress(UpdateStage.COVER, message, 0, total)
+
+        def needs_overwrite(pair):
             self._check_cancelled()
-            if self._needs_overwrite(src, dest):
-                changed.append((src, dest))
+            return self._needs_overwrite(*pair)
+
+        # 只并发读取。分批限制排队任务数，按原顺序收集结果，进度回调仍在更新线程执行。
+        changed = []
+        completed = last_emitted = 0
+        with ThreadPoolExecutor(max_workers=FILE_COMPARE_WORKERS) as pool:
+            for batch in batched(files, FILE_COMPARE_BATCH_SIZE):
+                for pair, needed in zip(batch, pool.map(needs_overwrite, batch)):
+                    if needed:
+                        changed.append(pair)
+                    completed += 1
+                    if self._should_emit_cover_progress(completed, last_emitted, total):
+                        self._emit_progress(UpdateStage.COVER, message, completed, total)
+                        last_emitted = completed
         return changed
 
     def _needs_overwrite(self, src: str, dest: str) -> bool:
-        if not os.path.exists(dest):
-            return True
-
+        src_fs = to_windows_long_path(src)
+        dest_fs = to_windows_long_path(dest)
         try:
-            src_stat = os.stat(src)
-            dest_stat = os.stat(dest)
+            dest_stat = os.stat(dest_fs)
+            src_stat = os.stat(src_fs)
         except OSError:
             return True
 
@@ -588,17 +693,17 @@ class UpdateEngine:
         if src_stat.st_size == 0:
             return False
 
-        return not self._files_equal(src, dest)
+        return not self._files_equal(src_fs, dest_fs)
 
     def _files_equal(
         self,
-        src: str,
-        dest: str,
+        src_fs: str,
+        dest_fs: str,
         chunk_size: int = FILE_COMPARE_CHUNK_SIZE,
     ) -> bool:
         try:
-            with open(src, "rb", buffering=chunk_size) as src_file, open(
-                dest, "rb", buffering=chunk_size
+            with open(src_fs, "rb", buffering=chunk_size) as src_file, open(
+                dest_fs, "rb", buffering=chunk_size
             ) as dest_file:
                 while True:
                     src_chunk = src_file.read(chunk_size)
@@ -632,24 +737,28 @@ class UpdateEngine:
         parent = os.path.dirname(path)
         if not parent or parent in created_dirs:
             return
-        os.makedirs(parent, exist_ok=True)
+        os.makedirs(to_windows_long_path(parent), exist_ok=True)
         created_dirs.add(parent)
 
     def _replace_or_copy(self, src: str, dest: str):
+        src_fs = to_windows_long_path(src)
+        dest_fs = to_windows_long_path(dest)
         if self._is_same_drive(src, dest):
             try:
-                os.replace(src, dest)
+                os.replace(src_fs, dest_fs)
                 return
             except OSError as e:
                 # 目标被其他进程占用时 os.replace 会失败，退化为 copy2（非原子）。
                 # config.yaml 等用户文件若走到这里，写入中途被中断就会截断。
                 self._log("warning", f"覆盖文件 os.replace 失败（errno={getattr(e, 'winerror', None) or e.errno}），"
                                      f"退化为复制（非原子）: {os.path.abspath(dest)}\n{traceback.format_exc()}")
-        shutil.copy2(src, dest)
+        shutil.copy2(src_fs, dest_fs)
 
     def _is_same_drive(self, src: str, dest: str) -> bool:
-        src_drive = os.path.normcase(os.path.splitdrive(os.path.abspath(src))[0])
-        dest_drive = os.path.normcase(os.path.splitdrive(os.path.abspath(dest))[0])
+        src_clean = _clean_abs_path(src)
+        dest_clean = _clean_abs_path(dest)
+        src_drive = os.path.normcase(os.path.splitdrive(src_clean)[0])
+        dest_drive = os.path.normcase(os.path.splitdrive(dest_clean)[0])
         return src_drive == dest_drive
 
     def _should_emit_cover_progress(self, completed: int, last_emitted: int, total: int) -> bool:
@@ -660,12 +769,12 @@ class UpdateEngine:
 
     def _remove_cleanup_file(self, path: str):
         try:
-            os.remove(path)
+            os.remove(to_windows_long_path(path))
         except FileNotFoundError:
             return
         except OSError as e:
             if self._is_file_locked(path):
-                raise UpdateBlockedError(tr("临时文件被占用，无法清理"), [path]) from e
+                raise UpdateBlockedError(tr("临时文件被占用，无法清理"), [strip_windows_long_path(path)]) from e
             raise
 
     def _remove_cleanup_tree(self, folder: str):
@@ -673,52 +782,58 @@ class UpdateEngine:
 
         def _onexc(func, path, exc):
             del func, exc
-            failed_paths.append(path)
+            failed_paths.append(strip_windows_long_path(path))
 
-        shutil.rmtree(folder, onexc=_onexc)
+        shutil.rmtree(to_windows_long_path(folder), onexc=_onexc)
 
         if failed_paths:
             unique_paths = list(dict.fromkeys(failed_paths))
             raise UpdateBlockedError(tr("临时文件被占用，无法清理"), unique_paths)
 
     def _is_file_locked(self, path: str) -> bool:
-        if not os.path.exists(path):
-            return False
+        fs_path = to_windows_long_path(path)
         try:
-            fd = os.open(path, os.O_RDWR | os.O_EXCL)
+            fd = os.open(fs_path, os.O_RDWR | os.O_EXCL)
             os.close(fd)
+            return False
+        except FileNotFoundError:
             return False
         except OSError:
             return True
 
     def _is_folder_locked(self, folder: str) -> tuple[bool, list[str]]:
-        if not os.path.isdir(folder):
+        walk_root = to_windows_long_path(folder)
+        if not os.path.isdir(walk_root):
             return False, []
         locked = []
-        for root, _, files in os.walk(folder):
+        for root, _, files in os.walk(walk_root):
             for f in files:
                 full = os.path.join(root, f)
                 if self._is_file_locked(full):
-                    locked.append(full)
+                    locked.append(strip_windows_long_path(full))
         return bool(locked), locked
 
     def _ensure_self_renamed(self, files: list[tuple[str, str]]) -> bool:
-        self_path = os.path.abspath(sys.argv[0])
-        norm_self = os.path.normcase(os.path.normpath(self_path))
-        targets = {os.path.normcase(os.path.normpath(d)) for _, d in files}
+        self_path = self._get_self_raw_path()
+        if not self_path:
+            return True
+        norm_self = os.path.normcase(self_path)
+        targets = {_normalize_compare_path(d) for _, d in files}
         if norm_self not in targets:
             return True
 
         root, ext = os.path.splitext(self_path)
         backup = f"{root}.old{ext}"
-        if os.path.exists(backup):
+        self_fs = to_windows_long_path(self_path)
+        backup_fs = to_windows_long_path(backup)
+        if os.path.exists(backup_fs):
             try:
-                os.remove(backup)
+                os.remove(backup_fs)
             except Exception:
                 self._log("error", f"无法删除旧的备份文件: {backup}")
                 return False
         try:
-            os.replace(self_path, backup)
+            os.replace(self_fs, backup_fs)
             self.self_backup_path = backup
             return True
         except Exception as e:
@@ -727,7 +842,7 @@ class UpdateEngine:
 
     def _cleanup_self_backup(self):
         backup = self.self_backup_path
-        if not backup or not os.path.exists(backup):
+        if not backup or not os.path.exists(to_windows_long_path(backup)):
             return
 
         command = self._build_self_cleanup_command(backup)
@@ -763,7 +878,7 @@ class UpdateEngine:
 
         project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
         helper_script = os.path.join(project_root, "updater.py")
-        if os.path.exists(helper_script):
+        if os.path.exists(to_windows_long_path(helper_script)):
             return [sys.executable, helper_script, *args]
 
         helper = self._get_cleanup_helper_path(backup)
@@ -772,18 +887,16 @@ class UpdateEngine:
         return None
 
     def _get_cleanup_helper_path(self, backup: str) -> str | None:
-        backup_root, backup_ext = os.path.splitext(os.path.abspath(backup))
+        clean_backup = _clean_abs_path(backup)
+        backup_root, backup_ext = os.path.splitext(clean_backup)
         if backup_root.endswith(".old"):
             candidate = f"{backup_root[:-4]}{backup_ext}"
-            if os.path.exists(candidate):
-                return candidate
+            if os.path.exists(to_windows_long_path(candidate)):
+                return paths.runtime_path(candidate)
 
-        try:
-            candidate = os.path.abspath(sys.argv[0])
-        except Exception:
-            return None
-        if os.path.exists(candidate):
-            return candidate
+        candidate = self._get_self_raw_path()
+        if candidate and os.path.exists(to_windows_long_path(candidate)):
+            return paths.runtime_path(candidate)
         return None
 
     def _creationflags(self) -> int:

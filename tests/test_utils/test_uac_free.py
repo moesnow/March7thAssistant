@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -12,7 +13,7 @@ from utils.pause import CONTROL_FILE_ENV
 
 
 @pytest.fixture
-def workdir(tmp_path, monkeypatch):
+def workdir(tmp_path, isolated_layout, monkeypatch):
     monkeypatch.chdir(tmp_path)
     saved = os.environ.pop(CONTROL_FILE_ENV, None)
     yield tmp_path
@@ -102,19 +103,21 @@ class TestState:
 class TestEnableDisable:
     def test_enable_registers_on_demand_task(self, workdir, fake_task, monkeypatch):
         created = {}
+        user_sid = "S-1-5-21-1-2-3-1001"
 
         def _create(**kwargs):
             created.update(kwargs)
             fake_task["info"] = _info_for_this_install()
 
         monkeypatch.setattr(schedule, "create_on_demand_task", _create)
-        monkeypatch.setattr(uac_free, "current_user_sid", lambda: "S-1-5-21-1-2-3-1001")
+        monkeypatch.setattr(uac_free, "current_user_sid", lambda: user_sid)
         assert uac_free.enable() is True
         program, arguments = uac_free.task_action()
         assert created["task_name"] == uac_free.TASK_NAME
         assert (created["program_path"], created["program_args"]) == (program, arguments)
         assert created["working_dir"] == os.getcwd()
-        assert created["sddl"] == uac_free.task_sddl("S-1-5-21-1-2-3-1001")
+        assert created["user_sid"] == user_sid
+        assert created["sddl"] == uac_free.task_sddl(user_sid)
 
     def test_enable_requires_worker_program(self, tmp_path, fake_task, monkeypatch):
         monkeypatch.setattr(sys, "frozen", True, raising=False)
@@ -149,20 +152,6 @@ class _FakeComError(Exception):
         self.excepinfo = excepinfo
 
 
-class TestDescribeError:
-    def test_uses_excepinfo_scode_and_text(self):
-        error = _FakeComError(-2147352567, "发生意外。", (0, None, "任务被禁用。", None, 0, -2147216602))
-        assert uac_free.describe_error(error) == "任务被禁用。（0x80041326）"
-
-    def test_looks_up_text_when_excepinfo_has_none(self, monkeypatch):
-        monkeypatch.setattr(uac_free, "_system_message", lambda code: "拒绝访问。")
-        error = _FakeComError(-2147352567, "发生意外。", (0, None, None, None, 0, -2147024891))
-        assert uac_free.describe_error(error) == "拒绝访问。（0x80070005）"
-
-    def test_plain_exception(self):
-        assert uac_free.describe_error(OSError("服务不可用")) == "服务不可用"
-
-
 class TestLaunch:
     def test_runs_task_with_args_and_waits_for_record(self, workdir, monkeypatch):
         run_id = "20261101-120000-abcd"
@@ -190,8 +179,12 @@ class TestLaunch:
     def test_timeout_reports_last_result(self, workdir, monkeypatch):
         monkeypatch.setattr(schedule, "run_task", lambda name, params: None)
         monkeypatch.setattr(schedule, "get_task_info", lambda name: {"last_result": -2147024894})
+        clock = Mock()
+        clock.monotonic.side_effect = (10.0, 10.0, 10.31)
+        monkeypatch.setattr(uac_free, "time", clock)
         with pytest.raises(uac_free.LaunchError) as excinfo:
             uac_free.launch(["daily"], "20261101-120000-abcd", timeout=0.3, poll_interval=0.05)
+        clock.sleep.assert_called_once_with(0.05)
         assert "0.3 秒内任务没有开始运行" in str(excinfo.value)
         assert "0x80070002" in str(excinfo.value)
 

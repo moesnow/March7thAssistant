@@ -25,6 +25,12 @@ def config(tmp_path, monkeypatch):
     return cfg
 
 
+def expanded(card, state):
+    """展开或收起的动画已经播完（按动画状态判断，不按固定时长等待）。"""
+    from PySide6.QtCore import QAbstractAnimation
+    return card.isExpand is state and card.expandAni.state() == QAbstractAnimation.State.Stopped
+
+
 def reload_config(config):
     result = Config.__new__(Config)
     Config.__init__(result, "assets/config/version.txt", "assets/config/config.example.yaml", config.config_path)
@@ -33,20 +39,22 @@ def reload_config(config):
 
 def test_config_fixture_preserves_shared_instance(config):
     import module.config as config_module
-    from app import setting_interface
+    from app.content.settings import run_mode
     from app.card import comboboxsettingcard2
 
     assert config is cfg is config_module.cfg
-    assert setting_interface.cfg is cfg
+    assert run_mode.cfg is cfg
     assert comboboxsettingcard2.cfg is cfg
     config.set_value("ui_language", "ja_JP")
-    assert setting_interface.cfg.get_value("ui_language") == "ja_JP"
+    assert run_mode.cfg.get_value("ui_language") == "ja_JP"
     assert comboboxsettingcard2.cfg.get_value("ui_language") == "ja_JP"
 
 
 @native_gui_test
-@pytest.mark.parametrize("language", ["zh_CN", "en_US", "zh_TW", "ja_JP", "ko_KR"])
-@pytest.mark.parametrize("theme", [Theme.LIGHT, Theme.DARK])
+@pytest.mark.parametrize("language, theme", [
+    *((language, Theme.LIGHT) for language in ("zh_CN", "en_US", "zh_TW", "ja_JP", "ko_KR")),
+    ("zh_CN", Theme.DARK),  # 深色只换配色，布局断言与浅色相同，留一份截图即可
+])
 def test_native_card_layout_and_persistence(qtbot, config, language, theme, tmp_path):
     from app.card.game_path_setting_card import GamePathSettingCard
     from app.card.expandable_switch_setting_card import ExpandableSwitchSettingCard
@@ -81,15 +89,13 @@ def test_native_card_layout_and_persistence(qtbot, config, language, theme, tmp_
         qtbot.mouseClick(card.button, Qt.MouseButton.LeftButton)
         assert clicked == [True] and not card.isExpand
         qtbot.mouseClick(card.card.expandButton, Qt.MouseButton.LeftButton)
-        qtbot.wait(250)
-        assert card.isExpand and card.height() > card.card.height()
+        qtbot.waitUntil(lambda: expanded(card, True))
+        assert card.height() > card.card.height()
         assert not card.epicDescription.isVisible()
         direct_height = card.height()
         card.comboBox.setCurrentIndex(1)
-        qtbot.wait(80)
         assert config.game_launch_method == "epic"
-        assert card.epicDescription.isVisible()
-        assert card.height() > direct_height
+        qtbot.waitUntil(lambda: card.epicDescription.isVisible() and card.height() > direct_height)
         assert reload_config(config).game_launch_method == "epic"
         # 自动探测与手选路径共用的写入操作不会改变启动方式。
         config.set_value("game_path", r"D:\New Location\StarRail.exe")
@@ -109,16 +115,14 @@ def test_native_card_layout_and_persistence(qtbot, config, language, theme, tmp_
         preview.save(str(tmp_path / f"game-path-{language}-{theme.value}.png"))
         # 实际 Fluent 下拉菜单可打开并切换回直接启动。
         qtbot.mouseClick(card.comboBox, Qt.MouseButton.LeftButton)
-        qtbot.wait(50)
-        assert card.comboBox.dropMenu is not None
+        qtbot.waitUntil(lambda: card.comboBox.dropMenu is not None)
         card.comboBox.dropMenu.close()
         card.comboBox.setCurrentIndex(0)
-        qtbot.wait(50)
         assert reload_config(config).game_launch_method == "direct"
-        assert not card.epicDescription.isVisible()
+        qtbot.waitUntil(lambda: not card.epicDescription.isVisible())
         qtbot.mouseClick(card.card.expandButton, Qt.MouseButton.LeftButton)
-        qtbot.wait(250)
-        assert not card.isExpand and card.height() == card.card.height()
+        qtbot.waitUntil(lambda: expanded(card, False))
+        assert card.height() == card.card.height()
     finally:
         localization.load_language(previous_language)
         setTheme(Theme.LIGHT)
@@ -127,24 +131,22 @@ def test_native_card_layout_and_persistence(qtbot, config, language, theme, tmp_
 @native_gui_test
 def test_settings_page_integrates_path_card(qtbot, config, monkeypatch):
     import app.setting_interface as settings
-    monkeypatch.setattr(settings, "cfg", config)
     interface = settings.SettingInterface()
     qtbot.addWidget(interface)
     interface.resize(1050, 800)
     interface.show()
-    interface.stackedWidget.setCurrentWidget(interface.ProgramGroup)
+    interface.showCategory("run_mode")
+    page = interface.pages["run_mode"]
     qtbot.wait(100)
-    card = interface.gamePathCard
-    assert card.parentWidget() is interface.ProgramGroup
+    card = page.host.gamePathCard
+    assert card.parentWidget() is page.views["local"].body
     assert card.launchMethodCard.parentWidget() is card.view
-    initial = interface.stackedWidget.height()
+    initial = card.height()
     card.setExpand(True)
-    qtbot.wait(250)
+    qtbot.waitUntil(lambda: expanded(card, True))
     card.comboBox.setCurrentIndex(1)
-    qtbot.wait(100)
-    assert interface.stackedWidget.height() > initial
-    assert interface.stackedWidget.height() >= interface.ProgramGroup.sizeHint().height()
+    qtbot.waitUntil(lambda: card.height() > initial and page.view.height() >= page.viewport().height())
     card.setExpand(False)
-    qtbot.wait(250)
+    qtbot.waitUntil(lambda: expanded(card, False))
     assert card.height() == card.card.height()
-    assert interface.stackedWidget.height() == initial
+    assert card.height() == initial

@@ -13,7 +13,7 @@
             {
                 "target_screen": "map",
                 "actions_list": [
-                    "auto.press_key(cfg.get_value('hotkey_map', 'm'))",
+                    "auto.press_key(cfg.get_game_hotkey('hotkey_map', 'm'))",
                     "time.sleep(2)",
                     "auto.click_element('./assets/images/zh_CN/map/back.png', 'image', 0.9)"
                 ]
@@ -21,7 +21,7 @@
             {
                 "target_screen": "stellar_warp",
                 "actions_list": [
-                    "auto.press_key(cfg.get_value('hotkey_warp', 'f3'))",
+                    "auto.press_key(cfg.get_game_hotkey('hotkey_warp', 'f3'))",
                     "time.sleep(2)",
                     "auto.click_element('./assets/images/share/warp/stellar_warp.png', 'image', 0.9)"
                 ]
@@ -29,7 +29,7 @@
             {
                 "target_screen": "incoming_message",
                 "actions_list": [
-                    "auto.press_key(cfg.get_value('hotkey_message', 'p'))"
+                    "auto.press_key(cfg.get_game_hotkey('hotkey_message', 'p'))"
                 ]
             }
         ]
@@ -503,7 +503,7 @@
                     "auto.click_element('前往参与', 'text', None, 10, crop=(684.0 / 1920, 278.0 / 1080, 981.0 / 1920, 656.0 / 1080))"
                 ],
                 "actions_list_on_timeout": [
-                    "auto.press_key('f')"
+                    "auto.press_key(cfg.get_game_hotkey('hotkey_interact', 'f'))"
                 ]
             },
             {
@@ -514,7 +514,7 @@
                     "auto.click_element('前往参与', 'text', None, 10, crop=(684.0 / 1920, 278.0 / 1080, 981.0 / 1920, 656.0 / 1080))"
                 ],
                 "actions_list_on_timeout": [
-                    "auto.press_key('f')"
+                    "auto.press_key(cfg.get_game_hotkey('hotkey_interact', 'f'))"
                 ]
             },
             {
@@ -1079,61 +1079,6 @@
                 "target_screen": "main",
                 "actions_list": [
                     "auto.press_key('esc')"
-                ]
-            },
-            {
-                "target_screen": "himeko_try",
-                "actions_list": [
-                    "auto.click_element('./assets/images/zh_CN/warp/character_trial.png', 'image', 0.9)",
-                    "time.sleep(2)"
-                ]
-            }
-        ]
-    },
-    {
-        "name": "姬子试用",
-        "id": "himeko_try",
-        "image_path": "./assets/images/screen/warp/himeko_try.png",
-        "actions": [
-            {
-                "target_screen": "stellar_warp",
-                "actions_list": [
-                    "auto.press_key('esc')"
-                ]
-            },
-            {
-                "target_screen": "himeko_try_banner",
-                "actions_list": [
-                    "auto.click_element('./assets/images/zh_CN/warp/start_trial.png', 'image', 0.9)",
-                    "time.sleep(2)"
-                ]
-            }
-        ]
-    },
-    {
-        "name": "姬子试用-弹窗",
-        "id": "himeko_try_banner",
-        "image_path": "./assets/images/screen/warp/himeko_try_banner.png",
-        "actions": [
-            {
-                "target_screen": "himeko_prepare",
-                "actions_list": [
-                    "auto.press_key('esc')"
-                ]
-            }
-        ]
-    },
-    {
-        "name": "姬子试用-准备战斗",
-        "id": "himeko_prepare",
-        "image_path": "./assets/images/screen/warp/himeko_prepare.png",
-        "actions": [
-            {
-                "target_screen": "himeko_try",
-                "actions_list": [
-                    "auto.press_key('esc')",
-                    "time.sleep(1)",
-                    "auto.click_element('./assets/images/zh_CN/base/confirm.png', 'image', 0.9, 10)"
                 ]
             }
         ]
