@@ -47,6 +47,53 @@ def _character_key(summary):
     return (None if summary["is_trailblazer"] else summary["name"], summary["path"])
 
 
+def _record_key(record):
+    """角色记录和失败记录的稳定身份键；兼容没有 is_trailblazer 的旧记录。"""
+    is_trailblazer = record.get("is_trailblazer")
+    if is_trailblazer is None:
+        is_trailblazer = record["name"] == TRAILBLAZER_NAME
+    return (None if is_trailblazer else record["name"], record["path"])
+
+
+def _backfill_regressed(previous, current):
+    """补跑结果是否丢失了首轮已确认的数据，警告数不能单独作为替换依据。"""
+    if previous.get("element") is not None and current.get("element") is None:
+        return True
+    if previous.get("is_trailblazer") and previous.get("name") != TRAILBLAZER_NAME:
+        current_warnings = current.get("warnings", [])
+        if current.get("name") == TRAILBLAZER_NAME and any("未能识别开拓者昵称" in w for w in current_warnings):
+            return True
+    previous_stats = {(group, key) for group, rows in (previous.get("stats") or {}).items() for key in (rows or {})}
+    current_stats = {(group, key) for group, rows in (current.get("stats") or {}).items() for key in (rows or {})}
+    if not previous_stats <= current_stats:
+        return True
+    previous_cone = previous.get("light_cone")
+    if previous_cone is not None:
+        current_cone = current.get("light_cone")
+        if current_cone is None:
+            return True
+        if not set(previous_cone.get("stats") or {}) <= set(current_cone.get("stats") or {}):
+            return True
+        if any(previous_cone.get(field) is not None and current_cone.get(field) is None
+               for field in ("name", "path", "level", "max_level", "superimposition")):
+            return True
+    current_skills = {skill.get("type"): skill for skill in current.get("skills") or []}
+    for skill in previous.get("skills") or []:
+        latest = current_skills.get(skill.get("type"))
+        if latest is None:
+            return True
+        if any(skill.get(field) is not None and latest.get(field) is None for field in ("level", "max_level")):
+            return True
+    current_pieces = {piece.get("slot"): piece for piece in (current.get("relics") or {}).get("pieces") or []}
+    for piece in (previous.get("relics") or {}).get("pieces") or []:
+        latest = current_pieces.get(piece.get("slot"))
+        if latest is None or not latest.get("main_stat") or not latest.get("set") or latest.get("level") is None:
+            return True
+        if len(latest.get("sub_stats") or []) < len(piece.get("sub_stats") or []):
+            return True
+    return False
+
+
 class CharacterExport:
     def __init__(self, reader=None, output=OUTPUT, partial=PARTIAL, backfill=False):
         self.reader = reader or CharacterReader()
@@ -150,7 +197,7 @@ class CharacterExport:
         name = summary["name"] or TRAILBLAZER_NAME
         log.error(f"{name}（{summary['path']}）读取失败，已跳过")
         self.seen.add(key)
-        self.failed.append({"name": name, "path": summary["path"]})
+        self.failed.append({"name": name, "path": summary["path"], "is_trailblazer": summary["is_trailblazer"]})
         return True
 
     def _current_summary(self):
@@ -270,9 +317,12 @@ class CharacterExport:
         key = _character_key(summary)
         if key in self._backfill_previous:
             index, previous = self._backfill_previous.pop(key)
-            if len(warnings) <= len(previous["warnings"]):
+            regressed = _backfill_regressed(previous, character)
+            if len(warnings) <= len(previous["warnings"]) and not regressed:
                 self.characters[index] = character
                 log.info(f"[补全] {name}（{summary['path']}/{element}）警告 {len(previous['warnings'])} -> {len(warnings)}")
+            elif regressed:
+                log.info(f"[补全] {name} 补跑结果丢失已确认数据（警告 {len(previous['warnings'])} -> {len(warnings)}），保留上次结果")
             else:
                 log.info(f"[补全] {name} 警告未减少（{len(previous['warnings'])} -> {len(warnings)}），保留上次结果")
         else:
@@ -288,9 +338,8 @@ class CharacterExport:
         targets = {}
         for index, character in enumerate(self.characters):
             if character.get("warnings"):
-                key = (None if character.get("is_trailblazer") else character["name"], character["path"])
-                targets[key] = (index, character)
-        failed_keys = {(None if item["name"] == TRAILBLAZER_NAME else item["name"], item["path"]) for item in self.failed}
+                targets[_record_key(character)] = (index, character)
+        failed_keys = {_record_key(item) for item in self.failed}
         if not targets and not failed_keys:
             return
         log.info(f"开始补全 {len(targets) + len(failed_keys)} 个未完整读取的角色")
@@ -308,21 +357,15 @@ class CharacterExport:
             self.seen.add(key)
         self._backfill_previous.clear()
         if kept_keys:
-            self.failed = [
-                item for item in self.failed
-                if (None if item["name"] == TRAILBLAZER_NAME else item["name"], item["path"]) not in kept_keys
-            ]
+            self.failed = [item for item in self.failed if _record_key(item) not in kept_keys]
         # 若此前失败的角色补跑仍未读到且不在 self.failed，按去重保留
-        recovered = {
-            (None if c.get("is_trailblazer") else c["name"], c["path"])
-            for c in self.characters
-        }
-        seen_failed = {(item["name"], item["path"]) for item in self.failed}
+        recovered = {_record_key(character) for character in self.characters}
+        seen_failed = {_record_key(item) for item in self.failed}
         for item in previous_failed:
-            key = (None if item["name"] == TRAILBLAZER_NAME else item["name"], item["path"])
-            if key not in recovered and (item["name"], item["path"]) not in seen_failed:
+            key = _record_key(item)
+            if key not in recovered and key not in seen_failed:
                 self.failed.append(item)
-                seen_failed.add((item["name"], item["path"]))
+                seen_failed.add(key)
 
     def _reread_totals(self, totals):
         """重新识别详情页的总值。只需要一次 OCR，比重读属性详情快得多。"""
@@ -351,7 +394,7 @@ class CharacterExport:
             "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "complete": complete,
             "characters": self.characters,
-            "failed": self.failed,
+            "failed": [{"name": item["name"], "path": item["path"]} for item in self.failed],
         }
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         temporary = f"{path}.tmp"

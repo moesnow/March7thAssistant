@@ -1785,6 +1785,130 @@ def test_backfill_failure_keeps_first_pass_result_without_marking_failed(monkeyp
     assert ("乙", "记忆") in exp.seen
 
 
+def test_backfill_failure_keeps_custom_trailblazer_first_pass_without_marking_failed(monkeypatch):
+    exp = CharacterExport(reader=SimpleNamespace(close=lambda: None), backfill=True)
+    first_pass = {"name": "星穹旅人", "is_trailblazer": True, "path": "记忆", "warnings": ["详情页没有读到防御力，未能交叉校验"]}
+    exp.characters = [first_pass]
+    exp.failed = []
+    exp.seen = {(None, "记忆")}
+
+    def fake_walk():
+        summary = {"name": "星穹旅人", "is_trailblazer": True, "path": "记忆"}
+        exp.interrupted_character = True
+        assert exp._give_up(summary) is False
+        exp.interrupted_character = True
+        assert exp._give_up(summary) is True
+        return True
+
+    monkeypatch.setattr(exp, "_walk_with_restarts", fake_walk)
+    exp._backfill()
+    assert exp.characters == [first_pass]
+    assert exp.failed == []
+    assert (None, "记忆") in exp.seen
+
+
+def test_backfill_retries_failed_trailblazer_with_custom_nickname(monkeypatch, tmp_path):
+    exp = CharacterExport(reader=SimpleNamespace(close=lambda: None), backfill=True)
+    summary = {"name": "星穹旅人", "is_trailblazer": True, "path": "记忆"}
+    exp.interrupted_character = True
+    assert exp._give_up(summary) is False
+    exp.interrupted_character = True
+    assert exp._give_up(summary) is True
+    assert exp.seen == {(None, "记忆")}
+    assert [item["name"] for item in exp.failed] == ["星穹旅人"]
+    exp._save(str(tmp_path / "out.json"), False)
+    assert json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["failed"] == [
+        {"name": "星穹旅人", "path": "记忆"}
+    ]
+
+    def fake_walk():
+        assert (None, "记忆") not in exp.seen
+        assert ("星穹旅人", "记忆") not in exp.seen
+        exp.characters.append({"name": "星穹旅人", "is_trailblazer": True, "path": "记忆", "warnings": []})
+        exp.seen.add((None, "记忆"))
+        return True
+
+    monkeypatch.setattr(exp, "_walk_with_restarts", fake_walk)
+    exp._backfill()
+    assert exp.failed == []
+    assert [character["name"] for character in exp.characters] == ["星穹旅人"]
+
+
+def test_backfill_does_not_replace_confirmed_relics_with_empty_relic_list(tmp_path):
+    reader = SectionReader()
+    reader.begin_summary = lambda: (Done(reader.first_summary), reader.avatar)
+    piece = {
+        "slot": "头部", "level": 15, "set": "闪耀功勋的魔法少女", "set_count": 1,
+        "main_stat": {"stat": "hp", "value": 705, "percent": False},
+        "sub_stats": [{"stat": "crit_rate", "value": 11.3, "percent": True}],
+    }
+    job = CharacterExport(reader, output=str(tmp_path / "out.json"), partial=str(tmp_path / "part.json"), backfill=True)
+    reader.first_summary = full_summary_lines(without=("防御力",))
+    reader.begin_relics = lambda skip_slots=(): ["头部"]
+    reader.finish_relics = lambda pending, known=None: (
+        {"sets": [{"name": "闪耀功勋的魔法少女", "pieces": 1}], "pieces": [piece], "by_slot": {"头部": piece}}, [])
+    job.read_character()
+    first = job.characters[0]
+    assert first["warnings"] == ["详情页没有读到防御力，未能交叉校验"]
+    assert [confirmed["slot"] for confirmed in first["relics"]["pieces"]] == ["头部"]
+
+    # 模拟补跑：详情总值补齐了，但遗器连续两次读取失败，警告数同为 1 也不能覆盖已确认遗器。
+    reader.first_summary = full_summary_lines()
+    reader.finish_relics = lambda pending, known=None: ({"sets": [], "pieces": [], "by_slot": {}}, ["遗器读取失败"])
+    job._backfill_previous = {("火花", "欢愉"): (0, first)}
+    job.seen.discard(("火花", "欢愉"))
+    job.read_character()
+    assert job.characters == [first]
+
+
+def test_backfill_regression_check_covers_confirmed_fields():
+    from copy import deepcopy
+
+    from tasks.character_export import _backfill_regressed
+
+    complete = {
+        "name": "星穹旅人", "is_trailblazer": True, "path": "记忆", "element": "冰",
+        "stats": {"base": {"hp": {"total": 1, "base": 1, "extra": 0}}, "advanced": {"crit_rate": 5.0}},
+        "light_cone": {"name": "光锥", "path": "记忆", "level": 80, "max_level": 80, "superimposition": 1,
+                       "stats": {"hp": 1, "atk": 2, "def": 3}},
+        "skills": [{"type": "普攻", "level": 6, "max_level": 6}],
+        "relics": {"sets": [{"name": "套装", "pieces": 1}], "pieces": [{
+            "slot": "头部", "level": 15, "set": "套装",
+            "main_stat": {"stat": "hp", "value": 705, "percent": False},
+            "sub_stats": [{"stat": "crit_rate", "value": 3.0, "percent": True},
+                          {"stat": "atk", "value": 3.0, "percent": True}],
+        }]},
+        "warnings": ["警告"],
+    }
+    assert not _backfill_regressed(complete, deepcopy(complete))
+
+    degraded = deepcopy(complete)
+    degraded["element"] = None
+    assert _backfill_regressed(complete, degraded)
+    degraded = deepcopy(complete)
+    del degraded["stats"]["advanced"]["crit_rate"]
+    assert _backfill_regressed(complete, degraded)
+    degraded = deepcopy(complete)
+    degraded["light_cone"]["stats"].pop("def")
+    assert _backfill_regressed(complete, degraded)
+    degraded = deepcopy(complete)
+    degraded["light_cone"] = None
+    assert _backfill_regressed(complete, degraded)
+    degraded = deepcopy(complete)
+    degraded["skills"][0]["max_level"] = None
+    assert _backfill_regressed(complete, degraded)
+    degraded = deepcopy(complete)
+    degraded["relics"]["pieces"][0]["sub_stats"].pop()
+    assert _backfill_regressed(complete, degraded)
+    degraded = deepcopy(complete)
+    degraded["relics"]["pieces"] = []
+    assert _backfill_regressed(complete, degraded)
+    degraded = deepcopy(complete)
+    degraded["name"] = "开拓者"
+    degraded["warnings"] = ["未能识别开拓者昵称，使用默认名称「开拓者」"]
+    assert _backfill_regressed(complete, degraded)
+
+
 def test_relic_piece_skips_unactivated_preview_substats():
     lines = [
         L("头部", 1512, 230), L("+0", 1514, 262),
