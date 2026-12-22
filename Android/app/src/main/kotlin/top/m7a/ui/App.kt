@@ -64,6 +64,8 @@ import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.PendingReport
 import top.m7a.Privilege
+import top.m7a.QqbotBindMode
+import top.m7a.QqbotResult
 import top.m7a.R
 import top.m7a.ReportEntry
 import top.m7a.ReportState
@@ -95,6 +97,10 @@ internal class AppActions(
     val openUpdateUrl: (String) -> Unit,
     val openAppSettings: () -> Unit,
     val openNotificationSettings: () -> Unit,
+    /** 用当前设置里的 QQ 官方机器人参数发送测试消息；回调在主线程。 */
+    val testQqbotNotification: (TaskConfig, (QqbotResult) -> Unit) -> Unit,
+    /** 监听 QQ 机器人网关事件自动绑定收件标识；回调在主线程。 */
+    val bindQqbotOpenId: (TaskConfig, QqbotBindMode, String, (QqbotResult) -> Unit) -> Unit,
     val openDisplaySettings: () -> Unit,
     val openBatterySaverSettings: () -> Unit,
     val openOplusGameAssistant: () -> Unit,
@@ -168,7 +174,7 @@ internal enum class Tab(val label: Int, val icon: ImageVector) {
     SETTINGS(R.string.tab_settings, M7Icons.Settings),
 }
 
-internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK, RUN_MODE, WEB_LOGIN, TASK, TEAM, STATIONS }
+internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK, RUN_MODE, WEB_LOGIN, TASK, TEAM, STATIONS, QQBOT }
 
 /** 打开的二级页。TASK 的参数是任务页（见 taskPageArg），TEAM 的参数是队伍（见 TeamSlot.key）。 */
 internal data class Route(val page: SubPage, val arg: String? = null) {
@@ -375,6 +381,7 @@ internal fun App(
                             SubPage.TASK -> TaskPageScreen(currentPage?.arg, state, catalog, device, actions, navigator)
                             SubPage.TEAM -> TeamScreen(currentPage?.arg, state, catalog, actions, navigator)
                             SubPage.STATIONS -> StationsScreen(state, actions, navigator)
+                            SubPage.QQBOT -> QqbotScreen(state, actions, navigator)
                             null -> when (currentTab) {
                                 Tab.HOME -> HomeScreen(
                                     state, latestTaskLog, actions, navigator, appearance,

@@ -252,6 +252,17 @@ internal fun SettingsScreen(
             ThemePicker(appearance)
         }
 
+        SectionLabel(tr(R.string.settings_push))
+        PanelCard(padding = PaddingValues(0.dp)) {
+            SettingRow(
+                tr(R.string.settings_push),
+                icon = M7Icons.Notifications,
+                iconTone = pushTone(config),
+                summary = tr(pushSummaryRes(config)),
+                onClick = { navigator.open(SubPage.QQBOT) },
+            )
+        }
+
         SectionLabel(tr(R.string.settings_system))
         PanelCard(padding = PaddingValues(0.dp)) {
             if (device.sdk >= 33) {
@@ -394,6 +405,25 @@ internal fun cloudQueueChoices(current: Int): List<Int> =
 internal fun cloudQueueSummaryRes(minutes: Int): Int =
     if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) R.string.cloud_queue_minutes_unlimited_summary
     else R.string.cloud_queue_minutes_summary
+
+/** 设置页「消息推送」入口的摘要，按总开关、机器人开关和必填项给出当前状态。 */
+internal fun pushSummaryRes(config: TaskConfig): Int = when {
+    !config.notificationEnable -> R.string.settings_push_summary_off
+    !config.qqbotEnable -> R.string.settings_push_summary_no_channel
+    !pushConfigured(config) -> R.string.settings_push_summary_incomplete
+    else -> R.string.settings_push_summary_ready
+}
+
+private fun pushConfigured(config: TaskConfig): Boolean =
+    config.qqbotAppId.isNotBlank() && config.qqbotAppSecret.isNotBlank() &&
+        (config.qqbotOpenId.isNotBlank() || config.qqbotGroupOpenId.isNotBlank())
+
+private fun pushTone(config: TaskConfig): Tone = when {
+    !config.notificationEnable -> Tone.NEUTRAL
+    !config.qqbotEnable -> Tone.NEUTRAL
+    pushConfigured(config) -> Tone.SUCCESS
+    else -> Tone.WARNING
+}
 
 @Composable
 private fun cloudQueueValue(minutes: Int): String =

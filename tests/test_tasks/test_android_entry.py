@@ -45,7 +45,7 @@ WINDOWS_TARGETS = {
 # 兑换码沿用 Windows 的 main.py redemption 子任务。
 WINDOWS_REDEEM = "tasks.daily.redemption.Redemption.start"
 APP_TASKS = {"ROUTINE": "routine", "DAILY": "daily", "POWER": "power", "REDEEM": "redemption"}
-# 界面契约里设置对照表的 108 个键（ADB 与网页版共用同一份校验集合）。
+# 界面契约里设置对照表的 116 个键（ADB 与网页版共用同一份校验集合）。
 SETTING_KEYS = {
     "power_enable", "power_plan", "power_plan_keep", "power_plan_continue", "instance_type", "instance_names",
     "use_reserved_trailblaze_power", "use_fuel", "prefer_fuel_tickets", "build_target_enable", "build_target_scheme",
@@ -82,6 +82,9 @@ SETTING_KEYS = {
     "unknowable_team_number", "unknowable_fourth_plane", "unknowable_workbench",
     "unknowable_rewrite_limit", "unknowable_count", "unknowable_retry_defeat",
     "unknowable_time_limit", "unknowable_max_restarts",
+    "notification_enable", "notify_level", "notify_send_images",
+    "notify_qqbot_enable", "notify_qqbot_appid", "notify_qqbot_client_secret",
+    "notify_qqbot_openid", "notify_qqbot_group_openid",
 }
 
 
@@ -141,11 +144,13 @@ def test_single_steps_use_the_routine_step_names(entry):
 
 def test_setting_keys_match_the_contract_and_exist_in_the_template(entry):
     assert entry.SETTING_KEYS == SETTING_KEYS
-    assert len(SETTING_KEYS) == 108
+    assert len(SETTING_KEYS) == 116
     template = YAML(typ="safe").load((ROOT / "assets" / "config" / "config.example.yaml").read_text(encoding="utf-8"))
     assert SETTING_KEYS <= template.keys()
     assert entry.FIXED_SETTINGS.keys() <= template.keys()
     assert not SETTING_KEYS & entry.FIXED_SETTINGS.keys()
+    # 消息推送由用户设置决定，不能再被固定配置强制关闭。
+    assert "notification_enable" not in entry.FIXED_SETTINGS
 
 
 def test_build_settings_adds_the_fixed_values(entry):
@@ -2470,3 +2475,257 @@ def test_uncaught_bad_zip_during_task_returns_apk_corrupted(entry, device, monke
 
 
 
+# ==================== 消息推送（QQ 官方机器人） ====================
+
+QQBOT_DRAFT = {
+    "notify_qqbot_appid": "102000001",
+    "notify_qqbot_client_secret": "secret-value",
+    "notify_qqbot_openid": "user-openid",
+    "notify_qqbot_group_openid": "",
+}
+
+
+def test_qqbot_test_message_uses_the_desktop_channel_test(entry, monkeypatch):
+    from module.notification.results import Delivery
+
+    seen = {}
+
+    def fake_send_test(config, channel_id, draft):
+        seen.update(channel=channel_id, draft=draft)
+        return Delivery("2026-12-21T00:00:00+00:00", True, "")
+
+    monkeypatch.setattr("module.notification.channels.send_test", fake_send_test)
+    result = json.loads(entry.test_qqbot_notification(".", json.dumps(QQBOT_DRAFT, ensure_ascii=False)))
+
+    assert result["ok"] is True and result["code"] == ""
+    assert seen["channel"] == "qqbot"
+    assert seen["draft"] == {**QQBOT_DRAFT, "notify_qqbot_appid": "102000001"}
+    assert seen["draft"]["notify_qqbot_client_secret"] == "secret-value"
+
+
+def test_qqbot_test_message_reports_delivery_failure_code(entry, monkeypatch):
+    from module.notification.results import Delivery
+
+    monkeypatch.setattr(
+        "module.notification.channels.send_test",
+        lambda config, channel_id, draft: Delivery("2026-12-21T00:00:00+00:00", False, "auth"),
+    )
+    result = json.loads(entry.test_qqbot_notification(".", json.dumps(QQBOT_DRAFT, ensure_ascii=False)))
+
+    assert result == {"ok": False, "code": "auth", "detail": ""}
+
+
+def test_qqbot_test_message_rejects_incomplete_or_bad_draft(entry):
+    missing_receiver = {**QQBOT_DRAFT, "notify_qqbot_openid": "", "notify_qqbot_group_openid": ""}
+    assert json.loads(entry.test_qqbot_notification(".", json.dumps(missing_receiver)))["code"] == "config"
+    missing_secret = {**QQBOT_DRAFT, "notify_qqbot_client_secret": ""}
+    assert json.loads(entry.test_qqbot_notification(".", json.dumps(missing_secret)))["code"] == "config"
+    assert json.loads(entry.test_qqbot_notification(".", "[]"))["code"] == "config"
+    assert json.loads(entry.test_qqbot_notification(".", "not json"))["code"] == "config"
+
+
+def test_bind_qqbot_openid_validates_mode_and_credentials(entry):
+    draft = {**QQBOT_DRAFT, "mode": "unknown"}
+    assert json.loads(entry.bind_qqbot_openid(".", json.dumps(draft)))["code"] == "config"
+    draft = {**QQBOT_DRAFT, "notify_qqbot_appid": "", "mode": "user"}
+    assert json.loads(entry.bind_qqbot_openid(".", json.dumps(draft)))["code"] == "config"
+
+
+def test_bind_qqbot_openid_returns_the_matching_setting_key(entry, monkeypatch):
+    from module.notification.qqbot import QqBotOpenIdBinder
+
+    seen = {}
+
+    def fake_capture(self, mode, verify_code=None, timeout=60):
+        seen.update(mode=mode, verify_code=verify_code, timeout=timeout, appid=self._notifier.appid)
+        return "group-open-id"
+
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", fake_capture)
+    draft = {**QQBOT_DRAFT, "mode": "group", "verify_code": "123456", "timeout": 30}
+    result = json.loads(entry.bind_qqbot_openid(".", json.dumps(draft)))
+
+    assert result == {
+        "ok": True, "code": "", "detail": "",
+        "target": "notify_qqbot_group_openid", "value": "group-open-id",
+    }
+    assert seen == {"mode": "group", "verify_code": "123456", "timeout": 30.0, "appid": "102000001"}
+
+    monkeypatch.setattr(
+        QqBotOpenIdBinder, "capture",
+        lambda self, mode, verify_code=None, timeout=60: "user-open-id",
+    )
+    user = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "user"})))
+    assert user["target"] == "notify_qqbot_openid"
+    assert user["value"] == "user-open-id"
+
+
+def test_bind_qqbot_openid_reports_timeout_and_capture_errors(entry, monkeypatch):
+    from module.notification.qqbot import QqBotOpenIdBinder
+
+    def timeout(self, mode, verify_code=None, timeout=60):
+        raise TimeoutError("绑定超时，请在 60 秒内用 QQ 私聊机器人并发送验证码")
+
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", timeout)
+    result = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "user"})))
+    assert result["ok"] is False and result["code"] == "timeout"
+    assert "60 秒" in result["detail"]
+
+    def missing_dependency(self, mode, verify_code=None, timeout=60):
+        raise RuntimeError("缺少 websocket-client 依赖，无法自动绑定，请先安装后重试")
+
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", missing_dependency)
+    result = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "group"})))
+    assert result["ok"] is False and result["code"] == "failed"
+    assert "websocket-client" in result["detail"]
+
+
+def test_qqbot_result_detail_is_truncated(entry):
+    reply = json.loads(entry._qqbot_reply(False, "failed", "x" * 500))
+    assert len(reply["detail"]) == entry._NOTIFIER_DETAIL_LIMIT + 1
+    assert reply["detail"].endswith("…")
+
+
+def test_notifier_init_failure_does_not_break_the_task(entry, monkeypatch):
+    import module.notification.manager as manager
+
+    calls = []
+    monkeypatch.setattr(manager, "init_notifiers", lambda: calls.append("init"))
+    logger = Mock()
+    entry._init_notifiers(logger)
+    assert calls == ["init"]
+    assert not logger.warning.called
+
+    def boom():
+        raise RuntimeError("broken channel")
+
+    monkeypatch.setattr(manager, "init_notifiers", boom)
+    entry._init_notifiers(logger)
+    logger.warning.assert_called_once()
+    assert "broken channel" in logger.warning.call_args.args[0]
+
+
+def test_android_task_uses_user_notification_setting_without_a_fixed_override(entry):
+    assert "notification_enable" not in entry.FIXED_SETTINGS
+    assert "notification_enable" not in entry.WEBCLOUD_FIXED_SETTINGS
+
+
+# ==================== 任务失败时的消息推送补发 ====================
+
+def test_notify_task_result_flushes_even_without_a_failure_message(entry, monkeypatch):
+    """成功或取消时只冲刷已收集的通知，不发多余的消息。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    flushed = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: flushed.append("flush"))
+    monkeypatch.setattr(
+        notification_pkg.notif, "notify",
+        lambda **kwargs: sent.append(kwargs),
+    )
+    logger = Mock()
+
+    entry._notify_task_result(logger, None, [], None)
+
+    assert flushed == ["flush"]
+    assert sent == []
+    assert not logger.warning.called
+
+
+def test_notify_task_result_sends_error_with_masked_screenshot(entry, monkeypatch, tmp_path):
+    """失败时发一条 ERROR 通知，并附上已遮挡 UID 的出错截图。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    image = Image.new("RGB", (16, 16), "white")
+    image.save(frames_dir / "error-1.png")
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(
+        notification_pkg.notif, "notify",
+        lambda **kwargs: sent.append(kwargs),
+    )
+    logger = Mock()
+
+    saved = [{"file": "error-1.png", "message": "清体力失败"}]
+    entry._notify_task_result(logger, "发生错误 清体力失败", saved, str(frames_dir))
+
+    assert len(sent) == 1
+    assert sent[0]["content"] == "发生错误 清体力失败"
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert sent[0]["image"] == str(frames_dir / "error-1.png")
+    assert not logger.warning.called
+
+
+def test_notify_task_result_swallows_delivery_errors(entry, monkeypatch, tmp_path):
+    """通知渠道异常只记警告，不影响已经确定的任务结果。"""
+    import module.notification as notification_pkg
+
+    def boom(**kwargs):
+        raise RuntimeError("channel down")
+
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", boom)
+    logger = Mock()
+    entry._notify_task_result(logger, "发生错误 测试", [], str(tmp_path))
+    logger.warning.assert_called_once()
+    assert "channel down" in logger.warning.call_args.args[0]
+
+
+def test_failed_run_sends_error_notification_to_qqbot(entry, device, monkeypatch, tmp_path):
+    """回归：清体力失败后要通过 notif 发出 ERROR 通知（桌面端由 main.py 负责，安卓端曾漏掉）。"""
+    import module.automation
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    automation = module.automation.auto
+    controller = module.game.get_game_controller.return_value
+    capture = Mock(side_effect=[(full_screen("red"), (0, 0, 1280, 720), 1),
+                                (full_screen(), (0, 0, 1280, 720), 1)])
+    monkeypatch.setattr(controller, "capture_frame", capture)
+    monkeypatch.setattr(module.game.adb_ready, "wait_for_game", lambda *args, **kwargs: controller.capture_frame())
+    monkeypatch.setattr(automation, "_is_debug_enabled", lambda: False)
+    module.ocr.ocr.recognize_multi_lines.return_value = []
+
+    def daily(on_summary):
+        automation.take_screenshot()
+        log.error("每日实训页：领取失败")
+        return False
+
+    monkeypatch.setattr(rewards, "run_daily_training", daily)
+
+    sent = []
+    flushed = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: flushed.append("flush"))
+    monkeypatch.setattr(
+        notification_pkg.notif, "notify",
+        lambda **kwargs: sent.append(kwargs),
+    )
+    bridge = Bridge()
+
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "frames"))
+
+    assert result == "task_failed"
+    assert flushed  # 冲刷已收集的通知
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert "每日实训页：领取失败" in sent[0]["content"]
+    assert sent[0]["image"] and Path(sent[0]["image"]).is_file()
+
+
+def test_cancelled_run_does_not_send_notification(entry, device, monkeypatch, tmp_path):
+    """用户主动取消时不发结果通知，但仍会冲刷已收集的通知。"""
+    import module.notification as notification_pkg
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+
+    bridge = Bridge(cancelled=True)
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "frames"))
+    assert result == "stopped"
+    assert sent == []

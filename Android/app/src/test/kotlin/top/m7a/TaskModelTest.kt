@@ -165,6 +165,14 @@ class TaskModelTest {
         "unknowable_retry_defeat" to true,
         "unknowable_time_limit" to 240,
         "unknowable_max_restarts" to 3,
+        "notification_enable" to true,
+        "notify_level" to "all",
+        "notify_send_images" to true,
+        "notify_qqbot_enable" to false,
+        "notify_qqbot_appid" to "",
+        "notify_qqbot_client_secret" to "",
+        "notify_qqbot_openid" to "",
+        "notify_qqbot_group_openid" to "",
     )
 
     private val custom = TaskConfig(
@@ -286,6 +294,14 @@ class TaskModelTest {
         unknowableRetryDefeat = false,
         unknowableTimeLimit = 180,
         unknowableMaxRestarts = 5,
+        notificationEnable = false,
+        notifyLevel = NotifyLevel.ERROR,
+        notifySendImages = false,
+        qqbotEnable = true,
+        qqbotAppId = "102000001",
+        qqbotAppSecret = "secret-value",
+        qqbotOpenId = "user-openid",
+        qqbotGroupOpenId = "group-openid",
     )
 
     @Test
@@ -293,7 +309,7 @@ class TaskModelTest {
         val settings = TaskConfig().toSettings(catalog)
 
         assertEquals(defaultSettings, settings)
-        assertEquals(108, settings.size)
+        assertEquals(116, settings.size)
         assertEquals("6", settings["instance_team_number"])
     }
 
@@ -417,6 +433,14 @@ class TaskModelTest {
             "unknowable_retry_defeat" to false,
             "unknowable_time_limit" to 180,
             "unknowable_max_restarts" to 5,
+            "notification_enable" to false,
+            "notify_level" to "error",
+            "notify_send_images" to false,
+            "notify_qqbot_enable" to true,
+            "notify_qqbot_appid" to "102000001",
+            "notify_qqbot_client_secret" to "secret-value",
+            "notify_qqbot_openid" to "user-openid",
+            "notify_qqbot_group_openid" to "group-openid",
         )
 
         assertEquals(expected, custom.toSettings(catalog))
@@ -621,7 +645,7 @@ class TaskModelTest {
         assertEquals(webConfig, decoded)
         assertEquals(RunMode.WEBVIEW_CLOUD, decoded.runMode)
         assertTrue(decoded.isValid)
-        assertEquals(108, decoded.toSettings(catalog).size)
+        assertEquals(116, decoded.toSettings(catalog).size)
 
         // 网页版云游戏开放全部 13 项电脑版任务；ADB 触屏仅保留 4 项。
         assertEquals(13, WEBVIEW_CLOUD_TASKS.size)
@@ -658,4 +682,54 @@ class TaskModelTest {
             assertTrue(broken, runCatching { Json.decode(broken) }.isFailure)
         }
     }
+    @Test
+    fun qqbotFieldsTrimAndRejectUnsafeInput() {
+        val decoded = decodeTaskConfig("""{"qqbotAppId":"  102000001  ","qqbotAppSecret":"sec\nret"}""")
+
+        assertEquals("102000001", decoded.qqbotAppId)
+        assertEquals("", decoded.qqbotAppSecret)
+        assertEquals("all", decoded.toSettings(catalog)["notify_level"])
+        assertEquals("102000001", decoded.toSettings(catalog)["notify_qqbot_appid"])
+
+        val tooLong = "x".repeat(TaskConfig.MAX_QQBOT_FIELD_LENGTH + 1)
+        assertFalse(TaskConfig(qqbotAppId = tooLong).isValid)
+        assertFalse(TaskConfig(qqbotGroupOpenId = "bad\nid").isValid)
+        assertTrue(
+            TaskConfig(qqbotAppId = "102000001", qqbotAppSecret = "secret-value", qqbotOpenId = "user-openid").isValid
+        )
+    }
+
+    @Test
+    fun qqbotResultParsesBindAndFailureReplies() {
+        assertEquals(
+            QqbotResult(true, "", "", "notify_qqbot_group_openid", "group-openid"),
+            parseQqbotResult("""{"ok":true,"code":"","detail":"","target":"notify_qqbot_group_openid","value":"group-openid"}"""),
+        )
+        assertEquals(
+            QqbotResult(false, "timeout", "监听超时"),
+            parseQqbotResult("""{"ok":false,"code":"timeout","detail":"监听超时"}"""),
+        )
+        assertEquals("failed", parseQqbotResult("not json").code)
+        assertFalse(parseQqbotResult("[]").ok)
+    }
+
+    @Test
+    fun qqbotDraftUsesSharedSettingKeysAndTrimsValues() {
+        val config = TaskConfig(
+            qqbotAppId = " 102000001 ",
+            qqbotAppSecret = " secret-value ",
+            qqbotOpenId = " user-openid ",
+            qqbotGroupOpenId = "   ",
+        )
+        assertEquals(
+            mapOf(
+                "notify_qqbot_appid" to "102000001",
+                "notify_qqbot_client_secret" to "secret-value",
+                "notify_qqbot_openid" to "user-openid",
+                "notify_qqbot_group_openid" to "",
+            ),
+            config.qqbotDraft(),
+        )
+    }
+
 }

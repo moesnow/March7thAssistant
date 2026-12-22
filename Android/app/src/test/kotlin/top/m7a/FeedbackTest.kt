@@ -154,6 +154,27 @@ class FeedbackTest {
     }
 
     @Test
+    fun settingsHideQqbotCredentialsAndRecipients() {
+        val config = TaskConfig(
+            qqbotAppId = "102000001",
+            qqbotAppSecret = "secret-value",
+            qqbotOpenId = "user-openid",
+            qqbotGroupOpenId = "group-openid",
+        )
+        val settings = config.feedbackSettings()
+        for (secret in listOf("102000001", "secret-value", "user-openid", "group-openid")) {
+            assertFalse(secret, settings.contains(secret))
+        }
+        val decoded = decodeTaskConfig(settings)
+        assertEquals("***", decoded.qqbotAppId)
+        assertEquals("***", decoded.qqbotAppSecret)
+        assertEquals("***", decoded.qqbotOpenId)
+        assertEquals("***", decoded.qqbotGroupOpenId)
+        // 没填写的字段仍保持空串，不写成 ***。
+        assertEquals("", TaskConfig().feedbackSettings().let { decodeTaskConfig(it).qqbotAppId })
+    }
+
+    @Test
     fun environmentLineAndFileNameReadNaturally() {
         assertEquals(
             "v2026.12.2 · Redmi Note 7 · Android 17（API 37）· Shizuku · 官服",

@@ -71,4 +71,16 @@ class SettingsNoticeTest {
         notice.report(true)
         assertNull(notice.failure)
     }
+    @Test fun pushSummaryReflectsSwitchAndRequiredFields() {
+        val ready = TaskConfig(
+            qqbotEnable = true, qqbotAppId = "102000001", qqbotAppSecret = "secret-value", qqbotOpenId = "user-openid",
+        )
+        assertEquals(R.string.settings_push_summary_ready, pushSummaryRes(ready))
+        assertEquals(R.string.settings_push_summary_ready, pushSummaryRes(ready.copy(qqbotOpenId = "", qqbotGroupOpenId = "g")))
+        assertEquals(R.string.settings_push_summary_off, pushSummaryRes(ready.copy(notificationEnable = false)))
+        assertEquals(R.string.settings_push_summary_no_channel, pushSummaryRes(ready.copy(qqbotEnable = false)))
+        assertEquals(R.string.settings_push_summary_incomplete, pushSummaryRes(ready.copy(qqbotAppSecret = "")))
+        assertEquals(R.string.settings_push_summary_incomplete, pushSummaryRes(ready.copy(qqbotOpenId = "")))
+    }
+
 }

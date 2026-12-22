@@ -34,6 +34,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.ZipInputStream
 import top.m7a.ui.errorInfo
 import top.m7a.ui.label
@@ -259,6 +260,8 @@ class TaskController private constructor(private val context: Context) {
     private val controlExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "m7a-webcloud-ctl").apply { isDaemon = true }
     }
+    // Python 入口和首次解压不能和任务同时进行；测试、绑定拿到锁后才会开机 Python。
+    private val pythonLock = ReentrantLock()
     private val prefs = context.getSharedPreferences("task-options", Context.MODE_PRIVATE)
     private val usage = UsageTelemetry.get(context)
     private val access = DeviceAccess(context) { detail ->
@@ -567,6 +570,82 @@ class TaskController private constructor(private val context: Context) {
             recheckWebView(force = false)
         }
         return true
+    }
+
+    /** 用当前填写的机器人参数发送测试消息；Python 调用放在控制线程，结果回到主线程。 */
+    fun testQqbotNotification(config: TaskConfig, onResult: (QqbotResult) -> Unit) {
+        if (state.value.busy) {
+            main.post { onResult(QqbotResult(false, "busy")) }
+            return
+        }
+        val payload = Json.encode(config.qqbotDraft())
+        controlExecutor.execute {
+            if (state.value.busy || !pythonLock.tryLock()) {
+                main.post { onResult(QqbotResult(false, "busy")) }
+                return@execute
+            }
+            val result = try {
+                if (state.value.busy) {
+                    QqbotResult(false, "busy")
+                } else {
+                    runCatching {
+                        val workspace = prepareRuntime()
+                        val module = Python.getInstance().getModule("android_task")
+                        parseQqbotResult(module.callAttr("test_qqbot_notification", workspace.path, payload).toString())
+                    }.getOrElse { QqbotResult(false, "failed", it.message.orEmpty()) }
+                }
+            } finally {
+                pythonLock.unlock()
+            }
+            main.post { onResult(result) }
+        }
+    }
+
+    /** 临时监听 QQ 机器人网关事件，捕获单聊 openid 或群聊 group_openid；结果回到主线程。 */
+    fun bindQqbotOpenId(config: TaskConfig, mode: QqbotBindMode, verifyCode: String, onResult: (QqbotResult) -> Unit) {
+        if (state.value.busy) {
+            main.post { onResult(QqbotResult(false, "busy")) }
+            return
+        }
+        val payload = Json.encode(
+            linkedMapOf<String, Any>().apply {
+                putAll(config.qqbotDraft())
+                put("mode", mode.wire)
+                put("verify_code", verifyCode)
+                put("timeout", QQBOT_BIND_TIMEOUT_SECONDS)
+            }
+        )
+        controlExecutor.execute {
+            if (state.value.busy || !pythonLock.tryLock()) {
+                main.post { onResult(QqbotResult(false, "busy")) }
+                return@execute
+            }
+            val result = try {
+                if (state.value.busy) {
+                    QqbotResult(false, "busy")
+                } else {
+                    runCatching {
+                        val workspace = prepareRuntime()
+                        val module = Python.getInstance().getModule("android_task")
+                        parseQqbotResult(module.callAttr("bind_qqbot_openid", workspace.path, payload).toString())
+                    }.getOrElse { QqbotResult(false, "failed", it.message.orEmpty()) }
+                }
+            } finally {
+                pythonLock.unlock()
+            }
+            // 绑定成功后直接写入最新的配置，页面离开或改过其他项也不会覆盖旧值。
+            val saved = if (result.ok && !result.value.isNullOrBlank()) {
+                val latest = state.value.config
+                val updated = when (result.target) {
+                    QqbotBindMode.USER.target -> latest.copy(qqbotOpenId = result.value)
+                    QqbotBindMode.GROUP.target -> latest.copy(qqbotGroupOpenId = result.value)
+                    else -> null
+                }
+                updated != null && updateConfig(updated)
+            } else false
+            val finalResult = if (result.ok && !saved) QqbotResult(false, "failed") else result
+            main.post { onResult(finalResult) }
+        }
     }
 
     /** 切换运行方式（运行中禁用）；切到 WEBVIEW_CLOUD 时自动修正任务并触发 WebView 兼容性预检。 */
@@ -1687,33 +1766,38 @@ class TaskController private constructor(private val context: Context) {
         }
 
         private fun runPython(): String {
-            val boot = SystemClock.elapsedRealtime()
-            val workspace = prepareRuntime()
-            val module = Python.getInstance().getModule("android_task")
-            appLog(LogLevel.INFO, "Python 启动与资源准备耗时 ${SystemClock.elapsedRealtime() - boot} ms")
-            val locale = context.resources.configuration.locales[0]
-            val language = when (locale.language) {
-                "zh" -> if (locale.country in listOf("TW", "HK", "MO") || locale.script == "Hant") "zh_TW" else "zh_CN"
-                "ja" -> "ja_JP"
-                "ko" -> "ko_KR"
-                else -> "en_US"
+            pythonLock.lock()
+            try {
+                val boot = SystemClock.elapsedRealtime()
+                val workspace = prepareRuntime()
+                val module = Python.getInstance().getModule("android_task")
+                appLog(LogLevel.INFO, "Python 启动与资源准备耗时 ${SystemClock.elapsedRealtime() - boot} ms")
+                val locale = context.resources.configuration.locales[0]
+                val language = when (locale.language) {
+                    "zh" -> if (locale.country in listOf("TW", "HK", "MO") || locale.script == "Hant") "zh_TW" else "zh_CN"
+                    "ja" -> "ja_JP"
+                    "ko" -> "ko_KR"
+                    else -> "en_US"
+                }
+                val config = snapshot.config
+                val settings = Json.encode(config.toSettings(catalog))
+                val result = if (config.runMode == RunMode.WEBVIEW_CLOUD) {
+                    module.callAttr(
+                        "run", workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
+                        "x86_64" in Build.SUPPORTED_ABIS, snapshot.task.name, settings, config.panelOff, config.muteGame,
+                        language, this, framesDir.path, config.runMode.name, webHost,
+                    ).toString()
+                } else {
+                    module.callAttr(
+                        "run", workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
+                        "x86_64" in Build.SUPPORTED_ABIS, snapshot.task.name, settings, config.panelOff, config.muteGame,
+                        language, this, framesDir.path,
+                    ).toString()
+                }
+                return if (result == "runtime_error") deviceError ?: result else result
+            } finally {
+                pythonLock.unlock()
             }
-            val config = snapshot.config
-            val settings = Json.encode(config.toSettings(catalog))
-            val result = if (config.runMode == RunMode.WEBVIEW_CLOUD) {
-                module.callAttr(
-                    "run", workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
-                    "x86_64" in Build.SUPPORTED_ABIS, snapshot.task.name, settings, config.panelOff, config.muteGame,
-                    language, this, framesDir.path, config.runMode.name, webHost,
-                ).toString()
-            } else {
-                module.callAttr(
-                    "run", workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
-                    "x86_64" in Build.SUPPORTED_ABIS, snapshot.task.name, settings, config.panelOff, config.muteGame,
-                    language, this, framesDir.path,
-                ).toString()
-            }
-            return if (result == "runtime_error") deviceError ?: result else result
         }
 
         internal fun noteForcedFailure(message: String) = noteFailure(message)

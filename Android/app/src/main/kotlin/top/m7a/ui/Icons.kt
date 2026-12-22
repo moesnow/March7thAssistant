@@ -96,6 +96,8 @@ internal object M7Icons {
         "M20,2H4c-1.1,0 -1.99,0.9 -1.99,2L2,22l4,-4h14c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2z" +
             "M13,14h-2v-2h2v2zM13,10h-2V6h2v4z"
     )
+    // Material Icons: send.
+    val Send by icon("M2.01,21L23,12 2.01,3 2,10l15,2 -15,2z")
     // Material Icons: share.
     val Share by icon(
         "M18,16.08c-0.76,0 -1.44,0.3 -1.96,0.77L8.91,12.7c0.05,-0.23 0.09,-0.46 0.09,-0.7s-0.04,-0.47 -0.09,-0.7" +

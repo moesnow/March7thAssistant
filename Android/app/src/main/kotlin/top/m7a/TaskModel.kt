@@ -138,6 +138,48 @@ enum class UnknowableTendency(val value: String) {
     BREAK("击破"),
 }
 
+/** 消息推送级别，value 是共享配置 notify_level 的取值。 */
+enum class NotifyLevel(val value: String) { ALL("all"), ERROR("error") }
+
+/** 自动绑定收件标识时监听网关的秒数，与电脑版 QqBotOpenIdBinder.BIND_TIMEOUT 相同。 */
+const val QQBOT_BIND_TIMEOUT_SECONDS = 60
+
+/** 自动绑定收件标识的方式：wire 传给 Python，target 是成功后要写入的配置键名。 */
+enum class QqbotBindMode(val wire: String, val target: String) {
+    USER("user", "notify_qqbot_openid"),
+    GROUP("group", "notify_qqbot_group_openid"),
+}
+
+/** 发送测试消息或自动绑定的结果。code 沿用电脑版通知通道的失败码，detail 是补充说明。 */
+data class QqbotResult(
+    val ok: Boolean,
+    val code: String = "",
+    val detail: String = "",
+    val target: String? = null,
+    val value: String? = null,
+)
+
+/** 解析 android_task.py 两个推送接口返回的 JSON；格式不对时按失败处理。 */
+internal fun parseQqbotResult(text: String): QqbotResult {
+    val root = runCatching { Json.decode(text) }.getOrNull() as? Map<*, *>
+        ?: return QqbotResult(false, "failed")
+    return QqbotResult(
+        ok = root["ok"] == true,
+        code = root["code"] as? String ?: "",
+        detail = root["detail"] as? String ?: "",
+        target = root["target"] as? String,
+        value = root["value"] as? String,
+    )
+}
+
+/** 设置页当前填写的机器人参数，键名与共享配置一致，去掉首尾空白。 */
+internal fun TaskConfig.qqbotDraft(): Map<String, String> = linkedMapOf(
+    "notify_qqbot_appid" to qqbotAppId.trim(),
+    "notify_qqbot_client_secret" to qqbotAppSecret.trim(),
+    "notify_qqbot_openid" to qqbotOpenId.trim(),
+    "notify_qqbot_group_openid" to qqbotGroupOpenId.trim(),
+)
+
 /**
  * 本轮的一个步骤。step 为空的是 Python 报来的其他步骤，name 是它的原名。
  * detail 是这一步的摘要或失败原因。startDay 不为空时，历战余响要到这一天（周一为 1）才开始打。
@@ -300,6 +342,18 @@ data class TaskConfig(
     val unknowableRetryDefeat: Boolean = true,
     val unknowableTimeLimit: Int = DEFAULT_TIME_LIMIT_MINUTES,
     val unknowableMaxRestarts: Int = 3,
+    // ---- 消息推送（QQ 官方机器人，ADB 与网页版共用） ----
+    /** 消息推送总开关；关闭后所有推送渠道停用。 */
+    val notificationEnable: Boolean = true,
+    /** 推送级别：全部通知，或仅推送错误和异常。 */
+    val notifyLevel: NotifyLevel = NotifyLevel.ALL,
+    /** 推送消息时附带截图（QQ 官方机器人走分片上传）。 */
+    val notifySendImages: Boolean = true,
+    val qqbotEnable: Boolean = false,
+    val qqbotAppId: String = "",
+    val qqbotAppSecret: String = "",
+    val qqbotOpenId: String = "",
+    val qqbotGroupOpenId: String = "",
 ) {
     /** 是否都在 Windows 设置页允许的范围内。网页版不依赖本地游戏客户端。 */
     val isValid: Boolean
@@ -351,7 +405,11 @@ data class TaskConfig(
             unknowableRewriteLimit in 0..MAX_UNKNOWABLE_REWRITE_LIMIT &&
             unknowableCount in 1..MAX_UNKNOWABLE_COUNT &&
             unknowableTimeLimit in 0..MAX_TIME_LIMIT_MINUTES &&
-            unknowableMaxRestarts in 0..MAX_UNKNOWABLE_RESTARTS
+            unknowableMaxRestarts in 0..MAX_UNKNOWABLE_RESTARTS &&
+            qqbotFieldValid(qqbotAppId) &&
+            qqbotFieldValid(qqbotAppSecret) &&
+            qqbotFieldValid(qqbotOpenId) &&
+            qqbotFieldValid(qqbotGroupOpenId)
 
     /** 实际使用的副本名称：已存名称不在清单里时取清单第一项。 */
     fun instanceName(type: InstanceType, catalog: Catalog): String {
@@ -395,6 +453,8 @@ data class TaskConfig(
         const val MAX_UNKNOWABLE_REWRITE_LIMIT = 999
         const val MAX_UNKNOWABLE_COUNT = 99
         const val MAX_UNKNOWABLE_RESTARTS = 20
+        /** QQ 官方机器人的 AppID、AppSecret 与 openid 上限，只收可打印的单行文本。 */
+        const val MAX_QQBOT_FIELD_LENGTH = 128
 
         // 取自 config.example.yaml。模板里凝滞虚影是「无」，没有记录时取清单第一项。
         val DEFAULT_INSTANCE_NAMES = mapOf(
@@ -614,6 +674,15 @@ fun TaskConfig.toSettings(catalog: Catalog): Map<String, Any> = linkedMapOf(
     "unknowable_retry_defeat" to unknowableRetryDefeat,
     "unknowable_time_limit" to unknowableTimeLimit,
     "unknowable_max_restarts" to unknowableMaxRestarts,
+    // 消息推送：去掉首尾空白，空串表示未填写。
+    "notification_enable" to notificationEnable,
+    "notify_level" to notifyLevel.value,
+    "notify_send_images" to notifySendImages,
+    "notify_qqbot_enable" to qqbotEnable,
+    "notify_qqbot_appid" to qqbotAppId.trim(),
+    "notify_qqbot_client_secret" to qqbotAppSecret.trim(),
+    "notify_qqbot_openid" to qqbotOpenId.trim(),
+    "notify_qqbot_group_openid" to qqbotGroupOpenId.trim(),
 )
 
 /** 保存到偏好的写法。枚举存名称，读取见 [decodeTaskConfig]。 */
@@ -733,6 +802,14 @@ fun TaskConfig.encode(): String = Json.encode(
         "unknowableRetryDefeat" to unknowableRetryDefeat,
         "unknowableTimeLimit" to unknowableTimeLimit,
         "unknowableMaxRestarts" to unknowableMaxRestarts,
+        "notificationEnable" to notificationEnable,
+        "notifyLevel" to notifyLevel.name,
+        "notifySendImages" to notifySendImages,
+        "qqbotEnable" to qqbotEnable,
+        "qqbotAppId" to qqbotAppId,
+        "qqbotAppSecret" to qqbotAppSecret,
+        "qqbotOpenId" to qqbotOpenId,
+        "qqbotGroupOpenId" to qqbotGroupOpenId,
     )
 )
 
@@ -821,6 +898,8 @@ internal fun decodeStoredConfig(text: String): TaskConfig? {
     val rawTrailblazer = (root["currencyWarsTrailblazerName"] as? String)
         ?.takeIf { it.length <= TaskConfig.MAX_TRAILBLAZER_NAME_LENGTH && it.none { ch -> ch.code < 32 } }
         ?: default.currencyWarsTrailblazerName
+    fun pushText(key: String, fallback: String): String =
+        (root[key] as? String)?.trim()?.takeIf(::qqbotFieldValid) ?: fallback
 
     return TaskConfig(
         panelOff = flag("panelOff", default.panelOff),
@@ -948,5 +1027,17 @@ internal fun decodeStoredConfig(text: String): TaskConfig? {
         unknowableRetryDefeat = flag("unknowableRetryDefeat", default.unknowableRetryDefeat),
         unknowableTimeLimit = number("unknowableTimeLimit", 0..TaskConfig.MAX_TIME_LIMIT_MINUTES, default.unknowableTimeLimit),
         unknowableMaxRestarts = number("unknowableMaxRestarts", 0..TaskConfig.MAX_UNKNOWABLE_RESTARTS, default.unknowableMaxRestarts),
+        notificationEnable = flag("notificationEnable", default.notificationEnable),
+        notifyLevel = NotifyLevel.entries.firstOrNull { it.name == root["notifyLevel"] } ?: default.notifyLevel,
+        notifySendImages = flag("notifySendImages", default.notifySendImages),
+        qqbotEnable = flag("qqbotEnable", default.qqbotEnable),
+        qqbotAppId = pushText("qqbotAppId", default.qqbotAppId),
+        qqbotAppSecret = pushText("qqbotAppSecret", default.qqbotAppSecret),
+        qqbotOpenId = pushText("qqbotOpenId", default.qqbotOpenId),
+        qqbotGroupOpenId = pushText("qqbotGroupOpenId", default.qqbotGroupOpenId),
     )
 }
+
+/** QQ 官方机器人相关输入：长度受限，不含控制字符。 */
+internal fun qqbotFieldValid(value: String): Boolean =
+    value.length <= TaskConfig.MAX_QQBOT_FIELD_LENGTH && value.none { it.code < 32 }
