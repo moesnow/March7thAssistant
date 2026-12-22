@@ -18,7 +18,7 @@ def _crop(x1, y1, x2, y2):
 class WeeklyRelicCleanup:
     PROTECTION_ON = "./assets/images/share/relicset/discard_protection_on.png"
     BREAK_SCREEN = _crop(75, 35, 300, 105)
-    MAX_BATCHES = 7  # 3000-slot inventory, plus a final empty check
+    MAX_BATCHES = 8  # 3000-slot inventory, plus discarded/low-star split and empty check
     MATCH_RULE_LABELS = {
         "no_recommended": "不匹配任意推荐角色",
         "not_owned": "不匹配已拥有角色",
@@ -86,19 +86,12 @@ class WeeklyRelicCleanup:
             return
         target_label = cls.SALVAGE_MATERIAL_LABELS[material]
         material_crop = _crop(830, 860, 1440, 955)
-        needs_switch = (
-            has_five_star
-            or cls._visible("遗器残骸", material_crop, retries=3)
-            or cls._visible(target_label, material_crop, retries=3)
-        )
-        if not needs_switch and any(cls._visible(label, material_crop, retries=2) for label in cls.LOW_STAR_MATERIAL_LABELS):
-            # 画面已可读出低星产物后再次复核，避免混批（低星+已有已弃置五星）时因前帧漏识而跳过切换
-            if cls._visible("遗器残骸", material_crop, retries=2) or cls._visible(target_label, material_crop, retries=2):
-                needs_switch = True
-            else:
-                log.info("当前批次确认仅含低星遗器，无需切换五星分解产物")
-                return
-        if needs_switch:
+        if has_five_star:
+            cls._click(target_label, material_crop, retries=5)
+            if not cls._visible(target_label, material_crop, retries=3):
+                raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
+            return
+        if cls._visible("遗器残骸", material_crop, retries=3) or cls._visible(target_label, material_crop, retries=3):
             cls._click(target_label, material_crop, retries=5)
             if not cls._visible(target_label, material_crop, retries=3):
                 raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
@@ -150,7 +143,7 @@ class WeeklyRelicCleanup:
         return count
 
     @staticmethod
-    def _select_for_salvage(include_discarded, *, marked_count=0):
+    def _quick_select_once(*, include_discarded: bool, include_low_star: bool):
         cls = WeeklyRelicCleanup
         if not cls._visible("遗器分解", cls.BREAK_SCREEN, retries=5):
             raise RuntimeError("无法确认遗器分解页")
@@ -159,26 +152,44 @@ class WeeklyRelicCleanup:
             raise RuntimeError("未进入快速选择弹窗")
         if include_discarded:
             cls._click("全选已弃置", _crop(460, 415, 955, 475))
-        cls._click("4星及以下", _crop(460, 590, 955, 650))
+        if include_low_star:
+            cls._click("4星及以下", _crop(460, 590, 955, 650))
         cls._click("确认", _crop(775, 725, 1145, 795))
         if not cls._visible("遗器分解", cls.BREAK_SCREEN, retries=5):
             raise RuntimeError("快速选择后未返回遗器分解页")
-        count = cls._count(_crop(610, 875, 830, 930))
-        if count == 0:
-            return 0
-        if include_discarded:
-            cls._select_five_star_material(has_five_star=marked_count > 0)
-        return count
+        return cls._count(_crop(610, 875, 830, 930))
+
+    @staticmethod
+    def _select_for_salvage(include_discarded, *, marked_count=0, allow_low_star_fallback=True):
+        cls = WeeklyRelicCleanup
+        material = cls._cfg_choice("relic_salvage_five_star_material", "remains", cls.SALVAGE_MATERIAL_LABELS)
+        if include_discarded and material != "remains":
+            # 配置非默认五星分解产物（如经验材料）时，先单独选择「全选已弃置」，与「4星及以下」彻底拆批，
+            # 避免历史已弃置五星与低星混批时无法排除五星而误按原产物分解。
+            discarded_count = cls._quick_select_once(include_discarded=True, include_low_star=False)
+            if discarded_count > 0:
+                cls._select_five_star_material(has_five_star=True)
+                return discarded_count
+            if marked_count > 0 or not allow_low_star_fallback:
+                return 0
+            return cls._quick_select_once(include_discarded=False, include_low_star=True)
+
+        return cls._quick_select_once(include_discarded=include_discarded, include_low_star=True)
 
     @staticmethod
     def run(smart_discard=None, *, require_salvage=False):
         """Drain bounded 500-item batches; never complete on an uncertain UI."""
         if smart_discard is None:
             smart_discard = bool(cfg.get_value("weekly_relic_smart_discard_enable", False))
+        material = WeeklyRelicCleanup._cfg_choice(
+            "relic_salvage_five_star_material", "remains", WeeklyRelicCleanup.SALVAGE_MATERIAL_LABELS
+        )
+        split_discarded_and_low_star = bool(smart_discard and material != "remains")
         log.hr("每周清理遗器", 2)
         in_break_screen = False
         fatal = False
         total_salvaged = 0
+        discarded_drained = False
         try:
             screen.change_to("bag_relicset")
             WeeklyRelicCleanup._click("分解", _crop(1130, 945, 1390, 1030))
@@ -189,12 +200,36 @@ class WeeklyRelicCleanup:
             for batch in range(WeeklyRelicCleanup.MAX_BATCHES):
                 if WeeklyRelicCleanup._count(_crop(610, 875, 830, 930)) != 0:
                     raise RuntimeError("分解页已有其他选中的遗器，停止清理")
-                marked_count = WeeklyRelicCleanup._mark_smart_discard() if smart_discard else 0
-                count = WeeklyRelicCleanup._select_for_salvage(smart_discard, marked_count=marked_count)
-                if count < marked_count:
-                    raise RuntimeError(
-                        f"快速选择后已选数量少于智能弃置数量：{count} < {marked_count}，停止清理"
+                if split_discarded_and_low_star and not discarded_drained:
+                    marked_count = WeeklyRelicCleanup._mark_smart_discard()
+                    count = WeeklyRelicCleanup._select_for_salvage(
+                        True, marked_count=marked_count, allow_low_star_fallback=False
                     )
+                    if count < marked_count:
+                        raise RuntimeError(
+                            f"快速选择后已选数量少于智能弃置数量：{count} < {marked_count}，停止清理"
+                        )
+                    if not count:
+                        discarded_drained = True
+                        count = WeeklyRelicCleanup._select_for_salvage(False)
+                    else:
+                        if not Relicset.start_break_down_relicset(use_ocr=True):
+                            raise RuntimeError("遗器分解未完成")
+                        total_salvaged += count
+                        log.info(f"第 {batch + 1} 批分解了 {count} 件已弃置遗器")
+                        if count < 500:
+                            discarded_drained = True
+                        continue
+                else:
+                    marked_count = WeeklyRelicCleanup._mark_smart_discard() if (smart_discard and not discarded_drained) else 0
+                    count = WeeklyRelicCleanup._select_for_salvage(
+                        smart_discard and not discarded_drained, marked_count=marked_count
+                    )
+                    if count < marked_count:
+                        raise RuntimeError(
+                            f"快速选择后已选数量少于智能弃置数量：{count} < {marked_count}，停止清理"
+                        )
+
                 if not count:
                     if require_salvage and total_salvaged == 0:
                         log.warning("没有找到可分解的遗器，未腾出背包空间")
@@ -207,7 +242,7 @@ class WeeklyRelicCleanup:
                 log.info(f"第 {batch + 1} 批分解了 {count} 件遗器")
                 if count < 500:
                     return True
-            raise RuntimeError("连续七批仍有待分解遗器，停止清理")
+            raise RuntimeError("连续多批仍有待分解遗器，停止清理")
         except FATAL_GAME_ERRORS:
             fatal = True
             raise
