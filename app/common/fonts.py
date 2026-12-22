@@ -59,6 +59,28 @@ def _css_family(family):
     return f"'{text}'"
 
 
+def install_fluent_font_escaping():
+    """Escape QFluentWidgets' font substitution without changing its QFont inputs."""
+    from qfluentwidgets.common import style_sheet
+
+    if getattr(style_sheet.QssTemplate, "_m7a_escapes_font_families", False):
+        return
+
+    # QFluentWidgets 1.11.3 wraps names in single quotes without escaping them.
+    # Replace only its font variable, preserving the renderer and theme slots.
+    class FontFamilyQssTemplate(style_sheet.QssTemplate):
+        _m7a_escapes_font_families = True
+
+        def safe_substitute(self, mapping=(), /, **kwargs):
+            if "FontFamilies" in mapping:
+                config = style_sheet.qconfig
+                families = config.get(config.fontFamilies)
+                mapping = {**mapping, "FontFamilies": ", ".join(map(_css_family, families))}
+            return super().safe_substitute(mapping, **kwargs)
+
+    style_sheet.QssTemplate = FontFamilyQssTemplate
+
+
 def ui_font_css(default=None):
     families = ui_font_families()
     return ", ".join(map(_css_family, families)) if families else default

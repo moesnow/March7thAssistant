@@ -106,11 +106,12 @@ def install_macos_dock_activate_filter(app, window_getter):
 def configure_application_fonts(app):
     """Load the font settings before creating any desktop widgets."""
     from qfluentwidgets import setFontFamilies
-    from app.common.fonts import load_font_preferences, ui_font_families
+    from app.common.fonts import install_fluent_font_escaping, load_font_preferences, ui_font_families
     from module.config import cfg
 
     load_font_preferences(cfg)
     if families := list(ui_font_families()):
+        install_fluent_font_escaping()
         setFontFamilies(families, save=False)
         font = app.font()
         font.setFamilies(families)

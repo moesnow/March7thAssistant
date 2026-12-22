@@ -220,9 +220,11 @@ class TestMacOSFonts:
     def test_custom_ui_font_applies_to_qfluent_and_application(self, qapp, monkeypatch, set_fonts):
         from PySide6.QtWidgets import QLabel
         from qfluentwidgets import getFont, qconfig, setFontFamilies
+        from qfluentwidgets.common import style_sheet as fluent_qss
         from app.common.application import configure_application_fonts
         from app.common.fonts import ui_font_families
 
+        monkeypatch.setattr(fluent_qss, "QssTemplate", fluent_qss.QssTemplate)
         old_families = list(qconfig.get(qconfig.fontFamilies))
         old_font = qapp.font()
         try:
@@ -240,6 +242,38 @@ class TestMacOSFonts:
             monkeypatch.setattr(sys, "platform", "darwin")
             configure_application_fonts(qapp)
             assert list(qconfig.get(qconfig.fontFamilies)) == ["PingFang SC"]
+        finally:
+            qapp.setFont(old_font)
+            setFontFamilies(old_families, save=False)
+
+    def test_quoted_ui_font_applies_to_fluent_setting_card(self, qapp, qtbot, monkeypatch):
+        from PySide6.QtGui import QIcon
+        from qfluentwidgets import SettingCard, getFont, qconfig, setFontFamilies
+        from qfluentwidgets.common import style_sheet as fluent_qss
+        from app.common import fonts
+        from app.common.application import configure_application_fonts
+        from module.config import cfg
+
+        family = "Dad's Recipe"
+        monkeypatch.setitem(cfg.config, "ui_font", family)
+        monkeypatch.setattr(fonts, "_active_families", {})
+        monkeypatch.setattr(fonts, "installed_font_families", lambda: {family.casefold(): family})
+        monkeypatch.setattr(fluent_qss, "QssTemplate", fluent_qss.QssTemplate)
+        old_families = qconfig.get(qconfig.fontFamilies).copy()
+        old_font = qapp.font()
+        try:
+            configure_application_fonts(qapp)
+            assert qapp.font().families()[0] == getFont(14).families()[0] == family
+
+            card = SettingCard(QIcon(), "Appearance", "Choose a font")
+            qtbot.addWidget(card)
+            for theme in (fluent_qss.Theme.LIGHT, fluent_qss.Theme.DARK):
+                fluent_qss.FluentStyleSheet.SETTING_CARD.apply(card, theme)
+                card.ensurePolished()
+                for label, size in ((card.titleLabel, 14), (card.contentLabel, 11)):
+                    label.ensurePolished()
+                    assert label.font().families() == list(fonts.ui_font_families())
+                    assert label.font().pixelSize() == size
         finally:
             qapp.setFont(old_font)
             setFontFamilies(old_families, save=False)
