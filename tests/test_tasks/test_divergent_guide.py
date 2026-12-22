@@ -166,8 +166,8 @@ def test_changed_screen_skips_card_and_confirm(game, monkeypatch):
     auto.click_element.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", ["{}", RuntimeError("[ONNXRuntimeError] inference failed")],
-                         ids=["invalid-result", "inference-error"])
+# 让 Mock 每次抛出新异常，避免 pytest 参数通过异常回溯一直持有测试截图。
+@pytest.mark.parametrize("failure", ["{}", RuntimeError], ids=["invalid-result", "inference-error"])
 def test_ocr_failure_skips_unknown_title_and_recovers_next_frame(game, monkeypatch, failure):
     from module.ocr import ocr
 
