@@ -246,16 +246,30 @@ class TestMacOSFonts:
             qapp.setFont(old_font)
             setFontFamilies(old_families, save=False)
 
-    def test_quoted_ui_font_applies_to_fluent_setting_card(self, qapp, qtbot, monkeypatch):
-        from PySide6.QtGui import QIcon
+    @pytest.mark.parametrize("family", [
+        "Dad's Recipe",
+        'Family "Quoted"',
+        r"Back\Slash",
+        "Smith, Sons",
+        "Ada’s Recipe",
+        "名称 [Foundry]",
+        "A < B > C",
+        "A<AB>C",
+        "A &#39; B",
+        "Before </style> After",
+        "Literal--ThemeColorPrimary",
+    ])
+    def test_special_font_names_in_fluent_cards_and_rich_text(self, qapp, qtbot, monkeypatch, family):
+        from PySide6.QtGui import QIcon, QTextDocument
         from qfluentwidgets import SettingCard, getFont, qconfig, setFontFamilies
         from qfluentwidgets.common import style_sheet as fluent_qss
+        from app.card.messagebox_custom import style_update_notes_html
         from app.common import fonts
         from app.common.application import configure_application_fonts
         from module.config import cfg
 
-        family = "Dad's Recipe"
         monkeypatch.setitem(cfg.config, "ui_font", family)
+        monkeypatch.setitem(cfg.config, "code_font", family)
         monkeypatch.setattr(fonts, "_active_families", {})
         monkeypatch.setattr(fonts, "installed_font_families", lambda: {family.casefold(): family})
         monkeypatch.setattr(fluent_qss, "QssTemplate", fluent_qss.QssTemplate)
@@ -274,6 +288,13 @@ class TestMacOSFonts:
                     label.ensurePolished()
                     assert label.font().families() == list(fonts.ui_font_families())
                     assert label.font().pixelSize() == size
+
+            document = QTextDocument()
+            document.setHtml(style_update_notes_html("<p><code>inline</code></p><pre><code>block</code></pre>"))
+            for text in ("inline", "block"):
+                cursor = document.find(text)
+                assert not cursor.isNull(), text
+                assert cursor.charFormat().font().families()[0] == family, text
         finally:
             qapp.setFont(old_font)
             setFontFamilies(old_families, save=False)
@@ -293,24 +314,42 @@ class TestMacOSFonts:
                     return family
             pytest.skip("No installed font family resolved by its canonical name")
 
-        ui = resolvable_family("HarmonyOS Sans SC", "PingFang SC", "Segoe UI", "DejaVu Sans")
-        code = resolvable_family("Google Sans Mono", "Menlo", "Consolas", "DejaVu Sans Mono")
         monkeypatch.setattr(fonts, "_active_families", {})
-        monkeypatch.setitem(cfg.config, "ui_font", ui)
-        monkeypatch.setitem(cfg.config, "code_font", code)
-        fonts.load_font_preferences(cfg)
+        pairs = [
+            ("HarmonyOS Sans SC", "Google Sans Mono"),
+            ("Segoe UI", "Consolas"),
+            ("微软雅黑", "Cascadia Mono"),
+            ("Times New Roman", "DejaVu Sans Mono"),
+            ("宋体", "Google Sans Mono"),
+            ("Yu Gothic", "Consolas"),
+            ("Malgun Gothic", "Cascadia Mono"),
+            ("PingFang SC", "Menlo"),
+            ("DejaVu Sans", "DejaVu Sans Mono"),
+        ]
+        available = set(installed)
+        pairs = [(ui, code) for ui, code in pairs if {ui, code} <= available]
+        if not pairs:
+            family = resolvable_family()
+            pairs = [(family, family)]
 
-        label = QLabel("Font test")
-        label.setStyleSheet(f"QLabel {{ font: 18px {fonts.ui_font_css()}; }}")
-        label.ensurePolished()
-        assert QFontInfo(label.font()).family() == ui
-        assert label.font().pixelSize() == 18
+        for ui, code in pairs:
+            monkeypatch.setitem(cfg.config, "ui_font", ui)
+            monkeypatch.setitem(cfg.config, "code_font", code)
+            fonts.load_font_preferences(cfg)
 
-        document = QTextDocument()
-        document.setHtml(style_update_notes_html("<p><code>inline</code></p><pre><code>block</code></pre>"))
-        for text in ("inline", "block"):
-            format_ = document.find(text).charFormat()
-            assert QFontInfo(format_.font()).family() == code
+            label = QLabel("Font test")
+            label.setStyleSheet(f"QLabel {{ font: 18px {fonts.ui_font_css()}; }}")
+            label.ensurePolished()
+            assert label.font().families()[0] == ui
+            assert QFontInfo(label.font()).family() == QFontInfo(QFont(ui)).family(), ui
+            assert label.font().pixelSize() == 18
+
+            document = QTextDocument()
+            document.setHtml(style_update_notes_html("<p><code>inline</code></p><pre><code>block</code></pre>"))
+            for text in ("inline", "block"):
+                font = document.find(text).charFormat().font()
+                assert font.families()[0] == code
+                assert QFontInfo(font).family() == QFontInfo(QFont(code)).family(), (text, code)
 
     @pytest.mark.skipif(sys.platform != "darwin", reason="仅在 macOS 验证系统字体表")
     def test_macos_target_families_exist_in_font_database(self, qapp):

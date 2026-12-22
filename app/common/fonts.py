@@ -54,8 +54,10 @@ def mono_font_families(defaults):
 
 
 def _css_family(family):
-    # Escape the quote for Qt's CSS parser and angle brackets for CSS in rich text.
-    text = family.replace("\\", "\\\\").replace("'", "\\'").replace("<", r"\3c ").replace(">", r"\3e ")
+    # Fixed-width escapes keep HTML from interpreting tags/entities, without
+    # leaving a terminator space in the name when Qt parses the CSS.
+    text = (family.replace("\\", "\\\\").replace("'", "\\'")
+            .replace("<", r"\00003c").replace(">", r"\00003e").replace("&", r"\000026"))
     return f"'{text}'"
 
 
