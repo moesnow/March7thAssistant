@@ -354,3 +354,61 @@ def test_post_level_grab_error_preserves_progress_and_marks_failure(monkeypatch)
     assert out.get("_errors")
     monkeypatch.setattr(cult_mod.Cultivation, "run", staticmethod(lambda only=None: out))
     assert cult_mod.run() is False
+
+
+def test_trailblazer_nicknamed_march7th_uses_intro_before_name_heuristic(monkeypatch):
+    import tasks.cultivation as cult_mod
+
+    target_m7 = {"name": "三月七", "path": "存护", "is_trailblazer": False}
+
+    # 1) 存护开拓者昵称为「三月七」且头像未识别（is_trailblazer=None）：先调用 read_trailblazer_intro() 确认为开拓者，不误选
+    reader1 = Mock()
+    reader1.avatar_slots.return_value = [100]
+    reader1.next_avatars.return_value = False
+    reader1.finish_summary.return_value = {
+        "name": "三月七",
+        "path": "存护",
+        "switchable": True,
+        "is_trailblazer": None,
+    }
+    reader1.read_trailblazer_intro.return_value = True
+    assert list(character_level.iter_matching_characters(reader1, [target_m7])) == []
+    reader1.read_trailblazer_intro.assert_called_once()
+
+    # 2) 若简介页也未读到（None），因可切换且名字在 SWITCHABLE_CHARACTERS 中，仍保守跳过不误选
+    reader2 = Mock()
+    reader2.avatar_slots.return_value = [100]
+    reader2.next_avatars.return_value = False
+    reader2.finish_summary.return_value = {
+        "name": "三月七",
+        "path": "存护",
+        "switchable": True,
+        "is_trailblazer": None,
+    }
+    reader2.read_trailblazer_intro.return_value = None
+    assert list(character_level.iter_matching_characters(reader2, [target_m7])) == []
+    reader2.read_trailblazer_intro.assert_called_once()
+
+    # 3) entry_not_found 在 CLI run() 中判定为未完成（False）
+    monkeypatch.setattr(
+        cult_mod.Cultivation,
+        "run",
+        staticmethod(lambda only=None: {"equip": [{"name": "三月七", "equipped": False, "reason": "entry_not_found"}]}),
+    )
+    assert cult_mod.run(only="equip") is False
+
+
+def test_smart_equip_rejects_unreadable_post_confirm_frame(monkeypatch):
+    from tasks.cultivation import relic_equip
+
+    monkeypatch.setattr(relic_equip.time, "sleep", lambda *a: None)
+    monkeypatch.setattr(relic_equip.auto, "click_element", lambda *a, **kw: True)
+    monkeypatch.setattr(relic_equip.auto, "take_screenshot", lambda *a, **kw: None)
+    monkeypatch.setattr(relic_equip.auto, "perform_ocr", lambda *a, **kw: None)
+    monkeypatch.setattr(relic_equip.auto, "press_key", lambda *a, **kw: True)
+    monkeypatch.setattr(relic_equip.auto, "ocr_result", [(None, ("确认装配推荐遗器方案", 0.99))], raising=False)
+    # 确认弹窗点击后，画面 OCR 全部读空：不得把 still_waiting=False 误判为已装配成功
+    monkeypatch.setattr(relic_equip.auto, "find_element", lambda *a, **kw: None)
+
+    res = relic_equip.smart_equip_selected_character()
+    assert res == {"equipped": False, "reason": "equip_not_confirmed"}

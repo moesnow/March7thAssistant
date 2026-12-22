@@ -516,3 +516,25 @@ def test_independent_account_progress_migration_failure_rolls_back_and_retries_c
     new_runs = {row[1]: row[2] for row in rep2["power_plan"]}["鳞渊境"]
     assert new_runs > orig_runs
     assert {row[1]: row[2] for row in cfg.remaining_power_plan()}["鳞渊境"] == new_runs - 3
+
+
+def test_same_name_trailblazer_and_march7th_path_specific_calyx_and_skill_costs():
+    # 1) 毁灭开拓者昵称「流萤」不得错配流萤的「鳞渊境」，应映射开拓者毁灭花萼「收容舱段」
+    tb_ff = _char("流萤", "毁灭", 80, 80, [{"type": "战技", "level": 8}], is_trailblazer=True)
+    # 2) 三月七·巡猎映射「苏乐达™热砂海选会场」，三月七·存护映射「支援舱段」
+    m7_hunt = _char("三月七", "巡猎", 80, 80, [{"type": "战技", "level": 8}])
+    m7_pres = _char("三月七", "存护", 80, 80, [{"type": "战技", "level": 8}])
+
+    rep = planner.calculate_box_build_plan([tb_ff, m7_hunt, m7_pres], include_bonus_traces=False)
+    by_key = {(c["name"], c["path"]): c["calyx_instance"] for c in rep["characters"]}
+    assert by_key[("流萤", "毁灭")] == "收容舱段"
+    assert by_key[("三月七", "巡猎")] == "苏乐达™热砂海选会场"
+    assert by_key[("三月七", "存护")] == "支援舱段"
+
+    # 3) 1->2 级主技能仅耗小怪材料（0 花萼材料），5★ 普攻 3->4 为 15 绿材等价量
+    g5_lv2, _, _ = planner.estimate_skills_cost([{"type": "战技", "level": 1}], target_main_level=2, include_bonus_traces=False, is_four_star=False)
+    g4_lv2, _, _ = planner.estimate_skills_cost([{"type": "战技", "level": 1}], target_main_level=2, include_bonus_traces=False, is_four_star=True)
+    g5_basic4, _, _ = planner.estimate_skills_cost([{"type": "普攻", "level": 3}], target_basic_level=4, include_bonus_traces=False, is_four_star=False)
+    assert g5_lv2 == 0
+    assert g4_lv2 == 0
+    assert g5_basic4 == 15

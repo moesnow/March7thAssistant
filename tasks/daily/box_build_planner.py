@@ -297,10 +297,11 @@ ASCENSION_PHASES_4STAR: list[tuple[int, int, int]] = [
 ]
 
 # 普攻 / 忆灵技（最高 6 级）每升一级所需：绿色等价行迹材料数、周本材料数、信用点
+# 5★ 官方消耗：3g, 3b(9), 5b(15), 3p(27), 8p(72)
 BASIC_SKILL_COSTS: dict[int, tuple[int, int, int]] = {
     2: (3, 0, 5_000),
     3: (9, 0, 10_000),
-    4: (18, 0, 20_000),
+    4: (15, 0, 20_000),
     5: (27, 0, 45_000),
     6: (72, 0, 160_000),
 }
@@ -314,9 +315,9 @@ BASIC_SKILL_COSTS_4STAR: dict[int, tuple[int, int, int]] = {
 }
 
 # 战技 / 终结技 / 天赋 / 欢愉技（最高 10 级）每升一级所需：绿色等价行迹材料数、周本材料数、信用点
-# 游戏实际周本消耗：升 8/9/10 级各需 1 个周本材料（共 3 个）
+# 5★ 官方消耗（1->2 仅需小怪材料，0 花萼材料；升 8/9/10 各需 1 周本材料）：0, 3g, 3b(9), 5b(15), 7b(21), 3p(27), 5p(45), 8p(72), 14p(126)
 MAIN_SKILL_COSTS: dict[int, tuple[int, int, int]] = {
-    2: (3, 0, 2_500),
+    2: (0, 0, 2_500),
     3: (3, 0, 5_000),
     4: (9, 0, 10_000),
     5: (15, 0, 20_000),
@@ -327,9 +328,9 @@ MAIN_SKILL_COSTS: dict[int, tuple[int, int, int]] = {
     10: (126, 1, 300_000),
 }
 
-# 4★ 主技能官方消耗（1 蓝 = 3 绿，1 紫 = 9 绿）：2g, 2g, 2b(6), 4b(12), 6b(18), 2p(18), 4p(36), 6p(54), 11p(99)
+# 4★ 主技能官方消耗（1->2 仅需小怪材料，0 花萼材料；1 蓝 = 3 绿，1 紫 = 9 绿）：0, 2g, 2b(6), 4b(12), 6b(18), 2p(18), 4p(36), 6p(54), 11p(99)
 MAIN_SKILL_COSTS_4STAR: dict[int, tuple[int, int, int]] = {
-    2: (2, 0, 2_000),
+    2: (0, 0, 2_000),
     3: (2, 0, 4_000),
     4: (6, 0, 8_000),
     5: (12, 0, 16_000),
@@ -550,12 +551,20 @@ def estimate_skills_cost(
     return green_equiv, echo_drops, credits
 
 
+TRAILBLAZER_CALYX_BY_PATH: dict[str, str] = {
+    "毁灭": "收容舱段",
+    "存护": "支援舱段",
+    "同谐": "「白日梦」酒店-梦境",
+}
+
+
 def _pick_calyx_for_character(
     char_name: str,
     path: str,
     path_to_calyxes: dict[str, list[str]],
     *,
     meta: dict[str, Any] | None = None,
+    is_trailblazer: bool = False,
 ) -> str | None:
     calyxes = path_to_calyxes.get(path) or []
     if not calyxes:
@@ -563,8 +572,16 @@ def _pick_calyx_for_character(
     # 该命途只有唯一花萼（赤）时直接确定（如记忆/欢愉）
     if len(calyxes) == 1:
         return calyxes[0]
+    # 开拓者不按玩家昵称查表，避免昵称撞名流萤/三月七等角色导致错配副本
+    if is_trailblazer:
+        tb_calyx = TRAILBLAZER_CALYX_BY_PATH.get(path)
+        return tb_calyx if tb_calyx and tb_calyx in calyxes else None
     norm = _normalize_name(char_name)
     calyx_map = (meta.get("character_calyx_map") if isinstance(meta, dict) else None) or CHARACTER_CALYX_MAP
+    # 优先按「角色名::命途」匹配，区分同角色多命途（如三月七·存护 vs 三月七·巡猎）
+    explicit_path = calyx_map.get(f"{norm}::{path}")
+    if explicit_path and explicit_path in calyxes:
+        return explicit_path
     explicit = calyx_map.get(norm)
     if explicit and explicit in calyxes:
         return explicit
@@ -642,7 +659,9 @@ def calculate_box_build_plan(
             continue
 
         shadow_instance = None if is_tb else char_to_shadow.get(norm_name)
-        calyx_instance = _pick_calyx_for_character(name, path, path_to_calyxes, meta=active_meta)
+        calyx_instance = _pick_calyx_for_character(
+            name, path, path_to_calyxes, meta=active_meta, is_trailblazer=is_tb
+        )
 
         if shadow_need > 0 and shadow_instance:
             shadow_drops_by_instance[shadow_instance] += shadow_need

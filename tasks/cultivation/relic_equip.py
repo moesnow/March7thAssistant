@@ -96,12 +96,16 @@ def smart_equip_selected_character() -> dict[str, Any]:
             time.sleep(0.8)
             return {"equipped": False, "reason": "unverified_dialog"}
 
-    # 正向核验装配生效：必须看到「已穿戴推荐/已装备」或安全确认弹窗关闭且装配按钮已消失
+    # 正向核验装配生效：看到「已穿戴推荐/已装备」，或安全确认弹窗关闭后预览页仍可读且装配按钮已消失
     already_worn = bool(auto.find_element(("已穿戴推荐", "已装备"), "text", crop=_crop(1100, 780, 1680, 960), max_retries=1, include=True))
-    still_waiting = bool(auto.find_element(("快速装配", "一键装配", "确认装配"), "text", crop=EQUIP_CONFIRM_CROP, max_retries=1, include=True))
+    still_waiting = bool(auto.find_element(("快速装配", "一键装配", "确认装配", "装备"), "text", crop=EQUIP_CONFIRM_CROP, max_retries=1, include=True))
+    preview_readable = bool(
+        already_worn
+        or auto.find_element(("方案", "推荐", "智能装配", "套装"), "text", crop=_crop(240, 100, 1720, 960), max_retries=1, include=True)
+    )
     auto.press_key("esc")
     time.sleep(0.8)
-    if already_worn or (confirmed_safe_dialog and not still_waiting):
+    if already_worn or (confirmed_safe_dialog and preview_readable and not still_waiting):
         log.info("官方智能装配遗器完成")
         return {"equipped": True, "reason": "ok"}
     log.info("官方智能装配未能正向确认生效，已保守记为未确认")

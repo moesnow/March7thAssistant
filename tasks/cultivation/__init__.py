@@ -388,6 +388,7 @@ UNVERIFIED_STOP_REASONS = frozenset({
     "ascend_not_confirmed",
     "upgrade_not_confirmed",
     "ascend_button_unavailable",
+    "entry_not_found",
     "unverified_dialog",
     "equip_not_confirmed",
 })
