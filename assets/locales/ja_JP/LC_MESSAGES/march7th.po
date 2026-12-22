@@ -14748,3 +14748,33 @@ msgstr "待機がこの時間を超えると今回の実行を停止します。
 
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr "待機が「最大待機時間」を超えました。混雑する時間帯を避けて再実行するか、このページの「クラウド・崩壊：スターレイル」でこの時間を長くするか「無制限」に設定してください。"
+
+msgid "Server酱 Max"
+msgstr "Server酱 Max"
+
+msgid "Server酱 Max APP 推送"
+msgstr "Server酱 Max アプリへのプッシュ通知"
+
+msgid "启用 Server酱 Max 通知"
+msgstr "Server酱 Max 通知を有効化"
+
+msgid "在 https://max.ft07.com/keys 获取的 SendKey"
+msgstr "https://max.ft07.com/keys で取得した SendKey"
+
+msgid "通知栏摘要"
+msgstr "通知バーの概要"
+
+msgid "可选参数，通知栏显示的预览摘要"
+msgstr "任意：通知バーに表示するプレビュー概要"
+
+msgid "标签"
+msgstr "タグ"
+
+msgid "可选参数，多个标签用 | 分隔"
+msgstr "任意：複数のタグは | で区切る"
+
+msgid "隐藏来源 IP"
+msgstr "送信元 IP を隠す"
+
+msgid "可选参数，是否在消息详情中隐藏请求方来源 IP"
+msgstr "任意：メッセージ詳細でリクエスト元の送信元 IP を隠す"

@@ -626,6 +626,15 @@ notify_serverchanturbo_openid: "" # 可选参数
 notify_serverchan3_enable: false # 是否启用 Server酱·3 版通知。true 开启，false 关闭。
 notify_serverchan3_sendkey: "" # Server酱·3 版的 SendKey。
 
+# Server酱 Max 通知配置
+# 新一代 App 推送，支持 iOS 和 Android
+# https://max.ft07.com/ 文档：https://doc.max.ft07.com/api/
+notify_serverchanmax_enable: false # 是否启用 Server酱 Max 通知。true 开启，false 关闭。
+notify_serverchanmax_sendkey: "" # Server酱 Max 的 SendKey（以 scx- 开头）。
+notify_serverchanmax_short: "" # 可选参数，通知栏显示的预览摘要。
+notify_serverchanmax_tags: "" # 可选参数，标签分类，多个标签用 | 分隔。
+notify_serverchanmax_noip: false # 可选参数，是否在消息详情中隐藏请求方来源 IP。
+
 # Bark 通知配置
 # 推荐 iOS 用户使用，直接在 App Store 下载安装
 notify_bark_enable: false # 是否启用 Bark 通知。true 开启，false 关闭。

@@ -14594,3 +14594,33 @@ msgstr "排隊超過該時間將停止本輪；調至「無限制」時不主動
 
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr "排隊超過了「最大排隊等待時間」。可以錯開高峰再執行，或在本頁「雲·星穹鐵道」裡調大這個時間或設為「無限制」。"
+
+msgid "Server酱 Max"
+msgstr "Server醬 Max"
+
+msgid "Server酱 Max APP 推送"
+msgstr "Server醬 Max APP 推送"
+
+msgid "启用 Server酱 Max 通知"
+msgstr "啟用 Server醬 Max 通知"
+
+msgid "在 https://max.ft07.com/keys 获取的 SendKey"
+msgstr "在 https://max.ft07.com/keys 獲取的 SendKey"
+
+msgid "通知栏摘要"
+msgstr "通知欄摘要"
+
+msgid "可选参数，通知栏显示的预览摘要"
+msgstr "可選參數，通知欄顯示的預覽摘要"
+
+msgid "标签"
+msgstr "標籤"
+
+msgid "可选参数，多个标签用 | 分隔"
+msgstr "可選參數，多個標籤用 | 分隔"
+
+msgid "隐藏来源 IP"
+msgstr "隱藏來源 IP"
+
+msgid "可选参数，是否在消息详情中隐藏请求方来源 IP"
+msgstr "可選參數，是否在訊息詳情中隱藏請求方來源 IP"
