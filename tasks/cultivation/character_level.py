@@ -57,6 +57,41 @@ def _character_identity(item: dict[str, Any]) -> tuple[str | None, str]:
     return (name, path)
 
 
+_TRAILBLAZER_INTRO_PARTIAL_KEYWORDS = ("登上星穹列车", "星核带来的危机", "与星穹列车同行")
+
+
+def _parse_trailblazer_intro_strict(lines) -> bool | None:
+    """复用 character_export.parser.is_trailblazer_intro，但仅识得开拓者简介首句/局部时返回 None 避免误判为非开拓者。"""
+    from tasks.character_export import parser as export_parser
+
+    verdict = export_parser.is_trailblazer_intro(lines)
+    if verdict is not False:
+        return verdict
+    title = next((i for i, line in enumerate(lines) if getattr(line, "text", None) == "角色简介"), None)
+    if title is None:
+        return None
+    text = "".join("".join(str(getattr(line, "text", "") or "") for line in lines[title + 1:]).split())
+    if any(kw in text for kw in _TRAILBLAZER_INTRO_PARTIAL_KEYWORDS):
+        return None
+    return False
+
+
+def _identify_trailblazer_via_intro(reader: Any) -> bool | None:
+    if isinstance(reader, CharacterReader) and hasattr(reader, "_submit"):
+        from tasks.character_export.reader import INTRO_BOX
+
+        previous = reader.tab
+        try:
+            reader.open_tab("info")
+            pending = reader._submit(reader.frame, INTRO_BOX)
+        finally:
+            reader.open_tab(previous)
+        return _parse_trailblazer_intro_strict(pending.result())
+    if hasattr(reader, "read_trailblazer_intro"):
+        return reader.read_trailblazer_intro()
+    return None
+
+
 def iter_matching_characters(
     reader: CharacterReader,
     targets: list[Any],
@@ -125,18 +160,21 @@ def iter_matching_characters(
             if summary.get("is_trailblazer") is None:
                 from tasks.character_export import parser as export_parser
                 identified = None
-                if hasattr(reader, "read_trailblazer_intro"):
-                    try:
-                        identified = reader.read_trailblazer_intro()
-                    except FATAL_GAME_ERRORS:
-                        raise
-                    except Exception:
-                        identified = None
+                try:
+                    identified = _identify_trailblazer_via_intro(reader)
+                except FATAL_GAME_ERRORS:
+                    raise
+                except Exception:
+                    identified = None
                 name_str = str(summary.get("name") or "")
                 switchable = bool(summary.get("switchable"))
+                switchable_known = getattr(export_parser, "SWITCHABLE_CHARACTERS", frozenset())
+                # 可切换命途却不在已知非主角可切换名单中时，简介返回 False 存在矛盾，保守跳过不误判为同名普通角色
+                if identified is False and switchable and name_str and name_str not in switchable_known:
+                    continue
                 if identified is None and name_str:
                     # 可切换命途且名字恰好与已知可切换角色同名（如存护开拓者昵称「三月七」）时无法仅靠名字区分，安全跳过
-                    if switchable and name_str in getattr(export_parser, "SWITCHABLE_CHARACTERS", frozenset()):
+                    if switchable and name_str in switchable_known:
                         continue
                     identified = export_parser.is_trailblazer(name_str, switchable)
                 if identified is None:

@@ -25,7 +25,7 @@ SAFE_CONFIRM_KEYWORDS = ("装配", "穿戴", "方案", "遗器")
 SMART_EQUIP_ENTRY_CROP = _crop(1360, 860, 1890, 1040)
 HIGH_USAGE_PLAN_CROP = _crop(300, 340, 750, 480)
 EQUIP_CONFIRM_CROP = _crop(1180, 810, 1630, 940)
-DIALOG_CONFIRM_CROP = _crop(760, 620, 1460, 920)
+DIALOG_CONFIRM_CROP = _crop(520, 620, 1460, 920)
 
 
 def smart_equip_selected_character() -> dict[str, Any]:
@@ -85,8 +85,16 @@ def smart_equip_selected_character() -> dict[str, Any]:
     confirmed_safe_dialog = False
     if "确认" in dialog_text:
         if any(kw in dialog_text for kw in SAFE_CONFIRM_KEYWORDS):
-            auto.click_element("确认", "text", crop=DIALOG_CONFIRM_CROP, max_retries=1, include=True)
-            confirmed_safe_dialog = True
+            confirmed_safe_dialog = bool(
+                auto.click_element("确认", "text", crop=DIALOG_CONFIRM_CROP, max_retries=1, include=True)
+            )
+            if not confirmed_safe_dialog:
+                log.warning("未能成功点击安全装配确认按钮，已取消并保守记为未确认")
+                auto.click_element("取消", "text", crop=DIALOG_CONFIRM_CROP, max_retries=1, include=True)
+                time.sleep(0.6)
+                auto.press_key("esc")
+                time.sleep(0.8)
+                return {"equipped": False, "reason": "equip_not_confirmed"}
             time.sleep(1.0)
         else:
             log.warning("检测到未知确认弹窗且未正向确认安全装配，已取消以防误拆装备")
@@ -96,16 +104,23 @@ def smart_equip_selected_character() -> dict[str, Any]:
             time.sleep(0.8)
             return {"equipped": False, "reason": "unverified_dialog"}
 
-    # 正向核验装配生效：看到「已穿戴推荐/已装备」，或安全确认弹窗关闭后预览页仍可读且装配按钮已消失
+    # 正向核验装配生效：看到「已穿戴推荐/已装备」，或安全确认弹窗已关闭且预览页仍可读、装配按钮已消失
+    dialog_still_open = bool(
+        confirmed_safe_dialog
+        and auto.find_element("取消", "text", crop=DIALOG_CONFIRM_CROP, max_retries=1, include=True)
+    )
     already_worn = bool(auto.find_element(("已穿戴推荐", "已装备"), "text", crop=_crop(1100, 780, 1680, 960), max_retries=1, include=True))
     still_waiting = bool(auto.find_element(("快速装配", "一键装配", "确认装配", "装备"), "text", crop=EQUIP_CONFIRM_CROP, max_retries=1, include=True))
     preview_readable = bool(
         already_worn
         or auto.find_element(("方案", "推荐", "智能装配", "套装"), "text", crop=_crop(240, 100, 1720, 960), max_retries=1, include=True)
     )
+    if dialog_still_open:
+        auto.click_element("取消", "text", crop=DIALOG_CONFIRM_CROP, max_retries=1, include=True)
+        time.sleep(0.6)
     auto.press_key("esc")
     time.sleep(0.8)
-    if already_worn or (confirmed_safe_dialog and preview_readable and not still_waiting):
+    if already_worn or (confirmed_safe_dialog and not dialog_still_open and preview_readable and not still_waiting):
         log.info("官方智能装配遗器完成")
         return {"equipped": True, "reason": "ok"}
     log.info("官方智能装配未能正向确认生效，已保守记为未确认")

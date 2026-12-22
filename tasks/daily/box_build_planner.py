@@ -407,6 +407,8 @@ CHARACTER_CALYX_MAP: dict[str, str] = {
     "加拉赫": "绥园", "灵砂": "绥园",
     # 巡猎（苏乐达™热砂海选会场）
     "波提欧": "苏乐达™热砂海选会场", "飞霄": "苏乐达™热砂海选会场", "貊泽": "苏乐达™热砂海选会场", "Archer": "苏乐达™热砂海选会场",
+    "三月七::巡猎": "苏乐达™热砂海选会场",
+    "三月七::存护": "支援舱段",
     # 智识（匹诺康尼大剧院）
     "翡翠": "匹诺康尼大剧院", "乱破": "匹诺康尼大剧院", "大黑塔": "匹诺康尼大剧院", "那刻夏": "匹诺康尼大剧院",
 }
@@ -578,8 +580,10 @@ def _pick_calyx_for_character(
         return tb_calyx if tb_calyx and tb_calyx in calyxes else None
     norm = _normalize_name(char_name)
     calyx_map = (meta.get("character_calyx_map") if isinstance(meta, dict) else None) or CHARACTER_CALYX_MAP
-    # 优先按「角色名::命途」匹配，区分同角色多命途（如三月七·存护 vs 三月七·巡猎）
-    explicit_path = calyx_map.get(f"{norm}::{path}")
+    # 优先按「角色名::命途」匹配，区分同角色多命途（如三月七·存护 vs 三月七·巡猎）；
+    # 若旧远程元数据尚未包含该组合键，回退内置组合键，避免误落入 legacy_characters
+    composite_key = f"{norm}::{path}"
+    explicit_path = calyx_map.get(composite_key) or CHARACTER_CALYX_MAP.get(composite_key)
     if explicit_path and explicit_path in calyxes:
         return explicit_path
     explicit = calyx_map.get(norm)
@@ -655,7 +659,7 @@ def calculate_box_build_plan(
         )
         char_credits = lv_credits + asc_credits + skill_credits
 
-        if exp_need == 0 and shadow_need == 0 and green_need == 0 and echo_need == 0:
+        if exp_need == 0 and shadow_need == 0 and green_need == 0 and echo_need == 0 and char_credits == 0:
             continue
 
         shadow_instance = None if is_tb else char_to_shadow.get(norm_name)

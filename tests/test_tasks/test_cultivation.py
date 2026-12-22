@@ -397,6 +397,30 @@ def test_trailblazer_nicknamed_march7th_uses_intro_before_name_heuristic(monkeyp
     )
     assert cult_mod.run(only="equip") is False
 
+    # 4) 仅识得开拓者简介首句（缺少「星核带来的危机」）时返回 None，不得误判为非开拓者三月七
+    from tasks.character_export.parser import Line
+
+    partial_tb_lines = [Line("角色简介", 1538, 394), Line("登上星穹列车的少女。", 1605, 430)]
+    assert character_level._parse_trailblazer_intro_strict(partial_tb_lines) is None
+
+    # 真实三月七简介无开拓者关键句，仍返回 False
+    real_m7_lines = [Line("角色简介", 1538, 394), Line("精灵古怪的少女，随身携带着照相机。", 1605, 430)]
+    assert character_level._parse_trailblazer_intro_strict(real_m7_lines) is False
+
+    # 5) 可切换命途且昵称「流萤」不在 SWITCHABLE_CHARACTERS 中，即便简介页返回 False 也不得误匹配为普通流萤
+    reader3 = Mock()
+    reader3.avatar_slots.return_value = [100]
+    reader3.next_avatars.return_value = False
+    reader3.finish_summary.return_value = {
+        "name": "流萤",
+        "path": "毁灭",
+        "switchable": True,
+        "is_trailblazer": None,
+    }
+    reader3.read_trailblazer_intro.return_value = False
+    target_ff = {"name": "流萤", "path": "毁灭", "is_trailblazer": False}
+    assert list(character_level.iter_matching_characters(reader3, [target_ff])) == []
+
 
 def test_smart_equip_rejects_unreadable_post_confirm_frame(monkeypatch):
     from tasks.cultivation import relic_equip
@@ -407,8 +431,32 @@ def test_smart_equip_rejects_unreadable_post_confirm_frame(monkeypatch):
     monkeypatch.setattr(relic_equip.auto, "perform_ocr", lambda *a, **kw: None)
     monkeypatch.setattr(relic_equip.auto, "press_key", lambda *a, **kw: True)
     monkeypatch.setattr(relic_equip.auto, "ocr_result", [(None, ("确认装配推荐遗器方案", 0.99))], raising=False)
-    # 确认弹窗点击后，画面 OCR 全部读空：不得把 still_waiting=False 误判为已装配成功
+    # 1) 确认弹窗点击后，画面 OCR 全部读空：不得把 still_waiting=False 误判为已装配成功
     monkeypatch.setattr(relic_equip.auto, "find_element", lambda *a, **kw: None)
 
     res = relic_equip.smart_equip_selected_character()
     assert res == {"equipped": False, "reason": "equip_not_confirmed"}
+
+    # 2) 点击确认按钮本身失败（返回 False）：即便预览区仍可读「方案」，也不得判成功
+    monkeypatch.setattr(
+        relic_equip.auto,
+        "click_element",
+        lambda target, *a, **kw: target != "确认",
+    )
+    monkeypatch.setattr(
+        relic_equip.auto,
+        "find_element",
+        lambda target, *a, **kw: True if isinstance(target, tuple) and "方案" in target else None,
+    )
+    res_click_fail = relic_equip.smart_equip_selected_character()
+    assert res_click_fail == {"equipped": False, "reason": "equip_not_confirmed"}
+
+    # 3) 点击确认后弹窗仍未关闭（「取消」按钮仍在画面上）：不得把未关闭弹窗视为装配成功
+    monkeypatch.setattr(relic_equip.auto, "click_element", lambda *a, **kw: True)
+    monkeypatch.setattr(
+        relic_equip.auto,
+        "find_element",
+        lambda target, *a, **kw: True if (target == "取消" or (isinstance(target, tuple) and "方案" in target)) else None,
+    )
+    res_still_open = relic_equip.smart_equip_selected_character()
+    assert res_still_open == {"equipped": False, "reason": "equip_not_confirmed"}

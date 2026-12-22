@@ -538,3 +538,42 @@ def test_same_name_trailblazer_and_march7th_path_specific_calyx_and_skill_costs(
     assert g5_lv2 == 0
     assert g4_lv2 == 0
     assert g5_basic4 == 15
+
+    # 4) 仅缺信用点的角色（如 80/80 加拉赫仅战技 1->2，花萼/经验/周本缺口均为 0 但需 2,000 信用点）必须保留在报告与信用点计划中
+    gallagher_credits_only = _char(
+        "加拉赫",
+        "丰饶",
+        80,
+        80,
+        [
+            {"type": "普攻", "level": 6},
+            {"type": "战技", "level": 1},
+            {"type": "终结技", "level": 10},
+            {"type": "天赋", "level": 10},
+        ],
+    )
+    rep_credits = planner.calculate_box_build_plan(
+        [gallagher_credits_only],
+        target_basic_level=6,
+        target_main_level=2,
+        include_bonus_traces=False,
+    )
+    assert rep_credits["unfinished_characters"] == 1
+    assert [c["name"] for c in rep_credits["characters"]] == ["加拉赫"]
+    assert rep_credits["characters"][0]["credits_needed"] == 2_000
+    assert rep_credits["summary"]["total_credits"] == 2_000
+    assert rep_credits["summary"]["total_trace_green_equiv"] == 0
+    assert ["拟造花萼（金）", "藏珍之蕾", 1] in rep_credits["power_plan"]
+
+    # 5) 即使加载缺少「三月七::*」组合键的旧远程元数据，三月七·巡猎/存护仍应正确映射而不误落入 1.x 旧花萼
+    bundled = json.loads(planner.BUNDLED_BUILD_META_PATH.read_text(encoding="utf-8"))
+    legacy_remote_meta = dict(bundled)
+    legacy_remote_meta["character_calyx_map"] = {
+        k: v for k, v in bundled["character_calyx_map"].items() if not k.startswith("三月七::")
+    }
+    rep_old_meta = planner.calculate_box_build_plan(
+        [m7_hunt, m7_pres], include_bonus_traces=False, meta=legacy_remote_meta
+    )
+    by_key_old = {(c["name"], c["path"]): c["calyx_instance"] for c in rep_old_meta["characters"]}
+    assert by_key_old[("三月七", "巡猎")] == "苏乐达™热砂海选会场"
+    assert by_key_old[("三月七", "存护")] == "支援舱段"
