@@ -1023,15 +1023,16 @@ class TestServerChanMaxNotifier:
         assert mock_post.call_args.kwargs["json"] == {"title": "标题", "desp": "内容"}
 
     def test_send_returns_http_failure_code(self):
-        from requests import Response, HTTPError
+        from requests import Response
         from module.notification.serverchanmax import ServerChanMaxNotifier
         logger = MagicMock()
         key = "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx"
         n = ServerChanMaxNotifier({"sendkey": key}, logger)
         response = Response()
         response.status_code = 401
+        response.reason = "Unauthorized"
         response.url = "https://12345.max.ft07.com/v1/send"
-        with patch("module.notification.serverchanmax.requests.post", side_effect=HTTPError(response=response)):
+        with patch("module.notification.serverchanmax.requests.post", return_value=response):
             result = n.send("标题", "内容")
         assert not result and result.code == "http_401"
         logger.error.assert_called_once()
