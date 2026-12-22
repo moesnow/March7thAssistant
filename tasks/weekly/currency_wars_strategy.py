@@ -1242,14 +1242,15 @@ def _a820_deployment(board: Board, *, overflow=False) -> tuple[Move, ...]:
 
 
 def shop_purchase(board: Board, offers: tuple[Offer, ...], *, experience_price: int | None = None,
-                  skipped: dict[Offer, str] | None = None) -> Offer | None:
+                  skipped: dict[Offer, str] | None = None,
+                  preferred_names: tuple[str, ...] = ()) -> Offer | None:
     if board.gold is None:
         if skipped is not None:
             skipped.update((offer, "金币未确认") for offer in offers)
         return None
     if board.lineup is None:
         return None
-    return _high_purchase(board, offers, experience_price, skipped)
+    return _high_purchase(board, offers, experience_price, skipped, preferred_names=preferred_names)
 
 
 def should_refresh(board: Board, price: int, refreshes: int, *, experience_price=None) -> bool:
@@ -1984,10 +1985,20 @@ def _a820_redundant_shielder(board: Board, name: str, field: set[str]) -> bool:
             and not (name in A820_GIANTS and len(field & A820_GIANTS) in (1, 3, 5)))
 
 
+def _purchase_key(preferred_order: tuple[str, ...]):
+    def key(option):
+        name = option[3].name
+        rank = preferred_order.index(name) if name in preferred_order else None
+        return ((1, -rank) if rank is not None else (0, 0), *option[:3])
+    return key
+
+
 def _high_purchase(board: Board, offers: tuple[Offer, ...], experience_price: int | None,
-                   skipped: dict[Offer, str] | None) -> Offer | None:
+                   skipped: dict[Offer, str] | None,
+                   preferred_names: tuple[str, ...] = ()) -> Offer | None:
     if board.a820:
-        return _a820_purchase(board, offers, experience_price, skipped)
+        return _a820_purchase(board, offers, experience_price, skipped, preferred_names=preferred_names)
+    preferred_order = tuple(dict.fromkeys(str(name).strip() for name in preferred_names if str(name).strip()))
     def skip(offer: Offer, reason: str):
         if skipped is not None:
             skipped[offer] = reason
@@ -2108,14 +2119,16 @@ def _high_purchase(board: Board, offers: tuple[Offer, ...], experience_price: in
             choices.append((value, -offer.cost, -offer.column, offer))
         else:
             skip(offer, f"需预留 {reserve} 金币")
-    chosen = max(choices, key=lambda option: option[:3], default=(0, 0, 0, None))[3]
+    chosen = max(choices, key=_purchase_key(preferred_order), default=(0, 0, 0, None))[3]
     if skipped is not None:
         skipped.update((offer, "本轮优先购买另一张牌") for _, _, _, offer in choices if offer != chosen)
     return chosen
 
 
 def _a820_purchase(board: Board, offers: tuple[Offer, ...], experience_price: int | None,
-                   skipped: dict[Offer, str] | None) -> Offer | None:
+                   skipped: dict[Offer, str] | None,
+                   preferred_names: tuple[str, ...] = ()) -> Offer | None:
+    preferred_order = tuple(dict.fromkeys(str(name).strip() for name in preferred_names if str(name).strip()))
     def skip(offer: Offer, reason: str):
         if skipped is not None:
             skipped[offer] = reason
@@ -2375,7 +2388,7 @@ def _a820_purchase(board: Board, offers: tuple[Offer, ...], experience_price: in
             choices.append((value, -offer.cost, -offer.column, offer))
         else:
             skip(offer, f"需预留 {reserve} 金币")
-    chosen = max(choices, key=lambda option: option[:3], default=(0, 0, 0, None))[3]
+    chosen = max(choices, key=_purchase_key(preferred_order), default=(0, 0, 0, None))[3]
     if skipped is not None:
         skipped.update((offer, "本轮优先购买另一张牌") for _, _, _, offer in choices if offer != chosen)
     return chosen
