@@ -302,10 +302,16 @@ class CharacterExport:
             self.attempts.pop(key, None)
         self.interrupted_character = False
         self._walk_with_restarts()
-        # 仍未在补跑中重新读到的旧警告角色，恢复 seen 标记
-        for key in self._backfill_previous:
+        # 仍未在补跑中重新读到的旧警告角色，保留首轮结果、恢复 seen 标记，且不计入 failed
+        kept_keys = set(self._backfill_previous)
+        for key in kept_keys:
             self.seen.add(key)
         self._backfill_previous.clear()
+        if kept_keys:
+            self.failed = [
+                item for item in self.failed
+                if (None if item["name"] == TRAILBLAZER_NAME else item["name"], item["path"]) not in kept_keys
+            ]
         # 若此前失败的角色补跑仍未读到且不在 self.failed，按去重保留
         recovered = {
             (None if c.get("is_trailblazer") else c["name"], c["path"])

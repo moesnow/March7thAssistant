@@ -1687,7 +1687,7 @@ def test_single_planar_relic_uses_the_actual_overview_position(position, slot, m
     monkeypatch.setattr(reader, "_score", lambda image, template, box: 0 if box[:2] == (position[0]-30, position[1]-30) else 1)
     monkeypatch.setattr(reader, "_wait_unequip_button", lambda image: image)
     monkeypatch.setattr(reader, "_submit", lambda *args, **kwargs: Done([]))
-    monkeypatch.setattr(reader, "_submit_cells", lambda *args: {})
+    monkeypatch.setattr(reader, "_submit_cells", lambda *args, **kwargs: {})
     pending = reader.begin_relics()
     assert [piece[0] for piece in pending] == [slot]
 
@@ -1763,6 +1763,26 @@ def test_backfill_retries_warned_and_failed_characters(monkeypatch):
     assert [c["name"] for c in exp.characters] == ["甲", "乙", "丙"]
     assert all(not c["warnings"] for c in exp.characters)
     assert exp.failed == []
+
+
+def test_backfill_failure_keeps_first_pass_result_without_marking_failed(monkeypatch):
+    exp = CharacterExport(reader=SimpleNamespace(close=lambda: None), backfill=True)
+    first_pass = {"name": "乙", "is_trailblazer": False, "path": "记忆", "warnings": ["遗器词条读取失败"]}
+    exp.characters = [first_pass]
+    exp.failed = []
+    exp.seen = {("乙", "记忆")}
+
+    def fake_walk():
+        # 模拟补跑时连续失败，被 _give_up 写入 failed
+        exp.failed.append({"name": "乙", "path": "记忆"})
+        exp.seen.add(("乙", "记忆"))
+        return True
+
+    monkeypatch.setattr(exp, "_walk_with_restarts", fake_walk)
+    exp._backfill()
+    assert exp.characters == [first_pass]
+    assert exp.failed == []
+    assert ("乙", "记忆") in exp.seen
 
 
 def test_relic_piece_skips_unactivated_preview_substats():
