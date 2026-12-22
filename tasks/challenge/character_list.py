@@ -59,17 +59,28 @@ def _still(before, after):
 
 
 def _joined(before, after, x, y):
-    """同一头像上半部变暗且下方新增浅色队伍条，排除仅有悬停边框和列表移动。"""
+    """同一头像上半部变暗（或暗色头像轻微变暗且底部新增高对比度队伍条），排除仅有悬停边框和列表移动。"""
     box = (x - 42, y - 32, x + 42, y + 54)
     old = np.asarray(before.crop(box).convert('L'), dtype=np.float32)
     new = np.asarray(after.crop(box).convert('L'), dtype=np.float32)
-    if (old[:48] - new[:48]).mean() < 12:
-        return False
-    if cv2.matchTemplate(new[:48], old[4:44, 4:-4], cv2.TM_CCOEFF_NORMED).max() < 0.7:
+    upper_drop = float((old[:48] - new[:48]).mean())
+    ncc = float(cv2.matchTemplate(new[:48], old[4:44, 4:-4], cv2.TM_CCOEFF_NORMED).max())
+    if ncc < 0.7:
         return False
     band = new[58:84]
+    old_band = old[58:84]
     # 浅色头像本身也很亮，与套上暗色遮罩后的预期亮度比较。
-    return bool((band > 175).mean() > 0.55 and (band - old[58:84] * 0.7).mean() > 30)
+    if float((band > 175).mean()) <= 0.55 or float((band - old_band * 0.7).mean()) <= 30:
+        return False
+    if upper_drop >= 12:
+        return True
+    # 暗色头发/背景头像（如远坂凛）加遮罩后绝对亮度差偏小，结合底部新出现的高亮队伍条正向确认入队。
+    return bool(
+        upper_drop >= 3.0
+        and ncc >= 0.85
+        and float((old_band > 175).mean()) < 0.30
+        and float((band - old_band).mean()) > 45.0
+    )
 
 
 class CharacterList:

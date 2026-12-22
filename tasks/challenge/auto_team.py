@@ -1,18 +1,27 @@
-"""基于导出角色面板（characters.json）与可更新元数据的三深渊全局最优自动配队模块。
+"""基于导出角色面板（characters.json）与社区标准数值模型的三深渊全局最优自动配队模块。
 
 设计亮点：
-1. 数据驱动 + 自动更新：体系、核心搭档、Buff 规则等收敛至 `assets/config/challenge_meta.json`，
-   支持配置远程 JSON 地址按周期自动热更新（本地缓存 + 严格校验 + 离线安全回退）；
-2. 零硬编码新角色兼容：对尚未录入元数据的未来新角色，直接根据导出的真实面板属性
-   （双暴有效值、速度阈值、生命/防御/击破/欢愉/命中、4+2 套装、5 星光锥与行迹）及命途自动推断定位与同命途协同；
-3. 关卡环境与弱点动态适配：支持传入（或实机 OCR 读取）当期环境 Buff 描述与各节点敌人弱点，
-   通过分支限界全局搜索求解「总战力 + 体系协同 + Buff 契合 + 节点弱点匹配」最高的无冲突多队及最优上下半分配。
+1. 社区公认乘区数值模型（仿 Fribbels Combo DMG / KQM 星铁乘区与行动值公式）：
+   - 严格区分装备完整度门槛（缺光锥、少遗器、低行迹、低血防脆皮默认移出主力池并按装备完好度等比折扣协同分）；
+   - 伤害输出按真实星铁乘区计算：基础缩放（ATK/HP/DEF/击破/欢愉）× 双暴期望（含诗人 4 件套等实战暴击/暴伤套装加成）
+     × 属伤增伤 × 速度行动值阈值（120/134/143/160/170）× 行迹/光锥/遗器/星魂；
+   - 拐位按真实增幅模型评分（知更鸟看攻击+充能、花火/星期日/鸭鸭看暴伤+速度、阮·梅看击破、缇宝/昔涟看生命+副C输出、爻光看欢愉+速度），
+     与主 C / 副 C 构成乘法队伍收益而非简单加法；
+   - 生存底线约束：按生存位真实血/防/攻/治疗加成/速度/行迹计算生存可靠性，无生存位或低练度生存位施加硬折扣，优先确保无人值守“先活下去”；
+2. 关卡环境实时读取与弱点抗性乘区：
+   - 进入编队界面后实时 OCR 读取当期环境 Buff（记忆紊流 / 荒腔走板 / 末日灾厄）与污染等级，并用内置属性图标模板识别各节点“建议属性”弱点；
+   - 弱点匹配按真实抗性乘区（0% 抗性 1.0x vs 非弱点 20% 抗性 0.8x + 削韧增益，兼顾植入/无视弱点角色）计算；
+3. 按主 C 分桶的多样化候选池 + 分支限界全局求解：
+   - 彻底避免全局截断导致 3 队星启无解而退化为 4C 自杀队；
+4. 开打前自动刷新 Box + 同次任务短窗复用：
+   - 默认 `challenge_auto_team_refresh_days: 0`（每次实际进入未满星深渊前自动更新角色面板，60 分钟内连续挑战多深渊自动复用，已满星跳过时不导出）。
 """
 
 from __future__ import annotations
 
 import itertools
 import json
+import math
 import os
 import urllib.request
 from dataclasses import dataclass, field
@@ -27,6 +36,7 @@ from utils import paths
 
 CHARACTER_NAMES_PATH = Path("assets/config/character_names.json")
 CHARACTER_ASSETS_DIR = Path("assets/images/share/character")
+ELEMENT_ASSETS_DIR = Path("assets/images/share/character_panel")
 BUNDLED_META_PATH = Path("assets/config/challenge_meta.json")
 
 TRAILBLAZER_PATH_SUFFIX = {
@@ -41,13 +51,27 @@ SUSTAIN_PATHS = {"存护", "丰饶"}
 DPS_PATHS = {"毁灭", "巡猎", "智识", "记忆", "欢愉"}
 SUPPORT_PATHS = {"同谐", "虚无"}
 ELEMENT_NAMES = ("物理", "火", "冰", "雷", "风", "量子", "虚数")
+ELEMENT_TEMPLATE_FILES = {
+    "物理": "element_physical.png",
+    "火": "element_fire.png",
+    "冰": "element_ice.png",
+    "雷": "element_lightning.png",
+    "风": "element_wind.png",
+    "量子": "element_quantum.png",
+    "虚数": "element_imaginary.png",
+}
+
+# refresh_days == 0 时，同一次任务/60 分钟内连续挑战多深渊或追打星启直接复用刚导出的最新面板
+SESSION_REUSE_SECONDS = 60 * 60
 
 
 @dataclass
 class StageContext:
-    """当前深渊关卡的实时环境信息（当期 Buff 文案 + 各节点敌人弱点集合）。"""
+    """当前深渊关卡的实时环境信息（当期 Buff 文案 + 各节点敌人弱点集合 + 节点难度权重）。"""
+
     buff_text: str = ""
     node_weaknesses: list[set[str]] = field(default_factory=list)
+    node_weights: list[float] = field(default_factory=list)
 
 
 def _load_json_file(path: Path) -> dict[str, Any]:
@@ -76,7 +100,7 @@ def _validate_meta(data: Any) -> bool:
             return False
         if not isinstance(pkg.get("name"), str) or not pkg["name"]:
             return False
-        for key in ("paths", "anchors", "partners"):
+        for key in ("paths", "anchors", "partners", "requires_any"):
             if key in pkg and not _is_str_list(pkg[key]):
                 return False
         for key in ("pair_bonus", "full_bonus"):
@@ -97,7 +121,13 @@ def _validate_meta(data: Any) -> bool:
                 return False
     for list_key in (
         "four_star_keys", "extra_sustains", "extra_dps", "extra_supports",
-        "hp_scaling_keys", "def_scaling_keys", "break_scaling_keys", "dot_scaling_keys",
+        "sub_dps_keys", "weakness_bypass_keys", "superbreak_enablers",
+        "requires_healer_keys", "pure_shielder_keys", "cleanse_healer_keys",
+        "sp_hungry_keys", "sp_positive_keys",
+        "technique_state_engage_keys", "technique_attack_engage_keys", "technique_dimension_keys", "technique_buff_override_keys",
+        "hp_scaling_keys", "def_scaling_keys", "atk_sustain_keys",
+        "atk_support_keys", "cd_support_keys",
+        "break_scaling_keys", "dot_scaling_keys",
         "dual_dps_allowed_archetypes",
     ):
         if list_key in data and not _is_str_list(data[list_key]):
@@ -115,34 +145,60 @@ def _validate_meta(data: Any) -> bool:
                 and _is_number(entry[2])
             ):
                 return False
-    if "buff_rules" in data:
-        rules = data["buff_rules"]
-        if not isinstance(rules, list):
-            return False
-        for rule in rules:
-            if not isinstance(rule, dict):
+    for rules_key in ("buff_rules", "buff_keyword_rules"):
+        if rules_key in data:
+            rules = data[rules_key]
+            if not isinstance(rules, list):
                 return False
-            if "keywords" in rule and not _is_str_list(rule["keywords"]):
-                return False
-            if "bonus" in rule and not _is_number(rule["bonus"]):
-                return False
+            for rule in rules:
+                if not isinstance(rule, dict):
+                    return False
+                if "keywords" in rule and not _is_str_list(rule["keywords"]):
+                    return False
+                if "paths" in rule and not _is_str_list(rule["paths"]):
+                    return False
+                if "bonus" in rule and not _is_number(rule["bonus"]):
+                    return False
     return True
 
 
-def _is_iso_stale(timestamp_text: str | None, refresh_days: int) -> bool:
-    if refresh_days <= 0:
-        return False
+def _parse_iso_age_seconds(timestamp_text: str | None) -> float | None:
     if not timestamp_text:
-        return True
+        return None
     try:
         raw = str(timestamp_text)
         ts = datetime.fromisoformat(raw if "T" in raw else f"{raw}T00:00:00+00:00")
         if ts.tzinfo is None:
             ts = ts.replace(tzinfo=timezone.utc)
-        age_days = (datetime.now(timezone.utc) - ts.astimezone(timezone.utc)).total_seconds() / 86400.0
-        return age_days >= refresh_days
+        return (datetime.now(timezone.utc) - ts.astimezone(timezone.utc)).total_seconds()
     except ValueError:
+        return None
+
+
+def _is_iso_stale(timestamp_text: str | None, refresh_days: int) -> bool:
+    if refresh_days <= 0:
+        return False
+    age_seconds = _parse_iso_age_seconds(timestamp_text)
+    if age_seconds is None:
         return True
+    return (age_seconds / 86400.0) >= refresh_days
+
+
+def _is_box_stale(timestamp_text: str | None, refresh_days: int) -> bool:
+    """判断角色面板缓存是否需要刷新。
+
+    - refresh_days < 0：仅缺失/损坏时导出；
+    - refresh_days == 0：每次实际开打深渊前自动刷新（60 分钟内连打多深渊直接复用）；
+    - refresh_days > 0：超过指定天数后自动刷新。
+    """
+    if refresh_days < 0:
+        return False
+    age_seconds = _parse_iso_age_seconds(timestamp_text)
+    if age_seconds is None:
+        return True
+    if refresh_days == 0:
+        return age_seconds >= SESSION_REUSE_SECONDS
+    return (age_seconds / 86400.0) >= refresh_days
 
 
 def load_challenge_meta(
@@ -160,9 +216,9 @@ def load_challenge_meta(
     refresh_days = 7
     if cfg is not None:
         meta_url = str(cfg.get_value("challenge_auto_team_meta_url", "") or "").strip()
-        refresh_days = int(cfg.get_value("challenge_auto_team_meta_refresh_days", 7) or 0)
+        raw_days = cfg.get_value("challenge_auto_team_meta_refresh_days", 7)
+        refresh_days = int(7 if raw_days is None else raw_days)
 
-    # 未配置远程地址时直接读内置数据，不复用旧来源缓存
     if not meta_url:
         return _load_json_file(bundled)
 
@@ -256,7 +312,6 @@ def resolve_character_key(
             if base in name_map:
                 return name_map[base]
 
-    # 对尚未收录到 character_names.json 的未来新角色，保留规范化名称作为兜底 Key（仅在资产校验关闭或单元测试时可用）
     return None
 
 
@@ -266,21 +321,6 @@ def _identity_group(char_key: str, char: dict[str, Any]) -> str:
     if char_key in ("March7th", "March7thImaginary"):
         return "__march7th__"
     return char_key
-
-
-def classify_role(char_key: str, char: dict[str, Any], meta: dict[str, Any] | None = None) -> str:
-    """将角色分类为 sustain / dps / support（兼容未知未来新角色）。"""
-    m = meta or load_challenge_meta()
-    path = (char.get("path") or "").strip()
-    if char_key in set(m.get("extra_sustains", ())) or path in SUSTAIN_PATHS:
-        return "sustain"
-    if char_key in set(m.get("extra_dps", ())):
-        return "dps"
-    if char_key in set(m.get("extra_supports", ())) or path in SUPPORT_PATHS:
-        return "support"
-    if path in DPS_PATHS:
-        return "dps"
-    return "support"
 
 
 def _stat_total(stats: dict[str, Any], key: str) -> float:
@@ -306,18 +346,170 @@ def _stat_max_dmg(stats: dict[str, Any]) -> float:
     return max(vals, default=0.0)
 
 
-def _speed_breakpoint_bonus(spd: float) -> float:
-    if spd >= 170:
-        return 14.0
-    if spd >= 160:
-        return 11.0
-    if spd >= 143:
-        return 8.0
-    if spd >= 134:
-        return 5.5
-    if spd >= 120:
-        return 2.5
-    return 0.0
+def classify_role(char_key: str, char: dict[str, Any], meta: dict[str, Any] | None = None) -> str:
+    """将角色分类为 sustain / dps / support（支持按真实治疗加成面板自动识别新命途生存位）。"""
+    m = meta or load_challenge_meta()
+    path = (char.get("path") or "").strip()
+    if char_key in set(m.get("extra_sustains", ())) or path in SUSTAIN_PATHS:
+        return "sustain"
+    # 零硬编码新生存位推断：记忆/欢愉等新命途若实装治疗加成躯干（>= 20% OHB），直接识别为生存位
+    stats = char.get("stats")
+    if isinstance(stats, dict) and _stat_adv(stats, "outgoing_healing") >= 20.0:
+        return "sustain"
+    if char_key in set(m.get("extra_dps", ())):
+        return "dps"
+    if char_key in set(m.get("extra_supports", ())) or path in SUPPORT_PATHS:
+        return "support"
+    if path in DPS_PATHS:
+        return "dps"
+    return "support"
+
+
+def _set_piece_counts(char: dict[str, Any]) -> dict[str, int]:
+    relics = char.get("relics") or {}
+    sets = relics.get("sets") if isinstance(relics, dict) else []
+    counts: dict[str, int] = {}
+    if isinstance(sets, list):
+        for entry in sets:
+            if isinstance(entry, dict) and entry.get("name"):
+                name = str(entry["name"])
+                counts[name] = max(counts.get(name, 0), int(entry.get("pieces") or 0))
+    return counts
+
+
+def _has_set(set_counts: dict[str, int], prefix: str, min_pieces: int) -> bool:
+    return any(prefix in name and pieces >= min_pieces for name, pieces in set_counts.items())
+
+
+def _core_skill_average(char: dict[str, Any]) -> float:
+    """计算核心行迹均值（优先排除普攻，避免 6 级满级普攻拉低 10/10/10 核心技能评分）。"""
+    skills = char.get("skills") or []
+    core = []
+    all_lv = []
+    for s in skills:
+        if not isinstance(s, dict) or s.get("level") is None:
+            continue
+        lv = float(s["level"])
+        max_lv = float(s.get("max_level") or 0)
+        stype = str(s.get("type") or "")
+        # 归一化到 10 级制（如 6 级满的忆灵技/普攻按 10/6 折算）
+        norm = min(lv / max_lv * 10.0, 10.5) if max_lv > 0 else min(lv, 10.5)
+        all_lv.append(norm)
+        if stype != "普攻":
+            core.append(norm)
+    target = core or all_lv
+    if not target:
+        return 6.0
+    return sum(target) / len(target)
+
+
+def equipment_readiness(char: dict[str, Any], role: str = "dps") -> tuple[float, bool, dict[str, float]]:
+    """评估角色装备与练度完好度，返回 (readiness_mult, is_combat_ready, breakdown)。
+
+    社区共识硬底线：
+    - 无光锥 / 光锥等级 < 40：损失 ~45% 基础面板与整个光锥特效 -> 标记为未整备（is_combat_ready=False）；
+    - 遗器 < 4 件或平均强化 < +6：面板与血防严重残缺、极易暴毙 -> 标记为未整备；
+    - 导出真实面板血量 < 2100 且防御 < 900：高难本单次 AoE 即阵亡 -> 标记为未整备；
+    - 行迹均级过低（如核心技能 < 5）：大幅折损实战倍率与保人能力。
+    """
+    level = float(char.get("level") or 0)
+    level_factor = min(max(level, 1.0) / 80.0, 1.0) ** 1.5
+
+    is_ready = level >= 60.0
+
+    # 1. 光锥完好度
+    lc = char.get("light_cone")
+    if not isinstance(lc, dict) or float(lc.get("level") or 0) < 40.0:
+        lc_factor = 0.28
+        is_ready = False
+    else:
+        lc_level = float(lc.get("level") or 0)
+        lc_super = float(lc.get("superimposition") or 1)
+        lc_path = (lc.get("path") or "").strip()
+        char_path = (char.get("path") or "").strip()
+        path_match = 1.0 if (not lc_path or not char_path or lc_path == char_path) else 0.72
+        lc_stats = lc.get("stats") or {}
+        is_five_star_lc = (
+            isinstance(lc_stats, dict)
+            and sum(float(lc_stats.get(k) or 0) for k in ("hp", "atk", "def")) >= 1950.0
+        )
+        rarity_mult = 1.08 if is_five_star_lc else 0.98
+        super_mult = 1.0 + 0.025 * min(max(lc_super - 1.0, 0.0), 4.0)
+        lc_factor = (0.55 + 0.45 * min(lc_level / 80.0, 1.0)) * path_match * rarity_mult * super_mult
+
+    # 2. 遗器完好度
+    relics = char.get("relics") or {}
+    pieces = relics.get("pieces") if isinstance(relics, dict) else []
+    piece_count = min(len(pieces), 6) if isinstance(pieces, list) else 0
+    avg_relic_lv = (
+        sum(float(p.get("level") or 0) for p in pieces if isinstance(p, dict)) / len(pieces)
+        if pieces
+        else 0.0
+    )
+    if piece_count < 4 or avg_relic_lv < 6.0:
+        relic_factor = 0.25
+        is_ready = False
+    elif piece_count < 6:
+        relic_factor = (0.62 + 0.14 * (piece_count - 4)) * (0.65 + 0.35 * min(avg_relic_lv / 15.0, 1.0))
+    else:
+        relic_factor = 0.62 + 0.38 * min(avg_relic_lv / 15.0, 1.0)
+
+    # 3. 核心行迹完好度
+    avg_core_skill = _core_skill_average(char)
+    trace_factor = 0.48 + 0.52 * min(avg_core_skill / 10.0, 1.04)
+    if avg_core_skill < 5.0:
+        trace_factor *= 0.80
+
+    # 4. 真实面板生存底线检查（防止扒光遗器/光锥的脆皮上场即阵亡）
+    stats = char.get("stats")
+    survival_floor_mult = 1.0
+    if isinstance(stats, dict) and stats:
+        hp = _stat_total(stats, "hp")
+        defense = _stat_total(stats, "def")
+        if hp > 0 and hp < 2100.0 and defense < 900.0:
+            is_ready = False
+            survival_floor_mult = 0.45
+        elif hp > 0 and hp < 2500.0 and defense < 950.0:
+            survival_floor_mult = 0.82
+
+    readiness = level_factor * lc_factor * relic_factor * trace_factor * survival_floor_mult
+    return readiness, is_ready, {
+        "level_factor": level_factor,
+        "lc_factor": lc_factor,
+        "relic_factor": relic_factor,
+        "trace_factor": trace_factor,
+        "survival_floor_mult": survival_floor_mult,
+        "piece_count": float(piece_count),
+        "avg_relic_lv": avg_relic_lv,
+        "avg_core_skill": avg_core_skill,
+    }
+
+
+def _action_rate_mult(spd: float, *, slow_poet: bool = False, fixed_speed_support: bool = False) -> float:
+    """基于星铁标准 5 轮（550 AV）行动值公式计算速度行动倍率，体现 120/134/143/160/170 真实阈值。"""
+    if slow_poet:
+        # 哀歌覆国的诗人 4 件套专为 <95 低速主/副 C 设计，不能按低速惩罚
+        return 1.12
+    if fixed_speed_support:
+        # 知更鸟大招期间固定 90 速（常见 118-122 速配翁瓦克首动开大），按标准循环倍率计
+        return 1.10
+    if spd <= 0:
+        return 0.95
+    # 5 轮 = 150 + 4 * 100 = 550 AV；134 速为 7.37 动（经典首轮 2 动门槛），160 速为 8.8 动
+    raw_actions = (550.0 * spd) / 10000.0
+    discrete_bonus = 0.0
+    if spd >= 170.0:
+        discrete_bonus = 0.08
+    elif spd >= 160.0:
+        discrete_bonus = 0.06
+    elif spd >= 143.0:
+        discrete_bonus = 0.04
+    elif spd >= 134.0:
+        discrete_bonus = 0.03
+    elif spd >= 120.0:
+        discrete_bonus = 0.01
+    # 以 120 速（6.6 动）为 1.0 基准，平滑限制在 [0.85, 1.48]
+    return min(max((raw_actions / 6.6) + discrete_bonus, 0.85), 1.48)
 
 
 def infer_scaling_profile(char_key: str, char: dict[str, Any], meta: dict[str, Any]) -> str:
@@ -326,85 +518,276 @@ def infer_scaling_profile(char_key: str, char: dict[str, Any], meta: dict[str, A
         return "break"
     if char_key in set(meta.get("dot_scaling_keys", ())):
         return "dot"
+    if char_key in set(meta.get("atk_sustain_keys", ())):
+        return "atk_sustain"
+    if char_key in set(meta.get("atk_support_keys", ())):
+        return "atk_support"
+    if char_key in set(meta.get("cd_support_keys", ())):
+        return "cd_support"
     if char_key in set(meta.get("def_scaling_keys", ())):
         return "def"
     if char_key in set(meta.get("hp_scaling_keys", ())):
         return "hp"
+    if char.get("path") == "欢愉":
+        return "elation"
 
     stats = char.get("stats") or {}
     if isinstance(stats, dict) and stats:
         if _stat_adv(stats, "break_effect") >= 120.0:
             return "break"
-        if _stat_adv(stats, "elation") > 0 or char.get("path") == "欢愉":
+        if _stat_adv(stats, "elation") > 0:
             return "elation"
-        if _stat_total(stats, "def") >= 2600.0:
+        if _stat_total(stats, "def") >= 2500.0:
             return "def"
-        if _stat_total(stats, "hp") >= 5500.0 and _stat_total(stats, "atk") < 2200.0:
+        if _stat_total(stats, "hp") >= 5200.0 and _stat_total(stats, "atk") < 2200.0:
             return "hp"
         if _stat_adv(stats, "effect_hit_rate") >= 60.0 and char.get("path") == "虚无":
             return "dot"
     return "crit_atk"
 
 
-def _panel_combat_score(char_key: str, char: dict[str, Any], role: str, meta: dict[str, Any]) -> float:
-    """仿 Fribbels 面板评分：基于真实导出属性评估双暴/速度/击破/生命防御/套装质量。"""
-    stats = char.get("stats")
-    if not isinstance(stats, dict) or not stats:
-        return 0.0
+def _combat_set_bonuses(char: dict[str, Any], spd: float, hp: float) -> tuple[float, float, float, float]:
+    """根据已装备遗器套装返回 (额外暴击率%, 额外暴伤%, 额外增伤%, 额外通用/无视防御倍率)。"""
+    sets = _set_piece_counts(char)
+    bonus_cr = 0.0
+    bonus_cd = 0.0
+    bonus_dmg = 0.0
+    special_mult = 1.0
 
-    hp = _stat_total(stats, "hp")
-    atk = _stat_total(stats, "atk")
-    defense = _stat_total(stats, "def")
-    spd = _stat_total(stats, "spd")
-    cr = _stat_adv(stats, "crit_rate")
-    cd = _stat_adv(stats, "crit_dmg")
-    be = _stat_adv(stats, "break_effect")
-    ehr = _stat_adv(stats, "effect_hit_rate")
-    ohb = _stat_adv(stats, "outgoing_healing")
-    err = _stat_adv(stats, "energy_regen")
-    elation = _stat_adv(stats, "elation")
-    elem_dmg = _stat_max_dmg(stats)
+    # 4 件套实战效果
+    if _has_set(sets, "哀歌覆国", 4):
+        if spd > 0 and spd < 95.0:
+            bonus_cr += 32.0
+        elif spd > 0 and spd < 110.0:
+            bonus_cr += 20.0
+    if _has_set(sets, "死水深潜", 4):
+        bonus_cr += 4.0
+        bonus_cd += 24.0
+        bonus_dmg += 12.0
+    if _has_set(sets, "荡除蠹灾", 4):
+        special_mult *= 1.15  # 击破/超击破无视防御
+    if _has_set(sets, "幽锁深牢", 4):
+        special_mult *= 1.13  # DoT 无视防御
+    if _has_set(sets, "繁星璀璨", 4):
+        special_mult *= 1.11  # 量子无视防御
+    if any(_has_set(sets, p, 4) for p in ("识海迷坠", "闪耀功勋", "再创天地", "戏梦点星", "星如我见", "风举云飞", "毁烬焚骨", "恶海逐波")):
+        special_mult *= 1.10
+    elif any(pieces >= 4 for pieces in sets.values()):
+        special_mult *= 1.06
 
+    # 2 件套位面饰品实战效果
+    if _has_set(sets, "谧宁拾骨", 2) and (hp <= 0 or hp >= 5000.0):
+        bonus_cd += 28.0
+    if _has_set(sets, "出云显世", 2):
+        bonus_cr += 12.0
+    if _has_set(sets, "奔狼的都", 2):
+        bonus_cd += 25.0
+        bonus_dmg += 20.0
+    if _has_set(sets, "繁星竞技", 2) or _has_set(sets, "停转的萨", 2) or _has_set(sets, "天国", 2) or _has_set(sets, "零号关卡", 2):
+        bonus_dmg += 16.0
+    if _has_set(sets, "沉陆海域", 2) or _has_set(sets, "生命的翁", 2) or _has_set(sets, "折断的龙", 2) or _has_set(sets, "永恒之地", 2):
+        special_mult *= 1.05
+    elif sum(1 for pieces in sets.values() if pieces >= 2) >= 2:
+        special_mult *= 1.03
+
+    return bonus_cr, bonus_cd, bonus_dmg, special_mult
+
+
+def _compute_character_metrics(
+    char_key: str,
+    char: dict[str, Any],
+    role: str,
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    """按社区公认乘区模型计算角色三项核心指标：dps_output / support_amp / sustain_power。"""
+    readiness, is_ready, eq = equipment_readiness(char, role)
     profile = infer_scaling_profile(char_key, char, meta)
-    score = 0.0
-    eff_cv = min(cr, 100.0) * 2.0 + cd
+    sets = _set_piece_counts(char)
+    is_four_star = char_key in set(meta.get("four_star_keys", ()))
+    is_trailblazer = char_key.startswith(("Stelle", "Caelum", "Caelus"))
+    is_sub_dps = char_key in set(meta.get("sub_dps_keys", ()))
 
-    if role == "sustain":
-        score += min(defense / 250.0, 20.0) if profile == "def" else min(hp / 400.0, 22.0)
-        score += _speed_breakpoint_bonus(spd)
-        score += min(ohb * 0.25, 10.0) + min(max(err - 100.0, 0.0) * 0.35, 8.0)
-    elif profile == "break":
-        score += min(be / 10.0, 28.0) + _speed_breakpoint_bonus(spd) + min(atk / 450.0, 8.0)
-    elif profile == "dot":
-        score += min(atk / 220.0, 20.0) + min(ehr / 8.0, 15.0) + _speed_breakpoint_bonus(spd)
-    elif role == "support":
-        score += _speed_breakpoint_bonus(spd) * 1.25 + min(max(err - 100.0, 0.0) * 0.4, 9.0)
-        if profile == "hp":
-            score += min(hp / 500.0, 14.0)
-        if eff_cv >= 180.0:
-            score += min((eff_cv - 120.0) / 14.0, 14.0)
-        if elation > 0:
-            score += min(elation / 8.0, 12.0)
+    eidolon = float(char.get("eidolon") or 0)
+    if is_four_star:
+        eidolon_mult = 1.0 + 0.025 * min(eidolon, 6.0)
+        rarity_mult = 0.84
+    elif is_trailblazer:
+        # 开拓者 E6 为主线免费星魂，按稳健成长曲线计，避免虚高盖过限定同谐/辅助
+        eidolon_mult = 1.0 + 0.025 * min(eidolon, 6.0)
+        rarity_mult = 0.96
     else:
-        score += min(eff_cv / 10.0, 36.0)
-        score += min(hp / 450.0, 20.0) if profile == "hp" else min(atk / 260.0, 16.0)
-        score += min(elem_dmg / 12.0, 8.0)
-        if elation > 0 or profile == "elation":
-            score += min(elation / 8.0, 14.0)
-        if spd >= 120:
-            score += _speed_breakpoint_bonus(spd) * 0.7
+        eidolon_mult = 1.0 + 0.09 * min(eidolon, 2.0) + 0.04 * max(min(eidolon, 6.0) - 2.0, 0.0)
+        rarity_mult = 1.0
 
-    relics = char.get("relics") or {}
-    sets = relics.get("sets") if isinstance(relics, dict) else []
-    if isinstance(sets, list):
-        has_4pc = any(isinstance(s, dict) and int(s.get("pieces") or 0) >= 4 for s in sets)
-        has_2pc_list = sum(1 for s in sets if isinstance(s, dict) and int(s.get("pieces") or 0) >= 2)
-        if has_4pc:
-            score += 8.0
-        if has_2pc_list >= 2:
-            score += 6.0
+    stats = char.get("stats")
+    has_real_stats = isinstance(stats, dict) and bool(stats.get("base") or stats.get("advanced"))
 
-    return score
+    if has_real_stats:
+        hp = _stat_total(stats, "hp")
+        atk = _stat_total(stats, "atk")
+        defense = _stat_total(stats, "def")
+        spd = _stat_total(stats, "spd")
+        cr = _stat_adv(stats, "crit_rate")
+        cd = _stat_adv(stats, "crit_dmg")
+        be = _stat_adv(stats, "break_effect")
+        ehr = _stat_adv(stats, "effect_hit_rate")
+        ohb = _stat_adv(stats, "outgoing_healing")
+        err = _stat_adv(stats, "energy_regen") or 100.0
+        elation = _stat_adv(stats, "elation")
+        elem_dmg = _stat_max_dmg(stats)
+    else:
+        # 兼容极简测试样例（无 stats 字段时按练度估算基准面板）
+        hp = 6000.0 if profile == "hp" else (4800.0 if role == "sustain" else 3200.0)
+        atk = 3200.0 if profile == "atk_support" else (2600.0 if profile != "hp" else 1600.0)
+        defense = 3400.0 if profile == "def" else 1100.0
+        spd = 136.0
+        cr = 62.0 if role == "dps" else 20.0
+        cd = 160.0 if profile == "cd_support" else (140.0 if role == "dps" else 70.0)
+        be = 180.0 if profile == "break" else 20.0
+        ehr = 75.0 if profile == "dot" else 10.0
+        ohb = 34.5 if role == "sustain" and profile != "def" else 0.0
+        err = 119.4 if role in ("support", "sustain") else 100.0
+        elation = 25.0 if profile == "elation" else 0.0
+        elem_dmg = 38.8 if role == "dps" else 0.0
+
+    slow_poet = _has_set(sets, "哀歌覆国", 4) and spd > 0 and spd < 95.0
+    fixed_spd_support = char_key == "Robin"
+    bonus_cr, bonus_cd, bonus_dmg, set_mult = _combat_set_bonuses(char, spd, hp)
+
+    cr_eff = min(max(cr + bonus_cr, 5.0), 100.0) / 100.0
+    cd_eff = max(cd + bonus_cd, 50.0) / 100.0
+    crit_mult = 1.0 + cr_eff * cd_eff
+    dmg_mult = 1.0 + (elem_dmg + bonus_dmg) / 100.0
+    action_mult = _action_rate_mult(spd, slow_poet=slow_poet, fixed_speed_support=fixed_spd_support)
+
+    # 1. DPS 输出指数（Fribbels 风格乘区计算）
+    if profile == "break":
+        # 超击破与等级 + 击破特攻 + 速度/削韧挂钩，不惩罚低双暴
+        be_mult = 1.0 + max(be, 0.0) / 100.0
+        raw_dps = 54.0 * be_mult * action_mult * set_mult
+    elif profile == "dot":
+        ehr_reliability = min(0.65 + max(ehr, 0.0) / 160.0, 1.18)
+        raw_dps = 86.0 * max(atk / 2800.0, 0.35) * dmg_mult * ehr_reliability * action_mult * set_mult
+    elif profile == "elation":
+        # 欢愉主/副C 伤害受双暴、速度（阿哈时刻频率）与欢愉度影响；避免无条件高估低暴伤/4星光锥角色
+        elation_base = max(atk / 2800.0, hp / 5500.0, defense / 2800.0, 0.90)
+        elation_mult = 1.0 + max(elation, 0.0) / 100.0 * 0.85
+        raw_dps = 60.0 * elation_base * crit_mult * max(dmg_mult, 1.28) * elation_mult * action_mult * set_mult
+    else:
+        if profile == "hp":
+            base_scale = max(hp / 6000.0, 0.35)
+        elif profile == "def":
+            base_scale = max(defense / 3200.0, 0.35)
+        else:
+            base_scale = max(atk / 2800.0, 0.35)
+        raw_dps = 62.0 * base_scale * crit_mult * dmg_mult * action_mult * set_mult
+
+    dps_output = raw_dps * readiness * eidolon_mult * rarity_mult
+
+    # 2. 拐位团队增幅系数 support_amp（表示给全队输出带来的乘法增幅，典型顶配拐在 0.42~0.68）
+    support_amp = 0.0
+    if role == "support":
+        err_factor = 1.0 + min(max(err - 100.0, 0.0) / 100.0, 0.30) * 0.55
+        if profile == "atk_support":
+            stat_quality = min(max(atk / 3200.0, 0.45), 1.25)
+        elif profile == "cd_support":
+            stat_quality = min(max((cd + 60.0) / 230.0, 0.50), 1.28)
+        elif profile == "break":
+            stat_quality = min(max((be + 60.0) / 220.0, 0.55), 1.25)
+        elif profile == "elation":
+            stat_quality = min(max(0.85 + elation / 100.0 * 0.7 + max(spd - 120.0, 0.0) / 180.0, 0.65), 1.28)
+        elif profile == "hp":
+            stat_quality = min(max(hp / 5200.0, 0.55), 1.25)
+        elif char.get("path") == "虚无":
+            stat_quality = min(max(0.75 + ehr / 140.0 * 0.35 + max(spd - 120.0, 0.0) / 180.0, 0.65), 1.22)
+        else:
+            stat_quality = min(max(0.80 + max(spd - 120.0, 0.0) / 180.0, 0.65), 1.22)
+        support_amp = 0.44 * stat_quality * err_factor * (0.65 + 0.35 * action_mult) * readiness * eidolon_mult * (0.85 if is_four_star else (0.90 if is_trailblazer else 1.0))
+        # 知更鸟全队 100% 拉条 + 攻击/增伤/暴伤 + 协奏附加伤害，属于顶配泛用全队拐
+        if char_key == "Robin":
+            support_amp *= 1.24
+        elif char_key in ("Sparkle", "Sunday", "Tribbie", "RuanMei"):
+            support_amp *= 1.08
+        # 兼职副 C 的拐位（昔涟/长夜月/缇宝/托帕/远坂凛/爻光/赛飞儿等）保留实测副 C 输出
+        if not is_sub_dps:
+            dps_output *= 0.14
+        else:
+            dps_output *= 0.52
+    elif role == "sustain":
+        # 现代生存位（风堇/真珠/灵砂/丹恒·腾荒/符玄/藿藿）兼具一定团队增益或副 C 补伤
+        base_sus_amp = 0.16
+        if char_key == "FuXuan":
+            # 符玄 0 魂提供全队 +12% 暴击率，1 魂额外提供 +30% 暴伤；但长线缺群奶与解控
+            base_sus_amp = 0.22 if eidolon >= 1 else 0.18
+        elif char_key in ("Hyacine", "Pearl", "Lingsha", "DanHengPermansorTerrae"):
+            base_sus_amp = 0.20
+        support_amp = base_sus_amp * readiness * (1.0 + 0.04 * min(eidolon, 4.0)) * (0.85 if is_four_star else 1.0)
+        dps_output *= 0.28 if is_sub_dps else 0.08
+
+    # 3. 生存保人能力 sustain_power（>= 1.05 代表高难本稳保生存）
+    # 实机验证分级：兼具群奶+解控+急救/防秒杀（风堇/真珠/灵砂）> 厚盾解控（丹恒·腾荒/砂金）> 无群奶减伤（符玄）> 无减伤低速回合奶
+    sustain_power = 0.0
+    if role == "sustain":
+        err_bonus = 1.0 + min(max(err - 100.0, 0.0) / 100.0, 0.35) * 0.45
+        ohb_bonus = 1.0 + min(max(ohb, 0.0) / 100.0, 0.60) * 0.50
+        is_cleanse_healer = char_key in set(meta.get("cleanse_healer_keys", ())) or ohb >= 20.0
+        is_anti_oneshot = char_key in set(meta.get("anti_oneshot_sustain_keys", ()))
+        is_pure_shielder = char_key in set(meta.get("pure_shielder_keys", ()))
+        if profile == "def":
+            def_scale = min(max(defense / 3200.0, 0.45), 1.24)
+            sustain_base = def_scale * (ohb_bonus if ohb >= 15.0 else 1.08)
+        elif profile == "atk_sustain":
+            atk_scale = min(max(atk / 2450.0, 0.50), 1.24)
+            sustain_base = atk_scale * (ohb_bonus if ohb >= 15.0 else 1.08)
+        else:
+            hp_scale = min(max(hp / 5000.0, 0.55), 1.18)
+            sustain_base = hp_scale * (ohb_bonus if ohb >= 15.0 else 1.02)
+        if is_anti_oneshot and is_cleanse_healer:
+            # 风堇 / 真珠 / 灵砂：兼具群奶、解控与急救/护盾/血上限，长短线及持续腐蚀本均稳健
+            healer_reliability = 1.24
+        elif is_anti_oneshot and is_pure_shielder:
+            # 丹恒·腾荒 / 砂金：厚盾防秒杀，适合中短线战斗
+            healer_reliability = 1.10
+        elif is_anti_oneshot:
+            # 符玄：短线防秒杀强，但无群奶、无持续解控，面对长线 DoT/腐蚀易让队友失血阵亡
+            healer_reliability = 1.00
+        elif is_cleanse_healer:
+            healer_reliability = 1.00
+        elif is_pure_shielder:
+            healer_reliability = 0.92
+        else:
+            healer_reliability = 0.90
+        if char_key == "FuXuan" and eidolon >= 2:
+            healer_reliability *= 1.05
+        # 生存位速度直接决定保人覆盖率与产点循环，低速奶（如 105 速）不强行抬到 0.92
+        spd_sustain = min(max(action_mult, 0.78), 1.22)
+        capped_ready = min(readiness, 1.08)
+        sustain_power = (
+            sustain_base * healer_reliability * err_bonus * spd_sustain * capped_ready
+            * (1.0 + 0.04 * min(eidolon, 4.0)) * (0.90 if is_four_star else 1.0)
+        )
+
+    # 综合单卡参考分（用于候选排序与对外 investment_score 展示）
+    if role == "dps":
+        overall = dps_output
+    elif role == "support":
+        overall = support_amp * 360.0 + dps_output * 0.85
+    else:
+        overall = sustain_power * 210.0 + support_amp * 180.0 + dps_output * 0.60
+
+    return {
+        "readiness": readiness,
+        "is_ready": is_ready,
+        "profile": profile,
+        "dps_output": dps_output,
+        "support_amp": support_amp,
+        "sustain_power": sustain_power,
+        "overall": overall,
+        "is_sub_dps": is_sub_dps,
+        "hp": hp,
+        "spd": spd,
+        "eq": eq,
+    }
 
 
 def investment_score(
@@ -414,94 +797,87 @@ def investment_score(
     role: str = "dps",
     meta: dict[str, Any] | None = None,
 ) -> float:
-    """综合评估角色基础练度 + 光锥星级 + 行迹完整度 + Fribbels 风格面板战力。"""
+    """对外保留的综合单卡战力评分（基于真实面板乘区、装备完好度与行迹光锥）。"""
     m = meta or load_challenge_meta()
-    level = float(char.get("level") or 0)
-    max_level = float(char.get("max_level") or level)
-    score = level * 0.55 + max_level * 0.15
-
-    light_cone = char.get("light_cone")
-    if isinstance(light_cone, dict):
-        lc_level = float(light_cone.get("level") or 0)
-        lc_super = float(light_cone.get("superimposition") or 1)
-        score += lc_level * 0.22 + min(lc_super, 5.0) * 1.0
-        if light_cone.get("path") == char.get("path"):
-            score += 4.0
-        lc_stats = light_cone.get("stats") or {}
-        if isinstance(lc_stats, dict):
-            lc_sum = sum(float(lc_stats.get(k) or 0) for k in ("hp", "atk", "def"))
-            if lc_sum >= 1950:
-                score += 8.0
-
-    skills = char.get("skills") or []
-    skill_levels = [
-        float(s.get("level") or 0)
-        for s in skills
-        if isinstance(s, dict) and s.get("level") is not None
-    ]
-    if skill_levels:
-        avg_skill = sum(skill_levels) / len(skill_levels)
-        score += min(avg_skill, 10.0) * 2.0
-
-    relics = char.get("relics") or {}
-    pieces = relics.get("pieces") if isinstance(relics, dict) else []
-    if pieces:
-        piece_count = min(len(pieces), 6)
-        avg_relic_lv = sum(float(p.get("level") or 0) for p in pieces if isinstance(p, dict)) / len(pieces)
-        score += piece_count * 1.8 + (avg_relic_lv / 15.0) * 10.0
-
-    eidolon = float(char.get("eidolon") or 0)
-    if char_key in set(m.get("four_star_keys", ())):
-        score += min(eidolon, 6.0) * 0.5 - 12.0
-    else:
-        score += min(eidolon, 6.0) * 2.5 + 8.0
-
-    score += _panel_combat_score(char_key, char, role, m)
-    return score
+    metrics = _compute_character_metrics(char_key, char, role, m)
+    return float(metrics["overall"])
 
 
-def _mode_bonus(char_key: str, char: dict[str, Any], mode: str, meta: dict[str, Any]) -> float:
+def _mode_mult_for_char(char_key: str, char: dict[str, Any], mode: str, meta: dict[str, Any]) -> float:
+    """将模式命途/角色权重统一转换为乘法系数（兼容旧版加分型远程元数据）。"""
     path = (char.get("path") or "").strip()
-    path_bonus = float((meta.get("mode_path_bonus") or {}).get(mode, {}).get(path, 0.0))
-    char_bonus = float((meta.get("mode_character_bonus") or {}).get(mode, {}).get(char_key, 0.0))
-    return path_bonus + char_bonus
+    raw_path = float((meta.get("mode_path_bonus") or {}).get(mode, {}).get(path, 1.0))
+    raw_char = float((meta.get("mode_character_bonus") or {}).get(mode, {}).get(char_key, 1.0))
+    # 兼容旧版远程 JSON（数值 > 3.0 时视为旧版线性加分，自动平滑折算为乘法系数）
+    path_mult = (1.0 + raw_path / 160.0) if (raw_path > 3.0 or raw_path < 0.0) else max(raw_path, 0.5)
+    char_mult = (1.0 + raw_char / 160.0) if (raw_char > 3.0 or raw_char < 0.0) else max(raw_char, 0.5)
+    return path_mult * char_mult
 
 
-def _buff_bonus_for_team(
+def _normalize_synergy_weight(raw: float) -> float:
+    """兼容新版乘区增量（<= 1.5）与旧版加分型远程元数据（> 1.5 时自动按 1/120 折算）。"""
+    if raw > 1.5:
+        return raw / 120.0
+    return raw
+
+
+def _buff_multiplier_for_team(
     members: list[dict[str, Any]],
     archetype_name: str,
     stage_context: StageContext | None,
     meta: dict[str, Any],
 ) -> float:
     if not stage_context or not stage_context.buff_text:
-        return 0.0
+        return 1.0
     buff_text = stage_context.buff_text
     member_paths = {m["path"] for m in members}
-    bonus = 0.0
+    total_amp = 0.0
     for rule in meta.get("buff_keyword_rules") or []:
         if any(kw in buff_text for kw in rule.get("keywords", ())):
+            w = _normalize_synergy_weight(float(rule.get("bonus", 0.0)))
             if archetype_name == rule.get("archetype"):
-                bonus += float(rule.get("bonus", 0.0))
+                total_amp += w
             elif member_paths & set(rule.get("paths", ())):
-                bonus += float(rule.get("bonus", 0.0)) * 0.55
-    return bonus
+                total_amp += w * 0.55
+    return 1.0 + min(total_amp, 0.35)
 
 
-def _weakness_bonus_for_node(
+def _weakness_multiplier_for_node(
     members: list[dict[str, Any]],
     node_weaknesses: set[str] | None,
     mode: str,
+    meta: dict[str, Any],
 ) -> float:
-    """计算某支队伍对特定节点敌人弱点的契合加分（末日幻影削韧权重最高）。"""
+    """按星铁真实属性抗性与削韧机制计算队伍对特定节点的输出倍率。
+
+    - 匹配弱点：0% 抗性（1.0x）+ 破韧红利（末日幻影削韧权重最高）；
+    - 非弱点：默认 20% 抗性（0.80x；末日幻影因未破韧减伤权重更重约 0.74x；虚构以对群清杂为主约 0.88x）；
+    - 具备挂弱点 / 无视弱点削韧的角色（流萤/乱破/波提欧/黄泉/银狼/银狼LV.999/那刻夏）按部分抵消非弱点惩罚计算。
+    """
     if not node_weaknesses:
-        return 0.0
-    mult = 1.35 if mode == "apocalyptic" else (1.0 if mode == "memoryofchaos" else 0.7)
-    bonus = 0.0
+        return 1.0
+    bypass_keys = set(meta.get("weakness_bypass_keys", ()))
+    team_has_implant = any(m["key"] in ("SilverWolf", "SilverWolfLV999", "Anaxa") for m in members)
+
+    off_elem_res = 0.74 if mode == "apocalyptic" else (0.88 if mode == "purefiction" else 0.82)
+    on_elem_mult = 1.18 if mode == "apocalyptic" else (1.08 if mode == "purefiction" else 1.12)
+
+    weighted_sum = 0.0
+    total_weight = 0.0
     for m in members:
+        share = max(float(m.get("dps_output", 0.0)), 1.0) if m["role"] == "dps" else (
+            max(float(m.get("dps_output", 0.0)), 0.0) * 0.65 if m.get("is_sub_dps") else 8.0
+        )
         elem = m.get("element") or ""
         if elem and elem in node_weaknesses:
-            bonus += (42.0 if m["role"] == "dps" else 12.0) * mult
-    return bonus
+            mult = on_elem_mult
+        elif m["key"] in bypass_keys or team_has_implant:
+            mult = 1.02 if mode != "apocalyptic" else 1.06
+        else:
+            mult = off_elem_res
+        weighted_sum += share * mult
+        total_weight += share
+    return weighted_sum / total_weight if total_weight > 0 else 1.0
 
 
 def evaluate_team_composition(
@@ -511,83 +887,309 @@ def evaluate_team_composition(
     meta: dict[str, Any] | None = None,
     stage_context: StageContext | None = None,
 ) -> tuple[float, str]:
-    """对一支 4 人候选队进行综合评分，返回 (总分, 匹配的体系名称)。"""
+    """按社区公认乘区模型评估 4 人候选队实战输出与生存综合得分，返回 (总分, 体系名称)。"""
     m = meta or load_challenge_meta()
     keys = {member["key"] for member in members}
-    paths_in_team = [member["path"] for member in members]
-    base_total = sum(member["mode_score"] for member in members)
+    readiness_by_key = {member["key"]: float(member.get("readiness", 1.0)) for member in members}
 
-    sustain_count = sum(1 for member in members if member["role"] == "sustain")
-    dps_count = sum(1 for member in members if member["role"] == "dps")
-    structure_bonus = 0.0
-    if sustain_count == 1:
-        structure_bonus += 22.0
-    elif sustain_count == 0:
-        structure_bonus -= 45.0
-    else:
-        structure_bonus -= 18.0 * (sustain_count - 1)
+    # 1. 先确定队内主 C，再匹配真正覆盖主 C 的体系协同（防止主 C 跨体系白嫖两个辅助凑出的无关体系分）
+    dps_members = sorted(
+        [mem for mem in members if mem["role"] == "dps"],
+        key=lambda mem: -float(mem.get("dps_output", 0.0)) * float(mem.get("mode_mult", 1.0)),
+    )
+    support_members = [mem for mem in members if mem["role"] == "support"]
+    sustain_members = [mem for mem in members if mem["role"] == "sustain"]
+    primary_dps = dps_members[0] if dps_members else None
+    primary_dps_key = primary_dps["key"] if primary_dps else ""
+    primary_profile = primary_dps.get("profile", "crit_atk") if primary_dps else "crit_atk"
 
-    if dps_count == 0:
-        structure_bonus -= 30.0
-    elif dps_count >= 3:
-        structure_bonus -= 14.0
-
-    best_pkg_bonus = 0.0
+    best_pkg_amp = 0.0
     best_pkg_name = "泛用配队"
     best_mode_mult = 1.0
+    best_pkg_member_keys: set[str] = set()
     for pkg in m.get("archetype_packages") or []:
         anchors = set(pkg.get("anchors", ()))
         partners = set(pkg.get("partners", ()))
         pkg_paths = set(pkg.get("paths", ()))
+        requires_any = set(pkg.get("requires_any", ()))
 
-        anchor_hits = len(keys & anchors)
-        partner_hits = len((keys - anchors) & partners) + max(0, anchor_hits - 1)
-        # 零硬编码新角色协同：同命途（如记忆/欢愉/智识）新角色自动计入对应体系协同
+        anchor_members = [mem for mem in members if mem["key"] in anchors]
+        partner_members = [mem for mem in members if mem["key"] in (partners - anchors)]
+        anchor_hits = len(anchor_members)
+        partner_hits = len(partner_members) + max(0, anchor_hits - 1)
+
         if pkg_paths:
-            path_members = [member for member in members if member["path"] in pkg_paths]
+            path_members = [mem for mem in members if mem["path"] in pkg_paths]
             if len(path_members) >= 2 and anchor_hits == 0:
                 anchor_hits = 1
                 partner_hits = max(partner_hits, len(path_members) - 1)
+                anchor_members = path_members[:1]
+                partner_members = path_members[1:]
             elif anchor_hits > 0:
-                unknown_same_path = sum(
-                    1 for member in path_members
-                    if member["key"] not in anchors and member["key"] not in partners
-                )
-                partner_hits += unknown_same_path
+                unknown_same_path = [
+                    mem for mem in path_members
+                    if mem["key"] not in anchors and mem["key"] not in partners
+                ]
+                partner_hits += len(unknown_same_path)
+                partner_members = partner_members + unknown_same_path
 
         if anchor_hits == 0 or partner_hits == 0:
             continue
-        pkg_score = partner_hits * float(pkg.get("pair_bonus", 20.0))
-        if partner_hits >= 2:
-            pkg_score += float(pkg.get("full_bonus", 30.0)) * (1.2 if partner_hits >= 3 else 0.75)
-        if pkg_score > best_pkg_bonus:
-            best_pkg_bonus = pkg_score
-            best_pkg_name = str(pkg.get("name", "泛用配队"))
-            best_mode_mult = float((pkg.get("mode_mult") or {}).get(mode, 1.0))
 
-    bis_bonus = 0.0
+        involved = anchor_members + partner_members
+        involved_keys = {mem["key"] for mem in involved}
+        # 体系一致性：若队内存在主 C，则该体系必须真正包含主 C（避免流萤借长夜月+晴歌白嫖记忆战舰乘区）
+        if primary_dps_key and primary_dps_key not in involved_keys:
+            continue
+
+        avg_ready = sum(min(float(mem.get("readiness", 1.0)), 1.0) for mem in involved) / max(len(involved), 1)
+        pair_w = _normalize_synergy_weight(float(pkg.get("pair_bonus", 0.12)))
+        full_w = _normalize_synergy_weight(float(pkg.get("full_bonus", 0.22)))
+        pkg_amp = partner_hits * pair_w
+        if partner_hits >= 2:
+            pkg_amp += full_w * (1.20 if partner_hits >= 3 else 0.70)
+        # 若体系明确依赖关键机制开启位（如超击破需要忘归人/同谐主/大丽花、欢愉核心需要爻光）：
+        # 缺少核心开启位时协同与模式红利显著折损（0.35x），不再白嫖完整体系倍率，同时保留 3+ 同命途基础联动
+        pkg_mode_mult = float((pkg.get("mode_mult") or {}).get(mode, 1.0))
+        if requires_any and not (keys & requires_any):
+            pkg_amp *= 0.35
+            pkg_mode_mult = 1.0 + (pkg_mode_mult - 1.0) * 0.35
+        pkg_amp *= avg_ready
+
+        if pkg_amp * pkg_mode_mult > best_pkg_amp * best_mode_mult:
+            best_pkg_amp = pkg_amp
+            best_pkg_name = str(pkg.get("name", "泛用配队"))
+            best_mode_mult = pkg_mode_mult
+            best_pkg_member_keys = involved_keys
+
+    # 2. 核心搭档 BiS 协同（按两人中较弱的装备完好度折算，裸装角色无法为队友提供高额 BiS 加成）
+    bis_amp = 0.0
+    bis_pairs_hit: set[tuple[str, str]] = set()
     for pair in m.get("bis_core_pairs") or []:
         if len(pair) == 3 and pair[0] in keys and pair[1] in keys:
-            bis_bonus += float(pair[2])
+            pair_ready = min(readiness_by_key.get(pair[0], 0.0), readiness_by_key.get(pair[1], 0.0), 1.0)
+            bis_amp += _normalize_synergy_weight(float(pair[2])) * pair_ready
+            bis_pairs_hit.add((pair[0], pair[1]))
+            bis_pairs_hit.add((pair[1], pair[0]))
+    bis_amp = bis_amp if bis_amp <= 0.75 else min(0.75 + (bis_amp - 0.75) * 0.45, 1.15)
 
+    # 3. 队伍有效基础输出（区分主C、同体系双核副C、无协同抢点双主C）
     dual_allowed = set(m.get("dual_dps_allowed_archetypes", ()))
-    if dps_count >= 2 and best_pkg_name not in dual_allowed:
-        structure_bonus -= 22.0 * (dps_count - 1)
+    team_raw_dps = 0.0
+    for idx, mem in enumerate(dps_members):
+        eff_dps = float(mem.get("dps_output", 0.0)) * float(mem.get("mode_mult", 1.0))
+        mem_profile = mem.get("profile", "crit_atk")
+        profile_compatible = (
+            (mem_profile == "break" and best_pkg_name == "超击破")
+            or (mem_profile == "dot" and best_pkg_name == "DoT队")
+            or (mem_profile not in ("break", "dot") and best_pkg_name not in ("超击破", "DoT队"))
+        )
+        is_synergistic_dual = (
+            idx == 1
+            and profile_compatible
+            and (
+                (best_pkg_name in dual_allowed and mem["key"] in best_pkg_member_keys and primary_dps_key in best_pkg_member_keys)
+                or (primary_dps_key, mem["key"]) in bis_pairs_hit
+            )
+        )
+        if idx == 0:
+            team_raw_dps += eff_dps
+        elif is_synergistic_dual:
+            team_raw_dps += eff_dps * 0.78
+        else:
+            # 跨体系强塞第二个抢战技点主 C（如遐蝶+流萤、流萤+飞霄）实际收益极低
+            team_raw_dps += eff_dps * 0.14
 
-    buff_bonus = _buff_bonus_for_team(members, best_pkg_name, stage_context, m)
-    total = (base_total + structure_bonus + best_pkg_bonus + bis_bonus + buff_bonus) * best_mode_mult
+    # 4. 团队增幅乘区（拐位与主 C 伤害模型匹配度：击破/DoT 主 C 不吃暴伤/忆灵拐；专拐跨体系按实战收益折算）
+    cd_only_supports = set(m.get("cd_support_keys", ())) | {"Evernight", "RobinSummeretto", "TopazandNumby"}
+    remembrance_core = {"Castorice", "Evernight", "Hyacine", "Aglaea", "Mydei", "Phainon", "Tribbie", "Cipher", "Anaxa", "Hysilens", "Cerydra", "DanHengPermansorTerrae", "StelleRemembrance", "CaelumRemembrance"}
+    def _support_fit(mem: dict[str, Any]) -> float:
+        if primary_profile == "break":
+            if mem["key"] in cd_only_supports:
+                return 0.30
+            if mem.get("profile") == "break" or mem["key"] in ("Tribbie", "Cipher", "Pela", "SilverWolf"):
+                return 1.05
+            return 0.70
+        if primary_profile == "dot":
+            if mem["key"] in cd_only_supports:
+                return 0.35
+            return 1.0
+        # 昔涟/长夜月/知更鸟·晴歌/爻光为强体系专拐，跨出记忆/黄金裔或欢愉体系时无法触发核心机制增幅与高频副C输出
+        if mem["key"] == "Cyrene" and primary_dps_key not in remembrance_core and sum(1 for x in members if x["path"] == "记忆") < 2:
+            return 0.45
+        if mem["key"] == "Evernight" and sum(1 for x in members if x["path"] == "记忆") < 2:
+            return 0.50
+        if mem["key"] == "RobinSummeretto" and sum(1 for x in members if x["path"] == "记忆") < 2:
+            return 0.72
+        if mem["key"] == "YaoGuang" and sum(1 for x in members if x["path"] == "欢愉") < 2:
+            return 0.55
+        return 1.0
+
+    for mem in support_members:
+        team_raw_dps += float(mem.get("dps_output", 0.0)) * float(mem.get("mode_mult", 1.0)) * _support_fit(mem)
+    for mem in sustain_members:
+        team_raw_dps += float(mem.get("dps_output", 0.0)) * float(mem.get("mode_mult", 1.0))
+
+    # 若整队没有主 C 且没有强副 C，输出上限严重受限
+    if not dps_members:
+        team_raw_dps *= 0.62
+
+    support_amp_sum = sum(
+        float(mem.get("support_amp", 0.0)) * float(mem.get("mode_mult", 1.0)) * _support_fit(mem)
+        for mem in support_members + sustain_members
+    )
+    # 边际递减平滑（多拐叠加贴合星铁真实同乘区稀释）
+    eff_support_amp = support_amp_sum if support_amp_sum <= 1.25 else (1.25 + (support_amp_sum - 1.25) * 0.55)
+    total_amp = 1.0 + eff_support_amp + best_pkg_amp + bis_amp
+
+    # 大黑塔刚需双智识触发全队 +80% 暴伤与叠层回能行迹；缺第二智识时实战输出显著折损
+    if primary_dps_key == "TheHerta" and sum(1 for mem in members if mem["path"] == "智识") < 2:
+        total_amp *= 0.76
+
+    # 5. 生存底线乘区（核心原则：先活下去才能拿无阵亡星与打满轮次）
+    sustain_count = len(sustain_members)
+    if sustain_count == 0:
+        survival_mult = 0.50
+    elif sustain_count == 1:
+        sp = float(sustain_members[0].get("sustain_power", 0.8))
+        # 真珠在 4 欢愉纯队、风堇在记忆队时保人与功能性拉满
+        if sustain_members[0]["key"] == "Pearl" and sum(1 for mem in members if mem["path"] == "欢愉") >= 4:
+            sp *= 1.22
+        elif sustain_members[0]["key"] == "Pearl" and sum(1 for mem in members if mem["path"] == "欢愉") == 3:
+            sp *= 1.10
+        if sustain_members[0]["key"] == "Hyacine" and sum(1 for mem in members if mem["path"] == "记忆") >= 2:
+            sp *= 1.15
+        # sp >= 1.05 视为稳健群奶/盾奶保人（1.00~1.18）；纯盾或低行迹生存位按容错梯度折算
+        if sp >= 1.05:
+            survival_mult = min(1.0 + (sp - 1.05) * 0.22, 1.18)
+        else:
+            survival_mult = max(0.56, 0.56 + (sp / 1.05) * 0.44)
+        # 机制互斥校验：遐蝶/万敌/刃等烧血充能主 C 必须搭配高频治疗位（风堇/灵砂/加拉赫/罗刹等），
+        # 纯护盾/伤害分摊（符玄/真珠/丹恒·腾荒/砂金/杰帕德）无法提供烧血充能与持续大奶续航；
+        # 遐蝶为无常规能量条的生命主 C，藿藿的回能/攻击大招收益偏低，优先留给大黑塔/红A等耗能攻击主 C；
+        # 脆皮队（队内存在满级但 HP<3400 的主/副 C）若配无减伤/无护盾/无急救的低速纯奶，面对星启高额群攻极易满血暴毙
+        req_healer = set(m.get("requires_healer_keys", ()))
+        pure_shielders = set(m.get("pure_shielder_keys", ()))
+        true_healers = set(m.get("cleanse_healer_keys", ())) - {"Pearl"} | {"Bailu"}
+        anti_oneshot = set(m.get("anti_oneshot_sustain_keys", ()))
+        sus_key = sustain_members[0]["key"]
+        if (keys & req_healer) and (sus_key in pure_shielders or sus_key not in true_healers):
+            survival_mult *= 0.65
+        if "Castorice" in keys and sus_key == "Huohuo":
+            survival_mult *= 0.85
+        has_fragile_carry = any(
+            mem["role"] != "sustain" and 0 < float(mem.get("hp", 0.0)) < 3400.0
+            for mem in members
+        )
+        if has_fragile_carry and sus_key not in anti_oneshot and float(sustain_members[0].get("spd", 130.0)) < 120.0:
+            survival_mult *= 0.86
+    else:
+        # 双生存位挤压输出坑位
+        best_sp = max(float(s.get("sustain_power", 0.8)) for s in sustain_members)
+        survival_mult = min(0.76, 0.68 + 0.08 * min(best_sp, 1.0))
+
+    # 全队防暴毙检查：若队内混入未整备/极低血防脆皮，高难本极易阵亡丢星
+    unready_count = sum(1 for mem in members if not mem.get("is_ready", True))
+    if unready_count > 0:
+        survival_mult *= (0.55 ** unready_count)
+
+    # 5.5 战技点（SP）收支经济校验：多耗点主 C 同队且无产点辅助时自动战斗严重卡手断循环
+    sp_hungry_keys = set(m.get("sp_hungry_keys", ()))
+    sp_positive_keys = set(m.get("sp_positive_keys", ()))
+    hungry_cnt = len(keys & sp_hungry_keys)
+    positive_cnt = len(keys & sp_positive_keys)
+    sp_mult = 1.0
+    if hungry_cnt >= 2 and positive_cnt == 0:
+        sp_mult = 0.80
+    elif hungry_cnt >= 2 and positive_cnt == 1:
+        sp_mult = 0.92
+    elif hungry_cnt >= 1 and "Sparkle" in keys:
+        sp_mult = 1.12
+
+    # 6. 环境 Buff 乘区
+    buff_mult = _buff_multiplier_for_team(members, best_pkg_name, stage_context, m)
+
+    total = team_raw_dps * total_amp * survival_mult * sp_mult * best_mode_mult * buff_mult
     return total, best_pkg_name
 
 
-def _format_challenge_team(entries: list[dict[str, Any]]) -> list[list[Any]]:
+def _format_challenge_team(entries: list[dict[str, Any]], meta: dict[str, Any] | None = None) -> list[list[Any]]:
+    """按星铁实战规则编排站位与 4 点秘技点计划：
+    1. 站位：主 C 放 1 号位（自动吃满沉陆海域露莎卡等 1 号位专属增益）；
+    2. 开怪位（-1）：优先选状态入战/强攻击开怪主 C（如遐蝶冥茫拉死龙、流萤、飞霄、银狼LV.999 等），最后施放秘技进战；
+    3. 其余 3 位按秘技类型规划（预算共 4 点秘技点）：
+       - 状态/强化/治疗/护盾类：全部设为 1；
+       - 领域类（全场最多 1 个生效）：只保留优先级最高的 1 名为 1，冲突领域设为 0 避免互相覆盖浪费秘技点；
+       - 非开怪位的纯攻击开怪秘技：设为 0，避免在增益位放秘技前提前打怪进战导致后排秘技全部跳过。
+    """
     if not entries:
         return []
-    initiator_idx = 0
+    m = meta or load_challenge_meta()
+    state_engage = set(m.get("technique_state_engage_keys", ()))
+    attack_engage = set(m.get("technique_attack_engage_keys", ()))
+    dim_order = list(m.get("technique_dimension_keys", ()))
+    dim_rank = {k: idx for idx, k in enumerate(dim_order)}
+
+    # 1. 将最强输出主 C 排至 1 号位（吃满露莎卡 1 号位攻击加成）
+    primary_idx = 0
+    best_dps = -1.0
     for idx, item in enumerate(entries):
+        if item["role"] == "dps" and float(item.get("dps_output", 0.0)) > best_dps:
+            best_dps = float(item.get("dps_output", 0.0))
+            primary_idx = idx
+    ordered = [entries[primary_idx]] + [e for i, e in enumerate(entries) if i != primary_idx]
+
+    # 2. 选择唯一开怪位（-1）：状态开怪主C（如遐蝶）> 攻击开怪主C > 队内其它攻击开怪副C（让大黑塔等状态秘技主C能先放秘技用满4点）> 1号位主C
+    def _starter_priority(idx_item: tuple[int, dict[str, Any]]) -> tuple[int, float]:
+        idx, item = idx_item
+        key = item["key"]
+        dps_val = float(item.get("dps_output", 0.0))
+        if key == "Castorice":
+            return (5, dps_val)
+        if key in state_engage and item["role"] == "dps":
+            return (4, dps_val)
+        if key in attack_engage and item["role"] == "dps":
+            return (3, dps_val)
+        if key in attack_engage:
+            return (2, dps_val)
         if item["role"] == "dps":
-            initiator_idx = idx
-            break
-    return [[item["key"], -1 if idx == initiator_idx else 1] for idx, item in enumerate(entries)]
+            return (1, dps_val)
+        return (0, dps_val)
+
+    starter_idx = max(enumerate(ordered), key=_starter_priority)[0]
+
+    # 3. 在其余位置挑选最多 1 个最高优先级领域类秘技，避免双领域互相覆盖
+    best_dim_idx = None
+    best_dim_rank = 10**9
+    for idx, item in enumerate(ordered):
+        if idx == starter_idx:
+            continue
+        if item["key"] in dim_rank and dim_rank[item["key"]] < best_dim_rank:
+            best_dim_rank = dim_rank[item["key"]]
+            best_dim_idx = idx
+
+    # 4. 规划全部 4 点秘技点（开怪位 -1 占 1 点，其余最多用 3 点）
+    tp_left = 3
+    result: list[list[Any]] = []
+    for idx, item in enumerate(ordered):
+        key = item["key"]
+        if idx == starter_idx:
+            result.append([key, -1])
+            continue
+        if tp_left <= 0:
+            result.append([key, 0])
+            continue
+        # 纯攻击开怪类非开怪位不设 1，防止提前进战打断其余角色放秘技
+        if key in attack_engage:
+            result.append([key, 0])
+            continue
+        # 冲突的次级领域不施放，防止顶掉更强领域
+        if key in dim_rank and idx != best_dim_idx:
+            result.append([key, 0])
+            continue
+        result.append([key, 1])
+        tp_left -= 1
+    return result
 
 
 def _generate_candidate_teams(
@@ -597,20 +1199,31 @@ def _generate_candidate_teams(
     stage_context: StageContext | None = None,
     *,
     team_count: int = 2,
-    max_candidates: int = 80,
+    max_candidates: int = 220,
+    per_anchor_limit: int = 16,
 ) -> list[dict[str, Any]]:
-    dps_list = sorted([c for c in eligible if c["role"] == "dps"], key=lambda c: -c["mode_score"])[:14]
-    sustain_list = sorted([c for c in eligible if c["role"] == "sustain"], key=lambda c: -c["mode_score"])[:6]
-    support_list = sorted([c for c in eligible if c["role"] != "sustain"], key=lambda c: -c["mode_score"])[:22]
+    """按主 C 分桶生成多样化候选队，确保 3 队星启不会因头部 2 体系刷屏而无互斥解。"""
+    dps_list = sorted([c for c in eligible if c["role"] == "dps"], key=lambda c: -c["mode_score"])[:16]
+    sustain_list = sorted([c for c in eligible if c["role"] == "sustain"], key=lambda c: -c["mode_score"])[:8]
+    true_supports = sorted([c for c in eligible if c["role"] == "support"], key=lambda c: -c["mode_score"])[:20]
+    all_non_sustains = sorted([c for c in eligible if c["role"] != "sustain"], key=lambda c: -c["mode_score"])[:28]
 
     if not dps_list:
         dps_list = sorted(eligible, key=lambda c: -c["mode_score"])[:8]
 
     candidates_by_sig: dict[frozenset[str], dict[str, Any]] = {}
+    anchor_buckets: dict[str, list[dict[str, Any]]] = {}
     need_sustain_free = len(sustain_list) < team_count
 
+    bis_lookup: dict[tuple[str, str], float] = {}
+    for pair in meta.get("bis_core_pairs") or []:
+        if len(pair) == 3:
+            w = _normalize_synergy_weight(float(pair[2]))
+            bis_lookup[(pair[0], pair[1])] = max(bis_lookup.get((pair[0], pair[1]), 0.0), w)
+            bis_lookup[(pair[1], pair[0])] = max(bis_lookup.get((pair[1], pair[0]), 0.0), w)
+
     def _pair_affinity(anchor: dict[str, Any], cand: dict[str, Any]) -> float:
-        best = 0.0
+        best = bis_lookup.get((anchor["key"], cand["key"]), 0.0) * 260.0
         for pkg in meta.get("archetype_packages") or []:
             anchors = set(pkg.get("anchors", ()))
             partners = set(pkg.get("partners", ()))
@@ -619,24 +1232,47 @@ def _generate_candidate_teams(
                 pkg_paths and anchor["path"] in pkg_paths and cand["path"] in pkg_paths
             ):
                 mult = float((pkg.get("mode_mult") or {}).get(mode, 1.0))
-                best = max(best, float(pkg.get("pair_bonus", 20.0)) * mult)
+                best = max(best, _normalize_synergy_weight(float(pkg.get("pair_bonus", 0.12))) * 240.0 * mult)
         return best
 
     for dps in dps_list:
         ranked_sustains = sorted(
             [s for s in sustain_list if s["identity"] != dps["identity"]],
-            key=lambda s: -(s["mode_score"] + _pair_affinity(dps, s)),
-        )[:3]
+            key=lambda s: -(s["mode_score"] + _pair_affinity(dps, s) * 1.4),
+        )[:6]
         sustain_options: list[dict[str, Any] | None] = list(ranked_sustains)
-        # 当生存位数量不足以支撑多队时，保留无生存位候选以支持全局无冲突求解
         if not sustain_options or need_sustain_free:
             sustain_options.append(None)
 
+        # 队友池只吸收真辅助（含全部拐与副C）+ 与当前主 C 缩放模型兼容且有明确体系/BiS 协同的双核 DPS，杜绝跨体系抢主 C
+        dps_profile = dps.get("profile", "crit_atk")
+        synergistic_dps = [
+            m for m in all_non_sustains
+            if m["role"] == "dps"
+            and m["identity"] != dps["identity"]
+            and _pair_affinity(dps, m) > 0
+            and (
+                (m.get("profile", "crit_atk") == dps_profile)
+                or (m.get("profile", "crit_atk") not in ("break", "dot") and dps_profile not in ("break", "dot"))
+            )
+        ]
+        mate_pool_map = {m["key"]: m for m in true_supports if m["identity"] != dps["identity"]}
+        for m in synergistic_dps:
+            mate_pool_map.setdefault(m["key"], m)
+        if len(mate_pool_map) < 3:
+            for m in all_non_sustains:
+                if m["identity"] != dps["identity"]:
+                    mate_pool_map.setdefault(m["key"], m)
         ranked_mates = sorted(
-            [m for m in support_list if m["identity"] != dps["identity"]],
-            key=lambda m: -(m["mode_score"] + _pair_affinity(dps, m) + (10.0 if m["role"] == "support" else 0.0)),
-        )[:7]
+            mate_pool_map.values(),
+            key=lambda m: -(
+                m["mode_score"]
+                + _pair_affinity(dps, m) * 1.6
+                + (55.0 if m["role"] == "support" else 0.0)
+            ),
+        )[:10]
 
+        bucket: list[dict[str, Any]] = []
         for sustain in sustain_options:
             used_base = {dps["identity"]}
             base_members = [dps]
@@ -654,11 +1290,10 @@ def _generate_candidate_teams(
                 combos = [
                     (mates[i], mates[j])
                     for i in range(len(mates))
-                    for j in range(i + 1, min(len(mates), i + 6))
+                    for j in range(i + 1, min(len(mates), i + 7))
                     if mates[i]["identity"] != mates[j]["identity"]
                 ]
             elif need == 3:
-                # C(6, 3) = 20，保留全部组合避免截取前 10 组时所有候选都包含 mates[0] 导致无互斥解
                 combos = [
                     combo
                     for combo in itertools.combinations(mates[:6], 3)
@@ -674,60 +1309,125 @@ def _generate_candidate_teams(
                     continue
                 sig = frozenset(m["key"] for m in members)
                 if sig in candidates_by_sig:
+                    bucket.append(candidates_by_sig[sig])
                     continue
                 score, pkg_name = evaluate_team_composition(members, mode, meta=meta, stage_context=stage_context)
-                candidates_by_sig[sig] = {
+                entry = {
                     "members": members,
                     "identities": identities,
                     "score": score,
                     "archetype": pkg_name,
                     "has_sustain": sustain is not None,
+                    "anchor": dps["key"],
                 }
+                candidates_by_sig[sig] = entry
+                bucket.append(entry)
 
-    ranked = sorted(candidates_by_sig.values(), key=lambda item: -item["score"])
+        bucket.sort(key=lambda item: -item["score"])
+        anchor_buckets[dps["key"]] = bucket
+
+    # 先按主 C 分桶保留各自最优且生存位、辅助位均多样的候选队，确保所有主 C 体系都能参与 3 队互斥求解
+    # 防止单一高魂专拐（如 E2 昔涟 / E1 爻光）占满某个 (主C, 生存位) 全部坑位而挤掉无冲突最优解
+    selected_sigs: set[frozenset[str]] = set()
+    selected: list[dict[str, Any]] = []
+    for bucket in anchor_buckets.values():
+        per_sustain_seen: dict[str, int] = {}
+        per_sustain_sup_seen: dict[tuple[str, str], int] = {}
+        kept = 0
+        for cand in bucket:
+            if kept >= per_anchor_limit:
+                break
+            sig = frozenset(m["key"] for m in cand["members"])
+            if sig in selected_sigs:
+                continue
+            sus_key = next((m["key"] for m in cand["members"] if m["role"] == "sustain"), "__none__")
+            sup_keys = [m["key"] for m in cand["members"] if m["role"] == "support"]
+            if per_sustain_seen.get(sus_key, 0) >= 4 and len(bucket) > per_anchor_limit:
+                continue
+            if any(per_sustain_sup_seen.get((sus_key, sk), 0) >= 2 for sk in sup_keys) and len(bucket) > per_anchor_limit:
+                continue
+            per_sustain_seen[sus_key] = per_sustain_seen.get(sus_key, 0) + 1
+            for sk in sup_keys:
+                per_sustain_sup_seen[(sus_key, sk)] = per_sustain_sup_seen.get((sus_key, sk), 0) + 1
+            selected_sigs.add(sig)
+            selected.append(cand)
+            kept += 1
+
+    # 补足高分全局候选
+    all_ranked = sorted(candidates_by_sig.values(), key=lambda item: -item["score"])
+    for cand in all_ranked:
+        if len(selected) >= max_candidates:
+            break
+        sig = frozenset(m["key"] for m in cand["members"])
+        if sig not in selected_sigs:
+            selected_sigs.add(sig)
+            selected.append(cand)
+
+    selected.sort(key=lambda item: -item["score"])
     if need_sustain_free:
-        with_sustain = [c for c in ranked if c.get("has_sustain")]
-        without_sustain = [c for c in ranked if not c.get("has_sustain")]
+        with_sustain = [c for c in selected if c.get("has_sustain")]
+        without_sustain = [c for c in selected if not c.get("has_sustain")]
         half = max_candidates // 2
         merged = with_sustain[:half] + without_sustain[: max_candidates - min(len(with_sustain), half)]
         merged.sort(key=lambda item: -item["score"])
         return merged[:max_candidates]
-    return ranked[:max_candidates]
+    return selected[:max_candidates]
+
+
+def _combine_node_scores(node_scores: list[float], node_weights: list[float], mode: str) -> float:
+    """按星铁真实通关物理目标聚合多节点得分（严格单调递增，天然保护最弱短板队）。
+
+    - 混沌回忆 / 末日幻影：总轮数 / 总行动值 ∝ Σ(w_i / Score_i)，最小化总耗时等价于最大化加权调和平均；
+    - 虚构叙事：各节点积分相加，使用 0.55 加权和 + 0.45 调和平均兼顾上限与防翻车。
+    """
+    k = len(node_scores)
+    if k == 0:
+        return 0.0
+    eps = 1e-6
+    w_total = sum(node_weights)
+    inv_sum = sum(w / max(s, eps) for s, w in zip(node_scores, node_weights))
+    harmonic_scaled = (k * w_total / inv_sum) if inv_sum > 0 else 0.0
+    if mode == "purefiction":
+        weighted_sum = sum(s * w for s, w in zip(node_scores, node_weights))
+        return 0.55 * weighted_sum + 0.45 * harmonic_scaled
+    return harmonic_scaled
 
 
 def _best_node_ordering(
     combo: list[dict[str, Any]],
     mode: str,
     stage_context: StageContext | None,
+    *,
+    meta: dict[str, Any] | None = None,
 ) -> tuple[float, list[dict[str, Any]]]:
-    """根据各节点弱点与木桶均衡度（最弱队下限保护），求最优多队总收益及节点分配顺序。
+    """根据各节点弱点抗性乘区、节点难度权重（如污染等级 3）与调和平均短板保护求最优多队总收益及节点分配。"""
+    active_meta = meta or load_challenge_meta()
+    k = len(combo)
+    has_weaknesses = bool(stage_context and stage_context.node_weaknesses)
+    has_weights = bool(stage_context and stage_context.node_weights)
+    node_weights = [
+        float(stage_context.node_weights[idx]) if (has_weights and idx < len(stage_context.node_weights)) else 1.0
+        for idx in range(k)
+    ]
 
-    对最后一间的 2 队（常规）或 3 队（星启），不能让 1 队战力严重溢出而另 1 队翻车，
-    因此目标函数为：总分 + 0.35 * 最弱队得分 - 0.15 * (最强队 - 最弱队) + 节点弱点契合分。
-    """
-    team_scores = [t["score"] for t in combo]
-    base_sum = sum(team_scores)
-    min_score = min(team_scores)
-    spread = max(team_scores) - min_score
-    balance_term = 0.35 * min_score - 0.15 * spread
-
-    if not stage_context or not stage_context.node_weaknesses:
-        return base_sum + balance_term, list(combo)
+    if not has_weaknesses and not has_weights:
+        team_scores = [t["score"] for t in combo]
+        return _combine_node_scores(team_scores, node_weights, mode), list(combo)
 
     best_total = float("-inf")
     best_order = list(combo)
     for perm in itertools.permutations(combo):
         node_scores = []
         for idx, team_info in enumerate(perm):
-            w_bonus = (
-                _weakness_bonus_for_node(team_info["members"], stage_context.node_weaknesses[idx], mode)
-                if idx < len(stage_context.node_weaknesses)
-                else 0.0
+            w_mult = (
+                _weakness_multiplier_for_node(
+                    team_info["members"], stage_context.node_weaknesses[idx], mode, active_meta
+                )
+                if (has_weaknesses and idx < len(stage_context.node_weaknesses))
+                else 1.0
             )
-            node_scores.append(team_info["score"] + w_bonus)
-        n_min = min(node_scores)
-        n_spread = max(node_scores) - n_min
-        total = sum(node_scores) + 0.35 * n_min - 0.15 * n_spread
+            node_scores.append(team_info["score"] * w_mult)
+        total = _combine_node_scores(node_scores, node_weights, mode)
         if total > best_total:
             best_total = total
             best_order = list(perm)
@@ -740,16 +1440,47 @@ def _solve_disjoint_teams(
     mode: str,
     stage_context: StageContext | None = None,
     *,
+    meta: dict[str, Any] | None = None,
     top_k: int = 1,
-) -> list[list[dict[str, Any]]]:
-    """分支限界搜索：返回前 top_k 套无角色冲突且（总分 + 木桶均衡下限 + 节点弱点）最高的方案。"""
+) -> list[tuple[float, list[dict[str, Any]]]]:
+    """分支限界搜索（预计算节点弱点乘区矩阵 + 调和平均紧致上界）：返回前 top_k 套无角色冲突且综合实战得分最高的方案。"""
     if len(candidates) < team_count:
         return []
 
-    top_results: list[tuple[float, list[dict[str, Any]]]] = []
+    active_meta = meta or load_challenge_meta()
     n = len(candidates)
-    # 乐观上界：sum(top rem) + 0.35 * candidates[start]（最弱队上限）+ 弱点预留
-    max_weakness_slack = 140.0 * team_count if (stage_context and stage_context.node_weaknesses) else 0.0
+    has_weaknesses = bool(stage_context and stage_context.node_weaknesses)
+    has_weights = bool(stage_context and stage_context.node_weights)
+    node_weights = [
+        float(stage_context.node_weights[j]) if (has_weights and j < len(stage_context.node_weights)) else 1.0
+        for j in range(team_count)
+    ]
+    max_node_w = max(node_weights) if node_weights else 1.0
+
+    # 预计算每支候选队在各节点上的实际弱点后得分，避免在 DFS 叶子中重复计算
+    eff_matrix: list[list[float]] = []
+    best_eff: list[float] = []
+    for cand in candidates:
+        row = []
+        for j in range(team_count):
+            w_mult = (
+                _weakness_multiplier_for_node(
+                    cand["members"], stage_context.node_weaknesses[j], mode, active_meta
+                )
+                if (has_weaknesses and j < len(stage_context.node_weaknesses))
+                else 1.0
+            )
+            row.append(cand["score"] * w_mult)
+        eff_matrix.append(row)
+        best_eff.append(max(row))
+
+    order_idx = sorted(range(n), key=lambda i: -best_eff[i])
+    sorted_cands = [candidates[i] for i in order_idx]
+    sorted_eff = [eff_matrix[i] for i in order_idx]
+    sorted_be = [best_eff[i] for i in order_idx]
+    perms = list(itertools.permutations(range(team_count)))
+
+    top_results: list[tuple[float, list[dict[str, Any]]]] = []
 
     def threshold() -> float:
         return top_results[-1][0] if len(top_results) >= top_k else float("-inf")
@@ -765,37 +1496,175 @@ def _solve_disjoint_teams(
         if len(top_results) > top_k:
             top_results.pop()
 
-    def dfs(start: int, picked: list[dict[str, Any]], used: set[str], current_score: float):
+    def eval_leaf(picked_idxs: list[int]) -> tuple[float, list[dict[str, Any]]]:
+        if not has_weaknesses and not has_weights:
+            scores = [sorted_cands[i]["score"] for i in picked_idxs]
+            return _combine_node_scores(scores, node_weights, mode), [sorted_cands[i] for i in picked_idxs]
+        best_tot = float("-inf")
+        best_ord = picked_idxs
+        for perm in perms:
+            n_scores = [sorted_eff[picked_idxs[perm[j]]][j] for j in range(team_count)]
+            tot = _combine_node_scores(n_scores, node_weights, mode)
+            if tot > best_tot:
+                best_tot = tot
+                best_ord = [picked_idxs[perm[j]] for j in range(team_count)]
+        return best_tot, [sorted_cands[i] for i in best_ord]
+
+    def dfs(start: int, picked: list[int], used: set[str]):
         rem = team_count - len(picked)
         if rem == 0:
-            total, ordered = _best_node_ordering(picked, mode, stage_context)
+            total, ordered = eval_leaf(picked)
             if total > threshold():
                 record(total, ordered)
             return
         if start + rem > n:
             return
-        max_possible_min = min(
-            [t["score"] for t in picked] + [candidates[start]["score"]]
-        )
-        upper_bound = (
-            current_score
-            + sum(candidates[start + k]["score"] for k in range(rem))
-            + 0.35 * max_possible_min
-            + max_weakness_slack
-        )
+        # 严格单调上界：用每个已选队的最大可能节点分 + 剩余前 rem 个最高分代入聚合函数（按权重最优配对）
+        opt_scores = [sorted_be[i] for i in picked] + [sorted_be[start + k] for k in range(rem)]
+        opt_scores.sort(reverse=True)
+        opt_weights = sorted(node_weights, reverse=True)
+        upper_bound = _combine_node_scores(opt_scores, opt_weights, mode) * (max_node_w if mode == "purefiction" else 1.0)
         if upper_bound <= threshold():
             return
 
         for idx in range(start, n - rem + 1):
-            cand = candidates[idx]
+            cand = sorted_cands[idx]
             if not cand["identities"].isdisjoint(used):
                 continue
-            picked.append(cand)
-            dfs(idx + 1, picked, used | cand["identities"], current_score + cand["score"])
+            picked.append(idx)
+            dfs(idx + 1, picked, used | cand["identities"])
             picked.pop()
 
-    dfs(0, [], set(), 0.0)
-    return [ordered for _, ordered in top_results]
+    dfs(0, [], set())
+    return top_results
+
+
+def build_ranked_plans_with_scores(
+    characters: list[dict[str, Any]],
+    mode: str,
+    *,
+    team_count: int = 2,
+    top_k: int = 3,
+    trailblazer_gender: str = "stelle",
+    name_map: dict[str, str] | None = None,
+    assets_dir: Path | str | None = CHARACTER_ASSETS_DIR,
+    min_level: int = 50,
+    meta: dict[str, Any] | None = None,
+    stage_context: StageContext | None = None,
+) -> list[dict[str, Any]]:
+    """返回带详细评分与体系解释的前 top_k 套方案（供实测对比校准与调试分析）。"""
+    if team_count not in (2, 3):
+        raise ValueError(f"team_count 必须为 2 或 3，收到：{team_count}")
+
+    active_meta = meta if meta is not None else load_challenge_meta()
+    mapping = name_map if name_map is not None else load_character_name_map()
+    asset_root = Path(assets_dir) if assets_dir is not None else None
+
+    pool: list[dict[str, Any]] = []
+    skipped_unready = 0
+    for char in characters:
+        key = resolve_character_key(char, mapping, trailblazer_gender=trailblazer_gender)
+        if not key:
+            if asset_root is None and char.get("name"):
+                key = _normalize_name(char["name"])
+            else:
+                continue
+        if asset_root is not None and not (asset_root / f"{key}.png").is_file():
+            continue
+        role = classify_role(key, char, active_meta)
+        metrics = _compute_character_metrics(key, char, role, active_meta)
+        mode_mult = _mode_mult_for_char(key, char, mode, active_meta)
+        if not metrics["is_ready"]:
+            skipped_unready += 1
+        pool.append(
+            {
+                "key": key,
+                "identity": _identity_group(key, char),
+                "role": role,
+                "path": (char.get("path") or "").strip(),
+                "element": (char.get("element") or "").strip(),
+                "level": int(char.get("level") or 0),
+                "readiness": metrics["readiness"],
+                "is_ready": metrics["is_ready"],
+                "is_sub_dps": metrics["is_sub_dps"],
+                "profile": metrics["profile"],
+                "dps_output": metrics["dps_output"],
+                "support_amp": metrics["support_amp"],
+                "sustain_power": metrics["sustain_power"],
+                "base_score": metrics["overall"],
+                "mode_mult": mode_mult,
+                "mode_score": metrics["overall"] * mode_mult,
+                "char": char,
+            }
+        )
+
+    # 严格优先使用「装备齐全 + 满足等级」的整备角色池，杜绝无光锥/少遗器/低血防裸装角色混入
+    ready_eligible = [c for c in pool if c["is_ready"] and c["level"] >= min_level]
+    if len({c["identity"] for c in ready_eligible}) >= team_count * 4:
+        eligible = ready_eligible
+    else:
+        level_eligible = [c for c in pool if c["level"] >= min_level]
+        eligible = level_eligible if len({c["identity"] for c in level_eligible}) >= team_count * 4 else pool
+
+    if len({c["identity"] for c in eligible}) < team_count:
+        raise RuntimeError(f"可用角色不足，无法为 {mode} 构建 {team_count} 支队伍")
+
+    candidates = _generate_candidate_teams(
+        eligible, mode, active_meta, stage_context=stage_context, team_count=team_count
+    )
+    ranked_solutions = _solve_disjoint_teams(
+        candidates, team_count, mode, stage_context=stage_context, meta=active_meta, top_k=max(1, top_k)
+    )
+    if ranked_solutions:
+        best_total, best = ranked_solutions[0]
+        log.info(
+            f"[{mode}] 自动配队完成（主力整备池 {len(eligible)} 人，过滤未整备 {skipped_unready} 人，全局综合分 {best_total:.1f}）"
+        )
+        for idx, team_info in enumerate(best, 1):
+            w_mult = (
+                _weakness_multiplier_for_node(
+                    team_info["members"], stage_context.node_weaknesses[idx - 1], mode, active_meta
+                )
+                if (stage_context and stage_context.node_weaknesses and idx - 1 < len(stage_context.node_weaknesses))
+                else 1.0
+            )
+            log.info(
+                f"[{mode}] 自动配队 节点{idx}（{team_info['archetype']}，基础分 {team_info['score']:.1f}，弱点倍率 {w_mult:.2f}x）："
+                f"{[m['key'] for m in team_info['members']]}"
+            )
+        results = []
+        for total_score, solution in ranked_solutions:
+            results.append(
+                {
+                    "total_score": total_score,
+                    "teams": [_format_challenge_team(t["members"], active_meta) for t in solution],
+                    "details": [
+                        {
+                            "archetype": t["archetype"],
+                            "score": t["score"],
+                            "members": [m["key"] for m in t["members"]],
+                        }
+                        for t in solution
+                    ],
+                }
+            )
+        return results
+
+    # 极端小 Box 兜底（仍然保持每队最多 1 生存位与角色互斥）
+    used_identities: set[str] = set()
+    raw_teams: list[list[dict[str, Any]]] = [[] for _ in range(team_count)]
+    ordered = sorted(eligible, key=lambda c: (-int(c["is_ready"]), -c["mode_score"]))
+    for _slot in range(4):
+        for idx in range(team_count):
+            for c in ordered:
+                if c["identity"] not in used_identities:
+                    raw_teams[idx].append(c)
+                    used_identities.add(c["identity"])
+                    break
+    teams = [_format_challenge_team(members, active_meta) for members in raw_teams]
+    if any(not t for t in teams):
+        raise RuntimeError(f"未能为 {mode} 凑齐 {team_count} 支有效队伍")
+    return [{"total_score": 0.0, "teams": teams, "details": []}]
 
 
 def build_ranked_plans_for_mode(
@@ -811,79 +1680,20 @@ def build_ranked_plans_for_mode(
     meta: dict[str, Any] | None = None,
     stage_context: StageContext | None = None,
 ) -> list[list[list[list[Any]]]]:
-    """返回前 top_k 套全局最优无冲突多队方案（供最后一间未满星时切换备选方案重试）。"""
-    if team_count not in (2, 3):
-        raise ValueError(f"team_count 必须为 2 或 3，收到：{team_count}")
-
-    active_meta = meta if meta is not None else load_challenge_meta()
-    mapping = name_map if name_map is not None else load_character_name_map()
-    asset_root = Path(assets_dir) if assets_dir is not None else None
-
-    pool: list[dict[str, Any]] = []
-    for char in characters:
-        key = resolve_character_key(char, mapping, trailblazer_gender=trailblazer_gender)
-        if not key:
-            if asset_root is None and char.get("name"):
-                key = _normalize_name(char["name"])
-            else:
-                continue
-        if asset_root is not None and not (asset_root / f"{key}.png").is_file():
-            continue
-        role = classify_role(key, char, active_meta)
-        base_score = investment_score(char, char_key=key, role=role, meta=active_meta)
-        pool.append(
-            {
-                "key": key,
-                "identity": _identity_group(key, char),
-                "role": role,
-                "path": (char.get("path") or "").strip(),
-                "element": (char.get("element") or "").strip(),
-                "level": int(char.get("level") or 0),
-                "base_score": base_score,
-                "mode_score": base_score + _mode_bonus(key, char, mode, active_meta),
-                "char": char,
-            }
-        )
-
-    eligible = [c for c in pool if c["level"] >= min_level]
-    if len({c["identity"] for c in eligible}) < team_count * 4:
-        eligible = pool
-
-    if len({c["identity"] for c in eligible}) < team_count:
-        raise RuntimeError(f"可用角色不足，无法为 {mode} 构建 {team_count} 支队伍")
-
-    candidates = _generate_candidate_teams(
-        eligible, mode, active_meta, stage_context=stage_context, team_count=team_count
+    """返回前 top_k 套全局最优无冲突多队方案（供最后一间未满星时切换备选方案或对比测试）。"""
+    plans = build_ranked_plans_with_scores(
+        characters,
+        mode,
+        team_count=team_count,
+        top_k=top_k,
+        trailblazer_gender=trailblazer_gender,
+        name_map=name_map,
+        assets_dir=assets_dir,
+        min_level=min_level,
+        meta=meta,
+        stage_context=stage_context,
     )
-    ranked_solutions = _solve_disjoint_teams(
-        candidates, team_count, mode, stage_context=stage_context, top_k=max(1, top_k)
-    )
-    if ranked_solutions:
-        best = ranked_solutions[0]
-        for idx, team_info in enumerate(best, 1):
-            log.info(
-                f"[{mode}] 自动配队 第{idx}队（{team_info['archetype']}，评分 {team_info['score']:.1f}）："
-                f"{[m['key'] for m in team_info['members']]}"
-            )
-        return [
-            [_format_challenge_team(team_info["members"]) for team_info in solution]
-            for solution in ranked_solutions
-        ]
-
-    used_identities: set[str] = set()
-    raw_teams: list[list[dict[str, Any]]] = [[] for _ in range(team_count)]
-    ordered = sorted(eligible, key=lambda c: -c["mode_score"])
-    for _slot in range(4):
-        for idx in range(team_count):
-            for c in ordered:
-                if c["identity"] not in used_identities:
-                    raw_teams[idx].append(c)
-                    used_identities.add(c["identity"])
-                    break
-    teams = [_format_challenge_team(members) for members in raw_teams]
-    if any(not t for t in teams):
-        raise RuntimeError(f"未能为 {mode} 凑齐 {team_count} 支有效队伍")
-    return [teams]
+    return [plan["teams"] for plan in plans]
 
 
 def build_teams_for_mode(
@@ -913,15 +1723,151 @@ def build_teams_for_mode(
     )[0]
 
 
-def read_stage_context() -> StageContext:
-    """在深渊关卡详情/编队页安全 OCR 读取当期环境 Buff 文案，读取失败时返回空上下文。"""
+def detect_weaknesses_in_roi(
+    roi_bgr,
+    *,
+    templates_dir: Path | str = ELEMENT_ASSETS_DIR,
+    threshold: float = 0.62,
+) -> set[str]:
+    """使用项目内置的 7 属性图标模板在节点“建议属性”条带内匹配敌人弱点，并做水平空间 NMS 去重。"""
+    if roi_bgr is None or getattr(roi_bgr, "size", 0) == 0:
+        return set()
+    import cv2
+
+    tdir = Path(templates_dir)
+    roi_h, roi_w = roi_bgr.shape[:2]
+    if roi_h < 16 or roi_w < 16:
+        return set()
+
+    hits: list[tuple[float, str, int]] = []
+    for elem_name, filename in ELEMENT_TEMPLATE_FILES.items():
+        tpl_path = tdir / filename
+        if not tpl_path.is_file():
+            continue
+        tpl = cv2.imread(str(tpl_path))
+        if tpl is None:
+            continue
+        best_score = -1.0
+        best_cx = 0
+        for scale in (0.50, 0.54, 0.58, 0.62, 0.66, 0.70):
+            tw = max(8, int(tpl.shape[1] * scale))
+            th = max(8, int(tpl.shape[0] * scale))
+            if tw >= roi_w or th >= roi_h:
+                continue
+            resized = cv2.resize(tpl, (tw, th))
+            res = cv2.matchTemplate(roi_bgr, resized, cv2.TM_CCOEFF_NORMED)
+            _, val, _, loc = cv2.minMaxLoc(res)
+            if val > best_score:
+                best_score = float(val)
+                best_cx = loc[0] + tw // 2
+        if best_score >= threshold:
+            hits.append((best_score, elem_name, best_cx))
+
+    hits.sort(reverse=True)
+    chosen: list[tuple[float, str, int]] = []
+    for sc, elem_name, cx in hits:
+        if all(abs(cx - existing_cx) > 20 for _, _, existing_cx in chosen):
+            chosen.append((sc, elem_name, cx))
+    return {elem_name for _, elem_name, _ in chosen}
+
+
+def extract_stage_context_from_image(
+    img_bgr,
+    *,
+    team_count: int = 2,
+    ocr_results: list | None = None,
+    templates_dir: Path | str = ELEMENT_ASSETS_DIR,
+) -> StageContext:
+    """从编队界面截图（1920x1080 归一化）提取环境 Buff、各节点建议弱点与污染等级权重。"""
+    import cv2
+
+    if img_bgr is None or getattr(img_bgr, "size", 0) == 0:
+        return StageContext()
+    h, w = img_bgr.shape[:2]
+    if (w, h) != (1920, 1080):
+        img1080 = cv2.resize(img_bgr, (1920, 1080), interpolation=cv2.INTER_CUBIC)
+    else:
+        img1080 = img_bgr
+
+    buff_parts: list[str] = []
+    label_boxes: list[tuple[float, float, float, float]] = []
+    corruption_ys: list[float] = []
+    scale_x = 1920.0 / max(w, 1)
+    scale_y = 1080.0 / max(h, 1)
+
+    for box, (text, _) in (ocr_results or []):
+        if not text:
+            continue
+        xs = [p[0] * scale_x for p in box]
+        ys = [p[1] * scale_y for p in box]
+        x1, x2, y1, y2 = min(xs), max(xs), min(ys), max(ys)
+        cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+        if x1 < 620 and 120 <= cy <= 520:
+            buff_parts.append(text)
+        if "建议属性" in text and x1 > 700:
+            label_boxes.append((x1, y1, x2, y2))
+        if "污染等级" in text:
+            corruption_ys.append(cy)
+
+    label_boxes.sort(key=lambda b: b[1])
+    node_crops: list[tuple[int, int, int, int]] = []
+    if len(label_boxes) == team_count:
+        for x1, y1, x2, y2 in label_boxes:
+            rx1 = max(0, int(x2 - 8))
+            ry1 = max(0, int(y1 - 16))
+            rx2 = min(1920, int(x2 + 220))
+            ry2 = min(1080, int(y2 + 22))
+            node_crops.append((rx1, ry1, rx2, ry2))
+    elif team_count == 3:
+        # 3 节点星启编队默认行位置（实测 1920x1080）
+        for cy in (0.21, 0.41, 0.61):
+            node_crops.append((int(0.87 * 1920), int(cy * 1080), int(0.98 * 1920), int((cy + 0.065) * 1080)))
+    else:
+        # 2 节点常规编队常见行位置
+        for cy in (0.48, 0.72):
+            node_crops.append((int(0.80 * 1920), int(cy * 1080), int(0.98 * 1920), int((cy + 0.09) * 1080)))
+
+    node_weaknesses: list[set[str]] = []
+    node_weights: list[float] = []
+    for rx1, ry1, rx2, ry2 in node_crops:
+        roi = img1080[ry1:ry2, rx1:rx2]
+        node_weaknesses.append(detect_weaknesses_in_roi(roi, templates_dir=templates_dir))
+        cy_mid = (ry1 + ry2) / 2.0
+        has_corruption = any(abs(cy - cy_mid) < 120 for cy in corruption_ys)
+        node_weights.append(1.18 if has_corruption else 1.0)
+
+    return StageContext(
+        buff_text=" ".join(buff_parts),
+        node_weaknesses=node_weaknesses,
+        node_weights=node_weights,
+    )
+
+
+def read_stage_context(*, team_count: int = 2) -> StageContext:
+    """在深渊编队界面实时读取当期环境 Buff 文案、各节点弱点图标与污染等级，失败时安全返回空上下文。"""
     try:
+        import cv2
+        import numpy as np
         from module.automation import auto
-        auto.take_screenshot(crop=(0.05, 0.12, 0.90, 0.72))
+
+        auto.take_screenshot()
+        shot = getattr(auto, "screenshot", None)
+        if shot is None:
+            return StageContext()
         auto.perform_ocr()
-        texts = [text for _, (text, _) in (auto.ocr_result or []) if text]
-        buff_text = " ".join(texts)
-        return StageContext(buff_text=buff_text)
+        img_rgb = np.array(shot)
+        img_bgr = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2BGR) if img_rgb.ndim == 3 else img_rgb
+        ctx = extract_stage_context_from_image(
+            img_bgr, team_count=team_count, ocr_results=auto.ocr_result or []
+        )
+        if ctx.buff_text or any(ctx.node_weaknesses):
+            log.info(
+                f"已读取关卡环境：弱点={ctx.node_weaknesses}，节点权重={ctx.node_weights}，"
+                f"Buff={(ctx.buff_text[:60] + '…') if len(ctx.buff_text) > 60 else ctx.buff_text}"
+            )
+        return ctx
+    except FATAL_GAME_ERRORS:
+        raise
     except Exception as error:
         log.debug(f"读取关卡环境上下文失败（将使用常规最优配队）：{error}")
         return StageContext()
@@ -950,7 +1896,6 @@ def _is_multi_account_enabled() -> bool:
 def _is_valid_export_payload(data: Any, expected_uid: str | None) -> bool:
     if not isinstance(data, dict):
         return False
-    # 不接受部分失败写出的未完成导出（complete=False）
     if data.get("complete") is False:
         return False
     chars = data.get("characters")
@@ -973,28 +1918,38 @@ def _tag_export_account(target: Path, uid: str | None) -> dict[str, Any] | None:
     return data
 
 
+def _resolve_export_target(cfg, export_path: str | Path | None = None) -> tuple[Path | None, str | None]:
+    uid = _current_account_uid(cfg)
+    if export_path is not None:
+        return Path(export_path), uid
+    base = Path(paths.characters_path())
+    if uid is not None:
+        return base.parent / f"characters.{uid}.json", uid
+    if _is_multi_account_enabled():
+        log.warning("自动配队：多账号模式下未能确认当前绑定账号 UID，不复用共享角色缓存")
+        return None, None
+    return base, None
+
+
 def load_exported_characters(
     cfg,
     *,
     export_path: str | Path | None = None,
     exporter=None,
+    allow_export: bool = True,
 ) -> list[dict[str, Any]]:
-    """读取 characters.json；按账号隔离缓存，校验导出完整性并透传致命异常。"""
-    uid = _current_account_uid(cfg)
-    if export_path is not None:
-        target = Path(export_path)
-    else:
-        base = Path(paths.characters_path())
-        if uid is not None:
-            target = base.parent / f"characters.{uid}.json"
-        elif _is_multi_account_enabled():
-            log.warning("自动配队：多账号模式下未能确认当前绑定账号 UID，不复用共享角色缓存")
-            return []
-        else:
-            target = base
+    """读取 characters.json；按账号隔离缓存，校验导出完整性并透传致命异常。
+
+    - `challenge_auto_team_refresh_days` 默认 `0`：实际开打前自动刷新（60 分钟内复用）；
+    - `allow_export=False` 时仅读取本地已存在的完整缓存（用于开打前的轻量占位校验，避免已满星跳过时白白导出）。
+    """
+    target, uid = _resolve_export_target(cfg, export_path)
+    if target is None:
+        return []
 
     auto_export = bool(cfg.get_value("challenge_auto_team_auto_export_enable", True))
-    refresh_days = int(cfg.get_value("challenge_auto_team_refresh_days", 7) or 0)
+    raw_refresh = cfg.get_value("challenge_auto_team_refresh_days", 0)
+    refresh_days = int(0 if raw_refresh is None else raw_refresh)
 
     previous_valid: dict[str, Any] | None = None
     data = None
@@ -1010,9 +1965,9 @@ def load_exported_characters(
             log.warning(f"读取角色面板缓存失败：{error}")
             data = None
 
-    needs_export = data is None or _is_iso_stale(data.get("exported_at"), refresh_days)
-    if needs_export and auto_export:
-        log.info("自动配队：角色面板数据缺失、未完成或已过期，开始自动导出角色 Box")
+    needs_export = data is None or _is_box_stale(data.get("exported_at"), refresh_days)
+    if needs_export and auto_export and allow_export:
+        log.info("自动配队：角色面板数据缺失、未完成或需开打前刷新，开始自动导出最新角色 Box")
         try:
             if exporter is not None:
                 exporter()
@@ -1037,6 +1992,28 @@ def load_exported_characters(
     return list(data["characters"])
 
 
+def needs_box_refresh(cfg, *, export_path: str | Path | None = None) -> bool:
+    """判断当前是否需要在进入深渊前执行一次角色 Box 刷新（不含 I/O 导出动作）。"""
+    if not cfg.get_value("challenge_auto_team_enable", False):
+        return False
+    if not cfg.get_value("challenge_auto_team_auto_export_enable", True):
+        return False
+    target, uid = _resolve_export_target(cfg, export_path)
+    if target is None:
+        return False
+    raw_refresh = cfg.get_value("challenge_auto_team_refresh_days", 0)
+    refresh_days = int(0 if raw_refresh is None else raw_refresh)
+    if not target.is_file():
+        return True
+    try:
+        loaded = _load_json_file(target)
+        if not _is_valid_export_payload(loaded, uid):
+            return True
+        return _is_box_stale(loaded.get("exported_at"), refresh_days)
+    except (OSError, json.JSONDecodeError):
+        return True
+
+
 def resolve_teams_for_mode(
     mode: str,
     cfg,
@@ -1048,13 +2025,16 @@ def resolve_teams_for_mode(
     export_path: str | Path | None = None,
     exporter=None,
     stage_context: StageContext | None = None,
+    allow_export: bool = True,
 ):
     """为深渊模式返回 (team1, team2, team3)；未开启自动配队或可恢复失败时安全回退手动配队，致命异常向上透传。"""
     if not cfg.get_value("challenge_auto_team_enable", False):
         return fallback_team1, fallback_team2, fallback_team3
 
     try:
-        characters = load_exported_characters(cfg, export_path=export_path, exporter=exporter)
+        characters = load_exported_characters(
+            cfg, export_path=export_path, exporter=exporter, allow_export=allow_export
+        )
         if not characters:
             log.warning(f"{mode} 自动配队未找到有效角色 Box 数据，回退为手动配置的队伍")
             return fallback_team1, fallback_team2, fallback_team3

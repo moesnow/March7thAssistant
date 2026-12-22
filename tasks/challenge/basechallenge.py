@@ -16,6 +16,9 @@ class BaseChallenge(ABC):
         self.max_star = 3
         self.regular_full_stars = False
         self.regular_completed = False
+        self._auto_team_refresh_box = None
+        self._auto_team_stage_resolver = None
+        self._auto_team_box_refreshed = False
         self.character_list = CharacterList(auto)
 
     @abstractmethod
@@ -91,6 +94,21 @@ class BaseChallenge(ABC):
         if not auto.find_element(find_text, "text", max_retries=10, crop=(689.0 / 1920, 285.0 / 1080, 970.0 / 1920, 474.0 / 1080), include=True):
             return False
         return bool(self.check_star_in_ocr_results(auto.ocr_result))
+
+    def ensure_auto_team_box_fresh(self) -> bool:
+        """确认深渊未满星即将进本前按需刷新角色 Box（单次运行最多触发一次）。"""
+        if self._auto_team_box_refreshed or not callable(self._auto_team_refresh_box):
+            return False
+        self._auto_team_box_refreshed = True
+        return bool(self._auto_team_refresh_box())
+
+    def apply_stage_auto_teams(self, *, team_count: int = 2) -> None:
+        """在编队界面实时读取当期 Buff、各节点弱点与污染等级并刷新自动配队。"""
+        if not callable(self._auto_team_stage_resolver):
+            return
+        from .auto_team import read_stage_context
+        stage_context = read_stage_context(team_count=team_count)
+        self._auto_team_stage_resolver(stage_context, team_count)
 
     def select_characters(self, team_config, team_image_path, *, switch_team=True):
         '''选择角色'''

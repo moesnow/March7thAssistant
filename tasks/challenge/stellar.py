@@ -248,6 +248,10 @@ class StellarChallenge:
         raise RuntimeError("确认编队后未返回末日幻影节点详情页")
 
     def _prepare_teams(self):
+        apply_stage = getattr(self.challenge, "apply_stage_auto_teams", None)
+        if callable(apply_stage):
+            apply_stage(team_count=3)
+            self.validate_teams()
         if not auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8,
                                   crop=(0.75, 0.015, 0.10, 0.10)):
             # 三节点和编队标题已确认后，点击截图中顶部的清空编队图标。
@@ -278,6 +282,7 @@ class StellarChallenge:
     def _wait_ready(self, number, next_button=None):
         deadline = time.monotonic() + 90
         clicks = 0
+        reset_confirmed = False
         while time.monotonic() < deadline:
             if self._ready():
                 if self.challenge.name == "混沌回忆":
@@ -289,6 +294,14 @@ class StellarChallenge:
                         time.sleep(0.5)
                 log.info(f"已进入星启节点{number}准备画面")
                 return
+            if number == 1 and not reset_confirmed and auto.find_element(
+                "重置对应关卡", "text", crop=(0.24, 0.36, 0.52, 0.22), include=True
+            ):
+                if auto.click_element("确认", "text", crop=(0.50, 0.56, 0.25, 0.14), max_retries=2, include=False):
+                    reset_confirmed = True
+                    log.info("检测到更换编队重置成绩确认弹窗，已点击确认")
+                    time.sleep(1.5)
+                    continue
             if auto.find_element("空白", "text", include=True, crop=(0, 0.65, 1, 0.35)):
                 auto.press_key("esc")
             elif next_button and clicks < 5 and auto.click_element(next_button, "text", include=False):

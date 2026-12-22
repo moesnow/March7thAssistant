@@ -488,3 +488,266 @@ def test_character_list_matches_skin_variants():
     pos = clist._match("Hyacine", frame)
     assert pos is not None
     assert (pos.x, pos.y) == (140, 160)
+
+
+def test_naked_and_missing_lc_characters_are_excluded_and_penalized():
+    naked_jade = _char("翡翠", "智识", "量子", level=80, lc_level=0, relic_level=0)
+    naked_jade["relics"] = {"sets": [], "pieces": []}
+    naked_jade["stats"] = {
+        "base": {"hp": {"total": 892}, "atk": {"total": 620}, "def": {"total": 450}, "spd": {"total": 103}},
+        "advanced": {"crit_rate": 5.0, "crit_dmg": 50.0},
+    }
+    readiness, is_ready, _ = auto_team.equipment_readiness(naked_jade, "support")
+    assert is_ready is False
+    assert readiness < 0.15
+
+    # 替换掉 SAMPLE_BOX 里的满配翡翠为裸装翡翠，大黑塔队绝不得选入裸装翡翠
+    box = [c for c in SAMPLE_BOX if c["name"] != "翡翠"] + [naked_jade, _char("黑塔", "智识", "冰", eidolon=6)]
+    teams = auto_team.build_teams_for_mode(box, "purefiction", team_count=2, assets_dir=None)
+    picked = {m[0] for team in teams for m in team}
+    assert "Jade" not in picked
+
+
+def test_real_stats_support_scaling_sustain_inference_and_survival_floor():
+    meta = auto_team.load_challenge_meta()
+
+    # 1. 同角色高练度双暴/速度面板严格高于低练度面板
+    strong = _char("飞霄", "巡猎", "风", eidolon=1)
+    strong["stats"] = {
+        "base": {"hp": {"total": 3100}, "atk": {"total": 2900}, "def": {"total": 1100}, "spd": {"total": 145}},
+        "advanced": {"crit_rate": 85.0, "crit_dmg": 185.0},
+        "damage": {"wind_dmg": 38.8},
+    }
+    weak = _char("飞霄", "巡猎", "风", eidolon=0, skill_level=4, relic_level=9)
+    weak["stats"] = {
+        "base": {"hp": {"total": 2400}, "atk": {"total": 1800}, "def": {"total": 900}, "spd": {"total": 112}},
+        "advanced": {"crit_rate": 25.0, "crit_dmg": 75.0},
+        "damage": {"wind_dmg": 0.0},
+    }
+    assert auto_team.investment_score(strong, char_key="Feixiao", role="dps", meta=meta) > (
+        auto_team.investment_score(weak, char_key="Feixiao", role="dps", meta=meta) * 1.8
+    )
+
+    # 2. 知更鸟（高攻+低速翁瓦克）与花火（高暴伤+高速）均获得高额团队增幅，不再被误判低分
+    robin = _char("知更鸟", "同谐", "物理")
+    robin["stats"] = {
+        "base": {"hp": {"total": 3446}, "atk": {"total": 3423}, "def": {"total": 1003}, "spd": {"total": 118}},
+        "advanced": {"crit_rate": 20.0, "crit_dmg": 55.0, "energy_regen": 124.4},
+    }
+    sparkle = _char("花火", "同谐", "量子")
+    sparkle["stats"] = {
+        "base": {"hp": {"total": 4602}, "atk": {"total": 1446}, "def": {"total": 1568}, "spd": {"total": 141}},
+        "advanced": {"crit_rate": 14.0, "crit_dmg": 192.8, "energy_regen": 119.4},
+    }
+    m_robin = auto_team._compute_character_metrics("Robin", robin, "support", meta)
+    m_sparkle = auto_team._compute_character_metrics("Sparkle", sparkle, "support", meta)
+    assert m_robin["support_amp"] >= 0.45
+    assert m_sparkle["support_amp"] >= 0.45
+
+    # 3. 欢愉/新命途带治疗加成躯干（如真珠或未知新角色）自动识别为生存位
+    pearl = _char("真珠", "欢愉", "冰")
+    pearl["stats"] = {
+        "base": {"hp": {"total": 2865}, "atk": {"total": 1404}, "def": {"total": 3262}, "spd": {"total": 136}},
+        "advanced": {"outgoing_healing": 34.5, "energy_regen": 124.4, "elation": 30.0},
+    }
+    assert auto_team.classify_role("Pearl", pearl, meta) == "sustain"
+    unknown_healer = _char("未知欢愉奶", "欢愉", "风")
+    unknown_healer["stats"] = {
+        "base": {"hp": {"total": 5000}, "atk": {"total": 1400}, "def": {"total": 1200}, "spd": {"total": 140}},
+        "advanced": {"outgoing_healing": 34.5},
+    }
+    assert auto_team.classify_role("UnknownHealer", unknown_healer, meta) == "sustain"
+
+    # 4. 烧血充能主 C（遐蝶）配治疗位（风堇）显著优于配纯盾（符玄），且高行迹生存位显著优于低行迹生存位
+    low_trace_av = _char("砂金", "存护", "虚数", skill_level=3)
+    low_trace_av["stats"] = {
+        "base": {"hp": {"total": 3331}, "atk": {"total": 1482}, "def": {"total": 2502}, "spd": {"total": 137}},
+        "advanced": {},
+    }
+    full_hyacine = _char("风堇", "记忆", "风", skill_level=10)
+    full_hyacine["stats"] = {
+        "base": {"hp": {"total": 4904}, "atk": {"total": 1723}, "def": {"total": 1261}, "spd": {"total": 177}},
+        "advanced": {"outgoing_healing": 34.5, "energy_regen": 119.4},
+    }
+    m_av = auto_team._compute_character_metrics("Aventurine", low_trace_av, "sustain", meta)
+    m_hy = auto_team._compute_character_metrics("Hyacine", full_hyacine, "sustain", meta)
+    assert m_hy["sustain_power"] > m_av["sustain_power"] * 2.0
+
+
+def test_prefight_box_refresh_semantics_and_session_reuse(tmp_path):
+    cache = tmp_path / "characters.json"
+    # refresh_days=0（新默认）：超过 60 分钟判定过期，自动刷新；60 分钟内复用不重复导出
+    old_2h = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    cache.write_text(json.dumps({"exported_at": old_2h, "complete": True, "characters": SAMPLE_BOX}), encoding="utf-8")
+
+    exported = Mock()
+
+    def refresh():
+        cache.write_text(
+            json.dumps({"exported_at": datetime.now(timezone.utc).isoformat(), "complete": True, "characters": SAMPLE_BOX}),
+            encoding="utf-8",
+        )
+        exported()
+
+    cfg = Mock()
+    cfg.bound_account = None
+    values = {
+        "challenge_auto_team_enable": True,
+        "challenge_auto_team_auto_export_enable": True,
+        "challenge_auto_team_refresh_days": 0,
+    }
+    cfg.get_value.side_effect = lambda key, default=None: values.get(key, default)
+
+    assert auto_team.needs_box_refresh(cfg, export_path=cache) is True
+    chars = auto_team.load_exported_characters(cfg, export_path=cache, exporter=refresh)
+    assert len(chars) == len(SAMPLE_BOX)
+    exported.assert_called_once()
+
+    # 刚刚导出完（<60 分钟），连续挑战下一个深渊应直接复用，不再重复导出
+    assert auto_team.needs_box_refresh(cfg, export_path=cache) is False
+    auto_team.load_exported_characters(cfg, export_path=cache, exporter=refresh)
+    exported.assert_called_once()
+
+    # refresh_days=-1：仅缺失时导出，即使缓存很旧也不重复导出
+    cache.write_text(json.dumps({"exported_at": old_2h, "complete": True, "characters": SAMPLE_BOX}), encoding="utf-8")
+    values["challenge_auto_team_refresh_days"] = -1
+    assert auto_team.needs_box_refresh(cfg, export_path=cache) is False
+
+
+def test_smart_four_tp_technique_plan_slot1_dps_and_no_conflict():
+    meta = auto_team.load_challenge_meta()
+    # 1) 记忆战舰：遐蝶 1 号位且作为 -1 开怪，风堇/昔涟/长夜月全部 1（满用 4 点秘技点）
+    mem_team = [
+        {"key": "Hyacine", "role": "sustain", "dps_output": 30.0},
+        {"key": "Castorice", "role": "dps", "dps_output": 550.0},
+        {"key": "Cyrene", "role": "support", "dps_output": 160.0},
+        {"key": "Evernight", "role": "support", "dps_output": 110.0},
+    ]
+    plan = auto_team._format_challenge_team(mem_team, meta)
+    assert plan[0][0] == "Castorice" and plan[0][1] == -1
+    assert sum(abs(c) for _, c in plan) == 4
+    assert {k: c for k, c in plan} == {"Castorice": -1, "Hyacine": 1, "Cyrene": 1, "Evernight": 1}
+
+    # 2) 双领域冲突（昔涟 + 知更鸟·晴歌）：只保留优先级更高的昔涟领域，晴歌置 0 避免互相覆盖
+    dual_dim = [
+        {"key": "Castorice", "role": "dps", "dps_output": 550.0},
+        {"key": "Hyacine", "role": "sustain", "dps_output": 30.0},
+        {"key": "Cyrene", "role": "support", "dps_output": 160.0},
+        {"key": "RobinSummeretto", "role": "support", "dps_output": 80.0},
+    ]
+    dim_plan = dict(auto_team._format_challenge_team(dual_dim, meta))
+    assert dim_plan["Cyrene"] == 1
+    assert dim_plan["RobinSummeretto"] == 0
+
+    # 3) 大黑塔（状态秘技主 C 坐 1 号位吃露莎卡）+ 远坂凛（攻击开怪副 C 做 -1）：4 点秘技全满且不提前开怪
+    herta_team = [
+        {"key": "Huohuo", "role": "sustain", "dps_output": 8.0},
+        {"key": "TheHerta", "role": "dps", "dps_output": 300.0},
+        {"key": "Tribbie", "role": "support", "dps_output": 130.0},
+        {"key": "RinTohsaka", "role": "support", "dps_output": 150.0},
+    ]
+    herta_plan = auto_team._format_challenge_team(herta_team, meta)
+    assert herta_plan[0][0] == "TheHerta" and herta_plan[0][1] == 1
+    assert dict(herta_plan)["RinTohsaka"] == -1
+    assert sum(abs(c) for _, c in herta_plan) == 4
+
+    # 4) 纯攻击开怪双 C（银狼LV.999 + 星神★阿哈）：只允许唯一 -1 角色开怪，另一名攻击开怪位设 0 防止提前进战
+    dual_atk = [
+        {"key": "SilverWolfLV999", "role": "dps", "dps_output": 380.0},
+        {"key": "Pearl", "role": "sustain", "dps_output": 28.0},
+        {"key": "YaoGuang", "role": "support", "dps_output": 130.0},
+        {"key": "AeonAha", "role": "dps", "dps_output": 300.0},
+    ]
+    atk_plan = dict(auto_team._format_challenge_team(dual_atk, meta))
+    assert atk_plan["SilverWolfLV999"] == -1
+    assert atk_plan["AeonAha"] == 0
+    assert atk_plan["Pearl"] == 1 and atk_plan["YaoGuang"] == 1
+
+
+def test_requires_any_enabler_missing_does_not_activate_archetype():
+    meta = auto_team.load_challenge_meta()
+    name_map = auto_team.load_character_name_map()
+
+    def _mk(name, path, elem):
+        c = _char(name, path, elem)
+        k = auto_team.resolve_character_key(c, name_map, trailblazer_gender="stelle")
+        role = auto_team.classify_role(k, c, meta)
+        m = auto_team._compute_character_metrics(k, c, role, meta)
+        m.update({"key": k, "role": role, "path": path, "element": elem, "mode_mult": 1.0})
+        return m
+
+    # 缺少核心开启位爻光时，火花+绯英+真珠+缇宝不得激活「欢愉战舰」并白嫖双核与模式红利
+    no_yaoguang = [
+        _mk("火花", "欢愉", "火"),
+        _mk("绯英", "欢愉", "物理"),
+        _mk("真珠", "欢愉", "冰"),
+        _mk("缇宝", "同谐", "量子"),
+    ]
+    with_yaoguang = [
+        _mk("火花", "欢愉", "火"),
+        _mk("银狼LV.999", "欢愉", "虚数"),
+        _mk("真珠", "欢愉", "冰"),
+        _mk("爻光", "欢愉", "物理"),
+    ]
+    score_no, _ = auto_team.evaluate_team_composition(no_yaoguang, "memoryofchaos", meta=meta)
+    score_yes, arch_yes = auto_team.evaluate_team_composition(with_yaoguang, "memoryofchaos", meta=meta)
+    assert arch_yes == "欢愉战舰"
+    assert score_yes > score_no * 1.25
+
+
+def test_anti_oneshot_fuxuan_beats_slow_huohuo_while_castorice_keeps_true_healer():
+    meta = auto_team.load_challenge_meta()
+    name_map = auto_team.load_character_name_map()
+
+    def _mk(name, path, elem, *, eidolon=0, hp=3200, atk=2800, spd=135, cr=70, cd=140, ohb=0):
+        c = _char(name, path, elem, eidolon=eidolon)
+        c["stats"] = {
+            "base": {
+                "hp": {"total": hp, "base": 1200, "extra": hp - 1200},
+                "atk": {"total": atk, "base": 1200, "extra": atk - 1200},
+                "def": {"total": 1200, "base": 600, "extra": 600},
+                "spd": {"total": spd, "base": 100, "extra": spd - 100},
+            },
+            "advanced": {
+                "crit_rate": cr, "crit_dmg": cd, "break_effect": 0.0,
+                "outgoing_healing": ohb, "energy_regen": 119.4, "effect_hit_rate": 0.0,
+                "effect_res": 0.0, "elation": 0.0,
+            },
+            "damage": {},
+        }
+        k = auto_team.resolve_character_key(c, name_map, trailblazer_gender="stelle")
+        role = auto_team.classify_role(k, c, meta)
+        m = auto_team._compute_character_metrics(k, c, role, meta)
+        m.update({"key": k, "role": role, "path": path, "element": elem, "mode_mult": 1.0})
+        return m
+
+    herta = _mk("大黑塔", "智识", "冰", hp=3010, atk=3100, spd=144, cr=72, cd=120)
+    tribbie = _mk("缇宝", "同谐", "量子", hp=6000, spd=88, cr=70, cd=150)
+    rin = _mk("远坂凛", "智识", "量子", hp=3190, atk=2700, spd=140, cr=55, cd=170)
+    slow_huohuo = _mk("藿藿", "丰饶", "风", hp=8500, spd=105, ohb=34.5)
+    fuxuan_e2 = _mk("符玄", "存护", "量子", eidolon=2, hp=6600, spd=128)
+
+    s_fuxuan, _ = auto_team.evaluate_team_composition([herta, fuxuan_e2, tribbie, rin], "memoryofchaos", meta=meta)
+    s_huohuo, _ = auto_team.evaluate_team_composition([herta, slow_huohuo, tribbie, rin], "memoryofchaos", meta=meta)
+    assert s_fuxuan > s_huohuo
+
+    # 遐蝶等烧血充能主 C 必须搭配高频治疗位（风堇），符玄不可替代真奶
+    castorice = _mk("遐蝶", "记忆", "量子", hp=8100, spd=87, cr=72, cd=176)
+    cyrene = _mk("昔涟", "记忆", "冰", eidolon=2, hp=5500, spd=170, cr=45, cd=200)
+    evernight = _mk("长夜月", "记忆", "冰", hp=5100, spd=137, cr=58, cd=185)
+    hyacine = _mk("风堇", "记忆", "风", hp=4900, spd=175, ohb=34.5)
+    s_cas_hya, _ = auto_team.evaluate_team_composition([castorice, hyacine, cyrene, evernight], "memoryofchaos", meta=meta)
+    s_cas_fx, _ = auto_team.evaluate_team_composition([castorice, fuxuan_e2, cyrene, evernight], "memoryofchaos", meta=meta)
+    assert s_cas_hya > s_cas_fx * 1.4
+
+
+def test_trailblazer_free_e6_does_not_inflate_above_limited_five_star_harmony():
+    meta = auto_team.load_challenge_meta()
+    tb_e6 = _char("恒星", "欢愉", "雷", eidolon=6, is_trailblazer=True)
+    robin_e0 = _char("知更鸟", "同谐", "物理", eidolon=0)
+    m_tb = auto_team._compute_character_metrics("StelleElation", tb_e6, "support", meta)
+    m_robin = auto_team._compute_character_metrics("Robin", robin_e0, "support", meta)
+    assert m_robin["support_amp"] > m_tb["support_amp"]
+
+
+

@@ -1031,3 +1031,26 @@ def test_invalid_range_is_rejected_before_ui_actions(stellar, levels):
     with pytest.raises(ValueError, match='关卡范围'):
         stellar.runner.run_selected_levels()
     stellar.auto.click_element.assert_not_called()
+
+
+def test_wait_ready_confirms_team_change_reset_dialog_before_node_one(stellar):
+    state = {'confirmed': False}
+
+    def find_el(target, kind='text', *args, **kwargs):
+        if target == '重置对应关卡':
+            return None if state['confirmed'] else ((400, 400), (800, 500))
+        if isinstance(target, str) and target.endswith('/prepare_fight.png'):
+            return True if state['confirmed'] else None
+        return None
+
+    def click_el(target, kind='text', *args, **kwargs):
+        if target == '确认':
+            state['confirmed'] = True
+            return True
+        return False
+
+    stellar.auto.find_element.side_effect = find_el
+    stellar.auto.click_element.side_effect = click_el
+    stellar.runner._wait_ready(1)
+    assert state['confirmed'] is True
+    assert any(c.args and c.args[0] == '确认' for c in stellar.auto.click_element.call_args_list)

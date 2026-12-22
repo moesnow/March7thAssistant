@@ -1,7 +1,7 @@
 from module.logger import log
 from tasks.base.task_steps import FATAL_GAME_ERRORS
 from utils.game_options import game_option_enabled
-from .auto_team import resolve_teams_for_mode
+from .auto_team import load_exported_characters, needs_box_refresh, resolve_teams_for_mode
 from .memoryofchaos import MemoryOfChaos
 from .memoryone import MemoryOne
 from .purefiction import PureFiction
@@ -43,7 +43,13 @@ class ChallengeManager:
             game_mode.team2,
             game_mode.stellar.team3,
         )
+        if not cfg.get_value("challenge_auto_team_enable", False):
+            game_mode._auto_team_refresh_box = None
+            game_mode._auto_team_stage_resolver = None
+            return
+
         need_three_teams = bool(game_mode.stellar.enabled) and self._range_includes_highest(game_mode)
+        # 进本前仅读本地已有缓存做初始占位，避免已满星跳过时白白执行角色导出；真正进本前再由钩子自动刷新。
         team1, team2, team3 = resolve_teams_for_mode(
             mode,
             cfg,
@@ -51,10 +57,50 @@ class ChallengeManager:
             fallback_team2=fb2,
             fallback_team3=fb3,
             stellar_enable=need_three_teams,
+            allow_export=False,
         )
         game_mode.team1 = team1
         game_mode.team2 = team2
         game_mode.stellar.team3 = team3
+        game_mode._auto_team_box_refreshed = False
+
+        def _refresh_box() -> bool:
+            if not needs_box_refresh(cfg):
+                return False
+            load_exported_characters(cfg, allow_export=True)
+            t1, t2, t3 = resolve_teams_for_mode(
+                mode,
+                cfg,
+                fallback_team1=fb1,
+                fallback_team2=fb2,
+                fallback_team3=fb3,
+                stellar_enable=need_three_teams,
+                allow_export=False,
+            )
+            game_mode.team1 = t1
+            game_mode.team2 = t2
+            game_mode.stellar.team3 = t3
+            return True
+
+        def _resolve_for_stage(stage_context, team_count: int) -> None:
+            use_three = team_count == 3
+            t1, t2, t3 = resolve_teams_for_mode(
+                mode,
+                cfg,
+                fallback_team1=fb1,
+                fallback_team2=fb2,
+                fallback_team3=fb3,
+                stellar_enable=use_three,
+                stage_context=stage_context,
+                allow_export=False,
+            )
+            game_mode.team1 = t1
+            game_mode.team2 = t2
+            if use_three:
+                game_mode.stellar.team3 = t3
+
+        game_mode._auto_team_refresh_box = _refresh_box
+        game_mode._auto_team_stage_resolver = _resolve_for_stage
 
     @staticmethod
     def _recover_after_stellar_failure() -> bool:

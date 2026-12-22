@@ -51,6 +51,9 @@ class MemoryOfChaos(BaseChallenge):
             self.save_timestamp_into_config()
             return False
 
+        if self.ensure_auto_team_box_fresh():
+            return self.prepare()
+
         if not auto.click_element("传送", "text", max_retries=10, need_ocr=False):
             return False
 
@@ -173,6 +176,7 @@ class MemoryOfChaos(BaseChallenge):
         '''配置队伍'''
         if auto.find_element("./assets/images/forgottenhall/team1.png", "image", 0.8, max_retries=10, crop=(592.0 / 1920, 556.0 / 1080, 256.0 / 1920, 424.0 / 1080)):
             if status:
+                self.apply_stage_auto_teams(team_count=2)
                 auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8, max_retries=10, crop=(617.0 / 1920, 432.0 / 1080, 1294.0 / 1920, 510.0 / 1080))
                 time.sleep(0.5)
                 self.character_list.begin(self.team1, self.team2)
