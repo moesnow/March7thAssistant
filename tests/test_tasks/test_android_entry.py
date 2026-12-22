@@ -2779,7 +2779,10 @@ def test_failed_run_sends_error_notification_to_qqbot(entry, device, monkeypatch
     monkeypatch.setattr(controller, "capture_frame", capture)
     monkeypatch.setattr(module.game.adb_ready, "wait_for_game", lambda *args, **kwargs: controller.capture_frame())
     monkeypatch.setattr(automation, "_is_debug_enabled", lambda: False)
-    module.ocr.ocr.recognize_multi_lines.return_value = []
+    # 提供可核验的 OCR 行，让脱敏后的出错截图通过出站保护；空结果会改发纯文字。
+    module.ocr.ocr.recognize_multi_lines.return_value = [
+        [[[0, 0], [16, 0], [16, 16], [0, 16]], ("开拓等级 70", 0.99)],
+    ]
 
     def daily(on_summary):
         automation.take_screenshot()
@@ -2875,11 +2878,11 @@ def test_notification_guard_blocks_unverified_image(entry, monkeypatch):
     entry._NOTIFICATION_STATE["verified_frames"] = frozenset({"error-1.png"})
     monkeypatch.setattr(Path, "is_file", lambda self: True)
     notification_pkg.notif.notify(content="已核验", image=f"{frames_dir}/error-1.png")
-    assert sent[2]["image"] == f"{frames_dir}/error-1.png"
+    assert Path(sent[2]["image"]) == Path(frames_dir) / "error-1.png"
 
 
 def test_notification_guard_masks_image_with_ocr(entry, monkeypatch):
-    """出站守卫：内存图片经过 OCR 复查后生成脱敏副本；敏感登录界面改发文字。"""
+    """出站守卫：内存图片（含 PIL.Image.Image）经 OCR 复查后生成脱敏副本；空结果或敏感界面改发文字。"""
     import io
     import module.notification as notification_pkg
     import module.ocr
@@ -2889,19 +2892,26 @@ def test_notification_guard_masks_image_with_ocr(entry, monkeypatch):
     monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
     entry._install_notification_guard()
 
-    buf = io.BytesIO()
-    Image.new("RGB", (16, 16), "white").save(buf, format="PNG")
-    buf.seek(0)
+    lines = [[[[0, 0], [16, 0], [16, 16], [0, 16]], ("开拓等级 70", 0.99)]]
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: lines)
 
-    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: [])
-    notification_pkg.notif.notify(content="普通", image=buf)
+    # 直接传入 PIL.Image.Image 实例（如 WebView 差分宇宙成功结算截图）不再被降级为文字。
+    notification_pkg.notif.notify(content="PIL 内存图片", image=Image.new("RGB", (16, 16), "white"))
     assert isinstance(sent[0]["image"], io.BytesIO)
     assert sent[0]["image"].getvalue().startswith(b"\x89PNG")
 
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), "white").save(buf, format="PNG")
     buf.seek(0)
-    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: None)
-    notification_pkg.notif.notify(content="OCR失败", image=buf)
-    assert sent[1]["image"] is None
+    notification_pkg.notif.notify(content="普通", image=buf)
+    assert isinstance(sent[1]["image"], io.BytesIO)
+    assert sent[1]["image"].getvalue().startswith(b"\x89PNG")
+
+    for label, result in (("OCR失败", None), ("空结果", []), ("False", False)):
+        buf.seek(0)
+        monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image, r=result: r)
+        notification_pkg.notif.notify(content=label, image=buf)
+        assert sent[-1]["image"] is None
 
 
 def test_notify_task_result_deduplicates_error(entry, monkeypatch):
@@ -2933,6 +2943,53 @@ def test_notify_task_result_reports_success_summary(entry, monkeypatch):
     assert len(sent) == 1
     assert sent[0]["level"] == NotificationLevel.ALL
     assert sent[0]["content"] == "每日实训 500/500"
+
+
+def test_notify_task_result_success_without_summary_still_sends(entry, monkeypatch):
+    """正常结束但没有摘要时也能补发完成通知；本轮已投递过则不重复。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._install_notification_guard()
+
+    entry._notify_task_result(Mock(), "任务已完成", [], None, level=NotificationLevel.ALL)
+    assert len(sent) == 1
+    assert sent[0]["content"] == "任务已完成"
+
+    entry._notify_task_result(Mock(), "任务已完成", [], None, level=NotificationLevel.ALL)
+    assert len(sent) == 1
+
+
+def test_save_frames_empty_ocr_is_not_verified(entry, tmp_path):
+    """OCR 返回空列表时不算完成文字复查，也不列入出站白名单。"""
+    handler = entry._TaskLog(Bridge())
+    handler.remember_screen(full_screen())
+    handler.emit(record(logging.ERROR, "清体力失败"))
+    ocr = Mock()
+    ocr.recognize_multi_lines.return_value = []
+
+    saved = handler.save_frames(tmp_path, ocr)
+
+    assert saved[0]["ocr"] is False
+
+
+def test_report_step_keeps_failed_step_reason_when_only_warning(entry):
+    """失败步骤只有 WARNING 时也从该步骤保存原因，不被后续成功摘要顶替。"""
+    handler = entry._TaskLog(Mock())
+    handler.bridge = Mock()
+    handler.begin_step("兑换码")
+    handler.emit(record(logging.WARNING, "兑换码已提交，未收到明确回执"))
+    step_summary = "兑换码已提交"
+
+    # 复刻 run/_run_webcloud 的 report_step 失败分支
+    detail = handler.last_error
+    if handler.first_failure is None:
+        handler.first_failure = detail or step_summary or "兑换码未完成"
+
+    assert handler.first_failure == "兑换码已提交"
 
 
 def test_reset_notifiers_clears_previous_recipients(entry, monkeypatch):

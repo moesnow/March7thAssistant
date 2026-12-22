@@ -205,6 +205,21 @@ internal fun resolveFinalWebCloudResult(taskResult: String, forcedErrorCode: Str
         else -> taskResult
     }
 
+/** 绑定监听期间机器人凭证或目标字段是否变化，用于丢弃过期绑定结果。 */
+internal fun isQqbotBindStale(
+    result: QqbotResult,
+    latest: TaskConfig,
+    boundAppId: String,
+    boundSecret: String,
+    boundOpenId: String,
+    boundGroupOpenId: String,
+    targetKey: String,
+): Boolean = result.ok && (result.target != targetKey ||
+    latest.qqbotAppId != boundAppId ||
+    latest.qqbotAppSecret != boundSecret ||
+    latest.qqbotOpenId != boundOpenId ||
+    latest.qqbotGroupOpenId != boundGroupOpenId)
+
 /** 恢复检查完成时校验前台与锁屏态：任一条件不满足则返回应保持的暂停原因，否则返回 null 允许放行。 */
 internal fun pendingPauseReasonOnResume(
     appVisible: Boolean,
@@ -657,28 +672,29 @@ class TaskController private constructor(private val context: Context) {
                 } finally {
                     pythonLock.unlock()
                 }
-                // 机器人凭证或目标字段已变化，说明这是一份过期绑定结果，不覆盖用户的新输入。
-                val latest = state.value.config
-                val stale = result.target != targetKey ||
-                    latest.qqbotAppId != boundAppId ||
-                    latest.qqbotAppSecret != boundSecret ||
-                    latest.qqbotOpenId != boundOpenId ||
-                    latest.qqbotGroupOpenId != boundGroupOpenId
-                val saved = if (!stale && result.ok && !result.value.isNullOrBlank()) {
-                    val updated = when (result.target) {
-                        QqbotBindMode.USER.target -> latest.copy(qqbotOpenId = result.value)
-                        QqbotBindMode.GROUP.target -> latest.copy(qqbotGroupOpenId = result.value)
-                        else -> null
+                // 比较、合并与写入都在主线程完成，与 UI 编辑串行，避免两步之间被新输入覆盖。
+                // 失败结果先按真实原因返回；只有成功且可写回的结果才校验是否为过期绑定。
+                main.post {
+                    val latest = state.value.config
+                    val stale = isQqbotBindStale(
+                        result, latest, boundAppId, boundSecret, boundOpenId, boundGroupOpenId, targetKey,
+                    )
+                    val saved = if (!stale && result.ok && !result.value.isNullOrBlank()) {
+                        val updated = when (result.target) {
+                            QqbotBindMode.USER.target -> latest.copy(qqbotOpenId = result.value)
+                            QqbotBindMode.GROUP.target -> latest.copy(qqbotGroupOpenId = result.value)
+                            else -> null
+                        }
+                        updated != null && updateConfig(updated)
+                    } else false
+                    val finalResult = when {
+                        !result.ok -> result
+                        stale -> QqbotResult(false, "stale")
+                        !saved -> QqbotResult(false, "failed")
+                        else -> result
                     }
-                    updated != null && updateConfig(updated)
-                } else false
-                val finalResult = when {
-                    stale -> QqbotResult(false, "stale")
-                    !result.ok -> result
-                    !saved -> QqbotResult(false, "failed")
-                    else -> result
+                    onResult(finalResult)
                 }
-                main.post { onResult(finalResult) }
             } finally {
                 qqbotBusy.set(false)
             }

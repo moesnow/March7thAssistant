@@ -732,4 +732,52 @@ class TaskModelTest {
         )
     }
 
+    @Test
+    fun qqbotBindFailureIsNeverTreatedAsStale() {
+        val config = TaskConfig(
+            qqbotAppId = "102000001",
+            qqbotAppSecret = "secret-value",
+            qqbotOpenId = "user-openid",
+            qqbotGroupOpenId = "group-openid",
+        )
+        val failures = listOf(
+            QqbotResult(false, "timeout", "监听超时"),
+            QqbotResult(false, "failed", "鉴权失败"),
+            QqbotResult(false, "busy"),
+        )
+        for (result in failures) {
+            assertFalse(isQqbotBindStale(
+                result, config, "102000001", "secret-value", "user-openid", "group-openid",
+                QqbotBindMode.USER.target,
+            ))
+        }
+    }
+
+    @Test
+    fun qqbotBindSuccessDetectsChangedCredentialsOrTarget() {
+        val bound = TaskConfig(
+            qqbotAppId = "102000001",
+            qqbotAppSecret = "secret-value",
+            qqbotOpenId = "user-openid",
+            qqbotGroupOpenId = "group-openid",
+        )
+        val success = QqbotResult(true, "", "", QqbotBindMode.USER.target, "new-openid")
+        assertFalse(isQqbotBindStale(
+            success, bound, "102000001", "secret-value", "user-openid", "group-openid",
+            QqbotBindMode.USER.target,
+        ))
+        assertTrue(isQqbotBindStale(
+            success, bound, "999999999", "secret-value", "user-openid", "group-openid",
+            QqbotBindMode.USER.target,
+        ))
+        assertTrue(isQqbotBindStale(
+            success, bound.copy(qqbotOpenId = "edited"), "102000001", "secret-value",
+            "user-openid", "group-openid", QqbotBindMode.USER.target,
+        ))
+        assertTrue(isQqbotBindStale(
+            success, bound, "102000001", "secret-value", "user-openid", "group-openid",
+            QqbotBindMode.GROUP.target,
+        ))
+    }
+
 }

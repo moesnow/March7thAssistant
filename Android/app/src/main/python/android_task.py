@@ -556,8 +556,9 @@ class _TaskLog(logging.Handler):
             partial = folder / f"{name}.part"
             image.save(partial, "PNG")
             os.replace(partial, folder / name)
+            # 只有 OCR 确实识别出内容才算完成文字复查；空结果不能作为出站核验依据。
             index.append({"file": name, "error_time": error_time, "frame_time": screen_time,
-                          "message": caption, "ocr": lines is not None, "cached": cached})
+                          "message": caption, "ocr": bool(lines), "cached": cached})
             if frame_seq is not None:
                 index[-1]["frame_seq"] = frame_seq
         if index:
@@ -673,6 +674,7 @@ _NOTIFICATION_STATE = {
     "frames_dir": None,
     "verified_frames": frozenset(),
     "delivered": [],
+    "host_failures": set(),
     "pc": False,
     "cloud": True,
     "passport_rect": None,
@@ -702,9 +704,13 @@ def _sanitize_notification_image(image):
     try:
         from PIL import Image as PILImage
 
-        if isinstance(image, io.BytesIO):
-            image.seek(0)
-        frame = PILImage.open(image).convert("RGB")
+        # 通知接口同时支持 PIL.Image.Image 实例、路径与文件流，逐类取 RGB 副本。
+        if isinstance(image, PILImage.Image):
+            frame = image.convert("RGB")
+        else:
+            if isinstance(image, io.BytesIO):
+                image.seek(0)
+            frame = PILImage.open(image).convert("RGB")
     except Exception:
         return None
     try:
@@ -712,8 +718,8 @@ def _sanitize_notification_image(image):
         lines = ocr_engine.recognize_multi_lines(frame)
     except Exception:
         lines = None
-    # OCR 不可用或超时说明无法核验截图内容，改发纯文字。
-    if lines is None:
+    # OCR 不可用、超时或没有识别到任何文字，都无法确认画面已脱敏，改发纯文字。
+    if not lines:
         return None
     try:
         from utils.privacy import is_sensitive_login_screen, mask_pc_frame, mask_touch_frame
@@ -768,6 +774,7 @@ def _begin_notification_round(frames_dir=None, *, pc=False, cloud=True, passport
         "frames_dir": str(frames_dir) if frames_dir else None,
         "verified_frames": frozenset(),
         "delivered": [],
+        "host_failures": set(),
         "pc": pc,
         "cloud": cloud,
         "passport_rect": passport_rect,
@@ -821,13 +828,16 @@ def _is_user_stopped(bridge):
     return bool(bridge.isCancelled())
 
 
-def _notify_task_result(log, message, saved_frames, frames_dir, level=None):
+def _notify_task_result(log, message, saved_frames, frames_dir, level=None, host_code=None):
     """把本轮结果补发到消息推送渠道。
 
     桌面端由 main.py 在任务收尾时调用 notif.flush_batch() / notif.notify()；
     安卓端重写了任务调度，必须在这里显式补上。先冲刷任务过程中合并收集的通知，
     只有本轮尚未投递过对应结果时才补发一条，避免同一轮失败重复推送；
     继续遵守 notif 内部的通知级别过滤。发送失败只记警告，不影响任务结果。
+
+    host_code 非空时按宿主故障码独立去重：宿主故障是任务内错误之外的最终结果，
+    即使本轮已发过任务 ERROR（如差分失败），仍应补发一次该故障通知。
     """
     from module.notification import notif
     from module.notification.notification import NotificationLevel
@@ -838,13 +848,18 @@ def _notify_task_result(log, message, saved_frames, frames_dir, level=None):
         notif.flush_batch()
         if not message:
             return
-        delivered = _NOTIFICATION_STATE.get("delivered", [])
-        # 失败通知只要本轮已发过 ERROR 就不再补发；成功摘要在本轮尚无任何投递时才补发。
-        if level == NotificationLevel.ERROR:
-            if any(sent_level == NotificationLevel.ERROR for sent_level, _ in delivered):
+        if host_code is not None:
+            host_failures = _NOTIFICATION_STATE.setdefault("host_failures", set())
+            if host_code in host_failures:
                 return
-        elif delivered:
-            return
+        else:
+            delivered = _NOTIFICATION_STATE.get("delivered", [])
+            # 失败通知只要本轮已发过 ERROR 就不再补发；成功摘要在本轮尚无任何投递时才补发。
+            if level == NotificationLevel.ERROR:
+                if any(sent_level == NotificationLevel.ERROR for sent_level, _ in delivered):
+                    return
+            elif delivered:
+                return
         image = None
         if frames_dir:
             for frame in saved_frames or ():
@@ -853,6 +868,8 @@ def _notify_task_result(log, message, saved_frames, frames_dir, level=None):
                     image = str(candidate)
                     break
         notif.notify(content=message, image=image, level=level)
+        if host_code is not None:
+            _NOTIFICATION_STATE.setdefault("host_failures", set()).add(host_code)
     except Exception as error:
         log.warning(f"任务结果通知发送失败：{type(error).__name__}: {error}")
 
@@ -1543,6 +1560,10 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                 detail = step_summary
             else:
                 detail = handler.last_error
+                # 失败步骤只记 WARNING 时 last_error 为空，仍从该步骤保存原因，
+                # 避免收尾把后续成功步骤的摘要当成失败原因。
+                if handler.first_failure is None:
+                    handler.first_failure = detail or step_summary or f"{name}未完成"
             bridge.reportStep(name, state, detail)
 
         def run_single_step(step_name, action):
@@ -1642,11 +1663,13 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                        or summary or "任务未完成")
             result_message = _error_notification_message(failure)
             return "task_failed"
+        from module.notification.notification import NotificationLevel
         if summary:
             bridge.reportSummary(summary)
-            from module.notification.notification import NotificationLevel
-            result_message = summary
-            result_level = NotificationLevel.ALL
+        # 成功但任务没有提供摘要时（如单跑不可知域分形档案），仍补发一条完成通知；
+        # ALL 级别在「仅推送错误」模式下由 notif 过滤，本轮已投递过则会去重。
+        result_message = summary or "任务已完成"
+        result_level = NotificationLevel.ALL
         return "success"
     except RunStopRequested:
         log.info("任务已停止")
@@ -1925,6 +1948,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 detail = step_summary
             else:
                 detail = handler.last_error
+                # 失败步骤只记 WARNING 时 last_error 为空，仍从该步骤保存原因，
+                # 避免收尾把后续成功步骤的摘要当成失败原因。
+                if handler.first_failure is None:
+                    handler.first_failure = detail or step_summary or f"{name}未完成"
             bridge.reportStep(name, state, detail)
 
         # 与 Windows 的触屏入口相同：返回值不是 False 就算成功。
@@ -1949,11 +1976,13 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                        or summary or "任务未完成")
             result_message = _error_notification_message(failure)
             return "task_failed"
+        from module.notification.notification import NotificationLevel
         if summary:
             bridge.reportSummary(summary)
-            from module.notification.notification import NotificationLevel
-            result_message = summary
-            result_level = NotificationLevel.ALL
+        # 成功但任务没有提供摘要时（如单跑不可知域分形档案），仍补发一条完成通知；
+        # ALL 级别在「仅推送错误」模式下由 notif 过滤，本轮已投递过则会去重。
+        result_message = summary or "任务已完成"
+        result_level = NotificationLevel.ALL
         return "success"
     except RunStopRequested:
         log.info("任务已停止")
@@ -2072,13 +2101,14 @@ def notify_host_failure(workdir, code):
     """宿主按最终状态判定的真实故障（如 WebView 渲染进程退出、暂停超时、清理未完成）。
 
     Python 侧此时可能因为收到停止信号而静默，这里由宿主补发一次 ERROR 通知；
-    本轮已发过 ERROR 或渠道未启用时由 _notify_task_result 去重/过滤。
+    按故障码独立去重，不被任务内已发的 ERROR 抑制，渠道未启用时由 notif 过滤。
     """
     _prepare_workspace(workdir)
     from module.logger import log
 
-    message = _error_notification_message(str(code or "任务未完成"))
-    _notify_task_result(log, message, [], None)
+    host_code = str(code or "任务未完成")
+    message = _error_notification_message(host_code)
+    _notify_task_result(log, message, [], None, host_code=host_code)
 
 
 def cfg_get(key, default=None):
