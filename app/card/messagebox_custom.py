@@ -3,15 +3,16 @@ from PySide6.QtWidgets import QLabel, QHBoxLayout, QVBoxLayout, QToolButton, QCo
 from PySide6.QtGui import QPainter, QPen, QPixmap, QDesktopServices, QFont
 from qfluentwidgets import (MessageBox, LineEdit, ComboBox, EditableComboBox, DateTimeEdit,
                             BodyLabel, FluentStyleSheet, TextEdit, Slider, FluentIcon, qconfig, StrongBodyLabel,
-                            isDarkTheme, PrimaryPushSettingCard, InfoBar, InfoBarIcon, InfoBarPosition, PushButton,
+                            isDarkTheme, PrimaryPushSettingCard, InfoBarIcon, InfoBarPosition, PushButton,
                             CheckBox, SimpleCardWidget, TextBrowser, TextWrap, setCustomStyleSheet)
 from app.components.ascii_spin_box import AsciiSpinBox
 from app.common.accent import accent_html
 from app.common.design_tokens import DARK, LIGHT
 from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot
-from app.common.notice import NoticeEvent
+from app.common.notice import NoticeEvent, NoticeLevel
 from app.components.mascot_dialog import add_mascot
+from app.components.notice_bar import FluentInfoBar, show_notice
 from app.components.update_banner import UpdateBanner
 from app.components.update_notice import UpdateNoticeStrip
 from app.overview.style import notice_colors, primary_button_qss, with_alpha
@@ -45,7 +46,7 @@ def _cleanup_infobars(widget):
     while an InfoBar is still animating/painting.
     """
     try:
-        for bar in widget.findChildren(InfoBar):
+        for bar in widget.findChildren(FluentInfoBar):
             try:
                 bar.hide()
             except Exception:
@@ -60,6 +61,12 @@ def _cleanup_infobars(widget):
                 pass
     except Exception:
         pass
+
+
+def show_input_warning(dialog: MessageBox, text: str, *, title: str | None = None):
+    """用户可以留在当前对话框修正输入。"""
+    show_notice(NoticeLevel.WARNING, text, title=title or dialog.titleLabel.text(),
+                parent=dialog, position=InfoBarPosition.TOP, duration=3000)
 
 
 def setup_completer(combo_box, items):
@@ -1020,14 +1027,12 @@ class MessageBoxDisclaimer(MessageBoxHtml):
         return self._opened_at is not None and (time.monotonic() - self._opened_at) >= self._min_confirm_seconds
 
     def _show_fast_warning(self):
-        InfoBar.error(
+        show_notice(
+            NoticeLevel.WARNING, "",
             title=base64.b64decode("6ZiF6K+75pe26Ze05aSq55+t5LqG77yM5aSa5YGc55WZ5LiA5Lya5ZCnKO+8vuKIgO+8vuKXjyk=").decode("utf-8"),
-            content="",
-            orient=Qt.Horizontal,
-            isClosable=True,
             position=InfoBarPosition.TOP,
             duration=5000,
-            parent=self
+            parent=self,
         )
 
     def accept(self):
@@ -1220,14 +1225,8 @@ class MessageBoxInstance(MessageBox):
 
             # 检查输入是否匹配任一有效选项
             if input_text not in valid_options:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('"{type}"的输入"{input_text}"不在可选项中，请重新选择').format(type=type, input_text=input_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('"{type}"的输入"{input_text}"不在可选项中，请重新选择').format(type=type, input_text=input_text),
                 )
                 return False
 
@@ -1388,26 +1387,14 @@ class MessageBoxTeam(MessageBox):
             tech_text = techComboBox.currentText()
 
             if char_text not in valid_chars:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}号位角色"{char_text}"不在可选项中，请重新选择').format(i=i, char_text=char_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('第{i}号位角色"{char_text}"不在可选项中，请重新选择').format(i=i, char_text=char_text),
                 )
                 return False
 
             if tech_text not in valid_techs:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}号位秘技"{tech_text}"不在可选项中，请重新选择').format(i=i, tech_text=tech_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('第{i}号位秘技"{tech_text}"不在可选项中，请重新选择').format(i=i, tech_text=tech_text),
                 )
                 return False
 
@@ -1478,14 +1465,8 @@ class MessageBoxFriends(MessageBox):
             char_text = charComboBox.text()
 
             if char_text not in valid_chars:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}个好友角色"{char_text}"不在可选项中，请重新选择').format(i=i, char_text=char_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('第{i}个好友角色"{char_text}"不在可选项中，请重新选择').format(i=i, char_text=char_text),
                 )
                 return False
 
@@ -1610,15 +1591,7 @@ class MessageBoxPowerPlan(MessageBox):
         """添加一行体力计划配置"""
         # 检查是否已达到最大数量限制
         if not loading and len(self.plan_rows) >= 8:
-            InfoBar.warning(
-                title=tr('无法添加'),
-                content=tr('已达到最大计划数量'),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self
-            )
+            show_input_warning(self, tr('已达到最大计划数量'), title=tr('无法添加'))
             return
 
         horizontalLayout = QHBoxLayout()
@@ -1756,27 +1729,13 @@ class MessageBoxPowerPlan(MessageBox):
             input_text = nameCombo.text()
 
             if not instance_type or instance_type not in self.template:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}个计划的副本类型无效').format(i=i),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
-                )
+                show_input_warning(self, tr('第{i}个计划的副本类型无效').format(i=i))
                 return False
 
             # 检查输入是否匹配任一有效选项
             if input_text not in self._valid_instance_names(instance_type):
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}个计划的副本名称"{input_text}"不在可选项中，请重新选择').format(i=i, input_text=input_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('第{i}个计划的副本名称"{input_text}"不在可选项中，请重新选择').format(i=i, input_text=input_text),
                 )
                 return False
 

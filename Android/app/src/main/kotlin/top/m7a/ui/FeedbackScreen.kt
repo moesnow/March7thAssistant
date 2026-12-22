@@ -193,7 +193,7 @@ internal fun FeedbackScreen(
             BodyText(tr(R.string.feedback_intro), Modifier.padding(horizontal = 4.dp))
             when {
                 state.runActive -> Notice(tr(R.string.feedback_busy), tone = NoticeEvent.IN_PROGRESS.level.tone, icon = M7Icons.Hourglass)
-                state.busy -> Notice(tr(R.string.service_recovering_detail))
+                state.busy -> Notice(state.service.noticeLevel, tr(R.string.service_recovering_detail))
                 files == FeedbackFiles.PREPARING -> Notice(tr(R.string.feedback_preparing))
                 files == FeedbackFiles.UNAVAILABLE -> Notice(NoticeEvent.FAILED.level, tr(R.string.feedback_unavailable))
                 !ready -> Notice(tr(R.string.feedback_empty))

@@ -52,6 +52,7 @@ STARTUP_NOTIFICATION_CHANNEL_CODES = (
     "matrix",
     "serverchanturbo",
     "serverchan3",
+    "serverchanmax",
     "bark",
     "smtp",
     "onebot",

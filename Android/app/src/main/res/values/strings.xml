@@ -36,6 +36,7 @@
     <string name="go_authorize">去完成授权</string>
     <string name="open_guide">查看权限引导</string>
     <string name="open_app_settings">打开应用系统设置</string>
+    <string name="open_official_download">前往官方发布页</string>
     <string name="open_game_settings">去设置</string>
     <string name="switch_client_start">改用%1$s并开始</string>
     <string name="switch_client_tasks">改用%1$s并前往任务页</string>
@@ -1001,6 +1002,11 @@
     <string name="error_shizuku_android17_stopped_advice">任务运行中 Shizuku 服务停止了，小助手跟着断开。这台手机是 Android 17，装的 Shizuku 版本太旧，打开游戏后不久就会这样停止，重试也一样。\n请换成小助手内置的兼容版：\n1. 点「查看权限引导」，按提示先卸载原版 Shizuku。\n2. 回到「权限引导」点「离线安装」，装好后重新配对、启动并授权。</string>
     <string name="error_foreground_title">系统没有允许启动后台任务</string>
     <string name="error_foreground_advice">1. 让小助手停留在前台，再点一次开始。\n2. 仍然不行，在应用系统设置里允许通知，并把省电策略设为「无限制」。</string>
+    <string name="error_apk_corrupted_title">安装包文件已损坏</string>
+    <string name="error_apk_corrupted_advice">读取内置运行库时校验失败，当前安装包可能存在缺损（常见于下载中断损坏后手动重新签名，或安装了第三方二次打包版本）。\n请卸载当前版本，直接从官方发布渠道重新下载完整安装包；如果安装时提示「未签名」或「签名无效」，说明下载的文件已损坏，请重新下载，不要手动重新签名。</string>
+    <string name="unofficial_signature_dialog_title">检测到非官方签名安装包</string>
+    <string name="unofficial_signature_dialog_body">当前安装的「三月七小助手」签名与官方正式版不一致。\n\n常见原因是安装包下载过程中损坏导致系统提示「未签名」后手动重新签名，或安装了第三方二次打包的版本。这可能导致文字识别初始化失败、运行异常或安全风险。\n\n请先卸载当前版本，再直接从官方渠道重新下载安装，不要对提示「未签名」的安装包手动重新签名。</string>
+    <string name="unofficial_signature_dialog_continue">我知道了，继续使用</string>
     <string name="error_task_title">任务没有做完</string>
     <string name="error_task_advice">请在「日志」页查看失败步骤的错误记录。需要反馈时，请先点「上报问题」，把这一轮的记录发给我们，再重试。</string>
     <string name="error_runtime_title">运行时出错</string>
@@ -1250,7 +1256,7 @@
     <string name="web_paused_background">刚才切到了别的应用，任务已暂停，按住的按键都已松开。</string>
     <string name="web_paused_locked">刚才锁屏了，任务已暂停，按住的按键都已松开。</string>
     <string name="web_paused_user">任务已暂停。</string>
-    <string name="web_paused_hint">看看画面是否正常，再点「继续任务」。</string>
+    <string name="web_paused_hint">看看画面是否正常，再点「继续任务」。暂停超过 %1$d 分钟会自动停止本轮。</string>
     <string name="web_resume">继续任务</string>
     <string name="web_resuming">正在检查连接</string>
     <string name="web_stop_task">停止任务</string>

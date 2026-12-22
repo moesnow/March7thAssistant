@@ -62,6 +62,70 @@ def test_instance_dialog_leaves_echo_of_war_to_its_task_page(qtbot, monkeypatch)
     save.assert_called_once_with("instance_names", names)
 
 
+def test_power_plan_limit_uses_project_warning_icon(qtbot):
+    from PySide6.QtWidgets import QWidget
+    from qfluentwidgets import InfoBar, InfoBarIcon, InfoBarPosition
+    from app.common.icon import NoticeIcon
+    from module.localization import tr
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    parent.resize(1180, 820)
+    parent.show()
+    plans = [["拟造花萼（金）", "回忆之蕾", i] for i in range(1, 9)]
+    dialog = cards.MessageBoxPowerPlan("体力计划", plans, parent)
+    dialog.show()
+    dialog.addButton.click()
+
+    assert dialog.get_plans() == plans
+    bar, = dialog.findChildren(InfoBar)
+    assert bar.isVisible() and bar.position == InfoBarPosition.TOP
+    assert bar.title == tr("无法添加") and bar.content == tr("已达到最大计划数量")
+    # 第三方浮条也返回 WARNING，只有项目控件会绘制三角图标。
+    assert bar.icon == InfoBarIcon.WARNING and isinstance(bar.iconWidget, NoticeIcon)
+    dialog.reject()
+    assert bar.isHidden()
+
+
+@pytest.mark.parametrize("field", ["instance", "character", "technique", "friend", "plan_type", "plan_name"])
+def test_invalid_choice_warns_before_confirming(qtbot, page_config, field):
+    from PySide6.QtWidgets import QWidget
+    from qfluentwidgets import InfoBar, InfoBarIcon
+    from app.common.icon import NoticeIcon
+
+    config = page_config()
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    parent.resize(1180, 820)
+    parent.show()
+    if field == "instance":
+        dialog = cards.MessageBoxInstance("副本名称", config.get_value("instance_names"), parent)
+        control = next(iter(dialog.comboBox_dict.values()))
+    elif field in ("character", "technique"):
+        dialog = cards.MessageBoxTeam("队伍", [["a", 0]] * 4, {"a": "角色"}, parent)
+        character, technique = dialog.comboBox_list[0]
+        control = technique if field == "technique" else character
+    elif field == "friend":
+        dialog = cards.MessageBoxFriends("好友", [["a", ""]] * 6, {"a": "角色"}, parent)
+        control = dialog.comboBox_list[0][0]
+    else:
+        dialog = cards.MessageBoxPowerPlan("体力计划", [["拟造花萼（金）", "回忆之蕾", 1]], parent)
+        control = dialog.plan_rows[0]["type_combo" if field == "plan_type" else "name_combo"]
+    dialog.show()
+    assert dialog.validate_inputs()
+    if field in ("technique", "plan_type"):
+        control.setCurrentIndex(-1)
+    else:
+        control.setText("")
+    dialog.accept()
+    bar, = dialog.findChildren(InfoBar)
+    assert dialog.isVisible() and not dialog.result()
+    assert bar.icon == InfoBarIcon.WARNING and isinstance(bar.iconWidget, NoticeIcon)
+    assert bar.title == dialog.titleLabel.text() and bar.content
+    dialog.reject()
+    assert bar.isHidden()
+
+
 def test_power_plan_preserves_yaml_integer_counts_and_uneditable_rows(qtbot):
     from PySide6.QtWidgets import QWidget
     from ruamel.yaml import YAML

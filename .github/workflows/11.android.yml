@@ -106,12 +106,14 @@ jobs:
         working-directory: Android
         env:
           APK_VERSION_CODE: ${{ inputs.version-code || 0 }}
+          ANDROID_RELEASE_CERT_SHA256: ${{ inputs.version-code && vars.ANDROID_RELEASE_CERT_SHA256 || '' }}
         run: |
           cc -Wall -Wextra -Werror -pthread app/src/test/native/launcher_contract.c -o "$RUNNER_TEMP/m7a-launcher-test"
           "$RUNNER_TEMP/m7a-launcher-test"
           cc -Wall -Wextra -Werror -pthread app/src/test/native/service_files_test.c -o "$RUNNER_TEMP/m7a-service-files-test"
           sudo "$RUNNER_TEMP/m7a-service-files-test"
           tasks=(:device-service:test :device-service:dexJar :app:testDebugUnitTest :app:assembleRelease)
+          release_args=()
           if [[ "$APK_VERSION_CODE" == '0' ]]; then
             APK_VERSION_CODE=1
             tasks+=(:app:assembleDebug)
@@ -119,6 +121,9 @@ jobs:
                   ! "$GITHUB_REF_NAME" =~ ^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(-[a-z0-9]+([.-][a-z0-9]+)*)?$ ]]; then
             echo '::error::Android 发版需使用与 assets/config/version.txt 一致的标签。'
             exit 1
+          else
+            : "${ANDROID_RELEASE_CERT_SHA256:?缺少 Android 签名证书 SHA-256}"
+            release_args+=("-Pm7a.releaseCertSha256=$ANDROID_RELEASE_CERT_SHA256")
           fi
           uv python install 3.14.8
           python=$(uv python find --no-project 3.14.8)
@@ -132,7 +137,7 @@ jobs:
                 --init-script ../.github/scripts/gradle-ci-repos.init.gradle \
                 '-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true' \
                 "${refresh[@]}" "${tasks[@]}" \
-                "-Pm7a.hostPython=$python" "-Pm7a.versionCode=$APK_VERSION_CODE" 2>&1 | tee "$gradle_log"; then
+                "-Pm7a.hostPython=$python" "-Pm7a.versionCode=$APK_VERSION_CODE" "${release_args[@]}" 2>&1 | tee "$gradle_log"; then
               break
             else
               status=$?
