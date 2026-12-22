@@ -150,28 +150,27 @@ class BaseChallenge(ABC):
                     break
                 time.sleep(0.5)
 
-        # 靠近怪物
-        auto.press_key("w", 4)
-
-        # 使用秘技
+        # 先在安全距离施放所有增益/状态类秘技（count > 0），避免先贴脸被怪偷袭或触发提前进战而跳过后排秘技
         last_index = None
         for index, (_, count) in enumerate(team, 1):
             if count > 0:
                 auto.press_key(str(index))
-                time.sleep(1)
+                time.sleep(0.8)
                 for _ in range(count):
                     auto.press_key(self.hotkey_technique)
-                    time.sleep(1)
+                    time.sleep(1.5)
             elif count == -1:
                 last_index = index
 
-        # 切换到开怪角色
+        # 切换到开怪角色后再靠近怪物并开怪
         if last_index is not None:
             auto.press_key(str(last_index))
-            time.sleep(1)
+            time.sleep(0.8)
 
-        # 开怪
+        # 靠近怪物并施放开怪秘技与普攻
+        auto.press_key("w", 4)
         auto.press_key(self.hotkey_technique)
+        time.sleep(1.2)
         for _ in range(3):
             auto.press_mouse()
             time.sleep(1)

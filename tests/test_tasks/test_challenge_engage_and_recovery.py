@@ -97,6 +97,9 @@ def test_engage_dismisses_popup_and_follows_up_without_stealing_background_focus
     assert popup_clicks["n"] == 1
     assert hud_checks["n"] == 2
     assert any(call.args == ("w", 2.8) for call in auto.press_key.call_args_list)
+    # 增益秘技（1 号位）必须先于跑近怪物（w, 4）施放，避免先贴脸导致后排秘技被打断或跳过
+    key_calls = [call.args for call in auto.press_key.call_args_list]
+    assert key_calls.index(("1",)) < key_calls.index(("e",)) < key_calls.index(("2",)) < key_calls.index(("w", 4))
 
 
 def test_moc_check_fight_nudges_stalled_second_room_then_finishes(monkeypatch):
