@@ -166,14 +166,16 @@ def test_changed_screen_skips_card_and_confirm(game, monkeypatch):
     auto.click_element.assert_not_called()
 
 
-def test_ocr_failure_skips_unknown_title_and_recovers_next_frame(game, monkeypatch):
+@pytest.mark.parametrize("failure", ["{}", RuntimeError("[ONNXRuntimeError] inference failed")],
+                         ids=["invalid-result", "inference-error"])
+def test_ocr_failure_skips_unknown_title_and_recovers_next_frame(game, monkeypatch, failure):
     from module.ocr import ocr
 
     obj, auto = game
     auto.screenshot = _selection_frame(470, [])
-    # OCR.run 推理失败时返回字符串，走真实的 convert_format 解析路径。
+    # 兼容旧版返回异常格式和新版直接抛出推理异常两种情况。
     title = [{"box": [], "txt": "选择方程", "score": 1.0}]
-    monkeypatch.setattr(ocr, "run", Mock(side_effect=["{}", title, "{}", [], []]))
+    monkeypatch.setattr(ocr, "run", Mock(side_effect=[failure, title, failure, [], []]))
     obj.process_equation()
     auto.click_element.assert_not_called()
     obj.process_equation()
@@ -186,8 +188,8 @@ def test_favorite_ocr_failure_retries_whole_frame(game, monkeypatch):
     _, auto = game
     auto.screenshot = np.zeros((1080, 1920, 3), np.uint8)
     auto.find_element.return_value = True
-    results = ["{}", "900", "1", "2", "3", "4", "50", "6"]
-    rows = ["{}" if n == "{}" else [{"box": [], "txt": n, "score": 1.0}] for n in results]
+    rows = [RuntimeError("OCR inference failed")]
+    rows.extend([{"box": [], "txt": n, "score": 1.0}] for n in ("900", "1", "2", "3", "4", "50", "6"))
     monkeypatch.setattr(ocr, "run", Mock(side_effect=rows))
     guide.apply_guide(auto, use_team=False)
     assert auto.take_screenshot.call_count == 2
@@ -196,11 +198,12 @@ def test_favorite_ocr_failure_retries_whole_frame(game, monkeypatch):
 
 
 def test_ocr_does_not_swallow_stop_or_connection_errors(monkeypatch):
+    from module.config.platform import InvalidGameConnection
     from module.game.adb_transport import AdbError
     from module.ocr import ocr
     from utils.pause import RunStopRequested
 
-    for error in (RunStopRequested(), AdbError("offline", "设备离线"), ConnectionError()):
+    for error in (RunStopRequested(), InvalidGameConnection(), AdbError("offline", "设备离线"), ConnectionError()):
         monkeypatch.setattr(ocr, "recognize_multi_lines", Mock(side_effect=error))
         with pytest.raises(type(error)):
             cards.read_line(np.zeros((32, 96, 3), np.uint8))
