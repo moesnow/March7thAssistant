@@ -342,14 +342,14 @@ def test_quick_select_zero_count_skips_five_star_material_selection():
     module.cfg.get_value.side_effect = (
         lambda key, default=None: "exp" if key == "relic_salvage_five_star_material" else default
     )
-    # 已弃置为 0 时自动回退到纯「4星及以下」，两者均为 0 时返回 0 且不点击五星产物
+    # 经验产物模式下「全选已弃置」为 0 时直接返回 0 且不点击五星产物
     with patch.object(cleanup, "_click") as click, patch.object(
         cleanup, "_visible", return_value=True
-    ), patch.object(cleanup, "_count", side_effect=[0, 0]):
+    ), patch.object(cleanup, "_count", return_value=0):
         assert cleanup._select_for_salvage(True) == 0
 
     assert [call.args[0] for call in click.call_args_list] == [
-        "快速选择", "全选已弃置", "确认", "快速选择", "4星及以下", "确认"
+        "快速选择", "全选已弃置", "确认"
     ]
 
 
@@ -363,36 +363,47 @@ def test_exp_mode_splits_historical_discarded_five_star_and_low_star_batches():
     module.cfg.get_value.side_effect = lambda key, default=None: values.get(key, default)
     relicset.start_break_down_relicset.return_value = True
 
-    # 1) 存在历史已弃置五星（marked_count=0，但全选已弃置选中 3 件）且同时有低星（12 件）：
-    #    第一批单选已弃置并强制切换「遗失晶块」，第二批单选「4星及以下」，绝不混批误跳过
+    # 1) 同时存在低星（12 件）与历史已弃置五星（marked_count=0，剩余已弃置 3 件）：
+    #    阶段 1 先单独清完「4星及以下」，阶段 2 再单选「全选已弃置」并强制切换确认「遗失晶块」
     with patch.object(cleanup, "_click") as click, patch.object(
         cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失晶块"}
     ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
-        cleanup, "_count", side_effect=[0, 3, 0, 12]
+        cleanup, "_count", side_effect=[0, 12, 0, 3]
     ):
         assert cleanup.run() is True
     assert relicset.start_break_down_relicset.call_count == 2
     assert [call.args[0] for call in click.call_args_list] == [
         "分解",
-        "快速选择", "全选已弃置", "确认", "遗失晶块",
         "快速选择", "4星及以下", "确认",
+        "快速选择", "全选已弃置", "确认", "遗失晶块",
     ]
 
-    # 2) 已弃置为 0 件，仅含低星：回退到纯「4星及以下」，不需要点击「遗失晶块」
+    # 2) 仅存在历史手动标弃的四星遗器（无任何五星，marked_count=0，界面不显示「遗失晶块」）：
+    #    阶段 1「4星及以下」先将其清完，阶段 2「全选已弃置」为 0 并正常结束，不会因缺少五星产物按钮报错
+    relicset.start_break_down_relicset.reset_mock()
     with patch.object(cleanup, "_click") as click, patch.object(
-        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择"}
-    ), patch.object(cleanup, "_count", side_effect=[0, 5]):
-        assert cleanup._select_for_salvage(True, marked_count=0) == 5
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
+        cleanup, "_count", side_effect=[0, 5, 0, 0]
+    ):
+        assert cleanup.run() is True
+    assert relicset.start_break_down_relicset.call_count == 1
     assert [call.args[0] for call in click.call_args_list] == [
-        "快速选择", "全选已弃置", "确认", "快速选择", "4星及以下", "确认"
+        "分解",
+        "快速选择", "4星及以下", "确认",
+        "快速选择", "全选已弃置", "确认",
     ]
 
-    # 3) 历史已弃置非零但点击「遗失晶块」后无法确认已选中 -> 必须抛错阻止按原产物分解
+    # 3) 低星清空后剩余历史已弃置五星非零，但点击「遗失晶块」后无法确认已选中 -> 必须抛错阻止按原产物分解
+    relicset.start_break_down_relicset.reset_mock()
     with patch.object(cleanup, "_click"), patch.object(
         cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
-    ), patch.object(cleanup, "_count", return_value=3):
+    ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
+        cleanup, "_count", side_effect=[0, 0, 3]
+    ):
         with pytest.raises(RuntimeError, match="无法确认已选中"):
-            cleanup._select_for_salvage(True, marked_count=0)
+            cleanup.run()
+    relicset.start_break_down_relicset.assert_not_called()
 
 
 def test_require_salvage_returns_false_when_zero_items_salvaged():
