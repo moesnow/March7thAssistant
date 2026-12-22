@@ -319,20 +319,44 @@ def test_smart_discard_respects_official_rule_options_and_custom_plan():
     protect.assert_called_once_with()
 
 
+def _radio_screenshot_handler(selected_ref):
+    from PIL import Image
+
+    gold_img = Image.new("RGB", (42, 40), color=(235, 175, 85))
+    dark_img = Image.new("RGB", (42, 40), color=(35, 35, 38))
+
+    def take_shot(*args, **kwargs):
+        crop = kwargs.get("crop")
+        target = selected_ref["selected"]
+        for name, radio_crop in selected_ref["crops"].items():
+            if crop == radio_crop:
+                return (gold_img if name == target else dark_img, (0, 0), 1.0)
+        return (dark_img, (0, 0), 1.0)
+
+    return take_shot
+
+
 def test_quick_select_switches_five_star_salvage_material_when_exp_selected():
-    module, _, _, _ = _load_cleanup()
+    module, auto, _, _ = _load_cleanup()
     cleanup = module.WeeklyRelicCleanup
     module.cfg.get_value.side_effect = (
         lambda key, default=None: "exp" if key == "relic_salvage_five_star_material" else default
     )
-    # 配置经验产物时，先单选「全选已弃置」（不与 4星及以下 混批），选中非零时强制切换并确认「遗失晶块」
-    with patch.object(cleanup, "_click") as click, patch.object(
+    radio_state = {"selected": "remains", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_state)
+
+    def on_click(text, *a, **k):
+        if text == "遗器经验材料":
+            radio_state["selected"] = "exp"
+
+    # 配置经验产物时，先单选「全选已弃置」（不与 4星及以下 混批），选中非零时切换并正向确认「遗器经验材料」单选圆点
+    with patch.object(cleanup, "_click", side_effect=on_click) as click, patch.object(
         cleanup, "_visible", return_value=True
     ), patch.object(cleanup, "_count", return_value=5):
         assert cleanup._select_for_salvage(True) == 5
 
     assert [call.args[0] for call in click.call_args_list] == [
-        "快速选择", "全选已弃置", "确认", "遗失晶块"
+        "快速选择", "全选已弃置", "确认", "遗器经验材料"
     ]
 
 
@@ -354,7 +378,7 @@ def test_quick_select_zero_count_skips_five_star_material_selection():
 
 
 def test_exp_mode_splits_historical_discarded_five_star_and_low_star_batches():
-    module, _, _, relicset = _load_cleanup()
+    module, auto, _, relicset = _load_cleanup()
     cleanup = module.WeeklyRelicCleanup
     values = {
         "weekly_relic_smart_discard_enable": True,
@@ -364,9 +388,16 @@ def test_exp_mode_splits_historical_discarded_five_star_and_low_star_batches():
     relicset.start_break_down_relicset.return_value = True
 
     # 1) 同时存在低星（12 件）与历史已弃置五星（marked_count=0，剩余已弃置 3 件）：
-    #    阶段 1 先单独清完「4星及以下」，阶段 2 再单选「全选已弃置」并强制切换确认「遗失晶块」
-    with patch.object(cleanup, "_click") as click, patch.object(
-        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失晶块"}
+    #    阶段 1 先单独清完「4星及以下」，阶段 2 再单选「全选已弃置」并切换确认「遗器经验材料」
+    radio_state = {"selected": "remains", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_state)
+
+    def on_click(text, *a, **k):
+        if text == "遗器经验材料":
+            radio_state["selected"] = "exp"
+
+    with patch.object(cleanup, "_click", side_effect=on_click) as click, patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗器经验材料"}
     ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
         cleanup, "_count", side_effect=[0, 12, 0, 3]
     ):
@@ -375,14 +406,14 @@ def test_exp_mode_splits_historical_discarded_five_star_and_low_star_batches():
     assert [call.args[0] for call in click.call_args_list] == [
         "分解",
         "快速选择", "4星及以下", "确认",
-        "快速选择", "全选已弃置", "确认", "遗失晶块",
+        "快速选择", "全选已弃置", "确认", "遗器经验材料",
     ]
 
-    # 2) 仅存在历史手动标弃的四星遗器（无任何五星，marked_count=0，界面不显示「遗失晶块」）：
+    # 2) 仅存在历史手动标弃的四星遗器（无任何五星，marked_count=0，界面不显示五星产物栏）：
     #    阶段 1「4星及以下」先将其清完，阶段 2「全选已弃置」为 0 并正常结束，不会因缺少五星产物按钮报错
     relicset.start_break_down_relicset.reset_mock()
     with patch.object(cleanup, "_click") as click, patch.object(
-        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择"}
     ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
         cleanup, "_count", side_effect=[0, 5, 0, 0]
     ):
@@ -394,16 +425,35 @@ def test_exp_mode_splits_historical_discarded_five_star_and_low_star_batches():
         "快速选择", "全选已弃置", "确认",
     ]
 
-    # 3) 低星清空后剩余历史已弃置五星非零，但点击「遗失晶块」后无法确认已选中 -> 必须抛错阻止按原产物分解
+    # 3) 低星清空后剩余历史已弃置五星非零，但点击「遗器经验材料」后单选圆点未切过去 -> 必须抛错阻止按原产物分解
     relicset.start_break_down_relicset.reset_mock()
-    with patch.object(cleanup, "_click"), patch.object(
-        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    radio_stuck = {"selected": "remains", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_stuck)
+    with patch.object(module.time, "sleep"), patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗器经验材料"}
     ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
         cleanup, "_count", side_effect=[0, 0, 3]
     ):
         with pytest.raises(RuntimeError, match="无法确认已选中"):
             cleanup.run()
     relicset.start_break_down_relicset.assert_not_called()
+
+    # 4) 默认残骸模式下，若游戏记住了上次的「遗器经验材料」，应自动切回并确认「遗器残骸」
+    values["relic_salvage_five_star_material"] = "remains"
+    radio_remembered = {"selected": "exp", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_remembered)
+
+    def on_click_remains(text, *a, **k):
+        if text == "遗器残骸":
+            radio_remembered["selected"] = "remains"
+
+    with patch.object(cleanup, "_click", side_effect=on_click_remains) as click, patch.object(
+        cleanup, "_visible", return_value=True
+    ), patch.object(cleanup, "_count", return_value=4):
+        assert cleanup._select_for_salvage(True) == 4
+    assert [call.args[0] for call in click.call_args_list] == [
+        "快速选择", "全选已弃置", "4星及以下", "确认", "遗器残骸"
+    ]
 
 
 def test_require_salvage_returns_false_when_zero_items_salvaged():
@@ -428,12 +478,14 @@ def test_full_bag_recovery_preserves_freed_low_star_space_when_five_star_stage_f
     }
     module.cfg.get_value.side_effect = lambda key, default=None: values.get(key, default)
     relicset.start_break_down_relicset.return_value = True
+    radio_stuck = {"selected": "remains", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_stuck)
 
     # 1) 满包恢复（require_salvage=True）：第一阶段已确认分解 12 件低星，第二阶段五星产物确认失败，
     #    但成功回到主界面 -> 保留已释放空间返回 True，允许副本继续重进
     screen.check_screen.return_value = True
-    with patch.object(cleanup, "_click"), patch.object(
-        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    with patch.object(module.time, "sleep"), patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗器经验材料"}
     ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
         cleanup, "_count", side_effect=[0, 12, 0, 3]
     ):
@@ -445,8 +497,8 @@ def test_full_bag_recovery_preserves_freed_low_star_space_when_five_star_stage_f
     # 2) 同样场景但无法确认回到主界面 -> 返回 False，不盲目继续副本
     screen.reset_mock()
     screen.check_screen.return_value = False
-    with patch.object(cleanup, "_click"), patch.object(
-        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    with patch.object(module.time, "sleep"), patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗器经验材料"}
     ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
         cleanup, "_count", side_effect=[0, 12, 0, 3]
     ):
@@ -454,8 +506,8 @@ def test_full_bag_recovery_preserves_freed_low_star_space_when_five_star_stage_f
 
     # 3) 周清理路径（require_salvage=False）：次阶段失败仍抛异常，绝不误记周清理完成
     screen.check_screen.return_value = True
-    with patch.object(cleanup, "_click"), patch.object(
-        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    with patch.object(module.time, "sleep"), patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗器经验材料"}
     ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
         cleanup, "_count", side_effect=[0, 12, 0, 3]
     ):
@@ -475,12 +527,12 @@ def test_full_bag_recovery_preserves_freed_low_star_space_when_five_star_stage_f
     from tasks.power import instance as instance_mod
 
     screen.check_screen.return_value = True
-    with patch.object(instance_mod, "cfg") as mock_cfg, patch.object(
+    with patch.object(module.time, "sleep"), patch.object(instance_mod, "cfg") as mock_cfg, patch.object(
         instance_mod, "auto"
     ) as mock_auto, patch.object(instance_mod, "Relicset") as mock_relicset, patch.object(
         cleanup, "_click"
     ), patch.object(
-        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗器经验材料"}
     ), patch.object(
         cleanup, "_mark_smart_discard", return_value=0
     ), patch.object(

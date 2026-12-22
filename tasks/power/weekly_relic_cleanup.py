@@ -1,6 +1,7 @@
 """Weekly relic cleanup using the game's smart discard and quick select UI."""
 
 import re
+import time
 
 from module.automation import auto
 from module.config import cfg
@@ -32,7 +33,12 @@ class WeeklyRelicCleanup:
     }
     SALVAGE_MATERIAL_LABELS = {
         "remains": "遗器残骸",
-        "exp": "遗失晶块",
+        "exp": "遗器经验材料",
+    }
+    FIVE_STAR_MATERIAL_BAR = _crop(1180, 775, 1900, 865)
+    FIVE_STAR_RADIO_CROPS = {
+        "remains": _crop(1410, 796, 1452, 836),
+        "exp": _crop(1622, 796, 1664, 836),
     }
 
     @staticmethod
@@ -78,22 +84,65 @@ class WeeklyRelicCleanup:
             raise RuntimeError("无法确认弃置保护已开启")
 
     @staticmethod
+    def _five_star_material_selected(material):
+        """通过单选圆点金橙色像素占比判断五星分解产物单选项是否处于选中态。"""
+        crop = WeeklyRelicCleanup.FIVE_STAR_RADIO_CROPS.get(material)
+        if crop is None:
+            return False
+        try:
+            shot = auto.take_screenshot(crop=crop)
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception:
+            return False
+        if not (isinstance(shot, tuple) and shot and hasattr(shot[0], "convert")):
+            return False
+        import numpy as np
+
+        rgb = np.asarray(shot[0].convert("RGB"), dtype=np.int16)
+        if rgb.size == 0:
+            return False
+        r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+        gold = (r >= 170) & (g >= 120) & ((r - b) >= 60) & ((g - b) >= 30)
+        return float(gold.mean()) >= 0.08
+
+    @staticmethod
+    def _wait_five_star_material_selected(target, other, retries=4):
+        cls = WeeklyRelicCleanup
+        for idx in range(retries):
+            if cls._five_star_material_selected(target) and not cls._five_star_material_selected(other):
+                return True
+            if idx + 1 < retries:
+                time.sleep(0.25)
+        return False
+
+    @staticmethod
     def _select_five_star_material(has_five_star=False):
         cls = WeeklyRelicCleanup
         material = cls._cfg_choice("relic_salvage_five_star_material", "remains", cls.SALVAGE_MATERIAL_LABELS)
-        if material == "remains":
-            return
         target_label = cls.SALVAGE_MATERIAL_LABELS[material]
-        material_crop = _crop(830, 860, 1440, 955)
-        if has_five_star:
-            cls._click(target_label, material_crop, retries=5)
-            if not cls._visible(target_label, material_crop, retries=3):
-                raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
+        other_material = "exp" if material == "remains" else "remains"
+        bar = cls.FIVE_STAR_MATERIAL_BAR
+        if material == "remains":
+            # 游戏会记住上次所选五星分解产物；若当前页面显示五星产物栏且处于经验材料态，则切回遗器残骸。
+            if cls._visible("遗器经验材料", bar, retries=1) and cls._five_star_material_selected("exp"):
+                cls._click(target_label, bar, retries=5)
+                if not cls._wait_five_star_material_selected("remains", "exp"):
+                    raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
             return
-        if cls._visible("遗器残骸", material_crop, retries=3) or cls._visible(target_label, material_crop, retries=3):
-            cls._click(target_label, material_crop, retries=5)
-            if not cls._visible(target_label, material_crop, retries=3):
-                raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
+        if has_five_star:
+            if not cls._visible(target_label, bar, retries=3):
+                raise RuntimeError(f"未找到五星分解产物选项：{target_label}")
+            if not cls._wait_five_star_material_selected(material, other_material, retries=1):
+                cls._click(target_label, bar, retries=5)
+                if not cls._wait_five_star_material_selected(material, other_material):
+                    raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
+            return
+        if cls._visible("遗器残骸", bar, retries=3) or cls._visible(target_label, bar, retries=3):
+            if not cls._wait_five_star_material_selected(material, other_material, retries=1):
+                cls._click(target_label, bar, retries=5)
+                if not cls._wait_five_star_material_selected(material, other_material):
+                    raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
             return
         raise RuntimeError(f"无法确认五星分解产物选项（目标：{target_label}），停止分解")
 
@@ -170,7 +219,10 @@ class WeeklyRelicCleanup:
                 cls._select_five_star_material(has_five_star=True)
             return discarded_count
 
-        return cls._quick_select_once(include_discarded=include_discarded, include_low_star=True)
+        count = cls._quick_select_once(include_discarded=include_discarded, include_low_star=True)
+        if include_discarded and count > 0:
+            cls._select_five_star_material(has_five_star=False)
+        return count
 
     @staticmethod
     def run(smart_discard=None, *, require_salvage=False):
