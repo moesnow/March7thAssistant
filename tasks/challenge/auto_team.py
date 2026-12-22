@@ -308,7 +308,7 @@ def load_challenge_meta(
             loaded = _load_json_file(cache)
             if _validate_meta(loaded) and loaded.get("_source_url") == meta_url:
                 cached_data = loaded
-        except (OSError, json.JSONDecodeError) as error:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             log.warning(f"读取本地配队元数据缓存失败：{error}")
 
     cache_ts = cached_data.get("_fetched_at") if cached_data else None
@@ -2051,7 +2051,7 @@ def load_exported_characters(
                 previous_raw = raw_text
             elif isinstance(loaded, dict) and loaded.get("complete") is False:
                 log.warning("自动配队：本地角色面板为未完成导出（complete=false），不作为完整角色池使用")
-        except (OSError, json.JSONDecodeError) as error:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             log.warning(f"读取角色面板缓存失败：{error}")
             data = None
 
@@ -2127,7 +2127,7 @@ def needs_box_refresh(cfg, *, export_path: str | Path | None = None) -> bool:
         if not _is_valid_export_payload(loaded, uid):
             return True
         return _is_box_stale(loaded.get("exported_at"), refresh_days)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return True
 
 

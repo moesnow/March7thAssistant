@@ -1133,3 +1133,26 @@ def test_direct_stellar_full_stars_skips_box_refresh_and_unfilled_refreshes_once
         stellar.runner.run()
     assert len(refresh_calls) == 1
     assert len(prepare_calls) == 1
+
+
+def test_regular_stage_auto_team_fallback_validates_two_teams_before_clearing_game_ui(stellar, monkeypatch):
+    owner = stellar.runner.challenge
+    owner.level_range = [1, 3]
+    # 模拟无可用 Box 时自动配队回退为存在重复角色的手动一二队
+    owner.team1 = [['DupChar', -1], ['B', 1], ['C', 1], ['D', 1]]
+    owner.team2 = [['DupChar', -1], ['F', 1], ['G', 1], ['H', 1]]
+    stellar.runner.team3 = [['I', -1], ['J', 1], ['K', 1], ['L', 1]]
+    owner._auto_team_stage_resolver = lambda stage_context, team_count: None
+
+    # 普通关范围先通过范围校验，但进入 prepare_level 解析两队后、点击清空按钮前必须拒绝重复成员
+    stellar.runner.validate_teams()
+    stellar.auto.find_element.side_effect = None
+    stellar.auto.find_element.return_value = True
+    stellar.auto.click_element.side_effect = None
+    stellar.auto.click_element.return_value = True
+    monkeypatch.setattr('tasks.challenge.auto_team.read_stage_context', lambda team_count=2: None)
+
+    with pytest.raises(ValueError, match='重复'):
+        owner.prepare_level(True)
+    # 校验必须在点击 reset.png 清空游戏编队之前触发
+    stellar.auto.click_element.assert_not_called()

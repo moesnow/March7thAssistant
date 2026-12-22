@@ -50,7 +50,13 @@ class ChallengeManager:
 
         need_three_teams = bool(game_mode.stellar.enabled) and self._range_includes_highest(game_mode)
         # 进本前仅读本地已有缓存做初始占位，避免已满星跳过时白白执行角色导出；真正进本前再由钩子自动刷新。
-        session_characters = load_exported_characters(cfg, allow_export=False)
+        try:
+            session_characters = load_exported_characters(cfg, allow_export=False)
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as err:
+            log.warning(f"[{mode}] 读取本地角色面板缓存失败，暂以手动队伍占位：{err}")
+            session_characters = []
         team1, team2, team3 = resolve_teams_for_mode(
             mode,
             cfg,

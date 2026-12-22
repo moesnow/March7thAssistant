@@ -22,7 +22,7 @@ class StellarChallenge:
         self.enabled = bool(enabled)
         self.result = None
 
-    def validate_teams(self, *, check_teams=None):
+    def validate_teams(self, *, check_teams=None, team_count=None):
         if not self.enabled:
             return
         levels = self.challenge.level_range
@@ -31,13 +31,15 @@ class StellarChallenge:
                 or not 1 <= levels[0] <= levels[1] <= self.highest_level):
             raise ValueError(f"{self.challenge.name}关卡范围需在1至{self.highest_level}之间，且起始值不能大于结束值")
         if check_teams is None:
-            # 自动配队模式下编队会在实际进入星启编队界面时统一重算三队，避免在普通关→最高关过渡或冷启动导出前误拦旧占位队。
+            # 自动配队模式下编队会在实际进入编队界面重算后、清空游戏编队前校验（普通关校两队、最高关校三队），
+            # 避免在普通关→最高关过渡或冷启动导出前误拦旧占位队。
             check_teams = not callable(getattr(self.challenge, "_auto_team_stage_resolver", None))
         if not check_teams:
             return
         seen = set()
         teams = (self.challenge.team1, self.challenge.team2)
-        if levels[1] == self.highest_level:
+        include_team3 = (team_count == 3) if team_count is not None else (levels[1] == self.highest_level)
+        if include_team3:
             teams += (self.team3,)
         for index, team in enumerate(teams, 1):
             if not isinstance(team, (list, tuple)) or not 1 <= len(team) <= 4:
@@ -265,7 +267,7 @@ class StellarChallenge:
         apply_stage = getattr(self.challenge, "apply_stage_auto_teams", None)
         if callable(apply_stage):
             apply_stage(team_count=3)
-        self.validate_teams(check_teams=True)
+        self.validate_teams(check_teams=True, team_count=3)
         if not auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8,
                                   crop=(0.75, 0.015, 0.10, 0.10)):
             # 三节点和编队标题已确认后，点击截图中顶部的清空编队图标。

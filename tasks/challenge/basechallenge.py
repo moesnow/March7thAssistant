@@ -103,12 +103,15 @@ class BaseChallenge(ABC):
         return bool(self._auto_team_refresh_box())
 
     def apply_stage_auto_teams(self, *, team_count: int = 2) -> None:
-        """在编队界面实时读取当期 Buff、各节点弱点与污染等级并刷新自动配队。"""
+        """在编队界面实时读取当期 Buff、各节点弱点与污染等级并刷新自动配队，并在清空游戏编队前校验生效队伍。"""
         if not callable(self._auto_team_stage_resolver):
             return
-        from .auto_team import read_stage_context
+        from tasks.challenge.auto_team import read_stage_context
         stage_context = read_stage_context(team_count=team_count)
         self._auto_team_stage_resolver(stage_context, team_count)
+        stellar = getattr(self, "stellar", None)
+        if stellar is not None and callable(getattr(stellar, "validate_teams", None)):
+            stellar.validate_teams(check_teams=True, team_count=team_count)
 
     def select_characters(self, team_config, team_image_path, *, switch_team=True):
         '''选择角色'''

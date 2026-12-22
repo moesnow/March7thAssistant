@@ -902,4 +902,55 @@ def test_partial_refresh_failure_preserves_previous_complete_box_across_stage_re
     assert fake_mode.team2[0][0] == "Auto1_0"
 
 
+def test_corrupted_utf16_or_bad_bytes_cache_falls_back_to_manual_teams(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import tasks.challenge as challenge_mod
+
+    cache = tmp_path / "characters.json"
+    # 写入非法 UTF-8 / UTF-16 BOM 坏字节
+    cache.write_bytes(b"\xff\xfe{\x00}\x00")
+    monkeypatch.setattr(
+        auto_team.paths,
+        "characters_path",
+        lambda partial=False: str(tmp_path / ("characters.partial.json" if partial else "characters.json")),
+    )
+    monkeypatch.setattr(auto_team, "_is_multi_account_enabled", lambda: False)
+
+    fake_cfg = Mock()
+    fake_cfg.bound_account = None
+    cfg_vals = {
+        "challenge_auto_team_enable": True,
+        "challenge_auto_team_auto_export_enable": False,
+        "challenge_auto_team_refresh_days": 0,
+        "challenge_auto_team_trailblazer_gender": "stelle",
+    }
+    fake_cfg.get_value.side_effect = lambda k, d=None: cfg_vals.get(k, d)
+    monkeypatch.setattr(challenge_mod, "cfg", fake_cfg)
+
+    # 1) 关闭自动导出时，坏编码缓存返回空列表且不抛 UnicodeDecodeError
+    assert auto_team.load_exported_characters(fake_cfg, allow_export=False) == []
+    assert auto_team.needs_box_refresh(fake_cfg) is False
+
+    # 2) 开启自动导出时，needs_box_refresh 将坏编码缓存判为需要刷新且不抛异常
+    cfg_vals["challenge_auto_team_auto_export_enable"] = True
+    assert auto_team.needs_box_refresh(fake_cfg) is True
+    cfg_vals["challenge_auto_team_auto_export_enable"] = False
+
+    # 3) ChallengeManager._apply_auto_team 遇到坏编码缓存安全回退手动队伍，不中断流程
+    mgr = object.__new__(challenge_mod.ChallengeManager)
+    manual_t1 = [["ManualA", -1]]
+    manual_t2 = [["ManualB", -1]]
+    manual_t3 = [["ManualC", -1]]
+    fake_mode = SimpleNamespace(
+        team1=list(manual_t1),
+        team2=list(manual_t2),
+        level_range=[1, 4],
+        stellar=SimpleNamespace(enabled=False, highest_level=4, team3=list(manual_t3)),
+    )
+    mgr._apply_auto_team("memoryofchaos", fake_mode)
+    assert fake_mode.team1 == manual_t1
+    assert fake_mode.team2 == manual_t2
+    assert fake_mode.stellar.team3 == manual_t3
+
+
 
