@@ -275,7 +275,7 @@ class Dashboard(ScrollArea):
         lower.addLayout(left, 5)
         lower.addWidget(self.fiveCard, 7)
         # 文件里没写星级的记录：照常算抽数，但不算四星、五星，所以出金和保底可能不准。
-        self.gapNotice = NoticeStrip(self.view, kind="info")
+        self.gapNotice = NoticeStrip(self.view, kind="warning")
         self.gapNotice.actionClicked.connect(self.refetchRequested)
         self.gapNotice.hide()
         layout.addWidget(self.gapNotice)
@@ -323,7 +323,7 @@ class Dashboard(ScrollArea):
         self.gapNotice.setAction(tr("重新获取全部记录") if refetch else "")
 
     def refresh(self):
-        self.gapNotice.setKind("info", style.evernight())
+        self.gapNotice.setKind("warning", style.evernight())
         self.pityCard.refresh()
         self.fiveCard.refresh()
         self.view.update()

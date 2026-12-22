@@ -2,7 +2,7 @@
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import (Action, BodyLabel, CaptionLabel, FluentIcon, IconWidget, InfoBar, PrimaryPushButton,
+from qfluentwidgets import (Action, BodyLabel, CaptionLabel, FluentIcon, IconWidget, PrimaryPushButton,
                             PrimarySplitPushButton, PushButton, RoundMenu, SearchLineEdit, SimpleCardWidget,
                             StrongBodyLabel, SubtitleLabel, isDarkTheme, setFont)
 
@@ -10,7 +10,7 @@ from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot, load_mascot
 from app.common.notice import NoticeLevel
 from app.common.scroll_area import PageScrollArea
-from app.components.notice_bar import show_notice
+from app.components.notice_bar import InfoBar, show_notice
 from app.overview.style import brand, notice_colors, palette, text_color, with_alpha
 from app.overview.widgets import ElidedLabel, IconTile, LinkButton, Pill
 from module.localization import tr

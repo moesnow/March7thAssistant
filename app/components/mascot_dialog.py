@@ -12,20 +12,29 @@ MASCOT_HEIGHT = 108
 MIN_WIDTH = 420
 
 
+def add_notice_icon(box, level: NoticeLevel):
+    """在结果弹窗的标题旁显示级别，保留正文和按钮的布局。"""
+    text = getattr(box, "textLayout", None)
+    if not isinstance(text, QVBoxLayout):
+        return
+    text.removeWidget(box.titleLabel)
+    header = QHBoxLayout()
+    header.setSpacing(8)
+    header.addWidget(NoticeIcon(NoticeStrip.ICONS[level.value], box.widget))
+    header.addWidget(box.titleLabel, 1)
+    text.insertLayout(0, header)
+    text.setAlignment(header, Qt.AlignmentFlag.AlignTop)
+    # Fluent 固定了弹窗宽度。短正文时标题可能占满宽度，需要给图标留出空间。
+    box.widget.setFixedWidth(max(box.widget.width(), header.sizeHint().width() + 48))
+
+
 def add_mascot(box, pose, *, height=MASCOT_HEIGHT, style_button=True, level: NoticeLevel | None = None):
     """小人放在文字右侧，站在按钮栏上沿。长夜主题里有对应的图时是长夜月。"""
     text = getattr(box, "textLayout", None)
     if not isinstance(text, QVBoxLayout):
         return box
     if level is not None:
-        # 结果图标跟随标题一起滚动，保留右侧插画与原有的确认按钮。
-        text.removeWidget(box.titleLabel)
-        header = QHBoxLayout()
-        header.setSpacing(8)
-        header.addWidget(NoticeIcon(NoticeStrip.ICONS[level.value], box.widget))
-        header.addWidget(box.titleLabel, 1)
-        text.insertLayout(0, header)
-        text.setAlignment(header, Qt.AlignmentFlag.AlignTop)
+        add_notice_icon(box, level)
     evernight = is_evernight()
     ratio = box.devicePixelRatioF() or 1.0
     pixmap = load_mascot(pose, height, ratio, evernight=evernight)

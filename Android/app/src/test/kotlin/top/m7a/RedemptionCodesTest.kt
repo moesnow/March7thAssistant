@@ -7,10 +7,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.m7a.ui.NoticeLevel
 import top.m7a.ui.RedemptionFetchResult
+import top.m7a.ui.applyFetchedCodes
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -167,9 +169,7 @@ class RedemptionCodesTest {
                 bundled = { json },
                 openConnection = { if (online) Response(json) else throw IOException("offline") },
             )
-            val merged = before.withFetchedCodes(latest.codes)
-            val added = merged.redemptionCodes.count { it !in before.redemptionCodes }
-            return RedemptionFetchResult(added, latest.bundled).level
+            return checkNotNull(before.applyFetchedCodes(before.redemptionServer, latest) { true }).level
         }
 
         assertEquals(NoticeLevel.SUCCESS, fetch(true, "NEW"))
@@ -179,6 +179,22 @@ class RedemptionCodesTest {
             assertEquals(NoticeLevel.ERROR, fetch(false, code))
         }
         assertEquals(NoticeLevel.ERROR, RedemptionFetchResult(0, failed = true).level)
+    }
+
+    @Test
+    fun refusedConfigChangesNeverAnnounceThatCodesWereAdded() {
+        val config = TaskConfig(redemptionCodes = listOf("OLD"))
+        for (bundled in listOf(false, true)) {
+            val latest = RedemptionCodeList.Latest(listOf("NEW"), bundled)
+            var attempted: TaskConfig? = null
+            val result = config.applyFetchedCodes(config.redemptionServer, latest) {
+                attempted = it
+                false
+            }
+            assertEquals(listOf("OLD", "NEW"), attempted?.redemptionCodes)
+            assertNull(result)
+            assertNull(config.applyFetchedCodes("other", latest) { error("不能写入其他服务器的结果") })
+        }
     }
 
     @Test(timeout = 5000)

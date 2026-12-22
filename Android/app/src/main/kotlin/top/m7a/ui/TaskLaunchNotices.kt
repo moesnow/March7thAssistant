@@ -88,7 +88,7 @@ private val TaskState.retryingLogin: Boolean
         !startupDisplayDegraded && !startupInputUnresponsive
 
 internal val TaskState.gameNoticeText: Int?
-    get() = when (game) {
+    get() = if (!showGameNotice) null else when (game) {
         GameState.MANUAL_LOGIN -> R.string.home_manual_login_notice
         GameState.EXIT_DIALOG -> R.string.error_exit_dialog_advice
         GameState.MANUAL_ACTION -> R.string.error_manual_action_advice
