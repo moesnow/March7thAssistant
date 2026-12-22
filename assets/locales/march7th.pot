@@ -14358,10 +14358,6 @@ msgstr ""
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr ""
 
-#: app/workflow_interface.py:1280
-msgid "已打开截图工具"
-msgstr ""
-
 #: module/search/setting_text.py:196
 msgid "全局培养（仅生成全角色材料计划）"
 msgstr ""
