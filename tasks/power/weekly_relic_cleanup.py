@@ -184,6 +184,7 @@ class WeeklyRelicCleanup:
         log.hr("每周清理遗器", 2)
         in_break_screen = False
         fatal = False
+        recovered_partial = False
         total_salvaged = 0
         low_star_drained = not split_discarded_and_low_star
         try:
@@ -234,8 +235,20 @@ class WeeklyRelicCleanup:
         except FATAL_GAME_ERRORS:
             fatal = True
             raise
+        except Exception as error:
+            if not (require_salvage and total_salvaged > 0):
+                raise
+            log.warning(
+                f"满包清理后续阶段未完成（{error}），已确认释放 {total_salvaged} 件遗器空间，尝试返回主界面继续副本"
+            )
+            recovered_partial = True
         finally:
             if not fatal:
                 if in_break_screen:
                     auto.press_key("esc")
                 screen.change_to("main")
+        if recovered_partial:
+            if screen.check_screen("main"):
+                return True
+            log.warning("满包部分清理后未确认处于主界面，放弃恢复副本")
+            return False

@@ -419,6 +419,80 @@ def test_require_salvage_returns_false_when_zero_items_salvaged():
     relicset.start_break_down_relicset.assert_not_called()
 
 
+def test_full_bag_recovery_preserves_freed_low_star_space_when_five_star_stage_fails():
+    module, auto, screen, relicset = _load_cleanup()
+    cleanup = module.WeeklyRelicCleanup
+    values = {
+        "weekly_relic_smart_discard_enable": True,
+        "relic_salvage_five_star_material": "exp",
+    }
+    module.cfg.get_value.side_effect = lambda key, default=None: values.get(key, default)
+    relicset.start_break_down_relicset.return_value = True
+
+    # 1) 满包恢复（require_salvage=True）：第一阶段已确认分解 12 件低星，第二阶段五星产物确认失败，
+    #    但成功回到主界面 -> 保留已释放空间返回 True，允许副本继续重进
+    screen.check_screen.return_value = True
+    with patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
+        cleanup, "_count", side_effect=[0, 12, 0, 3]
+    ):
+        assert cleanup.run(smart_discard=True, require_salvage=True) is True
+    assert relicset.start_break_down_relicset.call_count == 1
+    assert [call.args[0] for call in screen.change_to.call_args_list] == ["bag_relicset", "main"]
+    screen.check_screen.assert_called_with("main")
+
+    # 2) 同样场景但无法确认回到主界面 -> 返回 False，不盲目继续副本
+    screen.reset_mock()
+    screen.check_screen.return_value = False
+    with patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
+        cleanup, "_count", side_effect=[0, 12, 0, 3]
+    ):
+        assert cleanup.run(smart_discard=True, require_salvage=True) is False
+
+    # 3) 周清理路径（require_salvage=False）：次阶段失败仍抛异常，绝不误记周清理完成
+    screen.check_screen.return_value = True
+    with patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
+        cleanup, "_count", side_effect=[0, 12, 0, 3]
+    ):
+        with pytest.raises(RuntimeError, match="无法确认已选中"):
+            cleanup.run(smart_discard=True, require_salvage=False)
+
+    # 4) 致命异常即使已释放低星空间仍必须透传
+    with patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择"}
+    ), patch.object(cleanup, "_mark_smart_discard", side_effect=_FatalTestError("lost")), patch.object(
+        cleanup, "_count", side_effect=[0, 12, 0]
+    ):
+        with pytest.raises(_FatalTestError):
+            cleanup.run(smart_discard=True, require_salvage=True)
+
+    # 5) 端到端验证 Instance.clean_full_bag()：首批释放空间、次阶段失败且回到主界面时直接恢复，不再降级调用空低星清理
+    from tasks.power import instance as instance_mod
+
+    screen.check_screen.return_value = True
+    with patch.object(instance_mod, "cfg") as mock_cfg, patch.object(
+        instance_mod, "auto"
+    ) as mock_auto, patch.object(instance_mod, "Relicset") as mock_relicset, patch.object(
+        cleanup, "_click"
+    ), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失碎金"}
+    ), patch.object(
+        cleanup, "_mark_smart_discard", return_value=0
+    ), patch.object(
+        cleanup, "_count", side_effect=[0, 12, 0, 3]
+    ), patch.dict(sys.modules, {"tasks.power.weekly_relic_cleanup": module}):
+        mock_cfg.relic_bag_cleanup_enable = True
+        mock_cfg.get_value.return_value = True
+        mock_auto.click_element.return_value = True
+        assert instance_mod.Instance.clean_full_bag() is True
+        mock_relicset.run.assert_not_called()
+
+
 def test_clean_full_bag_handles_toast_strict_bool_and_fatal_errors():
     from tasks.base.task_steps import GameRecoveryError
     from tasks.power import instance as instance_mod
