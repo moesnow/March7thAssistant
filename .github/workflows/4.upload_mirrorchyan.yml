@@ -7,10 +7,25 @@ on:
         description: GitHub Release 标签（留空时同步最新版本）
         type: string
         required: false
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      MirrorChyanUploadToken:
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
   mirrorchyan:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: mirrorchyan-windows-${{ inputs.tag || 'latest' }}
+      cancel-in-progress: false
 
     steps:
       - name: Validate Release tag

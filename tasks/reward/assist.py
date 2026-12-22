@@ -3,6 +3,7 @@ import time
 from module.automation import auto
 from module.logger import log
 from module.screen import screen
+from tasks.base.task_steps import FATAL_GAME_ERRORS
 from .receipt import RewardError, close_item_reward, confirm_item_reward
 from .rewardtemplate import RewardTemplate
 
@@ -55,6 +56,8 @@ class Assist(RewardTemplate):
                 try:
                     if cls.support_panel_closed():
                         return
+                except FATAL_GAME_ERRORS:
+                    raise
                 except Exception as error:
                     log.warning(f"复核支援奖励面板状态失败，准备重试：{error}")
             if not auto.press_key("esc"):
@@ -65,6 +68,8 @@ class Assist(RewardTemplate):
             while time.monotonic() < deadline:
                 try:
                     closed = cls.support_panel_closed()
+                except FATAL_GAME_ERRORS:
+                    raise
                 except Exception as error:
                     # OCR 失败不等于标题消失，本轮作废、继续重试。
                     clean_frames = 0

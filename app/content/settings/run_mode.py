@@ -11,10 +11,12 @@ from app.card.rangesettingcard1 import RangeSettingCard1
 from app.card.pushsettingcard1 import PushSettingCardEval
 from app.card.expandable_switch_setting_card import ExpandableSwitchSettingCard, ExpandableComboBoxSettingCard
 from module.config import cfg
+from module.game.cloud_webkit import is_webkit_supported_platform
 from app.common.mascot import Mascot
 from app.components.mascot_dialog import add_mascot
 from module.localization import tr
 from app.content.backend import block_while_running
+from utils.desktop_twin import in_desktop_twin
 
 
 def build(host):
@@ -77,12 +79,27 @@ def build(host):
         'background_mouse_protection',
         parent=host.card_parent,
     )
+    if is_webkit_supported_platform():
+        browser_choices = {
+            tr("系统内置（WebKit）"): "webkit",
+            tr("集成（Chrome For Testing）"): "integrated",
+            tr("Chrome"): "chrome",
+            tr("Edge"): "edge",
+        }
+        browser_desc = tr("macOS 推荐使用“系统内置（WebKit）”，免下载且支持无窗口后台运行")
+    else:
+        browser_choices = {
+            tr("集成（Chrome For Testing）"): "integrated",
+            tr("Chrome"): "chrome",
+            tr("Edge"): "edge",
+        }
+        browser_desc = tr("建议保持默认的“集成（Chrome For Testing）”效果最好")
     host.browserTypeCard = ExpandableComboBoxSettingCard(
         "browser_type",
         FIF.GLOBE,
         tr("浏览器类型"),
-        tr("建议保持默认的“集成（Chrome For Testing）”效果最好"),
-        {tr("集成（Chrome For Testing）"): "integrated", tr("Chrome"): "chrome", tr("Edge"): "edge"},
+        browser_desc,
+        browser_choices,
         parent=host.card_parent,
     )
     host.browserDownloadUseMirrorCard = SwitchSettingCard1(
@@ -148,7 +165,8 @@ def build(host):
         [1, 120],
         UiIcon.HOURGLASS,
         tr("最大排队等待时间（分钟）"),
-        '',
+        tr("排队超过该时间将停止本轮；调至“无限制”时不主动停止"),
+        special_max=(0, tr("无限制")),
         parent=host.card_parent,
     )
     host.cloudGameUseMobileDataCard = SwitchSettingCard1(
@@ -175,10 +193,20 @@ def build(host):
         blocker=lambda: block_while_running(host.window, tr("环境检查会连接游戏，请等任务结束后再检查")),
         parent=host.card_parent)
     def refresh_mouse_protection_option(*_args):
-        host.backgroundMouseProtectionCard.setEnabled(cfg.get_value('local_control_mode') == 'background')
+        twin = in_desktop_twin()
+        host.localControlModeCard.setDisabled(twin)
+        host.backgroundMouseProtectionCard.setEnabled(not twin and cfg.get_value('local_control_mode') == 'background')
     host.localControlModeCard.currentIndexChanged.connect(refresh_mouse_protection_option)
     host.refresh_mouse_option = refresh_mouse_protection_option
     refresh_mouse_protection_option()
+    def refresh_browser_options(*_args):
+        is_webkit = cfg.get_value('browser_type') == 'webkit'
+        host.browserDownloadUseMirrorCard.setEnabled(not is_webkit)
+        host.browserScaleCard.setEnabled(not is_webkit)
+        host.browserLaunchArgCard.setEnabled(not is_webkit)
+    host.browserTypeCard.currentIndexChanged.connect(refresh_browser_options)
+    host.refresh_browser_option = refresh_browser_options
+    refresh_browser_options()
     host.gamePathCard.clicked.connect(choose_game_path)
     host.adbDeviceCard.serialChanged.connect(lambda _serial: host.adbAdvancedCard.refreshSerial())
     host.adbAdvancedCard.serialChanged.connect(host.adbDeviceCard.setSelectedSerial)

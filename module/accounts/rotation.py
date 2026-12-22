@@ -242,6 +242,30 @@ def _run_child(
             process.stdout.close()
 
 
+def _rotation_executables(config, rotation, store=None):
+    """收集本轮参与账号及共享配置允许的客户端路径，供分身收尾关闭最后一个客户端。"""
+    from .layers import own_game_path
+
+    paths = set()
+    shared = config.shared_value("game_path") if hasattr(config, "shared_value") else getattr(config, "game_path", "")
+    if shared:
+        paths.add(shared)
+    try:
+        store = store or AccountStore()
+        rows = {a["uid"]: a for a in store.index()["accounts"]}
+        uids = {item.get("uid") for item in (rotation.get("accounts") or ())}
+        for uid in uids:
+            row = rows.get(uid)
+            if row is None:
+                continue
+            own = own_game_path(row, store.read(uid, "state.yaml"))
+            if own:
+                paths.add(own)
+    except Exception:
+        pass
+    return paths
+
+
 def finalize(session, config, rotation):
     from module.accounts.messages import send_summary
 
@@ -261,8 +285,22 @@ def finalize(session, config, rotation):
         if action != "None":
             from tasks import game
 
-            if game.get_game_controller().shutdown(action, on_stopped=game._finish_game_run) is False:
-                raise RuntimeError("整轮完成后操作失败")
+            controller = game.get_game_controller()
+            allowed = _rotation_executables(config, rotation)
+            previous = getattr(controller, "_allowed_executables", None)
+            if allowed:
+                controller._allowed_executables = allowed
+            try:
+                if controller.shutdown(action, on_stopped=game._finish_game_run) is False:
+                    raise RuntimeError("整轮完成后操作失败")
+            finally:
+                if previous is None:
+                    try:
+                        delattr(controller, "_allowed_executables")
+                    except AttributeError:
+                        pass
+                else:
+                    controller._allowed_executables = previous
 
 
 def rotate(session, config, args, *, store=None, run_child=_run_child, finish=finalize):

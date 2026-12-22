@@ -7,8 +7,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.m7a.ui.NoticeLevel
+import top.m7a.ui.RedemptionFetchResult
+import top.m7a.ui.applyFetchedCodes
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -154,6 +158,43 @@ class RedemptionCodesTest {
         assertEquals(listOf("BUNDLED"), result.codes)
         assertTrue(result.bundled)
         assertTrue(blocked.all { it.disconnected.get() })
+    }
+
+    @Test(timeout = 5000)
+    fun fetchNoticeDependsOnWhatWasAddedThisTime() = runBlocking {
+        val before = TaskConfig(redemptionCodes = listOf("OLD"), usedCodes = listOf("USED"))
+        suspend fun fetch(online: Boolean, code: String): NoticeLevel {
+            val json = """[{"server":"cn","code":"$code"}]"""
+            val latest = RedemptionCodeList.latest(
+                bundled = { json },
+                openConnection = { if (online) Response(json) else throw IOException("offline") },
+            )
+            return checkNotNull(before.applyFetchedCodes(before.redemptionServer, latest) { true }).level
+        }
+
+        assertEquals(NoticeLevel.SUCCESS, fetch(true, "NEW"))
+        assertEquals(NoticeLevel.WARNING, fetch(false, "NEW"))
+        for (code in listOf("", "USED", "OLD")) {
+            assertEquals(NoticeLevel.INFO, fetch(true, code))
+            assertEquals(NoticeLevel.ERROR, fetch(false, code))
+        }
+        assertEquals(NoticeLevel.ERROR, RedemptionFetchResult(0, failed = true).level)
+    }
+
+    @Test
+    fun refusedConfigChangesNeverAnnounceThatCodesWereAdded() {
+        val config = TaskConfig(redemptionCodes = listOf("OLD"))
+        for (bundled in listOf(false, true)) {
+            val latest = RedemptionCodeList.Latest(listOf("NEW"), bundled)
+            var attempted: TaskConfig? = null
+            val result = config.applyFetchedCodes(config.redemptionServer, latest) {
+                attempted = it
+                false
+            }
+            assertEquals(listOf("OLD", "NEW"), attempted?.redemptionCodes)
+            assertNull(result)
+            assertNull(config.applyFetchedCodes("other", latest) { error("不能写入其他服务器的结果") })
+        }
     }
 
     @Test(timeout = 5000)

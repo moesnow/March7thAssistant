@@ -91,6 +91,7 @@ class Draft:
     sent: HistoryEntry | None
     pending: Pending | None
     _context: data_backup.DiagnosticContext | None = field(default=None, repr=False)
+    frames_unavailable: bool = False
 
 
 @dataclass
@@ -322,6 +323,7 @@ def _prepare_frames(context, directory):
     screenshots = current.path(paths.LOGS) / paths.SCREENSHOTS
     legacy = current.install / paths.LOGS / paths.SCREENSHOTS
     frames, seen = [], set()
+    unavailable = False
     for record in context.reports.values():
         for row in (record, record.get("last_failed_round")):
             if not isinstance(row, dict):
@@ -341,9 +343,11 @@ def _prepare_frames(context, directory):
                                            record={**record, **row, "error": frame.get("error") or row.get("error")},
                                            legacy_directory=legacy, layout=context.layout)
                 if status == "unavailable":
+                    unavailable = True
                     continue
                 fitted = _fit_frame(target)
                 if fitted is None:
+                    unavailable = True
                     continue
                 seen.add(os.path.normcase(name))
                 frame_time = int((screenshots / name).stat().st_mtime * 1000)
@@ -362,7 +366,7 @@ def _prepare_frames(context, directory):
         target = directory / f"error-{number}.png"
         Path(frame.path).rename(target)
         frame.path = str(target)
-    return chosen
+    return chosen, unavailable
 
 
 def _frame_index(frames):
@@ -411,7 +415,8 @@ def prepare(run_id: str | None = None) -> Draft:
                                  row["scaled"], row["error_time"], row["frame_time"], row["kind"])
                       for i, row in enumerate(meta["frames"], 1)]
             return Draft(rid, meta["run"], meta["environment"], frames, sent,
-                         Pending(pending["note"], pending["include_frames"], pending["created_at"]))
+                         Pending(pending["note"], pending["include_frames"], pending["created_at"]),
+                         frames_unavailable=pending.get("frames_unavailable", False))
         context = data_backup.diagnostic_context(run_id=rid)
         if rid not in context.reports:
             raise ReportProblem("missing")
@@ -422,8 +427,8 @@ def prepare(run_id: str | None = None) -> Draft:
             if child_id != rid:
                 safe["child"] = dict(_run_summary(child, context.scrub), run_id=child_id)
         environment = _environment(record)
-        frames = _prepare_frames(context, directory / "drafts" / uuid.uuid4().hex)
-        return Draft(rid, safe, environment, frames, sent, None, context)
+        frames, unavailable = _prepare_frames(context, directory / "drafts" / uuid.uuid4().hex)
+        return Draft(rid, safe, environment, frames, sent, None, context, frames_unavailable=unavailable)
 
 
 def _tail_bytes(data, limit):
@@ -519,6 +524,8 @@ def _build_package(draft, include_frames, note, directory):
                   for i, frame in enumerate(frames, 1)})
     (directory / "application.json").write_bytes(_application(draft, note, files))
     pending = {"note": note, "include_frames": include_frames, "created_at": time.time(),
+               # 有预览时可以主动取消附图；全部缺失时开关隐藏，不能当作用户主动取消。
+               "frames_unavailable": draft.frames_unavailable and (include_frames or not draft.frames),
                "frame_times": [frame.time for frame in frames],
                "files": {name: str(path.relative_to(directory)) for name, path in files.items()}}
     atomic_json(directory / "pending.json", pending)

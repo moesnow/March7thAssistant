@@ -46,9 +46,11 @@ def shot(root, name="error_2026-12-06_12-00-00.png"):
     return str(source)
 
 
-def export(root):
+def export(root, *, skipped=None):
     target = root.parent / "diagnostics.zip"
-    data_backup.diagnostics(target)
+    count = data_backup.diagnostics(target)
+    if skipped is not None:
+        assert count == skipped
     with zipfile.ZipFile(target) as archive:
         assert archive.testzip() is None
         return {name: archive.read(name) for name in archive.namelist()}
@@ -340,7 +342,7 @@ def test_last_failed_round_frames_are_exported_and_missing_images_are_described(
         {"file": latest, "step": "power", "time": "2026-12-06T12:01:00+08:00", "error": "超时", "kind": "recovery"},
         {"file": "../outside.png", "step": None, "time": "2026-12-06T12:02:00+08:00", "error": "无图", "kind": "task"},
     ]})
-    items = export(root)
+    items = export(root, skipped=1)
     last = json.loads(items[RID + ".json"])["last_failed_round"]
     first_frame, latest_frame, missing = last["frames"]
     assert first_frame["screenshot"] == RID + ".last-failed-round.frame-1.png"

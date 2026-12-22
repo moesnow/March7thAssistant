@@ -8,6 +8,7 @@ import threading
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
+from app.common.notice import NoticeLevel
 from app.common.run_result import RUN_TONES
 from module.accounts import layers, snapshots, status
 from module.accounts.differences import differences
@@ -20,9 +21,16 @@ from module.localization import tr
 from module.logger import log
 from utils import runs
 from utils.desktop import open_path
-from utils.desktop_twin import in_desktop_twin
 from utils.registry import gameaccount
 from module.overview.run_data import Outcome
+
+
+class _AccountWarning(Outcome):
+    """操作受限或只完成了一部分，仍需阻止后续动作。"""
+
+
+def account_rejection_level(result: Outcome, default: NoticeLevel = NoticeLevel.ERROR) -> NoticeLevel:
+    return NoticeLevel.WARNING if isinstance(result, _AccountWarning) else default
 
 
 @dataclass(frozen=True)
@@ -118,7 +126,7 @@ class AccountModel(QObject):
     def __init__(self, window=None, *, config=None, store=None):
         super().__init__(window)
         self.config = cfg if config is None else config
-        readonly = sys.platform != "win32" or in_desktop_twin() or getattr(self.config, "_readonly", False)
+        readonly = sys.platform != "win32" or getattr(self.config, "_readonly", False)
         self.store = store or AccountStore(role="observer" if readonly else "ui")
         self._infos = ()
         self._index = {}
@@ -127,6 +135,7 @@ class AccountModel(QObject):
         self._working = False
         self._logged = None
         self._problems = ()
+        self._binding_error = ""
         self._watch = QFileSystemWatcher(self)
         self._timer = QTimer(self, singleShot=True, interval=300)
         self._timer.timeout.connect(self._files_changed)
@@ -136,6 +145,8 @@ class AccountModel(QObject):
         self.refresh()
 
     def _schedule_refresh(self, *_):
+        if getattr(self.config, "writes_suspended", False):
+            return
         if not self._timer.isActive():
             self._timer.start()
 
@@ -167,49 +178,119 @@ class AccountModel(QObject):
             self._watch.addPaths(list(wanted - current))
         return stamps
 
+    def _active_store(self):
+        if getattr(self.config, "writes_suspended", False) and self.store.role != "observer":
+            return AccountStore(self.store.root, role="observer", storage=self.store.storage)
+        return self.store
+
     def _files_changed(self):
-        if self._working:
+        if self._working or getattr(self.config, "writes_suspended", False):
             return
         old = self._file_stamps
         current = self._watch_files()
         if old != current:
             self.refresh()
 
-    def refresh(self):
+    def refresh(self, *, require_sync=False):
         if self._working:
-            return
+            return True
+        self._timer.stop()
+        store = self._active_store()
+        if store.role == "ui":
+            self.config._account_store_ref = store
+        target_uid = None
+        bound_resolved = False
         try:
-            index = self.store.index()
+            index = store.index()
             effective = layers.supported(self.config, index)
             uid = index["current"] if effective else None
+            target_uid, bound_resolved = uid, True
             backend = configured_backend(self.config)
             path = self.config.shared_value("game_path", "")
-            self._logged = self.login(path) if backend == "local" and sys.platform == "win32" else None
+            logged = self.login(path, store=store) if backend == "local" and sys.platform == "win32" else None
+            if (
+                not effective
+                and store.role == "ui"
+                and not getattr(self.config, "writes_suspended", False)
+                and index.get("shared_state_owner") is not None
+            ):
+                owner = index["shared_state_owner"]
+                owner_row = next((a for a in index["accounts"] if a["uid"] == owner), None)
+                path_server = gameaccount.server_for_path(path) if path else None
+                if (
+                    layers._shared_backend(self.config) != "local"
+                    or owner_row is None
+                    or (logged is not None and logged.uid != owner)
+                    or (path_server is not None and path_server != owner_row["server"])
+                ):
+                    store.clear_shared_state_owner()
+                    index["shared_state_owner"] = None
+                    index["shared_state_claim"] = None
             history = getattr(self.parent(), "runHistory", None)
-            self._infos = tuple(_info(row) for row in status.list_accounts(
-                self.config, self.store, logged_uid=self._logged.uid if self._logged else "",
+            infos = tuple(_info(row) for row in status.list_accounts(
+                self.config, store, logged_uid=logged.uid if logged else "",
                 records=history.records() if history else None))
-            self._index = index
-            self._problems = self.store.problems()
+            problems = store.problems()
             previous = self._signature
-            current = next((a for a in self._infos if a.uid == uid), None)
-            plan = self.store.read(uid, "plan.yaml") if current and current.plan == "independent" else {}
-            signature = (backend, uid, current.plan if current else None, plan)
+            current = next((a for a in infos if a.uid == uid), None)
+            plan = store.read(uid, "plan.yaml") if current and current.plan == "independent" else {}
+            signature = (
+                backend,
+                uid,
+                current.plan if current else None,
+                current.refresh_hour if current else None,
+                current.game_path if current else None,
+                plan,
+            )
+            layer = getattr(self.config, "_account_layer", None)
+            layer_role = getattr(getattr(layer, "store", None), "role", None)
+            view_changed = signature != previous or self.config.bound_account != uid
+            role_mismatch = uid is not None and layer_role != store.role
+            needs_bind = view_changed or role_mismatch or getattr(self.config, "_account_binding_blocked", False)
+            if needs_bind:
+                self._finish_editing()
+                self.config.bind_account(uid, store=store)
+            elif uid:
+                state = store.path(uid, "state.yaml")
+                if self._stamp(state) != self._file_stamps.get(state):
+                    self.config.reload_account_files()
+            bound_layer = getattr(self.config, "_account_layer", None)
+            bound_role = getattr(getattr(bound_layer, "store", None), "role", None)
+            if self.config.bound_account != uid or (uid is not None and bound_role != store.role):
+                raise RuntimeError("账号绑定状态未同步完成")
+            self.config._account_binding_blocked = False
+            self._binding_error = ""
+            self._logged = logged
+            self._infos = infos
+            self._index = index
+            self._problems = problems
             self._signature = signature
-            if not in_desktop_twin():
-                if signature != previous:
-                    self._finish_editing()
-                    self.config.bind_account(uid, store=self.store)
-                elif uid:
-                    state = self.store.path(uid, "state.yaml")
-                    if self._stamp(state) != self._file_stamps.get(state):
-                        self.config.reload_account_files()
             self._file_stamps = self._watch_files()
-            if previous is not None and previous != signature:
+            if previous is not None and view_changed:
                 self.bindingChanged.emit()
+            self.changed.emit()
+            return True
         except (OSError, ValueError, RuntimeError) as error:
             log.warning(f"读取账号资料失败：{error}")
-        self.changed.emit()
+            layer = getattr(self.config, "_account_layer", None)
+            layer_role = getattr(getattr(layer, "store", None), "role", None)
+            role_mismatch = (
+                (bound_resolved and target_uid is not None and layer_role != store.role)
+                or (not bound_resolved and layer is not None and layer_role != store.role)
+            )
+            uid_mismatch = bound_resolved and self.config.bound_account != target_uid
+            account_involved = (
+                require_sync
+                or uid_mismatch
+                or role_mismatch
+                or (bound_resolved and (target_uid is not None or self.config.bound_account is not None))
+                or (not bound_resolved and (self.config.bound_account is not None or self._index.get("enabled", False)))
+            )
+            if account_involved:
+                self.config._account_binding_blocked = True
+                self._binding_error = str(error)
+            self.changed.emit()
+            return False
 
     @staticmethod
     def _finish_editing():
@@ -243,12 +324,20 @@ class AccountModel(QObject):
         """账号数据读取、转换时遇到的问题，已按当前语言翻译。"""
         return self._problems
 
+    def binding_blocked(self):
+        return bool(getattr(self.config, "_account_binding_blocked", False))
+
+    def binding_error(self):
+        return self._binding_error if self.binding_blocked() else ""
+
     def readonly(self):
-        return in_desktop_twin() or self.store.role != "ui" or getattr(self.config, "writes_suspended", False)
+        return (
+            self.store.role != "ui"
+            or getattr(self.config, "writes_suspended", False)
+            or self.binding_blocked()
+        )
 
     def unsupported_reason(self):
-        if in_desktop_twin():
-            return tr("桌面分身中账号页只读，请在主桌面管理账号")
         backend = configured_backend(self.config)
         if sys.platform != "win32" or backend != "local":
             return tr("多账号轮流仅支持 Windows 上的「本地客户端」运行方式，当前按单账号运行")
@@ -261,7 +350,7 @@ class AccountModel(QObject):
         a = next((a for a in self._infos if a.logged_in), None) or next(iter(self._infos), None)
         return a.name if a else ""
 
-    def login(self, path=""):
+    def login(self, path="", *, store=None):
         if sys.platform != "win32" or configured_backend(self.config) != "local" and not path:
             return None
         path = path or self.config.shared_value("game_path", "")
@@ -269,7 +358,7 @@ class AccountModel(QObject):
         if value is None:
             return None
         uid = str(value)
-        rows = self.store.index()["accounts"]
+        rows = (store or self._active_store()).index()["accounts"]
         row = next((r for r in rows if r["uid"] == uid), {})
         colors = [r["color"] for r in rows]
         return Login(uid, masked_uid(uid), gameaccount.server_for_path(path) or "cn", row.get("name", ""),
@@ -309,7 +398,7 @@ class AccountModel(QObject):
             return BY_ID[page].icon if page in BY_ID else "FIF.HOME" if page == "overview" else "FIF.SETTING"
 
         return tuple(Diff(d.key, icon(d.page), d.page_title, d.title,
-                          d.account_text, d.shared_text, d.subkey) for d in differences(self.config, uid, store=self.store))
+                          d.account_text, d.shared_text, d.subkey) for d in differences(self.config, uid, store=self._active_store()))
 
     def _outcome(self, operation):
         try:
@@ -320,20 +409,31 @@ class AccountModel(QObject):
                 return Outcome(False, tr("无法读写账号文件或登录信息：{error}").format(error=str(error)))
             return Outcome(False, reason_text(getattr(error, "reason", None), tr(str(error))))
 
-    def _change(self, operation):
+    def _write_guard(self, *, selecting=False):
+        # 只读时不能切换正在查看的账号。提交设置时被拒绝则是保存失败。
+        rejected = _AccountWarning if selecting else Outcome
+        if self.binding_blocked():
+            return rejected(False, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"))
         if self.readonly():
-            return Outcome(False, tr("账号资料当前只读"))
+            return rejected(False, tr("账号资料当前只读"))
+        return None
+
+    def _change(self, operation, *, selecting=False):
+        if (blocked := self._write_guard(selecting=selecting)) is not None:
+            return blocked
         if self._working:
-            return Outcome(False, tr("正在处理账号操作，请稍后再试"))
+            return _AccountWarning(False, tr("正在处理账号操作，请稍后再试"))
         result = self._outcome(operation)
-        self.refresh()
+        # 写入本身失败时始终保留 _outcome 的错误，不能被后续刷新结果覆盖。
+        if not self.refresh() and result.ok:
+            return _AccountWarning(False, tr("账号设置已保存，但读取最新账号配置失败，请稍后重试"))
         return result
 
     def _background(self, operation, after=None):
-        if self.readonly():
-            return Outcome(False, tr("账号资料当前只读"))
+        if (blocked := self._write_guard()) is not None:
+            return blocked
         if self.busy():
-            return Outcome(False, tr("任务或账号操作正在运行，请稍后再试"))
+            return _AccountWarning(False, tr("任务或账号操作正在运行，请稍后再试"))
         self._working = True
         def worker():
             try:
@@ -348,18 +448,21 @@ class AccountModel(QObject):
 
     def _completed(self, result, after):
         self._working = False
-        self.refresh()
-        self.operationFinished.emit(result)
+        # 后续回调依据后台操作本身的结果，界面还要说明账号资料是否已刷新。
+        feedback = result
+        if not self.refresh() and result.ok:
+            feedback = _AccountWarning(False, result.text + "\n" + tr("账号配置同步失败"))
+        self.operationFinished.emit(feedback)
         if result.ok and after:
             after()
 
     def set_current(self, uid):
         self._finish_editing()
-        return self._change(lambda: self.store.set_current(uid))
+        return self._change(lambda: self.store.set_current(uid), selecting=True)
 
     def set_enabled(self, on):
         if self.busy():
-            return Outcome(False, tr("任务正在运行，结束后才能更改多账号开关"))
+            return _AccountWarning(False, tr("任务正在运行，结束后才能更改多账号开关"))
         self._finish_editing()
         return self._change(lambda: layers.set_enabled(self.store, self.config, bool(on)))
 
@@ -371,7 +474,7 @@ class AccountModel(QObject):
 
     def set_switch_method(self, method):
         if self.busy():
-            return Outcome(False, tr("任务正在运行，结束后才能更改切换方式"))
+            return _AccountWarning(False, tr("任务正在运行，结束后才能更改切换方式"))
         return self._change(lambda: self.store.set_switch_method(method))
 
     def set_login_hint(self, uid, hint):
@@ -395,7 +498,7 @@ class AccountModel(QObject):
 
     def save_credentials(self, uid, login, password):
         if not login or not password:
-            return Outcome(False, tr("账号和密码都需要填写"))
+            return _AccountWarning(False, tr("账号和密码都需要填写"))
         return self._change(lambda: self.store.save_credentials(uid, login, password))
 
     def clear_credentials(self, uid):
@@ -412,7 +515,7 @@ class AccountModel(QObject):
                     if a.get("status") in ("running", "waiting")}
         reserved.add((record.get("account") or {}).get("uid"))
         if self.busy() and (uid in reserved or not any(reserved)):
-            return Outcome(False, tr("此账号正在运行或等待轮流，暂时无法删除"))
+            return _AccountWarning(False, tr("此账号正在运行或等待轮流，暂时无法删除"))
         return self._change(lambda: self.store.delete(uid))
 
     def add_current(self, name, path="", expected_uid=None, hint=None):
@@ -430,6 +533,7 @@ class AccountModel(QObject):
                 if path:
                     fields["game_path"] = path
                 self.store.add(str(value), **fields)
+                self.store.clear_shared_state_owner(unless_uid=str(value))
                 return Outcome(True, tr("账号已添加"))
             return self._background(add)
 
@@ -453,10 +557,10 @@ class AccountModel(QObject):
         return self._background(clear)
 
     def switch_to(self, uid):
-        if self.readonly():
-            return Outcome(False, tr("账号资料当前只读"))
+        if (blocked := self._write_guard(selecting=True)) is not None:
+            return blocked
         if sys.platform != "win32":
-            return Outcome(False, tr("切换登录需要 Windows 本地客户端"))
+            return _AccountWarning(False, tr("切换登录需要 Windows 本地客户端"))
         active = self.active()
         if active:
             result = self.set_current(uid)
@@ -466,17 +570,21 @@ class AccountModel(QObject):
         if info is not None and info.switch_method == "game":
             # 不写注册表：按账号运行时在游戏登录框里切换。
             return (Outcome(True, tr("已切换查看的账号，按账号运行时会在游戏登录框里切换")) if active else
-                    Outcome(False, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它")))
+                    _AccountWarning(False, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它")))
         try:
             in_use = self.busy() or bool(running_clients())
         except (OSError, RuntimeError) as error:
             return Outcome(False, reason_text(getattr(error, "reason", None), str(error)))
         if in_use:
             return (Outcome(True, tr("已切换查看的账号，下次运行时切换登录")) if active else
-                    Outcome(False, tr("游戏或任务仍在运行，请结束后再切换登录")))
+                    _AccountWarning(False, tr("游戏或任务仍在运行，请结束后再切换登录")))
         return self.prepare_login(uid)
 
     def prepare_login(self, uid, after=None):
+        info = next((a for a in self._infos if a.uid == uid), None)
+        if info is not None and info.switch_method == "game":
+            return _AccountWarning(False, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它"))
+
         def switch():
             snapshots.switch_login(self.store, uid)
             return Outcome(True, tr("已切换登录"))
@@ -488,13 +596,13 @@ class AccountModel(QObject):
             str(self.store.root if uid is None else self.store.path(uid, "state.yaml").parent)))
 
     def run(self, uid):
-        if not self.active() or self.busy() or self.store.account(uid) is None:
+        if self.binding_blocked() or not self.active() or self.busy() or self.store.account(uid) is None:
             return Outcome(False, tr("此账号现在无法运行"))
         self.parent()._onStartTask({"program": "self", "args": "main", "account": uid})
         return Outcome(True)
 
     def run_all(self):
-        if not self.active() or self.busy() or not any(a.rotate for a in self.accounts()):
+        if self.binding_blocked() or not self.active() or self.busy() or not any(a.rotate for a in self.accounts()):
             return Outcome(False, tr("当前没有可轮流运行的账号"))
         self.parent().runController.start_all()
         return Outcome(True)

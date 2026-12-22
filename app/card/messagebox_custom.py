@@ -3,15 +3,16 @@ from PySide6.QtWidgets import QLabel, QHBoxLayout, QVBoxLayout, QToolButton, QCo
 from PySide6.QtGui import QPainter, QPen, QPixmap, QDesktopServices, QFont
 from qfluentwidgets import (MessageBox, LineEdit, ComboBox, EditableComboBox, DateTimeEdit,
                             BodyLabel, FluentStyleSheet, TextEdit, Slider, FluentIcon, qconfig, StrongBodyLabel,
-                            isDarkTheme, PrimaryPushSettingCard, InfoBar, InfoBarIcon, InfoBarPosition, PushButton,
+                            isDarkTheme, PrimaryPushSettingCard, InfoBarIcon, InfoBarPosition, PushButton,
                             CheckBox, SimpleCardWidget, TextBrowser, TextWrap, setCustomStyleSheet)
 from app.components.ascii_spin_box import AsciiSpinBox
 from app.common.accent import accent_html
 from app.common.design_tokens import DARK, LIGHT
 from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot
-from app.common.notice import NoticeEvent
+from app.common.notice import NoticeEvent, NoticeLevel
 from app.components.mascot_dialog import add_mascot
+from app.components.notice_bar import FluentInfoBar, show_notice
 from app.components.update_banner import UpdateBanner
 from app.components.update_notice import UpdateNoticeStrip
 from app.overview.style import notice_colors, primary_button_qss, with_alpha
@@ -34,6 +35,8 @@ import sys
 from module.update.changelog import (VersionNote, changelog_url, clean_release_body,
                                      is_allowed_note_url, render_update_sections,
                                      split_update_html_blocks)
+from module.update.version_check import OFFICIAL_DOWNLOAD_URL, supports_in_app_update
+from utils.paths import is_macos_app_bundle
 
 
 def _cleanup_infobars(widget):
@@ -43,7 +46,7 @@ def _cleanup_infobars(widget):
     while an InfoBar is still animating/painting.
     """
     try:
-        for bar in widget.findChildren(InfoBar):
+        for bar in widget.findChildren(FluentInfoBar):
             try:
                 bar.hide()
             except Exception:
@@ -58,6 +61,12 @@ def _cleanup_infobars(widget):
                 pass
     except Exception:
         pass
+
+
+def show_input_warning(dialog: MessageBox, text: str, *, title: str | None = None):
+    """用户可以留在当前对话框修正输入。"""
+    show_notice(NoticeLevel.WARNING, text, title=title or dialog.titleLabel.text(),
+                parent=dialog, position=InfoBarPosition.TOP, duration=3000)
 
 
 def setup_completer(combo_box, items):
@@ -507,7 +516,18 @@ class UpdateAlertCard(QWidget):
 class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
     historyCancelled = Signal()
 
-    def __init__(self, title: str, content: str, parent=None):
+    def __init__(
+        self,
+        title: str,
+        content: str,
+        parent=None,
+        *,
+        release_url: str = "",
+        has_macos_dmg: bool | None = None,
+        can_in_app_update: bool | None = None,
+    ):
+        self._release_url = (release_url or "").strip()
+        self._has_macos_dmg = None if has_macos_dmg is None else bool(has_macos_dmg)
         raw_html = None if "<style>" in content else content
         styled_content = accent_html(content) if "<style>" in content else style_update_notes_html(content)
         super().__init__(title, styled_content, parent)
@@ -539,6 +559,13 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self.buttonLayout.addWidget(self.cancelButton, 1, Qt.AlignmentFlag.AlignVCenter)
         self.buttonLayout.addWidget(self.yesButton, 1, Qt.AlignmentFlag.AlignVCenter)
 
+        if can_in_app_update is None:
+            self._in_app_update = supports_in_app_update() and not (
+                sys.platform == "darwin" and self._has_macos_dmg is False
+            )
+        else:
+            self._in_app_update = bool(can_in_app_update)
+
         self.githubUpdateCard = PrimaryPushSettingCard(
             tr('立即更新'),
             FIF.GITHUB,
@@ -546,11 +573,16 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
             tr("直接从 GitHub 下载并更新")
         )
 
+        mirror_desc = (
+            tr("Mirror酱 用户可以通过 CDK 高速下载并更新")
+            if sys.platform == "darwin"
+            else tr("Mirror酱 用户可以通过 CDK 高速更新（支持任意版本间增量更新）")
+        )
         self.mirrorchyanUpdateCard = PrimaryPushSettingCard(
             tr('立即更新'),
             FIF.CLOUD,
             tr('Mirror酱 服务 ⚡'),
-            tr("Mirror酱 用户可以通过 CDK 高速更新（支持任意版本间增量更新）")
+            mirror_desc,
         )
         for card in (self.githubUpdateCard, self.mirrorchyanUpdateCard):
             style_card_button(card)
@@ -591,19 +623,73 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
 
         # 卡片先进布局并强制布局计算：PrimaryPushSettingCard 的 sizeHint 偏小
         # （约 34px，实际 70px），必须取布局后的真实高度才能算准非滚动部分。
-        self.textLayout.addWidget(self.githubUpdateCard, 0, Qt.AlignmentFlag.AlignTop)
-        self.textLayout.addWidget(self.mirrorchyanUpdateCard, 0, Qt.AlignmentFlag.AlignTop)
-        self.textLayout.activate()
+        if self._in_app_update:
+            self.officialDownloadCard = None
+            self.textLayout.addWidget(self.githubUpdateCard, 0, Qt.AlignmentFlag.AlignTop)
+            self.textLayout.addWidget(self.mirrorchyanUpdateCard, 0, Qt.AlignmentFlag.AlignTop)
+            self.textLayout.activate()
+            cards_height = self.githubUpdateCard.height() + self.mirrorchyanUpdateCard.height()
+            spacing_count = 4
+        else:
+            for card in (self.githubUpdateCard, self.mirrorchyanUpdateCard):
+                card.setParent(self.widget)
+                card.setEnabled(False)
+                card.hide()
+            is_macos_bundle = sys.platform == "darwin" and is_macos_app_bundle()
+            has_release_url = bool(self._release_url and is_allowed_note_url(self._release_url))
+            if is_macos_bundle and self._has_macos_dmg is True:
+                guide_text = tr("下载最新 macOS 安装包（.dmg），打开后拖入「应用程序」替换原应用即可，现有设置和数据不会丢失")
+                card_btn = tr("前往下载") if has_release_url else tr("前往官网")
+                card_title = tr("前往发布页下载新版") if has_release_url else tr("前往官网下载新版")
+            elif is_macos_bundle and self._has_macos_dmg is False:
+                guide_text = tr("当前新版本暂未提供兼容的 macOS 安装包，请前往发布页查看更新详情")
+                card_btn = tr("前往查看") if has_release_url else tr("前往官网")
+                card_title = tr("查看版本发布页") if has_release_url else tr("前往官网下载新版")
+            elif is_macos_bundle:
+                guide_text = (
+                    tr("发现新版本，请前往发布页查看安装包")
+                    if has_release_url
+                    else tr("发现新版本，请前往官网查看安装包")
+                )
+                card_btn = tr("前往查看") if has_release_url else tr("前往官网")
+                card_title = tr("查看版本发布页") if has_release_url else tr("前往官网下载新版")
+            else:
+                guide_text = (
+                    tr("当前平台暂不支持自动更新，请前往发布页查看最新版本")
+                    if has_release_url
+                    else tr("当前平台暂不支持自动更新，请前往官网下载最新版本")
+                )
+                card_btn = tr("前往查看") if has_release_url else tr("前往官网")
+                card_title = tr("查看版本发布页") if has_release_url else tr("前往官网下载新版")
+            wrapped_guide, _ = TextWrap.wrap(guide_text, 56, False)
+            self.officialDownloadCard = PrimaryPushSettingCard(
+                card_btn,
+                FIF.GLOBE,
+                card_title,
+                wrapped_guide,
+                self.widget,
+            )
+            style_card_button(self.officialDownloadCard)
+            card_height = (
+                self.officialDownloadCard.titleLabel.sizeHint().height()
+                + self.officialDownloadCard.contentLabel.sizeHint().height()
+                + 30
+            )
+            self.officialDownloadCard.setFixedHeight(max(70, card_height))
+            self.officialDownloadCard.clicked.connect(self._openOfficialDownload)
+            self.textLayout.addWidget(self.officialDownloadCard, 0, Qt.AlignmentFlag.AlignTop)
+            self.textLayout.activate()
+            cards_height = self.officialDownloadCard.height()
+            spacing_count = 3
 
-        # 非滚动部分的高度：横幅 + 布局边距 + 小标题 + 两张更新卡片 + 按钮区 + 间距 + 余量
+        # 非滚动部分的高度：横幅 + 布局边距 + 小标题 + 更新卡片 + 按钮区 + 间距 + 余量
         chrome = (self.banner.height()
                   + self.textLayout.contentsMargins().top()
                   + self.textLayout.contentsMargins().bottom()
                   + self.notesLabel.sizeHint().height()
-                  + self.githubUpdateCard.height()
-                  + self.mirrorchyanUpdateCard.height()
+                  + cards_height
                   + self.buttonGroup.height()
-                  + self.textLayout.spacing() * 4
+                  + self.textLayout.spacing() * spacing_count
                   + 24)
         self._scroll = build_scroll_area(content_container, host_width, host_height, chrome)
         self.textLayout.insertWidget(1, self._scroll)
@@ -614,9 +700,9 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self._heightAnimation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._heightAnimation.valueChanged.connect(lambda value: self._scroll.setFixedHeight(int(value)))
 
-    def showMirrorMismatch(self):
+    def showMirrorUnavailable(self, message: str):
         card = self.mirrorchyanUpdateCard
-        card.setContent(TextWrap.wrap(tr("该渠道版本与目标版本不一致，请稍后重试"), 46, False)[0])
+        card.setContent(TextWrap.wrap(message, 46, False)[0])
         card.vBoxLayout.removeWidget(card.contentLabel)
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -625,6 +711,9 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         row.addStretch()
         card.vBoxLayout.addLayout(row)
         card.setEnabled(False)
+
+    def showMirrorMismatch(self):
+        self.showMirrorUnavailable(tr("该渠道版本与目标版本不一致，请稍后重试"))
 
     def prepareHistory(self, current: str, target: str, latest_note: str):
         self._history_target = target
@@ -760,6 +849,14 @@ class MessageBoxHtmlUpdate(SplitFadeDialogMixin, MessageBox):
         self.historyCancelled.emit()
         super().done(code)
 
+    def _download_target_url(self) -> str:
+        if self._release_url and is_allowed_note_url(self._release_url):
+            return self._release_url
+        return OFFICIAL_DOWNLOAD_URL
+
+    def _openOfficialDownload(self):
+        QDesktopServices.openUrl(QUrl(self._download_target_url()))
+
     def open_url(self, url):
         if is_allowed_note_url(url):
             QDesktopServices.openUrl(QUrl(url))
@@ -888,10 +985,26 @@ class MessageBoxTutorial(MessageBox):
 
 
 class MessageBoxUpdate(MessageBoxHtmlUpdate):
-    def __init__(self, title: str, content: str, parent=None):
-        super().__init__(title, content, parent)
+    def __init__(
+        self,
+        title: str,
+        content: str,
+        parent=None,
+        *,
+        release_url: str = "",
+        has_macos_dmg: bool | None = None,
+        can_in_app_update: bool | None = None,
+    ):
+        super().__init__(
+            title,
+            content,
+            parent,
+            release_url=release_url,
+            has_macos_dmg=has_macos_dmg,
+            can_in_app_update=can_in_app_update,
+        )
 
-        self.yesButton.setText(tr('手动下载'))
+        self.yesButton.setText(tr('手动下载') if self._in_app_update else 'GitHub Releases')
         self.cancelButton.setText(tr('好的'))
 
 
@@ -914,14 +1027,12 @@ class MessageBoxDisclaimer(MessageBoxHtml):
         return self._opened_at is not None and (time.monotonic() - self._opened_at) >= self._min_confirm_seconds
 
     def _show_fast_warning(self):
-        InfoBar.error(
+        show_notice(
+            NoticeLevel.WARNING, "",
             title=base64.b64decode("6ZiF6K+75pe26Ze05aSq55+t5LqG77yM5aSa5YGc55WZ5LiA5Lya5ZCnKO+8vuKIgO+8vuKXjyk=").decode("utf-8"),
-            content="",
-            orient=Qt.Horizontal,
-            isClosable=True,
             position=InfoBarPosition.TOP,
             duration=5000,
-            parent=self
+            parent=self,
         )
 
     def accept(self):
@@ -1114,14 +1225,8 @@ class MessageBoxInstance(MessageBox):
 
             # 检查输入是否匹配任一有效选项
             if input_text not in valid_options:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('"{type}"的输入"{input_text}"不在可选项中，请重新选择').format(type=type, input_text=input_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('"{type}"的输入"{input_text}"不在可选项中，请重新选择').format(type=type, input_text=input_text),
                 )
                 return False
 
@@ -1282,26 +1387,14 @@ class MessageBoxTeam(MessageBox):
             tech_text = techComboBox.currentText()
 
             if char_text not in valid_chars:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}号位角色"{char_text}"不在可选项中，请重新选择').format(i=i, char_text=char_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('第{i}号位角色"{char_text}"不在可选项中，请重新选择').format(i=i, char_text=char_text),
                 )
                 return False
 
             if tech_text not in valid_techs:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}号位秘技"{tech_text}"不在可选项中，请重新选择').format(i=i, tech_text=tech_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('第{i}号位秘技"{tech_text}"不在可选项中，请重新选择').format(i=i, tech_text=tech_text),
                 )
                 return False
 
@@ -1372,14 +1465,8 @@ class MessageBoxFriends(MessageBox):
             char_text = charComboBox.text()
 
             if char_text not in valid_chars:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}个好友角色"{char_text}"不在可选项中，请重新选择').format(i=i, char_text=char_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('第{i}个好友角色"{char_text}"不在可选项中，请重新选择').format(i=i, char_text=char_text),
                 )
                 return False
 
@@ -1504,15 +1591,7 @@ class MessageBoxPowerPlan(MessageBox):
         """添加一行体力计划配置"""
         # 检查是否已达到最大数量限制
         if not loading and len(self.plan_rows) >= 8:
-            InfoBar.warning(
-                title=tr('无法添加'),
-                content=tr('已达到最大计划数量'),
-                orient=Qt.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self
-            )
+            show_input_warning(self, tr('已达到最大计划数量'), title=tr('无法添加'))
             return
 
         horizontalLayout = QHBoxLayout()
@@ -1650,27 +1729,13 @@ class MessageBoxPowerPlan(MessageBox):
             input_text = nameCombo.text()
 
             if not instance_type or instance_type not in self.template:
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}个计划的副本类型无效').format(i=i),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
-                )
+                show_input_warning(self, tr('第{i}个计划的副本类型无效').format(i=i))
                 return False
 
             # 检查输入是否匹配任一有效选项
             if input_text not in self._valid_instance_names(instance_type):
-                InfoBar.error(
-                    title=tr('输入错误'),
-                    content=tr('第{i}个计划的副本名称"{input_text}"不在可选项中，请重新选择').format(i=i, input_text=input_text),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
+                show_input_warning(
+                    self, tr('第{i}个计划的副本名称"{input_text}"不在可选项中，请重新选择').format(i=i, input_text=input_text),
                 )
                 return False
 

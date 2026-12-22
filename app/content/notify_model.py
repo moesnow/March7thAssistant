@@ -2,9 +2,11 @@ from copy import deepcopy
 from secrets import randbelow
 
 from PySide6.QtCore import QObject, QRunnable, QThread, QThreadPool, QTimer, Signal, Slot
-from qfluentwidgets import InfoBar, MessageBox, StateToolTip
+from qfluentwidgets import MessageBox, StateToolTip
 
 from app.card.messagebox_custom import MessageBoxTutorial
+from app.common.notice import NoticeEvent
+from app.components.notice_bar import InfoBar, show_notice
 from module.channel_catalog import CHANNEL_BY_ID
 from module.config import cfg
 from module.localization import tr
@@ -175,7 +177,11 @@ class NotifyModel(QObject):
             self.config.set_value(key, value)
             init_notifiers()
         if self._tooltip:
-            self._tooltip.setContent(tr("绑定成功") if success else tr("绑定失败"))
-            self._tooltip.setState(True)
+            # StateToolTip 完成时只能画对勾，结果交给分级提示。
+            self._tooltip.close()
+            self._tooltip.deleteLater()
             self._tooltip = None
+            event = NoticeEvent.COMPLETED if success else NoticeEvent.FAILED
+            show_notice(event.level, tr("绑定成功") if success else tr("绑定失败"),
+                        title=tr("自动绑定收件标识"), parent=self.window)
         self.bound.emit(success, key, value)

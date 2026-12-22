@@ -3,9 +3,13 @@ package top.m7a
 import android.Manifest
 import android.app.ActivityManager
 import android.app.Application
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -13,8 +17,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
+import androidx.annotation.StringRes
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -25,17 +31,31 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
@@ -51,14 +71,21 @@ import top.m7a.ui.AppActions
 import top.m7a.ui.Appearance
 import top.m7a.ui.EvernightIntro
 import top.m7a.ui.DeviceInfo
+import top.m7a.ui.FeedbackFrameSelection
+import top.m7a.ui.FeedbackNotice
 import top.m7a.ui.GitHubUpdateReleases
+import top.m7a.ui.HOME_TASKS
 import top.m7a.ui.M7ATheme
+import top.m7a.ui.Notice
+import top.m7a.ui.NoticeEvent
+import top.m7a.ui.NoticeLevel
 import top.m7a.ui.ThemeMode
 import top.m7a.ui.UpdateCheckController
 import top.m7a.ui.UpdateApkStore
 import top.m7a.ui.apkInstallIntent
 import top.m7a.ui.demoFrom
 import top.m7a.ui.rememberDemoUpdater
+import top.m7a.ui.rememberedWebLogin
 import top.m7a.ui.reportServerFrom
 import top.m7a.ui.unknownApkSourcesIntent
 
@@ -66,48 +93,103 @@ import top.m7a.ui.unknownApkSourcesIntent
 internal fun shouldKeepScreenOn(state: TaskState, demoMode: Boolean): Boolean =
     !demoMode && state.busy && !state.panelOff
 
+/** 需要跨应用或对话框显示的系统提示，使用文字标明级别。 */
+internal enum class SystemNotice(val level: NoticeLevel, @param:StringRes val text: Int) {
+    OPEN_FAILED(NoticeEvent.FAILED.level, R.string.no_app_to_open),
+    INSTALL_PERMISSION(NoticeLevel.WARNING, R.string.update_install_permission),
+    INSTALLER_FAILED(NoticeEvent.FAILED.level, R.string.update_install_failed),
+    SHIZUKU_FAILED(NoticeEvent.FAILED.level, R.string.shizuku_install_failed);
+
+    val label = if (level == NoticeLevel.WARNING) R.string.logs_filter_warning else R.string.logs_filter_error
+}
+
 class MainActivity : ComponentActivity() {
     private val controller by lazy { TaskController.get(this) }
     private lateinit var appearance: Appearance
     private val updatePreferences by lazy { UpdatePreferences(applicationContext) }
+    private val liveUpdater by lazy { ViewModelProvider(this)[AndroidUpdateViewModel::class.java].updater }
     private val usage by lazy { UsageTelemetry.get(this) }
     private val reporter by lazy { IssueReporter.get(this) }
     private var demoMode = false
     private var demoHonorPrompt by mutableStateOf(false)
     private var demoOplusPrompt by mutableStateOf(false)
     private var demoDisplayScalePrompt by mutableStateOf(false)
+    private lateinit var signaturePromptGate: UnofficialSignaturePromptGate
+    private var showUnofficialSignatureDialog by mutableStateOf(false)
     private var notificationsAllowed by mutableStateOf(true)
     private var ignoringBatteryOptimizations by mutableStateOf<Boolean?>(null)
     private var powerSaveMode by mutableStateOf<Boolean?>(null)
     private var colorCorrectionActive by mutableStateOf<Boolean?>(null)
     private var hasOplusGameAssistant by mutableStateOf(false)
     private var telemetryEnabled by mutableStateOf(true)
+    private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, MODE_PRIVATE) }
+    /** 网页版上次确认过已登录。App 重启后网页登录态回到 UNKNOWN，首页据此直接给「开始」。 */
+    private var webLoginRemembered by mutableStateOf(false)
+    /** 首页大按钮固定跑的任务。任务页里单独开始的任务不改它。 */
+    private var homeTask by mutableStateOf(TaskId.ROUTINE)
     private var preparingShizukuInstall = false
     private var packingFeedback by mutableStateOf(false)
-    private var feedbackWithFrames = true
+    private var pendingFeedbackSelection: BooleanArray? = null
+    private val feedbackNotices = SnackbarHostState()
+    private var screenOffRegistered = false
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && !demoMode) {
+                controller.onScreenOff()
+            }
+        }
+    }
 
     private val notificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshNotifications()
         controller.start()
     }
     private val feedbackRequest = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { target ->
-        if (target != null) saveFeedback(target)
+        val selection = FeedbackFrameSelection.restore(pendingFeedbackSelection)
+        pendingFeedbackSelection = null
+        if (target != null) saveFeedback(target, selection) else showFeedbackNotice(FeedbackNotice.CANCELED)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBooleanArray(FEEDBACK_SELECTION, pendingFeedbackSelection)
+        outState.putBoolean(UNOFFICIAL_SIGNATURE_VISIBLE, signaturePromptGate.visible)
+        outState.putBoolean(UNOFFICIAL_SIGNATURE_ARMED, signaturePromptGate.armed)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingFeedbackSelection = savedInstanceState?.getBooleanArray(FEEDBACK_SELECTION)
         telemetryEnabled = usage.enabled
+        webLoginRemembered = uiPrefs.getBoolean(KEY_WEB_LOGIN, false)
         val demo = demoFrom(intent)
         demoMode = demo != null
+        val shouldWarnSignature = if (demo != null) {
+            demo.unofficialSignaturePrompt
+        } else {
+            checkAppSignature().shouldWarnOnLaunch
+        }
+        signaturePromptGate = UnofficialSignaturePromptGate(
+            shouldWarn = shouldWarnSignature,
+            initialVisible = savedInstanceState?.getBoolean(UNOFFICIAL_SIGNATURE_VISIBLE, false) ?: false,
+            initialArmed = savedInstanceState?.getBoolean(UNOFFICIAL_SIGNATURE_ARMED, true) ?: true,
+        )
+        showUnofficialSignatureDialog = signaturePromptGate.visible
+        homeTask = if (demo != null) demo.homeTask ?: demo.state.task.takeIf { it in HOME_TASKS } ?: TaskId.ROUTINE else loadHomeTask()
+        if (!demoMode) {
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenOffRegistered = true
+        }
         demoHonorPrompt = demo?.state?.honorSmartResolutionPrompt == true
         demoOplusPrompt = demo?.state?.oplusPermissionMonitoringPrompt == true
         demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
         appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
-        val liveUpdater by lazy {
-            val updates = ViewModelProvider(this)[AndroidUpdateViewModel::class.java]
-            updates.updater
-        }
         val actions = actions()
         setContent {
             val dark = when (appearance.mode) {
@@ -121,6 +203,9 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
             val state by controller.state.collectAsStateWithLifecycle()
+            LaunchedEffect(state.webLogin, state.errorCode) {
+                if (demo == null) rememberWebLogin(rememberedWebLogin(webLoginRemembered, state.webLogin, state.errorCode))
+            }
             val keepScreenOn = shouldKeepScreenOn(state, demo != null)
             DisposableEffect(keepScreenOn) {
                 if (keepScreenOn) {
@@ -138,6 +223,7 @@ class MainActivity : ComponentActivity() {
             val reportHistory by reporter.history.collectAsStateWithLifecycle()
             val device = remember(
                 notificationsAllowed, ignoringBatteryOptimizations, powerSaveMode, colorCorrectionActive, hasOplusGameAssistant,
+                webLoginRemembered, homeTask,
             ) {
                 DeviceInfo(
                     sdk = demo?.sdk ?: Build.VERSION.SDK_INT,
@@ -152,6 +238,8 @@ class MainActivity : ComponentActivity() {
                     powerSaveMode = if (demo != null) demo.powerSaveMode else powerSaveMode,
                     colorCorrectionActive = if (demo != null) null else colorCorrectionActive,
                     hasOplusGameAssistant = if (demo != null) demo.oplus == true else hasOplusGameAssistant,
+                    webLoginRemembered = if (demo != null) demo.webLoginRemembered else webLoginRemembered,
+                    homeTask = homeTask,
                 )
             }
             val evernight = appearance.evernightActive
@@ -173,9 +261,16 @@ class MainActivity : ComponentActivity() {
                                 displayScalePrompt = demoDisplayScalePrompt,
                             ),
                             demo.logs, controller::catalog, device, appearance, actions, updatePreferences,
-                            initialTab = demo.tab, initialPage = demo.page, updater = preview, telemetryEnabled = telemetryEnabled,
+                            initialTab = demo.tab, initialPage = demo.page, initialPageArg = demo.pageArg, initialLive = demo.live,
+                            updater = preview, telemetryEnabled = telemetryEnabled,
                             lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = demo.report ?: ReportState.Idle, reportHistory = demo.reportHistory,
+                            demoMode = true,
+                            unofficialSignaturePrompt = showUnofficialSignatureDialog,
+                            onDismissUnofficialSignaturePrompt = {
+                                signaturePromptGate.onDismiss()
+                                showUnofficialSignatureDialog = false
+                            },
                         )
                     } else {
                         val gamePreview by controller.preview.collectAsStateWithLifecycle()
@@ -184,7 +279,24 @@ class MainActivity : ComponentActivity() {
                             updater = liveUpdater, gamePreview = gamePreview, telemetryEnabled = telemetryEnabled,
                             lastRun = lastRun, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = report, reportHistory = reportHistory,
+                            unofficialSignaturePrompt = showUnofficialSignatureDialog,
+                            onDismissUnofficialSignaturePrompt = {
+                                signaturePromptGate.onDismiss()
+                                showUnofficialSignatureDialog = false
+                            },
                         )
+                    }
+                    // 系统分享面板挡住界面时暂停计时，回到应用后仍能看到打包提示。
+                    if (lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED) {
+                        SnackbarHost(
+                            feedbackNotices,
+                            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp),
+                        ) { data ->
+                            val message = data.visuals as FeedbackMessage
+                            Surface(shape = MaterialTheme.shapes.medium) {
+                                Notice(message.notice.level, message.message)
+                            }
+                        }
                     }
                     if (appearance.intro != null) EvernightIntro(appearance)
                 }
@@ -195,16 +307,35 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         appearance.visible = true
-        if (!demoMode) controller.appVisibilityChanged(true)
+        showUnofficialSignatureDialog = signaturePromptGate.onStart()
+        if (!demoMode) {
+            controller.appVisibilityChanged(true)
+            liveUpdater.check(automatic = true)
+        }
     }
 
     override fun onStop() {
+        signaturePromptGate.onStop(isChangingConfigurations)
         if (!isChangingConfigurations) {
-            if (!demoMode) controller.appVisibilityChanged(false)
+            if (!demoMode) {
+                controller.appVisibilityChanged(false)
+                controller.onActivityBackgrounded()
+            }
             appearance.visible = false
             appearance.finishIntro()
         }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (screenOffRegistered) {
+            runCatching { unregisterReceiver(screenOffReceiver) }
+            screenOffRegistered = false
+        }
+        if (!demoMode) {
+            controller.onActivityDestroyed(this, isChangingConfigurations, isFinishing)
+        }
+        super.onDestroy()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -228,8 +359,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        usage.appOpened()
+        usage.appOpened(controller.currentWebViewDiagnostics())
         controller.foregroundChanged(resumed = true)
+        if (!demoMode) {
+            val locked = runCatching { getSystemService(KeyguardManager::class.java).isKeyguardLocked }.getOrDefault(false)
+            controller.onActivityForegroundResumed(locked)
+        }
         controller.refreshPermission()
         controller.recover()
         refreshNotifications()
@@ -241,7 +376,7 @@ class MainActivity : ComponentActivity() {
         start = ::start,
         stop = controller::stop,
         selectTask = { controller.selectTask(it) },
-        updateConfig = { controller.updateConfig(it) },
+        tryUpdateConfig = controller::updateConfig,
         selectPrivilege = { controller.selectPrivilege(it) },
         requestPermission = controller::requestPermission,
         showManualGrant = controller::showManualGrant,
@@ -281,12 +416,16 @@ class MainActivity : ComponentActivity() {
             if (demoMode) demoDisplayScalePrompt = false
             else controller.dismissDisplayScalePrompt()
         },
-        saveFeedback = { withFrames ->
-            feedbackWithFrames = withFrames
+        saveFeedback = { selection ->
+            pendingFeedbackSelection = selection.savedState()
             runCatching { feedbackRequest.launch(feedbackFileName(System.currentTimeMillis())) }
-                .onFailure { toast(R.string.no_app_to_open) }
+                .onFailure {
+                    pendingFeedbackSelection = null
+                    showFeedbackNotice(FeedbackNotice.PICKER_FAILED)
+                }
         },
         shareFeedback = ::shareFeedback,
+        pendingReport = reporter::pendingReport,
         uploadReport = ::uploadReport,
         copyReportCode = ::copyReportCode,
         dismissReport = { reporter.dismiss() },
@@ -294,7 +433,50 @@ class MainActivity : ComponentActivity() {
             usage.setEnabled(it)
             telemetryEnabled = usage.enabled
         },
+        // 演示模式不碰真实的运行方式、WebView 和任务。
+        selectRunMode = { if (!demoMode) controller.selectRunMode(it) },
+        recheckWebView = { if (!demoMode) controller.recheckWebView() },
+        openWebViewUpdate = { if (!controller.openWebViewUpdate(this)) toast(SystemNotice.OPEN_FAILED) },
+        openWebLogin = { if (!demoMode) controller.openWebLogin() },
+        closeWebLogin = { if (!demoMode) controller.closeWebLogin() },
+        logoutWebLogin = { onCleared ->
+            if (demoMode) {
+                onCleared()
+            } else {
+                rememberWebLogin(false)
+                controller.logoutWebLogin {
+                    if (!isFinishing && !isDestroyed) onCleared()
+                }
+            }
+        },
+        resumeTask = { if (!demoMode) controller.resumeTask() },
+        // 先选中再开始；选不上（运行中或这种运行方式没有这个任务）就什么都不做，免得开始了别的任务。
+        startTask = { task -> if (!demoMode && controller.selectTask(task)) start() },
+        setHomeTask = ::saveHomeTask,
+        setWebStreamDimmed = { if (!demoMode) controller.setWebStreamDimmed(it) },
+        attachWebView = { if (!demoMode) controller.attachWebView(this, it) },
+        detachWebView = { if (!demoMode) controller.detachWebView(it) },
     )
+
+    /** 读首页任务。第一次用到时沿用原来选中的任务（能放在首页的那几项），以后就不再跟着任务页里开始的任务变。 */
+    private fun loadHomeTask(): TaskId {
+        val saved = uiPrefs.getString(KEY_HOME_TASK, null)?.let { name -> TaskId.entries.firstOrNull { it.name == name } }
+        if (saved != null) return saved
+        val migrated = controller.state.value.task.takeIf { it in HOME_TASKS } ?: TaskId.ROUTINE
+        uiPrefs.edit().putString(KEY_HOME_TASK, migrated.name).apply()
+        return migrated
+    }
+
+    private fun saveHomeTask(task: TaskId) {
+        homeTask = task
+        if (!demoMode) uiPrefs.edit().putString(KEY_HOME_TASK, task.name).apply()
+    }
+
+    private fun rememberWebLogin(value: Boolean) {
+        if (value == webLoginRemembered) return
+        webLoginRemembered = value
+        uiPrefs.edit().putBoolean(KEY_WEB_LOGIN, value).apply()
+    }
 
     /** Android 13 起先问一次通知权限，前台服务的进度和停止按钮靠它显示。无论是否允许都继续启动。 */
     private fun start() {
@@ -341,11 +523,11 @@ class MainActivity : ComponentActivity() {
         try {
             if (!packageManager.canRequestPackageInstalls()) {
                 startActivity(unknownApkSourcesIntent(this))
-                toast(R.string.update_install_permission)
+                toast(SystemNotice.INSTALL_PERMISSION)
                 return
             }
         } catch (_: Exception) {
-            toast(R.string.update_install_failed)
+            toast(SystemNotice.INSTALLER_FAILED)
             return
         }
         preparingShizukuInstall = true
@@ -355,29 +537,45 @@ class MainActivity : ComponentActivity() {
                 if (shizukuPermission() != PermissionState.NOT_INSTALLED) {
                     controller.refreshPermission()
                 } else if (!controller.state.value.busy) {
-                    startActivity(apkInstallIntent(this@MainActivity, apk))
+                    open(apkInstallIntent(this@MainActivity, apk), SystemNotice.INSTALLER_FAILED)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                toast(R.string.shizuku_install_failed)
+                toast(SystemNotice.SHIZUKU_FAILED)
             } finally {
                 preparingShizukuInstall = false
             }
         }
     }
 
-    private fun saveFeedback(target: Uri) {
+    private class FeedbackMessage(val notice: FeedbackNotice, override val message: String) : SnackbarVisuals {
+        override val actionLabel: String? = null
+        override val withDismissAction = false
+        override val duration = SnackbarDuration.Short
+    }
+
+    private fun showFeedbackNotice(notice: FeedbackNotice) {
+        lifecycleScope.launch {
+            feedbackNotices.currentSnackbarData?.dismiss()
+            feedbackNotices.showSnackbar(FeedbackMessage(notice, tr(notice.text)))
+        }
+    }
+
+    private fun saveFeedback(target: Uri, selection: FeedbackFrameSelection) {
         if (packingFeedback) return
         packingFeedback = true
         lifecycleScope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        checkNotNull(contentResolver.openOutputStream(target)).use { controller.writeFeedback(it, feedbackWithFrames) }
-                    }.isSuccess
+                        checkNotNull(contentResolver.openOutputStream(target)).use { output ->
+                            val status = controller.writeFeedback(output, selection.withFrames)
+                            selection.missingFromPackage(status)
+                        }
+                    }
                 }
-                toast(if (saved) R.string.feedback_saved else R.string.feedback_failed)
+                showFeedbackNotice(FeedbackNotice.saved(result))
             } finally {
                 packingFeedback = false
             }
@@ -385,20 +583,20 @@ class MainActivity : ComponentActivity() {
     }
 
     /** 打包到缓存目录再交给系统分享面板。 */
-    private fun shareFeedback(withFrames: Boolean) {
+    private fun shareFeedback(selection: FeedbackFrameSelection) {
         if (packingFeedback) return
         packingFeedback = true
         lifecycleScope.launch {
             try {
-                val file = withContext(Dispatchers.IO) {
+                val (file, missingFrames) = withContext(Dispatchers.IO) {
                     // 缓存里只留最新的一份。
                     val folder = File(cacheDir, FEEDBACK_FOLDER).apply {
                         deleteRecursively()
                         mkdirs()
                     }
-                    File(folder, feedbackFileName(System.currentTimeMillis())).also { zip ->
-                        zip.outputStream().use { controller.writeFeedback(it, withFrames) }
-                    }
+                    val zip = File(folder, feedbackFileName(System.currentTimeMillis()))
+                    val status = zip.outputStream().use { controller.writeFeedback(it, selection.withFrames) }
+                    zip to selection.missingFromPackage(status)
                 }
                 val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.feedback", file)
                 val send = Intent(Intent.ACTION_SEND)
@@ -407,10 +605,11 @@ class MainActivity : ComponentActivity() {
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 send.clipData = ClipData.newRawUri(null, uri)
                 startActivity(Intent.createChooser(send, tr(R.string.feedback_share_title)))
+                FeedbackNotice.packed(missingFrames)?.let(::showFeedbackNotice)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                toast(R.string.feedback_failed)
+                showFeedbackNotice(FeedbackNotice.SHARE_FAILED)
             } finally {
                 packingFeedback = false
             }
@@ -430,8 +629,7 @@ class MainActivity : ComponentActivity() {
         val copied = runCatching {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr(R.string.feedback_code_label), code))
         }.isSuccess
-        // Android 13 起系统自己会提示已复制。
-        if (copied && Build.VERSION.SDK_INT < 33) toast(R.string.feedback_code_copied)
+        FeedbackNotice.copied(copied, Build.VERSION.SDK_INT)?.let(::showFeedbackNotice)
     }
 
     private fun openDisplaySettings() {
@@ -464,15 +662,25 @@ class MainActivity : ComponentActivity() {
 
     private fun view(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 
-    private fun open(intent: Intent) {
-        runCatching { startActivity(intent) }.onFailure { toast(R.string.no_app_to_open) }
+    private fun open(intent: Intent, failure: SystemNotice = SystemNotice.OPEN_FAILED) {
+        runCatching { startActivity(intent) }.onFailure { toast(failure) }
     }
 
-    private fun toast(message: Int) = Toast.makeText(this, tr(message), Toast.LENGTH_SHORT).show()
+    private fun toast(notice: SystemNotice) {
+        val message = tr(R.string.brief_pair, tr(notice.label), tr(notice.text))
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
 
     companion object {
+        private const val FEEDBACK_SELECTION = "feedback.selection"
+        private const val UNOFFICIAL_SIGNATURE_VISIBLE = "unofficial_signature.visible"
+        private const val UNOFFICIAL_SIGNATURE_ARMED = "unofficial_signature.armed"
         // 与 res/xml/feedback_paths.xml 的 cache-path 一致。
         private const val FEEDBACK_FOLDER = "feedback"
+        // 与 AppearanceViewModel 共用界面自己的偏好文件。
+        private const val UI_PREFS = "ui"
+        private const val KEY_WEB_LOGIN = "web_login_remembered"
+        private const val KEY_HOME_TASK = "home_task"
         private const val PROJECT_PAGE = "https://github.com/moesnow/March7thAssistant"
         private var askedForNotifications = false
     }
@@ -500,7 +708,6 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
                         ok
                     }
                     done(saved)
-                    if (!saved) Toast.makeText(app, R.string.theme_save_failed, Toast.LENGTH_SHORT).show()
                 }
             }
         },
@@ -524,10 +731,7 @@ internal class AndroidUpdateViewModel(application: Application) : AndroidViewMod
         initialDetectedVersion = preferences.detectedVersion,
         saveDetectedVersion = preferences::setDetectedVersion,
         restorePackage = packages::restore,
+        now = SystemClock::elapsedRealtime,
     )
     val updater = AndroidAppUpdater(viewModelScope, checker, packages)
-
-    init {
-        updater.check(automatic = true)
-    }
 }

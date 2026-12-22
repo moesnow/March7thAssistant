@@ -5,18 +5,13 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from .input_base import InputBase, input_deadline_reached, limit_input_deadline, record_input_dispatch
+from .input_base import (
+    GameWindowLost, InputBase, InputInterrupted, _input_wait_limit,
+    input_deadline_reached, input_wait_limit, limit_input_deadline, record_input_dispatch,
+)
 from .windows_input import (WINDOW_EMPTY, WINDOW_EXITED, WINDOW_HIDDEN, WINDOW_MINIMIZED, WINDOW_MISSING,
                             CursorUnavailable, WindowGoneError)
 from utils.pause import pause_ctl
-
-
-class InputInterrupted(RuntimeError):
-    """后台输入无法继续且需要用户处理（例如窗口持续最小化、无法读写光标）；不会触发重启游戏。"""
-
-
-class GameWindowLost(RuntimeError):
-    """游戏进程已退出或长时间找不到游戏窗口：与前台模式找不到窗口一样按普通错误处理（启动阶段会重启游戏）。"""
 
 
 class _PauseRequested(Exception):
@@ -108,21 +103,6 @@ _WINDOW_TEXT = {
 
 # 窗口暂时不可用（最小化、隐藏、重建）时，截图和输入最多等待多久（秒），与前台截图找不到窗口时的重试时限一致。
 WINDOW_WAIT_SECONDS = 60
-
-# 本线程内后台输入的阻塞等待上限（秒），包括等待鼠标空闲和等待窗口恢复；
-# None 表示任务进程的默认行为：鼠标一直等到空闲、窗口最多等 WINDOW_WAIT_SECONDS（可随时暂停或停止）。
-_input_wait_limit = ContextVar('background_input_wait_limit', default=None)
-
-
-@contextmanager
-def input_wait_limit(seconds, *, deadline=None):
-    """限制后台输入的阻塞等待，并按可选的单调时钟截止时间检查输入。"""
-    token = _input_wait_limit.set(max(0.0, float(seconds)))
-    try:
-        with limit_input_deadline(deadline):
-            yield
-    finally:
-        _input_wait_limit.reset(token)
 
 
 class BackgroundInput(InputBase):

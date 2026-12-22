@@ -88,4 +88,85 @@ class ReportServerTest {
         assertTrue(log.contains("UID:***"))
         assertFalse(log.contains("100937547"))
     }
+
+    @Test
+    fun webViewCloudReportReachesServerWithDiagnosticsAnd1080pFrame() {
+        val base = System.getenv("M7A_REPORT_SERVER").orEmpty()
+        assumeTrue("没有设置 M7A_REPORT_SERVER", base.isNotBlank())
+        val token = System.getenv("M7A_REPORT_TOKEN") ?: "preview"
+
+        val frames = folder.newFolder()
+        ImageIO.write(BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB), "png", File(frames, "error-1.png"))
+        File(frames, "frames.json").writeText("""[{"file":"error-1.png","message":"大厅通行证已遮挡","ocr":true}]""")
+        val wv = WebViewDiagnostics(
+            provider = "com.android.webview",
+            version = "101.0.4951.61",
+            minVersion = 82,
+            bridgeVersion = "2026.12.1",
+            checkResult = "ready",
+            firstConnectResult = "ok",
+            lastLaunchResult = "webview_no_frame",
+            lastLaunchErrorCode = "webview_no_frame",
+        )
+        val record = RunRecord(
+            id = UUID.randomUUID().toString(),
+            task = TaskId.DAILY,
+            privilege = Privilege.SHIZUKU,
+            client = GameClient.CLOUD,
+            startedAt = 1_000,
+            version = "v2026.12.12",
+            environment = environmentLine("v2026.12.12", "M2007J17C", "12", 32, Privilege.SHIZUKU, "云·星穹铁道", RunMode.WEBVIEW_CLOUD, wv),
+            finishedAt = 2_000,
+            result = "webview_no_frame",
+            failure = "云游戏串流未出画面",
+            runMode = RunMode.WEBVIEW_CLOUD,
+            webViewProvider = wv.provider,
+            webViewVersion = wv.version,
+            bridgeVersion = wv.bridgeVersion,
+            webViewCheckResult = wv.checkResult,
+            webViewFirstConnectResult = wv.firstConnectResult,
+            webViewLastLaunchResult = wv.lastLaunchResult,
+            webViewLastLaunchErrorCode = wv.lastLaunchErrorCode,
+        )
+        val sources = FeedbackSources(
+            record,
+            folder.newFile().apply {
+                writeText("[12:00:00 INFO APP -] ${record.environment}\n[12:00:00 INFO APP -] ${wv.toLogSummary("12", 32)}\n")
+            },
+            emptyList(),
+            readFeedbackFrames(frames),
+            linkedMapOf(
+                "run_mode" to "webview_cloud",
+                "device" to linkedMapOf("manufacturer" to "Xiaomi", "brand" to "Redmi", "model" to "M2007J17C"),
+                "system" to linkedMapOf("release" to "12", "sdk" to 32),
+                "permission" to linkedMapOf("privilege" to "none", "state" to "not_required"),
+                "webview" to wv.toMap(),
+            ),
+            "{}",
+        )
+        val input = ReportInput(
+            sources, true, "联调：网页云游戏上报", "webview_no_frame",
+            Privilege.SHIZUKU, GameClient.CLOUD, "v2026.12.12",
+            runMode = RunMode.WEBVIEW_CLOUD,
+            webView = wv,
+        )
+        val pkg = writeReportPackage(folder.newFolder(), record.id, input)
+        val install = UUID.randomUUID().toString().replace("-", "")
+        val secret = install + install
+
+        val sent = ReportClient(base).send(pkg, install, secret) as ReportOutcome.Sent
+        val id = sent.code.replace("-", "")
+        val detail = Json.decode(get("$base/api/reports/$id", token)) as Map<*, *>
+        assertEquals(true, detail["complete"])
+        assertEquals("none", detail["privilege"])
+        assertEquals("webview_cloud", detail["run_mode"])
+        assertEquals("com.android.webview", detail["webview_provider"])
+        assertEquals("101.0.4951.61", detail["webview_version"])
+        assertEquals("2026.12.1", detail["bridge_version"])
+        assertEquals("ready", detail["webview_check_result"])
+        assertEquals("ok", detail["webview_first_connect_result"])
+        assertEquals("webview_no_frame", detail["webview_last_launch_result"])
+        assertEquals("webview_no_frame", detail["webview_last_launch_error_code"])
+        assertEquals(if (sent.framesSkipped) 0L else 1L, detail["image_count"])
+    }
 }

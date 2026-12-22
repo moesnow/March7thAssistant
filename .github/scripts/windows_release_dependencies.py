@@ -15,9 +15,12 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 SEVEN_ZIP = ROOT / "assets/binary/7za.exe"
 SOURCES = {
-    "moesnow/Auto_Simulated_Universe": ("Auto_Simulated_Universe.zip", "Auto_Simulated_Universe"),
-    "linruowuyin/Fhoe-Rail": ("Fhoe-Rail.zip", "Fhoe-Rail"),
-    "winTEuser/Genshin_StarRail_fps_unlocker": ("Unlocker*.exe", "Genshin_StarRail_fps_unlocker"),
+    "moesnow/Auto_Simulated_Universe": (("Auto_Simulated_Universe.zip",), "Auto_Simulated_Universe"),
+    "linruowuyin/Fhoe-Rail": (("Fhoe-Rail.zip",), "Fhoe-Rail"),
+    "winTEuser/Genshin_StarRail_fps_unlocker": (
+        ("Unlocker*.exe", "Unlocker*.7z", "Unlocker*.zip"),
+        "Genshin_StarRail_fps_unlocker",
+    ),
 }
 REQUIRED_EXECUTABLES = (
     "Auto_Simulated_Universe/diver.exe",
@@ -34,14 +37,19 @@ def sha256(path):
 
 def resolve(manifest):
     releases = {}
-    for repo, (pattern, _) in SOURCES.items():
+    for repo, (patterns, _) in SOURCES.items():
         release = json.loads(subprocess.check_output(
             ["gh", "api", f"repos/{repo}/releases/latest"], encoding="utf-8", timeout=45,
         ))
-        assets = [asset for asset in release["assets"] if asset["state"] == "uploaded"
-                  and fnmatchcase(asset["name"], pattern)]
+        uploaded = [asset for asset in release["assets"] if asset["state"] == "uploaded"]
+        assets = []
+        for pattern in patterns:
+            matched = [asset for asset in uploaded if fnmatchcase(asset["name"], pattern)]
+            if matched:
+                assets = matched
+                break
         if len(assets) != 1:
-            raise ValueError(f"{repo} 找不到唯一的发行附件 {pattern}")
+            raise ValueError(f"{repo} 找不到唯一的发行附件 {' / '.join(patterns)}")
         asset = assets[0]
         digest = asset.get("digest") or ""
         if (not re.fullmatch(r"[\w.][\w.-]*", release["tag_name"])
@@ -92,12 +100,27 @@ def stage(manifest):
         payload.mkdir()
         for repo, (_, folder) in SOURCES.items():
             archive = download(repo, releases[repo], scratch)
-            if archive.suffix == ".zip":
+            suffix = archive.suffix.lower()
+            if folder == "Genshin_StarRail_fps_unlocker":
+                target = payload / folder / "unlocker.exe"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if suffix in (".7z", ".zip"):
+                    extract_dir = scratch / f"extract-{folder}"
+                    extract_dir.mkdir(parents=True, exist_ok=True)
+                    subprocess.run([str(SEVEN_ZIP), "x", "-y", str(archive), f"-o{extract_dir}"], check=True)
+                    exes = [
+                        path for path in extract_dir.rglob("*")
+                        if path.is_file() and fnmatchcase(path.name.lower(), "unlocker*.exe")
+                    ]
+                    if len(exes) != 1:
+                        raise ValueError(f"{repo} 压缩包中找不到唯一的 Unlocker*.exe")
+                    shutil.copyfile(exes[0], target)
+                else:
+                    shutil.copyfile(archive, target)
+            elif suffix in (".zip", ".7z"):
                 subprocess.run([str(SEVEN_ZIP), "x", "-y", str(archive), f"-o{payload}"], check=True)
             else:
-                target = payload / folder / "unlocker.exe"
-                target.parent.mkdir()
-                shutil.copyfile(archive, target)
+                raise ValueError(f"{repo} 不支持的附件格式：{archive.name}")
         require_files(payload / path for path in REQUIRED_EXECUTABLES)
         for _, folder in SOURCES.values():
             shutil.copytree(payload / folder, ROOT / "3rdparty" / folder, dirs_exist_ok=True)

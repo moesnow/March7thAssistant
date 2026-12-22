@@ -76,6 +76,7 @@ def _idle():
         WindowsGraphicsRegistry,
         backup_exists,
         backup_path,
+        display_backup_path,
         recover_temporary_graphics,
         restore_temporary_graphics,
     )
@@ -85,7 +86,7 @@ def _idle():
     if not restore_temporary_graphics(final=True):
         raise SnapshotError("graphics_pending", "临时画质尚未恢复，请稍后再试")
     recover_temporary_graphics(logging.getLogger(__name__))
-    if backup_exists(backup_path()):
+    if backup_exists(backup_path()) or backup_exists(display_backup_path()):
         raise SnapshotError("graphics_pending", "临时画质尚未恢复，请稍后再试")
 
 
@@ -132,6 +133,7 @@ def save_current(store, game_path=None, *, expected_uid=None):
         fields["game_path"] = os.fspath(game_path)
     store.update(uid, **fields)
     _saved(store, uid)
+    store.clear_shared_state_owner(unless_uid=uid)
     return uid
 
 
@@ -209,10 +211,13 @@ def switch_login(store, uid, game_path=None, *, ensure_idle=None):
         from .layers import own_game_path
 
         game_path = own_game_path(row, store.read(uid, "state.yaml")) or None
-    return restore(store, uid, game_path, ensure_idle=ensure_idle)
+    changed = restore(store, uid, game_path, ensure_idle=ensure_idle)
+    store.clear_shared_state_owner(unless_uid=uid)
+    return changed
 
 
 def clear_login(store, game_path=None):
     store._require(ui=True)
     _idle()
     registry.gamereg_delete_all(game_path)
+    store.clear_shared_state_owner()

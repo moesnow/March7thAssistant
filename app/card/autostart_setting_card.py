@@ -26,7 +26,8 @@ from qfluentwidgets import (
     SubtitleLabel,
     SwitchButton,
 )
-from app.components.notice_bar import InfoBar
+from app.common.notice import NoticeEvent
+from app.components.notice_bar import show_notice
 
 from module.config import cfg
 from module.localization import tr
@@ -113,12 +114,16 @@ class AutostartConfigDialog(MessageBoxBase):
         return True
 
     def accept(self):
-        cfg.set_values({
-            "autostart_open_gui": self.openGuiCheck.isChecked(),
-            "autostart_minimize": self.minimizeCheck.isChecked(),
-            "autostart_gui_task": self.guiTaskCombo.currentData() or "",
-            "autostart_headless_task": self.headlessTaskCombo.currentData() or "main",
-        })
+        try:
+            cfg.set_values({
+                "autostart_open_gui": self.openGuiCheck.isChecked(),
+                "autostart_minimize": self.minimizeCheck.isChecked(),
+                "autostart_gui_task": self.guiTaskCombo.currentData() or "",
+                "autostart_headless_task": self.headlessTaskCombo.currentData() or "main",
+            })
+        except OSError as error:
+            show_notice(NoticeEvent.FAILED.level, str(error), title=tr("无法保存设置"), duration=5000, parent=self)
+            return
         super().accept()
 
 
@@ -211,72 +216,30 @@ class AutostartSettingCard(SettingCard):
             self.setValue(isChecked)
             self.checkedChanged.emit(isChecked)
             signalBus.autostartChanged.emit(self)
-            if isChecked:
-                InfoBar.success(
-                    title=tr('开机启动已开启'),
-                    content="",
-                    orient=Qt.Orientation.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=1000,
-                    parent=self.window()
-                )
-            else:
-                InfoBar.info(
-                    title=tr('开机启动已关闭'),
-                    content="",
-                    orient=Qt.Orientation.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=1000,
-                    parent=self.window()
-                )
+            title = tr('开机启动已开启') if isChecked else tr('开机启动已关闭')
+            show_notice(NoticeEvent.COMPLETED.level, "", title=title, position=InfoBarPosition.TOP, parent=self.window())
         else:
             self.setValue(not isChecked)
-            InfoBar.error(
-                title=tr('开机启动设置失败'),
-                content=tr('请检查日志后重试') if isChecked else tr('请以管理员权限运行后重试'),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self.window()
-            )
+            show_notice(NoticeEvent.FAILED.level, tr('请检查日志后重试') if isChecked else tr('请以管理员权限运行后重试'),
+                        title=tr('开机启动设置失败'), position=InfoBarPosition.TOP, duration=3000, parent=self.window())
 
     def __onConfigClicked(self):
         dialog = AutostartConfigDialog(self.window())
         if dialog.exec():
             self.refreshState()
-            InfoBar.success(
-                title=tr('开机启动设置已保存'),
-                content="",
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=1000,
-                parent=self.window()
-            )
+            if cfg._readonly or cfg.writes_suspended:
+                show_notice(NoticeEvent.FAILED.level, tr("配置写入已暂停，请恢复后再保存。"),
+                            title=tr("无法保存设置"), position=InfoBarPosition.TOP, duration=5000, parent=self.window())
+            else:
+                show_notice(NoticeEvent.COMPLETED.level, "", title=tr('开机启动设置已保存'),
+                            position=InfoBarPosition.TOP, parent=self.window())
 
     def __onUpgradeClicked(self):
         if autostart.remove_legacy_task():
             self.refreshState()
             signalBus.autostartChanged.emit(self)
-            InfoBar.success(
-                title=tr('已升级到新版开机启动'),
-                content=tr('旧的计划任务已删除，请按需配置并重新开启开关'),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self.window()
-            )
+            show_notice(NoticeEvent.COMPLETED.level, tr('旧的计划任务已删除，请按需配置并重新开启开关'),
+                        title=tr('已升级到新版开机启动'), position=InfoBarPosition.TOP, duration=3000, parent=self.window())
         else:
-            InfoBar.error(
-                title=tr('升级到新版失败'),
-                content=tr('删除旧的计划任务失败，请重试'),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self.window()
-            )
+            show_notice(NoticeEvent.FAILED.level, tr('删除旧的计划任务失败，请重试'),
+                        title=tr('升级到新版失败'), position=InfoBarPosition.TOP, duration=3000, parent=self.window())

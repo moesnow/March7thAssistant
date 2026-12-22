@@ -404,10 +404,10 @@ def test_language_rollback_on_new_page_failure(editable, qtbot, monkeypatch, com
         return factory(*args, **kwargs)
 
     monkeypatch.setattr(owner, name, fail_in_english)
-    warning = Mock()
-    monkeypatch.setattr("app.main_window.InfoBar.warning", warning)
+    error = Mock()
+    monkeypatch.setattr("app.main_window.InfoBar.error", error)
     w._on_ui_language_changed("en_US")
-    qtbot.waitUntil(lambda: warning.called, timeout=15000)
+    qtbot.waitUntil(lambda: error.called, timeout=15000)
     assert localization.get_current_language() == "zh_CN" and cfg.ui_language == previous
     assert w.settingInterface is before
     assert w.taskInterface.currentTask() == "reward"

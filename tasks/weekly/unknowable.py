@@ -3,12 +3,12 @@
 from contextlib import contextmanager
 from difflib import SequenceMatcher
 import math
+import sys
 import time
 
 from module.automation import auto
 from module.automation.automation import screenshot_retry_timeout
-from module.automation.background_input import GameWindowLost, InputInterrupted
-from module.automation.input_base import limit_input_deadline
+from module.automation.input_base import GameWindowLost, InputInterrupted, limit_input_deadline
 from module.config import cfg
 from module.config.platform import get_control_backend, get_ui_profile
 from module.game import get_game_controller
@@ -18,9 +18,13 @@ from tasks.base.list_drag import drag_to_edge
 from tasks.base.task_steps import GameRecoveryError
 from tasks.base.universe_expansion import ExpansionSelectionError, select_expansion, selected_expansion
 from tasks.weekly import unknowable_ui as ui
-from utils.desktop_twin import SessionContext
 from utils.pause import pause_ctl
 from utils.runs import publish_progress
+
+if sys.platform == "win32":
+    from utils.desktop_twin import SessionContext
+else:
+    SessionContext = None
 
 
 class UnknowableError(RuntimeError):
@@ -47,6 +51,17 @@ class UnknowableStoryRequired(UnknowableUnavailable):
 class UnknowableTombLocked(UnknowableUnavailable):
     reason = "unknowable_tomb_locked"
     notification_message = "不可知域已停止：主界面尚未解锁「谁人的陵寝」，请先手动通关前置剧情关卡后再运行。"
+
+
+def _is_android():
+    return sys.platform == "android" or hasattr(sys, "getandroidapilevel")
+
+
+def _android_operation_budget(seconds):
+    """安卓端 CPU 全屏 1080p OCR 单次可达数秒，适当放宽单步时限且保持桌面端完全不变。"""
+    if _is_android():
+        return max(seconds * 3, seconds + 30)
+    return seconds
 
 
 class UnknowableDomain:
@@ -94,27 +109,28 @@ class UnknowableDomain:
         self.fourth_skipped = False
         self._hud_collapse_failed_stage = None
         self._workbench_switched_slot = False
-        self.session = SessionContext.from_environment()
+        self.session = SessionContext.from_environment() if SessionContext is not None else None
         pause_ctl.register_input(self)
 
     def release_all(self):
         self._release()
 
-    def _check(self):
+    def _check(self, *, ignore_operation=False):
         pause_ctl.checkpoint()
         if self.session:
             self.session.check()
         now = time.monotonic()
         if self.deadline is not None and now >= self.deadline:
             raise UnknowableTimeout("不可知域已到达单局时限，当前对局已保留")
-        if self.operation_deadline is not None and now >= self.operation_deadline:
+        if not ignore_operation and self.operation_deadline is not None and now >= self.operation_deadline:
             raise UnknowableError("当前步骤超时")
 
     @contextmanager
     def _operation(self, seconds):
         old = self.operation_deadline
+        budget = _android_operation_budget(seconds)
         self.operation_deadline = min(value for value in (
-            time.monotonic() + seconds, old, self.deadline) if value is not None)
+            time.monotonic() + budget, old, self.deadline) if value is not None)
         try:
             with limit_input_deadline(self.operation_deadline):
                 yield
@@ -196,7 +212,7 @@ class UnknowableDomain:
                 if self.held and fast.interaction_ready:
                     self._release()
                 frame = ui.Frame.read(image)
-                self._check()
+                self._check(ignore_operation=_is_android())
                 self.frame = frame
                 if frame.page == "story_required":
                     raise UnknowableStoryRequired(
@@ -234,6 +250,8 @@ class UnknowableDomain:
     def _action(self, frame, locate, done, message, *, seconds=15, attempts=3, receipt_seconds=3,
                 wait_on_input_error=False):
         """一个操作共用发送、等待和重试预算，先等迟到回执再考虑重发。"""
+        if _is_android():
+            receipt_seconds = max(receipt_seconds, 12)
         with self._operation(seconds):
             sent_count = 0
             while sent_count < attempts:
@@ -276,7 +294,7 @@ class UnknowableDomain:
         publish_progress(phase="interrupted", unknowable_completed=self.completed,
                          unknowable_restarts=self.restarts, interruption_reason=kind.reason)
         terminal = kind(message)
-        if self.frame:
+        if self.frame and not _is_android():
             try:
                 from pathlib import Path
                 from utils import paths

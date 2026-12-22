@@ -263,7 +263,8 @@ def test_real_1080p_over_3mb_is_scaled(root, monkeypatch):
 def test_frame_still_oversize_is_skipped(root, monkeypatch):
     write_run(root, screenshot=screenshot(root, noise=True))
     monkeypatch.setattr(report, "MAX_PART_BYTES", 10)
-    assert report.prepare().frames == []
+    draft = report.prepare()
+    assert draft.frames == [] and draft.frames_unavailable
 
 
 def test_frames_deduplicate_sort_and_keep_first_last_two(root):
@@ -274,13 +275,15 @@ def test_frames_deduplicate_sort_and_keep_first_last_two(root):
               last_failed_round={"frames": [frames[1], frames[4]], "screenshot": raw[4]})
     draft = report.prepare()
     assert [f.error for f in draft.frames] == ["error-0", "error-3", "error-4"]
+    assert not draft.frames_unavailable
     assert [Path(f.path).name for f in draft.frames] == ["error-1.png", "error-2.png", "error-3.png"]
 
 
 @pytest.mark.parametrize("path", ["../secret.png", "C:/elsewhere/error.png", "missing.png"])
 def test_unavailable_frame_is_skipped(root, path):
     write_run(root, screenshot=path)
-    assert report.prepare().frames == []
+    draft = report.prepare()
+    assert draft.frames == [] and draft.frames_unavailable
 
 
 @pytest.mark.parametrize("outcome,status", [("failed", "failed"), ("timeout", "stopped"), ("failed", "running")])
@@ -674,6 +677,40 @@ def test_frame_masks_known_identity_and_uid_regions(root, monkeypatch):
         assert image.getpixel((650, 500)) == (255, 255, 255)
     with Image.open(raw) as image:
         assert image.getpixel((650, 315)) == (255, 255, 255)
+
+
+def test_pending_keeps_unavailable_frame_warning(root, monkeypatch):
+    write_run(root, screenshot="missing.png")
+    draft = report.prepare()
+    assert draft.frames_unavailable and not draft.frames
+    use_session(monkeypatch, Session([requests.Timeout()]))
+    with pytest.raises(report.ReportProblem):
+        report.submit(draft, include_frames=False, note="retry")
+    resumed = report.prepare()
+    assert resumed.pending and resumed.frames_unavailable and not resumed.frames
+
+    # 旧版待发包没有记录截图是否缺失，仍然可以继续提交。
+    path = report._folder(RID) / "pending.json"
+    pending = json.loads(path.read_bytes())
+    del pending["frames_unavailable"]
+    path.write_text(json.dumps(pending), encoding="utf-8")
+    legacy = report.prepare()
+    assert legacy.pending and not legacy.frames_unavailable
+
+
+@pytest.mark.parametrize("include_frames", [True, False])
+def test_pending_partial_preview_respects_the_attachment_choice(root, monkeypatch, include_frames):
+    write_run(root, frames=[{"file": screenshot(root)}], screenshot="missing.png")
+    draft = report.prepare()
+    assert len(draft.frames) == 1 and draft.frames_unavailable
+    use_session(monkeypatch, Session([requests.Timeout()]))
+    with pytest.raises(report.ReportProblem) as error:
+        report.submit(draft, include_frames=include_frames, note="retry")
+    assert error.value.kind == "network"
+    resumed = report.prepare()
+    assert resumed.pending.include_frames is include_frames
+    assert bool(resumed.frames) is include_frames
+    assert resumed.frames_unavailable is include_frames
 
 
 def test_pending_keeps_frame_time_and_original_no_frame_choice(root, monkeypatch):

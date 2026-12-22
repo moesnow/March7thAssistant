@@ -6,7 +6,7 @@ from qfluentwidgets import (Action, BodyLabel, DropDownPushButton, FluentIcon, P
 from app.common.notice import NoticeLevel
 from app.components.notice_bar import InfoBar, show_notice
 
-from app.content.account_model import AccountModel
+from app.content.account_model import AccountModel, account_rejection_level
 from module.localization import tr
 from module.logger import log
 from .accounts.detail import AccountDetail
@@ -218,7 +218,8 @@ class AccountsInterface(QWidget):
             return False
         if outcome is not None and not outcome.ok:
             if outcome.text:
-                show_notice(rejection_level, outcome.text, title=title, duration=6000, parent=self.window_)
+                level = account_rejection_level(outcome, rejection_level)
+                show_notice(level, outcome.text, title=title, duration=6000, parent=self.window_)
             QTimer.singleShot(0, self, self.refresh)
             return False
         if self.model.working():
@@ -232,8 +233,8 @@ class AccountsInterface(QWidget):
 
     def _operationFinished(self, result):
         if result.text:
-            show = InfoBar.success if result.ok else InfoBar.error
-            show(tr("账号"), result.text, duration=4000, parent=self.window_)
+            level = NoticeLevel.SUCCESS if result.ok else account_rejection_level(result)
+            show_notice(level, result.text, title=tr("账号"), duration=4000, parent=self.window_)
 
     def setEnabledState(self, on):
         if on and not self.model.accounts():

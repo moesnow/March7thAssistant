@@ -97,6 +97,36 @@ def test_backend_visibility_and_running_guard(pages, monkeypatch):
     assert backend.current().control_backend == before
 
 
+@pytest.mark.parametrize("shared", [True, False])
+def test_reset_blocked_or_failed(content_window, monkeypatch, shared):
+    from types import SimpleNamespace
+    from qfluentwidgets import InfoBar, InfoBarIcon
+    from app.pages import decorations
+
+    badge = SimpleNamespace(item=find_setting("banner_path"), refresh=Mock(), _override=object() if shared else None,
+                            owner=SimpleNamespace(window=content_window, host=Mock()))
+    reset = Mock(side_effect=[None, False, PermissionError("busy")])
+    monkeypatch.setattr(decorations, "restore_shared" if shared else "restore_default", reset)
+    for icon in (InfoBarIcon.WARNING, InfoBarIcon.ERROR, InfoBarIcon.ERROR):
+        decorations._Badge._reset(badge)
+        assert content_window.findChildren(InfoBar)[-1].icon == icon
+
+
+def test_reset_default_reports_unchanged_setting_as_failure(pages):
+    from qfluentwidgets import InfoBar, InfoBarIcon
+    from app.pages.decorations import CardDecorations
+
+    window, hosts = pages
+    host = hosts["appearance"]
+    badge = CardDecorations(host, window).badges["overview_show_mascot"]
+    # 旧配置中的字符串值与布尔默认值不同，但开关已是开启状态，不会再发出切换信号。
+    cfg.set_value("overview_show_mascot", "true")
+    assert host.overviewMascotCard.switchButton.isChecked() and is_modified(badge.item)
+    badge.resetButton.click()
+    assert cfg._read_file_config()["overview_show_mascot"] == "true" and is_modified(badge.item)
+    assert window.findChild(InfoBar).icon == InfoBarIcon.ERROR
+
+
 def test_restore_real_controls_and_change_keys(pages, monkeypatch):
     from app.content.settings import notify
     _, hosts = pages
@@ -401,3 +431,41 @@ def test_catalog_icon_names_exist():
     for icon in icons:
         family, member = icon.split(".")
         assert member in enums[family].__members__, icon
+
+
+def test_cloud_queue_time_card_unlimited_default_and_slider_mapping(pages):
+    _, hosts = pages
+    card = hosts["run_mode"].cloudGameMaxQueueTimeCard
+    item = find_setting("cloud_game_max_queue_time")
+
+    # 默认配置为 0（无限制），滑块停在最右端 121，标签显示「无限制」。
+    assert cfg.cloud_game_max_queue_time == 0
+    assert card.slider.maximum() == 121
+    assert card.slider.value() == 121
+    assert card.valueLabel.text() == "无限制"
+
+    # 从「无限制」点减号回到 120 分钟，再点加号切回 0（无限制）。
+    card.decreaseValue()
+    assert cfg.cloud_game_max_queue_time == 120
+    assert card.slider.value() == 120
+    assert card.valueLabel.text() == "120"
+
+    card.increaseValue()
+    assert cfg.cloud_game_max_queue_time == 0
+    assert card.slider.value() == 121
+    assert card.valueLabel.text() == "无限制"
+
+    # 外部/旧配置大于 120 时只钳制到 120，不能误映射为 121（无限制）。
+    card.setConfigValue(180)
+    assert card.slider.value() == 120
+    assert card.valueLabel.text() == "120"
+
+    # 修改为有限分钟后恢复默认，应回到 0 并显示「无限制」。
+    card.setValue(45)
+    assert cfg.cloud_game_max_queue_time == 45
+    assert card.valueLabel.text() == "45"
+    assert restore_default(item, hosts["run_mode"])
+    assert cfg.cloud_game_max_queue_time == 0
+    assert card.slider.value() == 121
+    assert card.valueLabel.text() == "无限制"
+

@@ -126,6 +126,17 @@ def test_sample_renders(page, state, theme):
         setTheme(previous, save=False)
 
 
+def _render_mascot(card):
+    dpr = card.mascot.devicePixelRatioF()
+    image = QImage((card.size().toSizeF() * dpr).toSize(), QImage.Format.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(dpr)
+    image.fill(Qt.GlobalColor.transparent)
+    with QPainter(image) as painter:
+        painter.translate(card.mascot.pos())
+        card.mascot.paintArtwork(painter)
+    return image
+
+
 @pytest.mark.parametrize("width", [760, 1060])
 @pytest.mark.parametrize("night", [False, True])
 def test_overview_figures_share_pose_height_and_touch_card_bottom(page, width, night):
@@ -141,14 +152,8 @@ def test_overview_figures_share_pose_height_and_touch_card_bottom(page, width, n
         assert mascot.geometry().right() == card.rect().right()
         assert card.rect().contains(art)
         # 直接验绘制出来的鞋底；坐姿只看两只鞋，避开桌脚和椅轮。
-        dpr = mascot.devicePixelRatioF()
-        image = QImage((card.size().toSizeF() * dpr).toSize(), QImage.Format.Format_ARGB32_Premultiplied)
-        image.setDevicePixelRatio(dpr)
-        image.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(image)
-        painter.translate(mascot.pos())
-        mascot.paintArtwork(painter)
-        painter.end()
+        image = _render_mascot(card)
+        dpr = image.devicePixelRatio()
         left, right = 0, 1
         if mascot.pose() == greeting.Mascot.TYPING:
             left, right = (0.51, 0.68) if night else (0.37, 0.63)
@@ -632,6 +637,42 @@ def test_umbrella_falls_straight_to_the_floor_before_bouncing(page, qtbot):
     assert mascot.x() == raised.x() and mascot.imageSize() == size
     assert mascot.geometry().bottom() == floor == card.rect().bottom()
     assert page.window().grab(header).toImage() == original
+
+
+@pytest.mark.parametrize("rise", [0, 36])
+def test_mascot_shoes_stay_on_floor_from_first_bounce_frame(page, qtbot, monkeypatch, rise):
+    monkeypatch.setattr(greeting, "animations_enabled", lambda: True)
+    page.move(0, 48)
+    page.setEvernightMode(True)
+    page.render(sample_snapshot("completed"))
+    QApplication.processEvents()
+    card = page.greeting
+    mascot = card.mascot
+    monkeypatch.setattr(mascot._clock, "restart", lambda: 16)
+    start = mascot.imageRect().center()
+    target = mascot.pos() + start - QPoint(40, rise)
+    qtbot.mousePress(mascot, Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(mascot, pos=target - mascot.pos())
+    for _ in range(4):
+        mascot._step()
+    assert abs(mascot._motion.x()) > 1
+    qtbot.mouseRelease(mascot, Qt.MouseButton.LeftButton, pos=target - mascot.pos())
+    if rise:
+        fall = mascot._fall
+        assert fall.state() == fall.State.Running
+        for ms in range(16, fall.duration(), 16):
+            mascot._step()
+            fall.setCurrentTime(ms)
+        fall.setCurrentTime(fall.duration())
+
+    # 控件已经落地时，残余摆动仍可能把实际画出的鞋底抬高。
+    assert mascot.geometry().bottom() == card.rect().bottom()
+    assert mascot.animation.state() == mascot.animation.State.Running
+    mascot.animation.pause()
+    for ms in (0, greeting.PRESS_MS, 194, greeting.BOUNCE_MS):
+        mascot.animation.setCurrentTime(ms)
+        image = _render_mascot(card)
+        assert sum(image.pixelColor(x, image.height() - 1).alpha() >= 128 for x in range(image.width())) >= 3
 
 
 def test_scrolling_while_held_does_not_leave_artwork_on_the_title_bar(page, qtbot):

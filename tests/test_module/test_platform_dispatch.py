@@ -65,23 +65,25 @@ def test_desktop_twin_keeps_local_backend(monkeypatch):
     assert not config.cloud_game_enable
 
 
-def test_desktop_twin_keeps_battle_detection_for_user(monkeypatch):
+def test_desktop_twin_overrides_only_backend_and_input_mode(monkeypatch):
     config = object.__new__(Config)
     config.config = {
         "auto_battle_detect_enable": True,
         "auto_set_resolution_enable": True,
         "auto_lower_graphics_enable": True,
         "auto_set_game_path_enable": True,
+        "update_via_launcher": True,
         "local_control_mode": "background",
     }
     monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "1")
 
-    # 战斗中的检测只按 V 和战斗界面按钮操作，不改动共用设置，沿用用户配置。
+    # 画质、分辨率、自动战斗、游戏路径和启动器更新在分身内均沿用用户配置。
     assert game_option_enabled(config, "auto_battle_detect_enable") is True
-    # 会改动共用游戏设置或系统状态的开关仍然在分身里关闭。
-    assert config.get_value("auto_set_resolution_enable") is False
-    assert config.get_value("auto_lower_graphics_enable") is False
-    assert config.get_value("auto_set_game_path_enable") is False
+    assert config.get_value("auto_set_resolution_enable") is True
+    assert config.get_value("auto_lower_graphics_enable") is True
+    assert config.get_value("auto_set_game_path_enable") is True
+    assert config.get_value("update_via_launcher") is True
+    # 仅本地操作模式与运行方式由分身固定覆盖。
     assert config.get_value("local_control_mode") == "foreground"
 
 

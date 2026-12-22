@@ -457,7 +457,7 @@ class KitchenProductionTests(unittest.TestCase):
             patch.object(kitchen_flow.time, "monotonic", side_effect=lambda: clock[0]),
         ):
             kitchen._send_input("press_key", "e", wait_time=.05)
-        self.assertEqual(kitchen_flow.paused_seconds() - before, 360)
+        self.assertAlmostEqual(kitchen_flow.paused_seconds() - before, 360)
         handler.press_key.assert_called_once_with("e", wait_time=.05)
 
     def test_early_parfait_waits_for_all_four_fruit_keys(self):

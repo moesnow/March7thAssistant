@@ -63,6 +63,10 @@ _LOGIN_PROMPT_EXCLUSIONS = (
     "密码", "密碼", "下载", "下載", "更新", "cancel", "exit", "logout", "password", "download", "update",
 )
 _LOGIN_PROMPT_CONFIRM_LABELS = frozenset({"确认", "确定", "確認", "確定", "confirm", "ok"})
+# B 服启动期隐私政策提示弹窗（若未触发独立 SDK Activity 而留在主 Activity 内）的低频兜底参数。
+_BILIBILI_PRIVACY_PROBE_INTERVAL = 3.5
+_BILIBILI_PRIVACY_COOLDOWN = 5.0
+_BILIBILI_PRIVACY_MAX_TAPS = 3
 # 系统应用分身选择页低频兜底检测参数。
 _CLONE_PICKER_CROP = (240, 380, 1040, 700)
 _CLONE_PICKER_PROBE_INTERVAL = 8.0
@@ -586,6 +590,63 @@ class _LoginErrorPromptWatch:
         return True
 
 
+class _BilibiliPrivacyPromptWatch:
+    """B 服启动期隐私政策提示未弹出独立 SDK Activity 时的有界自动同意兜底。"""
+
+    def __init__(self):
+        self.taps = 0
+        self.next_probe = 0.0
+        self.retry_at = 0.0
+
+    def _sent(self, sent_at):
+        self.taps += 1
+        self.retry_at = sent_at + _BILIBILI_PRIVACY_COOLDOWN
+
+    def handle(self, image, now, controller, inputs, deadline):
+        if now < self.next_probe:
+            return False
+        self.next_probe = now + _BILIBILI_PRIVACY_PROBE_INTERVAL
+        from module.game.adb_sdk import _SDK_CROP, bilibili_privacy_agree_point
+
+        gray = cv2.cvtColor(np.asarray(image.crop(_SDK_CROP)), cv2.COLOR_RGB2GRAY)
+        if float(gray.std()) < _LOGIN_PROMPT_MIN_STD:
+            return False
+        try:
+            point = bilibili_privacy_agree_point(image)
+        except RunStopRequested:
+            raise
+        except Exception as error:
+            log.debug(f"ADB B 服隐私政策弹窗探测 OCR 不可用：{error}")
+            return False
+        if point is None:
+            return False
+        if self.taps >= _BILIBILI_PRIVACY_MAX_TAPS and now >= self.retry_at:
+            raise AdbError(
+                "manual_action_required",
+                tr("B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"),
+            )
+        if now < self.retry_at:
+            return True
+        pause_ctl.check_stop()
+        if time.monotonic() < deadline:
+            dispatched = False
+
+            def sent(sent_at):
+                nonlocal dispatched
+                dispatched = True
+                self._sent(sent_at)
+
+            with observe_input_dispatch(sent, deadline=deadline):
+                clicked = inputs.mouse_click(*point)
+            if clicked:
+                if not dispatched:
+                    self._sent(time.monotonic())
+                controller.log_info(
+                    f"检测到 B 服隐私政策提示，已点按同意（{self.taps}/{_BILIBILI_PRIVACY_MAX_TAPS}）"
+                )
+        return True
+
+
 def _detect_app_clone_picker(image):
     """兜底识别系统「选择要使用的应用」本体/分身选择弹窗。"""
     from module.ocr import ocr
@@ -969,6 +1030,11 @@ def wait_for_game(
     enter_watch = _EnterTapWatch()
     render_watch = _TitleRenderWatch()
     login_prompt_watch = _LoginErrorPromptWatch(on_login_retry)
+    bilibili_privacy_watch = (
+        _BilibiliPrivacyPromptWatch()
+        if getattr(getattr(controller, "game_client", None), "id", None) == "bilibili"
+        else None
+    )
     clone_picker_watch = _AppClonePickerWatch()
     resource_watch = _ResourceUpdateWatch()
     next_enter = 0.0
@@ -1052,6 +1118,12 @@ def wait_for_game(
                                 ):
                                     return screen.current_screen
                         if login_prompt_watch.handle(image, now, controller, inputs, deadline):
+                            enter_watch.reset()
+                            render_watch.reset()
+                            clone_picker_watch.reset()
+                            resource_watch.reset()
+                        elif (bilibili_privacy_watch is not None and enter_watch.taps == 0
+                              and bilibili_privacy_watch.handle(image, now, controller, inputs, deadline)):
                             enter_watch.reset()
                             render_watch.reset()
                             clone_picker_watch.reset()

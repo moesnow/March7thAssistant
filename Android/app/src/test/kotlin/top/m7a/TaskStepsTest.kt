@@ -92,6 +92,85 @@ class TaskStepsTest {
         assertEquals(listOf(disabled(StepId.REDEMPTION)), plannedSteps(TaskId.REDEEM, TaskConfig(), monday))
         val codes = TaskConfig(redemptionCodes = listOf("ABC123"), rewardEnable = false, redemption = false)
         assertEquals(listOf(pending(StepId.REDEMPTION)), plannedSteps(TaskId.REDEEM, codes, monday))
+        // 网页云游戏第二批已开放独立兑换码任务。
+        val webCloud = codes.copy(runMode = RunMode.WEBVIEW_CLOUD)
+        val webSteps = plannedSteps(TaskId.REDEEM, webCloud, monday)
+        assertEquals(listOf(pending(StepId.REDEMPTION)), webSteps)
+        assertFalse(webSteps.idle)
+        assertEquals(listOf(disabled(StepId.REDEMPTION)), plannedSteps(TaskId.REDEEM, TaskConfig(runMode = RunMode.WEBVIEW_CLOUD), monday))
+    }
+
+    @Test
+    fun webCloudRoutineIncludesPcWeeklyRelicActivityAndAchievement() {
+        val webConfig = TaskConfig(
+            runMode = RunMode.WEBVIEW_CLOUD,
+            relicWeeklyEnable = true,
+            relicWeeklyDay = 3,
+            activityEnable = true,
+            activityDailyCheckin = true,
+            dispatch = false,
+            mail = false,
+            assist = false,
+            srpass = false,
+            message = false,
+            achievement = true,
+        )
+        val tueSteps = plannedSteps(TaskId.ROUTINE, webConfig, 2)
+        assertEquals(
+            listOf(
+                pending(StepId.REDEMPTION),
+                disabled(StepId.RELIC_CLEANUP, startDay = 3),
+                disabled(StepId.BUILD_TARGET),
+                pending(StepId.ACTIVITY),
+                disabled(StepId.ECHO),
+                pending(StepId.POWER),
+                pending(StepId.REWARDS),
+                pending(StepId.DAILY),
+            ),
+            tueSteps,
+        )
+        assertEquals(pending(StepId.RELIC_CLEANUP), plannedSteps(TaskId.ROUTINE, webConfig, 3).of(StepId.RELIC_CLEANUP))
+        // ADB 触屏 ROUTINE 仍保持原有 6 步，且不包含成就奖励。
+        val adbSteps = plannedSteps(TaskId.ROUTINE, webConfig.copy(runMode = RunMode.ADB), 3)
+        assertEquals(6, adbSteps.size)
+        assertEquals(StepStatus.DISABLED, statuses(adbSteps)[StepId.REWARDS])
+    }
+
+    @Test
+    fun webCloudMainAndPcSingleTasksFollowRunModeAndSwitches() {
+        val webMain = TaskConfig(
+            runMode = RunMode.WEBVIEW_CLOUD,
+            assetManagerEnable = true,
+            assetResinEnable = true,
+            assetEmberSpecialPass = true,
+            currencyWarsEnable = true,
+            weeklyDivergentEnable = true,
+            forgottenHallEnable = true,
+            pureFictionEnable = true,
+            apocalypticEnable = true,
+        )
+        val mainSteps = plannedSteps(TaskId.MAIN, webMain, monday)
+        assertEquals(15, mainSteps.size)
+        assertEquals(StepStatus.PENDING, statuses(mainSteps)[StepId.RESIN])
+        assertEquals(StepStatus.PENDING, statuses(mainSteps)[StepId.EMBER])
+        assertEquals(StepStatus.PENDING, statuses(mainSteps)[StepId.CURRENCY_WARS])
+        assertEquals(StepStatus.PENDING, statuses(mainSteps)[StepId.DIVERGENT])
+        assertEquals(StepStatus.PENDING, statuses(mainSteps)[StepId.FORGOTTEN_HALL])
+        assertEquals(StepStatus.PENDING, statuses(mainSteps)[StepId.PURE_FICTION])
+        assertEquals(StepStatus.PENDING, statuses(mainSteps)[StepId.APOCALYPTIC])
+        // ADB 模式下 MAIN 与电脑版独立任务全部置 DISABLED。
+        assertTrue(plannedSteps(TaskId.MAIN, webMain.copy(runMode = RunMode.ADB), monday).idle)
+        for (task in listOf(
+            TaskId.CURRENCY_WARS, TaskId.CURRENCY_WARS_LOOP,
+            TaskId.DIVERGENT, TaskId.DIVERGENT_LOOP,
+            TaskId.FORGOTTEN_HALL, TaskId.PURE_FICTION, TaskId.APOCALYPTIC, TaskId.UNKNOWABLE,
+        )) {
+            assertFalse(task.name, plannedSteps(task, webMain, monday).idle)
+            assertTrue(task.name, plannedSteps(task, webMain.copy(runMode = RunMode.ADB), monday).idle)
+        }
+        // StepId 别名解析兼容桌面端积分奖励命名。
+        assertEquals(StepId.CURRENCY_WARS, StepId.of("货币战争积分奖励"))
+        assertEquals(StepId.DIVERGENT, StepId.of("差分宇宙积分奖励"))
     }
 
     @Test
@@ -229,6 +308,40 @@ class TaskStepsTest {
             TaskProgress(null, null, null, listOf("global:STARRAILGIFT")),
         )
         assertEquals(listOf("KEEPME"), globalUpdated.redemptionCodes)
+
+        // 网页版云游戏始终按官服 cn 作用域处理兑换码，不受 ADB 客户端选择 GLOBAL 影响。
+        val webGlobalClient = globalConfig.copy(runMode = RunMode.WEBVIEW_CLOUD)
+        val webUpdated = webGlobalClient.withProgress(
+            TaskProgress(null, null, null, listOf("STARRAILGIFT")),
+        )
+        assertEquals(listOf("KEEPME"), webUpdated.redemptionCodes)
+    }
+
+    @Test
+    fun progressParsesAndDecodesBatch2Timestamps() {
+        val progress = parseProgress(
+            """{"power_plan": [], "last_run_timestamp": 100.0, "echo_of_war_timestamp": 200.0,
+                "weekly_relic_cleanup_timestamp": 300.5, "currencywars_timestamp": 400,
+                "weekly_divergent_timestamp": 500, "forgottenhall_timestamp": 0,
+                "purefiction_timestamp": -1, "apocalyptic_timestamp": 600}"""
+        )!!
+        assertEquals(100_000L, progress.lastDailyDone)
+        assertEquals(200_000L, progress.lastEchoDone)
+        assertEquals(
+            mapOf(
+                "last_run_timestamp" to 100_000L,
+                "echo_of_war_timestamp" to 200_000L,
+                "weekly_relic_cleanup_timestamp" to 300_500L,
+                "currencywars_timestamp" to 400_000L,
+                "weekly_divergent_timestamp" to 500_000L,
+                "apocalyptic_timestamp" to 600_000L,
+            ),
+            progress.timestamps,
+        )
+        val decoded = TaskController.decodeTimestamps(
+            Json.encode(progress.timestamps + ("unknown_key" to 999L) + ("forgottenhall_timestamp" to 0L))
+        )
+        assertEquals(progress.timestamps, decoded)
     }
 
     @Test

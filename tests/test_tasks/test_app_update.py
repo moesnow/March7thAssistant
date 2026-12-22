@@ -35,6 +35,7 @@ class TestStartMinimizedToTray:
 
 
 def test_detection_failure_returns_nonzero_exit_code(monkeypatch):
+    monkeypatch.setattr(app_update, "supports_in_app_update", lambda platform=None: True)
     monkeypatch.setattr(app_update, "check_for_update", Mock(side_effect=VersionCheckError("HTTP 403")))
     start_updater = Mock()
     monkeypatch.setattr(app_update.subprocess, "Popen", start_updater)
@@ -77,6 +78,7 @@ def test_cli_update_launches_updater_with_runtime_path(tmp_path, monkeypatch, de
             version="v9.9.9",
             sha256="a" * 64,
         )
+        monkeypatch.setattr(app_update, "supports_in_app_update", lambda platform=None: True)
         monkeypatch.setattr(app_update, "check_for_update", Mock(return_value=info))
         popen = Mock()
         monkeypatch.setattr(app_update.subprocess, "Popen", popen)

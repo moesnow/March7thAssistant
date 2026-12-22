@@ -1,3 +1,4 @@
+from app.common.notice import NoticeEvent, NoticeLevel
 from utils import paths
 from module.ocr import ocr
 from module.workflow import build_crop_expression, generate_capture_path, to_workflow_relative_path
@@ -17,9 +18,20 @@ import re
 from qfluentwidgets import LineEdit, MessageBox, MessageBoxBase, PushButton, SubtitleLabel
 
 
-def _show_msg(parent, title: str, content: str):
-    """显示 Fluent 风格消息框（仅确定）"""
+def _copy_text(text: str) -> bool:
+    try:
+        clipboard.copy(text)
+        return True
+    except (clipboard.ClipboardError, OSError):
+        return False
+
+
+def _show_msg(parent, title: str, content: str, *, level: NoticeLevel):
+    """保留可选中的结果，自动复制失败后仍能手动复制。"""
+    from app.components.mascot_dialog import add_notice_icon
     w = MessageBox(title, content, parent)
+    add_notice_icon(w, level)
+    w.setContentCopyable(True)
     w.hideCancelButton()
     w.yesButton.setText(tr("确定"))
     w.exec()
@@ -382,9 +394,9 @@ class ScreenshotApp(QMainWindow):
         if selection_info:
             x, y, width, height = selection_info
             result = f"X: {x}, Y: {y}, Width: {width}, Height: {height}"
-            _show_msg(self, tr("结果"), result)
+            _show_msg(self, tr("结果"), result, level=NoticeLevel.INFO)
         else:
-            _show_msg(self, tr("结果"), tr("还没有选择区域呢"))
+            _show_msg(self, tr("结果"), tr("还没有选择区域呢"), level=NoticeLevel.WARNING)
 
     def copy_coordinate_result_to_clipboard(self):
         """
@@ -394,10 +406,12 @@ class ScreenshotApp(QMainWindow):
         if selection_info:
             x, y, width, height = selection_info
             text = f"({x} / {self.screenshot.width}, {y} / {self.screenshot.height}, {width} / {self.screenshot.width}, {height} / {self.screenshot.height})"
-            clipboard.copy(text)
-            _show_msg(self, tr("结果"), text + "\n" + tr("复制到剪贴板成功"))
+            copied = _copy_text(text)
+            event = NoticeEvent.COMPLETED if copied else NoticeEvent.FAILED
+            _show_msg(self, tr("结果"), text + "\n" + (tr("复制到剪贴板成功") if copied else tr("复制失败")),
+                      level=event.level)
         else:
-            _show_msg(self, tr("结果"), tr("还没有选择区域呢"))
+            _show_msg(self, tr("结果"), tr("还没有选择区域呢"), level=NoticeLevel.WARNING)
 
     def _parse_crop_value(self, crop_text):
         """
@@ -467,7 +481,7 @@ class ScreenshotApp(QMainWindow):
         try:
             x, y, width, height = self._parse_crop_value(crop_text)
         except ValueError as exc:
-            _show_msg(self, tr("输入 Crop 值"), str(exc))
+            _show_msg(self, tr("输入 Crop 值"), str(exc), level=NoticeLevel.WARNING)
             return
 
         logical_x = int(x / self.dpi_scale)
@@ -482,7 +496,8 @@ class ScreenshotApp(QMainWindow):
             tr("输入 Crop 值"),
             tr("已绘制区域: X={x}, Y={y}, Width={width}, Height={height}").format(
                 x=x, y=y, width=width, height=height)
-            + "\n" + tr("（已使用蓝色矩形标记）")
+            + "\n" + tr("（已使用蓝色矩形标记）"),
+            level=NoticeEvent.COMPLETED.level,
         )
 
     def save_full_screenshot(self):
@@ -515,7 +530,7 @@ class ScreenshotApp(QMainWindow):
             cropped_image.save(screenshot_path)
             self._start_file(os.path.dirname(screenshot_path))
         else:
-            _show_msg(self, tr("保存选区截图"), tr("还没有选择区域呢"))
+            _show_msg(self, tr("保存选区截图"), tr("还没有选择区域呢"), level=NoticeLevel.WARNING)
 
     def save_workflow_template(self):
         self._save_workflow_capture("template")
@@ -526,32 +541,35 @@ class ScreenshotApp(QMainWindow):
     def _save_workflow_capture(self, kind: str):
         selection_info = self.get_selection_info()
         if not selection_info:
-            _show_msg(self, tr("保存流程素材"), tr("请先框选一个区域"))
+            _show_msg(self, tr("保存流程素材"), tr("请先框选一个区域"), level=NoticeLevel.WARNING)
             return
 
         x, y, width, height = selection_info
         cropped_image = self.screenshot.crop((x, y, x + width, y + height))
         workflow_name = self.window_options.get("workflow_name")
-        file_path = generate_capture_path(kind, workflow_name)
-        cropped_image.save(file_path)
+        try:
+            file_path = generate_capture_path(kind, workflow_name)
+            cropped_image.save(file_path)
+        except OSError as error:
+            _show_msg(self, tr("文件保存失败"), str(error), level=NoticeEvent.FAILED.level)
+            return
 
         relative_path = to_workflow_relative_path(file_path, workflow_name)
         crop_expression = build_crop_expression(x, y, width, height, self.screenshot.width, self.screenshot.height)
 
         if kind == "template":
-            clipboard.copy(relative_path)
+            copied = _copy_text(relative_path)
             clipboard_hint = tr("模板路径")
             title = tr("流程图像模板")
         else:
-            clipboard.copy(crop_expression)
+            copied = _copy_text(crop_expression)
             clipboard_hint = tr("Crop 表达式")
             title = tr("流程 OCR 区域")
 
-        _show_msg(
-            self,
-            title,
-            tr("已保存到") + f"：{relative_path}\nCrop：{crop_expression}\n" + tr("已复制到剪贴板") + f"：{clipboard_hint}"
-        )
+        event = NoticeEvent.COMPLETED if copied else NoticeEvent.PARTIAL
+        copy_status = tr("已复制到剪贴板") if copied else tr("复制失败")
+        _show_msg(self, title, tr("已保存到") + f"：{relative_path}\nCrop：{crop_expression}\n{copy_status}：{clipboard_hint}",
+                  level=event.level)
 
     def format_ocr_result(self, result):
         """
@@ -588,14 +606,14 @@ class ScreenshotApp(QMainWindow):
         if result:
             # 如果识别出结果，处理并显示结果
             text = self.format_ocr_result(result)  # 格式化OCR识别的结果
-            clipboard.copy(text)  # 将结果复制到剪贴板
+            copied = _copy_text(text)
+            event = NoticeEvent.COMPLETED if copied else NoticeEvent.PARTIAL
             _show_msg(self, tr("OCR识别结果"),
-                      text + "\n\n" + tr("复制到剪贴板成功") + "\n"
-                      + tr("识别耗时: {seconds} 秒").format(seconds=f"{end_time - start_time:.2f}"))
+                      text + "\n\n" + (tr("复制到剪贴板成功") if copied else tr("复制失败")) + "\n"
+                      + tr("识别耗时: {seconds} 秒").format(seconds=f"{end_time - start_time:.2f}"),
+                      level=event.level)
         else:
-            _show_msg(self, tr("OCR识别结果"), tr("没有识别出任何内容"))
-        # else:
-        #     QMessageBox.information(self, "OCR识别结果", "还没有选择区域呢")
+            _show_msg(self, tr("OCR识别结果"), tr("没有识别出任何内容"), level=NoticeLevel.INFO)
 
     def match_template(self):
         """
@@ -612,11 +630,14 @@ class ScreenshotApp(QMainWindow):
             return
 
         # 使用 imdecode 兼容中文路径
-        template_data = np.fromfile(template_path, dtype=np.uint8)
-        template_bgr = cv2.imdecode(template_data, cv2.IMREAD_COLOR)
+        try:
+            template_data = np.fromfile(template_path, dtype=np.uint8)
+            template_bgr = cv2.imdecode(template_data, cv2.IMREAD_COLOR)
+        except (OSError, cv2.error):
+            template_bgr = None
 
         if template_bgr is None:
-            _show_msg(self, tr("模板匹配"), tr("模板图片加载失败"))
+            _show_msg(self, tr("模板匹配"), tr("模板图片加载失败"), level=NoticeEvent.FAILED.level)
             return
 
         screenshot_bgr = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_RGB2BGR)
@@ -624,7 +645,7 @@ class ScreenshotApp(QMainWindow):
         screen_h, screen_w = screenshot_bgr.shape[:2]
         template_h, template_w = template_bgr.shape[:2]
         if template_w > screen_w or template_h > screen_h:
-            _show_msg(self, tr("模板匹配"), tr("模板尺寸大于截图尺寸，无法匹配"))
+            _show_msg(self, tr("模板匹配"), tr("模板尺寸大于截图尺寸，无法匹配"), level=NoticeLevel.WARNING)
             return
 
         result = cv2.matchTemplate(screenshot_bgr, template_bgr, cv2.TM_CCOEFF_NORMED)
@@ -644,7 +665,8 @@ class ScreenshotApp(QMainWindow):
             tr("最高置信度: {value}").format(value=f"{max_val:.4f}") + "\n"
             + tr("匹配区域: X={x}, Y={y}, Width={width}, Height={height}").format(
                 x=top_left_x, y=top_left_y, width=template_w, height=template_h) + "\n"
-            + tr("（已使用绿色矩形标记）")
+            + tr("（已使用绿色矩形标记）"),
+            level=NoticeEvent.COMPLETED.level,
         )
 
     def _run_yolo_on_screenshot(self, target, method="single", threshold=0.25):
@@ -681,7 +703,7 @@ class ScreenshotApp(QMainWindow):
             threshold=0.01
         )
         if top_left is None:
-            _show_msg(self, tr("识别随意门"), tr("没有检测到随意门"))
+            _show_msg(self, tr("识别随意门"), tr("没有检测到随意门"), level=NoticeLevel.INFO)
             return
         logical_x, logical_y, logical_w, logical_h = self._yolo_box_to_logical(top_left, bottom_right)
         self.door_rect = (logical_x, logical_y, logical_w, logical_h)
@@ -693,7 +715,8 @@ class ScreenshotApp(QMainWindow):
             tr("检测区域: X={x}, Y={y}, Width={width}, Height={height}").format(
                 x=int(top_left[0]), y=int(top_left[1]),
                 width=int(bottom_right[0] - top_left[0]), height=int(bottom_right[1] - top_left[1]))
-            + "\n" + tr("（已使用黄色矩形标记）")
+            + "\n" + tr("（已使用黄色矩形标记）"),
+            level=NoticeEvent.COMPLETED.level,
         )
 
     def detect_events(self):
@@ -703,7 +726,7 @@ class ScreenshotApp(QMainWindow):
             threshold=0.2
         )
         if not results:
-            _show_msg(self, tr("识别事件"), tr("没有检测到事件"))
+            _show_msg(self, tr("识别事件"), tr("没有检测到事件"), level=NoticeLevel.INFO)
             return
         self.event_rects = []
         for top_left, bottom_right in results:
@@ -713,7 +736,8 @@ class ScreenshotApp(QMainWindow):
         _show_msg(
             self,
             tr("识别事件"),
-            tn("检测到 {count} 个事件", len(results)) + "\n" + tr("（已使用橙色矩形标记）")
+            tn("检测到 {count} 个事件", len(results)) + "\n" + tr("（已使用橙色矩形标记）"),
+            level=NoticeEvent.COMPLETED.level,
         )
 
     def _start_file(self, path):

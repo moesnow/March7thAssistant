@@ -9,6 +9,8 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -778,7 +780,22 @@ def enter_first_shift() -> None:
     raise RuntimeError("未确认 1-2 关卡的经营目标页，已停止输入")
 
 
-def _save_sample(image: Image.Image, file: Path) -> None:
+# 源码采样工具默认保存完整过程，助手入口仅在指定采样目录时开启。
+_progress_samples = ContextVar("kitchen_progress_samples", default=True)
+
+
+@contextmanager
+def kitchen_samples(*, progress: bool):
+    token = _progress_samples.set(progress)
+    try:
+        yield
+    finally:
+        _progress_samples.reset(token)
+
+
+def _save_sample(image: Image.Image, file: Path, *, progress: bool = False) -> None:
+    if progress and not _progress_samples.get():
+        return
     from PIL import ImageDraw
 
     redacted = image.copy()
@@ -889,6 +906,11 @@ def _story_subtitles(image: Image.Image) -> np.ndarray:
     return np.asarray(_crop(image, (.18, .80, .82, .93)).convert("L").resize((160, 30)), dtype=np.int16)
 
 
+# 剧情推进与转场加载时限（低速磁盘跳过剧情后加载场景可能超过 1 分钟）。
+STORY_MAX_SECONDS = 300
+STORY_TRANSITION_SECONDS = 120
+
+
 def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover=None) -> bool:
     """逐帧推进剧情。终局尾声返回 True，进入活动或营业页面时将控制交回流程。
 
@@ -919,7 +941,7 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
         last_dialog = time.monotonic()
 
     # 暂停和窗口恢复的时长不计入剧情的总时限和「多久没有可用操作」的等待。
-    while time.monotonic() - started - lost - (paused_seconds() - pause_mark) < 180:
+    while time.monotonic() - started - lost - (paused_seconds() - pause_mark) < STORY_MAX_SECONDS:
         if _wait_out_pause():
             last_dialog = time.monotonic()
             continue
@@ -954,14 +976,14 @@ def advance_story(directory: Path, *, final_shift_cleared: bool = False, recover
                 continue
         else:
             if final_shift_cleared and _is_kitchen_epilogue(image):
-                _save_sample(image, directory / "after-story.jpg")
+                _save_sample(image, directory / "after-story.jpg", progress=True)
                 return True
             page = _current_page(image)
             kitchen_page = page.name != "未识别画面" and page.action != "story"
             if kitchen_page or "友人来访" in _read_label(image, (.556, .445, .729, .527)):
-                _save_sample(image, directory / "after-story.jpg")
+                _save_sample(image, directory / "after-story.jpg", progress=True)
                 return False
-            if time.monotonic() - last_dialog > 25:
+            if time.monotonic() - last_dialog > STORY_TRANSITION_SECONDS:
                 _save_sample(image, directory / "unknown-after-story.jpg")
                 raise RuntimeError("剧情转场后仍未识别到活动或教学页面，已保存截图")
             time.sleep(.15)
@@ -1479,7 +1501,8 @@ def run_shift(
     def record(step, image, detail=""):
         nonlocal sequence
         sequence += 1
-        _save_sample(image, directory / f"{sequence:03d}-{step}.jpg")
+        diagnostic = step in {"failed", "unconfirmed-result", "service-interrupted", "exit-prompt"}
+        _save_sample(image, directory / f"{sequence:03d}-{step}.jpg", progress=not diagnostic)
         log_progress(step, detail)
 
     latest_snapshot = None

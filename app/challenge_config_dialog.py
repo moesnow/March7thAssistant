@@ -4,10 +4,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget
 from qfluentwidgets import (
     MessageBox, BodyLabel, ComboBox, EditableComboBox, Pivot,
-    SettingCard, PushButton, CheckBox, InfoBar, InfoBarPosition,
+    SettingCard, PushButton, CheckBox,
 )
 
-from app.card.messagebox_custom import setup_completer, _cleanup_infobars
+from app.card.messagebox_custom import setup_completer, show_input_warning, _cleanup_infobars
 from app.common.scroll_dialog import SplitFadeDialogMixin, available_host_size, build_scroll_area
 from app.components.ascii_spin_box import AsciiSpinBox
 from module.config import cfg
@@ -171,8 +171,7 @@ class ChallengeConfigDialog(SplitFadeDialogMixin, MessageBox):
                 break
             seen.update(characters)
         if error:
-            InfoBar.error(title=tr("输入错误"), content=error, orient=Qt.Horizontal,
-                          isClosable=True, position=InfoBarPosition.TOP, duration=3000, parent=self)
+            show_input_warning(self, error)
             return False
         return True
 

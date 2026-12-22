@@ -409,19 +409,25 @@ def test_unlocked_theme_survives_settings_reload_and_restart(window, qtbot, monk
     assert restarted._evey_animation is None
 
 
-# 点哪里解锁和配置为什么写不进去互不影响，两两组合会多建两次主窗口；各取值覆盖一次即可。
-@pytest.mark.parametrize('source, writes_suspended', [('logo', False), ('mascot', True)])
-def test_unlock_can_be_retried_when_config_is_unwritable(window, qtbot, monkeypatch, writes_suspended, source):
+# 解锁入口和配置写入失败的原因互不影响，每种失败原因各覆盖一次。
+@pytest.mark.parametrize('source, failure', [('logo', 'error'), ('mascot', 'suspended'), ('logo', 'readonly')])
+def test_unlock_can_be_retried_when_config_is_unwritable(window, qtbot, monkeypatch, failure, source):
+    from qfluentwidgets import InfoBar, InfoBarIcon
+
     monkeypatch.setattr(cfg, 'set_values', type(cfg).set_values.__get__(cfg))
     cfg.save_config()
     combo = window.settingInterface.themeCard.comboBox
     previous = combo.currentData()
     with monkeypatch.context() as blocked:
-        if writes_suspended:
+        if failure == 'readonly':
+            blocked.setattr(type(cfg), '_readonly', True)
+            blocked.setattr(cfg, 'writes_suspended', False)
+        elif failure == 'suspended':
             blocked.setattr(cfg, 'writes_suspended', True)
         else:
             blocked.setattr(cfg, 'save_config', Mock(side_effect=PermissionError('配置文件不可写')))
         click_source(window, qtbot, source)
+    assert any(bar.icon == InfoBarIcon.ERROR and bar.title == '界面主题' for bar in window.findChildren(InfoBar))
     assert not window._evernight.unlocked
     assert combo.findData('evernight') < 0 and combo.currentData() == previous
     assert cfg.get_value('evernight_unlocked') is False
@@ -430,6 +436,7 @@ def test_unlock_can_be_retried_when_config_is_unwritable(window, qtbot, monkeypa
     click_source(window, qtbot, source)
     assert combo.currentData() == 'evernight'
     assert cfg._read_file_config()['evernight_unlocked'] is True
+    assert not any(bar.title == '界面主题' for bar in window.findChildren(InfoBar))
 
 
 @pytest.fixture
@@ -445,12 +452,17 @@ def unavailable_evernight_artwork(monkeypatch):
 
 @pytest.mark.parametrize('window', [{'ui_theme': 'evernight', 'evernight_unlocked': True}], indirect=True)
 def test_unavailable_saved_theme_keeps_the_unlocked_option(unavailable_evernight_artwork, window):
+    from qfluentwidgets import InfoBar, InfoBarIcon
+
     combo = window.settingInterface.themeCard.comboBox
     assert combo.findData('evernight') >= 0 and combo.currentData() == 'auto'
     assert window.windowTitle() == 'March7th Assistant' and not isDarkTheme()
     unavailable_evernight_artwork.assert_called_once_with()
     combo.setCurrentIndex(combo.findData('evernight'))
     assert unavailable_evernight_artwork.call_count == 2
+    bar = window.findChild(InfoBar, 'themeChangeError')
+    assert bar.icon == InfoBarIcon.ERROR
+    bar.close()
     assert combo.findData('evernight') >= 0 and combo.currentData() == 'auto'
     cfg.set_value.assert_not_called()
     assert cfg.get_value('evernight_unlocked') is True
