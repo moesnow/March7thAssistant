@@ -120,6 +120,8 @@ def test_webkit_bridge_asset_exists_and_contains_core_api():
         "是否使用星云币时长进入游戏",
         "leave_queue",
         "退出排队后再次进入将重新排队",
+        "obj.gameLang = 'zh-CN'",
+        "settings/gameLang",
     ):
         assert token in source
 

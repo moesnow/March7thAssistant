@@ -9,11 +9,13 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FluentIcon, Indet
                             ScrollArea, SimpleCardWidget, StrongBodyLabel, SubtitleLabel, TimePicker, setFont)
 
 from app.common.mascot import Mascot
+from app.common.notice import NoticeLevel
 from app.gacha.chips import Chip
 from app.overview.widgets import ElidedLabel, IconTile, LinkButton
 from app.pages import style
 from app.pages.common import Divider, NoticeStrip, bare_switch, icon_of, is_evernight, secondary
 from module.localization import tr
+from module.overview.run_data import Outcome
 from .widgets import CandidateRow, Choice, ElidedComboBox, FieldRow, Group, Notes, PowerTile, TaskTile
 
 
@@ -88,8 +90,8 @@ class Step(QWidget):
         self.leadLabel.setText(lead)
         self.leadLabel.setVisible(bool(lead))
 
-    def showError(self, text):
-        self.errorStrip.setKind("error", is_evernight())
+    def showError(self, text, level=NoticeLevel.ERROR):
+        self.errorStrip.setKind(level.value, is_evernight())
         self.errorStrip.setText(text)
         self.errorStrip.setVisible(bool(text))
         self.errorRow.setContentsMargins(0, 8 if text else 0, 28, 12 if text else 0)
@@ -98,8 +100,8 @@ class Step(QWidget):
         """每次走到这一步时调用。"""
 
     def leave(self):
-        """点「下一步」时保存。返回 (成功, 说明)。"""
-        return True, ""
+        """点「下一步」时保存，保留结果类型供提示条判级。"""
+        return Outcome(True)
 
     def pose(self):
         return Mascot.OK
@@ -109,10 +111,6 @@ class Step(QWidget):
 
     def nextEnabled(self):
         return True
-
-
-def outcome(result):
-    return result.ok, result.text
 
 
 class RunModeStep(Step):
@@ -184,7 +182,7 @@ class RunModeStep(Step):
         return Mascot.CLOUD if self._value == "cloud" else Mascot.OK
 
     def leave(self):
-        return outcome(self.model.set_backend(self._value))
+        return self.model.set_backend(self._value)
 
 
 class LocalGame(QWidget):
@@ -328,7 +326,7 @@ class LocalGame(QWidget):
         item = self.model.inspect(path)
         problem = self.model.check_game(item.path)
         if problem:
-            self.missing.setKind("error", is_evernight())
+            self.missing.setKind("warning", is_evernight())
             self.missing.setText(problem)
             self.missing.show()
             return
@@ -344,8 +342,8 @@ class LocalGame(QWidget):
 
     def leave(self):
         if not self._path:
-            return True, ""
-        return outcome(self.model.set_game(self._path, self._epic))
+            return Outcome(True)
+        return self.model.set_game(self._path, self._epic)
 
 
 class CloudGame(QWidget):
@@ -399,7 +397,7 @@ class CloudGame(QWidget):
             widget.blockSignals(False)
 
     def leave(self):
-        return outcome(self.model.set_cloud(self.browserCombo.currentData(), self.headlessSwitch.isChecked()))
+        return self.model.set_cloud(self.browserCombo.currentData(), self.headlessSwitch.isChecked())
 
 
 class AndroidGame(QWidget):
@@ -431,7 +429,7 @@ class AndroidGame(QWidget):
         self.deviceCard.refreshIfNeeded()
 
     def leave(self):
-        return True, ""
+        return Outcome(True)
 
 
 class PlayCoverGame(QWidget):
@@ -463,7 +461,7 @@ class PlayCoverGame(QWidget):
             self.environmentCard.start()
 
     def leave(self):
-        return True, ""
+        return Outcome(True)
 
 
 class GameStep(Step):
@@ -624,7 +622,7 @@ class TasksStep(Step):
         return Mascot.SERIOUS
 
     def leave(self):
-        return outcome(self.model.save_tasks(self._draft & frozenset(self.tiles), self._instance))
+        return self.model.save_tasks(self._draft & frozenset(self.tiles), self._instance)
 
 
 class ScheduleStep(Step):
@@ -761,7 +759,7 @@ class ScheduleStep(Step):
         result = self.model.save_run_plan(self._draft)
         if result.ok:
             self._draft = None
-        return outcome(result)
+        return result
 
 
 class NotifyStep(Step):

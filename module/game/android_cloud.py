@@ -651,23 +651,24 @@ class AndroidWebCloudController(GameControllerBase):
     def _is_compatible_mode_enabled(self) -> bool:
         return bool(getattr(self.cfg, "cloud_game_compatible_mode", True))
 
-    def _inject_initial_local_storage(self, *, respect_pause: bool = True) -> None:
+    def _inject_initial_local_storage(self, *, respect_pause: bool = True) -> bool:
         if self._local_storage_injected:
-            return
+            return False
         try:
             raw_text = self._resolve_initial_local_storage_path().read_text(encoding="utf-8")
             data = json.loads(raw_text)
         except Exception as exc:
             self.log_warning(f"读取云游戏初始 localStorage 配置失败，已跳过：{exc}")
-            return
+            return False
         if not isinstance(data, dict) or not data:
-            return
+            return False
 
         payload_json = json.dumps(data, ensure_ascii=False)
         script = (
             "(function(){"
             f"var items={payload_json};"
             "var ks=Object.keys(items);"
+            "var settingsChanged=false;"
             "for(var i=0;i<ks.length;i++){"
             "var key=ks[i];"
             "if(key==='clgm_web_app_settings_hkrpg_cn'){"
@@ -676,17 +677,19 @@ class AndroidWebCloudController(GameControllerBase):
             "try{defaults=JSON.parse(String(items[key]))||{};}catch(e2){defaults={};}"
             "if(typeof existing!=='object'||Array.isArray(existing)){existing={};}"
             "var dks=Object.keys(defaults);"
-            "for(var j=0;j<dks.length;j++){if(!(dks[j] in existing)){existing[dks[j]]=defaults[dks[j]];}}"
+            "for(var j=0;j<dks.length;j++){if(!(dks[j] in existing)){existing[dks[j]]=defaults[dks[j]];settingsChanged=true;}}"
             "window.localStorage.setItem(key,JSON.stringify(existing));"
             "}else{"
             "window.localStorage.setItem(key,String(items[key]));"
             "}"
             "}"
-            "return true;"
+            "return {ok:true,settingsChanged:settingsChanged};"
             "})()"
         )
+        settings_changed = False
         try:
-            self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
+            res = self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
+            settings_changed = bool(isinstance(res, dict) and res.get("settingsChanged") is True)
             self._local_storage_injected = True
             self.log_info("网页云游戏初始配置注入成功")
         except WebCloudError as exc:
@@ -696,48 +699,64 @@ class AndroidWebCloudController(GameControllerBase):
 
         if game_option_enabled(self.cfg, "auto_battle_detect_enable"):
             self.change_auto_battle(True, respect_pause=respect_pause)
+        return settings_changed
 
     def _apply_android_stream_defaults(self, *, respect_pause: bool = True) -> dict | None:
-        """同步安卓网页云游戏串流设置：兼容模式开关（经 Pinia update 持久化）、30 FPS 与关闭首次设置引导。"""
+        """同步安卓网页云游戏串流设置：兼容模式开关、30 FPS、关闭首次设置引导，并将云端游戏语言锁定为简体中文（zh-CN）。"""
         compat = self._is_compatible_mode_enabled()
         compat_js = "true" if compat else "false"
         script = (
             "(function(){"
             "if(window.m7cloud&&typeof window.m7cloud.applyStreamSettings==='function'){"
-            f"return window.m7cloud.applyStreamSettings({{compatibleMode:{compat_js},fps:30,hideSettingGuide:true}});"
+            f"return window.m7cloud.applyStreamSettings({{compatibleMode:{compat_js},fps:30,hideSettingGuide:true,gameLang:'zh-CN'}});"
             "}"
             "var k='clgm_web_app_settings_hkrpg_cn';"
             "var obj={};"
             "try{obj=JSON.parse(window.localStorage.getItem(k)||'{}')||{};}catch(e){obj={};}"
             "if(typeof obj!=='object'||Array.isArray(obj)){obj={};}"
             "var changed=false;"
-            f"if(obj.compatibleModeSwitch!=={compat_js}){{obj.compatibleModeSwitch={compat_js};changed=true;}}"
-            "if(obj.fpsSetting!==30){obj.fpsSetting=30;changed=true;}"
-            "if(obj.showGameMenuSettingGuide!==false){obj.showGameMenuSettingGuide=false;changed=true;}"
-            "window.localStorage.setItem(k,JSON.stringify(obj));"
+            f"if(obj.compatibleModeSwitch!=={compat_js}){{changed=true;}}"
+            "if(obj.fpsSetting!==30){changed=true;}"
+            "if(obj.showGameMenuSettingGuide!==false){changed=true;}"
+            "if(obj.gameLang!=='zh-CN'){changed=true;}"
             "var appliedViaStore=false;"
             "try{"
             "var app=document.querySelector('#app');"
             "var pinia=app&&app.__vue_app__&&app.__vue_app__.config&&app.__vue_app__.config.globalProperties&&app.__vue_app__.config.globalProperties.$pinia;"
             "if(pinia&&pinia._s){"
-            "var cs=pinia._s.get('settings/compatibleModeSwitch');"
-            f"if(cs){{if(typeof cs.update==='function'){{cs.update({compat_js});}}else{{cs.current={compat_js};}}appliedViaStore=true;}}"
-            "var fs=pinia._s.get('settings/fpsSetting');"
+            "var compatApplied=false;var langApplied=false;"
+            "var rootSettings=pinia._s.get('settings');"
+            "var cs=pinia._s.get('settings/compatibleModeSwitch')||(rootSettings&&rootSettings.compatibleModeSwitch);"
+            f"if(cs){{if(typeof cs.update==='function'){{cs.update({compat_js});}}else{{cs.current={compat_js};}}compatApplied=true;}}"
+            "var fs=pinia._s.get('settings/fpsSetting')||(rootSettings&&rootSettings.fpsSetting);"
             "if(fs){if(typeof fs.update==='function'){fs.update(30);}else{fs.current=30;}}"
-            "var gs=pinia._s.get('settings/showGameMenuSettingGuide');"
+            "var gs=pinia._s.get('settings/showGameMenuSettingGuide')||(rootSettings&&rootSettings.gameMenuSettingGuideSwitch);"
             "if(gs){if(typeof gs.update==='function'){gs.update(false);}else{gs.current=false;}}"
+            "var gl=pinia._s.get('settings/gameLang')||(rootSettings&&rootSettings.gameLang);"
+            "if(gl){if(typeof gl.update==='function'){gl.update('zh-CN');}else{gl.current='zh-CN';}langApplied=true;}"
+            "appliedViaStore=compatApplied&&langApplied;"
             "}"
             "}catch(e2){}"
-            f"return {{ok:true,storageChanged:changed,appliedViaStore:appliedViaStore,compatibleMode:{compat_js}}};"
+            "var postObj={};"
+            "try{postObj=JSON.parse(window.localStorage.getItem(k)||'{}')||{};}catch(e3){postObj={};}"
+            "if(typeof postObj!=='object'||Array.isArray(postObj)){postObj={};}"
+            "var merged=Object.assign({},obj,postObj);"
+            f"merged.compatibleModeSwitch={compat_js};"
+            "merged.fpsSetting=30;"
+            "merged.showGameMenuSettingGuide=false;"
+            "merged.gameLang='zh-CN';"
+            "window.localStorage.setItem(k,JSON.stringify(merged));"
+            f"return {{ok:true,storageChanged:changed,appliedViaStore:appliedViaStore,compatibleMode:{compat_js},gameLang:'zh-CN'}};"
             "})()"
         )
         try:
             res = self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
             via_store = res.get("appliedViaStore") if isinstance(res, dict) else None
             code_type = res.get("codeType") if isinstance(res, dict) else None
+            game_lang = res.get("gameLang") if isinstance(res, dict) else None
             self.log_debug(
                 f"已同步安卓网页云游戏串流配置（compatibleModeSwitch={compat}, fpsSetting=30, "
-                f"viaStore={via_store}, codeType={code_type}）"
+                f"gameLang={game_lang or 'zh-CN'}, viaStore={via_store}, codeType={code_type}）"
             )
             return res if isinstance(res, dict) else None
         except WebCloudError as exc:
@@ -1139,14 +1158,17 @@ class AndroidWebCloudController(GameControllerBase):
             raise WebCloudError("webview_not_logged_in")
         self._notify_login_state("LOGGED_IN")
 
-        self._inject_initial_local_storage(respect_pause=respect_pause)
+        initial_settings_changed = self._inject_initial_local_storage(respect_pause=respect_pause)
         stream_res = self._apply_android_stream_defaults(respect_pause=respect_pause)
+        stream_storage_changed = bool(
+            isinstance(stream_res, dict) and stream_res.get("storageChanged") is True
+        ) or initial_settings_changed
         if (
             entry_state in self.LOBBY_STATES
             and not self._reloaded_for_stream_settings
             and isinstance(stream_res, dict)
             and stream_res.get("appliedViaStore") is False
-            and stream_res.get("storageChanged") is True
+            and stream_storage_changed
         ):
             self._reloaded_for_stream_settings = True
             self.log_info("串流配置写入 localStorage 后页面设置存储尚未就绪，重载官方页以立即生效")

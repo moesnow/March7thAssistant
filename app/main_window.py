@@ -1359,14 +1359,17 @@ class MainWindow(FluentWindow):
 
     def openAccountSwitcher(self, target):
         from .accounts.switcher import AccountSwitcher
+        from .content.account_model import account_rejection_level
         self.accountModel.refresh()
         switcher = AccountSwitcher(self.accountModel)
         def select(uid):
             if self.accountModel.active():
                 result = self.accountModel.set_current(uid)
-                show = InfoBar.success if result.ok else InfoBar.warning
+                if not result.ok:
+                    show_notice(account_rejection_level(result), result.text, title=tr("切换账号"), parent=self)
+                    return
                 name = next((a.name for a in self.accountModel.accounts() if a.uid == uid), "")
-                show(tr("切换账号"), result.text or tr("正在查看「{name}」").format(name=name), parent=self)
+                InfoBar.success(tr("切换账号"), result.text or tr("正在查看「{name}」").format(name=name), parent=self)
             else:
                 self.switchTo(self.accountsInterface)
                 self.accountsInterface.showAccount(uid)

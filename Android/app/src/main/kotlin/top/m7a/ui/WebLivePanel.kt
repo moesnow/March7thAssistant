@@ -522,14 +522,14 @@ private fun PausedOverlay(state: TaskState, actions: AppActions) {
                 Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(M7Icons.Pause, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(M7Icons.Pause, null, Modifier.size(36.dp), tint = NoticeLevel.WARNING.tone.colors().accent)
                 Spacer(Modifier.height(8.dp))
                 Text(tr(R.string.phase_paused), style = MaterialTheme.typography.headlineSmall)
                 Spacer(Modifier.height(8.dp))
                 Text(tr(webPauseReason(state.pauseReason)), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    tr(R.string.web_paused_hint), style = MaterialTheme.typography.bodySmall,
+                    tr(R.string.web_paused_hint, PAUSE_AUTO_STOP_MINUTES), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(20.dp))

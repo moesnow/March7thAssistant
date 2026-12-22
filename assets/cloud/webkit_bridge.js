@@ -191,9 +191,13 @@
       if (raw) {
         try { obj = JSON.parse(raw) || {}; } catch (_) { obj = {}; }
       }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        obj = {};
+      }
       obj.compatibleModeSwitch = true;
       obj.fpsSetting = 30;
       obj.showGameMenuSettingGuide = false;
+      obj.gameLang = 'zh-CN';
       localStorage.setItem(lsKey, JSON.stringify(obj));
     }
   } catch (_) {}
@@ -997,6 +1001,22 @@
         if (!signedIn || !isElementVisible(signedIn)) {
           return { ok: false, reason: 'not_logged_in' };
         }
+        try {
+          var glStore = getStore('settings/gameLang');
+          if (!glStore) {
+            var rootSettingsStore = getStore('settings');
+            glStore = rootSettingsStore && rootSettingsStore.gameLang ? rootSettingsStore.gameLang : null;
+          }
+          if (glStore && glStore.current !== 'zh-CN') {
+            if (typeof glStore.update === 'function') {
+              var langRet = glStore.update('zh-CN');
+              if (langRet && typeof langRet.catch === 'function') langRet.catch(function () {});
+            } else {
+              if ('storage' in glStore) glStore.storage = 'zh-CN';
+              glStore.current = 'zh-CN';
+            }
+          }
+        } catch (_) {}
         startBtn.click();
         return { ok: true, clicked: 'wel-card__content--start' };
       }

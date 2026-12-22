@@ -1855,6 +1855,129 @@ process.stdout.write(JSON.stringify({ r1, afterInit, r2, afterDisable, r3 }));
     assert out["r3"]["storageChanged"] is True
 
 
+def test_apply_stream_settings_locks_game_lang_and_prewrites_at_document_start():
+    """非简中系统下同步将 settings/gameLang 与 localStorage 锁定为 zh-CN，且仅在 document-start 预写。"""
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+function runCase(opts) {
+  const storageMap = new Map(opts.initialStorage || []);
+  const localStorage = {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => { storageMap.set(k, String(v)); },
+  };
+  const memSettings = Object.assign({}, opts.initialMem || {});
+  function makeSettingStore(key, defaultVal) {
+    return {
+      current: defaultVal,
+      updateCalls: [],
+      async update(val) {
+        this.updateCalls.push(val);
+        memSettings[key] = val;
+        this.current = val;
+        localStorage.setItem('clgm_web_app_settings_hkrpg_cn', JSON.stringify(memSettings));
+      },
+      init() {
+        this.current = memSettings[key] !== undefined ? memSettings[key] : defaultVal;
+      },
+    };
+  }
+  const stores = new Map();
+  const cs = opts.withCompat === false ? null : makeSettingStore('compatibleModeSwitch', false);
+  const gl = opts.withGameLang === false ? null : makeSettingStore('gameLang', 'zh-TW');
+  if (cs) stores.set('settings/compatibleModeSwitch', cs);
+  if (gl) stores.set('settings/gameLang', gl);
+  const appEl = { __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } } };
+  const sandbox = {
+    window: { localStorage, location: opts.location || { hostname: 'sr.mihoyo.com' } },
+    document: {
+      readyState: opts.readyState || 'complete',
+      querySelector: (sel) => (sel === '#app' ? appEl : null),
+    },
+    performance: { now: () => 1000 },
+    Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date,
+    setTimeout, clearTimeout,
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  vm.runInNewContext(src, sandbox);
+
+  const afterLoadLs = localStorage.getItem('clgm_web_app_settings_hkrpg_cn');
+  const res = opts.callApply === false
+    ? null
+    : sandbox.window.m7cloud.applyStreamSettings({
+        compatibleMode: true,
+        fps: 30,
+        hideSettingGuide: true,
+        gameLang: 'zh-CN',
+      });
+  if (gl) gl.init();
+  return {
+    afterLoadLs: afterLoadLs ? JSON.parse(afterLoadLs) : null,
+    res,
+    gameLangAfterInit: gl ? gl.current : null,
+    finalLs: localStorage.getItem('clgm_web_app_settings_hkrpg_cn')
+      ? JSON.parse(localStorage.getItem('clgm_web_app_settings_hkrpg_cn'))
+      : null,
+  };
+}
+
+// 1. 繁体系统下 settings/gameLang 初始为 zh-TW，applyStreamSettings 应同步改回 zh-CN 且 init() 不重置
+const c1 = runCase({ readyState: 'complete' });
+// 2. settings/gameLang 尚未挂载时，即便 compatibleModeSwitch 已挂载，appliedViaStore 也应为 false 以触发重载
+const c2 = runCase({
+  readyState: 'complete',
+  withGameLang: false,
+  initialStorage: [['clgm_web_app_settings_hkrpg_cn', JSON.stringify({ gameLang: 'zh-TW' })]],
+});
+// 3. document-start（readyState=loading）注入时，Vue 启动前即把旧 zh-TW 预写为 zh-CN
+const c3 = runCase({
+  readyState: 'loading',
+  callApply: false,
+  initialStorage: [['clgm_web_app_settings_hkrpg_cn', JSON.stringify({ gameLang: 'zh-TW', fpsSetting: 60 })]],
+});
+// 4. onPageFinished（readyState=complete）注入时不提前改写 localStorage，避免掩盖 storageChanged
+const c4 = runCase({
+  readyState: 'complete',
+  withCompat: false,
+  withGameLang: false,
+  initialStorage: [['clgm_web_app_settings_hkrpg_cn', JSON.stringify({ compatibleModeSwitch: true, fpsSetting: 30, showGameMenuSettingGuide: false, showGameMenuSettingGuideMigratedFromUseConfig: true, gameLang: 'zh-TW' })]],
+});
+
+process.stdout.write(JSON.stringify({ c1, c2, c3, c4 }));
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+
+    assert out["c1"]["res"]["ok"] is True
+    assert out["c1"]["res"]["appliedViaStore"] is True
+    assert out["c1"]["res"]["gameLang"] == "zh-CN"
+    assert out["c1"]["gameLangAfterInit"] == "zh-CN"
+    assert out["c1"]["finalLs"]["gameLang"] == "zh-CN"
+
+    assert out["c2"]["res"]["ok"] is True
+    assert out["c2"]["res"]["appliedViaStore"] is False
+    assert out["c2"]["res"]["storageChanged"] is True
+    assert out["c2"]["finalLs"]["gameLang"] == "zh-CN"
+
+    assert out["c3"]["afterLoadLs"]["gameLang"] == "zh-CN"
+    assert out["c3"]["afterLoadLs"]["fpsSetting"] == 60
+
+    assert out["c4"]["afterLoadLs"]["gameLang"] == "zh-TW"
+    assert out["c4"]["res"]["appliedViaStore"] is False
+    assert out["c4"]["res"]["storageChanged"] is True
+    assert out["c4"]["finalLs"]["gameLang"] == "zh-CN"
+
+
 def test_set_clipboard_hooks_read_text_and_dispatches_paste():
     """bridge.setClipboard 同时覆写 navigator.clipboard.readText 并派发 paste 事件以适配云游戏粘贴。"""
     # 1. 有 navigator.clipboard（即使原 readText 拒绝权限）也应通过 readText hook 返回文本并派发 paste

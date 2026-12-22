@@ -17,8 +17,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
+import androidx.annotation.StringRes
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -75,6 +77,8 @@ import top.m7a.ui.GitHubUpdateReleases
 import top.m7a.ui.HOME_TASKS
 import top.m7a.ui.M7ATheme
 import top.m7a.ui.Notice
+import top.m7a.ui.NoticeEvent
+import top.m7a.ui.NoticeLevel
 import top.m7a.ui.ThemeMode
 import top.m7a.ui.UpdateCheckController
 import top.m7a.ui.UpdateApkStore
@@ -89,10 +93,21 @@ import top.m7a.ui.unknownApkSourcesIntent
 internal fun shouldKeepScreenOn(state: TaskState, demoMode: Boolean): Boolean =
     !demoMode && state.busy && !state.panelOff
 
+/** 需要跨应用或对话框显示的系统提示，使用文字标明级别。 */
+internal enum class SystemNotice(val level: NoticeLevel, @param:StringRes val text: Int) {
+    OPEN_FAILED(NoticeEvent.FAILED.level, R.string.no_app_to_open),
+    INSTALL_PERMISSION(NoticeLevel.WARNING, R.string.update_install_permission),
+    INSTALLER_FAILED(NoticeEvent.FAILED.level, R.string.update_install_failed),
+    SHIZUKU_FAILED(NoticeEvent.FAILED.level, R.string.shizuku_install_failed);
+
+    val label = if (level == NoticeLevel.WARNING) R.string.logs_filter_warning else R.string.logs_filter_error
+}
+
 class MainActivity : ComponentActivity() {
     private val controller by lazy { TaskController.get(this) }
     private lateinit var appearance: Appearance
     private val updatePreferences by lazy { UpdatePreferences(applicationContext) }
+    private val liveUpdater by lazy { ViewModelProvider(this)[AndroidUpdateViewModel::class.java].updater }
     private val usage by lazy { UsageTelemetry.get(this) }
     private val reporter by lazy { IssueReporter.get(this) }
     private var demoMode = false
@@ -160,10 +175,6 @@ class MainActivity : ComponentActivity() {
         demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
         appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
-        val liveUpdater by lazy {
-            val updates = ViewModelProvider(this)[AndroidUpdateViewModel::class.java]
-            updates.updater
-        }
         val actions = actions()
         setContent {
             val dark = when (appearance.mode) {
@@ -271,7 +282,10 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         appearance.visible = true
-        if (!demoMode) controller.appVisibilityChanged(true)
+        if (!demoMode) {
+            controller.appVisibilityChanged(true)
+            liveUpdater.check(automatic = true)
+        }
     }
 
     override fun onStop() {
@@ -395,7 +409,7 @@ class MainActivity : ComponentActivity() {
         // 演示模式不碰真实的运行方式、WebView 和任务。
         selectRunMode = { if (!demoMode) controller.selectRunMode(it) },
         recheckWebView = { if (!demoMode) controller.recheckWebView() },
-        openWebViewUpdate = { if (!controller.openWebViewUpdate(this)) toast(R.string.no_app_to_open) },
+        openWebViewUpdate = { if (!controller.openWebViewUpdate(this)) toast(SystemNotice.OPEN_FAILED) },
         openWebLogin = { if (!demoMode) controller.openWebLogin() },
         closeWebLogin = { if (!demoMode) controller.closeWebLogin() },
         logoutWebLogin = { onCleared ->
@@ -482,11 +496,11 @@ class MainActivity : ComponentActivity() {
         try {
             if (!packageManager.canRequestPackageInstalls()) {
                 startActivity(unknownApkSourcesIntent(this))
-                toast(R.string.update_install_permission)
+                toast(SystemNotice.INSTALL_PERMISSION)
                 return
             }
         } catch (_: Exception) {
-            toast(R.string.update_install_failed)
+            toast(SystemNotice.INSTALLER_FAILED)
             return
         }
         preparingShizukuInstall = true
@@ -496,12 +510,12 @@ class MainActivity : ComponentActivity() {
                 if (shizukuPermission() != PermissionState.NOT_INSTALLED) {
                     controller.refreshPermission()
                 } else if (!controller.state.value.busy) {
-                    startActivity(apkInstallIntent(this@MainActivity, apk))
+                    open(apkInstallIntent(this@MainActivity, apk), SystemNotice.INSTALLER_FAILED)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                toast(R.string.shizuku_install_failed)
+                toast(SystemNotice.SHIZUKU_FAILED)
             } finally {
                 preparingShizukuInstall = false
             }
@@ -621,11 +635,14 @@ class MainActivity : ComponentActivity() {
 
     private fun view(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 
-    private fun open(intent: Intent) {
-        runCatching { startActivity(intent) }.onFailure { toast(R.string.no_app_to_open) }
+    private fun open(intent: Intent, failure: SystemNotice = SystemNotice.OPEN_FAILED) {
+        runCatching { startActivity(intent) }.onFailure { toast(failure) }
     }
 
-    private fun toast(message: Int) = Toast.makeText(this, tr(message), Toast.LENGTH_SHORT).show()
+    private fun toast(notice: SystemNotice) {
+        val message = tr(R.string.brief_pair, tr(notice.label), tr(notice.text))
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
 
     companion object {
         private const val FEEDBACK_SELECTION = "feedback.selection"
@@ -685,10 +702,7 @@ internal class AndroidUpdateViewModel(application: Application) : AndroidViewMod
         initialDetectedVersion = preferences.detectedVersion,
         saveDetectedVersion = preferences::setDetectedVersion,
         restorePackage = packages::restore,
+        now = SystemClock::elapsedRealtime,
     )
     val updater = AndroidAppUpdater(viewModelScope, checker, packages)
-
-    init {
-        updater.check(automatic = true)
-    }
 }

@@ -39,6 +39,7 @@
       compatibleModeSwitch: 'settings/compatibleModeSwitch',
       fpsSetting: 'settings/fpsSetting',
       showGameMenuSettingGuide: 'settings/showGameMenuSettingGuide',
+      gameLang: 'settings/gameLang',
       connectV2: 'connectV2'
     },
     webpackChunk: 'webpackChunkcloudgame_web_app',
@@ -891,6 +892,46 @@
       return cs.current;
     }
     return null;
+  }
+
+  function readGameLangCurrent() {
+    var gl = getSettingSubStore(OFFICIAL_ADAPTER.stores.gameLang, 'gameLang');
+    if (gl && typeof gl.current === 'string' && gl.current) {
+      return gl.current;
+    }
+    return null;
+  }
+
+  function prewriteDefaultGameLang() {
+    var storageKey = 'clgm_web_app_settings_hkrpg_cn';
+    var raw, obj;
+    try {
+      if (typeof document === 'undefined' || !document || document.readyState !== 'loading') {
+        return;
+      }
+      if (typeof window === 'undefined' || !window.localStorage || !window.location) {
+        return;
+      }
+      if (window.location.hostname !== 'sr.mihoyo.com') {
+        return;
+      }
+      raw = window.localStorage.getItem(storageKey);
+      obj = {};
+      if (raw) {
+        try {
+          obj = JSON.parse(raw) || {};
+        } catch (eParse) {
+          obj = {};
+        }
+      }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        obj = {};
+      }
+      if (obj.gameLang !== 'zh-CN') {
+        obj.gameLang = 'zh-CN';
+        window.localStorage.setItem(storageKey, JSON.stringify(obj));
+      }
+    } catch (ePrewrite) {}
   }
 
   function readDialogs() {
@@ -2641,13 +2682,38 @@
         var fpsVal = hasFps ? Math.floor(o.fps) : null;
         var hasHideGuide = typeof o.hideSettingGuide === 'boolean';
         var guideVal = hasHideGuide ? !o.hideSettingGuide : null;
+        var hasGameLang = typeof o.gameLang === 'string' && o.gameLang.trim().length > 0;
+        var gameLangVal = hasGameLang ? o.gameLang.trim() : null;
         var storageKey = 'clgm_web_app_settings_hkrpg_cn';
-        var obj = {};
+        var preObj = {};
+        var postObj = {};
+        var merged = {};
         var raw = null;
         var storageChanged = false;
         var appliedViaStore = false;
+        var requiredStores = 0;
+        var appliedRequiredStores = 0;
         var updatedStores = [];
-        var cs, fs, gs, connectV2, codeType;
+        var cs, fs, gs, gl, connectV2, codeType;
+
+        function readSettingsStorage() {
+          var parsed = {};
+          if (typeof window === 'undefined' || !window.localStorage) {
+            return parsed;
+          }
+          raw = window.localStorage.getItem(storageKey);
+          if (raw) {
+            try {
+              parsed = JSON.parse(raw) || {};
+            } catch (eParse) {
+              parsed = {};
+            }
+          }
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            parsed = {};
+          }
+          return parsed;
+        }
 
         function applySubStore(store, val, name) {
           var ret;
@@ -2675,39 +2741,32 @@
 
         try {
           if (typeof window !== 'undefined' && window.localStorage) {
-            raw = window.localStorage.getItem(storageKey);
-            if (raw) {
-              obj = JSON.parse(raw) || {};
-            }
-            if (typeof obj !== 'object' || Array.isArray(obj)) {
-              obj = {};
-            }
-            if (hasCompat && obj.compatibleModeSwitch !== compatVal) {
-              obj.compatibleModeSwitch = compatVal;
+            preObj = readSettingsStorage();
+            if (hasCompat && preObj.compatibleModeSwitch !== compatVal) {
               storageChanged = true;
             }
-            if (hasFps && obj.fpsSetting !== fpsVal) {
-              obj.fpsSetting = fpsVal;
+            if (hasFps && preObj.fpsSetting !== fpsVal) {
               storageChanged = true;
             }
             if (hasHideGuide) {
-              if (obj.showGameMenuSettingGuide !== guideVal) {
-                obj.showGameMenuSettingGuide = guideVal;
+              if (preObj.showGameMenuSettingGuide !== guideVal) {
                 storageChanged = true;
               }
-              if (obj.showGameMenuSettingGuideMigratedFromUseConfig !== true) {
-                obj.showGameMenuSettingGuideMigratedFromUseConfig = true;
+              if (preObj.showGameMenuSettingGuideMigratedFromUseConfig !== true) {
                 storageChanged = true;
               }
             }
-            window.localStorage.setItem(storageKey, JSON.stringify(obj));
+            if (hasGameLang && preObj.gameLang !== gameLangVal) {
+              storageChanged = true;
+            }
           }
-        } catch (eStorage) {}
+        } catch (ePreStorage) {}
 
         if (hasCompat) {
+          requiredStores += 1;
           cs = getSettingSubStore(OFFICIAL_ADAPTER.stores.compatibleModeSwitch, 'compatibleModeSwitch');
           if (applySubStore(cs, compatVal, 'compatibleModeSwitch')) {
-            appliedViaStore = true;
+            appliedRequiredStores += 1;
           }
         }
         if (hasFps) {
@@ -2718,6 +2777,36 @@
           gs = getSettingSubStore(OFFICIAL_ADAPTER.stores.showGameMenuSettingGuide, 'gameMenuSettingGuideSwitch');
           applySubStore(gs, guideVal, 'showGameMenuSettingGuide');
         }
+        if (hasGameLang) {
+          requiredStores += 1;
+          gl = getSettingSubStore(OFFICIAL_ADAPTER.stores.gameLang, 'gameLang');
+          if (applySubStore(gl, gameLangVal, 'gameLang')) {
+            appliedRequiredStores += 1;
+          }
+        }
+        appliedViaStore = requiredStores > 0 && appliedRequiredStores === requiredStores;
+
+        // 在 Pinia update() 之后再合并写回 localStorage，避免部分 store 缺失时被其它 store 的 VueUse useStorage 整包覆盖。
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            postObj = readSettingsStorage();
+            merged = assignObj({}, preObj, postObj);
+            if (hasCompat) {
+              merged.compatibleModeSwitch = compatVal;
+            }
+            if (hasFps) {
+              merged.fpsSetting = fpsVal;
+            }
+            if (hasHideGuide) {
+              merged.showGameMenuSettingGuide = guideVal;
+              merged.showGameMenuSettingGuideMigratedFromUseConfig = true;
+            }
+            if (hasGameLang) {
+              merged.gameLang = gameLangVal;
+            }
+            window.localStorage.setItem(storageKey, JSON.stringify(merged));
+          }
+        } catch (eStorage) {}
 
         codeType = null;
         try {
@@ -2733,6 +2822,7 @@
           appliedViaStore: appliedViaStore,
           updatedStores: updatedStores,
           compatibleMode: readCompatibleModeCurrent(),
+          gameLang: readGameLangCurrent(),
           codeType: codeType,
           bridgeVersion: BRIDGE_VERSION
         };
@@ -2813,5 +2903,6 @@
     }
   });
 
+  prewriteDefaultGameLang();
   window.m7cloud = api;
 })();
