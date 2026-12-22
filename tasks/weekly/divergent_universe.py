@@ -1252,12 +1252,12 @@ class DivergentUniverse:
         try:
             with observe_input_dispatch(dispatched.append, deadline=deadline):
                 clicked = auto.click_element(position, "crop", take_screenshot=False)
-        except BackgroundInputDeadlineExceeded:
-            # 离开上下文后检查外层任务时限。已派发的点击不能当作未执行重试。
+        except BackgroundInputDeadlineExceeded as error:
+            # 仅处理截图过期。已按下但释放不确定时仍上报，完整点击后只需继续确认。
             now = time.monotonic()
-            if dispatched or now < deadline or input_deadline_reached(now):
+            if now < deadline or input_deadline_reached(now) or (dispatched and not error.operation_succeeded):
                 raise
-            clicked = False
+            clicked = error.operation_succeeded
         if not clicked:
             log.warning(f"{title}画面已过期或卡片点击失败，等待重新识别")
             return

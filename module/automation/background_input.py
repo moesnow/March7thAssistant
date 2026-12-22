@@ -17,6 +17,8 @@ from utils.pause import pause_ctl
 class BackgroundInputDeadlineExceeded(InputInterrupted):
     """后台输入等待超过调用方设置的输入时限。"""
 
+    operation_succeeded = False
+
 
 class _PauseRequested(Exception):
     pass
@@ -582,6 +584,10 @@ class BackgroundInput(InputBase):
                     if self._mouse_notice:
                         self.banner.hide(immediate=True)
                         self._mouse_notice = False
+        except BackgroundInputDeadlineExceeded as error:
+            # 只有操作本身已返回成功才算完成，异常清理时补发的释放不算。
+            error.operation_succeeded = done and outcome is True
+            raise
         except _RECOVERABLE as error:
             return self._interrupted(error, done, outcome)
         except CursorUnavailable as error:

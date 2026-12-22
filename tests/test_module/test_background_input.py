@@ -1632,6 +1632,41 @@ def test_card_does_not_retry_after_mouse_down(backend, select_blessing):
     assert posts(backend.api, 0x202)  # 中断时仍清理按住状态
 
 
+@pytest.mark.parametrize("task_deadline", [None, 10.0])
+def test_card_deadline_during_settle_after_release(backend, select_blessing, task_deadline):
+    from module.automation.input_base import input_deadline
+    from tasks.weekly import divergent_universe as task
+
+    def before_settle(message, *_):
+        if message == 0x202:
+            backend.api.on_post = None
+            # 释放成功，剩余时间不足以等完 0.12 秒的稳定期。
+            backend.clock.now = input_deadline.get() - .05
+
+    backend.api.on_post = before_settle
+    if task_deadline is not None:
+        with module.limit_input_deadline(task_deadline), pytest.raises(InputInterrupted, match="达到任务总时限"):
+            select_blessing()
+        assert len(posts(backend.api, 0x201)) == 1
+    else:
+        select_blessing()
+        assert len(posts(backend.api, 0x201)) == len(posts(backend.api, 0x202)) == 2
+        assert task.auto.find_element.call_args.args[:2] == ("确认", "text")
+    assert backend.input._session is None
+
+
+def test_card_propagates_release_failure(backend, select_blessing):
+    def fail_release(message, *_):
+        if message == 0x202:
+            backend.api.on_post = None
+            raise PermissionError("释放失败")
+
+    backend.api.on_post = fail_release
+    with pytest.raises(PermissionError, match="释放失败"):
+        select_blessing()
+    assert len(posts(backend.api, 0x201)) == 1
+
+
 def test_card_does_not_swallow_locked_desktop_at_expiry(backend, select_blessing):
     def locked():
         backend.clock.now += 16
