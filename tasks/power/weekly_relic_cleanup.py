@@ -117,34 +117,21 @@ class WeeklyRelicCleanup:
         return False
 
     @staticmethod
-    def _select_five_star_material(has_five_star=False):
+    def _select_five_star_material(has_five_star=True):
+        """确认五星分解产物单选项已切到目标产物；无论残骸还是经验材料均正向核验，无法确认时阻止分解。"""
         cls = WeeklyRelicCleanup
         material = cls._cfg_choice("relic_salvage_five_star_material", "remains", cls.SALVAGE_MATERIAL_LABELS)
         target_label = cls.SALVAGE_MATERIAL_LABELS[material]
         other_material = "exp" if material == "remains" else "remains"
         bar = cls.FIVE_STAR_MATERIAL_BAR
-        if material == "remains":
-            # 游戏会记住上次所选五星分解产物；若当前页面显示五星产物栏且处于经验材料态，则切回遗器残骸。
-            if cls._visible("遗器经验材料", bar, retries=1) and cls._five_star_material_selected("exp"):
-                cls._click(target_label, bar, retries=5)
-                if not cls._wait_five_star_material_selected("remains", "exp"):
-                    raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
+        if not has_five_star:
             return
-        if has_five_star:
-            if not cls._visible(target_label, bar, retries=3):
-                raise RuntimeError(f"未找到五星分解产物选项：{target_label}")
-            if not cls._wait_five_star_material_selected(material, other_material, retries=1):
-                cls._click(target_label, bar, retries=5)
-                if not cls._wait_five_star_material_selected(material, other_material):
-                    raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
-            return
-        if cls._visible("遗器残骸", bar, retries=3) or cls._visible(target_label, bar, retries=3):
-            if not cls._wait_five_star_material_selected(material, other_material, retries=1):
-                cls._click(target_label, bar, retries=5)
-                if not cls._wait_five_star_material_selected(material, other_material):
-                    raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
-            return
-        raise RuntimeError(f"无法确认五星分解产物选项（目标：{target_label}），停止分解")
+        if not cls._visible(target_label, bar, retries=3):
+            raise RuntimeError(f"未找到五星分解产物选项：{target_label}")
+        if not cls._wait_five_star_material_selected(material, other_material, retries=2):
+            cls._click(target_label, bar, retries=5)
+            if not cls._wait_five_star_material_selected(material, other_material):
+                raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
 
     @staticmethod
     def _mark_smart_discard():
@@ -210,29 +197,22 @@ class WeeklyRelicCleanup:
     @staticmethod
     def _select_for_salvage(include_discarded, *, marked_count=0):
         cls = WeeklyRelicCleanup
-        material = cls._cfg_choice("relic_salvage_five_star_material", "remains", cls.SALVAGE_MATERIAL_LABELS)
-        if include_discarded and material != "remains":
-            # 配置非默认五星分解产物（如经验材料）时，前置阶段已清完所有「4星及以下」（含历史标弃四星），
-            # 此处单选「全选已弃置」（仅剩已弃置五星），选中非零时严格切换并确认目标产物。
+        if include_discarded:
+            # 启用智能弃置时前置阶段已清完所有「4星及以下」（含历史标弃四星），
+            # 此处单选「全选已弃置」（仅剩已弃置五星），非零时无论目标为残骸还是经验材料均正向确认目标产物。
             discarded_count = cls._quick_select_once(include_discarded=True, include_low_star=False)
             if discarded_count > 0:
                 cls._select_five_star_material(has_five_star=True)
             return discarded_count
 
-        count = cls._quick_select_once(include_discarded=include_discarded, include_low_star=True)
-        if include_discarded and count > 0:
-            cls._select_five_star_material(has_five_star=False)
-        return count
+        return cls._quick_select_once(include_discarded=False, include_low_star=True)
 
     @staticmethod
     def run(smart_discard=None, *, require_salvage=False):
         """Drain bounded 500-item batches; never complete on an uncertain UI."""
         if smart_discard is None:
             smart_discard = bool(cfg.get_value("weekly_relic_smart_discard_enable", False))
-        material = WeeklyRelicCleanup._cfg_choice(
-            "relic_salvage_five_star_material", "remains", WeeklyRelicCleanup.SALVAGE_MATERIAL_LABELS
-        )
-        split_discarded_and_low_star = bool(smart_discard and material != "remains")
+        split_discarded_and_low_star = bool(smart_discard)
         log.hr("每周清理遗器", 2)
         in_break_screen = False
         fatal = False

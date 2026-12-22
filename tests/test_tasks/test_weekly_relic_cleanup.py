@@ -130,14 +130,18 @@ def test_protection_must_be_confirmed_before_discard():
 
 
 def test_quick_select_includes_discarded_and_four_star_but_not_all_five_star():
-    module, _, _, _ = _load_cleanup()
+    module, auto, _, _ = _load_cleanup()
     cleanup = module.WeeklyRelicCleanup
+    radio_state = {"selected": "remains", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_state)
     with patch.object(cleanup, "_click") as click, patch.object(
         cleanup, "_visible", return_value=True
     ), patch.object(cleanup, "_count", return_value=2):
+        assert cleanup._select_for_salvage(False) == 2
         assert cleanup._select_for_salvage(True) == 2
     assert [call.args[0] for call in click.call_args_list] == [
-        "快速选择", "全选已弃置", "4星及以下", "确认"
+        "快速选择", "4星及以下", "确认",
+        "快速选择", "全选已弃置", "确认",
     ]
 
 
@@ -167,13 +171,15 @@ def test_weekly_cleanup_without_smart_discard_selects_only_four_star():
 
 @pytest.mark.parametrize("marked, selected", [(27, 39), (2, 2)])
 def test_cleanup_accepts_selected_count_at_least_marked_count(marked, selected):
-    module, _, _, relicset = _load_cleanup()
+    module, auto, _, relicset = _load_cleanup()
     cleanup = module.WeeklyRelicCleanup
     module.cfg.get_value.return_value = True
     relicset.start_break_down_relicset.return_value = True
+    radio_state = {"selected": "remains", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_state)
     with patch.object(cleanup, "_click"), patch.object(
         cleanup, "_visible", return_value=True
-    ), patch.object(cleanup, "_count", side_effect=[0, selected]), patch.object(
+    ), patch.object(cleanup, "_count", side_effect=[0, 0, selected]), patch.object(
         cleanup, "_mark_smart_discard", return_value=marked
     ):
         assert cleanup.run() is True
@@ -185,9 +191,11 @@ def test_cleanup_rejects_fewer_selected_than_marked_before_decomposition(selecte
     module, auto, screen, relicset = _load_cleanup()
     cleanup = module.WeeklyRelicCleanup
     module.cfg.get_value.return_value = True
+    radio_state = {"selected": "remains", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_state)
     with patch.object(cleanup, "_click"), patch.object(
         cleanup, "_visible", return_value=True
-    ), patch.object(cleanup, "_count", side_effect=[0, selected]), patch.object(
+    ), patch.object(cleanup, "_count", side_effect=[0, 0, selected]), patch.object(
         cleanup, "_mark_smart_discard", return_value=2
     ):
         with pytest.raises(RuntimeError, match=f"少于智能弃置数量：{selected} < 2"):
@@ -200,7 +208,7 @@ def test_cleanup_rejects_fewer_selected_than_marked_before_decomposition(selecte
 
 @pytest.mark.parametrize("selected", [1, 0])
 def test_weekly_cleanup_count_shortfall_never_records_completion(selected):
-    module, _, _, relicset = _load_cleanup()
+    module, auto, _, relicset = _load_cleanup()
     cleanup = module.WeeklyRelicCleanup
     values = {
         "break_down_level_four_relicset": True,
@@ -209,13 +217,15 @@ def test_weekly_cleanup_count_shortfall_never_records_completion(selected):
     }
     module.cfg.get_value.side_effect = values.get
     module.cfg.refresh_hour = 4
+    radio_state = {"selected": "remains", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_state)
     power_module = _load_power(module)
 
     with patch.object(power_module.Date, "is_weekly_day_due", return_value=True) as due, patch.object(
         power_module.Power, "process", side_effect=AssertionError("遗器清理失败后不应继续清体力")
     ) as process, patch.object(cleanup, "_click"), patch.object(
         cleanup, "_visible", return_value=True
-    ), patch.object(cleanup, "_count", side_effect=[0, selected]), patch.object(
+    ), patch.object(cleanup, "_count", side_effect=[0, 0, selected]), patch.object(
         cleanup, "_mark_smart_discard", return_value=2
     ):
         with pytest.raises(RuntimeError, match=f"少于智能弃置数量：{selected} < 2"):
@@ -235,12 +245,15 @@ def test_cleanup_only_decomposes_when_selected_and_returns_to_main():
     with patch.object(cleanup, "_click"), patch.object(cleanup, "_visible", return_value=True), patch.object(
         cleanup, "_count", return_value=0
     ), patch.object(cleanup, "_mark_smart_discard", return_value=1), patch.object(
-        cleanup, "_select_for_salvage", return_value=2
+        cleanup, "_select_for_salvage", side_effect=[0, 2]
     ) as select:
         assert cleanup.run() is True
     assert [call.args[0] for call in screen.change_to.call_args_list] == ["bag_relicset", "main"]
     auto.press_key.assert_called_once_with("esc")
-    select.assert_called_once_with(True, marked_count=1)
+    assert select.call_args_list == [
+        ((False,), {}),
+        ((True,), {"marked_count": 1}),
+    ]
     relicset.start_break_down_relicset.assert_called_once_with(use_ocr=True)
 
 
@@ -253,7 +266,7 @@ def test_full_batch_is_followed_by_an_empty_check(marked):
     with patch.object(cleanup, "_click"), patch.object(cleanup, "_visible", return_value=True), patch.object(
         cleanup, "_count", return_value=0
     ), patch.object(cleanup, "_mark_smart_discard", side_effect=[marked, 0]) as mark, patch.object(
-        cleanup, "_select_for_salvage", side_effect=[500, 0]
+        cleanup, "_select_for_salvage", side_effect=[0, 500, 0]
     ):
         assert cleanup.run() is True
     assert mark.call_count == 2
@@ -438,7 +451,7 @@ def test_exp_mode_splits_historical_discarded_five_star_and_low_star_batches():
             cleanup.run()
     relicset.start_break_down_relicset.assert_not_called()
 
-    # 4) 默认残骸模式下，若游戏记住了上次的「遗器经验材料」，应自动切回并确认「遗器残骸」
+    # 4) 默认残骸模式下，若游戏记住了上次的「遗器经验材料」，应自动切回并正向确认「遗器残骸」
     values["relic_salvage_five_star_material"] = "remains"
     radio_remembered = {"selected": "exp", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
     auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_remembered)
@@ -447,12 +460,50 @@ def test_exp_mode_splits_historical_discarded_five_star_and_low_star_batches():
         if text == "遗器残骸":
             radio_remembered["selected"] = "remains"
 
-    with patch.object(cleanup, "_click", side_effect=on_click_remains) as click, patch.object(
+    with patch.object(module.time, "sleep"), patch.object(cleanup, "_click", side_effect=on_click_remains) as click, patch.object(
         cleanup, "_visible", return_value=True
     ), patch.object(cleanup, "_count", return_value=4):
         assert cleanup._select_for_salvage(True) == 4
     assert [call.args[0] for call in click.call_args_list] == [
-        "快速选择", "全选已弃置", "4星及以下", "确认", "遗器残骸"
+        "快速选择", "全选已弃置", "确认", "遗器残骸"
+    ]
+
+    # 5) 残骸模式含 1 件五星且 OCR 漏识「遗器残骸」-> 必须阻止分解，绝不按游戏残留的经验材料提交
+    relicset.start_break_down_relicset.reset_mock()
+    with patch.object(module.time, "sleep"), patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择"}
+    ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
+        cleanup, "_count", side_effect=[0, 0, 1]
+    ):
+        with pytest.raises(RuntimeError, match="未找到五星分解产物选项：遗器残骸"):
+            cleanup.run(smart_discard=True)
+    relicset.start_break_down_relicset.assert_not_called()
+
+    # 6) 残骸模式含 1 件五星且单选圆点取样失败（截图返回 None）-> 必须阻止分解，绝不误提交
+    relicset.start_break_down_relicset.reset_mock()
+    auto.take_screenshot.side_effect = lambda *a, **k: None
+    with patch.object(module.time, "sleep"), patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", return_value=True
+    ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
+        cleanup, "_count", side_effect=[0, 0, 1]
+    ):
+        with pytest.raises(RuntimeError, match="无法确认已选中：遗器残骸"):
+            cleanup.run(smart_discard=True)
+    relicset.start_break_down_relicset.assert_not_called()
+
+    # 7) 残骸模式纯低星批次（阶段 1 清完 5 件低星，阶段 2 已弃置五星为 0）-> 跳过五星产物栏且正常完成
+    relicset.start_break_down_relicset.reset_mock()
+    with patch.object(cleanup, "_click") as click, patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择"}
+    ), patch.object(cleanup, "_mark_smart_discard", return_value=0), patch.object(
+        cleanup, "_count", side_effect=[0, 5, 0, 0]
+    ):
+        assert cleanup.run(smart_discard=True) is True
+    assert relicset.start_break_down_relicset.call_count == 1
+    assert [call.args[0] for call in click.call_args_list] == [
+        "分解",
+        "快速选择", "4星及以下", "确认",
+        "快速选择", "全选已弃置", "确认",
     ]
 
 
