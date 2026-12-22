@@ -97,9 +97,26 @@ def test_engage_dismisses_popup_and_follows_up_without_stealing_background_focus
     assert popup_clicks["n"] == 1
     assert hud_checks["n"] == 2
     assert any(call.args == ("w", 2.8) for call in auto.press_key.call_args_list)
-    # 增益秘技（1 号位）必须先于跑近怪物（w, 4）施放，避免先贴脸导致后排秘技被打断或跳过
+    # 保持上游先靠近再施放秘技的顺序，确保妨害/领域类秘技（如默认配置中的藿藿）在作用范围内生效
     key_calls = [call.args for call in auto.press_key.call_args_list]
-    assert key_calls.index(("1",)) < key_calls.index(("e",)) < key_calls.index(("2",)) < key_calls.index(("w", 4))
+    assert key_calls.index(("w", 4)) < key_calls.index(("1",)) < key_calls.index(("e",)) < key_calls.index(("2",))
+
+
+def test_default_huohuo_team_approaches_before_casting_impair_technique(monkeypatch):
+    auto = Mock()
+    auto.input_handler = SimpleNamespace(is_background=True)
+    auto.click_element.return_value = False
+    auto.find_element.side_effect = lambda target, *args, **kwargs: (
+        True if isinstance(target, str) and target.endswith("battle_pause.png") else None
+    )
+    monkeypatch.setattr(base_mod, "auto", auto)
+    monkeypatch.setattr(base_mod, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0))
+
+    challenge = _DummyChallenge("混沌回忆", 36, "e", False)
+    # 复现默认配置：藿藿（妨害领域秘技 1 次）+ 艾丝妲（-1 开怪）
+    challenge.use_technique_and_attack_monster([["Huohuo", 1], ["Asta", -1]])
+    key_calls = [call.args for call in auto.press_key.call_args_list]
+    assert key_calls[:5] == [("w", 4), ("1",), ("e",), ("2",), ("e",)]
 
 
 def test_moc_check_fight_nudges_stalled_second_room_then_finishes(monkeypatch):
