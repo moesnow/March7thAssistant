@@ -14358,10 +14358,6 @@ msgstr ""
 msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
 msgstr ""
 
-#: app/workflow_interface.py:1280
-msgid "已打开截图工具"
-msgstr ""
-
 #: app/content/tasks/assets.py:11
 msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
 msgstr ""
