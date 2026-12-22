@@ -252,7 +252,11 @@ def upgrade_selected_character_level(target_level: int = 80, *, max_steps: int =
         # 1. 优先处理「晋阶」（突破等级上限）
         if auto.click_element("晋阶", "text", crop=ACTION_BTN_CROP, max_retries=2, include=True):
             time.sleep(1.2)
-            if auto.find_element("材料不足", "text", crop=_crop(1200, 740, 1890, 1040), max_retries=1, include=True):
+            if (
+                auto.find_element("材料不足", "text", crop=_crop(1200, 740, 1890, 1040), max_retries=1, include=True)
+                or auto.find_element("材料合成", "text", crop=_crop(1200, 740, 1890, 1040), max_retries=1, include=True)
+                or auto.find_element("快速刷取", "text", crop=_crop(1200, 740, 1890, 1040), max_retries=1, include=True)
+            ):
                 log.info("晋阶材料不足，停止当前角色晋阶")
                 stopped_reason = "insufficient_materials"
                 auto.press_key("esc")

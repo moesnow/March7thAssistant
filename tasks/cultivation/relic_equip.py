@@ -24,7 +24,7 @@ SAFE_CONFIRM_KEYWORDS = ("装配", "穿戴", "方案", "遗器")
 
 SMART_EQUIP_ENTRY_CROP = _crop(1360, 860, 1890, 1040)
 HIGH_USAGE_PLAN_CROP = _crop(300, 340, 750, 480)
-EQUIP_CONFIRM_CROP = _crop(1180, 810, 1630, 940)
+EQUIP_CONFIRM_CROP = _crop(1120, 740, 1680, 940)
 DIALOG_CONFIRM_CROP = _crop(520, 620, 1460, 920)
 
 
@@ -55,7 +55,7 @@ def smart_equip_selected_character() -> dict[str, Any]:
         return {"equipped": False, "reason": "already_optimal"}
 
     clicked = auto.click_element(
-        ("快速装配", "一键装配", "确认装配", "装备"),
+        ("应用方案", "快速装配", "一键装配", "确认装配", "装备"),
         "text",
         crop=EQUIP_CONFIRM_CROP,
         max_retries=3,
@@ -109,8 +109,8 @@ def smart_equip_selected_character() -> dict[str, Any]:
         confirmed_safe_dialog
         and auto.find_element("取消", "text", crop=DIALOG_CONFIRM_CROP, max_retries=1, include=True)
     )
-    already_worn = bool(auto.find_element(("已穿戴推荐", "已装备"), "text", crop=_crop(1100, 780, 1680, 960), max_retries=1, include=True))
-    still_waiting = bool(auto.find_element(("快速装配", "一键装配", "确认装配", "装备"), "text", crop=EQUIP_CONFIRM_CROP, max_retries=1, include=True))
+    already_worn = bool(auto.find_element(("已穿戴推荐", "已装备"), "text", crop=_crop(1100, 740, 1680, 960), max_retries=1, include=True))
+    still_waiting = bool(auto.find_element(("应用方案", "快速装配", "一键装配", "确认装配", "装备"), "text", crop=EQUIP_CONFIRM_CROP, max_retries=1, include=True))
     preview_readable = bool(
         already_worn
         or auto.find_element(("方案", "推荐", "智能装配", "套装"), "text", crop=_crop(240, 100, 1720, 960), max_retries=1, include=True)

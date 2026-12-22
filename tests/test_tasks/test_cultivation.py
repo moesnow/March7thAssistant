@@ -460,3 +460,38 @@ def test_smart_equip_rejects_unreadable_post_confirm_frame(monkeypatch):
     )
     res_still_open = relic_equip.smart_equip_selected_character()
     assert res_still_open == {"equipped": False, "reason": "equip_not_confirmed"}
+
+
+def test_ascend_material_synthesis_and_smart_equip_apply_plan(monkeypatch):
+    from tasks.cultivation import relic_equip
+
+    # 1) 晋阶界面缺材料时显示「材料合成」按钮，应识别为 insufficient_materials 而非未确认失败
+    monkeypatch.setattr(character_level.time, "sleep", lambda *a: None)
+    monkeypatch.setattr(character_level, "_read_current_level_pair", lambda: (60, 60))
+    monkeypatch.setattr(character_level.auto, "click_element", lambda target, *a, **kw: target == "晋阶")
+    monkeypatch.setattr(character_level.auto, "find_element", lambda target, *a, **kw: target == "材料合成")
+    monkeypatch.setattr(character_level.auto, "press_key", lambda *a, **kw: True)
+    res_lv = character_level.upgrade_selected_character_level(target_level=80, max_steps=2)
+    assert res_lv["stopped_reason"] == "insufficient_materials"
+
+    # 2) 官方智能装配「高使用率方案」页按钮为「应用方案」，确认弹窗后正向识别完成
+    monkeypatch.setattr(relic_equip.time, "sleep", lambda *a: None)
+    clicked_targets = []
+
+    def _click(target, *a, **kw):
+        clicked_targets.append(target)
+        return True
+
+    monkeypatch.setattr(relic_equip.auto, "click_element", _click)
+    monkeypatch.setattr(relic_equip.auto, "take_screenshot", lambda *a, **kw: None)
+    monkeypatch.setattr(relic_equip.auto, "perform_ocr", lambda *a, **kw: None)
+    monkeypatch.setattr(relic_equip.auto, "press_key", lambda *a, **kw: True)
+    monkeypatch.setattr(relic_equip.auto, "ocr_result", [(None, ("遗器替换 确认 替换方案", 0.99))], raising=False)
+    monkeypatch.setattr(
+        relic_equip.auto,
+        "find_element",
+        lambda target, *a, **kw: True if isinstance(target, tuple) and "方案" in target else None,
+    )
+    res_eq = relic_equip.smart_equip_selected_character()
+    assert res_eq == {"equipped": True, "reason": "ok"}
+    assert any(isinstance(t, tuple) and "应用方案" in t for t in clicked_targets)
