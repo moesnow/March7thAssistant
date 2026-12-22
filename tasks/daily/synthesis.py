@@ -325,6 +325,57 @@ class Synthesis:
         return Synthesis._classify_selected_rarity(tgt) == "three"
 
     @staticmethod
+    def _confirm_sort_ascending(sort_icon_pos):
+        """正向核对排序按钮已切换为升序图标（而非仅因漏识别降序图标就默认升序）。"""
+        if auto.find_element("./assets/images/share/synthesis/descend.png", "image", 0.9):
+            return False
+        if not (isinstance(sort_icon_pos, tuple) and len(sort_icon_pos) == 2):
+            return False
+        ((left, top), (right, bottom)) = sort_icon_pos
+        width = max(1, int(round(right - left)))
+        height = max(1, int(round(bottom - top)))
+        pad = max(12, int(round(max(width, height) * 0.35)))
+        icon_crop = Synthesis._clamp_crop(
+            auto.calculate_crop_with_pos((left - pad, top - pad), (width + 2 * pad, height + 2 * pad))
+        )
+        if not isinstance(icon_crop, tuple) or len(icon_crop) != 4:
+            return False
+        frame = Synthesis._take_crop_frame(icon_crop)
+        if frame is None:
+            return False
+
+        from pathlib import Path
+        import cv2
+        import numpy as np
+        from PIL import Image
+
+        tpl_path = Path("./assets/images/share/synthesis/descend.png")
+        if not tpl_path.is_file():
+            tpl_path = Path(__file__).resolve().parents[2] / "assets" / "images" / "share" / "synthesis" / "descend.png"
+        if not tpl_path.is_file():
+            return False
+        try:
+            with Image.open(tpl_path) as tpl_img:
+                desc_tpl = np.asarray(tpl_img.convert("L"), dtype=np.uint8)
+        except OSError:
+            return False
+
+        patch_gray = np.asarray(frame.convert("L"), dtype=np.uint8)
+        th, tw = desc_tpl.shape[:2]
+        if patch_gray.shape[0] < th or patch_gray.shape[1] < tw:
+            return False
+
+        asc_tpl = cv2.rotate(desc_tpl, cv2.ROTATE_180)
+        asc_score = float(cv2.matchTemplate(patch_gray, asc_tpl, cv2.TM_CCOEFF_NORMED).max())
+        desc_score = float(cv2.matchTemplate(patch_gray, desc_tpl, cv2.TM_CCOEFF_NORMED).max())
+        return (
+            np.isfinite(asc_score)
+            and np.isfinite(desc_score)
+            and asc_score >= 0.85
+            and asc_score >= desc_score + 0.15
+        )
+
+    @staticmethod
     def lc3star_superimpose():
         entered_bag = False
         fatal = False
@@ -355,13 +406,7 @@ class Synthesis:
                         if not auto.click_element_with_pos(descending):
                             raise RuntimeError("无法切换光锥排序顺序")
                         time.sleep(0.5)
-                        rarity_asc_confirmed = not bool(
-                            auto.find_element(
-                                "./assets/images/share/synthesis/descend.png",
-                                "image",
-                                0.9,
-                            )
-                        )
+                        rarity_asc_confirmed = Synthesis._confirm_sort_ascending(descending)
                     log.hr("开始叠加3星光锥")
                     not_find_times = 0
                     no_progress_rounds = 0
