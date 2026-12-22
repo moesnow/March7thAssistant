@@ -651,7 +651,7 @@ def _compute_character_metrics(
         elem_dmg = 38.8 if role == "dps" else 0.0
 
     slow_poet = _has_set(sets, "哀歌覆国", 4) and spd > 0 and spd < 95.0
-    fixed_spd_support = char_key == "Robin"
+    fixed_spd_support = char_key in set(meta.get("fixed_speed_support_keys", ()))
     bonus_cr, bonus_cd, bonus_dmg, set_mult = _combat_set_bonuses(char, spd, hp)
 
     cr_eff = min(max(cr + bonus_cr, 5.0), 100.0) / 100.0
@@ -703,29 +703,26 @@ def _compute_character_metrics(
         else:
             stat_quality = min(max(0.80 + max(spd - 120.0, 0.0) / 180.0, 0.65), 1.22)
         support_amp = 0.44 * stat_quality * err_factor * (0.65 + 0.35 * action_mult) * readiness * eidolon_mult * (0.85 if is_four_star else (0.90 if is_trailblazer else 1.0))
-        # 知更鸟全队 100% 拉条 + 攻击/增伤/暴伤 + 协奏附加伤害，属于顶配泛用全队拐
-        if char_key == "Robin":
-            support_amp *= 1.24
-        elif char_key in ("Sparkle", "Sunday", "Tribbie", "RuanMei"):
-            support_amp *= 1.08
-        # 兼职副 C 的拐位（昔涟/长夜月/缇宝/托帕/远坂凛/爻光/赛飞儿等）保留实测副 C 输出
+        # 由社区元数据驱动的拐位机制系数（如全队拉条/抗穿/回能等面板无法直接体现的机制价值）
+        amp_override = float((meta.get("support_amp_overrides") or {}).get(char_key, 1.0))
+        support_amp *= amp_override
+        # 兼职副 C 的拐位保留实测副 C 输出
         if not is_sub_dps:
             dps_output *= 0.14
         else:
             dps_output *= 0.52
     elif role == "sustain":
-        # 现代生存位（风堇/真珠/灵砂/丹恒·腾荒/符玄/藿藿）兼具一定团队增益或副 C 补伤
-        base_sus_amp = 0.16
-        if char_key == "FuXuan":
-            # 符玄 0 魂提供全队 +12% 暴击率，1 魂额外提供 +30% 暴伤；但长线缺群奶与解控
-            base_sus_amp = 0.22 if eidolon >= 1 else 0.18
-        elif char_key in ("Hyacine", "Pearl", "Lingsha", "DanHengPermansorTerrae"):
-            base_sus_amp = 0.20
+        # 由社区元数据驱动的生存位团队增益基准，未收录新角色按通用默认值计算
+        sus_override = (meta.get("sustain_amp_overrides") or {}).get(char_key)
+        if isinstance(sus_override, dict):
+            base_sus_amp = float(sus_override.get("e1", sus_override.get("base", 0.16))) if eidolon >= 1 else float(sus_override.get("base", 0.16))
+        else:
+            base_sus_amp = 0.16
         support_amp = base_sus_amp * readiness * (1.0 + 0.04 * min(eidolon, 4.0)) * (0.85 if is_four_star else 1.0)
         dps_output *= 0.28 if is_sub_dps else 0.08
 
     # 3. 生存保人能力 sustain_power（>= 1.05 代表高难本稳保生存）
-    # 实机验证分级：兼具群奶+解控+急救/防秒杀（风堇/真珠/灵砂）> 厚盾解控（丹恒·腾荒/砂金）> 无群奶减伤（符玄）> 无减伤低速回合奶
+    # 通用分级：兼具群奶+解控+急救/护盾（长短线稳健）> 厚盾（抗爆发）> 单维减伤/回合奶，叠加真实面板与速度行动值
     sustain_power = 0.0
     if role == "sustain":
         err_bonus = 1.0 + min(max(err - 100.0, 0.0) / 100.0, 0.35) * 0.45
@@ -743,13 +740,10 @@ def _compute_character_metrics(
             hp_scale = min(max(hp / 5000.0, 0.55), 1.18)
             sustain_base = hp_scale * (ohb_bonus if ohb >= 15.0 else 1.02)
         if is_anti_oneshot and is_cleanse_healer:
-            # 风堇 / 真珠 / 灵砂：兼具群奶、解控与急救/护盾/血上限，长短线及持续腐蚀本均稳健
             healer_reliability = 1.24
         elif is_anti_oneshot and is_pure_shielder:
-            # 丹恒·腾荒 / 砂金：厚盾防秒杀，适合中短线战斗
             healer_reliability = 1.10
         elif is_anti_oneshot:
-            # 符玄：短线防秒杀强，但无群奶、无持续解控，面对长线 DoT/腐蚀易让队友失血阵亡
             healer_reliability = 1.00
         elif is_cleanse_healer:
             healer_reliability = 1.00
@@ -757,9 +751,10 @@ def _compute_character_metrics(
             healer_reliability = 0.92
         else:
             healer_reliability = 0.90
-        if char_key == "FuXuan" and eidolon >= 2:
-            healer_reliability *= 1.05
-        # 生存位速度直接决定保人覆盖率与产点循环，低速奶（如 105 速）不强行抬到 0.92
+        eid_rule = (meta.get("sustain_eidolon_survival_bonus") or {}).get(char_key)
+        if isinstance(eid_rule, dict) and eidolon >= float(eid_rule.get("min_eidolon", 99)):
+            healer_reliability *= float(eid_rule.get("mult", 1.0))
+        # 生存位速度直接决定保人覆盖率与产点循环
         spd_sustain = min(max(action_mult, 0.78), 1.22)
         capped_ready = min(readiness, 1.08)
         sustain_power = (
@@ -857,7 +852,8 @@ def _weakness_multiplier_for_node(
     if not node_weaknesses:
         return 1.0
     bypass_keys = set(meta.get("weakness_bypass_keys", ()))
-    team_has_implant = any(m["key"] in ("SilverWolf", "SilverWolfLV999", "Anaxa") for m in members)
+    implant_keys = set(meta.get("weakness_implant_keys", ()))
+    team_has_implant = any(m["key"] in implant_keys for m in members)
 
     off_elem_res = 0.74 if mode == "apocalyptic" else (0.88 if mode == "purefiction" else 0.82)
     on_elem_mult = 1.18 if mode == "apocalyptic" else (1.08 if mode == "purefiction" else 1.12)
@@ -1000,29 +996,31 @@ def evaluate_team_composition(
             # 跨体系强塞第二个抢战技点主 C（如遐蝶+流萤、流萤+飞霄）实际收益极低
             team_raw_dps += eff_dps * 0.14
 
-    # 4. 团队增幅乘区（拐位与主 C 伤害模型匹配度：击破/DoT 主 C 不吃暴伤/忆灵拐；专拐跨体系按实战收益折算）
-    cd_only_supports = set(m.get("cd_support_keys", ())) | {"Evernight", "RobinSummeretto", "TopazandNumby"}
-    remembrance_core = {"Castorice", "Evernight", "Hyacine", "Aglaea", "Mydei", "Phainon", "Tribbie", "Cipher", "Anaxa", "Hysilens", "Cerydra", "DanHengPermansorTerrae", "StelleRemembrance", "CaelumRemembrance"}
+    # 4. 团队增幅乘区（完全由社区元数据与面板缩放类型驱动：击破/DoT 主 C 不吃纯暴伤拐，专拐跨体系按规则折算）
+    cd_only_supports = set(m.get("crit_only_support_keys", ())) | set(m.get("cd_support_keys", ()))
+    break_friendly = set(m.get("break_friendly_support_keys", ()))
+    specialist_rules = m.get("specialist_support_rules") or {}
+
     def _support_fit(mem: dict[str, Any]) -> float:
         if primary_profile == "break":
             if mem["key"] in cd_only_supports:
                 return 0.30
-            if mem.get("profile") == "break" or mem["key"] in ("Tribbie", "Cipher", "Pela", "SilverWolf"):
+            if mem.get("profile") == "break" or mem["key"] in break_friendly:
                 return 1.05
             return 0.70
         if primary_profile == "dot":
             if mem["key"] in cd_only_supports:
                 return 0.35
             return 1.0
-        # 昔涟/长夜月/知更鸟·晴歌/爻光为强体系专拐，跨出记忆/黄金裔或欢愉体系时无法触发核心机制增幅与高频副C输出
-        if mem["key"] == "Cyrene" and primary_dps_key not in remembrance_core and sum(1 for x in members if x["path"] == "记忆") < 2:
-            return 0.45
-        if mem["key"] == "Evernight" and sum(1 for x in members if x["path"] == "记忆") < 2:
-            return 0.50
-        if mem["key"] == "RobinSummeretto" and sum(1 for x in members if x["path"] == "记忆") < 2:
-            return 0.72
-        if mem["key"] == "YaoGuang" and sum(1 for x in members if x["path"] == "欢愉") < 2:
-            return 0.55
+        rule = specialist_rules.get(mem["key"])
+        if isinstance(rule, dict):
+            req_path = rule.get("path")
+            min_cnt = int(rule.get("min_path_count", 2))
+            allowed_dps = set(rule.get("allowed_dps", ()))
+            path_ok = bool(req_path) and sum(1 for x in members if x["path"] == req_path) >= min_cnt
+            dps_ok = bool(allowed_dps) and primary_dps_key in allowed_dps
+            if not (path_ok or dps_ok):
+                return float(rule.get("off_fit", 0.6))
         return 1.0
 
     for mem in support_members:
@@ -1042,9 +1040,13 @@ def evaluate_team_composition(
     eff_support_amp = support_amp_sum if support_amp_sum <= 1.25 else (1.25 + (support_amp_sum - 1.25) * 0.55)
     total_amp = 1.0 + eff_support_amp + best_pkg_amp + bis_amp
 
-    # 大黑塔刚需双智识触发全队 +80% 暴伤与叠层回能行迹；缺第二智识时实战输出显著折损
-    if primary_dps_key == "TheHerta" and sum(1 for mem in members if mem["path"] == "智识") < 2:
-        total_amp *= 0.76
+    # 由社区元数据驱动的主 C 命途编队约束（如双智识/双虚无行迹门槛）
+    dps_req = (m.get("dps_path_requirements") or {}).get(primary_dps_key)
+    if isinstance(dps_req, dict):
+        req_path = dps_req.get("path")
+        min_cnt = int(dps_req.get("min_count", 2))
+        if req_path and sum(1 for mem in members if mem["path"] == req_path) < min_cnt:
+            total_amp *= float(dps_req.get("penalty", 0.80))
 
     # 5. 生存底线乘区（核心原则：先活下去才能拿无阵亡星与打满轮次）
     sustain_count = len(sustain_members)
@@ -1052,31 +1054,32 @@ def evaluate_team_composition(
         survival_mult = 0.50
     elif sustain_count == 1:
         sp = float(sustain_members[0].get("sustain_power", 0.8))
-        # 真珠在 4 欢愉纯队、风堇在记忆队时保人与功能性拉满
-        if sustain_members[0]["key"] == "Pearl" and sum(1 for mem in members if mem["path"] == "欢愉") >= 4:
-            sp *= 1.22
-        elif sustain_members[0]["key"] == "Pearl" and sum(1 for mem in members if mem["path"] == "欢愉") == 3:
-            sp *= 1.10
-        if sustain_members[0]["key"] == "Hyacine" and sum(1 for mem in members if mem["path"] == "记忆") >= 2:
-            sp *= 1.15
+        sus_key = sustain_members[0]["key"]
+        # 由社区元数据驱动的生存位同体系协同加成
+        sus_syn = (m.get("sustain_path_synergy") or {}).get(sus_key)
+        if isinstance(sus_syn, dict):
+            syn_path = sus_syn.get("path")
+            if syn_path:
+                cnt = sum(1 for mem in members if mem["path"] == syn_path)
+                for min_cnt, mult in sorted(sus_syn.get("tiers") or [], key=lambda t: -int(t[0])):
+                    if cnt >= int(min_cnt):
+                        sp *= float(mult)
+                        break
         # sp >= 1.05 视为稳健群奶/盾奶保人（1.00~1.18）；纯盾或低行迹生存位按容错梯度折算
         if sp >= 1.05:
             survival_mult = min(1.0 + (sp - 1.05) * 0.22, 1.18)
         else:
             survival_mult = max(0.56, 0.56 + (sp / 1.05) * 0.44)
-        # 机制互斥校验：遐蝶/万敌/刃等烧血充能主 C 必须搭配高频治疗位（风堇/灵砂/加拉赫/罗刹等），
-        # 纯护盾/伤害分摊（符玄/真珠/丹恒·腾荒/砂金/杰帕德）无法提供烧血充能与持续大奶续航；
-        # 遐蝶为无常规能量条的生命主 C，藿藿的回能/攻击大招收益偏低，优先留给大黑塔/红A等耗能攻击主 C；
-        # 脆皮队（队内存在满级但 HP<3400 的主/副 C）若配无减伤/无护盾/无急救的低速纯奶，面对星启高额群攻极易满血暴毙
+        # 机制互斥校验：烧血充能主 C 必须搭配高频治疗位；通用反协同由元数据表驱动
         req_healer = set(m.get("requires_healer_keys", ()))
         pure_shielders = set(m.get("pure_shielder_keys", ()))
-        true_healers = set(m.get("cleanse_healer_keys", ())) - {"Pearl"} | {"Bailu"}
+        true_healers = set(m.get("true_healer_keys", ())) or (set(m.get("cleanse_healer_keys", ())) - pure_shielders)
         anti_oneshot = set(m.get("anti_oneshot_sustain_keys", ()))
-        sus_key = sustain_members[0]["key"]
         if (keys & req_healer) and (sus_key in pure_shielders or sus_key not in true_healers):
             survival_mult *= 0.65
-        if "Castorice" in keys and sus_key == "Huohuo":
-            survival_mult *= 0.85
+        for pair in m.get("anti_synergy_pairs") or []:
+            if len(pair) == 3 and pair[0] in keys and pair[1] in keys:
+                survival_mult *= float(pair[2])
         has_fragile_carry = any(
             mem["role"] != "sustain" and 0 < float(mem.get("hp", 0.0)) < 3400.0
             for mem in members
@@ -1096,6 +1099,7 @@ def evaluate_team_composition(
     # 5.5 战技点（SP）收支经济校验：多耗点主 C 同队且无产点辅助时自动战斗严重卡手断循环
     sp_hungry_keys = set(m.get("sp_hungry_keys", ()))
     sp_positive_keys = set(m.get("sp_positive_keys", ()))
+    sp_battery_keys = set(m.get("sp_battery_keys", ()))
     hungry_cnt = len(keys & sp_hungry_keys)
     positive_cnt = len(keys & sp_positive_keys)
     sp_mult = 1.0
@@ -1103,7 +1107,7 @@ def evaluate_team_composition(
         sp_mult = 0.80
     elif hungry_cnt >= 2 and positive_cnt == 1:
         sp_mult = 0.92
-    elif hungry_cnt >= 1 and "Sparkle" in keys:
+    elif hungry_cnt >= 1 and (keys & sp_battery_keys):
         sp_mult = 1.12
 
     # 6. 环境 Buff 乘区
@@ -1125,6 +1129,7 @@ def _format_challenge_team(entries: list[dict[str, Any]], meta: dict[str, Any] |
     if not entries:
         return []
     m = meta or load_challenge_meta()
+    priority_starters = set(m.get("technique_priority_starter_keys", ()))
     state_engage = set(m.get("technique_state_engage_keys", ()))
     attack_engage = set(m.get("technique_attack_engage_keys", ()))
     dim_order = list(m.get("technique_dimension_keys", ()))
@@ -1139,12 +1144,12 @@ def _format_challenge_team(entries: list[dict[str, Any]], meta: dict[str, Any] |
             primary_idx = idx
     ordered = [entries[primary_idx]] + [e for i, e in enumerate(entries) if i != primary_idx]
 
-    # 2. 选择唯一开怪位（-1）：状态开怪主C（如遐蝶）> 攻击开怪主C > 队内其它攻击开怪副C（让大黑塔等状态秘技主C能先放秘技用满4点）> 1号位主C
+    # 2. 选择唯一开怪位（-1）：优先开怪核心 > 状态开怪主C > 攻击开怪主C > 队内其它攻击开怪副C > 1号位主C
     def _starter_priority(idx_item: tuple[int, dict[str, Any]]) -> tuple[int, float]:
         idx, item = idx_item
         key = item["key"]
         dps_val = float(item.get("dps_output", 0.0))
-        if key == "Castorice":
+        if key in priority_starters:
             return (5, dps_val)
         if key in state_engage and item["role"] == "dps":
             return (4, dps_val)

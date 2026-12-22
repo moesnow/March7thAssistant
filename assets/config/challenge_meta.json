@@ -24,15 +24,65 @@
   "weakness_bypass_keys": [
     "Firefly", "Boothill", "Rappa", "Acheron", "SilverWolf", "SilverWolfLV999", "Anaxa"
   ],
+  "weakness_implant_keys": ["SilverWolf", "SilverWolfLV999", "Anaxa"],
   "superbreak_enablers": [
     "Fugue", "TheDahlia", "StelleImaginary", "CaelumImaginary"
   ],
   "requires_healer_keys": ["Castorice", "Mydei", "Blade"],
+  "true_healer_keys": ["Hyacine", "Lingsha", "Huohuo", "Gallagher", "Luocha", "Lynx", "Natasha", "Bailu"],
   "pure_shielder_keys": ["Aventurine", "Gepard", "DanHengPermansorTerrae", "March7th"],
   "anti_oneshot_sustain_keys": ["Hyacine", "Pearl", "FuXuan", "DanHengPermansorTerrae", "Lingsha", "Aventurine"],
   "cleanse_healer_keys": ["Hyacine", "Pearl", "Huohuo", "Lingsha", "Gallagher", "Luocha", "Lynx", "Natasha"],
+  "fixed_speed_support_keys": ["Robin"],
+  "sp_battery_keys": ["Sparkle"],
   "sp_hungry_keys": ["Sparxie", "Evanescia", "Archer", "TheHerta", "DanHengImbibitorLunae", "Qingque", "Firefly", "Bronya"],
   "sp_positive_keys": ["Sparkle", "Gallagher", "Luocha", "Pearl", "Tribbie", "RuanMei", "RinTohsaka", "Cipher", "Pela", "Aventurine", "SilverWolfLV999", "StelleElation", "CaelumElation"],
+  "crit_only_support_keys": ["Sparkle", "Sunday", "Bronya", "Evernight", "RobinSummeretto", "TopazandNumby"],
+  "break_friendly_support_keys": ["Tribbie", "Cipher", "Pela", "SilverWolf"],
+  "support_amp_overrides": {
+    "Robin": 1.24,
+    "Sparkle": 1.08,
+    "Sunday": 1.08,
+    "Tribbie": 1.08,
+    "RuanMei": 1.08
+  },
+  "sustain_amp_overrides": {
+    "FuXuan": {"base": 0.18, "e1": 0.22},
+    "Hyacine": {"base": 0.20},
+    "Pearl": {"base": 0.20},
+    "Lingsha": {"base": 0.20},
+    "DanHengPermansorTerrae": {"base": 0.20}
+  },
+  "sustain_eidolon_survival_bonus": {
+    "FuXuan": {"min_eidolon": 2, "mult": 1.05}
+  },
+  "sustain_path_synergy": {
+    "Pearl": {"path": "欢愉", "tiers": [[4, 1.22], [3, 1.10]]},
+    "Hyacine": {"path": "记忆", "tiers": [[2, 1.15]]}
+  },
+  "specialist_support_rules": {
+    "Cyrene": {
+      "path": "记忆",
+      "min_path_count": 2,
+      "allowed_dps": [
+        "Castorice", "Evernight", "Hyacine", "Aglaea", "Mydei", "Phainon",
+        "Tribbie", "Cipher", "Anaxa", "Hysilens", "Cerydra",
+        "DanHengPermansorTerrae", "StelleRemembrance", "CaelumRemembrance"
+      ],
+      "off_fit": 0.45
+    },
+    "Evernight": {"path": "记忆", "min_path_count": 2, "off_fit": 0.50},
+    "RobinSummeretto": {"path": "记忆", "min_path_count": 2, "off_fit": 0.72},
+    "YaoGuang": {"path": "欢愉", "min_path_count": 2, "off_fit": 0.55}
+  },
+  "dps_path_requirements": {
+    "TheHerta": {"path": "智识", "min_count": 2, "penalty": 0.76},
+    "Acheron": {"path": "虚无", "min_count": 2, "penalty": 0.80}
+  },
+  "anti_synergy_pairs": [
+    ["Castorice", "Huohuo", 0.85]
+  ],
+  "technique_priority_starter_keys": ["Castorice"],
   "technique_state_engage_keys": ["Castorice", "Firefly", "Feixiao", "Rappa", "Boothill"],
   "technique_buff_override_keys": ["Sparxie"],
   "technique_attack_engage_keys": [
