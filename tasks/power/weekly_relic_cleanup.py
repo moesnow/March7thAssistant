@@ -86,11 +86,22 @@ class WeeklyRelicCleanup:
             return
         target_label = cls.SALVAGE_MATERIAL_LABELS[material]
         material_crop = _crop(830, 860, 1440, 955)
-        if has_five_star or cls._visible("遗器残骸", material_crop, retries=3) or cls._visible(target_label, material_crop, retries=3):
+        needs_switch = (
+            has_five_star
+            or cls._visible("遗器残骸", material_crop, retries=3)
+            or cls._visible(target_label, material_crop, retries=3)
+        )
+        if not needs_switch and any(cls._visible(label, material_crop, retries=2) for label in cls.LOW_STAR_MATERIAL_LABELS):
+            # 画面已可读出低星产物后再次复核，避免混批（低星+已有已弃置五星）时因前帧漏识而跳过切换
+            if cls._visible("遗器残骸", material_crop, retries=2) or cls._visible(target_label, material_crop, retries=2):
+                needs_switch = True
+            else:
+                log.info("当前批次确认仅含低星遗器，无需切换五星分解产物")
+                return
+        if needs_switch:
             cls._click(target_label, material_crop, retries=5)
-            return
-        if any(cls._visible(label, material_crop, retries=2) for label in cls.LOW_STAR_MATERIAL_LABELS):
-            log.info("当前批次确认仅含低星遗器，无需切换五星分解产物")
+            if not cls._visible(target_label, material_crop, retries=3):
+                raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
             return
         raise RuntimeError(f"无法确认五星分解产物选项（目标：{target_label}），停止分解")
 

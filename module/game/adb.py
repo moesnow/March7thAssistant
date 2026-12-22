@@ -629,7 +629,7 @@ class AdbGameController(GameControllerBase):
                 result, _ = self._call(
                     "launch_if_missing",
                     timeout=min(4, remaining),
-                    timeout_ms=min(3000, int(remaining * 1000)),
+                    timeout_ms=int(min(3.0, remaining) * 1000),
                     display_id=self._display_id,
                     component=self.game_client.component,
                     wait=False,
@@ -651,7 +651,7 @@ class AdbGameController(GameControllerBase):
                 result, _ = self._call(
                     "launch",
                     timeout=min(4, remaining),
-                    timeout_ms=min(3000, int(remaining * 1000)),
+                    timeout_ms=int(min(3.0, remaining) * 1000),
                     display_id=self._display_id,
                     component=self.game_client.component,
                     wait=False,
@@ -706,7 +706,7 @@ class AdbGameController(GameControllerBase):
                 result, _ = self._call(
                     "launch",
                     timeout=min(10, remaining),
-                    timeout_ms=min(8000, int(remaining * 1000)),
+                    timeout_ms=int(min(8.0, remaining) * 1000),
                     display_id=self._display_id,
                     component=self.game_client.component,
                     wait=False,
@@ -758,7 +758,7 @@ class AdbGameController(GameControllerBase):
             if remaining < 1:
                 return
             result, _ = self._call(
-                "launch_if_missing", timeout=min(4, remaining), timeout_ms=min(3000, int(remaining * 1000)),
+                "launch_if_missing", timeout=min(4, remaining), timeout_ms=int(min(3.0, remaining) * 1000),
                 display_id=self._display_id, component=self.game_client.component, wait=False,
             )
             startup.missing_since_ms = None
@@ -1137,7 +1137,7 @@ class AdbGameController(GameControllerBase):
                 return False
             rpc_timeout = min(4.0, remaining)
             params["timeout"] = rpc_timeout
-            timeout_ms = min(1000, max(1, int(remaining * 1000)))
+            timeout_ms = max(1, int(min(1.0, remaining) * 1000))
         started = time.monotonic()
         try:
             if bypass_failure:

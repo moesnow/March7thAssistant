@@ -374,14 +374,42 @@ def test_five_star_material_raises_when_unreadable_and_skips_only_when_low_star_
         "快速选择", "全选已弃置", "4星及以下", "确认"
     ]
 
-    # 3) Known 5-star batch (marked_count > 0) -> always requires clicking target material
+    # 3) Known 5-star batch (marked_count > 0) -> always requires clicking target material and confirming
     with patch.object(cleanup, "_click") as click, patch.object(
-        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择"}
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗失晶块"}
     ), patch.object(cleanup, "_count", return_value=5):
         assert cleanup._select_for_salvage(True, marked_count=2) == 5
     assert [call.args[0] for call in click.call_args_list] == [
         "快速选择", "全选已弃置", "4星及以下", "确认", "遗失晶块"
     ]
+
+    # 4) Mixed batch where initial 5-star check misses transiently but recovers after low-star check -> still switches
+    seen = {"remains_calls": 0}
+
+    def mixed_visible(text, *a, **k):
+        if text in {"遗器分解", "快速选择", "遗失碎金"}:
+            return True
+        if text == "遗器残骸":
+            seen["remains_calls"] += 1
+            return seen["remains_calls"] >= 2
+        if text == "遗失晶块":
+            return seen["remains_calls"] >= 2
+        return False
+
+    with patch.object(cleanup, "_click") as click, patch.object(
+        cleanup, "_visible", side_effect=mixed_visible
+    ), patch.object(cleanup, "_count", return_value=5):
+        assert cleanup._select_for_salvage(True, marked_count=0) == 5
+    assert [call.args[0] for call in click.call_args_list] == [
+        "快速选择", "全选已弃置", "4星及以下", "确认", "遗失晶块"
+    ]
+
+    # 5) Clicking target material but failing post-click confirmation -> must raise
+    with patch.object(cleanup, "_click"), patch.object(
+        cleanup, "_visible", side_effect=lambda text, *a, **k: text in {"遗器分解", "快速选择", "遗器残骸"}
+    ), patch.object(cleanup, "_count", return_value=5):
+        with pytest.raises(RuntimeError, match="无法确认已选中"):
+            cleanup._select_for_salvage(True, marked_count=2)
 
 
 def test_require_salvage_returns_false_when_zero_items_salvaged():

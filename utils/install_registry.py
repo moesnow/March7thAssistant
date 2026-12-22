@@ -48,7 +48,8 @@ def find_install(install_dir: str):
 
 def register_install(version: str, gui_pid: int = None, install_dir: str = None):
     """登记（或刷新）当前安装。gui_pid 由图形界面传入；命令行登记时保留已有的图形界面信息。"""
-    install_dir = paths.strip_windows_long_path(os.path.abspath(paths.strip_windows_long_path(install_dir or os.getcwd())))
+    default_dir = str(paths.resource_dir()) if paths.is_macos_app_bundle() else os.getcwd()
+    install_dir = paths.strip_windows_long_path(os.path.abspath(paths.strip_windows_long_path(install_dir or default_dir)))
     previous = find_install(install_dir) or {}
     raw_data_dir = paths.data_dir() if _same_path(str(paths.layout().install), install_dir) else str(
         paths.select(install_dir, os.getenv("M7A_DATA_DIR")).root)
@@ -59,6 +60,10 @@ def register_install(version: str, gui_pid: int = None, install_dir: str = None)
         "frozen": bool(getattr(sys, "frozen", False)),
         "last_seen": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    bundle = paths.bundle_path()
+    if bundle is not None and _same_path(str(paths.resource_dir()), install_dir):
+        entry["bundle_path"] = str(bundle)
+        entry["cli"] = paths.cli_executable_path()
     if gui_pid:
         entry["gui_pid"] = gui_pid
         entry["gui_pid_create_time"] = process_create_time(gui_pid)
@@ -71,7 +76,8 @@ def register_install(version: str, gui_pid: int = None, install_dir: str = None)
 
 def is_gui_running(install_dir: str = None):
     """该安装的图形界面是否正在运行；从未登记过图形界面时返回 None（未知）。"""
-    entry = find_install(os.path.abspath(install_dir or os.getcwd()))
+    default_dir = str(paths.resource_dir()) if paths.is_macos_app_bundle() else os.getcwd()
+    entry = find_install(os.path.abspath(install_dir or default_dir))
     if not entry or not entry.get("gui_pid"):
         return None
     return is_process_alive(entry["gui_pid"], entry.get("gui_pid_create_time"))

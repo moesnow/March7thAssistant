@@ -39,6 +39,11 @@ internal val reportedErrors = setOf(
     "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled", "cloud_floating_ball",
     "game_stuck_off_display", "login_network_error", "app_clone_picker", "app_background_frozen", "game_updating",
     "shizuku_stopped", "shizuku_prompt_missing",
+    "webview_version_low", "webview_unsupported", "webview_not_logged_in",
+    "webview_page_not_ready", "webview_no_frame", "webview_frame_failed",
+    "webview_input_unresponsive", "webview_disconnected", "webview_compatible_mode_required", "webview_render_failed",
+    "webview_render_gone",
+    "webview_bridge_mismatch", "webview_pause_timeout",
 )
 private val reportedTimings = setOf("ocr_init_seconds", "device_service_seconds", "game_ready_seconds")
 
@@ -46,6 +51,32 @@ private fun randomId(): String = UUID.randomUUID().toString().replace("-", "")
 
 /** 服务端 sanitize_version 收的格式：32 位以内的字母、数字和 ._+-。 */
 private val usageVersion = Regex("^[0-9A-Za-z][0-9A-Za-z._+-]{0,31}$")
+private val usageWebViewProvider = Regex("^[A-Za-z0-9._-]{1,64}$")
+private val usageWebViewCheckResults = WebViewCheckStatus.entries.map { it.name.lowercase() }.toSet()
+
+/** 网页云游戏匿名诊断字段，和服务端 policy.py 白名单一致；不合格式或空值不发，绝不含账号信息。 */
+internal fun webviewTelemetryFields(webView: WebViewDiagnostics?): Map<String, Any?> {
+    if (webView == null) return emptyMap()
+    return buildMap {
+        webView.provider?.trim()?.takeIf(usageWebViewProvider::matches)?.let { put("webview_provider", it) }
+        webView.version?.trim()?.takeIf(usageVersion::matches)?.let { put("webview_version", it) }
+        webView.bridgeVersion?.trim()?.takeIf(usageVersion::matches)?.let { put("bridge_version", it) }
+        webView.checkResult?.trim()?.lowercase()?.takeIf { it in usageWebViewCheckResults }
+            ?.let { put("webview_check_result", it) }
+        webView.firstConnectResult?.trim()?.lowercase()?.takeIf { it in WEBVIEW_FIRST_CONNECT_CODES }
+            ?.let { put("webview_first_connect_result", it) }
+    }
+}
+
+/** 网页云游戏预检失败事件字段（版本过低或接口不支持），留作评估备用内核的匿名统计依据。 */
+internal fun webViewCheckErrorFields(code: String, webView: WebViewDiagnostics?): Map<String, Any?> = buildMap {
+    put("privilege", "none")
+    put("game_runtime", "webview_cloud")
+    put("game_client", GameClient.CLOUD.id)
+    put("stage", "preflight")
+    put("error_type", code.takeIf { it in reportedErrors } ?: "other")
+    putAll(webviewTelemetryFields(webView))
+}
 
 /** 「授权窗口没弹出」这条错误的字段，和服务端 policy.py 里安卓 error 事件的白名单一致；版本不合格式就不报。 */
 internal fun shizukuPromptFields(manager: String, managerVersion: String?, result: String): Map<String, Any?> = buildMap {
@@ -120,8 +151,9 @@ internal class UsageTelemetry private constructor(context: Context) {
         if (value) appOpened()
     }
 
-    fun appOpened() {
+    fun appOpened(webView: WebViewDiagnostics? = null) {
         if (!collecting()) return
+        val extra = webviewTelemetryFields(webView)
         worker.execute {
             record {
                 val day = Instant.now().atOffset(ZoneOffset.ofHours(8)).toLocalDate().toString()
@@ -129,24 +161,34 @@ internal class UsageTelemetry private constructor(context: Context) {
                     schedule()
                     return@record
                 }
-                enqueue(listOf(event("app_startup")), prefs.edit().putString("active-day", day))
+                enqueue(listOf(event("app_startup", extra)), prefs.edit().putString("active-day", day))
             }
         }
     }
 
-    fun startTask(task: TaskId, privilege: Privilege, panelOff: Boolean, gameClient: GameClient): Run? = record {
+    fun startTask(
+        task: TaskId,
+        privilege: Privilege,
+        panelOff: Boolean,
+        gameClient: GameClient,
+        runMode: RunMode = RunMode.ADB,
+        webView: WebViewDiagnostics? = null,
+    ): Run? = record {
         val id = randomId()
-        val properties = environment + mapOf(
-            "run_id" to id,
-            "task_id" to task.name.lowercase(),
-            "privilege" to privilege.name.lowercase(),
-            "panel_off" to panelOff,
-            "game_runtime" to "adb_game",
-            "game_client" to gameClient.id,
-        )
-        val run = Run(id, SystemClock.elapsedRealtime(), properties)
+        val isWebCloud = runMode == RunMode.WEBVIEW_CLOUD
+        val base = buildMap<String, Any?> {
+            putAll(environment)
+            put("run_id", id)
+            put("task_id", task.name.lowercase())
+            put("privilege", if (isWebCloud) "none" else privilege.name.lowercase())
+            put("panel_off", panelOff)
+            put("game_runtime", if (isWebCloud) "webview_cloud" else "adb_game")
+            put("game_client", if (isWebCloud) GameClient.CLOUD.id else gameClient.id)
+            if (isWebCloud) putAll(webviewTelemetryFields(webView))
+        }
+        val run = Run(id, SystemClock.elapsedRealtime(), base)
         val active = activePayload(run, UsageStage.PREPARING, emptyMap())
-        enqueue(listOf(event("task_start", properties)), prefs.edit().putString("active-run", active))
+        enqueue(listOf(event("task_start", base)), prefs.edit().putString("active-run", active))
         run
     }
 
@@ -166,23 +208,48 @@ internal class UsageTelemetry private constructor(context: Context) {
         reason: String,
         step: StepId?,
         timings: Map<String, Long>,
+        extraProperties: Map<String, Any?> = emptyMap(),
     ) {
         if (run == null) return
         record {
             if (activeRun()?.get("run_id") != run.id) return@record
             val elapsed = SystemClock.elapsedRealtime() - run.startedMs
             complete(
-                run.properties, outcome,
+                run.properties + extraProperties, outcome,
                 stage.name.lowercase(), reason, step,
                 seconds(timings + ("duration_seconds" to elapsed)),
             )
         }
     }
 
-    fun preflightError(task: TaskId, privilege: Privilege, code: String) {
+    fun preflightError(
+        task: TaskId,
+        privilege: Privilege,
+        code: String,
+        runMode: RunMode = RunMode.ADB,
+        webView: WebViewDiagnostics? = null,
+    ) {
         record {
-            val fields = mapOf("task_id" to task.name.lowercase(), "privilege" to privilege.name.lowercase())
+            val isWebCloud = runMode == RunMode.WEBVIEW_CLOUD
+            val fields = buildMap<String, Any?> {
+                put("task_id", task.name.lowercase())
+                put("privilege", if (isWebCloud) "none" else privilege.name.lowercase())
+                if (isWebCloud) {
+                    put("game_runtime", "webview_cloud")
+                    put("game_client", GameClient.CLOUD.id)
+                    putAll(webviewTelemetryFields(webView))
+                }
+            }
             enqueue(listOf(event("error", fields + errorFields("preflight", code, null))))
+        }
+    }
+
+    /** 网页云游戏预检失败（版本过低或缺少必要能力），与授权提示缺失沿用同一匿名错误上报链路。 */
+    fun webViewCheckError(code: String, webView: WebViewDiagnostics?) {
+        if (!collecting()) return
+        val fields = webViewCheckErrorFields(code, webView)
+        worker.execute {
+            record { enqueue(listOf(event("error", fields))) }
         }
     }
 

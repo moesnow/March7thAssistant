@@ -14,9 +14,11 @@
 | Docker | ❌ | ✅ | ❌ |
 | Android | ❌ | ✅（Termux） | ✅（安卓版） |
 
+Windows 与 macOS（Apple Silicon，macOS 15 及以上）均提供开箱即用的安装包，下载与首次打开方式见 [使用教程](/assets/docs/Tutorial.md#下载和打开)；Intel Mac 与 Linux 用户可从源码运行或使用 [Docker 部署](/assets/docs/Docker.md)。
+
 **本地客户端**只支持 Windows，必须使用电脑版客户端，以 1920×1080 分辨率的窗口运行游戏，窗口模式不可用时再选全屏。游戏内语言必须是简体中文。请关闭帧率监控 HUD、微星小飞机、游戏加加、HDR、N 卡游戏滤镜等可能遮挡或改变画面的软件。
 
-**云·星穹铁道**支持 Windows、macOS、Linux 和 Android。macOS、Linux 用户可以从源码运行，也可以使用 [Docker 部署](/assets/docs/Docker.md)。安卓手机推荐直接用 [安卓版](/assets/docs/Android.md)，想在 Termux 里运行云游戏可以参考 [Termux 安卓部署](/assets/docs/Termux.md)。开启云·星穹铁道后，清体力、每日实训、差分宇宙等任务不再要求固定窗口，可以后台运行。锄大地和模拟宇宙仍然需要保持前台全屏。
+**云·星穹铁道**支持 Windows、macOS、Linux 和 Android。安卓手机推荐直接用 [安卓版](/assets/docs/Android.md)，想在 Termux 里运行云游戏可以参考 [Termux 安卓部署](/assets/docs/Termux.md)。开启云·星穹铁道后，清体力、每日实训、差分宇宙等任务不再要求固定窗口，可以后台运行。锄大地和模拟宇宙仍然需要保持前台全屏。
 
 **移动端**指游戏运行在安卓手机、平板、模拟器或 macOS PlayCover 上，支持清体力、历战余响、每日实训和领取奖励，货币战争、差分宇宙、锄大地等其他任务暂不支持。目前有三种用法，共用同一套移动端流程，支持的任务基本相同：
 
@@ -344,13 +346,13 @@ JSON 里的百分数按游戏显示值保存，例如 `81.1` 表示 `81.1%`。`c
 
 选择后，小助手改用浏览器控制云游戏，执行清体力等自动化任务。常用配置：
 
-- 「浏览器类型」：建议保持默认的「集成（Chrome For Testing）」，效果最好。
-- 「使用国内镜像下载浏览器和驱动」「保存浏览器数据（游戏的登录状态和本地数据）」。
-- 「浏览器画面缩放（DPI）」：屏幕不是 1920×1080 时，云游戏画面可能铺不满，可以调整这个值。
-- 「浏览器启动参数」：给浏览器加额外的启动参数。
+- 「浏览器类型」：Apple Silicon 芯片的 Mac 默认推荐「系统内置（WebKit）」，无需额外下载浏览器即可直接运行，并原生支持无窗口后台运行；Windows、Linux 和 Intel Mac 建议保持默认的「集成（Chrome For Testing）」。
+- 「使用国内镜像下载浏览器和驱动」「保存浏览器数据（游戏的登录状态和本地数据）」（选择「系统内置（WebKit）」时免下载，仅需关注是否保存浏览器数据）。
+- 「浏览器画面缩放（DPI）」：屏幕不是 1920×1080 时，云游戏画面可能铺不满，可以调整这个值（使用 Chrome / Edge / 集成浏览器时生效）。
+- 「浏览器启动参数」：给浏览器加额外的启动参数（使用 Chrome / Edge / 集成浏览器时生效）。
 - 「全屏运行」「使用付费时长」（用付费时长免排队）「最大排队等待时间（分钟）」「登录超时时间（分钟）」。
 - 「启用无窗口模式（后台运行）」：不支持模拟宇宙（不包括差分宇宙）和锄大地。想在后台挂机日常和清体力，这一项很关键。
-- 「未登录时自动切换为有窗口模式」：开启后，无窗口模式检测到没登录时会改用有窗口模式重启浏览器，方便你登录；关闭时会在无窗口模式下尝试二维码登录。
+- 「未登录时自动切换为有窗口模式」：开启后，无窗口模式检测到没登录时会改用有窗口模式（macOS 系统内置 WebKit 模式会直接临时弹出登录窗口）方便你登录，登录后自动切回无窗口后台运行；关闭时会在无窗口模式下尝试二维码登录。
 
 #### 安卓设备
 
@@ -452,27 +454,29 @@ Telegram、Matrix、SMTP、OneBot、企业微信、飞书、KOOK、Webhook 等�
 
 ### 更新
 
-出现新版本弹窗后，点击下载即可。也可以在「设置 → 关于」点「检查更新」，或者手动双击 `March7th Updater.exe`。
-
-手动更新时，请下载名称类似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包，解压后把全部文件覆盖到旧版本目录即可。
+- **Windows**：出现新版本弹窗后，点击下载即可。也可以在「设置 → 关于」点「检查更新」，或者手动双击 `March7th Updater.exe`。手动更新时，请下载名称类似 `March7thAssistant_full.zip` 或 `March7thAssistant_full.7z` 的完整包，解压后把全部文件覆盖到旧版本目录即可。
+- **macOS 安装版（`.app`）**：支持应用内自动更新（GitHub 开源渠道与 Mirror 酱高速渠道）。出现新版本弹窗后直接点击「立即更新」即可自动下载、校验完整性、替换应用包并重启新版本（如目录需要系统权限会按提示弹出管理员授权框），不会丢失用户数据，自动更新后也无需再次清除隔离标记；也可以在终端运行 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a" app_update` 触发更新。如需手动更新，可在 GitHub Releases 下载新版 `March7thAssistant_full_macos_arm64.dmg`，关闭小助手后将新版拖入「应用程序」选择「替换」即可（手动下载的 DMG 若再次触发系统安全拦截，按 [使用教程](/assets/docs/Tutorial.md#macos) 重新清除单应用隔离标记）。从源码运行时仅检查版本并跳转发布页。
 
 本分类的设置：
 
-- 「更新源」：海外源（GitHub）或 Mirror 酱。
+- 「更新源」：Windows 与 macOS 安装版均支持海外源（GitHub）或 Mirror 酱；源码运行或 Linux 仅通过 GitHub 检查更新并引导手动下载。
 - 「启动时检测更新」。
-- 「更新时下载完整包」：更新会包含依赖组件，建议保持开启。关闭后需要自己手动更新依赖组件，可能出现意外错误。
+- 「更新时下载完整包」（仅 Windows）：更新会包含依赖组件，建议保持开启。关闭后需要自己手动更新依赖组件，可能出现意外错误。macOS 安装版始终以完整 `.dmg` 原子替换升级。
 - 「下载代理」：留空时使用系统代理。
-- 「GitHub Token」「Mirror 酱 CDK」：选填。
+- 「GitHub Token」「Mirror 酱 CDK」（Mirror 酱 CDK 支持 Windows 与 macOS 安装版）：选填。
 
 ### 数据与备份
 
 #### 数据保存在哪里
 
-新安装默认把设置、账号、流程编排和记录保存在程序目录的 `userdata` 文件夹。Windows 和 macOS 桌面版升级时会先备份再迁移。Linux 上已有的旧安装继续使用原位置。在「数据文件夹」可以找到它。
+- **Windows 与源码运行**：新安装默认把设置、账号、流程编排和记录保存在程序目录（或仓库目录）的 `userdata` 文件夹。Windows 与 macOS 源码运行从旧布局升级时会先备份再迁移；Linux 上已有的旧安装继续使用原位置。
+- **macOS 安装版（`.app`）**：由于应用程序包（`/Applications/March7th Assistant.app`）为只读目录，用户数据与程序本体彻底分离，默认保存在 `~/Library/Application Support/March7thAssistant/userdata`；默认使用「系统内置（WebKit）」玩云游戏无需下载额外浏览器，若改用集成/Chrome/Edge 浏览器或 ADB 工具，相关组件保存在同级的 `WebBrowser` 和 `PlatformTools` 目录。覆盖更新 `.app` 不会丢失设置和记录。
 
-要手动切换到新位置，先停止小助手，把旧安装文件夹复制到另一处。用 `--data-dir ./userdata` 启动，在「设置 → 数据与备份 → 从旧版文件夹导入」选中刚才复制的旧安装文件夹。日志、截图和云游戏浏览器数据需要在小助手关闭时另行复制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
+在「数据文件夹」可以随时打开当前生效的数据目录。
 
-要单独使用另一个数据目录，可以指定 `--data-dir "D:\M7A-data"` 或设置环境变量 `M7A_DATA_DIR`。明确指定的目录会直接使用，旧数据可以通过「从旧版文件夹导入」复制过来。
+要手动切换到新位置，先停止小助手，把旧安装文件夹复制到另一处。Windows 或源码运行可用 `--data-dir ./userdata` 启动（macOS 安装版默认已使用 `~/Library/Application Support/March7thAssistant/userdata`，不需要额外传参），在「设置 → 数据与备份 → 从旧版文件夹导入」选中刚才复制的旧安装文件夹。日志、截图和云游戏浏览器数据需要在小助手关闭时另行复制到 `userdata/logs/`、`userdata/screenshots/` 和 `userdata/browser/`。
+
+要单独使用另一个数据目录，可以指定 `--data-dir "D:\M7A-data"`（macOS 如 `--data-dir ~/M7A-data`）或设置环境变量 `M7A_DATA_DIR`。macOS 安装版下若传入相对路径，会按 `~/Library/Application Support/March7thAssistant` 解析，且不允许指向 `.app` 应用包内部。明确指定的目录会直接使用，旧数据可以通过「从旧版文件夹导入」复制过来。
 
 抽卡记录的保存位置见上文「抽卡记录」。
 
@@ -531,7 +535,7 @@ March7th Launcher.exe main -e   # 任务正常完成后自动退出程序
 
 常见任务名称包括：`main`（完整运行）、`routine`（日常）、`daily`（每日实训）、`power`（清体力）、`currencywars`（货币战争）等。只记得要运行哪个任务、忘了参数名时，执行 `March7th Launcher.exe -l` 查看最新列表。
 
-让 AI 助手或脚本运行任务、查询状态，请使用 `m7a.exe`，详见 [AI 助手](/assets/docs/Agent.md)。
+让 AI 助手或脚本运行任务、查询状态，请使用 `m7a.exe`，详见 [AI 助手](/assets/docs/Agent.md)。macOS 安装版的命令行入口位于 `"/Applications/March7th Assistant.app/Contents/MacOS/m7a"`，支持相同的任务参数和 `--status` 等命令。
 
 ## 程序文件夹里的文件
 
@@ -542,3 +546,5 @@ March7th Launcher.exe main -e   # 任务正常完成后自动退出程序
 - `March7th Updater.exe`：更新程序。
 - `assets`、`libraries`、`3rdparty`：程序运行需要的资源和组件，请不要删除。
 - `userdata`：你的设置、账号和记录，第一次运行后出现。
+
+macOS 安装版会将上述程序资源打包在 `March7th Assistant.app` 内部（简/繁体中文系统下显示为「三月七小助手」），平时在「应用程序」中打开它即可；用户数据统一保存在 `~/Library/Application Support/March7thAssistant/userdata`。

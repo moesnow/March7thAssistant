@@ -83,6 +83,8 @@ EXCLUDED_TREES = {
 EXCLUDED_FILES = {
     'utils/paths.py': 'Single source of the paths.',
     'build.py': 'Build and packaging, not a desktop runtime entry point.',
+    'tools/macos/build_macos.py': 'macOS build and packaging tool, not a desktop runtime entry point.',
+    'tools/macos/verify_macos_bundle.py': 'macOS bundle verifier that asserts concrete filenames inside isolated test bundles.',
 }
 # Match the expression, not the entire file. A new open("temp") in main.py must still fail.
 OTHER_MEANINGS = {

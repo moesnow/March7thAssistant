@@ -1,6 +1,6 @@
 import os
 import sys
-from utils.paths import init_process_paths
+from utils.paths import gui_executable_path, init_process_paths, is_macos_app_bundle
 # 将当前工作目录设置为程序所在的目录，确保无论从哪里执行，其工作目录都正确设置为程序本身的位置，避免路径错误。
 init_process_paths(__file__)
 
@@ -26,10 +26,29 @@ class LauncherArgumentParser(argparse.ArgumentParser):
         super().error(message)
 
 
-def parse_args():
+def filter_launcher_argv(argv=None):
+    """过滤 macOS LaunchServices 启动 .app 时可能传入的 -psn_* 参数。"""
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if sys.platform == "darwin":
+        return [arg for arg in raw if not arg.startswith("-psn_")]
+    return raw
+
+
+def _launcher_example_command() -> str:
+    if is_macos_app_bundle():
+        return f'"{gui_executable_path()}"'
+    if getattr(sys, "frozen", False) and sys.platform != "win32":
+        name = os.path.basename(sys.executable)
+        return f'"{name}"' if " " in name else name
+    if sys.platform != "win32":
+        return "python app.py"
+    return "March7th Launcher.exe"
+
+
+def parse_args(argv=None):
     """解析命令行参数"""
     parser = LauncherArgumentParser(
-        prog='March7th Launcher',
+        prog='March7th Assistant' if is_macos_app_bundle() else 'March7th Launcher',
         description='三月七小助手 - 崩坏：星穹铁道自动化工具',
         epilog='更多信息请访问: https://m7a.top',
         add_help=False
@@ -81,7 +100,7 @@ def parse_args():
 
     optional.add_argument("--data-dir", help="指定数据文件夹（直接使用，不迁移）")
     optional.add_argument("--data-session", help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_args(filter_launcher_argv(argv))
     if args.no_silent or args.list:
         connect_launcher_console(create=args.no_silent)
     if args.desktop_twin_session and (sys.platform != "win32" or args.task or args.autostart):
@@ -106,10 +125,11 @@ def parse_args():
         for task_id, task_name in task_display_names(tasks_for_listing()).items():
             print(f"  {task_id:<20} {task_name}")
         print("-" * 40)
+        launcher_cmd = _launcher_example_command()
         print("\n使用示例:")
-        print("  启动图形界面:           March7th Launcher.exe")
-        print("  启动并执行完整运行:     March7th Launcher.exe main")
-        print("  启动并执行每日实训:     March7th Launcher.exe daily")
+        print(f"  启动图形界面:           {launcher_cmd}")
+        print(f"  启动并执行完整运行:     {launcher_cmd} main")
+        print(f"  启动并执行每日实训:     {launcher_cmd} daily")
         sys.exit(0)
 
     return args
@@ -185,7 +205,7 @@ if args.autostart:
 
 from PySide6.QtCore import Qt, QLocale, QTimer, qInstallMessageHandler, QtMsgType
 from PySide6.QtWidgets import QApplication
-from app.common.application import create_application
+from app.common.application import create_application, install_macos_dock_activate_filter
 from PySide6.QtNetwork import QLocalServer
 from app.common.local_instance import notify_existing_instance
 import json
@@ -390,6 +410,7 @@ if __name__ == "__main__":
 
     # 注册主窗口并处理启动期间收到的挂起消息
     _main_window = w
+    _dock_activate_filter = install_macos_dock_activate_filter(app, lambda: _main_window)
     if _pending_messages:
         for msg in _pending_messages:
             try:

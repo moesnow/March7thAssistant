@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, FluentIcon as FIF, InfoBarPosition, MessageBox, PushButton, ScrollArea,
                             TitleLabel, qconfig)
-from app.components.notice_bar import InfoBar
+from app.components.notice_bar import InfoBar, show_notice
 
 import tasks.tool as tool
 from app.tools.adb_service import display_connection
@@ -22,6 +22,7 @@ from utils.desktop_twin import in_desktop_twin
 from utils.tasks import task_is_supported
 from .common.icon import UiIcon
 from .common.mascot import Mascot
+from .common.notice import NoticeEvent
 from .components.mascot_dialog import add_mascot
 from .overview.widgets import Pill
 from .pages.common import is_evernight, secondary
@@ -153,26 +154,11 @@ class ToolsInterface(ScrollArea):
             fps = get_game_fps()
             if fps == 120:
                 set_game_fps(60)
-                InfoBar.info(
-                    title=tr('恢复60成功 (＾∀＾●)'),
-                    content="",
-                    orient=Qt.Orientation.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=1000,
-                    parent=self
-                )
+                title = tr('恢复60成功 (＾∀＾●)')
             else:
                 set_game_fps(120)
-                InfoBar.success(
-                    title=tr('解锁120成功 (＾∀＾●)'),
-                    content="",
-                    orient=Qt.Orientation.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=1000,
-                    parent=self
-                )
+                title = tr('解锁120成功 (＾∀＾●)')
+            show_notice(NoticeEvent.COMPLETED.level, "", title=title, position=InfoBarPosition.TOP, parent=self)
         except Exception as e:
             if isinstance(e, MissingFPSSettingError):
                 content = tr("请将游戏图像质量修改为自定义后重试")
@@ -183,15 +169,8 @@ class ToolsInterface(ScrollArea):
                 if len(error) > 80:
                     error = error[:79] + "…"
                 content = tr("{error}（详情见日志）").format(error=error)
-            InfoBar.warning(
-                title=tr('解锁失败'),
-                content=content,
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
-            )
+            show_notice(NoticeEvent.FAILED.level, content, title=tr('解锁失败'),
+                        position=InfoBarPosition.TOP, duration=5000, parent=self)
 
     def __onCloudTouchCardClicked(self):
         exe_path = os.path.abspath(os.path.join(cfg.genshin_starRail_fps_unlocker_path, "unlocker.exe"))
@@ -259,26 +238,19 @@ class ToolsInterface(ScrollArea):
                     cp.write(f)
             args = ["-HKSR", "-EnableMobileUI"]
             subprocess.Popen([exe_path] + args, cwd=config_dir)
-            clipboard.copy(f'cd "{config_dir}" && "{exe_path}" {" ".join(args)}')
-            InfoBar.success(
-                title=tr('启动成功(＾∀＾●)'),
-                content=tr("已将命令复制到剪贴板"),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=2000,
-                parent=self
-            )
         except Exception as e:
-            InfoBar.warning(
-                title=tr('启动失败'),
-                content=str(e),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-                parent=self
-            )
+            show_notice(NoticeEvent.FAILED.level, str(e), title=tr('启动失败'),
+                        position=InfoBarPosition.TOP, duration=5000, parent=self)
+            return
+
+        try:
+            clipboard.copy(f'cd "{config_dir}" && "{exe_path}" {" ".join(args)}')
+        except Exception as e:
+            show_notice(NoticeEvent.PARTIAL.level, str(e), title=tr("触屏工具已启动，但命令复制失败"),
+                        position=InfoBarPosition.TOP, duration=5000, parent=self)
+        else:
+            show_notice(NoticeEvent.COMPLETED.level, tr("已将命令复制到剪贴板"), title=tr('启动成功(＾∀＾●)'),
+                        position=InfoBarPosition.TOP, duration=2000, parent=self)
 
     def __onGameScreenshotCardClicked(self):
         """从总览的快捷启动打开时，先选择来源：游戏窗口或本地图片。"""

@@ -18,12 +18,36 @@ internal fun RunRecord?.restoredLogs(readLogs: () -> List<LogEntry>): List<LogEn
 }
 
 /** 启动失败时先发布本轮错误。读取机型、清理旧附件和写文件都留在后台。 */
-internal class FailedStart(snapshot: TaskState, code: String, message: String, version: String) {
+internal class FailedStart(
+    snapshot: TaskState,
+    code: String,
+    message: String,
+    version: String,
+    webView: WebViewDiagnostics? = null,
+) {
     private val now = System.currentTimeMillis()
     private val error = logEntry(now, LogLevel.ERROR, LogCategory.APP, message)
+    private val isWebCloud = snapshot.config.runMode == RunMode.WEBVIEW_CLOUD
     val record = RunRecord(
-        UUID.randomUUID().toString(), snapshot.task, snapshot.privilege, snapshot.config.gameClient, now, version,
-        environment = "", finishedAt = now, result = code, failure = message, feedbackFiles = FeedbackFiles.PREPARING,
+        id = UUID.randomUUID().toString(),
+        task = snapshot.task,
+        privilege = snapshot.privilege,
+        client = if (isWebCloud) GameClient.CLOUD else snapshot.config.gameClient,
+        startedAt = now,
+        version = version,
+        environment = "",
+        finishedAt = now,
+        result = code,
+        failure = message,
+        feedbackFiles = FeedbackFiles.PREPARING,
+        runMode = snapshot.config.runMode,
+        webViewProvider = if (isWebCloud) (webView?.provider ?: snapshot.webViewProvider) else null,
+        webViewVersion = if (isWebCloud) (webView?.version ?: snapshot.webViewVersion) else null,
+        bridgeVersion = if (isWebCloud) webView?.bridgeVersion else null,
+        webViewCheckResult = if (isWebCloud) (webView?.checkResult ?: snapshot.webViewCheck.name.lowercase()) else null,
+        webViewFirstConnectResult = if (isWebCloud) webView?.firstConnectResult else null,
+        webViewLastLaunchResult = if (isWebCloud) (webView?.lastLaunchResult ?: code) else null,
+        webViewLastLaunchErrorCode = if (isWebCloud) (webView?.lastLaunchErrorCode ?: code) else null,
     )
 
     fun publish(
@@ -43,7 +67,17 @@ internal class FailedStart(snapshot: TaskState, code: String, message: String, v
         }
     }
 
-    private fun entries(environment: String) = listOf(logEntry(now, LogLevel.INFO, LogCategory.APP, environment), error)
+    private val diagnosticLine: LogEntry? = if (isWebCloud && webView != null) {
+        val release = runCatching { android.os.Build.VERSION.RELEASE }.getOrNull().orEmpty().ifBlank { "unknown" }
+        val sdk = runCatching { android.os.Build.VERSION.SDK_INT }.getOrDefault(0)
+        logEntry(now, LogLevel.INFO, LogCategory.APP, webView.toLogSummary(release, sdk))
+    } else null
+
+    private fun entries(environment: String) = listOfNotNull(
+        logEntry(now, LogLevel.INFO, LogCategory.APP, environment),
+        diagnosticLine,
+        error,
+    )
 
     /** 与正常任务共用日志目录。任何一步失败都不能把上一轮的文件交给本轮。 */
     fun writeFiles(

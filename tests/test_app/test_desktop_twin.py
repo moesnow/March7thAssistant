@@ -937,7 +937,7 @@ def test_host_window_explains_why_pages_are_disabled(main_window, qtbot, monkeyp
     assert not window.homeInterface.shortcutsCard.editLink.isEnabled()
     save.assert_not_called()
     assert notice.titleLabel.text() == ui.tr("桌面分身运行中")
-    assert notice.iconWidget.accent  # 与主按钮统一用主题色，而不是 InfoBar 默认的青色
+    assert not notice.iconWidget.accent
     assert notice.geometry().bottom() < window.stackedWidget.geometry().top()
     assert window.toolsInterface.desktopTwinCard.isEnabled()
     assert not window.toolsInterface.twinPill.isHidden()
@@ -1306,27 +1306,16 @@ def test_tray_menu_shrinks_after_text_gets_shorter(qtbot):
     assert menu.width() == width
 
 
-def test_twin_notice_icon_uses_theme_color(qtbot):
-    from qfluentwidgets import InfoBarIcon, qconfig, setThemeColor, themeColor
-    from app.common.accent import MARCH7TH_PINK
-    from app.components.notice_bar import NoticeBar
+def test_twin_notice_icon_uses_info_color(main_window, monkeypatch):
+    from app.common.design_tokens import LIGHT_INFO_ICON
+    from module.config import cfg
 
-    # 自己设定主题色：Fluent 默认的主题色和普通信息图标都是蓝色，不能指望前面的用例已经换成三月七粉。
-    previous = qconfig.get(qconfig.themeColor)
-    setThemeColor(MARCH7TH_PINK, save=False)
-    try:
-        for accent in (True, False):
-            notice = NoticeBar(InfoBarIcon.INFORMATION, accent=accent)
-            qtbot.addWidget(notice)
-            image = notice.iconWidget.grab().toImage()
-            scale = image.devicePixelRatio()
-            color = image.pixelColor(int(3 * scale), int(8 * scale))  # 底圆左侧，避开中间的符号
-            expected = themeColor()
-            close = all(abs(a - b) < 40 for a, b in ((color.red(), expected.red()), (color.green(), expected.green()),
-                                                     (color.blue(), expected.blue())))
-            assert close is accent
-    finally:
-        setThemeColor(previous, save=False)
+    monkeypatch.setitem(cfg.config, "ui_theme", "light")
+    window = main_window()
+    notice = window._ensureDesktopTwinNotice()
+    image = notice.iconWidget.grab().toImage()
+    scale = image.devicePixelRatio()
+    assert image.pixelColor(round(3 * scale), round(8 * scale)).name() == LIGHT_INFO_ICON
 
 
 def test_rdp_control_prepares_windows_key_and_finds_input_window(qtbot, monkeypatch):

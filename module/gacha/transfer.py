@@ -54,7 +54,7 @@ def prepare_import(source, mode="merge", *, store=None):
 
 
 def _export_info():
-    version = Path(__file__).resolve().parents[2] / "assets/config/version.txt"
+    version = paths.resource_dir() / "assets/config/version.txt"
     try:
         app_version = version.read_text(encoding="utf-8").strip()
     except OSError:

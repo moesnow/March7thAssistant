@@ -73,9 +73,11 @@ def navigate(window, link: str) -> bool:
                 return page.showSchedule()
             if page.showRun(name):
                 return True
-            from qfluentwidgets import InfoBar
+            from app.common.notice import NoticeEvent
+            from app.components.notice_bar import show_notice
             from module.localization import tr
-            InfoBar.warning(tr("运行记录"), tr("这条运行记录已清理"), duration=3500, parent=window)
+            show_notice(NoticeEvent.FAILED.level, tr("这条运行记录已清理"), title=tr("运行记录"),
+                        duration=3500, parent=window)
             return False
         if target.item is not None:
             return bool(page.locate(target.item))

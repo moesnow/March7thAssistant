@@ -3,6 +3,7 @@ from datetime import datetime
 from functools import lru_cache, reduce
 from hashlib import file_digest
 import importlib
+import inspect
 import json
 import logging
 import os
@@ -17,6 +18,14 @@ _MODELS = {
     "Rec": ("ch_PP-OCRv4_rec_infer.onnx", "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b"),
     "Cls": ("ch_ppocr_mobile_v2.0_cls_infer.onnx", "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"),
 }
+_NCNN_MODELS = {
+    "det_param": ("ch_PP-OCRv4_det_infer.ncnn.param", "4e07173813c87069d0cbd839c5d00bcc232611f40cc0b05e9baf4773ef5993d9"),
+    "det_bin": ("ch_PP-OCRv4_det_infer.ncnn.bin", "cbacb103f93ba123115b0d8891b93146f6773cc58f457c0fa1c22c0a2264ec3a"),
+    "rec_param": ("ch_PP-OCRv4_rec_infer.ncnn.param", "3b80ee05b2bb85fd85a848b33b9645795e72019993cd22113df3ee2fc3f1ffd0"),
+    "rec_bin": ("ch_PP-OCRv4_rec_infer.ncnn.bin", "f91ebdcf4d6b58c58a87704160e59d07ae56bc2d5021eae09d095c5a20bf7525"),
+}
+_PPOCR_DICT = ("ppocr_keys_v1.txt", "28b2362ad4ab2dc38769aa72feb535e3a9ddb3fd2a7585a05920e6393b1dc7f7")
+_NCNN_MODEL_FINGERPRINT = "-".join(digest[:8] for _, digest in _NCNN_MODELS.values())
 
 # 前三项与 main.py 的 touch_actions 一致，兑换码与 main.py 的 redemption 子任务一致。
 # tests/test_tasks/test_android_entry.py 会对照。
@@ -28,7 +37,37 @@ TASK_TARGETS = {
 }
 # 单任务入口的步骤名，与 module.overview.plan 的步骤名相同。
 SINGLE_STEPS = {"DAILY": "每日实训", "POWER": "清体力", "REDEEM": "兑换码"}
-PROGRESS_KEYS = ("power_plan", "last_run_timestamp", "echo_of_war_timestamp", "already_used_codes")
+# 网页云游戏单任务/循环任务的步骤名，与 Kotlin StepId 对齐。
+WEBCLOUD_SINGLE_STEPS = {
+    **SINGLE_STEPS,
+    "CURRENCY_WARS": "货币战争",
+    "CURRENCY_WARS_LOOP": "货币战争",
+    "DIVERGENT": "差分宇宙",
+    "DIVERGENT_LOOP": "差分宇宙",
+    "FORGOTTEN_HALL": "混沌回忆",
+    "PURE_FICTION": "虚构叙事",
+    "APOCALYPTIC": "末日幻影",
+    "UNKNOWABLE": "模拟宇宙·不可知域",
+}
+PROGRESS_KEYS = (
+    "power_plan",
+    "last_run_timestamp",
+    "echo_of_war_timestamp",
+    "already_used_codes",
+)
+WEBCLOUD_PROGRESS_KEYS = (
+    *PROGRESS_KEYS,
+    "weekly_relic_cleanup_timestamp",
+    "asset_self_molding_resin_timestamp",
+    "asset_ember_special_pass_timestamp",
+    "asset_ember_regular_pass_timestamp",
+    "asset_ember_tracks_of_destiny_timestamp",
+    "currencywars_timestamp",
+    "weekly_divergent_timestamp",
+    "forgottenhall_timestamp",
+    "purefiction_timestamp",
+    "apocalyptic_timestamp",
+)
 # 手机上固定的配置。game_optimization_enable 只用来放行自动战斗检测。
 FIXED_SETTINGS = {
     "control_backend": "adb",
@@ -36,28 +75,102 @@ FIXED_SETTINGS = {
     "notification_enable": False,
     "game_optimization_enable": True,
 }
+RUN_MODE_ADB = "ADB"
+RUN_MODE_WEBVIEW_CLOUD = "WEBVIEW_CLOUD"
+# 网页云游戏支持的电脑版任务集合。
+WEBCLOUD_TASKS = frozenset({
+    "MAIN",
+    "ROUTINE",
+    "DAILY",
+    "POWER",
+    "REDEEM",
+    "CURRENCY_WARS",
+    "CURRENCY_WARS_LOOP",
+    "DIVERGENT",
+    "DIVERGENT_LOOP",
+    "FORGOTTEN_HALL",
+    "PURE_FICTION",
+    "APOCALYPTIC",
+    "UNKNOWABLE",
+})
+# 网页版 PC 云游戏固定配置：屏蔽安卓无意义项或强制云游戏兼容项。
+WEBCLOUD_FIXED_SETTINGS = {
+    "control_backend": "cloud",
+    "ui_profile": "pc_1080",
+    "notification_enable": False,
+    "game_optimization_enable": True,
+    "activity_journey_highlights_notification_enable": False,
+    "asset_lc3_star_superimpose_enable": False,
+    "weekly_divergent_stable_mode": True,
+    "unknowable_debug": False,
+    "cloud_game_login_timeout": 10,
+}
 # 虚拟屏的画面尺寸。出错时只保存整屏画面，局部截图不留。
 FRAME_SIZE = (1280, 720)
+# 网页版 PC 云游戏的整屏画面尺寸。
+WEBCLOUD_FRAME_SIZE = (1920, 1080)
 _MISSING = object()
+# 循环模式连续失败保护上限，避免异常页面死循环白耗云游戏时长。
+_WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES = 3
 # Kotlin 的 TaskConfig.toSettings() 每轮都写全这些键，界面契约里有对照表。
 SETTING_KEYS = frozenset({
+    # 体力与副本
     "power_enable", "power_plan", "power_plan_keep", "power_plan_continue",
     "instance_type", "instance_names", "use_reserved_trailblaze_power", "use_fuel",
+    "prefer_fuel_tickets",
     "build_target_enable", "build_target_scheme", "build_target_ornament_weekly_count",
     "build_target_use_user_instance_when_only_erosion_and_ornament",
     "instance_team_enable", "instance_team_number", "instance_teams",
     "borrow_enable", "borrow_character_enable", "borrow_friends", "borrow_scroll_times",
     "echo_of_war_enable", "echo_of_war_start_day_of_week",
     "tp_before_instance", "relic_bag_cleanup_enable", "instance_names_challenge_count", "auto_battle_detect_enable",
+    "break_down_level_four_relicset", "weekly_relic_smart_discard_enable", "weekly_relic_cleanup_day_of_week",
+    # 奖励与日常
     "reward_enable", "reward_dispatch_enable", "reward_mail_enable", "reward_assist_enable",
     "reward_quest_enable", "reward_srpass_enable", "reward_redemption_code_enable", "reward_message_enable",
+    "reward_achievement_enable",
     "redemption_code", "already_used_codes", "daily_enable", "daily_material_enable",
+    "daily_memory_one_enable", "daily_memory_one_team",
+    # 客户端与云游戏
     "adb_game_client", "cloud_game_use_paid_time", "cloud_game_max_queue_time", "cloud_game_use_mobile_data",
+    "cloud_game_compatible_mode",
+    # 活动与每月资产（网页版 PC）
+    "activity_enable", "activity_dailycheckin_enable", "activity_gardenofplenty_enable",
+    "activity_gardenofplenty_instance_type", "activity_realmofthestrange_enable", "activity_planarfissure_enable",
+    "asset_manager_enable", "asset_self_molding_resin_enable",
+    "asset_ember_special_pass_enable", "asset_ember_regular_pass_enable", "asset_ember_tracks_of_destiny_enable",
+    # 货币战争
+    "currencywars_enable", "currencywars_type", "currencywars_time_limit",
+    "currencywars_rank_difficulty", "currencywars_unfinished_match",
+    "currencywars_bonus_enable", "currencywars_fast_mode", "currencywars_inmatch_guide",
+    "currencywars_strategy", "currencywars_investment_priority", "currencywars_remembrance_trailblazer_name",
+    # 差分宇宙
+    "weekly_divergent_enable", "weekly_divergent_type", "weekly_divergent_level",
+    "weekly_divergent_bonus_enable", "divergent_auto_save_enable",
+    "divergent_station_priority_enable", "divergent_station_priority", "divergent_station_disabled",
+    # 逐光捡金：混沌回忆 / 虚构叙事 / 末日幻影
+    "forgottenhall_enable", "forgottenhall_stellar_enable", "forgottenhall_level",
+    "forgottenhall_team1", "forgottenhall_team2", "forgottenhall_team3",
+    "purefiction_enable", "purefiction_stellar_enable", "purefiction_level",
+    "purefiction_team1", "purefiction_team2", "purefiction_team3",
+    "apocalyptic_enable", "apocalyptic_stellar_enable", "apocalyptic_level",
+    "apocalyptic_team1", "apocalyptic_team2", "apocalyptic_team3",
+    # 模拟宇宙·不可知域
+    "unknowable_mode", "unknowable_tendency", "unknowable_difficulty",
+    "unknowable_team_number", "unknowable_fourth_plane", "unknowable_workbench",
+    "unknowable_rewrite_limit", "unknowable_count", "unknowable_retry_defeat",
+    "unknowable_time_limit", "unknowable_max_restarts",
 })
 
 
-def build_settings(payload):
-    """校验 Kotlin 传来的设置，多键或少键都报错，再叠加固定配置。"""
+def build_settings(payload, run_mode=RUN_MODE_ADB):
+    """校验 Kotlin 传来的设置，多键或少键都报错，再按运行方式叠加固定配置。"""
+    if run_mode == RUN_MODE_ADB:
+        fixed = FIXED_SETTINGS
+    elif run_mode == RUN_MODE_WEBVIEW_CLOUD:
+        fixed = WEBCLOUD_FIXED_SETTINGS
+    else:
+        raise ValueError(f"不支持的运行方式：{run_mode}")
     values = json.loads(payload)
     if not isinstance(values, dict):
         raise ValueError("任务设置应为 JSON 对象")
@@ -65,26 +178,99 @@ def build_settings(payload):
     extra = values.keys() - SETTING_KEYS
     if missing or extra:
         raise ValueError(f"任务设置的键与约定不符：缺少 {sorted(missing)}，多出 {sorted(extra)}")
-    return {**values, **FIXED_SETTINGS}
+    return {**values, **fixed}
+
+
+def _verify_sha256(path, expected, label):
+    if not path.is_file():
+        raise FileNotFoundError(f"缺少 {label}：{path}")
+    with path.open("rb") as handle:
+        if file_digest(handle, "sha256").hexdigest() != expected:
+            raise ValueError(f"{label}校验失败：{path.name}")
+
+
+@lru_cache(maxsize=1)
+def _android_ocr_threads():
+    from module.ocr.ncnn_engine import resolve_android_ocr_threads
+
+    return resolve_android_ocr_threads()
 
 
 @lru_cache(maxsize=1)
 def _ocr_parameters():
     import rapidocr
 
+    threads, _ = _android_ocr_threads()
     model_dir = Path(rapidocr.__file__).parent / "models"
     params = {
         "Global.model_root_dir": str(model_dir),
-        "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+        "EngineConfig.onnxruntime.intra_op_num_threads": threads,
         "EngineConfig.onnxruntime.inter_op_num_threads": 1,
     }
     for task, (name, expected) in _MODELS.items():
         path = model_dir / name
-        with path.open("rb") as model:
-            if file_digest(model, "sha256").hexdigest() != expected:
-                raise ValueError(f"OCR 模型校验失败：{name}")
+        _verify_sha256(path, expected, "OCR 模型")
         params[f"{task}.model_path"] = str(path)
     return params
+
+
+@lru_cache(maxsize=2)
+def _ncnn_ocr_parameters(workdir_str):
+    """校验 APK 打包的 NCNN 模型与字典，返回 NCNN 配置；缺失或损坏时抛出异常由上层回退 ORT。"""
+    import platform
+    import rapidocr
+
+    workdir = Path(workdir_str)
+    ncnn_dir = workdir / "assets" / "model" / "ocr"
+    paths = {}
+    for key, (name, expected) in _NCNN_MODELS.items():
+        path = ncnn_dir / name
+        _verify_sha256(path, expected, "NCNN OCR 模型")
+        paths[key] = str(path)
+
+    dict_name, dict_expected = _PPOCR_DICT
+    dict_path = Path(rapidocr.__file__).parent / "models" / dict_name
+    _verify_sha256(dict_path, dict_expected, "OCR 字典")
+
+    version_file = workdir / "assets" / "config" / "version.txt"
+    app_version = version_file.read_text(encoding="utf-8").strip() if version_file.is_file() else "unknown"
+    threads, thread_detail = _android_ocr_threads()
+    probe_key = f"{app_version}:{platform.machine()}:{_NCNN_MODEL_FINGERPRINT}"
+    return {
+        **paths,
+        "rec_keys_path": str(dict_path),
+        "num_threads": threads,
+        "thread_detail": thread_detail,
+        "probe_path": str(workdir / "ncnn_ocr_probe.json"),
+        "probe_key": probe_key,
+    }
+
+
+def _init_android_ocr(ocr, bridge, log, workdir=None):
+    """统一初始化 Android OCR：优先使用 NCNN 纯 CPU FP32，异常或首启崩溃时自动回退 ORT。"""
+    bridge.ocrStarting()
+    started = time.monotonic()
+    root = str(Path(workdir).resolve() if workdir else Path.cwd().resolve())
+    ncnn_cfg = None
+    try:
+        ncnn_cfg = _ncnn_ocr_parameters(root)
+    except Exception as error:
+        log.warning(f"未启用 NCNN OCR，将使用 ONNXRuntime(CPU)：{error}")
+
+    ocr.instance_ocr(
+        force_onnx=(ncnn_cfg is None),
+        runtime_params=_ocr_parameters,
+        ncnn_config=ncnn_cfg,
+    )
+    elapsed = time.monotonic() - started
+    bridge.ocrReady(round(elapsed * 1000))
+    resolved = getattr(ocr, "_resolved_mode", None)
+    threads, thread_detail = _android_ocr_threads()
+    if isinstance(resolved, str) and resolved:
+        log.info(f"OCR 运行时就绪（{resolved}，{threads} 线程，{thread_detail}），用时 {elapsed:.2f} 秒")
+    else:
+        log.info(f"OCR 运行时就绪，用时 {elapsed:.2f} 秒")
+    return elapsed
 
 
 class _TaskLog(logging.Handler):
@@ -99,7 +285,7 @@ class _TaskLog(logging.Handler):
     # 收尾时用 OCR 找画面里其他位置的账号标识，超时后剩下的画面只遮固定位置。
     MASK_SECONDS = 10
 
-    def __init__(self, bridge, visible_level=logging.INFO):
+    def __init__(self, bridge, visible_level=logging.INFO, frame_size=FRAME_SIZE):
         from utils.logger.colorcodefilter import ColorCodeFilter
         from utils.privacy import scrub_text
 
@@ -108,6 +294,7 @@ class _TaskLog(logging.Handler):
         self.scrub = scrub_text
         self.bridge = bridge
         self.visible_level = visible_level
+        self.frame_size = frame_size
         self.step = None
         self.last_error = None
         self.diagnostics = []
@@ -115,9 +302,11 @@ class _TaskLog(logging.Handler):
         self.screen = None
         self.screen_time = 0
         self.screen_seq = None
+        self.screen_passport_rect = None
         self.frames = []
         self.skipped_sensitive_frames = 0
         self.capture_error_screen = None
+        self.get_passport_rect = None
         self._capturing_error = False
 
     def begin_step(self, name):
@@ -159,12 +348,13 @@ class _TaskLog(logging.Handler):
             self.diagnostics.clear()
             self.last_flush = time.monotonic()
 
-    def remember_screen(self, image, *, seq=None):
+    def remember_screen(self, image, *, seq=None, passport_rect=None):
         """记下最近的整屏，报错时无法取得新画面便回退到它。"""
         valid_seq = type(seq) is int and seq > 0
         repeated = valid_seq and self.screen is not None and seq == self.screen_seq
         self.screen = image
         self.screen_seq = seq if valid_seq else None
+        self.screen_passport_rect = passport_rect
         if not repeated:
             self.screen_time = int(time.time() * 1000)
 
@@ -178,8 +368,14 @@ class _TaskLog(logging.Handler):
             if self.capture_error_screen is not None and not self.bridge.isCancelled():
                 try:
                     result = self.capture_error_screen()
-                    if result and getattr(result[0], "size", None) == FRAME_SIZE:
-                        self.remember_screen(result[0])
+                    if result and getattr(result[0], "size", None) == self.frame_size:
+                        passport_rect = None
+                        if callable(self.get_passport_rect):
+                            try:
+                                passport_rect = self.get_passport_rect()
+                            except Exception:
+                                passport_rect = None
+                        self.remember_screen(result[0], passport_rect=passport_rect)
                         cached = False
                     else:
                         reason = "未取得可用的整屏画面"
@@ -189,7 +385,8 @@ class _TaskLog(logging.Handler):
             if screen is None or any(frame[2] is screen for frame in self.frames):
                 return
             frame_seq = self.screen_seq
-            frame = (time_ms, self.screen_time, screen, _error_caption(message), cached, frame_seq)
+            frame = (time_ms, self.screen_time, screen, _error_caption(message), cached, frame_seq,
+                     self.screen_passport_rect, _is_login_caption(message))
             if len(self.frames) < self.MAX_FRAMES:
                 self.frames.append(frame)
             else:
@@ -203,9 +400,9 @@ class _TaskLog(logging.Handler):
         finally:
             self._capturing_error = False
 
-    def save_frames(self, directory, ocr=None, cloud=False):
+    def save_frames(self, directory, ocr=None, cloud=False, *, pc=False, passport_rect=None):
         """遮挡 UID 后把出错画面写进 directory，frames.json 记下每张的时间和对应的错误。"""
-        from utils.privacy import is_sensitive_login_screen, mask_touch_frame
+        from utils.privacy import is_sensitive_login_screen, mask_pc_frame, mask_touch_frame
 
         frames, self.frames = self.frames, []
         self.skipped_sensitive_frames = 0
@@ -214,7 +411,7 @@ class _TaskLog(logging.Handler):
         folder = Path(directory)
         deadline = time.monotonic() + self.MASK_SECONDS
         index = []
-        for error_time, screen_time, screen, caption, cached, frame_seq in frames:
+        for error_time, screen_time, screen, caption, cached, frame_seq, frame_passport_rect, sensitive_caption in frames:
             image = screen.convert("RGB")
             lines = None
             if ocr is not None and time.monotonic() < deadline:
@@ -223,13 +420,16 @@ class _TaskLog(logging.Handler):
                 except Exception:
                     # OCR 自己会记下原因；这张只遮固定位置，App 里会提示用户点开检查。
                     lines = None
-            login_caption = any(token in caption for token in ("手动登录", "manual_action_required", "登录或安全验证"))
+            login_caption = sensitive_caption or _is_login_caption(caption)
             if (lines is not None and is_sensitive_login_screen(lines)) or (lines is None and login_caption):
                 self.skipped_sensitive_frames += 1
                 continue
             if not index:
                 folder.mkdir(parents=True, exist_ok=True)
-            mask_touch_frame(image, lines, cloud)
+            if pc:
+                mask_pc_frame(image, lines, passport_rect=frame_passport_rect or passport_rect)
+            else:
+                mask_touch_frame(image, lines, cloud)
             name = f"error-{len(index) + 1}.png"
             partial = folder / f"{name}.part"
             image.save(partial, "PNG")
@@ -241,6 +441,15 @@ class _TaskLog(logging.Handler):
         if index:
             (folder / "frames.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
         return index
+
+
+_LOGIN_CAPTION_TOKENS = (
+    "手动登录", "manual_action_required", "登录或安全验证", "webview_not_logged_in", "尚未登录",
+)
+
+
+def _is_login_caption(message):
+    return bool(message) and any(token in message for token in _LOGIN_CAPTION_TOKENS)
 
 
 def _error_caption(message):
@@ -289,15 +498,39 @@ def _extract_game_exit_summary(event):
     return summary or None
 
 
-def _remember_screens(handler, controller):
+def _read_controller_passport_rect(controller):
+    """读取网页云游戏控制器提供的动态大厅通行证 ID 坐标框（如有）。"""
+    if controller is None:
+        return None
+    getter = getattr(controller, "get_passport_rect", None)
+    if callable(getter):
+        try:
+            rect = getter()
+            if rect is not None:
+                return rect
+        except Exception:
+            pass
+    for attr in ("passport_rect", "last_passport_rect"):
+        rect = getattr(controller, attr, None)
+        if rect is not None:
+            return rect
+    return None
+
+
+def _remember_screens(handler, controller, frame_size=None):
     """启动和任务每次取到整屏画面时交给 handler，返回撤掉这层包装的函数。"""
+    expected_size = frame_size or getattr(handler, "frame_size", FRAME_SIZE)
     previous = vars(controller).get("capture_frame", _MISSING)
     capture_frame = controller.capture_frame
 
     def take_and_remember(*args, **kwargs):
         result = capture_frame(*args, **kwargs)
-        if result and getattr(result[0], "size", None) == FRAME_SIZE:
-            handler.remember_screen(result[0], seq=getattr(controller, "frame_sequence", None))
+        if result and getattr(result[0], "size", None) == expected_size:
+            handler.remember_screen(
+                result[0],
+                seq=getattr(controller, "frame_sequence", None),
+                passport_rect=_read_controller_passport_rect(controller),
+            )
         return result
 
     controller.capture_frame = take_and_remember
@@ -311,10 +544,10 @@ def _remember_screens(handler, controller):
     return restore
 
 
-def _save_error_frames(handler, directory, ocr, cloud, log):
+def _save_error_frames(handler, directory, ocr, cloud, log, *, pc=False, passport_rect=None):
     """收尾时把出错画面遮挡后存下。这一步失败不影响任务结果，只记一条警告。"""
     try:
-        saved = handler.save_frames(directory, ocr, cloud)
+        saved = handler.save_frames(directory, ocr, cloud, pc=pc, passport_rect=passport_rect)
     except Exception as error:
         log.warning(f"出错时的游戏画面未能保存：{error}")
         return
@@ -456,13 +689,744 @@ class _AppSession:
             self.client.close()
 
 
+def _accepts_kwarg(fn, name):
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
+
+
+def _call_with_optional_summary(fn, *args, on_summary=None, **kwargs):
+    if on_summary is not None and _accepts_kwarg(fn, "on_summary"):
+        kwargs["on_summary"] = on_summary
+    return fn(*args, **kwargs)
+
+
+def _any_webcloud_activity_enabled(cfg):
+    return bool(cfg.activity_enable) and any((
+        cfg.activity_dailycheckin_enable,
+        cfg.activity_gardenofplenty_enable,
+        cfg.activity_realmofthestrange_enable,
+        cfg.activity_planarfissure_enable,
+    ))
+
+
+def _any_webcloud_double_activity_enabled(cfg):
+    return bool(cfg.activity_enable) and any((
+        cfg.activity_gardenofplenty_enable,
+        cfg.activity_realmofthestrange_enable,
+        cfg.activity_planarfissure_enable,
+    ))
+
+
+def _any_webcloud_reward_enabled(cfg):
+    return bool(cfg.reward_enable) and any((
+        cfg.reward_dispatch_enable,
+        cfg.reward_mail_enable,
+        cfg.reward_assist_enable,
+        cfg.reward_srpass_enable,
+        cfg.reward_message_enable,
+        cfg.reward_achievement_enable,
+    ))
+
+
+def _run_webcloud_composite(cfg, *, full_run, on_summary, on_step):
+    """网页版电脑日常（ROUTINE）与完整运行（MAIN）扁平步骤编排，步骤名与 Kotlin StepId 对齐。"""
+    from module.localization import tr
+    from module.overview import plan
+    from tasks.base.task_steps import run_steps
+    from tasks.daily.buildtarget import BuildTarget
+    from tasks.daily.daily import Daily
+    from tasks.daily.redemption import Redemption
+    from tasks.power.policy import SupportDemand
+    from tasks.power.power import Power
+    import tasks.reward as reward
+    from tasks.weekly.echoofwar import Echoofwar
+
+    summaries = []
+    step_summaries = {}
+
+    def collector(name):
+        if on_summary is None and on_step is None:
+            return None
+
+        def collect(text):
+            if text:
+                summaries.append(text)
+                step_summaries[name] = text
+
+        return collect
+
+    demand = SupportDemand()
+
+    def query_support():
+        demand.pending = Daily.support_demand(full_run=full_run).pending
+
+    def run_activity():
+        import tasks.activity as pc_activity
+        return pc_activity.start(support=demand)
+
+    steps = []
+    if cfg.reward_enable and cfg.reward_redemption_code_enable:
+        steps.append(("兑换码", Redemption.get))
+    if cfg.power_enable and cfg.break_down_level_four_relicset:
+        steps.append(("每周遗器清理", Power.run_weekly_relic_cleanup))
+    if cfg.power_enable and cfg.build_target_enable:
+        steps.append(("培养目标", BuildTarget.init_build_targets))
+    if cfg.power_enable or _any_webcloud_double_activity_enabled(cfg):
+        steps.append(("查询支援实训", query_support))
+    if _any_webcloud_activity_enabled(cfg):
+        steps.append(("活动", run_activity))
+    if cfg.power_enable and cfg.echo_of_war_enable:
+        if not full_run or plan.due("week", cfg.get_value("echo_of_war_timestamp", 0), cfg.refresh_hour):
+            steps.append(("历战余响", lambda: Echoofwar.start(support=demand)))
+    if cfg.power_enable:
+        steps.append(("清体力", lambda: _call_with_optional_summary(
+            Power.run, skip_weekly_cleanup=True, support=demand, on_summary=collector("清体力"),
+        )))
+
+    if full_run:
+        if cfg.asset_manager_enable and cfg.asset_self_molding_resin_enable:
+            if plan.due("month", cfg.get_value("asset_self_molding_resin_timestamp", 0), cfg.refresh_hour):
+                from tasks.daily.synthesis import Synthesis
+                steps.append(("合成自塑尘脂", Synthesis.self_molding_resin))
+        if cfg.asset_manager_enable and any(
+            cfg.get_value(base + "_enable", False) and plan.ember_due(cfg, base + "_timestamp")
+            for _, base, _ in plan.EMBER_ITEMS
+        ):
+            from tasks.daily.ember_exchange import EmberExchange
+            steps.append(("余烬兑换", EmberExchange.start))
+        if cfg.currencywars_enable and plan.due("week", cfg.get_value("currencywars_timestamp", 0), cfg.refresh_hour):
+            steps.append(("货币战争", Daily._run_currency_wars))
+        if cfg.weekly_divergent_enable and plan.due("week", cfg.get_value("weekly_divergent_timestamp", 0), cfg.refresh_hour):
+            steps.append(("差分宇宙", Daily._run_weekly_divergent))
+        if cfg.forgottenhall_enable and plan.due("week", cfg.get_value("forgottenhall_timestamp", 0), cfg.refresh_hour):
+            import tasks.challenge as pc_challenge
+            steps.append(("混沌回忆", lambda: pc_challenge.start("memoryofchaos")))
+        if cfg.purefiction_enable and plan.due("week", cfg.get_value("purefiction_timestamp", 0), cfg.refresh_hour):
+            import tasks.challenge as pc_challenge
+            steps.append(("虚构叙事", lambda: pc_challenge.start("purefiction")))
+        if cfg.apocalyptic_enable and plan.due("week", cfg.get_value("apocalyptic_timestamp", 0), cfg.refresh_hour):
+            import tasks.challenge as pc_challenge
+            steps.append(("末日幻影", lambda: pc_challenge.start("apocalyptic")))
+
+    if _any_webcloud_reward_enabled(cfg):
+        steps.append(("日常领奖", reward.start))
+    if cfg.daily_enable or (cfg.reward_enable and cfg.reward_quest_enable):
+        steps.append(("每日实训", lambda: _call_with_optional_summary(
+            Daily.run, full_run=full_run, on_summary=collector("每日实训"),
+        )))
+
+    def report(name, state):
+        on_step(name, state, step_summaries.get(name))
+
+    result = run_steps(steps, on_step=None if on_step is None else report)
+    if summaries and on_summary is not None:
+        on_summary(tr("；").join(summaries))
+    return result
+
+
+def _run_webcloud_routine(cfg, *, on_summary, on_step):
+    """网页版电脑日常扁平步骤编排，步骤名与 Kotlin TaskSteps.StepId 对齐。"""
+    return _run_webcloud_composite(cfg, full_run=False, on_summary=on_summary, on_step=on_step)
+
+
+def _run_webcloud_main(cfg, *, on_summary, on_step):
+    """网页版电脑完整运行扁平步骤编排，步骤名与 Kotlin TaskSteps.StepId 对齐。"""
+    return _run_webcloud_composite(cfg, full_run=True, on_summary=on_summary, on_step=on_step)
+
+
+def _run_webcloud_loop(task_label, run_once, bridge, log):
+    """循环运行电脑版周常玩法，连续多次失败时自动止损，避免空耗云游戏时长。"""
+    from utils.pause import RunStopRequested, pause_ctl
+
+    completed = 0
+    consecutive_failures = 0
+    while True:
+        pause_ctl.checkpoint()
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        ok = run_once() is not False
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        if ok:
+            completed += 1
+            consecutive_failures = 0
+            log.info(f"{task_label}循环已完成第 {completed} 轮，准备继续下一轮")
+        else:
+            consecutive_failures += 1
+            log.warning(
+                f"{task_label}循环本轮未完成（连续失败 {consecutive_failures}/{_WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES}）"
+            )
+            if consecutive_failures >= _WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES:
+                log.error(f"{task_label}连续 {_WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES} 轮未完成，已自动停止循环")
+                return False
+
+
+_WEBCLOUD_BOOT_CANDIDATES = frozenset({"main", "menu", "monthly_card", "click_enter", "start_game"})
+_WEBCLOUD_NON_READY_SCREENS = frozenset({"click_enter", "start_game", "enter_cloud_game", "monthly_card"})
+_WEBCLOUD_MAX_UNRESPONSIVE_ENTRY_CLICKS = 4
+_WEBCLOUD_STARTUP_POPUPS = (
+    ("./assets/images/screen/click_enter.png", 0.9, "点击进入", 3.0),
+    ("./assets/images/screen/start_game.png", 0.9, "开始游戏", 2.5),
+    ("./assets/images/screen/agree_update.png", 0.9, "同意协议更新", 1.5),
+    ("./assets/images/screen/cloud/accept.png", 0.9, "免责声明接受", 1.5),
+    ("./assets/images/screen/cloud/next_time.png", 0.9, "添加到桌面下次再说", 1.5),
+    ("./assets/images/screen/cloud/close.png", 0.9, "关闭网页保存提示", 1.5),
+)
+
+
+def _frames_nearly_identical(img_a, img_b, *, threshold=1.5):
+    """极轻量 64x36 灰度平均绝对差对比，用于判定连续点击标题入口后画面是否完全无响应。"""
+    if img_a is None or img_b is None:
+        return False
+    if not (hasattr(img_a, "resize") and hasattr(img_b, "resize")):
+        return False
+    try:
+        a_bytes = img_a.resize((64, 36)).convert("L").tobytes()
+        b_bytes = img_b.resize((64, 36)).convert("L").tobytes()
+        if not a_bytes or len(a_bytes) != len(b_bytes):
+            return False
+        mad = sum(abs(x - y) for x, y in zip(a_bytes, b_bytes)) / float(len(a_bytes))
+        return mad <= float(threshold)
+    except Exception:
+        return False
+
+
+def _sleep_webcloud_startup(seconds, bridge):
+    from utils.pause import RunStopRequested, pause_ctl
+
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        pause_ctl.checkpoint()
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(0.1, left))
+
+
+def _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log, *, timeout_seconds=None, poll_interval=1.0):
+    """在云游戏串流首帧后，自动点击标题页进入游戏并等待进入游戏内可操作界面。"""
+    from module.game.cloud_errors import WebCloudError
+    from utils.pause import RunStopRequested, pause_ctl
+
+    timeout = float(timeout_seconds) if timeout_seconds is not None else float(getattr(cfg, "start_game_timeout", 10) or 10) * 60.0
+    timeout = max(5.0, timeout)
+
+    def active_now():
+        return time.monotonic() - pause_ctl.paused_seconds
+
+    start_at = active_now()
+    clicked_enter_at = None
+    last_entry_target = None
+    last_entry_frame = None
+    unresponsive_entry_clicks = 0
+    last_overlay_check_at = -1e9
+    last_ocr_check_at = -1e9
+    last_esc_at = -1e9
+    check_interruptions = getattr(controller, "check_cloud_game_interruptions", None)
+    dismiss_overlays = getattr(controller, "dismiss_overlays", None)
+
+    def note_entry_click(target_key, target_label, frame_snapshot):
+        nonlocal last_entry_target, last_entry_frame, unresponsive_entry_clicks
+        if last_entry_target == target_key and _frames_nearly_identical(last_entry_frame, frame_snapshot):
+            unresponsive_entry_clicks += 1
+            if unresponsive_entry_clicks >= _WEBCLOUD_MAX_UNRESPONSIVE_ENTRY_CLICKS:
+                raise WebCloudError(
+                    "webview_input_unresponsive",
+                    f"连续 {unresponsive_entry_clicks} 次点击「{target_label}」后画面无变化，网页输入无响应",
+                    detail=target_key,
+                )
+        else:
+            unresponsive_entry_clicks = 0
+        last_entry_target = target_key
+        last_entry_frame = frame_snapshot
+
+    def reset_entry_tracking():
+        nonlocal last_entry_target, last_entry_frame, unresponsive_entry_clicks
+        last_entry_target = None
+        last_entry_frame = None
+        unresponsive_entry_clicks = 0
+
+    while True:
+        pause_ctl.checkpoint()
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        if callable(check_interruptions):
+            check_interruptions()
+        now = active_now()
+        if callable(dismiss_overlays) and (now - start_at) <= 45.0 and (now - last_overlay_check_at) >= 2.5:
+            last_overlay_check_at = now
+            dismiss_overlays(respect_pause=True, max_rounds=4)
+
+        auto.take_screenshot()
+        current_frame = getattr(auto, "screenshot", None)
+
+        if screen.get_current_screen(
+            autotry=False,
+            max_retries=1,
+            take_screenshot=False,
+            allow_text_fallback=False,
+            candidate_screens=_WEBCLOUD_BOOT_CANDIDATES,
+        ):
+            cur = getattr(screen, "current_screen", None)
+            if cur not in _WEBCLOUD_NON_READY_SCREENS:
+                log.info(f"游戏已进入可操作界面：{cur}")
+                return True
+            if cur == "monthly_card":
+                reset_entry_tracking()
+                auto.click_element("./assets/images/screen/monthly_card.png", "image", 0.88, take_screenshot=False)
+                log.info("检测到月卡界面，已点击领取")
+                _sleep_webcloud_startup(2.0, bridge)
+                continue
+            if cur == "click_enter":
+                if auto.click_element("./assets/images/screen/click_enter.png", "image", 0.9, take_screenshot=False):
+                    note_entry_click("click_enter", "点击进入", current_frame)
+                    clicked_enter_at = active_now()
+                    log.info("检测到「点击进入」，已点击进入游戏")
+                    _sleep_webcloud_startup(3.0, bridge)
+                    continue
+            if cur == "start_game":
+                if auto.click_element("./assets/images/screen/start_game.png", "image", 0.9, take_screenshot=False):
+                    note_entry_click("start_game", "开始游戏", current_frame)
+                    log.info("检测到「开始游戏」，已点击")
+                    _sleep_webcloud_startup(2.5, bridge)
+                    continue
+
+        acted = False
+        for img_path, threshold, label, wait_s in _WEBCLOUD_STARTUP_POPUPS:
+            if auto.click_element(img_path, "image", threshold, take_screenshot=False):
+                if label == "点击进入":
+                    note_entry_click("click_enter", label, current_frame)
+                    clicked_enter_at = active_now()
+                elif label == "开始游戏":
+                    note_entry_click("start_game", label, current_frame)
+                else:
+                    reset_entry_tracking()
+                log.info(f"启动阶段检测到「{label}」，已点击")
+                _sleep_webcloud_startup(wait_s, bridge)
+                acted = True
+                break
+        if acted:
+            continue
+
+        if auto.click_element("./assets/images/zh_CN/base/confirm.png", "image", 0.9, take_screenshot=False):
+            reset_entry_tracking()
+            log.info("启动阶段检测到确认弹窗，已点击确认")
+            _sleep_webcloud_startup(2.0, bridge)
+            continue
+
+        if last_entry_target is not None and not _frames_nearly_identical(last_entry_frame, current_frame):
+            reset_entry_tracking()
+
+        now = active_now()
+        if clicked_enter_at is not None or (now - start_at) >= 90.0:
+            if screen.get_current_screen(
+                autotry=False,
+                max_retries=1,
+                take_screenshot=False,
+                allow_text_fallback=False,
+            ):
+                cur = getattr(screen, "current_screen", None)
+                if cur not in _WEBCLOUD_NON_READY_SCREENS:
+                    log.info(f"游戏已进入可操作界面：{cur}")
+                    return True
+            if (now - last_ocr_check_at) >= 12.0:
+                last_ocr_check_at = now
+                if hasattr(screen, "dismiss_story_recap") and screen.dismiss_story_recap(take_screenshot=False):
+                    _sleep_webcloud_startup(2.0, bridge)
+                    continue
+            if clicked_enter_at is not None and (now - clicked_enter_at) >= 20.0 and (now - last_esc_at) >= 8.0:
+                last_esc_at = now
+                auto.press_key("esc")
+                log.debug("启动进入游戏后尚未识别到主界面，发送 Esc 尝试关闭弹窗")
+                _sleep_webcloud_startup(2.0, bridge)
+                continue
+
+        if (now - start_at) >= timeout:
+            raise WebCloudError("webview_page_not_ready", "等待进入游戏主界面超时")
+        _sleep_webcloud_startup(poll_interval, bridge)
+
+
+def _log_webcloud_vision_stats(log, ocr, auto, controller, run_started_at):
+    """输出本轮手机端视觉识别与取帧耗时统计，便于 T4/T8 性能记录。"""
+    parts = []
+    if run_started_at is not None:
+        parts.append(f"总耗时 {max(0.0, time.monotonic() - run_started_at):.1f} 秒")
+    if ocr is not None:
+        ocr_count = int(getattr(ocr, "ocr_count", 0) or 0)
+        ocr_time = float(getattr(ocr, "ocr_time", 0.0) or 0.0)
+        parts.append(f"OCR {ocr_count} 次共 {ocr_time:.2f} 秒")
+    if auto is not None:
+        tm_count = int(getattr(auto, "template_match_count", 0) or 0)
+        tm_time = float(getattr(auto, "template_match_time", 0.0) or 0.0)
+        parts.append(f"模板匹配 {tm_count} 次共 {tm_time:.2f} 秒")
+    get_frame_stats = getattr(controller, "get_frame_stats", None)
+    if callable(get_frame_stats):
+        stats = get_frame_stats() or {}
+        f_count = int(stats.get("count", 0) or 0)
+        f_total = float(stats.get("total_s", 0.0) or 0.0)
+        p50 = float(stats.get("p50_ms", 0.0) or 0.0)
+        p95 = float(stats.get("p95_ms", 0.0) or 0.0)
+        parts.append(f"取帧 {f_count} 次共 {f_total:.2f} 秒（P50={p50:.1f}ms，P95={p95:.1f}ms）")
+    if parts:
+        log.info("本轮识别与取帧统计：" + "；".join(parts))
+
+
+def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host=None):
+    """网页版 WebView 云游戏（pc_1080）任务入口。"""
+    from module.config import cfg
+    from module.localization import load_language
+    from module.logger import log
+    from utils.pause import RunStopRequested
+
+    loggers = (log.logger, log.logger_title)
+    original_level = log.logger.level
+    effective_level = log.logger.getEffectiveLevel()
+    handler = _TaskLog(bridge, visible_level=effective_level, frame_size=WEBCLOUD_FRAME_SIZE)
+    existing_levels = [(output, output.level) for output in log.logger.handlers]
+    for output, level in existing_levels:
+        output.setLevel(max(level, effective_level))
+    log.logger.setLevel(min(effective_level, logging.DEBUG))
+    for logger in loggers:
+        logger.addHandler(handler)
+    controller = ocr = auto = restore_capture = None
+    configured = ocr_ready = False
+    run_started_at = time.monotonic()
+
+    def report_progress():
+        try:
+            payload = {
+                key: cfg.get_value(key, 0 if key.endswith("_timestamp") else None)
+                for key in WEBCLOUD_PROGRESS_KEYS
+            }
+            bridge.reportProgress(json.dumps(payload, ensure_ascii=False))
+        except Exception as error:
+            log.warning(f"未能把任务进度交回 App：{error}")
+
+    try:
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        if task not in WEBCLOUD_TASKS:
+            log.error(f"网页云游戏暂不支持任务：{task}")
+            return "unsupported_task"
+        values = build_settings(settings, run_mode=RUN_MODE_WEBVIEW_CLOUD)
+        cfg.set_values(values)
+
+        set_value = cfg.set_value
+        had_set_value_override = "set_value" in vars(cfg)
+
+        def set_value_and_report(key, value):
+            result = set_value(key, value)
+            if key in WEBCLOUD_PROGRESS_KEYS:
+                report_progress()
+            return result
+
+        cfg.set_value = set_value_and_report
+        configured = True
+        load_language(language)
+
+        from module.game import get_game_controller
+        from module.ocr import ocr
+
+        _init_android_ocr(ocr, bridge, log)
+        ocr_ready = True
+
+        if bridge.isCancelled():
+            raise RunStopRequested()
+
+        controller = get_game_controller("cloud")
+        attach_web_host = getattr(controller, "attach_web_host", None)
+        if callable(attach_web_host):
+            attach_web_host(web_host, bridge)
+        if callable(getattr(controller, "capture_frame", None)):
+            restore_capture = _remember_screens(handler, controller, frame_size=WEBCLOUD_FRAME_SIZE)
+        if frames_dir:
+            handler.get_passport_rect = lambda: _read_controller_passport_rect(controller)
+            capture_error = getattr(controller, "capture_error_frame", None)
+            if callable(capture_error):
+                handler.capture_error_screen = capture_error
+            elif callable(getattr(controller, "capture_frame", None)):
+                handler.capture_error_screen = lambda: controller.capture_frame(crop=(0, 0, 1, 1), prefer_frame=False)
+
+        automation_loaded = "module.automation" in sys.modules
+        from module.automation import auto
+        from module.screen import screen
+        from tasks.base.task_steps import FATAL_GAME_ERRORS, GameRecoveryError
+        from tasks.daily.daily import Daily
+        from tasks.power.policy import PowerError
+        from tasks.power.power import Power
+        if task in ("MAIN", "ROUTINE"):
+            importlib.import_module("tasks.daily.buildtarget")
+            importlib.import_module("tasks.daily.redemption")
+            importlib.import_module("tasks.reward")
+            importlib.import_module("tasks.weekly.echoofwar")
+            if _any_webcloud_activity_enabled(cfg):
+                importlib.import_module("tasks.activity")
+            if cfg.power_enable and cfg.break_down_level_four_relicset:
+                importlib.import_module("tasks.power.weekly_relic_cleanup")
+        if task == "MAIN":
+            if cfg.asset_manager_enable and any(cfg.get_value(base + "_enable", False) for _, base, _ in (
+                ("星轨专票", "asset_ember_special_pass", 5),
+                ("星轨通票", "asset_ember_regular_pass", 5),
+                ("命运的足迹", "asset_ember_tracks_of_destiny", 2),
+            )):
+                importlib.import_module("tasks.daily.ember_exchange")
+            if cfg.currencywars_enable:
+                importlib.import_module("tasks.weekly.currency_wars")
+            if cfg.weekly_divergent_enable:
+                importlib.import_module("tasks.weekly.divergent_universe")
+            if cfg.forgottenhall_enable or cfg.purefiction_enable or cfg.apocalyptic_enable:
+                importlib.import_module("tasks.challenge")
+        elif task == "REDEEM":
+            importlib.import_module("tasks.daily.redemption")
+        elif task in ("CURRENCY_WARS", "CURRENCY_WARS_LOOP"):
+            importlib.import_module("tasks.weekly.currency_wars")
+        elif task in ("DIVERGENT", "DIVERGENT_LOOP"):
+            importlib.import_module("tasks.weekly.divergent_universe")
+        elif task in ("FORGOTTEN_HALL", "PURE_FICTION", "APOCALYPTIC"):
+            importlib.import_module("tasks.challenge")
+        elif task == "UNKNOWABLE":
+            importlib.import_module("tasks.weekly.unknowable")
+        build_target = sys.modules.get("tasks.daily.buildtarget")
+        if build_target is not None:
+            build_target.BuildTarget.reset()
+
+        # 复用进程或跨模式切换后刷新输入与 1080p 界面图，冷启动则复用刚刚绑定的控制器。
+        if automation_loaded or auto.connection != ("cloud", "pc_1080"):
+            auto.reload_connection()
+        if hasattr(auto, "reset_match_stats"):
+            auto.reset_match_stats()
+        if ocr is not None:
+            ocr.ocr_time = 0.0
+            ocr.ocr_count = 0
+        screen.reload_profile()
+
+        started = time.monotonic()
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        if callable(getattr(bridge, "webPageReady", None)):
+            bridge.webPageReady()
+        start_process = getattr(controller, "start_game_process", None)
+        if callable(start_process):
+            if start_process() is False:
+                raise RuntimeError("网页云游戏启动失败")
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        enter_cloud = getattr(controller, "enter_cloud_game", None)
+        if callable(enter_cloud):
+            if enter_cloud() is False:
+                raise RuntimeError("进入网页云游戏失败")
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log)
+        if bridge.isCancelled():
+            raise RunStopRequested()
+        elapsed = time.monotonic() - started
+        log.info(f"网页云游戏进入游戏就绪，用时 {elapsed:.1f} 秒")
+        bridge.gameReady(round(elapsed * 1000))
+
+        summary = None
+
+        def keep_summary(text):
+            nonlocal summary
+            summary = text
+
+        def report_step(name, state, step_summary=None):
+            if state == "started":
+                handler.begin_step(name)
+                detail = None
+            elif state == "succeeded":
+                detail = step_summary
+            else:
+                detail = handler.last_error
+            bridge.reportStep(name, state, detail)
+
+        def run_single_step(step_name, action):
+            report_step(step_name, "started")
+            try:
+                ok = action()
+            except GameRecoveryError as error:
+                if getattr(error, "code", None):
+                    raise
+                log.error(f"{step_name}未完成：{error}")
+                ok = False
+            except FATAL_GAME_ERRORS:
+                raise
+            except PowerError as error:
+                if getattr(error, "code", None):
+                    raise
+                log.error(f"清体力失败：{error}")
+                ok = False
+            report_step(step_name, "failed" if ok is False else "succeeded", summary)
+            return ok
+
+        if task == "MAIN":
+            succeeded = _run_webcloud_main(cfg, on_summary=keep_summary, on_step=report_step)
+        elif task == "ROUTINE":
+            succeeded = _run_webcloud_routine(cfg, on_summary=keep_summary, on_step=report_step)
+        elif task == "DAILY":
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["DAILY"],
+                lambda: _call_with_optional_summary(Daily.run, on_summary=keep_summary),
+            )
+        elif task == "POWER":
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["POWER"],
+                lambda: _call_with_optional_summary(
+                    Power.run, skip_weekly_cleanup=True, on_summary=keep_summary,
+                ),
+            )
+        elif task == "REDEEM":
+            from tasks.daily.redemption import Redemption
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["REDEEM"],
+                lambda: _call_with_optional_summary(Redemption.start, on_summary=keep_summary),
+            )
+        elif task == "CURRENCY_WARS":
+            from tasks.weekly.currency_wars import CurrencyWars
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["CURRENCY_WARS"],
+                lambda: CurrencyWars().start(),
+            )
+        elif task == "CURRENCY_WARS_LOOP":
+            from tasks.weekly.currency_wars import CurrencyWars
+            war = CurrencyWars()
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["CURRENCY_WARS_LOOP"],
+                lambda: _run_webcloud_loop("货币战争", lambda: war.start(loop=True), bridge, log),
+            )
+        elif task == "DIVERGENT":
+            from tasks.weekly.divergent_universe import DivergentUniverse
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["DIVERGENT"],
+                lambda: DivergentUniverse().start(),
+            )
+        elif task == "DIVERGENT_LOOP":
+            from tasks.weekly.divergent_universe import DivergentUniverse
+            universe = DivergentUniverse()
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["DIVERGENT_LOOP"],
+                lambda: _run_webcloud_loop("差分宇宙", universe.start, bridge, log),
+            )
+        elif task in ("FORGOTTEN_HALL", "PURE_FICTION", "APOCALYPTIC"):
+            import tasks.challenge as pc_challenge
+            mode_map = {
+                "FORGOTTEN_HALL": "memoryofchaos",
+                "PURE_FICTION": "purefiction",
+                "APOCALYPTIC": "apocalyptic",
+            }
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS[task],
+                lambda: pc_challenge.start(mode_map[task]),
+            )
+        elif task == "UNKNOWABLE":
+            from tasks.weekly.unknowable import UnknowableDomain
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["UNKNOWABLE"],
+                lambda: UnknowableDomain().start(),
+            )
+        else:
+            log.error(f"网页云游戏暂不支持任务：{task}")
+            return "unsupported_task"
+
+        if bridge.isCancelled():
+            return "stopped"
+        if succeeded is False:
+            return "task_failed"
+        if summary:
+            bridge.reportSummary(summary)
+        return "success"
+    except RunStopRequested:
+        log.info("任务已停止")
+        return "stopped"
+    except Exception as error:
+        if bridge.isCancelled():
+            return "stopped"
+        code = getattr(error, "code", "runtime_error")
+        try:
+            if code in ("webview_not_logged_in", "manual_action_required"):
+                log.error(f"{code}：{error}")
+            log.error(traceback.format_exc())
+        except RunStopRequested:
+            log.info("任务已停止")
+            return "stopped"
+        if bridge.isCancelled():
+            return "stopped"
+        return code
+    finally:
+        handler.capture_error_screen = None
+        handler.get_passport_rect = None
+        final_passport_rect = _read_controller_passport_rect(controller)
+        if configured:
+            if had_set_value_override:
+                cfg.set_value = set_value
+            else:
+                del cfg.set_value
+            report_progress()
+        bridge.cleaning()
+        try:
+            exit_confirmed = False
+            if controller is not None:
+                finish_run = getattr(controller, "finish_run", None)
+                if callable(finish_run):
+                    exit_confirmed = finish_run(graceful=not bridge.isCancelled()) is not False
+                else:
+                    stop_game = getattr(controller, "stop_game", None)
+                    if callable(stop_game):
+                        exit_confirmed = stop_game() is not False
+            if exit_confirmed and callable(getattr(bridge, "webExitConfirmed", None)):
+                bridge.webExitConfirmed()
+        except Exception as error:
+            log.warning(f"网页云游戏收尾异常：{error}")
+        finally:
+            try:
+                if restore_capture is not None:
+                    restore_capture()
+                if frames_dir:
+                    _save_error_frames(
+                        handler,
+                        frames_dir,
+                        ocr if ocr_ready else None,
+                        True,
+                        log,
+                        pc=True,
+                        passport_rect=final_passport_rect,
+                    )
+                _log_webcloud_vision_stats(log, ocr if ocr_ready else None, auto, controller, run_started_at)
+                if auto is not None and hasattr(auto, "clear_yolo_sessions"):
+                    auto.clear_yolo_sessions()
+                if ocr is not None:
+                    ocr.exit_ocr()
+            finally:
+                try:
+                    handler.flush_diagnostics()
+                finally:
+                    for logger in loggers:
+                        logger.removeHandler(handler)
+                    log.logger.setLevel(original_level)
+                    for output, level in existing_levels:
+                        output.setLevel(level)
+
+
 def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_off, mute_game, language, bridge,
-        frames_dir=None):
+        frames_dir=None, run_mode=RUN_MODE_ADB, web_host=None):
     """frames_dir 不为空时，收尾时把遮挡过 UID 的出错画面存到这里。"""
     os.chdir(workdir)
     if workdir not in sys.path:
         sys.path.insert(0, workdir)
     os.environ["MARCH7TH_NON_INTERACTIVE"] = "1"
+
+    if run_mode == RUN_MODE_WEBVIEW_CLOUD:
+        return _run_webcloud(task, settings, language, bridge, frames_dir=frames_dir, web_host=web_host)
+    if run_mode != RUN_MODE_ADB:
+        from module.logger import log
+
+        log.error(f"不支持的运行方式：{run_mode}")
+        return "unsupported_run_mode"
 
     from module.config import cfg
     from module.localization import load_language
@@ -486,7 +1450,7 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
 
     def report_progress():
         try:
-            bridge.reportProgress(json.dumps({key: getattr(cfg, key) for key in PROGRESS_KEYS}, ensure_ascii=False))
+            bridge.reportProgress(json.dumps({key: cfg.get_value(key) for key in PROGRESS_KEYS}, ensure_ascii=False))
         except Exception as error:
             log.warning(f"未能把任务进度交回 App：{error}")
 
@@ -494,9 +1458,16 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         if bridge.isCancelled():
             raise RunStopRequested()
         module_name, entry = TASK_TARGETS[task]
-        values = build_settings(settings)
+        values = build_settings(settings, run_mode=RUN_MODE_ADB)
         cfg.set_values(values)
         cloud = values.get("adb_game_client") == "cloud"
+        # 同进程内从网页云游戏切回 ADB 时，需要同步回触屏 720p 的输入和界面图。
+        auto_module = sys.modules.get("module.automation")
+        if auto_module is not None and getattr(auto_module.auto, "connection", None) == ("cloud", "pc_1080"):
+            auto_module.auto.reload_connection()
+            screen_module = sys.modules.get("module.screen")
+            if screen_module is not None:
+                screen_module.screen.reload_profile()
 
         # 每批结算先写入配置，再交回 App，缩短任务进程被杀时的进度丢失窗口。
         set_value = cfg.set_value
@@ -523,13 +1494,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         if build_target is not None:
             build_target.BuildTarget.reset()
         # 等 Python 模块可用再请 Kotlin 启动设备端服务，避免冷导入耗尽握手期限。
-        bridge.ocrStarting()
-        started = time.monotonic()
-        ocr.instance_ocr(force_onnx=True, runtime_params=_ocr_parameters())
+        _init_android_ocr(ocr, bridge, log, workdir=workdir)
         ocr_ready = True
-        elapsed = time.monotonic() - started
-        bridge.ocrReady(round(elapsed * 1000))
-        log.info(f"OCR 运行时就绪，用时 {elapsed:.2f} 秒")
 
         port = bridge.openDevice()
         if bridge.isCancelled():

@@ -1,6 +1,6 @@
 """模拟宇宙扩展装置共用的玩法查找与滑动选择。"""
 
-from module.automation.background_input import GameWindowLost, InputInterrupted
+from module.automation.input_base import GameWindowLost, InputInterrupted
 from module.logger import log
 
 
