@@ -263,6 +263,10 @@ class HomeMascot(MascotWidget):
 
     def _setRise(self, rise):
         self._rise = round(rise)
+        if not self._rise:
+            # 落地这一帧就收起提拉和摆动，否则旋转限位会按外扩的点击轮廓把鞋底垫高。
+            self._timer.stop()
+            self._motion, self._velocity = QPointF(), QPointF()
         self.place()
 
     def place(self, foot=None):
@@ -382,18 +386,21 @@ class HomeMascot(MascotWidget):
             self._release()
 
     def _release(self, *, bounce=False):
+        dragged = self._dragging
         self._press, self._dragging = None, False
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self._spring()
         if self._rise and bounce and self._animate:
             # 先加速落到横幅底边，再由 finished 触发压扁和回弹。
+            self._spring()
             rise = self._rise
             self._fall.setDuration(min(220, max(90, round(22 * math.sqrt(rise)))))
             self._fall.setStartValue(float(rise))
             self._fall.start()
         else:
-            if self._rise:
+            if self._rise or dragged:
                 self._setRise(0)
+            else:
+                self._spring()
             if bounce:
                 self.bounce()
 
