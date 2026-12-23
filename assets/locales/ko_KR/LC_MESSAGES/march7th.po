@@ -14964,3 +14964,15 @@ msgstr "게임 내 프리셋 편성 이름, 멤버 구성 및 비술 순서를 �
 
 msgid "运行已启用的模式 ⭐"
 msgstr "활성화된 모드 실행 ⭐"
+
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr "엘렌"
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr "아스트라 야오"
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr "효광•세월은 흐르는 빛처럼"

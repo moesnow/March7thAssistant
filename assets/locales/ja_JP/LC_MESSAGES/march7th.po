@@ -14938,3 +14938,15 @@ msgstr "ゲーム内プリセット編成名・メンバー・秘技順を自動
 
 msgid "运行已启用的模式 ⭐"
 msgstr "有効なモードを実行 ⭐"
+
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr "エレン"
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr "アストラ・ヤオ"
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr "爻光・うたかたの時"

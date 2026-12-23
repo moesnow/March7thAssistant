@@ -15697,3 +15697,15 @@ msgstr "Auto-sync or manage in-game preset team names, rosters, and technique or
 
 msgid "运行已启用的模式 ⭐"
 msgstr "Run enabled modes ⭐"
+
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr "Ellen"
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr "Astra Yao"
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr "Yao Guang • Fleeting Glow"

@@ -14599,3 +14599,15 @@ msgstr ""
 #: module/task_catalog.py:40
 msgid "运行已启用的模式 ⭐"
 msgstr ""
+
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr ""
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr ""
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr ""

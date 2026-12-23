@@ -14784,3 +14784,15 @@ msgstr "自動同步或手動管理遊戲內預設編隊名稱、人員組成與
 
 msgid "运行已启用的模式 ⭐"
 msgstr "執行已啟用的模式 ⭐"
+
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr "艾蓮"
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr "耀嘉音"
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr "爻光·時若浮光"
