@@ -1199,15 +1199,27 @@ def evaluate_team_composition(
         float(mem.get("support_amp", 0.0)) * float(mem.get("mode_mult", 1.0)) * _support_fit(mem)
         for mem in support_members + sustain_members
     )
-    # 若输出位本身具备明确配置的团队星魂增幅（如 DoT 双核中卡芙卡/黑天鹅/海瑟音的团队光环），作用于同体系队友
-    if len(dps_members) >= 2 or any(s.get("is_sub_dps") for s in support_members + sustain_members):
-        for mem in dps_members:
-            dps_team_amp = float(mem.get("support_amp", 0.0))
-            if dps_team_amp <= 0.0:
-                continue
-            mem_prof = mem.get("profile", "crit_atk")
-            if mem_prof == primary_profile or (mem_prof not in ("break", "dot") and primary_profile not in ("break", "dot")):
-                support_amp_sum += dps_team_amp * float(mem.get("mode_mult", 1.0))
+    # 若输出位本身具备明确配置的团队星魂增幅（如卡芙卡/黑天鹅/海瑟音的 DoT 团队光环、双核增伤），
+    # 只要队内存在同体系队友（含桑博/桂乃芬等同体系辅助）或可受益的副 C/输出队友，即计入团队增幅乘区
+    for mem in dps_members:
+        dps_team_amp = float(mem.get("support_amp", 0.0))
+        if dps_team_amp <= 0.0:
+            continue
+        mem_prof = mem.get("profile", "crit_atk")
+        has_beneficiary = any(
+            other is not mem
+            and (
+                (mem_prof in ("dot", "break") and other.get("profile") == mem_prof)
+                or (
+                    mem_prof not in ("dot", "break")
+                    and (other["role"] == "dps" or other.get("is_sub_dps"))
+                    and other.get("profile", "crit_atk") not in ("dot", "break")
+                )
+            )
+            for other in members
+        )
+        if has_beneficiary:
+            support_amp_sum += dps_team_amp * float(mem.get("mode_mult", 1.0))
     # 边际递减平滑（多拐叠加贴合星铁真实同乘区稀释）
     eff_support_amp = support_amp_sum if support_amp_sum <= 1.25 else (1.25 + (support_amp_sum - 1.25) * 0.55)
     total_amp = 1.0 + eff_support_amp + best_pkg_amp + bis_amp

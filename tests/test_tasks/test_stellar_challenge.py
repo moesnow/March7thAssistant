@@ -1156,3 +1156,51 @@ def test_regular_stage_auto_team_fallback_validates_two_teams_before_clearing_ga
         owner.prepare_level(True)
     # 校验必须在点击 reset.png 清空游戏编队之前触发
     stellar.auto.click_element.assert_not_called()
+
+
+def test_chaos_wait_ready_handles_background_locked_cursor_when_banner_gone_or_esc_dismissed(stellar, monkeypatch):
+    stellar.runner.challenge.name = '混沌回忆'
+    monkeypatch.setattr(stellar.runner, '_ready', Mock(return_value=True))
+    monkeypatch.setattr(stellar.runner, '_click_ratio', Mock(return_value=False))
+
+    # 1) 弹窗已自动关闭并切入 3D 场景，后台点击返回 False 且底部已无“空白”提示 -> 正常放行
+    stellar.auto.find_element.side_effect = lambda target, *a, **kw: None
+    stellar.runner._wait_ready(1)
+    stellar.auto.press_key.assert_not_called()
+
+    # 2) 底部仍显示“点击空白处关闭”但点击失败 -> 回退 ESC 并确认弹窗消失
+    banner_state = {'open': True}
+
+    def find_banner(target, *a, **kw):
+        return ((400, 900), (600, 940)) if target == '空白' and banner_state['open'] else None
+
+    def esc_key(key, *a, **kw):
+        if key == 'esc':
+            banner_state['open'] = False
+        return True
+
+    stellar.auto.find_element.side_effect = find_banner
+    stellar.auto.press_key.side_effect = esc_key
+    stellar.runner._wait_ready(1)
+    stellar.auto.press_key.assert_called_once_with('esc')
+
+    # 3) 回退 ESC 后“空白”提示仍卡在画面上 -> 仍然报错中止
+    stellar.auto.press_key.reset_mock()
+    stellar.auto.press_key.side_effect = lambda *a, **kw: True
+    stellar.auto.find_element.side_effect = lambda target, *a, **kw: ((400, 900), (600, 940)) if target == '空白' else None
+    with pytest.raises(RuntimeError, match='关闭星启节点1说明弹窗失败'):
+        stellar.runner._wait_ready(1)
+    stellar.auto.press_key.assert_called_once_with('esc')
+
+    # 4) 点击失败且未识别到“空白”，但准备画面也已丢失（如缺帧/黑屏）-> 不得误放行
+    ready_calls = {'n': 0}
+
+    def ready_then_lost():
+        ready_calls['n'] += 1
+        return ready_calls['n'] == 1
+
+    monkeypatch.setattr(stellar.runner, '_ready', ready_then_lost)
+    stellar.auto.find_element.side_effect = lambda target, *a, **kw: None
+    with pytest.raises(RuntimeError, match='关闭星启节点1说明弹窗失败'):
+        stellar.runner._wait_ready(1)
+

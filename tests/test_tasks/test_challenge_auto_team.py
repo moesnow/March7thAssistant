@@ -1060,6 +1060,41 @@ def test_eidolon_breakpoints_unlock_mechanics_and_scale_value():
     s_with_aura, _ = auto_team.evaluate_team_composition(dot_with_aura, "memoryofchaos", meta=base_meta_with_aura)
     assert s_with_aura > s_no_aura * 1.06
 
+    # 6b) 卡芙卡单主 C 搭配同体系 DoT 辅助（桑博/桂乃芬，role=support 且非 is_sub_dps）时，团队 DoT 光环同样生效
+    dot_sampo_no_aura = [
+        _mk_with(base_meta_zero_aura, "卡芙卡", "虚无", "雷", eidolon=2),
+        _mk_with(base_meta_zero_aura, "桑博", "虚无", "风", eidolon=0),
+        _mk_with(base_meta_zero_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with(base_meta_zero_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    dot_sampo_with_aura = [
+        _mk_with(base_meta_with_aura, "卡芙卡", "虚无", "雷", eidolon=2),
+        _mk_with(base_meta_with_aura, "桑博", "虚无", "风", eidolon=0),
+        _mk_with(base_meta_with_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with(base_meta_with_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    assert dot_sampo_with_aura[1]["role"] == "support" and not dot_sampo_with_aura[1]["is_sub_dps"]
+    s_sampo_no, _ = auto_team.evaluate_team_composition(dot_sampo_no_aura, "memoryofchaos", meta=base_meta_zero_aura)
+    s_sampo_yes, _ = auto_team.evaluate_team_composition(dot_sampo_with_aura, "memoryofchaos", meta=base_meta_with_aura)
+    assert s_sampo_yes > s_sampo_no * 1.05
+
+    # 反例：卡芙卡队内无其他 DoT 队友时，不重复计入团队 DoT 光环
+    dot_solo_no_aura = [
+        _mk_with(base_meta_zero_aura, "卡芙卡", "虚无", "雷", eidolon=2),
+        _mk_with(base_meta_zero_aura, "停云", "同谐", "雷", eidolon=0),
+        _mk_with(base_meta_zero_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with(base_meta_zero_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    dot_solo_with_aura = [
+        _mk_with(base_meta_with_aura, "卡芙卡", "虚无", "雷", eidolon=2),
+        _mk_with(base_meta_with_aura, "停云", "同谐", "雷", eidolon=0),
+        _mk_with(base_meta_with_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with(base_meta_with_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    s_solo_no, _ = auto_team.evaluate_team_composition(dot_solo_no_aura, "memoryofchaos", meta=base_meta_zero_aura)
+    s_solo_yes, _ = auto_team.evaluate_team_composition(dot_solo_with_aura, "memoryofchaos", meta=base_meta_with_aura)
+    assert s_solo_yes == pytest.approx(s_solo_no)
+
     # 7) 条件返还战技点（Archer E1 / 布洛妮娅 E1）不再移除耗点标记，与流萤 E1 无条件不耗点区分
     archer_e1 = _mk("Archer", "巡猎", "量子", eidolon=1)
     bronya_e1 = _mk("布洛妮娅", "同谐", "风", eidolon=1)

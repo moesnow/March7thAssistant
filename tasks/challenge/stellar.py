@@ -302,11 +302,22 @@ class StellarChallenge:
         while time.monotonic() < deadline:
             if self._ready():
                 if self.challenge.name == "混沌回忆":
-                    # 准备画面标识可能在节点说明弹窗后方，先点击底部空白再执行秘技。
+                    # 准备画面标识可能在节点说明弹窗后方，先点击底部空白再执行秘技；
+                    # 若点击返回 False（例如弹窗已消失且后台切入 3D 锁定视角导致指针位置不同步），
+                    # 核验底部已无“空白”关闭提示即放行，否则回退 ESC 关闭并确认弹窗消失。
                     time.sleep(1)
                     for _ in range(3):
                         if not self._click_ratio(0.5, 0.97):
-                            raise RuntimeError(f"关闭星启节点{number}说明弹窗失败")
+                            if not auto.find_element("空白", "text", include=True, crop=(0, 0.65, 1, 0.35)):
+                                if self._ready():
+                                    break
+                                raise RuntimeError(f"关闭星启节点{number}说明弹窗失败")
+                            auto.press_key("esc")
+                            time.sleep(0.5)
+                            if (auto.find_element("空白", "text", include=True, crop=(0, 0.65, 1, 0.35))
+                                    or not self._ready()):
+                                raise RuntimeError(f"关闭星启节点{number}说明弹窗失败")
+                            break
                         time.sleep(0.5)
                 log.info(f"已进入星启节点{number}准备画面")
                 return
