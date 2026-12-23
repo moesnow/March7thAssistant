@@ -208,8 +208,10 @@ def _start_local_touch_game():
             return False
         if screen.get_current_screen(autotry=False):
             return True
-        auto.click_element("./assets/touch_720/images/screen/click_enter.png", "image", 0.9,
-                           crop=(840 / 1920, 930 / 1080, 240 / 1920, 130 / 1080))
+        if auto.click_element("./assets/touch_720/images/screen/click_enter.png", "image", 0.9,
+                              crop=(840 / 1920, 930 / 1080, 240 / 1920, 130 / 1080)):
+            return False
+        screen.dismiss_startup_popup(take_screenshot=True)
         return False
 
     with controller.launch_touch_game(profile.resolution):
@@ -237,8 +239,11 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                         if auto.click_element("确认", "text", crop=(0.35, 0.59, 0.30, 0.17)):
                             log.info("已关闭 Android 启动时的网络提示，重新检查游戏画面")
                         return
-                    if screen.get_current_screen(autotry=False, max_retries=1) and screen.can_change_from(screen.current_screen, "main"):
-                        screen.change_to("main", max_recursion=0)
+                    if screen.get_current_screen(autotry=False, max_retries=1):
+                        if screen.can_change_from(screen.current_screen, "main"):
+                            screen.change_to("main", max_recursion=0)
+                        return
+                    screen.dismiss_startup_popup(take_screenshot=False)
             except AdbError as error:
                 if error.code not in {"frame_timeout", "frame_clock_unavailable"}:
                     raise
@@ -712,7 +717,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                 recovery_attempted = True
             else:
                 with screenshot_retry_timeout(0):
-                    screen.dismiss_story_recap(take_screenshot=False)
+                    screen.dismiss_startup_popup(take_screenshot=False)
         readiness_error = None if ready else login_error or readiness_error
         return ready
 

@@ -35,6 +35,30 @@ from utils.pause import pause_ctl
 
 _FATAL_SCREEN_ERRORS = (AdbError, WebCloudError, InputInterrupted, GameWindowLost, ProfileAssetNotFoundError)
 
+_CHARACTER_CLAIM_POPUP_TITLE = "交错的旋律"
+_CHARACTER_CLAIM_POPUP_HINT = "领取角色"
+_CHARACTER_CLAIM_REVEAL_HINTS = ("耀嘉音", "同谐")
+_CHARACTER_CLAIM_FAST_SCREENS = ("main", "monthly_card", "menu")
+_CHARACTER_CLAIM_FOLLOWUP_TIMEOUT = 18.0
+_CHARACTER_CLAIM_MAX_CLAIM_CLICKS = 3
+_CHARACTER_CLAIM_MAX_DISMISS_ACTIONS = 4
+_CHARACTER_CLAIM_CLAIM_COOLDOWN = 2.0
+_CHARACTER_CLAIM_DISMISS_COOLDOWN = 1.5
+_CHARACTER_CLAIM_MAX_FOLLOWUP_LOOPS = 24
+
+
+def _ocr_box_center_ratio(box, width, height):
+    if not box or width <= 0 or height <= 0:
+        return None
+    try:
+        xs = [point[0] for point in box]
+        ys = [point[1] for point in box]
+    except (TypeError, IndexError):
+        return None
+    if not xs or not ys:
+        return None
+    return (min(xs) + max(xs)) / 2.0 / width, (min(ys) + max(ys)) / 2.0 / height
+
 
 TOUCH_POPUPS = {
     "item_reward": {
@@ -166,12 +190,319 @@ class Screen(metaclass=SingletonMeta):
         self.logger.info("检测到开拓任务前情提要弹窗，已点击稍后再看")
         return True
 
+    def _find_character_claim_button(self, ocr_result):
+        """识别 4.8「交错的旋律」首次登录赠角色弹窗，返回「领取」按钮坐标。"""
+        frame = getattr(auto, "screenshot", None)
+        size = getattr(frame, "size", None)
+        if not isinstance(size, tuple) or len(size) != 2:
+            return None
+        width, height = size
+        if width <= 0 or height <= 0 or not isinstance(ocr_result, (list, tuple)):
+            return None
+
+        has_title = False
+        has_hint = False
+        claim_box = None
+        for entry in ocr_result:
+            try:
+                box, (text, _confidence) = entry
+            except (TypeError, ValueError):
+                continue
+            if not text:
+                continue
+            compact = "".join(str(text).split())
+            center = _ocr_box_center_ratio(box, width, height)
+            if center is None:
+                continue
+            cx, cy = center
+            if cx >= 0.65 and 0.30 <= cy <= 0.65 and _CHARACTER_CLAIM_POPUP_TITLE in compact:
+                has_title = True
+            elif cx >= 0.65 and 0.70 <= cy <= 0.89 and _CHARACTER_CLAIM_POPUP_HINT in compact:
+                has_hint = True
+            elif (
+                cx >= 0.68
+                and 0.83 <= cy <= 0.97
+                and (
+                    compact == "领取"
+                    or (
+                        len(compact) <= 3
+                        and compact.endswith("领取")
+                        and "已" not in compact
+                        and "未" not in compact
+                    )
+                )
+            ):
+                claim_box = box
+
+        if not (has_title and has_hint and claim_box is not None):
+            return None
+        return auto.calculate_text_position(claim_box, False)
+
+    def _is_character_claim_reveal(self, ocr_result):
+        """判断当前是否处于领取「耀嘉音」后的角色获取展示界面。"""
+        frame = getattr(auto, "screenshot", None)
+        size = getattr(frame, "size", None)
+        if not isinstance(size, tuple) or len(size) != 2:
+            return False
+        width, height = size
+        if width <= 0 or height <= 0 or not isinstance(ocr_result, (list, tuple)):
+            return False
+
+        has_role_badge = False
+        has_character_hint = False
+        for entry in ocr_result:
+            try:
+                box, (text, _confidence) = entry
+            except (TypeError, ValueError):
+                continue
+            if not text:
+                continue
+            compact = "".join(str(text).split())
+            center = _ocr_box_center_ratio(box, width, height)
+            if center is None:
+                continue
+            cx, cy = center
+            if cx <= 0.45 and 0.35 <= cy <= 0.58 and compact == "角色":
+                has_role_badge = True
+            elif cx <= 0.45 and 0.45 <= cy <= 0.70 and any(hint in compact for hint in _CHARACTER_CLAIM_REVEAL_HINTS):
+                has_character_hint = True
+        return has_role_badge and has_character_hint
+
+    def _inspect_item_reward_popup(self, ocr_result):
+        """识别领奖后的「获得物品」弹窗，返回 (是否命中标题, 点击空白处关闭坐标)。"""
+        frame = getattr(auto, "screenshot", None)
+        size = getattr(frame, "size", None)
+        if not isinstance(size, tuple) or len(size) != 2:
+            return False, None
+        width, height = size
+        if width <= 0 or height <= 0 or not isinstance(ocr_result, (list, tuple)):
+            return False, None
+
+        has_title = False
+        close_box = None
+        for entry in ocr_result:
+            try:
+                box, (text, _confidence) = entry
+            except (TypeError, ValueError):
+                continue
+            if not text:
+                continue
+            compact = "".join(str(text).split())
+            center = _ocr_box_center_ratio(box, width, height)
+            if center is None:
+                continue
+            cx, cy = center
+            if 0.35 <= cx <= 0.65 and 0.08 <= cy <= 0.28 and "获得物品" in compact:
+                has_title = True
+            elif 0.30 <= cx <= 0.70 and 0.65 <= cy <= 0.95 and "点击空白处关闭" in compact:
+                close_box = box
+        close_pos = auto.calculate_text_position(close_box, False) if close_box is not None else None
+        return has_title, close_pos
+
+    def _match_known_screen_on_frame(self, candidate_screens=None):
+        """在当前完整帧上只读检测是否已回到已知界面（不做 OCR 回退，不触发自动恢复）。"""
+        frame = getattr(auto, "screenshot", None)
+        if frame is None or getattr(frame, "size", None) != get_ui_profile(cfg).resolution:
+            return False
+        screen_map = self.screen_map
+        if candidate_screens is not None:
+            names = [name for name in candidate_screens if name in screen_map]
+        else:
+            names = list(screen_map)
+        for screen_name in names:
+            pause_ctl.checkpoint()
+            try:
+                score = self._find_screen_image(
+                    screen_map[screen_name],
+                    "image_threshold",
+                    self.SCREEN_MATCH_THRESHOLD,
+                    take_screenshot=False,
+                )
+            except _FATAL_SCREEN_ERRORS:
+                raise
+            except Exception as error:
+                self.logger.debug(f"收尾核对界面 {screen_name} 出错：{error}")
+                continue
+            if score:
+                self.current_screen = screen_name
+                self.current_screen_threshold = score
+                return True
+        self._reset_screen_state()
+        return False
+
+    def _sleep_with_checkpoint(self, seconds, deadline):
+        now_fn = getattr(time, "monotonic", _real_monotonic)
+        remaining = min(max(0.0, float(seconds)), max(0.0, deadline - now_fn()))
+        end_at = now_fn() + remaining
+        while True:
+            pause_ctl.checkpoint()
+            before = now_fn()
+            left = end_at - before
+            if left <= 0:
+                return
+            time.sleep(min(0.5, left))
+            if now_fn() <= before:
+                return
+
+    def _finish_character_claim_popup(self):
+        """领完角色后在有界时限内关闭角色展示与获得物品弹窗，直到回到可识别界面。"""
+        now_fn = getattr(time, "monotonic", _real_monotonic)
+        touch = get_ui_profile(cfg).name == "touch_720"
+        started_at = now_fn()
+        deadline = started_at + _CHARACTER_CLAIM_FOLLOWUP_TIMEOUT
+        active_deadline = input_deadline.get()
+        if active_deadline is not None:
+            deadline = min(deadline, active_deadline)
+
+        claim_clicks = 1
+        reveal_dismisses = 0
+        reward_dismisses = 0
+        reward_without_prompt = 0
+        next_claim_at = started_at + _CHARACTER_CLAIM_CLAIM_COOLDOWN
+        next_dismiss_at = started_at
+
+        self._sleep_with_checkpoint(2.0, deadline)
+        for _ in range(_CHARACTER_CLAIM_MAX_FOLLOWUP_LOOPS):
+            pause_ctl.checkpoint()
+            if now_fn() >= deadline:
+                break
+            try:
+                auto.take_screenshot()
+                if self._match_known_screen_on_frame(_CHARACTER_CLAIM_FAST_SCREENS):
+                    self.logger.info(
+                        f"角色领取弹窗已处理完成，当前界面：{green(self.get_name(self.current_screen))}"
+                    )
+                    return True
+                auto.perform_ocr()
+            except _FATAL_SCREEN_ERRORS:
+                raise
+            except TouchProfileInputError:
+                raise
+            except Exception as error:
+                self.logger.debug(f"角色领取弹窗收尾读取画面暂未就绪：{error}")
+                self._sleep_with_checkpoint(0.8, deadline)
+                continue
+
+            ocr_result = getattr(auto, "ocr_result", None)
+            now = now_fn()
+            if now >= deadline:
+                break
+
+            claim_point = self._find_character_claim_button(ocr_result)
+            if claim_point:
+                reward_without_prompt = 0
+                if claim_clicks >= _CHARACTER_CLAIM_MAX_CLAIM_CLICKS:
+                    break
+                if now >= next_claim_at:
+                    if auto.click_element_with_pos(claim_point):
+                        claim_clicks += 1
+                        next_claim_at = now_fn() + _CHARACTER_CLAIM_CLAIM_COOLDOWN
+                        self.logger.info(
+                            f"角色领取弹窗仍在显示，再次点击领取（{claim_clicks}/{_CHARACTER_CLAIM_MAX_CLAIM_CLICKS}）"
+                        )
+                    self._sleep_with_checkpoint(1.5, deadline)
+                    continue
+                self._sleep_with_checkpoint(0.5, deadline)
+                continue
+
+            has_reward_title, close_pos = self._inspect_item_reward_popup(ocr_result)
+            if has_reward_title or close_pos is not None:
+                if reward_dismisses >= _CHARACTER_CLAIM_MAX_DISMISS_ACTIONS and now >= next_dismiss_at:
+                    break
+                if close_pos is not None and reward_dismisses < 2:
+                    reward_without_prompt = 0
+                    if now >= next_dismiss_at:
+                        if auto.click_element_with_pos(close_pos):
+                            reward_dismisses += 1
+                            next_dismiss_at = now_fn() + _CHARACTER_CLAIM_DISMISS_COOLDOWN
+                            self.logger.info("检测到角色养成补给获得物品弹窗，已点击空白处关闭")
+                        self._sleep_with_checkpoint(1.0, deadline)
+                        continue
+                else:
+                    if close_pos is None:
+                        reward_without_prompt += 1
+                    fallback_ready = close_pos is not None or reward_without_prompt >= 2
+                    if fallback_ready and reward_dismisses < _CHARACTER_CLAIM_MAX_DISMISS_ACTIONS and now >= next_dismiss_at:
+                        if touch:
+                            sent = auto.click_element((960 / 1920, 854 / 1080, 0, 0), "crop", take_screenshot=False)
+                        else:
+                            sent = auto.press_key("esc") is not False
+                        if sent:
+                            reward_dismisses += 1
+                            next_dismiss_at = now_fn() + _CHARACTER_CLAIM_DISMISS_COOLDOWN
+                            self.logger.info("检测到角色养成补给获得物品弹窗，已尝试关闭")
+                        self._sleep_with_checkpoint(1.0, deadline)
+                        continue
+                self._sleep_with_checkpoint(0.8, deadline)
+                continue
+
+            reward_without_prompt = 0
+            if self._is_character_claim_reveal(ocr_result):
+                if reveal_dismisses >= _CHARACTER_CLAIM_MAX_DISMISS_ACTIONS and now >= next_dismiss_at:
+                    break
+                if reveal_dismisses < _CHARACTER_CLAIM_MAX_DISMISS_ACTIONS and now >= next_dismiss_at:
+                    if touch:
+                        sent = auto.click_element((1080 / 1280, 360 / 720, 0, 0), "crop", take_screenshot=False)
+                    else:
+                        sent = auto.press_key("esc") is not False
+                    if sent:
+                        reveal_dismisses += 1
+                        next_dismiss_at = now_fn() + _CHARACTER_CLAIM_DISMISS_COOLDOWN
+                        self.logger.info("检测到角色获取展示界面，已尝试关闭")
+                    self._sleep_with_checkpoint(1.2, deadline)
+                    continue
+                self._sleep_with_checkpoint(0.6, deadline)
+                continue
+
+            other_screens = [name for name in self.screen_map if name not in _CHARACTER_CLAIM_FAST_SCREENS]
+            if other_screens and self._match_known_screen_on_frame(other_screens):
+                self.logger.info(
+                    f"角色领取弹窗已处理完成，当前界面：{green(self.get_name(self.current_screen))}"
+                )
+                return True
+
+            self._sleep_with_checkpoint(0.8, deadline)
+
+        self.logger.debug("角色领取弹窗收尾已达到本轮上限，交还外层界面识别继续检查")
+        return False
+
+    def dismiss_character_claim_popup(self, *, take_screenshot=True, need_ocr=True):
+        """识别并领取 4.8「交错的旋律」首次登录赠角色弹窗，并收尾后续界面。"""
+        pause_ctl.checkpoint()
+        deadline = input_deadline.get()
+        if deadline is not None and getattr(time, "monotonic", _real_monotonic)() >= deadline:
+            return False
+        if take_screenshot:
+            auto.take_screenshot()
+        if need_ocr:
+            auto.perform_ocr()
+        if deadline is not None and getattr(time, "monotonic", _real_monotonic)() >= deadline:
+            return False
+        ocr_result = getattr(auto, "ocr_result", None)
+        point = self._find_character_claim_button(ocr_result)
+        if not point or not auto.click_element_with_pos(point):
+            return False
+        self.logger.info("检测到「交错的旋律」角色领取弹窗，已点击领取")
+        self._finish_character_claim_popup()
+        return True
+
+    def dismiss_startup_popup(self, *, take_screenshot=True):
+        """识别并关闭无法通过 ESC 恢复的已知启动弹窗（前情提要、版本首次登录赠角色等）。"""
+        deadline = input_deadline.get()
+        if deadline is not None and getattr(time, "monotonic", _real_monotonic)() >= deadline:
+            return False
+        if take_screenshot:
+            auto.take_screenshot()
+        if self.dismiss_story_recap(take_screenshot=False):
+            return True
+        return self.dismiss_character_claim_popup(take_screenshot=False, need_ocr=False)
+
     def recover_current_screen(self):
         """
         处理自动重试逻辑，包括按ESC键和处理特定的异常情况。
         """
         self._warn_overlay_monitor_text_if_needed()
-        if not self.dismiss_story_recap(take_screenshot=False):
+        if not self.dismiss_startup_popup(take_screenshot=False):
             auto.press_key("esc")
             self.logger.warning("未识别出任何界面，请确保游戏画面干净，按ESC后重试")
         time.sleep(2)  # 等待屏幕变化
@@ -336,6 +667,9 @@ class Screen(metaclass=SingletonMeta):
                     # 先试着点「继续游戏」，能取消就当这一轮白跑接着重新识别；
                     # 没这个弹窗再按悬浮球面板那条路判。
                     if handle_unknown_cloud_screen(cfg, auto, logger=self.logger):
+                        self._reset_screen_state()
+                        continue
+                    if self.dismiss_startup_popup(take_screenshot=False):
                         self._reset_screen_state()
                         continue
                 if i + 1 < max_retries:
