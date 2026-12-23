@@ -1,0 +1,31 @@
+// CI 专用：在 Maven Central 前插入 Google 官方镜像，避免 GitHub Actions 共享出口 IP
+// 触发 Cloudflare / Maven Central 限流（429/403）；不写入 Android/settings.gradle，
+// 以免国内开发机在无代理环境下访问 *.googleapis.com 超时。
+import org.gradle.api.artifacts.dsl.RepositoryHandler
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def insertGoogleMavenCentralMirror = { RepositoryHandler repos ->
+    def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+    if (repos.any { it instanceof MavenArtifactRepository && it.url?.toString() == mirrorUrl }) {
+        return
+    }
+    def mirror = repos.maven {
+        name = 'GoogleMavenCentralMirror'
+        url = uri(mirrorUrl)
+    }
+    repos.remove(mirror)
+    def mavenCentralIndex = repos.findIndexOf {
+        it instanceof MavenArtifactRepository &&
+            it.url?.toString()?.startsWith('https://repo.maven.apache.org/maven2')
+    }
+    if (mavenCentralIndex >= 0) {
+        repos.add(mavenCentralIndex, mirror)
+    } else {
+        repos.add(mirror)
+    }
+}
+
+settingsEvaluated { settings ->
+    insertGoogleMavenCentralMirror(settings.pluginManagement.repositories)
+    insertGoogleMavenCentralMirror(settings.dependencyResolutionManagement.repositories)
+}

@@ -4,6 +4,7 @@ import top.m7a.GameState
 import top.m7a.PermissionState
 import top.m7a.Privilege
 import top.m7a.R
+import top.m7a.RunMode
 import top.m7a.ServiceState
 import top.m7a.TaskPhase
 import top.m7a.TaskState
@@ -27,9 +28,11 @@ internal val ServiceState.noticeLevel: NoticeLevel
         ServiceState.RECOVERING -> NoticeLevel.WARNING
     }
 
-/** 空闲时和开始按钮使用相同的任务计划。没有可运行的内容或未安装客户端时不报就绪。 */
+/** 空闲时和开始按钮使用相同的任务计划。没有可运行的内容或未安装客户端时不报就绪；网页版不看授权和客户端。 */
 internal fun TaskState.launchHint(idle: Boolean): Int? = when {
-    phase != TaskPhase.IDLE || busy || permission != PermissionState.READY -> null
+    phase != TaskPhase.IDLE || busy -> null
+    config.runMode == RunMode.WEBVIEW_CLOUD -> R.string.home_no_steps.takeIf { idle }
+    permission != PermissionState.READY -> null
     idle -> R.string.home_no_steps
     config.gameClient !in installedClients -> R.string.home_missing_client
     else -> null
@@ -85,7 +88,7 @@ private val TaskState.retryingLogin: Boolean
         !startupDisplayDegraded && !startupInputUnresponsive
 
 internal val TaskState.gameNoticeText: Int?
-    get() = when (game) {
+    get() = if (!showGameNotice) null else when (game) {
         GameState.MANUAL_LOGIN -> R.string.home_manual_login_notice
         GameState.EXIT_DIALOG -> R.string.error_exit_dialog_advice
         GameState.MANUAL_ACTION -> R.string.error_manual_action_advice

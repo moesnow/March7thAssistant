@@ -250,6 +250,20 @@ class NavIconDecoration(EveyControlDecoration):
 
 class MainWindow(FluentWindow):
     TASK_EXIT_DELAY_MS = 5000
+    ACCOUNT_BINDING_RETRY_LIMIT = 5
+    ACCOUNT_BINDING_RETRY_INTERVAL_MS = 500
+    PREWARM_INITIAL_DELAY_MS = 400
+    PREWARM_INTERVAL_MS = 40
+    PREWARM_RETRY_MS = 200
+    PREWARM_PAGE_ORDER = (
+        'taskInterface',
+        'settingInterface',
+        'specialInterface',
+        'toolsInterface',
+        'warpInterface',
+        'workflowInterface',
+        'helpInterface',
+    )
     # 这些页面启动时先放占位页，取用时才真正构造（见 _lazy_interface）。
     taskInterface = _lazy_interface('taskInterface')
     specialInterface = _lazy_interface('specialInterface')
@@ -266,13 +280,31 @@ class MainWindow(FluentWindow):
         self._page_builders = {}
         self._desktop_twin_hosting = False
         self._desktop_twin_tray_action = None
+        self._notice_column = None
         self._desktop_twin_notice = None
+        self._account_binding_notice = None
+        self._account_binding_retry_timer = QTimer(self)
+        self._account_binding_retry_timer.setSingleShot(True)
+        self._account_binding_retry_timer.timeout.connect(self._retryAccountBinding)
+        self._account_binding_retry_left = 0
+        self._account_binding_retry_exhausted = False
+        self._retrying_account_binding = False
+        self._starting_game = False
+        self._game_launch_active = False
+        self.game_launch_thread = None
         self._desktop_twin_badge = None
         self._backend_connection = display_connection(cfg)
         self._pending_ui_language = None
         self._navigation_animation_running = False
         self.stackedWidget.view.aniStart.connect(lambda: setattr(self, '_navigation_animation_running', True))
         self.stackedWidget.view.aniFinished.connect(lambda: setattr(self, '_navigation_animation_running', False))
+        # 关闭切页时的上滑弹入动画，让已预热的页面点击即刻呈现。
+        self.stackedWidget.setAnimationEnabled(False)
+        self._defer_prewarm = False
+        self._prewarm_failed = set()
+        self._prewarm_timer = QTimer(self)
+        self._prewarm_timer.setSingleShot(True)
+        self._prewarm_timer.timeout.connect(self._runPrewarmStep)
         self._language_change_timer = QTimer(self)
         self._language_change_timer.setSingleShot(True)
         self._language_change_timer.timeout.connect(self._rebuild_interfaces_for_language)
@@ -310,6 +342,7 @@ class MainWindow(FluentWindow):
         self.initInterface()
         self.initNavigation()
         self.initSystemTray()
+        self._syncAccountBindingUi()
         qconfig.themeChanged.connect(self._on_theme_changed)
         if self._evernight.selected:
             self._on_theme_changed()
@@ -328,13 +361,15 @@ class MainWindow(FluentWindow):
         if self.startup_task:
             QTimer.singleShot(1000, self._executeStartupTask)
         elif self.start_minimized_to_tray:
-            # 最小化到托盘启动：不弹出任何窗口，检查更新与公告推迟到主窗口首次显示
+            # 最小化到托盘启动：不弹出任何窗口，检查更新、公告与页面预热推迟到主窗口首次显示
             self._defer_startup_checks = True
+            self._defer_prewarm = True
         elif self._shouldOpenSetup():
             self._setup_checks_pending = True
             QTimer.singleShot(0, self, self._openInitialSetup)
         else:
             self._scheduleStartupChecks()
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
 
     def _restoreAutoPlot(self):
         # 复用工具箱既有的平台、连接状态及选项检查；已创建时不会再次启动。
@@ -384,6 +419,131 @@ class MainWindow(FluentWindow):
         if self._setup_checks_pending:
             self._setup_checks_pending = False
             self._scheduleStartupChecks()
+        self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
+
+    def _schedulePrewarm(self, delay=None):
+        """在界面空闲时逐片预建尚未构造的页面和子分类，不拖慢冷启动，也减少首次切页卡顿。"""
+        if (self._quitting or self.startup_task or self._defer_prewarm
+                or self._desktop_twin_hosting or self._setup_checks_pending or self._setup_dialog is not None
+                or not self.isVisible() or self.isMinimized()):
+            return
+        if self._nextPrewarmStep() is None:
+            return
+        self._prewarm_timer.start(self.PREWARM_INTERVAL_MS if delay is None else delay)
+
+    def _canPrewarm(self):
+        if (self._quitting or not self.isVisible() or self.isMinimized()
+                or self._desktop_twin_hosting
+                or self._setup_checks_pending or self._setup_dialog is not None):
+            return 'stop'
+        sidebar = getattr(self, 'sidebar', None)
+        sidebar_busy = (sidebar is not None and (
+            sidebar._dragWindowWidth is not None
+            or sidebar.animation.state() != QAbstractAnimation.State.Stopped
+        ))
+        if (self._navigation_animation_running
+                or self._evey_animation is not None
+                or self._pending_ui_language is not None
+                or self._language_change_timer.isActive()
+                or self._config_reload_timer.isActive()
+                or sidebar_busy
+                or QApplication.activeModalWidget() is not None
+                or QApplication.activePopupWidget() is not None
+                or QApplication.mouseButtons() != Qt.MouseButton.NoButton):
+            return 'defer'
+        return 'ready'
+
+    def _nextSubpageStep(self, name, page):
+        """返回已构建页面中下一个待预热的子项 (key, callable)；都已预热则返回 None。"""
+        if name in ('settingInterface', 'taskInterface', 'specialInterface'):
+            pages = getattr(page, 'pages', None)
+            if pages is None or not hasattr(pages, 'built'):
+                return None
+            built = pages.built()
+            for sub_id in pages:
+                key = (name, sub_id)
+                if sub_id not in built and key not in self._prewarm_failed:
+                    return key, lambda p=page, sid=sub_id: p.ensurePage(sid)
+            return None
+        if name == 'helpInterface':
+            from module.docs.catalog import SIDEBAR
+            docs = getattr(page, 'pages', None)
+            if docs is None:
+                return None
+            for manual in SIDEBAR:
+                doc_id = manual.id
+                key = (name, doc_id)
+                if doc_id not in docs and key not in self._prewarm_failed:
+                    return key, lambda p=page, did=doc_id: p.prewarmDocument(did)
+            return None
+        if name == 'warpInterface':
+            key = (name, '_data')
+            if (getattr(page, '_dirty', False) and key not in self._prewarm_failed
+                    and not cfg._readonly and not cfg.writes_suspended):
+                return key, page.reload
+        return None
+
+    def _nextPrewarmStep(self):
+        # 1. 若用户已打开某个多子页界面，优先把当前页其余子项补齐。
+        current = self.stackedWidget.currentWidget() if hasattr(self, 'stackedWidget') else None
+        if current is not None:
+            for name, page in self._pages.items():
+                if page is current:
+                    step = self._nextSubpageStep(name, page)
+                    if step is not None:
+                        return step
+                    break
+
+        # 2. 先补齐所有顶层页面（以及帮助默认文档、抽卡数据），保证侧栏各入口即点即开。
+        for name in self.PREWARM_PAGE_ORDER:
+            if name in self._page_builders and name not in self._prewarm_failed:
+                return name, lambda n=name: self.ensurePage(n)
+            page = self.builtPage(name)
+            if page is None:
+                continue
+            if name == 'helpInterface':
+                from .help_interface import DEFAULT_DOCUMENT
+                key = (name, DEFAULT_DOCUMENT)
+                if DEFAULT_DOCUMENT not in page.pages and key not in self._prewarm_failed:
+                    return key, lambda p=page, did=DEFAULT_DOCUMENT: p.prewarmDocument(did)
+            elif name == 'warpInterface':
+                step = self._nextSubpageStep(name, page)
+                if step is not None:
+                    return step
+
+        # 3. 再把其余已建页面里的子分类、子任务和帮助文档逐个补齐。
+        for name in ('settingInterface', 'taskInterface', 'specialInterface', 'helpInterface'):
+            page = self.builtPage(name)
+            if page is not None:
+                step = self._nextSubpageStep(name, page)
+                if step is not None:
+                    return step
+
+        return None
+
+    def _runPrewarmStep(self):
+        state = self._canPrewarm()
+        if state == 'stop':
+            return
+        if state == 'defer':
+            self._prewarm_timer.start(self.PREWARM_RETRY_MS)
+            return
+        step = self._nextPrewarmStep()
+        if step is None:
+            return
+        key, action = step
+        try:
+            action()
+        except Exception as exc:
+            self._prewarm_failed.add(key)
+            log.warning(f'后台预热页面失败：{key} {type(exc).__name__}: {exc}')
+        else:
+            # 某些步骤（例如损坏的帮助文档）内部吞掉异常而未产出页面，避免同一项反复重试。
+            next_step = self._nextPrewarmStep()
+            if next_step is not None and next_step[0] == key:
+                self._prewarm_failed.add(key)
+        if self._canPrewarm() != 'stop' and self._nextPrewarmStep() is not None:
+            self._prewarm_timer.start(self.PREWARM_INTERVAL_MS)
 
     def _executeStartupTask(self):
         """执行启动时指定的任务"""
@@ -515,7 +675,7 @@ class MainWindow(FluentWindow):
             self._desktop_twin_badge = badge
         self._desktop_twin_badge.setText(tr('桌面分身'))
         self._desktop_twin_badge.setToolTip(
-            tr('这是运行在桌面分身中的小助手。分身内固定使用前台模式，不调整画质和分辨率，也不执行任务完成后的关机等操作'))
+            tr('这是运行在桌面分身中的小助手。分身内固定使用本地客户端与前台模式，也不执行任务完成后的关机等操作'))
 
     def _ensureUpdateVersionBadge(self):
         if self.updateVersionBadge is not None:
@@ -587,11 +747,20 @@ class MainWindow(FluentWindow):
         self._evernight.selected = evernight_selected
         applyTheme(self, on_palette_unchanged=self._on_theme_changed if selection_changed else None)
 
+    def _show_theme_error(self, text):
+        bar = show_notice(NoticeEvent.FAILED.level, text, title=tr("界面主题"), duration=5000, parent=self)
+        bar.setObjectName("themeChangeError")
+
     def set_ui_theme(self, preference, *, unlock_evernight=False):
-        if cfg.writes_suspended:
+        # 重试时只撤下上一次切换失败的提示，避免成功后仍显示旧错误。
+        if notice := self.findChild(QWidget, "themeChangeError", Qt.FindChildOption.FindDirectChildrenOnly):
+            notice.close()
+        if cfg._readonly or cfg.writes_suspended:
+            self._show_theme_error(tr("配置写入已暂停，请恢复后再保存。"))
             return False
         selected = preference == 'evernight'
         if selected and (not self._evernight.unlocked or not self._prepare_evernight()):
+            self._show_theme_error(tr("无法加载长夜主题，已保留当前主题。"))
             return False
 
         values = {'ui_theme': preference}
@@ -608,6 +777,7 @@ class MainWindow(FluentWindow):
                 cfg.config.pop(key, None)
             cfg.config.update(previous)
             log.warning(f'无法保存界面主题：{error}')
+            self._show_theme_error(tr("无法保存设置：{error}").format(error=error))
             return False
 
         self._apply_ui_theme(selected)
@@ -717,6 +887,7 @@ class MainWindow(FluentWindow):
             'helpInterface': lambda: HelpInterface(self),
         }
         self.accountModel.bindingChanged.connect(self._accountBindingChanged)
+        self.accountModel.changed.connect(self._syncAccountBindingUi)
         self.accountModel.changed.connect(self.homeInterface.model.request_refresh)
         self.accountModel.changed.connect(self.runController.changed)
         self.accountModel.changed.connect(self.scheduleModel.changed)
@@ -768,6 +939,9 @@ class MainWindow(FluentWindow):
                                                     'workflowInterface', 'warpInterface'):
             # 桌面分身接管期间新建的页面同样要禁用，否则会出现可操作窗口期。
             page.setDisabled(True)
+        elif (hasattr(self, 'accountModel') and self.accountModel.binding_blocked()
+              and name in ('taskInterface', 'specialInterface')):
+            page.setDisabled(True)
         slot = self._page_slots.pop(name, None)
         if slot is not None:
             self._swap_slot(slot, page)
@@ -799,7 +973,12 @@ class MainWindow(FluentWindow):
         page = self.ensurePage(name)
         if page is None:
             return False
+        if name == 'helpInterface' and page.current is None:
+            page._showDefault()
         self.switchTo(page)
+        # 用户刚主动切页时把下一次预热往后让一拍，优先让当前页完成首帧绘制。
+        if self._prewarm_timer.isActive():
+            self._prewarm_timer.start(self.PREWARM_RETRY_MS)
         return True
 
     def switchTo(self, interface):
@@ -871,6 +1050,7 @@ class MainWindow(FluentWindow):
             ).exec(),
             selectable=False, position=NavigationItemPosition.BOTTOM, tooltip=tr('赞赏')
         )
+        self.accountsInterface.setProperty('isStackedTransparent', False)
         self.stackedWidget.addWidget(self.accountsInterface)
         self._refreshAccountNavigation()
 
@@ -881,6 +1061,13 @@ class MainWindow(FluentWindow):
             'evey-decoration-upright.png', (-4, -9, 4, 3))
         self._searchShortcut = QShortcut(QKeySequence('Ctrl+K'), self)
         self._searchShortcut.activated.connect(self.openSearch)
+        if sys.platform == 'darwin':
+            from .common.application import install_macos_quit_event_filter
+
+            self._closeWindowShortcut = QShortcut(QKeySequence.StandardKey.Close, self)
+            self._closeWindowShortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            self._closeWindowShortcut.activated.connect(self.close)
+            self._macos_quit_filter = install_macos_quit_event_filter(QApplication.instance(), self)
         self.sidebar = WindowSidebar(self, self._initial_sidebar_width)
         self.sidebar.settled.connect(self._saveWindowState)
 
@@ -979,7 +1166,7 @@ class MainWindow(FluentWindow):
 
     def openSetup(self, *, automatic=False):
         if reason := self.setupModel.blocked_reason():
-            InfoBar.warning(tr("首次配置向导"), reason, parent=self)
+            show_notice(NoticeLevel.WARNING, reason, title=tr("首次配置向导"), parent=self)
             return False
         if self._setup_dialog is not None:
             self._setup_dialog.raise_()
@@ -990,11 +1177,12 @@ class MainWindow(FluentWindow):
             dialog = SetupDialog(self.setupModel, self)
         except Exception as error:
             log.error(f"打开首次配置向导失败：{type(error).__name__}: {error}")
-            InfoBar.error(tr("无法打开首次配置向导"), str(error), parent=self)
+            show_notice(NoticeEvent.FAILED.level, str(error), title=tr("无法打开首次配置向导"), parent=self)
             return False
         self._setup_dialog = dialog
-        # 向导还没走完时不要弹更新提示。
+        # 向导还没走完时不要弹更新提示，也暂停页面预热。
         self._startup_checks_timer.stop()
+        self._prewarm_timer.stop()
         actions = []
 
         def after_close(action):
@@ -1011,9 +1199,11 @@ class MainWindow(FluentWindow):
                 self._reload_after_setup = False
                 self._config_reload_timer.start(0)
             if not self.setupModel.close_result.ok:
-                InfoBar.error(tr("无法保存设置"), self.setupModel.close_result.text, parent=self)
+                show_notice(NoticeEvent.FAILED.level, self.setupModel.close_result.text,
+                            title=tr("无法保存设置"), parent=self)
             elif automatic and not completed:
-                InfoBar.info(tr("首次配置向导"), tr("可以在「设置 › 高级」重新打开向导"), duration=6000, parent=self)
+                show_notice(NoticeLevel.INFO, tr("可以在「设置 › 高级」重新打开向导"),
+                            title=tr("首次配置向导"), duration=6000, parent=self)
             for action in actions:
                 QTimer.singleShot(0, self, action)
             actions.clear()
@@ -1041,13 +1231,30 @@ class MainWindow(FluentWindow):
             return False
 
     def showEvent(self, event):
-        """主窗口显示时补做静默启动推迟的启动检查（检查更新/公告）"""
+        """主窗口显示时补做静默启动推迟的启动检查（检查更新/公告）与页面预热"""
         super().showEvent(event)
         if self._defer_startup_checks:
             self._defer_startup_checks = False
             self._scheduleStartupChecks()
+        if self._defer_prewarm:
+            self._defer_prewarm = False
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
+        elif not self.startup_task and not self._prewarm_timer.isActive():
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
         if self._evernight.unlocked and not self._evernight.animation_played:
             QTimer.singleShot(0, self._play_evey_animation)
+
+    def hideEvent(self, event):
+        self._prewarm_timer.stop()
+        super().hideEvent(event)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.isMinimized():
+                self._prewarm_timer.stop()
+            elif not self.startup_task and not self._prewarm_timer.isActive():
+                self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
 
     def _show_main_window(self):
         """显示主界面，macOS 下确保窗口置顶"""
@@ -1103,6 +1310,12 @@ class MainWindow(FluentWindow):
                 title=tr('桌面分身运行中'), position=InfoBarPosition.BOTTOM, duration=5000, parent=self,
             )
             return
+        if self.accountModel.binding_blocked() and not self.accountModel.refresh(require_sync=True):
+            show_notice(
+                NoticeLevel.WARNING, tr('读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试'),
+                title=tr('现在无法运行'), position=InfoBarPosition.TOP, duration=5000, parent=self,
+            )
+            return
         # 检查是否有任务正在运行
         if self.runController.isTaskRunning():
             show_notice(
@@ -1141,17 +1354,22 @@ class MainWindow(FluentWindow):
                 log.warning(f'切换账号后刷新专项任务页失败：{type(exc).__name__}: {exc}')
         self.searchIndex.invalidate()
         self.homeInterface.model.request_refresh()
+        self._prewarm_failed.clear()
+        self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
 
     def openAccountSwitcher(self, target):
         from .accounts.switcher import AccountSwitcher
+        from .content.account_model import account_rejection_level
         self.accountModel.refresh()
         switcher = AccountSwitcher(self.accountModel)
         def select(uid):
             if self.accountModel.active():
                 result = self.accountModel.set_current(uid)
-                show = InfoBar.success if result.ok else InfoBar.warning
+                if not result.ok:
+                    show_notice(account_rejection_level(result), result.text, title=tr("切换账号"), parent=self)
+                    return
                 name = next((a.name for a in self.accountModel.accounts() if a.uid == uid), "")
-                show(tr("切换账号"), result.text or tr("正在查看「{name}」").format(name=name), parent=self)
+                InfoBar.success(tr("切换账号"), result.text or tr("正在查看「{name}」").format(name=name), parent=self)
             else:
                 self.switchTo(self.accountsInterface)
                 self.accountsInterface.showAccount(uid)
@@ -1194,15 +1412,19 @@ class MainWindow(FluentWindow):
     def checkDesktopTwinReady(self):
         from utils.runs import read_active_run
 
-        game_launch = getattr(self, "game_launch_thread", None)
+        account_working = hasattr(self, "accountModel") and self.accountModel.working()
         if (self.runController.autoCloseBlockReason(preserve_schedule=False) or read_active_run()
-                or (game_launch is not None and game_launch.isRunning())):
+                or account_working
+                or MainWindow._game_launch_in_progress(self)):
             raise RuntimeError(tr("请先结束主桌面的任务再连接分身"))
 
     def setDesktopTwinHosting(self, active):
         """把定时和共享设置的写入权交给分身 GUI，注销后恢复主界面。"""
         self._desktop_twin_hosting = active
         cfg.writes_suspended = active
+        if active:
+            self._prewarm_timer.stop()
+            self._stopAccountBindingRetry(reset_exhausted=True)
         self._cancelTaskExit()
         self.runController.setDesktopTwinHosting(active)
         self.accountNavCard.setDisabled(active)
@@ -1212,9 +1434,7 @@ class MainWindow(FluentWindow):
             if page is not None:
                 page.setDisabled(active)
         self.logInterface.setDesktopTwinHosting(active)
-        start_game = self.navigationInterface.widget('startGameButton')
-        if start_game is not None:
-            start_game.setDisabled(active)
+        MainWindow._sync_start_game_button(self)
         for action in self._tray_actions[1:3]:
             action.setDisabled(active)
         # 页面整体变灰时要说明原因，并给出回到分身窗口的入口
@@ -1222,9 +1442,32 @@ class MainWindow(FluentWindow):
         if notice is not None:
             notice.setVisible(active)
         self._refreshDesktopTwinIndicators()
-        if not active and cfg.is_config_changed():
-            self._on_config_file_changed()
+        if not active:
+            from utils.temporary_graphics import recover_temporary_graphics
+            recover_temporary_graphics(log)
+            if cfg.is_config_changed():
+                self._on_config_file_changed()
+            if not self.accountModel.refresh(require_sync=True):
+                self._startAccountBindingRetry(force=True)
+            else:
+                self._stopAccountBindingRetry(reset_exhausted=True)
+        self._syncAccountBindingUi()
         self.toolsInterface.setDesktopTwinHosting(active)
+        if not active:
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
+
+    def _ensureNoticeColumn(self):
+        if self._notice_column is not None:
+            return self._notice_column
+        column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        index = self.widgetLayout.indexOf(self.stackedWidget)
+        self.widgetLayout.removeWidget(self.stackedWidget)
+        column.addWidget(self.stackedWidget, 1)
+        self.widgetLayout.insertLayout(index, column, 1)
+        self._notice_column = column
+        return column
 
     def _ensureDesktopTwinNotice(self):
         """在页面区域上方插入提示条，挤开页面而不是盖住页面顶部的标题和标签页。"""
@@ -1232,7 +1475,7 @@ class MainWindow(FluentWindow):
             return self._desktop_twin_notice
         from .components.notice_bar import NoticeBar
 
-        notice = NoticeBar(InfoBarIcon.INFORMATION, self, accent=True)
+        notice = NoticeBar(InfoBarIcon.INFORMATION, self)
         notice.openButton = PrimaryPushButton(notice)
         notice.openButton.clicked.connect(self.toolsInterface.openDesktopTwin)
         notice.addWidget(notice.openButton)
@@ -1240,17 +1483,153 @@ class MainWindow(FluentWindow):
         noticeRow = QHBoxLayout()
         noticeRow.setContentsMargins(0, 0, 12, 10)
         noticeRow.addWidget(notice)
-        column = QVBoxLayout()
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(0)
-        index = self.widgetLayout.indexOf(self.stackedWidget)
-        self.widgetLayout.removeWidget(self.stackedWidget)
-        column.addLayout(noticeRow)
-        column.addWidget(self.stackedWidget, 1)
-        self.widgetLayout.insertLayout(index, column, 1)
+        self._ensureNoticeColumn().insertLayout(0, noticeRow)
         self._desktop_twin_notice = notice
         self._refreshDesktopTwinIndicators()
         return notice
+
+    def _ensureAccountBindingNotice(self):
+        if self._account_binding_notice is not None:
+            return self._account_binding_notice
+        from .components.notice_bar import NoticeBar
+
+        notice = NoticeBar(InfoBarIcon.WARNING, self)
+        notice.retryButton = PrimaryPushButton(notice)
+        notice.retryButton.clicked.connect(lambda: self._retryAccountBinding(manual=True))
+        notice.addWidget(notice.retryButton)
+        notice.hide()
+        noticeRow = QHBoxLayout()
+        noticeRow.setContentsMargins(0, 0, 12, 10)
+        noticeRow.addWidget(notice)
+        self._ensureNoticeColumn().insertLayout(0, noticeRow)
+        self._account_binding_notice = notice
+        self._refreshAccountBindingNotice()
+        return notice
+
+    def _refreshAccountBindingNotice(self):
+        notice = self._account_binding_notice
+        if notice is None:
+            return
+        notice.setTitle(tr("账号配置同步失败"))
+        notice.setContent(tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"))
+        notice.retryButton.setText(tr("重试"))
+
+    def _startAccountBindingRetry(self, *, force=False):
+        if self._desktop_twin_hosting or self._quitting:
+            return
+        if not force and (self._account_binding_retry_timer.isActive() or self._account_binding_retry_exhausted):
+            return
+        self._account_binding_retry_exhausted = False
+        self._account_binding_retry_left = self.ACCOUNT_BINDING_RETRY_LIMIT
+        self._account_binding_retry_timer.start(self.ACCOUNT_BINDING_RETRY_INTERVAL_MS)
+
+    def _stopAccountBindingRetry(self, *, reset_exhausted=False):
+        self._account_binding_retry_timer.stop()
+        self._account_binding_retry_left = 0
+        if reset_exhausted:
+            self._account_binding_retry_exhausted = False
+
+    def _retryAccountBinding(self, *, manual=False):
+        if self._desktop_twin_hosting or self._quitting:
+            self._stopAccountBindingRetry()
+            return
+        if not self.accountModel.binding_blocked():
+            self._stopAccountBindingRetry(reset_exhausted=True)
+            self._syncAccountBindingUi()
+            return
+        self._retrying_account_binding = True
+        try:
+            ok = self.accountModel.refresh(require_sync=True)
+        finally:
+            self._retrying_account_binding = False
+        if ok:
+            self._stopAccountBindingRetry(reset_exhausted=True)
+            self._syncAccountBindingUi()
+            return
+        if not manual:
+            self._account_binding_retry_left = max(0, self._account_binding_retry_left - 1)
+            if self._account_binding_retry_left > 0:
+                self._account_binding_retry_timer.start(self.ACCOUNT_BINDING_RETRY_INTERVAL_MS)
+                return
+            self._account_binding_retry_exhausted = True
+        elif self.isVisible():
+            show_notice(
+                NoticeLevel.WARNING,
+                tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"),
+                title=tr("账号配置同步失败"),
+                position=InfoBarPosition.TOP,
+                duration=5000,
+                parent=self,
+            )
+
+    @staticmethod
+    def _binding_blocked_state(window):
+        model = getattr(window, "accountModel", None)
+        if model is None:
+            return False
+        fn = getattr(model, "binding_blocked", None)
+        return fn() is True if callable(fn) else False
+
+    @staticmethod
+    def _game_launch_in_progress(window):
+        if getattr(window, "_starting_game", False) is True:
+            return True
+        thread = getattr(window, "game_launch_thread", None)
+        if thread is None:
+            return False
+        is_running = getattr(thread, "isRunning", None)
+        if callable(is_running):
+            running = is_running()
+            if isinstance(running, bool):
+                return running
+        return getattr(window, "_game_launch_active", False) is True
+
+    @staticmethod
+    def _sync_start_game_button(window):
+        nav = getattr(window, "navigationInterface", None)
+        start_game = nav.widget('startGameButton') if nav is not None else None
+        if start_game is not None:
+            enabled = not (
+                getattr(window, "_desktop_twin_hosting", False) is True
+                or MainWindow._binding_blocked_state(window)
+                or MainWindow._game_launch_in_progress(window)
+            )
+            start_game.setEnabled(enabled)
+
+    def _onGameLaunchThreadFinished(self):
+        self._game_launch_active = False
+        MainWindow._sync_start_game_button(self)
+
+    def _syncAccountBindingUi(self):
+        if self._desktop_twin_hosting:
+            if self._account_binding_notice is not None:
+                self._account_binding_notice.setVisible(False)
+            MainWindow._sync_start_game_button(self)
+            return
+        blocked = self.accountModel.binding_blocked()
+        if not blocked:
+            self._stopAccountBindingRetry(reset_exhausted=True)
+        elif (
+            not self._retrying_account_binding
+            and not self._account_binding_retry_timer.isActive()
+            and not self._account_binding_retry_exhausted
+        ):
+            self._startAccountBindingRetry()
+        if hasattr(self, 'accountNavCard'):
+            self.accountNavCard.setDisabled(blocked)
+        for page in (self.builtPage('taskInterface'), self.builtPage('specialInterface'),
+                     getattr(self, 'accountsInterface', None)):
+            if page is not None:
+                page.setDisabled(blocked)
+        MainWindow._sync_start_game_button(self)
+        if hasattr(self, '_tray_actions'):
+            for action in self._tray_actions[1:3]:
+                action.setDisabled(blocked)
+        notice = self._ensureAccountBindingNotice() if blocked else self._account_binding_notice
+        if notice is not None:
+            notice.setVisible(blocked)
+        if blocked:
+            self._refreshAccountBindingNotice()
 
     def _refreshDesktopTwinIndicators(self):
         hosting = self._desktop_twin_hosting
@@ -1265,6 +1644,7 @@ class MainWindow(FluentWindow):
             notice.setTitle(tr("桌面分身运行中"))
             notice.setContent(tr("任务、定时和设置已交给分身内的小助手。为避免冲突，主界面暂停操作，注销分身后自动恢复。"))
             notice.openButton.setText(tr("打开分身窗口"))
+        self._refreshAccountBindingNotice()
 
     def _on_ui_language_changed(self, lang_code: str):
         """合并连续选择；等下拉菜单退出回调后再刷新，不主动导航。"""
@@ -1393,10 +1773,14 @@ class MainWindow(FluentWindow):
             self.refreshBackendTasks()
             self._replace_settings_interface(replacement, state)
             replacement = None
-            InfoBar.success(
-                title=tr('更新成功'), content='', orient=Qt.Horizontal,
-                isClosable=True, position=InfoBarPosition.TOP, duration=1500, parent=self
-            )
+            self._prewarm_failed.clear()
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
+            if (cfg._readonly or cfg.writes_suspended) and lang_code != previous_setting:
+                show_notice(NoticeEvent.PARTIAL.level, tr("配置写入已暂停，请恢复后再保存。"),
+                            title=tr("已切换界面语言"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+            else:
+                show_notice(NoticeEvent.COMPLETED.level, "", title=tr("已切换界面语言"),
+                            position=InfoBarPosition.TOP, duration=1500, parent=self)
         except Exception as e:
             # 原位回滚运行时语言、持久配置及旧页面的选择，允许重选同一语言。
             cfg.ui_language_now = previous_lang
@@ -1416,10 +1800,8 @@ class MainWindow(FluentWindow):
                 self._retranslate_persistent_interfaces()
             except Exception:
                 log.error(f'还原界面文案失败\n{traceback.format_exc()}')
-            InfoBar.warning(
-                title=tr('语言切换失败'), content=str(e), orient=Qt.Horizontal,
-                isClosable=True, position=InfoBarPosition.TOP, duration=3000, parent=self
-            )
+            show_notice(NoticeEvent.FAILED.level, str(e), title=tr('语言切换失败'),
+                        position=InfoBarPosition.TOP, duration=3000, parent=self)
         finally:
             if replacement is not None:
                 replacement.hide()
@@ -1505,6 +1887,7 @@ class MainWindow(FluentWindow):
                 self._config_reload_timer.stop()
                 self._reload_after_setup = True
                 cfg._load_config(None, save=False)
+                self.accountModel.refresh()
                 return
             if not self._can_replace_settings() or self._pending_ui_language is not None:
                 self._config_reload_timer.start(100)
@@ -1513,9 +1896,11 @@ class MainWindow(FluentWindow):
 
             # 重新加载配置
             log.info("[config-watch] 重新加载配置文件并刷新界面")
-            cfg._load_config(None, save=False)
+            loaded = cfg._load_config(None, save=False)
+            self.accountModel.refresh()
             self.homeInterface.model.request_refresh()
-            self._apply_ui_theme(self._load_evernight_selection())
+            evernight = self._load_evernight_selection()
+            self._apply_ui_theme(evernight)
 
             # 重新初始化通知器
             try:
@@ -1536,6 +1921,8 @@ class MainWindow(FluentWindow):
                 special.rebuild()
             self._replace_settings_interface(replacement, state)
             replacement = None
+            self._prewarm_failed.clear()
+            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
             if self._search_popup is not None and self._search_popup.isVisible():
                 self._search_popup.open(self._search_popup.input.text())
             if display_connection(cfg) != self._backend_connection:
@@ -1543,27 +1930,20 @@ class MainWindow(FluentWindow):
 
             # 只有在窗口可见时才显示提示
             if self.isVisible():
-                InfoBar.success(
-                    title=tr('配置已更新'),
-                    content=tr("检测到配置文件变化，已自动重新加载"),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=2000,
-                    parent=self
-                )
+                if not loaded:
+                    show_notice(NoticeEvent.FAILED.level, tr("未能读取新配置，继续使用当前设置。请检查配置文件。"),
+                                position=InfoBarPosition.TOP, duration=5000, parent=self)
+                elif cfg.get_value('ui_theme') == 'evernight' and not evernight:
+                    show_notice(NoticeEvent.DEGRADED.level, tr("无法加载长夜主题，已改为跟随系统。"),
+                                title=tr('配置已更新'), position=InfoBarPosition.TOP, duration=5000, parent=self)
+                else:
+                    show_notice(NoticeEvent.COMPLETED.level, tr("检测到配置文件变化，已自动重新加载"),
+                                title=tr('配置已更新'), position=InfoBarPosition.TOP, duration=2000, parent=self)
         except Exception as e:
             # 只有在窗口可见时才显示提示
             if self.isVisible():
-                InfoBar.warning(
-                    title=tr('配置加载失败'),
-                    content=str(e),
-                    orient=Qt.Horizontal,
-                    isClosable=True,
-                    position=InfoBarPosition.TOP,
-                    duration=3000,
-                    parent=self
-                )
+                show_notice(NoticeEvent.FAILED.level, str(e), title=tr('配置加载失败'),
+                            position=InfoBarPosition.TOP, duration=3000, parent=self)
         finally:
             if replacement is not None:
                 replacement.hide()
@@ -1595,6 +1975,8 @@ class MainWindow(FluentWindow):
         # 保存窗口和清理任务期间会处理 Qt 事件，先停止定时器并拦住已排队的回调。
         self._quitting = True
         self._startup_checks_timer.stop()
+        self._prewarm_timer.stop()
+        self._account_binding_retry_timer.stop()
         for check in self.findChildren(NetworkCheckThread):
             check.cancelAndWait()
         self._cancelTaskExit()
@@ -1627,7 +2009,10 @@ class MainWindow(FluentWindow):
             except Exception:
                 pass
 
-        QApplication.quit()
+        # 使用 QApplication.exit(0) 直接结束事件循环，避免 macOS 上 QApplication.quit()
+        # 经 QCocoaIntegration::quit() 调用 [NSApp terminate:nil] 在 closeEvent 内重入，
+        # 触发 AppKit 直接执行 C exit(0) 跳过 Python 清理并在 Shiboken 析构时崩溃。
+        QApplication.exit(0)
 
     def closeEvent(self, e):
         """关闭窗口时根据配置执行对应操作"""
@@ -1689,6 +2074,12 @@ class MainWindow(FluentWindow):
     def startGame(self):
         if self._desktop_twin_hosting:
             return
+        if MainWindow._game_launch_in_progress(self):
+            return
+        if MainWindow._binding_blocked_state(self) and not self.accountModel.refresh(require_sync=True):
+            show_notice(NoticeLevel.WARNING, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"),
+                        title=tr("现在无法运行"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+            return
         connection = display_connection(cfg)
         if connection.error:
             show_notice(NoticeLevel.WARNING, connection.error, title=tr("现在无法运行"),
@@ -1708,58 +2099,79 @@ class MainWindow(FluentWindow):
                 title=tr('PlayCover 不需要单独启动游戏'), position=InfoBarPosition.TOP, duration=5000, parent=self,
             )
             return
-        start_game_button = self.navigationInterface.widget('startGameButton')
-        if start_game_button:
-            start_game_button.setEnabled(False)
-        game = get_game_controller()
-        if game.is_game_running():
-            show_notice(NoticeLevel.INFO, tr('无需重复启动游戏'), title=tr('游戏已在运行'),
-                        position=InfoBarPosition.TOP, duration=5000, parent=self)
-            if start_game_button:
-                start_game_button.setEnabled(True)
-            return
-        account = self.accountModel.editing()
-        if account and connection.control_backend == "local":
-            from copy import copy
-            from utils.registry import gameaccount
-            path = account.game_path or cfg.game_path
-            if gameaccount.server_for_path(path) != account.server:
-                if start_game_button:
-                    start_game_button.setEnabled(True)
-                show_notice(NoticeLevel.WARNING, tr("请为这个账号设置同一服务器的游戏路径"),
-                            title=tr("现在无法运行"), duration=5000, parent=self)
+        self._starting_game = True
+        MainWindow._sync_start_game_button(self)
+        started = False
+        try:
+            game = get_game_controller()
+            if game.is_game_running():
+                show_notice(NoticeLevel.INFO, tr('无需重复启动游戏'), title=tr('游戏已在运行'),
+                            position=InfoBarPosition.TOP, duration=5000, parent=self)
                 return
-            game = copy(game)
-            game.game_path = path
-            if str(gameaccount.gamereg_uid(path)) != account.uid:
-                if start_game_button:
-                    start_game_button.setEnabled(True)
-                outcome = self.accountModel.prepare_login(account.uid, after=self.startGame)
-                if not outcome.ok:
-                    show_notice(NoticeLevel.WARNING, outcome.text, title=tr("现在无法运行"), duration=5000, parent=self)
-                return
-        progress = None
-        if cfg.cloud_game_enable and cfg.browser_type == "integrated" and not game.is_integrated_browser_downloaded():
-            progress = show_notice(
-                NoticeEvent.IN_PROGRESS.level, tr("下载成功后，将自动启动云·星穹铁道"),
-                title=tr('正在下载内置浏览器(ง •̀_•́)ง'), position=InfoBarPosition.TOP, duration=10000, parent=self,
-            )
-        elif cfg.cloud_game_enable:
-            progress = show_notice(NoticeEvent.IN_PROGRESS.level, "", title=tr('正在启动游戏(❁´◡`❁)'),
-                                   position=InfoBarPosition.TOP, duration=5000, parent=self)
-        else:
-            from tasks.game.starrailcontroller import StarRailController
-            starrail = StarRailController(cfg=cfg, logger=log)
-            # 桌面分身与主桌面共用游戏设置，手动启动游戏也不改写自动战斗和二倍速。
-            if not in_desktop_twin() and game_option_enabled(cfg, "auto_battle_detect_enable"):
-                starrail.change_auto_battle(True)
+            account = self.accountModel.editing()
+            launch_path = None
+            if account and connection.control_backend == "local":
+                from copy import copy
+                from utils.registry import gameaccount
+                path = account.game_path or cfg.game_path
+                if gameaccount.server_for_path(path) != account.server:
+                    show_notice(NoticeLevel.WARNING, tr("请为这个账号设置同一服务器的游戏路径"),
+                                title=tr("现在无法运行"), duration=5000, parent=self)
+                    return
+                game = copy(game)
+                game.game_path = path
+                launch_path = path
+                if str(gameaccount.gamereg_uid(path)) != account.uid:
+                    if account.switch_method == "game":
+                        show_notice(NoticeLevel.INFO, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它"),
+                                    title=tr("切换账号"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+                    else:
+                        outcome = self.accountModel.prepare_login(account.uid, after=self.startGame)
+                        if not outcome.ok:
+                            show_notice(NoticeLevel.WARNING, outcome.text, title=tr("现在无法运行"), duration=5000, parent=self)
+                        return
+            progress = None
+            if cfg.cloud_game_enable and cfg.browser_type == "integrated" and not game.is_integrated_browser_downloaded():
+                progress = show_notice(
+                    NoticeEvent.IN_PROGRESS.level, tr("下载成功后，将自动启动云·星穹铁道"),
+                    title=tr('正在下载内置浏览器(ง •̀_•́)ง'), position=InfoBarPosition.TOP, duration=10000, parent=self,
+                )
+            elif cfg.cloud_game_enable:
+                progress = show_notice(NoticeEvent.IN_PROGRESS.level, "", title=tr('正在启动游戏(❁´◡`❁)'),
+                                       position=InfoBarPosition.TOP, duration=5000, parent=self)
+            else:
+                from tasks.game.starrailcontroller import StarRailController
+                starrail = StarRailController(cfg=cfg, logger=log)
+                if launch_path:
+                    starrail.game_path = os.path.normpath(launch_path)
+                if in_desktop_twin():
+                    from utils.desktop_twin import DesktopTwinError, check_game_config
+                    from utils.windows_session import process_session_id
+                    try:
+                        check_game_config(cfg, process_session_id(), game_path=starrail.game_path)
+                    except DesktopTwinError as error:
+                        show_notice(NoticeLevel.WARNING, str(error), title=tr("现在无法运行"),
+                                    position=InfoBarPosition.TOP, duration=5000, parent=self)
+                        return
+                if game_option_enabled(cfg, "auto_battle_detect_enable"):
+                    starrail.change_auto_battle(True, uid=account.uid if account else None)
 
-        self.game_launch_thread = GameLaunchThread(game, cfg)
-        if progress is not None:
-            # 快速返回时及时撤下进度提示。提示已被关闭或自动销毁时，Qt 会断开连接。
-            self.game_launch_thread.finished.connect(progress.close)
-        self.game_launch_thread.finished_signal.connect(self.on_game_launched)
-        self.game_launch_thread.start()
+            thread = GameLaunchThread(game, cfg)
+            self.game_launch_thread = thread
+            if progress is not None:
+                # 快速返回时及时撤下进度提示。提示已被关闭或自动销毁时，Qt 会断开连接。
+                thread.finished.connect(progress.close)
+            if isinstance(self, MainWindow):
+                thread.finished.connect(self._onGameLaunchThreadFinished)
+            thread.finished_signal.connect(self.on_game_launched)
+            self._game_launch_active = True
+            thread.start()
+            started = True
+        finally:
+            self._starting_game = False
+            if not started:
+                self._game_launch_active = False
+                MainWindow._sync_start_game_button(self)
 
     def on_game_launched(self, result):
         if result == GameStartStatus.SUCCESS:
@@ -1780,6 +2192,4 @@ class MainWindow(FluentWindow):
                 title, text = tr('启动失败'), str(self.game_launch_thread.error_msg)
             show_notice(NoticeEvent.FAILED.level, text, title=title,
                         position=InfoBarPosition.TOP, duration=5000, parent=self)
-        start_game_button = self.navigationInterface.widget('startGameButton')
-        if start_game_button:
-            start_game_button.setEnabled(True)
+        MainWindow._sync_start_game_button(self)

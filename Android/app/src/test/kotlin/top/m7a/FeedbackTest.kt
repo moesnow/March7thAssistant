@@ -88,7 +88,32 @@ class FeedbackTest {
         assertEquals("邮件失败", frames.single().message)
         assertTrue(frames.single().ocr)
         assertFalse(frames.single().cached)
-        assertEquals(emptyList<FeedbackFrame>(), readFeedbackFrames(folder.newFolder("empty")))
+        val attachments = readFeedbackAttachments(directory)
+        assertTrue(attachments.unavailable)
+        assertEquals(FeedbackFrameStatus.PARTIAL, attachments.status)
+    }
+
+    @Test
+    fun absentScreenshotsDifferFromAnUnreadableIndexOrMissingFiles() {
+        val directory = folder.newFolder("empty")
+        assertEquals(FeedbackAttachments(), readFeedbackAttachments(directory))
+        val index = File(directory, "frames.json")
+        index.writeText("[]")
+        assertEquals(FeedbackAttachments(), readFeedbackAttachments(directory))
+        for (contents in listOf("broken", """[{"file":"error-1.png"}]""")) {
+            index.writeText(contents)
+            val attachments = readFeedbackAttachments(directory)
+            assertTrue(attachments.unavailable)
+            assertTrue(attachments.frames.isEmpty())
+            assertEquals(FeedbackFrameStatus.UNAVAILABLE, attachments.status)
+        }
+        File(directory, "error-1.png").writeBytes(byteArrayOf(1))
+        val available = readFeedbackAttachments(directory)
+        assertFalse(available.unavailable)
+        assertEquals(FeedbackFrameStatus.AVAILABLE, available.status)
+        // 在选择附图和写文件之间，整份索引也可能已被清理。
+        index.delete()
+        assertEquals(FeedbackFrameStatus.NONE, readFeedbackAttachments(directory).status)
     }
 
     @Test
@@ -115,9 +140,15 @@ class FeedbackTest {
 
     @Test
     fun settingsHideFriendNamesButKeepTheCharacters() {
-        val config = TaskConfig(supports = listOf(Support("1001", "好友甲"), Support("1002")))
+        val config = TaskConfig(
+            supports = listOf(Support("1001", "好友甲"), Support("1002")),
+            currencyWarsTrailblazerName = "星穹玩家",
+        )
         val settings = config.feedbackSettings()
         assertTrue(settings.contains("1001") && settings.contains("1002"))
+        assertFalse(settings.contains("好友甲"))
+        assertFalse(settings.contains("星穹玩家"))
+        assertTrue(settings.contains("\"currencyWarsTrailblazerName\":\"***\""))
         assertFalse(settings.contains("好友甲"))
         assertEquals(listOf(Support("1001", "***"), Support("1002")), decodeTaskConfig(settings).supports)
     }
@@ -307,5 +338,92 @@ class FeedbackTest {
         assertTrue(rich.contains("无障碍色彩调整：色彩反转=true，色彩校正=false"))
         assertTrue(rich.contains("启动画面缩放/清晰度诊断："))
         assertTrue(rich.contains("960x540"))
+    }
+
+    @Test
+    fun webViewCloudRecordEnvironmentLineAndSummaryCarryDiagnostics() {
+        val wv = WebViewDiagnostics(
+            provider = "com.android.webview",
+            version = "101.0.4951.61",
+            minVersion = 82,
+            bridgeVersion = "2026.12.1",
+            checkResult = "ready",
+            firstConnectResult = "ok",
+            lastLaunchResult = "webview_disconnected",
+            lastLaunchErrorCode = "webview_disconnected",
+        )
+        assertEquals(
+            "v2026.12.12 · MuMu · Android 12（API 32）· 网页云游戏 · WebView com.android.webview 101.0.4951.61 · bridge 2026.12.1",
+            environmentLine("v2026.12.12", "MuMu", "12", 32, Privilege.SHIZUKU, "官服", RunMode.WEBVIEW_CLOUD, wv),
+        )
+
+        val record = RunRecord(
+            id = "wv-run-1",
+            task = TaskId.DAILY,
+            privilege = Privilege.SHIZUKU,
+            client = GameClient.CLOUD,
+            startedAt = 1_000,
+            version = "v2026.12.12",
+            environment = environmentLine("v2026.12.12", "MuMu", "12", 32, Privilege.SHIZUKU, "官服", RunMode.WEBVIEW_CLOUD, wv),
+            finishedAt = 2_000,
+            result = "webview_disconnected",
+            runMode = RunMode.WEBVIEW_CLOUD,
+            webViewProvider = wv.provider,
+            webViewVersion = wv.version,
+            bridgeVersion = wv.bridgeVersion,
+            webViewCheckResult = wv.checkResult,
+            webViewFirstConnectResult = wv.firstConnectResult,
+            webViewLastLaunchResult = wv.lastLaunchResult,
+            webViewLastLaunchErrorCode = wv.lastLaunchErrorCode,
+        )
+        assertEquals("webview_cloud", record.toMap()["run_mode"])
+        assertEquals("NONE", record.toMap()["privilege"])
+        assertEquals("com.android.webview", record.toMap()["webview_provider"])
+        assertEquals("2026.12.1", record.toMap()["bridge_version"])
+        assertEquals(record, RunRecord.decode(record.encode()))
+
+        val log = folder.newFile("wv.log").apply { writeText("[12:00:00 INFO APP -] 网页云游戏诊断\n") }
+        val env = linkedMapOf<String, Any?>(
+            "run_mode" to "webview_cloud",
+            "device" to linkedMapOf("manufacturer" to "Xiaomi", "model" to "M2007J17C"),
+            "system" to linkedMapOf("release" to "12", "sdk" to 32),
+            "permission" to linkedMapOf("privilege" to "none", "state" to "not_required"),
+            "game" to linkedMapOf("client" to "cloud"),
+            "webview" to wv.toMap(),
+            "last_exit" to "上次退出：暂无记录",
+        )
+        val out = ByteArrayOutputStream()
+        writeFeedbackZip(out, FeedbackSources(record, log, emptyList(), emptyList(), env, "{}"), false, now = 0)
+        val summary = unzip(out.toByteArray()).getValue("summary.txt").decodeToString()
+        assertTrue(summary.contains("运行方式：网页云游戏（webview_cloud）"))
+        assertTrue(summary.contains("提供方=com.android.webview"))
+        assertTrue(summary.contains("版本=101.0.4951.61"))
+        assertTrue(summary.contains("bridge=2026.12.1"))
+        assertTrue(summary.contains("预检=ready"))
+        assertTrue(summary.contains("首连=ok"))
+        assertTrue(summary.contains("最近开局=webview_disconnected"))
+        assertTrue(summary.contains("开局错误码=webview_disconnected"))
+    }
+
+    @Test
+    fun feedbackSummaryIncludesAppSignatureWhenPresent() {
+        val log = folder.newFile("sig.log").apply { writeText("[12:00:00 INFO APP -] test\n") }
+        fun summaryFor(env: Map<String, Any?>): String {
+            val out = ByteArrayOutputStream()
+            writeFeedbackZip(out, FeedbackSources(null, log, emptyList(), emptyList(), env, "{}"), false, now = 0)
+            return unzip(out.toByteArray()).getValue("summary.txt").decodeToString()
+        }
+
+        assertFalse(summaryFor(emptyMap()).contains("安装包签名"))
+        val unofficial = summaryFor(
+            mapOf(
+                "app" to mapOf(
+                    "signature_status" to "unofficial",
+                    "signature_sha256_prefix" to "fedcba9876543210",
+                    "apk_size_bytes" to 177_174_276L,
+                ),
+            ),
+        )
+        assertTrue(unofficial.contains("安装包签名：非官方签名（可能被重新签名或二次打包）（指纹 fedcba9876543210，APK 大小 177174276 字节）"))
     }
 }

@@ -1073,6 +1073,22 @@ msgstr "設定ファイルの変更を検出し、自動で再読み込みしま
 msgid "配置加载失败"
 msgstr "設定の読み込みに失敗しました"
 
+#: app/main_window.py:603
+msgid "无法加载长夜主题，已保留当前主题。"
+msgstr "長夜テーマを読み込めなかったため、現在のテーマを維持しました。"
+
+#: app/main_window.py:1420 app/main_window.py:1422
+msgid "已切换界面语言"
+msgstr "表示言語を切り替えました"
+
+#: app/main_window.py:1570
+msgid "未能读取新配置，继续使用当前设置。请检查配置文件。"
+msgstr "新しい設定を読み込めなかったため、現在の設定を引き続き使用します。設定ファイルを確認してください。"
+
+#: app/main_window.py:1573
+msgid "无法加载长夜主题，已改为跟随系统。"
+msgstr "長夜テーマを読み込めなかったため、システムのテーマに切り替えました。"
+
 #: app/main_window.py:917
 msgid "启动成功(＾∀＾●)"
 msgstr "起動成功 (＾∀＾●)"
@@ -1297,6 +1313,10 @@ msgid "取消"
 msgstr "キャンセル"
 
 #: app/tools_interface.py:248
+msgid "触屏工具已启动，但命令复制失败"
+msgstr "タッチ操作ツールは起動しましたが、コマンドのコピーに失敗しました"
+
+#: app/tools_interface.py:251
 msgid "已将命令复制到剪贴板"
 msgstr "コマンドをクリップボードにコピーしました"
 
@@ -2964,6 +2984,14 @@ msgstr "取得開始"
 msgid "正在获取最新兑换码..."
 msgstr "最新の交換コードを取得中..."
 
+#: app/toolbox/redemption.py:105
+msgid "内置列表中也没有可用的兑换码"
+msgstr "内蔵の一覧にも利用できる交換コードがありません"
+
+#: app/toolbox/redemption.py:112
+msgid "在线获取失败，已使用内置兑换码列表"
+msgstr "オンラインで取得できなかったため、内蔵の交換コード一覧を使用します"
+
 #: app/card/pushsettingcard1.py:379
 msgid "未获取到兑换码"
 msgstr "交換コードを取得できませんでした"
@@ -3055,6 +3083,10 @@ msgstr "有効にすると動作が速くなる可能性があります。エラ
 #: app/setting_interface.py:3348
 msgid "脚本或可执行文件 (*.exe *.bat *.cmd *.ps1)"
 msgstr "スクリプトまたは実行ファイル (*.exe *.bat *.cmd *.ps1)"
+
+#: tasks/tool/__init__.py:124
+msgid "无法打开截图窗口，请重试"
+msgstr "キャプチャ画面を開けませんでした。もう一度お試しください。"
 
 #: tasks/tool/__init__.py:132
 msgid "截图失败(╥╯﹏╰╥)"
@@ -4675,9 +4707,9 @@ msgstr "対象画面へ切り替えできません"
 msgid "截图窗口已打开，请框选后保存为流程素材"
 msgstr "キャプチャ画面を開きました。範囲を選択してフロー素材として保存してください"
 
-#: app/workflow_interface.py:1280
-msgid "已打开截图工具"
-msgstr "キャプチャツールを開きました"
+#: app/workflow_interface.py:1282
+msgid "截图窗口打开后，请框选并保存为流程素材"
+msgstr "キャプチャ画面が開いたら、範囲を選択してフローの素材として保存してください"
 
 #: tasks/tool/screenshot.py:238
 msgid "⭐保存为流程图像模板⭐"
@@ -8089,6 +8121,14 @@ msgstr "以前のアシスタントのフォルダーから、設定、アカウ
 #: app/data_settings.py:69 app/data_settings.py:85
 msgid "导出排查包"
 msgstr "診断用ファイルをエクスポート"
+
+#: app/data_settings.py:93
+msgid "已取消导出排查包"
+msgstr "診断用ファイルのエクスポートをキャンセルしました"
+
+#: app/data_settings.py:95
+msgid "排查包已保存，部分截图未能导出"
+msgstr "診断用ファイルを保存しましたが、一部のスクリーンショットを含められませんでした"
 
 #: app/data_settings.py:70
 msgid "导出脱敏设置、最近运行和最近失败的日志、失败记录与截图，以及崩溃、配置和桌面分身日志。分享前请检查截图。"
@@ -13982,6 +14022,18 @@ msgstr "画像の UID を隠しています…"
 msgid "这次运行没有保存游戏画面"
 msgstr "この実行ではゲーム画面が保存されていません"
 
+#: app/run/report.py:449
+msgid "截图不可用"
+msgstr "スクリーンショットを利用できません"
+
+#: app/run/report.py:453
+msgid "这份报告未附带截图。"
+msgstr "このレポートにスクリーンショットは添付されていません。"
+
+#: app/run/report.py:465
+msgid "部分截图不可用，只能附带预览中的画面。"
+msgstr "一部のスクリーンショットを利用できないため、プレビューに表示されている画像のみ添付できます。"
+
 #: app/run/report.py:404
 msgid "出错时的游戏画面（{count} 张）"
 msgstr "エラー時のゲーム画面（{count} 枚）"
@@ -14076,9 +14128,9 @@ msgstr "報告を送信"
 msgid "关掉窗口也会接着上报，传完会提示编号。"
 msgstr "このウィンドウを閉じても送信は続き、完了すると番号が表示されます。"
 
-#: app/run/report.py:648
-msgid "上次没发完，这次会接着发同样的内容。"
-msgstr "前回は送信が完了しなかったため、同じ内容の続きから送信します。"
+#: app/run/report.py:706
+msgid "上次上报未完成。点击「{action}」继续发送同一份报告。"
+msgstr "前回の送信は完了していません。「{action}」を押すと同じレポートの送信を再開します。"
 
 #: app/run/report.py:691
 msgid "正在上报（{done}/{total}）"
@@ -14473,3 +14525,260 @@ msgstr "今周期はすでに完了しています"
 #: module/docs/catalog.py:31
 msgid "PlayCover（macOS）"
 msgstr "PlayCover（macOS）"
+
+#: app/main_window.py:518
+msgid "这是运行在桌面分身中的小助手。分身内固定使用本地客户端与前台模式，也不执行任务完成后的关机等操作"
+msgstr ""
+"デスクトップ分身内で実行中のアシスタントです。分身内では常にローカルクライアントとフォアグラウンドモードを使い、タスク完了後のシャットダウンなども実行しません"
+
+#: app/content/account_model.py:355
+msgid "账号设置已保存，但读取最新账号配置失败，请稍后重试"
+msgstr "アカウント設定は保存されましたが、最新のアカウント設定の読み込みに失敗しました。しばらくしてからもう一度お試しください"
+
+#: app/main_window.py:1303
+msgid "账号配置同步失败"
+msgstr "アカウント設定の同期に失敗しました"
+
+#: app/content/account_model.py:372
+msgid "读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"
+msgstr "最新のアカウント設定の読み込みに失敗したため、アカウント関連の編集とタスク開始を一時停止しました。しばらくしてから再試行してください"
+
+#: app/tools/agent_prompt.py:47
+msgid "命令行入口：{cli_path}，数据目录：{data_dir}"
+msgstr "CLI 実行ファイル：{cli_path}、データディレクトリ：{data_dir}"
+
+#: app/card/messagebox_custom.py:610
+msgid "下载最新 macOS 安装包（.dmg），打开后拖入「应用程序」替换原应用即可，现有设置和数据不会丢失"
+msgstr ""
+"最新の macOS インストーラー（.dmg）をダウンロードし、「アプリケーション」フォルダへドラッグして置き換えてください。設定とデータは保持されます"
+
+#: app/card/messagebox_custom.py:612
+msgid "当前平台暂不支持自动更新，请前往官网下载最新版本"
+msgstr "このプラットフォームは自動更新にまだ対応していません。公式サイトから最新版をダウンロードしてください"
+
+#: app/card/messagebox_custom.py:616
+msgid "前往官网"
+msgstr "公式サイトへ"
+
+#: app/card/messagebox_custom.py:618
+msgid "前往官网下载新版"
+msgstr "公式サイトから最新版をダウンロード"
+
+#: app/card/messagebox_custom.py:619
+msgid "前往下载"
+msgstr "ダウンロード"
+
+#: app/card/messagebox_custom.py:620
+msgid "前往发布页下载新版"
+msgstr "リリースページから最新版をダウンロード"
+
+#: app/card/messagebox_custom.py:623
+msgid "前往查看"
+msgstr "表示"
+
+#: app/card/messagebox_custom.py:624
+msgid "查看版本发布页"
+msgstr "リリースページを表示"
+
+#: app/card/messagebox_custom.py:622
+msgid "当前新版本暂未提供兼容的 macOS 安装包，请前往发布页查看更新详情"
+msgstr "この新バージョンには互換性のある macOS インストーラーがまだ用意されていません。リリースページで詳細を確認してください。"
+
+#: app/card/messagebox_custom.py:627
+msgid "当前平台暂不支持自动更新，请前往发布页查看最新版本"
+msgstr "現在のプラットフォームでは自動更新に対応していません。リリースページで最新バージョンを確認してください。"
+
+#: app/card/messagebox_custom.py:633
+msgid "发现新版本，请前往发布页查看安装包"
+msgstr "新しいバージョンがあります。リリースページでインストーラーをご確認ください"
+
+#: app/card/messagebox_custom.py:635
+msgid "发现新版本，请前往官网查看安装包"
+msgstr "新しいバージョンがあります。公式サイトでインストーラーをご確認ください"
+
+msgid "Mirror酱 暂未提供当前平台或通道的更新包"
+msgstr "MirrorChyan には現在のプラットフォームまたはチャンネルの更新パッケージがまだありません"
+
+msgid "Mirror酱 更新通道参数不受支持"
+msgstr "MirrorChyan の更新チャンネルパラメーターはサポートされていません"
+
+msgid "Mirror酱 未返回下载地址，请检查 CDK 是否有效"
+msgstr "MirrorChyan からダウンロード URL が返されませんでした。CDK が有効か確認してください"
+
+msgid "Mirror酱 架构参数不受支持"
+msgstr "MirrorChyan のアーキテクチャパラメーターはサポートされていません"
+
+msgid "Mirror酱 用户可以通过 CDK 高速下载并更新"
+msgstr "MirrorChyan ユーザーは CDK を使用して高速にダウンロード・更新できます"
+
+msgid "Mirror酱 系统参数不受支持"
+msgstr "MirrorChyan の OS パラメーターはサポートされていません"
+
+msgid "Mirror酱 返回了不受支持的 macOS 更新包类型"
+msgstr "MirrorChyan から未対応の macOS 更新パッケージ形式が返されました"
+
+msgid "下载的 macOS 安装包不存在"
+msgstr "ダウンロードした macOS インストーラーが見つかりません"
+
+msgid "下载的 macOS 安装包不完整或已损坏，请重试"
+msgstr "ダウンロードした macOS インストーラーが不完全または破損しています。再試行してください"
+
+msgid "下载的文件不是有效的 macOS 磁盘映像（.dmg），请重试或切换更新源"
+msgstr "ダウンロードしたファイルは有効な macOS ディスクイメージ（.dmg）ではありません。再試行するか更新ソースを切り替えてください"
+
+msgid "为防止异常降级，已拒绝从 {current} 降级安装到 {target}"
+msgstr "予期しないダウングレードを防ぐため、{current} から {target} へのインストールを拒否しました"
+
+msgid "安装包中未找到有效的三月七小助手应用包（.app）"
+msgstr "インストーラー内に有効な March7th Assistant アプリ（.app）が見つかりませんでした"
+
+msgid "安装包版本（{actual}）与目标版本（{expected}）不一致，已中止安装"
+msgstr "インストーラーのバージョン（{actual}）が対象バージョン（{expected}）と一致しないため、インストールを中止しました"
+
+msgid "已有更新任务正在进行中，请稍候"
+msgstr "別の更新タスクがすでに進行中です。しばらくお待ちください"
+
+msgid "当前 Mirror酱 CDK 不支持实际下载，请使用正式 CDK"
+msgstr "現在の MirrorChyan CDK は実際のダウンロードに対応していません。正式な CDK を使用してください"
+
+msgid "当前应用位于只读磁盘映像或只读目录，请先拖入「应用程序」文件夹后再自动更新"
+msgstr "アプリが読み取り専用のディスクイメージまたはフォルダから起動されています。自動更新の前に「アプリケーション」フォルダへ移動してください"
+
+msgid "当前应用正在系统临时隔离路径运行，请先将其移入「应用程序」文件夹后再自动更新"
+msgstr ""
+"アプリが一時的な App Translocation パスから実行されています。自動更新の前に「アプリケーション」フォルダへ移動してください"
+
+msgid "当前新版本暂未提供兼容的 macOS 安装包"
+msgstr "この新バージョンには互換性のある macOS インストーラーがまだ提供されていません"
+
+msgid "当前未以 macOS 应用包（.app）方式运行，无法执行自动更新"
+msgstr "macOS アプリケーションバンドル（.app）として起動していないため、自動更新を実行できません"
+
+msgid "当前账户对 {path} 缺少写入权限，请在图形界面中进行更新（按提示授权），或将应用移入用户「应用程序」目录后重试"
+msgstr ""
+"現在のアカウントには {path} への書き込み権限がありません。GUI から更新して認証するか、アプリを ~/Applications "
+"に移動して再試行してください"
+
+msgid "挂载目录无效，无法定位新版本应用"
+msgstr "マウントディレクトリが無効なため、新しいアプリを特定できません"
+
+msgid "新版本应用 Info.plist 无法解析"
+msgstr "新バージョンアプリの Info.plist を解析できませんでした"
+
+msgid "新版本应用包含越界链接：{path}"
+msgstr "新バージョンアプリに範囲外へのリンクが含まれています：{path}"
+
+msgid "新版本应用可执行文件缺少执行权限：{path}"
+msgstr "新バージョンアプリの実行ファイルに実行権限がありません：{path}"
+
+msgid "新版本应用架构与当前 Apple Silicon（arm64）不兼容，已中止安装"
+msgstr "新バージョンアプリのアーキテクチャが Apple Silicon（arm64）と互換性がないため、インストールを中止しました"
+
+msgid "新版本应用标识不匹配（期望 {expected}，实际 {actual}），已中止安装"
+msgstr "新バージョンアプリのバンドル ID が一致しません（期待値 {expected}、実際 {actual}）。インストールを中止しました"
+
+msgid "新版本应用的版本号格式无效：{version}"
+msgstr "新バージョンアプリのバージョン形式が無効です：{version}"
+
+msgid "新版本应用签名校验未通过，安装包可能已损坏，已中止安装"
+msgstr "新バージョンアプリの署名検証に失敗しました。パッケージが破損している可能性があるためインストールを中止しました"
+
+msgid "新版本应用缺少 Info.plist，已中止安装"
+msgstr "新バージョンアプリに Info.plist が見つからないため、インストールを中止しました"
+
+msgid "新版本应用缺少必要组件：{path}"
+msgstr "新バージョンアプリに必要なコンポーネントがありません：{path}"
+
+msgid "新版本应用缺少版本标识文件，已中止安装"
+msgstr "新バージョンアプリにバージョンファイルがないため、インストールを中止しました"
+
+msgid "新版本要求 macOS {required} 及以上，当前系统为 macOS {current}，已中止安装"
+msgstr "新バージョンには macOS {required} 以降が必要です（現在：macOS {current}）。インストールを中止しました"
+
+msgid "无法挂载 macOS 安装包（.dmg），文件可能已损坏"
+msgstr "macOS インストーラー（.dmg）をマウントできません。ファイルが破損している可能性があります"
+
+msgid "无法读取 macOS 安装包"
+msgstr "macOS インストーラーを読み込めません"
+
+msgid "无法读取安装包内容"
+msgstr "インストーラーの内容を読み込めません"
+
+msgid "暂存的新版本应用包不存在，请重新下载更新"
+msgstr "一時展開された新バージョンアプリが見つかりません。更新を再ダウンロードしてください"
+
+msgid "暂存的新版本应用包无效"
+msgstr "一時展開された新バージョンアプリが無効です"
+
+msgid "未找到已暂存的新版本应用包"
+msgstr "一時展開された新バージョンアプリが見つかりませんでした"
+
+msgid "未找到有效的 macOS 应用包路径，无法执行自动更新"
+msgstr "有効な macOS アプリバンドルのパスが見つからないため、自動更新を実行できません"
+
+msgid "正在挂载并解压 macOS 安装包..."
+msgstr "macOS インストーラーをマウントして展開しています..."
+
+msgid "正在校验新版本应用完整性..."
+msgstr "新バージョンアプリの整合性を検証しています..."
+
+msgid "正在检查更新环境..."
+msgstr "更新環境を確認しています..."
+
+msgid "解压 macOS 安装包失败，请检查磁盘空间后重试"
+msgstr "macOS インストーラーの展開に失敗しました。ディスク容量を確認して再試行してください"
+
+msgid "该渠道暂未提供当前平台安装包，请稍后重试"
+msgstr "このチャンネルには現在のプラットフォーム向けパッケージがまだありません。しばらくしてから再試行してください"
+
+msgid "系统内置（WebKit）"
+msgstr "システム内蔵（WebKit）"
+
+msgid "macOS 推荐使用“系统内置（WebKit）”，免下载且支持无窗口后台运行"
+msgstr "macOS では「システム内蔵（WebKit）」を推奨します。追加ダウンロード不要でバックグラウンド実行に対応しています"
+
+msgid "推荐选择系统内置（WebKit），无需额外下载；集成浏览器会在首次运行时自动下载"
+msgstr "追加ダウンロード不要の「システム内蔵（WebKit）」を推奨します。統合ブラウザーは初回起動時に自動ダウンロードされます"
+
+msgid "无限制"
+msgstr "無制限"
+
+msgid "排队超过该时间将停止本轮；调至“无限制”时不主动停止"
+msgstr "待機がこの時間を超えると今回の実行を停止します。「無制限」にすると自動で停止しません"
+
+msgid "排队超过了“最大排队等待时间”。可以错开高峰再运行，或在本页“云·星穹铁道”里调大这个时间或设为“无限制”。"
+msgstr "待機が「最大待機時間」を超えました。混雑する時間帯を避けて再実行するか、このページの「クラウド・崩壊：スターレイル」でこの時間を長くするか「無制限」に設定してください。"
+
+msgid "Server酱 Max"
+msgstr "Server酱 Max"
+
+msgid "Server酱 Max APP 推送"
+msgstr "Server酱 Max アプリへのプッシュ通知"
+
+msgid "启用 Server酱 Max 通知"
+msgstr "Server酱 Max 通知を有効化"
+
+msgid "在 https://max.ft07.com/keys 获取的 SendKey"
+msgstr "https://max.ft07.com/keys で取得した SendKey"
+
+msgid "通知栏摘要"
+msgstr "通知バーの概要"
+
+msgid "可选参数，通知栏显示的预览摘要"
+msgstr "任意：通知バーに表示するプレビュー概要"
+
+msgid "标签"
+msgstr "タグ"
+
+msgid "可选参数，多个标签用 | 分隔"
+msgstr "任意：複数のタグは | で区切る"
+
+msgid "隐藏来源 IP"
+msgstr "送信元 IP を隠す"
+
+msgid "可选参数，是否在消息详情中隐藏请求方来源 IP"
+msgstr "任意：メッセージ詳細でリクエスト元の送信元 IP を隠す"
+
+#: module/game/adb_ready.py:626 module/game/adb_sdk.py:388
+msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"
+msgstr "bilibili版のプライバシーポリシー案内を自動で同意できなかったため、タスクを中断しました。端末の画面で操作してから再試行してください"

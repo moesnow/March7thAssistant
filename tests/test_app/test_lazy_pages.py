@@ -40,6 +40,7 @@ def test_navigation_builds_page_in_place(window):
 
 
 def test_background_page_creation_preserves_navigation_animation(window, qtbot):
+    window.stackedWidget.setAnimationEnabled(True)
     window.openPage('helpInterface')
     help_page = window.helpInterface
     view = window.stackedWidget.view
@@ -203,3 +204,102 @@ def test_language_switch_keeps_visited_category_state(window, qtbot):
     assert refreshed is not setting
     game = refreshed.pages["game"]
     assert game.verticalScrollBar().value() == 80
+
+
+def test_accounts_switch_avoids_stacked_repolish(window, monkeypatch):
+    """切到账号页不应触发 stackedWidget 全树样式重算。"""
+    assert window.accountsInterface.property("isStackedTransparent") is False
+    set_style = Mock(wraps=window.stackedWidget.setStyle)
+    monkeypatch.setattr(window.stackedWidget, "setStyle", set_style)
+    window.switchTo(window.accountsInterface)
+    assert window.stackedWidget.currentWidget() is window.accountsInterface
+    set_style.assert_not_called()
+
+
+def test_settings_state_reuses_loaded_defaults(monkeypatch):
+    """settings_state 优先复用 Config 启动时载入的默认配置，不再二次解析 YAML。"""
+    from app.content import settings_state
+    from module.config import cfg
+    from module.settings_registry import find_setting
+
+    monkeypatch.setattr(settings_state, "_defaults", Mock(side_effect=AssertionError("不应重新解析 YAML")))
+    item = find_setting("ui_theme")
+    values = settings_state.defaults_for(item, cfg)
+    assert values == {"ui_theme": cfg._account_defaults["ui_theme"]}
+    assert isinstance(settings_state.is_modified(item, cfg), bool)
+
+
+def test_switch_animation_disabled_by_default(window):
+    """默认关闭一级切页弹入动画，切页即时呈现。"""
+    assert not window.stackedWidget.isAnimationEnabled()
+
+
+def test_idle_prewarm_builds_pages_and_preserves_changelog_badge(window, monkeypatch):
+    """空闲预热会逐片构建页面和子分类，但不会清除帮助页的更新日志未读徽章。"""
+    window._prewarm_timer.stop()
+    assert "taskInterface" not in window._pages
+
+    # 按优先顺序单步推进直到顶层页面全部就绪
+    for _ in range(15):
+        window._runPrewarmStep()
+        if all(name in window._pages for name in window.PREWARM_PAGE_ORDER):
+            break
+    assert all(name in window._pages for name in window.PREWARM_PAGE_ORDER)
+
+    # 帮助页默认文档和其余文档都能通过预热建好，且不把更新日志标成已读。
+    help_page = window.builtPage("helpInterface")
+    mark_seen = Mock(wraps=help_page.badge.mark_seen)
+    monkeypatch.setattr(help_page.badge, "mark_seen", mark_seen)
+    help_page.prewarmDocument("Changelog")
+    assert "Changelog" in help_page.pages
+    assert help_page.current is None
+    mark_seen.assert_not_called()
+
+
+def test_idle_prewarm_prioritizes_current_page_and_pauses_when_busy(window):
+    """停留在设置页时优先预热该页剩余分类；弹出模态框、桌面分身接管或隐藏时暂停。"""
+    from PySide6.QtWidgets import QDialog
+
+    window._prewarm_timer.stop()
+    window.openPage("settingInterface")
+    setting = window.settingInterface
+    before = set(setting.pages.built())
+    window._runPrewarmStep()
+    after = set(setting.pages.built())
+    assert len(after) == len(before) + 1
+
+    dialog = QDialog(window)
+    dialog.setModal(True)
+    dialog.show()
+    try:
+        assert window._canPrewarm() == "defer"
+    finally:
+        dialog.close()
+
+    window._desktop_twin_hosting = True
+    assert window._canPrewarm() == "stop"
+    window._desktop_twin_hosting = False
+
+    window.hide()
+    assert not window._prewarm_timer.isActive()
+    assert window._canPrewarm() == "stop"
+
+
+def test_idle_prewarm_isolates_failures_without_infinite_retry(window, monkeypatch):
+    """单页预热失败时记录跳过，不拖垮其它页也不死循环，且保留手动点击重试机会。"""
+    window._prewarm_timer.stop()
+    calls = []
+
+    def broken():
+        calls.append(1)
+        raise RuntimeError("prewarm failure")
+
+    monkeypatch.setitem(window._page_builders, "taskInterface", broken)
+    window._runPrewarmStep()
+    assert calls == [1]
+    assert "taskInterface" in window._prewarm_failed
+    assert "taskInterface" in window._page_builders
+    # 下一步应跳过失败项，继续预热后续页面。
+    window._runPrewarmStep()
+    assert calls == [1]
+    assert "settingInterface" in window._pages

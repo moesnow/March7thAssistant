@@ -1,7 +1,8 @@
 from contextlib import contextmanager
+import sys
 
 from qfluentwidgets import setTheme, Theme, qconfig
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 import darkdetect
@@ -136,11 +137,61 @@ class SystemThemeListener(QThread):
             self.wait(500)  # 等待最多500ms
 
 
+class QtThemeListener(QObject):
+    """通过 Qt 原生 QStyleHints.colorSchemeChanged 监听系统深浅色切换（macOS）。
+
+    macOS 下 darkdetect.listener() 会派生子 Python 进程（_mac_detect._listen_child），
+    通过 QThread.terminate() 强杀线程不仅会让该子进程变成孤儿进程泄露，还会通过
+    pthread_cancel 破坏 CPython 线程状态。Qt 6 在 macOS 上本身通过
+    NSApplication.effectiveAppearance KVO 监听系统外观变化，无需额外线程或子进程。
+    """
+    systemThemeChanged = Signal(Theme)
+
+    def __init__(self, parent=None):
+        super().__init__(parent=parent)
+        self._stopFlag = False
+        app = QApplication.instance()
+        self._styleHints = app.styleHints() if app is not None else None
+        if self._styleHints is not None:
+            self._styleHints.colorSchemeChanged.connect(
+                self._onColorSchemeChanged, Qt.ConnectionType.QueuedConnection
+            )
+
+    @Slot(Qt.ColorScheme)
+    def _onColorSchemeChanged(self, scheme):
+        if self._stopFlag:
+            return
+        if scheme == Qt.ColorScheme.Dark:
+            new_theme = Theme.DARK
+        elif scheme == Qt.ColorScheme.Light:
+            new_theme = Theme.LIGHT
+        else:
+            return
+        if new_theme == qconfig.theme:
+            return
+        self.systemThemeChanged.emit(new_theme)
+
+    def stop(self):
+        """停止监听"""
+        self._stopFlag = True
+        if self._styleHints is not None:
+            try:
+                self._styleHints.colorSchemeChanged.disconnect(self._onColorSchemeChanged)
+            except (RuntimeError, TypeError):
+                pass
+            self._styleHints = None
+
+
 def checkThemeChange(self):
     """初始化系统主题监听
 
     在 MainWindow 中调用，self 是 MainWindow 实例
     """
+    if sys.platform == 'darwin':
+        self.themeListener = QtThemeListener(self)
+        self.themeListener.systemThemeChanged.connect(lambda theme: applyTheme(self, theme))
+        return self.themeListener
+
     def on_init_completed(is_supported):
         if is_supported:
             pass

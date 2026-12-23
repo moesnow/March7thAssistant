@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import top.m7a.R
 
 internal enum class TapSource(val count: Int, val windowMs: Long) {
     LOGO(5, 5_000), MASCOT(10, 10_000),
@@ -74,6 +75,7 @@ internal class Appearance(
     private var savingUnlock = false
     private var requestedMode: ThemeMode? = null
     private var requestId = 0L
+    val themeSave = SettingsSaveNotice(R.string.theme_save_failed)
     var visible = true
 
     fun tap(source: TapSource) {
@@ -98,7 +100,10 @@ internal class Appearance(
         val request = ++requestId
         requestedMode = theme
         saveTheme(theme, firstUnlock || unlocked) { saved ->
-            if (request == requestId) requestedMode = null
+            if (request == requestId) {
+                requestedMode = null
+                themeSave.report(saved)
+            }
             if (firstUnlock) {
                 savingUnlock = false
                 hint = null

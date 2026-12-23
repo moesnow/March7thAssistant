@@ -347,10 +347,20 @@ def test_flower_fades_on_hover_and_stays_visible_during_slide(window, qtbot, mon
     qtbot.waitUntil(lambda: sidebar.opacity.opacity() == 0)
     for pos in (row.mapTo(window, row.rect().center()), QPoint(sidebar.navigation.width() + 10, page.y())):
         qtbot.mouseMove(handle, pos)
-        qtbot.waitUntil(lambda: 0 < sidebar.opacity.opacity() < 1)
+        assert sidebar.fade.state() == QAbstractAnimation.State.Running
+        assert sidebar.fade.endValue() == 1
+        sidebar.fade.pause()
+        sidebar.fade.setCurrentTime(sidebar.fade.duration() // 2)
+        assert 0 < sidebar.opacity.opacity() < 1
+        sidebar.fade.resume()
         qtbot.waitUntil(lambda: sidebar.opacity.opacity() == 1)
         qtbot.mouseMove(handle, page)
-        qtbot.waitUntil(lambda: 0 < sidebar.opacity.opacity() < 1)
+        assert sidebar.fade.state() == QAbstractAnimation.State.Running
+        assert sidebar.fade.endValue() == 0
+        sidebar.fade.pause()
+        sidebar.fade.setCurrentTime(sidebar.fade.duration() // 2)
+        assert 0 < sidebar.opacity.opacity() < 1
+        sidebar.fade.resume()
         qtbot.waitUntil(lambda: sidebar.opacity.opacity() == 0)
     sidebar.button.click()
     sidebar.animation.pause()

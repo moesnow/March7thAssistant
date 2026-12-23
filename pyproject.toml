@@ -69,6 +69,8 @@ docker = [
 build = [
     { include-group = "i18n" },
     "pyinstaller==6.22.3",
+    # macOS 安装包（DMG）打开后的窗口背景和图标布局
+    "dmgbuild==2.0.0; sys_platform == 'darwin'",
 ]
 
 dev = [

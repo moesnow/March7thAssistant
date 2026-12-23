@@ -1,8 +1,9 @@
 import sys
 from dataclasses import dataclass
 
-from qfluentwidgets import InfoBar, InfoBarPosition
+from qfluentwidgets import InfoBarPosition
 
+from app.components.notice_bar import InfoBar
 from app.tools.adb_service import backend_changes, display_connection
 from module.config import cfg
 from module.game.playcover_transport import supported_platform

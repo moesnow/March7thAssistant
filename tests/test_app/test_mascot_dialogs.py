@@ -3,10 +3,12 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtWidgets import QDialog, QScrollArea, QWidget
-from qfluentwidgets import MessageBox, qconfig, setThemeColor
+from qfluentwidgets import InfoBarIcon, MessageBox, qconfig, setThemeColor
 
 from app.common.design_tokens import EVERNIGHT_RED
+from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot, mascot_path
+from app.common.notice import NoticeEvent
 from app.components.mascot_dialog import add_mascot
 from module import localization
 from tests.test_app.mascot_assertions import assert_pose
@@ -67,6 +69,12 @@ def test_confirmations_fit_in_five_languages(qtbot, monkeypatch, content_window,
             assert len(set(seen)) == 5
             close = MessageBoxCloseWindow(parent)
             tr = localization.tr
+            restored = MessageBox(tr("数据已恢复"), tr("请重新启动小助手以使用这份数据。"), parent)
+            restored.cancelButton.hide()
+            restored.yesButton.setText(tr("关闭小助手"))
+            add_mascot(restored, Mascot.STAMP, level=NoticeEvent.COMPLETED.level)
+            assert_fits(restored)
+            assert restored.findChild(NoticeIcon).geometry().right() < restored.titleLabel.geometry().left()
             support = MessageBoxSupport(tr("支持作者🥰"), tr("此程序为免费开源项目，如果你付了钱请立刻退款\n"
                 "如果喜欢本项目，可以微信赞赏送作者一杯咖啡☕\n您的支持就是作者开发和维护项目的动力🚀"),
                 "./assets/app/images/sponsor.jpg", parent)
@@ -100,12 +108,13 @@ def test_long_failure_keeps_all_details_and_buttons(qtbot):
     parent.resize(1280, 640)
     parent.show()
     reason = "\n".join(f"file-{i}" for i in range(100))
-    box = add_mascot(MessageBox("导入失败", reason, parent), Mascot.STARTLED)
+    box = add_mascot(MessageBox("导入失败", reason, parent), Mascot.STARTLED, level=NoticeEvent.FAILED.level)
     box.show()
     qtbot.waitUntil(lambda: box.buttonGroup.isVisible() and box.rect().contains(box.widget.geometry()))
     scroll = box.findChild(QScrollArea)
     assert scroll.verticalScrollBar().maximum() > 0
     assert scroll.isAncestorOf(box.contentLabel) and box.contentLabel.text().endswith("file-99")
+    assert scroll.isAncestorOf(box.findChild(NoticeIcon))
     assert box.rect().contains(box.widget.geometry()) and box.buttonGroup.isVisible()
 
 
@@ -130,4 +139,5 @@ def test_workflow_delete_and_transfer_errors(qtbot, monkeypatch, tmp_path):
         getattr(workflow.WorkflowInterface, f"_{action}_workflow")(page)
         box = dialogs.pop()
         assert box.cancelButton.isHidden() and box.content == "fixture error"
+        assert box.findChild(NoticeIcon)._icon == InfoBarIcon.ERROR
         assert_pose(box.mascotLabel.pixmap(), Mascot.STARTLED)

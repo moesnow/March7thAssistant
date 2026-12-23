@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 import psutil
@@ -280,8 +281,349 @@ class GraphicsSession:
             return success
 
 
+def display_backup_path():
+    return backup_path().with_name("temporary-display.json")
+
+
+def _valid_resolution_tuple(value):
+    return (
+        isinstance(value, list)
+        and len(value) == 3
+        and type(value[0]) is int
+        and type(value[1]) is int
+        and type(value[2]) is bool
+        and value[0] > 0
+        and value[1] > 0
+    )
+
+
+_VALID_HDR_STATES = frozenset({"enable", "disable", "unset"})
+_VALID_REGISTRY_PATHS = frozenset(p.casefold() for p in REGISTRY_PATHS.values())
+
+
+class WindowsDisplayBackend:
+    def game_running(self):
+        return WindowsGraphicsRegistry().game_running()
+
+    def get_resolution(self, registry_path):
+        from utils.registry.star_rail_setting import get_game_resolution
+
+        return get_game_resolution(registry_path=registry_path)
+
+    def set_resolution(self, registry_path, width, height, is_fullscreen):
+        from utils.registry.star_rail_setting import set_game_resolution
+
+        set_game_resolution(width, height, is_fullscreen, registry_path=registry_path)
+
+    def get_auto_hdr(self, game_path):
+        from utils.registry.game_auto_hdr import get_game_auto_hdr
+
+        return get_game_auto_hdr(game_path)
+
+    def set_auto_hdr(self, game_path, status):
+        from utils.registry.game_auto_hdr import set_game_auto_hdr
+
+        set_game_auto_hdr(game_path, status)
+
+
+class DisplaySession:
+    """持久化恢复临时分辨率、全屏状态和自动 HDR，防止强杀/断连后遗留 1080p 全屏或关闭自动 HDR。"""
+
+    def __init__(self, backend, path, logger):
+        self.backend, self.path, self.log = backend, Path(path), logger
+        self.owner = {"pid": os.getpid(), "created": psutil.Process().create_time()}
+        self.active = False
+
+    def _read_backup(self):
+        record = json.loads(self.path.read_text(encoding="utf-8"))
+        if (
+            record.get("schema") != 1
+            or type(record.get("completed", False)) is not bool
+            or type(record.get("pid")) is not int
+            or record["pid"] <= 0
+            or type(record.get("created")) not in (int, float)
+        ):
+            raise ValueError("显示设置备份格式无效，已保留备份且不写注册表")
+        res = record.get("resolution")
+        if res is not None:
+            if (
+                not isinstance(res, dict)
+                or not isinstance(res.get("registry"), str)
+                or res["registry"].casefold() not in _VALID_REGISTRY_PATHS
+                or not _valid_resolution_tuple(res.get("original"))
+                or not _valid_resolution_tuple(res.get("temporary"))
+            ):
+                raise ValueError("分辨率备份格式无效，已保留备份且不写注册表")
+        hdr = record.get("auto_hdr")
+        if hdr is not None:
+            if (
+                not isinstance(hdr, dict)
+                or not isinstance(hdr.get("game_path"), str)
+                or not os.path.isabs(hdr["game_path"])
+                or hdr.get("original") not in _VALID_HDR_STATES
+                or hdr.get("temporary") not in _VALID_HDR_STATES
+            ):
+                raise ValueError("自动 HDR 备份格式无效，已保留备份且不写注册表")
+        if res is None and hdr is None:
+            raise ValueError("显示设置备份缺少可恢复项，已保留备份且不写注册表")
+        return record
+
+    def _write_json_atomic(self, target, payload, prefix):
+        fd, name = tempfile.mkstemp(dir=target.parent, prefix=prefix, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(name, target)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+
+    def _save_backup(self, record):
+        self._write_json_atomic(self.path, record, "display-")
+
+    def _archive_conflict(self, record, observed):
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        archive = self.path.with_name(f"{self.path.stem}.conflict-{stamp}.json")
+        payload = {
+            **record,
+            "archived_at": datetime.now().isoformat(timespec="seconds"),
+            "reason": "user_modified",
+            "observed": observed,
+        }
+        self._write_json_atomic(archive, payload, "display-conflict-")
+        return archive
+
+    def _is_own(self, record):
+        return all(record.get(k) == v for k, v in self.owner.items())
+
+    def _restore_resolution(self, res):
+        registry_path = res["registry"]
+        original = tuple(res["original"])
+        temporary = tuple(res["temporary"])
+        current = self.backend.get_resolution(registry_path)
+        if current == original:
+            return "restored", None
+        if current == temporary:
+            self.backend.set_resolution(registry_path, *original)
+            if self.backend.get_resolution(registry_path) != original:
+                raise OSError("恢复游戏分辨率后的校验失败")
+            self.log.info("已恢复原有游戏分辨率配置")
+            return "restored", None
+        if isinstance(current, (tuple, list)) and _valid_resolution_tuple(list(current)):
+            return "user_modified", list(current)
+        self.log.warning(f"无法确认当前游戏分辨率设置，未覆盖；原始备份保留在 {self.path}")
+        return "unresolved", current
+
+    def _restore_auto_hdr(self, hdr):
+        game_path = hdr["game_path"]
+        original = hdr["original"]
+        temporary = hdr["temporary"]
+        current = self.backend.get_auto_hdr(game_path)
+        if current == original:
+            return "restored", None
+        if current == temporary:
+            self.backend.set_auto_hdr(game_path, original)
+            if self.backend.get_auto_hdr(game_path) != original:
+                raise OSError("恢复自动 HDR 后的校验失败")
+            self.log.info("已恢复原有自动 HDR 配置")
+            return "restored", None
+        if current in _VALID_HDR_STATES:
+            return "user_modified", current
+        self.log.warning(f"无法确认当前自动 HDR 设置，未覆盖；原始备份保留在 {self.path}")
+        return "unresolved", current
+
+    def _restore_record(self, record, *, part=None):
+        statuses = {}
+        observed = {}
+        if part in (None, "resolution") and record.get("resolution") is not None:
+            status, current = self._restore_resolution(record["resolution"])
+            statuses["resolution"] = status
+            if status == "user_modified":
+                observed["resolution"] = current
+        if part in (None, "auto_hdr") and record.get("auto_hdr") is not None:
+            status, current = self._restore_auto_hdr(record["auto_hdr"])
+            statuses["auto_hdr"] = status
+            if status == "user_modified":
+                observed["auto_hdr"] = current
+        if "unresolved" in statuses.values():
+            return "unresolved", observed
+        if "user_modified" in statuses.values():
+            return "user_modified", observed
+        return "restored", {}
+
+    def _finalize_stopped_backup(self, record, outcome, observed):
+        if outcome == "unresolved":
+            return False
+        if self.backend.game_running():
+            return False
+        if outcome == "user_modified":
+            archive = self._archive_conflict(record, observed)
+            self.log.warning(f"显示设置已被用户修改，已保留当前设置；原始备份已归档至 {archive}")
+        self.path.unlink()
+        return True
+
+    def recover(self):
+        if not backup_exists(self.path):
+            return True
+        with journal_lock(self.path):
+            if not backup_exists(self.path):
+                return True
+            record = self._read_backup()
+            if not record.get("completed", False) and owner_alive(record):
+                return False
+            outcome, observed = self._restore_record(record)
+            return self._finalize_stopped_backup(record, outcome, observed)
+
+    def _prepare_own_record(self):
+        if backup_exists(self.path):
+            existing = self._read_backup()
+            if self._is_own(existing) and self.active:
+                existing["completed"] = False
+                return existing
+            if not existing.get("completed", False) and owner_alive(existing):
+                return None
+            outcome, observed = self._restore_record(existing)
+            if not self._finalize_stopped_backup(existing, outcome, observed):
+                return None
+        return {"schema": 1, "completed": False, **self.owner}
+
+    def begin_resolution(self, registry_path, original, temporary):
+        if not isinstance(registry_path, str) or registry_path.casefold() not in _VALID_REGISTRY_PATHS:
+            return False
+        original_list, temporary_list = list(original), list(temporary)
+        if original_list == temporary_list or not _valid_resolution_tuple(original_list) or not _valid_resolution_tuple(temporary_list):
+            return False
+        with journal_lock(self.path):
+            record = self._prepare_own_record()
+            if record is None:
+                return False
+            if "resolution" not in record:
+                record["resolution"] = {"registry": registry_path, "original": original_list, "temporary": temporary_list}
+            else:
+                record["resolution"]["temporary"] = temporary_list
+            self._save_backup(record)
+            self.active = True
+            return True
+
+    def begin_auto_hdr(self, game_path, original, temporary):
+        if not game_path or not os.path.isabs(game_path):
+            return False
+        if original == temporary or original not in _VALID_HDR_STATES or temporary not in _VALID_HDR_STATES:
+            return False
+        with journal_lock(self.path):
+            record = self._prepare_own_record()
+            if record is None:
+                return False
+            norm_path = os.path.normpath(game_path)
+            if "auto_hdr" not in record:
+                record["auto_hdr"] = {"game_path": norm_path, "original": original, "temporary": temporary}
+            else:
+                record["auto_hdr"]["temporary"] = temporary
+            self._save_backup(record)
+            self.active = True
+            return True
+
+    def restore(self, final=False, *, part=None):
+        if not self.active or not backup_exists(self.path):
+            if not backup_exists(self.path):
+                self.active = False
+            return True
+        with journal_lock(self.path):
+            if not backup_exists(self.path):
+                self.active = False
+                return True
+            record = self._read_backup()
+            if not self._is_own(record):
+                raise ValueError("显示设置备份不属于本次运行")
+            outcome, observed = self._restore_record(record, part=part)
+            if final and part is None:
+                if outcome == "unresolved":
+                    return False
+                if self.backend.game_running():
+                    record["completed"] = True
+                    self._save_backup(record)
+                    self.active = False
+                    if outcome == "user_modified":
+                        self.log.warning(f"显示设置已被其它来源修改，未覆盖；游戏退出后将归档备份 {self.path}")
+                    return outcome == "restored"
+                if outcome == "user_modified":
+                    archive = self._archive_conflict(record, observed)
+                    self.log.warning(f"显示设置已被用户修改，已保留当前设置；原始备份已归档至 {archive}")
+                self.path.unlink()
+                self.active = False
+                return True
+            if outcome == "user_modified":
+                self.log.warning(f"显示设置已被其它来源修改，未覆盖；任务和游戏结束后将归档备份 {self.path}")
+                return False
+            if outcome == "restored" and part is None:
+                record["completed"] = True
+                self._save_backup(record)
+            return outcome == "restored"
+
+
 _session = None
+_display_session = None
 _lock = threading.RLock()
+
+
+def begin_temporary_resolution(registry_path, original, temporary, logger):
+    global _display_session
+    if sys.platform != "win32":
+        return False
+    with _lock:
+        if _display_session is None:
+            _display_session = DisplaySession(WindowsDisplayBackend(), display_backup_path(), logger)
+        try:
+            return _display_session.begin_resolution(registry_path, original, temporary)
+        except Exception as error:
+            logger.warning(f"记录临时分辨率备份失败：{error}")
+            return False
+
+
+def begin_temporary_auto_hdr(game_path, original, temporary, logger):
+    global _display_session
+    if sys.platform != "win32":
+        return False
+    with _lock:
+        if _display_session is None:
+            _display_session = DisplaySession(WindowsDisplayBackend(), display_backup_path(), logger)
+        try:
+            return _display_session.begin_auto_hdr(game_path, original, temporary)
+        except Exception as error:
+            logger.warning(f"记录临时自动 HDR 备份失败：{error}")
+            return False
+
+
+def restore_temporary_display(final=False, *, blocking=True, part=None):
+    if sys.platform != "win32":
+        return True
+    if not _lock.acquire(blocking=blocking):
+        return False
+    try:
+        if _display_session is not None:
+            try:
+                return _display_session.restore(final=final, part=part)
+            except Exception as error:
+                _display_session.log.warning(f"恢复显示设置失败，备份已保留，将在下次启动助手时重试：{error}")
+                return False
+    finally:
+        _lock.release()
+    return True
+
+
+def recover_temporary_display(logger):
+    if sys.platform != "win32":
+        return True
+    with _lock:
+        try:
+            if not backup_exists(display_backup_path()):
+                return True
+            return DisplaySession(WindowsDisplayBackend(), display_backup_path(), logger).recover()
+        except Exception as error:
+            logger.warning(f"恢复上次临时显示设置失败，备份已保留：{error}")
+            return False
 
 
 def begin_temporary_graphics(game_path, logger):
@@ -303,15 +645,23 @@ def restore_temporary_graphics(final=False, *, blocking=True):
     if not _lock.acquire(blocking=blocking):
         return False
     try:
+        graphics_ok = True
         if _session is not None:
             try:
-                return _session.restore(final=final)
+                graphics_ok = _session.restore(final=final)
             except Exception as error:
                 _session.log.warning(f"恢复画质失败，备份已保留，将在下次启动助手时重试：{error}")
-                return False
+                graphics_ok = False
+        display_ok = True
+        if final and _display_session is not None:
+            try:
+                display_ok = _display_session.restore(final=True)
+            except Exception as error:
+                _display_session.log.warning(f"恢复显示设置失败，备份已保留，将在下次启动助手时重试：{error}")
+                display_ok = False
+        return graphics_ok and display_ok
     finally:
         _lock.release()
-    return True
 
 
 def recover_temporary_graphics(logger):
@@ -320,11 +670,15 @@ def recover_temporary_graphics(logger):
         return
     with _lock:
         try:
-            if not backup_exists(backup_path()):
-                return
-            GraphicsSession(WindowsGraphicsRegistry(), backup_path(), logger).recover()
+            if backup_exists(backup_path()):
+                GraphicsSession(WindowsGraphicsRegistry(), backup_path(), logger).recover()
         except Exception as error:
             logger.warning(f"恢复上次临时画质失败，备份已保留：{error}")
+        try:
+            if backup_exists(display_backup_path()):
+                DisplaySession(WindowsDisplayBackend(), display_backup_path(), logger).recover()
+        except Exception as error:
+            logger.warning(f"恢复上次临时显示设置失败，备份已保留：{error}")
 
 
 atexit.register(restore_temporary_graphics, final=True)

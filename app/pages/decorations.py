@@ -1,8 +1,10 @@
 """设置卡上的「已修改」「本账号独有」「恢复默认 / 恢复共享」「说明 ↗」。判断和操作来自 app.content.settings_state。"""
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QBoxLayout, QHBoxLayout
-from qfluentwidgets import InfoBar, qconfig
+from qfluentwidgets import qconfig
 
+from app.common.notice import NoticeEvent, NoticeLevel
+from app.components.notice_bar import show_notice
 from app.content.base import card_for
 from app.content.settings_state import (account_override, config_events, doc_link, is_modified, reset_reason,
                                         restore_default, restore_shared)
@@ -115,7 +117,9 @@ class _Badge(QObject):
                 log.error(f"恢复共享失败：{self.item.id} {type(exc).__name__}: {exc}")
                 done = False
             if not done:
-                InfoBar.warning(tr("没有恢复共享"), tr("请在账号页的任务方案里恢复"), duration=3000, parent=self.owner.window)
+                level = NoticeLevel.WARNING if done is None else NoticeEvent.FAILED.level
+                show_notice(level, tr("请在账号页的任务方案里恢复"), title=tr("没有恢复共享"),
+                            duration=3000, parent=self.owner.window)
             self.refresh()
             return
         try:
@@ -124,8 +128,9 @@ class _Badge(QObject):
             log.error(f"恢复默认失败：{self.item.id} {type(exc).__name__}: {exc}")
             done = False
         if not done:
-            InfoBar.warning(tr("没有恢复默认"), reset_reason(self.item) or tr("请在这张卡片上手动修改"),
-                            duration=3000, parent=self.owner.window)
+            level = NoticeLevel.WARNING if done is None else NoticeEvent.FAILED.level
+            show_notice(level, reset_reason(self.item) or tr("请在这张卡片上手动修改"),
+                        title=tr("没有恢复默认"), duration=3000, parent=self.owner.window)
         self.refresh()
 
 

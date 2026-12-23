@@ -124,6 +124,8 @@ internal class ReportInput(
     val privilege: Privilege,
     val client: GameClient,
     val version: String,
+    val runMode: RunMode = RunMode.ADB,
+    val webView: WebViewDiagnostics? = null,
 )
 
 /** 名字和版本连写在显示版本开头的系统，比如 RedMagicOS10.0.24_NX779J、MyOS12.0.14_A2121。 */
@@ -275,23 +277,53 @@ internal fun reportFields(runId: String, input: ReportInput): Map<String, Any?> 
     sources.record?.steps?.firstOrNull { it.status == StepStatus.FAILED }?.step?.let { fields["step_id"] = it.name.lowercase() }
     reportLastError(sources)?.let { fields["last_error"] = it }
     scrubPrivateText(input.note.trim()).take(REPORT_NOTE_LIMIT).takeIf { it.isNotEmpty() }?.let { fields["note"] = it }
-    fields["privilege"] = input.privilege.name.lowercase()
-    fields["game_client"] = input.client.id
+    if (input.runMode == RunMode.WEBVIEW_CLOUD) {
+        fields["privilege"] = "none"
+        fields["run_mode"] = input.runMode.wireName()
+        fields["game_client"] = GameClient.CLOUD.id
+        val wv = input.webView ?: sources.record?.webViewDiagnostics()
+        fun putClean(key: String, raw: String?, limit: Int) {
+            raw?.trim()?.takeIf { it.isNotEmpty() }?.let { fields[key] = scrubPrivateText(it).take(limit) }
+        }
+        putClean("webview_provider", wv?.provider, 64)
+        putClean("webview_version", wv?.version, 32)
+        putClean("bridge_version", wv?.bridgeVersion, 32)
+        putClean("webview_check_result", wv?.checkResult?.lowercase(), 32)
+        putClean("webview_first_connect_result", wv?.firstConnectResult?.lowercase(), 64)
+        putClean("webview_last_launch_result", wv?.lastLaunchResult?.lowercase(), 64)
+        putClean("webview_last_launch_error_code", wv?.lastLaunchErrorCode?.lowercase(), 64)
+    } else {
+        fields["privilege"] = input.privilege.name.lowercase()
+        fields["game_client"] = input.client.id
+    }
     fields["device"] = reportDevice(sources.environment)
     return fields
 }
 
-/** 服务端只收 1280×720 的 PNG。只看文件头，不解码整张图。 */
-internal fun isUploadableFrame(file: File, maxBytes: Long = MAX_PART_BYTES): Boolean {
+/** 服务端安卓 ADB 模式只收 1280×720 PNG，网页云游戏模式同时允许 1920×1080 PNG。只看文件头，不解码整张图。 */
+internal fun isUploadableFrame(file: File, maxBytes: Long = MAX_PART_BYTES, allow1080p: Boolean = false): Boolean {
     if (!file.isFile || file.length() > maxBytes) return false
     return runCatching {
         val header = ByteArray(24)
         DataInputStream(file.inputStream()).use { it.readFully(header) }
         val size = ByteBuffer.wrap(header, 16, 8)
-        header.copyOf(8).contentEquals(pngSignature) && header.decodeToString(12, 16) == "IHDR" &&
-            size.int == 1280 && size.int == 720
+        val width = size.int
+        val height = size.int
+        val validDimensions = (width == 1280 && height == 720) || (allow1080p && width == 1920 && height == 1080)
+        header.copyOf(8).contentEquals(pngSignature) && header.decodeToString(12, 16) == "IHDR" && validDimensions
     }.getOrDefault(false)
 }
+
+/** 预览和打包使用同一份截图筛选规则。读取文件头，须在 I/O 线程调用。 */
+internal fun reportFrameParts(
+    frames: List<FeedbackFrame>,
+    maxPartBytes: Long = MAX_PART_BYTES,
+    allow1080p: Boolean = false,
+) =
+    frames.mapNotNull { frame ->
+        val number = framePart.matchEntire(frame.file.name)?.groupValues?.get(1)
+        if (number != null && isUploadableFrame(frame.file, maxPartBytes, allow1080p = allow1080p)) "frame-$number" to frame else null
+    }.distinctBy { it.first }
 
 private fun reportMeta(sources: FeedbackSources, frames: List<FeedbackFrame>): ByteArray {
     val settings = runCatching { Json.decode(sources.settings) as? Map<*, *> }.getOrNull() ?: emptyMap<String, Any?>()
@@ -341,10 +373,11 @@ internal fun writeReportPackage(
     check(directory.mkdirs()) { "无法创建 $directory" }
     val sources = input.sources
     // 截图沿用 error-N.png 的序号上传成 frame-N，看板按序号对上 frames.json 里的说明。
-    val frames = if (!input.includeFrames) emptyList() else sources.frames.mapNotNull { frame ->
-        val number = framePart.matchEntire(frame.file.name)?.groupValues?.get(1)
-        if (number != null && isUploadableFrame(frame.file, maxPartBytes)) "frame-$number" to frame else null
-    }.distinctBy { it.first }
+    val frames = if (input.includeFrames) {
+        reportFrameParts(sources.frames, maxPartBytes, allow1080p = input.runMode == RunMode.WEBVIEW_CLOUD)
+    } else {
+        emptyList()
+    }
     val files = linkedMapOf<String, File>()
     files["meta"] = partFile(directory, "meta").apply { writeBytes(reportMeta(sources, frames.map { it.second })) }
     files["log"] = partFile(directory, "log").apply { writeReportLog(this, sources, maxPartBytes) }
@@ -518,20 +551,25 @@ internal fun decodeReportHistory(text: String?): List<ReportEntry> {
 }
 
 /** 打好还没传完的那一份：对应哪一轮、第几次打包、当时的选项。 */
-private class Pending(val record: String, val attempt: Int, val frames: Boolean, val note: String, val created: Long)
+internal class PendingReport(val record: String, val attempt: Int, val frames: Boolean, val note: String, val created: Long) {
+    // 预览只核对选项和时效。文件完整性仍在发送前由 loadReportPackage 校验。
+    fun matches(record: String, frames: Boolean, note: String, now: Long) =
+        this.record == record && this.frames == frames && this.note == note &&
+            now - created < TimeUnit.HOURS.toMillis(PENDING_HOURS)
+}
 
-private fun encodePending(pending: Pending) = Json.encode(
+private fun encodePending(pending: PendingReport) = Json.encode(
     linkedMapOf(
         "record" to pending.record, "attempt" to pending.attempt, "frames" to pending.frames,
         "note" to pending.note, "created" to pending.created,
     )
 )
 
-private fun decodePending(text: String?): Pending? {
+private fun decodePending(text: String?): PendingReport? {
     if (text == null) return null
     return runCatching {
         val row = Json.decode(text) as Map<*, *>
-        Pending(
+        PendingReport(
             row["record"] as String, (row["attempt"] as Long).toInt(), row["frames"] as Boolean,
             row["note"] as String, row["created"] as Long,
         )
@@ -596,6 +634,8 @@ internal class IssueReporter private constructor(context: Context) {
         stateData.update { if (it is ReportState.Sending) it else ReportState.Idle }
     }
 
+    fun pendingReport() = decodePending(prefs.getString(KEY_PENDING, null))
+
     private fun pendingPackage(
         record: String,
         frames: Boolean,
@@ -603,16 +643,14 @@ internal class IssueReporter private constructor(context: Context) {
         prepare: (File, String) -> ReportPackage,
     ): ReportPackage {
         val folder = File(directory, "pending")
-        val pending = decodePending(prefs.getString(KEY_PENDING, null))
+        val pending = pendingReport()
         val now = System.currentTimeMillis()
-        if (pending != null && pending.record == record && pending.frames == frames && pending.note == note &&
-            now - pending.created < TimeUnit.HOURS.toMillis(PENDING_HOURS)
-        ) {
+        if (pending != null && pending.matches(record, frames, note, now)) {
             loadReportPackage(folder)?.takeIf { it.runId == runId(record, pending.attempt) }?.let { return it }
         }
         val attempt = if (pending != null && pending.record == record) pending.attempt + 1 else 1
         val pkg = prepare(folder, runId(record, attempt))
-        check(prefs.edit().putString(KEY_PENDING, encodePending(Pending(record, attempt, frames, note, now))).commit())
+        check(prefs.edit().putString(KEY_PENDING, encodePending(PendingReport(record, attempt, frames, note, now))).commit())
         return pkg
     }
 

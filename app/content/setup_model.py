@@ -10,12 +10,14 @@ from app.content import backend
 from app.content.settings_state import config_events
 from app.tools.adb_service import backend_changes
 from module.config import cfg
+from module.game.cloud_webkit import is_webkit_supported_platform
 from module.localization import tr
 from module.overview.labels import post_action_label
 from module.overview.run_data import Outcome
 from module.setup import state, tasks as task_setup
 from module.setup.run_plan import RunInfo, RunPlan, RunPlanner
 from module.setup.tasks import InstanceItem, InstanceType, SetupTask
+from module.setup.validation import InvalidSelection, SetupWarning
 from utils import autostart, game_search
 from utils.desktop_twin import in_desktop_twin
 from utils.registry.gameaccount import server_for_path
@@ -175,10 +177,10 @@ class SetupModel(QObject):
 
     def set_backend(self, value):
         if value not in {option.value for option in self.backends() if option.available}:
-            return Outcome(False, tr("当前系统不支持这种运行方式。"))
+            return SetupWarning(tr("当前系统不支持这种运行方式。"))
         connection = backend.current(self.config)
         if self.window.runController.isTaskRunning() or read_active_run() is not None:
-            return Outcome(False, tr("请先停止任务，再切换游戏运行位置"))
+            return SetupWarning(tr("请先停止任务，再切换游戏运行位置"))
         if not connection.error and value in (connection.control_backend, self._backend_before):
             return Outcome(True)
         result = self._save(backend_changes(value, self.config))
@@ -188,7 +190,7 @@ class SetupModel(QObject):
             try:
                 self.window.refreshBackendTasks()
             except Exception as exc:
-                return Outcome(False, tr("运行方式已保存，界面刷新失败：{error}").format(error=exc))
+                return SetupWarning(tr("运行方式已保存，界面刷新失败：{error}").format(error=exc))
         return result
 
     def search_game(self):
@@ -242,7 +244,7 @@ class SetupModel(QObject):
 
     def set_game(self, path, epic):
         if reason := self.check_game(path):
-            return Outcome(False, reason)
+            return SetupWarning(reason)
         path = os.fspath(path)
         current_path, current_epic = self._game_values()
         before_path, before_epic = self._game_before or (current_path, current_epic)
@@ -257,7 +259,15 @@ class SetupModel(QObject):
         return result
 
     def cloud(self) -> CloudView:
-        browsers = (("integrated", tr("集成浏览器")), ("chrome", tr("Chrome")), ("edge", tr("Edge")))
+        if is_webkit_supported_platform():
+            browsers = (
+                ("webkit", tr("系统内置（WebKit）")),
+                ("integrated", tr("集成浏览器")),
+                ("chrome", tr("Chrome")),
+                ("edge", tr("Edge")),
+            )
+        else:
+            browsers = (("integrated", tr("集成浏览器")), ("chrome", tr("Chrome")), ("edge", tr("Edge")))
         view = CloudView(self.config.get_value("browser_type"), browsers, bool(self.config.get_value("browser_headless_enable")))
         if self._cloud_before is None:
             self._cloud_before = view
@@ -266,7 +276,7 @@ class SetupModel(QObject):
     def set_cloud(self, browser, headless):
         current = self.cloud()
         if browser not in dict(current.browsers):
-            return Outcome(False, tr("请选择可用的浏览器。"))
+            return SetupWarning(tr("请选择可用的浏览器。"))
         values = {}
         if browser not in (self._cloud_before.browser, current.browser):
             values["browser_type"] = browser
@@ -343,6 +353,8 @@ class SetupModel(QObject):
                 self._before_tasks = self.enabled_tasks()
                 self._before_instance = task_setup.instance(self.config)
             return result
+        except InvalidSelection as exc:
+            return SetupWarning(str(exc))
         except (ValueError, TypeError, OSError) as exc:
             return Outcome(False, str(exc))
 

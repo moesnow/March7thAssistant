@@ -1,12 +1,15 @@
 """把文档的块模型画成控件。每种块一个控件；列表、提示框、折叠块里的内容递归调用 build_blocks。"""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import FluentIcon, InfoBarIcon, isDarkTheme, setFont
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from qfluentwidgets import FluentIcon, InfoBarIcon, InfoBarPosition, isDarkTheme, setFont
 
 from app.overview.style import text_color, with_alpha
 from app.pages.common import Chevron, Divider, border_color, surface_color
+from app.common.clipboard import copy_text
 from app.common.icon import NoticeIcon
+from app.common.notice import NoticeEvent
+from app.components.notice_bar import show_notice
 from module.docs.model import (Callout, CodeBlock, CodeToken, Details, Divider as DividerBlock, Heading, Image,
                                Link, ListBlock, Paragraph, Table, Text, block_text)
 from module.localization import tr
@@ -455,7 +458,12 @@ class CopyButton(QPushButton):
         self._show(tr("复制"), FluentIcon.COPY)
 
     def _copy(self):
-        QApplication.clipboard().setText(self._text.rstrip("\r\n"))
+        if not copy_text(self._text.rstrip("\r\n")):
+            self._timer.stop()
+            self._reset()
+            show_notice(NoticeEvent.FAILED.level, tr("复制失败"), duration=3000,
+                        position=InfoBarPosition.TOP, parent=self.window())
+            return
         self._show(tr("已复制"), FluentIcon.ACCEPT)
         self._timer.start()
 

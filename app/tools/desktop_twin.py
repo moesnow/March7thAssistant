@@ -11,7 +11,7 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Sig
 from PySide6.QtGui import QColor, QPainter, QPen, QTextLayout
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QDialog, QFrame, QHBoxLayout, QLayout, QPushButton,
                                QSizePolicy, QVBoxLayout, QWidget)
-from qfluentwidgets import (Action, BodyLabel, Dialog, HyperlinkButton, IconWidget, IndeterminateProgressRing, InfoBar,
+from qfluentwidgets import (Action, BodyLabel, Dialog, HyperlinkButton, IconWidget, IndeterminateProgressRing,
                             InfoBarIcon, MenuAnimationType, PrimaryPushButton, PushButton, RoundMenu, SplitPushButton,
                             SubtitleLabel, TextWrap, ToolTipFilter, ToolTipPosition, isDarkTheme, qconfig)
 from qfluentwidgets import FluentIcon as FIF
@@ -22,7 +22,7 @@ from app.common.local_instance import notify_existing_instance
 from app.common.style_sheet import StyleSheet
 from app.common.theme_assets import application_icon_path, application_name
 from app.common.window_icon import set_window_icon
-from app.components.notice_bar import NoticeBar
+from app.components.notice_bar import InfoBar, NoticeBar
 from app.components.pill_label import PillLabel, pill_colors
 from app.pages.common import is_evernight
 from app.tools.process_audio import ProcessAudioMuter
@@ -1288,6 +1288,7 @@ class DesktopTwinDialog(QDialog):
                 self._replace_assistant = False
                 self._session = None
                 self._cancel_connection()
+                self._recover_after_logoff()
             elif self._session is None and self.isVisible() and now >= self._recovery_check_at:
                 self._recovery_check_at = now + 1.0
                 self._refresh_recovery_session()
@@ -1342,11 +1343,18 @@ class DesktopTwinDialog(QDialog):
             self._report(tr("等待分身注销超时"), stage="等待分身注销超时")
             return
         self._error = ""
+        self._recover_after_logoff()
         if self._session is not None:
             self._session = None
             self.close()
         else:
             self.retranslateUi()
+
+    @staticmethod
+    def _recover_after_logoff():
+        from utils.temporary_graphics import recover_temporary_graphics
+
+        recover_temporary_graphics(log)
 
     def reject(self):
         self.close()

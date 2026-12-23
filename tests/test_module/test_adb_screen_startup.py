@@ -802,3 +802,110 @@ def test_extract_display_clues_reads_vendor_keys_and_small_window_bounds():
         "low_resolution_switch": True,
         "small_window_bounds": "800x450",
     }
+
+
+def _bilibili_privacy_crop_lines():
+    from module.game import adb_sdk
+
+    left, top = adb_sdk._SDK_CROP[:2]
+    rows = [
+        ("bilibili游戏隐私政策提示", 640, 152, 110, 10),
+        ("我们将依据《哗哩哗哩隐私政策》来帮助您了解我们在收集、使用、存储和共享您", 634, 209, 320, 10),
+        ("个人信息的情况以及您享有的相关权利。您可阅读《哗哩哗哩弹幕网用户使用协议》", 634, 262, 320, 10),
+        ("拒绝", 550, 555, 24, 13),
+        ("同意", 731, 556, 24, 13),
+    ]
+    return [
+        ([[cx - left - hw, cy - top - hh], [cx - left + hw, cy - top - hh],
+          [cx - left + hw, cy - top + hh], [cx - left - hw, cy - top + hh]], (text, 0.99))
+        for text, cx, cy, hw, hh in rows
+    ]
+
+
+def test_bilibili_in_activity_privacy_prompt_clicks_agree_and_enters_game(startup_game, monkeypatch):
+    import module.ocr
+
+    game = startup_game(state="privacy", cloud_client=False)
+    game.controller.game_client = SimpleNamespace(id="bilibili", cloud=False)
+    textured = _textured_frame()
+    base_capture = game.controller.capture_frame
+    base_tap = game.controller.get_input_handler().mouse_click
+
+    def capture_sequence(**kwargs):
+        if game.state == "privacy":
+            game.samples += 1
+            game.now += 0.05
+            return textured, (0, 0, 1280, 720), 1
+        return base_capture(**kwargs)
+
+    def tap_sequence(x, y):
+        if game.state == "privacy":
+            assert (x, y) == (731, 556)
+            game.inputs.append(("privacy", (x, y)))
+            game.state = "title"
+            return True
+        return base_tap(x, y)
+
+    game.controller.capture_frame = capture_sequence
+    game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=tap_sequence)
+    privacy_lines = _bilibili_privacy_crop_lines()
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines",
+                        lambda _img: privacy_lines if game.state == "privacy" else [])
+    game.on_wait = lambda: setattr(game, "now", game.now + 1.0)
+
+    ready = game.startup.wait_for_game(game.controller, 60)
+
+    assert ready == "main"
+    assert [page for page, _ in game.inputs] == ["privacy", "title"]
+
+
+def test_non_bilibili_client_ignores_bilibili_privacy_prompt_in_startup(startup_game, monkeypatch):
+    import module.ocr
+
+    game = startup_game(state="stream", cloud_client=False)
+    game.controller.game_client = SimpleNamespace(id="cn", cloud=False)
+    textured = _textured_frame()
+
+    def capture_prompt(**_kwargs):
+        game.samples += 1
+        game.now += 0.05
+        return textured, (0, 0, 1280, 720), 1
+
+    game.controller.capture_frame = capture_prompt
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda _img: _bilibili_privacy_crop_lines())
+    game.on_wait = lambda: setattr(game, "now", game.now + 4.0)
+
+    with pytest.raises(AdbError) as failed:
+        game.startup.wait_for_game(game.controller, 12)
+
+    assert failed.value.code == "game_start_timeout"
+    assert game.inputs == []
+
+
+def test_persistent_bilibili_in_activity_privacy_prompt_fails_bounded(startup_game, monkeypatch):
+    import module.ocr
+
+    game = startup_game(state="privacy", cloud_client=False)
+    game.controller.game_client = SimpleNamespace(id="bilibili", cloud=False)
+    textured = _textured_frame()
+
+    def capture_prompt(**_kwargs):
+        game.samples += 1
+        game.now += 0.05
+        return textured, (0, 0, 1280, 720), 1
+
+    def tap_noop(x, y):
+        game.inputs.append(("privacy", (x, y)))
+        return True
+
+    game.controller.capture_frame = capture_prompt
+    game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=tap_noop)
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda _img: _bilibili_privacy_crop_lines())
+    game.on_wait = lambda: setattr(game, "now", game.now + 4.0)
+
+    with pytest.raises(AdbError, match="B 服隐私政策提示未能自动同意") as failed:
+        game.startup.wait_for_game(game.controller, 120)
+
+    assert failed.value.code == "manual_action_required"
+    assert failed.value.manual_action is None
+    assert len(game.inputs) == 3

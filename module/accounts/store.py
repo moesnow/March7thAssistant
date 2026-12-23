@@ -89,7 +89,10 @@ def _valid_index(data):
     items = data.get("accounts")
     if not isinstance(items, list) or type(data.get("enabled", False)) is not bool:
         return False
-    if any(data.get(key) is not None and not isinstance(data[key], str) for key in ("current", "inherited")):
+    if type(data.get("initial_import_done", False)) is not bool:
+        return False
+    if any(data.get(key) is not None and not isinstance(data[key], str)
+           for key in ("current", "inherited", "shared_state_owner", "shared_state_claim")):
         return False
     ids = set()
     for item in items:
@@ -416,6 +419,28 @@ class AccountStore:
 
         self.edit_index(change)
 
+    def clear_shared_state_owner(self, *, unless_uid=None):
+        """单账号期间登录身份变化或切到非本地后端时，使共享进度归属失效。"""
+        if self.role != "ui" or not self.index_path.is_file():
+            return
+        target = uid_string(unless_uid) if unless_uid is not None else None
+        data = self._read_index()[0]
+        owner = data.get("shared_state_owner")
+        claim = data.get("shared_state_claim")
+        if owner is None and claim is None:
+            return
+        if target is not None and owner == target:
+            return
+
+        def change(index):
+            current_owner = index.get("shared_state_owner")
+            if target is None or current_owner != target:
+                index["shared_state_owner"] = None
+                index["shared_state_claim"] = None
+                index["initial_import_done"] = True
+
+        self.edit_index(change)
+
     def _read_settings(self, path, *, repair=False, writing=False):
         data = read_yaml(path, repair=repair, issue=self.issue, writing=writing)
         # 旧版账号方案可能保存了已移除的姬子试用开关；只读进程仅在内存中清理。
@@ -531,6 +556,10 @@ class AccountStore:
             data["accounts"].remove(row)
             if data["current"] == uid:
                 data["current"] = next((a["uid"] for a in data["accounts"]), None)
+            if data.get("shared_state_owner") == uid:
+                data["shared_state_owner"] = None
+                data["shared_state_claim"] = None
+                data["initial_import_done"] = True
             if not data["accounts"]:
                 data["enabled"] = False
 

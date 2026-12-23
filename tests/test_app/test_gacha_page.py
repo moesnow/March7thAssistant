@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QAction
-from qfluentwidgets import InfoBar, Theme, qconfig, setTheme, setThemeColor
+from qfluentwidgets import InfoBar, InfoBarIcon, Theme, qconfig, setTheme, setThemeColor
 
 from app import warp_interface
 from app.common.design_tokens import EVERNIGHT_RED, MARCH7TH_PINK
@@ -240,6 +240,19 @@ class FakeUpdater(QObject):
         self.finished.emit(result)
 
 
+def test_copy_link_failure_is_an_error(make_page, monkeypatch):
+    from utils.clipboard import ClipboardError
+
+    monkeypatch.setattr(warp_interface.GachaUpdater, "_last_successful_link", "fixture-link")
+    monkeypatch.setattr("utils.clipboard.copy", Mock(side_effect=ClipboardError("剪贴板不可用")))
+    page = make_page()
+    page.copyAction.trigger()
+    bar, = page.findChildren(InfoBar)
+    assert bar.icon == InfoBarIcon.ERROR
+    assert bar.content == "剪贴板不可用"
+    assert bar.duration == 4000
+
+
 def test_update_actions_follow_signals_and_returned_uid(make_page, monkeypatch):
     updater = FakeUpdater()
     monkeypatch.setattr(warp_interface, "GachaUpdater", lambda *args, **kwargs: updater)
@@ -282,6 +295,7 @@ def test_records_without_rank_explain_stats_and_offer_full_update(make_page, mon
     page.store.write(samples.UID_A, account)
     page.reload()
     assert page.currentPool() == "11" and notice.isVisible()
+    assert notice.iconWidget._icon == InfoBarIcon.WARNING
     assert notice.textLabel.text() == ("这个卡池有 3 条记录缺少星级，没有算进四星和五星，出金和保底统计可能不准。"
                                        "游戏里还能查到的记录可以重新获取补全。")
     assert notice.actionButton.text() == "重新获取全部记录"
@@ -292,6 +306,8 @@ def test_records_without_rank_explain_stats_and_offer_full_update(make_page, mon
     page.reload()
     assert notice.textLabel.text() == "这个卡池有 3 条记录缺少星级，没有算进四星和五星，出金和保底统计可能不准。"
     assert notice.actionButton.isHidden()
+    page.dashboard.refresh()
+    assert notice.iconWidget._icon == InfoBarIcon.WARNING
     page.setMode("details")
     model = page.detail.model
     row = next(i for i, r in enumerate(model.rows) if r.id == gaps[0]["id"])

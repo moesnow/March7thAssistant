@@ -11,15 +11,17 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 @pytest.hookimpl(trylast=True)
 def pytest_configure(config):
+    patch = pytest.MonkeyPatch()
+    # 测试及子进程（含本地 pytest 与 CI）一律禁止向生产遥测服务上报。
+    patch.setenv("M7A_DISABLE_TELEMETRY", "1")
     # Several modules import cfg and open log files during collection, before tmp_path fixtures run.
     from utils import paths
     if not os.environ.get("M7A_DATA_DIR") and not os.environ.get(paths.SESSION_ENV):
         data = config._tmp_path_factory.mktemp("userdata")
-        patch = pytest.MonkeyPatch()
         layout = paths.select(Path.cwd(), data)
         patch.setattr(paths, "_layout", layout)
         patch.setenv(paths.SESSION_ENV, layout.serialize())  # Child processes need the same isolated data.
-        config.add_cleanup(patch.undo)
+    config.add_cleanup(patch.undo)
 
 
 @pytest.fixture

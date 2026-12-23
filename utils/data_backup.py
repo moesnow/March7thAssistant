@@ -648,6 +648,7 @@ def _stage_failure(rid, record, current, stage, items, scrub, layout=None):
     report = stage / f"{rid}.json"
     report.write_text(json.dumps(failure, ensure_ascii=False, indent=2), encoding="utf-8")
     items[report.name] = report
+    return sum(status == "unavailable" for _, status in exported.values())
 
 
 @dataclass
@@ -708,7 +709,8 @@ def diagnostic_context(*, run_id=None):
     return DiagnosticContext(current, clean, scrub, summary, sources, reports, layout)
 
 
-def diagnostics(destination):
+def diagnostics(destination) -> int:
+    """写入排查包，返回记录中有引用但未能导出的截图数。"""
     current = paths.layout()
     destination = _safe_output(current, destination)
     context = diagnostic_context()
@@ -733,6 +735,8 @@ def diagnostics(destination):
             safe_log = _stage_log(source, stage, scrub, reports)
             if safe_log:
                 items[source.name] = safe_log
+        skipped = 0
         for rid, record in reports.items():
-            _stage_failure(rid, record, current, stage, items, scrub, context.layout)
+            skipped += _stage_failure(rid, record, current, stage, items, scrub, context.layout)
         write_zip(destination, items, kind=DIAGNOSTIC_FORMAT)
+        return skipped

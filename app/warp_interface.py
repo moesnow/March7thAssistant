@@ -10,8 +10,9 @@ from qfluentwidgets import (Action, DropDownPushButton, FluentIcon as FIF, Indet
 from app.common.design_tokens import PAGE_MARGIN
 from app.common.icon import UiIcon
 from app.common.mascot import Mascot
+from app.common.notice import NoticeEvent
 from app.components.mascot_dialog import add_mascot
-from app.components.notice_bar import InfoBar
+from app.components.notice_bar import InfoBar, show_notice
 from app.content.gacha_dialogs import clear_dialog, export_dialog, import_dialog
 from app.content.gacha_update import GachaUpdater
 from app.gacha import style
@@ -318,7 +319,8 @@ class WarpInterface(QWidget):
         outcome = import_dialog(self.window(), store=self.store)
         if outcome.status == "success":
             self.reload(outcome.uids[0] if outcome.uids else None)
-            self._info("success", tr("导入成功"), tr("UID {uids}").format(uids=", ".join(outcome.uids)))
+            show_notice(NoticeEvent.COMPLETED.level, tr("UID {uids}").format(uids=", ".join(outcome.uids)),
+                        title=tr("导入成功"), duration=4000, position=InfoBarPosition.TOP, parent=self)
         elif outcome.status == "failed":
             self._transferFailed(tr("导入失败"), outcome.reason)
 
@@ -328,7 +330,9 @@ class WarpInterface(QWidget):
             return
         outcome = export_dialog(self.window(), fmt, None if every else selected.uid, store=self.store)
         if outcome.status == "success":
-            self._info("success", tr("导出成功"), outcome.reason or str(outcome.path or ""))
+            event = NoticeEvent.PARTIAL if outcome.folder_opened is False else NoticeEvent.COMPLETED
+            show_notice(event.level, str(outcome.path or ""), title=outcome.reason or tr("导出成功"),
+                        duration=4000, position=InfoBarPosition.TOP, parent=self)
         elif outcome.status == "failed":
             self._transferFailed(tr("导出失败"), outcome.reason)
 
@@ -336,7 +340,7 @@ class WarpInterface(QWidget):
         box = MessageBox(title, reason, self.window())
         box.cancelButton.hide()
         box.yesButton.setText(tr("确定"))
-        add_mascot(box, Mascot.STARTLED)
+        add_mascot(box, Mascot.STARTLED, level=NoticeEvent.FAILED.level)
         box.exec()
 
     def clearRecords(self, *args):
@@ -347,17 +351,22 @@ class WarpInterface(QWidget):
         if outcome.status == "success":
             self.summary = None
             self.reload()
-            self._info("success", tr("已清空"), tr("UID {uid} 的记录已清空，原文件的备份留在数据文件夹里").format(uid=selected.uid))
+            show_notice(NoticeEvent.COMPLETED.level,
+                        tr("UID {uid} 的记录已清空，原文件的备份留在数据文件夹里").format(uid=selected.uid),
+                        title=tr("已清空"), duration=4000, position=InfoBarPosition.TOP, parent=self)
         elif outcome.status == "failed":
-            self._info("error", tr("清空失败"), outcome.reason)
+            show_notice(NoticeEvent.FAILED.level, outcome.reason, title=tr("清空失败"),
+                        duration=8000, position=InfoBarPosition.TOP, parent=self)
 
     def copyLink(self, *args):
         try:
             self.updater.copy_link()
         except Exception as exc:
-            self._info("warning", tr("复制失败"), str(exc))
+            show_notice(NoticeEvent.FAILED.level, str(exc), title=tr("复制失败"),
+                        duration=4000, position=InfoBarPosition.TOP, parent=self)
             return
-        self._info("success", tr("已复制抽卡链接"), tr("链接里有临时登录凭据，只发给你信任的工具"))
+        show_notice(NoticeEvent.COMPLETED.level, tr("链接里有临时登录凭据，只发给你信任的工具"),
+                    title=tr("已复制抽卡链接"), duration=4000, position=InfoBarPosition.TOP, parent=self)
 
     def openFolder(self, *args):
         folder = self.store.directory

@@ -4,10 +4,11 @@ from dataclasses import replace
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QTreeWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import (
-    Action, BodyLabel, ComboBox, DropDownPushButton, FluentIcon as FIF, InfoBar, InfoBarPosition,
+    Action, BodyLabel, ComboBox, DropDownPushButton, FluentIcon as FIF, InfoBarPosition,
     LineEdit, MessageBoxBase, PushButton, RoundMenu, SubtitleLabel, ToolButton, TreeWidget,
 )
 
+from app.components.notice_bar import InfoBar
 from module.config import cfg
 from module.localization import tr
 from module.overview.shortcuts import (

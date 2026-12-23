@@ -120,8 +120,9 @@ def test_failure_at_restore_steps(current, tmp_path, monkeypatch, operation, fai
     assert not (current.storage / "backup" / data.RESTORE_RECORD).exists()
 
 
-def test_interrupted_restore_recovered_before_entry_reads_config(current, tmp_path, monkeypatch):
-    monkeypatch.setattr(data_migration, "sys", SimpleNamespace(platform="win32"))
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_interrupted_restore_recovered_before_entry_reads_config(current, tmp_path, monkeypatch, platform):
+    monkeypatch.setattr(data_migration, "sys", SimpleNamespace(platform=platform))
     for name, value in OLD.items():
         write(current.root, name, value)
     archive = package(tmp_path / "new.zip", NEW)
@@ -140,10 +141,9 @@ def test_interrupted_restore_recovered_before_entry_reads_config(current, tmp_pa
     assert snapshot(current) == OLD
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
 @pytest.mark.parametrize("operation", ["restore", "import"])
-def test_non_windows_finishes_interrupted_restore_only_on_user_action(current, tmp_path, monkeypatch, platform, operation):
-    monkeypatch.setattr(data_migration, "sys", SimpleNamespace(platform=platform))
+def test_linux_finishes_interrupted_restore_only_on_user_action(current, tmp_path, monkeypatch, operation):
+    monkeypatch.setattr(data_migration, "sys", SimpleNamespace(platform="linux"))
     old, changed = b"value: old\n", b"value: changed\n"
     config = write(current.root, paths.CONFIG, old)
     backup = tmp_path / "settings.zip"

@@ -1,6 +1,9 @@
+from contextvars import ContextVar
+import sys
+
 from module.automation import auto
 from module.config import cfg
-from module.localization import get_raw_instance_names
+from module.localization import get_raw_instance_names, tr
 from module.logger import log
 from module.screen import screen
 from tasks.base.task_steps import FATAL_GAME_ERRORS, run_steps
@@ -14,10 +17,28 @@ from tasks.power.policy import (
 from tasks.power.readout import read_immersifier_stock, read_number
 from tasks.power.supplement import supplement
 from tasks.power.team import restore_main
-from tasks.power.weekly_relic_cleanup import WeeklyRelicCleanup
 from utils.date import Date
 from module.overview.plan import relic_due
 from module.overview.readings import save_reading
+
+# 每周遗器清理不随安卓精简包打包，仅在桌面端顶层导入，安卓端按需延迟加载。
+if sys.platform != "android":
+    from tasks.power.weekly_relic_cleanup import WeeklyRelicCleanup
+_settlement_sink = ContextVar("_pc_power_settlement_sink", default=None)
+
+
+def __getattr__(name):
+    if name == "WeeklyRelicCleanup":
+        from tasks.power.weekly_relic_cleanup import WeeklyRelicCleanup as value
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _lazy(name):
+    if name in globals():
+        return globals()[name]
+    return __getattr__(name)
 
 
 MAP_POWER = (1588 / 1920, 35 / 1080, 198 / 1920, 56 / 1080)
@@ -26,7 +47,33 @@ GUIDE_IMMERSIFIERS = (1623 / 1920, 40 / 1080, 162 / 1920, 52 / 1080)
 
 class Power:
     @staticmethod
-    def run(skip_weekly_cleanup=False, *, support=None):
+    def run(skip_weekly_cleanup=False, *, support=None, on_summary=None):
+        if on_summary is None:
+            return Power._run_impl(skip_weekly_cleanup=skip_weekly_cleanup, support=support)
+
+        total = 0
+        remaining = None
+
+        def record_settlement(completed, power):
+            nonlocal total, remaining
+            total += completed
+            if power is not None:
+                remaining = power
+
+        token = _settlement_sink.set(record_settlement)
+        try:
+            result = Power._run_impl(skip_weekly_cleanup=skip_weekly_cleanup, support=support)
+        finally:
+            _settlement_sink.reset(token)
+        if result is not False:
+            if remaining is not None:
+                on_summary(tr("已完成 {count} 次挑战，剩余开拓力 {power}/300").format(count=total, power=remaining))
+            elif total:
+                on_summary(tr("已完成 {count} 次挑战").format(count=total))
+        return result
+
+    @staticmethod
+    def _run_impl(skip_weekly_cleanup=False, *, support=None):
         if not skip_weekly_cleanup:
             Power.run_weekly_relic_cleanup()
         lookup_ok = True
@@ -66,7 +113,7 @@ class Power:
     @staticmethod
     def run_weekly_relic_cleanup():
         if relic_due(cfg):
-            if not WeeklyRelicCleanup.run():
+            if not _lazy("WeeklyRelicCleanup").run():
                 raise RuntimeError("每周遗器清理未完成")
             cfg.save_timestamp("weekly_relic_cleanup_timestamp")
 
@@ -103,9 +150,13 @@ class Power:
     def _run_instance(instance_type, name, planned, *, support=None, immersifier_only=False):
         """逐批挑战。结束时记下剩余的开拓力，总览从这个数估算恢复。"""
         balance = []
+        sink = _settlement_sink.get()
         try:
-            yield from Power._run_batches(instance_type, name, planned, balance, support=support,
-                                          immersifier_only=immersifier_only)
+            for done in Power._run_batches(instance_type, name, planned, balance, support=support,
+                                           immersifier_only=immersifier_only):
+                if sink is not None:
+                    sink(done, balance[-1] if balance else None)
+                yield done
         finally:
             if balance:
                 save_reading(cfg, "overview_power", balance[-1])
@@ -346,5 +397,8 @@ class Power:
                 "./assets/images/share/power/trailblaze_power/trailblaze_power.png", "image", 0.9, crop=MAP_POWER,
             ), read, return_screen="map", desktop=True)
         save_reading(cfg, "overview_power", balance)
+        sink = _settlement_sink.get()
+        if sink is not None:
+            sink(0, balance)
         log.info(f"开拓力：{balance}/300")
         return balance

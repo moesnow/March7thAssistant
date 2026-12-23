@@ -119,11 +119,13 @@ def _warn_missing_key_prompt(name: str, code: int, key: str | None):
     log.warning(f"游戏内{label}键 {key_text} 缺少识别模板，使用小助手设置。")
 
 
-def get_registry_key_path() -> Optional[str]:
+def get_registry_key_path(game_path: str | None = None) -> Optional[str]:
     """检测当前选中游戏的注册表路径，未知或尚不存在时返回 None。"""
-    # 延迟导入避免配置模块初始化时的循环依赖，并始终读取最新配置。
-    from module.config import cfg
-    path = registry_path_for_game(cfg.game_path)
+    if game_path is None:
+        # 延迟导入避免配置模块初始化时的循环依赖，并始终读取最新配置。
+        from module.config import cfg
+        game_path = cfg.game_path
+    path = registry_path_for_game(game_path)
     if path is None:
         return None
     try:
@@ -131,6 +133,12 @@ def get_registry_key_path() -> Optional[str]:
             return path
     except FileNotFoundError:
         return None
+
+
+def _resolve_registry_path(registry_path: str | None = None, game_path: str | None = None) -> Optional[str]:
+    if registry_path is not None:
+        return registry_path
+    return get_registry_key_path(game_path) if game_path is not None else get_registry_key_path()
 
 
 def get_server_by_registry() -> Optional[str]:
@@ -142,28 +150,28 @@ def get_server_by_registry() -> Optional[str]:
     return None
 
 
-def set_auto_battle_open_setting(value: bool) -> None:
-    write_registry_value(winreg.HKEY_CURRENT_USER, get_registry_key_path(), "OtherSettings_AutoBattleOpen_h1164514826", value, winreg.REG_DWORD)
+def set_auto_battle_open_setting(value: bool, *, registry_path: str | None = None, game_path: str | None = None) -> None:
+    write_registry_value(winreg.HKEY_CURRENT_USER, _resolve_registry_path(registry_path, game_path), "OtherSettings_AutoBattleOpen_h1164514826", value, winreg.REG_DWORD)
 
 
-def set_is_save_battle_speed_setting(value: bool) -> None:
-    write_registry_value(winreg.HKEY_CURRENT_USER, get_registry_key_path(), "OtherSettings_IsSaveBattleSpeed_h3606297293", value, winreg.REG_DWORD)
+def set_is_save_battle_speed_setting(value: bool, *, registry_path: str | None = None, game_path: str | None = None) -> None:
+    write_registry_value(winreg.HKEY_CURRENT_USER, _resolve_registry_path(registry_path, game_path), "OtherSettings_IsSaveBattleSpeed_h3606297293", value, winreg.REG_DWORD)
 
 
-def set_user_speed_up_open_setting(uid: str, value: bool) -> None:
-    write_registry_value(winreg.HKEY_CURRENT_USER, get_registry_key_path(), f"User_{uid}_SpeedUpOpen_h3552997784", value, winreg.REG_DWORD)
+def set_user_speed_up_open_setting(uid: str, value: bool, *, registry_path: str | None = None, game_path: str | None = None) -> None:
+    write_registry_value(winreg.HKEY_CURRENT_USER, _resolve_registry_path(registry_path, game_path), f"User_{uid}_SpeedUpOpen_h3552997784", value, winreg.REG_DWORD)
 
 
-def get_auto_battle_open_setting() -> Optional[bytes]:
-    return read_registry_value(winreg.HKEY_CURRENT_USER, get_registry_key_path(), "OtherSettings_AutoBattleOpen_h1164514826")
+def get_auto_battle_open_setting(*, registry_path: str | None = None, game_path: str | None = None) -> Optional[bytes]:
+    return read_registry_value(winreg.HKEY_CURRENT_USER, _resolve_registry_path(registry_path, game_path), "OtherSettings_AutoBattleOpen_h1164514826")
 
 
-def get_is_save_battle_speed_setting() -> Optional[bytes]:
-    return read_registry_value(winreg.HKEY_CURRENT_USER, get_registry_key_path(), "OtherSettings_IsSaveBattleSpeed_h3606297293")
+def get_is_save_battle_speed_setting(*, registry_path: str | None = None, game_path: str | None = None) -> Optional[bytes]:
+    return read_registry_value(winreg.HKEY_CURRENT_USER, _resolve_registry_path(registry_path, game_path), "OtherSettings_IsSaveBattleSpeed_h3606297293")
 
 
-def get_user_speed_up_open_setting(uid: str) -> Optional[bytes]:
-    return read_registry_value(winreg.HKEY_CURRENT_USER, get_registry_key_path(), f"User_{uid}_SpeedUpOpen_h3552997784")
+def get_user_speed_up_open_setting(uid: str, *, registry_path: str | None = None, game_path: str | None = None) -> Optional[bytes]:
+    return read_registry_value(winreg.HKEY_CURRENT_USER, _resolve_registry_path(registry_path, game_path), f"User_{uid}_SpeedUpOpen_h3552997784")
 
 
 def get_graphics_setting() -> Optional[bytes]:
@@ -240,13 +248,13 @@ def parse_game_resolution(value: bytes | None) -> Optional[Tuple[int, int, bool]
     return None
 
 
-def get_game_resolution() -> Optional[Tuple[int, int, bool]]:
+def get_game_resolution(*, registry_path: str | None = None, game_path: str | None = None) -> Optional[Tuple[int, int, bool]]:
     """读取当前选中游戏的分辨率和全屏设置。"""
-    value = read_registry_value(winreg.HKEY_CURRENT_USER, get_registry_key_path(), resolution_value_name)
+    value = read_registry_value(winreg.HKEY_CURRENT_USER, _resolve_registry_path(registry_path, game_path), resolution_value_name)
     return parse_game_resolution(value)
 
 
-def set_game_resolution(width: int, height: int, is_fullscreen: bool, *, registry_path: str | None = None) -> None:
+def set_game_resolution(width: int, height: int, is_fullscreen: bool, *, registry_path: str | None = None, game_path: str | None = None) -> None:
     """
     Set the resolution of the game and whether it should run in fullscreen mode.
 
@@ -262,8 +270,7 @@ def set_game_resolution(width: int, height: int, is_fullscreen: bool, *, registr
         'isFullScreen': is_fullscreen
     }
     data = (json.dumps(data_dict) + '\x00').encode('utf-8')
-    if registry_path is None:
-        registry_path = get_registry_key_path()
+    registry_path = _resolve_registry_path(registry_path, game_path)
     write_registry_value(winreg.HKEY_CURRENT_USER, registry_path, resolution_value_name, data, winreg.REG_BINARY)
 
 

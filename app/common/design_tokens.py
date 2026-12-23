@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 
 MARCH7TH_PINK = '#f18cb9'
+LIGHT_INFO_ICON = '#3978b6'
 EVERNIGHT_RED = '#e0656d'
 EVERNIGHT_HOVER = '#d56068'
 EVERNIGHT_PRESSED = '#c55960'

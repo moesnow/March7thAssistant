@@ -1,5 +1,6 @@
 """总览顶部的问候区：状态胶囊、标题、说明、运行阶段、操作按钮，右侧是 Q 版小人和星轨背景。"""
 import math
+import sys
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QElapsedTimer, QEvent, QPoint, QPointF, QRect, QRectF, \
     QSize, Qt, QTimer, QVariantAnimation, Signal
@@ -262,6 +263,10 @@ class HomeMascot(MascotWidget):
 
     def _setRise(self, rise):
         self._rise = round(rise)
+        if not self._rise:
+            # 落地这一帧就收起提拉和摆动，否则旋转限位会按外扩的点击轮廓把鞋底垫高。
+            self._timer.stop()
+            self._motion, self._velocity = QPointF(), QPointF()
         self.place()
 
     def place(self, foot=None):
@@ -381,18 +386,21 @@ class HomeMascot(MascotWidget):
             self._release()
 
     def _release(self, *, bounce=False):
+        dragged = self._dragging
         self._press, self._dragging = None, False
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self._spring()
         if self._rise and bounce and self._animate:
             # 先加速落到横幅底边，再由 finished 触发压扁和回弹。
+            self._spring()
             rise = self._rise
             self._fall.setDuration(min(220, max(90, round(22 * math.sqrt(rise)))))
             self._fall.setStartValue(float(rise))
             self._fall.start()
         else:
-            if self._rise:
+            if self._rise or dragged:
                 self._setRise(0)
+            else:
+                self._spring()
             if bounce:
                 self.bounce()
 
@@ -423,8 +431,11 @@ class LogoHint(QLabel):
         self._source = "logo"
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setStyleSheet('color: #ff91c1; font-family: "Sans Serif Collection", "Microsoft YaHei UI", '
-                           '"PingFang SC", "Noto Sans CJK SC", sans-serif; font-size: 18px; font-weight: 600;')
+        if sys.platform == "darwin":
+            hint_fonts = '"PingFang SC", ".AppleSystemUIFont"'
+        else:
+            hint_fonts = '"Sans Serif Collection", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif'
+        self.setStyleSheet(f'color: #ff91c1; font-family: {hint_fonts}; font-size: 18px; font-weight: 600;')
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._progress = 0.0
         self._text_path = QPainterPath()
