@@ -238,7 +238,7 @@ class SetupDialog(QWidget):
                 state, note, kind = "todo", "", "neutral"
             if not note:
                 # macOS 的第一张运行方式卡片是 PlayCover。
-                modes = tr("PlayCover、云游戏或安卓设备") if sys.platform == "darwin" else tr("电脑、云游戏或安卓设备")
+                modes = tr("PlayCover、YaaGL、云游戏或安卓设备") if sys.platform == "darwin" else tr("电脑、云游戏或安卓设备")
                 note = {"run_mode": modes, "game": tr("安装位置或连接方式"), "tasks": tr("选择要自动完成的内容"),
                         "schedule": tr("定时与完成后操作"), "notify": tr("可跳过")}[step]
             self.rail.rows[index].setStep(title, note, state, kind)

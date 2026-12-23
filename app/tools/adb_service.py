@@ -135,11 +135,14 @@ def backend_changes(backend, config=None):
     """切换设备后端要写入的配置。
 
     本地和云游戏沿用旧开关 `cloud_game_enable`，`control_backend` 留空，
-    没用过触屏设备的配置文件因此保持原样。ADB 和 PlayCover 需要显式后端和触屏形态。
+    没用过触屏设备的配置文件因此保持原样。ADB 和 PlayCover 需要显式后端和触屏形态，
+    YaaGL 需要显式后端和电脑版界面。
     """
     config = cfg if config is None else config
     if is_touch_device(backend):
         return {"control_backend": backend, "ui_profile": "touch_720"}
+    if backend == "yaagl":
+        return {"control_backend": "yaagl", "ui_profile": "pc_1080"}
     changes = {}
     cloud = backend == "cloud"
     if config.get_value("control_backend") is not None:

@@ -14,11 +14,13 @@ from .style import solid
 from .common import border_color, icon_of, is_evernight, secondary, surface_color
 
 TAGS = {"local": ("仅 Windows", "可后台"), "cloud": ("Windows / macOS / Linux", "无窗口"),
-        "adb": ("ADB", "部分任务"), "playcover": ("实验性", "仅 Apple Silicon")}
+        "adb": ("ADB", "部分任务"), "playcover": ("实验性", "仅 Apple Silicon"),
+        "yaagl": ("实验性", "仅 macOS")}
 DETAILS = {"local": "在这台电脑上运行 PC 版游戏，支持全部任务。",
            "cloud": "在浏览器中运行云游戏，可以无窗口运行，也能用 Docker 部署。",
            "adb": "通过 ADB 连接手机或模拟器，支持清体力、每日实训、领奖和历战余响。",
-           "playcover": "通过 PlayCover 在 Mac 上运行 iOS 版游戏，支持清体力、每日实训、领奖和历战余响。"}
+           "playcover": "通过 PlayCover 在 Mac 上运行 iOS 版游戏，支持清体力、每日实训、领奖和历战余响。",
+           "yaagl": "通过 YaaGL（Wine）在 Mac 上运行 PC 版游戏，使用电脑版界面和键鼠操作。"}
 CONNECTION_KEYS = {"control_backend", "cloud_game_enable", "ui_profile"}
 
 

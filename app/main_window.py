@@ -2099,6 +2099,13 @@ class MainWindow(FluentWindow):
                 title=tr('PlayCover 不需要单独启动游戏'), position=InfoBarPosition.TOP, duration=5000, parent=self,
             )
             return
+        if connection.control_backend == "yaagl":
+            # 任务进程会自己通过 YaaGL 启动并接管游戏窗口，界面进程不需要先启动。
+            show_notice(
+                NoticeLevel.INFO, tr('运行任务时会自动通过 YaaGL 启动游戏，也可以先手动打开并登录'),
+                title=tr('YaaGL 不需要单独启动游戏'), position=InfoBarPosition.TOP, duration=5000, parent=self,
+            )
+            return
         self._starting_game = True
         MainWindow._sync_start_game_button(self)
         started = False

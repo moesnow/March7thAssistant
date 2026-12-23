@@ -403,6 +403,9 @@ class SetupModel(QObject):
             if self.backend() == "playcover":
                 from app.tools.playcover_service import client_text
                 return client_text(), "neutral"
+            if self.backend() == "yaagl":
+                path = self.config.get_value("yaagl_app_path")
+                return (os.path.basename(os.path.normpath(str(path))) if path else tr("自动查找 YaaGL")), "success"
             if self.backend() == "cloud":
                 cloud = self.cloud()
                 mode = tr("无窗口") if cloud.headless else tr("有窗口")

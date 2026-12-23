@@ -7,8 +7,9 @@ from app.card.switchsettingcard1 import SwitchSettingCard1
 from app.card.game_path_setting_card import GamePathSettingCard
 from app.card.adb_setting_cards import AdbDeviceCard, AdbEnvironmentCard, AdbGameClientCard, AdbStatusCard, AdbAdvancedCard
 from app.card.playcover_setting_cards import PlayCoverEnvironmentCard
+from app.card.yaagl_setting_cards import YaaGLEnvironmentCard
 from app.card.rangesettingcard1 import RangeSettingCard1
-from app.card.pushsettingcard1 import PushSettingCardEval
+from app.card.pushsettingcard1 import PushSettingCardEval, PushSettingCardStr
 from app.card.expandable_switch_setting_card import ExpandableSwitchSettingCard, ExpandableComboBoxSettingCard
 from module.config import cfg
 from module.game.cloud_webkit import is_webkit_supported_platform
@@ -192,6 +193,18 @@ def build(host):
     host.playCoverEnvironmentCard = PlayCoverEnvironmentCard(
         blocker=lambda: block_while_running(host.window, tr("环境检查会连接游戏，请等任务结束后再检查")),
         parent=host.card_parent)
+    host.yaaglAppPathCard = PushSettingCardStr(
+        tr("修改"),
+        FIF.FOLDER,
+        tr("YaaGL App 路径"),
+        "yaagl_app_path",
+        parent=host.card_parent,
+        empty_content=tr("自动查找"),
+    )
+    host.yaaglEnvironmentCard = YaaGLEnvironmentCard(
+        blocker=lambda: block_while_running(host.window, tr("环境检查会截图确认画面，请等任务结束后再检查")),
+        parent=host.card_parent)
+
     def refresh_mouse_protection_option(*_args):
         twin = in_desktop_twin()
         host.localControlModeCard.setDisabled(twin)

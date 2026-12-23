@@ -33,6 +33,9 @@ def mode_notes(value):
         "playcover": (("check", tr("在 Mac 上运行 iOS 版游戏，不占用鼠标，游戏窗口可以被遮挡")),
                       ("alert", tr("实验性功能，只支持清体力、每日实训、领取奖励和历战余响")),
                       ("alert", tr("需要支持 MaaTools 的 PlayCover 版本，任务期间游戏窗口不能最小化"))),
+        "yaagl": (("check", tr("在 Mac 上通过 YaaGL 运行 PC 版游戏，用键鼠操作，支持全部任务")),
+                  ("alert", tr("实验性功能，需要先安装 YaaGL 并手动启动一次游戏")),
+                  ("alert", tr("需要开启屏幕录制和辅助功能权限，任务期间游戏窗口不能最小化"))),
     }.get(value, ())
 
 
@@ -464,8 +467,48 @@ class PlayCoverGame(QWidget):
         return Outcome(True)
 
 
+class YaaglGame(QWidget):
+    """YaaGL 通过 Wine 运行 PC 版，需要说明权限与窗口要求，并提供 App 路径设置。"""
+
+    def __init__(self, step):
+        super().__init__(step.view)
+        from app.card.pushsettingcard1 import PushSettingCardStr
+        from app.card.yaagl_setting_cards import YaaGLEnvironmentCard
+        from app.content.backend import block_while_running
+        self.pathCard = PushSettingCardStr(
+            tr("修改"), FluentIcon.FOLDER, tr("YaaGL App 路径"), "yaagl_app_path",
+            parent=self, empty_content=tr("自动查找"),
+        )
+        self.environmentCard = YaaGLEnvironmentCard(
+            blocker=lambda: block_while_running(step.dialog, tr("环境检查会截图确认画面，请等任务结束后再检查")),
+            parent=self)
+        self.notes = Notes(self)
+        self.notes.setNotes((("dot", tr("安装 YaaGL，在其中安装星穹铁道 PC 版并手动登录一次")),
+                             ("dot", tr("游戏内保持 1920×1080 窗口模式，关闭 HDR")),
+                             ("dot", tr("在 系统设置 › 隐私与安全性 中为终端或小助手开启「屏幕录制」与「辅助功能」"))))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        layout.addWidget(self.pathCard)
+        layout.addWidget(self.environmentCard)
+        layout.addSpacing(6)
+        layout.addWidget(self.notes)
+        layout.addStretch(1)
+        self._checked = False
+
+    def enter(self):
+        # 只读检查，几秒钟完成；第一次进入这一步时自动跑一次，让用户立刻看到缺哪项权限。
+        if not self._checked and not self.environmentCard.isBusy():
+            self._checked = True
+            self.environmentCard.start()
+
+    def leave(self):
+        return True, ""
+
+
 class GameStep(Step):
-    PAGES = {"local": LocalGame, "cloud": CloudGame, "adb": AndroidGame, "playcover": PlayCoverGame}
+    PAGES = {"local": LocalGame, "cloud": CloudGame, "adb": AndroidGame, "playcover": PlayCoverGame,
+             "yaagl": YaaglGame}
 
     def __init__(self, dialog):
         super().__init__(dialog)
@@ -473,7 +516,8 @@ class GameStep(Step):
         self._backend = None
 
     def title(self):
-        return {"cloud": tr("准备云游戏"), "adb": tr("连接设备"), "playcover": tr("准备 PlayCover")}.get(
+        return {"cloud": tr("准备云游戏"), "adb": tr("连接设备"), "playcover": tr("准备 PlayCover"),
+                "yaagl": tr("准备 YaaGL")}.get(
             self.model.backend(), tr("找到游戏"))
 
     def enter(self):
@@ -484,6 +528,8 @@ class GameStep(Step):
             self.setHeading(tr("连接设备"), tr("连接要运行游戏的手机或模拟器。"))
         elif backend == "playcover":
             self.setHeading(tr("准备 PlayCover"), tr("小助手通过 PlayCover 的 MaaTools 接口截图和点击，不需要选择游戏路径。"))
+        elif backend == "yaagl":
+            self.setHeading(tr("准备 YaaGL"), tr("小助手通过 YaaGL 的窗口截图和键鼠操作运行 PC 版游戏，不需要设置游戏路径。"))
         else:
             self.setHeading(tr("游戏安装在哪里？"), tr("小助手需要知道 StarRail.exe 的位置，才能替你启动游戏。"))
         if backend not in self.pages:
