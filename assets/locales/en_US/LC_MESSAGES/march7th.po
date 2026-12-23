@@ -15541,3 +15541,15 @@ msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设�
 msgstr ""
 "Could not automatically accept the Bilibili privacy policy prompt. The task "
 "has stopped; please handle it on the device screen and try again"
+
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr "Ellen"
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr "Astra Yao"
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr "Yao Guang • Fleeting Glow"

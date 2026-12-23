@@ -14391,3 +14391,15 @@ msgstr ""
 #: module/game/adb_ready.py:626 module/game/adb_sdk.py:388
 msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"
 msgstr ""
+
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr ""
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr ""
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr ""
