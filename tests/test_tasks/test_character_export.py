@@ -1952,6 +1952,78 @@ def test_backfill_replaces_mismatched_first_pass_after_correction(tmp_path):
     assert job.characters[0]["warnings"] == []
 
 
+def test_backfill_regression_check_rejects_validated_stat_losing_validation():
+    from copy import deepcopy
+
+    from tasks.character_export import _backfill_regressed, _validated_stat_labels
+
+    previous = {
+        "name": "火花", "is_trailblazer": False, "path": "欢愉", "element": "火",
+        "stats": {
+            "base": {
+                "hp": {"total": 3025, "base": 2106, "extra": 919},
+                "atk": {"total": 2968, "base": 1222, "extra": 1746},
+                "def": {"total": 1101, "base": 923, "extra": 177},
+                "spd": {"total": 107, "base": 107, "extra": 0},
+            },
+            "advanced": {"crit_rate": 81.1, "crit_dmg": 180.2},
+        },
+        "light_cone": None, "skills": [], "relics": {"sets": [], "pieces": []},
+        "warnings": ["缺少属性：物理属性伤害提高"],
+    }
+    missing_crit_total = {label: value for label, value in TOTALS.items() if label != "暴击伤害"}
+    assert "暴击伤害" in _validated_stat_labels(previous["stats"], TOTALS)
+    assert "暴击伤害" not in _validated_stat_labels(previous["stats"], missing_crit_total)
+
+    unvalidated_changed = deepcopy(previous)
+    unvalidated_changed["stats"]["advanced"]["crit_dmg"] = 170.2
+    unvalidated_changed["warnings"] = []
+    assert _backfill_regressed(previous, unvalidated_changed, {"暴击伤害"}, set())
+
+    # 校验丢失但数值相同（例如补跑修好了图标警告）仍允许替换。
+    assert not _backfill_regressed(previous, deepcopy(previous), {"暴击伤害"}, set())
+    # 首轮未校验、补跑校验通过并修正数值时仍允许替换。
+    assert not _backfill_regressed(unvalidated_changed, deepcopy(previous), set(), {"暴击伤害"})
+
+
+def test_backfill_keeps_first_pass_when_validated_crit_loses_total_validation(tmp_path):
+    from copy import deepcopy
+
+    reader = SectionReader()
+    job = CharacterExport(reader, output=str(tmp_path / "out.json"), partial=str(tmp_path / "part.json"), backfill=True)
+    first_stats = {
+        "base": {
+            "hp": {"total": 3025, "base": 2106, "extra": 919},
+            "atk": {"total": 2968, "base": 1222, "extra": 1746},
+            "def": {"total": 1101, "base": 923, "extra": 177},
+            "spd": {"total": 107, "base": 107, "extra": 0},
+        },
+        "advanced": {"crit_rate": 81.1, "crit_dmg": 180.2},
+        "damage": {},
+        "other": {},
+    }
+    backfill_stats = deepcopy(first_stats)
+    backfill_stats["advanced"]["crit_dmg"] = 170.2
+    results = [
+        (first_stats, ["缺少属性：物理属性伤害提高"]), (first_stats, ["缺少属性：物理属性伤害提高"]),
+        (backfill_stats, []),
+    ]
+    reader.finish_stats = lambda pending, totals: results.pop(0)
+    job.read_character()
+    first = job.characters[0]
+    assert first["warnings"] == ["缺少属性：物理属性伤害提高"]
+    assert first["stats"]["advanced"]["crit_dmg"] == 180.2
+
+    # 补跑图标噪声消失，但详情页缺少暴击伤害总值，弹窗误读成 170.2，且没有新增警告。
+    reader.first_summary = full_summary_lines(without=("暴击伤害",))
+    reader.begin_summary = lambda: (Done(reader.first_summary), reader.avatar)
+    job._backfill_previous = {("火花", "欢愉"): (0, first)}
+    job.seen.discard(("火花", "欢愉"))
+    job.read_character()
+    assert results == []
+    assert job.characters == [first]
+
+
 def test_backfill_regression_check_covers_confirmed_fields():
     from copy import deepcopy
 

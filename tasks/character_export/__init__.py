@@ -69,7 +69,49 @@ def _warned_stat_labels(warnings):
     return {label for label in labels if label in parser.ALL_STATS}
 
 
-def _backfill_regressed(previous, current):
+def _stat_value(character, label):
+    stats = character.get("stats")
+    if not isinstance(stats, dict):
+        return None
+    if label in parser.BASE_STATS:
+        rows = stats.get("base")
+        row = rows.get(parser.BASE_STATS[label]) if isinstance(rows, dict) else None
+        return row.get("total") if isinstance(row, dict) else None
+    if label in ("暴击率", "暴击伤害"):
+        rows = stats.get("advanced")
+        key = parser.ADVANCED_STATS[label]
+        return rows.get(key) if isinstance(rows, dict) and key in rows else None
+    return None
+
+
+def _validated_stat_labels(stats, totals):
+    """返回详情页总值存在且与弹窗读数一致的属性标签。"""
+    if not isinstance(stats, dict) or not isinstance(totals, dict):
+        return set()
+    validated = set()
+    base = stats.get("base")
+    if isinstance(base, dict):
+        for label, key in parser.BASE_STATS.items():
+            row = base.get(key)
+            total = totals.get(label)
+            if total is None or not isinstance(row, dict):
+                continue
+            base_value, extra_value = row.get("base"), row.get("extra")
+            if row.get("total") != total or base_value is None or extra_value is None:
+                continue
+            if abs(total - base_value - extra_value) <= 1:
+                validated.add(label)
+    advanced = stats.get("advanced")
+    if isinstance(advanced, dict):
+        for label in ("暴击率", "暴击伤害"):
+            key = parser.ADVANCED_STATS[label]
+            total = totals.get(label)
+            if total is not None and key in advanced and advanced[key] == total:
+                validated.add(label)
+    return validated
+
+
+def _backfill_regressed(previous, current, previous_validated=(), current_validated=None):
     """补跑结果是否丢失了首轮已确认的数据，警告数不能单独作为替换依据。"""
     if previous.get("element") is not None and current.get("element") is None:
         return True
@@ -90,6 +132,9 @@ def _backfill_regressed(previous, current):
             if any(key in rows and label not in previous_stat_problems and label in current_stat_problems
                    for label, key in table.items()):
                 return True
+    lost_validated = set(previous_validated) - set(current_validated or ())
+    if any(_stat_value(previous, label) != _stat_value(current, label) for label in lost_validated):
+        return True
     previous_cone = previous.get("light_cone")
     if previous_cone is not None:
         current_cone = current.get("light_cone")
@@ -129,6 +174,7 @@ class CharacterExport:
         self.failed = []
         self.interrupted_character = False
         self._backfill_previous = {}
+        self._stat_validation = {}
 
     def run(self):
         try:
@@ -309,9 +355,11 @@ class CharacterExport:
         missing = [label for label in parser.BASE_STATS if label not in totals]
         if missing:
             warnings.append(f"详情页没有读到{'、'.join(missing)}，未能交叉校验")
+        used_totals = [totals]
         stats, problems = _finish(stats, lambda pending: reader.finish_stats(pending, totals),
-                                  lambda _: self._reread_stats(totals))
+                                  lambda _: self._reread_stats(totals, used_totals))
         warnings += problems
+        validated = _validated_stat_labels(stats, used_totals[0])
         skills, problems = _finish(skills, reader.finish_traces, lambda _: reader.read_skills_by_panel())
         warnings += problems
         light_cone, problems = _finish(light_cone, reader.finish_light_cone,
@@ -336,13 +384,14 @@ class CharacterExport:
             "relics": {"sets": relics["sets"], "pieces": [_public_piece(piece) for piece in relics["pieces"]]},
             "warnings": warnings,
         }
-        self.seen.add(_character_key(summary))
         key = _character_key(summary)
+        self.seen.add(key)
         if key in self._backfill_previous:
             index, previous = self._backfill_previous.pop(key)
-            regressed = _backfill_regressed(previous, character)
+            regressed = _backfill_regressed(previous, character, self._stat_validation.get(key, set()), validated)
             if len(warnings) <= len(previous["warnings"]) and not regressed:
                 self.characters[index] = character
+                self._stat_validation[key] = validated
                 log.info(f"[补全] {name}（{summary['path']}/{element}）警告 {len(previous['warnings'])} -> {len(warnings)}")
             elif regressed:
                 log.info(f"[补全] {name} 补跑结果丢失已确认数据（警告 {len(previous['warnings'])} -> {len(warnings)}），保留上次结果")
@@ -350,6 +399,7 @@ class CharacterExport:
                 log.info(f"[补全] {name} 警告未减少（{len(previous['warnings'])} -> {len(warnings)}），保留上次结果")
         else:
             self.characters.append(character)
+            self._stat_validation[key] = validated
             log.info(f"[{len(self.characters)}] {name}（{summary['path']}/{element}）"
                      f"{summary['level']} 级 {eidolon} 魂")
         self._save(self.partial, False)
@@ -399,10 +449,14 @@ class CharacterExport:
         except parser.ParseError:
             return totals
 
-    def _reread_stats(self, totals):
+    def _reread_stats(self, totals, used=None):
         # 总值不符时可能是详情页读错了，弹窗的背景更干净，所以总值以这次重新识别的为准
         fresh = self._reread_totals({})
-        return self.reader.finish_stats(self.reader.begin_stats(careful=True), {**totals, **fresh})
+        merged = {**totals, **fresh}
+        data, problems = self.reader.finish_stats(self.reader.begin_stats(careful=True), merged)
+        if used is not None:
+            used[0] = merged
+        return data, problems
 
     def _read_eidolon(self):
         try:
