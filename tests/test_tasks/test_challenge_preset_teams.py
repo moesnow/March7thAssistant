@@ -257,13 +257,16 @@ def test_select_preset_team_reuses_sync_name_normalization_for_punctuation_and_m
 
     challenge.automation.screenshot = None
     challenge.automation.find_element.return_value = False
-    challenge.automation.calculate_text_position.side_effect = lambda box, relative=False: (box[0], box[2])
-    challenge.automation.click_element_with_pos.return_value = True
+    challenge.automation.click_element_with_pos.reset_mock()
+    clicked_targets = []
 
     def fake_click(target, *a, **kw):
-        if target == "预设编队":
+        clicked_targets.append(target)
+        if target in ("预设编队", "黄泉队！", "阮?梅队"):
+            challenge.automation.last_click_status = "clicked"
             return True
-        # 精确匹配未命中时，OCR 列表里实际读出带首尾标点和中点误识的文本
+        # 精确匹配未命中（not_found）时，使用识别到的原始文本重新走带新帧核验的 click_element
+        challenge.automation.last_click_status = "not_found"
         challenge.automation.ocr_result = [
             (box_other, ("黄泉队2", 0.99)),
             (box_punct, ("黄泉队！", 0.98)),
@@ -274,11 +277,31 @@ def test_select_preset_team_reuses_sync_name_normalization_for_punctuation_and_m
     challenge.automation.click_element.side_effect = fake_click
 
     assert owner.select_preset_team("黄泉队", None, switch_team=False) is True
-    challenge.automation.click_element_with_pos.assert_called_with((box_punct[0], box_punct[2]))
+    assert "黄泉队！" in clicked_targets
+    challenge.automation.click_element_with_pos.assert_not_called()
 
-    challenge.automation.click_element_with_pos.reset_mock()
+    clicked_targets.clear()
     assert owner.select_preset_team("阮·梅队", None, switch_team=False) is True
-    challenge.automation.click_element_with_pos.assert_called_with((box_dot[0], box_dot[2]))
+    assert "阮?梅队" in clicked_targets
+    challenge.automation.click_element_with_pos.assert_not_called()
+
+
+def test_click_preset_name_does_not_click_old_coordinates_on_stale_screenshot(challenge):
+    owner = challenge.instance
+    box_stale = ((20, 120), (180, 120), (180, 150), (20, 150))
+    challenge.automation.click_element_with_pos.reset_mock()
+    calls = []
+
+    def fake_stale_click(target, *a, **kw):
+        calls.append(target)
+        challenge.automation.last_click_status = "stale_screenshot"
+        challenge.automation.ocr_result = [(box_stale, ("黄泉队！", 0.99))]
+        return False
+
+    challenge.automation.click_element.side_effect = fake_stale_click
+    assert owner._click_preset_name("黄泉队", (0, 0, 1, 1)) is False
+    assert calls == ["黄泉队"]
+    challenge.automation.click_element_with_pos.assert_not_called()
 
 
 def test_stellar_preset_mode_accepts_preset_tab_on_subsequent_nodes_and_validates(stellar, monkeypatch):

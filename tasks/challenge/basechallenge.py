@@ -90,21 +90,31 @@ class BaseChallenge(ABC):
     def _click_preset_name(preset_name, crop):
         if auto.click_element(preset_name, "text", crop=crop, max_retries=2, retry_delay=0.3, include=False):
             return True
+        status = getattr(auto, "last_click_status", None)
+        if isinstance(status, str) and status != "not_found":
+            return False
         target_norm = normalize_preset_ocr_text(preset_name)
         ocr_result = getattr(auto, "ocr_result", None)
         if not target_norm or not isinstance(ocr_result, (list, tuple)):
             return False
+        raw_candidates = []
         for item in ocr_result:
             if not isinstance(item, (list, tuple)) or len(item) != 2:
                 continue
             box, text_info = item
             if not box or not isinstance(text_info, (list, tuple)) or not text_info:
                 continue
-            if normalize_preset_ocr_text(text_info[0]) == target_norm:
-                pos = auto.calculate_text_position(box, relative=False)
-                if pos and auto.click_element_with_pos(pos):
-                    return True
-        return False
+            raw_text = text_info[0]
+            if not isinstance(raw_text, str) or not raw_text.strip() or raw_text == preset_name:
+                continue
+            if normalize_preset_ocr_text(raw_text) == target_norm and raw_text not in raw_candidates:
+                raw_candidates.append(raw_text)
+        if not raw_candidates:
+            return False
+        fallback_target = raw_candidates[0] if len(raw_candidates) == 1 else tuple(raw_candidates)
+        return bool(
+            auto.click_element(fallback_target, "text", crop=crop, max_retries=2, retry_delay=0.3, include=False)
+        )
 
     def select_preset_team(self, preset_name, team_image_path, *, switch_team=True):
         '''通过游戏内「预设编队」标签选择队伍'''
@@ -127,7 +137,7 @@ class BaseChallenge(ABC):
         time.sleep(0.8)
 
         found = self._click_preset_name(preset_name, preset_list_crop)
-        if not found:
+        if not found and getattr(auto, "last_click_status", None) not in ("deadline_reached", "dispatch_failed"):
             # 依次向下、向上有限翻页查找，兼顾游戏记忆上次列表滚动位置的场景。
             for start, end in (
                 ((300 / 1920, 840 / 1080), (300 / 1920, 350 / 1080)),
@@ -142,6 +152,8 @@ class BaseChallenge(ABC):
                     time.sleep(0.3)
                     if self._click_preset_name(preset_name, preset_list_crop):
                         found = True
+                        break
+                    if getattr(auto, "last_click_status", None) in ("deadline_reached", "dispatch_failed"):
                         break
                     if before is not None and after is not None:
                         unchanged = unchanged + 1 if changed_ratio(before, after) <= 0.01 else 0

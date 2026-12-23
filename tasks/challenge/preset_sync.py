@@ -321,7 +321,7 @@ def parse_roster_members(
 
 def _ocr_crop(crop: tuple[float, float, float, float]):
     auto.take_screenshot(crop=crop)
-    auto.perform_ocr()
+    auto.perform_ocr(raise_on_error=True)
     return list(auto.ocr_result or [])
 
 
@@ -415,6 +415,7 @@ def scan_in_game_preset_teams(*, max_drags: int = MAX_TEAM_DRAGS) -> PresetScanR
             _record_issue("未回到 01 号编队页签")
 
         scanned: list[dict] = []
+        seen_names: dict[str, str] = {}
         visited: set[str] = set()
         reached_end = False
 
@@ -463,8 +464,18 @@ def scan_in_game_preset_teams(*, max_drags: int = MAX_TEAM_DRAGS) -> PresetScanR
                         log.warning(f"编队 {label}（「{entry['name']}」）识别到重复角色 {entry['members']}，已跳过以免写入非法预设")
                         _record_issue(f"编队页签 {label} 识别到重复角色")
                     else:
+                        team_name = entry["name"]
+                        if team_name in seen_names:
+                            prev_label = seen_names[team_name]
+                            log.warning(
+                                f"编队 {label} 的名称「{team_name}」与编队 {prev_label} 归一化后重名，"
+                                "本次将按不完整扫描处理并保留无法明确匹配的旧编队"
+                            )
+                            _record_issue(f"编队页签 {label} 与 {prev_label} 名称归一化后重名")
+                        else:
+                            seen_names[team_name] = label
                         scanned.append(entry)
-                        log.info(f"已识别编队 {label}：「{entry['name']}」-> {entry['members']}")
+                        log.info(f"已识别编队 {label}：「{team_name}」-> {entry['members']}")
                 else:
                     log.debug(f"编队 {label} 为空，已忽略")
 
@@ -504,8 +515,36 @@ def scan_in_game_preset_teams(*, max_drags: int = MAX_TEAM_DRAGS) -> PresetScanR
             restore_main(screen, "同步游戏内预设编队")
 
 
+def _uses_shared_account_plan(config) -> bool:
+    """多账号模式下存在多个账号且当前绑定账号使用「共享方案」时返回 True。"""
+    if not isinstance(getattr(config, "bound_account", None), str):
+        return False
+    layer = getattr(config, "_account_layer", None)
+    row = getattr(layer, "row", None)
+    if not isinstance(row, Mapping) or row.get("plan", "shared") == "independent":
+        return False
+    store = getattr(layer, "store", None)
+    if store is None:
+        return True
+    try:
+        accounts = store.index().get("accounts", ())
+    except Exception:
+        return True
+    return len(accounts) > 1
+
+
+def _warn_skip_shared_plan_auto_sync() -> None:
+    log.warning(
+        "当前账号在多账号模式下使用「共享方案」，已跳过自动同步预设编队以免覆盖其他账号配置；"
+        "如需按账号自动同步，请在「账号」页将该账号切换为「独立方案」"
+    )
+
+
 def sync_preset_teams(*, allow_skip_on_error: bool = False) -> bool:
     """执行一次游戏内预设编队扫描并写回配置。"""
+    if allow_skip_on_error and _uses_shared_account_plan(cfg):
+        _warn_skip_shared_plan_auto_sync()
+        return False
     log.hr("同步游戏内预设编队", 0)
     try:
         known_ids = frozenset(get_raw_character_names().keys())
@@ -516,6 +555,7 @@ def sync_preset_teams(*, allow_skip_on_error: bool = False) -> bool:
 
         valid_teams: list[dict] = []
         extra_issues: list[str] = []
+        seen_valid_names: set[str] = set()
         for team in result.teams:
             members = team.get("members", ()) if isinstance(team, Mapping) else ()
             if has_duplicate_preset_members(members):
@@ -523,6 +563,13 @@ def sync_preset_teams(*, allow_skip_on_error: bool = False) -> bool:
                 log.warning(f"预设编队「{label}」包含重复角色 {members}，已跳过以免写入非法配置")
                 extra_issues.append(f"编队「{label}」存在重复角色")
                 continue
+            raw_name = str(team.get("name", "") or "").strip() if isinstance(team, Mapping) else ""
+            name_confirmed = bool(team.get("name_confirmed", bool(raw_name))) if isinstance(team, Mapping) else False
+            if name_confirmed and raw_name:
+                if raw_name in seen_valid_names:
+                    extra_issues.append(f"编队名称「{raw_name}」归一化后重名")
+                else:
+                    seen_valid_names.add(raw_name)
             valid_teams.append(team)
 
         if not valid_teams:
@@ -579,6 +626,9 @@ def sync_preset_teams(*, allow_skip_on_error: bool = False) -> bool:
 def auto_sync_on_game_entry() -> bool:
     """每次进入游戏时按开关自动同步游戏内预设编队（默认关闭；失败不阻塞主任务）。"""
     if not bool(cfg.get_value("challenge_preset_auto_sync_enable", False)):
+        return False
+    if _uses_shared_account_plan(cfg):
+        _warn_skip_shared_plan_auto_sync()
         return False
     try:
         if get_ui_profile(cfg).name == "touch_720":

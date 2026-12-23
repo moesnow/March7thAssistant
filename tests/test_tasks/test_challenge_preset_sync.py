@@ -204,7 +204,7 @@ def test_scan_in_game_preset_teams_sweeps_multiple_pages_without_activating(monk
                     self.ocr_result.append((_box(x, 90), (path, 0.99)))
             return Image.new("RGB", (100, 100)), (0, 0, 100, 100), 1
 
-        def perform_ocr(self):
+        def perform_ocr(self, *, raise_on_error=False):
             pass
 
         def calculate_text_position(self, box, relative=False):
@@ -353,7 +353,7 @@ def test_incomplete_scan_preserves_existing_presets_and_reports_failure(monkeypa
                 self.ocr_result = []
             return Image.new("RGB", (100, 100)), (0, 0, 100, 100), 1
 
-        def perform_ocr(self):
+        def perform_ocr(self, *, raise_on_error=False):
             pass
 
         def calculate_text_position(self, box, relative=False):
@@ -458,7 +458,7 @@ def test_unconfirmed_team_name_marks_scan_incomplete_without_false_rename(monkey
                     self.ocr_result = []
             return Image.new("RGB", (100, 100)), (0, 0, 100, 100), 1
 
-        def perform_ocr(self):
+        def perform_ocr(self, *, raise_on_error=False):
             pass
 
         def calculate_text_position(self, box, relative=False):
@@ -656,7 +656,7 @@ def test_failed_tab_switch_resets_selected_and_reselects_next_tab(monkeypatch):
                 self.ocr_result = []
             return Image.new("RGB", (100, 100)), (0, 0, 100, 100), 1
 
-        def perform_ocr(self):
+        def perform_ocr(self, *, raise_on_error=False):
             pass
 
         def calculate_text_position(self, box, relative=False):
@@ -813,7 +813,7 @@ def test_scan_skips_team_with_duplicate_characters_and_marks_incomplete(monkeypa
                 self.ocr_result = []
             return Image.new("RGB", (100, 100)), (0, 0, 100, 100), 1
 
-        def perform_ocr(self):
+        def perform_ocr(self, *, raise_on_error=False):
             pass
 
         def calculate_text_position(self, box, relative=False):
@@ -933,3 +933,179 @@ def test_scan_skips_restore_main_on_base_exception_interrupt(exc_cls, monkeypatc
         mod.scan_in_game_preset_teams()
     assert fake_screen.change_to.call_count == 1
     fake_screen.change_to.assert_called_once_with("configure_team")
+
+
+def test_ocr_error_and_normalized_name_collision_enter_incomplete_flow(monkeypatch):
+    existing = [
+        {"slot": 1, "name": "黄泉队", "members": [["Acheron", -1], ["Jiaoqiu", 1]]},
+        {"slot": 2, "name": "旧二队", "members": [["Firefly", -1], ["RuanMei", 2]]},
+    ]
+
+    class OcrErrorOnSlot1Auto:
+        def __init__(self):
+            self.selected = "01"
+            self.positions = {}
+            self.ocr_result = []
+            self._fail_roster = False
+
+        def take_screenshot(self, crop=None):
+            self._fail_roster = False
+            if crop == mod.TEAM_TABS:
+                frame = Image.new("RGB", (930, 88))
+                self.ocr_result = []
+                self.positions = {}
+                for idx, label in enumerate(("01", "02")):
+                    center = 90 + idx * 140
+                    if label == self.selected:
+                        ImageDraw.Draw(frame).rectangle((center - 45, 76, center + 45, 78), fill="white")
+                    box = ((center - 20, 14), (center + 20, 14), (center + 20, 49), (center - 20, 49))
+                    self.ocr_result.append((box, (label, 0.99)))
+                    self.positions[self.calculate_text_position(box, False)] = label
+                return frame, (0, 0, 930, 88), 1
+            if crop == mod.ROSTER_SCAN and self.selected == "01":
+                self._fail_roster = True
+                self.ocr_result = []
+            elif crop == mod.ROSTER_SCAN and self.selected == "02":
+                self.ocr_result = [
+                    (_box(250, 35), ("流萤", 0.99)),
+                    (_box(250, 90), ("毁灭", 0.99)),
+                    (_box(660, 35), ("阮·梅", 0.99)),
+                    (_box(660, 90), ("同谐", 0.99)),
+                ]
+            elif crop == mod.TEAM_NAME_TOP_LEFT and self.selected == "02":
+                self.ocr_result = [(_box(60, 15), ("编队", 0.99)), (_box(120, 58), ("旧二队", 0.98))]
+            else:
+                self.ocr_result = []
+            return Image.new("RGB", (100, 100)), (0, 0, 100, 100), 1
+
+        def perform_ocr(self, *, raise_on_error=False):
+            # 模拟真实 Automation.perform_ocr：默认吞异常置空，仅 raise_on_error=True 时抛出
+            if self._fail_roster:
+                self.ocr_result = []
+                if raise_on_error:
+                    raise RuntimeError("OCR 推理异常")
+
+        def calculate_text_position(self, box, relative=False):
+            return box[0], box[2]
+
+        def click_element_with_pos(self, pos):
+            if pos in self.positions:
+                self.selected = self.positions[pos]
+            return True
+
+        def find_element(self, target, *args, **kwargs):
+            return True
+
+    state = {"challenge_preset_teams": existing, "challenge_preset_sync_timestamp": 1600000000}
+    fake_cfg = Mock()
+    fake_cfg.get_value.side_effect = lambda key, default=None: state.get(key, default)
+    mod, _, _, _, _ = _load_preset_sync(auto_mock=OcrErrorOnSlot1Auto(), screen_mock=Mock(), cfg_mock=fake_cfg)
+    monkeypatch.setattr(mod, "drag_list", Mock(return_value=True))
+    monkeypatch.setattr(mod, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0, time=lambda: 1700002000))
+    monkeypatch.setitem(mod._choose_tab.__globals__, "time", SimpleNamespace(sleep=Mock(), monotonic=lambda: 0.0))
+
+    # 1) 01 号编队成员 OCR 异常：不得当成空队做 complete 全量覆盖，必须保留旧「黄泉队」
+    assert mod.sync_preset_teams(allow_skip_on_error=True) is False
+    updates = fake_cfg.set_values.call_args.args[0]
+    assert "challenge_preset_sync_timestamp" not in updates
+    by_name = {entry["name"]: entry for entry in updates["challenge_preset_teams"]}
+    assert by_name["黄泉队"]["members"] == [["Acheron", -1], ["Jiaoqiu", 1]]
+    assert by_name["旧二队"]["members"] == [["Firefly", -1], ["RuanMei", 2]]
+
+    # 2) 队名归一化碰撞（例如游戏内「黄泉队」与「黄泉队！」都归一化为「黄泉队」）：
+    # 更新能明确匹配的「黄泉队」，并保留未能明确匹配的「旧二队」
+    fake_cfg.set_values.reset_mock()
+    monkeypatch.setattr(
+        mod,
+        "scan_in_game_preset_teams",
+        Mock(return_value=mod.PresetScanResult(
+            teams=[
+                {"slot": 1, "name": "黄泉队", "name_confirmed": True, "members": ["Acheron", "Pela"]},
+                {"slot": 2, "name": "黄泉队", "name_confirmed": True, "members": ["Firefly", "RuanMei"]},
+            ],
+            complete=True,
+        )),
+    )
+    assert mod.sync_preset_teams(allow_skip_on_error=True) is False
+    collision_updates = fake_cfg.set_values.call_args.args[0]
+    assert "challenge_preset_sync_timestamp" not in collision_updates
+    collision_by_name = {entry["name"]: entry for entry in collision_updates["challenge_preset_teams"]}
+    assert collision_by_name["黄泉队"]["members"] == [["Acheron", -1], ["Pela", 0]]
+    assert collision_by_name["旧二队"]["members"] == [["Firefly", -1], ["RuanMei", 2]]
+
+
+def test_multi_account_shared_plan_skips_auto_sync_and_independent_plan_isolates(tmp_path, monkeypatch):
+    from module.accounts import layers, runtime
+    from module.accounts.store import AccountStore
+    from module.config import config as config_module
+    from module.config.config import Config
+    from utils import paths
+    from utils.registry import gameaccount
+
+    monkeypatch.delenv("MARCH7TH_CONFIG_READONLY", raising=False)
+    monkeypatch.delenv("MARCH7TH_DESKTOP_TWIN", raising=False)
+    monkeypatch.delenv(paths.RECOVERY_ENV, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(config_module, "_DIAG_FILE", str(tmp_path / "diag.log"))
+    monkeypatch.setattr(Config, "_readonly", False)
+    monkeypatch.setattr(layers, "server_for_path", lambda _p: "cn")
+    monkeypatch.setattr(runtime, "server_for_path", lambda _p: "cn")
+
+    uid_a, uid_b = "100000789", "100000456"
+    store = AccountStore(tmp_path / "accounts", role="ui")
+    for uid in (uid_a, uid_b):
+        reg_file = store.path(uid, "login.reg")
+        reg_file.parent.mkdir(parents=True)
+        reg_file.write_bytes((
+            f"Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\{gameaccount.reg_path_cn}]\r\n"
+            f'"{gameaccount.uid_key}"=dword:{int(uid):08x}\r\n'
+        ).encode("utf-16"))
+    store.index()
+
+    real_cfg = object.__new__(Config)
+    Config.__init__(
+        real_cfg,
+        "assets/config/version.txt",
+        "assets/config/config.example.yaml",
+        str(tmp_path / "config.yaml"),
+    )
+    presets_a = [{"slot": 1, "name": "黄泉队", "members": [["Acheron", -1], ["Jiaoqiu", 1]]}]
+    real_cfg.set_values({
+        "control_backend": "local",
+        "challenge_preset_auto_sync_enable": True,
+        "challenge_preset_teams": presets_a,
+        "forgottenhall_preset_enable": True,
+        "forgottenhall_preset_team1": "黄泉队",
+    })
+    layers.set_enabled(store, real_cfg, True, logged_uid=uid_a)
+
+    mod, _, _, _, _ = _load_preset_sync(cfg_mock=real_cfg)
+    scan_mock = Mock(return_value=mod.PresetScanResult(
+        teams=[{"slot": 1, "name": "飞霄队", "name_confirmed": True, "members": ["Bronya", "Pela"]}],
+        complete=True,
+    ))
+    monkeypatch.setattr(mod, "scan_in_game_preset_teams", scan_mock)
+
+    # 1) 甲乙共用默认「共享方案」：切到乙自动同步时应跳过并提示使用独立方案，不覆盖甲的预设与引用
+    task_store = AccountStore(tmp_path / "accounts", role="task")
+    real_cfg.bind_account(uid_b, runtime=True, store=task_store)
+    real_cfg._account_layer.verify_identity = lambda: None
+    assert mod.auto_sync_on_game_entry() is False
+    scan_mock.assert_not_called()
+    assert any("独立方案" in c.args[0] for c in mod.log.warning.call_args_list)
+
+    real_cfg.bind_account(uid_a, runtime=True, store=task_store)
+    assert real_cfg.get_value("challenge_preset_teams") == presets_a
+    assert real_cfg.get_value("forgottenhall_preset_team1") == "黄泉队"
+
+    # 2) 乙切换为「独立方案」后可独立自动同步写回，切回甲仍完整保留甲原配置
+    store.update(uid_b, plan="independent")
+    real_cfg.bind_account(uid_b, runtime=True, store=task_store)
+    real_cfg._account_layer.verify_identity = lambda: None
+    assert mod.auto_sync_on_game_entry() is True
+    assert real_cfg.get_value("forgottenhall_preset_team1") == "飞霄队"
+    assert real_cfg.get_value("challenge_preset_teams")[0]["name"] == "飞霄队"
+
+    real_cfg.bind_account(uid_a, runtime=True, store=task_store)
+    assert real_cfg.get_value("challenge_preset_teams") == presets_a
+    assert real_cfg.get_value("forgottenhall_preset_team1") == "黄泉队"

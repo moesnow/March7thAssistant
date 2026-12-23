@@ -386,8 +386,8 @@ def merge_synced_presets(
         else _default_known_character_ids()
     )
 
-    prepared: list[dict] = []
-    seen_confirmed_names: set[str] = set()
+    candidates_raw: list[dict] = []
+    name_counts: dict[str, int] = {}
     for raw in scanned_teams:
         if not isinstance(raw, Mapping):
             continue
@@ -412,18 +412,56 @@ def merge_synced_presets(
         if not any(member_names) or has_duplicate_preset_members(member_names):
             continue
 
-        # 若游戏内存在重名编队，跳过重复项以免违反名称唯一约束或抢占旧条目匹配
         if name_confirmed and raw_name:
-            if raw_name in seen_confirmed_names:
-                continue
-            seen_confirmed_names.add(raw_name)
+            name_counts[raw_name] = name_counts.get(raw_name, 0) + 1
 
-        prepared.append({
+        candidates_raw.append({
             "raw_name": raw_name,
             "name_confirmed": name_confirmed,
             "slot": slot_num,
             "members": member_names,
+            "name_collided": False,
         })
+
+    # 若多支编队名称归一化后碰撞，仅保留能与既有同名条目唯一明确匹配的一支（或无既有条目冲突时的首支新增），
+    # 并强制保留所有未被消费的旧条目，防止碰撞重名覆盖或误删其他旧编队。
+    colliding_names = {name for name, count in name_counts.items() if count > 1}
+    prepared: list[dict] = []
+    if not colliding_names:
+        prepared = candidates_raw
+    else:
+        kept_colliding: set[int] = set()
+        for cname in colliding_names:
+            group = [
+                (idx, item) for idx, item in enumerate(candidates_raw)
+                if item["name_confirmed"] and item["raw_name"] == cname
+            ]
+            old_same_name = next((entry for entry in existing if entry.get("name") == cname), None)
+            if old_same_name is not None:
+                scored = []
+                for idx, item in group:
+                    same_slot = int(item["slot"] is not None and old_same_name.get("slot") == item["slot"])
+                    overlap, jaccard = _member_overlap_score(old_same_name, item["members"], known_ids)
+                    scored.append(((same_slot, overlap, jaccard), idx))
+                scored.sort(key=lambda pair: pair[0], reverse=True)
+                if scored[0][0] > (0, 0, 0.0) and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+                    kept_colliding.add(scored[0][1])
+            else:
+                overlaps_existing = any(
+                    (item["slot"] is not None and old_entry.get("slot") == item["slot"])
+                    or _member_overlap_score(old_entry, item["members"], known_ids)[0] > 0
+                    for _idx, item in group
+                    for old_entry in existing
+                )
+                if not overlaps_existing:
+                    kept_colliding.add(group[0][0])
+
+        for idx, item in enumerate(candidates_raw):
+            if item["name_confirmed"] and item["raw_name"] in colliding_names:
+                if idx not in kept_colliding:
+                    continue
+                item = {**item, "name_collided": True}
+            prepared.append(item)
 
     matched_existing: dict[int, int] = {}
     consumed_existing: set[int] = set()
@@ -448,6 +486,8 @@ def merge_synced_presets(
         for old_idx, old_entry in enumerate(existing):
             if old_idx in consumed_existing:
                 continue
+            if item.get("name_collided") and old_entry.get("name") != item["raw_name"]:
+                continue
             same_slot = item["slot"] is not None and old_entry.get("slot") == item["slot"]
             same_name = bool(item["name_confirmed"] and item["raw_name"] and old_entry.get("name") == item["raw_name"])
             if not same_slot and not same_name:
@@ -467,7 +507,7 @@ def merge_synced_presets(
 
     # Pass 3：无成员重合但已确认同名（例如手动录入纯站位留空预设的首次同步）
     for scan_idx, item in enumerate(prepared):
-        if scan_idx in matched_existing or not item["name_confirmed"] or not item["raw_name"]:
+        if scan_idx in matched_existing or item.get("name_collided") or not item["name_confirmed"] or not item["raw_name"]:
             continue
         for old_idx, old_entry in enumerate(existing):
             if old_idx in consumed_existing:
@@ -479,7 +519,7 @@ def merge_synced_presets(
 
     # Pass 4：无成员重合但同 slot（例如同槽位整队改名，或未确认队名时按 slot 还原旧名）
     for scan_idx, item in enumerate(prepared):
-        if scan_idx in matched_existing or item["slot"] is None:
+        if scan_idx in matched_existing or item.get("name_collided") or item["slot"] is None:
             continue
         for old_idx, old_entry in enumerate(existing):
             if old_idx in consumed_existing:
@@ -571,7 +611,7 @@ def merge_synced_presets(
         merged.append(entry)
         seen_names.add(final_name)
 
-    if not complete:
+    if not complete or colliding_names:
         for idx, old_entry in enumerate(existing):
             if idx in consumed_existing:
                 continue
