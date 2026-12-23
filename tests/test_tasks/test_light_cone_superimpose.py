@@ -95,7 +95,7 @@ def test_finishing_the_scan_succeeds_with_or_without_a_superimpose_result(bag, m
     show_one_cone(bag, missing=missing)
 
     assert synthesis.Synthesis.lc3star_superimpose() is True
-    bag.auto.press_key.assert_called_once_with("esc", wait_time=3)
+    bag.auto.press_key.assert_called_once_with("esc")
     messages = [entry.args[0] for entry in bag.log.info.call_args_list]
     assert ("3星光锥叠加完成，继续查找" in messages) is (missing is None)
     assert bag.scroll.call_count == (5 if missing is None else 6)
@@ -106,7 +106,7 @@ def test_unconfirmed_superimpose_receipt_returns_failure(bag):
     show_one_cone(bag, missing="close.png")
 
     assert synthesis.Synthesis.lc3star_superimpose() is False
-    bag.auto.press_key.assert_called_once_with("esc", wait_time=3)
+    bag.auto.press_key.assert_called_once_with("esc")
     assert "叠影结果未确认" in bag.log.error.call_args.args[0]
 
 
@@ -635,3 +635,28 @@ def test_unconfirmed_sort_direction_continues_past_four_star_to_superimpose_thre
     assert page["n"] >= 1
     messages = [entry.args[0] for entry in bag.log.info.call_args_list]
     assert "3星光锥叠加完成，继续查找" in messages
+
+
+def test_esc_return_handles_background_interrupt_when_list_recovered_and_fails_when_stuck(bag):
+    # 1) 后台模式 press_key("esc") 虽返回 False，但界面已回到光锥列表（可见 filter.png）：应正常继续
+    show_one_cone(bag)
+    base_find = bag.auto.find_element.side_effect
+
+    def find_with_filter(path, kind, *args, **kwargs):
+        if str(path).endswith("filter.png"):
+            return ((100, 960), (150, 1000))
+        return base_find(path, kind, *args, **kwargs)
+
+    bag.auto.find_element.side_effect = find_with_filter
+    bag.auto.press_key.return_value = False
+    assert synthesis.Synthesis.lc3star_superimpose() is True
+    bag.auto.press_key.assert_called_once_with("esc")
+
+    # 2) 重试仍返回 False 且未回到光锥列表（无 filter.png）：必须报错失败
+    bag.auto.press_key.reset_mock()
+    show_one_cone(bag)
+    bag.auto.press_key.return_value = False
+    assert synthesis.Synthesis.lc3star_superimpose() is False
+    assert bag.auto.press_key.call_count == 2
+    assert "无法返回光锥列表" in bag.log.error.call_args.args[0]
+

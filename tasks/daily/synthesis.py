@@ -560,8 +560,14 @@ class Synthesis:
                         outcome = "unknown"
 
         time.sleep(2)
-        if auto.press_key("esc", wait_time=3) is False:
-            raise RuntimeError("无法返回光锥列表")
+        if auto.press_key("esc") is False:
+            time.sleep(1)
+            if not auto.find_element("./assets/images/share/synthesis/filter.png", "image", 0.9):
+                if auto.press_key("esc") is False:
+                    time.sleep(1)
+                    if not auto.find_element("./assets/images/share/synthesis/filter.png", "image", 0.9):
+                        raise RuntimeError("无法返回光锥列表")
+        time.sleep(2)
         return outcome
 
     # @staticmethod
