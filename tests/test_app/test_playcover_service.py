@@ -150,7 +150,7 @@ def test_windows_and_linux_keep_their_three_cards():
 @pytest.mark.parametrize("apple", [True, False])
 def test_mac_replaces_local_client_with_playcover(monkeypatch, apple):
     monkeypatch.setattr(backend, "supported_platform", lambda: apple)
-    playcover, cloud, adb = backend.options("darwin")
+    playcover, _yaagl, cloud, adb = backend.options("darwin")
     assert (playcover.value, cloud.value, adb.value) == ("playcover", "cloud", "adb")
     assert playcover.experimental and playcover.available is apple
     assert "Apple Silicon" in playcover.unavailable_reason

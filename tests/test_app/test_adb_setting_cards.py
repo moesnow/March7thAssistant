@@ -41,8 +41,9 @@ def test_chooser_updates_from_existing_cloud_config(settings_page):
     interface, config, path = settings_page
     config.set_values({"cloud_game_enable": True})
     chooser = interface.pages["run_mode"].chooser
-    # macOS 上 PlayCover 占用本地客户端的位置，始终是三张卡片。
-    assert list(chooser.cards) == ["playcover" if sys.platform == "darwin" else "local", "cloud", "adb"]
+    # macOS 上 PlayCover 占用本地客户端的位置，并提供实验性的 YaaGL。
+    expected = ["playcover", "yaagl", "cloud", "adb"] if sys.platform == "darwin" else ["local", "cloud", "adb"]
+    assert list(chooser.cards) == expected
     assert chooser.cards["cloud"].isSelected()
     before = path.read_bytes()
     chooser.refresh()
@@ -624,7 +625,7 @@ def test_settings_page_has_single_connection_tab(settings_page):
     assert interface.categoryList.items["run_mode"].text() == "运行方式"
     if sys.platform == "darwin":
         # 配置仍是本地客户端：macOS 不显示这张卡片，提示用户重新选择。
-        assert set(page.chooser.cards) == {"adb", "cloud", "playcover"}
+        assert set(page.chooser.cards) == {"adb", "cloud", "playcover", "yaagl"}
         assert not any(card.isSelected() for card in page.chooser.cards.values())
         assert "本地客户端" in page.chooser.errorLabel.text() and not page.chooser.errorLabel.isHidden()
     else:

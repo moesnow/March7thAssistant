@@ -579,7 +579,7 @@ def test_mac_wizard_offers_playcover_without_choosing_it(panel, qtbot, monkeypat
                         lambda report: checks.append(report(CheckResult("chip", PASS, "Apple Silicon"))))
     model, dialog = panel("local", windows=False, platform="darwin")
     step = dialog.currentStep()
-    assert list(step.cards) == ["playcover", "cloud", "adb"]
+    assert list(step.cards) == ["playcover", "yaagl", "cloud", "adb"]
     # 配置里的本地客户端在 Mac 上不能用，默认选云游戏，不替用户选实验性的 PlayCover。
     assert step.value() == "cloud" and step.cards["playcover"].option.available is apple
     click(qtbot, step.cards["playcover"])
@@ -597,6 +597,33 @@ def test_mac_wizard_offers_playcover_without_choosing_it(panel, qtbot, monkeypat
     assert len(checks) == 1 and card.results["chip"].status == PASS
     click(qtbot, dialog.nextButton)
     assert dialog.currentStep() is not game and len(checks) == 1
+
+
+def test_mac_wizard_checks_yaagl_permissions(panel, qtbot, monkeypatch):
+    """选 YaaGL 后，这一步会自动跑一次权限检查并显示缺哪项。"""
+    from app.tools.adb_service import FAIL, PASS, CheckResult
+    monkeypatch.setattr("app.content.backend.supported_platform", lambda: True)
+    reports = []
+
+    def checks(report):
+        report(CheckResult("system", PASS, "macOS"))
+        report(CheckResult("screen", FAIL, "没有开启", tr("请在 系统设置 › 隐私与安全性 › 屏幕录制 里勾选小助手")))
+
+    monkeypatch.setattr("app.tools.yaagl_service.run_environment_checks", checks)
+    model, dialog = panel("local", windows=False, platform="darwin")
+    step = dialog.currentStep()
+    click(qtbot, step.cards["yaagl"])
+    assert step.value() == "yaagl"
+    click(qtbot, dialog.nextButton)
+    assert model.calls[-1] == ("backend", "yaagl")
+
+    game = dialog.currentStep()
+    assert game.titleLabel.text() == tr("准备 YaaGL")
+    card = game.page().environmentCard
+    qtbot.waitUntil(lambda: card.checkButton.text() == tr("重新检查"), timeout=5000)
+    assert [card.results[key].status for key in ("system", "screen")] == [PASS, FAIL]
+    assert "屏幕录制" in card.rows["screen"].guide.text()
+    assert not game.page().pathCard.isHidden()
 
 
 def test_run_mode_summary_names_backends_hidden_on_this_platform():

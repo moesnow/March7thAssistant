@@ -10,6 +10,40 @@ from unittest.mock import Mock, patch
 from tools import kitchen_entry as entry, kitchen_flow as flow
 
 
+def test_save_sample_accepts_rgba_frames(tmp_path):
+    """YaaGL 截图是 RGBA，取样保存成 JPEG 不能再报 cannot write mode RGBA as JPEG。"""
+    from PIL import Image
+
+    from tools.kitchen import _save_sample
+
+    _save_sample(Image.new("RGBA", (40, 30), (10, 20, 30, 0)), tmp_path / "sample.jpg")
+
+    with Image.open(tmp_path / "sample.jpg") as saved:
+        assert saved.mode == "RGB" and saved.size == (40, 30)
+
+
+def test_templates_follow_the_resource_dir_of_the_frozen_app(tmp_path, monkeypatch):
+    """打包版把资源放在 Contents/Resources，模板必须经 resource_dir() 定位，不能按 exe 目录拼路径。"""
+    import shutil
+
+    from utils.autoplot_config import Img
+
+    root = Path(__file__).resolve().parents[2]
+    (tmp_path / "assets/images/screen").mkdir(parents=True)
+    (tmp_path / "assets/images/share/plot").mkdir(parents=True)
+    shutil.copy(root / "assets/images/screen/main.png", tmp_path / "assets/images/screen/main.png")
+    shutil.copy(root / "assets/images/share/plot/start.png", tmp_path / "assets/images/share/plot/start.png")
+    monkeypatch.setattr("utils.paths.resource_dir", lambda: tmp_path)
+    entry._world_template.cache_clear()
+    flow._dialog_template.cache_clear()
+    try:
+        assert entry._world_template().shape == (29, 32)
+        assert flow._dialog_template(Img.START[0]).shape == (19, 18, 3)
+    finally:
+        entry._world_template.cache_clear()
+        flow._dialog_template.cache_clear()
+
+
 def rows(*names):
     return tuple((name, .3 + i * .09) for i, name in enumerate(names))
 
