@@ -31,7 +31,7 @@
   "requires_healer_keys": ["Castorice", "Mydei", "Blade"],
   "true_healer_keys": ["Hyacine", "Lingsha", "Huohuo", "Gallagher", "Luocha", "Lynx", "Natasha", "Bailu"],
   "pure_shielder_keys": ["Aventurine", "Gepard", "DanHengPermansorTerrae", "March7th"],
-  "anti_oneshot_sustain_keys": ["Hyacine", "Pearl", "FuXuan", "DanHengPermansorTerrae", "Lingsha", "Aventurine"],
+  "anti_oneshot_sustain_keys": ["Hyacine", "Pearl", "FuXuan", "DanHengPermansorTerrae", "Aventurine", "Gepard"],
   "cleanse_healer_keys": ["Hyacine", "Pearl", "Huohuo", "Lingsha", "Gallagher", "Luocha", "Lynx", "Natasha"],
   "fixed_speed_support_keys": ["Robin"],
   "sp_battery_keys": ["Sparkle"],
@@ -56,6 +56,198 @@
   "sustain_eidolon_survival_bonus": {
     "FuXuan": {"min_eidolon": 2, "mult": 1.05}
   },
+  "eidolon_breakpoints": {
+    "Cyrene": {
+      "1": {"dps_mult": 1.12},
+      "2": {"support_mult": 1.20, "dps_mult": 1.12, "relax_specialist_off_fit": 0.88},
+      "4": {"dps_mult": 1.12},
+      "6": {"support_mult": 1.18, "dps_mult": 1.16}
+    },
+    "Tribbie": {
+      "1": {"support_mult": 1.24},
+      "2": {"dps_mult": 1.20},
+      "4": {"support_mult": 1.14},
+      "6": {"dps_mult": 1.30}
+    },
+    "Robin": {
+      "1": {"support_mult": 1.20},
+      "2": {"support_mult": 1.10},
+      "6": {"dps_mult": 1.35}
+    },
+    "RobinSummeretto": {
+      "1": {"support_mult": 1.16, "dps_mult": 1.10},
+      "2": {"support_mult": 1.14, "dps_mult": 1.15}
+    },
+    "RuanMei": {
+      "1": {"support_mult": 1.16},
+      "2": {"support_mult": 1.06},
+      "6": {"dps_mult": 1.25, "support_mult": 1.08}
+    },
+    "YaoGuang": {
+      "1": {"support_mult": 1.18, "dps_mult": 1.12},
+      "2": {"support_mult": 1.14, "dps_mult": 1.14}
+    },
+    "Sunday": {
+      "1": {"support_mult": 1.18},
+      "2": {"support_mult": 1.10},
+      "6": {"support_mult": 1.16}
+    },
+    "Sparkle": {
+      "1": {"support_mult": 1.12},
+      "2": {"support_mult": 1.18},
+      "6": {"support_mult": 1.15}
+    },
+    "Bronya": {
+      "1": {"clear_sp_hungry": true},
+      "2": {"support_mult": 1.08},
+      "6": {"support_mult": 1.14}
+    },
+    "Fugue": {
+      "1": {"support_mult": 1.18},
+      "2": {"support_mult": 1.14}
+    },
+    "TheDahlia": {
+      "1": {"support_mult": 1.16},
+      "2": {"support_mult": 1.14}
+    },
+    "Cipher": {
+      "1": {"support_mult": 1.14, "dps_mult": 1.12},
+      "2": {"support_mult": 1.14}
+    },
+    "Cerydra": {
+      "1": {"support_mult": 1.16},
+      "2": {"support_mult": 1.14}
+    },
+    "Jiaoqiu": {
+      "1": {"support_mult": 1.16},
+      "2": {"dps_mult": 1.28},
+      "6": {"support_mult": 1.22}
+    },
+    "Evernight": {
+      "1": {"support_mult": 1.16, "dps_mult": 1.12},
+      "2": {"dps_mult": 1.22}
+    },
+    "Castorice": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.26},
+      "6": {"dps_mult": 1.25}
+    },
+    "TheHerta": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.26},
+      "6": {"dps_mult": 1.22}
+    },
+    "Firefly": {
+      "1": {"dps_mult": 1.12, "clear_sp_hungry": true},
+      "2": {"dps_mult": 1.26},
+      "6": {"dps_mult": 1.20}
+    },
+    "Acheron": {
+      "1": {"dps_mult": 1.10},
+      "2": {"dps_mult": 1.16, "dps_path_min_count": 2},
+      "6": {"dps_mult": 1.24}
+    },
+    "Feixiao": {
+      "1": {"dps_mult": 1.12},
+      "2": {"dps_mult": 1.24},
+      "6": {"dps_mult": 1.24}
+    },
+    "Phainon": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.26}
+    },
+    "Mydei": {
+      "1": {"dps_mult": 1.16},
+      "2": {"dps_mult": 1.16}
+    },
+    "Aglaea": {
+      "1": {"dps_mult": 1.24},
+      "2": {"dps_mult": 1.14}
+    },
+    "SilverWolfLV999": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.20}
+    },
+    "AeonAha": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.20}
+    },
+    "Sparxie": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.20}
+    },
+    "Evanescia": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.18}
+    },
+    "Archer": {
+      "1": {"dps_mult": 1.18, "clear_sp_hungry": true},
+      "2": {"dps_mult": 1.14}
+    },
+    "Saber": {
+      "1": {"dps_mult": 1.12},
+      "2": {"dps_mult": 1.16}
+    },
+    "HimekoNova": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.18}
+    },
+    "Kafka": {
+      "1": {"dps_mult": 1.14, "support_mult": 1.12},
+      "2": {"support_mult": 1.12, "dps_mult": 1.08}
+    },
+    "BlackSwan": {
+      "1": {"support_mult": 1.18, "dps_mult": 1.12}
+    },
+    "Hysilens": {
+      "1": {"dps_mult": 1.16, "support_mult": 1.14},
+      "2": {"dps_mult": 1.16}
+    },
+    "Yunli": {
+      "1": {"dps_mult": 1.18}
+    },
+    "Jade": {
+      "1": {"dps_mult": 1.14, "support_mult": 1.10}
+    },
+    "Anaxa": {
+      "1": {"support_mult": 1.14, "dps_mult": 1.10},
+      "2": {"support_mult": 1.16}
+    },
+    "FuXuan": {
+      "1": {"support_mult": 1.08},
+      "2": {"sustain_mult": 1.08},
+      "4": {"sustain_mult": 1.08},
+      "6": {"dps_mult": 1.25}
+    },
+    "Hyacine": {
+      "1": {"sustain_mult": 1.15, "support_mult": 1.16},
+      "2": {"support_mult": 1.10}
+    },
+    "Pearl": {
+      "1": {"sustain_mult": 1.10, "support_mult": 1.14},
+      "2": {"support_mult": 1.12, "dps_mult": 1.12}
+    },
+    "Aventurine": {
+      "1": {"sustain_mult": 1.12, "support_mult": 1.12},
+      "2": {"support_mult": 1.12}
+    },
+    "DanHengPermansorTerrae": {
+      "1": {"support_mult": 1.16},
+      "2": {"sustain_mult": 1.12, "dps_mult": 1.18}
+    },
+    "Huohuo": {
+      "1": {"sustain_mult": 1.10, "support_mult": 1.12}
+    },
+    "Lingsha": {
+      "1": {"support_mult": 1.18, "dps_mult": 1.14}
+    },
+    "Luocha": {
+      "1": {"support_mult": 1.12}
+    },
+    "Gepard": {
+      "2": {"sustain_mult": 1.06}
+    }
+  },
   "sustain_path_synergy": {
     "Pearl": {"path": "欢愉", "tiers": [[4, 1.22], [3, 1.10]]},
     "Hyacine": {"path": "记忆", "tiers": [[2, 1.15]]}
@@ -77,10 +269,10 @@
   },
   "dps_path_requirements": {
     "TheHerta": {"path": "智识", "min_count": 2, "penalty": 0.76},
-    "Acheron": {"path": "虚无", "min_count": 2, "penalty": 0.80}
+    "Acheron": {"path": "虚无", "min_count": 3, "penalty": 0.80}
   },
   "anti_synergy_pairs": [
-    ["Castorice", "Huohuo", 0.85]
+    ["Castorice", "Huohuo", 0.78]
   ],
   "technique_priority_starter_keys": ["Castorice"],
   "technique_state_engage_keys": ["Castorice", "Firefly", "Feixiao", "Rappa", "Boothill"],

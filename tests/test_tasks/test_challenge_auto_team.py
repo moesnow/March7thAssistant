@@ -953,4 +953,81 @@ def test_corrupted_utf16_or_bad_bytes_cache_falls_back_to_manual_teams(tmp_path,
     assert fake_mode.stellar.team3 == manual_t3
 
 
+def test_eidolon_breakpoints_unlock_mechanics_and_scale_value():
+    meta = auto_team.load_challenge_meta()
+    name_map = auto_team.load_character_name_map()
+
+    def _mk(name, path, elem, *, eidolon=0, hp=3400, atk=2800, spd=135, cr=70, cd=140, ohb=0):
+        c = _char(name, path, elem, eidolon=eidolon)
+        c["stats"] = {
+            "base": {
+                "hp": {"total": hp, "base": 1200, "extra": hp - 1200},
+                "atk": {"total": atk, "base": 1200, "extra": atk - 1200},
+                "def": {"total": 1200, "base": 600, "extra": 600},
+                "spd": {"total": spd, "base": 100, "extra": spd - 100},
+            },
+            "advanced": {
+                "crit_rate": cr, "crit_dmg": cd, "break_effect": 0.0,
+                "outgoing_healing": ohb, "energy_regen": 119.4, "effect_hit_rate": 0.0,
+                "effect_res": 0.0, "elation": 0.0,
+            },
+            "damage": {},
+        }
+        k = auto_team.resolve_character_key(c, name_map, trailblazer_gender="stelle")
+        role = auto_team.classify_role(k, c, meta)
+        m = auto_team._compute_character_metrics(k, c, role, meta)
+        m.update({"key": k, "role": role, "path": path, "element": elem, "mode_mult": 1.0})
+        return m
+
+    # 1) 昔涟 E2 放宽跨体系专拐折扣并显著提升团队真伤增幅，E2 昔涟跨队远强于 E0 昔涟跨队
+    herta = _mk("大黑塔", "智识", "冰", hp=3010, atk=3100, spd=144)
+    rin = _mk("远坂凛", "智识", "量子", hp=3190, atk=2700, spd=140)
+    fuxuan = _mk("符玄", "存护", "量子", eidolon=4, hp=6600, spd=130)
+    cyrene_e0 = _mk("昔涟", "记忆", "冰", eidolon=0, hp=5500, spd=170)
+    cyrene_e2 = _mk("昔涟", "记忆", "冰", eidolon=2, hp=5500, spd=170)
+    assert cyrene_e0["eidolon_relax_off_fit"] is None
+    assert cyrene_e2["eidolon_relax_off_fit"] >= 0.85
+    s_off_e0, _ = auto_team.evaluate_team_composition([herta, fuxuan, rin, cyrene_e0], "memoryofchaos", meta=meta)
+    s_off_e2, _ = auto_team.evaluate_team_composition([herta, fuxuan, rin, cyrene_e2], "memoryofchaos", meta=meta)
+    assert s_off_e2 > s_off_e0 * 1.18
+
+    # 2) 黄泉 E2 将 3 虚无（自身+2名虚无队友）门槛降为 2 虚无（自身+1名虚无队友），配单虚无+同谐拐时不再吃 0.80 惩罚
+    ach_e0 = _mk("黄泉", "虚无", "雷", eidolon=0)
+    ach_e2 = _mk("黄泉", "虚无", "雷", eidolon=2)
+    jiaoqiu = _mk("椒丘", "虚无", "火")
+    sparkle = _mk("花火", "同谐", "量子", cd=190)
+    assert ach_e0["eidolon_dps_path_min_count"] is None
+    assert ach_e2["eidolon_dps_path_min_count"] == 2
+    s_ach_e0, _ = auto_team.evaluate_team_composition([ach_e0, fuxuan, jiaoqiu, sparkle], "memoryofchaos", meta=meta)
+    s_ach_e2, _ = auto_team.evaluate_team_composition([ach_e2, fuxuan, jiaoqiu, sparkle], "memoryofchaos", meta=meta)
+    # 若 E2 生效，既免除 0.80 惩罚又叠加星魂质变，增幅应明显超过单纯线性星魂倍率（1.18x）
+    assert s_ach_e2 > s_ach_e0 * 1.65
+
+    # 3) 流萤 E1 解除耗点标记，与另一耗点队友同队时不再触发双耗点 SP 惩罚
+    ff_e0 = _mk("流萤", "毁灭", "火", eidolon=0)
+    ff_e1 = _mk("流萤", "毁灭", "火", eidolon=1)
+    assert ff_e0["eidolon_clear_sp_hungry"] is False
+    assert ff_e1["eidolon_clear_sp_hungry"] is True
+
+    # 4) 符玄 E4 与防秒杀机制：3010 血脆皮主 C（大黑塔）在混沌回忆中配真减伤防秒杀 E4 符玄高于纯奶灵砂
+    lingsha_e0 = _mk("灵砂", "丰饶", "火", eidolon=0, hp=3950, atk=2600, spd=145, ohb=34.5)
+    tribbie = _mk("缇宝", "同谐", "量子", hp=6000, spd=88)
+    s_fx4, _ = auto_team.evaluate_team_composition([herta, fuxuan, tribbie, rin], "memoryofchaos", meta=meta)
+    s_ls0, _ = auto_team.evaluate_team_composition([herta, lingsha_e0, tribbie, rin], "memoryofchaos", meta=meta)
+    assert s_fx4 > s_ls0
+
+    # 5) eidolon_breakpoints 非法 schema 必须被 _validate_meta 拒绝
+    base_meta = json.loads(auto_team.BUNDLED_META_PATH.read_text(encoding="utf-8"))
+    for bad_eb in (
+        {"Cyrene": {"7": {"support_mult": 1.2}}},
+        {"Cyrene": {"2": {"support_mult": True}}},
+        {"Cyrene": {"2": {"support_mult": -1.0}}},
+        {"Cyrene": {"2": {"relax_specialist_off_fit": "0.88"}}},
+        {"Acheron": {"2": {"dps_path_min_count": True}}},
+        {"Firefly": {"1": {"clear_sp_hungry": "yes"}}},
+    ):
+        assert auto_team._validate_meta(dict(base_meta, eidolon_breakpoints=bad_eb)) is False
+
+
+
 

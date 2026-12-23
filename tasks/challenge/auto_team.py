@@ -176,6 +176,32 @@ def _validate_meta(data: Any) -> bool:
                 return False
             if "mult" in rule and not _is_number(rule["mult"]):
                 return False
+    if "eidolon_breakpoints" in data:
+        eb = data["eidolon_breakpoints"]
+        if not isinstance(eb, dict):
+            return False
+        for char_key, tiers in eb.items():
+            if not isinstance(char_key, str) or not isinstance(tiers, dict):
+                return False
+            for threshold_key, rule in tiers.items():
+                if not isinstance(threshold_key, str) or not threshold_key.isdigit():
+                    return False
+                th_int = int(threshold_key)
+                if th_int < 1 or th_int > 6 or not isinstance(rule, dict):
+                    return False
+                for num_k in ("dps_mult", "support_mult", "sustain_mult"):
+                    if num_k in rule and (not _is_number(rule[num_k]) or float(rule[num_k]) <= 0):
+                        return False
+                if "relax_specialist_off_fit" in rule:
+                    val = rule["relax_specialist_off_fit"]
+                    if not _is_number(val) or float(val) < 0 or float(val) > 1.5:
+                        return False
+                if "dps_path_min_count" in rule:
+                    val = rule["dps_path_min_count"]
+                    if not _is_int(val) or val < 0:
+                        return False
+                if "clear_sp_hungry" in rule and not isinstance(rule["clear_sp_hungry"], bool):
+                    return False
     if "sustain_path_synergy" in data:
         syn = data["sustain_path_synergy"]
         if not isinstance(syn, dict):
@@ -673,6 +699,45 @@ def _combat_set_bonuses(char: dict[str, Any], spd: float, hp: float) -> tuple[fl
     return bonus_cr, bonus_cd, bonus_dmg, special_mult
 
 
+def _resolve_eidolon_breakpoints(char_key: str, eidolon: float, meta: dict[str, Any]) -> dict[str, Any]:
+    """按社区元数据汇总角色在当前星魂下已激活的关键质变倍率与机制解锁。"""
+    dps_mult = 1.0
+    support_mult = 1.0
+    sustain_mult = 1.0
+    relax_off_fit: float | None = None
+    dps_path_min_count: int | None = None
+    clear_sp_hungry = False
+
+    tiers = (meta.get("eidolon_breakpoints") or {}).get(char_key)
+    if isinstance(tiers, dict) and eidolon >= 1:
+        for threshold_key, rule in sorted(tiers.items(), key=lambda kv: int(kv[0])):
+            if not isinstance(rule, dict) or eidolon < int(threshold_key):
+                continue
+            if "dps_mult" in rule:
+                dps_mult *= float(rule["dps_mult"])
+            if "support_mult" in rule:
+                support_mult *= float(rule["support_mult"])
+            if "sustain_mult" in rule:
+                sustain_mult *= float(rule["sustain_mult"])
+            if "relax_specialist_off_fit" in rule:
+                val = float(rule["relax_specialist_off_fit"])
+                relax_off_fit = val if relax_off_fit is None else max(relax_off_fit, val)
+            if "dps_path_min_count" in rule:
+                val = int(rule["dps_path_min_count"])
+                dps_path_min_count = val if dps_path_min_count is None else min(dps_path_min_count, val)
+            if rule.get("clear_sp_hungry") is True:
+                clear_sp_hungry = True
+
+    return {
+        "dps_mult": min(max(dps_mult, 0.5), 1.65),
+        "support_mult": min(max(support_mult, 0.5), 1.55),
+        "sustain_mult": min(max(sustain_mult, 0.5), 1.45),
+        "relax_specialist_off_fit": relax_off_fit,
+        "dps_path_min_count": dps_path_min_count,
+        "clear_sp_hungry": clear_sp_hungry,
+    }
+
+
 def _compute_character_metrics(
     char_key: str,
     char: dict[str, Any],
@@ -688,6 +753,7 @@ def _compute_character_metrics(
     is_sub_dps = char_key in set(meta.get("sub_dps_keys", ()))
 
     eidolon = float(char.get("eidolon") or 0)
+    bp = _resolve_eidolon_breakpoints(char_key, eidolon, meta)
     if is_four_star:
         eidolon_mult = 1.0 + 0.025 * min(eidolon, 6.0)
         rarity_mult = 0.84
@@ -842,6 +908,11 @@ def _compute_character_metrics(
             * (1.0 + 0.04 * min(eidolon, 4.0)) * (0.90 if is_four_star else 1.0)
         )
 
+    # 叠加星魂关键质变倍率（数据驱动，避免所有星魂被当成同等线性微涨）
+    dps_output *= bp["dps_mult"]
+    support_amp *= bp["support_mult"]
+    sustain_power *= bp["sustain_mult"]
+
     # 综合单卡参考分（用于候选排序与对外 investment_score 展示）
     if role == "dps":
         overall = dps_output
@@ -861,6 +932,9 @@ def _compute_character_metrics(
         "is_sub_dps": is_sub_dps,
         "hp": hp,
         "spd": spd,
+        "eidolon_relax_off_fit": bp["relax_specialist_off_fit"],
+        "eidolon_dps_path_min_count": bp["dps_path_min_count"],
+        "eidolon_clear_sp_hungry": bp["clear_sp_hungry"],
         "eq": eq,
     }
 
@@ -1100,7 +1174,11 @@ def evaluate_team_composition(
             path_ok = bool(req_path) and sum(1 for x in members if x["path"] == req_path) >= min_cnt
             dps_ok = bool(allowed_dps) and primary_dps_key in allowed_dps
             if not (path_ok or dps_ok):
-                return float(rule.get("off_fit", 0.6))
+                base_off_fit = float(rule.get("off_fit", 0.6))
+                relax = mem.get("eidolon_relax_off_fit")
+                if relax is not None:
+                    return max(base_off_fit, float(relax))
+                return base_off_fit
         return 1.0
 
     for mem in support_members:
@@ -1120,11 +1198,14 @@ def evaluate_team_composition(
     eff_support_amp = support_amp_sum if support_amp_sum <= 1.25 else (1.25 + (support_amp_sum - 1.25) * 0.55)
     total_amp = 1.0 + eff_support_amp + best_pkg_amp + bis_amp
 
-    # 由社区元数据驱动的主 C 命途编队约束（如双智识/双虚无行迹门槛）
+    # 由社区元数据驱动的主 C 命途编队约束（如双智识/双虚无行迹门槛，支持黄泉 E2 等星魂降门槛解锁）
     dps_req = (m.get("dps_path_requirements") or {}).get(primary_dps_key)
     if isinstance(dps_req, dict):
         req_path = dps_req.get("path")
         min_cnt = int(dps_req.get("min_count", 2))
+        eid_min = primary_dps.get("eidolon_dps_path_min_count") if primary_dps else None
+        if eid_min is not None:
+            min_cnt = min(min_cnt, int(eid_min))
         if req_path and sum(1 for mem in members if mem["path"] == req_path) < min_cnt:
             total_amp *= float(dps_req.get("penalty", 0.80))
 
@@ -1164,8 +1245,11 @@ def evaluate_team_composition(
             mem["role"] != "sustain" and 0 < float(mem.get("hp", 0.0)) < 3400.0
             for mem in members
         )
-        if has_fragile_carry and sus_key not in anti_oneshot and float(sustain_members[0].get("spd", 130.0)) < 120.0:
-            survival_mult *= 0.86
+        if has_fragile_carry and sus_key not in anti_oneshot:
+            if float(sustain_members[0].get("spd", 130.0)) < 120.0:
+                survival_mult *= 0.81
+            elif mode in ("memoryofchaos", "apocalyptic"):
+                survival_mult *= 0.94
     else:
         # 双生存位挤压输出坑位
         best_sp = max(float(s.get("sustain_power", 0.8)) for s in sustain_members)
@@ -1180,7 +1264,10 @@ def evaluate_team_composition(
     sp_hungry_keys = set(m.get("sp_hungry_keys", ()))
     sp_positive_keys = set(m.get("sp_positive_keys", ()))
     sp_battery_keys = set(m.get("sp_battery_keys", ()))
-    hungry_cnt = len(keys & sp_hungry_keys)
+    hungry_cnt = sum(
+        1 for mem in members
+        if mem["key"] in sp_hungry_keys and not mem.get("eidolon_clear_sp_hungry")
+    )
     positive_cnt = len(keys & sp_positive_keys)
     sp_mult = 1.0
     if hungry_cnt >= 2 and positive_cnt == 0:
@@ -1678,6 +1765,9 @@ def build_ranked_plans_with_scores(
                 "sustain_power": metrics["sustain_power"],
                 "hp": metrics["hp"],
                 "spd": metrics["spd"],
+                "eidolon_relax_off_fit": metrics["eidolon_relax_off_fit"],
+                "eidolon_dps_path_min_count": metrics["eidolon_dps_path_min_count"],
+                "eidolon_clear_sp_hungry": metrics["eidolon_clear_sp_hungry"],
                 "base_score": metrics["overall"],
                 "mode_mult": mode_mult,
                 "mode_score": metrics["overall"] * mode_mult,
