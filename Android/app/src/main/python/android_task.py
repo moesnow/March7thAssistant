@@ -1151,7 +1151,8 @@ def _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log, *,
                     return True
             if (now - last_ocr_check_at) >= 12.0:
                 last_ocr_check_at = now
-                if hasattr(screen, "dismiss_story_recap") and screen.dismiss_story_recap(take_screenshot=False):
+                dismiss_popup = getattr(screen, "dismiss_startup_popup", None) or getattr(screen, "dismiss_story_recap", None)
+                if callable(dismiss_popup) and dismiss_popup(take_screenshot=False):
                     _sleep_webcloud_startup(2.0, bridge)
                     continue
             if clicked_enter_at is not None and (now - clicked_enter_at) >= 20.0 and (now - last_esc_at) >= 8.0:

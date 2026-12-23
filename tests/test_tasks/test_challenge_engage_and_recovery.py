@@ -53,7 +53,7 @@ def test_recover_current_screen_falls_back_to_esc_when_not_on_challenge_exit(mon
     scr = object.__new__(screen_mod.Screen)
     scr.logger = Mock()
     scr._warn_overlay_monitor_text_if_needed = Mock()
-    scr.dismiss_story_recap = Mock(return_value=False)
+    scr.dismiss_startup_popup = Mock(return_value=False)
 
     scr.recover_current_screen()
     auto.press_key.assert_called_once_with("esc")
@@ -222,7 +222,7 @@ def test_recover_current_screen_captures_bottom_crop_for_challenge_exit(monkeypa
     scr = object.__new__(screen_mod.Screen)
     scr.logger = Mock()
     scr._warn_overlay_monitor_text_if_needed = Mock()
-    scr.dismiss_story_recap = Mock(return_value=False)
+    scr.dismiss_startup_popup = Mock(return_value=False)
 
     scr.recover_current_screen()
     exit_calls = [

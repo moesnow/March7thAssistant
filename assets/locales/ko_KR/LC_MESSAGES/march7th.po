@@ -14808,3 +14808,15 @@ msgstr "선택 사항, 메시지 상세에서 요청자의 원본 IP 숨기기"
 msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"
 msgstr ""
 "bilibili 서버 개인정보 처리방침 안내를 자동으로 동의하지 못해 작업이 중단되었습니다. 기기 화면에서 처리한 뒤 다시 시도해 주세요"
+
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr "엘렌"
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr "아스트라 야오"
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr "효광•세월은 흐르는 빛처럼"
