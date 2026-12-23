@@ -53,13 +53,16 @@ def test_upgrade_selected_character_level_handles_insufficient_materials(monkeyp
     auto = Mock()
     auto.ocr_result = [(((0, 0), (10, 0), (10, 10), (0, 10)), ("等级 60/60", 0.99))]
     auto.click_element.side_effect = lambda text, *args, **kwargs: text == "晋阶"
-    auto.find_element.side_effect = lambda text, *args, **kwargs: text == "材料不足"
+    auto.find_element.side_effect = lambda text, *args, **kwargs: (
+        text == "材料不足" or (isinstance(text, (tuple, list)) and "材料不足" in text)
+    )
     monkeypatch.setattr(character_level, "auto", auto)
     monkeypatch.setattr(character_level, "time", SimpleNamespace(sleep=Mock()))
 
     result = character_level.upgrade_selected_character_level(target_level=80)
     assert result["stopped_reason"] == "insufficient_materials"
     assert result["ascensions"] == 0
+    assert auto.find_element.call_count == 1
     auto.press_key.assert_called_with("esc")
 
 
@@ -469,7 +472,11 @@ def test_ascend_material_synthesis_and_smart_equip_apply_plan(monkeypatch):
     monkeypatch.setattr(character_level.time, "sleep", lambda *a: None)
     monkeypatch.setattr(character_level, "_read_current_level_pair", lambda: (60, 60))
     monkeypatch.setattr(character_level.auto, "click_element", lambda target, *a, **kw: target == "晋阶")
-    monkeypatch.setattr(character_level.auto, "find_element", lambda target, *a, **kw: target == "材料合成")
+    monkeypatch.setattr(
+        character_level.auto,
+        "find_element",
+        lambda target, *a, **kw: target == "材料合成" or (isinstance(target, (tuple, list)) and "材料合成" in target),
+    )
     monkeypatch.setattr(character_level.auto, "press_key", lambda *a, **kw: True)
     res_lv = character_level.upgrade_selected_character_level(target_level=80, max_steps=2)
     assert res_lv["stopped_reason"] == "insufficient_materials"
