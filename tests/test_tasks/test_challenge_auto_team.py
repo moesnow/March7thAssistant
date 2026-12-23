@@ -1028,6 +1028,45 @@ def test_eidolon_breakpoints_unlock_mechanics_and_scale_value():
     ):
         assert auto_team._validate_meta(dict(base_meta, eidolon_breakpoints=bad_eb)) is False
 
+    # 6) 固定面板双 DoT 队：输出位卡芙卡的团队星魂增幅（support_mult）在固定个人 dps_mult 时仍真实提升队伍总分
+    base_meta_zero_aura = json.loads(auto_team.BUNDLED_META_PATH.read_text(encoding="utf-8"))
+    base_meta_zero_aura["eidolon_breakpoints"]["Kafka"]["1"] = {"dps_mult": 1.14}
+    base_meta_zero_aura["eidolon_breakpoints"]["Kafka"]["2"] = {"dps_mult": 1.08}
+    base_meta_with_aura = json.loads(auto_team.BUNDLED_META_PATH.read_text(encoding="utf-8"))
+    base_meta_with_aura["eidolon_breakpoints"]["Kafka"]["1"] = {"dps_mult": 1.14, "support_mult": 1.12}
+    base_meta_with_aura["eidolon_breakpoints"]["Kafka"]["2"] = {"dps_mult": 1.08, "support_mult": 1.12}
+
+    def _mk_with(meta_obj, name, path, elem, *, eidolon=0):
+        c = _char(name, path, elem, eidolon=eidolon)
+        k = auto_team.resolve_character_key(c, name_map, trailblazer_gender="stelle")
+        role = auto_team.classify_role(k, c, meta_obj)
+        m = auto_team._compute_character_metrics(k, c, role, meta_obj)
+        m.update({"key": k, "role": role, "path": path, "element": elem, "mode_mult": 1.0})
+        return m
+
+    dot_no_aura = [
+        _mk_with(base_meta_zero_aura, "卡芙卡", "虚无", "雷", eidolon=2),
+        _mk_with(base_meta_zero_aura, "黑天鹅", "虚无", "风", eidolon=0),
+        _mk_with(base_meta_zero_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with(base_meta_zero_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    dot_with_aura = [
+        _mk_with(base_meta_with_aura, "卡芙卡", "虚无", "雷", eidolon=2),
+        _mk_with(base_meta_with_aura, "黑天鹅", "虚无", "风", eidolon=0),
+        _mk_with(base_meta_with_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with(base_meta_with_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    s_no_aura, _ = auto_team.evaluate_team_composition(dot_no_aura, "memoryofchaos", meta=base_meta_zero_aura)
+    s_with_aura, _ = auto_team.evaluate_team_composition(dot_with_aura, "memoryofchaos", meta=base_meta_with_aura)
+    assert s_with_aura > s_no_aura * 1.06
+
+    # 7) 条件返还战技点（Archer E1 / 布洛妮娅 E1）不再移除耗点标记，与流萤 E1 无条件不耗点区分
+    archer_e1 = _mk("Archer", "巡猎", "量子", eidolon=1)
+    bronya_e1 = _mk("布洛妮娅", "同谐", "风", eidolon=1)
+    assert archer_e1["eidolon_clear_sp_hungry"] is False
+    assert bronya_e1["eidolon_clear_sp_hungry"] is False
+
+
 
 
 

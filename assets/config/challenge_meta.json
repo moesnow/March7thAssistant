@@ -98,7 +98,6 @@
       "6": {"support_mult": 1.15}
     },
     "Bronya": {
-      "1": {"clear_sp_hungry": true},
       "2": {"support_mult": 1.08},
       "6": {"support_mult": 1.14}
     },
@@ -181,7 +180,7 @@
       "2": {"dps_mult": 1.18}
     },
     "Archer": {
-      "1": {"dps_mult": 1.18, "clear_sp_hungry": true},
+      "1": {"dps_mult": 1.18},
       "2": {"dps_mult": 1.14}
     },
     "Saber": {

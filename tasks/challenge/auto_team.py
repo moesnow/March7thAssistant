@@ -910,7 +910,12 @@ def _compute_character_metrics(
 
     # 叠加星魂关键质变倍率（数据驱动，避免所有星魂被当成同等线性微涨）
     dps_output *= bp["dps_mult"]
-    support_amp *= bp["support_mult"]
+    if role == "dps":
+        # 输出位自带明确团队星魂光环（如卡芙卡/黑天鹅/海瑟音全队 DoT 增伤与减抗）时，记录其团队增幅贡献
+        if bp["support_mult"] > 1.0:
+            support_amp = (bp["support_mult"] - 1.0) * readiness
+    else:
+        support_amp *= bp["support_mult"]
     sustain_power *= bp["sustain_mult"]
 
     # 综合单卡参考分（用于候选排序与对外 investment_score 展示）
@@ -1194,6 +1199,15 @@ def evaluate_team_composition(
         float(mem.get("support_amp", 0.0)) * float(mem.get("mode_mult", 1.0)) * _support_fit(mem)
         for mem in support_members + sustain_members
     )
+    # 若输出位本身具备明确配置的团队星魂增幅（如 DoT 双核中卡芙卡/黑天鹅/海瑟音的团队光环），作用于同体系队友
+    if len(dps_members) >= 2 or any(s.get("is_sub_dps") for s in support_members + sustain_members):
+        for mem in dps_members:
+            dps_team_amp = float(mem.get("support_amp", 0.0))
+            if dps_team_amp <= 0.0:
+                continue
+            mem_prof = mem.get("profile", "crit_atk")
+            if mem_prof == primary_profile or (mem_prof not in ("break", "dot") and primary_profile not in ("break", "dot")):
+                support_amp_sum += dps_team_amp * float(mem.get("mode_mult", 1.0))
     # 边际递减平滑（多拐叠加贴合星铁真实同乘区稀释）
     eff_support_amp = support_amp_sum if support_amp_sum <= 1.25 else (1.25 + (support_amp_sum - 1.25) * 0.55)
     total_amp = 1.0 + eff_support_amp + best_pkg_amp + bis_amp
