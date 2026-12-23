@@ -41,6 +41,7 @@ OPTIONAL = {LOGS: LOGS, SCREENSHOTS: SCREENSHOTS, "browser": PROFILE}
 TOOL_DIRS = {"universe": "3rdparty/Auto_Simulated_Universe", "fight": "3rdparty/Fhoe-Rail"}
 EXTERNAL = {"universe": ("info.yml", "info_old.yml"), "fight": ("config.json",)}
 SESSION_ENV = "M7A_SESSION_LAYOUT"
+APP_NAME = "March7thAssistant"
 
 
 def strip_windows_long_path(path: str) -> str:
@@ -405,3 +406,8 @@ def universe_config_path(tool_dir=None, *, legacy=False):
 
 def fight_config_path(tool_dir=None):
     return os.path.join(tool_dir or layout().install / TOOL_DIRS["fight"], EXTERNAL["fight"][0])
+
+
+def cli_helper_path() -> str:
+    """Bundled command-line helper used by the macOS GUI to run tasks."""
+    return str(Path(sys.executable).resolve().parent / "m7a")

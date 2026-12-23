@@ -14820,3 +14820,302 @@ msgstr "아스트라 야오"
 #: assets/config/character_names.json
 msgid "爻光·时若浮光"
 msgstr "효광•세월은 흐르는 빛처럼"
+
+#: app/workflow_interface.py:1280
+msgid "已打开截图工具"
+msgstr "캡처 도구를 열었습니다"
+
+#: module/config/platform.py:96
+msgid "无效的 control_backend：{value}，可选值为 local、cloud、adb、playcover、yaagl"
+msgstr ""
+"control_backend 값 {value}이(가) 잘못되었습니다. local, cloud, adb, playcover, yaagl 중"
+" 하나를 선택하세요."
+
+#: app/run/report.py:648
+msgid "上次没发完，这次会接着发同样的内容。"
+msgstr "지난번에 다 보내지 못해 같은 내용으로 이어서 보냅니다."
+
+#: app/card/yaagl_setting_cards.py:10
+msgid "逐项检查这台 Mac 能不能通过 YaaGL 运行，不会启动游戏，也不会操作键鼠"
+msgstr ""
+"이 Mac 에서 YaaGL 로 게임을 실행할 수 있는지 항목별로 확인합니다. 게임을 시작하거나 키보드·마우스를 조작하지 않습니다."
+
+#: app/content/backend.py:28
+msgid "YaaGL"
+msgstr "YaaGL"
+
+#: app/content/backend.py:45
+msgid "在 Mac 上运行 PC 版游戏。"
+msgstr "Mac 에서 PC 버전 게임을 실행합니다."
+
+#: app/content/backend.py:46
+msgid "YaaGL 运行方式仅支持 macOS"
+msgstr "YaaGL 실행 방식은 macOS 에서만 사용할 수 있습니다"
+
+#: app/content/settings/run_mode.py:181
+msgid "YaaGL App 路径"
+msgstr "YaaGL App 경로"
+
+#: app/content/settings/run_mode.py:187
+msgid "环境检查会截图确认画面，请等任务结束后再检查"
+msgstr "환경 검사는 화면을 캡처합니다. 작업이 끝난 뒤 다시 확인해 주세요."
+
+#: app/content/setup_model.py:396
+msgid "自动查找 YaaGL"
+msgstr "YaaGL 자동 검색"
+
+#: app/main_window.py:1716
+msgid "运行任务时会自动通过 YaaGL 启动游戏，也可以先手动打开并登录"
+msgstr "작업 실행 시 YaaGL 을 통해 자동으로 게임을 시작합니다. 미리 직접 실행해 로그인해 두어도 됩니다."
+
+#: app/main_window.py:1717
+msgid "YaaGL 不需要单独启动游戏"
+msgstr "YaaGL 은 게임을 따로 실행할 필요가 없습니다"
+
+#: app/setup/dialog.py:238
+msgid "PlayCover、YaaGL、云游戏或安卓设备"
+msgstr "PlayCover, YaaGL, 클라우드 게임 또는 Android 기기"
+
+#: app/setup/steps.py:34
+msgid "在 Mac 上通过 YaaGL 运行 PC 版游戏，用键鼠操作，支持全部任务"
+msgstr "Mac 에서 YaaGL 로 PC 버전 게임을 키보드·마우스로 조작하며 모든 작업을 지원합니다."
+
+#: app/setup/steps.py:35
+msgid "实验性功能，需要先安装 YaaGL 并手动启动一次游戏"
+msgstr "실험 기능입니다. 먼저 YaaGL 을 설치하고 게임을 한 번 직접 실행해 주세요."
+
+#: app/setup/steps.py:36
+msgid "需要开启屏幕录制和辅助功能权限，任务期间游戏窗口不能最小化"
+msgstr "화면 기록과 손쉬운 사용 권한이 필요하며, 작업 중 게임 창을 최소화하면 안 됩니다."
+
+#: app/setup/steps.py:482
+msgid "安装 YaaGL，在其中安装星穹铁道 PC 版并手动登录一次"
+msgstr "YaaGL 을 설치하고 그 안에서 Honkai: Star Rail PC 버전을 설치한 뒤 한 번 직접 로그인하세요."
+
+#: app/setup/steps.py:483
+msgid "游戏内保持 1920×1080 窗口模式，关闭 HDR"
+msgstr "게임 내에서 1920×1080 창 모드를 유지하고 HDR 을 끄세요."
+
+#: app/setup/steps.py:484
+msgid "在 系统设置 › 隐私与安全性 中为终端或小助手开启「屏幕录制」与「辅助功能」"
+msgstr "시스템 설정 › 개인정보 보호 및 보안 에서 터미널 또는 어시스턴트의 화면 기록과 손쉬운 사용을 켜세요."
+
+#: app/setup/steps.py:516
+msgid "准备 YaaGL"
+msgstr "YaaGL 준비"
+
+#: app/setup/steps.py:528
+msgid "小助手通过 YaaGL 的窗口截图和键鼠操作运行 PC 版游戏，不需要设置游戏路径。"
+msgstr "어시스턴트는 YaaGL 창을 캡처하고 키보드·마우스로 조작하므로 게임 경로를 설정할 필요가 없습니다."
+
+#: app/tools/yaagl_service.py:23
+msgid "系统"
+msgstr "시스템"
+
+#: app/tools/yaagl_service.py:24
+msgid "屏幕录制权限"
+msgstr "화면 기록 권한"
+
+#: app/tools/yaagl_service.py:25
+msgid "辅助功能权限"
+msgstr "손쉬운 사용 권한"
+
+#: app/tools/yaagl_service.py:27
+msgid "游戏窗口"
+msgstr "게임 창"
+
+#: app/tools/yaagl_service.py:34
+msgid "仅支持 macOS"
+msgstr "macOS 전용"
+
+#: app/tools/yaagl_service.py:38
+msgid "没有找到 YaaGL"
+msgstr "YaaGL 을 찾을 수 없습니다"
+
+#: app/tools/yaagl_service.py:63
+msgid "这台电脑不是 macOS"
+msgstr "이 컴퓨터는 macOS 가 아닙니다"
+
+#: app/tools/yaagl_service.py:64
+msgid "YaaGL 运行方式只在 Mac 上可用，请改用本地客户端、云·星穹铁道或安卓设备"
+msgstr ""
+"YaaGL 실행 방식은 Mac 에서만 사용할 수 있습니다. 로컬 클라이언트, 클라우드 버전 또는 Android 기기를 사용하세요."
+
+#: app/tools/yaagl_service.py:66
+msgid "macOS"
+msgstr "macOS"
+
+#: app/tools/yaagl_service.py:68
+msgid "授权后需要完全退出并重新打开小助手才会生效"
+msgstr "승인을 적용하려면 어시스턴트를 완전히 종료하고 다시 열어야 합니다."
+
+#: app/tools/yaagl_service.py:72
+msgid "请在 系统设置 › 隐私与安全性 › 屏幕录制 里勾选小助手，{restart}"
+msgstr "시스템 설정 › 개인정보 보호 및 보안 › 화면 기록 에서 어시스턴트를 선택해 주세요. {restart}"
+
+#: app/tools/yaagl_service.py:74
+msgid "无法自动确认"
+msgstr "자동으로 확인할 수 없습니다"
+
+#: app/tools/yaagl_service.py:75
+msgid "请在 系统设置 › 隐私与安全性 › 屏幕录制 里确认已勾选小助手，{restart}"
+msgstr "시스템 설정 › 개인정보 보호 및 보안 › 화면 기록 에서 어시스턴트가 선택돼 있는지 확인하세요. {restart}"
+
+#: app/tools/yaagl_service.py:77
+msgid "已开启"
+msgstr "켜져 있습니다"
+
+#: app/tools/yaagl_service.py:82
+msgid "请在 系统设置 › 隐私与安全性 › 辅助功能 里勾选小助手，否则按键和点击不会被游戏接收，{restart}"
+msgstr ""
+"시스템 설정 › 개인정보 보호 및 보안 › 손쉬운 사용 에서 어시스턴트를 선택하세요. 그렇지 않으면 게임이 키 입력과 클릭을 받지 "
+"않습니다. {restart}"
+
+#: app/tools/yaagl_service.py:86
+msgid "请在 系统设置 › 隐私与安全性 › 辅助功能 里确认已勾选小助手，{restart}"
+msgstr "시스템 설정 › 개인정보 보호 및 보안 › 손쉬운 사용 에서 어시스턴트가 선택돼 있는지 확인하세요. {restart}"
+
+#: app/tools/yaagl_service.py:94
+msgid "YaaGL 正在运行"
+msgstr "YaaGL 이 실행 중입니다"
+
+#: app/tools/yaagl_service.py:96
+msgid "没有找到 YaaGL.app"
+msgstr "YaaGL.app 을 찾을 수 없습니다"
+
+#: app/tools/yaagl_service.py:97
+msgid "请安装 YaaGL 并在其中安装星穹铁道 PC 版；装在其他位置时，请在设置里填写 YaaGL App 路径"
+msgstr ""
+"YaaGL 을 설치하고 그 안에서 Star Rail PC 버전을 설치하세요. 다른 위치에 있다면 설정에서 YaaGL App 경로를 입력해"
+" 주세요."
+
+#: app/tools/yaagl_service.py:102
+msgid "星穹铁道正在启动，还没有出现游戏窗口"
+msgstr "Star Rail 이 시작 중이며 아직 게임 창이 없습니다."
+
+#: app/tools/yaagl_service.py:103
+msgid "请在 YaaGL 里确认游戏已启动、窗口没有最小化"
+msgstr "YaaGL 에서 게임이 실행됐고 창이 최소화되지 않았는지 확인하세요."
+
+#: app/tools/yaagl_service.py:105
+msgid "游戏没有运行"
+msgstr "게임이 실행 중이 아닙니다"
+
+#: app/tools/yaagl_service.py:106
+msgid "运行任务时会自动启动 YaaGL；也可以先在 YaaGL 里手动进入游戏并登录一次"
+msgstr "작업 실행 시 YaaGL 이 자동으로 시작됩니다. 미리 YaaGL 에서 게임에 들어가 로그인해 두어도 됩니다."
+
+#: app/tools/yaagl_service.py:110
+msgid "窗口 {width}×{height}，但截图失败"
+msgstr "창 크기가 {width}×{height} 이지만 캡처에 실패했습니다"
+
+#: app/tools/yaagl_service.py:112
+msgid "请确认已开启「屏幕录制」权限，且游戏窗口没有被最小化，然后重新检查"
+msgstr "「화면 기록」권한이 켜져 있고 게임 창이 최소화되지 않았는지 확인한 뒤 다시 검사하세요."
+
+#: app/tools/yaagl_service.py:118
+msgid "截图无法解析，无法确认画面"
+msgstr "캡처를 해석할 수 없어 화면을 확인할 수 없습니다"
+
+#: app/tools/yaagl_service.py:119
+msgid "请重新检查；持续出现时请把日志反馈给开发者"
+msgstr "다시 검사해 주세요. 계속 발생하면 로그를 개발자에게 보내 주세요."
+
+#: app/tools/yaagl_service.py:123
+msgid "截图是全黑画面（{width}×{height}）"
+msgstr "캡처가 완전한 검은 화면입니다（{width}×{height}）"
+
+#: app/tools/yaagl_service.py:124
+msgid "屏幕录制权限没有生效，或游戏用了禁止截屏的渲染方式。请勾选「屏幕录制」后完全退出并重新打开小助手"
+msgstr ""
+"화면 기록 권한이 적용되지 않았거나 게임이 캡처를 막는 렌더링 방식일 수 있습니다. 「화면 기록」을 선택한 뒤 어시스턴트를 완전히 "
+"종료하고 다시 여세요."
+
+#: app/tools/yaagl_service.py:126
+msgid "窗口 {width}×{height}，画面 {pixels} 像素"
+msgstr "창 크기 {width}×{height}, 화면 {pixels} 픽셀"
+
+#: app/tools/yaagl_service.py:130
+msgid "画面比例不是 16:9，请在游戏内设置为 1920×1080 窗口模式并关闭 HDR"
+msgstr "화면 비율이 16:9 이 아닙니다. 게임에서 1920×1080 창 모드로 설정하고 HDR 을 끄세요."
+
+#: module/game/yaagl.py:65
+msgid "YaaGL 后端需要设置 ui_profile: pc_1080"
+msgstr "YaaGL 백엔드는 ui_profile: pc_1080 설정이 필요합니다"
+
+#: module/game/yaagl.py:111
+msgid "YaaGL 中的星穹铁道进程已退出，请先手动启动一次游戏，确认能正常进入"
+msgstr "YaaGL 의 Star Rail 프로세스가 종료됐습니다. 게임을 한 번 직접 실행해 정상적으로 들어가는지 확인하세요."
+
+#: module/game/yaagl.py:114
+msgid "等待 YaaGL 中的星穹铁道窗口超时。请确认 YaaGL 里已安装并启动游戏，且窗口未最小化"
+msgstr ""
+"YaaGL 의 Star Rail 창을 기다리다 시간이 초과됐습니다. YaaGL 에 게임이 설치되고 실행 중이며 창이 최소화되지 않았는지 "
+"확인하세요."
+
+#: module/game/yaagl.py:144
+msgid "找不到 YaaGL 的游戏窗口，游戏可能已退出或被最小化"
+msgstr "YaaGL 게임 창을 찾을 수 없습니다. 게임이 종료됐거나 최소화됐을 수 있습니다"
+
+#: module/game/yaagl.py:155
+msgid "YaaGL 游戏截图失败。请确认已开启「屏幕录制」权限，且游戏窗口未最小化"
+msgstr "YaaGL 게임 캡처에 실패했습니다. 「화면 기록」권한이 켜져 있고 게임 창이 최소화되지 않았는지 확인하세요."
+
+#: module/game/yaagl.py:280
+msgid "等待 YaaGL 中的星穹铁道启动超时，请检查 YaaGL 是否需要登录、更新或弹窗确认"
+msgstr ""
+"YaaGL 에서 Star Rail 시작을 기다리다 시간이 초과됐습니다. 로그인, 업데이트 또는 팝업 확인이 필요한지 확인하세요."
+
+#: module/game/yaagl_transport.py:252
+msgid "当前环境无法调用 macOS 图形接口（CoreGraphics）"
+msgstr "현재 환경에서 macOS 그래픽 API(CoreGraphics) 를 호출할 수 없습니다"
+
+#: module/game/yaagl_transport.py:258
+msgid "加载 macOS 图形接口失败：{error}"
+msgstr "macOS 그래픽 API 를 불러오지 못했습니다: {error}"
+
+#: module/game/yaagl_transport.py:400
+msgid "启动 YaaGL 失败：{error}"
+msgstr "YaaGL 을 시작하지 못했습니다: {error}"
+
+#: module/game/yaagl_transport.py:402
+msgid "未找到 YaaGL（{target}）。请先安装 YaaGL，或在设置中填写它的 App 路径"
+msgstr "YaaGL({target}) 을 찾을 수 없습니다. 먼저 YaaGL 을 설치하거나 설정에 App 경로를 입력하세요."
+
+#: module/game/yaagl_transport.py:416
+msgid "结束游戏进程失败，权限不足：{error}"
+msgstr "게임 프로세스를 종료하지 못했습니다. 권한이 부족합니다: {error}"
+
+#: tasks/game/__init__.py:232
+msgid "未能识别 YaaGL 游戏画面，请确认游戏窗口可见且已开启屏幕录制权限"
+msgstr "YaaGL 게임 화면을 인식하지 못했습니다. 게임 창이 visible 이어야 하고 화면 기록 권한이 켜져 있는지 확인하세요"
+
+#: module/search/setting_text.py:3
+msgid "YaaGL 的 App 路径，留空时按应用名 YAAGL 自动查找"
+msgstr "YaaGL App 경로입니다. 비워 두면 앱 이름 YAAGL 로 자동 검색합니다"
+
+#: app/pages/run_mode.py:16
+msgid "仅 macOS"
+msgstr "macOS 전용"
+
+#: module/search/setting_text.py:3
+msgid "逐项检查这台 Mac 能不能通过 YaaGL 运行，检查屏幕录制与辅助功能权限，不会启动游戏"
+msgstr "이 Mac 에서 YaaGL 로 실행 가능한지 화면 기록과 손쉬운 사용 권한까지 확인합니다. 게임은 시작하지 않습니다."
+
+#: app/pages/run_mode.py:19
+msgid "通过 YaaGL（Wine）在 Mac 上运行 PC 版游戏，使用电脑版界面和键鼠操作。"
+msgstr "YaaGL(Wine) 을 통해 Mac 에서 PC 버전 게임을 실행하며, PC 버전 화면과 키보드·마우스를 사용합니다."
+
+#: module/game/yaagl.py:88
+msgid "还没有「屏幕录制」权限，截不到游戏画面。请在 系统设置 › 隐私与安全性 › 屏幕录制 里勾选小助手，然后完全退出并重新打开小助手"
+msgstr ""
+"화면 기록 권한이 없어 게임 화면을 캡처할 수 없습니다. 시스템 설정 › 개인정보 보호 및 보안 › 화면 기록 에서 어시스턴트를 선택한 "
+"뒤 어시스턴트를 완전히 종료하고 다시 여세요"
+
+#: app/tools/yaagl_service.py:133
+msgid "窗口 {window}，画面 {pixels} 像素"
+msgstr "창 {window}, 화면 {pixels} 픽셀"
+
+#: module/game/yaagl.py:92
+msgid "还没有「辅助功能」权限，无法把游戏窗口切到前台或发送键鼠操作。请在 系统设置 › 隐私与安全性 › 辅助功能 里勾选小助手，然后完全退出并重新打开小助手"
+msgstr "「손쉬운 사용」 권한이 없어 게임 창을 앞으로 가져오거나 키보드·마우스 입력을 보낼 수 없습니다. 시스템 설정 › 개인정보 보호 및 보안 › 손쉬운 사용 에서 어시스턴트를 선택한 뒤 어시스턴트를 완전히 종료하고 다시 실행하세요."

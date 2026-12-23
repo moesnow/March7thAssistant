@@ -10,8 +10,8 @@ from module.config.config import _get_env_override
 from module.localization import tr
 
 
-ControlBackend = Literal["local", "cloud", "adb", "playcover"]
-CONTROL_BACKENDS = ("local", "cloud", "adb", "playcover")
+ControlBackend = Literal["local", "cloud", "adb", "playcover", "yaagl"]
+CONTROL_BACKENDS = ("local", "cloud", "adb", "playcover", "yaagl")
 
 
 class ProfileAssetNotFoundError(FileNotFoundError):
@@ -93,7 +93,7 @@ def get_control_backend(config=None) -> ControlBackend:
     backend = configured_backend(config)
     if backend in CONTROL_BACKENDS:
         return backend
-    raise InvalidGameConnection(tr("无效的 control_backend：{value}，可选值为 local、cloud、adb、playcover").format(value=backend))
+    raise InvalidGameConnection(tr("无效的 control_backend：{value}，可选值为 local、cloud、adb、playcover、yaagl").format(value=backend))
 
 
 def get_ui_profile(config=None) -> UIProfile:

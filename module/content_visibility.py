@@ -37,7 +37,7 @@ class Visibility:
         windows = (platform or sys.platform) == "win32"
         in_app_update = supports_in_app_update(platform)
         backend, profile = configured_backend(config), configured_profile(config)
-        invalid_backend = backend not in ("cloud", "adb", "local", "playcover")
+        invalid_backend = backend not in ("cloud", "adb", "local", "playcover", "yaagl")
         if invalid_backend:
             backend = "local" if windows else "cloud"
         invalid_profile = profile not in ("pc_1080", "touch_720")
