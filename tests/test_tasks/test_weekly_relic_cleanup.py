@@ -655,3 +655,37 @@ def test_assets_relic_bag_cleanup_description_reflects_smart_discard():
 
         mock_cfg.get_value.return_value = True
         assert "五星" in assets_mod._relic_bag_cleanup_description()
+
+
+def test_five_star_material_tolerates_truncated_ocr_while_requiring_exclusive_radio_confirmation():
+    module, auto, _, _ = _load_cleanup()
+    cleanup = module.WeeklyRelicCleanup
+    module.cfg.get_value.side_effect = (
+        lambda key, default=None: "remains" if key == "relic_salvage_five_star_material" else default
+    )
+    radio_state = {"selected": "remains", "crops": cleanup.FIVE_STAR_RADIO_CROPS}
+    auto.take_screenshot.side_effect = _radio_screenshot_handler(radio_state)
+
+    # 实机中亮橙图标紧邻「遗器残骸」时，OCR 可能截断尾字识为「为遗器残」；
+    # 别名匹配到「遗器残」且单选圆点正向确认选中 remains 时应正常放行
+    def ocr_truncated(target, *a, **k):
+        if isinstance(target, tuple):
+            return any(t in "为遗器残" for t in target)
+        return target in "为遗器残"
+
+    auto.find_element.side_effect = ocr_truncated
+    cleanup._select_five_star_material(has_five_star=True)
+
+    # 若此时单选圆点实际仍在 exp，则点击别名切到 remains 后必须正向确认单选圆点切换成功
+    radio_state["selected"] = "exp"
+
+    def click_truncated(target, *a, **k):
+        if isinstance(target, tuple) and "遗器残" in target:
+            radio_state["selected"] = "remains"
+            return True
+        return False
+
+    auto.click_element.side_effect = click_truncated
+    cleanup._select_five_star_material(has_five_star=True)
+    assert radio_state["selected"] == "remains"
+

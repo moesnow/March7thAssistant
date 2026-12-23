@@ -35,6 +35,10 @@ class WeeklyRelicCleanup:
         "remains": "遗器残骸",
         "exp": "遗器经验材料",
     }
+    SALVAGE_MATERIAL_ALIASES = {
+        "remains": ("遗器残骸", "遗器残", "残骸"),
+        "exp": ("遗器经验材料", "经验材料"),
+    }
     FIVE_STAR_MATERIAL_BAR = _crop(1180, 775, 1900, 865)
     FIVE_STAR_RADIO_CROPS = {
         "remains": _crop(1410, 796, 1452, 836),
@@ -122,14 +126,18 @@ class WeeklyRelicCleanup:
         cls = WeeklyRelicCleanup
         material = cls._cfg_choice("relic_salvage_five_star_material", "remains", cls.SALVAGE_MATERIAL_LABELS)
         target_label = cls.SALVAGE_MATERIAL_LABELS[material]
+        aliases = cls.SALVAGE_MATERIAL_ALIASES[material]
         other_material = "exp" if material == "remains" else "remains"
         bar = cls.FIVE_STAR_MATERIAL_BAR
         if not has_five_star:
             return
-        if not cls._visible(target_label, bar, retries=3):
-            raise RuntimeError(f"未找到五星分解产物选项：{target_label}")
+        matched_target = target_label
+        if not cls._visible(target_label, bar, retries=2):
+            if not cls._visible(aliases, bar, retries=2):
+                raise RuntimeError(f"未找到五星分解产物选项：{target_label}")
+            matched_target = aliases
         if not cls._wait_five_star_material_selected(material, other_material, retries=2):
-            cls._click(target_label, bar, retries=5)
+            cls._click(matched_target, bar, retries=5)
             if not cls._wait_five_star_material_selected(material, other_material):
                 raise RuntimeError(f"点击五星分解产物后无法确认已选中：{target_label}")
 
