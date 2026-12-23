@@ -1861,6 +1861,97 @@ def test_backfill_does_not_replace_confirmed_relics_with_empty_relic_list(tmp_pa
     assert job.characters == [first]
 
 
+def test_backfill_regression_check_rejects_confirmed_stat_becoming_mismatched():
+    from copy import deepcopy
+
+    from tasks.character_export import _backfill_regressed
+
+    previous = {
+        "name": "火花", "is_trailblazer": False, "path": "欢愉", "element": "火",
+        "stats": {
+            "base": {
+                "hp": {"total": 3025, "base": 2106, "extra": 919},
+                "atk": {"total": 2968, "base": 1222, "extra": 1746},
+                "def": {"total": 1101, "base": 923, "extra": 177},
+                "spd": {"total": 107, "base": 107, "extra": 0},
+            },
+            "advanced": {"crit_rate": 81.1, "crit_dmg": 180.2},
+        },
+        "light_cone": None, "skills": [], "relics": {"sets": [], "pieces": []},
+        "warnings": ["缺少属性：物理属性伤害提高"],
+    }
+    mismatched = deepcopy(previous)
+    mismatched["stats"]["base"]["atk"]["extra"] = 1146
+    mismatched["warnings"] = ["攻击力 总值 2968 与 1222+1146 不符"]
+    assert _backfill_regressed(previous, mismatched)
+
+    crit_mismatched = deepcopy(previous)
+    crit_mismatched["warnings"] = ["暴击伤害 详情页 180.2% 与弹窗 170.2% 不符"]
+    assert _backfill_regressed(previous, crit_mismatched)
+
+    # 首轮已有不符警告时，补跑修好仍应允许替换。
+    assert not _backfill_regressed(mismatched, deepcopy(previous))
+
+
+def test_backfill_keeps_first_pass_when_confirmed_stat_becomes_mismatched(tmp_path):
+    from copy import deepcopy
+
+    reader = SectionReader()
+    job = CharacterExport(reader, output=str(tmp_path / "out.json"), partial=str(tmp_path / "part.json"), backfill=True)
+    good = {"base": {
+        "hp": {"total": 3025, "base": 2106, "extra": 919},
+        "atk": {"total": 2968, "base": 1222, "extra": 1746},
+        "def": {"total": 1101, "base": 923, "extra": 177},
+        "spd": {"total": 107, "base": 107, "extra": 0},
+    }}
+    bad = deepcopy(good)
+    bad["base"]["atk"]["extra"] = 1146
+    results = [
+        (good, ["缺少属性：物理属性伤害提高"]), (good, ["缺少属性：物理属性伤害提高"]),
+        (bad, ["攻击力 总值 2968 与 1222+1146 不符"]), (bad, ["攻击力 总值 2968 与 1222+1146 不符"]),
+    ]
+    reader.finish_stats = lambda pending, totals: results.pop(0)
+    job.read_character()
+    first = job.characters[0]
+    assert first["warnings"] == ["缺少属性：物理属性伤害提高"]
+    assert first["stats"]["base"]["atk"] == {"total": 2968, "base": 1222, "extra": 1746}
+
+    job._backfill_previous = {("火花", "欢愉"): (0, first)}
+    job.seen.discard(("火花", "欢愉"))
+    job.read_character()
+    assert job.characters == [first]
+
+
+def test_backfill_replaces_mismatched_first_pass_after_correction(tmp_path):
+    from copy import deepcopy
+
+    reader = SectionReader()
+    job = CharacterExport(reader, output=str(tmp_path / "out.json"), partial=str(tmp_path / "part.json"), backfill=True)
+    good = {"base": {
+        "hp": {"total": 3025, "base": 2106, "extra": 919},
+        "atk": {"total": 2968, "base": 1222, "extra": 1746},
+        "def": {"total": 1101, "base": 923, "extra": 177},
+        "spd": {"total": 107, "base": 107, "extra": 0},
+    }}
+    bad = deepcopy(good)
+    bad["base"]["atk"]["extra"] = 1146
+    results = [
+        (bad, ["攻击力 总值 2968 与 1222+1146 不符"]), (bad, ["攻击力 总值 2968 与 1222+1146 不符"]),
+        (good, []),
+    ]
+    reader.finish_stats = lambda pending, totals: results.pop(0)
+    job.read_character()
+    first = job.characters[0]
+    assert first["warnings"] == ["攻击力 总值 2968 与 1222+1146 不符"]
+
+    job._backfill_previous = {("火花", "欢愉"): (0, first)}
+    job.seen.discard(("火花", "欢愉"))
+    job.read_character()
+    assert job.characters[0] != first
+    assert job.characters[0]["stats"]["base"]["atk"] == {"total": 2968, "base": 1222, "extra": 1746}
+    assert job.characters[0]["warnings"] == []
+
+
 def test_backfill_regression_check_covers_confirmed_fields():
     from copy import deepcopy
 

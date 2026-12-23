@@ -55,6 +55,20 @@ def _record_key(record):
     return (None if is_trailblazer else record["name"], record["path"])
 
 
+def _warned_stat_labels(warnings):
+    """从警告中找出明确指向某项属性的标签。"""
+    labels = set()
+    for warning in warnings:
+        label, sep, _ = warning.partition(" ")
+        if sep and label in parser.ALL_STATS:
+            labels.add(label)
+        elif warning.startswith(("缺少属性：", "未知属性：")):
+            labels.add(warning.split("：", 1)[1])
+        elif warning.startswith("详情页没有读到") and warning.endswith("，未能交叉校验"):
+            labels.update(warning[len("详情页没有读到"):-len("，未能交叉校验")].split("、"))
+    return {label for label in labels if label in parser.ALL_STATS}
+
+
 def _backfill_regressed(previous, current):
     """补跑结果是否丢失了首轮已确认的数据，警告数不能单独作为替换依据。"""
     if previous.get("element") is not None and current.get("element") is None:
@@ -67,6 +81,15 @@ def _backfill_regressed(previous, current):
     current_stats = {(group, key) for group, rows in (current.get("stats") or {}).items() for key in (rows or {})}
     if not previous_stats <= current_stats:
         return True
+    previous_stat_problems = _warned_stat_labels(previous.get("warnings") or [])
+    current_stat_problems = _warned_stat_labels(current.get("warnings") or [])
+    if current_stat_problems:
+        for group, table in (("base", parser.BASE_STATS), ("advanced", parser.ADVANCED_STATS),
+                             ("advanced", parser.OPTIONAL_STATS), ("damage", parser.DAMAGE_STATS)):
+            rows = (previous.get("stats") or {}).get(group) or {}
+            if any(key in rows and label not in previous_stat_problems and label in current_stat_problems
+                   for label, key in table.items()):
+                return True
     previous_cone = previous.get("light_cone")
     if previous_cone is not None:
         current_cone = current.get("light_cone")
