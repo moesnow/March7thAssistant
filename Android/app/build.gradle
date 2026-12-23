@@ -187,7 +187,7 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         include 'assets/images/share/map/back.png', 'assets/images/share/plot/*.png', 'assets/images/share/redemption/*.png'
         include 'assets/images/share/relicset/*.png', 'assets/images/share/reward/*/*.png'
         include 'assets/images/share/synthesis/*.png', 'assets/images/share/unknowable/*.png'
-        include 'assets/images/share/universe/empty_character_slot.png', 'assets/images/share/warp/stellar_warp.png'
+        include 'assets/images/share/universe/empty_character_slot.png'
         include 'assets/images/zh_CN/activity/double/*.png', 'assets/images/zh_CN/base/click_close.png'
         include 'assets/images/zh_CN/base/confirm.png', 'assets/images/zh_CN/base/use.png'
         include 'assets/images/zh_CN/ember_exchange/*.png', 'assets/images/zh_CN/exception/*.png'
