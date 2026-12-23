@@ -16,10 +16,12 @@ else:
     from module.game.cloud import CloudGameController
     from module.game.local import LocalGameController
     from module.game.playcover import PlayCoverGameController
+    from module.game.yaagl import YaaGLGameController
 
     cloud_game = CloudGameController(cfg=cfg, logger=log)
     local_game = LocalGameController(cfg=cfg, logger=log)
     playcover_game = PlayCoverGameController(cfg=cfg, logger=log)
+    yaagl_game = YaaGLGameController(cfg=cfg, logger=log)
 
 adb_game = AdbGameController(cfg=cfg, logger=log)
 
@@ -47,6 +49,7 @@ _CONTROLLER_FACTORIES = {
     "cloud": lambda: cloud_game,
     "adb": lambda: adb_game,
     "playcover": lambda: playcover_game,
+    "yaagl": lambda: yaagl_game,
 }
 
 

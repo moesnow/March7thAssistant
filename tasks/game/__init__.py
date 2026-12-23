@@ -71,6 +71,10 @@ class GameStartupUnavailable(InputInterrupted, GameRecoveryError):
     reason = "game_startup_unavailable"
 
 
+# 专项活动页通用界面识别认不出时，等这么久仍认不出就交给任务流程自己识别和处理。
+_YAAGL_ACTIVITY_GRACE_SECONDS = 8.0
+
+
 def start(headless=None, *, optimize_graphics=True, screen_ready=None, preserve_cloud_session=False):
     task_power_request.acquire(log)
     log.hr("开始运行", 0)
@@ -225,10 +229,63 @@ def _start_local_touch_game():
             raise TimeoutError(tr("未能进入触屏主界面，请检查游戏登录状态"))
 
 
+def _start_yaagl_game(timeout, screen_ready=None):
+    """YaaGL 在 macOS 上运行 PC 版：确认 YaaGL/游戏窗口就绪并等到首帧可识别。"""
+    controller = get_game_controller("yaagl")
+    deadline = time.monotonic() + timeout
+    try:
+        controller.start_game_process(deadline=deadline)
+    except AdbError as error:
+        described = controller.describe_startup_error(error)
+        if described is not error:
+            raise described from error
+        raise
+    controller.switch_to_game()
+
+    # 专项活动（如欢闹厨房）可能停在通用界面识别不出的活动页，这时不能一直空等：
+    # 只要画面能稳定截取，就先交给任务流程自己识别和处理，并由它报告具体进度。
+    screen_failed_at = None
+    last_error = None
+
+    def ready():
+        nonlocal screen_failed_at, last_error
+        pause_ctl.checkpoint()
+        try:
+            if screen_ready is not None and screen_ready():
+                return True
+            if screen.get_current_screen(autotry=False, max_retries=1):
+                return True
+        except (RuntimeError, OSError) as error:
+            screen_failed_at = None
+            message = str(error)
+            if message != last_error:
+                last_error = message
+                log.warning(f"暂时截不到 YaaGL 游戏画面：{message}")
+            else:
+                log.debug(f"等待 YaaGL 游戏画面：{message}")
+            return False
+        if screen_ready is None:
+            return False
+        now = time.monotonic()
+        if screen_failed_at is None:
+            screen_failed_at = now
+            log.info("暂未认出当前游戏界面，继续确认")
+        elif now - screen_failed_at >= _YAAGL_ACTIVITY_GRACE_SECONDS:
+            log.warning("启动阶段认不出当前游戏界面，按可用画面继续，交给任务流程确认")
+            return True
+        return False
+
+    if not wait_until(ready, max(1.0, deadline - time.monotonic())):
+        raise TimeoutError(tr("未能识别 YaaGL 游戏画面，请确认游戏窗口可见且已开启屏幕录制权限"))
+
+
 def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, preserve_cloud_session=False):
     """启动或接管游戏。可选的任务就绪回调补充只读画面识别。"""
     backend = get_control_backend(cfg)
     timeout = getattr(cfg, "start_game_timeout", 10) * 60
+    if backend == "yaagl":
+        _start_yaagl_game(timeout, screen_ready=screen_ready)
+        return
     if is_touch_device(backend):
         controller = get_game_controller(backend)
 

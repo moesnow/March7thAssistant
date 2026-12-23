@@ -115,10 +115,10 @@ def _control_backend():
     from module.config.platform import get_control_backend, get_ui_profile
 
     backend = get_control_backend(cfg)
-    if backend not in {"local", "cloud"} or get_ui_profile(cfg).name != "pc_1080":
-        raise ValueError("欢闹厨房目前支持本地和云游戏的电脑界面")
+    if backend not in {"local", "cloud", "yaagl"} or get_ui_profile(cfg).name != "pc_1080":
+        raise ValueError("欢闹厨房目前支持本地、云游戏和 YaaGL 的电脑界面")
     if backend == "local" and sys.platform != "win32":
-        raise ValueError("本地游戏仅支持 Windows，其他平台请使用云游戏")
+        raise ValueError("本地游戏仅支持 Windows，其他平台请使用云游戏或 YaaGL")
     return backend
 
 
@@ -488,7 +488,17 @@ def capture_game():
     from module.config import cfg
 
     backend = _control_backend()
-    if backend == "cloud":
+    if backend == "yaagl":
+        from module.game import get_game_controller
+        from module.game.yaagl_transport import YaaGLError
+
+        try:
+            controller = get_game_controller("yaagl")
+            result = controller.capture_frame()
+            identity = ("yaagl", controller.get_window_handle())
+        except YaaGLError as error:
+            raise GameUnavailable(f"YaaGL 游戏画面暂时不可用：{error}") from error
+    elif backend == "cloud":
         from module.game import get_game_controller
         from selenium.common.exceptions import WebDriverException
 
@@ -798,7 +808,8 @@ def _save_sample(image: Image.Image, file: Path, *, progress: bool = False) -> N
         return
     from PIL import ImageDraw
 
-    redacted = image.copy()
+    # YaaGL 截图带 Alpha 通道，JPEG 不支持透明通道；统一转成 RGB 再保存，避免取样时中断任务。
+    redacted = image.convert("RGB")
     # 调试画面不包含左下角的账号标识。
     ImageDraw.Draw(redacted).rectangle((0, int(image.height * .95), int(image.width * .16), image.height), fill="black")
     redacted.save(file, quality=92)
