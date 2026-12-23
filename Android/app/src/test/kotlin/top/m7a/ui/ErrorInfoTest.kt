@@ -271,4 +271,13 @@ class ErrorInfoTest {
         val vivoScale = checkNotNull(errorInfo("display_scale_abnormal", "iQOO", "vivo"))
         assertEquals(R.string.error_vivo_display_scale_advice, vivoScale.additionalAdvice)
     }
+
+    @Test
+    fun apkCorruptedErrorPointsToOfficialDownload() {
+        val info = checkNotNull(errorInfo("apk_corrupted"))
+        assertEquals(R.string.error_apk_corrupted_title, info.title)
+        assertEquals(R.string.error_apk_corrupted_advice, info.advice)
+        assertEquals(ErrorFix.OFFICIAL_DOWNLOAD, info.fix)
+        assertNull(info.additionalAdvice)
+    }
 }

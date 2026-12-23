@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThreadPool, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog
-from qfluentwidgets import (FluentIcon as FIF, InfoBar, InfoBarPosition, MessageBox, PushButton,
+from qfluentwidgets import (FluentIcon as FIF, InfoBarPosition, MessageBox, PushButton,
                             PushSettingCard)
 
 from app.common.mascot import Mascot

@@ -8,7 +8,6 @@ from unittest.mock import Mock
 import pytest
 from PIL import Image
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QPushButton, QWidget
 from qfluentwidgets import InfoBar, InfoBarIcon
 
@@ -93,7 +92,7 @@ def bars(window):
     return [bar for bar in window.findChildren(InfoBar) if bar.isVisible()]
 
 
-def test_dialog_shows_what_will_be_sent_and_reports(window, qtbot, backend):
+def test_dialog_shows_what_will_be_sent_and_reports(window, qtbot, backend, text_clipboard):
     dialog = open_dialog(window, qtbot)
     assert dialog.envRow.summaryLabel.text() == "Windows 11 26100 · 2560×1440 150% · 本地客户端 · 官服 · 小助手 2026.12.9"
     assert dialog.frames.titleLabel.text() == "出错时的游戏画面（1 张）" and dialog.frames.checked()
@@ -107,14 +106,12 @@ def test_dialog_shows_what_will_be_sent_and_reports(window, qtbot, backend):
     assert [button for button in dialog.buttonGroup.findChildren(QPushButton) if button.isVisible()] == [dialog.yesButton]
     assert report.report_controller(window).sent_code("run-1") == "A7K3-F9QX"
     qtbot.mouseClick(dialog.success.copyButton, Qt.MouseButton.LeftButton)
-    assert QGuiApplication.clipboard().text() == "A7K3-F9QX"
+    assert text_clipboard.text() == "A7K3-F9QX"
     assert bars(window)[0].icon == InfoBarIcon.SUCCESS
 
 
-def test_failed_copy_keeps_code_available(window, monkeypatch):
-    clipboard = Mock()
-    clipboard.text.return_value = ""
-    monkeypatch.setattr(report, "QGuiApplication", Mock(clipboard=lambda: clipboard))
+def test_failed_copy_keeps_code_available(window, monkeypatch, text_clipboard):
+    monkeypatch.setattr(text_clipboard, "setText", lambda _: None)
     report.copy_code(window, "QP1X-HBX1")
     bar, = bars(window)
     assert bar.icon == InfoBarIcon.ERROR and "QP1X-HBX1" in bar.content
@@ -238,7 +235,7 @@ def test_closed_dialog_still_shows_the_code_in_the_window(window, qtbot, backend
     assert bars(window)[1].icon == InfoBarIcon.ERROR
 
 
-def test_closed_dialog_reports_skipped_frames_and_keeps_copy_action(window, qtbot, backend):
+def test_closed_dialog_reports_skipped_frames_and_keeps_copy_action(window, qtbot, backend, text_clipboard):
     dialog = open_dialog(window, qtbot)
     dialog.done(0)
     dialog.controller.submitted.emit("run-1", SimpleNamespace(code="QP1X-HBX1", frames_skipped=True, already=True))
@@ -247,7 +244,7 @@ def test_closed_dialog_reports_skipped_frames_and_keeps_copy_action(window, qtbo
     assert skipped.icon == InfoBarIcon.WARNING and "截图没有上传" in skipped.content
     assert "QP1X-HBX1" in bar.content
     bar.findChild(report.PushButton).click()
-    assert QGuiApplication.clipboard().text() == "QP1X-HBX1"
+    assert text_clipboard.text() == "QP1X-HBX1"
 
 
 def test_preparing_failure_disables_reporting(window, qtbot, backend):
@@ -333,7 +330,7 @@ def test_open_report_without_runs_explains(window, backend):
     assert bars(window)[0].icon == InfoBarIcon.INFORMATION
 
 
-def test_history_button_reports_then_copies_the_code(qtbot, backend, monkeypatch):
+def test_history_button_reports_then_copies_the_code(qtbot, backend, monkeypatch, text_clipboard):
     model = Mock()
     model.entry.return_value = ENTRY
     model.log.return_value = []
@@ -354,7 +351,7 @@ def test_history_button_reports_then_copies_the_code(qtbot, backend, monkeypatch
     report.report_controller(page.window()).submitted.emit("run-1", result)
     qtbot.waitUntil(lambda: page.reportButton.text() == "已上报 · A7K3-F9QX")
     qtbot.mouseClick(page.reportButton, Qt.MouseButton.LeftButton)
-    assert QGuiApplication.clipboard().text() == "A7K3-F9QX" and opened.call_count == 1
+    assert text_clipboard.text() == "A7K3-F9QX" and opened.call_count == 1
 
 
 def test_running_run_has_no_report_button(qtbot, backend):

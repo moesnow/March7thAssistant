@@ -9,7 +9,6 @@ from qfluentwidgets import (
     BodyLabel,
     ComboBox,
     EditableComboBox,
-    InfoBar,
     InfoBarPosition,
     LineEdit,
     MessageBox,
@@ -17,8 +16,10 @@ from qfluentwidgets import (
     SettingCard,
 )
 
-from app.card.messagebox_custom import _cleanup_infobars, setup_completer
+from app.card.messagebox_custom import _cleanup_infobars, setup_completer, show_input_warning
+from app.common.notice import NoticeLevel
 from app.common.scroll_dialog import SplitFadeDialogMixin, available_host_size, build_scroll_area
+from app.components.notice_bar import show_notice
 from module.config import cfg
 from module.localization import get_character_names, tr
 from module.search.setting_text import technique_labels
@@ -276,21 +277,19 @@ class ChallengePresetTeamsDialog(SplitFadeDialogMixin, MessageBox):
             self._current_index = len(self._drafts) - added
             self._rebuild_selector()
             self._load_current_into_editor()
-            InfoBar.success(
+            show_notice(
+                NoticeLevel.SUCCESS,
+                tr("共导入 {count} 个编队，请核对编队名称是否与游戏内一致。").format(count=added),
                 title=tr("已导入现有配队"),
-                content=tr("共导入 {count} 个编队，请核对编队名称是否与游戏内一致。").format(count=added),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
                 position=InfoBarPosition.TOP,
                 duration=3000,
                 parent=self,
             )
         else:
-            InfoBar.info(
+            show_notice(
+                NoticeLevel.INFO,
+                tr("现有配队均已在预设编队库中，或尚未配置有效队伍。"),
                 title=tr("没有新的配队可导入"),
-                content=tr("现有配队均已在预设编队库中，或尚未配置有效队伍。"),
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
                 position=InfoBarPosition.TOP,
                 duration=2500,
                 parent=self,
@@ -327,15 +326,7 @@ class ChallengePresetTeamsDialog(SplitFadeDialogMixin, MessageBox):
         detail = validate_preset_library_detail(self.values())
         if detail is not None:
             error_text = translate_preset_error(*detail, character_names=self.template)
-            InfoBar.error(
-                title=tr("输入错误"),
-                content=error_text,
-                orient=Qt.Orientation.Horizontal,
-                isClosable=True,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-                parent=self,
-            )
+            show_input_warning(self, error_text)
             return False
         return True
 

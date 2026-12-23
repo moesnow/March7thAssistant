@@ -406,6 +406,7 @@ JSON 裡的百分數按遊戲顯示值儲存，例如 `81.1` 表示 `81.1%`。`c
 - Windows 原生通知
 - Telegram
 - Matrix
+- Server醬 Max
 - Server醬·Turbo 版
 - Server醬³
 - Bark

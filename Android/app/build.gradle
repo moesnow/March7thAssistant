@@ -14,6 +14,15 @@ def versionCodeValue = providers.gradleProperty('m7a.versionCode').getOrElse('1'
 if (!(versionCodeValue in 1..2_100_000_000)) {
     throw new GradleException('m7a.versionCode 必须在 1 到 2100000000 之间')
 }
+// 仅正式发版 CI 传入官方签名证书 SHA-256；本地自编译与普通 CI 留空，运行时不弹非官方签名警告。
+def officialReleaseCertSha256 = providers.gradleProperty('m7a.releaseCertSha256')
+    .getOrElse('')
+    .trim()
+    .replace(':', '')
+    .toLowerCase(java.util.Locale.ROOT)
+if (!officialReleaseCertSha256.isEmpty() && !(officialReleaseCertSha256 ==~ /[0-9a-f]{64}/)) {
+    throw new GradleException('m7a.releaseCertSha256 必须是 64 位十六进制 SHA-256 指纹')
+}
 def hostPython = providers.gradleProperty('m7a.hostPython')
 def wheelhouse = providers.gradleProperty('m7a.wheelhouse').getOrElse('build/wheelhouse')
 def shizukuVersion = '13.1.5'
@@ -47,6 +56,7 @@ android {
         versionCode = versionCodeValue
         versionName = new File(repo, 'assets/config/version.txt').getText('UTF-8').trim()
         buildConfigField 'String', 'SHIZUKU_SDK_VERSION', "\"${shizukuVersion}\""
+        buildConfigField 'String', 'OFFICIAL_RELEASE_CERT_SHA256', "\"${officialReleaseCertSha256}\""
         ndk {
             abiFilters.addAll(abi == 'universal' ? supportedAbis : [abi])
         }

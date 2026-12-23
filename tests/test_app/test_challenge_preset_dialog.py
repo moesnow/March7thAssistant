@@ -50,9 +50,6 @@ def preset_env(qtbot, monkeypatch):
     for mod in (config_module, preset_module):
         monkeypatch.setattr(mod, "cfg", config)
         monkeypatch.setattr(mod, "get_character_names", lambda: characters)
-        monkeypatch.setattr(mod.InfoBar, "error", Mock())
-        monkeypatch.setattr(mod.InfoBar, "success", Mock())
-        monkeypatch.setattr(mod.InfoBar, "info", Mock())
     parent = QWidget()
     parent.resize(952, 635)
     qtbot.addWidget(parent)

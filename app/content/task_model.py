@@ -1,6 +1,6 @@
 from PySide6.QtCore import QObject, Signal
-from qfluentwidgets import InfoBar
 
+from app.components.notice_bar import InfoBar
 from app.tools.adb_service import display_connection
 from module.localization import tr
 from module.overview.shortcuts import available_actions

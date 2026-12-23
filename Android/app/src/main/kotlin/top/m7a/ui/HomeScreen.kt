@@ -423,9 +423,7 @@ internal fun HomeScreen(
             if (web == WebSetup.VERSION_LOW && !state.busy) {
                 WebViewUpdateCard(state, actions, showUpdate = false)
             }
-            if (state.showGameNotice) {
-                gameNotice?.let { Notice(state.gameNoticeLevel, tr(it)) }
-            }
+            gameNotice?.let { Notice(state.gameNoticeLevel, tr(it)) }
             val degraded = state.degradedNotices()
             if (degraded.isNotEmpty()) {
                 Notice(NoticeEvent.DEGRADED.level, degraded.map { tr(it) }.joinToString("\n"))
@@ -985,6 +983,9 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                     }) { Text(tr(if (canStart) R.string.enable_compatible_mode_start else R.string.enable_compatible_mode)) }
                 } else {
                     TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
+                }
+                ErrorFix.OFFICIAL_DOWNLOAD -> TextButton({ actions.openUpdateUrl(UpdateSource.GITHUB.pageUrl) }) {
+                    Text(tr(R.string.open_official_download))
                 }
                 ErrorFix.SWITCH_CLIENT -> switchPlan?.let { plan ->
                     if (plan.startImmediately) {

@@ -43,6 +43,17 @@ def _system_animations_enabled(monkeypatch):
 
 
 @pytest.fixture
+def text_clipboard(monkeypatch):
+    """让 Qt 文本复制用例只读写自己的数据，保留用户系统剪贴板。"""
+    from PySide6.QtCore import QMimeData
+    from PySide6.QtGui import QGuiApplication
+
+    data = QMimeData()
+    monkeypatch.setattr(QGuiApplication, "clipboard", lambda: data)
+    return data
+
+
+@pytest.fixture
 def page_config(tmp_path, monkeypatch):
     """Load a real YAML into the same singleton used by existing cards."""
     from module.config import cfg

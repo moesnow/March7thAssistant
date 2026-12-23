@@ -404,4 +404,26 @@ class FeedbackTest {
         assertTrue(summary.contains("最近开局=webview_disconnected"))
         assertTrue(summary.contains("开局错误码=webview_disconnected"))
     }
+
+    @Test
+    fun feedbackSummaryIncludesAppSignatureWhenPresent() {
+        val log = folder.newFile("sig.log").apply { writeText("[12:00:00 INFO APP -] test\n") }
+        fun summaryFor(env: Map<String, Any?>): String {
+            val out = ByteArrayOutputStream()
+            writeFeedbackZip(out, FeedbackSources(null, log, emptyList(), emptyList(), env, "{}"), false, now = 0)
+            return unzip(out.toByteArray()).getValue("summary.txt").decodeToString()
+        }
+
+        assertFalse(summaryFor(emptyMap()).contains("安装包签名"))
+        val unofficial = summaryFor(
+            mapOf(
+                "app" to mapOf(
+                    "signature_status" to "unofficial",
+                    "signature_sha256_prefix" to "fedcba9876543210",
+                    "apk_size_bytes" to 177_174_276L,
+                ),
+            ),
+        )
+        assertTrue(unofficial.contains("安装包签名：非官方签名（可能被重新签名或二次打包）（指纹 fedcba9876543210，APK 大小 177174276 字节）"))
+    }
 }

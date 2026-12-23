@@ -484,6 +484,30 @@ class TestRunSlowDegradeStateMachine:
         ocr.instance_ocr = MagicMock(side_effect=fake_instance_ocr)
         return ocr
 
+    @pytest.mark.parametrize("method", ["recognize_single_line", "recognize_multi_lines"])
+    def test_inference_failure_preserves_original_error(self, method):
+        ocr = self._create_running_ocr()
+        ocr._use_dml = False
+        error = RuntimeError("[ONNXRuntimeError] : 1 : FAIL : bad allocation")
+        ocr.ocr.side_effect = error
+        with pytest.raises(RuntimeError) as caught:
+            getattr(ocr, method)(ocr.img)
+        assert caught.value is error
+
+    @pytest.mark.parametrize("use_dml", [False, True])
+    def test_exhausted_retries_propagate_last_error(self, use_dml, monkeypatch):
+        from unittest.mock import Mock
+
+        ocr = self._create_running_ocr()
+        ocr._use_dml = use_dml
+        errors = [UnicodeDecodeError("utf8", b"\xff", 0, 1, "invalid") for _ in range(4)]
+        infer = Mock(side_effect=errors)
+        monkeypatch.setattr(ocr, "_infer", infer)
+        with pytest.raises(UnicodeDecodeError) as caught:
+            ocr.recognize_multi_lines(ocr.img)
+        assert infer.call_count == (4 if use_dml else 3)
+        assert caught.value is errors[infer.call_count - 1]
+
     def test_consecutive_slow_calls_trigger_degrade(self):
         ocr = self._create_running_ocr({"ocr_gpu_acceleration": "auto"})
         ocr._slow_threshold = -1  # 任何耗时都计为一次“慢”

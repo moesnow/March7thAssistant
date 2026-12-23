@@ -1,4 +1,5 @@
-"""SDK 窗口内容分级与退出确认恢复；诊断帧不交给普通任务识别，也不放开普通输入。"""
+"""SDK 窗口内容分级与退出确认/启动弹窗恢复；诊断帧不交给普通任务识别，也不放开普通输入。"""
+import re
 import time
 
 import numpy as np
@@ -6,9 +7,11 @@ import numpy as np
 from module.automation.input_base import begin_input_dispatch, input_deadline, observe_input_dispatch
 from module.game.adb_transport import AdbError, RESOLUTION
 from module.localization import tr
-from utils.pause import pause_ctl
+from utils.pause import RunStopRequested, pause_ctl
 
-_SDK_CROP = (256, 144, 1024, 576)
+# 居中覆盖 720p 下常见的游戏退出确认窗与 B 服隐私政策窗（实测 280..999 × 120..599），
+# 同时避开左上适龄提示、右上/左下 UID 与版本号区域。
+_SDK_CROP = (240, 108, 1040, 612)
 _SDK_EXIT_TIMEOUT_SECONDS = 15.0
 _SDK_LOGIN_FAIL_SECONDS = 5.0
 _SDK_UNKNOWN_STATIC_TIMEOUT = 30.0
@@ -27,6 +30,13 @@ _SDK_LOADING_KEYWORDS = (
     "加载中", "載入中", "连接中", "連線中", "正在连接", "正在連線",
     "loading", "signingin", "loggingin", "autologin",
 )
+# B 服 SDK 启动隐私政策提示（如 WikiGameTipActivity）：容忍 OCR 将 bilibili / 哔哩哔哩 误识为 blibli / 哗哩哗哩。
+_BILIBILI_BRAND_RE = re.compile(r"b[il1]{3,}b[il1]*|bili|[哔哗嗶嘩]哩[哔哗嗶嘩]哩", re.I)
+_BILIBILI_PRIVACY_EXCLUSIONS = _SDK_LOGIN_KEYWORDS + (
+    "注销", "註銷", "退出", "切换账号", "切換帳號", "支付", "充值", "购买", "購買", "删除", "刪除",
+)
+_BILIBILI_PRIVACY_REJECT_LABELS = frozenset({"拒绝", "拒絕", "不同意"})
+_BILIBILI_PRIVACY_AGREE_LABELS = frozenset({"同意", "同意并继续", "同意並繼續"})
 
 
 def _read_sdk_lines(image):
@@ -71,6 +81,86 @@ def exit_cancel_point(image):
     return _exit_cancel_point_from_lines(_read_sdk_lines(image))
 
 
+def _bilibili_privacy_agree_point_from_lines(lines, crop=_SDK_CROP):
+    """识别 B 服启动期「bilibili游戏隐私政策提示」弹窗并返回「同意」按钮中心坐标。"""
+    left, top, _, _ = crop
+    parsed = []
+    for item in lines or ():
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        box, rec = item[0], item[1]
+        if not isinstance(rec, (list, tuple)) or len(rec) < 2:
+            continue
+        text, confidence = rec[0], rec[1]
+        try:
+            if float(confidence) < 0.65:
+                continue
+        except (TypeError, ValueError):
+            continue
+        normalized = "".join(str(text).split())
+        if not normalized:
+            continue
+        xs = [pt[0] for pt in box]
+        ys = [pt[1] for pt in box]
+        cx = left + (min(xs) + max(xs)) / 2
+        cy = top + (min(ys) + max(ys)) / 2
+        parsed.append((normalized, normalized.lower(), cx, cy))
+    if not parsed:
+        return None
+    joined = "\n".join(row[0] for row in parsed)
+    joined_lower = joined.lower()
+    if any(word in joined_lower for word in _BILIBILI_PRIVACY_EXCLUSIONS):
+        return None
+    if not _BILIBILI_BRAND_RE.search(joined):
+        return None
+    if not any(word in joined for word in ("隐私政策", "隱私政策")):
+        return None
+    if not any(word in joined for word in (
+        "用户协议", "用戶協議", "使用协议", "使用協議", "个人信息", "個人資訊", "隐私政策提示", "隱私政策提示",
+    )):
+        return None
+
+    # 优先取明确的标题行，标题偶发漏读时回退到上半区最顶部的隐私政策正文行。
+    explicit_titles = [
+        (cx, cy) for norm, _, cx, cy in parsed
+        if cy <= 320 and abs(cx - 640) <= 120
+        and any(word in norm for word in ("隐私政策提示", "隱私政策提示"))
+    ]
+    if explicit_titles:
+        titles = sorted(explicit_titles, key=lambda pt: pt[1])
+    else:
+        fallback_titles = [
+            (cx, cy) for norm, _, cx, cy in parsed
+            if cy <= 320 and abs(cx - 640) <= 120
+            and any(word in norm for word in ("隐私政策", "隱私政策"))
+        ]
+        titles = sorted(fallback_titles, key=lambda pt: pt[1])[:1]
+    if not titles:
+        return None
+
+    rejects = []
+    agrees = []
+    for norm, _, cx, cy in parsed:
+        label = norm.strip("？?！!。")
+        if label in _BILIBILI_PRIVACY_REJECT_LABELS:
+            rejects.append((cx, cy))
+        elif label in _BILIBILI_PRIVACY_AGREE_LABELS:
+            agrees.append((cx, cy))
+    # 标题居中位于上方，左右分别为「拒绝」「同意」且水平对齐，避免误点普通文本或单按钮弹窗。
+    for tx, ty in titles:
+        for rx, ry in rejects:
+            for ax, ay in agrees:
+                if (rx < tx < ax and 80 <= ax - rx <= 420 and abs(ay - ry) <= 24
+                        and abs((rx + ax) / 2 - tx) <= 80
+                        and 120 <= ay - ty <= 480 and 360 <= ay <= 620):
+                    return round(ax), round(ay)
+    return None
+
+
+def bilibili_privacy_agree_point(image):
+    return _bilibili_privacy_agree_point_from_lines(_read_sdk_lines(image))
+
+
 def classify_sdk_lines(lines):
     """对虚拟屏 SDK 窗口内容做脱敏分级，返回 login_form / auto_loading / unknown。"""
     normalized_parts = []
@@ -109,7 +199,7 @@ def _frame_digest(image):
 
 
 class SdkExitRecovery:
-    """虚拟屏 SDK 窗口分级检测与退出确认恢复（保留 SdkExitRecovery 名称兼容既有调用）。"""
+    """虚拟屏 SDK 窗口分级检测与退出确认/启动弹窗恢复（保留 SdkExitRecovery 名称兼容既有调用）。"""
 
     def __init__(self):
         self.window = None
@@ -120,12 +210,13 @@ class SdkExitRecovery:
         self.last_seq = -1
         self.recognized = False
         self.pending = False
+        self.pending_kind = None
         self.login_hits = 0
         self.classification = None
         self.last_digest = None
         self.last_change_at = 0.0
 
-    def recover(self, controller, deadline):
+    def recover(self, controller, deadline, *, startup=False):
         window = controller._sdk_window_event
         if window is None:
             return
@@ -136,7 +227,7 @@ class SdkExitRecovery:
             self.window_started_at = now
             self.deadline = now + _SDK_EXIT_TIMEOUT_SECONDS
             self.next_probe, self.attempts, self.last_seq = 0.0, 0, -1
-            self.recognized, self.pending = False, False
+            self.recognized, self.pending, self.pending_kind = False, False, None
             self.login_hits, self.classification = 0, None
             self.last_digest, self.last_change_at = None, now
         caller_deadline = min(deadline, input_deadline.get() or float("inf"))
@@ -172,7 +263,18 @@ class SdkExitRecovery:
                 self.last_seq = seq
                 lines = _read_sdk_lines(image)
                 pause_ctl.checkpoint()
+                action_kind = None
                 point = _exit_cancel_point_from_lines(lines)
+                if point is not None:
+                    action_kind = "exit_dialog"
+                elif startup:
+                    client = getattr(controller, "game_client", None)
+                    package = getattr(client, "package", None)
+                    if (getattr(client, "id", None) == "bilibili"
+                            and (not package or activity.startswith(f"{package}/"))):
+                        point = _bilibili_privacy_agree_point_from_lines(lines)
+                        if point is not None:
+                            action_kind = "bilibili_privacy"
                 if point is None:
                     now = time.monotonic()
                     digest = _frame_digest(image)
@@ -183,6 +285,10 @@ class SdkExitRecovery:
                     kind = classify_sdk_lines(lines)
                     elapsed = now - self.window_started_at
                     if kind == "login_form":
+                        if self.classification == "bilibili_privacy":
+                            self.recognized = False
+                            self.pending = False
+                            self.pending_kind = None
                         self.login_hits += 1
                         if self.classification != "login_form":
                             self.classification = "login_form"
@@ -194,6 +300,10 @@ class SdkExitRecovery:
                                 manual_action="login",
                             )
                     elif kind == "auto_loading":
+                        if self.classification == "bilibili_privacy":
+                            self.recognized = False
+                            self.pending = False
+                            self.pending_kind = None
                         self.login_hits = 0
                         if self.classification != "auto_loading":
                             self.classification = "auto_loading"
@@ -203,7 +313,7 @@ class SdkExitRecovery:
                                 "manual_action_required",
                                 tr("游戏自动登录界面长时间未完成，请在设备屏幕上检查登录状态后重试"),
                             )
-                    else:
+                    elif not self.recognized:
                         self.login_hits = 0
                         static_seconds = now - self.last_change_at
                         if static_seconds >= _SDK_UNKNOWN_STATIC_TIMEOUT or elapsed >= _SDK_LOADING_TIMEOUT_SECONDS:
@@ -217,7 +327,7 @@ class SdkExitRecovery:
                             )
                     return  # 允许短暂漏读或自动登录过渡；下一次取帧沿用同一轮次数和时限。
                 self.recognized = True
-                self.classification = "exit_dialog"
+                self.classification = action_kind
                 controller._poll_events(force=True, timeout=min(2, max(0.01, exit_deadline - time.monotonic())))
                 pause_ctl.checkpoint()
                 if not controller._sdk_window or controller._sdk_window_event.get("event_seq") != key:
@@ -231,6 +341,7 @@ class SdkExitRecovery:
                     if not begin_input_dispatch(time.monotonic()):
                         break
                     self.pending = True
+                    self.pending_kind = action_kind
                     response, _ = controller._call(
                         "cancel_sdk_exit",
                         timeout=min(4, max(0.01, exit_deadline - time.monotonic())),
@@ -248,30 +359,46 @@ class SdkExitRecovery:
                 if report.get("attempted"):
                     controller._input_ns = response["input_ns"]
                     controller._min_seq = max(controller._min_seq, seq + 1)
-                    controller.log_info(f"检测到游戏退出确认，已尝试取消（{self.attempts}/3）")
+                    if action_kind == "bilibili_privacy":
+                        controller.log_info(f"检测到 B 服隐私政策提示，已尝试同意（{self.attempts}/3）")
+                    else:
+                        controller.log_info(f"检测到游戏退出确认，已尝试取消（{self.attempts}/3）")
                 else:
-                    controller.log_debug(f"游戏退出确认暂不取消：{report.get('status')}")
+                    if action_kind == "bilibili_privacy":
+                        controller.log_debug(f"B 服隐私政策提示暂不同意：{report.get('status')}")
+                    else:
+                        controller.log_debug(f"游戏退出确认暂不取消：{report.get('status')}")
             except AdbError as error:
                 if (controller._failure is not None
                         or error.code not in ("timeout", "frame_timeout", "frame_clock_unavailable")):
                     raise
-                controller.log_debug(f"游戏退出确认画面暂不可用：{error}")
+                controller.log_debug(f"SDK 弹窗恢复画面暂不可用：{error}")
             except RunStopRequested:
                 raise
             except Exception as error:
-                controller.log_debug(f"游戏退出确认暂未识别：{error}")
+                controller.log_debug(f"SDK 弹窗暂未识别：{error}")
             finally:
                 # 回执迟到或缺失时也先等待；重新 OCR 确认弹窗仍在后才允许补点。
                 self.next_probe = time.monotonic() + (1.0 if self.recognized else 1.5)
         pause_ctl.checkpoint()
         if controller._sdk_window and self.recognized and time.monotonic() >= exit_deadline:
+            if self.classification == "bilibili_privacy":
+                raise AdbError(
+                    "manual_action_required",
+                    tr("B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"),
+                )
             raise AdbError("manual_action_required", "游戏退出确认未能自动取消，任务已中断，请取消退出后重新运行",
                            manual_action="exit_dialog")
 
     def confirm_frame(self, controller):
         if self.pending:
+            kind = self.pending_kind
             self.pending = False
-            controller.log_info("游戏退出确认已关闭，游戏画面恢复，继续运行")
+            self.pending_kind = None
+            if kind == "bilibili_privacy":
+                controller.log_info("B 服隐私政策提示已关闭，游戏画面恢复，继续运行")
+            else:
+                controller.log_info("游戏退出确认已关闭，游戏画面恢复，继续运行")
 
 
 SdkWindowInspector = SdkExitRecovery

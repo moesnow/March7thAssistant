@@ -1,6 +1,7 @@
 """Chaquopy 入口。游戏任务、界面图、OCR 和 Android 控制器都来自仓库。"""
 from datetime import datetime
 from functools import lru_cache, reduce
+import hashlib
 from hashlib import file_digest
 import importlib
 import inspect
@@ -11,6 +12,7 @@ from pathlib import Path
 import sys
 import time
 import traceback
+import zipfile
 
 
 _MODELS = {
@@ -246,6 +248,108 @@ def _ncnn_ocr_parameters(workdir_str):
     }
 
 
+class _ApkCorruptedError(RuntimeError):
+    """安装包内置运行库（Chaquopy .imy）校验失败时抛出的结构化异常。"""
+
+    code = "apk_corrupted"
+
+
+def _find_exception_in_chain(error, exc_type):
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, exc_type):
+            return current
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _sha1_reader(read_chunk, remaining=None):
+    digest = hashlib.sha1()
+    left = remaining
+    while True:
+        size = 256 * 1024 if left is None else min(256 * 1024, left)
+        if size <= 0:
+            break
+        chunk = read_chunk(size)
+        if not chunk:
+            break
+        digest.update(chunk)
+        if left is not None:
+            left -= len(chunk)
+    return digest.hexdigest()
+
+
+def _log_apk_zip_diagnostics(log, error):
+    """遇到 zipfile.BadZipFile 时采集只读的 APK 与 requirements-common.imy 完整性线索。"""
+    log.error(f"安装包内置运行库损坏（zipfile.BadZipFile）：{error}")
+    try:
+        from com.chaquo.python import Python
+        import java.chaquopy
+
+        context = Python.getPlatform().getApplication()
+        source_dir = str(context.getApplicationInfo().sourceDir or "")
+        apk_size = os.path.getsize(source_dir) if source_dir and os.path.isfile(source_dir) else None
+
+        expected_sha1 = None
+        build_file = java.chaquopy.AssetFile(context, "chaquopy/build.json")
+        try:
+            build_meta = json.loads(build_file.read().decode("utf-8"))
+            expected_sha1 = (build_meta.get("assets") or {}).get("requirements-common.imy")
+        finally:
+            build_file.close()
+
+        uncompressed = False
+        offset = None
+        length = None
+        fd_note = None
+        try:
+            afd = context.getAssets().openFd("chaquopy/requirements-common.imy")
+            try:
+                uncompressed = True
+                offset = int(afd.getStartOffset())
+                length = int(afd.getLength())
+            finally:
+                afd.close()
+        except Exception as fd_error:
+            fd_note = f"{type(fd_error).__name__}: {fd_error}"
+
+        asset_sha1 = None
+        try:
+            asset_file = java.chaquopy.AssetFile(context, "chaquopy/requirements-common.imy")
+            try:
+                asset_sha1 = _sha1_reader(asset_file.read)
+            finally:
+                asset_file.close()
+        except Exception as read_error:
+            asset_sha1 = f"error({type(read_error).__name__})"
+
+        file_sha1 = None
+        if uncompressed and source_dir and offset is not None and length is not None and os.path.isfile(source_dir):
+            try:
+                with open(source_dir, "rb") as handle:
+                    handle.seek(offset)
+                    file_sha1 = _sha1_reader(handle.read, remaining=length)
+            except Exception as file_error:
+                file_sha1 = f"error({type(file_error).__name__})"
+
+        parts = [
+            f"apk_size={apk_size}",
+            f"imy_uncompressed={uncompressed}",
+            f"expected_sha1={expected_sha1}",
+            f"asset_sha1={asset_sha1}",
+            f"file_sha1={file_sha1}",
+        ]
+        if offset is not None and length is not None:
+            parts.append(f"imy_range={offset}+{length}")
+        if fd_note:
+            parts.append(f"openFd={fd_note}")
+        log.warning("安装包运行库完整性诊断：" + ", ".join(parts))
+    except Exception as diag_error:
+        log.debug(f"跳过安装包运行库完整性诊断：{diag_error}")
+
+
 def _init_android_ocr(ocr, bridge, log, workdir=None):
     """统一初始化 Android OCR：优先使用 NCNN 纯 CPU FP32，异常或首启崩溃时自动回退 ORT。"""
     bridge.ocrStarting()
@@ -255,13 +359,24 @@ def _init_android_ocr(ocr, bridge, log, workdir=None):
     try:
         ncnn_cfg = _ncnn_ocr_parameters(root)
     except Exception as error:
+        bad_zip = _find_exception_in_chain(error, zipfile.BadZipFile)
+        if bad_zip is not None:
+            _log_apk_zip_diagnostics(log, bad_zip)
+            raise _ApkCorruptedError(f"安装包内置运行库损坏：{bad_zip}") from error
         log.warning(f"未启用 NCNN OCR，将使用 ONNXRuntime(CPU)：{error}")
 
-    ocr.instance_ocr(
-        force_onnx=(ncnn_cfg is None),
-        runtime_params=_ocr_parameters,
-        ncnn_config=ncnn_cfg,
-    )
+    try:
+        ocr.instance_ocr(
+            force_onnx=(ncnn_cfg is None),
+            runtime_params=_ocr_parameters,
+            ncnn_config=ncnn_cfg,
+        )
+    except Exception as error:
+        bad_zip = _find_exception_in_chain(error, zipfile.BadZipFile)
+        if bad_zip is not None:
+            _log_apk_zip_diagnostics(log, bad_zip)
+            raise _ApkCorruptedError(f"安装包内置运行库损坏：{bad_zip}") from error
+        raise
     elapsed = time.monotonic() - started
     bridge.ocrReady(round(elapsed * 1000))
     resolved = getattr(ocr, "_resolved_mode", None)
@@ -1346,7 +1461,14 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
     except Exception as error:
         if bridge.isCancelled():
             return "stopped"
-        code = getattr(error, "code", "runtime_error")
+        code = getattr(error, "code", None)
+        if code is None:
+            bad_zip = _find_exception_in_chain(error, zipfile.BadZipFile)
+            if bad_zip is not None:
+                _log_apk_zip_diagnostics(log, bad_zip)
+                code = "apk_corrupted"
+            else:
+                code = "runtime_error"
         try:
             if code in ("webview_not_logged_in", "manual_action_required"):
                 log.error(f"{code}：{error}")
@@ -1658,8 +1780,16 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                     return "stopped"
                 except Exception as evidence_error:
                     log.debug(f"启动或停帧中止时补采系统诊断失败：{evidence_error}")
+        code = getattr(error, "code", None)
+        if code is None:
+            bad_zip = _find_exception_in_chain(error, zipfile.BadZipFile)
+            if bad_zip is not None:
+                _log_apk_zip_diagnostics(log, bad_zip)
+                code = "apk_corrupted"
+            else:
+                code = "runtime_error"
         try:
-            if getattr(error, "code", None) == "disconnected":
+            if code == "disconnected":
                 if session is not None:
                     session.report_disconnection(error)
                 else:
@@ -1671,7 +1801,6 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             return "stopped"
         if bridge.isCancelled():
             return "stopped"
-        code = getattr(error, "code", "runtime_error")
         if code == "manual_action_required":
             # 看门狗只知道窗口超时。识别到具体原因时另行通知界面，保留原错误码和诊断日志。
             action = getattr(error, "manual_action", None)

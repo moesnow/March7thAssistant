@@ -641,6 +641,19 @@ internal class RedemptionFetchResult(val added: Int, val bundled: Boolean = fals
     }
 }
 
+/** 只统计已被接受的修改。切服后忽略旧结果，修改被拒时由设置提示说明原因。 */
+internal fun TaskConfig.applyFetchedCodes(
+    server: String,
+    latest: RedemptionCodeList.Latest,
+    applyConfig: (TaskConfig) -> Boolean,
+): RedemptionFetchResult? {
+    if (redemptionServer != server) return null
+    val merged = withFetchedCodes(latest.codes)
+    if (merged != this && !applyConfig(merged)) return null
+    val added = merged.redemptionCodes.count { it !in redemptionCodes }
+    return RedemptionFetchResult(added, bundled = latest.bundled)
+}
+
 /** 「兑换码」任务页的面板：获取最新兑换码、编辑要兑换的码、查看和清空已使用的码。开始按钮在页面底部。 */
 @Composable
 internal fun RedeemPanel(state: TaskState, enabled: Boolean, actions: AppActions, fetching: Boolean, onFetching: (Boolean) -> Unit) {
@@ -660,15 +673,7 @@ internal fun RedeemPanel(state: TaskState, enabled: Boolean, actions: AppActions
             result = try {
                 val server = current.redemptionServer
                 val latest = RedemptionCodeList.latest(context, server)
-                val before = current
-                if (before.redemptionServer != server) {
-                    null
-                } else {
-                    val merged = before.withFetchedCodes(latest.codes)
-                    val added = merged.redemptionCodes.count { it !in before.redemptionCodes }
-                    if (merged != before) actions.updateConfig(merged)
-                    RedemptionFetchResult(added, bundled = latest.bundled)
-                }
+                current.applyFetchedCodes(server, latest, actions.applyConfig)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

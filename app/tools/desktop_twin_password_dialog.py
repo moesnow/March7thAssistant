@@ -109,7 +109,8 @@ class TwinPasswordDialog(MessageBoxBase):
             saved_account, applied = credentials.change_credential(self._saved_account, name, self.password.text())
         except (ValueError, RuntimeError) as exc:
             record_error("更改分身凭据", exc)
-            self._show_feedback(InfoBarIcon.ERROR, str(exc))
+            icon = InfoBarIcon.WARNING if isinstance(exc, ValueError) else InfoBarIcon.ERROR
+            self._show_feedback(icon, str(exc))
             return
         self._set_mode(saved_account, name)
         if not applied:
