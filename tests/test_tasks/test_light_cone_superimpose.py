@@ -96,6 +96,7 @@ def test_finishing_the_scan_succeeds_with_or_without_a_superimpose_result(bag, m
 
     assert synthesis.Synthesis.lc3star_superimpose() is True
     bag.auto.press_key.assert_called_once_with("esc")
+    bag.log.error.assert_not_called()
     messages = [entry.args[0] for entry in bag.log.info.call_args_list]
     assert ("3星光锥叠加完成，继续查找" in messages) is (missing is None)
     assert bag.scroll.call_count == (5 if missing is None else 6)
