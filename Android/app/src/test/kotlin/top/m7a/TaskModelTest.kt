@@ -2,6 +2,7 @@ package top.m7a
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -754,21 +755,38 @@ class TaskModelTest {
     }
 
     @Test
-    fun hostFailureNotificationFollowsSourceNotFinalCode() {
-        // 宿主强制中止（含移动数据中止）都设立 forcedErrorCode，须补发一次。
+    fun hostFailureNotificationUsesActualRaisedCode() {
+        // 宿主强制中止（含移动数据中止、暂停超时）都设立了 forcedErrorCode，须补报该码。
         for (code in listOf(
-            "cloud_mobile_data_disabled", "webview_render_gone", "webview_pause_timeout", "webview_disconnected",
+            "cloud_mobile_data_disabled", "webview_render_gone", "webview_pause_timeout",
         )) {
-            assertTrue(isHostRaisedFailure(code, code))
+            assertEquals(
+                code,
+                hostFailureCodeToNotify(code, code, code, pythonStarted = true, userStopped = false),
+            )
         }
-        // 清理阶段新形成的故障。
-        assertTrue(isHostRaisedFailure("cleanup_pending", null))
-        // Python 自身返回的同名失败（如重复登录断线）与普通失败不补发。
-        assertFalse(isHostRaisedFailure("webview_disconnected", null))
-        assertFalse(isHostRaisedFailure("task_failed", null))
-        assertFalse(isHostRaisedFailure("runtime_error", null))
-        assertFalse(isHostRaisedFailure("success", null))
-        assertFalse(isHostRaisedFailure("stopped", null))
+        // 任务先判成功、清理等待期间渲染进程退出：result 仍是 success，补报的必须是实际故障码。
+        assertEquals(
+            "webview_render_gone",
+            hostFailureCodeToNotify("success", "success", "webview_render_gone", pythonStarted = true, userStopped = false),
+        )
+        // 清理阶段把成功/停止改写为 cleanup_pending 时补报清理故障。
+        assertEquals(
+            "cleanup_pending",
+            hostFailureCodeToNotify("success", "cleanup_pending", null, pythonStarted = true, userStopped = false),
+        )
+        // 启动阶段 openDevice 就返回 cleanup_pending，Python 已发具体启动错误，不重复补发。
+        assertNull(
+            hostFailureCodeToNotify("cleanup_pending", "cleanup_pending", null, pythonStarted = true, userStopped = false),
+        )
+        // Python 自身返回的同名失败（如重复登录断线）与普通失败/成功/停止不补发。
+        for (code in listOf("webview_disconnected", "task_failed", "runtime_error", "success", "stopped")) {
+            assertNull(hostFailureCodeToNotify(code, code, null, pythonStarted = true, userStopped = false))
+        }
+        // Python 未启动（预检失败）或用户主动停止保持静默。
+        assertNull(hostFailureCodeToNotify("success", "cleanup_pending", null, pythonStarted = false, userStopped = false))
+        assertNull(hostFailureCodeToNotify("stopped", "cleanup_pending", null, pythonStarted = true, userStopped = true))
+        assertNull(hostFailureCodeToNotify("stopped", "stopped", null, pythonStarted = true, userStopped = true))
     }
 
     @Test

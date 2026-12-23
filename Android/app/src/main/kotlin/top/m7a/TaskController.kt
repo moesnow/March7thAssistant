@@ -205,11 +205,26 @@ internal fun resolveFinalWebCloudResult(taskResult: String, forcedErrorCode: Str
         else -> taskResult
     }
 
-/** 依据来源而非最终错误码判断是否由宿主补发：宿主通过 abortWebRun 设立 forcedErrorCode
- *  （含移动数据中止等），或清理阶段新形成 cleanup_pending 时补发；Python 自身返回的同名
- *  失败（如重复登录断线 webview_disconnected）已发具体错误，不再重复推送。 */
-internal fun isHostRaisedFailure(result: String, forcedErrorCode: String?): Boolean =
-    forcedErrorCode != null || result == "cleanup_pending"
+/** 决定宿主是否补发故障通知以及应发送的实际错误码；返回 null 表示不补发。
+ *
+ * - 用户主动取消保持静默（forcedFailure 的强制中止不算用户停止，由 userStopped 区分）。
+ * - 宿主通过 abortWebRun 或清理等待期间渲染进程退出设立了 forcedErrorCode 时，
+ *   补报该实际错误码，不发送可能仍为 success 的 result。
+ * - 只有清理阶段把成功/停止改写为 cleanup_pending 时才补报清理故障；若任务本身就是
+ *   以 cleanup_pending 失败（如上次 Shizuku 未退出，Python 已发启动错误），不重复补发。
+ * - Python 自身返回的失败（webview_disconnected、task_failed、runtime_error 等）已发具体错误。 */
+internal fun hostFailureCodeToNotify(
+    taskResult: String,
+    result: String,
+    forcedErrorCode: String?,
+    pythonStarted: Boolean,
+    userStopped: Boolean,
+): String? = when {
+    !pythonStarted || userStopped -> null
+    forcedErrorCode != null -> forcedErrorCode
+    result == "cleanup_pending" && taskResult != "cleanup_pending" -> result
+    else -> null
+}
 
 /** 绑定监听期间机器人凭证或目标字段是否变化，用于丢弃过期绑定结果。 */
 internal fun isQqbotBindStale(
@@ -1785,11 +1800,19 @@ class TaskController private constructor(private val context: Context) {
                 }
                 val level = if (result == "success" || result == "stopped") LogLevel.INFO else LogLevel.ERROR
                 appLog(level, "$RUN_END_LOG$result")
-                // 仅对宿主来源的故障补发：宿主强制中止（forcedErrorCode，含移动数据中止等）以及
-                // 清理阶段新形成的故障，Python 侧可能已因停止信号静默；Python 自身返回的同名失败
-                // 与普通 task_failed 已发具体错误，不再重复补发，同一任务结果只通知一次。
-                if (pythonStarted && isHostRaisedFailure(result, forcedErrorCode) && !isUserStopped()) {
-                    notifyHostFailure(result)
+                // 仅对宿主来源的故障补发：宿主强制中止（forcedErrorCode，含移动数据中止及清理期间
+                // 渲染进程退出）或清理阶段把成功/停止改写为 cleanup_pending 时，Python 侧可能已因
+                // 停止信号静默；补报实际错误码而非旧 result。Python 自身返回的失败已发具体错误，
+                // 启动阶段本就返回 cleanup_pending 时也不重复补发，同一任务结果只通知一次。
+                val hostFailureCode = hostFailureCodeToNotify(
+                    taskResult = taskResult,
+                    result = result,
+                    forcedErrorCode = forcedErrorCode,
+                    pythonStarted = pythonStarted,
+                    userStopped = isUserStopped(),
+                )
+                if (hostFailureCode != null) {
+                    notifyHostFailure(hostFailureCode)
                 }
             }
             return result
