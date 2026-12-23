@@ -639,7 +639,7 @@ def test_unconfirmed_sort_direction_continues_past_four_star_to_superimpose_thre
 
 
 def test_esc_return_handles_background_interrupt_when_list_recovered_and_fails_when_stuck(bag):
-    # 1) 后台模式 press_key("esc") 虽返回 False，但界面已回到光锥列表（可见 filter.png）：应正常继续
+    # 1) 后台模式 press_key("esc") 虽返回 False，但界面已回到光锥列表（可见 filter.png）：应正常继续且不再重按 ESC
     show_one_cone(bag)
     base_find = bag.auto.find_element.side_effect
 
@@ -652,12 +652,24 @@ def test_esc_return_handles_background_interrupt_when_list_recovered_and_fails_w
     bag.auto.press_key.return_value = False
     assert synthesis.Synthesis.lc3star_superimpose() is True
     bag.auto.press_key.assert_called_once_with("esc")
+    bag.log.error.assert_not_called()
 
-    # 2) 重试仍返回 False 且未回到光锥列表（无 filter.png）：必须报错失败
+    # 2) 仍停留在叠影页且重试 ESC 后仍未回到光锥列表（无 filter.png，即使第二次 press_key 返回 True）：必须报错失败
     bag.auto.press_key.reset_mock()
+    bag.log.error.reset_mock()
     show_one_cone(bag)
-    bag.auto.press_key.return_value = False
+    bag.auto.press_key.side_effect = [False, True]
     assert synthesis.Synthesis.lc3star_superimpose() is False
     assert bag.auto.press_key.call_count == 2
+    assert "无法返回光锥列表" in bag.log.error.call_args.args[0]
+
+    # 3) 首次 ESC 返回 False 且既看不到 filter.png 也不在叠影/详情页（过渡或未知界面）：不得盲目重按第二次 ESC，直接失败
+    bag.auto.press_key.reset_mock()
+    bag.log.error.reset_mock()
+    show_one_cone(bag, missing="superimpose.png")
+    bag.auto.press_key.side_effect = None
+    bag.auto.press_key.return_value = False
+    assert synthesis.Synthesis.lc3star_superimpose() is False
+    bag.auto.press_key.assert_called_once_with("esc")
     assert "无法返回光锥列表" in bag.log.error.call_args.args[0]
 

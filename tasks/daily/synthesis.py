@@ -562,12 +562,18 @@ class Synthesis:
         time.sleep(2)
         if auto.press_key("esc") is False:
             time.sleep(1)
-            if not auto.find_element("./assets/images/share/synthesis/filter.png", "image", 0.9):
+            if not auto.find_element("./assets/images/share/synthesis/filter.png", "image", 0.9, max_retries=3):
+                # 仅在仍停留于叠影/详情页时才重试一次 ESC，避免过渡期误把已返回的光锥背包退到手机菜单
+                if not auto.find_element("./assets/images/share/lc/superimpose.png", "image", 0.9) and not auto.find_element("叠影", "text", include=True):
+                    raise RuntimeError("无法返回光锥列表")
                 if auto.press_key("esc") is False:
                     time.sleep(1)
-                    if not auto.find_element("./assets/images/share/synthesis/filter.png", "image", 0.9):
-                        raise RuntimeError("无法返回光锥列表")
-        time.sleep(2)
+                else:
+                    time.sleep(2)
+                if not auto.find_element("./assets/images/share/synthesis/filter.png", "image", 0.9, max_retries=3):
+                    raise RuntimeError("无法返回光锥列表")
+        else:
+            time.sleep(2)
         return outcome
 
     # @staticmethod
