@@ -14809,6 +14809,18 @@ msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设�
 msgstr ""
 "bilibili 서버 개인정보 처리방침 안내를 자동으로 동의하지 못해 작업이 중단되었습니다. 기기 화면에서 처리한 뒤 다시 시도해 주세요"
 
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr "엘렌"
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr "아스트라 야오"
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr "효광•세월은 흐르는 빛처럼"
+
 #: app/content/tasks/assets.py:11
 msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
 msgstr "유물 가방이 가득 차면 스마트 버리기를 실행하고, 버림 처리된 5성 및 4성 이하 유물을 분해합니다"
