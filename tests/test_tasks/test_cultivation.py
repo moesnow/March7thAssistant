@@ -54,7 +54,7 @@ def test_upgrade_selected_character_level_handles_insufficient_materials(monkeyp
     auto.ocr_result = [(((0, 0), (10, 0), (10, 10), (0, 10)), ("等级 60/60", 0.99))]
     auto.click_element.side_effect = lambda text, *args, **kwargs: text == "晋阶"
     auto.find_element.side_effect = lambda text, *args, **kwargs: (
-        text == "材料不足" or (isinstance(text, (tuple, list)) and "材料不足" in text)
+        text == "快速刷取" or (isinstance(text, (tuple, list)) and "快速刷取" in text)
     )
     monkeypatch.setattr(character_level, "auto", auto)
     monkeypatch.setattr(character_level, "time", SimpleNamespace(sleep=Mock()))

@@ -14392,6 +14392,18 @@ msgstr ""
 msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"
 msgstr ""
 
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr ""
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr ""
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr ""
+
 #: module/search/setting_text.py:196
 msgid "全局培养（仅生成全角色材料计划）"
 msgstr ""
