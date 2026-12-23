@@ -1033,6 +1033,27 @@ def test_ocr_error_and_normalized_name_collision_enter_incomplete_flow(monkeypat
     assert collision_by_name["黄泉队"]["members"] == [["Acheron", -1], ["Pela", 0]]
     assert collision_by_name["旧二队"]["members"] == [["Firefly", -1], ["RuanMei", 2]]
 
+    # 3) 重名且槽号与成员证据冲突（旧 2 号「黄泉队」移到 1 号，2 号变成零重合的同名变体）：
+    # 保留原「黄泉队」及秘技设置不被零重合队伍覆盖，同时正常更新无歧义的其他编队
+    moved_existing = [
+        {"slot": 2, "name": "黄泉队", "members": [["Acheron", -1], ["Jiaoqiu", 1]]},
+        {"slot": 3, "name": "旧三队", "members": [["Bronya", -1], ["Pela", 2]]},
+    ]
+    merged_conflict, renamed_conflict = merge_synced_presets(
+        moved_existing,
+        [
+            {"slot": 1, "name": "黄泉队", "name_confirmed": True, "members": ["Acheron", "Jiaoqiu"]},
+            {"slot": 2, "name": "黄泉队", "name_confirmed": True, "members": ["Firefly", "RuanMei"]},
+            {"slot": 3, "name": "旧三队", "name_confirmed": True, "members": ["Bronya", "Tingyun"]},
+        ],
+        complete=False,
+        known_character_ids={"Acheron", "Jiaoqiu", "Firefly", "RuanMei", "Bronya", "Pela", "Tingyun"},
+    )
+    assert renamed_conflict == {}
+    conflict_by_name = {entry["name"]: entry for entry in merged_conflict}
+    assert conflict_by_name["黄泉队"] == {"slot": 2, "name": "黄泉队", "members": [["Acheron", -1], ["Jiaoqiu", 1]]}
+    assert conflict_by_name["旧三队"]["members"] == [["Bronya", -1], ["Tingyun", 0]]
+
 
 def test_multi_account_shared_plan_skips_auto_sync_and_independent_plan_isolates(tmp_path, monkeypatch):
     from module.accounts import layers, runtime

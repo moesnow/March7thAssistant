@@ -438,13 +438,19 @@ def merge_synced_presets(
             ]
             old_same_name = next((entry for entry in existing if entry.get("name") == cname), None)
             if old_same_name is not None:
+                old_has_members = any(
+                    str(char or "").strip() for char, _tech in old_same_name.get("members", ())
+                )
                 scored = []
                 for idx, item in group:
                     same_slot = int(item["slot"] is not None and old_same_name.get("slot") == item["slot"])
                     overlap, jaccard = _member_overlap_score(old_same_name, item["members"], known_ids)
-                    scored.append(((same_slot, overlap, jaccard), idx))
+                    scored.append(((overlap, jaccard, same_slot), idx))
                 scored.sort(key=lambda pair: pair[0], reverse=True)
-                if scored[0][0] > (0, 0, 0.0) and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+                best_overlap, _best_jaccard, best_same_slot = scored[0][0]
+                has_evidence = best_overlap > 0 or (not old_has_members and best_same_slot > 0)
+                no_other_evidence = len(scored) == 1 or scored[1][0] == (0, 0.0, 0)
+                if has_evidence and no_other_evidence:
                     kept_colliding.add(scored[0][1])
             else:
                 overlaps_existing = any(
