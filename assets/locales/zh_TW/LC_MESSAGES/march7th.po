@@ -14628,3 +14628,15 @@ msgstr "可選參數，是否在訊息詳情中隱藏請求方來源 IP"
 #: module/game/adb_ready.py:626 module/game/adb_sdk.py:388
 msgid "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"
 msgstr "B 服隱私政策提示未能自動同意，任務已中斷，請在裝置螢幕上處理後重新執行"
+
+#: assets/config/character_names.json
+msgid "艾莲"
+msgstr "艾蓮"
+
+#: assets/config/character_names.json
+msgid "耀嘉音"
+msgstr "耀嘉音"
+
+#: assets/config/character_names.json
+msgid "爻光·时若浮光"
+msgstr "爻光·時若浮光"
