@@ -147,7 +147,7 @@ def _validate_meta(data: Any) -> bool:
         "technique_attack_engage_keys", "technique_dimension_keys", "technique_buff_override_keys",
         "hp_scaling_keys", "def_scaling_keys", "atk_sustain_keys",
         "atk_support_keys", "cd_support_keys",
-        "break_scaling_keys", "dot_scaling_keys",
+        "break_scaling_keys", "dot_scaling_keys", "dot_beneficiary_keys",
         "dual_dps_allowed_archetypes",
     ):
         if list_key in data and not _is_str_list(data[list_key]):
@@ -1200,18 +1200,26 @@ def evaluate_team_composition(
         for mem in support_members + sustain_members
     )
     # 若输出位本身具备明确配置的团队星魂增幅（如卡芙卡/黑天鹅/海瑟音的 DoT 团队光环、双核增伤），
-    # 只要队内存在同体系队友（含桑博/桂乃芬等同体系辅助）或可受益的副 C/输出队友，即计入团队增幅乘区
+    # 持续伤害 / 击破光环按元数据中真实具备对应伤害能力的队友集合判定（与面板缩放 profile 解耦，
+    # 避免高命中佩拉误触发，同时覆盖双暴希露瓦、桑博、桂乃芬等真实 DoT 队友）
+    dot_beneficiaries = set(m.get("dot_beneficiary_keys", ())) | set(m.get("dot_scaling_keys", ()))
+    break_beneficiaries = set(m.get("break_scaling_keys", ())) | set(m.get("superbreak_enablers", ()))
     for mem in dps_members:
         dps_team_amp = float(mem.get("support_amp", 0.0))
         if dps_team_amp <= 0.0:
             continue
+        mem_key = mem["key"]
         mem_prof = mem.get("profile", "crit_atk")
+        is_dot_aura = mem_key in dot_beneficiaries or mem_prof == "dot"
+        is_break_aura = mem_key in break_beneficiaries or mem_prof == "break"
         has_beneficiary = any(
             other is not mem
             and (
-                (mem_prof in ("dot", "break") and other.get("profile") == mem_prof)
+                (is_dot_aura and other["key"] in dot_beneficiaries)
+                or (is_break_aura and other["key"] in break_beneficiaries)
                 or (
-                    mem_prof not in ("dot", "break")
+                    not is_dot_aura
+                    and not is_break_aura
                     and (other["role"] == "dps" or other.get("is_sub_dps"))
                     and other.get("profile", "crit_atk") not in ("dot", "break")
                 )

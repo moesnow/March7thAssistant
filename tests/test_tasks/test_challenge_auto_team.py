@@ -1095,6 +1095,65 @@ def test_eidolon_breakpoints_unlock_mechanics_and_scale_value():
     s_solo_yes, _ = auto_team.evaluate_team_composition(dot_solo_with_aura, "memoryofchaos", meta=base_meta_with_aura)
     assert s_solo_yes == pytest.approx(s_solo_no)
 
+    # 6c) 实际 DoT 受益能力与面板缩放 profile 解耦：
+    # 高命中（EHR>=60%）佩拉即使被面板推断为 dot，也不得误触发卡芙卡团队 DoT 光环；
+    # 相反，双暴希露瓦虽为 crit_atk 面板，但具备触电 DoT，应正常受益于卡芙卡团队 DoT 光环
+    def _mk_with_stats(meta_obj, name, path, elem, *, eidolon=0, ehr=0.0, cr=60.0, cd=120.0):
+        c = _char(name, path, elem, eidolon=eidolon)
+        c["stats"] = {
+            "base": {
+                "hp": {"total": 3400, "base": 1200, "extra": 2200},
+                "atk": {"total": 2600, "base": 1200, "extra": 1400},
+                "def": {"total": 1100, "base": 600, "extra": 500},
+                "spd": {"total": 140, "base": 100, "extra": 40},
+            },
+            "advanced": {
+                "crit_rate": cr, "crit_dmg": cd, "break_effect": 0.0,
+                "outgoing_healing": 0.0, "energy_regen": 119.4, "effect_hit_rate": ehr,
+                "effect_res": 0.0, "elation": 0.0,
+            },
+            "damage": {},
+        }
+        k = auto_team.resolve_character_key(c, name_map, trailblazer_gender="stelle")
+        role = auto_team.classify_role(k, c, meta_obj)
+        m = auto_team._compute_character_metrics(k, c, role, meta_obj)
+        m.update({"key": k, "role": role, "path": path, "element": elem, "mode_mult": 1.0})
+        return m
+
+    pela_no = [
+        _mk_with_stats(base_meta_zero_aura, "卡芙卡", "虚无", "雷", eidolon=2, ehr=40.0),
+        _mk_with_stats(base_meta_zero_aura, "佩拉", "虚无", "冰", eidolon=6, ehr=75.0),
+        _mk_with_stats(base_meta_zero_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with_stats(base_meta_zero_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    pela_yes = [
+        _mk_with_stats(base_meta_with_aura, "卡芙卡", "虚无", "雷", eidolon=2, ehr=40.0),
+        _mk_with_stats(base_meta_with_aura, "佩拉", "虚无", "冰", eidolon=6, ehr=75.0),
+        _mk_with_stats(base_meta_with_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with_stats(base_meta_with_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    assert pela_yes[1]["profile"] == "dot"
+    s_pela_no, _ = auto_team.evaluate_team_composition(pela_no, "memoryofchaos", meta=base_meta_zero_aura)
+    s_pela_yes, _ = auto_team.evaluate_team_composition(pela_yes, "memoryofchaos", meta=base_meta_with_aura)
+    assert s_pela_yes == pytest.approx(s_pela_no)
+
+    serval_no = [
+        _mk_with_stats(base_meta_zero_aura, "卡芙卡", "虚无", "雷", eidolon=2, ehr=40.0),
+        _mk_with_stats(base_meta_zero_aura, "希露瓦", "智识", "雷", eidolon=6, cr=72.0, cd=145.0),
+        _mk_with_stats(base_meta_zero_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with_stats(base_meta_zero_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    serval_yes = [
+        _mk_with_stats(base_meta_with_aura, "卡芙卡", "虚无", "雷", eidolon=2, ehr=40.0),
+        _mk_with_stats(base_meta_with_aura, "希露瓦", "智识", "雷", eidolon=6, cr=72.0, cd=145.0),
+        _mk_with_stats(base_meta_with_aura, "阮·梅", "同谐", "冰", eidolon=0),
+        _mk_with_stats(base_meta_with_aura, "藿藿", "丰饶", "风", eidolon=0),
+    ]
+    assert serval_yes[1]["profile"] == "crit_atk"
+    s_serval_no, _ = auto_team.evaluate_team_composition(serval_no, "memoryofchaos", meta=base_meta_zero_aura)
+    s_serval_yes, _ = auto_team.evaluate_team_composition(serval_yes, "memoryofchaos", meta=base_meta_with_aura)
+    assert s_serval_yes > s_serval_no * 1.05
+
     # 7) 条件返还战技点（Archer E1 / 布洛妮娅 E1）不再移除耗点标记，与流萤 E1 无条件不耗点区分
     archer_e1 = _mk("Archer", "巡猎", "量子", eidolon=1)
     bronya_e1 = _mk("布洛妮娅", "同谐", "风", eidolon=1)

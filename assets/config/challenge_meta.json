@@ -299,6 +299,7 @@
     "StelleImaginary", "CaelumImaginary", "Lingsha", "Gallagher", "Xueyi"
   ],
   "dot_scaling_keys": ["Kafka", "BlackSwan", "Hysilens", "Jiaoqiu", "Guinaifen", "Sampo", "Luka"],
+  "dot_beneficiary_keys": ["Kafka", "BlackSwan", "Hysilens", "Jiaoqiu", "Guinaifen", "Sampo", "Luka", "Serval", "Hook"],
   "dual_dps_allowed_archetypes": ["记忆战舰", "欢愉战舰", "大黑塔智识", "DoT队"],
   "bis_core_pairs": [
     ["Castorice", "Hyacine", 0.44],
