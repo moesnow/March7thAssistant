@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout
 from qfluentwidgets import (BodyLabel, CaptionLabel, CardWidget, FluentIcon as FIF, PushButton, SimpleCardWidget,
                             StrongBodyLabel, isDarkTheme, qconfig, setFont)
 
+from app.common.christmas import christmas_clock
 from app.common.mascot import Mascot, load_mascot
 from app.overview.star_track import paint_background, paint_star_track
 from app.overview.widgets import IconTile
@@ -82,6 +83,7 @@ class ArtPanel(QWidget):
     def __init__(self, pose, parent=None, *, height=120):
         super().__init__(parent)
         self._pose, self._height = pose, height
+        christmas_clock().changed.connect(self.update)
         self.setMinimumWidth(170)
         self.setMaximumWidth(268)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)

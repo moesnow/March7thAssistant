@@ -415,6 +415,44 @@ def test_power_card_counts_up_between_readings(page):
     assert card.valueLabel.text() == "—" and card.noteLabel.fullText() == tr("暂时读不到开拓力")
 
 
+@pytest.mark.parametrize("mode", ["light", "dark", "evernight"])
+def test_christmas_changes_greeting_without_resetting_task(page, mode, christmas_day, monkeypatch):
+    monkeypatch.setattr(greeting, "isDarkTheme", lambda: mode != "light")
+    page.setEvernightMode(mode == "evernight")
+    page.render(sample_snapshot("running"))
+    QApplication.processEvents()
+    card = page.greeting
+    assert card._mode() == mode
+    buttons = tuple(card._buttons)
+    title = card.titleLabel.fullText()
+    ordinary = card._surfaceImage()
+    card.crossfade.play(ordinary)
+    christmas_day(24)
+    decorated = card._surfaceImage()
+    assert decorated != ordinary and card.crossfade._previous is None
+    for day in (25, 26, 27):
+        christmas_day(day)
+        assert card._surfaceImage().cacheKey() == decorated.cacheKey()
+    christmas_day(28)
+    assert card._surfaceImage() == ordinary
+    assert card.titleLabel.fullText() == title and tuple(card._buttons) == buttons
+    page.model.refresh.assert_not_called()
+
+
+def test_christmas_keeps_custom_cover_and_hidden_mascot(page, christmas_day, tmp_path):
+    image = QImage(32, 32, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.darkGreen)
+    path = str(tmp_path / "cover.png")
+    assert image.save(path)
+    page.render(replace(sample_snapshot("ready"), background=path, show_mascot=False))
+    card = page.greeting
+    original = card._surfaceImage()
+    for day in (24, 28):
+        christmas_day(day)
+        assert card.mascot.isHidden()
+        assert card._surfaceImage() == original
+
+
 def test_greeting_layers_keep_their_positions_when_mascot_is_hidden(page, tmp_path):
     snapshot = sample_snapshot("ready")
     card = page.greeting

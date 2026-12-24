@@ -327,6 +327,10 @@ def test_macos_spec_syntax_and_design_invariants():
         ("logo/evernight/icon.ico", True),
         ("logo/Terminal.ico", False),
         ("logo/Updater.ico", False),
+        ("logo/christmas.ico", True),
+        ("logo/evernight/christmas.ico", True),
+        ("app/images/christmas/hat.webp", True),
+        ("app/images/christmas/notification.png", True),
         ("docsify/index.html", False),
         ("docsify/css/theme.css", False),
         ("screenshot/March7th.png", True),  # main.py 运行时测试通知图片引用

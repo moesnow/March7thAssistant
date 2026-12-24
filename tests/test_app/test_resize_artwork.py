@@ -42,3 +42,21 @@ def test_star_track_moves_with_anchor_across_widths(qapp, mode, ratio):
                       - np.frombuffer(expected.constBits(), np.uint8))
         assert diff.max() <= 4
         assert diff.mean() < 0.1
+
+
+@pytest.mark.parametrize("mode", ["light", "dark", "evernight"])
+def test_christmas_art_retains_text_margin_and_falls_back_to_normal_track(qapp, monkeypatch, mode):
+    def surface(festive):
+        return render(616, 196, 1, lambda p: star_track.paint_star_track(
+            p, QRectF(0, 0, 616, 196), mode, 510, fade_from=408, christmas=festive))
+
+    plain = surface(False)
+    decorated = surface(True)
+    assert plain != decorated
+    # 版本号一侧保持透明。窄窗也能看清右侧的主挂饰。
+    assert decorated.copy(0, 0, 368, 196) == plain.copy(0, 0, 368, 196)
+    # 双铃中心是镂空的，按整块金色区域的覆盖率检查。
+    ornament = (decorated.pixelColor(x, y) for x in range(389, 421) for y in range(49, 78))
+    assert sum(c.alpha() > 220 and c.red() > 190 and c.green() > 120 for c in ornament) > 250
+    monkeypatch.setattr(star_track, "_christmas_art", lambda _: QImage())
+    assert surface(True) == plain

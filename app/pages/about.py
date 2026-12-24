@@ -7,8 +7,9 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, FluentIcon as FIF, PrimaryPushButton, PushButton, TitleLabel, isDarkTheme, qconfig
 
-from app.common.mascot import Mascot
-from app.common.theme_assets import application_icon_path
+from app.common.christmas import christmas_clock, is_christmas
+from app.common.mascot import Mascot, mascot_path
+from app.common.window_icon import in_app_icon_path
 from app.overview.greeting import MascotWidget
 from app.overview.star_track import COLORS, paint_background, paint_star_track, rgba
 from app.overview.widgets import LinkButton, Pill
@@ -72,6 +73,7 @@ class AboutHeader(QWidget):
         self.mascot = MascotWidget(self)
         qconfig.themeChanged.connect(self.restyle)
         qconfig.themeColorChanged.connect(self.restyle)
+        christmas_clock().changed.connect(self.restyle)
         self.restyle()
 
     def restyle(self, *_):
@@ -80,12 +82,16 @@ class AboutHeader(QWidget):
         if self.titleLabel.text() != name:
             self.titleLabel.setText(name)
             self.nameChanged.emit(name)
-        self.logo.setPixmap(QIcon(application_icon_path(evernight)).pixmap(QSize(LOGO, LOGO), self.devicePixelRatioF()))
+        icon = QIcon(in_app_icon_path(evernight))
+        self.logo.setPixmap(icon.pixmap(QSize(LOGO, LOGO), self.devicePixelRatioF()))
         surface = QColor(0, 0, 0, 72) if isDarkTheme() or evernight else QColor(255, 255, 255, 235)
         self.versionPill.setPill(self._version, "accent", evernight=evernight, surface=surface)
         style_primary(self.updateButton, evernight)
         self.changelogButton.setEvernight(evernight)
-        self.mascot.setPose(Mascot.FULL, evernight=evernight)
+        gift = is_christmas() and (not evernight or "/evernight/" in mascot_path(Mascot.GIFT, evernight=True))
+        self.mascot.setPose(Mascot.GIFT if gift else Mascot.FULL, evernight=evernight)
+        if gift and self.mascot.imageSize().isEmpty():
+            self.mascot.setPose(Mascot.FULL, evernight=evernight)
         self._place()
         self.update()
 
@@ -108,8 +114,13 @@ class AboutHeader(QWidget):
         painter.save()
         painter.setClipPath(path)
         paint_background(painter, rect, mode)
+        christmas = is_christmas()
+        fade_from = min(rect.width() * .5, 520)
+        if christmas:
+            # 窄窗口和长版本号下，副挂饰不能透过半透明的版本标签。
+            fade_from = max(fade_from, self.versionPill.geometry().right() + 40)
         paint_star_track(painter, rect, mode, self.mascot.x() + self.mascot.width() / 2,
-                         fade_from=min(rect.width() * 0.5, 520))
+                         fade_from=fade_from, christmas=christmas)
         painter.restore()
         painter.setPen(QPen(rgba(COLORS[mode]["border"]), 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)

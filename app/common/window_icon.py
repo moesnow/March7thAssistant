@@ -8,6 +8,8 @@ from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QObject, QRec
 from PySide6.QtGui import QIcon, QImage, QPainter, QPlatformSurfaceEvent
 from PySide6.QtWidgets import QApplication
 
+from app.common.christmas import is_christmas
+from app.common.theme_assets import application_icon_path
 from module.logger import log
 from utils.paths import is_macos_app_bundle, resource_dir
 
@@ -192,6 +194,21 @@ def _sync_macos_dock_icon(icon_path: str) -> None:
         log.debug(f'同步 macOS Dock 图标失败：{error}')
 
 
+def in_app_icon_path(evernight=False):
+    """圣诞头像是含帽子和背景的完整原画。缺图时还原同一角色的日常头像。"""
+    original = application_icon_path(evernight)
+    if is_christmas():
+        path = Path(original).with_name('christmas.ico').as_posix()
+        if not QIcon(path).pixmap(32, 32).isNull():
+            return path
+    return original
+
+
+def runtime_icon_path(evernight=False):
+    """仅 Windows 的运行窗口和托盘跟随应用内头像，保留其他平台的原生图标。"""
+    return in_app_icon_path(evernight) if sys.platform == 'win32' else application_icon_path(evernight)
+
+
 def set_application_icon(window, icon_path, display_name):
     set_window_icon(window, icon_path, display_name)
     icon = window.windowIcon()
@@ -234,5 +251,5 @@ def set_window_icon(window, icon_path, display_name):
             window.windowHandle().installEventFilter(state)
         for key, value in properties:
             store.SetValue(key, propsys.PROPVARIANTType(value))
-    except com_error as error:
+    except (com_error, OSError) as error:
         log.warning(f'同步 Windows 任务栏图标失败：{error}')
