@@ -11,6 +11,7 @@ from app.common.christmas import christmas_clock, is_christmas
 from app.common.mascot import Mascot, mascot_path
 from app.common.window_icon import in_app_icon_path
 from app.overview.greeting import MascotWidget
+from app.overview.ornament import ChristmasOrnament
 from app.overview.star_track import COLORS, paint_background, paint_star_track, rgba
 from app.overview.widgets import LinkButton, Pill
 from app.pages.common import is_evernight, secondary, style_primary
@@ -71,6 +72,7 @@ class AboutHeader(QWidget):
         self.vBoxLayout.addStretch(1)
         self.vBoxLayout.addLayout(actions)
         self.mascot = MascotWidget(self)
+        self.ornament = ChristmasOrnament(self)
         qconfig.themeChanged.connect(self.restyle)
         qconfig.themeColorChanged.connect(self.restyle)
         christmas_clock().changed.connect(self.restyle)
@@ -97,8 +99,24 @@ class AboutHeader(QWidget):
 
     def _place(self):
         image = self.mascot.imageRect()
-        self.mascot.move(self.width() - 40 - image.width() - image.x(), self.height() - self.mascot.height())
         self.vBoxLayout.setContentsMargins(28, 22, image.width() + 64, 22)
+        self.vBoxLayout.activate()
+        self.ornament.place(self._mode() if is_christmas() else None, self._fadeFrom())
+        left = self.width() - 40 - image.width()
+        if not self.ornament.isHidden():
+            # 最窄时把人偶挪向右边缘，避免圣诞帽遮住挂饰。透明的回弹边距不拦截挂饰点击。
+            left = max(left, min(self.ornament.geometry().right(), self.width() - image.width() - 12))
+        self.mascot.move(left - image.x(), self.height() - self.mascot.height())
+
+    def _mode(self):
+        return "evernight" if is_evernight() else "dark" if isDarkTheme() else "light"
+
+    def _fadeFrom(self):
+        fade_from = min(self.width() * .5, 520)
+        if is_christmas():
+            # 窄窗口和长版本号下，副挂饰不能透过半透明的版本标签。
+            fade_from = max(fade_from, self.versionPill.geometry().right() + 40)
+        return fade_from
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -108,19 +126,14 @@ class AboutHeader(QWidget):
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         rect = QRectF(self.rect())
-        mode = "evernight" if is_evernight() else "dark" if isDarkTheme() else "light"
+        mode = self._mode()
         path = QPainterPath()
         path.addRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
         painter.save()
         painter.setClipPath(path)
         paint_background(painter, rect, mode)
-        christmas = is_christmas()
-        fade_from = min(rect.width() * .5, 520)
-        if christmas:
-            # 窄窗口和长版本号下，副挂饰不能透过半透明的版本标签。
-            fade_from = max(fade_from, self.versionPill.geometry().right() + 40)
         paint_star_track(painter, rect, mode, self.mascot.x() + self.mascot.width() / 2,
-                         fade_from=fade_from, christmas=christmas)
+                         fade_from=self._fadeFrom(), christmas=is_christmas())
         painter.restore()
         painter.setPen(QPen(rgba(COLORS[mode]["border"]), 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)

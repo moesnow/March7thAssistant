@@ -19,18 +19,21 @@ class EvernightTest {
     private fun taps(source: TapSource, count: Int) = repeat(count) { appearance.tap(source) }
 
     @Test fun christmasArtworkFollowsTheVisibleThemeAtTheIntroMidpoint() {
-        fun decoration() = brandColors(dark = true, evernight = appearance.evernightActive).christmasHero
+        fun decoration() = brandColors(dark = true, evernight = appearance.evernightActive)
         fun logo() = brandLogoResource(appearance.evernightActive, christmas = true)
         assertEquals(R.drawable.christmas_light, brandColors(dark = false, evernight = false).christmasHero)
         taps(TapSource.LOGO, 10)
         assertEquals(ThemeMode.EVERNIGHT, saved)
-        assertEquals(R.drawable.christmas_dark, decoration())
+        assertEquals(R.drawable.christmas_dark, decoration().christmasHero)
+        assertEquals(R.drawable.christmas_dark_ornament, decoration().ornament.image)
         assertEquals(R.drawable.christmas_brand_logo, logo())
         appearance.reveal()
-        assertEquals(R.drawable.christmas_evernight, decoration())
+        assertEquals(R.drawable.christmas_evernight, decoration().christmasHero)
+        assertEquals(R.drawable.christmas_evernight_ornament, decoration().ornament.image)
         assertEquals(R.drawable.christmas_evernight_logo, logo())
         appearance.select(ThemeMode.DARK)
-        assertEquals(R.drawable.christmas_dark, decoration())
+        assertEquals(R.drawable.christmas_dark, decoration().christmasHero)
+        assertEquals(R.drawable.christmas_dark_ornament, decoration().ornament.image)
         assertEquals(R.drawable.christmas_brand_logo, logo())
     }
 

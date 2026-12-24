@@ -14403,3 +14403,7 @@ msgstr ""
 #: assets/config/character_names.json
 msgid "爻光·时若浮光"
 msgstr ""
+
+#: app/overview/ornament.py:42
+msgid "摇一摇圣诞挂饰"
+msgstr ""

@@ -16,6 +16,30 @@ from app.content.settings import about
 
 
 @pytest.mark.parametrize("night", [False, True])
+def test_ornament_click_reaches_the_bell_at_minimum_width(qtbot, monkeypatch, christmas_day, night):
+    from app.pages import about as ui
+
+    monkeypatch.setattr(ui, "is_evernight", lambda: night)
+    christmas_day(24)
+    header = ui.AboutHeader("v2026.12.23")
+    qtbot.addWidget(header)
+    header.show()
+    button = header.ornament
+    for width in (736, 1):
+        header.resize(width, header.height())
+        center = button.geometry().center()
+        assert center.x() > header.versionPill.geometry().right()
+        assert header.childAt(center) is button
+        qtbot.mouseClick(button, Qt.LeftButton, pos=button.mapFromParent(center))
+        assert button.animation.state() == button.animation.State.Running
+        button.animation.setCurrentTime(100)
+        assert button._angle != 0
+    christmas_day(28)
+    assert button.isHidden() and button.animation.state() == button.animation.State.Stopped
+    assert header.childAt(center) is not button
+
+
+@pytest.mark.parametrize("night", [False, True])
 def test_open_header_switches_gift_and_logo_at_midnight(qtbot, monkeypatch, christmas_day, night):
     from app.pages import about as ui
 

@@ -1,6 +1,9 @@
 package top.m7a.ui
 
+import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.runBlocking
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -11,8 +14,59 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.m7a.R
+import kotlin.math.abs
 
 class ChristmasTest {
+    @Test fun ornamentsStayOnTheirBranchesAtFullWidthAndOnNarrowScreens() {
+        for ((brand, image, x) in listOf(
+            Triple(brandColors(false, false), R.drawable.christmas_light_ornament, 34.06f),
+            Triple(brandColors(true, false), R.drawable.christmas_dark_ornament, 34.06f),
+            Triple(brandColors(true, true), R.drawable.christmas_evernight_ornament, 29.768f),
+        )) {
+            assertEquals(image, brand.ornament.image)
+            for (scale in listOf(1f, .72f)) {
+                val pivot = brand.ornament.pivot(scale)
+                assertEquals(x * scale, pivot.x.value + 168f * scale, .001f)
+                assertEquals(17.275f * scale, pivot.y.value, .001f)
+            }
+        }
+    }
+
+    @Test fun swingDecaysToRestAndRepeatedTapsStartFromTheCurrentAngle() {
+        fun swing(from: Float): List<Float> {
+            val clock = object : MonotonicFrameClock {
+                var ms = 0L
+                override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                    check(ms <= 1_000)
+                    return onFrame(ms * 1_000_000).also { ms += 10 }
+                }
+            }
+            val frames = mutableListOf<Float>()
+            runBlocking(clock) { swingOrnament(from) { angle, highlight ->
+                assertFalse(highlight)
+                frames.add(angle)
+            } }
+            assertEquals(91, frames.size) // 从 0 到 900 ms，每 10 ms 一帧。
+            assertEquals(from, frames.first(), 0f)
+            assertEquals(0f, frames.last(), 0f)
+            assertTrue(frames.all { abs(it) <= 14.1f })
+            return frames
+        }
+        val frames = swing(0f)
+        assertEquals(14f, frames[10], .1f)
+        assertTrue(frames[33] < 0f && frames[55] > 0f && frames[78] < 0f)
+        assertTrue(abs(frames[33]) > frames[55] && frames[55] > abs(frames[78]))
+        assertTrue(swing(frames[10])[10] < 0f)
+        assertTrue(swing(frames[33])[10] > 0f)
+    }
+
+    @Test fun disabledMotionOnlyFlashesAndReturnsToRest() {
+        val reduced = object : MotionDurationScale { override val scaleFactor = 0f }
+        val frames = mutableListOf<Pair<Float, Boolean>>()
+        runBlocking(reduced) { swingOrnament(8f) { angle, highlight -> frames.add(angle to highlight) } }
+        assertEquals(listOf(0f to true, 0f to false), frames)
+    }
+
     @Test fun oneContinuousWindowAcrossFiveMidnightsEveryYear() {
         for (year in 2026..2027) {
             for (month in 1..12) {

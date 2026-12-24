@@ -1,44 +1,141 @@
 package top.m7a.ui
 
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlin.coroutines.coroutineContext
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import top.m7a.R
 
+private val ChristmasArtWidth = 168.dp
+
+internal data class ChristmasOrnament(@param:DrawableRes val image: Int, val pivotX: Dp = 34.06.dp) {
+    // 以横幅右上角为原点。底图随屏宽缩放，文字换行只拉长中段，吊线仍固定在上沿。
+    fun pivot(scale: Float) = DpOffset((pivotX - ChristmasArtWidth) * scale, 17.275.dp * scale)
+}
+
+internal suspend fun swingOrnament(from: Float, frame: (angle: Float, highlight: Boolean) -> Unit) {
+    if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
+        frame(0f, true)
+        delay(100)
+        frame(0f, false)
+        return
+    }
+    // 再点时从当前角度反向起摆，在首个四分之一周期内平滑消去上次的偏移。
+    val amplitude = if (from > 0f) -18f else 18f
+    animate(0f, 1f, animationSpec = tween(900, easing = LinearEasing)) { progress, _ ->
+        val carry = (1f - 8f * progress).coerceAtLeast(0f)
+        val decay = 1f - progress
+        val swing = amplitude * decay * decay * sin(4 * PI * progress).toFloat()
+        frame(from * carry * carry + swing, false)
+    }
+}
+
+@Composable
+private fun HangingOrnament(ornament: ChristmasOrnament, scale: Float, modifier: Modifier) {
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    var taps by remember { mutableIntStateOf(0) }
+    var angle by remember { mutableFloatStateOf(0f) }
+    var flash by remember { mutableStateOf(false) }
+    LaunchedEffect(taps) {
+        if (taps > 0) swingOrnament(angle) { rotation, highlight ->
+            angle = rotation
+            flash = highlight
+        }
+    }
+    val pivot = ornament.pivot(scale)
+    // 40 × 44 dp 原图的吊线起点为 (20, 1)。仅旋转图像，点击区域始终留在原位。
+    Image(
+        painterResource(ornament.image), tr(R.string.home_christmas_ornament),
+        modifier.absoluteOffset(x = pivot.x + 20.dp * scale, y = pivot.y - 1.dp * scale)
+            .size(40.dp * scale, 44.dp * scale)
+            .clickable(interactionSource = interactions, indication = null, role = Role.Button) { taps++ }
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(.5f, 1f / 44f)
+                rotationZ = angle
+            },
+        contentScale = ContentScale.FillBounds,
+        colorFilter = if (pressed || flash) ColorFilter.tint(Color.White.copy(alpha = .24f), BlendMode.SrcAtop) else null,
+    )
+}
+
 /** 168 × 160 dp 的原图左边留 20 dp 渐隐。只有中间无图案的窄带可拉伸，避免窄屏或多行标题截断雪地。 */
 @Composable
 internal fun ChristmasHero(artWidth: Dp, modifier: Modifier) {
-    val art = ImageBitmap.imageResource(LocalBrand.current.christmasHero)
-    Canvas(modifier.clip(MaterialTheme.shapes.extraLarge)) {
-        val width = (168.dp * (artWidth / HeroArtWidth)).roundToPx()
+    val brand = LocalBrand.current
+    val scale = artWidth / HeroArtWidth
+    Box(modifier.clip(MaterialTheme.shapes.extraLarge)) {
+        ChristmasBackdrop(brand.christmasHero, ChristmasArtWidth * scale, Modifier.matchParentSize())
+        // 置于主题捷径与人偶下方，保留上层命中顺序和页面原有的滚动手势。
+        key(brand.ornament) {
+            HangingOrnament(brand.ornament, scale, Modifier.align(AbsoluteAlignment.TopRight))
+        }
+    }
+}
+
+@Composable
+private fun ChristmasBackdrop(@DrawableRes image: Int, artWidth: Dp, modifier: Modifier) {
+    val art = ImageBitmap.imageResource(image)
+    Canvas(modifier) {
+        val width = artWidth.roundToPx()
         val height = size.height.roundToInt()
         val left = size.width.roundToInt() - width
         val scale = width.toFloat() / art.width
-        // 挂饰和地面分别靠上、靠下等比绘制。原图第 99 dp 处只有底色。
+        // 松枝和地面分别靠上、靠下等比绘制。原图第 99 dp 处只有底色。
         val split = (art.height * 99f / HeroArtHeight.value).roundToInt()
         val upper = (split * scale).roundToInt()
         val lower = ((art.height - split) * scale).roundToInt().coerceAtMost(height - upper)

@@ -20,6 +20,7 @@ from app.components.image_crossfade import ImageCrossFade
 from module.localization import tr
 from module.overview.snapshot import PHASE_NAMES
 
+from .ornament import ChristmasOrnament
 from .star_track import COLORS, paint_background, paint_star_track, rgba
 from .style import GREETING_TONES, accent, animations_enabled, primary_button_qss, tinted_button_qss, with_alpha
 from .widgets import PHASES, ChipButton, ElidedTitleLabel, LinkButton, PhaseProgress, Pill
@@ -573,6 +574,8 @@ class GreetingCard(QWidget):
         self.buttonLayout = QHBoxLayout(self.buttonBox)
         self.buttonLayout.setContentsMargins(0, 0, 0, 0)
         self.buttonLayout.setSpacing(8)
+        self.ornament = ChristmasOrnament(self)
+        self.themeButton.raise_()
         self.mascot = HomeMascot(self)
         self.mascot.clicked.connect(self.mascotClicked)
         self.crossfade = ImageCrossFade(self)
@@ -605,6 +608,7 @@ class GreetingCard(QWidget):
     def _refreshHoliday(self):
         self.crossfade.finish()
         self._surface_cache = None
+        self._placeOrnament()
         self.update()
 
     # ---------- 数据 ----------
@@ -636,6 +640,7 @@ class GreetingCard(QWidget):
             pose = Mascot.FULL
         self.mascot.setPose(pose, evernight=evernight)
         self._setBackground(background)
+        self._placeOrnament()
         self.update()
 
     def _setBackground(self, path):
@@ -727,6 +732,7 @@ class GreetingCard(QWidget):
             self.crossfade.finish()
             self._evernight = active
         self._syncThemeButton()
+        self._placeOrnament()
         self.update()
 
     def _syncThemeButton(self):
@@ -758,6 +764,14 @@ class GreetingCard(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.mascot.place()
+        self._placeOrnament()
+
+    def _fadeFrom(self):
+        return min(self.width() * .46, 520)
+
+    def _placeOrnament(self):
+        mode = self._mode() if is_christmas() and self._background.isNull() else None
+        self.ornament.place(mode, self._fadeFrom())
 
     def _mode(self):
         if self._evernight:
@@ -792,7 +806,7 @@ class GreetingCard(QWidget):
             return
         paint_background(painter, rect, mode)
         paint_star_track(painter, rect, mode, rect.right() - OVERVIEW_ANCHOR_RIGHT,
-                         fade_from=min(rect.width() * 0.46, 520), track_height=GREETING_MIN_HEIGHT,
+                         fade_from=self._fadeFrom(), track_height=GREETING_MIN_HEIGHT,
                          christmas=christmas)
 
     def _surfaceImage(self):

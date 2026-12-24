@@ -439,6 +439,62 @@ def test_christmas_changes_greeting_without_resetting_task(page, mode, christmas
     page.model.refresh.assert_not_called()
 
 
+@pytest.mark.parametrize("mode", ["light", "dark", "evernight"])
+def test_christmas_ornament_swings_independently_and_returns_to_rest(page, qtbot, monkeypatch, mode, christmas_day):
+    monkeypatch.setattr(greeting, "isDarkTheme", lambda: mode != "light")
+    page.setEvernightMode(mode == "evernight")
+    page.render(sample_snapshot("completed"))
+    QApplication.processEvents()
+    card = page.greeting
+    button = card.ornament
+    assert button.isHidden()
+    christmas_day(24)
+    clicked = Mock()
+    card.mascotClicked.connect(clicked)
+    card.themeRequested.connect(clicked)
+    card.actionTriggered.connect(clicked)
+    still = card._surfaceImage()
+    center = button.geometry().center()
+    assert card.childAt(center) is button
+    assert card.childAt(button.geometry().topLeft()) is not button
+    if mode == "evernight":
+        assert card.childAt(card.themeButton.geometry().center()) is card.themeButton
+    before = card.grab(button.geometry()).toImage()
+    qtbot.mouseClick(button, Qt.LeftButton, pos=button.mapFromParent(center))
+    animation = button.animation
+    animation.setCurrentTime(100)
+    assert button._angle == pytest.approx(14, abs=.1)
+    assert card.grab(button.geometry()).toImage() != before
+    assert card._surfaceImage().cacheKey() == still.cacheKey()
+    # 点击已经摆出原范围的左缘，连点从当前角度继续。
+    edge = button._transform.map(QPoint(-21, 46))
+    assert card.childAt(button.pos() + edge) is button
+    qtbot.mouseClick(button, Qt.LeftButton, pos=edge)
+    assert button._angle == pytest.approx(14, abs=.1)
+    animation.setCurrentTime(100)
+    assert button._angle < 0
+    animation.setCurrentTime(animation.duration())
+    assert button._angle == 0 and card.grab(button.geometry()).toImage() == before
+    assert card.childAt(button.pos() + edge) is not button
+    clicked.assert_not_called()
+    page.model.refresh.assert_not_called()
+
+
+def test_christmas_ornament_respects_reduced_motion(page, qtbot, monkeypatch, christmas_day):
+    from app.overview import style
+
+    monkeypatch.setattr(style, "animations_enabled", lambda: False)
+    christmas_day(24)
+    page.render(sample_snapshot("ready"))
+    button = page.greeting.ornament
+    before = button.grab().toImage()
+    qtbot.mousePress(button, Qt.LeftButton)
+    assert button.grab().toImage() != before
+    qtbot.mouseRelease(button, Qt.LeftButton)
+    assert button.animation.state() == button.animation.State.Stopped
+    assert button.grab().toImage() == before
+
+
 def test_christmas_keeps_custom_cover_and_hidden_mascot(page, christmas_day, tmp_path):
     image = QImage(32, 32, QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.darkGreen)
@@ -450,6 +506,7 @@ def test_christmas_keeps_custom_cover_and_hidden_mascot(page, christmas_day, tmp
     for day in (24, 28):
         christmas_day(day)
         assert card.mascot.isHidden()
+        assert card.ornament.isHidden()
         assert card._surfaceImage() == original
 
 

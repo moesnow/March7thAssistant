@@ -3,11 +3,13 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import QWidget
 from qfluentwidgets import FluentIcon
 
 from app.common.design_tokens import EVERNIGHT_RED
 from app.common.icon import UiIcon, paint_tinted_icon
 from app.overview import star_track
+from app.overview.ornament import ChristmasOrnament
 
 
 def render(width, height, ratio, draw):
@@ -45,10 +47,20 @@ def test_star_track_moves_with_anchor_across_widths(qapp, mode, ratio):
 
 
 @pytest.mark.parametrize("mode", ["light", "dark", "evernight"])
-def test_christmas_art_retains_text_margin_and_falls_back_to_normal_track(qapp, monkeypatch, mode):
+def test_christmas_art_retains_text_margin_and_falls_back_to_normal_track(qtbot, monkeypatch, mode):
+    card = QWidget()
+    qtbot.addWidget(card)
+    card.resize(616, 196)
+    button = ChristmasOrnament(card)
+
     def surface(festive):
-        return render(616, 196, 1, lambda p: star_track.paint_star_track(
+        image = render(616, 196, 1, lambda p: star_track.paint_star_track(
             p, QRectF(0, 0, 616, 196), mode, 510, fade_from=408, christmas=festive))
+        button.place(mode if festive else None, 408)
+        if not button.isHidden():
+            with QPainter(image) as painter:
+                button.render(painter, button.pos())
+        return image
 
     plain = surface(False)
     decorated = surface(True)
@@ -60,3 +72,4 @@ def test_christmas_art_retains_text_margin_and_falls_back_to_normal_track(qapp, 
     assert sum(c.alpha() > 220 and c.red() > 190 and c.green() > 120 for c in ornament) > 250
     monkeypatch.setattr(star_track, "_christmas_art", lambda _: QImage())
     assert surface(True) == plain
+    assert button.isHidden()

@@ -49,6 +49,12 @@ def _christmas_art(mode):
     return QImage(f"./assets/app/images/christmas/{mode}-banner.webp")
 
 
+def christmas_width(width, fade_from):
+    """挂饰和灯串从右边缘等比定位，窄窗口额外为版本标签和摆动留出空间。"""
+    available = width - (fade_from - 40 if fade_from is not None else 0)
+    return max(196.0, min(404.0, max(310.0, width * .55), (available - 16) / .75))
+
+
 def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_height=None, christmas=False):
     """以 anchor_x 为中心、矩形底边为基线画星轨；fade_from 左侧淡出。"""
     ratio = painter.device().devicePixelRatioF() if painter.device() else 1.0
@@ -65,8 +71,7 @@ def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_hei
     fade_left = fade_from - rect.left() - 40 if fade_from is not None else None
     if decorated:
         # 顶部挂线和底部积雪分别贴边。文字换行使卡片变高时，挂饰仍保持原来的比例。
-        available = local.width() - (fade_left or 0)
-        width = max(310.0, min(404.0, local.width() * .55, (available - 16) / .75))
+        width = christmas_width(local.width(), fade_from - rect.left() if fade_from is not None else None)
         target = QRectF(local.right() - width, 0, width, local.height())
         tint = QColor(COLORS[mode]["winter"])
         gradient = QLinearGradient(target.topLeft(), target.topRight())
