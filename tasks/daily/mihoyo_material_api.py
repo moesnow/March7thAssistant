@@ -209,7 +209,13 @@ class MihoyoMaterialClient:
         except OSError as error:
             log.warning(f"保存米游社养成计算器缓存失败：{error}")
 
-    def _call(self, url: str, payload: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    def _call(
+        self,
+        url: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        count_business_error: bool = False,
+    ) -> dict[str, Any] | None:
         if self._circuit_open:
             return None
         try:
@@ -228,7 +234,17 @@ class MihoyoMaterialClient:
             return None
         retcode = resp.get("retcode")
         if retcode != 0:
-            log.warning(f"米游社养成接口返回异常 retcode={retcode} message={resp.get('message')}")
+            if count_business_error:
+                self._consecutive_errors += 1
+                log.warning(
+                    f"米游社养成目录接口返回业务异常（{self._consecutive_errors}/{self._max_consecutive_errors}）"
+                    f"retcode={retcode} message={resp.get('message')}"
+                )
+                if self._consecutive_errors >= self._max_consecutive_errors:
+                    self._circuit_open = True
+                    log.warning("米游社养成目录接口连续返回异常，本次规划其余角色将直接回退本地材料估算")
+            else:
+                log.warning(f"米游社养成接口返回异常 retcode={retcode} message={resp.get('message')}")
             return None
         self._consecutive_errors = 0
         data = resp.get("data")
@@ -253,7 +269,7 @@ class MihoyoMaterialClient:
                 f"{RPGCALC_BASE_URL}/avatar/list?game=hkrpg&lang=zh-cn"
                 f"&tab_from=TabAll&page={page}&size=100"
             )
-            data = self._call(url)
+            data = self._call(url, count_business_error=True)
             if data is None:
                 return cached if isinstance(cached, list) else []
             items = data.get("list")
@@ -574,8 +590,9 @@ class MihoyoMaterialClient:
                 shadow_drops += num
                 shadow_item_id = iid
 
-        # 若角色正处于突破边界且已完成当前突破（例如 60/70 -> 80），扣除该档已突破的凝滞虚影与信用点
-        asc_table = _ASCENSION_TIER_4STAR if is_four_star else _ASCENSION_TIER_5STAR
+        # 若角色正处于突破边界且已完成当前突破（例如 60/70 -> 80），扣除该档已突破的凝滞虚影与信用点；
+        # 开拓者虽标记为 5★，但官方晋阶信用点采用与 4★ 相同的费用表（70/80 为 128,000 而非 160,000）
+        asc_table = _ASCENSION_TIER_4STAR if (is_four_star or is_tb) else _ASCENSION_TIER_5STAR
         if has_level_gap and level in asc_table and max_level > level:
             already_drops, already_credits = asc_table[level]
             if not is_tb:

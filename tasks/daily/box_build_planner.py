@@ -950,6 +950,7 @@ def sync_all_box_build_plan(
     target_report_path = _resolve_report_path(cfg, report_path)
     prev_applied_snapshot = None
     prev_applied_plan = None
+    prev_applied_sources = None
     prev_manual_backup = None
     if target_report_path.is_file():
         try:
@@ -957,6 +958,7 @@ def sync_all_box_build_plan(
             if isinstance(prev_report, dict):
                 prev_applied_snapshot = prev_report.get("applied_power_plan_snapshot")
                 prev_applied_plan = prev_report.get("applied_power_plan")
+                prev_applied_sources = prev_report.get("applied_material_sources")
                 if prev_applied_plan is None and prev_applied_snapshot is not None:
                     # 兼容旧版报告：仅存有 applied_power_plan_snapshot 时复用其 power_plan 作为上次已应用明细
                     prev_applied_plan = prev_report.get("power_plan")
@@ -964,6 +966,7 @@ def sync_all_box_build_plan(
         except (OSError, json.JSONDecodeError):
             prev_applied_snapshot = None
             prev_applied_plan = None
+            prev_applied_sources = None
 
     active_meta = load_box_build_meta(cfg)
     active_mihoyo_client = mihoyo_client
@@ -985,6 +988,8 @@ def sync_all_box_build_plan(
     report["applied_power_plan_snapshot"] = prev_applied_snapshot
     if prev_applied_plan is not None:
         report["applied_power_plan"] = prev_applied_plan
+    if prev_applied_sources is not None:
+        report["applied_material_sources"] = prev_applied_sources
     if prev_manual_backup is not None:
         report["manual_power_plan_backup"] = prev_manual_backup
 
@@ -997,12 +1002,23 @@ def sync_all_box_build_plan(
             log.info(f"账号 {uid} 当前使用共享体力计划，全角色培养仅生成个人报告，不写入共享 power_plan")
             sync_enabled = False
 
+    # 同一账号/面板/目标快照下，若上次已同步在线精算计划、本次因接口临时回退本地估算产生偏差，
+    # 不得用降级本地估算覆盖或回填当前已消耗的 power_plan 剩余进度
+    degraded_fallback_same_snapshot = (
+        prev_applied_plan is not None
+        and prev_applied_snapshot == source_snapshot
+        and isinstance(prev_applied_sources, dict)
+        and int(prev_applied_sources.get("mihoyo_rpgcalc", 0)) > 0
+        and int((report.get("material_sources") or {}).get("local", 0))
+        > int(prev_applied_sources.get("local", 0))
+    )
+
     existing_base_plan = cfg.get_value("power_plan", [])
     current_remaining_plan = _current_remaining_power_plan(cfg)
     reconciled_plan, plan_changed = _reconcile_power_plan(
         current_remaining_plan, prev_applied_plan, report["power_plan"]
     )
-    need_apply = sync_enabled and plan_changed
+    need_apply = sync_enabled and plan_changed and not degraded_fallback_same_snapshot
 
     if need_apply:
         if prev_manual_backup is None and existing_base_plan:
@@ -1021,6 +1037,7 @@ def sync_all_box_build_plan(
                 migrated_progress = True
             report["applied_power_plan_snapshot"] = source_snapshot
             report["applied_power_plan"] = report["power_plan"]
+            report["applied_material_sources"] = dict(report.get("material_sources") or {})
             saved = save_box_build_report(report, target_report_path)
         except Exception:
             # 进度迁移或报告落盘任一步失败时，均回滚已改写的 power_plan（及已迁移的账号进度），避免重试重复叠加差额
@@ -1030,7 +1047,9 @@ def sync_all_box_build_plan(
             raise
         log.info(f"已按有效材料计划对账同步 {len(reconciled_plan)} 项材料刷取任务至体力计划")
     else:
-        if sync_enabled and not plan_changed and prev_applied_plan is not None:
+        if sync_enabled and degraded_fallback_same_snapshot:
+            log.info("本次因米游社接口临时回退本地估算且角色快照未变，保留上次在线精算已同步的体力计划剩余进度不回填")
+        elif sync_enabled and not plan_changed and prev_applied_plan is not None:
             log.info("全角色培养有效材料计划未变化，保留当前 power_plan 剩余进度不回填")
         saved = save_box_build_report(report, target_report_path)
     summary = report["summary"]

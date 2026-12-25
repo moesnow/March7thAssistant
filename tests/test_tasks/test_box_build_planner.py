@@ -772,3 +772,133 @@ def test_mihoyo_rpgcalc_network_failure_circuit_breaker_falls_back_to_local(tmp_
     assert report["unfinished_characters"] == 4
     assert report["material_sources"] == {"local": 4}
     assert ["凝滞虚影", "嗔怒之形", 11] in report["power_plan"]
+
+
+def test_mihoyo_catalog_nonzero_retcode_trips_circuit_breaker_and_tb_70_80_credits(tmp_path):
+    """1) 目录接口返回 HTTP 200 + 非零 retcode 计入熔断预算，不重复刷屏请求；2) 开拓者 70/80 信用点按四星表扣减 128,000。"""
+    from tasks.daily.mihoyo_material_api import MihoyoMaterialClient
+
+    # 1) HTTP 200 + 非零 retcode 触发熔断上限（max_consecutive_errors=2），4 名未满角色仅请求 2 次
+    cat_attempts = {"n": 0}
+
+    def nonzero_catalog_requester(url, payload=None, timeout=8.0):
+        cat_attempts["n"] += 1
+        return {"retcode": -500001, "message": "busy", "data": None}
+
+    bad_cli = MihoyoMaterialClient(
+        cache_path=tmp_path / "bad_cat.json",
+        requester=nonzero_catalog_requester,
+        max_consecutive_errors=2,
+    )
+    chars = [
+        _char("流萤", "毁灭", 60, 60, [{"type": "战技", "level": 6}]),
+        _char("黄泉", "虚无", 60, 60, [{"type": "战技", "level": 6}]),
+        _char("知更鸟", "同谐", 60, 60, [{"type": "战技", "level": 6}]),
+        _char("大黑塔", "智识", 60, 60, [{"type": "战技", "level": 6}]),
+    ]
+    rep_bad = planner.calculate_box_build_plan(chars, mihoyo_client=bad_cli)
+    assert cat_attempts["n"] == 2
+    assert rep_bad["material_sources"] == {"local": 4}
+
+    # 2) 开拓者 70/80 仅剩升级至 80（已支付 70 突破的 128,000 信用点，而非五星的 160,000）
+    def tb_requester(url, payload=None, timeout=8.0):
+        if "/avatar/list" in url:
+            return {"retcode": 0, "data": {"list": [{"item_id": "8001", "item_name": "开拓者", "rarity": "5", "avatar_base_type": "1"}]}}
+        if "/avatar/detail" in url:
+            return {"retcode": 0, "data": {"skills": [{"point_id": "8001001", "anchor": "Point01", "max_level": 6}], "skills_servant": [], "skills_other": []}}
+        if "/compute" in url:
+            return {
+                "retcode": 0,
+                "data": {
+                    "avatar_consume": [
+                        {"item_id": "2", "item_name": "信用点", "num": 421200},  # 含 70 突破 128,000 + 升级 293,200
+                        {"item_id": "213", "item_name": "漫游指南", "num": 147},
+                        {"item_id": "110400", "item_name": "深邃的星外质", "num": 12},
+                    ],
+                    "skill_consume": [],
+                },
+            }
+        raise AssertionError(url)
+
+    tb_cli = MihoyoMaterialClient(cache_path=tmp_path / "tb.json", requester=tb_requester)
+    tb_70_80 = _char("玩家名", "毁灭", 70, 80, [{"type": "普攻", "level": 6}], is_trailblazer=True)
+    rep_tb = planner.calculate_box_build_plan([tb_70_80], include_bonus_traces=False, mihoyo_client=tb_cli)
+    assert rep_tb["characters"][0]["credits_needed"] == 421200 - 128000
+    assert rep_tb["characters"][0]["shadow_drops_needed"] == 0
+
+
+def test_online_offline_online_fallback_does_not_refill_consumed_power_plan(tmp_path):
+    """在线精算同步后已刷消耗进度，同快照下临时断网回退本地估算再恢复在线时，不得补回已刷次数。"""
+    from tasks.daily.mihoyo_material_api import MihoyoMaterialClient
+
+    export_file = tmp_path / "characters.json"
+    report_file = tmp_path / "box_build_plan.json"
+    # 80 级毁灭开拓者仅差普攻 5->6（无额外行迹）：在线精算 6 紫 = 54 绿 = 10 波；本地五星表 72 绿 = 14 波
+    tb_char = _char(
+        "开拓者",
+        "毁灭",
+        80,
+        80,
+        [
+            {"type": "普攻", "level": 5},
+            {"type": "战技", "level": 10},
+            {"type": "终结技", "level": 10},
+            {"type": "天赋", "level": 10},
+        ],
+        is_trailblazer=True,
+    )
+    ts = datetime.now(timezone.utc).isoformat()
+    export_file.write_text(json.dumps({"exported_at": ts, "complete": True, "characters": [tb_char]}), encoding="utf-8")
+
+    def online_requester(url, payload=None, timeout=8.0):
+        if "/avatar/list" in url:
+            return {"retcode": 0, "data": {"list": [{"item_id": "8001", "item_name": "开拓者", "rarity": "5", "avatar_base_type": "1"}]}}
+        if "/avatar/detail" in url:
+            return {"retcode": 0, "data": {"skills": [{"point_id": "8001001", "anchor": "Point01", "max_level": 6}], "skills_servant": [], "skills_other": []}}
+        if "/compute" in url:
+            return {
+                "retcode": 0,
+                "data": {
+                    "avatar_consume": [],
+                    "skill_consume": [
+                        {"item_id": "110113", "item_name": "净世残刃", "num": 6, "rarity": "4"},
+                    ],
+                },
+            }
+        raise AssertionError(url)
+
+    def offline_requester(url, payload=None, timeout=8.0):
+        raise OSError("network offline")
+
+    stored = {"power_plan": []}
+    cfg = Mock()
+    cfg.bound_account = None
+    cfg.get_value.side_effect = lambda key, default=None: {
+        "build_target_all_box_sync_power_plan": True,
+        "build_target_all_box_include_bonus_traces": False,
+        "power_plan": stored["power_plan"],
+    }.get(key, default)
+    cfg.set_value.side_effect = lambda key, val: stored.__setitem__(key, val)
+
+    # 1) 在线精算首次同步：收容舱段 10 波
+    cli_online1 = MihoyoMaterialClient(cache_path=tmp_path / "c1.json", requester=online_requester)
+    rep1 = planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file, mihoyo_client=cli_online1)
+    assert rep1["power_plan"] == [["拟造花萼（赤）", "收容舱段", 10]]
+    assert stored["power_plan"] == [["拟造花萼（赤）", "收容舱段", 10]]
+
+    # 2) 已刷掉 8 波，剩余 2 波
+    stored["power_plan"] = [["拟造花萼（赤）", "收容舱段", 2]]
+    cfg.set_value.reset_mock()
+
+    # 3) 临时断网回退本地估算（算出 14 波）：同一快照下不得覆盖或回填为 6 波
+    cli_offline = MihoyoMaterialClient(cache_path=tmp_path / "c_off.json", requester=offline_requester)
+    rep_off = planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file, mihoyo_client=cli_offline)
+    assert rep_off["material_sources"] == {"local": 1}
+    cfg.set_value.assert_not_called()
+    assert stored["power_plan"] == [["拟造花萼（赤）", "收容舱段", 2]]
+
+    # 4) 网络恢复重新在线精算（10 波）：计划与上次已同步在线计划一致，剩余仍保持 2 波
+    cli_online2 = MihoyoMaterialClient(cache_path=tmp_path / "c2.json", requester=online_requester)
+    planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file, mihoyo_client=cli_online2)
+    cfg.set_value.assert_not_called()
+    assert stored["power_plan"] == [["拟造花萼（赤）", "收容舱段", 2]]
