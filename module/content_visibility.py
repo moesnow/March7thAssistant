@@ -79,7 +79,8 @@ class Visibility:
             return False
         if self.touch and item.id in BUILD_TARGET_SETTINGS and not is_touch_device(self.backend):
             return False
-        if self.touch and item.id == "reward_redemption_code_enable" and self.backend != "adb":
+        if (self.touch and item.id == "reward_redemption_code_enable" and self.backend != "adb"
+                or item.id == "reward_redemption_code_enable" and self.backend == "playcover"):
             return False
         if item.id in {"currencywarsStrategyCard", "currencywars_strategy", "currencywars_investment_priority",
                        "currencywars_unfinished_match", "currencywars_inmatch_guide"}:
@@ -96,7 +97,7 @@ class Visibility:
         if key in ("unlock_fps", "cloud_touch"):
             return not is_touch_device(self.backend)
         if key == "redemption":
-            return self.backend == "adb" or not self.touch
+            return self.backend == "adb" or (not self.touch and self.backend != "playcover")
         if key == "character_export":
             return not self.touch and not is_touch_device(self.backend)
         if key == "screen_test":

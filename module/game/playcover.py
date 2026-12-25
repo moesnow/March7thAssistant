@@ -1,5 +1,7 @@
 """PlayCover 控制器：在 Apple Silicon Mac 上通过 MaaTools 截图和触摸 iOS 版星铁，复用 touch_720 任务流。"""
 from threading import RLock
+import subprocess
+import sys
 import time
 import zlib
 
@@ -18,6 +20,7 @@ from utils.pause import pause_ctl
 
 
 RESOLUTION = (1280, 720)
+PC_RESOLUTION = (1920, 1080)
 _TAP_MS = 50
 _SWIPE_STEP_MS = 16
 _CONNECT_TIMEOUT = 3.0
@@ -35,6 +38,20 @@ _PROCESS_LOST_SECONDS = 10.0
 _STILL_FRAME_SECONDS = 5.0
 _WINDOW_CHECK_INTERVAL = 2.0
 _STOP_WAIT_SECONDS = 10.0
+
+
+def _crop_pixels(crop, resolution):
+    if resolution == RESOLUTION:
+        return _pixel_crop(crop)
+    x, y, w, h = crop
+    if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1):
+        raise ValueError("无效的截图裁剪区域")
+    width, height = resolution
+    left, top = int(x * width), int(y * height)
+    right, bottom = min(width, int((x + w) * width)), min(height, int((y + h) * height))
+    if right <= left or bottom <= top:
+        raise ValueError("截图裁剪区域不足一个像素")
+    return left, top, right - left, bottom - top
 
 
 def resolve_game_bundle():
@@ -104,16 +121,32 @@ class PlayCoverGameController(GameControllerBase):
         self._still_since = None
         self._next_window_check = 0.0
 
+    @property
+    def bundle_id(self):
+        return self._bundle_id
+
+    def _is_pc_ui(self) -> bool:
+        return get_ui_profile(self.cfg).name == "pc_1080"
+
+    def _target_resolution(self):
+        return PC_RESOLUTION if self._is_pc_ui() else RESOLUTION
+
     def _connect(self, port, bundle_id, *, deadline=None):
         deadline = time.monotonic() + _CONNECT_TIMEOUT if deadline is None else deadline
         client, (width, height), version = open_game_client(port, bundle_id, deadline=deadline)
-        if (width, height) != RESOLUTION:
-            self.log_warning(f"PlayCover 游戏分辨率为 {width}×{height}，截图会缩放到 1280×720，建议在 PlayCover 中设为 1280×720")
+        target = self._target_resolution()
+        if (width, height) != target:
+            if target == RESOLUTION:
+                self.log_warning(f"PlayCover 游戏分辨率为 {width}×{height}，截图会缩放到 1280×720，建议在 PlayCover 中设为 1280×720")
+            else:
+                self.log_warning(
+                    f"PlayCover 游戏分辨率为 {width}×{height}，截图会缩放到 {target[0]}×{target[1]}，建议在 PlayCover 中设为 {target[0]}×{target[1]}"
+                )
         self.log_debug(f"MaaTools 已连接：协议版本 {version}，端口 {port}，{bundle_id} {width}×{height}")
         return client, (width, height)
 
     def _validate_profile(self):
-        if get_ui_profile(self.cfg).name != "touch_720":
+        if get_ui_profile(self.cfg).name not in ("touch_720", "pc_1080"):
             raise PlayCoverError("ui_profile", tr("PlayCover 后端需要设置 ui_profile: touch_720"))
 
     def start_game_process(self, *, deadline=None) -> bool:
@@ -206,14 +239,15 @@ class PlayCoverGameController(GameControllerBase):
                 "请还原游戏窗口后重试；运行时窗口可以被其他窗口挡住或放在其他屏幕上，但不要最小化"
             ))
 
-    def _read_frame(self, client, deadline):
+    def _read_frame(self, client, deadline, target=None):
+        target = self._target_resolution() if target is None else target
         width, height = self._size
         data = client.screencap(width, height, deadline=deadline)
         if data is None:
             return None, None
         image = Image.frombytes("RGB", (width, height), bytes(data), "raw", "RGBX")
-        if (width, height) != RESOLUTION:
-            image = image.resize(RESOLUTION, Image.Resampling.BILINEAR)
+        if (width, height) != target:
+            image = image.resize(target, Image.Resampling.BILINEAR)
         return image, zlib.crc32(data)
 
     def capture_frame(self, crop=(0, 0, 1, 1), *, prefer_frame=True, fresh=False, health_deadline=None,
@@ -225,7 +259,8 @@ class PlayCoverGameController(GameControllerBase):
         交给外层在截图时限内重试；端口关闭等重连失败、窗口最小化等无法继续的情况抛出 PlayCoverError。
         """
         with self._lock:
-            pixels = _pixel_crop(crop)
+            target = self._target_resolution()
+            pixels = _crop_pixels(crop, target)
             now = time.monotonic()
             if health_deadline is not None and now >= health_deadline:
                 return False
@@ -237,13 +272,13 @@ class PlayCoverGameController(GameControllerBase):
             try:
                 client = self._ensure_client(deadline)
                 try:
-                    image, digest = self._read_frame(client, deadline)
+                    image, digest = self._read_frame(client, deadline, target=target)
                 except PlayCoverError as error:
                     if error.code != "disconnected":
                         raise
                     self.log_debug(f"MaaTools 取帧失败，尝试重新连接：{error}")
                     client = self._ensure_client(deadline)
-                    image, digest = self._read_frame(client, deadline)
+                    image, digest = self._read_frame(client, deadline, target=target)
             except PlayCoverError as error:
                 if error.code != "timeout":
                     raise
@@ -255,9 +290,20 @@ class PlayCoverGameController(GameControllerBase):
                 return False
             self._check_window(digest, time.monotonic())
             x, y, w, h = pixels
-            if pixels != (0, 0, *RESOLUTION):
+            if pixels != (0, 0, *target):
                 image = image.crop((x, y, x + w, y + h))
             return image, pixels, 1
+
+    def screenshot_bgr(self):
+        """截取完整画面并转为 OpenCV BGR 数组；取帧失败时返回 None。"""
+        import cv2
+        import numpy as np
+
+        result = self.capture_frame(prefer_frame=False)
+        if not result:
+            return None
+        image, _, _ = result
+        return cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
 
     def capture_error_frame(self, timeout=2.0) -> FrameCapture:
         """限时读取报错现场整帧，不重连、不检查窗口，也不发送输入。"""
@@ -267,8 +313,9 @@ class PlayCoverGameController(GameControllerBase):
         try:
             if self._client is None or not self._client.connected or self._size is None:
                 return False
-            image, _ = self._read_frame(self._client, deadline)
-            return (image, (0, 0, *RESOLUTION), 1) if image is not None else False
+            target = self._target_resolution()
+            image, _ = self._read_frame(self._client, deadline, target=target)
+            return (image, (0, 0, *target), 1) if image is not None else False
         except PlayCoverError:
             return False
         finally:
@@ -276,9 +323,53 @@ class PlayCoverGameController(GameControllerBase):
 
     def _device_point(self, x, y):
         width, height = self._size
-        if not (0 <= x <= RESOLUTION[0] and 0 <= y <= RESOLUTION[1]):
-            raise ValueError("触摸坐标超出 1280×720 画面")
-        return x * width / RESOLUTION[0], y * height / RESOLUTION[1]
+        target_w, target_h = self._target_resolution()
+        if not (0 <= x <= target_w and 0 <= y <= target_h):
+            raise ValueError(f"触摸坐标超出 {target_w}×{target_h} 画面")
+        return x * width / target_w, y * height / target_h
+
+    def send_touch(self, phase, x, y, contact=0, *, sync=False, timeout=4.0) -> bool:
+        """发送单次触控事件（支持多指编号）；抬起触点在未连接时静默返回 False。"""
+        from module.automation.input_base import begin_input_dispatch
+
+        with self._lock:
+            deadline = time.monotonic() + max(0.1, float(timeout))
+            if phase == TOUCH_UP:
+                client = self._client
+                if client is None or not client.connected or self._size is None:
+                    return False
+                try:
+                    tx, ty = self._device_point(x, y)
+                    client.touch(phase, tx, ty, contact=contact, deadline=time.monotonic() + _RELEASE_TIMEOUT)
+                    if sync:
+                        client.sync(deadline=time.monotonic() + _RELEASE_TIMEOUT)
+                    return True
+                except PlayCoverError as error:
+                    if error.code not in {"disconnected", "timeout"}:
+                        raise
+                    self.log_debug(f"PlayCover 抬起触点未确认送达：contact={contact} error={error}")
+                    return False
+            try:
+                client = self._ensure_client(deadline)
+            except PlayCoverError as error:
+                if error.code != "timeout":
+                    raise
+                self.log_debug(f"PlayCover 重新连接超时，本次触摸未发送：phase={phase} contact={contact} error={error}")
+                return False
+            pause_ctl.check_stop()
+            if not begin_input_dispatch(time.monotonic()):
+                return False
+            try:
+                tx, ty = self._device_point(x, y)
+                client.touch(phase, tx, ty, contact=contact, deadline=deadline)
+                if sync:
+                    client.sync(deadline=max(deadline, time.monotonic() + _RELEASE_TIMEOUT))
+                return True
+            except PlayCoverError as error:
+                if error.code not in {"disconnected", "timeout"}:
+                    raise
+                self.log_debug(f"PlayCover 触摸未确认送达：phase={phase} contact={contact} error={error}")
+                return False
 
     def _touch(self, client, phase, x, y, deadline):
         client.touch(phase, *self._device_point(x, y), deadline=deadline)
@@ -499,17 +590,24 @@ class PlayCoverGameController(GameControllerBase):
                 self._reset_session()
 
     def get_resolution(self):
-        return RESOLUTION
+        return self._target_resolution()
 
     def get_window_handle(self) -> int:
         return 0
 
     def get_input_handler(self):
-        from module.automation.playcover_input import PlayCoverInput
+        from module.automation.playcover_input import PlayCoverInput, PlayCoverPCInput
+
         with self._lock:
-            if self._input is None:
-                self._input = PlayCoverInput(self)
+            target_cls = PlayCoverPCInput if self._is_pc_ui() else PlayCoverInput
+            if not isinstance(self._input, target_cls):
+                if self._input is not None:
+                    self._input.close()
+                self._input = target_cls(self, self.logger) if target_cls is PlayCoverPCInput else target_cls(self)
             return self._input
 
     def copy(self, text: str):
+        if self._is_pc_ui() and sys.platform == "darwin":
+            subprocess.run(["pbcopy"], input=str(text).encode("utf-8"), check=False)
+            return
         raise PlayCoverError("unsupported", tr("PlayCover 后端暂不支持复制文本"))

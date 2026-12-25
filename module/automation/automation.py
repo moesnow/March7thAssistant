@@ -45,6 +45,17 @@ def _reject_touch_input(name):
     return reject
 
 
+def _mobile_adapter():
+    """延迟加载 PlayCover PC-UI 适配模块；安卓精简包和未启用时返回 None。"""
+    if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+        return None
+    try:
+        from module import mobile
+    except ImportError:
+        return None
+    return mobile if mobile.is_mobile() else None
+
+
 @contextmanager
 def screenshot_retry_timeout(timeout: float):
     """临时调整当前执行上下文的截图重试时限，退出后恢复原值。"""
@@ -292,6 +303,12 @@ class Automation(metaclass=SingletonMeta):
                 )
                 if result:
                     self.screenshot, self.screenshot_pos, self.screenshot_scale_factor = result
+                    self.relative_shift = (
+                        (self.screenshot_pos[0] - round(1920 * crop[0]),
+                         self.screenshot_pos[1] - round(1080 * crop[1]))
+                        if _mobile_adapter() is not None
+                        else (0, 0)
+                    )
                     self._last_screenshot_at = time.monotonic()
                     self._screenshot_seq = getattr(self, "_screenshot_seq", 0) + 1
                     # 调试模式：清除上一帧的矩形框，并显示裁剪区域
@@ -360,7 +377,7 @@ class Automation(metaclass=SingletonMeta):
         return top_left, bottom_right
 
     @pause_guard
-    def find_image_element(self, target, threshold, scale_range, relative=False, cacheable=True):
+    def find_image_element(self, target, threshold, scale_range, relative=False, cacheable=True, _alternative=False):
         """
         查找图像元素。
         :param target: 目标图像路径。
@@ -373,6 +390,81 @@ class Automation(metaclass=SingletonMeta):
         target = profile.resolve_image_path(target)
         if profile.name == "touch_720":
             scale_range = None
+        adapter = _mobile_adapter()
+        if adapter is not None:
+            badge = adapter.badge_config(target)
+            if badge is not None:
+                return self.find_mobile_badge_element(target, badge, relative)
+            alternatives = [] if _alternative else adapter.template_alternatives(target)
+            if alternatives:
+                for candidate in [None, *alternatives]:
+                    result = self.find_image_element(
+                        target if candidate is None else candidate,
+                        threshold,
+                        scale_range,
+                        relative,
+                        cacheable,
+                        _alternative=candidate is None,
+                    )
+                    if result[0] is not None:
+                        return result
+                return None, None, None
+            try:
+                screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)
+                best = None
+                input_threshold = threshold
+                for mobile_scale in adapter.template_scales(target):
+                    cache_key = target if mobile_scale == 1.0 else (target, mobile_scale)
+                    if cacheable and cache_key in self.img_cache:
+                        mask = self.img_cache[cache_key]['mask']
+                        template = self.img_cache[cache_key]['template']
+                    else:
+                        mask = adapter.read_template_mask(target, mobile_scale)
+                        template = adapter.read_template(target, scale=mobile_scale)
+                        if template is None:
+                            raise ValueError(f"读取图片失败：{target}")
+                        if cacheable:
+                            self.img_cache[cache_key] = {'mask': mask, 'template': template}
+                    if template.shape[0] > screenshot.shape[0] or template.shape[1] > screenshot.shape[1]:
+                        continue
+                    scaled_threshold = adapter.template_threshold(target, input_threshold, mask is not None, mobile_scale)
+                    match_started = time.monotonic()
+                    if mask is not None:
+                        matchVal, matchLoc = adapter.match_with_mask(screenshot, template, mask)
+                        scaled_threshold = adapter.mask_threshold(target)
+                        mask = None
+                        better = best is None or matchVal > best[0]
+                    else:
+                        matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, scaled_threshold, scale_range)
+                        better = best is None or matchVal > best[0]
+                    self._record_template_match(time.monotonic() - match_started)
+                    if better:
+                        best = (matchVal, matchLoc, mask, template, scaled_threshold, mobile_scale)
+                    if mask is None and scaled_threshold is not None and matchVal >= scaled_threshold:
+                        break
+                if best is None:
+                    return None, None, None
+                matchVal, matchLoc, mask, template, threshold, mobile_scale = best
+                if threshold is not None and threshold >= 0.6 and matchVal >= threshold:
+                    adapter.learn_scale(target, mobile_scale)
+
+                self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 相似度：{matchVal:.2f} 匹配阈值：{threshold}")
+
+                if mask is not None:
+                    if not math.isinf(matchVal) and (threshold is None or matchVal <= threshold):
+                        top_left, bottom_right = self.calculate_positions(template, matchLoc, relative)
+                        return top_left, bottom_right, matchVal
+                else:
+                    if not math.isinf(matchVal) and (threshold is None or matchVal >= threshold):
+                        if adapter.rejected_by_color(target, screenshot, self.calculate_positions(template, matchLoc, True)):
+                            self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 颜色不符 视为不匹配")
+                            return None, None, None
+                        top_left, bottom_right = self.calculate_positions(template, matchLoc, relative)
+                        return top_left, bottom_right, matchVal
+            except Exception as e:
+                self.logger.error(f"寻找图片出错：{e}")
+            return None, None, None
+
         try:
             if cacheable and target in self.img_cache:
                 mask = self.img_cache[target]['mask']
@@ -421,6 +513,26 @@ class Automation(metaclass=SingletonMeta):
             self.logger.error(f"寻找图片出错：{e}")
         return None, None, None
 
+    def find_mobile_badge_element(self, target, badge, relative=False):
+        """移动端带红点的模板：先找图标 再检查图标右上方有没有红点"""
+        adapter = _mobile_adapter()
+        if adapter is None:
+            return None, None, None
+        icon, region = badge
+        top_left, bottom_right, value = self.find_image_element(icon, adapter.mask_threshold(icon), None, relative=True)
+        if top_left is None:
+            self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 未找到图标")
+            return None, None, None
+        screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_RGB2BGR)
+        found = adapter.has_red_badge(screenshot, (top_left[0] + region[0], top_left[1] + region[1], region[2], region[3]))
+        self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 图标相似度：{value:.2f} 红点：{found}")
+        if not found:
+            return None, None, None
+        if not relative:
+            top_left = (top_left[0] + self.screenshot_pos[0], top_left[1] + self.screenshot_pos[1])
+            bottom_right = (bottom_right[0] + self.screenshot_pos[0], bottom_right[1] + self.screenshot_pos[1])
+        return top_left, bottom_right, value
+
     def generate_black_white_map(self, pixel_bgr):
         """生成黑白图，标记与目标像素相似的区域。
 
@@ -448,7 +560,12 @@ class Automation(metaclass=SingletonMeta):
         """
         target = get_ui_profile(cfg).resolve_image_path(target)
         try:
-            template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
+            adapter = _mobile_adapter()
+            template = (
+                adapter.read_template(target, cv2.IMREAD_GRAYSCALE)
+                if adapter is not None
+                else ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
+            )
             if template is None:
                 raise ValueError(f"读取图片失败：{target}")
             bw_map = self.generate_black_white_map(pixel_bgr)
@@ -468,7 +585,12 @@ class Automation(metaclass=SingletonMeta):
         if profile.name == "touch_720":
             scale_range = None
         try:
-            template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
+            adapter = _mobile_adapter()
+            if adapter is not None:
+                template = adapter.read_template(target, cv2.IMREAD_GRAYSCALE)
+                threshold = adapter.template_threshold(target, threshold, False)
+            else:
+                template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
             if template is None:
                 raise ValueError(f"读取图片失败：{target}")
             screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2GRAY)
@@ -957,6 +1079,9 @@ class Automation(metaclass=SingletonMeta):
                 elif find_type == 'min_distance_text':
                     top_left, bottom_right = self.find_min_distance_text_element(target, source, source_type, include, need_ocr, position)
                 elif find_type == 'crop':
+                    adapter = _mobile_adapter()
+                    if adapter is not None:
+                        target = adapter.map_crop(target)
                     scale_factor = self.screenshot_scale_factor if not relative else 1
                     offset_x = self.screenshot_pos[0] * (not relative)
                     offset_y = self.screenshot_pos[1] * (not relative)
@@ -968,6 +1093,8 @@ class Automation(metaclass=SingletonMeta):
                     top_left, bottom_right = self.find_hsv_element(target, relative)
                 elif find_type == 'yolo':
                     top_left, bottom_right = self.find_yolo_element(target, threshold or 0.25, relative)
+                if top_left and bottom_right and relative and find_type != 'crop':
+                    top_left, bottom_right = self._shift_relative(top_left), self._shift_relative(bottom_right)
                 if top_left and bottom_right:
                     # 调试模式：绘制查找结果的矩形框
                     if self._is_debug_enabled():
@@ -984,6 +1111,8 @@ class Automation(metaclass=SingletonMeta):
                 matches = self.find_image_with_multiple_targets(
                     target, threshold, scale_range, relative, mask_top_right_ratio=mask_top_right_ratio
                 )
+                if relative and matches:
+                    matches = [(self._shift_relative(a), self._shift_relative(b)) for a, b in matches]
                 # 调试模式：绘制所有匹配结果
                 if self._is_debug_enabled() and matches:
                     color = self._get_debug_color(find_type)
@@ -1006,6 +1135,11 @@ class Automation(metaclass=SingletonMeta):
             if i < max_retries - 1:
                 time.sleep(retry_delay)  # 在重试前等待一定时间
         return None
+
+    def _shift_relative(self, point):
+        """移动端裁剪区域被替换时 把相对实际裁剪区域的坐标换算成相对 PC 裁剪区域的坐标"""
+        dx, dy = getattr(self, 'relative_shift', (0, 0))
+        return (point[0] + dx, point[1] + dy)
 
     def shutdown_debug(self):
         """关闭调试叠加层。"""

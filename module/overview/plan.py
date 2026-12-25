@@ -177,6 +177,8 @@ def retry_step_supported(key, cfg):
         if key == "build_target":
             return is_touch_device(backend)
         return key in TOUCH and (key != "redemption" or backend == "adb")
+    if key == "redemption" and backend == "playcover":
+        return False
     if key in ("fight", "universe"):
         return desktop_extra_supported(lambda: backend, lambda: cfg.browser_headless_enable)
     return True
@@ -190,7 +192,7 @@ def entry_state(key, cfg, *, touch=False, full_run=True, now=None):
             return "unsupported"
         return "pending" if training_collect(cfg) else "disabled"
     step = STEPS[key]
-    if key == "redemption" and touch and configured_backend(cfg) != "adb":
+    if key == "redemption" and (touch and configured_backend(cfg) != "adb" or configured_backend(cfg) == "playcover"):
         return "unsupported"
     if key == "build_target" and not build_target_supported(cfg, touch=touch):
         return "unsupported"

@@ -29,9 +29,15 @@ def configured_backend(config):
     return ("cloud" if getattr(config, "cloud_game_enable", False) else "local") if value is None else value
 
 
+def playcover_desktop_ui_enabled(config):
+    return bool(getattr(config, "playcover_desktop_ui_enable", False))
+
+
 def configured_profile(config):
     profile = getattr(config, "ui_profile", None)
     backend = getattr(config, "control_backend", None)
+    if backend == "playcover" and playcover_desktop_ui_enabled(config) and profile in (None, "pc_1080", "touch_720"):
+        return "pc_1080"
     if is_touch_device(backend) and profile in (None, "pc_1080"):
         return "touch_720"
     if backend is None and profile == "touch_720" and getattr(config, "cloud_game_enable", False):
