@@ -177,6 +177,11 @@ class NotifyModel(QObject):
         # 网关 READY 后才提示发送验证码，避免首条验证码在握手期间丢失。
         if self._tooltip is not None:
             self._tooltip.setContent(self._bind_tip)
+            # StateToolTip 构造时固定外框宽度，setContent 只更新内部标签；
+            # 按新文案重算宽度并重新定位，避免较长验证码说明被裁切。
+            self._tooltip.setFixedWidth(max(self._tooltip.titleLabel.width(),
+                                            self._tooltip.contentLabel.width()) + 56)
+            self._tooltip.move(self._tooltip.getSuitablePos())
 
     @Slot(bool, str, str)
     def _bound(self, success, mode, value):

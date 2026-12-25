@@ -301,7 +301,11 @@ def test_channel_dialog_validation_test_send_save_and_qq_binding(editable, qtbot
     qq.editors["notify_qqbot_appid"][1].setText("appid")
     qq.editors["notify_qqbot_client_secret"][1].setText("test-secret")
     monkeypatch.setattr(notify_model.MessageBox, "exec", lambda _: True)
-    monkeypatch.setattr(QqBotOpenIdBinder, "capture", lambda self, mode, code: "demo-recipient")
+    def capture(self, mode, code, on_ready=None):
+        if on_ready is not None:
+            on_ready()
+        return "demo-recipient"
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", capture)
     bind = next(b for b in qq.findChildren(PushButton) if b.text() == localization.tr("自动绑定单聊用户"))
     with qtbot.waitSignal(w.notifyModel.bound):
         bind.click()

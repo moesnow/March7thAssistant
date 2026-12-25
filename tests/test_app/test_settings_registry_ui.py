@@ -346,7 +346,11 @@ def test_notify_workers_use_drafts_and_one_recipient(pages, qtbot, monkeypatch):
     assert len(sent) == 1 and sent[0][0] == "telegram"
     assert sent[0][1]["notify_telegram_token"] == "unsaved" and not cfg.notify_telegram_token
     monkeypatch.setattr(notify_model.MessageBox, "exec", lambda _: True)
-    monkeypatch.setattr(QqBotOpenIdBinder, "capture", lambda *args: "sample-id")
+    def capture(*args, on_ready=None):
+        if on_ready is not None:
+            on_ready()
+        return "sample-id"
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", capture)
     with qtbot.waitSignal(model.bound) as event:
         assert model.bind_qq("user", {"notify_qqbot_appid": "sample", "notify_qqbot_client_secret": "draft"})
     assert event.args == [True, "notify_qqbot_openid", "sample-id"] and not cfg.notify_qqbot_openid

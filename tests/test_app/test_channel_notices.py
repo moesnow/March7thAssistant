@@ -95,6 +95,18 @@ def test_qq_binding_replaces_progress_with_result(content_window, qtbot, success
     assert bar.content == (tr("绑定成功") if success else tr("绑定失败"))
 
 
+def test_qq_bind_ready_expands_tooltip_for_long_code_hint(content_window):
+    model = notify_model.NotifyModel(content_window)
+    model._bind_tip = "点击「开始监听」后，请在 120 秒内用 QQ 私聊机器人并发送验证码 1234"
+    tip = model._tooltip = notify_model.StateToolTip("自动绑定收件标识", "正在连接机器人网关，请稍候", content_window)
+    tip.show()
+    narrow = tip.width()
+    model._on_bind_ready()
+    assert tip.contentLabel.text() == model._bind_tip
+    assert tip.width() >= tip.contentLabel.width() + 56
+    assert tip.width() > narrow
+
+
 def test_qq_retry_clears_only_the_binding_error(content_window, qtbot, monkeypatch):
     from module.notification.qqbot import QqBotOpenIdBinder
 
