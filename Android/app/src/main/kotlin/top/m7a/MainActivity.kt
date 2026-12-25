@@ -88,6 +88,9 @@ import top.m7a.ui.rememberDemoUpdater
 import top.m7a.ui.rememberedWebLogin
 import top.m7a.ui.reportServerFrom
 import top.m7a.ui.unknownApkSourcesIntent
+import top.m7a.schedule.BatteryOptimization
+import top.m7a.schedule.ExactAlarmSettings
+import top.m7a.schedule.ScheduleManager
 
 /** 正式界面的宿主。任务状态和操作都走 TaskController，这里只处理系统权限、文件选择和外部跳转。 */
 internal fun shouldKeepScreenOn(state: TaskState, demoMode: Boolean): Boolean =
@@ -143,6 +146,9 @@ class MainActivity : ComponentActivity() {
     private val notificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshNotifications()
         controller.start()
+    }
+    private val scheduleNotificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        refreshNotifications()
     }
     private val feedbackRequest = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { target ->
         val selection = FeedbackFrameSelection.restore(pendingFeedbackSelection)
@@ -370,6 +376,7 @@ class MainActivity : ComponentActivity() {
         refreshNotifications()
         refreshBatteryOptimization()
         refreshDisplayEnvironment()
+        if (!demoMode) ScheduleManager.get(this).syncAll()
     }
 
     private fun actions() = AppActions(
@@ -404,6 +411,9 @@ class MainActivity : ComponentActivity() {
         openOplusGameAssistant = ::openOplusGameAssistant,
         openDeveloperSettings = ::openDeveloperSettings,
         openLocaleSettings = ::openLocaleSettings,
+        requestIgnoreBatteryOptimization = { BatteryOptimization.openRequest(this) },
+        requestNotificationPermission = ::requestScheduleNotificationPermission,
+        openExactAlarmSettings = { ExactAlarmSettings.open(this) },
         dismissHonorSmartResolutionPrompt = { confirmedClosed ->
             if (demoMode) demoHonorPrompt = false
             else controller.dismissHonorSmartResolutionPrompt(confirmedClosed)
@@ -488,6 +498,17 @@ class MainActivity : ComponentActivity() {
             notificationRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             controller.start()
+        }
+    }
+
+    /** 定时任务只请求通知权限，不顺手启动任务。 */
+    private fun requestScheduleNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            scheduleNotificationRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
     }
 

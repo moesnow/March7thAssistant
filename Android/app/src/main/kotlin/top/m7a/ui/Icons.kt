@@ -259,6 +259,21 @@ internal object M7Icons {
     val Person by icon("M12,12c2.21,0,4,-1.79,4,-4s-1.79,-4,-4,-4,-4,1.79,-4,4,1.79,4,4,4zm0,2c-2.67,0,-8,1.34,-8,4v2h16v-2c0,-2.66,-5.33,-4,-8,-4z")
     val Flag by icon("M14.4,6L14,4H5v17h2v-7h5.6l.4,2h7V6z")
     val FastForward by icon("M4,18l8.5,-6L4,6v12zm9,-12v12l8.5,-6L13,6z")
+    // Material Icons：alarm、history、date_range，定时任务。
+    val Alarm by icon(
+        "M22,5.72l-4.6,-3.86 -1.29,1.53 4.6,3.86L22,5.72zM7.88,3.39L6.6,1.86 2,5.71l1.29,1.53 4.59,-3.85z" +
+            "M12.5,8L11,8v6l4.75,2.85 0.75,-1.23 -4,-2.4L12.5,8zM12,4c-4.97,0 -9,4.03 -9,9s4.02,9 9,9" +
+            "c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,20c-3.87,0 -7,-3.13 -7,-7s3.13,-7 7,-7 7,3.13 7,7 -3.13,7 -7,7z"
+    )
+    val History by icon(
+        "M13,3c-4.97,0 -9,4.03 -9,9L1,12l3.89,3.89 0.07,0.14L9,12L6,12c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7" +
+            "c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9z" +
+            "M12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08L13.5,8L12,8z"
+    )
+    val DateRange by icon(
+        "M9,11H7v2h2v-2zM13,11h-2v2h2v-2zM17,11h-2v2h2v-2zM19,4h-1V2h-2v2H8V2H6v2H5c-1.11,0 -1.99,0.9 -1.99,2" +
+            "L3,20c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2zM19,20H5V9h14v11z"
+    )
 
     private fun icon(path: String, mirror: Boolean = false) = lazy(LazyThreadSafetyMode.NONE) {
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f, autoMirror = mirror)
