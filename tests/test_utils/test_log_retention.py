@@ -128,6 +128,46 @@ def test_failed_kitchen_samples_survive_finish_and_expiry(root, monkeypatch):
     assert failed.exists() and flow.exists()
 
 
+def test_budget_continues_when_kitchen_is_unreadable(root, monkeypatch):
+    monkeypatch.setattr(retention, "LOG_BUDGET", 1)
+    kitchen = root / "kitchen"
+    kitchen.mkdir(parents=True)
+    old = make(root / "2026-01-01.log")
+    iterdir = Path.iterdir
+
+    def listing(directory):
+        if directory == kitchen:
+            raise PermissionError
+        return iterdir(directory)
+
+    monkeypatch.setattr(Path, "iterdir", listing)
+    retention.enforce_budget()
+    assert not old.exists()
+
+
+@pytest.mark.parametrize("outcome, child_status", [("timeout", "stopped"), ("running", "running")])
+def test_budget_keeps_unfailed_child_of_running_rotation(root, monkeypatch, outcome, child_status):
+    monkeypatch.setattr(retention, "LOG_BUDGET", 1)
+    parent_id, child_id, other_id = (f"20260101-12000{i}-aaaa" for i in range(3))
+    child = make(root / "runs" / f"{child_id}.log")
+    image = make(root / "screenshots/error_2026-01-01_12-00-00.png")
+    other = make(root / "runs" / f"{other_id}.log")
+    parent = root / "runs" / f"{parent_id}.json"
+    record = {"status": "running", "pid": os.getpid(), "rotation": {"accounts": [
+        {"run_id": child_id, "status": outcome}, {"run_id": other_id, "status": "timeout"}]}}
+    parent.write_text(json.dumps(record), encoding="utf-8")
+    child.with_suffix(".json").write_text(json.dumps({
+        "status": child_status, "parent_run_id": parent_id, "screenshot": str(image)}), encoding="utf-8")
+    # 没有反向关联的记录不受保护。
+    other.with_suffix(".json").write_text(json.dumps({"status": "stopped"}), encoding="utf-8")
+    retention.enforce_budget()
+    assert child.exists() and image.exists() and not other.exists()
+
+    parent.write_text(json.dumps({**record, "status": "success"}), encoding="utf-8")
+    retention.enforce_budget()
+    assert not child.exists() and not image.exists()
+
+
 def test_budget_skips_readonly_and_locked_files(root, monkeypatch):
     monkeypatch.setattr(retention, "LOG_BUDGET", 10)
     locked = make(root / "2026-01-01.log")

@@ -1,5 +1,5 @@
 import sys
-from contextvars import ContextVar
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,8 +11,7 @@ from utils import memory_diagnostics as memory
 
 @pytest.fixture(autouse=True)
 def isolated_reports(monkeypatch):
-    for name in ("_last_warning", "_last_failure", "_recent_failure"):
-        monkeypatch.setattr(memory, name, ContextVar(name, default=None))
+    monkeypatch.setattr(memory, "_reports", memory._Reports())
 
 
 def test_snapshot_survives_inaccessible_game(monkeypatch):
@@ -72,6 +71,31 @@ def test_wrapped_memory_error_and_failed_diagnostics(monkeypatch):
     monkeypatch.setattr(memory, "_snapshot", snapshot)
     memory.report_memory(Mock(), "OCR", error=error)
     snapshot.assert_called_once()
+
+
+def test_worker_thread_failures_share_hint_and_throttle(monkeypatch):
+    snapshot = Mock(return_value="测试快照")
+    monkeypatch.setattr(memory, "_snapshot", snapshot)
+    for _ in range(3):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(memory.report_memory, Mock(), "OCR", error=MemoryError()).result()
+    snapshot.assert_called_once()
+    assert "OCR曾申请内存失败" in memory.game_exit_message()
+
+
+def test_ordinary_error_keeps_text_and_adds_recent_failure_once(monkeypatch):
+    clock = SimpleNamespace(monotonic=Mock(return_value=0))
+    monkeypatch.setattr(memory, "time", clock)
+    monkeypatch.setattr(memory, "_snapshot", Mock(return_value="测试快照"))
+    error = RuntimeError("等待界面超时")
+    assert memory.task_error_message(error, Mock()) == "等待界面超时"
+    memory.report_memory(Mock(), "图片匹配", error=MemoryError())
+    message = memory.task_error_message(error, Mock())
+    assert message.startswith("等待界面超时") and "图片匹配曾申请内存失败" in message
+    exited = memory.game_exit_message()
+    assert memory.task_error_message(RuntimeError(exited), Mock()) == exited
+    clock.monotonic.return_value = 31
+    assert memory.task_error_message(error, Mock()) == "等待界面超时"
 
 
 def test_exit_hint_uses_latest_failure_even_when_snapshot_throttled(monkeypatch):

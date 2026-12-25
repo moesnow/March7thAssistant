@@ -1389,12 +1389,10 @@ def test_exited_game_is_reported_immediately_not_as_restore_window(backend):
 
 
 def test_image_allocation_failure_before_game_exit(backend, monkeypatch):
-    from contextvars import ContextVar
     from module.automation import automation
     from utils import memory_diagnostics as memory
 
-    monkeypatch.setattr(memory, "_recent_failure", ContextVar("recent", default=None))
-    monkeypatch.setattr(memory, "_last_failure", ContextVar("last", default=None))
+    monkeypatch.setattr(memory, "_reports", memory._Reports())
     monkeypatch.setattr(memory, "_snapshot", Mock(return_value="测试快照"))
     monkeypatch.setattr(automation, "get_ui_profile", lambda cfg: Mock(name="pc_1080"))
     error = RuntimeError("OpenCV (-4:Insufficient memory) Failed to allocate 49838424 bytes")
