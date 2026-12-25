@@ -158,6 +158,11 @@ internal fun QqbotScreen(state: TaskState, actions: AppActions, navigator: Navig
                         { actions.updateConfig(config.copy(qqbotGroupOpenId = it)) },
                         hint = tr(R.string.notify_qqbot_group_openid_hint), enabled = editable,
                     )
+                    Notice(
+                        tr(R.string.notify_qqbot_group_permission_hint),
+                        tone = NoticeLevel.INFO.tone,
+                        icon = M7Icons.Info,
+                    )
                     Text(
                         tr(R.string.notify_qqbot_recipients_hint),
                         style = MaterialTheme.typography.bodySmall,

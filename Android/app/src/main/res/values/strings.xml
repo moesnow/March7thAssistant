@@ -1093,6 +1093,7 @@
     <string name="notify_qqbot_group_openid">群聊 group_openid</string>
     <string name="notify_qqbot_group_openid_hint">群聊消息的接收群 group_openid，可选</string>
     <string name="notify_qqbot_recipients_hint">单聊和群聊的收件标识至少填写一项，也可以同时填写。</string>
+    <string name="notify_qqbot_group_permission_hint">群聊推送需群主在群设置中点机器人 → 打开「主动在群聊内发言」，开启成功后机器人才能主动往群里推送消息。</string>
     <string name="notify_bind_hint">收件标识不是 QQ 号，也无法通过接口查询。点击绑定后按提示在 %1$d 秒内发送验证码即可自动填入，也可以手动填写。</string>
     <string name="notify_bind_user">自动绑定单聊</string>
     <string name="notify_bind_group">自动绑定群聊</string>
