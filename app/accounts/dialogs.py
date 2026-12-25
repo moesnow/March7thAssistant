@@ -1,10 +1,10 @@
 """账号页的对话框：添加、改名、账号密码、打开多账号和删除。"""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, LineEdit, MessageBoxBase, PasswordLineEdit, PushButton,
                             StrongBodyLabel, SubtitleLabel)
 
-from app.common.mascot import Mascot, load_mascot
+from app.common.mascot import Mascot, MascotLabel
 from app.pages.common import NoticeStrip, is_evernight, secondary, style_primary
 from module.accounts.login_records import mask_hint
 from module.localization import tr
@@ -33,8 +33,8 @@ class AccountDialog(MessageBoxBase):
         head.addLayout(column, 1)
         self.mascotLabel = None
         if pose is not None:
-            self.mascotLabel = QLabel(self.widget)
-            self.mascotLabel.setPixmap(load_mascot(pose, MASCOT_HEIGHT, self.devicePixelRatioF(), evernight=is_evernight()))
+            self.mascotLabel = MascotLabel(pose, MASCOT_HEIGHT, self.widget)
+            self.mascotLabel.refresh()
             head.addWidget(self.mascotLabel, 0, Qt.AlignmentFlag.AlignTop)
         self.form = QVBoxLayout()
         self.form.setSpacing(8)

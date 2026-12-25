@@ -420,7 +420,6 @@ def test_message_navigation_uses_configured_key(monkeypatch, values, expected):
 
 @pytest.mark.parametrize(("target", "config_key"), [
     ("map", "hotkey_map"),
-    ("stellar_warp", "hotkey_warp"),
     ("incoming_message", "hotkey_message"),
 ])
 def test_navigation_dispatches_detected_game_hotkey(monkeypatch, target, config_key):

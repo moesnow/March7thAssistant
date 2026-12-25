@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import TitleLabel, isDarkTheme
 
+from app.common.christmas import christmas_clock
 from app.common.mascot import Mascot, load_mascot
 from app.overview.star_track import paint_background, paint_star_track
 from app.overview.style import text_color
@@ -31,6 +32,7 @@ class UpdateBanner(QWidget):
     def __init__(self, title, parent=None, *, height=116):
         super().__init__(parent)
         self.setFixedHeight(height)
+        christmas_clock().changed.connect(self.update)
         self.titleLabel = TitleLabel(title, self)
         self.currentPill = Pill(self, height=26)
         self.arrow = Arrow(self)

@@ -9,9 +9,14 @@ ui_theme: auto
 evernight_unlocked: false # 长夜主题解锁状态，由应用保存。
 evernight_theme_button_used: false # 长夜主题下问候区的「界面主题」按钮点过一次后不再显示，由应用保存。
 
+# 界面字体：auto（跟随系统）或系统已安装的字体名称，修改后重启生效
+ui_font: auto
+# 代码/日志字体：auto（跟随系统）或系统已安装的字体名称，修改后重启生效
+code_font: auto
+
 # 日志设置
 log_level: INFO # 日志等级，可选值：INFO, DEBUG。INFO 仅记录重要信息，DEBUG 记录详细调试信息。
-log_retention_days: 30 # 日志保留天数，超过此天数的日志文件将被自动删除。
+log_retention_days: 14 # 日常日志保留天数。托管日志和截图合计超过 5 GiB 时会提前回收旧文件。
 log_overlay_enable: true # 是否在游戏界面上显示实时日志浮窗（仅 Windows）。
 
 # 自动对话设置
@@ -171,7 +176,12 @@ build_target_use_user_instance_when_only_erosion_and_ornament: false # 当培养
 # 分解设置
 break_down_level_four_relicset: false # 每周所选日期清理四星及以下遗器；可在展开项启用智能弃置。默认关闭。
 relic_bag_cleanup_enable: false # 副本遇到遗器满包时，自动分解可清理的低星遗器。
+relic_bag_cleanup_smart_discard_enable: false # 满包自动清理时也执行官方智能弃置并分解已弃置五星遗器，避免长期挂机五星满包卡住。
 weekly_relic_smart_discard_enable: false # 每周清理时先智能弃置五星遗器，并一并分解已弃置遗器。默认关闭。
+weekly_relic_smart_discard_mode: "recommended" # 智能弃置模式：recommended（清除后按下方官方条件重新勾选）、custom_plan（保留弹窗当前已勾选的筛选条件，不点击全部清除）。
+weekly_relic_smart_discard_match_rule: "no_recommended" # 官方推荐角色匹配条件：no_recommended（不匹配任意推荐角色）、not_owned（不匹配已拥有角色）、none（不勾选角色条件）。
+weekly_relic_smart_discard_substat_rule: "0" # 官方有效副属性/强化次数条件："0"（0次）、"1"（1次）、"2"（2次）、"none"（不限制）。
+relic_salvage_five_star_material: "remains" # 分解五星遗器产物："remains"（遗器残骸，默认）、"exp"（遗器经验材料）。
 weekly_relic_cleanup_day_of_week: 1 # 每周从周几开始清理遗器，1=周一，7=周日；在游戏刷新时间后执行。
 weekly_relic_cleanup_timestamp: 0 # 上次成功完成每周遗器清理的时间戳。
 
@@ -280,6 +290,12 @@ weekly_divergent_level: 5 # 执行差分宇宙时的难度等级，取值范围 
 weekly_divergent_timestamp: 0 # 上次检测到完成差分宇宙积分奖励的时间戳，用于记录和控制运行频率。
 weekly_divergent_bonus_enable: false # 在领取积分奖励后自动执行饰品提取消耗沉浸器。true 开启，false 关闭。
 weekly_divergent_stable_mode: false # 是否启用差分宇宙低性能兼容模式，建议仅在低性能设备开启，可以提高事件和随意门交互的成功率（云游戏强制使用此模式）。true 开启，false 关闭。
+divergent_guide_enable: false # 新开局首次选择方程时，自动应用前四条局内攻略中收藏最多的一条。
+divergent_guide_use_team: true # 自动应用攻略时使用第一支推荐编队。关闭后选择“不更换编队”。
+divergent_prefer_new: true # 优先选择未收集的卡片。图鉴未收集的方程、祝福、奇物和奇迹优先于其他选项。
+divergent_prefer_expanded: true # 优先选择已展开的方程。优先级低于未收集，高于攻略推荐。
+divergent_prefer_recommended: true # 优先选择推荐卡片。先选橙色书，再选蓝色书或普通建议，优先级高于品质。
+divergent_prefer_quality: true # 优先选择高品质卡片。同品质选最左侧。品质不明时，三选一选中间，二选一选左侧。
 divergent_station_priority_enable: false # 是否启用自定义站点优先级。true 开启，false 关闭。关闭时使用默认优先级。
 divergent_station_priority:
   战斗: 1
@@ -352,9 +368,19 @@ fight_map_version: 不配置 # 地图版本，可选值：不配置、default（
 genshin_starRail_fps_unlocker_allow: false
 genshin_starRail_fps_unlocker_path: .\3rdparty\Genshin_StarRail_fps_unlocker
 
+# 逐光捡金预设编队库（游戏内“预设编队”名称与 1~4 号位角色及秘技配置）
+# 每项格式: {name: "队伍1", members: [["Asta", -1], ["JingYuan", 1], ["Tingyun", 2], ["Huohuo", 1]]}
+challenge_preset_auto_sync_enable: false # 默认关闭；开启后每次进入游戏时自动扫描「编队」页中的预设编队名称与 1~4 号位成员并更新预设编队库。
+challenge_preset_teams: []
+challenge_preset_sync_timestamp: 0 # 上次同步游戏内预设编队的时间戳。
+
 # 忘却之庭配置
 forgottenhall_enable: false # 是否启用混沌回忆功能。true 开启，false 关闭。
 forgottenhall_stellar_enable: false # 是否启用混沌回忆星启模式；默认使用常规模式。
+forgottenhall_preset_enable: false # 是否改用游戏内预设编队配队；默认关闭以兼容按角色选人。
+forgottenhall_preset_team1: "" # 混沌回忆队伍1使用的预设编队名称（来自 challenge_preset_teams）。
+forgottenhall_preset_team2: "" # 混沌回忆队伍2使用的预设编队名称。
+forgottenhall_preset_team3: "" # 混沌回忆星启模式队伍3使用的预设编队名称。
 forgottenhall_level: # 混沌回忆关卡范围，设置允许尝试的关卡等级范围。
   - 10
   - 12
@@ -387,6 +413,10 @@ forgottenhall_timestamp: 0 # 上次运行混沌回忆的时间戳，用于记录
 # 虚构叙事配置
 purefiction_enable: false # 是否启用虚构叙事功能。true 开启，false 关闭。
 purefiction_stellar_enable: false # 是否启用虚构叙事星启模式；默认使用常规模式。
+purefiction_preset_enable: false # 是否改用游戏内预设编队配队；默认关闭以兼容按角色选人。
+purefiction_preset_team1: "" # 虚构叙事队伍1使用的预设编队名称（来自 challenge_preset_teams）。
+purefiction_preset_team2: "" # 虚构叙事队伍2使用的预设编队名称。
+purefiction_preset_team3: "" # 虚构叙事星启模式队伍3使用的预设编队名称。
 purefiction_level: # 虚构叙事关卡范围，设置允许尝试的关卡等级范围。
   - 3
   - 4
@@ -419,6 +449,10 @@ purefiction_timestamp: 0 # 上次运行虚构叙事的时间戳，用于记录�
 # 末日幻影配置
 apocalyptic_enable: false # 是否启用末日幻影功能。true 开启，false 关闭。
 apocalyptic_stellar_enable: false # 是否启用末日幻影星启模式；默认使用常规模式。
+apocalyptic_preset_enable: false # 是否改用游戏内预设编队配队；默认关闭以兼容按角色选人。
+apocalyptic_preset_team1: "" # 末日幻影队伍1使用的预设编队名称（来自 challenge_preset_teams）。
+apocalyptic_preset_team2: "" # 末日幻影队伍2使用的预设编队名称。
+apocalyptic_preset_team3: "" # 末日幻影星启模式队伍3使用的预设编队名称。
 apocalyptic_level: # 末日幻影关卡范围，设置允许尝试的关卡等级范围。
   - 3
   - 4

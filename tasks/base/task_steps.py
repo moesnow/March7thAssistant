@@ -13,6 +13,7 @@ from module.game.cloud_errors import WebCloudError
 from module.logger import log
 from module.screen import screen
 from utils.runs import failure_screenshot_marker
+from utils.memory_diagnostics import reset_memory_context, task_error_message
 
 
 class GameRecoveryError(RuntimeError):
@@ -75,6 +76,7 @@ def run_steps(steps, on_step=None):
             except Exception as error:
                 raise GameRecoveryError(f"{failed_step}失败后无法回到可操作界面：{error}") from error
             failed_step = None
+        reset_memory_context()
         report(name, "started")
         screenshot_marker = failure_screenshot_marker()
         try:
@@ -88,8 +90,9 @@ def run_steps(steps, on_step=None):
         except Exception as error:
             raise_if_cloud_floating_ball(cfg, auto, logger=log, take_screenshot=True)
             done = False
-            log.error(f"{name}失败：{error}")
-            save_error_screenshot(log, error=f"{name}失败：{error}", kind="step", since=screenshot_marker)
+            message = f"{name}失败：{task_error_message(error, log)}"
+            log.error(message)
+            save_error_screenshot(log, error=message, kind="step", since=screenshot_marker)
         if done:
             report(name, "succeeded")
             continue

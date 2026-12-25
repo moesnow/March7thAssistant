@@ -22,9 +22,10 @@ import tempfile
 import time
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import NamedTuple, Optional
 
-from utils import paths
+from utils import paths, log_retention
 from utils.pause import CONTROL_FILE_ENV, STATE_FILE_SUFFIX, _atomic_write_json, _read_json, pause_ctl, reset_files
 
 # ---------- 退出码约定（--help、AGENTS.md 与 Agent Skill 同步说明）----------
@@ -61,7 +62,8 @@ _LOCK_RETRY_DELAY = 0.1
 
 RUN_SCHEMA = 1
 # 保留最近多少次运行的记录与输出
-KEEP_RUNS = 300
+KEEP_RUNS = 100
+LOG_CHECK_INTERVAL = 15 * 60
 AFTER_FINISH_CHOICES = ("None", "Exit", "Loop", "Shutdown", "Sleep", "Hibernate", "Restart", "Logoff", "TurnOffDisplay", "RunScript")
 
 _RUN_ID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
@@ -143,6 +145,46 @@ def effective_status(record) -> str:
     return status
 
 
+def rotation_rows(record):
+    rotation = record.get("rotation") if record else None
+    rows = rotation.get("accounts") if isinstance(rotation, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def failed_rotation_child(parent_id, parent, read_record):
+    """按父记录的执行顺序选择失败子任务，并校验反向关联。"""
+    for row in reversed(rotation_rows(parent)):
+        outcome = row.get("status")
+        if outcome not in ("failed", "partial", "timeout", "running"):
+            continue
+        child_id = row.get("run_id")
+        child = read_record(child_id) if is_valid_run_id(child_id) else None
+        if not child or child.get("parent_run_id") != parent_id:
+            continue
+        if outcome == "running" and child.get("status") != STATUS_FAILED:
+            continue
+        return child_id, child
+    return None
+
+
+def latest_failure_group(newest_first, read_record):
+    for run_id in newest_first:
+        record = read_record(run_id)
+        if not record or record.get("status") != STATUS_FAILED:
+            continue
+        parent_id = record.get("parent_run_id")
+        parent = read_record(parent_id) if is_valid_run_id(parent_id) else None
+        row = next((row for row in rotation_rows(parent) if row.get("run_id") == run_id), None)
+        if row is None:
+            parent_id, parent = run_id, record
+        elif row.get("status") in ("stopped", "skipped", "success"):
+            continue
+        # 编号的随机后缀无法区分同一秒启动的轮换任务，按父记录中的执行顺序选择。
+        child_id, child = failed_rotation_child(parent_id, parent, read_record) or (run_id, record)
+        return {parent_id: parent, child_id: child}
+    return {}
+
+
 def record_stop_reason(run_id, cause):
     """仅在子进程退出后补记停止来源。不能覆盖已完成、启动受阻或独立失败的结果。"""
     record = load_run(run_id)
@@ -180,16 +222,27 @@ def recent_runs(limit: int = 5) -> list:
 
 def cleanup_old_runs(keep: int = KEEP_RUNS):
     """以最近的记录作保留线，父子记录作为一组一起回收。"""
+    if paths.readonly_role() or log_retention.linked(Path(paths.logs_dir())) or log_retention.linked(Path(runs_dir())):
+        return
     ids = list_run_ids()
     if len(ids) <= keep:
         return
     retained = set(ids[-keep:]) if keep else set()
     groups = {}
+    history = {}
+    last_failed_loop = None
+    last_failed_kitchen = None
     for run_id in ids:
         record = load_run(run_id) or {}
+        if record.get("run_id", run_id) == run_id:
+            history[run_id] = record
         parent = record.get("parent_run_id")
         group = parent if is_valid_run_id(parent) else run_id
         groups.setdefault(group, set()).add(run_id)
+        if record.get("status") == STATUS_FAILED and record.get("task") == "kitchen":
+            last_failed_kitchen = run_id
+        if record.get("last_failed_round"):
+            last_failed_loop = run_id
         if record and effective_status(record) == STATUS_RUNNING:
             retained.add(run_id)
         rotation = record.get("rotation") or {}
@@ -198,6 +251,9 @@ def cleanup_old_runs(keep: int = KEEP_RUNS):
                 child = row.get("run_id") if isinstance(row, dict) else None
                 if is_valid_run_id(child):
                     groups[group].add(child)
+    if keep:
+        retained.update(latest_failure_group(reversed(history), history.get))
+        retained.update(rid for rid in (last_failed_loop, last_failed_kitchen) if rid)
     for group, members in groups.items():
         if members & retained or group in retained:
             retained.update(members)
@@ -216,24 +272,37 @@ _screenshots_cleaned = False
 
 
 def cleanup_old_screenshots():
-    """每进程清理一次，只删除小助手生成且超过 30 天的诊断图。"""
+    """每进程清理一次，只删除小助手生成且超过 14 天的诊断图和超过 7 天的厨房采样。"""
     global _screenshots_cleaned
-    if _screenshots_cleaned or paths.readonly_role():
+    root = Path(paths.logs_dir())
+    if _screenshots_cleaned or paths.readonly_role() or log_retention.linked(root):
         return
     _screenshots_cleaned = True
-    cutoff = time.time() - 30 * 24 * 60 * 60
-    try:
-        with os.scandir(paths.error_screenshots_dir()) as entries:
-            for entry in entries:
-                if not re.fullmatch(r"(?:error_.*|adb-check-.*|unknowable_.*)\.png", entry.name):
-                    continue
+    now = time.time()
+
+    def expired(files, days):
+        cutoff = int((now - days * 86400) * 10**9)
+        try:
+            for file in files:
                 try:
-                    if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
-                        os.remove(entry.path)
+                    modified = file.stat().st_mtime_ns
+                    if modified < cutoff:
+                        yield file, modified
                 except OSError:
-                    pass
-    except OSError:
-        pass
+                    continue
+        except OSError:
+            return
+
+    kitchen = list(expired(log_retention.kitchen_samples(), 7))
+    screenshots = list(expired(log_retention.screenshots(), 14))
+    if kitchen or screenshots:
+        protected = log_retention.protected_files(root, kitchen_files=kitchen)
+        for file, modified in (*kitchen, *screenshots):
+            try:
+                if file not in protected and file.stat().st_mtime_ns == modified:
+                    file.unlink()
+            except OSError:
+                continue
 
 
 # ---------- 运行锁 ----------
@@ -600,6 +669,7 @@ class RunSession:
         self.run_id = record["run_id"]
         self._pending = {}
         self._finished = False
+        self._next_log_cleanup = time.monotonic() + LOG_CHECK_INTERVAL
         self._record_write_failed = False
         self.lock_held = False
         self.account_prepared = False
@@ -618,6 +688,7 @@ class RunSession:
             os.makedirs(runs_dir(), exist_ok=True)
             cleanup_old_runs()
             cleanup_old_screenshots()
+            log_retention.enforce_budget()
         except Exception:
             pass
         log_path = run_file(run_id, ".log")
@@ -701,6 +772,9 @@ class RunSession:
         if not self._finished:
             self.record.update(fields)
             self._save()
+            if time.monotonic() >= self._next_log_cleanup:
+                self._next_log_cleanup = time.monotonic() + LOG_CHECK_INTERVAL
+                log_retention.enforce_budget()
 
     def note(self, **fields):
         """登记收尾时要写入的字段（status / error / reason / screenshot / steps_finished）。"""
@@ -793,6 +867,7 @@ class RunSession:
         })
         self._save()
         self.release_lock()
+        log_retention.enforce_budget()
         if self.print_json:
             try:
                 print(json.dumps(self.record, ensure_ascii=True), flush=True)

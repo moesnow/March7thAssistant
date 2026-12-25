@@ -410,12 +410,37 @@ class Instance:
         raise PowerError("检测到游戏超时弹窗")
 
     @staticmethod
+    def _smart_discard_bag_cleanup_enabled():
+        value = cfg.get_value("relic_bag_cleanup_smart_discard_enable", False)
+        if isinstance(value, bool):
+            return value
+        log.warning(
+            f"relic_bag_cleanup_smart_discard_enable 配置值无效（{value!r}），仅接受布尔值 true/false，已保持关闭"
+        )
+        return False
+
+    @staticmethod
     def clean_full_bag():
         if not cfg.relic_bag_cleanup_enable:
             auto.press_key("esc")
             return False
         if not auto.click_element(CONFIRM, "image", 0.9):
-            return False
+            if not (find_current_team_start(auto, TEAM_ACTIONS) or screen.check_screen("main")):
+                log.warning("未点到满包确认按钮，且无法确认处于已知队伍页或主界面，放弃自动清理")
+                return False
+            log.info("未出现满包确认弹窗，当前处于已知队伍页或主界面，直接进入遗器清理")
+        if Instance._smart_discard_bag_cleanup_enabled():
+            from tasks.power.weekly_relic_cleanup import WeeklyRelicCleanup
+            try:
+                return WeeklyRelicCleanup.run(smart_discard=True, require_salvage=True)
+            except FATAL_GAME_ERRORS:
+                raise
+            except Exception as error:
+                log.warning(f"满包智能弃置清理失败：{error}")
+                if not screen.check_screen("main"):
+                    log.warning("智能弃置失败后未确认处于主界面，停止降级为低星清理")
+                    return False
+                log.info("已确认处于主界面，降级为仅清理低星遗器")
         return Relicset.run()
 
     @staticmethod
