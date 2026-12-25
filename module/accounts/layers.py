@@ -19,6 +19,9 @@ _EXTRA = {
     Scope.PLAN: (
         "calyx_golden_preference fuel_ticket_batch_enable daily_tasks "
         "divergent_team_type currencywars_remembrance_trailblazer_name full_run_order "
+        "relic_bag_cleanup_smart_discard_enable weekly_relic_smart_discard_mode "
+        "weekly_relic_smart_discard_match_rule weekly_relic_smart_discard_substat_rule "
+        "relic_salvage_five_star_material "
         "challenge_auto_team_enable challenge_auto_team_auto_export_enable "
         "challenge_auto_team_refresh_days challenge_auto_team_meta_url "
         "challenge_auto_team_meta_refresh_days "

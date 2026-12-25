@@ -8,23 +8,42 @@ from .purefiction import PureFiction
 from .apocalyptic import Apocalyptic
 from typing import Literal
 from module.config import cfg
+from tasks.challenge.presets import build_preset_team
 
 
 class ChallengeManager:
+    @staticmethod
+    def _resolve_teams(prefix: str):
+        if bool(cfg.get_value(f"{prefix}_preset_enable", False)):
+            library = cfg.get_value("challenge_preset_teams", []) or []
+            return (
+                build_preset_team(library, cfg.get_value(f"{prefix}_preset_team1", "")),
+                build_preset_team(library, cfg.get_value(f"{prefix}_preset_team2", "")),
+                build_preset_team(library, cfg.get_value(f"{prefix}_preset_team3", "")),
+            )
+        return (
+            getattr(cfg, f"{prefix}_team1"),
+            getattr(cfg, f"{prefix}_team2"),
+            cfg.get_value(f"{prefix}_team3", [["DanHeng", -1]]) or [["DanHeng", -1]],
+        )
+
     def __init__(self):
         self.technique_key = cfg.get_game_hotkey("hotkey_technique", "e")
         self.auto_battle_detect = game_option_enabled(cfg, "auto_battle_detect_enable")
+        fh_team1, fh_team2, fh_team3 = self._resolve_teams("forgottenhall")
+        pf_team1, pf_team2, pf_team3 = self._resolve_teams("purefiction")
+        ap_team1, ap_team2, ap_team3 = self._resolve_teams("apocalyptic")
         self.game_modes = {
-            "memoryofchaos": MemoryOfChaos(cfg.forgottenhall_team1, cfg.forgottenhall_team2, cfg.forgottenhall_level, self.technique_key, self.auto_battle_detect,
-                                          team3=cfg.get_value("forgottenhall_team3", [["DanHeng", -1]]) or [["DanHeng", -1]],
-                                          stellar_enable=bool(cfg.get_value("forgottenhall_stellar_enable", False))),
-            "purefiction": PureFiction(cfg.purefiction_team1, cfg.purefiction_team2, cfg.purefiction_level, self.technique_key, self.auto_battle_detect,
-                                      team3=cfg.get_value("purefiction_team3", [["DanHeng", -1]]) or [["DanHeng", -1]],
-                                      stellar_enable=bool(cfg.get_value("purefiction_stellar_enable", False))),
+            "memoryofchaos": MemoryOfChaos(fh_team1, fh_team2, cfg.forgottenhall_level, self.technique_key, self.auto_battle_detect,
+                                           team3=fh_team3,
+                                           stellar_enable=bool(cfg.get_value("forgottenhall_stellar_enable", False))),
+            "purefiction": PureFiction(pf_team1, pf_team2, cfg.purefiction_level, self.technique_key, self.auto_battle_detect,
+                                       team3=pf_team3,
+                                       stellar_enable=bool(cfg.get_value("purefiction_stellar_enable", False))),
             "memoryone": MemoryOne(cfg.daily_memory_one_team, self.technique_key, self.auto_battle_detect),
-            "apocalyptic": Apocalyptic(cfg.apocalyptic_team1, cfg.apocalyptic_team2, cfg.apocalyptic_level, self.technique_key, self.auto_battle_detect,
-                                      team3=cfg.get_value("apocalyptic_team3", [["DanHeng", -1]]) or [["DanHeng", -1]],
-                                      stellar_enable=bool(cfg.get_value("apocalyptic_stellar_enable", False))),
+            "apocalyptic": Apocalyptic(ap_team1, ap_team2, cfg.apocalyptic_level, self.technique_key, self.auto_battle_detect,
+                                       team3=ap_team3,
+                                       stellar_enable=bool(cfg.get_value("apocalyptic_stellar_enable", False))),
         }
 
     @staticmethod
@@ -133,15 +152,14 @@ class ChallengeManager:
         game_mode = self.game_modes.get(mode)
         if mode == "memoryone":
             return game_mode.run(count)
-
-        # 在首次覆盖前快照完整原始手动阵容，确保任何阶段回退都不会混拼自动队与手动队
+        # 在首次覆盖前快照完整原始手动/预设阵容，确保任何阶段回退都不会混拼自动队与手动队
         manual_teams = (
-            list(game_mode.team1),
-            list(game_mode.team2),
-            list(game_mode.stellar.team3),
+            list(game_mode.team1) if isinstance(game_mode.team1, list) else game_mode.team1,
+            list(game_mode.team2) if isinstance(game_mode.team2, list) else game_mode.team2,
+            list(game_mode.stellar.team3) if isinstance(game_mode.stellar.team3, list) else game_mode.stellar.team3,
         )
         self._apply_auto_team(mode, game_mode, manual_teams=manual_teams)
-        game_mode.run()
+        regular_result = game_mode.run()
 
         # 仅在确认本期常规总星已满且配置关卡范围包含最高关时，追打最高关星启模式（3 队）
         if (
@@ -162,9 +180,9 @@ class ChallengeManager:
                         log.warning(f"[{mode}] 结算后复核常规总星失败，跳过星启追打（不影响已完成常规成绩）：{err}")
                         if not self._recover_after_stellar_failure():
                             raise
-                        return
+                        return regular_result
             if not confirmed_full:
-                return
+                return regular_result
             highest = game_mode.stellar.highest_level
             orig_range = list(game_mode.level_range)
             log.info(f"[{mode}] 已确认常规模式总星满星，自动切换星启模式（3 队）追打第 {highest} 关")
@@ -184,14 +202,25 @@ class ChallengeManager:
                 game_mode._auto_stellar_chase = False
                 game_mode.stellar.enabled = False
                 game_mode.level_range = orig_range
+        return regular_result
 
 
 def start(mode: Literal["memoryofchaos", "purefiction", "memoryone", "apocalyptic"], count=1):
     challenge_manager = ChallengeManager()
-    challenge_manager.run(mode, count)
+    return challenge_manager.run(mode, count)
 
 
 def start_memory_one(count=1):
     if cfg.daily_memory_one_enable:
         challenge_manager = ChallengeManager()
         return challenge_manager.run("memoryone", count)
+
+
+def sync_presets():
+    from tasks.challenge.preset_sync import sync_preset_teams
+    return sync_preset_teams(allow_skip_on_error=False)
+
+
+def auto_sync_presets():
+    from tasks.challenge.preset_sync import auto_sync_on_game_entry
+    return auto_sync_on_game_entry()

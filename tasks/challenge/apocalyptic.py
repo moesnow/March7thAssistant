@@ -25,14 +25,21 @@ class Apocalyptic(BaseChallenge):
         self.regular_completed = False
         self.stellar.validate_teams()
         log.hr(f"准备{self.name}", 0)
+        self._prepare_skipped = False
+        success = True
         if self.prepare():
             if self.stellar.enabled:
-                self.stellar.run_selected_levels()
+                success = self.stellar.run_selected_levels() is not False
             else:
                 self.stellar.ensure_mode(False)
-                self.regular_completed = bool(self.start_challenges())
+                regular_ok = self.start_challenges()
+                self.regular_completed = bool(regular_ok)
+                success = regular_ok is not False
                 self.collect_rewards()
+        else:
+            success = bool(self._prepare_skipped)
         log.hr("完成", 2)
+        return success
 
     def prepare(self):
         '''切换场景并判断是否刷新'''
@@ -47,6 +54,7 @@ class Apocalyptic(BaseChallenge):
         # 末日幻影星启模式进入独立星启选队流程，未确认需开打前不提前刷新 Box。
         if not self.stellar.enabled and self.check_star_in_ocr_results(auto.ocr_result):
             self.save_timestamp_into_config()
+            self._prepare_skipped = True
             return False
         if not self.stellar.enabled and self.ensure_auto_team_box_fresh():
             return self.prepare()
@@ -183,7 +191,8 @@ class Apocalyptic(BaseChallenge):
             return False
         time.sleep(1)
         for _ in range(10):
-            if auto.find_element("角色列表", "text", crop=(0, 0.10, 0.30, 0.15), include=False):
+            panel_target = ["角色列表", "预设编队"] if self.uses_preset_teams() else "角色列表"
+            if auto.find_element(panel_target, "text", crop=(0, 0.10, 0.30, 0.15), include=False):
                 return True
             # 未挑战关卡的“前往挑战”位于主页下方中央。
             opened = auto.click_element("前往挑战", "text",
@@ -207,13 +216,14 @@ class Apocalyptic(BaseChallenge):
 
     def _wait_for_regular_teams(self):
         # 普通关可能先显示首领说明，也可能直接进入编队。
+        panel_target = ["角色列表", "预设编队"] if self.uses_preset_teams() else "角色列表"
         for _ in range(20):
             if auto.take_screenshot():
                 button = auto.find_element(["下一步", "前往编队"], "text",
                                            take_screenshot=False, include=False)
                 if button:
                     auto.click_element_with_pos(button)
-                elif (auto.find_element("角色列表", "text", need_ocr=False, include=False)
+                elif (auto.find_element(panel_target, "text", need_ocr=False, include=False)
                       or (auto.find_element(["角色编队", "编队"], "text", need_ocr=False, include=False)
                           and auto.find_element(["节点一", "节点—"], "text", need_ocr=False, include=True)
                           and auto.find_element("节点二", "text", need_ocr=False, include=True))):

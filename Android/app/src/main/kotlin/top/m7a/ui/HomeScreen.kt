@@ -377,7 +377,8 @@ internal fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FlowRow(
-                Modifier.fillMaxWidth().evernightBackground(alpha = 0.82f).padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().evernightBackground(alpha = 0.82f, snowy = LocalChristmas.current)
+                    .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -730,7 +731,7 @@ private fun Hero(
     val shape = MaterialTheme.shapes.extraLarge
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = HeroArtHeight)) {
         // 各姿势共享画幅，窄屏上给文字保留空间。
-        val artWidth = minOf(148.dp, maxWidth * 0.42f)
+        val artWidth = minOf(HeroArtWidth, maxWidth * 0.42f)
         // 背景和星轨保留圆角，前景人偶可以弹到横幅上方。
         Box(Modifier.matchParentSize().clip(shape).background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd)))) {
             if (appearance.intro != null) EvernightSky(false, artWidth / 2, Modifier.matchParentSize())

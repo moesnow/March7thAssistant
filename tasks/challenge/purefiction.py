@@ -25,14 +25,21 @@ class PureFiction(BaseChallenge):
         self.regular_completed = False
         self.stellar.validate_teams()
         log.hr(f"准备{self.name}", 0)
+        self._prepare_skipped = False
+        success = True
         if self.prepare():
             if self.stellar.enabled:
-                self.stellar.run_selected_levels()
+                success = self.stellar.run_selected_levels() is not False
             else:
                 self.stellar.ensure_mode(False)
-                self.regular_completed = bool(self.start_challenges())
+                regular_ok = self.start_challenges()
+                self.regular_completed = bool(regular_ok)
+                success = regular_ok is not False
                 self.collect_rewards()
+        else:
+            success = bool(self._prepare_skipped)
         log.hr("完成", 2)
+        return success
 
     def prepare(self):
         '''切换场景并判断是否刷新'''
@@ -47,6 +54,7 @@ class PureFiction(BaseChallenge):
         # 星启模式改在关卡页判断最高关星数（StellarChallenge._open_highest_level），未确认需开打前不提前刷新 Box。
         if not self.stellar.enabled and self.check_star_in_ocr_results(auto.ocr_result):
             self.save_timestamp_into_config()
+            self._prepare_skipped = True
             return False
 
         if not self.stellar.enabled and self.ensure_auto_team_box_fresh():

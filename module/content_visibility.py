@@ -31,6 +31,7 @@ class Visibility:
     collection: bool = False  # 不可知域选了庸众集：分形档案的设置不生效
     adb_cloud: bool = False  # 安卓设备选了云·星穹铁道 App
     in_app_update: bool = False  # 是否支持应用内自动更新（Windows 与 Apple Silicon macOS 15+ 打包版）
+    divergent_guide: bool = False
 
     @classmethod
     def read(cls, config, platform=None):
@@ -47,7 +48,7 @@ class Visibility:
                    config.get_value("currencywars_strategy") in tuple(STRATEGY_NAMES), in_desktop_twin(),
                    config.get_value("unknowable_mode") == "庸众集",
                    backend == "adb" and client is not None and client.available and client.cloud,
-                   in_app_update)
+                   in_app_update, bool(config.get_value("divergent_guide_enable")))
 
     def page(self, page):
         if page == "accounts":
@@ -84,6 +85,8 @@ class Visibility:
         if item.id in {"currencywarsStrategyCard", "currencywars_strategy", "currencywars_investment_priority",
                        "currencywars_unfinished_match", "currencywars_inmatch_guide"}:
             return not self.known_strategy if item.role == "header" else self.known_strategy
+        if item.id == "divergent_guide_use_team":
+            return self.divergent_guide
         if item.page == "unknowable" and item.section == "fractal":
             return not self.collection
         return True

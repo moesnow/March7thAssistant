@@ -358,7 +358,8 @@ def test_page_retry_rejects_unrelated_steps_before_startup(runner, monkeypatch, 
     ("assets", "resin", "local", {}, "resin"),
     ("assets", "ember", "local", {}, "ember"),
     ("assets", "relic_cleanup", "local", {}, "relic_cleanup"),
-    ("assets", "lc3", "local", {}, None),
+    ("assets", "lc3", "local", {}, "lc3"),
+    ("assets", "lc3", "local", {"asset_lc3_star_superimpose_enable": False}, None),
     ("assets", "resin", "adb", {}, None),
     ("assets", "resin", "local", {"asset_self_molding_resin_enable": False}, None),
     ("assets", "relic_cleanup", "local", {"break_down_level_four_relicset": False}, None),
@@ -508,6 +509,7 @@ PC_TASK_HANDLERS = {
     "redemption": "Redemption.start",
     "screen_test": "screen_test.run",
     "character_export": "character_export.run",
+    "preset_sync": "challenge.sync_presets",
 }
 
 
@@ -1686,6 +1688,26 @@ def test_interrupted_full_run_never_applies_completion_action(runner, full_run_c
     full_run_cleanup.training.assert_not_called()
     runner.game.stop.assert_not_called()
     full_run_cleanup.controller.shutdown.assert_not_called()
+
+
+@pytest.mark.parametrize("exited", [False, True])
+def test_memory_failure_reaches_record_and_notification(runner, monkeypatch, exited):
+    from utils import memory_diagnostics as memory
+
+    monkeypatch.setattr(memory, "_snapshot", lambda: "测试快照")
+
+    def fail():
+        if exited:
+            memory.report_memory(runner.log, "OCR", error=RuntimeError("bad allocation"))
+            raise task_steps.GameWindowLost(memory.game_exit_message())
+        raise MemoryError()
+
+    runner.Daily.start.side_effect = fail
+    record = run_currency_wars_cli(runner, "main")
+    assert record["exit_code"] == EXIT_FAILED
+    assert "申请内存失败" in record["error"]
+    assert ("游戏进程已退出" in record["error"]) is exited
+    assert record["error"] in runner.notif.notify.call_args.kwargs["content"]
 
 
 def test_stop_requested_after_last_step_prevents_completion_action(runner, full_run_cleanup):

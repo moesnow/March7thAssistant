@@ -6,6 +6,7 @@ from module.automation import auto
 from module.automation.screenshot import Screenshot
 from module.config import cfg
 from module.logger import log
+from tasks.challenge.presets import PresetTeam, validate_runtime_preset_teams
 from .basechallenge import BaseChallenge
 
 
@@ -18,11 +19,40 @@ class StellarChallenge:
     def __init__(self, challenge, highest_level, team3=None, enabled=False):
         self.challenge = challenge
         self.highest_level = highest_level
-        self.team3 = team3 or []
+        self.team3 = [] if team3 is None else team3
         self.enabled = bool(enabled)
         self.result = None
 
+    def _uses_preset_teams(self):
+        return any(
+            isinstance(team, PresetTeam)
+            for team in (self.challenge.team1, self.challenge.team2, self.team3)
+        )
+
     def validate_teams(self, *, check_teams=None, team_count=None):
+        if check_teams is None:
+            # 自动配队模式下编队会在实际进入编队界面重算后、清空游戏编队前校验（普通关校两队、最高关校三队），
+            # 避免在普通关→最高关过渡或冷启动导出前误拦旧占位队。
+            check_teams = not callable(getattr(self.challenge, "_auto_team_stage_resolver", None))
+        if self._uses_preset_teams():
+            if self.enabled:
+                levels = self.challenge.level_range
+                if (not isinstance(levels, (list, tuple)) or len(levels) != 2
+                        or any(type(level) is not int for level in levels)
+                        or not 1 <= levels[0] <= levels[1] <= self.highest_level):
+                    raise ValueError(f"{self.challenge.name}关卡范围需在1至{self.highest_level}之间，且起始值不能大于结束值")
+            if not check_teams:
+                return
+            teams = (self.challenge.team1, self.challenge.team2)
+            include_team3 = (
+                (team_count == 3)
+                if team_count is not None
+                else (self.enabled and self.challenge.level_range[1] == self.highest_level)
+            )
+            if include_team3:
+                teams += (self.team3,)
+            validate_runtime_preset_teams(teams, challenge_name=self.challenge.name)
+            return
         if not self.enabled:
             return
         levels = self.challenge.level_range
@@ -30,10 +60,6 @@ class StellarChallenge:
                 or any(type(level) is not int for level in levels)
                 or not 1 <= levels[0] <= levels[1] <= self.highest_level):
             raise ValueError(f"{self.challenge.name}关卡范围需在1至{self.highest_level}之间，且起始值不能大于结束值")
-        if check_teams is None:
-            # 自动配队模式下编队会在实际进入编队界面重算后、清空游戏编队前校验（普通关校两队、最高关校三队），
-            # 避免在普通关→最高关过渡或冷启动导出前误拦旧占位队。
-            check_teams = not callable(getattr(self.challenge, "_auto_team_stage_resolver", None))
         if not check_teams:
             return
         seen = set()
@@ -177,8 +203,10 @@ class StellarChallenge:
         raise RuntimeError("未进入星启三节点编队界面")
 
     def _apocalyptic_team_screen(self):
-        return (auto.find_element("角色列表", "text", crop=(0, 0.10, 0.30, 0.08), include=False)
-                and auto.find_element("星启模式", "text", crop=(0.32, 0.05, 0.20, 0.10), include=False))
+        has_panel = auto.find_element("角色列表", "text", crop=(0, 0.10, 0.30, 0.08), include=False)
+        if not has_panel and self._uses_preset_teams():
+            has_panel = auto.find_element("预设编队", "text", crop=(0, 0.01, 0.32, 0.18), include=False)
+        return bool(has_panel and auto.find_element("星启模式", "text", crop=(0.32, 0.05, 0.20, 0.10), include=False))
 
     def _open_apocalyptic_teams(self):
         nodes = ["节点一", "节点—", "节点二", "节点三"]
@@ -279,7 +307,8 @@ class StellarChallenge:
         for number, team in enumerate(teams, 1):
             log.info(f"配置星启节点{number}队伍")
             self._click_node_control(number)
-            if not auto.find_element("角色列表", "text", max_retries=5,
+            panel_target = ["角色列表", "预设编队"] if isinstance(team, PresetTeam) else "角色列表"
+            if not auto.find_element(panel_target, "text", max_retries=5,
                                      crop=(0, 0, 0.32, 0.25), include=False):
                 raise RuntimeError(f"节点{number}未打开角色列表")
             if not BaseChallenge.select_characters(self.challenge, team, None, switch_team=False):

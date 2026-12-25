@@ -205,7 +205,7 @@ if args.autostart:
 
 from PySide6.QtCore import Qt, QLocale, QTimer, qInstallMessageHandler, QtMsgType
 from PySide6.QtWidgets import QApplication
-from app.common.application import create_application, install_macos_dock_activate_filter
+from app.common.application import create_application, configure_application_fonts, install_macos_dock_activate_filter
 from PySide6.QtNetwork import QLocalServer
 from app.common.local_instance import notify_existing_instance
 import json
@@ -337,9 +337,7 @@ if __name__ == "__main__":
     if not _desktop_twin_context:
         _server = start_local_server(_key)
 
-    if sys.platform == 'darwin':
-        from qfluentwidgets import setFontFamilies
-        setFontFamilies(['PingFang SC'])
+    configure_application_fonts(app)
 
     # 加载界面语言 / Load UI language
     translator = None

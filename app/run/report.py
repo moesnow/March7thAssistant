@@ -13,7 +13,7 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, FluentIcon as FIF, IconWidg
 
 from app.common.clipboard import copy_text
 from app.common.icon import NoticeIcon
-from app.common.mascot import Mascot, load_mascot
+from app.common.mascot import Mascot, MascotLabel
 from app.common.notice import NoticeEvent, NoticeLevel
 from app.common.run_result import RUN_TONES
 from app.components.update_notice import UpdateNoticeStrip as NoticeStrip, show_update_notice as show_notice
@@ -546,7 +546,7 @@ class _SuccessPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.mascot = QLabel(self)
+        self.mascot = MascotLabel(Mascot.OK, 132, self)
         self.titleLabel = SubtitleLabel(self)
         self.codeCaption = secondary(CaptionLabel(tr("诊断编号"), self))
         self.codeLabel = QLabel(self)
@@ -584,8 +584,7 @@ class _SuccessPanel(QWidget):
         row.addWidget(self.mascot, 0, Qt.AlignmentFlag.AlignBottom)
 
     def setResult(self, code, *, again=False, skipped=False):
-        ratio = self.devicePixelRatioF() or 1.0
-        self.mascot.setPixmap(load_mascot(Mascot.OK, 132, ratio, evernight=is_evernight()))
+        self.mascot.refresh()
         self.titleLabel.setText(_sent_title(again))
         self.codeLabel.setText(code)
         self.codeLabel.setAccessibleName(tr("诊断编号 {code}").format(code=code))

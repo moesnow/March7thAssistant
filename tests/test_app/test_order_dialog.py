@@ -40,7 +40,7 @@ def test_preparation_moves_as_a_group_and_daily_stays_after_it(dialog):
     create, cfg = dialog
     box = create()
     names = [box.tree.topLevelItem(i).text(0) for i in range(box.tree.topLevelItemCount())]
-    assert tr(plan.STEP_NAMES["divergent_count"]) in names and tr(plan.STEP_NAMES["lc3"]) not in names
+    assert tr(plan.STEP_NAMES["divergent_count"]) in names and tr(plan.STEP_NAMES["lc3"]) in names
     group = box.tree.topLevelItem(0)
     assert [group.child(i).text(0) for i in range(group.childCount())] == [tr(plan.STEP_NAMES[k]) for k in plan.PREPARATION]
     assert not group.child(0).flags() & Qt.ItemFlag.ItemIsSelectable

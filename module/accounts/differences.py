@@ -44,6 +44,14 @@ def value_text(key, value, subkey=None):
             ]
             if names:
                 return "、".join(names)
+        if key == "challenge_preset_teams":
+            names = [
+                str(v["name"]).strip()
+                for v in value
+                if isinstance(v, dict) and str(v.get("name", "") or "").strip()
+            ]
+            if names:
+                return "、".join(names[:3]) + ("…" if len(names) > 3 else "")
         if key == "instance_teams":
             names = [
                 tr("{name} · 队伍 {number}").format(name=tr(str(v["instance_name"])), number=v["team_number"])
