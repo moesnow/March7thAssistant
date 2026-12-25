@@ -32,6 +32,7 @@ import top.m7a.isXiaomiDevice
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -55,6 +56,7 @@ internal val TaskId.title: Int
         TaskId.PURE_FICTION -> R.string.task_pure_fiction
         TaskId.APOCALYPTIC -> R.string.task_apocalyptic
         TaskId.UNKNOWABLE -> R.string.task_unknowable
+        TaskId.DREAMLAND -> R.string.task_dreamland
     }
 
 /** 和任务所在的任务页用同一个图标。 */
@@ -79,6 +81,7 @@ internal val StepId.title: Int
         StepId.REWARDS -> R.string.rewards
         StepId.DAILY -> R.string.daily
         StepId.UNKNOWABLE -> R.string.task_unknowable
+        StepId.DREAMLAND -> R.string.task_dreamland
     }
 
 /** 表里的步骤用界面上的名字，其余步骤用 Python 报来的原名。 */
@@ -138,6 +141,19 @@ internal fun recordTime(millis: Long?): String {
         }
     }
 }
+
+/** 「12月26日」，只关心是哪天时用。 */
+@Composable
+@ReadOnlyComposable
+internal fun recordDay(millis: Long): String {
+    val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+    return tr(R.string.time_day, date.monthValue, date.dayOfMonth)
+}
+
+/** 「2月1日 03:59」。活动截止和公告一样按服务器时间写，不换算成手机的时区。 */
+@Composable
+@ReadOnlyComposable
+internal fun deadlineTime(time: ZonedDateTime): String = tr(R.string.time_date, time.monthValue, time.dayOfMonth, time.format(clock))
 
 internal val Privilege.title: Int
     get() = when (this) {
@@ -434,6 +450,19 @@ internal fun errorInfo(
     "webview_bridge_mismatch" -> ErrorInfo(R.string.error_webview_bridge_title, R.string.error_webview_bridge_advice, ErrorFix.LOGS)
     "webview_pause_timeout" -> ErrorInfo(R.string.error_webview_pause_title, R.string.error_webview_pause_advice, ErrorFix.NONE)
     "apk_corrupted" -> ErrorInfo(R.string.error_apk_corrupted_title, R.string.error_apk_corrupted_advice, ErrorFix.OFFICIAL_DOWNLOAD)
+    // 停在要用户自己处理的地方，不算出错，见 HandOff。
+    "dreamland_epilogue_walk" -> ErrorInfo(
+        R.string.handoff_walk_error, R.string.handoff_walk_advice, ErrorFix.NONE, event = NoticeEvent.PARTIAL,
+    )
+    "unknowable_tomb_locked" -> ErrorInfo(
+        R.string.handoff_tomb_stopped, R.string.handoff_tomb_advice, ErrorFix.NONE, event = NoticeEvent.PARTIAL,
+    )
+    "unknowable_story_required" -> ErrorInfo(
+        R.string.handoff_story_card, R.string.handoff_story_body, ErrorFix.NONE, event = NoticeEvent.PARTIAL,
+    )
+    "unknowable_timeout" -> ErrorInfo(
+        R.string.handoff_time_card, R.string.handoff_time_body, ErrorFix.NONE, event = NoticeEvent.PARTIAL,
+    )
     "task_failed" -> ErrorInfo(R.string.error_task_title, R.string.error_task_advice, ErrorFix.LOGS)
     "runtime_error" -> ErrorInfo(R.string.error_runtime_title, R.string.error_runtime_advice, ErrorFix.LOGS)
     else -> ErrorInfo(R.string.error_unknown_title, R.string.error_unknown_advice, ErrorFix.LOGS)

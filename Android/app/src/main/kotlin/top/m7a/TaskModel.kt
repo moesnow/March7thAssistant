@@ -1,6 +1,6 @@
 package top.m7a
 
-/** 与 Windows 入口一一对应；ADB 触屏支持 4 项，网页版云游戏开放全部 13 项电脑版任务。 */
+/** 与 Windows 入口一一对应；ADB 触屏支持 4 项，网页版云游戏开放全部 14 项电脑版任务。 */
 enum class TaskId {
     MAIN,
     ROUTINE,
@@ -15,6 +15,7 @@ enum class TaskId {
     PURE_FICTION,
     APOCALYPTIC,
     UNKNOWABLE,
+    DREAMLAND,
 }
 
 /** 运行方式：ADB（现有 Shizuku/Root 虚拟屏触屏）或 WEBVIEW_CLOUD（内置系统 WebView 跑 PC 版云·星穹铁道）。 */
@@ -85,7 +86,8 @@ enum class StepId(val pythonName: String, private val aliases: Set<String> = emp
     APOCALYPTIC("末日幻影"),
     REWARDS("日常领奖"),
     DAILY("每日实训"),
-    UNKNOWABLE("模拟宇宙·不可知域");
+    UNKNOWABLE("模拟宇宙·不可知域"),
+    DREAMLAND("二相乐园游梦记");
 
     companion object {
         fun of(name: String): StepId? = entries.firstOrNull { it.pythonName == name || name in it.aliases }

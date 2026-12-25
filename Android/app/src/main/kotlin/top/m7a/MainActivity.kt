@@ -453,6 +453,7 @@ class MainActivity : ComponentActivity() {
         // 先选中再开始；选不上（运行中或这种运行方式没有这个任务）就什么都不做，免得开始了别的任务。
         startTask = { task -> if (!demoMode && controller.selectTask(task)) start() },
         setHomeTask = ::saveHomeTask,
+        setSpecialDone = { task, done -> if (!demoMode) controller.setSpecialDone(task, done) },
         setWebStreamDimmed = { if (!demoMode) controller.setWebStreamDimmed(it) },
         attachWebView = { if (!demoMode) controller.attachWebView(this, it) },
         detachWebView = { if (!demoMode) controller.detachWebView(it) },

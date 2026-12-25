@@ -36,6 +36,11 @@ class LogsScreenTest {
         assertFalse(shouldShowRunEnvironment(TaskState(phase = TaskPhase.IDLE), record("success")))
         assertFalse(shouldShowRunEnvironment(TaskState(phase = TaskPhase.IDLE), record("stopped")))
 
+        // 停下来等用户处理不是出错，不用截图反馈。
+        val waiting = "dreamland_epilogue_walk"
+        assertFalse(shouldShowRunEnvironment(TaskState(phase = TaskPhase.FAILED, errorCode = waiting), record(waiting)))
+        assertFalse(shouldShowRunEnvironment(TaskState(phase = TaskPhase.IDLE), record(waiting)))
+
         // 用户重新启动新任务（或正在恢复中）立刻隐藏，哪怕上一轮失败的记录还没被覆盖。
         for (phase in listOf(
             TaskPhase.PREPARING, TaskPhase.WAITING_FOR_GAME, TaskPhase.RUNNING, TaskPhase.STOPPING, TaskPhase.CLEANING,

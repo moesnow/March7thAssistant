@@ -326,7 +326,7 @@ private fun Timeline(state: TaskState, result: RunNotice?) {
     val title = when (result) {
         null -> R.string.timeline_result
         RunNotice.PARTIAL -> result.pill
-        RunNotice.FAILED -> errorInfo(
+        RunNotice.FAILED, RunNotice.HANDOFF -> errorInfo(
             state.noticeCode, shizukuStopped = state.shizukuStopped, shizukuStopRisk = state.shizukuStopRisk,
         )?.title ?: R.string.phase_failed
         else -> state.phase.label
@@ -336,7 +336,11 @@ private fun Timeline(state: TaskState, result: RunNotice?) {
         when (state.phase) {
             TaskPhase.SUCCEEDED -> state.summary?.let { BodyText(it) }
             TaskPhase.FAILED -> BodyText(
-                if (state.failedStepCount > 0) tr(R.string.home_partial, state.failedStepCount) else tr(R.string.timeline_failed_detail)
+                when {
+                    result == RunNotice.HANDOFF -> errorInfo(state.noticeCode)!!.adviceText()
+                    state.failedStepCount > 0 -> tr(R.string.home_partial, state.failedStepCount)
+                    else -> tr(R.string.timeline_failed_detail)
+                }
             )
             TaskPhase.STOPPED -> BodyText(tr(R.string.home_stopped_detail))
             else -> Unit

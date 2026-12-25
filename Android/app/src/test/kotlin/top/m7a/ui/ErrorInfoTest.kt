@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.m7a.GameClient
 import top.m7a.GameExitDetails
+import top.m7a.HandOff
 import top.m7a.Privilege
 import top.m7a.R
 
@@ -270,6 +271,18 @@ class ErrorInfoTest {
 
         val vivoScale = checkNotNull(errorInfo("display_scale_abnormal", "iQOO", "vivo"))
         assertEquals(R.string.error_vivo_display_scale_advice, vivoScale.additionalAdvice)
+    }
+
+    @Test
+    fun handOffsExplainTheNextStepAsAWarning() {
+        val fallback = checkNotNull(errorInfo("unknown")).title
+        val titles = HandOff.entries.map { handOff ->
+            val info = checkNotNull(errorInfo(handOff.code))
+            assertEquals(handOff.name, NoticeLevel.WARNING, info.event.level)
+            assertEquals(handOff.name, ErrorFix.NONE, info.fix)
+            info.title
+        }
+        assertEquals(titles.size, (titles + fallback).toSet().size - 1)
     }
 
     @Test
