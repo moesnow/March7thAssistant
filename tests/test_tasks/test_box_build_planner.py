@@ -916,9 +916,18 @@ def test_online_offline_online_fallback_does_not_refill_consumed_power_plan(tmp_
     cfg.set_value.assert_not_called()
     assert stored["power_plan"] == [["拟造花萼（赤）", "收容舱段", 2]]
 
+    # 6) 仅装备变化导致重新导出（新 exported_at）且新快照**首次**计算即断网降级时，因真实培养数据指纹未变，仍不得回填剩余进度
+    ts3 = datetime.now(timezone.utc).replace(microsecond=654321).isoformat()
+    tb_char_regeared = dict(tb_char, light_cone={"name": "新光锥", "level": 80})
+    export_file.write_text(json.dumps({"exported_at": ts3, "complete": True, "characters": [tb_char_regeared]}), encoding="utf-8")
+    cli_offline3 = MihoyoMaterialClient(cache_path=tmp_path / "c_off3.json", requester=offline_requester)
+    planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file, mihoyo_client=cli_offline3)
+    cfg.set_value.assert_not_called()
+    assert stored["power_plan"] == [["拟造花萼（赤）", "收容舱段", 2]]
+
 
 def test_mihoyo_catalog_page2_retcode_failure_triggers_circuit_breaker(tmp_path):
-    """目录首页成功（100 条）、第二页持续返回非零 retcode 时，不得被首页清零错误计数，必须在预算内熔断。"""
+    """目录首页成功（100 条）、第二页持续返回非零 retcode 时，不得被首页清零错误计数，必须在预算内熔断；有过期缓存时本轮固定复用旧目录。"""
     from tasks.daily.mihoyo_material_api import MihoyoMaterialClient
 
     calls = {"page1": 0, "page2": 0}
@@ -943,4 +952,46 @@ def test_mihoyo_catalog_page2_retcode_failure_triggers_circuit_breaker(tmp_path)
     # 最多尝试 2 轮目录抓取（每次 page1 + page2）即熔断，不得对 10 名角色重复抓取 10 轮
     assert calls["page2"] == 2
     assert calls["page1"] == 2
+
+    # 过期缓存回退场景：目录刷新失败后回退旧目录，即使后续 /compute 成功，本轮剩余角色也不再重复抓目录
+    stale_cache = tmp_path / "stale.json"
+    stale_cache.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "avatars_fetched_at": "2020-01-01T00:00:00+00:00",
+                "avatars": [
+                    {"item_id": "1001", "item_name": "角色甲", "norm_name": "角色甲", "path": "毁灭", "rarity": 5},
+                    {"item_id": "1002", "item_name": "角色乙", "norm_name": "角色乙", "path": "毁灭", "rarity": 5},
+                    {"item_id": "1003", "item_name": "角色丙", "norm_name": "角色丙", "path": "毁灭", "rarity": 5},
+                ],
+                "details": {},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    stale_calls = {"list": 0, "compute": 0}
+
+    def stale_requester(url, payload=None, timeout=8.0):
+        if "/avatar/list" in url:
+            stale_calls["list"] += 1
+            return {"retcode": -500001, "message": "catalog down", "data": None}
+        if "/avatar/detail" in url:
+            return {"retcode": 0, "data": {"skills": [{"point_id": "1", "anchor": "Point01", "max_level": 6}], "skills_servant": [], "skills_other": []}}
+        if "/compute" in url:
+            stale_calls["compute"] += 1
+            return {"retcode": 0, "data": {"avatar_consume": [], "skill_consume": [{"item_id": "110113", "item_name": "净世残刃", "num": 2, "rarity": "4"}]}}
+        raise AssertionError(url)
+
+    cli_stale = MihoyoMaterialClient(cache_path=stale_cache, refresh_days=7, requester=stale_requester)
+    stale_chars = [
+        _char("角色甲", "毁灭", 80, 80, [{"type": "普攻", "level": 5}]),
+        _char("角色乙", "毁灭", 80, 80, [{"type": "普攻", "level": 5}]),
+        _char("角色丙", "毁灭", 80, 80, [{"type": "普攻", "level": 5}]),
+    ]
+    rep_stale = planner.calculate_box_build_plan(stale_chars, include_bonus_traces=False, mihoyo_client=cli_stale)
+    assert rep_stale["material_sources"] == {"mihoyo_rpgcalc": 3}
+    assert stale_calls["list"] == 1
+    assert stale_calls["compute"] == 3
 

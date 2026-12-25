@@ -274,7 +274,11 @@ class MihoyoMaterialClient:
             )
             data = self._call(url, count_business_error=True, reset_errors_on_success=False)
             if data is None:
-                return cached if isinstance(cached, list) else []
+                if isinstance(cached, list) and cached:
+                    # 过期目录刷新失败时，本轮固定复用旧目录，避免后续每名角色被 /compute 清零计数后反复重抓目录
+                    self._avatars_loaded = True
+                    return cached
+                return []
             items = data.get("list")
             if not isinstance(items, list):
                 completed = True

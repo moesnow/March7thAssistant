@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -723,6 +724,7 @@ def calculate_box_build_plan(
 
         char_entry: dict[str, Any] = {
             "name": name,
+            "is_trailblazer": is_tb,
             "path": path,
             "rarity": rarity,
             "level": level,
@@ -917,6 +919,50 @@ def _current_remaining_power_plan(cfg) -> list[Any]:
     return list(raw) if isinstance(raw, list) else []
 
 
+def _cultivation_fingerprint(
+    characters: list[dict[str, Any]],
+    *,
+    account_uid: str | None,
+    target_level: int,
+    target_basic: int,
+    target_main: int,
+    include_bonus: bool,
+) -> str:
+    """仅基于角色真实培养状态（身份/命途/等级/突破上限/技能等级）与培养目标生成稳定指纹，不受遗器/光锥变更重导时间戳影响。"""
+    rows: list[tuple[Any, ...]] = []
+    for char in characters:
+        if not isinstance(char, dict):
+            continue
+        skills = sorted(
+            (str(sk.get("type") or ""), int(sk.get("level") or 0))
+            for sk in (char.get("skills") or [])
+            if isinstance(sk, dict) and isinstance(sk.get("level"), (int, float))
+        )
+        rows.append(
+            (
+                int(bool(char.get("is_trailblazer"))),
+                str(char.get("name") or "").strip(),
+                str(char.get("path") or "").strip(),
+                int(char.get("level") or 0),
+                int(char.get("max_level") or 0),
+                tuple(skills),
+            )
+        )
+    rows.sort()
+    payload = {
+        "uid": account_uid,
+        "targets": [target_level, target_basic, target_main, bool(include_bonus)],
+        "rows": rows,
+    }
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _character_source_ident(item: dict[str, Any]) -> str:
+    """区分开拓者与同名同命途普通角色（如昵称「三月七」的存护开拓者 vs 存护三月七）。"""
+    return f"{int(bool(item.get('is_trailblazer')))}|{item.get('name') or ''}|{item.get('path') or ''}"
+
+
 def sync_all_box_build_plan(
     cfg,
     *,
@@ -938,6 +984,14 @@ def sync_all_box_build_plan(
     include_bonus = bool(cfg.get_value("build_target_all_box_include_bonus_traces", True))
 
     uid = _current_account_uid(cfg)
+    cult_fp = _cultivation_fingerprint(
+        characters,
+        account_uid=uid,
+        target_level=target_level,
+        target_basic=target_basic,
+        target_main=target_main,
+        include_bonus=include_bonus,
+    )
     source_snapshot = {
         "account_uid": uid,
         "exported_at": payload.get("exported_at"),
@@ -945,6 +999,7 @@ def sync_all_box_build_plan(
         "target_basic_level": target_basic,
         "target_main_level": target_main,
         "include_bonus_traces": include_bonus,
+        "cultivation_fingerprint": cult_fp,
     }
 
     target_report_path = _resolve_report_path(cfg, report_path)
@@ -1009,7 +1064,7 @@ def sync_all_box_build_plan(
             sync_enabled = False
 
     cur_char_sources = {
-        f"{item.get('name')}|{item.get('path') or ''}": str(item.get("material_source") or "local")
+        _character_source_ident(item): str(item.get("material_source") or "local")
         for item in (report.get("characters") or [])
         if isinstance(item, dict) and item.get("name")
     }
@@ -1026,11 +1081,22 @@ def sync_all_box_build_plan(
             > int(prev_applied_sources.get("local", 0))
         )
 
-    # 同一账号/面板/目标快照下，若上次已同步在线精算计划、本次存在角色从在线回退本地估算产生偏差，
+    prev_fp = (
+        prev_applied_snapshot.get("cultivation_fingerprint")
+        if isinstance(prev_applied_snapshot, dict)
+        else None
+    )
+    same_cultivation_state = (
+        prev_applied_snapshot == source_snapshot
+        or (isinstance(prev_fp, str) and prev_fp == cult_fp)
+    )
+
+    # 同一账号/真实培养状态/目标下（即使因换装备重导改变了 exported_at 时间戳），
+    # 若上次已同步在线精算计划、本次存在角色从在线回退本地估算产生偏差，
     # 不得用降级本地估算覆盖或回填当前已消耗的 power_plan 剩余进度
     degraded_fallback_same_snapshot = (
         prev_applied_plan is not None
-        and prev_applied_snapshot == source_snapshot
+        and same_cultivation_state
         and any_char_degraded
     )
 
