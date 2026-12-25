@@ -14872,3 +14872,7 @@ msgstr "用於日誌、幫助程式碼區塊和執行提示，重新啟動後生
 #: app/content/tasks/assets.py:11
 msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
 msgstr "遇到遺器滿包時執行智慧棄置，並分解已棄置五星及四星以下遺器"
+
+#: app/content/notify_model.py:168
+msgid "正在连接机器人网关，请稍候"
+msgstr "正在連接機器人閘道，請稍候"

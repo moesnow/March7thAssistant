@@ -14687,3 +14687,7 @@ msgstr ""
 #: app/content/tasks/assets.py:11
 msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
 msgstr ""
+
+#: app/content/notify_model.py:168
+msgid "正在连接机器人网关，请稍候"
+msgstr ""

@@ -948,6 +948,47 @@ class TestQqBotOpenIdBinder:
         assert identify["d"]["intents"] == 1 << 25
         assert identify["d"]["shard"] == [0, 1]
 
+    def test_capture_notifies_ready_once(self, monkeypatch):
+        from module.notification import qqbot as qqbot_module
+        from module.notification.qqbot import QqBotOpenIdBinder
+        binder = QqBotOpenIdBinder({"appid": "app-ready", "client_secret": "sec"}, MagicMock())
+        ready = MagicMock()
+
+        class FakeWSApp:
+            def __init__(self, url, on_open=None, on_message=None, on_error=None):
+                self.on_open = on_open
+                self.on_message = on_message
+                self.closed = threading.Event()
+
+            def send(self, raw):
+                pass
+
+            def close(self):
+                self.closed.set()
+
+            def run_forever(self):
+                self.on_open(self)
+                self.on_message(self, json.dumps({"op": 10, "d": {"heartbeat_interval": 60000}}))
+                # 重复 READY 只应触发一次就绪回调
+                self.on_message(self, json.dumps({"op": 0, "s": 1, "t": "READY", "d": {"session_id": "s1"}}))
+                self.on_message(self, json.dumps({"op": 0, "s": 2, "t": "READY", "d": {"session_id": "s1"}}))
+                self.on_message(self, json.dumps({"op": 0, "s": 3, "t": "FRIEND_ADD",
+                                                  "d": {"openid": "u1"}}))
+                self.closed.wait(5)
+
+        fake_websocket = MagicMock()
+        fake_websocket.WebSocketApp = FakeWSApp
+        monkeypatch.setattr(qqbot_module, "websocket", fake_websocket)
+
+        with patch("module.notification.qqbot.requests.post",
+                   side_effect=[self._resp({"access_token": "tok", "expires_in": "7200"})]), \
+                patch("module.notification.qqbot.requests.get") as mock_get:
+            mock_get.return_value = self._resp({"url": "wss://gateway.example/ws"})
+            value = binder.capture("user", on_ready=ready)
+
+        assert value == "u1"
+        ready.run.assert_called_once()
+
     def test_capture_timeout(self, monkeypatch):
         from module.notification import qqbot as qqbot_module
         from module.notification.qqbot import QqBotOpenIdBinder
