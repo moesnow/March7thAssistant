@@ -111,9 +111,19 @@ def check_child_available():
     existing = child_session_id()
     if existing is None:
         return
-    exists, info = _session_exists_and_info(existing)
-    if not exists or (info is not None and not info.logon_time):
-        # 退出连接或凭据错误后，WTSGetChildSessionId 可能残留一个已不存在或未完成鉴权的子会话 ID。
+    try:
+        info = session_info(existing)
+    except OSError as error:
+        if _is_missing_session_error(error):
+            if not _session_listed(existing):
+                # 退出连接或凭据错误后，WTSGetChildSessionId 可能残留一个已不存在的子会话 ID。
+                return
+            raise DesktopTwinError(f"会话 {existing} 已占用桌面分身。请先注销该会话后重试") from None
+        if getattr(error, "winerror", None) == _SESSION_ACCESS_DENIED:
+            raise DesktopTwinError(f"会话 {existing} 已占用桌面分身，或当前权限无法确认其状态。请先注销该会话后重试") from None
+        raise
+    if info.disconnected and not info.logon_time:
+        # 明确已断开且尚未完成鉴权的残留子会话，不视为有效占用。
         return
     raise DesktopTwinError(f"会话 {existing} 已占用桌面分身。请先注销该会话后重试")
 
@@ -126,8 +136,13 @@ def disconnected_child_session():
     parent_id = process_session_id()
     if not session_id or session_id == parent_id:
         return None
-    _, info = _session_exists_and_info(session_id)
-    if info is None or not info.disconnected or not info.logon_time:
+    try:
+        info = session_info(session_id)
+    except OSError as error:
+        if not _is_missing_session_error(error):
+            raise
+        return None
+    if not info.disconnected or not info.logon_time:
         return None
     sid = current_user_sid()
     if _session_sid(parent_id) == sid == _session_sid(session_id):
@@ -158,7 +173,7 @@ def claim_child_session(started_at):
     try:
         info = session_info(session_id)
     except OSError as error:
-        if not _session_query_failed(error):
+        if not _is_missing_session_error(error):
             raise
         raise DesktopTwinError("无法确认子会话由本次连接创建") from None
     if not info.active or info.logon_time < started_at or not info.logon_time:
@@ -177,7 +192,7 @@ def owned_session_info(identity):
     try:
         info = session_info(identity.session_id)
     except OSError as error:
-        if not _session_query_failed(error):
+        if not _is_missing_session_error(error):
             raise
         return None
     return info if info.identity == identity else None
@@ -192,11 +207,17 @@ def logoff_owned_session(identity):
     return True
 
 
-_SESSION_QUERY_ERRORS = (2, 5, 1168, 7022)  # 会话不存在，或注销期间详情暂时无法查询
+_MISSING_SESSION_ERRORS = (2, 1168, 7022)  # 会话不存在
+_SESSION_ACCESS_DENIED = 5  # 权限不足，或注销期间详情暂时拒绝访问
+
+
+def _is_missing_session_error(error):
+    return getattr(error, "winerror", None) in _MISSING_SESSION_ERRORS
 
 
 def _session_query_failed(error):
-    return getattr(error, "winerror", None) in _SESSION_QUERY_ERRORS
+    code = getattr(error, "winerror", None)
+    return code in _MISSING_SESSION_ERRORS or code == _SESSION_ACCESS_DENIED
 
 
 def _session_listed(session_id):
@@ -206,19 +227,14 @@ def _session_listed(session_id):
                for entry in win32ts.WTSEnumerateSessions(None, 1, 0))
 
 
-def _session_exists_and_info(session_id):
+def session_exists(identity):
     try:
-        return True, session_info(session_id)
+        return session_info(identity.session_id).identity == identity
     except OSError as error:
         if not _session_query_failed(error):
             raise
         # 注销过程中详情可能暂时拒绝访问，确认会话已从列表移除后再判定。
-        return _session_listed(session_id), None
-
-
-def session_exists(identity):
-    exists, info = _session_exists_and_info(identity.session_id)
-    return exists if info is None else info.identity == identity
+        return _session_listed(identity.session_id)
 
 
 def _is_missing_process_error(error):
