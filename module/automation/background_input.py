@@ -1,5 +1,6 @@
 """星铁窗口消息输入。保持任务层的屏幕坐标、分开按下/释放及滚轮接口。"""
 import math
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -112,15 +113,39 @@ _WINDOW_TEXT = {
 WINDOW_WAIT_SECONDS = 60
 
 
+def _default_window_notify(title, message, logger=None):
+    """在后台线程发送一次 Windows 原生桌面通知，避免 send_toast 等待横幅消失阻塞窗口恢复轮询。"""
+    if sys.platform != 'win32':
+        return
+    try:
+        from module.config import cfg
+        if not cfg.get_value('notify_winotify_enable', True):
+            return
+    except Exception:
+        return
+
+    def _send():
+        try:
+            from utils.windows_toast import send_toast
+            send_toast(title, message)
+        except Exception as error:
+            if logger:
+                logger.debug(f'后台模式窗口最小化桌面提醒发送失败：{error}')
+
+    threading.Thread(target=_send, name='background-window-toast', daemon=True).start()
+
+
 class BackgroundInput(InputBase):
     handles_pause = True
     is_background = True
     reports_dispatch = True
 
-    def __init__(self, logger, title, process_name, *, protect_mouse=False, api=None, banner=None, controller=None):
+    def __init__(self, logger, title, process_name, *, protect_mouse=False, api=None, banner=None,
+                 controller=None, notify=None):
         self.logger, self.title, self.process_name = logger, title, process_name
         self._api = api
         self._banner = banner
+        self._notify = notify
         self._pause = controller if controller is not None else pause_ctl
         self._lock = threading.RLock()
         self._closed = False
@@ -144,6 +169,7 @@ class BackgroundInput(InputBase):
         self._mouse_interrupted = False
         self._window_notice = None
         self._window_wait_expired = False
+        self._window_notified = False
         self._pause.register_input(self)
 
     @property
@@ -183,6 +209,24 @@ class BackgroundInput(InputBase):
             if self.logger:
                 self.logger.warning(f'后台输入清理失败：{error}')
 
+    def _notify_window_wait(self, problem, timeout):
+        """窗口最小化进入等待时立即提醒一次，避免后台运行时等到任务中止后才发出失败通知。"""
+        if problem != WINDOW_MINIMIZED or timeout <= 0 or getattr(self, '_window_notified', False):
+            return
+        self._window_notified = True
+        title = '三月七小助手'
+        message = (f'游戏窗口已最小化，后台模式正在等待还原（最多 {timeout:.0f} 秒），'
+                   '可以留在其他窗口之后，无需切到前台')
+        notifier = getattr(self, '_notify', None)
+        if notifier is not None:
+            try:
+                notifier(title, message)
+            except Exception as error:
+                if self.logger:
+                    self.logger.debug(f'后台模式窗口最小化提醒回调异常：{error}')
+            return
+        _default_window_notify(title, message, self.logger)
+
     def wait_for_window(self, timeout):
         """等待游戏窗口恢复为可后台操作，期间不发送任何输入，仍响应暂停与停止。
 
@@ -193,14 +237,17 @@ class BackgroundInput(InputBase):
         problem = self.window_problem()
         if problem is None:
             self._window_wait_expired = False
+            self._window_notified = False
             return
         self._release_quietly()
         if self._window_wait_expired and problem != WINDOW_EXITED:
             raise self._window_timeout(problem, timeout)
-        if problem != WINDOW_EXITED and timeout > 0 and self.logger:
-            hint = '，请将游戏窗口还原（可以留在其他窗口之后，无需切到前台）' if problem == WINDOW_MINIMIZED else ''
-            self.logger.warning(f'{_WINDOW_TEXT[problem]}，后台模式暂时无法截图和操作，'
-                                f'最多等待 {timeout:.0f} 秒{hint}')
+        if problem != WINDOW_EXITED and timeout > 0:
+            if self.logger:
+                hint = '，请将游戏窗口还原（可以留在其他窗口之后，无需切到前台）' if problem == WINDOW_MINIMIZED else ''
+                self.logger.warning(f'{_WINDOW_TEXT[problem]}，后台模式暂时无法截图和操作，'
+                                    f'最多等待 {timeout:.0f} 秒{hint}')
+            self._notify_window_wait(problem, timeout)
         deadline = time.monotonic() + timeout
         while problem is not None:
             if problem == WINDOW_EXITED:
@@ -218,6 +265,7 @@ class BackgroundInput(InputBase):
             time.sleep(max(0.0, min(.5, deadline - time.monotonic())))
             problem = self.window_problem()
         self._window_wait_expired = False
+        self._window_notified = False
         if timeout > 0 and self.logger:
             self.logger.info('游戏窗口已恢复，继续执行')
 

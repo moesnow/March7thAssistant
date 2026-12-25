@@ -279,8 +279,25 @@ class Automation(metaclass=SingletonMeta):
             background = getattr(handler, 'is_background', False) is True
             if background:
                 # 窗口暂时不可用（最小化、重建等）时等待恢复，与前台截图找不到窗口时的重试时限一致；
-                # 游戏进程已退出或超时则抛出写明原因的异常。
-                handler.wait_for_window(max(0.0, deadline - time.monotonic()))
+                # 仅在窗口最小化且允许等待（timeout > 0、非 GUI 线程短限）时，不被单次短截图超时
+                # （例如货币战争 CAPTURE_SECONDS=3）压扁，留足窗口还原时间且不消耗本次截图剩余预算。
+                wait_started = time.monotonic()
+                wait_budget = max(0.0, deadline - wait_started)
+                if timeout > 0:
+                    from .background_input import WINDOW_WAIT_SECONDS
+                    from .input_base import _input_wait_limit, input_deadline
+                    from .windows_input import WINDOW_MINIMIZED
+                    if (_input_wait_limit.get() is None and wait_budget < WINDOW_WAIT_SECONDS
+                            and getattr(handler, 'window_problem', lambda: None)() == WINDOW_MINIMIZED):
+                        expanded = float(WINDOW_WAIT_SECONDS)
+                        op_deadline = input_deadline.get()
+                        if op_deadline is not None:
+                            expanded = min(expanded, max(0.0, op_deadline - wait_started))
+                        wait_budget = max(wait_budget, expanded)
+                handler.wait_for_window(wait_budget)
+                waited = time.monotonic() - wait_started
+                if waited > 0:
+                    deadline += waited
             try:
                 options = {"capture_deadline": deadline} if touch_device else {}
                 result = Screenshot.take_screenshot(
