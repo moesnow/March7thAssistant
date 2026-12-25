@@ -1,9 +1,12 @@
-import os
 import logging
-from datetime import datetime, timedelta
-from typing import Literal
+import os
 import unicodedata
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Literal
+
 from utils import paths
+from utils.log_retention import protected_files, root_logs
 from utils.singleton import SingletonMeta
 
 from .appendfilehandler import DailyAppendFileHandler
@@ -16,7 +19,7 @@ class Logger(metaclass=SingletonMeta):
     日志管理类
     """
 
-    def __init__(self, level="INFO", retention_days=30):
+    def __init__(self, level="INFO", retention_days=14):
         self._level = level
         self._retention_days = retention_days
         self._init_logger()
@@ -82,41 +85,22 @@ class Logger(metaclass=SingletonMeta):
     def _cleanup_old_logs(self):
         """清理超过保留天数的旧日志文件."""
         try:
-            if not os.path.exists(paths.logs_dir()):
-                return
-            
-            current_time = datetime.now()
-            cutoff_time = current_time - timedelta(days=self._retention_days)
-            logs_dir = os.path.abspath(paths.logs_dir())
-            
-            for filename in os.listdir(paths.logs_dir()):
-                if not filename.endswith(".log"):
+            cutoff = (datetime.now() - timedelta(days=self._retention_days)).timestamp()
+            protected = None
+            for file in root_logs():
+                try:
+                    modified = file.stat().st_mtime_ns
+                    if modified >= cutoff * 10**9:
+                        continue
+                    if protected is None:
+                        protected = protected_files(Path(paths.logs_dir()))
+                    if file not in protected and file.stat().st_mtime_ns == modified:
+                        file.unlink()
+                except OSError:
                     continue
-                
-                file_path = os.path.join(paths.logs_dir(), filename)
-                
-                # 验证文件路径仍在logs目录内，防止目录遍历攻击
-                if not os.path.abspath(file_path).startswith(logs_dir):
-                    continue
-                
-                # 检查文件是否存在，避免竞态条件
-                if not os.path.exists(file_path):
-                    continue
-                
-                # 获取文件修改时间
-                file_mtime = datetime.fromtimestamp(os.path.getmtime(file_path))
-                
-                # 如果文件修改时间早于截止时间，删除文件
-                if file_mtime < cutoff_time:
-                    try:
-                        os.remove(file_path)
-                        # 不在这里记录日志，因为logger可能还未完全初始化
-                    except Exception:
-                        # 静默处理删除失败的情况
-                        pass
-        except Exception:
-            # 静默处理清理过程中的任何错误，不影响程序正常运行
-            pass
+        except (OSError, TypeError, ValueError, OverflowError):
+            # 配置异常或目录不可读时不影响任务启动。
+            return
 
     def info(self, message):
         """记录INFO级别的日志."""
