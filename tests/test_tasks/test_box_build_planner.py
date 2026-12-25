@@ -902,3 +902,45 @@ def test_online_offline_online_fallback_does_not_refill_consumed_power_plan(tmp_
     planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file, mihoyo_client=cli_online2)
     cfg.set_value.assert_not_called()
     assert stored["power_plan"] == [["拟造花萼（赤）", "收容舱段", 2]]
+
+    # 5) 重新导出（新 exported_at 快照）仍算出相同 10 波时，同步刷新来源快照；随后该新快照断网降级为 14 波仍不回填
+    ts2 = datetime.now(timezone.utc).replace(microsecond=123456).isoformat()
+    export_file.write_text(json.dumps({"exported_at": ts2, "complete": True, "characters": [tb_char]}), encoding="utf-8")
+    cli_online3 = MihoyoMaterialClient(cache_path=tmp_path / "c3.json", requester=online_requester)
+    planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file, mihoyo_client=cli_online3)
+    cfg.set_value.assert_not_called()
+    assert stored["power_plan"] == [["拟造花萼（赤）", "收容舱段", 2]]
+
+    cli_offline2 = MihoyoMaterialClient(cache_path=tmp_path / "c_off2.json", requester=offline_requester)
+    planner.sync_all_box_build_plan(cfg, export_path=export_file, report_path=report_file, mihoyo_client=cli_offline2)
+    cfg.set_value.assert_not_called()
+    assert stored["power_plan"] == [["拟造花萼（赤）", "收容舱段", 2]]
+
+
+def test_mihoyo_catalog_page2_retcode_failure_triggers_circuit_breaker(tmp_path):
+    """目录首页成功（100 条）、第二页持续返回非零 retcode 时，不得被首页清零错误计数，必须在预算内熔断。"""
+    from tasks.daily.mihoyo_material_api import MihoyoMaterialClient
+
+    calls = {"page1": 0, "page2": 0}
+    full_page1 = [
+        {"item_id": str(1000 + i), "item_name": f"占位角色{i}", "rarity": "5", "avatar_base_type": "1"}
+        for i in range(100)
+    ]
+
+    def paged_fail_requester(url, payload=None, timeout=8.0):
+        if "page=1" in url:
+            calls["page1"] += 1
+            return {"retcode": 0, "data": {"list": full_page1}}
+        if "page=2" in url:
+            calls["page2"] += 1
+            return {"retcode": -500001, "message": "page2 rejected", "data": None}
+        raise AssertionError(url)
+
+    cli = MihoyoMaterialClient(cache_path=tmp_path / "paged.json", requester=paged_fail_requester)
+    chars = [_char(f"未收录角色{i}", "毁灭", 1, 20, [{"type": "普攻", "level": 1}]) for i in range(10)]
+    rep = planner.calculate_box_build_plan(chars, mihoyo_client=cli)
+    assert rep["material_sources"] == {"local": 10}
+    # 最多尝试 2 轮目录抓取（每次 page1 + page2）即熔断，不得对 10 名角色重复抓取 10 轮
+    assert calls["page2"] == 2
+    assert calls["page1"] == 2
+

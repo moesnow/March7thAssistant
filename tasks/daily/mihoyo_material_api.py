@@ -215,6 +215,7 @@ class MihoyoMaterialClient:
         payload: dict[str, Any] | None = None,
         *,
         count_business_error: bool = False,
+        reset_errors_on_success: bool = True,
     ) -> dict[str, Any] | None:
         if self._circuit_open:
             return None
@@ -246,7 +247,8 @@ class MihoyoMaterialClient:
             else:
                 log.warning(f"米游社养成接口返回异常 retcode={retcode} message={resp.get('message')}")
             return None
-        self._consecutive_errors = 0
+        if reset_errors_on_success:
+            self._consecutive_errors = 0
         data = resp.get("data")
         return data if isinstance(data, dict) else None
 
@@ -264,16 +266,18 @@ class MihoyoMaterialClient:
             return cached if isinstance(cached, list) else []
 
         fetched: list[dict[str, Any]] = []
+        completed = False
         for page in range(1, 10):
             url = (
                 f"{RPGCALC_BASE_URL}/avatar/list?game=hkrpg&lang=zh-cn"
                 f"&tab_from=TabAll&page={page}&size=100"
             )
-            data = self._call(url, count_business_error=True)
+            data = self._call(url, count_business_error=True, reset_errors_on_success=False)
             if data is None:
                 return cached if isinstance(cached, list) else []
             items = data.get("list")
             if not isinstance(items, list):
+                completed = True
                 break
             for item in items:
                 if not isinstance(item, dict):
@@ -297,9 +301,12 @@ class MihoyoMaterialClient:
                     }
                 )
             if len(items) < 100:
+                completed = True
                 break
 
         if fetched:
+            if completed:
+                self._consecutive_errors = 0
             self._cache["avatars"] = fetched
             self._cache["avatars_fetched_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             self._dirty = True

@@ -959,6 +959,7 @@ def sync_all_box_build_plan(
                 prev_applied_snapshot = prev_report.get("applied_power_plan_snapshot")
                 prev_applied_plan = prev_report.get("applied_power_plan")
                 prev_applied_sources = prev_report.get("applied_material_sources")
+                prev_applied_char_sources = prev_report.get("applied_character_sources")
                 if prev_applied_plan is None and prev_applied_snapshot is not None:
                     # 兼容旧版报告：仅存有 applied_power_plan_snapshot 时复用其 power_plan 作为上次已应用明细
                     prev_applied_plan = prev_report.get("power_plan")
@@ -967,6 +968,9 @@ def sync_all_box_build_plan(
             prev_applied_snapshot = None
             prev_applied_plan = None
             prev_applied_sources = None
+            prev_applied_char_sources = None
+    else:
+        prev_applied_char_sources = None
 
     active_meta = load_box_build_meta(cfg)
     active_mihoyo_client = mihoyo_client
@@ -990,6 +994,8 @@ def sync_all_box_build_plan(
         report["applied_power_plan"] = prev_applied_plan
     if prev_applied_sources is not None:
         report["applied_material_sources"] = prev_applied_sources
+    if prev_applied_char_sources is not None:
+        report["applied_character_sources"] = prev_applied_char_sources
     if prev_manual_backup is not None:
         report["manual_power_plan_backup"] = prev_manual_backup
 
@@ -1002,15 +1008,30 @@ def sync_all_box_build_plan(
             log.info(f"账号 {uid} 当前使用共享体力计划，全角色培养仅生成个人报告，不写入共享 power_plan")
             sync_enabled = False
 
-    # 同一账号/面板/目标快照下，若上次已同步在线精算计划、本次因接口临时回退本地估算产生偏差，
+    cur_char_sources = {
+        f"{item.get('name')}|{item.get('path') or ''}": str(item.get("material_source") or "local")
+        for item in (report.get("characters") or [])
+        if isinstance(item, dict) and item.get("name")
+    }
+    if isinstance(prev_applied_char_sources, dict) and prev_applied_char_sources:
+        any_char_degraded = any(
+            prev_src == "mihoyo_rpgcalc" and cur_char_sources.get(ident) == "local"
+            for ident, prev_src in prev_applied_char_sources.items()
+        )
+    else:
+        any_char_degraded = (
+            isinstance(prev_applied_sources, dict)
+            and int(prev_applied_sources.get("mihoyo_rpgcalc", 0)) > 0
+            and int((report.get("material_sources") or {}).get("local", 0))
+            > int(prev_applied_sources.get("local", 0))
+        )
+
+    # 同一账号/面板/目标快照下，若上次已同步在线精算计划、本次存在角色从在线回退本地估算产生偏差，
     # 不得用降级本地估算覆盖或回填当前已消耗的 power_plan 剩余进度
     degraded_fallback_same_snapshot = (
         prev_applied_plan is not None
         and prev_applied_snapshot == source_snapshot
-        and isinstance(prev_applied_sources, dict)
-        and int(prev_applied_sources.get("mihoyo_rpgcalc", 0)) > 0
-        and int((report.get("material_sources") or {}).get("local", 0))
-        > int(prev_applied_sources.get("local", 0))
+        and any_char_degraded
     )
 
     existing_base_plan = cfg.get_value("power_plan", [])
@@ -1038,6 +1059,7 @@ def sync_all_box_build_plan(
             report["applied_power_plan_snapshot"] = source_snapshot
             report["applied_power_plan"] = report["power_plan"]
             report["applied_material_sources"] = dict(report.get("material_sources") or {})
+            report["applied_character_sources"] = cur_char_sources
             saved = save_box_build_report(report, target_report_path)
         except Exception:
             # 进度迁移或报告落盘任一步失败时，均回滚已改写的 power_plan（及已迁移的账号进度），避免重试重复叠加差额
@@ -1050,6 +1072,11 @@ def sync_all_box_build_plan(
         if sync_enabled and degraded_fallback_same_snapshot:
             log.info("本次因米游社接口临时回退本地估算且角色快照未变，保留上次在线精算已同步的体力计划剩余进度不回填")
         elif sync_enabled and not plan_changed and prev_applied_plan is not None:
+            if not any_char_degraded:
+                # 有效材料计划一致且未降级时，同步刷新来源快照与逐角色来源记录（不改写 power_plan 已刷进度）
+                report["applied_power_plan_snapshot"] = source_snapshot
+                report["applied_material_sources"] = dict(report.get("material_sources") or {})
+                report["applied_character_sources"] = cur_char_sources
             log.info("全角色培养有效材料计划未变化，保留当前 power_plan 剩余进度不回填")
         saved = save_box_build_report(report, target_report_path)
     summary = report["summary"]
