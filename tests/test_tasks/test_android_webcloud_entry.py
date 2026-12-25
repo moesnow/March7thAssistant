@@ -297,7 +297,10 @@ def test_webcloud_fixed_settings_align_with_template_and_kotlin_to_settings(entr
     assert settings.keys() == entry.SETTING_KEYS | entry.WEBCLOUD_FIXED_SETTINGS.keys()
     assert settings["control_backend"] == "cloud"
     assert settings["ui_profile"] == "pc_1080"
+    # 网页版同样开放消息推送：通知开关来自 App 传下来的设置，不再被固定配置覆盖。
     assert settings["notification_enable"] is False
+    assert entry.build_settings(make_payload(entry, notification_enable=True), run_mode="WEBVIEW_CLOUD")["notification_enable"] is True
+    assert "notification_enable" not in entry.WEBCLOUD_FIXED_SETTINGS
     assert settings["game_optimization_enable"] is True
     assert settings["activity_journey_highlights_notification_enable"] is False
     assert settings["asset_lc3_star_superimpose_enable"] is False

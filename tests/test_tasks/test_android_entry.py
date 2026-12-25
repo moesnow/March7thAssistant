@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from PIL import Image
@@ -45,7 +45,7 @@ WINDOWS_TARGETS = {
 # 兑换码沿用 Windows 的 main.py redemption 子任务。
 WINDOWS_REDEEM = "tasks.daily.redemption.Redemption.start"
 APP_TASKS = {"ROUTINE": "routine", "DAILY": "daily", "POWER": "power", "REDEEM": "redemption"}
-# 界面契约里设置对照表的 108 个键（ADB 与网页版共用同一份校验集合）。
+# 界面契约里设置对照表的 116 个键（ADB 与网页版共用同一份校验集合）。
 SETTING_KEYS = {
     "power_enable", "power_plan", "power_plan_keep", "power_plan_continue", "instance_type", "instance_names",
     "use_reserved_trailblaze_power", "use_fuel", "prefer_fuel_tickets", "build_target_enable", "build_target_scheme",
@@ -82,6 +82,9 @@ SETTING_KEYS = {
     "unknowable_team_number", "unknowable_fourth_plane", "unknowable_workbench",
     "unknowable_rewrite_limit", "unknowable_count", "unknowable_retry_defeat",
     "unknowable_time_limit", "unknowable_max_restarts",
+    "notification_enable", "notify_level", "notify_send_images",
+    "notify_qqbot_enable", "notify_qqbot_appid", "notify_qqbot_client_secret",
+    "notify_qqbot_openid", "notify_qqbot_group_openid",
 }
 
 
@@ -92,6 +95,26 @@ def entry():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture(autouse=True)
+def _reset_notification_guard(entry):
+    """每个用例前清空出站守卫状态，避免投递记录跨用例残留。"""
+    import module.notification as notification_pkg
+
+    entry._NOTIFICATION_STATE.update({
+        "frames_dir": None,
+        "verified_frames": frozenset(),
+        "delivered": [],
+        "pc": False,
+        "cloud": True,
+        "passport_rect": None,
+    })
+    notification_pkg.notif.__dict__.pop("_m7a_guard", None)
+    notification_pkg.notif.__dict__.pop("notify", None)
+    yield
+    notification_pkg.notif.__dict__.pop("_m7a_guard", None)
+    notification_pkg.notif.__dict__.pop("notify", None)
 
 
 def main_touch_actions():
@@ -141,11 +164,13 @@ def test_single_steps_use_the_routine_step_names(entry):
 
 def test_setting_keys_match_the_contract_and_exist_in_the_template(entry):
     assert entry.SETTING_KEYS == SETTING_KEYS
-    assert len(SETTING_KEYS) == 108
+    assert len(SETTING_KEYS) == 116
     template = YAML(typ="safe").load((ROOT / "assets" / "config" / "config.example.yaml").read_text(encoding="utf-8"))
     assert SETTING_KEYS <= template.keys()
     assert entry.FIXED_SETTINGS.keys() <= template.keys()
     assert not SETTING_KEYS & entry.FIXED_SETTINGS.keys()
+    # 消息推送由用户设置决定，不能再被固定配置强制关闭。
+    assert "notification_enable" not in entry.FIXED_SETTINGS
 
 
 def test_build_settings_adds_the_fixed_values(entry):
@@ -2470,3 +2495,639 @@ def test_uncaught_bad_zip_during_task_returns_apk_corrupted(entry, device, monke
 
 
 
+# ==================== 消息推送（QQ 官方机器人） ====================
+
+QQBOT_DRAFT = {
+    "notify_qqbot_appid": "102000001",
+    "notify_qqbot_client_secret": "secret-value",
+    "notify_qqbot_openid": "user-openid",
+    "notify_qqbot_group_openid": "",
+}
+
+
+def test_qqbot_test_message_uses_the_desktop_channel_test(entry, monkeypatch):
+    from module.notification.results import Delivery
+
+    seen = {}
+
+    def fake_send_test(config, channel_id, draft):
+        seen.update(channel=channel_id, draft=draft)
+        return Delivery("2026-12-21T00:00:00+00:00", True, "")
+
+    monkeypatch.setattr("module.notification.channels.send_test", fake_send_test)
+    result = json.loads(entry.test_qqbot_notification(".", json.dumps(QQBOT_DRAFT, ensure_ascii=False)))
+
+    assert result["ok"] is True and result["code"] == ""
+    assert seen["channel"] == "qqbot"
+    assert seen["draft"] == {**QQBOT_DRAFT, "notify_qqbot_appid": "102000001"}
+    assert seen["draft"]["notify_qqbot_client_secret"] == "secret-value"
+
+
+def test_qqbot_test_message_reports_delivery_failure_code(entry, monkeypatch):
+    from module.notification.results import Delivery
+
+    monkeypatch.setattr(
+        "module.notification.channels.send_test",
+        lambda config, channel_id, draft: Delivery("2026-12-21T00:00:00+00:00", False, "auth"),
+    )
+    result = json.loads(entry.test_qqbot_notification(".", json.dumps(QQBOT_DRAFT, ensure_ascii=False)))
+
+    assert result == {"ok": False, "code": "auth", "detail": ""}
+
+
+def test_qqbot_test_message_rejects_incomplete_or_bad_draft(entry):
+    missing_receiver = {**QQBOT_DRAFT, "notify_qqbot_openid": "", "notify_qqbot_group_openid": ""}
+    assert json.loads(entry.test_qqbot_notification(".", json.dumps(missing_receiver)))["code"] == "config"
+    missing_secret = {**QQBOT_DRAFT, "notify_qqbot_client_secret": ""}
+    assert json.loads(entry.test_qqbot_notification(".", json.dumps(missing_secret)))["code"] == "config"
+    assert json.loads(entry.test_qqbot_notification(".", "[]"))["code"] == "config"
+    assert json.loads(entry.test_qqbot_notification(".", "not json"))["code"] == "config"
+
+
+def test_bind_qqbot_openid_validates_mode_and_credentials(entry):
+    draft = {**QQBOT_DRAFT, "mode": "unknown"}
+    assert json.loads(entry.bind_qqbot_openid(".", json.dumps(draft)))["code"] == "config"
+    draft = {**QQBOT_DRAFT, "notify_qqbot_appid": "", "mode": "user"}
+    assert json.loads(entry.bind_qqbot_openid(".", json.dumps(draft)))["code"] == "config"
+
+
+def test_bind_qqbot_openid_returns_the_matching_setting_key(entry, monkeypatch):
+    from module.notification.qqbot import QqBotOpenIdBinder
+
+    seen = {}
+
+    def fake_capture(self, mode, verify_code=None, timeout=60, on_ready=None):
+        seen.update(mode=mode, verify_code=verify_code, timeout=timeout, appid=self._notifier.appid)
+        return "group-open-id"
+
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", fake_capture)
+    draft = {**QQBOT_DRAFT, "mode": "group", "verify_code": "123456", "timeout": 30}
+    result = json.loads(entry.bind_qqbot_openid(".", json.dumps(draft)))
+
+    assert result == {
+        "ok": True, "code": "", "detail": "",
+        "target": "notify_qqbot_group_openid", "value": "group-open-id",
+    }
+    assert seen == {"mode": "group", "verify_code": "123456", "timeout": 30.0, "appid": "102000001"}
+
+    monkeypatch.setattr(
+        QqBotOpenIdBinder, "capture",
+        lambda self, mode, verify_code=None, timeout=60, on_ready=None: "user-open-id",
+    )
+    user = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "user"})))
+    assert user["target"] == "notify_qqbot_openid"
+    assert user["value"] == "user-open-id"
+
+
+def test_bind_qqbot_openid_reports_timeout_and_capture_errors(entry, monkeypatch):
+    from module.notification.qqbot import QqBotOpenIdBinder
+
+    def timeout(self, mode, verify_code=None, timeout=60, on_ready=None):
+        raise TimeoutError("绑定超时，请在 60 秒内用 QQ 私聊机器人并发送验证码")
+
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", timeout)
+    result = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "user"})))
+    assert result["ok"] is False and result["code"] == "timeout"
+    assert "60 秒" in result["detail"]
+
+    def missing_dependency(self, mode, verify_code=None, timeout=60, on_ready=None):
+        raise RuntimeError("缺少 websocket-client 依赖，无法自动绑定，请先安装后重试")
+
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", missing_dependency)
+    result = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "group"})))
+    assert result["ok"] is False and result["code"] == "failed"
+    assert "websocket-client" in result["detail"]
+
+
+def test_bind_qqbot_openid_forwards_ready_callback(entry, monkeypatch):
+    """Android 绑定把 Java Runnable 透传给 capture，网关 READY 时触发一次。"""
+    from module.notification.qqbot import QqBotOpenIdBinder
+
+    ready = Mock()
+
+    def fake_capture(self, mode, verify_code=None, timeout=60, on_ready=None):
+        # capture 内部负责去重；这里按 Java Runnable 的 .run() 约定触发一次即可。
+        runner = getattr(on_ready, "run", None)
+        if callable(runner):
+            runner()
+        return "user-open-id"
+
+    monkeypatch.setattr(QqBotOpenIdBinder, "capture", fake_capture)
+    result = json.loads(entry.bind_qqbot_openid(".", json.dumps({**QQBOT_DRAFT, "mode": "user"}), ready))
+    assert result["ok"] is True and result["value"] == "user-open-id"
+    ready.run.assert_called_once()
+
+
+def test_capture_notifies_ready_once_on_gateway_ready(monkeypatch):
+    """READY 事件到达时回调 on_ready，后续 READY 或心跳不重复回调。"""
+    import json as _json
+    import threading as _threading
+    from module.notification import qqbot as qqbot_module
+    from module.notification.qqbot import QqBotOpenIdBinder
+
+    ready = Mock()
+
+    class FakeWSApp:
+        def __init__(self, url, on_open=None, on_message=None, on_error=None):
+            self.on_open = on_open
+            self.on_message = on_message
+            self.closed = _threading.Event()
+
+        def send(self, raw):
+            pass
+
+        def close(self):
+            self.closed.set()
+
+        def run_forever(self):
+            self.on_open(self)
+            self.on_message(self, _json.dumps({"op": 10, "d": {"heartbeat_interval": 60000}}))
+            self.on_message(self, _json.dumps({"op": 0, "s": 1, "t": "READY", "d": {}}))
+            self.on_message(self, _json.dumps({"op": 0, "s": 2, "t": "READY", "d": {}}))
+            self.on_message(self, _json.dumps({"op": 11, "d": {}}))
+            self.on_message(self, _json.dumps({"op": 0, "s": 3, "t": "C2C_MESSAGE_CREATE",
+                                               "d": {"author": {"user_openid": "u9"}, "content": "1234"}}))
+            self.closed.wait(5)
+
+    def _resp(payload):
+        resp = MagicMock()
+        resp.json.return_value = payload
+        resp.text = str(payload)
+        return resp
+
+    fake_websocket = MagicMock()
+    fake_websocket.WebSocketApp = FakeWSApp
+    monkeypatch.setattr(qqbot_module, "websocket", fake_websocket)
+
+    with patch("module.notification.qqbot.requests.post",
+               return_value=_resp({"access_token": "tok", "expires_in": "7200"})), \
+            patch("module.notification.qqbot.requests.get",
+                  return_value=_resp({"url": "wss://gateway.example/ws"})):
+        value = QqBotOpenIdBinder({"appid": "app11", "client_secret": "sec"}, MagicMock()).capture(
+            "user", "1234", timeout=5, on_ready=ready
+        )
+
+    assert value == "u9"
+    ready.run.assert_called_once()
+
+
+def test_qqbot_result_detail_is_truncated(entry):
+    reply = json.loads(entry._qqbot_reply(False, "failed", "x" * 500))
+    assert len(reply["detail"]) == entry._NOTIFIER_DETAIL_LIMIT + 1
+    assert reply["detail"].endswith("…")
+
+
+def test_notifier_init_failure_does_not_break_the_task(entry, monkeypatch):
+    import module.notification.manager as manager
+
+    calls = []
+    monkeypatch.setattr(manager, "init_notifiers", lambda: calls.append("init"))
+    logger = Mock()
+    entry._init_notifiers(logger)
+    assert calls == ["init"]
+    assert not logger.warning.called
+
+    def boom():
+        raise RuntimeError("broken channel")
+
+    monkeypatch.setattr(manager, "init_notifiers", boom)
+    entry._init_notifiers(logger)
+    logger.warning.assert_called_once()
+    assert "broken channel" in logger.warning.call_args.args[0]
+
+
+def test_android_task_uses_user_notification_setting_without_a_fixed_override(entry):
+    assert "notification_enable" not in entry.FIXED_SETTINGS
+    assert "notification_enable" not in entry.WEBCLOUD_FIXED_SETTINGS
+
+
+# ==================== 任务失败时的消息推送补发 ====================
+
+def test_notify_task_result_flushes_even_without_a_failure_message(entry, monkeypatch):
+    """成功或取消时只冲刷已收集的通知，不发多余的消息。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    flushed = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: flushed.append("flush"))
+    monkeypatch.setattr(
+        notification_pkg.notif, "notify",
+        lambda **kwargs: sent.append(kwargs),
+    )
+    logger = Mock()
+
+    entry._notify_task_result(logger, None, [], None)
+
+    assert flushed == ["flush"]
+    assert sent == []
+    assert not logger.warning.called
+
+
+def test_notify_task_result_sends_error_with_masked_screenshot(entry, monkeypatch, tmp_path):
+    """失败时发一条 ERROR 通知，并附上已遮挡 UID 的出错截图。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    image = Image.new("RGB", (16, 16), "white")
+    image.save(frames_dir / "error-1.png")
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(
+        notification_pkg.notif, "notify",
+        lambda **kwargs: sent.append(kwargs),
+    )
+    logger = Mock()
+
+    saved = [{"file": "error-1.png", "message": "清体力失败"}]
+    entry._notify_task_result(logger, "发生错误 清体力失败", saved, str(frames_dir))
+
+    assert len(sent) == 1
+    assert sent[0]["content"] == "发生错误 清体力失败"
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert sent[0]["image"] == str(frames_dir / "error-1.png")
+    assert not logger.warning.called
+
+
+def test_notify_task_result_swallows_delivery_errors(entry, monkeypatch, tmp_path):
+    """通知渠道异常只记警告，不影响已经确定的任务结果。"""
+    import module.notification as notification_pkg
+
+    def boom(**kwargs):
+        raise RuntimeError("channel down")
+
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", boom)
+    logger = Mock()
+    entry._notify_task_result(logger, "发生错误 测试", [], str(tmp_path))
+    logger.warning.assert_called_once()
+    assert "channel down" in logger.warning.call_args.args[0]
+
+
+def test_failed_run_sends_error_notification_to_qqbot(entry, device, monkeypatch, tmp_path):
+    """回归：清体力失败后要通过 notif 发出 ERROR 通知（桌面端由 main.py 负责，安卓端曾漏掉）。"""
+    import module.automation
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    automation = module.automation.auto
+    controller = module.game.get_game_controller.return_value
+    capture = Mock(side_effect=[(full_screen("red"), (0, 0, 1280, 720), 1),
+                                (full_screen(), (0, 0, 1280, 720), 1)])
+    monkeypatch.setattr(controller, "capture_frame", capture)
+    monkeypatch.setattr(module.game.adb_ready, "wait_for_game", lambda *args, **kwargs: controller.capture_frame())
+    monkeypatch.setattr(automation, "_is_debug_enabled", lambda: False)
+    # 提供可核验的 OCR 行，让脱敏后的出错截图通过出站保护；空结果会改发纯文字。
+    module.ocr.ocr.recognize_multi_lines.return_value = [
+        [[[0, 0], [16, 0], [16, 16], [0, 16]], ("开拓等级 70", 0.99)],
+    ]
+
+    def daily(on_summary):
+        automation.take_screenshot()
+        log.error("每日实训页：领取失败")
+        return False
+
+    monkeypatch.setattr(rewards, "run_daily_training", daily)
+
+    sent = []
+    flushed = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: flushed.append("flush"))
+    monkeypatch.setattr(
+        notification_pkg.notif, "notify",
+        lambda **kwargs: sent.append(kwargs),
+    )
+    monkeypatch.setattr(notification_pkg.notif, "_has_image_notifier", lambda: True)
+    bridge = Bridge()
+
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "frames"))
+
+    assert result == "task_failed"
+    assert flushed  # 冲刷已收集的通知
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert "每日实训页：领取失败" in sent[0]["content"]
+    assert sent[0]["image"] and Path(sent[0]["image"]).is_file()
+
+
+def test_cancelled_run_does_not_send_notification(entry, device, monkeypatch, tmp_path):
+    """用户主动取消时不发结果通知，但仍会冲刷已收集的通知。"""
+    import module.notification as notification_pkg
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+
+    bridge = Bridge(cancelled=True)
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "frames"))
+    assert result == "stopped"
+    assert sent == []
+
+
+# ==================== AI 前置审查 P2 修复回归 ====================
+
+def test_first_failure_is_kept_across_steps(entry):
+    """组合任务后续步骤清空 last_error 时，first_failure 仍留住首次失败原因。"""
+    handler = entry._TaskLog(Mock())
+    handler.begin_step("清体力")
+    record = Mock(levelno=logging.ERROR, created=time.time(), section_title=None)
+    handler.formatter = Mock()
+    handler.formatter.color_pattern.sub.return_value = "清体力失败：未进入首领场地"
+    handler.formatter.format.return_value = "清体力失败：未进入首领场地"
+    handler.scrub = lambda text: text
+    handler.bridge = Mock()
+    handler.capture_error_screen = None
+    handler.emit(record)
+    assert handler.last_error == "清体力失败：未进入首领场地"
+    assert handler.first_failure == "清体力失败：未进入首领场地"
+
+    handler.begin_step("每日实训")
+    assert handler.last_error is None
+    assert handler.first_failure == "清体力失败：未进入首领场地"
+
+
+def test_notification_guard_blocks_unverified_image(entry, monkeypatch):
+    """出站守卫：未列入已核验白名单的路径改发文字；OCR 无法确认的内存图片同样改发文字。"""
+    import io
+    import module.notification as notification_pkg
+    import module.ocr
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr(notification_pkg.notif, "_has_image_notifier", lambda: True)
+    # 让 OCR 不可用，验证「无法确认已脱敏 → 改发文字」分支。
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: None)
+    entry._install_notification_guard()
+
+    frames_dir = "/tmp/m7a-guard-frames"
+    image = Image.new("RGB", (16, 16), "white")
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    buf.seek(0)
+
+    # 未核验的内存图片与路径都不得发送图片
+    notification_pkg.notif.notify(content="未核验", image=buf)
+    notification_pkg.notif.notify(content="未核验路径", image=f"{frames_dir}/error-1.png")
+    assert sent[0]["image"] is None
+    assert sent[1]["image"] is None
+
+    # 列白名单后放行
+    entry._NOTIFICATION_STATE["frames_dir"] = frames_dir
+    entry._NOTIFICATION_STATE["verified_frames"] = frozenset({"error-1.png"})
+    monkeypatch.setattr(Path, "is_file", lambda self: True)
+    notification_pkg.notif.notify(content="已核验", image=f"{frames_dir}/error-1.png")
+    assert Path(sent[2]["image"]) == Path(frames_dir) / "error-1.png"
+
+
+def test_notification_guard_masks_image_with_ocr(entry, monkeypatch):
+    """出站守卫：内存图片（含 PIL.Image.Image）经 OCR 复查后生成脱敏副本；空结果或敏感界面改发文字。"""
+    import io
+    import module.notification as notification_pkg
+    import module.ocr
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr(notification_pkg.notif, "_has_image_notifier", lambda: True)
+    entry._install_notification_guard()
+
+    lines = [[[[0, 0], [16, 0], [16, 16], [0, 16]], ("开拓等级 70", 0.99)]]
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: lines)
+
+    # 直接传入 PIL.Image.Image 实例（如 WebView 差分宇宙成功结算截图）不再被降级为文字。
+    notification_pkg.notif.notify(content="PIL 内存图片", image=Image.new("RGB", (16, 16), "white"))
+    assert isinstance(sent[0]["image"], io.BytesIO)
+    assert sent[0]["image"].getvalue().startswith(b"\x89PNG")
+
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), "white").save(buf, format="PNG")
+    buf.seek(0)
+    notification_pkg.notif.notify(content="普通", image=buf)
+    assert isinstance(sent[1]["image"], io.BytesIO)
+    assert sent[1]["image"].getvalue().startswith(b"\x89PNG")
+
+    for label, result in (("OCR失败", None), ("空结果", []), ("False", False)):
+        buf.seek(0)
+        monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image, r=result: r)
+        notification_pkg.notif.notify(content=label, image=buf)
+        assert sent[-1]["image"] is None
+
+
+def test_notification_guard_skips_ocr_without_image_channel(entry, monkeypatch):
+    """没有图片出站渠道时直接丢弃图片，不执行整屏 OCR 与编码。"""
+    import io
+    import module.notification as notification_pkg
+    import module.ocr
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr(notification_pkg.notif, "notifiers", {})
+    monkeypatch.setattr(notification_pkg.notif, "image_enable", True)
+    ocr_calls = []
+    monkeypatch.setattr(
+        module.ocr.ocr, "recognize_multi_lines",
+        lambda image: ocr_calls.append(image) or [],
+    )
+    entry._install_notification_guard()
+
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), "white").save(buf, format="PNG")
+    buf.seek(0)
+    notification_pkg.notif.notify(content="无图片渠道", image=buf)
+
+    assert sent[0]["image"] is None
+    assert ocr_calls == []
+
+
+def test_notify_task_result_deduplicates_error(entry, monkeypatch):
+    """同一轮已发过 ERROR 时，收尾不再重复补发。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._install_notification_guard()
+
+    notification_pkg.notif.notify(content="差分宇宙未完成", level=NotificationLevel.ERROR)
+    entry._notify_task_result(Mock(), "发生错误 差分宇宙未完成", [], None)
+    assert len(sent) == 1
+
+
+def test_notify_task_result_reports_success_summary(entry, monkeypatch):
+    """全部通知模式下，正常结束且本轮尚无投递时补发一条 ALL 摘要。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._install_notification_guard()
+
+    entry._notify_task_result(Mock(), "每日实训 500/500", [], None, level=NotificationLevel.ALL)
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ALL
+    assert sent[0]["content"] == "每日实训 500/500"
+
+
+def test_notify_task_result_success_without_summary_still_sends(entry, monkeypatch):
+    """正常结束但没有摘要时也能补发完成通知；本轮已投递过则不重复。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._install_notification_guard()
+
+    entry._notify_task_result(Mock(), "任务已完成", [], None, level=NotificationLevel.ALL)
+    assert len(sent) == 1
+    assert sent[0]["content"] == "任务已完成"
+
+    entry._notify_task_result(Mock(), "任务已完成", [], None, level=NotificationLevel.ALL)
+    assert len(sent) == 1
+
+
+def test_save_frames_empty_ocr_is_not_verified(entry, tmp_path):
+    """OCR 返回空列表时不算完成文字复查，也不列入出站白名单。"""
+    handler = entry._TaskLog(Bridge())
+    handler.remember_screen(full_screen())
+    handler.emit(record(logging.ERROR, "清体力失败"))
+    ocr = Mock()
+    ocr.recognize_multi_lines.return_value = []
+
+    saved = handler.save_frames(tmp_path, ocr)
+
+    assert saved[0]["ocr"] is False
+
+
+def test_report_step_failed_branch_ignores_success_summary(entry):
+    """失败步骤只有 WARNING 时，first_failure 用步骤名兜底，不采用传入的成功摘要。"""
+    handler = entry._TaskLog(Mock())
+    handler.bridge = Mock()
+    handler.begin_step("兑换码")
+    handler.emit(record(logging.WARNING, "兑换码已提交，未收到明确回执"))
+    step_summary = "兑换成功 1 个"
+
+    # 复刻 run/_run_webcloud 的 report_step 失败分支
+    detail = handler.last_error
+    if handler.first_failure is None:
+        handler.first_failure = detail or "兑换码未完成"
+
+    assert detail is None
+    assert handler.first_failure == "兑换码未完成"
+    assert step_summary not in handler.first_failure
+
+
+def test_partial_redemption_failure_notification_distinguishes_success_from_unfinished(entry, device, monkeypatch, tmp_path):
+    """兑换码部分成功但返回 False 时，失败通知不把成功数量当失败原因。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+    from tasks.daily import redemption
+
+    def redeem(on_summary):
+        log.warning("仍有1个兑换码未确认结果，留待下次重试")
+        on_summary("兑换成功 1 个")
+        return False
+
+    monkeypatch.setattr(redemption.Redemption, "start", staticmethod(redeem))
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    bridge = Bridge()
+
+    result = entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "REDEEM", payload(), False, True, "zh_CN",
+                       bridge, str(tmp_path / "frames"))
+
+    assert result == "task_failed"
+    assert sent
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert "兑换码未完成" in sent[0]["content"]
+    assert "兑换成功 1 个" not in sent[0]["content"]
+
+
+def test_reset_notifiers_clears_previous_recipients(entry, monkeypatch):
+    """每轮开始清空上一轮渠道，配置写入失败时不再沿用旧收件人。"""
+    import module.notification as notification_pkg
+
+    notification_pkg.notif.notifiers = {"qqbot": Mock()}
+    entry._reset_notifiers()
+    assert notification_pkg.notif.notifiers == {}
+
+
+def test_is_user_stopped_distinguishes_forced_failure(entry):
+    """只有用户主动取消才静默；WebView 故障强制结束仍算真实故障。"""
+    bridge = Mock()
+    bridge.isCancelled.return_value = True
+    bridge.isUserStopped.return_value = False
+    assert not entry._is_user_stopped(bridge)
+    bridge.isUserStopped.return_value = True
+    assert entry._is_user_stopped(bridge)
+    del bridge.isUserStopped
+    assert entry._is_user_stopped(bridge)
+
+
+@pytest.mark.parametrize("code", ["webview_render_gone", "cloud_mobile_data_disabled"])
+def test_notify_host_failure_sends_once(entry, monkeypatch, code):
+    """宿主强制中止（含移动数据中止）按故障码补发一次，重复调用去重跳过。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._install_notification_guard()
+
+    entry.notify_host_failure(str(ROOT), code)
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert code in sent[0]["content"]
+
+    entry.notify_host_failure(str(ROOT), code)
+    assert len(sent) == 1
+
+
+def test_python_detected_webview_disconnected_notifies_once(entry, monkeypatch):
+    """Python 自身检测到重复登录断线时只发一次具体 ERROR，宿主不重复补发。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._begin_notification_round()
+
+    # Python 侧异常收尾发出具体错误，已记入本轮 delivered；
+    # 宿主侧按来源判定不补发（Kotlin isHostRaisedFailure 为 false），总计只发一条。
+    entry._notify_task_result(
+        Mock(), entry._error_notification_message("webview_disconnected"), [], None,
+    )
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert "webview_disconnected" in sent[0]["content"]
+
+
+def test_host_mobile_data_abort_notifies_once(entry, monkeypatch):
+    """移动数据中止由宿主设立 forcedErrorCode，Python 静默时宿主补发一次。"""
+    import module.notification as notification_pkg
+    from module.notification.notification import NotificationLevel
+
+    sent = []
+    monkeypatch.setattr(notification_pkg.notif, "flush_batch", lambda: None)
+    monkeypatch.setattr(notification_pkg.notif, "notify", lambda **kwargs: sent.append(kwargs))
+    entry._begin_notification_round()
+
+    # Python 按取消收尾，result_message 为空，不发送任何正文。
+    entry._notify_task_result(Mock(), None, [], None)
+    assert sent == []
+    # 宿主依据 forcedErrorCode（Kotlin isHostRaisedFailure 为 true）补发一次。
+    code = "cloud_mobile_data_disabled"
+    entry.notify_host_failure(str(ROOT), code)
+    assert len(sent) == 1
+    assert sent[0]["level"] == NotificationLevel.ERROR
+    assert code in sent[0]["content"]

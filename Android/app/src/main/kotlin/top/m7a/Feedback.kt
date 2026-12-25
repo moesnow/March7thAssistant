@@ -233,6 +233,11 @@ internal fun readFeedbackFrames(directory: File): List<FeedbackFrame> = readFeed
 internal fun TaskConfig.feedbackSettings(): String = copy(
     supports = supports.map { if (it.owner.isEmpty()) it else it.copy(owner = "***") },
     currencyWarsTrailblazerName = if (currencyWarsTrailblazerName.isEmpty()) "" else "***",
+    // QQ 官方机器人的凭证和收件标识属于敏感信息，导出反馈包时只保留是否填写。
+    qqbotAppId = if (qqbotAppId.isEmpty()) "" else "***",
+    qqbotAppSecret = if (qqbotAppSecret.isEmpty()) "" else "***",
+    qqbotOpenId = if (qqbotOpenId.isEmpty()) "" else "***",
+    qqbotGroupOpenId = if (qqbotGroupOpenId.isEmpty()) "" else "***",
 ).encode()
 
 private const val MB = 1024L * 1024

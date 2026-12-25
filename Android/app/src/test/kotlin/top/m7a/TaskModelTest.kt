@@ -2,6 +2,7 @@ package top.m7a
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -165,6 +166,14 @@ class TaskModelTest {
         "unknowable_retry_defeat" to true,
         "unknowable_time_limit" to 240,
         "unknowable_max_restarts" to 3,
+        "notification_enable" to true,
+        "notify_level" to "all",
+        "notify_send_images" to true,
+        "notify_qqbot_enable" to false,
+        "notify_qqbot_appid" to "",
+        "notify_qqbot_client_secret" to "",
+        "notify_qqbot_openid" to "",
+        "notify_qqbot_group_openid" to "",
     )
 
     private val custom = TaskConfig(
@@ -286,6 +295,14 @@ class TaskModelTest {
         unknowableRetryDefeat = false,
         unknowableTimeLimit = 180,
         unknowableMaxRestarts = 5,
+        notificationEnable = false,
+        notifyLevel = NotifyLevel.ERROR,
+        notifySendImages = false,
+        qqbotEnable = true,
+        qqbotAppId = "102000001",
+        qqbotAppSecret = "secret-value",
+        qqbotOpenId = "user-openid",
+        qqbotGroupOpenId = "group-openid",
     )
 
     @Test
@@ -293,7 +310,7 @@ class TaskModelTest {
         val settings = TaskConfig().toSettings(catalog)
 
         assertEquals(defaultSettings, settings)
-        assertEquals(108, settings.size)
+        assertEquals(116, settings.size)
         assertEquals("6", settings["instance_team_number"])
     }
 
@@ -417,6 +434,14 @@ class TaskModelTest {
             "unknowable_retry_defeat" to false,
             "unknowable_time_limit" to 180,
             "unknowable_max_restarts" to 5,
+            "notification_enable" to false,
+            "notify_level" to "error",
+            "notify_send_images" to false,
+            "notify_qqbot_enable" to true,
+            "notify_qqbot_appid" to "102000001",
+            "notify_qqbot_client_secret" to "secret-value",
+            "notify_qqbot_openid" to "user-openid",
+            "notify_qqbot_group_openid" to "group-openid",
         )
 
         assertEquals(expected, custom.toSettings(catalog))
@@ -621,7 +646,7 @@ class TaskModelTest {
         assertEquals(webConfig, decoded)
         assertEquals(RunMode.WEBVIEW_CLOUD, decoded.runMode)
         assertTrue(decoded.isValid)
-        assertEquals(108, decoded.toSettings(catalog).size)
+        assertEquals(116, decoded.toSettings(catalog).size)
 
         // 网页版云游戏开放全部 13 项电脑版任务；ADB 触屏仅保留 4 项。
         assertEquals(13, WEBVIEW_CLOUD_TASKS.size)
@@ -658,4 +683,137 @@ class TaskModelTest {
             assertTrue(broken, runCatching { Json.decode(broken) }.isFailure)
         }
     }
+    @Test
+    fun qqbotFieldsTrimAndRejectUnsafeInput() {
+        val decoded = decodeTaskConfig("""{"qqbotAppId":"  102000001  ","qqbotAppSecret":"sec\nret"}""")
+
+        assertEquals("102000001", decoded.qqbotAppId)
+        assertEquals("", decoded.qqbotAppSecret)
+        assertEquals("all", decoded.toSettings(catalog)["notify_level"])
+        assertEquals("102000001", decoded.toSettings(catalog)["notify_qqbot_appid"])
+
+        val tooLong = "x".repeat(TaskConfig.MAX_QQBOT_FIELD_LENGTH + 1)
+        assertFalse(TaskConfig(qqbotAppId = tooLong).isValid)
+        assertFalse(TaskConfig(qqbotGroupOpenId = "bad\nid").isValid)
+        assertTrue(
+            TaskConfig(qqbotAppId = "102000001", qqbotAppSecret = "secret-value", qqbotOpenId = "user-openid").isValid
+        )
+    }
+
+    @Test
+    fun qqbotResultParsesBindAndFailureReplies() {
+        assertEquals(
+            QqbotResult(true, "", "", "notify_qqbot_group_openid", "group-openid"),
+            parseQqbotResult("""{"ok":true,"code":"","detail":"","target":"notify_qqbot_group_openid","value":"group-openid"}"""),
+        )
+        assertEquals(
+            QqbotResult(false, "timeout", "监听超时"),
+            parseQqbotResult("""{"ok":false,"code":"timeout","detail":"监听超时"}"""),
+        )
+        assertEquals("failed", parseQqbotResult("not json").code)
+        assertFalse(parseQqbotResult("[]").ok)
+    }
+
+    @Test
+    fun qqbotDraftUsesSharedSettingKeysAndTrimsValues() {
+        val config = TaskConfig(
+            qqbotAppId = " 102000001 ",
+            qqbotAppSecret = " secret-value ",
+            qqbotOpenId = " user-openid ",
+            qqbotGroupOpenId = "   ",
+        )
+        assertEquals(
+            mapOf(
+                "notify_qqbot_appid" to "102000001",
+                "notify_qqbot_client_secret" to "secret-value",
+                "notify_qqbot_openid" to "user-openid",
+                "notify_qqbot_group_openid" to "",
+            ),
+            config.qqbotDraft(),
+        )
+    }
+
+    @Test
+    fun qqbotBindFailureIsNeverTreatedAsStale() {
+        val config = TaskConfig(
+            qqbotAppId = "102000001",
+            qqbotAppSecret = "secret-value",
+            qqbotOpenId = "user-openid",
+            qqbotGroupOpenId = "group-openid",
+        )
+        val failures = listOf(
+            QqbotResult(false, "timeout", "监听超时"),
+            QqbotResult(false, "failed", "鉴权失败"),
+            QqbotResult(false, "busy"),
+        )
+        for (result in failures) {
+            assertFalse(isQqbotBindStale(
+                result, config, "102000001", "secret-value", "user-openid", "group-openid",
+                QqbotBindMode.USER.target,
+            ))
+        }
+    }
+
+    @Test
+    fun hostFailureNotificationUsesActualRaisedCode() {
+        // 宿主强制中止（含移动数据中止、暂停超时）都设立了 forcedErrorCode，须补报该码。
+        for (code in listOf(
+            "cloud_mobile_data_disabled", "webview_render_gone", "webview_pause_timeout",
+        )) {
+            assertEquals(
+                code,
+                hostFailureCodeToNotify(code, code, code, pythonStarted = true, userStopped = false),
+            )
+        }
+        // 任务先判成功、清理等待期间渲染进程退出：result 仍是 success，补报的必须是实际故障码。
+        assertEquals(
+            "webview_render_gone",
+            hostFailureCodeToNotify("success", "success", "webview_render_gone", pythonStarted = true, userStopped = false),
+        )
+        // 清理阶段把成功/停止改写为 cleanup_pending 时补报清理故障。
+        assertEquals(
+            "cleanup_pending",
+            hostFailureCodeToNotify("success", "cleanup_pending", null, pythonStarted = true, userStopped = false),
+        )
+        // 启动阶段 openDevice 就返回 cleanup_pending，Python 已发具体启动错误，不重复补发。
+        assertNull(
+            hostFailureCodeToNotify("cleanup_pending", "cleanup_pending", null, pythonStarted = true, userStopped = false),
+        )
+        // Python 自身返回的同名失败（如重复登录断线）与普通失败/成功/停止不补发。
+        for (code in listOf("webview_disconnected", "task_failed", "runtime_error", "success", "stopped")) {
+            assertNull(hostFailureCodeToNotify(code, code, null, pythonStarted = true, userStopped = false))
+        }
+        // Python 未启动（预检失败）或用户主动停止保持静默。
+        assertNull(hostFailureCodeToNotify("success", "cleanup_pending", null, pythonStarted = false, userStopped = false))
+        assertNull(hostFailureCodeToNotify("stopped", "cleanup_pending", null, pythonStarted = true, userStopped = true))
+        assertNull(hostFailureCodeToNotify("stopped", "stopped", null, pythonStarted = true, userStopped = true))
+    }
+
+    @Test
+    fun qqbotBindSuccessDetectsChangedCredentialsOrTarget() {
+        val bound = TaskConfig(
+            qqbotAppId = "102000001",
+            qqbotAppSecret = "secret-value",
+            qqbotOpenId = "user-openid",
+            qqbotGroupOpenId = "group-openid",
+        )
+        val success = QqbotResult(true, "", "", QqbotBindMode.USER.target, "new-openid")
+        assertFalse(isQqbotBindStale(
+            success, bound, "102000001", "secret-value", "user-openid", "group-openid",
+            QqbotBindMode.USER.target,
+        ))
+        assertTrue(isQqbotBindStale(
+            success, bound, "999999999", "secret-value", "user-openid", "group-openid",
+            QqbotBindMode.USER.target,
+        ))
+        assertTrue(isQqbotBindStale(
+            success, bound.copy(qqbotOpenId = "edited"), "102000001", "secret-value",
+            "user-openid", "group-openid", QqbotBindMode.USER.target,
+        ))
+        assertTrue(isQqbotBindStale(
+            success, bound, "102000001", "secret-value", "user-openid", "group-openid",
+            QqbotBindMode.GROUP.target,
+        ))
+    }
+
 }

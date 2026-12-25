@@ -399,6 +399,14 @@ class MainActivity : ComponentActivity() {
         openNotificationSettings = {
             open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         },
+        testQqbotNotification = { config, onResult ->
+            if (demoMode) onResult(QqbotResult(false, "config"))
+            else controller.testQqbotNotification(config, onResult)
+        },
+        bindQqbotOpenId = { config, mode, verifyCode, onResult, onReady ->
+            if (demoMode) onResult(QqbotResult(false, "config"))
+            else controller.bindQqbotOpenId(config, mode, verifyCode, onResult, onReady)
+        },
         openDisplaySettings = ::openDisplaySettings,
         openBatterySaverSettings = ::openBatterySaverSettings,
         openOplusGameAssistant = ::openOplusGameAssistant,

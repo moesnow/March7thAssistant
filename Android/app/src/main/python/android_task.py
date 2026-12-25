@@ -74,7 +74,6 @@ WEBCLOUD_PROGRESS_KEYS = (
 FIXED_SETTINGS = {
     "control_backend": "adb",
     "ui_profile": "touch_720",
-    "notification_enable": False,
     "game_optimization_enable": True,
 }
 RUN_MODE_ADB = "ADB"
@@ -99,7 +98,6 @@ WEBCLOUD_TASKS = frozenset({
 WEBCLOUD_FIXED_SETTINGS = {
     "control_backend": "cloud",
     "ui_profile": "pc_1080",
-    "notification_enable": False,
     "game_optimization_enable": True,
     "activity_journey_highlights_notification_enable": False,
     "asset_lc3_star_superimpose_enable": False,
@@ -162,6 +160,10 @@ SETTING_KEYS = frozenset({
     "unknowable_team_number", "unknowable_fourth_plane", "unknowable_workbench",
     "unknowable_rewrite_limit", "unknowable_count", "unknowable_retry_defeat",
     "unknowable_time_limit", "unknowable_max_restarts",
+    # 消息推送（手机端可配：总开关、推送截图 / 仅推送错误、QQ 官方机器人）
+    "notification_enable", "notify_level", "notify_send_images",
+    "notify_qqbot_enable", "notify_qqbot_appid", "notify_qqbot_client_secret",
+    "notify_qqbot_openid", "notify_qqbot_group_openid",
 })
 
 
@@ -412,6 +414,9 @@ class _TaskLog(logging.Handler):
         self.frame_size = frame_size
         self.step = None
         self.last_error = None
+        # 组合任务里后续步骤会清空 last_error，这里单独留住本轮首次失败原因，
+        # 避免收尾通知把后来成功步骤的摘要当成失败原因。
+        self.first_failure = None
         self.diagnostics = []
         self.last_flush = time.monotonic()
         self.screen = None
@@ -448,6 +453,8 @@ class _TaskLog(logging.Handler):
             if title is None and message != f"{self.step}未完成":
                 self.keep_frame(time_ms, message)
                 self.last_error = message
+                if self.first_failure is None:
+                    self.first_failure = message
             elif title is None and self.last_error is None:
                 self.keep_frame(time_ms, message)
         elif record.levelno >= logging.WARNING:
@@ -549,8 +556,9 @@ class _TaskLog(logging.Handler):
             partial = folder / f"{name}.part"
             image.save(partial, "PNG")
             os.replace(partial, folder / name)
+            # 只有 OCR 确实识别出内容才算完成文字复查；空结果不能作为出站核验依据。
             index.append({"file": name, "error_time": error_time, "frame_time": screen_time,
-                          "message": caption, "ocr": lines is not None, "cached": cached})
+                          "message": caption, "ocr": bool(lines), "cached": cached})
             if frame_seq is not None:
                 index[-1]["frame_seq"] = frame_seq
         if index:
@@ -659,13 +667,137 @@ def _remember_screens(handler, controller, frame_size=None):
     return restore
 
 
+# ── 安卓端消息出站守卫 ─────────────────────────────────────────────────────
+# 桌面端的通知策略不做改动；安卓端所有出站图片统一在此核验脱敏，
+# 并记下本轮已投递的通知，避免重复补发或沿用上一轮收件人。
+_NOTIFICATION_STATE = {
+    "frames_dir": None,
+    "verified_frames": frozenset(),
+    "delivered": [],
+    "host_failures": set(),
+    "pc": False,
+    "cloud": True,
+    "passport_rect": None,
+}
+
+
+def _reset_notifiers():
+    """每轮开始清空上一轮的推送渠道，配置写入失败时不再发给上一轮收件人。"""
+    try:
+        from module.notification import notif
+        notif.notifiers = {}
+    except Exception:
+        pass
+
+
+def _sanitize_notification_image(image):
+    """核验并生成脱敏后的出站图片；无法确认已脱敏时返回 None（改发文字）。"""
+    import io
+
+    frames_dir = _NOTIFICATION_STATE.get("frames_dir")
+    if isinstance(image, (str, os.PathLike)):
+        path = Path(image)
+        if (frames_dir and path.parent == Path(frames_dir)
+                and path.name in _NOTIFICATION_STATE.get("verified_frames", ())
+                and path.is_file()):
+            return str(path)
+    try:
+        from PIL import Image as PILImage
+
+        # 通知接口同时支持 PIL.Image.Image 实例、路径与文件流，逐类取 RGB 副本。
+        if isinstance(image, PILImage.Image):
+            frame = image.convert("RGB")
+        else:
+            if isinstance(image, io.BytesIO):
+                image.seek(0)
+            frame = PILImage.open(image).convert("RGB")
+    except Exception:
+        return None
+    try:
+        from module.ocr import ocr as ocr_engine
+        lines = ocr_engine.recognize_multi_lines(frame)
+    except Exception:
+        lines = None
+    # OCR 不可用、超时或没有识别到任何文字，都无法确认画面已脱敏，改发纯文字。
+    if not lines:
+        return None
+    try:
+        from utils.privacy import is_sensitive_login_screen, mask_pc_frame, mask_touch_frame
+        if is_sensitive_login_screen(lines):
+            return None
+        if _NOTIFICATION_STATE.get("pc"):
+            mask_pc_frame(frame, lines, passport_rect=_NOTIFICATION_STATE.get("passport_rect"))
+        else:
+            mask_touch_frame(frame, lines, _NOTIFICATION_STATE.get("cloud", True))
+        output = io.BytesIO()
+        frame.save(output, format="PNG")
+        output.seek(0)
+        return output
+    except Exception:
+        return None
+
+
+def _install_notification_guard():
+    """一次性包装 notif.notify，对所有出站图片做统一脱敏核验并记录本轮投递。"""
+    from module.notification import notif
+    from module.notification.notification import NotificationLevel
+
+    if getattr(notif, "_m7a_guard", False):
+        return
+    original = notif.notify
+
+    def guarded(content="", image=None, level=NotificationLevel.ALL,
+                _image_already_processed=False, **kwargs):
+        if image is not None:
+            # 确认本次没有图片出站渠道时直接丢弃图片，避免无谓的整屏拷贝、OCR 与 PNG 编码。
+            has_image_channel = bool(
+                notif.image_enable
+                and getattr(notif, "_has_image_notifier", lambda: False)()
+            )
+            if not has_image_channel:
+                image = None
+            else:
+                clean = _sanitize_notification_image(image)
+                if clean is None:
+                    logging.getLogger("m7a.notification").warning(
+                        "通知截图未通过脱敏核验，改为仅发送文字"
+                    )
+                image = clean
+        try:
+            original(content=content, image=image, level=level,
+                     _image_already_processed=_image_already_processed, **kwargs)
+        finally:
+            # 记录本轮经过级别过滤的通知，供收尾判断是否已投递过结果；
+            # 渠道为空时 notify 是空操作，去重与否都不影响实际投递。
+            if notif.level_filter != NotificationLevel.ERROR or level == NotificationLevel.ERROR:
+                _NOTIFICATION_STATE["delivered"].append((level, content))
+
+    notif.notify = guarded
+    notif._m7a_guard = True
+
+
+def _begin_notification_round(frames_dir=None, *, pc=False, cloud=True, passport_rect=None):
+    """每轮任务开始：清空上一轮投递记录与渠道，必要时安装出站守卫。"""
+    _NOTIFICATION_STATE.update({
+        "frames_dir": str(frames_dir) if frames_dir else None,
+        "verified_frames": frozenset(),
+        "delivered": [],
+        "host_failures": set(),
+        "pc": pc,
+        "cloud": cloud,
+        "passport_rect": passport_rect,
+    })
+    _reset_notifiers()
+    _install_notification_guard()
+
+
 def _save_error_frames(handler, directory, ocr, cloud, log, *, pc=False, passport_rect=None):
     """收尾时把出错画面遮挡后存下。这一步失败不影响任务结果，只记一条警告。"""
     try:
         saved = handler.save_frames(directory, ocr, cloud, pc=pc, passport_rect=passport_rect)
     except Exception as error:
         log.warning(f"出错时的游戏画面未能保存：{error}")
-        return
+        return []
     if saved:
         log.info(f"已保存出错时的游戏画面 {len(saved)} 张，UID 已遮挡。需要反馈时，点「反馈」一键上报")
         unchecked = sum(not item["ocr"] for item in saved)
@@ -675,6 +807,79 @@ def _save_error_frames(handler, directory, ocr, cloud, log, *, pc=False, passpor
         log.warning("本轮未取得可用的整屏游戏画面，无法保存出错截图")
     if getattr(handler, "skipped_sensitive_frames", 0):
         log.info(f"为保护账号隐私，已跳过保存 {handler.skipped_sensitive_frames} 张登录或验证页面截图")
+    # 只把经过 OCR 复查确认脱敏的画面列入出站白名单，其余画面改发纯文字。
+    _NOTIFICATION_STATE["frames_dir"] = str(directory)
+    _NOTIFICATION_STATE["verified_frames"] = frozenset(
+        item["file"] for item in saved if item.get("ocr")
+    )
+    return saved or []
+
+
+def _error_notification_message(error, fallback=""):
+    """用通知模板把失败原因格式化成文案；模板缺失时退化为固定文案。"""
+    template = cfg_get("notify_template", {}) or {}
+    text = getattr(error, "notification_message", None) or str(error) or fallback or "任务未完成"
+    try:
+        return template.get("ErrorOccurred", "发生错误 {error}").format(error=text)
+    except Exception:
+        return f"发生错误 {text}"
+
+
+def _is_user_stopped(bridge):
+    """只有用户主动取消才对结果通知保持静默；WebView 故障等强制结束仍算真实故障。"""
+    method = getattr(bridge, "isUserStopped", None)
+    if callable(method):
+        try:
+            return bool(method())
+        except Exception:
+            pass
+    return bool(bridge.isCancelled())
+
+
+def _notify_task_result(log, message, saved_frames, frames_dir, level=None, host_code=None):
+    """把本轮结果补发到消息推送渠道。
+
+    桌面端由 main.py 在任务收尾时调用 notif.flush_batch() / notif.notify()；
+    安卓端重写了任务调度，必须在这里显式补上。先冲刷任务过程中合并收集的通知，
+    只有本轮尚未投递过对应结果时才补发一条，避免同一轮失败重复推送；
+    继续遵守 notif 内部的通知级别过滤。发送失败只记警告，不影响任务结果。
+
+    host_code 非空时按宿主故障码独立去重：宿主故障是任务内错误之外的最终结果，
+    即使本轮已发过任务 ERROR（如差分失败），仍应补发一次该故障通知。
+    """
+    from module.notification import notif
+    from module.notification.notification import NotificationLevel
+
+    level = level or NotificationLevel.ERROR
+    try:
+        # 先冲刷任务过程中合并收集的通知（notify_merge=true 时有效）。
+        notif.flush_batch()
+        if not message:
+            return
+        if host_code is not None:
+            host_failures = _NOTIFICATION_STATE.setdefault("host_failures", set())
+            if host_code in host_failures:
+                return
+        else:
+            delivered = _NOTIFICATION_STATE.get("delivered", [])
+            # 失败通知只要本轮已发过 ERROR 就不再补发；成功摘要在本轮尚无任何投递时才补发。
+            if level == NotificationLevel.ERROR:
+                if any(sent_level == NotificationLevel.ERROR for sent_level, _ in delivered):
+                    return
+            elif delivered:
+                return
+        image = None
+        if frames_dir:
+            for frame in saved_frames or ():
+                candidate = Path(frames_dir) / frame["file"]
+                if candidate.is_file() and frame.get("ocr", True):
+                    image = str(candidate)
+                    break
+        notif.notify(content=message, image=image, level=level)
+        if host_code is not None:
+            _NOTIFICATION_STATE.setdefault("host_failures", set()).add(host_code)
+    except Exception as error:
+        log.warning(f"任务结果通知发送失败：{type(error).__name__}: {error}")
 
 
 def _report_device_disconnect(bridge, error):
@@ -1212,6 +1417,10 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
     controller = ocr = auto = restore_capture = None
     configured = ocr_ready = False
     run_started_at = time.monotonic()
+    # 本轮收尾补发给消息推送渠道的文案与级别；取消时留空，只冲刷已收集的通知。
+    result_message = None
+    result_level = None
+    _begin_notification_round(frames_dir, pc=True, cloud=True)
 
     def report_progress():
         try:
@@ -1231,6 +1440,7 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
             return "unsupported_task"
         values = build_settings(settings, run_mode=RUN_MODE_WEBVIEW_CLOUD)
         cfg.set_values(values)
+        _init_notifiers(log)
 
         set_value = cfg.set_value
         had_set_value_override = "set_value" in vars(cfg)
@@ -1359,6 +1569,10 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                 detail = step_summary
             else:
                 detail = handler.last_error
+                # 失败步骤只记 WARNING 时 last_error 为空，仍从该步骤保存原因；
+                # 不用 step_summary（单任务传入的是成功摘要），避免把「兑换成功 1 个」当成失败原因。
+                if handler.first_failure is None:
+                    handler.first_failure = detail or f"{name}未完成"
             bridge.reportStep(name, state, detail)
 
         def run_single_step(step_name, action):
@@ -1452,9 +1666,22 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
         if bridge.isCancelled():
             return "stopped"
         if succeeded is False:
+            # 单任务失败（如清体力未完成）：桌面端由 game.stop 发送 ERROR 通知，安卓端在这里补上。
+            failure = (getattr(handler, "first_failure", None)
+                       or getattr(handler, "last_error", None))
+            if not failure:
+                # 仅记 WARNING 的任务返回 False 时（如兑换码部分成功、部分无回执），
+                # 不能把成功摘要直接当失败原因，需区分「未完成」与「已完成部分」。
+                failure = f"任务未完成（已完成：{summary}）" if summary else "任务未完成"
+            result_message = _error_notification_message(failure)
             return "task_failed"
+        from module.notification.notification import NotificationLevel
         if summary:
             bridge.reportSummary(summary)
+        # 成功但任务没有提供摘要时（如单跑不可知域分形档案），仍补发一条完成通知；
+        # ALL 级别在「仅推送错误」模式下由 notif 过滤，本轮已投递过则会去重。
+        result_message = summary or "任务已完成"
+        result_level = NotificationLevel.ALL
         return "success"
     except RunStopRequested:
         log.info("任务已停止")
@@ -1479,6 +1706,8 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
             return "stopped"
         if bridge.isCancelled():
             return "stopped"
+        # 异常终止：补发 ERROR 通知，沿用桌面端的文案与失败码。
+        result_message = _error_notification_message(error)
         return code
     finally:
         handler.capture_error_screen = None
@@ -1509,8 +1738,9 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
             try:
                 if restore_capture is not None:
                     restore_capture()
+                saved_frames = []
                 if frames_dir:
-                    _save_error_frames(
+                    saved_frames = _save_error_frames(
                         handler,
                         frames_dir,
                         ocr if ocr_ready else None,
@@ -1519,6 +1749,8 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                         pc=True,
                         passport_rect=final_passport_rect,
                     )
+                if not _is_user_stopped(bridge):
+                    _notify_task_result(log, result_message, saved_frames, frames_dir, level=result_level)
                 _log_webcloud_vision_stats(log, ocr if ocr_ready else None, auto, controller, run_started_at)
                 if auto is not None and hasattr(auto, "clear_yolo_sessions"):
                     auto.clear_yolo_sessions()
@@ -1570,6 +1802,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
     configured = ocr_ready = game_ready = keep_awake_enabled = False
     # 认不出客户端时按云·星穹铁道多遮一块。
     cloud = True
+    # 本轮收尾补发给消息推送渠道的文案与级别；取消时留空，只冲刷已收集的通知。
+    result_message = None
+    result_level = None
+    _begin_notification_round(frames_dir, pc=False, cloud=True)
 
     def report_progress():
         try:
@@ -1583,7 +1819,9 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         module_name, entry = TASK_TARGETS[task]
         values = build_settings(settings, run_mode=RUN_MODE_ADB)
         cfg.set_values(values)
+        _init_notifiers(log)
         cloud = values.get("adb_game_client") == "cloud"
+        _NOTIFICATION_STATE["cloud"] = cloud
         # 同进程内从网页云游戏切回 ADB 时，需要同步回触屏 720p 的输入和界面图。
         auto_module = sys.modules.get("module.automation")
         if auto_module is not None and getattr(auto_module.auto, "connection", None) == ("cloud", "pc_1080"):
@@ -1722,6 +1960,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 detail = step_summary
             else:
                 detail = handler.last_error
+                # 失败步骤只记 WARNING 时 last_error 为空，仍从该步骤保存原因；
+                # 不用 step_summary（单任务传入的是成功摘要），避免把「兑换成功 1 个」当成失败原因。
+                if handler.first_failure is None:
+                    handler.first_failure = detail or f"{name}未完成"
             bridge.reportStep(name, state, detail)
 
         # 与 Windows 的触屏入口相同：返回值不是 False 就算成功。
@@ -1740,9 +1982,22 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         if bridge.isCancelled():
             return "stopped"
         if succeeded is False:
+            # 单任务失败（如清体力未完成）：桌面端由 game.stop 发送 ERROR 通知，安卓端在这里补上。
+            failure = (getattr(handler, "first_failure", None)
+                       or getattr(handler, "last_error", None))
+            if not failure:
+                # 仅记 WARNING 的任务返回 False 时（如兑换码部分成功、部分无回执），
+                # 不能把成功摘要直接当失败原因，需区分「未完成」与「已完成部分」。
+                failure = f"任务未完成（已完成：{summary}）" if summary else "任务未完成"
+            result_message = _error_notification_message(failure)
             return "task_failed"
+        from module.notification.notification import NotificationLevel
         if summary:
             bridge.reportSummary(summary)
+        # 成功但任务没有提供摘要时（如单跑不可知域分形档案），仍补发一条完成通知；
+        # ALL 级别在「仅推送错误」模式下由 notif 过滤，本轮已投递过则会去重。
+        result_message = summary or "任务已完成"
+        result_level = NotificationLevel.ALL
         return "success"
     except RunStopRequested:
         log.info("任务已停止")
@@ -1807,6 +2062,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             action = getattr(error, "manual_action", None)
             if action in ("login", "exit_dialog"):
                 bridge.gameEvent("manual_" + action, -1)
+        # 异常终止（含设备/运行时错误）：补发 ERROR 通知，沿用桌面端的文案与失败码。
+        result_message = _error_notification_message(error)
         return code
     finally:
         handler.capture_error_screen = None
@@ -1838,8 +2095,11 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             try:
                 if restore_capture is not None:
                     restore_capture()
+                saved_frames = []
                 if frames_dir:
-                    _save_error_frames(handler, frames_dir, ocr if ocr_ready else None, cloud, log)
+                    saved_frames = _save_error_frames(handler, frames_dir, ocr if ocr_ready else None, cloud, log)
+                if not _is_user_stopped(bridge):
+                    _notify_task_result(log, result_message, saved_frames, frames_dir, level=result_level)
                 if ocr is not None:
                     ocr.exit_ocr()
             finally:
@@ -1851,3 +2111,140 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                     log.logger.setLevel(original_level)
                     for output, level in existing_levels:
                         output.setLevel(level)
+
+def notify_host_failure(workdir, code):
+    """宿主按最终状态判定的真实故障（如 WebView 渲染进程退出、暂停超时、清理未完成）。
+
+    Python 侧此时可能因为收到停止信号而静默，这里由宿主补发一次 ERROR 通知；
+    按故障码独立去重，不被任务内已发的 ERROR 抑制，渠道未启用时由 notif 过滤。
+    """
+    _prepare_workspace(workdir)
+    from module.logger import log
+
+    host_code = str(code or "任务未完成")
+    message = _error_notification_message(host_code)
+    _notify_task_result(log, message, [], None, host_code=host_code)
+
+
+def cfg_get(key, default=None):
+    """从共享配置读值；配置模块尚未就绪时返回默认值。"""
+    try:
+        from module.config import cfg
+        return cfg.get_value(key, default)
+    except Exception:
+        return default
+
+
+# ── 消息推送（QQ 官方机器人）──────────────────────────────────────────────
+# 设置页随任务配置一起把推送开关和机器人参数传下来；每轮写入配置后刷新通知器。
+# 发送测试消息与自动绑定收件标识由设置页通过下面的两个入口直接调用。
+_NOTIFIER_DETAIL_LIMIT = 200
+QQBOT_DRAFT_KEYS = (
+    "notify_qqbot_appid",
+    "notify_qqbot_client_secret",
+    "notify_qqbot_openid",
+    "notify_qqbot_group_openid",
+)
+
+
+def _init_notifiers(log):
+    """按当前配置刷新推送渠道；初始化失败只记警告，不影响任务本身。"""
+    try:
+        from module.notification.manager import init_notifiers
+        init_notifiers()
+    except Exception as error:
+        log.warning(f"消息推送初始化失败：{error}")
+
+
+def _prepare_workspace(workdir):
+    """直接调用推送接口前把工作目录与导入路径切到解压目录，和 run 的入口保持一致。"""
+    os.chdir(workdir)
+    if workdir not in sys.path:
+        sys.path.insert(0, workdir)
+    os.environ["MARCH7TH_NON_INTERACTIVE"] = "1"
+
+
+def _qqbot_draft(payload):
+    """解析设置页传来的 QQ 官方机器人参数，四项与配置键同名，返回清理后的完整字典。"""
+    values = json.loads(payload or "{}")
+    if not isinstance(values, dict):
+        raise ValueError("QQ 官方机器人设置应为 JSON 对象")
+    draft = {}
+    for key in QQBOT_DRAFT_KEYS:
+        value = values.get(key, "")
+        if value is None:
+            value = ""
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            raise ValueError(f"{key} 应为字符串")
+        draft[key] = str(value).strip()
+    return draft
+
+
+def _qqbot_reply(ok, code="", detail="", **extra):
+    """给 App 的 JSON 结果：固定的 ok / code，失败时附一句说明（不包含凭证）。"""
+    if len(detail) > _NOTIFIER_DETAIL_LIMIT:
+        detail = detail[:_NOTIFIER_DETAIL_LIMIT] + "…"
+    return json.dumps({"ok": bool(ok), "code": str(code), "detail": str(detail), **extra}, ensure_ascii=False)
+
+
+def test_qqbot_notification(workdir, payload):
+    """按设置页当前填写的 QQ 官方机器人参数发送一条测试消息。
+
+    参数校验与发送沿用桌面端的 module.notification.channels.send_test，
+    返回 JSON：{"ok": bool, "code": str, "detail": str}。
+    """
+    _prepare_workspace(workdir)
+    try:
+        draft = _qqbot_draft(payload)
+    except Exception as error:
+        return _qqbot_reply(False, "config", str(error))
+    try:
+        from module.config import cfg
+        from module.notification import channels
+        delivery = channels.send_test(cfg, "qqbot", draft)
+    except Exception as error:
+        return _qqbot_reply(False, "failed", str(error))
+    return _qqbot_reply(delivery.success, delivery.code)
+
+
+def bind_qqbot_openid(workdir, payload, on_ready=None):
+    """临时监听机器人网关事件，捕获单聊 openid 或群聊 group_openid。
+
+    payload 含四项机器人参数（与配置键同名）、mode（user 或 group）、
+    可选的 verify_code（消息内容需包含的验证码）和 timeout（监听秒数，默认 60）。
+    on_ready 为网关就绪（收到 READY）时回调一次的 Java Runnable，供 App 提示用户发送验证码。
+    返回 JSON：成功时带 target（配置键名）与 value，失败时带 code 与说明。
+    """
+    _prepare_workspace(workdir)
+    try:
+        values = json.loads(payload or "{}")
+        if not isinstance(values, dict):
+            raise ValueError("绑定参数应为 JSON 对象")
+        draft = _qqbot_draft(json.dumps({key: values.get(key, "") for key in QQBOT_DRAFT_KEYS}, ensure_ascii=False))
+    except Exception as error:
+        return _qqbot_reply(False, "config", str(error))
+    mode = str(values.get("mode") or "")
+    if mode not in ("user", "group"):
+        return _qqbot_reply(False, "config", "绑定方式应为 user（单聊）或 group（群聊）")
+    if not draft["notify_qqbot_appid"] or not draft["notify_qqbot_client_secret"]:
+        return _qqbot_reply(False, "config", "请先填写机器人 AppID 和 AppSecret")
+    verify_code = str(values.get("verify_code") or "").strip()
+    try:
+        timeout = min(max(float(values.get("timeout", 60)), 1.0), 120.0)
+    except (TypeError, ValueError):
+        timeout = 60.0
+    try:
+        from module.notification.qqbot import QqBotOpenIdBinder
+        binder = QqBotOpenIdBinder(
+            {"appid": draft["notify_qqbot_appid"], "client_secret": draft["notify_qqbot_client_secret"]},
+            logging.getLogger("m7a.qqbot.bind"),
+        )
+        captured = binder.capture(mode, verify_code=verify_code or None, timeout=timeout, on_ready=on_ready)
+    except TimeoutError as error:
+        return _qqbot_reply(False, "timeout", str(error))
+    except ValueError as error:
+        return _qqbot_reply(False, "config", str(error))
+    except Exception as error:
+        return _qqbot_reply(False, "failed", str(error))
+    target = "notify_qqbot_openid" if mode == "user" else "notify_qqbot_group_openid"
+    return _qqbot_reply(True, target=target, value=captured)
