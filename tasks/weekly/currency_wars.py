@@ -13,7 +13,7 @@ import numpy as np
 
 from module.automation import auto
 from module.automation.automation import screenshot_retry_timeout
-from module.automation.input_base import GameWindowLost, input_wait_limit, observe_input_dispatch
+from module.automation.input_base import GameWindowLost, input_wait_limit, limit_input_deadline, observe_input_dispatch
 from module.config import cfg
 from module.config.platform import get_ui_profile
 from module.logger import log
@@ -430,8 +430,11 @@ class CurrencyWars:
             remaining = CAPTURE_SECONDS if self.deadline is None else min(CAPTURE_SECONDS, self.deadline - now)
             if until is not None:
                 remaining = min(remaining, until - now)
+            hard_deadline = self.deadline
+            if until is not None:
+                hard_deadline = until if hard_deadline is None else min(hard_deadline, until)
             try:
-                with screenshot_retry_timeout(remaining):
+                with limit_input_deadline(hard_deadline), screenshot_retry_timeout(remaining):
                     frame = self._capture()
                 page = frame.page
             except CurrencyWarsTerminalError:

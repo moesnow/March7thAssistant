@@ -718,12 +718,12 @@ def test_capture_while_minimized_releases_held_key_and_reports_after_bounded_wai
     automation.logger=Mock()
     screenshot=Mock(side_effect=AssertionError('must not capture minimized window'))
     monkeypatch.setattr(Screenshot,'take_screenshot',screenshot)
-    with pytest.raises(InputInterrupted, match='最小化.*已等待 60 秒'):
+    with pytest.raises(InputInterrupted, match='最小化.*已等待 120 秒'):
         automation.take_screenshot()
     assert posts(b.api,0x101)
     assert not b.input._keys
     screenshot.assert_not_called()
-    assert 60 <= b.clock.now < 62
+    assert 120 <= b.clock.now < 122
 
 
 def test_recreated_target_drops_previous_mouse_position(backend):
@@ -1946,7 +1946,7 @@ def test_short_screenshot_timeout_still_waits_full_window_budget_when_minimized(
     assert result is not None
     assert 12.0 <= b.clock.now < 14.0
     b.notify.assert_called_once()
-    assert '60 秒' in b.notify.call_args.args[1]
+    assert '120 秒' in b.notify.call_args.args[1]
 
     # 2) screenshot_retry_timeout(0) 零秒探测（如保存错误截图）仍立即失败、不等待、不提醒
     b.api.minimized = True
@@ -1999,7 +1999,12 @@ def test_default_window_notify_respects_winotify_config_and_runs_async(monkeypat
     module._default_window_notify('三月七小助手', '测试跳过')
     assert sent == []
 
-    monkeypatch.setattr(cfg, 'get_value', lambda key, default=None: True if key == 'notify_winotify_enable' else default)
+    # 总开关关闭、渠道开启时也不发通知
+    monkeypatch.setattr(cfg, 'get_value', lambda key, default=None: False if key == 'notification_enable' else (True if key == 'notify_winotify_enable' else default))
+    module._default_window_notify('三月七小助手', '总开关关闭')
+    assert sent == []
+
+    monkeypatch.setattr(cfg, 'get_value', lambda key, default=None: True if key in ('notification_enable', 'notify_winotify_enable') else default)
     module._default_window_notify('三月七小助手', '窗口已最小化')
     assert done.wait(2.0)
     assert sent == [(True, '三月七小助手', '窗口已最小化')]

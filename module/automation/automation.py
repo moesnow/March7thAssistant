@@ -279,22 +279,15 @@ class Automation(metaclass=SingletonMeta):
             background = getattr(handler, 'is_background', False) is True
             if background:
                 # 窗口暂时不可用（最小化、重建等）时等待恢复，与前台截图找不到窗口时的重试时限一致；
-                # 仅在窗口最小化且允许等待（timeout > 0、非 GUI 线程短限）时，不被单次短截图超时
-                # （例如货币战争 CAPTURE_SECONDS=3）压扁，留足窗口还原时间且不消耗本次截图剩余预算。
+                # 仅在 timeout > 0 时允许 wait_for_window() 在内部复用单次窗口检查结果，对最小化场景
+                # 放宽到 WINDOW_MINIMIZED_WAIT_SECONDS（仍受 input_deadline / _input_wait_limit 约束）。
+                from .input_base import _expand_minimized_window_wait
                 wait_started = time.monotonic()
-                wait_budget = max(0.0, deadline - wait_started)
-                if timeout > 0:
-                    from .background_input import WINDOW_WAIT_SECONDS
-                    from .input_base import _input_wait_limit, input_deadline
-                    from .windows_input import WINDOW_MINIMIZED
-                    if (_input_wait_limit.get() is None and wait_budget < WINDOW_WAIT_SECONDS
-                            and getattr(handler, 'window_problem', lambda: None)() == WINDOW_MINIMIZED):
-                        expanded = float(WINDOW_WAIT_SECONDS)
-                        op_deadline = input_deadline.get()
-                        if op_deadline is not None:
-                            expanded = min(expanded, max(0.0, op_deadline - wait_started))
-                        wait_budget = max(wait_budget, expanded)
-                handler.wait_for_window(wait_budget)
+                token = _expand_minimized_window_wait.set(timeout > 0)
+                try:
+                    handler.wait_for_window(max(0.0, deadline - wait_started))
+                finally:
+                    _expand_minimized_window_wait.reset(token)
                 waited = time.monotonic() - wait_started
                 if waited > 0:
                     deadline += waited

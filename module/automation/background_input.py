@@ -7,8 +7,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from .input_base import (
-    GameWindowLost, InputBase, InputInterrupted, _input_wait_limit,
-    input_deadline_reached, input_wait_limit, limit_input_deadline, record_input_dispatch,
+    GameWindowLost, InputBase, InputInterrupted, _expand_minimized_window_wait, _input_wait_limit,
+    input_deadline, input_deadline_reached, input_wait_limit, limit_input_deadline, record_input_dispatch,
 )
 from .windows_input import (WINDOW_EMPTY, WINDOW_EXITED, WINDOW_HIDDEN, WINDOW_MINIMIZED, WINDOW_MISSING,
                             CursorUnavailable, WindowGoneError)
@@ -111,6 +111,8 @@ _WINDOW_TEXT = {
 
 # 窗口暂时不可用（最小化、隐藏、重建）时，截图和输入最多等待多久（秒），与前台截图找不到窗口时的重试时限一致。
 WINDOW_WAIT_SECONDS = 60
+# 窗口最小化且已发出桌面提醒时，给用户留出更充裕的还原时间（2 分钟）。
+WINDOW_MINIMIZED_WAIT_SECONDS = 120
 
 
 def _default_window_notify(title, message, logger=None):
@@ -119,7 +121,7 @@ def _default_window_notify(title, message, logger=None):
         return
     try:
         from module.config import cfg
-        if not cfg.get_value('notify_winotify_enable', True):
+        if not cfg.get_value('notification_enable', True) or not cfg.get_value('notify_winotify_enable', True):
             return
     except Exception:
         return
@@ -242,6 +244,15 @@ class BackgroundInput(InputBase):
         self._release_quietly()
         if self._window_wait_expired and problem != WINDOW_EXITED:
             raise self._window_timeout(problem, timeout)
+        if (problem == WINDOW_MINIMIZED and timeout > 0
+                and _expand_minimized_window_wait.get()
+                and _input_wait_limit.get() is None
+                and timeout < WINDOW_MINIMIZED_WAIT_SECONDS):
+            expanded = float(WINDOW_MINIMIZED_WAIT_SECONDS)
+            op_deadline = input_deadline.get()
+            if op_deadline is not None:
+                expanded = min(expanded, max(0.0, op_deadline - time.monotonic()))
+            timeout = max(timeout, expanded)
         if problem != WINDOW_EXITED and timeout > 0:
             if self.logger:
                 hint = '，请将游戏窗口还原（可以留在其他窗口之后，无需切到前台）' if problem == WINDOW_MINIMIZED else ''
