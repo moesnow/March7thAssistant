@@ -285,9 +285,22 @@ class StellarChallenge:
             return
         if not auto.click_element_with_pos(button):
             raise RuntimeError("确认末日幻影星启编队失败")
+        auto_confirm_reset = (
+            callable(getattr(self.challenge, "_auto_team_stage_resolver", None))
+            or bool(getattr(self.challenge, "_auto_stellar_chase", False))
+        )
+        reset_confirmed = False
         for _ in range(10):
             if auto.find_element("当前队伍", "text", crop=(0.36, 0.70, 0.15, 0.07), include=False):
                 return
+            if auto_confirm_reset and not reset_confirmed and auto.find_element(
+                "重置对应关卡", "text", crop=(0.24, 0.36, 0.52, 0.22), include=True
+            ):
+                if auto.click_element("确认", "text", crop=(0.50, 0.56, 0.25, 0.14), max_retries=2, include=False):
+                    reset_confirmed = True
+                    log.info("检测到更换编队重置成绩确认弹窗，已点击确认")
+                    time.sleep(1.0)
+                    continue
             time.sleep(1)
         raise RuntimeError("确认编队后未返回末日幻影节点详情页")
 

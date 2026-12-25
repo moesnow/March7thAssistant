@@ -33,6 +33,7 @@ from module.logger import log
 from tasks.base.task_steps import FATAL_GAME_ERRORS
 from utils import paths
 from .combat_model import (
+    THREE_SP_PER_TURN_KEYS,
     calc_break_level_mult,
     calc_crit_mult,
     calc_def_mult,
@@ -848,6 +849,7 @@ def _compute_character_metrics(
         same_path_count=2,
         has_memosprite=(char_path == "记忆"),
         has_summon_or_memo=(char_path == "记忆" or char_key in ("JingYuan", "TopazandNumby", "Lingsha")),
+        can_spend_3sp_per_turn=(char_key in THREE_SP_PER_TURN_KEYS),
         source_element=str(char.get("element") or ""),
     )
 
@@ -2034,7 +2036,7 @@ def detect_weaknesses_in_roi(
     if roi_h < 16 or roi_w < 16:
         return set()
 
-    hits: list[tuple[float, str, int]] = []
+    hits: list[tuple[float, str, int, int]] = []
     for elem_name, filename in ELEMENT_TEMPLATE_FILES.items():
         tpl_path = tdir / filename
         if not tpl_path.is_file():
@@ -2044,7 +2046,8 @@ def detect_weaknesses_in_roi(
             continue
         best_score = -1.0
         best_cx = 0
-        for scale in (0.50, 0.54, 0.58, 0.62, 0.66, 0.70):
+        best_tw = 20
+        for scale in (0.28, 0.32, 0.36, 0.42, 0.50, 0.54, 0.58, 0.62, 0.66, 0.70):
             tw = max(8, int(tpl.shape[1] * scale))
             th = max(8, int(tpl.shape[0] * scale))
             if tw >= roi_w or th >= roi_h:
@@ -2055,15 +2058,16 @@ def detect_weaknesses_in_roi(
             if val > best_score:
                 best_score = float(val)
                 best_cx = loc[0] + tw // 2
+                best_tw = tw
         if best_score >= threshold:
-            hits.append((best_score, elem_name, best_cx))
+            hits.append((best_score, elem_name, best_cx, best_tw))
 
     hits.sort(reverse=True)
-    chosen: list[tuple[float, str, int]] = []
-    for sc, elem_name, cx in hits:
-        if all(abs(cx - existing_cx) > 20 for _, _, existing_cx in chosen):
-            chosen.append((sc, elem_name, cx))
-    return {elem_name for _, elem_name, _ in chosen}
+    chosen: list[tuple[float, str, int, int]] = []
+    for sc, elem_name, cx, tw in hits:
+        if all(abs(cx - existing_cx) > max(12, int(min(tw, existing_tw) * 0.65)) for _, _, existing_cx, existing_tw in chosen):
+            chosen.append((sc, elem_name, cx, tw))
+    return {elem_name for _, elem_name, _, _ in chosen}
 
 
 def extract_stage_context_from_image(
@@ -2099,7 +2103,7 @@ def extract_stage_context_from_image(
         cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
         if x1 < 620 and 120 <= cy <= 520:
             buff_parts.append(text)
-        if "建议属性" in text and x1 > 700:
+        if "建议属性" in text and x1 > 600:
             label_boxes.append((x1, y1, x2, y2))
         if "污染等级" in text:
             corruption_ys.append(cy)
@@ -2109,9 +2113,9 @@ def extract_stage_context_from_image(
     if len(label_boxes) == team_count:
         for x1, y1, x2, y2 in label_boxes:
             rx1 = max(0, int(x2 - 8))
-            ry1 = max(0, int(y1 - 16))
+            ry1 = max(0, int(y1 - 24))
             rx2 = min(1920, int(x2 + 220))
-            ry2 = min(1080, int(y2 + 22))
+            ry2 = min(1080, int(y2 + 24))
             node_crops.append((rx1, ry1, rx2, ry2))
     elif team_count == 3:
         # 3 节点星启编队默认行位置（实测 1920x1080）
@@ -2123,13 +2127,26 @@ def extract_stage_context_from_image(
             node_crops.append((int(0.80 * 1920), int(cy * 1080), int(0.98 * 1920), int((cy + 0.09) * 1080)))
 
     node_weaknesses: list[set[str]] = []
+    node_mids = [(ry1 + ry2) / 2.0 for _, ry1, _, ry2 in node_crops]
+    corrupted_nodes: set[int] = set()
+    for cy in corruption_ys:
+        # 末日幻影星启的「污染等级」在节点立绘顶部（位于「建议属性」上方约 168px），混沌/虚构位于同栏附近；
+        # 按最近节点归属且限定合理纵向跨度（[-90, +210]），同时兼容三模式
+        best_idx = None
+        best_dist = float("inf")
+        for idx, mid in enumerate(node_mids):
+            delta = mid - cy
+            if -90.0 <= delta <= 210.0 and abs(delta) < best_dist:
+                best_dist = abs(delta)
+                best_idx = idx
+        if best_idx is not None:
+            corrupted_nodes.add(best_idx)
+
     node_weights: list[float] = []
-    for rx1, ry1, rx2, ry2 in node_crops:
+    for idx, (rx1, ry1, rx2, ry2) in enumerate(node_crops):
         roi = img1080[ry1:ry2, rx1:rx2]
         node_weaknesses.append(detect_weaknesses_in_roi(roi, templates_dir=templates_dir))
-        cy_mid = (ry1 + ry2) / 2.0
-        has_corruption = any(abs(cy - cy_mid) < 120 for cy in corruption_ys)
-        node_weights.append(1.18 if has_corruption else 1.0)
+        node_weights.append(1.18 if idx in corrupted_nodes else 1.0)
 
     return StageContext(
         buff_text=" ".join(buff_parts),

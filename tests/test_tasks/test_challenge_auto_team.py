@@ -1427,12 +1427,40 @@ def test_combat_model_p2_regressions(monkeypatch):
     assert mod_memo.cd == pytest.approx(62.0)  # 凯歌祝捷 30 + 奇想蕉乐园 32
     assert any(tag == "relic:永恒之地" and val == pytest.approx(8.0) for tag, _, val in mod_memo.unique_team_effects)
 
-    # 7) 正式导出名「天国@直播间」正确命中 2 件套暴伤加成
+    # 7) 正式导出名「天国@直播间」正确命中 2 件套，且仅对单回合可耗 >=3 战技点的角色生效（飞霄不触发，Archer/火花触发）
     livestream_char = {"relics": {"sets": [{"name": "天国@直播间", "pieces": 2}]}}
-    mod_live = combat_model.get_relic_set_modifiers(
+    mod_live_ok = combat_model.get_relic_set_modifiers(
         livestream_char, spd=134.0, hp=3200.0, atk=2800.0, cr=80.0, be=0.0, elation=0.0,
+        can_spend_3sp_per_turn=True,
     )
-    assert mod_live.cd == pytest.approx(32.0)
+    mod_live_no = combat_model.get_relic_set_modifiers(
+        livestream_char, spd=134.0, hp=3200.0, atk=2800.0, cr=80.0, be=0.0, elation=0.0,
+        can_spend_3sp_per_turn=False,
+    )
+    assert mod_live_ok.cd == pytest.approx(32.0)
+    assert mod_live_no.cd == pytest.approx(0.0)
+    feixiao_live = _mk_entry("飞霄", "巡猎", "风", sets=[{"name": "天国@直播间", "pieces": 2}])
+    feixiao_none = _mk_entry("飞霄", "巡猎", "风", sets=[])
+    assert feixiao_live["dps_output"] == pytest.approx(feixiao_none["dps_output"])
+
+    # 5b) 「勿忘她的火焰」受赠对象遵循实际开战规则：击破姬子 + 大丽花 + 佩拉(攻击开怪) + 灵砂时，开战位为佩拉，姬子不误吃 32% 击破增伤
+    himeko_break_no = [
+        _mk_entry("姬子", "智识", "火", be=240.0),
+        _mk_entry("大丽花", "虚无", "火", be=180.0, lc=blank_nihility_lc),
+        _mk_entry("佩拉", "虚无", "冰", be=20.0),
+        _mk_entry("灵砂", "丰饶", "火", be=160.0),
+    ]
+    himeko_break_no[0]["profile"] = "break"
+    himeko_break_yes = [
+        dict(himeko_break_no[0]),
+        _mk_entry("大丽花", "虚无", "火", be=180.0, lc=flame_lc),
+        himeko_break_no[2],
+        himeko_break_no[3],
+    ]
+    assert combat_model._select_combat_starter_key(himeko_break_yes, meta) == "Pela"
+    sim_hb0 = combat_model.simulate_team_damage(himeko_break_no, "memoryofchaos", meta=meta)
+    sim_hb1 = combat_model.simulate_team_damage(himeko_break_yes, "memoryofchaos", meta=meta)
+    assert sim_hb1["member_damages"][0] == pytest.approx(sim_hb0["member_damages"][0], rel=1e-6)
 
     # 8) 「舞！舞！舞！」全队拉条增量严格绑定装备者终结技次数，而非机械乘以高速队友的行动次数
     dps_base = _mk_entry("Archer", "巡猎", "量子", spd=160.0)
@@ -1454,6 +1482,66 @@ def test_combat_model_p2_regressions(monkeypatch):
     assert 1.02 < slow_ratio < 1.10
     # 高速高充能装备者开大更频繁，给同一名主 C 带来的拉条收益明显高于慢速低充能装备者
     assert fast_ratio > slow_ratio + 0.03
+
+
+def test_apocalyptic_stellar_confirm_reset_popup_and_corruption_alignment(monkeypatch):
+    """验证末日幻影星启自动追打确认编队时自动处理重置成绩弹窗，以及节点顶部污染等级归属。"""
+    import numpy as np
+    from types import SimpleNamespace
+    from tasks.challenge import stellar as stellar_mod
+
+    # 1) 末日星启编队确认后弹出「重置对应关卡」弹窗时，自动配队/星启追打模式下自动点击确认并成功返回节点详情页
+    state = {"popup_confirmed": False, "clicks": []}
+
+    class FakeAuto:
+        matched_text = "确认"
+
+        def find_element(self, target, find_type="text", **kwargs):
+            if target == ["确认", "前往挑战"]:
+                self.matched_text = "确认"
+                return ((1680, 980), (1720, 1000))
+            if target == "当前队伍":
+                return ((720, 780), (820, 810)) if state["popup_confirmed"] else None
+            if target == "重置对应关卡":
+                return ((640, 460), (960, 500)) if not state["popup_confirmed"] else None
+            return None
+
+        def click_element_with_pos(self, pos):
+            state["clicks"].append(("pos", pos))
+            return True
+
+        def click_element(self, target, find_type="text", **kwargs):
+            state["clicks"].append(("text", target))
+            if target == "确认":
+                state["popup_confirmed"] = True
+                return True
+            return False
+
+    fake_challenge = SimpleNamespace(
+        name="末日幻影",
+        _auto_stellar_chase=True,
+        _auto_team_stage_resolver=None,
+    )
+    sc = object.__new__(stellar_mod.StellarChallenge)
+    sc.challenge = fake_challenge
+    monkeypatch.setattr(sc, "_apocalyptic_team_screen", lambda: True)
+    monkeypatch.setattr(stellar_mod, "auto", FakeAuto())
+    monkeypatch.setattr(stellar_mod.time, "sleep", lambda _s: None)
+    sc._confirm_apocalyptic_teams()
+    assert state["popup_confirmed"] is True
+    assert ("text", "确认") in state["clicks"]
+
+    # 2) 末日星启「污染等级3」位于节点立绘顶部（距「建议属性」约 168px），仍应准确归属到节点 1
+    blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr_results = [
+        ([[734, 202], [836, 202], [836, 229], [734, 229]], ("污染等级3", 0.99)),
+        ([[709, 371], [791, 371], [791, 395], [709, 395]], ("建议属性", 0.99)),
+        ([[708, 587], [793, 587], [793, 610], [708, 610]], ("建议属性", 0.99)),
+        ([[709, 804], [791, 804], [791, 825], [709, 825]], ("建议属性", 0.99)),
+    ]
+    ctx = auto_team.extract_stage_context_from_image(blank, team_count=3, ocr_results=ocr_results)
+    assert ctx.node_weights == [1.18, 1.0, 1.0]
+
 
 
 

@@ -46,6 +46,11 @@ NON_ENERGY_ULT_KEYS: frozenset[str] = frozenset({
     "Castorice", "Acheron", "Feixiao", "Cyrene", "SilverWolfLV999", "AeonAha",
 })
 
+# 具备单回合消耗 >=3 点战技点机制的角色（「天国@直播间」2 件套 32% 暴伤触发条件）
+THREE_SP_PER_TURN_KEYS: frozenset[str] = frozenset({
+    "Archer", "DanHengImbibitorLunae", "Qingque", "Sparxie",
+})
+
 
 def normalize_gear_name(name: str) -> str:
     """规范化光锥/遗器名称，容错 OCR 常见标点与 @ 符号差异（如「」『』：•・ @ 空格）。"""
@@ -453,6 +458,7 @@ def get_relic_set_modifiers(
     same_path_count: int = 1,
     has_memosprite: bool = False,
     has_summon_or_memo: bool = False,
+    can_spend_3sp_per_turn: bool = False,
     node_weaknesses: set[str] | None = None,
     source_element: str = "",
 ) -> CombatModifiers:
@@ -560,7 +566,7 @@ def get_relic_set_modifiers(
         mod.dmg_pct += 20.0
     if has("停转的萨", 2) and (cr + mod.cr >= 50.0 or cr <= 0):
         mod.dmg_pct += 15.0
-    if has("天国@直播间", 2):
+    if has("天国@直播间", 2) and can_spend_3sp_per_turn:
         mod.cd += 32.0
     if has("零号关卡", 2):
         mod.cd += 32.0 if elation >= 80.0 else (20.0 if elation >= 40.0 else 12.0)
@@ -1070,6 +1076,33 @@ def get_character_kit_and_eidolon_modifiers(
     return mod
 
 
+def _select_combat_starter_key(members: list[dict[str, Any]], meta: dict[str, Any]) -> str:
+    """复用与实战秘技规划一致的开怪位优先级，返回队内负责开战的角色 key。"""
+    if not members:
+        return ""
+    priority_starters = set(meta.get("technique_priority_starter_keys", ()))
+    state_engage = set(meta.get("technique_state_engage_keys", ()))
+    attack_engage = set(meta.get("technique_attack_engage_keys", ()))
+
+    def _priority(item: dict[str, Any]) -> tuple[int, float]:
+        key = str(item.get("key") or "")
+        dps_val = float(item.get("dps_output", 0.0))
+        role = str(item.get("role") or "")
+        if key in priority_starters:
+            return (5, dps_val)
+        if key in state_engage and role == "dps":
+            return (4, dps_val)
+        if key in attack_engage and role == "dps":
+            return (3, dps_val)
+        if key in attack_engage:
+            return (2, dps_val)
+        if role == "dps":
+            return (1, dps_val)
+        return (0, dps_val)
+
+    return str(max(members, key=_priority).get("key") or "")
+
+
 def simulate_team_damage(
     members: list[dict[str, Any]],
     mode: str,
@@ -1140,6 +1173,7 @@ def simulate_team_damage(
             same_path_count=path_counts.get(path, 1),
             has_memosprite=(path == "记忆"),
             has_summon_or_memo=(path == "记忆" or key in ("JingYuan", "TopazandNumby", "Lingsha")),
+            can_spend_3sp_per_turn=(key in THREE_SP_PER_TURN_KEYS),
             node_weaknesses=node_weaknesses,
             source_element=str(mem.get("element") or ""),
         )
@@ -1221,6 +1255,9 @@ def simulate_team_damage(
     # 2. 汇总全队共享乘区（精确按 (tag, field) 去重官方「同类效果无法叠加」条目，不影响角色自身其余技能增益）
     team_agg = CombatModifiers()
     unique_best: dict[tuple[str, str], float] = {}
+    # 「勿忘她的火焰」受赠对象按官方规则判定：另一位开战队友优先，若装备者本人即开战位则取击破特攻最高的非装备者队友
+    starter_key = _select_combat_starter_key(members, meta)
+    break_partner_bonus_by_key: dict[str, float] = {}
     dot_beneficiaries = set(meta.get("dot_beneficiary_keys", ())) | set(meta.get("dot_scaling_keys", ()))
     team_dot_count = sum(1 for m in members if m["key"] in dot_beneficiaries)
     team_elation_count = path_counts.get("欢愉", 0)
@@ -1235,6 +1272,19 @@ def simulate_team_damage(
         ):
             setattr(team_agg, tf, getattr(team_agg, tf) + getattr(mod, tf))
         for tag, fname, val in mod.unique_team_effects:
+            if fname == "carry_break_dmg_pct":
+                other_members = [m for m in members if m["key"] != mem["key"]]
+                if not other_members:
+                    continue
+                if starter_key and starter_key != mem["key"]:
+                    recipient_key = starter_key
+                else:
+                    recipient_key = str(
+                        max(other_members, key=lambda m: float(m.get("be", 0.0)))["key"]
+                    )
+                if val > break_partner_bonus_by_key.get(recipient_key, 0.0):
+                    break_partner_bonus_by_key[recipient_key] = val
+                continue
             if fname.startswith("carry_") and mem["key"] == primary_key:
                 continue
             k = (tag, fname)
@@ -1418,8 +1468,9 @@ def simulate_team_damage(
             lv_mult = calc_break_level_mult(char_lv) / 3767.55
             be_mult = 1.0 + max(combat_be, 0.0) / 100.0
             wbe_mult = 1.0 + (mod.wbe + team_agg.team_wbe) / 100.0
-            # 「勿忘她的火焰」同类效果不可叠加：同时佩戴与受赠时取最大值，且仅对击破伤害乘区生效
-            eff_break_dmg_pct = max(mod.break_dmg_pct, team_agg.carry_break_dmg_pct) if is_primary else mod.break_dmg_pct
+            # 「勿忘她的火焰」同类效果不可叠加：仅对装备者及按开战/最高击破规则判定的受赠队友生效，且仅作用于击破伤害乘区
+            partner_break_dmg = break_partner_bonus_by_key.get(key, 0.0)
+            eff_break_dmg_pct = max(mod.break_dmg_pct, partner_break_dmg, team_agg.carry_break_dmg_pct if is_primary else 0.0)
             break_dmg_mult = 1.0 + max(eff_break_dmg_pct, 0.0) / 100.0
             sb_mult = 1.25 if team_has_superbreak else 0.72
             per_action = 46.0 * lv_mult * be_mult * wbe_mult * break_dmg_mult * sb_mult * def_mult * res_mult * vuln_mult * true_dmg_mult
