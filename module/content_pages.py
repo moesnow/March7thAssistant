@@ -116,6 +116,10 @@ PAGES = (
         Group("materials", "资产处理"),
         Group("relics", "遗器清理", True),
     )),
+    Page("dreamland", "二相乐园游梦记", "special", "UiIcon.SOUND_WAVE", "限时", (
+        Group("header", "领奖进度"),
+        Group("options", "活动选项"),
+    )),
     Page("kitchen", "欢闹厨房", "special", "UiIcon.FOOD", "限时", (
         Group("header", "领奖进度"),
     )),

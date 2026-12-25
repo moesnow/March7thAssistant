@@ -117,7 +117,7 @@ def test_startup_schedules_remembered_autoplot(window, monkeypatch, qtbot):
     ('external', 'power', False), ('manual', 'main', False),
     ('full', 'main', False), ('overview', 'power', False), ('shortcut', 'daily', False),
     ('tools', 'screen_test', False), ('tools', 'character_export', False),
-    ('tools', 'redemption', False), ('special', 'kitchen', False),
+    ('tools', 'redemption', False), ('special', 'kitchen', False), ('special', 'dreamland', False),
     pytest.param('tools', 'mobileui_update', False,
                  marks=pytest.mark.skipif(sys.platform != 'win32', reason='触屏模式入口仅支持 Windows')),
     ('notify', 'notify', False),
@@ -303,3 +303,98 @@ def test_idle_prewarm_isolates_failures_without_infinite_retry(window, monkeypat
     window._runPrewarmStep()
     assert calls == [1]
     assert "settingInterface" in window._pages
+
+
+@pytest.fixture
+def _no_auto_prewarm(monkeypatch):
+    """避免慢速环境下 window fixture 等待期间自动预热提前构造页面。"""
+    from app.main_window import MainWindow
+
+    monkeypatch.setattr(MainWindow, "_schedulePrewarm", lambda *a, **k: None)
+
+
+def test_backend_switch_skips_unbuilt_pages_and_avoids_spurious_rebuild(_no_auto_prewarm, window, monkeypatch):
+    """单账号切换运行方式不应提前构造未打开页面，也不应触发账号绑定重建。"""
+    from app import main_window as module
+    from app.content import backend
+    from module.config import cfg
+
+    window._prewarm_timer.stop()
+    window.stackedWidget.setAnimationEnabled(False)
+    monkeypatch.setattr(module.auto, "reload_connection", Mock())
+    monkeypatch.setattr(module.screen, "reload_profile", Mock())
+    # 恢复可写内存配置（不落盘），以便 backend.switch_backend 真正切换控制后端。
+    monkeypatch.setattr(cfg, "set_values", lambda values: cfg.config.update(values))
+
+    binding_events = Mock()
+    window.accountModel.bindingChanged.connect(binding_events)
+
+    # 1. 仅打开设置页，其余页面尚未构建：切换运行方式不得强制构建 taskInterface / specialInterface / toolsInterface
+    window.openPage("settingInterface")
+    assert window.builtPage("taskInterface") is None
+    assert window.builtPage("specialInterface") is None
+    assert window.builtPage("toolsInterface") is None
+
+    assert backend.switch_backend(window, "cloud") is True
+    assert backend.switch_backend(window, "adb") is True
+    assert window.builtPage("taskInterface") is None
+    assert window.builtPage("specialInterface") is None
+    assert window.builtPage("toolsInterface") is None
+    binding_events.assert_not_called()
+
+    # 2. 即使任务页和专项页已构建，单账号下切换运行方式也不会触发 rebuild
+    task = window.ensurePage("taskInterface")
+    special = window.ensurePage("specialInterface")
+    task_rebuild = Mock(wraps=task.rebuild)
+    special_rebuild = Mock(wraps=special.rebuild)
+    monkeypatch.setattr(task, "rebuild", task_rebuild)
+    monkeypatch.setattr(special, "rebuild", special_rebuild)
+
+    assert backend.switch_backend(window, "cloud") is True
+    binding_events.assert_not_called()
+    task_rebuild.assert_not_called()
+    special_rebuild.assert_not_called()
+
+
+def test_task_and_special_rebuild_only_builds_current_subpage_and_defers_rest(window, qtbot):
+    """全量预热后触发 rebuild 时只同步重建当前子页，其余子页按需延迟恢复状态。"""
+    window._prewarm_timer.stop()
+    window.stackedWidget.setAnimationEnabled(False)
+
+    # 1. TaskInterface：预建全部子任务页并折叠非当前任务的可折叠分组、设置滚动位置
+    task = window.ensurePage("taskInterface")
+    for task_id in list(task.pages):
+        task.ensurePage(task_id)
+    assert len(task.pages.built()) == len(task.pages)
+
+    other_id = next(tid for tid in task.pages if tid != "power")
+    other_page = task.pages[other_id]
+    collapsible_key = next((k for k, v in other_page.views.items() if v.header is not None), None)
+    if collapsible_key is not None:
+        initial_expanded = other_page.views[collapsible_key].isExpanded()
+        other_page.views[collapsible_key].setExpanded(not initial_expanded)
+
+    task.showTask("power")
+    task.rebuild(account_changed=True)
+
+    # 重建后仅立即构造当前选中的 power 子页，其余子页交回懒加载/预热
+    assert set(task.pages.built()) == {"power"}
+    assert task.currentTask() == "power"
+
+    # 访问其它子页时自动按需构建并恢复之前的分组展开状态
+    rebuilt_other = task.ensurePage(other_id)
+    assert other_id in task.pages.built()
+    if collapsible_key is not None:
+        assert rebuilt_other.views[collapsible_key].isExpanded() is (not initial_expanded)
+
+    # 2. SpecialInterface：同理，rebuild 只同步构建当前选中的专项子页
+    special = window.ensurePage("specialInterface")
+    for sid in list(special.pages):
+        special.ensurePage(sid)
+    assert len(special.pages.built()) == len(special.pages)
+    target_special = list(special.pages)[-1]
+    special.showTask(target_special)
+    special.rebuild(account_changed=True)
+    assert set(special.pages.built()) == {target_special}
+    assert special.currentTask() == target_special
+

@@ -623,8 +623,8 @@ class TaskModelTest {
         assertTrue(decoded.isValid)
         assertEquals(108, decoded.toSettings(catalog).size)
 
-        // 网页版云游戏开放全部 13 项电脑版任务；ADB 触屏仅保留 4 项。
-        assertEquals(13, WEBVIEW_CLOUD_TASKS.size)
+        // 网页版云游戏开放全部 14 项电脑版任务；ADB 触屏仅保留 4 项。
+        assertEquals(14, WEBVIEW_CLOUD_TASKS.size)
         assertEquals(setOf(TaskId.ROUTINE, TaskId.DAILY, TaskId.POWER, TaskId.REDEEM), ADB_TASKS)
         for (id in TaskId.entries) {
             assertTrue(id.name, id.isSupportedIn(RunMode.WEBVIEW_CLOUD))

@@ -1323,4 +1323,363 @@ def test_pc_queue_unlimited_waits_past_120_minutes_without_timeout(monkeypatch):
     controller._confirm_viewport_resolution.assert_called_once()
 
 
+def test_pc_change_auto_battle_fetches_uid_on_first_launch_and_merges_existing():
+    """PC 云游戏：首次无 App_LastUserID 时通过网页接口补全 UID，切号时合并写入，失败静默降级且日志不泄露 UID。"""
+    import json
+
+    storage: dict[str, str] = {}
+    async_calls: list[tuple] = []
+
+    def make_driver(async_result):
+        driver = MagicMock()
+        driver.command_executor._client_config.timeout = 120
+
+        def exec_sync(script, *args):
+            if "localStorage.getItem('cg_hkrpg_cn_cloudData')" in script:
+                return storage.get("cg_hkrpg_cn_cloudData")
+            if "localStorage.setItem('cg_hkrpg_cn_cloudData'" in script:
+                storage["cg_hkrpg_cn_cloudData"] = args[0]
+                return None
+            return None
+
+        def exec_async(script, *args):
+            async_calls.append((script, args))
+            if isinstance(async_result, Exception):
+                raise async_result
+            return async_result
+
+        driver.execute_script.side_effect = exec_sync
+        driver.execute_async_script.side_effect = exec_async
+        return driver
+
+    controller = object.__new__(CloudGameController)
+    controller._webkit_session = None
+    controller.cfg = SimpleNamespace(browser_type="integrated", auto_battle_detect_enable=True)
+    controller.logger = MagicMock()
+
+    # 1. 登录前 fetch_uid=False：不触发异步请求，不输出“下次启动时自动配置”提示
+    controller.driver = make_driver(["100000001"])
+    controller.change_auto_battle(True, fetch_uid=False)
+    assert async_calls == []
+    saved = json.loads(json.loads(storage["cg_hkrpg_cn_cloudData"])["value"]["RPGCloudSave"])
+    assert saved["IntDicts"]["OtherSettings_AutoBattleOpen"] == 1
+    assert saved["IntDicts"]["OtherSettings_IsSaveBattleSpeed"] == 1
+    assert "User_100000001_SpeedUpOpen" not in saved["IntDicts"]
+    controller.logger.info.assert_not_called()
+
+    # 2. 登录后 fetch_uid=True：首次无 App_LastUserID，应补全 UID 写入二倍速，且日志不泄露明文 UID
+    controller.driver = make_driver(["100000001", "0", "bad", "100000001"])
+    controller.change_auto_battle(True, fetch_uid=True)
+    assert len(async_calls) == 1
+    assert async_calls[0][1][0] == CloudGameController.GAME_ROLES_API_URL
+    saved = json.loads(json.loads(storage["cg_hkrpg_cn_cloudData"])["value"]["RPGCloudSave"])
+    assert saved["IntDicts"]["User_100000001_SpeedUpOpen"] == 1
+    assert "User_0_SpeedUpOpen" not in saved["IntDicts"]
+    assert "App_LastUserID" not in saved["IntDicts"]
+    for call_args in controller.logger.debug.call_args_list + controller.logger.info.call_args_list:
+        assert "100000001" not in str(call_args)
+
+    # 3. 切号场景：保留已有 App_LastUserID 同时为新账号写入二倍速
+    saved["IntDicts"]["App_LastUserID"] = 100000001
+    storage["cg_hkrpg_cn_cloudData"] = json.dumps({"value": {"RPGCloudSave": json.dumps(saved)}})
+    controller.driver = make_driver(["100000002"])
+    controller.change_auto_battle(True, fetch_uid=True)
+    saved = json.loads(json.loads(storage["cg_hkrpg_cn_cloudData"])["value"]["RPGCloudSave"])
+    assert saved["IntDicts"]["App_LastUserID"] == 100000001
+    assert saved["IntDicts"]["User_100000001_SpeedUpOpen"] == 1
+    assert saved["IntDicts"]["User_100000002_SpeedUpOpen"] == 1
+
+    # 4. 首次无 UID 且异步请求抛错：静默降级不抛错，并给出提示
+    storage.clear()
+    controller.logger.reset_mock()
+    controller.driver = make_driver(RuntimeError("network error"))
+    controller.change_auto_battle(True, fetch_uid=True)
+    saved = json.loads(json.loads(storage["cg_hkrpg_cn_cloudData"])["value"]["RPGCloudSave"])
+    assert saved["IntDicts"]["OtherSettings_AutoBattleOpen"] == 1
+    assert controller.logger.info.called
+
+
+def test_pc_fetch_game_uids_js_executes_cleanly_in_node():
+    """在真实 Node.js 引擎里校验 PC 端 _FETCH_GAME_UIDS_SCRIPT 的解析、过滤、去重与超时降级。"""
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js 不可用")
+
+    runner = r"""
+const scriptBody = process.argv[1];
+const fn = new Function(scriptBody);
+
+function runCase(fetchImpl, timeoutMs) {
+  return new Promise((resolve) => {
+    global.fetch = fetchImpl;
+    fn('https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie?game_biz=hkrpg_cn', timeoutMs, resolve);
+  });
+}
+
+(async () => {
+  const ok = await runCase(async (url, opts) => {
+    if (opts.credentials !== 'include') throw new Error('missing credentials');
+    return {
+      ok: true,
+      async json() {
+        return {
+          retcode: 0,
+          data: {
+            list: [
+              { game_biz: 'hkrpg_cn', game_uid: '100000001' },
+              { game_biz: 'hk4e_cn', game_uid: '100000099' },
+              { game_biz: 'hkrpg_cn', game_uid: '100000002' },
+              { game_biz: 'hkrpg_cn', game_uid: '100000001' },
+              { game_biz: 'hkrpg_cn', game_uid: '0' },
+              { game_biz: 'hkrpg_cn', game_uid: 'not_a_uid' },
+            ],
+          },
+        };
+      },
+    };
+  }, 1000);
+
+  const notLoggedIn = await runCase(async () => ({
+    ok: true,
+    async json() { return { retcode: -100, data: null }; },
+  }), 1000);
+
+  let aborted = false;
+  const timedOut = await runCase((_url, opts) => new Promise((_resolve, reject) => {
+    if (opts && opts.signal) {
+      opts.signal.addEventListener('abort', () => { aborted = true; reject(new Error('aborted')); });
+    }
+  }), 40);
+
+  process.stdout.write(JSON.stringify({ ok, notLoggedIn, timedOut, aborted }));
+})();
+"""
+    proc = subprocess.run(
+        [node, "-e", runner, CloudGameController._FETCH_GAME_UIDS_SCRIPT],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["ok"] == ["100000001", "100000002"]
+    assert out["notLoggedIn"] == []
+    assert out["timedOut"] == []
+    assert out["aborted"] is True
+
+
+def test_pc_enter_cloud_game_syncs_auto_battle_with_fetch_uid_before_click():
+    """enter_cloud_game 确认登录且时长充足后，应在点击进入游戏前以 fetch_uid=True 同步二倍速配置。"""
+    order: list[str] = []
+    controller = object.__new__(CloudGameController)
+    controller._webkit_session = None
+    controller._preserve_browser_on_exit = False
+    controller.driver = MagicMock()
+    controller.logger = MagicMock()
+    controller.cfg = SimpleNamespace(
+        browser_type="integrated",
+        browser_dump_cookies_enable=False,
+        cloud_game_use_paid_time=False,
+        cloud_game_max_queue_time=10,
+        game_optimization_enable=True,
+        auto_battle_detect_enable=True,
+    )
+    controller._read_entry_state = MagicMock(return_value="signed_in_lobby")
+    controller._check_login = MagicMock(return_value=True)
+    controller._get_remaining_playtime = MagicMock(return_value=(0, 60))
+    controller.change_auto_battle = MagicMock(side_effect=lambda status, *, fetch_uid=False: order.append(f"sync:{status}:{fetch_uid}"))
+    controller._click_enter_game = MagicMock(side_effect=lambda **_kw: order.append("click") or True)
+    controller._finish_cloud_entry = MagicMock(return_value=True)
+
+    assert controller.enter_cloud_game() is True
+    assert order == ["sync:True:True", "click"]
+
+
+def test_pc_keep_playing_throttles_forwards_degrades_and_runs_in_take_screenshot(monkeypatch):
+    """PC 云游戏：抓帧期应节流发送保活信号（含免费时长模式），支持 force/重置/WebKit 转发与异常降级。"""
+    from module.game import cloud as cloud_module
+    from utils.pause import RunStopRequested
+
+    now = [100.0]
+    monkeypatch.setattr(cloud_module.time, "monotonic", lambda: now[0])
+
+    controller = object.__new__(CloudGameController)
+    controller._webkit_session = None
+    controller.logger = MagicMock()
+    controller.cfg = SimpleNamespace(browser_type="integrated", cloud_game_use_paid_time=False)
+
+    driver = MagicMock()
+    driver.command_executor._client_config.timeout = 120
+    observed_timeouts: list[float] = []
+
+    def exec_script(script, *_args):
+        assert script is CloudGameController._KEEP_PLAYING_SCRIPT
+        observed_timeouts.append(driver.command_executor._client_config.timeout)
+        return {"ok": True, "sent": True, "via": "pinia.onAnyAction"}
+
+    driver.execute_script.side_effect = exec_script
+    controller.driver = driver
+    controller._take_browser_screenshot = MagicMock(return_value=b"frame")
+
+    # 1. 免费时长模式（cloud_game_use_paid_time=False）抓帧同样触发保活，并临时收紧超时后恢复
+    assert controller.take_screenshot() == b"frame"
+    assert driver.execute_script.call_count == 1
+    assert observed_timeouts == [3.0]
+    assert driver.command_executor._client_config.timeout == 120
+
+    # 2. 节流窗口内不重复发送
+    now[0] += 30.0
+    assert controller.take_screenshot() == b"frame"
+    assert driver.execute_script.call_count == 1
+
+    # 3. 到达 60 秒后再次发送
+    now[0] += 30.0
+    assert controller.take_screenshot() == b"frame"
+    assert driver.execute_script.call_count == 2
+
+    # 4. force=True 与 reset_queue_wait() 均可突破/重置节流
+    assert controller.keep_playing(force=True) is True
+    assert driver.execute_script.call_count == 3
+    controller.reset_queue_wait()
+    assert controller.keep_playing() is True
+    assert driver.execute_script.call_count == 4
+
+    # 5. 普通异常静默降级不中断截图，RunStopRequested 正常上抛
+    driver.execute_script.side_effect = RuntimeError("transient webdriver error")
+    assert controller.keep_playing(force=True) is False
+    assert driver.command_executor._client_config.timeout == 120
+
+    driver.execute_script.side_effect = RunStopRequested()
+    with pytest.raises(RunStopRequested):
+        controller.keep_playing(force=True)
+
+    # 6. WebKit 模式直接转发给 WebKitCloudSession
+    webkit_session = MagicMock()
+    webkit_session.is_connected.return_value = True
+    webkit_session.keep_playing.return_value = True
+    controller._webkit_session = webkit_session
+    assert controller.keep_playing(force=True) is True
+    webkit_session.keep_playing.assert_called_once_with(force=True)
+
+
+def test_pc_keep_playing_js_executes_cleanly_in_node():
+    """在真实 Node.js 引擎里验证 PC 端 _KEEP_PLAYING_SCRIPT 的 Pinia、断连保护与 SDK 回退路径。"""
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js 不可用")
+
+    runner = r"""
+const vm = require('vm');
+const scriptBody = process.argv[1];
+
+function runCase(opts) {
+  const piniaCalls = [];
+  const sdkCalls = [];
+  const sdkObj = opts.withSdk ? {
+    mouseMove() {},
+    keepPlaying() { sdkCalls.push('keepPlaying'); },
+  } : null;
+
+  const stores = new Map();
+  if (opts.clientStore) {
+    stores.set('client', opts.clientStore(piniaCalls));
+  }
+  const appEl = opts.noApp ? null : {
+    __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } },
+  };
+  const chunks = [];
+  if (sdkObj) {
+    chunks.push = function (chunk) {
+      const cb = chunk[2];
+      cb({ c: { 101: { exports: { default: { sdk: sdkObj } } } } });
+      return 1;
+    };
+  }
+  const sandbox = {
+    window: { webpackChunkcloudgame_web_app: sdkObj ? chunks : undefined },
+    document: { querySelector: (sel) => (sel === '#app' ? appEl : null) },
+    Symbol, Object, Array, Number, String, Boolean, Math, Date, Error, Map,
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  const fn = vm.runInNewContext('(function(){\n' + scriptBody + '\n})', sandbox);
+  const res = fn();
+  return { res, piniaCalls, sdkCalls };
+}
+
+// 1. 已连接：走 Pinia client.onAnyAction(true, false, true)
+const c1 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({
+    isConnect: true,
+    onAnyAction(a, b, c) { calls.push([a, b, c]); },
+  }),
+});
+
+// 2. 未连接（大厅/排队/断连）：直接返回 not_connected，绝不回退 SDK
+const c2 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({
+    isConnect: false,
+    onAnyAction(a, b, c) { calls.push([a, b, c]); },
+  }),
+});
+
+// 3. Pinia 缺少 onAnyAction：回退 webpack 缓存中的 SDK.keepPlaying()
+const c3 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true }),
+});
+
+// 4. Pinia onAnyAction 抛错：回退 SDK.keepPlaying()
+const c4 = runCase({
+  withSdk: true,
+  clientStore: () => ({
+    isConnect: true,
+    onAnyAction() { throw new Error('boom'); },
+  }),
+});
+
+// 5. 均不可用：安全返回 unavailable
+const c5 = runCase({ withSdk: false, noApp: true });
+
+process.stdout.write(JSON.stringify({ c1, c2, c3, c4, c5 }));
+"""
+    proc = subprocess.run(
+        [node, "-e", runner, CloudGameController._KEEP_PLAYING_SCRIPT],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["c1"]["res"] == {"ok": True, "sent": True, "via": "pinia.onAnyAction"}
+    assert out["c1"]["piniaCalls"] == [[True, False, True]]
+    assert out["c1"]["sdkCalls"] == []
+
+    assert out["c2"]["res"] == {"ok": True, "sent": False, "via": "not_connected"}
+    assert out["c2"]["piniaCalls"] == []
+    assert out["c2"]["sdkCalls"] == []
+
+    assert out["c3"]["res"] == {"ok": True, "sent": True, "via": "sdk.keepPlaying"}
+    assert out["c3"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c4"]["res"] == {"ok": True, "sent": True, "via": "sdk.keepPlaying"}
+    assert out["c4"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c5"]["res"] == {"ok": True, "sent": False, "via": "unavailable"}
+
+
+
+
 

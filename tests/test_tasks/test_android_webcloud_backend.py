@@ -1038,6 +1038,54 @@ def test_webcloud_input_dispatch_aliases_release_and_errors(fast_controller):
         inp.mouse_click(100, 100)
 
 
+def test_dreamland_captures_and_operates_through_the_webview(fast_controller, monkeypatch):
+    """二相乐园游梦记的取帧、点按、拖卡、滚轮和按键都走网页版控制器，不碰电脑版的 selenium。"""
+    import sys
+
+    import module.game
+    from module.automation import auto
+    from module.config import cfg
+    from tools.dreamland import io as dreamland
+
+    host = FakeWebCloudHost()
+    ctl, _, _, _ = fast_controller(host=host)
+    monkeypatch.setattr(sys, "platform", "android")
+    monkeypatch.setitem(sys.modules, "selenium", None)
+    monkeypatch.setitem(cfg.config, "control_backend", "cloud")
+    monkeypatch.setitem(cfg.config, "ui_profile", "pc_1080")
+    monkeypatch.setattr(module.game, "get_game_controller", lambda backend=None: ctl)
+    monkeypatch.setattr(auto, "input_handler", ctl.get_input_handler())
+    for name in ("screenshot", "screenshot_pos", "screenshot_scale_factor"):
+        monkeypatch.setattr(auto, name, getattr(auto, name, None))
+
+    frame = dreamland.wait_for_frame(5)
+    assert frame.bgr.shape == (1080, 1920, 3)
+    assert auto.screenshot is frame.image
+
+    assert dreamland.click_xy(frame, 1404, 598) is True
+    downs = [call[1:3] for call in host.mouse_calls if call[0] == "down"]
+    assert downs == [(pytest.approx(1404, abs=1), pytest.approx(598, abs=1))]
+    assert host.mouse_calls[-1][0] == "up"
+
+    host.mouse_calls.clear()
+    assert dreamland.drag_xy(frame, 200, 900, 640, 420) is True
+    assert [call[0] for call in host.mouse_calls][:2] == ["move", "down"]
+    assert host.mouse_calls[-1][0] == "up"
+    assert host.mouse_calls[-1][1:3] == (pytest.approx(640, abs=1), pytest.approx(420, abs=1))
+
+    host.mouse_calls.clear()
+    assert dreamland.scroll_at(frame, 140, 560, -5) is True
+    assert [call[6] for call in host.mouse_calls if call[0] == "wheel"] == [10.0] * 5
+    assert dreamland.press_key("esc", hold=0.05) is True
+    assert host.key_calls[-1][:3] == ("esc", "tap", 50)
+
+    # 断线、渲染退出带着错误码抛出，不当成「暂时截不到画面」一直重试。
+    host.frame_responses = [FakeFrameResult(ok=False, errorCode="webview_render_gone", errorMessage="gone")]
+    with pytest.raises(WebCloudError) as gone:
+        dreamland.wait_for_frame(5)
+    assert gone.value.code == "webview_render_gone"
+
+
 def test_webcloud_input_long_key_hold_uses_down_and_up(fast_controller, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr("module.automation.webcloud_input.time.monotonic", lambda: clock[0])
@@ -1646,4 +1694,166 @@ def test_unlimited_queue_time_waits_without_timeout_until_game_ready(fast_contro
     assert clock[0] > 10_000.0
     assert ("queue", "预计等待 30 分钟以上") in bridge.cloud_states
     assert ("game", None) in bridge.cloud_states
+
+
+def test_change_auto_battle_fetches_uid_via_poll_and_writes_speedup(fast_controller):
+    """安卓网页云游戏首次无 App_LastUserID 时应轮询网页角色接口补全 UID，切号合并且日志不泄露 UID。"""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    host = FakeWebCloudHost()
+    poll_count = 0
+    write_scripts: list[str] = []
+
+    def custom_eval(script):
+        nonlocal poll_count
+        if "startGameUidFetch" in script:
+            return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": False, "uids": []}}
+        if "readGameUidFetch" in script:
+            poll_count += 1
+            if poll_count == 1:
+                return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": False, "uids": []}}
+            return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": True, "uids": ["100000001", "0", "bad"]}}
+        if "OtherSettings_AutoBattleOpen" in script:
+            write_scripts.append(script)
+            return {"ok": True, "value": {"ok": True, "hasUid": True, "uidCount": 1}}
+        return {"ok": True, "value": True}
+
+    host.eval_handler = custom_eval
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl.change_auto_battle(True)
+
+    assert poll_count == 2
+    assert len(write_scripts) == 1
+    assert '"100000001"' in write_scripts[0]
+    for call_args in ctl.logger.debug.call_args_list + ctl.logger.info.call_args_list + ctl.logger.warning.call_args_list:
+        assert "100000001" not in str(call_args)
+
+    # 在真实 Node.js 中执行下发的写入脚本，验证首次空 localStorage 与已有 App_LastUserID 合并场景
+    if node:
+        runner = r"""
+const script = process.argv[1];
+const storage = new Map();
+global.window = {
+  localStorage: {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => { storage.set(k, String(v)); },
+  },
+};
+const r1 = eval(script);
+const firstSave = JSON.parse(JSON.parse(storage.get('cg_hkrpg_cn_cloudData')).value.RPGCloudSave);
+firstSave.IntDicts.App_LastUserID = 100000009;
+storage.set('cg_hkrpg_cn_cloudData', JSON.stringify({ value: { RPGCloudSave: JSON.stringify(firstSave) } }));
+const r2 = eval(script);
+const mergedSave = JSON.parse(JSON.parse(storage.get('cg_hkrpg_cn_cloudData')).value.RPGCloudSave);
+process.stdout.write(JSON.stringify({ r1, firstSave, r2, mergedSave }));
+"""
+        proc = subprocess.run(
+            [node, "-e", runner, write_scripts[0]],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=15,
+        )
+        out = json.loads(proc.stdout)
+        assert out["r1"]["hasUid"] is True
+        assert out["firstSave"]["IntDicts"]["OtherSettings_AutoBattleOpen"] == 1
+        assert out["firstSave"]["IntDicts"]["OtherSettings_IsSaveBattleSpeed"] == 1
+        assert out["firstSave"]["IntDicts"]["User_100000001_SpeedUpOpen"] == 1
+        assert out["mergedSave"]["IntDicts"]["App_LastUserID"] == 100000009
+        assert out["mergedSave"]["IntDicts"]["User_100000009_SpeedUpOpen"] == 1
+        assert out["mergedSave"]["IntDicts"]["User_100000001_SpeedUpOpen"] == 1
+
+
+def test_change_auto_battle_fetch_uid_degrades_gracefully_and_propagates_terminal_errors(fast_controller):
+    """UID 拉取超时或非致命错误应静默降级继续写入自动战斗，渲染崩溃等致命错误必须上抛。"""
+    # 1. 持续未完成直至轮询上限 -> 仍完成 localStorage 写入，并输出下次配置提示
+    host = FakeWebCloudHost()
+    wrote = []
+
+    def pending_forever(script):
+        if "startGameUidFetch" in script:
+            return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": False, "uids": []}}
+        if "readGameUidFetch" in script:
+            return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": False, "uids": []}}
+        if "OtherSettings_AutoBattleOpen" in script:
+            wrote.append(script)
+            return {"ok": True, "value": {"ok": True, "hasUid": False, "uidCount": 0}}
+        return {"ok": True, "value": True}
+
+    host.eval_handler = pending_forever
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl.change_auto_battle(True)
+    assert len(wrote) == 1
+    assert ctl.logger.info.called
+
+    # 2. 致命错误 webview_render_gone 必须向上抛出，不能被吞掉
+    host2 = FakeWebCloudHost()
+    host2.eval_handler = lambda _script: {"ok": False, "code": "webview_render_gone", "message": "render died"}
+    ctl2, _, _, _ = fast_controller(host=host2)
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl2.change_auto_battle(True)
+    assert exc_info.value.code == "webview_render_gone"
+
+
+def test_keep_playing_throttles_in_capture_frame_and_skips_error_frame(fast_controller, monkeypatch):
+    """安卓网页云游戏：活跃取帧时每 60s 节流保活，错误截图不保活，非致命异常降级、致命错误上抛。"""
+    from module.game import android_cloud as android_cloud_module
+
+    now = [300.0]
+    monkeypatch.setattr(android_cloud_module.time, "monotonic", lambda: now[0])
+
+    host = FakeWebCloudHost()
+    keep_evals: list[str] = []
+
+    def custom_eval(script):
+        if "keepPlaying" in script:
+            keep_evals.append(script)
+            return {"ok": True, "value": {"ok": True, "sent": True, "via": "pinia.onAnyAction"}}
+        return {"ok": True, "value": True}
+
+    host.eval_handler = custom_eval
+    host.frame_responses = [
+        make_rgba_frame(1920, 1080, (20, 40, 60, 255), frame_seq=1),
+        make_rgba_frame(1920, 1080, (20, 40, 60, 255), frame_seq=2),
+        make_rgba_frame(1920, 1080, (20, 40, 60, 255), frame_seq=3),
+        make_rgba_frame(1920, 1080, (20, 40, 60, 255), frame_seq=4),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl._started = True
+    ctl._logged_in = True
+    ctl._last_interruption_check_time = now[0]
+
+    # 1. 首帧触发一次保活；节流窗口内不重复触发；满 60s 后再次触发
+    ctl.capture_frame()
+    assert len(keep_evals) == 1
+
+    now[0] += 30.0
+    ctl.capture_frame()
+    assert len(keep_evals) == 1
+
+    now[0] += 30.0
+    ctl._last_interruption_check_time = now[0]
+    ctl.capture_frame()
+    assert len(keep_evals) == 2
+
+    # 2. capture_error_frame（check_interruptions=False）即使已超过 60s 也不发送保活
+    now[0] += 120.0
+    err_cap = ctl.capture_error_frame()
+    assert err_cap is not None
+    assert len(keep_evals) == 2
+
+    # 3. 非致命错误静默降级不阻断运行
+    host.eval_handler = lambda _s: {"ok": False, "code": "bridge_error", "message": "temporary error"}
+    assert ctl.keep_playing(force=True) is False
+
+    # 4. 致命错误 webview_render_gone 必须上抛
+    host.eval_handler = lambda _s: {"ok": False, "code": "webview_render_gone", "message": "render died"}
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl.keep_playing(force=True)
+    assert exc_info.value.code == "webview_render_gone"
+
+
 

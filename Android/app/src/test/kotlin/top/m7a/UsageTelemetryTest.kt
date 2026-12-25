@@ -17,7 +17,11 @@ class UsageTelemetryTest {
             .flatMap { match -> Regex("\"([a-z0-9_]+)\"").findAll(match.groupValues[1]).map { it.groupValues[1] } }
             .toSet()
         assertTrue("没认出错误卡：$codes", codes.size > 30 && "disconnected" in codes && "game_updating" in codes)
-        assertEquals(emptySet<String>(), codes - reportedErrors)
+        // 停下来等用户处理的不算出错，这一轮记成已停止，不发错误事件。
+        val handOffs = HandOff.entries.map { it.code }.toSet()
+        assertTrue(codes.containsAll(handOffs))
+        assertEquals(emptySet<String>(), codes - reportedErrors - handOffs)
+        assertEquals(emptySet<String>(), reportedErrors intersect handOffs)
     }
 
     @Test

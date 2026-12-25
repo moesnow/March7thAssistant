@@ -86,6 +86,7 @@ fun plannedSteps(task: TaskId, config: TaskConfig, today: Int): List<StepResult>
         TaskId.PURE_FICTION -> listOf(step(StepId.PURE_FICTION, webCloud))
         TaskId.APOCALYPTIC -> listOf(step(StepId.APOCALYPTIC, webCloud))
         TaskId.UNKNOWABLE -> listOf(step(StepId.UNKNOWABLE, webCloud))
+        TaskId.DREAMLAND -> listOf(step(StepId.DREAMLAND, webCloud))
     }
 }
 
@@ -114,15 +115,15 @@ fun List<StepResult>.onStepEvent(name: String, state: String, detail: String?): 
 }
 
 /**
- * 一轮结束时收尾：停止时进行中的步骤算已停止，其他失败算没有完成且没有原因。
+ * 一轮结束时收尾：停止或停在要用户自己处理的地方时，进行中的步骤算已停止，其他失败算没有完成且没有原因。
  * 没开始的步骤保持 PENDING，界面显示「没有执行」。
  */
 fun List<StepResult>.finished(result: String): List<StepResult> = map {
     if (it.status != StepStatus.RUNNING) {
         it
-    } else when (result) {
-        "success" -> it.copy(status = StepStatus.DONE)
-        "stopped" -> it.copy(status = StepStatus.STOPPED)
+    } else when {
+        result == "success" -> it.copy(status = StepStatus.DONE)
+        result == "stopped" || HandOff.of(result) != null -> it.copy(status = StepStatus.STOPPED)
         else -> it.copy(status = StepStatus.FAILED, detail = null)
     }
 }

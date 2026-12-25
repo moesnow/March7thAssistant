@@ -289,6 +289,10 @@ divergent_station_priority:
 divergent_station_disabled: [] # 禁用的站点列表，在有重抽次数时会尝试重抽避开这些站点
 divergent_auto_save_enable: true # 探索成功后自动保存到第一个空存档位；没有空位时跳过。true 开启，false 关闭。
 
+# 二相乐园游梦记
+dreamland_done_at: 0 # 在「专项任务」页标为已领完的时间，0 表示还没领完；开了多账号时按账号分别记。
+dreamland_skip_story: false # 是否自动跳过活动过场、剧情对话与趣闻；默认关闭（遇到剧情时等待看完后自动继续），本期剧情挺有意思的，不建议跳过。
+
 # 欢闹厨房
 kitchen_done_at: 0 # 在「专项任务」页标为已领完的时间，0 表示还没领完；开了多账号时按账号分别记。
 

@@ -50,6 +50,15 @@ WEBCLOUD_SINGLE_STEPS = {
     "PURE_FICTION": "虚构叙事",
     "APOCALYPTIC": "末日幻影",
     "UNKNOWABLE": "模拟宇宙·不可知域",
+    "DREAMLAND": "二相乐园游梦记",
+}
+# 停在要用户自己处理的地方：原因作为本轮结果交回 App，由首页写清接下来怎么做，不算任务出错。
+# 键是异常的 reason，值是日志里的说明。Kotlin 的 HandOff 与这些键对应，test_android_webcloud_entry.py 会对照。
+WEBCLOUD_HANDOFFS = {
+    "dreamland_epilogue_walk": "10 关剧情已打完，还差尾声「回旋」：这段要自己跑图找艾莲，跑完再回来继续",
+    "unknowable_tomb_locked": "「谁人的陵寝」还没解锁：前面的剧情关要自己打完，解锁后再回来开始",
+    "unknowable_story_required": "遇到「混沌涟漪」剧情：这段要自己打完，再回来继续",
+    "unknowable_timeout": "已到单局时限，先停在这里。对局还留着，再开始会接着打",
 }
 PROGRESS_KEYS = (
     "power_plan",
@@ -94,6 +103,7 @@ WEBCLOUD_TASKS = frozenset({
     "PURE_FICTION",
     "APOCALYPTIC",
     "UNKNOWABLE",
+    "DREAMLAND",
 })
 # 网页版 PC 云游戏固定配置：屏蔽安卓无意义项或强制云游戏兼容项。
 WEBCLOUD_FIXED_SETTINGS = {
@@ -105,6 +115,8 @@ WEBCLOUD_FIXED_SETTINGS = {
     "asset_lc3_star_superimpose_enable": False,
     "weekly_divergent_stable_mode": True,
     "unknowable_debug": False,
+    # 运行时点不了游戏画面，没法停下来等人看剧情。
+    "dreamland_skip_story": True,
     "cloud_game_login_timeout": 10,
 }
 # 虚拟屏的画面尺寸。出错时只保存整屏画面，局部截图不留。
@@ -114,6 +126,8 @@ WEBCLOUD_FRAME_SIZE = (1920, 1080)
 _MISSING = object()
 # 循环模式连续失败保护上限，避免异常页面死循环白耗云游戏时长。
 _WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES = 3
+# 二相乐园游梦记整轮的时限（分钟）。手机打得慢，比电脑版的 90 分钟放宽一倍。
+_DREAMLAND_MAX_MINUTES = 180
 # Kotlin 的 TaskConfig.toSettings() 每轮都写全这些键，界面契约里有对照表。
 SETTING_KEYS = frozenset({
     # 体力与副本
@@ -979,6 +993,46 @@ def _run_webcloud_loop(task_label, run_once, bridge, log):
                 return False
 
 
+def _run_webcloud_dreamland(log, on_summary):
+    """二相乐园游梦记，流程和电脑版相同。"""
+    from tasks.base.task_steps import FATAL_GAME_ERRORS, GameRecoveryError
+    from tools.dreamland import enter_dreamland, fast_input, run_flow
+
+    try:
+        with fast_input():
+            enter_dreamland(timeout=90, echo=log.info)
+            completed = run_flow(max_minutes=_DREAMLAND_MAX_MINUTES, echo=log.info)
+    except RuntimeError as error:
+        if isinstance(error, FATAL_GAME_ERRORS) or getattr(error, "code", None):
+            raise
+        # 进不了活动、连续打不过、停在「回旋」时抛出的都是一句说明，按这一步没完成处理，不当成程序出错。
+        log.debug(traceback.format_exc())
+        failure = GameRecoveryError(str(error))
+        failure.reason = getattr(error, "reason", None)
+        raise failure from error
+    if completed:
+        on_summary("奖励全部领完")
+    else:
+        log.error("还有限时项没清完，请到活动内「限时奖励」看进度")
+    return completed
+
+
+def _run_webcloud_unknowable(on_summary):
+    """模拟宇宙·不可知域，结束后交回一句结果给「上次运行」。"""
+    from tasks.weekly.unknowable import UnknowableDomain
+
+    domain = UnknowableDomain()
+    done = domain.start()
+    if domain.mode == "庸众集":
+        on_summary("六个关卡都已打勾")
+    elif domain.completed:
+        on_summary(f"通关 {domain.completed} 次")
+    else:
+        # 关了「战败后继续」，或第四位面轮次不够，都会正常结束，但没有计入通关。
+        on_summary("打完第三位面，轮次不够没进第四位面" if domain.fourth_skipped else "战败，没有通关")
+    return done
+
+
 _WEBCLOUD_BOOT_CANDIDATES = frozenset({"main", "menu", "monthly_card", "click_enter", "start_game"})
 _WEBCLOUD_NON_READY_SCREENS = frozenset({"click_enter", "start_game", "enter_cloud_game", "monthly_card"})
 _WEBCLOUD_MAX_UNRESPONSIVE_ENTRY_CLICKS = 4
@@ -1307,6 +1361,8 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
             importlib.import_module("tasks.challenge")
         elif task == "UNKNOWABLE":
             importlib.import_module("tasks.weekly.unknowable")
+        elif task == "DREAMLAND":
+            importlib.import_module("tools.dreamland")
         build_target = sys.modules.get("tasks.daily.buildtarget")
         if build_target is not None:
             build_target.BuildTarget.reset()
@@ -1362,12 +1418,16 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
             bridge.reportStep(name, state, detail)
 
         def run_single_step(step_name, action):
+            """没完成时返回 False，停在要用户自己处理的地方时返回 WEBCLOUD_HANDOFFS 里的原因。"""
             report_step(step_name, "started")
             try:
                 ok = action()
             except GameRecoveryError as error:
                 if getattr(error, "code", None):
                     raise
+                if error.reason in WEBCLOUD_HANDOFFS:
+                    log.warning(WEBCLOUD_HANDOFFS[error.reason])
+                    return error.reason
                 log.error(f"{step_name}未完成：{error}")
                 ok = False
             except FATAL_GAME_ERRORS:
@@ -1440,10 +1500,14 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                 lambda: pc_challenge.start(mode_map[task]),
             )
         elif task == "UNKNOWABLE":
-            from tasks.weekly.unknowable import UnknowableDomain
             succeeded = run_single_step(
                 WEBCLOUD_SINGLE_STEPS["UNKNOWABLE"],
-                lambda: UnknowableDomain().start(),
+                lambda: _run_webcloud_unknowable(keep_summary),
+            )
+        elif task == "DREAMLAND":
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["DREAMLAND"],
+                lambda: _run_webcloud_dreamland(log, keep_summary),
             )
         else:
             log.error(f"网页云游戏暂不支持任务：{task}")
@@ -1451,6 +1515,8 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
 
         if bridge.isCancelled():
             return "stopped"
+        if succeeded in WEBCLOUD_HANDOFFS:
+            return succeeded
         if succeeded is False:
             return "task_failed"
         if summary:

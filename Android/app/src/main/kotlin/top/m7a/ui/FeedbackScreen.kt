@@ -348,7 +348,7 @@ private fun RunCard(record: RunRecord, busy: Boolean, sentCode: String?, onCopy:
             }
             if (result == null) StatusPill(tr(R.string.pill_running), Tone.ACTIVE) else StatusPill(result)
         }
-        if (result == RunNotice.PARTIAL || result == RunNotice.FAILED) {
+        if (result == RunNotice.PARTIAL || result == RunNotice.HANDOFF || result == RunNotice.FAILED) {
             val detail = if (result == RunNotice.PARTIAL) {
                 tr(R.string.home_partial, record.failedStepCount)
             } else {

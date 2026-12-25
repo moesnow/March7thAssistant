@@ -78,6 +78,7 @@ internal fun TaskPageScreen(
         TaskPage.DIVERGENT -> DivergentPage(context)
         TaskPage.CHALLENGE -> ChallengePage(context, ChallengeMode.entries.firstOrNull { it.name == parts.getOrNull(1) })
         TaskPage.UNKNOWABLE -> UnknowablePage(context)
+        TaskPage.DREAMLAND -> DreamlandPage(context)
         TaskPage.REWARDS -> RewardsPage(context)
         TaskPage.ACTIVITY -> ActivityPage(context)
         TaskPage.ASSETS -> AssetsPage(context)

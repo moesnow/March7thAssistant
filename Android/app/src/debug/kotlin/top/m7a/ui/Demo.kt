@@ -7,6 +7,7 @@ import top.m7a.ChallengeMember
 import top.m7a.CloudStage
 import top.m7a.GameClient
 import top.m7a.GameState
+import top.m7a.HandOff
 import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.LogLevel
@@ -21,6 +22,7 @@ import top.m7a.SHIZUKU_MANAGER_PACKAGE
 import top.m7a.ServiceState
 import top.m7a.ShizukuApp
 import top.m7a.ShizukuPrompt
+import top.m7a.SpecialRecord
 import top.m7a.StepResult
 import top.m7a.StepStatus
 import top.m7a.Support
@@ -49,11 +51,14 @@ import java.time.ZoneId
  * 任务页：--es page TASK --es page_arg CURRENCY_WARS 打开某个任务页（逐光捡金可写 CHALLENGE.PURE_FICTION），
  * --es page TEAM --es page_arg FORGOTTEN_HALL.1 打开队伍编辑；--es home MAIN 指定首页任务；
  * --ez full true 打开几项周常、月常并带上完成记录，看任务列表、完整运行和结果卡的样子。
+ * 专项任务：demo 取 HandOff 里的结果码（例如 dreamland_epilogue_walk）看停下来等用户处理时的首页；
+ * --es special 指定两项专项任务上次的情况，取值见 demoSpecials。
  */
 internal fun demoFrom(intent: Intent): Demo? {
     val name = intent.getStringExtra("demo") ?: return null
-    val web = name.startsWith("web-") || name.startsWith("webview_") || intent.getStringExtra("mode") == "web"
-    val picked = TaskId.entries.firstOrNull { it.name == intent.getStringExtra("task") } ?: TaskId.ROUTINE
+    val handOff = HandOff.of(name)
+    val web = name.startsWith("web-") || name.startsWith("webview_") || handOff != null || intent.getStringExtra("mode") == "web"
+    val picked = handOff?.task ?: TaskId.entries.firstOrNull { it.name == intent.getStringExtra("task") } ?: TaskId.ROUTINE
     val task = if (web && !picked.isSupportedIn(RunMode.WEBVIEW_CLOUD)) TaskId.ROUTINE else picked
     // 演示用周一，历战余响不会因为开始日期被跳过；兑换码任务带几个示例兑换码。
     val plain = if (task == TaskId.REDEEM) TaskConfig(redemptionCodes = DEMO_CODES, usedCodes = listOf("OLDCODE1")) else TaskConfig()
@@ -75,6 +80,7 @@ internal fun demoFrom(intent: Intent): Demo? {
     val ready = TaskState(
         permission = PermissionState.READY, task = task, config = config, installedClients = setOf(GameClient.CN),
         taskTimestamps = stamps, lastDailyDone = stamps["last_run_timestamp"], lastEchoDone = stamps["echo_of_war_timestamp"],
+        specials = demoSpecials(intent.getStringExtra("special") ?: handOff?.code),
     )
         .let { if (web) it.copy(webViewCheck = WebViewCheckStatus.READY, webViewProvider = DEMO_WEBVIEW, webViewVersion = DEMO_WEBVIEW_VERSION) else it }
     // 网页版运行中：已在大厅确认登录，云游戏走到进入游戏。
@@ -203,9 +209,11 @@ internal fun demoFrom(intent: Intent): Demo? {
             displayScalePrompt = true,
             displayScaleDetails = """{"template":"click_enter","score":0.676,"best_scale":0.95,"best_score":0.901,"buffer_size":"960x540","downscale_factor":0.75,"power_save_mode":true}""",
         )
-        // 息屏和运行时错误发生在执行途中，其余错误发生在步骤开始之前。
-        in MID_RUN_ERRORS -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = running(task, planned).finished(name))
-        else -> ready.copy(phase = TaskPhase.FAILED, errorCode = name, steps = planned)
+        // 息屏和运行时错误发生在执行途中，停下来等用户处理也是，其余错误发生在步骤开始之前。
+        else -> ready.copy(
+            phase = TaskPhase.FAILED, errorCode = name,
+            steps = if (name in MID_RUN_ERRORS || handOff != null) running(task, planned).finished(name) else planned,
+        )
     }
     val baseLogs = if (web) WEB_SAMPLE else SAMPLE
     val logs = when {
@@ -213,6 +221,7 @@ internal fun demoFrom(intent: Intent): Demo? {
             "ready", "unofficial-signature", "install", "start", "grant", "android17-shizuku", "android17-old-shizuku", "android17-official-shizuku", "root",
             "root-unchecked", "idle", "cloud",
         ) || name.startsWith("grant-") || name in WEB_SETUP_DEMOS -> emptyList()
+        handOff != null -> baseLogs + sample("21:47:10", "本轮结束：${state.errorCode}", LogLevel.WARNING, LogCategory.APP)
         state.phase == TaskPhase.FAILED ->
             baseLogs + FAILURE + sample("21:47:10", "本轮结束：${state.errorCode}", LogLevel.ERROR, LogCategory.APP)
         state.phase == TaskPhase.SUCCEEDED ->
@@ -260,6 +269,27 @@ internal fun demoFrom(intent: Intent): Demo? {
         homeTask = TaskId.entries.firstOrNull { it.name == intent.getStringExtra("home") },
         unofficialSignaturePrompt = name == "unofficial-signature" || intent.getBooleanExtra("unofficial_signature", false),
     )
+}
+
+/**
+ * 演示用的专项任务记录：success 两项都跑完过，done 不可知域标为已领完，all-done 两项都标了，stopped、failed 是上次没跑完，
+ * 也可以写 HandOff 的结果码；不写就是都没跑过。
+ */
+private fun demoSpecials(name: String?): Map<TaskId, SpecialRecord> {
+    val now = System.currentTimeMillis()
+    val hour = 3_600_000L
+    val dreamland = SpecialRecord(now - 3 * hour, "success", "奖励全部领完")
+    val unknowable = SpecialRecord(now - 45 * hour, "success", "通关 1 次")
+    return when (name) {
+        null -> emptyMap()
+        "success" -> mapOf(TaskId.DREAMLAND to dreamland, TaskId.UNKNOWABLE to unknowable)
+        "done" -> mapOf(TaskId.UNKNOWABLE to unknowable.copy(doneAt = now - 2 * hour))
+        "all-done" -> mapOf(TaskId.DREAMLAND to dreamland.copy(doneAt = now), TaskId.UNKNOWABLE to unknowable.copy(doneAt = now - 2 * hour))
+        "stopped", "failed" -> mapOf(
+            TaskId.DREAMLAND to SpecialRecord(now - 3 * hour, name), TaskId.UNKNOWABLE to SpecialRecord(now - 45 * hour, name),
+        )
+        else -> HandOff.of(name)?.let { mapOf(it.task to SpecialRecord(now - hour, name)) }.orEmpty()
+    }
 }
 
 /** 演示用的完成记录：今天做过每日实训，本周拿满货币战争积分、打过混沌回忆和历战余响，虚构叙事是两周前，本月合成过自塑尘脂。 */

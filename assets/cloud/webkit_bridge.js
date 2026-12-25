@@ -5,6 +5,130 @@
     return;
   }
 
+  var GAME_ROLES_API_URL = 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie?game_biz=hkrpg_cn';
+
+  function normalizeGameUid(value) {
+    if (value === null || value === undefined || typeof value === 'boolean') return null;
+    var text = String(value).trim();
+    return /^[1-9]\d*$/.test(text) ? text : null;
+  }
+
+  function fetchGameUids(timeoutMs) {
+    var ms = (typeof timeoutMs === 'number' && isFinite(timeoutMs) && timeoutMs > 0)
+      ? Math.floor(timeoutMs)
+      : 4000;
+    return new Promise(function (resolve) {
+      var settled = false;
+      var controller = null;
+      var timer = null;
+      function finish(uids) {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) {
+          try { clearTimeout(timer); } catch (_) {}
+          timer = null;
+        }
+        resolve(uids);
+      }
+      if (typeof fetch !== 'function') {
+        finish([]);
+        return;
+      }
+      try {
+        if (typeof AbortController === 'function') {
+          controller = new AbortController();
+        }
+      } catch (_) {}
+      timer = setTimeout(function () {
+        try {
+          if (controller) controller.abort();
+        } catch (_) {}
+        finish([]);
+      }, ms);
+      var opts = { credentials: 'include' };
+      if (controller) opts.signal = controller.signal;
+      fetch(GAME_ROLES_API_URL, opts)
+        .then(function (resp) {
+          return (resp && resp.ok) ? resp.json() : null;
+        })
+        .then(function (body) {
+          if (!body || body.retcode !== 0 || !body.data || !Array.isArray(body.data.list)) {
+            finish([]);
+            return;
+          }
+          var seen = Object.create(null);
+          var uids = [];
+          for (var i = 0; i < body.data.list.length; i++) {
+            var role = body.data.list[i];
+            if (!role || typeof role !== 'object') continue;
+            if (role.game_biz && role.game_biz !== 'hkrpg_cn') continue;
+            var uid = normalizeGameUid(role.game_uid);
+            if (uid && !seen[uid]) {
+              seen[uid] = true;
+              uids.push(uid);
+            }
+          }
+          finish(uids);
+        })
+        .catch(function () {
+          finish([]);
+        });
+    });
+  }
+
+  function applyAutoBattleConfig(enabled, extraUids) {
+    try {
+      var flag = enabled ? 1 : 0;
+      var prevRaw = window.localStorage.getItem('cg_hkrpg_cn_cloudData') || '';
+      var cloud;
+      try {
+        cloud = JSON.parse(prevRaw || '{}');
+      } catch (_) {
+        cloud = {};
+      }
+      if (!cloud || typeof cloud !== 'object' || Array.isArray(cloud)) cloud = {};
+      if (!cloud.value || typeof cloud.value !== 'object' || Array.isArray(cloud.value)) cloud.value = {};
+      var save;
+      try {
+        save = JSON.parse(cloud.value.RPGCloudSave || '{}') || {};
+      } catch (_) {
+        save = {};
+      }
+      if (!save || typeof save !== 'object' || Array.isArray(save)) save = {};
+      if (!save.IntDicts || typeof save.IntDicts !== 'object' || Array.isArray(save.IntDicts)) save.IntDicts = {};
+      save.IntDicts.OtherSettings_AutoBattleOpen = flag;
+      save.IntDicts.OtherSettings_IsSaveBattleSpeed = flag;
+      var seen = Object.create(null);
+      var uids = [];
+      var lastUid = normalizeGameUid(save.IntDicts.App_LastUserID);
+      if (lastUid) {
+        seen[lastUid] = true;
+        uids.push(lastUid);
+      }
+      if (Array.isArray(extraUids)) {
+        for (var i = 0; i < extraUids.length; i++) {
+          var uid = normalizeGameUid(extraUids[i]);
+          if (uid && !seen[uid]) {
+            seen[uid] = true;
+            uids.push(uid);
+          }
+        }
+      }
+      for (var j = 0; j < uids.length; j++) {
+        save.IntDicts['User_' + uids[j] + '_SpeedUpOpen'] = flag;
+      }
+      cloud.value.RPGCloudSave = JSON.stringify(save);
+      var nextRaw = JSON.stringify(cloud);
+      var changed = (nextRaw !== prevRaw);
+      if (changed) {
+        window.localStorage.setItem('cg_hkrpg_cn_cloudData', nextRaw);
+      }
+      return { ok: true, hasUid: uids.length > 0, uidCount: uids.length, changed: changed };
+    } catch (e) {
+      return { ok: false, error: String(e), changed: false };
+    }
+  }
+
   var pageInstanceId = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
 
   // 0. Virtual clipboard shim so cloudGetClipboardData (navigator.clipboard.readText) works
@@ -1779,31 +1903,59 @@
       return { ok: true, count: count };
     },
 
-    changeAutoBattle: function (enabled) {
-      try {
-        var flag = enabled ? 1 : 0;
-        var prevRaw = window.localStorage.getItem('cg_hkrpg_cn_cloudData') || '';
-        var cloud = JSON.parse(prevRaw || '{}');
-        if (!cloud || typeof cloud !== 'object') cloud = {};
-        if (!cloud.value || typeof cloud.value !== 'object') cloud.value = {};
-        var save = JSON.parse(cloud.value.RPGCloudSave || '{}') || {};
-        if (!save.IntDicts || typeof save.IntDicts !== 'object') save.IntDicts = {};
-        save.IntDicts.OtherSettings_AutoBattleOpen = flag;
-        save.IntDicts.OtherSettings_IsSaveBattleSpeed = flag;
-        var uid = save.IntDicts.App_LastUserID;
-        if (uid) {
-          save.IntDicts['User_' + uid + '_SpeedUpOpen'] = flag;
+    changeAutoBattle: function (enabled, extraUids) {
+      return applyAutoBattleConfig(enabled, extraUids);
+    },
+
+    fetchGameUids: function (timeoutMs) {
+      return fetchGameUids(timeoutMs);
+    },
+
+    changeAutoBattleAsync: function (enabled, timeoutMs) {
+      return fetchGameUids(timeoutMs).then(function (uids) {
+        var result = applyAutoBattleConfig(enabled, uids);
+        result.fetchedCount = uids.length;
+        return JSON.stringify(result);
+      });
+    },
+
+    keepPlaying: function () {
+      var clientStore = getStore('client') || getStore('gameClient') || getStore('game');
+      if (clientStore && typeof clientStore === 'object') {
+        if (clientStore.isConnect === false) {
+          return { ok: true, sent: false, via: 'not_connected' };
         }
-        cloud.value.RPGCloudSave = JSON.stringify(save);
-        var nextRaw = JSON.stringify(cloud);
-        var changed = (nextRaw !== prevRaw);
-        if (changed) {
-          window.localStorage.setItem('cg_hkrpg_cn_cloudData', nextRaw);
+        if (typeof clientStore.onAnyAction === 'function') {
+          if (!clientStore.isConnect) {
+            return { ok: true, sent: false, via: 'not_connected' };
+          }
+          try {
+            clientStore.onAnyAction(true, false, true);
+            return { ok: true, sent: true, via: 'pinia.onAnyAction' };
+          } catch (e) {
+            var fallbackOnErr = findSdkInstance();
+            if (fallbackOnErr.sdk && typeof fallbackOnErr.sdk.keepPlaying === 'function') {
+              try {
+                fallbackOnErr.sdk.keepPlaying();
+                return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+              } catch (e2) {
+                return { ok: false, sent: false, error: String(e2) };
+              }
+            }
+            return { ok: false, sent: false, error: String(e) };
+          }
         }
-        return { ok: true, hasUid: !!uid, changed: changed };
-      } catch (e) {
-        return { ok: false, error: String(e), changed: false };
       }
+      var sdkHit = findSdkInstance();
+      if (sdkHit.sdk && typeof sdkHit.sdk.keepPlaying === 'function') {
+        try {
+          sdkHit.sdk.keepPlaying();
+          return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+        } catch (e) {
+          return { ok: false, sent: false, error: String(e) };
+        }
+      }
+      return { ok: true, sent: false, via: 'unavailable' };
     },
 
     stopGame: function () {

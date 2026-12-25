@@ -269,11 +269,11 @@ class FakeWebCloudController:
         assert cfg.get_game_hotkey("hotkey_map", "m") == "m"
         assert cfg.get_game_hotkey("hotkey_auto_battle", "v") == "v"
 
-        # 安卓网页版白名单放行全部 13 项电脑版任务，继续屏蔽桌面外置程序与宿主工具。
+        # 安卓网页版白名单放行全部 14 项电脑版任务，继续屏蔽桌面外置程序与宿主工具。
         for allowed in (
             "main", "routine", "daily", "power", "redemption",
             "currencywars", "currencywarsloop", "divergent", "divergentloop",
-            "forgottenhall", "purefiction", "apocalyptic", "unknowable",
+            "forgottenhall", "purefiction", "apocalyptic", "unknowable", "dreamland",
         ):
             assert task_is_supported(allowed, cfg) is True, allowed
         for blocked in (
@@ -331,8 +331,13 @@ class FakeWebCloudController:
             "tasks.reward.srpass",
             "tasks.reward.message",
             "tasks.reward.quest",
+            "tools.dreamland",
         ):
             importlib.import_module(mod_name)
+
+        # 二相乐园游梦记取一帧画面，不经过电脑版的 selenium。
+        from tools.dreamland import io as dreamland_io
+        assert dreamland_io.capture_frame().bgr.shape == (1080, 1920, 3)
 
         # 验证 screenshot_util 在安卓平台直接跳过不访问桌面 cloud_game.driver。
         from utils.screenshot_util import save_error_screenshot
@@ -415,7 +420,7 @@ class FakeWebCloudController:
 
         # 所有项目模块都必须来自 APK 打包目录，不得泄漏宿主仓库路径。
         for name, mod in tuple(sys.modules.items()):
-            if name.split(".")[0] in {"module", "tasks", "utils", "dynamic_guide"}:
+            if name.split(".")[0] in {"module", "tasks", "tools", "utils", "dynamic_guide"}:
                 file = getattr(mod, "__file__", None)
                 assert file is None or Path(file).is_relative_to(workspace), (name, file)
 
@@ -523,7 +528,7 @@ def cold_start_webcloud(workspace, task):
     "CURRENCY_WARS", "CURRENCY_WARS_LOOP",
     "DIVERGENT", "DIVERGENT_LOOP",
     "FORGOTTEN_HALL", "PURE_FICTION", "APOCALYPTIC",
-    "UNKNOWABLE",
+    "UNKNOWABLE", "DREAMLAND",
 ])
 def test_packaged_android_webcloud_tasks_cold_start(packaged_project, task):
     result = cold_start_webcloud(packaged_project, task)
@@ -546,5 +551,7 @@ def test_packaged_project_excludes_desktop_only_modules(packaged_project):
         "tasks/weekly/universe.py",
         "tasks/daily/fight.py",
         "utils/desktop_twin.py",
+        "tools/kitchen.py",
+        "tools/dreamland/__main__.py",
     ):
         assert not (packaged_project / excluded).exists(), f"不应打包桌面专属文件：{excluded}"

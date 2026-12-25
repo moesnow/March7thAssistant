@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.m7a.CatalogItem
@@ -39,10 +40,12 @@ import top.m7a.CurrencyWarsType
 import top.m7a.CurrencyWarsUnfinished
 import top.m7a.DivergentType
 import top.m7a.R
+import top.m7a.SpecialTask
 import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.UnknowableMode
 import top.m7a.UnknowableTendency
+import top.m7a.pendingHandOff
 
 /** 选枚举值的单选框，选项不多，不带搜索。 */
 @Composable
@@ -441,6 +444,24 @@ private fun LevelRangeDialog(mode: ChallengeMode, initial: IntRange, onConfirm: 
 
 private enum class UnknowablePicker { MODE, TENDENCY }
 
+/** 不可知域的运行前须知：会让任务停下的条件都写在设置前面，免得跑起来才发现。 */
+@Composable
+private fun UnknowableNotes(timeLimit: Int) {
+    PanelCard(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        val resume = tr(if (timeLimit > 0) R.string.unknowable_note_resume else R.string.unknowable_note_resume_unlimited)
+        val time = if (timeLimit > 0) {
+            val length = if (timeLimit % 60 == 0) tr(R.string.hours_value, timeLimit / 60) else tr(R.string.minutes_value, timeLimit)
+            tr(R.string.unknowable_note_time, length)
+        } else tr(R.string.unknowable_note_time_unlimited)
+        NoteRow(M7Icons.Person, strongText(R.string.unknowable_note_lead, R.string.unknowable_note_lead_key))
+        NoteRow(M7Icons.Lock, strongText(R.string.unknowable_note_unlock, R.string.unknowable_note_unlock_key))
+        NoteRow(M7Icons.Flag, strongText(R.string.unknowable_note_story, R.string.unknowable_note_story_key))
+        NoteRow(M7Icons.Refresh, AnnotatedString(resume))
+        NoteRow(M7Icons.Hourglass, AnnotatedString(time))
+        NoteRow(M7Icons.Phone, AnnotatedString(tr(R.string.special_note_performance)), Tone.WARNING)
+    }
+}
+
 /** 模拟宇宙·不可知域：分组照电脑版的专项任务页。 */
 @Composable
 internal fun UnknowablePage(context: PageContext) {
@@ -450,16 +471,23 @@ internal fun UnknowablePage(context: PageContext) {
     var picker by rememberSaveable { mutableStateOf<UnknowablePicker?>(null) }
     var recovery by rememberSaveable { mutableStateOf(false) }
     val fractal = config.unknowableMode == UnknowableMode.FRACTAL
+    val handOff = context.state.pendingHandOff(SpecialTask.UNKNOWABLE)
     PageScaffold(
         tr(R.string.task_unknowable), context,
         bottom = {
             StartBar(
-                context, listOf(StartChoice(TaskId.UNKNOWABLE, tr(R.string.unknowable_start), M7Icons.Play)), idle = false,
-                note = tr(R.string.unknowable_note),
+                context,
+                listOf(StartChoice(TaskId.UNKNOWABLE, tr(handOff?.text?.action ?: R.string.unknowable_start), M7Icons.Play)),
+                idle = false,
+                note = tr(handOff?.text?.note ?: if (fractal) R.string.unknowable_note else R.string.unknowable_note_collection),
             )
         },
     ) {
-        PageIntro(M7Icons.Wand, tr(R.string.unknowable_intro))
+        if (handOff != null) HandOffCard(handOff)
+        SpecialIntro(SpecialTask.UNKNOWABLE, tr(R.string.unknowable_intro), context)
+        val manual = tr(R.string.url_unknowable_manual)
+        NotesHeader { context.actions.openUpdateUrl(manual) }
+        UnknowableNotes(config.unknowableTimeLimit)
         SectionHeader(tr(R.string.unknowable_section_mode))
         PanelCard(padding = PaddingValues(0.dp)) {
             SettingRow(

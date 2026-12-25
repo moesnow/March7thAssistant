@@ -235,7 +235,6 @@ class AccountModel(QObject):
             current = next((a for a in infos if a.uid == uid), None)
             plan = store.read(uid, "plan.yaml") if current and current.plan == "independent" else {}
             signature = (
-                backend,
                 uid,
                 current.plan if current else None,
                 current.refresh_hour if current else None,

@@ -252,6 +252,8 @@ SETTINGS = (
          'apocalyptic_team1', 'apocalyptic_team2', 'apocalyptic_team3',)),
 
     # 专项任务
+    _plan('', '已领完', 'dreamland', 'header', ('dreamland_done_at',), scope=Scope.STATE, role='state'),
+    _plan('dreamlandSkipStoryCard', '跳过剧情', 'dreamland', 'options', ('dreamland_skip_story',)),
     _plan('', '已领完', 'kitchen', 'header', ('kitchen_done_at',), scope=Scope.STATE, role='state'),
     _plan('', '已领完', 'unknowable', 'header', ('unknowable_done_at',), scope=Scope.STATE, role='state'),
     _plan('unknowableModeCard', '玩法', 'unknowable', 'mode', ('unknowable_mode',)),

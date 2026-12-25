@@ -22,6 +22,29 @@
   var MAX_RELATIVE_DELTA = 2000;
   var MAX_DRAG_DURATION_MS = 4500;
   var MAX_WAIT_TEXT_LEN = 80;
+  var GAME_ROLES_API_URL = 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie?game_biz=hkrpg_cn';
+  var gameUidFetchSeq = 0;
+  var gameUidFetchTasks = Object.create(null);
+  var gameUidFetchOrder = [];
+
+  function normalizeGameUid(value) {
+    var text;
+    if (value === null || value === undefined || typeof value === 'boolean') {
+      return null;
+    }
+    text = String(value).trim();
+    return /^[1-9]\d*$/.test(text) ? text : null;
+  }
+
+  function trimGameUidFetchTasks() {
+    var oldId;
+    while (gameUidFetchOrder.length > 8) {
+      oldId = gameUidFetchOrder.shift();
+      if (oldId && oldId in gameUidFetchTasks) {
+        delete gameUidFetchTasks[oldId];
+      }
+    }
+  }
 
   // All dependencies on official cloud-game page internals are centralized here.
   var OFFICIAL_ADAPTER = {
@@ -1428,7 +1451,7 @@
 
   function scoreSdkCandidate(obj) {
     var score = 1;
-    var bonusMethods = ['mouseDown', 'mouseUp', 'keyDown', 'keyUp', 'stopGame', 'sendData', 'wheel'];
+    var bonusMethods = ['mouseDown', 'mouseUp', 'keyDown', 'keyUp', 'stopGame', 'keepPlaying', 'sendData', 'wheel'];
     var i;
     try {
       if (obj[OFFICIAL_ADAPTER.sdkMethodSignature].length >= 2) {
@@ -2826,6 +2849,148 @@
           codeType: codeType,
           bridgeVersion: BRIDGE_VERSION
         };
+      });
+    },
+
+    startGameUidFetch: function (timeoutMs) {
+      return runSafe(function () {
+        var ms = (typeof timeoutMs === 'number' && isFinite(timeoutMs) && timeoutMs > 0)
+          ? Math.floor(timeoutMs)
+          : 4000;
+        var reqId = 'uid_' + (++gameUidFetchSeq);
+        var task = { reqId: reqId, done: false, ok: false, uids: [] };
+        var controller = null;
+        var timer = null;
+        var opts;
+
+        gameUidFetchTasks[reqId] = task;
+        gameUidFetchOrder.push(reqId);
+        trimGameUidFetchTasks();
+
+        function finish(ok, uids) {
+          if (task.done) {
+            return;
+          }
+          task.done = true;
+          task.ok = Boolean(ok);
+          task.uids = Array.isArray(uids) ? uids : [];
+          if (timer !== null) {
+            try {
+              clearTimeout(timer);
+            } catch (eClear) {}
+            timer = null;
+          }
+        }
+
+        if (typeof fetch !== 'function') {
+          finish(false, []);
+          return { ok: true, reqId: reqId, done: true, uids: [] };
+        }
+
+        try {
+          if (typeof AbortController === 'function') {
+            controller = new AbortController();
+          }
+        } catch (eAbortInit) {}
+
+        timer = setTimeout(function () {
+          try {
+            if (controller) {
+              controller.abort();
+            }
+          } catch (eAbort) {}
+          finish(false, []);
+        }, ms);
+
+        opts = { credentials: 'include' };
+        if (controller) {
+          opts.signal = controller.signal;
+        }
+
+        fetch(GAME_ROLES_API_URL, opts)
+          .then(function (resp) {
+            return (resp && resp.ok) ? resp.json() : null;
+          })
+          .then(function (body) {
+            var seen, uids, list, i, role, uid;
+            if (!body || body.retcode !== 0 || !body.data || !Array.isArray(body.data.list)) {
+              finish(false, []);
+              return;
+            }
+            seen = Object.create(null);
+            uids = [];
+            list = body.data.list;
+            for (i = 0; i < list.length; i++) {
+              role = list[i];
+              if (!role || typeof role !== 'object') {
+                continue;
+              }
+              if (role.game_biz && role.game_biz !== 'hkrpg_cn') {
+                continue;
+              }
+              uid = normalizeGameUid(role.game_uid);
+              if (uid && !seen[uid]) {
+                seen[uid] = true;
+                uids.push(uid);
+              }
+            }
+            finish(true, uids);
+          })
+          .catch(function () {
+            finish(false, []);
+          });
+
+        return { ok: true, reqId: reqId, done: task.done, uids: task.uids.slice() };
+      });
+    },
+
+    readGameUidFetch: function (reqId) {
+      return runSafe(function () {
+        var key = reqId === undefined || reqId === null ? '' : String(reqId);
+        var task = key && gameUidFetchTasks[key];
+        if (!task) {
+          return { ok: true, reqId: key, done: true, uids: [] };
+        }
+        return {
+          ok: true,
+          reqId: task.reqId,
+          done: Boolean(task.done),
+          uids: task.uids.slice()
+        };
+      });
+    },
+
+    keepPlaying: function () {
+      return runSafe(function () {
+        var client = getStore(OFFICIAL_ADAPTER.stores.client);
+        var sdk;
+        if (client && typeof client === 'object') {
+          if (client.isConnect === false) {
+            return { ok: true, sent: false, via: 'not_connected' };
+          }
+          if (typeof client.onAnyAction === 'function') {
+            if (!client.isConnect) {
+              return { ok: true, sent: false, via: 'not_connected' };
+            }
+            try {
+              client.onAnyAction(true, false, true);
+              return { ok: true, sent: true, via: 'pinia.onAnyAction' };
+            } catch (ePinia) {
+              sdk = findSdkFallback();
+              if (sdk && typeof sdk.keepPlaying === 'function') {
+                sdk.keepPlaying();
+                return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+              }
+              throw ePinia;
+            }
+          }
+        }
+        sdk = findSdkFallback();
+        if (sdk && typeof sdk.keepPlaying === 'function') {
+          sdk.keepPlaying();
+          return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+        }
+        return { ok: true, sent: false, via: 'unavailable' };
       });
     }
   };

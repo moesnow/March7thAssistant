@@ -45,7 +45,12 @@ def kitchen_samples():
 
     yield from _files(root, r"flow\.log|(?:recipe-guide-\d+|recipe-tofu-(?:\d+|served)|shop-\d+-(?:prices|unconfirmed)"
                 r"|stalled-page|unknown-page|interrupted-restart)\.jpg")
-    for directory in root.iterdir():
+    try:
+        directories = list(root.iterdir())
+    except OSError:
+        # 厨房目录不可读时，其他类别仍要继续清理。
+        return
+    for directory in directories:
         if not directory.is_dir():
             continue
         if re.fullmatch(r"shift-\d{2,}", directory.name):
@@ -76,7 +81,16 @@ def protected_files(root, records=None, *, kitchen_files=()):
         else:
             history[file.stem] = record
 
-    failures = runs.latest_failure_group(history, history.get)
+    failures = set(runs.latest_failure_group(history, history.get))
+    for run_id, record in history.items():
+        if runs.effective_status(record) != runs.STATUS_RUNNING:
+            continue
+        # 轮换仍在进行时，超时或崩溃的子任务可能没有 failed 记录，等父任务收尾后再按最近失败判断。
+        for row in runs.rotation_rows(record):
+            child_id = row.get("run_id")
+            if (row.get("status") in ("failed", "partial", "timeout", "running") and runs.is_valid_run_id(child_id)
+                    and history.get(child_id, {}).get("parent_run_id") == run_id):
+                failures.add(child_id)
     latest_round = False
     kitchen_active = False
     failed_kitchen = None

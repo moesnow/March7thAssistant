@@ -32,6 +32,7 @@ internal enum class TaskPage(val title: Int, val tasks: List<TaskId>) {
     DIVERGENT(R.string.task_divergent, listOf(TaskId.DIVERGENT, TaskId.DIVERGENT_LOOP)),
     CHALLENGE(R.string.task_challenge, listOf(TaskId.FORGOTTEN_HALL, TaskId.PURE_FICTION, TaskId.APOCALYPTIC)),
     UNKNOWABLE(R.string.task_unknowable, listOf(TaskId.UNKNOWABLE)),
+    DREAMLAND(R.string.task_dreamland, listOf(TaskId.DREAMLAND)),
     REWARDS(R.string.rewards, emptyList()),
     ACTIVITY(R.string.step_activity, emptyList()),
     ASSETS(R.string.task_assets, emptyList());
@@ -48,7 +49,7 @@ internal enum class TaskPage(val title: Int, val tasks: List<TaskId>) {
 internal val TaskId.page: TaskPage
     get() = TaskPage.entries.first { this in it.tasks }
 
-/** 任务列表的分组，和电脑版任务页一样按「每天 / 每周」分；奖励领完就不用再跑的玩法放「专项」。 */
+/** 「常规任务」里的分组，和电脑版任务页一样按「每天 / 每周」分；奖励领完就不用再跑的玩法在「专项任务」里，见 SpecialTask。 */
 internal enum class TaskGroup(val title: Int, val note: Int?, val pages: List<TaskPage>) {
     COMMON(
         R.string.task_group_common, null,
@@ -58,7 +59,6 @@ internal enum class TaskGroup(val title: Int, val note: Int?, val pages: List<Ta
         R.string.task_group_weekly, R.string.task_group_weekly_note,
         listOf(TaskPage.CURRENCY_WARS, TaskPage.DIVERGENT, TaskPage.CHALLENGE),
     ),
-    SPECIAL(R.string.task_group_special, R.string.task_group_special_note, listOf(TaskPage.UNKNOWABLE)),
 }
 
 /** 首页大按钮能固定跑的任务：每天都可能跑的几项。周常、专项和兑换码在各自的任务页里单独开始。 */

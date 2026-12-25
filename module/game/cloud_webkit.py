@@ -247,6 +247,7 @@ class WebKitCloudSession:
     LOGIN_PAGE_READY_TIMEOUT = 30
     MAX_PAGE_LOAD_RETRIES = 3
     MAX_RENDER_FAIL_RECOVERIES = 2
+    KEEP_PLAYING_INTERVAL = 60.0
 
     def __init__(self, controller: Any):
         self.controller = controller
@@ -260,6 +261,7 @@ class WebKitCloudSession:
         self._entry_request: str | None = None
         self._paid_time: int = 0
         self._last_interruption_check_time: float = 0.0
+        self._last_keep_playing_time: float | None = None
         self._overlay_dismiss_until: float = 0.0
         self._last_overlay_dismiss_ts: float = 0.0
 
@@ -800,22 +802,48 @@ class WebKitCloudSession:
             self._log_error(f"加载初始配置失败 {exc}")
             return False
 
-    def change_auto_battle(self, status: bool) -> bool:
+    def change_auto_battle(self, status: bool, *, fetch_uid: bool = False) -> bool:
         if not self.is_connected():
             return False
         flag_js = "true" if status else "false"
-        try:
-            res = self.eval_js(
-                f"JSON.stringify(window.__m7aWebKitBridge ? window.__m7aWebKitBridge.changeAutoBattle({flag_js}) : {{ok:false,changed:false}})",
-                timeout=4.0,
+        res = None
+        if fetch_uid:
+            pause_ctl.checkpoint()
+            async_script = (
+                "if (!window.__m7aWebKitBridge) { return JSON.stringify({ok:false,changed:false}); }"
+                "if (typeof window.__m7aWebKitBridge.changeAutoBattleAsync === 'function') {"
+                f"  return await window.__m7aWebKitBridge.changeAutoBattleAsync({flag_js}, 4000);"
+                "}"
+                f"return JSON.stringify(window.__m7aWebKitBridge.changeAutoBattle({flag_js}));"
             )
-            if isinstance(res, dict) and res.get("ok"):
-                if not res.get("hasUid"):
-                    self._log_debug("未检测到 UID，跳过设置战斗二倍速")
-                    self._log_info("首次启动未检测到 UID，战斗二倍速将在下次启动时自动配置")
-                return bool(res.get("changed", False))
-        except Exception as exc:
-            self._log_debug(f"写入自动战斗 localStorage 失败（可忽略）：{exc}")
+            try:
+                res = self.eval_async_js(async_script, timeout=6.0)
+            except RunStopRequested:
+                raise
+            except Exception as exc:
+                self._log_debug(f"异步获取星铁 UID 并写入自动战斗配置失败，回退本地写入：{exc}")
+                res = None
+        if res is None:
+            try:
+                res = self.eval_js(
+                    f"JSON.stringify(window.__m7aWebKitBridge ? window.__m7aWebKitBridge.changeAutoBattle({flag_js}) : {{ok:false,changed:false}})",
+                    timeout=4.0,
+                )
+            except RunStopRequested:
+                raise
+            except Exception as exc:
+                self._log_debug(f"写入自动战斗 localStorage 失败（可忽略）：{exc}")
+                return False
+        if isinstance(res, dict) and res.get("ok"):
+            if res.get("hasUid"):
+                if res.get("fetchedCount"):
+                    self._log_debug(f"已通过网页角色列表获取 UID，设置战斗二倍速为 {'开启' if status else '关闭'}")
+            elif fetch_uid:
+                self._log_debug("未检测到 UID，跳过设置战斗二倍速")
+                self._log_info("未检测到 UID，战斗二倍速将在下次启动时自动配置")
+            else:
+                self._log_debug("登录前暂未检测到 UID，将在登录后自动获取并配置战斗二倍速")
+            return bool(res.get("changed", False))
         return False
 
     # ---------------- Lifecycle Contract ----------------
@@ -824,11 +852,13 @@ class WebKitCloudSession:
         self._queue_deadline = None
         self._entry_request = None
         self._paid_time = 0
+        self._last_keep_playing_time = None
 
     def release_attached_client(self) -> None:
         self.client = None
         self._proc = None
         self._current_headless = None
+        self._last_keep_playing_time = None
         self._close_log_handle()
 
     def start_game_process(self, headless: bool | None = None, *, preserve_existing: bool = False) -> bool:
@@ -1418,6 +1448,9 @@ class WebKitCloudSession:
             else:
                 self._log_info(f"云游戏剩余时长：{remaining} 分钟（付费：{paid or 0} 分钟，免费：{free or 0} 分钟）")
 
+            if game_option_enabled(self.cfg, "auto_battle_detect_enable"):
+                self.change_auto_battle(True, fetch_uid=True)
+
             # 点击进入游戏
             self.dismiss_web_overlays()
             self._entry_request = "pending"
@@ -1477,11 +1510,40 @@ class WebKitCloudSession:
             self.stop_game()
             raise CloudGamePaidTimeExhaustedError("云游戏付费时长已耗尽，游戏中断")
 
+    def keep_playing(self, *, force: bool = False) -> bool:
+        """通过官方云游戏控制通道节流发送保活信号，重置服务端长时间无操作计时。"""
+        if not self.is_connected():
+            return False
+        now = time.monotonic()
+        last_sent = getattr(self, "_last_keep_playing_time", None)
+        if not force and last_sent is not None and (now - last_sent) < self.KEEP_PLAYING_INTERVAL:
+            return False
+        self._last_keep_playing_time = now
+        try:
+            res = self.eval_js(
+                "JSON.stringify(window.__m7aWebKitBridge && typeof window.__m7aWebKitBridge.keepPlaying === 'function' "
+                "? window.__m7aWebKitBridge.keepPlaying() : {ok:false,sent:false,error:'bridge_missing'})",
+                timeout=3.0,
+            )
+        except RunStopRequested:
+            raise
+        except Exception as exc:
+            self._log_debug(f"发送 WebKit 云游戏保活信号失败（可忽略）：{exc}")
+            return False
+        if isinstance(res, dict):
+            if res.get("sent") is True:
+                self._log_debug(f"已发送 WebKit 云游戏控制通道保活信号（via={res.get('via')}）")
+                return True
+            if res.get("ok") is False:
+                self._log_debug(f"WebKit 云游戏控制通道保活返回异常（可忽略）：{res.get('error')}")
+        return False
+
     def take_screenshot(self, crop=(0, 0, 1, 1), prefer_frame: bool = True) -> bytes | tuple[bytes, tuple[int, int]] | None:
         if not self.is_connected():
             return None
         if self.cfg.cloud_game_use_paid_time:
             self.check_cloud_game_interruptions()
+        self.keep_playing()
 
         now = time.monotonic()
         if now < self._overlay_dismiss_until and (now - self._last_overlay_dismiss_ts) >= 3.0:

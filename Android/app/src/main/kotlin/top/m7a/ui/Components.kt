@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -68,6 +69,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -545,7 +548,7 @@ internal fun Notice(
     }
 }
 
-/** 分段选择默认等宽，较长的标签可以按内容分配空间。 */
+/** 分段选择默认等宽，较长的标签可以按内容分配空间。marked 里的选项没选中时带一个圆点，值是读屏时的说明。 */
 @Composable
 internal fun <T> Segmented(
     options: List<Pair<T, String>>,
@@ -555,6 +558,7 @@ internal fun <T> Segmented(
     enabled: Boolean = true,
     selectedArtwork: Painter? = null,
     labelWeights: List<Float>? = null,
+    marked: Map<T, String> = emptyMap(),
 ) {
     val scheme = MaterialTheme.colorScheme
     val track = if (selectedArtwork == null) Modifier.clip(CircleShape) else Modifier
@@ -575,6 +579,7 @@ internal fun <T> Segmented(
                     with(selectedArtwork) { draw(Size(width, height), alpha = 0.54f) }
                 }
             } else Modifier
+            val note = marked[value]?.takeUnless { active }
             Box(
                 Modifier
                     .weight(labelWeights?.get(index) ?: 1f)
@@ -587,13 +592,22 @@ internal fun <T> Segmented(
                     .padding(horizontal = if (labelWeights == null) 8.dp else 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (active) scheme.onPrimary else if (selectedArtwork != null) scheme.onSurface else scheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = if (labelWeights == null) 1 else Int.MAX_VALUE,
-                )
+                Box {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (active) scheme.onPrimary else if (selectedArtwork != null) scheme.onSurface else scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = if (labelWeights == null) 1 else Int.MAX_VALUE,
+                    )
+                    // 圆点放在文字右上角外面，文字还是居中。
+                    if (note != null) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd).offset(x = 9.dp).size(7.dp).clip(CircleShape)
+                                .background(scheme.primary).semantics { contentDescription = note }
+                        )
+                    }
+                }
             }
         }
     }
@@ -704,7 +718,7 @@ internal sealed interface StepState {
     class Result(val level: NoticeLevel) : StepState
 }
 
-/** 竖排步骤：左侧序号和连接线，右侧标题与内容。 */
+/** 竖排步骤：左侧序号和连接线，右侧标题与内容。整步只有一句话时用正文字号的 titleStyle。 */
 @Composable
 internal fun StepItem(
     number: Int,
@@ -712,6 +726,7 @@ internal fun StepItem(
     state: StepState,
     modifier: Modifier = Modifier,
     last: Boolean = false,
+    titleStyle: TextStyle = MaterialTheme.typography.titleMedium,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -742,7 +757,7 @@ internal fun StepItem(
         Column(Modifier.weight(1f).padding(top = 2.dp, bottom = if (last) 0.dp else 18.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleMedium,
+                style = titleStyle,
                 color = if (state == StepState.PENDING) scheme.onSurfaceVariant else scheme.onSurface,
             )
             content()
@@ -757,9 +772,16 @@ internal fun BodyText(text: String, modifier: Modifier = Modifier) {
 
 /** 图标加一段说明，用在提示清单里。 */
 @Composable
-internal fun TipRow(icon: ImageVector, text: String, modifier: Modifier = Modifier, tone: Tone = Tone.NEUTRAL) {
+internal fun TipRow(icon: ImageVector, text: String, modifier: Modifier = Modifier, tone: Tone = Tone.NEUTRAL) =
+    TipRow(icon, AnnotatedString(text), modifier, tone)
+
+/** boxed 为假时长夜主题也不给每行加底色，用在一张卡片里连着好几行、还夹着警告的清单。 */
+@Composable
+internal fun TipRow(
+    icon: ImageVector, text: AnnotatedString, modifier: Modifier = Modifier, tone: Tone = Tone.NEUTRAL, boxed: Boolean = true,
+) {
     val scheme = MaterialTheme.colorScheme
-    val infoTint = scheme.evernightNoticeTint(LocalEvernight.current, tone)
+    val infoTint = if (boxed) scheme.evernightNoticeTint(LocalEvernight.current, tone) else null
     val row = if (infoTint != null) Modifier.padding(vertical = 2.dp).clip(MaterialTheme.shapes.medium)
         .evernightInfoBackground().padding(horizontal = 8.dp, vertical = 6.dp) else Modifier.padding(vertical = 8.dp)
     Row(modifier.fillMaxWidth().then(row), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

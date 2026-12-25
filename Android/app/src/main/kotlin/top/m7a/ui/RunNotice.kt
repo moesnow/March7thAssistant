@@ -1,6 +1,7 @@
 package top.m7a.ui
 
 import androidx.compose.ui.graphics.vector.ImageVector
+import top.m7a.HandOff
 import top.m7a.R
 import top.m7a.RunRecord
 import top.m7a.ServiceState
@@ -15,6 +16,8 @@ internal enum class RunNotice(val pill: Int, event: NoticeEvent) {
     COMPLETED(R.string.pill_done, NoticeEvent.COMPLETED),
     STOPPED(R.string.pill_stopped, NoticeEvent.USER_STOPPED),
     PARTIAL(R.string.pill_partial, NoticeEvent.PARTIAL),
+    /** 停在要用户自己处理的地方，不算出错，见 [HandOff]。 */
+    HANDOFF(R.string.pill_handoff, NoticeEvent.PARTIAL),
     FAILED(R.string.pill_failed, NoticeEvent.FAILED),
     UNFINISHED(R.string.feedback_run_unfinished, NoticeEvent.FAILED);
 
@@ -52,10 +55,11 @@ internal val TaskState.failedStepCount: Int
 internal val RunRecord.failedStepCount: Int
     get() = failedStepCount(noticeCode, steps)
 
-private fun failureNotice(code: String?, steps: List<StepResult>): RunNotice =
-    if (failedStepCount(code, steps) > 0 && steps.any { it.status == StepStatus.DONE }) {
-        RunNotice.PARTIAL
-    } else RunNotice.FAILED
+private fun failureNotice(code: String?, steps: List<StepResult>): RunNotice = when {
+    HandOff.of(code) != null -> RunNotice.HANDOFF
+    failedStepCount(code, steps) > 0 && steps.any { it.status == StepStatus.DONE } -> RunNotice.PARTIAL
+    else -> RunNotice.FAILED
+}
 
 internal val TaskState.runNotice: RunNotice?
     get() = when (phase) {
