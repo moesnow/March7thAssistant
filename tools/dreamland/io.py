@@ -2,6 +2,7 @@
 
 复用项目现有 `module.automation`、`module.ocr`、`utils.pause.pause_ctl`
 和 `utils.autoplot_detector.SceneDetector`，同时兼容本地前/后台模式与云游戏（pc_1080）。
+安卓网页版也是云游戏的电脑界面，只有取帧和识别计时不同。
 """
 from __future__ import annotations
 
@@ -52,6 +53,8 @@ class Frame:
 
 
 _paused_total = 0.0
+# 手机识别一次整屏要几秒，超出这个秒数的部分不计入各步时限。
+ANDROID_OCR_BUDGET = 0.6
 
 
 def paused_seconds() -> float:
@@ -186,7 +189,10 @@ def capture_frame() -> Frame:
 
     wait_out_pause()
     backend = control_backend()
-    if backend == "cloud":
+    if backend == "cloud" and sys.platform == "android":
+        # 网页版的控制器自己重试取帧和重连，失败时抛出带错误码的 WebCloudError，由任务入口处理。
+        result = Screenshot.take_screenshot(cfg.game_title_name)
+    elif backend == "cloud":
         from module.game import get_game_controller
         from selenium.common.exceptions import WebDriverException
 
@@ -232,7 +238,10 @@ def ocr_frame(frame: Frame, *, min_score: float = 0.65) -> list[OcrLine]:
     from module.ocr import ocr
 
     wait_out_pause()
+    started = time.monotonic()
     raw = ocr.recognize_multi_lines(frame.image) or ()
+    if sys.platform == "android":
+        _credit_passive_wait(time.monotonic() - started - ANDROID_OCR_BUDGET)
     width, height = frame.image.size
     sx = CANONICAL_WIDTH / max(1, width)
     sy = CANONICAL_HEIGHT / max(1, height)

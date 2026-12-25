@@ -67,6 +67,7 @@ ANDROID_WEBCLOUD_TASKS = frozenset({
     "purefiction",
     "apocalyptic",
     "unknowable",
+    "dreamland",
 })
 HOST_TASKS = frozenset({"app_update", "notify"})
 UNSUPPORTED_TASK = "当前后端不支持，未执行"

@@ -1038,6 +1038,54 @@ def test_webcloud_input_dispatch_aliases_release_and_errors(fast_controller):
         inp.mouse_click(100, 100)
 
 
+def test_dreamland_captures_and_operates_through_the_webview(fast_controller, monkeypatch):
+    """二相乐园游梦记的取帧、点按、拖卡、滚轮和按键都走网页版控制器，不碰电脑版的 selenium。"""
+    import sys
+
+    import module.game
+    from module.automation import auto
+    from module.config import cfg
+    from tools.dreamland import io as dreamland
+
+    host = FakeWebCloudHost()
+    ctl, _, _, _ = fast_controller(host=host)
+    monkeypatch.setattr(sys, "platform", "android")
+    monkeypatch.setitem(sys.modules, "selenium", None)
+    monkeypatch.setitem(cfg.config, "control_backend", "cloud")
+    monkeypatch.setitem(cfg.config, "ui_profile", "pc_1080")
+    monkeypatch.setattr(module.game, "get_game_controller", lambda backend=None: ctl)
+    monkeypatch.setattr(auto, "input_handler", ctl.get_input_handler())
+    for name in ("screenshot", "screenshot_pos", "screenshot_scale_factor"):
+        monkeypatch.setattr(auto, name, getattr(auto, name, None))
+
+    frame = dreamland.wait_for_frame(5)
+    assert frame.bgr.shape == (1080, 1920, 3)
+    assert auto.screenshot is frame.image
+
+    assert dreamland.click_xy(frame, 1404, 598) is True
+    downs = [call[1:3] for call in host.mouse_calls if call[0] == "down"]
+    assert downs == [(pytest.approx(1404, abs=1), pytest.approx(598, abs=1))]
+    assert host.mouse_calls[-1][0] == "up"
+
+    host.mouse_calls.clear()
+    assert dreamland.drag_xy(frame, 200, 900, 640, 420) is True
+    assert [call[0] for call in host.mouse_calls][:2] == ["move", "down"]
+    assert host.mouse_calls[-1][0] == "up"
+    assert host.mouse_calls[-1][1:3] == (pytest.approx(640, abs=1), pytest.approx(420, abs=1))
+
+    host.mouse_calls.clear()
+    assert dreamland.scroll_at(frame, 140, 560, -5) is True
+    assert [call[6] for call in host.mouse_calls if call[0] == "wheel"] == [10.0] * 5
+    assert dreamland.press_key("esc", hold=0.05) is True
+    assert host.key_calls[-1][:3] == ("esc", "tap", 50)
+
+    # 断线、渲染退出带着错误码抛出，不当成「暂时截不到画面」一直重试。
+    host.frame_responses = [FakeFrameResult(ok=False, errorCode="webview_render_gone", errorMessage="gone")]
+    with pytest.raises(WebCloudError) as gone:
+        dreamland.wait_for_frame(5)
+    assert gone.value.code == "webview_render_gone"
+
+
 def test_webcloud_input_long_key_hold_uses_down_and_up(fast_controller, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr("module.automation.webcloud_input.time.monotonic", lambda: clock[0])

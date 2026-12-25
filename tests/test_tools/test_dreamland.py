@@ -442,6 +442,36 @@ def test_skip_story_passive_wait_when_disabled_and_sms_wait(monkeypatch):
     assert keys == [] and clicks == []
 
 
+def test_slow_phone_ocr_does_not_use_up_the_step_time(monkeypatch):
+    """手机识别一次整屏要几秒，只按电脑上的常见用时计入时限。"""
+    import sys
+    from types import SimpleNamespace
+
+    import module.ocr
+
+    clock = [100.0]
+    monkeypatch.setattr(dream_io, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda _s: None))
+    monkeypatch.setattr(dream_io, "_paused_total", 0.0)
+    monkeypatch.setattr(dream_io, "wait_out_pause", lambda: False)
+
+    def recognize(_image, seconds):
+        clock[0] += seconds
+        return []
+
+    frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=_blank_bgr(), region=(0, 0, 1920, 1080), scale=1)
+
+    def spent(platform, seconds):
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda image: recognize(image, seconds))
+        before = dream_io.work_clock()
+        dream_io.ocr_frame(frame)
+        return dream_io.work_clock() - before
+
+    assert spent("android", 4.0) == pytest.approx(dream_io.ANDROID_OCR_BUDGET)
+    assert spent("android", 0.2) == pytest.approx(0.2)
+    assert spent("win32", 4.0) == pytest.approx(4.0)
+
+
 def test_enter_dreamland_uses_esc_phone_menu_instead_of_f1(monkeypatch):
     blank = _blank_bgr()
     frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=blank, region=(0, 0, 1920, 1080), scale=1.0)
