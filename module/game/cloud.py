@@ -4,6 +4,7 @@ import atexit
 import os
 import json
 import math
+import re
 import psutil
 import platform
 import sys
@@ -64,6 +65,61 @@ class CloudGameController(GameControllerBase):
     _exit_cleanup_registered = False
     COOKIE_PATH = _DynamicPath(paths.cookies_path)          # Cookies 保存地址（仅用于调试）
     GAME_URL = "https://sr.mihoyo.com/cloud"            # 游戏地址
+    GAME_ROLES_API_URL = "https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie?game_biz=hkrpg_cn"
+    GAME_ROLES_FETCH_TIMEOUT = 4.0
+    _GAME_UID_PATTERN = re.compile(r"^[1-9]\d*$")
+    _FETCH_GAME_UIDS_SCRIPT = """
+        const url = arguments[0];
+        const timeoutMs = arguments[1];
+        const callback = arguments[arguments.length - 1];
+        let settled = false;
+        const finish = (uids) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            callback(uids);
+        };
+        let controller = null;
+        try {
+            if (typeof AbortController === 'function') {
+                controller = new AbortController();
+            }
+        } catch (e) {}
+        const timer = setTimeout(() => {
+            try {
+                if (controller) controller.abort();
+            } catch (e) {}
+            finish([]);
+        }, timeoutMs);
+        if (typeof fetch !== 'function') {
+            finish([]);
+            return;
+        }
+        const opts = { credentials: 'include' };
+        if (controller) opts.signal = controller.signal;
+        fetch(url, opts)
+            .then((resp) => (resp && resp.ok ? resp.json() : null))
+            .then((body) => {
+                if (!body || body.retcode !== 0 || !body.data || !Array.isArray(body.data.list)) {
+                    finish([]);
+                    return;
+                }
+                const seen = Object.create(null);
+                const uids = [];
+                for (let i = 0; i < body.data.list.length; i++) {
+                    const role = body.data.list[i];
+                    if (!role || typeof role !== 'object') continue;
+                    if (role.game_biz && role.game_biz !== 'hkrpg_cn') continue;
+                    const uid = String(role.game_uid == null ? '' : role.game_uid).trim();
+                    if (/^[1-9]\\d*$/.test(uid) && !seen[uid]) {
+                        seen[uid] = true;
+                        uids.push(uid);
+                    }
+                }
+                finish(uids);
+            })
+            .catch(() => finish([]));
+    """
     BROWSER_TAG = "--march-7th-assistant-sr-cloud-game"  # 自定义浏览器参数作为标识，用于识别哪些浏览器进程属于三月七小助手
     ENTRY_WAIT_STATES = frozenset(("in_queue", "game_loading"))
     QUEUE_STATES = ENTRY_WAIT_STATES | {"game_running", "select_queue"}
@@ -1825,6 +1881,8 @@ class CloudGameController(GameControllerBase):
                 raise CloudGameZeroDurationError("云游戏剩余时长为 0，停止运行")
             else:
                 self.log_info(f"云游戏剩余时长：{remaining} 分钟（付费：{paid or 0} 分钟，免费：{free or 0} 分钟）")
+            if game_option_enabled(self.cfg, "auto_battle_detect_enable"):
+                self.change_auto_battle(True, fetch_uid=True)
             entered = self._click_enter_game(signed_in_lobby_only=signed_in_lobby_only)
             if entered == "game_running":
                 return entered
@@ -2295,7 +2353,50 @@ class CloudGameController(GameControllerBase):
             })(arguments[0]);
         """, text)
 
-    def change_auto_battle(self, status: bool) -> None:
+    @classmethod
+    def _normalize_game_uid(cls, value) -> str | None:
+        if value is None or isinstance(value, bool):
+            return None
+        text = str(value).strip()
+        return text if cls._GAME_UID_PATTERN.fullmatch(text) else None
+
+    def _fetch_game_uids(self, timeout: float | None = None) -> list[str]:
+        """在已登录的云游戏网页上下文内通过官方角色绑定接口获取星穹铁道 UID 列表。"""
+        pause_ctl.checkpoint()
+        if not self.driver:
+            return []
+        fetch_timeout = self.GAME_ROLES_FETCH_TIMEOUT if timeout is None else max(0.5, float(timeout))
+        timeout_ms = int(round(fetch_timeout * 1000))
+        client_config = getattr(getattr(self.driver, "command_executor", None), "_client_config", None)
+        previous_timeout = getattr(client_config, "timeout", None)
+        restore_timeout = client_config is not None and isinstance(previous_timeout, (int, float))
+        if restore_timeout:
+            client_config.timeout = min(previous_timeout, max(fetch_timeout + 3.0, 6.0))
+        try:
+            raw_uids = self.driver.execute_async_script(
+                self._FETCH_GAME_UIDS_SCRIPT,
+                self.GAME_ROLES_API_URL,
+                timeout_ms,
+            )
+        except RunStopRequested:
+            raise
+        except Exception as exc:
+            self.log_debug(f"通过网页接口获取星铁 UID 失败（可忽略）：{exc}")
+            return []
+        finally:
+            if restore_timeout:
+                client_config.timeout = previous_timeout
+
+        if not isinstance(raw_uids, (list, tuple)):
+            return []
+        uids: list[str] = []
+        for item in raw_uids:
+            uid = self._normalize_game_uid(item)
+            if uid and uid not in uids:
+                uids.append(uid)
+        return uids
+
+    def change_auto_battle(self, status: bool, *, fetch_uid: bool = False) -> None:
         """
         从 local storage 中读取并修改 auto battle
 
@@ -2345,40 +2446,88 @@ class CloudGameController(GameControllerBase):
         - 如果未开启兼容模式: 弹窗提示用户选择 (退出游戏 / 开启兼容模式 / 下载客户端)
         """
         if self._use_webkit():
-            self._get_webkit_session().change_auto_battle(status)
+            self._get_webkit_session().change_auto_battle(status, fetch_uid=fetch_uid)
             return
-        ls = json.loads(self.driver.execute_script("return JSON.stringify(localStorage)"))
-        cloud = json.loads(ls.get("cg_hkrpg_cn_cloudData", "{}"))
-        cloud.setdefault("value", {})
-        save = json.loads(cloud["value"].get("RPGCloudSave", "{}") or "{}")
-        int_dicts = save.get("IntDicts", {})
+        if not self.driver:
+            return
+        try:
+            raw_cloud = self.driver.execute_script(
+                "return window.localStorage.getItem('cg_hkrpg_cn_cloudData');"
+            )
+        except RunStopRequested:
+            raise
+        except Exception as exc:
+            self.log_debug(f"读取云游戏自动战斗配置失败（可忽略）：{exc}")
+            return
+        if raw_cloud is not None and not isinstance(raw_cloud, str):
+            self.log_debug("云游戏 localStorage 读取返回非字符串结果，跳过自动战斗配置同步")
+            return
 
-        int_dicts["OtherSettings_AutoBattleOpen"] = int(status)
+        try:
+            cloud = json.loads(raw_cloud or "{}")
+        except Exception:
+            cloud = {}
+        if not isinstance(cloud, dict):
+            cloud = {}
+        value = cloud.get("value")
+        if not isinstance(value, dict):
+            value = {}
+            cloud["value"] = value
+
+        try:
+            save = json.loads(value.get("RPGCloudSave") or "{}")
+        except Exception:
+            save = {}
+        if not isinstance(save, dict):
+            save = {}
+        int_dicts = save.get("IntDicts")
+        if not isinstance(int_dicts, dict):
+            int_dicts = {}
+
+        flag = int(bool(status))
+        int_dicts["OtherSettings_AutoBattleOpen"] = flag
         self.log_debug(f"设置自动战斗为 {'开启' if status else '关闭'}")
-        int_dicts["OtherSettings_IsSaveBattleSpeed"] = int(status)
+        int_dicts["OtherSettings_IsSaveBattleSpeed"] = flag
         self.log_debug(f"设置自动战斗状态为 {'保存' if status else '不保存'}")
 
-        # 如果存在 App_LastUserID，添加 User_{UID}_SpeedUpOpen 配置
-        uid = int_dicts.get("App_LastUserID")
-        if uid:
-            int_dicts[f"User_{uid}_SpeedUpOpen"] = int(status)
-            self.log_debug(f"设置战斗二倍速为 {'开启' if status else '关闭'}")
-        else:
+        uids: list[str] = []
+        last_uid = self._normalize_game_uid(int_dicts.get("App_LastUserID"))
+        if last_uid:
+            uids.append(last_uid)
+        fetched_uids: list[str] = []
+        if fetch_uid:
+            fetched_uids = self._fetch_game_uids()
+            for uid in fetched_uids:
+                if uid not in uids:
+                    uids.append(uid)
+
+        if uids:
+            for uid in uids:
+                int_dicts[f"User_{uid}_SpeedUpOpen"] = flag
+            if not last_uid and fetched_uids:
+                self.log_debug(f"已通过网页角色列表获取 UID，设置战斗二倍速为 {'开启' if status else '关闭'}")
+            else:
+                self.log_debug(f"设置战斗二倍速为 {'开启' if status else '关闭'}")
+        elif fetch_uid:
             self.log_debug("未检测到 UID，跳过设置战斗二倍速")
-            self.log_info("首次启动未检测到 UID，战斗二倍速将在下次启动时自动配置")
+            self.log_info("未检测到 UID，战斗二倍速将在下次启动时自动配置")
+        else:
+            self.log_debug("登录前暂未检测到 UID，将在登录后自动获取并配置战斗二倍速")
 
         save["IntDicts"] = int_dicts
-        cloud["value"]["RPGCloudSave"] = json.dumps(save)
-        ls["cg_hkrpg_cn_cloudData"] = json.dumps(cloud)
+        value["RPGCloudSave"] = json.dumps(save)
+        next_raw = json.dumps(cloud)
 
-        # # 开启兼容模式
-        # app_settings = json.loads(ls.get("clgm_web_app_settings_hkrpg_cn", "{}"))
-        # app_settings["compatibleModeSwitch"] = True
-        # ls["clgm_web_app_settings_hkrpg_cn"] = json.dumps(app_settings)
-        # self.log_debug("设置兼容模式为开启")
-
-        for k, v in ls.items():
-            self.driver.execute_script(f"localStorage.setItem('{k}', arguments[0]);", v)
+        if next_raw != raw_cloud:
+            try:
+                self.driver.execute_script(
+                    "window.localStorage.setItem('cg_hkrpg_cn_cloudData', arguments[0]);",
+                    next_raw,
+                )
+            except RunStopRequested:
+                raise
+            except Exception as exc:
+                self.log_debug(f"写入云游戏自动战斗配置失败（可忽略）：{exc}")
 
     _LEAVE_QUEUE_STEP_SCRIPT = """
         const visible = el => !!(el && el.isConnected && el.getClientRects().length && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');

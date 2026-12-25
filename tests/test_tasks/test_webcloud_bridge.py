@@ -2595,3 +2595,94 @@ def test_leave_queue_clicks_quit_and_confirms_vant_dialog():
     assert step2["state"]["clicks"] == ["btn-exit"]
 
 
+def test_game_uid_fetch_starts_polls_and_handles_failures():
+    """bridge.startGameUidFetch / readGameUidFetch 应非阻塞拉取角色 UID，过滤非法值并在异常/超时时降级。"""
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+let fetchImpl = null;
+const sandbox = {
+  window: { localStorage: { getItem: () => null, setItem: () => {} } },
+  document: { querySelector: () => null, querySelectorAll: () => [] },
+  performance: { now: () => 1000 },
+  fetch: (url, opts) => fetchImpl(url, opts),
+  AbortController,
+  Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date, isFinite,
+  setTimeout, clearTimeout,
+};
+sandbox.window.window = sandbox.window;
+sandbox.window.document = sandbox.document;
+vm.runInNewContext(src, sandbox);
+
+(async () => {
+  const api = sandbox.window.m7cloud;
+  let resolver = null;
+  let seenCredentials = null;
+  fetchImpl = (_url, opts) => {
+    seenCredentials = opts && opts.credentials;
+    return new Promise((res) => { resolver = res; });
+  };
+
+  const started = api.startGameUidFetch(1000);
+  const pending = api.readGameUidFetch(started.reqId);
+  resolver({
+    ok: true,
+    async json() {
+      return {
+        retcode: 0,
+        data: {
+          list: [
+            { game_biz: 'hkrpg_cn', game_uid: '100000001' },
+            { game_biz: 'hk4e_cn', game_uid: '100000099' },
+            { game_biz: 'hkrpg_cn', game_uid: '100000002' },
+            { game_biz: 'hkrpg_cn', game_uid: '100000001' },
+            { game_biz: 'hkrpg_cn', game_uid: '0' },
+          ],
+        },
+      };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  const finished = api.readGameUidFetch(started.reqId);
+
+  // 超时自动 abort 并置 done=true, uids=[]
+  let aborted = false;
+  fetchImpl = (_url, opts) => new Promise((_res, rej) => {
+    opts.signal.addEventListener('abort', () => { aborted = true; rej(new Error('aborted')); });
+  });
+  const startedTimeout = api.startGameUidFetch(35);
+  await new Promise((r) => setTimeout(r, 80));
+  const timedOut = api.readGameUidFetch(startedTimeout.reqId);
+
+  // 未知 reqId 安全返回 done=true, uids=[]
+  const unknown = api.readGameUidFetch('uid_missing');
+
+  process.stdout.write(JSON.stringify({ seenCredentials, started, pending, finished, timedOut, aborted, unknown }));
+})();
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["seenCredentials"] == "include"
+    assert out["started"]["ok"] is True
+    assert out["started"]["done"] is False
+    assert out["pending"]["done"] is False
+    assert out["finished"]["ok"] is True
+    assert out["finished"]["done"] is True
+    assert out["finished"]["uids"] == ["100000001", "100000002"]
+    assert out["timedOut"]["done"] is True
+    assert out["timedOut"]["uids"] == []
+    assert out["aborted"] is True
+    assert out["unknown"]["done"] is True
+    assert out["unknown"]["uids"] == []
+
+
+

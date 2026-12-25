@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 import math
 from pathlib import Path
+import re
 import threading
 import time
 
@@ -21,6 +22,9 @@ class AndroidWebCloudController(GameControllerBase):
     """在安卓系统 WebView 中运行 PC 版（1920x1080）云·星穹铁道的控制器。"""
 
     GAME_URL = "https://sr.mihoyo.com/cloud/"
+    GAME_ROLES_API_URL = "https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie?game_biz=hkrpg_cn"
+    GAME_ROLES_FETCH_TIMEOUT_S = 4.0
+    _GAME_UID_PATTERN = re.compile(r"^[1-9]\d*$")
     LOGICAL_WIDTH = 1920
     LOGICAL_HEIGHT = 1080
     VIEWPORT_GAME_1080 = "game_1080"
@@ -659,43 +663,42 @@ class AndroidWebCloudController(GameControllerBase):
             data = json.loads(raw_text)
         except Exception as exc:
             self.log_warning(f"读取云游戏初始 localStorage 配置失败，已跳过：{exc}")
-            return False
-        if not isinstance(data, dict) or not data:
-            return False
+            data = None
 
-        payload_json = json.dumps(data, ensure_ascii=False)
-        script = (
-            "(function(){"
-            f"var items={payload_json};"
-            "var ks=Object.keys(items);"
-            "var settingsChanged=false;"
-            "for(var i=0;i<ks.length;i++){"
-            "var key=ks[i];"
-            "if(key==='clgm_web_app_settings_hkrpg_cn'){"
-            "var existing={};var defaults={};"
-            "try{existing=JSON.parse(window.localStorage.getItem(key)||'{}')||{};}catch(e1){existing={};}"
-            "try{defaults=JSON.parse(String(items[key]))||{};}catch(e2){defaults={};}"
-            "if(typeof existing!=='object'||Array.isArray(existing)){existing={};}"
-            "var dks=Object.keys(defaults);"
-            "for(var j=0;j<dks.length;j++){if(!(dks[j] in existing)){existing[dks[j]]=defaults[dks[j]];settingsChanged=true;}}"
-            "window.localStorage.setItem(key,JSON.stringify(existing));"
-            "}else{"
-            "window.localStorage.setItem(key,String(items[key]));"
-            "}"
-            "}"
-            "return {ok:true,settingsChanged:settingsChanged};"
-            "})()"
-        )
         settings_changed = False
-        try:
-            res = self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
-            settings_changed = bool(isinstance(res, dict) and res.get("settingsChanged") is True)
-            self._local_storage_injected = True
-            self.log_info("网页云游戏初始配置注入成功")
-        except WebCloudError as exc:
-            if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
-                raise
-            self.log_warning(f"注入网页云游戏初始配置失败（可忽略）：{exc}")
+        if isinstance(data, dict) and data:
+            payload_json = json.dumps(data, ensure_ascii=False)
+            script = (
+                "(function(){"
+                f"var items={payload_json};"
+                "var ks=Object.keys(items);"
+                "var settingsChanged=false;"
+                "for(var i=0;i<ks.length;i++){"
+                "var key=ks[i];"
+                "if(key==='clgm_web_app_settings_hkrpg_cn'){"
+                "var existing={};var defaults={};"
+                "try{existing=JSON.parse(window.localStorage.getItem(key)||'{}')||{};}catch(e1){existing={};}"
+                "try{defaults=JSON.parse(String(items[key]))||{};}catch(e2){defaults={};}"
+                "if(typeof existing!=='object'||Array.isArray(existing)){existing={};}"
+                "var dks=Object.keys(defaults);"
+                "for(var j=0;j<dks.length;j++){if(!(dks[j] in existing)){existing[dks[j]]=defaults[dks[j]];settingsChanged=true;}}"
+                "window.localStorage.setItem(key,JSON.stringify(existing));"
+                "}else{"
+                "window.localStorage.setItem(key,String(items[key]));"
+                "}"
+                "}"
+                "return {ok:true,settingsChanged:settingsChanged};"
+                "})()"
+            )
+            try:
+                res = self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
+                settings_changed = bool(isinstance(res, dict) and res.get("settingsChanged") is True)
+                self._local_storage_injected = True
+                self.log_info("网页云游戏初始配置注入成功")
+            except WebCloudError as exc:
+                if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
+                    raise
+                self.log_warning(f"注入网页云游戏初始配置失败（可忽略）：{exc}")
 
         if game_option_enabled(self.cfg, "auto_battle_detect_enable"):
             self.change_auto_battle(True, respect_pause=respect_pause)
@@ -765,31 +768,158 @@ class AndroidWebCloudController(GameControllerBase):
             self.log_warning(f"同步安卓网页云游戏串流配置失败（可忽略）：{exc}")
             return None
 
-    def change_auto_battle(self, status: bool, *, respect_pause: bool = True) -> None:
+    @classmethod
+    def _normalize_game_uid(cls, value) -> str | None:
+        if value is None or isinstance(value, bool):
+            return None
+        text = str(value).strip()
+        return text if cls._GAME_UID_PATTERN.fullmatch(text) else None
+
+    @classmethod
+    def _sanitize_uid_list(cls, raw_uids) -> list[str]:
+        if not isinstance(raw_uids, (list, tuple)):
+            return []
+        uids: list[str] = []
+        for item in raw_uids:
+            uid = cls._normalize_game_uid(item)
+            if uid and uid not in uids:
+                uids.append(uid)
+        return uids
+
+    def _fetch_game_uids(self, *, timeout_s: float | None = None, respect_pause: bool = True) -> list[str]:
+        """通过 WebView 页面内非阻塞 fetch 轮询米哈游角色绑定接口获取星穹铁道 UID 列表。"""
+        fetch_timeout = self.GAME_ROLES_FETCH_TIMEOUT_S if timeout_s is None else max(0.5, float(timeout_s))
+        timeout_ms = int(round(fetch_timeout * 1000))
+        url_js = json.dumps(self.GAME_ROLES_API_URL)
+        start_script = (
+            "(function(){"
+            "if(window.m7cloud&&typeof window.m7cloud.startGameUidFetch==='function'){"
+            f"return window.m7cloud.startGameUidFetch({timeout_ms});"
+            "}"
+            "var store=window.__m7aGameUidFetch||(window.__m7aGameUidFetch={seq:0,tasks:{},order:[]});"
+            "var reqId='uid_'+(++store.seq);"
+            "var task={reqId:reqId,done:false,uids:[]};"
+            "store.tasks[reqId]=task;store.order.push(reqId);"
+            "while(store.order.length>8){var oldId=store.order.shift();if(oldId){delete store.tasks[oldId];}}"
+            "var ctrl=null;var timer=null;"
+            "function finish(uids){if(task.done){return;}task.done=true;task.uids=Array.isArray(uids)?uids:[];"
+            "if(timer!==null){try{clearTimeout(timer);}catch(e0){}timer=null;}}"
+            "if(typeof fetch!=='function'){finish([]);return {ok:true,reqId:reqId,done:true,uids:[]};}"
+            "try{if(typeof AbortController==='function'){ctrl=new AbortController();}}catch(e1){}"
+            f"timer=setTimeout(function(){{try{{if(ctrl){{ctrl.abort();}}}}catch(e2){{}}finish([]);}},{timeout_ms});"
+            "var opts={credentials:'include'};if(ctrl){opts.signal=ctrl.signal;}"
+            f"fetch({url_js},opts)"
+            ".then(function(r){return (r&&r.ok)?r.json():null;})"
+            ".then(function(b){"
+            "if(!b||b.retcode!==0||!b.data||!Array.isArray(b.data.list)){finish([]);return;}"
+            "var seen=Object.create(null);var out=[];"
+            "for(var i=0;i<b.data.list.length;i++){"
+            "var role=b.data.list[i];if(!role||typeof role!=='object'){continue;}"
+            "if(role.game_biz&&role.game_biz!=='hkrpg_cn'){continue;}"
+            "var uid=String(role.game_uid==null?'':role.game_uid).trim();"
+            "if(/^[1-9]\\d*$/.test(uid)&&!seen[uid]){seen[uid]=true;out.push(uid);}"
+            "}"
+            "finish(out);"
+            "}).catch(function(){finish([]);});"
+            "return {ok:true,reqId:reqId,done:task.done,uids:task.uids.slice()};"
+            "})()"
+        )
+        try:
+            start_res = self._eval_bridge(start_script, timeout_ms=3_000, respect_pause=respect_pause)
+        except WebCloudError as exc:
+            if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
+                raise
+            self.log_debug(f"启动网页角色 UID 查询失败（可忽略）：{exc}")
+            return []
+        if not isinstance(start_res, dict) or ("reqId" not in start_res and "done" not in start_res):
+            return []
+        if start_res.get("done") is True:
+            return self._sanitize_uid_list(start_res.get("uids"))
+
+        req_id = str(start_res.get("reqId") or "")
+        if not req_id:
+            return []
+        req_id_js = json.dumps(req_id)
+        poll_script = (
+            "(function(){"
+            "if(window.m7cloud&&typeof window.m7cloud.readGameUidFetch==='function'){"
+            f"return window.m7cloud.readGameUidFetch({req_id_js});"
+            "}"
+            "var store=window.__m7aGameUidFetch;"
+            f"var task=store&&store.tasks&&store.tasks[{req_id_js}];"
+            "if(!task){return {ok:true,done:true,uids:[]};}"
+            "return {ok:true,reqId:task.reqId,done:Boolean(task.done),uids:Array.isArray(task.uids)?task.uids.slice():[]};"
+            "})()"
+        )
+        deadline = self._active_now() + fetch_timeout
+        poll_step = 0.0 if self._poll_interval_s <= 0 else min(0.1, self._poll_interval_s)
+        for _ in range(60):
+            remaining = deadline - self._active_now()
+            if remaining <= 0:
+                break
+            if poll_step > 0:
+                self._sleep(min(poll_step, remaining), respect_pause=respect_pause)
+            else:
+                self._checkpoint(respect_pause=respect_pause)
+            try:
+                poll_res = self._eval_bridge(poll_script, timeout_ms=2_000, respect_pause=respect_pause)
+            except WebCloudError as exc:
+                if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
+                    raise
+                self.log_debug(f"轮询网页角色 UID 失败（可忽略）：{exc}")
+                return []
+            if not isinstance(poll_res, dict):
+                return []
+            if poll_res.get("done") is True:
+                return self._sanitize_uid_list(poll_res.get("uids"))
+        return []
+
+    def change_auto_battle(self, status: bool, *, fetch_uid: bool = True, respect_pause: bool = True) -> None:
         """同步游戏内自动战斗与二倍速开关到云游戏网页 localStorage。"""
+        fetched_uids = self._fetch_game_uids(respect_pause=respect_pause) if fetch_uid else []
+        extra_uids_js = json.dumps(fetched_uids)
         flag = 1 if status else 0
         script = (
             "(function(){"
             "var raw=window.localStorage.getItem('cg_hkrpg_cn_cloudData')||'{}';"
             "var cloud;try{cloud=JSON.parse(raw);}catch(e){cloud={};}"
-            "if(!cloud||typeof cloud!=='object'){cloud={};}"
-            "if(!cloud.value||typeof cloud.value!=='object'){cloud.value={};}"
+            "if(!cloud||typeof cloud!=='object'||Array.isArray(cloud)){cloud={};}"
+            "if(!cloud.value||typeof cloud.value!=='object'||Array.isArray(cloud.value)){cloud.value={};}"
             "var saveRaw=cloud.value.RPGCloudSave||'{}';"
             "var save;try{save=JSON.parse(saveRaw);}catch(e2){save={};}"
-            "if(!save||typeof save!=='object'){save={};}"
-            "if(!save.IntDicts||typeof save.IntDicts!=='object'){save.IntDicts={};}"
+            "if(!save||typeof save!=='object'||Array.isArray(save)){save={};}"
+            "if(!save.IntDicts||typeof save.IntDicts!=='object'||Array.isArray(save.IntDicts)){save.IntDicts={};}"
             f"save.IntDicts.OtherSettings_AutoBattleOpen={flag};"
             f"save.IntDicts.OtherSettings_IsSaveBattleSpeed={flag};"
-            "var uid=save.IntDicts.App_LastUserID;"
-            f"if(uid){{save.IntDicts['User_'+uid+'_SpeedUpOpen']={flag};}}"
+            "var seen=Object.create(null);var uids=[];"
+            "var lastUid=save.IntDicts.App_LastUserID;"
+            "if(lastUid!==null&&lastUid!==undefined&&typeof lastUid!=='boolean'){"
+            "var lastText=String(lastUid).trim();"
+            "if(/^[1-9]\\d*$/.test(lastText)){seen[lastText]=true;uids.push(lastText);}"
+            "}"
+            f"var extra={extra_uids_js};"
+            "for(var i=0;i<extra.length;i++){"
+            "var u=String(extra[i]||'').trim();"
+            "if(/^[1-9]\\d*$/.test(u)&&!seen[u]){seen[u]=true;uids.push(u);}"
+            "}"
+            f"for(var j=0;j<uids.length;j++){{save.IntDicts['User_'+uids[j]+'_SpeedUpOpen']={flag};}}"
             "cloud.value.RPGCloudSave=JSON.stringify(save);"
             "window.localStorage.setItem('cg_hkrpg_cn_cloudData',JSON.stringify(cloud));"
-            "return true;"
+            "return {ok:true,hasUid:uids.length>0,uidCount:uids.length};"
             "})()"
         )
         try:
-            self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
-            self.log_debug(f"已写入云游戏自动战斗配置：status={bool(status)}")
+            res = self._eval_bridge(script, timeout_ms=5_000, respect_pause=respect_pause)
+            if isinstance(res, dict) and res.get("hasUid") is True:
+                if fetched_uids:
+                    self.log_debug(f"已通过网页角色列表获取 UID 并写入云游戏自动战斗与二倍速配置：status={bool(status)}")
+                else:
+                    self.log_debug(f"已写入云游戏自动战斗与二倍速配置：status={bool(status)}")
+            elif isinstance(res, dict) and res.get("hasUid") is False:
+                self.log_debug(f"已写入云游戏自动战斗配置：status={bool(status)}（未检测到 UID，跳过二倍速）")
+                self.log_info("未检测到 UID，战斗二倍速将在下次启动时自动配置")
+            else:
+                self.log_debug(f"已写入云游戏自动战斗配置：status={bool(status)}")
         except WebCloudError as exc:
             if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
                 raise

@@ -800,22 +800,48 @@ class WebKitCloudSession:
             self._log_error(f"加载初始配置失败 {exc}")
             return False
 
-    def change_auto_battle(self, status: bool) -> bool:
+    def change_auto_battle(self, status: bool, *, fetch_uid: bool = False) -> bool:
         if not self.is_connected():
             return False
         flag_js = "true" if status else "false"
-        try:
-            res = self.eval_js(
-                f"JSON.stringify(window.__m7aWebKitBridge ? window.__m7aWebKitBridge.changeAutoBattle({flag_js}) : {{ok:false,changed:false}})",
-                timeout=4.0,
+        res = None
+        if fetch_uid:
+            pause_ctl.checkpoint()
+            async_script = (
+                "if (!window.__m7aWebKitBridge) { return JSON.stringify({ok:false,changed:false}); }"
+                "if (typeof window.__m7aWebKitBridge.changeAutoBattleAsync === 'function') {"
+                f"  return await window.__m7aWebKitBridge.changeAutoBattleAsync({flag_js}, 4000);"
+                "}"
+                f"return JSON.stringify(window.__m7aWebKitBridge.changeAutoBattle({flag_js}));"
             )
-            if isinstance(res, dict) and res.get("ok"):
-                if not res.get("hasUid"):
-                    self._log_debug("未检测到 UID，跳过设置战斗二倍速")
-                    self._log_info("首次启动未检测到 UID，战斗二倍速将在下次启动时自动配置")
-                return bool(res.get("changed", False))
-        except Exception as exc:
-            self._log_debug(f"写入自动战斗 localStorage 失败（可忽略）：{exc}")
+            try:
+                res = self.eval_async_js(async_script, timeout=6.0)
+            except RunStopRequested:
+                raise
+            except Exception as exc:
+                self._log_debug(f"异步获取星铁 UID 并写入自动战斗配置失败，回退本地写入：{exc}")
+                res = None
+        if res is None:
+            try:
+                res = self.eval_js(
+                    f"JSON.stringify(window.__m7aWebKitBridge ? window.__m7aWebKitBridge.changeAutoBattle({flag_js}) : {{ok:false,changed:false}})",
+                    timeout=4.0,
+                )
+            except RunStopRequested:
+                raise
+            except Exception as exc:
+                self._log_debug(f"写入自动战斗 localStorage 失败（可忽略）：{exc}")
+                return False
+        if isinstance(res, dict) and res.get("ok"):
+            if res.get("hasUid"):
+                if res.get("fetchedCount"):
+                    self._log_debug(f"已通过网页角色列表获取 UID，设置战斗二倍速为 {'开启' if status else '关闭'}")
+            elif fetch_uid:
+                self._log_debug("未检测到 UID，跳过设置战斗二倍速")
+                self._log_info("未检测到 UID，战斗二倍速将在下次启动时自动配置")
+            else:
+                self._log_debug("登录前暂未检测到 UID，将在登录后自动获取并配置战斗二倍速")
+            return bool(res.get("changed", False))
         return False
 
     # ---------------- Lifecycle Contract ----------------
@@ -1417,6 +1443,9 @@ class WebKitCloudSession:
                 raise CloudGameZeroDurationError("云游戏剩余时长为 0，停止运行")
             else:
                 self._log_info(f"云游戏剩余时长：{remaining} 分钟（付费：{paid or 0} 分钟，免费：{free or 0} 分钟）")
+
+            if game_option_enabled(self.cfg, "auto_battle_detect_enable"):
+                self.change_auto_battle(True, fetch_uid=True)
 
             # 点击进入游戏
             self.dismiss_web_overlays()

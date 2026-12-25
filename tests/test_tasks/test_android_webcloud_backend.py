@@ -1647,3 +1647,106 @@ def test_unlimited_queue_time_waits_without_timeout_until_game_ready(fast_contro
     assert ("queue", "预计等待 30 分钟以上") in bridge.cloud_states
     assert ("game", None) in bridge.cloud_states
 
+
+def test_change_auto_battle_fetches_uid_via_poll_and_writes_speedup(fast_controller):
+    """安卓网页云游戏首次无 App_LastUserID 时应轮询网页角色接口补全 UID，切号合并且日志不泄露 UID。"""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    host = FakeWebCloudHost()
+    poll_count = 0
+    write_scripts: list[str] = []
+
+    def custom_eval(script):
+        nonlocal poll_count
+        if "startGameUidFetch" in script:
+            return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": False, "uids": []}}
+        if "readGameUidFetch" in script:
+            poll_count += 1
+            if poll_count == 1:
+                return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": False, "uids": []}}
+            return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": True, "uids": ["100000001", "0", "bad"]}}
+        if "OtherSettings_AutoBattleOpen" in script:
+            write_scripts.append(script)
+            return {"ok": True, "value": {"ok": True, "hasUid": True, "uidCount": 1}}
+        return {"ok": True, "value": True}
+
+    host.eval_handler = custom_eval
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl.change_auto_battle(True)
+
+    assert poll_count == 2
+    assert len(write_scripts) == 1
+    assert '"100000001"' in write_scripts[0]
+    for call_args in ctl.logger.debug.call_args_list + ctl.logger.info.call_args_list + ctl.logger.warning.call_args_list:
+        assert "100000001" not in str(call_args)
+
+    # 在真实 Node.js 中执行下发的写入脚本，验证首次空 localStorage 与已有 App_LastUserID 合并场景
+    if node:
+        runner = r"""
+const script = process.argv[1];
+const storage = new Map();
+global.window = {
+  localStorage: {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => { storage.set(k, String(v)); },
+  },
+};
+const r1 = eval(script);
+const firstSave = JSON.parse(JSON.parse(storage.get('cg_hkrpg_cn_cloudData')).value.RPGCloudSave);
+firstSave.IntDicts.App_LastUserID = 100000009;
+storage.set('cg_hkrpg_cn_cloudData', JSON.stringify({ value: { RPGCloudSave: JSON.stringify(firstSave) } }));
+const r2 = eval(script);
+const mergedSave = JSON.parse(JSON.parse(storage.get('cg_hkrpg_cn_cloudData')).value.RPGCloudSave);
+process.stdout.write(JSON.stringify({ r1, firstSave, r2, mergedSave }));
+"""
+        proc = subprocess.run(
+            [node, "-e", runner, write_scripts[0]],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=15,
+        )
+        out = json.loads(proc.stdout)
+        assert out["r1"]["hasUid"] is True
+        assert out["firstSave"]["IntDicts"]["OtherSettings_AutoBattleOpen"] == 1
+        assert out["firstSave"]["IntDicts"]["OtherSettings_IsSaveBattleSpeed"] == 1
+        assert out["firstSave"]["IntDicts"]["User_100000001_SpeedUpOpen"] == 1
+        assert out["mergedSave"]["IntDicts"]["App_LastUserID"] == 100000009
+        assert out["mergedSave"]["IntDicts"]["User_100000009_SpeedUpOpen"] == 1
+        assert out["mergedSave"]["IntDicts"]["User_100000001_SpeedUpOpen"] == 1
+
+
+def test_change_auto_battle_fetch_uid_degrades_gracefully_and_propagates_terminal_errors(fast_controller):
+    """UID 拉取超时或非致命错误应静默降级继续写入自动战斗，渲染崩溃等致命错误必须上抛。"""
+    # 1. 持续未完成直至轮询上限 -> 仍完成 localStorage 写入，并输出下次配置提示
+    host = FakeWebCloudHost()
+    wrote = []
+
+    def pending_forever(script):
+        if "startGameUidFetch" in script:
+            return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": False, "uids": []}}
+        if "readGameUidFetch" in script:
+            return {"ok": True, "value": {"ok": True, "reqId": "uid_1", "done": False, "uids": []}}
+        if "OtherSettings_AutoBattleOpen" in script:
+            wrote.append(script)
+            return {"ok": True, "value": {"ok": True, "hasUid": False, "uidCount": 0}}
+        return {"ok": True, "value": True}
+
+    host.eval_handler = pending_forever
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl.change_auto_battle(True)
+    assert len(wrote) == 1
+    assert ctl.logger.info.called
+
+    # 2. 致命错误 webview_render_gone 必须向上抛出，不能被吞掉
+    host2 = FakeWebCloudHost()
+    host2.eval_handler = lambda _script: {"ok": False, "code": "webview_render_gone", "message": "render died"}
+    ctl2, _, _, _ = fast_controller(host=host2)
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl2.change_auto_battle(True)
+    assert exc_info.value.code == "webview_render_gone"
+
+
