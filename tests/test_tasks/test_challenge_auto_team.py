@@ -1250,6 +1250,213 @@ def test_kqm_fribbels_combat_equations_level_lc_relic_and_preset_coexistence(mon
     assert ran == [(preset1, preset2, preset3)]
 
 
+def test_combat_model_p2_regressions(monkeypatch):
+    """回归覆盖 8 项审查边界：预设回退保类型、跨命途光锥门控、双核弱点上下文、战技点去重、击破通道、忆灵门控、天国@直播间与舞舞舞开大绑定。"""
+    from types import SimpleNamespace
+    import tasks.challenge as challenge_mod
+    from tasks.challenge import combat_model
+    from tasks.challenge.presets import PresetTeam
+
+    meta = auto_team.load_challenge_meta()
+    name_map = auto_team.load_character_name_map()
+
+    def _mk_entry(name, path, elem, *, lc=None, sets=None, spd=134.0, err=100.0, be=20.0, cr=70.0, cd=140.0, atk=2800.0, hp=3400.0):
+        c = _char(name, path, elem)
+        c["light_cone"] = lc if lc is not None else {"name": "白板光锥", "path": path, "level": 80, "superimposition": 1}
+        c["relics"]["sets"] = sets or []
+        c["stats"] = {
+            "base": {
+                "hp": {"total": hp, "base": 1100.0, "extra": max(hp - 1100.0, 0.0)},
+                "atk": {"total": atk, "base": 1200.0, "extra": max(atk - 1200.0, 0.0)},
+                "def": {"total": 1100.0, "base": 600.0, "extra": 500.0},
+                "spd": {"total": spd, "base": 100.0, "extra": max(spd - 100.0, 0.0)},
+            },
+            "advanced": {
+                "crit_rate": cr, "crit_dmg": cd, "break_effect": be,
+                "energy_regen": err, "effect_hit_rate": 70.0 if path == "虚无" else 10.0,
+            },
+        }
+        k = auto_team.resolve_character_key(c, name_map, trailblazer_gender="stelle")
+        role = auto_team.classify_role(k, c, meta)
+        m = auto_team._compute_character_metrics(k, c, role, meta)
+        m.update({"key": k, "role": role, "path": path, "element": elem, "mode_mult": 1.0, "char": c})
+        return m
+
+    # 1) 开启自动配队但无可用角色缓存时，回退必须完整保留 PresetTeam 类型、名称及星启空角色栏合法预设
+    preset1 = PresetTeam("星启一队", [["Castorice", -1]])
+    preset2 = PresetTeam("星启二队", [["Firefly", -1]])
+    preset3 = PresetTeam("星启空栏三队", [["", 0]])
+    captured = []
+
+    class FakeFallbackMode:
+        def __init__(self):
+            self.team1 = preset1
+            self.team2 = preset2
+            self.level_range = [1, 4]
+            self.stellar = SimpleNamespace(enabled=True, highest_level=4, team3=preset3)
+
+        def run(self):
+            captured.append((self.team1, self.team2, self.stellar.team3))
+            return True
+
+    mgr = object.__new__(challenge_mod.ChallengeManager)
+    mgr.game_modes = {"purefiction": FakeFallbackMode()}
+    monkeypatch.setattr(challenge_mod, "load_exported_characters", lambda cfg, allow_export=False: [])
+    monkeypatch.setattr(
+        challenge_mod.cfg,
+        "get_value",
+        lambda k, d=None: True if k == "challenge_auto_team_enable" else (False if k == "challenge_auto_team_auto_export_enable" else d),
+    )
+    assert mgr.run("purefiction") is True
+    fb1, fb2, fb3 = captured[0]
+    assert isinstance(fb1, PresetTeam) and fb1.name == "星启一队"
+    assert isinstance(fb2, PresetTeam) and fb2.name == "星启二队"
+    assert isinstance(fb3, PresetTeam) and fb3.name == "星启空栏三队" and fb3 == [["", 0]]
+
+    # 2) 跨命途光锥被动门控：虚无佩拉带同谐「舞！舞！舞！」不得激活被动（单卡与队伍均归零）
+    ddd_wrong = {"name": "舞！舞！舞！", "path": "同谐", "level": 80, "superimposition": 5}
+    ddd_right = {"name": "舞！舞！舞！", "path": "同谐", "level": 80, "superimposition": 5}
+    mod_wrong = combat_model.get_light_cone_modifiers(ddd_wrong, role="support", char_path="虚无")
+    mod_right = combat_model.get_light_cone_modifiers(ddd_right, role="support", char_path="同谐")
+    assert mod_wrong.team_aa_per_ult == 0.0
+    assert mod_right.team_aa_per_ult == pytest.approx(0.24)
+    pela_ddd = _mk_entry("佩拉", "虚无", "冰", lc=ddd_wrong)
+    pela_blank = _mk_entry("佩拉", "虚无", "冰", lc={"name": "白板光锥", "path": "同谐", "level": 80, "superimposition": 5})
+    assert pela_ddd["overall"] == pytest.approx(pela_blank["overall"])
+
+    # 3) 节点弱点评分必须沿用已识别的 DoT 双核上下文（副 C 权重 0.80 而非 0.22）
+    dot_team = [
+        _mk_entry("卡芙卡", "虚无", "雷", atk=3600.0),
+        _mk_entry("黑天鹅", "虚无", "风", atk=3400.0),
+        _mk_entry("阮·梅", "同谐", "冰"),
+        _mk_entry("藿藿", "丰饶", "风"),
+    ]
+    w_wind = auto_team._weakness_multiplier_for_node(dot_team, {"风"}, "memoryofchaos", meta)
+    w_fire = auto_team._weakness_multiplier_for_node(dot_team, {"火"}, "memoryofchaos", meta)
+    assert w_wind > w_fire * 1.08
+    # 直接校验与传入相同 synergistic_dual_keys 的完整模拟比值一致，且显著高于丢失双核上下文（副 C 权重退化为 0.22）的旧比值
+    ctx = auto_team._analyze_team_context(dot_team, "memoryofchaos", meta)
+    assert "BlackSwan" in ctx["synergistic_dual_keys"]
+    s0 = combat_model.simulate_team_damage(
+        dot_team, "memoryofchaos", meta=meta, node_weaknesses=None,
+        support_fit_fn=ctx["support_fit_fn"], synergistic_dual_keys=ctx["synergistic_dual_keys"],
+        archetype_enabler_ok=ctx["best_pkg_enabler_ok"],
+    )["total_team_damage"]
+    s1 = combat_model.simulate_team_damage(
+        dot_team, "memoryofchaos", meta=meta, node_weaknesses={"风"},
+        support_fit_fn=ctx["support_fit_fn"], synergistic_dual_keys=ctx["synergistic_dual_keys"],
+        archetype_enabler_ok=ctx["best_pkg_enabler_ok"],
+    )["total_team_damage"]
+    s0_no_dual = combat_model.simulate_team_damage(dot_team, "memoryofchaos", meta=meta, node_weaknesses=None)["total_team_damage"]
+    s1_no_dual = combat_model.simulate_team_damage(dot_team, "memoryofchaos", meta=meta, node_weaknesses={"风"})["total_team_damage"]
+    assert w_wind == pytest.approx(s1 / s0)
+    assert w_wind > (s1_no_dual / s0_no_dual) + 0.03
+
+    # 4) 角色本体产点能力不得再被计入 sp_bonus_from_gear（避免罗刹等被重复计数绕过缺点惩罚）
+    sp_hungry_team = [
+        _mk_entry("丹恒•饮月", "毁灭", "虚数"),
+        _mk_entry("布洛妮娅", "同谐", "风"),
+        _mk_entry("驭空", "同谐", "虚数"),
+        _mk_entry("罗刹", "丰饶", "虚数"),
+    ]
+    sim_no_sp_gear = combat_model.simulate_team_damage(sp_hungry_team, "memoryofchaos", meta=meta)
+    assert sim_no_sp_gear["sp_bonus_from_gear"] == pytest.approx(0.0)
+    # 换成携带「回到大地的飞行」产点光锥后，sp_bonus_from_gear 才应反映装备增量
+    sp_hungry_with_lc = list(sp_hungry_team)
+    sp_hungry_with_lc[1] = _mk_entry(
+        "布洛妮娅", "同谐", "风",
+        lc={"name": "回到大地的飞行", "path": "同谐", "level": 80, "superimposition": 1},
+    )
+    sim_with_sp_gear = combat_model.simulate_team_damage(sp_hungry_with_lc, "memoryofchaos", meta=meta)
+    assert sim_with_sp_gear["sp_bonus_from_gear"] >= 0.45
+
+    # 5) 「勿忘她的火焰」仅增益击破伤害乘区，不给直伤主 C 增加普通增伤
+    flame_lc = {"name": "勿忘她的火焰", "path": "虚无", "level": 80, "superimposition": 1}
+    blank_nihility_lc = {"name": "白板光锥", "path": "虚无", "level": 80, "superimposition": 1}
+    break_no = [
+        _mk_entry("流萤", "毁灭", "火", be=260.0),
+        _mk_entry("大丽花", "虚无", "火", be=180.0, lc=blank_nihility_lc),
+        _mk_entry("阮·梅", "同谐", "冰", be=180.0),
+        _mk_entry("灵砂", "丰饶", "火", be=160.0),
+    ]
+    break_yes = [break_no[0], _mk_entry("大丽花", "虚无", "火", be=180.0, lc=flame_lc), break_no[2], break_no[3]]
+    crit_no = [
+        _mk_entry("Archer", "巡猎", "量子", cr=85.0, cd=180.0),
+        _mk_entry("大丽花", "虚无", "火", be=180.0, lc=blank_nihility_lc),
+        _mk_entry("花火", "同谐", "量子", cd=200.0),
+        _mk_entry("符玄", "存护", "量子"),
+    ]
+    crit_yes = [crit_no[0], _mk_entry("大丽花", "虚无", "火", be=180.0, lc=flame_lc), crit_no[2], crit_no[3]]
+    sim_b0 = combat_model.simulate_team_damage(break_no, "memoryofchaos", meta=meta)
+    sim_b1 = combat_model.simulate_team_damage(break_yes, "memoryofchaos", meta=meta)
+    sim_c0 = combat_model.simulate_team_damage(crit_no, "memoryofchaos", meta=meta)
+    sim_c1 = combat_model.simulate_team_damage(crit_yes, "memoryofchaos", meta=meta)
+    # 击破主 C 流萤按大丽花装备完整度吃到 +32% 击破伤害；直伤主 C Archer 的个人伤害完全不变
+    expected_break_mult = 1.0 + 0.32 * min(break_yes[1]["readiness"], 1.0)
+    assert sim_b1["member_damages"][0] == pytest.approx(sim_b0["member_damages"][0] * expected_break_mult, rel=1e-4)
+    assert sim_c1["member_damages"][0] == pytest.approx(sim_c0["member_damages"][0], rel=1e-6)
+
+    # 6) 需要自身忆灵的套装（永恒之地翁法罗斯 / 再创天地 / 凯歌祝捷）在非记忆角色（含普通召唤物角色）上不得生效
+    non_memo_char = {
+        "relics": {
+            "sets": [
+                {"name": "再创天地的救世主", "pieces": 4},
+                {"name": "凯歌祝捷的英豪", "pieces": 4},
+                {"name": "永恒之地翁法罗斯", "pieces": 2},
+                {"name": "奇想蕉乐园", "pieces": 2},
+            ]
+        }
+    }
+    mod_summon_only = combat_model.get_relic_set_modifiers(
+        non_memo_char, spd=134.0, hp=3500.0, atk=2800.0, cr=70.0, be=0.0, elation=0.0,
+        has_memosprite=False, has_summon_or_memo=True,
+    )
+    assert mod_summon_only.team_dmg_pct == 0.0
+    assert mod_summon_only.hp_pct == 0.0
+    assert mod_summon_only.spd_pct == 0.0
+    assert not any(tag == "relic:永恒之地" for tag, _, _ in mod_summon_only.unique_team_effects)
+    assert mod_summon_only.cd == pytest.approx(32.0)  # 奇想蕉乐园（召唤物）正常生效，凯歌祝捷（忆灵）不生效
+
+    mod_memo = combat_model.get_relic_set_modifiers(
+        non_memo_char, spd=134.0, hp=3500.0, atk=2800.0, cr=70.0, be=0.0, elation=0.0,
+        has_memosprite=True, has_summon_or_memo=True,
+    )
+    assert mod_memo.team_dmg_pct == pytest.approx(15.0)
+    assert mod_memo.hp_pct == pytest.approx(24.0)
+    assert mod_memo.spd_pct == pytest.approx(6.0)
+    assert mod_memo.cd == pytest.approx(62.0)  # 凯歌祝捷 30 + 奇想蕉乐园 32
+    assert any(tag == "relic:永恒之地" and val == pytest.approx(8.0) for tag, _, val in mod_memo.unique_team_effects)
+
+    # 7) 正式导出名「天国@直播间」正确命中 2 件套暴伤加成
+    livestream_char = {"relics": {"sets": [{"name": "天国@直播间", "pieces": 2}]}}
+    mod_live = combat_model.get_relic_set_modifiers(
+        livestream_char, spd=134.0, hp=3200.0, atk=2800.0, cr=80.0, be=0.0, elation=0.0,
+    )
+    assert mod_live.cd == pytest.approx(32.0)
+
+    # 8) 「舞！舞！舞！」全队拉条增量严格绑定装备者终结技次数，而非机械乘以高速队友的行动次数
+    dps_base = _mk_entry("Archer", "巡猎", "量子", spd=160.0)
+    sup_slow_no = _mk_entry("停云", "同谐", "雷", spd=100.0, err=100.0)
+    sup_slow_ddd = _mk_entry("停云", "同谐", "雷", spd=100.0, err=100.0, lc=ddd_right)
+    sup_fast_no = _mk_entry("停云", "同谐", "雷", spd=160.0, err=124.4)
+    sup_fast_ddd = _mk_entry("停云", "同谐", "雷", spd=160.0, err=124.4, lc=ddd_right)
+    mate3 = _mk_entry("佩拉", "虚无", "冰", spd=134.0)
+    mate4 = _mk_entry("符玄", "存护", "量子", spd=134.0)
+    slow_ratio = (
+        combat_model.simulate_team_damage([dps_base, sup_slow_ddd, mate3, mate4], "memoryofchaos", meta=meta)["member_damages"][0]
+        / combat_model.simulate_team_damage([dps_base, sup_slow_no, mate3, mate4], "memoryofchaos", meta=meta)["member_damages"][0]
+    )
+    fast_ratio = (
+        combat_model.simulate_team_damage([dps_base, sup_fast_ddd, mate3, mate4], "memoryofchaos", meta=meta)["member_damages"][0]
+        / combat_model.simulate_team_damage([dps_base, sup_fast_no, mate3, mate4], "memoryofchaos", meta=meta)["member_damages"][0]
+    )
+    # 慢速低充能装备者（约 1.65 次大招 -> +0.396 行动，8.8 动主 C 仅增幅 ~4.5%，远低于旧实现的 +24%）
+    assert 1.02 < slow_ratio < 1.10
+    # 高速高充能装备者开大更频繁，给同一名主 C 带来的拉条收益明显高于慢速低充能装备者
+    assert fast_ratio > slow_ratio + 0.03
+
+
+
 
 
 

@@ -829,7 +829,13 @@ def _compute_character_metrics(
 
     slow_poet = _has_set(sets, "哀歌覆国", 4) and spd > 0 and spd < 95.0
     fixed_spd_support = char_key in set(meta.get("fixed_speed_support_keys", ()))
-    lc_mod = get_light_cone_modifiers(char.get("light_cone"), role=role, profile=profile)
+    char_path = str(char.get("path") or "")
+    lc_mod = get_light_cone_modifiers(
+        char.get("light_cone"),
+        role=role,
+        profile=profile,
+        char_path=char_path,
+    )
     relic_mod = get_relic_set_modifiers(
         char,
         spd=spd,
@@ -840,7 +846,8 @@ def _compute_character_metrics(
         elation=elation,
         effect_res=effect_res,
         same_path_count=2,
-        has_summon_or_memo=(char.get("path") == "记忆"),
+        has_memosprite=(char_path == "记忆"),
+        has_summon_or_memo=(char_path == "记忆" or char_key in ("JingYuan", "TopazandNumby", "Lingsha")),
         source_element=str(char.get("element") or ""),
     )
 
@@ -864,8 +871,9 @@ def _compute_character_metrics(
     if profile == "break":
         lv_mult = calc_break_level_mult(char_lv) / 3767.55
         be_mult = 1.0 + max(be + lc_mod.be + relic_mod.be, 0.0) / 100.0
+        break_dmg_mult = 1.0 + max(lc_mod.break_dmg_pct + relic_mod.break_dmg_pct, 0.0) / 100.0
         vuln_self = 1.0 + max(lc_mod.break_vuln + relic_mod.break_vuln, 0.0) / 100.0
-        raw_dps = 95.0 * lv_mult * be_mult * def_mult * vuln_self * action_mult
+        raw_dps = 95.0 * lv_mult * be_mult * break_dmg_mult * def_mult * vuln_self * action_mult
     elif profile == "dot":
         ehr_reliability = min(0.68 + max(ehr, 0.0) / 150.0, 1.16)
         raw_dps = 165.0 * max(eff_atk / 2800.0, 0.30) * trace_mult * dmg_mult * ehr_reliability * def_mult * action_mult
@@ -1073,62 +1081,15 @@ def _buff_multiplier_for_team(
     return 1.0 + min(total_amp, 0.35)
 
 
-def _weakness_multiplier_for_node(
+def _analyze_team_context(
     members: list[dict[str, Any]],
-    node_weaknesses: set[str] | None,
     mode: str,
     meta: dict[str, Any],
-) -> float:
-    """按星铁标准抗性乘区（RESMult）与破韧窗口（BrokenMult / 量子套 / 劫火套）计算队伍对特定节点的输出倍率。"""
-    if not node_weaknesses or not members:
-        return 1.0
-    if any("trace_mult" in m or "raw_char" in m for m in members):
-        base_sim = simulate_team_damage(members, mode, meta=meta, node_weaknesses=None)
-        node_sim = simulate_team_damage(members, mode, meta=meta, node_weaknesses=node_weaknesses)
-        base_dmg = float(base_sim.get("total_team_damage") or 0.0)
-        node_dmg = float(node_sim.get("total_team_damage") or 0.0)
-        if base_dmg > 0:
-            return node_dmg / base_dmg
-
-    bypass_keys = set(meta.get("weakness_bypass_keys", ()))
-    implant_keys = set(meta.get("weakness_implant_keys", ()))
-    team_has_implant = any(m["key"] in implant_keys for m in members)
-
-    off_elem_res = 0.74 if mode == "apocalyptic" else (0.88 if mode == "purefiction" else 0.82)
-    on_elem_mult = 1.18 if mode == "apocalyptic" else (1.08 if mode == "purefiction" else 1.12)
-
-    weighted_sum = 0.0
-    total_weight = 0.0
-    for m in members:
-        share = max(float(m.get("dps_output", 0.0)), 1.0) if m["role"] == "dps" else (
-            max(float(m.get("dps_output", 0.0)), 0.0) * 0.65 if m.get("is_sub_dps") else 8.0
-        )
-        elem = m.get("element") or ""
-        if elem and elem in node_weaknesses:
-            mult = on_elem_mult
-        elif m["key"] in bypass_keys or team_has_implant:
-            mult = 1.02 if mode != "apocalyptic" else 1.06
-        else:
-            mult = off_elem_res
-        weighted_sum += share * mult
-        total_weight += share
-    return weighted_sum / total_weight if total_weight > 0 else 1.0
-
-
-def evaluate_team_composition(
-    members: list[dict[str, Any]],
-    mode: str,
-    *,
-    meta: dict[str, Any] | None = None,
-    stage_context: StageContext | None = None,
-    node_weaknesses: set[str] | None = None,
-) -> tuple[float, str]:
-    """按社区公认 KQM / Fribbels 全因素战斗乘区方程评估 4 人候选队实战输出与生存综合得分，返回 (总分, 体系名称)。"""
-    m = meta or load_challenge_meta()
+) -> dict[str, Any]:
+    """统一识别主 C、体系包、双核协同集合与辅助适配函数，确保基础评分与节点弱点评分共享完全一致的队伍上下文。"""
     keys = {member["key"] for member in members}
     readiness_by_key = {member["key"]: float(member.get("readiness", 1.0)) for member in members}
 
-    # 1. 识别主 C 及队伍体系机械协同（仅用于判断体系机制开启与双核兼容，数值增益由标准乘区方程直接计算）
     dps_members = sorted(
         [mem for mem in members if mem["role"] == "dps"],
         key=lambda mem: -float(mem.get("dps_output", 0.0)) * float(mem.get("mode_mult", 1.0)),
@@ -1144,7 +1105,7 @@ def evaluate_team_composition(
     best_mode_mult = 1.0
     best_pkg_member_keys: set[str] = set()
     best_pkg_enabler_ok = True
-    for pkg in m.get("archetype_packages") or []:
+    for pkg in meta.get("archetype_packages") or []:
         anchors = set(pkg.get("anchors", ()))
         partners = set(pkg.get("partners", ()))
         pkg_paths = set(pkg.get("paths", ()))
@@ -1198,17 +1159,16 @@ def evaluate_team_composition(
             best_pkg_member_keys = involved_keys
             best_pkg_enabler_ok = enabler_ok
 
-    # 2. 识别同体系核心搭档（仅用于双核兼容与非面板机制联动，如叠层/充能/烧血驱动）
     bis_amp = 0.0
     bis_pairs_hit: set[tuple[str, str]] = set()
-    for pair in m.get("bis_core_pairs") or []:
+    for pair in meta.get("bis_core_pairs") or []:
         if len(pair) == 3 and pair[0] in keys and pair[1] in keys:
             pair_ready = min(readiness_by_key.get(pair[0], 0.0), readiness_by_key.get(pair[1], 0.0), 1.0)
             bis_amp += _normalize_synergy_weight(float(pair[2])) * pair_ready
             bis_pairs_hit.add((pair[0], pair[1]))
             bis_pairs_hit.add((pair[1], pair[0]))
 
-    dual_allowed = set(m.get("dual_dps_allowed_archetypes", ()))
+    dual_allowed = set(meta.get("dual_dps_allowed_archetypes", ()))
     synergistic_dual_keys: set[str] = set()
     for idx, mem in enumerate(dps_members):
         if idx == 0:
@@ -1225,10 +1185,9 @@ def evaluate_team_composition(
         ):
             synergistic_dual_keys.add(mem["key"])
 
-    # 3. 辅助跨体系适配度（专拐受限于命途/体系条件时自然缩减覆盖率，星魂如昔涟 E2 可放宽）
-    cd_only_supports = set(m.get("crit_only_support_keys", ())) | set(m.get("cd_support_keys", ()))
-    break_friendly = set(m.get("break_friendly_support_keys", ()))
-    specialist_rules = m.get("specialist_support_rules") or {}
+    cd_only_supports = set(meta.get("crit_only_support_keys", ())) | set(meta.get("cd_support_keys", ()))
+    break_friendly = set(meta.get("break_friendly_support_keys", ()))
+    specialist_rules = meta.get("specialist_support_rules") or {}
 
     def _support_fit(mem: dict[str, Any]) -> float:
         if primary_profile == "break":
@@ -1255,6 +1214,105 @@ def evaluate_team_composition(
                     return max(base_off_fit, float(relax))
                 return base_off_fit
         return 1.0
+
+    return {
+        "keys": keys,
+        "dps_members": dps_members,
+        "support_members": support_members,
+        "sustain_members": sustain_members,
+        "primary_dps": primary_dps,
+        "primary_dps_key": primary_dps_key,
+        "best_pkg_amp": best_pkg_amp,
+        "best_pkg_name": best_pkg_name,
+        "best_mode_mult": best_mode_mult,
+        "best_pkg_enabler_ok": best_pkg_enabler_ok,
+        "bis_amp": bis_amp,
+        "synergistic_dual_keys": synergistic_dual_keys,
+        "support_fit_fn": _support_fit,
+    }
+
+
+def _weakness_multiplier_for_node(
+    members: list[dict[str, Any]],
+    node_weaknesses: set[str] | None,
+    mode: str,
+    meta: dict[str, Any],
+) -> float:
+    """按星铁标准抗性乘区（RESMult）与破韧窗口（BrokenMult / 量子套 / 劫火套）计算队伍对特定节点的输出倍率。"""
+    if not node_weaknesses or not members:
+        return 1.0
+    if any("trace_mult" in m or "raw_char" in m for m in members):
+        ctx = _analyze_team_context(members, mode, meta)
+        base_sim = simulate_team_damage(
+            members,
+            mode,
+            meta=meta,
+            node_weaknesses=None,
+            support_fit_fn=ctx["support_fit_fn"],
+            synergistic_dual_keys=ctx["synergistic_dual_keys"],
+            archetype_enabler_ok=ctx["best_pkg_enabler_ok"],
+        )
+        node_sim = simulate_team_damage(
+            members,
+            mode,
+            meta=meta,
+            node_weaknesses=node_weaknesses,
+            support_fit_fn=ctx["support_fit_fn"],
+            synergistic_dual_keys=ctx["synergistic_dual_keys"],
+            archetype_enabler_ok=ctx["best_pkg_enabler_ok"],
+        )
+        base_dmg = float(base_sim.get("total_team_damage") or 0.0)
+        node_dmg = float(node_sim.get("total_team_damage") or 0.0)
+        if base_dmg > 0:
+            return node_dmg / base_dmg
+
+    bypass_keys = set(meta.get("weakness_bypass_keys", ()))
+    implant_keys = set(meta.get("weakness_implant_keys", ()))
+    team_has_implant = any(m["key"] in implant_keys for m in members)
+
+    off_elem_res = 0.74 if mode == "apocalyptic" else (0.88 if mode == "purefiction" else 0.82)
+    on_elem_mult = 1.18 if mode == "apocalyptic" else (1.08 if mode == "purefiction" else 1.12)
+
+    weighted_sum = 0.0
+    total_weight = 0.0
+    for m in members:
+        share = max(float(m.get("dps_output", 0.0)), 1.0) if m["role"] == "dps" else (
+            max(float(m.get("dps_output", 0.0)), 0.0) * 0.65 if m.get("is_sub_dps") else 8.0
+        )
+        elem = m.get("element") or ""
+        if elem and elem in node_weaknesses:
+            mult = on_elem_mult
+        elif m["key"] in bypass_keys or team_has_implant:
+            mult = 1.02 if mode != "apocalyptic" else 1.06
+        else:
+            mult = off_elem_res
+        weighted_sum += share * mult
+        total_weight += share
+    return weighted_sum / total_weight if total_weight > 0 else 1.0
+
+
+def evaluate_team_composition(
+    members: list[dict[str, Any]],
+    mode: str,
+    *,
+    meta: dict[str, Any] | None = None,
+    stage_context: StageContext | None = None,
+    node_weaknesses: set[str] | None = None,
+) -> tuple[float, str]:
+    """按社区公认 KQM / Fribbels 全因素战斗乘区方程评估 4 人候选队实战输出与生存综合得分，返回 (总分, 体系名称)。"""
+    m = meta or load_challenge_meta()
+    ctx = _analyze_team_context(members, mode, m)
+    keys = ctx["keys"]
+    sustain_members = ctx["sustain_members"]
+    primary_dps = ctx["primary_dps"]
+    primary_dps_key = ctx["primary_dps_key"]
+    best_pkg_amp = ctx["best_pkg_amp"]
+    best_pkg_name = ctx["best_pkg_name"]
+    best_mode_mult = ctx["best_mode_mult"]
+    best_pkg_enabler_ok = ctx["best_pkg_enabler_ok"]
+    bis_amp = ctx["bis_amp"]
+    synergistic_dual_keys = ctx["synergistic_dual_keys"]
+    _support_fit = ctx["support_fit_fn"]
 
     # 4. 核心：调用星铁标准 KQM / Fribbels 全因素战斗方程计算 4 人队伍周期总期望伤害
     sim = simulate_team_damage(

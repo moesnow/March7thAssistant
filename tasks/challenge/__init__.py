@@ -8,7 +8,7 @@ from .purefiction import PureFiction
 from .apocalyptic import Apocalyptic
 from typing import Literal
 from module.config import cfg
-from tasks.challenge.presets import build_preset_team
+from tasks.challenge.presets import PresetTeam, build_preset_team
 
 
 class ChallengeManager:
@@ -148,15 +148,23 @@ class ChallengeManager:
             log.warning(f"星启追打失败后画面恢复未确认：{rec_err}")
             return False
 
+    @staticmethod
+    def _clone_team(team):
+        if isinstance(team, PresetTeam):
+            return PresetTeam(team.name, team, missing=team.missing)
+        if isinstance(team, list):
+            return [list(slot) if isinstance(slot, (list, tuple)) else slot for slot in team]
+        return team
+
     def run(self, mode: Literal["memoryofchaos", "purefiction", "memoryone", "apocalyptic"], count=1):
         game_mode = self.game_modes.get(mode)
         if mode == "memoryone":
             return game_mode.run(count)
-        # 在首次覆盖前快照完整原始手动/预设阵容，确保任何阶段回退都不会混拼自动队与手动队
+        # 在首次覆盖前快照完整原始手动/预设阵容（保留 PresetTeam 类型与名称），确保任何阶段回退都不会丢预设或混拼队伍
         manual_teams = (
-            list(game_mode.team1) if isinstance(game_mode.team1, list) else game_mode.team1,
-            list(game_mode.team2) if isinstance(game_mode.team2, list) else game_mode.team2,
-            list(game_mode.stellar.team3) if isinstance(game_mode.stellar.team3, list) else game_mode.stellar.team3,
+            self._clone_team(game_mode.team1),
+            self._clone_team(game_mode.team2),
+            self._clone_team(game_mode.stellar.team3),
         )
         self._apply_auto_team(mode, game_mode, manual_teams=manual_teams)
         regular_result = game_mode.run()

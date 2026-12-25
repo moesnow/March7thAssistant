@@ -48,8 +48,8 @@ NON_ENERGY_ULT_KEYS: frozenset[str] = frozenset({
 
 
 def normalize_gear_name(name: str) -> str:
-    """规范化光锥/遗器名称，容错 OCR 常见标点差异（如「」『』：•・ 空格）。"""
-    return re.sub(r"[「」『』【】《》\"'：:！!？?·•・．.,，、\s]", "", str(name or ""))
+    """规范化光锥/遗器名称，容错 OCR 常见标点与 @ 符号差异（如「」『』：•・ @ 空格）。"""
+    return re.sub(r"[「」『』【】《》\"'：:！!？?·•・．.,，、@\s]", "", str(name or ""))
 
 
 def calc_break_level_mult(char_level: float) -> float:
@@ -152,6 +152,7 @@ class CombatModifiers:
     cr: float = 0.0
     cd: float = 0.0
     dmg_pct: float = 0.0
+    break_dmg_pct: float = 0.0
     be: float = 0.0
     elation: float = 0.0
     def_ignore: float = 0.0
@@ -193,14 +194,16 @@ class CombatModifiers:
     team_dot_res_pen: float = 0.0
     team_true_dmg: float = 0.0
     team_wbe: float = 0.0
-    team_aa_per_ult: float = 0.0     # 全队拉条（如知更鸟 1.0 / 舞舞舞 0.24）
+    team_aa_per_ult: float = 0.0     # 装备者每次施放终结技触发的全队行动提前（如舞舞舞 0.16-0.24 / 忘归人 E2 0.24）
+    team_aa_rate: float = 0.0        # 已按循环覆盖率折算的全队行动率增益（如知更鸟终结技 0.18-0.34）
     team_energy_regen_pct: float = 0.0
 
-    # 仅施加给主 C（1 号位/单体拐目标）的增益
+    # 仅施加给主 C（1 号位/单体拐/开战队友目标）的增益
     carry_atk_pct: float = 0.0
     carry_cr: float = 0.0
     carry_cd: float = 0.0
     carry_dmg_pct: float = 0.0
+    carry_break_dmg_pct: float = 0.0
     carry_elation: float = 0.0
     carry_def_ignore: float = 0.0
     carry_true_dmg: float = 0.0
@@ -214,7 +217,7 @@ class CombatModifiers:
     def add_scaled(self, other: "CombatModifiers", scale: float = 1.0) -> None:
         for fname in (
             "atk_pct", "flat_atk", "hp_pct", "def_pct", "spd_pct", "flat_spd",
-            "cr", "cd", "dmg_pct", "be", "elation",
+            "cr", "cd", "dmg_pct", "break_dmg_pct", "be", "elation",
             "def_ignore", "break_def_ignore", "dot_def_ignore", "elation_def_ignore",
             "res_pen", "vuln", "break_vuln", "elation_vuln", "true_dmg", "wbe",
             "ohb", "shield_pct", "err_pct", "self_aa_first_wave", "self_aa_per_ult",
@@ -223,8 +226,8 @@ class CombatModifiers:
             "team_cr", "team_cd", "team_memo_cd", "team_dmg_pct", "team_be", "team_elation",
             "team_def_shred", "team_res_pen", "team_vuln", "team_break_vuln",
             "team_elation_vuln", "team_dot_vuln", "team_dot_dmg_pct", "team_dot_res_pen",
-            "team_true_dmg", "team_wbe", "team_aa_per_ult", "team_energy_regen_pct",
-            "carry_atk_pct", "carry_cr", "carry_cd", "carry_dmg_pct", "carry_elation",
+            "team_true_dmg", "team_wbe", "team_aa_per_ult", "team_aa_rate", "team_energy_regen_pct",
+            "carry_atk_pct", "carry_cr", "carry_cd", "carry_dmg_pct", "carry_break_dmg_pct", "carry_elation",
             "carry_def_ignore", "carry_true_dmg", "carry_aa_rate", "carry_same_elem_dmg_pct",
         ):
             val = getattr(other, fname)
@@ -246,10 +249,20 @@ def _s_lerp(s1: float, s5: float, superimposition: int) -> float:
 
 # 官方 StarRailRes 光锥实战效果表（键为规范化名称 -> callable(S) -> CombatModifiers）
 # 仅计入「进战动态触发」与「团队共享」效果，不重复叠加已计入静态面板的白值/常驻词条。
-def get_light_cone_modifiers(lc: dict[str, Any] | None, *, role: str = "dps", profile: str = "crit_atk") -> CombatModifiers:
-    """根据角色实际装备的光锥名称与叠影等级（S1-S5）返回官方战斗乘区修正。"""
+def get_light_cone_modifiers(
+    lc: dict[str, Any] | None,
+    *,
+    role: str = "dps",
+    profile: str = "crit_atk",
+    char_path: str = "",
+) -> CombatModifiers:
+    """根据角色实际装备的光锥名称与叠影等级（S1-S5）返回官方战斗乘区修正；跨命途装备时被动不生效。"""
     mod = CombatModifiers()
     if not isinstance(lc, dict):
+        return mod
+    lc_path = str(lc.get("path") or "").strip()
+    c_path = str(char_path or "").strip()
+    if lc_path and c_path and lc_path != c_path:
         return mod
     raw_name = str(lc.get("name") or "").strip()
     if not raw_name:
@@ -316,7 +329,10 @@ def get_light_cone_modifiers(lc: dict[str, Any] | None, *, role: str = "dps", pr
         mod.atk_pct += _s_lerp(40.0, 64.0, s)
         mod.unique_team_effects.append(("lc:一场谎言的终幕", "team_vuln", _s_lerp(20.0, 32.0, s)))
     elif "勿忘她的火焰" in norm:
-        mod.team_dmg_pct += _s_lerp(32.0, 56.0, s) if profile == "break" else 0.0
+        # 官方效果：使装备者及开战/最高击破队友造成的击破伤害提高 32%~72%（同类效果无法叠加），仅作用于击破伤害乘区
+        break_dmg = _s_lerp(32.0, 72.0, s)
+        mod.break_dmg_pct += break_dmg
+        mod.unique_team_effects.append(("lc:勿忘她的火焰", "carry_break_dmg_pct", break_dmg))
         mod.sp_per_turn += 0.25
     elif "纵然山河万程" in norm:
         mod.team_dmg_pct += _s_lerp(24.0, 42.0, s)
@@ -435,6 +451,7 @@ def get_relic_set_modifiers(
     elation: float,
     effect_res: float = 0.0,
     same_path_count: int = 1,
+    has_memosprite: bool = False,
     has_summon_or_memo: bool = False,
     node_weaknesses: set[str] | None = None,
     source_element: str = "",
@@ -480,7 +497,7 @@ def get_relic_set_modifiers(
         mod.dot_def_ignore += 18.0
     if has("闪耀功勋", 4):
         mod.elation_def_ignore += 20.0
-    if has("再创天地", 4):
+    if has("再创天地", 4) and has_memosprite:
         mod.hp_pct += 24.0
         mod.team_dmg_pct += 15.0
     if has("烈阳惊雷", 4):
@@ -504,7 +521,7 @@ def get_relic_set_modifiers(
         mod.unique_team_effects.append(("relic:骇域漫游", "team_spd_pct", 6.0))
     if has("识海迷坠", 4):
         mod.dmg_pct += 30.0
-    if has("凯歌祝捷", 4):
+    if has("凯歌祝捷", 4) and has_memosprite:
         mod.spd_pct += 6.0
         mod.cd += 30.0
     if has("恶海逐波", 4):
@@ -543,11 +560,11 @@ def get_relic_set_modifiers(
         mod.dmg_pct += 20.0
     if has("停转的萨", 2) and (cr + mod.cr >= 50.0 or cr <= 0):
         mod.dmg_pct += 15.0
-    if has("天国直播间", 2):
-        mod.cd += 28.0
+    if has("天国@直播间", 2):
+        mod.cd += 32.0
     if has("零号关卡", 2):
         mod.cd += 32.0 if elation >= 80.0 else (20.0 if elation >= 40.0 else 12.0)
-    if has("奇想蕉乐", 2) and has_summon_or_memo:
+    if has("奇想蕉乐", 2) and (has_summon_or_memo or has_memosprite):
         mod.cd += 32.0
     if has("坠星启航", 2):
         mod.cd += 24.0
@@ -578,7 +595,7 @@ def get_relic_set_modifiers(
         mod.self_aa_first_wave += 0.40
     if has("神的瞬息", 2) and elation >= 40.0:
         mod.self_aa_first_wave += 0.40
-    if has("永恒之地", 2):
+    if has("永恒之地", 2) and has_memosprite:
         mod.unique_team_effects.append(("relic:永恒之地", "team_spd_pct", 8.0))
     if has("折断的龙", 2) and (effect_res >= 30.0 or effect_res == 0.0):
         mod.team_cd += 10.0
@@ -645,7 +662,7 @@ def get_character_kit_and_eidolon_modifiers(
         mod.team_flat_atk += (atk * 0.228 + 200.0) * tm
         mod.team_dmg_pct += 50.0 * tm
         mod.team_cd += 20.0 * tm
-        mod.team_aa_per_ult += 0.34
+        mod.team_aa_rate += 0.34
         if e >= 1:
             mod.team_res_pen += 24.0
         if e >= 2:
@@ -1093,6 +1110,7 @@ def simulate_team_damage(
 
     # 1. 计算每位成员的自身 + 光锥 + 遗器 + 技能星魂完整修正
     member_mods: list[CombatModifiers] = []
+    total_gear_sp = 0.0
     for mem in members:
         char = mem.get("raw_char") or mem.get("char") or {}
         role = str(mem.get("role") or "dps")
@@ -1104,7 +1122,12 @@ def simulate_team_damage(
         readiness = min(float(mem.get("readiness", 1.0)), 1.05)
 
         total_mod = CombatModifiers()
-        lc_mod = get_light_cone_modifiers(char.get("light_cone"), role=role, profile=profile)
+        lc_mod = get_light_cone_modifiers(
+            char.get("light_cone"),
+            role=role,
+            profile=profile,
+            char_path=path,
+        )
         relic_mod = get_relic_set_modifiers(
             char,
             spd=float(mem.get("spd", 100.0)),
@@ -1115,10 +1138,12 @@ def simulate_team_damage(
             elation=float(mem.get("elation", 0.0)),
             effect_res=float(mem.get("effect_res", 0.0)),
             same_path_count=path_counts.get(path, 1),
+            has_memosprite=(path == "记忆"),
             has_summon_or_memo=(path == "记忆" or key in ("JingYuan", "TopazandNumby", "Lingsha")),
             node_weaknesses=node_weaknesses,
             source_element=str(mem.get("element") or ""),
         )
+        total_gear_sp += lc_mod.sp_per_turn + relic_mod.sp_per_turn
         kit_mod = get_character_kit_and_eidolon_modifiers(
             key,
             role=role,
@@ -1169,9 +1194,9 @@ def simulate_team_damage(
             kit_mod.team_elation = ({1: 8.0, 2: 12.0, 3: 18.0}.get(ela_cnt, 30.0 if ela_cnt >= 4 else 8.0)) * trace_mult
         elif key == "Robin" and primary_dps is not None:
             if primary_dps.get("profile") == "hp" and bool(primary_dps.get("slow_poet")):
-                kit_mod.team_aa_per_ult = 0.18
+                kit_mod.team_aa_rate = 0.18
             elif primary_dps.get("profile") == "hp":
-                kit_mod.team_aa_per_ult = 0.24
+                kit_mod.team_aa_rate = 0.24
 
         total_mod.add_scaled(lc_mod, scale=1.0)
         total_mod.add_scaled(relic_mod, scale=1.0)
@@ -1183,8 +1208,8 @@ def simulate_team_damage(
                 "team_cr", "team_cd", "team_memo_cd", "team_dmg_pct", "team_be", "team_elation",
                 "team_def_shred", "team_res_pen", "team_vuln", "team_break_vuln",
                 "team_elation_vuln", "team_dot_vuln", "team_dot_dmg_pct", "team_dot_res_pen",
-                "team_true_dmg", "team_wbe", "team_aa_per_ult", "team_energy_regen_pct",
-                "carry_atk_pct", "carry_cr", "carry_cd", "carry_dmg_pct", "carry_elation",
+                "team_true_dmg", "team_wbe", "team_aa_per_ult", "team_aa_rate", "team_energy_regen_pct",
+                "carry_atk_pct", "carry_cr", "carry_cd", "carry_dmg_pct", "carry_break_dmg_pct", "carry_elation",
                 "carry_def_ignore", "carry_true_dmg", "carry_aa_rate", "carry_same_elem_dmg_pct",
             ):
                 setattr(total_mod, tf, getattr(total_mod, tf) * team_scale)
@@ -1206,16 +1231,18 @@ def simulate_team_damage(
             "team_cr", "team_cd", "team_memo_cd", "team_dmg_pct", "team_be", "team_elation",
             "team_def_shred", "team_res_pen", "team_vuln", "team_break_vuln",
             "team_elation_vuln", "team_dot_vuln", "team_dot_dmg_pct", "team_dot_res_pen",
-            "team_true_dmg", "team_wbe", "team_aa_per_ult", "team_energy_regen_pct",
+            "team_true_dmg", "team_wbe", "team_aa_rate", "team_energy_regen_pct",
         ):
             setattr(team_agg, tf, getattr(team_agg, tf) + getattr(mod, tf))
         for tag, fname, val in mod.unique_team_effects:
+            if fname.startswith("carry_") and mem["key"] == primary_key:
+                continue
             k = (tag, fname)
             if k not in unique_best or val > unique_best[k]:
                 unique_best[k] = val
         if mem["key"] != primary_key:
             for cf in (
-                "carry_atk_pct", "carry_cr", "carry_cd", "carry_dmg_pct",
+                "carry_atk_pct", "carry_cr", "carry_cd", "carry_dmg_pct", "carry_break_dmg_pct",
                 "carry_elation", "carry_def_ignore", "carry_true_dmg", "carry_aa_rate",
             ):
                 setattr(team_agg, cf, getattr(team_agg, cf) + getattr(mod, cf))
@@ -1224,6 +1251,28 @@ def simulate_team_damage(
 
     for (_, fname), val in unique_best.items():
         setattr(team_agg, fname, getattr(team_agg, fname) + val)
+
+    # 2.5 按装备者自身的实际速度与充能预测终结技次数，计算每次终结技触发的全队行动提前（如「舞！舞！舞！」、忘归人 E2）
+    team_aa_extra_actions = 0.0
+    for mem, mod in zip(members, member_mods):
+        if mod.team_aa_per_ult <= 0:
+            continue
+        w_key = mem["key"]
+        w_base_spd = float(mem.get("base_spd") or 100.0)
+        w_combat_spd = max(
+            75.0,
+            float(mem.get("spd", 100.0))
+            + w_base_spd * (mod.spd_pct + team_agg.team_spd_pct) / 100.0
+            + mod.flat_spd,
+        )
+        w_eff_spd = max(w_combat_spd, 134.0) if bool(mem.get("slow_poet", False)) else w_combat_spd
+        w_base_actions = budget_av / (10000.0 / w_eff_spd)
+        w_err_bonus = 0.0 if w_key in NON_ENERGY_ULT_KEYS else (mod.err_pct + team_agg.team_energy_regen_pct)
+        w_err_total = float(mem.get("err", 100.0)) + w_err_bonus
+        w_ult_freq = max(0.20, min(0.55, 0.30 * (w_err_total / 100.0)))
+        w_ults = w_base_actions * w_ult_freq
+        team_aa_extra_actions += w_ults * mod.team_aa_per_ult
+    team_aa_extra_actions = min(team_aa_extra_actions, 3.5)
 
     # 3. 逐人代入星铁标准乘区方程计算周期期望输出
     bypass_keys = set(meta.get("weakness_bypass_keys", ()))
@@ -1247,7 +1296,6 @@ def simulate_team_damage(
     break_uptime = min(0.92, max(0.15, 0.35 + 0.45 * weakness_coverage + 0.18 * wbe_bonus))
 
     member_damages: list[float] = []
-    total_sp_net = 0.0
     for mem, mod in zip(members, member_mods):
         char = mem.get("raw_char") or mem.get("char") or {}
         key = mem["key"]
@@ -1352,7 +1400,7 @@ def simulate_team_damage(
         err_total = float(mem.get("err", 100.0)) + err_bonus
         ult_freq = max(0.20, min(0.55, 0.30 * (err_total / 100.0)))
         self_aa_bonus = base_actions * ult_freq * mod.self_aa_per_ult
-        team_aa_bonus = base_actions * min(team_agg.team_aa_per_ult, 0.65)
+        team_aa_bonus = base_actions * min(team_agg.team_aa_rate, 0.50) + team_aa_extra_actions
         carry_aa_bonus = 0.0
         if is_primary and team_agg.carry_aa_rate > 0:
             carry_aa_bonus = base_actions * min(team_agg.carry_aa_rate * 0.78, 0.95)
@@ -1370,8 +1418,11 @@ def simulate_team_damage(
             lv_mult = calc_break_level_mult(char_lv) / 3767.55
             be_mult = 1.0 + max(combat_be, 0.0) / 100.0
             wbe_mult = 1.0 + (mod.wbe + team_agg.team_wbe) / 100.0
+            # 「勿忘她的火焰」同类效果不可叠加：同时佩戴与受赠时取最大值，且仅对击破伤害乘区生效
+            eff_break_dmg_pct = max(mod.break_dmg_pct, team_agg.carry_break_dmg_pct) if is_primary else mod.break_dmg_pct
+            break_dmg_mult = 1.0 + max(eff_break_dmg_pct, 0.0) / 100.0
             sb_mult = 1.25 if team_has_superbreak else 0.72
-            per_action = 46.0 * lv_mult * be_mult * wbe_mult * sb_mult * def_mult * res_mult * vuln_mult * true_dmg_mult
+            per_action = 46.0 * lv_mult * be_mult * wbe_mult * break_dmg_mult * sb_mult * def_mult * res_mult * vuln_mult * true_dmg_mult
         elif profile == "dot":
             ehr = float(mem.get("ehr", 0.0))
             ehr_mult = min(0.68 + max(ehr, 0.0) / 150.0, 1.16)
@@ -1455,7 +1506,6 @@ def simulate_team_damage(
             * relic_q
         )
         member_damages.append(mem_dmg)
-        total_sp_net += mod.sp_per_turn
 
     # 若整队无主 C，输出上限受限
     raw_total = sum(member_damages)
@@ -1465,7 +1515,7 @@ def simulate_team_damage(
     return {
         "total_team_damage": raw_total,
         "member_damages": member_damages,
-        "sp_bonus_from_gear": total_sp_net,
+        "sp_bonus_from_gear": total_gear_sp,
         "team_def_shred": team_agg.team_def_shred,
         "team_res_pen": team_agg.team_res_pen,
         "team_vuln": team_agg.team_vuln,
