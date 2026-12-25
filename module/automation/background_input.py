@@ -12,6 +12,7 @@ from .input_base import (
 from .windows_input import (WINDOW_EMPTY, WINDOW_EXITED, WINDOW_HIDDEN, WINDOW_MINIMIZED, WINDOW_MISSING,
                             CursorUnavailable, WindowGoneError)
 from utils.pause import pause_ctl
+from utils.memory_diagnostics import game_exit_message
 
 
 class _PauseRequested(Exception):
@@ -197,7 +198,7 @@ class BackgroundInput(InputBase):
         deadline = time.monotonic() + timeout
         while problem is not None:
             if problem == WINDOW_EXITED:
-                raise GameWindowLost('游戏进程已退出，游戏窗口已关闭')
+                raise GameWindowLost(game_exit_message())
             if time.monotonic() >= deadline:
                 self._window_wait_expired = timeout > 0
                 error = self._window_timeout(problem, timeout)

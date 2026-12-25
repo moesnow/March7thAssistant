@@ -1688,6 +1688,26 @@ def test_interrupted_full_run_never_applies_completion_action(runner, full_run_c
     full_run_cleanup.controller.shutdown.assert_not_called()
 
 
+@pytest.mark.parametrize("exited", [False, True])
+def test_memory_failure_reaches_record_and_notification(runner, monkeypatch, exited):
+    from utils import memory_diagnostics as memory
+
+    monkeypatch.setattr(memory, "_snapshot", lambda: "测试快照")
+
+    def fail():
+        if exited:
+            memory.report_memory(runner.log, "OCR", error=RuntimeError("bad allocation"))
+            raise task_steps.GameWindowLost(memory.game_exit_message())
+        raise MemoryError()
+
+    runner.Daily.start.side_effect = fail
+    record = run_currency_wars_cli(runner, "main")
+    assert record["exit_code"] == EXIT_FAILED
+    assert "申请内存失败" in record["error"]
+    assert ("游戏进程已退出" in record["error"]) is exited
+    assert record["error"] in runner.notif.notify.call_args.kwargs["content"]
+
+
 def test_stop_requested_after_last_step_prevents_completion_action(runner, full_run_cleanup):
     runner.cfg.after_finish = "Shutdown"
     runner.pause_ctl.check_stop.side_effect = RunStopRequested

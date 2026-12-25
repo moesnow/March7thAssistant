@@ -27,7 +27,7 @@ def _run_ocr_self_check(image_path: str) -> dict:
     from PIL import Image
     from opencc import OpenCC
     from module.logger import log
-    from module.ocr.ocr import OCR
+    from module.ocr.ocr import OCR, OCR_MODE_OPENVINO_CPU
 
     converted = OpenCC("t2s").convert("崩壞：星穹鐵道")
     if converted != "崩坏：星穹铁道":
@@ -49,7 +49,7 @@ def _run_ocr_self_check(image_path: str) -> dict:
             engines.append({
                 "label": label,
                 "resolved_mode": checker._resolved_mode,
-                "using_openvino": bool(checker._using_openvino),
+                "using_openvino": checker._resolved_mode == OCR_MODE_OPENVINO_CPU,
                 "text": text,
             })
         finally:
@@ -594,6 +594,8 @@ def first_run():
 
 @contextmanager
 def _game_connection(task_id):
+    from utils.memory_diagnostics import reset_memory_context
+    reset_memory_context()
     with pin_game_connection(cfg) as (backend, profile):
         if task_id == "main" and not task_is_supported(task_id, cfg):
             raise GameStartupUnavailable(tr(UNSUPPORTED_TASK))
@@ -714,7 +716,9 @@ def run_sub_task(action, task_override=None):
             game.prepare_local_takeover()
 
     def _run_loop_task_with_telemetry(task_id, task_fn):
+        from utils.memory_diagnostics import reset_memory_context
         while True:
+            reset_memory_context()
             pause_ctl.checkpoint()
             telemetry.track_task_start(task_id)
             task_start_time = time.time()
@@ -1099,7 +1103,10 @@ if __name__ == "__main__":
                 notify_account_error(run_session, args.account, e)
                 sys.exit(e.exit_code)
             telemetry.track_error(type(e).__name__, str(e))
-            log.error(cfg.notify_template['ErrorOccurred'].format(error=e))
+            from utils.memory_diagnostics import task_error_message
+            message = task_error_message(e, log)
+            formatted = cfg.notify_template['ErrorOccurred'].format(error=message)
+            log.error(formatted)
             terminal = isinstance(e, GameRecoveryError)
             connection = getattr(e, "game_connection", None)
             with pin_game_connection(cfg, connection=connection) if connection else nullcontext():
@@ -1108,15 +1115,15 @@ if __name__ == "__main__":
                 if terminal:
                     from utils.runs import register_failure_screenshot
                     screenshot_path = e.screenshot
-                    register_failure_screenshot(screenshot_path, error=str(e), kind="recovery")
+                    register_failure_screenshot(screenshot_path, error=message, kind="recovery")
                 else:
-                    screenshot_path = save_error_screenshot(log, error=str(e), kind="exception")
-            run_session.note(error=str(e), screenshot=screenshot_path, reason=e.reason if terminal else None)
+                    screenshot_path = save_error_screenshot(log, error=message, kind="exception")
+            run_session.note(error=message, screenshot=screenshot_path, reason=e.reason if terminal else None)
             # 合并模式下先发送已收集的通知
             notif.flush_batch()
             # 发送通知，如果有截图则附带截图
             notify_kwargs = {
-                'content': getattr(e, "notification_message", None) or cfg.notify_template['ErrorOccurred'].format(error=e),
+                'content': getattr(e, "notification_message", None) or formatted,
                 'level': NotificationLevel.ERROR
             }
             if screenshot_path:

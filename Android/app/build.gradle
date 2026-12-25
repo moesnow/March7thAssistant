@@ -151,6 +151,7 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         include 'dynamic_guide.py'
         include 'utils/color.py', 'utils/console.py', 'utils/dpi.py', 'utils/image_utils.py'
         include 'utils/pause.py', 'utils/singleton.py', 'utils/logger/*.py', 'utils/game_options.py', 'utils/wait.py'
+        include 'utils/memory_diagnostics.py'
         include 'utils/date.py', 'utils/game_key_templates.py', 'utils/tasks.py'
         include 'utils/paths.py', 'utils/data_files.py', 'utils/runs.py', 'utils/privacy.py'
         include 'utils/autoplot_config.py', 'utils/autoplot_detector.py', 'utils/screenshot_util.py'
