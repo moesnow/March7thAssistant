@@ -157,6 +157,7 @@ build_target_all_box_include_bonus_traces: true # 是否计入额外能力与属
 build_target_all_box_sync_power_plan: false # 是否将全角色所需材料副本写入 power_plan（默认关闭，避免覆盖手动体力计划）。
 build_target_all_box_meta_url: "" # 可选：外部角色培养材料映射元数据（box_build_meta.json）自动更新地址；留空时使用内置数据。
 build_target_all_box_meta_refresh_days: 7 # 自动拉取外部角色培养元数据的间隔天数。
+build_target_all_box_mihoyo_api_enable: true # 是否优先调用米游社官方养成计算器公开接口动态计算新老角色材料（免登录，失败自动回退本地估算）。
 
 # 角色与遗器自动培养设置（各子项独立开关，便于分项调试）
 cultivate_enable: false # 是否启用自动培养总开关。

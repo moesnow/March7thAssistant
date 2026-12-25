@@ -26,6 +26,7 @@ _EXTRA = {
         "build_target_all_box_basic_level build_target_all_box_skill_level "
         "build_target_all_box_include_bonus_traces build_target_all_box_sync_power_plan "
         "build_target_all_box_meta_url build_target_all_box_meta_refresh_days "
+        "build_target_all_box_mihoyo_api_enable "
         "cultivate_enable cultivate_level_enable cultivate_traces_enable "
         "cultivate_relic_smart_equip_enable cultivate_relic_enhance_enable "
         "cultivate_max_characters_per_run cultivate_relic_target_level "

@@ -13,6 +13,7 @@ from typing import Any
 
 from module.logger import log
 from tasks.base.task_steps import FATAL_GAME_ERRORS
+from tasks.daily.mihoyo_material_api import MihoyoMaterialClient
 from utils import paths
 
 
@@ -608,17 +609,20 @@ def calculate_box_build_plan(
     include_bonus_traces: bool = True,
     instance_names_path: Path | str = INSTANCE_NAMES_PATH,
     meta: dict[str, Any] | None = None,
+    mihoyo_client: MihoyoMaterialClient | None = None,
 ) -> dict[str, Any]:
     """统计全 Box 所有未满级/未满技能角色的材料缺口并生成优先级体力刷取计划。"""
     active_meta = meta if meta is not None else load_box_build_meta()
     four_star_names = set(active_meta.get("four_star_names") or FOUR_STAR_NAMES)
     char_to_shadow, path_to_calyxes = load_instance_mappings(instance_names_path)
+    valid_calyxes = {inst for insts in path_to_calyxes.values() for inst in insts}
 
     per_character: list[dict[str, Any]] = []
     shadow_drops_by_instance: dict[str, int] = defaultdict(int)
     calyx_green_by_instance: dict[str, int] = defaultdict(int)
     incomplete_characters: list[str] = []
     unmapped_calyx_characters: list[str] = []
+    material_sources: dict[str, int] = defaultdict(int)
 
     total_exp = 0
     total_credits = 0
@@ -645,27 +649,62 @@ def calculate_box_build_plan(
         if not isinstance(skills, list) or not skills:
             incomplete_characters.append(name)
 
-        exp_need, lv_credits = estimate_level_exp_and_credits(level, target_level=target_level)
-        shadow_need, asc_credits = estimate_ascension_cost(
-            max_level, is_trailblazer=is_tb, is_four_star=four_star, target_level=target_level
-        )
-        green_need, echo_need, skill_credits = estimate_skills_cost(
-            skills or [],
-            target_basic_level=target_basic_level,
-            target_main_level=target_main_level,
-            include_bonus_traces=include_bonus_traces,
-            is_four_star=four_star,
-            level=level,
-        )
-        char_credits = lv_credits + asc_credits + skill_credits
+        mihoyo_res = None
+        if mihoyo_client is not None:
+            mihoyo_res = mihoyo_client.calculate_character_materials(
+                char,
+                target_level=target_level,
+                target_basic_level=target_basic_level,
+                target_main_level=target_main_level,
+                include_bonus_traces=include_bonus_traces,
+                char_to_shadow=char_to_shadow,
+                valid_calyxes=valid_calyxes,
+            )
+
+        if mihoyo_res is not None:
+            exp_need = int(mihoyo_res["exp_needed"])
+            shadow_need = int(mihoyo_res["shadow_drops_needed"])
+            green_need = int(mihoyo_res["trace_green_equiv_needed"])
+            echo_need = int(mihoyo_res["echo_drops_needed"])
+            char_credits = int(mihoyo_res["credits_needed"])
+            rarity = int(mihoyo_res.get("rarity") or (4 if four_star else 5))
+            shadow_instance = mihoyo_res.get("shadow_instance")
+            calyx_instance = mihoyo_res.get("calyx_instance")
+            if (
+                calyx_instance is None
+                and not mihoyo_res.get("calyx_known_unavailable")
+                and green_need > 0
+                and len(path_to_calyxes.get(path) or []) == 1
+            ):
+                calyx_instance = path_to_calyxes[path][0]
+            echo_instance = mihoyo_res.get("echo_instance")
+            echo_material = mihoyo_res.get("echo_material")
+            source_tag = str(mihoyo_res.get("material_source") or "mihoyo_rpgcalc")
+        else:
+            exp_need, lv_credits = estimate_level_exp_and_credits(level, target_level=target_level)
+            shadow_need, asc_credits = estimate_ascension_cost(
+                max_level, is_trailblazer=is_tb, is_four_star=four_star, target_level=target_level
+            )
+            green_need, echo_need, skill_credits = estimate_skills_cost(
+                skills or [],
+                target_basic_level=target_basic_level,
+                target_main_level=target_main_level,
+                include_bonus_traces=include_bonus_traces,
+                is_four_star=four_star,
+                level=level,
+            )
+            char_credits = lv_credits + asc_credits + skill_credits
+            rarity = 4 if four_star else 5
+            shadow_instance = None if is_tb else char_to_shadow.get(norm_name)
+            calyx_instance = _pick_calyx_for_character(
+                name, path, path_to_calyxes, meta=active_meta, is_trailblazer=is_tb
+            )
+            echo_instance = None
+            echo_material = None
+            source_tag = "local"
 
         if exp_need == 0 and shadow_need == 0 and green_need == 0 and echo_need == 0 and char_credits == 0:
             continue
-
-        shadow_instance = None if is_tb else char_to_shadow.get(norm_name)
-        calyx_instance = _pick_calyx_for_character(
-            name, path, path_to_calyxes, meta=active_meta, is_trailblazer=is_tb
-        )
 
         if shadow_need > 0 and shadow_instance:
             shadow_drops_by_instance[shadow_instance] += shadow_need
@@ -680,24 +719,32 @@ def calculate_box_build_plan(
         total_shadow_drops += shadow_need
         total_trace_green += green_need
         total_echo_drops += echo_need
+        material_sources[source_tag] += 1
 
-        per_character.append(
-            {
-                "name": name,
-                "path": path,
-                "rarity": 4 if four_star else 5,
-                "level": level,
-                "max_level": max_level,
-                "exp_needed": exp_need,
-                "travelers_guides": math.ceil(exp_need / TRAVELERS_GUIDE_EXP),
-                "credits_needed": char_credits,
-                "shadow_instance": shadow_instance,
-                "shadow_drops_needed": shadow_need,
-                "calyx_instance": calyx_instance,
-                "trace_green_equiv_needed": green_need,
-                "echo_drops_needed": echo_need,
-            }
-        )
+        char_entry: dict[str, Any] = {
+            "name": name,
+            "path": path,
+            "rarity": rarity,
+            "level": level,
+            "max_level": max_level,
+            "exp_needed": exp_need,
+            "travelers_guides": math.ceil(exp_need / TRAVELERS_GUIDE_EXP),
+            "credits_needed": char_credits,
+            "shadow_instance": shadow_instance,
+            "shadow_drops_needed": shadow_need,
+            "calyx_instance": calyx_instance,
+            "trace_green_equiv_needed": green_need,
+            "echo_drops_needed": echo_need,
+            "material_source": source_tag,
+        }
+        if echo_instance:
+            char_entry["echo_instance"] = echo_instance
+        if echo_material:
+            char_entry["echo_material"] = echo_material
+        per_character.append(char_entry)
+
+    if mihoyo_client is not None:
+        mihoyo_client.save_cache()
 
     power_plan: list[list[Any]] = []
     target_instances: dict[str, list[str]] = {}
@@ -745,6 +792,7 @@ def calculate_box_build_plan(
         "total_characters": len(characters),
         "incomplete_characters": incomplete_characters,
         "unmapped_calyx_characters": unmapped_calyx_characters,
+        "material_sources": dict(material_sources),
         "summary": {
             "total_exp": total_exp,
             "travelers_guides": math.ceil(total_exp / TRAVELERS_GUIDE_EXP),
@@ -875,6 +923,7 @@ def sync_all_box_build_plan(
     export_path: str | Path | None = None,
     report_path: str | Path | None = None,
     exporter=None,
+    mihoyo_client: MihoyoMaterialClient | None = None,
 ) -> dict[str, Any] | None:
     """加载全 Box 面板、计算材料缺口、落盘报告；按有效材料计划条目对账更新 power_plan，避免覆盖手动计划或回填已刷进度。"""
     payload = load_exported_payload(cfg, export_path=export_path, exporter=exporter)
@@ -917,6 +966,12 @@ def sync_all_box_build_plan(
             prev_applied_plan = None
 
     active_meta = load_box_build_meta(cfg)
+    active_mihoyo_client = mihoyo_client
+    if active_mihoyo_client is None and bool(cfg.get_value("build_target_all_box_mihoyo_api_enable", False)):
+        refresh_days = int(cfg.get_value("build_target_all_box_meta_refresh_days", 7) or 0)
+        cache_dir = Path(export_path).parent if export_path is not None else Path(paths.characters_path()).parent
+        cache_file = cache_dir / "mihoyo_rpgcalc_cache.json"
+        active_mihoyo_client = MihoyoMaterialClient(cache_path=cache_file, refresh_days=refresh_days)
     report = calculate_box_build_plan(
         characters,
         target_level=target_level,
@@ -924,6 +979,7 @@ def sync_all_box_build_plan(
         target_main_level=target_main,
         include_bonus_traces=include_bonus,
         meta=active_meta,
+        mihoyo_client=active_mihoyo_client,
     )
     report["source_snapshot"] = source_snapshot
     report["applied_power_plan_snapshot"] = prev_applied_snapshot

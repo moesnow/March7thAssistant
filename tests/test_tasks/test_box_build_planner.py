@@ -577,3 +577,198 @@ def test_same_name_trailblazer_and_march7th_path_specific_calyx_and_skill_costs(
     by_key_old = {(c["name"], c["path"]): c["calyx_instance"] for c in rep_old_meta["characters"]}
     assert by_key_old[("三月七", "巡猎")] == "苏乐达™热砂海选会场"
     assert by_key_old[("三月七", "存护")] == "支援舱段"
+
+
+def test_mihoyo_rpgcalc_dynamic_new_character_and_wiki_fallback(tmp_path):
+    """米游社公开 rpgcalc 接口可免登录动态计算 4.8 新角色与未来新花萼，且已满级角色零请求。"""
+    import urllib.parse
+    from tasks.daily.mihoyo_material_api import MihoyoMaterialClient
+
+    calls = []
+
+    def fake_requester(url, payload=None, timeout=8.0):
+        calls.append((url, payload))
+        if "/avatar/list" in url:
+            return {
+                "retcode": 0,
+                "data": {
+                    "list": [
+                        {"item_id": "1515", "item_name": "耀嘉音", "rarity": "5", "avatar_base_type": "4"},
+                        {"item_id": "1999", "item_name": "未来新角色", "rarity": "5", "avatar_base_type": "1"},
+                        {"item_id": "8009", "item_name": "开拓者", "rarity": "5", "avatar_base_type": "9"},
+                    ]
+                },
+            }
+        if "/avatar/detail" in url and "item_id=1515" in url:
+            return {
+                "retcode": 0,
+                "data": {
+                    "skills": [
+                        {"point_id": "1515001", "anchor": "Point01", "max_level": 6},
+                        {"point_id": "1515002", "anchor": "Point02", "max_level": 10},
+                        {"point_id": "1515003", "anchor": "Point03", "max_level": 10},
+                        {"point_id": "1515004", "anchor": "Point04", "max_level": 10},
+                    ],
+                    "skills_servant": [],
+                    "skills_other": [
+                        {"point_id": "1515007", "anchor": "Point05", "max_level": 1, "min_level_limit": 0},
+                        {"point_id": "1515101", "anchor": "Point06", "max_level": 1, "min_level_limit": 31},
+                    ],
+                },
+            }
+        if "/avatar/detail" in url and "item_id=1999" in url:
+            return {
+                "retcode": 0,
+                "data": {
+                    "skills": [{"point_id": "1999002", "anchor": "Point02", "max_level": 10}],
+                    "skills_servant": [],
+                    "skills_other": [],
+                },
+            }
+        if "/avatar/detail" in url and "item_id=8009" in url:
+            return {
+                "retcode": 0,
+                "data": {
+                    "skills": [{"point_id": "8009420", "anchor": "Point22", "max_level": 10}],
+                    "skills_servant": [],
+                    "skills_other": [],
+                },
+            }
+        if "/compute" in url:
+            aid = payload["avatar"]["item_id"]
+            if aid == 1515:
+                return {
+                    "retcode": 0,
+                    "data": {
+                        "avatar_consume": [
+                            {"item_id": "2", "item_name": "信用点", "num": 650000},
+                            {"item_id": "213", "item_name": "漫游指南", "num": 205},
+                            {"item_id": "110443", "item_name": "嗤笑丑面", "num": 55},
+                        ],
+                        "skill_consume": [
+                            {"item_id": "2", "item_name": "信用点", "num": 3000000},
+                            {"item_id": "110163", "item_name": "群星乐章", "num": 10, "rarity": "4"},
+                            {"item_id": "110162", "item_name": "家族颂歌", "num": 5, "rarity": "3"},
+                            {"item_id": "110161", "item_name": "谐乐小调", "num": 3, "rarity": "2"},
+                            {"item_id": "110502", "item_name": "守护者的悲愿", "num": 3, "rarity": "4"},
+                        ],
+                    },
+                }
+            if aid == 1999:
+                return {
+                    "retcode": 0,
+                    "data": {
+                        "avatar_consume": [],
+                        "skill_consume": [
+                            {
+                                "item_id": "110391",
+                                "item_name": "未来花萼绿材",
+                                "num": 6,
+                                "rarity": "2",
+                                "wiki_url": "https://bbs.mihoyo.com/sr/wiki/content/99999/detail",
+                            }
+                        ],
+                    },
+                }
+            if aid == 8009:
+                return {
+                    "retcode": 0,
+                    "data": {
+                        "avatar_consume": [
+                            {"item_id": "110400", "item_name": "深邃的星外质", "num": 28},
+                            {"item_id": "213", "item_name": "漫游指南", "num": 10},
+                        ],
+                        "skill_consume": [
+                            {"item_id": "110261", "item_name": "手绘分镜稿", "num": 9, "rarity": "2"},
+                        ],
+                    },
+                }
+        if "sr_wiki/v1/content/info" in url and "content_id=99999" in url:
+            encoded = urllib.parse.quote('{"come_from":"拟造花萼【渡画泉隐】"}')
+            return {"retcode": 0, "data": {"content": {"contents": [{"text": f'<div data-data="{encoded}"></div>'}]}}}
+        raise AssertionError(f"unexpected url: {url}")
+
+    cache_file = tmp_path / "mhy_cache.json"
+    client = MihoyoMaterialClient(cache_path=cache_file, refresh_days=7, requester=fake_requester)
+
+    chars = [
+        # 已满级满技能角色不应触发任何 detail/compute 请求
+        _char("遐蝶", "记忆", 80, 80, [{"type": "普攻", "level": 6}, {"type": "战技", "level": 10}, {"type": "终结技", "level": 10}, {"type": "天赋", "level": 10}]),
+        # 耀嘉音 60/70（已突破 60 档，应扣除 20 个虚影掉落与 80,000 信用点）
+        _char("耀嘉音", "同谐", 60, 70, [{"type": "普攻", "level": 1}, {"type": "战技", "level": 1}, {"type": "终结技", "level": 1}, {"type": "天赋", "level": 1}]),
+        # 未来未硬编码的新花萼前缀通过 Wiki 动态解析到渡画泉隐
+        _char("未来新角色", "毁灭", 80, 80, [{"type": "战技", "level": 8}]),
+        # 欢愉开拓者（任意昵称）跳过深邃的星外质，映射欢愉花萼「世界尽头」酒馆
+        _char("玩家昵称", "欢愉", 70, 70, [{"type": "欢愉技", "level": 8}], is_trailblazer=True),
+    ]
+    report = planner.calculate_box_build_plan(chars, mihoyo_client=client)
+    assert cache_file.is_file()
+    assert report["unfinished_characters"] == 3
+    assert report["material_sources"] == {"mihoyo_rpgcalc": 3}
+
+    by_name = {c["name"]: c for c in report["characters"]}
+    # 耀嘉音 60/70：55 - 20 = 35 个嗤笑丑面；信用点 650000 - 80000 + 3000000 = 3570000；行迹 10*9 + 5*3 + 3 = 108 绿材
+    yao = by_name["耀嘉音"]
+    assert yao["shadow_instance"] == "吞噬之形"
+    assert yao["shadow_drops_needed"] == 35
+    assert yao["credits_needed"] == 3_570_000
+    assert yao["calyx_instance"] == "机械聚落"
+    assert yao["trace_green_equiv_needed"] == 108
+    assert yao["echo_instance"] == "寒潮的落幕"
+    assert yao["echo_material"] == "守护者的悲愿"
+
+    # 未来新角色经 Wiki 动态解析到渡画泉隐
+    fut = by_name["未来新角色"]
+    assert fut["calyx_instance"] == "渡画泉隐"
+    assert fut["trace_green_equiv_needed"] == 6
+
+    # 开拓者不刷凝滞虚影（过滤 110400 深邃的星外质）
+    tb = by_name["玩家昵称"]
+    assert tb["shadow_drops_needed"] == 0
+    assert tb["shadow_instance"] is None
+    assert tb["calyx_instance"] == "「世界尽头」酒馆"
+
+    # 验证未对已满级角色遐蝶发起任何 detail/compute 请求
+    assert all("遐蝶" not in str(p) for _, p in calls)
+
+    # 第二次用新客户端实例加载同一缓存文件：不应重复拉取 avatar/list、avatar/detail 或 wiki
+    calls_round2 = []
+
+    def round2_requester(url, payload=None, timeout=8.0):
+        calls_round2.append(url)
+        if "/compute" in url:
+            return fake_requester(url, payload, timeout)
+        raise AssertionError(f"should be served from cache: {url}")
+
+    client2 = MihoyoMaterialClient(cache_path=cache_file, refresh_days=7, requester=round2_requester)
+    report2 = planner.calculate_box_build_plan(chars, mihoyo_client=client2)
+    assert report2["unfinished_characters"] == 3
+    assert all("/compute" in u for u in calls_round2)
+
+
+def test_mihoyo_rpgcalc_network_failure_circuit_breaker_falls_back_to_local(tmp_path):
+    """米游社接口断网或超时时触发熔断并无损回退本地估算，不阻塞无人值守流程。"""
+    from tasks.daily.mihoyo_material_api import MihoyoMaterialClient
+
+    attempts = {"n": 0}
+
+    def failing_requester(url, payload=None, timeout=8.0):
+        attempts["n"] += 1
+        raise OSError("network unreachable")
+
+    client = MihoyoMaterialClient(
+        cache_path=tmp_path / "mhy_cache.json",
+        requester=failing_requester,
+        max_consecutive_errors=2,
+    )
+    chars = [
+        _char("流萤", "毁灭", 60, 60, [{"type": "战技", "level": 6}]),
+        _char("黄泉", "虚无", 60, 60, [{"type": "战技", "level": 6}]),
+        _char("知更鸟", "同谐", 60, 60, [{"type": "战技", "level": 6}]),
+        _char("大黑塔", "智识", 60, 60, [{"type": "战技", "level": 6}]),
+    ]
+    report = planner.calculate_box_build_plan(chars, mihoyo_client=client)
+    assert attempts["n"] == 2
+    assert report["unfinished_characters"] == 4
+    assert report["material_sources"] == {"local": 4}
+    assert ["凝滞虚影", "嗔怒之形", 11] in report["power_plan"]
