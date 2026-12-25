@@ -1919,6 +1919,45 @@
       });
     },
 
+    keepPlaying: function () {
+      var clientStore = getStore('client') || getStore('gameClient') || getStore('game');
+      if (clientStore && typeof clientStore === 'object') {
+        if (clientStore.isConnect === false) {
+          return { ok: true, sent: false, via: 'not_connected' };
+        }
+        if (typeof clientStore.onAnyAction === 'function') {
+          if (!clientStore.isConnect) {
+            return { ok: true, sent: false, via: 'not_connected' };
+          }
+          try {
+            clientStore.onAnyAction(true, false, true);
+            return { ok: true, sent: true, via: 'pinia.onAnyAction' };
+          } catch (e) {
+            var fallbackOnErr = findSdkInstance();
+            if (fallbackOnErr.sdk && typeof fallbackOnErr.sdk.keepPlaying === 'function') {
+              try {
+                fallbackOnErr.sdk.keepPlaying();
+                return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+              } catch (e2) {
+                return { ok: false, sent: false, error: String(e2) };
+              }
+            }
+            return { ok: false, sent: false, error: String(e) };
+          }
+        }
+      }
+      var sdkHit = findSdkInstance();
+      if (sdkHit.sdk && typeof sdkHit.sdk.keepPlaying === 'function') {
+        try {
+          sdkHit.sdk.keepPlaying();
+          return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+        } catch (e) {
+          return { ok: false, sent: false, error: String(e) };
+        }
+      }
+      return { ok: true, sent: false, via: 'unavailable' };
+    },
+
     stopGame: function () {
       var clientStore = getStore('client') || getStore('gameClient') || getStore('game');
       if (clientStore && typeof clientStore.stopGame === 'function') {

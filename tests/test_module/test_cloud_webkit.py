@@ -111,6 +111,7 @@ def test_webkit_bridge_asset_exists_and_contains_core_api():
         "keyAction",
         "mouseAction",
         "releaseAll",
+        "keepPlaying",
         "stopGame",
         "setBackgroundMute",
         "setClipboardText",
@@ -999,4 +1000,175 @@ def test_webkit_session_fetch_uid_fallback_and_enter_sync(monkeypatch):
 
     assert session.enter_cloud_game() is True
     assert order == ["sync:True:True", "click_start"]
+
+
+def test_webkit_bridge_keep_playing_in_node():
+    """在真实 Node.js 引擎里验证 webkit_bridge.js 的 keepPlaying（Pinia、断连保护与 SDK 回退）。"""
+    import shutil
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js 不可用")
+
+    bridge_path = resolve_webkit_bridge_path()
+    runner = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+function runCase(opts) {
+  const piniaCalls = [];
+  const sdkCalls = [];
+  const sdkObj = opts.withSdk ? {
+    keyboardKeyDown() {},
+    mouseMove() {},
+    keepPlaying() { sdkCalls.push('keepPlaying'); },
+  } : null;
+  const stores = new Map();
+  if (opts.clientStore) {
+    stores.set('client', opts.clientStore(piniaCalls));
+  }
+  const appEl = opts.noApp ? null : {
+    __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } },
+  };
+  const chunks = [];
+  if (sdkObj) {
+    chunks.push = function (chunk) {
+      const cb = chunk[2];
+      const fakeReq = (mid) => (mid === 'm1' ? { $: sdkObj } : {});
+      fakeReq.m = {
+        m1: function () { /* keyboardKeyDown mouseMove */ },
+      };
+      cb(fakeReq);
+      return 1;
+    };
+  }
+  function Document() {}
+  Document.prototype = {};
+  function Element() {}
+  Element.prototype = {};
+  function HTMLElement() {}
+  HTMLElement.prototype = {};
+  const sandbox = {
+    window: {
+      localStorage: { getItem: () => null, setItem: () => {} },
+      addEventListener: () => {},
+      webpackChunkcloudgame_web_app: sdkObj ? chunks : undefined,
+    },
+    document: {
+      querySelector: (sel) => (sel === '#app' ? appEl : null),
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      documentElement: {},
+    },
+    navigator: {},
+    Document, Element, HTMLElement,
+    HTMLCanvasElement: function () {},
+    HTMLVideoElement: function () {},
+    MouseEvent: function () {},
+    PointerEvent: function () {},
+    KeyboardEvent: function () {},
+    Event: function () {},
+    Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date, Symbol, isFinite,
+    setTimeout, clearTimeout,
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  vm.runInNewContext(src, sandbox);
+  const res = sandbox.window.__m7aWebKitBridge.keepPlaying();
+  return { res, piniaCalls, sdkCalls };
+}
+
+const c1 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: true, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c2 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: false, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c3 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true }),
+});
+const c4 = runCase({ withSdk: false, noApp: true });
+
+process.stdout.write(JSON.stringify({ c1, c2, c3, c4 }));
+"""
+    proc = subprocess.run(
+        [node, "-e", runner, str(bridge_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["c1"]["res"] == {"ok": True, "sent": True, "via": "pinia.onAnyAction"}
+    assert out["c1"]["piniaCalls"] == [[True, False, True]]
+    assert out["c1"]["sdkCalls"] == []
+
+    assert out["c2"]["res"] == {"ok": True, "sent": False, "via": "not_connected"}
+    assert out["c2"]["piniaCalls"] == []
+    assert out["c2"]["sdkCalls"] == []
+
+    assert out["c3"]["res"] == {"ok": True, "sent": True, "via": "sdk.keepPlaying"}
+    assert out["c3"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c4"]["res"] == {"ok": True, "sent": False, "via": "unavailable"}
+
+
+def test_webkit_session_keep_playing_throttles_and_runs_in_take_screenshot(monkeypatch):
+    """WebKitCloudSession 在抓帧期（含免费时长）应每 60 秒节流保活，异常降级且支持重置。"""
+    now = [200.0]
+    monkeypatch.setattr(cloud_webkit.time, "monotonic", lambda: now[0])
+
+    ctrl = _make_controller(browser_type="webkit", cloud_game_use_paid_time=False)
+    session = WebKitCloudSession(ctrl)
+    keep_scripts: list[str] = []
+
+    fake_client = MagicMock()
+    fake_client.pid = None
+
+    def _req_json(path, payload=None, timeout=10.0):
+        if path == "/eval" and "keepPlaying" in (payload or {}).get("script", ""):
+            keep_scripts.append(payload["script"])
+            return {"ok": True, "result": {"ok": True, "sent": True, "via": "pinia.onAnyAction"}}
+        return {"ok": True, "renderGone": False}
+
+    fake_client.request_json.side_effect = _req_json
+    fake_client.request_binary.return_value = (
+        _make_jpeg_bytes(1920, 1080),
+        {"x-m7a-source-width": "1920", "x-m7a-source-height": "1080"},
+        None,
+    )
+    session.client = fake_client
+
+    # 1. 首次抓帧即触发保活；节流窗口内不再触发；满 60s 再次触发
+    assert session.take_screenshot() is not None
+    assert len(keep_scripts) == 1
+
+    now[0] += 59.0
+    assert session.take_screenshot() is not None
+    assert len(keep_scripts) == 1
+
+    now[0] += 1.0
+    assert session.take_screenshot() is not None
+    assert len(keep_scripts) == 2
+
+    # 2. force=True 与 reset_queue_wait() 生效
+    assert session.keep_playing(force=True) is True
+    assert len(keep_scripts) == 3
+    session.reset_queue_wait()
+    assert session.keep_playing() is True
+    assert len(keep_scripts) == 4
+
+    # 3. 非致命异常静默降级，RunStopRequested 上抛
+    fake_client.request_json.side_effect = RuntimeError("eval failed")
+    assert session.keep_playing(force=True) is False
+
+    fake_client.request_json.side_effect = RunStopRequested()
+    with pytest.raises(RunStopRequested):
+        session.keep_playing(force=True)
+
 

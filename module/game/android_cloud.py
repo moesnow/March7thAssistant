@@ -24,6 +24,7 @@ class AndroidWebCloudController(GameControllerBase):
     GAME_URL = "https://sr.mihoyo.com/cloud/"
     GAME_ROLES_API_URL = "https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie?game_biz=hkrpg_cn"
     GAME_ROLES_FETCH_TIMEOUT_S = 4.0
+    KEEP_PLAYING_INTERVAL_S = 60.0
     _GAME_UID_PATTERN = re.compile(r"^[1-9]\d*$")
     LOGICAL_WIDTH = 1920
     LOGICAL_HEIGHT = 1080
@@ -84,6 +85,7 @@ class AndroidWebCloudController(GameControllerBase):
         self._poll_interval_s = 0.5
         self._queue_poll_interval_s = 2.0
         self._interruption_check_interval_s = 20.0
+        self._keep_playing_interval_s = self.KEEP_PLAYING_INTERVAL_S
         self._exit_timeout_ms = 8_000
 
         self._reset_run_state()
@@ -101,6 +103,7 @@ class AndroidWebCloudController(GameControllerBase):
         self._reconnect_attempts = 0
         self._consecutive_frame_timeouts = 0
         self._last_interruption_check_time = 0.0
+        self._last_keep_playing_time: float | None = None
         self._last_black_frame_probe_time = 0.0
         self._frame_capture_times_ms: list[float] = []
 
@@ -506,6 +509,7 @@ class AndroidWebCloudController(GameControllerBase):
 
         if check_interruptions and self._started:
             self.check_cloud_game_interruptions()
+            self.keep_playing(respect_pause=respect_pause)
 
         c0, c1, c2, c3 = self._validate_crop(crop)
         host = self._require_web_host()
@@ -1478,6 +1482,51 @@ class AndroidWebCloudController(GameControllerBase):
 
         self._last_interruption_check_time = time.monotonic()
 
+    def keep_playing(self, *, force: bool = False, respect_pause: bool = True) -> bool:
+        """通过官方云游戏控制通道节流发送保活信号，重置服务端长时间无操作计时。"""
+        if self._web_host is None:
+            return False
+        now = time.monotonic()
+        last_sent = self._last_keep_playing_time
+        if not force and last_sent is not None and (now - last_sent) < self._keep_playing_interval_s:
+            return False
+        self._last_keep_playing_time = now
+
+        script = (
+            "(function(){"
+            "if(window.m7cloud&&typeof window.m7cloud.keepPlaying==='function'){"
+            "return window.m7cloud.keepPlaying();"
+            "}"
+            "try{"
+            "var app=document.querySelector('#app');"
+            "var pinia=app&&app.__vue_app__&&app.__vue_app__.config&&app.__vue_app__.config.globalProperties&&app.__vue_app__.config.globalProperties.$pinia;"
+            "var client=pinia&&pinia._s&&typeof pinia._s.get==='function'?pinia._s.get('client'):null;"
+            "if(client&&typeof client==='object'){"
+            "if(client.isConnect===false||!client.isConnect){return {ok:true,sent:false,via:'not_connected'};}"
+            "if(typeof client.onAnyAction==='function'){client.onAnyAction(true,false,true);return {ok:true,sent:true,via:'pinia.onAnyAction'};}"
+            "}"
+            "}catch(e){return {ok:false,code:'keep_playing_failed',sent:false,error:String(e)};}"
+            "return {ok:true,sent:false,via:'unavailable'};"
+            "})()"
+        )
+        try:
+            res = self._eval_bridge(script, timeout_ms=3_000, respect_pause=respect_pause)
+        except RunStopRequested:
+            raise
+        except WebCloudError as exc:
+            if exc.code in self._TERMINAL_BRIDGE_ERROR_CODES:
+                raise
+            self.log_debug(f"发送网页云游戏保活信号失败（可忽略）：{exc}")
+            return False
+        except Exception as exc:
+            self.log_debug(f"发送网页云游戏保活信号异常（可忽略）：{exc}")
+            return False
+
+        if isinstance(res, dict) and res.get("sent") is True:
+            self.log_debug(f"已发送网页云游戏控制通道保活信号（via={res.get('via')}）")
+            return True
+        return False
+
     def verify_or_reconnect_after_resume(self) -> bool | str:
         """供 Kotlin resumeTask() 在 controlExecutor 线程同步调用。
 
@@ -1583,6 +1632,7 @@ class AndroidWebCloudController(GameControllerBase):
         self._stop_pause_and_unbind_bridge()
         self._started = False
         self._page_ready = False
+        self._last_keep_playing_time = None
 
         if host is None:
             return False

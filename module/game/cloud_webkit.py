@@ -247,6 +247,7 @@ class WebKitCloudSession:
     LOGIN_PAGE_READY_TIMEOUT = 30
     MAX_PAGE_LOAD_RETRIES = 3
     MAX_RENDER_FAIL_RECOVERIES = 2
+    KEEP_PLAYING_INTERVAL = 60.0
 
     def __init__(self, controller: Any):
         self.controller = controller
@@ -260,6 +261,7 @@ class WebKitCloudSession:
         self._entry_request: str | None = None
         self._paid_time: int = 0
         self._last_interruption_check_time: float = 0.0
+        self._last_keep_playing_time: float | None = None
         self._overlay_dismiss_until: float = 0.0
         self._last_overlay_dismiss_ts: float = 0.0
 
@@ -850,11 +852,13 @@ class WebKitCloudSession:
         self._queue_deadline = None
         self._entry_request = None
         self._paid_time = 0
+        self._last_keep_playing_time = None
 
     def release_attached_client(self) -> None:
         self.client = None
         self._proc = None
         self._current_headless = None
+        self._last_keep_playing_time = None
         self._close_log_handle()
 
     def start_game_process(self, headless: bool | None = None, *, preserve_existing: bool = False) -> bool:
@@ -1506,11 +1510,40 @@ class WebKitCloudSession:
             self.stop_game()
             raise CloudGamePaidTimeExhaustedError("云游戏付费时长已耗尽，游戏中断")
 
+    def keep_playing(self, *, force: bool = False) -> bool:
+        """通过官方云游戏控制通道节流发送保活信号，重置服务端长时间无操作计时。"""
+        if not self.is_connected():
+            return False
+        now = time.monotonic()
+        last_sent = getattr(self, "_last_keep_playing_time", None)
+        if not force and last_sent is not None and (now - last_sent) < self.KEEP_PLAYING_INTERVAL:
+            return False
+        self._last_keep_playing_time = now
+        try:
+            res = self.eval_js(
+                "JSON.stringify(window.__m7aWebKitBridge && typeof window.__m7aWebKitBridge.keepPlaying === 'function' "
+                "? window.__m7aWebKitBridge.keepPlaying() : {ok:false,sent:false,error:'bridge_missing'})",
+                timeout=3.0,
+            )
+        except RunStopRequested:
+            raise
+        except Exception as exc:
+            self._log_debug(f"发送 WebKit 云游戏保活信号失败（可忽略）：{exc}")
+            return False
+        if isinstance(res, dict):
+            if res.get("sent") is True:
+                self._log_debug(f"已发送 WebKit 云游戏控制通道保活信号（via={res.get('via')}）")
+                return True
+            if res.get("ok") is False:
+                self._log_debug(f"WebKit 云游戏控制通道保活返回异常（可忽略）：{res.get('error')}")
+        return False
+
     def take_screenshot(self, crop=(0, 0, 1, 1), prefer_frame: bool = True) -> bytes | tuple[bytes, tuple[int, int]] | None:
         if not self.is_connected():
             return None
         if self.cfg.cloud_game_use_paid_time:
             self.check_cloud_game_interruptions()
+        self.keep_playing()
 
         now = time.monotonic()
         if now < self._overlay_dismiss_until and (now - self._last_overlay_dismiss_ts) >= 3.0:

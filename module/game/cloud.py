@@ -120,6 +120,99 @@ class CloudGameController(GameControllerBase):
             })
             .catch(() => finish([]));
     """
+    KEEP_PLAYING_INTERVAL = 60.0
+    _KEEP_PLAYING_SCRIPT = """
+        try {
+            const findSdk = () => {
+                const sym = Symbol.for('March7thAssistant.cloudSdk');
+                const cached = window[sym];
+                if (cached && typeof cached.keepPlaying === 'function') {
+                    return cached;
+                }
+                const isSdk = (v) => !!(
+                    v &&
+                    (typeof v === 'object' || typeof v === 'function') &&
+                    v !== window &&
+                    v !== document &&
+                    typeof v.keepPlaying === 'function' &&
+                    (typeof v.stopGame === 'function' || typeof v.mouseMove === 'function')
+                );
+                const inspect = (exp) => {
+                    if (!exp || (typeof exp !== 'object' && typeof exp !== 'function')) return null;
+                    if (isSdk(exp)) return exp;
+                    let keys = [];
+                    try { keys = Object.keys(exp); } catch (e) { return null; }
+                    for (let i = 0; i < keys.length; i++) {
+                        let val;
+                        try { val = exp[keys[i]]; } catch (e) { continue; }
+                        if (isSdk(val)) return val;
+                        if (keys[i] === 'default' && val && typeof val === 'object') {
+                            let subKeys = [];
+                            try { subKeys = Object.keys(val); } catch (e) { continue; }
+                            for (let j = 0; j < subKeys.length; j++) {
+                                let subVal;
+                                try { subVal = val[subKeys[j]]; } catch (e) { continue; }
+                                if (isSdk(subVal)) return subVal;
+                            }
+                        }
+                    }
+                    return null;
+                };
+                const chunks = window.webpackChunkcloudgame_web_app;
+                if (!chunks || typeof chunks.push !== 'function') return null;
+                let req = null;
+                chunks.push([['__m7a_kp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8)], {}, (r) => { req = r; }]);
+                if (!req || !req.c || typeof req.c !== 'object') return null;
+                const ids = Object.keys(req.c);
+                for (let i = 0; i < ids.length; i++) {
+                    const entry = req.c[ids[i]];
+                    if (!entry || typeof entry !== 'object') continue;
+                    const found = inspect(entry.exports);
+                    if (found) {
+                        window[sym] = found;
+                        return found;
+                    }
+                }
+                return null;
+            };
+
+            const app = document.querySelector('#app');
+            const pinia = app && app.__vue_app__ && app.__vue_app__.config &&
+                app.__vue_app__.config.globalProperties && app.__vue_app__.config.globalProperties.$pinia;
+            const client = pinia && pinia._s && typeof pinia._s.get === 'function'
+                ? pinia._s.get('client')
+                : null;
+            if (client && typeof client === 'object') {
+                if (client.isConnect === false) {
+                    return { ok: true, sent: false, via: 'not_connected' };
+                }
+                if (typeof client.onAnyAction === 'function') {
+                    if (!client.isConnect) {
+                        return { ok: true, sent: false, via: 'not_connected' };
+                    }
+                    try {
+                        client.onAnyAction(true, false, true);
+                        return { ok: true, sent: true, via: 'pinia.onAnyAction' };
+                    } catch (e) {
+                        const fallback = findSdk();
+                        if (fallback) {
+                            fallback.keepPlaying();
+                            return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+                        }
+                        return { ok: false, sent: false, error: String(e) };
+                    }
+                }
+            }
+            const sdk = findSdk();
+            if (sdk) {
+                sdk.keepPlaying();
+                return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+            }
+            return { ok: true, sent: false, via: 'unavailable' };
+        } catch (e) {
+            return { ok: false, sent: false, error: String(e) };
+        }
+    """
     BROWSER_TAG = "--march-7th-assistant-sr-cloud-game"  # 自定义浏览器参数作为标识，用于识别哪些浏览器进程属于三月七小助手
     ENTRY_WAIT_STATES = frozenset(("in_queue", "game_loading"))
     QUEUE_STATES = ENTRY_WAIT_STATES | {"game_running", "select_queue"}
@@ -248,6 +341,7 @@ class CloudGameController(GameControllerBase):
         self._entry_request = None
 
         self._last_interruption_check_time = 0.0
+        self._last_keep_playing_time: float | None = None
 
         # 二维码登录通知限流（避免夜间定时任务反复刷屏）
         self._qr_notify_sent_count = 0
@@ -995,6 +1089,7 @@ class CloudGameController(GameControllerBase):
         self._queue_deadline = None
         self._entry_request = None
         self._paid_time = 0
+        self._last_keep_playing_time = None
         session = getattr(self, "_webkit_session", None)
         if session is not None:
             session.reset_queue_wait()
@@ -1230,6 +1325,43 @@ class CloudGameController(GameControllerBase):
             )
             self.stop_game()
             raise CloudGamePaidTimeExhaustedError("云游戏付费时长已耗尽，游戏中断")
+
+    def keep_playing(self, *, force: bool = False) -> bool:
+        """通过官方云游戏控制通道节流发送保活信号，重置服务端长时间无操作计时。"""
+        if self._use_webkit():
+            return self._get_webkit_session().keep_playing(force=force)
+        if not getattr(self, "driver", None):
+            return False
+
+        now = time.monotonic()
+        last_sent = getattr(self, "_last_keep_playing_time", None)
+        if not force and last_sent is not None and (now - last_sent) < self.KEEP_PLAYING_INTERVAL:
+            return False
+        self._last_keep_playing_time = now
+
+        client_config = getattr(getattr(self.driver, "command_executor", None), "_client_config", None)
+        previous_timeout = getattr(client_config, "timeout", None)
+        restore_timeout = client_config is not None and isinstance(previous_timeout, (int, float))
+        if restore_timeout:
+            client_config.timeout = min(previous_timeout, 3.0)
+        try:
+            result = self.driver.execute_script(self._KEEP_PLAYING_SCRIPT)
+        except RunStopRequested:
+            raise
+        except Exception as exc:
+            self.log_debug(f"发送云游戏保活信号失败（可忽略）：{exc}")
+            return False
+        finally:
+            if restore_timeout:
+                client_config.timeout = previous_timeout
+
+        if isinstance(result, dict):
+            if result.get("sent") is True:
+                self.log_debug(f"已发送云游戏控制通道保活信号（via={result.get('via')}）")
+                return True
+            if result.get("ok") is False:
+                self.log_debug(f"云游戏控制通道保活返回异常（可忽略）：{result.get('error')}")
+        return False
 
     def _clean_at_exit(self) -> None:
         """关闭本次启动模式对应的后台浏览器，独立接管只释放驱动。"""
@@ -1726,6 +1858,7 @@ class CloudGameController(GameControllerBase):
 
     def _release_attached_driver(self):
         driver, self.driver = self.driver, None
+        self._last_keep_playing_time = None
         process = getattr(getattr(driver, "service", None), "process", None)
         # WebDriver quit 会向已接管的会话发命令。只结束本进程启动的驱动服务。
         try:
@@ -2224,6 +2357,7 @@ class CloudGameController(GameControllerBase):
 
         if self.cfg.cloud_game_use_paid_time:
             self.check_cloud_game_interruptions()
+        self.keep_playing()
 
         return self._take_browser_screenshot()
 

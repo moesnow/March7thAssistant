@@ -2685,4 +2685,110 @@ vm.runInNewContext(src, sandbox);
     assert out["unknown"]["uids"] == []
 
 
+def test_keep_playing_uses_pinia_and_sdk_fallback():
+    """bridge.keepPlaying 应优先通过 Pinia client.onAnyAction 保活，未连接时不发包，缺接口时回退 SDK。"""
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+function runCase(opts) {
+  const piniaCalls = [];
+  const sdkCalls = [];
+  const sdkObj = opts.withSdk ? {
+    mouseMove(a, b) {},
+    keepPlaying() { sdkCalls.push('keepPlaying'); },
+  } : null;
+  const stores = new Map();
+  if (opts.clientStore) {
+    stores.set('client', opts.clientStore(piniaCalls));
+  }
+  const appEl = opts.noApp ? null : {
+    __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } },
+  };
+  const chunks = [];
+  if (sdkObj) {
+    chunks.push = function (chunk) {
+      const cb = chunk[2];
+      cb({ c: { 10: { exports: { default: { core: sdkObj } } } } });
+      return 1;
+    };
+  }
+  const sandbox = {
+    window: {
+      localStorage: { getItem: () => null, setItem: () => {} },
+      webpackChunkcloudgame_web_app: sdkObj ? chunks : undefined,
+    },
+    document: {
+      querySelector: (sel) => (sel === '#app' ? appEl : null),
+      querySelectorAll: () => [],
+    },
+    performance: { now: () => 1000 },
+    Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date, Symbol, isFinite,
+    setTimeout, clearTimeout,
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  vm.runInNewContext(src, sandbox);
+  const res = sandbox.window.m7cloud.keepPlaying();
+  return { res, piniaCalls, sdkCalls };
+}
+
+const c1 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: true, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c2 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: false, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c3 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true }),
+});
+const c4 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true, onAnyAction() { throw new Error('boom'); } }),
+});
+const c5 = runCase({ withSdk: false, noApp: true });
+
+process.stdout.write(JSON.stringify({ c1, c2, c3, c4, c5 }));
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["c1"]["res"]["ok"] is True
+    assert out["c1"]["res"]["sent"] is True
+    assert out["c1"]["res"]["via"] == "pinia.onAnyAction"
+    assert out["c1"]["piniaCalls"] == [[True, False, True]]
+    assert out["c1"]["sdkCalls"] == []
+
+    assert out["c2"]["res"]["ok"] is True
+    assert out["c2"]["res"]["sent"] is False
+    assert out["c2"]["res"]["via"] == "not_connected"
+    assert out["c2"]["piniaCalls"] == []
+    assert out["c2"]["sdkCalls"] == []
+
+    assert out["c3"]["res"]["ok"] is True
+    assert out["c3"]["res"]["sent"] is True
+    assert out["c3"]["res"]["via"] == "sdk.keepPlaying"
+    assert out["c3"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c4"]["res"]["ok"] is True
+    assert out["c4"]["res"]["sent"] is True
+    assert out["c4"]["res"]["via"] == "sdk.keepPlaying"
+    assert out["c4"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c5"]["res"]["ok"] is True
+    assert out["c5"]["res"]["sent"] is False
+    assert out["c5"]["res"]["via"] == "unavailable"
+
+
+
 

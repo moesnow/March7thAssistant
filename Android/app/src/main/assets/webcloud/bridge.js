@@ -1451,7 +1451,7 @@
 
   function scoreSdkCandidate(obj) {
     var score = 1;
-    var bonusMethods = ['mouseDown', 'mouseUp', 'keyDown', 'keyUp', 'stopGame', 'sendData', 'wheel'];
+    var bonusMethods = ['mouseDown', 'mouseUp', 'keyDown', 'keyUp', 'stopGame', 'keepPlaying', 'sendData', 'wheel'];
     var i;
     try {
       if (obj[OFFICIAL_ADAPTER.sdkMethodSignature].length >= 2) {
@@ -2957,6 +2957,40 @@
           done: Boolean(task.done),
           uids: task.uids.slice()
         };
+      });
+    },
+
+    keepPlaying: function () {
+      return runSafe(function () {
+        var client = getStore(OFFICIAL_ADAPTER.stores.client);
+        var sdk;
+        if (client && typeof client === 'object') {
+          if (client.isConnect === false) {
+            return { ok: true, sent: false, via: 'not_connected' };
+          }
+          if (typeof client.onAnyAction === 'function') {
+            if (!client.isConnect) {
+              return { ok: true, sent: false, via: 'not_connected' };
+            }
+            try {
+              client.onAnyAction(true, false, true);
+              return { ok: true, sent: true, via: 'pinia.onAnyAction' };
+            } catch (ePinia) {
+              sdk = findSdkFallback();
+              if (sdk && typeof sdk.keepPlaying === 'function') {
+                sdk.keepPlaying();
+                return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+              }
+              throw ePinia;
+            }
+          }
+        }
+        sdk = findSdkFallback();
+        if (sdk && typeof sdk.keepPlaying === 'function') {
+          sdk.keepPlaying();
+          return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+        }
+        return { ok: true, sent: false, via: 'unavailable' };
       });
     }
   };

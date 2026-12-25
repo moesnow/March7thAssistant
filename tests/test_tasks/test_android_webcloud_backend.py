@@ -1798,3 +1798,62 @@ def test_change_auto_battle_fetch_uid_degrades_gracefully_and_propagates_termina
     assert exc_info.value.code == "webview_render_gone"
 
 
+def test_keep_playing_throttles_in_capture_frame_and_skips_error_frame(fast_controller, monkeypatch):
+    """安卓网页云游戏：活跃取帧时每 60s 节流保活，错误截图不保活，非致命异常降级、致命错误上抛。"""
+    from module.game import android_cloud as android_cloud_module
+
+    now = [300.0]
+    monkeypatch.setattr(android_cloud_module.time, "monotonic", lambda: now[0])
+
+    host = FakeWebCloudHost()
+    keep_evals: list[str] = []
+
+    def custom_eval(script):
+        if "keepPlaying" in script:
+            keep_evals.append(script)
+            return {"ok": True, "value": {"ok": True, "sent": True, "via": "pinia.onAnyAction"}}
+        return {"ok": True, "value": True}
+
+    host.eval_handler = custom_eval
+    host.frame_responses = [
+        make_rgba_frame(1920, 1080, (20, 40, 60, 255), frame_seq=1),
+        make_rgba_frame(1920, 1080, (20, 40, 60, 255), frame_seq=2),
+        make_rgba_frame(1920, 1080, (20, 40, 60, 255), frame_seq=3),
+        make_rgba_frame(1920, 1080, (20, 40, 60, 255), frame_seq=4),
+    ]
+    ctl, _, _, _ = fast_controller(host=host)
+    ctl._started = True
+    ctl._logged_in = True
+    ctl._last_interruption_check_time = now[0]
+
+    # 1. 首帧触发一次保活；节流窗口内不重复触发；满 60s 后再次触发
+    ctl.capture_frame()
+    assert len(keep_evals) == 1
+
+    now[0] += 30.0
+    ctl.capture_frame()
+    assert len(keep_evals) == 1
+
+    now[0] += 30.0
+    ctl._last_interruption_check_time = now[0]
+    ctl.capture_frame()
+    assert len(keep_evals) == 2
+
+    # 2. capture_error_frame（check_interruptions=False）即使已超过 60s 也不发送保活
+    now[0] += 120.0
+    err_cap = ctl.capture_error_frame()
+    assert err_cap is not None
+    assert len(keep_evals) == 2
+
+    # 3. 非致命错误静默降级不阻断运行
+    host.eval_handler = lambda _s: {"ok": False, "code": "bridge_error", "message": "temporary error"}
+    assert ctl.keep_playing(force=True) is False
+
+    # 4. 致命错误 webview_render_gone 必须上抛
+    host.eval_handler = lambda _s: {"ok": False, "code": "webview_render_gone", "message": "render died"}
+    with pytest.raises(WebCloudError) as exc_info:
+        ctl.keep_playing(force=True)
+    assert exc_info.value.code == "webview_render_gone"
+
+
+

@@ -1500,5 +1500,186 @@ def test_pc_enter_cloud_game_syncs_auto_battle_with_fetch_uid_before_click():
     assert order == ["sync:True:True", "click"]
 
 
+def test_pc_keep_playing_throttles_forwards_degrades_and_runs_in_take_screenshot(monkeypatch):
+    """PC 云游戏：抓帧期应节流发送保活信号（含免费时长模式），支持 force/重置/WebKit 转发与异常降级。"""
+    from module.game import cloud as cloud_module
+    from utils.pause import RunStopRequested
+
+    now = [100.0]
+    monkeypatch.setattr(cloud_module.time, "monotonic", lambda: now[0])
+
+    controller = object.__new__(CloudGameController)
+    controller._webkit_session = None
+    controller.logger = MagicMock()
+    controller.cfg = SimpleNamespace(browser_type="integrated", cloud_game_use_paid_time=False)
+
+    driver = MagicMock()
+    driver.command_executor._client_config.timeout = 120
+    observed_timeouts: list[float] = []
+
+    def exec_script(script, *_args):
+        assert script is CloudGameController._KEEP_PLAYING_SCRIPT
+        observed_timeouts.append(driver.command_executor._client_config.timeout)
+        return {"ok": True, "sent": True, "via": "pinia.onAnyAction"}
+
+    driver.execute_script.side_effect = exec_script
+    controller.driver = driver
+    controller._take_browser_screenshot = MagicMock(return_value=b"frame")
+
+    # 1. 免费时长模式（cloud_game_use_paid_time=False）抓帧同样触发保活，并临时收紧超时后恢复
+    assert controller.take_screenshot() == b"frame"
+    assert driver.execute_script.call_count == 1
+    assert observed_timeouts == [3.0]
+    assert driver.command_executor._client_config.timeout == 120
+
+    # 2. 节流窗口内不重复发送
+    now[0] += 30.0
+    assert controller.take_screenshot() == b"frame"
+    assert driver.execute_script.call_count == 1
+
+    # 3. 到达 60 秒后再次发送
+    now[0] += 30.0
+    assert controller.take_screenshot() == b"frame"
+    assert driver.execute_script.call_count == 2
+
+    # 4. force=True 与 reset_queue_wait() 均可突破/重置节流
+    assert controller.keep_playing(force=True) is True
+    assert driver.execute_script.call_count == 3
+    controller.reset_queue_wait()
+    assert controller.keep_playing() is True
+    assert driver.execute_script.call_count == 4
+
+    # 5. 普通异常静默降级不中断截图，RunStopRequested 正常上抛
+    driver.execute_script.side_effect = RuntimeError("transient webdriver error")
+    assert controller.keep_playing(force=True) is False
+    assert driver.command_executor._client_config.timeout == 120
+
+    driver.execute_script.side_effect = RunStopRequested()
+    with pytest.raises(RunStopRequested):
+        controller.keep_playing(force=True)
+
+    # 6. WebKit 模式直接转发给 WebKitCloudSession
+    webkit_session = MagicMock()
+    webkit_session.is_connected.return_value = True
+    webkit_session.keep_playing.return_value = True
+    controller._webkit_session = webkit_session
+    assert controller.keep_playing(force=True) is True
+    webkit_session.keep_playing.assert_called_once_with(force=True)
+
+
+def test_pc_keep_playing_js_executes_cleanly_in_node():
+    """在真实 Node.js 引擎里验证 PC 端 _KEEP_PLAYING_SCRIPT 的 Pinia、断连保护与 SDK 回退路径。"""
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js 不可用")
+
+    runner = r"""
+const vm = require('vm');
+const scriptBody = process.argv[1];
+
+function runCase(opts) {
+  const piniaCalls = [];
+  const sdkCalls = [];
+  const sdkObj = opts.withSdk ? {
+    mouseMove() {},
+    keepPlaying() { sdkCalls.push('keepPlaying'); },
+  } : null;
+
+  const stores = new Map();
+  if (opts.clientStore) {
+    stores.set('client', opts.clientStore(piniaCalls));
+  }
+  const appEl = opts.noApp ? null : {
+    __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } },
+  };
+  const chunks = [];
+  if (sdkObj) {
+    chunks.push = function (chunk) {
+      const cb = chunk[2];
+      cb({ c: { 101: { exports: { default: { sdk: sdkObj } } } } });
+      return 1;
+    };
+  }
+  const sandbox = {
+    window: { webpackChunkcloudgame_web_app: sdkObj ? chunks : undefined },
+    document: { querySelector: (sel) => (sel === '#app' ? appEl : null) },
+    Symbol, Object, Array, Number, String, Boolean, Math, Date, Error, Map,
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  const fn = vm.runInNewContext('(function(){\n' + scriptBody + '\n})', sandbox);
+  const res = fn();
+  return { res, piniaCalls, sdkCalls };
+}
+
+// 1. 已连接：走 Pinia client.onAnyAction(true, false, true)
+const c1 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({
+    isConnect: true,
+    onAnyAction(a, b, c) { calls.push([a, b, c]); },
+  }),
+});
+
+// 2. 未连接（大厅/排队/断连）：直接返回 not_connected，绝不回退 SDK
+const c2 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({
+    isConnect: false,
+    onAnyAction(a, b, c) { calls.push([a, b, c]); },
+  }),
+});
+
+// 3. Pinia 缺少 onAnyAction：回退 webpack 缓存中的 SDK.keepPlaying()
+const c3 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true }),
+});
+
+// 4. Pinia onAnyAction 抛错：回退 SDK.keepPlaying()
+const c4 = runCase({
+  withSdk: true,
+  clientStore: () => ({
+    isConnect: true,
+    onAnyAction() { throw new Error('boom'); },
+  }),
+});
+
+// 5. 均不可用：安全返回 unavailable
+const c5 = runCase({ withSdk: false, noApp: true });
+
+process.stdout.write(JSON.stringify({ c1, c2, c3, c4, c5 }));
+"""
+    proc = subprocess.run(
+        [node, "-e", runner, CloudGameController._KEEP_PLAYING_SCRIPT],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["c1"]["res"] == {"ok": True, "sent": True, "via": "pinia.onAnyAction"}
+    assert out["c1"]["piniaCalls"] == [[True, False, True]]
+    assert out["c1"]["sdkCalls"] == []
+
+    assert out["c2"]["res"] == {"ok": True, "sent": False, "via": "not_connected"}
+    assert out["c2"]["piniaCalls"] == []
+    assert out["c2"]["sdkCalls"] == []
+
+    assert out["c3"]["res"] == {"ok": True, "sent": True, "via": "sdk.keepPlaying"}
+    assert out["c3"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c4"]["res"] == {"ok": True, "sent": True, "via": "sdk.keepPlaying"}
+    assert out["c4"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c5"]["res"] == {"ok": True, "sent": False, "via": "unavailable"}
+
+
+
 
 
