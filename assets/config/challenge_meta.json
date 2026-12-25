@@ -14,11 +14,11 @@
     "Cyrene", "Evernight", "RobinSummeretto", "RinTohsaka",
     "StelleRemembrance", "CaelumRemembrance",
     "StelleElation", "CaelumElation",
-    "YaoGuang"
+    "YaoGuang", "AeonAha"
   ],
   "sub_dps_keys": [
     "Evernight", "Cyrene", "Tribbie", "TopazandNumby", "Jade", "Anaxa",
-    "RinTohsaka", "Cipher", "YaoGuang", "StelleElation", "CaelumElation",
+    "RinTohsaka", "Cipher", "YaoGuang", "AeonAha", "StelleElation", "CaelumElation",
     "RobinSummeretto", "March7thImaginary", "Moze", "Hyacine", "Lingsha", "Pearl"
   ],
   "weakness_bypass_keys": [
@@ -36,7 +36,7 @@
   "fixed_speed_support_keys": ["Robin"],
   "sp_battery_keys": ["Sparkle"],
   "sp_hungry_keys": ["Sparxie", "Evanescia", "Archer", "TheHerta", "DanHengImbibitorLunae", "Qingque", "Firefly", "Bronya"],
-  "sp_positive_keys": ["Sparkle", "Gallagher", "Luocha", "Pearl", "Tribbie", "RuanMei", "RinTohsaka", "Cipher", "Pela", "Aventurine", "SilverWolfLV999", "StelleElation", "CaelumElation"],
+  "sp_positive_keys": ["Sparkle", "Gallagher", "Luocha", "Pearl", "Tribbie", "RuanMei", "RinTohsaka", "Cipher", "Pela", "Aventurine", "SilverWolfLV999", "AeonAha", "YaoGuang", "Evernight", "StelleElation", "CaelumElation"],
   "crit_only_support_keys": ["Sparkle", "Sunday", "Bronya", "Evernight", "RobinSummeretto", "TopazandNumby"],
   "break_friendly_support_keys": ["Tribbie", "Cipher", "Pela", "SilverWolf"],
   "support_amp_overrides": {
@@ -277,14 +277,14 @@
   "technique_state_engage_keys": ["Castorice", "Firefly", "Feixiao", "Rappa", "Boothill"],
   "technique_buff_override_keys": ["Sparxie"],
   "technique_attack_engage_keys": [
-    "SilverWolfLV999", "AeonAha", "Evanescia", "Acheron", "Kafka", "BlackSwan", "Hysilens",
+    "SilverWolfLV999", "Evanescia", "Acheron", "Kafka", "BlackSwan", "Hysilens",
     "Archer", "Saber", "Phainon", "Mydei", "Aglaea", "HimekoNova", "RinTohsaka", "Yunli",
     "Clara", "Seele", "DanHengImbibitorLunae", "DrRatio", "Argenti", "JingYuan", "Herta",
     "Serval", "Sushang", "Luka", "Guinaifen", "Sampo", "Pela", "SilverWolf", "Yanqing",
     "Misha", "Hook", "Arlan", "DanHeng", "Xueyi", "Qingque"
   ],
   "technique_dimension_keys": [
-    "Cyrene", "Robin", "RobinSummeretto", "Huohuo", "Jiaoqiu", "Welt", "Himeko", "TopazandNumby", "Jingliu"
+    "Cyrene", "AeonAha", "Robin", "Huohuo", "Jiaoqiu", "Welt", "Himeko", "TopazandNumby", "Jingliu"
   ],
   "hp_scaling_keys": [
     "Castorice", "Evernight", "Mydei", "Blade", "Tribbie", "Hyacine",

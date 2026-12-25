@@ -32,6 +32,16 @@ from typing import Any
 from module.logger import log
 from tasks.base.task_steps import FATAL_GAME_ERRORS
 from utils import paths
+from .combat_model import (
+    calc_break_level_mult,
+    calc_crit_mult,
+    calc_def_mult,
+    calc_relic_quality_factor,
+    calc_trace_multiplier,
+    get_light_cone_modifiers,
+    get_relic_set_modifiers,
+    simulate_team_damage,
+)
 
 
 CHARACTER_NAMES_PATH = Path("assets/config/character_names.json")
@@ -437,6 +447,14 @@ def _stat_total(stats: dict[str, Any], key: str) -> float:
     return float(entry or 0.0)
 
 
+def _stat_base(stats: dict[str, Any], key: str) -> float:
+    base = stats.get("base") if isinstance(stats, dict) else None
+    entry = base.get(key) if isinstance(base, dict) else None
+    if isinstance(entry, dict) and entry.get("base"):
+        return float(entry.get("base") or 0.0)
+    return 0.0
+
+
 def _stat_adv(stats: dict[str, Any], key: str) -> float:
     adv = stats.get("advanced") if isinstance(stats, dict) else None
     if isinstance(adv, dict):
@@ -767,16 +785,24 @@ def _compute_character_metrics(
 
     stats = char.get("stats")
     has_real_stats = isinstance(stats, dict) and bool(stats.get("base") or stats.get("advanced"))
+    char_lv = float(char.get("level") or 80.0)
+    trace_mult = calc_trace_multiplier(char.get("skills"))
+    relic_quality = calc_relic_quality_factor(char)
 
     if has_real_stats:
         hp = _stat_total(stats, "hp")
         atk = _stat_total(stats, "atk")
         defense = _stat_total(stats, "def")
         spd = _stat_total(stats, "spd")
+        base_hp = _stat_base(stats, "hp") or max(hp * 0.40, 900.0)
+        base_atk = _stat_base(stats, "atk") or max(atk * 0.45, 900.0)
+        base_def = _stat_base(stats, "def") or max(defense * 0.50, 500.0)
+        base_spd = _stat_base(stats, "spd") or 100.0
         cr = _stat_adv(stats, "crit_rate")
         cd = _stat_adv(stats, "crit_dmg")
         be = _stat_adv(stats, "break_effect")
         ehr = _stat_adv(stats, "effect_hit_rate")
+        effect_res = _stat_adv(stats, "effect_res")
         ohb = _stat_adv(stats, "outgoing_healing")
         err = _stat_adv(stats, "energy_regen") or 100.0
         elation = _stat_adv(stats, "elation")
@@ -787,10 +813,15 @@ def _compute_character_metrics(
         atk = 3200.0 if profile == "atk_support" else (2600.0 if profile != "hp" else 1600.0)
         defense = 3400.0 if profile == "def" else 1100.0
         spd = 136.0
+        base_hp = max(hp * 0.40, 900.0)
+        base_atk = max(atk * 0.45, 900.0)
+        base_def = max(defense * 0.50, 500.0)
+        base_spd = 100.0
         cr = 62.0 if role == "dps" else 20.0
         cd = 160.0 if profile == "cd_support" else (140.0 if role == "dps" else 70.0)
         be = 180.0 if profile == "break" else 20.0
         ehr = 75.0 if profile == "dot" else 10.0
+        effect_res = 30.0 if role in ("support", "sustain") else 0.0
         ohb = 34.5 if role == "sustain" and profile != "def" else 0.0
         err = 119.4 if role in ("support", "sustain") else 100.0
         elation = 25.0 if profile == "elation" else 0.0
@@ -798,37 +829,60 @@ def _compute_character_metrics(
 
     slow_poet = _has_set(sets, "哀歌覆国", 4) and spd > 0 and spd < 95.0
     fixed_spd_support = char_key in set(meta.get("fixed_speed_support_keys", ()))
-    bonus_cr, bonus_cd, bonus_dmg, set_mult = _combat_set_bonuses(char, spd, hp)
+    lc_mod = get_light_cone_modifiers(char.get("light_cone"), role=role, profile=profile)
+    relic_mod = get_relic_set_modifiers(
+        char,
+        spd=spd,
+        hp=hp,
+        atk=atk,
+        cr=cr,
+        be=be,
+        elation=elation,
+        effect_res=effect_res,
+        same_path_count=2,
+        has_summon_or_memo=(char.get("path") == "记忆"),
+        source_element=str(char.get("element") or ""),
+    )
 
-    cr_eff = min(max(cr + bonus_cr, 5.0), 100.0) / 100.0
-    cd_eff = max(cd + bonus_cd, 50.0) / 100.0
-    crit_mult = 1.0 + cr_eff * cd_eff
-    dmg_mult = 1.0 + (elem_dmg + bonus_dmg) / 100.0
-    action_mult = _action_rate_mult(spd, slow_poet=slow_poet, fixed_speed_support=fixed_spd_support)
-
-    # 1. DPS 输出指数（Fribbels 风格乘区计算）
+    eff_atk = atk + base_atk * (lc_mod.atk_pct + relic_mod.atk_pct) / 100.0
+    eff_hp = hp + base_hp * (lc_mod.hp_pct + relic_mod.hp_pct) / 100.0
+    eff_def = defense + base_def * (lc_mod.def_pct + relic_mod.def_pct) / 100.0
+    eff_spd = spd + base_spd * (lc_mod.spd_pct + relic_mod.spd_pct) / 100.0
+    crit_mult = calc_crit_mult(cr + lc_mod.cr + relic_mod.cr, cd + lc_mod.cd + relic_mod.cd)
+    dmg_mult = 1.0 + (elem_dmg + lc_mod.dmg_pct + relic_mod.dmg_pct) / 100.0
+    def_ignore_self = lc_mod.def_ignore + relic_mod.def_ignore
     if profile == "break":
-        # 超击破与等级 + 击破特攻 + 速度/削韧挂钩，不惩罚低双暴
-        be_mult = 1.0 + max(be, 0.0) / 100.0
-        raw_dps = 54.0 * be_mult * action_mult * set_mult
+        def_ignore_self += lc_mod.break_def_ignore + relic_mod.break_def_ignore
     elif profile == "dot":
-        ehr_reliability = min(0.65 + max(ehr, 0.0) / 160.0, 1.18)
-        raw_dps = 86.0 * max(atk / 2800.0, 0.35) * dmg_mult * ehr_reliability * action_mult * set_mult
+        def_ignore_self += lc_mod.dot_def_ignore + relic_mod.dot_def_ignore
     elif profile == "elation":
-        # 欢愉主/副C 伤害受双暴、速度（阿哈时刻频率）与欢愉度影响；避免无条件高估低暴伤/4星光锥角色
-        elation_base = max(atk / 2800.0, hp / 5500.0, defense / 2800.0, 0.90)
-        elation_mult = 1.0 + max(elation, 0.0) / 100.0 * 0.85
-        raw_dps = 60.0 * elation_base * crit_mult * max(dmg_mult, 1.28) * elation_mult * action_mult * set_mult
+        def_ignore_self += lc_mod.elation_def_ignore + relic_mod.elation_def_ignore
+    def_mult = calc_def_mult(char_lv, def_ignore_self)
+    action_mult = _action_rate_mult(eff_spd, slow_poet=slow_poet, fixed_speed_support=fixed_spd_support)
+
+    # 1. DPS 单卡基准输出指数（标准 KQM / Fribbels 乘区方程）
+    if profile == "break":
+        lv_mult = calc_break_level_mult(char_lv) / 3767.55
+        be_mult = 1.0 + max(be + lc_mod.be + relic_mod.be, 0.0) / 100.0
+        vuln_self = 1.0 + max(lc_mod.break_vuln + relic_mod.break_vuln, 0.0) / 100.0
+        raw_dps = 95.0 * lv_mult * be_mult * def_mult * vuln_self * action_mult
+    elif profile == "dot":
+        ehr_reliability = min(0.68 + max(ehr, 0.0) / 150.0, 1.16)
+        raw_dps = 165.0 * max(eff_atk / 2800.0, 0.30) * trace_mult * dmg_mult * ehr_reliability * def_mult * action_mult
+    elif profile == "elation":
+        elation_base = max(eff_atk / 2800.0, eff_hp / 5600.0, eff_def / 2800.0, 0.85)
+        elation_mult = 1.0 + max(elation + lc_mod.elation + relic_mod.elation, 0.0) / 100.0
+        raw_dps = 115.0 * elation_base * trace_mult * crit_mult * max(dmg_mult, 1.25) * elation_mult * def_mult * action_mult
     else:
         if profile == "hp":
-            base_scale = max(hp / 6000.0, 0.35)
+            base_scale = max(eff_hp / 6000.0, 0.30)
         elif profile == "def":
-            base_scale = max(defense / 3200.0, 0.35)
+            base_scale = max(eff_def / 3200.0, 0.30)
         else:
-            base_scale = max(atk / 2800.0, 0.35)
-        raw_dps = 62.0 * base_scale * crit_mult * dmg_mult * action_mult * set_mult
+            base_scale = max(eff_atk / 2800.0, 0.30)
+        raw_dps = 128.0 * base_scale * trace_mult * crit_mult * dmg_mult * def_mult * action_mult
 
-    dps_output = raw_dps * readiness * eidolon_mult * rarity_mult
+    dps_output = raw_dps * readiness * relic_quality * eidolon_mult * rarity_mult
 
     # 2. 拐位团队增幅系数 support_amp（表示给全队输出带来的乘法增幅，典型顶配拐在 0.42~0.68）
     support_amp = 0.0
@@ -871,20 +925,22 @@ def _compute_character_metrics(
     # 通用分级：兼具群奶+解控+急救/护盾（长短线稳健）> 厚盾（抗爆发）> 单维减伤/回合奶，叠加真实面板与速度行动值
     sustain_power = 0.0
     if role == "sustain":
-        err_bonus = 1.0 + min(max(err - 100.0, 0.0) / 100.0, 0.35) * 0.45
-        ohb_bonus = 1.0 + min(max(ohb, 0.0) / 100.0, 0.60) * 0.50
+        eff_ohb = ohb + lc_mod.ohb + relic_mod.ohb
+        shield_bonus = 1.0 + min(max(lc_mod.shield_pct + relic_mod.shield_pct, 0.0) / 100.0, 0.45) * 0.70
+        err_bonus = 1.0 + min(max(err + lc_mod.err_pct - 100.0, 0.0) / 100.0, 0.35) * 0.45
+        ohb_bonus = 1.0 + min(max(eff_ohb, 0.0) / 100.0, 0.75) * 0.50
         is_cleanse_healer = char_key in set(meta.get("cleanse_healer_keys", ())) or ohb >= 20.0
         is_anti_oneshot = char_key in set(meta.get("anti_oneshot_sustain_keys", ()))
         is_pure_shielder = char_key in set(meta.get("pure_shielder_keys", ()))
         if profile == "def":
-            def_scale = min(max(defense / 3200.0, 0.45), 1.24)
-            sustain_base = def_scale * (ohb_bonus if ohb >= 15.0 else 1.08)
+            def_scale = min(max(eff_def / 3200.0, 0.45), 1.24)
+            sustain_base = def_scale * (ohb_bonus if ohb >= 15.0 else 1.08) * shield_bonus
         elif profile == "atk_sustain":
-            atk_scale = min(max(atk / 2450.0, 0.50), 1.24)
-            sustain_base = atk_scale * (ohb_bonus if ohb >= 15.0 else 1.08)
+            atk_scale = min(max(eff_atk / 2450.0, 0.50), 1.24)
+            sustain_base = atk_scale * (ohb_bonus if ohb >= 15.0 else 1.08) * shield_bonus
         else:
-            hp_scale = min(max(hp / 5000.0, 0.55), 1.18)
-            sustain_base = hp_scale * (ohb_bonus if ohb >= 15.0 else 1.02)
+            hp_scale = min(max(eff_hp / 5000.0, 0.55), 1.18)
+            sustain_base = hp_scale * (ohb_bonus if ohb >= 15.0 else 1.02) * shield_bonus
         if is_anti_oneshot and is_cleanse_healer:
             healer_reliability = 1.24
         elif is_anti_oneshot and is_pure_shielder:
@@ -935,8 +991,29 @@ def _compute_character_metrics(
         "sustain_power": sustain_power,
         "overall": overall,
         "is_sub_dps": is_sub_dps,
+        "is_four_star": is_four_star,
+        "is_trailblazer": is_trailblazer,
         "hp": hp,
+        "atk": atk,
+        "defense": defense,
         "spd": spd,
+        "base_hp": base_hp,
+        "base_atk": base_atk,
+        "base_def": base_def,
+        "base_spd": base_spd,
+        "cr": cr,
+        "cd": cd,
+        "be": be,
+        "ehr": ehr,
+        "effect_res": effect_res,
+        "ohb": ohb,
+        "err": err,
+        "elation": elation,
+        "elem_dmg": elem_dmg,
+        "trace_mult": trace_mult,
+        "relic_quality": relic_quality,
+        "slow_poet": slow_poet,
+        "raw_char": char,
         "eidolon_relax_off_fit": bp["relax_specialist_off_fit"],
         "eidolon_dps_path_min_count": bp["dps_path_min_count"],
         "eidolon_clear_sp_hungry": bp["clear_sp_hungry"],
@@ -1002,14 +1079,17 @@ def _weakness_multiplier_for_node(
     mode: str,
     meta: dict[str, Any],
 ) -> float:
-    """按星铁真实属性抗性与削韧机制计算队伍对特定节点的输出倍率。
-
-    - 匹配弱点：0% 抗性（1.0x）+ 破韧红利（末日幻影削韧权重最高）；
-    - 非弱点：默认 20% 抗性（0.80x；末日幻影因未破韧减伤权重更重约 0.74x；虚构以对群清杂为主约 0.88x）；
-    - 具备挂弱点 / 无视弱点削韧的角色（流萤/乱破/波提欧/黄泉/银狼/银狼LV.999/那刻夏）按部分抵消非弱点惩罚计算。
-    """
-    if not node_weaknesses:
+    """按星铁标准抗性乘区（RESMult）与破韧窗口（BrokenMult / 量子套 / 劫火套）计算队伍对特定节点的输出倍率。"""
+    if not node_weaknesses or not members:
         return 1.0
+    if any("trace_mult" in m or "raw_char" in m for m in members):
+        base_sim = simulate_team_damage(members, mode, meta=meta, node_weaknesses=None)
+        node_sim = simulate_team_damage(members, mode, meta=meta, node_weaknesses=node_weaknesses)
+        base_dmg = float(base_sim.get("total_team_damage") or 0.0)
+        node_dmg = float(node_sim.get("total_team_damage") or 0.0)
+        if base_dmg > 0:
+            return node_dmg / base_dmg
+
     bypass_keys = set(meta.get("weakness_bypass_keys", ()))
     implant_keys = set(meta.get("weakness_implant_keys", ()))
     team_has_implant = any(m["key"] in implant_keys for m in members)
@@ -1041,13 +1121,14 @@ def evaluate_team_composition(
     *,
     meta: dict[str, Any] | None = None,
     stage_context: StageContext | None = None,
+    node_weaknesses: set[str] | None = None,
 ) -> tuple[float, str]:
-    """按社区公认乘区模型评估 4 人候选队实战输出与生存综合得分，返回 (总分, 体系名称)。"""
+    """按社区公认 KQM / Fribbels 全因素战斗乘区方程评估 4 人候选队实战输出与生存综合得分，返回 (总分, 体系名称)。"""
     m = meta or load_challenge_meta()
     keys = {member["key"] for member in members}
     readiness_by_key = {member["key"]: float(member.get("readiness", 1.0)) for member in members}
 
-    # 1. 先确定队内主 C，再匹配真正覆盖主 C 的体系协同（防止主 C 跨体系白嫖两个辅助凑出的无关体系分）
+    # 1. 识别主 C 及队伍体系机械协同（仅用于判断体系机制开启与双核兼容，数值增益由标准乘区方程直接计算）
     dps_members = sorted(
         [mem for mem in members if mem["role"] == "dps"],
         key=lambda mem: -float(mem.get("dps_output", 0.0)) * float(mem.get("mode_mult", 1.0)),
@@ -1062,6 +1143,7 @@ def evaluate_team_composition(
     best_pkg_name = "泛用配队"
     best_mode_mult = 1.0
     best_pkg_member_keys: set[str] = set()
+    best_pkg_enabler_ok = True
     for pkg in m.get("archetype_packages") or []:
         anchors = set(pkg.get("anchors", ()))
         partners = set(pkg.get("partners", ()))
@@ -1093,7 +1175,6 @@ def evaluate_team_composition(
 
         involved = anchor_members + partner_members
         involved_keys = {mem["key"] for mem in involved}
-        # 体系一致性：若队内存在主 C，则该体系必须真正包含主 C（避免流萤借长夜月+晴歌白嫖记忆战舰乘区）
         if primary_dps_key and primary_dps_key not in involved_keys:
             continue
 
@@ -1103,12 +1184,11 @@ def evaluate_team_composition(
         pkg_amp = partner_hits * pair_w
         if partner_hits >= 2:
             pkg_amp += full_w * (1.20 if partner_hits >= 3 else 0.70)
-        # 若体系明确依赖关键机制开启位（如超击破需要忘归人/同谐主/大丽花、欢愉核心需要爻光）：
-        # 缺少核心开启位时协同与模式红利显著折损（0.35x），不再白嫖完整体系倍率，同时保留 3+ 同命途基础联动
         pkg_mode_mult = float((pkg.get("mode_mult") or {}).get(mode, 1.0))
-        if requires_any and not (keys & requires_any):
-            pkg_amp *= 0.35
-            pkg_mode_mult = 1.0 + (pkg_mode_mult - 1.0) * 0.35
+        enabler_ok = not requires_any or bool(keys & requires_any)
+        if not enabler_ok:
+            pkg_amp *= 0.30
+            pkg_mode_mult = 1.0 + (pkg_mode_mult - 1.0) * 0.30
         pkg_amp *= avg_ready
 
         if pkg_amp * pkg_mode_mult > best_pkg_amp * best_mode_mult:
@@ -1116,8 +1196,9 @@ def evaluate_team_composition(
             best_pkg_name = str(pkg.get("name", "泛用配队"))
             best_mode_mult = pkg_mode_mult
             best_pkg_member_keys = involved_keys
+            best_pkg_enabler_ok = enabler_ok
 
-    # 2. 核心搭档 BiS 协同（按两人中较弱的装备完好度折算，裸装角色无法为队友提供高额 BiS 加成）
+    # 2. 识别同体系核心搭档（仅用于双核兼容与非面板机制联动，如叠层/充能/烧血驱动）
     bis_amp = 0.0
     bis_pairs_hit: set[tuple[str, str]] = set()
     for pair in m.get("bis_core_pairs") or []:
@@ -1126,36 +1207,25 @@ def evaluate_team_composition(
             bis_amp += _normalize_synergy_weight(float(pair[2])) * pair_ready
             bis_pairs_hit.add((pair[0], pair[1]))
             bis_pairs_hit.add((pair[1], pair[0]))
-    bis_amp = bis_amp if bis_amp <= 0.75 else min(0.75 + (bis_amp - 0.75) * 0.45, 1.15)
 
-    # 3. 队伍有效基础输出（区分主C、同体系双核副C、无协同抢点双主C）
     dual_allowed = set(m.get("dual_dps_allowed_archetypes", ()))
-    team_raw_dps = 0.0
+    synergistic_dual_keys: set[str] = set()
     for idx, mem in enumerate(dps_members):
-        eff_dps = float(mem.get("dps_output", 0.0)) * float(mem.get("mode_mult", 1.0))
+        if idx == 0:
+            continue
         mem_profile = mem.get("profile", "crit_atk")
         profile_compatible = (
             (mem_profile == "break" and best_pkg_name == "超击破")
             or (mem_profile == "dot" and best_pkg_name == "DoT队")
             or (mem_profile not in ("break", "dot") and best_pkg_name not in ("超击破", "DoT队"))
         )
-        is_synergistic_dual = (
-            idx == 1
-            and profile_compatible
-            and (
-                (best_pkg_name in dual_allowed and mem["key"] in best_pkg_member_keys and primary_dps_key in best_pkg_member_keys)
-                or (primary_dps_key, mem["key"]) in bis_pairs_hit
-            )
-        )
-        if idx == 0:
-            team_raw_dps += eff_dps
-        elif is_synergistic_dual:
-            team_raw_dps += eff_dps * 0.78
-        else:
-            # 跨体系强塞第二个抢战技点主 C（如遐蝶+流萤、流萤+飞霄）实际收益极低
-            team_raw_dps += eff_dps * 0.14
+        if idx == 1 and profile_compatible and (
+            (best_pkg_name in dual_allowed and mem["key"] in best_pkg_member_keys and primary_dps_key in best_pkg_member_keys)
+            or (primary_dps_key, mem["key"]) in bis_pairs_hit
+        ):
+            synergistic_dual_keys.add(mem["key"])
 
-    # 4. 团队增幅乘区（完全由社区元数据与面板缩放类型驱动：击破/DoT 主 C 不吃纯暴伤拐，专拐跨体系按规则折算）
+    # 3. 辅助跨体系适配度（专拐受限于命途/体系条件时自然缩减覆盖率，星魂如昔涟 E2 可放宽）
     cd_only_supports = set(m.get("crit_only_support_keys", ())) | set(m.get("cd_support_keys", ()))
     break_friendly = set(m.get("break_friendly_support_keys", ()))
     specialist_rules = m.get("specialist_support_rules") or {}
@@ -1163,13 +1233,13 @@ def evaluate_team_composition(
     def _support_fit(mem: dict[str, Any]) -> float:
         if primary_profile == "break":
             if mem["key"] in cd_only_supports:
-                return 0.30
+                return 0.35
             if mem.get("profile") == "break" or mem["key"] in break_friendly:
-                return 1.05
-            return 0.70
+                return 1.0
+            return 0.75
         if primary_profile == "dot":
             if mem["key"] in cd_only_supports:
-                return 0.35
+                return 0.40
             return 1.0
         rule = specialist_rules.get(mem["key"])
         if isinstance(rule, dict):
@@ -1186,53 +1256,23 @@ def evaluate_team_composition(
                 return base_off_fit
         return 1.0
 
-    for mem in support_members:
-        team_raw_dps += float(mem.get("dps_output", 0.0)) * float(mem.get("mode_mult", 1.0)) * _support_fit(mem)
-    for mem in sustain_members:
-        team_raw_dps += float(mem.get("dps_output", 0.0)) * float(mem.get("mode_mult", 1.0))
-
-    # 若整队没有主 C 且没有强副 C，输出上限严重受限
-    if not dps_members:
-        team_raw_dps *= 0.62
-
-    support_amp_sum = sum(
-        float(mem.get("support_amp", 0.0)) * float(mem.get("mode_mult", 1.0)) * _support_fit(mem)
-        for mem in support_members + sustain_members
+    # 4. 核心：调用星铁标准 KQM / Fribbels 全因素战斗方程计算 4 人队伍周期总期望伤害
+    sim = simulate_team_damage(
+        members,
+        mode,
+        meta=m,
+        node_weaknesses=node_weaknesses,
+        support_fit_fn=_support_fit,
+        synergistic_dual_keys=synergistic_dual_keys,
+        archetype_enabler_ok=best_pkg_enabler_ok,
     )
-    # 若输出位本身具备明确配置的团队星魂增幅（如卡芙卡/黑天鹅/海瑟音的 DoT 团队光环、双核增伤），
-    # 持续伤害 / 击破光环按元数据中真实具备对应伤害能力的队友集合判定（与面板缩放 profile 解耦，
-    # 避免高命中佩拉误触发，同时覆盖双暴希露瓦、桑博、桂乃芬等真实 DoT 队友）
-    dot_beneficiaries = set(m.get("dot_beneficiary_keys", ())) | set(m.get("dot_scaling_keys", ()))
-    break_beneficiaries = set(m.get("break_scaling_keys", ())) | set(m.get("superbreak_enablers", ()))
-    for mem in dps_members:
-        dps_team_amp = float(mem.get("support_amp", 0.0))
-        if dps_team_amp <= 0.0:
-            continue
-        mem_key = mem["key"]
-        mem_prof = mem.get("profile", "crit_atk")
-        is_dot_aura = mem_key in dot_beneficiaries or mem_prof == "dot"
-        is_break_aura = mem_key in break_beneficiaries or mem_prof == "break"
-        has_beneficiary = any(
-            other is not mem
-            and (
-                (is_dot_aura and other["key"] in dot_beneficiaries)
-                or (is_break_aura and other["key"] in break_beneficiaries)
-                or (
-                    not is_dot_aura
-                    and not is_break_aura
-                    and (other["role"] == "dps" or other.get("is_sub_dps"))
-                    and other.get("profile", "crit_atk") not in ("dot", "break")
-                )
-            )
-            for other in members
-        )
-        if has_beneficiary:
-            support_amp_sum += dps_team_amp * float(mem.get("mode_mult", 1.0))
-    # 边际递减平滑（多拐叠加贴合星铁真实同乘区稀释）
-    eff_support_amp = support_amp_sum if support_amp_sum <= 1.25 else (1.25 + (support_amp_sum - 1.25) * 0.55)
-    total_amp = 1.0 + eff_support_amp + best_pkg_amp + bis_amp
+    sim_damage = float(sim["total_team_damage"])
 
-    # 由社区元数据驱动的主 C 命途编队约束（如双智识/双虚无行迹门槛，支持黄泉 E2 等星魂降门槛解锁）
+    # 非静态面板可完全覆盖的技能循环机制协同（叠层/烧血充能/引爆频率，严格封顶 1.32x，由真实乘区主导排名）
+    mech_synergy_mult = 1.0 + min(0.32, best_pkg_amp * 0.32 + min(bis_amp, 0.80) * 0.20)
+
+    # 角色自带命途编队行迹约束（如大黑塔双智识 +80% 暴伤、黄泉双虚无 / E2 单虚无独立乘区）
+    path_req_mult = 1.0
     dps_req = (m.get("dps_path_requirements") or {}).get(primary_dps_key)
     if isinstance(dps_req, dict):
         req_path = dps_req.get("path")
@@ -1241,7 +1281,7 @@ def evaluate_team_composition(
         if eid_min is not None:
             min_cnt = min(min_cnt, int(eid_min))
         if req_path and sum(1 for mem in members if mem["path"] == req_path) < min_cnt:
-            total_amp *= float(dps_req.get("penalty", 0.80))
+            path_req_mult = float(dps_req.get("penalty", 0.80))
 
     # 5. 生存底线乘区（核心原则：先活下去才能拿无阵亡星与打满轮次）
     sustain_count = len(sustain_members)
@@ -1250,7 +1290,6 @@ def evaluate_team_composition(
     elif sustain_count == 1:
         sp = float(sustain_members[0].get("sustain_power", 0.8))
         sus_key = sustain_members[0]["key"]
-        # 由社区元数据驱动的生存位同体系协同加成
         sus_syn = (m.get("sustain_path_synergy") or {}).get(sus_key)
         if isinstance(sus_syn, dict):
             syn_path = sus_syn.get("path")
@@ -1260,12 +1299,10 @@ def evaluate_team_composition(
                     if cnt >= int(min_cnt):
                         sp *= float(mult)
                         break
-        # sp >= 1.05 视为稳健群奶/盾奶保人（1.00~1.18）；纯盾或低行迹生存位按容错梯度折算
         if sp >= 1.05:
             survival_mult = min(1.0 + (sp - 1.05) * 0.22, 1.18)
         else:
             survival_mult = max(0.56, 0.56 + (sp / 1.05) * 0.44)
-        # 机制互斥校验：烧血充能主 C 必须搭配高频治疗位；通用反协同由元数据表驱动
         req_healer = set(m.get("requires_healer_keys", ()))
         pure_shielders = set(m.get("pure_shielder_keys", ()))
         true_healers = set(m.get("true_healer_keys", ())) or (set(m.get("cleanse_healer_keys", ())) - pure_shielders)
@@ -1279,22 +1316,21 @@ def evaluate_team_composition(
             mem["role"] != "sustain" and 0 < float(mem.get("hp", 0.0)) < 3400.0
             for mem in members
         )
-        if has_fragile_carry and sus_key not in anti_oneshot:
+        has_hp_drain_carry = bool(keys & req_healer)
+        if (has_fragile_carry or has_hp_drain_carry) and sus_key not in anti_oneshot:
             if float(sustain_members[0].get("spd", 130.0)) < 120.0:
                 survival_mult *= 0.81
-            elif mode in ("memoryofchaos", "apocalyptic"):
+            elif has_fragile_carry and mode in ("memoryofchaos", "apocalyptic"):
                 survival_mult *= 0.94
     else:
-        # 双生存位挤压输出坑位
         best_sp = max(float(s.get("sustain_power", 0.8)) for s in sustain_members)
         survival_mult = min(0.76, 0.68 + 0.08 * min(best_sp, 1.0))
 
-    # 全队防暴毙检查：若队内混入未整备/极低血防脆皮，高难本极易阵亡丢星
     unready_count = sum(1 for mem in members if not mem.get("is_ready", True))
     if unready_count > 0:
         survival_mult *= (0.55 ** unready_count)
 
-    # 5.5 战技点（SP）收支经济校验：多耗点主 C 同队且无产点辅助时自动战斗严重卡手断循环
+    # 5.5 战技点（SP）收支经济校验（纳入光锥如镜中故我/过往/飞行、遗器过客套与星魂如流萤 E1 的真实产点）
     sp_hungry_keys = set(m.get("sp_hungry_keys", ()))
     sp_positive_keys = set(m.get("sp_positive_keys", ()))
     sp_battery_keys = set(m.get("sp_battery_keys", ()))
@@ -1302,19 +1338,20 @@ def evaluate_team_composition(
         1 for mem in members
         if mem["key"] in sp_hungry_keys and not mem.get("eidolon_clear_sp_hungry")
     )
-    positive_cnt = len(keys & sp_positive_keys)
+    gear_sp_equiv = int(float(sim.get("sp_bonus_from_gear", 0.0)) >= 0.45)
+    positive_cnt = len(keys & sp_positive_keys) + gear_sp_equiv
     sp_mult = 1.0
     if hungry_cnt >= 2 and positive_cnt == 0:
         sp_mult = 0.80
     elif hungry_cnt >= 2 and positive_cnt == 1:
         sp_mult = 0.92
     elif hungry_cnt >= 1 and (keys & sp_battery_keys):
-        sp_mult = 1.12
+        sp_mult = 1.08
 
     # 6. 环境 Buff 乘区
     buff_mult = _buff_multiplier_for_team(members, best_pkg_name, stage_context, m)
 
-    total = team_raw_dps * total_amp * survival_mult * sp_mult * best_mode_mult * buff_mult
+    total = sim_damage * mech_synergy_mult * path_req_mult * survival_mult * sp_mult * best_mode_mult * buff_mult
     return total, best_pkg_name
 
 
@@ -1784,24 +1821,13 @@ def build_ranked_plans_with_scores(
             skipped_unready += 1
         pool.append(
             {
+                **metrics,
                 "key": key,
                 "identity": _identity_group(key, char),
                 "role": role,
                 "path": (char.get("path") or "").strip(),
                 "element": (char.get("element") or "").strip(),
                 "level": int(char.get("level") or 0),
-                "readiness": metrics["readiness"],
-                "is_ready": metrics["is_ready"],
-                "is_sub_dps": metrics["is_sub_dps"],
-                "profile": metrics["profile"],
-                "dps_output": metrics["dps_output"],
-                "support_amp": metrics["support_amp"],
-                "sustain_power": metrics["sustain_power"],
-                "hp": metrics["hp"],
-                "spd": metrics["spd"],
-                "eidolon_relax_off_fit": metrics["eidolon_relax_off_fit"],
-                "eidolon_dps_path_min_count": metrics["eidolon_dps_path_min_count"],
-                "eidolon_clear_sp_hungry": metrics["eidolon_clear_sp_hungry"],
                 "base_score": metrics["overall"],
                 "mode_mult": mode_mult,
                 "mode_score": metrics["overall"] * mode_mult,

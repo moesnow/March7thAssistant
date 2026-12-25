@@ -628,16 +628,16 @@ def test_smart_four_tp_technique_plan_slot1_dps_and_no_conflict():
     assert sum(abs(c) for _, c in plan) == 4
     assert {k: c for k, c in plan} == {"Castorice": -1, "Hyacine": 1, "Cyrene": 1, "Evernight": 1}
 
-    # 2) 双领域冲突（昔涟 + 知更鸟·晴歌）：只保留优先级更高的昔涟领域，晴歌置 0 避免互相覆盖
+    # 2) 双领域冲突（昔涟 + 知更鸟，二者官方秘技均为「我方制造的领域效果最多存在1个」）：只保留优先级更高的昔涟领域
     dual_dim = [
         {"key": "Castorice", "role": "dps", "dps_output": 550.0},
         {"key": "Hyacine", "role": "sustain", "dps_output": 30.0},
         {"key": "Cyrene", "role": "support", "dps_output": 160.0},
-        {"key": "RobinSummeretto", "role": "support", "dps_output": 80.0},
+        {"key": "Robin", "role": "support", "dps_output": 80.0},
     ]
     dim_plan = dict(auto_team._format_challenge_team(dual_dim, meta))
     assert dim_plan["Cyrene"] == 1
-    assert dim_plan["RobinSummeretto"] == 0
+    assert dim_plan["Robin"] == 0
 
     # 3) 大黑塔（状态秘技主 C 坐 1 号位吃露莎卡）+ 远坂凛（攻击开怪副 C 做 -1）：4 点秘技全满且不提前开怪
     herta_team = [
@@ -651,16 +651,26 @@ def test_smart_four_tp_technique_plan_slot1_dps_and_no_conflict():
     assert dict(herta_plan)["RinTohsaka"] == -1
     assert sum(abs(c) for _, c in herta_plan) == 4
 
-    # 4) 纯攻击开怪双 C（银狼LV.999 + 星神★阿哈）：只允许唯一 -1 角色开怪，另一名攻击开怪位设 0 防止提前进战
+    # 4) 欢愉战舰（星神★阿哈秘技为特殊领域非攻击开怪）：打满全部 4 点秘技（银狼LV.999 -1，真珠/爻光/阿哈 均为 1）
+    elation_team = [
+        {"key": "SilverWolfLV999", "role": "dps", "dps_output": 380.0},
+        {"key": "Pearl", "role": "sustain", "dps_output": 28.0},
+        {"key": "YaoGuang", "role": "support", "dps_output": 130.0},
+        {"key": "AeonAha", "role": "support", "dps_output": 220.0},
+    ]
+    elation_plan = dict(auto_team._format_challenge_team(elation_team, meta))
+    assert elation_plan == {"SilverWolfLV999": -1, "Pearl": 1, "YaoGuang": 1, "AeonAha": 1}
+
+    # 5) 纯攻击开怪双 C（银狼LV.999 + 黄泉）：只允许唯一 -1 角色开怪，另一名攻击开怪位设 0 防止提前进战
     dual_atk = [
         {"key": "SilverWolfLV999", "role": "dps", "dps_output": 380.0},
         {"key": "Pearl", "role": "sustain", "dps_output": 28.0},
         {"key": "YaoGuang", "role": "support", "dps_output": 130.0},
-        {"key": "AeonAha", "role": "dps", "dps_output": 300.0},
+        {"key": "Acheron", "role": "dps", "dps_output": 300.0},
     ]
     atk_plan = dict(auto_team._format_challenge_team(dual_atk, meta))
     assert atk_plan["SilverWolfLV999"] == -1
-    assert atk_plan["AeonAha"] == 0
+    assert atk_plan["Acheron"] == 0
     assert atk_plan["Pearl"] == 1 and atk_plan["YaoGuang"] == 1
 
 
@@ -1159,6 +1169,85 @@ def test_eidolon_breakpoints_unlock_mechanics_and_scale_value():
     bronya_e1 = _mk("布洛妮娅", "同谐", "风", eidolon=1)
     assert archer_e1["eidolon_clear_sp_hungry"] is False
     assert bronya_e1["eidolon_clear_sp_hungry"] is False
+
+
+def test_kqm_fribbels_combat_equations_level_lc_relic_and_preset_coexistence(monkeypatch):
+    """验证社区标准（KQM / Fribbels）防御/抗性/双暴/击破/行迹公式、光锥叠影、遗器套装与预设编队共存。"""
+    from types import SimpleNamespace
+    import tasks.challenge as challenge_mod
+    from tasks.challenge import combat_model
+    from tasks.challenge.presets import PresetTeam
+
+    # 1) 防御乘区：等级越高 DEFMult 越高；减防/无视防御在 0->40%->80% 呈现超线性递增且上限 100%
+    d_lv60 = combat_model.calc_def_mult(60, 0.0)
+    d_lv80 = combat_model.calc_def_mult(80, 0.0)
+    d_def40 = combat_model.calc_def_mult(80, 40.0)
+    d_def80 = combat_model.calc_def_mult(80, 80.0)
+    assert d_lv80 > d_lv60
+    assert (d_def80 / d_def40) > (d_def40 / d_lv80)
+    assert combat_model.calc_def_mult(80, 120.0) == pytest.approx(1.0)
+
+    # 2) 双暴乘区封顶 100% 暴击率（防溢暴虚高）；击破等级曲线与行迹 Lv1/10/12 曲线严格递增
+    assert combat_model.calc_crit_mult(130.0, 200.0) == pytest.approx(combat_model.calc_crit_mult(100.0, 200.0))
+    assert combat_model.calc_break_level_mult(80) == pytest.approx(3767.55)
+    assert combat_model.calc_break_level_mult(80) > combat_model.calc_break_level_mult(70) * 1.35
+    tm1 = combat_model.calc_trace_multiplier([{"type": "战技", "level": 1}])
+    tm10 = combat_model.calc_trace_multiplier([{"type": "战技", "level": 10}])
+    tm12 = combat_model.calc_trace_multiplier([{"type": "战技", "level": 12}])
+    assert tm1 == pytest.approx(0.50) and tm10 == pytest.approx(1.00) and tm12 > tm10
+
+    # 3) 光锥被动与叠影（含 OCR 标点差异「当第一声阿哈：响起」）：专武高叠影显著优于白板光锥
+    meta = auto_team.load_challenge_meta()
+    name_map = auto_team.load_character_name_map()
+
+    def _mk_full(name, path, elem, *, lc_name="白板光锥", lc_s=1, sets=None):
+        c = _char(name, path, elem)
+        c["light_cone"] = {"name": lc_name, "level": 80, "superimposition": lc_s}
+        c["relics"]["sets"] = sets or []
+        k = auto_team.resolve_character_key(c, name_map, trailblazer_gender="stelle")
+        role = auto_team.classify_role(k, c, meta)
+        m = auto_team._compute_character_metrics(k, c, role, meta)
+        m.update({"key": k, "role": role, "path": path, "element": elem, "mode_mult": 1.0, "char": c})
+        return m
+
+    team_blank = [
+        _mk_full("银狼LV.999", "欢愉", "虚数"),
+        _mk_full("真珠", "欢愉", "冰"),
+        _mk_full("爻光", "欢愉", "物理"),
+        _mk_full("星神★阿哈", "欢愉", "量子"),
+    ]
+    team_bis_gear = [
+        _mk_full("银狼LV.999", "欢愉", "虚数", lc_name="欢迎来到银河城", lc_s=1, sets=[{"name": "闪耀功勋的魔法少女", "pieces": 4}, {"name": "零号关卡朋克洛德", "pieces": 2}]),
+        _mk_full("真珠", "欢愉", "冰", lc_name="菇菇嘎嘎历险记", lc_s=5, sets=[{"name": "戏梦点星的伶人", "pieces": 4}]),
+        _mk_full("爻光", "欢愉", "物理", lc_name="菇菇嘎嘎历险记", lc_s=5, sets=[{"name": "应天涉远的卜者", "pieces": 4}]),
+        _mk_full("星神★阿哈", "欢愉", "量子", lc_name="当第一声阿哈：响起", lc_s=1, sets=[{"name": "戏梦点星的伶人", "pieces": 4}]),
+    ]
+    s_blank, _ = auto_team.evaluate_team_composition(team_blank, "memoryofchaos", meta=meta)
+    s_bis, _ = auto_team.evaluate_team_composition(team_bis_gear, "memoryofchaos", meta=meta)
+    assert s_bis > s_blank * 1.45
+
+    # 4) 与上游 #1491 PresetTeam 共存：关闭自动配队或自动配队回退时不得对 PresetTeam 调用 list() 抛异常
+    preset1 = PresetTeam("预设队1", [["Castorice", -1]])
+    preset2 = PresetTeam("预设队2", [["Firefly", -1]])
+    preset3 = PresetTeam("预设队3", [["TheHerta", -1]])
+    ran = []
+
+    class FakePresetMode:
+        def __init__(self):
+            self.team1 = preset1
+            self.team2 = preset2
+            self.level_range = [1, 4]
+            self.stellar = SimpleNamespace(enabled=False, highest_level=4, team3=preset3)
+
+        def run(self):
+            ran.append((self.team1, self.team2, self.stellar.team3))
+            return True
+
+    mgr = object.__new__(challenge_mod.ChallengeManager)
+    mgr.game_modes = {"purefiction": FakePresetMode()}
+    monkeypatch.setattr(challenge_mod.cfg, "get_value", lambda k, d=None: False)
+    assert mgr.run("purefiction") is True
+    assert ran == [(preset1, preset2, preset3)]
 
 
 
