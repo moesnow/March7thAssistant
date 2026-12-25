@@ -1590,6 +1590,115 @@ def test_input_deadline_expires_during_mouse_idle_wait_without_clicking(backend)
     assert b.input.mouse_click(300, 400) is True
 
 
+@pytest.fixture
+def select_blessing(backend, monkeypatch):
+    import numpy as np
+
+    from module.automation import automation
+    from tasks.weekly import divergent_universe as task
+
+    # 使用真实的 click_element 和后台等待路径，窗口、鼠标及时间均由 backend 模拟。
+    auto = object.__new__(automation.Automation)
+    auto.find_element = Mock(return_value=((300, 400), (320, 420)))
+    auto.mouse_click = backend.input.mouse_click
+    auto.take_screenshot = lambda: setattr(auto, "_last_screenshot_at", backend.clock.now)
+    auto.screenshot = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    auto.screenshot[520:550, 800:1120] = 180
+    monkeypatch.setattr(automation, "time", module.time)
+    monkeypatch.setattr(task, "time", module.time)
+    monkeypatch.setattr(task, "auto", auto)
+    monkeypatch.setattr(task.divergent_cards, "read_line", lambda _: "选择祝福")
+    return task.DivergentUniverse().process_blessing
+
+
+def test_card_expires_while_waiting_for_mouse_then_retries(backend, select_blessing):
+    backend.api.buttons_down = True
+    select_blessing()
+    assert backend.clock.now >= 15
+    assert not posts(backend.api, 0x201)
+    assert backend.input._session is None
+
+    backend.api.buttons_down = False
+    select_blessing()
+    assert len(posts(backend.api, 0x201)) == 2  # 新一帧选卡和确认
+
+
+def test_card_preserves_earlier_task_deadline(backend, select_blessing):
+    backend.api.buttons_down = True
+    with module.limit_input_deadline(3), pytest.raises(InputInterrupted, match="达到任务总时限"):
+        select_blessing()
+    assert not posts(backend.api, 0x201)
+
+
+def test_card_respects_stop_while_waiting_for_mouse(backend, select_blessing):
+    def stop_during_wait():
+        backend.ctl.cancelled = True
+        return True
+
+    backend.api.mouse_buttons_down = stop_during_wait
+    with pytest.raises(RunStopRequested):
+        select_blessing()
+    assert not posts(backend.api, 0x201)
+
+
+def test_card_does_not_retry_after_mouse_down(backend, select_blessing):
+    def after_post(message, *_):
+        if message == 0x201:
+            backend.clock.now += 16
+
+    backend.api.on_post = after_post
+    with pytest.raises(InputInterrupted, match="达到任务总时限"):
+        select_blessing()
+    assert len(posts(backend.api, 0x201)) == 1
+    assert posts(backend.api, 0x202)  # 中断时仍清理按住状态
+
+
+@pytest.mark.parametrize("task_deadline", [None, 10.0])
+def test_card_deadline_during_settle_after_release(backend, select_blessing, task_deadline):
+    from module.automation.input_base import input_deadline
+    from tasks.weekly import divergent_universe as task
+
+    def before_settle(message, *_):
+        if message == 0x202:
+            backend.api.on_post = None
+            # 释放成功，剩余时间不足以等完 0.12 秒的稳定期。
+            backend.clock.now = input_deadline.get() - .05
+
+    backend.api.on_post = before_settle
+    if task_deadline is not None:
+        with module.limit_input_deadline(task_deadline), pytest.raises(InputInterrupted, match="达到任务总时限"):
+            select_blessing()
+        assert len(posts(backend.api, 0x201)) == 1
+    else:
+        select_blessing()
+        assert len(posts(backend.api, 0x201)) == len(posts(backend.api, 0x202)) == 2
+        assert task.auto.find_element.call_args.args[:2] == ("确认", "text")
+    assert backend.input._session is None
+
+
+def test_card_propagates_release_failure(backend, select_blessing):
+    def fail_release(message, *_):
+        if message == 0x202:
+            backend.api.on_post = None
+            raise PermissionError("释放失败")
+
+    backend.api.on_post = fail_release
+    with pytest.raises(PermissionError, match="释放失败"):
+        select_blessing()
+    assert len(posts(backend.api, 0x201)) == 1
+
+
+def test_card_does_not_swallow_locked_desktop_at_expiry(backend, select_blessing):
+    def locked():
+        backend.clock.now += 16
+        raise CursorUnavailable("无法读取系统光标")
+
+    backend.api.cursor = locked
+    with pytest.raises(InputInterrupted, match="锁屏"):
+        select_blessing()
+    assert not posts(backend.api, 0x201)
+
+
 def test_locked_desktop_reports_clear_reason_and_releases_inputs(backend):
     b = backend
     b.input.press_key_down('alt')

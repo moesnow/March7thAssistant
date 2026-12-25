@@ -4037,6 +4037,54 @@ msgstr "リバース：1999 M9A"
 msgid "短信"
 msgstr "SMS"
 
+#: app/content/tasks/universe.py:61
+msgid "自动应用局内攻略"
+msgstr "ゲーム内攻略を自動適用"
+
+#: app/content/tasks/universe.py:62
+msgid "新开局时，从前四条攻略中选择收藏最多的一条"
+msgstr "新規開始時に上位4件の攻略からお気に入り数が最も多いものを選択"
+
+#: app/content/tasks/universe.py:67
+msgid "使用推荐编队"
+msgstr "おすすめ編成を使用"
+
+#: app/content/tasks/universe.py:68
+msgid "使用第一支推荐编队，关闭后保留当前编队"
+msgstr "最初のおすすめ編成を使用します。オフにすると現在の編成を維持します。"
+
+#: app/content/tasks/universe.py:74
+msgid "优先选择未收集的卡片"
+msgstr "未収集のカードを優先"
+
+#: app/content/tasks/universe.py:75
+msgid "图鉴未收集的方程、祝福、奇物和奇迹优先于其他选项"
+msgstr "図鑑に未登録の方程式、祝福、奇物、奇跡を最優先"
+
+#: app/content/tasks/universe.py:81
+msgid "优先选择已展开的方程"
+msgstr "展開済みの方程式を優先"
+
+#: app/content/tasks/universe.py:82
+msgid "优先级低于未收集，高于攻略推荐"
+msgstr "未収集の次に優先し、攻略の推奨よりも先に選択"
+
+#: app/content/tasks/universe.py:88
+msgid "优先选择推荐卡片"
+msgstr "おすすめカードを優先"
+
+#: app/content/tasks/universe.py:89
+msgid "先选橙色书，再选蓝色书或普通建议，优先级高于品质"
+msgstr "オレンジの本、青い本または通常のおすすめ、レア度の順に選択"
+
+#: app/content/tasks/universe.py:95
+msgid "优先选择高品质卡片"
+msgstr "レア度が高いカードを優先"
+
+#: app/content/tasks/universe.py:96
+msgid "同品质选最左侧。品质不明时，三选一选中间，二选一选左侧"
+msgstr "同じレア度なら左端、不明な場合は3枚なら中央、2枚なら左を選択"
+
 #: app/setting_interface.py:679
 msgid "站点优先级"
 msgstr "エリアの優先度"
