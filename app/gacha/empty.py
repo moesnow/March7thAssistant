@@ -1,12 +1,12 @@
 """没有抽卡记录时显示当前主题的放大镜插画和记录导入引导。"""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QFontMetricsF, QPainter
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, FluentIcon as FIF, PrimaryPushButton, PushButton, SimpleCardWidget, StrongBodyLabel, setFont
 
 from app.common.design_tokens import PAGE_MARGIN
 from app.common.icon import UiIcon
-from app.common.mascot import Mascot, load_mascot
+from app.common.mascot import Mascot, MascotLabel
 from app.overview.style import tone
 from app.pages.common import is_evernight, secondary, style_primary
 from module.localization import tr
@@ -47,7 +47,7 @@ class EmptyState(QWidget):
         self.card.setBorderRadius(12)
         self.card.setMaximumWidth(900)
         self.card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        self.mascot = QLabel(self.card)
+        self.mascot = MascotLabel(Mascot.SEARCH, MASCOT_HEIGHT, self.card)
         self.mascot.setFixedSize(QSize(196, MASCOT_HEIGHT + 6))
         self.mascot.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.titleLabel = StrongBodyLabel(self.card)
@@ -129,8 +129,7 @@ class EmptyState(QWidget):
     def restyle(self):
         evernight = is_evernight()
         style_primary(self.updateButton, evernight)
-        ratio = self.devicePixelRatioF() or 1.0
-        self.mascot.setPixmap(load_mascot(Mascot.SEARCH, MASCOT_HEIGHT, ratio, evernight=evernight))
+        self.mascot.refresh()
         for row, label in self.steps:
             row.update()
 

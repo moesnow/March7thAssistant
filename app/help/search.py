@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, SubtitleLabel, isDarkTheme, setFont
 
+from app.common.christmas import christmas_clock
 from app.common.mascot import Mascot, load_mascot
 from app.common.scroll_area import PageScrollArea
 from app.overview.style import accent, css, text_color
@@ -91,7 +92,7 @@ class EmptyState(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._pixmap = None
+        christmas_clock().changed.connect(self.update)
         self.titleLabel = QLabel(self)
         setFont(self.titleLabel, 16, QFont.Weight.DemiBold)
         self.titleLabel.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -126,20 +127,16 @@ class EmptyState(QWidget):
             self.suggestionRow.addWidget(button)
             self.buttons.append(button)
         self.suggestionRow.addStretch(1)
-        self._pixmap = None
         self.update()
 
     def paintEvent(self, event):
-        if self._pixmap is None:
-            self._pixmap = load_mascot(Mascot.SEARCH, self.MASCOT_HEIGHT, self.devicePixelRatioF(),
-                                       evernight=is_evernight())
-        if self._pixmap is None or self._pixmap.isNull():
+        pixmap = load_mascot(Mascot.SEARCH, self.MASCOT_HEIGHT, self.devicePixelRatioF(), evernight=is_evernight())
+        if pixmap.isNull():
             return
-        ratio = self._pixmap.devicePixelRatio() or 1
-        width = self._pixmap.width() / ratio
+        width = pixmap.deviceIndependentSize().width()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.drawPixmap(round((self.width() - width) / 2), 8, self._pixmap)
+        painter.drawPixmap(round((self.width() - width) / 2), 8, pixmap)
 
 
 class HelpSearchPage(PageScrollArea):

@@ -1,5 +1,5 @@
 """问候区背景：渐变底色和星轨图形（椭圆轨道、虚线轨道、透视铁轨、渐变星球、四角星、冰晶、星座连线）。
-全部由程序绘制，颜色按浅色、深色、长夜三种外观给出。"""
+星轨由程序绘制。圣诞节用透明的灯串和挂饰替换小行星、星座与虚线轨道。"""
 import math
 from functools import lru_cache
 
@@ -8,18 +8,21 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QPain
 
 COLORS = {
     "light": {
+        "winter": "#d4edf5",
         "stops": ("#fdeef5", "#f7eefa", "#eef4fd"), "glow": (201, 58, 118, 42), "orbit": (201, 58, 118, 105),
         "dashed": (100, 181, 236, 150), "rail": (126, 116, 160, 95), "planet": ("#cbe9fb", "#5daee8"),
         "stars": ("#c93a76", "#b49ae0"), "crystal": "#64b5ec", "constellation": (96, 96, 130, 120),
         "border": (0, 0, 0, 16),
     },
     "dark": {
+        "winter": "#133951",
         "stops": ("#2d2232", "#282339", "#202636"), "glow": (245, 163, 199, 44), "orbit": (245, 163, 199, 86),
         "dashed": (124, 195, 242, 104), "rail": (255, 255, 255, 46), "planet": ("#b6def9", "#4b9bd6"),
         "stars": ("#f5a3c7", "#bba6ee"), "crystal": "#7cc3f2", "constellation": (255, 255, 255, 96),
         "border": (255, 255, 255, 22),
     },
     "evernight": {
+        "winter": "#531f39",
         "stops": ("#1c1a2c", "#251a2f", "#321a2b"), "glow": (224, 101, 109, 50), "orbit": (224, 101, 109, 100),
         "dashed": (156, 164, 232, 92), "rail": (255, 255, 255, 42), "planet": ("#f5b3b8", "#a8344a"),
         "stars": ("#e0656d", "#c8b8f2"), "crystal": "#a3b5ee", "constellation": (255, 255, 255, 96),
@@ -41,7 +44,18 @@ def paint_background(painter, rect, mode):
     painter.fillRect(rect, gradient)
 
 
-def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_height=None):
+@lru_cache(maxsize=3)
+def _christmas_art(mode):
+    return QImage(f"./assets/app/images/christmas/{mode}-banner.webp")
+
+
+def christmas_width(width, fade_from):
+    """挂饰和灯串从右边缘等比定位，窄窗口额外为版本标签和摆动留出空间。"""
+    available = width - (fade_from - 40 if fade_from is not None else 0)
+    return max(196.0, min(404.0, max(310.0, width * .55), (available - 16) / .75))
+
+
+def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_height=None, christmas=False):
     """以 anchor_x 为中心、矩形底边为基线画星轨；fade_from 左侧淡出。"""
     ratio = painter.device().devicePixelRatioF() if painter.device() else 1.0
     layer = QImage(max(1, round(rect.width() * ratio)), max(1, round(rect.height() * ratio)),
@@ -52,11 +66,36 @@ def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_hei
     sub = QPainter(layer)
     sub.setRenderHint(QPainter.RenderHint.Antialiasing)
     height = rect.height() if track_height is None else track_height
+    art = _christmas_art(mode) if christmas else None
+    decorated = art is not None and not art.isNull()
+    fade_left = fade_from - rect.left() - 40 if fade_from is not None else None
+    if decorated:
+        # 顶部挂线和底部积雪分别贴边。文字换行使卡片变高时，挂饰仍保持原来的比例。
+        width = christmas_width(local.width(), fade_from - rect.left() if fade_from is not None else None)
+        target = QRectF(local.right() - width, 0, width, local.height())
+        tint = QColor(COLORS[mode]["winter"])
+        gradient = QLinearGradient(target.topLeft(), target.topRight())
+        gradient.setColorAt(0, QColor(tint.red(), tint.green(), tint.blue(), 0))
+        tint.setAlpha(205)
+        gradient.setColorAt(1, tint)
+        sub.fillRect(target, gradient)
     sub.drawPicture(QPointF(anchor_x - rect.left(), rect.height() - height),
-                    _track_picture(mode, height, rect.right() - anchor_x))
-    if fade_from is not None:
-        start = fade_from - rect.left()
-        mask = QLinearGradient(QPointF(start - 40, 0), QPointF(start + 140, 0))
+                    _track_picture(mode, height, rect.right() - anchor_x, decorated))
+    if decorated:
+        sub.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        # 同一张 3 倍素材分两层。灯串和金色光晕靠上，雪晶和雪坡靠下，均等比缩放。
+        scale = width / art.width()
+        split = 138 * 3
+        lower = (art.height() - split) * scale
+        sub.drawImage(QRectF(target.x(), target.bottom() - lower, width, lower), art,
+                      QRectF(0, split, art.width(), art.height() - split))
+        sub.drawImage(QRectF(target.x(), 0, width, split * scale), art, QRectF(0, 0, art.width(), split))
+    if fade_left is not None:
+        end = fade_left + 180
+        # 主挂饰位于装饰图宽度的 32% 处。关于页较窄时让文字区的淡出在挂饰前结束。
+        if decorated:
+            end = min(end, max(fade_left + 16, target.x() + width * .25))
+        mask = QLinearGradient(QPointF(fade_left, 0), QPointF(end, 0))
         mask.setColorAt(0.0, QColor(0, 0, 0, 0))
         mask.setColorAt(1.0, QColor(0, 0, 0, 255))
         sub.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
@@ -65,18 +104,18 @@ def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_hei
     painter.drawImage(rect.topLeft(), layer)
 
 
-@lru_cache(maxsize=8)
-def _track_picture(mode, height, right_margin):
+@lru_cache(maxsize=12)
+def _track_picture(mode, height, right_margin, christmas=False):
     # 星轨形状只取决于高度和小人到右边缘的距离。改变宽度时平移绘图指令，
     # 文字区的淡出遮罩仍按当前宽度绘制。
     picture = QPicture()
     with QPainter(picture) as recorder:
         recorder.setRenderHint(QPainter.RenderHint.Antialiasing)
-        _paint_shapes(recorder, QRectF(0, 0, right_margin, height), COLORS[mode], 0)
+        _paint_shapes(recorder, QRectF(0, 0, right_margin, height), COLORS[mode], 0, christmas)
     return picture
 
 
-def _paint_shapes(painter, rect, colors, cx):
+def _paint_shapes(painter, rect, colors, cx, christmas=False):
     h = rect.height()
     top = rect.top()
     right = rect.right()
@@ -92,6 +131,8 @@ def _paint_shapes(painter, rect, colors, cx):
     painter.setBrush(glow)
     painter.drawEllipse(center, radius, radius)
 
+    if christmas:
+        painter.setOpacity(.56)
     _paint_rails(painter, cx, top, h, rgba(colors["rail"]))
 
     # 椭圆轨道和虚线轨道
@@ -101,6 +142,9 @@ def _paint_shapes(painter, rect, colors, cx):
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.setPen(QPen(rgba(colors["orbit"]), 1.2))
     painter.drawEllipse(QPointF(0, 0), h * 1.28, h * 0.38)
+    if christmas:
+        painter.restore()
+        return
     dashed = QPen(rgba(colors["dashed"]), 1.2)
     dashed.setDashPattern([2.5, 4.0])
     painter.setPen(dashed)

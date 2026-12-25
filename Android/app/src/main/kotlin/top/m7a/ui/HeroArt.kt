@@ -70,6 +70,7 @@ import kotlin.math.sqrt
 import top.m7a.R
 
 internal val HeroArtHeight = 160.dp
+internal val HeroArtWidth = 148.dp
 
 /** 原图的发顶行、鞋底行和双脚中心占图宽的比例。 */
 private data class FigureBounds(val crown: Int, val sole: Int, val footX: Float)
@@ -108,9 +109,10 @@ internal class MascotLayout(private val rest: IntSize, private val artWidth: Int
 }
 
 // 先在横幅上命中人偶，再截走这一手势。衣摆、伞下的透明区域仍能点击主题捷径、滚动页面。
-private fun LayoutCoordinates.hit(point: Offset, bitmap: ImageBitmap, source: IntSize): Boolean {
+private fun LayoutCoordinates.hit(point: Offset, bitmap: ImageBitmap, source: IntSize, hat: ChristmasHat?): Boolean {
     if (!isAttached) return false
     val local = localPositionOf(parentLayoutCoordinates ?: return false, point)
+    if (size.width > 0 && hat?.hit(local, size.width.toFloat()) == true) return true
     if (local.x !in 0f..<size.width.toFloat() || local.y !in 0f..<size.height.toFloat()) return false
     val x = (local.x * source.width / size.width).toInt().coerceAtMost(source.width - 1)
     val y = (local.y * source.height / size.height).toInt().coerceAtMost(source.height - 1)
@@ -123,6 +125,8 @@ internal fun HeroArt(
     onClick: () -> Unit, content: @Composable () -> Unit,
 ) {
     val bitmap = ImageBitmap.imageResource(art)
+    // 换装只改变绘制与透明轮廓，无需重置拖动进度、落点或鞋底高度。
+    val hat by rememberUpdatedState(christmasHat(art))
     val bounds = remember(art, bitmap) { figureBounds(art, bitmap) }
     val source = IntSize(bitmap.width, bounds.sole + 1)
     val density = LocalDensity.current
@@ -188,7 +192,7 @@ internal fun HeroArt(
     val gestures = Modifier.pointerInput(layout, bitmap) {
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
-            if (figure?.hit(down.position, bitmap, source) != true) return@awaitEachGesture
+            if (figure?.hit(down.position, bitmap, source, hat) != true) return@awaitEachGesture
             down.consume()
             val start = position
             val startRise = rise
@@ -234,7 +238,11 @@ internal fun HeroArt(
         // 标题栏会随首页滚动，按横幅到系统安全区上沿的实际间距留出动画空间。
         headroom = (it.positionInRoot().y.roundToInt() - safeTop).coerceAtLeast(0)
     }, content = {
-        Box(Modifier.heightIn(min = HeroArtHeight)) { content() }
+        Box(Modifier.heightIn(min = HeroArtHeight)) {
+            // 以文字所在的实际画幅为边界，节日装饰与人物都停在进度条上方。
+            if (LocalChristmas.current) ChristmasHero(artWidth, Modifier.matchParentSize())
+            content()
+        }
         Canvas(
             Modifier.onPlaced { figure = it }
                 .semantics { role = Role.Button; onClick { click(); true } }
@@ -250,6 +258,7 @@ internal fun HeroArt(
             contentDescription = description,
         ) {
             drawImage(bitmap, srcSize = source, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
+            hat?.draw(this, size.width)
         }
     }) { (header, mascot), constraints ->
         val title = header.measure(constraints)
@@ -260,14 +269,14 @@ internal fun HeroArt(
         layout(title.width, title.height) {
             title.place(0, 0)
             canvas.placeWithLayer(rect.left, rect.top) {
-                mascotTransform(stage, rect, headroom, bounds.footX, squash, lift, swing)
+                mascotTransform(stage, rect, headroom, bounds.footX, squash, lift, swing, hat?.placement?.headroom ?: 0f)
             }
         }
     }
 }
 
 private fun GraphicsLayerScope.mascotTransform(
-    card: IntSize, rect: IntRect, headroom: Int, footX: Float, squash: Float, lift: Float, swing: Offset,
+    card: IntSize, rect: IntRect, headroom: Int, footX: Float, squash: Float, lift: Float, swing: Offset, hatTop: Float,
 ) {
     // 身体绕肩膀摆动，形变以脚底为支点。贴边时给回弹留空间，不遮到横幅两侧和下方的卡片。
     transformOrigin = TransformOrigin(footX, 1f)
@@ -285,7 +294,7 @@ private fun GraphicsLayerScope.mascotTransform(
         translate(-foot.x, -foot.y)
     }
     val shift = transform.map(foot) - foot
-    val edges = transform.map(Rect(Offset.Zero, size))
+    val edges = transform.map(Rect(0f, -hatTop * size.width, size.width, size.height))
     translationX = shift.x + maxOf(-rect.left - edges.left, minOf(0f, card.width - rect.left - edges.right))
     translationY = shift.y + minOf(card.height - rect.top - edges.bottom, maxOf(0f, -headroom - rect.top - edges.top))
 }

@@ -10,6 +10,7 @@ def run_page(page_id, config, *, touch=False, retry_step=None):
     if retry_step is not None and retry_step not in plan.PAGE_RETRY_STEPS.get(page_id, ()):
         return False
     switches = BY_ID[page_id].switches
+    enabled_before = frozenset(switch for switch in switches if config.get_value(switch, False))
     if page_id == "echo":
         switches += ("power_enable",)
     with config.standalone_switches(switches):
@@ -52,5 +53,22 @@ def run_page(page_id, config, *, touch=False, retry_step=None):
                 if state != "pending":
                     plan.report_unavailable_step(retry_step, state)
                     return False
+            return run_steps(steps)
+        if page_id == "challenge":
+            import tasks.challenge as challenge
+            from module.logger import log
+            all_modes = (
+                ("forgottenhall_enable", "forgottenhall", "混沌回忆", "memoryofchaos"),
+                ("purefiction_enable", "purefiction", "虚构叙事", "purefiction"),
+                ("apocalyptic_enable", "apocalyptic", "末日幻影", "apocalyptic"),
+            )
+            steps = [
+                (label, observe_step(step_id, lambda m=mode: challenge.start(m)))
+                for switch, step_id, label, mode in all_modes
+                if switch in enabled_before
+            ]
+            if not steps:
+                log.warning("逐光捡金未启用任何模式，请至少启用混沌回忆、虚构叙事或末日幻影中的一个模式")
+                return False
             return run_steps(steps)
     return False

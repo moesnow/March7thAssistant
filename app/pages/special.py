@@ -1,13 +1,13 @@
 """专项任务页的控件：左侧按状态分组的列表、页头、运行前须知和全部领完时的空状态。数据来自 SpecialModel。"""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import (Action, BodyLabel, CaptionLabel, FluentIcon, IconWidget, PrimaryPushButton,
                             PrimarySplitPushButton, PushButton, RoundMenu, SearchLineEdit, SimpleCardWidget,
                             StrongBodyLabel, SubtitleLabel, isDarkTheme, setFont)
 
 from app.common.icon import NoticeIcon
-from app.common.mascot import Mascot, load_mascot
+from app.common.mascot import Mascot, MascotLabel
 from app.common.notice import NoticeLevel
 from app.common.scroll_area import PageScrollArea
 from app.components.notice_bar import InfoBar, show_notice
@@ -501,7 +501,7 @@ class EmptyDone(QWidget):
         self.card.setBorderRadius(12)
         self.card.setMaximumWidth(760)
         self.card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        self.mascot = QLabel(self.card)
+        self.mascot = MascotLabel(Mascot.GIFT, 200, self.card)
         self.mascot.setFixedSize(QSize(176, 206))
         self.mascot.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.titleLabel = StrongBodyLabel(tr("奖励都领完了"), self.card)
@@ -527,4 +527,4 @@ class EmptyDone(QWidget):
         self.refresh()
 
     def refresh(self):
-        self.mascot.setPixmap(load_mascot(Mascot.GIFT, 200, self.devicePixelRatioF(), evernight=is_evernight()))
+        self.mascot.refresh()

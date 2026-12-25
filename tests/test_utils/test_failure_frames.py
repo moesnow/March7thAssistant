@@ -295,29 +295,66 @@ def test_cleanup_only_removes_old_generated_files_and_scans_once(tmp_path, monke
     directory.mkdir(parents=True)
     now = 1_800_000_000
     monkeypatch.setattr(runs.time, "time", lambda: now)
-    old = ("error_old.png", "adb-check-old.png", "unknowable_old.png")
-    kept = ("error_recent.png", "error_boundary.png", "private.png", "error_old.jpg", "other_error_old.png")
+    old = ("error_2026-01-01_00-00-00.png", "adb-check-20260101-000000-123456.png", "unknowable_1234567890.png")
+    kept = ("error_2026-01-02_00-00-00_012345.png", "error_2026-01-03_00-00-00.png",
+            "private.png", "error_personal.png", "adb-check-private.png", "unknowable_notes.png")
     for name in (*old, *kept):
         file = directory / name
         file.touch()
-        age = 10 if name == "error_recent.png" else 30 if name == "error_boundary.png" else 31
+        age = 10 if name == kept[0] else 14 if name == kept[1] else 15
         os.utime(file, (now - age * 86400, now - age * 86400))
     (directory / "error_folder.png").mkdir()
-    scan = Mock(wraps=runs.os.scandir)
-    monkeypatch.setattr(runs.os, "scandir", scan)
+    scan = Mock(wraps=runs.log_retention.screenshots)
+    monkeypatch.setattr(runs.log_retention, "screenshots", scan)
     runs.cleanup_old_screenshots()
     runs.cleanup_old_screenshots()
-    scan.assert_called_once_with(str(directory))
+    scan.assert_called_once_with()
     assert not any((directory / name).exists() for name in old)
     assert all((directory / name).exists() for name in kept)
     assert (directory / "error_folder.png").is_dir()
+
+
+def test_cleanup_kitchen_only_removes_expired_generated_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "_layout", paths.select(tmp_path, tmp_path))
+    monkeypatch.setattr(runs, "_screenshots_cleaned", False)
+    monkeypatch.setattr(paths, "readonly_role", lambda: False)
+    root = Path(paths.logs_dir()) / "kitchen"
+    now = 1_800_000_000
+    monkeypatch.setattr(runs.time, "time", lambda: now)
+    expired = ("flow.log", "recipe-guide-1.jpg", "shop-01-prices.jpg", "entry/entry-01.jpg",
+               "story-02/after-story.jpg", "shift-14/003-parfait-1.38s.jpg",
+               "shift-14/004-stored-标准芭菲.jpg", "shift-14/progress.log")
+    kept = ("private.jpg", "shift-14/004-private.jpg", "shift-14/notes.log",
+            "other/001-initial.jpg", "shift-14/backup/001-initial.jpg")
+    for name in (*expired, *kept, "shift-14/005-failed.jpg"):
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+        age = 7 if name.endswith("failed.jpg") else 8
+        os.utime(file, (now - age * 86400, now - age * 86400))
+
+    runs.cleanup_old_screenshots()
+
+    assert not any((root / name).exists() for name in expired)
+    assert all((root / name).is_file() for name in kept)
+    assert (root / "shift-14/005-failed.jpg").is_file()
+
+
+def test_kitchen_cleanup_skips_linked_shift(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "logs_dir", lambda: str(tmp_path))
+    shift = tmp_path / "kitchen" / "shift-01"
+    shift.mkdir(parents=True)
+    sample = shift / "001-initial.jpg"
+    sample.touch()
+    monkeypatch.setattr(Path, "is_junction", lambda path: path == shift)
+    assert not list(runs.log_retention.kitchen_samples())
 
 
 def test_readonly_role_and_cleanup_errors_are_silent(monkeypatch):
     monkeypatch.setattr(runs, "_screenshots_cleaned", False)
     monkeypatch.setattr(paths, "readonly_role", lambda: True)
     scan = Mock(side_effect=PermissionError("不可读"))
-    monkeypatch.setattr(runs.os, "scandir", scan)
+    monkeypatch.setattr(Path, "iterdir", scan)
     runs.cleanup_old_screenshots()
     scan.assert_not_called()
     monkeypatch.setattr(paths, "readonly_role", lambda: False)

@@ -884,6 +884,50 @@ def test_wait_for_webcloud_game_ready_does_not_false_positive_when_frames_change
     ) is True
 
 
+def test_wait_for_webcloud_game_ready_dismisses_startup_popup(entry, webcloud_env, monkeypatch):
+    controller = webcloud_env(FakeWebCloudController())
+    bridge = Bridge()
+    clock = {"now": 0.0}
+    dismissed = {"done": False}
+    popup_calls = []
+
+    monkeypatch.setattr(entry.time, "monotonic", lambda: clock["now"])
+
+    def fake_sleep(seconds, _bridge):
+        clock["now"] += max(0.0, float(seconds))
+
+    def fake_get_current_screen(*args, **kwargs):
+        if dismissed["done"]:
+            module.screen.screen.current_screen = "main"
+            return True
+        if clock["now"] == 0.0:
+            module.screen.screen.current_screen = "click_enter"
+            return True
+        module.screen.screen.current_screen = None
+        return False
+
+    def fake_dismiss_startup_popup(*, take_screenshot=True):
+        popup_calls.append(take_screenshot)
+        dismissed["done"] = True
+        return True
+
+    monkeypatch.setattr(module.screen.screen, "get_current_screen", fake_get_current_screen)
+    monkeypatch.setattr(module.screen.screen, "dismiss_startup_popup", fake_dismiss_startup_popup)
+    monkeypatch.setattr(module.automation.auto, "take_screenshot", Mock(return_value=(controller.frame, (0, 0, 1920, 1080), 1.0)))
+    monkeypatch.setattr(
+        module.automation.auto,
+        "click_element",
+        lambda target, *a, **kw: clock["now"] == 0.0 and target.endswith("click_enter.png"),
+    )
+    monkeypatch.setattr(entry, "_sleep_webcloud_startup", fake_sleep)
+
+    assert entry._wait_for_webcloud_game_ready(
+        controller, module.screen.screen, module.automation.auto, bridge, cfg, log,
+        timeout_seconds=30.0, poll_interval=1.0,
+    ) is True
+    assert popup_calls == [False]
+
+
 # ==================== 5. 第二批电脑版任务编排、循环止损与清理 ====================
 
 

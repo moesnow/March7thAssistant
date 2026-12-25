@@ -22,6 +22,24 @@ import top.m7a.withUpdatedConfig
 
 class HomeScreenTest {
     @Test
+    fun hatsFitAboveTheHairWithoutMovingTheFeetOrCoveringTheUmbrella() {
+        // 站姿使用现有的 420 dpi 参考尺寸。打字坐姿、人偶撑伞时各自保留原画幅。
+        for ((pose, width, height) in listOf(
+            Triple(R.drawable.chibi_full, 220, 343),
+            Triple(R.drawable.chibi_typing, 262, 254),
+            Triple(R.drawable.evernight_wave, 313, 420),
+        )) {
+            val hat = checkNotNull(hatPlacement(pose))
+            val layout = MascotLayout(IntSize(width, height), artWidth = 388, footX = .5f)
+            for (screenHeight in listOf(420, 600)) {
+                val rect = layout.rect(IntSize(900, screenHeight))
+                assertEquals(screenHeight, rect.bottom)
+                assertTrue(rect.top >= width * hat.headroom)
+            }
+        }
+    }
+
+    @Test
     fun mascotKeepsOnlyTheHorizontalDropPositionAcrossDrags() {
         val layout = MascotLayout(IntSize(100, 130), artWidth = 146, footX = .55f)
         val stage = IntSize(360, 160)

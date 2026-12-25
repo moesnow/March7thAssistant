@@ -9,6 +9,8 @@ import threading
 from uuid import UUID, uuid4
 from xml.etree import ElementTree as ET
 
+from utils.christmas import notification_logo
+
 
 APP_ID = "March7thAssistant"
 APP_NAME = "三月七小助手"
@@ -353,4 +355,4 @@ def send_toast(title, content):
         except Exception as error:
             status = getattr(error, "hresult", None) or getattr(error, "winerror", None)
             raise ToastError("注册 Windows 通知身份失败", status, "windows_registration") from error
-        _show(runtime, _xml(title, content, root / "assets/screenshot/March7th.png"))
+        _show(runtime, _xml(title, content, notification_logo(root)))
