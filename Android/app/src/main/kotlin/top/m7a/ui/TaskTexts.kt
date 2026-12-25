@@ -40,6 +40,7 @@ internal val TaskPage.icon: ImageVector
         TaskPage.DIVERGENT -> M7Icons.Planet
         TaskPage.CHALLENGE -> M7Icons.Trophy
         TaskPage.UNKNOWABLE -> M7Icons.Wand
+        TaskPage.DREAMLAND -> M7Icons.Equalizer
         TaskPage.REWARDS -> M7Icons.Gift
         TaskPage.ACTIVITY -> M7Icons.Sparkle
         TaskPage.ASSETS -> M7Icons.Inventory

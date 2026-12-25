@@ -35,10 +35,14 @@ def test_sidebar_entry_sits_under_tasks_and_builds_on_demand(window, clock):
     assert window.navigate("page:special")
     page = window.specialInterface
     assert window.stackedWidget.currentWidget() is page
-    # 限时活动排在最前面，打开时选中它，其余页面点开时再建。
-    assert page.currentTask() == "kitchen"
-    assert list(page.pages.built()) == ["kitchen"]
-    assert page.listPanel.activeHeader.countLabel.text() == "2 项"
+    # 限时活动排在最前面，打开时选中第一项，其余页面点开时再建。
+    assert page.currentTask() == "dreamland"
+    assert list(page.pages.built()) == ["dreamland"]
+    assert page.listPanel.activeHeader.countLabel.text() == "3 项"
+    # 二相乐园游梦记专属「跳过剧情」开关默认关闭，并带剧情推荐说明。
+    skip_card = page.pages["dreamland"].host.dreamlandSkipStoryCard
+    assert not skip_card.switchButton.isChecked()
+    assert "不建议跳过" in skip_card.contentLabel.text()
 
 
 def test_run_button_and_menu_start_each_action(window, monkeypatch):
@@ -134,15 +138,19 @@ def test_marking_done_moves_the_task_and_can_be_undone(editable, clock):
     assert cfg.get_value("unknowable_done_at") > 0
     page.refresh()
     panel = page.listPanel
-    assert panel._active == ("kitchen",) and panel._finished == ("unknowable",)
+    assert panel._active == ("dreamland", "kitchen") and panel._finished == ("unknowable",)
     assert panel.rows["unknowable"].statusLabel.fullText().startswith("已领完 · ")
     assert header.markButton.text() == "恢复到进行中"
-    # 过了欢闹厨房的结束时间，它也收到下面。
+    # 过了欢闹厨房的结束时间，它也收到下面；过了二相乐园游梦记的结束时间，全部收起。
     from module.special_catalog import SERVER_TIME
     clock["at"] = datetime(2026, 12, 23, 4, 0, tzinfo=SERVER_TIME)
     page.refresh()
-    assert panel._finished == ("kitchen", "unknowable") and panel.activeHeader.isHidden()
+    assert panel._active == ("dreamland",) and panel._finished == ("kitchen", "unknowable")
     assert panel.rows["kitchen"].statusLabel.fullText() == "已结束"
+    clock["at"] = datetime(2027, 2, 1, 4, 0, tzinfo=SERVER_TIME)
+    page.refresh()
+    assert panel._finished == ("dreamland", "kitchen", "unknowable") and panel.activeHeader.isHidden()
+    assert panel.rows["dreamland"].statusLabel.fullText() == "已结束"
     # 新建页面时没有进行中的任务，右侧是抱礼盒的空状态。
     fresh = SpecialInterface(editable)
     assert fresh.stack.currentWidget() is fresh.empty and fresh.currentTask() is None

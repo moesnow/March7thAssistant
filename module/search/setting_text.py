@@ -122,6 +122,8 @@ DESCRIPTIONS = {
     'fight_timeout': '超过设定时间强制停止（单位小时）',
     'forgottenhall_enable': '上次运行混沌回忆的时间',
     'forgottenhall_level': '混沌回忆关卡范围，设置允许尝试的关卡等级范围',
+    'dreamland_done_at': '奖励领完后标记，任务会收到列表最下面',
+    'dreamland_skip_story': '开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过',
     'game_optimization_enable': '控制自动战斗检测及本地游戏的分辨率与画质调整',
     'game_path': '游戏安装路径',
     'github_token': 'GitHub API 认证 Token，选填',

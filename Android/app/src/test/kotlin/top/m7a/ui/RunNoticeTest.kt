@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import top.m7a.GameClient
+import top.m7a.HandOff
 import top.m7a.Privilege
 import top.m7a.RunRecord
 import top.m7a.StepId
@@ -42,6 +43,19 @@ class RunNoticeTest {
         assertEquals(1, saved.failedStepCount)
         assertEquals(NoticeLevel.WARNING, state.runNotice?.level)
         assertEquals(NoticeLevel.ERROR, failed.status.resultLevel)
+    }
+
+    @Test fun waitingForTheUserIsAWarningNotAFailure() {
+        val steps = listOf(failed.copy(status = StepStatus.STOPPED))
+        for (handOff in HandOff.entries) {
+            val state = TaskState(phase = TaskPhase.FAILED, errorCode = handOff.code, steps = steps)
+            assertEquals(handOff.name, RunNotice.HANDOFF, state.runNotice)
+            // 收尾没确认时仍说清要做什么，清理异常留在日志里。
+            assertEquals(handOff.name, RunNotice.HANDOFF, state.copy(cleanupUnconfirmed = true).runNotice)
+            assertEquals(handOff.name, RunNotice.HANDOFF, record.copy(result = handOff.code, steps = steps).runNotice(busy = false))
+            assertEquals(handOff.name, 0, state.failedStepCount)
+        }
+        assertEquals(NoticeLevel.WARNING, RunNotice.HANDOFF.level)
     }
 
     @Test fun seriousFailureOverridesEarlierStepResults() {

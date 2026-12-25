@@ -131,6 +131,8 @@ internal class AppActions(
     val startTask: (TaskId) -> Unit,
     /** 首页大按钮固定跑的任务，存在界面自己的偏好里。 */
     val setHomeTask: (TaskId) -> Unit,
+    /** 专项任务页的「标为已领完」（true）和「恢复」（false）。 */
+    val setSpecialDone: (TaskId, Boolean) -> Unit,
     val setWebStreamDimmed: (Boolean) -> Unit,
     /** 运行画面、登录页把承载 WebView 的容器交给宿主，不再显示时收回。 */
     val attachWebView: (ViewGroup) -> Unit,
@@ -387,7 +389,7 @@ internal fun App(
                                     gamePreview = gamePreview.takeIf { page == null && tab == Tab.HOME },
                                     device = device,
                                 )
-                                Tab.TASKS -> TasksScreen(state, catalog, device, navigator)
+                                Tab.TASKS -> TasksScreen(state, catalog, device, actions, navigator)
                                 Tab.LOGS -> LogsScreen(state, logs, lastRun, device, navigator)
                                 Tab.SETTINGS -> SettingsScreen(
                                     state, device, appearance, actions, navigator, telemetryEnabled, focusTheme,

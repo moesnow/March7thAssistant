@@ -169,6 +169,8 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         include 'tasks/weekly/currency_wars*.py', 'tasks/weekly/unknowable*.py'
         include 'tasks/weekly/divergent_universe.py', 'tasks/weekly/divergent_cards.py', 'tasks/weekly/divergent_guide.py'
         include 'tasks/reward/*.py'
+        include 'tools/__init__.py', 'tools/dreamland/*.py'
+        exclude 'tools/dreamland/__main__.py'
         include 'assets/config/config.example.yaml', 'assets/config/version.txt'
         include 'assets/config/ocr_replacements.json', 'assets/config/task_mappings.json'
         include 'assets/config/instance_drops.json', 'assets/config/redemption_codes.json'

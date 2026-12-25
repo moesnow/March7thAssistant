@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import top.m7a.GameState
+import top.m7a.HandOff
 import top.m7a.LogCategory
 import top.m7a.LogEntry
 import top.m7a.LogLevel
@@ -67,16 +68,17 @@ import top.m7a.RunMode
 import top.m7a.RunRecord
 import top.m7a.TaskPhase
 import top.m7a.TaskState
+import top.m7a.handOff
 
 private enum class LogsSection { LOG, HELP }
 
-/** 只有出错时才在日志页顶部显示版本和机型，方便截图反馈；重新开始任务、成功或主动停止后隐藏。 */
+/** 只有出错时才在日志页顶部显示版本和机型，方便截图反馈；重新开始任务、成功、主动停止或停下来等用户处理时隐藏。 */
 internal fun shouldShowRunEnvironment(state: TaskState, lastRun: RunRecord?): Boolean {
     if (lastRun == null || lastRun.environment.isEmpty() || state.busy) return false
     return when (state.phase) {
-        TaskPhase.FAILED -> true
+        TaskPhase.FAILED -> state.handOff == null
         TaskPhase.SUCCEEDED, TaskPhase.STOPPED -> false
-        TaskPhase.IDLE -> lastRun.result != "success" && lastRun.result != "stopped"
+        TaskPhase.IDLE -> lastRun.result != "success" && lastRun.result != "stopped" && HandOff.of(lastRun.result) == null
         else -> false
     }
 }

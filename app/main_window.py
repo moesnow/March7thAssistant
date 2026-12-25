@@ -1385,11 +1385,13 @@ class MainWindow(FluentWindow):
         self.accountNavCard.setAccount(*self.accountModel.card())
 
     def _accountBindingChanged(self):
-        try:
-            self.taskInterface.rebuild(account_changed=True)
-        except Exception as exc:
-            # 切账号后重建任务页失败不应该让绑定流程整体失败。
-            log.warning(f'切换账号后刷新任务页失败：{type(exc).__name__}: {exc}')
+        task = self.builtPage('taskInterface')
+        if task is not None:
+            try:
+                task.rebuild(account_changed=True)
+            except Exception as exc:
+                # 切账号后重建任务页失败不应该让绑定流程整体失败。
+                log.warning(f'切换账号后刷新任务页失败：{type(exc).__name__}: {exc}')
         special = self.builtPage('specialInterface')
         if special is not None:
             try:
@@ -1436,10 +1438,14 @@ class MainWindow(FluentWindow):
             self._backend_connection = connection
         self.accountModel.refresh()
         self.homeInterface.refreshBackendTasks()
-        try:
-            self.toolsInterface.refreshBackendTasks(connection_changed=changed)
-        except Exception as exc:
-            log.warning(f'刷新工具箱失败：{type(exc).__name__}: {exc}')
+        tools = self.builtPage('toolsInterface')
+        if tools is not None:
+            try:
+                tools.refreshBackendTasks(connection_changed=changed)
+            except Exception as exc:
+                log.warning(f'刷新工具箱失败：{type(exc).__name__}: {exc}')
+        elif changed and sys.platform == 'win32':
+            self._restoreAutoPlot()
 
     def _onHotkeyChanged(self):
         """处理热键配置改变信号"""
@@ -1765,7 +1771,9 @@ class MainWindow(FluentWindow):
         self.searchBox.setToolTip(tr('搜索（Ctrl+K）'))
         if self._search_popup is not None:
             self._search_popup.retranslateUi()
-        self.taskInterface.rebuild()
+        task = self.builtPage('taskInterface')
+        if task is not None:
+            task.rebuild()
         special = self.builtPage('specialInterface')
         if special is not None:
             special.rebuild()
@@ -1959,7 +1967,9 @@ class MainWindow(FluentWindow):
 
             state = self.settingInterface.captureViewState()
             replacement = SettingInterface(self)
-            self.taskInterface.rebuild()
+            task = self.builtPage('taskInterface')
+            if task is not None:
+                task.rebuild()
             special = self.builtPage('specialInterface')
             if special is not None:
                 special.rebuild()

@@ -80,6 +80,8 @@ import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.TaskPhase
 import top.m7a.TaskState
+import top.m7a.handOff
+import top.m7a.homeEvent
 import top.m7a.idle
 import top.m7a.isSupportedIn
 import top.m7a.parseGameExitDetails
@@ -261,6 +263,9 @@ private fun headline(state: TaskState, web: WebSetup?, chooser: Boolean): Headli
             result, tr(R.string.home_partial, state.failedStepCount),
             tr(R.string.home_partial_detail), R.drawable.chibi_lost,
         )
+        result == RunNotice.HANDOFF -> state.handOff!!.text.let {
+            Headline(it.pill, result.level.tone, tr(it.title), tr(it.detail), it.art, result.level.icon)
+        }
         result == RunNotice.FAILED -> Headline(
             result, tr(R.string.home_failed), tr(R.string.home_failed_detail), R.drawable.chibi_lost
         )
@@ -330,6 +335,9 @@ internal fun HomeScreen(
     val started = state.steps.any { it.status in setOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.STOPPED) }
     // 有步骤失败时结果卡已经说清了情况，不再显示通用的错误卡。
     val stepFailure = state.failedStepCount > 0
+    // 停在要用户自己处理的地方时，说明卡写清接下来做什么，代替错误卡和结果卡。
+    val handOff = state.handOff.takeUnless { state.busy }
+    val webReady = web == WebSetup.READY || web == WebSetup.INDETERMINATE
     val error = errorInfo(
         state.noticeCode,
         shizukuAndroid17Warning = state.shizukuAndroid17Warning,
@@ -346,9 +354,11 @@ internal fun HomeScreen(
         runMode = state.config.runMode,
     ).takeUnless {
         // 版本过低由下面的更新说明代替错误卡。
-        state.busy || stepFailure || (web == WebSetup.VERSION_LOW && state.noticeCode == "webview_version_low")
+        state.busy || stepFailure || handOff != null ||
+            (web == WebSetup.VERSION_LOW && state.noticeCode == "webview_version_low")
     }
-    val showResult = finished && state.steps.isNotEmpty() && (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
+    val showResult = finished && handOff == null && state.steps.isNotEmpty() &&
+        (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
     // 首页大按钮只跑首页任务；从任务页单独开始的任务不改它。
     val homeTask = homeTaskFor(device.homeTask, state.config.runMode)
     var pickingHomeTask by rememberSaveable { mutableStateOf(false) }
@@ -485,6 +495,11 @@ internal fun HomeScreen(
                 if (stepFailure) {
                     Notice(tr(R.string.result_retry))
                 }
+            }
+            if (handOff != null) {
+                HomeHandOffCard(handOff, ready = webReady, actions, navigator)
+            } else if (webReady && !state.busy) {
+                state.homeEvent()?.let { HomeEventCard(it, state, navigator) }
             }
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (web != null) {

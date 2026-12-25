@@ -2595,3 +2595,200 @@ def test_leave_queue_clicks_quit_and_confirms_vant_dialog():
     assert step2["state"]["clicks"] == ["btn-exit"]
 
 
+def test_game_uid_fetch_starts_polls_and_handles_failures():
+    """bridge.startGameUidFetch / readGameUidFetch 应非阻塞拉取角色 UID，过滤非法值并在异常/超时时降级。"""
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+let fetchImpl = null;
+const sandbox = {
+  window: { localStorage: { getItem: () => null, setItem: () => {} } },
+  document: { querySelector: () => null, querySelectorAll: () => [] },
+  performance: { now: () => 1000 },
+  fetch: (url, opts) => fetchImpl(url, opts),
+  AbortController,
+  Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date, isFinite,
+  setTimeout, clearTimeout,
+};
+sandbox.window.window = sandbox.window;
+sandbox.window.document = sandbox.document;
+vm.runInNewContext(src, sandbox);
+
+(async () => {
+  const api = sandbox.window.m7cloud;
+  let resolver = null;
+  let seenCredentials = null;
+  fetchImpl = (_url, opts) => {
+    seenCredentials = opts && opts.credentials;
+    return new Promise((res) => { resolver = res; });
+  };
+
+  const started = api.startGameUidFetch(1000);
+  const pending = api.readGameUidFetch(started.reqId);
+  resolver({
+    ok: true,
+    async json() {
+      return {
+        retcode: 0,
+        data: {
+          list: [
+            { game_biz: 'hkrpg_cn', game_uid: '100000001' },
+            { game_biz: 'hk4e_cn', game_uid: '100000099' },
+            { game_biz: 'hkrpg_cn', game_uid: '100000002' },
+            { game_biz: 'hkrpg_cn', game_uid: '100000001' },
+            { game_biz: 'hkrpg_cn', game_uid: '0' },
+          ],
+        },
+      };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  const finished = api.readGameUidFetch(started.reqId);
+
+  // 超时自动 abort 并置 done=true, uids=[]
+  let aborted = false;
+  fetchImpl = (_url, opts) => new Promise((_res, rej) => {
+    opts.signal.addEventListener('abort', () => { aborted = true; rej(new Error('aborted')); });
+  });
+  const startedTimeout = api.startGameUidFetch(35);
+  await new Promise((r) => setTimeout(r, 80));
+  const timedOut = api.readGameUidFetch(startedTimeout.reqId);
+
+  // 未知 reqId 安全返回 done=true, uids=[]
+  const unknown = api.readGameUidFetch('uid_missing');
+
+  process.stdout.write(JSON.stringify({ seenCredentials, started, pending, finished, timedOut, aborted, unknown }));
+})();
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["seenCredentials"] == "include"
+    assert out["started"]["ok"] is True
+    assert out["started"]["done"] is False
+    assert out["pending"]["done"] is False
+    assert out["finished"]["ok"] is True
+    assert out["finished"]["done"] is True
+    assert out["finished"]["uids"] == ["100000001", "100000002"]
+    assert out["timedOut"]["done"] is True
+    assert out["timedOut"]["uids"] == []
+    assert out["aborted"] is True
+    assert out["unknown"]["done"] is True
+    assert out["unknown"]["uids"] == []
+
+
+def test_keep_playing_uses_pinia_and_sdk_fallback():
+    """bridge.keepPlaying 应优先通过 Pinia client.onAnyAction 保活，未连接时不发包，缺接口时回退 SDK。"""
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+function runCase(opts) {
+  const piniaCalls = [];
+  const sdkCalls = [];
+  const sdkObj = opts.withSdk ? {
+    mouseMove(a, b) {},
+    keepPlaying() { sdkCalls.push('keepPlaying'); },
+  } : null;
+  const stores = new Map();
+  if (opts.clientStore) {
+    stores.set('client', opts.clientStore(piniaCalls));
+  }
+  const appEl = opts.noApp ? null : {
+    __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } },
+  };
+  const chunks = [];
+  if (sdkObj) {
+    chunks.push = function (chunk) {
+      const cb = chunk[2];
+      cb({ c: { 10: { exports: { default: { core: sdkObj } } } } });
+      return 1;
+    };
+  }
+  const sandbox = {
+    window: {
+      localStorage: { getItem: () => null, setItem: () => {} },
+      webpackChunkcloudgame_web_app: sdkObj ? chunks : undefined,
+    },
+    document: {
+      querySelector: (sel) => (sel === '#app' ? appEl : null),
+      querySelectorAll: () => [],
+    },
+    performance: { now: () => 1000 },
+    Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date, Symbol, isFinite,
+    setTimeout, clearTimeout,
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  vm.runInNewContext(src, sandbox);
+  const res = sandbox.window.m7cloud.keepPlaying();
+  return { res, piniaCalls, sdkCalls };
+}
+
+const c1 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: true, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c2 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: false, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c3 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true }),
+});
+const c4 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true, onAnyAction() { throw new Error('boom'); } }),
+});
+const c5 = runCase({ withSdk: false, noApp: true });
+
+process.stdout.write(JSON.stringify({ c1, c2, c3, c4, c5 }));
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["c1"]["res"]["ok"] is True
+    assert out["c1"]["res"]["sent"] is True
+    assert out["c1"]["res"]["via"] == "pinia.onAnyAction"
+    assert out["c1"]["piniaCalls"] == [[True, False, True]]
+    assert out["c1"]["sdkCalls"] == []
+
+    assert out["c2"]["res"]["ok"] is True
+    assert out["c2"]["res"]["sent"] is False
+    assert out["c2"]["res"]["via"] == "not_connected"
+    assert out["c2"]["piniaCalls"] == []
+    assert out["c2"]["sdkCalls"] == []
+
+    assert out["c3"]["res"]["ok"] is True
+    assert out["c3"]["res"]["sent"] is True
+    assert out["c3"]["res"]["via"] == "sdk.keepPlaying"
+    assert out["c3"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c4"]["res"]["ok"] is True
+    assert out["c4"]["res"]["sent"] is True
+    assert out["c4"]["res"]["via"] == "sdk.keepPlaying"
+    assert out["c4"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c5"]["res"]["ok"] is True
+    assert out["c5"]["res"]["sent"] is False
+    assert out["c5"]["res"]["via"] == "unavailable"
+
+
+
+

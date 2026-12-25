@@ -57,6 +57,18 @@ def _is_android():
     return sys.platform == "android" or hasattr(sys, "getandroidapilevel")
 
 
+def _takeover_note(text):
+    """「中途接管」只有电脑版有，安卓的提示里不写。"""
+    return "" if _is_android() else text
+
+
+def _story_required_error():
+    return UnknowableStoryRequired(
+        "检测到「混沌涟漪」剧情关卡，该剧情尚未适配，任务已停止。"
+        "请自行完成剧情关卡及后续对话，再重新运行不可知域任务"
+        + _takeover_note("。请勿在剧情关卡中强行使用「中途接管」（unknowabletemp），可能出现未预期的问题"))
+
+
 def _android_operation_budget(seconds):
     """安卓端 CPU 全屏 1080p OCR 单次可达数秒，适当放宽单步时限且保持桌面端完全不变。"""
     if _is_android():
@@ -215,10 +227,7 @@ class UnknowableDomain:
                 self._check(ignore_operation=_is_android())
                 self.frame = frame
                 if frame.page == "story_required":
-                    raise UnknowableStoryRequired(
-                        "检测到「混沌涟漪」剧情关卡，该剧情尚未适配，任务已停止。"
-                        "请自行完成剧情关卡及后续对话，再重新运行不可知域任务。"
-                        "请勿在剧情关卡中强行使用「中途接管」（unknowabletemp），可能出现未预期的问题")
+                    raise _story_required_error()
                 return frame
             except (GameWindowLost, InputInterrupted):
                 raise
@@ -601,9 +610,9 @@ class UnknowableDomain:
                 f"暂离后回到不可知域主界面，未检测到「{ui.TOMB_LEVEL}」（该关卡尚未解锁），"
                 f"{reason}，无法自动继续前置剧情关卡（{chapters}）的进度。"
                 f"请先在游戏内手动点击主界面「进行中」关卡的「继续进度」完成当前对局，"
-                f"并手动通关前置剧情关卡解锁「{ui.TOMB_LEVEL}」后再运行；"
-                f"若希望继续辅助当前剧情关卡，请手动继续进度进入区域后再使用「中途接管」（unknowabletemp），"
-                f"遇到剧情或暂离回主界面时需人工处理")
+                f"并手动通关前置剧情关卡解锁「{ui.TOMB_LEVEL}」后再运行"
+                + _takeover_note("；若希望继续辅助当前剧情关卡，请手动继续进度进入区域后再使用「中途接管」（unknowabletemp），"
+                                 "遇到剧情或暂离回主界面时需人工处理"))
         if self.mode == "庸众集":
             return UnknowableTombLocked(
                 f"在不可知域主界面未检测到「{ui.TOMB_LEVEL}」（该关卡尚未解锁），「庸众集」也尚未解锁。"
@@ -613,14 +622,14 @@ class UnknowableDomain:
             return UnknowableTombLocked(
                 f"在不可知域主界面未检测到「{ui.TOMB_LEVEL}」（该关卡尚未解锁），前置剧情关卡（{chapters}）尚未适配，无法自动进入或继续。"
                 f"主界面存在「进行中」的剧情关卡进度，请先在游戏内手动点击该关卡继续并通关前置剧情关卡，"
-                f"解锁「{ui.TOMB_LEVEL}」后再运行；"
-                f"若希望辅助当前剧情关卡，请先手动进入关卡区域后再使用「中途接管」（unknowabletemp），"
-                f"遇到剧情或暂离回主界面时需人工处理")
+                f"解锁「{ui.TOMB_LEVEL}」后再运行"
+                + _takeover_note("；若希望辅助当前剧情关卡，请先手动进入关卡区域后再使用「中途接管」（unknowabletemp），"
+                                 "遇到剧情或暂离回主界面时需人工处理"))
         return UnknowableTombLocked(
             f"在不可知域主界面未检测到「{ui.TOMB_LEVEL}」（该关卡尚未解锁），前置剧情关卡（{chapters}）尚未适配，无法自动进入。"
-            f"请先在游戏内手动通关前置剧情关卡解锁「{ui.TOMB_LEVEL}」后再运行不可知域任务；"
-            f"若希望辅助剧情关卡，请先手动进入关卡区域后再使用「中途接管」（unknowabletemp），"
-            f"但遇到剧情或暂离回主界面时需人工处理")
+            f"请先在游戏内手动通关前置剧情关卡解锁「{ui.TOMB_LEVEL}」后再运行不可知域任务"
+            + _takeover_note("；若希望辅助剧情关卡，请先手动进入关卡区域后再使用「中途接管」（unknowabletemp），"
+                             "但遇到剧情或暂离回主界面时需人工处理"))
 
     def _ensure_tomb_unlocked(self, frame, *, resume_only=False, wait_for_tomb=True):
         """确认主界面已出现「谁人的陵寝」；仅见前置剧情关卡时连续多帧复核后停止。"""
@@ -1341,10 +1350,7 @@ class UnknowableDomain:
             self._check()
             self.frame = full
             if full.page == "story_required":
-                raise UnknowableStoryRequired(
-                    "检测到「混沌涟漪」剧情关卡，该剧情尚未适配，任务已停止。"
-                    "请自行完成剧情关卡及后续对话，再重新运行不可知域任务。"
-                    "请勿在剧情关卡中强行使用「中途接管」（unknowabletemp），可能出现未预期的问题")
+                raise _story_required_error()
             return full
         except (GameWindowLost, InputInterrupted):
             raise
