@@ -38,6 +38,7 @@ class _Test(QRunnable):
 
 class QqBotBindThread(QThread):
     resultSignal = Signal(bool, str, str)
+    readySignal = Signal()
 
     def __init__(self, appid, client_secret, mode, code):
         super().__init__()
@@ -48,7 +49,7 @@ class QqBotBindThread(QThread):
         from module.notification.qqbot import QqBotOpenIdBinder
         try:
             binder = QqBotOpenIdBinder({"appid": self.appid, "client_secret": self.client_secret})
-            value = binder.capture(self.mode, self.code)
+            value = binder.capture(self.mode, self.code, on_ready=lambda: self.readySignal.emit())
         except Exception as exc:
             message = tr("绑定超时，请重新发起绑定") if isinstance(exc, TimeoutError) else tr("绑定失败，请检查机器人凭据和网络")
             self.resultSignal.emit(False, self.mode, message)
@@ -157,17 +158,30 @@ class NotifyModel(QObject):
             return False
         thread = QqBotBindThread(appid, secret, mode, code)
         self._thread = thread
+        self._bind_tip = tip
         self._save_binding = draft is None
         _bindings.add(thread)
         thread.resultSignal.connect(self._bound)
+        thread.readySignal.connect(self._on_bind_ready)
         thread.finished.connect(lambda: _bindings.discard(thread))
         thread.finished.connect(thread.deleteLater)
-        self._tooltip = StateToolTip(tr("自动绑定收件标识"), tip, self.window)
+        self._tooltip = StateToolTip(tr("自动绑定收件标识"), tr("正在连接机器人网关，请稍候"), self.window)
         self._tooltip.closeButton.hide()
         self._tooltip.move(self._tooltip.getSuitablePos())
         self._tooltip.show()
         thread.start()
         return True
+
+    @Slot()
+    def _on_bind_ready(self):
+        # 网关 READY 后才提示发送验证码，避免首条验证码在握手期间丢失。
+        if self._tooltip is not None:
+            self._tooltip.setContent(self._bind_tip)
+            # StateToolTip 构造时固定外框宽度，setContent 只更新内部标签；
+            # 按新文案重算宽度并重新定位，避免较长验证码说明被裁切。
+            self._tooltip.setFixedWidth(max(self._tooltip.titleLabel.width(),
+                                            self._tooltip.contentLabel.width()) + 56)
+            self._tooltip.move(self._tooltip.getSuitablePos())
 
     @Slot(bool, str, str)
     def _bound(self, success, mode, value):

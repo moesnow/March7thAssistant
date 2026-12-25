@@ -291,7 +291,8 @@ class QqBotOpenIdBinder:
         detail = (getattr(response, "text", "") or "").strip() or f"HTTP {response.status_code}"
         raise RuntimeError(f"获取网关地址失败: {detail}")
 
-    def capture(self, mode: str, verify_code: Optional[str] = None, timeout: float = BIND_TIMEOUT) -> str:
+    def capture(self, mode: str, verify_code: Optional[str] = None, timeout: float = BIND_TIMEOUT,
+                on_ready: Optional[Any] = None) -> str:
         """
         临时监听网关事件，直到捕获目标收件标识（参考 BetterGI 的绑定体验）。
 
@@ -299,6 +300,8 @@ class QqBotOpenIdBinder:
         :param verify_code: 校验码。消息类事件的内容需包含该码才接受，避免绑错人；
                             好友添加 / 机器人入群等事件没有消息内容，直接接受。
         :param timeout: 监听超时（秒）。
+        :param on_ready: 网关鉴权成功（收到 READY）时调用一次的可调用对象，供 UI 提示用户发送验证码；
+                        缺省为 None，桌面端调用不受影响。
         :return: 捕获到的 openid / group_openid。
         :raises ValueError: mode 不合法。
         :raises TimeoutError: 超时未捕获到目标标识。
@@ -314,6 +317,20 @@ class QqBotOpenIdBinder:
 
         result: Dict[str, Any] = {"value": None, "error": None, "timed_out": False, "seq": None}
         stop_event = threading.Event()
+        ready_notified = False
+
+        def _notify_ready():
+            nonlocal ready_notified
+            if ready_notified:
+                return
+            ready_notified = True
+            if on_ready is None:
+                return
+            runner = getattr(on_ready, "run", None)
+            if callable(runner):
+                runner()
+            elif callable(on_ready):
+                on_ready()
 
         def _heartbeat_loop(ws, interval: float):
             # 必须按 Hello 的 heartbeat_interval 发业务心跳（op=1），协议层 ping 不能替代
@@ -356,6 +373,9 @@ class QqBotOpenIdBinder:
                 return
             if payload.get("s") is not None:
                 result["seq"] = payload["s"]  # 心跳须携带最新序列号
+            if payload.get("t") == "READY":
+                # 鉴权完成、开始接收事件；此时再让用户发验证码，避免首条消息在握手期间丢失。
+                _notify_ready()
             data = payload.get("d") or {}
             parsed = self.parse_event(payload.get("t"), data)
             if not parsed:
