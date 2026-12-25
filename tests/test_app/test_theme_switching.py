@@ -41,6 +41,28 @@ def test_startup_restores_saved_theme_or_defaults_to_system(startup_theme, windo
         './assets/logo/March7th.ico').pixmap(window.titleBar.iconLabel.size()).toImage()
 
 
+@pytest.fixture
+def christmas_with_regular_system_icon(christmas_day, monkeypatch):
+    from app.common.theme_assets import application_icon_path
+
+    christmas_day(24)
+    monkeypatch.setattr("app.main_window.runtime_icon_path", application_icon_path)
+
+
+@pytest.mark.parametrize('window', [
+    {'ui_theme': 'light'}, {'ui_theme': 'evernight', 'evernight_unlocked': True},
+], indirect=True)
+def test_christmas_splash_keeps_the_system_icon_untouched(christmas_with_regular_system_icon, window):
+    from app.common.theme_assets import application_icon_path
+
+    regular = Path(application_icon_path(window._evernight_active))
+    original = QIcon(str(regular)).pixmap(256, 256)
+    assert window.windowIcon().pixmap(256, 256).toImage() == original.toImage()
+    splash = window.splashScreen.icon().pixmap(256, 256).toImage()
+    assert splash != original.toImage()
+    assert splash == QIcon(str(regular.with_name('christmas.ico'))).pixmap(256, 256).toImage()
+
+
 def test_standalone_theme_card_saves_and_applies_regular_themes(qtbot, monkeypatch):
     from app.card.comboboxsettingcard2 import ComboBoxSettingCardTheme
 
@@ -59,6 +81,56 @@ def test_standalone_theme_card_saves_and_applies_regular_themes(qtbot, monkeypat
             assert isDarkTheme() is (mode == 'dark')
     finally:
         setTheme(previous)
+
+
+@pytest.mark.parametrize('window', [
+    {'test_tray': True, 'ui_theme': 'light'},
+    {'test_tray': True, 'ui_theme': 'evernight', 'evernight_unlocked': True},
+], indirect=True)
+def test_christmas_icons_roll_over_while_hidden(window, christmas_day):
+    from PySide6.QtWidgets import QApplication
+    from app.common.theme_assets import application_icon_path
+
+    window.hide()
+    native = int(window.winId())
+    original = Path(application_icon_path(window._evernight_active))
+    tray, label = window.tray_icon, window.titleBar.iconLabel
+    tooltip, menu = tray.toolTip(), tray.contextMenu()
+    path = original.with_name('christmas.ico')
+    assert QIcon(str(path)).availableSizes() == QIcon(str(original)).availableSizes()
+    icons = {}
+    for day in (23, 24, 25, 26, 27, 28):
+        christmas_day(day)
+        holiday = 24 <= day <= 27
+        expected_path = path if holiday and sys.platform == 'win32' else original
+        expected = QIcon(str(expected_path)).pixmap(32, 32).toImage()
+        for icon in window.windowIcon(), QApplication.windowIcon(), tray.icon():
+            assert icon.pixmap(32, 32).toImage() == expected
+        logo = QIcon(str(path if holiday else original)).pixmap(label.size())
+        assert label.pixmap().toImage() == logo.toImage()
+        assert not window.isVisible() and int(window.winId()) == native
+        assert tray.toolTip() == tooltip and tray.contextMenu() is menu
+        if sys.platform == 'win32':
+            from win32com.propsys import propsys, pscon
+            store = propsys.SHGetPropertyStoreForWindow(native)
+            resource = store.GetValue(pscon.PKEY_AppUserModel_RelaunchIconResource).GetValue()
+            assert resource == str(expected_path.resolve()) + ',0'
+            identity = store.GetValue(pscon.PKEY_AppUserModel_ID).GetValue()
+            assert icons.setdefault(holiday, identity) == identity
+    if sys.platform == 'win32':
+        assert icons[True] != icons[False]
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows 运行图标')
+def test_christmas_icon_falls_back_for_missing_and_broken_ico(qtbot, christmas_day, tmp_path, monkeypatch):
+    from app.common import window_icon
+
+    christmas_day(24)
+    original = str(tmp_path / 'icon.ico')
+    monkeypatch.setattr(window_icon, 'application_icon_path', lambda _: original)
+    assert window_icon.runtime_icon_path(True) == original
+    (tmp_path / 'christmas.ico').write_bytes(b'broken')
+    assert window_icon.runtime_icon_path(True) == original
 
 
 def test_theme_preferences_follow_system_only_in_auto_without_icon_refresh(window, qtbot, monkeypatch):
@@ -208,6 +280,34 @@ def test_taskbar_update_follows_the_visible_frame_when_retargeted_or_interrupted
     window.hide()
     update.assert_called_with('last')
     assert window._theme_transition is None
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows 主窗口消息')
+def test_hidden_christmas_art_rechecks_on_clock_change_resume_and_show(window, qtbot, monkeypatch):
+    from ctypes import addressof
+    from ctypes.wintypes import MSG
+    from datetime import datetime
+    from PySide6.QtWidgets import QApplication
+    from shiboken6 import VoidPtr
+    import win32con
+    from app.common import christmas
+
+    window.hide()
+    pom = window._evey_settings_decoration
+    assert pom.isHidden()
+    for message, state, day in ((win32con.WM_TIMECHANGE, 0, 24),
+                                (win32con.WM_POWERBROADCAST, win32con.PBT_APMRESUMEAUTOMATIC, 28)):
+        monkeypatch.setattr(christmas, '_local_now', lambda day=day: datetime(2026, 12, day))
+        msg = MSG(hWnd=int(window.winId()), message=message, wParam=state)
+        window.nativeEvent(b'windows_generic_MSG', VoidPtr(addressof(msg)))
+        qtbot.waitUntil(lambda: pom.isHidden() == (day == 28))
+        assert window.isHidden()
+    monkeypatch.setattr(christmas, '_local_now', lambda: datetime(2026, 12, 25))
+    window.show()
+    QApplication.processEvents()
+    assert pom.isVisible()
+    logo = window.titleBar.iconLabel
+    assert logo.pixmap().toImage() == QIcon('assets/logo/christmas.ico').pixmap(logo.size()).toImage()
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows 主窗口消息')

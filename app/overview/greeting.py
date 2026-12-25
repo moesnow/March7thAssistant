@@ -1,23 +1,26 @@
 """总览顶部的问候区：状态胶囊、标题、说明、运行阶段、操作按钮，右侧是 Q 版小人和星轨背景。"""
 import math
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QElapsedTimer, QEvent, QPoint, QPointF, QRect, QRectF, \
     QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QBitmap, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, \
-    QPixmap, QRegion, QTransform
+    QPixmap, QPixmapCache, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, DropDownPushButton, FluentIcon as FIF, PrimaryPushButton, PushButton, \
     isDarkTheme, setCustomStyleSheet
 
+from app.common.christmas import christmas_clock, is_christmas
 from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT
-from app.common.mascot import Mascot, load_mascot, mascot_path
+from app.common.mascot import Mascot, load_mascot, mascot_path, with_mascot_hat
 from app.common.notice import NoticeEvent
 from app.common.run_result import LEVEL_BADGES, RUN_BADGES
 from app.components.image_crossfade import ImageCrossFade
 from module.localization import tr
 from module.overview.snapshot import PHASE_NAMES
 
+from .ornament import ChristmasOrnament
 from .star_track import COLORS, paint_background, paint_star_track, rgba
 from .style import GREETING_TONES, accent, animations_enabled, primary_button_qss, tinted_button_qss, with_alpha
 from .widgets import PHASES, ChipButton, ElidedTitleLabel, LinkButton, PhaseProgress, Pill
@@ -105,6 +108,7 @@ class MascotWidget(QWidget):
         self.animation.setEndValue(float(BOUNCE_MS))
         self.animation.setDuration(BOUNCE_MS)
         self.animation.valueChanged.connect(self._advance)
+        christmas_clock().changed.connect(self._reload)
 
     def setPose(self, pose, *, evernight=False):
         if (pose, evernight) != (self._pose, self._evernight) or self._pixmap.isNull():
@@ -142,12 +146,19 @@ class MascotWidget(QWidget):
         self.imageChanged.emit()
 
     def _overviewPixmap(self, pose, ratio):
-        source = QPixmap(mascot_path(pose, evernight=self._evernight, overview=True))
+        path = mascot_path(pose, evernight=self._evernight, overview=True)
+        night = "/evernight/" in path
+        landmarks = EVERNIGHT_LANDMARKS if night else MARCH_LANDMARKS
+        crown, self._footX = landmarks.get(pose, (0, 0.5))
+        holiday = is_christmas()
+        key = f"overview-mascot:{Path(path).absolute()}:{ratio}:{holiday}"
+        cached = QPixmapCache.find(key)
+        if cached is not None:
+            return cached
+        source = QPixmap(path)
         if source.isNull():
             return source
-        source = _trim_overview_art(source, pose, umbrella=self._evernight and pose == Mascot.WAVE)
-        landmarks = EVERNIGHT_LANDMARKS if self._evernight and pose != Mascot.DIZZY else MARCH_LANDMARKS
-        crown, self._footX = landmarks.get(pose, (0, 0.5))
+        source = _trim_overview_art(source, pose, umbrella=night and pose == Mascot.WAVE)
         span = source.height() - 1 - crown
         figure_height = SEATED_HEIGHT if pose == Mascot.TYPING else STANDING_HEIGHT
         art_height = figure_height * source.height() / span
@@ -155,7 +166,11 @@ class MascotWidget(QWidget):
         pixmap = source.scaledToHeight(pixel_height, Qt.SmoothTransformation)
         # 在当前屏幕缩放下再找一次鞋底，消除最后一行的半透明留白。
         pixmap = _trim_overview_art(pixmap, pose, umbrella=False)
+        if holiday:
+            # 先量原画再戴帽，鞋底和人物比例不动。点击轮廓随最终图一起重算。
+            pixmap = with_mascot_hat(pixmap, path, expand=True)
         pixmap.setDevicePixelRatio(ratio)
+        QPixmapCache.insert(key, pixmap)
         return pixmap
 
     def _sideRoom(self):
@@ -559,6 +574,8 @@ class GreetingCard(QWidget):
         self.buttonLayout = QHBoxLayout(self.buttonBox)
         self.buttonLayout.setContentsMargins(0, 0, 0, 0)
         self.buttonLayout.setSpacing(8)
+        self.ornament = ChristmasOrnament(self)
+        self.themeButton.raise_()
         self.mascot = HomeMascot(self)
         self.mascot.clicked.connect(self.mascotClicked)
         self.crossfade = ImageCrossFade(self)
@@ -586,6 +603,13 @@ class GreetingCard(QWidget):
         self.setMinimumHeight(GREETING_MIN_HEIGHT)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.menuRequested.emit(self.mapToGlobal(pos)))
+        christmas_clock().changed.connect(self._refreshHoliday)
+
+    def _refreshHoliday(self):
+        self.crossfade.finish()
+        self._surface_cache = None
+        self._placeOrnament()
+        self.update()
 
     # ---------- 数据 ----------
     def render(self, greeting, *, show_mascot=True, background="", evernight=False, theme_button=True):
@@ -616,6 +640,7 @@ class GreetingCard(QWidget):
             pose = Mascot.FULL
         self.mascot.setPose(pose, evernight=evernight)
         self._setBackground(background)
+        self._placeOrnament()
         self.update()
 
     def _setBackground(self, path):
@@ -707,6 +732,7 @@ class GreetingCard(QWidget):
             self.crossfade.finish()
             self._evernight = active
         self._syncThemeButton()
+        self._placeOrnament()
         self.update()
 
     def _syncThemeButton(self):
@@ -738,6 +764,14 @@ class GreetingCard(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.mascot.place()
+        self._placeOrnament()
+
+    def _fadeFrom(self):
+        return min(self.width() * .46, 520)
+
+    def _placeOrnament(self):
+        mode = self._mode() if is_christmas() and self._background.isNull() else None
+        self.ornament.place(mode, self._fadeFrom())
 
     def _mode(self):
         if self._evernight:
@@ -759,7 +793,7 @@ class GreetingCard(QWidget):
             self._cover = (QSize(size), image.copy(x, y, size.width(), size.height()))
         return self._cover[1]
 
-    def _paintSurface(self, painter, mode):
+    def _paintSurface(self, painter, mode, christmas):
         rect = QRectF(self.rect())
         if not self._background.isNull():
             painter.drawImage(rect.topLeft(), self._coverImage())
@@ -772,13 +806,15 @@ class GreetingCard(QWidget):
             return
         paint_background(painter, rect, mode)
         paint_star_track(painter, rect, mode, rect.right() - OVERVIEW_ANCHOR_RIGHT,
-                         fade_from=min(rect.width() * 0.46, 520), track_height=GREETING_MIN_HEIGHT)
+                         fade_from=self._fadeFrom(), track_height=GREETING_MIN_HEIGHT,
+                         christmas=christmas)
 
     def _surfaceImage(self):
         size = self.size()
         ratio = self.devicePixelRatioF() or 1.0
         mode = self._mode()
-        key = (size, ratio, mode, self._background.cacheKey())
+        christmas = is_christmas() and self._background.isNull()
+        key = (size, ratio, mode, self._background.cacheKey(), christmas)
         if self._surface_cache is not None and self._surface_cache[0] == key:
             return self._surface_cache[1]
 
@@ -789,7 +825,7 @@ class GreetingCard(QWidget):
         painter = QPainter(image)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         painter.setClipPath(self._clipPath())
-        self._paintSurface(painter, mode)
+        self._paintSurface(painter, mode, christmas)
         painter.end()
         self._surface_cache = (key, image)
         return image

@@ -1,8 +1,8 @@
 from utils.game_options import game_option_enabled
 from utils.desktop_twin import in_desktop_twin
-from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPoint, QSignalBlocker,
+from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPoint, QRectF, QSignalBlocker,
                             QSize, QThread, QTimer, Qt, Signal, QVariantAnimation)
-from PySide6.QtGui import QAction, QIcon, QKeySequence, QPainter, QShortcut
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QRadialGradient, QShortcut
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QGraphicsEffect, QHBoxLayout, QLabel, QStackedWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
@@ -10,6 +10,7 @@ from .components.evey_decoration import EveyControlDecoration, EveyTitleDecorati
 from .components.window_frame import publish_brand_with_theme
 from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
 from .common.accent import default_accent_color, set_accent_color
+from .common.christmas import christmas_clock
 
 from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
@@ -35,8 +36,8 @@ from .run_interface import RunInterface
 from .common.signal_bus import signalBus
 from .common.evernight import EvernightEasterEgg
 from .common.evernight_artwork import evernight_artwork
-from .common.theme_assets import application_icon_path, application_name, sponsor_image_path
-from .common.window_icon import set_application_icon
+from .common.theme_assets import application_name, sponsor_image_path
+from .common.window_icon import in_app_icon_path, runtime_icon_path, set_application_icon
 from .components.evey_animation import EveyAnimation
 
 from .card.messagebox_custom import MessageBoxSupport
@@ -242,8 +243,37 @@ DEFAULT_WINDOW_HEIGHT = 758
 class NavIconDecoration(EveyControlDecoration):
     """侧栏展开后按钮变宽，装饰只贴着图标那一格。"""
 
+    christmas_motif = 'pom'
+    # 给左下的圆角留边，画布内的锚点与齿轮中心重合。
+    _size = 42
+    _gear_x, _gear_y = 24.5, 17
+
+    def _load_motif(self, mode):
+        image = super()._load_motif(mode)
+        if image.isNull():
+            return image
+        # 仅在帕姆图层淡化齿轮交叠处。按素材的实际分辨率处理，保留耳尖和帽徽的细节。
+        mask = QRadialGradient(self._gear_x, self._gear_y, 10)
+        faint = QColor.fromRgbF(0, 0, 0, .91 * .36)
+        mask.setColorAt(0, faint)
+        mask.setColorAt(.55, faint)
+        mask.setColorAt(1, QColor.fromRgbF(0, 0, 0, .91))
+        with QPainter(image) as painter:
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            painter.scale(image.width() / self._size, image.height() / self._size)
+            painter.fillRect(0, 0, self._size, self._size, mask)
+        return image
+
     def _position(self):
         rect = self._control.geometry()
+        if self._show_christmas_motif():
+            # Fluent 在 (11.5, 10) 绘制 16×16 齿轮。帕姆的画布以齿轮中心为锚点。
+            target = QRectF(rect.left() + 19.5 - self._gear_x, rect.top() + rect.height() / 2 - self._gear_y,
+                            self._size, self._size)
+            bounds = target.toAlignedRect()
+            self._motif_rect = target.translated(-bounds.x(), -bounds.y())
+            self.setGeometry(bounds)
+            return
         rect.setWidth(min(rect.width(), 40))
         self.setGeometry(rect.adjusted(*self._outsets))
 
@@ -603,15 +633,15 @@ class MainWindow(FluentWindow):
         self.titleBar.hBoxLayout.setContentsMargins(14, 0, 0, 0)
         easter_egg_click = EasterEggClickFilter(self.titleBar.iconLabel)
         easter_egg_click.clicked.connect(self._on_logo_clicked)
-        set_application_icon(self, application_icon_path(self._evernight_active), self._assistant_name())
-        self.setWindowTitle(self._assistant_name())
+        self._window_icon_path = None
+        christmas_clock().changed.connect(self._publish_window_brand)
+        self._publish_window_brand()
         # 分离系统窗口标题与应用内标题栏文本
         self._refreshWindowTitleBar()
 
         self._evey_title_decoration = EveyTitleDecoration(self.titleBar)
 
-        # 创建启动画面
-        self.splashScreen = SplashScreen(self.windowIcon(), self)
+        self.splashScreen = SplashScreen(QIcon(in_app_icon_path(self._evernight_active)), self)
         self.splashScreen.setIconSize(QSize(128, 128))
         self.splashScreen.titleBar.maxBtn.setHidden(True)
         self.splashScreen.raise_()
@@ -650,15 +680,22 @@ class MainWindow(FluentWindow):
     def _assistant_name(self):
         return application_name(self._evernight_active)
 
+    def _refresh_title_logo(self):
+        self.titleBar.setIcon(QIcon(in_app_icon_path(self._evernight_active)))
+
     def _publish_window_brand(self):
         name = self._assistant_name()
-        if self.windowTitle() == name:
-            return
-        self.setWindowTitle(name)
-        # Fluent 同时响应 windowTitleChanged，恢复窗口内带版本号的标题。
-        self.titleBar.setTitle(self._baseTitleBarText())
-        set_application_icon(self, application_icon_path(self._evernight_active), name)
-        self._refreshDesktopTwinIndicators()
+        if self.windowTitle() != name:
+            self.setWindowTitle(name)
+            # Fluent 同时响应 windowTitleChanged，恢复窗口内带版本号的标题。
+            self.titleBar.setTitle(self._baseTitleBarText())
+            if hasattr(self, 'tray_icon'):
+                self._refreshDesktopTwinIndicators()
+        path = runtime_icon_path(self._evernight_active)
+        if self._window_icon_path != path:
+            set_application_icon(self, path, name)
+            self._window_icon_path = path
+        self._refresh_title_logo()
 
     def _refreshDesktopTwinBadge(self):
         """分身内的小助手在标题栏标出身份，透过分身画面也能和主桌面的小助手区分开。"""
@@ -798,7 +835,7 @@ class MainWindow(FluentWindow):
             set_accent_color(target_accent, refresh_styles=palette_theme is None)
         if active != self._evernight_active:
             self._evernight_active = active
-            self.titleBar.setIcon(QIcon(application_icon_path(active)))
+            self._refresh_title_logo()
             publish_brand_with_theme(self, self._publish_window_brand)
         self._evey_title_decoration.setActive(active)
         self.settingInterface.themeCard.setEvernightMode(active)
@@ -1157,6 +1194,12 @@ class MainWindow(FluentWindow):
         def nativeEvent(self, eventType, message):
             if eventType == b'windows_generic_MSG':
                 msg = MSG.from_address(int(message))
+                if msg.message == win32con.WM_TIMECHANGE or (
+                        msg.message == win32con.WM_POWERBROADCAST and msg.wParam in (
+                            win32con.PBT_APMRESUMEAUTOMATIC, win32con.PBT_APMRESUMESUSPEND,
+                            win32con.PBT_APMRESUMECRITICAL)):
+                    # 包括隐藏到托盘的窗口。离开原生消息回调后再刷新任务栏和托盘图标。
+                    QTimer.singleShot(0, self, christmas_clock().refresh)
                 if msg.message == win32con.WM_NCACTIVATE and not msg.wParam and not self.isMinimized():
                     # 保留 DWM 的活动窗口 Mica 和阴影。返回 TRUE 让焦点正常转移。
                     return True, 1
@@ -1233,6 +1276,7 @@ class MainWindow(FluentWindow):
     def showEvent(self, event):
         """主窗口显示时补做静默启动推迟的启动检查（检查更新/公告）与页面预热"""
         super().showEvent(event)
+        christmas_clock().refresh()
         if self._defer_startup_checks:
             self._defer_startup_checks = False
             self._scheduleStartupChecks()

@@ -814,7 +814,9 @@ def run_sub_task_update(action):
 
 
 def run_notify_action():
-    notif.notify(content=cfg.notify_template['TestMessage'], image="./assets/screenshot/March7th.png", level=NotificationLevel.ALL)
+    from utils.christmas import notification_logo
+
+    notif.notify(content=cfg.notify_template['TestMessage'], image=str(notification_logo()), level=NotificationLevel.ALL)
     pause_always()
     sys.exit(0)
 

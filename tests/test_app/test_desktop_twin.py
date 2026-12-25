@@ -71,7 +71,7 @@ def test_tools_button_opens_one_desktop_twin_window(qtbot, monkeypatch):
     qtbot.waitUntil(lambda: page._desktop_twin is None)
 
 
-def test_window_taskbar_and_launcher_follow_the_theme(qtbot):
+def test_window_taskbar_and_launcher_follow_the_theme(qtbot, christmas_day):
     from pathlib import Path
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QWidget
@@ -88,10 +88,13 @@ def test_window_taskbar_and_launcher_follow_the_theme(qtbot):
         setThemeColor(EVERNIGHT_RED, save=False)
         dialog = DesktopTwinDialog(parent, Mock())
         dialog.show()
-        for connected_view, night in ((False, True), (True, True), (True, False), (False, False)):
+        for connected_view, night, day in ((False, True, 23), (True, True, 24), (True, False, 25), (False, False, 28)):
             dialog._set_screen_visible(connected_view)
             setThemeColor(EVERNIGHT_RED if night else MARCH7TH_PINK, save=False)
+            christmas_day(day)
             path = application_icon_path(night)
+            if 24 <= day <= 27:
+                path = str(Path(path).with_name('christmas.ico'))
             expected = QIcon(path).pixmap(32, 32).toImage()
             assert dialog.windowIcon().pixmap(32, 32).toImage() == expected
             assert dialog._assistant_button.icon().pixmap(32, 32).toImage() == expected
