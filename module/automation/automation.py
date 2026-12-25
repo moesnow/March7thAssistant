@@ -281,7 +281,7 @@ class Automation(metaclass=SingletonMeta):
                 # 窗口暂时不可用（最小化、重建等）时等待恢复，与前台截图找不到窗口时的重试时限一致；
                 # 仅在 timeout > 0 时允许 wait_for_window() 在内部复用单次窗口检查结果，对最小化场景
                 # 放宽到 WINDOW_MINIMIZED_WAIT_SECONDS（仍受 input_deadline / _input_wait_limit 约束）。
-                from .input_base import _expand_minimized_window_wait
+                from .input_base import _expand_minimized_window_wait, input_deadline
                 wait_started = time.monotonic()
                 token = _expand_minimized_window_wait.set(timeout > 0)
                 try:
@@ -291,6 +291,9 @@ class Automation(metaclass=SingletonMeta):
                 waited = time.monotonic() - wait_started
                 if waited > 0:
                     deadline += waited
+                    op_deadline = input_deadline.get()
+                    if op_deadline is not None:
+                        deadline = min(deadline, op_deadline)
             try:
                 options = {"capture_deadline": deadline} if touch_device else {}
                 result = Screenshot.take_screenshot(
