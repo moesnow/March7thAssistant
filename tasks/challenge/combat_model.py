@@ -48,7 +48,7 @@ NON_ENERGY_ULT_KEYS: frozenset[str] = frozenset({
 
 # 具备单回合消耗 >=3 点战技点机制的角色（「天国@直播间」2 件套 32% 暴伤触发条件）
 THREE_SP_PER_TURN_KEYS: frozenset[str] = frozenset({
-    "Archer", "DanHengImbibitorLunae", "Qingque", "Sparxie",
+    "Archer", "DanHengImbibitorLunae", "Qingque", "RinTohsaka", "Sparxie",
 })
 
 

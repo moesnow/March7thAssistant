@@ -1442,6 +1442,9 @@ def test_combat_model_p2_regressions(monkeypatch):
     feixiao_live = _mk_entry("飞霄", "巡猎", "风", sets=[{"name": "天国@直播间", "pieces": 2}])
     feixiao_none = _mk_entry("飞霄", "巡猎", "风", sets=[])
     assert feixiao_live["dps_output"] == pytest.approx(feixiao_none["dps_output"])
+    rin_live = _mk_entry("远坂凛", "智识", "量子", sets=[{"name": "天国@直播间", "pieces": 2}])
+    rin_none = _mk_entry("远坂凛", "智识", "量子", sets=[])
+    assert rin_live["dps_output"] > rin_none["dps_output"] * 1.05
 
     # 5b) 「勿忘她的火焰」受赠对象遵循实际开战规则：击破姬子 + 大丽花 + 佩拉(攻击开怪) + 灵砂时，开战位为佩拉，姬子不误吃 32% 击破增伤
     himeko_break_no = [
