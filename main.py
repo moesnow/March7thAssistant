@@ -365,7 +365,7 @@ if sys.platform == 'win32':
             get_ui_profile(cfg)
             requires_admin = task_is_supported(requested, cfg) and not (
                 (requested == "screen_test" and backend == "adb")
-                or (requested == "kitchen" and backend == "cloud")
+                or (requested in ("kitchen", "dreamland") and backend == "cloud")
             )
         except InvalidGameConnection:
             requires_admin = False  # 由运行记录入口报告无效配置，无需提权。
@@ -549,7 +549,7 @@ if not adb_check_only and not is_docker_started():
 
 # 会操控游戏或替换程序文件的任务：同一时间只允许一个在运行
 EXCLUSIVE_ACTIONS = PAUSABLE_TASKS | {
-    "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen",
+    "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen", "dreamland",
 }
 
 
@@ -928,6 +928,27 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         publish_progress(phase="execute")
         task_power_request.acquire(log)
         return adb_check.run(game.get_game_controller("adb"))
+
+    if action == "dreamland":
+        from tools.dreamland import EpilogueWalkRequired, enter_dreamland, fast_input, game_screen_ready, run_flow
+
+        publish_progress(phase="launch")
+        game.start(screen_ready=game_screen_ready, preserve_cloud_session=True)
+        publish_progress(phase="execute")
+        try:
+            with fast_input():
+                enter_dreamland(timeout=90, echo=log.info)
+                completed = run_flow(max_minutes=90, echo=log.info)
+        except EpilogueWalkRequired as error:
+            log.warning(str(error))
+            run_session.note(reason=error.reason, error=str(error))
+            return False
+        if not completed:
+            message = "二相乐园游梦记尚有部分限时项未自动清完，请检查活动内「限时奖励」进度"
+            log.warning(message)
+            run_session.note(error=message)
+            return False
+        return True
 
     if action == "kitchen":
         from pathlib import Path

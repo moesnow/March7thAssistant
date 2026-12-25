@@ -277,7 +277,7 @@ class FakeWebCloudController:
         ):
             assert task_is_supported(allowed, cfg) is True, allowed
         for blocked in (
-            "unknowabletemp", "currencywarstemp", "divergenttemp", "kitchen",
+            "unknowabletemp", "currencywarstemp", "divergenttemp", "kitchen", "dreamland",
             "app_update", "notify", "fight", "universe", "workflow",
         ):
             assert task_is_supported(blocked, cfg) is False, blocked

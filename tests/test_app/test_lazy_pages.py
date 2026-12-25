@@ -117,7 +117,7 @@ def test_startup_schedules_remembered_autoplot(window, monkeypatch, qtbot):
     ('external', 'power', False), ('manual', 'main', False),
     ('full', 'main', False), ('overview', 'power', False), ('shortcut', 'daily', False),
     ('tools', 'screen_test', False), ('tools', 'character_export', False),
-    ('tools', 'redemption', False), ('special', 'kitchen', False),
+    ('tools', 'redemption', False), ('special', 'kitchen', False), ('special', 'dreamland', False),
     pytest.param('tools', 'mobileui_update', False,
                  marks=pytest.mark.skipif(sys.platform != 'win32', reason='触屏模式入口仅支持 Windows')),
     ('notify', 'notify', False),

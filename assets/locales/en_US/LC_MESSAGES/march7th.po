@@ -15785,3 +15785,52 @@ msgstr "Used for logs, help code blocks, and run hints. Restart to apply."
 #: app/content/tasks/assets.py:11
 msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
 msgstr "Run Smart Discard when relic bag is full, salvaging discarded 5-star and 4-star or lower relics"
+
+#: utils/tasks.py:46
+msgid "二相乐园游梦记"
+msgstr "Planarcadia Dreamscape"
+
+#: module/special_catalog.py:72
+msgid "自动完成「二相乐园游梦记」（「嗯呢」乐园交响！）：推进剧情 10 关、无尽模式第 3 波、基地趣闻与狸狸情报网帖子，并领取奖励。"
+msgstr ""
+"Automatically plays the Planarcadia Dreamscape event: clears all 10 story "
+"stages, Endless Mode Wave 3, base anecdotes, forum posts, and claims "
+"rewards."
+
+#: module/special_catalog.py:72
+msgid "需先解锁「深潜探索」中的「二维市区」"
+msgstr "Unlock the first Deep Dive region (2D Downtown) in advance"
+
+#: module/special_catalog.py:72
+msgid "打完 3-4 后尾声「回旋」需手动跑图找艾莲，程序会在此停住提示，跑完后再运行一次即可继续无尽与领奖"
+msgstr ""
+"After Stage 3-4, the epilogue requires walking to Ellen manually; the task "
+"pauses with a prompt and resumes Endless Mode and rewards on the next run"
+
+#: module/special_catalog.py:72
+msgid "游戏语言用简体中文，先停在大世界、活动札记或活动界面内"
+msgstr ""
+"Use Simplified Chinese in-game and start from the overworld, Travel Log, or "
+"event screen"
+
+#: app/content/special_model.py:30
+msgid "主线 10 关已完成，请在游戏里手动跑完尾声「回旋」剧情后再次运行"
+msgstr ""
+"All 10 story stages are cleared; finish the epilogue walk in-game and run "
+"again"
+
+#: module/special_catalog.py:72
+msgid "中途异常或停止时，处理完当前画面后再运行即可按实时进度接续（已通关卡不重打；无尽模式停在局内会先结算再补波次）"
+msgstr "If stopped or interrupted midway, handle the current screen and run again to resume from live progress (cleared stages are skipped; an in-battle Endless run settles first before finishing remaining waves)"
+
+#: module/content_pages.py:120
+msgid "活动选项"
+msgstr "Event Options"
+
+#: app/content/special/dreamland.py:9
+msgid "跳过剧情"
+msgstr "Skip Story"
+
+#: app/content/special/dreamland.py:10
+msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
+msgstr "Automatically skips event cutscenes, dialogue, and anecdotes when enabled. Off by default (pauses passively until you finish watching). The story is genuinely fun, so skipping is not recommended"
