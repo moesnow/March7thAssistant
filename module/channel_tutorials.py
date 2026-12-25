@@ -280,6 +280,42 @@ TUTORIALS = {
 
 <h4>四、参考链接</h4>
 <p><a href="https://sc3.ft07.com/">Server酱³ 官网</a></p>""",
+    "serverchanmax": """<h4>一、什么是 Server酱 Max？</h4>
+<p>Server酱 Max（SCMax）是新一代独立 App 推送服务，支持 iOS 和 Android，通过专属 App 接收通知，支持 Markdown、通知栏摘要和标签分类。</p>
+
+<h4>二、配置步骤</h4>
+
+<p><b>第 1 步：注册并安装 App</b></p>
+<ol>
+<li>访问 <a href="https://max.ft07.com/">Server酱 Max 官网</a> 登录控制台</li>
+<li>下载并安装 Server酱 Max App（支持 iOS 和 Android）</li>
+</ol>
+
+<p><b>第 2 步：获取 SendKey</b></p>
+<ol>
+<li>在控制台进入 <a href="https://max.ft07.com/keys">Key 管理</a></li>
+<li>复制以 <code>scx-</code> 开头的 SendKey</li>
+</ol>
+
+<p><b>第 3 步：配置到 March7thAssistant</b></p>
+<ol>
+<li>在本软件中，找到「消息推送」设置</li>
+<li>开启「启用消息推送」总开关</li>
+<li>在「添加渠道」中选择「Server酱 Max」</li>
+<li>在「SendKey」输入框中粘贴刚才获取的 SendKey</li>
+<li>可选：点击下方的「发送测试」按钮测试，确认能收到消息</li>
+<li>点击「保存」按钮完成添加并启用渠道</li>
+</ol>
+
+<div class="tip">💡 <b>提示</b>：通知栏摘要和标签为可选参数，不填也能正常推送。发送测试只使用当前表单内容，不会保存配置，测试完成后仍需点击「保存」。SendKey 属于敏感凭证，请勿泄露给他人。</div>
+
+<h4>三、常见问题</h4>
+
+<p><b>Q：发送测试后 App 没收到？</b></p>
+<p>A：请检查手机的通知权限设置，并确认是否已在 App 内登录对应账号。</p>
+
+<h4>四、参考链接</h4>
+<p><a href="https://doc.max.ft07.com/api/">Server酱 Max API 文档</a></p>""",
     "onebot": """<h4>一、什么是 OneBot？</h4>
 <p>OneBot 是一个聊天机器人应用接口标准，支持多种 QQ 机器人实现（如 Lagrange、NapCat 等）。通过配置 OneBot，可以让机器人向你或群组发送通知。</p>
 

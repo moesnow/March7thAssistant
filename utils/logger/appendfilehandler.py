@@ -1,5 +1,6 @@
 import logging
 import os
+from datetime import date
 
 FILE_APPEND_DATA = 0x0004
 SYNCHRONIZE = 0x00100000
@@ -22,6 +23,29 @@ class AppendFileHandler(logging.FileHandler):
 
     def _open(self):
         return _AppendStream(self.baseFilename, self.encoding or "utf-8", self.errors or "strict")
+
+
+class DailyAppendFileHandler(AppendFileHandler):
+    """跨天后首次写入时切换到当天文件，沿用多进程安全的追加方式。"""
+
+    def __init__(self, directory, **kwargs):
+        self.directory = os.path.abspath(directory)
+        super().__init__(self._daily_path(), **kwargs)
+
+    def _daily_path(self):
+        return os.path.join(self.directory, f"{date.today()}.log")
+
+    def emit(self, record):
+        try:
+            path = self._daily_path()
+            if path != self.baseFilename:
+                if self.stream is not None:
+                    self.stream.close()
+                    self.stream = None
+                self.baseFilename = path
+            super().emit(record)
+        except OSError:
+            self.handleError(record)
 
 
 class _AppendStream:

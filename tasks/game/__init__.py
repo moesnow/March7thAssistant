@@ -208,8 +208,10 @@ def _start_local_touch_game():
             return False
         if screen.get_current_screen(autotry=False):
             return True
-        auto.click_element("./assets/touch_720/images/screen/click_enter.png", "image", 0.9,
-                           crop=(840 / 1920, 930 / 1080, 240 / 1920, 130 / 1080))
+        if auto.click_element("./assets/touch_720/images/screen/click_enter.png", "image", 0.9,
+                              crop=(840 / 1920, 930 / 1080, 240 / 1920, 130 / 1080)):
+            return False
+        screen.dismiss_startup_popup(take_screenshot=True)
         return False
 
     with controller.launch_touch_game(profile.resolution):
@@ -237,8 +239,11 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                         if auto.click_element("确认", "text", crop=(0.35, 0.59, 0.30, 0.17)):
                             log.info("已关闭 Android 启动时的网络提示，重新检查游戏画面")
                         return
-                    if screen.get_current_screen(autotry=False, max_retries=1) and screen.can_change_from(screen.current_screen, "main"):
-                        screen.change_to("main", max_recursion=0)
+                    if screen.get_current_screen(autotry=False, max_retries=1):
+                        if screen.can_change_from(screen.current_screen, "main"):
+                            screen.change_to("main", max_recursion=0)
+                        return
+                    screen.dismiss_startup_popup(take_screenshot=False)
             except AdbError as error:
                 if error.code not in {"frame_timeout", "frame_clock_unavailable"}:
                     raise
@@ -712,7 +717,7 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                 recovery_attempted = True
             else:
                 with screenshot_retry_timeout(0):
-                    screen.dismiss_story_recap(take_screenshot=False)
+                    screen.dismiss_startup_popup(take_screenshot=False)
         readiness_error = None if ready else login_error or readiness_error
         return ready
 
@@ -946,9 +951,41 @@ def wait_after_cloud_zero_duration(error):
     return True
 
 
+_LAUNCHER_MAIN_BUTTON_REGION = (0.60, 0.70, 0.40, 0.30)
+_LAUNCHER_PRE_DOWNLOAD_REGION = (0.50, 0.70, 0.45, 0.30)
+_LAUNCHER_DIALOG_REGION = (0.15, 0.15, 0.70, 0.75)
+
+_LAUNCHER_LATER_TEXTS = ("稍后", "稍後", "稍后更新", "稍後更新", "Later", "後で", "나중에")
+_LAUNCHER_SELF_UPDATE_TEXTS = ("立即更新", "Update Now", "今すぐ更新", "지금 업데이트")
+_LAUNCHER_UPDATE_GAME_TEXTS = ("更新游戏", "更新遊戲", "Update", "Update Game", "ゲームを更新", "ゲーム更新", "업데이트", "게임 업데이트")
+_LAUNCHER_START_GAME_TEXTS = ("开始游戏", "開始遊戲", "ゲーム開始", "게임 실행", "Start Game", "START GAME", "Launch Game", "Launch", "Play", "PLAY")
+_LAUNCHER_RETRY_TEXTS = ("重试", "重試", "Retry", "再試行", "다시 시도")
+_LAUNCHER_PRE_DOWNLOAD_TEXTS = ("预下载", "預先下載", "預下載", "Pre-Installation", "Pre-Install", "Pre-Download", "事前ダウンロード", "사전 다운로드")
+_LAUNCHER_CONFIRM_DOWNLOAD_TEXTS = ("确认下载", "確認下載", "Confirm Download", "Confirm", "ダウンロードを確認", "確認", "확인", "다운로드 확인")
+_LAUNCHER_READY_TEXTS = (
+    _LAUNCHER_LATER_TEXTS
+    + _LAUNCHER_SELF_UPDATE_TEXTS
+    + _LAUNCHER_UPDATE_GAME_TEXTS
+    + _LAUNCHER_START_GAME_TEXTS
+    + _LAUNCHER_PRE_DOWNLOAD_TEXTS
+    + _LAUNCHER_RETRY_TEXTS
+)
+
+
+def _notify_launcher_event(message, launcher_auto):
+    """推送启动器更新/预下载通知：窗口未最小化时附带后台截图，最小化时仅发送文字消息。"""
+    screenshot = launcher_auto.capture_notification_screenshot()
+    if screenshot is not None:
+        Base.send_notification_with_screenshot(message, NotificationLevel.ALL, screenshot)
+    else:
+        log.info(message)
+        notif.notify(content=message, level=NotificationLevel.ALL)
+
+
 def _start_launcher_and_get_automation(game):
     """启动米哈游启动器并返回 (launcher, launcher_auto)。
-    若无法找到路径，返回 (None, None)。若启动器未切换到窗口，返回 (launcher, None)。"""
+    全程使用后台 UIA / PrintWindow 识别与子窗口消息点击，不强制将启动器切到前台。
+    若无法找到路径，返回 (None, None)。若等待窗口超时，返回 (launcher, None)。"""
     from module.game.launcher import LauncherController
     if game is None:
         game = "hkrpg_global" if cfg.launcher_title_name == "HoYoPlay" else "hkrpg_cn"
@@ -963,29 +1000,59 @@ def _start_launcher_and_get_automation(game):
     launcher = LauncherController(path=path, process_name=cfg.launcher_process_name, window_name=cfg.launcher_title_name, logger=log)
     if not launcher.start_game_process(f"--game={game}"):
         return None, None
-    time.sleep(10)
-    if launcher.switch_to_game():
-        time.sleep(5)
-        from module.automation.launcher_automation import LauncherAutomation
-        launcher_auto = LauncherAutomation(cfg.launcher_title_name, log)
-        return launcher, launcher_auto
-    return launcher, None
+    if not launcher.wait_for_window(timeout=30):
+        log.error("等待启动器窗口超时")
+        return launcher, None
+    from module.automation.launcher_automation import LauncherAutomation
+    launcher_auto = LauncherAutomation(
+        cfg.launcher_title_name,
+        log,
+        hwnd_resolver=launcher.get_window_handle,
+        process_name=cfg.launcher_process_name,
+    )
+    launcher_auto.wait_for_ready(_LAUNCHER_READY_TEXTS, timeout=20, poll_interval=1.0)
+    # 首页初次渲染会先显示缓存按钮，稍等片刻让启动器的异步版本/更新弹窗请求完成。
+    pause_ctl.checkpoint()
+    time.sleep(3)
+    return launcher, launcher_auto
 
 
 def _handle_launcher_self_update(launcher, launcher_auto):
     """处理启动器自身更新：优先点击“稍后”，否则点击“立即更新”并等待完成。"""
     # 查找启动器自身更新按钮并点击，如有稍后按钮优先点击
-    if launcher_auto.click_element("稍后", "text"):
+    if launcher_auto.click_element(_LAUNCHER_LATER_TEXTS, "text", include=False):
         log.info("已点击稍后更新启动器按钮")
-        time.sleep(5)
+        time.sleep(2)
         return True
 
-    if launcher_auto.click_element("立即更新", "text"):
+    initial_pid = launcher.get_process_id()
+    if launcher_auto.click_element(_LAUNCHER_SELF_UPDATE_TEXTS, "text", include=False):
         log.info("已点击启动器更新按钮，等待更新完成...")
-        Base.send_notification_with_screenshot("检测到启动器可更新已开始下载", NotificationLevel.ALL, launcher_auto.screenshot)
-        time.sleep(10)
+        _notify_launcher_event("检测到启动器可更新已开始下载", launcher_auto)
+        time.sleep(5)
+
+        def self_update_ready():
+            pause_ctl.checkpoint()
+            current_pid = launcher.get_process_id()
+            if not current_pid:
+                return False
+            restarted = bool(initial_pid and current_pid != initial_pid)
+            if not restarted and (
+                launcher_auto.find_element(_LAUNCHER_SELF_UPDATE_TEXTS, "text", include=False)
+                or launcher_auto.has_dialog()
+            ):
+                return False
+            return bool(
+                launcher_auto.find_element(
+                    _LAUNCHER_UPDATE_GAME_TEXTS + _LAUNCHER_START_GAME_TEXTS,
+                    "text",
+                    crop=_LAUNCHER_MAIN_BUTTON_REGION,
+                    include=False,
+                )
+            )
+
         # 等待启动器更新完成，最长等待60分钟
-        if not wait_until(lambda: launcher_auto.find_element(("更新游戏", "开始游戏"), "text"), 60 * 60, period=30):
+        if not wait_until(self_update_ready, 60 * 60, period=15):
             launcher.stop_game()
             log.error("等待启动器更新超时")
             return False
@@ -995,18 +1062,33 @@ def _handle_launcher_self_update(launcher, launcher_auto):
 
 def _click_update_game_and_wait(launcher, launcher_auto):
     """点击“更新游戏”并等待完成，失败或超时返回 False。"""
-    if launcher_auto.click_element("更新游戏", "text"):
+    if launcher_auto.click_element(
+        _LAUNCHER_UPDATE_GAME_TEXTS,
+        "text",
+        max_retries=8,
+        crop=_LAUNCHER_MAIN_BUTTON_REGION,
+        include=False,
+        retry_delay=1.0,
+    ):
         log.info("已点击更新游戏按钮，等待更新完成...")
-        Base.send_notification_with_screenshot("检测到游戏可更新已开始下载", NotificationLevel.ALL, launcher_auto.screenshot)
+        _notify_launcher_event("检测到游戏可更新已开始下载", launcher_auto)
 
         def check_update_complete():
             """检查更新是否完成，同时处理重试按钮"""
+            pause_ctl.checkpoint()
             # 检查是否有重试按钮，如果有则点击
-            if launcher_auto.click_element("重试", "text"):
+            if launcher_auto.click_element(_LAUNCHER_RETRY_TEXTS, "text", include=False):
                 log.info("检测到重试按钮，正在点击...")
                 return False
             # 检查是否已出现开始游戏按钮（表示更新完成）
-            return launcher_auto.find_element("开始游戏", "text")
+            return bool(
+                launcher_auto.find_element(
+                    _LAUNCHER_START_GAME_TEXTS,
+                    "text",
+                    crop=_LAUNCHER_MAIN_BUTTON_REGION,
+                    include=False,
+                )
+            )
 
         # 等待更新完成，最长等待 cfg.update_game_timeout 小时
         if not wait_until(check_update_complete, cfg.update_game_timeout * 60 * 60, period=60):
@@ -1021,13 +1103,32 @@ def _click_update_game_and_wait(launcher, launcher_auto):
 
 def _click_pre_download(launcher, launcher_auto):
     """点击“预下载”并确认下载，成功返回 True。"""
-    if launcher_auto.click_element("预下载", "text"):
-        time.sleep(10)
-        if launcher_auto.click_element("确认下载", "text"):
+    if launcher_auto.click_element(
+        _LAUNCHER_PRE_DOWNLOAD_TEXTS,
+        "text",
+        max_retries=8,
+        crop=_LAUNCHER_PRE_DOWNLOAD_REGION,
+        include=False,
+        retry_delay=1.0,
+    ):
+        def click_confirm():
+            pause_ctl.checkpoint()
+            return bool(
+                launcher_auto.click_element(
+                    _LAUNCHER_CONFIRM_DOWNLOAD_TEXTS,
+                    "text",
+                    crop=_LAUNCHER_DIALOG_REGION,
+                    include=False,
+                )
+            )
+
+        if wait_until(click_confirm, 15, period=1):
             log.info("已点击预下载按钮...")
-            Base.send_notification_with_screenshot("检测到预下载已开始下载", NotificationLevel.ALL, launcher_auto.screenshot)
+            _notify_launcher_event("检测到预下载已开始下载", launcher_auto)
             # 暂不等待预下载完成（按钮：已完成）
             return True
+        log.warning("已点击预下载按钮，但等待确认下载按钮超时")
+        return False
     log.info("未找到预下载按钮，可能已是最新版本")
     return False
 
@@ -1042,7 +1143,7 @@ def update_via_launcher(game=None):
     if launcher is None:
         return
 
-    # 如果无法切换到启动器窗口，则直接关闭并返回
+    # 如果未检测到启动器窗口，则直接关闭并返回
     if launcher_auto is None:
         launcher.stop_game()
         return
@@ -1067,7 +1168,7 @@ def pre_download_via_launcher(game=None):
     if launcher is None:
         return
 
-    # 如果无法切换到启动器窗口，则直接关闭并返回
+    # 如果未检测到启动器窗口，则直接关闭并返回
     if launcher_auto is None:
         launcher.stop_game()
         return

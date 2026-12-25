@@ -8,6 +8,7 @@ import threading
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
+from app.common.notice import NoticeLevel
 from app.common.run_result import RUN_TONES
 from module.accounts import layers, snapshots, status
 from module.accounts.differences import differences
@@ -22,6 +23,14 @@ from utils import runs
 from utils.desktop import open_path
 from utils.registry import gameaccount
 from module.overview.run_data import Outcome
+
+
+class _AccountWarning(Outcome):
+    """操作受限或只完成了一部分，仍需阻止后续动作。"""
+
+
+def account_rejection_level(result: Outcome, default: NoticeLevel = NoticeLevel.ERROR) -> NoticeLevel:
+    return NoticeLevel.WARNING if isinstance(result, _AccountWarning) else default
 
 
 @dataclass(frozen=True)
@@ -400,25 +409,31 @@ class AccountModel(QObject):
                 return Outcome(False, tr("无法读写账号文件或登录信息：{error}").format(error=str(error)))
             return Outcome(False, reason_text(getattr(error, "reason", None), tr(str(error))))
 
-    def _change(self, operation):
+    def _write_guard(self, *, selecting=False):
+        # 只读时不能切换正在查看的账号。提交设置时被拒绝则是保存失败。
+        rejected = _AccountWarning if selecting else Outcome
         if self.binding_blocked():
-            return Outcome(False, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"))
+            return rejected(False, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"))
         if self.readonly():
-            return Outcome(False, tr("账号资料当前只读"))
+            return rejected(False, tr("账号资料当前只读"))
+        return None
+
+    def _change(self, operation, *, selecting=False):
+        if (blocked := self._write_guard(selecting=selecting)) is not None:
+            return blocked
         if self._working:
-            return Outcome(False, tr("正在处理账号操作，请稍后再试"))
+            return _AccountWarning(False, tr("正在处理账号操作，请稍后再试"))
         result = self._outcome(operation)
+        # 写入本身失败时始终保留 _outcome 的错误，不能被后续刷新结果覆盖。
         if not self.refresh() and result.ok:
-            return Outcome(False, tr("账号设置已保存，但读取最新账号配置失败，请稍后重试"))
+            return _AccountWarning(False, tr("账号设置已保存，但读取最新账号配置失败，请稍后重试"))
         return result
 
     def _background(self, operation, after=None):
-        if self.binding_blocked():
-            return Outcome(False, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"))
-        if self.readonly():
-            return Outcome(False, tr("账号资料当前只读"))
+        if (blocked := self._write_guard()) is not None:
+            return blocked
         if self.busy():
-            return Outcome(False, tr("任务或账号操作正在运行，请稍后再试"))
+            return _AccountWarning(False, tr("任务或账号操作正在运行，请稍后再试"))
         self._working = True
         def worker():
             try:
@@ -433,18 +448,21 @@ class AccountModel(QObject):
 
     def _completed(self, result, after):
         self._working = False
-        self.refresh()
-        self.operationFinished.emit(result)
+        # 后续回调依据后台操作本身的结果，界面还要说明账号资料是否已刷新。
+        feedback = result
+        if not self.refresh() and result.ok:
+            feedback = _AccountWarning(False, result.text + "\n" + tr("账号配置同步失败"))
+        self.operationFinished.emit(feedback)
         if result.ok and after:
             after()
 
     def set_current(self, uid):
         self._finish_editing()
-        return self._change(lambda: self.store.set_current(uid))
+        return self._change(lambda: self.store.set_current(uid), selecting=True)
 
     def set_enabled(self, on):
         if self.busy():
-            return Outcome(False, tr("任务正在运行，结束后才能更改多账号开关"))
+            return _AccountWarning(False, tr("任务正在运行，结束后才能更改多账号开关"))
         self._finish_editing()
         return self._change(lambda: layers.set_enabled(self.store, self.config, bool(on)))
 
@@ -456,7 +474,7 @@ class AccountModel(QObject):
 
     def set_switch_method(self, method):
         if self.busy():
-            return Outcome(False, tr("任务正在运行，结束后才能更改切换方式"))
+            return _AccountWarning(False, tr("任务正在运行，结束后才能更改切换方式"))
         return self._change(lambda: self.store.set_switch_method(method))
 
     def set_login_hint(self, uid, hint):
@@ -480,7 +498,7 @@ class AccountModel(QObject):
 
     def save_credentials(self, uid, login, password):
         if not login or not password:
-            return Outcome(False, tr("账号和密码都需要填写"))
+            return _AccountWarning(False, tr("账号和密码都需要填写"))
         return self._change(lambda: self.store.save_credentials(uid, login, password))
 
     def clear_credentials(self, uid):
@@ -497,7 +515,7 @@ class AccountModel(QObject):
                     if a.get("status") in ("running", "waiting")}
         reserved.add((record.get("account") or {}).get("uid"))
         if self.busy() and (uid in reserved or not any(reserved)):
-            return Outcome(False, tr("此账号正在运行或等待轮流，暂时无法删除"))
+            return _AccountWarning(False, tr("此账号正在运行或等待轮流，暂时无法删除"))
         return self._change(lambda: self.store.delete(uid))
 
     def add_current(self, name, path="", expected_uid=None, hint=None):
@@ -539,10 +557,10 @@ class AccountModel(QObject):
         return self._background(clear)
 
     def switch_to(self, uid):
-        if self.readonly():
-            return Outcome(False, tr("账号资料当前只读"))
+        if (blocked := self._write_guard(selecting=True)) is not None:
+            return blocked
         if sys.platform != "win32":
-            return Outcome(False, tr("切换登录需要 Windows 本地客户端"))
+            return _AccountWarning(False, tr("切换登录需要 Windows 本地客户端"))
         active = self.active()
         if active:
             result = self.set_current(uid)
@@ -552,20 +570,20 @@ class AccountModel(QObject):
         if info is not None and info.switch_method == "game":
             # 不写注册表：按账号运行时在游戏登录框里切换。
             return (Outcome(True, tr("已切换查看的账号，按账号运行时会在游戏登录框里切换")) if active else
-                    Outcome(False, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它")))
+                    _AccountWarning(False, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它")))
         try:
             in_use = self.busy() or bool(running_clients())
         except (OSError, RuntimeError) as error:
             return Outcome(False, reason_text(getattr(error, "reason", None), str(error)))
         if in_use:
             return (Outcome(True, tr("已切换查看的账号，下次运行时切换登录")) if active else
-                    Outcome(False, tr("游戏或任务仍在运行，请结束后再切换登录")))
+                    _AccountWarning(False, tr("游戏或任务仍在运行，请结束后再切换登录")))
         return self.prepare_login(uid)
 
     def prepare_login(self, uid, after=None):
         info = next((a for a in self._infos if a.uid == uid), None)
         if info is not None and info.switch_method == "game":
-            return Outcome(False, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它"))
+            return _AccountWarning(False, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它"))
 
         def switch():
             snapshots.switch_login(self.store, uid)

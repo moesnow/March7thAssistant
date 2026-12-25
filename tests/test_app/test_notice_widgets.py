@@ -1,3 +1,6 @@
+import ast
+from pathlib import Path
+
 import pytest
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QWidget
@@ -8,6 +11,21 @@ from app.common.icon import NoticeIcon
 from app.common.notice import NoticeLevel
 from app.components.notice_bar import InfoBar, NoticeBar, show_notice
 from app.pages.common import NoticeStrip
+
+
+def test_floating_notices_use_project_infobar():
+    # 第三方警告和项目警告返回同一个枚举，但第三方画的是圆形图标。
+    app = Path(__file__).resolve().parents[2] / "app"
+    violations = []
+    for path in app.rglob("*.py"):
+        if path == app / "components" / "notice_bar.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "qfluentwidgets":
+                if any(alias.name == "InfoBar" for alias in node.names):
+                    violations.append(f"{path.relative_to(app)}:{node.lineno}")
+    assert not violations, f"请从 app.components.notice_bar 导入 InfoBar 或 show_notice：{violations}"
 
 
 def _render_icon(widget):

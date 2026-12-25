@@ -2,10 +2,11 @@
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QHBoxLayout, QTreeWidgetItem, QVBoxLayout
 from qfluentwidgets import (
-    BodyLabel, FluentIcon as FIF, InfoBar, InfoBarPosition, MessageBoxBase, PushButton, SubtitleLabel, ToolButton,
+    BodyLabel, FluentIcon as FIF, InfoBarPosition, MessageBoxBase, PushButton, SubtitleLabel, ToolButton,
     TreeWidget,
 )
 
+from app.components.notice_bar import InfoBar
 from module.config import cfg
 from module.localization import tr
 from module.overview import plan

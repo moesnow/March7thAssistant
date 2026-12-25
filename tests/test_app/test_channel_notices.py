@@ -8,6 +8,7 @@ from qfluentwidgets import InfoBarIcon, InfoBarPosition
 from app.common.icon import NoticeIcon
 from app.components.notice_bar import InfoBar
 from app.content import backend, notify_model
+from app.overview.style import tone
 from app.pages.notify import ChannelDialog, ChannelPanel, ChannelRow
 from module.channel_catalog import CHANNEL_BY_ID
 from module.localization import tr
@@ -36,6 +37,32 @@ def test_channel_row_follows_last_delivery_and_enabled_state(content_window):
     widget.setRow(row)
     assert widget.statusIcon.isHidden() and widget.statusLabel.text() == row.summary
     changed.assert_not_called()
+
+
+@pytest.mark.parametrize("key, kind, icon", [
+    ("notify_telegram_token", "warning", InfoBarIcon.WARNING),
+    ("", "error", InfoBarIcon.ERROR),
+])
+def test_channel_validation_and_save_failure_use_distinct_levels(content_window, monkeypatch, key, kind, icon):
+    model = notify_model.NotifyModel(content_window)
+    # 同一文案，结果按字段校验或整体保存失败判定。
+    errors = {key: "请检查设置"}
+    monkeypatch.setattr(model, "save", lambda *_: errors)
+    monkeypatch.setattr(model, "set_enabled", lambda *_: errors)
+    content_window.resize(1024, 768)
+    content_window.show()
+    dialog = ChannelDialog(model, "telegram", content_window)
+    dialog.show()
+    dialog.yesButton.click()
+    label = dialog.errors[key] if key else dialog.formError
+    assert dialog.isVisible() and label.isVisible()
+    assert label.lightColor == label.darkColor == tone(kind)[1]
+    dialog.reject()
+
+    panel = ChannelPanel(content_window, model, content_window)
+    panel._enable("telegram", True)
+    bar, = content_window.findChildren(InfoBar)
+    assert bar.icon == icon and bar.content == errors[key]
 
 
 def test_missing_qq_credentials_warn_before_binding(content_window, monkeypatch):

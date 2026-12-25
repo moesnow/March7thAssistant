@@ -377,7 +377,8 @@ internal fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FlowRow(
-                Modifier.fillMaxWidth().evernightBackground(alpha = 0.82f).padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().evernightBackground(alpha = 0.82f, snowy = LocalChristmas.current)
+                    .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -423,9 +424,7 @@ internal fun HomeScreen(
             if (web == WebSetup.VERSION_LOW && !state.busy) {
                 WebViewUpdateCard(state, actions, showUpdate = false)
             }
-            if (state.showGameNotice) {
-                gameNotice?.let { Notice(state.gameNoticeLevel, tr(it)) }
-            }
+            gameNotice?.let { Notice(state.gameNoticeLevel, tr(it)) }
             val degraded = state.degradedNotices()
             if (degraded.isNotEmpty()) {
                 Notice(NoticeEvent.DEGRADED.level, degraded.map { tr(it) }.joinToString("\n"))
@@ -732,7 +731,7 @@ private fun Hero(
     val shape = MaterialTheme.shapes.extraLarge
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = HeroArtHeight)) {
         // 各姿势共享画幅，窄屏上给文字保留空间。
-        val artWidth = minOf(148.dp, maxWidth * 0.42f)
+        val artWidth = minOf(HeroArtWidth, maxWidth * 0.42f)
         // 背景和星轨保留圆角，前景人偶可以弹到横幅上方。
         Box(Modifier.matchParentSize().clip(shape).background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd)))) {
             if (appearance.intro != null) EvernightSky(false, artWidth / 2, Modifier.matchParentSize())
@@ -985,6 +984,9 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                     }) { Text(tr(if (canStart) R.string.enable_compatible_mode_start else R.string.enable_compatible_mode)) }
                 } else {
                     TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
+                }
+                ErrorFix.OFFICIAL_DOWNLOAD -> TextButton({ actions.openUpdateUrl(UpdateSource.GITHUB.pageUrl) }) {
+                    Text(tr(R.string.open_official_download))
                 }
                 ErrorFix.SWITCH_CLIENT -> switchPlan?.let { plan ->
                     if (plan.startImmediately) {

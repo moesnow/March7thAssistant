@@ -44,6 +44,7 @@ AVAILABLE_TASKS = {
     "screen_test": "界面可切换性测试",
     "character_export": "角色面板导出",
     "kitchen": "欢闹厨房",
+    "preset_sync": "同步预设编队",
 }
 
 CLI_ONLY_TASKS = {
@@ -150,6 +151,7 @@ PAUSABLE_TASKS = frozenset({
     "screen_test",
     "character_export",
     "kitchen",
+    "preset_sync",
 })
 
 

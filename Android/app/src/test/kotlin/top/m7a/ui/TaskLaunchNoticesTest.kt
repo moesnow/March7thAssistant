@@ -132,9 +132,26 @@ class TaskLaunchNoticesTest {
         assertEquals(R.string.error_login_title, errorInfo(code, game = login)?.title)
         assertEquals(R.string.error_exit_dialog_title, errorInfo(code, game = exit)?.title)
         assertEquals(R.string.error_manual_action_title, errorInfo(code)?.title)
-        assertEquals(R.string.error_exit_dialog_advice, TaskState(game = exit).gameNoticeText)
-        assertEquals(R.string.error_manual_action_advice, TaskState(game = unknown).gameNoticeText)
-        assertEquals(R.string.home_manual_login_notice, TaskState(game = login).gameNoticeText)
+        val waiting = TaskState(phase = TaskPhase.WAITING_FOR_GAME)
+        assertEquals(R.string.error_exit_dialog_advice, waiting.copy(game = exit).gameNoticeText)
+        assertEquals(R.string.error_manual_action_advice, waiting.copy(game = unknown).gameNoticeText)
+        assertEquals(R.string.home_manual_login_notice, waiting.copy(game = login).gameNoticeText)
+    }
+
+    @Test fun stoppingAndCleaningReplaceGameInstructionsEvenBeforeTheDisplayIsReleased() {
+        val running = TaskState(phase = TaskPhase.RUNNING, displayId = 7, gameDisplayId = 0)
+        assertEquals(R.string.game_flashing_detail, whereCaption(running.copy(game = GameState.FLASHING)))
+        assertEquals(R.string.home_returning_detail, whereCaption(running.copy(game = GameState.RETURNING)))
+        assertEquals(R.string.game_move_retrying_detail, running.copy(game = GameState.RETRYING_MOVE).gameNoticeText)
+        for (game in GameState.entries) {
+            val stopping = running.copy(phase = TaskPhase.STOPPING, game = game)
+            val cleaning = stopping.copy(phase = TaskPhase.CLEANING)
+            assertNull(stopping.gameNoticeText)
+            assertEquals(R.string.home_stopping_detail, whereCaption(stopping))
+            assertNull(cleaning.gameNoticeText)
+            assertEquals(R.string.home_cleaning_detail, whereCaption(cleaning))
+            assertNull(cleaning.copy(phase = TaskPhase.FAILED).gameNoticeText)
+        }
     }
 
     @Test fun logHelpUsesOnlyTheCurrentManualReason() {

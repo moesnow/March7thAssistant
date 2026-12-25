@@ -122,7 +122,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         "webview_compatible_mode_required" -> ready.copy(
             phase = TaskPhase.FAILED, errorCode = name, steps = planned, config = config.copy(cloudCompatibleMode = false),
         )
-        "ready" -> ready
+        "ready", "unofficial-signature" -> ready
         "checking" -> ready.copy(privilege = Privilege.ROOT, permission = PermissionState.CHECKING)
         "recovering" -> ready.copy(service = ServiceState.RECOVERING)
         "install" -> ready.copy(permission = PermissionState.NOT_INSTALLED)
@@ -210,7 +210,7 @@ internal fun demoFrom(intent: Intent): Demo? {
     val baseLogs = if (web) WEB_SAMPLE else SAMPLE
     val logs = when {
         name in setOf(
-            "ready", "install", "start", "grant", "android17-shizuku", "android17-old-shizuku", "android17-official-shizuku", "root",
+            "ready", "unofficial-signature", "install", "start", "grant", "android17-shizuku", "android17-old-shizuku", "android17-official-shizuku", "root",
             "root-unchecked", "idle", "cloud",
         ) || name.startsWith("grant-") || name in WEB_SETUP_DEMOS -> emptyList()
         state.phase == TaskPhase.FAILED ->
@@ -258,6 +258,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         live = LiveView.entries.firstOrNull { it.name == intent.getStringExtra("live") },
         pageArg = intent.getStringExtra("page_arg"),
         homeTask = TaskId.entries.firstOrNull { it.name == intent.getStringExtra("home") },
+        unofficialSignaturePrompt = name == "unofficial-signature" || intent.getBooleanExtra("unofficial_signature", false),
     )
 }
 

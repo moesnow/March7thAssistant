@@ -274,14 +274,20 @@ class AdbGameController(GameControllerBase):
             # 只使用当前窗口的识别结果，不能把上个弹窗的操作带到新窗口。
             recovery = self._sdk_recovery
             action = None
+            classification = None
             if (recovery is not None and self._sdk_window_event is not None
                     and recovery.window == self._sdk_window_event.get("event_seq")):
-                if recovery.recognized:
+                classification = getattr(recovery, "classification", None)
+                if classification == "exit_dialog" or (classification is None and recovery.recognized):
                     action = "exit_dialog"
-                elif recovery.classification == "login_form":
+                elif classification == "login_form":
                     action = "login"
-            message = ("游戏退出确认未能自动取消，任务已中断，请取消退出后重新运行" if action == "exit_dialog"
-                       else "游戏需要手动登录，请在 Android 实体屏或模拟器中完成登录后重试")
+            if action == "exit_dialog":
+                message = "游戏退出确认未能自动取消，任务已中断，请取消退出后重新运行"
+            elif classification == "bilibili_privacy":
+                message = "B 服隐私政策提示未能自动同意，任务已中断，请在设备屏幕上处理后重新运行"
+            else:
+                message = "游戏需要手动登录，请在 Android 实体屏或模拟器中完成登录后重试"
             self._failure = AdbError(name, tr(message), manual_action=action)
         elif name == "game_exited":
             exited_pid = event.get("pid")
@@ -1040,7 +1046,7 @@ class AdbGameController(GameControllerBase):
                     self._sdk_recovery = SdkExitRecovery()
                 deadline = min(value for value in (capture_deadline, health_deadline, input_deadline.get(),
                                                    time.monotonic() + 15) if value is not None)
-                self._sdk_recovery.recover(self, deadline)
+                self._sdk_recovery.recover(self, deadline, startup=health_deadline is not None)
             pixels = _pixel_crop(crop)
             if not self._display_available():
                 result = False

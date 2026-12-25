@@ -14,6 +14,15 @@ def versionCodeValue = providers.gradleProperty('m7a.versionCode').getOrElse('1'
 if (!(versionCodeValue in 1..2_100_000_000)) {
     throw new GradleException('m7a.versionCode 必须在 1 到 2100000000 之间')
 }
+// 仅正式发版 CI 传入官方签名证书 SHA-256；本地自编译与普通 CI 留空，运行时不弹非官方签名警告。
+def officialReleaseCertSha256 = providers.gradleProperty('m7a.releaseCertSha256')
+    .getOrElse('')
+    .trim()
+    .replace(':', '')
+    .toLowerCase(java.util.Locale.ROOT)
+if (!officialReleaseCertSha256.isEmpty() && !(officialReleaseCertSha256 ==~ /[0-9a-f]{64}/)) {
+    throw new GradleException('m7a.releaseCertSha256 必须是 64 位十六进制 SHA-256 指纹')
+}
 def hostPython = providers.gradleProperty('m7a.hostPython')
 def wheelhouse = providers.gradleProperty('m7a.wheelhouse').getOrElse('build/wheelhouse')
 def shizukuVersion = '13.1.5'
@@ -47,6 +56,7 @@ android {
         versionCode = versionCodeValue
         versionName = new File(repo, 'assets/config/version.txt').getText('UTF-8').trim()
         buildConfigField 'String', 'SHIZUKU_SDK_VERSION', "\"${shizukuVersion}\""
+        buildConfigField 'String', 'OFFICIAL_RELEASE_CERT_SHA256', "\"${officialReleaseCertSha256}\""
         ndk {
             abiFilters.addAll(abi == 'universal' ? supportedAbis : [abi])
         }
@@ -134,14 +144,16 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         include 'module/game/__init__.py', 'module/game/adb*.py', 'module/game/base.py', 'module/game_clients.py'
         include 'module/game/android_cloud.py', 'module/game/cloud_errors.py', 'module/automation/webcloud_input.py'
         include 'module/automation/*.py'
-        exclude 'module/automation/cdp_input.py', 'module/automation/launcher_automation.py', 'module/automation/local_input.py'
+        exclude 'module/automation/cdp_input.py', 'module/automation/launcher_automation.py', 'module/automation/launcher_uia.py', 'module/automation/local_input.py'
         exclude 'module/automation/playcover_input.py'
         include 'module/localization/*.py', 'module/logger/*.py', 'module/notification/*.py'
         include 'module/ocr/*.py', 'module/screen/*.py'
         include 'dynamic_guide.py'
         include 'utils/color.py', 'utils/console.py', 'utils/dpi.py', 'utils/image_utils.py'
         include 'utils/pause.py', 'utils/singleton.py', 'utils/logger/*.py', 'utils/game_options.py', 'utils/wait.py'
+        include 'utils/memory_diagnostics.py'
         include 'utils/date.py', 'utils/game_key_templates.py', 'utils/tasks.py'
+        include 'utils/log_retention.py'
         include 'utils/paths.py', 'utils/data_files.py', 'utils/runs.py', 'utils/privacy.py'
         include 'utils/autoplot_config.py', 'utils/autoplot_detector.py', 'utils/screenshot_util.py'
         include 'tasks/base/base.py', 'tasks/base/list_drag.py', 'tasks/base/team.py', 'tasks/base/task_steps.py'
@@ -154,7 +166,8 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         include 'tasks/power/battle.py', 'tasks/power/policy.py', 'tasks/power/readout.py', 'tasks/power/supplement.py', 'tasks/power/team.py'
         include 'tasks/power/fuel_ticket.py', 'tasks/power/fuel_ticket_ui.py', 'tasks/power/weekly_relic_cleanup.py'
         include 'tasks/weekly/__init__.py', 'tasks/weekly/echoofwar.py', 'tasks/weekly/weekly_reward.py'
-        include 'tasks/weekly/currency_wars*.py', 'tasks/weekly/divergent_universe.py', 'tasks/weekly/unknowable*.py'
+        include 'tasks/weekly/currency_wars*.py', 'tasks/weekly/unknowable*.py'
+        include 'tasks/weekly/divergent_universe.py', 'tasks/weekly/divergent_cards.py', 'tasks/weekly/divergent_guide.py'
         include 'tasks/reward/*.py'
         include 'assets/config/config.example.yaml', 'assets/config/version.txt'
         include 'assets/config/ocr_replacements.json', 'assets/config/task_mappings.json'
@@ -177,7 +190,7 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         include 'assets/images/share/map/back.png', 'assets/images/share/plot/*.png', 'assets/images/share/redemption/*.png'
         include 'assets/images/share/relicset/*.png', 'assets/images/share/reward/*/*.png'
         include 'assets/images/share/synthesis/*.png', 'assets/images/share/unknowable/*.png'
-        include 'assets/images/share/universe/empty_character_slot.png', 'assets/images/share/warp/stellar_warp.png'
+        include 'assets/images/share/universe/empty_character_slot.png'
         include 'assets/images/zh_CN/activity/double/*.png', 'assets/images/zh_CN/base/click_close.png'
         include 'assets/images/zh_CN/base/confirm.png', 'assets/images/zh_CN/base/use.png'
         include 'assets/images/zh_CN/ember_exchange/*.png', 'assets/images/zh_CN/exception/*.png'

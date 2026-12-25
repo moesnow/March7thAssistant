@@ -318,7 +318,7 @@ def test_slow_ocr_log_separates_wall_and_thread_cpu_time(monkeypatch, cpu_ticks,
     engine._infer = Mock(return_value=[])
     engine.replace_strings = Mock(return_value=[])
     engine._maybe_collect_garbage = Mock()
-    engine._maybe_fallback_openvino_due_to_memory = Mock()
+    engine._check_ocr_memory = Mock()
     engine._use_dml = False
     engine._slow_threshold = 5.0
     engine._slow_count = 0

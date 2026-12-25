@@ -1511,6 +1511,17 @@ class TaskController private constructor(private val context: Context) {
                     // 日志开头写一行手机和版本，只截日志页的反馈也带着它。
                     appLog(LogLevel.INFO, it.environment)
                 }
+                val appSignature = context.checkAppSignature()
+                if (appSignature.status == AppSignatureStatus.UNOFFICIAL) {
+                    val details = listOfNotNull(
+                        appSignature.signerPrefix?.let { "签名 $it" },
+                        appSignature.apkSizeBytes?.let { "大小 $it 字节" },
+                    ).joinToString("，")
+                    val suffix = if (details.isEmpty()) "" else "（$details）"
+                    appLog(LogLevel.WARNING, "检测到非官方签名安装包$suffix；安装包可能因下载损坏后重新签名或被二次打包")
+                } else if (appSignature.status == AppSignatureStatus.READ_FAILED) {
+                    appLog(LogLevel.DEBUG, "未能读取当前安装包签名证书")
+                }
                 if (initialWebView != null) {
                     appLog(LogLevel.INFO, initialWebView.toLogSummary(Build.VERSION.RELEASE, Build.VERSION.SDK_INT))
                 }
@@ -1548,7 +1559,11 @@ class TaskController private constructor(private val context: Context) {
                 val message = "任务执行失败：${error.message}"
                 noteFailure(message)
                 appLog(LogLevel.ERROR, message)
-                result = if (isCancelled()) "stopped" else "runtime_error"
+                result = when {
+                    isCancelled() -> "stopped"
+                    isApkCorruptedThrowable(error) -> "apk_corrupted"
+                    else -> "runtime_error"
+                }
             } finally {
                 if (runMode == RunMode.WEBVIEW_CLOUD) {
                     result = resolveFinalWebCloudResult(result, forcedErrorCode, isCancelled())

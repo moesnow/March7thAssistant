@@ -6,13 +6,14 @@
 from datetime import timedelta
 
 from PySide6.QtCore import QObject, QRectF, Qt, QThreadPool, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QDesktopServices, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, FluentIcon as FIF, IconWidget, IndeterminateProgressRing,
                             MessageBoxBase, PlainTextEdit, PushButton, SubtitleLabel)
 
+from app.common.clipboard import copy_text
 from app.common.icon import NoticeIcon
-from app.common.mascot import Mascot, load_mascot
+from app.common.mascot import Mascot, MascotLabel
 from app.common.notice import NoticeEvent, NoticeLevel
 from app.common.run_result import RUN_TONES
 from app.components.update_notice import UpdateNoticeStrip as NoticeStrip, show_update_notice as show_notice
@@ -102,12 +103,7 @@ def environment_text(environment):
 
 
 def copy_code(parent, code):
-    try:
-        clipboard = QGuiApplication.clipboard()
-        clipboard.setText(code)
-        copied = clipboard.text() == code
-    except RuntimeError:
-        copied = False
+    copied = copy_text(code)
     event = NoticeEvent.COMPLETED if copied else NoticeEvent.FAILED
     show_notice(event.level, code, title=tr("编号已复制") if copied else tr("复制失败"),
                 duration=2000 if copied else -1, parent=parent.window())
@@ -550,7 +546,7 @@ class _SuccessPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.mascot = QLabel(self)
+        self.mascot = MascotLabel(Mascot.OK, 132, self)
         self.titleLabel = SubtitleLabel(self)
         self.codeCaption = secondary(CaptionLabel(tr("诊断编号"), self))
         self.codeLabel = QLabel(self)
@@ -588,8 +584,7 @@ class _SuccessPanel(QWidget):
         row.addWidget(self.mascot, 0, Qt.AlignmentFlag.AlignBottom)
 
     def setResult(self, code, *, again=False, skipped=False):
-        ratio = self.devicePixelRatioF() or 1.0
-        self.mascot.setPixmap(load_mascot(Mascot.OK, 132, ratio, evernight=is_evernight()))
+        self.mascot.refresh()
         self.titleLabel.setText(_sent_title(again))
         self.codeLabel.setText(code)
         self.codeLabel.setAccessibleName(tr("诊断编号 {code}").format(code=code))

@@ -27,7 +27,7 @@ def _run_ocr_self_check(image_path: str) -> dict:
     from PIL import Image
     from opencc import OpenCC
     from module.logger import log
-    from module.ocr.ocr import OCR
+    from module.ocr.ocr import OCR, OCR_MODE_OPENVINO_CPU
 
     converted = OpenCC("t2s").convert("崩壞：星穹鐵道")
     if converted != "崩坏：星穹铁道":
@@ -49,7 +49,7 @@ def _run_ocr_self_check(image_path: str) -> dict:
             engines.append({
                 "label": label,
                 "resolved_mode": checker._resolved_mode,
-                "using_openvino": bool(checker._using_openvino),
+                "using_openvino": checker._resolved_mode == OCR_MODE_OPENVINO_CPU,
                 "text": text,
             })
         finally:
@@ -196,7 +196,7 @@ def parse_args():
     optional.add_argument("--data-session", help=argparse.SUPPRESS)
     from module.overview.plan import PAGE_RETRY_STEPS, STEPS, STEP_NAMES
     optional.add_argument('--retry-step', choices=sorted(STEP_NAMES.keys() - {'prepare'}), help=argparse.SUPPRESS)
-    optional.add_argument('--page-task', choices=('activity', 'reward', 'echo', 'assets', 'daily'), help=argparse.SUPPRESS)
+    optional.add_argument('--page-task', choices=('activity', 'reward', 'echo', 'assets', 'daily', 'challenge'), help=argparse.SUPPRESS)
     optional.add_argument('--startup-task', action='store_true', help=argparse.SUPPRESS)
     optional.add_argument('--scheduled', action='store_true', help=argparse.SUPPRESS)
     optional.add_argument('--self-check-ocr', metavar='IMAGE_PATH', help=argparse.SUPPRESS)
@@ -594,6 +594,8 @@ def first_run():
 
 @contextmanager
 def _game_connection(task_id):
+    from utils.memory_diagnostics import reset_memory_context
+    reset_memory_context()
     with pin_game_connection(cfg) as (backend, profile):
         if task_id == "main" and not task_is_supported(task_id, cfg):
             raise GameStartupUnavailable(tr(UNSUPPORTED_TASK))
@@ -638,6 +640,7 @@ def run_main_actions(no_run_immediately=False):
                 version.start()
                 publish_progress(phase="launch")
                 game.start()
+                challenge.auto_sync_presets()
                 from utils.runs import publish_full_plan
                 publish_full_plan(cfg, touch=get_ui_profile(cfg).name == "touch_720", backend=get_control_backend(cfg))
                 publish_progress(phase="execute")
@@ -700,6 +703,8 @@ def run_sub_task(action, task_override=None):
     success = True
     if action not in ("currencywarstemp", "divergenttemp", "unknowabletemp"):
         game.start(headless=False if action in visible_cloud_tasks else None)
+        if action not in ("screen_test", "character_export", "preset_sync"):
+            challenge.auto_sync_presets()
     else:
         task_power_request.acquire(log)
         backend = get_control_backend(cfg)
@@ -714,7 +719,9 @@ def run_sub_task(action, task_override=None):
             game.prepare_local_takeover()
 
     def _run_loop_task_with_telemetry(task_id, task_fn):
+        from utils.memory_diagnostics import reset_memory_context
         while True:
+            reset_memory_context()
             pause_ctl.checkpoint()
             telemetry.track_task_start(task_id)
             task_start_time = time.time()
@@ -756,6 +763,7 @@ def run_sub_task(action, task_override=None):
         "fight": Fight.start,
         "screen_test": screen_test.run,
         "character_export": character_export.run,
+        "preset_sync": challenge.sync_presets,
         "universe": lambda: Universe.start(category="universe"),
         "forgottenhall": lambda: challenge.start("memoryofchaos"),
         "purefiction": lambda: challenge.start("purefiction"),
@@ -780,7 +788,7 @@ def run_sub_task(action, task_override=None):
                 telemetry.track_task_complete(action, False, time.time() - task_start_time)
                 raise
     publish_progress(phase="finish")
-    if action not in ("screen_test", "character_export"):
+    if action not in ("screen_test", "character_export", "preset_sync"):
         if success:
             game.stop(False)
         elif effective_after_finish(cfg.after_finish) == "Exit":
@@ -814,7 +822,9 @@ def run_sub_task_update(action):
 
 
 def run_notify_action():
-    notif.notify(content=cfg.notify_template['TestMessage'], image="./assets/screenshot/March7th.png", level=NotificationLevel.ALL)
+    from utils.christmas import notification_logo
+
+    notif.notify(content=cfg.notify_template['TestMessage'], image=str(notification_logo()), level=NotificationLevel.ALL)
     pause_always()
     sys.exit(0)
 
@@ -949,7 +959,7 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         return run_main_actions(no_run_immediately)
 
     # 子任务
-    elif action in ["routine", "daily", "power", "currencywars", "currencywarsloop", "currencywarstemp", "divergent", "divergentloop", "divergenttemp", "unknowable", "unknowabletemp", "fight", "universe", "forgottenhall", "purefiction", "apocalyptic", "redemption", "screen_test", "character_export"]:
+    elif action in ["routine", "daily", "power", "currencywars", "currencywarsloop", "currencywarstemp", "divergent", "divergentloop", "divergenttemp", "unknowable", "unknowabletemp", "fight", "universe", "forgottenhall", "purefiction", "apocalyptic", "redemption", "screen_test", "character_export", "preset_sync"]:
         page_task = run_session.record.get("page_task")
         retry_step = run_session.record.get("retry_step")
         if action == "routine" and isinstance(page_task, str):
@@ -957,6 +967,9 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
             from module.task_catalog import BY_ID
             if touch and not BY_ID[page_task].touch:
                 log.warning("触屏模式不支持此项任务")
+                return False
+            if page_task == "challenge" and not any(cfg.get_value(switch, False) for switch in BY_ID["challenge"].switches):
+                log.warning("逐光捡金未启用任何模式，请至少启用混沌回忆、虚构叙事或末日幻影中的一个模式")
                 return False
             return run_sub_task(action, task_override=lambda: run_page(page_task, cfg, touch=touch, retry_step=retry_step))
         if action == "routine" and isinstance(retry_step, str):
@@ -987,6 +1000,7 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
 
     elif action == "game":
         game.start(optimize_graphics=False)
+        challenge.auto_sync_presets()
 
     elif action == "app_update":
         app_update_task.start()
@@ -1097,7 +1111,10 @@ if __name__ == "__main__":
                 notify_account_error(run_session, args.account, e)
                 sys.exit(e.exit_code)
             telemetry.track_error(type(e).__name__, str(e))
-            log.error(cfg.notify_template['ErrorOccurred'].format(error=e))
+            from utils.memory_diagnostics import task_error_message
+            message = task_error_message(e, log)
+            formatted = cfg.notify_template['ErrorOccurred'].format(error=message)
+            log.error(formatted)
             terminal = isinstance(e, GameRecoveryError)
             connection = getattr(e, "game_connection", None)
             with pin_game_connection(cfg, connection=connection) if connection else nullcontext():
@@ -1106,15 +1123,15 @@ if __name__ == "__main__":
                 if terminal:
                     from utils.runs import register_failure_screenshot
                     screenshot_path = e.screenshot
-                    register_failure_screenshot(screenshot_path, error=str(e), kind="recovery")
+                    register_failure_screenshot(screenshot_path, error=message, kind="recovery")
                 else:
-                    screenshot_path = save_error_screenshot(log, error=str(e), kind="exception")
-            run_session.note(error=str(e), screenshot=screenshot_path, reason=e.reason if terminal else None)
+                    screenshot_path = save_error_screenshot(log, error=message, kind="exception")
+            run_session.note(error=message, screenshot=screenshot_path, reason=e.reason if terminal else None)
             # 合并模式下先发送已收集的通知
             notif.flush_batch()
             # 发送通知，如果有截图则附带截图
             notify_kwargs = {
-                'content': getattr(e, "notification_message", None) or cfg.notify_template['ErrorOccurred'].format(error=e),
+                'content': getattr(e, "notification_message", None) or formatted,
                 'level': NotificationLevel.ERROR
             }
             if screenshot_path:
