@@ -14867,3 +14867,7 @@ msgstr "代码字体"
 #: app/content/settings/appearance.py:48
 msgid "用于日志、帮助代码块和运行提示，重启后生效"
 msgstr "用于日志、帮助代码块和运行提示，重启后生效"
+
+#: app/content/tasks/assets.py:11
+msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
+msgstr "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"

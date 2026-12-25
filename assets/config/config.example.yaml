@@ -155,7 +155,12 @@ build_target_use_user_instance_when_only_erosion_and_ornament: false # 当培养
 # 分解设置
 break_down_level_four_relicset: false # 每周所选日期清理四星及以下遗器；可在展开项启用智能弃置。默认关闭。
 relic_bag_cleanup_enable: false # 副本遇到遗器满包时，自动分解可清理的低星遗器。
+relic_bag_cleanup_smart_discard_enable: false # 满包自动清理时也执行官方智能弃置并分解已弃置五星遗器，避免长期挂机五星满包卡住。
 weekly_relic_smart_discard_enable: false # 每周清理时先智能弃置五星遗器，并一并分解已弃置遗器。默认关闭。
+weekly_relic_smart_discard_mode: "recommended" # 智能弃置模式：recommended（清除后按下方官方条件重新勾选）、custom_plan（保留弹窗当前已勾选的筛选条件，不点击全部清除）。
+weekly_relic_smart_discard_match_rule: "no_recommended" # 官方推荐角色匹配条件：no_recommended（不匹配任意推荐角色）、not_owned（不匹配已拥有角色）、none（不勾选角色条件）。
+weekly_relic_smart_discard_substat_rule: "0" # 官方有效副属性/强化次数条件："0"（0次）、"1"（1次）、"2"（2次）、"none"（不限制）。
+relic_salvage_five_star_material: "remains" # 分解五星遗器产物："remains"（遗器残骸，默认）、"exp"（遗器经验材料）。
 weekly_relic_cleanup_day_of_week: 1 # 每周从周几开始清理遗器，1=周一，7=周日；在游戏刷新时间后执行。
 weekly_relic_cleanup_timestamp: 0 # 上次成功完成每周遗器清理的时间戳。
 

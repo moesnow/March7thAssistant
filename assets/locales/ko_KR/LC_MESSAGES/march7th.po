@@ -15048,3 +15048,7 @@ msgstr "코드 글꼴"
 #: app/content/settings/appearance.py:48
 msgid "用于日志、帮助代码块和运行提示，重启后生效"
 msgstr "로그, 도움말 코드 블록, 실행 힌트에 사용합니다. 재시작 후 적용됩니다."
+
+#: app/content/tasks/assets.py:11
+msgid "遇到遗器满包时执行智能弃置，并分解已弃置五星及四星以下遗器"
+msgstr "유물 가방이 가득 차면 스마트 버리기를 실행하고, 버림 처리된 5성 및 4성 이하 유물을 분해합니다"
