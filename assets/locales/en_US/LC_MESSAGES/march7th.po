@@ -15761,3 +15761,23 @@ msgstr "Yao Guang • Fleeting Glow"
 #: app/overview/ornament.py:42
 msgid "摇一摇圣诞挂饰"
 msgstr "Shake the Christmas ornament"
+
+#: app/card/fontsettingcard.py:44
+msgid "未安装"
+msgstr "Not installed"
+
+#: app/content/settings/appearance.py:42
+msgid "界面字体"
+msgstr "Interface font"
+
+#: app/content/settings/appearance.py:43
+msgid "选择界面显示使用的字体，重启后生效"
+msgstr "Choose the font used by the interface. Restart to apply."
+
+#: app/content/settings/appearance.py:47
+msgid "代码字体"
+msgstr "Code font"
+
+#: app/content/settings/appearance.py:48
+msgid "用于日志、帮助代码块和运行提示，重启后生效"
+msgstr "Used for logs, help code blocks, and run hints. Restart to apply."

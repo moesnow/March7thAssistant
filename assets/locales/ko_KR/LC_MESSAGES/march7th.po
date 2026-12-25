@@ -15028,3 +15028,23 @@ msgstr "효광•세월은 흐르는 빛처럼"
 #: app/overview/ornament.py:42
 msgid "摇一摇圣诞挂饰"
 msgstr "크리스마스 장식 흔들기"
+
+#: app/card/fontsettingcard.py:44
+msgid "未安装"
+msgstr "미설치"
+
+#: app/content/settings/appearance.py:42
+msgid "界面字体"
+msgstr "인터페이스 글꼴"
+
+#: app/content/settings/appearance.py:43
+msgid "选择界面显示使用的字体，重启后生效"
+msgstr "인터페이스에 표시할 글꼴을 선택합니다. 재시작 후 적용됩니다."
+
+#: app/content/settings/appearance.py:47
+msgid "代码字体"
+msgstr "코드 글꼴"
+
+#: app/content/settings/appearance.py:48
+msgid "用于日志、帮助代码块和运行提示，重启后生效"
+msgstr "로그, 도움말 코드 블록, 실행 힌트에 사용합니다. 재시작 후 적용됩니다."

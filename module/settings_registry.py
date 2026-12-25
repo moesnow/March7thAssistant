@@ -281,6 +281,8 @@ SETTINGS = (
     _global('overviewBackgroundCard', '问候区背景图', 'appearance', 'appearance', ('banner_path',)),
     _global('overviewMascotCard', '显示 Q 版小人', 'appearance', 'appearance', ('overview_show_mascot',)),
     _global('themeCard', '界面主题', 'appearance', 'appearance', ('ui_theme',)),
+    _global('uiFontCard', '界面字体', 'appearance', 'appearance', ('ui_font',)),
+    _global('codeFontCard', '代码字体', 'appearance', 'appearance', ('code_font',)),
     _global('closeWindowActionCard', '关闭窗口时', 'appearance', 'window', ('close_window_action',)),
     _global('windowMemoryCard', '窗口记忆', 'appearance', 'window', ('window_memory',)),
 

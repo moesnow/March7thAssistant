@@ -5,17 +5,17 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainterPath, QPen
 from qfluentwidgets import getFont, isDarkTheme
 
+from app.common.fonts import mono_font_families
 from app.overview.style import accent, brand, palette, text_color, tone, with_alpha
 from .common import border_color, is_evernight
 
 
 def mono_families():
-    if sys.platform == "darwin":
-        return ("Menlo", "PingFang SC")
-    return ("Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC")
-
-
-MONO = mono_families()
+    default = ("Menlo", "PingFang SC") if sys.platform == "darwin" else (
+        "Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono",
+        "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
+    )
+    return mono_font_families(default)
 
 
 def font(size, weight=QFont.Weight.Normal):

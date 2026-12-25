@@ -14847,3 +14847,23 @@ msgstr "爻光·时若浮光"
 #: app/overview/ornament.py:42
 msgid "摇一摇圣诞挂饰"
 msgstr "摇一摇圣诞挂饰"
+
+#: app/card/fontsettingcard.py:44
+msgid "未安装"
+msgstr "未安装"
+
+#: app/content/settings/appearance.py:42
+msgid "界面字体"
+msgstr "界面字体"
+
+#: app/content/settings/appearance.py:43
+msgid "选择界面显示使用的字体，重启后生效"
+msgstr "选择界面显示使用的字体，重启后生效"
+
+#: app/content/settings/appearance.py:47
+msgid "代码字体"
+msgstr "代码字体"
+
+#: app/content/settings/appearance.py:48
+msgid "用于日志、帮助代码块和运行提示，重启后生效"
+msgstr "用于日志、帮助代码块和运行提示，重启后生效"
