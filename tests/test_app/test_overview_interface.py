@@ -493,6 +493,17 @@ def test_christmas_ornament_swings_independently_and_returns_to_rest(page, qtbot
     animation.setCurrentTime(animation.duration())
     assert button._angle == 0 and card.grab(button.geometry()).toImage() == before
     assert card.childAt(button.pos() + edge) is not button
+
+    # 在摆出的左缘按住不动，等挂饰摆离指针再松手，应取消高光且不再起摆。
+    button.click()
+    animation.setCurrentTime(100)
+    qtbot.mousePress(button, Qt.LeftButton, pos=edge)
+    assert button.isDown()
+    animation.setCurrentTime(animation.duration())
+    assert not button.hitButton(edge) and card.grab(button.geometry()).toImage() == pressed
+    qtbot.mouseRelease(button, Qt.LeftButton, pos=edge)
+    assert not button.isDown() and animation.state() == animation.State.Stopped
+    assert card.grab(button.geometry()).toImage() == before
     clicked.assert_not_called()
     page.model.refresh.assert_not_called()
 

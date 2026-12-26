@@ -76,6 +76,12 @@ class ChristmasOrnament(QAbstractButton):
     def hitButton(self, pos):
         return self.mask().contains(pos)
 
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        # 挂饰摆离指针后原地松手，Qt 会取消按压，但不会发出 released。
+        if event.button() == Qt.MouseButton.LeftButton and self._held:
+            self._release()
+
     def _brighten(self):
         self._held = True
         # 淡出期间再按下，从当前亮度回升。快速松手或继续连点都不打断这段回升。
