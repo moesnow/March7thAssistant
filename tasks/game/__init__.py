@@ -30,6 +30,7 @@ from module.automation.background_input import WINDOW_WAIT_SECONDS, GameWindowLo
 from module.automation.input_base import observe_input_dispatch
 from module.automation.windows_input import WindowsInputApi
 from module.config import cfg
+from module.connection_values import japanese_game_enabled
 from module.config.platform import (
     ProfileAssetNotFoundError, TouchProfileInputError, get_control_backend, get_ui_profile, is_touch_device,
 )
@@ -332,6 +333,27 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
         if auto.find_element("前往启动器下载最新客户端", "text", take_screenshot=False, include=True):
             raise GameClientOutdatedError(tr("检测到游戏客户端版本过低，请前往启动器下载最新客户端"))
 
+    def click_japanese_entry():
+        # 复用版本检查刚识别的全屏画面，只接受下方中央的完整按钮文字。
+        if not japanese_game_enabled(cfg):
+            return None
+        point = auto.find_element(("点击进入", "开始游戏"), "text", take_screenshot=False,
+                                  need_ocr=False, include=False)
+        if not point:
+            return None
+        (x1, y1), (x2, y2) = point
+        left, top = auto.screenshot_pos[:2]
+        scale = auto.screenshot_scale_factor
+        x = ((x1 + x2) / 2 - left) * scale / auto.screenshot.width
+        y = ((y1 + y2) / 2 - top) * scale / auto.screenshot.height
+        if not (0.3 <= x <= 0.7 and 0.6 <= y <= 1):
+            return None
+        target = auto.matched_text
+        if auto.click_element_with_pos(point):
+            log.info(f"已通过日语文字点击「{target}」")
+            return target
+        return None
+
     def recover_login_network_error(confirmed_screen):
         """确认已知的登录网络弹窗，回到标题页后重新进入；与首帧等待共用时限。"""
         nonlocal login_network_recovery, login_network_inputs, login_network_wait_until
@@ -390,6 +412,10 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
         if switch_state == "done" and auto.click_element("./assets/images/screen/click_enter.png", "image", 0.9):
             return True
         check_local_client_version()
+        if switch_state == "done":
+            entry = click_japanese_entry()
+            if entry:
+                return entry == "点击进入"
         if switch_state == "done" and (credentials_started or try_local_login()):
             return False
         # 游戏热更新，需要确认重启
@@ -707,6 +733,8 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                 return False
             if not ready or confirmed_screen in ("start_game", "click_enter"):
                 check_local_client_version()
+                if login_switch is None and click_japanese_entry():
+                    return False
             if not ready and (credentials_started or try_local_login()):
                 readiness_error = login_error or readiness_error
                 return False

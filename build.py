@@ -5,6 +5,7 @@ except ImportError:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
     log = logging.getLogger("build")
 import re
+import os
 import sys
 import argparse
 from pathlib import Path
@@ -49,6 +50,16 @@ def init_ocr() -> None:
     log.info("[*] 初始化OCR...")
     from module.ocr import ocr
     ocr.instance_ocr(log_level="info")
+    # 发布时收录新增词条。本地预热及普通用户运行不需要联网生成词典。
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        from urllib.error import URLError
+        from tools.update_game_text import update
+        try:
+            update()
+        except (URLError, TimeoutError, ConnectionError) as exc:
+            if not Path("assets/config/game_text_ja.json").is_file():
+                raise
+            log.warning(f"TextMap 下载失败，沿用仓库中的日语词典：{exc}")
     log.info("[✓] OCR初始化完成")
 
 

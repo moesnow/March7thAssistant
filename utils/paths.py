@@ -35,6 +35,7 @@ LOGS = "logs"
 SCREENSHOTS = "screenshots"
 CRASH_LOG = "crash.log"
 CONFIG_DIAG_LOG = "config_diag.log"
+GAME_TEXT_CACHE = "temp/game_text"
 # 实机验证工具按源码目录保存断点，独立于它为任务创建的临时用户配置。
 ADB_BUILDTARGET_DROPS = "temp/adb-buildtarget/all-drops"
 OPTIONAL = {LOGS: LOGS, SCREENSHOTS: SCREENSHOTS, "browser": PROFILE}

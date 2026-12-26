@@ -8,6 +8,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from utils import clipboard
+from utils.game_window import find_game_window
 from utils.desktop_twin import in_desktop_twin
 from typing import Optional
 from module.config.config import Config
@@ -286,7 +287,7 @@ class LocalGameController(GameControllerBase):
 
     def get_window_handle(self):
         import win32gui  # 延迟导入，避免非 Windows 平台报错
-        return win32gui.FindWindow(self.window_class, self.window_name)
+        return find_game_window(win32gui, self.window_name, self.window_class)
 
     def copy(self, text):
         clipboard.copy(text)

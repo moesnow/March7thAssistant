@@ -349,6 +349,7 @@ SETTINGS = (
     # 杂项
     _global('gameOptimizationCard', '启用游戏优化', 'game', 'optimization', ('game_optimization_enable',)),
     _global('autoBattleDetectEnableCard', '启用自动战斗和二倍速检测', 'game', 'optimization', ('auto_battle_detect_enable',)),
+    _global('gameLanguageCard', '游戏文本语言', 'advanced', 'general', ('game_language',)),
     _global('ocrGpuAccelerationCard', 'OCR 加速模式', 'advanced', 'general', ('ocr_gpu_acceleration',)),
     _global('autostartCard', '在用户登录时启动', 'advanced', 'permissions',
         ('autostart_open_gui', 'autostart_minimize', 'autostart_gui_task', 'autostart_headless_task')),
