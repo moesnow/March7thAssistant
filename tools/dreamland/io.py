@@ -57,26 +57,29 @@ _paused_total = 0.0
 ANDROID_OCR_BUDGET = 0.6
 
 
+def _global_paused_seconds() -> float:
+    from utils.pause import pause_ctl
+
+    return float(getattr(pause_ctl, "paused_seconds", 0.0) or 0.0)
+
+
 def paused_seconds() -> float:
-    return _paused_total
+    return _paused_total + _global_paused_seconds()
 
 
 def work_clock() -> float:
     """不含暂停时长的单调时钟，避免用户暂停后触发超时。"""
-    return time.monotonic() - _paused_total
+    return time.monotonic() - paused_seconds()
 
 
 def wait_out_pause() -> bool:
     """响应全局暂停与停止信号，返回本次是否经历过暂停。"""
-    global _paused_total
     from utils.pause import pause_ctl
 
     pause_ctl.check_stop()
     if not pause_ctl.is_paused():
         return False
-    started = time.monotonic()
     pause_ctl.checkpoint()
-    _paused_total += time.monotonic() - started
     return True
 
 

@@ -472,6 +472,67 @@ def test_slow_phone_ocr_does_not_use_up_the_step_time(monkeypatch):
     assert spent("win32", 4.0) == pytest.approx(4.0)
 
 
+def test_work_clock_subtracts_global_pause_seconds(monkeypatch):
+    """底层直接触发 pause_ctl.checkpoint() 产生的暂停时长也应从 work_clock 中扣除。"""
+    from types import SimpleNamespace
+    import utils.pause as pause_mod
+
+    clock = [100.0]
+    ctl = SimpleNamespace(_paused_total=0.0)
+    monkeypatch.setattr(dream_io, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda _s: None))
+    monkeypatch.setattr(dream_io, "_paused_total", 0.0)
+    monkeypatch.setattr(pause_mod, "pause_ctl", type("StubCtl", (), {
+        "paused_seconds": property(lambda self: ctl._paused_total),
+        "check_stop": lambda self: None,
+        "is_paused": lambda self: False,
+        "checkpoint": lambda self: None,
+    })())
+
+    started = dream_io.work_clock()
+    clock[0] += 30.0  # 正常运行 30s
+    clock[0] += 2000.0  # 底层直接 pause_ctl.checkpoint() 阻塞 2000s
+    ctl._paused_total += 2000.0
+
+    assert dream_io.paused_seconds() == pytest.approx(2000.0)
+    assert dream_io.work_clock() - started == pytest.approx(30.0)
+
+
+def test_wait_out_pause_does_not_double_count_pause_seconds(monkeypatch):
+    """经 wait_out_pause() 触发暂停时，暂停时长只由 pause_ctl 统计一次，不应双算。"""
+    from types import SimpleNamespace
+    import utils.pause as pause_mod
+
+    clock = [100.0]
+
+    class StubCtl:
+        def __init__(self):
+            self._paused_total = 0.0
+
+        @property
+        def paused_seconds(self):
+            return self._paused_total
+
+        def check_stop(self):
+            pass
+
+        def is_paused(self):
+            return True
+
+        def checkpoint(self):
+            clock[0] += 15.0
+            self._paused_total += 15.0
+
+    ctl = StubCtl()
+    monkeypatch.setattr(dream_io, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda _s: None))
+    monkeypatch.setattr(dream_io, "_paused_total", 0.0)
+    monkeypatch.setattr(pause_mod, "pause_ctl", ctl)
+
+    started = dream_io.work_clock()
+    assert dream_io.wait_out_pause() is True
+    assert dream_io.paused_seconds() == pytest.approx(15.0)
+    assert dream_io.work_clock() - started == pytest.approx(0.0)
+
+
 def test_enter_dreamland_uses_esc_phone_menu_instead_of_f1(monkeypatch):
     blank = _blank_bgr()
     frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=blank, region=(0, 0, 1920, 1080), scale=1.0)
