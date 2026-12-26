@@ -68,6 +68,156 @@ def test_only_new_child_session_can_be_claimed(monkeypatch):
     assert desktop_twin.claim_child_session(99) == SessionIdentity(2, 100)
 
 
+def _session_win_error(code, message="会话不可用"):
+    error = OSError(message)
+    error.winerror = code
+    return error
+
+
+@pytest.mark.parametrize("code", [2, 1168, 7022])
+def test_child_available_ignores_stale_unlisted_child_session(monkeypatch, code):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=_session_win_error(code)))
+    sessions = Mock(return_value=[{"SessionId": 1}])
+    monkeypatch.setitem(sys.modules, "win32ts", SimpleNamespace(WTSEnumerateSessions=sessions))
+
+    desktop_twin.check_child_available()
+    sessions.assert_called_once_with(None, 1, 0)
+
+
+@pytest.mark.parametrize("code", [2, 1168, 7022])
+def test_child_unavailable_while_listed_session_cannot_be_queried(monkeypatch, code):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=_session_win_error(code)))
+    sessions = Mock(return_value=[{"SessionId": 1}, {"SessionId": 2}])
+    monkeypatch.setitem(sys.modules, "win32ts", SimpleNamespace(WTSEnumerateSessions=sessions))
+
+    with pytest.raises(desktop_twin.DesktopTwinError, match="会话 2 已占用桌面分身"):
+        desktop_twin.check_child_available()
+    sessions.assert_called_once_with(None, 1, 0)
+
+
+def test_child_unavailable_when_access_denied_even_if_unlisted(monkeypatch):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=_session_win_error(5)))
+    sessions = Mock(return_value=[{"SessionId": 1}])
+    monkeypatch.setitem(sys.modules, "win32ts", SimpleNamespace(WTSEnumerateSessions=sessions))
+
+    with pytest.raises(desktop_twin.DesktopTwinError, match="无法确认其状态"):
+        desktop_twin.check_child_available()
+    sessions.assert_not_called()
+
+
+def test_child_available_when_child_session_disconnected_and_unauthenticated(monkeypatch):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    query = Mock(return_value=SimpleNamespace(disconnected=True, logon_time=0))
+    monkeypatch.setattr(desktop_twin, "session_info", query)
+
+    desktop_twin.check_child_available()
+    query.assert_called_once_with(2)
+
+
+@pytest.mark.parametrize("state", [0, 1, 2])  # WTSActive / WTSConnected / WTSConnectQuery
+def test_child_occupied_when_unauthenticated_session_is_not_disconnected(monkeypatch, state):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    query = Mock(return_value=SimpleNamespace(state=state, disconnected=False, logon_time=0))
+    monkeypatch.setattr(desktop_twin, "session_info", query)
+
+    with pytest.raises(desktop_twin.DesktopTwinError, match="会话 2 已占用桌面分身"):
+        desktop_twin.check_child_available()
+    query.assert_called_once_with(2)
+
+
+def test_child_occupied_when_session_has_logged_on(monkeypatch):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    query = Mock(return_value=SimpleNamespace(disconnected=True, logon_time=100))
+    monkeypatch.setattr(desktop_twin, "session_info", query)
+
+    with pytest.raises(desktop_twin.DesktopTwinError, match="会话 2 已占用桌面分身"):
+        desktop_twin.check_child_available()
+    query.assert_called_once_with(2)
+
+
+def test_child_available_when_no_child_session(monkeypatch):
+    query = Mock(side_effect=AssertionError("无子会话时不查询详情"))
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: None)
+    monkeypatch.setattr(desktop_twin, "session_info", query)
+
+    desktop_twin.check_child_available()
+    query.assert_not_called()
+
+
+def test_child_query_error_is_not_hidden(monkeypatch):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    error = _session_win_error(87)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=error))
+
+    with pytest.raises(OSError) as raised:
+        desktop_twin.check_child_available()
+    assert raised.value is error
+
+
+@pytest.mark.parametrize("code", [2, 1168, 7022])
+def test_claim_child_session_reports_missing_child_session(monkeypatch, code):
+    monkeypatch.setattr(desktop_twin, "process_session_id", lambda: 1)
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=_session_win_error(code)))
+
+    with pytest.raises(desktop_twin.DesktopTwinError, match="无法确认子会话由本次连接创建"):
+        desktop_twin.claim_child_session(100)
+
+
+def test_claim_child_session_propagates_access_denied(monkeypatch):
+    monkeypatch.setattr(desktop_twin, "process_session_id", lambda: 1)
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    error = _session_win_error(5)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=error))
+
+    with pytest.raises(OSError) as raised:
+        desktop_twin.claim_child_session(100)
+    assert raised.value is error
+
+
+@pytest.mark.parametrize("code", [2, 1168, 7022])
+def test_disconnected_child_ignores_missing_session_details(monkeypatch, code):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    monkeypatch.setattr(desktop_twin, "process_session_id", lambda: 1)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=_session_win_error(code)))
+
+    assert desktop_twin.disconnected_child_session() is None
+
+
+def test_disconnected_child_propagates_access_denied(monkeypatch):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    monkeypatch.setattr(desktop_twin, "process_session_id", lambda: 1)
+    error = _session_win_error(5)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=error))
+
+    with pytest.raises(OSError) as raised:
+        desktop_twin.disconnected_child_session()
+    assert raised.value is error
+
+
+@pytest.mark.parametrize("code", [2, 1168, 7022])
+def test_owned_session_info_is_none_when_session_disappears(monkeypatch, code):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    monkeypatch.setattr(desktop_twin, "process_session_id", lambda: 1)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=_session_win_error(code)))
+
+    assert desktop_twin.owned_session_info(SessionIdentity(2, 200)) is None
+
+
+def test_owned_session_info_propagates_access_denied(monkeypatch):
+    monkeypatch.setattr(desktop_twin, "child_session_id", lambda: 2)
+    monkeypatch.setattr(desktop_twin, "process_session_id", lambda: 1)
+    error = _session_win_error(5)
+    monkeypatch.setattr(desktop_twin, "session_info", Mock(side_effect=error))
+
+    with pytest.raises(OSError) as raised:
+        desktop_twin.owned_session_info(SessionIdentity(2, 200))
+    assert raised.value is error
+
+
 @pytest.mark.parametrize(("child_id", "disconnected", "logon_time", "sid", "eligible"), [
     (6, True, 200, "same", True),
     (6, False, 200, "same", False),
