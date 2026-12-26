@@ -35,6 +35,12 @@ class EpilogueWalkRequired(RuntimeError):
     reason = "dreamland_epilogue_walk"
 
 
+class PrerequisiteRequired(RuntimeError):
+    """活动前置任务「『嗯呢』乐园交响·序奏」自动推进失败，需用户手动完成并解锁「深潜探索-二维市区」后再运行。"""
+
+    reason = "dreamland_prerequisite_failed"
+
+
 @dataclass(frozen=True)
 class OcrLine:
     text: str
@@ -381,12 +387,60 @@ def message_hotkey() -> str:
 
 
 def has_overworld_hud(lines: list[OcrLine]) -> bool:
-    """判断当前是否为大世界探索界面（不限于异容所：兼容任意星球的右上角延迟与常见 HUD 文字）。"""
+    """判断当前是否为大世界探索界面（兼容本地右上角延迟与无 XXms 的网页云游戏大世界 HUD）。"""
     for ln in lines:
         if ln.cx >= 1750 and ln.cy <= 170 and re.fullmatch(r"\d+\s*ms", ln.text.lower()):
             return True
     text = joined_text(lines)
-    return any(k in text for k in ("异容所", "状态效果", "前往任务目标"))
+    if any(k in text for k in ("异容所", "状态效果", "前往任务目标")):
+        return True
+    # 排除已知的非大世界菜单/活动/弹窗界面，避免误判手机菜单、任务页或活动页。
+    if any(
+        k in text
+        for k in (
+            "旅情事记",
+            "活动札记",
+            "全部任务",
+            "深潜探索",
+            "选择作战邦布",
+            "敌人详情",
+            "挑战成功",
+            "挑战失败",
+            "新消息通知",
+            "请选择联系人",
+            "限时奖励",
+            "危机悬赏",
+            "狸狸情报网",
+            "信号追踪",
+            "是否传送",
+        )
+    ):
+        return False
+    # 序奏前置阶段大世界左侧任务追踪文案。
+    if "导航" not in text and any(
+        k in text
+        for k in ("查看三月七的短信", "为三月七拍照留念", "调查奇怪的电视", "调查神秘的电脑")
+    ):
+        return True
+    # 左侧跨星球/常规任务追踪文案（网页云游戏无 XXms 时常见）。
+    for ln in lines:
+        if ln.cx <= 560 and 160 <= ln.cy <= 560 and any(k in ln.text for k in ("请前往", "前往目标", "前往指定")):
+            return True
+    # 左下角聊天快捷键 Enter 搭配左上地图名 / 左侧追踪 / 右侧编队栏 / 大世界常见地标。
+    has_enter = any(
+        ln.text.strip().lower() == "enter" and ln.cx <= 280 and ln.cy >= 900
+        for ln in lines
+    )
+    if has_enter:
+        has_top_left_zone = any(ln.cx <= 420 and ln.cy <= 120 and len(ln.text.strip()) >= 2 for ln in lines)
+        has_right_party = any(ln.cx >= 1580 and 220 <= ln.cy <= 720 for ln in lines)
+        has_world_token = any(
+            k in text
+            for k in ("信使", "开拓等级", "观景车厢", "公馆", "空间站", "行政区", "广场", "二维市")
+        )
+        if has_top_left_zone or has_right_party or has_world_token:
+            return True
+    return False
 
 
 def game_screen_ready() -> bool:
@@ -405,7 +459,7 @@ def game_screen_ready() -> bool:
         token in text
         for token in (
             "乐园交响",
-            "二相乐园游梦记",
+            "乐园游梦记",
             "深潜探索",
             "信号追踪",
             "狸狸情报网",
@@ -459,14 +513,18 @@ def skip_story(
             sleep_work(1.2)
             continue
 
-        # 尾声短信与跑图检测。
-        if "查看艾莲的短信" in text or "新消息通知" in text:
+        # 尾声短信、序奏三月七短信与尾声跑图检测（新消息通知校验发信人，避免互相误判）。
+        if "查看艾莲的短信" in text or ("新消息通知" in text and "艾莲" in text):
             return "sms"
+        if "查看三月七的短信" in text or ("新消息通知" in text and "三月七" in text and "艾莲" not in text):
+            return "march_sms"
         if "应邀找到艾莲" in text or ("回旋" in text and "前往任务目标" in text):
             return "epilogue_walk"
 
-        # 明确非剧情的结算/选人界面直接交还上层。
-        if any(k in text for k in ("选择作战邦布", "挑战成功", "挑战失败")):
+        # 明确非剧情的结算/选人/教学战开战界面直接交还上层。
+        if any(k in text for k in ("选择作战邦布", "敌人详情", "挑战成功", "挑战失败")):
+            return "event"
+        if find_line(lines, "开始战斗", exact=True) is not None:
             return "event"
 
         # 退出关卡结算按钮。
@@ -478,7 +536,11 @@ def skip_story(
             continue
 
         # 未开启跳过剧情时，先只读检查是否正处于剧情画面，防止角色台词提到「深潜探索/狸狸情报网」导致误退。
-        in_story = is_story_dialogue_active() if not do_skip else False
+        in_story = (
+            is_story_dialogue_active() or find_line(lines, "开始拍摄") is not None
+            if not do_skip
+            else False
+        )
 
         if not in_story:
             # 活动内关键落地页面，直接交还上层状态机。
@@ -514,7 +576,9 @@ def skip_story(
                 continue
 
             # 大世界判定（需要连续帧确认，避免转场瞬帧误判）。
-            if has_overworld_hud(lines) or "神秘的电脑" in text:
+            if has_overworld_hud(lines) or any(
+                k in text for k in ("神秘的电脑", "电视机", "调查奇怪的电视", "调查神秘的电脑", "为三月七拍照留念")
+            ):
                 world_streak += 1
                 if world_streak >= 3:
                     return "overworld"
@@ -522,7 +586,7 @@ def skip_story(
                 continue
 
         if do_skip:
-            # 复用自动对话检测器：跳过按钮 -> 对话选项 -> 继续对话。
+            # 复用自动对话检测器：跳过按钮 -> 对话选项 -> 序奏「开始拍摄」兜底 -> 继续对话。
             if SceneDetector.detect_skip_button():
                 log("点击剧情跳过按钮")
                 idle = world_streak = 0
@@ -533,6 +597,13 @@ def skip_story(
                     idle = world_streak = 0
                     sleep_work(0.45)
                     continue
+            shoot_opt = find_line(lines, "开始拍摄")
+            if shoot_opt is not None:
+                click_xy(frame, shoot_opt.cx, shoot_opt.cy)
+                log(f"点击序奏对话选项：{shoot_opt.text}")
+                idle = world_streak = 0
+                sleep_work(0.6)
+                continue
             if SceneDetector.is_dialog_scene():
                 if not SceneDetector.click_continue():
                     click_xy(frame, 960, 990)

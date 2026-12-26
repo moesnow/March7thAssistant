@@ -930,24 +930,39 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         return adb_check.run(game.get_game_controller("adb"))
 
     if action == "dreamland":
-        from tools.dreamland import EpilogueWalkRequired, enter_dreamland, fast_input, game_screen_ready, run_flow
+        from tools.dreamland import (
+            EpilogueWalkRequired,
+            PrerequisiteRequired,
+            enter_dreamland,
+            fast_input,
+            game_screen_ready,
+            run_flow,
+        )
 
         publish_progress(phase="launch")
         game.start(screen_ready=game_screen_ready, preserve_cloud_session=True)
         publish_progress(phase="execute")
+        telemetry.track_task_start(action)
+        task_start_time = time.time()
         try:
             with fast_input():
                 enter_dreamland(timeout=90, echo=log.info)
                 completed = run_flow(max_minutes=90, echo=log.info)
-        except EpilogueWalkRequired as error:
+        except (EpilogueWalkRequired, PrerequisiteRequired) as error:
+            telemetry.track_task_complete(action, False, time.time() - task_start_time)
             log.warning(str(error))
             run_session.note(reason=error.reason, error=str(error))
             return False
+        except Exception:
+            telemetry.track_task_complete(action, False, time.time() - task_start_time)
+            raise
         if not completed:
+            telemetry.track_task_complete(action, False, time.time() - task_start_time)
             message = "二相乐园游梦记尚有部分限时项未自动清完，请检查活动内「限时奖励」进度"
             log.warning(message)
             run_session.note(error=message)
             return False
+        telemetry.track_task_complete(action, True, time.time() - task_start_time)
         return True
 
     if action == "kitchen":

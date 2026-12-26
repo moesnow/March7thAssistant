@@ -1005,7 +1005,7 @@ def _run_webcloud_dreamland(log, on_summary):
     except RuntimeError as error:
         if isinstance(error, FATAL_GAME_ERRORS) or getattr(error, "code", None):
             raise
-        # 进不了活动、连续打不过、停在「回旋」时抛出的都是一句说明，按这一步没完成处理，不当成程序出错。
+        # 进不了活动、前置未完成、连续打不过、停在「回旋」时抛出的都是一句说明，按这一步没完成处理，不当成程序出错。
         log.debug(traceback.format_exc())
         failure = GameRecoveryError(str(error))
         failure.reason = getattr(error, "reason", None)
