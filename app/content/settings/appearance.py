@@ -14,6 +14,7 @@ from module.config import cfg
 from module.localization import tr
 from module.localization.languages import AUTO_LANGUAGE, available_languages
 from module.overview.cards import background_path
+from module.search.setting_text import DESCRIPTIONS, choice_texts
 from module.settings_registry import find_setting
 
 
@@ -35,6 +36,11 @@ def build(host):
     host.overviewMascotCard = SwitchSettingCard1(
         UiIcon.PERSON, tr('显示 Q 版小人'), None, 'overview_show_mascot',
         parent=host.card_parent,
+    )
+    rendering = find_setting('overview_text_rendering')
+    host.overviewTextRenderingCard = ComboBoxSettingCard2(
+        rendering.id, FIF.FONT_SIZE, tr(rendering.title), tr(DESCRIPTIONS[rendering.id]),
+        texts=choice_texts(rendering.id), parent=host.card_parent,
     )
     host.themeCard = ComboBoxSettingCardTheme(host.window)
     host.themeCard.setParent(host.card_parent)

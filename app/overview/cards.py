@@ -18,6 +18,7 @@ from module.overview.cards import STATUS_TEXT
 from module.overview.labels import result_label, trigger_label
 from module.overview.readings import POWER_CAP, SECONDS_PER_POWER, next_power_in, power_now
 
+from .stat_text import StatText
 from .style import CHECK_TONES, PLAN_TONES, accent, brand, format_duration, format_when, resolve_icon, \
     notice_colors, with_alpha
 from .widgets import ElidedLabel, IconTile, LinkButton, MeterBar, Pill, RecoveryBadge, TaskStatusPill
@@ -82,6 +83,7 @@ class StatCard(OverviewCard):
         note = QHBoxLayout()
         note.setSpacing(4)
         self.noteLabel = secondary(ElidedLabel(self, size=12))
+        self._textLayers = (StatText(self.titleLabel), StatText(self.noteLabel))
         self.noteLink = LinkButton("", self, size=12)
         self.noteLink.hide()
         self.noteLink.clicked.connect(lambda: self._emitLink(self._target))
@@ -95,6 +97,10 @@ class StatCard(OverviewCard):
         self.vBox.addWidget(self.meter)
         self.vBox.addSpacing(10)
         self.vBox.addLayout(note)
+
+    def setTextRendering(self, mode):
+        for layer in self._textLayers:
+            layer.setMode(mode)
 
     def setTitle(self, text):
         self.titleLabel.setText(text)

@@ -201,6 +201,8 @@ class OverviewInterface(PageScrollArea):
         now = snapshot.now
         self.greeting.render(snapshot.greeting, show_mascot=snapshot.show_mascot, background=snapshot.background,
                              evernight=evernight, theme_button=snapshot.theme_button)
+        for card in (self.powerCard, self.dailyCard, self.weeklyCard, self.scheduleCard):
+            card.setTextRendering(snapshot.text_rendering)
         self.powerCard.setReading(snapshot.power, now, unavailable="power" in unavailable, evernight=evernight)
         self._renderDaily(snapshot.daily, now, "daily" in unavailable)
         self._renderWeekly(snapshot.weekly, "weekly" in unavailable)

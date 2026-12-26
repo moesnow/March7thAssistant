@@ -174,6 +174,7 @@ def build_snapshot(config, *, now=None, live=None, dismissed_result=None, histor
     background = block("background", lambda: cards.background_path(config), "")
     mascot = block("show_mascot", lambda: bool(config.get_value("overview_show_mascot", True)), True)
     theme_button = block("theme_button", lambda: config.get_value(THEME_BUTTON_USED, False) is not True, True)
+    rendering = block("text_rendering", lambda: config.get_value("overview_text_rendering", "native"), "native")
     return OverviewSnapshot(now, greeting, power, daily, weekly, schedule, rows, history.last if history else None,
                             checks, shortcuts, background, mascot, tuple(unavailable), hidden, theme_button,
-                            plan_orderable=not touch)
+                            plan_orderable=not touch, text_rendering=rendering if rendering in ("soft", "crisp") else "native")
