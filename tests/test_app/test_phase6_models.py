@@ -127,9 +127,9 @@ def test_parent_child_history_control_tail_and_stale_pid(host, monkeypatch):
     assert [e.text for e in c.log_entries()] == ["启动", "半行"]
     assert h.days()[0][1][0].id == root and h.days(A)[0][1][0].parent_id == root
     assert h.entry(child).account.uid == A and not h.retry_text(h.entry(child))
-    c.setDesktopTwinHosting(True)
-    assert not c.view().can_stop and not c.skip_account() and not c._control_remote("stop")
-    c.setDesktopTwinHosting(False)
+    c.setDesktopTwinSession(SimpleNamespace(session_id=7, logon_time=100))
+    assert c.view().can_stop and c.skip_account()
+    c.setDesktopTwinSession(None)
     assert c.stop() and _read_json(record["control_file"])["command"] == "stop"
     h.refresh()
     assert c.view().state == "stopping" and not c.toggle_pause() and not c.skip_account()
@@ -153,160 +153,20 @@ def test_host_shows_only_the_twin_game_exit_action(host):
     assert controller._finish_text([], 0) == (post_action_label("Exit"), True)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="桌面分身使用 Windows 命名管道")
-def test_desktop_twin_mirrors_gui_output_across_record_refreshes(host, qtbot):
-    from app.common.desktop_twin_log import TwinLogPublisher, log_server_key
-    from app.content.run_controller import RunController
-    from utils.windows_session import SessionIdentity
-
-    controller, history = host.runController, host.runHistory
-    session = SessionIdentity(2, 100)
-    child = RunController(host)
-    controller.setDesktopTwinHosting(True)
-    controller.startDesktopTwinLog(session)
-    assert controller._twin_log_server is not None, controller.log_entries()
-    child.appendLog("启动前检查失败\n")
-    publisher = TwinLogPublisher(log_server_key(session, os.getpid()), child)
-
-    def same_entries():
-        return controller.log_entries() == child.log_entries()
-
-    qtbot.waitUntil(same_entries)
-    child.clear_log()
-    child._append("12:34:56 | DEBUG | 调试𠮷\n12:34:57 | ERROR | 出错\nTrace")
-    rid = runs.new_run_id()
-    save(rid)
-    Path(runs.run_file(rid, ".log")).write_text("12:34:56 | DEBUG | 调试𠮷\n", encoding="utf-8")
-    qtbot.waitUntil(same_entries)
-    history.refresh()
-    assert same_entries() and controller._remote and not controller.view().can_stop
-
-    publisher.abort()
-    qtbot.waitUntil(lambda: not controller._twin_log_server.has_snapshot)
-    with Path(runs.run_file(rid, ".log")).open("a", encoding="utf-8") as stream:
-        stream.write("断线期间的文件输出\n")
-    history.refresh()
-    assert controller.log_entries()[-1].text == "断线期间的文件输出"
-    child._append("back", final=True)
-    child.appendLog("任务异常结束\n")
-    qtbot.waitUntil(same_entries)
-    controller.setDesktopTwinHosting(False)
-    save(rid, status="failed")
-    history.refresh()
-    assert same_entries()  # 注销时的最后一次记录刷新仍不能重复追加文件内容。
-    assert [e.text for e in controller.log_entries()] == ["调试𠮷", "出错", "Traceback", "任务异常结束"]
-
-    other = runs.new_run_id()
-    save(other)
-    Path(runs.run_file(other, ".log")).write_text("普通命令行任务\n", encoding="utf-8")
-    history.refresh()
-    assert [e.text for e in controller.log_entries()] == ["普通命令行任务"]
-    child.cleanup()
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="桌面分身使用 Windows 命名管道")
-@pytest.mark.parametrize("finished_before_refresh", [False, True])
-def test_twin_disconnect_follows_the_same_run_to_its_last_line(host, qtbot, finished_before_refresh):
-    from app.common.desktop_twin_log import TwinLogPublisher, log_server_key
-    from app.content.run_controller import RunController
-    from utils.windows_session import SessionIdentity
-
-    controller, history = host.runController, host.runHistory
-    session = SessionIdentity(2, 102)
-    controller.setDesktopTwinHosting(True)
-    controller.startDesktopTwinLog(session)
-    child = RunController(host)
-    rid = runs.new_run_id()
-    save(rid)
-    path = Path(runs.run_file(rid, ".log"))
-    tick = "12:34:56 | INFO | 等待\n"
-    path.write_text(tick * 2, encoding="utf-8")
-    child._append(tick)
-    child.appendLog("仅分身界面显示的提示\n")
-    child._append(tick)
-    publisher = TwinLogPublisher(log_server_key(session, os.getpid()), child)
-    qtbot.waitUntil(lambda: controller.log_entries() == child.log_entries())
-    history.refresh()
-    assert controller._remote
-
-    # 最后一批管道数据未送达，任务进程继续写同一个文件。
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(tick + "12:34:57 | ERROR | 文件中的错误\nTrace")
-    publisher.abort()
-    publisher.deleteLater()
-    qtbot.waitUntil(lambda: not controller._twin_log_server.has_snapshot)
-    expected = ["等待", "仅分身界面显示的提示", "等待", "等待", "文件中的错误"]
-    if not finished_before_refresh:
-        history.refresh()
-        history.refresh()
-        assert [entry.text for entry in controller.log_entries()] == expected
-
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write("back")
-    save(rid, status="failed")
-    history.refresh()
-    assert [entry.text for entry in controller.log_entries()] == [*expected, "Traceback"]
-    assert controller.log_entries()[-1].level == "error"
-    controller.setDesktopTwinHosting(False)
-    child.cleanup()
-
-
-def _publish_until_exit(key):
-    from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
-    from app.common.desktop_twin_log import TwinLogPublisher
-    from module.overview.run_log import LogEntry
-
-    app = QCoreApplication([])
-    entries = []
-
-    class Source(QObject):
-        logAppended = Signal(list)
-        logCleared = Signal()
-
-        def log_entries(self):
-            return entries
-
-    source = Source()
-    publisher = TwinLogPublisher(key, source)
-
-    def finish_task():
-        entries.extend(LogEntry("", "debug", "调试" * 128, important=False) for _ in range(2000))
-        source.logAppended.emit(entries)
-        entries.append(LogEntry("", "error", "退出前的最后一条错误"))
-        source.logAppended.emit(entries[-1:])
-        app.quit()
-
-    if publisher.state() == publisher.LocalSocketState.ConnectedState:
-        QTimer.singleShot(0, finish_task)
-    else:
-        publisher.connected.connect(finish_task)
-    QTimer.singleShot(5000, app.quit)
-    app.exec()
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="桌面分身使用 Windows 命名管道")
-def test_desktop_twin_flushes_last_error_on_gui_exit(host, qtbot):
-    import multiprocessing
-    from app.common.desktop_twin_log import log_server_key
+def test_desktop_twin_session_routes_builtin_tasks_and_keeps_host_tasks_local(host):
     from utils.windows_session import SessionIdentity
 
     controller = host.runController
-    session = SessionIdentity(2, 101)
-    controller.setDesktopTwinHosting(True)
-    controller.startDesktopTwinLog(session)
-    child = multiprocessing.get_context("spawn").Process(target=_publish_until_exit,
-                                                          args=(log_server_key(session, os.getpid()),))
-    child.start()
-    try:
-        qtbot.waitUntil(lambda: not child.is_alive(), timeout=15000)
-        assert child.exitcode == 0
-        qtbot.waitUntil(lambda: len(controller.log_entries()) == 2001)
-        assert controller.log_entries()[-1].text == "退出前的最后一条错误"
-    finally:
-        if child.is_alive():
-            child.terminate()
-        child.join(3)
-        controller.setDesktopTwinHosting(False)
+    session = SessionIdentity(7, 100)
+    assert not controller._shouldUseDesktopTwin("daily")
+    controller.setDesktopTwinSession(session)
+    assert controller._shouldUseDesktopTwin("daily")
+    assert controller._shouldUseDesktopTwin(None, is_workflow=True)
+    assert not controller._shouldUseDesktopTwin("app_update")
+    assert not controller._shouldUseDesktopTwin("notify")
+    assert not controller._shouldUseDesktopTwin(None, is_external=True)
+    controller.setDesktopTwinSession(None)
+    assert not controller._shouldUseDesktopTwin("daily")
 
 
 @pytest.mark.parametrize("timed_out,expected", [(True, "timeout"), (False, "stopped")])

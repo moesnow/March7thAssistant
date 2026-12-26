@@ -14,30 +14,27 @@ from utils.windows_session import SessionIdentity
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows 分身入口")
-@pytest.mark.parametrize("stage", ["校验分身启动会话", "分身启动缺少管理员权限"])
-def test_startup_failure_uses_host_logs_before_data_initialization(tmp_path, monkeypatch, stage):
-    from utils import admin, console, data_migration, dpi, paths
+def test_startup_failure_uses_host_logs_before_data_initialization(tmp_path, monkeypatch):
+    from utils import console, data_migration, dpi, paths
 
-    entry = Path(__file__).resolve().parents[2] / "app.py"
+    entry = Path(__file__).resolve().parents[2] / "main.py"
     layout = paths.select(tmp_path, tmp_path / "custom")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(paths, "init_process_paths", lambda *_: str(tmp_path))
     monkeypatch.setattr(console, "ensure_utf8_output", lambda: None)
     monkeypatch.setattr(dpi, "configure_dpi_awareness", lambda: None)
-    monkeypatch.setattr(admin, "is_user_admin", lambda: False)
     monkeypatch.setattr(data_migration, "initialize", Mock(side_effect=AssertionError("不应提前迁移")))
     monkeypatch.setattr(sys, "argv", [str(entry), "--desktop-twin-session", "1", "2", "3", "4",
                                      "--data-session", layout.serialize()])
-    # 入口会写入分身标记，测试退出后必须恢复未启动分身的进程环境。
     monkeypatch.setenv(desktop_twin.SESSION_ENV, "")
     monkeypatch.setattr(desktop_twin.SessionContext, "check",
-                        Mock(side_effect=ValueError("private-account") if stage.startswith("校验") else None))
+                        Mock(side_effect=ValueError("private-account")))
     monkeypatch.setattr(ctypes.windll.kernel32, "GetConsoleWindow", lambda: 0)
     with pytest.raises(SystemExit) as exited:
         runpy.run_path(str(entry))
     assert exited.value.code == 1
     text = (layout.root / "logs/desktop-twin.log").read_text(encoding="utf-8")
-    assert stage in text and "private-account" not in text and str(tmp_path) not in text
+    assert "校验分身任务会话" in text and "private-account" not in text and str(tmp_path) not in text
 
 
 def test_twin_diagnostics_rotates_and_respects_readonly_role(isolated_layout, monkeypatch):
@@ -161,14 +158,14 @@ def test_forced_normal_run_does_not_replace_desktop_twin_lock(monkeypatch, tmp_p
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows Task Scheduler COM")
-def test_launcher_task_uses_runex_for_gui_entry(monkeypatch, tmp_path):
+def test_launcher_task_uses_runex_for_cli_worker(monkeypatch, tmp_path):
     import win32com.client
     from utils import uac_free
 
     monkeypatch.chdir(tmp_path)
     snapshot = desktop_twin.paths.select(tmp_path, tmp_path / "custom").serialize()
     monkeypatch.setenv(desktop_twin.paths.SESSION_ENV, snapshot)
-    entry = tmp_path / "app.py"
+    entry = tmp_path / "main.py"
     entry.touch()
     scheduler = Mock()
     root = scheduler.GetFolder.return_value
@@ -180,13 +177,15 @@ def test_launcher_task_uses_runex_for_gui_entry(monkeypatch, tmp_path):
     monkeypatch.setattr(desktop_twin, "owned_session_info", lambda _: SimpleNamespace(active=True))
     monkeypatch.setattr(desktop_twin, "process_create_time", lambda _: 100.0)
     launcher = desktop_twin.ScheduledLauncher()
-    launcher.start(SessionIdentity(7, 200))
+    launcher.start_worker(SessionIdentity(7, 200), ["daily", "--run-id", "20261226-000000-abcd"])
 
     assert definition.Principal.RunLevel == 1
     assert action.Path == sys.executable
     assert action.WorkingDirectory == str(tmp_path)
     assert action.Arguments == list2cmdline([
-        str(entry), "--desktop-twin-session", "7", "200", str(os.getpid()), "100.0", "--data-session", snapshot,
+        str(entry), "daily", "--run-id", "20261226-000000-abcd",
+        "--desktop-twin-session", "7", "200", str(os.getpid()), "100.0",
+        "--non-interactive", "--data-session", snapshot,
     ])
     registered.RunEx.assert_called_once_with(None, 4, 7, "")
     root.DeleteTask.assert_not_called()
@@ -195,10 +194,47 @@ def test_launcher_task_uses_runex_for_gui_entry(monkeypatch, tmp_path):
     root.DeleteTask.assert_called_once_with(task_name, 0)
 
 
+def test_shell_start_command_and_event_names(monkeypatch, tmp_path):
+    from utils import desktop_twin_shell
+
+    assert desktop_twin_shell.shell_local_event_name(7) == r"Local\March7thAssistant_DesktopTwinShell_7"
+    assert desktop_twin_shell.shell_session_event_name(7) == r"Session\7\March7thAssistant_DesktopTwinShell_7"
+    monkeypatch.setattr(desktop_twin.paths, "executable_dir", lambda: tmp_path)
+    (tmp_path / "main.py").touch()
+    work_dir, cmd = desktop_twin.shell_start_command()
+    assert work_dir == str(tmp_path)
+    assert "main.py --desktop-twin-shell" in cmd
+    assert len(cmd) < 255
+
+
 def test_managed_gui_has_distinct_local_instance_keys():
     main = desktop_twin.launcher_server_key()
     assert desktop_twin.launcher_server_key(7) == f"{main}_7"
     assert desktop_twin.launcher_server_key(9) == f"{main}_9"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 进程会话")
+def test_launch_game_in_session_reuses_running_or_starts_fullscreen(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    game_exe = tmp_path / "StarRail.exe"
+    game_exe.write_bytes(b"")
+    config = SimpleNamespace(get_value=lambda key, default=None: str(game_exe) if key == "game_path" else default)
+    identity = SessionIdentity(7, 200)
+    monkeypatch.setattr(desktop_twin, "check_game_config", Mock())
+    monkeypatch.setattr(desktop_twin, "game_running_in_session", Mock(return_value=True))
+    launch_mock = Mock()
+    monkeypatch.setattr(desktop_twin, "ScheduledLauncher", lambda: launch_mock)
+    assert desktop_twin.launch_game_in_session(identity, config, logger=Mock()) is False
+    launch_mock.start_program.assert_not_called()
+
+    monkeypatch.setattr(desktop_twin, "game_running_in_session", Mock(return_value=False))
+    monkeypatch.setattr(desktop_twin, "_prepare_fullscreen_game_settings", Mock())
+    import utils.temporary_graphics as tg
+    monkeypatch.setattr(tg, "recover_temporary_graphics", Mock())
+    assert desktop_twin.launch_game_in_session(identity, config, logger=Mock()) is True
+    launch_mock.start_program.assert_called_once_with(identity, str(game_exe), working_dir=str(tmp_path))
+    launch_mock.remove_registration.assert_called_once_with()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows 进程会话")

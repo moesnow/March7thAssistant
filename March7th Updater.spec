@@ -30,6 +30,7 @@ UPDATER_EXCLUDES = [
     'utils.data_backup',
     'utils.desktop_twin',
     'utils.desktop_twin_diagnostics',
+    'utils.desktop_twin_shell',
     'utils.diagnostic_screenshot',
     'utils.image_utils',
     'utils.issue_report',

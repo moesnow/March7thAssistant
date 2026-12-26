@@ -143,7 +143,7 @@ class OverviewModel(QObject):
 
     def launch_shortcut(self, action_id):
         from module.overview.shortcuts import HOME_EXTRA_TASKS, available_actions
-        if action_id not in available_actions(self.config) or getattr(self.window, "_desktop_twin_hosting", False):
+        if action_id not in available_actions(self.config):
             return False
         if action_id == "autoplot":
             self.window.toolsInterface.toggleAutoPlot()

@@ -19,7 +19,6 @@ from module.setup.run_plan import RunInfo, RunPlan, RunPlanner
 from module.setup.tasks import InstanceItem, InstanceType, SetupTask
 from module.setup.validation import InvalidSelection, SetupWarning
 from utils import autostart, game_search
-from utils.desktop_twin import in_desktop_twin
 from utils.registry.gameaccount import server_for_path
 from utils.runs import read_active_run
 
@@ -132,8 +131,6 @@ class SetupModel(QObject):
         return self.finish()
 
     def blocked_reason(self):
-        if in_desktop_twin() or getattr(self.window, "_desktop_twin_hosting", False):
-            return tr("桌面分身正在使用设置，请回到主桌面并结束托管后打开向导。")
         if self.config.writes_suspended or self.config._readonly:
             return tr("配置写入已暂停，请恢复后再保存。")
         return ""

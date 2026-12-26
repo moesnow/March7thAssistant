@@ -182,12 +182,12 @@ def test_task_launch_signal_reaches_process_with_metadata(window, monkeypatch, q
     assert not any('当前后端不支持' in entry.text for entry in controller.log_entries())
 
 
-def test_lazy_pages_respect_desktop_twin_access(window):
+def test_lazy_pages_stay_enabled_during_desktop_twin(window):
     window._desktop_twin_hosting = True
     help_page = window.ensurePage('helpInterface')
     task_page = window.ensurePage('taskInterface')
     assert help_page.isEnabled()
-    assert not task_page.isEnabled()
+    assert task_page.isEnabled()
 
 
 def test_language_switch_keeps_visited_category_state(window, qtbot):
@@ -277,7 +277,7 @@ def test_idle_prewarm_prioritizes_current_page_and_pauses_when_busy(window):
         dialog.close()
 
     window._desktop_twin_hosting = True
-    assert window._canPrewarm() == "stop"
+    assert window._canPrewarm() == "ready"
     window._desktop_twin_hosting = False
 
     window.hide()

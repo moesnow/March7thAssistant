@@ -64,7 +64,7 @@ def test_tools_button_opens_one_desktop_twin_window(qtbot, monkeypatch):
     dialog = page._desktop_twin
     assert dialog.isVisible()
     assert dialog._connect_button.isEnabled()
-    assert not dialog._assistant_button.isVisible()
+    assert not dialog._game_button.isVisible()
     page.desktopTwinCard.button.click()
     assert page._desktop_twin is dialog
     assert page.closeDesktopTwin()
@@ -97,14 +97,13 @@ def test_window_taskbar_and_launcher_follow_the_theme(qtbot, christmas_day):
                 path = str(Path(path).with_name('christmas.ico'))
             expected = QIcon(path).pixmap(32, 32).toImage()
             assert dialog.windowIcon().pixmap(32, 32).toImage() == expected
-            assert dialog._assistant_button.icon().pixmap(32, 32).toImage() == expected
             store = propsys.SHGetPropertyStoreForWindow(int(dialog.winId()))
             assert store.GetValue(pscon.PKEY_AppUserModel_RelaunchIconResource).GetValue() == str(Path(path).resolve()) + ',0'
     finally:
         setThemeColor(previous, save=False)
 
 
-def test_login_opens_gui_and_hide_keeps_session(qtbot, monkeypatch):
+def test_login_auto_launches_game_and_hide_keeps_session(qtbot, monkeypatch):
     from PySide6.QtWidgets import QWidget
     from app.tools import desktop_twin as ui
     from utils.windows_session import SessionIdentity
@@ -117,18 +116,18 @@ def test_login_opens_gui_and_hide_keeps_session(qtbot, monkeypatch):
     dialog._rdp._events.logged_on = True
     identity = SessionIdentity(2, 200)
     monkeypatch.setattr(ui, "claim_child_session", lambda _: identity)
+    monkeypatch.setattr(ui, "explorer_running_in_session", lambda _: False)
     lease = Mock()
     monkeypatch.setattr(ui, "reserve_connection", lambda _: lease)
-    dialog._contact_assistant = Mock(side_effect=[False, True])
-    launcher = Mock()
-    monkeypatch.setattr(ui, "ScheduledLauncher", lambda: launcher)
+    launch = Mock(return_value=True)
+    monkeypatch.setattr(ui, "launch_game_in_session", launch)
+    sessions = []
+    dialog.sessionChanged.connect(sessions.append)
     dialog.show()
 
     dialog._poll_connection(0)
-    dialog._log.startDesktopTwinLog.assert_called_once_with(identity)
-    launcher.start.assert_called_once_with(identity)
-    dialog._poll()
-    launcher.remove_registration.assert_called_once()
+    assert sessions == [identity]
+    launch.assert_called_once()
 
     dialog._rdp.dispose = Mock()
     dialog._hide_button.click()
@@ -141,28 +140,33 @@ def test_login_opens_gui_and_hide_keeps_session(qtbot, monkeypatch):
     lease.Close.assert_called_once()
 
 
-def test_dialog_close_waits_for_gui_exit_before_logoff(qtbot, monkeypatch):
+def test_dialog_close_waits_for_twin_task_stop_before_logoff(qtbot, monkeypatch):
     from PySide6.QtWidgets import QWidget
     from app.tools import desktop_twin as ui
     from utils.windows_session import SessionIdentity
 
     parent = QWidget()
     qtbot.addWidget(parent)
-    dialog = ui.DesktopTwinDialog(parent, Mock())
+    controller = Mock()
+    controller.isDesktopTwinTaskRunning.side_effect = [True, True, False]
+    controller.stopDesktopTwinTask.return_value = True
+    dialog = ui.DesktopTwinDialog(parent, controller)
     dialog._session = SessionIdentity(2, 200)
-    dialog._contact_assistant = Mock(side_effect=[True, True, False])
     logoff = Mock(return_value=True)
+    signal_exit = Mock(return_value=True)
     monkeypatch.setattr(ui, "logoff_owned_session", logoff)
+    monkeypatch.setattr(ui, "signal_shell_exit", signal_exit)
     dialog._ask = Mock(return_value="accept")
     dialog.show()
 
     assert not dialog.close()
-    dialog._contact_assistant.assert_called_once_with(b'{"action":"quit-desktop-twin"}')
+    controller.stopDesktopTwinTask.assert_called_once_with()
     logoff.assert_not_called()
 
     dialog._poll()
     logoff.assert_not_called()
     dialog._poll()
+    signal_exit.assert_called_once_with(2)
     logoff.assert_called_once_with(SessionIdentity(2, 200))
     monkeypatch.setattr(ui, "session_exists", lambda _: False)
     dialog._poll()
@@ -176,9 +180,10 @@ def test_close_prompt_can_hide_instead_of_signing_out(qtbot, monkeypatch):
 
     parent = QWidget()
     qtbot.addWidget(parent)
-    dialog = ui.DesktopTwinDialog(parent, Mock())
+    controller = Mock()
+    controller.isDesktopTwinTaskRunning.return_value = False
+    dialog = ui.DesktopTwinDialog(parent, controller)
     dialog._session = SessionIdentity(2, 200)
-    dialog._contact_assistant = Mock()
     logoff = Mock()
     monkeypatch.setattr(ui, "logoff_owned_session", logoff)
     dialog._ask = Mock(return_value="alternative")
@@ -187,7 +192,7 @@ def test_close_prompt_can_hide_instead_of_signing_out(qtbot, monkeypatch):
     assert not dialog.close()
     assert not dialog.isVisible()
     assert dialog._session == SessionIdentity(2, 200)
-    dialog._contact_assistant.assert_not_called()
+    controller.stopDesktopTwinTask.assert_not_called()
     logoff.assert_not_called()
 
     dialog._ask.return_value = None
@@ -383,19 +388,19 @@ def test_busy_states_explain_disabled_buttons(qtbot):
     dialog._timer.stop()
     dialog._session = SessionIdentity(2, 200)
     dialog._connected = True
-    dialog._launcher = Mock()
+    dialog._game_starting_until = float("inf")
     dialog._set_screen_visible(True)
     dialog.retranslateUi()
 
-    assert not dialog._assistant_button.isEnabled()
+    assert not dialog._game_button.isEnabled()
     assert dialog._indicator.level() == "busy"
-    assert dialog._status.fullText() == ui.tr("正在启动小助手…")
+    assert dialog._status.fullText() == ui.tr("正在启动游戏…")
 
-    dialog._launcher = None
-    dialog._error = "等待分身中的小助手启动超时"
+    dialog._game_starting_until = None
+    dialog._error = "请先关闭其他桌面会话中的游戏"
     dialog.retranslateUi()
     assert dialog._indicator.level() == "error"
-    assert dialog._status.fullText() == "等待分身中的小助手启动超时"
+    assert dialog._status.fullText() == "请先关闭其他桌面会话中的游戏"
     assert not dialog._errorHolder.isVisible()  # 画面区域固定，错误留在底栏
     dialog._session = None
     dialog.close()
@@ -705,12 +710,13 @@ def test_reconnect_keeps_the_existing_gui(qtbot, monkeypatch):
     dialog._connect_until = float("inf")
     dialog._rdp._events.logged_on = True
     monkeypatch.setattr(ui, "owned_session_info", lambda _: SimpleNamespace(active=True))
-    dialog._open_assistant = Mock()
+    monkeypatch.setattr(ui, "explorer_running_in_session", lambda _: False)
+    dialog._start_game = Mock()
 
     dialog._poll_connection(0)
 
     assert dialog._connected and dialog._session == identity
-    dialog._open_assistant.assert_not_called()
+    dialog._start_game.assert_called_once_with(silent_if_running=True)
     dialog._session = None
     dialog.close()
 
@@ -729,6 +735,8 @@ def test_recover_disconnected_session_from_new_window(qtbot, monkeypatch, sessio
     monkeypatch.setattr(ui, "reserve_disconnected_child", reserve_recovery)
     monkeypatch.setattr(ui, "reserve_connection", reserve_child)
     monkeypatch.setattr(ui, "child_sessions_enabled", lambda: True)
+    monkeypatch.setattr(ui, "shell_start_command", lambda: ("C:\\app", "m7a.exe --desktop-twin-shell"))
+    monkeypatch.setattr(ui, "explorer_running_in_session", lambda _: False)
     session_info = Mock(return_value=SimpleNamespace(active=False))
     monkeypatch.setattr(ui, "owned_session_info", session_info)
     logoff = Mock()
@@ -740,7 +748,7 @@ def test_recover_disconnected_session_from_new_window(qtbot, monkeypatch, sessio
     dialog._rdp.prepare = Mock()
     dialog._rdp.connect_child = Mock()
     dialog._rdp.dispose = Mock()
-    dialog._open_assistant = Mock()
+    dialog._start_game = Mock()
     dialog.show()
     assert dialog._connect_button.text() == ui.tr("重新连接")
     assert dialog._logoff_button.isVisible()
@@ -752,22 +760,21 @@ def test_recover_disconnected_session_from_new_window(qtbot, monkeypatch, sessio
     dialog._rdp._events.logged_on = True
     dialog._poll_connection(0)
     assert dialog._connect_until and not dialog._connected
-    dialog._open_assistant.assert_not_called()
+    dialog._start_game.assert_not_called()
     session_info.return_value = SimpleNamespace(active=True) if session_matches else None
     dialog._poll_connection(0)
 
     if session_matches:
         assert dialog._connected and dialog._session == identity
-        assert dialog._replace_assistant
         reserve_child.assert_called_once_with(identity.session_id)
-        dialog._open_assistant.assert_called_once_with()
+        dialog._start_game.assert_called_once_with(silent_if_running=True)
         lease.Close.assert_not_called()
         dialog._session = None
     else:
         assert not dialog.active and not dialog._connected and dialog._session is None
         assert dialog._recovery_session == identity and dialog._logoff_button.isVisible()
         reserve_child.assert_not_called()
-        dialog._open_assistant.assert_not_called()
+        dialog._start_game.assert_not_called()
         lease.Close.assert_called_once_with()
     logoff.assert_not_called()
     dialog.close()
@@ -794,31 +801,39 @@ def test_open_recovery_window_updates_when_child_disconnects(qtbot, monkeypatch)
     dialog.close()
 
 
-def test_recovery_waits_for_old_gui_before_starting_new_one(qtbot, monkeypatch):
-    from PySide6.QtWidgets import QWidget
-    from app.tools import desktop_twin as ui
+def test_desktop_twin_process_streams_logs_and_finishes(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import QProcess
+    from app.tools.desktop_twin_process import DesktopTwinProcess
+    from utils import runs
     from utils.windows_session import SessionIdentity
 
-    parent = QWidget()
-    qtbot.addWidget(parent)
-    dialog = ui.DesktopTwinDialog(parent, Mock())
-    dialog._session = SessionIdentity(6, 200)
-    dialog._connected = True
-    dialog._child_lease = Mock()
-    dialog._replace_assistant = True
-    dialog._contact_assistant = Mock(side_effect=[True, False, False])
+    monkeypatch.setattr(runs.paths, "_layout", runs.paths.select(tmp_path))
+    monkeypatch.setattr(runs, "process_create_time", lambda _: 100.0)
+    rid = runs.new_run_id()
     launcher = Mock()
-    monkeypatch.setattr(ui, "ScheduledLauncher", lambda: launcher)
+    proc = DesktopTwinProcess(
+        SessionIdentity(7, 200), rid, runs.run_file(rid, ".control"),
+        launcher_factory=lambda: launcher, poll_interval_ms=20,
+    )
+    chunks = []
+    finished = []
+    proc.readyReadStandardOutput.connect(lambda: chunks.append(proc.readAllStandardOutput()))
+    proc.finished.connect(lambda code, status: finished.append((code, status)))
 
-    dialog._open_assistant()
-    dialog._contact_assistant.assert_called_once_with(b'{"action":"quit-desktop-twin"}')
-    launcher.start.assert_not_called()
+    proc.start(sys.executable, ["daily"])
+    assert proc.state() == QProcess.Running
+    launcher.start_program.assert_called_once()
+    launcher.remove_registration.assert_called_once()
 
-    dialog._poll()
-    launcher.start.assert_called_once_with(dialog._session)
-    assert not dialog._replace_assistant
-    dialog._session = None
-    dialog.close()
+    Path(runs.run_file(rid, ".log")).write_text("任务开始\n", encoding="utf-8")
+    Path(runs.run_file(rid, ".json")).write_text(
+        '{"run_id": "%s", "status": "success", "exit_code": 0, "pid": 1234, "pid_create_time": 100.0}' % rid,
+        encoding="utf-8",
+    )
+    qtbot.waitUntil(lambda: bool(finished))
+    assert b"".join(chunks).decode("utf-8") == "任务开始\n"
+    assert finished == [(0, QProcess.NormalExit)]
+    assert proc.state() == QProcess.NotRunning
 
 
 @pytest.mark.parametrize("outcome", ["success", "timeout", "changed"])
@@ -879,14 +894,16 @@ def test_logoff_from_recovery_window(qtbot, monkeypatch, outcome):
     dialog.close()
 
 
-def test_host_leaves_manual_and_scheduled_tasks_to_child():
+def test_run_controller_routes_tasks_when_twin_session_connected():
     from app.content.run_controller import RunController
+    from utils.windows_session import SessionIdentity
 
-    host = SimpleNamespace(_desktop_twin_hosting=True, appendLog=Mock())
-    assert RunController.runScheduledTask(host, {"program": "self", "args": "daily"}) is False
-    RunController._checkScheduledTime(host)
-    RunController.startTask(host, "daily")
-    host.appendLog.assert_called_once()
+    host = SimpleNamespace(_desktop_twin_session=SessionIdentity(7, 200))
+    assert RunController._shouldUseDesktopTwin(host, "daily")
+    assert RunController._shouldUseDesktopTwin(host, None, is_workflow=True)
+    assert not RunController._shouldUseDesktopTwin(host, "notify")
+    assert not RunController._shouldUseDesktopTwin(host, "app_update")
+    assert not RunController._shouldUseDesktopTwin(host, None, is_external=True)
 
 
 @pytest.fixture
@@ -924,7 +941,7 @@ def main_window(qtbot, monkeypatch, tmp_path):
     yield build
 
 
-def test_host_window_explains_why_pages_are_disabled(main_window, qtbot, monkeypatch):
+def test_host_window_shows_notice_and_keeps_pages_enabled(main_window, qtbot, monkeypatch):
     from app.tools import desktop_twin as ui
 
     window = main_window()
@@ -933,63 +950,28 @@ def test_host_window_explains_why_pages_are_disabled(main_window, qtbot, monkeyp
 
     window.setDesktopTwinHosting(True)
     notice = window._desktop_twin_notice
-    assert notice.isVisible() and not window.homeInterface.isEnabled()
-    save = window.homeInterface.model.config.save_config
-    save.reset_mock()
-    window.homeInterface.model.refresh()
-    assert not window.homeInterface.shortcutsCard.editLink.isEnabled()
-    save.assert_not_called()
+    assert notice.isVisible() and window.homeInterface.isEnabled()
     assert notice.titleLabel.text() == ui.tr("桌面分身运行中")
     assert not notice.iconWidget.accent
     assert notice.geometry().bottom() < window.stackedWidget.geometry().top()
     assert window.toolsInterface.desktopTwinCard.isEnabled()
     assert not window.toolsInterface.twinPill.isHidden()
     assert window.toolsInterface.twinPill.text() == ui.tr("运行中")
-    assert not window.toolsInterface.gameScreenshotCard.fileButton.isEnabled()
+    assert window.toolsInterface.redemptionCodeCard.isEnabled()
+    assert window.toolsInterface.gameScreenshotCard.fileButton.isEnabled()
     run_page = window.logInterface
     window.stackedWidget.setAnimationEnabled(False)
     window.switchTo(run_page)
     run_page.showPage("current")
     panel = run_page.currentPage.log
-    assert panel.isEnabled() and not run_page.currentPage.card.isEnabled()
-    assert not run_page.historyPage.retryButton.isEnabled() and not run_page.schedulePage.isEnabled()
-    window.runController._append("12:34:56 | DEBUG | 分身调试信息\n")
-    panel.chips["all"].click()
-    qtbot.waitUntil(lambda: "分身调试信息" in panel.view.toPlainText())
-    copy = Mock()
-    monkeypatch.setattr("utils.clipboard.copy", copy)
-    panel.copyButton.click()
-    copy.assert_called_once_with(panel.view.toPlainText())
+    assert panel.isEnabled() and run_page.currentPage.card.isEnabled()
+    assert run_page.historyPage.retryButton.isEnabled() and run_page.schedulePage.isEnabled()
     notice.openButton.click()
     window.toolsInterface.openDesktopTwin.assert_called_once()
 
-    # 快捷方式等外部入口请求任务时给出提示，而不是没有任何反应
-    from app import main_window as module
-    warning = Mock()
-    window.runController.startTask = Mock()
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(module.InfoBar, "warning", warning)
-        window._onStartTask("daily")
-    warning.assert_called_once()
-    window.runController.startTask.assert_not_called()
-
     window.setDesktopTwinHosting(False)
     assert not notice.isVisible() and window.homeInterface.isEnabled()
-    assert run_page.currentPage.card.isEnabled() and run_page.schedulePage.isEnabled()
     assert window.toolsInterface.twinPill.isHidden()
-    assert window.toolsInterface.gameScreenshotCard.fileButton.isEnabled()
-    window.hide()
-
-
-def test_twin_title_bar_marks_the_child_assistant(main_window, monkeypatch):
-    from app.components.pill_label import PillLabel
-
-    monkeypatch.setenv("MARCH7TH_DESKTOP_TWIN", "2 200 1 1")
-    window = main_window()
-    badges = window.titleBar.findChildren(PillLabel)
-    assert len(badges) == 1 and badges[0].isVisible()
-    assert window.titleBar.titleLabel.text() == window._baseTitleBarText()
-    assert "·" not in window._baseTitleBarText()
     window.hide()
 
 
@@ -1409,97 +1391,7 @@ def test_rdp_control_parks_offscreen_and_restores_geometry(qtbot):
         control.dispose()
 
 
-def test_rdp_control_send_keys_com_marshaling_and_chords(qtbot, monkeypatch):
-    import ctypes
-    from app.tools import rdp_control as rdp_mod
-
-    released = []
-    sent = []
-    send_hr = [0]
-
-    qi_type = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p))
-    rel_type = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
-    send_type = ctypes.WINFUNCTYPE(
-        ctypes.c_long, ctypes.c_void_p, ctypes.c_long,
-        ctypes.POINTER(ctypes.c_short), ctypes.POINTER(ctypes.c_long),
-    )
-
-    ns_vtable = (ctypes.c_void_p * 15)()
-    ctrl_vtable = (ctypes.c_void_p * 3)()
-
-    class FakeComObj(ctypes.Structure):
-        _fields_ = [("lpVtbl", ctypes.POINTER(ctypes.c_void_p))]
-
-    ns_obj = FakeComObj(ns_vtable)
-    ctrl_obj = FakeComObj(ctrl_vtable)
-
-    @qi_type
-    def fake_qi(this, iid_ptr, out_ptr):
-        assert ctypes.string_at(iid_ptr, 16) == rdp_mod._NON_SCRIPTABLE
-        out_ptr[0] = ctypes.addressof(ns_obj)
-        return 0
-
-    @rel_type
-    def fake_ns_release(this):
-        released.append("ns")
-        return 0
-
-    @send_type
-    def fake_send_keys(this, count, key_up, key_data):
-        sent.append(([key_up[i] for i in range(count)], [key_data[i] for i in range(count)]))
-        return send_hr[0]
-
-    ctrl_vtable[0] = ctypes.cast(fake_qi, ctypes.c_void_p).value
-    ns_vtable[2] = ctypes.cast(fake_ns_release, ctypes.c_void_p).value
-    ns_vtable[14] = ctypes.cast(fake_send_keys, ctypes.c_void_p).value
-
-    # 成功发送扩展键与普通键，并释放 IMsRdpClientNonScriptable。
-    rdp_mod._send_keys_to_control(
-        ctypes.c_void_p(ctypes.addressof(ctrl_obj)),
-        [(0x5B, True, False), (0x20, False, False), (0x20, False, True), (0x5B, True, True)],
-    )
-    assert sent == [([0, 0, -1, -1], [0x015B, 0x20, 0x20, 0x015B])]
-    assert released == ["ns"]
-
-    # SendKeys 返回失败 HRESULT 时也会释放接口并抛异常。
-    send_hr[0] = -2147467259  # E_FAIL
-    with pytest.raises(OSError):
-        rdp_mod._send_keys_to_control(ctypes.c_void_p(ctypes.addressof(ctrl_obj)), [(0x0F, False, False)])
-    assert released == ["ns", "ns"]
-
-    with pytest.raises(ValueError):
-        rdp_mod._send_keys_to_control(ctypes.c_void_p(ctypes.addressof(ctrl_obj)), [])
-    with pytest.raises(ValueError):
-        rdp_mod._send_keys_to_control(
-            ctypes.c_void_p(ctypes.addressof(ctrl_obj)), [(0x0F, False, False)] * 21
-        )
-
-    # 未连接或无法获取焦点时拒绝发送。
-    control = rdp_mod.RdpControl()
-    qtbot.addWidget(control)
-    with pytest.raises(RuntimeError, match="尚未连接"):
-        control.send_keys([(0x0F, False, False)])
-
-    control._hwnd = 100
-    control._client = Mock(Connected=1)
-    monkeypatch.setattr(control, "focus_input", lambda: False)
-    with pytest.raises(RuntimeError, match="键盘焦点"):
-        control.send_keys([(0x0F, False, False)])
-
-    # 高层快捷键方法按正确顺序构造 Ctrl+Alt+Tab 与 Win+D。
-    recorded = []
-    monkeypatch.setattr(control, "send_keys", lambda strokes: recorded.append(strokes))
-    monkeypatch.setattr(rdp_mod, "_vk_to_scan_code", lambda vk, fallback: 0x20)
-    control.send_window_switch()
-    control.send_show_desktop()
-    assert recorded == [
-        [(0x1D, False, False), (0x38, False, False), (0x0F, False, False),
-         (0x0F, False, True), (0x38, False, True), (0x1D, False, True)],
-        [(0x5B, True, False), (0x20, False, False), (0x20, False, True), (0x5B, True, True)],
-    ]
-
-
-def test_assistant_split_button_runs_primary_and_dropdown_shortcuts(qtbot, monkeypatch):
+def test_game_split_button_runs_primary_and_dropdown_actions(qtbot, monkeypatch):
     from PySide6.QtCore import QPoint, QRect, QSize
     from PySide6.QtWidgets import QWidget
     from qfluentwidgets import MenuAnimationType, SplitPushButton
@@ -1512,64 +1404,45 @@ def test_assistant_split_button_runs_primary_and_dropdown_shortcuts(qtbot, monke
     dialog._timer.stop()
     dialog.show()
 
-    assert isinstance(dialog._assistant_button, SplitPushButton)
-    actions = dialog._assistant_menu.actions()
-    assert [action.text() for action in actions] == [ui.tr("切换窗口"), ui.tr("显示桌面")]
-    assert dialog._assistant_button.flyout is dialog._assistant_menu
+    assert isinstance(dialog._game_button, SplitPushButton)
+    actions = dialog._game_menu.actions()
+    assert [action.text() for action in actions] == [ui.tr("重启游戏"), ui.tr("关闭游戏")]
+    assert dialog._game_button.flyout is dialog._game_menu
 
-    # 未连接时触发下拉菜单项不调用 RDP。
-    dialog._rdp.send_window_switch = Mock()
-    dialog._rdp.send_show_desktop = Mock()
-    dialog._switch_window_action.trigger()
-    dialog._show_desktop_action.trigger()
-    dialog._rdp.send_window_switch.assert_not_called()
-    dialog._rdp.send_show_desktop.assert_not_called()
+    terminate = Mock(return_value=True)
+    monkeypatch.setattr(ui, "terminate_game_in_session", terminate)
+    dialog._restart_game_action.trigger()
+    dialog._stop_game_action.trigger()
+    terminate.assert_not_called()
 
-    # 连接后主按钮仍打开小助手，下拉项分别发送 Ctrl+Alt+Tab 与 Win+D。
     dialog._session = SessionIdentity(2, 200)
     dialog._connected = True
     dialog._set_screen_visible(True)
     dialog.retranslateUi()
-    dialog._open_assistant = Mock()
-    dialog._assistant_button.button.click()
-    dialog._open_assistant.assert_called_once_with()
+    dialog._start_game = Mock()
+    dialog._game_button.button.click()
+    dialog._start_game.assert_called_once()
 
-    dialog._switch_window_action.trigger()
-    dialog._rdp.send_window_switch.assert_called_once_with()
-    dialog._show_desktop_action.trigger()
-    dialog._rdp.send_show_desktop.assert_called_once_with()
+    dialog._stop_game_action.trigger()
+    terminate.assert_called_once()
 
-    # 快捷键发送失败时仅报告错误，不断开分身；下次发送成功后清除错误提示。
-    dialog._rdp.send_window_switch.side_effect = RuntimeError("E_FAIL")
-    dialog._switch_window_action.trigger()
-    assert dialog._connected
-    assert dialog._indicator.level() == "error"
-    assert dialog._status.fullText() == ui.tr("无法向分身发送窗口切换快捷键")
-
-    dialog._rdp.send_window_switch.side_effect = None
-    dialog._show_desktop_action.trigger()
-    assert dialog._error == ""
-    assert dialog._indicator.level() == "ok"
-
-    # 侧栏模式下，即使其他按钮更宽，拆分按钮也与它们保持等宽对齐。
     dialog._logoff_button.setText("注销当前分身窗口")
     dialog.resize(1920, 1009)
     qtbot.waitUntil(lambda: dialog.size() == QSize(1920, 1009) and dialog._side_bar)
-    assert dialog._logoff_button.sizeHint().width() > dialog._assistant_button.sizeHint().width()
-    assert dialog._assistant_button.width() == dialog._logoff_button.width()
+    assert dialog._logoff_button.sizeHint().width() > dialog._game_button.sizeHint().width()
+    assert dialog._game_button.width() == dialog._logoff_button.width()
 
-    # 靠近屏幕底边时向上展开菜单，留有下方空间时向下展开。
     exec_calls = []
-    monkeypatch.setattr(dialog._assistant_menu, "exec", lambda pos, aniType=None: exec_calls.append((pos, aniType)))
+    monkeypatch.setattr(dialog._game_menu, "exec", lambda pos, aniType=None: exec_calls.append((pos, aniType)))
     fake_screen = Mock(availableGeometry=lambda: QRect(0, 0, 1920, 1040))
-    monkeypatch.setattr(dialog._assistant_button, "screen", lambda: fake_screen)
+    monkeypatch.setattr(dialog._game_button, "screen", lambda: fake_screen)
 
-    monkeypatch.setattr(dialog._assistant_button, "mapToGlobal", lambda pt: QPoint(500 + pt.x(), 1000 + pt.y()))
-    dialog._assistant_button.showFlyout()
+    monkeypatch.setattr(dialog._game_button, "mapToGlobal", lambda pt: QPoint(500 + pt.x(), 1000 + pt.y()))
+    dialog._game_button.showFlyout()
     assert exec_calls[-1][1] == MenuAnimationType.PULL_UP
 
-    monkeypatch.setattr(dialog._assistant_button, "mapToGlobal", lambda pt: QPoint(500 + pt.x(), 400 + pt.y()))
-    dialog._assistant_button.showFlyout()
+    monkeypatch.setattr(dialog._game_button, "mapToGlobal", lambda pt: QPoint(500 + pt.x(), 400 + pt.y()))
+    dialog._game_button.showFlyout()
     assert exec_calls[-1][1] == MenuAnimationType.DROP_DOWN
 
     dialog._session = None
@@ -1999,16 +1872,9 @@ def test_host_exit_hosting_recovers_graphics_and_syncs_accounts(main_window, tmp
     window.switchTo(window.accountsInterface)
     window.setDesktopTwinHosting(True)
     window.accountsInterface.refresh()
-    assert not window.accountsInterface.addButton.isEnabled()
+    assert window.accountsInterface.addButton.isEnabled()
 
-    # 托管期间主桌面刷新必须走只读 observer，不清理旧键、不迁移旧文件。
-    plan_file = store.path("100000001", "plan.yaml")
-    plan_file.write_text("daily_himeko_try_enable: true\nweekly_divergent_type: normal\n", encoding="utf-8")
-    before_plan = plan_file.read_bytes()
-    window.accountModel.refresh()
-    assert plan_file.read_bytes() == before_plan
-
-    # 模拟分身在磁盘把刷新时间改为 15 点。
+    # 模拟后台写入将刷新时间改为 15 点，主界面仍可直接恢复并刷新。
     twin_store = AccountStore(role="ui")
     twin_store.update("100000001", refresh_hour=15)
 
@@ -2016,12 +1882,13 @@ def test_host_exit_hosting_recovers_graphics_and_syncs_accounts(main_window, tmp
     window.setDesktopTwinHosting(False)
     recover.assert_called_once()
     assert window.accountsInterface.addButton.isEnabled()
+    window.accountModel.refresh()
     assert mw.cfg.refresh_hour == 15
     assert mw.cfg._account_layer.row["refresh_hour"] == 15
     window.hide()
 
 
-def test_desktop_twin_overrides_adb_touch_profile_and_disables_local_mode_card(qtbot, page_config, monkeypatch):
+def test_desktop_twin_overrides_adb_touch_profile_in_config_layer(qtbot, page_config, monkeypatch):
     from PySide6.QtWidgets import QWidget
     from app.content.base import PageHost
     from app.content.settings.run_mode import build
@@ -2038,8 +1905,7 @@ def test_desktop_twin_overrides_adb_touch_profile_and_disables_local_mode_card(q
     qtbot.addWidget(window)
     host = PageHost(window, window)
     build(host)
-    assert not host.localControlModeCard.isEnabled()
-    assert not host.backgroundMouseProtectionCard.isEnabled()
+    assert host.localControlModeCard.isEnabled()
 
 
 def test_recovery_logoff_recovers_temporary_graphics_and_display(qtbot, monkeypatch):
@@ -2165,9 +2031,9 @@ def test_host_exit_hosting_binding_failure_blocks_edits_preserves_global_and_ret
     assert task_page.isEnabled()
 
     window.setDesktopTwinHosting(True)
-    # 托管期间刷新使配置层切换为 observer。
+    # 主界面保持可用，账号配置层仍保留 ui 写权限。
     assert window.accountModel.refresh() is True
-    assert mw.cfg._account_layer.store.role == "observer"
+    assert mw.cfg._account_layer.store.role == "ui"
 
     target_uid = "100000001"
     if scene == "switched_uid":
@@ -2185,6 +2051,9 @@ def test_host_exit_hosting_binding_failure_blocks_edits_preserves_global_and_ret
     monkeypatch.setattr(AccountStore, "read", flaky_read)
 
     window.setDesktopTwinHosting(False)
+    if not window.accountModel.refresh(require_sync=True):
+        window._startAccountBindingRetry(force=True)
+    window._syncAccountBindingUi()
 
     # 绑定未确认前：阻止账号相关编辑和任务启动，但不得吞掉无关全局配置修改。
     assert mw.cfg._account_binding_blocked is True
@@ -2603,6 +2472,9 @@ def test_persistent_binding_failure_honors_retry_limit_and_recovers_on_manual_re
     monkeypatch.setattr(AccountStore, "read", flaky_read)
 
     window.setDesktopTwinHosting(False)
+    if not window.accountModel.refresh(require_sync=True):
+        window._startAccountBindingRetry(force=True)
+    window._syncAccountBindingUi()
     qtbot.waitUntil(lambda: window._account_binding_retry_exhausted, timeout=2000)
     assert not window._account_binding_retry_timer.isActive()
     # 首次尝试 1 次 + 5 次自动重试 = 6 次，之后停止。
@@ -2623,6 +2495,9 @@ def test_persistent_binding_failure_honors_retry_limit_and_recovers_on_manual_re
     state["fail"] = True
     state["attempts"] = 0
     window.setDesktopTwinHosting(False)
+    if not window.accountModel.refresh(require_sync=True):
+        window._startAccountBindingRetry(force=True)
+    window._syncAccountBindingUi()
     qtbot.waitUntil(lambda: window._account_binding_retry_exhausted, timeout=2000)
     assert state["attempts"] == 1 + window.ACCOUNT_BINDING_RETRY_LIMIT
     window.hide()

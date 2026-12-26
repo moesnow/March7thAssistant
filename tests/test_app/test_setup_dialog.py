@@ -525,15 +525,13 @@ def test_full_window_from_disclaimer_to_saved_setup(qtbot, isolated_layout, tmp_
         assert running.currentIndex() == 0 and running.currentStep().errorStrip.isVisible()
         assert running.currentStep().errorStrip.iconWidget._icon == InfoBarIcon.WARNING
         click(qtbot, running.closeButton)
-        monkeypatch.setattr(window.runController, "setDesktopTwinHosting", Mock())
         monkeypatch.setattr(window.toolsInterface, "setDesktopTwinHosting", Mock())
         try:
             window.setDesktopTwinHosting(True)
-            assert not card.isEnabled() and not window.openSetup()
+            assert card.isEnabled() and window.openSetup()
+            window._setup_dialog.dismiss()
         finally:
             window.setDesktopTwinHosting(False)
-        monkeypatch.setattr(setup, "in_desktop_twin", lambda: True)
-        assert not window.openSetup()
     finally:
         if window._setup_dialog:
             window._setup_dialog.dismiss()

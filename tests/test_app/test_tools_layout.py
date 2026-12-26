@@ -156,14 +156,12 @@ def test_screenshot_buttons_and_overview_shortcut(toolbox, monkeypatch):
     assert read_file.call_count == 4
 
 
-def test_desktop_twin_hides_its_own_group(qtbot, monkeypatch):
+def test_windows_tools_keep_desktop_twin_card_visible(qtbot, monkeypatch):
     monkeypatch.setattr(tools, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(tools, "in_desktop_twin", lambda: True)
     monkeypatch.setattr(tools.tool, "start", Mock())
     page = tools.ToolsInterface()
     qtbot.addWidget(page)
-    assert page.desktopTwinCard.isHidden() and page.groupLabels[-1].isHidden()
-    assert page.grid.grid.indexOf(page.desktopTwinCard) == -1
+    assert not page.desktopTwinCard.isHidden()
 
 
 def test_windows_tools_stay_disabled_after_hosting_on_other_platforms(qtbot, monkeypatch):

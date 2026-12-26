@@ -18,7 +18,6 @@ from module.localization import tr
 from module.logger import log
 from tasks.base.tasks import start_task
 from utils import clipboard
-from utils.desktop_twin import in_desktop_twin
 from utils.tasks import task_is_supported
 from .common.icon import UiIcon
 from .common.mascot import Mascot
@@ -82,7 +81,7 @@ class ToolsInterface(ScrollArea):
             for card in (self.automaticPlotCard, self.unlockfpsCard, self.cloudTouchCard, self.desktopTwinCard):
                 card.setDisabled(True)
         self.gameScreenshotCard.setVisible(True)
-        self.desktopTwinCard.setHidden(sys.platform == 'win32' and in_desktop_twin())
+        self.desktopTwinCard.setHidden(False)
         self._setTexts()
         self.__connectSignalToSlot()
         self.refreshBackendTasks()
@@ -144,7 +143,7 @@ class ToolsInterface(ScrollArea):
         active = self._desktop_twin_hosting
         self.desktopTwinCard.setTexts(
             tr("桌面分身"),
-            tr("分身正在运行，打开窗口可查看分身画面或注销分身") if active else tr("在独立的 Windows 桌面中运行小助手和游戏"),
+            tr("分身正在运行，打开窗口可查看游戏画面或注销分身") if active else tr("在无桌面的独立子会话中仅运行游戏窗口，由主界面控制"),
             tr("打开"))
         self.twinPill.setVisible(active)
 
@@ -306,7 +305,7 @@ class ToolsInterface(ScrollArea):
         self.desktopTwinCard.clicked.connect(self.openDesktopTwin)
 
     def openDesktopTwin(self):
-        if sys.platform != "win32" or in_desktop_twin():
+        if sys.platform != "win32":
             return
         if self._desktop_twin is None:
             from .tools.desktop_twin import DesktopTwinDialog
@@ -314,9 +313,12 @@ class ToolsInterface(ScrollArea):
             self._desktop_twin = DesktopTwinDialog(
                 self.window(), self.parent.runController, getattr(self.parent, "checkDesktopTwinReady", None),
             )
-            hosting_changed = getattr(self.parent, "setDesktopTwinHosting", None)
-            if hosting_changed:
-                self._desktop_twin.hostingChanged.connect(hosting_changed)
+            active_changed = getattr(self.parent, "setDesktopTwinHosting", None)
+            if active_changed:
+                self._desktop_twin.activeChanged.connect(active_changed)
+            session_changed = getattr(self.parent, "setDesktopTwinSession", None)
+            if session_changed:
+                self._desktop_twin.sessionChanged.connect(session_changed)
             self._desktop_twin.destroyed.connect(self._forgetDesktopTwin)
         if self._desktop_twin.isMinimized():
             # 还原到最小化之前的状态，最大化的窗口仍然最大化
@@ -341,10 +343,12 @@ class ToolsInterface(ScrollArea):
             return
         self._desktop_twin_hosting = active
         self._refreshDesktopTwinCard()
-        for card in (self.automaticPlotCard, self.unlockfpsCard, self.cloudTouchCard):
+        # 仅暂停依赖主桌面游戏窗口句柄的工具；任务队列与注册表工具保持可用。
+        for card in (self.automaticPlotCard, self.cloudTouchCard):
             card.setDisabled(active or sys.platform != "win32")
-        for card in (self.gameScreenshotCard, self.redemptionCodeCard, self.screenTestCard, self.characterExportCard):
-            card.setDisabled(active)
+        connection = display_connection(cfg)
+        touch_device = is_touch_device(connection.control_backend)
+        self.gameScreenshotCard.setFileOnly(bool(active or connection.error or touch_device))
         if active:
             tool.stop_plot()
         elif self.automaticPlotCard.isEnabled() and not self.automaticPlotCard.isHidden() and self.automaticPlotCard.getSwitchState():
@@ -359,7 +363,7 @@ class ToolsInterface(ScrollArea):
             card.setVisible(not touch_device)
         can_run_plot = not touch_device and connection.error is None
         self.automaticPlotCard.setVisible(can_run_plot)
-        self.gameScreenshotCard.setFileOnly(bool(connection.error or touch_device))
+        self.gameScreenshotCard.setFileOnly(bool(self._desktop_twin_hosting or connection.error or touch_device))
         if not can_run_plot:
             tool.stop_plot()
         elif (sys.platform == "win32" and (was_hidden or connection_changed) and not self._desktop_twin_hosting

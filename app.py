@@ -96,16 +96,11 @@ def parse_args(argv=None):
         action="store_true",
         help="开机自启入口（由启动项自动传入，按配置决定是否打开图形界面及自动执行的任务）"
     )
-    optional.add_argument("--desktop-twin-session", nargs=4, help=argparse.SUPPRESS)
-
     optional.add_argument("--data-dir", help="指定数据文件夹（直接使用，不迁移）")
     optional.add_argument("--data-session", help=argparse.SUPPRESS)
     args = parser.parse_args(filter_launcher_argv(argv))
     if args.no_silent or args.list:
         connect_launcher_console(create=args.no_silent)
-    if args.desktop_twin_session and (sys.platform != "win32" or args.task or args.autostart):
-        parser.error("桌面分身入口只用于打开分身内的小助手界面")
-
     # 旧更新器可能传入只读角色；操作入口在加载配置前清除，查询入口保留。
     if not args.list:
         os.environ.pop("MARCH7TH_CONFIG_READONLY", None)
@@ -138,20 +133,7 @@ def parse_args(argv=None):
 # 解析命令行参数（在请求管理员权限之前）
 args = parse_args()
 
-_desktop_twin_context = None
 os.environ.pop("MARCH7TH_DESKTOP_TWIN", None)
-if args.desktop_twin_session:
-    from utils.desktop_twin import SESSION_ENV, SessionContext
-    from utils.desktop_twin_diagnostics import record_startup_error
-
-    try:
-        _desktop_twin_context = SessionContext.from_args(args.desktop_twin_session)
-        _desktop_twin_context.check()
-    except Exception as error:
-        record_startup_error(args, "校验分身启动会话", error)
-        print(f"桌面分身校验失败：{error}", flush=True)
-        sys.exit(1)
-    os.environ[SESSION_ENV] = " ".join(_desktop_twin_context.as_args())
 
 if args.autostart and sys.platform == "win32":
     from utils.desktop_twin import connection_reserved
@@ -169,10 +151,6 @@ if sys.platform == 'win32' and not getattr(sys, 'frozen', False) and not args.no
 if sys.platform == 'win32':
     from utils.admin import is_user_admin, run_as_admin
     if not is_user_admin():
-        if _desktop_twin_context:
-            record_startup_error(args, "分身启动缺少管理员权限")
-            print("桌面分身中的小助手需要管理员权限", flush=True)
-            sys.exit(1)
         try:
             run_as_admin()
             sys.exit(0)
@@ -238,10 +216,6 @@ _pending_messages = []
 
 
 def _handle_local_message(window, message):
-    if message.get("action") == "quit-desktop-twin":
-        if _desktop_twin_context:
-            QTimer.singleShot(0, window.quitApp)
-        return
     window.handle_external_activate(task=message.get("task"), exit_on_complete=message.get("exit", False))
 
 
@@ -313,14 +287,9 @@ if __name__ == "__main__":
     app = create_application(sys.argv)
 
     # 单实例：尝试通知现有实例（若存在），若成功则退出；否则在本实例启动 server
-    from utils.desktop_twin import connection_reserved, launcher_server_key
-    from utils.windows_session import process_session_id
+    from utils.desktop_twin import launcher_server_key
 
-    _session_id = process_session_id() if sys.platform == "win32" else None
-    _managed_session = _desktop_twin_context is not None or (
-        _session_id is not None and connection_reserved(_session_id)
-    )
-    _key = launcher_server_key(_session_id if _managed_session else None)
+    _key = launcher_server_key()
     # 开机自启时把配置的任务一并转发给已有实例，保证任务照常执行
     _startup_task = args.task or _autostart_gui_task
     try:
@@ -331,11 +300,7 @@ if __name__ == "__main__":
     if notify_existing_instance(_key, payload):
         print("已有程序实例在运行，已将激活请求发送给它，退出当前实例。")
         sys.exit(0)
-    if not _desktop_twin_context and _managed_session:
-        print("请从桌面分身窗口打开小助手。", flush=True)
-        sys.exit(1)
-    if not _desktop_twin_context:
-        _server = start_local_server(_key)
+    _server = start_local_server(_key)
 
     configure_application_fonts(app)
 
@@ -363,20 +328,19 @@ if __name__ == "__main__":
         translator = FluentTranslator(QLocale(QLocale.Language.Chinese, QLocale.Country.China))
 
     # 安装登记（含图形界面进程标识）：供 AI Agent / 脚本查找本机安装，并判断图形界面是否在运行
-    if not _desktop_twin_context:
-        try:
-            from module.config import cfg
-            from utils.install_registry import register_install
-            register_install(cfg.version, gui_pid=os.getpid())
-        except Exception:
-            pass
+    try:
+        from module.config import cfg
+        from utils.install_registry import register_install
+        register_install(cfg.version, gui_pid=os.getpid())
+    except Exception:
+        pass
 
-        # AI 助手里已安装的 Skill 副本跟随小助手更新（仅打包版）。
-        try:
-            from utils.agent_skill import sync_installed_skills
-            sync_installed_skills()
-        except Exception:
-            pass
+    # AI 助手里已安装的 Skill 副本跟随小助手更新（仅打包版）。
+    try:
+        from utils.agent_skill import sync_installed_skills
+        sync_installed_skills()
+    except Exception:
+        pass
 
     # 即使用户已关闭画质选项，也恢复上次崩溃留下的持久配置。
     from module.logger import log
@@ -416,33 +380,5 @@ if __name__ == "__main__":
             except Exception:
                 pass
         _pending_messages.clear()
-
-    if _desktop_twin_context:
-        from utils.desktop_twin_diagnostics import record_error
-
-        # 宿主通过此端点判断分身界面已经初始化完成。
-        _server = start_local_server(_key)
-        if _server is None:
-            record_error("分身中的小助手无法启动本地通信服务")
-            w.quitApp()
-            sys.exit(1)
-        from app.common.desktop_twin_log import TwinLogPublisher, log_server_key
-        _log_publisher = TwinLogPublisher(
-            log_server_key(_desktop_twin_context.session, _desktop_twin_context.host_pid), w.runController)
-        _session_timer = QTimer(w, interval=1000)
-
-        def check_desktop_twin_host():
-            try:
-                info = _desktop_twin_context.check(require_active=False)
-            except Exception as error:
-                record_error("分身中的小助手校验宿主和会话", error)
-                _session_timer.stop()
-                w.quitApp()
-            else:
-                if not info.active and w.runController._hasActiveStartedProcess():
-                    w.runController.stopTask(user_initiated=False)
-
-        _session_timer.timeout.connect(check_desktop_twin_host)
-        _session_timer.start()
 
     sys.exit(app.exec())
