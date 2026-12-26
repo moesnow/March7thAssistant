@@ -1,5 +1,7 @@
 import types
 
+import pytest
+
 from utils import dpi
 
 
@@ -61,3 +63,27 @@ def test_configure_dpi_awareness_falls_back_to_legacy_api(monkeypatch):
 
     assert dpi.configure_dpi_awareness(force=True) is True
     assert calls == [("legacy", None)]
+
+
+@pytest.mark.parametrize(
+    ("dpi_value", "expected"),
+    [(96, False), (120, True), (144, True), (168, True), (192, False), (216, True), (240, True), (288, False)],
+)
+def test_is_fractional_scaling_detects_non_integer_windows_scale(monkeypatch, dpi_value, expected):
+    monkeypatch.setattr(
+        dpi.ctypes,
+        "windll",
+        types.SimpleNamespace(user32=types.SimpleNamespace(GetDpiForSystem=lambda: dpi_value)),
+        raising=False,
+    )
+    assert dpi.is_fractional_scaling() is expected
+
+
+def test_is_fractional_scaling_falls_back_when_api_is_unavailable(monkeypatch):
+    monkeypatch.setattr(
+        dpi.ctypes,
+        "windll",
+        types.SimpleNamespace(user32=types.SimpleNamespace()),
+        raising=False,
+    )
+    assert dpi.is_fractional_scaling() is False

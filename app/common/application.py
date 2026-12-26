@@ -1,7 +1,10 @@
+import os
 import sys
 
 from PySide6.QtCore import QEvent, QObject, QTimer
 from PySide6.QtWidgets import QApplication, QDialog
+
+from utils.dpi import is_fractional_scaling
 
 
 class MacOSDockActivateFilter(QObject):
@@ -118,6 +121,29 @@ def configure_application_fonts(app):
         app.setFont(font)
     elif sys.platform == "darwin":
         setFontFamilies(["PingFang SC"], save=False)
+
+
+def desktop_platform_arguments(argv):
+    """Use the ClearType-backed GDI font engine at fractional Windows display scales.
+
+    Qt 6 uses DirectWrite by default on Windows, which rasterizes small UI text with
+    grayscale antialiasing. At fractional scales this reads softer than native
+    ClearType text. GDI is selected only for the desktop launch path, only when the
+    caller did not choose a platform plugin, and only for fractional scaling so
+    integer-scale users keep DirectWrite's font coverage.
+    """
+    arguments = list(argv)
+    if sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM"):
+        return arguments
+    if any(arg == "-platform" or arg.startswith("-platform=") for arg in arguments):
+        return arguments
+    try:
+        fractional = is_fractional_scaling()
+    except (AttributeError, OSError, TypeError, ValueError):
+        fractional = False
+    if fractional:
+        arguments.extend(("-platform", "windows:fontengine=gdi"))
+    return arguments
 
 
 def create_application(argv):
