@@ -49,6 +49,9 @@ def _basename_stem(path_or_name) -> str:
 _LOADER_STEMS = frozenset({
     "wine", "wine64", "wine-preloader", "wine64-preloader", "proton",
 })
+_WINE_OPTIONS_WITH_VALUE = frozenset({
+    "--debugmsg", "-debugmsg", "--dll", "-dll", "--config", "-config",
+})
 
 
 def _is_game_loader(proc, args) -> bool:
@@ -64,6 +67,22 @@ def _is_game_loader(proc, args) -> bool:
         return bool(exe) and _basename_stem(exe) in _LOADER_STEMS
     except Exception:
         return False
+
+
+def _wine_program_argument(args):
+    index = 1
+    while index < len(args):
+        text = str(args[index] or "").strip().strip('"')
+        if not text:
+            index += 1
+            continue
+        if text == "--":
+            return args[index + 1] if index + 1 < len(args) else None
+        if text.startswith("-"):
+            index += 2 if text in _WINE_OPTIONS_WITH_VALUE else 1
+            continue
+        return args[index]
+    return None
 
 
 def process_matches(proc, expected_stems) -> bool:
@@ -90,15 +109,8 @@ def process_matches(proc, expected_stems) -> bool:
         return True
     if not _is_game_loader(proc, args):
         return False
-    for arg in args[1:]:
-        text = str(arg or "").strip().strip('"')
-        if not text or text.startswith("-"):
-            continue
-        if "/" not in text and "\\" not in text and not text.lower().endswith(".exe"):
-            continue
-        if _basename_stem(text) in expected_stems:
-            return True
-    return False
+    program = _wine_program_argument(args)
+    return bool(program) and _basename_stem(program) in expected_stems
 
 
 def _normalize_display(value):
