@@ -8,12 +8,13 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
 DOWNLOAD_PREFIXES = (None, "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/")
 API_PREFIXES = (None, "https://github.kotori.top/")
+_MAX_DOWNLOAD_REDIRECTS = 5
 
 
 @dataclass(frozen=True)
@@ -41,15 +42,29 @@ def anonymous_auth(request):
     return request
 
 
+def _get_download_probe(http, url: str, timeout: float):
+    # requests 自动跳转会重新匹配 .netrc；只取目标地址，每一跳都重新匿名请求。
+    for _ in range(_MAX_DOWNLOAD_REDIRECTS + 1):
+        response = http.get(
+            url, timeout=timeout, stream=True, auth=anonymous_auth, allow_redirects=False,
+            headers={"Range": "bytes=0-1023", "Accept-Encoding": "identity"},
+        )
+        if response.status_code not in (301, 302, 303, 307, 308):
+            return response
+        with closing(response):
+            location = response.headers.get("Location", "").strip()
+            if not location:
+                raise requests.RequestException("重定向缺少 Location")
+            url = urljoin(url, location)
+    raise requests.TooManyRedirects("下载源探测重定向次数过多")
+
+
 def probe_download(prefix: str | None, original_url: str, expected_size: int | None = None,
                    timeout: float = 5, *, http=requests) -> ProbeResult:
     """只检查 Range 响应头。即使服务端忽略 Range，也不读取整包。"""
     started = time.monotonic()
     try:
-        with closing(http.get(
-            _source_url(prefix, original_url), timeout=timeout, stream=True, auth=anonymous_auth,
-            headers={"Range": "bytes=0-1023", "Accept-Encoding": "identity"},
-        )) as response:
+        with closing(_get_download_probe(http, _source_url(prefix, original_url), timeout)) as response:
             latency = time.monotonic() - started
             if response.status_code != 206:
                 return ProbeResult(False, latency, error=f"HTTP {response.status_code}，需要 206")

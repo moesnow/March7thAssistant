@@ -1,3 +1,4 @@
+from io import BytesIO
 from threading import Barrier
 from unittest.mock import Mock
 
@@ -83,6 +84,49 @@ def test_mirror_receives_no_session_auth(probe, url, monkeypatch):
     assert prepared.url == PREFIX + url
     assert "Authorization" not in prepared.headers
     assert session.headers["Authorization"] == "Bearer test-only"
+
+
+def test_download_redirects_stay_anonymous(monkeypatch):
+    # 保留 Session 的请求准备和重定向逻辑，只替换凭据查询和网络传输。
+    monkeypatch.setattr(requests.sessions, "get_netrc_auth", lambda url: ("example", "test-only"))
+    sent = []
+    targets = ["/redirect", "https://cdn.test/app.zip"]
+
+    def send(adapter, request, **kwargs):
+        sent.append(request)
+        response = requests.Response()
+        response.request = request
+        response.url = request.url
+        response.raw = BytesIO()
+        if targets:
+            response.status_code = 302
+            response.headers["Location"] = targets.pop(0)
+        else:
+            response.status_code = 206
+            response.headers["Content-Range"] = "bytes 0-1023/4096"
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    with requests.Session() as session:
+        session.headers["Authorization"] = "Bearer test-only"
+        result = probe_download(PREFIX, URL, expected_size=4096, http=session)
+        assert session.trust_env and session.headers["Authorization"] == "Bearer test-only"
+
+    assert result.ok
+    assert [r.url for r in sent] == [PREFIX + URL, PREFIX + "redirect", "https://cdn.test/app.zip"]
+    assert all("Authorization" not in r.headers for r in sent)
+    assert all(r.headers["Range"] == "bytes=0-1023" for r in sent)
+
+
+def test_download_redirect_loop_closes_responses():
+    http = Mock()
+    response = http.get.return_value
+    response.status_code = 307
+    response.headers = {"Location": "/loop"}
+    result = probe_download(PREFIX, URL, http=http)
+    assert not result.ok and result.error
+    assert 1 < http.get.call_count <= 6
+    assert response.close.call_count == http.get.call_count
 
 
 def test_concurrent_ranking_and_cooldown(monkeypatch):
