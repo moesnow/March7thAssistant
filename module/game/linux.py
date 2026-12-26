@@ -161,8 +161,6 @@ def launch_game(game_path):
     return subprocess.Popen([wine, game_path], cwd=directory)
 
 
-# Honkers Railway Launcher 的 Flatpak 应用 ID；游戏路径、Wine、DXVK 等
-# 运行环境都由该启动器配置管理，助手只负责把游戏拉起来。
 FLATPAK_APP_ID = "moe.launcher.the-honkers-railway-launcher"
 
 

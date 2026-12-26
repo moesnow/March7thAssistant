@@ -129,7 +129,6 @@ def _wine_game_path():
 
 
 def _flatpak_launcher_config():
-    """Honkers Railway Launcher（Flatpak）的配置文件内容；未安装时返回 None。"""
     from module.game.linux import FLATPAK_APP_ID
 
     path = os.path.join(os.path.expanduser("~"), ".var", "app", FLATPAK_APP_ID,
@@ -144,7 +143,6 @@ def _flatpak_launcher_config():
 
 
 def _flatpak_game_paths():
-    """从启动器配置读取各渠道的游戏安装目录，返回其中存在的 StarRail.exe。"""
     data = _flatpak_launcher_config()
     paths = ((data or {}).get("game") or {}).get("path") or {}
     found = []
