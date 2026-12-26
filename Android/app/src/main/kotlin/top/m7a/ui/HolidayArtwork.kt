@@ -60,11 +60,37 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import top.m7a.R
 
-private val ChristmasArtWidth = 168.dp
+private val HolidayArtWidth = 168.dp
 
-internal data class ChristmasOrnament(@param:DrawableRes val image: Int, val pivotX: Dp = 34.06.dp) {
+/** 各用途独立。横幅按实际模式选择，头饰跟随已回退到的角色原图。 */
+internal data class HolidayArt(
+    @param:DrawableRes val logo: Int,
+    @param:DrawableRes val evernightLogo: Int,
+    @param:DrawableRes val hat: Int,
+    @param:DrawableRes val evernightHat: Int = hat,
+    @param:DrawableRes val folded: Int? = null,
+    @param:DrawableRes val wide: Int? = null,
+    val light: HolidayBanner,
+    val dark: HolidayBanner,
+    val evernight: HolidayBanner,
+) {
+    fun banner(mode: DisplayMode) = when (mode) {
+        DisplayMode.LIGHT -> light
+        DisplayMode.DARK -> dark
+        DisplayMode.EVERNIGHT -> evernight
+    }
+
+    @DrawableRes
+    fun hatFor(art: Int) = if (art in evernightPoses.values) evernightHat else hat
+}
+
+internal data class HolidayBanner(
+    @param:DrawableRes val image: Int?,
+    @param:DrawableRes val ornament: Int? = null,
+    val pivotX: Dp = 34.06.dp,
+) {
     // 以横幅右上角为原点。底图随屏宽缩放，文字换行只拉长中段，吊线仍固定在上沿。
-    fun pivot(scale: Float) = DpOffset((pivotX - ChristmasArtWidth) * scale, 17.275.dp * scale)
+    fun pivot(scale: Float) = DpOffset((pivotX - HolidayArtWidth) * scale, 17.275.dp * scale)
 }
 
 internal suspend fun swingOrnament(from: Float, frame: (angle: Float, hold: Boolean) -> Unit) {
@@ -97,7 +123,8 @@ internal suspend fun fadeOrnament(from: Float, lit: Boolean, frame: (Float) -> U
 }
 
 @Composable
-private fun HangingOrnament(ornament: ChristmasOrnament, scale: Float, modifier: Modifier) {
+private fun HangingOrnament(banner: HolidayBanner, label: String, scale: Float, modifier: Modifier) {
+    val image = banner.ornament ?: return
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     var taps by remember { mutableIntStateOf(0) }
@@ -115,10 +142,10 @@ private fun HangingOrnament(ornament: ChristmasOrnament, scale: Float, modifier:
     var glow by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(lit) { fadeOrnament(glow, lit) { glow = it } }
     val highlight = if (lit && glow == 0f) 1f else glow
-    val pivot = ornament.pivot(scale)
+    val pivot = banner.pivot(scale)
     // 40 × 44 dp 原图的吊线起点为 (20, 1)。仅旋转图像，点击区域始终留在原位。
     Image(
-        painterResource(ornament.image), tr(R.string.home_christmas_ornament),
+        painterResource(image), label,
         modifier.absoluteOffset(x = pivot.x + 20.dp * scale, y = pivot.y - 1.dp * scale)
             .size(40.dp * scale, 44.dp * scale)
             .clickable(interactionSource = interactions, indication = null, role = Role.Button) { taps++ }
@@ -131,29 +158,32 @@ private fun HangingOrnament(ornament: ChristmasOrnament, scale: Float, modifier:
     )
 }
 
-/** 168 × 160 dp 的原图左边留 20 dp 渐隐。只有中间无图案的窄带可拉伸，避免窄屏或多行标题截断雪地。 */
+/** 168 × 160 dp 的原图左边留 20 dp 渐隐，只有中间无图案的窄带可拉伸。 */
 @Composable
-internal fun ChristmasHero(artWidth: Dp, modifier: Modifier) {
-    val brand = LocalBrand.current
+internal fun HolidayHero(artWidth: Dp, modifier: Modifier) {
+    val holiday = LocalHoliday.current ?: return
+    val mode = LocalBrand.current.mode
+    val banner = holiday.artwork.banner(mode)
+    val image = banner.image ?: return
     val scale = artWidth / HeroArtWidth
     Box(modifier.clip(MaterialTheme.shapes.extraLarge)) {
-        ChristmasBackdrop(brand.christmasHero, ChristmasArtWidth * scale, Modifier.matchParentSize())
+        HolidayBackdrop(image, HolidayArtWidth * scale, Modifier.matchParentSize())
         // 置于主题捷径与人偶下方，保留上层命中顺序和页面原有的滚动手势。
-        key(brand.ornament) {
-            HangingOrnament(brand.ornament, scale, Modifier.align(AbsoluteAlignment.TopRight))
+        key(holiday, mode, banner.ornament) {
+            HangingOrnament(banner, tr(holiday.definition.ornamentLabel), scale, Modifier.align(AbsoluteAlignment.TopRight))
         }
     }
 }
 
 @Composable
-private fun ChristmasBackdrop(@DrawableRes image: Int, artWidth: Dp, modifier: Modifier) {
+private fun HolidayBackdrop(@DrawableRes image: Int, artWidth: Dp, modifier: Modifier) {
     val art = ImageBitmap.imageResource(image)
     Canvas(modifier) {
         val width = artWidth.roundToPx()
         val height = size.height.roundToInt()
         val left = size.width.roundToInt() - width
         val scale = width.toFloat() / art.width
-        // 松枝和地面分别靠上、靠下等比绘制。原图第 99 dp 处只有底色。
+        // 上下两层分别贴边等比绘制。原图第 99 dp 处只有底色。
         val split = (art.height * 99f / HeroArtHeight.value).roundToInt()
         val upper = (split * scale).roundToInt()
         val lower = ((art.height - split) * scale).roundToInt().coerceAtMost(height - upper)
@@ -167,12 +197,20 @@ private fun ChristmasBackdrop(@DrawableRes image: Int, artWidth: Dp, modifier: M
     }
 }
 
-/** 雪与忆灵一起缩放，合成后再由标题栏或主题选项统一设置透明度。 */
+internal data class EveyArtwork(@param:DrawableRes val original: Int, @param:DrawableRes val overlay: Int?)
+
+internal fun eveyArtwork(evernight: Boolean, holiday: HolidayArt?, wide: Boolean = false): EveyArtwork? = when {
+    !evernight -> null
+    wide -> EveyArtwork(R.drawable.evey_wide, holiday?.wide)
+    else -> EveyArtwork(R.drawable.evey_folded, holiday?.folded)
+}
+
+/** 装饰与忆灵一起缩放，合成后再由标题栏或主题选项统一设置透明度。 */
 @Composable
-internal fun eveyArtwork(original: Int, snow: Int, snowy: Boolean): Painter {
-    val base = painterResource(original)
-    if (!snowy) return base
-    val layer = painterResource(snow)
+internal fun eveyPainter(wide: Boolean = false): Painter? {
+    val art = eveyArtwork(LocalEvernight.current, LocalHoliday.current?.artwork, wide) ?: return null
+    val base = painterResource(art.original)
+    val layer = painterResource(art.overlay ?: return base)
     return remember(base, layer) {
         object : Painter() {
             override val intrinsicSize = base.intrinsicSize
@@ -218,7 +256,7 @@ internal fun hatPlacement(art: Int): HatPlacement? = when (art) {
     else -> null
 }
 
-internal class ChristmasHat(val placement: HatPlacement, private val image: ImageBitmap) {
+internal class HolidayHat(val placement: HatPlacement, private val image: ImageBitmap) {
     fun hit(point: Offset, width: Float): Boolean {
         val p = placement.toHat(point / width, image.height.toFloat() / image.width)
         if (p.x !in 0f..<1f || p.y !in 0f..<1f) return false
@@ -238,17 +276,17 @@ internal class ChristmasHat(val placement: HatPlacement, private val image: Imag
 }
 
 @Composable
-internal fun christmasHat(art: Int): ChristmasHat? {
-    if (!LocalChristmas.current) return null
+internal fun holidayHat(art: Int): HolidayHat? {
+    val holiday = LocalHoliday.current ?: return null
     val placement = remember(art) { hatPlacement(art) } ?: return null
-    val image = ImageBitmap.imageResource(R.drawable.christmas_hat)
-    return remember(placement, image) { ChristmasHat(placement, image) }
+    val image = ImageBitmap.imageResource(holiday.artwork.hatFor(art))
+    return remember(placement, image) { HolidayHat(placement, image) }
 }
 
 /** 半身图沿用 Image 的 Fit 布局，帽尖可以伸出原图，控件尺寸和点击范围不变。 */
 @Composable
-internal fun Modifier.withChristmasHat(art: Int, source: Size, alignment: Alignment = Alignment.Center): Modifier {
-    val hat = christmasHat(art) ?: return this
+internal fun Modifier.withHolidayHat(art: Int, source: Size, alignment: Alignment = Alignment.Center): Modifier {
+    val hat = holidayHat(art) ?: return this
     return drawWithContent {
         drawContent()
         val scale = minOf(size.width / source.width, size.height / source.height)

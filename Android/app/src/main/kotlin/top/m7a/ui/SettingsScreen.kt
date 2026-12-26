@@ -95,9 +95,7 @@ private fun ThemePicker(appearance: Appearance) {
         val equalFits = widths.max() + with(density) { 16.dp.roundToPx() } <= available / options.size
         val compact = widths.map { with(density) { maxOf(40.dp.toPx(), it + 4.dp.toPx()) } }
         val columns = if (equalFits || compact.sum() <= available) options.size else 2
-        val artwork = if (LocalEvernight.current) {
-            eveyArtwork(R.drawable.evey_wide, R.drawable.christmas_wide, LocalChristmas.current)
-        } else null
+        val artwork = eveyPainter(wide = true)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             options.chunked(columns).forEachIndexed { row, choices ->
                 val start = row * columns

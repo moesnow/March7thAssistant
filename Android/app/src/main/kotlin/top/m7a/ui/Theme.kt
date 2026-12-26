@@ -1,6 +1,5 @@
 package top.m7a.ui
 
-import androidx.annotation.DrawableRes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -16,19 +15,19 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.m7a.R
 
 /** 外观设置。只影响界面，保存在界面自己的偏好里。 */
 enum class ThemeMode { SYSTEM, LIGHT, DARK, EVERNIGHT }
 
-/** Material 配色之外的品牌色、状态色和首页装饰。 */
+/** 跟随系统和长夜过场都已解析，和当前实际显示的配色同步。 */
+internal enum class DisplayMode { LIGHT, DARK, EVERNIGHT }
+
 @Immutable
 internal data class BrandColors(
+    val mode: DisplayMode,
     val card: Color,
     val heroStart: Color,
     val heroEnd: Color,
-    @param:DrawableRes val christmasHero: Int,
-    val ornament: ChristmasOrnament,
     val actionStart: Color,
     val actionEnd: Color,
     val onAction: Color,
@@ -114,11 +113,10 @@ private val DarkScheme = darkColorScheme(
 )
 
 private val LightBrand = BrandColors(
+    mode = DisplayMode.LIGHT,
     card = Color.White,
     heroStart = Color(0xFFFFE0EB),
     heroEnd = Color(0xFFE2EDFF),
-    christmasHero = R.drawable.christmas_light,
-    ornament = ChristmasOrnament(R.drawable.christmas_light_ornament),
     actionStart = Color(0xFFC93A76),
     actionEnd = Color(0xFFB8336B),
     onAction = Color.White,
@@ -131,11 +129,10 @@ private val LightBrand = BrandColors(
 )
 
 private val DarkBrand = BrandColors(
+    mode = DisplayMode.DARK,
     card = Color(0xFF211B24),
     heroStart = Color(0xFF4B2139),
     heroEnd = Color(0xFF1F2F52),
-    christmasHero = R.drawable.christmas_dark,
-    ornament = ChristmasOrnament(R.drawable.christmas_dark_ornament),
     actionStart = Color(0xFFFFA3C7),
     actionEnd = Color(0xFFF381B1),
     onAction = Color(0xFF4A0A2B),
@@ -163,10 +160,9 @@ private val EvernightScheme = DarkScheme.copy(
     error = Color(0xFFFF99A4),
 )
 private val EvernightBrand = DarkBrand.copy(
+    mode = DisplayMode.EVERNIGHT,
     heroStart = Color(0xFF1C1A2C),
     heroEnd = Color(0xFF321A2B),
-    christmasHero = R.drawable.christmas_evernight,
-    ornament = ChristmasOrnament(R.drawable.christmas_evernight_ornament, pivotX = 29.768.dp),
     actionStart = EvernightRed,
     actionEnd = EvernightRed,
     onAction = Color(0xFF1B1B1B),
@@ -209,7 +205,7 @@ internal fun M7ATheme(dark: Boolean, appearance: Appearance, content: @Composabl
     val scheme = if (evernight) EvernightScheme else if (dark) DarkScheme else LightScheme
     CompositionLocalProvider(
         LocalAppearance provides appearance, LocalEvernight provides evernight, LocalBrand provides brand,
-        LocalChristmas provides rememberChristmas(),
+        LocalHoliday provides rememberHoliday(),
     ) {
         MaterialTheme(
             colorScheme = scheme,
