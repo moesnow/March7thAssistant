@@ -270,7 +270,11 @@ class AutoPlot(QObject):
             # 非 Windows 平台无法枚举窗口，假定激活以放行后续对话检测
             return True
         # 与截图模块的完整标题匹配保持一致，避免浏览器等同名窗口干扰。
+        from utils.game_window import JA_TITLE, ZH_TITLE, find_game_window
         window = gw.getActiveWindow()
+        if window is not None and self._game_title_name in (ZH_TITLE, JA_TITLE):
+            import win32gui
+            return window._hWnd == find_game_window(win32gui, self._game_title_name)
         return window is not None and window.title == self._game_title_name
 
     # ========================================================================

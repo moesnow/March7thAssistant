@@ -27,6 +27,42 @@ def test_offline_generator_preserves_ids_and_quarantines_ambiguity(tmp_path):
     assert not pending
 
 
+def test_window_title_follows_local_game_language_without_overwriting_config(monkeypatch):
+    from module.config import cfg
+
+    settings = dict(game_title_name="崩坏：星穹铁道", game_language="ja_JP",
+                    ui_profile="pc_1080", control_backend="local")
+    monkeypatch.setattr(cfg, "config", settings)
+    assert cfg.game_title_name == cfg.get_value("game_title_name") == "崩壊：スターレイル"
+    assert settings["game_title_name"] == "崩坏：星穹铁道"
+    settings["control_backend"] = "cloud"
+    assert cfg.game_title_name == "崩坏：星穹铁道"
+    settings.update(control_backend="local", game_language="zh_CN")
+    assert cfg.game_title_name == "崩坏：星穹铁道"
+    settings.update(game_language="ja_JP", game_title_name="Custom")
+    assert cfg.game_title_name == "Custom"
+
+
+@pytest.mark.parametrize("first,second", [
+    ("崩坏：星穹铁道", "崩壊：スターレイル"),
+    ("崩壊：スターレイル", "崩坏：星穹铁道"),
+])
+def test_game_window_follows_title_changes_and_prefers_configured_title(first, second):
+    from utils.game_window import find_game_window
+
+    windows = {}
+    gui = SimpleNamespace(FindWindow=lambda cls, title: windows.get((cls, title), 0))
+    assert not find_game_window(gui, first)
+    windows["UnityWndClass", second] = 101
+    windows["OtherClass", first] = 102
+    assert find_game_window(gui, first) == 101
+    windows["UnityWndClass", first] = 103
+    assert find_game_window(gui, first) == 103
+    assert not find_game_window(gui, "custom")
+    windows["UnityWndClass", "custom"] = 104
+    assert find_game_window(gui, "custom") == 104
+
+
 def test_config_and_keyboard_text():
     assert "领取" in set(config_strings({"actions_list": ["auto.click_element('领取', 'text')"]}))
     assert pc_text("<color=#fff>奖励</color>") == "奖励"

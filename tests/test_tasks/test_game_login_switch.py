@@ -76,6 +76,34 @@ def test_no_switch_needed_enters_at_once(startup, monkeypatch):
     assert switch.step.call_count == 1 and clicks[0][1].endswith("/click_enter.png")
 
 
+def test_japanese_entry_reuses_version_ocr_after_switch(startup, monkeypatch):
+    game, _ = startup
+    game.cfg.game_language = "ja_JP"
+    switch = Mock(step=Mock(side_effect=["waiting", "done", "done", "done"]))
+    monkeypatch.setattr(game, "game_login_switch", lambda config: switch)
+    auto = game.auto
+    auto.click_element = Mock(return_value=False)
+    auto.click_element_with_pos = Mock(return_value=True)
+    auto.screenshot = SimpleNamespace(width=1920, height=1080)
+    auto.screenshot_pos = (100, 50, 1920, 1080)
+    auto.screenshot_scale_factor = 1
+    start = ((950, 890), (1160, 940))
+    enter = ((950, 1000), (1160, 1050))
+    points = iter([("点击进入", ((100, 90), (300, 150))), ("开始游戏", start), ("点击进入", enter)])
+
+    def find(target, kind, *args, **kwargs):
+        if target == ("点击进入", "开始游戏"):
+            assert switch.step.call_count > 1
+            assert kwargs == dict(need_ocr=False, take_screenshot=False, include=False)
+            auto.matched_text, point = next(points)
+            return point
+        return None
+
+    auto.find_element.side_effect = find
+    game.start_game()
+    assert [call.args[0] for call in auto.click_element_with_pos.call_args_list] == [start, enter]
+
+
 def test_frame_rereads_accounts_zoomed_at_any_window_size(monkeypatch):
     # issue #1486：号码区域按设计分辨率放大两倍重认，坐标换回设计分辨率；点击仍用原尺寸认出的位置。
     from PIL import Image

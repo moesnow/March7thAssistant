@@ -6,6 +6,7 @@ from .windows_input import WindowsInputApi
 from module.config import cfg
 from module.config.platform import get_control_backend, get_ui_profile, is_touch_device
 from utils.memory_diagnostics import game_exit_message
+from utils.game_window import JA_TITLE, ZH_TITLE, find_game_window
 
 
 class Screenshot:
@@ -46,6 +47,10 @@ class Screenshot:
         if get_control_backend(cfg) != "local":
             return False
         import pyautogui
+        if sys.platform == "win32" and title in (ZH_TITLE, JA_TITLE):
+            import win32gui
+            hwnd = find_game_window(win32gui, title)
+            return pyautogui.Window(hwnd) if hwnd else False
         windows = pyautogui.getWindowsWithTitle(title)
         if windows:
             for window in windows:

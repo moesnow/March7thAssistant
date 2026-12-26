@@ -694,12 +694,11 @@ class OCR:
             return None
 
     def _configure_game_text(self, params):
-        from module.connection_values import configured_backend, configured_profile
+        from module.connection_values import japanese_game_enabled
 
         self.game_text = None
         config = self._get_config()
-        if (getattr(config, "game_language", None) != "ja_JP"
-                or configured_profile(config) != "pc_1080" or configured_backend(config) != "local"):
+        if not japanese_game_enabled(config):
             return
 
         from rapidocr import LangRec, OCRVersion
