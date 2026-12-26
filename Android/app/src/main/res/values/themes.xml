@@ -2,6 +2,7 @@
 <resources>
     <color name="window_background">#FFF8FA</color>
     <color name="launcher_background">#FCF5FA</color>
+    <color name="launcher_evernight_background">#B177AF</color>
     <color name="notification_accent">#E0508F</color>
 
     <style name="Theme.M7A" parent="@android:style/Theme.Material.Light.NoActionBar">
