@@ -186,9 +186,9 @@ def flatpak_launch_mismatch(game_path):
     directory = ((data.get("game") or {}).get("path") or {}).get(edition)
     if not (isinstance(directory, str) and directory):
         return None
-    configured = os.path.normcase(os.path.dirname(os.path.abspath(game_path)))
-    launcher = os.path.normcase(os.path.abspath(directory))
-    if configured == launcher:
+    configured = os.path.dirname(os.path.abspath(game_path))
+    launcher = os.path.abspath(directory)
+    if os.path.normcase(configured) == os.path.normcase(launcher):
         return None
     return (f"启动器当前选择的区服（{edition}）安装在 {launcher}，"
             f"与助手配置的游戏目录 {configured} 不一致，"
