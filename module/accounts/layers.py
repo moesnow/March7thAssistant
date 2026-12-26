@@ -21,7 +21,17 @@ _EXTRA = {
         "divergent_team_type currencywars_remembrance_trailblazer_name full_run_order "
         "relic_bag_cleanup_smart_discard_enable weekly_relic_smart_discard_mode "
         "weekly_relic_smart_discard_match_rule weekly_relic_smart_discard_substat_rule "
-        "relic_salvage_five_star_material"
+        "relic_salvage_five_star_material "
+        "build_target_all_box_enable build_target_all_box_target_level "
+        "build_target_all_box_basic_level build_target_all_box_skill_level "
+        "build_target_all_box_include_bonus_traces build_target_all_box_sync_power_plan "
+        "build_target_all_box_meta_url build_target_all_box_meta_refresh_days "
+        "build_target_all_box_mihoyo_api_enable "
+        "cultivate_enable cultivate_level_enable cultivate_traces_enable "
+        "cultivate_relic_smart_equip_enable cultivate_relic_enhance_enable "
+        "cultivate_max_characters_per_run cultivate_relic_target_level "
+        "cultivate_relic_min_good_substats cultivate_relic_max_enhances_per_run "
+        "cultivate_relic_discard_on_bad_roll"
     ),
     Scope.SECRET: "telemetry_secret",
     Scope.GLOBAL: (

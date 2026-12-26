@@ -88,10 +88,27 @@ class Power:
             lookup_ok = run_steps((("查询支援实训", query_support),))
 
         log.hr("开始清体力", 0)
+        # 若启用了全局培养（all_box），先通过现有 init_build_targets() 生成有限次材料队列，再读取 power_plan 执行
+        if (
+            getattr(cfg, "build_target_enable", False)
+            and (
+                getattr(cfg, "build_target_scheme", None) == "all_box"
+                or (cfg.get_value("build_target_all_box_enable", False) if hasattr(cfg, "get_value") else False)
+            )
+        ):
+            try:
+                if not BuildTarget._initialized:
+                    BuildTarget.init_build_targets()
+            except FATAL_GAME_ERRORS:
+                raise
+            except Exception as error:
+                log.warning(f"初始化全局培养计划失败，继续按现有体力配置执行：{error}")
+
         plan = remaining_plan(cfg)
         if plan:
             complete = Power.execute_power_plan(support=support)
             if not complete or not cfg.power_plan_continue:
+                Power._run_global_cultivation_if_enabled()
                 return lookup_ok
 
         instance_type = cfg.instance_type
@@ -105,10 +122,36 @@ class Power:
                 log.warning(f"获取培养目标副本失败，使用配置的副本：{error}")
         if instance_name == "无":
             log.info(f"{instance_type}未开启")
+            Power._run_global_cultivation_if_enabled()
             return lookup_ok
         Power.process(instance_type, instance_name, support=support)
+        Power._run_global_cultivation_if_enabled()
         log.hr("完成", 2)
         return lookup_ok
+
+    @staticmethod
+    def _run_global_cultivation_if_enabled():
+        """当「培养目标」设为全局培养（all_box）且启用了自动培养时，清体力后自动执行升级/行迹/遗器培养。"""
+        if not getattr(cfg, "build_target_enable", False):
+            return
+        get_val = getattr(cfg, "get_value", None)
+        all_box_enable = get_val("build_target_all_box_enable", False) if callable(get_val) else getattr(cfg, "build_target_all_box_enable", False)
+        if not (getattr(cfg, "build_target_scheme", None) == "all_box" or all_box_enable):
+            return
+        cultivate_enable = get_val("cultivate_enable", False) if callable(get_val) else getattr(cfg, "cultivate_enable", False)
+        if not cultivate_enable:
+            return
+        from module.config.platform import get_control_backend, get_ui_profile, is_touch_device
+        backend = get_control_backend(cfg)
+        if is_touch_device(backend) or get_ui_profile(cfg).name == "touch_720":
+            return
+        try:
+            from tasks.cultivation import Cultivation
+            Cultivation.run()
+        except FATAL_GAME_ERRORS:
+            raise
+        except Exception as error:
+            log.warning(f"全局培养自动执行失败（不影响清体力结果）：{error}")
 
     @staticmethod
     def run_weekly_relic_cleanup():

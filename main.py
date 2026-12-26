@@ -197,6 +197,7 @@ def parse_args():
     from module.overview.plan import PAGE_RETRY_STEPS, STEPS, STEP_NAMES
     optional.add_argument('--retry-step', choices=sorted(STEP_NAMES.keys() - {'prepare'}), help=argparse.SUPPRESS)
     optional.add_argument('--page-task', choices=('activity', 'reward', 'echo', 'assets', 'daily', 'challenge'), help=argparse.SUPPRESS)
+    optional.add_argument('--cultivate-step', choices=('plan', 'level', 'traces', 'relic', 'equip'), help='仅执行指定的角色/遗器培养子项（配合 cultivate 任务使用）')
     optional.add_argument('--startup-task', action='store_true', help=argparse.SUPPRESS)
     optional.add_argument('--scheduled', action='store_true', help=argparse.SUPPRESS)
     optional.add_argument('--self-check-ocr', metavar='IMAGE_PATH', help=argparse.SUPPRESS)
@@ -549,7 +550,7 @@ if not adb_check_only and not is_docker_started():
 
 # 会操控游戏或替换程序文件的任务：同一时间只允许一个在运行
 EXCLUSIVE_ACTIONS = PAUSABLE_TASKS | {
-    "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen", "dreamland",
+    "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen", "dreamland", "cultivate",
 }
 
 
@@ -748,6 +749,10 @@ def run_sub_task(action, task_override=None):
         else:
             return universe.start()
 
+    def run_cultivation():
+        from tasks import cultivation
+        return cultivation.run(only=args.cultivate_step)
+
     sub_tasks = {
         "routine": Daily.routine,
         "daily": Daily.run_standalone,
@@ -764,6 +769,7 @@ def run_sub_task(action, task_override=None):
         "screen_test": screen_test.run,
         "character_export": character_export.run,
         "preset_sync": challenge.sync_presets,
+        "cultivate": run_cultivation,
         "universe": lambda: Universe.start(category="universe"),
         "forgottenhall": lambda: challenge.start("memoryofchaos"),
         "purefiction": lambda: challenge.start("purefiction"),
@@ -980,7 +986,7 @@ def _run_action(action=None, no_run_immediately=False, workflow_name=None, workf
         return run_main_actions(no_run_immediately)
 
     # 子任务
-    elif action in ["routine", "daily", "power", "currencywars", "currencywarsloop", "currencywarstemp", "divergent", "divergentloop", "divergenttemp", "unknowable", "unknowabletemp", "fight", "universe", "forgottenhall", "purefiction", "apocalyptic", "redemption", "screen_test", "character_export", "preset_sync"]:
+    elif action in ["routine", "daily", "power", "currencywars", "currencywarsloop", "currencywarstemp", "divergent", "divergentloop", "divergenttemp", "unknowable", "unknowabletemp", "fight", "universe", "forgottenhall", "purefiction", "apocalyptic", "redemption", "screen_test", "character_export", "preset_sync", "cultivate"]:
         page_task = run_session.record.get("page_task")
         retry_step = run_session.record.get("retry_step")
         if action == "routine" and isinstance(page_task, str):

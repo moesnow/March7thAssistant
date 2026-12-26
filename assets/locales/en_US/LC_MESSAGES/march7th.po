@@ -15834,3 +15834,15 @@ msgstr "Skip Story"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "Automatically skips event cutscenes, dialogue, and anecdotes when enabled. Off by default (pauses passively until you finish watching). The story is genuinely fun, so skipping is not recommended"
+
+#: module/search/setting_text.py:196
+msgid "全局培养（仅生成全角色材料计划）"
+msgstr "All-Box Cultivation (Material Plan Only)"
+
+#: module/search/setting_text.py:3
+msgid "副本名称识别会进入挑战页读取副本信息；掉落物识别根据列表中的掉落物匹配副本；全局培养仅统计全角色满级满技能材料并生成计划，自动同步体力计划与自动培养需在配置中另行开启分项开关"
+msgstr "Instance recognition reads stages on the challenge page; drop recognition matches stages by drop items; all-box cultivation only calculates materials and generates a plan; syncing power_plan and auto-cultivation require enabling separate config toggles"
+
+#: utils/tasks.py:49
+msgid "角色与遗器自动培养"
+msgstr "Auto Character & Relic Cultivation"
