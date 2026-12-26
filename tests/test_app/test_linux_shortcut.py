@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 import subprocess
 from unittest.mock import Mock
 
@@ -65,7 +64,7 @@ def test_xfce_checksum_protects_only_the_marked_entry(launcher, gio):
     def attributes(command, **kwargs):
         assert command[:-1] == ['gio', 'info', '-n', '-a', 'metadata::xfce-exe-checksum']
         assert 0 < kwargs['timeout'] <= 5
-        if Path(command[-1]) == path:
+        if command[-1] == str(path):
             return b'attributes:\n  metadata::xfce-exe-checksum: abc\n'
         return b'attributes:\n'
 
@@ -73,7 +72,7 @@ def test_xfce_checksum_protects_only_the_marked_entry(launcher, gio):
     linux_shortcut.sync_linux_shortcuts(path.parent, True, icons[3])
     assert path.read_bytes() == text.encode()
     assert 'Name=长夜月小助手' in other.read_text(encoding='utf-8')
-    assert {Path(call.args[0][-1]) for call in gio.call_args_list} == {path, other}
+    assert sorted(call.args[0][-1] for call in gio.call_args_list) == sorted([str(path), str(other)])
 
 
 @pytest.mark.parametrize('error', [subprocess.TimeoutExpired('gio', 2), subprocess.CalledProcessError(1, 'gio')])

@@ -81,8 +81,10 @@ def sync_linux_shortcuts(desktop: Path, evernight: bool, icon: Path):
     command = [gui_executable_path(), str(root / 'app.py')]
     icons = {str(path) for path in desktop_icon_paths(root)}
     name = desktop_name(evernight)
-    for stem in _STEMS:
-        path = desktop / (stem + '.desktop')
+    # 在不区分大小写的卷上，两个候选名可能打开同一文件。始终按真实文件名查询信任标记。
+    for path in desktop.glob('*.desktop'):
+        if path.stem not in _STEMS:
+            continue
         try:
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
