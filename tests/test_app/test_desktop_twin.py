@@ -2724,3 +2724,78 @@ def test_shell_override_handshake_and_delayed_explorer_warning(qtbot, monkeypatc
     dialog._session = None
     dialog._recovery_session = None
     dialog.close()
+
+
+def test_desktop_twin_log_overlay_tracks_viewport_and_detaches_on_hide_or_close(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from app.content import run_controller as rc
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    controller = rc.RunController.__new__(rc.RunController)
+    controller._desktop_twin_session = SessionIdentity(2, 200)
+    controller._desktop_twin_viewport = None
+    controller._overlay_enabled = True
+    overlay = Mock()
+    controller._log_overlay = overlay
+    controller._syncPauseState = Mock()
+    controller._hasActiveStartedProcess = Mock(return_value=True)
+    controller._getForegroundGameWindowHandle = Mock(return_value=None)
+    controller._getClientScreenRect = Mock(return_value=None)
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, controller)
+    dialog._timer.stop()
+    assert controller._desktop_twin_viewport is dialog
+
+    dialog._connected = True
+    dialog._session = SessionIdentity(2, 200)
+    dialog._set_screen_visible(True)
+    dialog.resize(960, 580)
+    dialog.show()
+    expected_owner = int(dialog.winId())
+    monkeypatch.setattr(dialog, "overlayTarget", lambda: (expected_owner, (100, 50, 960, 540)))
+
+    overlay.reset_mock()
+    controller._updateLogOverlay()
+    overlay.set_owner_hwnd.assert_called_once_with(expected_owner)
+    overlay.update_logical_geometry.assert_called_once_with(100, 50, 960, 540)
+    overlay.show_overlay.assert_called_once_with()
+    overlay.hide_overlay.assert_not_called()
+
+    # 隐藏窗口后自动隐藏悬浮窗
+    overlay.reset_mock()
+    dialog.hide()
+    monkeypatch.setattr(dialog, "overlayTarget", lambda: None)
+    controller._updateLogOverlay()
+    overlay.hide_overlay.assert_called()
+
+    # 关闭并注销后解绑视口
+    dialog._session = None
+    dialog._connected = False
+    dialog.close()
+    assert controller._desktop_twin_viewport is None
+
+
+def test_game_log_overlay_logical_geometry_clamps_to_viewport(qtbot):
+    from app.run.overlay import GameLogOverlay
+
+    overlay = GameLogOverlay()
+    qtbot.addWidget(overlay)
+
+    # 1920x1080 大视口：按比例贴靠左下角
+    overlay.update_logical_geometry(100, 50, 1920, 1080)
+    assert overlay.x() == 100 + overlay._margin
+    assert overlay.y() + overlay.height() == 50 + 1080 - overlay._margin
+    assert overlay.width() <= 1920 - 2 * overlay._margin
+    assert overlay.height() <= 1080 - 2 * overlay._margin
+
+    # 400x225 小视口：不得越界
+    overlay.update_logical_geometry(20, 30, 400, 225)
+    assert overlay.x() == 20 + overlay._margin
+    assert overlay.y() >= 30 + overlay._margin
+    assert overlay.y() + overlay.height() <= 30 + 225 - overlay._margin
+    assert overlay.width() <= 400 - 2 * overlay._margin
+    assert overlay.height() <= 225 - 2 * overlay._margin
+    overlay.close()

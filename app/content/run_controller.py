@@ -143,6 +143,7 @@ class RunController(QObject):
         self._log_offset = 0
         self._log_identity = None
         self._desktop_twin_session = None
+        self._desktop_twin_viewport = None
         self._finish_skipped = False
         self._account_arg = None
         self._preview = ()
@@ -189,6 +190,8 @@ class RunController(QObject):
         cfg.set_value('log_overlay_enable', enabled)
         if not enabled:
             self._hideLogOverlay()
+        else:
+            self._updateLogOverlay()
 
     def reloadConfigState(self):
         self.updateHotkey()
@@ -261,6 +264,28 @@ class RunController(QObject):
         except Exception:
             return None
 
+    def setDesktopTwinViewport(self, viewport):
+        self._desktop_twin_viewport = viewport
+        if viewport is None:
+            self._hideLogOverlay()
+        else:
+            self._updateLogOverlay()
+
+    def updateLogOverlay(self):
+        self._updateLogOverlay()
+
+    def _getDesktopTwinOverlayTarget(self):
+        if self._desktop_twin_session is None or self._desktop_twin_viewport is None:
+            return None
+        target_fn = getattr(self._desktop_twin_viewport, "overlayTarget", None)
+        if not callable(target_fn):
+            return None
+        try:
+            return target_fn()
+        except RuntimeError:
+            self._desktop_twin_viewport = None
+            return None
+
     def _updateLogOverlay(self):
         # 先同步暂停状态（按钮/状态栏/悬浮窗徽章），与是否显示悬浮窗无关
         self._syncPauseState()
@@ -270,6 +295,21 @@ class RunController(QObject):
             self._hideLogOverlay()
             return
 
+        set_owner = getattr(self._log_overlay, "set_owner_hwnd", None)
+        if self._desktop_twin_session is not None:
+            target = self._getDesktopTwinOverlayTarget()
+            if not target:
+                self._hideLogOverlay()
+                return
+            owner_hwnd, (x, y, w, h) = target
+            if callable(set_owner):
+                set_owner(owner_hwnd)
+            self._log_overlay.update_logical_geometry(x, y, w, h)
+            self._log_overlay.show_overlay()
+            return
+
+        if callable(set_owner):
+            set_owner(None)
         hwnd = self._getForegroundGameWindowHandle()
         if not hwnd:
             self._hideLogOverlay()
@@ -2013,6 +2053,7 @@ class RunController(QObject):
         """绑定或解除当前已连接的桌面分身子会话。"""
         self._desktop_twin_session = session
         self.changed.emit()
+        self._updateLogOverlay()
 
     def isDesktopTwinTaskRunning(self):
         proc = getattr(self, "process", None)

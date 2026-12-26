@@ -444,8 +444,25 @@ class DesktopTwinDialog(QDialog):
         self._timer = QTimer(self, interval=250)
         self._timer.timeout.connect(self._poll)
         self._timer.start()
+        set_viewport = getattr(self._log, "setDesktopTwinViewport", None)
+        if callable(set_viewport):
+            set_viewport(self)
         self.retranslateUi()
         self._set_screen_visible(False)
+
+    def overlayTarget(self):
+        if (not self._connected or not self.isVisible() or self.isMinimized()
+                or self._rdp.isHidden() or getattr(self._rdp, "_parked", False)
+                or self._rdp.width() <= 0 or self._rdp.height() <= 0
+                or QApplication.activeModalWidget() is not None):
+            return None
+        top_left = self._rdp.mapToGlobal(QPoint(0, 0))
+        return int(self.winId()), (top_left.x(), top_left.y(), self._rdp.width(), self._rdp.height())
+
+    def _sync_overlay(self):
+        sync = getattr(self._log, "updateLogOverlay", None)
+        if callable(sync):
+            sync()
 
     def _createIntro(self):
         intro = QWidget(self)
@@ -604,6 +621,10 @@ class DesktopTwinDialog(QDialog):
         self._footerBar.style().polish(self._footerBar)
         QApplication.sendEvent(self._footerBar, QEvent(QEvent.Type.StyleChange))
 
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        self._sync_overlay()
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if self._arranging_bar:
@@ -615,6 +636,7 @@ class DesktopTwinDialog(QDialog):
                 self.layout().activate()
         finally:
             self._arranging_bar = False
+            self._sync_overlay()
 
     def _height_for_desktop(self, width):
         chrome_width, chrome_height = self._screen_chrome()
@@ -744,10 +766,11 @@ class DesktopTwinDialog(QDialog):
 
     def changeEvent(self, e):
         super().changeEvent(e)
-        if (e.type() == QEvent.Type.WindowStateChange and self._fit_on_restore
-                and not self.windowState() & _STATE_KEEPS_SIZE):
-            # 等系统完成还原，再按当前页调整窗口
-            QTimer.singleShot(0, self, self._fit_restored)
+        if e.type() == QEvent.Type.WindowStateChange:
+            if self._fit_on_restore and not self.windowState() & _STATE_KEEPS_SIZE:
+                # 等系统完成还原，再按当前页调整窗口
+                QTimer.singleShot(0, self, self._fit_restored)
+            self._sync_overlay()
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -758,6 +781,7 @@ class DesktopTwinDialog(QDialog):
             self.retranslateUi()
         self._refresh_recovery_session()
         self._rdp.unpark()
+        self._sync_overlay()
 
     def _show_in_taskbar(self):
         """分身窗口归属于主窗口，默认没有任务栏按钮，最小化后只会缩成屏幕左下角的小标题栏。
@@ -779,6 +803,7 @@ class DesktopTwinDialog(QDialog):
             self._mute_audio()
         # 只隐藏可见性时控件窗口仍留在原矩形，客户端会继续把分身里的光标换算到主桌面
         self._rdp.park()
+        self._sync_overlay()
 
     def _toggle_mute(self, checked):
         if checked:
@@ -1401,6 +1426,9 @@ class DesktopTwinDialog(QDialog):
             self._timer.stop()
             self._display_restore_timer.stop()
             self._cancel_connection()
+            set_viewport = getattr(self._log, "setDesktopTwinViewport", None)
+            if callable(set_viewport):
+                set_viewport(None)
             event.accept()
             return
         event.ignore()
