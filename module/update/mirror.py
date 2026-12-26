@@ -6,7 +6,7 @@ import threading
 import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -52,6 +52,12 @@ def _get_download_probe(http, url: str, timeout: float):
         if response.status_code not in (301, 302, 303, 307, 308):
             return response
         with closing(response):
+            # 只复用 requests 已解码并规范化的 URL，不发送可能带认证头的预备请求。
+            next_request = getattr(response, "next", None)
+            if isinstance(next_request, requests.PreparedRequest) and next_request.url:
+                url = next_request.url
+                continue
+            # 兼容只提供响应头的注入客户端。
             location = response.headers.get("Location", "").strip()
             if not location:
                 raise requests.RequestException("重定向缺少 Location")
@@ -64,7 +70,11 @@ def probe_download(prefix: str | None, original_url: str, expected_size: int | N
     """只检查 Range 响应头。即使服务端忽略 Range，也不读取整包。"""
     started = time.monotonic()
     try:
-        with closing(_get_download_probe(http, _source_url(prefix, original_url), timeout)) as response:
+        # 默认会话只在本次探测的跳转链内复用 Cookie；注入的客户端由调用方管理。
+        with (
+            (requests.Session() if http is requests else nullcontext(http)) as client,
+            closing(_get_download_probe(client, _source_url(prefix, original_url), timeout)) as response,
+        ):
             latency = time.monotonic() - started
             if response.status_code != 206:
                 return ProbeResult(False, latency, error=f"HTTP {response.status_code}，需要 206")

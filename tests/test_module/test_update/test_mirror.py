@@ -1,5 +1,7 @@
+from email.message import Message
 from io import BytesIO
 from threading import Barrier
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -86,11 +88,10 @@ def test_mirror_receives_no_session_auth(probe, url, monkeypatch):
     assert session.headers["Authorization"] == "Bearer test-only"
 
 
-def test_download_redirects_stay_anonymous(monkeypatch):
+def _record_redirects(monkeypatch, *locations, cookie=None):
     # 保留 Session 的请求准备和重定向逻辑，只替换凭据查询和网络传输。
     monkeypatch.setattr(requests.sessions, "get_netrc_auth", lambda url: ("example", "test-only"))
     sent = []
-    targets = ["/redirect", "https://cdn.test/app.zip"]
 
     def send(adapter, request, **kwargs):
         sent.append(request)
@@ -98,24 +99,61 @@ def test_download_redirects_stay_anonymous(monkeypatch):
         response.request = request
         response.url = request.url
         response.raw = BytesIO()
-        if targets:
+        if len(sent) <= len(locations):
             response.status_code = 302
-            response.headers["Location"] = targets.pop(0)
+            response.headers["Location"] = locations[len(sent) - 1]
+            if len(sent) == 1 and cookie:
+                # requests 从底层 HTTP 响应提取 Cookie，而非从 Response.headers 提取。
+                headers = Message()
+                headers["Set-Cookie"] = cookie
+                response.raw._original_response = SimpleNamespace(msg=headers)
         else:
             response.status_code = 206
             response.headers["Content-Range"] = "bytes 0-1023/4096"
         return response
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    return sent
+
+
+def test_download_redirects_stay_anonymous(monkeypatch):
+    sent = _record_redirects(monkeypatch, "/redirect", "https://cdn.test/app.zip")
     with requests.Session() as session:
+        close = Mock(wraps=session.close)
+        monkeypatch.setattr(session, "close", close)
         session.headers["Authorization"] = "Bearer test-only"
         result = probe_download(PREFIX, URL, expected_size=4096, http=session)
         assert session.trust_env and session.headers["Authorization"] == "Bearer test-only"
+        close.assert_not_called()
 
     assert result.ok
     assert [r.url for r in sent] == [PREFIX + URL, PREFIX + "redirect", "https://cdn.test/app.zip"]
     assert all("Authorization" not in r.headers for r in sent)
     assert all(r.headers["Range"] == "bytes=0-1023" for r in sent)
+
+
+@pytest.mark.parametrize("location", [
+    "/files/下载.zip".encode("utf-8").decode("latin-1"),
+    "/files/%E4%B8%8B%E8%BD%BD.zip",
+])
+def test_download_redirect_location_utf8(monkeypatch, location):
+    sent = _record_redirects(monkeypatch, location)
+    assert probe_download(PREFIX, URL, expected_size=4096).ok
+    assert sent[-1].path_url == "/files/%E4%B8%8B%E8%BD%BD.zip"
+    assert "Authorization" not in sent[-1].headers
+
+
+def test_default_download_redirect_cookie_scope(monkeypatch):
+    sent = _record_redirects(monkeypatch, "/next", "https://cdn.test/final", cookie="sid=test-only; Path=/")
+    assert probe_download(PREFIX, URL, expected_size=4096).ok
+    assert [r.url for r in sent] == [PREFIX + URL, PREFIX + "next", "https://cdn.test/final"]
+    assert sent[1].headers.get("Cookie") == "sid=test-only"
+    assert "Cookie" not in sent[2].headers
+    assert all("Authorization" not in r.headers for r in sent)
+
+    # 同一个源的下一次独立探测不能复用上次的 Cookie。
+    assert probe_download(PREFIX, URL, expected_size=4096).ok
+    assert "Cookie" not in sent[-1].headers
 
 
 def test_download_redirect_loop_closes_responses():
