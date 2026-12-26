@@ -30,6 +30,7 @@ from module.config.platform import (
 )
 from module.localization import get_raw_instance_names, tr
 from module.ocr import ocr
+from module.ocr.ocr import matches_game_text
 from utils.pause import pause_ctl
 
 
@@ -903,7 +904,7 @@ class Screen(metaclass=SingletonMeta):
                 else:
                     targets = (region["text"],)
                     texts = ("".join(text.split()) for _, (text, _) in lines)
-                if not any(target in text if region.get("include") else text == target
+                if not any(matches_game_text(text, target, region.get("include"), ocr.game_text)
                            for text in texts for target in targets):
                     return False
         except _FATAL_SCREEN_ERRORS:

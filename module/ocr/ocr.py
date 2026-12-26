@@ -1,10 +1,13 @@
 import os
 import io
+import json
+from pathlib import Path
 import sys
 import time
 import platform
 import re
 import subprocess
+import unicodedata
 from utils.logger.logger import Logger
 from utils.memory_diagnostics import ocr_memory_usage, report_memory
 from typing import Optional
@@ -30,6 +33,28 @@ OCR_WARMUP_HARD_LIMIT = 30.0
 OCR_PERIODIC_FULL_GC_INTERVAL = 20
 OCR_MEMORY_CHECK_INTERVAL = 10
 
+
+def matches_game_text(text, target, include, aliases):
+    """只在比较时展开目标，保留 OCR 原文、文字框和调用方要求的中文目标。"""
+    if not aliases:
+        return target in text if include else target == text
+
+    def normalize(value):
+        return "".join(unicodedata.normalize("NFKC", value).split())
+
+    actual = normalize(text)
+    for candidate in (target, *aliases.get(target, ())):
+        expected = normalize(candidate)
+        if not expected:
+            continue
+        # 领取是动作，已领取是状态。短按钮不能通过子串命中「受取済」「一括受取」。
+        if expected == actual:
+            return True
+        if include and target != "领取" and len(expected) > 1 and expected in actual:
+            return True
+    return False
+
+
 OCR_MODE_AUTO = "auto"
 OCR_MODE_GPU = "gpu"
 OCR_MODE_ONNX_DML = "onnx_dml"
@@ -50,6 +75,8 @@ OCR_MODE_CHOICES = {
 
 
 class OCR:
+    game_text: dict[str, list[str]] | None = None
+
     def __init__(self, logger: Optional[Logger] = None, replacements=None):
         """初始化OCR类"""
         self.ocr = None
@@ -666,6 +693,26 @@ class OCR:
             self.logger.warning(f"NCNN 初始化失败，已自动回退到 ONNXRuntime(CPU)：{exc}")
             return None
 
+    def _configure_game_text(self, params):
+        from module.connection_values import configured_backend, configured_profile
+
+        self.game_text = None
+        config = self._get_config()
+        if (getattr(config, "game_language", None) != "ja_JP"
+                or configured_profile(config) != "pc_1080" or configured_backend(config) != "local"):
+            return
+
+        from rapidocr import LangRec, OCRVersion
+        # RapidOCR 将支持日文的 PP-OCRv5 中日英通用模型注册在 CH 下。
+        model = Path("assets/model/ch_PP-OCRv5_rec_mobile.onnx")
+        if not model.is_file():
+            raise FileNotFoundError(f"缺少日语 OCR 模型，请修复安装：{model}")
+        self.game_text = json.loads(Path("assets/config/game_text_ja.json").read_bytes())
+        params["Rec.lang_type"] = LangRec.CH
+        params["Rec.ocr_version"] = OCRVersion.PPOCRV5
+        params["Rec.model_path"] = str(model.resolve())
+        self.logger.info(f"使用日语 OCR（PP-OCRv5），已加载 {len(self.game_text)} 个游戏词条")
+
     def instance_ocr(self, log_level: str = "error", force_cpu: bool = False, force_onnx: bool = False,
                      *, runtime_params=None, ncnn_config=None):
         """实例化OCR，若ocr实例未创建，则创建之"""
@@ -751,6 +798,7 @@ class OCR:
                 resolved_runtime_params = runtime_params() if callable(runtime_params) else runtime_params
                 if resolved_runtime_params:
                     params.update(resolved_runtime_params)
+                self._configure_game_text(params)
 
                 # 891
                 machine = self._normalize_machine()
@@ -1020,7 +1068,8 @@ class OCR:
             self.logger.debug("OCR识别结果为空")
             return results
 
-        if self.replacements is not None:
+        # 中文错字表包含无条件子串替换，会破坏正常日文汉字。
+        if self.replacements is not None and self.game_text is None:
             direct = self.replacements.get("direct", {}) or {}
             conditional = self.replacements.get("conditional", {}) or {}
             for item in results:

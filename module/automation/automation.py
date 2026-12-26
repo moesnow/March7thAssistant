@@ -23,6 +23,7 @@ from module.game.adb_transport import AdbError
 from module.game.cloud_errors import WebCloudError
 from module.localization import tr
 from module.ocr import ocr
+from module.ocr.ocr import matches_game_text
 from module.config import cfg
 from module.config.platform import (
     InvalidGameConnection, TouchProfileInputError, get_control_backend, get_ui_profile, is_touch_device,
@@ -521,13 +522,10 @@ class Automation(metaclass=SingletonMeta):
         :param include: 是否包含目标字符串。
         :return: (是否匹配, 匹配的目标文本)
         """
-        if include:
-            for target in targets:
-                if target in text:
-                    return True, target  # 直接返回匹配成功及匹配的目标文本
-            return False, None  # 如果没有匹配，返回False和None
-        else:
-            return (text in targets, text if text in targets else None)
+        for target in targets:
+            if matches_game_text(text, target, include, ocr.game_text):
+                return True, target
+        return False, None
 
     def search_text_in_ocr_results(self, targets, include, relative):
         """
@@ -539,11 +537,7 @@ class Automation(metaclass=SingletonMeta):
         """
         for target in targets:
             for box, (text, confidence) in self.ocr_result:
-                if include:
-                    match = target in text
-                else:
-                    match = text == target
-                if match:
+                if matches_game_text(text, target, include, ocr.game_text):
                     self.matched_text = target
                     self.logger.debug(f"目标文字：{target} 相似度：{confidence:.2f}")
                     return self.calculate_text_position(box, relative)
