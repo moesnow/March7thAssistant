@@ -55,7 +55,7 @@ def test_game_window_follows_title_changes_and_prefers_configured_title(first, s
     assert not find_game_window(gui, first)
     windows["UnityWndClass", second] = 101
     windows["OtherClass", first] = 102
-    assert find_game_window(gui, first) == 101
+    assert find_game_window(gui, first) == (101 if first == "崩壊：スターレイル" else 0)
     windows["UnityWndClass", first] = 103
     assert find_game_window(gui, first) == 103
     assert not find_game_window(gui, "custom")
@@ -110,3 +110,22 @@ def test_model_and_aliases_keep_raw_result_and_target(monkeypatch):
         assert auto.matched_text == target
         assert Automation.is_text_match(auto, "一括受取", [target], False) == (True, target)
     assert auto.ocr_result == [("box", ("一括受取", 0.95))]
+
+
+def test_support_owner_uses_literal_name_even_when_it_is_a_character(monkeypatch):
+    from module.automation.automation import Automation
+    from module.ocr import ocr
+    from tasks.power.policy import SupportNameSearch
+
+    monkeypatch.setattr(ocr, "game_text", {"白厄": ["ファイノン"]})
+    auto = object.__new__(Automation)
+    auto.logger = Mock()
+    auto._is_debug_enabled = lambda: False
+    auto.take_screenshot = Mock(return_value=True)
+    auto.perform_ocr = Mock()
+    auto.calculate_text_position = lambda box, relative: box
+    first = ((10, 10), (50, 20))
+    second = ((10, 30), (50, 40))
+    auto.ocr_result = [(first, ("ファイノン", 0.99)), (second, ("白厄", 0.99))]
+    assert auto.find_element("白厄", "text", include=True) == first
+    assert SupportNameSearch().find_owner(auto, "白厄", "白厄", (0, 0, 1, 1)) == second

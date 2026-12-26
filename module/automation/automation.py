@@ -527,7 +527,7 @@ class Automation(metaclass=SingletonMeta):
                 return True, target
         return False, None
 
-    def search_text_in_ocr_results(self, targets, include, relative):
+    def search_text_in_ocr_results(self, targets, include, relative, *, literal_text=False):
         """
         在OCR结果中搜索目标文本。
         :param targets: 目标文本列表。
@@ -535,9 +535,10 @@ class Automation(metaclass=SingletonMeta):
         :param relative: 是否返回相对位置。
         :return: 如果找到，返回文本的位置坐标。
         """
+        aliases = None if literal_text else ocr.game_text
         for target in targets:
             for box, (text, confidence) in self.ocr_result:
-                if matches_game_text(text, target, include, ocr.game_text):
+                if matches_game_text(text, target, include, aliases):
                     self.matched_text = target
                     self.logger.debug(f"目标文字：{target} 相似度：{confidence:.2f}")
                     return self.calculate_text_position(box, relative)
@@ -558,7 +559,7 @@ class Automation(metaclass=SingletonMeta):
             self.logger.error(f"OCR识别失败：{e}")
 
     @pause_guard
-    def find_text_element(self, target, include, need_ocr=True, relative=False):
+    def find_text_element(self, target, include, need_ocr=True, relative=False, *, literal_text=False):
         """
         查找文本元素。
         :param target: 目标文本或包含目标文本的元组。
@@ -571,7 +572,7 @@ class Automation(metaclass=SingletonMeta):
         if need_ocr:
             self.perform_ocr()  # 执行OCR识别
 
-        return self.search_text_in_ocr_results(target_texts, include, relative)
+        return self.search_text_in_ocr_results(target_texts, include, relative, literal_text=literal_text)
 
     def calculate_text_position2(self, pos):
         """计算文本的位置坐标。"""
@@ -914,7 +915,7 @@ class Automation(metaclass=SingletonMeta):
             return []
 
     @pause_guard
-    def find_element(self, target, find_type, threshold=None, max_retries=1, crop=(0, 0, 1, 1), take_screenshot=True, relative=False, scale_range=None, include=None, need_ocr=True, source=None, source_type=None, pixel_bgr=None, position="bottom_right", retry_delay: float = 1.0, use_background_screenshot=None, prefer_frame_screenshot=True, mask_top_right_ratio=None):
+    def find_element(self, target, find_type, threshold=None, max_retries=1, crop=(0, 0, 1, 1), take_screenshot=True, relative=False, scale_range=None, include=None, need_ocr=True, source=None, source_type=None, pixel_bgr=None, position="bottom_right", retry_delay: float = 1.0, use_background_screenshot=None, prefer_frame_screenshot=True, mask_top_right_ratio=None, *, literal_text=False):
         """
         查找元素，并根据指定的查找类型执行不同的查找策略。
         :param target: 查找目标，可以是图像路径或文字。
@@ -925,6 +926,7 @@ class Automation(metaclass=SingletonMeta):
         :param take_screenshot: 是否需要先截图。
         :param relative: 返回相对位置还是绝对位置。
         :param scale_range: 图像查找时的缩放范围。
+        :param literal_text: text 查找按原文匹配，不展开游戏译名。
         :param mask_top_right_ratio: 多目标图像匹配时忽略模板右上角的比例。
         :param include: 文字查找时是否包含目标字符串。
         :param need_ocr: 是否需要执行OCR识别。
@@ -950,7 +952,7 @@ class Automation(metaclass=SingletonMeta):
                 if find_type in ['image', 'image_threshold']:
                     top_left, bottom_right, image_threshold = self.find_image_element(target, threshold, scale_range, relative)
                 elif find_type == 'text':
-                    top_left, bottom_right = self.find_text_element(target, include, need_ocr, relative)
+                    top_left, bottom_right = self.find_text_element(target, include, need_ocr, relative, literal_text=literal_text)
                 elif find_type == 'min_distance_text':
                     top_left, bottom_right = self.find_min_distance_text_element(target, source, source_type, include, need_ocr, position)
                 elif find_type == 'crop':

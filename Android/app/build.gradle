@@ -150,7 +150,7 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         include 'module/ocr/*.py', 'module/screen/*.py'
         include 'dynamic_guide.py'
         include 'utils/color.py', 'utils/console.py', 'utils/dpi.py', 'utils/image_utils.py'
-        include 'utils/pause.py', 'utils/singleton.py', 'utils/logger/*.py', 'utils/game_options.py', 'utils/wait.py'
+        include 'utils/pause.py', 'utils/singleton.py', 'utils/logger/*.py', 'utils/game_options.py', 'utils/game_window.py', 'utils/wait.py'
         include 'utils/memory_diagnostics.py'
         include 'utils/date.py', 'utils/game_key_templates.py', 'utils/tasks.py'
         include 'utils/log_retention.py'

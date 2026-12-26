@@ -56,7 +56,7 @@ class SupportNameSearch:
         self._matched = False
 
     def find_owner(self, auto, character_name, owner, crop):
-        if match := auto.find_element(owner, "text", crop=crop, include=True):
+        if match := auto.find_element(owner, "text", crop=crop, include=True, literal_text=True):
             self._matched = True
             return match
 

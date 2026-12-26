@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import json
 import re
+import sys
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -16,7 +17,12 @@ from pathlib import Path
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE = ROOT / "temp/game_text"
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from utils.paths import GAME_TEXT_CACHE
+
+CACHE = ROOT / GAME_TEXT_CACHE
 VERSION = "dde48a7383175f4f12782d145f57c3054d3a5c93"
 HASHES = {
     "CHS": "6d88b483b2167584519c4720f393338ad79209588de0cb0a5e8b827102cbda6d",

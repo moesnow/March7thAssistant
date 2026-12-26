@@ -144,7 +144,7 @@ def defeat_run(monkeypatch):
             monkeypatch.setattr(module, "screen", device)
         monkeypatch.setattr(task_steps, "screen", device)
         monkeypatch.setattr(power, "auto", device.auto)
-        monkeypatch.setattr(automation, "ocr", SimpleNamespace(recognize_multi_lines=device.recognize))
+        monkeypatch.setattr(automation, "ocr", SimpleNamespace(recognize_multi_lines=device.recognize, game_text=None))
         monkeypatch.setattr(automation, "time", clock)
         monkeypatch.setattr("utils.wait.time", clock)
         monkeypatch.setattr(power, "time", clock)

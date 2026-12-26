@@ -317,7 +317,7 @@ def test_dialog_close_coordinates_use_the_full_frame_after_cropped_ocr(monkeypat
         auto._last_screenshot_at = clock.now
         return auto.screenshot, auto.screenshot_pos, 1
 
-    def find_text(target, *_args):
+    def find_text(target, *_args, literal_text=False):
         found = (page == "reward" and target == "获得物品"
                  or page == "detail" and target == ("获得途径", "当前持有"))
         return ((500, 300), (600, 330)) if found else (None, None)
