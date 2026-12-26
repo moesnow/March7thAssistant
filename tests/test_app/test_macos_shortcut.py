@@ -61,7 +61,7 @@ def mac(tmp_path, monkeypatch):
 
     def sync(evernight):
         desktop_shortcut.sync_desktop_shortcuts(evernight, window_icon.runtime_icon_path(evernight))
-        desktop_shortcut._worker.submit(lambda: None).result(timeout=10)
+        assert desktop_shortcut._wait_for_sync(10)
 
     mac = SimpleNamespace(desktop=desktop, bundle=bundle, target=bundle, attrs=attrs, writes=writes, sync=sync)
     manager = SimpleNamespace(moveItemAtPath_toPath_error_=move)
@@ -224,7 +224,8 @@ def test_real_alias_round_trip_leaves_bundle_intact(tmp_path, qapp):
     for night in (True, False):
         path = ROOT / application_icon_path(night)
         image = window_icon._build_macos_dock_nsimage(str(path)).copy() if night else None
-        desktop_shortcut._worker.submit(finder.sync_finder_aliases, tmp_path, bundle, night, path, image).result(15)
+        desktop_shortcut._schedule(finder.sync_finder_aliases, tmp_path, bundle, night, path, image)
+        assert desktop_shortcut._wait_for_sync(15)
         current = tmp_path / '长夜月小助手.alias' if night else alias
         assert finder._matches_bundle(current, bundle)
         assert bool(finder._read_attr(current, finder._MARKER)) == night

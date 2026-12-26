@@ -51,7 +51,7 @@ def _check(path, icon, target=PYTHON, arguments=ARGS):
 
 
 def _flush():
-    shortcuts._worker.submit(lambda: None).result(timeout=10)
+    assert shortcuts._wait_for_sync(10)
 
 
 @pytest.fixture

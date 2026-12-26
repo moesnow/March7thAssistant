@@ -1,9 +1,10 @@
 """跟随主窗口更新当前用户已有的桌面快捷方式。"""
-from concurrent.futures import ThreadPoolExecutor
+import atexit
 import os
 from pathlib import Path
 import stat
 import sys
+from threading import Lock, Thread
 
 from PySide6.QtCore import QStandardPaths
 
@@ -13,8 +14,48 @@ from utils import paths
 from utils.desktop_twin import in_desktop_twin
 
 
-# 与窗口换装按同一顺序执行。重定向的桌面可能很慢，不能在界面线程上读写。
-_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='DesktopShortcut')
+# 桌面重定向到失联的文件服务器时，ThreadPoolExecutor 会让解释器一直等待。
+# 单个守护线程串行写入，忙碌期间只保留最后一次换装。
+_lock = Lock()
+_pending = None
+_worker = None
+
+
+def _schedule(action, *args):
+    global _pending, _worker
+    with _lock:
+        _pending = action, args
+        if _worker is None:
+            worker = Thread(target=_run_pending, name='DesktopShortcut', daemon=True)
+            worker.start()
+            _worker = worker
+
+
+def _run_pending():
+    global _pending, _worker
+    while True:
+        with _lock:
+            if _pending is None:
+                _worker = None
+                return
+            action, args = _pending
+            _pending = None
+        try:
+            action(*args)
+        except Exception as error:
+            log.warning(f'桌面快捷方式未能同步，已保留应用内主题：{error}')
+
+
+def _wait_for_sync(timeout):
+    worker = _worker
+    if worker is None:
+        return True
+    worker.join(timeout)
+    return not worker.is_alive()
+
+
+# 正常退出时允许本地写入收尾，不因网络文件系统阻塞退出。
+atexit.register(_wait_for_sync, 1)
 
 
 def _desktop_directory():
@@ -25,48 +66,53 @@ def sync_desktop_shortcuts(evernight: bool, icon_path: str):
     if sys.platform not in ('win32', 'linux', 'darwin') or in_desktop_twin():
         return
     try:
-        desktop = _desktop_directory()
-        if not desktop or Path(desktop) == Path.home():
-            return
         icon = paths.resource_dir() / icon_path
+        bundle = image = None
         if sys.platform == 'darwin':
             bundle = paths.bundle_path()
             if bundle is None:
                 return
-            from .macos_shortcut import sync_finder_aliases
             from .window_icon import _build_macos_dock_nsimage
 
             # Qt 的 QPixmap 只能在界面线程上生成。工作线程独用一份 NSImage。
-            image = None
             if icon.name.casefold() != 'march7th.ico':
                 image = _build_macos_dock_nsimage(str(icon))
                 if image is None:
                     return
                 image = image.copy()
-            _worker.submit(sync_finder_aliases, Path(desktop), bundle, evernight, icon, image)
-        else:
-            _worker.submit(_sync, Path(desktop), evernight, icon)
+        _schedule(_sync, _desktop_directory, evernight, icon, bundle, image)
     except Exception as error:
         log.warning(f'无法安排桌面快捷方式更新：{error}')
 
 
-def _sync(desktop: Path, evernight: bool, icon: Path):
-    try:
-        if not icon.is_file() or not desktop.is_dir():
-            return
-        if sys.platform == 'win32':
-            import pythoncom
+def _sync(get_desktop, evernight, icon, bundle, image):
+    directory = get_desktop()
+    if not directory or Path(directory) == Path.home():
+        return
+    desktop = Path(directory)
+    if sys.platform == 'linux':
+        import psutil
 
-            pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
-            try:
-                _sync_windows_shortcuts(desktop, evernight, icon)
-            finally:
-                pythoncom.CoUninitialize()
-        elif sys.platform == 'linux':
-            from .linux_shortcut import sync_linux_shortcuts
-            sync_linux_shortcuts(desktop, evernight, icon)
-    except Exception as error:
-        log.warning(f'桌面快捷方式未能同步，已保留应用内主题：{error}')
+        # 先读本机挂载表，避免对断线的网络挂载点发起 stat 或写入。
+        if any(m.fstype in ('nfs', 'nfs4', 'cifs', 'smb3', 'fuse.sshfs') and desktop.is_relative_to(m.mountpoint)
+               for m in psutil.disk_partitions(all=True)):
+            return
+    if not icon.is_file() or not desktop.is_dir():
+        return
+    if sys.platform == 'win32':
+        import pythoncom
+
+        pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+        try:
+            _sync_windows_shortcuts(desktop, evernight, icon)
+        finally:
+            pythoncom.CoUninitialize()
+    elif sys.platform == 'linux':
+        from .linux_shortcut import sync_linux_shortcuts
+        sync_linux_shortcuts(desktop, evernight, icon)
+    elif bundle is not None:
+        from .macos_shortcut import sync_finder_aliases
+        sync_finder_aliases(desktop, bundle, evernight, icon, image)
 
 
 _WINDOWS_NAMES = tuple(
