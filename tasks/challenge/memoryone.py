@@ -4,6 +4,7 @@ from module.screen import screen
 from module.automation import auto
 from module.config import cfg
 from module.logger import log
+from tasks.power.battle import PCAutoBattleMonitor
 
 
 class MemoryOne(BaseChallenge):
@@ -121,6 +122,7 @@ class MemoryOne(BaseChallenge):
         time.sleep(5)
 
         start_time = time.monotonic()
+        auto_battle = PCAutoBattleMonitor()
         while time.monotonic() - start_time < timeout:
             # 整间完成
             if auto.find_element("./assets/images/purefiction/prepare_fight.png", "image", 200000, crop=(0 / 1920, 0 / 1080, 300.0 / 1920, 300.0 / 1080)):
@@ -134,7 +136,7 @@ class MemoryOne(BaseChallenge):
                 else:
                     auto.click_element("./assets/images/forgottenhall/back.png", "image", 0.9)
                     return True
-            elif self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.9, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
+            elif self.auto_battle_detect_enable and auto_battle.check(auto, cfg)[0]:
                 log.info("尝试开启自动战斗")
                 auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
 

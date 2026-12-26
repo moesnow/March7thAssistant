@@ -19,6 +19,7 @@ import numpy as np
 import time
 import os
 import re
+from tasks.power.battle import PCAutoBattleMonitor
 from tasks.power.power import Power
 from tasks.weekly import divergent_cards
 from tasks.weekly.divergent_guide import apply_guide
@@ -1676,7 +1677,13 @@ class DivergentUniverse:
         """
         检查并开启自动战斗
         """
-        if game_option_enabled(cfg, "auto_battle_detect_enable") and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.9, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
+        if not game_option_enabled(cfg, "auto_battle_detect_enable"):
+            return False
+        monitor = getattr(self, "_auto_battle_monitor", None)
+        if monitor is None:
+            monitor = PCAutoBattleMonitor()
+            self._auto_battle_monitor = monitor
+        if monitor.check(auto, cfg)[0]:
             log.info("尝试开启自动战斗")
             auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
             return True

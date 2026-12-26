@@ -7,6 +7,7 @@ from module.automation.screenshot import Screenshot
 from module.config import cfg
 from module.logger import log
 from tasks.challenge.presets import PresetTeam, validate_runtime_preset_teams
+from tasks.power.battle import PCAutoBattleMonitor
 from .basechallenge import BaseChallenge
 
 
@@ -341,6 +342,7 @@ class StellarChallenge:
         deadline = time.monotonic() + 30 * 60
         next_button = ("前往节点二", "前往节点三")[number - 1]
         unknown_settlement = 0
+        auto_battle = PCAutoBattleMonitor()
         while time.monotonic() < deadline:
             if self._return_after_failure():
                 return False
@@ -353,9 +355,8 @@ class StellarChallenge:
                 unknown_settlement += 1
                 if unknown_settlement >= 10:
                     raise RuntimeError(f"星启节点{number}结算后未找到{next_button}，已保留画面")
-            if self.challenge.auto_battle_detect_enable and auto.find_element(
-                    "./assets/images/share/base/not_auto.png", "image", 0.9,
-                    crop=(0, 903 / 1080, 144 / 1920, 120 / 1080)):
+            if self.challenge.auto_battle_detect_enable and auto_battle.check(auto, cfg)[0]:
+                log.info("尝试开启自动战斗")
                 auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
             time.sleep(2)
         raise RuntimeError(f"星启节点{number}战斗超时，已保留画面")

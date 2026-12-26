@@ -238,11 +238,16 @@ def test_pc_wait_fight_recovers_optional_speed_capture_only(monkeypatch, failure
 
     if type(failure) is RuntimeError:
         assert instance.Instance.wait_fight()
+        assert auto.take_screenshot.call_count == 2
+        assert [c.kwargs["crop"] for c in auto.take_screenshot.call_args_list] == [
+            (1592 / 1920, 17 / 1080, 320 / 1920, 81 / 1080),
+            (0.805, 0.018, 0.092, 0.062),
+        ]
     else:
         with pytest.raises(type(failure)) as stopped:
             instance.Instance.wait_fight()
         assert stopped.value is failure
-    auto.take_screenshot.assert_called_once()
+        auto.take_screenshot.assert_called_once()
     auto.click_element.assert_not_called()
     auto.press_key.assert_not_called()
 

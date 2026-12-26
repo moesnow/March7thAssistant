@@ -146,7 +146,7 @@ def test_battle_controls_override_false_ready_and_result_matches(challenge, fina
     def find(target, *args, **kwargs):
         if target.endswith('/battle_pause.png'):
             return True
-        if target.endswith('/not_auto.png'):
+        if target.endswith('/not_auto.png') or '/key_prompts/' in target:
             return False
         pytest.fail(f'战斗进行中不应判定准备或结算画面：{target}')
 

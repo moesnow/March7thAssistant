@@ -281,13 +281,21 @@ class StarRailController(LocalGameController):
             else:
                 kwargs = {}
             auto_battle_status = get_auto_battle_open_setting(**kwargs)
-            if auto_battle_status is not None and auto_battle_status != status:
+            if (
+                (auto_battle_status is None and status and "registry_path" in kwargs)
+                or (auto_battle_status is not None and bool(auto_battle_status) != status)
+            ):
                 set_auto_battle_open_setting(status, **kwargs)
-                self.log_debug(f"修改自动战斗状态: {'开启' if auto_battle_status else '关闭'} --> {'开启' if status else '关闭'}")
+                before = "未设置" if auto_battle_status is None else ("开启" if auto_battle_status else "关闭")
+                self.log_debug(f"修改自动战斗状态: {before} --> {'开启' if status else '关闭'}")
             save_battle_status = get_is_save_battle_speed_setting(**kwargs)
-            if save_battle_status is not None and save_battle_status != status:
+            if (
+                (save_battle_status is None and status and "registry_path" in kwargs)
+                or (save_battle_status is not None and bool(save_battle_status) != status)
+            ):
                 set_is_save_battle_speed_setting(status, **kwargs)
-                self.log_debug(f"修改沿用自动战斗设置: {'启用' if save_battle_status else '禁用'} --> {'启用' if status else '禁用'}")
+                before = "未设置" if save_battle_status is None else ("启用" if save_battle_status else "禁用")
+                self.log_debug(f"修改沿用自动战斗设置: {before} --> {'启用' if status else '禁用'}")
             bound = getattr(self._config, "bound_account", None) if self._config is not None else None
             target_uid = uid if uid is not None else (bound if isinstance(bound, str) and bound else gamereg_uid(game_path))
             if target_uid:

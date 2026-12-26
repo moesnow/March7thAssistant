@@ -9,6 +9,7 @@ from module.automation import auto
 from module.config import cfg
 from module.logger import log
 from tasks.base.task_steps import optional_reward
+from tasks.power.battle import PCAutoBattleMonitor
 
 
 class PureFiction(BaseChallenge):
@@ -216,6 +217,7 @@ class PureFiction(BaseChallenge):
 
         start_time = time.monotonic()
         ready_frames = 0
+        auto_battle = PCAutoBattleMonitor()
         while time.monotonic() - start_time < timeout:
             if self.is_battle_active():
                 ready_frames = 0
@@ -236,7 +238,7 @@ class PureFiction(BaseChallenge):
                         return True
                 else:
                     ready_frames = 0
-            if self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.9, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
+            if self.auto_battle_detect_enable and auto_battle.check(auto, cfg)[0]:
                 log.info("尝试开启自动战斗")
                 auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
 

@@ -1,6 +1,7 @@
 import cv2
 import numpy as np
 
+from utils.game_key_templates import find_character_details_prompt
 from utils.image_utils import ImageUtils
 
 
@@ -8,6 +9,15 @@ SPEED_BUTTON = (0.805, 0.018, 0.092, 0.062)
 SPEED_TEMPLATE = "./assets/images/purefiction/battle_speed.png"
 SPEED_SCALES = (0.58, 1.05)
 TOUCH_PAUSE_TEMPLATE = "./assets/touch_720/images/power/pause.png"
+PC_PAUSE_TEMPLATE = "./assets/images/purefiction/battle_pause.png"
+PC_AUTO_ICON_TEMPLATE = "./assets/images/screen/currency_wars/s2_auto_button.png"
+LEGACY_AUTO_DISABLED_TEMPLATE = "./assets/images/share/base/not_auto.png"
+LEGACY_AUTO_DISABLED_CROP = (0, 903 / 1080, 144 / 1920, 120 / 1080)
+PC_BATTLE_CONTROLS = (1592 / 1920, 17 / 1080, 320 / 1920, 81 / 1080)
+PC_PAUSE_SEARCH_LEFT = 210
+# 相对 battle_pause.png 左上角偏移，在 1920x1080 下对应 (1728..1801, 26..70)，
+# 使外圈半透明胶囊上下边恰好落在 classify_combat_button 排除的首尾行。
+PC_AUTO_BOX_OFFSET = (-129, -56, -10, 34)
 
 
 def classify_combat_button(pixels):
@@ -120,3 +130,100 @@ def ensure_double_speed(auto, *, touch=False):
         cy = y + (top + single.shape[0] / 2) * height / frame.height
         auto.click_element((cx, cy, 0, 0), "crop")
     return False
+
+
+def pc_auto_battle_status(auto):
+    """通过 PC 右上角暂停图标定位自动战斗按钮并按亮边框判断开关状态。"""
+    result = auto.take_screenshot(crop=PC_BATTLE_CONTROLS)
+    if not isinstance(result, (tuple, list)) or len(result) < 1 or not hasattr(result[0], "convert"):
+        return None
+    pixels = np.asarray(result[0].convert("RGB"))
+    if pixels.ndim != 3 or pixels.shape[2] != 3 or pixels.shape[0] < 40 or pixels.shape[1] < 160:
+        return None
+    if pixels.shape[:2] != (81, 320):
+        interpolation = cv2.INTER_AREA if pixels.shape[1] > 320 or pixels.shape[0] > 81 else cv2.INTER_CUBIC
+        pixels = cv2.resize(pixels, (320, 81), interpolation=interpolation)
+
+    pause = ImageUtils.read_image(PC_PAUSE_TEMPLATE)
+    auto_icon = ImageUtils.read_image(PC_AUTO_ICON_TEMPLATE, cv2.IMREAD_GRAYSCALE)
+    if pause is None or auto_icon is None:
+        return None
+
+    pause_area = cv2.cvtColor(pixels[:, PC_PAUSE_SEARCH_LEFT:], cv2.COLOR_RGB2BGR)
+    if pause_area.shape[0] < pause.shape[0] or pause_area.shape[1] < pause.shape[1]:
+        return None
+    _, pause_score, _, pause_loc = cv2.minMaxLoc(cv2.matchTemplate(pause_area, pause, cv2.TM_CCOEFF_NORMED))
+    if pause_score < 0.88:
+        return None
+
+    px = PC_PAUSE_SEARCH_LEFT + pause_loc[0]
+    py = pause_loc[1]
+    dx1, dx2, dy1, dy2 = PC_AUTO_BOX_OFFSET
+    x1, x2, y1, y2 = px + dx1, px + dx2, py + dy1, py + dy2
+    if x1 < 0 or y1 < 0 or x2 > pixels.shape[1] or y2 > pixels.shape[0] or x2 <= x1 or y2 <= y1:
+        return None
+
+    patch = pixels[y1:y2, x1:x2]
+    gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+    if gray.shape[0] < auto_icon.shape[0] or gray.shape[1] < auto_icon.shape[1]:
+        return None
+    _, icon_score, _, _ = cv2.minMaxLoc(cv2.matchTemplate(gray, auto_icon, cv2.TM_CCOEFF_NORMED))
+    if icon_score < 0.70:
+        return None
+
+    resized = cv2.resize(patch, (70, 36), interpolation=cv2.INTER_AREA)
+    return classify_combat_button(resized)
+
+
+def pc_auto_battle_disabled_hint(auto, config=None) -> bool:
+    """检查 PC 战斗左下角角色详情键帽提示（仅手动战斗显示）。"""
+    key = (
+        config.get_game_hotkey("hotkey_character_details", "c")
+        if config is not None and hasattr(config, "get_game_hotkey")
+        else "c"
+    )
+    if key == "c":
+        if auto.find_element(
+            LEGACY_AUTO_DISABLED_TEMPLATE, "image", 0.9,
+            crop=LEGACY_AUTO_DISABLED_CROP, scale_range=(0.95, 1.05),
+        ):
+            return True
+    return bool(find_character_details_prompt(auto, key))
+
+
+class PCAutoBattleMonitor:
+    """结合右上角自动战斗按钮状态与左下角提示，避免误判与重复误关自动战斗。"""
+
+    def __init__(self, *, confirm_off_frames: int = 2):
+        self.confirm_off_frames = max(1, int(confirm_off_frames))
+        self._off_streak = 0
+
+    def reset(self):
+        self._off_streak = 0
+
+    def check(self, auto, config, *, check_hud: bool = True, check_hint: bool = True) -> tuple[bool, bool]:
+        """返回 (should_enable, matched_hint)。"""
+        from tasks.base.task_steps import FATAL_GAME_ERRORS
+
+        status = None
+        if check_hud:
+            try:
+                status = pc_auto_battle_status(auto)
+            except FATAL_GAME_ERRORS:
+                raise
+            except Exception:
+                status = None
+        if status is True:
+            self._off_streak = 0
+            return False, False
+        if check_hint and pc_auto_battle_disabled_hint(auto, config):
+            self._off_streak = 0
+            return True, True
+        if status is False:
+            self._off_streak += 1
+            if self._off_streak >= self.confirm_off_frames:
+                self._off_streak = 0
+                return True, False
+            return False, False
+        self._off_streak = 0
+        return False, False
