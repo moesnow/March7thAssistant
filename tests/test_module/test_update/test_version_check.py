@@ -1,3 +1,4 @@
+from concurrent.futures import CancelledError
 from unittest.mock import Mock, call
 
 import pytest
@@ -138,6 +139,64 @@ def github_api(monkeypatch):
     # 单测不连接网络，包括测速请求。
     monkeypatch.setattr(version_check.requests, "head", Mock(side_effect=AssertionError("unexpected HEAD")))
     return fastest, get
+
+
+@pytest.mark.parametrize("prerelease", [False, True])
+def test_api_probe_validates_get_response_and_forwards_proxies(prerelease):
+    urls = version_check._GITHUB_API_PRERELEASE_URLS if prerelease else version_check._GITHUB_API_URLS
+    release = {"tag_name": "v2026.12.1"}
+    http = Mock()
+    http.get.side_effect = lambda url, **kw: github_response(
+        {} if url == urls[0] else ([release] if prerelease else release)
+    )
+    proxies = {"https": "http://127.0.0.1:7890"}
+    assert version_check._find_fastest_api(urls, proxies, timeout=3, http=http) == urls[1]
+    http.head.assert_not_called()
+    for request in http.get.call_args_list:
+        assert request.kwargs["proxies"] == proxies
+        assert request.kwargs["timeout"] == 3
+        assert request.kwargs["allow_redirects"] is False
+
+
+def test_failed_api_probes_fall_back_to_direct_and_cancellation_propagates():
+    urls = version_check._GITHUB_API_URLS
+    http = Mock()
+    http.get.side_effect = requests.Timeout()
+    assert version_check._find_fastest_api(urls, http=http) == urls[0]
+    http.get.side_effect = CancelledError()
+    with pytest.raises(CancelledError):
+        version_check._find_fastest_api(urls, http=http)
+
+
+@pytest.mark.parametrize("macos", [False, True])
+def test_github_asset_download_candidates(monkeypatch, macos):
+    monkeypatch.setattr(version_check, "is_macos_bundle_update_supported", lambda: macos)
+    monkeypatch.setattr(version_check, "is_compatible_macos_dmg_host", lambda **kw: macos)
+    name = "app_macos_arm64.dmg" if macos else "app_full.zip"
+    url = f"https://github.com/owner/repo/releases/download/v1/{name}"
+    asset = {"name": name, "browser_download_url": url, "size": 123456}
+    info = version_check._github_update_info("v1", [asset], True, html_url="")
+    assert (info.url, info.size) == (url, 123456)
+    assert info.mirror_urls == tuple(f"https://{host}/{url}" for host in ("gh-proxy.com", "ghfast.top", "ghproxy.net"))
+
+
+def test_update_info_legacy_defaults():
+    info = version_check.UpdateInfo("MirrorChyan", "url", "app.zip", "v1")
+    assert (info.size, info.mirror_urls) == (0, ())
+
+
+def test_mirror_retry_strips_session_token(monkeypatch, github_release):
+    session = requests.Session()
+    session.headers["Authorization"] = "Bearer test-only"
+    monkeypatch.setattr(version_check, "get_github_api_auth_headers", lambda: {"Authorization": "Bearer direct"})
+    send = Mock(side_effect=[Mock(status_code=401), github_response(github_release)])
+    monkeypatch.setattr(session, "send", send)
+    result = version_check._check_github(False, "v2026.10.16", http=session)
+    assert result.api_base == version_check.GITHUB_API_BASES[1]
+    direct, fallback = send.call_args_list
+    assert direct.args[0].headers["Authorization"] == "Bearer direct"
+    assert "Authorization" not in fallback.args[0].headers
+    assert all(c.kwargs["allow_redirects"] is False for c in (direct, fallback))
 
 
 class TestCheckGithub:
