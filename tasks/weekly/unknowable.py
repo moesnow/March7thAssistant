@@ -207,8 +207,11 @@ class UnknowableDomain:
             self._check()
             remaining = min(value for value in (3, (self.deadline or float('inf'))-time.monotonic(),
                                                 (self.operation_deadline or float('inf'))-time.monotonic()))
+            deadlines = [value for value in (self.deadline, self.operation_deadline) if value is not None]
+            hard_deadline = min(deadlines) if deadlines else None
             try:
-                with screenshot_retry_timeout(max(0, remaining)):
+                from module.automation.input_base import limit_input_deadline
+                with limit_input_deadline(hard_deadline), screenshot_retry_timeout(max(0, remaining)):
                     if auto.take_screenshot() is False:
                         raise UnknowableError("截图未返回新画面")
                 self._check()

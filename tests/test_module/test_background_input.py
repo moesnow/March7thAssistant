@@ -182,9 +182,9 @@ def backend(monkeypatch):
     def sleep(duration):
         clock.now += duration
     monkeypatch.setattr(module,'time',SimpleNamespace(monotonic=lambda:clock.now,sleep=sleep))
-    api,controller,banner = Api(),Controller(),Mock()
-    handler=BackgroundInput(Mock(),'game','StarRail',api=api,banner=banner,controller=controller)
-    yield SimpleNamespace(input=handler,api=api,ctl=controller,banner=banner,clock=clock)
+    api,controller,banner,notify = Api(),Controller(),Mock(),Mock()
+    handler=BackgroundInput(Mock(),'game','StarRail',api=api,banner=banner,controller=controller,notify=notify)
+    yield SimpleNamespace(input=handler,api=api,ctl=controller,banner=banner,notify=notify,clock=clock)
     handler.close()
 
 
@@ -718,12 +718,12 @@ def test_capture_while_minimized_releases_held_key_and_reports_after_bounded_wai
     automation.logger=Mock()
     screenshot=Mock(side_effect=AssertionError('must not capture minimized window'))
     monkeypatch.setattr(Screenshot,'take_screenshot',screenshot)
-    with pytest.raises(InputInterrupted, match='最小化.*已等待 60 秒'):
+    with pytest.raises(InputInterrupted, match='最小化.*已等待 120 秒'):
         automation.take_screenshot()
     assert posts(b.api,0x101)
     assert not b.input._keys
     screenshot.assert_not_called()
-    assert 60 <= b.clock.now < 62
+    assert 120 <= b.clock.now < 122
 
 
 def test_recreated_target_drops_previous_mouse_position(backend):
@@ -1853,3 +1853,158 @@ def test_park_returns_the_cursor_in_other_cases(backend, case):
         b.input.press_key_up('alt')
     expected = {'outside': (7, 9), 'moved': (940, 625), 'clicked': (900, 600)}[case]
     assert b.api.cursor() == expected and b.input._session is None
+
+
+# ---------- 窗口最小化即时提醒与短截图超时保护 ----------
+
+def test_minimized_wait_notifies_immediately_once_per_episode(backend, monkeypatch):
+    """窗口最小化开始等待时应立即提醒一次，不重复刷屏；零秒探测和进程退出不发提醒；恢复后再次最小化会再提醒。"""
+    b = backend
+    b.api.minimized = True
+    notified_at = []
+
+    def record_notify(title, message):
+        notified_at.append((b.clock.now, title, message))
+
+    b.notify.side_effect = record_notify
+    # 零秒探测和进程退出均不发提醒
+    with pytest.raises(InputInterrupted):
+        b.input.wait_for_window(0)
+    assert notified_at == []
+
+    b.api.problem = 'exited'
+    with pytest.raises(GameWindowLost):
+        b.input.wait_for_window(60)
+    assert notified_at == []
+    b.api.problem = None
+
+    # 正常等待：在进入等待循环前（t=0）即发出提醒，且同一段不可用期间只发一次
+    with pytest.raises(InputInterrupted, match='已等待 60 秒'):
+        b.input.wait_for_window(60)
+    assert len(notified_at) == 1
+    assert notified_at[0][0] == 0.0
+    assert '最小化' in notified_at[0][2] and '60 秒' in notified_at[0][2]
+
+    with pytest.raises(InputInterrupted, match='已等待 60 秒'):
+        b.input.wait_for_window(60)
+    assert len(notified_at) == 1
+
+    # 恢复后再次最小化：即使提醒回调抛出异常，也不中断等待并允许恢复
+    b.api.minimized = False
+    b.input.wait_for_window(60)
+    b.api.minimized = True
+    calls = []
+
+    def fail_notify(title, message):
+        calls.append((title, message))
+        raise RuntimeError('toast failed')
+
+    b.notify.side_effect = fail_notify
+    original_sleep = module.time.sleep
+
+    def restore_soon(duration):
+        original_sleep(duration)
+        if b.clock.now >= 62:
+            b.api.minimized = False
+
+    monkeypatch.setattr(module.time, 'sleep', restore_soon)
+    b.input.wait_for_window(60)
+    assert len(calls) == 1
+
+
+def test_short_screenshot_timeout_still_waits_full_window_budget_when_minimized(backend, monkeypatch):
+    """货币战争等短截图超时（3 秒）遇到窗口最小化时仍应给足 WINDOW_WAIT_SECONDS 还原窗口，且不破坏 0 秒探测与任务/GUI 时限。"""
+    from module.automation import automation as auto_mod
+    from module.automation.automation import Automation, Screenshot, screenshot_retry_timeout
+    from module.automation.input_base import input_wait_limit, limit_input_deadline
+
+    b = backend
+    monkeypatch.setattr(auto_mod, 'time', module.time)
+    automation = object.__new__(Automation)
+    automation.input_handler = b.input
+    automation.logger = Mock()
+    automation.window_title = 'game'
+    automation._is_debug_enabled = lambda: False
+
+    # 1) screenshot_retry_timeout(3) 下最小化，第 12 秒还原窗口：先即时提醒，恢复后截图继续成功（即便首帧返回 None 一次也不误超时）
+    b.api.minimized = True
+    original_sleep = module.time.sleep
+
+    def restore_at_12(duration):
+        original_sleep(duration)
+        if b.clock.now >= 12.0:
+            b.api.minimized = False
+
+    monkeypatch.setattr(module.time, 'sleep', restore_at_12)
+    capture_calls = [None, (Mock(), (0, 0), 1.0)]
+    screenshot = Mock(side_effect=lambda *args, **kwargs: capture_calls.pop(0))
+    monkeypatch.setattr(Screenshot, 'take_screenshot', screenshot)
+
+    with screenshot_retry_timeout(3):
+        result = automation.take_screenshot()
+
+    assert result is not None
+    assert 12.0 <= b.clock.now < 14.0
+    b.notify.assert_called_once()
+    assert '120 秒' in b.notify.call_args.args[1]
+
+    # 2) screenshot_retry_timeout(0) 零秒探测（如保存错误截图）仍立即失败、不等待、不提醒
+    b.api.minimized = True
+    b.notify.reset_mock()
+    monkeypatch.setattr(module.time, 'sleep', original_sleep)
+    before = b.clock.now
+    with screenshot_retry_timeout(0):
+        with pytest.raises(InputInterrupted, match='最小化'):
+            automation.take_screenshot()
+    assert b.clock.now == before
+    b.notify.assert_not_called()
+
+    # 3) GUI 线程 input_wait_limit(0.3) 不被扩成 60 秒
+    before = b.clock.now
+    with input_wait_limit(0.3), screenshot_retry_timeout(3):
+        with pytest.raises(InputInterrupted, match='最小化'):
+            automation.take_screenshot()
+    assert b.clock.now - before < 5.0
+
+    # 4) 恢复后再测任务总时限 input_deadline（剩 15 秒）：不超出任务总时限
+    b.api.minimized = False
+    b.input.wait_for_window(60)
+    b.api.minimized = True
+    b.notify.reset_mock()
+    before = b.clock.now
+    with limit_input_deadline(before + 15.0), screenshot_retry_timeout(3):
+        with pytest.raises(InputInterrupted, match='已等待 15 秒'):
+            automation.take_screenshot()
+    assert 15.0 <= b.clock.now - before < 17.0
+    b.notify.assert_called_once()
+
+
+def test_default_window_notify_respects_winotify_config_and_runs_async(monkeypatch):
+    """默认桌面提醒尊重 notify_winotify_enable 开关，开启时在后台线程调用 send_toast 避免阻塞窗口等待。"""
+    import threading
+    from module.config import cfg
+    from utils import windows_toast
+
+    sent = []
+    done = threading.Event()
+
+    def fake_toast(title, message):
+        sent.append((threading.current_thread().daemon, title, message))
+        done.set()
+
+    monkeypatch.setattr(module.sys, 'platform', 'win32')
+    monkeypatch.setattr(windows_toast, 'send_toast', fake_toast)
+
+    monkeypatch.setattr(cfg, 'get_value', lambda key, default=None: False if key == 'notify_winotify_enable' else default)
+    module._default_window_notify('三月七小助手', '测试跳过')
+    assert sent == []
+
+    # 总开关关闭、渠道开启时也不发通知
+    monkeypatch.setattr(cfg, 'get_value', lambda key, default=None: False if key == 'notification_enable' else (True if key == 'notify_winotify_enable' else default))
+    module._default_window_notify('三月七小助手', '总开关关闭')
+    assert sent == []
+
+    monkeypatch.setattr(cfg, 'get_value', lambda key, default=None: True if key in ('notification_enable', 'notify_winotify_enable') else default)
+    module._default_window_notify('三月七小助手', '窗口已最小化')
+    assert done.wait(2.0)
+    assert sent == [(True, '三月七小助手', '窗口已最小化')]
