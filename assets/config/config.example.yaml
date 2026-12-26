@@ -357,6 +357,15 @@ challenge_preset_auto_sync_enable: false # 默认关闭；开启后每次进入�
 challenge_preset_teams: []
 challenge_preset_sync_timestamp: 0 # 上次同步游戏内预设编队的时间戳。
 
+# 深渊自动配队配置（混沌回忆 / 虚构叙事 / 末日幻影共用）
+challenge_auto_team_enable: false # 是否根据导出的角色面板（characters.json）自动为三深渊配队；关闭或失败时回退下方手动配队。
+challenge_auto_team_auto_export_enable: true # 开启自动配队时，实际进入未满星深渊前按下方策略自动导出最新角色面板。
+challenge_auto_team_refresh_days: 0 # 自动重新导出角色面板的间隔天数：0 表示每次实际开打前自动刷新（60分钟内连打多深渊自动复用，已满星跳过时不导出）；正数表示按天数缓存；-1 表示仅缺失时导出。
+challenge_auto_team_meta_url: "" # 可选：外部深渊配队元数据（challenge_meta.json）自动更新地址；留空时使用内置数据。
+challenge_auto_team_meta_refresh_days: 7 # 自动拉取外部配队元数据的间隔天数。
+challenge_auto_stellar_after_full_stars: false # 常规模式确认满星后，自动切换星启模式（3 队）仅针对范围内最高关尝试冲击更高星启成绩。
+challenge_auto_team_trailblazer_gender: "stelle" # 开拓者立绘性别："stelle"（星）或 "caelum"（穹）。
+
 # 忘却之庭配置
 forgottenhall_enable: false # 是否启用混沌回忆功能。true 开启，false 关闭。
 forgottenhall_stellar_enable: false # 是否启用混沌回忆星启模式；默认使用常规模式。

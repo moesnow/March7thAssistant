@@ -234,3 +234,70 @@ def test_movement_without_team_badge_stops_instead_of_clicking_again(roster):
     roster.click_element = shift
     assert not character_list.CharacterList(roster).select([['DanHeng', 0], ['March7th', 1]])
     assert roster.attempts == ['shift']
+
+
+def test_sp_characters_are_not_matched_as_base_skins(roster):
+    # 首屏只有独立角色知更鸟·晴歌/砂金·戏浪，原版在后续屏；扫描不能误匹配独立角色。
+    roster.offset = 0
+    roster.row = {
+        'RobinSummeretto': 1,
+        'AventurineWaveflair': 2,
+        'Robin': 8,
+        'Aventurine': 9,
+    }
+    roster.templates = {
+        name: np.array(Image.open(f'assets/images/share/character/{name}.png').convert('RGB'))
+        for name in roster.row
+    }
+    assert 'Robin' not in character_list.CharacterList.CHARACTER_SKIN_VARIANTS
+    assert 'Aventurine' not in character_list.CharacterList.CHARACTER_SKIN_VARIANTS
+    assert character_list.CharacterList(roster).select([['Robin', 0], ['Aventurine', 1]])
+    assert roster.selected == ['Robin', 'Aventurine']
+    assert 'RobinSummeretto' not in roster.attempts
+    assert 'AventurineWaveflair' not in roster.attempts
+
+
+def test_joined_accepts_dark_avatar_with_new_team_badge_and_rejects_false_positives():
+    # 构造暗色头发/背景头像（如远坂凛），点击入队后上半部仅轻微变暗（~5 亮度），
+    # 但底部新出现高对比度“队伍X”横条；同时验证悬停、已入队、未变暗和位移都不会误判。
+    rng = np.random.default_rng(7)
+    base = np.full((120, 120), 32, dtype=np.uint8)
+    x, y = 60, 42
+    top, left = y - 32, x - 42
+    # 上半部带纹理的暗色头像（均亮度约 45），保证 NCC 有效且遮罩后绝对亮度差偏小
+    pattern = rng.integers(28, 64, size=(48, 84), dtype=np.uint8)
+    base[top:top + 48, left:left + 84] = pattern
+    base[top + 58:top + 84, left:left + 84] = 35  # 点击前底部无高亮队伍条
+
+    before = Image.fromarray(base, mode='L').convert('RGB')
+
+    # 1) 真实入队：上半部略微变暗（~4.5），底部出现明亮队伍条（210）
+    joined_arr = base.copy()
+    joined_arr[top:top + 48, left:left + 84] = np.clip(pattern.astype(np.float32) - 4.5, 0, 255).astype(np.uint8)
+    joined_arr[top + 58:top + 84, left:left + 84] = 210
+    assert character_list._joined(before, Image.fromarray(joined_arr, mode='L').convert('RGB'), x, y)
+
+    # 2) 仅悬停边框：底部无高亮队伍条 -> False
+    hover_arr = base.copy()
+    hover_arr[top:top + 2, left:left + 84] = 230
+    assert not character_list._joined(before, Image.fromarray(hover_arr, mode='L').convert('RGB'), x, y)
+
+    # 3) 上半部未变暗（如误闪烁/未套遮罩） -> False
+    no_dim_arr = base.copy()
+    no_dim_arr[top + 58:top + 84, left:left + 84] = 210
+    assert not character_list._joined(before, Image.fromarray(no_dim_arr, mode='L').convert('RGB'), x, y)
+
+    # 4) 点击前底部本就高亮（重复点击已入队头像） -> False
+    already_bright = base.copy()
+    already_bright[top + 58:top + 84, left:left + 84] = 200
+    assert not character_list._joined(
+        Image.fromarray(already_bright, mode='L').convert('RGB'),
+        Image.fromarray(joined_arr, mode='L').convert('RGB'),
+        x,
+        y,
+    )
+
+    # 5) 列表发生位移导致头像不匹配 -> False
+    shifted_arr = joined_arr.copy()
+    shifted_arr[top:top + 48, left:left + 84] = rng.integers(20, 60, size=(48, 84), dtype=np.uint8)
+    assert not character_list._joined(before, Image.fromarray(shifted_arr, mode='L').convert('RGB'), x, y)

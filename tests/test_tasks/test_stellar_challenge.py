@@ -1031,3 +1031,176 @@ def test_invalid_range_is_rejected_before_ui_actions(stellar, levels):
     with pytest.raises(ValueError, match='关卡范围'):
         stellar.runner.run_selected_levels()
     stellar.auto.click_element.assert_not_called()
+
+
+def test_wait_ready_confirms_team_change_reset_dialog_only_in_auto_mode(stellar):
+    state = {'confirmed': False}
+
+    def find_el(target, kind='text', *args, **kwargs):
+        if target == '重置对应关卡':
+            return None if state['confirmed'] else ((400, 400), (800, 500))
+        if isinstance(target, str) and target.endswith('/prepare_fight.png'):
+            return True if state['confirmed'] else None
+        return None
+
+    def click_el(target, kind='text', *args, **kwargs):
+        if target == '确认':
+            state['confirmed'] = True
+            return True
+        return False
+
+    stellar.auto.find_element.side_effect = find_el
+    stellar.auto.click_element.side_effect = click_el
+
+    # 手动星启模式不自动点击「重置对应关卡」确认弹窗，保持原版行为
+    with pytest.raises(RuntimeError, match='等待星启节点1准备画面超时'):
+        stellar.runner._wait_ready(1)
+    assert state['confirmed'] is False
+
+    # 自动配队模式或自动追打星启模式自动确认重置弹窗
+    stellar.runner.challenge._auto_team_stage_resolver = lambda ctx, count: None
+    stellar.runner._wait_ready(1)
+    assert state['confirmed'] is True
+    assert any(c.args and c.args[0] == '确认' for c in stellar.auto.click_element.call_args_list)
+
+
+def test_stellar_auto_team_defers_overlap_check_until_three_teams_resolved(stellar, monkeypatch):
+    owner = stellar.runner.challenge
+    owner.level_range = [3, 4]
+    # 模拟冷启动无缓存时手动占位队重人，或普通关重算 2 队后与旧 team3 重人
+    owner.team1 = [['A', -1], ['B', 1], ['C', 1], ['D', 1]]
+    owner.team2 = [['E', -1], ['F', 1], ['G', 1], ['H', 1]]
+    stellar.runner.team3 = [['A', -1], ['I', 1], ['J', 1], ['K', 1]]
+
+    def _resolve(stage_context, team_count):
+        if team_count == 2:
+            owner.team1 = [['A', -1], ['B', 1], ['C', 1], ['D', 1]]
+            owner.team2 = [['E', -1], ['F', 1], ['G', 1], ['H', 1]]
+        else:
+            owner.team1 = [['A', -1], ['B', 1], ['C', 1], ['D', 1]]
+            owner.team2 = [['E', -1], ['F', 1], ['G', 1], ['H', 1]]
+            stellar.runner.team3 = [['I', -1], ['J', 1], ['K', 1], ['L', 1]]
+
+    owner._auto_team_stage_resolver = _resolve
+    # 范围校验仍然立即生效
+    owner.level_range = [5, 4]
+    with pytest.raises(ValueError, match='关卡范围'):
+        stellar.runner.validate_teams()
+    owner.level_range = [3, 4]
+
+    # 普通关→最高关过渡时，未重算三队前不被混合阵容误拦，进入 _prepare_teams 重算三队后通过校验
+    stellar.runner.validate_teams()
+    monkeypatch.setattr(owner, 'apply_stage_auto_teams', lambda *, team_count=2: _resolve(None, team_count))
+    monkeypatch.setattr(stellar.runner, '_click_node_control', Mock())
+    monkeypatch.setattr(stellar.globals['BaseChallenge'], 'select_characters', Mock(return_value=True))
+    owner.select_buff_effect = Mock(return_value=True)
+    stellar.auto.find_element.side_effect = None
+    stellar.auto.find_element.return_value = True
+    stellar.auto.click_element.side_effect = None
+    stellar.auto.click_element.return_value = True
+    stellar.runner._prepare_teams()
+    assert [m[0] for m in stellar.runner.team3] == ['I', 'J', 'K', 'L']
+
+
+def test_direct_stellar_full_stars_skips_box_refresh_and_unfilled_refreshes_once(stellar, monkeypatch):
+    owner = stellar.runner.challenge
+    owner.level_range = [4, 4]
+    owner.max_star = 3
+    refresh_calls = []
+
+    def _refresh():
+        refresh_calls.append(1)
+        return True
+
+    owner._auto_team_refresh_box = _refresh
+    owner._auto_team_box_refreshed = False
+
+    # 1) 直接星启且最高关已满 3 星时，prepare 和 _open_highest_level 均不触发 Box 导出（0 次）
+    monkeypatch.setattr(owner, 'find_level', Mock(return_value=(100, 200)))
+    monkeypatch.setattr(owner, 'judge_stars', Mock(return_value=3))
+    monkeypatch.setattr(stellar.runner, 'ensure_mode', Mock())
+    assert stellar.runner.run() is None
+    assert len(refresh_calls) == 0
+
+    # 2) 最高关未满星（2 星）时，先确认需开打再触发 1 次 Box 刷新并重进关卡页，不再死循环
+    owner._auto_team_box_refreshed = False
+    monkeypatch.setattr(owner, 'judge_stars', Mock(return_value=2))
+    prepare_calls = []
+    monkeypatch.setattr(owner, 'prepare', lambda: prepare_calls.append(1) or True)
+    stellar.auto.click_element.side_effect = None
+    stellar.auto.click_element.return_value = False
+    with pytest.raises(RuntimeError, match='点击星启模式最高关失败'):
+        stellar.runner.run()
+    assert len(refresh_calls) == 1
+    assert len(prepare_calls) == 1
+
+
+def test_regular_stage_auto_team_fallback_validates_two_teams_before_clearing_game_ui(stellar, monkeypatch):
+    owner = stellar.runner.challenge
+    owner.level_range = [1, 3]
+    # 模拟无可用 Box 时自动配队回退为存在重复角色的手动一二队
+    owner.team1 = [['DupChar', -1], ['B', 1], ['C', 1], ['D', 1]]
+    owner.team2 = [['DupChar', -1], ['F', 1], ['G', 1], ['H', 1]]
+    stellar.runner.team3 = [['I', -1], ['J', 1], ['K', 1], ['L', 1]]
+    owner._auto_team_stage_resolver = lambda stage_context, team_count: None
+
+    # 普通关范围先通过范围校验，但进入 prepare_level 解析两队后、点击清空按钮前必须拒绝重复成员
+    stellar.runner.validate_teams()
+    stellar.auto.find_element.side_effect = None
+    stellar.auto.find_element.return_value = True
+    stellar.auto.click_element.side_effect = None
+    stellar.auto.click_element.return_value = True
+    monkeypatch.setattr('tasks.challenge.auto_team.read_stage_context', lambda team_count=2: None)
+
+    with pytest.raises(ValueError, match='重复'):
+        owner.prepare_level(True)
+    # 校验必须在点击 reset.png 清空游戏编队之前触发
+    stellar.auto.click_element.assert_not_called()
+
+
+def test_chaos_wait_ready_handles_background_locked_cursor_when_banner_gone_or_esc_dismissed(stellar, monkeypatch):
+    stellar.runner.challenge.name = '混沌回忆'
+    monkeypatch.setattr(stellar.runner, '_ready', Mock(return_value=True))
+    monkeypatch.setattr(stellar.runner, '_click_ratio', Mock(return_value=False))
+
+    # 1) 弹窗已自动关闭并切入 3D 场景，后台点击返回 False 且底部已无“空白”提示 -> 正常放行
+    stellar.auto.find_element.side_effect = lambda target, *a, **kw: None
+    stellar.runner._wait_ready(1)
+    stellar.auto.press_key.assert_not_called()
+
+    # 2) 底部仍显示“点击空白处关闭”但点击失败 -> 回退 ESC 并确认弹窗消失
+    banner_state = {'open': True}
+
+    def find_banner(target, *a, **kw):
+        return ((400, 900), (600, 940)) if target == '空白' and banner_state['open'] else None
+
+    def esc_key(key, *a, **kw):
+        if key == 'esc':
+            banner_state['open'] = False
+        return True
+
+    stellar.auto.find_element.side_effect = find_banner
+    stellar.auto.press_key.side_effect = esc_key
+    stellar.runner._wait_ready(1)
+    stellar.auto.press_key.assert_called_once_with('esc')
+
+    # 3) 回退 ESC 后“空白”提示仍卡在画面上 -> 仍然报错中止
+    stellar.auto.press_key.reset_mock()
+    stellar.auto.press_key.side_effect = lambda *a, **kw: True
+    stellar.auto.find_element.side_effect = lambda target, *a, **kw: ((400, 900), (600, 940)) if target == '空白' else None
+    with pytest.raises(RuntimeError, match='关闭星启节点1说明弹窗失败'):
+        stellar.runner._wait_ready(1)
+    stellar.auto.press_key.assert_called_once_with('esc')
+
+    # 4) 点击失败且未识别到“空白”，但准备画面也已丢失（如缺帧/黑屏）-> 不得误放行
+    ready_calls = {'n': 0}
+
+    def ready_then_lost():
+        ready_calls['n'] += 1
+        return ready_calls['n'] == 1
+
+    monkeypatch.setattr(stellar.runner, '_ready', ready_then_lost)
+    stellar.auto.find_element.side_effect = lambda target, *a, **kw: None
+    with pytest.raises(RuntimeError, match='关闭星启节点1说明弹窗失败'):
+        stellar.runner._wait_ready(1)
+

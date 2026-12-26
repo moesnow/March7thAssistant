@@ -29,17 +29,28 @@ class StellarChallenge:
             for team in (self.challenge.team1, self.challenge.team2, self.team3)
         )
 
-    def validate_teams(self):
+    def validate_teams(self, *, check_teams=None, team_count=None):
+        if check_teams is None:
+            # 自动配队模式下编队会在实际进入编队界面重算后、清空游戏编队前校验（普通关校两队、最高关校三队），
+            # 避免在普通关→最高关过渡或冷启动导出前误拦旧占位队。
+            check_teams = not callable(getattr(self.challenge, "_auto_team_stage_resolver", None))
         if self._uses_preset_teams():
-            teams = (self.challenge.team1, self.challenge.team2)
             if self.enabled:
                 levels = self.challenge.level_range
                 if (not isinstance(levels, (list, tuple)) or len(levels) != 2
                         or any(type(level) is not int for level in levels)
                         or not 1 <= levels[0] <= levels[1] <= self.highest_level):
                     raise ValueError(f"{self.challenge.name}关卡范围需在1至{self.highest_level}之间，且起始值不能大于结束值")
-                if levels[1] == self.highest_level:
-                    teams += (self.team3,)
+            if not check_teams:
+                return
+            teams = (self.challenge.team1, self.challenge.team2)
+            include_team3 = (
+                (team_count == 3)
+                if team_count is not None
+                else (self.enabled and self.challenge.level_range[1] == self.highest_level)
+            )
+            if include_team3:
+                teams += (self.team3,)
             validate_runtime_preset_teams(teams, challenge_name=self.challenge.name)
             return
         if not self.enabled:
@@ -49,9 +60,12 @@ class StellarChallenge:
                 or any(type(level) is not int for level in levels)
                 or not 1 <= levels[0] <= levels[1] <= self.highest_level):
             raise ValueError(f"{self.challenge.name}关卡范围需在1至{self.highest_level}之间，且起始值不能大于结束值")
+        if not check_teams:
+            return
         seen = set()
         teams = (self.challenge.team1, self.challenge.team2)
-        if levels[1] == self.highest_level:
+        include_team3 = (team_count == 3) if team_count is not None else (levels[1] == self.highest_level)
+        if include_team3:
             teams += (self.team3,)
         for index, team in enumerate(teams, 1):
             if not isinstance(team, (list, tuple)) or not 1 <= len(team) <= 4:
@@ -148,6 +162,10 @@ class StellarChallenge:
     def _open_highest_level(self):
         '''打开最高关的三节点编队；最高关已满星时不打开，返回 False'''
         if self.challenge.name == "末日幻影":
+            if self.challenge.ensure_auto_team_box_fresh():
+                if not self.challenge.prepare():
+                    raise RuntimeError(f"刷新角色面板后未能重新进入{self.challenge.name}")
+                self.ensure_mode(True)
             self._open_apocalyptic_teams()
             return True
         top_left = self.challenge.find_level(self.highest_level)
@@ -158,6 +176,11 @@ class StellarChallenge:
         log.info(f"星启模式第{self.highest_level}层星数{stars}")
         if stars == self.challenge.max_star:
             return False
+        if self.challenge.ensure_auto_team_box_fresh():
+            if not self.challenge.prepare():
+                raise RuntimeError(f"刷新角色面板后未能重新进入{self.challenge.name}")
+            self.ensure_mode(True)
+            return self._open_highest_level()
         if not auto.click_element(f"{self.highest_level:02}", "text", max_retries=5,
                                   crop=(0.17, 0.08, 0.82, 0.82), include=False):
             raise RuntimeError("点击星启模式最高关失败")
@@ -262,13 +285,30 @@ class StellarChallenge:
             return
         if not auto.click_element_with_pos(button):
             raise RuntimeError("确认末日幻影星启编队失败")
+        auto_confirm_reset = (
+            callable(getattr(self.challenge, "_auto_team_stage_resolver", None))
+            or bool(getattr(self.challenge, "_auto_stellar_chase", False))
+        )
+        reset_confirmed = False
         for _ in range(10):
             if auto.find_element("当前队伍", "text", crop=(0.36, 0.70, 0.15, 0.07), include=False):
                 return
+            if auto_confirm_reset and not reset_confirmed and auto.find_element(
+                "重置对应关卡", "text", crop=(0.24, 0.36, 0.52, 0.22), include=True
+            ):
+                if auto.click_element("确认", "text", crop=(0.50, 0.56, 0.25, 0.14), max_retries=2, include=False):
+                    reset_confirmed = True
+                    log.info("检测到更换编队重置成绩确认弹窗，已点击确认")
+                    time.sleep(1.0)
+                    continue
             time.sleep(1)
         raise RuntimeError("确认编队后未返回末日幻影节点详情页")
 
     def _prepare_teams(self):
+        apply_stage = getattr(self.challenge, "apply_stage_auto_teams", None)
+        if callable(apply_stage):
+            apply_stage(team_count=3)
+        self.validate_teams(check_teams=True, team_count=3)
         if not auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8,
                                   crop=(0.75, 0.015, 0.10, 0.10)):
             # 三节点和编队标题已确认后，点击截图中顶部的清空编队图标。
@@ -300,17 +340,41 @@ class StellarChallenge:
     def _wait_ready(self, number, next_button=None):
         deadline = time.monotonic() + 90
         clicks = 0
+        reset_confirmed = False
         while time.monotonic() < deadline:
             if self._ready():
                 if self.challenge.name == "混沌回忆":
-                    # 准备画面标识可能在节点说明弹窗后方，先点击底部空白再执行秘技。
+                    # 准备画面标识可能在节点说明弹窗后方，先点击底部空白再执行秘技；
+                    # 若点击返回 False（例如弹窗已消失且后台切入 3D 锁定视角导致指针位置不同步），
+                    # 核验底部已无“空白”关闭提示即放行，否则回退 ESC 关闭并确认弹窗消失。
                     time.sleep(1)
                     for _ in range(3):
                         if not self._click_ratio(0.5, 0.97):
-                            raise RuntimeError(f"关闭星启节点{number}说明弹窗失败")
+                            if not auto.find_element("空白", "text", include=True, crop=(0, 0.65, 1, 0.35)):
+                                if self._ready():
+                                    break
+                                raise RuntimeError(f"关闭星启节点{number}说明弹窗失败")
+                            auto.press_key("esc")
+                            time.sleep(0.5)
+                            if (auto.find_element("空白", "text", include=True, crop=(0, 0.65, 1, 0.35))
+                                    or not self._ready()):
+                                raise RuntimeError(f"关闭星启节点{number}说明弹窗失败")
+                            break
                         time.sleep(0.5)
                 log.info(f"已进入星启节点{number}准备画面")
                 return
+            auto_confirm_reset = (
+                callable(getattr(self.challenge, "_auto_team_stage_resolver", None))
+                or bool(getattr(self.challenge, "_auto_stellar_chase", False))
+            )
+            if auto_confirm_reset and number == 1 and not reset_confirmed and auto.find_element(
+                "重置对应关卡", "text", crop=(0.24, 0.36, 0.52, 0.22), include=True
+            ):
+                if auto.click_element("确认", "text", crop=(0.50, 0.56, 0.25, 0.14), max_retries=2, include=False):
+                    reset_confirmed = True
+                    log.info("检测到更换编队重置成绩确认弹窗，已点击确认")
+                    time.sleep(1.5)
+                    continue
             if auto.find_element("空白", "text", include=True, crop=(0, 0.65, 1, 0.35)):
                 auto.press_key("esc")
             elif next_button and clicks < 5 and auto.click_element(next_button, "text", include=False):

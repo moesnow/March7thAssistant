@@ -59,29 +59,44 @@ def _still(before, after):
 
 
 def _joined(before, after, x, y):
-    """同一头像上半部变暗且下方新增浅色队伍条，排除仅有悬停边框和列表移动。"""
+    """同一头像上半部变暗（或暗色头像轻微变暗且底部新增高对比度队伍条），排除仅有悬停边框和列表移动。"""
     box = (x - 42, y - 32, x + 42, y + 54)
     old = np.asarray(before.crop(box).convert('L'), dtype=np.float32)
     new = np.asarray(after.crop(box).convert('L'), dtype=np.float32)
-    if (old[:48] - new[:48]).mean() < 12:
-        return False
-    if cv2.matchTemplate(new[:48], old[4:44, 4:-4], cv2.TM_CCOEFF_NORMED).max() < 0.7:
+    upper_drop = float((old[:48] - new[:48]).mean())
+    ncc = float(cv2.matchTemplate(new[:48], old[4:44, 4:-4], cv2.TM_CCOEFF_NORMED).max())
+    if ncc < 0.7:
         return False
     band = new[58:84]
+    old_band = old[58:84]
     # 浅色头像本身也很亮，与套上暗色遮罩后的预期亮度比较。
-    return bool((band > 175).mean() > 0.55 and (band - old[58:84] * 0.7).mean() > 30)
+    if float((band > 175).mean()) <= 0.55 or float((band - old_band * 0.7).mean()) <= 30:
+        return False
+    if upper_drop >= 12:
+        return True
+    # 暗色头发/背景头像（如远坂凛）加遮罩后绝对亮度差偏小，结合底部新出现的高亮队伍条正向确认入队。
+    return bool(
+        upper_drop >= 3.0
+        and ncc >= 0.85
+        and float((old_band > 175).mean()) < 0.30
+        and float((band - old_band).mean()) > 45.0
+    )
 
 
 class CharacterList:
     def __init__(self, auto):
         self.auto = auto
         self.positions = {}
+        self.matched_templates = {}
         self.remaining = set()
 
     def begin(self, *teams):
         """清空编队后登记本关需要的所有人。同一任务跨关仅保留位置提示。"""
         self.remaining = {name for team in teams for name, _ in team}
         self.positions = {name: pos for name, pos in self.positions.items() if name in self.remaining}
+        self.matched_templates = {
+            name: tpl for name, tpl in self.matched_templates.items() if name in self.remaining
+        }
 
     def _capture(self):
         return self.auto.take_screenshot(crop=LIST_CROP)[0]
@@ -113,15 +128,48 @@ class CharacterList:
                 break
         raise SelectionError("未能将角色列表滚动到顶部")
 
+    CHARACTER_SKIN_VARIANTS = {
+        "Firefly": ("Firefly", "FireflySpringMissive"),
+        "RuanMei": ("RuanMei", "RuanMeiPlumblossomLetter"),
+        "March7th": ("March7th", "March7thNascentSpring"),
+        "Castorice": ("Castorice", "CastoriceGossamerFlutter"),
+        "Hyacine": ("Hyacine", "HyacineWarmCottonSkies"),
+        "Sparxie": ("Sparxie", "SparxieCandyCoatedWaves"),
+        "Evanescia": ("Evanescia", "EvanesciaLunarBlossoming"),
+        "AeonAha": ("AeonAha", "AeonAhaStarLotto"),
+    }
+
     @staticmethod
     def _path(name):
         return f"./assets/images/share/character/{name}.png"
 
     def _match(self, name, frame):
         # 本轮所有模板共用同一张列表截图。relative=True 保持与裁剪图同一坐标系。
-        box = self.auto.find_element(self._path(name), "image", 0.7, take_screenshot=False, relative=True)
+        # 兼容已穿戴皮肤的角色头像变体（如风堇/遐蝶/流萤/阮梅等皮肤立绘）。
+        variants = list(self.CHARACTER_SKIN_VARIANTS.get(name, (name,)))
+        preferred = self.matched_templates.get(name)
+        if preferred and preferred in variants:
+            variants.remove(preferred)
+            variants.insert(0, preferred)
+        box = None
+        matched_variant = name
+        for variant in variants:
+            is_skin = variant != name
+            threshold = 0.68 if is_skin else 0.7
+            try:
+                box = self.auto.find_element(
+                    self._path(variant), "image", threshold, take_screenshot=False, relative=True
+                )
+            except KeyError:
+                if is_skin:
+                    continue
+                raise
+            if box:
+                matched_variant = variant
+                break
         if not box:
             return None
+        self.matched_templates[name] = matched_variant
         (left, top), (right, bottom) = box
         x, y = (left + right) // 2, (top + bottom) // 2
         if y < 46 or y + 54 > frame.height:
@@ -180,7 +228,9 @@ class CharacterList:
                     break
 
             # click_element 会重新截图。用它缓存的点击前画面匹配坐标，避免列表移动后在旧位置确认。
-            self.auto.click_element(self._path(name), "image", 0.7, crop=LIST_CROP)
+            template_name = self.matched_templates.get(name, name)
+            threshold = 0.68 if template_name != name else 0.7
+            self.auto.click_element(self._path(template_name), "image", threshold, crop=LIST_CROP)
             before = self.auto.screenshot
             pos = self._match(name, before)
             if not pos:
@@ -214,5 +264,6 @@ class CharacterList:
         except SelectionError as error:
             log.error(str(error))
             self.positions.clear()
+            self.matched_templates.clear()
             return False
         return True

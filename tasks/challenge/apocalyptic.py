@@ -21,6 +21,8 @@ class Apocalyptic(BaseChallenge):
 
     def run(self):
         '''执行挑战'''
+        self.regular_full_stars = False
+        self.regular_completed = False
         self.stellar.validate_teams()
         log.hr(f"准备{self.name}", 0)
         self._prepare_skipped = False
@@ -30,7 +32,9 @@ class Apocalyptic(BaseChallenge):
                 success = self.stellar.run_selected_levels() is not False
             else:
                 self.stellar.ensure_mode(False)
-                success = self.start_challenges() is not False
+                regular_ok = self.start_challenges()
+                self.regular_completed = bool(regular_ok)
+                success = regular_ok is not False
                 self.collect_rewards()
         else:
             success = bool(self._prepare_skipped)
@@ -47,10 +51,13 @@ class Apocalyptic(BaseChallenge):
 
         if not auto.find_element("日幻影", "text", max_retries=10, crop=(689.0 / 1920, 285.0 / 1080, 970.0 / 1920, 474.0 / 1080), include=True):
             return False
-        if self.check_star_in_ocr_results(auto.ocr_result):
+        # 末日幻影星启模式进入独立星启选队流程，未确认需开打前不提前刷新 Box。
+        if not self.stellar.enabled and self.check_star_in_ocr_results(auto.ocr_result):
             self.save_timestamp_into_config()
             self._prepare_skipped = True
             return False
+        if not self.stellar.enabled and self.ensure_auto_team_box_fresh():
+            return self.prepare()
         time.sleep(1)
         if not auto.click_element("传送", "text", max_retries=10, need_ocr=False):
             return False
@@ -92,6 +99,11 @@ class Apocalyptic(BaseChallenge):
                 auto.click_element(f"{level:02}", "text", max_retries=20, crop=(330.0 / 1920, 90.0 / 1080, 1562.0 / 1920, 1060.0 / 1080), include=True)
                 time.sleep(0.5)
                 continue
+
+            if self.ensure_auto_team_box_fresh():
+                if not self.prepare():
+                    return False
+                self.stellar.ensure_mode(False)
 
             if not self.start_challenge(level):
                 log.error(f"第{level}层挑战失败")
@@ -225,6 +237,7 @@ class Apocalyptic(BaseChallenge):
         # if auto.find_element("./assets/images/forgottenhall/team1.png", "image", 0.8, max_retries=10, crop=(592.0 / 1920, 556.0 / 1080, 256.0 / 1920, 424.0 / 1080)):
         if auto.find_element("节点一", "text", max_retries=20, crop=(963.0 / 1920, 209.0 / 1080, 798.0 / 1920, 252.0 / 1080), include=True):
             if status:
+                self.apply_stage_auto_teams(team_count=2)
                 auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8, max_retries=10, crop=(1280.0 / 1920, 115.0 / 1080, 215.0 / 1920, 59.0 / 1080))
                 time.sleep(0.5)
                 self.character_list.begin(self.team1, self.team2)
