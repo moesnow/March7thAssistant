@@ -2,7 +2,9 @@
 import os
 from pathlib import Path
 import shlex
+import shutil
 import stat
+import subprocess
 import sys
 
 from app.common.theme_assets import STANDARD_DESKTOP_NAMES, desktop_icon_paths, desktop_name
@@ -11,6 +13,23 @@ from utils.paths import gui_executable_path, resource_dir
 
 
 _STEMS = {'March7thAssistant', 'march7thassistant', *STANDARD_DESKTOP_NAMES}
+_XFCE_CHECKSUM = 'metadata::xfce-exe-checksum'
+
+
+def _may_edit_launcher(path: Path) -> bool:
+    # Thunar 用 GVfs 记录文件内容的校验值。即使原地写入也会使授权失效，
+    # 只查询，不替用户重新授权，也不覆盖已有但暂时失效的校验值。
+    try:
+        attributes = subprocess.check_output(
+            ['gio', 'info', '-n', '-a', _XFCE_CHECKSUM, str(path)], stderr=subprocess.PIPE, timeout=2,
+        )
+    except FileNotFoundError:
+        # 精简桌面可能没有 gio 命令。仍需防范其他桌面上单独使用 Thunar。
+        session = ':'.join(os.getenv(key, '') for key in (
+            'XDG_CURRENT_DESKTOP', 'XDG_SESSION_DESKTOP', 'DESKTOP_SESSION',
+        )).casefold()
+        return 'xfce' not in session and 'xubuntu' not in session and not shutil.which('thunar')
+    return _XFCE_CHECKSUM.encode() not in attributes
 
 
 def _updated_entry(text, command, name, icons, icon):
@@ -68,17 +87,22 @@ def sync_linux_shortcuts(desktop: Path, evernight: bool, icon: Path):
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 continue
-            # 不重命名或替换文件，保留桌面入口 ID、权限和信任标记。
+            # 不重命名或替换文件，保留桌面入口 ID 和权限。
             with path.open('r+b') as stream:
                 if not os.path.samestat(info, os.fstat(stream.fileno())):
                     continue
                 text = stream.read().decode('utf-8')
                 updated = _updated_entry(text, command, name, icons, icon)
-                if updated != text:
-                    stream.seek(0)
-                    stream.write(updated.encode('utf-8'))
-                    stream.truncate()
+                if updated == text or not _may_edit_launcher(path):
+                    continue
+                # 查询元数据期间用户可能已修改或替换此文件。
+                current = path.lstat()
+                if not os.path.samestat(info, current) or current.st_mtime_ns != info.st_mtime_ns or current.st_nlink != 1:
+                    continue
+                stream.seek(0)
+                stream.write(updated.encode('utf-8'))
+                stream.truncate()
         except FileNotFoundError:
             continue
-        except (OSError, UnicodeError) as error:
+        except (OSError, UnicodeError, subprocess.SubprocessError) as error:
             log.warning(f'桌面快捷方式 {path.name} 未能同步：{error}')

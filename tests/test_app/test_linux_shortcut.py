@@ -1,4 +1,7 @@
 import os
+from pathlib import Path
+import subprocess
+from unittest.mock import Mock
 
 import pytest
 
@@ -6,7 +9,14 @@ from app.common import linux_shortcut
 
 
 @pytest.fixture
-def launcher(tmp_path, monkeypatch):
+def gio(monkeypatch):
+    query = Mock(return_value=b'attributes:\n')
+    monkeypatch.setattr(linux_shortcut.subprocess, 'check_output', query)
+    return query
+
+
+@pytest.fixture
+def launcher(tmp_path, monkeypatch, gio):
     root = tmp_path / 'March7th Assistant'
     desktop = tmp_path / 'Desktop'
     desktop.mkdir()
@@ -43,6 +53,53 @@ def test_existing_launcher_tracks_theme_and_holiday_without_changing_identity(la
         assert path.stat().st_mode == original.st_mode
         assert path.stat().st_ino == original.st_ino
     assert list(path.parent.iterdir()) == [path]
+
+
+def test_xfce_checksum_protects_only_the_marked_entry(launcher, gio):
+    path, text, icons = launcher
+    other = path.with_name('三月七小助手.desktop')
+    for entry in (path, other):
+        entry.write_bytes(text.encode())
+        entry.chmod(0o755)
+
+    def attributes(command, **kwargs):
+        assert command[:-1] == ['gio', 'info', '-n', '-a', 'metadata::xfce-exe-checksum']
+        assert 0 < kwargs['timeout'] <= 5
+        if Path(command[-1]) == path:
+            return b'attributes:\n  metadata::xfce-exe-checksum: abc\n'
+        return b'attributes:\n'
+
+    gio.side_effect = attributes
+    linux_shortcut.sync_linux_shortcuts(path.parent, True, icons[3])
+    assert path.read_bytes() == text.encode()
+    assert 'Name=长夜月小助手' in other.read_text(encoding='utf-8')
+    assert {Path(call.args[0][-1]) for call in gio.call_args_list} == {path, other}
+
+
+@pytest.mark.parametrize('error', [subprocess.TimeoutExpired('gio', 2), subprocess.CalledProcessError(1, 'gio')])
+def test_preserves_entry_if_gvfs_query_fails(launcher, gio, error):
+    path, text, icons = launcher
+    path.write_bytes(text.encode())
+    gio.side_effect = error
+    linux_shortcut.sync_linux_shortcuts(path.parent, True, icons[2])
+    assert path.read_bytes() == text.encode()
+
+
+@pytest.mark.parametrize('desktop, thunar, preserve', [
+    ('X-Cinnamon:XFCE', None, True),
+    ('KDE', '/usr/bin/thunar', True),
+    ('KDE', None, False),
+])
+def test_missing_gio_is_conservative_for_xfce_and_thunar(launcher, gio, monkeypatch, desktop, thunar, preserve):
+    path, text, icons = launcher
+    path.write_bytes(text.encode())
+    gio.side_effect = FileNotFoundError
+    monkeypatch.setenv('XDG_CURRENT_DESKTOP', desktop)
+    monkeypatch.delenv('XDG_SESSION_DESKTOP', raising=False)
+    monkeypatch.delenv('DESKTOP_SESSION', raising=False)
+    monkeypatch.setattr(linux_shortcut.shutil, 'which', lambda name: thunar)
+    linux_shortcut.sync_linux_shortcuts(path.parent, True, icons[2])
+    assert (path.read_bytes() == text.encode()) is preserve
 
 
 @pytest.mark.parametrize('old, new', [
